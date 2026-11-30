@@ -1,0 +1,235 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/State"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct AsyncPool[A, E] {
+  // private fields
+}
+pub async fn[A, E] AsyncPool::get_scoped(Self[A, E], @Async.AsyncScope) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[A : Eq, E] AsyncPool::invalidate(Self[A, E], A) -> Bool noraise
+pub fn[A, E] AsyncPool::is_shutdown(Self[A, E]) -> Bool
+pub fn[A, E] AsyncPool::new(max_size~ : Int32, acquire~ : async () -> @Concurrent.Outcome[A, E], destroy~ : async (A) -> Unit, min_size? : Int32, idle_ttl_ms? : Int64, clock? : @Concurrent.Clock?) -> Self[A, E]
+pub async fn[A, E] AsyncPool::reap_idle(Self[A, E], Int64) -> Int32 noraise
+pub async fn[A, E] AsyncPool::shutdown(Self[A, E]) -> Int32 noraise
+pub fn[A, E] AsyncPool::stats(Self[A, E]) -> PoolStats
+pub async fn[A, B, E] AsyncPool::with_item(Self[A, E], async (A) -> @Concurrent.Outcome[B, E], invalidate_on_error? : Bool) -> @Concurrent.Outcome[B, E] noraise
+
+pub struct BackpressurePubSub[A] {
+  // private fields
+}
+pub async fn[A] BackpressurePubSub::await_shutdown(Self[A]) -> Bool noraise
+pub fn[A] BackpressurePubSub::bounded(Int32) -> Self[A]
+pub fn[A] BackpressurePubSub::dropping(Int32) -> Self[A]
+pub fn[A] BackpressurePubSub::is_shutdown(Self[A]) -> Bool
+pub fn[A] BackpressurePubSub::pending_publishers(Self[A]) -> Int32
+pub async fn[A] BackpressurePubSub::publish(Self[A], A) -> Bool noraise
+pub async fn[A] BackpressurePubSub::publish_all(Self[A], ArrayView[A]) -> Bool noraise
+pub fn[A] BackpressurePubSub::shutdown(Self[A]) -> Bool
+pub fn[A] BackpressurePubSub::sliding(Int32) -> Self[A]
+pub fn[A] BackpressurePubSub::subscribe(Self[A]) -> PubSubSubscription[A]
+pub fn[A] BackpressurePubSub::subscribe_scoped(Self[A], @Async.AsyncScope) -> Result[PubSubSubscription[A], String]
+pub fn[A] BackpressurePubSub::subscriber_count(Self[A]) -> Int32
+pub fn[A] BackpressurePubSub::try_publish(Self[A], A) -> Bool
+pub fn[A] BackpressurePubSub::unbounded() -> Self[A]
+pub fn[A] BackpressurePubSub::with_replay(Self[A], Int32) -> Self[A]
+
+pub struct Cache[K, V, E] {
+  // private fields
+}
+pub fn[K : Eq + Hash, V, E] Cache::contains(Self[K, V, E], K) -> Bool
+pub async fn[K : Eq + Hash, V, E] Cache::get(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise
+pub async fn[K : Eq + Hash, V, E] Cache::get_either(Self[K, V, E], K) -> @Concurrent.Outcome[CacheEither[V], E] noraise
+pub fn[K : Eq + Hash, V, E] Cache::invalidate(Self[K, V, E], K) -> Bool
+pub fn[K, V, E] Cache::invalidate_all(Self[K, V, E]) -> Unit
+pub fn[K : Eq + Hash, V, E] Cache::new(capacity~ : Int32, lookup~ : async (K) -> @Concurrent.Outcome[V, E], ttl_ms? : Int64, clock? : @Concurrent.Clock?) -> Self[K, V, E]
+pub async fn[K : Eq + Hash, V, E] Cache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise
+pub fn[K : Eq + Hash, V, E] Cache::set(Self[K, V, E], K, V) -> Unit
+pub fn[K : Eq + Hash, V, E] Cache::size(Self[K, V, E]) -> Int32
+pub fn[K : Eq + Hash, V, E] Cache::stats(Self[K, V, E]) -> CacheStats
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CacheEither[V] {
+  Hit(V)
+  Miss(V)
+}
+pub fn[V : @debug.Debug] CacheEither::output(Self[V], &Logger) -> Unit
+pub impl[V : @debug.Debug] Show for CacheEither[V]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CacheStats {
+  hits : Int64
+  misses : Int64
+  size : Int32
+  in_flight : Int32
+  evictions : Int64
+}
+pub fn CacheStats::output(Self, &Logger) -> Unit
+pub impl Show for CacheStats
+
+pub struct Dequeue[A, E] {
+  // private fields
+}
+pub async fn[A, E] Dequeue::await_shutdown(Self[A, E]) -> Bool noraise
+pub fn[A, E] Dequeue::capacity(Self[A, E]) -> Int32?
+pub fn[A, E] Dequeue::is_empty(Self[A, E]) -> Bool
+pub fn[A, E] Dequeue::is_full(Self[A, E]) -> Bool
+pub fn[A, E] Dequeue::is_shutdown(Self[A, E]) -> Bool
+pub fn[A, E] Dequeue::peek(Self[A, E]) -> A?
+pub fn[A, E] Dequeue::poll(Self[A, E]) -> A?
+pub fn[A, E] Dequeue::shutdown(Self[A, E]) -> Bool
+pub fn[A, E] Dequeue::size(Self[A, E]) -> Int32
+pub async fn[A, E] Dequeue::take(Self[A, E]) -> QueueItem[A, E] noraise
+pub fn[A, E] Dequeue::take_all(Self[A, E]) -> Array[A]
+pub async fn[A, E] Dequeue::take_between(Self[A, E], Int32, Int32) -> QueueItem[Array[A], E] noraise
+pub fn[A, E] Dequeue::take_up_to(Self[A, E], Int32) -> Array[A]
+
+pub struct Enqueue[A, E] {
+  // private fields
+}
+pub async fn[A, E] Enqueue::await_shutdown(Self[A, E]) -> Bool noraise
+pub fn[A, E] Enqueue::capacity(Self[A, E]) -> Int32?
+pub fn[A, E] Enqueue::end(Self[A, E]) -> Bool
+pub fn[A, E] Enqueue::fail(Self[A, E], E) -> Bool
+pub fn[A, E] Enqueue::fail_cause(Self[A, E], @Concurrent.Cause[E]) -> Bool
+pub fn[A, E] Enqueue::is_empty(Self[A, E]) -> Bool
+pub fn[A, E] Enqueue::is_full(Self[A, E]) -> Bool
+pub fn[A, E] Enqueue::is_shutdown(Self[A, E]) -> Bool
+pub async fn[A, E] Enqueue::offer(Self[A, E], A) -> Bool noraise
+pub async fn[A, E] Enqueue::offer_all(Self[A, E], ArrayView[A]) -> Array[A] noraise
+pub fn[A, E] Enqueue::shutdown(Self[A, E]) -> Bool
+pub fn[A, E] Enqueue::size(Self[A, E]) -> Int32
+pub fn[A, E] Enqueue::try_offer(Self[A, E], A) -> Bool
+
+pub struct PartitionedSemaphore[K] {
+  // private fields
+}
+pub async fn[K : Eq + Hash] PartitionedSemaphore::acquire(Self[K], K, Int32) -> Bool noraise
+pub fn[K] PartitionedSemaphore::active_keys(Self[K]) -> Int32
+pub fn[K : Eq + Hash] PartitionedSemaphore::available_permits(Self[K], K) -> Int32
+pub fn[K : Eq + Hash] PartitionedSemaphore::new(Int32) -> Self[K]
+pub fn[K : Eq + Hash] PartitionedSemaphore::release(Self[K], K, Int32) -> Unit
+pub fn[K : Eq + Hash] PartitionedSemaphore::try_acquire(Self[K], K, Int32) -> Bool
+pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permit(Self[K], K, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits_if_available(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PoolStats {
+  idle : Int32
+  in_use : Int32
+  creating : Int32
+  pending_waiters : Int32
+  min_size : Int32
+  max_size : Int32
+  total_created : Int32
+  total_destroyed : Int32
+}
+pub fn PoolStats::output(Self, &Logger) -> Unit
+pub impl Show for PoolStats
+
+pub struct PubSubSubscription[A] {
+  // private fields
+}
+pub fn[A] PubSubSubscription::is_active(Self[A]) -> Bool
+pub fn[A] PubSubSubscription::is_empty(Self[A]) -> Bool
+pub fn[A] PubSubSubscription::pending_takers(Self[A]) -> Int32
+pub fn[A] PubSubSubscription::poll(Self[A]) -> A?
+pub fn[A] PubSubSubscription::size(Self[A]) -> Int32
+pub async fn[A] PubSubSubscription::take(Self[A]) -> A? noraise
+pub fn[A] PubSubSubscription::take_all(Self[A]) -> Array[A]
+pub fn[A] PubSubSubscription::take_up_to(Self[A], Int32) -> Array[A]
+pub fn[A] PubSubSubscription::unsubscribe(Self[A]) -> Unit
+
+pub struct Queue[A, E] {
+  // private fields
+}
+pub fn[A, E] Queue::as_dequeue(Self[A, E]) -> Dequeue[A, E]
+pub fn[A, E] Queue::as_enqueue(Self[A, E]) -> Enqueue[A, E]
+pub async fn[A, E] Queue::await_shutdown(Self[A, E]) -> Bool noraise
+pub fn[A, E] Queue::bounded(Int32) -> Self[A, E]
+pub fn[A, E] Queue::capacity(Self[A, E]) -> Int32?
+pub fn[A, E] Queue::dropping(Int32) -> Self[A, E]
+pub fn[A, E] Queue::end(Self[A, E]) -> Bool
+pub fn[A, E] Queue::fail(Self[A, E], E) -> Bool
+pub fn[A, E] Queue::fail_cause(Self[A, E], @Concurrent.Cause[E]) -> Bool
+pub fn[A, E] Queue::is_empty(Self[A, E]) -> Bool
+pub fn[A, E] Queue::is_full(Self[A, E]) -> Bool
+pub fn[A, E] Queue::is_shutdown(Self[A, E]) -> Bool
+pub async fn[A, E] Queue::offer(Self[A, E], A) -> Bool noraise
+pub async fn[A, E] Queue::offer_all(Self[A, E], ArrayView[A]) -> Array[A] noraise
+pub fn[A, E] Queue::peek(Self[A, E]) -> A?
+pub fn[A, E] Queue::pending_offerers(Self[A, E]) -> Int32
+pub fn[A, E] Queue::pending_takers(Self[A, E]) -> Int32
+pub fn[A, E] Queue::poll(Self[A, E]) -> A?
+pub fn[A, E] Queue::shutdown(Self[A, E]) -> Bool
+pub fn[A, E] Queue::size(Self[A, E]) -> Int32
+pub fn[A, E] Queue::sliding(Int32) -> Self[A, E]
+pub async fn[A, E] Queue::take(Self[A, E]) -> QueueItem[A, E] noraise
+pub fn[A, E] Queue::take_all(Self[A, E]) -> Array[A]
+pub async fn[A, E] Queue::take_between(Self[A, E], Int32, Int32) -> QueueItem[Array[A], E] noraise
+pub fn[A, E] Queue::take_up_to(Self[A, E], Int32) -> Array[A]
+pub fn[A, E] Queue::try_offer(Self[A, E], A) -> Bool
+pub fn[A, E] Queue::unbounded() -> Self[A, E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum QueueItem[A, E] {
+  Value(A)
+  Done
+  Failed(@Concurrent.Cause[E])
+  Interrupted(@Concurrent.CancelReason)
+}
+pub fn[A, E] QueueItem::is_done(Self[A, E]) -> Bool
+pub fn[A, E] QueueItem::is_failed(Self[A, E]) -> Bool
+pub fn[A, E] QueueItem::is_interrupted(Self[A, E]) -> Bool
+pub fn[A, E] QueueItem::is_value(Self[A, E]) -> Bool
+pub fn[A : @debug.Debug, E : @debug.Debug] QueueItem::output(Self[A, E], &Logger) -> Unit
+pub fn[A, E] QueueItem::value_option(Self[A, E]) -> A?
+pub impl[A : @debug.Debug, E : @debug.Debug] Show for QueueItem[A, E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum QueueStrategy {
+  Bounded
+  Unbounded
+  Dropping
+  Sliding
+}
+pub fn QueueStrategy::output(Self, &Logger) -> Unit
+pub impl Show for QueueStrategy
+
+pub struct Ref[A] {
+  // private fields
+}
+pub fn[A] Ref::get(Self[A]) -> A
+pub fn[A] Ref::get_and_set(Self[A], A) -> A
+pub fn[A] Ref::get_and_update(Self[A], (A) -> A raise?) -> A raise?
+pub fn[A, B] Ref::modify(Self[A], (A) -> (B, A) raise?) -> B raise?
+pub fn[A] Ref::new(A) -> Self[A]
+pub fn[A] Ref::set(Self[A], A) -> Unit
+pub fn[A] Ref::update(Self[A], (A) -> A raise?) -> Unit raise?
+pub fn[A] Ref::update_and_get(Self[A], (A) -> A raise?) -> A raise?
+
+pub struct SubscriptionRef[A] {
+  // private fields
+}
+pub fn[A] SubscriptionRef::get(Self[A]) -> A
+pub async fn[A, B, E] SubscriptionRef::modify_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A), E]) -> @Concurrent.Outcome[B, E] noraise
+pub fn[A] SubscriptionRef::new(A) -> Self[A]
+pub async fn[A] SubscriptionRef::set_async(Self[A], A) -> Bool noraise
+pub fn[A] SubscriptionRef::subscribe(Self[A]) -> PubSubSubscription[A]
+pub fn[A] SubscriptionRef::subscribe_scoped(Self[A], @Async.AsyncScope) -> Result[PubSubSubscription[A], String]
+pub fn[A] SubscriptionRef::subscriber_count(Self[A]) -> Int32
+pub async fn[A, E] SubscriptionRef::update_async(Self[A], async (A) -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+
+// Type aliases
+
+// Traits
