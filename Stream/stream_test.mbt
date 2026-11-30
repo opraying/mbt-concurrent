@@ -478,7 +478,7 @@ async test "error recovery: map_error, catch_all, or_else preserve defects" {
     .run_collect()
   assert_eq(fallback, @Concurrent.Outcome::Success([7, 8]))
 
-  // catch_all MUST NOT swallow defects!
+  // catch_all MUST NOT swallow defects (even when combined with a Fail in Cause)!
   let dying : @Stream.Stream[Int32, String] = @Stream.Stream::die(
     "invariant broken",
   )
@@ -486,6 +486,35 @@ async test "error recovery: map_error, catch_all, or_else preserve defects" {
     .catch_all(_e => @Stream.Stream::succeed(0))
     .run_collect()
   assert_true(defect_not_caught.is_defect())
+
+  let recover_called : Ref[Bool] = { val: false, }
+  let combined_cause : @Concurrent.Cause[String] = @Concurrent.Cause::fail("e").combine(
+    @Concurrent.Cause::die({ message: "combined-defect", location: "test", }),
+  )
+  let combined_out : @Concurrent.Outcome[Array[Int32], String] = @Stream.Stream::fail_cause(
+      combined_cause,
+    )
+    .catch_all(_e => {
+      recover_called.val = true
+      @Stream.Stream::succeed(0)
+    })
+    .run_collect()
+  assert_false(recover_called.val)
+  assert_true(combined_out.is_defect())
+
+  let combined_int : @Concurrent.Cause[String] = @Concurrent.Cause::fail("e").combine(
+    @Concurrent.Cause::interrupt(UserRequested("combined-cancel")),
+  )
+  let combined_int_out : @Concurrent.Outcome[Array[Int32], String] = @Stream.Stream::fail_cause(
+      combined_int,
+    )
+    .catch_all(_e => {
+      recover_called.val = true
+      @Stream.Stream::succeed(0)
+    })
+    .run_collect()
+  assert_false(recover_called.val)
+  assert_true(combined_int_out.is_interrupted())
 }
 
 ///|
@@ -676,4 +705,44 @@ async test "merge_all failure cancels sibling producers and map_async + take can
   assert_eq(ma_out, @Concurrent.Outcome::Success([1, 2]))
   assert_eq(workers_active.val, 0)
   assert_true(upstream_finalized.val)
+
+  // map_async(unordered=true) worker failure reports non-Succeeded ExitStatus to upstream on_exit
+  let observed_exit : Ref[@Concurrent.ExitStatus?] = { val: None, }
+  let unord_fail : @Concurrent.Outcome[Array[Int32], String] = @Stream.Stream::unfold_async(
+      1,
+      n => {
+        if n > 1 {
+          @async.sleep(10)
+        }
+        if n <= 10 {
+          @Concurrent.Outcome::Success(Some((n, n + 1)))
+        } else {
+          @Concurrent.Outcome::Success(None)
+        }
+      },
+    )
+    .on_exit(status => {
+      observed_exit.val = Some(status)
+      Ok(())
+    })
+    .map_async(
+      n => {
+        if n == 1 {
+          @async.sleep(15)
+          @Concurrent.Outcome::Failure("worker-boom")
+        } else {
+          @async.sleep(200)
+          @Concurrent.Outcome::Success(n)
+        }
+      },
+      max_concurrency=2,
+      unordered=true,
+    )
+    .run_collect()
+  assert_eq(unord_fail.primary_error(), Some("worker-boom"))
+  match observed_exit.val {
+    Some(Succeeded) | None =>
+      abort("expected non-Succeeded ExitStatus on unordered map_async failure")
+    Some(_) => ()
+  }
 }

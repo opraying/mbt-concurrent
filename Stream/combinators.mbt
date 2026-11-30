@@ -286,9 +286,11 @@ pub fn[A, B, E] Stream::map_async(
               let up_pull = self.to_pull(up_scope, work_group)
               for ;; {
                 if stopped.val || halted.val || @async.is_being_cancelled() {
-                  up_exit.val = Interrupted(
-                    UserRequested("map_async unordered cancelled"),
-                  )
+                  if up_exit.val is Succeeded {
+                    up_exit.val = Interrupted(
+                      UserRequested("map_async unordered cancelled"),
+                    )
+                  }
                   break
                 }
                 match up_pull.next() {
@@ -347,6 +349,7 @@ pub fn[A, B, E] Stream::map_async(
                           other =>
                             if !halted.val {
                               halted.val = true
+                              up_exit.val = other.exit_status()
                               let _ = @async.handle_cancellation(() => {
                                 out_q.put(Halt(other.to_cause()))
                               }) catch {
@@ -394,7 +397,7 @@ pub fn[A, B, E] Stream::map_async(
             }) catch {
               _ => Some(())
             }
-            if inner is None {
+            if inner is None && up_exit.val is Succeeded {
               up_exit.val = Interrupted(
                 UserRequested("map_async unordered cancelled"),
               )
@@ -1987,6 +1990,10 @@ pub fn[A, E, E2] Stream::catch_all(
                     5000,
                   ),
                 )
+                if cause.has_interrupt() || !cause.all_defects().is_empty() {
+                  done.val = true
+                  return Halt(recast_non_fail_cause(cause))
+                }
                 match cause.first_failure() {
                   Some(e) =>
                     match scope.fork() {
