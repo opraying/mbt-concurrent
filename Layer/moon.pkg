@@ -1,0 +1,17 @@
+// Pure-MoonBit zero-FFI dependency injection: Universal-Slot ServiceTag[S] & Context,
+// singleflight MemoMap DAG deduplication, and exit-aware scoped Layer[E] composition.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+}
+
+supported_targets = "native+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+  ],
+)
