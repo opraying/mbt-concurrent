@@ -19,6 +19,7 @@ pub struct TxRef[T] {
   priv mut version : UInt64
   priv staged : Map[UInt64, T]
   priv waiters : Map[UInt64, () -> Unit]
+  priv mut on_waiters_empty : (() -> Unit)?
 }
 
 ///|
@@ -26,7 +27,14 @@ pub struct TxRef[T] {
 pub fn[T] TxRef::new(initial : T) -> TxRef[T] {
   let id = next_tx_ref_id.val
   next_tx_ref_id.val = id + 1UL
-  { id, value: initial, version: 0UL, staged: Map([]), waiters: Map([]), }
+  {
+    id,
+    value: initial,
+    version: 0UL,
+    staged: Map([]),
+    waiters: Map([]),
+    on_waiters_empty: None,
+  }
 }
 
 ///|
@@ -61,6 +69,17 @@ fn[T] TxRef::notify_waiters(self : TxRef[T]) -> Unit {
 }
 
 ///|
+fn[T] TxRef::set_on_waiters_empty(self : TxRef[T], cb : () -> Unit) -> Unit {
+  self.on_waiters_empty = Some(cb)
+}
+
+///|
+fn[T] TxRef::bump_and_notify(self : TxRef[T]) -> Unit {
+  self.version = self.version + 1UL
+  self.notify_waiters()
+}
+
+///|
 priv struct TxReadCheck {
   ref_id : UInt64
   validate : () -> Bool
@@ -70,6 +89,7 @@ priv struct TxReadCheck {
 ///|
 priv struct TxWriteOp {
   apply : () -> Unit
+  notify : () -> Unit
   merge_into : (TxJournal) -> Unit
 }
 
@@ -158,7 +178,17 @@ fn[T] TxJournal::record_read(self : TxJournal, tref : TxRef[T]) -> Unit {
         let wid = next_tx_waiter_id.val
         next_tx_waiter_id.val = wid + 1UL
         tref.waiters[wid] = on_change
-        () => ignore(tref.waiters.remove(wid))
+        () => {
+          if tref.waiters.get(wid) is Some(_) {
+            ignore(tref.waiters.remove(wid))
+            if tref.waiters.is_empty() {
+              match tref.on_waiters_empty {
+                Some(cb) => cb()
+                None => ()
+              }
+            }
+          }
+        }
       },
     })
   }
@@ -199,11 +229,11 @@ pub fn[T] TxJournal::set(
           Some(final_val) => {
             tref.value = final_val
             tref.version = tref.version + 1UL
-            tref.notify_waiters()
           }
           None => ()
         }
       },
+      notify: () => tref.notify_waiters(),
       merge_into: parent_tx => {
         match tref.staged.get(my_tx_id) {
           Some(final_val) => parent_tx.set(tref, final_val)
@@ -300,6 +330,7 @@ pub fn RetryWatch::subscribe(
   let fired : Ref[Bool] = { val: false, }
   let unsubs : Array[() -> Unit] = []
   let unsub_all = () => {
+    fired.val = true
     for u in unsubs {
       u()
     }
@@ -307,7 +338,6 @@ pub fn RetryWatch::subscribe(
   }
   let trigger = () => {
     if !fired.val {
-      fired.val = true
       unsub_all()
       on_change()
     }
@@ -344,13 +374,19 @@ fn[A] exec_tx_journal_raising(
   body : (TxJournal) -> A raise?,
 ) -> (TxStatus[A], RetryWatch) raise? {
   active_tx_stack.push(journal)
-  defer {
-    ignore(active_tx_stack.pop())
-    for c in journal.cleanups {
-      (c.cleanup)()
+  let mut cleaned = false
+  let cleanup_now = () => {
+    if !cleaned {
+      cleaned = true
+      ignore(active_tx_stack.pop())
+      for c in journal.cleanups {
+        (c.cleanup)()
+      }
     }
   }
+  defer cleanup_now()
   let result = body(journal)
+  let mut notify_top_level = false
   let status : TxStatus[A] = if journal.aborted {
     Aborted
   } else if journal.retry_requested {
@@ -378,9 +414,16 @@ fn[A] exec_tx_journal_raising(
           for w in journal.writes {
             (w.apply)()
           }
+          notify_top_level = true
           Committed(result)
         }
       }
+    }
+  }
+  if notify_top_level {
+    cleanup_now()
+    for w in journal.writes {
+      (w.notify)()
     }
   }
   let registrars : Array[(() -> Unit) -> () -> Unit] = []
@@ -397,9 +440,10 @@ fn[A] exec_tx_journal_raising(
 ///|
 /// Execute transactional choice (`or_else`) returning both `TxStatus[A]` and a
 /// `RetryWatch`: runs `left` in a nested savepoint; if `left` returns `Retry`,
-/// rolls back `left` cleanly and runs `right`. If both branches return `Retry`,
-/// merges both `RetryWatch`es (and merges both read sets into any enclosing
-/// transaction) so callers wake when ANY `TxRef` read by either branch commits.
+/// rolls back `left` cleanly and runs `right` (validating both branches' read
+/// sets on commit). If both branches return `Retry`, merges both `RetryWatch`es
+/// (and merges both read sets into any enclosing transaction) so callers wake
+/// when ANY `TxRef` read by either branch commits.
 pub fn[A] or_else_watch(
   left : (TxJournal) -> A,
   right : (TxJournal) -> A,
@@ -414,24 +458,19 @@ pub fn[A] or_else_watch(
   match left_status {
     Retry => {
       let right_journal = TxJournal::new_with_parent(parent)
+      right_journal.merge_reads_from(left_journal.reads)
       let (right_status, right_watch) = exec_tx_journal_raising(
         right_journal, right,
       )
       match right_status {
-        Committed(v) => {
-          if parent is Some(parent_tx) {
-            parent_tx.merge_reads_from(left_journal.reads)
-          }
-          (Committed(v), right_watch)
-        }
+        Committed(v) => (Committed(v), right_watch)
         Aborted => (Aborted, right_watch)
-        Conflict => (Conflict, left_watch.combine(right_watch))
+        Conflict => (Conflict, right_watch)
         Retry => {
           if parent is Some(parent_tx) {
-            parent_tx.merge_reads_from(left_journal.reads)
             parent_tx.merge_reads_from(right_journal.reads)
           }
-          (Retry, left_watch.combine(right_watch))
+          (Retry, right_watch)
         }
       }
     }
@@ -970,8 +1009,11 @@ pub fn[A] TxQueue::take_between(
   min : Int32,
   max : Int32,
 ) -> Array[A] {
-  if min <= 0 || max <= 0 || min > max {
+  if max <= 0 || min > max {
     return []
+  }
+  if min <= 0 {
+    return self.take_up_to(tx, max)
   }
   let cur = tx.get(self.items)
   if cur.size < min {

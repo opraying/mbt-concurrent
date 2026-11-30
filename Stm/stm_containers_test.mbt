@@ -756,3 +756,147 @@ test "Stm TxReentrantLock RW semantics, reentrancy, and writer-starvation avoida
   assert_eq(@Stm.run_tx(tx => lock.locked(tx)), @Stm.TxStatus::Committed(false))
   assert_eq(@Stm.active_tx_depth(), 0)
 }
+
+///|
+test "Stm adversarial commit atomicity, sibling unsubscribe, or_else conflict, take_between min=0, and cancelled-writer read wakeup" {
+  // 1. Atomic multi-ref commit & active_tx_depth() == 0 during notify_waiters
+  let ra = @Stm.TxRef::new(0)
+  let rb = @Stm.TxRef::new(0)
+  let (_, watch_a) = @Stm.run_tx_watch(tx => {
+    ignore(tx.get(ra))
+    tx.retry_tx()
+  })
+  let observed_a : Ref[Int32] = { val: -1, }
+  let observed_b : Ref[Int32] = { val: -1, }
+  let observed_depth : Ref[Int32] = { val: -1, }
+  let nested_tx_ok : Ref[Bool] = { val: false, }
+  let unsub_a = watch_a.subscribe(() => {
+    observed_a.val = ra.unsafe_get()
+    observed_b.val = rb.unsafe_get()
+    observed_depth.val = @Stm.active_tx_depth()
+    let fresh = @Stm.run_tx(tx => tx.get(ra) + tx.get(rb))
+    nested_tx_ok.val = fresh == @Stm.TxStatus::Committed(30)
+  })
+  assert_eq(
+    @Stm.run_tx(tx => {
+      tx.set(ra, 10)
+      tx.set(rb, 20)
+    }),
+    @Stm.TxStatus::Committed(()),
+  )
+  assert_eq(observed_a.val, 10)
+  assert_eq(observed_b.val, 20)
+  assert_eq(observed_depth.val, 0)
+  assert_true(nested_tx_ok.val)
+  unsub_a()
+
+  // 2. Sibling RetryWatch unsubscribed inside another waiter callback must NOT fire
+  let shared = @Stm.TxRef::new(0)
+  let (_, w1) = @Stm.run_tx_watch(tx => {
+    ignore(tx.get(shared))
+    tx.retry_tx()
+  })
+  let (_, w2) = @Stm.run_tx_watch(tx => {
+    ignore(tx.get(shared))
+    tx.retry_tx()
+  })
+  let fired1 : Ref[Int32] = { val: 0, }
+  let fired2 : Ref[Int32] = { val: 0, }
+  let unsub2_holder : Ref[() -> Unit] = { val: () => (), }
+  let unsub1 = w1.subscribe(() => {
+    fired1.val = fired1.val + 1
+    (unsub2_holder.val)()
+  })
+  let unsub2 = w2.subscribe(() => fired2.val = fired2.val + 1)
+  unsub2_holder.val = unsub2
+  ignore(@Stm.run_tx(tx => tx.set(shared, 1)))
+  assert_eq(fired1.val, 1)
+  assert_eq(fired2.val, 0)
+  assert_eq(shared.waiter_count(), 0)
+  unsub1()
+  unsub2()
+
+  // 3. Top-level or_else_watch validates left's read set when right attempts commit
+  let left_ref = @Stm.TxRef::new(0)
+  let right_ref = @Stm.TxRef::new(0)
+  let (oe_st, _) = @Stm.or_else_watch(
+    tx => {
+      if tx.get(left_ref) == 0 {
+        tx.retry_tx()
+      }
+      "left"
+    },
+    tx => {
+      // Concurrent writer invalidates left_ref before right commits!
+      ignore(@Stm.run_tx_isolated(other => other.set(left_ref, 1)))
+      tx.set(right_ref, 42)
+      "right"
+    },
+  )
+  assert_eq(oe_st, @Stm.TxStatus::Conflict)
+  assert_eq(right_ref.unsafe_get(), 0)
+  assert_eq(right_ref.version(), 0UL)
+
+  // 4. TxQueue::take_between with min == 0 and max > 0 takes available items without retrying
+  let tq : @Stm.TxQueue[Int32] = @Stm.TxQueue::unbounded()
+  assert_eq(
+    @Stm.run_tx(tx => tq.take_between(tx, 0, 3)),
+    @Stm.TxStatus::Committed([]),
+  )
+  ignore(@Stm.run_tx(tx => tq.offer_all(tx, [10, 20, 30, 40][:])))
+  assert_eq(
+    @Stm.run_tx(tx => tq.take_between(tx, 0, 2)),
+    @Stm.TxStatus::Committed([10, 20]),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => tq.take_between(tx, 3, 2)),
+    @Stm.TxStatus::Committed([]),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => tq.take_between(tx, 0, 0)),
+    @Stm.TxStatus::Committed([]),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => tq.take_all(tx)),
+    @Stm.TxStatus::Committed([30, 40]),
+  )
+
+  // 5. TxReentrantLock: parked acquire_read RetryWatch wakes immediately when waiting
+  // writer cancels while Reader 1 still holds the read lock (zero deadlock!)
+  let rw = @Stm.TxReentrantLock::new()
+  assert_eq(
+    @Stm.run_tx(tx => rw.acquire_read(tx, owner_id=1UL)),
+    @Stm.TxStatus::Committed(true),
+  )
+  // Writer 1 parks on acquire_write
+  let (w_st, w_watch) = @Stm.run_tx_watch(tx => {
+    rw.acquire_write(tx, owner_id=2UL)
+  })
+  assert_eq(w_st, @Stm.TxStatus::Retry)
+  let w_unsub = w_watch.subscribe(() => ())
+  // Reader 2 parks on acquire_read because Writer 1 is waiting
+  let (r2_st, r2_watch) = @Stm.run_tx_watch(tx => {
+    rw.acquire_read(tx, owner_id=3UL)
+  })
+  assert_eq(r2_st, @Stm.TxStatus::Retry)
+  let r2_woke : Ref[Int32] = { val: 0, }
+  let r2_unsub = r2_watch.subscribe(() => r2_woke.val = r2_woke.val + 1)
+  assert_eq(r2_woke.val, 0)
+  // Writer 1 cancels while Reader 1 STILL holds the read lock!
+  w_unsub()
+  // Reader 2 MUST wake immediately and be able to acquire the read lock!
+  assert_eq(r2_woke.val, 1)
+  r2_unsub()
+  assert_eq(
+    @Stm.run_tx(tx => (rw.acquire_read(tx, owner_id=3UL), rw.read_locks(tx))),
+    @Stm.TxStatus::Committed((true, 2)),
+  )
+  ignore(
+    @Stm.run_tx(tx => {
+      rw.release_read(tx, owner_id=1UL)
+      rw.release_read(tx, owner_id=3UL)
+    }),
+  )
+  assert_eq(@Stm.run_tx(tx => rw.locked(tx)), @Stm.TxStatus::Committed(false))
+  assert_eq(@Stm.active_tx_depth(), 0)
+}

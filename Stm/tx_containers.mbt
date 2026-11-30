@@ -1006,12 +1006,16 @@ fn LockState::has_other_readers(self : LockState, owner : UInt64) -> Bool {
 pub struct TxReentrantLock {
   priv state : TxRef[LockState]
   priv write_gate : TxRef[UInt64]
+  priv read_gate : TxRef[UInt64]
 }
 
 ///|
 /// Create a new unlocked `TxReentrantLock`.
 pub fn TxReentrantLock::new() -> TxReentrantLock {
-  { state: TxRef::new(LockState::empty()), write_gate: TxRef::new(0UL), }
+  let write_gate = TxRef::new(0UL)
+  let read_gate = TxRef::new(0UL)
+  write_gate.set_on_waiters_empty(() => read_gate.bump_and_notify())
+  { state: TxRef::new(LockState::empty()), write_gate, read_gate, }
 }
 
 ///|
@@ -1104,6 +1108,9 @@ pub fn TxReentrantLock::acquire_read(
   if self.try_acquire_read_inner(tx, owner_id) {
     true
   } else {
+    if self.write_gate.waiter_count() > 0 {
+      ignore(tx.get(self.read_gate))
+    }
     tx.retry_tx()
     false
   }
