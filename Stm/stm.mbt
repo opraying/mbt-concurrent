@@ -1,0 +1,634 @@
+/// - **Overlay**: raii-async — Exception-safe optimistic STM (`TxRef`, `TxJournal`, `RetryWatch`, `TxQueue`, `TxSemaphore`).
+
+///|
+let next_tx_ref_id : Ref[UInt64] = { val: 1UL, }
+
+///|
+let next_tx_journal_id : Ref[UInt64] = { val: 1UL, }
+
+///|
+let next_tx_waiter_id : Ref[UInt64] = { val: 1UL, }
+
+///|
+/// Transactional mutable reference supporting optimistic read-version validation,
+/// per-transaction staged read-your-writes, nested savepoints, and one-shot commit
+/// wakeup observers for async suspending `tx_retry`.
+pub struct TxRef[T] {
+  id : UInt64
+  priv mut value : T
+  priv mut version : UInt64
+  priv staged : Map[UInt64, T]
+  priv waiters : Map[UInt64, () -> Unit]
+}
+
+///|
+/// Create a new `TxRef[T]` initialized with `initial`.
+pub fn[T] TxRef::new(initial : T) -> TxRef[T] {
+  let id = next_tx_ref_id.val
+  next_tx_ref_id.val = id + 1UL
+  { id, value: initial, version: 0UL, staged: Map([]), waiters: Map([]), }
+}
+
+///|
+/// Read the current committed value directly outside any transaction.
+pub fn[T] TxRef::unsafe_get(self : TxRef[T]) -> T {
+  self.value
+}
+
+///|
+/// Read the monotonic commit version counter of this `TxRef[T]`.
+pub fn[T] TxRef::version(self : TxRef[T]) -> UInt64 {
+  self.version
+}
+
+///|
+/// Return the number of active change-waiter subscriptions currently attached.
+pub fn[T] TxRef::waiter_count(self : TxRef[T]) -> Int32 {
+  self.waiters.length()
+}
+
+///|
+fn[T] TxRef::notify_waiters(self : TxRef[T]) -> Unit {
+  if self.waiters.is_empty() {
+    return
+  }
+  let cbs : Array[() -> Unit] = []
+  self.waiters.each((_k, cb) => cbs.push(cb))
+  self.waiters.clear()
+  for cb in cbs {
+    cb()
+  }
+}
+
+///|
+priv struct TxReadCheck {
+  ref_id : UInt64
+  validate : () -> Bool
+  register_waiter : (() -> Unit) -> () -> Unit
+}
+
+///|
+priv struct TxWriteOp {
+  apply : () -> Unit
+  merge_into : (TxJournal) -> Unit
+}
+
+///|
+priv struct TxCleanupOp {
+  cleanup : () -> Unit
+}
+
+///|
+/// Active ambient STM journal stack so nested `run_tx` calls compose cleanly as
+/// savepoints inside their enclosing transaction.
+let active_tx_stack : Array[TxJournal] = []
+
+///|
+/// Return the current depth of active ambient transactions (always `0` outside a tx).
+pub fn active_tx_depth() -> Int32 {
+  active_tx_stack.length()
+}
+
+///|
+/// Optimistic STM transaction journal validating read versions, returning staged
+/// writes on subsequent reads (including across nested savepoints), and rolling back
+/// cleanly on abort, retry, conflict, or raised error.
+pub struct TxJournal {
+  tx_id : UInt64
+  priv parent : TxJournal?
+  priv reads : Array[TxReadCheck]
+  priv writes : Array[TxWriteOp]
+  priv cleanups : Array[TxCleanupOp]
+  priv read_seen : Map[UInt64, Bool]
+  priv written_seen : Map[UInt64, Bool]
+  priv staged_ids : Array[UInt64]
+  mut aborted : Bool
+  mut retry_requested : Bool
+}
+
+///|
+/// Create a standalone `TxJournal` with no parent transaction.
+pub fn TxJournal::new() -> TxJournal {
+  TxJournal::new_with_parent(None)
+}
+
+///|
+fn TxJournal::new_with_parent(parent : TxJournal?) -> TxJournal {
+  let tid = next_tx_journal_id.val
+  next_tx_journal_id.val = tid + 1UL
+  {
+    tx_id: tid,
+    parent,
+    reads: [],
+    writes: [],
+    cleanups: [],
+    read_seen: Map([]),
+    written_seen: Map([]),
+    staged_ids: [],
+    aborted: false,
+    retry_requested: false,
+  }
+}
+
+///|
+fn[T] TxJournal::lookup_staged(self : TxJournal, tref : TxRef[T]) -> T? {
+  match tref.staged.get(self.tx_id) {
+    Some(v) => Some(v)
+    None =>
+      match self.parent {
+        Some(p) => p.lookup_staged(tref)
+        None => None
+      }
+  }
+}
+
+///|
+fn[T] TxJournal::record_read(self : TxJournal, tref : TxRef[T]) -> Unit {
+  if self.read_seen.get(tref.id) is None {
+    let snap_ver = tref.version
+    self.read_seen[tref.id] = true
+    self.reads.push({
+      ref_id: tref.id,
+      validate: () => tref.version == snap_ver,
+      register_waiter: on_change => {
+        if tref.version != snap_ver {
+          on_change()
+          return () => ()
+        }
+        let wid = next_tx_waiter_id.val
+        next_tx_waiter_id.val = wid + 1UL
+        tref.waiters[wid] = on_change
+        () => ignore(tref.waiters.remove(wid))
+      },
+    })
+  }
+}
+
+///|
+/// Read a `TxRef[T]` within the transaction: returns the transaction's (or enclosing
+/// parent transaction's) latest staged value if previously written, otherwise reads
+/// the committed value and records its observed version for optimistic validation.
+pub fn[T] TxJournal::get(self : TxJournal, tref : TxRef[T]) -> T {
+  match self.lookup_staged(tref) {
+    Some(staged_val) => staged_val
+    None => {
+      self.record_read(tref)
+      tref.value
+    }
+  }
+}
+
+///|
+/// Stage a write to `TxRef[T]` (immediately visible to subsequent `get(tref)` calls
+/// in this transaction and nested child transactions, and committed ONLY when the
+/// outermost transaction succeeds).
+pub fn[T] TxJournal::set(
+  self : TxJournal,
+  tref : TxRef[T],
+  new_value : T,
+) -> Unit {
+  let my_tx_id = self.tx_id
+  self.record_read(tref)
+  tref.staged[my_tx_id] = new_value
+  if self.written_seen.get(tref.id) is None {
+    self.written_seen[tref.id] = true
+    self.staged_ids.push(tref.id)
+    self.writes.push({
+      apply: () => {
+        match tref.staged.get(my_tx_id) {
+          Some(final_val) => {
+            tref.value = final_val
+            tref.version = tref.version + 1UL
+            tref.notify_waiters()
+          }
+          None => ()
+        }
+      },
+      merge_into: parent_tx => {
+        match tref.staged.get(my_tx_id) {
+          Some(final_val) => parent_tx.set(tref, final_val)
+          None => ()
+        }
+      },
+    })
+    self.cleanups.push({ cleanup: () => ignore(tref.staged.remove(my_tx_id)), })
+  }
+}
+
+///|
+/// Read-modify-write helper inside an STM transaction.
+pub fn[T] TxJournal::update(
+  self : TxJournal,
+  tref : TxRef[T],
+  f : (T) -> T,
+) -> T {
+  let next = f(self.get(tref))
+  self.set(tref, next)
+  next
+}
+
+///|
+/// Request rollback of the transaction (zero staged writes are applied;
+/// `run_tx_with_retry` does NOT retry an explicit abort).
+pub fn TxJournal::abort_tx(self : TxJournal) -> Unit {
+  self.aborted = true
+}
+
+///|
+/// Request STM retry (`tx_retry`): rolls back all staged writes cleanly and
+/// signals `Retry` so retry runners (including suspending `Async::atomically`)
+/// can re-execute once any read `TxRef` changes.
+pub fn TxJournal::retry_tx(self : TxJournal) -> Unit {
+  self.retry_requested = true
+}
+
+///|
+/// Outcome status of a single optimistic STM transaction attempt.
+#derive(Eq, @debug.Debug)
+pub(all) enum TxStatus[A] {
+  Committed(A)
+  Conflict
+  Aborted
+  Retry
+}
+
+///|
+pub impl[A : @debug.Debug] Show for TxStatus[A] with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend TxStatus with Show::{output}
+
+///|
+/// Change-subscription handle capturing every `TxRef` read during a retried or
+/// conflicted transaction attempt. Used by `Async::atomically` to suspend fibers
+/// without busy-polling until any read `TxRef` commits a new version.
+pub struct RetryWatch {
+  priv registrars : Array[(() -> Unit) -> () -> Unit]
+}
+
+///|
+/// Return `true` when zero `TxRef`s were read during the transaction attempt.
+pub fn RetryWatch::is_empty(self : RetryWatch) -> Bool {
+  self.registrars.is_empty()
+}
+
+///|
+/// Subscribe `on_change` to fire (at most once per change) when any read `TxRef`
+/// commits a new version. If any read `TxRef` has already changed since the snapshot,
+/// `on_change` fires immediately. Returns an idempotent unsubscribe closure.
+pub fn RetryWatch::subscribe(
+  self : RetryWatch,
+  on_change : () -> Unit,
+) -> () -> Unit {
+  let fired : Ref[Bool] = { val: false, }
+  let unsubs : Array[() -> Unit] = []
+  let trigger = () => {
+    if !fired.val {
+      fired.val = true
+      on_change()
+    }
+  }
+  for reg in self.registrars {
+    if fired.val {
+      break
+    }
+    unsubs.push(reg(trigger))
+  }
+  if fired.val {
+    for u in unsubs {
+      u()
+    }
+    return () => ()
+  }
+  () => {
+    for u in unsubs {
+      u()
+    }
+  }
+}
+
+///|
+fn[A] exec_tx_journal_raising(
+  journal : TxJournal,
+  body : (TxJournal) -> A raise?,
+) -> (TxStatus[A], RetryWatch) raise? {
+  active_tx_stack.push(journal)
+  defer {
+    ignore(active_tx_stack.pop())
+    for c in journal.cleanups {
+      (c.cleanup)()
+    }
+  }
+  let result = body(journal)
+  let status : TxStatus[A] = if journal.aborted {
+    Aborted
+  } else if journal.retry_requested {
+    Retry
+  } else {
+    let mut conflict = false
+    for r in journal.reads {
+      if !(r.validate)() {
+        conflict = true
+        break
+      }
+    }
+    if conflict {
+      Conflict
+    } else {
+      match journal.parent {
+        Some(parent_tx) => {
+          for r in journal.reads {
+            if parent_tx.read_seen.get(r.ref_id) is None {
+              parent_tx.read_seen[r.ref_id] = true
+              parent_tx.reads.push(r)
+            }
+          }
+          for w in journal.writes {
+            (w.merge_into)(parent_tx)
+          }
+          Committed(result)
+        }
+        None => {
+          for w in journal.writes {
+            (w.apply)()
+          }
+          Committed(result)
+        }
+      }
+    }
+  }
+  let registrars : Array[(() -> Unit) -> () -> Unit] = []
+  match status {
+    Retry | Conflict =>
+      for r in journal.reads {
+        registrars.push(r.register_waiter)
+      }
+    _ => ()
+  }
+  (status, { registrars, })
+}
+
+///|
+/// Execute an optimistic STM transaction atomically with composable nesting.
+pub fn[A] run_tx(body : (TxJournal) -> A) -> TxStatus[A] {
+  run_tx_watch(body).0
+}
+
+///|
+/// Execute an optimistic STM transaction supporting `raise?` error polymorphism.
+/// If `body` raises, staged writes are automatically rolled back and the ambient
+/// transaction stack is popped via `defer`.
+pub fn[A] run_tx_raising(body : (TxJournal) -> A raise?) -> TxStatus[A] raise? {
+  let parent : TxJournal? = if active_tx_stack.is_empty() {
+    None
+  } else {
+    Some(active_tx_stack[active_tx_stack.length() - 1])
+  }
+  let journal = TxJournal::new_with_parent(parent)
+  exec_tx_journal_raising(journal, body).0
+}
+
+///|
+/// Execute an optimistic STM transaction returning both `TxStatus[A]` and a `RetryWatch`
+/// over all read `TxRef`s so async callers can suspend cleanly on `Retry`.
+pub fn[A] run_tx_watch(body : (TxJournal) -> A) -> (TxStatus[A], RetryWatch) {
+  let parent : TxJournal? = if active_tx_stack.is_empty() {
+    None
+  } else {
+    Some(active_tx_stack[active_tx_stack.length() - 1])
+  }
+  let journal = TxJournal::new_with_parent(parent)
+  exec_tx_journal_raising(journal, body)
+}
+
+///|
+/// Execute an independent top-level STM transaction outside any active ambient
+/// transaction (useful for simulating concurrent writers and optimistic conflict tests).
+pub fn[A] run_tx_isolated(body : (TxJournal) -> A) -> TxStatus[A] {
+  let journal = TxJournal::new_with_parent(None)
+  exec_tx_journal_raising(journal, body).0
+}
+
+///|
+/// Execute an STM transaction with bounded automatic retries on `Conflict` or `Retry`.
+/// Explicit `Aborted` stops immediately without retrying.
+pub fn[A] run_tx_with_retry(
+  max_attempts : Int32,
+  body : (TxJournal) -> A,
+  on_retry~ : (Int32) -> Unit = _ => (),
+) -> TxStatus[A] {
+  let attempts = if max_attempts <= 0 { 1 } else { max_attempts }
+  let mut last_status : TxStatus[A] = Conflict
+  for attempt in 0..<attempts {
+    match run_tx(body) {
+      Committed(v) => return Committed(v)
+      Aborted => return Aborted
+      Conflict => {
+        last_status = Conflict
+        if attempt + 1 < attempts {
+          on_retry(attempt)
+        }
+      }
+      Retry => {
+        last_status = Retry
+        if attempt + 1 < attempts {
+          on_retry(attempt)
+        }
+      }
+    }
+  }
+  last_status
+}
+
+///|
+/// Execute an STM transaction retrying according to a deterministic `Schedule` and
+/// injected `Clock` (advancing the clock by each retry delay between attempts).
+pub fn[A] run_tx_retry_scheduled(
+  schedule : @Concurrent.Schedule,
+  clock : @Concurrent.Clock,
+  body : (TxJournal) -> A,
+  on_retry~ : (Int32, Int64) -> Unit = (_attempt, _delay) => (),
+  rng_unit~ : Double = 0.5,
+) -> TxStatus[A] {
+  let mut attempt = 0
+  for ;; {
+    match run_tx(body) {
+      Committed(v) => return Committed(v)
+      Aborted => return Aborted
+      status =>
+        match schedule.delay_for(attempt, rng_unit~) {
+          None => return status
+          Some(delay_ms) => {
+            if delay_ms > 0L {
+              clock.advance_ms(delay_ms)
+            }
+            on_retry(attempt, delay_ms)
+            attempt = attempt + 1
+          }
+        }
+    }
+  }
+}
+
+///|
+/// Bounded transactional FIFO queue backed by `TxRef[Array[A]]`.
+/// Calling `take` on an empty queue or `offer` on a full queue triggers `tx.retry_tx()`.
+pub struct TxQueue[A] {
+  capacity : Int32
+  priv items : TxRef[Array[A]]
+}
+
+///|
+/// Create a new bounded `TxQueue[A]` with `capacity >= 1`.
+pub fn[A] TxQueue::new(capacity : Int32) -> TxQueue[A] {
+  let cap = if capacity <= 0 { 1 } else { capacity }
+  { capacity: cap, items: TxRef::new([]), }
+}
+
+///|
+/// Return the current number of items queued in `self` within `tx`.
+pub fn[A] TxQueue::len(self : TxQueue[A], tx : TxJournal) -> Int32 {
+  tx.get(self.items).length()
+}
+
+///|
+/// Return `true` when `self` has no items in `tx`.
+pub fn[A] TxQueue::is_empty(self : TxQueue[A], tx : TxJournal) -> Bool {
+  tx.get(self.items).is_empty()
+}
+
+///|
+/// Return `true` when `self` has reached capacity in `tx`.
+pub fn[A] TxQueue::is_full(self : TxQueue[A], tx : TxJournal) -> Bool {
+  tx.get(self.items).length() >= self.capacity
+}
+
+///|
+/// Peek the front item without removing it, returning `None` if empty.
+pub fn[A] TxQueue::peek(self : TxQueue[A], tx : TxJournal) -> A? {
+  let cur = tx.get(self.items)
+  if cur.is_empty() {
+    None
+  } else {
+    Some(cur[0])
+  }
+}
+
+///|
+/// Offer one item into the queue; calls `tx.retry_tx()` and returns `false` if full.
+pub fn[A] TxQueue::offer(self : TxQueue[A], tx : TxJournal, item : A) -> Bool {
+  let cur = tx.get(self.items)
+  if cur.length() >= self.capacity {
+    tx.retry_tx()
+    return false
+  }
+  let next = cur.copy()
+  next.push(item)
+  tx.set(self.items, next)
+  true
+}
+
+///|
+/// Atomically offer all items from `items` into the queue; calls `tx.retry_tx()`
+/// and returns `false` if remaining capacity cannot fit the whole batch.
+pub fn[A] TxQueue::offer_all(
+  self : TxQueue[A],
+  tx : TxJournal,
+  items : ArrayView[A],
+) -> Bool {
+  let cur = tx.get(self.items)
+  if cur.length() + items.length() > self.capacity {
+    tx.retry_tx()
+    return false
+  }
+  let next = cur.copy()
+  for item in items {
+    next.push(item)
+  }
+  tx.set(self.items, next)
+  true
+}
+
+///|
+/// Take the front item from the queue; calls `tx.retry_tx()` and returns `None` if empty.
+pub fn[A] TxQueue::take(self : TxQueue[A], tx : TxJournal) -> A? {
+  let cur = tx.get(self.items)
+  if cur.is_empty() {
+    tx.retry_tx()
+    return None
+  }
+  let next = cur.copy()
+  let first = next.remove(0)
+  tx.set(self.items, next)
+  Some(first)
+}
+
+///|
+/// Drain all currently queued items without retrying when empty.
+pub fn[A] TxQueue::take_all(self : TxQueue[A], tx : TxJournal) -> Array[A] {
+  let cur = tx.get(self.items)
+  if cur.is_empty() {
+    return []
+  }
+  tx.set(self.items, [])
+  cur.copy()
+}
+
+///|
+/// Transactional multi-permit semaphore backed by `TxRef[Int]`.
+/// Calling `acquire(tx, n)` when fewer than `n` permits are available triggers `tx.retry_tx()`.
+pub struct TxSemaphore {
+  max_permits : Int32
+  priv available_ref : TxRef[Int32]
+}
+
+///|
+/// Create a new `TxSemaphore` with `permits >= 0` initial permits.
+pub fn TxSemaphore::new(permits : Int32) -> TxSemaphore {
+  let p = if permits < 0 { 0 } else { permits }
+  { max_permits: p, available_ref: TxRef::new(p), }
+}
+
+///|
+/// Return the number of available permits inside `tx`.
+pub fn TxSemaphore::available(self : TxSemaphore, tx : TxJournal) -> Int32 {
+  tx.get(self.available_ref)
+}
+
+///|
+/// Acquire `n` permits transactionally; calls `tx.retry_tx()` and returns `false`
+/// if fewer than `n` permits are available.
+pub fn TxSemaphore::acquire(
+  self : TxSemaphore,
+  tx : TxJournal,
+  n : Int32,
+) -> Bool {
+  if n <= 0 {
+    return true
+  }
+  let avail = tx.get(self.available_ref)
+  if avail < n {
+    tx.retry_tx()
+    return false
+  }
+  tx.set(self.available_ref, avail - n)
+  true
+}
+
+///|
+/// Release `n` permits transactionally (clamped to `max_permits`).
+pub fn TxSemaphore::release(
+  self : TxSemaphore,
+  tx : TxJournal,
+  n : Int32,
+) -> Unit {
+  if n <= 0 {
+    return
+  }
+  let avail = tx.get(self.available_ref)
+  let next = avail + n
+  let clamped = if next > self.max_permits { self.max_permits } else { next }
+  tx.set(self.available_ref, clamped)
+}

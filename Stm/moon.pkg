@@ -1,0 +1,8 @@
+// Pure synchronous optimistic Software Transactional Memory (zero moonbitlang/core/async).
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Concurrent",
+}
+
+supported_targets = "native+js"

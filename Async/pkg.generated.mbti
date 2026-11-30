@@ -1,0 +1,142 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Async"
+
+import {
+  "moonbitlang/core/async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Stm",
+}
+
+// Values
+pub async fn[A] atomically((@Stm.TxJournal) -> A, max_conflicts? : Int32) -> @Concurrent.Outcome[A, String] noraise
+
+pub async fn[R, A, E] bracket_protected(String, Int32, async () -> @Concurrent.Outcome[R, E], async (R) -> Result[Unit, String], async (R) -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+
+pub async fn[R, A, E] bracket_protected_with_cause(String, Int32, async () -> @Concurrent.Outcome[R, E], async (R) -> Result[Unit, String], async (R) -> @Concurrent.Outcome[A, E]) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
+
+pub async fn[A, E] race_outcomes(ArrayView[(String, async () -> @Concurrent.Outcome[A, E])]) -> (String, @Concurrent.Outcome[A, E]) noraise
+
+pub async fn[A, E] run_fail_fast_outcomes(ArrayView[(String, async () -> @Concurrent.Outcome[A, E])]) -> @Concurrent.Outcome[Array[A], E] noraise
+
+pub async fn[A, E] run_speculative_wave(ArrayView[async () -> @Concurrent.Outcome[A, E]]) -> Array[@Concurrent.Outcome[A, E]] noraise
+
+pub async fn[A, E] with_async_scope(@Concurrent.FinalizerStrategy, Int32, async (AsyncScope) -> @Concurrent.Outcome[A, E]) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
+
+// Errors
+
+// Types and methods
+pub struct AsyncFinalizer {
+  resource : String
+  release : async (@Concurrent.ExitStatus) -> Result[Unit, String]
+}
+
+pub struct AsyncScope {
+  // private fields
+}
+pub async fn[R, E] AsyncScope::acquire_release(Self, String, async () -> @Concurrent.Outcome[R, E], async (R, @Concurrent.ExitStatus) -> Result[Unit, String], cleanup_timeout_ms? : Int32) -> @Concurrent.Outcome[R, E] noraise
+pub fn AsyncScope::add_finalizer(Self, String, async (@Concurrent.ExitStatus) -> Result[Unit, String]) -> Result[Unit, String]
+pub async fn AsyncScope::add_finalizer_or_run(Self, String, async (@Concurrent.ExitStatus) -> Result[Unit, String], cleanup_timeout_ms? : Int32) -> Result[Unit, @Concurrent.CleanupFailure] noraise
+pub async fn AsyncScope::close_parallel(Self, @Concurrent.ExitStatus, Int32) -> Array[@Concurrent.CleanupFailure] noraise
+pub async fn AsyncScope::close_sequential(Self, @Concurrent.ExitStatus, Int32) -> Array[@Concurrent.CleanupFailure] noraise
+pub fn AsyncScope::fork(Self) -> Result[Self, String]
+pub fn AsyncScope::is_closed(Self) -> Bool
+pub fn AsyncScope::late_cleanup_failures(Self) -> Array[@Concurrent.CleanupFailure]
+pub fn AsyncScope::new() -> Self
+
+pub struct Deferred[A, E] {
+  // private fields
+}
+pub fn[A, E] Deferred::complete(Self[A, E], @Concurrent.Exit[A, E]) -> Bool
+pub fn[A, E] Deferred::fail(Self[A, E], E) -> Bool
+pub fn[A, E] Deferred::fail_cause(Self[A, E], @Concurrent.Cause[E]) -> Bool
+pub fn[A, E] Deferred::interrupt(Self[A, E], @Concurrent.CancelReason) -> Bool
+pub fn[A, E] Deferred::is_done(Self[A, E]) -> Bool
+pub fn[A, E] Deferred::new() -> Self[A, E]
+pub fn[A, E] Deferred::poll(Self[A, E]) -> @Concurrent.Exit[A, E]?
+pub fn[A, E] Deferred::succeed(Self[A, E], A) -> Bool
+pub async fn[A, E] Deferred::wait(Self[A, E]) -> @Concurrent.Exit[A, E] noraise
+
+pub struct FiberHandle[A, E] {
+  // private fields
+}
+pub async fn[A, E] FiberHandle::await_idle(Self[A, E]) -> Bool noraise
+pub fn[A, E] FiberHandle::cancel(Self[A, E]) -> Bool
+pub async fn[A, E] FiberHandle::cancel_and_wait(Self[A, E]) -> Bool noraise
+pub fn[A, E] FiberHandle::in_flight_count(Self[A, E]) -> Int32
+pub fn[A, E] FiberHandle::is_active(Self[A, E]) -> Bool
+pub fn[A, E] FiberHandle::new() -> Self[A, E]
+pub async fn[A, E] FiberHandle::run(Self[A, E], @async.TaskGroup, async () -> @Concurrent.Outcome[A, E], wait_previous? : Bool) -> @async.Task[@Concurrent.Outcome[A, E]] noraise
+
+pub struct FiberMap[K, A, E] {
+  // private fields
+}
+pub async fn[K, A, E] FiberMap::await_empty(Self[K, A, E]) -> Bool noraise
+pub fn[K : Eq + Hash, A, E] FiberMap::clear(Self[K, A, E]) -> Int32
+pub fn[K : Eq + Hash, A, E] FiberMap::contains(Self[K, A, E], K) -> Bool
+pub fn[K, A, E] FiberMap::in_flight_count(Self[K, A, E]) -> Int32
+pub fn[K : Eq + Hash, A, E] FiberMap::new() -> Self[K, A, E]
+pub fn[K : Eq + Hash, A, E] FiberMap::remove(Self[K, A, E], K) -> Bool
+pub async fn[K : Eq + Hash, A, E] FiberMap::remove_and_wait(Self[K, A, E], K) -> Bool noraise
+pub async fn[K : Eq + Hash, A, E] FiberMap::run(Self[K, A, E], @async.TaskGroup, K, async () -> @Concurrent.Outcome[A, E], wait_previous? : Bool) -> @async.Task[@Concurrent.Outcome[A, E]] noraise
+pub fn[K, A, E] FiberMap::size(Self[K, A, E]) -> Int32
+
+pub struct FiberSet[A, E] {
+  // private fields
+}
+pub async fn[A, E] FiberSet::await_empty(Self[A, E]) -> Bool noraise
+pub fn[A, E] FiberSet::clear(Self[A, E]) -> Int32
+pub fn[A, E] FiberSet::in_flight_count(Self[A, E]) -> Int32
+pub fn[A, E] FiberSet::new() -> Self[A, E]
+pub fn[A, E] FiberSet::run(Self[A, E], @async.TaskGroup, async () -> @Concurrent.Outcome[A, E]) -> @async.Task[@Concurrent.Outcome[A, E]]
+pub fn[A, E] FiberSet::size(Self[A, E]) -> Int32
+
+pub struct Latch {
+  // private fields
+}
+pub fn Latch::close(Self) -> Bool
+pub fn Latch::is_open(Self) -> Bool
+pub fn Latch::new(initial_open? : Bool) -> Self
+pub fn Latch::open(Self) -> Bool
+pub fn Latch::release(Self) -> Unit
+pub async fn Latch::when_open(Self) -> Bool noraise
+
+pub struct MultiSemaphore {
+  // private fields
+}
+pub async fn MultiSemaphore::acquire(Self, Int32) -> Bool noraise
+pub fn MultiSemaphore::available_permits(Self) -> Int32
+pub fn MultiSemaphore::new(Int32) -> Self
+pub fn MultiSemaphore::release(Self, Int32) -> Unit
+pub fn MultiSemaphore::resize(Self, Int32) -> Unit
+pub fn MultiSemaphore::try_acquire(Self, Int32) -> Bool
+pub async fn[A, E] MultiSemaphore::with_permits(Self, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[A, E] MultiSemaphore::with_permits_if_available(Self, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise
+
+pub struct PubSub[A] {
+  // private fields
+}
+pub fn[A] PubSub::close(Self[A]) -> Unit
+pub fn[A] PubSub::new(buffer_capacity? : Int32) -> Self[A]
+pub fn[A] PubSub::publish(Self[A], A) -> Int32
+pub fn[A] PubSub::publish_all(Self[A], ArrayView[A]) -> Int32
+pub fn[A] PubSub::subscribe(Self[A]) -> Subscription[A]
+pub fn[A] PubSub::subscriber_count(Self[A]) -> Int32
+
+pub struct Subscription[A] {
+  // private fields
+}
+pub async fn[A] Subscription::recv(Self[A]) -> A? noraise
+pub fn[A] Subscription::try_recv(Self[A]) -> A?
+pub fn[A] Subscription::unsubscribe(Self[A]) -> Unit
+
+pub struct SynchronizedRef[A] {
+  // private fields
+}
+pub fn[A] SynchronizedRef::get(Self[A]) -> A
+pub async fn[A, B, E] SynchronizedRef::modify_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A), E]) -> @Concurrent.Outcome[B, E] noraise
+pub fn[A] SynchronizedRef::new(A) -> Self[A]
+pub async fn[A, E] SynchronizedRef::update_async(Self[A], async (A) -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+
+// Type aliases
+
+// Traits

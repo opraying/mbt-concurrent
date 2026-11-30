@@ -1,0 +1,14 @@
+import {
+  "moonbitlang/core/async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Stm",
+  "opraying/concurrent/Async",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "native+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)

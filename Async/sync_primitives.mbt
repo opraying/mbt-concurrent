@@ -1,0 +1,653 @@
+/// - **Overlay**: raii-async — Async synchronization (`Deferred`, epoch `Latch`, queued `MultiSemaphore`, `SynchronizedRef`, `PubSub`, and suspending `atomically` STM).
+
+///|
+/// One-shot async promise settling to a lossless `@Concurrent.Exit[A, E]`.
+pub struct Deferred[A, E] {
+  priv mut state : @Concurrent.Exit[A, E]?
+  priv cond : @cond_var.Cond
+}
+
+///|
+/// Create a new unsettled `Deferred[A, E]`.
+pub fn[A, E] Deferred::new() -> Deferred[A, E] {
+  { state: None, cond: @cond_var.Cond(), }
+}
+
+///|
+/// Complete this `Deferred` with `exit`. Returns `true` if this call settled it,
+/// or `false` if already completed.
+pub fn[A, E] Deferred::complete(
+  self : Deferred[A, E],
+  exit : @Concurrent.Exit[A, E],
+) -> Bool {
+  if self.state is Some(_) {
+    return false
+  }
+  self.state = Some(exit)
+  self.cond.broadcast()
+  true
+}
+
+///|
+/// Complete this `Deferred` with `ExitSuccess(value)`.
+pub fn[A, E] Deferred::succeed(self : Deferred[A, E], value : A) -> Bool {
+  self.complete(ExitSuccess(value))
+}
+
+///|
+/// Complete this `Deferred` with a typed domain failure `err`.
+pub fn[A, E] Deferred::fail(self : Deferred[A, E], err : E) -> Bool {
+  self.complete(ExitFailure(@Concurrent.Cause::fail(err)))
+}
+
+///|
+/// Complete this `Deferred` with a lossless `Cause[E]`.
+pub fn[A, E] Deferred::fail_cause(
+  self : Deferred[A, E],
+  cause : @Concurrent.Cause[E],
+) -> Bool {
+  self.complete(ExitFailure(cause))
+}
+
+///|
+/// Complete this `Deferred` with an interruption reason.
+pub fn[A, E] Deferred::interrupt(
+  self : Deferred[A, E],
+  reason : @Concurrent.CancelReason,
+) -> Bool {
+  self.complete(ExitFailure(@Concurrent.Cause::interrupt(reason)))
+}
+
+///|
+/// Non-blocking poll returning `Some(exit)` if settled, or `None` if pending.
+pub fn[A, E] Deferred::poll(self : Deferred[A, E]) -> @Concurrent.Exit[A, E]? {
+  self.state
+}
+
+///|
+/// Return `true` when this `Deferred` has already settled.
+pub fn[A, E] Deferred::is_done(self : Deferred[A, E]) -> Bool {
+  self.state is Some(_)
+}
+
+///|
+/// Suspend (cancellably) until this `Deferred` settles, returning its `Exit[A, E]`.
+pub async fn[A, E] Deferred::wait(
+  self : Deferred[A, E],
+) -> @Concurrent.Exit[A, E] noraise {
+  for ;; {
+    match self.state {
+      Some(exit) => return exit
+      None => {
+        let w = @async.handle_cancellation(() => self.cond.wait()) catch {
+          _ => None
+        }
+        if w is None {
+          return ExitFailure(
+            @Concurrent.Cause::interrupt(
+              UserRequested("deferred wait cancelled"),
+            ),
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+/// Reusable async gate supporting permanent `open`, `close`, and epoch-counted
+/// one-shot `release` without spurious wakeup leaks.
+pub struct Latch {
+  priv mut opened : Bool
+  priv mut release_epoch : UInt64
+  priv cond : @cond_var.Cond
+}
+
+///|
+/// Create a new `Latch` (closed by default).
+pub fn Latch::new(initial_open~ : Bool = false) -> Latch {
+  { opened: initial_open, release_epoch: 0UL, cond: @cond_var.Cond(), }
+}
+
+///|
+/// Return `true` if the latch is currently open.
+pub fn Latch::is_open(self : Latch) -> Bool {
+  self.opened
+}
+
+///|
+/// Permanently open the latch and wake all parked tasks. Returns `true` if state changed.
+pub fn Latch::open(self : Latch) -> Bool {
+  let prev = self.opened
+  self.opened = true
+  self.cond.broadcast()
+  !prev
+}
+
+///|
+/// Close the latch so subsequent `when_open` calls park until opened or released.
+pub fn Latch::close(self : Latch) -> Bool {
+  let prev = self.opened
+  self.opened = false
+  prev
+}
+
+///|
+/// One-shot release: advances the release epoch and wakes currently parked tasks
+/// without leaving the latch permanently open.
+pub fn Latch::release(self : Latch) -> Unit {
+  self.release_epoch = self.release_epoch + 1UL
+  self.cond.broadcast()
+}
+
+///|
+/// Suspend (cancellably) until the latch is open or a `release()` occurs.
+/// Returns `true` when unblocked, or `false` if cancelled while waiting.
+pub async fn Latch::when_open(self : Latch) -> Bool noraise {
+  if self.opened {
+    return true
+  }
+  let start_epoch = self.release_epoch
+  for ;; {
+    if self.opened || self.release_epoch != start_epoch {
+      return true
+    }
+    let w = @async.handle_cancellation(() => self.cond.wait()) catch {
+      _ => None
+    }
+    if w is None {
+      return false
+    }
+  }
+}
+
+///|
+priv struct SemWaiter {
+  id : UInt64
+  permits : Int32
+  cond : @cond_var.Cond
+  mut cancelled : Bool
+}
+
+///|
+let next_sem_waiter_id : Ref[UInt64] = { val: 1UL, }
+
+///|
+/// Multi-permit async semaphore with dynamic `resize`, per-waiter targeted wakeup
+/// (avoiding full broadcast thundering herd), and non-reserving waiter cleanup so
+/// cancelled waiters leak zero permits.
+pub struct MultiSemaphore {
+  priv mut max_permits : Int32
+  priv mut available : Int32
+  priv waiters : Array[SemWaiter]
+}
+
+///|
+/// Create a new `MultiSemaphore` with `permits >= 0`.
+pub fn MultiSemaphore::new(permits : Int32) -> MultiSemaphore {
+  let p = if permits < 0 { 0 } else { permits }
+  { max_permits: p, available: p, waiters: [], }
+}
+
+///|
+/// Return the number of currently available permits.
+pub fn MultiSemaphore::available_permits(self : MultiSemaphore) -> Int32 {
+  self.available
+}
+
+///|
+fn MultiSemaphore::remove_waiter(self : MultiSemaphore, id : UInt64) -> Unit {
+  let mut idx = -1
+  for i in 0..<self.waiters.length() {
+    if self.waiters[i].id == id {
+      idx = i
+      break
+    }
+  }
+  if idx >= 0 {
+    ignore(self.waiters.remove(idx))
+  }
+}
+
+///|
+fn MultiSemaphore::wake_eligible_waiters(self : MultiSemaphore) -> Unit {
+  let mut budget = self.available
+  if budget <= 0 {
+    return
+  }
+  for w in self.waiters {
+    if w.cancelled {
+      continue
+    }
+    if w.permits <= budget {
+      budget = budget - w.permits
+      w.cond.signal()
+      if budget <= 0 {
+        break
+      }
+    }
+  }
+}
+
+///|
+/// Dynamically resize semaphore capacity, waking eligible waiters if capacity grows.
+pub fn MultiSemaphore::resize(self : MultiSemaphore, new_max : Int32) -> Unit {
+  let clamped = if new_max < 0 { 0 } else { new_max }
+  let delta = clamped - self.max_permits
+  self.max_permits = clamped
+  self.available = self.available + delta
+  if self.available > self.max_permits {
+    self.available = self.max_permits
+  }
+  if self.available > 0 {
+    self.wake_eligible_waiters()
+  }
+}
+
+///|
+/// Try acquiring `n` permits immediately without suspending.
+pub fn MultiSemaphore::try_acquire(self : MultiSemaphore, n : Int32) -> Bool {
+  if n <= 0 {
+    return true
+  }
+  if self.available >= n {
+    self.available = self.available - n
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Release `n` permits (clamped to `max_permits`) and wake eligible waiters.
+pub fn MultiSemaphore::release(self : MultiSemaphore, n : Int32) -> Unit {
+  if n <= 0 {
+    return
+  }
+  self.available = self.available + n
+  if self.available > self.max_permits {
+    self.available = self.max_permits
+  }
+  self.wake_eligible_waiters()
+}
+
+///|
+/// Acquire `n` permits (cancellably while waiting; non-reserving so cancellation
+/// while parked leaks zero permits).
+pub async fn MultiSemaphore::acquire(
+  self : MultiSemaphore,
+  n : Int32,
+) -> Bool noraise {
+  if n <= 0 {
+    return true
+  }
+  if self.available >= n {
+    self.available = self.available - n
+    return true
+  }
+  let wid = next_sem_waiter_id.val
+  next_sem_waiter_id.val = wid + 1UL
+  let waiter : SemWaiter = {
+    id: wid,
+    permits: n,
+    cond: @cond_var.Cond(),
+    cancelled: false,
+  }
+  self.waiters.push(waiter)
+  defer {
+    waiter.cancelled = true
+    self.remove_waiter(wid)
+    self.wake_eligible_waiters()
+  }
+  for ;; {
+    if self.available >= n {
+      self.available = self.available - n
+      return true
+    }
+    let w = @async.handle_cancellation(() => waiter.cond.wait()) catch {
+      _ => None
+    }
+    if w is None {
+      return false
+    }
+  }
+}
+
+///|
+/// Execute `body` while holding `n` permits, guaranteeing permit release on success,
+/// failure, defect, or cancellation.
+pub async fn[A, E] MultiSemaphore::with_permits(
+  self : MultiSemaphore,
+  n : Int32,
+  body : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  let got = self.acquire(n)
+  if !got {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("semaphore acquire cancelled"),
+    )
+  }
+  defer self.release(n)
+  match
+    (@async.handle_cancellation(() => body()) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "semaphore body raised: \{@debug.to_string(err)}",
+            location: "MultiSemaphore::with_permits",
+          }),
+        )
+    }) {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("semaphore body cancelled"),
+      )
+  }
+}
+
+///|
+/// Execute `body` if `n` permits are immediately available; returns `Success(None)`
+/// without waiting when permits are unavailable.
+pub async fn[A, E] MultiSemaphore::with_permits_if_available(
+  self : MultiSemaphore,
+  n : Int32,
+  body : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A?, E] noraise {
+  if !self.try_acquire(n) {
+    return @Concurrent.Outcome::Success(None)
+  }
+  defer self.release(n)
+  let out : @Concurrent.Outcome[A, E] = match
+    (@async.handle_cancellation(() => body()) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "semaphore body raised: \{@debug.to_string(err)}",
+            location: "MultiSemaphore::with_permits_if_available",
+          }),
+        )
+    }) {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("semaphore body cancelled"),
+      )
+  }
+  out.map(v => Some(v))
+}
+
+///|
+/// Serialized effectful mutable state container (Effect v4 `SynchronizedRef`).
+/// Guarantees that concurrent `modify_async` / `update_async` calls execute one at a time
+/// in strict mutual exclusion without lost updates.
+pub struct SynchronizedRef[A] {
+  priv mut value : A
+  priv mutex : @async.Mutex
+}
+
+///|
+/// Create a new `SynchronizedRef[A]` initialized with `initial`.
+pub fn[A] SynchronizedRef::new(initial : A) -> SynchronizedRef[A] {
+  { value: initial, mutex: @async.Mutex(), }
+}
+
+///|
+/// Read the current value immediately.
+pub fn[A] SynchronizedRef::get(self : SynchronizedRef[A]) -> A {
+  self.value
+}
+
+///|
+/// Atomically read, run async `f`, and write the next state while holding the internal mutex.
+/// Releases the mutex via `defer` on success, error, or cancellation without corrupting state.
+pub async fn[A, B, E] SynchronizedRef::modify_async(
+  self : SynchronizedRef[A],
+  f : async (A) -> @Concurrent.Outcome[(B, A), E],
+) -> @Concurrent.Outcome[B, E] noraise {
+  let acquired = @async.handle_cancellation(() => self.mutex.acquire()) catch {
+    _ => None
+  }
+  if acquired is None {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("SynchronizedRef lock cancelled"),
+    )
+  }
+  defer self.mutex.release()
+  match
+    (@async.handle_cancellation(() => f(self.value)) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "SynchronizedRef::modify_async raised: \{@debug.to_string(err)}",
+            location: "SynchronizedRef::modify_async",
+          }),
+        )
+    }) {
+    Some(Success((ret, next_val))) => {
+      self.value = next_val
+      @Concurrent.Outcome::Success(ret)
+    }
+    Some(Failure(e)) => @Concurrent.Outcome::Failure(e)
+    Some(FailureWithCleanup(e, fs)) =>
+      @Concurrent.Outcome::FailureWithCleanup(e, fs)
+    Some(Interrupted(r)) => @Concurrent.Outcome::Interrupted(r)
+    Some(InterruptedWithCleanup(r, fs)) =>
+      @Concurrent.Outcome::InterruptedWithCleanup(r, fs)
+    Some(Defect(d)) => @Concurrent.Outcome::Defect(d)
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("SynchronizedRef::modify_async cancelled"),
+      )
+  }
+}
+
+///|
+/// Atomically update the state via an async transformation returning the new state.
+pub async fn[A, E] SynchronizedRef::update_async(
+  self : SynchronizedRef[A],
+  f : async (A) -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  self.modify_async(cur => f(cur).map(next => (next, next)))
+}
+
+///|
+let next_sub_id : Ref[UInt64] = { val: 1UL, }
+
+///|
+/// Fan-out broadcast hub (Effect v4 `PubSub`) delivering published messages to all
+/// active subscriptions backed by `moonbitlang/core/async/aqueue`.
+pub struct PubSub[A] {
+  priv buffer_capacity : Int32
+  priv subscribers : Map[UInt64, @aqueue.Queue[A]]
+  priv mut closed : Bool
+}
+
+///|
+/// Active subscription handle returned by `PubSub::subscribe`.
+pub struct Subscription[A] {
+  priv id : UInt64
+  priv queue : @aqueue.Queue[A]
+  priv on_unsubscribe : (UInt64) -> Unit
+  priv mut unsubscribed : Bool
+}
+
+///|
+/// Create a new `PubSub[A]`. When `buffer_capacity <= 0`, subscriber queues are
+/// unbounded; when `buffer_capacity > 0`, subscriber queues use `DiscardOldest(capacity)`.
+pub fn[A] PubSub::new(buffer_capacity~ : Int32 = 0) -> PubSub[A] {
+  { buffer_capacity, subscribers: Map([]), closed: false, }
+}
+
+///|
+/// Subscribe to this `PubSub[A]`, returning a `Subscription[A]` receiving all future messages.
+pub fn[A] PubSub::subscribe(self : PubSub[A]) -> Subscription[A] {
+  let kind : @aqueue.Kind = if self.buffer_capacity <= 0 {
+    Unbounded
+  } else {
+    DiscardOldest(self.buffer_capacity)
+  }
+  let q : @aqueue.Queue[A] = @aqueue.Queue(kind~)
+  let id = next_sub_id.val
+  next_sub_id.val = id + 1UL
+  if self.closed {
+    q.close()
+    return { id, queue: q, on_unsubscribe: _ => (), unsubscribed: true, }
+  }
+  self.subscribers[id] = q
+  {
+    id,
+    queue: q,
+    on_unsubscribe: sid => ignore(self.subscribers.remove(sid)),
+    unsubscribed: false,
+  }
+}
+
+///|
+/// Publish a single item to all active subscribers. Returns the number of deliveries.
+pub fn[A] PubSub::publish(self : PubSub[A], item : A) -> Int32 {
+  if self.closed {
+    return 0
+  }
+  let mut delivered = 0
+  self.subscribers.each((_id, q) => {
+    let ok = q.try_put(item) catch { _ => false }
+    if ok {
+      delivered = delivered + 1
+    }
+  })
+  delivered
+}
+
+///|
+/// Publish every item in `items` to all active subscribers. Returns total deliveries.
+pub fn[A] PubSub::publish_all(self : PubSub[A], items : ArrayView[A]) -> Int32 {
+  let mut total = 0
+  for item in items {
+    total = total + self.publish(item)
+  }
+  total
+}
+
+///|
+/// Return the number of currently active subscriptions.
+pub fn[A] PubSub::subscriber_count(self : PubSub[A]) -> Int32 {
+  self.subscribers.length()
+}
+
+///|
+/// Close the `PubSub[A]` and close all active subscriber queues so parked receivers exit.
+pub fn[A] PubSub::close(self : PubSub[A]) -> Unit {
+  if self.closed {
+    return
+  }
+  self.closed = true
+  self.subscribers.each((_id, q) => q.close())
+  self.subscribers.clear()
+}
+
+///|
+/// Receive the next published item (cancellably), returning `None` if unsubscribed,
+/// closed, or cancelled.
+pub async fn[A] Subscription::recv(self : Subscription[A]) -> A? noraise {
+  let res = @async.handle_cancellation(() => {
+    Some(self.queue.get()) catch {
+      _ => None
+    }
+  }) catch {
+    _ => None
+  }
+  match res {
+    Some(opt) => opt
+    None => None
+  }
+}
+
+///|
+/// Non-blocking receive returning `Some(item)` if buffered, or `None` otherwise.
+pub fn[A] Subscription::try_recv(self : Subscription[A]) -> A? {
+  self.queue.try_get() catch {
+    _ => None
+  }
+}
+
+///|
+/// Detach this subscription from its `PubSub[A]` and close its queue.
+pub fn[A] Subscription::unsubscribe(self : Subscription[A]) -> Unit {
+  if self.unsubscribed {
+    return
+  }
+  self.unsubscribed = true
+  (self.on_unsubscribe)(self.id)
+  self.queue.close()
+}
+
+///|
+/// Execute an optimistic STM transaction inside `moonbitlang/core/async` with genuine
+/// suspending `tx_retry`: when `body` calls `tx.retry_tx()`, the fiber registers
+/// one-shot wakeups on every read `TxRef` and suspends cleanly on `@cond_var.Cond`
+/// (zero busy-polling!) until any read `TxRef` commits a new version or the fiber
+/// is cancelled.
+pub async fn[A] atomically(
+  body : (@Stm.TxJournal) -> A,
+  max_conflicts~ : Int32 = 1024,
+) -> @Concurrent.Outcome[A, String] noraise {
+  let mut conflicts = 0
+  for ;; {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("stm atomically cancelled"),
+      )
+    }
+    let (status, watch) = @Stm.run_tx_watch(body)
+    match status {
+      Committed(v) => return @Concurrent.Outcome::Success(v)
+      Aborted => return @Concurrent.Outcome::Failure("stm transaction aborted")
+      Conflict => {
+        conflicts = conflicts + 1
+        if conflicts > max_conflicts {
+          return @Concurrent.Outcome::Failure(
+            "stm exceeded max_conflicts (\{max_conflicts})",
+          )
+        }
+        let paused = @async.handle_cancellation(() => @async.pause()) catch {
+          _ => None
+        }
+        if paused is None {
+          return @Concurrent.Outcome::Interrupted(
+            UserRequested("stm conflict retry cancelled"),
+          )
+        }
+      }
+      Retry => {
+        if watch.is_empty() {
+          return @Concurrent.Outcome::Failure(
+            "stm retry with empty read set would deadlock",
+          )
+        }
+        let woken : Ref[Bool] = { val: false, }
+        let cond = @cond_var.Cond()
+        let unsub = watch.subscribe(() => {
+          woken.val = true
+          cond.broadcast()
+        })
+        let wait_ok = {
+          defer unsub()
+          if woken.val {
+            true
+          } else {
+            let w = @async.handle_cancellation(() => cond.wait()) catch {
+              _ => None
+            }
+            w is Some(_)
+          }
+        }
+        if !wait_ok {
+          return @Concurrent.Outcome::Interrupted(
+            UserRequested("stm retry wait cancelled"),
+          )
+        }
+      }
+    }
+  }
+}

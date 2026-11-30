@@ -1,0 +1,7 @@
+// Pure synchronous foundation for opraying/concurrent (zero moonbitlang/core/async).
+
+import {
+  "moonbitlang/core/debug",
+}
+
+supported_targets = "native+js"

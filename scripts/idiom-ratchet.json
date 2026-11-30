@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "description": "Ratchet upper-bound caps for MoonBit hand-written overlays and pkg.generated.mbti surface idioms. Numbers may only decrease or stay equal.",
+  "repos": {
+    "mbt-concurrent": {
+      "undocumented_hand_pub_fns": 0,
+      "hand_legacy_result_fns": 0,
+      "hand_array_input_fns": 0,
+      "raw_runtime_dispatch_files": 0,
+      "untested_overlay_pkgs": 0,
+      "mbti_non_escape_raw_handle_fns": 0,
+      "mbti_array_input_fns": 0,
+      "mbti_legacy_result_fns": 0
+    }
+  }
+}

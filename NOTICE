@@ -1,0 +1,21 @@
+opraying/concurrent
+Copyright 2026 opraying contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+This repository extracts, cleans up, and extends general-purpose MoonBit
+structured concurrency, lossless Cause/Exit/Outcome, exit-aware Scope/AsyncScope,
+optimistic STM, Schedule, TestClock, Pool, and Effect-v4 concurrency DST ideas
+originally studied and prototyped in:
+
+  CharlesHoskinson/selune (Apache-2.0 License)
+  - docs/effect-concurrency-study/EFFECT-CONCURRENCY-FOR-MOONBIT.md
+  - libs/runtime/
+  - libs/sim/effect_bugs_dst.mbt
+
+Design concepts are also informed by Effect-TS v4 (MIT License,
+https://github.com/Effect-TS/effect).
