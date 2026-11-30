@@ -1,0 +1,22 @@
+// Pure-MoonBit Effect-v4 property-based testing (`Gen`, `ShrinkTree`, `check`, `check_async`)
+// and deterministic concurrency `TestHarness` (`native+wasm+js`, zero FFI).
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Observe",
+}
+
+import {
+  "opraying/concurrent/Schedule",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+  ],
+)

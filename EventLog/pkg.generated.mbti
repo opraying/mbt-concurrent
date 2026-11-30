@@ -1,0 +1,77 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/EventLog"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct EventDef[A] {
+  // private fields
+}
+pub fn[A] EventDef::decode(Self[A], @json.Json) -> Result[A, String]
+pub fn[A] EventDef::encode(Self[A], A) -> @json.Json
+#alias(new)
+pub fn[A] EventDef::make(name~ : String, encode~ : (A) -> @json.Json, decode~ : (@json.Json) -> Result[A, String], primary_key? : (A) -> String) -> Self[A]
+pub fn[A] EventDef::name(Self[A]) -> String
+pub fn[A] EventDef::primary_key(Self[A], A) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EventEntry {
+  id : Int64
+  event : String
+  primary_key : String
+  payload : @json.Json
+  created_at_ms : Int64
+}
+pub fn EventEntry::output(Self, &Logger) -> Unit
+pub fn EventEntry::to_string(Self) -> String
+pub impl Show for EventEntry
+
+pub struct EventGroup {
+  // private fields
+}
+pub fn[A] EventGroup::add(Self, EventDef[A]) -> Self
+pub fn EventGroup::empty(String) -> Self
+pub fn EventGroup::name(Self) -> String
+pub fn EventGroup::names(Self) -> Array[String]
+
+pub struct EventJournal {
+  // private fields
+}
+pub fn EventJournal::backed_by_kv(@Persistence.KeyValueStore, prefix? : String, pubsub_capacity? : Int32) -> Self
+pub fn EventJournal::changes(Self) -> @Stream.Stream[EventEntry, Unit]
+pub async fn EventJournal::clear(Self) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise
+pub async fn EventJournal::compact(Self, (ArrayView[EventEntry]) -> Array[EventEntry]) -> @Concurrent.Outcome[Int32, @Persistence.StoreError] noraise
+pub async fn EventJournal::entries(Self) -> @Concurrent.Outcome[Array[EventEntry], @Persistence.StoreError] noraise
+pub async fn EventJournal::entries_after(Self, Int64) -> @Concurrent.Outcome[Array[EventEntry], @Persistence.StoreError] noraise
+pub fn EventJournal::memory(pubsub_capacity? : Int32) -> Self
+pub async fn EventJournal::size(Self) -> @Concurrent.Outcome[Int32, @Persistence.StoreError] noraise
+pub fn EventJournal::subscriber_count(Self) -> Int32
+pub async fn EventJournal::write(Self, event~ : String, primary_key~ : String, payload~ : @json.Json, now_ms? : Int64) -> @Concurrent.Outcome[EventEntry, @Persistence.StoreError] noraise
+
+pub struct EventLog[E] {
+  // private fields
+}
+pub fn[E] EventLog::changes(Self[E]) -> @Stream.Stream[EventEntry, Unit]
+pub async fn[E] EventLog::compact_by_key(Self[E]) -> @Concurrent.Outcome[Int32, E] noraise
+pub async fn[A, E] EventLog::emit(Self[E], EventDef[A], A) -> @Concurrent.Outcome[EventEntry, E] noraise
+pub async fn[E] EventLog::entries(Self[E]) -> @Concurrent.Outcome[Array[EventEntry], E] noraise
+#alias(new)
+pub fn[E] EventLog::make(EventJournal, on_store_error~ : (@Persistence.StoreError) -> E, on_decode_error~ : (String) -> E, clock? : @Async.AsyncClock) -> Self[E]
+pub fn[A, E] EventLog::on_event(Self[E], EventDef[A], async (A, EventEntry) -> @Concurrent.Outcome[Unit, E]) -> Self[E]
+pub fn[E] EventLog::register_key_compactor(Self[E], String, (ArrayView[EventEntry]) -> Array[EventEntry]) -> Self[E]
+pub async fn[E] EventLog::replay_from(Self[E], after_id? : Int64) -> @Concurrent.Outcome[Int32, E] noraise
+
+// Type aliases
+
+// Traits

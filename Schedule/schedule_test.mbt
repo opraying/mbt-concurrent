@@ -1474,3 +1474,290 @@ async test "atomically_scheduled: schedule exhaustion, early TxRef wakeup, and c
   assert_eq(abort_runs.val, 1)
   assert_eq(abort_out, @Concurrent.Outcome::Failure("stm transaction aborted"))
 }
+
+///|
+test "StepSchedule::add_duration, from_durations, collect_all, recur_while, recur_until" {
+  // add_duration with Duration and Int32
+  let add_dur = @Schedule.StepSchedule::recurs(2)
+    .add_duration(n => @Concurrent.Duration::millis((n + 1).to_int64() * 50L))
+    .to_driver()
+  assert_eq(add_dur.step(0L, ()), @Schedule.StepDecision::Continue(0, 50L))
+  assert_eq(add_dur.step(50L, ()), @Schedule.StepDecision::Continue(1, 100L))
+  assert_eq(add_dur.step(150L, ()), @Schedule.StepDecision::Done(2))
+
+  // from_durations with ToDuration values
+  let fd = @Schedule.StepSchedule::from_durations(
+    [@Concurrent.Duration::millis(10L), @Concurrent.Duration::millis(25L)][:],
+  ).to_driver()
+  assert_eq(
+    fd.step(0L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(10L), 10L),
+  )
+  assert_eq(
+    fd.step(10L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(25L), 25L),
+  )
+  assert_eq(
+    fd.step(35L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::zero()),
+  )
+
+  // collect_all returns isolated immutable snapshots per driver
+  let col_sched = @Schedule.StepSchedule::from_delays([10L, 20L, 30L][:]).collect_all()
+  let d1 = col_sched.to_driver()
+  let d2 = col_sched.to_driver()
+  let s1 = d1.step(0L, ())
+  let s2 = d1.step(10L, ())
+  assert_eq(s1, @Schedule.StepDecision::Continue([10L], 10L))
+  assert_eq(s2, @Schedule.StepDecision::Continue([10L, 20L], 20L))
+  assert_eq(d2.step(0L, ()), @Schedule.StepDecision::Continue([10L], 10L))
+  assert_eq(
+    d1.step(30L, ()),
+    @Schedule.StepDecision::Continue([10L, 20L, 30L], 30L),
+  )
+  assert_eq(d1.step(60L, ()), @Schedule.StepDecision::Done([10L, 20L, 30L]))
+
+  // recur_while & recur_until
+  let rw = @Schedule.StepSchedule::recur_while(n => n < 3).to_driver()
+  assert_eq(rw.step(0L, 1), @Schedule.StepDecision::Continue(1, 0L))
+  assert_eq(rw.step(0L, 2), @Schedule.StepDecision::Continue(2, 0L))
+  assert_eq(rw.step(0L, 3), @Schedule.StepDecision::Done(3))
+
+  let ru = @Schedule.StepSchedule::recur_until(s => s == "stop").to_driver()
+  assert_eq(ru.step(0L, "go"), @Schedule.StepDecision::Continue("go", 0L))
+  assert_eq(ru.step(0L, "stop"), @Schedule.StepDecision::Done("stop"))
+}
+
+///|
+async test "Schedule drivers accept clock? and retry_task_while/or_else + repeat_task_while/or_else" {
+  // 1. retry / retry_while / retry_or_else / retry_times with virtual AsyncClock
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let vclock = @Async.AsyncClock::from_test_clock(tc)
+  let mut tries = 0
+  let retry_res : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      retry_res.val = Some(
+        @Schedule.retry(
+          @Schedule.StepSchedule::spaced(100).both(
+            @Schedule.StepSchedule::recurs(2),
+          ),
+          () => {
+            tries = tries + 1
+            if tries < 3 {
+              @Concurrent.Outcome::Failure("transient")
+            } else {
+              @Concurrent.Outcome::Success(tries)
+            }
+          },
+          clock=vclock,
+        ),
+      )
+    })
+    for _ in 0..<2 {
+      while tc.pending_count() < 1 {
+        @async.pause()
+      }
+      ignore(tc.adjust(100L))
+    }
+  })
+  assert_eq(retry_res.val, Some(@Concurrent.Outcome::Success(3)))
+  assert_eq(tc.now_ms(), 200L)
+
+  // repeat with clock? + collect_all
+  let mut seq = 0
+  let rep_res : Ref[@Concurrent.Outcome[Array[Int32], String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      rep_res.val = Some(
+        @Schedule.repeat(
+          @Schedule.StepSchedule::spaced(50)
+          .both(@Schedule.StepSchedule::recurs(2))
+          .passthrough_of()
+          .collect_all(),
+          () => {
+            seq = seq + 1
+            @Concurrent.Outcome::Success(seq * 10)
+          },
+          clock=vclock,
+        ),
+      )
+    })
+    for _ in 0..<2 {
+      while tc.pending_count() < 1 {
+        @async.pause()
+      }
+      ignore(tc.adjust(50L))
+    }
+  })
+  assert_eq(rep_res.val, Some(@Concurrent.Outcome::Success([10, 20])))
+  assert_eq(tc.now_ms(), 300L)
+
+  // retry_while, retry_or_else, retry_times, repeat_while, repeat_or_else with clock?
+  let mut rw_n = 0
+  let rw_out : @Concurrent.Outcome[Int32, String] = @Schedule.retry_while(
+    @Schedule.StepSchedule::recurs(5),
+    e => e == "retryable",
+    () => {
+      rw_n = rw_n + 1
+      if rw_n == 1 {
+        @Concurrent.Outcome::Failure("retryable")
+      } else {
+        @Concurrent.Outcome::Failure("fatal")
+      }
+    },
+    clock=vclock,
+  )
+  assert_eq(rw_out, @Concurrent.Outcome::Failure("fatal"))
+  assert_eq(rw_n, 2)
+
+  let roe_out : @Concurrent.Outcome[String, Int32] = @Schedule.retry_or_else(
+    @Schedule.StepSchedule::recurs(1),
+    () => @Concurrent.Outcome::Failure("nope"),
+    (err, last_out) => @Concurrent.Outcome::Success("\{err}:\{last_out}"),
+    clock=vclock,
+  )
+  assert_eq(roe_out, @Concurrent.Outcome::Success("nope:1"))
+
+  let mut rt_n = 0
+  let rt_out : @Concurrent.Outcome[Int32, String] = @Schedule.retry_times(
+    2,
+    () => {
+      rt_n = rt_n + 1
+      if rt_n < 3 {
+        @Concurrent.Outcome::Failure("err")
+      } else {
+        @Concurrent.Outcome::Success(9)
+      }
+    },
+    clock=vclock,
+  )
+  assert_eq(rt_out, @Concurrent.Outcome::Success(9))
+
+  let mut rep_w = 0
+  let rep_w_out : @Concurrent.Outcome[Int32, String] = @Schedule.repeat_while(
+    @Schedule.StepSchedule::forever(),
+    v => v < 3,
+    () => {
+      rep_w = rep_w + 1
+      @Concurrent.Outcome::Success(rep_w)
+    },
+    clock=vclock,
+  )
+  assert_eq(rep_w_out, @Concurrent.Outcome::Success(2))
+
+  let mut rep_oe = 0
+  let rep_oe_out : @Concurrent.Outcome[Int32, String] = @Schedule.repeat_or_else(
+    @Schedule.StepSchedule::recurs(5),
+    () => {
+      rep_oe = rep_oe + 1
+      if rep_oe == 2 {
+        @Concurrent.Outcome::Failure("mid-fail")
+      } else {
+        @Concurrent.Outcome::Success(rep_oe)
+      }
+    },
+    (_err, last_out) => {
+      match last_out {
+        Some(n) => @Concurrent.Outcome::Success(n + 100)
+        None => @Concurrent.Outcome::Failure("no-prev")
+      }
+    },
+    clock=vclock,
+  )
+  assert_eq(rep_oe_out, @Concurrent.Outcome::Success(100))
+
+  // 2. Task helpers: retry_task_while, retry_task_or_else, repeat_task_while, repeat_task_or_else
+  let mut tw_tries = 0
+  let tw_task : @Async.Task[Int32, String] = @Async.Task::make(() => {
+    tw_tries = tw_tries + 1
+    if tw_tries == 1 {
+      @Concurrent.Exit::fail("temp")
+    } else {
+      @Concurrent.Exit::fail("perm")
+    }
+  })
+  let tw_ex = (tw_task
+  |> @Schedule.retry_task_while(
+    @Schedule.StepSchedule::recurs(5),
+    e => e == "temp",
+    clock=vclock,
+  )).run()
+  assert_eq(tw_ex, @Concurrent.Exit::fail("perm"))
+  assert_eq(tw_tries, 2)
+
+  let rtoe_ex : @Concurrent.Exit[String, Int32] = (@Async.Task::fail(
+    "exhausted",
+  )
+  |> @Schedule.retry_task_or_else(
+    @Schedule.StepSchedule::recurs(1),
+    (err, last_out) => @Async.Task::succeed("\{err}#\{last_out}"),
+    clock=vclock,
+  )).run()
+  assert_eq(rtoe_ex, @Concurrent.Exit::succeed("exhausted#1"))
+
+  // retry_task_or_else propagates Defect without invoking fallback
+  let defect : @Concurrent.Defect = { message: "crash", location: "test", }
+  let fb_called : Ref[Bool] = { val: false, }
+  let die_src : @Async.Task[String, String] = @Async.Task::die(defect)
+  let die_rtoe : @Concurrent.Exit[String, Int32] = (die_src
+  |> @Schedule.retry_task_or_else(
+    @Schedule.StepSchedule::recurs(2),
+    (_, _) => {
+      fb_called.val = true
+      @Async.Task::succeed("fallback")
+    },
+    clock=vclock,
+  )).run()
+  assert_eq(die_rtoe, @Concurrent.Exit::die(defect))
+  assert_true(!fb_called.val)
+
+  // repeat_task_while
+  let mut rtw_n = 0
+  let rtw_ex : @Concurrent.Exit[Int32, String] = (@Async.Task::make(() => {
+    rtw_n = rtw_n + 1
+    @Concurrent.Exit::succeed(rtw_n)
+  })
+  |> @Schedule.repeat_task_while(
+    @Schedule.StepSchedule::forever(),
+    v => v < 3,
+    clock=vclock,
+  )).run()
+  assert_eq(rtw_ex, @Concurrent.Exit::succeed(2))
+
+  // repeat_task_or_else passes Some(last_out) after prior success, None on first failure, and skips fallback on Defect
+  let mut rpoe_n = 0
+  let rpoe_ex : @Concurrent.Exit[Int32, Int32] = (@Async.Task::make(() => {
+    rpoe_n = rpoe_n + 1
+    if rpoe_n == 2 {
+      @Concurrent.Exit::fail("err-2")
+    } else {
+      @Concurrent.Exit::succeed(rpoe_n)
+    }
+  })
+  |> @Schedule.repeat_task_or_else(
+    @Schedule.StepSchedule::recurs(5),
+    (_err, last_out) => {
+      match last_out {
+        Some(n) => @Async.Task::succeed(n + 50)
+        None => @Async.Task::fail(0)
+      }
+    },
+    clock=vclock,
+  )).run()
+  assert_eq(rpoe_ex, @Concurrent.Exit::succeed(50))
+
+  let first_fail : @Async.Task[Int32, String] = @Async.Task::fail("err-1")
+  let rpoe_first : @Concurrent.Exit[Int32, Int32] = (first_fail
+  |> @Schedule.repeat_task_or_else(
+    @Schedule.StepSchedule::recurs(5),
+    (_err, last_out) => {
+      match last_out {
+        None => @Async.Task::succeed(-1)
+        Some(n) => @Async.Task::succeed(n)
+      }
+    },
+    clock=vclock,
+  )).run()
+  assert_eq(rpoe_first, @Concurrent.Exit::succeed(-1))
+}

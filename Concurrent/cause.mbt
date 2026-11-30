@@ -18,7 +18,7 @@ pub impl Show for CancelReason with fn output(self, logger) {
 }
 
 ///|
-pub extend CancelReason with Show::{output}
+pub extend CancelReason with Show::{output, to_string}
 
 ///|
 /// Unexpected defect / panic record captured without conflating it with typed domain errors.
@@ -34,7 +34,7 @@ pub impl Show for Defect with fn output(self, logger) {
 }
 
 ///|
-pub extend Defect with Show::{output}
+pub extend Defect with Show::{output, to_string}
 
 ///|
 /// Resource cleanup failure recorded during scope or bracket teardown.
@@ -51,7 +51,7 @@ pub impl Show for CleanupFailure with fn output(self, logger) {
 }
 
 ///|
-pub extend CleanupFailure with Show::{output}
+pub extend CleanupFailure with Show::{output, to_string}
 
 ///|
 /// Structured timeout error carrying the elapsed/configured timeout threshold in milliseconds.
@@ -67,7 +67,7 @@ pub impl Show for TimeoutError with fn output(self, logger) {
 }
 
 ///|
-pub extend TimeoutError with Show::{output}
+pub extend TimeoutError with Show::{output, to_string}
 
 ///|
 /// Construct a `TimeoutError` for `duration_ms` with an optional custom diagnostic message.
@@ -96,7 +96,7 @@ pub impl Show for ExceededCapacityError with fn output(self, logger) {
 }
 
 ///|
-pub extend ExceededCapacityError with Show::{output}
+pub extend ExceededCapacityError with Show::{output, to_string}
 
 ///|
 /// Construct an `ExceededCapacityError` for `capacity` with an optional custom diagnostic message.
@@ -124,7 +124,7 @@ pub impl Show for IllegalArgumentError with fn output(self, logger) {
 }
 
 ///|
-pub extend IllegalArgumentError with Show::{output}
+pub extend IllegalArgumentError with Show::{output, to_string}
 
 ///|
 /// Construct an `IllegalArgumentError` with `message`.
@@ -145,7 +145,7 @@ pub impl Show for NoSuchElementError with fn output(self, logger) {
 }
 
 ///|
-pub extend NoSuchElementError with Show::{output}
+pub extend NoSuchElementError with Show::{output, to_string}
 
 ///|
 /// Construct a `NoSuchElementError` with an optional custom diagnostic message.
@@ -378,6 +378,60 @@ pub fn[E] Cause::find_fail(self : Cause[E]) -> E? {
 }
 
 ///|
+/// Alias for `first_failure`: return the primary typed domain failure if present.
+pub fn[E] Cause::squash_option(self : Cause[E]) -> E? {
+  self.first_failure()
+}
+
+///|
+/// Construct a `Cause[E]` containing a single `Die` defect from a plain `message` and optional `location`.
+pub fn[E] Cause::die_message(
+  message : String,
+  location~ : String = "concurrent",
+) -> Cause[E] {
+  Cause::die({ message, location, })
+}
+
+///|
+/// Flip a `Cause[E?]` into `Cause[E]?`: returns `None` if the cause only contains `Fail(None)` reasons,
+/// otherwise strips `Fail(None)` and unwraps all `Fail(Some(e))` while preserving defects/interrupts/cleanups.
+pub fn[E] Cause::flip_option(self : Cause[E?]) -> Cause[E]? {
+  let out : Array[Reason[E]] = []
+  for r in self.reasons {
+    match r {
+      Fail(Some(e)) => out.push(Fail(e))
+      Fail(None) => ()
+      Die(d) => out.push(Die(d))
+      Interrupt(c) => out.push(Interrupt(c))
+      Cleanup(cf) => out.push(Cleanup(cf))
+    }
+  }
+  if out.is_empty() {
+    None
+  } else {
+    Some({ reasons: out, })
+  }
+}
+
+///|
+/// Return `true` when every atomic reason in `other` is present in `self`.
+pub fn[E : Eq] Cause::contains(self : Cause[E], other : Cause[E]) -> Bool {
+  for want in other.reasons {
+    let mut found = false
+    for have in self.reasons {
+      if have == want {
+        found = true
+        break
+      }
+    }
+    if !found {
+      return false
+    }
+  }
+  true
+}
+
+///|
 /// Return the first unexpected `Defect` in this cause, if present.
 pub fn[E] Cause::find_die(self : Cause[E]) -> Defect? {
   for r in self.reasons {
@@ -566,7 +620,7 @@ pub impl Show for ExitStatus with fn output(self, logger) {
 }
 
 ///|
-pub extend ExitStatus with Show::{output}
+pub extend ExitStatus with Show::{output, to_string}
 
 ///|
 /// Strategy controlling whether a scope runs finalizers sequentially (LIFO) or in parallel.

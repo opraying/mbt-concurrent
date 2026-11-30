@@ -4,6 +4,7 @@ package "opraying/concurrent/Stream"
 import {
   "moonbitlang/core/async",
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Observe",
@@ -16,9 +17,22 @@ import {
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum CallbackStrategy {
+  Backpressure
+  Dropping
+  Sliding
+  Unbounded
+}
+pub fn CallbackStrategy::output(Self, &Logger) -> Unit
+pub fn CallbackStrategy::to_string(Self) -> String
+pub impl Show for CallbackStrategy
+
 pub struct Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
   // private fields
 }
+pub fn[R, OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::acquire_use_release(String, async () -> @Concurrent.Outcome[R, OutErr], async (R, @Concurrent.ExitStatus) -> Result[Unit, String], (R) -> Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], cleanup_timeout_ms? : Int32) -> Self[OutElem, InElem, OutErr, InErr, OutDone, InDone]
+pub fn[OutElem, InElem, OutErr, OutErr2, InErr, OutDone, InDone] Channel::catch_all(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], (OutErr) -> Self[OutElem, InElem, OutErr2, InErr, OutDone, InDone]) -> Self[OutElem, InElem, OutErr2, InErr, OutDone, InDone]
 pub fn[OutElem, OutElem2, InElem, OutErr, InErr, OutDone, InDone] Channel::concat_map(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], (OutElem) -> Self[OutElem2, InElem, OutErr, InErr, Unit, InDone]) -> Self[OutElem2, InElem, OutErr, InErr, OutDone, InDone]
 pub fn[OutElem, InElem, InElem2, OutErr, InErr, OutDone, InDone] Channel::contramap_in(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], (InElem2) -> InElem) -> Self[OutElem, InElem2, OutErr, InErr, OutDone, InDone]
 pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::empty() -> Self[OutElem, InElem, OutErr, InErr, Unit, InDone]
@@ -33,12 +47,15 @@ pub fn[OutElem, InElem, OutErr, InErr, OutDone, OutDone2, InDone] Channel::map_d
 pub fn[OutElem, InElem, OutErr, OutErr2, InErr, OutDone, InDone] Channel::map_error(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], (OutErr) -> OutErr2) -> Self[OutElem, InElem, OutErr2, InErr, OutDone, InDone]
 pub fn[OutElem, OutElem2, InElem, OutErr, InErr, OutDone, InDone] Channel::map_out(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], (OutElem) -> OutElem2) -> Self[OutElem2, InElem, OutErr, InErr, OutDone, InDone]
 pub fn[OutElem, OutElem2, InElem, OutErr, InErr, OutDone, InDone] Channel::map_out_chunks(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], (ArrayView[OutElem]) -> Array[OutElem2]) -> Self[OutElem2, InElem, OutErr, InErr, OutDone, InDone]
+pub fn[OutElem, InElem, OutErr, OutErr2, InErr, OutDone, InDone] Channel::or_else(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], () -> Self[OutElem, InElem, OutErr2, InErr, OutDone, InDone]) -> Self[OutElem, InElem, OutErr2, InErr, OutDone, InDone]
 pub fn[OutElem, OutElem2, InElem, OutErr, OutErr2, InErr, OutDone, OutDone2, InDone] Channel::pipe_to(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], Self[OutElem2, OutElem, OutErr2, OutErr, OutDone2, OutDone]) -> Self[OutElem2, InElem, OutErr2, InErr, OutDone2, InDone]
 pub fn[OutElem, OutElem2, InElem, OutErr, InErr, OutDone, OutDone2, InDone] Channel::pipe_to_or_fail(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], Self[OutElem2, OutElem, OutErr, OutErr, OutDone2, OutDone]) -> Self[OutElem2, InElem, OutErr, InErr, OutDone2, InDone]
 pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::read_or_fail((ChannelStep[InElem, InErr, InDone]) -> Self[OutElem, InElem, OutErr, InErr, OutDone, InDone]) -> Self[OutElem, InElem, OutErr, InErr, OutDone, InDone]
 pub async fn[OutElem, OutErr, OutDone] Channel::run_collect(Self[OutElem, Unit, OutErr, Unit, OutDone, Unit]) -> @Concurrent.Outcome[(Array[OutElem], OutDone), OutErr] noraise
 pub async fn[OutElem, OutErr, OutDone] Channel::run_drain(Self[OutElem, Unit, OutErr, Unit, OutDone, Unit]) -> @Concurrent.Outcome[OutDone, OutErr] noraise
+pub fn[R, OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::scoped(async (@Async.AsyncScope) -> @Concurrent.Outcome[R, OutErr], (R) -> Self[OutElem, InElem, OutErr, InErr, OutDone, InDone]) -> Self[OutElem, InElem, OutErr, InErr, OutDone, InDone]
 pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::succeed(OutDone) -> Self[OutElem, InElem, OutErr, InErr, OutDone, InDone]
+pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::suspend(() -> Self[OutElem, InElem, OutErr, InErr, OutDone, InDone]) -> Self[OutElem, InElem, OutErr, InErr, OutDone, InDone]
 pub async fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::to_pull(Self[OutElem, InElem, OutErr, InErr, OutDone, InDone], @Async.AsyncScope, @async.TaskGroup, ChannelInput[InElem, InErr, InDone]) -> async () -> ChannelStep[OutElem, OutErr, OutDone] noraise noraise
 pub fn[Out, In, E] Channel::to_sink(Self[Unit, In, E, E, Out, Unit]) -> Sink[Out, In, E]
 pub fn[A, E] Channel::to_stream(Self[A, Unit, E, Unit, Unit, Unit]) -> Stream[A, E]
@@ -85,10 +102,14 @@ pub struct Sink[Out, In, E] {
 pub fn[In, E] Sink::collect_all() -> Self[Array[In], In, E]
 pub fn[In, E] Sink::collect_all_n(Int32) -> Self[Array[In], In, E]
 pub fn[In, E] Sink::collect_all_while((In) -> Bool) -> Self[Array[In], In, E]
+pub fn[In : Eq, E] Sink::contains(In) -> Self[Bool, In, E]
 pub fn[Out, In, In2, E] Sink::contramap(Self[Out, In, E], (In2) -> In) -> Self[Out, In2, E]
 pub fn[Out, In, In2, E] Sink::contramap_chunks(Self[Out, In, E], (ArrayView[In2]) -> Array[In]) -> Self[Out, In2, E]
 pub fn[In, E] Sink::count() -> Self[Int32, In, E]
+pub fn[Out, In, E] Sink::die(String, location? : String) -> Self[Out, In, E]
 pub fn[In, E] Sink::drain() -> Self[Unit, In, E]
+pub fn[In, E] Sink::drop_while((In) -> Bool) -> Self[Unit, In, E]
+pub fn[In, E] Sink::every((In) -> Bool) -> Self[Bool, In, E]
 pub fn[Out, In, E] Sink::fail(E) -> Self[Out, In, E]
 pub fn[Out, In, E] Sink::fail_cause(@Concurrent.Cause[E]) -> Self[Out, In, E]
 pub fn[Out, In, E] Sink::filter_input(Self[Out, In, E], (In) -> Bool) -> Self[Out, In, E]
@@ -98,19 +119,28 @@ pub fn[Out, In, E] Sink::fold_async(Out, async (Out, In) -> @Concurrent.Outcome[
 pub fn[Out, In, E] Sink::fold_until(Out, (Out) -> Bool, (Out, In) -> Out) -> Self[Out, In, E]
 pub fn[Out, In, E] Sink::fold_weighted(Out, Int64, (In) -> Int64, (Out, In) -> Out) -> Self[Out, In, E]
 pub fn[In, E] Sink::for_each(async (In) -> @Concurrent.Outcome[Unit, E]) -> Self[Unit, In, E]
+pub fn[In, E] Sink::for_each_chunk(async (ArrayView[In]) -> @Concurrent.Outcome[Unit, E]) -> Self[Unit, In, E]
+pub fn[In, E] Sink::for_each_while(async (In) -> @Concurrent.Outcome[Bool, E]) -> Self[Unit, In, E]
+pub fn[Out, In, E] Sink::from_channel(Channel[Unit, In, E, E, Out, Unit]) -> Self[Out, In, E]
 pub fn[In, E] Sink::from_pubsub(@State.BackpressurePubSub[In]) -> Self[Unit, In, E]
 pub fn[In, E] Sink::from_queue(@State.Enqueue[In, E], end_on_complete? : Bool) -> Self[Unit, In, E]
 pub fn[In, E] Sink::head() -> Self[In?, In, E]
 pub fn[In, E] Sink::last() -> Self[In?, In, E]
 pub fn[Out, Out2, In, E] Sink::map(Self[Out, In, E], (Out) -> Out2) -> Self[Out2, In, E]
+pub fn[Out, In, E, E2] Sink::map_error(Self[Out, In, E], (E) -> E2) -> Self[Out, In, E2]
 pub fn[E] Sink::mk_string(String) -> Self[String, String, E]
 pub fn[Out, In, E] Sink::new(async (Pull[In, E], @Async.AsyncScope) -> @Concurrent.Outcome[Out, E]) -> Self[Out, In, E]
+pub fn[Out, In, E] Sink::or_else(Self[Out, In, E], () -> Self[Out, In, E]) -> Self[Out, In, E]
 pub fn[Out, In, E] Sink::race(Self[Out, In, E], Self[Out, In, E]) -> Self[Out, In, E]
+pub fn[In, E] Sink::some((In) -> Bool) -> Self[Bool, In, E]
 pub fn[E] Sink::split_lines() -> Self[Array[String], String, E]
 pub fn[Out, In, E] Sink::succeed(Out) -> Self[Out, In, E]
+pub fn[E] Sink::sum_double() -> Self[Double, Double, E]
 pub fn[E] Sink::sum_int() -> Self[Int32, Int32, E]
+pub fn[E] Sink::sum_int64() -> Self[Int64, Int64, E]
 pub fn[In, E] Sink::take(Int32) -> Self[Array[In], In, E]
 pub fn[In, E] Sink::timed(clock? : @Async.AsyncClock) -> Self[@Concurrent.Duration, In, E]
+pub fn[Out, In, E] Sink::to_channel(Self[Out, In, E]) -> Channel[Unit, In, E, E, Out, Unit]
 pub fn[Out, Out2, In, E] Sink::zip(Self[Out, In, E], Self[Out2, In, E]) -> Self[(Out, Out2), In, E]
 pub fn[Out, Out2, In, E] Sink::zip_concurrent(Self[Out, In, E], Self[Out2, In, E]) -> Self[(Out, Out2), In, E]
 pub fn[Out, Out2, Out3, In, E] Sink::zip_with(Self[Out, In, E], Self[Out2, In, E], (Out, Out2) -> Out3) -> Self[Out3, In, E]
@@ -122,13 +152,17 @@ pub fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(Self[A, E],
 pub fn[A, E] Stream::append(Self[A, E], A) -> Self[A, E]
 pub async fn[A, E] Stream::broadcast(Self[A, E], Int32, @Async.AsyncScope, @async.TaskGroup, buffer_size? : Int32) -> Array[Self[A, E]] noraise
 pub fn[A, E] Stream::buffer(Self[A, E], Int32, strategy? : @State.QueueStrategy) -> Self[A, E]
+pub fn[A, E] Stream::callback(async (StreamEmitter[A, E]) -> Unit, buffer_size? : Int32, strategy? : CallbackStrategy) -> Self[A, E]
 pub fn[A, E, E2] Stream::catch_all(Self[A, E], (E) -> Self[A, E2]) -> Self[A, E2]
 pub fn[A, E, E2] Stream::catch_cause(Self[A, E], (@Concurrent.Cause[E]) -> Self[A, E2]) -> Self[A, E2]
 pub fn[A, E] Stream::catch_some(Self[A, E], (E) -> Self[A, E]?) -> Self[A, E]
 pub fn[A : Eq, E] Stream::changes(Self[A, E]) -> Self[A, E]
+pub fn[A, K : Eq, E] Stream::changes_by(Self[A, E], (A) -> K) -> Self[A, E]
 pub fn[A, E] Stream::chunks(Self[A, E]) -> Self[Array[A], E]
 pub fn[A, E] Stream::concat(Self[A, E], Self[A, E]) -> Self[A, E]
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::debounce(Self[A, E], D) -> Self[A, E]
+pub fn[E] Stream::decode_utf8(Self[Bytes, E], on_invalid~ : (String) -> E) -> Self[String, E]
+pub fn[A : Eq + Hash, E] Stream::dedupe(Self[A, E]) -> Self[A, E]
 pub fn[A, E] Stream::die(String, location? : String) -> Self[A, E]
 pub async fn[A, E] Stream::distributed_with(Self[A, E], Int32, (A) -> Int32, @Async.AsyncScope, @async.TaskGroup, buffer_size? : Int32) -> Array[Self[A, E]] noraise
 pub fn[A, E] Stream::drop(Self[A, E], Int32) -> Self[A, E]
@@ -136,6 +170,7 @@ pub fn[A, E] Stream::drop_right(Self[A, E], Int32) -> Self[A, E]
 pub fn[A, E] Stream::drop_until(Self[A, E], (A) -> Bool) -> Self[A, E]
 pub fn[A, E] Stream::drop_while(Self[A, E], (A) -> Bool) -> Self[A, E]
 pub fn[A, E] Stream::empty() -> Self[A, E]
+pub fn[E] Stream::encode_utf8(Self[String, E]) -> Self[Bytes, E]
 pub fn[A, E] Stream::ensuring(Self[A, E], async () -> Unit) -> Self[A, E]
 pub fn[A, E] Stream::fail(E) -> Self[A, E]
 pub fn[A, E] Stream::fail_cause(@Concurrent.Cause[E]) -> Self[A, E]
@@ -148,6 +183,7 @@ pub fn[A, E] Stream::flatten_chunks(Self[Array[A], E]) -> Self[A, E]
 pub fn[A, E] Stream::flatten_iter(Self[Iter[A], E]) -> Self[A, E]
 pub fn[A, E] Stream::from_async(async () -> @Concurrent.Outcome[A, E]) -> Self[A, E]
 pub fn[A, E] Stream::from_backpressure_pubsub(@State.BackpressurePubSub[A]) -> Self[A, E]
+pub fn[A, E] Stream::from_channel(Channel[A, Unit, E, Unit, Unit, Unit]) -> Self[A, E]
 pub fn[A, E] Stream::from_iter(Iter[A], chunk_size? : Int32) -> Self[A, E]
 pub fn[A, E] Stream::from_pubsub(@Async.PubSub[A]) -> Self[A, E]
 pub fn[A, E] Stream::from_pull(async (@Async.AsyncScope, @async.TaskGroup) -> Pull[A, E]) -> Self[A, E]
@@ -160,9 +196,11 @@ pub fn[A, K : Eq, E] Stream::group_adjacent_by(Self[A, E], (A) -> K) -> Self[(K,
 pub fn[A, K : Eq + Hash, B, E] Stream::group_by_key(Self[A, E], (A) -> K, (K, Self[A, E]) -> Self[B, E], buffer_size? : Int32) -> Self[B, E]
 pub fn[A, E] Stream::grouped(Self[A, E], Int32) -> Self[Array[A], E]
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within(Self[A, E], Int32, D) -> Self[Array[A], E]
+pub fn[A, E, D : @Concurrent.ToDuration] Stream::halt_after(Self[A, E], D, clock? : @Async.AsyncClock) -> Self[A, E]
 pub fn[A, E, DVal, DErr] Stream::halt_when(Self[A, E], @Async.Deferred[DVal, DErr]) -> Self[A, E]
 pub fn[A, E] Stream::interleave(Self[A, E], Self[A, E]) -> Self[A, E]
 pub fn[A, E] Stream::interleave_with(Self[A, E], Self[A, E], Self[Bool, E]) -> Self[A, E]
+pub fn[A, E, D : @Concurrent.ToDuration] Stream::interrupt_after(Self[A, E], D, clock? : @Async.AsyncClock) -> Self[A, E]
 pub fn[A, E, DVal, DErr] Stream::interrupt_when(Self[A, E], @Async.Deferred[DVal, DErr]) -> Self[A, E]
 pub fn[A, E] Stream::intersperse(Self[A, E], A) -> Self[A, E]
 pub fn[A, B, E] Stream::map(Self[A, E], (A) -> B) -> Self[B, E]
@@ -174,14 +212,23 @@ pub fn[A, E, E2] Stream::map_error(Self[A, E], (E) -> E2) -> Self[A, E2]
 pub fn[A, E] Stream::merge(Self[A, E], Self[A, E], buffer_size? : Int32) -> Self[A, E]
 pub fn[A, E] Stream::merge_all(ArrayView[Self[A, E]], buffer_size? : Int32) -> Self[A, E]
 pub fn[A, B, C, E] Stream::merge_with(Self[A, E], Self[B, E], (A) -> C, (B) -> C, buffer_size? : Int32) -> Self[C, E]
+pub fn[E] Stream::ndjson_decode(Self[String, E], on_invalid~ : (String) -> E) -> Self[@json.Json, E]
+pub fn[E] Stream::ndjson_encode(Self[@json.Json, E]) -> Self[String, E]
 pub fn[A, E] Stream::on_exit(Self[A, E], async (@Concurrent.ExitStatus) -> Result[Unit, String], resource? : String) -> Self[A, E]
 pub fn[A, E, E2] Stream::or_else(Self[A, E], () -> Self[A, E2]) -> Self[A, E2]
+pub fn[S, A, E] Stream::paginate(S, (S) -> (Array[A], S?)) -> Self[A, E]
+pub fn[S, A, E] Stream::paginate_async(S, async (S) -> @Concurrent.Outcome[(Array[A], S?), E]) -> Self[A, E]
 pub async fn[A, E] Stream::partition(Self[A, E], (A) -> Bool, @Async.AsyncScope, @async.TaskGroup, buffer_size? : Int32) -> (Self[A, E], Self[A, E]) noraise
+pub fn[A, B, C, E] Stream::partition_either(Self[A, E], @Async.AsyncScope, @async.TaskGroup, async (A) -> @Concurrent.Outcome[Result[B, C], E], buffer_size? : Int32) -> (Self[B, E], Self[C, E])
+pub fn[A, B, E] Stream::pipe_through(Self[A, E], Sink[B, A, E]) -> Self[B, E]
+pub fn[A, B, E] Stream::pipe_through_channel(Self[A, E], Channel[B, A, E, E, Unit, Unit]) -> Self[B, E]
 pub fn[A, E] Stream::prepend(Self[A, E], A) -> Self[A, E]
 pub fn[A, E] Stream::race(Self[A, E], Self[A, E]) -> Self[A, E]
 pub fn[E] Stream::range(Int32, Int32, step? : Int32, chunk_size? : Int32) -> Self[Int32, E]
 pub fn[A, E] Stream::rechunk(Self[A, E], Int32) -> Self[A, E]
 pub fn[A, E, E2] Stream::refine_or_die(Self[A, E], (E) -> E2?, message? : String) -> Self[A, E2]
+pub fn[A, E] Stream::repeat_effect(async () -> @Concurrent.Outcome[A, E]) -> Self[A, E]
+pub fn[A, E, Out] Stream::repeat_schedule(Self[A, E], @Schedule.StepSchedule[Out, Unit], clock? : @Async.AsyncClock) -> Self[A, E]
 pub fn[A, E] Stream::repeat_value(A) -> Self[A, E]
 pub fn[A, E, Out] Stream::retry(Self[A, E], @Schedule.StepSchedule[Out, E], clock? : @Async.AsyncClock) -> Self[A, E]
 pub async fn[A, E, Out] Stream::run(Self[A, E], Sink[Out, A, E]) -> @Concurrent.Outcome[Out, E] noraise
@@ -197,6 +244,7 @@ pub fn[A, S, E] Stream::scan(Self[A, E], S, (S, A) -> S) -> Self[S, E]
 pub fn[A, S, E] Stream::scan_async(Self[A, E], S, async (S, A) -> @Concurrent.Outcome[S, E]) -> Self[S, E]
 pub fn[A, E, Out] Stream::schedule(Self[A, E], @Schedule.StepSchedule[Out, A], clock? : @Async.AsyncClock) -> Self[A, E]
 pub fn[A, E] Stream::scoped_acquire_release(async () -> @Concurrent.Outcome[A, E], async (A, @Concurrent.ExitStatus) -> Result[Unit, String], resource? : String, cleanup_timeout_ms? : Int32) -> Self[A, E]
+pub fn[A, E] Stream::sliding(Self[A, E], Int32, step? : Int32) -> Self[Array[A], E]
 pub fn[E] Stream::split_lines(Self[String, E]) -> Self[String, E]
 pub fn[A, E] Stream::succeed(A) -> Self[A, E]
 pub fn[A, E] Stream::take(Self[A, E], Int32) -> Self[A, E]
@@ -206,11 +254,12 @@ pub fn[A, E] Stream::take_while(Self[A, E], (A) -> Bool) -> Self[A, E]
 pub fn[A, E] Stream::tap(Self[A, E], (A) -> Unit) -> Self[A, E]
 pub fn[A, E] Stream::tap_async(Self[A, E], async (A) -> @Concurrent.Outcome[Unit, E]) -> Self[A, E]
 pub fn[A, E] Stream::tap_error(Self[A, E], (E) -> Unit) -> Self[A, E]
-pub fn[A, E] Stream::throttle(Self[A, E], Int32, Int32) -> Self[A, E]
+pub fn[A, E, D : @Concurrent.ToDuration] Stream::throttle(Self[A, E], Int32, D, burst? : Int32, shaping? : Bool) -> Self[A, E]
 pub fn[E, D : @Concurrent.ToDuration] Stream::tick(D) -> Self[Unit, E]
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::timeout(Self[A, E], D, clock? : @Async.AsyncClock) -> Self[A, E]
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::timeout_fail(Self[A, E], D, () -> E, clock? : @Async.AsyncClock) -> Self[A, E]
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::timeout_to(Self[A, E], D, Self[A, E], clock? : @Async.AsyncClock) -> Self[A, E]
+pub fn[A, E] Stream::to_channel(Self[A, E]) -> Channel[A, Unit, E, Unit, Unit, Unit]
 pub async fn[A, E] Stream::to_pubsub(Self[A, E], @State.BackpressurePubSub[A]) -> @Concurrent.Outcome[Unit, E] noraise
 pub async fn[A, E] Stream::to_pull(Self[A, E], @Async.AsyncScope, @async.TaskGroup) -> Pull[A, E] noraise
 pub async fn[A, E] Stream::to_queue(Self[A, E], @State.Enqueue[A, E], end_on_complete? : Bool) -> @Concurrent.Outcome[Unit, E] noraise
@@ -228,6 +277,16 @@ pub fn[A, E] Stream::zip_with_index(Self[A, E]) -> Self[(A, Int32), E]
 pub fn[A, E] Stream::zip_with_next(Self[A, E]) -> Self[(A, A?), E]
 pub fn[A, E] Stream::zip_with_previous(Self[A, E]) -> Self[(A?, A), E]
 pub fn[A, E] Stream::zip_with_previous_and_next(Self[A, E]) -> Self[(A?, A, A?), E]
+
+pub struct StreamEmitter[A, E] {
+  // private fields
+}
+pub async fn[A, E] StreamEmitter::emit(Self[A, E], A) -> Bool noraise
+pub async fn[A, E] StreamEmitter::emit_chunk(Self[A, E], ArrayView[A]) -> Bool noraise
+pub fn[A, E] StreamEmitter::end(Self[A, E]) -> Unit
+pub fn[A, E] StreamEmitter::fail(Self[A, E], E) -> Unit
+pub fn[A, E] StreamEmitter::fail_cause(Self[A, E], @Concurrent.Cause[E]) -> Unit
+pub fn[A, E] StreamEmitter::is_cancelled(Self[A, E]) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Take[A, E] {

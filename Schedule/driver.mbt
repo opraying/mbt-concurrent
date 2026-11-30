@@ -89,23 +89,65 @@ async fn[A, E] run_action_safely(
 }
 
 ///|
+fn resolve_now_ms(
+  now_ms : (() -> Int64)?,
+  clock : @Async.AsyncClock?,
+) -> () -> Int64 {
+  match now_ms {
+    Some(f) => f
+    None =>
+      match clock {
+        Some(c) => () => c.now_ms()
+        None => @async.now
+      }
+  }
+}
+
+///|
+fn resolve_sleep_ms(
+  sleep_ms : (async (Int64) -> Bool noraise)?,
+  clock : @Async.AsyncClock?,
+) -> async (Int64) -> Bool noraise {
+  match sleep_ms {
+    Some(f) => f
+    None =>
+      match clock {
+        Some(c) => async fn(ms : Int64) -> Bool noraise { c.sleep_ms(ms) }
+        None => default_sleep_ms
+      }
+  }
+}
+
+///|
+fn[E, E2] recast_cause_non_failures(
+  cause : @Concurrent.Cause[E],
+) -> @Concurrent.Cause[E2] {
+  let reasons : Array[@Concurrent.Reason[E2]] = []
+  for r in cause.reasons {
+    match r {
+      Fail(_) => ()
+      Die(d) => reasons.push(Die(d))
+      Interrupt(c) => reasons.push(Interrupt(c))
+      Cleanup(cf) => reasons.push(Cleanup(cf))
+    }
+  }
+  { reasons, }
+}
+
+///|
 /// Retry `action` on typed failures (`Failure` / `FailureWithCleanup`) according to
 /// `schedule`. Defects and interruptions never retry. Checks `@async.is_being_cancelled()`
 /// before every attempt and retry wait so cancellation unwinds immediately with 0 hung timers.
+/// When `clock` is provided and explicit `now_ms`/`sleep_ms` are omitted, uses `clock`.
 pub async fn[A, E, Out] retry(
   schedule : StepSchedule[Out, E],
   action : async () -> @Concurrent.Outcome[A, E],
   now_ms? : () -> Int64,
   sleep_ms? : async (Int64) -> Bool noraise,
+  clock? : @Async.AsyncClock,
 ) -> @Concurrent.Outcome[A, E] noraise {
-  let clock = match now_ms {
-    Some(f) => f
-    None => @async.now
-  }
-  let sleeper = match sleep_ms {
-    Some(f) => f
-    None => default_sleep_ms
-  }
+  let get_now = resolve_now_ms(now_ms, clock)
+  let sleeper = resolve_sleep_ms(sleep_ms, clock)
   let driver = schedule.to_driver()
   for ;; {
     if @async.is_being_cancelled() {
@@ -127,7 +169,7 @@ pub async fn[A, E, Out] retry(
             ),
           )
         }
-        match driver.step(clock(), err) {
+        match driver.step(get_now(), err) {
           Continue(_, delay) => {
             if @async.is_being_cancelled() {
               return @Concurrent.Outcome::Interrupted(
@@ -160,8 +202,9 @@ pub async fn[A, E, Out] retry_while(
   action : async () -> @Concurrent.Outcome[A, E],
   now_ms? : () -> Int64,
   sleep_ms? : async (Int64) -> Bool noraise,
+  clock? : @Async.AsyncClock,
 ) -> @Concurrent.Outcome[A, E] noraise {
-  retry(schedule.while_input(predicate), action, now_ms?, sleep_ms?)
+  retry(schedule.while_input(predicate), action, now_ms?, sleep_ms?, clock?)
 }
 
 ///|
@@ -174,15 +217,10 @@ pub async fn[A, E, E2, Out] retry_or_else(
   or_else : async (E, Out) -> @Concurrent.Outcome[A, E2],
   now_ms? : () -> Int64,
   sleep_ms? : async (Int64) -> Bool noraise,
+  clock? : @Async.AsyncClock,
 ) -> @Concurrent.Outcome[A, E2] noraise {
-  let clock = match now_ms {
-    Some(f) => f
-    None => @async.now
-  }
-  let sleeper = match sleep_ms {
-    Some(f) => f
-    None => default_sleep_ms
-  }
+  let get_now = resolve_now_ms(now_ms, clock)
+  let sleeper = resolve_sleep_ms(sleep_ms, clock)
   let driver = schedule.to_driver()
   for ;; {
     if @async.is_being_cancelled() {
@@ -206,7 +244,7 @@ pub async fn[A, E, E2, Out] retry_or_else(
             ),
           )
         }
-        match driver.step(clock(), err) {
+        match driver.step(get_now(), err) {
           Continue(_, delay) => {
             if @async.is_being_cancelled() {
               return @Concurrent.Outcome::Interrupted(
@@ -241,13 +279,14 @@ pub async fn[A, E] retry_times(
   while_? : (E) -> Bool,
   now_ms? : () -> Int64,
   sleep_ms? : async (Int64) -> Bool noraise,
+  clock? : @Async.AsyncClock,
 ) -> @Concurrent.Outcome[A, E] noraise {
   let base : StepSchedule[Int32, E] = StepSchedule::recurs(max_retries)
   let policy = match while_ {
     Some(pred) => base.while_input(pred)
     None => base
   }
-  retry(policy, action, now_ms?, sleep_ms?)
+  retry(policy, action, now_ms?, sleep_ms?, clock?)
 }
 
 ///|
@@ -258,15 +297,10 @@ pub async fn[A, E, Out] repeat(
   action : async () -> @Concurrent.Outcome[A, E],
   now_ms? : () -> Int64,
   sleep_ms? : async (Int64) -> Bool noraise,
+  clock? : @Async.AsyncClock,
 ) -> @Concurrent.Outcome[Out, E] noraise {
-  let clock = match now_ms {
-    Some(f) => f
-    None => @async.now
-  }
-  let sleeper = match sleep_ms {
-    Some(f) => f
-    None => default_sleep_ms
-  }
+  let get_now = resolve_now_ms(now_ms, clock)
+  let sleeper = resolve_sleep_ms(sleep_ms, clock)
   let driver = schedule.to_driver()
   for ;; {
     if @async.is_being_cancelled() {
@@ -285,7 +319,7 @@ pub async fn[A, E, Out] repeat(
             ),
           )
         }
-        match driver.step(clock(), value) {
+        match driver.step(get_now(), value) {
           Continue(_, delay) => {
             if @async.is_being_cancelled() {
               return @Concurrent.Outcome::Interrupted(
@@ -324,8 +358,9 @@ pub async fn[A, E, Out] repeat_while(
   action : async () -> @Concurrent.Outcome[A, E],
   now_ms? : () -> Int64,
   sleep_ms? : async (Int64) -> Bool noraise,
+  clock? : @Async.AsyncClock,
 ) -> @Concurrent.Outcome[Out, E] noraise {
-  repeat(schedule.while_input(predicate), action, now_ms?, sleep_ms?)
+  repeat(schedule.while_input(predicate), action, now_ms?, sleep_ms?, clock?)
 }
 
 ///|
@@ -337,15 +372,10 @@ pub async fn[A, E, E2, Out] repeat_or_else(
   or_else : async (E, Out?) -> @Concurrent.Outcome[Out, E2],
   now_ms? : () -> Int64,
   sleep_ms? : async (Int64) -> Bool noraise,
+  clock? : @Async.AsyncClock,
 ) -> @Concurrent.Outcome[Out, E2] noraise {
-  let clock = match now_ms {
-    Some(f) => f
-    None => @async.now
-  }
-  let sleeper = match sleep_ms {
-    Some(f) => f
-    None => default_sleep_ms
-  }
+  let get_now = resolve_now_ms(now_ms, clock)
+  let sleeper = resolve_sleep_ms(sleep_ms, clock)
   let driver = schedule.to_driver()
   let mut last_out : Out? = None
   for ;; {
@@ -365,7 +395,7 @@ pub async fn[A, E, E2, Out] repeat_or_else(
             ),
           )
         }
-        match driver.step(clock(), value) {
+        match driver.step(get_now(), value) {
           Continue(out, delay) => {
             last_out = Some(out)
             if @async.is_being_cancelled() {
@@ -683,6 +713,179 @@ pub fn[A, E, Out] repeat_task(
   clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
 ) -> @Async.Task[Out, E] {
   repeat_task_async(task, schedule.to_async(), clock~)
+}
+
+///|
+/// Pipeline helper (`task |> @Schedule.retry_task_while(schedule, predicate, clock=...)`)
+/// that retries typed failures of `task` according to `schedule` only while `predicate(err)`
+/// returns `true`, preserving lossless `@Concurrent.Exit[A, E]` causes.
+pub fn[A, E, Out] retry_task_while(
+  task : @Async.Task[A, E],
+  schedule : StepSchedule[Out, E],
+  predicate : (E) -> Bool,
+  clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
+) -> @Async.Task[A, E] {
+  retry_task(task, schedule.while_input(predicate), clock~)
+}
+
+///|
+/// Pipeline helper (`task |> @Schedule.retry_task_or_else(schedule, or_else, clock=...)`)
+/// that retries typed failures of `task` according to `schedule` on `clock`, and if retries
+/// are exhausted invokes `or_else(last_error, last_schedule_output)`.
+/// Defects and interruptions propagate without invoking `or_else`.
+pub fn[A, E, E2, Out] retry_task_or_else(
+  task : @Async.Task[A, E],
+  schedule : StepSchedule[Out, E],
+  or_else : (E, Out) -> @Async.Task[A, E2],
+  clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
+) -> @Async.Task[A, E2] {
+  @Async.Task::make(async fn() -> @Concurrent.Exit[A, E2] {
+    let driver = schedule.to_driver()
+    for ;; {
+      if @async.is_being_cancelled() {
+        return @Concurrent.Exit::interrupt(
+          @Concurrent.CancelReason::UserRequested(
+            "cancelled before retry_task_or_else attempt",
+          ),
+        )
+      }
+      match task.run() {
+        ExitSuccess(v) => return @Concurrent.Exit::succeed(v)
+        ExitFailure(cause) => {
+          if cause.find_die() is Some(_) || cause.has_interrupt() {
+            return ExitFailure(recast_cause_non_failures(cause))
+          }
+          match cause.find_fail() {
+            None => return ExitFailure(recast_cause_non_failures(cause))
+            Some(err) => {
+              if @async.is_being_cancelled() {
+                return @Concurrent.Exit::interrupt(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled before retry_task_or_else step",
+                  ),
+                )
+              }
+              match driver.step(clock.now_ms(), err) {
+                Continue(_, delay) => {
+                  if @async.is_being_cancelled() {
+                    return @Concurrent.Exit::interrupt(
+                      @Concurrent.CancelReason::UserRequested(
+                        "cancelled before retry_task_or_else backoff",
+                      ),
+                    )
+                  }
+                  if !clock.sleep_ms(delay) || @async.is_being_cancelled() {
+                    return @Concurrent.Exit::interrupt(
+                      @Concurrent.CancelReason::UserRequested(
+                        "cancelled during retry_task_or_else backoff",
+                      ),
+                    )
+                  }
+                }
+                Done(last_out) =>
+                  if @async.is_being_cancelled() {
+                    return @Concurrent.Exit::interrupt(
+                      @Concurrent.CancelReason::UserRequested(
+                        "cancelled before retry_task_or_else fallback",
+                      ),
+                    )
+                  } else {
+                    return or_else(err, last_out).run()
+                  }
+              }
+            }
+          }
+        }
+      }
+    }
+  })
+}
+
+///|
+/// Pipeline helper (`task |> @Schedule.repeat_task_while(schedule, predicate, clock=...)`)
+/// that repeatedly executes `task` according to `schedule` on `clock` while `predicate(value)` holds.
+pub fn[A, E, Out] repeat_task_while(
+  task : @Async.Task[A, E],
+  schedule : StepSchedule[Out, A],
+  predicate : (A) -> Bool,
+  clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
+) -> @Async.Task[Out, E] {
+  repeat_task(task, schedule.while_input(predicate), clock~)
+}
+
+///|
+/// Pipeline helper (`task |> @Schedule.repeat_task_or_else(schedule, or_else, clock=...)`)
+/// that repeatedly executes `task` according to `schedule` on `clock`; if `task` fails
+/// with a typed domain error, invokes `or_else(err, last_schedule_output)` as a fallback.
+/// Defects and interruptions propagate without invoking `or_else`.
+pub fn[A, E, E2, Out] repeat_task_or_else(
+  task : @Async.Task[A, E],
+  schedule : StepSchedule[Out, A],
+  or_else : (E, Out?) -> @Async.Task[Out, E2],
+  clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
+) -> @Async.Task[Out, E2] {
+  @Async.Task::make(async fn() -> @Concurrent.Exit[Out, E2] {
+    let driver = schedule.to_driver()
+    let mut last_out : Out? = None
+    for ;; {
+      if @async.is_being_cancelled() {
+        return @Concurrent.Exit::interrupt(
+          @Concurrent.CancelReason::UserRequested(
+            "cancelled before repeat_task_or_else attempt",
+          ),
+        )
+      }
+      match task.run() {
+        ExitSuccess(value) => {
+          if @async.is_being_cancelled() {
+            return @Concurrent.Exit::interrupt(
+              @Concurrent.CancelReason::UserRequested(
+                "cancelled before repeat_task_or_else step",
+              ),
+            )
+          }
+          match driver.step(clock.now_ms(), value) {
+            Continue(out, delay) => {
+              last_out = Some(out)
+              if @async.is_being_cancelled() {
+                return @Concurrent.Exit::interrupt(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled before repeat_task_or_else sleep",
+                  ),
+                )
+              }
+              if !clock.sleep_ms(delay) || @async.is_being_cancelled() {
+                return @Concurrent.Exit::interrupt(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled during repeat_task_or_else sleep",
+                  ),
+                )
+              }
+            }
+            Done(final_out) => return @Concurrent.Exit::succeed(final_out)
+          }
+        }
+        ExitFailure(cause) => {
+          if cause.find_die() is Some(_) || cause.has_interrupt() {
+            return ExitFailure(recast_cause_non_failures(cause))
+          }
+          match cause.find_fail() {
+            Some(err) =>
+              if @async.is_being_cancelled() {
+                return @Concurrent.Exit::interrupt(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled before repeat_task_or_else fallback",
+                  ),
+                )
+              } else {
+                return or_else(err, last_out).run()
+              }
+            None => return ExitFailure(recast_cause_non_failures(cause))
+          }
+        }
+      }
+    }
+  })
 }
 
 ///|

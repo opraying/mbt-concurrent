@@ -1,0 +1,98 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Workflow"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/Schedule",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Activity[A, E] {
+  // private fields
+}
+#alias(new)
+pub fn[A, E] Activity::make(name~ : String, encode~ : (A) -> @json.Json, decode~ : (@json.Json) -> Result[A, String], encode_err~ : (E) -> @json.Json, decode_err~ : (@json.Json) -> Result[E, String], run~ : async (Int32) -> @Concurrent.Outcome[A, E]) -> Self[A, E]
+pub fn[A, E] Activity::name(Self[A, E]) -> String
+pub fn[A, E, Out] Activity::with_retry(Self[A, E], @Schedule.StepSchedule[Out, E]) -> Self[A, E]
+
+pub struct DurableDeferred[A, E] {
+  // private fields
+}
+#alias(new)
+pub fn[A, E] DurableDeferred::make(name~ : String, encode~ : (A) -> @json.Json, decode~ : (@json.Json) -> Result[A, String], encode_err~ : (E) -> @json.Json, decode_err~ : (@json.Json) -> Result[E, String]) -> Self[A, E]
+pub fn[A, E] DurableDeferred::name(Self[A, E]) -> String
+
+pub struct DurableQueue[A] {
+  // private fields
+}
+#alias(new)
+pub fn[A] DurableQueue::make(name~ : String, encode~ : (A) -> @json.Json, decode~ : (@json.Json) -> Result[A, String]) -> Self[A]
+pub fn[A] DurableQueue::name(Self[A]) -> String
+
+pub struct Workflow[In, Out, E] {
+  // private fields
+}
+#alias(new)
+pub fn[In, Out, E] Workflow::make(name~ : String, encode_in~ : (In) -> @json.Json, decode_in~ : (@json.Json) -> Result[In, String], encode_out~ : (Out) -> @json.Json, decode_out~ : (@json.Json) -> Result[Out, String], encode_err~ : (E) -> @json.Json, decode_err~ : (@json.Json) -> Result[E, String], execute~ : async (WorkflowContext, In) -> @Concurrent.Outcome[Out, WorkflowError[E]]) -> Self[In, Out, E]
+pub fn[In, Out, E] Workflow::name(Self[In, Out, E]) -> String
+
+pub struct WorkflowContext {
+  // private fields
+}
+pub async fn[A, E] WorkflowContext::await_deferred(Self, DurableDeferred[A, E], suspend_if_pending? : Bool) -> @Concurrent.Outcome[A, WorkflowError[E]] noraise
+pub fn WorkflowContext::executed_steps(Self) -> Int32
+pub async fn[A, E] WorkflowContext::offer_queue(Self, DurableQueue[A], A) -> @Concurrent.Outcome[Unit, WorkflowError[E]] noraise
+pub async fn[A, E] WorkflowContext::poll_queue(Self, String, DurableQueue[A]) -> @Concurrent.Outcome[A?, WorkflowError[E]] noraise
+pub fn WorkflowContext::replayed_steps(Self) -> Int32
+pub async fn[A, E] WorkflowContext::run_activity(Self, String, Activity[A, E]) -> @Concurrent.Outcome[A, WorkflowError[E]] noraise
+pub fn WorkflowContext::run_id(Self) -> String
+pub async fn[D : @Concurrent.ToDuration, E] WorkflowContext::sleep(Self, String, D) -> @Concurrent.Outcome[Unit, WorkflowError[E]] noraise
+
+pub struct WorkflowEngine {
+  // private fields
+}
+pub async fn WorkflowEngine::cancel(Self, run_id~ : String, reason? : String) -> @Concurrent.Outcome[Bool, @Persistence.StoreError] noraise
+pub async fn[A, E] WorkflowEngine::complete_deferred(Self, run_id~ : String, DurableDeferred[A, E], Result[A, E]) -> @Concurrent.Outcome[Bool, @Persistence.StoreError] noraise
+pub async fn WorkflowEngine::list_run_ids(Self) -> @Concurrent.Outcome[Array[String], @Persistence.StoreError] noraise
+#alias(new)
+pub fn WorkflowEngine::make(@Persistence.KeyValueStore, prefix? : String, clock? : @Async.AsyncClock) -> Self
+pub async fn[In, Out, E] WorkflowEngine::resume_run(Self, Workflow[In, Out, E], run_id~ : String) -> @Concurrent.Outcome[WorkflowStatus[Out, E], WorkflowError[E]] noraise
+pub async fn[A] WorkflowEngine::send_queue(Self, run_id~ : String, DurableQueue[A], A) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise
+pub async fn[In, Out, E] WorkflowEngine::start(Self, Workflow[In, Out, E], run_id~ : String, input~ : In) -> @Concurrent.Outcome[WorkflowStatus[Out, E], WorkflowError[E]] noraise
+pub async fn[In, Out, E] WorkflowEngine::status(Self, Workflow[In, Out, E], run_id~ : String) -> @Concurrent.Outcome[WorkflowStatus[Out, E]?, @Persistence.StoreError] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WorkflowError[E] {
+  Domain(E)
+  Store(@Persistence.StoreError)
+  Codec(String)
+  Suspended(reason~ : String)
+  Cancelled(String)
+}
+pub fn[E : @debug.Debug] WorkflowError::output(Self[E], &Logger) -> Unit
+pub fn[E : @debug.Debug] WorkflowError::to_string(Self[E]) -> String
+pub impl[E : @debug.Debug] Show for WorkflowError[E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WorkflowStatus[Out, E] {
+  Running
+  Suspended(String)
+  Completed(Out)
+  Failed(E)
+  Cancelled(String)
+}
+pub fn[Out : @debug.Debug, E : @debug.Debug] WorkflowStatus::output(Self[Out, E], &Logger) -> Unit
+pub fn[Out : @debug.Debug, E : @debug.Debug] WorkflowStatus::to_string(Self[Out, E]) -> String
+pub impl[Out : @debug.Debug, E : @debug.Debug] Show for WorkflowStatus[Out, E]
+
+// Type aliases
+
+// Traits

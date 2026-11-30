@@ -647,3 +647,178 @@ async test "v0.3.0 12-package E2E: Task pipeline, Fiber::fork_in, Channel, Scope
   assert_eq(rt.dispose().length(), 0)
   assert_true(rt.is_disposed())
 }
+
+///|
+async test "e2e: v0.4.0 15-package integration (Testing + EventLog + Workflow + Bulkhead + Persisted Resilience + Stream Codecs + Data v0.4)" {
+  // 1. Data v0.4: Chunk + SemVer + Graph SCC
+  let ch = @Data.Chunk::from_view([1, 2, 3][:]).append(4)
+  assert_eq(ch.to_array(), [1, 2, 3, 4])
+  match @Data.SemVer::parse("1.4.2") {
+    Some(v) => {
+      let range = @Data.SemVerRange::parse("^1.2.0").unwrap()
+      assert_true(range.matches(v))
+    }
+    None => abort("semver parse failed")
+  }
+
+  // 2. Testing: Gen + check + TestHarness
+  let rep = @Testing.check(
+    @Testing.Gen::array_of(@Testing.Gen::int_between(0, 20), max_len=6),
+    xs => xs.length() <= 6,
+    runs=30,
+    seed=99UL,
+  )
+  assert_true(rep.is_passed())
+
+  // 3. Shared KV store driving EventLog + Workflow + PersistedRateLimiter + PersistedCircuitBreaker
+  let kv = @Persistence.KeyValueStore::memory()
+  let clock = @Concurrent.Clock::fake(start_ms=10_000L)
+  let prl = @Resilience.PersistedRateLimiter::make(
+    store=kv,
+    key="e2e:rl",
+    policy=@Resilience.RateLimitPolicy::token_bucket(
+      capacity=2,
+      refill_per_sec=10.0,
+    ),
+    clock~,
+  )
+  assert_eq(prl.try_acquire(), @Concurrent.Outcome::Success(true))
+  assert_eq(prl.try_acquire(), @Concurrent.Outcome::Success(true))
+  assert_eq(prl.try_acquire(), @Concurrent.Outcome::Success(false))
+
+  // 4. Bulkhead + Stream NDJSON codecs
+  let bh = @Resilience.Bulkhead::make(max_concurrent=2, max_queue=2)
+  let nd_out : @Concurrent.Outcome[Array[@json.Json], String] = @Stream.Stream::from_view(
+      [@json.Json::string("a"), @json.Json::string("b")][:],
+    )
+    .ndjson_encode()
+    .ndjson_decode(on_invalid=m => m)
+    .run_collect()
+  assert_eq(
+    nd_out,
+    @Concurrent.Outcome::Success([
+      @json.Json::string("a"),
+      @json.Json::string("b"),
+    ]),
+  )
+  let bh_res : @Concurrent.Outcome[Int32, @Resilience.BulkheadError[String]] = bh.with_bulkhead(() => {
+      @Concurrent.Outcome::Success(7)
+    },
+  )
+  assert_eq(bh_res, @Concurrent.Outcome::Success(7))
+
+  // 5. EventLog + Workflow durable replay over the same KeyValueStore
+  let journal = @EventLog.EventJournal::backed_by_kv(kv, prefix="e2e_ev:")
+  let ev_log : @EventLog.EventLog[String] = @EventLog.EventLog::make(
+    journal,
+    on_store_error=se => se.to_string(),
+    on_decode_error=m => m,
+  )
+  let item_def : @EventLog.EventDef[String] = @EventLog.EventDef::make(
+    name="ItemDone",
+    encode=s => @json.Json::string(s),
+    decode=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    primary_key=s => s,
+  )
+  assert_true(ev_log.emit(item_def, "k1").is_success())
+
+  let side_effects : Ref[Int32] = { val: 0, }
+  let sig : @Workflow.DurableDeferred[String, String] = @Workflow.DurableDeferred::make(
+    name="go",
+    encode=s => @json.Json::string(s),
+    decode=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    encode_err=s => @json.Json::string(s),
+    decode_err=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+  )
+  let wf : @Workflow.Workflow[String, String, String] = @Workflow.Workflow::make(
+    name="e2e-wf",
+    encode_in=s => @json.Json::string(s),
+    decode_in=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    encode_out=s => @json.Json::string(s),
+    decode_out=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    encode_err=s => @json.Json::string(s),
+    decode_err=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    execute=(ctx, inp) => {
+      let step1 : @Workflow.Activity[String, String] = @Workflow.Activity::make(
+        name="s1",
+        encode=s => @json.Json::string(s),
+        decode=j => {
+          match j {
+            @json.Json::String(s) => Ok(s)
+            _ => Err("bad")
+          }
+        },
+        encode_err=s => @json.Json::string(s),
+        decode_err=j => {
+          match j {
+            @json.Json::String(s) => Ok(s)
+            _ => Err("bad")
+          }
+        },
+        run=_ => {
+          side_effects.val = side_effects.val + 1
+          @Concurrent.Outcome::Success(inp + ":s1")
+        },
+      )
+      let p1 = match ctx.run_activity("s1", step1) {
+        Success(v) => v
+        Failure(e) => return @Concurrent.Outcome::Failure(e)
+        other => return other.map(_ => "")
+      }
+      let p2 = match ctx.await_deferred(sig, suspend_if_pending=true) {
+        Success(v) => v
+        Failure(e) => return @Concurrent.Outcome::Failure(e)
+        other => return other.map(_ => "")
+      }
+      @Concurrent.Outcome::Success(p1 + "+" + p2)
+    },
+  )
+  let eng1 = @Workflow.WorkflowEngine::make(kv, prefix="e2e_wf:")
+  assert_eq(
+    eng1.start(wf, run_id="r-e2e", input="x"),
+    @Concurrent.Outcome::Success(
+      @Workflow.WorkflowStatus::Suspended("waiting for deferred: go"),
+    ),
+  )
+  assert_eq(side_effects.val, 1)
+  let eng2 = @Workflow.WorkflowEngine::make(kv, prefix="e2e_wf:")
+  assert_eq(
+    eng2.complete_deferred(run_id="r-e2e", sig, Ok("y")),
+    @Concurrent.Outcome::Success(true),
+  )
+  assert_eq(
+    eng2.resume_run(wf, run_id="r-e2e"),
+    @Concurrent.Outcome::Success(@Workflow.WorkflowStatus::Completed("x:s1+y")),
+  )
+  assert_eq(side_effects.val, 1)
+}

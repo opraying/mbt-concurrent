@@ -6,6 +6,7 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/deque",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
 }

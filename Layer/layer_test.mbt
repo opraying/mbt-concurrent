@@ -863,3 +863,69 @@ async test "ManagedRuntime full lifecycle, env/service/run/run_task, and idempot
     ExitSuccess(_) => fail("expected ManagedRuntime::new to fail")
   }
 }
+
+///|
+async test "Context::update, Layer::from_config, and ManagedRuntime::fork_task" {
+  let port_tag : @Layer.ServiceTag[Int32] = @Layer.ServiceTag::make("port")
+  let ctx1 = @Layer.Context::make(port_tag, 8080)
+  let ctx2 = ctx1.update(port_tag, p => p + 1)
+  assert_eq(ctx2.get(port_tag), Some(8081))
+
+  let provider = @Config.ConfigProvider::from_entries([("PORT", "9090")][:])
+  let cfg_layer : @Layer.Layer[String] = @Layer.Layer::from_config(
+    port_tag,
+    @Config.Config::int("PORT"),
+    provider,
+    err => err.pretty(),
+  )
+  let rt = match @Layer.ManagedRuntime::make(cfg_layer) {
+    ExitSuccess(r) => r
+    ExitFailure(_) =>
+      fail("expected ManagedRuntime::make from_config to succeed")
+  }
+  assert_eq(rt.service(port_tag), Some(9090))
+
+  // fork_task runs bound to the runtime's root scope and gets interrupted on dispose
+  let started : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let fiber_exit : Ref[@Concurrent.Exit[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let fib = match
+      rt.fork_task(group, (ctx, _env) => {
+        let p = ctx.get(port_tag).unwrap_or(0)
+        @Async.Task::make(() => {
+          ignore(started.succeed(()))
+          let slept : Unit? = @async.handle_cancellation(() => {
+            @async.sleep(10_000)
+          }) catch {
+            _ => None
+          }
+          match slept {
+            Some(_) => @Concurrent.Exit::succeed(p)
+            None =>
+              @Concurrent.Exit::interrupt(
+                UserRequested("cancelled by runtime dispose"),
+              )
+          }
+        })
+      }) {
+      Ok(f) => f
+      Err(e) => fail("fork_task failed: \{e}")
+    }
+    ignore(started.wait())
+    ignore(rt.dispose())
+    fiber_exit.val = Some(fib.join())
+  })
+  match fiber_exit.val {
+    Some(ExitFailure(cause)) => assert_true(cause.has_interrupt())
+    _ => fail("expected forked fiber to be interrupted on runtime dispose")
+  }
+  // Forking after dispose returns Err
+  @async.with_task_group(group => {
+    assert_true(
+      rt.fork_task(group, (_c, _e) => {
+        (@Async.Task::succeed(1) : @Async.Task[Int32, String])
+      })
+      is Err(_),
+    )
+  })
+}

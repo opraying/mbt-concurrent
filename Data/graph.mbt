@@ -455,3 +455,180 @@ pub fn[N : Eq + Hash, E] Graph::dijkstra(
   }
   None
 }
+
+///|
+/// Return a new graph with all directed edge orientations reversed, preserving nodes and insertion order.
+/// For undirected graphs, returns an equivalent copy.
+pub fn[N : Eq + Hash, E] Graph::reverse(self : Graph[N, E]) -> Graph[N, E] {
+  if !self.is_directed {
+    let adj_copy : Map[N, Array[(N, E)]] = Map([])
+    for u in self.node_order {
+      adj_copy[u] = match self.adj.get(u) {
+        Some(list) => list.copy()
+        None => []
+      }
+    }
+    return {
+      is_directed: false,
+      adj: adj_copy,
+      node_order: self.node_order.copy(),
+      num_edges: self.num_edges,
+    }
+  }
+  let rev : Graph[N, E] = Graph::directed()
+  for u in self.node_order {
+    rev.add_node(u)
+  }
+  for u in self.node_order {
+    match self.adj.get(u) {
+      Some(list) =>
+        for pair in list {
+          rev.add_edge(pair.0, u, pair.1)
+        }
+      None => ()
+    }
+  }
+  rev
+}
+
+///|
+/// Find a cycle using three-color DFS back-edge detection, returning an explicit closed cycle path
+/// `[u, ..., u]` if a cycle exists, or `None` when the graph is acyclic.
+pub fn[N : Eq + Hash, E] Graph::find_cycle(self : Graph[N, E]) -> Array[N]? {
+  // Colors: 0 = white (unvisited), 1 = gray (on active path), 2 = black (done).
+  let color : Map[N, Int32] = Map([])
+  let path : Array[N] = []
+  let path_pos : Map[N, Int32] = Map([])
+  for start in self.node_order {
+    if color.get(start).unwrap_or(0) != 0 {
+      continue
+    }
+    color[start] = 1
+    path_pos[start] = path.length()
+    path.push(start)
+    // Stack frames: (node, next_neighbor_idx, parent_opt, skipped_parent)
+    let frames : Array[(N, Int32, N?, Bool)] = [(start, 0, None, false)]
+    while !frames.is_empty() {
+      let top = frames.length() - 1
+      let (u, idx, parent, skipped_parent) = frames[top]
+      let neighbors = match self.adj.get(u) {
+        Some(list) => list
+        None => []
+      }
+      if idx < neighbors.length() {
+        let v = neighbors[idx].0
+        if !self.is_directed {
+          match parent {
+            Some(p) if v == p && !skipped_parent => {
+              frames[top] = (u, idx + 1, parent, true)
+              continue
+            }
+            _ => ()
+          }
+        }
+        frames[top] = (u, idx + 1, parent, skipped_parent)
+        let c = color.get(v).unwrap_or(0)
+        if c == 1 {
+          let start_pos = path_pos.get(v).unwrap_or(0)
+          let cycle : Array[N] = Array(capacity=path.length() - start_pos + 1)
+          let mut i = start_pos
+          while i < path.length() {
+            cycle.push(path[i])
+            i += 1
+          }
+          cycle.push(v)
+          return Some(cycle)
+        } else if c == 0 {
+          color[v] = 1
+          path_pos[v] = path.length()
+          path.push(v)
+          frames.push((v, 0, Some(u), false))
+        }
+      } else {
+        ignore(frames.pop())
+        ignore(path.pop())
+        path_pos.remove(u)
+        color[u] = 2
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Compute all strongly connected components using iterative Tarjan's linear-time algorithm.
+pub fn[N : Eq + Hash, E] Graph::strongly_connected_components(
+  self : Graph[N, E],
+) -> Array[Array[N]] {
+  let mut next_index = 0
+  let disc : Map[N, Int32] = Map([])
+  let low : Map[N, Int32] = Map([])
+  let on_stack : Map[N, Bool] = Map([])
+  let tarjan_stack : Array[N] = []
+  let sccs : Array[Array[N]] = []
+  let call_stack : Array[(N, Int32)] = []
+  for start in self.node_order {
+    if disc.contains(start) {
+      continue
+    }
+    disc[start] = next_index
+    low[start] = next_index
+    next_index += 1
+    tarjan_stack.push(start)
+    on_stack[start] = true
+    call_stack.push((start, 0))
+    while !call_stack.is_empty() {
+      let top = call_stack.length() - 1
+      let (u, idx) = call_stack[top]
+      let neighbors = match self.adj.get(u) {
+        Some(list) => list
+        None => []
+      }
+      if idx < neighbors.length() {
+        call_stack[top] = (u, idx + 1)
+        let v = neighbors[idx].0
+        if !disc.contains(v) {
+          disc[v] = next_index
+          low[v] = next_index
+          next_index += 1
+          tarjan_stack.push(v)
+          on_stack[v] = true
+          call_stack.push((v, 0))
+        } else if on_stack.get(v).unwrap_or(false) {
+          let lu = low.get(u).unwrap_or(0)
+          let dv = disc.get(v).unwrap_or(0)
+          if dv < lu {
+            low[u] = dv
+          }
+        }
+      } else {
+        ignore(call_stack.pop())
+        if low.get(u) == disc.get(u) {
+          let comp : Array[N] = []
+          while !tarjan_stack.is_empty() {
+            match tarjan_stack.pop() {
+              None => break
+              Some(w) => {
+                on_stack[w] = false
+                comp.push(w)
+                if w == u {
+                  break
+                }
+              }
+            }
+          }
+          sccs.push(comp)
+        }
+        if !call_stack.is_empty() {
+          let p = call_stack[call_stack.length() - 1].0
+          let lp = low.get(p).unwrap_or(0)
+          let lu = low.get(u).unwrap_or(0)
+          if lu < lp {
+            low[p] = lu
+          }
+        }
+      }
+    }
+  }
+  sccs
+}

@@ -6,6 +6,7 @@ import {
   "moonbitlang/core/debug",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
   "opraying/concurrent/Schedule",
 }
 

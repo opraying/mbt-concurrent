@@ -202,3 +202,16 @@ pub fn Context::merge_all(contexts : ArrayView[Context]) -> Context {
   }
   { entries: next_entries, names: next_names, }
 }
+
+///|
+/// Return a new `Context` with the service bound to `tag` updated by `f`, or `self` unchanged if `tag` is absent.
+pub fn[S] Context::update(
+  self : Context,
+  tag : ServiceTag[S],
+  f : (S) -> S,
+) -> Context {
+  match self.get(tag) {
+    Some(cur) => self.add(tag, f(cur))
+    None => self
+  }
+}

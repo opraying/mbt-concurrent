@@ -379,6 +379,488 @@ pub fn[A, E] Task::with_span(
 }
 
 ///|
+/// Execute all `tasks` respecting `concurrency` with fail-fast sibling cancellation,
+/// returning all success values in strict input order.
+pub fn[A, E] Task::all(
+  tasks : ArrayView[Task[A, E]],
+  concurrency~ : Concurrency = Unbounded,
+) -> Task[Array[A], E] {
+  let copied : Array[Task[A, E]] = []
+  for t in tasks {
+    copied.push(t)
+  }
+  Task(async fn() -> @Concurrent.Exit[Array[A], E] noraise {
+    for_each_exit(copied[:], concurrency, (t, _) => t.run())
+  })
+}
+
+///|
+/// Execute all `tasks` respecting `concurrency` without fail-fast cancellation,
+/// accumulating EVERY failure cause into a single lossless `@Concurrent.Cause[E]` in input order.
+pub fn[A, E] Task::all_validate(
+  tasks : ArrayView[Task[A, E]],
+  concurrency~ : Concurrency = Unbounded,
+) -> Task[Array[A], E] {
+  let copied : Array[Task[A, E]] = []
+  for t in tasks {
+    copied.push(t)
+  }
+  Task(async fn() -> @Concurrent.Exit[Array[A], E] noraise {
+    all_validate_exit(copied[:], concurrency)
+  })
+}
+
+///|
+/// Run two heterogeneous tasks concurrently with fail-fast sibling cancellation,
+/// returning `(A, B)` when both succeed.
+pub fn[A, B, E] Task::all2(t1 : Task[A, E], t2 : Task[B, E]) -> Task[(A, B), E] {
+  Task(async fn() -> @Concurrent.Exit[(A, B), E] noraise {
+    all2_exit(() => t1.run(), () => t2.run())
+  })
+}
+
+///|
+/// Run three heterogeneous tasks concurrently with fail-fast sibling cancellation,
+/// returning `(A, B, C)` when all three succeed.
+pub fn[A, B, C, E] Task::all3(
+  t1 : Task[A, E],
+  t2 : Task[B, E],
+  t3 : Task[C, E],
+) -> Task[(A, B, C), E] {
+  Task(async fn() -> @Concurrent.Exit[(A, B, C), E] noraise {
+    all3_exit(() => t1.run(), () => t2.run(), () => t3.run())
+  })
+}
+
+///|
+/// Run four heterogeneous tasks concurrently with fail-fast sibling cancellation,
+/// returning `(A, B, C, D)` when all four succeed.
+pub fn[A, B, C, D, E] Task::all4(
+  t1 : Task[A, E],
+  t2 : Task[B, E],
+  t3 : Task[C, E],
+  t4 : Task[D, E],
+) -> Task[(A, B, C, D), E] {
+  Task(async fn() -> @Concurrent.Exit[(A, B, C, D), E] noraise {
+    all4_exit(() => t1.run(), () => t2.run(), () => t3.run(), () => t4.run())
+  })
+}
+
+///|
+/// Map each `(item, index)` in `items` to a `Task[B, E]` and execute them respecting
+/// `concurrency` with fail-fast sibling cancellation, preserving input order.
+pub fn[A, B, E] Task::for_each(
+  items : ArrayView[A],
+  f : (A, Int32) -> Task[B, E],
+  concurrency~ : Concurrency = Unbounded,
+) -> Task[Array[B], E] {
+  let copied : Array[A] = []
+  for item in items {
+    copied.push(item)
+  }
+  Task(async fn() -> @Concurrent.Exit[Array[B], E] noraise {
+    for_each_exit(copied[:], concurrency, (item, idx) => f(item, idx).run())
+  })
+}
+
+///|
+/// Race `tasks` concurrently and return the first `ExitSuccess`, cancelling all losing
+/// tasks. If every task fails, combines all lossless causes in input order.
+pub fn[A, E] Task::race_all(tasks : ArrayView[Task[A, E]]) -> Task[A, E] {
+  let copied : Array[Task[A, E]] = []
+  for t in tasks {
+    copied.push(t)
+  }
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise { race_all_exit(copied[:]) })
+}
+
+///|
+/// Race `tasks` concurrently and return the first task to settle (whether success or failure),
+/// cancelling all losing tasks immediately.
+pub fn[A, E] Task::race_first(tasks : ArrayView[Task[A, E]]) -> Task[A, E] {
+  let copied : Array[Task[A, E]] = []
+  for t in tasks {
+    copied.push(t)
+  }
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    race_first_exit(copied[:])
+  })
+}
+
+///|
+/// Open a fresh `AsyncScope`, construct and run the inner `Task[A, E]` with it, then close
+/// the scope according to `strategy` (`Sequential` or `Parallel`) bounded by `cleanup_timeout_ms`.
+/// Any cleanup failures are merged into the lossless `@Concurrent.Cause[E]`.
+pub fn[A, E] Task::scoped(
+  body : async (AsyncScope) -> Task[A, E],
+  strategy~ : @Concurrent.FinalizerStrategy = Sequential,
+  cleanup_timeout_ms~ : Int32 = 5000,
+) -> Task[A, E] {
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Exit::interrupt(
+        UserRequested("Task::scoped cancelled before start"),
+      )
+    }
+    let scope = AsyncScope::new()
+    let primary : @Concurrent.Exit[A, E] = match
+      (@async.handle_cancellation(() => body(scope)) catch {
+        err =>
+          Some(
+            Task::die({
+              message: "Task::scoped body raised: \{@debug.to_string(err)}",
+              location: "Task::scoped",
+            }),
+          )
+      }) {
+      Some(inner_task) =>
+        if @async.is_being_cancelled() {
+          @Concurrent.Exit::interrupt(
+            UserRequested("Task::scoped cancelled before inner task"),
+          )
+        } else {
+          inner_task.run()
+        }
+      None =>
+        @Concurrent.Exit::interrupt(UserRequested("Task::scoped cancelled"))
+    }
+    let exit_status = primary.to_outcome().exit_status()
+    let cleanup_failures = match strategy {
+      Parallel => scope.close_parallel(exit_status, cleanup_timeout_ms)
+      Sequential => scope.close_sequential(exit_status, cleanup_timeout_ms)
+    }
+    if cleanup_failures.is_empty() {
+      primary
+    } else {
+      let mut cause : @Concurrent.Cause[E] = match primary {
+        ExitSuccess(_) => @Concurrent.Cause::empty()
+        ExitFailure(c) => c
+      }
+      for cf in cleanup_failures {
+        cause = cause.append_reason(Cleanup(cf))
+      }
+      ExitFailure(cause)
+    }
+  })
+}
+
+///|
+/// Cancellation-gap-free, duration-bounded resource bracket for `Task`.
+/// Acquires `R` under `@async.protect_from_cancel`, runs `use_(r)` cancellably, and guarantees
+/// `release(r, exit_status)` executes under `@async.protect_from_cancel` bounded by `cleanup_timeout_ms`.
+pub fn[R, A, E] Task::acquire_use_release(
+  acquire~ : Task[R, E],
+  use_~ : (R) -> Task[A, E],
+  release~ : async (R, @Concurrent.ExitStatus) -> Result[Unit, String],
+  resource~ : String = "Task::acquire_use_release",
+  cleanup_timeout_ms~ : Int32 = 5000,
+) -> Task[A, E] {
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Exit::interrupt(
+        UserRequested("Task::acquire_use_release cancelled before acquire"),
+      )
+    }
+    let acquired : @Concurrent.Exit[R, E] = @async.protect_from_cancel(() => {
+      acquire.run()
+    }) catch {
+      err =>
+        @Concurrent.Exit::die({
+          message: "acquire raised unexpected error: \{@debug.to_string(err)}",
+          location: "Task::acquire_use_release",
+        })
+    }
+    let res_val : R = match acquired {
+      ExitSuccess(r) => r
+      ExitFailure(cause) => return ExitFailure(cause)
+    }
+    let primary : @Concurrent.Exit[A, E] = if @async.is_being_cancelled() {
+      @Concurrent.Exit::interrupt(
+        UserRequested("Task::acquire_use_release cancelled after acquire"),
+      )
+    } else {
+      use_(res_val).run()
+    }
+    let exit_status = primary.to_outcome().exit_status()
+    let maybe_cf = run_one_bounded_finalizer(
+      { resource, release: st => release(res_val, st), },
+      exit_status,
+      cleanup_timeout_ms,
+    )
+    match maybe_cf {
+      None => primary
+      Some(cf) =>
+        match primary {
+          ExitSuccess(_) => ExitFailure(@Concurrent.Cause::cleanup(cf))
+          ExitFailure(cause) => ExitFailure(cause.append_reason(Cleanup(cf)))
+        }
+    }
+  })
+}
+
+///|
+/// Lazily construct and run the `Task[A, E]` produced by `thunk()` on each execution.
+pub fn[A, E] Task::suspend(thunk : () -> Task[A, E]) -> Task[A, E] {
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Exit::interrupt(
+        UserRequested("Task::suspend cancelled before start"),
+      )
+    }
+    thunk().run()
+  })
+}
+
+///|
+/// Construct a `Task[A, E]` that suspends indefinitely on a `Deferred` until externally interrupted.
+pub fn[A, E] Task::never() -> Task[A, E] {
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Exit::interrupt(
+        UserRequested("Task::never cancelled before start"),
+      )
+    }
+    let gate : Deferred[A, E] = Deferred::new()
+    gate.wait()
+  })
+}
+
+///|
+/// Sleep cancellably for `duration` on `clock` before executing this `Task[A, E]`.
+pub fn[A, E, D : @Concurrent.ToDuration] Task::delay(
+  self : Task[A, E],
+  duration : D,
+  clock~ : AsyncClock = AsyncClock::live(),
+) -> Task[A, E] {
+  let dur = duration.to_duration()
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    if !clock.sleep(dur) || @async.is_being_cancelled() {
+      return @Concurrent.Exit::interrupt(UserRequested("Task::delay cancelled"))
+    }
+    self.run()
+  })
+}
+
+///|
+/// Measure the elapsed execution duration of this `Task[A, E]` using `clock`,
+/// returning `(elapsed, value)` on success while preserving failure causes verbatim.
+pub fn[A, E] Task::timed(
+  self : Task[A, E],
+  clock~ : AsyncClock = AsyncClock::live(),
+) -> Task[(@Concurrent.Duration, A), E] {
+  Task(async fn() -> @Concurrent.Exit[(@Concurrent.Duration, A), E] noraise {
+    let start = clock.now_ms()
+    match self.run() {
+      ExitSuccess(a) => {
+        let elapsed = clock.now_ms() - start
+        let dur = if elapsed <= 0L {
+          @Concurrent.Duration::zero()
+        } else {
+          @Concurrent.Duration::millis(elapsed)
+        }
+        ExitSuccess((dur, a))
+      }
+      ExitFailure(cause) => ExitFailure(cause)
+    }
+  })
+}
+
+///|
+/// Expose the full lossless `@Concurrent.Cause[E]` of a failed `Task[A, E]`
+/// as a typed domain failure in `Task[A, @Concurrent.Cause[E]]`.
+pub fn[A, E] Task::sandbox(self : Task[A, E]) -> Task[A, @Concurrent.Cause[E]] {
+  Task(async fn() -> @Concurrent.Exit[A, @Concurrent.Cause[E]] noraise {
+    match self.run() {
+      ExitSuccess(a) => ExitSuccess(a)
+      ExitFailure(cause) => @Concurrent.Exit::fail(cause)
+    }
+  })
+}
+
+///|
+/// Inverse of `Task::sandbox`: restore a sandboxed `@Concurrent.Cause[E]` back into the
+/// native lossless failure channel, preserving any outer defects, interrupts, or cleanup reasons.
+pub fn[A, E] Task::unsandbox(
+  self : Task[A, @Concurrent.Cause[E]],
+) -> Task[A, E] {
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    match self.run() {
+      ExitSuccess(a) => ExitSuccess(a)
+      ExitFailure(outer) => {
+        let reasons : Array[@Concurrent.Reason[E]] = []
+        for r in outer.reasons {
+          match r {
+            Fail(inner) =>
+              for ir in inner.reasons {
+                reasons.push(ir)
+              }
+            Die(d) => reasons.push(Die(d))
+            Interrupt(c) => reasons.push(Interrupt(c))
+            Cleanup(cf) => reasons.push(Cleanup(cf))
+          }
+        }
+        ExitFailure({ reasons, })
+      }
+    }
+  })
+}
+
+///|
+/// Swap `ExitSuccess(a)` and typed `Fail(e)` into `Task[E, A]` while preserving
+/// defects, interruptions, and cleanup failures untouched.
+pub fn[A, E] Task::flip(self : Task[A, E]) -> Task[E, A] {
+  Task(async fn() -> @Concurrent.Exit[E, A] noraise {
+    match self.run() {
+      ExitSuccess(a) => @Concurrent.Exit::fail(a)
+      ExitFailure(cause) =>
+        if cause.find_die() is Some(_) || cause.has_interrupt() {
+          ExitFailure(cause_recast_non_failures(cause))
+        } else {
+          match cause.find_fail() {
+            Some(e) => ExitSuccess(e)
+            None => ExitFailure(cause_recast_non_failures(cause))
+          }
+        }
+    }
+  })
+}
+
+///|
+/// Convert typed domain failures into `ExitSuccess(None)` and successes into `ExitSuccess(Some(a))`,
+/// while preserving defects, interruptions, and non-failure causes verbatim.
+pub fn[A, E] Task::option(self : Task[A, E]) -> Task[A?, E] {
+  Task(async fn() -> @Concurrent.Exit[A?, E] noraise {
+    match self.run() {
+      ExitSuccess(a) => ExitSuccess(Some(a))
+      ExitFailure(cause) =>
+        if cause.find_die() is Some(_) || cause.has_interrupt() {
+          ExitFailure(cause)
+        } else {
+          match cause.find_fail() {
+            Some(_) => ExitSuccess(None)
+            None => ExitFailure(cause)
+          }
+        }
+    }
+  })
+}
+
+///|
+/// Convert typed domain failures `Fail(e)` into `ExitSuccess(Err(e))` and successes into
+/// `ExitSuccess(Ok(a))`, while preserving defects and interruptions verbatim.
+pub fn[A, E] Task::result(self : Task[A, E]) -> Task[Result[A, E], Unit] {
+  Task(async fn() -> @Concurrent.Exit[Result[A, E], Unit] noraise {
+    match self.run() {
+      ExitSuccess(a) => ExitSuccess(Ok(a))
+      ExitFailure(cause) =>
+        if cause.find_die() is Some(_) || cause.has_interrupt() {
+          ExitFailure(cause_recast_non_failures(cause))
+        } else {
+          match cause.find_fail() {
+            Some(e) => ExitSuccess(Err(e))
+            None => ExitFailure(cause_recast_non_failures(cause))
+          }
+        }
+    }
+  })
+}
+
+///|
+/// Observe the full lossless `@Concurrent.Cause[E]` when this `Task[A, E]` fails,
+/// defects, or is interrupted, without modifying its exit.
+pub fn[A, E] Task::tap_cause(
+  self : Task[A, E],
+  f : (@Concurrent.Cause[E]) -> Unit,
+) -> Task[A, E] {
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    let ex = self.run()
+    match ex {
+      ExitFailure(cause) => f(cause)
+      ExitSuccess(_) => ()
+    }
+    ex
+  })
+}
+
+///|
+/// Run `handler(reason)` inside `@async.protect_from_cancel` ONLY when this `Task[A, E]`
+/// settles with an interruption reason.
+pub fn[A, E] Task::on_interrupt(
+  self : Task[A, E],
+  handler : async (@Concurrent.CancelReason) -> Unit,
+) -> Task[A, E] {
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    let ex = self.run()
+    match ex {
+      ExitFailure(cause) =>
+        match cause.find_interrupt() {
+          Some(reason) => {
+            let mut handler_err : String? = None
+            @async.protect_from_cancel(() => handler(reason)) catch {
+              err => handler_err = Some(@debug.to_string(err))
+            }
+            match handler_err {
+              None => ex
+              Some(msg) =>
+                ExitFailure(
+                  cause.append_reason(
+                    Cleanup({
+                      resource: "Task::on_interrupt",
+                      message: msg,
+                      timed_out: false,
+                    }),
+                  ),
+                )
+            }
+          }
+          None => ex
+        }
+      ExitSuccess(_) => ex
+    }
+  })
+}
+
+///|
+/// Repeatedly execute this `Task[A, E]` until it fails, defects, or is externally interrupted.
+pub fn[A, E] Task::forever(self : Task[A, E]) -> Task[Unit, E] {
+  Task(async fn() -> @Concurrent.Exit[Unit, E] noraise {
+    for ;; {
+      if @async.is_being_cancelled() {
+        return @Concurrent.Exit::interrupt(
+          UserRequested("Task::forever cancelled"),
+        )
+      }
+      match self.run() {
+        ExitSuccess(_) => ()
+        ExitFailure(cause) => return ExitFailure(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Execute this `Task[A, E]` `count` times respecting `concurrency` with fail-fast
+/// sibling cancellation, returning all success values in strict index order.
+pub fn[A, E] Task::replicate(
+  self : Task[A, E],
+  count : Int32,
+  concurrency~ : Concurrency = Unbounded,
+) -> Task[Array[A], E] {
+  Task(async fn() -> @Concurrent.Exit[Array[A], E] noraise {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Exit::interrupt(
+        UserRequested("Task::replicate cancelled before start"),
+      )
+    }
+    if count <= 0 {
+      return @Concurrent.Exit::succeed([])
+    }
+    let indices : Array[Int32] = Array::makei(count, i => i)
+    for_each_exit(indices[:], concurrency, (_, _) => self.run())
+  })
+}
+
+///|
 /// Pipeline helper for `task |> map_task(f)`.
 pub fn[A, B, E] map_task(task : Task[A, E], f : (A) -> B) -> Task[B, E] {
   task.map(f)

@@ -280,6 +280,23 @@ pub fn[S, E] Layer::from_async(
 }
 
 ///|
+/// Construct a `Layer[E]` that loads a typed service `S` from `config` using `provider`,
+/// mapping any `@Config.ConfigError` into `E` via `map_err`.
+pub fn[S, E] Layer::from_config(
+  tag : ServiceTag[S],
+  config : @Config.Config[S],
+  provider : @Config.ConfigProvider,
+  map_err : (@Config.ConfigError) -> E,
+) -> Layer[E] {
+  make_layer((_input, _scope, _memo) => {
+    match config.load(provider) {
+      Ok(v) => @Concurrent.Exit::succeed(Context::make(tag, v))
+      Err(err) => @Concurrent.Exit::fail(map_err(err))
+    }
+  })
+}
+
+///|
 /// Construct a resource-managed `Layer[E]` whose acquisition is shielded from cancellation
 /// via `AsyncScope::acquire_release` and whose `release` finalizer runs in reverse LIFO
 /// topological order when the scope closes.

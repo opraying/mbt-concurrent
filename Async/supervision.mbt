@@ -37,6 +37,8 @@ pub fn[A, E] FiberHandle::in_flight_count(self : FiberHandle[A, E]) -> Int32 {
 
 ///|
 /// Spawn a new supervised task in `group`, cancelling any previous task first.
+/// When `only_if_missing` is `true` and a task is currently active, returns the existing
+/// active task without cancelling it.
 /// When `wait_previous` is `true`, awaits completion of the previous task's teardown
 /// (back-pressured replacement) before spawning the new task.
 pub async fn[A, E] FiberHandle::run(
@@ -44,10 +46,14 @@ pub async fn[A, E] FiberHandle::run(
   group : @async.TaskGroup,
   body : async () -> @Concurrent.Outcome[A, E],
   wait_previous~ : Bool = false,
+  only_if_missing~ : Bool = false,
 ) -> @async.Task[@Concurrent.Outcome[A, E]] noraise {
   let prev_opt = self.current_task
   match prev_opt {
     Some(prev) => {
+      if only_if_missing {
+        return prev
+      }
       prev.cancel()
       if wait_previous {
         @async.protect_from_cancel(() => ignore(prev.wait())) catch {
@@ -74,6 +80,19 @@ pub async fn[A, E] FiberHandle::run(
   })
   self.current_task = Some(task)
   task
+}
+
+///|
+/// Spawn a supervised `Task[A, E]` in `group` via this `FiberHandle[A, E]`.
+/// Supports `wait_previous` and `only_if_missing` with the same semantics as `FiberHandle::run`.
+pub async fn[A, E] FiberHandle::run_task(
+  self : FiberHandle[A, E],
+  group : @async.TaskGroup,
+  task : Task[A, E],
+  wait_previous~ : Bool = false,
+  only_if_missing~ : Bool = false,
+) -> @async.Task[@Concurrent.Outcome[A, E]] noraise {
+  self.run(group, () => task.run_outcome(), wait_previous~, only_if_missing~)
 }
 
 ///|
@@ -165,17 +184,30 @@ pub fn[K : Eq + Hash, A, E] FiberMap::contains(
 }
 
 ///|
-/// Spawn a supervised task under `key`. Cancels any previous task under `key`, and
-/// when `wait_previous` is `true`, awaits previous task teardown before starting replacement.
+/// Return a snapshot array of all keys currently registered in this `FiberMap[K, A, E]`.
+pub fn[K, A, E] FiberMap::keys(self : FiberMap[K, A, E]) -> Array[K] {
+  let out : Array[K] = []
+  self.tasks.each((k, _) => out.push(k))
+  out
+}
+
+///|
+/// Spawn a supervised task under `key`. Cancels any previous task under `key`, or returns
+/// the existing active task unchanged when `only_if_missing` is `true`.
+/// When `wait_previous` is `true`, awaits previous task teardown before starting replacement.
 pub async fn[K : Eq + Hash, A, E] FiberMap::run(
   self : FiberMap[K, A, E],
   group : @async.TaskGroup,
   key : K,
   body : async () -> @Concurrent.Outcome[A, E],
   wait_previous~ : Bool = false,
+  only_if_missing~ : Bool = false,
 ) -> @async.Task[@Concurrent.Outcome[A, E]] noraise {
   match self.tasks.get(key) {
     Some((prev, _)) => {
+      if only_if_missing {
+        return prev
+      }
       prev.cancel()
       if wait_previous {
         @async.protect_from_cancel(() => ignore(prev.wait())) catch {
@@ -206,6 +238,26 @@ pub async fn[K : Eq + Hash, A, E] FiberMap::run(
   })
   self.tasks[key] = (task, my_gen)
   task
+}
+
+///|
+/// Spawn a supervised `Task[A, E]` under `key` in this `FiberMap[K, A, E]`.
+/// Supports `wait_previous` and `only_if_missing` with the same semantics as `FiberMap::run`.
+pub async fn[K : Eq + Hash, A, E] FiberMap::run_task(
+  self : FiberMap[K, A, E],
+  group : @async.TaskGroup,
+  key : K,
+  task : Task[A, E],
+  wait_previous~ : Bool = false,
+  only_if_missing~ : Bool = false,
+) -> @async.Task[@Concurrent.Outcome[A, E]] noraise {
+  self.run(
+    group,
+    key,
+    () => task.run_outcome(),
+    wait_previous~,
+    only_if_missing~,
+  )
 }
 
 ///|
@@ -285,13 +337,20 @@ pub struct FiberSet[A, E] {
   priv mut next_id : UInt64
   priv mut in_flight : Int32
   priv empty_cond : @cond_var.Cond
+  priv mut first_failure : @Concurrent.Outcome[Unit, E]?
 }
 
 ///|
 /// Create a new empty `FiberSet[A, E]`.
 #alias(make)
 pub fn[A, E] FiberSet::new() -> FiberSet[A, E] {
-  { tasks: Map([]), next_id: 1UL, in_flight: 0, empty_cond: @cond_var.Cond(), }
+  {
+    tasks: Map([]),
+    next_id: 1UL,
+    in_flight: 0,
+    empty_cond: @cond_var.Cond(),
+    first_failure: None,
+  }
 }
 
 ///|
@@ -317,17 +376,57 @@ pub fn[A, E] FiberSet::run(
   self.next_id = self.next_id + 1UL
   self.in_flight = self.in_flight + 1
   let task = group.spawn(allow_failure=true, () => {
+    let mut out : @Concurrent.Outcome[A, E] = @Concurrent.Outcome::Interrupted(
+      UserRequested("FiberSet task interrupted"),
+    )
     defer {
       ignore(self.tasks.remove(my_id))
+      match out {
+        Success(_) | Interrupted(_) | InterruptedWithCleanup(_, _) => ()
+        Failure(_) | FailureWithCleanup(_, _) | Defect(_) =>
+          if self.first_failure is None {
+            self.first_failure = Some(
+              recast_non_success(out, "FiberSet::join_all"),
+            )
+            self.empty_cond.broadcast()
+          }
+      }
       self.in_flight = self.in_flight - 1
       if self.in_flight == 0 {
         self.empty_cond.broadcast()
       }
     }
-    body()
+    let res : @Concurrent.Outcome[A, E] = match
+      (@async.handle_cancellation(() => body()) catch {
+        err =>
+          Some(
+            @Concurrent.Outcome::Defect({
+              message: "FiberSet task raised: \{@debug.to_string(err)}",
+              location: "FiberSet::run",
+            }),
+          )
+      }) {
+      Some(o) => o
+      None =>
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("FiberSet task cancelled"),
+        )
+    }
+    out = res
+    res
   })
   self.tasks[my_id] = task
   task
+}
+
+///|
+/// Spawn a supervised `Task[A, E]` inside `group` tracked by this `FiberSet[A, E]`.
+pub fn[A, E] FiberSet::run_task(
+  self : FiberSet[A, E],
+  group : @async.TaskGroup,
+  task : Task[A, E],
+) -> @async.Task[@Concurrent.Outcome[A, E]] {
+  self.run(group, () => task.run_outcome())
 }
 
 ///|
@@ -341,6 +440,7 @@ pub fn[A, E] FiberSet::clear(self : FiberSet[A, E]) -> Int32 {
   for id in ids {
     ignore(self.tasks.remove(id))
   }
+  self.first_failure = None
   ids.length()
 }
 
@@ -356,6 +456,48 @@ pub async fn[A, E] FiberSet::await_empty(self : FiberSet[A, E]) -> Bool noraise 
     }
     if w is None {
       return false
+    }
+  }
+}
+
+///|
+/// Wait for all active fibers in this `FiberSet[A, E]`.
+/// Fails fast and cancels all remaining fibers (awaiting teardown) if any fiber settles
+/// with `Failure`, `FailureWithCleanup`, or `Defect`.
+pub async fn[A, E] FiberSet::join_all(
+  self : FiberSet[A, E],
+) -> @Concurrent.Outcome[Unit, E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("FiberSet::join_all cancelled before start"),
+    )
+  }
+  for ;; {
+    match self.first_failure {
+      Some(fail_out) => {
+        ignore(self.clear())
+        @async.protect_from_cancel(() => {
+          while self.in_flight > 0 {
+            self.empty_cond.wait()
+          }
+        }) catch {
+          _ => ()
+        }
+        self.first_failure = None
+        return fail_out
+      }
+      None => ()
+    }
+    if self.in_flight == 0 {
+      return @Concurrent.Outcome::Success(())
+    }
+    let w = @async.handle_cancellation(() => self.empty_cond.wait()) catch {
+      _ => None
+    }
+    if w is None {
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("FiberSet::join_all cancelled"),
+      )
     }
   }
 }

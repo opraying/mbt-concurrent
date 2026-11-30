@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unpack a packed SDK tarball into a temporary workspace and verify a standalone
-# consumer app exercising all 12 packages via moon.work on native, wasm, and js.
+# consumer app exercising all 15 packages via moon.work on native, wasm, and js.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -60,6 +60,7 @@ EOF
 cat > "${DEMO}/moon.pkg" <<'EOF'
 import {
   "moonbitlang/core/async",
+  "moonbitlang/core/json",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Data",
   "opraying/concurrent/Config",
@@ -67,11 +68,14 @@ import {
   "opraying/concurrent/Observe",
   "opraying/concurrent/Async",
   "opraying/concurrent/Schedule",
+  "opraying/concurrent/Testing",
   "opraying/concurrent/Layer",
   "opraying/concurrent/State",
   "opraying/concurrent/Persistence",
   "opraying/concurrent/Resilience",
   "opraying/concurrent/Stream",
+  "opraying/concurrent/EventLog",
+  "opraying/concurrent/Workflow",
 }
 
 pkgtype(kind: "executable")
@@ -191,6 +195,81 @@ async fn main {
     _ => -1
   }
 
+  // 9. Testing (Gen + check), EventLog (EventJournal + EventLog), Workflow (Activity + WorkflowEngine)
+  let prop_ok = @Testing.check(
+    @Testing.Gen::int_between(0, 50),
+    x => x + 0 == x,
+    runs=20,
+    seed=7UL,
+  ).is_passed()
+  let ev_journal = @EventLog.EventJournal::backed_by_kv(kv, prefix="sdk_ev:")
+  let ev_def : @EventLog.EventDef[String] = @EventLog.EventDef::make(
+    name="Ping",
+    encode=s => @json.Json::string(s),
+    decode=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    primary_key=s => s,
+  )
+  let ev_log : @EventLog.EventLog[String] = @EventLog.EventLog::make(
+    ev_journal,
+    on_store_error=se => se.to_string(),
+    on_decode_error=m => m,
+  )
+  let ev_ok = ev_log.emit(ev_def, "ok").is_success()
+
+  let wf_engine = @Workflow.WorkflowEngine::make(kv, prefix="sdk_wf:")
+  let wf : @Workflow.Workflow[Int32, Int32, String] = @Workflow.Workflow::make(
+    name="sdk-wf",
+    encode_in=n => @json.Json::number(n.to_double()),
+    decode_in=j => {
+      match j {
+        @json.Json::Number(d, ..) => Ok(d.to_int())
+        _ => Err("bad")
+      }
+    },
+    encode_out=n => @json.Json::number(n.to_double()),
+    decode_out=j => {
+      match j {
+        @json.Json::Number(d, ..) => Ok(d.to_int())
+        _ => Err("bad")
+      }
+    },
+    encode_err=s => @json.Json::string(s),
+    decode_err=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    execute=(ctx, n) => {
+      let act : @Workflow.Activity[Int32, String] = @Workflow.Activity::make(
+        name="double",
+        encode=v => @json.Json::number(v.to_double()),
+        decode=j => {
+          match j {
+            @json.Json::Number(d, ..) => Ok(d.to_int())
+            _ => Err("bad")
+          }
+        },
+        encode_err=s => @json.Json::string(s),
+        decode_err=j => {
+          match j {
+            @json.Json::String(s) => Ok(s)
+            _ => Err("bad")
+          }
+        },
+        run=_ => @Concurrent.Outcome::Success(n * 2),
+      )
+      ctx.run_activity("step1", act)
+    },
+  )
+  let wf_ok = wf_engine.start(wf, run_id="r1", input=21) ==
+    @Concurrent.Outcome::Success(@Workflow.WorkflowStatus::Completed(42))
+
   println(
     "mbt-concurrent sdk consumer: ok (" +
     @Concurrent.version() +
@@ -209,7 +288,7 @@ async fn main {
     ", layer=" +
     layer_v.to_string() +
     ", ext=" +
-    (if ring_ok && cfg_ok && kv_ok { "ok" } else { "fail" }) +
+    (if ring_ok && cfg_ok && kv_ok && prop_ok && ev_ok && wf_ok { "ok" } else { "fail" }) +
     ")",
   )
 }
@@ -238,4 +317,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-concurrent sdk consumer: ok (12 packages on native + wasm + js)"
+echo "mbt-concurrent sdk consumer: ok (15 packages on native + wasm + js)"

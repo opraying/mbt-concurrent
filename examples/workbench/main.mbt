@@ -178,5 +178,86 @@ async fn main {
     |> @Schedule.retry_task(@Schedule.StepSchedule::recurs(1))
   assert_eq(task_out.run(), @Concurrent.Exit::ExitSuccess(Some("ready")))
 
+  // 6. v0.4.0 Showcase: Testing + Bulkhead + EventLog + Workflow
+  assert_true(
+    @Testing.check(@Testing.Gen::int_between(0, 100), x => x == x, runs=20).is_passed(),
+  )
+  let bh = @Resilience.Bulkhead::make(max_concurrent=2, max_queue=2)
+  let bh_out : @Concurrent.Outcome[Int32, @Resilience.BulkheadError[String]] = bh.with_bulkhead(() => {
+      @Concurrent.Outcome::Success(1)
+    },
+  )
+  assert_eq(bh_out, @Concurrent.Outcome::Success(1))
+
+  let journal = @EventLog.EventJournal::backed_by_kv(kv, prefix="wb_ev:")
+  let ev_log : @EventLog.EventLog[String] = @EventLog.EventLog::make(
+    journal,
+    on_store_error=se => se.to_string(),
+    on_decode_error=m => m,
+  )
+  let ping_def : @EventLog.EventDef[String] = @EventLog.EventDef::make(
+    name="WorkbenchPing",
+    encode=s => @json.Json::string(s),
+    decode=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    primary_key=s => s,
+  )
+  assert_true(ev_log.emit(ping_def, "wb").is_success())
+
+  let wf_engine = @Workflow.WorkflowEngine::make(kv, prefix="wb_wf:")
+  let wf : @Workflow.Workflow[String, String, String] = @Workflow.Workflow::make(
+    name="wb-wf",
+    encode_in=s => @json.Json::string(s),
+    decode_in=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    encode_out=s => @json.Json::string(s),
+    decode_out=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    encode_err=s => @json.Json::string(s),
+    decode_err=j => {
+      match j {
+        @json.Json::String(s) => Ok(s)
+        _ => Err("bad")
+      }
+    },
+    execute=(ctx, msg) => {
+      let act : @Workflow.Activity[String, String] = @Workflow.Activity::make(
+        name="echo",
+        encode=s => @json.Json::string(s),
+        decode=j => {
+          match j {
+            @json.Json::String(s) => Ok(s)
+            _ => Err("bad")
+          }
+        },
+        encode_err=s => @json.Json::string(s),
+        decode_err=j => {
+          match j {
+            @json.Json::String(s) => Ok(s)
+            _ => Err("bad")
+          }
+        },
+        run=_ => @Concurrent.Outcome::Success("wf:" + msg),
+      )
+      ctx.run_activity("echo", act)
+    },
+  )
+  assert_eq(
+    wf_engine.start(wf, run_id="wb-1", input="ok"),
+    @Concurrent.Outcome::Success(@Workflow.WorkflowStatus::Completed("wf:ok")),
+  )
+
   println("workbench: stm_sum=\{sum.val} batches=\{batch_count} ok")
 }

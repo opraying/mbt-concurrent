@@ -6,9 +6,11 @@ import {
   "moonbitlang/core/async/cond_var",
   "moonbitlang/core/debug",
   "moonbitlang/core/deque",
+  "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Persistence",
   "opraying/concurrent/Schedule",
   "opraying/concurrent/State",
 }

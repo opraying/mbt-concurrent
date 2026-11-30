@@ -41,7 +41,7 @@ pub impl Show for Duration with fn output(self, logger) {
 }
 
 ///|
-pub extend Duration with Show::{output}
+pub extend Duration with Show::{output, to_string}
 
 ///|
 pub impl Compare for Duration with fn compare(self, other) {
@@ -319,6 +319,47 @@ pub fn Duration::between(
   maximum~ : Duration,
 ) -> Bool {
   self >= minimum && self <= maximum
+}
+
+///|
+/// Return the absolute difference `|self - other|` between two durations.
+/// Two `Infinity` values have zero difference; `Infinity` vs `Finite` yields `Infinity`.
+pub fn Duration::abs_diff(self : Duration, other : Duration) -> Duration {
+  match (self, other) {
+    (Infinity, Infinity) => Finite(0L)
+    (Infinity, Finite(_)) | (Finite(_), Infinity) => Infinity
+    (Finite(a), Finite(b)) => if a >= b { Finite(a - b) } else { Finite(b - a) }
+  }
+}
+
+///|
+/// Multiply a duration by a non-negative integer `factor`, saturating to `Infinity`.
+/// Non-positive factors return `Duration::zero()`.
+pub fn Duration::times(self : Duration, factor : Int64) -> Duration {
+  if factor <= 0L {
+    return Finite(0L)
+  }
+  match self {
+    Infinity => Infinity
+    Finite(0L) => Finite(0L)
+    Finite(n) =>
+      if n > duration_max_nanos / factor {
+        Infinity
+      } else {
+        Finite(n * factor)
+      }
+  }
+}
+
+///|
+/// Split a finite duration into `(whole_seconds, remaining_nanos)`.
+/// Returns `None` for `Infinity`.
+pub fn Duration::to_hrtime(self : Duration) -> (Int64, Int64)? {
+  match self {
+    Infinity => None
+    Finite(n) =>
+      Some((n / duration_nanos_per_second, n % duration_nanos_per_second))
+  }
 }
 
 ///|

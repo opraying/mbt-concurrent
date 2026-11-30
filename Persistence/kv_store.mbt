@@ -14,7 +14,7 @@ pub impl Show for StoreError with fn output(self, logger) {
 }
 
 ///|
-pub extend StoreError with Show::{output}
+pub extend StoreError with Show::{output, to_string}
 
 ///|
 /// Pluggable asynchronous key-value persistence abstraction supporting in-memory
@@ -282,4 +282,229 @@ pub fn KeyValueStore::prefix_view(
       }
     },
   }
+}
+
+///|
+fn kv_hex_digit(n : Int32) -> Char {
+  match n {
+    0 => '0'
+    1 => '1'
+    2 => '2'
+    3 => '3'
+    4 => '4'
+    5 => '5'
+    6 => '6'
+    7 => '7'
+    8 => '8'
+    9 => '9'
+    10 => 'a'
+    11 => 'b'
+    12 => 'c'
+    13 => 'd'
+    14 => 'e'
+    _ => 'f'
+  }
+}
+
+///|
+fn kv_hex_nibble(cu : UInt16) -> Int32? {
+  let code = cu.to_int()
+  if code >= 48 && code <= 57 {
+    Some(code - 48)
+  } else if code >= 97 && code <= 102 {
+    Some(code - 97 + 10)
+  } else if code >= 65 && code <= 70 {
+    Some(code - 65 + 10)
+  } else {
+    None
+  }
+}
+
+///|
+fn kv_bytes_to_hex(bytes : Bytes) -> String {
+  let len = bytes.length()
+  let buf = StringBuilder(capacity=len * 2)
+  for i in 0..<len {
+    let b = bytes[i].to_int()
+    buf.write_char(kv_hex_digit((b >> 4) & 0xF))
+    buf.write_char(kv_hex_digit(b & 0xF))
+  }
+  buf.to_string()
+}
+
+///|
+fn kv_hex_to_bytes(hex : StringView) -> Bytes? {
+  let len = hex.length()
+  if len % 2 != 0 {
+    return None
+  }
+  let out_len = len / 2
+  let arr : Array[Byte] = Array(capacity=out_len)
+  let mut i = 0
+  while i < len {
+    let hi = match kv_hex_nibble(hex.code_unit_at(i)) {
+      Some(v) => v
+      None => return None
+    }
+    let lo = match kv_hex_nibble(hex.code_unit_at(i + 1)) {
+      Some(v) => v
+      None => return None
+    }
+    arr.push(((hi << 4) | lo).to_byte())
+    i = i + 2
+  }
+  Some(Bytes::from_array(arr[:]))
+}
+
+///|
+/// Retrieve multiple UTF-8 string values for `keys` in input order, returning `(key, value?)` pairs.
+pub async fn KeyValueStore::get_many(
+  self : KeyValueStore,
+  keys : ArrayView[String],
+) -> @Concurrent.Outcome[Array[(String, String?)], StoreError] noraise {
+  let out : Array[(String, String?)] = Array(capacity=keys.length())
+  for k in keys {
+    match self.get(k) {
+      Success(v) => out.push((k, v))
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  @Concurrent.Outcome::Success(out)
+}
+
+///|
+/// Encode and store all `(key, value)` UTF-8 entries in `entries` sequentially.
+pub async fn KeyValueStore::set_many(
+  self : KeyValueStore,
+  entries : ArrayView[(String, String)],
+) -> @Concurrent.Outcome[Unit, StoreError] noraise {
+  for entry in entries {
+    let (k, v) = entry
+    match self.set(k, v) {
+      Success(_) => ()
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  @Concurrent.Outcome::Success(())
+}
+
+///|
+/// Remove all `keys` from this store, returning the number of keys that existed and were removed.
+pub async fn KeyValueStore::remove_many(
+  self : KeyValueStore,
+  keys : ArrayView[String],
+) -> @Concurrent.Outcome[Int32, StoreError] noraise {
+  let mut removed = 0
+  for k in keys {
+    match self.remove(k) {
+      Success(existed) => if existed { removed = removed + 1 }
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  @Concurrent.Outcome::Success(removed)
+}
+
+///|
+/// Export all entries in this store as a deterministic JSON object string mapping each key
+/// to its lowercase hex-encoded raw `Bytes` value, preserving arbitrary binary data losslessly.
+pub async fn KeyValueStore::export_json(
+  self : KeyValueStore,
+) -> @Concurrent.Outcome[String, StoreError] noraise {
+  let ks = match self.keys() {
+    Success(ks) => ks
+    Failure(e) => return Failure(e)
+    FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+    Interrupted(r) => return Interrupted(r)
+    InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+    Defect(d) => return Defect(d)
+  }
+  ks.sort()
+  let obj : Map[String, @json.Json] = Map([])
+  for k in ks {
+    match self.get_bytes(k) {
+      Success(Some(bs)) => obj[k] = @json.Json::string(kv_bytes_to_hex(bs))
+      Success(None) => ()
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  @Concurrent.Outcome::Success(@json.Json::object(obj).stringify())
+}
+
+///|
+/// Parse a JSON object string produced by `export_json`, hex-decode each entry into raw `Bytes`,
+/// and write all entries into this store. Returns the number of imported entries, or
+/// `StoreError::CodecError` if the JSON or any hex payload is invalid (without partial writes).
+pub async fn KeyValueStore::import_json(
+  self : KeyValueStore,
+  json_str : StringView,
+) -> @Concurrent.Outcome[Int32, StoreError] noraise {
+  let parsed = @json.parse(json_str) catch {
+    err =>
+      return @Concurrent.Outcome::Failure(
+        StoreError::CodecError(
+          "invalid JSON in KeyValueStore::import_json: \{@debug.to_string(err)}",
+        ),
+      )
+  }
+  let obj = match parsed {
+    Object(m) => m
+    _ =>
+      return @Concurrent.Outcome::Failure(
+        StoreError::CodecError(
+          "KeyValueStore::import_json expects a JSON object",
+        ),
+      )
+  }
+  let decoded : Array[(String, Bytes)] = []
+  let mut decode_err : String? = None
+  obj.each((k, v) => {
+    if decode_err is None {
+      match v {
+        String(hex_str) =>
+          match kv_hex_to_bytes(hex_str[:]) {
+            Some(bs) => decoded.push((k, bs))
+            None =>
+              decode_err = Some(
+                "invalid hex value for key '\{k}' in KeyValueStore::import_json",
+              )
+          }
+        _ =>
+          decode_err = Some(
+            "expected hex string value for key '\{k}' in KeyValueStore::import_json",
+          )
+      }
+    }
+  })
+  if decode_err is Some(msg) {
+    return @Concurrent.Outcome::Failure(StoreError::CodecError(msg))
+  }
+  let mut imported = 0
+  for pair in decoded {
+    let (k, bs) = pair
+    match self.set_bytes(k, bs) {
+      Success(_) => imported = imported + 1
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  @Concurrent.Outcome::Success(imported)
 }

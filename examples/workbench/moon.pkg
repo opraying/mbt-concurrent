@@ -1,5 +1,6 @@
 import {
   "moonbitlang/core/async",
+  "moonbitlang/core/json",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Data",
   "opraying/concurrent/Config",
@@ -7,11 +8,14 @@ import {
   "opraying/concurrent/Observe",
   "opraying/concurrent/Async",
   "opraying/concurrent/Schedule",
+  "opraying/concurrent/Testing",
   "opraying/concurrent/Layer",
   "opraying/concurrent/State",
   "opraying/concurrent/Persistence",
   "opraying/concurrent/Resilience",
   "opraying/concurrent/Stream",
+  "opraying/concurrent/EventLog",
+  "opraying/concurrent/Workflow",
 }
 
 pkgtype(kind: "executable")

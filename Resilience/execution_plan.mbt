@@ -120,6 +120,36 @@ pub fn[A, E] PlanStep::with_layer(
 }
 
 ///|
+/// Construct a `PlanStep[A, E]` combining a `@Schedule.StepSchedule[Out, E]` retry driver
+/// with step-scoped `@Layer.Layer[E]` acquisition and LIFO teardown.
+pub fn[A, E, Out] PlanStep::from_schedule_with_layer(
+  name~ : String,
+  layer~ : @Layer.Layer[E],
+  action~ : async (@Layer.Context) -> @Concurrent.Outcome[A, E],
+  schedule~ : @Schedule.StepSchedule[Out, E],
+  while_error~ : (E) -> Bool = _ => true,
+) -> PlanStep[A, E] {
+  let make_driver : () -> (Int64, E) -> Int64? = () => {
+    let driver = schedule.to_driver()
+    (now_ms, err) => driver.step(now_ms, err).delay_ms()
+  }
+  let fallback_action : async () -> @Concurrent.Outcome[A, E] = async fn() {
+    let (out, _) = @Layer.with_layer(layer, action)
+    out
+  }
+  {
+    name,
+    max_attempts: 1,
+    backoff_ms: 0L,
+    while_error,
+    action: fallback_action,
+    make_retry_driver: Some(make_driver),
+    layer: Some(layer),
+    ctx_action: Some(action),
+  }
+}
+
+///|
 /// Detailed execution report returned by `ExecutionPlan::run_with_report`.
 #derive(Eq, @debug.Debug)
 pub(all) struct PlanReport[A, E] {

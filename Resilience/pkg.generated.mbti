@@ -6,6 +6,7 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Persistence",
   "opraying/concurrent/Schedule",
   "opraying/concurrent/State",
 }
@@ -45,6 +46,38 @@ pub(all) struct BreakerStats {
 }
 pub fn BreakerStats::output(Self, &Logger) -> Unit
 pub impl Show for BreakerStats
+
+pub struct Bulkhead {
+  // private fields
+}
+pub fn Bulkhead::in_flight(Self) -> Int32
+#alias(new)
+pub fn Bulkhead::make(max_concurrent~ : Int32, max_queue? : Int32) -> Self
+pub fn[A, E] Bulkhead::protect_task(Self, @Async.Task[A, E]) -> @Async.Task[A, BulkheadError[E]]
+pub fn Bulkhead::queued(Self) -> Int32
+pub fn Bulkhead::stats(Self) -> BulkheadStats
+pub async fn[A, E] Bulkhead::with_bulkhead(Self, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, BulkheadError[E]] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BulkheadError[E] {
+  BulkheadRejected(in_flight~ : Int32, queued~ : Int32)
+  Inner(E)
+}
+pub fn[E : @debug.Debug] BulkheadError::output(Self[E], &Logger) -> Unit
+pub impl[E : @debug.Debug] Show for BulkheadError[E]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BulkheadStats {
+  max_concurrent : Int32
+  max_queue : Int32
+  in_flight : Int32
+  queued : Int32
+  accepted : Int64
+  rejected : Int64
+  completed : Int64
+}
+pub fn BulkheadStats::output(Self, &Logger) -> Unit
+pub impl Show for BulkheadStats
 
 pub struct CircuitBreaker {
   // private fields
@@ -87,6 +120,26 @@ pub fn[K : Eq + Hash] KeyedRateLimiter::remove(Self[K], K) -> Bool
 pub fn[K : Eq + Hash] KeyedRateLimiter::try_acquire(Self[K], K, permits? : Int32) -> Bool
 pub async fn[K : Eq + Hash, A, E] KeyedRateLimiter::with_limit(Self[K], K, async () -> @Concurrent.Outcome[A, E], permits? : Int32) -> @Concurrent.Outcome[A, E] noraise
 
+pub struct PersistedCircuitBreaker {
+  // private fields
+}
+#alias(new)
+pub fn[D : @Concurrent.ToDuration] PersistedCircuitBreaker::make(store~ : @Persistence.KeyValueStore, key~ : String, max_failures? : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self
+pub async fn[A, E] PersistedCircuitBreaker::protect_async(Self, async () -> @Concurrent.Outcome[A, E], on_store_error~ : (@Persistence.StoreError) -> E) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
+pub async fn PersistedCircuitBreaker::reset(Self) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise
+pub async fn PersistedCircuitBreaker::state(Self) -> @Concurrent.Outcome[BreakerState, @Persistence.StoreError] noraise
+pub async fn PersistedCircuitBreaker::trip(Self) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise
+
+pub struct PersistedRateLimiter {
+  // private fields
+}
+pub async fn PersistedRateLimiter::acquire_async(Self, cost? : Int32, timeout_ms? : Int64) -> @Concurrent.Outcome[Bool, @Persistence.StoreError] noraise
+#alias(new)
+pub fn PersistedRateLimiter::make(store~ : @Persistence.KeyValueStore, key~ : String, policy~ : RateLimitPolicy, clock? : @Concurrent.Clock) -> Self
+pub async fn PersistedRateLimiter::retry_after_ms(Self, cost? : Int32) -> @Concurrent.Outcome[Int64, @Persistence.StoreError] noraise
+pub async fn PersistedRateLimiter::try_acquire(Self, cost? : Int32) -> @Concurrent.Outcome[Bool, @Persistence.StoreError] noraise
+pub async fn[A, E] PersistedRateLimiter::with_limit(Self, cost? : Int32, on_rejected~ : (Int64) -> E, on_store_error~ : (@Persistence.StoreError) -> E, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+
 #derive(Eq, @debug.Debug)
 pub(all) enum PlanEvent[E] {
   AttemptStart(step~ : String, step_index~ : Int32, attempt~ : Int32)
@@ -114,6 +167,7 @@ pub struct PlanStep[A, E] {
   // private fields
 }
 pub fn[A, E, Out] PlanStep::from_schedule(name~ : String, action~ : async () -> @Concurrent.Outcome[A, E], schedule~ : @Schedule.StepSchedule[Out, E], while_error? : (E) -> Bool) -> Self[A, E]
+pub fn[A, E, Out] PlanStep::from_schedule_with_layer(name~ : String, layer~ : @Layer.Layer[E], action~ : async (@Layer.Context) -> @Concurrent.Outcome[A, E], schedule~ : @Schedule.StepSchedule[Out, E], while_error? : (E) -> Bool) -> Self[A, E]
 pub fn[A, E] PlanStep::new(name~ : String, action~ : async () -> @Concurrent.Outcome[A, E], max_attempts? : Int32, backoff_ms? : Int64, while_error? : (E) -> Bool) -> Self[A, E]
 pub fn[A, E] PlanStep::with_layer(name~ : String, layer~ : @Layer.Layer[E], action~ : async (@Layer.Context) -> @Concurrent.Outcome[A, E], max_attempts? : Int32, backoff_ms? : Int64, while_error? : (E) -> Bool) -> Self[A, E]
 

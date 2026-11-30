@@ -392,3 +392,38 @@ pub fn[A, E] Stream::with_span(
     self.to_pull(scope, group)
   })
 }
+
+///|
+/// Lift a source `Channel[A, Unit, E, Unit, Unit, Unit]` into a `Stream[A, E]`.
+pub fn[A, E] Stream::from_channel(
+  channel : Channel[A, Unit, E, Unit, Unit, Unit],
+) -> Stream[A, E] {
+  channel.to_stream()
+}
+
+///|
+/// Convert this `Stream[A, E]` into a source `Channel[A, Unit, E, Unit, Unit, Unit]`.
+pub fn[A, E] Stream::to_channel(
+  self : Stream[A, E],
+) -> Channel[A, Unit, E, Unit, Unit, Unit] {
+  Channel::from_stream(self)
+}
+
+///|
+/// Pipe elements of `self` through a transforming `Channel[B, A, E, E, Unit, Unit]`,
+/// returning the resulting downstream `Stream[B, E]`.
+pub fn[A, B, E] Stream::pipe_through_channel(
+  self : Stream[A, E],
+  channel : Channel[B, A, E, E, Unit, Unit],
+) -> Stream[B, E] {
+  Channel::from_stream(self).pipe_to_or_fail(channel).to_stream()
+}
+
+///|
+/// Pipe elements of `self` repeatedly through `sink`, emitting each output produced by `sink`.
+pub fn[A, B, E] Stream::pipe_through(
+  self : Stream[A, E],
+  sink : Sink[B, A, E],
+) -> Stream[B, E] {
+  self.transduce(sink)
+}

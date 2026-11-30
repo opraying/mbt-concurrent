@@ -802,3 +802,467 @@ async test "Semaphore with_permit/take_scoped, Deferred::complete_with, Synchron
   assert_eq(balance.waiter_count(), 0)
   assert_eq(tc.pending_count(), 0)
 }
+
+///|
+async test "AsyncClock::as_clock, ToDuration timeouts, callback cleanup, and while_loop" {
+  // 1. AsyncClock::as_clock delegates advance_ms to TestClock::adjust
+  let tc = @Concurrent.TestClock::new(start_ms=1000L)
+  let vclock = @Async.AsyncClock::from_test_clock(tc)
+  let sync_clock = vclock.as_clock()
+  assert_eq(sync_clock.now_ms(), 1000L)
+  sync_clock.advance_ms(250L)
+  assert_eq(tc.now_ms(), 1250L)
+  assert_eq(vclock.now_ms(), 1250L)
+  let live_sync = @Async.AsyncClock::live().as_clock()
+  live_sync.advance_ms(100L)
+  assert_true(live_sync.now_ms() >= 0L)
+
+  // 2. AsyncClock::sleep, timeout_outcome, timeout_exit with ToDuration (Int32 + Duration)
+  let sleep_ok : Ref[Bool] = { val: false, }
+  let to_out : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  let to_ex : Ref[@Concurrent.Exit[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => sleep_ok.val = vclock.sleep(100))
+    group.spawn_bg(() => {
+      to_out.val = Some(
+        vclock.timeout_outcome(150, () => {
+          ignore(vclock.sleep(500))
+          @Concurrent.Outcome::Success(1)
+        }),
+      )
+    })
+    group.spawn_bg(() => {
+      to_ex.val = Some(
+        vclock.timeout_exit(@Concurrent.Duration::millis(200L), () => {
+          ignore(vclock.sleep(500))
+          @Concurrent.Exit::succeed(2)
+        }),
+      )
+    })
+    while tc.pending_count() < 5 {
+      @async.pause()
+    }
+    ignore(tc.adjust(200L))
+  })
+  assert_true(sleep_ok.val)
+  assert_eq(to_out.val, Some(@Concurrent.Outcome::Interrupted(TimedOut(150L))))
+  assert_eq(to_ex.val, Some(@Concurrent.Exit::interrupt(TimedOut(200L))))
+  assert_eq(tc.pending_count(), 0)
+
+  // Fast timeout_exit preserves typed failure cause losslessly
+  let fast_ex : @Concurrent.Exit[Int32, String] = vclock.timeout_exit(100, () => {
+    @Concurrent.Exit::fail("bad")
+  })
+  assert_eq(fast_ex, @Concurrent.Exit::fail("bad"))
+
+  // Top-level timeout_outcome/timeout_option/timeout_to with Duration
+  let dur_ok : @Concurrent.Outcome[Int32, String] = @Async.timeout_outcome(
+    @Concurrent.Duration::seconds(1L),
+    () => @Concurrent.Outcome::Success(7),
+  )
+  assert_eq(dur_ok, @Concurrent.Outcome::Success(7))
+  let dur_opt : @Concurrent.Outcome[Int32?, String] = @Async.timeout_option(
+    @Concurrent.Duration::zero(),
+    () => @Concurrent.Outcome::Success(7),
+  )
+  assert_eq(dur_opt, @Concurrent.Outcome::Success(None))
+  let dur_to : @Concurrent.Outcome[String, String] = @Async.timeout_to(
+    @Concurrent.Duration::zero(),
+    () => "fallback",
+    n => "ok:\{n}",
+    () => @Concurrent.Outcome::Success(7),
+  )
+  assert_eq(dur_to, @Concurrent.Outcome::Success("fallback"))
+
+  // 3. callback: sync completion, async completion, and cancellation cleanup
+  let cb_sync : @Concurrent.Exit[Int32, String] = @Async.callback(resume_ => {
+    resume_(@Concurrent.Exit::succeed(42))
+    None
+  })
+  assert_eq(cb_sync, @Concurrent.Exit::succeed(42))
+
+  let cb_async : Ref[@Concurrent.Exit[Int32, String]?] = { val: None, }
+  let saved_resume : Ref[((@Concurrent.Exit[Int32, String]) -> Unit)?] = {
+    val: None,
+  }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      cb_async.val = Some(
+        @Async.callback(resume_ => {
+          saved_resume.val = Some(resume_)
+          None
+        }),
+      )
+    })
+    while saved_resume.val is None {
+      @async.pause()
+    }
+    match saved_resume.val {
+      Some(r) => r(@Concurrent.Exit::succeed(99))
+      None => fail("missing resume callback")
+    }
+  })
+  assert_eq(cb_async.val, Some(@Concurrent.Exit::succeed(99)))
+
+  let cleanup_ran : Ref[Bool] = { val: false, }
+  let cb_cancelled : Ref[@Concurrent.Exit[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let f = @Async.Fiber::fork(group, () => {
+      @Async.callback(_resume => {
+        Some(async fn() {
+          @async.pause()
+          cleanup_ran.val = true
+        })
+      })
+    })
+    @async.pause()
+    @async.pause()
+    cb_cancelled.val = Some(f.interrupt())
+  })
+  assert_true(cleanup_ran.val)
+  match cb_cancelled.val {
+    Some(ExitFailure(c)) => assert_true(c.has_interrupt())
+    other =>
+      fail(
+        "expected interrupt exit from callback, got \{@debug.to_string(other)}",
+      )
+  }
+
+  // 4. while_loop: normal completion and early stop on failure
+  let seen : Array[Int32] = []
+  let mut idx = 0
+  let loop_ok : @Concurrent.Outcome[Unit, String] = @Async.while_loop(
+    () => idx < 4,
+    () => {
+      let cur = idx
+      idx = idx + 1
+      @Concurrent.Outcome::Success(cur * 10)
+    },
+    v => seen.push(v),
+  )
+  assert_eq(loop_ok, @Concurrent.Outcome::Success(()))
+  assert_eq(seen, [0, 10, 20, 30])
+
+  let seen2 : Array[Int32] = []
+  let mut idx2 = 0
+  let loop_fail : @Concurrent.Outcome[Unit, String] = @Async.while_loop(
+    () => idx2 < 5,
+    () => {
+      let cur = idx2
+      idx2 = idx2 + 1
+      if cur == 2 {
+        @Concurrent.Outcome::Failure("stop-at-2")
+      } else {
+        @Concurrent.Outcome::Success(cur)
+      }
+    },
+    v => seen2.push(v),
+  )
+  assert_eq(loop_fail, @Concurrent.Outcome::Failure("stop-at-2"))
+  assert_eq(seen2, [0, 1])
+}
+
+///|
+async test "Task Effect-v4 combinators: all*, for_each, race*, scoped, bracket, delay, timed, sandbox, flip, option, result, on_interrupt, forever, replicate" {
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let vclock = @Async.AsyncClock::from_test_clock(tc)
+
+  // Task::all & Task::all_validate
+  let all_ok : @Concurrent.Exit[Array[Int32], String] = @Async.Task::all(
+    [@Async.Task::succeed(1), @Async.Task::succeed(2), @Async.Task::succeed(3)][:],
+    concurrency=Bounded(2),
+  ).run()
+  assert_eq(all_ok, @Concurrent.Exit::succeed([1, 2, 3]))
+
+  let val_fail : @Concurrent.Exit[Array[Int32], String] = @Async.Task::all_validate(
+    [@Async.Task::fail("e1"), @Async.Task::succeed(2), @Async.Task::fail("e3")][:],
+  ).run()
+  match val_fail {
+    ExitFailure(cause) => assert_eq(cause.all_failures(), ["e1", "e3"])
+    other => fail("expected combined failures, got \{other}")
+  }
+
+  // Task::all2 / all3 / all4
+  let t2 : @Concurrent.Exit[(Int32, String), String] = @Async.Task::all2(
+    @Async.Task::succeed(1),
+    @Async.Task::succeed("a"),
+  ).run()
+  assert_eq(t2, @Concurrent.Exit::succeed((1, "a")))
+  let t3 : @Concurrent.Exit[(Int32, String, Bool), String] = @Async.Task::all3(
+    @Async.Task::succeed(1),
+    @Async.Task::succeed("a"),
+    @Async.Task::succeed(true),
+  ).run()
+  assert_eq(t3, @Concurrent.Exit::succeed((1, "a", true)))
+  let t4 : @Concurrent.Exit[(Int32, String, Bool, Int64), String] = @Async.Task::all4(
+    @Async.Task::succeed(1),
+    @Async.Task::succeed("a"),
+    @Async.Task::succeed(true),
+    @Async.Task::succeed(4L),
+  ).run()
+  assert_eq(t4, @Concurrent.Exit::succeed((1, "a", true, 4L)))
+
+  // Task::for_each
+  let fe : @Concurrent.Exit[Array[Int32], String] = @Async.Task::for_each(
+    [10, 20, 30][:],
+    (x, i) => @Async.Task::succeed(x + i),
+    concurrency=Sequential_,
+  ).run()
+  assert_eq(fe, @Concurrent.Exit::succeed([10, 21, 32]))
+
+  // Task::race_all & Task::race_first
+  let ra : @Concurrent.Exit[String, String] = @Async.Task::race_all(
+    [
+      @Async.Task::fail("err-fast"),
+      @Async.Task::make(() => {
+        @async.pause()
+        @Concurrent.Exit::succeed("winner")
+      }),
+    ][:],
+  ).run()
+  assert_eq(ra, @Concurrent.Exit::succeed("winner"))
+
+  let rf : @Concurrent.Exit[String, String] = @Async.Task::race_first(
+    [
+      @Async.Task::fail("err-first"),
+      @Async.Task::make(() => {
+        @async.sleep(100)
+        @Concurrent.Exit::succeed("too-late")
+      }),
+    ][:],
+  ).run()
+  assert_eq(rf, @Concurrent.Exit::fail("err-first"))
+
+  // Task::scoped merges cleanup failures into lossless Cause
+  let scoped_events : Array[String] = []
+  let scoped_ex : @Concurrent.Exit[Int32, String] = @Async.Task::scoped(scope => {
+    ignore(
+      scope.add_finalizer("res-1", st => {
+        scoped_events.push("close-1:\{st}")
+        Err("cleanup-boom")
+      }),
+    )
+    @Async.Task::fail("primary-err")
+  }).run()
+  assert_eq(scoped_events.length(), 1)
+  match scoped_ex {
+    ExitFailure(cause) => {
+      assert_eq(cause.all_failures(), ["primary-err"])
+      assert_eq(cause.all_cleanup_failures().length(), 1)
+    }
+    other => fail("expected primary + cleanup failure, got \{other}")
+  }
+
+  // Task::acquire_use_release passes ExitStatus and cleans up
+  let rel_statuses : Array[@Concurrent.ExitStatus] = []
+  let br_ok : @Concurrent.Exit[Int32, String] = @Async.Task::acquire_use_release(
+    acquire=@Async.Task::succeed(10),
+    use_=r => @Async.Task::succeed(r * 3),
+    release=(_r, st) => {
+      rel_statuses.push(st)
+      Ok(())
+    },
+  ).run()
+  assert_eq(br_ok, @Concurrent.Exit::succeed(30))
+  assert_eq(rel_statuses, [@Concurrent.ExitStatus::Succeeded])
+
+  // Task::suspend re-evaluates lazily on every run
+  let mut calls = 0
+  let susp : @Async.Task[Int32, String] = @Async.Task::suspend(() => {
+    calls = calls + 1
+    @Async.Task::succeed(calls)
+  })
+  assert_eq(calls, 0)
+  assert_eq(susp.run(), @Concurrent.Exit::succeed(1))
+  assert_eq(susp.run(), @Concurrent.Exit::succeed(2))
+
+  // Task::never suspends until externally interrupted, triggering Task::on_interrupt
+  let interrupt_seen : Ref[Bool] = { val: false, }
+  let never_exit : Ref[@Concurrent.Exit[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let t : @Async.Task[Int32, String] = @Async.Task::never().on_interrupt(_ => {
+      @async.pause()
+      interrupt_seen.val = true
+    })
+    let fib = @Async.Fiber::fork_task(group, t)
+    @async.pause()
+    @async.pause()
+    never_exit.val = Some(fib.interrupt())
+  })
+  assert_true(interrupt_seen.val)
+  match never_exit.val {
+    Some(ExitFailure(c)) => assert_true(c.has_interrupt())
+    other => fail("expected interrupt exit, got \{@debug.to_string(other)}")
+  }
+
+  // on_interrupt does NOT run on success or typed fail
+  let non_int_fired : Ref[Bool] = { val: false, }
+  let non_int_task : @Async.Task[Int32, String] = @Async.Task::fail("typed")
+  let _ = non_int_task.on_interrupt(_ => non_int_fired.val = true).run()
+  assert_true(!non_int_fired.val)
+
+  // Task::delay and Task::timed on virtual clock
+  let timed_res : Ref[@Concurrent.Exit[(@Concurrent.Duration, Int32), String]?] = {
+    val: None,
+  }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      let t : @Async.Task[Int32, String] = @Async.Task::succeed(77).delay(
+        250,
+        clock=vclock,
+      )
+      timed_res.val = Some(t.timed(clock=vclock).run())
+    })
+    while tc.pending_count() < 1 {
+      @async.pause()
+    }
+    ignore(tc.adjust(250L))
+  })
+  assert_eq(
+    timed_res.val,
+    Some(@Concurrent.Exit::succeed((@Concurrent.Duration::millis(250L), 77))),
+  )
+
+  // Task::sandbox / unsandbox round-trip (including Die)
+  let defect : @Concurrent.Defect = { message: "boom", location: "test", }
+  let die_task : @Async.Task[Int32, String] = @Async.Task::die(defect)
+  let sandboxed = die_task.sandbox().run()
+  assert_eq(sandboxed, @Concurrent.Exit::fail(@Concurrent.Cause::die(defect)))
+  assert_eq(die_task.sandbox().unsandbox().run(), @Concurrent.Exit::die(defect))
+
+  // Task::flip, Task::option, Task::result, Task::tap_cause
+  let ok_task : @Async.Task[Int32, String] = @Async.Task::succeed(5)
+  let err_task : @Async.Task[Int32, String] = @Async.Task::fail("bad")
+  assert_eq(ok_task.flip().run(), @Concurrent.Exit::fail(5))
+  assert_eq(err_task.flip().run(), @Concurrent.Exit::succeed("bad"))
+  assert_eq(die_task.flip().run(), @Concurrent.Exit::die(defect))
+
+  assert_eq(ok_task.option().run(), @Concurrent.Exit::succeed(Some(5)))
+  assert_eq(err_task.option().run(), @Concurrent.Exit::succeed(None))
+  assert_eq(die_task.option().run(), @Concurrent.Exit::die(defect))
+
+  assert_eq(ok_task.result().run(), @Concurrent.Exit::succeed(Ok(5)))
+  assert_eq(err_task.result().run(), @Concurrent.Exit::succeed(Err("bad")))
+  assert_eq(die_task.result().run(), @Concurrent.Exit::die(defect))
+
+  let tapped_causes : Array[@Concurrent.Cause[String]] = []
+  let _ = err_task.tap_cause(c => tapped_causes.push(c)).run()
+  let _ = ok_task.tap_cause(c => tapped_causes.push(c)).run()
+  assert_eq(tapped_causes, [@Concurrent.Cause::fail("bad")])
+
+  // Task::forever stops on first failure
+  let mut ticks = 0
+  let forever_ex : @Concurrent.Exit[Unit, String] = @Async.Task::make(() => {
+      ticks = ticks + 1
+      if ticks >= 3 {
+        @Concurrent.Exit::fail("done-3")
+      } else {
+        @Concurrent.Exit::succeed(())
+      }
+    })
+    .forever()
+    .run()
+  assert_eq(forever_ex, @Concurrent.Exit::fail("done-3"))
+  assert_eq(ticks, 3)
+
+  // Task::replicate
+  let mut rep_n = 0
+  let rep_ex : @Concurrent.Exit[Array[Int32], String] = @Async.Task::make(() => {
+      rep_n = rep_n + 1
+      @Concurrent.Exit::succeed(rep_n)
+    })
+    .replicate(3, concurrency=Sequential_)
+    .run()
+  assert_eq(rep_ex, @Concurrent.Exit::succeed([1, 2, 3]))
+}
+
+///|
+async test "FiberHandle/FiberMap only_if_missing, keys, run_task, and FiberSet::join_all fail-fast" {
+  let handle : @Async.FiberHandle[Int32, String] = @Async.FiberHandle::new()
+  let fmap : @Async.FiberMap[String, Int32, String] = @Async.FiberMap::new()
+  let fset : @Async.FiberSet[Int32, String] = @Async.FiberSet::new()
+
+  @async.with_task_group(group => {
+    // FiberHandle only_if_missing keeps existing active task alive
+    let gate : @Async.Deferred[Int32, String] = @Async.Deferred::new()
+    let second_started : Ref[Bool] = { val: false, }
+    let t1 = handle.run_task(group, @Async.Task::make(() => gate.wait()))
+    @async.pause()
+    let t2 = handle.run(
+      group,
+      () => {
+        second_started.val = true
+        @Concurrent.Outcome::Success(2)
+      },
+      only_if_missing=true,
+    )
+    ignore(gate.succeed(1))
+    let r1 = t1.wait() catch { _ => @Concurrent.Outcome::Failure("wait-err") }
+    let r2 = t2.wait() catch { _ => @Concurrent.Outcome::Failure("wait-err") }
+    assert_eq(r1, @Concurrent.Outcome::Success(1))
+    assert_eq(r2, @Concurrent.Outcome::Success(1))
+    assert_true(!second_started.val)
+    assert_true(handle.await_idle())
+
+    // FiberMap only_if_missing + keys + run_task
+    let mgate : @Async.Deferred[Int32, String] = @Async.Deferred::new()
+    let map_second_started : Ref[Bool] = { val: false, }
+    let mt1 = fmap.run_task(group, "k1", @Async.Task::make(() => mgate.wait()))
+    @async.pause()
+    assert_eq(fmap.keys(), ["k1"])
+    let mt2 = fmap.run(
+      group,
+      "k1",
+      () => {
+        map_second_started.val = true
+        @Concurrent.Outcome::Success(99)
+      },
+      only_if_missing=true,
+    )
+    ignore(mgate.succeed(11))
+    assert_eq(
+      mt1.wait() catch {
+        _ => @Concurrent.Outcome::Failure("err")
+      },
+      @Concurrent.Outcome::Success(11),
+    )
+    assert_eq(
+      mt2.wait() catch {
+        _ => @Concurrent.Outcome::Failure("err")
+      },
+      @Concurrent.Outcome::Success(11),
+    )
+    assert_true(!map_second_started.val)
+    assert_true(fmap.await_empty())
+
+    // FiberSet::join_all all-success via run_task
+    ignore(fset.run_task(group, @Async.Task::succeed(1)))
+    ignore(fset.run_task(group, @Async.Task::succeed(2)))
+    assert_eq(fset.join_all(), @Concurrent.Outcome::Success(()))
+
+    // FiberSet::join_all fails fast and cancels remaining slow fiber
+    let slow_cancelled : Ref[Bool] = { val: false, }
+    ignore(
+      fset.run(group, () => {
+        let d : @Async.Deferred[Int32, String] = @Async.Deferred::new()
+        let ex = d.wait()
+        if ex.is_failure() {
+          slow_cancelled.val = true
+        }
+        ex.to_outcome()
+      }),
+    )
+    ignore(
+      fset.run_task(
+        group,
+        @Async.Task::make(() => {
+          @async.pause()
+          @Concurrent.Exit::fail("set-boom")
+        }),
+      ),
+    )
+    assert_eq(fset.join_all(), @Concurrent.Outcome::Failure("set-boom"))
+    assert_true(slow_cancelled.val)
+    assert_eq(fset.in_flight_count(), 0)
+  })
+}

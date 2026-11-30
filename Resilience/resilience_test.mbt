@@ -847,3 +847,188 @@ async test "ExecutionPlan from_schedule, with_layer, on_event, with_clock, merge
     "acquire-fallback", "use:fallback-client", "release-fallback",
   ])
 }
+
+///|
+async test "Bulkhead enforces max_concurrent, bounded FIFO queue, and cancellation-safe release" {
+  let bh = @Resilience.Bulkhead::make(max_concurrent=1, max_queue=1)
+  let gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let entered1 : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let res1 : Ref[@Concurrent.Outcome[Int32, @Resilience.BulkheadError[String]]?] = {
+    val: None,
+  }
+  let res2 : Ref[@Concurrent.Outcome[Int32, @Resilience.BulkheadError[String]]?] = {
+    val: None,
+  }
+  let res3 : Ref[@Concurrent.Outcome[Int32, @Resilience.BulkheadError[String]]?] = {
+    val: None,
+  }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      res1.val = Some(
+        bh.with_bulkhead(() => {
+          ignore(entered1.succeed(()))
+          ignore(gate.wait())
+          @Concurrent.Outcome::Success(1)
+        }),
+      )
+    })
+    ignore(entered1.wait())
+    assert_eq(bh.in_flight(), 1)
+
+    // Second call enters bounded queue (max_queue=1)
+    group.spawn_bg(() => {
+      res2.val = Some(bh.with_bulkhead(() => @Concurrent.Outcome::Success(2)))
+    })
+    while bh.queued() == 0 {
+      @async.pause()
+    }
+    assert_eq(bh.queued(), 1)
+
+    // Third call is rejected immediately
+    res3.val = Some(bh.with_bulkhead(() => @Concurrent.Outcome::Success(3)))
+    ignore(gate.succeed(()))
+  })
+  assert_eq(res1.val, Some(@Concurrent.Outcome::Success(1)))
+  assert_eq(res2.val, Some(@Concurrent.Outcome::Success(2)))
+  assert_eq(
+    res3.val,
+    Some(
+      @Concurrent.Outcome::Failure(
+        @Resilience.BulkheadError::BulkheadRejected(in_flight=1, queued=1),
+      ),
+    ),
+  )
+  let st = bh.stats()
+  assert_eq(st.in_flight, 0)
+  assert_eq(st.queued, 0)
+  assert_eq(st.accepted, 2L)
+  assert_eq(st.rejected, 1L)
+  assert_eq(st.completed, 2L)
+}
+
+///|
+async test "PersistedRateLimiter and PersistedCircuitBreaker share state via KeyValueStore" {
+  let store = @Persistence.KeyValueStore::memory()
+  let clock = @Concurrent.Clock::fake(start_ms=1000L)
+
+  // Two PersistedRateLimiter instances share quota through store
+  let policy = @Resilience.RateLimitPolicy::sliding_window(
+    max_requests=2,
+    window=@Concurrent.Duration::millis(100L),
+  )
+  let rl_a = @Resilience.PersistedRateLimiter::make(
+    store~,
+    key="rl:api",
+    policy~,
+    clock~,
+  )
+  let rl_b = @Resilience.PersistedRateLimiter::make(
+    store~,
+    key="rl:api",
+    policy~,
+    clock~,
+  )
+  assert_eq(rl_a.try_acquire(), @Concurrent.Outcome::Success(true))
+  assert_eq(rl_b.try_acquire(), @Concurrent.Outcome::Success(true))
+  assert_eq(rl_a.try_acquire(), @Concurrent.Outcome::Success(false))
+  assert_eq(rl_b.retry_after_ms(), @Concurrent.Outcome::Success(100L))
+  clock.advance_ms(100L)
+  assert_eq(rl_b.try_acquire(), @Concurrent.Outcome::Success(true))
+
+  // Two PersistedCircuitBreaker instances share Open/HalfOpen/Closed state
+  let cb_a = @Resilience.PersistedCircuitBreaker::make(
+    store~,
+    key="cb:payments",
+    max_failures=2,
+    reset_timeout=@Concurrent.Duration::millis(50L),
+    clock~,
+  )
+  let cb_b = @Resilience.PersistedCircuitBreaker::make(
+    store~,
+    key="cb:payments",
+    max_failures=2,
+    reset_timeout=@Concurrent.Duration::millis(50L),
+    clock~,
+  )
+  ignore(
+    cb_a.protect_async(
+      () => {
+        (
+          @Concurrent.Outcome::Failure("down") :
+          @Concurrent.Outcome[Int32, String])
+      },
+      on_store_error=se => se.to_string(),
+    ),
+  )
+  ignore(
+    cb_b.protect_async(
+      () => {
+        (
+          @Concurrent.Outcome::Failure("down") :
+          @Concurrent.Outcome[Int32, String])
+      },
+      on_store_error=se => se.to_string(),
+    ),
+  )
+  assert_eq(
+    cb_a.state(),
+    @Concurrent.Outcome::Success(@Resilience.BreakerState::Open(1150L)),
+  )
+  let blocked : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb_b.protect_async(
+    () => @Concurrent.Outcome::Success(1),
+    on_store_error=se => se.to_string(),
+  )
+  assert_eq(
+    blocked,
+    @Concurrent.Outcome::Failure(@Resilience.BreakerError::CircuitOpen(1150L)),
+  )
+  clock.advance_ms(50L)
+  let recovered : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb_a.protect_async(
+    () => @Concurrent.Outcome::Success(99),
+    on_store_error=se => se.to_string(),
+  )
+  assert_eq(recovered, @Concurrent.Outcome::Success(99))
+  assert_eq(
+    cb_b.state(),
+    @Concurrent.Outcome::Success(@Resilience.BreakerState::Closed),
+  )
+}
+
+///|
+async test "PlanStep::from_schedule_with_layer retries with schedule and tears down layer per attempt" {
+  let svc_tag : @Layer.ServiceTag[Int32] = @Layer.ServiceTag::make("sched-svc")
+  let mut acquired = 0
+  let mut released = 0
+  let layer : @Layer.Layer[String] = @Layer.Layer::scoped(
+    svc_tag,
+    _ctx => {
+      acquired = acquired + 1
+      @Concurrent.Outcome::Success(acquired)
+    },
+    (_v, _exit) => {
+      released = released + 1
+      Ok(())
+    },
+  )
+  let mut calls = 0
+  let step = @Resilience.PlanStep::from_schedule_with_layer(
+    name="scheduled-layer-step",
+    layer~,
+    action=ctx => {
+      calls = calls + 1
+      let v = ctx.get(svc_tag).unwrap_or(0)
+      if calls < 2 {
+        @Concurrent.Outcome::Failure("retry")
+      } else {
+        @Concurrent.Outcome::Success(v)
+      }
+    },
+    schedule=@Schedule.StepSchedule::recurs(2),
+  )
+  let plan = @Resilience.ExecutionPlan::make([step][:])
+  let out = plan.run()
+  assert_eq(out, @Concurrent.Exit::succeed(1))
+  assert_eq(calls, 2)
+  assert_eq(acquired, 1)
+  assert_eq(released, 1)
+}

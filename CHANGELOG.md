@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 (2026-12-01)
+
+Full Effect-v4 parity & durable runtime expansion scaling `opraying/concurrent` from 12 packages (`1,463` `pub fn`s, `152` types) to **15 packages (`1,777` documented `.mbti` `pub fn`s, `182` public types, zero FFI, zero `%identity`, zero external deps, `190/190` debug+release tests across `native`, `wasm`, `js`)**:
+
+- **3 New Packages**:
+  - **`Testing` (48 `pub fn`, 4 types)**: Integrated lazy `ShrinkTree[A]` + `Gen[A]` generators (`int_between`/`int64_between`/`bool`/`double`/`char`/`ascii_string`/`array_of`/`one_of`/`frequency`/`zip`/`map`/`flat_map`/`filter`), deterministic `TestHarness` (`advance_until_idle`, `sleep`, `with_test_env`), and sync/async property runners (`check`, `check_result`, `check_async`) with automatic counterexample shrinking.
+  - **`EventLog` (29 `pub fn`, 5 types)**: Append-only `EventJournal` (`memory` + `KeyValueStore`-backed `backed_by_kv`, `write`, `entries`, `entries_after`, `compact`, `changes`, `subscriber_count`, `clear`), typed `EventDef[A]` & `EventGroup`, and `EventLog[E]` (`on_event`, `register_key_compactor`, `emit`, `replay_from`, `compact_by_key`, live `@Stream.Stream` `changes`).
+  - **`Workflow` (29 `pub fn`, 8 types)**: Crash-resumable durable execution over `@Persistence.KeyValueStore`: journaled `Activity[A, E]` (`with_retry`) guaranteeing zero duplicate execution across restarts, durable `WorkflowContext::sleep` (persisted `wake_at_ms`), `DurableDeferred[A, E]` external signals with suspend/resume, idempotent journaled `DurableQueue[A]`, `Workflow[In, Out, E]`, and `WorkflowEngine` (`start`, `resume_run`, `complete_deferred`, `send_queue`, `cancel`, `status`, `list_run_ids`).
+- **API & Ergonomic Parity Upgrades Across Existing Packages**:
+  - **`Concurrent` (254 `pub fn`)**: `Duration::{abs_diff, times, to_hrtime}`, `Cause::{squash_option, die_message, flip_option, contains}`, promoted `Show::{output, to_string}` on concrete error/duration/status types.
+  - **`Data` (148 `pub fn`, pure sync)**: Immutable `Chunk[A]`, `Differ[Value, Patch]` (`MapPatch`/`SetPatch`/`ArrayPatch`), `SemVer` & `SemVerRange`, and `Graph::{reverse, find_cycle, strongly_connected_components}` (Tarjan SCC).
+  - **`Async` (251 `pub fn`)**: `AsyncClock::as_clock` + `[D : ToDuration]` `sleep`/`timeout*`, `Async::callback`/`while_loop`, 23 new `Task` pipeline combinators (`all`/`all_validate`/`all2`..`all4`/`for_each`/`race_all`/`race_first`/`scoped`/`acquire_use_release`/`suspend`/`never`/`delay`/`timed`/`sandbox`/`unsandbox`/`flip`/`option`/`result`/`tap_cause`/`on_interrupt`/`forever`/`replicate`), `FiberHandle`/`FiberMap` `only_if_missing` + `run_task`, `FiberMap::keys`, `FiberSet::{join_all, run_task}`.
+  - **`Schedule` (103 `pub fn`)**: Injectable `clock? : @Async.AsyncClock` on `retry*`/`repeat*`, `StepSchedule::{add_duration, from_durations, collect_all, recur_while, recur_until}`, and `retry_task_{while, or_else}` / `repeat_task_{while, or_else}`.
+  - **`Layer` (73 `pub fn`)**: `Context::update`, `Layer::from_config`, and scope-bound `ManagedRuntime::fork_task`.
+  - **`State` (170 `pub fn`)**: Closure-backed covariant `Dequeue::map` and contravariant `Enqueue::contramap`, `PubSubSubscription::take_between`, `AsyncPool::make_duration`, `Cache::invalidate_when`, and `ScopedCache::{make_with, keys, invalidate_when}`.
+  - **`Persistence` (45 `pub fn`)**: `KeyValueStore::{get_many, set_many, remove_many, export_json, import_json}` (lossless hex binary round-trip), promoted `StoreError::to_string`, and `PersistedQueue::{peek, drain_batch, clear}`.
+  - **`Resilience` (82 `pub fn`)**: Cancellation-safe bounded FIFO **`Bulkhead`**, durable `KeyValueStore`-backed **`PersistedRateLimiter`** and **`PersistedCircuitBreaker`**, and `PlanStep::from_schedule_with_layer`.
+  - **`Stream` (236 `pub fn`)**: `StreamEmitter[A, E]` + `Stream::callback`, channel bridges (`Stream::{from_channel, to_channel, pipe_through_channel, pipe_through}`, `Sink::{from_channel, to_channel}`), `[D : ToDuration]` `Stream::throttle` (shaping + enforcing + `burst`), `paginate`/`paginate_async`/`repeat_schedule`/`repeat_effect`/`sliding`/`dedupe`/`changes_by`/`partition_either`/`halt_after`/`interrupt_after`, cross-chunk lossless streaming codecs (`encode_utf8`/`decode_utf8`/`ndjson_encode`/`ndjson_decode`), `Channel::{scoped, acquire_use_release, suspend, catch_all, or_else}`, and 11 new `Sink` combinators (`sum_int64`, `sum_double`, `every`, `some`, `contains`, `for_each_chunk`, `for_each_while`, `drop_while`, `die`, `or_else`, `map_error`).
+
 ## 0.3.0 (2026-12-01)
 
 Major Effect-v4 parity and **Native + Wasm first-class (`native + wasm + js`)** expansion scaling `opraying/concurrent` from 9 packages (`831` `pub fn`s) to **12 packages (`1,463` documented `.mbti` `pub fn`s, `152` public types, zero FFI, zero `%identity`, zero external deps)**:

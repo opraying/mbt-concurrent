@@ -229,6 +229,249 @@ pub fn[E] Sink::sum_int() -> Sink[Int32, Int32, E] {
 }
 
 ///|
+/// Sum all `Int64` elements emitted by the stream.
+pub fn[E] Sink::sum_int64() -> Sink[Int64, Int64, E] {
+  Sink::fold(0L, (acc, x) => acc + x)
+}
+
+///|
+/// Sum all `Double` elements emitted by the stream.
+pub fn[E] Sink::sum_double() -> Sink[Double, Double, E] {
+  Sink::fold(0.0, (acc, x) => acc + x)
+}
+
+///|
+/// Return `true` if every element satisfies `pred`, short-circuiting on the first `false`.
+pub fn[In, E] Sink::every(pred : (In) -> Bool) -> Sink[Bool, In, E] {
+  Sink::fold_until(true, ok => ok, (_acc, x) => pred(x))
+}
+
+///|
+/// Return `true` if at least one element satisfies `pred`, short-circuiting on the first `true`.
+pub fn[In, E] Sink::some(pred : (In) -> Bool) -> Sink[Bool, In, E] {
+  Sink::fold_until(false, found => !found, (_acc, x) => pred(x))
+}
+
+///|
+/// Return `true` if `target` appears in the stream, short-circuiting on the first match.
+pub fn[In : Eq, E] Sink::contains(target : In) -> Sink[Bool, In, E] {
+  Sink::some(x => x == target)
+}
+
+///|
+/// Invoke async callback `f` on every emitted non-empty chunk until upstream completes or `f` fails.
+pub fn[In, E] Sink::for_each_chunk(
+  f : async (ArrayView[In]) -> @Concurrent.Outcome[Unit, E],
+) -> Sink[Unit, In, E] {
+  Sink::new((pull, _scope) => {
+    for ;; {
+      match pull.next() {
+        Emit(chunk) => {
+          if chunk.is_empty() {
+            continue
+          }
+          let out = match
+            (@async.handle_cancellation(() => f(chunk[:])) catch {
+              err =>
+                Some(
+                  @Concurrent.Outcome::Defect({
+                    message: "Sink::for_each_chunk raised: \{@debug.to_string(err)}",
+                    location: "Sink::for_each_chunk",
+                  }),
+                )
+            }) {
+            Some(o) => o
+            None =>
+              @Concurrent.Outcome::Interrupted(
+                UserRequested("Sink::for_each_chunk cancelled"),
+              )
+          }
+          if !out.is_success() {
+            return out
+          }
+        }
+        End => return @Concurrent.Outcome::Success(())
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Invoke async predicate `f` on each element, stopping cleanly as soon as `f(x)` yields `Success(false)`.
+pub fn[In, E] Sink::for_each_while(
+  f : async (In) -> @Concurrent.Outcome[Bool, E],
+) -> Sink[Unit, In, E] {
+  Sink::new((pull, _scope) => {
+    for ;; {
+      match pull.next() {
+        Emit(chunk) =>
+          for x in chunk {
+            let out = match
+              (@async.handle_cancellation(() => f(x)) catch {
+                err =>
+                  Some(
+                    @Concurrent.Outcome::Defect({
+                      message: "Sink::for_each_while raised: \{@debug.to_string(err)}",
+                      location: "Sink::for_each_while",
+                    }),
+                  )
+              }) {
+              Some(o) => o
+              None =>
+                @Concurrent.Outcome::Interrupted(
+                  UserRequested("Sink::for_each_while cancelled"),
+                )
+            }
+            match out {
+              Success(true) => ()
+              Success(false) => return @Concurrent.Outcome::Success(())
+              Failure(e) => return @Concurrent.Outcome::Failure(e)
+              FailureWithCleanup(e, cs) =>
+                return @Concurrent.Outcome::FailureWithCleanup(e, cs)
+              Interrupted(r) => return @Concurrent.Outcome::Interrupted(r)
+              InterruptedWithCleanup(r, cs) =>
+                return @Concurrent.Outcome::InterruptedWithCleanup(r, cs)
+              Defect(d) => return @Concurrent.Outcome::Defect(d)
+            }
+          }
+        End => return @Concurrent.Outcome::Success(())
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Drop leading elements while `pred` holds, then stop and return `()`.
+pub fn[In, E] Sink::drop_while(pred : (In) -> Bool) -> Sink[Unit, In, E] {
+  Sink::new((pull, _scope) => {
+    for ;; {
+      match pull.next() {
+        Emit(chunk) =>
+          for x in chunk {
+            if !pred(x) {
+              return @Concurrent.Outcome::Success(())
+            }
+          }
+        End => return @Concurrent.Outcome::Success(())
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Construct a `Sink` that immediately terminates with a `Defect`.
+pub fn[Out, In, E] Sink::die(
+  message : String,
+  location~ : String = "Sink::die",
+) -> Sink[Out, In, E] {
+  Sink::new((_pull, _scope) => {
+    @Concurrent.Outcome::Defect({ message, location, })
+  })
+}
+
+///|
+/// Transform typed domain errors produced by this `Sink` via `f`.
+pub fn[Out, In, E, E2] Sink::map_error(
+  self : Sink[Out, In, E],
+  f : (E) -> E2,
+) -> Sink[Out, In, E2] {
+  Sink::new((pull, scope) => {
+    let lifted : Pull[In, E] = Pull::new(() => {
+      match pull.next() {
+        Emit(c) => Emit(c)
+        End => End
+        Halt(cause) => Halt(recast_non_fail_cause(cause))
+      }
+    })
+    (self.consume_fn)(lifted, scope).map_error(f)
+  })
+}
+
+///|
+/// Fall back to `fallback()` when `self` fails with a typed domain error.
+pub fn[Out, In, E] Sink::or_else(
+  self : Sink[Out, In, E],
+  fallback : () -> Sink[Out, In, E],
+) -> Sink[Out, In, E] {
+  Sink::new((pull, scope) => {
+    match (self.consume_fn)(pull, scope) {
+      Failure(_) | FailureWithCleanup(_, _) =>
+        (fallback().consume_fn)(pull, scope)
+      other => other
+    }
+  })
+}
+
+///|
+/// Construct a `Sink[Out, In, E]` from a terminal consumer `Channel`.
+pub fn[Out, In, E] Sink::from_channel(
+  channel : Channel[Unit, In, E, E, Out, Unit],
+) -> Sink[Out, In, E] {
+  channel.to_sink()
+}
+
+///|
+/// Lift this `Sink[Out, In, E]` into a terminal consumer `Channel[Unit, In, E, E, Out, Unit]`.
+pub fn[Out, In, E] Sink::to_channel(
+  self : Sink[Out, In, E],
+) -> Channel[Unit, In, E, E, Out, Unit] {
+  Channel::from_pull((scope, _group, input) => {
+    let done : Ref[Bool] = { val: false, }
+    async fn() -> ChannelStep[Unit, E, Out] noraise {
+      if done.val {
+        return Halt(
+          @Concurrent.Cause::die({
+            message: "Sink::to_channel pulled after completion",
+            location: "Sink::to_channel",
+          }),
+        )
+      }
+      done.val = true
+      let pull : Pull[In, E] = Pull::new(() => {
+        match input.next() {
+          Emit(chunk) => Emit(chunk)
+          Done(_) => End
+          Halt(cause) => Halt(cause)
+        }
+      })
+      let out = match
+        (@async.handle_cancellation(() => (self.consume_fn)(pull, scope)) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "Sink::to_channel raised: \{@debug.to_string(err)}",
+                location: "Sink::to_channel",
+              }),
+            )
+        }) {
+        Some(o) => o
+        None =>
+          @Concurrent.Outcome::Interrupted(
+            UserRequested("Sink::to_channel cancelled"),
+          )
+      }
+      match out {
+        Success(v) => Done(v)
+        other =>
+          match @Concurrent.Exit::from_outcome(other) {
+            ExitFailure(cause) => Halt(cause)
+            ExitSuccess(_) =>
+              Halt(
+                @Concurrent.Cause::die({
+                  message: "unreachable",
+                  location: "Sink::to_channel",
+                }),
+              )
+          }
+      }
+    }
+  })
+}
+
+///|
 /// Concatenate `String` elements separated by `sep` using `StringBuilder`.
 pub fn[E] Sink::mk_string(sep : String) -> Sink[String, String, E] {
   Sink::new((pull, _scope) => {

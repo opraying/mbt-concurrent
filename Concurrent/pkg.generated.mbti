@@ -36,6 +36,7 @@ pub(all) enum CancelReason {
   Shutdown(String)
 }
 pub fn CancelReason::output(Self, &Logger) -> Unit
+pub fn CancelReason::to_string(Self) -> String
 pub impl Show for CancelReason
 
 pub struct CancelToken {
@@ -61,7 +62,9 @@ pub fn[E] Cause::all_interrupts(Self[E]) -> Array[CancelReason]
 pub fn[E] Cause::append_reason(Self[E], Reason[E]) -> Self[E]
 pub fn[E] Cause::cleanup(CleanupFailure) -> Self[E]
 pub fn[E] Cause::combine(Self[E], Self[E]) -> Self[E]
+pub fn[E : Eq] Cause::contains(Self[E], Self[E]) -> Bool
 pub fn[E] Cause::die(Defect) -> Self[E]
+pub fn[E] Cause::die_message(String, location? : String) -> Self[E]
 pub fn[E] Cause::empty() -> Self[E]
 pub fn[E] Cause::fail(E) -> Self[E]
 pub fn[E] Cause::filter_reasons(Self[E], (Reason[E]) -> Bool) -> Self[E]
@@ -70,6 +73,7 @@ pub fn[E] Cause::find_fail(Self[E]) -> E?
 pub fn[E] Cause::find_interrupt(Self[E]) -> CancelReason?
 pub fn[E] Cause::first_failure(Self[E]) -> E?
 pub fn[E, F] Cause::flat_map(Self[E], (E) -> Self[F]) -> Self[F]
+pub fn[E] Cause::flip_option(Self[E?]) -> Self[E]?
 pub fn[E] Cause::has_interrupt(Self[E]) -> Bool
 pub fn[E] Cause::interrupt(CancelReason) -> Self[E]
 pub fn[E] Cause::is_die_only(Self[E]) -> Bool
@@ -84,6 +88,7 @@ pub fn[E : @debug.Debug] Cause::output(Self[E], &Logger) -> Unit
 pub fn[E : Show] Cause::pretty(Self[E]) -> String
 pub fn[E] Cause::pretty_with(Self[E], (E) -> String) -> String
 pub fn[E] Cause::size(Self[E]) -> Int32
+pub fn[E] Cause::squash_option(Self[E]) -> E?
 pub fn[E] Cause::squash_with(Self[E], (E) -> String) -> String
 pub fn[E] Cause::strip_failures(Self[E]) -> Self[E]
 pub fn[E] Cause::strip_interrupts(Self[E]) -> Self[E]
@@ -96,6 +101,7 @@ pub(all) struct CleanupFailure {
   timed_out : Bool
 }
 pub fn CleanupFailure::output(Self, &Logger) -> Unit
+pub fn CleanupFailure::to_string(Self) -> String
 pub impl Show for CleanupFailure
 
 pub(all) struct Clock {
@@ -137,6 +143,7 @@ pub(all) struct Defect {
   location : String
 }
 pub fn Defect::output(Self, &Logger) -> Unit
+pub fn Defect::to_string(Self) -> String
 pub impl Show for Defect
 
 #derive(Eq, @debug.Debug)
@@ -144,6 +151,7 @@ pub(all) enum Duration {
   Finite(Int64)
   Infinity
 }
+pub fn Duration::abs_diff(Self, Self) -> Self
 pub fn Duration::add(Self, Self) -> Self
 pub fn Duration::between(Self, minimum~ : Self, maximum~ : Self) -> Bool
 pub fn Duration::clamp(Self, minimum~ : Self, maximum~ : Self) -> Self
@@ -167,10 +175,13 @@ pub fn Duration::parse(StringView) -> Self?
 pub fn Duration::scale(Self, Double) -> Self
 pub fn Duration::seconds(Int64) -> Self
 pub fn Duration::sub(Self, Self) -> Self
+pub fn Duration::times(Self, Int64) -> Self
+pub fn Duration::to_hrtime(Self) -> (Int64, Int64)?
 pub fn Duration::to_micros(Self) -> Int64?
 pub fn Duration::to_millis(Self) -> Int64?
 pub fn Duration::to_nanos(Self) -> Int64?
 pub fn Duration::to_seconds_f64(Self) -> Double
+pub fn Duration::to_string(Self) -> String
 pub fn Duration::zero() -> Self
 pub impl Compare for Duration
 pub impl Show for Duration
@@ -196,6 +207,7 @@ pub(all) struct ExceededCapacityError {
 }
 pub fn ExceededCapacityError::make(capacity~ : Int32, message? : String) -> Self
 pub fn ExceededCapacityError::output(Self, &Logger) -> Unit
+pub fn ExceededCapacityError::to_string(Self) -> String
 pub impl Show for ExceededCapacityError
 
 #derive(Eq, @debug.Debug)
@@ -245,6 +257,7 @@ pub(all) enum ExitStatus {
   Defected(Defect)
 }
 pub fn ExitStatus::output(Self, &Logger) -> Unit
+pub fn ExitStatus::to_string(Self) -> String
 pub impl Show for ExitStatus
 
 #derive(Eq, @debug.Debug)
@@ -261,6 +274,7 @@ pub(all) struct IllegalArgumentError {
 }
 pub fn IllegalArgumentError::make(String) -> Self
 pub fn IllegalArgumentError::output(Self, &Logger) -> Unit
+pub fn IllegalArgumentError::to_string(Self) -> String
 pub impl Show for IllegalArgumentError
 
 #derive(Eq, @debug.Debug)
@@ -269,6 +283,7 @@ pub(all) struct NoSuchElementError {
 }
 pub fn NoSuchElementError::make(message? : String) -> Self
 pub fn NoSuchElementError::output(Self, &Logger) -> Unit
+pub fn NoSuchElementError::to_string(Self) -> String
 pub impl Show for NoSuchElementError
 
 #derive(Eq, @debug.Debug)
@@ -450,6 +465,7 @@ pub(all) struct TimeoutError {
 }
 pub fn TimeoutError::make(duration_ms~ : Int64, message? : String) -> Self
 pub fn TimeoutError::output(Self, &Logger) -> Unit
+pub fn TimeoutError::to_string(Self) -> String
 pub impl Show for TimeoutError
 
 // Type aliases

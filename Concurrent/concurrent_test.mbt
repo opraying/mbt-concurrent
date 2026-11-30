@@ -190,6 +190,34 @@ test "Pool with_resource and RcMap idle TTL eviction" {
 }
 
 ///|
-test "Concurrent SDK version is 0.3.0" {
-  assert_eq(@Concurrent.version(), "0.3.0")
+test "Concurrent SDK version is 0.4.0 and v0.4.0 Duration/Cause helpers work" {
+  assert_eq(@Concurrent.version(), "0.4.0")
+  let d1 = @Concurrent.Duration::millis(2500L)
+  let d2 = @Concurrent.Duration::seconds(1L)
+  assert_eq(d1.abs_diff(d2), @Concurrent.Duration::millis(1500L))
+  assert_eq(d2.abs_diff(d1), @Concurrent.Duration::millis(1500L))
+  assert_eq(
+    @Concurrent.Duration::infinity().abs_diff(@Concurrent.Duration::infinity()),
+    @Concurrent.Duration::zero(),
+  )
+  assert_eq(d2.times(3L), @Concurrent.Duration::seconds(3L))
+  assert_eq(d1.to_hrtime(), Some((2L, 500_000_000L)))
+  assert_eq(@Concurrent.Duration::infinity().to_hrtime(), None)
+  assert_true(d1.to_string().length() > 0)
+
+  let c_die : @Concurrent.Cause[String] = @Concurrent.Cause::die_message(
+    "oops",
+    location="unit",
+  )
+  assert_true(c_die.is_die_only())
+  let c_both = @Concurrent.Cause::fail("e1").combine(c_die)
+  assert_eq(c_both.squash_option(), Some("e1"))
+  assert_true(c_both.contains(c_die))
+  assert_false(c_die.contains(c_both))
+  let opt_none : @Concurrent.Cause[String?] = @Concurrent.Cause::fail(None)
+  assert_eq(opt_none.flip_option(), None)
+  let opt_some : @Concurrent.Cause[String?] = @Concurrent.Cause::fail(
+    Some("hit"),
+  )
+  assert_eq(opt_some.flip_option(), Some(@Concurrent.Cause::fail("hit")))
 }

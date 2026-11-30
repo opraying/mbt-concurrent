@@ -344,6 +344,22 @@ pub async fn[E, A, E2] ManagedRuntime::run_task(
 }
 
 ///|
+/// Fork a lazy `@Async.Task[A, E2]` into `group`, bound to this runtime's root `@Async.AsyncScope`
+/// so disposing the runtime automatically interrupts the forked fiber.
+pub fn[E, A, E2] ManagedRuntime::fork_task(
+  self : ManagedRuntime[E],
+  group : @async.TaskGroup,
+  make_task : (Context, @Async.Env) -> @Async.Task[A, E2],
+) -> Result[@Async.Fiber[A, E2], String] {
+  if self.disposed || self.root_scope.is_closed() {
+    return Err("ManagedRuntime has been disposed")
+  }
+  let ctx = self.ctx
+  let env = self.runtime_env
+  @Async.Fiber::fork_in(group, self.root_scope, () => make_task(ctx, env).run())
+}
+
+///|
 /// Perform idempotent protected LIFO teardown of this runtime's root `@Async.AsyncScope`.
 /// Subsequent calls after disposal return an empty array without re-running finalizers.
 pub async fn[E] ManagedRuntime::dispose(

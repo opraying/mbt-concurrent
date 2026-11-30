@@ -10,6 +10,15 @@ import {
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ArrayPatch[A] {
+  Empty
+  Append(Array[A])
+  Replace(Array[A])
+}
+pub fn[A : @debug.Debug] ArrayPatch::output(Self[A], &Logger) -> Unit
+pub impl[A : @debug.Debug] Show for ArrayPatch[A]
+
 #derive(Compare, Eq, @debug.Debug)
 pub struct ByteSize(Int64)
 pub fn ByteSize::add(Self, Self) -> Self
@@ -34,6 +43,42 @@ pub fn ByteSize::to_bytes(Self) -> Int64
 pub fn ByteSize::zero() -> Self
 pub impl Show for ByteSize
 
+pub struct Chunk[A] {
+  // private fields
+}
+pub fn[A] Chunk::append(Self[A], A) -> Self[A]
+pub fn[A] Chunk::chunks_of(Self[A], Int32) -> Self[Self[A]]
+pub fn[A] Chunk::concat(Self[A], Self[A]) -> Self[A]
+pub fn[A : Eq] Chunk::dedupe_adjacent(Self[A]) -> Self[A]
+pub fn[A] Chunk::drop(Self[A], Int32) -> Self[A]
+pub fn[A] Chunk::empty() -> Self[A]
+pub fn[A] Chunk::filter(Self[A], (A) -> Bool) -> Self[A]
+pub fn[A, B] Chunk::filter_map(Self[A], (A) -> B?) -> Self[B]
+pub fn[A, B] Chunk::flat_map(Self[A], (A) -> Self[B]) -> Self[B]
+pub fn[A, B] Chunk::fold(Self[A], B, (B, A) -> B) -> B
+pub fn[A] Chunk::from_iter(Iter[A]) -> Self[A]
+pub fn[A] Chunk::from_view(ArrayView[A]) -> Self[A]
+#alias("_[_]")
+pub fn[A] Chunk::get(Self[A], Int32) -> A?
+pub fn[A] Chunk::head(Self[A]) -> A?
+pub fn[A] Chunk::is_empty(Self[A]) -> Bool
+pub fn[A] Chunk::iter(Self[A]) -> Iter[A]
+pub fn[A] Chunk::last(Self[A]) -> A?
+pub fn[A] Chunk::len(Self[A]) -> Int32
+pub fn[A, B] Chunk::map(Self[A], (A) -> B) -> Self[B]
+pub fn[A : @debug.Debug] Chunk::output(Self[A], &Logger) -> Unit
+pub fn[A] Chunk::partition(Self[A], (A) -> Bool) -> (Self[A], Self[A])
+pub fn[A] Chunk::prepend(Self[A], A) -> Self[A]
+#alias(of)
+pub fn[A] Chunk::singleton(A) -> Self[A]
+pub fn[A] Chunk::slice(Self[A], Int32, Int32) -> Self[A]
+pub fn[A] Chunk::split_at(Self[A], Int32) -> (Self[A], Self[A])
+pub fn[A] Chunk::take(Self[A], Int32) -> Self[A]
+pub fn[A] Chunk::to_array(Self[A]) -> Array[A]
+pub impl[A : Eq] Eq for Chunk[A]
+pub impl[A : @debug.Debug] Show for Chunk[A]
+pub impl[A : @debug.Debug] @debug.Debug for Chunk[A]
+
 pub struct Combiner[A] {
   // private fields
 }
@@ -50,6 +95,20 @@ pub fn Combiner::sum_double() -> Self[Double]
 pub fn Combiner::sum_int() -> Self[Int32]
 pub fn Combiner::sum_int64() -> Self[Int64]
 
+pub struct Differ[Value, Patch] {
+  // private fields
+}
+pub fn[A : Eq] Differ::array_diff() -> Self[Array[A], ArrayPatch[A]]
+pub fn[Value, Patch] Differ::combine(Self[Value, Patch], Patch, Patch) -> Patch
+pub fn[Value, Patch] Differ::diff(Self[Value, Patch], Value, Value) -> Patch
+pub fn[Value, Patch] Differ::empty_patch(Self[Value, Patch]) -> Patch
+pub fn[Value, Patch] Differ::make(empty~ : Patch, diff~ : (Value, Value) -> Patch, combine~ : (Patch, Patch) -> Patch, patch~ : (Patch, Value) -> Value) -> Self[Value, Patch]
+pub fn[K : Eq + Hash, V : Eq] Differ::map_diff() -> Self[Map[K, V], MapPatch[K, V]]
+pub fn[Value, Patch] Differ::patch(Self[Value, Patch], Patch, Value) -> Value
+pub fn[V : Eq + Hash] Differ::set_diff() -> Self[Array[V], SetPatch[V]]
+pub fn[A : Eq] Differ::update() -> Self[A, A?]
+pub fn[V1, P1, V2, P2] Differ::zip(Self[V1, P1], Self[V2, P2]) -> Self[(V1, V2), (P1, P2)]
+
 pub struct Graph[N, E] {
   // private fields
 }
@@ -60,6 +119,7 @@ pub fn[N : Eq + Hash, E] Graph::dfs(Self[N, E], N) -> Array[N]
 pub fn[N : Eq + Hash, E] Graph::dijkstra(Self[N, E], N, N, (E) -> Double) -> (Double, Array[N])?
 pub fn[N : Eq + Hash, E] Graph::directed() -> Self[N, E]
 pub fn[N, E] Graph::edge_count(Self[N, E]) -> Int32
+pub fn[N : Eq + Hash, E] Graph::find_cycle(Self[N, E]) -> Array[N]?
 pub fn[N : Eq + Hash, E] Graph::has_cycle(Self[N, E]) -> Bool
 pub fn[N : Eq + Hash, E] Graph::has_edge(Self[N, E], N, N) -> Bool
 pub fn[N : Eq + Hash, E] Graph::has_node(Self[N, E], N) -> Bool
@@ -68,6 +128,8 @@ pub fn[N : Eq + Hash, E] Graph::neighbors(Self[N, E], N) -> Array[(N, E)]
 pub fn[N, E] Graph::node_count(Self[N, E]) -> Int32
 pub fn[N, E] Graph::nodes(Self[N, E]) -> Array[N]
 pub fn[N : Eq + Hash, E] Graph::out_degree(Self[N, E], N) -> Int32
+pub fn[N : Eq + Hash, E] Graph::reverse(Self[N, E]) -> Self[N, E]
+pub fn[N : Eq + Hash, E] Graph::strongly_connected_components(Self[N, E]) -> Array[Array[N]]
 pub fn[N : Eq + Hash, E] Graph::topo_sort(Self[N, E]) -> Result[Array[N], Array[N]]
 pub fn[N : Eq + Hash, E] Graph::undirected() -> Self[N, E]
 
@@ -87,6 +149,17 @@ pub fn[N] HashRing::nodes(Self[N]) -> Array[N]
 pub fn[N : Eq + Hash] HashRing::remove(Self[N], N) -> Bool
 pub fn[N] HashRing::ring_size(Self[N]) -> Int32
 
+#derive(Eq, @debug.Debug)
+pub(all) enum MapPatch[K, V] {
+  Empty
+  Add(K, V)
+  Remove(K)
+  Update(K, V)
+  AndThen(MapPatch[K, V], MapPatch[K, V])
+}
+pub fn[K : @debug.Debug, V : @debug.Debug] MapPatch::output(Self[K, V], &Logger) -> Unit
+pub impl[K : @debug.Debug, V : @debug.Debug] Show for MapPatch[K, V]
+
 pub struct Reducer[A] {
   // private fields
 }
@@ -99,6 +172,53 @@ pub fn[A] Reducer::make(A, (A, A) -> A) -> Self[A]
 pub fn Reducer::sum_double() -> Self[Double]
 pub fn Reducer::sum_int() -> Self[Int32]
 pub fn Reducer::sum_int64() -> Self[Int64]
+
+#derive(Eq, @debug.Debug)
+pub struct SemVer {
+  // private fields
+}
+pub fn SemVer::build_meta(Self) -> Array[String]
+pub fn SemVer::bump_major(Self) -> Self
+pub fn SemVer::bump_minor(Self) -> Self
+pub fn SemVer::bump_patch(Self) -> Self
+pub fn SemVer::compare(Self, Self) -> Int32
+pub fn SemVer::format(Self) -> String
+pub fn SemVer::is_prerelease(Self) -> Bool
+pub fn SemVer::major(Self) -> Int32
+pub fn SemVer::make(Int32, Int32, Int32, prerelease? : ArrayView[String], build_meta? : ArrayView[String]) -> Self
+pub fn SemVer::minor(Self) -> Int32
+pub fn SemVer::output(Self, &Logger) -> Unit
+pub fn SemVer::parse(StringView) -> Self?
+pub fn SemVer::patch(Self) -> Int32
+pub fn SemVer::prerelease(Self) -> Array[String]
+pub fn SemVer::to_string(Self) -> String
+pub impl Compare for SemVer
+pub impl Show for SemVer
+
+#derive(Eq, @debug.Debug)
+pub struct SemVerRange {
+  // private fields
+}
+pub fn SemVerRange::any() -> Self
+pub fn SemVerRange::caret(SemVer) -> Self
+pub fn SemVerRange::exact(SemVer) -> Self
+pub fn SemVerRange::format(Self) -> String
+pub fn SemVerRange::matches(Self, SemVer) -> Bool
+pub fn SemVerRange::output(Self, &Logger) -> Unit
+pub fn SemVerRange::parse(StringView) -> Self?
+pub fn SemVerRange::tilde(SemVer) -> Self
+pub fn SemVerRange::to_string(Self) -> String
+pub impl Show for SemVerRange
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SetPatch[V] {
+  Empty
+  Add(V)
+  Remove(V)
+  AndThen(SetPatch[V], SetPatch[V])
+}
+pub fn[V : @debug.Debug] SetPatch::output(Self[V], &Logger) -> Unit
+pub impl[V : @debug.Debug] Show for SetPatch[V]
 
 pub struct Trie[V] {
   // private fields

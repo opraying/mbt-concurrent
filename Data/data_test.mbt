@@ -216,3 +216,351 @@ test "Trie insert, get, remove pruning, longest_prefix, and prefix scans" {
   assert_false(trie.contains("/api/v1/users"))
   assert_eq(trie.longest_prefix("/api/v1/users/42"), Some(("/api/v1", 2)))
 }
+
+///|
+test "Chunk immutability, O(1) slicing, transformations, and traits" {
+  let empty : @Data.Chunk[Int32] = @Data.Chunk::empty()
+  assert_true(empty.is_empty())
+  assert_eq(empty.len(), 0)
+  assert_eq(empty.head(), None)
+  assert_eq(empty.last(), None)
+  assert_eq(empty.get(0), None)
+  assert_eq(empty[0], None)
+  assert_eq(empty.to_array(), [])
+
+  let one = @Data.Chunk::singleton(42)
+  let one_alias = @Data.Chunk::of(42)
+  assert_eq(one, one_alias)
+  assert_eq(one.len(), 1)
+  assert_eq(one.head(), Some(42))
+  assert_eq(one.last(), Some(42))
+  assert_eq(one[0], Some(42))
+  assert_eq(one[-1], None)
+  assert_eq(one[1], None)
+
+  // from_view copies so mutating source array never affects Chunk
+  let src = [1, 2, 3, 4, 5]
+  let c = @Data.Chunk::from_view(src[:])
+  src[0] = 999
+  assert_eq(c[0], Some(1))
+  assert_eq(c.to_array(), [1, 2, 3, 4, 5])
+
+  // from_iter & iter roundtrip
+  let c_iter = @Data.Chunk::from_iter(c.iter())
+  assert_eq(c_iter, c)
+
+  // Copy-on-write append, prepend, concat never mutate original
+  let c_app1 = c.append(6)
+  let c_app2 = c.append(99)
+  assert_eq(c.to_array(), [1, 2, 3, 4, 5])
+  assert_eq(c_app1.to_array(), [1, 2, 3, 4, 5, 6])
+  assert_eq(c_app2.to_array(), [1, 2, 3, 4, 5, 99])
+  let c_pre = c.prepend(0)
+  assert_eq(c_pre.to_array(), [0, 1, 2, 3, 4, 5])
+  assert_eq(c.to_array(), [1, 2, 3, 4, 5])
+  let c_cat = c.concat(@Data.Chunk::from_view([6, 7][:]))
+  assert_eq(c_cat.to_array(), [1, 2, 3, 4, 5, 6, 7])
+  assert_eq(empty.concat(c), c)
+  assert_eq(c.concat(empty), c)
+
+  // take, drop, slice, split_at and logical Eq across different offsets
+  let mid = c.slice(1, 4)
+  assert_eq(mid, @Data.Chunk::from_view([2, 3, 4][:]))
+  assert_eq(mid.head(), Some(2))
+  assert_eq(mid.last(), Some(4))
+  assert_eq(mid.take(2), @Data.Chunk::from_view([2, 3][:]))
+  assert_eq(mid.drop(1), @Data.Chunk::from_view([3, 4][:]))
+  assert_eq(mid.take(-5), @Data.Chunk::empty())
+  assert_eq(mid.drop(10), @Data.Chunk::empty())
+  assert_eq(mid.slice(3, 1), @Data.Chunk::empty())
+  let (left, right) = c.split_at(2)
+  assert_eq(left.to_array(), [1, 2])
+  assert_eq(right.to_array(), [3, 4, 5])
+
+  // map, flat_map, filter, filter_map, fold
+  assert_eq(mid.map(x => x * 10).to_array(), [20, 30, 40])
+  assert_eq(mid.flat_map(x => @Data.Chunk::from_view([x, -x][:])).to_array(), [
+    2, -2, 3, -3, 4, -4,
+  ])
+  assert_eq(c.filter(x => x % 2 == 0).to_array(), [2, 4])
+  assert_eq(
+    c.filter_map(x => if x % 2 == 1 { Some(x * 2) } else { None }).to_array(),
+    [2, 6, 10],
+  )
+  assert_eq(c.fold(0, (acc, x) => acc + x), 15)
+
+  // dedupe_adjacent, partition, chunks_of
+  let dup = @Data.Chunk::from_view([1, 1, 2, 2, 2, 3, 1, 1][:])
+  assert_eq(dup.dedupe_adjacent().to_array(), [1, 2, 3, 1])
+  let (evens, odds) = c.partition(x => x % 2 == 0)
+  assert_eq(evens.to_array(), [2, 4])
+  assert_eq(odds.to_array(), [1, 3, 5])
+  let grouped = c.chunks_of(2)
+  assert_eq(grouped.len(), 3)
+  assert_eq(grouped[0], Some(@Data.Chunk::from_view([1, 2][:])))
+  assert_eq(grouped[1], Some(@Data.Chunk::from_view([3, 4][:])))
+  assert_eq(grouped[2], Some(@Data.Chunk::from_view([5][:])))
+  assert_eq(c.chunks_of(0).len(), 0)
+
+  // Show & Debug
+  assert_eq("\{mid}", "Chunk(2, 3, 4)")
+}
+
+///|
+test "Differ update, zip, map_diff, set_diff, and array_diff" {
+  // update differ
+  let du : @Data.Differ[Int32, Int32?] = @Data.Differ::update()
+  assert_eq(du.empty_patch(), None)
+  assert_eq(du.diff(5, 5), None)
+  assert_eq(du.diff(5, 9), Some(9))
+  assert_eq(du.combine(Some(7), None), Some(7))
+  assert_eq(du.combine(Some(7), Some(11)), Some(11))
+  assert_eq(du.patch(None, 5), 5)
+  assert_eq(du.patch(Some(11), 5), 11)
+
+  // zip differ
+  let dz = du.zip(@Data.Differ::update())
+  let p_zip = dz.diff((1, "a"), (1, "b"))
+  assert_eq(p_zip, (None, Some("b")))
+  assert_eq(dz.patch(p_zip, (1, "a")), (1, "b"))
+  let p_zip2 = dz.combine(p_zip, (Some(2), None))
+  assert_eq(dz.patch(p_zip2, (1, "a")), (2, "b"))
+
+  // map_diff (non-mutating)
+  let dm : @Data.Differ[Map[String, Int32], @Data.MapPatch[String, Int32]] = @Data.Differ::map_diff()
+  let m1 : Map[String, Int32] = Map([("a", 1), ("b", 2)])
+  let m2 : Map[String, Int32] = Map([("a", 1), ("b", 20), ("c", 3)])
+  let mp = dm.diff(m1, m2)
+  let m_patched = dm.patch(mp, m1)
+  assert_eq(m1.get("b"), Some(2))
+  assert_eq(m1.get("c"), None)
+  assert_eq(m_patched.get("a"), Some(1))
+  assert_eq(m_patched.get("b"), Some(20))
+  assert_eq(m_patched.get("c"), Some(3))
+  let mp_rm = dm.combine(mp, @Data.MapPatch::Remove("a"))
+  let m_patched2 = dm.patch(mp_rm, m1)
+  assert_eq(m_patched2.get("a"), None)
+  assert_eq(m_patched2.get("b"), Some(20))
+  assert_eq(m_patched2.get("c"), Some(3))
+  assert_eq(dm.diff(m1, m1), @Data.MapPatch::Empty)
+  assert_eq("\{dm.empty_patch()}", "Empty")
+
+  // set_diff (including Remove then re-Add without duplicates)
+  let ds : @Data.Differ[Array[String], @Data.SetPatch[String]] = @Data.Differ::set_diff()
+  let s1 = ["a", "b", "c"]
+  let s2 = ["b", "c", "d"]
+  let sp = ds.diff(s1, s2)
+  assert_eq(ds.patch(sp, s1), ["b", "c", "d"])
+  assert_eq(s1, ["a", "b", "c"])
+  let sp_readd = ds.combine(
+    @Data.SetPatch::Remove("b"),
+    @Data.SetPatch::Add("b"),
+  )
+  assert_eq(ds.patch(sp_readd, s1), ["a", "c", "b"])
+  assert_eq(ds.diff(s1, s1), @Data.SetPatch::Empty)
+  assert_eq("\{ds.empty_patch()}", "Empty")
+
+  // array_diff (Empty, Append, Replace, combine)
+  let da : @Data.Differ[Array[Int32], @Data.ArrayPatch[Int32]] = @Data.Differ::array_diff()
+  assert_eq(da.diff([1, 2], [1, 2]), @Data.ArrayPatch::Empty)
+  assert_eq(da.diff([1, 2], [1, 2, 3, 4]), @Data.ArrayPatch::Append([3, 4]))
+  assert_eq(da.diff([1, 2], [1, 9]), @Data.ArrayPatch::Replace([1, 9]))
+  let ap1 = da.diff([1, 2], [1, 2, 3])
+  let ap2 = da.diff([1, 2, 3], [1, 2, 3, 4, 5])
+  let ap_comb = da.combine(ap1, ap2)
+  assert_eq(ap_comb, @Data.ArrayPatch::Append([3, 4, 5]))
+  assert_eq(da.patch(ap_comb, [1, 2]), [1, 2, 3, 4, 5])
+  let ap_rep_app = da.combine(
+    @Data.ArrayPatch::Replace([9]),
+    @Data.ArrayPatch::Append([8, 7]),
+  )
+  assert_eq(da.patch(ap_rep_app, [1, 2]), [9, 8, 7])
+  assert_eq("\{da.empty_patch()}", "Empty")
+}
+
+///|
+test "SemVer 2.0.0 parsing, ordering, prerelease, build_meta, and bumps" {
+  let v1 = @Data.SemVer::parse("v1.2.3-alpha.1+build.42").unwrap()
+  assert_eq(v1.major(), 1)
+  assert_eq(v1.minor(), 2)
+  assert_eq(v1.patch(), 3)
+  assert_eq(v1.prerelease(), ["alpha", "1"])
+  assert_eq(v1.build_meta(), ["build", "42"])
+  assert_true(v1.is_prerelease())
+  assert_eq(v1.format(), "1.2.3-alpha.1+build.42")
+  assert_eq(v1.to_string(), "1.2.3-alpha.1+build.42")
+  assert_eq("\{v1}", "1.2.3-alpha.1+build.42")
+
+  assert_eq(v1.bump_patch(), @Data.SemVer::make(1, 2, 4))
+  assert_eq(v1.bump_minor(), @Data.SemVer::make(1, 3, 0))
+  assert_eq(v1.bump_major(), @Data.SemVer::make(2, 0, 0))
+
+  // SemVer 2.0.0 canonical precedence chain:
+  // 1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta < 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0
+  let chain = [
+    "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+    "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0",
+  ]
+  let mut i = 0
+  while i + 1 < chain.length() {
+    let a = @Data.SemVer::parse(chain[i]).unwrap()
+    let b = @Data.SemVer::parse(chain[i + 1]).unwrap()
+    assert_true(a < b)
+    assert_true(b > a)
+    i += 1
+  }
+
+  // Build metadata is ignored in precedence Compare
+  let bm1 = @Data.SemVer::parse("1.0.0+001").unwrap()
+  let bm2 = @Data.SemVer::parse("1.0.0+20130313144700").unwrap()
+  assert_eq(bm1.compare(bm2), 0)
+  assert_true(bm1 != bm2)
+
+  // Reject invalid tokens
+  assert_eq(@Data.SemVer::parse(""), None)
+  assert_eq(@Data.SemVer::parse("1.2"), None)
+  assert_eq(@Data.SemVer::parse("1.2.3.4"), None)
+  assert_eq(@Data.SemVer::parse("-1.2.3"), None)
+  assert_eq(@Data.SemVer::parse("01.2.3"), None)
+  assert_eq(@Data.SemVer::parse("1.2.3-"), None)
+  assert_eq(@Data.SemVer::parse("1.2.3-01"), None)
+  assert_eq(@Data.SemVer::parse("1.2.3-alpha..1"), None)
+  assert_eq(@Data.SemVer::parse("1.2.3+"), None)
+  assert_eq(@Data.SemVer::parse("1.2.3+bad$meta"), None)
+}
+
+///|
+test "SemVerRange caret, tilde, comparators, AND/OR unions, and formatting" {
+  let v123 = @Data.SemVer::make(1, 2, 3)
+  let v129 = @Data.SemVer::make(1, 2, 9)
+  let v130 = @Data.SemVer::make(1, 3, 0)
+  let v200 = @Data.SemVer::make(2, 0, 0)
+  let v200_pre = @Data.SemVer::parse("2.0.0-alpha.1").unwrap()
+  let v023 = @Data.SemVer::make(0, 2, 3)
+  let v029 = @Data.SemVer::make(0, 2, 9)
+  let v030 = @Data.SemVer::make(0, 3, 0)
+  let v003 = @Data.SemVer::make(0, 0, 3)
+  let v004 = @Data.SemVer::make(0, 0, 4)
+
+  // any & exact
+  assert_true(@Data.SemVerRange::any().matches(v123))
+  assert_true(@Data.SemVerRange::any().matches(v200_pre))
+  let ex = @Data.SemVerRange::exact(v123)
+  assert_true(ex.matches(v123))
+  assert_true(ex.matches(@Data.SemVer::parse("1.2.3+meta").unwrap()))
+  assert_false(ex.matches(v129))
+
+  // caret (^1.2.3, ^0.2.3, ^0.0.3)
+  let r_c1 = @Data.SemVerRange::caret(v123)
+  assert_true(r_c1.matches(v123))
+  assert_true(r_c1.matches(v130))
+  assert_false(r_c1.matches(v200))
+  assert_false(r_c1.matches(v200_pre))
+  let r_c02 = @Data.SemVerRange::caret(v023)
+  assert_true(r_c02.matches(v023))
+  assert_true(r_c02.matches(v029))
+  assert_false(r_c02.matches(v030))
+  let r_c003 = @Data.SemVerRange::caret(v003)
+  assert_true(r_c003.matches(v003))
+  assert_false(r_c003.matches(v004))
+
+  // tilde (~1.2.3)
+  let r_t1 = @Data.SemVerRange::tilde(v123)
+  assert_true(r_t1.matches(v123))
+  assert_true(r_t1.matches(v129))
+  assert_false(r_t1.matches(v130))
+
+  // parse AND + OR unions
+  let r_and = @Data.SemVerRange::parse(">=1.2.3 <2.0.0").unwrap()
+  assert_true(r_and.matches(v123))
+  assert_true(r_and.matches(v130))
+  assert_false(r_and.matches(v200))
+  assert_eq(r_and.format(), ">=1.2.3 <2.0.0")
+  assert_eq(r_and.to_string(), ">=1.2.3 <2.0.0")
+
+  let r_or = @Data.SemVerRange::parse("^1.2.3 || >=3.0.0 <=3.5.0").unwrap()
+  assert_true(r_or.matches(v130))
+  assert_false(r_or.matches(v200))
+  assert_true(r_or.matches(@Data.SemVer::make(3, 2, 0)))
+  assert_false(r_or.matches(@Data.SemVer::make(3, 6, 0)))
+  assert_eq(@Data.SemVerRange::parse(r_or.format()), Some(r_or))
+
+  let r_star = @Data.SemVerRange::parse("*").unwrap()
+  assert_eq(r_star, @Data.SemVerRange::any())
+  assert_eq(@Data.SemVerRange::parse(""), None)
+  assert_eq(@Data.SemVerRange::parse("^1.0.0 || "), None)
+  assert_eq(@Data.SemVerRange::parse(">="), None)
+}
+
+///|
+test "Graph reverse, find_cycle, and strongly_connected_components" {
+  // Acyclic graph: reverse & find_cycle -> None & singleton SCCs
+  let dag : @Data.Graph[String, Int32] = @Data.Graph::directed()
+  dag.add_edge("a", "b", 1)
+  dag.add_edge("b", "c", 2)
+  dag.add_node("isolated")
+  assert_eq(dag.find_cycle(), None)
+
+  let rev = dag.reverse()
+  assert_eq(rev.nodes(), ["a", "b", "c", "isolated"])
+  assert_eq(rev.edge_count(), 2)
+  assert_true(rev.has_edge("b", "a"))
+  assert_true(rev.has_edge("c", "b"))
+  assert_false(rev.has_edge("a", "b"))
+  assert_eq(rev.neighbors("b"), [("a", 1)])
+  assert_eq(dag.strongly_connected_components().length(), 4)
+
+  // Directed graph with multiple SCCs: {a,b,c}, {d,e}, {f}
+  let g : @Data.Graph[String, Int32] = @Data.Graph::directed()
+  g.add_edge("a", "b", 1)
+  g.add_edge("b", "c", 1)
+  g.add_edge("c", "a", 1)
+  g.add_edge("b", "d", 1)
+  g.add_edge("d", "e", 1)
+  g.add_edge("e", "d", 1)
+  g.add_edge("e", "f", 1)
+
+  match g.find_cycle() {
+    None => assert_true(false)
+    Some(cycle) => {
+      assert_true(cycle.length() >= 2)
+      assert_eq(cycle[0], cycle[cycle.length() - 1])
+      let mut i = 0
+      while i + 1 < cycle.length() {
+        assert_true(g.has_edge(cycle[i], cycle[i + 1]))
+        i += 1
+      }
+    }
+  }
+
+  let sccs = g.strongly_connected_components()
+  assert_eq(sccs.length(), 3)
+  let sizes : Array[Int32] = []
+  for comp in sccs {
+    sizes.push(comp.length())
+  }
+  sizes.sort()
+  assert_eq(sizes, [1, 2, 3])
+
+  // Self-loop cycle
+  let sl : @Data.Graph[Int32, Unit] = @Data.Graph::directed()
+  sl.add_edge(7, 7, ())
+  assert_eq(sl.find_cycle(), Some([7, 7]))
+
+  // Undirected reverse and find_cycle
+  let ug : @Data.Graph[Int32, Int32] = @Data.Graph::undirected()
+  ug.add_edge(1, 2, 10)
+  ug.add_edge(2, 3, 20)
+  assert_eq(ug.find_cycle(), None)
+  let ug_rev = ug.reverse()
+  assert_eq(ug_rev.edge_count(), 2)
+  assert_true(ug_rev.has_edge(2, 1))
+  ug.add_edge(3, 1, 30)
+  match ug.find_cycle() {
+    None => assert_true(false)
+    Some(cycle) => {
+      assert_eq(cycle.length(), 4)
+      assert_eq(cycle[0], cycle[cycle.length() - 1])
+    }
+  }
+}

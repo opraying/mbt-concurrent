@@ -31,6 +31,8 @@ pub async fn[R, A, E] bracket_protected(String, Int32, async () -> @Concurrent.O
 
 pub async fn[R, A, E] bracket_protected_with_cause(String, Int32, async () -> @Concurrent.Outcome[R, E], async (R) -> Result[Unit, String], async (R) -> @Concurrent.Outcome[A, E]) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
 
+pub async fn[A, E] callback(((@Concurrent.Exit[A, E]) -> Unit) -> (async () -> Unit)?) -> @Concurrent.Exit[A, E] noraise
+
 pub fn[A, E, F] catch_all_task(Task[A, E], (E) -> Task[A, F]) -> Task[A, F]
 
 pub fn[A, E] ensuring_task(Task[A, E], async (@Concurrent.Exit[A, E]) -> Unit) -> Task[A, E]
@@ -77,13 +79,15 @@ pub async fn[A, E, D : @Concurrent.ToDuration] timeout(D, async () -> @Concurren
 
 pub async fn[A, E, D : @Concurrent.ToDuration] timeout_exit(D, async () -> @Concurrent.Exit[A, E], clock? : AsyncClock) -> @Concurrent.Exit[A, E] noraise
 
-pub async fn[A, E] timeout_option(Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise
+pub async fn[A, E, D : @Concurrent.ToDuration] timeout_option(D, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise
 
-pub async fn[A, E] timeout_outcome(Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[A, E, D : @Concurrent.ToDuration] timeout_outcome(D, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
 
 pub fn[A, E, D : @Concurrent.ToDuration] timeout_task(Task[A, E], D, clock? : AsyncClock) -> Task[A, E]
 
-pub async fn[A, B, E] timeout_to(Int32, () -> B, (A) -> B, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[B, E] noraise
+pub async fn[A, B, E, D : @Concurrent.ToDuration] timeout_to(D, () -> B, (A) -> B, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[B, E] noraise
+
+pub async fn[A, E] while_loop(() -> Bool, async () -> @Concurrent.Outcome[A, E], (A) -> Unit) -> @Concurrent.Outcome[Unit, E] noraise
 
 pub async fn[A, E] with_async_scope(@Concurrent.FinalizerStrategy, Int32, async (AsyncScope) -> @Concurrent.Outcome[A, E]) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
 
@@ -95,12 +99,14 @@ pub fn[A, E] with_span_task(Task[A, E], Env, String, kind? : @Observe.SpanKind, 
 pub struct AsyncClock {
   // private fields
 }
+pub fn AsyncClock::as_clock(Self) -> @Concurrent.Clock
 pub fn AsyncClock::from_test_clock(@Concurrent.TestClock) -> Self
 pub fn AsyncClock::live() -> Self
 pub fn AsyncClock::now_ms(Self) -> Int64
-pub async fn AsyncClock::sleep(Self, @Concurrent.Duration) -> Bool noraise
+pub async fn[D : @Concurrent.ToDuration] AsyncClock::sleep(Self, D) -> Bool noraise
 pub async fn AsyncClock::sleep_ms(Self, Int64) -> Bool noraise
-pub async fn[A, E] AsyncClock::timeout_outcome(Self, @Concurrent.Duration, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[A, E, D : @Concurrent.ToDuration] AsyncClock::timeout_exit(Self, D, async () -> @Concurrent.Exit[A, E]) -> @Concurrent.Exit[A, E] noraise
+pub async fn[A, E, D : @Concurrent.ToDuration] AsyncClock::timeout_outcome(Self, D, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
 
 pub struct AsyncFinalizer {
   resource : String
@@ -238,7 +244,8 @@ pub fn[A, E] FiberHandle::in_flight_count(Self[A, E]) -> Int32
 pub fn[A, E] FiberHandle::is_active(Self[A, E]) -> Bool
 #alias(make)
 pub fn[A, E] FiberHandle::new() -> Self[A, E]
-pub async fn[A, E] FiberHandle::run(Self[A, E], @async.TaskGroup, async () -> @Concurrent.Outcome[A, E], wait_previous? : Bool) -> @async.Task[@Concurrent.Outcome[A, E]] noraise
+pub async fn[A, E] FiberHandle::run(Self[A, E], @async.TaskGroup, async () -> @Concurrent.Outcome[A, E], wait_previous? : Bool, only_if_missing? : Bool) -> @async.Task[@Concurrent.Outcome[A, E]] noraise
+pub async fn[A, E] FiberHandle::run_task(Self[A, E], @async.TaskGroup, Task[A, E], wait_previous? : Bool, only_if_missing? : Bool) -> @async.Task[@Concurrent.Outcome[A, E]] noraise
 
 pub struct FiberMap[K, A, E] {
   // private fields
@@ -247,11 +254,13 @@ pub async fn[K, A, E] FiberMap::await_empty(Self[K, A, E]) -> Bool noraise
 pub fn[K : Eq + Hash, A, E] FiberMap::clear(Self[K, A, E]) -> Int32
 pub fn[K : Eq + Hash, A, E] FiberMap::contains(Self[K, A, E], K) -> Bool
 pub fn[K, A, E] FiberMap::in_flight_count(Self[K, A, E]) -> Int32
+pub fn[K, A, E] FiberMap::keys(Self[K, A, E]) -> Array[K]
 #alias(make)
 pub fn[K : Eq + Hash, A, E] FiberMap::new() -> Self[K, A, E]
 pub fn[K : Eq + Hash, A, E] FiberMap::remove(Self[K, A, E], K) -> Bool
 pub async fn[K : Eq + Hash, A, E] FiberMap::remove_and_wait(Self[K, A, E], K) -> Bool noraise
-pub async fn[K : Eq + Hash, A, E] FiberMap::run(Self[K, A, E], @async.TaskGroup, K, async () -> @Concurrent.Outcome[A, E], wait_previous? : Bool) -> @async.Task[@Concurrent.Outcome[A, E]] noraise
+pub async fn[K : Eq + Hash, A, E] FiberMap::run(Self[K, A, E], @async.TaskGroup, K, async () -> @Concurrent.Outcome[A, E], wait_previous? : Bool, only_if_missing? : Bool) -> @async.Task[@Concurrent.Outcome[A, E]] noraise
+pub async fn[K : Eq + Hash, A, E] FiberMap::run_task(Self[K, A, E], @async.TaskGroup, K, Task[A, E], wait_previous? : Bool, only_if_missing? : Bool) -> @async.Task[@Concurrent.Outcome[A, E]] noraise
 pub fn[K, A, E] FiberMap::size(Self[K, A, E]) -> Int32
 
 pub struct FiberSet[A, E] {
@@ -260,9 +269,11 @@ pub struct FiberSet[A, E] {
 pub async fn[A, E] FiberSet::await_empty(Self[A, E]) -> Bool noraise
 pub fn[A, E] FiberSet::clear(Self[A, E]) -> Int32
 pub fn[A, E] FiberSet::in_flight_count(Self[A, E]) -> Int32
+pub async fn[A, E] FiberSet::join_all(Self[A, E]) -> @Concurrent.Outcome[Unit, E] noraise
 #alias(make)
 pub fn[A, E] FiberSet::new() -> Self[A, E]
 pub fn[A, E] FiberSet::run(Self[A, E], @async.TaskGroup, async () -> @Concurrent.Outcome[A, E]) -> @async.Task[@Concurrent.Outcome[A, E]]
+pub fn[A, E] FiberSet::run_task(Self[A, E], @async.TaskGroup, Task[A, E]) -> @async.Task[@Concurrent.Outcome[A, E]]
 pub fn[A, E] FiberSet::size(Self[A, E]) -> Int32
 
 pub struct Latch {
@@ -346,33 +357,56 @@ pub async fn[A, E] SynchronizedRef::update_and_get_async(Self[A], async (A) -> @
 pub async fn[A, E] SynchronizedRef::update_async(Self[A], async (A) -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
 
 pub struct Task[A, E](async () -> @Concurrent.Exit[A, E] noraise)
+pub fn[R, A, E] Task::acquire_use_release(acquire~ : Self[R, E], use_~ : (R) -> Self[A, E], release~ : async (R, @Concurrent.ExitStatus) -> Result[Unit, String], resource? : String, cleanup_timeout_ms? : Int32) -> Self[A, E]
+pub fn[A, E] Task::all(ArrayView[Self[A, E]], concurrency? : Concurrency) -> Self[Array[A], E]
+pub fn[A, B, E] Task::all2(Self[A, E], Self[B, E]) -> Self[(A, B), E]
+pub fn[A, B, C, E] Task::all3(Self[A, E], Self[B, E], Self[C, E]) -> Self[(A, B, C), E]
+pub fn[A, B, C, D, E] Task::all4(Self[A, E], Self[B, E], Self[C, E], Self[D, E]) -> Self[(A, B, C, D), E]
+pub fn[A, E] Task::all_validate(ArrayView[Self[A, E]], concurrency? : Concurrency) -> Self[Array[A], E]
 pub fn[A, E, F] Task::catch_all(Self[A, E], (E) -> Self[A, F]) -> Self[A, F]
 pub fn[A, E] Task::catch_some(Self[A, E], (E) -> Self[A, E]?) -> Self[A, E]
+pub fn[A, E, D : @Concurrent.ToDuration] Task::delay(Self[A, E], D, clock? : AsyncClock) -> Self[A, E]
 pub fn[A, E] Task::die(@Concurrent.Defect) -> Self[A, E]
 pub fn[A, E] Task::ensuring(Self[A, E], async (@Concurrent.Exit[A, E]) -> Unit) -> Self[A, E]
 pub fn[A, E] Task::fail(E) -> Self[A, E]
 pub fn[A, E] Task::fail_cause(@Concurrent.Cause[E]) -> Self[A, E]
 #alias(and_then)
 pub fn[A, B, E] Task::flat_map(Self[A, E], (A) -> Self[B, E]) -> Self[B, E]
+pub fn[A, E] Task::flip(Self[A, E]) -> Self[E, A]
+pub fn[A, B, E] Task::for_each(ArrayView[A], (A, Int32) -> Self[B, E], concurrency? : Concurrency) -> Self[Array[B], E]
+pub fn[A, E] Task::forever(Self[A, E]) -> Self[Unit, E]
 pub fn[A, E] Task::from_outcome(async () -> @Concurrent.Outcome[A, E]) -> Self[A, E]
 pub fn[A, E] Task::interrupt(@Concurrent.CancelReason) -> Self[A, E]
 #alias(new)
 pub fn[A, E] Task::make(async () -> @Concurrent.Exit[A, E]) -> Self[A, E]
 pub fn[A, B, E] Task::map(Self[A, E], (A) -> B) -> Self[B, E]
 pub fn[A, E, F] Task::map_error(Self[A, E], (E) -> F) -> Self[A, F]
+pub fn[A, E] Task::never() -> Self[A, E]
+pub fn[A, E] Task::on_interrupt(Self[A, E], async (@Concurrent.CancelReason) -> Unit) -> Self[A, E]
+pub fn[A, E] Task::option(Self[A, E]) -> Self[A?, E]
 pub fn[A, E, F] Task::or_else(Self[A, E], () -> Self[A, F]) -> Self[A, F]
 pub fn[A, E] Task::race(Self[A, E], Self[A, E]) -> Self[A, E]
+pub fn[A, E] Task::race_all(ArrayView[Self[A, E]]) -> Self[A, E]
+pub fn[A, E] Task::race_first(ArrayView[Self[A, E]]) -> Self[A, E]
+pub fn[A, E] Task::replicate(Self[A, E], Int32, concurrency? : Concurrency) -> Self[Array[A], E]
+pub fn[A, E] Task::result(Self[A, E]) -> Self[Result[A, E], Unit]
 #alias(run_exit)
 pub async fn[A, E] Task::run(Self[A, E]) -> @Concurrent.Exit[A, E] noraise
 pub async fn[A, E] Task::run_outcome(Self[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub fn[A, E] Task::sandbox(Self[A, E]) -> Self[A, @Concurrent.Cause[E]]
+pub fn[A, E] Task::scoped(async (AsyncScope) -> Self[A, E], strategy? : @Concurrent.FinalizerStrategy, cleanup_timeout_ms? : Int32) -> Self[A, E]
 pub fn[D : @Concurrent.ToDuration, E] Task::sleep(D, clock? : AsyncClock) -> Self[Unit, E]
 pub fn[A, E] Task::succeed(A) -> Self[A, E]
+pub fn[A, E] Task::suspend(() -> Self[A, E]) -> Self[A, E]
 pub fn[A, E] Task::sync(() -> A) -> Self[A, E]
 pub fn[A, E] Task::tap(Self[A, E], (A) -> Unit) -> Self[A, E]
+pub fn[A, E] Task::tap_cause(Self[A, E], (@Concurrent.Cause[E]) -> Unit) -> Self[A, E]
 pub fn[A, E] Task::tap_error(Self[A, E], (E) -> Unit) -> Self[A, E]
+pub fn[A, E] Task::timed(Self[A, E], clock? : AsyncClock) -> Self[(@Concurrent.Duration, A), E]
 pub fn[A, E, D : @Concurrent.ToDuration] Task::timeout(Self[A, E], D, clock? : AsyncClock) -> Self[A, E]
 pub fn[A, E, D : @Concurrent.ToDuration] Task::timeout_option(Self[A, E], D, clock? : AsyncClock) -> Self[A?, E]
 pub fn[A, B, E, D : @Concurrent.ToDuration] Task::timeout_to(Self[A, E], D, () -> B, (A) -> B, clock? : AsyncClock) -> Self[B, E]
+pub fn[A, E] Task::unsandbox(Self[A, @Concurrent.Cause[E]]) -> Self[A, E]
 pub fn[A, E] Task::with_span(Self[A, E], Env, String, kind? : @Observe.SpanKind, attributes? : ArrayView[(String, String)]) -> Self[A, E]
 pub fn[A, B, E] Task::zip_concurrent(Self[A, E], Self[B, E]) -> Self[(A, B), E]
 

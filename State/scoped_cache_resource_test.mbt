@@ -528,3 +528,242 @@ async test "Resource manual and auto_refresh on TestClock with clean scope shutd
     assert_eq(auto_closed, ["gen-1", "gen-2", "gen-3"])
   })
 }
+
+///|
+async test "Dequeue::map, Enqueue::contramap, and PubSubSubscription::take_between" {
+  // 1. Covariant Dequeue::map across poll, peek, take, take_up_to, take_all, take_n, take_between, clear
+  let q : @State.Queue[Int32, String] = @State.Queue::unbounded()
+  let eq : @State.Enqueue[String, String] = q
+    .as_enqueue()
+    .contramap(s => s.length())
+  let dq : @State.Dequeue[String, String] = q
+    .as_dequeue()
+    .map(n => n * 10)
+    .map(n => "len*10=\{n}")
+
+  assert_true(eq.try_offer("ab")) // 2 -> "len*10=20"
+  assert_true(eq.offer("abcd")) // 4 -> "len*10=40"
+  assert_eq(eq.offer_all(["a", "abc", "abcde"][:]), []) // 1, 3, 5
+  assert_eq(eq.size(), 5)
+  assert_eq(dq.size(), 5)
+  assert_eq(dq.peek(), Some("len*10=20"))
+  assert_eq(dq.poll(), Some("len*10=20"))
+  assert_eq(dq.take(), @State.QueueItem::Value("len*10=40"))
+  assert_eq(dq.take_up_to(1), ["len*10=10"])
+  assert_eq(dq.take_n(2), @State.QueueItem::Value(["len*10=30", "len*10=50"]))
+  assert_true(dq.is_empty())
+
+  // take_between & take_all & clear on mapped Dequeue
+  assert_eq(eq.offer_all(["x", "xx", "xxx"][:]), [])
+  assert_eq(
+    dq.take_between(2, 2),
+    @State.QueueItem::Value(["len*10=10", "len*10=20"]),
+  )
+  assert_eq(dq.take_all(), ["len*10=30"])
+  assert_true(eq.try_offer("zzzz"))
+  assert_eq(dq.clear(), ["len*10=40"])
+
+  // Contramapped Enqueue::offer_all on Dropping queue returns unaccepted original B items!
+  let drop_q : @State.Queue[Int32, String] = @State.Queue::dropping(2)
+  let drop_eq : @State.Enqueue[String, String] = drop_q
+    .as_enqueue()
+    .contramap(s => s.length())
+  let rejected = drop_eq.offer_all(["one", "two", "three", "four"][:])
+  assert_eq(rejected, ["three", "four"])
+  assert_eq(drop_q.as_dequeue().take_all(), [3, 3])
+
+  // Graceful end propagates through mapped Dequeue
+  assert_true(eq.end())
+  assert_eq(dq.take(), @State.QueueItem::Done)
+  assert_true(dq.is_done())
+
+  // 2. PubSubSubscription::take_between (buffered, incremental > capacity, and early stop on shutdown/unsub)
+  let ps : @State.BackpressurePubSub[Int32] = @State.BackpressurePubSub::bounded(
+    2,
+  )
+  let sub = ps.subscribe()
+  assert_true(ps.try_publish(1))
+  assert_true(ps.try_publish(2))
+  // Buffered fast-path
+  assert_eq(sub.take_between(1, 2), [1, 2])
+  // Invalid bounds
+  assert_eq(sub.take_between(3, 2), [])
+  assert_eq(sub.take_between(0, 0), [])
+
+  // Incremental take_between where min (4) > subscriber_capacity (2) must not deadlock!
+  let collected : Array[Int32] = []
+  @async.with_task_group(tg => {
+    tg.spawn_bg(() => {
+      let batch = sub.take_between(4, 5)
+      for x in batch {
+        collected.push(x)
+      }
+    })
+    @async.pause()
+    assert_true(ps.publish(10))
+    assert_true(ps.publish(20))
+    assert_true(ps.publish(30))
+    assert_true(ps.publish(40))
+  })
+  assert_eq(collected, [10, 20, 30, 40])
+
+  // Early stop on unsubscribe returns items collected so far
+  let partial : Array[Int32] = []
+  @async.with_task_group(tg => {
+    tg.spawn_bg(() => {
+      let batch = sub.take_between(3, 5)
+      for x in batch {
+        partial.push(x)
+      }
+    })
+    @async.pause()
+    assert_true(ps.publish(99))
+    @async.pause()
+    sub.unsubscribe()
+  })
+  assert_eq(partial, [99])
+  assert_eq(sub.take_between(1, 2), [])
+}
+
+///|
+async test "AsyncPool::make_duration and Cache::invalidate_when" {
+  // 1. AsyncPool::make_duration with Duration idle_ttl on fake clock
+  let clock = @Concurrent.Clock::fake(start_ms=1000L)
+  let created = @State.Ref::make(0)
+  let destroyed : Array[Int32] = []
+  let pool : @State.AsyncPool[Int32, String] = @State.AsyncPool::make_duration(
+    max_size=4,
+    min_size=1,
+    idle_ttl=@Concurrent.Duration::millis(100L),
+    clock=Some(clock),
+    acquire=() => {
+      @Concurrent.Outcome::Success(created.update_and_get(x => x + 1))
+    },
+    destroy=item => destroyed.push(item),
+  )
+
+  // Acquire 2 items concurrently so both are created and then returned to idle
+  let scope = @Async.AsyncScope::make()
+  let a = pool.get_scoped(scope)
+  let b = pool.get_scoped(scope)
+  assert_eq(a, @Concurrent.Outcome::Success(1))
+  assert_eq(b, @Concurrent.Outcome::Success(2))
+  ignore(scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  assert_eq(pool.stats().idle, 2)
+
+  // Before TTL (50ms) -> nothing reaped
+  clock.advance_ms(50L)
+  assert_eq(pool.reap_idle(clock.now_ms()), 0)
+
+  // After TTL (120ms) -> 1 idle item reaped, 1 retained by min_size=1
+  clock.advance_ms(70L)
+  assert_eq(pool.reap_idle(clock.now_ms()), 1)
+  assert_eq(destroyed.length(), 1)
+  assert_eq(pool.stats().idle, 1)
+  assert_eq(pool.shutdown(), 1)
+
+  // 2. Cache::invalidate_when removes matching keys and returns count
+  let cache : @State.Cache[String, Int32, String] = @State.Cache::make(
+    capacity=10,
+    lookup=k => @Concurrent.Outcome::Success(k.length()),
+  )
+  cache.set("user:1", 1)
+  cache.set("user:2", 2)
+  cache.set("session:1", 10)
+  cache.set("session:2", 20)
+  assert_eq(cache.size(), 4)
+  assert_eq(cache.invalidate_when(k => k.has_prefix("session:")), 2)
+  assert_eq(cache.size(), 2)
+  assert_false(cache.contains("session:1"))
+  assert_false(cache.contains("session:2"))
+  assert_true(cache.contains("user:1"))
+  assert_true(cache.contains("user:2"))
+  assert_eq(cache.invalidate_when(k => k.has_prefix("missing:")), 0)
+}
+
+///|
+async test "ScopedCache::make_with dynamic TTL, zero-TTL immediate close, keys, and invalidate_when" {
+  let clock = @Concurrent.Clock::fake(start_ms=20_000L)
+  let acquired = @State.Ref::make(0)
+  let finalized : Array[String] = []
+  let fail_flaky = @State.Ref::make(true)
+
+  let sc : @State.ScopedCache[String, String, String] = @State.ScopedCache::make_with(
+    capacity=6,
+    clock=Some(clock),
+    lookup=(k, entry_scope) => {
+      let gen = acquired.update_and_get(x => x + 1)
+      let tag = "\{k}#\{gen}"
+      ignore(
+        entry_scope.add_finalizer(tag, _exit => {
+          finalized.push(tag)
+          Ok(())
+        }),
+      )
+      if k == "flaky" && fail_flaky.get() {
+        @Concurrent.Outcome::Failure("err-\{gen}")
+      } else {
+        @Concurrent.Outcome::Success(tag)
+      }
+    },
+    time_to_live=(exit, k) => {
+      if k == "ephemeral" {
+        @Concurrent.Duration::zero()
+      } else if !exit.is_success() {
+        @Concurrent.Duration::millis(40L)
+      } else if k.has_prefix("short:") {
+        @Concurrent.Duration::millis(50L)
+      } else {
+        @Concurrent.Duration::millis(500L)
+      }
+    },
+  )
+
+  // 1. Zero-TTL closes child scope IMMEDIATELY and does NOT cache!
+  assert_eq(sc.get("ephemeral"), @Concurrent.Outcome::Success("ephemeral#1"))
+  assert_false(sc.contains("ephemeral"))
+  assert_eq(sc.get_option("ephemeral"), None)
+  assert_eq(finalized, ["ephemeral#1"])
+
+  // 2. Per-key dynamic positive TTLs + keys()
+  assert_eq(sc.get("short:a"), @Concurrent.Outcome::Success("short:a#2"))
+  assert_eq(sc.get("long:b"), @Concurrent.Outcome::Success("long:b#3"))
+  assert_eq(sc.get("long:c"), @Concurrent.Outcome::Success("long:c#4"))
+  assert_eq(sc.keys(), ["long:c", "long:b", "short:a"])
+
+  // 3. Negative caching: failed lookup's partial scope is closed immediately,
+  // failure is cached for 40ms without calling lookup again, then expires!
+  assert_eq(sc.get("flaky"), @Concurrent.Outcome::Failure("err-5"))
+  assert_eq(finalized, ["ephemeral#1", "flaky#5"])
+  assert_true(sc.contains("flaky"))
+  assert_eq(sc.get_option("flaky"), None)
+  clock.advance_ms(20L)
+  // Still negatively cached (no new lookup!)
+  assert_eq(sc.get("flaky"), @Concurrent.Outcome::Failure("err-5"))
+  assert_eq(acquired.get(), 5)
+  // Advance past 40ms -> negative entry expires, lookup succeeds now!
+  fail_flaky.set(false)
+  clock.advance_ms(25L)
+  assert_eq(sc.get("flaky"), @Concurrent.Outcome::Success("flaky#6"))
+  assert_eq(sc.get_option("flaky"), Some("flaky#6"))
+
+  // 4. Advance past short:a's 50ms TTL (total elapsed = 65ms): keys() excludes expired "short:a"
+  clock.advance_ms(20L)
+  assert_eq(sc.keys(), ["flaky", "long:c", "long:b"])
+
+  // 5. invalidate_when removes matching entries and closes their scopes under protect_from_cancel!
+  assert_eq(sc.invalidate_when(k => k.has_prefix("long:")), 2)
+  assert_false(sc.contains("long:b"))
+  assert_false(sc.contains("long:c"))
+  assert_true(sc.contains("flaky"))
+  assert_true(finalized.contains("long:b#3"))
+  assert_true(finalized.contains("long:c#4"))
+  assert_false(finalized.contains("flaky#6"))
+  assert_eq(sc.keys(), ["flaky"])
+
+  // Clean close finalizes remaining "flaky#6" (and expired "short:a#2" if not yet drained)
+  ignore(sc.close())
+  assert_true(finalized.contains("flaky#6"))
+  assert_true(finalized.contains("short:a#2"))
+  assert_eq(sc.keys(), [])
+}

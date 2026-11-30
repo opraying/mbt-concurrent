@@ -74,6 +74,19 @@ pub fn[A, E] QueueItem::value_option(self : QueueItem[A, E]) -> A? {
 }
 
 ///|
+fn[A, B, E] map_queue_item(
+  item : QueueItem[A, E],
+  f : (A) -> B,
+) -> QueueItem[B, E] {
+  match item {
+    Value(v) => Value(f(v))
+    Done => Done
+    Failed(cause) => Failed(cause)
+    Interrupted(reason) => Interrupted(reason)
+  }
+}
+
+///|
 priv enum QueueTerminal[E] {
   TerminalDone
   TerminalFailed(@Concurrent.Cause[E])
@@ -187,13 +200,41 @@ pub struct Queue[A, E] {
 ///|
 /// Write-only capability view onto a `Queue[A, E]`.
 pub struct Enqueue[A, E] {
-  priv queue : Queue[A, E]
+  priv offer_fn : async (A) -> Bool noraise
+  priv offer_all_fn : async (ArrayView[A]) -> Array[A] noraise
+  priv try_offer_fn : (A) -> Bool
+  priv end_fn : () -> Bool
+  priv fail_fn : (E) -> Bool
+  priv fail_cause_fn : (@Concurrent.Cause[E]) -> Bool
+  priv shutdown_fn : () -> Bool
+  priv await_shutdown_fn : async () -> Bool noraise
+  priv is_shutdown_fn : () -> Bool
+  priv size_fn : () -> Int32
+  priv capacity_fn : () -> Int32?
+  priv is_empty_fn : () -> Bool
+  priv is_full_fn : () -> Bool
 }
 
 ///|
 /// Read-only capability view onto a `Queue[A, E]`.
 pub struct Dequeue[A, E] {
-  priv queue : Queue[A, E]
+  priv poll_fn : () -> A?
+  priv peek_fn : () -> A?
+  priv take_fn : async () -> QueueItem[A, E] noraise
+  priv take_all_fn : () -> Array[A]
+  priv clear_fn : () -> Array[A]
+  priv take_up_to_fn : (Int32) -> Array[A]
+  priv take_between_fn : async (Int32, Int32) -> QueueItem[Array[A], E] noraise
+  priv take_n_fn : async (Int32) -> QueueItem[Array[A], E] noraise
+  priv shutdown_fn : () -> Bool
+  priv await_shutdown_fn : async () -> Bool noraise
+  priv await_completion_fn : async () -> Bool noraise
+  priv is_shutdown_fn : () -> Bool
+  priv is_done_fn : () -> Bool
+  priv size_fn : () -> Int32
+  priv capacity_fn : () -> Int32?
+  priv is_empty_fn : () -> Bool
+  priv is_full_fn : () -> Bool
 }
 
 ///|
@@ -242,13 +283,45 @@ pub fn[A, E] Queue::sliding(capacity : Int32) -> Queue[A, E] {
 ///|
 /// Narrow this `Queue[A, E]` to its write-only `Enqueue[A, E]` capability view.
 pub fn[A, E] Queue::as_enqueue(self : Queue[A, E]) -> Enqueue[A, E] {
-  { queue: self, }
+  {
+    offer_fn: item => self.offer(item),
+    offer_all_fn: items => self.offer_all(items),
+    try_offer_fn: item => self.try_offer(item),
+    end_fn: () => self.end(),
+    fail_fn: err => self.fail(err),
+    fail_cause_fn: cause => self.fail_cause(cause),
+    shutdown_fn: () => self.shutdown(),
+    await_shutdown_fn: () => self.await_shutdown(),
+    is_shutdown_fn: () => self.is_shutdown(),
+    size_fn: () => self.size(),
+    capacity_fn: () => self.capacity(),
+    is_empty_fn: () => self.is_empty(),
+    is_full_fn: () => self.is_full(),
+  }
 }
 
 ///|
 /// Narrow this `Queue[A, E]` to its read-only `Dequeue[A, E]` capability view.
 pub fn[A, E] Queue::as_dequeue(self : Queue[A, E]) -> Dequeue[A, E] {
-  { queue: self, }
+  {
+    poll_fn: () => self.poll(),
+    peek_fn: () => self.peek(),
+    take_fn: () => self.take(),
+    take_all_fn: () => self.take_all(),
+    clear_fn: () => self.clear(),
+    take_up_to_fn: max => self.take_up_to(max),
+    take_between_fn: (min, max) => self.take_between(min, max),
+    take_n_fn: n => self.take_n(n),
+    shutdown_fn: () => self.shutdown(),
+    await_shutdown_fn: () => self.await_shutdown(),
+    await_completion_fn: () => self.await_completion(),
+    is_shutdown_fn: () => self.is_shutdown(),
+    is_done_fn: () => self.is_done(),
+    size_fn: () => self.size(),
+    capacity_fn: () => self.capacity(),
+    is_empty_fn: () => self.is_empty(),
+    is_full_fn: () => self.is_full(),
+  }
 }
 
 ///|
@@ -952,12 +1025,54 @@ pub async fn[A, E] Queue::await_completion(self : Queue[A, E]) -> Bool noraise {
 // --- Enqueue[A, E] capability methods ---
 
 ///|
+/// Contravariantly adapt this write-only `Enqueue[A, E]` view to accept values of type `B`
+/// by applying `f` before enqueueing into the underlying queue.
+pub fn[A, B, E] Enqueue::contramap(
+  self : Enqueue[A, E],
+  f : (B) -> A,
+) -> Enqueue[B, E] {
+  {
+    offer_fn: item => (self.offer_fn)(f(item)),
+    offer_all_fn: items => {
+      if items.is_empty() {
+        return []
+      }
+      let mapped : Array[A] = Array(capacity=items.length())
+      for item in items {
+        mapped.push(f(item))
+      }
+      let remaining_a = (self.offer_all_fn)(mapped[:])
+      let rem = remaining_a.length()
+      if rem == 0 {
+        return []
+      }
+      let accepted = items.length() - rem
+      if accepted <= 0 {
+        return items.to_owned()
+      }
+      items[accepted:].to_owned()
+    },
+    try_offer_fn: item => (self.try_offer_fn)(f(item)),
+    end_fn: self.end_fn,
+    fail_fn: self.fail_fn,
+    fail_cause_fn: self.fail_cause_fn,
+    shutdown_fn: self.shutdown_fn,
+    await_shutdown_fn: self.await_shutdown_fn,
+    is_shutdown_fn: self.is_shutdown_fn,
+    size_fn: self.size_fn,
+    capacity_fn: self.capacity_fn,
+    is_empty_fn: self.is_empty_fn,
+    is_full_fn: self.is_full_fn,
+  }
+}
+
+///|
 /// Offer `item` through this write-only `Enqueue[A, E]` view.
 pub async fn[A, E] Enqueue::offer(
   self : Enqueue[A, E],
   item : A,
 ) -> Bool noraise {
-  self.queue.offer(item)
+  (self.offer_fn)(item)
 }
 
 ///|
@@ -966,25 +1081,25 @@ pub async fn[A, E] Enqueue::offer_all(
   self : Enqueue[A, E],
   items : ArrayView[A],
 ) -> Array[A] noraise {
-  self.queue.offer_all(items)
+  (self.offer_all_fn)(items)
 }
 
 ///|
 /// Non-blocking offer through this write-only `Enqueue[A, E]` view.
 pub fn[A, E] Enqueue::try_offer(self : Enqueue[A, E], item : A) -> Bool {
-  self.queue.try_offer(item)
+  (self.try_offer_fn)(item)
 }
 
 ///|
 /// Gracefully end the underlying queue.
 pub fn[A, E] Enqueue::end(self : Enqueue[A, E]) -> Bool {
-  self.queue.end()
+  (self.end_fn)()
 }
 
 ///|
 /// Gracefully fail the underlying queue with `err`.
 pub fn[A, E] Enqueue::fail(self : Enqueue[A, E], err : E) -> Bool {
-  self.queue.fail(err)
+  (self.fail_fn)(err)
 }
 
 ///|
@@ -993,13 +1108,13 @@ pub fn[A, E] Enqueue::fail_cause(
   self : Enqueue[A, E],
   cause : @Concurrent.Cause[E],
 ) -> Bool {
-  self.queue.fail_cause(cause)
+  (self.fail_cause_fn)(cause)
 }
 
 ///|
 /// Shut down the underlying queue immediately.
 pub fn[A, E] Enqueue::shutdown(self : Enqueue[A, E]) -> Bool {
-  self.queue.shutdown()
+  (self.shutdown_fn)()
 }
 
 ///|
@@ -1007,51 +1122,81 @@ pub fn[A, E] Enqueue::shutdown(self : Enqueue[A, E]) -> Bool {
 pub async fn[A, E] Enqueue::await_shutdown(
   self : Enqueue[A, E],
 ) -> Bool noraise {
-  self.queue.await_shutdown()
+  (self.await_shutdown_fn)()
 }
 
 ///|
 /// Return `true` if the underlying queue is shut down.
 pub fn[A, E] Enqueue::is_shutdown(self : Enqueue[A, E]) -> Bool {
-  self.queue.is_shutdown()
+  (self.is_shutdown_fn)()
 }
 
 ///|
 /// Return current buffered size of the underlying queue.
 pub fn[A, E] Enqueue::size(self : Enqueue[A, E]) -> Int32 {
-  self.queue.size()
+  (self.size_fn)()
 }
 
 ///|
 /// Return capacity of the underlying queue (`None` when unbounded).
 pub fn[A, E] Enqueue::capacity(self : Enqueue[A, E]) -> Int32? {
-  self.queue.capacity()
+  (self.capacity_fn)()
 }
 
 ///|
 /// Return `true` when the underlying queue is empty.
 pub fn[A, E] Enqueue::is_empty(self : Enqueue[A, E]) -> Bool {
-  self.queue.is_empty()
+  (self.is_empty_fn)()
 }
 
 ///|
 /// Return `true` when the underlying queue is full.
 pub fn[A, E] Enqueue::is_full(self : Enqueue[A, E]) -> Bool {
-  self.queue.is_full()
+  (self.is_full_fn)()
 }
 
 // --- Dequeue[A, E] capability methods ---
 
 ///|
+/// Covariantly adapt this read-only `Dequeue[A, E]` view so every dequeued element
+/// is transformed by `f`.
+pub fn[A, B, E] Dequeue::map(
+  self : Dequeue[A, E],
+  f : (A) -> B,
+) -> Dequeue[B, E] {
+  {
+    poll_fn: () => (self.poll_fn)().map(f),
+    peek_fn: () => (self.peek_fn)().map(f),
+    take_fn: () => map_queue_item((self.take_fn)(), f),
+    take_all_fn: () => (self.take_all_fn)().map(f),
+    clear_fn: () => (self.clear_fn)().map(f),
+    take_up_to_fn: max => (self.take_up_to_fn)(max).map(f),
+    take_between_fn: (min, max) => {
+      map_queue_item((self.take_between_fn)(min, max), xs => xs.map(f))
+    },
+    take_n_fn: n => map_queue_item((self.take_n_fn)(n), xs => xs.map(f)),
+    shutdown_fn: self.shutdown_fn,
+    await_shutdown_fn: self.await_shutdown_fn,
+    await_completion_fn: self.await_completion_fn,
+    is_shutdown_fn: self.is_shutdown_fn,
+    is_done_fn: self.is_done_fn,
+    size_fn: self.size_fn,
+    capacity_fn: self.capacity_fn,
+    is_empty_fn: self.is_empty_fn,
+    is_full_fn: self.is_full_fn,
+  }
+}
+
+///|
 /// Non-blocking poll through this read-only `Dequeue[A, E]` view.
 pub fn[A, E] Dequeue::poll(self : Dequeue[A, E]) -> A? {
-  self.queue.poll()
+  (self.poll_fn)()
 }
 
 ///|
 /// Non-blocking peek through this read-only `Dequeue[A, E]` view.
 pub fn[A, E] Dequeue::peek(self : Dequeue[A, E]) -> A? {
-  self.queue.peek()
+  (self.peek_fn)()
 }
 
 ///|
@@ -1059,25 +1204,25 @@ pub fn[A, E] Dequeue::peek(self : Dequeue[A, E]) -> A? {
 pub async fn[A, E] Dequeue::take(
   self : Dequeue[A, E],
 ) -> QueueItem[A, E] noraise {
-  self.queue.take()
+  (self.take_fn)()
 }
 
 ///|
 /// Non-blocking drain of all buffered items through this read-only `Dequeue[A, E]` view.
 pub fn[A, E] Dequeue::take_all(self : Dequeue[A, E]) -> Array[A] {
-  self.queue.take_all()
+  (self.take_all_fn)()
 }
 
 ///|
 /// Non-blocking clear draining all buffered items through this `Dequeue[A, E]` view.
 pub fn[A, E] Dequeue::clear(self : Dequeue[A, E]) -> Array[A] {
-  self.queue.clear()
+  (self.clear_fn)()
 }
 
 ///|
 /// Non-blocking drain of up to `max` buffered items through this read-only `Dequeue[A, E]` view.
 pub fn[A, E] Dequeue::take_up_to(self : Dequeue[A, E], max : Int32) -> Array[A] {
-  self.queue.take_up_to(max)
+  (self.take_up_to_fn)(max)
 }
 
 ///|
@@ -1087,7 +1232,7 @@ pub async fn[A, E] Dequeue::take_between(
   min : Int32,
   max : Int32,
 ) -> QueueItem[Array[A], E] noraise {
-  self.queue.take_between(min, max)
+  (self.take_between_fn)(min, max)
 }
 
 ///|
@@ -1097,13 +1242,13 @@ pub async fn[A, E] Dequeue::take_n(
   self : Dequeue[A, E],
   n : Int32,
 ) -> QueueItem[Array[A], E] noraise {
-  self.queue.take_n(n)
+  (self.take_n_fn)(n)
 }
 
 ///|
 /// Shut down the underlying queue immediately.
 pub fn[A, E] Dequeue::shutdown(self : Dequeue[A, E]) -> Bool {
-  self.queue.shutdown()
+  (self.shutdown_fn)()
 }
 
 ///|
@@ -1111,7 +1256,7 @@ pub fn[A, E] Dequeue::shutdown(self : Dequeue[A, E]) -> Bool {
 pub async fn[A, E] Dequeue::await_shutdown(
   self : Dequeue[A, E],
 ) -> Bool noraise {
-  self.queue.await_shutdown()
+  (self.await_shutdown_fn)()
 }
 
 ///|
@@ -1119,43 +1264,43 @@ pub async fn[A, E] Dequeue::await_shutdown(
 pub async fn[A, E] Dequeue::await_completion(
   self : Dequeue[A, E],
 ) -> Bool noraise {
-  self.queue.await_completion()
+  (self.await_completion_fn)()
 }
 
 ///|
 /// Return `true` if the underlying queue is shut down.
 pub fn[A, E] Dequeue::is_shutdown(self : Dequeue[A, E]) -> Bool {
-  self.queue.is_shutdown()
+  (self.is_shutdown_fn)()
 }
 
 ///|
 /// Return `true` if the underlying queue is done (ended/failed and drained, or shut down).
 pub fn[A, E] Dequeue::is_done(self : Dequeue[A, E]) -> Bool {
-  self.queue.is_done()
+  (self.is_done_fn)()
 }
 
 ///|
 /// Return current buffered size of the underlying queue.
 pub fn[A, E] Dequeue::size(self : Dequeue[A, E]) -> Int32 {
-  self.queue.size()
+  (self.size_fn)()
 }
 
 ///|
 /// Return capacity of the underlying queue (`None` when unbounded).
 pub fn[A, E] Dequeue::capacity(self : Dequeue[A, E]) -> Int32? {
-  self.queue.capacity()
+  (self.capacity_fn)()
 }
 
 ///|
 /// Return `true` when the underlying queue is empty.
 pub fn[A, E] Dequeue::is_empty(self : Dequeue[A, E]) -> Bool {
-  self.queue.is_empty()
+  (self.is_empty_fn)()
 }
 
 ///|
 /// Return `true` when the underlying queue is full.
 pub fn[A, E] Dequeue::is_full(self : Dequeue[A, E]) -> Bool {
-  self.queue.is_full()
+  (self.is_full_fn)()
 }
 
 // ============================================================================
@@ -1756,6 +1901,53 @@ pub async fn[A] PubSubSubscription::take(
       return None
     }
   }
+}
+
+///|
+/// Suspend cancellably to collect between `min` and `max` items from this subscription
+/// in FIFO order, stopping early with items collected so far if unsubscribed, shut down,
+/// or cancelled while waiting.
+pub async fn[A] PubSubSubscription::take_between(
+  self : PubSubSubscription[A],
+  min : Int32,
+  max : Int32,
+) -> Array[A] noraise {
+  if max <= 0 || min > max {
+    return []
+  }
+  if min <= 0 {
+    return self.take_up_to(max)
+  }
+  if self.state.takers.is_empty() && self.size() >= min {
+    return self.take_up_to(max)
+  }
+  let acc : Array[A] = []
+  while acc.length() < min {
+    let want = max - acc.length()
+    if self.state.takers.is_empty() && !self.is_empty() {
+      let chunk = self.take_up_to(want)
+      for x in chunk {
+        acc.push(x)
+      }
+      if acc.length() >= min {
+        break
+      }
+    }
+    match self.take() {
+      Some(v) => {
+        acc.push(v)
+        let rem = max - acc.length()
+        if rem > 0 && self.state.takers.is_empty() && !self.is_empty() {
+          let extra = self.take_up_to(rem)
+          for x in extra {
+            acc.push(x)
+          }
+        }
+      }
+      None => break
+    }
+  }
+  acc
 }
 
 ///|

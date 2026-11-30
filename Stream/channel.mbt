@@ -638,6 +638,158 @@ pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::ensuring(
 }
 
 ///|
+/// Defer construction of a `Channel` until it is actually pulled.
+pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::suspend(
+  make : () -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  Channel::from_pull((scope, group, input) => {
+    let ch = make()
+    ch.to_pull(scope, group, input)
+  })
+}
+
+///|
+/// Construct a `Channel` that acquires a resource inside the channel's `@Async.AsyncScope`
+/// and uses it to build the inner channel.
+pub fn[R, OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::scoped(
+  acquire : async (@Async.AsyncScope) -> @Concurrent.Outcome[R, OutErr],
+  use_fn : (R) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  Channel::from_pull((scope, group, input) => {
+    let inner : Ref[
+      (async () -> ChannelStep[OutElem, OutErr, OutDone] noraise)?,
+    ] = { val: None, }
+    let done : Ref[Bool] = { val: false, }
+    async fn() -> ChannelStep[OutElem, OutErr, OutDone] noraise {
+      if done.val {
+        return Halt(
+          @Concurrent.Cause::die({
+            message: "Channel::scoped pulled after completion",
+            location: "Channel::scoped",
+          }),
+        )
+      }
+      if inner.val is None {
+        let out = match
+          (@async.handle_cancellation(() => acquire(scope)) catch {
+            err =>
+              Some(
+                @Concurrent.Outcome::Defect({
+                  message: "Channel::scoped acquire raised: \{@debug.to_string(err)}",
+                  location: "Channel::scoped",
+                }),
+              )
+          }) {
+          Some(o) => o
+          None =>
+            @Concurrent.Outcome::Interrupted(
+              UserRequested("Channel::scoped acquire cancelled"),
+            )
+        }
+        match out {
+          Success(r) => inner.val = Some(use_fn(r).to_pull(scope, group, input))
+          other => {
+            done.val = true
+            let cause = match @Concurrent.Exit::from_outcome(other) {
+              ExitFailure(c) => c
+              ExitSuccess(_) => @Concurrent.Cause::empty()
+            }
+            return Halt(cause)
+          }
+        }
+      }
+      match inner.val {
+        Some(step_fn) => {
+          let st = step_fn()
+          match st {
+            Emit(_) => st
+            Done(_) | Halt(_) => {
+              done.val = true
+              st
+            }
+          }
+        }
+        None =>
+          Halt(
+            @Concurrent.Cause::die({
+              message: "Channel::scoped missing inner pull",
+              location: "Channel::scoped",
+            }),
+          )
+      }
+    }
+  })
+}
+
+///|
+/// Acquire a resource with cancellation-shielded `AsyncScope::acquire_release`, run `use_fn(resource)`,
+/// and guarantee `release(resource, exit_status)` runs when the channel's scope closes.
+pub fn[R, OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::acquire_use_release(
+  resource : String,
+  acquire : async () -> @Concurrent.Outcome[R, OutErr],
+  release : async (R, @Concurrent.ExitStatus) -> Result[Unit, String],
+  use_fn : (R) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+  cleanup_timeout_ms~ : Int32 = 5000,
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  Channel::scoped(
+    scope => {
+      scope.acquire_release(resource, acquire, release, cleanup_timeout_ms~)
+    },
+    use_fn,
+  )
+}
+
+///|
+/// Recover from typed domain failures (`Cause::first_failure()`) by switching to `recover(err)`.
+/// Defects and interrupts are preserved without invoking `recover`.
+pub fn[OutElem, InElem, OutErr, OutErr2, InErr, OutDone, InDone] Channel::catch_all(
+  self : Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+  recover : (OutErr) -> Channel[
+    OutElem,
+    InElem,
+    OutErr2,
+    InErr,
+    OutDone,
+    InDone,
+  ],
+) -> Channel[OutElem, InElem, OutErr2, InErr, OutDone, InDone] {
+  Channel::from_pull((scope, group, input) => {
+    let primary = self.to_pull(scope, group, input)
+    let fallback : Ref[
+      (async () -> ChannelStep[OutElem, OutErr2, OutDone] noraise)?,
+    ] = { val: None, }
+    async fn() -> ChannelStep[OutElem, OutErr2, OutDone] noraise {
+      match fallback.val {
+        Some(fb) => fb()
+        None =>
+          match primary() {
+            Emit(chunk) => Emit(chunk)
+            Done(d) => Done(d)
+            Halt(cause) =>
+              match cause.first_failure() {
+                Some(err) => {
+                  let next_pull = recover(err).to_pull(scope, group, input)
+                  fallback.val = Some(next_pull)
+                  next_pull()
+                }
+                None => Halt(recast_non_fail_cause(cause))
+              }
+          }
+      }
+    }
+  })
+}
+
+///|
+/// Fall back to `fallback()` when `self` halts with a typed domain failure.
+pub fn[OutElem, InElem, OutErr, OutErr2, InErr, OutDone, InDone] Channel::or_else(
+  self : Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+  fallback : () -> Channel[OutElem, InElem, OutErr2, InErr, OutDone, InDone],
+) -> Channel[OutElem, InElem, OutErr2, InErr, OutDone, InDone] {
+  self.catch_all(_ => fallback())
+}
+
+///|
 /// Lift a `Stream[A, E]` into a `Channel` that emits the stream's chunks and finishes with `Done(())`.
 pub fn[A, InElem, E, InErr, InDone] Channel::from_stream(
   stream : Stream[A, E],

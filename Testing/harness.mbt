@@ -1,0 +1,136 @@
+/// - **Overlay**: raii-async — Deterministic `TestHarness` bundling `TestClock`, `AsyncClock`, `TestConsole`, `InMemoryLogSink`, `Tracer`, `MetricRegistry`, `Random`, and `Env`.
+
+///|
+/// All-in-one deterministic test harness for concurrency, virtual time, logs, spans, and metrics.
+pub struct TestHarness {
+  priv test_clock_ : @Concurrent.TestClock
+  priv env_ : @Async.Env
+  priv log_sink_ : @Observe.InMemoryLogSink
+  priv test_console_ : @Concurrent.TestConsole
+  priv metrics_ : @Observe.MetricRegistry
+}
+
+///|
+/// Create a deterministic `TestHarness` starting at `start_ms` with PRNG `seed`.
+#alias(new)
+pub fn TestHarness::make(
+  start_ms~ : Int64 = 0L,
+  seed~ : UInt64 = 1UL,
+) -> TestHarness {
+  let tc = @Concurrent.TestClock::make(start_ms~)
+  let (env, log_sink, test_console) = @Async.Env::test_env(tc, seed~)
+  let metrics = @Observe.MetricRegistry::make()
+  {
+    test_clock_: tc,
+    env_: env,
+    log_sink_: log_sink,
+    test_console_: test_console,
+    metrics_: metrics,
+  }
+}
+
+///|
+/// Run `body` against a freshly created deterministic `TestHarness`.
+pub async fn[A] TestHarness::run(
+  body : async (TestHarness) -> A,
+  start_ms~ : Int64 = 0L,
+  seed~ : UInt64 = 1UL,
+) -> A {
+  let h = TestHarness::make(start_ms~, seed~)
+  body(h)
+}
+
+///|
+/// Return the bundled immutable `@Async.Env`.
+pub fn TestHarness::env(self : TestHarness) -> @Async.Env {
+  self.env_
+}
+
+///|
+/// Return the virtual `@Async.AsyncClock` backed by this harness's `TestClock`.
+pub fn TestHarness::clock(self : TestHarness) -> @Async.AsyncClock {
+  self.env_.clock()
+}
+
+///|
+/// Return the underlying `@Concurrent.TestClock`.
+pub fn TestHarness::test_clock(self : TestHarness) -> @Concurrent.TestClock {
+  self.test_clock_
+}
+
+///|
+/// Return the captured `@Concurrent.TestConsole`.
+pub fn TestHarness::console(self : TestHarness) -> @Concurrent.TestConsole {
+  self.test_console_
+}
+
+///|
+/// Return the captured `@Observe.InMemoryLogSink`.
+pub fn TestHarness::logs(self : TestHarness) -> @Observe.InMemoryLogSink {
+  self.log_sink_
+}
+
+///|
+/// Return the `@Observe.Tracer` wired into `env`.
+pub fn TestHarness::tracer(self : TestHarness) -> @Observe.Tracer {
+  self.env_.tracer()
+}
+
+///|
+/// Return the isolated `@Observe.MetricRegistry`.
+pub fn TestHarness::metrics(self : TestHarness) -> @Observe.MetricRegistry {
+  self.metrics_
+}
+
+///|
+/// Return the seeded deterministic `@Concurrent.Random`.
+pub fn TestHarness::random(self : TestHarness) -> @Concurrent.Random {
+  self.env_.random()
+}
+
+///|
+/// Return the current virtual clock timestamp in milliseconds.
+pub fn TestHarness::now_ms(self : TestHarness) -> Int64 {
+  self.test_clock_.now_ms()
+}
+
+///|
+/// Advance virtual time by `duration` synchronously, returning the number of fired waiters.
+pub fn[D : @Concurrent.ToDuration] TestHarness::advance(
+  self : TestHarness,
+  duration : D,
+) -> Int32 {
+  let ms = duration.to_duration().to_millis().unwrap_or(0L)
+  self.test_clock_.adjust(ms)
+}
+
+///|
+/// Deterministically drive virtual time forward in increments of `step` while background tasks
+/// have pending clock waiters, yielding cleanly via `@async.pause()` between steps so tasks
+/// settle without wall-clock sleeps or race conditions.
+/// Returns the total number of fired clock waiters.
+pub async fn[D : @Concurrent.ToDuration] TestHarness::advance_until_idle(
+  self : TestHarness,
+  step : D,
+  max_steps~ : Int32 = 256,
+) -> Int32 noraise {
+  let step_ms = step.to_duration().to_millis().unwrap_or(1L)
+  let delta = if step_ms <= 0L { 1L } else { step_ms }
+  let limit = if max_steps <= 0 { 1 } else { max_steps }
+  let mut total_fired = 0
+  // Initial yield so newly spawned background tasks register their first waiter.
+  @async.pause()
+  @async.pause()
+  for _ in 0..<limit {
+    if self.test_clock_.pending_count() == 0 {
+      @async.pause()
+      if self.test_clock_.pending_count() == 0 {
+        break
+      }
+    }
+    total_fired = total_fired + self.test_clock_.adjust(delta)
+    @async.pause()
+    @async.pause()
+  }
+  total_fired
+}

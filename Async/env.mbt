@@ -2,10 +2,7 @@
 
 ///|
 fn async_clock_to_sync_clock(clock : AsyncClock) -> @Concurrent.Clock {
-  match clock.kind {
-    Live => { now_ms: () => @async.now(), advance_ms: _ => (), }
-    Virtual(tc) => tc.as_clock()
-  }
+  clock.as_clock()
 }
 
 ///|

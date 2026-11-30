@@ -17,16 +17,21 @@ pub struct KeyValueStore {
 }
 pub async fn KeyValueStore::clear(Self) -> @Concurrent.Outcome[Unit, StoreError] noraise
 pub fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError]) -> Self
+pub async fn KeyValueStore::export_json(Self) -> @Concurrent.Outcome[String, StoreError] noraise
 pub async fn KeyValueStore::get(Self, String) -> @Concurrent.Outcome[String?, StoreError] noraise
 pub async fn KeyValueStore::get_bytes(Self, String) -> @Concurrent.Outcome[Bytes?, StoreError] noraise
+pub async fn KeyValueStore::get_many(Self, ArrayView[String]) -> @Concurrent.Outcome[Array[(String, String?)], StoreError] noraise
 pub async fn KeyValueStore::has(Self, String) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn KeyValueStore::import_json(Self, StringView) -> @Concurrent.Outcome[Int32, StoreError] noraise
 pub async fn KeyValueStore::keys(Self) -> @Concurrent.Outcome[Array[String], StoreError] noraise
 pub fn KeyValueStore::memory() -> Self
 pub async fn KeyValueStore::modify(Self, String, (String?) -> String?) -> @Concurrent.Outcome[String?, StoreError] noraise
 pub fn KeyValueStore::prefix_view(Self, String) -> Self
 pub async fn KeyValueStore::remove(Self, String) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn KeyValueStore::remove_many(Self, ArrayView[String]) -> @Concurrent.Outcome[Int32, StoreError] noraise
 pub async fn KeyValueStore::set(Self, String, String) -> @Concurrent.Outcome[Unit, StoreError] noraise
 pub async fn KeyValueStore::set_bytes(Self, String, Bytes) -> @Concurrent.Outcome[Unit, StoreError] noraise
+pub async fn KeyValueStore::set_many(Self, ArrayView[(String, String)]) -> @Concurrent.Outcome[Unit, StoreError] noraise
 pub async fn KeyValueStore::size(Self) -> @Concurrent.Outcome[Int32, StoreError] noraise
 
 pub struct PersistedCache[K, V, E] {
@@ -57,14 +62,17 @@ pub struct PersistedQueue[A] {
   // private fields
 }
 pub async fn[A] PersistedQueue::ack(Self[A], String) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn[A] PersistedQueue::clear(Self[A]) -> @Concurrent.Outcome[Int32, StoreError] noraise
 pub fn[A] PersistedQueue::dead_letter_count(Self[A]) -> Int32
 pub async fn[A] PersistedQueue::dead_letters(Self[A]) -> @Concurrent.Outcome[Array[QueueReceipt[A]], StoreError] noraise
+pub async fn[A] PersistedQueue::drain_batch(Self[A], Int32) -> @Concurrent.Outcome[Array[QueueReceipt[A]], StoreError] noraise
 pub fn[A] PersistedQueue::in_flight_count(Self[A]) -> Int32
 pub fn[A] PersistedQueue::is_shutdown(Self[A]) -> Bool
 pub async fn[A] PersistedQueue::nack(Self[A], String, requeue? : Bool) -> @Concurrent.Outcome[Bool, StoreError] noraise
 pub async fn[A] PersistedQueue::offer(Self[A], A) -> @Concurrent.Outcome[String, StoreError] noraise
 #alias(make)
 pub async fn[A] PersistedQueue::open(store~ : KeyValueStore, encode~ : (A) -> String, decode~ : (String) -> Result[A, String], prefix? : String, max_attempts? : Int32) -> @Concurrent.Outcome[Self[A], StoreError] noraise
+pub async fn[A] PersistedQueue::peek(Self[A]) -> @Concurrent.Outcome[QueueReceipt[A]?, StoreError] noraise
 pub fn[A] PersistedQueue::pending_count(Self[A]) -> Int32
 pub async fn[A] PersistedQueue::requeue_unacked(Self[A]) -> @Concurrent.Outcome[Int32, StoreError] noraise
 pub fn[A] PersistedQueue::shutdown(Self[A]) -> Unit
@@ -88,6 +96,7 @@ pub(all) enum StoreError {
   Closed
 }
 pub fn StoreError::output(Self, &Logger) -> Unit
+pub fn StoreError::to_string(Self) -> String
 pub impl Show for StoreError
 
 // Type aliases

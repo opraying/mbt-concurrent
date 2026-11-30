@@ -1,12 +1,14 @@
 // Cross-package production stress, cancellation-storm leak verification, and
-// 12-package end-to-end integration test suite (native + wasm + js).
+// 15-package end-to-end integration test suite (native + wasm + js).
 
 import {
   "moonbitlang/core/async",
+  "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
   "opraying/concurrent/Data",
+  "opraying/concurrent/EventLog",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
   "opraying/concurrent/Persistence",
@@ -15,6 +17,8 @@ import {
   "opraying/concurrent/State",
   "opraying/concurrent/Stm",
   "opraying/concurrent/Stream",
+  "opraying/concurrent/Testing",
+  "opraying/concurrent/Workflow",
 } for "test"
 
 supported_targets = "native+wasm+js"

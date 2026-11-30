@@ -463,6 +463,32 @@ pub fn[In] StepSchedule::from_delays(
 }
 
 ///|
+/// Recur through an explicit immutable sequence of durations (accepting any `@Concurrent.ToDuration`),
+/// outputting each `@Concurrent.Duration`, then stop with `Duration::zero()`.
+/// Copies the input view at construction time so external mutations never affect the schedule.
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::from_durations(
+  durations : ArrayView[D],
+) -> StepSchedule[@Concurrent.Duration, In] {
+  let copied : Array[(@Concurrent.Duration, Int64)] = []
+  for d in durations {
+    let dur = d.to_duration()
+    copied.push((dur, to_delay_ms(dur)))
+  }
+  StepSchedule::from_step(() => {
+    let mut idx = 0
+    (_now_ms, _input) => {
+      if idx < copied.length() {
+        let (dur, delay_ms) = copied[idx]
+        idx = idx + 1
+        Continue(dur, delay_ms)
+      } else {
+        Done(@Concurrent.Duration::zero())
+      }
+    }
+  })
+}
+
+///|
 /// Recur forever with `0ms` delay, outputting the zero-based step count `0, 1, 2, ...`.
 pub fn[In] StepSchedule::count() -> StepSchedule[Int32, In] {
   StepSchedule::forever()
@@ -549,6 +575,45 @@ pub fn[Out, Acc, In] StepSchedule::fold(
 }
 
 ///|
+/// Accumulate every continuing step's output into an `Array[Out]`.
+/// Each execution driver maintains its own isolated array and emits snapshot copies.
+pub fn[Out, In] StepSchedule::collect_all(
+  self : StepSchedule[Out, In],
+) -> StepSchedule[Array[Out], In] {
+  StepSchedule::from_step(() => {
+    let driver = self.to_driver()
+    let collected : Array[Out] = []
+    (now_ms, input) => {
+      match driver.step(now_ms, input) {
+        Continue(out, delay) => {
+          collected.push(out)
+          Continue(collected.copy(), delay)
+        }
+        Done(_) => Done(collected.copy())
+      }
+    }
+  })
+}
+
+///|
+/// Recur with `0ms` delay while `predicate(input)` holds, outputting each input value.
+/// Shortcut for `StepSchedule::passthrough().while_input(predicate)`.
+pub fn[In] StepSchedule::recur_while(
+  predicate : (In) -> Bool,
+) -> StepSchedule[In, In] {
+  StepSchedule::passthrough().while_input(predicate)
+}
+
+///|
+/// Recur with `0ms` delay until `predicate(input)` holds, outputting each input value.
+/// Shortcut for `StepSchedule::passthrough().until_input(predicate)`.
+pub fn[In] StepSchedule::recur_until(
+  predicate : (In) -> Bool,
+) -> StepSchedule[In, In] {
+  StepSchedule::passthrough().until_input(predicate)
+}
+
+///|
 /// Continue recurring while `predicate(input)` returns `true`, stopping otherwise.
 pub fn[Out, In] StepSchedule::while_input(
   self : StepSchedule[Out, In],
@@ -625,6 +690,16 @@ pub fn[Out, In] StepSchedule::add_delay(
       }
     }
   })
+}
+
+///|
+/// Add an extra non-negative delay computed as a `@Concurrent.ToDuration` from each
+/// continuing output via `f`.
+pub fn[Out, In, D : @Concurrent.ToDuration] StepSchedule::add_duration(
+  self : StepSchedule[Out, In],
+  f : (Out) -> D,
+) -> StepSchedule[Out, In] {
+  self.add_delay(out => to_delay_ms(f(out)))
 }
 
 ///|

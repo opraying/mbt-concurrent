@@ -174,3 +174,35 @@ async test "Channel: from_stream, to_stream, to_sink, and from_queue" {
   let q_res = @Stream.Channel::from_queue(q.as_dequeue()).run_collect()
   assert_eq(q_res, @Concurrent.Outcome::Success(([7, 8, 9], ())))
 }
+
+///|
+async test "Channel::acquire_use_release, catch_all, and Stream/Sink channel bridges" {
+  let released : Ref[Bool] = { val: false, }
+  let ch : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::acquire_use_release(
+    "ch-res",
+    () => @Concurrent.Outcome::Success(10),
+    (_r, _exit) => {
+      released.val = true
+      Ok(())
+    },
+    r => @Stream.Channel::write(r).flat_map(_ => @Stream.Channel::write(r + 5)),
+  )
+  let via_stream = @Stream.Stream::from_channel(ch).run_collect()
+  assert_eq(via_stream, @Concurrent.Outcome::Success([10, 15]))
+  assert_true(released.val)
+
+  // Channel::catch_all recovery
+  let recovered : @Stream.Channel[Int32, Unit, String, Unit, Int32, Unit] = @Stream.Channel::fail(
+    "boom",
+  ).catch_all(_err => {
+    @Stream.Channel::write(42).flat_map(_ => @Stream.Channel::succeed(99))
+  })
+  assert_eq(recovered.run_collect(), @Concurrent.Outcome::Success(([42], 99)))
+
+  // Sink::to_channel & Sink::from_channel round-trip
+  let sum_ch : @Stream.Channel[Unit, Int32, String, String, Int32, Unit] = @Stream.Sink::sum_int().to_channel()
+  let out : @Concurrent.Outcome[Int32, String] = @Stream.Stream::from_view(
+    [1, 2, 3, 4][:],
+  ).run(@Stream.Sink::from_channel(sum_ch))
+  assert_eq(out, @Concurrent.Outcome::Success(10))
+}

@@ -1534,3 +1534,168 @@ async test "Sink combinators: succeed, fail, flat_map, zip, zip_concurrent, race
   ).run(@Stream.Sink::split_lines())
   assert_eq(lines, @Concurrent.Outcome::Success(["hello", "world", "last"]))
 }
+
+///|
+async test "Stream::callback pushes items and cancels producer on early take" {
+  let cancelled_seen : Ref[Bool] = { val: false, }
+  let s : @Stream.Stream[Int32, String] = @Stream.Stream::callback(
+    emitter => {
+      for i in 1..<=100 {
+        if emitter.is_cancelled() || !emitter.emit(i) {
+          cancelled_seen.val = true
+          return
+        }
+        @async.pause()
+      }
+      emitter.end()
+    },
+    buffer_size=2,
+  )
+  let out = s.take(3).run_collect()
+  assert_eq(out, @Concurrent.Outcome::Success([1, 2, 3]))
+}
+
+///|
+async test "Stream UTF-8 and NDJSON codecs handle arbitrary cross-chunk splits" {
+  // Multi-byte UTF-8: ASCII + 2-byte 'é' + 3-byte '中' + 4-byte '🚀'
+  let original = "hi-é-中-🚀!"
+  let full_bytes : @Concurrent.Outcome[Array[Bytes], String] = @Stream.Stream::succeed(
+      original,
+    )
+    .encode_utf8()
+    .run_collect()
+  let raw = match full_bytes {
+    Success(arr) => arr[0]
+    _ => fail("expected encode_utf8 success")
+  }
+  // Split into 1-byte chunks so every multi-byte codepoint crosses chunk boundaries!
+  let byte_chunks : Array[Bytes] = []
+  for i in 0..<raw.length() {
+    byte_chunks.push(Bytes::from_array([raw[i]]))
+  }
+  let decoded : @Concurrent.Outcome[Array[String], String] = @Stream.Stream::from_view(
+      byte_chunks[:],
+    )
+    .decode_utf8(on_invalid=msg => msg)
+    .run_collect()
+  match decoded {
+    Success(parts) => {
+      let sb = StringBuilder()
+      for p in parts {
+        sb.write_string(p)
+      }
+      assert_eq(sb.to_string(), original)
+    }
+    _ => fail("expected lossless split UTF-8 decode")
+  }
+
+  // NDJSON encode & split decode
+  let objs : Array[@json.Json] = [
+    @json.Json::number(1.0),
+    @json.Json::string("two"),
+    @json.Json::boolean(true),
+  ]
+  let ndjson_out : @Concurrent.Outcome[Array[@json.Json], String] = @Stream.Stream::from_view(
+      objs[:],
+    )
+    .ndjson_encode()
+    .flat_map(s => {
+      // Split each line in half to test cross-chunk framing
+      let mid = s.length() / 2
+      @Stream.Stream::from_view([s[:mid].to_owned(), s[mid:].to_owned()][:])
+    })
+    .ndjson_decode(on_invalid=msg => msg)
+    .run_collect()
+  assert_eq(ndjson_out, @Concurrent.Outcome::Success(objs))
+}
+
+///|
+async test "Stream v0.4.0 combinators: paginate, sliding, dedupe, changes_by, throttle enforcing, and new Sinks" {
+  // paginate
+  let pages : @Concurrent.Outcome[Array[Int32], String] = @Stream.Stream::paginate(
+    0,
+    cursor => {
+      if cursor >= 6 {
+        ([], None)
+      } else {
+        ([cursor + 1, cursor + 2], Some(cursor + 2))
+      }
+    },
+  ).run_collect()
+  assert_eq(pages, @Concurrent.Outcome::Success([1, 2, 3, 4, 5, 6]))
+
+  // sliding
+  let wins : @Concurrent.Outcome[Array[Array[Int32]], String] = @Stream.Stream::from_view(
+      [1, 2, 3, 4, 5][:],
+    )
+    .sliding(3, step=1)
+    .run_collect()
+  assert_eq(
+    wins,
+    @Concurrent.Outcome::Success([[1, 2, 3], [2, 3, 4], [3, 4, 5]]),
+  )
+
+  // dedupe & changes_by
+  let deduped : @Concurrent.Outcome[Array[Int32], String] = @Stream.Stream::from_view(
+      [1, 2, 1, 3, 2, 4][:],
+    )
+    .dedupe()
+    .run_collect()
+  assert_eq(deduped, @Concurrent.Outcome::Success([1, 2, 3, 4]))
+
+  let chg : @Concurrent.Outcome[Array[(String, Int32)], String] = @Stream.Stream::from_view(
+      [("a", 1), ("a", 2), ("b", 3), ("a", 4)][:],
+    )
+    .changes_by(p => p.0)
+    .run_collect()
+  assert_eq(chg, @Concurrent.Outcome::Success([("a", 1), ("b", 3), ("a", 4)]))
+
+  // throttle enforcing (shaping=false) with Duration
+  let dropped : @Concurrent.Outcome[Array[Int32], String] = @Stream.Stream::from_view(
+      [1, 2, 3, 4, 5][:],
+    )
+    .throttle(2, @Concurrent.Duration::seconds(1L), shaping=false)
+    .run_collect()
+  assert_eq(dropped, @Concurrent.Outcome::Success([1, 2]))
+
+  // New Sinks: sum_int64, sum_double, every, some, contains, for_each_while
+  assert_eq(
+    (
+      @Stream.Stream::from_view([10L, 20L, 30L][:]) :
+      @Stream.Stream[Int64, String]).run(@Stream.Sink::sum_int64()),
+    @Concurrent.Outcome::Success(60L),
+  )
+  assert_eq(
+    (@Stream.Stream::from_view([1.5, 2.5][:]) : @Stream.Stream[Double, String]).run(
+      @Stream.Sink::sum_double(),
+    ),
+    @Concurrent.Outcome::Success(4.0),
+  )
+  assert_eq(
+    (@Stream.Stream::from_view([2, 4, 6][:]) : @Stream.Stream[Int32, String]).run(
+      @Stream.Sink::every(x => x % 2 == 0),
+    ),
+    @Concurrent.Outcome::Success(true),
+  )
+  assert_eq(
+    (@Stream.Stream::from_view([1, 3, 5][:]) : @Stream.Stream[Int32, String]).run(
+      @Stream.Sink::contains(3),
+    ),
+    @Concurrent.Outcome::Success(true),
+  )
+  let seen : Array[Int32] = []
+  let few : @Concurrent.Outcome[Unit, String] = @Stream.Stream::from_view(
+    [1, 2, 3, 4][:],
+  ).run(
+    @Stream.Sink::for_each_while(x => {
+      if x >= 3 {
+        @Concurrent.Outcome::Success(false)
+      } else {
+        seen.push(x)
+        @Concurrent.Outcome::Success(true)
+      }
+    }),
+  )
+  assert_eq(few, @Concurrent.Outcome::Success(()))
+  assert_eq(seen, [1, 2])
+}

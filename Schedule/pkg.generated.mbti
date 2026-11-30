@@ -11,31 +11,39 @@ import {
 // Values
 pub async fn[A, Out] atomically_scheduled(StepSchedule[Out, Int32], (@Stm.TxJournal) -> A, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[A, String] noraise
 
-pub async fn[A, E, Out] repeat(StepSchedule[Out, A], async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[Out, E] noraise
+pub async fn[A, E, Out] repeat(StepSchedule[Out, A], async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Out, E] noraise
 
 pub async fn[A, E, Out] repeat_async(AsyncSchedule[Out, A], async () -> @Concurrent.Outcome[A, E], clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Out, E] noraise
 
-pub async fn[A, E, E2, Out] repeat_or_else(StepSchedule[Out, A], async () -> @Concurrent.Outcome[A, E], async (E, Out?) -> @Concurrent.Outcome[Out, E2], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[Out, E2] noraise
+pub async fn[A, E, E2, Out] repeat_or_else(StepSchedule[Out, A], async () -> @Concurrent.Outcome[A, E], async (E, Out?) -> @Concurrent.Outcome[Out, E2], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Out, E2] noraise
 
 pub fn[A, E, Out] repeat_task(@Async.Task[A, E], StepSchedule[Out, A], clock? : @Async.AsyncClock) -> @Async.Task[Out, E]
 
 pub fn[A, E, Out] repeat_task_async(@Async.Task[A, E], AsyncSchedule[Out, A], clock? : @Async.AsyncClock) -> @Async.Task[Out, E]
 
-pub async fn[A, E, Out] repeat_while(StepSchedule[Out, A], (A) -> Bool, async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[Out, E] noraise
+pub fn[A, E, E2, Out] repeat_task_or_else(@Async.Task[A, E], StepSchedule[Out, A], (E, Out?) -> @Async.Task[Out, E2], clock? : @Async.AsyncClock) -> @Async.Task[Out, E2]
 
-pub async fn[A, E, Out] retry(StepSchedule[Out, E], async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[A, E] noraise
+pub fn[A, E, Out] repeat_task_while(@Async.Task[A, E], StepSchedule[Out, A], (A) -> Bool, clock? : @Async.AsyncClock) -> @Async.Task[Out, E]
+
+pub async fn[A, E, Out] repeat_while(StepSchedule[Out, A], (A) -> Bool, async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Out, E] noraise
+
+pub async fn[A, E, Out] retry(StepSchedule[Out, E], async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[A, E] noraise
 
 pub async fn[A, E, Out] retry_async(AsyncSchedule[Out, E], async () -> @Concurrent.Outcome[A, E], clock? : @Async.AsyncClock) -> @Concurrent.Outcome[A, E] noraise
 
-pub async fn[A, E, E2, Out] retry_or_else(StepSchedule[Out, E], async () -> @Concurrent.Outcome[A, E], async (E, Out) -> @Concurrent.Outcome[A, E2], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[A, E2] noraise
+pub async fn[A, E, E2, Out] retry_or_else(StepSchedule[Out, E], async () -> @Concurrent.Outcome[A, E], async (E, Out) -> @Concurrent.Outcome[A, E2], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[A, E2] noraise
 
 pub fn[A, E, Out] retry_task(@Async.Task[A, E], StepSchedule[Out, E], clock? : @Async.AsyncClock) -> @Async.Task[A, E]
 
 pub fn[A, E, Out] retry_task_async(@Async.Task[A, E], AsyncSchedule[Out, E], clock? : @Async.AsyncClock) -> @Async.Task[A, E]
 
-pub async fn[A, E] retry_times(Int32, async () -> @Concurrent.Outcome[A, E], while_? : (E) -> Bool, now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[A, E] noraise
+pub fn[A, E, E2, Out] retry_task_or_else(@Async.Task[A, E], StepSchedule[Out, E], (E, Out) -> @Async.Task[A, E2], clock? : @Async.AsyncClock) -> @Async.Task[A, E2]
 
-pub async fn[A, E, Out] retry_while(StepSchedule[Out, E], (E) -> Bool, async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[A, E] noraise
+pub fn[A, E, Out] retry_task_while(@Async.Task[A, E], StepSchedule[Out, E], (E) -> Bool, clock? : @Async.AsyncClock) -> @Async.Task[A, E]
+
+pub async fn[A, E] retry_times(Int32, async () -> @Concurrent.Outcome[A, E], while_? : (E) -> Bool, now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[A, E] noraise
+
+pub async fn[A, E, Out] retry_while(StepSchedule[Out, E], (E) -> Bool, async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[A, E] noraise
 
 pub async fn sleep_on_test_clock(@Concurrent.TestClock, Int64) -> Bool noraise
 
@@ -117,11 +125,13 @@ pub struct StepSchedule[Out, In] {
   // private fields
 }
 pub fn[Out, In] StepSchedule::add_delay(Self[Out, In], (Out) -> Int64) -> Self[Out, In]
+pub fn[Out, In, D : @Concurrent.ToDuration] StepSchedule::add_duration(Self[Out, In], (Out) -> D) -> Self[Out, In]
 #alias(concat)
 pub fn[Out, In] StepSchedule::and_then(Self[Out, In], Self[Out, In]) -> Self[Out, In]
 #alias(as_)
 pub fn[Out, Out2, In] StepSchedule::as_value(Self[Out, In], Out2) -> Self[Out2, In]
 pub fn[Out1, Out2, In] StepSchedule::both(Self[Out1, In], Self[Out2, In]) -> Self[(Out1, Out2), In]
+pub fn[Out, In] StepSchedule::collect_all(Self[Out, In]) -> Self[Array[Out], In]
 pub fn[Out1, Out2, In] StepSchedule::concat_result(Self[Out1, In], Self[Out2, In]) -> Self[Result[Out2, Out1], In]
 pub fn[In] StepSchedule::count() -> Self[Int32, In]
 pub fn[In] StepSchedule::cron(Cron) -> Self[Int64, In]
@@ -137,6 +147,7 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::fixed(D) -> Self[Int32, In]
 pub fn[Out, Acc, In] StepSchedule::fold(Self[Out, In], Acc, (Acc, Out) -> Acc) -> Self[Acc, In]
 pub fn[In] StepSchedule::forever() -> Self[Int32, In]
 pub fn[In] StepSchedule::from_delays(ArrayView[Int64]) -> Self[Int64, In]
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::from_durations(ArrayView[D]) -> Self[@Concurrent.Duration, In]
 pub fn[Out, In] StepSchedule::from_step(() -> (Int64, In) -> StepDecision[Out]) -> Self[Out, In]
 pub fn[Out, In] StepSchedule::from_step_with_metadata(() -> (In, StepMetadata) -> StepDecision[Out]) -> Self[Out, In]
 pub fn[Out, In] StepSchedule::jittered(Self[Out, In], min_ratio? : Double, max_ratio? : Double, rng? : @Concurrent.SimRng) -> Self[Out, In]
@@ -150,6 +161,8 @@ pub fn[Out, In] StepSchedule::modify_delay_async(Self[Out, In], async (Out, Int6
 pub fn[In] StepSchedule::once() -> Self[Unit, In]
 pub fn[In] StepSchedule::passthrough() -> Self[In, In]
 pub fn[Out, In] StepSchedule::passthrough_of(Self[Out, In]) -> Self[In, In]
+pub fn[In] StepSchedule::recur_until((In) -> Bool) -> Self[In, In]
+pub fn[In] StepSchedule::recur_while((In) -> Bool) -> Self[In, In]
 pub fn[In] StepSchedule::recurs(Int32) -> Self[Int32, In]
 pub fn[Out, In, D : @Concurrent.ToDuration] StepSchedule::reset_after(Self[Out, In], D) -> Self[Out, In]
 pub fn[In, D : @Concurrent.ToDuration] StepSchedule::spaced(D) -> Self[Int32, In]

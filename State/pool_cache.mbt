@@ -166,6 +166,39 @@ pub fn[A, E] AsyncPool::new(
 }
 
 ///|
+/// Create a new elastic `AsyncPool[A, E]` using a `@Concurrent.Duration` `idle_ttl`
+/// instead of raw milliseconds.
+/// `None`, `Duration::zero()`, or `Duration::infinity()` disables idle TTL reaping;
+/// positive finite durations round sub-millisecond values up to at least `1ms`.
+pub fn[A, E] AsyncPool::make_duration(
+  max_size~ : Int32,
+  acquire~ : async () -> @Concurrent.Outcome[A, E],
+  destroy~ : async (A) -> Unit,
+  min_size~ : Int32 = 0,
+  idle_ttl? : @Concurrent.Duration,
+  target_utilization~ : Double = 0.0,
+  clock~ : @Concurrent.Clock? = None,
+) -> AsyncPool[A, E] {
+  let idle_ttl_ms : Int64 = match idle_ttl {
+    None => 0L
+    Some(d) =>
+      match d.to_nanos() {
+        None => 0L
+        Some(ns) => if ns <= 0L { 0L } else { (ns - 1L) / 1_000_000L + 1L }
+      }
+  }
+  AsyncPool::new(
+    max_size~,
+    acquire~,
+    destroy~,
+    min_size~,
+    idle_ttl_ms~,
+    target_utilization~,
+    clock~,
+  )
+}
+
+///|
 fn[A, E] AsyncPool::now_ms(self : AsyncPool[A, E]) -> Int64 {
   match self.clock {
     Some(c) => c.now_ms()
@@ -1260,6 +1293,49 @@ pub fn[K : Eq + Hash, V, E] Cache::invalidate(
     }
     None => false
   }
+}
+
+///|
+/// Remove all cached entries whose key satisfies `predicate`, detaching any matching
+/// active in-flight lookups or refreshes so stale results are not written back.
+/// Returns the number of cached entries removed.
+pub fn[K : Eq + Hash, V, E] Cache::invalidate_when(
+  self : Cache[K, V, E],
+  predicate : (K) -> Bool,
+) -> Int32 {
+  let inflight_keys : Array[K] = []
+  self.in_flight.each((k, _flight) => if predicate(k) { inflight_keys.push(k) })
+  for k in inflight_keys {
+    if self.in_flight.get(k) is Some(flight) {
+      flight.invalidated = true
+      ignore(self.in_flight.remove(k))
+    }
+  }
+  self.active_refreshes.each((k, tokens) => {
+    if predicate(k) {
+      for t in tokens {
+        t.invalidated = true
+      }
+    }
+  })
+  let to_remove : Array[Int32] = []
+  let mut cur = self.head
+  while cur >= 0 {
+    match self.slots[cur] {
+      Some(node) => {
+        let next = node.next
+        if predicate(node.key) {
+          to_remove.push(cur)
+        }
+        cur = next
+      }
+      None => break
+    }
+  }
+  for idx in to_remove {
+    self.remove_slot(idx)
+  }
+  to_remove.length()
 }
 
 ///|

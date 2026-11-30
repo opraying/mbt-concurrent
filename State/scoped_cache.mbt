@@ -1,13 +1,20 @@
 /// - **Overlay**: raii-async — Effect-v4 `ScopedCache[K, V, E]` managing per-entry child `@Async.AsyncScope` lifecycles with O(1) index-arena LRU, TTL, and cancellation-safe singleflight.
 
 ///|
-priv struct ScopedCacheNode[K, V] {
+priv struct ScopedCacheNode[K, V, E] {
   key : K
-  mut value : V
-  mut entry_scope : @Async.AsyncScope
+  mut exit : @Concurrent.Exit[V, E]
+  mut entry_scope : @Async.AsyncScope?
   mut expires_at : Int64?
   mut prev : Int32
   mut next : Int32
+}
+
+///|
+priv enum ScopedCacheTtlDecision {
+  DoNotCache
+  CacheForever
+  CacheUntil(Int64)
 }
 
 ///|
@@ -64,16 +71,17 @@ fn parse_optional_ttl_ms(ttl : @Concurrent.Duration?) -> Int64? {
 /// Capacity-bounded O(1) LRU + TTL scoped resource cache with singleflight deduplication
 /// (Effect v4 `ScopedCache[K, V, E]`). Each cached entry owns a dedicated child
 /// `@Async.AsyncScope` that is automatically torn down under `@async.protect_from_cancel`
-/// upon LRU eviction, TTL expiration, `refresh`, `invalidate`, `invalidate_all`, `close`,
-/// or leader failure/cancellation.
+/// upon LRU eviction, TTL expiration, `refresh`, `invalidate`, `invalidate_when`,
+/// `invalidate_all`, `close`, or leader failure/cancellation.
 pub struct ScopedCache[K, V, E] {
   priv capacity : Int32
   priv ttl_ms : Int64?
+  priv time_to_live : ((@Concurrent.Exit[V, E], K) -> @Concurrent.Duration)?
   priv lookup : async (K, @Async.AsyncScope) -> @Concurrent.Outcome[V, E]
   priv clock : @Concurrent.Clock?
   priv cleanup_timeout_ms : Int32
   priv index_by_key : Map[K, Int32]
-  priv slots : Array[ScopedCacheNode[K, V]?]
+  priv slots : Array[ScopedCacheNode[K, V, E]?]
   priv free_slots : Array[Int32]
   priv pending_close : Array[@Async.AsyncScope]
   priv mut head : Int32
@@ -102,6 +110,43 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::make(
   {
     capacity: cap,
     ttl_ms: parse_optional_ttl_ms(ttl),
+    time_to_live: None,
+    lookup,
+    clock,
+    cleanup_timeout_ms,
+    index_by_key: Map([]),
+    slots: [],
+    free_slots: [],
+    pending_close: [],
+    head: -1,
+    tail: -1,
+    in_flight: Map([]),
+    active_refreshes: Map([]),
+    invalidation_epoch: 0UL,
+    hits: 0L,
+    misses: 0L,
+    evictions: 0L,
+    closed: false,
+  }
+}
+
+///|
+/// Create a new `ScopedCache[K, V, E]` with dynamic per-exit, per-key `time_to_live` policy
+/// supporting both positive and negative TTL caching (matching `Cache::make_with`).
+/// When `time_to_live(exit, key)` returns `Duration::zero()`, the entry is NOT cached and
+/// its child `@Async.AsyncScope` is closed immediately under `@async.protect_from_cancel`.
+pub fn[K : Eq + Hash, V, E] ScopedCache::make_with(
+  capacity~ : Int32,
+  lookup~ : async (K, @Async.AsyncScope) -> @Concurrent.Outcome[V, E],
+  time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration,
+  clock~ : @Concurrent.Clock? = None,
+  cleanup_timeout_ms~ : Int32 = 5000,
+) -> ScopedCache[K, V, E] {
+  let cap = if capacity < 1 { 1 } else { capacity }
+  {
+    capacity: cap,
+    ttl_ms: None,
+    time_to_live: Some(time_to_live),
     lookup,
     clock,
     cleanup_timeout_ms,
@@ -130,12 +175,39 @@ fn[K, V, E] ScopedCache::now_ms(self : ScopedCache[K, V, E]) -> Int64 {
 }
 
 ///|
-fn[K, V, E] ScopedCache::compute_expires_at(
+fn[K, V, E] ScopedCache::compute_ttl_decision(
   self : ScopedCache[K, V, E],
-) -> Int64? {
-  match self.ttl_ms {
-    None => None
-    Some(ms) => Some(self.now_ms() + ms)
+  exit : @Concurrent.Exit[V, E],
+  key : K,
+) -> ScopedCacheTtlDecision {
+  match self.time_to_live {
+    Some(ttl_fn) => {
+      let dur = ttl_fn(exit, key)
+      match dur.to_nanos() {
+        None => CacheForever
+        Some(ns) =>
+          if ns <= 0L {
+            DoNotCache
+          } else {
+            let ms = (ns - 1L) / 1_000_000L + 1L
+            CacheUntil(self.now_ms() + ms)
+          }
+      }
+    }
+    None =>
+      if !exit.is_success() {
+        DoNotCache
+      } else {
+        match self.ttl_ms {
+          None => CacheForever
+          Some(ms) =>
+            if ms <= 0L {
+              DoNotCache
+            } else {
+              CacheUntil(self.now_ms() + ms)
+            }
+        }
+      }
   }
 }
 
@@ -230,7 +302,7 @@ fn[K : Eq + Hash, V, E] ScopedCache::remove_slot(
       ignore(self.index_by_key.remove(key))
       self.slots[idx] = None
       self.free_slots.push(idx)
-      Some(scope)
+      scope
     }
   }
 }
@@ -238,7 +310,7 @@ fn[K : Eq + Hash, V, E] ScopedCache::remove_slot(
 ///|
 fn[K, V, E] ScopedCache::alloc_slot(
   self : ScopedCache[K, V, E],
-  node : ScopedCacheNode[K, V],
+  node : ScopedCacheNode[K, V, E],
 ) -> Int32 {
   match self.free_slots.pop() {
     Some(idx) => {
@@ -257,7 +329,7 @@ fn[K, V, E] ScopedCache::alloc_slot(
 fn[K : Eq + Hash, V, E] ScopedCache::prune_expired_to_pending(
   self : ScopedCache[K, V, E],
 ) -> Unit {
-  if self.ttl_ms is None {
+  if self.ttl_ms is None && self.time_to_live is None {
     return
   }
   let now = self.now_ms()
@@ -307,18 +379,20 @@ async fn[K, V, E] ScopedCache::drain_pending_closes(
 fn[K : Eq + Hash, V, E] ScopedCache::put_lru_collect_evicted(
   self : ScopedCache[K, V, E],
   key : K,
-  value : V,
-  entry_scope : @Async.AsyncScope,
+  exit : @Concurrent.Exit[V, E],
+  entry_scope : @Async.AsyncScope?,
+  expires_at : Int64?,
 ) -> Array[@Async.AsyncScope] {
   let evicted : Array[@Async.AsyncScope] = []
-  let exp = self.compute_expires_at()
   match self.index_by_key.get(key) {
     Some(idx) => {
       if self.slots[idx] is Some(node) {
-        evicted.push(node.entry_scope)
-        node.value = value
+        if node.entry_scope is Some(old_scope) {
+          evicted.push(old_scope)
+        }
+        node.exit = exit
         node.entry_scope = entry_scope
-        node.expires_at = exp
+        node.expires_at = expires_at
       }
       self.move_to_head(idx)
     }
@@ -329,11 +403,11 @@ fn[K : Eq + Hash, V, E] ScopedCache::put_lru_collect_evicted(
         }
         self.evictions = self.evictions + 1L
       }
-      let node : ScopedCacheNode[K, V] = {
+      let node : ScopedCacheNode[K, V, E] = {
         key,
-        value,
+        exit,
         entry_scope,
-        expires_at: exp,
+        expires_at,
         prev: -1,
         next: -1,
       }
@@ -400,12 +474,40 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::get_option(
             }
             None
           } else {
-            self.move_to_head(idx)
-            self.hits = self.hits + 1L
-            Some(node.value)
+            match node.exit {
+              ExitSuccess(v) => {
+                self.move_to_head(idx)
+                self.hits = self.hits + 1L
+                Some(v)
+              }
+              ExitFailure(_) => None
+            }
           }
       }
   }
+}
+
+///|
+/// Return all non-expired keys currently in this scoped cache (in MRU-to-LRU order).
+pub fn[K, V, E] ScopedCache::keys(self : ScopedCache[K, V, E]) -> Array[K] {
+  if self.closed {
+    return []
+  }
+  let now = self.now_ms()
+  let out : Array[K] = []
+  let mut cur = self.head
+  while cur >= 0 {
+    match self.slots[cur] {
+      Some(node) => {
+        if !self.is_expired(node.expires_at, now) {
+          out.push(node.key)
+        }
+        cur = node.next
+      }
+      None => break
+    }
+  }
+  out
 }
 
 ///|
@@ -495,7 +597,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
             self.move_to_head(idx)
             self.hits = self.hits + 1L
             ignore(self.drain_pending_closes())
-            return @Concurrent.Outcome::Success(node.value)
+            return node.exit.to_outcome()
           }
         None => ()
       }
@@ -568,21 +670,53 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
   match res {
     Success(v) =>
       if !flight.invalidated && !self.closed && !@async.is_being_cancelled() {
-        scope_owned = false
-        let evicted = self.put_lru_collect_evicted(key, v, entry_scope)
-        for old_scope in evicted {
-          ignore(
-            close_scoped_entry_protected(
-              old_scope,
+        let exit = @Concurrent.Exit::succeed(v)
+        match self.compute_ttl_decision(exit, key) {
+          DoNotCache => {
+            scope_owned = false
+            let cfs = close_scoped_entry_protected(
+              entry_scope,
               @Concurrent.ExitStatus::Succeeded,
               self.cleanup_timeout_ms,
-            ),
-          )
+            )
+            ignore(self.drain_pending_closes())
+            let out = @Concurrent.Outcome::Success(v).attach_cleanup_failures(
+              cfs[:],
+              location="ScopedCache::get",
+            )
+            settled = true
+            ignore(
+              flight.deferred.complete(@Concurrent.Exit::from_outcome(out)),
+            )
+            out
+          }
+          CacheForever | CacheUntil(_) as dec => {
+            let exp = match dec {
+              CacheUntil(ts) => Some(ts)
+              _ => None
+            }
+            scope_owned = false
+            let evicted = self.put_lru_collect_evicted(
+              key,
+              exit,
+              Some(entry_scope),
+              exp,
+            )
+            for old_scope in evicted {
+              ignore(
+                close_scoped_entry_protected(
+                  old_scope,
+                  @Concurrent.ExitStatus::Succeeded,
+                  self.cleanup_timeout_ms,
+                ),
+              )
+            }
+            ignore(self.drain_pending_closes())
+            settled = true
+            ignore(flight.deferred.complete(exit))
+            @Concurrent.Outcome::Success(v)
+          }
         }
-        ignore(self.drain_pending_closes())
-        settled = true
-        ignore(flight.deferred.complete(@Concurrent.Exit::succeed(v)))
-        @Concurrent.Outcome::Success(v)
       } else {
         scope_owned = false
         let reason : @Concurrent.CancelReason = if self.closed {
@@ -615,8 +749,47 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
         cfs[:],
         location="ScopedCache::get",
       )
+      let exit = @Concurrent.Exit::from_outcome(out)
+      if self.time_to_live is Some(_) &&
+        !flight.invalidated &&
+        !self.closed &&
+        !@async.is_being_cancelled() &&
+        !other.is_interrupted() {
+        match self.compute_ttl_decision(exit, key) {
+          DoNotCache => ()
+          CacheForever => {
+            let evicted = self.put_lru_collect_evicted(key, exit, None, None)
+            for old_scope in evicted {
+              ignore(
+                close_scoped_entry_protected(
+                  old_scope,
+                  @Concurrent.ExitStatus::Succeeded,
+                  self.cleanup_timeout_ms,
+                ),
+              )
+            }
+          }
+          CacheUntil(ts) => {
+            let evicted = self.put_lru_collect_evicted(
+              key,
+              exit,
+              None,
+              Some(ts),
+            )
+            for old_scope in evicted {
+              ignore(
+                close_scoped_entry_protected(
+                  old_scope,
+                  @Concurrent.ExitStatus::Succeeded,
+                  self.cleanup_timeout_ms,
+                ),
+              )
+            }
+          }
+        }
+      }
       settled = true
-      ignore(flight.deferred.complete(@Concurrent.Exit::from_outcome(out)))
+      ignore(flight.deferred.complete(exit))
       out
     }
   }
@@ -677,24 +850,51 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
         self.invalidation_epoch == start_epoch &&
         !self.closed &&
         !@async.is_being_cancelled() {
-        scope_owned = false
-        let evicted = self.put_lru_collect_evicted(key, v, new_scope)
-        let all_cfs : Array[@Concurrent.CleanupFailure] = []
-        for old_scope in evicted {
-          let cfs = close_scoped_entry_protected(
-            old_scope,
-            @Concurrent.ExitStatus::Succeeded,
-            self.cleanup_timeout_ms,
-          )
-          for cf in cfs {
-            all_cfs.push(cf)
+        let exit = @Concurrent.Exit::succeed(v)
+        match self.compute_ttl_decision(exit, key) {
+          DoNotCache => {
+            scope_owned = false
+            let cfs = close_scoped_entry_protected(
+              new_scope,
+              @Concurrent.ExitStatus::Succeeded,
+              self.cleanup_timeout_ms,
+            )
+            ignore(self.drain_pending_closes())
+            @Concurrent.Outcome::Success(v).attach_cleanup_failures(
+              cfs[:],
+              location="ScopedCache::refresh",
+            )
+          }
+          CacheForever | CacheUntil(_) as dec => {
+            let exp = match dec {
+              CacheUntil(ts) => Some(ts)
+              _ => None
+            }
+            scope_owned = false
+            let evicted = self.put_lru_collect_evicted(
+              key,
+              exit,
+              Some(new_scope),
+              exp,
+            )
+            let all_cfs : Array[@Concurrent.CleanupFailure] = []
+            for old_scope in evicted {
+              let cfs = close_scoped_entry_protected(
+                old_scope,
+                @Concurrent.ExitStatus::Succeeded,
+                self.cleanup_timeout_ms,
+              )
+              for cf in cfs {
+                all_cfs.push(cf)
+              }
+            }
+            ignore(self.drain_pending_closes())
+            @Concurrent.Outcome::Success(v).attach_cleanup_failures(
+              all_cfs[:],
+              location="ScopedCache::refresh",
+            )
           }
         }
-        ignore(self.drain_pending_closes())
-        @Concurrent.Outcome::Success(v).attach_cleanup_failures(
-          all_cfs[:],
-          location="ScopedCache::refresh",
-        )
       } else {
         scope_owned = false
         let reason : @Concurrent.CancelReason = if self.closed {
@@ -721,7 +921,51 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
         other.exit_status(),
         self.cleanup_timeout_ms,
       )
-      other.attach_cleanup_failures(cfs[:], location="ScopedCache::refresh")
+      let out = other.attach_cleanup_failures(
+        cfs[:],
+        location="ScopedCache::refresh",
+      )
+      if self.time_to_live is Some(_) &&
+        !token.invalidated &&
+        self.invalidation_epoch == start_epoch &&
+        !self.closed &&
+        !@async.is_being_cancelled() &&
+        !other.is_interrupted() {
+        let exit = @Concurrent.Exit::from_outcome(out)
+        match self.compute_ttl_decision(exit, key) {
+          DoNotCache => ()
+          CacheForever => {
+            let evicted = self.put_lru_collect_evicted(key, exit, None, None)
+            for old_scope in evicted {
+              ignore(
+                close_scoped_entry_protected(
+                  old_scope,
+                  @Concurrent.ExitStatus::Succeeded,
+                  self.cleanup_timeout_ms,
+                ),
+              )
+            }
+          }
+          CacheUntil(ts) => {
+            let evicted = self.put_lru_collect_evicted(
+              key,
+              exit,
+              None,
+              Some(ts),
+            )
+            for old_scope in evicted {
+              ignore(
+                close_scoped_entry_protected(
+                  old_scope,
+                  @Concurrent.ExitStatus::Succeeded,
+                  self.cleanup_timeout_ms,
+                ),
+              )
+            }
+          }
+        }
+      }
+      out
     }
   }
 }
@@ -763,6 +1007,63 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(
 }
 
 ///|
+/// Remove all cached entries whose key satisfies `predicate`, detach any matching active
+/// in-flight lookups/refreshes, and close each removed entry's child `@Async.AsyncScope`
+/// inside `@async.protect_from_cancel`.
+/// Returns the number of matching cached entries removed.
+pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(
+  self : ScopedCache[K, V, E],
+  predicate : (K) -> Bool,
+) -> Int32 noraise {
+  let inflight_keys : Array[K] = []
+  self.in_flight.each((k, _flight) => if predicate(k) { inflight_keys.push(k) })
+  for k in inflight_keys {
+    if self.in_flight.get(k) is Some(flight) {
+      flight.invalidated = true
+      ignore(self.in_flight.remove(k))
+    }
+  }
+  self.active_refreshes.each((k, tokens) => {
+    if predicate(k) {
+      for t in tokens {
+        t.invalidated = true
+      }
+    }
+  })
+  let to_remove : Array[Int32] = []
+  let mut cur = self.head
+  while cur >= 0 {
+    match self.slots[cur] {
+      Some(node) => {
+        let next = node.next
+        if predicate(node.key) {
+          to_remove.push(cur)
+        }
+        cur = next
+      }
+      None => break
+    }
+  }
+  let scopes_to_close : Array[@Async.AsyncScope] = []
+  for idx in to_remove {
+    if self.remove_slot(idx) is Some(scope) {
+      scopes_to_close.push(scope)
+    }
+  }
+  for scope in scopes_to_close {
+    ignore(
+      close_scoped_entry_protected(
+        scope,
+        @Concurrent.ExitStatus::Succeeded,
+        self.cleanup_timeout_ms,
+      ),
+    )
+  }
+  ignore(self.drain_pending_closes())
+  to_remove.length()
+}
+
+///|
 /// Remove every entry from the cache, detach all in-flight lookups/refreshes, and close
 /// every entry's child `@Async.AsyncScope` inside `@async.protect_from_cancel`.
 /// Returns the total number of entry scopes closed.
@@ -782,7 +1083,9 @@ pub async fn[K, V, E] ScopedCache::invalidate_all(
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
-        to_close.push(node.entry_scope)
+        if node.entry_scope is Some(scope) {
+          to_close.push(scope)
+        }
         cur = node.next
       }
       None => break

@@ -1,0 +1,21 @@
+// Pure-MoonBit zero-FFI event sourcing: EventJournal (memory + KeyValueStore),
+// typed EventDef/EventGroup schemas, EventLog replay/compaction, and live change streams.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+  ],
+)

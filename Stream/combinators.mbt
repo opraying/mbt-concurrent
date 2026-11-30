@@ -1835,15 +1835,20 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::debounce(
 }
 
 ///|
-/// Rate-limit emissions using a sliding window allowing at most `max_items` elements
-/// per `window_ms` milliseconds without dropping elements (shaping strategy).
-pub fn[A, E] Stream::throttle(
+/// Rate-limit emissions using a sliding window allowing at most `max_items` (+ `burst`)
+/// elements per `window` duration.
+/// - When `shaping=true` (default), sleeps to shape emissions without dropping elements.
+/// - When `shaping=false` (enforcing), drops elements that exceed the window quota.
+pub fn[A, E, D : @Concurrent.ToDuration] Stream::throttle(
   self : Stream[A, E],
   max_items : Int32,
-  window_ms : Int32,
+  window : D,
+  burst~ : Int32 = 0,
+  shaping~ : Bool = true,
 ) -> Stream[A, E] {
-  let limit = clamp_positive(max_items)
-  let win = if window_ms < 0 { 0 } else { window_ms }
+  let extra = if burst < 0 { 0 } else { burst }
+  let limit = clamp_positive(max_items) + extra
+  let win = duration_to_ms_i32(window)
   if win == 0 {
     return self
   }
@@ -1858,23 +1863,23 @@ pub fn[A, E] Stream::throttle(
       if done.val {
         return End
       }
-      while idx.val >= buf.val.length() {
-        match up.next() {
-          Emit(chunk) => {
-            buf.val = chunk
-            idx.val = 0
-          }
-          End => {
-            done.val = true
-            return End
-          }
-          Halt(c) => {
-            done.val = true
-            return Halt(c)
+      for ;; {
+        while idx.val >= buf.val.length() {
+          match up.next() {
+            Emit(chunk) => {
+              buf.val = chunk
+              idx.val = 0
+            }
+            End => {
+              done.val = true
+              return End
+            }
+            Halt(c) => {
+              done.val = true
+              return Halt(c)
+            }
           }
         }
-      }
-      for ;; {
         let now = @async.now()
         while timestamps.front() is Some(ts) && now - ts >= win_i64 {
           ignore(timestamps.pop_front())
@@ -1891,6 +1896,11 @@ pub fn[A, E] Stream::throttle(
             timestamps.push_back(emit_now)
           }
           return Emit(out)
+        }
+        if !shaping {
+          // Enforcing mode: drop excess elements in the current window.
+          idx.val = idx.val + 1
+          continue
         }
         let oldest = timestamps.front().unwrap()
         let wait_i64 = oldest + win_i64 - now

@@ -376,6 +376,88 @@ pub async fn[A] PersistedQueue::try_take(
 }
 
 ///|
+/// Inspect the next pending item without dequeuing it or moving it to in-flight.
+/// Returns `Success(Some(receipt))` with its current attempt count, or `Success(None)`
+/// if no pending item exists.
+pub async fn[A] PersistedQueue::peek(
+  self : PersistedQueue[A],
+) -> @Concurrent.Outcome[QueueReceipt[A]?, StoreError] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("persisted queue peek cancelled"),
+    )
+  }
+  while self.pending_ids.front() is Some(id) {
+    if !self.pending_entries.contains(id) {
+      ignore(self.pending_ids.pop_front())
+      continue
+    }
+    match self.store.get(PENDING_PREFIX + id) {
+      Success(Some(raw)) =>
+        return match decode_queue_entry(raw) {
+          Some(entry) =>
+            match (self.decode)(entry.encoded) {
+              Ok(payload) =>
+                @Concurrent.Outcome::Success(
+                  Some({ id, payload, attempts: entry.attempts, }),
+                )
+              Err(msg) =>
+                @Concurrent.Outcome::Failure(
+                  StoreError::CodecError(
+                    "failed to decode message '\{id}': \{msg}",
+                  ),
+                )
+            }
+          None =>
+            @Concurrent.Outcome::Failure(
+              StoreError::CodecError("corrupt pending entry for '\{id}'"),
+            )
+        }
+      Success(None) => {
+        ignore(self.pending_ids.pop_front())
+        ignore(self.pending_entries.remove(id))
+      }
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  @Concurrent.Outcome::Success(None)
+}
+
+///|
+/// Non-blockingly dequeue up to `max_n` currently pending items into in-flight,
+/// returning their delivery receipts in FIFO order.
+pub async fn[A] PersistedQueue::drain_batch(
+  self : PersistedQueue[A],
+  max_n : Int32,
+) -> @Concurrent.Outcome[Array[QueueReceipt[A]], StoreError] noraise {
+  if max_n <= 0 {
+    return @Concurrent.Outcome::Success([])
+  }
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("persisted queue drain_batch cancelled"),
+    )
+  }
+  let out : Array[QueueReceipt[A]] = []
+  while out.length() < max_n {
+    match self.try_take() {
+      Success(Some(r)) => out.push(r)
+      Success(None) => break
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  @Concurrent.Outcome::Success(out)
+}
+
+///|
 /// Dequeue the next pending item as a `QueueReceipt[A]`, suspending cancellably
 /// until an item arrives or the queue is shut down (`Success(None)`).
 /// Cleans up the registered waiter on cancellation.
@@ -629,6 +711,85 @@ pub fn[A] PersistedQueue::in_flight_count(self : PersistedQueue[A]) -> Int32 {
 /// Return the number of dead-lettered items.
 pub fn[A] PersistedQueue::dead_letter_count(self : PersistedQueue[A]) -> Int32 {
   self.dead_letter_entries.length()
+}
+
+///|
+/// Clear all pending, in-flight, and dead-letter entries from both in-memory state
+/// and durable storage (preserving the monotonic sequence counter).
+/// Returns the total number of entries cleared.
+pub async fn[A] PersistedQueue::clear(
+  self : PersistedQueue[A],
+) -> @Concurrent.Outcome[Int32, StoreError] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("persisted queue clear cancelled"),
+    )
+  }
+  let mut cleared = 0
+  while self.pending_ids.front() is Some(id) {
+    if !self.pending_entries.contains(id) {
+      ignore(self.pending_ids.pop_front())
+      continue
+    }
+    match self.store.remove(PENDING_PREFIX + id) {
+      Success(_) => {
+        ignore(self.pending_ids.pop_front())
+        ignore(self.pending_entries.remove(id))
+        cleared = cleared + 1
+      }
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  let remaining_pending : Array[String] = []
+  self.pending_entries.each((id, _entry) => remaining_pending.push(id))
+  for id in remaining_pending {
+    match self.store.remove(PENDING_PREFIX + id) {
+      Success(_) => {
+        ignore(self.pending_entries.remove(id))
+        cleared = cleared + 1
+      }
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  let inflight_keys : Array[String] = []
+  self.inflight_entries.each((id, _entry) => inflight_keys.push(id))
+  for id in inflight_keys {
+    match self.store.remove(INFLIGHT_PREFIX + id) {
+      Success(_) => {
+        ignore(self.inflight_entries.remove(id))
+        cleared = cleared + 1
+      }
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  let dl_keys : Array[String] = []
+  self.dead_letter_entries.each((id, _entry) => dl_keys.push(id))
+  for id in dl_keys {
+    match self.store.remove(DEAD_LETTER_PREFIX + id) {
+      Success(_) => {
+        ignore(self.dead_letter_entries.remove(id))
+        cleared = cleared + 1
+      }
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  @Concurrent.Outcome::Success(cleared)
 }
 
 ///|

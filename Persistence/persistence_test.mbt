@@ -423,3 +423,187 @@ async test "PersistedQueue take_receipt cancellation cleanup and nack(requeue=fa
     @Concurrent.Outcome::Success([{ id, payload: "poison", attempts: 1, }]),
   )
 }
+
+///|
+async test "KeyValueStore get_many, set_many, remove_many, and binary-safe export_json/import_json" {
+  let kv = @Persistence.KeyValueStore::memory()
+
+  // set_many / get_many / remove_many
+  assert_eq(
+    kv.set_many([("a", "alpha"), ("b", "beta"), ("c", "gamma")][:]),
+    @Concurrent.Outcome::Success(()),
+  )
+  assert_eq(
+    kv.get_many(["b", "missing", "a", "c"][:]),
+    @Concurrent.Outcome::Success([
+      ("b", Some("beta")),
+      ("missing", None),
+      ("a", Some("alpha")),
+      ("c", Some("gamma")),
+    ]),
+  )
+  assert_eq(
+    kv.remove_many(["a", "missing", "c"][:]),
+    @Concurrent.Outcome::Success(2),
+  )
+  assert_eq(kv.size(), @Concurrent.Outcome::Success(1))
+  assert_eq(
+    kv.get_many(["a", "b"][:]),
+    @Concurrent.Outcome::Success([("a", None), ("b", Some("beta"))]),
+  )
+
+  // Store arbitrary binary Bytes (invalid UTF-8, NUL bytes, 0xFF, and empty Bytes)
+  let raw_bin = b"\x00\x01\x7f\x80\xfe\xff"
+  let empty_bin = b""
+  assert_eq(kv.set_bytes("bin/raw", raw_bin), @Concurrent.Outcome::Success(()))
+  assert_eq(
+    kv.set_bytes("bin/empty", empty_bin),
+    @Concurrent.Outcome::Success(()),
+  )
+
+  // export_json + import_json round-trip into a brand-new KeyValueStore
+  let exported = match kv.export_json() {
+    Success(s) => s
+    other => fail("export_json failed: \{other}")
+  }
+  let kv2 = @Persistence.KeyValueStore::memory()
+  assert_eq(kv2.import_json(exported[:]), @Concurrent.Outcome::Success(3))
+  assert_eq(kv2.get("b"), @Concurrent.Outcome::Success(Some("beta")))
+  assert_eq(
+    kv2.get_bytes("bin/raw"),
+    @Concurrent.Outcome::Success(Some(raw_bin)),
+  )
+  assert_eq(
+    kv2.get_bytes("bin/empty"),
+    @Concurrent.Outcome::Success(Some(empty_bin)),
+  )
+
+  // Invalid inputs return StoreError::CodecError without partially mutating the store
+  let kv3 = @Persistence.KeyValueStore::memory()
+  assert_true(
+    kv3.import_json("{not valid json"[:])
+    is @Concurrent.Outcome::Failure(@Persistence.StoreError::CodecError(_)),
+  )
+  assert_true(
+    kv3.import_json("[1, 2, 3]"[:])
+    is @Concurrent.Outcome::Failure(@Persistence.StoreError::CodecError(_)),
+  )
+  assert_true(
+    kv3.import_json("{\"ok\":\"6162\",\"bad\":123}"[:])
+    is @Concurrent.Outcome::Failure(@Persistence.StoreError::CodecError(_)),
+  )
+  assert_true(
+    kv3.import_json("{\"ok\":\"6162\",\"bad_hex\":\"xyz1\"}"[:])
+    is @Concurrent.Outcome::Failure(@Persistence.StoreError::CodecError(_)),
+  )
+  assert_true(
+    kv3.import_json("{\"odd\":\"abc\"}"[:])
+    is @Concurrent.Outcome::Failure(@Persistence.StoreError::CodecError(_)),
+  )
+  // Atomic validation: failed imports must not have written "ok"
+  assert_eq(kv3.size(), @Concurrent.Outcome::Success(0))
+}
+
+///|
+async test "PersistedQueue peek, drain_batch, and clear" {
+  let kv = @Persistence.KeyValueStore::memory()
+  let q : @Persistence.PersistedQueue[String] = match
+    @Persistence.PersistedQueue::open(
+      store=kv,
+      encode=s => s,
+      decode=s => Ok(s),
+      prefix="batch:",
+      max_attempts=1,
+    ) {
+    Success(q) => q
+    Failure(e) => fail("open failed: \{e}")
+    _ => fail("open failed unexpectedly")
+  }
+
+  // Empty peek & drain_batch
+  assert_eq(q.peek(), @Concurrent.Outcome::Success(None))
+  assert_eq(q.drain_batch(3), @Concurrent.Outcome::Success([]))
+  assert_eq(q.drain_batch(0), @Concurrent.Outcome::Success([]))
+
+  // Offer 4 items
+  let id1 = match q.offer("m1") {
+    Success(id) => id
+    other => fail("offer failed: \{other}")
+  }
+  let id2 = match q.offer("m2") {
+    Success(id) => id
+    other => fail("offer failed: \{other}")
+  }
+  let id3 = match q.offer("m3") {
+    Success(id) => id
+    other => fail("offer failed: \{other}")
+  }
+  let id4 = match q.offer("m4") {
+    Success(id) => id
+    other => fail("offer failed: \{other}")
+  }
+
+  // peek returns next pending item WITHOUT moving to inflight
+  let expected_peek : @Persistence.QueueReceipt[String] = {
+    id: id1,
+    payload: "m1",
+    attempts: 0,
+  }
+  assert_eq(q.peek(), @Concurrent.Outcome::Success(Some(expected_peek)))
+  assert_eq(q.peek(), @Concurrent.Outcome::Success(Some(expected_peek)))
+  assert_eq(q.pending_count(), 4)
+  assert_eq(q.in_flight_count(), 0)
+
+  // drain_batch(2) moves first 2 items into inflight non-blockingly
+  let batch = match q.drain_batch(2) {
+    Success(bs) => bs
+    other => fail("drain_batch failed: \{other}")
+  }
+  assert_eq(batch, [
+    { id: id1, payload: "m1", attempts: 1, },
+    { id: id2, payload: "m2", attempts: 1, },
+  ])
+  assert_eq(q.pending_count(), 2)
+  assert_eq(q.in_flight_count(), 2)
+
+  // Peek now shows m3!
+  assert_eq(
+    q.peek(),
+    @Concurrent.Outcome::Success(Some({ id: id3, payload: "m3", attempts: 0, })),
+  )
+
+  // Send id1 to dead-letter (max_attempts=1), keep id2 inflight, id3 & id4 pending
+  assert_eq(q.nack(id1), @Concurrent.Outcome::Success(true))
+  assert_eq(q.pending_count(), 2)
+  assert_eq(q.in_flight_count(), 1)
+  assert_eq(q.dead_letter_count(), 1)
+
+  // clear() clears pending (2) + inflight (1) + dead-letter (1) = 4 entries durably!
+  assert_eq(q.clear(), @Concurrent.Outcome::Success(4))
+  assert_eq(q.pending_count(), 0)
+  assert_eq(q.in_flight_count(), 0)
+  assert_eq(q.dead_letter_count(), 0)
+  assert_eq(q.peek(), @Concurrent.Outcome::Success(None))
+
+  // Reopen on same store verifies durable clear and monotonic sequence IDs!
+  let q2 : @Persistence.PersistedQueue[String] = match
+    @Persistence.PersistedQueue::open(
+      store=kv,
+      encode=s => s,
+      decode=s => Ok(s),
+      prefix="batch:",
+      max_attempts=1,
+    ) {
+    Success(q) => q
+    Failure(e) => fail("reopen failed: \{e}")
+    _ => fail("reopen failed unexpectedly")
+  }
+  assert_eq(q2.pending_count(), 0)
+  assert_eq(q2.in_flight_count(), 0)
+  assert_eq(q2.dead_letter_count(), 0)
+  let id5 = match q2.offer("m5") {
+    Success(id) => id
+    other => fail("offer after clear failed: \{other}")
+  }
+  assert_true(id5 > id4)
+}

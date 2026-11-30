@@ -2,8 +2,10 @@
 package "opraying/concurrent/Layer"
 
 import {
+  "moonbitlang/core/async",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
   "opraying/concurrent/Schedule",
 }
 
@@ -30,6 +32,7 @@ pub fn[S] Context::remove(Self, ServiceTag[S]) -> Self
 pub fn[S] Context::require(Self, ServiceTag[S]) -> Result[S, String]
 pub fn Context::service_names(Self) -> Array[String]
 pub fn Context::size(Self) -> Int32
+pub fn[S] Context::update(Self, ServiceTag[S], (S) -> S) -> Self
 
 pub struct Layer[E] {
   // private fields
@@ -42,6 +45,7 @@ pub fn[E] Layer::fresh(Self[E]) -> Self[E]
 #alias(effect)
 #alias(make)
 pub fn[S, E] Layer::from_async(ServiceTag[S], async (Context) -> @Concurrent.Outcome[S, E]) -> Self[E]
+pub fn[S, E] Layer::from_config(ServiceTag[S], @Config.Config[S], @Config.ConfigProvider, (@Config.ConfigError) -> E) -> Self[E]
 pub fn[E] Layer::from_context(async (Context, @Async.AsyncScope) -> @Concurrent.Outcome[Context, E]) -> Self[E]
 pub fn[E] Layer::id(Self[E]) -> UInt64
 pub fn[E] Layer::is_memo_slot_empty(Self[E]) -> Bool
@@ -90,6 +94,7 @@ pub struct ManagedRuntime[E] {
 pub fn[E] ManagedRuntime::context(Self[E]) -> Context
 pub async fn[E] ManagedRuntime::dispose(Self[E]) -> Array[@Concurrent.CleanupFailure] noraise
 pub fn[E] ManagedRuntime::env(Self[E]) -> @Async.Env
+pub fn[E, A, E2] ManagedRuntime::fork_task(Self[E], @async.TaskGroup, (Context, @Async.Env) -> @Async.Task[A, E2]) -> Result[@Async.Fiber[A, E2], String]
 pub fn[E] ManagedRuntime::is_disposed(Self[E]) -> Bool
 #alias(new)
 pub async fn[E] ManagedRuntime::make(Layer[E], env? : @Async.Env, cleanup_timeout_ms? : Int32, memo? : MemoMap) -> @Concurrent.Exit[Self[E], E] noraise
