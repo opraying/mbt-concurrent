@@ -136,6 +136,46 @@ async test "Tracer hierarchical spans record duration, events, attributes, and E
 }
 
 ///|
+test "Tracer::with_span_sync records Succeeded on normal return and Failed on raise" {
+  let clock = @Concurrent.Clock::fake(start_ms=500L)
+  let tracer = @Observe.Tracer::new(clock~)
+
+  let ok_val = tracer.with_span_sync("sync.ok", span => {
+    span.set_attribute("k", "v")
+    clock.advance_ms(7L)
+    123
+  })
+  assert_eq(ok_val, 123)
+  assert_eq(tracer.active_span_count(), 0)
+
+  let raised_res : Result[Int32, Error] = Ok(
+    tracer.with_span_sync("sync.boom", _span => {
+      clock.advance_ms(9L)
+      fail("sync failure")
+    }),
+  ) catch {
+    err => Err(err)
+  }
+  assert_true(raised_res is Err(_))
+  assert_eq(tracer.active_span_count(), 0)
+
+  let snaps = tracer.completed_spans()
+  assert_eq(snaps.length(), 2)
+  assert_eq(snaps[0].name, "sync.ok")
+  assert_eq(snaps[0].duration_ms, Some(7L))
+  assert_eq(snaps[0].status, Some(@Concurrent.ExitStatus::Succeeded))
+  assert_eq(snaps[1].name, "sync.boom")
+  assert_eq(snaps[1].duration_ms, Some(9L))
+  match snaps[1].status {
+    Some(Failed(_)) => ()
+    other =>
+      fail(
+        "expected Failed status on raising sync span, got: \{@debug.to_string(other)}",
+      )
+  }
+}
+
+///|
 test "MetricRegistry Counter, Gauge, Histogram, bounded Frequency overflow, and Prometheus text" {
   let reg = @Observe.MetricRegistry::new()
 

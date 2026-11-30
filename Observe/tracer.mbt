@@ -318,12 +318,13 @@ pub fn[A] Tracer::with_span_sync(
   attributes~ : ArrayView[(String, String)] = [][:],
 ) -> A raise? {
   let span = self.start_span(name, parent?, attributes~)
-  let mut status : @Concurrent.ExitStatus = @Concurrent.ExitStatus::Succeeded
-  errdefer {
-    status = @Concurrent.ExitStatus::Failed("sync span raised error")
-  }
+  let mut status : @Concurrent.ExitStatus = @Concurrent.ExitStatus::Failed(
+    "sync span raised error",
+  )
   defer span.end(status~)
-  body(span)
+  let out = body(span)
+  status = @Concurrent.ExitStatus::Succeeded
+  out
 }
 
 ///|
