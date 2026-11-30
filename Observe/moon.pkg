@@ -1,0 +1,18 @@
+// Pure-MoonBit observability primitives: structured Logger (console, json_lines, bounded in_memory),
+// hierarchical Tracer & Span with cancellation-safe defer exit recording, and Prometheus-compatible MetricRegistry.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/deque",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Concurrent",
+}
+
+supported_targets = "native+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+  ],
+)

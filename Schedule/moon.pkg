@@ -1,0 +1,17 @@
+// Pure-MoonBit Effect-v4-aligned stateful Schedule algebra, UTC Cron parser/matcher,
+// and cancellation-safe async retry/repeat drivers.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+}
+
+supported_targets = "native+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+  ],
+)

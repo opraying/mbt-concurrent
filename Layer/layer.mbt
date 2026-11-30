@@ -1,0 +1,540 @@
+/// - **Overlay**: raii-async — Singleflight `MemoMap` DAG deduplication and exit-aware scoped `Layer[E]` dependency graph builder.
+
+///|
+let next_layer_id : Ref[UInt64] = { val: 1UL, }
+
+///|
+priv struct MemoEntry {
+  gate : @Async.Deferred[Unit, String]
+  project : Ref[(() -> Unit)?]
+}
+
+///|
+/// Singleflight DAG memoization table keyed by layer identity.
+/// Ensures shared diamond dependencies build **exactly once** even under concurrent `merge` / `merge_all`,
+/// while registering scoped finalizers in strict topological build order for reverse LIFO teardown.
+pub struct MemoMap {
+  priv entries : Map[UInt64, MemoEntry]
+  priv mut build_count_val : Int32
+}
+
+///|
+/// Create a new empty `MemoMap`.
+pub fn MemoMap::new() -> MemoMap {
+  { entries: Map([]), build_count_val: 0, }
+}
+
+///|
+/// Return the number of unique layers currently memoized in this `MemoMap`.
+pub fn MemoMap::size(self : MemoMap) -> Int32 {
+  self.entries.length()
+}
+
+///|
+/// Return the total number of non-deduplicated layer builds executed through this `MemoMap`.
+pub fn MemoMap::build_count(self : MemoMap) -> Int32 {
+  self.build_count_val
+}
+
+///|
+/// Clear all cached entries from this `MemoMap`.
+pub fn MemoMap::clear(self : MemoMap) -> Unit {
+  self.entries.clear()
+}
+
+///|
+/// Composable, exit-aware dependency graph recipe building a typed `Context` with error type `E`.
+/// Supports singleflight DAG deduplication via `MemoMap` and automatic LIFO resource teardown via `@Async.AsyncScope`.
+pub struct Layer[E] {
+  priv id : UInt64
+  priv memoize : Bool
+  priv memo_slot : Ref[@Concurrent.Exit[Context, E]?]
+  priv build : async (Context, @Async.AsyncScope, MemoMap) -> @Concurrent.Exit[
+    Context,
+    E,
+  ]
+}
+
+///|
+fn[E] make_layer(
+  build : async (Context, @Async.AsyncScope, MemoMap) -> @Concurrent.Exit[
+    Context,
+    E,
+  ],
+  memoize~ : Bool = true,
+) -> Layer[E] {
+  let id = next_layer_id.val
+  next_layer_id.val = id + 1UL
+  { id, memoize, memo_slot: { val: None, }, build, }
+}
+
+///|
+/// Return the unique identity of this `Layer`.
+pub fn[E] Layer::id(self : Layer[E]) -> UInt64 {
+  self.id
+}
+
+///|
+/// Return `true` when this layer's internal memo projection slot holds `None`.
+pub fn[E] Layer::is_memo_slot_empty(self : Layer[E]) -> Bool {
+  self.memo_slot.val is None
+}
+
+///|
+fn[E] Layer::read_projected(
+  self : Layer[E],
+  project : (() -> Unit)?,
+) -> @Concurrent.Exit[Context, E] {
+  self.memo_slot.val = None
+  defer {
+    self.memo_slot.val = None
+  }
+  match project {
+    Some(p) => {
+      p()
+      match self.memo_slot.val {
+        Some(exit) => exit
+        None =>
+          @Concurrent.Exit::ExitFailure(
+            @Concurrent.Cause::die({
+              message: "memo projection did not populate slot for layer #\{self.id}",
+              location: "Layer::read_projected",
+            }),
+          )
+      }
+    }
+    None =>
+      @Concurrent.Exit::ExitFailure(
+        @Concurrent.Cause::die({
+          message: "memo entry missing projection for layer #\{self.id}",
+          location: "Layer::read_projected",
+        }),
+      )
+  }
+}
+
+///|
+async fn[E] MemoMap::get_or_build(
+  self : MemoMap,
+  layer : Layer[E],
+  input : Context,
+  scope : @Async.AsyncScope,
+) -> @Concurrent.Exit[Context, E] noraise {
+  if !layer.memoize {
+    return match
+      (@async.handle_cancellation(() => (layer.build)(input, scope, self)) catch {
+        err =>
+          Some(
+            @Concurrent.Exit::ExitFailure(
+              @Concurrent.Cause::die({
+                message: "layer build raised: \{@debug.to_string(err)}",
+                location: "MemoMap::get_or_build",
+              }),
+            ),
+          )
+      }) {
+      Some(exit) => exit
+      None =>
+        @Concurrent.Exit::ExitFailure(
+          @Concurrent.Cause::interrupt(UserRequested("layer build cancelled")),
+        )
+    }
+  }
+  match self.entries.get(layer.id) {
+    Some(existing) => {
+      let wait_res = existing.gate.wait()
+      match wait_res {
+        ExitSuccess(_) => layer.read_projected(existing.project.val)
+        ExitFailure(_) =>
+          @Concurrent.Exit::ExitFailure(
+            @Concurrent.Cause::interrupt(
+              UserRequested("memoized layer wait cancelled"),
+            ),
+          )
+      }
+    }
+    None => {
+      let entry : MemoEntry = {
+        gate: @Async.Deferred::new(),
+        project: { val: None, },
+      }
+      self.entries[layer.id] = entry
+      self.build_count_val = self.build_count_val + 1
+      defer (if !entry.gate.is_done() {
+        let cancel_exit : @Concurrent.Exit[Context, E] = @Concurrent.Exit::ExitFailure(
+          @Concurrent.Cause::interrupt(
+            UserRequested("memoized layer leader cancelled"),
+          ),
+        )
+        entry.project.val = Some(() => layer.memo_slot.val = Some(cancel_exit))
+        ignore(entry.gate.succeed(()))
+        self.entries.remove(layer.id)
+      })
+      let exit : @Concurrent.Exit[Context, E] = match
+        (@async.handle_cancellation(() => (layer.build)(input, scope, self)) catch {
+          err =>
+            Some(
+              @Concurrent.Exit::ExitFailure(
+                @Concurrent.Cause::die({
+                  message: "layer build raised: \{@debug.to_string(err)}",
+                  location: "MemoMap::get_or_build",
+                }),
+              ),
+            )
+        }) {
+        Some(e) => e
+        None =>
+          @Concurrent.Exit::ExitFailure(
+            @Concurrent.Cause::interrupt(
+              UserRequested("memoized layer build cancelled"),
+            ),
+          )
+      }
+      entry.project.val = Some(() => layer.memo_slot.val = Some(exit))
+      ignore(entry.gate.succeed(()))
+      if exit is ExitFailure(cause) && cause.has_interrupt() {
+        self.entries.remove(layer.id)
+      }
+      exit
+    }
+  }
+}
+
+///|
+/// Construct a `Layer[E]` that produces an empty `Context`.
+pub fn[E] Layer::empty() -> Layer[E] {
+  make_layer((_input, _scope, _memo) => {
+    @Concurrent.Exit::ExitSuccess(Context::empty())
+  })
+}
+
+///|
+/// Construct a `Layer[E]` that fails with domain error `err`.
+pub fn[E] Layer::fail(err : E) -> Layer[E] {
+  make_layer((_input, _scope, _memo) => {
+    @Concurrent.Exit::ExitFailure(@Concurrent.Cause::fail(err))
+  })
+}
+
+///|
+/// Construct a `Layer[E]` that fails with a lossless `@Concurrent.Cause[E]`.
+pub fn[E] Layer::fail_cause(cause : @Concurrent.Cause[E]) -> Layer[E] {
+  make_layer((_input, _scope, _memo) => @Concurrent.Exit::ExitFailure(cause))
+}
+
+///|
+/// Construct a `Layer[E]` succeeding immediately with `(tag, value)`.
+pub fn[S, E] Layer::succeed(tag : ServiceTag[S], value : S) -> Layer[E] {
+  make_layer((_input, _scope, _memo) => {
+    @Concurrent.Exit::ExitSuccess(Context::make(tag, value))
+  })
+}
+
+///|
+/// Construct a `Layer[E]` lazily evaluating `make()` synchronously when built.
+pub fn[S, E] Layer::sync(tag : ServiceTag[S], make : () -> S) -> Layer[E] {
+  make_layer((_input, _scope, _memo) => {
+    @Concurrent.Exit::ExitSuccess(Context::make(tag, make()))
+  })
+}
+
+///|
+/// Construct a fallible synchronous `Layer[E]` reading input `Context` and returning `Outcome[S, E]`.
+pub fn[S, E] Layer::sync_outcome(
+  tag : ServiceTag[S],
+  make : (Context) -> @Concurrent.Outcome[S, E],
+) -> Layer[E] {
+  make_layer((input, _scope, _memo) => {
+    @Concurrent.Exit::from_outcome(make(input)).map(v => Context::make(tag, v))
+  })
+}
+
+///|
+/// Construct an async `Layer[E]` that builds service `S` from the incoming `Context`.
+pub fn[S, E] Layer::from_async(
+  tag : ServiceTag[S],
+  build : async (Context) -> @Concurrent.Outcome[S, E],
+) -> Layer[E] {
+  make_layer((input, _scope, _memo) => {
+    let out = match
+      (@async.handle_cancellation(() => build(input)) catch {
+        err =>
+          Some(
+            @Concurrent.Outcome::Defect({
+              message: "Layer::from_async raised: \{@debug.to_string(err)}",
+              location: "Layer::from_async",
+            }),
+          )
+      }) {
+      Some(o) => o
+      None =>
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("Layer::from_async cancelled"),
+        )
+    }
+    @Concurrent.Exit::from_outcome(out).map(v => Context::make(tag, v))
+  })
+}
+
+///|
+/// Construct a resource-managed `Layer[E]` whose acquisition is shielded from cancellation
+/// via `AsyncScope::acquire_release` and whose `release` finalizer runs in reverse LIFO
+/// topological order when the scope closes.
+pub fn[S, E] Layer::scoped(
+  tag : ServiceTag[S],
+  acquire : async (Context) -> @Concurrent.Outcome[S, E],
+  release : async (S, @Concurrent.ExitStatus) -> Result[Unit, String],
+  cleanup_timeout_ms~ : Int32 = 5000,
+) -> Layer[E] {
+  make_layer((input, scope, _memo) => {
+    let out = scope.acquire_release(
+      tag.name,
+      () => acquire(input),
+      release,
+      cleanup_timeout_ms~,
+    )
+    @Concurrent.Exit::from_outcome(out).map(v => Context::make(tag, v))
+  })
+}
+
+///|
+/// Construct a `Layer[E]` directly from an async builder receiving `(input_context, scope)`
+/// and producing an arbitrary `Context`.
+pub fn[E] Layer::from_context(
+  build : async (Context, @Async.AsyncScope) -> @Concurrent.Outcome[Context, E],
+) -> Layer[E] {
+  make_layer((input, scope, _memo) => {
+    let out = match
+      (@async.handle_cancellation(() => build(input, scope)) catch {
+        err =>
+          Some(
+            @Concurrent.Outcome::Defect({
+              message: "Layer::from_context raised: \{@debug.to_string(err)}",
+              location: "Layer::from_context",
+            }),
+          )
+      }) {
+      Some(o) => o
+      None =>
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("Layer::from_context cancelled"),
+        )
+    }
+    @Concurrent.Exit::from_outcome(out)
+  })
+}
+
+///|
+/// Provide `dependency`'s output `Context` as input to `self`.
+/// `dependency` is built first (registering its scoped finalizers first), then `self`
+/// is built with `input.merge(dep_ctx)` so `self`'s finalizers close before `dependency`'s.
+pub fn[E] Layer::provide(self : Layer[E], dependency : Layer[E]) -> Layer[E] {
+  make_layer((input, scope, memo) => {
+    match memo.get_or_build(dependency, input, scope) {
+      ExitFailure(cause) => @Concurrent.Exit::ExitFailure(cause)
+      ExitSuccess(dep_ctx) => {
+        let combined_input = input.merge(dep_ctx)
+        memo.get_or_build(self, combined_input, scope)
+      }
+    }
+  })
+}
+
+///|
+/// Like `provide`, but retains both `dependency`'s and `self`'s services in the output `Context`.
+pub fn[E] Layer::provide_merge(
+  self : Layer[E],
+  dependency : Layer[E],
+) -> Layer[E] {
+  make_layer((input, scope, memo) => {
+    match memo.get_or_build(dependency, input, scope) {
+      ExitFailure(cause) => @Concurrent.Exit::ExitFailure(cause)
+      ExitSuccess(dep_ctx) => {
+        let combined_input = input.merge(dep_ctx)
+        match memo.get_or_build(self, combined_input, scope) {
+          ExitFailure(cause) => @Concurrent.Exit::ExitFailure(cause)
+          ExitSuccess(self_ctx) =>
+            @Concurrent.Exit::ExitSuccess(dep_ctx.merge(self_ctx))
+        }
+      }
+    }
+  })
+}
+
+///|
+/// Build `self` and `other` concurrently (sharing `MemoMap` singleflight deduplication)
+/// and merge their output `Context`s, or combine their failure `Cause[E]`s losslessly.
+pub fn[E] Layer::merge(self : Layer[E], other : Layer[E]) -> Layer[E] {
+  Layer::merge_all([self, other][:])
+}
+
+///|
+/// Build all `layers` concurrently using the shared `MemoMap` (so diamond dependencies build
+/// exactly once) and merge their output `Context`s in left-to-right order.
+/// If any layers fail, combines all failure causes in slice order without loss.
+pub fn[E] Layer::merge_all(layers : ArrayView[Layer[E]]) -> Layer[E] {
+  let copied : Array[Layer[E]] = []
+  for l in layers {
+    copied.push(l)
+  }
+  make_layer((input, scope, memo) => {
+    let n = copied.length()
+    if n == 0 {
+      return @Concurrent.Exit::ExitSuccess(Context::empty())
+    }
+    if n == 1 {
+      return memo.get_or_build(copied[0], input, scope)
+    }
+    let slots : Array[@Concurrent.Exit[Context, E]?] = Array::make(n, None)
+    let _ = @async.handle_cancellation(() => {
+      @async.with_task_group(group => {
+        for i in 0..<n {
+          let idx = i
+          let l = copied[idx]
+          group.spawn_bg(() => {
+            slots[idx] = Some(memo.get_or_build(l, input, scope))
+          })
+        }
+      })
+    }) catch {
+      _ => None
+    }
+    let mut merged = Context::empty()
+    let mut combined_cause : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
+    let mut has_failure = false
+    for s in slots {
+      match s {
+        Some(ExitSuccess(ctx)) => merged = merged.merge(ctx)
+        Some(ExitFailure(cause)) => {
+          has_failure = true
+          combined_cause = combined_cause.combine(cause)
+        }
+        None => {
+          has_failure = true
+          combined_cause = combined_cause.append_reason(
+            Interrupt(UserRequested("Layer::merge_all cancelled")),
+          )
+        }
+      }
+    }
+    if has_failure {
+      @Concurrent.Exit::ExitFailure(combined_cause)
+    } else {
+      @Concurrent.Exit::ExitSuccess(merged)
+    }
+  })
+}
+
+///|
+/// Transform the typed domain error of this `Layer` while preserving inner memoization identity.
+pub fn[E, E2] Layer::map_error(self : Layer[E], f : (E) -> E2) -> Layer[E2] {
+  make_layer((input, scope, memo) => {
+    memo.get_or_build(self, input, scope).map_error(f)
+  })
+}
+
+///|
+/// Recover from a typed failure in `self` by closing any partially acquired resources from
+/// `self`'s child scope and building `fallback()` instead. External interruption is not recovered.
+pub fn[E, E2] Layer::or_else(
+  self : Layer[E],
+  fallback : () -> Layer[E2],
+) -> Layer[E2] {
+  make_layer((input, scope, memo) => {
+    let child_scope = match scope.fork() {
+      Ok(c) => c
+      Err(msg) =>
+        return @Concurrent.Exit::ExitFailure(
+          @Concurrent.Cause::die({
+            message: "Layer::or_else failed to fork child scope: \{msg}",
+            location: "Layer::or_else",
+          }),
+        )
+    }
+    let attempt_memo = MemoMap::new()
+    match attempt_memo.get_or_build(self, input, child_scope) {
+      ExitSuccess(ctx) => @Concurrent.Exit::ExitSuccess(ctx)
+      ExitFailure(cause) => {
+        ignore(
+          child_scope.close_sequential(
+            @Concurrent.ExitStatus::Failed("layer or_else primary failed"),
+            5000,
+          ),
+        )
+        if cause.has_interrupt() {
+          let mut int_cause : @Concurrent.Cause[E2] = @Concurrent.Cause::empty()
+          for r in cause.all_interrupts() {
+            int_cause = int_cause.append_reason(Interrupt(r))
+          }
+          @Concurrent.Exit::ExitFailure(int_cause)
+        } else {
+          memo.get_or_build(fallback(), input, scope)
+        }
+      }
+    }
+  })
+}
+
+///|
+/// Disable memoization for `self` so every build creates a fresh instance using an isolated `MemoMap`.
+pub fn[E] Layer::fresh(self : Layer[E]) -> Layer[E] {
+  make_layer(memoize=false, (input, scope, _outer_memo) => {
+    let fresh_memo = MemoMap::new()
+    fresh_memo.get_or_build(self, input, scope)
+  })
+}
+
+///|
+/// Build this `Layer[E]` inside `scope`, optionally sharing `memo` across builds
+/// (creates a fresh `MemoMap` if omitted).
+pub async fn[E] Layer::build_scoped(
+  self : Layer[E],
+  scope : @Async.AsyncScope,
+  memo? : MemoMap,
+  input? : Context,
+) -> @Concurrent.Exit[Context, E] noraise {
+  let active_memo = match memo {
+    Some(m) => m
+    None => MemoMap::new()
+  }
+  let init_ctx = match input {
+    Some(c) => c
+    None => Context::empty()
+  }
+  active_memo.get_or_build(self, init_ctx, scope)
+}
+
+///|
+/// Build `layer` in a managed `@Async.AsyncScope`, run `body(ctx)` with the constructed `Context`,
+/// and close all scoped layer resources in strict reverse LIFO order on exit.
+/// Returns both the lossless `@Concurrent.Outcome[A, E]` and flat `@Concurrent.Cause[E]`.
+pub async fn[A, E] with_layer(
+  layer : Layer[E],
+  body : async (Context) -> @Concurrent.Outcome[A, E],
+  cleanup_timeout_ms~ : Int32 = 5000,
+  memo? : MemoMap,
+) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise {
+  @Async.with_async_scope(Sequential, cleanup_timeout_ms, scope => {
+    match layer.build_scoped(scope, memo?) {
+      ExitFailure(cause) =>
+        @Concurrent.Outcome::from_cause(cause, location="Layer::with_layer")
+      ExitSuccess(ctx) =>
+        match
+          (@async.handle_cancellation(() => body(ctx)) catch {
+            err =>
+              Some(
+                @Concurrent.Outcome::Defect({
+                  message: "with_layer body raised: \{@debug.to_string(err)}",
+                  location: "Layer::with_layer",
+                }),
+              )
+          }) {
+          Some(o) => o
+          None =>
+            @Concurrent.Outcome::Interrupted(
+              UserRequested("with_layer body cancelled"),
+            )
+        }
+    }
+  })
+}

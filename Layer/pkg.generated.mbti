@@ -1,0 +1,72 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Layer"
+
+import {
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+}
+
+// Values
+pub async fn[A, E] with_layer(Layer[E], async (Context) -> @Concurrent.Outcome[A, E], cleanup_timeout_ms? : Int32, memo? : MemoMap) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
+
+// Errors
+
+// Types and methods
+pub struct Context {
+  // private fields
+}
+pub fn[S] Context::add(Self, ServiceTag[S], S) -> Self
+pub fn Context::empty() -> Self
+pub fn[S] Context::get(Self, ServiceTag[S]) -> S?
+pub fn[S] Context::get_or_else(Self, ServiceTag[S], () -> S) -> S
+pub fn[S] Context::has(Self, ServiceTag[S]) -> Bool
+pub fn[S] Context::make(ServiceTag[S], S) -> Self
+pub fn Context::merge(Self, Self) -> Self
+pub fn[S] Context::remove(Self, ServiceTag[S]) -> Self
+pub fn Context::service_names(Self) -> Array[String]
+pub fn Context::size(Self) -> Int32
+
+pub struct Layer[E] {
+  // private fields
+}
+pub async fn[E] Layer::build_scoped(Self[E], @Async.AsyncScope, memo? : MemoMap, input? : Context) -> @Concurrent.Exit[Context, E] noraise
+pub fn[E] Layer::empty() -> Self[E]
+pub fn[E] Layer::fail(E) -> Self[E]
+pub fn[E] Layer::fail_cause(@Concurrent.Cause[E]) -> Self[E]
+pub fn[E] Layer::fresh(Self[E]) -> Self[E]
+pub fn[S, E] Layer::from_async(ServiceTag[S], async (Context) -> @Concurrent.Outcome[S, E]) -> Self[E]
+pub fn[E] Layer::from_context(async (Context, @Async.AsyncScope) -> @Concurrent.Outcome[Context, E]) -> Self[E]
+pub fn[E] Layer::id(Self[E]) -> UInt64
+pub fn[E] Layer::is_memo_slot_empty(Self[E]) -> Bool
+pub fn[E, E2] Layer::map_error(Self[E], (E) -> E2) -> Self[E2]
+pub fn[E] Layer::merge(Self[E], Self[E]) -> Self[E]
+pub fn[E] Layer::merge_all(ArrayView[Self[E]]) -> Self[E]
+pub fn[E, E2] Layer::or_else(Self[E], () -> Self[E2]) -> Self[E2]
+pub fn[E] Layer::provide(Self[E], Self[E]) -> Self[E]
+pub fn[E] Layer::provide_merge(Self[E], Self[E]) -> Self[E]
+pub fn[S, E] Layer::scoped(ServiceTag[S], async (Context) -> @Concurrent.Outcome[S, E], async (S, @Concurrent.ExitStatus) -> Result[Unit, String], cleanup_timeout_ms? : Int32) -> Self[E]
+pub fn[S, E] Layer::succeed(ServiceTag[S], S) -> Self[E]
+pub fn[S, E] Layer::sync(ServiceTag[S], () -> S) -> Self[E]
+pub fn[S, E] Layer::sync_outcome(ServiceTag[S], (Context) -> @Concurrent.Outcome[S, E]) -> Self[E]
+
+pub struct MemoMap {
+  // private fields
+}
+pub fn MemoMap::build_count(Self) -> Int32
+pub fn MemoMap::clear(Self) -> Unit
+pub fn MemoMap::new() -> Self
+pub fn MemoMap::size(Self) -> Int32
+
+pub struct ServiceTag[S] {
+  id : UInt64
+  name : String
+  // private fields
+}
+pub fn[S] ServiceTag::id(Self[S]) -> UInt64
+pub fn[S] ServiceTag::is_slot_empty(Self[S]) -> Bool
+pub fn[S] ServiceTag::name(Self[S]) -> String
+pub fn[S] ServiceTag::new(String) -> Self[S]
+
+// Type aliases
+
+// Traits

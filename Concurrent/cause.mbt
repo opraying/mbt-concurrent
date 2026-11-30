@@ -235,6 +235,217 @@ pub fn[E, F] Cause::map_error(self : Cause[E], f : (E) -> F) -> Cause[F] {
 }
 
 ///|
+/// Return the number of atomic reasons recorded in this `Cause[E]`.
+pub fn[E] Cause::size(self : Cause[E]) -> Int32 {
+  self.reasons.length()
+}
+
+///|
+/// Collapse a `Cause[E]` into a single summary string, prioritizing typed failures,
+/// then defects, then cleanup failures, then interruptions.
+pub fn[E] Cause::squash_with(
+  self : Cause[E],
+  on_fail : (E) -> String,
+) -> String {
+  match self.find_fail() {
+    Some(e) => on_fail(e)
+    None =>
+      match self.find_die() {
+        Some(d) => d.message
+        None => {
+          let cleanups = self.all_cleanup_failures()
+          if !cleanups.is_empty() {
+            format_cleanup_summary(cleanups[:])
+          } else {
+            match self.find_interrupt() {
+              Some(r) => @debug.to_string(r)
+              None => ""
+            }
+          }
+        }
+      }
+  }
+}
+
+///|
+/// Return the first typed domain failure `E` in this cause, if present.
+pub fn[E] Cause::find_fail(self : Cause[E]) -> E? {
+  self.first_failure()
+}
+
+///|
+/// Return the first unexpected `Defect` in this cause, if present.
+pub fn[E] Cause::find_die(self : Cause[E]) -> Defect? {
+  for r in self.reasons {
+    if r is Die(d) {
+      return Some(d)
+    }
+  }
+  None
+}
+
+///|
+/// Return the first `CancelReason` in this cause, if present.
+pub fn[E] Cause::find_interrupt(self : Cause[E]) -> CancelReason? {
+  for r in self.reasons {
+    if r is Interrupt(c) {
+      return Some(c)
+    }
+  }
+  None
+}
+
+///|
+/// Return a copy of this cause with all `Interrupt` reasons removed.
+pub fn[E] Cause::strip_interrupts(self : Cause[E]) -> Cause[E] {
+  self.filter_reasons(r => !(r is Interrupt(_)))
+}
+
+///|
+/// Return a copy of this cause with all typed `Fail` reasons removed.
+pub fn[E] Cause::strip_failures(self : Cause[E]) -> Cause[E] {
+  self.filter_reasons(r => !(r is Fail(_)))
+}
+
+///|
+/// Return a cause retaining only unexpected `Die` defect reasons.
+pub fn[E] Cause::keep_defects(self : Cause[E]) -> Cause[E] {
+  self.filter_reasons(r => r is Die(_))
+}
+
+///|
+/// Return `true` when this cause is non-empty and contains only typed `Fail` reasons.
+pub fn[E] Cause::is_fail_only(self : Cause[E]) -> Bool {
+  if self.reasons.is_empty() {
+    return false
+  }
+  for r in self.reasons {
+    if !(r is Fail(_)) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Return `true` when this cause is non-empty and contains only `Interrupt` reasons.
+pub fn[E] Cause::is_interrupted_only(self : Cause[E]) -> Bool {
+  if self.reasons.is_empty() {
+    return false
+  }
+  for r in self.reasons {
+    if !(r is Interrupt(_)) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Return `true` when this cause is non-empty and contains only `Die` defect reasons.
+pub fn[E] Cause::is_die_only(self : Cause[E]) -> Bool {
+  if self.reasons.is_empty() {
+    return false
+  }
+  for r in self.reasons {
+    if !(r is Die(_)) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Map typed domain failures inside a `Cause[E]` while preserving defects,
+/// interrupts, and cleanup failures verbatim.
+pub fn[E, F] Cause::map(self : Cause[E], f : (E) -> F) -> Cause[F] {
+  self.map_error(f)
+}
+
+///|
+/// Flat-map each typed domain failure `Fail(e)` into a nested `Cause[F]`,
+/// preserving defects, interrupts, and cleanup failures verbatim in order.
+pub fn[E, F] Cause::flat_map(self : Cause[E], f : (E) -> Cause[F]) -> Cause[F] {
+  let out : Array[Reason[F]] = []
+  for r in self.reasons {
+    match r {
+      Fail(e) =>
+        for inner in f(e).reasons {
+          out.push(inner)
+        }
+      Die(d) => out.push(Die(d))
+      Interrupt(c) => out.push(Interrupt(c))
+      Cleanup(cf) => out.push(Cleanup(cf))
+    }
+  }
+  { reasons: out, }
+}
+
+///|
+/// Return a new `Cause[E]` retaining only reasons satisfying `predicate`.
+pub fn[E] Cause::filter_reasons(
+  self : Cause[E],
+  predicate : (Reason[E]) -> Bool,
+) -> Cause[E] {
+  let out : Array[Reason[E]] = []
+  for r in self.reasons {
+    if predicate(r) {
+      out.push(r)
+    }
+  }
+  { reasons: out, }
+}
+
+///|
+/// Render this `Cause[E]` as a multi-line human-readable diagnostic using `format_error`.
+pub fn[E] Cause::pretty_with(
+  self : Cause[E],
+  format_error : (E) -> String,
+) -> String {
+  if self.reasons.is_empty() {
+    return "EmptyCause"
+  }
+  let sb = StringBuilder()
+  for i in 0..<self.reasons.length() {
+    if i > 0 {
+      sb.write_string("\n")
+    }
+    match self.reasons[i] {
+      Fail(e) => {
+        sb.write_string("Fail: ")
+        sb.write_string(format_error(e))
+      }
+      Die(d) => {
+        sb.write_string("Die(")
+        sb.write_string(d.location)
+        sb.write_string("): ")
+        sb.write_string(d.message)
+      }
+      Interrupt(c) => {
+        sb.write_string("Interrupt: ")
+        sb.write_string(@debug.to_string(c))
+      }
+      Cleanup(cf) => {
+        sb.write_string("Cleanup(")
+        sb.write_string(cf.resource)
+        if cf.timed_out {
+          sb.write_string(", timed_out")
+        }
+        sb.write_string("): ")
+        sb.write_string(cf.message)
+      }
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Render this `Cause[E]` as a multi-line human-readable diagnostic string.
+pub fn[E : Show] Cause::pretty(self : Cause[E]) -> String {
+  self.pretty_with(e => e.to_string())
+}
+
+///|
 /// Exit summary delivered to scope finalizers so cleanup can distinguish
 /// normal completion from failure, cancellation, or defect.
 #derive(Eq, @debug.Debug)
@@ -599,6 +810,142 @@ pub fn[A, E, F] Exit::map_error(self : Exit[A, E], f : (E) -> F) -> Exit[A, F] {
   match self {
     ExitSuccess(a) => ExitSuccess(a)
     ExitFailure(cause) => ExitFailure(cause.map_error(f))
+  }
+}
+
+///|
+/// Construct a successful `Exit[A, E]`.
+pub fn[A, E] Exit::succeed(value : A) -> Exit[A, E] {
+  ExitSuccess(value)
+}
+
+///|
+/// Construct a failed `Exit[A, E]` carrying a single typed domain failure.
+pub fn[A, E] Exit::fail(err : E) -> Exit[A, E] {
+  ExitFailure(Cause::fail(err))
+}
+
+///|
+/// Construct a failed `Exit[A, E]` from a lossless `Cause[E]`.
+pub fn[A, E] Exit::fail_cause(cause : Cause[E]) -> Exit[A, E] {
+  ExitFailure(cause)
+}
+
+///|
+/// Construct a failed `Exit[A, E]` carrying an unexpected `Defect`.
+pub fn[A, E] Exit::die(defect : Defect) -> Exit[A, E] {
+  ExitFailure(Cause::die(defect))
+}
+
+///|
+/// Construct a failed `Exit[A, E]` carrying a `CancelReason`.
+pub fn[A, E] Exit::interrupt(reason : CancelReason) -> Exit[A, E] {
+  ExitFailure(Cause::interrupt(reason))
+}
+
+///|
+/// Combine two exits into a pair, preserving both failure causes losslessly when both fail.
+pub fn[A, B, E] Exit::zip(
+  self : Exit[A, E],
+  other : Exit[B, E],
+) -> Exit[(A, B), E] {
+  self.zip_with(other, (a, b) => (a, b))
+}
+
+///|
+/// Combine two exits using `f`, preserving both failure causes losslessly when both fail.
+pub fn[A, B, C, E] Exit::zip_with(
+  self : Exit[A, E],
+  other : Exit[B, E],
+  f : (A, B) -> C,
+) -> Exit[C, E] {
+  match (self, other) {
+    (ExitSuccess(a), ExitSuccess(b)) => ExitSuccess(f(a, b))
+    (ExitFailure(c1), ExitFailure(c2)) => ExitFailure(c1.combine(c2))
+    (ExitFailure(c), _) => ExitFailure(c)
+    (_, ExitFailure(c)) => ExitFailure(c)
+  }
+}
+
+///|
+/// Monadic bind over `Exit[A, E]`, short-circuiting on `ExitFailure`.
+pub fn[A, B, E] Exit::flat_map(
+  self : Exit[A, E],
+  f : (A) -> Exit[B, E],
+) -> Exit[B, E] {
+  match self {
+    ExitSuccess(a) => f(a)
+    ExitFailure(cause) => ExitFailure(cause)
+  }
+}
+
+///|
+/// Flatten a nested `Exit[Exit[A, E], E]` into `Exit[A, E]`.
+pub fn[A, E] Exit::flatten(self : Exit[Exit[A, E], E]) -> Exit[A, E] {
+  match self {
+    ExitSuccess(inner) => inner
+    ExitFailure(cause) => ExitFailure(cause)
+  }
+}
+
+///|
+/// Return the success value or compute a fallback from the failure `Cause[E]`.
+pub fn[A, E] Exit::get_or_else(
+  self : Exit[A, E],
+  on_failure : (Cause[E]) -> A,
+) -> A {
+  match self {
+    ExitSuccess(a) => a
+    ExitFailure(cause) => on_failure(cause)
+  }
+}
+
+///|
+/// Return `true` when this exit is `ExitSuccess(a)` and `predicate(a)` holds.
+pub fn[A, E] Exit::exists(self : Exit[A, E], predicate : (A) -> Bool) -> Bool {
+  match self {
+    ExitSuccess(a) => predicate(a)
+    ExitFailure(_) => false
+  }
+}
+
+///|
+/// Execute `f` on the success value if this exit is `ExitSuccess(_)`.
+pub fn[A, E] Exit::for_each(self : Exit[A, E], f : (A) -> Unit) -> Unit {
+  match self {
+    ExitSuccess(a) => f(a)
+    ExitFailure(_) => ()
+  }
+}
+
+///|
+/// Pattern-match an `Exit[A, E]` with explicit `on_success` and `on_failure` handlers.
+pub fn[A, B, E] Exit::match_exit(
+  self : Exit[A, E],
+  on_success~ : (A) -> B,
+  on_failure~ : (Cause[E]) -> B,
+) -> B {
+  match self {
+    ExitSuccess(a) => on_success(a)
+    ExitFailure(cause) => on_failure(cause)
+  }
+}
+
+///|
+/// Extract `Some(cause)` if this exit failed, or `None` on success.
+pub fn[A, E] Exit::cause_option(self : Exit[A, E]) -> Cause[E]? {
+  match self {
+    ExitSuccess(_) => None
+    ExitFailure(cause) => Some(cause)
+  }
+}
+
+///|
+/// Extract `Some(value)` if this exit succeeded, or `None` on failure.
+pub fn[A, E] Exit::value_option(self : Exit[A, E]) -> A? {
+  match self {
+    ExitSuccess(a) => Some(a)
+    ExitFailure(_) => None
   }
 }
 

@@ -3,16 +3,31 @@ package "opraying/concurrent/Async"
 
 import {
   "moonbitlang/core/async",
+  "moonbitlang/core/debug",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Stm",
 }
 
 // Values
+pub async fn[A, E] all_concurrent(ArrayView[async () -> @Concurrent.Outcome[A, E]], concurrency? : Concurrency) -> @Concurrent.Outcome[Array[A], E] noraise
+
+pub async fn[A, E] all_validate(ArrayView[async () -> @Concurrent.Outcome[A, E]], concurrency? : Concurrency) -> @Concurrent.Exit[Array[A], E] noraise
+
 pub async fn[A] atomically((@Stm.TxJournal) -> A, max_conflicts? : Int32) -> @Concurrent.Outcome[A, String] noraise
 
 pub async fn[R, A, E] bracket_protected(String, Int32, async () -> @Concurrent.Outcome[R, E], async (R) -> Result[Unit, String], async (R) -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
 
 pub async fn[R, A, E] bracket_protected_with_cause(String, Int32, async () -> @Concurrent.Outcome[R, E], async (R) -> Result[Unit, String], async (R) -> @Concurrent.Outcome[A, E]) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
+
+pub async fn[A, B, E] for_each_concurrent(ArrayView[A], concurrency? : Concurrency, async (A, Int32) -> @Concurrent.Outcome[B, E]) -> @Concurrent.Outcome[Array[B], E] noraise
+
+pub async fn[A, E] for_each_discard_concurrent(ArrayView[A], concurrency? : Concurrency, async (A, Int32) -> @Concurrent.Outcome[Unit, E]) -> @Concurrent.Outcome[Unit, E] noraise
+
+pub async fn[A, B, E] partition_concurrent(ArrayView[A], concurrency? : Concurrency, async (A, Int32) -> @Concurrent.Outcome[B, E]) -> (Array[B], Array[@Concurrent.Cause[E]]) noraise
+
+pub async fn[A, E] race_all(ArrayView[async () -> @Concurrent.Outcome[A, E]]) -> @Concurrent.Outcome[A, E] noraise
+
+pub async fn[A, E] race_first(ArrayView[async () -> @Concurrent.Outcome[A, E]]) -> @Concurrent.Outcome[A, E] noraise
 
 pub async fn[A, E] race_outcomes(ArrayView[(String, async () -> @Concurrent.Outcome[A, E])]) -> (String, @Concurrent.Outcome[A, E]) noraise
 
@@ -20,15 +35,56 @@ pub async fn[A, E] run_fail_fast_outcomes(ArrayView[(String, async () -> @Concur
 
 pub async fn[A, E] run_speculative_wave(ArrayView[async () -> @Concurrent.Outcome[A, E]]) -> Array[@Concurrent.Outcome[A, E]] noraise
 
+pub async fn[A, E] timeout_option(Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise
+
+pub async fn[A, E] timeout_outcome(Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+
+pub async fn[A, B, E] timeout_to(Int32, () -> B, (A) -> B, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[B, E] noraise
+
 pub async fn[A, E] with_async_scope(@Concurrent.FinalizerStrategy, Int32, async (AsyncScope) -> @Concurrent.Outcome[A, E]) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
 
 // Errors
 
 // Types and methods
+pub struct AsyncClock {
+  // private fields
+}
+pub fn AsyncClock::from_test_clock(@Concurrent.TestClock) -> Self
+pub fn AsyncClock::live() -> Self
+pub fn AsyncClock::now_ms(Self) -> Int64
+pub async fn AsyncClock::sleep(Self, @Concurrent.Duration) -> Bool noraise
+pub async fn AsyncClock::sleep_ms(Self, Int64) -> Bool noraise
+pub async fn[A, E] AsyncClock::timeout_outcome(Self, @Concurrent.Duration, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+
 pub struct AsyncFinalizer {
   resource : String
   release : async (@Concurrent.ExitStatus) -> Result[Unit, String]
 }
+
+pub struct AsyncRcMap[K, A, E] {
+  // private fields
+}
+pub fn[K : Eq + Hash, A, E] AsyncRcMap::contains(Self[K, A, E], K) -> Bool
+pub async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_expired(Self[K, A, E]) -> Int32 noraise
+pub fn[K : Eq + Hash, A, E] AsyncRcMap::from_scoped(async (K, AsyncScope) -> @Concurrent.Outcome[A, E], idle_ttl_ms? : Int64, clock? : AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, A, E]
+pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(Self[K, A, E], AsyncScope, K) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[K : Eq + Hash, A, E] AsyncRcMap::invalidate(Self[K, A, E], K) -> Bool noraise
+pub async fn[K, A, E] AsyncRcMap::invalidate_all(Self[K, A, E]) -> Int32 noraise
+pub fn[K, A, E] AsyncRcMap::keys(Self[K, A, E]) -> Array[K]
+pub fn[K : Eq + Hash, A, E] AsyncRcMap::new(async (K) -> @Concurrent.Outcome[A, E], async (K, A) -> Result[Unit, String], idle_ttl_ms? : Int64, clock? : AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, A, E]
+pub fn[K : Eq + Hash, A, E] AsyncRcMap::ref_count(Self[K, A, E], K) -> Int32
+pub fn[K, A, E] AsyncRcMap::size(Self[K, A, E]) -> Int32
+
+pub struct AsyncRcRef[A, E] {
+  // private fields
+}
+pub async fn[A, E] AsyncRcRef::evict_expired(Self[A, E]) -> Bool noraise
+pub fn[A, E] AsyncRcRef::from_scoped(async (AsyncScope) -> @Concurrent.Outcome[A, E], idle_ttl_ms? : Int64, clock? : AsyncClock, cleanup_timeout_ms? : Int32) -> Self[A, E]
+pub async fn[A, E] AsyncRcRef::get_scoped(Self[A, E], AsyncScope) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[A, E] AsyncRcRef::invalidate(Self[A, E]) -> Unit noraise
+pub fn[A, E] AsyncRcRef::is_acquired(Self[A, E]) -> Bool
+pub fn[A, E] AsyncRcRef::new(async () -> @Concurrent.Outcome[A, E], async (A) -> Result[Unit, String], idle_ttl_ms? : Int64, clock? : AsyncClock, cleanup_timeout_ms? : Int32) -> Self[A, E]
+pub fn[A, E] AsyncRcRef::ref_count(Self[A, E]) -> Int32
 
 pub struct AsyncScope {
   // private fields
@@ -42,6 +98,15 @@ pub fn AsyncScope::fork(Self) -> Result[Self, String]
 pub fn AsyncScope::is_closed(Self) -> Bool
 pub fn AsyncScope::late_cleanup_failures(Self) -> Array[@Concurrent.CleanupFailure]
 pub fn AsyncScope::new() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Concurrency {
+  Unbounded
+  Bounded(Int32)
+  Sequential_
+}
+pub fn Concurrency::output(Self, &Logger) -> Unit
+pub impl Show for Concurrency
 
 pub struct Deferred[A, E] {
   // private fields
@@ -122,12 +187,33 @@ pub fn[A] PubSub::publish_all(Self[A], ArrayView[A]) -> Int32
 pub fn[A] PubSub::subscribe(Self[A]) -> Subscription[A]
 pub fn[A] PubSub::subscriber_count(Self[A]) -> Int32
 
+pub struct ScopedRef[A, E] {
+  // private fields
+}
+pub async fn[A, E] ScopedRef::close(Self[A, E]) -> Array[@Concurrent.CleanupFailure] noraise
+pub async fn[A, E] ScopedRef::from_acquire(AsyncScope, async (AsyncScope) -> @Concurrent.Outcome[A, E], cleanup_timeout_ms? : Int32) -> @Concurrent.Outcome[Self[A, E], E] noraise
+pub fn[A, E] ScopedRef::get(Self[A, E]) -> A
+pub fn[A, E] ScopedRef::new(AsyncScope, A, cleanup_timeout_ms? : Int32) -> Result[Self[A, E], String]
+pub async fn[A, E] ScopedRef::set_async(Self[A, E], async (AsyncScope) -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+
 pub struct Subscription[A] {
   // private fields
 }
 pub async fn[A] Subscription::recv(Self[A]) -> A? noraise
 pub fn[A] Subscription::try_recv(Self[A]) -> A?
 pub fn[A] Subscription::unsubscribe(Self[A]) -> Unit
+
+pub struct Supervisor {
+  // private fields
+}
+pub fn Supervisor::active_count(Self) -> Int32
+pub async fn Supervisor::await_idle(Self) -> Bool noraise
+pub fn Supervisor::completed_count(Self) -> Int32
+pub fn Supervisor::new(on_start? : (String) -> Unit, on_end? : (String, @Concurrent.ExitStatus) -> Unit) -> Self
+pub fn Supervisor::on_end(Self, String, @Concurrent.ExitStatus) -> Unit
+pub fn Supervisor::on_start(Self, String) -> Unit
+pub fn[A, E] Supervisor::spawn_supervised(Self, @async.TaskGroup, String, async () -> @Concurrent.Outcome[A, E]) -> @async.Task[@Concurrent.Outcome[A, E]]
+pub async fn[A, E] Supervisor::supervise(Self, String, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
 
 pub struct SynchronizedRef[A] {
   // private fields

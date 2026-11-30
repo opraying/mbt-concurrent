@@ -1,0 +1,20 @@
+// Pure-MoonBit resilience patterns: CircuitBreaker, RateLimiter, KeyedRateLimiter,
+// RequestResolver micro-batching, and multi-provider ExecutionPlan.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/cond_var",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/deque",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+}
+
+supported_targets = "native+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+    "moonbitlang/core/async/cond_var",
+  ],
+)

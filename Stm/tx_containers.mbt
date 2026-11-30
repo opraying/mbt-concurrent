@@ -1,0 +1,1326 @@
+/// - **Overlay**: raii-async — Transactional STM containers (`TxDeferred`, `TxHashMap`, `TxHashSet`, `TxChunk`, `TxPriorityQueue`, `TxPubSub`, `TxSubscription`, `TxReentrantLock`, `TxSubscriptionRef`).
+
+///|
+let next_tx_sub_id : Ref[UInt64] = { val: 1UL, }
+
+// =============================================================================
+// 1. TxDeferred[A, E]
+// =============================================================================
+
+///|
+/// Write-once transactional promise/deferred holding an optional `Result[A, E]`.
+/// Readers calling `await_tx` trigger `tx.retry_tx()` until settled; only the
+/// first completion (`succeed`, `fail`, or `complete`) commits and returns `true`.
+pub struct TxDeferred[A, E] {
+  priv state : TxRef[Result[A, E]?]
+}
+
+///|
+/// Create a new unsettled `TxDeferred[A, E]`.
+pub fn[A, E] TxDeferred::new() -> TxDeferred[A, E] {
+  { state: TxRef::new(None), }
+}
+
+///|
+/// Non-blocking transactional inspection of `self`, returning `None` if unsettled.
+pub fn[A, E] TxDeferred::poll(
+  self : TxDeferred[A, E],
+  tx : TxJournal,
+) -> Result[A, E]? {
+  tx.get(self.state)
+}
+
+///|
+/// Wait transactionally for `self` to settle: triggers `tx.retry_tx()` and returns
+/// `None` while unsettled, or returns `Some(result)` once settled.
+pub fn[A, E] TxDeferred::await_tx(
+  self : TxDeferred[A, E],
+  tx : TxJournal,
+) -> Result[A, E]? {
+  match tx.get(self.state) {
+    Some(res) => Some(res)
+    None => {
+      tx.retry_tx()
+      None
+    }
+  }
+}
+
+///|
+/// Complete `self` with `result` if not already settled; returns `true` on first
+/// completion and `false` if already completed.
+pub fn[A, E] TxDeferred::complete(
+  self : TxDeferred[A, E],
+  tx : TxJournal,
+  result : Result[A, E],
+) -> Bool {
+  match tx.get(self.state) {
+    Some(_) => false
+    None => {
+      tx.set(self.state, Some(result))
+      true
+    }
+  }
+}
+
+///|
+/// Complete `self` with `Ok(value)` if unsettled; returns `true` on first completion.
+pub fn[A, E] TxDeferred::succeed(
+  self : TxDeferred[A, E],
+  tx : TxJournal,
+  value : A,
+) -> Bool {
+  self.complete(tx, Ok(value))
+}
+
+///|
+/// Complete `self` with `Err(err)` if unsettled; returns `true` on first completion.
+pub fn[A, E] TxDeferred::fail(
+  self : TxDeferred[A, E],
+  tx : TxJournal,
+  err : E,
+) -> Bool {
+  self.complete(tx, Err(err))
+}
+
+///|
+/// Return `true` if `self` has already been settled inside `tx`.
+pub fn[A, E] TxDeferred::is_done(
+  self : TxDeferred[A, E],
+  tx : TxJournal,
+) -> Bool {
+  tx.get(self.state) is Some(_)
+}
+
+// =============================================================================
+// 2. TxHashMap[K, V]
+// =============================================================================
+
+///|
+/// Transactional key-value map backed by `TxRef[Map[K, V]]` with copy-on-write
+/// staging so aborted or retried transactions never mutate committed state.
+pub struct TxHashMap[K, V] {
+  priv entries : TxRef[Map[K, V]]
+}
+
+///|
+/// Create an empty `TxHashMap[K, V]`.
+pub fn[K : Eq + Hash, V] TxHashMap::new() -> TxHashMap[K, V] {
+  { entries: TxRef::new(Map([])), }
+}
+
+///|
+/// Create a `TxHashMap[K, V]` populated from `entries`.
+pub fn[K : Eq + Hash, V] TxHashMap::from_entries(
+  entries : ArrayView[(K, V)],
+) -> TxHashMap[K, V] {
+  let m : Map[K, V] = Map([])
+  for entry in entries {
+    m[entry.0] = entry.1
+  }
+  { entries: TxRef::new(m), }
+}
+
+///|
+/// Look up `key` inside `tx`.
+pub fn[K : Eq + Hash, V] TxHashMap::get(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+  key : K,
+) -> V? {
+  tx.get(self.entries).get(key)
+}
+
+///|
+/// Insert or overwrite `key` with `value` transactionally.
+pub fn[K : Eq + Hash, V] TxHashMap::set(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+  key : K,
+  value : V,
+) -> Unit {
+  let next = tx.get(self.entries).copy()
+  next[key] = value
+  tx.set(self.entries, next)
+}
+
+///|
+/// Remove `key` transactionally; returns `true` if `key` was present.
+pub fn[K : Eq + Hash, V] TxHashMap::remove(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+  key : K,
+) -> Bool {
+  let cur = tx.get(self.entries)
+  if cur.get(key) is None {
+    return false
+  }
+  let next = cur.copy()
+  ignore(next.remove(key))
+  tx.set(self.entries, next)
+  true
+}
+
+///|
+/// Return `true` if `key` exists in `self` within `tx`.
+pub fn[K : Eq + Hash, V] TxHashMap::contains(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+  key : K,
+) -> Bool {
+  tx.get(self.entries).get(key) is Some(_)
+}
+
+///|
+/// Atomically transform the entry at `key` using `f`: returning `Some(v)` sets
+/// `key` to `v` and returning `None` removes `key`. Returns the resulting `V?`.
+pub fn[K : Eq + Hash, V] TxHashMap::modify(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+  key : K,
+  f : (V?) -> V?,
+) -> V? {
+  let cur = tx.get(self.entries)
+  let prev = cur.get(key)
+  let next_val = f(prev)
+  match next_val {
+    Some(v) => {
+      let next = cur.copy()
+      next[key] = v
+      tx.set(self.entries, next)
+      Some(v)
+    }
+    None => {
+      if prev is Some(_) {
+        let next = cur.copy()
+        ignore(next.remove(key))
+        tx.set(self.entries, next)
+      }
+      None
+    }
+  }
+}
+
+///|
+/// Update the value at `key` using `f` if present; returns `Some(new_value)` or
+/// `None` if `key` is absent.
+pub fn[K : Eq + Hash, V] TxHashMap::update(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+  key : K,
+  f : (V) -> V,
+) -> V? {
+  let cur = tx.get(self.entries)
+  match cur.get(key) {
+    Some(v) => {
+      let next_v = f(v)
+      let next = cur.copy()
+      next[key] = next_v
+      tx.set(self.entries, next)
+      Some(next_v)
+    }
+    None => None
+  }
+}
+
+///|
+/// Remove all entries from `self` transactionally.
+pub fn[K : Eq + Hash, V] TxHashMap::clear(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+) -> Unit {
+  if !tx.get(self.entries).is_empty() {
+    tx.set(self.entries, Map([]))
+  }
+}
+
+///|
+/// Return the number of entries in `self` within `tx`.
+pub fn[K, V] TxHashMap::size(self : TxHashMap[K, V], tx : TxJournal) -> Int32 {
+  tx.get(self.entries).length()
+}
+
+///|
+/// Return `true` when `self` has no entries in `tx`.
+pub fn[K, V] TxHashMap::is_empty(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+) -> Bool {
+  tx.get(self.entries).is_empty()
+}
+
+///|
+/// Return an array snapshot of all keys currently in `self`.
+pub fn[K, V] TxHashMap::keys(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+) -> Array[K] {
+  let out : Array[K] = []
+  tx.get(self.entries).each((k, _v) => out.push(k))
+  out
+}
+
+///|
+/// Return an array snapshot of all values currently in `self`.
+pub fn[K, V] TxHashMap::values(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+) -> Array[V] {
+  let out : Array[V] = []
+  tx.get(self.entries).each((_k, v) => out.push(v))
+  out
+}
+
+///|
+/// Return an array snapshot of all `(key, value)` pairs currently in `self`.
+pub fn[K, V] TxHashMap::to_array(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+) -> Array[(K, V)] {
+  let out : Array[(K, V)] = []
+  tx.get(self.entries).each((k, v) => out.push((k, v)))
+  out
+}
+
+// =============================================================================
+// 3. TxHashSet[V]
+// =============================================================================
+
+///|
+/// Transactional hash set backed by `TxRef[Map[V, Unit]]`.
+pub struct TxHashSet[V] {
+  priv entries : TxRef[Map[V, Unit]]
+}
+
+///|
+/// Create an empty `TxHashSet[V]`.
+pub fn[V : Eq + Hash] TxHashSet::new() -> TxHashSet[V] {
+  { entries: TxRef::new(Map([])), }
+}
+
+///|
+/// Create a `TxHashSet[V]` populated from `items`.
+pub fn[V : Eq + Hash] TxHashSet::from_view(
+  items : ArrayView[V],
+) -> TxHashSet[V] {
+  let m : Map[V, Unit] = Map([])
+  for item in items {
+    m[item] = ()
+  }
+  { entries: TxRef::new(m), }
+}
+
+///|
+/// Add `value` to `self` transactionally; returns `true` if newly inserted or
+/// `false` if already present.
+pub fn[V : Eq + Hash] TxHashSet::add(
+  self : TxHashSet[V],
+  tx : TxJournal,
+  value : V,
+) -> Bool {
+  let cur = tx.get(self.entries)
+  if cur.get(value) is Some(_) {
+    return false
+  }
+  let next = cur.copy()
+  next[value] = ()
+  tx.set(self.entries, next)
+  true
+}
+
+///|
+/// Remove `value` from `self` transactionally; returns `true` if `value` was present.
+pub fn[V : Eq + Hash] TxHashSet::remove(
+  self : TxHashSet[V],
+  tx : TxJournal,
+  value : V,
+) -> Bool {
+  let cur = tx.get(self.entries)
+  if cur.get(value) is None {
+    return false
+  }
+  let next = cur.copy()
+  ignore(next.remove(value))
+  tx.set(self.entries, next)
+  true
+}
+
+///|
+/// Return `true` if `value` is a member of `self` within `tx`.
+pub fn[V : Eq + Hash] TxHashSet::contains(
+  self : TxHashSet[V],
+  tx : TxJournal,
+  value : V,
+) -> Bool {
+  tx.get(self.entries).get(value) is Some(_)
+}
+
+///|
+/// Return a new `TxHashSet[V]` containing the union of `self` and `other` observed in `tx`.
+pub fn[V : Eq + Hash] TxHashSet::union(
+  self : TxHashSet[V],
+  tx : TxJournal,
+  other : TxHashSet[V],
+) -> TxHashSet[V] {
+  let combined = tx.get(self.entries).copy()
+  tx.get(other.entries).each((k, _v) => combined[k] = ())
+  { entries: TxRef::new(combined), }
+}
+
+///|
+/// Return a new `TxHashSet[V]` containing the intersection of `self` and `other` observed in `tx`.
+pub fn[V : Eq + Hash] TxHashSet::inter(
+  self : TxHashSet[V],
+  tx : TxJournal,
+  other : TxHashSet[V],
+) -> TxHashSet[V] {
+  let a = tx.get(self.entries)
+  let b = tx.get(other.entries)
+  let common : Map[V, Unit] = Map([])
+  a.each((k, _v) => if b.get(k) is Some(_) { common[k] = () })
+  { entries: TxRef::new(common), }
+}
+
+///|
+/// Return a new `TxHashSet[V]` containing elements in `self` that are not in `other`.
+pub fn[V : Eq + Hash] TxHashSet::diff(
+  self : TxHashSet[V],
+  tx : TxJournal,
+  other : TxHashSet[V],
+) -> TxHashSet[V] {
+  let a = tx.get(self.entries)
+  let b = tx.get(other.entries)
+  let res : Map[V, Unit] = Map([])
+  a.each((k, _v) => if b.get(k) is None { res[k] = () })
+  { entries: TxRef::new(res), }
+}
+
+///|
+/// Return the number of elements in `self` within `tx`.
+pub fn[V] TxHashSet::size(self : TxHashSet[V], tx : TxJournal) -> Int32 {
+  tx.get(self.entries).length()
+}
+
+///|
+/// Return `true` when `self` has no elements in `tx`.
+pub fn[V] TxHashSet::is_empty(self : TxHashSet[V], tx : TxJournal) -> Bool {
+  tx.get(self.entries).is_empty()
+}
+
+///|
+/// Return an array snapshot of all elements currently in `self`.
+pub fn[V] TxHashSet::to_array(self : TxHashSet[V], tx : TxJournal) -> Array[V] {
+  let out : Array[V] = []
+  tx.get(self.entries).each((k, _v) => out.push(k))
+  out
+}
+
+// =============================================================================
+// 4. TxChunk[A]
+// =============================================================================
+
+///|
+/// Transactional indexed sequence backed by `TxRef[@deque.Deque[A]]` supporting
+/// efficient prepend/append, indexed access, slicing, mapping, filtering, and folding.
+pub struct TxChunk[A] {
+  priv items : TxRef[@deque.Deque[A]]
+}
+
+///|
+/// Create an empty `TxChunk[A]`.
+pub fn[A] TxChunk::empty() -> TxChunk[A] {
+  { items: TxRef::new(@deque.Deque([])), }
+}
+
+///|
+/// Create a `TxChunk[A]` initialized with elements from `items`.
+pub fn[A] TxChunk::from_view(items : ArrayView[A]) -> TxChunk[A] {
+  { items: TxRef::new(@deque.Deque(items)), }
+}
+
+///|
+/// Read the element at `index` inside `tx`, returning `None` if out of bounds.
+pub fn[A] TxChunk::get(self : TxChunk[A], tx : TxJournal, index : Int32) -> A? {
+  tx.get(self.items).get(index)
+}
+
+///|
+/// Replace the element at `index` with `value` transactionally; returns `true`
+/// if `index` is within bounds and `false` otherwise.
+pub fn[A] TxChunk::set(
+  self : TxChunk[A],
+  tx : TxJournal,
+  index : Int32,
+  value : A,
+) -> Bool {
+  let cur = tx.get(self.items)
+  if index < 0 || index >= cur.length() {
+    return false
+  }
+  let next = cur.copy()
+  next[index] = value
+  tx.set(self.items, next)
+  true
+}
+
+///|
+/// Append `item` to the back of `self` transactionally.
+pub fn[A] TxChunk::append(self : TxChunk[A], tx : TxJournal, item : A) -> Unit {
+  let next = tx.get(self.items).copy()
+  next.push_back(item)
+  tx.set(self.items, next)
+}
+
+///|
+/// Prepend `item` to the front of `self` transactionally.
+pub fn[A] TxChunk::prepend(self : TxChunk[A], tx : TxJournal, item : A) -> Unit {
+  let next = tx.get(self.items).copy()
+  next.push_front(item)
+  tx.set(self.items, next)
+}
+
+///|
+/// Append all elements from `other` into `self` transactionally.
+pub fn[A] TxChunk::concat(
+  self : TxChunk[A],
+  tx : TxJournal,
+  other : TxChunk[A],
+) -> Unit {
+  let rhs = tx.get(other.items)
+  if rhs.is_empty() {
+    return
+  }
+  let next = tx.get(self.items).copy()
+  rhs.each(v => next.push_back(v))
+  tx.set(self.items, next)
+}
+
+///|
+/// Retain only the elements in `[start, end)` (clamped to bounds) in `self`
+/// transactionally.
+pub fn[A] TxChunk::slice(
+  self : TxChunk[A],
+  tx : TxJournal,
+  start : Int32,
+  end : Int32,
+) -> Unit {
+  let cur = tx.get(self.items)
+  let len = cur.length()
+  let s = if start < 0 { 0 } else if start > len { len } else { start }
+  let e = if end < s { s } else if end > len { len } else { end }
+  let next : @deque.Deque[A] = @deque.Deque([], capacity=e - s)
+  for i in s..<e {
+    next.push_back(cur[i])
+  }
+  tx.set(self.items, next)
+}
+
+///|
+/// Transform every element of `self` in place with `f` transactionally.
+pub fn[A] TxChunk::map(self : TxChunk[A], tx : TxJournal, f : (A) -> A) -> Unit {
+  let cur = tx.get(self.items)
+  let next = cur.map(f)
+  tx.set(self.items, next)
+}
+
+///|
+/// Retain only elements satisfying `pred` in `self` transactionally.
+pub fn[A] TxChunk::filter(
+  self : TxChunk[A],
+  tx : TxJournal,
+  pred : (A) -> Bool,
+) -> Unit {
+  let cur = tx.get(self.items)
+  let next = cur.filter(pred)
+  tx.set(self.items, next)
+}
+
+///|
+/// Left-fold all elements of `self` in `tx` starting from `init`.
+pub fn[A, B] TxChunk::fold(
+  self : TxChunk[A],
+  tx : TxJournal,
+  init : B,
+  f : (B, A) -> B,
+) -> B {
+  let mut acc = init
+  tx.get(self.items).each(v => acc = f(acc, v))
+  acc
+}
+
+///|
+/// Return the number of elements in `self` within `tx`.
+pub fn[A] TxChunk::len(self : TxChunk[A], tx : TxJournal) -> Int32 {
+  tx.get(self.items).length()
+}
+
+///|
+/// Return `true` when `self` has no elements in `tx`.
+pub fn[A] TxChunk::is_empty(self : TxChunk[A], tx : TxJournal) -> Bool {
+  tx.get(self.items).is_empty()
+}
+
+///|
+/// Return an array snapshot of all elements currently in `self`.
+pub fn[A] TxChunk::to_array(self : TxChunk[A], tx : TxJournal) -> Array[A] {
+  tx.get(self.items).to_array()
+}
+
+// =============================================================================
+// 5. TxPriorityQueue[A]
+// =============================================================================
+
+///|
+fn[A] heap_sift_up(
+  heap : Array[A],
+  start_idx : Int32,
+  cmp : (A, A) -> Int32,
+) -> Unit {
+  let mut idx = start_idx
+  for ;; {
+    if idx <= 0 {
+      break
+    }
+    let parent = (idx - 1) / 2
+    if cmp(heap[idx], heap[parent]) < 0 {
+      let tmp = heap[idx]
+      heap[idx] = heap[parent]
+      heap[parent] = tmp
+      idx = parent
+    } else {
+      break
+    }
+  }
+}
+
+///|
+fn[A] heap_sift_down(
+  heap : Array[A],
+  start_idx : Int32,
+  cmp : (A, A) -> Int32,
+) -> Unit {
+  let n = heap.length()
+  let mut idx = start_idx
+  for ;; {
+    let left = idx * 2 + 1
+    if left >= n {
+      break
+    }
+    let right = left + 1
+    let smallest = if right < n && cmp(heap[right], heap[left]) < 0 {
+      right
+    } else {
+      left
+    }
+    if cmp(heap[smallest], heap[idx]) < 0 {
+      let tmp = heap[idx]
+      heap[idx] = heap[smallest]
+      heap[smallest] = tmp
+      idx = smallest
+    } else {
+      break
+    }
+  }
+}
+
+///|
+fn[A] heap_pop_min(heap : Array[A], cmp : (A, A) -> Int32) -> A? {
+  let n = heap.length()
+  if n == 0 {
+    return None
+  }
+  let top = heap[0]
+  if n == 1 {
+    ignore(heap.pop())
+    return Some(top)
+  }
+  match heap.pop() {
+    Some(last) => {
+      heap[0] = last
+      heap_sift_down(heap, 0, cmp)
+    }
+    None => ()
+  }
+  Some(top)
+}
+
+///|
+/// Transactional binary min-heap priority queue ordered by `compare`
+/// (`compare(a, b) < 0` means `a` is dequeued before `b`).
+pub struct TxPriorityQueue[A] {
+  priv compare : (A, A) -> Int32
+  priv heap : TxRef[Array[A]]
+}
+
+///|
+/// Create an empty `TxPriorityQueue[A]` ordered by `compare`.
+pub fn[A] TxPriorityQueue::new(compare : (A, A) -> Int32) -> TxPriorityQueue[A] {
+  { compare, heap: TxRef::new([]), }
+}
+
+///|
+/// Insert `item` into the priority queue in O(log N) heap comparisons.
+pub fn[A] TxPriorityQueue::offer(
+  self : TxPriorityQueue[A],
+  tx : TxJournal,
+  item : A,
+) -> Unit {
+  let next = tx.get(self.heap).copy()
+  next.push(item)
+  heap_sift_up(next, next.length() - 1, self.compare)
+  tx.set(self.heap, next)
+}
+
+///|
+/// Atomically insert all elements from `items` into the priority queue.
+pub fn[A] TxPriorityQueue::offer_all(
+  self : TxPriorityQueue[A],
+  tx : TxJournal,
+  items : ArrayView[A],
+) -> Unit {
+  if items.is_empty() {
+    return
+  }
+  let next = tx.get(self.heap).copy()
+  for item in items {
+    next.push(item)
+    heap_sift_up(next, next.length() - 1, self.compare)
+  }
+  tx.set(self.heap, next)
+}
+
+///|
+/// Peek the highest-priority (smallest) element in O(1) without removing it.
+pub fn[A] TxPriorityQueue::peek(
+  self : TxPriorityQueue[A],
+  tx : TxJournal,
+) -> A? {
+  let cur = tx.get(self.heap)
+  if cur.is_empty() {
+    None
+  } else {
+    Some(cur[0])
+  }
+}
+
+///|
+/// Remove and return the highest-priority element; calls `tx.retry_tx()` and
+/// returns `None` when the queue is empty.
+pub fn[A] TxPriorityQueue::take(
+  self : TxPriorityQueue[A],
+  tx : TxJournal,
+) -> A? {
+  let cur = tx.get(self.heap)
+  if cur.is_empty() {
+    tx.retry_tx()
+    return None
+  }
+  let next = cur.copy()
+  let res = heap_pop_min(next, self.compare)
+  tx.set(self.heap, next)
+  res
+}
+
+///|
+/// Non-retrying take: removes and returns the highest-priority element, or
+/// `None` without retrying if the queue is empty.
+pub fn[A] TxPriorityQueue::take_option(
+  self : TxPriorityQueue[A],
+  tx : TxJournal,
+) -> A? {
+  let cur = tx.get(self.heap)
+  if cur.is_empty() {
+    return None
+  }
+  let next = cur.copy()
+  let res = heap_pop_min(next, self.compare)
+  tx.set(self.heap, next)
+  res
+}
+
+///|
+/// Drain all queued elements in ascending priority order without retrying when empty.
+pub fn[A] TxPriorityQueue::take_all(
+  self : TxPriorityQueue[A],
+  tx : TxJournal,
+) -> Array[A] {
+  let cur = tx.get(self.heap)
+  if cur.is_empty() {
+    return []
+  }
+  let scratch = cur.copy()
+  let out : Array[A] = []
+  for ;; {
+    match heap_pop_min(scratch, self.compare) {
+      Some(v) => out.push(v)
+      None => break
+    }
+  }
+  tx.set(self.heap, [])
+  out
+}
+
+///|
+/// Drain up to `max` elements in ascending priority order without retrying.
+pub fn[A] TxPriorityQueue::take_up_to(
+  self : TxPriorityQueue[A],
+  tx : TxJournal,
+  max : Int32,
+) -> Array[A] {
+  if max <= 0 {
+    return []
+  }
+  let cur = tx.get(self.heap)
+  if cur.is_empty() {
+    return []
+  }
+  let next = cur.copy()
+  let limit = if max < next.length() { max } else { next.length() }
+  let out : Array[A] = []
+  for _ in 0..<limit {
+    match heap_pop_min(next, self.compare) {
+      Some(v) => out.push(v)
+      None => break
+    }
+  }
+  tx.set(self.heap, next)
+  out
+}
+
+///|
+/// Return the number of elements in `self` within `tx`.
+pub fn[A] TxPriorityQueue::len(
+  self : TxPriorityQueue[A],
+  tx : TxJournal,
+) -> Int32 {
+  tx.get(self.heap).length()
+}
+
+///|
+/// Return `true` when `self` has no elements in `tx`.
+pub fn[A] TxPriorityQueue::is_empty(
+  self : TxPriorityQueue[A],
+  tx : TxJournal,
+) -> Bool {
+  tx.get(self.heap).is_empty()
+}
+
+// =============================================================================
+// 6. TxPubSub[A] & TxSubscription[A]
+// =============================================================================
+
+///|
+/// Transactional publish/subscribe broadcast hub delivering each published item
+/// atomically to every active subscriber's `TxQueue[A]`.
+pub struct TxPubSub[A] {
+  priv capacity : Int32?
+  priv strategy : TxQueueStrategy
+  priv subscribers : TxRef[Map[UInt64, TxQueue[A]]]
+}
+
+///|
+/// Handle to a single subscriber's queue on a `TxPubSub[A]`.
+pub struct TxSubscription[A] {
+  id : UInt64
+  priv pubsub : TxPubSub[A]
+  priv queue : TxQueue[A]
+}
+
+///|
+/// Create a new `TxPubSub[A]`. When `capacity` is omitted (`None`), subscribers
+/// receive unbounded queues; when `Some(cap)` is supplied, subscribers receive
+/// bounded queues of size `cap >= 1` and `publish` retries atomically if any
+/// subscriber queue is full.
+pub fn[A] TxPubSub::new(capacity? : Int32) -> TxPubSub[A] {
+  match capacity {
+    None =>
+      { capacity: None, strategy: Unbounded, subscribers: TxRef::new(Map([])), }
+    Some(cap) => {
+      let normalized = if cap <= 0 { 1 } else { cap }
+      {
+        capacity: Some(normalized),
+        strategy: Bounded,
+        subscribers: TxRef::new(Map([])),
+      }
+    }
+  }
+}
+
+///|
+/// Register a new subscriber transactionally; if the enclosing transaction aborts
+/// or retries, the subscription is cleanly rolled back.
+pub fn[A] TxPubSub::subscribe(
+  self : TxPubSub[A],
+  tx : TxJournal,
+) -> TxSubscription[A] {
+  let sub_id = next_tx_sub_id.val
+  next_tx_sub_id.val = sub_id + 1UL
+  let q : TxQueue[A] = match self.strategy {
+    Unbounded => TxQueue::unbounded()
+    Bounded => TxQueue::new(self.capacity.unwrap_or(1))
+    Dropping => TxQueue::dropping(self.capacity.unwrap_or(1))
+    Sliding => TxQueue::sliding(self.capacity.unwrap_or(1))
+  }
+  let next = tx.get(self.subscribers).copy()
+  next[sub_id] = q
+  tx.set(self.subscribers, next)
+  { id: sub_id, pubsub: self, queue: q, }
+}
+
+///|
+/// Atomically broadcast `item` to every active subscriber.
+/// On bounded hubs, triggers `tx.retry_tx()` and rolls back all deliveries if any
+/// subscriber queue is full. Returns `true` when delivered to all subscribers.
+pub fn[A] TxPubSub::publish(
+  self : TxPubSub[A],
+  tx : TxJournal,
+  item : A,
+) -> Bool {
+  let subs = tx.get(self.subscribers)
+  let mut all_ok = true
+  subs.each((_id, q) => {
+    if !tx.retry_requested {
+      if !q.offer(tx, item) {
+        all_ok = false
+      }
+    }
+  })
+  if tx.retry_requested {
+    false
+  } else {
+    all_ok
+  }
+}
+
+///|
+/// Atomically broadcast all items in `items` to every active subscriber.
+/// On bounded hubs, rolls back cleanly via `tx.retry_tx()` if any subscriber
+/// cannot fit the batch.
+pub fn[A] TxPubSub::publish_all(
+  self : TxPubSub[A],
+  tx : TxJournal,
+  items : ArrayView[A],
+) -> Bool {
+  let mut all_ok = true
+  for item in items {
+    if !self.publish(tx, item) {
+      all_ok = false
+      if tx.retry_requested {
+        return false
+      }
+    }
+  }
+  all_ok
+}
+
+///|
+/// Return the number of active subscribers currently attached to `self` in `tx`.
+pub fn[A] TxPubSub::subscriber_count(
+  self : TxPubSub[A],
+  tx : TxJournal,
+) -> Int32 {
+  tx.get(self.subscribers).length()
+}
+
+///|
+/// Receive the next published item from `self`; triggers `tx.retry_tx()` and
+/// returns `None` while empty and subscribed, or returns `None` without retrying
+/// after `unsubscribe`.
+pub fn[A] TxSubscription::recv(self : TxSubscription[A], tx : TxJournal) -> A? {
+  self.queue.take(tx)
+}
+
+///|
+/// Non-retrying receive: returns `Some(item)` if buffered or `None` without
+/// calling `tx.retry_tx()` if empty.
+pub fn[A] TxSubscription::try_recv(
+  self : TxSubscription[A],
+  tx : TxJournal,
+) -> A? {
+  if self.queue.is_empty(tx) {
+    None
+  } else {
+    self.queue.take(tx)
+  }
+}
+
+///|
+/// Unsubscribe `self` from its `TxPubSub[A]` and shut down its queue so buffered
+/// items are released and future `recv` calls do not retry.
+pub fn[A] TxSubscription::unsubscribe(
+  self : TxSubscription[A],
+  tx : TxJournal,
+) -> Unit {
+  let cur = tx.get(self.pubsub.subscribers)
+  if cur.get(self.id) is Some(_) {
+    let next = cur.copy()
+    ignore(next.remove(self.id))
+    tx.set(self.pubsub.subscribers, next)
+  }
+  self.queue.shutdown(tx)
+}
+
+// =============================================================================
+// 7. TxReentrantLock
+// =============================================================================
+
+///|
+priv struct LockState {
+  anon_readers : Int32
+  readers : Map[UInt64, Int32]
+  anon_writer : Int32
+  writer : (UInt64, Int32)?
+}
+
+///|
+fn LockState::empty() -> LockState {
+  { anon_readers: 0, readers: Map([]), anon_writer: 0, writer: None, }
+}
+
+///|
+fn LockState::total_readers(self : LockState) -> Int32 {
+  let mut total = self.anon_readers
+  self.readers.each((_id, count) => total = total + count)
+  total
+}
+
+///|
+fn LockState::is_write_locked(self : LockState) -> Bool {
+  self.anon_writer > 0 || self.writer is Some(_)
+}
+
+///|
+fn LockState::has_other_readers(self : LockState, owner : UInt64) -> Bool {
+  if self.anon_readers > 0 {
+    return true
+  }
+  let mut other = false
+  self.readers.each((id, count) => if id != owner && count > 0 { other = true })
+  other
+}
+
+///|
+/// Transactional reader/writer lock supporting multiple concurrent readers,
+/// exclusive writers, optional owner-scoped reentrancy (`owner_id`), and
+/// leak-free writer-starvation avoidance via a dedicated writer-waiter gate.
+pub struct TxReentrantLock {
+  priv state : TxRef[LockState]
+  priv write_gate : TxRef[UInt64]
+  priv read_gate : TxRef[UInt64]
+}
+
+///|
+/// Create a new unlocked `TxReentrantLock`.
+pub fn TxReentrantLock::new() -> TxReentrantLock {
+  let write_gate = TxRef::new(0UL)
+  let read_gate = TxRef::new(0UL)
+  write_gate.set_on_waiters_empty(() => read_gate.bump_and_notify())
+  { state: TxRef::new(LockState::empty()), write_gate, read_gate, }
+}
+
+///|
+fn TxReentrantLock::try_acquire_read_inner(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id : UInt64?,
+) -> Bool {
+  let cur = tx.get(self.state)
+  let waiting_writer = self.write_gate.waiter_count() > 0
+  match owner_id {
+    None => {
+      if cur.is_write_locked() || waiting_writer {
+        return false
+      }
+      tx.set(self.state, { ..cur, anon_readers: cur.anon_readers + 1, })
+      true
+    }
+    Some(id) => {
+      let holds_write = match cur.writer {
+        Some((wid, _)) => wid == id
+        None => false
+      }
+      let other_writer = cur.anon_writer > 0 ||
+        (cur.writer is Some(_) && !holds_write)
+      if other_writer {
+        return false
+      }
+      let cur_count = cur.readers.get(id).unwrap_or(0)
+      let already_holds = holds_write || cur_count > 0
+      if waiting_writer && !already_holds {
+        return false
+      }
+      let next_readers = cur.readers.copy()
+      next_readers[id] = cur_count + 1
+      tx.set(self.state, { ..cur, readers: next_readers, })
+      true
+    }
+  }
+}
+
+///|
+fn TxReentrantLock::try_acquire_write_inner(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id : UInt64?,
+) -> Bool {
+  let cur = tx.get(self.state)
+  match owner_id {
+    None => {
+      if cur.is_write_locked() || cur.total_readers() > 0 {
+        return false
+      }
+      tx.set(self.state, { ..cur, anon_writer: 1, })
+      true
+    }
+    Some(id) => {
+      if cur.anon_writer > 0 {
+        return false
+      }
+      match cur.writer {
+        Some((wid, count)) => {
+          if wid != id {
+            return false
+          }
+          tx.set(self.state, { ..cur, writer: Some((id, count + 1)), })
+          true
+        }
+        None => {
+          if cur.has_other_readers(id) {
+            return false
+          }
+          tx.set(self.state, { ..cur, writer: Some((id, 1)), })
+          true
+        }
+      }
+    }
+  }
+}
+
+///|
+/// Acquire a shared read lock transactionally. Triggers `tx.retry_tx()` and
+/// returns `false` if another owner holds the write lock or a writer is waiting
+/// (preventing writer starvation; existing lock holders may still re-enter).
+pub fn TxReentrantLock::acquire_read(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id? : UInt64,
+) -> Bool {
+  if self.try_acquire_read_inner(tx, owner_id) {
+    true
+  } else {
+    if self.write_gate.waiter_count() > 0 {
+      ignore(tx.get(self.read_gate))
+    }
+    tx.retry_tx()
+    false
+  }
+}
+
+///|
+/// Acquire the exclusive write lock transactionally. Triggers `tx.retry_tx()`
+/// and returns `false` if another owner holds any read or write lock.
+pub fn TxReentrantLock::acquire_write(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id? : UInt64,
+) -> Bool {
+  if self.try_acquire_write_inner(tx, owner_id) {
+    true
+  } else {
+    ignore(tx.get(self.write_gate))
+    tx.retry_tx()
+    false
+  }
+}
+
+///|
+/// Non-retrying read lock acquisition: returns `true` if acquired or `false`
+/// without calling `tx.retry_tx()`.
+pub fn TxReentrantLock::try_acquire_read(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id? : UInt64,
+) -> Bool {
+  self.try_acquire_read_inner(tx, owner_id)
+}
+
+///|
+/// Non-retrying write lock acquisition: returns `true` if acquired or `false`
+/// without calling `tx.retry_tx()`.
+pub fn TxReentrantLock::try_acquire_write(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id? : UInt64,
+) -> Bool {
+  self.try_acquire_write_inner(tx, owner_id)
+}
+
+///|
+/// Release one shared read lock transactionally (safe no-op if not held).
+pub fn TxReentrantLock::release_read(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id? : UInt64,
+) -> Unit {
+  let cur = tx.get(self.state)
+  let next_state : LockState? = match owner_id {
+    None =>
+      if cur.anon_readers <= 0 {
+        None
+      } else {
+        Some({ ..cur, anon_readers: cur.anon_readers - 1, })
+      }
+    Some(id) =>
+      match cur.readers.get(id) {
+        None => None
+        Some(count) => {
+          let next_readers = cur.readers.copy()
+          if count <= 1 {
+            ignore(next_readers.remove(id))
+          } else {
+            next_readers[id] = count - 1
+          }
+          Some({ ..cur, readers: next_readers, })
+        }
+      }
+  }
+  match next_state {
+    Some(ns) => {
+      tx.set(self.state, ns)
+      if ns.total_readers() == 0 && !ns.is_write_locked() {
+        ignore(tx.update(self.write_gate, v => v + 1UL))
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+/// Release one exclusive write lock transactionally (safe no-op if not held).
+pub fn TxReentrantLock::release_write(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id? : UInt64,
+) -> Unit {
+  let cur = tx.get(self.state)
+  let next_state : LockState? = match owner_id {
+    None =>
+      if cur.anon_writer <= 0 {
+        None
+      } else {
+        Some({ ..cur, anon_writer: cur.anon_writer - 1, })
+      }
+    Some(id) =>
+      match cur.writer {
+        Some((wid, count)) =>
+          if wid != id {
+            None
+          } else if count <= 1 {
+            Some({ ..cur, writer: None, })
+          } else {
+            Some({ ..cur, writer: Some((id, count - 1)), })
+          }
+        None => None
+      }
+  }
+  match next_state {
+    Some(ns) => {
+      tx.set(self.state, ns)
+      if !ns.is_write_locked() {
+        ignore(tx.update(self.write_gate, v => v + 1UL))
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+/// Return the total number of active read locks currently held in `tx`.
+pub fn TxReentrantLock::read_locks(
+  self : TxReentrantLock,
+  tx : TxJournal,
+) -> Int32 {
+  tx.get(self.state).total_readers()
+}
+
+///|
+/// Return `true` when an exclusive write lock is currently held in `tx`.
+pub fn TxReentrantLock::write_locked(
+  self : TxReentrantLock,
+  tx : TxJournal,
+) -> Bool {
+  tx.get(self.state).is_write_locked()
+}
+
+///|
+/// Return `true` when any read or write lock is currently held in `tx`.
+pub fn TxReentrantLock::locked(self : TxReentrantLock, tx : TxJournal) -> Bool {
+  let cur = tx.get(self.state)
+  cur.is_write_locked() || cur.total_readers() > 0
+}
+
+// =============================================================================
+// 8. TxSubscriptionRef[A]
+// =============================================================================
+
+///|
+/// Transactional reference paired with a `TxPubSub[A]`: subscribers atomically
+/// receive the current value upon `subscribe` followed by every subsequent
+/// committed `set` or `update`.
+pub struct TxSubscriptionRef[A] {
+  priv ref_ : TxRef[A]
+  priv pubsub : TxPubSub[A]
+}
+
+///|
+/// Create a new `TxSubscriptionRef[A]` initialized with `initial`.
+pub fn[A] TxSubscriptionRef::new(initial : A) -> TxSubscriptionRef[A] {
+  { ref_: TxRef::new(initial), pubsub: TxPubSub::new(), }
+}
+
+///|
+/// Read the current value inside `tx`.
+pub fn[A] TxSubscriptionRef::get(
+  self : TxSubscriptionRef[A],
+  tx : TxJournal,
+) -> A {
+  tx.get(self.ref_)
+}
+
+///|
+/// Atomically update the stored value to `value` and broadcast it to all active
+/// subscribers.
+pub fn[A] TxSubscriptionRef::set(
+  self : TxSubscriptionRef[A],
+  tx : TxJournal,
+  value : A,
+) -> Unit {
+  tx.set(self.ref_, value)
+  ignore(self.pubsub.publish(tx, value))
+}
+
+///|
+/// Atomically transform the stored value with `f`, publish the new value to all
+/// active subscribers, and return the new value.
+pub fn[A] TxSubscriptionRef::update(
+  self : TxSubscriptionRef[A],
+  tx : TxJournal,
+  f : (A) -> A,
+) -> A {
+  let next = f(tx.get(self.ref_))
+  self.set(tx, next)
+  next
+}
+
+///|
+/// Subscribe to changes of `self`: atomically enqueues the current value into
+/// the new `TxSubscription[A]` followed by all future committed updates.
+pub fn[A] TxSubscriptionRef::subscribe(
+  self : TxSubscriptionRef[A],
+  tx : TxJournal,
+) -> TxSubscription[A] {
+  let cur = tx.get(self.ref_)
+  let sub = self.pubsub.subscribe(tx)
+  ignore(sub.queue.offer(tx, cur))
+  sub
+}

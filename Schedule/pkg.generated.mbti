@@ -1,0 +1,123 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Schedule"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Concurrent",
+}
+
+// Values
+pub async fn[A, E, Out] repeat(StepSchedule[Out, A], async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[Out, E] noraise
+
+pub async fn[A, E, E2, Out] repeat_or_else(StepSchedule[Out, A], async () -> @Concurrent.Outcome[A, E], async (E, Out?) -> @Concurrent.Outcome[Out, E2], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[Out, E2] noraise
+
+pub async fn[A, E, Out] repeat_while(StepSchedule[Out, A], (A) -> Bool, async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[Out, E] noraise
+
+pub async fn[A, E, Out] retry(StepSchedule[Out, E], async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[A, E] noraise
+
+pub async fn[A, E, E2, Out] retry_or_else(StepSchedule[Out, E], async () -> @Concurrent.Outcome[A, E], async (E, Out) -> @Concurrent.Outcome[A, E2], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[A, E2] noraise
+
+pub async fn[A, E] retry_times(Int32, async () -> @Concurrent.Outcome[A, E], while_? : (E) -> Bool, now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[A, E] noraise
+
+pub async fn[A, E, Out] retry_while(StepSchedule[Out, E], (E) -> Bool, async () -> @Concurrent.Outcome[A, E], now_ms? : () -> Int64, sleep_ms? : async (Int64) -> Bool noraise) -> @Concurrent.Outcome[A, E] noraise
+
+pub async fn sleep_on_test_clock(@Concurrent.TestClock, Int64) -> Bool noraise
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CronParseError {
+  InvalidFieldCount(Int32)
+  InvalidField(String, String)
+  OutOfRange(String, Int32, Int32, Int32)
+  InvalidRange(String, Int32, Int32)
+  InvalidStep(String, String)
+}
+pub fn CronParseError::output(Self, &Logger) -> Unit
+pub impl Show for CronParseError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct Cron {
+  // private fields
+}
+pub fn Cron::has_seconds(Self) -> Bool
+pub fn Cron::matches_utc_minutes(Self, Int64) -> Bool
+pub fn Cron::matches_utc_ms(Self, Int64) -> Bool
+pub fn Cron::next_delay_ms(Self, Int64) -> Int64?
+pub fn Cron::output(Self, &Logger) -> Unit
+pub fn Cron::parse(String) -> Self raise CronParseError
+pub impl Show for Cron
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StepDecision[Out] {
+  Continue(Out, Int64)
+  Done(Out)
+}
+pub fn[Out] StepDecision::delay_ms(Self[Out]) -> Int64?
+pub fn[Out] StepDecision::is_continue(Self[Out]) -> Bool
+pub fn[Out] StepDecision::is_done(Self[Out]) -> Bool
+pub fn[Out : @debug.Debug] StepDecision::output(Self[Out], &Logger) -> Unit
+pub fn[Out] StepDecision::value(Self[Out]) -> Out
+pub impl[Out : @debug.Debug] Show for StepDecision[Out]
+
+pub struct StepDriver[Out, In] {
+  // private fields
+}
+pub fn[Out, In] StepDriver::step(Self[Out, In], Int64, In) -> StepDecision[Out]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StepMetadata {
+  attempt : Int32
+  elapsed_ms : Int64
+  previous_delay_ms : Int64
+}
+pub fn StepMetadata::output(Self, &Logger) -> Unit
+pub impl Show for StepMetadata
+
+pub struct StepSchedule[Out, In] {
+  // private fields
+}
+pub fn[Out, In] StepSchedule::add_delay(Self[Out, In], (Out) -> Int64) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::and_then(Self[Out, In], Self[Out, In]) -> Self[Out, In]
+pub fn[Out, Out2, In] StepSchedule::as_value(Self[Out, In], Out2) -> Self[Out2, In]
+pub fn[Out1, Out2, In] StepSchedule::both(Self[Out1, In], Self[Out2, In]) -> Self[(Out1, Out2), In]
+pub fn[In] StepSchedule::count() -> Self[Int32, In]
+pub fn[In] StepSchedule::cron(Cron) -> Self[Int64, In]
+pub fn[In] StepSchedule::cron_expr(String) -> Self[Int64, In] raise CronParseError
+pub fn[Out, In] StepSchedule::delays_preview(Self[Out, In], ArrayView[In], max_steps? : Int32, start_ms? : Int64) -> Array[Int64]
+pub fn[Out1, Out2, In] StepSchedule::either(Self[Out1, In], Self[Out2, In]) -> Self[(Out1?, Out2?), In]
+pub fn[In] StepSchedule::elapsed() -> Self[Int64, In]
+pub fn[In] StepSchedule::exponential(Int64, factor? : Double, max_ms? : Int64) -> Self[Int64, In]
+pub fn[In] StepSchedule::fibonacci(Int64, max_ms? : Int64) -> Self[Int64, In]
+pub fn[In] StepSchedule::fixed(Int64) -> Self[Int32, In]
+pub fn[Out, Acc, In] StepSchedule::fold(Self[Out, In], Acc, (Acc, Out) -> Acc) -> Self[Acc, In]
+pub fn[In] StepSchedule::forever() -> Self[Int32, In]
+pub fn[In] StepSchedule::from_delays(ArrayView[Int64]) -> Self[Int64, In]
+pub fn[Out, In] StepSchedule::from_step(() -> (Int64, In) -> StepDecision[Out]) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::from_step_with_metadata(() -> (In, StepMetadata) -> StepDecision[Out]) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::jittered(Self[Out, In], min_ratio? : Double, max_ratio? : Double, rng? : @Concurrent.SimRng) -> Self[Out, In]
+pub fn[In] StepSchedule::linear(Int64, max_ms? : Int64) -> Self[Int64, In]
+pub fn[Out, Out2, In] StepSchedule::map(Self[Out, In], (Out) -> Out2) -> Self[Out2, In]
+pub fn[Out, In] StepSchedule::max_delay(Self[Out, In], Int64) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::modify_delay(Self[Out, In], (Out, Int64) -> Int64) -> Self[Out, In]
+pub fn[In] StepSchedule::once() -> Self[Unit, In]
+pub fn[In] StepSchedule::passthrough() -> Self[In, In]
+pub fn[Out, In] StepSchedule::passthrough_of(Self[Out, In]) -> Self[In, In]
+pub fn[In] StepSchedule::recurs(Int32) -> Self[Int32, In]
+pub fn[Out, In] StepSchedule::reset_after(Self[Out, In], Int64) -> Self[Out, In]
+pub fn[In] StepSchedule::spaced(Int64) -> Self[Int32, In]
+pub fn[In] StepSchedule::stop() -> Self[Unit, In]
+pub fn[Out, In] StepSchedule::succeed(Out) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::tap_input(Self[Out, In], (In) -> Unit) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::tap_output(Self[Out, In], (Out) -> Unit) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::to_driver(Self[Out, In]) -> StepDriver[Out, In]
+pub fn[Out, In] StepSchedule::until_input(Self[Out, In], (In) -> Bool) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::until_output(Self[Out, In], (Out) -> Bool) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::up_to(Self[Out, In], Int64) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::while_input(Self[Out, In], (In) -> Bool) -> Self[Out, In]
+pub fn[Out, In] StepSchedule::while_output(Self[Out, In], (Out) -> Bool) -> Self[Out, In]
+pub fn[In] StepSchedule::windowed(Int64) -> Self[Int32, In]
+
+// Type aliases
+
+// Traits

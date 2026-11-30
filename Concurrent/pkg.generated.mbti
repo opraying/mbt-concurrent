@@ -63,13 +63,29 @@ pub fn[E] Cause::combine(Self[E], Self[E]) -> Self[E]
 pub fn[E] Cause::die(Defect) -> Self[E]
 pub fn[E] Cause::empty() -> Self[E]
 pub fn[E] Cause::fail(E) -> Self[E]
+pub fn[E] Cause::filter_reasons(Self[E], (Reason[E]) -> Bool) -> Self[E]
+pub fn[E] Cause::find_die(Self[E]) -> Defect?
+pub fn[E] Cause::find_fail(Self[E]) -> E?
+pub fn[E] Cause::find_interrupt(Self[E]) -> CancelReason?
 pub fn[E] Cause::first_failure(Self[E]) -> E?
+pub fn[E, F] Cause::flat_map(Self[E], (E) -> Self[F]) -> Self[F]
 pub fn[E] Cause::has_interrupt(Self[E]) -> Bool
 pub fn[E] Cause::interrupt(CancelReason) -> Self[E]
+pub fn[E] Cause::is_die_only(Self[E]) -> Bool
 pub fn[E] Cause::is_empty(Self[E]) -> Bool
+pub fn[E] Cause::is_fail_only(Self[E]) -> Bool
+pub fn[E] Cause::is_interrupted_only(Self[E]) -> Bool
 pub fn[E] Cause::iter(Self[E]) -> Iter[Reason[E]]
+pub fn[E] Cause::keep_defects(Self[E]) -> Self[E]
+pub fn[E, F] Cause::map(Self[E], (E) -> F) -> Self[F]
 pub fn[E, F] Cause::map_error(Self[E], (E) -> F) -> Self[F]
 pub fn[E : @debug.Debug] Cause::output(Self[E], &Logger) -> Unit
+pub fn[E : Show] Cause::pretty(Self[E]) -> String
+pub fn[E] Cause::pretty_with(Self[E], (E) -> String) -> String
+pub fn[E] Cause::size(Self[E]) -> Int32
+pub fn[E] Cause::squash_with(Self[E], (E) -> String) -> String
+pub fn[E] Cause::strip_failures(Self[E]) -> Self[E]
+pub fn[E] Cause::strip_interrupts(Self[E]) -> Self[E]
 pub impl[E : @debug.Debug] Show for Cause[E]
 
 #derive(Eq, @debug.Debug)
@@ -98,17 +114,66 @@ pub fn Defect::output(Self, &Logger) -> Unit
 pub impl Show for Defect
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Duration {
+  Finite(Int64)
+  Infinity
+}
+pub fn Duration::add(Self, Self) -> Self
+pub fn Duration::between(Self, minimum~ : Self, maximum~ : Self) -> Bool
+pub fn Duration::clamp(Self, minimum~ : Self, maximum~ : Self) -> Self
+pub fn Duration::days(Int64) -> Self
+pub fn Duration::divided_by(Self, Double) -> Self?
+pub fn Duration::from_parts(days? : Int64, hours? : Int64, minutes? : Int64, seconds? : Int64, millis? : Int64, micros? : Int64, nanos? : Int64) -> Self
+pub fn Duration::hours(Int64) -> Self
+pub fn Duration::infinity() -> Self
+pub fn Duration::is_finite(Self) -> Bool
+pub fn Duration::is_zero(Self) -> Bool
+pub fn Duration::max(Self, Self) -> Self
+pub fn Duration::micros(Int64) -> Self
+pub fn Duration::millis(Int64) -> Self
+pub fn Duration::min(Self, Self) -> Self
+pub fn Duration::minutes(Int64) -> Self
+pub fn Duration::nanos(Int64) -> Self
+pub fn Duration::output(Self, &Logger) -> Unit
+pub fn Duration::scale(Self, Double) -> Self
+pub fn Duration::seconds(Int64) -> Self
+pub fn Duration::sub(Self, Self) -> Self
+pub fn Duration::to_micros(Self) -> Int64?
+pub fn Duration::to_millis(Self) -> Int64?
+pub fn Duration::to_nanos(Self) -> Int64?
+pub fn Duration::to_seconds_f64(Self) -> Double
+pub fn Duration::zero() -> Self
+pub impl Compare for Duration
+pub impl Show for Duration
+pub impl ToDuration for Duration
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Exit[A, E] {
   ExitSuccess(A)
   ExitFailure(Cause[E])
 }
+pub fn[A, E] Exit::cause_option(Self[A, E]) -> Cause[E]?
+pub fn[A, E] Exit::die(Defect) -> Self[A, E]
+pub fn[A, E] Exit::exists(Self[A, E], (A) -> Bool) -> Bool
+pub fn[A, E] Exit::fail(E) -> Self[A, E]
+pub fn[A, E] Exit::fail_cause(Cause[E]) -> Self[A, E]
+pub fn[A, B, E] Exit::flat_map(Self[A, E], (A) -> Self[B, E]) -> Self[B, E]
+pub fn[A, E] Exit::flatten(Self[Self[A, E], E]) -> Self[A, E]
+pub fn[A, E] Exit::for_each(Self[A, E], (A) -> Unit) -> Unit
 pub fn[A, E] Exit::from_outcome(Outcome[A, E]) -> Self[A, E]
+pub fn[A, E] Exit::get_or_else(Self[A, E], (Cause[E]) -> A) -> A
+pub fn[A, E] Exit::interrupt(CancelReason) -> Self[A, E]
 pub fn[A, E] Exit::is_failure(Self[A, E]) -> Bool
 pub fn[A, E] Exit::is_success(Self[A, E]) -> Bool
 pub fn[A, B, E] Exit::map(Self[A, E], (A) -> B) -> Self[B, E]
 pub fn[A, E, F] Exit::map_error(Self[A, E], (E) -> F) -> Self[A, F]
+pub fn[A, B, E] Exit::match_exit(Self[A, E], on_success~ : (A) -> B, on_failure~ : (Cause[E]) -> B) -> B
 pub fn[A : @debug.Debug, E : @debug.Debug] Exit::output(Self[A, E], &Logger) -> Unit
+pub fn[A, E] Exit::succeed(A) -> Self[A, E]
 pub fn[A, E] Exit::to_outcome(Self[A, E]) -> Outcome[A, E]
+pub fn[A, E] Exit::value_option(Self[A, E]) -> A?
+pub fn[A, B, E] Exit::zip(Self[A, E], Self[B, E]) -> Self[(A, B), E]
+pub fn[A, B, C, E] Exit::zip_with(Self[A, E], Self[B, E], (A, B) -> C) -> Self[C, E]
 pub impl[A : @debug.Debug, E : @debug.Debug] Show for Exit[A, E]
 
 pub struct ExitFinalizer {
@@ -258,3 +323,9 @@ pub fn TestClock::set_time(Self, Int64) -> Int32
 // Type aliases
 
 // Traits
+pub(open) trait ToDuration {
+  fn to_duration(Self) -> Duration
+}
+pub impl ToDuration for Int32
+pub impl ToDuration for Int64
+pub impl ToDuration for Double

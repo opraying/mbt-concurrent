@@ -1,0 +1,122 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Resilience"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Concurrent",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum BreakerError[E] {
+  CircuitOpen(Int64)
+  HalfOpenRejected
+  Inner(E)
+}
+pub fn[E : @debug.Debug] BreakerError::output(Self[E], &Logger) -> Unit
+pub impl[E : @debug.Debug] Show for BreakerError[E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BreakerState {
+  Closed
+  Open(Int64)
+  HalfOpen(Int32)
+}
+pub fn BreakerState::output(Self, &Logger) -> Unit
+pub impl Show for BreakerState
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BreakerStats {
+  state : BreakerState
+  total_calls : Int64
+  succeeded_calls : Int64
+  failed_calls : Int64
+  rejected_calls : Int64
+  consecutive_failures : Int32
+  consecutive_openings : Int32
+}
+pub fn BreakerStats::output(Self, &Logger) -> Unit
+pub impl Show for BreakerStats
+
+pub struct CircuitBreaker {
+  // private fields
+}
+pub fn CircuitBreaker::new(max_failures~ : Int32, reset_timeout_ms~ : Int64, backoff_factor? : Double, max_reset_timeout_ms? : Int64, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self
+pub fn CircuitBreaker::on_transition(Self, (BreakerState, BreakerState) -> Unit) -> Unit
+pub async fn[A, E] CircuitBreaker::protect_async(Self, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
+pub fn CircuitBreaker::reset(Self) -> Unit
+pub fn CircuitBreaker::state(Self) -> BreakerState
+pub fn CircuitBreaker::stats(Self) -> BreakerStats
+pub fn CircuitBreaker::trip(Self) -> Unit
+
+pub struct ExecutionPlan[A, E] {
+  // private fields
+}
+pub fn[A, E] ExecutionPlan::add_step(Self[A, E], PlanStep[A, E]) -> Self[A, E]
+pub fn[A, E] ExecutionPlan::new(ArrayView[PlanStep[A, E]]) -> Self[A, E]
+pub async fn[A, E] ExecutionPlan::run(Self[A, E]) -> @Concurrent.Exit[A, E] noraise
+pub async fn[A, E] ExecutionPlan::run_with_report(Self[A, E]) -> PlanReport[A, E] noraise
+pub fn[A, E] ExecutionPlan::step_count(Self[A, E]) -> Int32
+
+pub struct KeyedRateLimiter[K] {
+  // private fields
+}
+pub async fn[K : Eq + Hash] KeyedRateLimiter::acquire_async(Self[K], K, permits? : Int32) -> Bool noraise
+pub fn[K : Eq + Hash] KeyedRateLimiter::evict_idle(Self[K], max_idle_ms? : Int64) -> Int32
+pub fn[K] KeyedRateLimiter::key_count(Self[K]) -> Int32
+pub fn[K : Eq + Hash] KeyedRateLimiter::new(RateLimitPolicy, max_keys? : Int32, idle_ttl_ms? : Int64, clock? : @Concurrent.Clock) -> Self[K]
+pub fn[K : Eq + Hash] KeyedRateLimiter::remove(Self[K], K) -> Bool
+pub fn[K : Eq + Hash] KeyedRateLimiter::try_acquire(Self[K], K, permits? : Int32) -> Bool
+pub async fn[K : Eq + Hash, A, E] KeyedRateLimiter::with_limit(Self[K], K, async () -> @Concurrent.Outcome[A, E], permits? : Int32) -> @Concurrent.Outcome[A, E] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PlanReport[A, E] {
+  exit : @Concurrent.Exit[A, E]
+  succeeded_step : String?
+  attempts_by_step : Array[(String, Int32)]
+}
+pub fn[A : @debug.Debug, E : @debug.Debug] PlanReport::output(Self[A, E], &Logger) -> Unit
+pub impl[A : @debug.Debug, E : @debug.Debug] Show for PlanReport[A, E]
+
+pub struct PlanStep[A, E] {
+  name : String
+  max_attempts : Int32
+  backoff_ms : Int64
+  while_error : (E) -> Bool
+  action : async () -> @Concurrent.Outcome[A, E]
+}
+pub fn[A, E] PlanStep::new(name~ : String, action~ : async () -> @Concurrent.Outcome[A, E], max_attempts? : Int32, backoff_ms? : Int64, while_error? : (E) -> Bool) -> Self[A, E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RateLimitPolicy {
+  TokenBucket(capacity~ : Int32, refill_per_sec~ : Double)
+  SlidingWindow(max_requests~ : Int32, window_ms~ : Int64)
+}
+pub fn RateLimitPolicy::output(Self, &Logger) -> Unit
+pub impl Show for RateLimitPolicy
+
+pub struct RateLimiter {
+  // private fields
+}
+pub async fn RateLimiter::acquire_async(Self, permits? : Int32) -> Bool noraise
+pub fn RateLimiter::new(RateLimitPolicy, clock? : @Concurrent.Clock) -> Self
+pub fn RateLimiter::retry_after_ms(Self, permits? : Int32) -> Int64
+pub fn RateLimiter::try_acquire(Self, permits? : Int32) -> Bool
+pub async fn[A, E] RateLimiter::with_limit(Self, async () -> @Concurrent.Outcome[A, E], permits? : Int32) -> @Concurrent.Outcome[A, E] noraise
+
+pub struct RequestResolver[K, V, E] {
+  // private fields
+}
+pub fn[K, V, E] RequestResolver::batch_count(Self[K, V, E]) -> Int32
+pub fn[K, V, E] RequestResolver::in_flight_count(Self[K, V, E]) -> Int32
+pub fn[K : Eq + Hash, V, E] RequestResolver::new(batch_window_ms~ : Int32, max_batch_size~ : Int32, async (ArrayView[K]) -> @Concurrent.Outcome[Map[K, V], E]) -> Self[K, V, E]
+pub async fn[K : Eq + Hash, V, E] RequestResolver::request(Self[K, V, E], K) -> @Concurrent.Exit[V, E] noraise
+pub async fn[K : Eq + Hash, V, E] RequestResolver::request_all(Self[K, V, E], ArrayView[K]) -> Array[@Concurrent.Exit[V, E]] noraise
+
+// Type aliases
+
+// Traits
