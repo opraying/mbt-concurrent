@@ -579,3 +579,147 @@ async test "Cache LRU eviction, TTL expiration, refresh, 20-fiber singleflight, 
     @Concurrent.Outcome::Success(@State.CacheEither::Hit("loaded:shared")),
   )
 }
+
+///|
+async test "Queue take_between wakes on Closing when last parked offerer cancels" {
+  let q : @State.Queue[Int32, String] = @State.Queue::bounded(4)
+  assert_eq(q.offer_all([1, 2, 3, 4][:]), [])
+  let batch : @State.Ref[@State.QueueItem[Array[Int32], String]] = @State.Ref::new(
+    @State.QueueItem::Done,
+  )
+  @async.with_task_group(group => {
+    // Park an offerer on the full queue, then transition to Closing via end().
+    let parked_offer = group.spawn(allow_failure=true, () => q.offer(5))
+    @async.pause()
+    assert_eq(q.pending_offerers(), 1)
+    assert_true(q.end())
+    // Drain 3 items so 1 item ([4]) remains buffered while parked_offer is still in offerers.
+    assert_eq(q.take_up_to(3), [1, 2, 3])
+    // Spawn take_between(3, 4) which parks because messages.length() == 1 < 3 and offerers is non-empty.
+    group.spawn_bg(() => batch.set(q.take_between(3, 4)))
+    // Cancel the parked offerer before it commits; its defer must wake take_between!
+    parked_offer.cancel()
+    let _ = parked_offer.wait() catch { _ => false }
+  })
+  assert_eq(batch.get(), @State.QueueItem::Value([4]))
+  assert_eq(q.take(), @State.QueueItem::Done)
+  assert_true(q.is_shutdown())
+  assert_eq(q.pending_takers(), 0)
+  assert_eq(q.pending_offerers(), 0)
+
+  // Also verify when the last parked offerer commits in Closing state leaving < min items.
+  let q2 : @State.Queue[Int32, String] = @State.Queue::bounded(4)
+  assert_eq(q2.offer_all([1, 2, 3, 4][:]), [])
+  let batch2 : @State.Ref[@State.QueueItem[Array[Int32], String]] = @State.Ref::new(
+    @State.QueueItem::Done,
+  )
+  @async.with_task_group(group => {
+    group.spawn_bg(() => ignore(q2.offer(5)))
+    @async.pause()
+    assert_eq(q2.pending_offerers(), 1)
+    assert_true(q2.end())
+    assert_eq(q2.take_up_to(3), [1, 2, 3])
+    group.spawn_bg(() => batch2.set(q2.take_between(3, 4)))
+  })
+  assert_eq(batch2.get(), @State.QueueItem::Value([4, 5]))
+  assert_eq(q2.take(), @State.QueueItem::Done)
+  assert_true(q2.is_shutdown())
+}
+
+///|
+async test "AsyncPool cancellation during pop_fresh_idle returns fresh item to idle without leak" {
+  let clock = @Concurrent.Clock::fake(start_ms=1000L)
+  let next_id = @State.Ref::new(1)
+  let destroyed : Array[Int32] = []
+  let pool : @State.AsyncPool[Int32, String] = @State.AsyncPool::new(
+    min_size=0,
+    max_size=2,
+    idle_ttl_ms=100L,
+    clock=Some(clock),
+    acquire=() => {
+      @Concurrent.Outcome::Success(next_id.get_and_update(x => x + 1))
+    },
+    destroy=item => {
+      @async.sleep(25)
+      destroyed.push(item)
+    },
+  )
+  // Acquire two items in separate scopes so item 1 becomes idle at t=1000 and item 2 at t=1080.
+  let s1 = @Async.AsyncScope::new()
+  let s2 = @Async.AsyncScope::new()
+  assert_eq(pool.get_scoped(s1), @Concurrent.Outcome::Success(1))
+  assert_eq(pool.get_scoped(s2), @Concurrent.Outcome::Success(2))
+  ignore(s1.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  clock.advance_ms(80L)
+  ignore(s2.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  // At t=1120: item 1 is expired (120 >= 100), item 2 is fresh (40 < 100).
+  clock.advance_ms(40L)
+  let body_ran = @State.Ref::new(false)
+  let outcome : @State.Ref[@Concurrent.Outcome[Int32, String]] = @State.Ref::new(
+    @Concurrent.Outcome::Failure("unset"),
+  )
+  @async.with_task_group(group => {
+    let borrower = group.spawn(allow_failure=true, () => {
+      pool.with_item(item => {
+        body_ran.set(true)
+        @Concurrent.Outcome::Success(item)
+      })
+    })
+    @async.sleep(5)
+    // Cancel while pop_fresh_idle is suspended destroying expired item 1.
+    borrower.cancel()
+    outcome.set(
+      borrower.wait() catch {
+        _ => @Concurrent.Outcome::Interrupted(UserRequested("task cancelled"))
+      },
+    )
+  })
+  assert_false(body_ran.get())
+  assert_true(outcome.get().is_interrupted())
+  assert_eq(destroyed, [1])
+  assert_eq(pool.stats().in_use, 0)
+  assert_eq(pool.stats().idle, 1)
+  // Fresh item 2 was returned to idle and can be borrowed cleanly by the next caller.
+  let reused : @Concurrent.Outcome[Int32, String] = pool.with_item(item => {
+    @Concurrent.Outcome::Success(item)
+  })
+  assert_eq(reused, @Concurrent.Outcome::Success(2))
+}
+
+///|
+async test "Cache refresh invalidated concurrently does not write stale value back" {
+  let cache : @State.Cache[String, String, String] = @State.Cache::new(
+    capacity=4,
+    lookup=k => {
+      @async.sleep(25)
+      @Concurrent.Outcome::Success("refreshed:\{k}")
+    },
+  )
+  cache.set("k1", "old1")
+  cache.set("k2", "old2")
+
+  // 1. invalidate(key) during in-flight refresh(key) suppresses stale write-back.
+  let r1 : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::new(
+    @Concurrent.Outcome::Failure("unset"),
+  )
+  @async.with_task_group(group => {
+    group.spawn_bg(() => r1.set(cache.refresh("k1")))
+    @async.sleep(5)
+    assert_true(cache.invalidate("k1"))
+  })
+  assert_eq(r1.get(), @Concurrent.Outcome::Success("refreshed:k1"))
+  assert_false(cache.contains("k1"))
+
+  // 2. invalidate_all() during in-flight refresh(key) also suppresses stale write-back.
+  let r2 : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::new(
+    @Concurrent.Outcome::Failure("unset"),
+  )
+  @async.with_task_group(group => {
+    group.spawn_bg(() => r2.set(cache.refresh("k2")))
+    @async.sleep(5)
+    cache.invalidate_all()
+  })
+  assert_eq(r2.get(), @Concurrent.Outcome::Success("refreshed:k2"))
+  assert_false(cache.contains("k2"))
+  assert_eq(cache.size(), 0)
+}

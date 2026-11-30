@@ -369,9 +369,21 @@ async fn[A, E] AsyncPool::acquire_lease(
             Shutdown("async pool shutdown"),
           )
         }
+        if @async.is_being_cancelled() {
+          self.idle.push_back({ item, idle_since_ms: self.now_ms(), })
+          self.wake_waiters()
+          return @Concurrent.Outcome::Interrupted(
+            UserRequested("async pool acquire cancelled"),
+          )
+        }
         return @Concurrent.Outcome::Success(self.checkout_item(item))
       }
       None => ()
+    }
+    if @async.is_being_cancelled() {
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("async pool acquire cancelled"),
+      )
     }
     if self.closed {
       return @Concurrent.Outcome::Interrupted(Shutdown("async pool shutdown"))
@@ -413,9 +425,25 @@ async fn[A, E] AsyncPool::acquire_lease(
                 ),
               )
             }
+            if @async.is_being_cancelled() {
+              self.idle.push_back({ item, idle_since_ms: self.now_ms(), })
+              self.wake_waiters()
+              break Some(
+                @Concurrent.Outcome::Interrupted(
+                  UserRequested("async pool acquire cancelled"),
+                ),
+              )
+            }
             break Some(@Concurrent.Outcome::Success(self.checkout_item(item)))
           }
           None => ()
+        }
+        if @async.is_being_cancelled() {
+          break Some(
+            @Concurrent.Outcome::Interrupted(
+              UserRequested("async pool acquire cancelled"),
+            ),
+          )
         }
         if self.closed {
           break Some(
@@ -528,7 +556,9 @@ pub async fn[A, E] AsyncPool::get_scoped(
     Defect(d) => return @Concurrent.Outcome::Defect(d)
   }
   if scope.is_closed() {
-    self.release_lease(lease.id)
+    @async.protect_from_cancel(() => self.release_lease(lease.id)) catch {
+      _ => ()
+    }
     return @Concurrent.Outcome::Defect({
       message: "async scope closed while acquiring from pool",
       location: "AsyncPool::get_scoped",
@@ -541,7 +571,9 @@ pub async fn[A, E] AsyncPool::get_scoped(
     }) {
     Ok(_) => @Concurrent.Outcome::Success(lease.item)
     Err(msg) => {
-      self.release_lease(lease.id)
+      @async.protect_from_cancel(() => self.release_lease(lease.id)) catch {
+        _ => ()
+      }
       @Concurrent.Outcome::Defect({
         message: msg,
         location: "AsyncPool::get_scoped",
@@ -709,6 +741,12 @@ priv struct InFlightEntry[V, E] {
 }
 
 ///|
+priv struct RefreshToken {
+  id : UInt64
+  mut invalidated : Bool
+}
+
+///|
 let next_flight_id_counter : Ref[UInt64] = Ref::new(1UL)
 
 ///|
@@ -731,6 +769,8 @@ pub struct Cache[K, V, E] {
   priv mut head : Int32
   priv mut tail : Int32
   priv in_flight : Map[K, InFlightEntry[V, E]]
+  priv active_refreshes : Map[K, Array[RefreshToken]]
+  priv mut invalidation_epoch : UInt64
   priv mut hits : Int64
   priv mut misses : Int64
   priv mut evictions : Int64
@@ -758,6 +798,8 @@ pub fn[K : Eq + Hash, V, E] Cache::new(
     head: -1,
     tail: -1,
     in_flight: Map([]),
+    active_refreshes: Map([]),
+    invalidation_epoch: 0UL,
     hits: 0L,
     misses: 0L,
     evictions: 0L,
@@ -995,8 +1037,8 @@ pub fn[K : Eq + Hash, V, E] Cache::size(self : Cache[K, V, E]) -> Int32 {
 }
 
 ///|
-/// Invalidate `key` from the cache (and detach any active in-flight lookup so stale
-/// results will not be written back, while still allowing existing waiters to settle).
+/// Invalidate `key` from the cache (and detach any active in-flight lookup or refresh
+/// so stale results will not be written back, while still allowing existing waiters to settle).
 /// Returns `true` if a cached entry was removed.
 pub fn[K : Eq + Hash, V, E] Cache::invalidate(
   self : Cache[K, V, E],
@@ -1005,6 +1047,11 @@ pub fn[K : Eq + Hash, V, E] Cache::invalidate(
   if self.in_flight.get(key) is Some(flight) {
     flight.invalidated = true
     ignore(self.in_flight.remove(key))
+  }
+  if self.active_refreshes.get(key) is Some(tokens) {
+    for t in tokens {
+      t.invalidated = true
+    }
   }
   match self.index_by_key.get(key) {
     Some(idx) => {
@@ -1016,11 +1063,17 @@ pub fn[K : Eq + Hash, V, E] Cache::invalidate(
 }
 
 ///|
-/// Clear all cached entries and detach all active in-flight lookups so their results
-/// are not cached upon completion (while still letting awaiting fibers settle safely).
+/// Clear all cached entries and detach all active in-flight lookups and refreshes so their
+/// stale results are not cached upon completion (while still letting awaiting fibers settle safely).
 pub fn[K, V, E] Cache::invalidate_all(self : Cache[K, V, E]) -> Unit {
+  self.invalidation_epoch = self.invalidation_epoch + 1UL
   self.in_flight.each((_k, flight) => flight.invalidated = true)
   self.in_flight.clear()
+  self.active_refreshes.each((_k, tokens) => {
+    for t in tokens {
+      t.invalidated = true
+    }
+  })
   self.index_by_key.clear()
   self.slots.clear()
   self.free_slots.clear()
@@ -1143,8 +1196,32 @@ pub async fn[K : Eq + Hash, V, E] Cache::get(
 }
 
 ///|
+fn[K : Eq + Hash, V, E] Cache::remove_refresh_token(
+  self : Cache[K, V, E],
+  key : K,
+  token_id : UInt64,
+) -> Unit {
+  match self.active_refreshes.get(key) {
+    None => ()
+    Some(tokens) => {
+      for i in 0..<tokens.length() {
+        if tokens[i].id == token_id {
+          ignore(tokens.remove(i))
+          break
+        }
+      }
+      if tokens.is_empty() {
+        ignore(self.active_refreshes.remove(key))
+      }
+    }
+  }
+}
+
+///|
 /// Force a fresh lookup for `key` without removing any existing cached value until the
 /// new value succeeds, then update the cache entry and refresh its TTL.
+/// If `invalidate(key)` or `invalidate_all()` occurs while the refresh is in-flight,
+/// the stale refresh result is NOT written back to the cache.
 pub async fn[K : Eq + Hash, V, E] Cache::refresh(
   self : Cache[K, V, E],
   key : K,
@@ -1154,6 +1231,13 @@ pub async fn[K : Eq + Hash, V, E] Cache::refresh(
       UserRequested("cache refresh cancelled"),
     )
   }
+  let start_epoch = self.invalidation_epoch
+  let token : RefreshToken = { id: next_flight_id(), invalidated: false, }
+  match self.active_refreshes.get(key) {
+    Some(tokens) => tokens.push(token)
+    None => self.active_refreshes[key] = [token]
+  }
+  defer self.remove_refresh_token(key, token.id)
   let res : @Concurrent.Outcome[V, E] = @async.protect_from_cancel(() => {
     (self.lookup)(key)
   }) catch {
@@ -1163,7 +1247,9 @@ pub async fn[K : Eq + Hash, V, E] Cache::refresh(
         location: "Cache::refresh",
       })
   }
-  if res is Success(v) {
+  if res is Success(v) &&
+    !token.invalidated &&
+    self.invalidation_epoch == start_epoch {
     self.put_lru(key, v)
   }
   if @async.is_being_cancelled() {

@@ -333,12 +333,16 @@ fn[A, E] Queue::wake_offerers(self : Queue[A, E]) -> Unit {
 
 ///|
 fn[A, E] Queue::check_closing_to_done(self : Queue[A, E]) -> Unit {
-  if self.state is Closing(term) &&
-    self.messages.is_empty() &&
-    self.offerers.is_empty() {
-    self.state = Closed(term)
-    self.wake_takers()
-    self.shutdown_cond.broadcast()
+  if self.state is Closing(term) && self.offerers.is_empty() {
+    if self.messages.is_empty() {
+      self.state = Closed(term)
+      self.wake_takers()
+      self.shutdown_cond.broadcast()
+    } else {
+      // Last parked offerer exited while Closing with buffered items remaining:
+      // wake parked take_between waiters so they can drain the partial batch.
+      self.wake_takers()
+    }
   }
 }
 
@@ -469,7 +473,7 @@ pub async fn[A, E] Queue::offer(self : Queue[A, E], item : A) -> Bool noraise {
     self.check_closing_to_done()
   }
   for ;; {
-    if self.state is Closed(_) {
+    if @async.is_being_cancelled() || self.state is Closed(_) {
       return false
     }
     let eff_cap = self.effective_capacity()
@@ -570,7 +574,7 @@ pub async fn[A, E] Queue::offer_all(
         self.check_closing_to_done()
       }
       for ;; {
-        if self.state is Closed(_) {
+        if @async.is_being_cancelled() || self.state is Closed(_) {
           return items[idx:].to_owned()
         }
         let mut pushed = false
