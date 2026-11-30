@@ -329,4 +329,19 @@ async test "Supervisor tracks active/completed counts and handles cancellation s
   assert_eq(sup.completed_count(), 41)
   assert_eq(started.length(), 41)
   assert_eq(ended.length(), 41)
+  // Verify every cancelled task reported ExitStatus::Interrupted (never Defected).
+  let mut interrupted_ends = 0
+  let mut succeeded_ends = 0
+  for entry in ended {
+    let (name, status) = entry
+    if name.has_prefix("cancel-") {
+      assert_true(status is Interrupted(_))
+      interrupted_ends = interrupted_ends + 1
+    } else {
+      assert_true(status is Succeeded)
+      succeeded_ends = succeeded_ends + 1
+    }
+  }
+  assert_eq(interrupted_ends, 20)
+  assert_eq(succeeded_ends, 21)
 }

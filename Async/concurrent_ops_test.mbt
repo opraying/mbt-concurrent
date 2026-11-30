@@ -307,3 +307,223 @@ async test "AsyncClock virtual time runs 10-minute sleeps in 0ms and leaks 0 wai
   })
   assert_eq(tc.pending_count(), 0)
 }
+
+///|
+async test "external cancellation returns Interrupted (never Defect) across all concurrent ops" {
+  // 1. for_each_concurrent (Bounded)
+  let fe_out : Ref[@Concurrent.Outcome[Array[Int32], String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let t = group.spawn(allow_failure=true, () => {
+      fe_out.val = Some(
+        @Async.for_each_concurrent([1, 2, 3, 4][:], concurrency=Bounded(2), (
+          x,
+          _i,
+        ) => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(x)
+        }),
+      )
+    })
+    @async.sleep(10)
+    t.cancel()
+    ignore(t.wait() catch { _ => () })
+  })
+  match fe_out.val {
+    Some(out) => {
+      assert_true(out.is_interrupted())
+      assert_false(out.is_defect())
+    }
+    None => fail("expected for_each_concurrent outcome")
+  }
+
+  // 2. for_each_discard_concurrent (Bounded)
+  let fed_out : Ref[@Concurrent.Outcome[Unit, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let t = group.spawn(allow_failure=true, () => {
+      fed_out.val = Some(
+        @Async.for_each_discard_concurrent(
+          [1, 2, 3, 4][:],
+          concurrency=Bounded(2),
+          (_x, _i) => {
+            @async.sleep(500)
+            @Concurrent.Outcome::Success(())
+          },
+        ),
+      )
+    })
+    @async.sleep(10)
+    t.cancel()
+    ignore(t.wait() catch { _ => () })
+  })
+  match fed_out.val {
+    Some(out) => {
+      assert_true(out.is_interrupted())
+      assert_false(out.is_defect())
+    }
+    None => fail("expected for_each_discard_concurrent outcome")
+  }
+
+  // 3. all_validate (Bounded)
+  let av_out : Ref[@Concurrent.Exit[Array[Int32], String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let t = group.spawn(allow_failure=true, () => {
+      let tasks : Array[async () -> @Concurrent.Outcome[Int32, String]] = [
+        () => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(1)
+        },
+        () => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(2)
+        },
+      ]
+      av_out.val = Some(@Async.all_validate(tasks[:], concurrency=Bounded(2)))
+    })
+    @async.sleep(10)
+    t.cancel()
+    ignore(t.wait() catch { _ => () })
+  })
+  match av_out.val {
+    Some(ExitFailure(cause)) => {
+      assert_true(cause.has_interrupt())
+      assert_eq(cause.all_defects().length(), 0)
+    }
+    _ => fail("expected ExitFailure with interrupt and 0 defects")
+  }
+
+  // 4. partition_concurrent (Bounded)
+  let part_causes : Ref[Array[@Concurrent.Cause[String]]?] = { val: None, }
+  @async.with_task_group(group => {
+    let t = group.spawn(allow_failure=true, () => {
+      let (_oks, cs) = @Async.partition_concurrent(
+        [1, 2][:],
+        concurrency=Bounded(2),
+        (x, _i) => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(x)
+        },
+      )
+      part_causes.val = Some(cs)
+    })
+    @async.sleep(10)
+    t.cancel()
+    ignore(t.wait() catch { _ => () })
+  })
+  match part_causes.val {
+    Some(cs) => {
+      assert_true(cs.length() > 0)
+      for c in cs {
+        assert_true(c.has_interrupt())
+        assert_eq(c.all_defects().length(), 0)
+      }
+    }
+    None => fail("expected partition_concurrent causes")
+  }
+
+  // 5. race_all
+  let ra_out : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let t = group.spawn(allow_failure=true, () => {
+      let racers : Array[async () -> @Concurrent.Outcome[Int32, String]] = [
+        () => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(1)
+        },
+        () => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(2)
+        },
+      ]
+      ra_out.val = Some(@Async.race_all(racers[:]))
+    })
+    @async.sleep(10)
+    t.cancel()
+    ignore(t.wait() catch { _ => () })
+  })
+  match ra_out.val {
+    Some(out) => {
+      assert_true(out.is_interrupted())
+      assert_false(out.is_defect())
+    }
+    None => fail("expected race_all outcome")
+  }
+
+  // 6. race_first
+  let rf_out : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let t = group.spawn(allow_failure=true, () => {
+      let racers : Array[async () -> @Concurrent.Outcome[Int32, String]] = [
+        () => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(1)
+        },
+        () => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(2)
+        },
+      ]
+      rf_out.val = Some(@Async.race_first(racers[:]))
+    })
+    @async.sleep(10)
+    t.cancel()
+    ignore(t.wait() catch { _ => () })
+  })
+  match rf_out.val {
+    Some(out) => {
+      assert_true(out.is_interrupted())
+      assert_false(out.is_defect())
+    }
+    None => fail("expected race_first outcome")
+  }
+
+  // 7. timeout_outcome external cancel (before timeout fires) -> UserRequested Interrupted, never Defect
+  let to_out : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let t = group.spawn(allow_failure=true, () => {
+      to_out.val = Some(
+        @Async.timeout_outcome(500, () => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(1)
+        }),
+      )
+    })
+    @async.sleep(10)
+    t.cancel()
+    ignore(t.wait() catch { _ => () })
+  })
+  match to_out.val {
+    Some(out) => {
+      assert_true(out.is_interrupted())
+      assert_false(out.is_defect())
+      assert_true(out.cancel_reason() is Some(UserRequested(_)))
+    }
+    None => fail("expected timeout_outcome outcome")
+  }
+
+  // 8. AsyncClock::timeout_outcome external cancel -> UserRequested Interrupted, never Defect
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = @Async.AsyncClock::from_test_clock(tc)
+  let vto_out : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    let t = group.spawn(allow_failure=true, () => {
+      vto_out.val = Some(
+        clock.timeout_outcome(@Concurrent.Duration::seconds(10L), () => {
+          @async.sleep(500)
+          @Concurrent.Outcome::Success(1)
+        }),
+      )
+    })
+    @async.sleep(10)
+    t.cancel()
+    ignore(t.wait() catch { _ => () })
+  })
+  match vto_out.val {
+    Some(out) => {
+      assert_true(out.is_interrupted())
+      assert_false(out.is_defect())
+      assert_true(out.cancel_reason() is Some(UserRequested(_)))
+    }
+    None => fail("expected AsyncClock::timeout_outcome outcome")
+  }
+  assert_eq(tc.pending_count(), 0)
+}

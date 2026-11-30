@@ -1,6 +1,26 @@
 /// - **Overlay**: raii-async — Cancellation-safe async reference-counted resources (`AsyncRcRef`, singleflight `AsyncRcMap`, `ScopedRef`, and `Supervisor`).
 
 ///|
+async fn close_scope_protected(
+  scope : AsyncScope,
+  exit : @Concurrent.ExitStatus,
+  cleanup_timeout_ms : Int32,
+) -> Array[@Concurrent.CleanupFailure] noraise {
+  @async.protect_from_cancel(() => {
+    scope.close_sequential(exit, cleanup_timeout_ms)
+  }) catch {
+    err =>
+      [
+        {
+          resource: "AsyncScope",
+          message: "protected scope close raised: \{@debug.to_string(err)}",
+          timed_out: false,
+        },
+      ]
+  }
+}
+
+///|
 priv struct RcSlot[A, E] {
   generation : UInt64
   deferred : Deferred[A, E]
@@ -136,7 +156,8 @@ pub async fn[A, E] AsyncRcRef::evict_expired(
               self.slot = None
               slot.closed = true
               ignore(
-                slot.owner_scope.close_sequential(
+                close_scope_protected(
+                  slot.owner_scope,
                   Succeeded,
                   self.cleanup_timeout_ms,
                 ),
@@ -201,6 +222,17 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
     })
   }
   ignore(self.evict_expired())
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncRcRef::get_scoped cancelled after evict"),
+    )
+  }
+  if scope.is_closed() {
+    return @Concurrent.Outcome::Defect({
+      message: "cannot borrow AsyncRcRef: caller scope closed during evict",
+      location: "AsyncRcRef::get_scoped",
+    })
+  }
   match self.slot {
     Some(slot) =>
       if !slot.invalidated && !slot.closed {
@@ -280,6 +312,22 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
     closed: false,
   }
   self.slot = Some(slot)
+  let mut settled = false
+  defer (if !settled {
+    slot.closed = true
+    match self.slot {
+      Some(cur) => if cur.generation == slot.generation { self.slot = None }
+      None => ()
+    }
+    ignore(
+      slot.deferred.interrupt(
+        UserRequested("AsyncRcRef leader aborted abnormally"),
+      ),
+    )
+    if slot.ref_count > 0 {
+      slot.ref_count = slot.ref_count - 1
+    }
+  })
   let acquired : @Concurrent.Outcome[A, E] = @async.protect_from_cancel(() => {
     (self.acquire)(slot.owner_scope)
   }) catch {
@@ -292,6 +340,7 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
   match acquired {
     Success(v) => {
       slot.ready_value = Some(v)
+      settled = true
       ignore(slot.deferred.succeed(v))
       if @async.is_being_cancelled() {
         self.release_slot(slot)
@@ -321,11 +370,13 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
         None => ()
       }
       ignore(
-        slot.owner_scope.close_sequential(
+        close_scope_protected(
+          slot.owner_scope,
           other.exit_status(),
           self.cleanup_timeout_ms,
         ),
       )
+      settled = true
       ignore(slot.deferred.complete(@Concurrent.Exit::from_outcome(other)))
       if slot.ref_count > 0 {
         slot.ref_count = slot.ref_count - 1
@@ -495,7 +546,11 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_expired(
     if !slot.closed {
       slot.closed = true
       ignore(
-        slot.owner_scope.close_sequential(Succeeded, self.cleanup_timeout_ms),
+        close_scope_protected(
+          slot.owner_scope,
+          Succeeded,
+          self.cleanup_timeout_ms,
+        ),
       )
     }
   }
@@ -548,7 +603,11 @@ pub async fn[K, A, E] AsyncRcMap::invalidate_all(
     if slot.ref_count == 0 && slot.ready_value is Some(_) && !slot.closed {
       slot.closed = true
       ignore(
-        slot.owner_scope.close_sequential(Succeeded, self.cleanup_timeout_ms),
+        close_scope_protected(
+          slot.owner_scope,
+          Succeeded,
+          self.cleanup_timeout_ms,
+        ),
       )
     }
   }
@@ -575,6 +634,17 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
     })
   }
   ignore(self.evict_expired())
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncRcMap::get_scoped cancelled after evict"),
+    )
+  }
+  if scope.is_closed() {
+    return @Concurrent.Outcome::Defect({
+      message: "cannot borrow AsyncRcMap entry: caller scope closed during evict",
+      location: "AsyncRcMap::get_scoped",
+    })
+  }
   match self.entries.get(key) {
     Some(slot) =>
       if !slot.invalidated && !slot.closed {
@@ -651,6 +721,25 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
     closed: false,
   }
   self.entries[key] = slot
+  let mut settled = false
+  defer (if !settled {
+    slot.closed = true
+    match self.entries.get(key) {
+      Some(cur) =>
+        if cur.generation == slot.generation {
+          ignore(self.entries.remove(key))
+        }
+      None => ()
+    }
+    ignore(
+      slot.deferred.interrupt(
+        UserRequested("AsyncRcMap leader aborted abnormally"),
+      ),
+    )
+    if slot.ref_count > 0 {
+      slot.ref_count = slot.ref_count - 1
+    }
+  })
   let acquired : @Concurrent.Outcome[A, E] = @async.protect_from_cancel(() => {
     (self.acquire)(key, slot.owner_scope)
   }) catch {
@@ -663,6 +752,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
   match acquired {
     Success(v) => {
       slot.ready_value = Some(v)
+      settled = true
       ignore(slot.deferred.succeed(v))
       if @async.is_being_cancelled() {
         self.release_entry(key, slot)
@@ -695,11 +785,13 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
         None => ()
       }
       ignore(
-        slot.owner_scope.close_sequential(
+        close_scope_protected(
+          slot.owner_scope,
           other.exit_status(),
           self.cleanup_timeout_ms,
         ),
       )
+      settled = true
       ignore(slot.deferred.complete(@Concurrent.Exit::from_outcome(other)))
       if slot.ref_count > 0 {
         slot.ref_count = slot.ref_count - 1
@@ -772,7 +864,7 @@ pub async fn[A, E] ScopedRef::from_acquire(
   let gen_scope = match ref_scope.fork() {
     Ok(s) => s
     Err(msg) => {
-      ignore(ref_scope.close_sequential(Failed(msg), cleanup_timeout_ms))
+      ignore(close_scope_protected(ref_scope, Failed(msg), cleanup_timeout_ms))
       return @Concurrent.Outcome::Defect({
         message: msg,
         location: "ScopedRef::from_acquire",
@@ -792,7 +884,8 @@ pub async fn[A, E] ScopedRef::from_acquire(
     Success(v) =>
       if ref_scope.is_closed() {
         ignore(
-          gen_scope.close_sequential(
+          close_scope_protected(
+            gen_scope,
             Interrupted(UserRequested("owner scope closed during acquire")),
             cleanup_timeout_ms,
           ),
@@ -811,7 +904,8 @@ pub async fn[A, E] ScopedRef::from_acquire(
         })
       }
     other => {
-      let cfs = ref_scope.close_sequential(
+      let cfs = close_scope_protected(
+        ref_scope,
         other.exit_status(),
         cleanup_timeout_ms,
       )
@@ -873,7 +967,8 @@ pub async fn[A, E] ScopedRef::set_async(
     Success(next_val) => {
       if self.ref_scope.is_closed() {
         ignore(
-          next_gen_scope.close_sequential(
+          close_scope_protected(
+            next_gen_scope,
             Interrupted(UserRequested("ScopedRef closed during set_async")),
             self.cleanup_timeout_ms,
           ),
@@ -885,14 +980,19 @@ pub async fn[A, E] ScopedRef::set_async(
       let old_scope = self.current_gen_scope
       self.current_gen_scope = next_gen_scope
       self.current_value = next_val
-      let cfs = old_scope.close_sequential(Succeeded, self.cleanup_timeout_ms)
+      let cfs = close_scope_protected(
+        old_scope,
+        Succeeded,
+        self.cleanup_timeout_ms,
+      )
       @Concurrent.Outcome::Success(next_val).attach_cleanup_failures(
         cfs[:],
         location="ScopedRef::set_async",
       )
     }
     other => {
-      let cfs = next_gen_scope.close_sequential(
+      let cfs = close_scope_protected(
+        next_gen_scope,
         other.exit_status(),
         self.cleanup_timeout_ms,
       )
@@ -906,7 +1006,7 @@ pub async fn[A, E] ScopedRef::set_async(
 pub async fn[A, E] ScopedRef::close(
   self : ScopedRef[A, E],
 ) -> Array[@Concurrent.CleanupFailure] noraise {
-  self.ref_scope.close_sequential(Succeeded, self.cleanup_timeout_ms)
+  close_scope_protected(self.ref_scope, Succeeded, self.cleanup_timeout_ms)
 }
 
 ///|
@@ -1041,12 +1141,21 @@ pub fn[A, E] Supervisor::spawn_supervised(
       ),
     }
     defer self.on_end(name, exit_ref.val)
-    let out = body() catch {
-      err =>
-        @Concurrent.Outcome::Defect({
-          message: "Supervisor::spawn_supervised raised: \{@debug.to_string(err)}",
-          location: "Supervisor::spawn_supervised",
-        })
+    let out : @Concurrent.Outcome[A, E] = match
+      (@async.handle_cancellation(() => body()) catch {
+        err =>
+          Some(
+            @Concurrent.Outcome::Defect({
+              message: "Supervisor::spawn_supervised raised: \{@debug.to_string(err)}",
+              location: "Supervisor::spawn_supervised",
+            }),
+          )
+      }) {
+      Some(o) => o
+      None =>
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("supervised task cancelled"),
+        )
     }
     exit_ref.val = out.exit_status()
     out
