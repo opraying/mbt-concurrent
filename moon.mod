@@ -1,10 +1,11 @@
-// Pure-MoonBit Effect-v4-grade structured concurrency, lossless Cause/Exit/Outcome,
-// exit-aware Scope/AsyncScope, optimistic STM, Schedule, TestClock, Pool/RcMap, and
-// isolated moonbitlang/core/async synchronization & dynamic fiber supervision.
+// Pure-MoonBit Effect-v4-grade 9-package concurrency SDK: lossless Cause/Exit/Outcome,
+// Duration, exit-aware Scope/AsyncScope, 10-container STM, stateful StepSchedule & Cron,
+// Queue/PubSub/AsyncPool/Cache, scoped Stream/Sink, CircuitBreaker/RateLimiter/RequestResolver,
+// Observe (Logger/Tracer/Metric), and zero-FFI Universal-Slot Layer/Context DI.
 
 name = "opraying/concurrent"
 
-version = "0.1.0"
+version = "0.2.0"
 
 repository = "https://github.com/opraying/mbt-concurrent"
 
@@ -18,8 +19,10 @@ keywords = [
   "stm",
   "scope",
   "schedule",
-  "semaphore",
-  "pubsub",
+  "stream",
+  "cache",
+  "resilience",
+  "layer",
   "effect",
   "moonbit",
 ]
@@ -28,7 +31,7 @@ preferred_target = "native"
 
 supported_targets = "native+js"
 
-description = "Pure-MoonBit Effect-v4-style structured concurrency: lossless Cause/Outcome, exit-aware Scope/AsyncScope, optimistic STM, Schedule, TestClock, Pool, Deferred, Latch, MultiSemaphore, PubSub, SynchronizedRef, and dynamic fiber supervision"
+description = "Pure-MoonBit Effect-v4-grade 9-package concurrency SDK (native+js, zero FFI): Concurrent, Stm, Async, Schedule, State, Stream, Resilience, Observe, and Layer"
 
 import {
 }

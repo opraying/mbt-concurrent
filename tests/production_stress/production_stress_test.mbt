@@ -1,0 +1,475 @@
+///|
+async test "stress: 5000-item for_each_concurrent Bounded(16) with zero fiber explosion" {
+  let n = 5000
+  let items : Array[Int32] = Array(capacity=n)
+  for i in 0..<n {
+    items.push(i)
+  }
+  let in_flight : Ref[Int32] = { val: 0, }
+  let peak_in_flight : Ref[Int32] = { val: 0, }
+  let out : @Concurrent.Outcome[Array[Int32], String] = @Async.for_each_concurrent(
+    items[:],
+    concurrency=@Async.Concurrency::Bounded(16),
+    (x, idx) => {
+      in_flight.val = in_flight.val + 1
+      if in_flight.val > peak_in_flight.val {
+        peak_in_flight.val = in_flight.val
+      }
+      if idx % 32 == 0 {
+        @async.pause()
+      }
+      in_flight.val = in_flight.val - 1
+      @Concurrent.Outcome::Success(x * 2 + 1)
+    },
+  )
+  match out {
+    @Concurrent.Outcome::Success(results) => {
+      assert_eq(results.length(), n)
+      assert_eq(results[0], 1)
+      assert_eq(results[2500], 5001)
+      assert_eq(results[n - 1], (n - 1) * 2 + 1)
+    }
+    other => abort("expected Success for 5000-item bounded run, got: \{other}")
+  }
+  assert_eq(in_flight.val, 0)
+  assert_true(peak_in_flight.val >= 1 && peak_in_flight.val <= 16)
+}
+
+///|
+async test "stress: 1000-waiter cancellation storm retains 0 leaked waiters across Queue, MultiSemaphore, AsyncClock, Cache" {
+  let waves = 10
+  let per_wave = 100
+
+  // 1. State::Queue::take — 1,000 cancelled waiters -> 0 retained waiters
+  let q : @State.Queue[Int32, String] = @State.Queue::bounded(8)
+  for _ in 0..<waves {
+    @async.with_task_group(group => {
+      for _ in 0..<per_wave {
+        group.spawn_bg(() => ignore(q.take()))
+      }
+      @async.pause()
+      assert_eq(q.pending_takers(), per_wave)
+      group.return_immediately()
+    })
+    assert_eq(q.pending_takers(), 0)
+  }
+  assert_true(q.try_offer(777))
+  assert_eq(q.take(), @State.QueueItem::Value(777))
+
+  // 2. Async::MultiSemaphore::acquire — 1,000 cancelled waiters -> 0 ghost waiters
+  let sem = @Async.MultiSemaphore::new(1)
+  assert_true(sem.try_acquire(1))
+  assert_eq(sem.available_permits(), 0)
+  for _ in 0..<waves {
+    @async.with_task_group(group => {
+      for _ in 0..<per_wave {
+        group.spawn_bg(() => ignore(sem.acquire(1)))
+      }
+      @async.pause()
+      group.return_immediately()
+    })
+    assert_eq(sem.available_permits(), 0)
+  }
+  sem.release(1)
+  assert_eq(sem.available_permits(), 1)
+  assert_true(sem.try_acquire(1))
+  assert_eq(sem.available_permits(), 0)
+
+  // 3. Async::AsyncClock::sleep — 1,000 cancelled waiters -> 0 pending TestClock timers
+  let tc = @Concurrent.TestClock::new(start_ms=1000L)
+  let aclk = @Async.AsyncClock::from_test_clock(tc)
+  for _ in 0..<waves {
+    @async.with_task_group(group => {
+      for _ in 0..<per_wave {
+        group.spawn_bg(() => {
+          ignore(aclk.sleep(@Concurrent.Duration::seconds(60L)))
+        })
+      }
+      @async.pause()
+      assert_eq(tc.pending_count(), per_wave)
+      group.return_immediately()
+    })
+    assert_eq(tc.pending_count(), 0)
+  }
+  assert_eq(tc.adjust(60_000L), 0)
+
+  // 4. State::Cache::get — 1,000 cancelled singleflight follower waiters -> 0 in_flight retained
+  let lookup_calls : Ref[Int32] = { val: 0, }
+  let active_gate : Ref[@Async.Latch] = { val: @Async.Latch::new(), }
+  let cache : @State.Cache[String, Int32, String] = @State.Cache::new(
+    capacity=32,
+    lookup=k => {
+      lookup_calls.val = lookup_calls.val + 1
+      let _ = active_gate.val.when_open()
+      @Concurrent.Outcome::Success(k.length())
+    },
+  )
+  for w in 0..<waves {
+    let gate = @Async.Latch::new()
+    active_gate.val = gate
+    let key = "storm-\{w}"
+    @async.with_task_group(outer => {
+      let leader = outer.spawn(() => cache.get(key))
+      @async.pause()
+      assert_eq(cache.stats().in_flight, 1)
+      @async.with_task_group(inner => {
+        for _ in 0..<per_wave {
+          inner.spawn_bg(() => ignore(cache.get(key)))
+        }
+        @async.pause()
+        inner.return_immediately()
+      })
+      ignore(gate.open())
+      let leader_out = leader.wait()
+      assert_eq(leader_out, @Concurrent.Outcome::Success(key.length()))
+    })
+    assert_eq(cache.stats().in_flight, 0)
+  }
+  assert_eq(lookup_calls.val, waves)
+}
+
+///|
+priv struct AppConfig {
+  prefix : String
+}
+
+///|
+priv struct MetricsSvc {
+  registry : @Observe.MetricRegistry
+  processed : @Observe.Counter
+  latency : @Observe.Histogram
+}
+
+///|
+priv struct PipelineEnv {
+  config : AppConfig
+  metrics : MetricsSvc
+  tracer : @Observe.Tracer
+  logger : @Observe.Logger
+  log_sink : @Observe.InMemoryLogSink
+  pool : @State.AsyncPool[Int32, String]
+  cache : @State.Cache[Int32, String, String]
+  breaker : @Resilience.CircuitBreaker
+  limiter : @Resilience.RateLimiter
+  resolver : @Resilience.RequestResolver[Int32, Int32, String]
+}
+
+///|
+async test "e2e: 9-package production pipeline (Layer diamond DI + Cache + Pool + Resilience + Stream + Schedule + 10-container STM + Observe)" {
+  let clock = @Concurrent.Clock::fake(start_ms=10_000L)
+  let teardown_order : Array[String] = []
+  let config_builds : Ref[Int32] = { val: 0, }
+
+  let config_tag : @Layer.ServiceTag[AppConfig] = @Layer.ServiceTag::new(
+    "AppConfig",
+  )
+  let metrics_tag : @Layer.ServiceTag[MetricsSvc] = @Layer.ServiceTag::new(
+    "MetricsSvc",
+  )
+  let tracer_tag : @Layer.ServiceTag[@Observe.Tracer] = @Layer.ServiceTag::new(
+    "Tracer",
+  )
+  let env_tag : @Layer.ServiceTag[PipelineEnv] = @Layer.ServiceTag::new(
+    "PipelineEnv",
+  )
+
+  // Diamond root: AppConfig built once via MemoMap, shared by MetricsSvc and Tracer
+  let config_layer : @Layer.Layer[String] = @Layer.Layer::scoped(
+    config_tag,
+    _ctx => {
+      config_builds.val = config_builds.val + 1
+      @Concurrent.Outcome::Success({ prefix: "prod", })
+    },
+    (_cfg, _exit) => {
+      teardown_order.push("config")
+      Ok(())
+    },
+  )
+
+  let metrics_layer : @Layer.Layer[String] = @Layer.Layer::scoped(
+    metrics_tag,
+    ctx => {
+      let cfg = ctx.get(config_tag).unwrap()
+      let registry = @Observe.MetricRegistry::new()
+      let processed = registry.counter(
+        "\{cfg.prefix}_items_total",
+        description="Total processed pipeline items",
+      )
+      let latency = registry.histogram(
+        "\{cfg.prefix}_batch_ms",
+        [1.0, 5.0, 20.0][:],
+        description="Batch processing duration in ms",
+      )
+      @Concurrent.Outcome::Success({ registry, processed, latency, })
+    },
+    (_m, _exit) => {
+      teardown_order.push("metrics")
+      Ok(())
+    },
+  )
+
+  let tracer_layer : @Layer.Layer[String] = @Layer.Layer::scoped(
+    tracer_tag,
+    ctx => {
+      ignore(ctx.get(config_tag).unwrap())
+      @Concurrent.Outcome::Success(@Observe.Tracer::new(clock~))
+    },
+    (_t, _exit) => {
+      teardown_order.push("tracer")
+      Ok(())
+    },
+  )
+
+  let pool_created : Ref[Int32] = { val: 0, }
+  let pool_destroyed : Ref[Int32] = { val: 0, }
+  let cache_lookups : Ref[Int32] = { val: 0, }
+  let resolver_batches : Ref[Int32] = { val: 0, }
+
+  let env_layer : @Layer.Layer[String] = @Layer.Layer::scoped(
+    env_tag,
+    ctx => {
+      let config = ctx.get(config_tag).unwrap()
+      let metrics = ctx.get(metrics_tag).unwrap()
+      let tracer = ctx.get(tracer_tag).unwrap()
+      let (logger, log_sink) = @Observe.Logger::in_memory(
+        max_entries=64,
+        clock~,
+      )
+      let pool : @State.AsyncPool[Int32, String] = @State.AsyncPool::new(
+        max_size=4,
+        clock=Some(clock),
+        acquire=() => {
+          pool_created.val = pool_created.val + 1
+          @Concurrent.Outcome::Success(pool_created.val)
+        },
+        destroy=_conn => pool_destroyed.val = pool_destroyed.val + 1,
+      )
+      let cache : @State.Cache[Int32, String, String] = @State.Cache::new(
+        capacity=32,
+        clock=Some(clock),
+        lookup=k => {
+          cache_lookups.val = cache_lookups.val + 1
+          @async.pause()
+          @Concurrent.Outcome::Success("\{config.prefix}-\{k}")
+        },
+      )
+      let breaker = @Resilience.CircuitBreaker::new(
+        max_failures=3,
+        reset_timeout_ms=100L,
+        clock~,
+      )
+      let limiter = @Resilience.RateLimiter::new(
+        @Resilience.RateLimitPolicy::TokenBucket(
+          capacity=64,
+          refill_per_sec=1000.0,
+        ),
+        clock~,
+      )
+      let resolver : @Resilience.RequestResolver[Int32, Int32, String] = @Resilience.RequestResolver::new(
+        batch_window_ms=5,
+        max_batch_size=8,
+        keys => {
+          resolver_batches.val = resolver_batches.val + 1
+          let m : Map[Int32, Int32] = Map([])
+          for k in keys {
+            m[k] = k * 10
+          }
+          @Concurrent.Outcome::Success(m)
+        },
+      )
+      @Concurrent.Outcome::Success({
+        config,
+        metrics,
+        tracer,
+        logger,
+        log_sink,
+        pool,
+        cache,
+        breaker,
+        limiter,
+        resolver,
+      })
+    },
+    (env, _exit) => {
+      ignore(env.pool.shutdown())
+      teardown_order.push("env")
+      Ok(())
+    },
+  )
+
+  // Assemble diamond graph:
+  //   config_layer -> (metrics_layer + tracer_layer) -> env_layer
+  let mid_layer = metrics_layer
+    .provide_merge(config_layer)
+    .merge(tracer_layer.provide_merge(config_layer))
+  let full_layer = env_layer.provide(mid_layer)
+
+  let memo = @Layer.MemoMap::new()
+  let prom_out : Ref[String] = { val: "", }
+
+  let (run_out, cleanup_cause) = @Layer.with_layer(
+    full_layer,
+    ctx => {
+      let env = ctx.get(env_tag).unwrap()
+      assert_eq(env.config.prefix, "prod")
+
+      env.tracer.with_span_async("pipeline.run", span => {
+        env.logger.info("pipeline started", span~)
+
+        // A. Stream::grouped_within producing micro-batches
+        let batches_out : @Concurrent.Outcome[Array[Array[Int32]], String] = @Stream.Stream::range(
+            1, 10,
+          )
+          .grouped_within(4, 25)
+          .run_collect()
+        let batches = match batches_out {
+          @Concurrent.Outcome::Success(b) => b
+          other => abort("grouped_within failed: \{other}")
+        }
+        assert_eq(batches, [[1, 2, 3, 4], [5, 6, 7, 8], [9]])
+
+        // B. Cache singleflight + AsyncPool + CircuitBreaker + RateLimiter + RequestResolver + StepSchedule::retry
+        let flaky_attempts : Ref[Int32] = { val: 0, }
+        let sched = @Schedule.StepSchedule::exponential(1L, max_ms=5L).both(
+          @Schedule.StepSchedule::recurs(3),
+        )
+        let retry_out = @Schedule.retry(
+          sched,
+          () => {
+            flaky_attempts.val = flaky_attempts.val + 1
+            if flaky_attempts.val < 3 {
+              @Concurrent.Outcome::Failure("transient")
+            } else {
+              // Execute protected pipeline stage
+              let rate_out = env.limiter.with_limit(() => {
+                let cb_out = env.breaker.protect_async(() => {
+                  env.pool.with_item(conn => {
+                    assert_true(conn >= 1)
+                    // Coalesce 4 concurrent lookups on key 1 via Cache singleflight
+                    let sf = @Async.for_each_concurrent(
+                      [1, 1, 1, 1][:],
+                      concurrency=@Async.Concurrency::Bounded(4),
+                      (k, _i) => env.cache.get(k),
+                    )
+                    match sf {
+                      @Concurrent.Outcome::Success(vals) => {
+                        assert_eq(vals, ["prod-1", "prod-1", "prod-1", "prod-1"])
+                        let resolved = env.resolver.request_all([1, 2, 3, 2][:])
+                        let mut sum = 0
+                        for ex in resolved {
+                          match ex {
+                            @Concurrent.Exit::ExitSuccess(v) => sum = sum + v
+                            other => abort("resolver failed: \{other}")
+                          }
+                        }
+                        @Concurrent.Outcome::Success(sum)
+                      }
+                      other =>
+                        @Concurrent.Outcome::Failure("cache error: \{other}")
+                    }
+                  })
+                })
+                match cb_out {
+                  @Concurrent.Outcome::Success(v) =>
+                    @Concurrent.Outcome::Success(v)
+                  @Concurrent.Outcome::Failure(e) =>
+                    @Concurrent.Outcome::Failure("\{e}")
+                  @Concurrent.Outcome::Interrupted(r) =>
+                    @Concurrent.Outcome::Interrupted(r)
+                  @Concurrent.Outcome::Defect(d) =>
+                    @Concurrent.Outcome::Defect(d)
+                  @Concurrent.Outcome::FailureWithCleanup(e, cs) =>
+                    @Concurrent.Outcome::FailureWithCleanup("\{e}", cs)
+                  @Concurrent.Outcome::InterruptedWithCleanup(r, cs) =>
+                    @Concurrent.Outcome::InterruptedWithCleanup(r, cs)
+                }
+              })
+              rate_out
+            }
+          },
+          now_ms=() => clock.now_ms(),
+          sleep_ms=ms => {
+            clock.advance_ms(ms)
+            true
+          },
+        )
+        assert_eq(flaky_attempts.val, 3)
+        assert_eq(retry_out, @Concurrent.Outcome::Success(80)) // 10+20+30+20
+        assert_eq(cache_lookups.val, 1) // singleflight!
+        assert_true(resolver_batches.val >= 1)
+
+        // C. 10-container STM atomically transaction
+        let tx_ref : @Stm.TxRef[Int32] = @Stm.TxRef::new(0)
+        let tx_q : @Stm.TxQueue[Int32] = @Stm.TxQueue::new(4)
+        let tx_sem = @Stm.TxSemaphore::new(2)
+        let tx_def : @Stm.TxDeferred[String, String] = @Stm.TxDeferred::new()
+        let tx_map : @Stm.TxHashMap[String, Int32] = @Stm.TxHashMap::new()
+        let tx_set : @Stm.TxHashSet[String] = @Stm.TxHashSet::new()
+        let tx_chunk : @Stm.TxChunk[Int32] = @Stm.TxChunk::empty()
+        let tx_pq : @Stm.TxPriorityQueue[Int32] = @Stm.TxPriorityQueue::new((
+          a,
+          b,
+        ) => a.compare(b))
+        let tx_ps : @Stm.TxPubSub[String] = @Stm.TxPubSub::new()
+        let tx_lock = @Stm.TxReentrantLock::new()
+        let tx_subref : @Stm.TxSubscriptionRef[Int32] = @Stm.TxSubscriptionRef::new(
+          1,
+        )
+
+        let stm_out = @Async.atomically(tx => {
+          tx.set(tx_ref, 42)
+          let ok1 = tx_q.offer(tx, 7)
+          let ok2 = tx_sem.acquire(tx, 1)
+          let ok3 = tx_def.succeed(tx, "settled")
+          tx_map.set(tx, "total", 80)
+          let ok4 = tx_set.add(tx, "ok")
+          tx_chunk.append(tx, 9)
+          tx_pq.offer(tx, 5)
+          tx_pq.offer(tx, 1)
+          let sub = tx_ps.subscribe(tx)
+          let ok5 = tx_ps.publish(tx, "evt")
+          let got_evt = sub.try_recv(tx) == Some("evt")
+          let ok6 = tx_lock.try_acquire_write(tx, owner_id=1UL)
+          tx_lock.release_write(tx, owner_id=1UL)
+          tx_subref.set(tx, 2)
+          let min_pq = tx_pq.take(tx).unwrap_or(-1)
+          let all_ok = ok1 && ok2 && ok3 && ok4 && ok5 && got_evt && ok6
+          let sum = tx.get(tx_ref) +
+            tx_q.take(tx).unwrap_or(0) +
+            tx_map.get(tx, "total").unwrap_or(0) +
+            min_pq +
+            tx_subref.get(tx)
+          (all_ok, sum)
+        })
+        assert_eq(stm_out, @Concurrent.Outcome::Success((true, 132))) // 42+7+80+1+2
+        assert_eq(@Stm.active_tx_depth(), 0)
+
+        // D. Observe metrics + Prometheus exposition
+        for b in batches {
+          env.metrics.processed.inc(delta=b.length().to_double())
+          env.metrics.latency.observe(3.0)
+        }
+        let prom = env.metrics.registry.to_prometheus_text()
+        prom_out.val = prom
+        assert_true(prom.contains("prod_items_total 9"))
+        assert_true(prom.contains("prod_batch_ms_count 3"))
+        env.logger.info("pipeline finished", span~)
+        assert_eq(env.log_sink.len(), 2)
+        @Concurrent.Outcome::Success("ok")
+      })
+    },
+    memo~,
+  )
+
+  assert_eq(run_out, @Concurrent.Outcome::Success("ok"))
+  assert_true(cleanup_cause.is_empty())
+  assert_eq(config_builds.val, 1) // Diamond deduplication!
+  assert_eq(pool_created.val, pool_destroyed.val) // Pool shutdown cleaned all resources!
+  assert_eq(teardown_order[0], "env") // Reverse LIFO teardown!
+  assert_eq(teardown_order[teardown_order.length() - 1], "config")
+  assert_true(config_tag.is_slot_empty())
+  assert_true(metrics_tag.is_slot_empty())
+  assert_true(tracer_tag.is_slot_empty())
+  assert_true(env_tag.is_slot_empty())
+  assert_true(prom_out.val.contains("# TYPE prod_items_total counter"))
+}

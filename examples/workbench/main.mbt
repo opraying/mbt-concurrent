@@ -1,17 +1,20 @@
 ///|
 async fn main {
-  // 1. Deterministic TestClock + Schedule algebra
+  // 1. Concurrent: Duration + deterministic TestClock + Schedule algebra
   let tc = @Concurrent.TestClock::new(start_ms=0L)
-  let sched = @Concurrent.Schedule::exponential(10L, 2.0, 50L).intersect(
-    @Concurrent.Schedule::recurs(3),
-  )
+  let base_dur = @Concurrent.Duration::millis(10L)
+  let sched = @Concurrent.Schedule::exponential(
+    base_dur.to_millis().unwrap_or(10L),
+    2.0,
+    50L,
+  ).intersect(@Concurrent.Schedule::recurs(3))
   let d0 = sched.delay_for(0).unwrap_or(-1L)
   let d2 = sched.delay_for(2).unwrap_or(-1L)
   let _ = tc.schedule_after(d0, () => ())
   let fired = tc.adjust(20L)
   println("schedule: d0=\{d0} d2=\{d2} fired=\{fired}")
 
-  // 2. AsyncScope with child fork (LIFO)
+  // 2. Async: AsyncScope with child fork (LIFO) + bounded for_each_concurrent
   let log : Array[String] = []
   let (scope_out, _) : (
     @Concurrent.Outcome[Unit, String],
@@ -36,8 +39,9 @@ async fn main {
   let joined = log.iter().join(",")
   println("scope: ok=\{scope_out.is_success()} order=[\{joined}]")
 
-  // 3. Suspending STM (TxQueue across fibers) + PubSub + FiberMap
+  // 3. Stm + Async: Suspending TxQueue + TxHashMap + PubSub + FiberMap
   let q : @Stm.TxQueue[Int32] = @Stm.TxQueue::new(2)
+  let ledger : @Stm.TxHashMap[String, Int32] = @Stm.TxHashMap::new()
   let bus : @Async.PubSub[Int32] = @Async.PubSub::new()
   let sub = bus.subscribe()
   let fmap : @Async.FiberMap[String, Unit, String] = @Async.FiberMap::new()
@@ -45,7 +49,13 @@ async fn main {
   @async.with_task_group(group => {
     let _ = fmap.run(group, "consumer", () => {
       for _ in 0..<3 {
-        if @Async.atomically(tx => q.take(tx).unwrap_or(0)) is Success(v) {
+        if @Async.atomically(tx => {
+            let v = q.take(tx).unwrap_or(0)
+            let prev = ledger.get(tx, "sum").unwrap_or(0)
+            ledger.set(tx, "sum", prev + v)
+            v
+          })
+          is Success(v) {
           sum.val = sum.val + v
           ignore(bus.publish(v))
         }
@@ -69,5 +79,75 @@ async fn main {
   })
   sub.unsubscribe()
   bus.close()
-  println("workbench: stm_sum=\{sum.val} ok")
+
+  // 4. Layer + Observe + State + Resilience + Schedule + Stream
+  let reg_tag : @Layer.ServiceTag[@Observe.MetricRegistry] = @Layer.ServiceTag::new(
+    "WorkbenchMetrics",
+  )
+  let reg_layer : @Layer.Layer[String] = @Layer.Layer::sync(reg_tag, () => {
+    @Observe.MetricRegistry::new()
+  })
+  let (pipe_out, _) = @Layer.with_layer(reg_layer, ctx => {
+    let reg = ctx.get(reg_tag).unwrap()
+    let items_counter = reg.counter("workbench_items_total")
+    let tracer = @Observe.Tracer::new(clock=tc.as_clock())
+    tracer.with_span_async("workbench.pipeline", _span => {
+      let cache : @State.Cache[Int32, Int32, String] = @State.Cache::new(
+        capacity=16,
+        lookup=k => @Concurrent.Outcome::Success(k * 10),
+      )
+      let breaker = @Resilience.CircuitBreaker::new(
+        max_failures=3,
+        reset_timeout_ms=100L,
+        clock=tc.as_clock(),
+      )
+      let attempts : Ref[Int32] = { val: 0, }
+      let _ = @Schedule.retry(
+        @Schedule.StepSchedule::recurs(2),
+        () => {
+          attempts.val = attempts.val + 1
+          if attempts.val < 2 {
+            @Concurrent.Outcome::Failure("warmup")
+          } else {
+            @Concurrent.Outcome::Success(())
+          }
+        },
+        now_ms=() => tc.now_ms(),
+        sleep_ms=ms => {
+          ignore(tc.adjust(ms))
+          true
+        },
+      )
+      let batches_out : @Concurrent.Outcome[Array[Array[Int32]], String] = @Stream.Stream::range(
+          1, 5,
+        )
+        .map_async(
+          x => {
+            match breaker.protect_async(() => cache.get(x)) {
+              @Concurrent.Outcome::Success(v) => {
+                items_counter.inc()
+                @Concurrent.Outcome::Success(v)
+              }
+              _ => @Concurrent.Outcome::Failure("breaker")
+            }
+          },
+          max_concurrency=2,
+        )
+        .grouped(2)
+        .run_collect()
+      match batches_out {
+        @Concurrent.Outcome::Success(bs) => {
+          let prom = reg.to_prometheus_text()
+          assert_true(prom.contains("workbench_items_total 4"))
+          @Concurrent.Outcome::Success(bs.length())
+        }
+        other => @Concurrent.Outcome::Failure("stream failed: \{other}")
+      }
+    })
+  })
+  let batch_count = match pipe_out {
+    @Concurrent.Outcome::Success(n) => n
+    _ => -1
+  }
+  println("workbench: stm_sum=\{sum.val} batches=\{batch_count} ok")
 }

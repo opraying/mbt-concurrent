@@ -1,0 +1,23 @@
+// Cross-package production stress, cancellation-storm leak verification, and
+// 9-package end-to-end integration test suite (native + js).
+
+import {
+  "moonbitlang/core/async",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stm",
+  "opraying/concurrent/Stream",
+} for "test"
+
+supported_targets = "native+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+  ],
+)

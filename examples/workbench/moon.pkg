@@ -3,6 +3,12 @@ import {
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Stm",
   "opraying/concurrent/Async",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Layer",
 }
 
 pkgtype(kind: "executable")
