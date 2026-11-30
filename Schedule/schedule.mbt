@@ -19,6 +19,14 @@ fn clamp_non_neg_i64(value : Int64) -> Int64 {
 }
 
 ///|
+fn[D : @Concurrent.ToDuration] to_delay_ms(duration : D) -> Int64 {
+  match duration.to_duration().to_millis() {
+    Some(ms) => clamp_non_neg_i64(ms)
+    None => max_delay_i64
+  }
+}
+
+///|
 fn saturating_add_i64(a : Int64, b : Int64) -> Int64 {
   let aa = clamp_non_neg_i64(a)
   let bb = clamp_non_neg_i64(b)
@@ -150,6 +158,10 @@ pub struct StepSchedule[Out, In] {
 }
 
 ///|
+/// Canonical Effect-v4 alias for `StepSchedule[Out, In]`.
+pub type Schedule[Out, In] = StepSchedule[Out, In]
+
+///|
 /// Instantiate a fresh stateful `StepDriver[Out, In]` for one independent execution.
 pub fn[Out, In] StepSchedule::to_driver(
   self : StepSchedule[Out, In],
@@ -264,21 +276,26 @@ pub fn[In] StepSchedule::recurs(
 }
 
 ///|
-/// Recur forever with a fixed `interval_ms` delay after each action completes.
+/// Recur forever with a fixed `interval` delay after each action completes.
+/// Accepts any `@Concurrent.ToDuration` (`Duration`, `Int32`/`Int64`/`Double` milliseconds).
 /// Negative intervals clamp to `0ms`.
-pub fn[In] StepSchedule::spaced(interval_ms : Int64) -> StepSchedule[Int32, In] {
-  let delay = clamp_non_neg_i64(interval_ms)
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::spaced(
+  interval : D,
+) -> StepSchedule[Int32, In] {
+  let delay = to_delay_ms(interval)
   StepSchedule::from_step_with_metadata(() => {
     (_input, meta) => Continue(meta.attempt - 1, delay)
   })
 }
 
 ///|
-/// Recur on a fixed wall-clock cadence of `interval_ms`, subtracting action runtime
+/// Recur on a fixed wall-clock cadence of `interval`, subtracting action runtime
 /// from the next wait. If an action overruns an entire window, the next step runs
 /// immediately (`0ms`) without replaying missed ticks.
-pub fn[In] StepSchedule::fixed(interval_ms : Int64) -> StepSchedule[Int32, In] {
-  let window = clamp_non_neg_i64(interval_ms)
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::fixed(
+  interval : D,
+) -> StepSchedule[Int32, In] {
+  let window = to_delay_ms(interval)
   StepSchedule::from_step(() => {
     let mut attempt = 0
     let mut start_ms = 0L
@@ -311,12 +328,12 @@ pub fn[In] StepSchedule::fixed(interval_ms : Int64) -> StepSchedule[Int32, In] {
 }
 
 ///|
-/// Divide the timeline into `interval_ms`-wide windows starting at the first step
+/// Divide the timeline into `interval`-wide windows starting at the first step
 /// and sleep until the next window boundary on every recurrence.
-pub fn[In] StepSchedule::windowed(
-  interval_ms : Int64,
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::windowed(
+  interval : D,
 ) -> StepSchedule[Int32, In] {
-  let window = clamp_non_neg_i64(interval_ms)
+  let window = to_delay_ms(interval)
   StepSchedule::from_step_with_metadata(() => {
     (_input, meta) => {
       let out = meta.attempt - 1
@@ -333,14 +350,14 @@ pub fn[In] StepSchedule::windowed(
 }
 
 ///|
-/// Recur forever with exponential backoff `base_ms * factor^(attempt - 1)`,
+/// Recur forever with exponential backoff `base * factor^(attempt - 1)`,
 /// optionally capped at `max_ms`. Outputs each computed delay in milliseconds.
-pub fn[In] StepSchedule::exponential(
-  base_ms : Int64,
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::exponential(
+  base : D,
   factor~ : Double = 2.0,
   max_ms? : Int64,
 ) -> StepSchedule[Int64, In] {
-  let base = clamp_non_neg_i64(base_ms)
+  let base_ms = to_delay_ms(base)
   let safe_factor = if factor != factor || factor < 0.0 { 0.0 } else { factor }
   let cap = match max_ms {
     Some(m) => clamp_non_neg_i64(m)
@@ -349,7 +366,7 @@ pub fn[In] StepSchedule::exponential(
   let cap_double = cap.to_double()
   StepSchedule::from_step_with_metadata(() => {
     (_input, meta) => {
-      let mut d = base.to_double()
+      let mut d = base_ms.to_double()
       if d > cap_double {
         d = cap_double
       } else {
@@ -377,16 +394,16 @@ pub fn[In] StepSchedule::exponential(
 }
 
 ///|
-/// Recur forever with Fibonacci backoff starting from `one_ms` (`one, one, 2*one, 3*one, 5*one, ...`),
+/// Recur forever with Fibonacci backoff starting from `one` (`one, one, 2*one, 3*one, 5*one, ...`),
 /// optionally capped at `max_ms`. Outputs each computed delay in milliseconds.
-pub fn[In] StepSchedule::fibonacci(
-  one_ms : Int64,
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::fibonacci(
+  one : D,
   max_ms? : Int64,
 ) -> StepSchedule[Int64, In] {
-  let one = clamp_non_neg_i64(one_ms)
+  let one_ms = to_delay_ms(one)
   StepSchedule::from_step(() => {
     let mut a = 0L
-    let mut b = one
+    let mut b = one_ms
     (_now_ms, _input) => {
       let delay = cap_optional_i64(b, max_ms)
       let next = saturating_add_i64(a, b)
@@ -398,22 +415,22 @@ pub fn[In] StepSchedule::fibonacci(
 }
 
 ///|
-/// Recur forever with linear backoff `base_ms * attempt` (`base, 2*base, 3*base, ...`),
+/// Recur forever with linear backoff `base * attempt` (`base, 2*base, 3*base, ...`),
 /// optionally capped at `max_ms`. Outputs each computed delay in milliseconds.
-pub fn[In] StepSchedule::linear(
-  base_ms : Int64,
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::linear(
+  base : D,
   max_ms? : Int64,
 ) -> StepSchedule[Int64, In] {
-  let base = clamp_non_neg_i64(base_ms)
+  let base_ms = to_delay_ms(base)
   StepSchedule::from_step_with_metadata(() => {
     (_input, meta) => {
       let n = meta.attempt.to_int64()
-      let raw = if base == 0L || n <= 0L {
+      let raw = if base_ms == 0L || n <= 0L {
         0L
-      } else if n > max_delay_i64 / base {
+      } else if n > max_delay_i64 / base_ms {
         max_delay_i64
       } else {
-        base * n
+        base_ms * n
       }
       let delay = cap_optional_i64(raw, max_ms)
       Continue(delay, delay)
@@ -500,6 +517,7 @@ pub fn[Out, Out2, In] StepSchedule::map(
 
 ///|
 /// Replace every output produced by `self` with constant `value`.
+#alias(as_)
 pub fn[Out, Out2, In] StepSchedule::as_value(
   self : StepSchedule[Out, In],
   value : Out2,
@@ -627,12 +645,12 @@ pub fn[Out, In] StepSchedule::modify_delay(
 }
 
 ///|
-/// Cap every continuing delay of `self` to at most `cap_ms` milliseconds.
-pub fn[Out, In] StepSchedule::max_delay(
+/// Cap every continuing delay of `self` to at most `cap`.
+pub fn[Out, In, D : @Concurrent.ToDuration] StepSchedule::max_delay(
   self : StepSchedule[Out, In],
-  cap_ms : Int64,
+  cap : D,
 ) -> StepSchedule[Out, In] {
-  let limit = clamp_non_neg_i64(cap_ms)
+  let limit = to_delay_ms(cap)
   self.modify_delay((_, delay) => if delay > limit { limit } else { delay })
 }
 
@@ -749,6 +767,7 @@ pub fn[Out1, Out2, In] StepSchedule::either(
 ///|
 /// Run `self` until it terminates, then seamlessly fail over to `other` starting
 /// at the transition timestamp.
+#alias(concat)
 pub fn[Out, In] StepSchedule::and_then(
   self : StepSchedule[Out, In],
   other : StepSchedule[Out, In],
@@ -809,12 +828,12 @@ pub fn[Out, In] StepSchedule::tap_output(
 }
 
 ///|
-/// Stop `self` once elapsed time since the first step exceeds `max_elapsed_ms`.
-pub fn[Out, In] StepSchedule::up_to(
+/// Stop `self` once elapsed time since the first step exceeds `max_elapsed`.
+pub fn[Out, In, D : @Concurrent.ToDuration] StepSchedule::up_to(
   self : StepSchedule[Out, In],
-  max_elapsed_ms : Int64,
+  max_elapsed : D,
 ) -> StepSchedule[Out, In] {
-  let limit = clamp_non_neg_i64(max_elapsed_ms)
+  let limit = to_delay_ms(max_elapsed)
   StepSchedule::from_step(() => {
     let driver = self.to_driver()
     let mut start_ms : Int64? = None
@@ -842,12 +861,12 @@ pub fn[Out, In] StepSchedule::up_to(
 
 ///|
 /// Reset `self` to a fresh driver whenever the elapsed gap since the previous step
-/// is at least `quiet_ms` milliseconds.
-pub fn[Out, In] StepSchedule::reset_after(
+/// is at least `quiet`.
+pub fn[Out, In, D : @Concurrent.ToDuration] StepSchedule::reset_after(
   self : StepSchedule[Out, In],
-  quiet_ms : Int64,
+  quiet : D,
 ) -> StepSchedule[Out, In] {
-  let threshold = clamp_non_neg_i64(quiet_ms)
+  let threshold = to_delay_ms(quiet)
   StepSchedule::from_step(() => {
     let mut inner = self.to_driver()
     let mut last_step_ms : Int64? = None
@@ -861,6 +880,162 @@ pub fn[Out, In] StepSchedule::reset_after(
       }
       last_step_ms = Some(now_ms)
       inner.step(now_ms, input)
+    }
+  })
+}
+
+///|
+/// Continue recurring with `0ms` delay while elapsed time since the first step is
+/// strictly less than `duration`, outputting the elapsed `@Concurrent.Duration`.
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::during(
+  duration : D,
+) -> StepSchedule[@Concurrent.Duration, In] {
+  let limit = duration.to_duration()
+  StepSchedule::from_step_with_metadata(() => {
+    (_input, meta) => {
+      let elapsed = @Concurrent.Duration::millis(meta.elapsed_ms)
+      if elapsed < limit {
+        Continue(elapsed, 0L)
+      } else {
+        Done(elapsed)
+      }
+    }
+  })
+}
+
+///|
+/// Transform `self` so that each continuing output is replaced with that step's
+/// scheduled `@Concurrent.Duration` delay (and `Duration::zero()` when done).
+pub fn[Out, In] StepSchedule::delays(
+  self : StepSchedule[Out, In],
+) -> StepSchedule[@Concurrent.Duration, In] {
+  StepSchedule::from_step(() => {
+    let driver = self.to_driver()
+    (now_ms, input) => {
+      match driver.step(now_ms, input) {
+        Continue(_, delay) =>
+          Continue(@Concurrent.Duration::millis(delay), delay)
+        Done(_) => Done(@Concurrent.Duration::zero())
+      }
+    }
+  })
+}
+
+///|
+/// Intersect multiple schedules: continue only while ALL schedules continue,
+/// waiting for the maximum delay among them and outputting that `@Concurrent.Duration`.
+/// Returns a stopped schedule outputting `Duration::zero()` when `schedules` is empty.
+pub fn[Out, In] StepSchedule::max(
+  schedules : ArrayView[StepSchedule[Out, In]],
+) -> StepSchedule[@Concurrent.Duration, In] {
+  let copied : Array[StepSchedule[Out, In]] = []
+  for s in schedules {
+    copied.push(s)
+  }
+  if copied.is_empty() {
+    return StepSchedule::stop().as_value(@Concurrent.Duration::zero())
+  }
+  StepSchedule::from_step(() => {
+    let drivers : Array[StepDriver[Out, In]] = []
+    for s in copied {
+      drivers.push(s.to_driver())
+    }
+    (now_ms, input) => {
+      let mut all_continue = true
+      let mut max_d = 0L
+      for i in 0..<drivers.length() {
+        match drivers[i].step(now_ms, input) {
+          Continue(_, d) => if i == 0 || d > max_d { max_d = d }
+          Done(_) => all_continue = false
+        }
+      }
+      if all_continue {
+        Continue(@Concurrent.Duration::millis(max_d), max_d)
+      } else {
+        Done(@Concurrent.Duration::zero())
+      }
+    }
+  })
+}
+
+///|
+/// Union multiple schedules: continue while ANY schedule remains active,
+/// waiting for the minimum delay among active branches and outputting that
+/// `@Concurrent.Duration`. Never re-steps already-exhausted branches.
+/// Returns a stopped schedule outputting `Duration::zero()` when `schedules` is empty.
+pub fn[Out, In] StepSchedule::min(
+  schedules : ArrayView[StepSchedule[Out, In]],
+) -> StepSchedule[@Concurrent.Duration, In] {
+  let copied : Array[StepSchedule[Out, In]] = []
+  for s in schedules {
+    copied.push(s)
+  }
+  if copied.is_empty() {
+    return StepSchedule::stop().as_value(@Concurrent.Duration::zero())
+  }
+  StepSchedule::from_step(() => {
+    let drivers : Array[StepDriver[Out, In]] = []
+    let done : Array[Bool] = []
+    for s in copied {
+      drivers.push(s.to_driver())
+      done.push(false)
+    }
+    (now_ms, input) => {
+      let mut has_continue = false
+      let mut min_d = 0L
+      for i in 0..<drivers.length() {
+        if !done[i] {
+          match drivers[i].step(now_ms, input) {
+            Continue(_, d) => {
+              if !has_continue || d < min_d {
+                min_d = d
+              }
+              has_continue = true
+            }
+            Done(_) => done[i] = true
+          }
+        }
+      }
+      if has_continue {
+        Continue(@Concurrent.Duration::millis(min_d), min_d)
+      } else {
+        Done(@Concurrent.Duration::zero())
+      }
+    }
+  })
+}
+
+///|
+/// Sequentially compose `self` and `other` with distinct output types: runs `self`
+/// outputting `Err(out1)` until it stops, then seamlessly switches to `other`
+/// outputting `Ok(out2)` starting at the transition timestamp.
+pub fn[Out1, Out2, In] StepSchedule::concat_result(
+  self : StepSchedule[Out1, In],
+  other : StepSchedule[Out2, In],
+) -> StepSchedule[Result[Out2, Out1], In] {
+  StepSchedule::from_step(() => {
+    let first = self.to_driver()
+    let mut second : StepDriver[Out2, In]? = None
+    (now_ms, input) => {
+      match second {
+        Some(driver) =>
+          match driver.step(now_ms, input) {
+            Continue(out2, delay) => Continue(Ok(out2), delay)
+            Done(out2) => Done(Ok(out2))
+          }
+        None =>
+          match first.step(now_ms, input) {
+            Continue(out1, delay) => Continue(Err(out1), delay)
+            Done(_) => {
+              let driver = other.to_driver()
+              second = Some(driver)
+              match driver.step(now_ms, input) {
+                Continue(out2, delay) => Continue(Ok(out2), delay)
+                Done(out2) => Done(Ok(out2))
+              }
+            }
+          }
+      }
     }
   })
 }
@@ -893,4 +1068,249 @@ pub fn[Out, In] StepSchedule::delays_preview(
     }
   }
   out
+}
+
+///|
+/// Isolated single-execution stateful async driver instantiated from an `AsyncSchedule[Out, In]`.
+pub struct AsyncStepDriver[Out, In] {
+  priv step_fn : async (Int64, In) -> StepDecision[Out] noraise
+}
+
+///|
+/// Advance this async driver by one step at timestamp `now_ms` with `input`.
+pub async fn[Out, In] AsyncStepDriver::step(
+  self : AsyncStepDriver[Out, In],
+  now_ms : Int64,
+  input : In,
+) -> StepDecision[Out] noraise {
+  (self.step_fn)(now_ms, input)
+}
+
+///|
+/// Immutable, reusable, concurrent-fiber-safe async-effectful schedule policy producing
+/// outputs `Out` from inputs `In` with async hooks (`tap_*_async`, `while_*_async`,
+/// `modify_delay_async`).
+pub struct AsyncSchedule[Out, In] {
+  priv make_driver : () -> async (Int64, In) -> StepDecision[Out] noraise
+}
+
+///|
+/// Construct an `AsyncSchedule[Out, In]` from a factory returning a fresh per-execution
+/// async step closure.
+pub fn[Out, In] AsyncSchedule::from_step(
+  make : () -> async (Int64, In) -> StepDecision[Out] noraise,
+) -> AsyncSchedule[Out, In] {
+  { make_driver: make, }
+}
+
+///|
+/// Lift a pure `StepSchedule[Out, In]` into an `AsyncSchedule[Out, In]`.
+pub fn[Out, In] AsyncSchedule::from_schedule(
+  schedule : StepSchedule[Out, In],
+) -> AsyncSchedule[Out, In] {
+  AsyncSchedule::from_step(() => {
+    let driver = schedule.to_driver()
+    (now_ms, input) => driver.step(now_ms, input)
+  })
+}
+
+///|
+/// Lift this pure `StepSchedule[Out, In]` into an `AsyncSchedule[Out, In]`.
+pub fn[Out, In] StepSchedule::to_async(
+  self : StepSchedule[Out, In],
+) -> AsyncSchedule[Out, In] {
+  AsyncSchedule::from_schedule(self)
+}
+
+///|
+/// Instantiate a fresh stateful `AsyncStepDriver[Out, In]` for one independent execution.
+pub fn[Out, In] AsyncSchedule::to_driver(
+  self : AsyncSchedule[Out, In],
+) -> AsyncStepDriver[Out, In] {
+  { step_fn: (self.make_driver)(), }
+}
+
+///|
+/// Observe every input supplied to `self` via async effectful callback `f` without
+/// altering decisions or delays. External cancellation or raised errors in `f` are
+/// safely contained so the driver remains `noraise`.
+pub fn[Out, In] AsyncSchedule::tap_input_async(
+  self : AsyncSchedule[Out, In],
+  f : async (In) -> Unit,
+) -> AsyncSchedule[Out, In] {
+  AsyncSchedule::from_step(() => {
+    let driver = self.to_driver()
+    async fn(now_ms : Int64, input : In) -> StepDecision[Out] noraise {
+      if !@async.is_being_cancelled() {
+        let _ = @async.handle_cancellation(() => f(input)) catch { _ => None }
+      }
+      driver.step(now_ms, input)
+    }
+  })
+}
+
+///|
+/// Observe every continuing output produced by `self` via async effectful callback `f`
+/// without altering decisions or delays.
+pub fn[Out, In] AsyncSchedule::tap_output_async(
+  self : AsyncSchedule[Out, In],
+  f : async (Out) -> Unit,
+) -> AsyncSchedule[Out, In] {
+  AsyncSchedule::from_step(() => {
+    let driver = self.to_driver()
+    async fn(now_ms : Int64, input : In) -> StepDecision[Out] noraise {
+      let decision = driver.step(now_ms, input)
+      if decision is Continue(out, _) && !@async.is_being_cancelled() {
+        let _ = @async.handle_cancellation(() => f(out)) catch { _ => None }
+      }
+      decision
+    }
+  })
+}
+
+///|
+/// Continue recurring while async `predicate(input)` returns `true`, stopping otherwise
+/// (including on cancellation or raised predicate errors).
+pub fn[Out, In] AsyncSchedule::while_input_async(
+  self : AsyncSchedule[Out, In],
+  predicate : async (In) -> Bool,
+) -> AsyncSchedule[Out, In] {
+  AsyncSchedule::from_step(() => {
+    let driver = self.to_driver()
+    async fn(now_ms : Int64, input : In) -> StepDecision[Out] noraise {
+      match driver.step(now_ms, input) {
+        Continue(out, delay) =>
+          if @async.is_being_cancelled() {
+            Done(out)
+          } else {
+            let keep = match
+              (@async.handle_cancellation(() => predicate(input)) catch {
+                _ => None
+              }) {
+              Some(true) => !@async.is_being_cancelled()
+              _ => false
+            }
+            if keep {
+              Continue(out, delay)
+            } else {
+              Done(out)
+            }
+          }
+        Done(out) => Done(out)
+      }
+    }
+  })
+}
+
+///|
+/// Continue recurring while async `predicate(output)` returns `true`, stopping otherwise
+/// (including on cancellation or raised predicate errors).
+pub fn[Out, In] AsyncSchedule::while_output_async(
+  self : AsyncSchedule[Out, In],
+  predicate : async (Out) -> Bool,
+) -> AsyncSchedule[Out, In] {
+  AsyncSchedule::from_step(() => {
+    let driver = self.to_driver()
+    async fn(now_ms : Int64, input : In) -> StepDecision[Out] noraise {
+      match driver.step(now_ms, input) {
+        Continue(out, delay) =>
+          if @async.is_being_cancelled() {
+            Done(out)
+          } else {
+            let keep = match
+              (@async.handle_cancellation(() => predicate(out)) catch {
+                _ => None
+              }) {
+              Some(true) => !@async.is_being_cancelled()
+              _ => false
+            }
+            if keep {
+              Continue(out, delay)
+            } else {
+              Done(out)
+            }
+          }
+        Done(out) => Done(out)
+      }
+    }
+  })
+}
+
+///|
+/// Replace each continuing delay using async callback `f(output, delay_ms)`, clamped to `>= 0ms`.
+/// Stops the schedule cleanly if `f` is cancelled or raises an error.
+pub fn[Out, In] AsyncSchedule::modify_delay_async(
+  self : AsyncSchedule[Out, In],
+  f : async (Out, Int64) -> Int64,
+) -> AsyncSchedule[Out, In] {
+  AsyncSchedule::from_step(() => {
+    let driver = self.to_driver()
+    async fn(now_ms : Int64, input : In) -> StepDecision[Out] noraise {
+      match driver.step(now_ms, input) {
+        Continue(out, delay) =>
+          if @async.is_being_cancelled() {
+            Done(out)
+          } else {
+            match
+              (@async.handle_cancellation(() => f(out, delay)) catch {
+                _ => None
+              }) {
+              Some(next_delay) =>
+                if @async.is_being_cancelled() {
+                  Done(out)
+                } else {
+                  Continue(out, clamp_non_neg_i64(next_delay))
+                }
+              None => Done(out)
+            }
+          }
+        Done(out) => Done(out)
+      }
+    }
+  })
+}
+
+///|
+/// Lift `self` to an `AsyncSchedule` and observe every input via async callback `f`.
+pub fn[Out, In] StepSchedule::tap_input_async(
+  self : StepSchedule[Out, In],
+  f : async (In) -> Unit,
+) -> AsyncSchedule[Out, In] {
+  self.to_async().tap_input_async(f)
+}
+
+///|
+/// Lift `self` to an `AsyncSchedule` and observe every continuing output via async callback `f`.
+pub fn[Out, In] StepSchedule::tap_output_async(
+  self : StepSchedule[Out, In],
+  f : async (Out) -> Unit,
+) -> AsyncSchedule[Out, In] {
+  self.to_async().tap_output_async(f)
+}
+
+///|
+/// Lift `self` to an `AsyncSchedule` that continues while async `predicate(input)` holds.
+pub fn[Out, In] StepSchedule::while_input_async(
+  self : StepSchedule[Out, In],
+  predicate : async (In) -> Bool,
+) -> AsyncSchedule[Out, In] {
+  self.to_async().while_input_async(predicate)
+}
+
+///|
+/// Lift `self` to an `AsyncSchedule` that continues while async `predicate(output)` holds.
+pub fn[Out, In] StepSchedule::while_output_async(
+  self : StepSchedule[Out, In],
+  predicate : async (Out) -> Bool,
+) -> AsyncSchedule[Out, In] {
+  self.to_async().while_output_async(predicate)
+}
+
+///|
+/// Lift `self` to an `AsyncSchedule` modifying each continuing delay via async callback `f`.
+pub fn[Out, In] StepSchedule::modify_delay_async(
+  self : StepSchedule[Out, In],
+  f : async (Out, Int64) -> Int64,
+) -> AsyncSchedule[Out, In] {
+  self.to_async().modify_delay_async(f)
 }

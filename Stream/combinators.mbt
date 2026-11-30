@@ -1591,15 +1591,16 @@ pub fn[A, E] Stream::grouped(
 
 ///|
 /// Group elements into batches of at most `max_size`, flushing immediately when a
-/// batch reaches `max_size` OR flushing a partial non-empty batch after `window_ms`
-/// milliseconds elapse since the batch started.
-pub fn[A, E] Stream::grouped_within(
+/// batch reaches `max_size` OR flushing a partial non-empty batch after `window`
+/// elapses since the batch started.
+/// Accepts any `@Concurrent.ToDuration` (`Duration`, `Int32`/`Int64`/`Double` milliseconds).
+pub fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within(
   self : Stream[A, E],
   max_size : Int32,
-  window_ms : Int32,
+  window : D,
 ) -> Stream[Array[A], E] {
   let size = clamp_positive(max_size)
-  let win = clamp_positive(window_ms)
+  let win = clamp_positive(duration_to_ms_i32(window))
   Stream::from_pull((scope, group) => {
     let up_q = spawn_upstream_pump(
       self, scope, group, 16, "Stream::grouped_within",
@@ -1732,13 +1733,14 @@ pub fn[A, E] Stream::grouped_within(
 }
 
 ///|
-/// Emit an element only after `quiet_ms` milliseconds pass without another upstream
+/// Emit an element only after `quiet` elapses without another upstream
 /// element arriving (emitting the latest element on quiet expiration or upstream `End`).
-pub fn[A, E] Stream::debounce(
+/// Accepts any `@Concurrent.ToDuration` (`Duration`, `Int32`/`Int64`/`Double` milliseconds).
+pub fn[A, E, D : @Concurrent.ToDuration] Stream::debounce(
   self : Stream[A, E],
-  quiet_ms : Int32,
+  quiet : D,
 ) -> Stream[A, E] {
-  let quiet = if quiet_ms < 0 { 0 } else { quiet_ms }
+  let quiet_ms = duration_to_ms_i32(quiet)
   Stream::from_pull((scope, group) => {
     let up_q = spawn_upstream_pump(self, scope, group, 16, "Stream::debounce")
     let done : Ref[Bool] = { val: false, }
@@ -1782,7 +1784,7 @@ pub fn[A, E] Stream::debounce(
         }
       }
       let mut latest = latest_opt.unwrap()
-      if quiet == 0 {
+      if quiet_ms == 0 {
         return Emit([latest])
       }
       for ;; {
@@ -1790,7 +1792,7 @@ pub fn[A, E] Stream::debounce(
         let mut step_opt : PullStep[A, E]? = None
         let mut closed = false
         let st = @async.handle_cancellation(() => {
-          match @async.with_timeout_opt(quiet, () => up_q.get()) {
+          match @async.with_timeout_opt(quiet_ms, () => up_q.get()) {
             Some(step) => step_opt = Some(step)
             None => timed_out = true
           }

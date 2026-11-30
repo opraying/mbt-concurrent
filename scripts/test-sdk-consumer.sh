@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unpack a packed SDK tarball into a temporary workspace and verify a standalone
-# consumer app exercising all 9 packages via moon.work on --target native and --target js.
+# consumer app exercising all 12 packages via moon.work on native, wasm, and js.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -54,26 +54,29 @@ import {
   "opraying/concurrent@${VERSION}",
 }
 preferred_target = "native"
-supported_targets = "native+js"
+supported_targets = "native+wasm+js"
 EOF
 
 cat > "${DEMO}/moon.pkg" <<'EOF'
 import {
   "moonbitlang/core/async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Data",
+  "opraying/concurrent/Config",
   "opraying/concurrent/Stm",
+  "opraying/concurrent/Observe",
   "opraying/concurrent/Async",
   "opraying/concurrent/Schedule",
-  "opraying/concurrent/State",
-  "opraying/concurrent/Stream",
-  "opraying/concurrent/Resilience",
-  "opraying/concurrent/Observe",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Stream",
 }
 
 pkgtype(kind: "executable")
 
-supported_targets = "native+js"
+supported_targets = "native+wasm+js"
 
 options(
   "allow-experimental-packages": [ "moonbitlang/core/async" ],
@@ -155,21 +158,36 @@ async fn main {
     _ => -1
   }
 
-  // 7. Observe (MetricRegistry) + Layer (ServiceTag + with_layer)
-  let reg_tag : @Layer.ServiceTag[@Observe.MetricRegistry] = @Layer.ServiceTag::new(
+  // 7. Data (HashRing + ByteSize) + Config (Redacted) + Persistence (KeyValueStore)
+  let ring : @Data.HashRing[String] = @Data.HashRing::make(replicas=8)
+  ring.add("node-a", label="node-a")
+  let ring_ok = ring.get("k1") == Some("node-a")
+  let prov = @Config.ConfigProvider::from_entries([("TOKEN", "secret-42")][:])
+  let secret_cfg = @Config.Config::redacted("TOKEN").load(prov)
+  let cfg_ok = match secret_cfg {
+    Ok(r) => r.to_string() == "<redacted>" && r.value() == "secret-42"
+    Err(_) => false
+  }
+  let kv = @Persistence.KeyValueStore::memory()
+  ignore(kv.set("k", "v"))
+  let kv_ok = kv.get("k") == @Concurrent.Outcome::Success(Some("v"))
+
+  // 8. Observe (MetricRegistry + Summary) + Layer (ManagedRuntime)
+  let reg_tag : @Layer.ServiceTag[@Observe.MetricRegistry] = @Layer.ServiceTag::make(
     "Registry",
   )
   let reg_layer : @Layer.Layer[String] = @Layer.Layer::sync(reg_tag, () => {
-    @Observe.MetricRegistry::new()
+    @Observe.MetricRegistry::make()
   })
-  let (layer_out, _) = @Layer.with_layer(reg_layer, ctx => {
-    let reg = ctx.get(reg_tag).unwrap()
-    let c = reg.counter("sdk_smoke")
-    c.inc()
-    @Concurrent.Outcome::Success(c.value().to_int())
-  })
-  let layer_v = match layer_out {
-    @Concurrent.Outcome::Success(v) => v
+  let layer_v = match @Layer.ManagedRuntime::make(reg_layer) {
+    @Concurrent.Exit::ExitSuccess(rt) => {
+      let reg = rt.service(reg_tag).unwrap()
+      let c = reg.counter_with_labels("sdk_smoke", [("env", "test")][:])
+      c.inc()
+      let v = c.value().to_int()
+      ignore(rt.dispose())
+      v
+    }
     _ => -1
   }
 
@@ -190,17 +208,26 @@ async fn main {
     cb_v.to_string() +
     ", layer=" +
     layer_v.to_string() +
+    ", ext=" +
+    (if ring_ok && cfg_ok && kv_ok { "ok" } else { "fail" }) +
     ")",
   )
 }
 EOF
 
-EXPECTED="mbt-concurrent sdk consumer: ok (${VERSION}, dur=25, stm=42, sched=2, state=5, stream=20, cb=7, layer=1)"
+EXPECTED="mbt-concurrent sdk consumer: ok (${VERSION}, dur=25, stm=42, sched=2, state=5, stream=20, cb=7, layer=1, ext=ok)"
 
 echo "==> native consumer check + run"
 NATIVE_OUT="$(cd "${DEMO}" && moon check . --target native --deny-warn >/dev/null && moon run . --target native)"
 if [[ "${NATIVE_OUT}" != "${EXPECTED}" ]]; then
   echo "error: native output mismatch: ${NATIVE_OUT}" >&2
+  exit 1
+fi
+
+echo "==> wasm consumer check + run"
+WASM_OUT="$(cd "${DEMO}" && moon check . --target wasm --deny-warn >/dev/null && moon run . --target wasm)"
+if [[ "${WASM_OUT}" != "${EXPECTED}" ]]; then
+  echo "error: wasm output mismatch: ${WASM_OUT}" >&2
   exit 1
 fi
 
@@ -211,4 +238,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-concurrent sdk consumer: ok (9 packages on native + js)"
+echo "mbt-concurrent sdk consumer: ok (12 packages on native + wasm + js)"

@@ -11,6 +11,7 @@ pub struct CancelToken {
 
 ///|
 /// Create a fresh uncancelled `CancelToken`.
+#alias(make)
 pub fn CancelToken::new() -> CancelToken {
   { cancelled: None, shielded_depth: 0, children: [], }
 }
@@ -96,6 +97,7 @@ let next_scope_id : Ref[UInt64] = { val: 1UL, }
 
 ///|
 /// Create a new open synchronous `Scope`.
+#alias(make)
 pub fn Scope::new() -> Scope {
   let id = next_scope_id.val
   next_scope_id.val = id + 1UL

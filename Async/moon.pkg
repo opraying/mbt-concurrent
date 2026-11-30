@@ -7,10 +7,11 @@ import {
   "moonbitlang/core/async/cond_var",
   "moonbitlang/core/debug",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Observe",
   "opraying/concurrent/Stm",
 }
 
-supported_targets = "native+js"
+supported_targets = "native+wasm+js"
 
 options(
   "allow-experimental-packages": [

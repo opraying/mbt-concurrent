@@ -242,3 +242,283 @@ test "MetricRegistry Counter, Gauge, Histogram, bounded Frequency overflow, and 
   assert_true(prom.contains("svc_request_latency_ms_sum 360"))
   assert_true(prom.contains("svc_route_hits{value=\"__other__\"} 500"))
 }
+
+///|
+test "Logger logfmt formatting, dynamic_min_level, and make alias" {
+  let clock = @Concurrent.Clock::fake(start_ms=250L)
+  let lines : Array[String] = []
+  let logfmt_logger = @Observe.Logger::logfmt(line => lines.push(line), clock~)
+  let tracer = @Observe.Tracer::make(clock~)
+  let span = tracer.start_span("checkout")
+  logfmt_logger.info(
+    "order \"created\"\nnext",
+    annotations=[("user", "alice"), ("note", "has space=1"), ("empty", "")][:],
+    span~,
+  )
+  span.end()
+  assert_eq(lines.length(), 1)
+  let line = lines[0]
+  assert_true(line.contains("ts=250"))
+  assert_true(line.contains("level=INFO"))
+  assert_true(line.contains("msg=\"order \\\"created\\\"\\nnext\""))
+  assert_true(line.contains("trace_id=\{span.trace_id()}"))
+  assert_true(line.contains("span_id=\{span.span_id()}"))
+  assert_true(line.contains("user=alice"))
+  assert_true(line.contains("note=\"has space=1\""))
+  assert_true(line.contains("empty=\"\""))
+
+  // dynamic_min_level responds immediately to Ref[LogLevel] changes
+  let min_lvl : Ref[@Observe.LogLevel] = { val: Warn, }
+  let seen : Array[String] = []
+  let dyn_log = @Observe.Logger::make(e => seen.push(e.message), clock~).dynamic_min_level(
+    min_lvl,
+  )
+  dyn_log.info("dropped-1")
+  dyn_log.warn("kept-1")
+  min_lvl.val = Debug
+  dyn_log.debug("kept-2")
+  dyn_log.trace("dropped-2")
+  min_lvl.val = Off
+  dyn_log.fatal("dropped-3")
+  assert_eq(seen, ["kept-1", "kept-2"])
+}
+
+///|
+test "Tracer SpanKind, SpanLink, W3C traceparent round-trip & rejection, and OTLP JSON" {
+  let clock = @Concurrent.Clock::fake(start_ms=1000L)
+  let tracer = @Observe.Tracer::make(clock~)
+  let upstream_link : @Observe.SpanLink = {
+    trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
+    span_id: "00f067aa0ba902b7",
+    attributes: [("origin", "queue")],
+  }
+  let span = tracer.start_span(
+    "rpc.handle",
+    kind=Server,
+    links=[upstream_link][:],
+    attributes=[("rpc.system", "grpc")][:],
+  )
+  assert_eq(span.kind(), @Observe.SpanKind::Server)
+  assert_eq(span.links().length(), 1)
+  span.add_link({
+    trace_id: "11111111111111111111111111111111",
+    span_id: "2222222222222222",
+    attributes: [],
+  })
+  assert_eq(span.links().length(), 2)
+
+  // W3C traceparent round-trip from generated Span IDs
+  let tp_sampled = span.to_traceparent()
+  assert_eq(
+    @Observe.parse_traceparent(tp_sampled[:]),
+    Some((span.trace_id(), span.span_id(), true)),
+  )
+  let tp_unsampled = span.to_traceparent(sampled=false)
+  assert_eq(
+    @Observe.parse_traceparent(tp_unsampled[:]),
+    Some((span.trace_id(), span.span_id(), false)),
+  )
+
+  // Direct format_traceparent / parse_traceparent round-trip
+  let formatted = @Observe.format_traceparent(
+    trace_id="4bf92f3577b34da6a3ce929d0e0e4736",
+    span_id="00f067aa0ba902b7",
+    sampled=true,
+  )
+  assert_eq(
+    formatted, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  )
+  assert_eq(
+    @Observe.parse_traceparent(formatted[:]),
+    Some(("4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7", true)),
+  )
+
+  // Invalid traceparent values MUST be rejected
+  assert_eq(@Observe.parse_traceparent(""[:]), None)
+  assert_eq(
+    @Observe.parse_traceparent(
+      "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"[:],
+    ),
+    None,
+  )
+  assert_eq(
+    @Observe.parse_traceparent(
+      "00-00000000000000000000000000000000-00f067aa0ba902b7-01"[:],
+    ),
+    None,
+  )
+  assert_eq(
+    @Observe.parse_traceparent(
+      "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01"[:],
+    ),
+    None,
+  )
+  assert_eq(
+    @Observe.parse_traceparent(
+      "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01"[:],
+    ),
+    None,
+  )
+  assert_eq(
+    @Observe.parse_traceparent(
+      "00-4bf92f3577b34da6a3ce929d0e0e473z-00f067aa0ba902b7-01"[:],
+    ),
+    None,
+  )
+
+  clock.advance_ms(25L)
+  span.add_event("done")
+  span.end()
+
+  // Sync span with custom kind
+  let res = tracer.with_span_sync("db.call", kind=Client, s => {
+    assert_eq(s.kind(), @Observe.SpanKind::Client)
+    7
+  })
+  assert_eq(res, 7)
+
+  let otlp = tracer.to_otlp_json(service_name="billing-api")
+  let parsed = @json.parse(otlp[:])
+  assert_true(parsed is Object(_))
+  assert_true(otlp.contains("\"resourceSpans\""))
+  assert_true(otlp.contains("\"billing-api\""))
+  assert_true(otlp.contains("\"rpc.handle\""))
+  assert_true(otlp.contains("4bf92f3577b34da6a3ce929d0e0e4736"))
+}
+
+///|
+test "MetricRegistry Summary quantiles, multi-dimensional labels, Prometheus escaping, and OTLP JSON" {
+  let reg = @Observe.MetricRegistry::make()
+
+  // Summary quantile estimation & bounded ring buffer
+  let lat_sum = reg.summary(
+    "rpc_duration_ms",
+    quantiles=[0.5, 0.9, 0.99][:],
+    max_samples=5,
+    description="RPC duration summary",
+  )
+  assert_eq(lat_sum.quantile(0.5), None)
+  for v in [50.0, 10.0, 40.0, 20.0, 30.0] {
+    lat_sum.observe(v)
+  }
+  assert_eq(lat_sum.count(), 5L)
+  assert_eq(lat_sum.sum(), 150.0)
+  assert_eq(lat_sum.min(), Some(10.0))
+  assert_eq(lat_sum.max(), Some(50.0))
+  assert_eq(lat_sum.quantile(0.0), Some(10.0))
+  assert_eq(lat_sum.quantile(0.5), Some(30.0))
+  assert_eq(lat_sum.quantile(1.0), Some(50.0))
+  assert_eq(lat_sum.quantiles_snapshot(), [
+    (0.5, 30.0),
+    (0.9, 46.0),
+    (0.99, 49.6),
+  ])
+
+  // Bounded reservoir overwrites oldest samples while keeping exact count/sum/min/max
+  let bounded = reg.summary(
+    "bounded_summary",
+    quantiles=[0.5][:],
+    max_samples=3,
+  )
+  bounded.observe(1.0)
+  bounded.observe(2.0)
+  bounded.observe(3.0)
+  bounded.observe(100.0)
+  bounded.observe(200.0)
+  bounded.observe(300.0)
+  assert_eq(bounded.count(), 6L)
+  assert_eq(bounded.sum(), 606.0)
+  assert_eq(bounded.min(), Some(1.0))
+  assert_eq(bounded.max(), Some(300.0))
+  // Reservoir holds newest 3 samples: [100, 200, 300] -> median 200
+  assert_eq(bounded.quantile(0.5), Some(200.0))
+
+  // Multi-dimensional labels (canonicalized order) + tagged() on all metric types
+  let req_base = reg.counter_with_labels(
+    "api_requests",
+    [("service", "edge"), ("env", "prod")][:],
+    description="API requests",
+  )
+  assert_eq(req_base.labels(), [("env", "prod"), ("service", "edge")])
+  req_base.inc(delta=2.0)
+  let req_get = req_base.tagged([("method", "GET"), ("path", "/a\"b\n\\c")][:])
+  req_get.inc(delta=3.0)
+  // Idempotent lookup returns the exact same labeled counter
+  let req_get_again = req_base.tagged(
+    [("path", "/a\"b\n\\c"), ("method", "GET")][:],
+  )
+  req_get_again.inc(delta=1.0)
+  assert_eq(req_get.value(), 4.0)
+
+  let g = reg.gauge_with_labels("active_conns", [("region", "us")][:])
+  g.set(7.0)
+  let g_tagged = g.tagged([("pool", "primary")][:])
+  g_tagged.set(3.0)
+  assert_eq(g_tagged.labels(), [("pool", "primary"), ("region", "us")])
+
+  let h = reg.histogram_with_labels(
+    "payload_bytes",
+    [100.0, 500.0][:],
+    [("codec", "json")][:],
+  )
+  h.observe(64.0)
+  let h2 = h.tagged([("dir", "in")][:])
+  h2.observe(250.0)
+  assert_eq(h2.labels(), [("codec", "json"), ("dir", "in")])
+
+  let s_tagged = lat_sum.tagged([("endpoint", "pay")][:])
+  s_tagged.observe(12.0)
+  assert_eq(s_tagged.labels(), [("endpoint", "pay")])
+
+  let f = reg.frequency_with_labels("status_codes", [("tier", "web")][:])
+  f.record("200", count=5L)
+  let f2 = f.tagged([("zone", "a")][:])
+  f2.record("500")
+  assert_eq(f2.labels(), [("tier", "web"), ("zone", "a")])
+
+  // Prometheus text includes Summary, multi-dimensional labels, and proper escaping
+  let prom = reg.to_prometheus_text()
+  assert_true(prom.contains("# TYPE rpc_duration_ms summary"))
+  assert_true(prom.contains("rpc_duration_ms{quantile=\"0.5\"} 30"))
+  assert_true(prom.contains("rpc_duration_ms_sum 150"))
+  assert_true(prom.contains("rpc_duration_ms_count 5"))
+  assert_true(
+    prom.contains("rpc_duration_ms{quantile=\"0.5\",endpoint=\"pay\"} 12"),
+  )
+  assert_true(
+    prom.contains(
+      "api_requests{env=\"prod\",method=\"GET\",path=\"/a\\\"b\\n\\\\c\",service=\"edge\"} 4",
+    ),
+  )
+  assert_true(
+    prom.contains("payload_bytes_bucket{le=\"100\",codec=\"json\"} 1"),
+  )
+  assert_true(
+    prom.contains("status_codes{value=\"500\",tier=\"web\",zone=\"a\"} 1"),
+  )
+
+  // MetricSnapshot carries labels & SummarySnapshot
+  let snaps = reg.snapshot()
+  let mut saw_summary = false
+  for snap in snaps {
+    match snap {
+      SummarySnapshot(name~, labels~, count~, ..) =>
+        if name == "rpc_duration_ms" && labels == [("endpoint", "pay")] {
+          assert_eq(count, 1L)
+          saw_summary = true
+        }
+      _ => ()
+    }
+  }
+  assert_true(saw_summary)
+
+  // OTLP JSON output is valid JSON containing all metric types
+  let otlp = reg.to_otlp_json(service_name="payments-svc")
+  let parsed = @json.parse(otlp[:])
+  assert_true(parsed is Object(_))
+  assert_true(otlp.contains("\"resourceMetrics\""))
+  assert_true(otlp.contains("\"payments-svc\""))
+  assert_true(otlp.contains("\"rpc_duration_ms\""))
+  assert_true(otlp.contains("\"quantileValues\""))
+  assert_true(otlp.contains("\"explicitBounds\""))
+}

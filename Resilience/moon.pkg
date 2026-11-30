@@ -8,9 +8,12 @@ import {
   "moonbitlang/core/deque",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/State",
 }
 
-supported_targets = "native+js"
+supported_targets = "native+wasm+js"
 
 options(
   "allow-experimental-packages": [

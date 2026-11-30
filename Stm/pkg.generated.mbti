@@ -11,6 +11,10 @@ pub fn active_tx_depth() -> Int32
 
 pub fn[A] or_else((TxJournal) -> A, (TxJournal) -> A) -> TxStatus[A]
 
+pub fn[A, E] or_else_typed((TxJournal) -> Result[A, E], (TxJournal) -> Result[A, E]) -> TxOutcome[A, E]
+
+pub fn[A, E] or_else_typed_watch((TxJournal) -> Result[A, E], (TxJournal) -> Result[A, E]) -> (TxOutcome[A, E], RetryWatch)
+
 pub fn[A] or_else_watch((TxJournal) -> A, (TxJournal) -> A) -> (TxStatus[A], RetryWatch)
 
 pub fn[A] run_tx((TxJournal) -> A) -> TxStatus[A]
@@ -20,6 +24,10 @@ pub fn[A] run_tx_isolated((TxJournal) -> A) -> TxStatus[A]
 pub fn[A] run_tx_raising((TxJournal) -> A raise?) -> TxStatus[A] raise?
 
 pub fn[A] run_tx_retry_scheduled(@Concurrent.Schedule, @Concurrent.Clock, (TxJournal) -> A, on_retry? : (Int32, Int64) -> Unit, rng_unit? : Double) -> TxStatus[A]
+
+pub fn[A, E] run_tx_typed((TxJournal) -> Result[A, E]) -> TxOutcome[A, E]
+
+pub fn[A, E] run_tx_typed_watch((TxJournal) -> Result[A, E]) -> (TxOutcome[A, E], RetryWatch)
 
 pub fn[A] run_tx_watch((TxJournal) -> A) -> (TxStatus[A], RetryWatch)
 
@@ -60,6 +68,7 @@ pub fn[A, E] TxDeferred::await_tx(Self[A, E], TxJournal) -> Result[A, E]?
 pub fn[A, E] TxDeferred::complete(Self[A, E], TxJournal, Result[A, E]) -> Bool
 pub fn[A, E] TxDeferred::fail(Self[A, E], TxJournal, E) -> Bool
 pub fn[A, E] TxDeferred::is_done(Self[A, E], TxJournal) -> Bool
+#alias(make)
 pub fn[A, E] TxDeferred::new() -> Self[A, E]
 pub fn[A, E] TxDeferred::poll(Self[A, E], TxJournal) -> Result[A, E]?
 pub fn[A, E] TxDeferred::succeed(Self[A, E], TxJournal, A) -> Bool
@@ -74,6 +83,7 @@ pub fn[K : Eq + Hash, V] TxHashMap::get(Self[K, V], TxJournal, K) -> V?
 pub fn[K, V] TxHashMap::is_empty(Self[K, V], TxJournal) -> Bool
 pub fn[K, V] TxHashMap::keys(Self[K, V], TxJournal) -> Array[K]
 pub fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V?) -> V?) -> V?
+#alias(make)
 pub fn[K : Eq + Hash, V] TxHashMap::new() -> Self[K, V]
 pub fn[K : Eq + Hash, V] TxHashMap::remove(Self[K, V], TxJournal, K) -> Bool
 pub fn[K : Eq + Hash, V] TxHashMap::set(Self[K, V], TxJournal, K, V) -> Unit
@@ -91,6 +101,7 @@ pub fn[V : Eq + Hash] TxHashSet::diff(Self[V], TxJournal, Self[V]) -> Self[V]
 pub fn[V : Eq + Hash] TxHashSet::from_view(ArrayView[V]) -> Self[V]
 pub fn[V : Eq + Hash] TxHashSet::inter(Self[V], TxJournal, Self[V]) -> Self[V]
 pub fn[V] TxHashSet::is_empty(Self[V], TxJournal) -> Bool
+#alias(make)
 pub fn[V : Eq + Hash] TxHashSet::new() -> Self[V]
 pub fn[V : Eq + Hash] TxHashSet::remove(Self[V], TxJournal, V) -> Bool
 pub fn[V] TxHashSet::size(Self[V], TxJournal) -> Int32
@@ -110,11 +121,22 @@ pub fn TxJournal::retry_tx(Self) -> Unit
 pub fn[T] TxJournal::set(Self, TxRef[T], T) -> Unit
 pub fn[T] TxJournal::update(Self, TxRef[T], (T) -> T) -> T
 
+#derive(Eq, @debug.Debug)
+pub(all) enum TxOutcome[A, E] {
+  Committed(A)
+  Failed(E)
+  Conflict
+  Retry
+}
+pub fn[A : @debug.Debug, E : @debug.Debug] TxOutcome::output(Self[A, E], &Logger) -> Unit
+pub impl[A : @debug.Debug, E : @debug.Debug] Show for TxOutcome[A, E]
+
 pub struct TxPriorityQueue[A] {
   // private fields
 }
 pub fn[A] TxPriorityQueue::is_empty(Self[A], TxJournal) -> Bool
 pub fn[A] TxPriorityQueue::len(Self[A], TxJournal) -> Int32
+#alias(make)
 pub fn[A] TxPriorityQueue::new((A, A) -> Int32) -> Self[A]
 pub fn[A] TxPriorityQueue::offer(Self[A], TxJournal, A) -> Unit
 pub fn[A] TxPriorityQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Unit
@@ -127,9 +149,12 @@ pub fn[A] TxPriorityQueue::take_up_to(Self[A], TxJournal, Int32) -> Array[A]
 pub struct TxPubSub[A] {
   // private fields
 }
+pub fn[A] TxPubSub::is_shutdown(Self[A], TxJournal) -> Bool
+#alias(make)
 pub fn[A] TxPubSub::new(capacity? : Int32) -> Self[A]
 pub fn[A] TxPubSub::publish(Self[A], TxJournal, A) -> Bool
 pub fn[A] TxPubSub::publish_all(Self[A], TxJournal, ArrayView[A]) -> Bool
+pub fn[A] TxPubSub::shutdown(Self[A], TxJournal) -> Unit
 pub fn[A] TxPubSub::subscribe(Self[A], TxJournal) -> TxSubscription[A]
 pub fn[A] TxPubSub::subscriber_count(Self[A], TxJournal) -> Int32
 
@@ -137,20 +162,26 @@ pub struct TxQueue[A] {
   capacity : Int32
   // private fields
 }
+pub fn[A] TxQueue::clear(Self[A], TxJournal) -> Array[A]
 pub fn[A] TxQueue::dropping(Int32) -> Self[A]
+pub fn[A] TxQueue::end(Self[A], TxJournal) -> Bool
+pub fn[A] TxQueue::is_done(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::is_empty(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::is_full(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::is_shutdown(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::len(Self[A], TxJournal) -> Int32
+#alias(make)
 pub fn[A] TxQueue::new(Int32) -> Self[A]
 pub fn[A] TxQueue::offer(Self[A], TxJournal, A) -> Bool
 pub fn[A] TxQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Bool
 pub fn[A] TxQueue::peek(Self[A], TxJournal) -> A?
+pub fn[A] TxQueue::poll(Self[A], TxJournal) -> A?
 pub fn[A] TxQueue::shutdown(Self[A], TxJournal) -> Unit
 pub fn[A] TxQueue::sliding(Int32) -> Self[A]
 pub fn[A] TxQueue::take(Self[A], TxJournal) -> A?
 pub fn[A] TxQueue::take_all(Self[A], TxJournal) -> Array[A]
 pub fn[A] TxQueue::take_between(Self[A], TxJournal, Int32, Int32) -> Array[A]
+pub fn[A] TxQueue::take_n(Self[A], TxJournal, Int32) -> Array[A]
 pub fn[A] TxQueue::take_up_to(Self[A], TxJournal, Int32) -> Array[A]
 pub fn[A] TxQueue::try_offer(Self[A], TxJournal, A) -> Bool
 pub fn[A] TxQueue::unbounded() -> Self[A]
@@ -161,20 +192,31 @@ pub struct TxReentrantLock {
 pub fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Bool
 pub fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bool
 pub fn TxReentrantLock::locked(Self, TxJournal) -> Bool
+#alias(make)
 pub fn TxReentrantLock::new() -> Self
 pub fn TxReentrantLock::read_locks(Self, TxJournal) -> Int32
 pub fn TxReentrantLock::release_read(Self, TxJournal, owner_id? : UInt64) -> Unit
 pub fn TxReentrantLock::release_write(Self, TxJournal, owner_id? : UInt64) -> Unit
 pub fn TxReentrantLock::try_acquire_read(Self, TxJournal, owner_id? : UInt64) -> Bool
 pub fn TxReentrantLock::try_acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bool
+pub fn[A] TxReentrantLock::with_read_lock(Self, TxJournal, () -> A raise?, owner_id? : UInt64) -> A? raise?
+pub fn[A] TxReentrantLock::with_write_lock(Self, TxJournal, () -> A raise?, owner_id? : UInt64) -> A? raise?
 pub fn TxReentrantLock::write_locked(Self, TxJournal) -> Bool
 
 pub struct TxRef[T] {
   id : UInt64
   // private fields
 }
+pub fn[T] TxRef::get(Self[T], TxJournal) -> T
+pub fn[T] TxRef::get_and_set(Self[T], TxJournal, T) -> T
+pub fn[T] TxRef::get_and_update(Self[T], TxJournal, (T) -> T) -> T
+pub fn[T, B] TxRef::modify(Self[T], TxJournal, (T) -> (B, T)) -> B
+#alias(make)
 pub fn[T] TxRef::new(T) -> Self[T]
+pub fn[T] TxRef::set(Self[T], TxJournal, T) -> Unit
 pub fn[T] TxRef::unsafe_get(Self[T]) -> T
+pub fn[T] TxRef::update(Self[T], TxJournal, (T) -> T) -> Unit
+pub fn[T] TxRef::update_and_get(Self[T], TxJournal, (T) -> T) -> T
 pub fn[T] TxRef::version(Self[T]) -> UInt64
 pub fn[T] TxRef::waiter_count(Self[T]) -> Int32
 
@@ -182,10 +224,15 @@ pub struct TxSemaphore {
   max_permits : Int32
   // private fields
 }
+#alias(acquire_n)
 pub fn TxSemaphore::acquire(Self, TxJournal, Int32) -> Bool
 pub fn TxSemaphore::available(Self, TxJournal) -> Int32
+pub fn TxSemaphore::capacity(Self) -> Int32
+#alias(make)
 pub fn TxSemaphore::new(Int32) -> Self
+#alias(release_n)
 pub fn TxSemaphore::release(Self, TxJournal, Int32) -> Unit
+pub fn TxSemaphore::try_acquire(Self, TxJournal, Int32) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TxStatus[A] {
@@ -209,6 +256,7 @@ pub struct TxSubscriptionRef[A] {
   // private fields
 }
 pub fn[A] TxSubscriptionRef::get(Self[A], TxJournal) -> A
+#alias(make)
 pub fn[A] TxSubscriptionRef::new(A) -> Self[A]
 pub fn[A] TxSubscriptionRef::set(Self[A], TxJournal, A) -> Unit
 pub fn[A] TxSubscriptionRef::subscribe(Self[A], TxJournal) -> TxSubscription[A]

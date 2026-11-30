@@ -19,6 +19,24 @@ pub impl Show for RateLimitPolicy with fn output(self, logger) {
 pub extend RateLimitPolicy with Show::{output}
 
 ///|
+/// Construct a `RateLimitPolicy::SlidingWindow` using a duration value for `window`.
+pub fn[D : @Concurrent.ToDuration] RateLimitPolicy::sliding_window(
+  max_requests~ : Int32,
+  window~ : D,
+) -> RateLimitPolicy {
+  SlidingWindow(max_requests~, window_ms=to_duration_ms(window))
+}
+
+///|
+/// Construct a `RateLimitPolicy::TokenBucket` with `capacity` and `refill_per_sec`.
+pub fn RateLimitPolicy::token_bucket(
+  capacity~ : Int32,
+  refill_per_sec~ : Double,
+) -> RateLimitPolicy {
+  TokenBucket(capacity~, refill_per_sec~)
+}
+
+///|
 /// Single-key rate limiter supporting both Token Bucket and O(1)-amortized
 /// `@deque.Deque` Sliding Window policies.
 pub struct RateLimiter {
@@ -27,11 +45,13 @@ pub struct RateLimiter {
   priv mut tokens : Double
   priv mut last_refill_ms : Int64
   priv timestamps : @deque.Deque[Int64]
+  priv rejection_listeners : Array[(Int32, Int64) -> Unit]
 }
 
 ///|
 /// Construct a new `RateLimiter` enforcing `policy`.
 /// Optionally accepts a deterministic `clock`; defaults to `@async.now()`.
+#alias(make)
 pub fn RateLimiter::new(
   policy : RateLimitPolicy,
   clock? : @Concurrent.Clock,
@@ -56,6 +76,32 @@ pub fn RateLimiter::new(
     tokens: initial_tokens,
     last_refill_ms: now,
     timestamps: @deque.Deque([]),
+    rejection_listeners: [],
+  }
+}
+
+///|
+/// Register a listener invoked synchronously with `(permits, retry_after_ms)`
+/// whenever a permit acquisition is rejected.
+pub fn RateLimiter::on_rejected(
+  self : RateLimiter,
+  listener : (Int32, Int64) -> Unit,
+) -> Unit {
+  self.rejection_listeners.push(listener)
+}
+
+///|
+fn RateLimiter::notify_rejected(
+  self : RateLimiter,
+  permits : Int32,
+  retry_after_ms : Int64,
+) -> Unit {
+  if self.rejection_listeners.is_empty() {
+    return
+  }
+  let snapshot = self.rejection_listeners.copy()
+  for listener in snapshot {
+    listener(permits, retry_after_ms)
   }
 }
 
@@ -99,11 +145,10 @@ fn RateLimiter::max_permits(self : RateLimiter) -> Int32 {
 }
 
 ///|
-/// Return the estimated milliseconds until `permits` can be acquired (`0L` if available now).
-/// Returns `-1L` if `permits` exceeds the policy's maximum capacity or refill rate is zero.
-pub fn RateLimiter::retry_after_ms(
+fn RateLimiter::retry_after_ms_at(
   self : RateLimiter,
-  permits~ : Int32 = 1,
+  now : Int64,
+  permits : Int32,
 ) -> Int64 {
   if permits <= 0 {
     return 0L
@@ -111,8 +156,6 @@ pub fn RateLimiter::retry_after_ms(
   if permits > self.max_permits() {
     return -1L
   }
-  let now = self.clock.now_ms()
-  self.refill_or_prune(now)
   match self.policy {
     TokenBucket(refill_per_sec~, ..) => {
       let need = permits.to_double()
@@ -156,6 +199,24 @@ pub fn RateLimiter::retry_after_ms(
 }
 
 ///|
+/// Return the estimated milliseconds until `permits` can be acquired (`0L` if available now).
+/// Returns `-1L` if `permits` exceeds the policy's maximum capacity or refill rate is zero.
+pub fn RateLimiter::retry_after_ms(
+  self : RateLimiter,
+  permits~ : Int32 = 1,
+) -> Int64 {
+  if permits <= 0 {
+    return 0L
+  }
+  if permits > self.max_permits() {
+    return -1L
+  }
+  let now = self.clock.now_ms()
+  self.refill_or_prune(now)
+  self.retry_after_ms_at(now, permits)
+}
+
+///|
 /// Attempt to acquire `permits` immediately without suspending.
 /// Returns `true` if granted, `false` if rate-limited.
 pub fn RateLimiter::try_acquire(
@@ -167,7 +228,7 @@ pub fn RateLimiter::try_acquire(
   }
   let now = self.clock.now_ms()
   self.refill_or_prune(now)
-  match self.policy {
+  let granted = match self.policy {
     TokenBucket(..) => {
       let need = permits.to_double()
       if self.tokens >= need {
@@ -187,6 +248,10 @@ pub fn RateLimiter::try_acquire(
         false
       }
   }
+  if !granted {
+    self.notify_rejected(permits, self.retry_after_ms_at(now, permits))
+  }
+  granted
 }
 
 ///|
@@ -200,6 +265,7 @@ pub async fn RateLimiter::acquire_async(
     return true
   }
   if permits > self.max_permits() {
+    self.notify_rejected(permits, -1L)
     return false
   }
   for ;; {
@@ -239,6 +305,7 @@ pub async fn[A, E] RateLimiter::with_limit(
   permits~ : Int32 = 1,
 ) -> @Concurrent.Outcome[A, E] noraise {
   if permits > self.max_permits() {
+    self.notify_rejected(permits, -1L)
     return @Concurrent.Outcome::Defect({
       message: "requested permits (\{permits}) exceed rate limiter capacity (\{self.max_permits()})",
       location: "RateLimiter::with_limit",
@@ -269,6 +336,31 @@ pub async fn[A, E] RateLimiter::with_limit(
 }
 
 ///|
+/// Wrap an `@Async.Task[A, E]` with rate-limit protection acquiring `permits` before execution.
+pub fn[A, E] RateLimiter::protect_task(
+  self : RateLimiter,
+  task : @Async.Task[A, E],
+  permits~ : Int32 = 1,
+) -> @Async.Task[A, E] {
+  @Async.Task::make(() => {
+    if permits > self.max_permits() {
+      self.notify_rejected(permits, -1L)
+      return @Concurrent.Exit::die({
+        message: "requested permits (\{permits}) exceed rate limiter capacity (\{self.max_permits()})",
+        location: "RateLimiter::protect_task",
+      })
+    }
+    let ok = self.acquire_async(permits~)
+    if !ok {
+      return @Concurrent.Exit::interrupt(
+        UserRequested("rate limiter acquire cancelled"),
+      )
+    }
+    task.run()
+  })
+}
+
+///|
 priv struct KeyedBucket {
   limiter : RateLimiter
   mut last_used_ms : Int64
@@ -290,6 +382,7 @@ pub struct KeyedRateLimiter[K] {
 
 ///|
 /// Create a new `KeyedRateLimiter[K]` with bounded `max_keys` and idle eviction TTL.
+#alias(make)
 pub fn[K : Eq + Hash] KeyedRateLimiter::new(
   policy : RateLimitPolicy,
   max_keys~ : Int32 = 1024,
@@ -465,4 +558,19 @@ pub async fn[K : Eq + Hash, A, E] KeyedRateLimiter::with_limit(
 ) -> @Concurrent.Outcome[A, E] noraise {
   let limiter = self.get_or_create(key)
   limiter.with_limit(body, permits~)
+}
+
+///|
+/// Wrap an `@Async.Task[A, E]` with per-key rate-limit protection acquiring `permits`
+/// for `key` before execution.
+pub fn[K : Eq + Hash, A, E] KeyedRateLimiter::protect_task(
+  self : KeyedRateLimiter[K],
+  key : K,
+  task : @Async.Task[A, E],
+  permits~ : Int32 = 1,
+) -> @Async.Task[A, E] {
+  @Async.Task::make(() => {
+    let limiter = self.get_or_create(key)
+    limiter.protect_task(task, permits~).run()
+  })
 }

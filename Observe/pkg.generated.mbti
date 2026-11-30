@@ -4,11 +4,16 @@ package "opraying/concurrent/Observe"
 import {
   "moonbitlang/core/builtin",
   "moonbitlang/core/debug",
+  "moonbitlang/core/ref",
   "opraying/concurrent/Concurrent",
 }
 
 // Values
+pub fn format_traceparent(trace_id~ : String, span_id~ : String, sampled? : Bool) -> String
+
 pub let frequency_overflow_bucket : String
+
+pub fn parse_traceparent(StringView) -> (String, String, Bool)?
 
 // Errors
 
@@ -18,7 +23,9 @@ pub struct Counter {
 }
 pub fn Counter::description(Self) -> String
 pub fn Counter::inc(Self, delta? : Double) -> Unit
+pub fn Counter::labels(Self) -> Array[(String, String)]
 pub fn Counter::name(Self) -> String
+pub fn Counter::tagged(Self, ArrayView[(String, String)]) -> Self
 pub fn Counter::value(Self) -> Double
 
 pub struct Frequency {
@@ -28,10 +35,12 @@ pub fn Frequency::count_of(Self, String) -> Int64
 pub fn Frequency::description(Self) -> String
 pub fn Frequency::distinct_count(Self) -> Int32
 pub fn Frequency::entries(Self) -> Array[(String, Int64)]
+pub fn Frequency::labels(Self) -> Array[(String, String)]
 pub fn Frequency::max_distinct_keys(Self) -> Int32
 pub fn Frequency::name(Self) -> String
 pub fn Frequency::other_count(Self) -> Int64
 pub fn Frequency::record(Self, String, count? : Int64) -> Unit
+pub fn Frequency::tagged(Self, ArrayView[(String, String)]) -> Self
 
 pub struct Gauge {
   // private fields
@@ -39,8 +48,10 @@ pub struct Gauge {
 pub fn Gauge::dec(Self, delta? : Double) -> Unit
 pub fn Gauge::description(Self) -> String
 pub fn Gauge::inc(Self, delta? : Double) -> Unit
+pub fn Gauge::labels(Self) -> Array[(String, String)]
 pub fn Gauge::name(Self) -> String
 pub fn Gauge::set(Self, Double) -> Unit
+pub fn Gauge::tagged(Self, ArrayView[(String, String)]) -> Self
 pub fn Gauge::value(Self) -> Double
 
 pub struct Histogram {
@@ -50,11 +61,13 @@ pub fn Histogram::boundaries(Self) -> Array[Double]
 pub fn Histogram::count(Self) -> Int64
 pub fn Histogram::cumulative_buckets(Self) -> Array[(Double, Int64)]
 pub fn Histogram::description(Self) -> String
+pub fn Histogram::labels(Self) -> Array[(String, String)]
 pub fn Histogram::max(Self) -> Double?
 pub fn Histogram::min(Self) -> Double?
 pub fn Histogram::name(Self) -> String
 pub fn Histogram::observe(Self, Double) -> Unit
 pub fn Histogram::sum(Self) -> Double
+pub fn Histogram::tagged(Self, ArrayView[(String, String)]) -> Self
 
 pub struct InMemoryLogSink {
   // private fields
@@ -77,6 +90,7 @@ pub(all) struct LogEntry {
 pub fn LogEntry::output(Self, &@builtin.Logger) -> Unit
 pub fn LogEntry::to_console_line(Self) -> String
 pub fn LogEntry::to_json_line(Self) -> String
+pub fn LogEntry::to_logfmt_line(Self) -> String
 pub impl Show for LogEntry
 
 #derive(Compare, Eq, @debug.Debug)
@@ -101,6 +115,7 @@ pub struct Logger {
 pub fn Logger::combine(Self, Self) -> Self
 pub fn Logger::console(sink? : (String) -> Unit, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::debug(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::dynamic_min_level(Self, @ref.Ref[LogLevel]) -> Self
 pub fn Logger::error(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
 pub fn Logger::fatal(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
 pub fn Logger::filter_min_level(Self, LogLevel) -> Self
@@ -108,6 +123,8 @@ pub fn Logger::in_memory(max_entries? : Int32, clock? : @Concurrent.Clock) -> (S
 pub fn Logger::info(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
 pub fn Logger::json_lines((String) -> Unit, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::log(Self, LogLevel, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::logfmt((String) -> Unit, clock? : @Concurrent.Clock) -> Self
+#alias(make)
 pub fn Logger::new((LogEntry) -> Unit, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::trace(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
 pub fn Logger::warn(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
@@ -117,19 +134,28 @@ pub struct MetricRegistry {
   // private fields
 }
 pub fn MetricRegistry::counter(Self, String, description? : String) -> Counter
+pub fn MetricRegistry::counter_with_labels(Self, String, ArrayView[(String, String)], description? : String) -> Counter
 pub fn MetricRegistry::frequency(Self, String, max_distinct_keys? : Int32, description? : String) -> Frequency
+pub fn MetricRegistry::frequency_with_labels(Self, String, ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String) -> Frequency
 pub fn MetricRegistry::gauge(Self, String, description? : String) -> Gauge
+pub fn MetricRegistry::gauge_with_labels(Self, String, ArrayView[(String, String)], description? : String) -> Gauge
 pub fn MetricRegistry::histogram(Self, String, ArrayView[Double], description? : String) -> Histogram
+pub fn MetricRegistry::histogram_with_labels(Self, String, ArrayView[Double], ArrayView[(String, String)], description? : String) -> Histogram
+#alias(make)
 pub fn MetricRegistry::new() -> Self
 pub fn MetricRegistry::snapshot(Self) -> Array[MetricSnapshot]
+pub fn MetricRegistry::summary(Self, String, quantiles? : ArrayView[Double], max_samples? : Int32, description? : String) -> Summary
+pub fn MetricRegistry::summary_with_labels(Self, String, ArrayView[(String, String)], quantiles? : ArrayView[Double], max_samples? : Int32, description? : String) -> Summary
+pub fn MetricRegistry::to_otlp_json(Self, service_name? : String) -> String
 pub fn MetricRegistry::to_prometheus_text(Self, prefix? : String) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum MetricSnapshot {
-  CounterSnapshot(name~ : String, description~ : String, value~ : Double)
-  GaugeSnapshot(name~ : String, description~ : String, value~ : Double)
-  HistogramSnapshot(name~ : String, description~ : String, buckets~ : Array[(Double, Int64)], count~ : Int64, sum~ : Double, min~ : Double?, max~ : Double?)
-  FrequencySnapshot(name~ : String, description~ : String, counts~ : Array[(String, Int64)], max_distinct_keys~ : Int32)
+  CounterSnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], value~ : Double)
+  GaugeSnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], value~ : Double)
+  HistogramSnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], buckets~ : Array[(Double, Int64)], count~ : Int64, sum~ : Double, min~ : Double?, max~ : Double?)
+  SummarySnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], quantiles~ : Array[(Double, Double)], count~ : Int64, sum~ : Double, min~ : Double?, max~ : Double?)
+  FrequencySnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], counts~ : Array[(String, Int64)], max_distinct_keys~ : Int32)
 }
 pub fn MetricSnapshot::output(Self, &@builtin.Logger) -> Unit
 pub impl Show for MetricSnapshot
@@ -138,15 +164,19 @@ pub struct Span {
   // private fields
 }
 pub fn Span::add_event(Self, String, attributes? : ArrayView[(String, String)]) -> Unit
+pub fn Span::add_link(Self, SpanLink) -> Unit
 pub fn Span::duration_ms(Self) -> Int64?
 pub fn Span::end(Self, status? : @Concurrent.ExitStatus) -> Unit
 pub fn Span::is_ended(Self) -> Bool
+pub fn Span::kind(Self) -> SpanKind
+pub fn Span::links(Self) -> Array[SpanLink]
 pub fn Span::name(Self) -> String
 pub fn Span::parent_span_id(Self) -> String?
 pub fn Span::set_attribute(Self, String, String) -> Unit
 pub fn Span::snapshot(Self) -> SpanSnapshot
 pub fn Span::span_id(Self) -> String
 pub fn Span::start_ms(Self) -> Int64
+pub fn Span::to_traceparent(Self, sampled? : Bool) -> String
 pub fn Span::trace_id(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -159,20 +189,57 @@ pub fn SpanEvent::output(Self, &@builtin.Logger) -> Unit
 pub impl Show for SpanEvent
 
 #derive(Eq, @debug.Debug)
+pub(all) enum SpanKind {
+  Internal
+  Server
+  Client
+  Producer
+  Consumer
+}
+pub fn SpanKind::output(Self, &@builtin.Logger) -> Unit
+pub impl Show for SpanKind
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SpanLink {
+  trace_id : String
+  span_id : String
+  attributes : Array[(String, String)]
+}
+pub fn SpanLink::output(Self, &@builtin.Logger) -> Unit
+pub impl Show for SpanLink
+
+#derive(Eq, @debug.Debug)
 pub(all) struct SpanSnapshot {
   trace_id : String
   span_id : String
   parent_span_id : String?
   name : String
+  kind : SpanKind
   start_ms : Int64
   end_ms : Int64?
   duration_ms : Int64?
   attributes : Array[(String, String)]
   events : Array[SpanEvent]
+  links : Array[SpanLink]
   status : @Concurrent.ExitStatus?
 }
 pub fn SpanSnapshot::output(Self, &@builtin.Logger) -> Unit
 pub impl Show for SpanSnapshot
+
+pub struct Summary {
+  // private fields
+}
+pub fn Summary::count(Self) -> Int64
+pub fn Summary::description(Self) -> String
+pub fn Summary::labels(Self) -> Array[(String, String)]
+pub fn Summary::max(Self) -> Double?
+pub fn Summary::min(Self) -> Double?
+pub fn Summary::name(Self) -> String
+pub fn Summary::observe(Self, Double) -> Unit
+pub fn Summary::quantile(Self, Double) -> Double?
+pub fn Summary::quantiles_snapshot(Self) -> Array[(Double, Double)]
+pub fn Summary::sum(Self) -> Double
+pub fn Summary::tagged(Self, ArrayView[(String, String)]) -> Self
 
 pub struct Tracer {
   // private fields
@@ -180,11 +247,13 @@ pub struct Tracer {
 pub fn Tracer::active_span_count(Self) -> Int32
 pub fn Tracer::clear(Self) -> Unit
 pub fn Tracer::completed_spans(Self) -> Array[SpanSnapshot]
+#alias(make)
 pub fn Tracer::new(clock? : @Concurrent.Clock, max_completed? : Int32) -> Self
 pub fn Tracer::on_span_end(Self, (SpanSnapshot) -> Unit) -> Unit
-pub fn Tracer::start_span(Self, String, parent? : Span, attributes? : ArrayView[(String, String)]) -> Span
-pub async fn[A, E] Tracer::with_span_async(Self, String, async (Span) -> @Concurrent.Outcome[A, E], parent? : Span, attributes? : ArrayView[(String, String)]) -> @Concurrent.Outcome[A, E] noraise
-pub fn[A] Tracer::with_span_sync(Self, String, (Span) -> A raise?, parent? : Span, attributes? : ArrayView[(String, String)]) -> A raise?
+pub fn Tracer::start_span(Self, String, parent? : Span, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
+pub fn Tracer::to_otlp_json(Self, service_name? : String) -> String
+pub async fn[A, E] Tracer::with_span_async(Self, String, async (Span) -> @Concurrent.Outcome[A, E], parent? : Span, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> @Concurrent.Outcome[A, E] noraise
+pub fn[A] Tracer::with_span_sync(Self, String, (Span) -> A raise?, parent? : Span, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> A raise?
 
 // Type aliases
 

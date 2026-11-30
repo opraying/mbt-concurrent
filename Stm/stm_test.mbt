@@ -103,3 +103,144 @@ test "Stm RetryWatch notifies on commit and unsubscribes cleanly" {
   assert_eq(retry_res, @Stm.TxStatus::Committed("acquired"))
   assert_eq(tc.now_ms(), 20L)
 }
+
+///|
+test "Stm TxRef receiver methods, make alias, and typed TxOutcome rollback & or_else_typed" {
+  let r = @Stm.TxRef::make(10)
+  let st = @Stm.run_tx(tx => {
+    let v0 = r.get(tx)
+    r.set(tx, 20)
+    r.update(tx, x => x + 5)
+    let v1 = r.update_and_get(tx, x => x * 2) // 50
+    let v2 = r.get_and_set(tx, 100) // returns 50, sets 100
+    let v3 = r.get_and_update(tx, x => x - 30) // returns 100, sets 70
+    let tag = r.modify(tx, x => ("was-\{x}", x + 1)) // returns "was-70", sets 71
+    (v0, v1, v2, v3, tag, r.get(tx))
+  })
+  assert_eq(st, @Stm.TxStatus::Committed((10, 50, 50, 100, "was-70", 71)))
+  assert_eq(r.unsafe_get(), 71)
+  assert_eq(r.version(), 1UL)
+
+  // Typed transaction: Ok commits, Err rolls back all speculative writes cleanly
+  let bal = @Stm.TxRef::make(50)
+  let audit = @Stm.TxRef::make(0)
+  let failed : @Stm.TxOutcome[Int32, String] = @Stm.run_tx_typed(tx => {
+    bal.set(tx, 0)
+    audit.update(tx, n => n + 1)
+    Err("insufficient-funds")
+  })
+  assert_eq(failed, @Stm.TxOutcome::Failed("insufficient-funds"))
+  assert_true(Show::to_string(failed).contains("insufficient-funds"))
+  assert_eq(bal.unsafe_get(), 50)
+  assert_eq(audit.unsafe_get(), 0)
+  assert_eq(bal.version(), 0UL)
+  assert_eq(audit.version(), 0UL)
+  assert_eq(@Stm.active_tx_depth(), 0)
+
+  // Nested typed rollback preserves outer writes
+  let nested : @Stm.TxOutcome[(Int32, @Stm.TxOutcome[Int32, String]), String] = @Stm.run_tx_typed(tx => {
+      bal.set(tx, 80)
+      let inner : @Stm.TxOutcome[Int32, String] = @Stm.run_tx_typed(itx => {
+        bal.set(itx, 999)
+        Err("inner-denied")
+      })
+      Ok((bal.get(tx), inner))
+    },
+  )
+  assert_eq(
+    nested,
+    @Stm.TxOutcome::Committed((80, @Stm.TxOutcome::Failed("inner-denied"))),
+  )
+  assert_eq(bal.unsafe_get(), 80)
+
+  // Retry takes precedence over Err(e) when tx.retry_tx() was called
+  let (retry_out, retry_watch) : (
+    @Stm.TxOutcome[Int32, String],
+    @Stm.RetryWatch,
+  ) = @Stm.run_tx_typed_watch(tx => {
+    let cur = bal.get(tx)
+    bal.set(tx, cur + 10)
+    tx.retry_tx()
+    Err("ignored-because-retry")
+  })
+  assert_eq(retry_out, @Stm.TxOutcome::Retry)
+  assert_eq(bal.unsafe_get(), 80)
+  assert_false(retry_watch.is_empty())
+  let woke : Ref[Int32] = { val: 0, }
+  let unsub = retry_watch.subscribe(() => woke.val = woke.val + 1)
+  let ok_out : @Stm.TxOutcome[Int32, String] = @Stm.run_tx_typed(tx => {
+    Ok(bal.update_and_get(tx, x => x + 20))
+  })
+  assert_eq(ok_out, @Stm.TxOutcome::Committed(100))
+  assert_eq(woke.val, 1)
+  unsub()
+
+  // Optimistic conflict in run_tx_typed_watch
+  let (conflict_out, conflict_watch) : (
+    @Stm.TxOutcome[Int32, String],
+    @Stm.RetryWatch,
+  ) = @Stm.run_tx_typed_watch(tx => {
+    let before = bal.get(tx)
+    ignore(@Stm.run_tx_isolated(other => bal.set(other, 200)))
+    bal.set(tx, before + 1)
+    Ok(before)
+  })
+  assert_eq(conflict_out, @Stm.TxOutcome::Conflict)
+  assert_false(conflict_watch.is_empty())
+  assert_eq(bal.unsafe_get(), 200)
+
+  // or_else_typed: left Retry falls back to right (rolling back left writes)
+  let x = @Stm.TxRef::make(0)
+  let y = @Stm.TxRef::make(5)
+  let fallback_res : @Stm.TxOutcome[Int32, String] = @Stm.or_else_typed(
+    tx => {
+      x.set(tx, 999)
+      tx.retry_tx()
+      Ok(0)
+    },
+    tx => Ok(y.update_and_get(tx, v => v + 1)),
+  )
+  assert_eq(fallback_res, @Stm.TxOutcome::Committed(6))
+  assert_eq(x.unsafe_get(), 0)
+  assert_eq(y.unsafe_get(), 6)
+
+  // or_else_typed: left Failed short-circuits and does NOT execute right
+  let right_ran : Ref[Bool] = { val: false, }
+  let short_circuit : @Stm.TxOutcome[Int32, String] = @Stm.or_else_typed(
+    tx => {
+      x.set(tx, 42)
+      Err("fatal-left")
+    },
+    _tx => {
+      right_ran.val = true
+      Ok(1)
+    },
+  )
+  assert_eq(short_circuit, @Stm.TxOutcome::Failed("fatal-left"))
+  assert_false(right_ran.val)
+  assert_eq(x.unsafe_get(), 0)
+
+  // or_else_typed_watch: both Retry combines both read sets into watch
+  let (both_retry, both_watch) : (
+    @Stm.TxOutcome[Int32, String],
+    @Stm.RetryWatch,
+  ) = @Stm.or_else_typed_watch(
+    tx => {
+      ignore(x.get(tx))
+      tx.retry_tx()
+      Ok(0)
+    },
+    tx => {
+      ignore(y.get(tx))
+      tx.retry_tx()
+      Ok(0)
+    },
+  )
+  assert_eq(both_retry, @Stm.TxOutcome::Retry)
+  let both_woke : Ref[Int32] = { val: 0, }
+  let unsub_both = both_watch.subscribe(() => both_woke.val = both_woke.val + 1)
+  ignore(@Stm.run_tx(tx => x.set(tx, 1)))
+  assert_eq(both_woke.val, 1)
+  unsub_both()
+  assert_eq(@Stm.active_tx_depth(), 0)
+}

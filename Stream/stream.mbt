@@ -239,6 +239,21 @@ fn clamp_positive(n : Int32) -> Int32 {
 }
 
 ///|
+fn[D : @Concurrent.ToDuration] duration_to_ms_i32(duration : D) -> Int32 {
+  match duration.to_duration().to_millis() {
+    Some(ms) =>
+      if ms <= 0L {
+        0
+      } else if ms > 2_147_483_647L {
+        2_147_483_647
+      } else {
+        ms.to_int()
+      }
+    None => 2_147_483_647
+  }
+}
+
+///|
 /// Construct an empty `Stream[A, E]` that emits zero elements and terminates cleanly.
 pub fn[A, E] Stream::empty() -> Stream[A, E] {
   Stream::from_pull((_scope, _group) => Pull::empty())
@@ -510,9 +525,12 @@ pub fn[A, E] Stream::repeat_value(value : A) -> Stream[A, E] {
 
 ///|
 /// Construct an infinite `Stream[Unit, E]` that emits immediately on the first pull
-/// and sleeps `interval_ms` milliseconds before each subsequent emission.
-pub fn[E] Stream::tick(interval_ms : Int32) -> Stream[Unit, E] {
-  let delay = if interval_ms < 0 { 0 } else { interval_ms }
+/// and sleeps `interval` before each subsequent emission.
+/// Accepts any `@Concurrent.ToDuration` (`Duration`, `Int32`/`Int64`/`Double` milliseconds).
+pub fn[E, D : @Concurrent.ToDuration] Stream::tick(
+  interval : D,
+) -> Stream[Unit, E] {
+  let delay = duration_to_ms_i32(interval)
   Stream::from_pull((_scope, _group) => {
     let first : Ref[Bool] = { val: true, }
     let done : Ref[Bool] = { val: false, }

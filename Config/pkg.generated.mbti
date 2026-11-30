@@ -1,0 +1,87 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Config"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Data",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Config[A] {
+  // private fields
+}
+pub fn[A] Config::array_of(String, Self[A], delim? : String) -> Self[Array[A]]
+pub fn Config::bool(String) -> Self[Bool]
+pub fn Config::byte_size(String) -> Self[@Data.ByteSize]
+pub fn Config::double(String) -> Self[Double]
+pub fn Config::duration(String) -> Self[@Concurrent.Duration]
+pub fn[A] Config::fail(ConfigError) -> Self[A]
+pub fn Config::int(String) -> Self[Int32]
+pub fn Config::int64(String) -> Self[Int64]
+pub fn Config::literal(String, ArrayView[String]) -> Self[String]
+pub fn[A] Config::load(Self[A], ConfigProvider) -> Result[A, ConfigError]
+pub fn[A] Config::load_exit(Self[A], ConfigProvider) -> @Concurrent.Exit[A, ConfigError]
+pub fn[A, B] Config::map(Self[A], (A) -> B) -> Self[B]
+pub fn Config::map_of(String) -> Self[Map[String, String]]
+pub fn[A, B] Config::map_or_fail(Self[A], (A) -> Result[B, String]) -> Self[B]
+pub fn[A] Config::nested(Self[A], String) -> Self[A]
+pub fn[A] Config::option(Self[A]) -> Self[A?]
+pub fn[A] Config::or_else(Self[A], Self[A]) -> Self[A]
+pub fn Config::redacted(String) -> Self[Redacted[String]]
+pub fn Config::string(String) -> Self[String]
+pub fn Config::string_array(String, delim? : String) -> Self[Array[String]]
+pub fn[A] Config::succeed(A) -> Self[A]
+pub fn[A] Config::validate(Self[A], String, (A) -> Bool) -> Self[A]
+pub fn[A] Config::with_default(Self[A], A) -> Self[A]
+pub fn[A, B] Config::zip(Self[A], Self[B]) -> Self[(A, B)]
+pub fn[A, B, C] Config::zip3(Self[A], Self[B], Self[C]) -> Self[(A, B, C)]
+pub fn[A, B, C, D] Config::zip4(Self[A], Self[B], Self[C], Self[D]) -> Self[(A, B, C, D)]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ConfigError {
+  Missing(Array[String], String)
+  InvalidData(Array[String], String)
+  SourceUnavailable(String)
+  And(ConfigError, ConfigError)
+  Or(ConfigError, ConfigError)
+}
+pub fn ConfigError::output(Self, &Logger) -> Unit
+pub fn ConfigError::pretty(Self) -> String
+pub impl Show for ConfigError
+
+pub struct ConfigProvider {
+  // private fields
+}
+pub fn ConfigProvider::constant_case(Self) -> Self
+pub fn ConfigProvider::from_entries(ArrayView[(String, String)], path_delim? : String) -> Self
+pub fn ConfigProvider::from_json(@json.Json) -> Self
+pub fn ConfigProvider::from_map(Map[String, String], path_delim? : String) -> Self
+pub fn ConfigProvider::kebab_case(Self) -> Self
+pub fn[A] ConfigProvider::load(Self, Config[A]) -> Result[A, ConfigError]
+pub fn[A] ConfigProvider::load_exit(Self, Config[A]) -> @Concurrent.Exit[A, ConfigError]
+pub fn ConfigProvider::or_else(Self, Self) -> Self
+pub fn ConfigProvider::within(Self, ArrayView[String]) -> Self
+
+pub struct Redacted[T] {
+  // private fields
+}
+pub fn[T : Eq] Redacted::equals(Self[T], Self[T]) -> Bool
+#alias(new)
+pub fn[T] Redacted::make(T) -> Self[T]
+pub fn[T, U] Redacted::map(Self[T], (T) -> U) -> Self[U]
+pub fn[T] Redacted::output(Self[T], &Logger) -> Unit
+pub fn[T] Redacted::to_string(Self[T]) -> String
+pub fn[T] Redacted::value(Self[T]) -> T
+pub impl[T : Eq] Eq for Redacted[T]
+pub impl[T] Show for Redacted[T]
+pub impl[T] @debug.Debug for Redacted[T]
+
+// Type aliases
+
+// Traits

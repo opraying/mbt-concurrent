@@ -16,6 +16,7 @@ pub struct ServiceTag[S] {
 
 ///|
 /// Create a new unique `ServiceTag[S]` with diagnostic `name`.
+#alias(make)
 pub fn[S] ServiceTag::new(name : String) -> ServiceTag[S] {
   let id = next_service_tag_id.val
   next_service_tag_id.val = id + 1UL
@@ -143,4 +144,61 @@ pub fn Context::service_names(self : Context) -> Array[String] {
   let out : Array[String] = []
   self.names.each((_id, name) => out.push(name))
   out
+}
+
+///|
+/// Retrieve the typed service bound to `tag`, returning `Err("missing service: ...")` if absent.
+pub fn[S] Context::require(
+  self : Context,
+  tag : ServiceTag[S],
+) -> Result[S, String] {
+  match self.get(tag) {
+    Some(v) => Ok(v)
+    None => Err("missing service: " + tag.name())
+  }
+}
+
+///|
+/// Return a new `Context` keeping only service bindings whose tag ID appears in `tag_ids`.
+pub fn Context::pick(self : Context, tag_ids : ArrayView[UInt64]) -> Context {
+  let keep : Map[UInt64, Unit] = Map([])
+  for id in tag_ids {
+    keep[id] = ()
+  }
+  let next_entries : Map[UInt64, () -> Unit] = Map([])
+  let next_names : Map[UInt64, String] = Map([])
+  self.entries.each((id, project) => {
+    if keep.contains(id) {
+      next_entries[id] = project
+      match self.names.get(id) {
+        Some(name) => next_names[id] = name
+        None => ()
+      }
+    }
+  })
+  { entries: next_entries, names: next_names, }
+}
+
+///|
+/// Return a new `Context` dropping any service bindings whose tag ID appears in `tag_ids`.
+pub fn Context::omit(self : Context, tag_ids : ArrayView[UInt64]) -> Context {
+  let next_entries = self.entries.copy()
+  let next_names = self.names.copy()
+  for id in tag_ids {
+    next_entries.remove(id)
+    next_names.remove(id)
+  }
+  { entries: next_entries, names: next_names, }
+}
+
+///|
+/// Merge all contexts in `contexts` from left to right, with later contexts overriding earlier bindings.
+pub fn Context::merge_all(contexts : ArrayView[Context]) -> Context {
+  let next_entries : Map[UInt64, () -> Unit] = Map([])
+  let next_names : Map[UInt64, String] = Map([])
+  for ctx in contexts {
+    ctx.entries.each((k, v) => next_entries[k] = v)
+    ctx.names.each((k, v) => next_names[k] = v)
+  }
+  { entries: next_entries, names: next_names, }
 }

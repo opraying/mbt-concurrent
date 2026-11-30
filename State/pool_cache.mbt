@@ -94,6 +94,7 @@ pub struct AsyncPool[A, E] {
   priv min_size : Int32
   priv max_size : Int32
   priv idle_ttl_ms : Int64
+  priv target_utilization : Double
   priv acquire : async () -> @Concurrent.Outcome[A, E]
   priv destroy : async (A) -> Unit
   priv clock : @Concurrent.Clock?
@@ -109,15 +110,22 @@ pub struct AsyncPool[A, E] {
 }
 
 ///|
+/// Canonical Effect-v4 alias for `AsyncPool[A, E]`.
+pub type Pool[A, E] = AsyncPool[A, E]
+
+///|
 /// Create a new elastic `AsyncPool[A, E]`.
-/// `max_size` is clamped to `>= 1`, `min_size` to `0..max_size`, and `idle_ttl_ms` to `>= 0`.
+/// `max_size` is clamped to `>= 1`, `min_size` to `0..max_size`, `idle_ttl_ms` to `>= 0`,
+/// and `target_utilization` to `0.0..1.0` (`0.0` disables utilization-based idle retention).
 /// Pass `clock` for deterministic time testing; otherwise `@async.now()` is used.
+#alias(make)
 pub fn[A, E] AsyncPool::new(
   max_size~ : Int32,
   acquire~ : async () -> @Concurrent.Outcome[A, E],
   destroy~ : async (A) -> Unit,
   min_size~ : Int32 = 0,
   idle_ttl_ms~ : Int64 = 0L,
+  target_utilization~ : Double = 0.0,
   clock~ : @Concurrent.Clock? = None,
 ) -> AsyncPool[A, E] {
   let max_s = if max_size < 1 { 1 } else { max_size }
@@ -129,10 +137,19 @@ pub fn[A, E] AsyncPool::new(
     min_size
   }
   let ttl = if idle_ttl_ms < 0L { 0L } else { idle_ttl_ms }
+  let tu = if target_utilization <= 0.0 ||
+    target_utilization != target_utilization {
+    0.0
+  } else if target_utilization > 1.0 {
+    1.0
+  } else {
+    target_utilization
+  }
   {
     min_size: min_s,
     max_size: max_s,
     idle_ttl_ms: ttl,
+    target_utilization: tu,
     acquire,
     destroy,
     clock,
@@ -483,6 +500,7 @@ async fn[A, E] AsyncPool::acquire_lease(
 ///|
 /// Borrow a pooled item for the duration of `body`, automatically returning (or destroying
 /// if invalidated/closed) via `defer` and protected release on success, failure, defect, or cancel.
+#alias(use_item)
 pub async fn[A, B, E] AsyncPool::with_item(
   self : AsyncPool[A, E],
   body : async (A) -> @Concurrent.Outcome[B, E],
@@ -612,8 +630,27 @@ pub async fn[A : Eq, E] AsyncPool::invalidate(
 }
 
 ///|
+fn[A, E] AsyncPool::min_live_to_retain(self : AsyncPool[A, E]) -> Int32 {
+  if self.target_utilization <= 0.0 || self.in_use <= 0 {
+    return self.min_size
+  }
+  let desired_f = (self.in_use.to_double() / self.target_utilization).ceil()
+  let desired = if desired_f >= self.max_size.to_double() {
+    self.max_size
+  } else {
+    desired_f.to_int()
+  }
+  if desired > self.min_size {
+    desired
+  } else {
+    self.min_size
+  }
+}
+
+///|
 /// Reap idle items that have exceeded `idle_ttl_ms` at timestamp `now_ms`, keeping at least
-/// `min_size` live items in the pool. Returns the number of destroyed items.
+/// `min_size` live items (and enough idle headroom to satisfy `target_utilization` when > 0.0).
+/// Returns the number of destroyed items.
 pub async fn[A, E] AsyncPool::reap_idle(
   self : AsyncPool[A, E],
   now_ms : Int64,
@@ -622,8 +659,9 @@ pub async fn[A, E] AsyncPool::reap_idle(
   while self.pending_destroy.pop() is Some(item) {
     to_destroy.push(item)
   }
+  let min_retain = self.min_live_to_retain()
   if self.idle_ttl_ms > 0L {
-    while self.total_live() > self.min_size {
+    while self.total_live() > min_retain {
       match self.idle.front() {
         Some(entry) =>
           if now_ms - entry.idle_since_ms >= self.idle_ttl_ms {
@@ -725,12 +763,19 @@ pub impl[V : @debug.Debug] Show for CacheEither[V] with fn output(self, logger) 
 pub extend CacheEither with Show::{output}
 
 ///|
-priv struct CacheLruNode[K, V] {
+priv struct CacheLruNode[K, V, E] {
   key : K
-  mut value : V
+  mut exit : @Concurrent.Exit[V, E]
   mut expires_at : Int64?
   mut prev : Int32
   mut next : Int32
+}
+
+///|
+priv enum CacheTtlDecision {
+  DoNotCache
+  CacheForever
+  CacheUntil(Int64)
 }
 
 ///|
@@ -756,15 +801,17 @@ fn next_flight_id() -> UInt64 {
 
 ///|
 /// Capacity-bounded O(1) LRU + TTL async cache with leader-cancellation-safe
-/// singleflight in-flight deduplication (Effect v4 `Cache[K, V, E]`).
+/// singleflight in-flight deduplication and optional positive/negative dynamic TTLs
+/// (Effect v4 `Cache[K, V, E]`).
 /// Uses an index-based intrusive LRU arena (zero GC reference cycles, zero memory retention).
 pub struct Cache[K, V, E] {
   priv capacity : Int32
   priv ttl_ms : Int64
+  priv time_to_live : ((@Concurrent.Exit[V, E], K) -> @Concurrent.Duration)?
   priv lookup : async (K) -> @Concurrent.Outcome[V, E]
   priv clock : @Concurrent.Clock?
   priv index_by_key : Map[K, Int32]
-  priv slots : Array[CacheLruNode[K, V]?]
+  priv slots : Array[CacheLruNode[K, V, E]?]
   priv free_slots : Array[Int32]
   priv mut head : Int32
   priv mut tail : Int32
@@ -779,6 +826,7 @@ pub struct Cache[K, V, E] {
 ///|
 /// Create a new `Cache[K, V, E]` bounded to `capacity` entries (`>= 1`) with optional
 /// `ttl_ms` (`<= 0` disables TTL expiration) and async miss loader `lookup`.
+#alias(make)
 pub fn[K : Eq + Hash, V, E] Cache::new(
   capacity~ : Int32,
   lookup~ : async (K) -> @Concurrent.Outcome[V, E],
@@ -790,6 +838,38 @@ pub fn[K : Eq + Hash, V, E] Cache::new(
   {
     capacity: cap,
     ttl_ms: ttl,
+    time_to_live: None,
+    lookup,
+    clock,
+    index_by_key: Map([]),
+    slots: [],
+    free_slots: [],
+    head: -1,
+    tail: -1,
+    in_flight: Map([]),
+    active_refreshes: Map([]),
+    invalidation_epoch: 0UL,
+    hits: 0L,
+    misses: 0L,
+    evictions: 0L,
+  }
+}
+
+///|
+/// Create a new `Cache[K, V, E]` with dynamic per-exit, per-key `time_to_live` policy
+/// supporting both positive caching (`ExitSuccess`) and negative caching (`ExitFailure`).
+/// When `time_to_live(exit, key)` returns `Duration::zero()`, the entry is NOT cached.
+pub fn[K : Eq + Hash, V, E] Cache::make_with(
+  capacity~ : Int32,
+  lookup~ : async (K) -> @Concurrent.Outcome[V, E],
+  time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration,
+  clock~ : @Concurrent.Clock? = None,
+) -> Cache[K, V, E] {
+  let cap = if capacity < 1 { 1 } else { capacity }
+  {
+    capacity: cap,
+    ttl_ms: 0L,
+    time_to_live: Some(time_to_live),
     lookup,
     clock,
     index_by_key: Map([]),
@@ -815,11 +895,33 @@ fn[K, V, E] Cache::now_ms(self : Cache[K, V, E]) -> Int64 {
 }
 
 ///|
-fn[K, V, E] Cache::compute_expires_at(self : Cache[K, V, E]) -> Int64? {
-  if self.ttl_ms <= 0L {
-    None
-  } else {
-    Some(self.now_ms() + self.ttl_ms)
+fn[K, V, E] Cache::compute_ttl_decision(
+  self : Cache[K, V, E],
+  exit : @Concurrent.Exit[V, E],
+  key : K,
+) -> CacheTtlDecision {
+  match self.time_to_live {
+    Some(ttl_fn) => {
+      let dur = ttl_fn(exit, key)
+      match dur.to_nanos() {
+        None => CacheForever
+        Some(ns) =>
+          if ns <= 0L {
+            DoNotCache
+          } else {
+            let ms = (ns - 1L) / 1_000_000L + 1L
+            CacheUntil(self.now_ms() + ms)
+          }
+      }
+    }
+    None =>
+      if !exit.is_success() {
+        DoNotCache
+      } else if self.ttl_ms <= 0L {
+        CacheForever
+      } else {
+        CacheUntil(self.now_ms() + self.ttl_ms)
+      }
   }
 }
 
@@ -911,7 +1013,7 @@ fn[K : Eq + Hash, V, E] Cache::remove_slot(
 ///|
 fn[K, V, E] Cache::alloc_slot(
   self : Cache[K, V, E],
-  node : CacheLruNode[K, V],
+  node : CacheLruNode[K, V, E],
 ) -> Int32 {
   match self.free_slots.pop() {
     Some(idx) => {
@@ -928,7 +1030,7 @@ fn[K, V, E] Cache::alloc_slot(
 
 ///|
 fn[K : Eq + Hash, V, E] Cache::prune_expired(self : Cache[K, V, E]) -> Unit {
-  if self.ttl_ms <= 0L {
+  if self.ttl_ms <= 0L && self.time_to_live is None {
     return
   }
   let now = self.now_ms()
@@ -952,16 +1054,20 @@ fn[K : Eq + Hash, V, E] Cache::prune_expired(self : Cache[K, V, E]) -> Unit {
 }
 
 ///|
-fn[K : Eq + Hash, V, E] Cache::put_lru(
+fn[K : Eq + Hash, V, E] Cache::put_exit_lru(
   self : Cache[K, V, E],
   key : K,
-  value : V,
+  exit : @Concurrent.Exit[V, E],
 ) -> Unit {
-  let exp = self.compute_expires_at()
+  let exp = match self.compute_ttl_decision(exit, key) {
+    DoNotCache => return
+    CacheForever => None
+    CacheUntil(ts) => Some(ts)
+  }
   match self.index_by_key.get(key) {
     Some(idx) => {
       if self.slots[idx] is Some(node) {
-        node.value = value
+        node.exit = exit
         node.expires_at = exp
       }
       self.move_to_head(idx)
@@ -971,9 +1077,9 @@ fn[K : Eq + Hash, V, E] Cache::put_lru(
         self.remove_slot(self.tail)
         self.evictions = self.evictions + 1L
       }
-      let node : CacheLruNode[K, V] = {
+      let node : CacheLruNode[K, V, E] = {
         key,
-        value,
+        exit,
         expires_at: exp,
         prev: -1,
         next: -1,
@@ -1004,7 +1110,37 @@ pub fn[K : Eq + Hash, V, E] Cache::set(
   key : K,
   value : V,
 ) -> Unit {
-  self.put_lru(key, value)
+  self.put_exit_lru(key, @Concurrent.Exit::succeed(value))
+}
+
+///|
+/// Non-blocking cache hit check for `key` that respects TTL and updates LRU recency.
+/// Returns `Some(value)` on a live positive hit, or `None` on miss, expiration, or negative entry.
+pub fn[K : Eq + Hash, V, E] Cache::get_option(
+  self : Cache[K, V, E],
+  key : K,
+) -> V? {
+  match self.index_by_key.get(key) {
+    None => None
+    Some(idx) =>
+      match self.slots[idx] {
+        None => None
+        Some(node) =>
+          if self.is_expired(node.expires_at, self.now_ms()) {
+            self.remove_slot(idx)
+            None
+          } else {
+            match node.exit {
+              ExitSuccess(v) => {
+                self.move_to_head(idx)
+                self.hits = self.hits + 1L
+                Some(v)
+              }
+              ExitFailure(_) => None
+            }
+          }
+      }
+  }
 }
 
 ///|
@@ -1027,6 +1163,70 @@ pub fn[K : Eq + Hash, V, E] Cache::contains(
           }
       }
   }
+}
+
+///|
+/// Return all non-expired keys currently in this cache (in MRU-to-LRU order).
+pub fn[K, V, E] Cache::keys(self : Cache[K, V, E]) -> Array[K] {
+  let now = self.now_ms()
+  let out : Array[K] = []
+  let mut cur = self.head
+  while cur >= 0 {
+    match self.slots[cur] {
+      Some(node) => {
+        if !self.is_expired(node.expires_at, now) {
+          out.push(node.key)
+        }
+        cur = node.next
+      }
+      None => break
+    }
+  }
+  out
+}
+
+///|
+/// Return all non-expired succeeded values currently in this cache (in MRU-to-LRU order).
+pub fn[K, V, E] Cache::values(self : Cache[K, V, E]) -> Array[V] {
+  let now = self.now_ms()
+  let out : Array[V] = []
+  let mut cur = self.head
+  while cur >= 0 {
+    match self.slots[cur] {
+      Some(node) => {
+        if !self.is_expired(node.expires_at, now) {
+          if node.exit is ExitSuccess(v) {
+            out.push(v)
+          }
+        }
+        cur = node.next
+      }
+      None => break
+    }
+  }
+  out
+}
+
+///|
+/// Return all non-expired `(key, value)` pairs currently in this cache (in MRU-to-LRU order).
+pub fn[K, V, E] Cache::entries(self : Cache[K, V, E]) -> Array[(K, V)] {
+  let now = self.now_ms()
+  let out : Array[(K, V)] = []
+  let mut cur = self.head
+  while cur >= 0 {
+    match self.slots[cur] {
+      Some(node) => {
+        if !self.is_expired(node.expires_at, now) {
+          if node.exit is ExitSuccess(v) {
+            out.push((node.key, v))
+          }
+        }
+        cur = node.next
+      }
+      None => break
+    }
+  }
+  out
 }
 
 ///|
@@ -1107,7 +1307,7 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
       UserRequested("cache get cancelled"),
     )
   }
-  // 1. Check LRU cache for a live hit.
+  // 1. Check LRU cache for a live hit (positive OR negatively cached).
   match self.index_by_key.get(key) {
     Some(idx) =>
       match self.slots[idx] {
@@ -1117,7 +1317,7 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
           } else {
             self.move_to_head(idx)
             self.hits = self.hits + 1L
-            return @Concurrent.Outcome::Success(CacheEither::Hit(node.value))
+            return node.exit.to_outcome().map(v => CacheEither::Hit(v))
           }
         None => ()
       }
@@ -1167,11 +1367,12 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
       })
   }
   self.remove_in_flight_if_match(key, flight_id)
-  if res is Success(v) && !flight.invalidated {
-    self.put_lru(key, v)
+  let exit = @Concurrent.Exit::from_outcome(res)
+  if !flight.invalidated {
+    self.put_exit_lru(key, exit)
   }
   settled = true
-  ignore(flight.deferred.complete(@Concurrent.Exit::from_outcome(res)))
+  ignore(flight.deferred.complete(exit))
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("cache get cancelled"),
@@ -1247,10 +1448,9 @@ pub async fn[K : Eq + Hash, V, E] Cache::refresh(
         location: "Cache::refresh",
       })
   }
-  if res is Success(v) &&
-    !token.invalidated &&
-    self.invalidation_epoch == start_epoch {
-    self.put_lru(key, v)
+  if !token.invalidated && self.invalidation_epoch == start_epoch {
+    let exit = @Concurrent.Exit::from_outcome(res)
+    self.put_exit_lru(key, exit)
   }
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(

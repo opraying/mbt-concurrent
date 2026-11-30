@@ -1,6 +1,42 @@
 /// - **Overlay**: raii-async — Hierarchical `Tracer` and `Span` tree recording duration, attributes, events, and `ExitStatus` via `defer` even on cancellation.
 
 ///|
+/// OpenTelemetry-compatible classification of a `Span`'s role in a trace.
+#derive(Eq, @debug.Debug)
+pub(all) enum SpanKind {
+  Internal
+  Server
+  Client
+  Producer
+  Consumer
+}
+
+///|
+pub impl Show for SpanKind with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend SpanKind with Show::{output}
+
+///|
+/// Causal reference from a `Span` to another span in the same or a different trace.
+#derive(Eq, @debug.Debug)
+pub(all) struct SpanLink {
+  trace_id : String
+  span_id : String
+  attributes : Array[(String, String)]
+}
+
+///|
+pub impl Show for SpanLink with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend SpanLink with Show::{output}
+
+///|
 /// Timestamped event recorded on a `Span`.
 #derive(Eq, @debug.Debug)
 pub(all) struct SpanEvent {
@@ -25,11 +61,13 @@ pub(all) struct SpanSnapshot {
   span_id : String
   parent_span_id : String?
   name : String
+  kind : SpanKind
   start_ms : Int64
   end_ms : Int64?
   duration_ms : Int64?
   attributes : Array[(String, String)]
   events : Array[SpanEvent]
+  links : Array[SpanLink]
   status : @Concurrent.ExitStatus?
 }
 
@@ -43,16 +81,18 @@ pub extend SpanSnapshot with Show::{output}
 
 ///|
 /// Active or completed hierarchical trace span recording attributes, timestamped events,
-/// duration, and exit status.
+/// causal links, span kind, duration, and exit status.
 pub struct Span {
   priv trace_id_val : String
   priv span_id_val : String
   priv parent_span_id_val : String?
   priv name_val : String
+  priv kind_val : SpanKind
   priv start_ms_val : Int64
   priv mut end_ms_val : Int64?
   priv attributes : Array[(String, String)]
   priv events : Array[SpanEvent]
+  priv links_val : Array[SpanLink]
   priv mut status_val : @Concurrent.ExitStatus?
   priv mut ended : Bool
   priv clock : @Concurrent.Clock
@@ -81,6 +121,18 @@ pub fn Span::parent_span_id(self : Span) -> String? {
 /// Return the operation name of this span.
 pub fn Span::name(self : Span) -> String {
   self.name_val
+}
+
+///|
+/// Return the `SpanKind` of this span.
+pub fn Span::kind(self : Span) -> SpanKind {
+  self.kind_val
+}
+
+///|
+/// Return a copy of all `SpanLink`s attached to this span.
+pub fn Span::links(self : Span) -> Array[SpanLink] {
+  self.links_val.copy()
 }
 
 ///|
@@ -142,6 +194,29 @@ pub fn Span::add_event(
 }
 
 ///|
+/// Attach a causal `SpanLink` to this span while active.
+pub fn Span::add_link(self : Span, link : SpanLink) -> Unit {
+  if self.ended {
+    return
+  }
+  self.links_val.push({
+    trace_id: link.trace_id,
+    span_id: link.span_id,
+    attributes: link.attributes.copy(),
+  })
+}
+
+///|
+/// Format this span's identity as a W3C TraceContext `traceparent` header value.
+pub fn Span::to_traceparent(self : Span, sampled~ : Bool = true) -> String {
+  format_traceparent(
+    trace_id=self.trace_id_val,
+    span_id=self.span_id_val,
+    sampled~,
+  )
+}
+
+///|
 /// Capture an immutable `SpanSnapshot` of this span's current state.
 pub fn Span::snapshot(self : Span) -> SpanSnapshot {
   {
@@ -149,11 +224,13 @@ pub fn Span::snapshot(self : Span) -> SpanSnapshot {
     span_id: self.span_id_val,
     parent_span_id: self.parent_span_id_val,
     name: self.name_val,
+    kind: self.kind_val,
     start_ms: self.start_ms_val,
     end_ms: self.end_ms_val,
     duration_ms: self.duration_ms(),
     attributes: self.attributes.copy(),
     events: self.events.copy(),
+    links: self.links_val.copy(),
     status: self.status_val,
   }
 }
@@ -187,7 +264,111 @@ pub struct Tracer {
 }
 
 ///|
+fn hex_nibble_value(ch : Char) -> Int32? {
+  if ch >= '0' && ch <= '9' {
+    Some(ch.to_int() - '0'.to_int())
+  } else if ch >= 'a' && ch <= 'f' {
+    Some(10 + (ch.to_int() - 'a'.to_int()))
+  } else {
+    None
+  }
+}
+
+///|
+fn format_hex_u64(v : UInt64) -> String {
+  let digits = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+  ]
+  let sb = StringBuilder()
+  let mut shift = 60
+  while shift >= 0 {
+    let nibble = ((v >> shift) & 15UL).to_int()
+    sb.write_char(digits[nibble])
+    shift = shift - 4
+  }
+  sb.to_string()
+}
+
+///|
+/// Parse and validate a W3C TraceContext `traceparent` header (`00-<32hex>-<16hex>-<2hex>`).
+/// Rejects invalid versions, non-lowercase/non-hex characters, wrong lengths, and all-zero
+/// `trace_id` or `span_id`. Returns `Some((trace_id, span_id, sampled))` on success.
+pub fn parse_traceparent(header : StringView) -> (String, String, Bool)? {
+  let chars : Array[Char] = []
+  for ch in header {
+    chars.push(ch)
+  }
+  if chars.length() != 55 {
+    return None
+  }
+  if chars[0] != '0' ||
+    chars[1] != '0' ||
+    chars[2] != '-' ||
+    chars[35] != '-' ||
+    chars[52] != '-' {
+    return None
+  }
+  let trace_sb = StringBuilder()
+  let mut trace_nonzero = false
+  for i in 3..<35 {
+    let ch = chars[i]
+    match hex_nibble_value(ch) {
+      Some(n) => {
+        if n != 0 {
+          trace_nonzero = true
+        }
+        trace_sb.write_char(ch)
+      }
+      None => return None
+    }
+  }
+  if !trace_nonzero {
+    return None
+  }
+  let span_sb = StringBuilder()
+  let mut span_nonzero = false
+  for i in 36..<52 {
+    let ch = chars[i]
+    match hex_nibble_value(ch) {
+      Some(n) => {
+        if n != 0 {
+          span_nonzero = true
+        }
+        span_sb.write_char(ch)
+      }
+      None => return None
+    }
+  }
+  if !span_nonzero {
+    return None
+  }
+  let hi = match hex_nibble_value(chars[53]) {
+    Some(n) => n
+    None => return None
+  }
+  let lo = match hex_nibble_value(chars[54]) {
+    Some(n) => n
+    None => return None
+  }
+  let flags = (hi << 4) | lo
+  let sampled = (flags & 1) != 0
+  Some((trace_sb.to_string(), span_sb.to_string(), sampled))
+}
+
+///|
+/// Format a W3C TraceContext `traceparent` header (`00-<trace_id>-<span_id>-<flags>`).
+pub fn format_traceparent(
+  trace_id~ : String,
+  span_id~ : String,
+  sampled~ : Bool = true,
+) -> String {
+  let flags = if sampled { "01" } else { "00" }
+  "00-\{trace_id}-\{span_id}-\{flags}"
+}
+
+///|
 /// Create a new `Tracer` with optional deterministic `clock` and bounded `max_completed` history.
+#alias(make)
 pub fn Tracer::new(
   clock? : @Concurrent.Clock,
   max_completed~ : Int32 = 2048,
@@ -224,17 +405,27 @@ pub fn Tracer::start_span(
   name : String,
   parent? : Span,
   attributes~ : ArrayView[(String, String)] = [][:],
+  kind~ : SpanKind = Internal,
+  links~ : ArrayView[SpanLink] = [][:],
 ) -> Span {
   let seq = self.next_seq
   self.next_seq = seq + 1UL
-  let span_id = "span-\{seq}"
+  let span_id = format_hex_u64(seq)
   let (trace_id, parent_span_id) = match parent {
     Some(p) => (p.trace_id(), Some(p.span_id()))
-    None => ("trace-\{seq}", None)
+    None => (format_hex_u64(0UL) + format_hex_u64(seq), None)
   }
   let attrs : Array[(String, String)] = []
   for pair in attributes {
     attrs.push(pair)
+  }
+  let copied_links : Array[SpanLink] = []
+  for link in links {
+    copied_links.push({
+      trace_id: link.trace_id,
+      span_id: link.span_id,
+      attributes: link.attributes.copy(),
+    })
   }
   self.active_count = self.active_count + 1
   {
@@ -242,10 +433,12 @@ pub fn Tracer::start_span(
     span_id_val: span_id,
     parent_span_id_val: parent_span_id,
     name_val: name,
+    kind_val: kind,
     start_ms_val: self.clock.now_ms(),
     end_ms_val: None,
     attributes: attrs,
     events: [],
+    links_val: copied_links,
     status_val: None,
     ended: false,
     clock: self.clock,
@@ -276,8 +469,10 @@ pub async fn[A, E] Tracer::with_span_async(
   body : async (Span) -> @Concurrent.Outcome[A, E],
   parent? : Span,
   attributes~ : ArrayView[(String, String)] = [][:],
+  kind~ : SpanKind = Internal,
+  links~ : ArrayView[SpanLink] = [][:],
 ) -> @Concurrent.Outcome[A, E] noraise {
-  let span = self.start_span(name, parent?, attributes~)
+  let span = self.start_span(name, parent?, attributes~, kind~, links~)
   let mut exit_status : @Concurrent.ExitStatus = @Concurrent.ExitStatus::Interrupted(
     UserRequested("span '\{name}' cancelled"),
   )
@@ -316,8 +511,10 @@ pub fn[A] Tracer::with_span_sync(
   body : (Span) -> A raise?,
   parent? : Span,
   attributes~ : ArrayView[(String, String)] = [][:],
+  kind~ : SpanKind = Internal,
+  links~ : ArrayView[SpanLink] = [][:],
 ) -> A raise? {
-  let span = self.start_span(name, parent?, attributes~)
+  let span = self.start_span(name, parent?, attributes~, kind~, links~)
   let mut status : @Concurrent.ExitStatus = @Concurrent.ExitStatus::Failed(
     "sync span raised error",
   )
@@ -343,4 +540,159 @@ pub fn Tracer::active_span_count(self : Tracer) -> Int32 {
 /// Clear the retained completed span history.
 pub fn Tracer::clear(self : Tracer) -> Unit {
   self.completed.clear()
+}
+
+///|
+fn otlp_string_attributes(pairs : Array[(String, String)]) -> @json.Json {
+  let arr : Array[@json.Json] = []
+  for pair in pairs {
+    let (k, v) = pair
+    arr.push(
+      @json.Json::object(
+        Map([
+          ("key", @json.Json::string(k)),
+          (
+            "value",
+            @json.Json::object(Map([("stringValue", @json.Json::string(v))])),
+          ),
+        ]),
+      ),
+    )
+  }
+  @json.Json::array(arr)
+}
+
+///|
+fn span_kind_to_otlp_int(kind : SpanKind) -> Int32 {
+  match kind {
+    Internal => 1
+    Server => 2
+    Client => 3
+    Producer => 4
+    Consumer => 5
+  }
+}
+
+///|
+/// Serialize all retained completed spans as an OpenTelemetry OTLP JSON (`resourceSpans`) payload.
+pub fn Tracer::to_otlp_json(
+  self : Tracer,
+  service_name~ : String = "mbt-concurrent",
+) -> String {
+  let spans_json : Array[@json.Json] = []
+  for snap in self.completed_spans() {
+    let start_ns = snap.start_ms * 1000000L
+    let end_ns = match snap.end_ms {
+      Some(e) => e * 1000000L
+      None => start_ns
+    }
+    let events_json : Array[@json.Json] = []
+    for ev in snap.events {
+      events_json.push(
+        @json.Json::object(
+          Map([
+            (
+              "timeUnixNano",
+              @json.Json::string((ev.timestamp_ms * 1000000L).to_string()),
+            ),
+            ("name", @json.Json::string(ev.name)),
+            ("attributes", otlp_string_attributes(ev.attributes)),
+          ]),
+        ),
+      )
+    }
+    let links_json : Array[@json.Json] = []
+    for lk in snap.links {
+      links_json.push(
+        @json.Json::object(
+          Map([
+            ("traceId", @json.Json::string(lk.trace_id)),
+            ("spanId", @json.Json::string(lk.span_id)),
+            ("attributes", otlp_string_attributes(lk.attributes)),
+          ]),
+        ),
+      )
+    }
+    let status_obj : Map[String, @json.Json] = match snap.status {
+      Some(Succeeded) => Map([("code", @json.Json::number(1.0))])
+      Some(Failed(msg)) =>
+        Map([
+          ("code", @json.Json::number(2.0)),
+          ("message", @json.Json::string(msg)),
+        ])
+      Some(Defected(defect)) =>
+        Map([
+          ("code", @json.Json::number(2.0)),
+          ("message", @json.Json::string(defect.message)),
+        ])
+      Some(Interrupted(reason)) =>
+        Map([
+          ("code", @json.Json::number(2.0)),
+          ("message", @json.Json::string(@debug.to_string(reason))),
+        ])
+      None => Map([("code", @json.Json::number(0.0))])
+    }
+    let obj : Map[String, @json.Json] = Map([
+      ("traceId", @json.Json::string(snap.trace_id)),
+      ("spanId", @json.Json::string(snap.span_id)),
+      ("name", @json.Json::string(snap.name)),
+      ("kind", @json.Json::number(span_kind_to_otlp_int(snap.kind).to_double())),
+      ("startTimeUnixNano", @json.Json::string(start_ns.to_string())),
+      ("endTimeUnixNano", @json.Json::string(end_ns.to_string())),
+      ("attributes", otlp_string_attributes(snap.attributes)),
+      ("events", @json.Json::array(events_json)),
+      ("links", @json.Json::array(links_json)),
+      ("status", @json.Json::object(status_obj)),
+    ])
+    if snap.parent_span_id is Some(pid) {
+      obj["parentSpanId"] = @json.Json::string(pid)
+    }
+    spans_json.push(@json.Json::object(obj))
+  }
+  let root = @json.Json::object(
+    Map([
+      (
+        "resourceSpans",
+        @json.Json::array([
+          @json.Json::object(
+            Map([
+              (
+                "resource",
+                @json.Json::object(
+                  Map([
+                    (
+                      "attributes",
+                      otlp_string_attributes([("service.name", service_name)]),
+                    ),
+                  ]),
+                ),
+              ),
+              (
+                "scopeSpans",
+                @json.Json::array([
+                  @json.Json::object(
+                    Map([
+                      (
+                        "scope",
+                        @json.Json::object(
+                          Map([
+                            (
+                              "name",
+                              @json.Json::string("opraying/concurrent/Observe"),
+                            ),
+                          ]),
+                        ),
+                      ),
+                      ("spans", @json.Json::array(spans_json)),
+                    ]),
+                  ),
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    ]),
+  )
+  root.stringify()
 }

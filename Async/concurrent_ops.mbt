@@ -11,11 +11,13 @@ priv suberror RaceWinnerFound
 /// - `Unbounded`: spawns one task per item.
 /// - `Bounded(n)`: uses a fixed worker pool of at most `n` tasks (zero task explosion on large inputs).
 /// - `Sequential_`: executes items strictly one at a time in order.
+/// - `Inherit`: delegates to an ambient or fallback policy (resolving to `Unbounded` by default).
 #derive(Eq, @debug.Debug)
 pub(all) enum Concurrency {
   Unbounded
   Bounded(Int32)
   Sequential_
+  Inherit
 }
 
 ///|
@@ -27,11 +29,27 @@ pub impl Show for Concurrency with fn output(self, logger) {
 pub extend Concurrency with Show::{output}
 
 ///|
+/// Resolve `Inherit` to `fallback` (default `Unbounded`); concrete policies return themselves.
+pub fn Concurrency::resolve(
+  self : Concurrency,
+  fallback~ : Concurrency = Unbounded,
+) -> Concurrency {
+  match self {
+    Inherit =>
+      match fallback {
+        Inherit => Unbounded
+        other => other
+      }
+    other => other
+  }
+}
+
+///|
 fn resolve_worker_count(item_count : Int32, concurrency : Concurrency) -> Int32 {
   if item_count <= 0 {
     return 0
   }
-  match concurrency {
+  match concurrency.resolve() {
     Sequential_ => 1
     Bounded(limit) =>
       if limit <= 1 {
@@ -41,7 +59,7 @@ fn resolve_worker_count(item_count : Int32, concurrency : Concurrency) -> Int32 
       } else {
         item_count
       }
-    Unbounded => item_count
+    Unbounded | Inherit => item_count
   }
 }
 
@@ -1115,4 +1133,972 @@ pub async fn[A, E] AsyncClock::timeout_outcome(
         })
       }
   }
+}
+
+///|
+async fn[A, E] run_timeout_exit_flagged(
+  duration : @Concurrent.Duration,
+  clock : AsyncClock,
+  body : async () -> @Concurrent.Exit[A, E],
+) -> (Bool, @Concurrent.Exit[A, E]) noraise {
+  if @async.is_being_cancelled() {
+    return (
+      false,
+      @Concurrent.Exit::interrupt(
+        UserRequested("timeout_exit cancelled before start"),
+      ),
+    )
+  }
+  if duration.is_zero() {
+    return (true, @Concurrent.Exit::interrupt(TimedOut(0L)))
+  }
+  if !duration.is_finite() {
+    let ex : @Concurrent.Exit[A, E] = match
+      (@async.handle_cancellation(() => body()) catch {
+        err =>
+          Some(
+            @Concurrent.Exit::die({
+              message: "timeout_exit body raised: \{@debug.to_string(err)}",
+              location: "Async::timeout_exit",
+            }),
+          )
+      }) {
+      Some(e) => e
+      None =>
+        @Concurrent.Exit::interrupt(UserRequested("timeout_exit cancelled"))
+    }
+    return (false, ex)
+  }
+  let timeout_ms_val = match duration_to_sleep_ms(duration) {
+    Some(ms) => ms
+    None => 0L
+  }
+  let result : Ref[@Concurrent.Exit[A, E]?] = { val: None, }
+  let timed_out : Ref[Bool] = { val: false, }
+  let status = @async.handle_cancellation(() => {
+    @async.with_task_group(group => {
+      let body_task = group.spawn(allow_failure=true, () => {
+        let ex_opt : @Concurrent.Exit[A, E]? = @async.handle_cancellation(() => {
+          body()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Exit::die({
+                message: "timeout_exit body raised: \{@debug.to_string(err)}",
+                location: "Async::timeout_exit",
+              }),
+            )
+        }
+        match ex_opt {
+          None => ()
+          Some(ex) =>
+            if !timed_out.val && result.val is None {
+              result.val = Some(ex)
+            }
+        }
+      })
+      group.spawn_bg(no_wait=true, () => {
+        if clock.sleep(duration) && result.val is None {
+          timed_out.val = true
+          body_task.cancel()
+        }
+      })
+      ignore(
+        @async.handle_cancellation(() => body_task.wait()) catch {
+          err => {
+            if !timed_out.val && result.val is None {
+              result.val = Some(
+                @Concurrent.Exit::die({
+                  message: "timeout_exit wait raised: \{@debug.to_string(err)}",
+                  location: "Async::timeout_exit",
+                }),
+              )
+            }
+            Some(())
+          }
+        },
+      )
+    })
+  }) catch {
+    err => {
+      if !timed_out.val && result.val is None {
+        result.val = Some(
+          @Concurrent.Exit::die({
+            message: "timeout_exit group raised: \{@debug.to_string(err)}",
+            location: "Async::timeout_exit",
+          }),
+        )
+      }
+      Some(())
+    }
+  }
+  match result.val {
+    Some(ex) => (false, ex)
+    None =>
+      if timed_out.val {
+        (true, @Concurrent.Exit::interrupt(TimedOut(timeout_ms_val)))
+      } else if status is None || @async.is_being_cancelled() {
+        (
+          false,
+          @Concurrent.Exit::interrupt(UserRequested("timeout_exit cancelled")),
+        )
+      } else {
+        (
+          false,
+          @Concurrent.Exit::die({
+            message: "timeout_exit finished without result",
+            location: "Async::timeout_exit",
+          }),
+        )
+      }
+  }
+}
+
+///|
+async fn[A, B, E] all2_exit(
+  f1 : async () -> @Concurrent.Exit[A, E],
+  f2 : async () -> @Concurrent.Exit[B, E],
+) -> @Concurrent.Exit[(A, B), E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Exit::interrupt(
+      UserRequested("all2_exit cancelled before start"),
+    )
+  }
+  let slot_a : Ref[A?] = { val: None, }
+  let slot_b : Ref[B?] = { val: None, }
+  let first_cause : Ref[@Concurrent.Cause[E]?] = { val: None, }
+  let status = @async.handle_cancellation(() => {
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        let ex_opt : @Concurrent.Exit[A, E]? = @async.handle_cancellation(() => {
+          f1()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Exit::die({
+                message: "all2_exit branch 1 raised: \{@debug.to_string(err)}",
+                location: "Async::all2_exit",
+              }),
+            )
+        }
+        match ex_opt {
+          None => ()
+          Some(ExitSuccess(a)) => slot_a.val = Some(a)
+          Some(ExitFailure(cause)) => {
+            if first_cause.val is None {
+              first_cause.val = Some(cause)
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+      group.spawn_bg(() => {
+        let ex_opt : @Concurrent.Exit[B, E]? = @async.handle_cancellation(() => {
+          f2()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Exit::die({
+                message: "all2_exit branch 2 raised: \{@debug.to_string(err)}",
+                location: "Async::all2_exit",
+              }),
+            )
+        }
+        match ex_opt {
+          None => ()
+          Some(ExitSuccess(b)) => slot_b.val = Some(b)
+          Some(ExitFailure(cause)) => {
+            if first_cause.val is None {
+              first_cause.val = Some(cause)
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+    })
+  }) catch {
+    ConcurrentOpAbort => Some(())
+    err => {
+      if first_cause.val is None {
+        first_cause.val = Some(
+          @Concurrent.Cause::die({
+            message: "all2_exit group raised: \{@debug.to_string(err)}",
+            location: "Async::all2_exit",
+          }),
+        )
+      }
+      Some(())
+    }
+  }
+  if status is None || (@async.is_being_cancelled() && first_cause.val is None) {
+    return @Concurrent.Exit::interrupt(UserRequested("all2_exit cancelled"))
+  }
+  match first_cause.val {
+    Some(cause) => ExitFailure(cause)
+    None =>
+      match (slot_a.val, slot_b.val) {
+        (Some(a), Some(b)) => ExitSuccess((a, b))
+        _ =>
+          @Concurrent.Exit::die({
+            message: "all2_exit missing branch result",
+            location: "Async::all2_exit",
+          })
+      }
+  }
+}
+
+///|
+async fn[A, E] race_two_exits(
+  left : async () -> @Concurrent.Exit[A, E],
+  right : async () -> @Concurrent.Exit[A, E],
+) -> @Concurrent.Exit[A, E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Exit::interrupt(
+      UserRequested("race cancelled before start"),
+    )
+  }
+  let winner : Ref[A?] = { val: None, }
+  let cause_l : Ref[@Concurrent.Cause[E]?] = { val: None, }
+  let cause_r : Ref[@Concurrent.Cause[E]?] = { val: None, }
+  let status = @async.handle_cancellation(() => {
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        if winner.val is Some(_) {
+          return
+        }
+        let ex_opt : @Concurrent.Exit[A, E]? = @async.handle_cancellation(() => {
+          left()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Exit::die({
+                message: "race left raised: \{@debug.to_string(err)}",
+                location: "Task::race",
+              }),
+            )
+        }
+        match ex_opt {
+          None => ()
+          Some(ExitSuccess(v)) =>
+            if winner.val is None {
+              winner.val = Some(v)
+              raise RaceWinnerFound
+            }
+          Some(ExitFailure(c)) => cause_l.val = Some(c)
+        }
+      })
+      group.spawn_bg(() => {
+        if winner.val is Some(_) {
+          return
+        }
+        let ex_opt : @Concurrent.Exit[A, E]? = @async.handle_cancellation(() => {
+          right()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Exit::die({
+                message: "race right raised: \{@debug.to_string(err)}",
+                location: "Task::race",
+              }),
+            )
+        }
+        match ex_opt {
+          None => ()
+          Some(ExitSuccess(v)) =>
+            if winner.val is None {
+              winner.val = Some(v)
+              raise RaceWinnerFound
+            }
+          Some(ExitFailure(c)) => cause_r.val = Some(c)
+        }
+      })
+    })
+  }) catch {
+    RaceWinnerFound => Some(())
+    err => {
+      if winner.val is None && cause_l.val is None {
+        cause_l.val = Some(
+          @Concurrent.Cause::die({
+            message: "race group raised: \{@debug.to_string(err)}",
+            location: "Task::race",
+          }),
+        )
+      }
+      Some(())
+    }
+  }
+  match winner.val {
+    Some(v) => ExitSuccess(v)
+    None =>
+      if status is None || @async.is_being_cancelled() {
+        @Concurrent.Exit::interrupt(UserRequested("Task::race cancelled"))
+      } else {
+        let mut combined : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
+        if cause_l.val is Some(c) {
+          combined = combined.combine(c)
+        }
+        if cause_r.val is Some(c) {
+          combined = combined.combine(c)
+        }
+        ExitFailure(combined)
+      }
+  }
+}
+
+///|
+/// Run two heterogeneous async tasks concurrently with fail-fast sibling cancellation,
+/// returning `(A, B)` when both succeed.
+#alias(zip_concurrent)
+pub async fn[A, B, E] all2(
+  f1 : async () -> @Concurrent.Outcome[A, E],
+  f2 : async () -> @Concurrent.Outcome[B, E],
+) -> @Concurrent.Outcome[(A, B), E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("all2 cancelled before start"),
+    )
+  }
+  let slot_a : Ref[A?] = { val: None, }
+  let slot_b : Ref[B?] = { val: None, }
+  let first_failure : Ref[@Concurrent.Outcome[(A, B), E]?] = { val: None, }
+  let status = @async.handle_cancellation(() => {
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        let out_opt : @Concurrent.Outcome[A, E]? = @async.handle_cancellation(() => {
+          f1()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "all2 branch 1 raised: \{@debug.to_string(err)}",
+                location: "Async::all2",
+              }),
+            )
+        }
+        match out_opt {
+          None => ()
+          Some(Success(a)) => slot_a.val = Some(a)
+          Some(other) => {
+            if first_failure.val is None {
+              first_failure.val = Some(recast_non_success(other, "Async::all2"))
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+      group.spawn_bg(() => {
+        let out_opt : @Concurrent.Outcome[B, E]? = @async.handle_cancellation(() => {
+          f2()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "all2 branch 2 raised: \{@debug.to_string(err)}",
+                location: "Async::all2",
+              }),
+            )
+        }
+        match out_opt {
+          None => ()
+          Some(Success(b)) => slot_b.val = Some(b)
+          Some(other) => {
+            if first_failure.val is None {
+              first_failure.val = Some(recast_non_success(other, "Async::all2"))
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+    })
+  }) catch {
+    ConcurrentOpAbort => Some(())
+    err => {
+      if first_failure.val is None {
+        first_failure.val = Some(
+          @Concurrent.Outcome::Defect({
+            message: "all2 group raised: \{@debug.to_string(err)}",
+            location: "Async::all2",
+          }),
+        )
+      }
+      Some(())
+    }
+  }
+  if status is None ||
+    (@async.is_being_cancelled() && first_failure.val is None) {
+    return @Concurrent.Outcome::Interrupted(UserRequested("all2 cancelled"))
+  }
+  match first_failure.val {
+    Some(fail_out) => fail_out
+    None =>
+      match (slot_a.val, slot_b.val) {
+        (Some(a), Some(b)) => @Concurrent.Outcome::Success((a, b))
+        _ =>
+          @Concurrent.Outcome::Defect({
+            message: "all2 missing branch result",
+            location: "Async::all2",
+          })
+      }
+  }
+}
+
+///|
+/// Run three heterogeneous async tasks concurrently with fail-fast sibling cancellation,
+/// returning `(A, B, C)` when all succeed.
+pub async fn[A, B, C, E] all3(
+  f1 : async () -> @Concurrent.Outcome[A, E],
+  f2 : async () -> @Concurrent.Outcome[B, E],
+  f3 : async () -> @Concurrent.Outcome[C, E],
+) -> @Concurrent.Outcome[(A, B, C), E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("all3 cancelled before start"),
+    )
+  }
+  let slot_a : Ref[A?] = { val: None, }
+  let slot_b : Ref[B?] = { val: None, }
+  let slot_c : Ref[C?] = { val: None, }
+  let first_failure : Ref[@Concurrent.Outcome[(A, B, C), E]?] = { val: None, }
+  let status = @async.handle_cancellation(() => {
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        let out_opt : @Concurrent.Outcome[A, E]? = @async.handle_cancellation(() => {
+          f1()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "all3 branch 1 raised: \{@debug.to_string(err)}",
+                location: "Async::all3",
+              }),
+            )
+        }
+        match out_opt {
+          None => ()
+          Some(Success(a)) => slot_a.val = Some(a)
+          Some(other) => {
+            if first_failure.val is None {
+              first_failure.val = Some(recast_non_success(other, "Async::all3"))
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+      group.spawn_bg(() => {
+        let out_opt : @Concurrent.Outcome[B, E]? = @async.handle_cancellation(() => {
+          f2()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "all3 branch 2 raised: \{@debug.to_string(err)}",
+                location: "Async::all3",
+              }),
+            )
+        }
+        match out_opt {
+          None => ()
+          Some(Success(b)) => slot_b.val = Some(b)
+          Some(other) => {
+            if first_failure.val is None {
+              first_failure.val = Some(recast_non_success(other, "Async::all3"))
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+      group.spawn_bg(() => {
+        let out_opt : @Concurrent.Outcome[C, E]? = @async.handle_cancellation(() => {
+          f3()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "all3 branch 3 raised: \{@debug.to_string(err)}",
+                location: "Async::all3",
+              }),
+            )
+        }
+        match out_opt {
+          None => ()
+          Some(Success(c)) => slot_c.val = Some(c)
+          Some(other) => {
+            if first_failure.val is None {
+              first_failure.val = Some(recast_non_success(other, "Async::all3"))
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+    })
+  }) catch {
+    ConcurrentOpAbort => Some(())
+    err => {
+      if first_failure.val is None {
+        first_failure.val = Some(
+          @Concurrent.Outcome::Defect({
+            message: "all3 group raised: \{@debug.to_string(err)}",
+            location: "Async::all3",
+          }),
+        )
+      }
+      Some(())
+    }
+  }
+  if status is None ||
+    (@async.is_being_cancelled() && first_failure.val is None) {
+    return @Concurrent.Outcome::Interrupted(UserRequested("all3 cancelled"))
+  }
+  match first_failure.val {
+    Some(fail_out) => fail_out
+    None =>
+      match (slot_a.val, slot_b.val, slot_c.val) {
+        (Some(a), Some(b), Some(c)) => @Concurrent.Outcome::Success((a, b, c))
+        _ =>
+          @Concurrent.Outcome::Defect({
+            message: "all3 missing branch result",
+            location: "Async::all3",
+          })
+      }
+  }
+}
+
+///|
+/// Run four heterogeneous async tasks concurrently with fail-fast sibling cancellation,
+/// returning `(A, B, C, D)` when all succeed.
+pub async fn[A, B, C, D, E] all4(
+  f1 : async () -> @Concurrent.Outcome[A, E],
+  f2 : async () -> @Concurrent.Outcome[B, E],
+  f3 : async () -> @Concurrent.Outcome[C, E],
+  f4 : async () -> @Concurrent.Outcome[D, E],
+) -> @Concurrent.Outcome[(A, B, C, D), E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("all4 cancelled before start"),
+    )
+  }
+  let slot_a : Ref[A?] = { val: None, }
+  let slot_b : Ref[B?] = { val: None, }
+  let slot_c : Ref[C?] = { val: None, }
+  let slot_d : Ref[D?] = { val: None, }
+  let first_failure : Ref[@Concurrent.Outcome[(A, B, C, D), E]?] = {
+    val: None,
+  }
+  let status = @async.handle_cancellation(() => {
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        let out_opt : @Concurrent.Outcome[A, E]? = @async.handle_cancellation(() => {
+          f1()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "all4 branch 1 raised: \{@debug.to_string(err)}",
+                location: "Async::all4",
+              }),
+            )
+        }
+        match out_opt {
+          None => ()
+          Some(Success(a)) => slot_a.val = Some(a)
+          Some(other) => {
+            if first_failure.val is None {
+              first_failure.val = Some(recast_non_success(other, "Async::all4"))
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+      group.spawn_bg(() => {
+        let out_opt : @Concurrent.Outcome[B, E]? = @async.handle_cancellation(() => {
+          f2()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "all4 branch 2 raised: \{@debug.to_string(err)}",
+                location: "Async::all4",
+              }),
+            )
+        }
+        match out_opt {
+          None => ()
+          Some(Success(b)) => slot_b.val = Some(b)
+          Some(other) => {
+            if first_failure.val is None {
+              first_failure.val = Some(recast_non_success(other, "Async::all4"))
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+      group.spawn_bg(() => {
+        let out_opt : @Concurrent.Outcome[C, E]? = @async.handle_cancellation(() => {
+          f3()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "all4 branch 3 raised: \{@debug.to_string(err)}",
+                location: "Async::all4",
+              }),
+            )
+        }
+        match out_opt {
+          None => ()
+          Some(Success(c)) => slot_c.val = Some(c)
+          Some(other) => {
+            if first_failure.val is None {
+              first_failure.val = Some(recast_non_success(other, "Async::all4"))
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+      group.spawn_bg(() => {
+        let out_opt : @Concurrent.Outcome[D, E]? = @async.handle_cancellation(() => {
+          f4()
+        }) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "all4 branch 4 raised: \{@debug.to_string(err)}",
+                location: "Async::all4",
+              }),
+            )
+        }
+        match out_opt {
+          None => ()
+          Some(Success(d)) => slot_d.val = Some(d)
+          Some(other) => {
+            if first_failure.val is None {
+              first_failure.val = Some(recast_non_success(other, "Async::all4"))
+            }
+            raise ConcurrentOpAbort
+          }
+        }
+      })
+    })
+  }) catch {
+    ConcurrentOpAbort => Some(())
+    err => {
+      if first_failure.val is None {
+        first_failure.val = Some(
+          @Concurrent.Outcome::Defect({
+            message: "all4 group raised: \{@debug.to_string(err)}",
+            location: "Async::all4",
+          }),
+        )
+      }
+      Some(())
+    }
+  }
+  if status is None ||
+    (@async.is_being_cancelled() && first_failure.val is None) {
+    return @Concurrent.Outcome::Interrupted(UserRequested("all4 cancelled"))
+  }
+  match first_failure.val {
+    Some(fail_out) => fail_out
+    None =>
+      match (slot_a.val, slot_b.val, slot_c.val, slot_d.val) {
+        (Some(a), Some(b), Some(c), Some(d)) =>
+          @Concurrent.Outcome::Success((a, b, c, d))
+        _ =>
+          @Concurrent.Outcome::Defect({
+            message: "all4 missing branch result",
+            location: "Async::all4",
+          })
+      }
+  }
+}
+
+///|
+/// Race two async tasks concurrently, returning the first `Success` outcome and
+/// cancelling the losing sibling. If both fail, returns their combined cause.
+pub async fn[A, E] race(
+  left : async () -> @Concurrent.Outcome[A, E],
+  right : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  race_all([left, right][:])
+}
+
+///|
+/// Evaluate async `predicate(item, index)` over `items` respecting `concurrency` with
+/// fail-fast cancellation, returning all items for which `predicate` returned `true`
+/// in their original input order.
+pub async fn[A, E] filter_concurrent(
+  items : ArrayView[A],
+  concurrency~ : Concurrency = Unbounded,
+  predicate : async (A, Int32) -> @Concurrent.Outcome[Bool, E],
+) -> @Concurrent.Outcome[Array[A], E] noraise {
+  match for_each_concurrent(items, concurrency~, predicate) {
+    Success(flags) => {
+      let out : Array[A] = []
+      for i in 0..<items.length() {
+        if flags[i] {
+          out.push(items[i])
+        }
+      }
+      @Concurrent.Outcome::Success(out)
+    }
+    other => recast_non_success(other, "Async::filter_concurrent")
+  }
+}
+
+///|
+/// Evaluate async `predicate(item, index)` over `items` respecting `concurrency`,
+/// short-circuiting and cancelling remaining siblings as soon as a matching element
+/// is found. Under `Sequential_`, checks elements strictly in index order.
+/// Returns `Success(None)` when no element matches.
+pub async fn[A, E] find_first_concurrent(
+  items : ArrayView[A],
+  concurrency~ : Concurrency = Unbounded,
+  predicate : async (A, Int32) -> @Concurrent.Outcome[Bool, E],
+) -> @Concurrent.Outcome[A?, E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("find_first_concurrent cancelled before start"),
+    )
+  }
+  let n = items.length()
+  if n == 0 {
+    return @Concurrent.Outcome::Success(None)
+  }
+  let workers = resolve_worker_count(n, concurrency)
+  if workers == 1 {
+    for i in 0..<n {
+      if @async.is_being_cancelled() {
+        return @Concurrent.Outcome::Interrupted(
+          UserRequested("find_first_concurrent cancelled"),
+        )
+      }
+      let step : @Concurrent.Outcome[Bool, E]? = @async.handle_cancellation(() => {
+        predicate(items[i], i)
+      }) catch {
+        err =>
+          Some(
+            @Concurrent.Outcome::Defect({
+              message: "find_first_concurrent item \{i} raised: \{@debug.to_string(err)}",
+              location: "Async::find_first_concurrent",
+            }),
+          )
+      }
+      match step {
+        Some(Success(true)) =>
+          return @Concurrent.Outcome::Success(Some(items[i]))
+        Some(Success(false)) => ()
+        Some(other) =>
+          return recast_non_success(other, "Async::find_first_concurrent")
+        None =>
+          return @Concurrent.Outcome::Interrupted(
+            UserRequested("find_first_concurrent cancelled"),
+          )
+      }
+    }
+    return @Concurrent.Outcome::Success(None)
+  }
+  let next_idx : Ref[Int32] = { val: 0, }
+  let found : Ref[A?] = { val: None, }
+  let first_failure : Ref[@Concurrent.Outcome[A?, E]?] = { val: None, }
+  let status = @async.handle_cancellation(() => {
+    @async.with_task_group(group => {
+      for _w in 0..<workers {
+        group.spawn_bg(() => {
+          for ;; {
+            if found.val is Some(_) ||
+              first_failure.val is Some(_) ||
+              @async.is_being_cancelled() {
+              break
+            }
+            let idx = next_idx.val
+            if idx >= n {
+              break
+            }
+            next_idx.val = idx + 1
+            let res_opt : @Concurrent.Outcome[Bool, E]? = @async.handle_cancellation(() => {
+                predicate(items[idx], idx)
+              },
+            ) catch {
+              err =>
+                Some(
+                  @Concurrent.Outcome::Defect({
+                    message: "find_first_concurrent item \{idx} raised: \{@debug.to_string(err)}",
+                    location: "Async::find_first_concurrent",
+                  }),
+                )
+            }
+            match res_opt {
+              None => break
+              Some(Success(true)) =>
+                if found.val is None {
+                  found.val = Some(items[idx])
+                  raise RaceWinnerFound
+                }
+              Some(Success(false)) => ()
+              Some(other) => {
+                if first_failure.val is None {
+                  first_failure.val = Some(
+                    recast_non_success(other, "Async::find_first_concurrent"),
+                  )
+                }
+                raise ConcurrentOpAbort
+              }
+            }
+          }
+        })
+      }
+    })
+  }) catch {
+    RaceWinnerFound => Some(())
+    ConcurrentOpAbort => Some(())
+    err => {
+      if found.val is None && first_failure.val is None {
+        first_failure.val = Some(
+          @Concurrent.Outcome::Defect({
+            message: "find_first_concurrent group raised: \{@debug.to_string(err)}",
+            location: "Async::find_first_concurrent",
+          }),
+        )
+      }
+      Some(())
+    }
+  }
+  match found.val {
+    Some(v) => @Concurrent.Outcome::Success(Some(v))
+    None =>
+      if status is None ||
+        (@async.is_being_cancelled() && first_failure.val is None) {
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("find_first_concurrent cancelled"),
+        )
+      } else {
+        match first_failure.val {
+          Some(fail_out) => fail_out
+          None => @Concurrent.Outcome::Success(None)
+        }
+      }
+  }
+}
+
+///|
+/// Run `f(index)` for `0 <= index < count` respecting `concurrency` with fail-fast
+/// sibling cancellation, returning results in strict index order.
+pub async fn[A, E] replicate(
+  count : Int32,
+  f : async (Int32) -> @Concurrent.Outcome[A, E],
+  concurrency~ : Concurrency = Unbounded,
+) -> @Concurrent.Outcome[Array[A], E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("replicate cancelled before start"),
+    )
+  }
+  if count <= 0 {
+    return @Concurrent.Outcome::Success([])
+  }
+  let indices : Array[Int32] = Array::makei(count, i => i)
+  for_each_concurrent(indices[:], concurrency~, (idx, _) => f(idx))
+}
+
+///|
+/// Repeatedly execute `body` until it fails, defects, or is externally cancelled.
+pub async fn[A, E] forever(
+  body : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[Unit, E] noraise {
+  for ;; {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("forever cancelled"),
+      )
+    }
+    let step : @Concurrent.Outcome[A, E]? = @async.handle_cancellation(() => {
+      body()
+    }) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "forever body raised: \{@debug.to_string(err)}",
+            location: "Async::forever",
+          }),
+        )
+    }
+    match step {
+      Some(Success(_)) => ()
+      Some(other) => return recast_non_success(other, "Async::forever")
+      None =>
+        return @Concurrent.Outcome::Interrupted(
+          UserRequested("forever cancelled"),
+        )
+    }
+  }
+}
+
+///|
+/// Iteratively transform `initial` state with `step` while `pred(state)` holds,
+/// short-circuiting on failure, defect, or external cancellation.
+pub async fn[S, E] iterate(
+  initial : S,
+  pred : (S) -> Bool,
+  step : async (S) -> @Concurrent.Outcome[S, E],
+) -> @Concurrent.Outcome[S, E] noraise {
+  let mut state = initial
+  while pred(state) {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("iterate cancelled"),
+      )
+    }
+    let res : @Concurrent.Outcome[S, E]? = @async.handle_cancellation(() => {
+      step(state)
+    }) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "iterate step raised: \{@debug.to_string(err)}",
+            location: "Async::iterate",
+          }),
+        )
+    }
+    match res {
+      Some(Success(next)) => state = next
+      Some(other) => return other
+      None =>
+        return @Concurrent.Outcome::Interrupted(
+          UserRequested("iterate cancelled"),
+        )
+    }
+  }
+  @Concurrent.Outcome::Success(state)
+}
+
+///|
+/// Suspend (cancellably) for `duration` using `clock` (default `AsyncClock::live()`).
+/// Accepts any type implementing `@Concurrent.ToDuration` (`Duration`, `Int32`, `Int64`, `Double`).
+pub async fn[D : @Concurrent.ToDuration] sleep(
+  duration : D,
+  clock~ : AsyncClock = AsyncClock::live(),
+) -> Bool noraise {
+  clock.sleep(duration.to_duration())
+}
+
+///|
+/// Execute `body` with a timeout of `duration` governed by `clock` (default `AsyncClock::live()`).
+/// Accepts any type implementing `@Concurrent.ToDuration`.
+pub async fn[A, E, D : @Concurrent.ToDuration] timeout(
+  duration : D,
+  body : async () -> @Concurrent.Outcome[A, E],
+  clock~ : AsyncClock = AsyncClock::live(),
+) -> @Concurrent.Outcome[A, E] noraise {
+  clock.timeout_outcome(duration.to_duration(), body)
+}
+
+///|
+/// Execute a lossless `Exit`-returning `body` with a timeout of `duration` governed by `clock`.
+/// Accepts any type implementing `@Concurrent.ToDuration`.
+pub async fn[A, E, D : @Concurrent.ToDuration] timeout_exit(
+  duration : D,
+  body : async () -> @Concurrent.Exit[A, E],
+  clock~ : AsyncClock = AsyncClock::live(),
+) -> @Concurrent.Exit[A, E] noraise {
+  run_timeout_exit_flagged(duration.to_duration(), clock, body).1
 }

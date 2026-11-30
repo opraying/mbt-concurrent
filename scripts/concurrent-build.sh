@@ -31,10 +31,10 @@ Usage:
 Core commands:
   generate [Pkg ...] [--with-deps] [-j N|--jobs N] [--force] [--check]
                            No-op stamp (pure-MoonBit module with no codegen step).
-  check [Pkg ...]          Run ONE `moon check --deny-warn` per target (`native` and `js`, or `MOON_TARGET`).
-  test [args...]           Run `moon test` on `native` and `js` (or `MOON_TARGET`).
-  build <path> [args...]   Run `moon build <path> --target <native|js>`.
-  run <path> [-- args...]  Run `moon run <path> --target <native|js>`.
+  check [Pkg ...]          Run ONE `moon check --deny-warn` per target (`native`, `wasm`, and `js`, or `MOON_TARGET`).
+  test [args...]           Run `moon test` on `native`, `wasm`, and `js` (or `MOON_TARGET`).
+  build <path> [args...]   Run `moon build <path> --target <native|wasm|js>`.
+  run <path> [-- args...]  Run `moon run <path> --target <native|wasm|js>`.
   pack [--generate] [--check] [-j N]
                            Stage consumer SDK tarball under _release/.
 
@@ -103,6 +103,7 @@ case "${cmd}" in
       moon check --deny-warn --target "${MOON_TARGET}" ${PKGS[@]+"${PKGS[@]}"}
     else
       moon check --deny-warn --target native ${PKGS[@]+"${PKGS[@]}"}
+      moon check --deny-warn --target wasm ${PKGS[@]+"${PKGS[@]}"}
       moon check --deny-warn --target js ${PKGS[@]+"${PKGS[@]}"}
     fi
     ;;
@@ -111,6 +112,7 @@ case "${cmd}" in
       moon test --target "${MOON_TARGET}" "$@"
     else
       moon test --target native "$@"
+      moon test --target wasm "$@"
       moon test --target js "$@"
     fi
     ;;

@@ -188,3 +188,8 @@ test "Pool with_resource and RcMap idle TTL eviction" {
   assert_eq(rc_destroyed, ["alpha"])
   assert_eq(rc.size(), 0)
 }
+
+///|
+test "Concurrent SDK version is 0.3.0" {
+  assert_eq(@Concurrent.version(), "0.3.0")
+}

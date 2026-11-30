@@ -828,3 +828,649 @@ async test "mid-backoff cancellation unwinds immediately with 0 hung timers or l
   })
   assert_eq(tc.pending_count(), 0)
 }
+
+///|
+test "ToDuration constructors, Schedule alias, and Effect-v4 combinators: during, delays, max, min, concat_result" {
+  // Schedule type alias & ToDuration with Duration::millis / Duration::seconds / Int32
+  let s_spaced : @Schedule.Schedule[Int32, Unit] = @Schedule.StepSchedule::spaced(
+    @Concurrent.Duration::seconds(1L),
+  )
+  assert_eq(s_spaced.delays_preview([(), ()][:]), [1000L, 1000L])
+
+  let s_fixed : @Schedule.Schedule[Int32, Unit] = @Schedule.StepSchedule::fixed(
+    @Concurrent.Duration::millis(100L),
+  )
+  let df = s_fixed.to_driver()
+  assert_eq(df.step(0L, ()), @Schedule.StepDecision::Continue(0, 100L))
+  assert_eq(df.step(125L, ()), @Schedule.StepDecision::Continue(1, 75L))
+
+  let s_win = @Schedule.StepSchedule::windowed(
+    @Concurrent.Duration::millis(50L),
+  )
+  assert_eq(
+    s_win.to_driver().step(1000L, ()),
+    @Schedule.StepDecision::Continue(0, 50L),
+  )
+
+  let s_lin = @Schedule.StepSchedule::linear(
+    @Concurrent.Duration::millis(100L),
+    max_ms=250L,
+  )
+  assert_eq(s_lin.delays_preview([(), (), ()][:]), [100L, 200L, 250L])
+
+  let s_exp = @Schedule.StepSchedule::exponential(
+    @Concurrent.Duration::millis(50L),
+    max_ms=150L,
+  )
+  assert_eq(s_exp.delays_preview([(), (), ()][:]), [50L, 100L, 150L])
+
+  let s_fib = @Schedule.StepSchedule::fibonacci(
+    @Concurrent.Duration::millis(25L),
+    max_ms=70L,
+  )
+  assert_eq(s_fib.delays_preview([(), (), (), ()][:]), [25L, 25L, 50L, 70L])
+
+  // max_delay, up_to, reset_after with Duration
+  let s_capped = @Schedule.StepSchedule::exponential(
+      @Concurrent.Duration::millis(100L),
+    )
+    .max_delay(@Concurrent.Duration::millis(250L))
+    .up_to(@Concurrent.Duration::millis(400L))
+  assert_eq(s_capped.delays_preview([(), (), (), ()][:]), [100L, 200L, 250L])
+
+  let s_reset = @Schedule.StepSchedule::exponential(
+      @Concurrent.Duration::millis(100L),
+    )
+    .reset_after(@Concurrent.Duration::seconds(1L))
+    .to_driver()
+  assert_eq(s_reset.step(0L, ()), @Schedule.StepDecision::Continue(100L, 100L))
+  assert_eq(
+    s_reset.step(100L, ()),
+    @Schedule.StepDecision::Continue(200L, 200L),
+  )
+  assert_eq(
+    s_reset.step(1100L, ()),
+    @Schedule.StepDecision::Continue(100L, 100L),
+  )
+
+  // Aliases: as_ and concat
+  let aliased = @Schedule.StepSchedule::recurs(1).as_("x").to_driver()
+  assert_eq(aliased.step(0L, ()), @Schedule.StepDecision::Continue("x", 0L))
+  assert_eq(aliased.step(0L, ()), @Schedule.StepDecision::Done("x"))
+
+  let concatenated = @Schedule.StepSchedule::from_delays([10L]).concat(
+    @Schedule.StepSchedule::from_delays([90L]),
+  )
+  assert_eq(concatenated.delays_preview([(), (), ()][:]), [10L, 90L])
+
+  // during: continues while elapsed < duration, outputting elapsed Duration
+  let d_during = @Schedule.StepSchedule::during(
+    @Concurrent.Duration::millis(100L),
+  ).to_driver()
+  assert_eq(
+    d_during.step(1000L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(0L), 0L),
+  )
+  assert_eq(
+    d_during.step(1040L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(40L), 0L),
+  )
+  assert_eq(
+    d_during.step(1100L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::millis(100L)),
+  )
+  assert_eq(
+    @Schedule.StepSchedule::during(@Concurrent.Duration::zero())
+    .to_driver()
+    .step(0L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::zero()),
+  )
+  assert_true(
+    @Schedule.StepSchedule::during(@Concurrent.Duration::infinity())
+    .to_driver()
+    .step(999_999L, ())
+    .is_continue(),
+  )
+
+  // delays: maps output to each step's Duration delay
+  let d_delays = @Schedule.StepSchedule::from_delays([30L, 80L])
+    .delays()
+    .to_driver()
+  assert_eq(
+    d_delays.step(0L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(30L), 30L),
+  )
+  assert_eq(
+    d_delays.step(30L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(80L), 80L),
+  )
+  assert_eq(
+    d_delays.step(110L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::zero()),
+  )
+
+  // max: intersection across multiple schedules taking max delay; empty -> Done(0)
+  let empty_scheds : Array[@Schedule.StepSchedule[Int64, Unit]] = []
+  assert_eq(
+    @Schedule.StepSchedule::max(empty_scheds[:]).to_driver().step(0L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::zero()),
+  )
+  let s_max = @Schedule.StepSchedule::max(
+    [
+      @Schedule.StepSchedule::from_delays([100L, 400L, 900L]),
+      @Schedule.StepSchedule::from_delays([250L, 150L]),
+      @Schedule.StepSchedule::from_delays([50L, 300L, 700L]),
+    ][:],
+  )
+  let d_max = s_max.to_driver()
+  assert_eq(
+    d_max.step(0L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(250L), 250L),
+  )
+  assert_eq(
+    d_max.step(250L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(400L), 400L),
+  )
+  assert_eq(
+    d_max.step(650L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::zero()),
+  )
+
+  // min: union across multiple schedules taking min delay without re-stepping exhausted branches
+  assert_eq(
+    @Schedule.StepSchedule::min(empty_scheds[:]).to_driver().step(0L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::zero()),
+  )
+  let short_steps : Ref[Int32] = { val: 0, }
+  let short_branch = @Schedule.StepSchedule::from_delays([100L]).tap_input(_ => {
+    short_steps.val = short_steps.val + 1
+  })
+  let s_min = @Schedule.StepSchedule::min(
+    [
+      short_branch,
+      @Schedule.StepSchedule::from_delays([40L, 300L]),
+      @Schedule.StepSchedule::from_delays([80L, 120L, 500L]),
+    ][:],
+  )
+  let d_min = s_min.to_driver()
+  assert_eq(
+    d_min.step(0L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(40L), 40L),
+  )
+  assert_eq(
+    d_min.step(40L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(120L), 120L),
+  )
+  assert_eq(
+    d_min.step(160L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(500L), 500L),
+  )
+  assert_eq(
+    d_min.step(660L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::zero()),
+  )
+  assert_eq(short_steps.val, 2)
+
+  // concat_result: Err(out1) for first schedule, then Ok(out2) for second
+  let cr = @Schedule.StepSchedule::from_delays([10L, 20L])
+    .concat_result(@Schedule.StepSchedule::recurs(2))
+    .to_driver()
+  assert_eq(cr.step(0L, ()), @Schedule.StepDecision::Continue(Err(10L), 10L))
+  assert_eq(cr.step(10L, ()), @Schedule.StepDecision::Continue(Err(20L), 20L))
+  assert_eq(cr.step(30L, ()), @Schedule.StepDecision::Continue(Ok(0), 0L))
+  assert_eq(cr.step(30L, ()), @Schedule.StepDecision::Continue(Ok(1), 0L))
+  assert_eq(cr.step(30L, ()), @Schedule.StepDecision::Done(Ok(2)))
+}
+
+///|
+test "Cron timezone offset, format roundtrip, next_ms, prev_ms, and sequence" {
+  // Timezone offset UTC+8 (+480 min): 09:00 local == 01:00 UTC
+  let shanghai_9am = @Schedule.Cron::parse("0 9 * * *", tz_offset_minutes=480)
+  assert_eq(shanghai_9am.tz_offset_minutes(), 480)
+  let utc_1am = utc_ms(2024, 3, 15, 1, 0, 0)
+  let utc_9am = utc_ms(2024, 3, 15, 9, 0, 0)
+  assert_true(shanghai_9am.matches_utc_ms(utc_1am))
+  assert_true(shanghai_9am.matches_utc_minutes(utc_1am / 60_000L))
+  assert_false(shanghai_9am.matches_utc_ms(utc_9am))
+  assert_eq(shanghai_9am.next_ms(utc_ms(2024, 3, 15, 0, 30, 0)), Some(utc_1am))
+  assert_eq(shanghai_9am.prev_ms(utc_ms(2024, 3, 15, 2, 0, 0)), Some(utc_1am))
+
+  // Negative timezone offset UTC-5 (-300 min): 00:00 local == 05:00 UTC
+  let ny_midnight = @Schedule.Cron::parse("0 0 * * *", tz_offset_minutes=-300)
+  assert_eq(ny_midnight.tz_offset_minutes(), -300)
+  let utc_5am = utc_ms(2024, 6, 1, 5, 0, 0)
+  assert_true(ny_midnight.matches_utc_ms(utc_5am))
+  assert_eq(ny_midnight.next_ms(utc_ms(2024, 6, 1, 4, 59, 59)), Some(utc_5am))
+
+  // format canonical normalization & lossless roundtrip
+  let exprs : Array[String] = [
+    "* * * * *", "*/15 * * * * *", "0 9 * * 1-5", "0 12 * * SUN", "5,20-40/10 8-10/2 1,15 jan,jul *",
+    "0 0 1-31 * 1",
+  ]
+  for expr in exprs {
+    let parsed = @Schedule.Cron::parse(expr)
+    let formatted = parsed.format()
+    let reparsed = @Schedule.Cron::parse(formatted)
+    assert_eq(parsed, reparsed)
+  }
+  assert_eq(@Schedule.Cron::parse("* * * * *").format(), "* * * * *")
+  assert_eq(@Schedule.Cron::parse("*/15 * * * * *").format(), "*/15 * * * * *")
+  assert_eq(@Schedule.Cron::parse("0 9 * * 1-5").format(), "0 9 * * 1-5")
+  assert_eq(@Schedule.Cron::parse("0 12 * * SUN").format(), "0 12 * * 0")
+
+  // prev_ms boundary handling (exact match excluded, sub-second included, leap years, impossible)
+  let every_min = @Schedule.Cron::parse("* * * * *")
+  assert_eq(every_min.prev_ms(60_500L), Some(60_000L))
+  assert_eq(every_min.prev_ms(60_000L), Some(0L))
+  assert_eq(every_min.prev_ms(0L), Some(-60_000L))
+
+  let leap = @Schedule.Cron::parse("0 0 29 2 *")
+  assert_eq(
+    leap.prev_ms(utc_ms(2104, 2, 29, 0, 0, 0)),
+    Some(utc_ms(2096, 2, 29, 0, 0, 0)),
+  )
+  assert_eq(
+    leap.prev_ms(utc_ms(2024, 3, 1, 0, 0, 0)),
+    Some(utc_ms(2024, 2, 29, 0, 0, 0)),
+  )
+
+  let impossible = @Schedule.Cron::parse("0 0 31 2 *")
+  assert_eq(impossible.next_ms(utc_ms(2024, 1, 1, 0, 0, 0)), None)
+  assert_eq(impossible.prev_ms(utc_ms(2024, 1, 1, 0, 0, 0)), None)
+  assert_eq(impossible.sequence(utc_ms(2024, 1, 1, 0, 0, 0), 5), [])
+
+  // sequence returns up to count strictly increasing matches
+  let every_15s = @Schedule.Cron::parse("*/15 * * * * *")
+  assert_eq(every_15s.sequence(0L, 0), [])
+  assert_eq(every_15s.sequence(0L, -3), [])
+  let seq = every_15s.sequence(0L, 4)
+  assert_eq(seq, [15_000L, 30_000L, 45_000L, 60_000L])
+  for ts in seq {
+    assert_true(every_15s.matches_utc_ms(ts))
+  }
+}
+
+///|
+async test "AsyncSchedule hooks and retry_async / repeat_async on virtual AsyncClock" {
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = @Async.AsyncClock::from_test_clock(tc)
+
+  let seen_in : Array[String] = []
+  let seen_out : Array[Int64] = []
+  let async_policy = @Schedule.StepSchedule::exponential(
+      @Concurrent.Duration::millis(50L),
+    )
+    .tap_input_async(err => {
+      @async.pause()
+      seen_in.push(err)
+    })
+    .while_input_async(err => {
+      @async.pause()
+      err != "fatal"
+    })
+    .tap_output_async(d => {
+      @async.pause()
+      seen_out.push(d)
+    })
+    .modify_delay_async((_, d) => {
+      @async.pause()
+      d + 10L
+    })
+
+  // retry_async with TestClock: delays become 60ms, 110ms, then stops on "fatal"
+  let attempts : Ref[Int32] = { val: 0, }
+  let result : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      result.val = Some(
+        @Schedule.retry_async(
+          async_policy,
+          () => {
+            attempts.val = attempts.val + 1
+            if attempts.val <= 2 {
+              @Concurrent.Outcome::Failure("retry-\{attempts.val}")
+            } else {
+              @Concurrent.Outcome::Failure("fatal")
+            }
+          },
+          clock~,
+        ),
+      )
+    })
+    // Step through pauses for async hooks
+    for _ in 0..<8 {
+      @async.pause()
+    }
+    assert_eq(attempts.val, 1)
+    assert_eq(tc.pending_count(), 1)
+    ignore(tc.adjust(60L))
+    for _ in 0..<8 {
+      @async.pause()
+    }
+    assert_eq(attempts.val, 2)
+    assert_eq(tc.pending_count(), 1)
+    ignore(tc.adjust(110L))
+    for _ in 0..<8 {
+      @async.pause()
+    }
+  })
+  assert_eq(result.val, Some(@Concurrent.Outcome::Failure("fatal")))
+  assert_eq(attempts.val, 3)
+  assert_eq(seen_in, ["retry-1", "retry-2", "fatal"])
+  assert_eq(seen_out, [50L, 100L])
+  assert_eq(tc.now_ms(), 170L)
+  assert_eq(tc.pending_count(), 0)
+
+  // repeat_async with while_output_async
+  let tc2 = @Concurrent.TestClock::new(start_ms=0L)
+  let clock2 = @Async.AsyncClock::from_test_clock(tc2)
+  let rep_runs : Ref[Int32] = { val: 0, }
+  let rep_policy = @Schedule.StepSchedule::spaced(
+    @Concurrent.Duration::millis(40L),
+  ).while_output_async(n => {
+    @async.pause()
+    n < 2
+  })
+  let rep_res : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      rep_res.val = Some(
+        @Schedule.repeat_async(
+          rep_policy,
+          () => {
+            rep_runs.val = rep_runs.val + 1
+            @Concurrent.Outcome::Success("ok")
+          },
+          clock=clock2,
+        ),
+      )
+    })
+    for _ in 0..<6 {
+      @async.pause()
+    }
+    assert_eq(rep_runs.val, 1)
+    ignore(tc2.adjust(40L))
+    for _ in 0..<6 {
+      @async.pause()
+    }
+    assert_eq(rep_runs.val, 2)
+    ignore(tc2.adjust(40L))
+    for _ in 0..<6 {
+      @async.pause()
+    }
+  })
+  assert_eq(rep_res.val, Some(@Concurrent.Outcome::Success(2)))
+  assert_eq(rep_runs.val, 3)
+  assert_eq(tc2.now_ms(), 80L)
+  assert_eq(tc2.pending_count(), 0)
+}
+
+///|
+async test "Task pipeline retry_task, retry_task_async, repeat_task, repeat_task_async on TestClock" {
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = @Async.AsyncClock::from_test_clock(tc)
+
+  // retry_task |> pipeline
+  let attempts : Ref[Int32] = { val: 0, }
+  let flaky : @Async.Task[String, String] = @Async.Task::make(() => {
+    attempts.val = attempts.val + 1
+    if attempts.val < 3 {
+      @Concurrent.Exit::fail("temp")
+    } else {
+      @Concurrent.Exit::succeed("recovered")
+    }
+  })
+  let retried = flaky
+    |> @Schedule.retry_task(
+      @Schedule.StepSchedule::spaced(@Concurrent.Duration::millis(100L)).both(
+        @Schedule.StepSchedule::recurs(3),
+      ),
+      clock~,
+    )
+  let out_ref : Ref[@Concurrent.Exit[String, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => out_ref.val = Some(retried.run()))
+    for _ in 0..<4 {
+      @async.pause()
+    }
+    assert_eq(attempts.val, 1)
+    ignore(tc.adjust(100L))
+    for _ in 0..<4 {
+      @async.pause()
+    }
+    assert_eq(attempts.val, 2)
+    ignore(tc.adjust(100L))
+    for _ in 0..<4 {
+      @async.pause()
+    }
+  })
+  assert_eq(out_ref.val, Some(@Concurrent.Exit::succeed("recovered")))
+  assert_eq(tc.now_ms(), 200L)
+  assert_eq(tc.pending_count(), 0)
+
+  // Defects are NOT retried by retry_task
+  let defect_runs : Ref[Int32] = { val: 0, }
+  let defect_task : @Async.Task[Int32, String] = @Async.Task::make(() => {
+    defect_runs.val = defect_runs.val + 1
+    @Concurrent.Exit::die({ message: "boom", location: "test", })
+  })
+  let defect_res = (defect_task
+  |> @Schedule.retry_task(@Schedule.StepSchedule::recurs(5), clock~)).run()
+  assert_eq(defect_runs.val, 1)
+  assert_true(defect_res.is_failure())
+
+  // repeat_task |> pipeline
+  let tc2 = @Concurrent.TestClock::new(start_ms=0L)
+  let clock2 = @Async.AsyncClock::from_test_clock(tc2)
+  let ticks : Ref[Int32] = { val: 0, }
+  let polled : @Async.Task[Int32, String] = @Async.Task::sync(() => {
+    ticks.val = ticks.val + 1
+    ticks.val
+  })
+  let repeated = polled
+    |> @Schedule.repeat_task(
+      @Schedule.StepSchedule::spaced(@Concurrent.Duration::millis(50L)).both(
+        @Schedule.StepSchedule::recurs(2),
+      ),
+      clock=clock2,
+    )
+  let rep_out : Ref[@Concurrent.Exit[(Int32, Int32), String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => rep_out.val = Some(repeated.run()))
+    for _ in 0..<4 {
+      @async.pause()
+    }
+    assert_eq(ticks.val, 1)
+    ignore(tc2.adjust(50L))
+    for _ in 0..<4 {
+      @async.pause()
+    }
+    assert_eq(ticks.val, 2)
+    ignore(tc2.adjust(50L))
+    for _ in 0..<4 {
+      @async.pause()
+    }
+  })
+  assert_eq(rep_out.val, Some(@Concurrent.Exit::succeed((2, 2))))
+  assert_eq(ticks.val, 3)
+  assert_eq(tc2.now_ms(), 100L)
+  assert_eq(tc2.pending_count(), 0)
+
+  // retry_task_async & repeat_task_async |> pipeline
+  let logged : Array[String] = []
+  let a_attempts : Ref[Int32] = { val: 0, }
+  let a_task : @Async.Task[Int32, String] = @Async.Task::make(() => {
+    a_attempts.val = a_attempts.val + 1
+    if a_attempts.val == 1 {
+      @Concurrent.Exit::fail("e1")
+    } else {
+      @Concurrent.Exit::succeed(7)
+    }
+  })
+  let a_out = (a_task
+  |> @Schedule.retry_task_async(
+    @Schedule.StepSchedule::recurs(2).tap_input_async(e => {
+      @async.pause()
+      logged.push(e)
+    }),
+    clock=clock2,
+  )).run()
+  assert_eq(a_out, @Concurrent.Exit::succeed(7))
+  assert_eq(logged, ["e1"])
+
+  let rep_logged : Array[Int32] = []
+  let b_runs : Ref[Int32] = { val: 0, }
+  let b_out : @Concurrent.Exit[Int32, String] = (@Async.Task::sync(() => {
+    b_runs.val = b_runs.val + 1
+    b_runs.val
+  })
+  |> @Schedule.repeat_task_async(
+    @Schedule.StepSchedule::recurs(1).tap_input_async(v => {
+      @async.pause()
+      rep_logged.push(v)
+    }),
+    clock=clock2,
+  )).run()
+  assert_eq(b_out, @Concurrent.Exit::succeed(1))
+  assert_eq(rep_logged, [1, 2])
+}
+
+///|
+async test "atomically_scheduled: schedule exhaustion, early TxRef wakeup, and clean cancellation" {
+  // 1. Schedule exhaustion on TxRef retry with virtual TestClock
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = @Async.AsyncClock::from_test_clock(tc)
+  let cell : @Stm.TxRef[Int32] = @Stm.TxRef::new(0)
+  let tries : Ref[Int32] = { val: 0, }
+  let res1 : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      res1.val = Some(
+        @Schedule.atomically_scheduled(
+          @Schedule.StepSchedule::spaced(@Concurrent.Duration::millis(50L)).both(
+            @Schedule.StepSchedule::recurs(2),
+          ),
+          tx => {
+            tries.val = tries.val + 1
+            let v = cell.get(tx)
+            if v < 10 {
+              tx.retry_tx()
+              0
+            } else {
+              v
+            }
+          },
+          clock~,
+        ),
+      )
+    })
+    for _ in 0..<6 {
+      @async.pause()
+    }
+    assert_eq(tries.val, 1)
+    assert_eq(tc.pending_count(), 1)
+    assert_eq(cell.waiter_count(), 1)
+    ignore(tc.adjust(50L))
+    for _ in 0..<6 {
+      @async.pause()
+    }
+    assert_eq(tries.val, 2)
+    assert_eq(tc.pending_count(), 1)
+    ignore(tc.adjust(50L))
+    for _ in 0..<6 {
+      @async.pause()
+    }
+  })
+  assert_eq(tries.val, 3)
+  assert_true(res1.val is Some(@Concurrent.Outcome::Failure(_)))
+  assert_eq(tc.pending_count(), 0)
+  assert_eq(cell.waiter_count(), 0)
+
+  // 2. Early wakeup when another fiber commits to watched TxRef mid-backoff
+  let tc2 = @Concurrent.TestClock::new(start_ms=0L)
+  let clock2 = @Async.AsyncClock::from_test_clock(tc2)
+  let ready : @Stm.TxRef[Int32] = @Stm.TxRef::new(0)
+  let res2 : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      res2.val = Some(
+        @Schedule.atomically_scheduled(
+          @Schedule.StepSchedule::spaced(@Concurrent.Duration::seconds(60L)).both(
+            @Schedule.StepSchedule::recurs(3),
+          ),
+          tx => {
+            let v = ready.get(tx)
+            if v == 0 {
+              tx.retry_tx()
+              0
+            } else {
+              v
+            }
+          },
+          clock=clock2,
+        ),
+      )
+    })
+    for _ in 0..<6 {
+      @async.pause()
+    }
+    assert_eq(tc2.pending_count(), 1)
+    assert_eq(ready.waiter_count(), 1)
+    // Commit new value without advancing TestClock at all!
+    ignore(@Stm.run_tx(tx => ready.set(tx, 99)))
+    for _ in 0..<6 {
+      @async.pause()
+    }
+  })
+  assert_eq(res2.val, Some(@Concurrent.Outcome::Success(99)))
+  assert_eq(tc2.now_ms(), 0L)
+  assert_eq(tc2.pending_count(), 0)
+  assert_eq(ready.waiter_count(), 0)
+
+  // 3. Cancellation mid-backoff cleans up BOTH TestClock and TxRef waiters
+  let tc3 = @Concurrent.TestClock::new(start_ms=0L)
+  let clock3 = @Async.AsyncClock::from_test_clock(tc3)
+  let stuck : @Stm.TxRef[Int32] = @Stm.TxRef::new(0)
+  @async.with_task_group(group => {
+    let task = group.spawn(allow_failure=true, () => {
+      @Schedule.atomically_scheduled(
+        @Schedule.StepSchedule::spaced(@Concurrent.Duration::seconds(30L)),
+        tx => {
+          let _ = stuck.get(tx)
+          tx.retry_tx()
+          0
+        },
+        clock=clock3,
+      )
+    })
+    for _ in 0..<6 {
+      @async.pause()
+    }
+    assert_eq(tc3.pending_count(), 1)
+    assert_eq(stuck.waiter_count(), 1)
+    task.cancel()
+    let waited = task.wait() catch {
+      _ =>
+        @Concurrent.Outcome::Interrupted(
+          @Concurrent.CancelReason::UserRequested("cancelled"),
+        )
+    }
+    assert_true(waited.is_interrupted())
+  })
+  assert_eq(tc3.pending_count(), 0)
+  assert_eq(stuck.waiter_count(), 0)
+
+  // 4. Aborted transaction fails immediately without retrying
+  let abort_runs : Ref[Int32] = { val: 0, }
+  let abort_out = @Schedule.atomically_scheduled(
+    @Schedule.StepSchedule::recurs(5),
+    tx => {
+      abort_runs.val = abort_runs.val + 1
+      tx.abort_tx()
+      0
+    },
+    clock=clock3,
+  )
+  assert_eq(abort_runs.val, 1)
+  assert_eq(abort_out, @Concurrent.Outcome::Failure("stm transaction aborted"))
+}

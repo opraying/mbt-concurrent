@@ -1,0 +1,9 @@
+// Pure-MoonBit Effect-v4 data structures and algorithms: ByteSize, Combiner/Reducer,
+// consistent HashRing, directed Graph, and prefix Trie (zero core/async, native+wasm+js).
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/deque",
+}
+
+supported_targets = "native+wasm+js"

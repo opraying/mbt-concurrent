@@ -1,0 +1,394 @@
+/// - **Overlay**: raii-async — Cross-package `Stream` bridges to `State` queues/pubsubs/subscription-refs, `Schedule`, `Async.Task`, `AsyncScope`, and `Observe.Tracer`.
+
+///|
+/// Construct a `Stream[A, E]` reading elements from a `@State.Dequeue[A, E]`
+/// until `Done`, `Failed(cause)`, or `Interrupted(reason)`.
+pub fn[A, E] Stream::from_queue(dequeue : @State.Dequeue[A, E]) -> Stream[A, E] {
+  Stream::from_pull((_scope, _group) => {
+    let done : Ref[Bool] = { val: false, }
+    Pull::new(() => {
+      if done.val {
+        return End
+      }
+      if @async.is_being_cancelled() {
+        done.val = true
+        return Halt(
+          @Concurrent.Cause::interrupt(
+            UserRequested("Stream::from_queue cancelled"),
+          ),
+        )
+      }
+      match dequeue.take() {
+        Value(v) => Emit([v])
+        Done => {
+          done.val = true
+          End
+        }
+        Failed(cause) => {
+          done.val = true
+          Halt(cause)
+        }
+        Interrupted(reason) => {
+          done.val = true
+          Halt(@Concurrent.Cause::interrupt(reason))
+        }
+      }
+    })
+  })
+}
+
+///|
+/// Run this `Stream[A, E]` and push all emitted elements into `@State.Enqueue[A, E]`.
+/// When `end_on_complete` is `true` (default), signals `enqueue.end()` on clean
+/// completion and `enqueue.fail_cause(cause)` on halt.
+pub async fn[A, E] Stream::to_queue(
+  self : Stream[A, E],
+  enqueue : @State.Enqueue[A, E],
+  end_on_complete~ : Bool = true,
+) -> @Concurrent.Outcome[Unit, E] noraise {
+  self.with_pull(pull => {
+    for ;; {
+      if @async.is_being_cancelled() {
+        let cause : @Concurrent.Cause[E] = @Concurrent.Cause::interrupt(
+          UserRequested("Stream::to_queue cancelled"),
+        )
+        if end_on_complete {
+          ignore(enqueue.fail_cause(cause))
+        }
+        return @Concurrent.Outcome::from_cause(cause)
+      }
+      match pull.next() {
+        Emit(chunk) =>
+          for x in chunk {
+            if !enqueue.offer(x) {
+              if @async.is_being_cancelled() {
+                return @Concurrent.Outcome::Interrupted(
+                  UserRequested("Stream::to_queue offer cancelled"),
+                )
+              }
+              return @Concurrent.Outcome::Success(())
+            }
+          }
+        End => {
+          if end_on_complete {
+            ignore(enqueue.end())
+          }
+          return @Concurrent.Outcome::Success(())
+        }
+        Halt(cause) => {
+          if end_on_complete {
+            ignore(enqueue.fail_cause(cause))
+          }
+          return @Concurrent.Outcome::from_cause(cause)
+        }
+      }
+    }
+  })
+}
+
+///|
+/// Subscribe to a `@State.BackpressurePubSub[A]` inside the stream's `@Async.AsyncScope`,
+/// automatically unsubscribing when the stream ends, fails, or is cancelled early.
+pub fn[A, E] Stream::from_backpressure_pubsub(
+  pubsub : @State.BackpressurePubSub[A],
+) -> Stream[A, E] {
+  Stream::from_pull((scope, _group) => {
+    let sub = match pubsub.subscribe_scoped(scope) {
+      Ok(s) => s
+      Err(msg) =>
+        return Pull::halt(@Concurrent.Cause::interrupt(UserRequested(msg)))
+    }
+    let done : Ref[Bool] = { val: false, }
+    Pull::new(() => {
+      if done.val {
+        return End
+      }
+      if @async.is_being_cancelled() {
+        done.val = true
+        return Halt(
+          @Concurrent.Cause::interrupt(
+            UserRequested("Stream::from_backpressure_pubsub cancelled"),
+          ),
+        )
+      }
+      match sub.take() {
+        Some(v) => Emit([v])
+        None => {
+          done.val = true
+          if @async.is_being_cancelled() {
+            Halt(
+              @Concurrent.Cause::interrupt(
+                UserRequested("Stream::from_backpressure_pubsub cancelled"),
+              ),
+            )
+          } else {
+            End
+          }
+        }
+      }
+    })
+  })
+}
+
+///|
+/// Run this `Stream[A, E]` and publish every emitted element into `@State.BackpressurePubSub[A]`.
+pub async fn[A, E] Stream::to_pubsub(
+  self : Stream[A, E],
+  pubsub : @State.BackpressurePubSub[A],
+) -> @Concurrent.Outcome[Unit, E] noraise {
+  self.with_pull(pull => {
+    for ;; {
+      if @async.is_being_cancelled() {
+        return @Concurrent.Outcome::Interrupted(
+          UserRequested("Stream::to_pubsub cancelled"),
+        )
+      }
+      match pull.next() {
+        Emit(chunk) =>
+          for x in chunk {
+            if !pubsub.publish(x) {
+              if @async.is_being_cancelled() {
+                return @Concurrent.Outcome::Interrupted(
+                  UserRequested("Stream::to_pubsub publish cancelled"),
+                )
+              }
+              return @Concurrent.Outcome::Success(())
+            }
+          }
+        End => return @Concurrent.Outcome::Success(())
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Observe a `@State.SubscriptionRef[A]` as a `Stream[A, E]`: subscribes atomically
+/// inside the stream's `@Async.AsyncScope`, emits the current value immediately,
+/// and then streams all subsequent updates.
+pub fn[A, E] Stream::from_subscription_ref(
+  sref : @State.SubscriptionRef[A],
+) -> Stream[A, E] {
+  Stream::from_pull((scope, _group) => {
+    let sub = match sref.subscribe_scoped(scope) {
+      Ok(s) => s
+      Err(msg) =>
+        return Pull::halt(@Concurrent.Cause::interrupt(UserRequested(msg)))
+    }
+    let done : Ref[Bool] = { val: false, }
+    Pull::new(() => {
+      if done.val {
+        return End
+      }
+      if @async.is_being_cancelled() {
+        done.val = true
+        return Halt(
+          @Concurrent.Cause::interrupt(
+            UserRequested("Stream::from_subscription_ref cancelled"),
+          ),
+        )
+      }
+      match sub.take() {
+        Some(v) => Emit([v])
+        None => {
+          done.val = true
+          if @async.is_being_cancelled() {
+            Halt(
+              @Concurrent.Cause::interrupt(
+                UserRequested("Stream::from_subscription_ref cancelled"),
+              ),
+            )
+          } else {
+            End
+          }
+        }
+      }
+    })
+  })
+}
+
+///|
+/// Construct a `Stream[A, E]` driven by a `@Schedule.StepSchedule[A, Unit]`,
+/// sleeping each scheduled delay via `clock` (defaults to live clock) and emitting
+/// each schedule output until the schedule returns `Done`.
+pub fn[A, E] Stream::from_schedule(
+  schedule : @Schedule.StepSchedule[A, Unit],
+  clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
+) -> Stream[A, E] {
+  Stream::from_pull((_scope, _group) => {
+    let driver = schedule.to_driver()
+    let done : Ref[Bool] = { val: false, }
+    Pull::new(() => {
+      if done.val {
+        return End
+      }
+      if @async.is_being_cancelled() {
+        done.val = true
+        return Halt(
+          @Concurrent.Cause::interrupt(
+            UserRequested("Stream::from_schedule cancelled"),
+          ),
+        )
+      }
+      match driver.step(clock.now_ms(), ()) {
+        Continue(out, delay_ms) => {
+          if delay_ms > 0L {
+            if !clock.sleep_ms(delay_ms) || @async.is_being_cancelled() {
+              done.val = true
+              return Halt(
+                @Concurrent.Cause::interrupt(
+                  UserRequested("Stream::from_schedule sleep cancelled"),
+                ),
+              )
+            }
+          }
+          Emit([out])
+        }
+        Done(_) => {
+          done.val = true
+          End
+        }
+      }
+    })
+  })
+}
+
+///|
+/// Construct a single-element `Stream[A, E]` that evaluates async `effect` lazily
+/// upon first pull, emitting its `Success(a)` value or halting with its lossless cause.
+pub fn[A, E] Stream::from_async(
+  effect : async () -> @Concurrent.Outcome[A, E],
+) -> Stream[A, E] {
+  Stream::from_pull((_scope, _group) => {
+    let done : Ref[Bool] = { val: false, }
+    Pull::new(() => {
+      if done.val {
+        return End
+      }
+      done.val = true
+      if @async.is_being_cancelled() {
+        return Halt(
+          @Concurrent.Cause::interrupt(
+            UserRequested("Stream::from_async cancelled"),
+          ),
+        )
+      }
+      let out : @Concurrent.Outcome[A, E] = match
+        (@async.handle_cancellation(() => effect()) catch {
+          err =>
+            Some(
+              @Concurrent.Outcome::Defect({
+                message: "Stream::from_async raised: \{@debug.to_string(err)}",
+                location: "Stream::from_async",
+              }),
+            )
+        }) {
+        Some(o) => o
+        None =>
+          @Concurrent.Outcome::Interrupted(
+            UserRequested("Stream::from_async cancelled"),
+          )
+      }
+      match out {
+        Success(a) => Emit([a])
+        other => Halt(other.to_cause())
+      }
+    })
+  })
+}
+
+///|
+/// Construct a single-element `Stream[A, E]` that runs an `@Async.Task[A, E]` lazily
+/// on first pull, preserving its full `@Concurrent.Cause[E]` on failure.
+pub fn[A, E] Stream::from_task(task : @Async.Task[A, E]) -> Stream[A, E] {
+  Stream::from_pull((_scope, _group) => {
+    let done : Ref[Bool] = { val: false, }
+    Pull::new(() => {
+      if done.val {
+        return End
+      }
+      done.val = true
+      if @async.is_being_cancelled() {
+        return Halt(
+          @Concurrent.Cause::interrupt(
+            UserRequested("Stream::from_task cancelled"),
+          ),
+        )
+      }
+      match task.run() {
+        ExitSuccess(a) => Emit([a])
+        ExitFailure(cause) => Halt(cause)
+      }
+    })
+  })
+}
+
+///|
+/// Construct a `Stream[A, E]` by evaluating async `effect` to produce an inner
+/// `Stream[A, E]` when opened, then streaming all of its elements.
+pub fn[A, E] Stream::unwrap(
+  effect : async () -> @Concurrent.Outcome[Stream[A, E], E],
+) -> Stream[A, E] {
+  Stream::unwrap_scoped(_scope => effect())
+}
+
+///|
+/// Construct a `Stream[A, E]` by evaluating scoped async `effect(scope)` to produce
+/// an inner `Stream[A, E]` bound to the stream's `@Async.AsyncScope`.
+pub fn[A, E] Stream::unwrap_scoped(
+  effect : async (@Async.AsyncScope) -> @Concurrent.Outcome[Stream[A, E], E],
+) -> Stream[A, E] {
+  Stream::from_pull((scope, group) => {
+    if @async.is_being_cancelled() {
+      return Pull::halt(
+        @Concurrent.Cause::interrupt(
+          UserRequested("Stream::unwrap_scoped cancelled"),
+        ),
+      )
+    }
+    let out : @Concurrent.Outcome[Stream[A, E], E] = match
+      (@async.handle_cancellation(() => effect(scope)) catch {
+        err =>
+          Some(
+            @Concurrent.Outcome::Defect({
+              message: "Stream::unwrap_scoped raised: \{@debug.to_string(err)}",
+              location: "Stream::unwrap_scoped",
+            }),
+          )
+      }) {
+      Some(o) => o
+      None =>
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("Stream::unwrap_scoped cancelled"),
+        )
+    }
+    match out {
+      Success(inner) => inner.to_pull(scope, group)
+      other => Pull::halt(other.to_cause())
+    }
+  })
+}
+
+///|
+/// Trace the full lifetime of this `Stream[A, E]` with an `@Observe.Span` started
+/// when the stream opens and ended with the exact `@Concurrent.ExitStatus` when
+/// the stream's `@Async.AsyncScope` closes.
+pub fn[A, E] Stream::with_span(
+  self : Stream[A, E],
+  tracer : @Observe.Tracer,
+  name : String,
+  kind~ : @Observe.SpanKind = Internal,
+  attributes~ : ArrayView[(String, String)] = [][:],
+) -> Stream[A, E] {
+  let attrs = attributes.to_owned()
+  Stream::from_pull((scope, group) => {
+    let span = tracer.start_span(name, attributes=attrs[:], kind~)
+    ignore(
+      scope.add_finalizer_or_run("Stream::with_span", exit_status => {
+        span.end(status=exit_status)
+        Ok(())
+      }),
+    )
+    self.to_pull(scope, group)
+  })
+}

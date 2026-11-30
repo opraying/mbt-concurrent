@@ -84,6 +84,13 @@ pub fn Duration::nanos(n : Int64) -> Duration {
 }
 
 ///|
+/// Construct a `Duration` from nanoseconds (clamping negative values to `zero`).
+/// Alias for `Duration::nanos`.
+pub fn Duration::from_nanos(n : Int64) -> Duration {
+  Duration::nanos(n)
+}
+
+///|
 /// Construct a `Duration` from microseconds (clamping negatives to `zero`, saturating overflow to `Infinity`).
 pub fn Duration::micros(n : Int64) -> Duration {
   saturating_mul_nanos(n, duration_nanos_per_micro)
@@ -312,6 +319,169 @@ pub fn Duration::between(
   maximum~ : Duration,
 ) -> Bool {
   self >= minimum && self <= maximum
+}
+
+///|
+fn duration_is_ascii_ws(c : Char) -> Bool {
+  c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+///|
+fn duration_ascii_digit(c : Char) -> Int64? {
+  match c {
+    '0' => Some(0L)
+    '1' => Some(1L)
+    '2' => Some(2L)
+    '3' => Some(3L)
+    '4' => Some(4L)
+    '5' => Some(5L)
+    '6' => Some(6L)
+    '7' => Some(7L)
+    '8' => Some(8L)
+    '9' => Some(9L)
+    _ => None
+  }
+}
+
+///|
+/// Parse a human-readable duration string (trimmed) supporting integer and decimal values
+/// with units `"ns"`, `"us"`, `"ms"`, `"s"`, `"m"`, `"h"`, `"d"`, as well as `"infinity"` / `"inf"`.
+/// Returns `None` for empty, negative, or malformed inputs.
+pub fn Duration::parse(input : StringView) -> Duration? {
+  let chars : Array[Char] = []
+  for ch in input {
+    chars.push(ch)
+  }
+  let mut start = 0
+  let mut end = chars.length()
+  while start < end && duration_is_ascii_ws(chars[start]) {
+    start = start + 1
+  }
+  while end > start && duration_is_ascii_ws(chars[end - 1]) {
+    end = end - 1
+  }
+  if start == end {
+    return None
+  }
+  if chars[start] == 'i' || chars[start] == 'I' {
+    let sb = StringBuilder()
+    for i in start..<end {
+      let ch = chars[i]
+      sb.write_char(
+        match ch {
+          'I' => 'i'
+          'N' => 'n'
+          'F' => 'f'
+          'T' => 't'
+          'Y' => 'y'
+          _ => ch
+        },
+      )
+    }
+    let word = sb.to_string()
+    if word == "infinity" || word == "inf" {
+      return Some(Infinity)
+    }
+    return None
+  }
+  let mut idx = start
+  let mut has_int_digit = false
+  let mut int_val : Int64 = 0L
+  let mut int_overflow = false
+  while idx < end {
+    match duration_ascii_digit(chars[idx]) {
+      Some(d) => {
+        has_int_digit = true
+        if !int_overflow {
+          if int_val > (duration_max_nanos - d) / 10L {
+            int_overflow = true
+          } else {
+            int_val = int_val * 10L + d
+          }
+        }
+        idx = idx + 1
+      }
+      None => break
+    }
+  }
+  if !has_int_digit {
+    return None
+  }
+  let mut frac_12 : Int64 = 0L
+  let mut frac_digits = 0
+  if idx < end && chars[idx] == '.' {
+    idx = idx + 1
+    let mut has_frac_digit = false
+    while idx < end {
+      match duration_ascii_digit(chars[idx]) {
+        Some(d) => {
+          has_frac_digit = true
+          if frac_digits < 12 {
+            frac_12 = frac_12 * 10L + d
+            frac_digits = frac_digits + 1
+          }
+          idx = idx + 1
+        }
+        None => break
+      }
+    }
+    if !has_frac_digit {
+      return None
+    }
+  }
+  while frac_digits < 12 {
+    frac_12 = frac_12 * 10L
+    frac_digits = frac_digits + 1
+  }
+  if idx >= end {
+    return None
+  }
+  let unit_sb = StringBuilder()
+  for i in idx..<end {
+    unit_sb.write_char(chars[i])
+  }
+  let unit = unit_sb.to_string()
+  let (unit_nanos, frac_mult, frac_div) : (Int64, Int64, Int64) = match unit {
+    "ns" => (1L, 1L, 1_000_000_000_000L)
+    "us" => (duration_nanos_per_micro, 1L, 1_000_000_000L)
+    "ms" => (duration_nanos_per_milli, 1L, 1_000_000L)
+    "s" => (duration_nanos_per_second, 1L, 1_000L)
+    "m" => (duration_nanos_per_minute, 60L, 1_000L)
+    "h" => (duration_nanos_per_hour, 3_600L, 1_000L)
+    "d" => (duration_nanos_per_day, 86_400L, 1_000L)
+    _ => return None
+  }
+  if int_overflow {
+    return Some(Infinity)
+  }
+  let base = saturating_mul_nanos(int_val, unit_nanos)
+  let frac_ns = frac_12 * frac_mult / frac_div
+  Some(base.add(Duration::nanos(frac_ns)))
+}
+
+///|
+/// Format this `Duration` as a compact human-readable string (e.g. `"0ns"`, `"500ms"`, `"2s"`, `"5m"`, `"infinity"`).
+pub fn Duration::format(self : Duration) -> String {
+  match self {
+    Infinity => "infinity"
+    Finite(0L) => "0ns"
+    Finite(n) =>
+      if n % duration_nanos_per_day == 0L {
+        "\{n / duration_nanos_per_day}d"
+      } else if n % duration_nanos_per_hour == 0L {
+        "\{n / duration_nanos_per_hour}h"
+      } else if n % duration_nanos_per_minute == 0L {
+        "\{n / duration_nanos_per_minute}m"
+      } else if n % duration_nanos_per_second == 0L {
+        "\{n / duration_nanos_per_second}s"
+      } else if n % duration_nanos_per_milli == 0L {
+        "\{n / duration_nanos_per_milli}ms"
+      } else if n % duration_nanos_per_micro == 0L {
+        "\{n / duration_nanos_per_micro}us"
+      } else {
+        "\{n}ns"
+      }
+  }
 }
 
 ///|

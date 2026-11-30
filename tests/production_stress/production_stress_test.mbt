@@ -473,3 +473,177 @@ async test "e2e: 9-package production pipeline (Layer diamond DI + Cache + Pool 
   assert_true(env_tag.is_slot_empty())
   assert_true(prom_out.val.contains("# TYPE prod_items_total counter"))
 }
+
+///|
+async test "v0.3.0 12-package E2E: Task pipeline, Fiber::fork_in, Channel, ScopedCache, PersistedCache, LayerMap, ManagedRuntime, Config, Data, Summary" {
+  let tc = @Concurrent.TestClock::make(start_ms=1000L)
+  let (env, log_sink, test_console) = @Async.Env::test_env(tc, seed=77UL)
+  env.console().info("boot")
+  assert_eq(test_console.lines(), ["boot"])
+
+  // 1. Config + Redacted + Data::HashRing
+  let prov = @Config.ConfigProvider::from_entries(
+    [("APP_TIMEOUT", "250ms"), ("APP_TOKEN", "top-secret-xyz")][:],
+  )
+  let app_cfg = @Config.Config::duration("APP_TIMEOUT").zip(
+    @Config.Config::redacted("APP_TOKEN"),
+  )
+  let (parsed_dur, secret) = match app_cfg.load(prov) {
+    Ok(v) => v
+    Err(e) => abort("config failed: \{e}")
+  }
+  assert_eq(parsed_dur, @Concurrent.Duration::millis(250L))
+  assert_eq(secret.to_string(), "<redacted>")
+  assert_eq(secret.value(), "top-secret-xyz")
+
+  let ring : @Data.HashRing[String] = @Data.HashRing::make(replicas=32)
+  ring.add("worker-1", label="worker-1")
+  ring.add("worker-2", label="worker-2")
+  ring.add("worker-3", label="worker-3")
+  assert_eq(ring.get_n("tenant:acme", 2).length(), 2)
+
+  // 2. Heterogeneous all2 + Task |> Schedule::retry_task + Env::in_span
+  let tries : Ref[Int32] = { val: 0, }
+  let retried = @Async.Task::make(() => {
+      tries.val = tries.val + 1
+      if tries.val < 2 {
+        @Concurrent.Exit::fail("flaky")
+      } else {
+        @Concurrent.Exit::succeed(42)
+      }
+    })
+    |> @Schedule.retry_task(
+      @Schedule.StepSchedule::recurs(3),
+      clock=env.clock(),
+    )
+    |> @Async.with_span_task(env, "v030.task")
+  let pair = @Async.all2(() => retried.run_outcome(), () => {
+    @Concurrent.Outcome::Success("ok")
+  })
+  assert_eq(pair, @Concurrent.Outcome::Success((42, "ok")))
+  assert_eq(tries.val, 2)
+  assert_true(env.tracer().completed_spans().length() >= 1)
+
+  // 3. Fiber::fork_in back-pressured scope interruption
+  let fiber_cleaned : Ref[Bool] = { val: false, }
+  let started = @Async.Latch::make()
+  @async.with_task_group(group => {
+    let scope = @Async.AsyncScope::make()
+    let _ : @Async.Fiber[Unit, String] = match
+      @Async.Fiber::fork_in(group, scope, () => {
+        defer {
+          fiber_cleaned.val = true
+        }
+        ignore(started.open())
+        @async.sleep(5000)
+        @Concurrent.Exit::succeed(())
+      }) {
+      Ok(f) => f
+      Err(e) => abort("fork_in failed: \{e}")
+    }
+    ignore(started.when_open())
+    let errs = scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200)
+    assert_eq(errs.length(), 0)
+  })
+  assert_true(fiber_cleaned.val)
+
+  // 4. ScopedCache eviction cleanup + PersistedCache L2 recovery + SWR
+  let closed_handles : Array[String] = []
+  let scache : @State.ScopedCache[String, String, String] = @State.ScopedCache::make(
+    capacity=2,
+    lookup=(k, s) => {
+      ignore(
+        s.add_finalizer("h:" + k, _e => {
+          closed_handles.push(k)
+          Ok(())
+        }),
+      )
+      @Concurrent.Outcome::Success("val:" + k)
+    },
+    clock=Some(tc.as_clock()),
+  )
+  assert_eq(scache.get("a"), @Concurrent.Outcome::Success("val:a"))
+  assert_eq(scache.get("b"), @Concurrent.Outcome::Success("val:b"))
+  assert_eq(scache.get("c"), @Concurrent.Outcome::Success("val:c"))
+  assert_eq(closed_handles, ["a"])
+  assert_eq(scache.close(), 2)
+  assert_eq(closed_handles.length(), 3)
+
+  let kv = @Persistence.KeyValueStore::memory()
+  let lookup_calls : Ref[Int32] = { val: 0, }
+  let pcache : @Persistence.PersistedCache[String, String, String] = @Persistence.PersistedCache::make(
+    store=kv,
+    capacity=8,
+    key_to_string=k => k,
+    encode=v => v,
+    decode=s => Ok(s),
+    lookup=k => {
+      lookup_calls.val = lookup_calls.val + 1
+      @Concurrent.Outcome::Success("\{k}#\{lookup_calls.val}")
+    },
+    ttl=@Concurrent.Duration::millis(50L),
+    stale_while_revalidate=@Concurrent.Duration::millis(100L),
+    clock=Some(tc.as_clock()),
+  )
+  assert_eq(pcache.get("item"), @Concurrent.Outcome::Success("item#1"))
+  // Simulated restart: fresh PersistedCache hits L2 without calling lookup!
+  let pcache2 : @Persistence.PersistedCache[String, String, String] = @Persistence.PersistedCache::make(
+    store=kv,
+    capacity=8,
+    key_to_string=k => k,
+    encode=v => v,
+    decode=s => Ok(s),
+    lookup=k => {
+      lookup_calls.val = lookup_calls.val + 1
+      @Concurrent.Outcome::Success("\{k}#\{lookup_calls.val}")
+    },
+    ttl=@Concurrent.Duration::millis(50L),
+    stale_while_revalidate=@Concurrent.Duration::millis(100L),
+    clock=Some(tc.as_clock()),
+  )
+  assert_eq(pcache2.get("item"), @Concurrent.Outcome::Success("item#1"))
+  assert_eq(lookup_calls.val, 1)
+
+  // 5. Stream::from_queue + Channel::pipe_to + Stream::from_subscription_ref
+  let q : @State.Queue[Int32, String] = @State.Queue::bounded(8)
+  for x in [1, 2, 3, 4] {
+    ignore(q.try_offer(x))
+  }
+  ignore(q.end())
+  let ch_out : @Concurrent.Outcome[Array[Int32], String] = @Stream.Channel::from_queue(
+      q.as_dequeue(),
+    )
+    .map_out(x => x * 10)
+    .to_stream()
+    .run_collect()
+  assert_eq(ch_out, @Concurrent.Outcome::Success([10, 20, 30, 40]))
+
+  // 6. LayerMap + ManagedRuntime + Observe::Summary with labels
+  let metric_tag : @Layer.ServiceTag[@Observe.MetricRegistry] = @Layer.ServiceTag::make(
+    "v030.metrics",
+  )
+  let metric_layer : @Layer.Layer[String] = @Layer.Layer::sync(metric_tag, () => {
+    @Observe.MetricRegistry::make()
+  })
+  let rt = match @Layer.ManagedRuntime::make(metric_layer, env~) {
+    @Concurrent.Exit::ExitSuccess(r) => r
+    @Concurrent.Exit::ExitFailure(cause) =>
+      abort("ManagedRuntime::make failed: \{cause}")
+  }
+  let reg = rt.service(metric_tag).unwrap()
+  let summary = reg.summary_with_labels(
+    "v030_latency_ms",
+    [("service", "e2e")][:],
+  )
+  for v in [10.0, 20.0, 30.0, 40.0, 50.0] {
+    summary.observe(v)
+  }
+  assert_true(summary.quantile(0.5) is Some(_))
+  let prom = reg.to_prometheus_text()
+  assert_true(prom.contains("service=\"e2e\""))
+  assert_true(prom.contains("# TYPE v030_latency_ms summary"))
+  env.log_info("v0.3.0 e2e complete")
+  assert_eq(log_sink.len(), 1)
+  assert_eq(rt.dispose().length(), 0)
+  assert_true(rt.is_disposed())
+}

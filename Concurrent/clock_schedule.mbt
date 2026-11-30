@@ -48,6 +48,7 @@ pub struct TestClock {
 
 ///|
 /// Create a new `TestClock` initialized at `start_ms`.
+#alias(make)
 pub fn TestClock::new(start_ms~ : Int64 = 0L) -> TestClock {
   { current_ms: start_ms, next_waiter_id: 1UL, waiters: [], }
 }
@@ -344,6 +345,7 @@ pub struct SimRng {
 
 ///|
 /// Create a new `SimRng` from an explicit 64-bit seed.
+#alias(make)
 pub fn SimRng::new(seed : UInt64) -> SimRng {
   { state: seed, }
 }

@@ -6,6 +6,19 @@ fn default_clock() -> @Concurrent.Clock {
 }
 
 ///|
+fn duration_to_ms(dur : @Concurrent.Duration) -> Int64 {
+  match dur.to_millis() {
+    Some(ms) => if ms < 0L { 0L } else { ms }
+    None => 9_223_372_036_854_775_807L
+  }
+}
+
+///|
+fn[D : @Concurrent.ToDuration] to_duration_ms(duration : D) -> Int64 {
+  duration_to_ms(duration.to_duration())
+}
+
+///|
 /// Current state of a `CircuitBreaker`.
 /// - `Closed`: calls pass through normally.
 /// - `Open(open_until_ms)`: calls are rejected until `clock.now_ms() >= open_until_ms`.
@@ -139,6 +152,32 @@ pub fn CircuitBreaker::new(
 }
 
 ///|
+/// Construct a new `CircuitBreaker` starting in `Closed` state using duration values
+/// for `reset_timeout` and optional `max_reset_timeout`.
+pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(
+  max_failures~ : Int32,
+  reset_timeout~ : D,
+  backoff_factor~ : Double = 1.0,
+  max_reset_timeout? : @Concurrent.Duration,
+  half_open_max_calls~ : Int32 = 1,
+  clock? : @Concurrent.Clock,
+) -> CircuitBreaker {
+  let reset_timeout_ms = to_duration_ms(reset_timeout)
+  let max_reset_timeout_ms = match max_reset_timeout {
+    Some(d) => Some(duration_to_ms(d))
+    None => None
+  }
+  CircuitBreaker::new(
+    max_failures~,
+    reset_timeout_ms~,
+    backoff_factor~,
+    max_reset_timeout_ms?,
+    half_open_max_calls~,
+    clock?,
+  )
+}
+
+///|
 fn CircuitBreaker::transition_to(
   self : CircuitBreaker,
   next : BreakerState,
@@ -233,15 +272,20 @@ pub fn CircuitBreaker::reset(self : CircuitBreaker) -> Unit {
 }
 
 ///|
-/// Execute `body` under circuit-breaker protection.
+/// Execute `body` under circuit-breaker protection with an optional `ignore_error` predicate.
 ///
 /// HalfOpen admission is strictly serialized (at most one probe in-flight at a time
 /// and bounded by `half_open_max_calls`) so concurrent fibers cannot stampede a
 /// recovering downstream dependency. Caller cancellation releases any held probe slot
 /// via `defer` without counting as a downstream failure.
-pub async fn[A, E] CircuitBreaker::protect_async(
+/// When `body` fails with `Failure(e)` (or `FailureWithCleanup(e, _)`) and `ignore_error(e)`
+/// returns `true`, the error is returned as `BreakerError::Inner(e)` without incrementing
+/// failure counters, without tripping `Closed -> Open`, and without reopening `HalfOpen -> Open`
+/// (releasing any held HalfOpen probe slot cleanly).
+pub async fn[A, E] CircuitBreaker::protect_async_with(
   self : CircuitBreaker,
   body : async () -> @Concurrent.Outcome[A, E],
+  ignore_error~ : (E) -> Bool = _ => false,
 ) -> @Concurrent.Outcome[A, BreakerError[E]] noraise {
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
@@ -297,7 +341,7 @@ pub async fn[A, E] CircuitBreaker::protect_async(
         Some(
           @Concurrent.Outcome::Defect({
             message: "circuit breaker body raised: \{@debug.to_string(err)}",
-            location: "CircuitBreaker::protect_async",
+            location: "CircuitBreaker::protect_async_with",
           }),
         )
     }) {
@@ -355,7 +399,18 @@ pub async fn[A, E] CircuitBreaker::protect_async(
       }
       @Concurrent.Outcome::InterruptedWithCleanup(reason, cfs)
     }
-    Failure(_) | FailureWithCleanup(_, _) | Defect(_) => {
+    Failure(e) | FailureWithCleanup(e, _) => {
+      if ignore_error(e) {
+        if is_probe && self.generation == probe_gen {
+          if self.half_open_in_flight > 0 {
+            self.half_open_in_flight = self.half_open_in_flight - 1
+          }
+          if self.cur_state is HalfOpen(_) {
+            self.cur_state = HalfOpen(self.half_open_in_flight)
+          }
+        }
+        return raw_out.map_error(err => BreakerError::Inner(err))
+      }
       self.failed_calls = self.failed_calls + 1L
       if is_probe {
         if self.generation == probe_gen {
@@ -367,7 +422,49 @@ pub async fn[A, E] CircuitBreaker::protect_async(
           self.trip_internal()
         }
       }
-      raw_out.map_error(e => BreakerError::Inner(e))
+      raw_out.map_error(err => BreakerError::Inner(err))
+    }
+    Defect(_) => {
+      self.failed_calls = self.failed_calls + 1L
+      if is_probe {
+        if self.generation == probe_gen {
+          self.trip_internal()
+        }
+      } else if self.cur_state is Closed {
+        self.consecutive_failures = self.consecutive_failures + 1
+        if self.consecutive_failures >= self.max_failures {
+          self.trip_internal()
+        }
+      }
+      raw_out.map_error(err => BreakerError::Inner(err))
     }
   }
+}
+
+///|
+/// Execute `body` under circuit-breaker protection.
+///
+/// HalfOpen admission is strictly serialized (at most one probe in-flight at a time
+/// and bounded by `half_open_max_calls`) so concurrent fibers cannot stampede a
+/// recovering downstream dependency. Caller cancellation releases any held probe slot
+/// via `defer` without counting as a downstream failure.
+pub async fn[A, E] CircuitBreaker::protect_async(
+  self : CircuitBreaker,
+  body : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, BreakerError[E]] noraise {
+  self.protect_async_with(body)
+}
+
+///|
+/// Wrap an `@Async.Task[A, E]` with circuit-breaker protection, returning a pipeline-friendly
+/// `@Async.Task[A, BreakerError[E]]`.
+pub fn[A, E] CircuitBreaker::protect_task(
+  self : CircuitBreaker,
+  task : @Async.Task[A, E],
+  ignore_error~ : (E) -> Bool = _ => false,
+) -> @Async.Task[A, BreakerError[E]] {
+  @Async.Task::make(() => {
+    let out = self.protect_async_with(() => task.run_outcome(), ignore_error~)
+    @Concurrent.Exit::from_outcome(out)
+  })
 }

@@ -6,9 +6,14 @@ import {
   "moonbitlang/core/debug",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Schedule",
 }
 
-supported_targets = "native+js"
+import {
+  "opraying/concurrent/Observe",
+} for "test"
+
+supported_targets = "native+wasm+js"
 
 options(
   "allow-experimental-packages": [

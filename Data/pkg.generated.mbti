@@ -1,0 +1,122 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Data"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Compare, Eq, @debug.Debug)
+pub struct ByteSize(Int64)
+pub fn ByteSize::add(Self, Self) -> Self
+pub fn ByteSize::bytes(Int64) -> Self
+pub fn ByteSize::format(Self) -> String
+pub fn ByteSize::gb(Int64) -> Self
+pub fn ByteSize::gib(Int64) -> Self
+pub fn ByteSize::is_zero(Self) -> Bool
+pub fn ByteSize::kb(Int64) -> Self
+pub fn ByteSize::kib(Int64) -> Self
+pub fn ByteSize::max(Self, Self) -> Self
+pub fn ByteSize::mb(Int64) -> Self
+pub fn ByteSize::mib(Int64) -> Self
+pub fn ByteSize::min(Self, Self) -> Self
+pub fn ByteSize::output(Self, &Logger) -> Unit
+pub fn ByteSize::parse(StringView) -> Self?
+pub fn ByteSize::scale(Self, Double) -> Self
+pub fn ByteSize::sub(Self, Self) -> Self
+pub fn ByteSize::tb(Int64) -> Self
+pub fn ByteSize::tib(Int64) -> Self
+pub fn ByteSize::to_bytes(Self) -> Int64
+pub fn ByteSize::zero() -> Self
+pub impl Show for ByteSize
+
+pub struct Combiner[A] {
+  // private fields
+}
+pub fn[A] Combiner::combine(Self[A], A, A) -> A
+pub fn[A] Combiner::combine_all_non_empty(Self[A], A, ArrayView[A]) -> A
+pub fn[A] Combiner::concat_array() -> Self[Array[A]]
+pub fn Combiner::concat_string() -> Self[String]
+pub fn[A] Combiner::first() -> Self[A]
+pub fn[A] Combiner::last() -> Self[A]
+pub fn[A] Combiner::make((A, A) -> A) -> Self[A]
+pub fn[A : Compare] Combiner::max() -> Self[A]
+pub fn[A : Compare] Combiner::min() -> Self[A]
+pub fn Combiner::sum_double() -> Self[Double]
+pub fn Combiner::sum_int() -> Self[Int32]
+pub fn Combiner::sum_int64() -> Self[Int64]
+
+pub struct Graph[N, E] {
+  // private fields
+}
+pub fn[N : Eq + Hash, E] Graph::add_edge(Self[N, E], N, N, E) -> Unit
+pub fn[N : Eq + Hash, E] Graph::add_node(Self[N, E], N) -> Unit
+pub fn[N : Eq + Hash, E] Graph::bfs(Self[N, E], N) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::dfs(Self[N, E], N) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::dijkstra(Self[N, E], N, N, (E) -> Double) -> (Double, Array[N])?
+pub fn[N : Eq + Hash, E] Graph::directed() -> Self[N, E]
+pub fn[N, E] Graph::edge_count(Self[N, E]) -> Int32
+pub fn[N : Eq + Hash, E] Graph::has_cycle(Self[N, E]) -> Bool
+pub fn[N : Eq + Hash, E] Graph::has_edge(Self[N, E], N, N) -> Bool
+pub fn[N : Eq + Hash, E] Graph::has_node(Self[N, E], N) -> Bool
+pub fn[N : Eq + Hash, E] Graph::in_degree(Self[N, E], N) -> Int32
+pub fn[N : Eq + Hash, E] Graph::neighbors(Self[N, E], N) -> Array[(N, E)]
+pub fn[N, E] Graph::node_count(Self[N, E]) -> Int32
+pub fn[N, E] Graph::nodes(Self[N, E]) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::out_degree(Self[N, E], N) -> Int32
+pub fn[N : Eq + Hash, E] Graph::topo_sort(Self[N, E]) -> Result[Array[N], Array[N]]
+pub fn[N : Eq + Hash, E] Graph::undirected() -> Self[N, E]
+
+pub struct HashRing[N] {
+  // private fields
+}
+pub fn[N : Eq + Hash] HashRing::add(Self[N], N, label~ : String) -> Unit
+pub fn[N : Eq + Hash] HashRing::add_weighted(Self[N], N, label~ : String, weight~ : Int32) -> Unit
+pub fn[N : Eq + Hash] HashRing::contains(Self[N], N) -> Bool
+pub fn[N] HashRing::get(Self[N], StringView) -> N?
+pub fn[N : Eq] HashRing::get_n(Self[N], StringView, Int32) -> Array[N]
+pub fn[N] HashRing::is_empty(Self[N]) -> Bool
+#alias(new)
+pub fn[N] HashRing::make(replicas? : Int32) -> Self[N]
+pub fn[N] HashRing::node_count(Self[N]) -> Int32
+pub fn[N] HashRing::nodes(Self[N]) -> Array[N]
+pub fn[N : Eq + Hash] HashRing::remove(Self[N], N) -> Bool
+pub fn[N] HashRing::ring_size(Self[N]) -> Int32
+
+pub struct Reducer[A] {
+  // private fields
+}
+pub fn[A] Reducer::combine(Self[A], A, A) -> A
+pub fn[A] Reducer::combine_all(Self[A], ArrayView[A]) -> A
+pub fn Reducer::concat_string() -> Self[String]
+pub fn[A] Reducer::from_combiner(A, Combiner[A]) -> Self[A]
+pub fn[A] Reducer::initial(Self[A]) -> A
+pub fn[A] Reducer::make(A, (A, A) -> A) -> Self[A]
+pub fn Reducer::sum_double() -> Self[Double]
+pub fn Reducer::sum_int() -> Self[Int32]
+pub fn Reducer::sum_int64() -> Self[Int64]
+
+pub struct Trie[V] {
+  // private fields
+}
+pub fn[V] Trie::contains(Self[V], StringView) -> Bool
+pub fn[V] Trie::empty() -> Self[V]
+pub fn[V] Trie::entries_with_prefix(Self[V], StringView) -> Array[(String, V)]
+pub fn[V] Trie::get(Self[V], StringView) -> V?
+pub fn[V] Trie::insert(Self[V], StringView, V) -> V?
+pub fn[V] Trie::is_empty(Self[V]) -> Bool
+pub fn[V] Trie::keys_with_prefix(Self[V], StringView) -> Array[String]
+pub fn[V] Trie::longest_prefix(Self[V], StringView) -> (String, V)?
+#alias(make)
+pub fn[V] Trie::new() -> Self[V]
+pub fn[V] Trie::remove(Self[V], StringView) -> V?
+pub fn[V] Trie::size(Self[V]) -> Int32
+pub fn[V] Trie::to_array(Self[V]) -> Array[(String, V)]
+
+// Type aliases
+
+// Traits

@@ -9,6 +9,7 @@ pub struct Deferred[A, E] {
 
 ///|
 /// Create a new unsettled `Deferred[A, E]`.
+#alias(make)
 pub fn[A, E] Deferred::new() -> Deferred[A, E] {
   { state: None, cond: @cond_var.Cond(), }
 }
@@ -95,6 +96,36 @@ pub async fn[A, E] Deferred::wait(
 }
 
 ///|
+/// If this `Deferred` is not yet settled, run `f` once (handling cancellation and raises)
+/// and complete the deferred with its resulting `@Concurrent.Exit[A, E]`.
+/// Returns `true` if this call settled the deferred, or `false` if already settled.
+pub async fn[A, E] Deferred::complete_with(
+  self : Deferred[A, E],
+  f : async () -> @Concurrent.Exit[A, E],
+) -> Bool noraise {
+  if self.is_done() {
+    return false
+  }
+  let exit : @Concurrent.Exit[A, E] = match
+    (@async.handle_cancellation(() => f()) catch {
+      err =>
+        Some(
+          @Concurrent.Exit::die({
+            message: "Deferred::complete_with raised: \{@debug.to_string(err)}",
+            location: "Deferred::complete_with",
+          }),
+        )
+    }) {
+    Some(ex) => ex
+    None =>
+      @Concurrent.Exit::interrupt(
+        UserRequested("Deferred::complete_with cancelled"),
+      )
+  }
+  self.complete(exit)
+}
+
+///|
 /// Reusable async gate supporting permanent `open`, `close`, and epoch-counted
 /// one-shot `release` without spurious wakeup leaks.
 pub struct Latch {
@@ -105,6 +136,7 @@ pub struct Latch {
 
 ///|
 /// Create a new `Latch` (closed by default).
+#alias(make)
 pub fn Latch::new(initial_open~ : Bool = false) -> Latch {
   { opened: initial_open, release_epoch: 0UL, cond: @cond_var.Cond(), }
 }
@@ -183,7 +215,12 @@ pub struct MultiSemaphore {
 }
 
 ///|
+/// Canonical Effect-v4 alias for `MultiSemaphore`.
+pub type Semaphore = MultiSemaphore
+
+///|
 /// Create a new `MultiSemaphore` with `permits >= 0`.
+#alias(make)
 pub fn MultiSemaphore::new(permits : Int32) -> MultiSemaphore {
   let p = if permits < 0 { 0 } else { permits }
   { max_permits: p, available: p, waiters: [], }
@@ -378,6 +415,60 @@ pub async fn[A, E] MultiSemaphore::with_permits_if_available(
 }
 
 ///|
+/// Execute `body` while holding a single permit, guaranteeing release on exit or cancellation.
+pub async fn[A, E] MultiSemaphore::with_permit(
+  self : MultiSemaphore,
+  body : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  self.with_permits(1, body)
+}
+
+///|
+/// Acquire `n` permits and bind their release to `scope`.
+/// If `scope` is already closed, closes during acquire, or acquisition is cancelled,
+/// releases any acquired permits immediately so zero permits leak.
+pub async fn MultiSemaphore::take_scoped(
+  self : MultiSemaphore,
+  scope : AsyncScope,
+  n : Int32,
+) -> Result[Unit, String] noraise {
+  if scope.is_closed() {
+    return Err("cannot take semaphore permits: async scope already closed")
+  }
+  if @async.is_being_cancelled() {
+    return Err("semaphore take_scoped cancelled before start")
+  }
+  if n <= 0 {
+    return Ok(())
+  }
+  let got = self.acquire(n)
+  if !got {
+    return Err("semaphore take_scoped acquire cancelled")
+  }
+  if @async.is_being_cancelled() {
+    self.release(n)
+    return Err("semaphore take_scoped cancelled after acquire")
+  }
+  if scope.is_closed() {
+    self.release(n)
+    return Err(
+      "cannot register semaphore release: async scope closed during acquire",
+    )
+  }
+  match
+    scope.add_finalizer("MultiSemaphore::take_scoped", _exit => {
+      self.release(n)
+      Ok(())
+    }) {
+    Ok(_) => Ok(())
+    Err(msg) => {
+      self.release(n)
+      Err(msg)
+    }
+  }
+}
+
+///|
 /// Serialized effectful mutable state container (Effect v4 `SynchronizedRef`).
 /// Guarantees that concurrent `modify_async` / `update_async` calls execute one at a time
 /// in strict mutual exclusion without lost updates.
@@ -388,6 +479,7 @@ pub struct SynchronizedRef[A] {
 
 ///|
 /// Create a new `SynchronizedRef[A]` initialized with `initial`.
+#alias(make)
 pub fn[A] SynchronizedRef::new(initial : A) -> SynchronizedRef[A] {
   { value: initial, mutex: @async.Mutex(), }
 }
@@ -452,6 +544,42 @@ pub async fn[A, E] SynchronizedRef::update_async(
 }
 
 ///|
+/// Atomically update the state via `f`, returning the previous state value on success.
+pub async fn[A, E] SynchronizedRef::get_and_update_async(
+  self : SynchronizedRef[A],
+  f : async (A) -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  self.modify_async(cur => f(cur).map(next => (cur, next)))
+}
+
+///|
+/// Atomically update the state via `f`, returning the newly installed state value on success.
+pub async fn[A, E] SynchronizedRef::update_and_get_async(
+  self : SynchronizedRef[A],
+  f : async (A) -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  self.modify_async(cur => f(cur).map(next => (next, next)))
+}
+
+///|
+/// Atomically inspect and conditionally modify the state via `f`.
+/// When `f(cur)` yields `Success(Some((ret, next)))`, installs `next` and returns `Success(ret)`.
+/// When `f(cur)` yields `Success(None)`, leaves state unchanged and returns `Success(default)`.
+pub async fn[A, B, E] SynchronizedRef::modify_some_async(
+  self : SynchronizedRef[A],
+  default : B,
+  f : async (A) -> @Concurrent.Outcome[(B, A)?, E],
+) -> @Concurrent.Outcome[B, E] noraise {
+  self.modify_async(cur => {
+    match f(cur) {
+      Success(Some((ret, next))) => @Concurrent.Outcome::Success((ret, next))
+      Success(None) => @Concurrent.Outcome::Success((default, cur))
+      other => recast_non_success(other, "SynchronizedRef::modify_some_async")
+    }
+  })
+}
+
+///|
 let next_sub_id : Ref[UInt64] = { val: 1UL, }
 
 ///|
@@ -475,6 +603,7 @@ pub struct Subscription[A] {
 ///|
 /// Create a new `PubSub[A]`. When `buffer_capacity <= 0`, subscriber queues are
 /// unbounded; when `buffer_capacity > 0`, subscriber queues use `DiscardOldest(capacity)`.
+#alias(make)
 pub fn[A] PubSub::new(buffer_capacity~ : Int32 = 0) -> PubSub[A] {
   { buffer_capacity, subscribers: Map([]), closed: false, }
 }
@@ -650,4 +779,89 @@ pub async fn[A] atomically(
       }
     }
   }
+}
+
+///|
+/// Execute a typed optimistic STM transaction with genuine suspending `tx_retry`.
+/// Typed domain failures (`Err(e)`) settle immediately with `Exit::fail(e)` without
+/// retrying, while `tx.retry_tx()` suspends on `@cond_var.Cond` until a read `TxRef`
+/// commits a new version or the fiber is cancelled.
+pub async fn[A, E] atomically_typed(
+  body : (@Stm.TxJournal) -> Result[A, E],
+  max_conflicts~ : Int32 = 1024,
+) -> @Concurrent.Exit[A, E] noraise {
+  let mut conflicts = 0
+  for ;; {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Exit::interrupt(
+        UserRequested("stm atomically_typed cancelled"),
+      )
+    }
+    let (outcome, watch) = @Stm.run_tx_typed_watch(body)
+    match outcome {
+      Committed(v) => return @Concurrent.Exit::succeed(v)
+      Failed(e) => return @Concurrent.Exit::fail(e)
+      Conflict => {
+        conflicts = conflicts + 1
+        if conflicts > max_conflicts {
+          return @Concurrent.Exit::die({
+            message: "stm exceeded max_conflicts (\{max_conflicts})",
+            location: "Async::atomically_typed",
+          })
+        }
+        let paused = @async.handle_cancellation(() => @async.pause()) catch {
+          _ => None
+        }
+        if paused is None {
+          return @Concurrent.Exit::interrupt(
+            UserRequested("stm conflict retry cancelled"),
+          )
+        }
+      }
+      Retry => {
+        if watch.is_empty() {
+          return @Concurrent.Exit::die({
+            message: "stm retry with empty read set would deadlock",
+            location: "Async::atomically_typed",
+          })
+        }
+        let woken : Ref[Bool] = { val: false, }
+        let cond = @cond_var.Cond()
+        let unsub = watch.subscribe(() => {
+          woken.val = true
+          cond.broadcast()
+        })
+        let wait_ok = {
+          defer unsub()
+          if woken.val {
+            true
+          } else {
+            let w = @async.handle_cancellation(() => cond.wait()) catch {
+              _ => None
+            }
+            w is Some(_)
+          }
+        }
+        if !wait_ok {
+          return @Concurrent.Exit::interrupt(
+            UserRequested("stm retry wait cancelled"),
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+/// Execute a suspending STM transaction bounded by `duration` on `clock`
+/// (default `AsyncClock::live()`), cancelling any parked retry waiter cleanly on timeout.
+pub async fn[A, D : @Concurrent.ToDuration] atomically_timeout(
+  duration : D,
+  body : (@Stm.TxJournal) -> A,
+  max_conflicts~ : Int32 = 1024,
+  clock~ : AsyncClock = AsyncClock::live(),
+) -> @Concurrent.Outcome[A, String] noraise {
+  clock.timeout_outcome(duration.to_duration(), () => {
+    atomically(body, max_conflicts~)
+  })
 }

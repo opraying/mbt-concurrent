@@ -900,3 +900,193 @@ test "Stm adversarial commit atomicity, sibling unsubscribe, or_else conflict, t
   assert_eq(@Stm.run_tx(tx => rw.locked(tx)), @Stm.TxStatus::Committed(false))
   assert_eq(@Stm.active_tx_depth(), 0)
 }
+
+///|
+suberror LockBodyFail {
+  LockBodyFail(String)
+}
+
+///|
+test "Stm make aliases, TxQueue end/is_done/clear/take_n/poll, TxSemaphore, TxReentrantLock with_locks, TxPubSub shutdown" {
+  // Verify #alias(make) across all transactional containers
+  let q : @Stm.TxQueue[Int32] = @Stm.TxQueue::make(4)
+  let sem = @Stm.TxSemaphore::make(3)
+  let def : @Stm.TxDeferred[Int32, String] = @Stm.TxDeferred::make()
+  let map : @Stm.TxHashMap[String, Int32] = @Stm.TxHashMap::make()
+  let set : @Stm.TxHashSet[Int32] = @Stm.TxHashSet::make()
+  let pq : @Stm.TxPriorityQueue[Int32] = @Stm.TxPriorityQueue::make((a, b) => {
+    a.compare(b)
+  })
+  let ps : @Stm.TxPubSub[Int32] = @Stm.TxPubSub::make()
+  let rw = @Stm.TxReentrantLock::make()
+  let sref = @Stm.TxSubscriptionRef::make(7)
+  ignore(
+    @Stm.run_tx(tx => {
+      ignore(def.succeed(tx, 1))
+      map.set(tx, "k", 1)
+      ignore(set.add(tx, 1))
+      pq.offer(tx, 1)
+      sref.set(tx, 8)
+    }),
+  )
+  assert_eq(@Stm.run_tx(tx => sref.get(tx)), @Stm.TxStatus::Committed(8))
+
+  // TxQueue: poll (non-blocking), take_n, clear, end, is_done
+  assert_eq(@Stm.run_tx(tx => q.poll(tx)), @Stm.TxStatus::Committed(None))
+  assert_eq(
+    @Stm.run_tx(tx => q.offer_all(tx, [1, 2][:])),
+    @Stm.TxStatus::Committed(true),
+  )
+  assert_eq(@Stm.run_tx(tx => q.take_n(tx, 3)), @Stm.TxStatus::Retry)
+  assert_eq(@Stm.run_tx(tx => q.offer(tx, 3)), @Stm.TxStatus::Committed(true))
+  assert_eq(
+    @Stm.run_tx(tx => q.take_n(tx, 3)),
+    @Stm.TxStatus::Committed([1, 2, 3]),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => q.offer_all(tx, [10, 20, 30][:])),
+    @Stm.TxStatus::Committed(true),
+  )
+  assert_eq(@Stm.run_tx(tx => q.poll(tx)), @Stm.TxStatus::Committed(Some(10)))
+  assert_eq(@Stm.run_tx(tx => q.clear(tx)), @Stm.TxStatus::Committed([20, 30]))
+  assert_eq(@Stm.run_tx(tx => q.is_empty(tx)), @Stm.TxStatus::Committed(true))
+
+  // Graceful end allows draining buffered items before is_done becomes true
+  assert_eq(
+    @Stm.run_tx(tx => q.offer_all(tx, [100, 200, 300][:])),
+    @Stm.TxStatus::Committed(true),
+  )
+  assert_eq(@Stm.run_tx(tx => q.end(tx)), @Stm.TxStatus::Committed(true))
+  assert_eq(@Stm.run_tx(tx => q.end(tx)), @Stm.TxStatus::Committed(false))
+  assert_eq(
+    @Stm.run_tx(tx => (q.is_shutdown(tx), q.is_done(tx))),
+    @Stm.TxStatus::Committed((false, false)),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => q.offer(tx, 400)),
+    @Stm.TxStatus::Committed(false),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => q.try_offer(tx, 400)),
+    @Stm.TxStatus::Committed(false),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => q.offer_all(tx, [400][:])),
+    @Stm.TxStatus::Committed(false),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => q.take_n(tx, 2)),
+    @Stm.TxStatus::Committed([100, 200]),
+  )
+  assert_eq(@Stm.run_tx(tx => q.is_done(tx)), @Stm.TxStatus::Committed(false))
+  // Ended queue with fewer than n items drains remaining without retrying
+  assert_eq(@Stm.run_tx(tx => q.take_n(tx, 5)), @Stm.TxStatus::Committed([300]))
+  assert_eq(@Stm.run_tx(tx => q.is_done(tx)), @Stm.TxStatus::Committed(true))
+  assert_eq(@Stm.run_tx(tx => q.take(tx)), @Stm.TxStatus::Committed(None))
+
+  // TxSemaphore: capacity, try_acquire, acquire_n, release_n
+  assert_eq(sem.capacity(), 3)
+  assert_eq(
+    @Stm.run_tx(tx => sem.try_acquire(tx, 4)),
+    @Stm.TxStatus::Committed(false),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => (sem.try_acquire(tx, 2), sem.available(tx))),
+    @Stm.TxStatus::Committed((true, 1)),
+  )
+  assert_eq(@Stm.run_tx(tx => sem.acquire_n(tx, 2)), @Stm.TxStatus::Retry)
+  assert_eq(
+    @Stm.run_tx(tx => {
+      sem.release_n(tx, 10)
+      sem.available(tx)
+    }),
+    @Stm.TxStatus::Committed(3),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => (sem.acquire_n(tx, 3), sem.available(tx))),
+    @Stm.TxStatus::Committed((true, 0)),
+  )
+
+  // TxReentrantLock: with_read_lock & with_write_lock guaranteed defer release
+  let read_res = @Stm.run_tx(tx => {
+    let val = rw.with_read_lock(tx, owner_id=10UL, () => (rw.read_locks(tx), 42))
+    (val, rw.locked(tx))
+  })
+  assert_eq(read_res, @Stm.TxStatus::Committed((Some((1, 42)), false)))
+
+  // Raising inside with_write_lock releases the write lock via defer even when caught in tx
+  let write_caught = @Stm.run_tx(tx => {
+    let mut threw = false
+    let mut held_inside = false
+    try {
+      let _ : Unit? = rw.with_write_lock(tx, owner_id=20UL, () => {
+        held_inside = rw.write_locked(tx)
+        raise LockBodyFail("boom")
+      })
+    } catch {
+      LockBodyFail(_) => threw = true
+    }
+    (held_inside, threw, rw.locked(tx))
+  })
+  assert_eq(write_caught, @Stm.TxStatus::Committed((true, true, false)))
+
+  // Raising all the way out of run_tx_raising unwinds lock and tx cleanly
+  let outer_caught = try {
+    let _ : @Stm.TxStatus[Int32?] = @Stm.run_tx_raising(tx => {
+      rw.with_write_lock(tx, owner_id=20UL, () => raise LockBodyFail("outer"))
+    })
+    false
+  } catch {
+    LockBodyFail(_) => true
+  }
+  assert_true(outer_caught)
+  assert_eq(@Stm.run_tx(tx => rw.locked(tx)), @Stm.TxStatus::Committed(false))
+
+  // Contention returns Retry from with_read_lock
+  assert_eq(
+    @Stm.run_tx(tx => rw.acquire_write(tx, owner_id=1UL)),
+    @Stm.TxStatus::Committed(true),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => rw.with_read_lock(tx, owner_id=2UL, () => 99)),
+    @Stm.TxStatus::Retry,
+  )
+  ignore(@Stm.run_tx(tx => rw.release_write(tx, owner_id=1UL)))
+
+  // TxPubSub: shutdown & is_shutdown
+  let sub1 = match @Stm.run_tx(tx => ps.subscribe(tx)) {
+    Committed(s) => s
+    _ => fail("expected sub1")
+  }
+  assert_eq(
+    @Stm.run_tx(tx => ps.is_shutdown(tx)),
+    @Stm.TxStatus::Committed(false),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => ps.publish(tx, 77)),
+    @Stm.TxStatus::Committed(true),
+  )
+  ignore(@Stm.run_tx(tx => ps.shutdown(tx)))
+  assert_eq(
+    @Stm.run_tx(tx => (ps.is_shutdown(tx), ps.subscriber_count(tx))),
+    @Stm.TxStatus::Committed((true, 0)),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => ps.publish(tx, 88)),
+    @Stm.TxStatus::Committed(false),
+  )
+  assert_eq(
+    @Stm.run_tx(tx => ps.publish_all(tx, [89][:])),
+    @Stm.TxStatus::Committed(false),
+  )
+  assert_eq(@Stm.run_tx(tx => sub1.recv(tx)), @Stm.TxStatus::Committed(None))
+  let sub_after = match @Stm.run_tx(tx => ps.subscribe(tx)) {
+    Committed(s) => s
+    _ => fail("expected sub_after")
+  }
+  assert_eq(
+    @Stm.run_tx(tx => sub_after.recv(tx)),
+    @Stm.TxStatus::Committed(None),
+  )
+  assert_eq(@Stm.active_tx_depth(), 0)
+}

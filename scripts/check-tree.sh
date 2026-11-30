@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Verify repository tree invariants for pure-MoonBit mbt-concurrent:
 #   (a) Every @Pkg. reference in non-test *.mbt has a matching moon.pkg import.
-#   (b) Zero raw `extern` declarations in zero-FFI native+js packages.
-#   (c) Strict `moonbitlang/core/async` isolation: Concurrent/ and Stm/ MUST NOT import it.
+#   (b) Zero raw `extern` declarations in zero-FFI native+wasm+js packages.
+#   (c) Strict `moonbitlang/core/async` isolation: Concurrent/, Data/, Config/, Stm/ MUST NOT import it.
 #   (d) Zero stray .ts/.js/.mts/.cjs sources tracked/unignored in the repo.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -45,12 +45,14 @@ pkg_files = sorted(
     if not any(seg in p.split(os.sep) for seg in ("_build", "_cache", "_release", ".mooncakes", "node_modules"))
 )
 
-pure_sync_pkgs = {"Concurrent", "Stm"}
+pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config"}
 mbt_count = 0
 for pkg_file in pkg_files:
     pkg_dir = os.path.dirname(pkg_file)
     aliases, imported_pkgs, pkg_text = parse_moon_pkg_non_test_imports(pkg_file)
-    is_pure_dual = 'supported_targets = "native+js"' in pkg_text
+    is_pure_multi = 'supported_targets = "native+wasm+js"' in pkg_text
+    if not is_pure_multi:
+        errors.append(f'{pkg_file}: expected supported_targets = "native+wasm+js"')
     if pkg_dir in pure_sync_pkgs:
         for imp in imported_pkgs:
             if imp == "moonbitlang/core/async" or imp.startswith("moonbitlang/core/async/"):
@@ -63,8 +65,8 @@ for pkg_file in pkg_files:
         src = open(mbt, encoding="utf-8").read()
         for raw_line in src.splitlines():
             line = raw_line.split("//", 1)[0]
-            if is_pure_dual and re.search(r'\bextern\s+"', line):
-                errors.append(f"{mbt}: raw extern declaration forbidden in pure native+js package")
+            if is_pure_multi and re.search(r'\bextern\s+"', line):
+                errors.append(f"{mbt}: raw extern declaration forbidden in pure native+wasm+js package")
             for m in re.finditer(r'(?<![A-Za-z0-9_])@([A-Za-z_][A-Za-z0-9_]*)\.', line):
                 alias = m.group(1)
                 if alias not in aliases and alias not in ("builtin", "json", "debug"):

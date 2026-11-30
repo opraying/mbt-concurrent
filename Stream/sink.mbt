@@ -285,6 +285,865 @@ pub fn[Out, In, In2, E] Sink::contramap(
 }
 
 ///|
+/// Construct a `Sink` that immediately succeeds with `value` without pulling any elements.
+pub fn[Out, In, E] Sink::succeed(value : Out) -> Sink[Out, In, E] {
+  Sink::new((_pull, _scope) => @Concurrent.Outcome::Success(value))
+}
+
+///|
+/// Construct a `Sink` that immediately fails with typed domain error `err` without pulling.
+pub fn[Out, In, E] Sink::fail(err : E) -> Sink[Out, In, E] {
+  Sink::new((_pull, _scope) => @Concurrent.Outcome::Failure(err))
+}
+
+///|
+/// Construct a `Sink` that immediately halts with lossless `@Concurrent.Cause[E]`.
+pub fn[Out, In, E] Sink::fail_cause(
+  cause : @Concurrent.Cause[E],
+) -> Sink[Out, In, E] {
+  Sink::new((_pull, _scope) => @Concurrent.Outcome::from_cause(cause))
+}
+
+///|
+/// Run `self`, then feed the remaining unconsumed stream elements into `f(out)`.
+/// Uses element-level chunk buffering so elements remaining in a partially consumed
+/// chunk are never lost between `self` and `f(out)`.
+pub fn[Out, Out2, In, E] Sink::flat_map(
+  self : Sink[Out, In, E],
+  f : (Out) -> Sink[Out2, In, E],
+) -> Sink[Out2, In, E] {
+  Sink::new((pull, scope) => {
+    let pending : @deque.Deque[In] = @deque.Deque([])
+    let up_done : Ref[Bool] = { val: false, }
+    let elem_pull : Pull[In, E] = Pull::new(() => {
+      for ;; {
+        if pending.pop_front() is Some(x) {
+          return Emit([x])
+        }
+        if up_done.val {
+          return End
+        }
+        match pull.next() {
+          Emit(chunk) =>
+            for x in chunk {
+              pending.push_back(x)
+            }
+          End => {
+            up_done.val = true
+            return End
+          }
+          Halt(cause) => {
+            up_done.val = true
+            return Halt(cause)
+          }
+        }
+      }
+    })
+    match (self.consume_fn)(elem_pull, scope) {
+      Success(out) => (f(out).consume_fn)(elem_pull, scope)
+      Failure(e) => @Concurrent.Outcome::Failure(e)
+      FailureWithCleanup(e, cfs) =>
+        @Concurrent.Outcome::FailureWithCleanup(e, cfs)
+      Interrupted(r) => @Concurrent.Outcome::Interrupted(r)
+      InterruptedWithCleanup(r, cfs) =>
+        @Concurrent.Outcome::InterruptedWithCleanup(r, cfs)
+      Defect(d) => @Concurrent.Outcome::Defect(d)
+    }
+  })
+}
+
+///|
+/// Sequentially run `self` followed by `other` on the remaining elements, returning
+/// both outputs as a pair `(Out, Out2)`.
+pub fn[Out, Out2, In, E] Sink::zip(
+  self : Sink[Out, In, E],
+  other : Sink[Out2, In, E],
+) -> Sink[(Out, Out2), In, E] {
+  self.flat_map(a => other.map(b => (a, b)))
+}
+
+///|
+/// Sequentially run `self` followed by `other` and combine both outputs via `f`.
+pub fn[Out, Out2, Out3, In, E] Sink::zip_with(
+  self : Sink[Out, In, E],
+  other : Sink[Out2, In, E],
+  f : (Out, Out2) -> Out3,
+) -> Sink[Out3, In, E] {
+  self.zip(other).map(pair => f(pair.0, pair.1))
+}
+
+///|
+/// Broadcast all incoming stream elements concurrently to both `self` and `other`,
+/// returning `(Out, Out2)` when both complete. Fails fast and cancels the sibling
+/// sink if either sink fails or is cancelled.
+pub fn[Out, Out2, In, E] Sink::zip_concurrent(
+  self : Sink[Out, In, E],
+  other : Sink[Out2, In, E],
+) -> Sink[(Out, Out2), In, E] {
+  Sink::new((pull, scope) => {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("Sink::zip_concurrent cancelled"),
+      )
+    }
+    let q1 : @aqueue.Queue[PullStep[In, E]] = @aqueue.Queue(kind=Blocking(16))
+    let q2 : @aqueue.Queue[PullStep[In, E]] = @aqueue.Queue(kind=Blocking(16))
+    let c1 : Ref[Bool] = { val: false, }
+    let c2 : Ref[Bool] = { val: false, }
+    let stopped : Ref[Bool] = { val: false, }
+    let res1 : Ref[@Concurrent.Outcome[Out, E]?] = { val: None, }
+    let res2 : Ref[@Concurrent.Outcome[Out2, E]?] = { val: None, }
+    let mk_pull = fn(
+      q : @aqueue.Queue[PullStep[In, E]],
+      label : String,
+    ) -> Pull[In, E] {
+      let done : Ref[Bool] = { val: false, }
+      Pull::new(() => {
+        if done.val {
+          return End
+        }
+        let mut s_opt : PullStep[In, E]? = None
+        let mut closed = false
+        let st = @async.handle_cancellation(() => s_opt = Some(q.get())) catch {
+          _ => {
+            closed = true
+            Some(())
+          }
+        }
+        if st is None {
+          done.val = true
+          return Halt(@Concurrent.Cause::interrupt(UserRequested(label)))
+        }
+        if closed {
+          done.val = true
+          return End
+        }
+        match s_opt {
+          Some(Emit(c)) => Emit(c)
+          Some(End) | None => {
+            done.val = true
+            End
+          }
+          Some(Halt(cause)) => {
+            done.val = true
+            Halt(cause)
+          }
+        }
+      })
+    }
+    let _ = @async.handle_cancellation(() => {
+      @async.with_task_group(group => {
+        let pump = group.spawn(no_wait=true, allow_failure=true, () => {
+          for ;; {
+            if stopped.val || (c1.val && c2.val) || @async.is_being_cancelled() {
+              break
+            }
+            match pull.next() {
+              Emit(chunk) =>
+                if !chunk.is_empty() {
+                  if !c1.val {
+                    let ok1 = @async.handle_cancellation(() => {
+                      q1.put(Emit(chunk))
+                      true
+                    }) catch {
+                      _ => Some(false)
+                    }
+                    match ok1 {
+                      Some(true) => ()
+                      _ => c1.val = true
+                    }
+                  }
+                  if !c2.val {
+                    let ok2 = @async.handle_cancellation(() => {
+                      q2.put(Emit(chunk))
+                      true
+                    }) catch {
+                      _ => Some(false)
+                    }
+                    match ok2 {
+                      Some(true) => ()
+                      _ => c2.val = true
+                    }
+                  }
+                  if c1.val && c2.val {
+                    break
+                  }
+                }
+              End => {
+                if !c1.val {
+                  let _ = @async.handle_cancellation(() => q1.put(End)) catch {
+                    _ => None
+                  }
+                }
+                if !c2.val {
+                  let _ = @async.handle_cancellation(() => q2.put(End)) catch {
+                    _ => None
+                  }
+                }
+                break
+              }
+              Halt(cause) => {
+                if !c1.val {
+                  let _ = @async.handle_cancellation(() => q1.put(Halt(cause))) catch {
+                    _ => None
+                  }
+                }
+                if !c2.val {
+                  let _ = @async.handle_cancellation(() => q2.put(Halt(cause))) catch {
+                    _ => None
+                  }
+                }
+                break
+              }
+            }
+          }
+        })
+        let t1 = group.spawn(no_wait=true, allow_failure=true, () => {
+          let s1 = match scope.fork() {
+            Ok(s) => s
+            Err(msg) => {
+              res1.val = Some(
+                @Concurrent.Outcome::Interrupted(UserRequested(msg)),
+              )
+              c1.val = true
+              q1.close(clear=true)
+              return
+            }
+          }
+          let out = (self.consume_fn)(
+            mk_pull(q1, "Sink::zip_concurrent left cancelled"),
+            s1,
+          )
+          ignore(s1.close_sequential(out.exit_status(), 5000))
+          res1.val = Some(out)
+          c1.val = true
+          q1.close(clear=true)
+          if !out.is_success() {
+            stopped.val = true
+            c2.val = true
+            q2.close(clear=true)
+          }
+        })
+        let t2 = group.spawn(no_wait=true, allow_failure=true, () => {
+          let s2 = match scope.fork() {
+            Ok(s) => s
+            Err(msg) => {
+              res2.val = Some(
+                @Concurrent.Outcome::Interrupted(UserRequested(msg)),
+              )
+              c2.val = true
+              q2.close(clear=true)
+              return
+            }
+          }
+          let out = (other.consume_fn)(
+            mk_pull(q2, "Sink::zip_concurrent right cancelled"),
+            s2,
+          )
+          ignore(s2.close_sequential(out.exit_status(), 5000))
+          res2.val = Some(out)
+          c2.val = true
+          q2.close(clear=true)
+          if !out.is_success() {
+            stopped.val = true
+            c1.val = true
+            q1.close(clear=true)
+          }
+        })
+        @async.protect_from_cancel(() => {
+          ignore(t1.wait())
+          ignore(t2.wait())
+          stopped.val = true
+          q1.close(clear=true)
+          q2.close(clear=true)
+          pump.cancel()
+          ignore(pump.wait())
+        }) catch {
+          _ => ()
+        }
+      })
+    }) catch {
+      _ => None
+    }
+    match (res1.val, res2.val) {
+      (Some(Success(a)), Some(Success(b))) =>
+        @Concurrent.Outcome::Success((a, b))
+      (Some(o1), _) if !o1.is_success() =>
+        @Concurrent.Outcome::from_cause(o1.to_cause())
+      (_, Some(o2)) if !o2.is_success() =>
+        @Concurrent.Outcome::from_cause(o2.to_cause())
+      _ =>
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("Sink::zip_concurrent cancelled"),
+        )
+    }
+  })
+}
+
+///|
+/// Race `self` and `other` concurrently on the same stream elements; the first
+/// sink to succeed wins immediately and cancels the other sink and pump.
+pub fn[Out, In, E] Sink::race(
+  self : Sink[Out, In, E],
+  other : Sink[Out, In, E],
+) -> Sink[Out, In, E] {
+  Sink::new((pull, scope) => {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("Sink::race cancelled"),
+      )
+    }
+    let q1 : @aqueue.Queue[PullStep[In, E]] = @aqueue.Queue(kind=Blocking(16))
+    let q2 : @aqueue.Queue[PullStep[In, E]] = @aqueue.Queue(kind=Blocking(16))
+    let done_q : @aqueue.Queue[@Concurrent.Outcome[Out, E]] = @aqueue.Queue(
+      kind=Blocking(2),
+    )
+    let c1 : Ref[Bool] = { val: false, }
+    let c2 : Ref[Bool] = { val: false, }
+    let stopped : Ref[Bool] = { val: false, }
+    let result_ref : Ref[@Concurrent.Outcome[Out, E]] = {
+      val: @Concurrent.Outcome::Interrupted(
+        UserRequested("Sink::race cancelled"),
+      ),
+    }
+    let mk_pull = fn(
+      q : @aqueue.Queue[PullStep[In, E]],
+      label : String,
+    ) -> Pull[In, E] {
+      let done : Ref[Bool] = { val: false, }
+      Pull::new(() => {
+        if done.val {
+          return End
+        }
+        let mut s_opt : PullStep[In, E]? = None
+        let mut closed = false
+        let st = @async.handle_cancellation(() => s_opt = Some(q.get())) catch {
+          _ => {
+            closed = true
+            Some(())
+          }
+        }
+        if st is None {
+          done.val = true
+          return Halt(@Concurrent.Cause::interrupt(UserRequested(label)))
+        }
+        if closed {
+          done.val = true
+          return End
+        }
+        match s_opt {
+          Some(Emit(c)) => Emit(c)
+          Some(End) | None => {
+            done.val = true
+            End
+          }
+          Some(Halt(cause)) => {
+            done.val = true
+            Halt(cause)
+          }
+        }
+      })
+    }
+    let _ = @async.handle_cancellation(() => {
+      @async.with_task_group(group => {
+        let pump = group.spawn(no_wait=true, allow_failure=true, () => {
+          for ;; {
+            if stopped.val || (c1.val && c2.val) || @async.is_being_cancelled() {
+              break
+            }
+            match pull.next() {
+              Emit(chunk) =>
+                if !chunk.is_empty() {
+                  if !c1.val {
+                    let ok1 = @async.handle_cancellation(() => {
+                      q1.put(Emit(chunk))
+                      true
+                    }) catch {
+                      _ => Some(false)
+                    }
+                    match ok1 {
+                      Some(true) => ()
+                      _ => c1.val = true
+                    }
+                  }
+                  if !c2.val {
+                    let ok2 = @async.handle_cancellation(() => {
+                      q2.put(Emit(chunk))
+                      true
+                    }) catch {
+                      _ => Some(false)
+                    }
+                    match ok2 {
+                      Some(true) => ()
+                      _ => c2.val = true
+                    }
+                  }
+                  if c1.val && c2.val {
+                    break
+                  }
+                }
+              End => {
+                if !c1.val {
+                  let _ = @async.handle_cancellation(() => q1.put(End)) catch {
+                    _ => None
+                  }
+                }
+                if !c2.val {
+                  let _ = @async.handle_cancellation(() => q2.put(End)) catch {
+                    _ => None
+                  }
+                }
+                break
+              }
+              Halt(cause) => {
+                if !c1.val {
+                  let _ = @async.handle_cancellation(() => q1.put(Halt(cause))) catch {
+                    _ => None
+                  }
+                }
+                if !c2.val {
+                  let _ = @async.handle_cancellation(() => q2.put(Halt(cause))) catch {
+                    _ => None
+                  }
+                }
+                break
+              }
+            }
+          }
+        })
+        let t1 = group.spawn(no_wait=true, allow_failure=true, () => {
+          let s1 = match scope.fork() {
+            Ok(s) => s
+            Err(msg) => {
+              c1.val = true
+              q1.close(clear=true)
+              let _ = @async.handle_cancellation(() => {
+                done_q.put(@Concurrent.Outcome::Interrupted(UserRequested(msg)))
+              }) catch {
+                _ => None
+              }
+              return
+            }
+          }
+          let out = (self.consume_fn)(
+            mk_pull(q1, "Sink::race left cancelled"),
+            s1,
+          )
+          ignore(s1.close_sequential(out.exit_status(), 5000))
+          c1.val = true
+          q1.close(clear=true)
+          let _ = @async.handle_cancellation(() => done_q.put(out)) catch {
+            _ => None
+          }
+        })
+        let t2 = group.spawn(no_wait=true, allow_failure=true, () => {
+          let s2 = match scope.fork() {
+            Ok(s) => s
+            Err(msg) => {
+              c2.val = true
+              q2.close(clear=true)
+              let _ = @async.handle_cancellation(() => {
+                done_q.put(@Concurrent.Outcome::Interrupted(UserRequested(msg)))
+              }) catch {
+                _ => None
+              }
+              return
+            }
+          }
+          let out = (other.consume_fn)(
+            mk_pull(q2, "Sink::race right cancelled"),
+            s2,
+          )
+          ignore(s2.close_sequential(out.exit_status(), 5000))
+          c2.val = true
+          q2.close(clear=true)
+          let _ = @async.handle_cancellation(() => done_q.put(out)) catch {
+            _ => None
+          }
+        })
+        let first_opt : @Concurrent.Outcome[Out, E]? = Some(done_q.get()) catch {
+          _ => None
+        }
+        match first_opt {
+          Some(Success(v)) => result_ref.val = @Concurrent.Outcome::Success(v)
+          Some(first_fail) => {
+            let second_opt : @Concurrent.Outcome[Out, E]? = Some(done_q.get()) catch {
+              _ => None
+            }
+            match second_opt {
+              Some(Success(v)) =>
+                result_ref.val = @Concurrent.Outcome::Success(v)
+              _ => result_ref.val = first_fail
+            }
+          }
+          None => ()
+        }
+        stopped.val = true
+        c1.val = true
+        c2.val = true
+        q1.close(clear=true)
+        q2.close(clear=true)
+        done_q.close(clear=true)
+        t1.cancel()
+        t2.cancel()
+        pump.cancel()
+        @async.protect_from_cancel(() => {
+          ignore(t1.wait())
+          ignore(t2.wait())
+          ignore(pump.wait())
+        }) catch {
+          _ => ()
+        }
+      })
+    }) catch {
+      _ => None
+    }
+    result_ref.val
+  })
+}
+
+///|
+/// Filter incoming elements before passing them to `self`, discarding any element
+/// for which `predicate(x)` returns `false`.
+pub fn[Out, In, E] Sink::filter_input(
+  self : Sink[Out, In, E],
+  predicate : (In) -> Bool,
+) -> Sink[Out, In, E] {
+  Sink::new((pull, scope) => {
+    let filtered = Pull::new(() => {
+      for ;; {
+        match pull.next() {
+          Emit(chunk) => {
+            let out : Array[In] = []
+            for x in chunk {
+              if predicate(x) {
+                out.push(x)
+              }
+            }
+            if !out.is_empty() {
+              return Emit(out)
+            }
+          }
+          End => return End
+          Halt(c) => return Halt(c)
+        }
+      }
+    })
+    (self.consume_fn)(filtered, scope)
+  })
+}
+
+///|
+/// Adapt this `Sink` to accept `In2` inputs by mapping each incoming chunk via
+/// `f : (ArrayView[In2]) -> Array[In]`.
+pub fn[Out, In, In2, E] Sink::contramap_chunks(
+  self : Sink[Out, In, E],
+  f : (ArrayView[In2]) -> Array[In],
+) -> Sink[Out, In2, E] {
+  Sink::new((pull, scope) => {
+    let mapped = Pull::new(() => {
+      for ;; {
+        match pull.next() {
+          Emit(chunk) => {
+            let out = f(chunk[:])
+            if !out.is_empty() {
+              return Emit(out)
+            }
+          }
+          End => return End
+          Halt(c) => return Halt(c)
+        }
+      }
+    })
+    (self.consume_fn)(mapped, scope)
+  })
+}
+
+///|
+/// Collect at most `n` elements into an `Array[In]` and stop immediately.
+pub fn[In, E] Sink::collect_all_n(n : Int32) -> Sink[Array[In], In, E] {
+  Sink::take(n)
+}
+
+///|
+/// Collect elements into an `Array[In]` while `predicate(x)` returns `true`,
+/// stopping immediately upon encountering the first element where `predicate(x)` is `false`.
+pub fn[In, E] Sink::collect_all_while(
+  predicate : (In) -> Bool,
+) -> Sink[Array[In], In, E] {
+  Sink::new((pull, _scope) => {
+    let out : Array[In] = []
+    for ;; {
+      match pull.next() {
+        Emit(chunk) =>
+          for x in chunk {
+            if !predicate(x) {
+              return @Concurrent.Outcome::Success(out)
+            }
+            out.push(x)
+          }
+        End => return @Concurrent.Outcome::Success(out)
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Fold elements left-to-right starting from `initial` while the cumulative cost
+/// computed by `cost_fn(x)` remains `<= max_weight`, stopping immediately before
+/// accepting any element that would exceed `max_weight`.
+pub fn[Out, In, E] Sink::fold_weighted(
+  initial : Out,
+  max_weight : Int64,
+  cost_fn : (In) -> Int64,
+  f : (Out, In) -> Out,
+) -> Sink[Out, In, E] {
+  Sink::new((pull, _scope) => {
+    let mut acc = initial
+    let mut weight = 0L
+    if max_weight <= 0L {
+      return @Concurrent.Outcome::Success(acc)
+    }
+    for ;; {
+      match pull.next() {
+        Emit(chunk) =>
+          for x in chunk {
+            let raw_cost = cost_fn(x)
+            let cost = if raw_cost < 0L { 0L } else { raw_cost }
+            if weight + cost > max_weight {
+              return @Concurrent.Outcome::Success(acc)
+            }
+            weight = weight + cost
+            acc = f(acc, x)
+          }
+        End => return @Concurrent.Outcome::Success(acc)
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Asynchronously fold elements left-to-right from `initial` via `f(acc, x)`,
+/// halting immediately on the first non-success `Outcome` or cancellation.
+pub fn[Out, In, E] Sink::fold_async(
+  initial : Out,
+  f : async (Out, In) -> @Concurrent.Outcome[Out, E],
+) -> Sink[Out, In, E] {
+  Sink::new((pull, _scope) => {
+    let mut acc = initial
+    for ;; {
+      match pull.next() {
+        Emit(chunk) =>
+          for x in chunk {
+            if @async.is_being_cancelled() {
+              return @Concurrent.Outcome::Interrupted(
+                UserRequested("Sink::fold_async cancelled"),
+              )
+            }
+            let out : @Concurrent.Outcome[Out, E] = match
+              (@async.handle_cancellation(() => f(acc, x)) catch {
+                err =>
+                  Some(
+                    @Concurrent.Outcome::Defect({
+                      message: "Sink::fold_async raised: \{@debug.to_string(err)}",
+                      location: "Sink::fold_async",
+                    }),
+                  )
+              }) {
+              Some(o) => o
+              None =>
+                @Concurrent.Outcome::Interrupted(
+                  UserRequested("Sink::fold_async cancelled"),
+                )
+            }
+            match out {
+              Success(next) => acc = next
+              other => return other
+            }
+          }
+        End => return @Concurrent.Outcome::Success(acc)
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Drain all stream elements and return the elapsed `@Concurrent.Duration` measured
+/// via `clock` (defaults to live clock).
+pub fn[In, E] Sink::timed(
+  clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
+) -> Sink[@Concurrent.Duration, In, E] {
+  Sink::new((pull, _scope) => {
+    let start_ms = clock.now_ms()
+    for ;; {
+      match pull.next() {
+        Emit(_) => ()
+        End => {
+          let elapsed = clock.now_ms() - start_ms
+          let clamped = if elapsed < 0L { 0L } else { elapsed }
+          return @Concurrent.Outcome::Success(
+            @Concurrent.Duration::millis(clamped),
+          )
+        }
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Construct a `Sink` that offers every incoming element to `@State.Enqueue[In, E]`.
+/// When `end_on_complete` is `true` (default), signals `enqueue.end()` on `End`
+/// and `enqueue.fail_cause(cause)` on `Halt`.
+pub fn[In, E] Sink::from_queue(
+  enqueue : @State.Enqueue[In, E],
+  end_on_complete~ : Bool = true,
+) -> Sink[Unit, In, E] {
+  Sink::new((pull, _scope) => {
+    for ;; {
+      if @async.is_being_cancelled() {
+        let cause : @Concurrent.Cause[E] = @Concurrent.Cause::interrupt(
+          UserRequested("Sink::from_queue cancelled"),
+        )
+        if end_on_complete {
+          ignore(enqueue.fail_cause(cause))
+        }
+        return @Concurrent.Outcome::from_cause(cause)
+      }
+      match pull.next() {
+        Emit(chunk) =>
+          for x in chunk {
+            if !enqueue.offer(x) {
+              if @async.is_being_cancelled() {
+                return @Concurrent.Outcome::Interrupted(
+                  UserRequested("Sink::from_queue offer cancelled"),
+                )
+              }
+              return @Concurrent.Outcome::Success(())
+            }
+          }
+        End => {
+          if end_on_complete {
+            ignore(enqueue.end())
+          }
+          return @Concurrent.Outcome::Success(())
+        }
+        Halt(cause) => {
+          if end_on_complete {
+            ignore(enqueue.fail_cause(cause))
+          }
+          return @Concurrent.Outcome::from_cause(cause)
+        }
+      }
+    }
+  })
+}
+
+///|
+/// Construct a `Sink` that publishes every incoming element into `@State.BackpressurePubSub[In]`.
+pub fn[In, E] Sink::from_pubsub(
+  pubsub : @State.BackpressurePubSub[In],
+) -> Sink[Unit, In, E] {
+  Sink::new((pull, _scope) => {
+    for ;; {
+      if @async.is_being_cancelled() {
+        return @Concurrent.Outcome::Interrupted(
+          UserRequested("Sink::from_pubsub cancelled"),
+        )
+      }
+      match pull.next() {
+        Emit(chunk) =>
+          for x in chunk {
+            if !pubsub.publish(x) {
+              if @async.is_being_cancelled() {
+                return @Concurrent.Outcome::Interrupted(
+                  UserRequested("Sink::from_pubsub publish cancelled"),
+                )
+              }
+              return @Concurrent.Outcome::Success(())
+            }
+          }
+        End => return @Concurrent.Outcome::Success(())
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Split incoming `String` chunks into logical lines separated by `\n`, `\r`, or
+/// `\r\n` (including `\r\n` split across adjacent chunks) and collect them into `Array[String]`.
+pub fn[E] Sink::split_lines() -> Sink[Array[String], String, E] {
+  Sink::new((pull, _scope) => {
+    let lines : Array[String] = []
+    let sb = StringBuilder()
+    let mut has_buf = false
+    let mut mid_crlf = false
+    for ;; {
+      match pull.next() {
+        Emit(chunk) =>
+          for s in chunk {
+            let len = s.length()
+            if len == 0 {
+              continue
+            }
+            let mut i = 0
+            if mid_crlf {
+              if s[0] == 10 {
+                i = 1
+              }
+              mid_crlf = false
+            }
+            let mut seg_start = i
+            while i < len {
+              let cu = s[i]
+              if cu == 10 || cu == 13 {
+                if i > seg_start {
+                  sb.write_view(s[seg_start:i])
+                }
+                lines.push(sb.to_string())
+                sb.reset()
+                has_buf = false
+                if cu == 13 {
+                  if i + 1 < len {
+                    if s[i + 1] == 10 {
+                      i = i + 2
+                    } else {
+                      i = i + 1
+                    }
+                  } else {
+                    mid_crlf = true
+                    i = len
+                  }
+                } else {
+                  i = i + 1
+                }
+                seg_start = i
+              } else {
+                i = i + 1
+              }
+            }
+            if seg_start < len {
+              sb.write_view(s[seg_start:len])
+              has_buf = true
+            }
+          }
+        End => {
+          if has_buf {
+            lines.push(sb.to_string())
+          }
+          return @Concurrent.Outcome::Success(lines)
+        }
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
 /// Run this `Stream[A, E]` into `sink` inside a fresh managed `AsyncScope` and
 /// `TaskGroup`, returning both the lossless `Outcome[Out, E]` and flat `Cause[E]`.
 pub async fn[A, E, Out] Stream::run_with_cause(

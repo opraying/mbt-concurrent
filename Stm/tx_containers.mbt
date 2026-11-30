@@ -17,6 +17,7 @@ pub struct TxDeferred[A, E] {
 
 ///|
 /// Create a new unsettled `TxDeferred[A, E]`.
+#alias(make)
 pub fn[A, E] TxDeferred::new() -> TxDeferred[A, E] {
   { state: TxRef::new(None), }
 }
@@ -105,6 +106,7 @@ pub struct TxHashMap[K, V] {
 
 ///|
 /// Create an empty `TxHashMap[K, V]`.
+#alias(make)
 pub fn[K : Eq + Hash, V] TxHashMap::new() -> TxHashMap[K, V] {
   { entries: TxRef::new(Map([])), }
 }
@@ -294,6 +296,7 @@ pub struct TxHashSet[V] {
 
 ///|
 /// Create an empty `TxHashSet[V]`.
+#alias(make)
 pub fn[V : Eq + Hash] TxHashSet::new() -> TxHashSet[V] {
   { entries: TxRef::new(Map([])), }
 }
@@ -654,6 +657,7 @@ pub struct TxPriorityQueue[A] {
 
 ///|
 /// Create an empty `TxPriorityQueue[A]` ordered by `compare`.
+#alias(make)
 pub fn[A] TxPriorityQueue::new(compare : (A, A) -> Int32) -> TxPriorityQueue[A] {
   { compare, heap: TxRef::new([]), }
 }
@@ -816,6 +820,7 @@ pub struct TxPubSub[A] {
   priv capacity : Int32?
   priv strategy : TxQueueStrategy
   priv subscribers : TxRef[Map[UInt64, TxQueue[A]]]
+  priv shutdown_ref : TxRef[Bool]
 }
 
 ///|
@@ -831,19 +836,44 @@ pub struct TxSubscription[A] {
 /// receive unbounded queues; when `Some(cap)` is supplied, subscribers receive
 /// bounded queues of size `cap >= 1` and `publish` retries atomically if any
 /// subscriber queue is full.
+#alias(make)
 pub fn[A] TxPubSub::new(capacity? : Int32) -> TxPubSub[A] {
   match capacity {
     None =>
-      { capacity: None, strategy: Unbounded, subscribers: TxRef::new(Map([])), }
+      {
+        capacity: None,
+        strategy: Unbounded,
+        subscribers: TxRef::new(Map([])),
+        shutdown_ref: TxRef::new(false),
+      }
     Some(cap) => {
       let normalized = if cap <= 0 { 1 } else { cap }
       {
         capacity: Some(normalized),
         strategy: Bounded,
         subscribers: TxRef::new(Map([])),
+        shutdown_ref: TxRef::new(false),
       }
     }
   }
+}
+
+///|
+/// Transactionally shut down `self`, shutting down all active subscriber queues
+/// and preventing further publishes or subscriptions.
+pub fn[A] TxPubSub::shutdown(self : TxPubSub[A], tx : TxJournal) -> Unit {
+  tx.set(self.shutdown_ref, true)
+  let subs = tx.get(self.subscribers)
+  subs.each((_id, q) => q.shutdown(tx))
+  if !subs.is_empty() {
+    tx.set(self.subscribers, Map([]))
+  }
+}
+
+///|
+/// Return `true` when `self` has been shut down in `tx`.
+pub fn[A] TxPubSub::is_shutdown(self : TxPubSub[A], tx : TxJournal) -> Bool {
+  tx.get(self.shutdown_ref)
 }
 
 ///|
@@ -855,6 +885,11 @@ pub fn[A] TxPubSub::subscribe(
 ) -> TxSubscription[A] {
   let sub_id = next_tx_sub_id.val
   next_tx_sub_id.val = sub_id + 1UL
+  if tx.get(self.shutdown_ref) {
+    let q : TxQueue[A] = TxQueue::unbounded()
+    q.shutdown(tx)
+    return { id: sub_id, pubsub: self, queue: q, }
+  }
   let q : TxQueue[A] = match self.strategy {
     Unbounded => TxQueue::unbounded()
     Bounded => TxQueue::new(self.capacity.unwrap_or(1))
@@ -876,6 +911,9 @@ pub fn[A] TxPubSub::publish(
   tx : TxJournal,
   item : A,
 ) -> Bool {
+  if tx.get(self.shutdown_ref) {
+    return false
+  }
   let subs = tx.get(self.subscribers)
   let mut all_ok = true
   subs.each((_id, q) => {
@@ -901,6 +939,9 @@ pub fn[A] TxPubSub::publish_all(
   tx : TxJournal,
   items : ArrayView[A],
 ) -> Bool {
+  if tx.get(self.shutdown_ref) {
+    return false
+  }
   let mut all_ok = true
   for item in items {
     if !self.publish(tx, item) {
@@ -1011,6 +1052,7 @@ pub struct TxReentrantLock {
 
 ///|
 /// Create a new unlocked `TxReentrantLock`.
+#alias(make)
 pub fn TxReentrantLock::new() -> TxReentrantLock {
   let write_gate = TxRef::new(0UL)
   let read_gate = TxRef::new(0UL)
@@ -1259,6 +1301,40 @@ pub fn TxReentrantLock::locked(self : TxReentrantLock, tx : TxJournal) -> Bool {
   cur.is_write_locked() || cur.total_readers() > 0
 }
 
+///|
+/// Acquire a shared read lock within `tx`, execute `body`, and guarantee release
+/// via `defer` even if `body` raises. Returns `None` (after calling `tx.retry_tx()`)
+/// if the read lock cannot be acquired.
+pub fn[A] TxReentrantLock::with_read_lock(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  body : () -> A raise?,
+  owner_id? : UInt64,
+) -> A? raise? {
+  if !self.acquire_read(tx, owner_id?) {
+    return None
+  }
+  defer self.release_read(tx, owner_id?)
+  Some(body())
+}
+
+///|
+/// Acquire the exclusive write lock within `tx`, execute `body`, and guarantee
+/// release via `defer` even if `body` raises. Returns `None` (after calling
+/// `tx.retry_tx()`) if the write lock cannot be acquired.
+pub fn[A] TxReentrantLock::with_write_lock(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  body : () -> A raise?,
+  owner_id? : UInt64,
+) -> A? raise? {
+  if !self.acquire_write(tx, owner_id?) {
+    return None
+  }
+  defer self.release_write(tx, owner_id?)
+  Some(body())
+}
+
 // =============================================================================
 // 8. TxSubscriptionRef[A]
 // =============================================================================
@@ -1274,6 +1350,7 @@ pub struct TxSubscriptionRef[A] {
 
 ///|
 /// Create a new `TxSubscriptionRef[A]` initialized with `initial`.
+#alias(make)
 pub fn[A] TxSubscriptionRef::new(initial : A) -> TxSubscriptionRef[A] {
   { ref_: TxRef::new(initial), pubsub: TxPubSub::new(), }
 }

@@ -107,10 +107,11 @@ fi
 echo "wrote ${TARBALL}"
 
 if [[ "${DO_CHECK}" -eq 1 ]]; then
-  echo "==> moon check in staged SDK (native + js)"
+  echo "==> moon check in staged SDK (native + wasm + js)"
   (
     cd "${STAGE}"
     moon check --deny-warn --target native
+    moon check --deny-warn --target wasm
     moon check --deny-warn --target js
   )
 fi

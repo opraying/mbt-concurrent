@@ -33,6 +33,7 @@ pub struct AsyncScope {
 
 ///|
 /// Create a new open `AsyncScope`.
+#alias(make)
 pub fn AsyncScope::new() -> AsyncScope {
   let id = next_async_scope_id.val
   next_async_scope_id.val = id + 1UL

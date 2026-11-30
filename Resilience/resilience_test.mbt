@@ -426,3 +426,424 @@ async test "ExecutionPlan retries with while_error, falls back across providers,
   })
   assert_false(fallback_called.val)
 }
+
+///|
+async test "CircuitBreaker::make, ignore_error (4xx does not trip), and protect_task" {
+  let clock = @Concurrent.Clock::fake(start_ms=1000L)
+  let cb = @Resilience.CircuitBreaker::make(
+    max_failures=2,
+    reset_timeout=@Concurrent.Duration::millis(100L),
+    backoff_factor=2.0,
+    max_reset_timeout=@Concurrent.Duration::millis(250L),
+    half_open_max_calls=1,
+    clock~,
+  )
+  let is_4xx = (e : String) => e == "400" || e == "404"
+
+  // Repeated 4xx errors do NOT increment failures or trip the breaker
+  for _ in 0..<5 {
+    let out : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb.protect_async_with(
+      () => @Concurrent.Outcome::Failure("404"),
+      ignore_error=is_4xx,
+    )
+    assert_eq(
+      out,
+      @Concurrent.Outcome::Failure(@Resilience.BreakerError::Inner("404")),
+    )
+  }
+  assert_eq(cb.state(), @Resilience.BreakerState::Closed)
+  assert_eq(cb.stats().consecutive_failures, 0)
+  assert_eq(cb.stats().failed_calls, 0L)
+
+  // Two 5xx errors trip Closed -> Open(1100)
+  let t500 : @Async.Task[Int32, String] = @Async.Task::fail("500")
+  let e1 = cb.protect_task(t500, ignore_error=is_4xx).run()
+  assert_eq(e1, @Concurrent.Exit::fail(@Resilience.BreakerError::Inner("500")))
+  assert_eq(cb.state(), @Resilience.BreakerState::Closed)
+  let e2 = cb.protect_task(t500, ignore_error=is_4xx).run()
+  assert_eq(e2, @Concurrent.Exit::fail(@Resilience.BreakerError::Inner("500")))
+  assert_eq(cb.state(), @Resilience.BreakerState::Open(1100L))
+
+  // While open, protect_task rejects immediately with CircuitOpen
+  let rej = cb.protect_task(@Async.Task::succeed(1), ignore_error=is_4xx).run()
+  assert_eq(
+    rej,
+    @Concurrent.Exit::fail(@Resilience.BreakerError::CircuitOpen(100L)),
+  )
+
+  // Advance into HalfOpen: an ignored 4xx must release probe slot WITHOUT reopening!
+  clock.advance_ms(100L)
+  let probe_400 : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb.protect_async_with(
+    () => @Concurrent.Outcome::Failure("400"),
+    ignore_error=is_4xx,
+  )
+  assert_eq(
+    probe_400,
+    @Concurrent.Outcome::Failure(@Resilience.BreakerError::Inner("400")),
+  )
+  assert_eq(cb.state(), @Resilience.BreakerState::HalfOpen(0))
+
+  // Subsequent probe via protect_task succeeds and closes the breaker
+  let ok_exit = cb
+    .protect_task(@Async.Task::succeed(77), ignore_error=is_4xx)
+    .run()
+  assert_eq(ok_exit, @Concurrent.Exit::succeed(77))
+  assert_eq(cb.state(), @Resilience.BreakerState::Closed)
+}
+
+///|
+async test "RateLimitPolicy constructors, on_rejected hook, and protect_task" {
+  let clock = @Concurrent.Clock::fake(start_ms=0L)
+  let sw_policy = @Resilience.RateLimitPolicy::sliding_window(
+    max_requests=2,
+    window=@Concurrent.Duration::millis(100L),
+  )
+  let limiter = @Resilience.RateLimiter::make(sw_policy, clock~)
+  let rejections : Array[(Int32, Int64)] = []
+  limiter.on_rejected((permits, retry_ms) => {
+    rejections.push((permits, retry_ms))
+  })
+  assert_true(limiter.try_acquire())
+  clock.advance_ms(20L)
+  assert_true(limiter.try_acquire())
+  assert_false(limiter.try_acquire())
+  assert_false(limiter.try_acquire(permits=5))
+  assert_eq(rejections, [(1, 80L), (5, -1L)])
+
+  // Live RateLimiter::protect_task & KeyedRateLimiter::protect_task
+  let tb_policy = @Resilience.RateLimitPolicy::token_bucket(
+    capacity=2,
+    refill_per_sec=100.0,
+  )
+  let live_rl = @Resilience.RateLimiter::make(tb_policy)
+  let res1 : @Concurrent.Exit[Int32, String] = live_rl
+    .protect_task(@Async.Task::succeed(42), permits=1)
+    .run()
+  assert_eq(res1, @Concurrent.Exit::succeed(42))
+  let too_many : @Concurrent.Exit[Int32, String] = live_rl
+    .protect_task(@Async.Task::succeed(1), permits=10)
+    .run()
+  match too_many {
+    ExitFailure(cause) => assert_eq(cause.all_defects().length(), 1)
+    ExitSuccess(_) => fail("expected defect when permits exceed capacity")
+  }
+
+  let keyed : @Resilience.KeyedRateLimiter[String] = @Resilience.KeyedRateLimiter::make(
+    tb_policy,
+    max_keys=4,
+  )
+  let keyed_exit : @Concurrent.Exit[Int32, String] = keyed
+    .protect_task("tenant-a", @Async.Task::succeed(99), permits=1)
+    .run()
+  assert_eq(keyed_exit, @Concurrent.Exit::succeed(99))
+  assert_eq(keyed.key_count(), 1)
+}
+
+///|
+async test "RequestResolver from_entries, set_delay, grouped, around, as_cache, with_cache, and race" {
+  // 1. from_entries: heterogeneous per-entry settlement + automatic Defect for unsettled entries
+  let hetero : @Resilience.RequestResolver[String, Int32, String] = @Resilience.RequestResolver::from_entries(
+    batch_window_ms=10,
+    max_batch_size=10,
+    entries => {
+      for entry in entries {
+        match entry.key() {
+          "ok" => {
+            assert_false(entry.is_done())
+            assert_true(entry.succeed(42))
+            assert_true(entry.is_done())
+          }
+          "err" => ignore(entry.fail("missing-user"))
+          "cause" =>
+            ignore(entry.fail_cause(@Concurrent.Cause::fail("custom-cause")))
+          "complete" => ignore(entry.complete(@Concurrent.Exit::succeed(7)))
+          _ => () // deliberately leave unsettled to test defer Defect guard
+        }
+      }
+    },
+  )
+  let hetero_res = hetero.request_all(
+    ["ok", "err", "cause", "complete", "unsettled"][:],
+  )
+  assert_eq(hetero_res[0], @Concurrent.Exit::succeed(42))
+  assert_eq(hetero_res[1], @Concurrent.Exit::fail("missing-user"))
+  assert_eq(hetero_res[2], @Concurrent.Exit::fail("custom-cause"))
+  assert_eq(hetero_res[3], @Concurrent.Exit::succeed(7))
+  match hetero_res[4] {
+    ExitFailure(cause) => assert_eq(cause.all_defects().length(), 1)
+    ExitSuccess(_) => fail("unsettled entry must settle with Defect")
+  }
+  assert_eq(hetero.in_flight_count(), 0)
+
+  // 2. set_delay + grouped: partitions flushed batch by group while deduplicating across batch
+  let grouped_batches : Array[Array[String]] = []
+  let base : @Resilience.RequestResolver[String, String, String] = @Resilience.RequestResolver::make(
+    batch_window_ms=5000,
+    max_batch_size=10,
+    keys => {
+      let seen : Array[String] = []
+      let out : Map[String, String] = Map([])
+      for k in keys {
+        seen.push(k)
+        out[k] = "val:\{k}"
+      }
+      grouped_batches.push(seen)
+      @Concurrent.Outcome::Success(out)
+    },
+  )
+  let grouped_resolver = base
+    .set_delay(@Concurrent.Duration::millis(15L))
+    .grouped(k => if k.has_prefix("us:") { "us" } else { "eu" })
+  let g_out = grouped_resolver.request_all(
+    ["us:1", "eu:1", "us:2", "us:1", "eu:2"][:],
+  )
+  assert_eq(g_out[0], @Concurrent.Exit::succeed("val:us:1"))
+  assert_eq(g_out[1], @Concurrent.Exit::succeed("val:eu:1"))
+  assert_eq(g_out[2], @Concurrent.Exit::succeed("val:us:2"))
+  assert_eq(g_out[3], @Concurrent.Exit::succeed("val:us:1"))
+  assert_eq(g_out[4], @Concurrent.Exit::succeed("val:eu:2"))
+  assert_eq(grouped_batches.length(), 2)
+  for sub in grouped_batches {
+    assert_eq(sub.length(), 2)
+  }
+
+  // 3. around: before/after middleware executes after via defer even on handler raise
+  let around_events : Array[String] = []
+  let failing_base : @Resilience.RequestResolver[String, Int32, String] = @Resilience.RequestResolver::from_entries(
+    batch_window_ms=5,
+    max_batch_size=4,
+    _entries => {
+      around_events.push("body-boom")
+      fail("boom")
+    },
+  )
+  let wrapped_around = failing_base.around(
+    keys => {
+      around_events.push("before:\{keys.length()}")
+      "token-1"
+    },
+    (keys, tok) => around_events.push("after:\{tok}:\{keys.length()}"),
+  )
+  let around_res = wrapped_around.request_all(["k1", "k2"][:])
+  for ex in around_res {
+    match ex {
+      ExitFailure(cause) => assert_eq(cause.all_defects().length(), 1)
+      ExitSuccess(_) => fail("expected defect from raising handler")
+    }
+  }
+  assert_eq(around_events, ["before:2", "body-boom", "after:token-1:2"])
+
+  // 4. as_cache + with_cache: coalesces concurrent misses and respects TTL
+  let cache_clock = @Concurrent.Clock::fake(start_ms=100L)
+  let backend_batches : Ref[Int32] = { val: 0, }
+  let backend : @Resilience.RequestResolver[String, Int32, String] = @Resilience.RequestResolver::make(
+    batch_window_ms=15,
+    max_batch_size=10,
+    keys => {
+      backend_batches.val = backend_batches.val + 1
+      let m : Map[String, Int32] = Map([])
+      for k in keys {
+        m[k] = k.length() * 100 + backend_batches.val
+      }
+      @Concurrent.Outcome::Success(m)
+    },
+  )
+  let cache = backend.as_cache(
+    capacity=16,
+    ttl=@Concurrent.Duration::millis(50L),
+    clock=Some(cache_clock),
+  )
+  let c1 : @Concurrent.Outcome[Int32, String] = cache.get("ab")
+  assert_eq(c1, @Concurrent.Outcome::Success(201))
+  assert_eq(backend_batches.val, 1)
+  // Cache hit does not dispatch another batch
+  let c2 : @Concurrent.Outcome[Int32, String] = cache.get("ab")
+  assert_eq(c2, @Concurrent.Outcome::Success(201))
+  assert_eq(backend_batches.val, 1)
+  // After TTL expires, next get reloads
+  cache_clock.advance_ms(50L)
+  let c3 : @Concurrent.Outcome[Int32, String] = cache.get("ab")
+  assert_eq(c3, @Concurrent.Outcome::Success(202))
+  assert_eq(backend_batches.val, 2)
+
+  // with_cache checks existing cache first and caches new misses
+  let cached_res = backend.with_cache(cache)
+  assert_eq(cached_res.request("ab"), @Concurrent.Exit::succeed(202))
+  assert_eq(backend_batches.val, 2)
+  assert_eq(cached_res.request("xyz"), @Concurrent.Exit::succeed(303))
+  assert_eq(backend_batches.val, 3)
+  assert_eq(cached_res.request("xyz"), @Concurrent.Exit::succeed(303))
+  assert_eq(backend_batches.val, 3)
+
+  // 5. race: fast resolver wins and slow loser is cancelled cleanly
+  let loser_cancelled : Ref[Bool] = { val: false, }
+  let slow_res : @Resilience.RequestResolver[String, String, String] = @Resilience.RequestResolver::make(
+    batch_window_ms=5,
+    max_batch_size=4,
+    keys => {
+      defer (if @async.is_being_cancelled() { loser_cancelled.val = true })
+      @async.sleep(300)
+      let m : Map[String, String] = Map([])
+      for k in keys {
+        m[k] = "slow:\{k}"
+      }
+      @Concurrent.Outcome::Success(m)
+    },
+  )
+  let fast_res : @Resilience.RequestResolver[String, String, String] = @Resilience.RequestResolver::make(
+    batch_window_ms=5,
+    max_batch_size=4,
+    keys => {
+      @async.sleep(10)
+      let m : Map[String, String] = Map([])
+      for k in keys {
+        m[k] = "fast:\{k}"
+      }
+      @Concurrent.Outcome::Success(m)
+    },
+  )
+  let raced = slow_res.race(fast_res)
+  assert_eq(raced.request("hello"), @Concurrent.Exit::succeed("fast:hello"))
+  assert_true(loser_cancelled.val)
+  assert_eq(slow_res.in_flight_count(), 0)
+  assert_eq(fast_res.in_flight_count(), 0)
+}
+
+///|
+async test "ExecutionPlan from_schedule, with_layer, on_event, with_clock, merge, and to_task" {
+  // 1. from_schedule + with_clock (deterministic virtual TestClock) + on_event
+  let tc = @Concurrent.TestClock::new(start_ms=1000L)
+  let aclock = @Async.AsyncClock::from_test_clock(tc)
+  let sched_attempts : Ref[Int32] = { val: 0, }
+  let sched : @Schedule.StepSchedule[Int64, String] = @Schedule.StepSchedule::from_delays(
+    [50L, 100L][:],
+  )
+  let events : Array[@Resilience.PlanEvent[String]] = []
+  let sched_plan = @Resilience.ExecutionPlan::make(
+      [
+        @Resilience.PlanStep::from_schedule(
+          name="scheduled-primary",
+          schedule=sched,
+          action=() => {
+            sched_attempts.val = sched_attempts.val + 1
+            if sched_attempts.val < 3 {
+              @Concurrent.Outcome::Failure("retry-\{sched_attempts.val}")
+            } else {
+              @Concurrent.Outcome::Success("ok-attempt-3")
+            }
+          },
+        ),
+      ][:],
+    )
+    .with_clock(aclock)
+    .on_event(ev => events.push(ev))
+
+  let mut sched_rep : @Resilience.PlanReport[String, String]? = None
+  @async.with_task_group(group => {
+    let t = group.spawn(() => sched_plan.run_with_report())
+    @async.pause()
+    ignore(tc.adjust(50L))
+    @async.pause()
+    ignore(tc.adjust(100L))
+    sched_rep = Some(t.wait())
+  })
+  match sched_rep {
+    Some(rep) => {
+      assert_eq(rep.exit, @Concurrent.Exit::succeed("ok-attempt-3"))
+      assert_eq(rep.succeeded_step, Some("scheduled-primary"))
+      assert_eq(rep.attempts_by_step, [("scheduled-primary", 3)])
+    }
+    None => fail("expected schedule report")
+  }
+  // 3 attempts -> 6 events (Start, Fail, Start, Fail, Start, Success)
+  assert_eq(events.length(), 6)
+  assert_eq(
+    events[0],
+    @Resilience.PlanEvent::AttemptStart(
+      step="scheduled-primary",
+      step_index=0,
+      attempt=1,
+    ),
+  )
+  assert_true(
+    events[1] is AttemptFailure(step="scheduled-primary", attempt=1, ..),
+  )
+  assert_eq(
+    events[5],
+    @Resilience.PlanEvent::AttemptSuccess(
+      step="scheduled-primary",
+      step_index=0,
+      attempt=3,
+      duration_ms=0L,
+    ),
+  )
+  assert_true("\{events[5]}".contains("AttemptSuccess"))
+
+  // 2. with_layer + merge + to_task: isolated AsyncScope built per step & torn down before fallback
+  let log : Array[String] = []
+  let provider_tag : @Layer.ServiceTag[String] = @Layer.ServiceTag::make(
+    "provider",
+  )
+  let primary_layer : @Layer.Layer[String] = @Layer.Layer::scoped(
+    provider_tag,
+    _ctx => {
+      log.push("acquire-primary")
+      @Concurrent.Outcome::Success("primary-client")
+    },
+    (_svc, _status) => {
+      log.push("release-primary")
+      Ok(())
+    },
+  )
+  let fallback_layer : @Layer.Layer[String] = @Layer.Layer::scoped(
+    provider_tag,
+    _ctx => {
+      log.push("acquire-fallback")
+      @Concurrent.Outcome::Success("fallback-client")
+    },
+    (_svc, _status) => {
+      log.push("release-fallback")
+      Ok(())
+    },
+  )
+  let plan_a : @Resilience.ExecutionPlan[String, String] = @Resilience.ExecutionPlan::make(
+    [
+      @Resilience.PlanStep::with_layer(
+        name="layer-primary",
+        layer=primary_layer,
+        max_attempts=2,
+        action=ctx => {
+          let client = ctx.get(provider_tag).unwrap()
+          log.push("use:\{client}")
+          @Concurrent.Outcome::Failure("primary-down")
+        },
+      ),
+    ][:],
+  )
+  let plan_b : @Resilience.ExecutionPlan[String, String] = @Resilience.ExecutionPlan::make(
+    [
+      @Resilience.PlanStep::with_layer(
+        name="layer-fallback",
+        layer=fallback_layer,
+        action=ctx => {
+          let client = ctx.get(provider_tag).unwrap()
+          log.push("use:\{client}")
+          @Concurrent.Outcome::Success("served-by:\{client}")
+        },
+      ),
+    ][:],
+  )
+  let merged = plan_a.merge(plan_b)
+  assert_eq(merged.step_count(), 2)
+  let task_exit = merged.to_task().map(s => "wrapped:\{s}").run()
+  assert_eq(
+    task_exit,
+    @Concurrent.Exit::succeed("wrapped:served-by:fallback-client"),
+  )
+  // Primary layer built once, retried twice, released BEFORE fallback layer is acquired,
+  // and fallback layer released before to_task() settles!
+  assert_eq(log, [
+    "acquire-primary", "use:primary-client", "use:primary-client", "release-primary",
+    "acquire-fallback", "use:fallback-client", "release-fallback",
+  ])
+}

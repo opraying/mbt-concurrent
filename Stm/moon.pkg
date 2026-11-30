@@ -6,4 +6,4 @@ import {
   "opraying/concurrent/Concurrent",
 }
 
-supported_targets = "native+js"
+supported_targets = "native+wasm+js"

@@ -54,6 +54,110 @@ pub impl Show for CleanupFailure with fn output(self, logger) {
 pub extend CleanupFailure with Show::{output}
 
 ///|
+/// Structured timeout error carrying the elapsed/configured timeout threshold in milliseconds.
+#derive(Eq, @debug.Debug)
+pub(all) struct TimeoutError {
+  message : String
+  duration_ms : Int64
+}
+
+///|
+pub impl Show for TimeoutError with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend TimeoutError with Show::{output}
+
+///|
+/// Construct a `TimeoutError` for `duration_ms` with an optional custom diagnostic message.
+pub fn TimeoutError::make(
+  duration_ms~ : Int64,
+  message? : String,
+) -> TimeoutError {
+  let msg = match message {
+    Some(m) => m
+    None => "operation timed out after \{duration_ms}ms"
+  }
+  { message: msg, duration_ms, }
+}
+
+///|
+/// Structured error indicating that a bounded resource or queue exceeded its capacity.
+#derive(Eq, @debug.Debug)
+pub(all) struct ExceededCapacityError {
+  message : String
+  capacity : Int32
+}
+
+///|
+pub impl Show for ExceededCapacityError with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend ExceededCapacityError with Show::{output}
+
+///|
+/// Construct an `ExceededCapacityError` for `capacity` with an optional custom diagnostic message.
+pub fn ExceededCapacityError::make(
+  capacity~ : Int32,
+  message? : String,
+) -> ExceededCapacityError {
+  let msg = match message {
+    Some(m) => m
+    None => "exceeded capacity of \{capacity}"
+  }
+  { message: msg, capacity, }
+}
+
+///|
+/// Structured error indicating that an operation received an invalid argument.
+#derive(Eq, @debug.Debug)
+pub(all) struct IllegalArgumentError {
+  message : String
+}
+
+///|
+pub impl Show for IllegalArgumentError with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend IllegalArgumentError with Show::{output}
+
+///|
+/// Construct an `IllegalArgumentError` with `message`.
+pub fn IllegalArgumentError::make(message : String) -> IllegalArgumentError {
+  { message, }
+}
+
+///|
+/// Structured error indicating that an expected element or lookup target was absent.
+#derive(Eq, @debug.Debug)
+pub(all) struct NoSuchElementError {
+  message : String
+}
+
+///|
+pub impl Show for NoSuchElementError with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend NoSuchElementError with Show::{output}
+
+///|
+/// Construct a `NoSuchElementError` with an optional custom diagnostic message.
+pub fn NoSuchElementError::make(message? : String) -> NoSuchElementError {
+  let msg = match message {
+    Some(m) => m
+    None => "no such element"
+  }
+  { message: msg, }
+}
+
+///|
 /// Single atomic reason in a flat lossless `Cause[E]`.
 #derive(Eq, @debug.Debug)
 pub(all) enum Reason[E] {
@@ -746,6 +850,218 @@ pub fn[A, E] Outcome::exit_status_with(
 }
 
 ///|
+/// Construct a successful `Outcome[A, E]`.
+pub fn[A, E] Outcome::succeed(value : A) -> Outcome[A, E] {
+  Success(value)
+}
+
+///|
+/// Construct a failed `Outcome[A, E]` carrying a typed domain error.
+pub fn[A, E] Outcome::fail(err : E) -> Outcome[A, E] {
+  Failure(err)
+}
+
+///|
+/// Construct a failed `Outcome[A, E]` from a lossless `Cause[E]`.
+pub fn[A, E] Outcome::fail_cause(cause : Cause[E]) -> Outcome[A, E] {
+  Outcome::from_cause(cause, location="Outcome::fail_cause")
+}
+
+///|
+/// Construct a failed `Outcome[A, E]` carrying an unexpected `Defect`.
+pub fn[A, E] Outcome::die(defect : Defect) -> Outcome[A, E] {
+  Defect(defect)
+}
+
+///|
+/// Construct a failed `Outcome[A, E]` carrying a `CancelReason`.
+pub fn[A, E] Outcome::interrupt(reason : CancelReason) -> Outcome[A, E] {
+  Interrupted(reason)
+}
+
+///|
+/// Monadic bind over `Outcome[A, E]`, short-circuiting on any non-`Success` outcome.
+pub fn[A, B, E] Outcome::flat_map(
+  self : Outcome[A, E],
+  f : (A) -> Outcome[B, E],
+) -> Outcome[B, E] {
+  match self {
+    Success(a) => f(a)
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, fs) => FailureWithCleanup(e, fs)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, fs) => InterruptedWithCleanup(r, fs)
+    Defect(d) => Defect(d)
+  }
+}
+
+///|
+/// Flatten a nested `Outcome[Outcome[A, E], E]` into `Outcome[A, E]`.
+pub fn[A, E] Outcome::flatten(
+  self : Outcome[Outcome[A, E], E],
+) -> Outcome[A, E] {
+  self.flat_map(inner => inner)
+}
+
+///|
+/// Combine two outcomes into a pair, preserving failure causes when either or both fail.
+pub fn[A, B, E] Outcome::zip(
+  self : Outcome[A, E],
+  other : Outcome[B, E],
+) -> Outcome[(A, B), E] {
+  self.zip_with(other, (a, b) => (a, b))
+}
+
+///|
+/// Combine two outcomes using `f`, preserving primary failures and cleanup failures.
+pub fn[A, B, C, E] Outcome::zip_with(
+  self : Outcome[A, E],
+  other : Outcome[B, E],
+  f : (A, B) -> C,
+) -> Outcome[C, E] {
+  match (self, other) {
+    (Success(a), Success(b)) => Success(f(a, b))
+    (Success(_), Failure(e)) => Failure(e)
+    (Success(_), FailureWithCleanup(e, fs)) => FailureWithCleanup(e, fs)
+    (Success(_), Interrupted(r)) => Interrupted(r)
+    (Success(_), InterruptedWithCleanup(r, fs)) => InterruptedWithCleanup(r, fs)
+    (Success(_), Defect(d)) => Defect(d)
+    (Failure(e), Success(_)) => Failure(e)
+    (FailureWithCleanup(e, fs), Success(_)) => FailureWithCleanup(e, fs)
+    (Interrupted(r), Success(_)) => Interrupted(r)
+    (InterruptedWithCleanup(r, fs), Success(_)) => InterruptedWithCleanup(r, fs)
+    (Defect(d), Success(_)) => Defect(d)
+    (_, _) =>
+      Outcome::from_cause(
+        self.to_cause().combine(other.to_cause()),
+        location="Outcome::zip_with",
+      )
+  }
+}
+
+///|
+/// Return the success value or compute a fallback from the failure `Cause[E]`.
+pub fn[A, E] Outcome::get_or_else(
+  self : Outcome[A, E],
+  on_failure : (Cause[E]) -> A,
+) -> A {
+  match self {
+    Success(a) => a
+    _ => on_failure(self.to_cause())
+  }
+}
+
+///|
+/// Recover from a typed domain failure (`Failure` or `FailureWithCleanup`) using `f`.
+/// Defects and interruptions are preserved untouched.
+pub fn[A, E, F] Outcome::catch_all(
+  self : Outcome[A, E],
+  f : (E) -> Outcome[A, F],
+) -> Outcome[A, F] {
+  match self {
+    Success(a) => Success(a)
+    Failure(e) | FailureWithCleanup(e, _) => f(e)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, fs) => InterruptedWithCleanup(r, fs)
+    Defect(d) => Defect(d)
+  }
+}
+
+///|
+/// Recover from a typed domain failure by running `fallback`.
+/// Defects and interruptions are preserved untouched.
+pub fn[A, E, F] Outcome::or_else(
+  self : Outcome[A, E],
+  fallback : () -> Outcome[A, F],
+) -> Outcome[A, F] {
+  self.catch_all(_ => fallback())
+}
+
+///|
+/// Selectively recover from a typed domain failure when `f(err)` returns `Some(next)`.
+/// Unmatched failures, defects, and interruptions are preserved untouched.
+pub fn[A, E] Outcome::catch_some(
+  self : Outcome[A, E],
+  f : (E) -> Outcome[A, E]?,
+) -> Outcome[A, E] {
+  match self {
+    Failure(e) | FailureWithCleanup(e, _) =>
+      match f(e) {
+        Some(recovered) => recovered
+        None => self
+      }
+    _ => self
+  }
+}
+
+///|
+/// Observe the success value via `f` without modifying this outcome.
+pub fn[A, E] Outcome::tap(
+  self : Outcome[A, E],
+  f : (A) -> Unit,
+) -> Outcome[A, E] {
+  if self is Success(a) {
+    f(a)
+  }
+  self
+}
+
+///|
+/// Observe a typed domain failure via `f` without modifying this outcome.
+pub fn[A, E] Outcome::tap_error(
+  self : Outcome[A, E],
+  f : (E) -> Unit,
+) -> Outcome[A, E] {
+  match self {
+    Failure(e) | FailureWithCleanup(e, _) => f(e)
+    _ => ()
+  }
+  self
+}
+
+///|
+/// Return `true` when this outcome is `Success(a)` and `predicate(a)` holds.
+pub fn[A, E] Outcome::exists(
+  self : Outcome[A, E],
+  predicate : (A) -> Bool,
+) -> Bool {
+  match self {
+    Success(a) => predicate(a)
+    _ => false
+  }
+}
+
+///|
+/// Execute `f` on the success value if this outcome is `Success(_)`.
+pub fn[A, E] Outcome::for_each(self : Outcome[A, E], f : (A) -> Unit) -> Unit {
+  if self is Success(a) {
+    f(a)
+  }
+}
+
+///|
+/// Extract `Some(value)` if this outcome succeeded, or `None` otherwise.
+pub fn[A, E] Outcome::value_option(self : Outcome[A, E]) -> A? {
+  match self {
+    Success(a) => Some(a)
+    _ => None
+  }
+}
+
+///|
+/// Pattern-match an `Outcome[A, E]` with explicit `on_success` and `on_failure` handlers.
+pub fn[A, B, E] Outcome::match_outcome(
+  self : Outcome[A, E],
+  on_success~ : (A) -> B,
+  on_failure~ : (Cause[E]) -> B,
+) -> B {
+  match self {
+    Success(a) => on_success(a)
+    _ => on_failure(self.to_cause())
+  }
+}
+
+///|
 /// Effect v4 `Exit[A, E]` carrying either a success value or a lossless flat `Cause[E]`.
 #derive(Eq, @debug.Debug)
 pub(all) enum Exit[A, E] {
@@ -947,6 +1263,89 @@ pub fn[A, E] Exit::value_option(self : Exit[A, E]) -> A? {
     ExitSuccess(a) => Some(a)
     ExitFailure(_) => None
   }
+}
+
+///|
+fn[E, F] cause_without_failures(cause : Cause[E]) -> Cause[F] {
+  let out : Array[Reason[F]] = []
+  for r in cause.reasons {
+    match r {
+      Fail(_) => ()
+      Die(d) => out.push(Die(d))
+      Interrupt(c) => out.push(Interrupt(c))
+      Cleanup(cf) => out.push(Cleanup(cf))
+    }
+  }
+  { reasons: out, }
+}
+
+///|
+/// Recover from a typed domain failure inside `Exit[A, E]` using `f`.
+/// Causes without a typed `Fail` reason (defects, interrupts, cleanup-only) are preserved.
+pub fn[A, E, F] Exit::catch_all(
+  self : Exit[A, E],
+  f : (E) -> Exit[A, F],
+) -> Exit[A, F] {
+  match self {
+    ExitSuccess(a) => ExitSuccess(a)
+    ExitFailure(cause) =>
+      match cause.find_fail() {
+        Some(e) => f(e)
+        None => ExitFailure(cause_without_failures(cause))
+      }
+  }
+}
+
+///|
+/// Recover from a typed domain failure inside `Exit[A, E]` by running `fallback`.
+/// Causes without a typed `Fail` reason (defects, interrupts) are preserved.
+pub fn[A, E, F] Exit::or_else(
+  self : Exit[A, E],
+  fallback : () -> Exit[A, F],
+) -> Exit[A, F] {
+  self.catch_all(_ => fallback())
+}
+
+///|
+/// Selectively recover from a typed domain failure when `f(err)` returns `Some(next)`.
+/// Unmatched failures, defects, and interruptions are preserved untouched.
+pub fn[A, E] Exit::catch_some(
+  self : Exit[A, E],
+  f : (E) -> Exit[A, E]?,
+) -> Exit[A, E] {
+  match self {
+    ExitFailure(cause) =>
+      match cause.find_fail() {
+        Some(e) =>
+          match f(e) {
+            Some(recovered) => recovered
+            None => self
+          }
+        None => self
+      }
+    ExitSuccess(_) => self
+  }
+}
+
+///|
+/// Observe the success value via `f` without modifying this exit.
+pub fn[A, E] Exit::tap(self : Exit[A, E], f : (A) -> Unit) -> Exit[A, E] {
+  if self is ExitSuccess(a) {
+    f(a)
+  }
+  self
+}
+
+///|
+/// Observe a typed domain failure via `f` without modifying this exit.
+pub fn[A, E] Exit::tap_error(self : Exit[A, E], f : (E) -> Unit) -> Exit[A, E] {
+  if self is ExitFailure(cause) {
+    match cause.find_fail() {
+      Some(e) => f(e)
+      None => ()
+    }
+  }
+  self
 }
 
 ///|

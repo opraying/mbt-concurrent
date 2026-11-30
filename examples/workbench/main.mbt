@@ -149,5 +149,34 @@ async fn main {
     @Concurrent.Outcome::Success(n) => n
     _ => -1
   }
+
+  // 5. v0.3.0 Showcase: Data::HashRing + Config::Redacted + Persistence::KeyValueStore + Task |> Schedule
+  let ring : @Data.HashRing[String] = @Data.HashRing::make(replicas=16)
+  ring.add("shard-1", label="shard-1")
+  ring.add("shard-2", label="shard-2")
+  assert_true(ring.get("user:42") is Some(_))
+
+  let provider = @Config.ConfigProvider::from_entries(
+    [("API_KEY", "sk-secret"), ("MAX_BYTES", "2MiB")][:],
+  )
+  let cfg = @Config.Config::redacted("API_KEY").zip(
+    @Config.Config::byte_size("MAX_BYTES"),
+  )
+  match cfg.load(provider) {
+    Ok((secret, sz)) => {
+      assert_eq(secret.to_string(), "<redacted>")
+      assert_eq(sz.to_bytes(), 2L * 1024L * 1024L)
+    }
+    Err(e) => abort("config failed: \{e}")
+  }
+
+  let kv = @Persistence.KeyValueStore::memory()
+  assert_eq(kv.set("wb:status", "ready"), @Concurrent.Outcome::Success(()))
+  let task_out = @Async.Task::make(() => {
+      @Concurrent.Exit::from_outcome(kv.get("wb:status"))
+    })
+    |> @Schedule.retry_task(@Schedule.StepSchedule::recurs(1))
+  assert_eq(task_out.run(), @Concurrent.Exit::ExitSuccess(Some("ready")))
+
   println("workbench: stm_sum=\{sum.val} batches=\{batch_count} ok")
 }

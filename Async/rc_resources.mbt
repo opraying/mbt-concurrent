@@ -28,6 +28,7 @@ priv struct RcSlot[A, E] {
   mut ready_value : A?
   mut ref_count : Int32
   mut idle_since_ms : Int64?
+  mut idle_seq : UInt64
   mut invalidated : Bool
   mut closed : Bool
 }
@@ -47,7 +48,12 @@ pub struct AsyncRcRef[A, E] {
 }
 
 ///|
+/// Canonical Effect-v4 alias for `AsyncRcRef[A, E]`.
+pub type RcRef[A, E] = AsyncRcRef[A, E]
+
+///|
 /// Create an `AsyncRcRef[A, E]` from an async `(acquire, release)` pair.
+#alias(make)
 pub fn[A, E] AsyncRcRef::new(
   acquire : async () -> @Concurrent.Outcome[A, E],
   release : async (A) -> Result[Unit, String],
@@ -308,6 +314,7 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
     ready_value: None,
     ref_count: 1,
     idle_since_ms: None,
+    idle_seq: 0UL,
     invalidated: false,
     closed: false,
   }
@@ -394,17 +401,28 @@ pub struct AsyncRcMap[K, A, E] {
   priv entries : Map[K, RcSlot[A, E]]
   priv acquire : async (K, AsyncScope) -> @Concurrent.Outcome[A, E]
   priv idle_ttl_ms : Int64
+  priv idle_ttl_fn : ((K) -> @Concurrent.Duration)?
+  priv capacity : Int32?
   priv clock : AsyncClock
   priv cleanup_timeout_ms : Int32
   priv mut next_gen : UInt64
+  priv mut next_idle_seq : UInt64
 }
 
 ///|
+/// Canonical Effect-v4 alias for `AsyncRcMap[K, A, E]`.
+pub type RcMap[K, A, E] = AsyncRcMap[K, A, E]
+
+///|
 /// Create a new `AsyncRcMap[K, A, E]` from an async `(acquire, release)` pair.
+/// Supports optional per-key `idle_ttl_fn` and LRU idle `capacity` bounds.
+#alias(make)
 pub fn[K : Eq + Hash, A, E] AsyncRcMap::new(
   acquire : async (K) -> @Concurrent.Outcome[A, E],
   release : async (K, A) -> Result[Unit, String],
   idle_ttl_ms~ : Int64 = 0L,
+  idle_ttl_fn? : (K) -> @Concurrent.Duration,
+  capacity? : Int32,
   clock~ : AsyncClock = AsyncClock::live(),
   cleanup_timeout_ms~ : Int32 = 5000,
 ) -> AsyncRcMap[K, A, E] {
@@ -418,6 +436,8 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::new(
       )
     },
     idle_ttl_ms~,
+    idle_ttl_fn?,
+    capacity?,
     clock~,
     cleanup_timeout_ms~,
   )
@@ -429,6 +449,8 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::new(
 pub fn[K : Eq + Hash, A, E] AsyncRcMap::from_scoped(
   acquire : async (K, AsyncScope) -> @Concurrent.Outcome[A, E],
   idle_ttl_ms~ : Int64 = 0L,
+  idle_ttl_fn? : (K) -> @Concurrent.Duration,
+  capacity? : Int32,
   clock~ : AsyncClock = AsyncClock::live(),
   cleanup_timeout_ms~ : Int32 = 5000,
 ) -> AsyncRcMap[K, A, E] {
@@ -437,9 +459,12 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::from_scoped(
     entries: Map([]),
     acquire,
     idle_ttl_ms: ttl,
+    idle_ttl_fn,
+    capacity,
     clock,
     cleanup_timeout_ms,
     next_gen: 1UL,
+    next_idle_seq: 1UL,
   }
 }
 
@@ -479,6 +504,99 @@ pub fn[K, A, E] AsyncRcMap::keys(self : AsyncRcMap[K, A, E]) -> Array[K] {
 }
 
 ///|
+fn[K, A, E] AsyncRcMap::ttl_for_key(
+  self : AsyncRcMap[K, A, E],
+  key : K,
+) -> Int64? {
+  match self.idle_ttl_fn {
+    Some(f) =>
+      match duration_to_sleep_ms(f(key)) {
+        None => None
+        Some(ms) => Some(if ms < 0L { 0L } else { ms })
+      }
+    None => Some(self.idle_ttl_ms)
+  }
+}
+
+///|
+/// Refresh the idle timestamp and LRU recency of `key` if present and active/idle.
+/// Returns `true` if `key` exists in the map and is not closed/invalidated.
+pub fn[K : Eq + Hash, A, E] AsyncRcMap::touch(
+  self : AsyncRcMap[K, A, E],
+  key : K,
+) -> Bool {
+  match self.entries.get(key) {
+    Some(slot) =>
+      if !slot.closed && !slot.invalidated {
+        let seq = self.next_idle_seq
+        self.next_idle_seq = seq + 1UL
+        slot.idle_seq = seq
+        if slot.ref_count == 0 && slot.ready_value is Some(_) {
+          slot.idle_since_ms = Some(self.clock.now_ms())
+        }
+        true
+      } else {
+        false
+      }
+    None => false
+  }
+}
+
+///|
+async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_over_capacity(
+  self : AsyncRcMap[K, A, E],
+) -> Int32 noraise {
+  let cap = match self.capacity {
+    Some(c) => if c < 0 { 0 } else { c }
+    None => return 0
+  }
+  let mut evicted = 0
+  while self.entries.length() > cap {
+    let mut oldest : (K, RcSlot[A, E], Int64, UInt64)? = None
+    self.entries.each((k, slot) => {
+      if !slot.closed && slot.ref_count == 0 && slot.ready_value is Some(_) {
+        let since = match slot.idle_since_ms {
+          Some(ts) => ts
+          None => 0L
+        }
+        let seq = slot.idle_seq
+        match oldest {
+          None => oldest = Some((k, slot, since, seq))
+          Some((_, _, best_ts, best_seq)) =>
+            if since < best_ts || (since == best_ts && seq < best_seq) {
+              oldest = Some((k, slot, since, seq))
+            }
+        }
+      }
+    })
+    match oldest {
+      None => break
+      Some((k, slot, _, _)) => {
+        match self.entries.get(k) {
+          Some(cur) =>
+            if cur.generation == slot.generation {
+              ignore(self.entries.remove(k))
+            }
+          None => ()
+        }
+        if !slot.closed {
+          slot.closed = true
+          ignore(
+            close_scope_protected(
+              slot.owner_scope,
+              Succeeded,
+              self.cleanup_timeout_ms,
+            ),
+          )
+        }
+        evicted = evicted + 1
+      }
+    }
+  }
+  evicted
+}
+
+///|
 async fn[K : Eq + Hash, A, E] AsyncRcMap::release_entry(
   self : AsyncRcMap[K, A, E],
   key : K,
@@ -489,7 +607,8 @@ async fn[K : Eq + Hash, A, E] AsyncRcMap::release_entry(
   }
   if slot.ref_count == 0 && !slot.closed {
     if slot.ready_value is Some(_) {
-      if slot.invalidated || self.idle_ttl_ms == 0L {
+      let key_ttl = self.ttl_for_key(key)
+      if slot.invalidated || key_ttl == Some(0L) {
         match self.entries.get(key) {
           Some(cur) =>
             if cur.generation == slot.generation {
@@ -510,14 +629,18 @@ async fn[K : Eq + Hash, A, E] AsyncRcMap::release_entry(
         }
       } else {
         slot.idle_since_ms = Some(self.clock.now_ms())
+        let seq = self.next_idle_seq
+        self.next_idle_seq = seq + 1UL
+        slot.idle_seq = seq
+        ignore(self.evict_over_capacity())
       }
     }
   }
 }
 
 ///|
-/// Evict and close all idle entries whose `idle_ttl_ms` has elapsed, physically
-/// removing them from the map so zero entries are retained. Returns the eviction count.
+/// Evict and close all idle entries whose `idle_ttl_ms` (or `idle_ttl_fn`) has elapsed,
+/// physically removing them from the map so zero entries are retained. Returns the eviction count.
 pub async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_expired(
   self : AsyncRcMap[K, A, E],
 ) -> Int32 noraise {
@@ -525,12 +648,12 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_expired(
   let expired : Array[(K, RcSlot[A, E])] = []
   self.entries.each((k, slot) => {
     if !slot.closed && slot.ref_count == 0 && slot.ready_value is Some(_) {
-      match slot.idle_since_ms {
-        Some(since) =>
-          if now - since >= self.idle_ttl_ms {
+      match (slot.idle_since_ms, self.ttl_for_key(k)) {
+        (Some(since), Some(ttl_ms)) =>
+          if now - since >= ttl_ms {
             expired.push((k, slot))
           }
-        None => ()
+        _ => ()
       }
     }
   })
@@ -717,6 +840,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
     ready_value: None,
     ref_count: 1,
     idle_since_ms: None,
+    idle_seq: 0UL,
     invalidated: false,
     closed: false,
   }
@@ -754,6 +878,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
       slot.ready_value = Some(v)
       settled = true
       ignore(slot.deferred.succeed(v))
+      ignore(self.evict_over_capacity())
       if @async.is_being_cancelled() {
         self.release_entry(key, slot)
         return @Concurrent.Outcome::Interrupted(
@@ -817,6 +942,7 @@ pub struct ScopedRef[A, E] {
 
 ///|
 /// Create a `ScopedRef[A, E]` initialized with a pure value `initial` bound to `owner_scope`.
+#alias(make)
 pub fn[A, E] ScopedRef::new(
   owner_scope : AsyncScope,
   initial : A,
@@ -1022,6 +1148,7 @@ pub struct Supervisor {
 
 ///|
 /// Create a new `Supervisor` with optional `on_start` and `on_end` lifecycle hooks.
+#alias(make)
 pub fn Supervisor::new(
   on_start~ : (String) -> Unit = _ => (),
   on_end~ : (String, @Concurrent.ExitStatus) -> Unit = (_, _) => (),

@@ -12,13 +12,13 @@ node scripts/check-mbt-idioms.mjs
 echo "==> 2. moonfmt (tracked MoonBit sources)"
 ./scripts/check-fmt.sh check
 
-echo "==> 3. whole-module 0-warning check (native + js)"
+echo "==> 3. whole-module 0-warning check (native + wasm + js)"
 ./scripts/concurrent-build.sh check
 
-echo "==> 4. package tests (debug: native + js)"
+echo "==> 4. package tests (debug: native + wasm + js)"
 ./scripts/concurrent-build.sh test
 
-echo "==> 5. package tests (release: native + js)"
+echo "==> 5. package tests (release: native + wasm + js)"
 ./scripts/concurrent-build.sh test --release
 
 echo "==> 6. .moonignore packaging check"

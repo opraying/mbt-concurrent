@@ -1,0 +1,17 @@
+// Pure-MoonBit Effect-v4 persistence abstractions: KeyValueStore (in-memory & pluggable),
+// L1+L2 stale-while-revalidate PersistedCache, and durable PersistedQueue (native+wasm+js).
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/deque",
+  "moonbitlang/core/encoding/utf8",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+}
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)

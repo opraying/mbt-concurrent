@@ -179,6 +179,7 @@ pub struct Queue[A, E] {
   priv messages : @deque.Deque[A]
   priv takers : @deque.Deque[QueueTakerWaiter]
   priv offerers : @deque.Deque[QueueOfferWaiter]
+  priv completion_waiters : @deque.Deque[QueueOfferWaiter]
   priv mut state : QueueState[E]
   priv shutdown_cond : @cond_var.Cond
 }
@@ -207,6 +208,7 @@ fn[A, E] Queue::make(strategy : QueueStrategy, capacity : Int32) -> Queue[A, E] 
     messages: @deque.Deque([]),
     takers: @deque.Deque([]),
     offerers: @deque.Deque([]),
+    completion_waiters: @deque.Deque([]),
     state: Open,
     shutdown_cond: @cond_var.Cond(),
   }
@@ -332,11 +334,22 @@ fn[A, E] Queue::wake_offerers(self : Queue[A, E]) -> Unit {
 }
 
 ///|
+fn[A, E] Queue::wake_completion_waiters(self : Queue[A, E]) -> Unit {
+  for i in 0..<self.completion_waiters.length() {
+    let w = self.completion_waiters[i]
+    if !w.cancelled {
+      w.cond.signal()
+    }
+  }
+}
+
+///|
 fn[A, E] Queue::check_closing_to_done(self : Queue[A, E]) -> Unit {
   if self.state is Closing(term) && self.offerers.is_empty() {
     if self.messages.is_empty() {
       self.state = Closed(term)
       self.wake_takers()
+      self.wake_completion_waiters()
       self.shutdown_cond.broadcast()
     } else {
       // Last parked offerer exited while Closing with buffered items remaining:
@@ -380,6 +393,12 @@ pub fn[A, E] Queue::is_full(self : Queue[A, E]) -> Bool {
 ///|
 /// Return `true` when this queue has reached a terminal closed/shutdown state.
 pub fn[A, E] Queue::is_shutdown(self : Queue[A, E]) -> Bool {
+  self.state is Closed(_)
+}
+
+///|
+/// Return `true` when this queue is done (ended and drained, failed and drained, or shut down).
+pub fn[A, E] Queue::is_done(self : Queue[A, E]) -> Bool {
   self.state is Closed(_)
 }
 
@@ -635,6 +654,12 @@ pub fn[A, E] Queue::take_all(self : Queue[A, E]) -> Array[A] {
 }
 
 ///|
+/// Non-blocking clear draining all currently buffered items in FIFO order and waking freed offerers.
+pub fn[A, E] Queue::clear(self : Queue[A, E]) -> Array[A] {
+  self.take_all()
+}
+
+///|
 /// Non-blocking drain of up to `max` currently buffered items in FIFO order, waking freed offerers.
 pub fn[A, E] Queue::take_up_to(self : Queue[A, E], max : Int32) -> Array[A] {
   if max <= 0 {
@@ -804,6 +829,19 @@ pub async fn[A, E] Queue::take_between(
 }
 
 ///|
+/// Suspend cancellably until exactly `n` items are collected, or until the queue
+/// ends/fails/shuts down (returning any partial items collected or the terminal `QueueItem`).
+pub async fn[A, E] Queue::take_n(
+  self : Queue[A, E],
+  n : Int32,
+) -> QueueItem[Array[A], E] noraise {
+  if n <= 0 {
+    return QueueItem::Value([])
+  }
+  self.take_between(n, n)
+}
+
+///|
 fn[A, E] Queue::begin_close(
   self : Queue[A, E],
   term : QueueTerminal[E],
@@ -814,6 +852,7 @@ fn[A, E] Queue::begin_close(
   if self.messages.is_empty() && self.offerers.is_empty() {
     self.state = Closed(term)
     self.wake_takers()
+    self.wake_completion_waiters()
     self.shutdown_cond.broadcast()
   } else {
     self.state = Closing(term)
@@ -856,6 +895,7 @@ pub fn[A, E] Queue::shutdown(self : Queue[A, E]) -> Bool {
   self.state = Closed(TerminalShutdown)
   self.wake_offerers()
   self.wake_takers()
+  self.wake_completion_waiters()
   self.shutdown_cond.broadcast()
   true
 }
@@ -869,6 +909,38 @@ pub async fn[A, E] Queue::await_shutdown(self : Queue[A, E]) -> Bool noraise {
       return true
     }
     let w = @async.handle_cancellation(() => self.shutdown_cond.wait()) catch {
+      _ => None
+    }
+    if w is None {
+      return false
+    }
+  }
+}
+
+///|
+/// Suspend cancellably until this queue is done (ended and drained, failed and drained,
+/// or shut down), physically removing cancelled waiters via `defer` for zero leak retention.
+/// Returns `true` once completed, or `false` if cancelled while waiting.
+pub async fn[A, E] Queue::await_completion(self : Queue[A, E]) -> Bool noraise {
+  if self.is_done() {
+    return true
+  }
+  let wid = next_waiter_id()
+  let waiter : QueueOfferWaiter = {
+    id: wid,
+    cond: @cond_var.Cond(),
+    cancelled: false,
+  }
+  self.completion_waiters.push_back(waiter)
+  defer {
+    waiter.cancelled = true
+    remove_offer_waiter(self.completion_waiters, wid)
+  }
+  for ;; {
+    if self.is_done() {
+      return true
+    }
+    let w = @async.handle_cancellation(() => waiter.cond.wait()) catch {
       _ => None
     }
     if w is None {
@@ -997,6 +1069,12 @@ pub fn[A, E] Dequeue::take_all(self : Dequeue[A, E]) -> Array[A] {
 }
 
 ///|
+/// Non-blocking clear draining all buffered items through this `Dequeue[A, E]` view.
+pub fn[A, E] Dequeue::clear(self : Dequeue[A, E]) -> Array[A] {
+  self.queue.clear()
+}
+
+///|
 /// Non-blocking drain of up to `max` buffered items through this read-only `Dequeue[A, E]` view.
 pub fn[A, E] Dequeue::take_up_to(self : Dequeue[A, E], max : Int32) -> Array[A] {
   self.queue.take_up_to(max)
@@ -1010,6 +1088,16 @@ pub async fn[A, E] Dequeue::take_between(
   max : Int32,
 ) -> QueueItem[Array[A], E] noraise {
   self.queue.take_between(min, max)
+}
+
+///|
+/// Suspend cancellably to take `n` items (or partial/terminal on end/fail/shutdown)
+/// through this `Dequeue[A, E]` view.
+pub async fn[A, E] Dequeue::take_n(
+  self : Dequeue[A, E],
+  n : Int32,
+) -> QueueItem[Array[A], E] noraise {
+  self.queue.take_n(n)
 }
 
 ///|
@@ -1027,9 +1115,23 @@ pub async fn[A, E] Dequeue::await_shutdown(
 }
 
 ///|
+/// Await completion (ended/failed and drained, or shut down) of the underlying queue.
+pub async fn[A, E] Dequeue::await_completion(
+  self : Dequeue[A, E],
+) -> Bool noraise {
+  self.queue.await_completion()
+}
+
+///|
 /// Return `true` if the underlying queue is shut down.
 pub fn[A, E] Dequeue::is_shutdown(self : Dequeue[A, E]) -> Bool {
   self.queue.is_shutdown()
+}
+
+///|
+/// Return `true` if the underlying queue is done (ended/failed and drained, or shut down).
+pub fn[A, E] Dequeue::is_done(self : Dequeue[A, E]) -> Bool {
+  self.queue.is_done()
 }
 
 ///|
@@ -1146,6 +1248,10 @@ pub struct BackpressurePubSub[A] {
   priv mut closed : Bool
   priv shutdown_cond : @cond_var.Cond
 }
+
+///|
+/// Canonical Effect-v4 alias for `BackpressurePubSub[A]`.
+pub type PubSub[A] = BackpressurePubSub[A]
 
 ///|
 /// Active subscription handle returned by `BackpressurePubSub::subscribe` or `subscribe_scoped`.

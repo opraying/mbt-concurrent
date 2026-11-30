@@ -20,6 +20,7 @@ pub struct MemoMap {
 
 ///|
 /// Create a new empty `MemoMap`.
+#alias(make)
 pub fn MemoMap::new() -> MemoMap {
   { entries: Map([]), build_count_val: 0, }
 }
@@ -251,6 +252,8 @@ pub fn[S, E] Layer::sync_outcome(
 
 ///|
 /// Construct an async `Layer[E]` that builds service `S` from the incoming `Context`.
+#alias(make)
+#alias(effect)
 pub fn[S, E] Layer::from_async(
   tag : ServiceTag[S],
   build : async (Context) -> @Concurrent.Outcome[S, E],
@@ -482,6 +485,291 @@ pub fn[E] Layer::fresh(self : Layer[E]) -> Layer[E] {
     let fresh_memo = MemoMap::new()
     fresh_memo.get_or_build(self, input, scope)
   })
+}
+
+///|
+fn[E] cause_exit_status(cause : @Concurrent.Cause[E]) -> @Concurrent.ExitStatus {
+  let out : @Concurrent.Outcome[Unit, E] = @Concurrent.Outcome::from_cause(
+    cause,
+  )
+  out.exit_status()
+}
+
+///|
+async fn close_scope_protected(
+  scope : @Async.AsyncScope,
+  exit : @Concurrent.ExitStatus,
+  cleanup_timeout_ms : Int32,
+) -> Array[@Concurrent.CleanupFailure] noraise {
+  @async.protect_from_cancel(() => {
+    scope.close_sequential(exit, cleanup_timeout_ms)
+  }) catch {
+    err =>
+      [
+        {
+          resource: "AsyncScope",
+          message: "protected scope close raised: \{@debug.to_string(err)}",
+          timed_out: false,
+        },
+      ]
+  }
+}
+
+///|
+/// Dynamically construct an inner `Layer[E]` from the input `Context` and build it
+/// inside the same `@Async.AsyncScope` and `MemoMap`.
+pub fn[E] Layer::unwrap(
+  build_layer : async (Context) -> @Concurrent.Outcome[Layer[E], E],
+) -> Layer[E] {
+  make_layer((input, scope, memo) => {
+    if @async.is_being_cancelled() {
+      return @Concurrent.Exit::ExitFailure(
+        @Concurrent.Cause::interrupt(
+          UserRequested("Layer::unwrap cancelled before start"),
+        ),
+      )
+    }
+    let out = match
+      (@async.handle_cancellation(() => build_layer(input)) catch {
+        err =>
+          Some(
+            @Concurrent.Outcome::Defect({
+              message: "Layer::unwrap raised: \{@debug.to_string(err)}",
+              location: "Layer::unwrap",
+            }),
+          )
+      }) {
+      Some(o) => o
+      None =>
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("Layer::unwrap cancelled"),
+        )
+    }
+    match @Concurrent.Exit::from_outcome(out) {
+      ExitSuccess(inner_layer) => memo.get_or_build(inner_layer, input, scope)
+      ExitFailure(cause) => @Concurrent.Exit::ExitFailure(cause)
+    }
+  })
+}
+
+///|
+/// Observe the successfully built `Context` of this `Layer` with an async callback
+/// without modifying the output `Context`. Does not run if the layer fails.
+pub fn[E] Layer::tap(self : Layer[E], f : async (Context) -> Unit) -> Layer[E] {
+  make_layer((input, scope, memo) => {
+    match memo.get_or_build(self, input, scope) {
+      ExitFailure(cause) => @Concurrent.Exit::ExitFailure(cause)
+      ExitSuccess(ctx) => {
+        if @async.is_being_cancelled() {
+          return @Concurrent.Exit::ExitFailure(
+            @Concurrent.Cause::interrupt(
+              UserRequested("Layer::tap cancelled before callback"),
+            ),
+          )
+        }
+        match
+          (@async.handle_cancellation(() => {
+            f(ctx)
+            @Concurrent.Exit::ExitSuccess(ctx)
+          }) catch {
+            err =>
+              Some(
+                @Concurrent.Exit::ExitFailure(
+                  @Concurrent.Cause::die({
+                    message: "Layer::tap callback raised: \{@debug.to_string(err)}",
+                    location: "Layer::tap",
+                  }),
+                ),
+              )
+          }) {
+          Some(ex) => ex
+          None =>
+            @Concurrent.Exit::ExitFailure(
+              @Concurrent.Cause::interrupt(
+                UserRequested("Layer::tap callback cancelled"),
+              ),
+            )
+        }
+      }
+    }
+  })
+}
+
+///|
+/// Observe a build failure `@Concurrent.Cause[E]` with an async callback without altering
+/// the failure exit. Does not run if the layer succeeds.
+pub fn[E] Layer::tap_error(
+  self : Layer[E],
+  f : async (@Concurrent.Cause[E]) -> Unit,
+) -> Layer[E] {
+  make_layer((input, scope, memo) => {
+    match memo.get_or_build(self, input, scope) {
+      ExitSuccess(ctx) => @Concurrent.Exit::ExitSuccess(ctx)
+      ExitFailure(cause) => {
+        let _ = @async.handle_cancellation(() => f(cause)) catch { _ => None }
+        @Concurrent.Exit::ExitFailure(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Retry failed builds of this `Layer[E]` according to `schedule`, closing any partially
+/// acquired child `@Async.AsyncScope` between attempts via protected LIFO teardown so
+/// zero resources leak. Defects and external interruptions are never retried.
+pub fn[E, Out] Layer::retry(
+  self : Layer[E],
+  schedule : @Schedule.StepSchedule[Out, E],
+  clock? : @Async.AsyncClock,
+) -> Layer[E] {
+  make_layer((input, scope, _memo) => {
+    let clk = match clock {
+      Some(c) => c
+      None => @Async.AsyncClock::live()
+    }
+    let driver = schedule.to_driver()
+    for ;; {
+      if @async.is_being_cancelled() {
+        return @Concurrent.Exit::ExitFailure(
+          @Concurrent.Cause::interrupt(
+            UserRequested("Layer::retry cancelled before attempt"),
+          ),
+        )
+      }
+      let child_scope = match scope.fork() {
+        Ok(c) => c
+        Err(msg) =>
+          return @Concurrent.Exit::ExitFailure(
+            @Concurrent.Cause::die({
+              message: "Layer::retry failed to fork child scope: \{msg}",
+              location: "Layer::retry",
+            }),
+          )
+      }
+      let attempt_memo = MemoMap::new()
+      match attempt_memo.get_or_build(self, input, child_scope) {
+        ExitSuccess(ctx) => return @Concurrent.Exit::ExitSuccess(ctx)
+        ExitFailure(cause) => {
+          let cfs = close_scope_protected(
+            child_scope,
+            cause_exit_status(cause),
+            5000,
+          )
+          let mut full_cause = cause
+          for cf in cfs {
+            full_cause = full_cause.append_reason(Cleanup(cf))
+          }
+          if full_cause.has_interrupt() || !full_cause.all_defects().is_empty() {
+            return @Concurrent.Exit::ExitFailure(full_cause)
+          }
+          match full_cause.first_failure() {
+            None => return @Concurrent.Exit::ExitFailure(full_cause)
+            Some(err) => {
+              if @async.is_being_cancelled() {
+                return @Concurrent.Exit::ExitFailure(
+                  @Concurrent.Cause::interrupt(
+                    UserRequested("Layer::retry cancelled before step"),
+                  ),
+                )
+              }
+              match driver.step(clk.now_ms(), err) {
+                Continue(_, delay_ms) => {
+                  if @async.is_being_cancelled() {
+                    return @Concurrent.Exit::ExitFailure(
+                      @Concurrent.Cause::interrupt(
+                        UserRequested("Layer::retry cancelled before backoff"),
+                      ),
+                    )
+                  }
+                  if delay_ms > 0L {
+                    if !clk.sleep_ms(delay_ms) || @async.is_being_cancelled() {
+                      return @Concurrent.Exit::ExitFailure(
+                        @Concurrent.Cause::interrupt(
+                          UserRequested("Layer::retry cancelled during backoff"),
+                        ),
+                      )
+                    }
+                  }
+                }
+                Done(_) => return @Concurrent.Exit::ExitFailure(full_cause)
+              }
+            }
+          }
+        }
+      }
+    }
+  })
+}
+
+///|
+/// Eagerly build this `Layer[E]` into `scope` and return a lightweight `Layer[E]`
+/// backed by `Layer::from_context` that serves the memoized `Context` without rebuilding.
+pub async fn[E] Layer::memoize(
+  self : Layer[E],
+  scope : @Async.AsyncScope,
+  memo? : MemoMap,
+  input? : Context,
+) -> @Concurrent.Exit[Layer[E], E] noraise {
+  match self.build_scoped(scope, memo?, input?) {
+    ExitFailure(cause) => @Concurrent.Exit::ExitFailure(cause)
+    ExitSuccess(ctx) =>
+      @Concurrent.Exit::ExitSuccess(
+        Layer::from_context((_in, _s) => @Concurrent.Outcome::Success(ctx)),
+      )
+  }
+}
+
+///|
+/// Build this `Layer[E]` in a managed `@Async.AsyncScope`, suspend until externally
+/// cancelled, and then run reverse LIFO teardown cleanly before settling.
+pub async fn[E] Layer::launch(
+  self : Layer[E],
+  cleanup_timeout_ms? : Int32,
+  memo? : MemoMap,
+) -> @Concurrent.Exit[Unit, E] noraise {
+  let timeout_ms = cleanup_timeout_ms.unwrap_or(5000)
+  if @async.is_being_cancelled() {
+    return @Concurrent.Exit::ExitFailure(
+      @Concurrent.Cause::interrupt(
+        UserRequested("Layer::launch cancelled before start"),
+      ),
+    )
+  }
+  let scope = @Async.AsyncScope::new()
+  match self.build_scoped(scope, memo?) {
+    ExitFailure(cause) => {
+      let cfs = close_scope_protected(
+        scope,
+        cause_exit_status(cause),
+        timeout_ms,
+      )
+      let mut full = cause
+      for cf in cfs {
+        full = full.append_reason(Cleanup(cf))
+      }
+      @Concurrent.Exit::ExitFailure(full)
+    }
+    ExitSuccess(_ctx) => {
+      let hold : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+      if !@async.is_being_cancelled() {
+        let _ = @async.handle_cancellation(() => hold.wait()) catch {
+          _ => None
+        }
+      }
+      let cfs = close_scope_protected(
+        scope,
+        Interrupted(UserRequested("Layer::launch cancelled")),
+        timeout_ms,
+      )
+      let mut cause : @Concurrent.Cause[E] = @Concurrent.Cause::interrupt(
+        UserRequested("Layer::launch cancelled"),
+      )
+      for cf in cfs {
+        cause = cause.append_reason(Cleanup(cf))
+      }
+      @Concurrent.Exit::ExitFailure(cause)
+    }
+  }
 }
 
 ///|

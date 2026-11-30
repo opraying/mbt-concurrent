@@ -139,6 +139,69 @@ pub fn LogEntry::to_json_line(self : LogEntry) -> String {
 }
 
 ///|
+fn write_logfmt_value(sb : StringBuilder, value : String) -> Unit {
+  let mut needs_quote = value.is_empty()
+  if !needs_quote {
+    for ch in value {
+      if ch == ' ' ||
+        ch == '\t' ||
+        ch == '\n' ||
+        ch == '\r' ||
+        ch == '=' ||
+        ch == '"' ||
+        ch == '\\' {
+        needs_quote = true
+        break
+      }
+    }
+  }
+  if !needs_quote {
+    sb.write_string(value)
+    return
+  }
+  sb.write_char('"')
+  for ch in value {
+    match ch {
+      '\\' => sb.write_string("\\\\")
+      '"' => sb.write_string("\\\"")
+      '\n' => sb.write_string("\\n")
+      '\r' => sb.write_string("\\r")
+      '\t' => sb.write_string("\\t")
+      _ => sb.write_char(ch)
+    }
+  }
+  sb.write_char('"')
+}
+
+///|
+/// Serialize this `LogEntry` as a single `logfmt` (`key=value`) line with proper quoting and escaping.
+pub fn LogEntry::to_logfmt_line(self : LogEntry) -> String {
+  let sb = StringBuilder()
+  sb.write_string("ts=")
+  sb.write_string(self.timestamp_ms.to_string())
+  sb.write_string(" level=")
+  sb.write_string(self.level.as_str())
+  sb.write_string(" msg=")
+  write_logfmt_value(sb, self.message)
+  if self.trace_id is Some(tid) {
+    sb.write_string(" trace_id=")
+    write_logfmt_value(sb, tid)
+  }
+  if self.span_id is Some(sid) {
+    sb.write_string(" span_id=")
+    write_logfmt_value(sb, sid)
+  }
+  for pair in self.annotations {
+    let (k, v) = pair
+    sb.write_char(' ')
+    sb.write_string(k)
+    sb.write_char('=')
+    write_logfmt_value(sb, v)
+  }
+  sb.to_string()
+}
+
+///|
 /// Bounded ring-buffer sink backing `Logger::in_memory`.
 /// Strictly bounds retained entries to `max_entries` using O(1) `@deque.Deque` eviction.
 pub struct InMemoryLogSink {
@@ -207,6 +270,7 @@ pub struct Logger {
 
 ///|
 /// Construct a custom `Logger` from an entry sink function and optional clock.
+#alias(make)
 pub fn Logger::new(
   emit : (LogEntry) -> Unit,
   clock? : @Concurrent.Clock,
@@ -241,6 +305,15 @@ pub fn Logger::json_lines(
 }
 
 ///|
+/// Create a structured `logfmt` logger emitting one `key=value` line per entry.
+pub fn Logger::logfmt(
+  sink : (String) -> Unit,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  Logger::new(entry => sink(entry.to_logfmt_line()), clock?)
+}
+
+///|
 /// Create a strictly bounded in-memory ring-buffer logger paired with its readable `InMemoryLogSink`.
 /// Retains at most `max_entries` (default `1024`) newest entries in O(1) per log call.
 pub fn Logger::in_memory(
@@ -258,6 +331,21 @@ pub fn Logger::filter_min_level(self : Logger, min_level : LogLevel) -> Logger {
   let inner = self.emit
   {
     emit: entry => if entry.level.is_enabled(min_level) { inner(entry) },
+    clock: self.clock,
+    base_annotations: self.base_annotations.copy(),
+  }
+}
+
+///|
+/// Return a new `Logger` whose minimum severity threshold is read dynamically
+/// from `level_ref` on every emitted log entry, allowing live runtime threshold updates.
+pub fn Logger::dynamic_min_level(
+  self : Logger,
+  level_ref : Ref[LogLevel],
+) -> Logger {
+  let inner = self.emit
+  {
+    emit: entry => if entry.level.is_enabled(level_ref.val) { inner(entry) },
     clock: self.clock,
     base_annotations: self.base_annotations.copy(),
   }

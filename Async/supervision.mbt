@@ -13,6 +13,7 @@ pub struct FiberHandle[A, E] {
 
 ///|
 /// Create a new empty `FiberHandle[A, E]`.
+#alias(make)
 pub fn[A, E] FiberHandle::new() -> FiberHandle[A, E] {
   {
     current_task: None,
@@ -137,6 +138,7 @@ pub struct FiberMap[K, A, E] {
 
 ///|
 /// Create a new empty `FiberMap[K, A, E]`.
+#alias(make)
 pub fn[K : Eq + Hash, A, E] FiberMap::new() -> FiberMap[K, A, E] {
   { tasks: Map([]), next_gen: 1UL, in_flight: 0, empty_cond: @cond_var.Cond(), }
 }
@@ -287,6 +289,7 @@ pub struct FiberSet[A, E] {
 
 ///|
 /// Create a new empty `FiberSet[A, E]`.
+#alias(make)
 pub fn[A, E] FiberSet::new() -> FiberSet[A, E] {
   { tasks: Map([]), next_id: 1UL, in_flight: 0, empty_cond: @cond_var.Cond(), }
 }

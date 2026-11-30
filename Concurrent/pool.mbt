@@ -32,6 +32,7 @@ pub struct Pool[A] {
 
 ///|
 /// Create a new bounded resource pool with `capacity >= 1`.
+#alias(make)
 pub fn[A] Pool::new(
   capacity : Int32,
   create : () -> Result[A, String],
@@ -167,6 +168,7 @@ pub struct RcMap[K, A] {
 
 ///|
 /// Create a new `RcMap[K, A]` using `clock` for idle TTL expiration.
+#alias(make)
 pub fn[K : Eq + Hash, A] RcMap::new(
   clock : Clock,
   idle_ttl_ms : Int64,

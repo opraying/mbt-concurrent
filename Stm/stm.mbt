@@ -24,6 +24,7 @@ pub struct TxRef[T] {
 
 ///|
 /// Create a new `TxRef[T]` initialized with `initial`.
+#alias(make)
 pub fn[T] TxRef::new(initial : T) -> TxRef[T] {
   let id = next_tx_ref_id.val
   next_tx_ref_id.val = id + 1UL
@@ -35,6 +36,71 @@ pub fn[T] TxRef::new(initial : T) -> TxRef[T] {
     waiters: Map([]),
     on_waiters_empty: None,
   }
+}
+
+///|
+/// Read this `TxRef[T]` within `tx`, returning the staged value if written or
+/// recording an optimistic read version.
+pub fn[T] TxRef::get(self : TxRef[T], tx : TxJournal) -> T {
+  tx.get(self)
+}
+
+///|
+/// Stage a write of `value` to this `TxRef[T]` within `tx`.
+pub fn[T] TxRef::set(self : TxRef[T], tx : TxJournal, value : T) -> Unit {
+  tx.set(self, value)
+}
+
+///|
+/// Transform the value of this `TxRef[T]` within `tx` using `f`.
+pub fn[T] TxRef::update(self : TxRef[T], tx : TxJournal, f : (T) -> T) -> Unit {
+  let next = f(tx.get(self))
+  tx.set(self, next)
+}
+
+///|
+/// Transform the value of this `TxRef[T]` within `tx` using `f` and return the new value.
+pub fn[T] TxRef::update_and_get(
+  self : TxRef[T],
+  tx : TxJournal,
+  f : (T) -> T,
+) -> T {
+  let next = f(tx.get(self))
+  tx.set(self, next)
+  next
+}
+
+///|
+/// Replace the value of this `TxRef[T]` with `value` within `tx` and return the previous value.
+pub fn[T] TxRef::get_and_set(self : TxRef[T], tx : TxJournal, value : T) -> T {
+  let prev = tx.get(self)
+  tx.set(self, value)
+  prev
+}
+
+///|
+/// Transform the value of this `TxRef[T]` within `tx` using `f` and return the previous value.
+pub fn[T] TxRef::get_and_update(
+  self : TxRef[T],
+  tx : TxJournal,
+  f : (T) -> T,
+) -> T {
+  let prev = tx.get(self)
+  tx.set(self, f(prev))
+  prev
+}
+
+///|
+/// Atomically compute `(result, next_value)` from the current value in `tx`,
+/// stage `next_value`, and return `result`.
+pub fn[T, B] TxRef::modify(
+  self : TxRef[T],
+  tx : TxJournal,
+  f : (T) -> (B, T),
+) -> B {
+  let (out, next) = f(tx.get(self))
+  tx.set(self, next)
+  out
 }
 
 ///|
@@ -291,6 +357,28 @@ pub impl[A : @debug.Debug] Show for TxStatus[A] with fn output(self, logger) {
 pub extend TxStatus with Show::{output}
 
 ///|
+/// Typed outcome of an optimistic STM transaction supporting domain errors `E`
+/// that cleanly roll back all speculative writes without committing.
+#derive(Eq, @debug.Debug)
+pub(all) enum TxOutcome[A, E] {
+  Committed(A)
+  Failed(E)
+  Conflict
+  Retry
+}
+
+///|
+pub impl[A : @debug.Debug, E : @debug.Debug] Show for TxOutcome[A, E] with fn output(
+  self,
+  logger,
+) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend TxOutcome with Show::{output}
+
+///|
 /// Change-subscription handle capturing every `TxRef` read during a retried or
 /// conflicted transaction attempt. Used by `Async::atomically` to suspend fibers
 /// without busy-polling until any read `TxRef` commits a new version.
@@ -522,6 +610,157 @@ pub fn[A] run_tx_watch(body : (TxJournal) -> A) -> (TxStatus[A], RetryWatch) {
 }
 
 ///|
+fn[A, E] exec_tx_journal_typed(
+  journal : TxJournal,
+  body : (TxJournal) -> Result[A, E],
+) -> (TxOutcome[A, E], RetryWatch) {
+  active_tx_stack.push(journal)
+  let mut cleaned = false
+  let cleanup_now = () => {
+    if !cleaned {
+      cleaned = true
+      ignore(active_tx_stack.pop())
+      for c in journal.cleanups {
+        (c.cleanup)()
+      }
+    }
+  }
+  defer cleanup_now()
+  let result = body(journal)
+  let mut notify_top_level = false
+  let outcome : TxOutcome[A, E] = if journal.retry_requested {
+    Retry
+  } else {
+    match result {
+      Err(err) => Failed(err)
+      Ok(val) =>
+        if journal.aborted {
+          Conflict
+        } else {
+          let mut conflict = false
+          for r in journal.reads {
+            if !(r.validate)() {
+              conflict = true
+              break
+            }
+          }
+          if conflict {
+            Conflict
+          } else {
+            match journal.parent {
+              Some(parent_tx) => {
+                parent_tx.merge_reads_from(journal.reads)
+                for w in journal.writes {
+                  (w.merge_into)(parent_tx)
+                }
+                Committed(val)
+              }
+              None => {
+                for w in journal.writes {
+                  (w.apply)()
+                }
+                notify_top_level = true
+                Committed(val)
+              }
+            }
+          }
+        }
+    }
+  }
+  if notify_top_level {
+    cleanup_now()
+    for w in journal.writes {
+      (w.notify)()
+    }
+  }
+  let registrars : Array[(() -> Unit) -> () -> Unit] = []
+  match outcome {
+    Retry | Conflict =>
+      for r in journal.reads {
+        registrars.push(r.register_waiter)
+      }
+    _ => ()
+  }
+  (outcome, { registrars, })
+}
+
+///|
+/// Execute an optimistic STM transaction with a typed domain error `E`, returning
+/// both `TxOutcome[A, E]` and a `RetryWatch`. Returning `Err(e)` rolls back all
+/// speculative writes cleanly unless `tx.retry_tx()` was requested (in which case
+/// `Retry` takes precedence).
+pub fn[A, E] run_tx_typed_watch(
+  body : (TxJournal) -> Result[A, E],
+) -> (TxOutcome[A, E], RetryWatch) {
+  let parent : TxJournal? = if active_tx_stack.is_empty() {
+    None
+  } else {
+    Some(active_tx_stack[active_tx_stack.length() - 1])
+  }
+  let journal = TxJournal::new_with_parent(parent)
+  exec_tx_journal_typed(journal, body)
+}
+
+///|
+/// Execute an optimistic STM transaction with a typed domain error `E`.
+/// Returning `Err(e)` rolls back all speculative writes cleanly unless `tx.retry_tx()`
+/// was requested (in which case `Retry` takes precedence).
+pub fn[A, E] run_tx_typed(
+  body : (TxJournal) -> Result[A, E],
+) -> TxOutcome[A, E] {
+  run_tx_typed_watch(body).0
+}
+
+///|
+/// Execute typed transactional choice returning both `TxOutcome[A, E]` and a
+/// `RetryWatch`: runs `left` in a nested savepoint; if `left` requests `Retry`,
+/// rolls back `left` cleanly and runs `right` (validating both branches' read sets).
+/// Typed `Failed(e)` from `left` rolls back and short-circuits without running `right`.
+pub fn[A, E] or_else_typed_watch(
+  left : (TxJournal) -> Result[A, E],
+  right : (TxJournal) -> Result[A, E],
+) -> (TxOutcome[A, E], RetryWatch) {
+  let parent : TxJournal? = if active_tx_stack.is_empty() {
+    None
+  } else {
+    Some(active_tx_stack[active_tx_stack.length() - 1])
+  }
+  let left_journal = TxJournal::new_with_parent(parent)
+  let (left_outcome, left_watch) = exec_tx_journal_typed(left_journal, left)
+  match left_outcome {
+    Retry => {
+      let right_journal = TxJournal::new_with_parent(parent)
+      right_journal.merge_reads_from(left_journal.reads)
+      let (right_outcome, right_watch) = exec_tx_journal_typed(
+        right_journal, right,
+      )
+      match right_outcome {
+        Committed(v) => (Committed(v), right_watch)
+        Failed(e) => (Failed(e), right_watch)
+        Conflict => (Conflict, right_watch)
+        Retry => {
+          if parent is Some(parent_tx) {
+            parent_tx.merge_reads_from(right_journal.reads)
+          }
+          (Retry, right_watch)
+        }
+      }
+    }
+    other => (other, left_watch)
+  }
+}
+
+///|
+/// Execute typed transactional choice: runs `left` in a nested savepoint; if `left`
+/// requests `Retry`, rolls back `left` and runs `right`.
+pub fn[A, E] or_else_typed(
+  left : (TxJournal) -> Result[A, E],
+  right : (TxJournal) -> Result[A, E],
+) -> TxOutcome[A, E] {
+  or_else_typed_watch(left, right).0
+}
+
+///|
 /// Execute an independent top-level STM transaction outside any active ambient
 /// transaction (useful for simulating concurrent writers and optimistic conflict tests).
 pub fn[A] run_tx_isolated(body : (TxJournal) -> A) -> TxStatus[A] {
@@ -700,10 +939,12 @@ pub struct TxQueue[A] {
   priv strategy : TxQueueStrategy
   priv items : TxRef[QueueBuf[A]]
   priv shutdown_ref : TxRef[Bool]
+  priv ended_ref : TxRef[Bool]
 }
 
 ///|
 /// Create a new bounded `TxQueue[A]` with `capacity >= 1`.
+#alias(make)
 pub fn[A] TxQueue::new(capacity : Int32) -> TxQueue[A] {
   let cap = if capacity <= 0 { 1 } else { capacity }
   {
@@ -711,6 +952,7 @@ pub fn[A] TxQueue::new(capacity : Int32) -> TxQueue[A] {
     strategy: Bounded,
     items: TxRef::new(QueueBuf::empty()),
     shutdown_ref: TxRef::new(false),
+    ended_ref: TxRef::new(false),
   }
 }
 
@@ -722,6 +964,7 @@ pub fn[A] TxQueue::unbounded() -> TxQueue[A] {
     strategy: Unbounded,
     items: TxRef::new(QueueBuf::empty()),
     shutdown_ref: TxRef::new(false),
+    ended_ref: TxRef::new(false),
   }
 }
 
@@ -735,6 +978,7 @@ pub fn[A] TxQueue::dropping(capacity : Int32) -> TxQueue[A] {
     strategy: Dropping,
     items: TxRef::new(QueueBuf::empty()),
     shutdown_ref: TxRef::new(false),
+    ended_ref: TxRef::new(false),
   }
 }
 
@@ -748,6 +992,7 @@ pub fn[A] TxQueue::sliding(capacity : Int32) -> TxQueue[A] {
     strategy: Sliding,
     items: TxRef::new(QueueBuf::empty()),
     shutdown_ref: TxRef::new(false),
+    ended_ref: TxRef::new(false),
   }
 }
 
@@ -779,10 +1024,33 @@ pub fn[A] TxQueue::is_shutdown(self : TxQueue[A], tx : TxJournal) -> Bool {
 }
 
 ///|
+/// Gracefully end `self` transactionally: stops accepting new offers while allowing
+/// already-buffered items to drain before takes return `None` without retrying.
+/// Returns `true` if this call transitioned the queue to ended, or `false` if already ended/shut down.
+pub fn[A] TxQueue::end(self : TxQueue[A], tx : TxJournal) -> Bool {
+  if tx.get(self.ended_ref) || tx.get(self.shutdown_ref) {
+    return false
+  }
+  tx.set(self.ended_ref, true)
+  true
+}
+
+///|
+/// Return `true` when `self` has been shut down or has been gracefully ended and
+/// completely drained in `tx`.
+pub fn[A] TxQueue::is_done(self : TxQueue[A], tx : TxJournal) -> Bool {
+  if tx.get(self.shutdown_ref) {
+    return true
+  }
+  tx.get(self.ended_ref) && tx.get(self.items).size == 0
+}
+
+///|
 /// Transactionally shut down `self`, clearing queued items so further offers
 /// return `false` and takes return `None` without retrying.
 pub fn[A] TxQueue::shutdown(self : TxQueue[A], tx : TxJournal) -> Unit {
   tx.set(self.shutdown_ref, true)
+  tx.set(self.ended_ref, true)
   tx.set(self.items, QueueBuf::empty())
 }
 
@@ -794,10 +1062,10 @@ pub fn[A] TxQueue::peek(self : TxQueue[A], tx : TxJournal) -> A? {
 
 ///|
 /// Offer one item into the queue according to its strategy.
-/// Returns `false` if the queue is shut down or drops the item; on a full
+/// Returns `false` if the queue is ended, shut down, or drops the item; on a full
 /// bounded queue, calls `tx.retry_tx()` and returns `false`.
 pub fn[A] TxQueue::offer(self : TxQueue[A], tx : TxJournal, item : A) -> Bool {
-  if tx.get(self.shutdown_ref) {
+  if tx.get(self.shutdown_ref) || tx.get(self.ended_ref) {
     return false
   }
   let cur = tx.get(self.items)
@@ -838,14 +1106,14 @@ pub fn[A] TxQueue::offer(self : TxQueue[A], tx : TxJournal, item : A) -> Bool {
 
 ///|
 /// Non-retrying offer: enqueues `item` if accepted by the queue strategy and
-/// returns `true`, or returns `false` without calling `tx.retry_tx()` when full
-/// or shut down.
+/// returns `true`, or returns `false` without calling `tx.retry_tx()` when full,
+/// ended, or shut down.
 pub fn[A] TxQueue::try_offer(
   self : TxQueue[A],
   tx : TxJournal,
   item : A,
 ) -> Bool {
-  if tx.get(self.shutdown_ref) {
+  if tx.get(self.shutdown_ref) || tx.get(self.ended_ref) {
     return false
   }
   let cur = tx.get(self.items)
@@ -885,7 +1153,7 @@ pub fn[A] TxQueue::offer_all(
   tx : TxJournal,
   items : ArrayView[A],
 ) -> Bool {
-  if tx.get(self.shutdown_ref) {
+  if tx.get(self.shutdown_ref) || tx.get(self.ended_ref) {
     return false
   }
   if items.is_empty() {
@@ -942,7 +1210,7 @@ pub fn[A] TxQueue::offer_all(
 ///|
 /// Take the front item from the queue in amortized O(1) time.
 /// Calls `tx.retry_tx()` and returns `None` if empty and open; returns `None`
-/// without retrying if the queue is shut down.
+/// without retrying if the queue is ended or shut down.
 pub fn[A] TxQueue::take(self : TxQueue[A], tx : TxJournal) -> A? {
   let cur = tx.get(self.items)
   match cur.pop_front() {
@@ -951,11 +1219,25 @@ pub fn[A] TxQueue::take(self : TxQueue[A], tx : TxJournal) -> A? {
       Some(first)
     }
     None => {
-      if !tx.get(self.shutdown_ref) {
+      if !tx.get(self.shutdown_ref) && !tx.get(self.ended_ref) {
         tx.retry_tx()
       }
       None
     }
+  }
+}
+
+///|
+/// Non-blocking take: removes and returns the front item if available, or returns
+/// `None` without calling `tx.retry_tx()` when empty.
+pub fn[A] TxQueue::poll(self : TxQueue[A], tx : TxJournal) -> A? {
+  let cur = tx.get(self.items)
+  match cur.pop_front() {
+    Some((first, rest)) => {
+      tx.set(self.items, rest)
+      Some(first)
+    }
+    None => None
   }
 }
 
@@ -968,6 +1250,12 @@ pub fn[A] TxQueue::take_all(self : TxQueue[A], tx : TxJournal) -> Array[A] {
   }
   tx.set(self.items, QueueBuf::empty())
   cur.to_array()
+}
+
+///|
+/// Clear all currently queued items from `self` and return them in FIFO order without retrying.
+pub fn[A] TxQueue::clear(self : TxQueue[A], tx : TxJournal) -> Array[A] {
+  self.take_all(tx)
 }
 
 ///|
@@ -1002,7 +1290,7 @@ pub fn[A] TxQueue::take_up_to(
 ///|
 /// Take between `min` and `max` items atomically.
 /// Calls `tx.retry_tx()` and returns `[]` if fewer than `min` items are queued
-/// and the queue is still open; if shut down, returns any remaining items (up to `max`).
+/// and the queue is still open; if ended or shut down, returns any remaining items (up to `max`).
 pub fn[A] TxQueue::take_between(
   self : TxQueue[A],
   tx : TxJournal,
@@ -1017,13 +1305,28 @@ pub fn[A] TxQueue::take_between(
   }
   let cur = tx.get(self.items)
   if cur.size < min {
-    if tx.get(self.shutdown_ref) {
+    if tx.get(self.shutdown_ref) || tx.get(self.ended_ref) {
       return self.take_up_to(tx, max)
     }
     tx.retry_tx()
     return []
   }
   self.take_up_to(tx, max)
+}
+
+///|
+/// Take exactly `n` items atomically. Calls `tx.retry_tx()` and returns `[]`
+/// if fewer than `n` items are available while open; if ended or shut down,
+/// drains up to `n` remaining items without retrying.
+pub fn[A] TxQueue::take_n(
+  self : TxQueue[A],
+  tx : TxJournal,
+  n : Int32,
+) -> Array[A] {
+  if n <= 0 {
+    return []
+  }
+  self.take_between(tx, n, n)
 }
 
 ///|
@@ -1036,9 +1339,16 @@ pub struct TxSemaphore {
 
 ///|
 /// Create a new `TxSemaphore` with `permits >= 0` initial permits.
+#alias(make)
 pub fn TxSemaphore::new(permits : Int32) -> TxSemaphore {
   let p = if permits < 0 { 0 } else { permits }
   { max_permits: p, available_ref: TxRef::new(p), }
+}
+
+///|
+/// Return the maximum permit capacity of this `TxSemaphore`.
+pub fn TxSemaphore::capacity(self : TxSemaphore) -> Int32 {
+  self.max_permits
 }
 
 ///|
@@ -1050,6 +1360,7 @@ pub fn TxSemaphore::available(self : TxSemaphore, tx : TxJournal) -> Int32 {
 ///|
 /// Acquire `n` permits transactionally; calls `tx.retry_tx()` and returns `false`
 /// if fewer than `n` permits are available.
+#alias(acquire_n)
 pub fn TxSemaphore::acquire(
   self : TxSemaphore,
   tx : TxJournal,
@@ -1068,7 +1379,27 @@ pub fn TxSemaphore::acquire(
 }
 
 ///|
+/// Non-retrying permit acquisition: acquires `n` permits and returns `true` if
+/// available, or returns `false` without calling `tx.retry_tx()`.
+pub fn TxSemaphore::try_acquire(
+  self : TxSemaphore,
+  tx : TxJournal,
+  n : Int32,
+) -> Bool {
+  if n <= 0 {
+    return true
+  }
+  let avail = tx.get(self.available_ref)
+  if avail < n {
+    return false
+  }
+  tx.set(self.available_ref, avail - n)
+  true
+}
+
+///|
 /// Release `n` permits transactionally (clamped to `max_permits`).
+#alias(release_n)
 pub fn TxSemaphore::release(
   self : TxSemaphore,
   tx : TxJournal,

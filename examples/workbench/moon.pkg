@@ -1,19 +1,22 @@
 import {
   "moonbitlang/core/async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Data",
+  "opraying/concurrent/Config",
   "opraying/concurrent/Stm",
+  "opraying/concurrent/Observe",
   "opraying/concurrent/Async",
   "opraying/concurrent/Schedule",
-  "opraying/concurrent/State",
-  "opraying/concurrent/Stream",
-  "opraying/concurrent/Resilience",
-  "opraying/concurrent/Observe",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Stream",
 }
 
 pkgtype(kind: "executable")
 
-supported_targets = "native+js"
+supported_targets = "native+wasm+js"
 
 options(
   "allow-experimental-packages": [ "moonbitlang/core/async" ],

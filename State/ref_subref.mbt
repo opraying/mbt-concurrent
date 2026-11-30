@@ -9,6 +9,7 @@ pub struct Ref[A] {
 
 ///|
 /// Create a new `Ref[A]` initialized with `initial`.
+#alias(make)
 pub fn[A] Ref::new(initial : A) -> Ref[A] {
   { value: initial, }
 }
@@ -76,6 +77,7 @@ pub struct SubscriptionRef[A] {
 /// Create a new `SubscriptionRef[A]` initialized with `initial`.
 /// New subscribers immediately receive the latest committed value (starting with `initial`)
 /// followed by every subsequent committed update.
+#alias(make)
 pub fn[A] SubscriptionRef::new(initial : A) -> SubscriptionRef[A] {
   let pubsub : BackpressurePubSub[A] = BackpressurePubSub::unbounded().with_replay(
     1,
@@ -165,6 +167,73 @@ pub async fn[A, E] SubscriptionRef::update_async(
 }
 
 ///|
+/// Serialized async state update returning the previous value on success.
+pub async fn[A, E] SubscriptionRef::get_and_update_async(
+  self : SubscriptionRef[A],
+  f : async (A) -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  self.modify_async(cur => f(cur).map(next => (cur, next)))
+}
+
+///|
+/// Serialized async state update returning the newly committed value on success.
+pub async fn[A, E] SubscriptionRef::update_and_get_async(
+  self : SubscriptionRef[A],
+  f : async (A) -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  self.modify_async(cur => f(cur).map(next => (next, next)))
+}
+
+///|
+/// Serialized async conditional read-modify-write. Holds the internal mutex across `f`:
+/// when `f(cur)` yields `Success(Some((ret, next_val)))`, commits and broadcasts `next_val`
+/// and returns `Success(ret)`; when `f(cur)` yields `Success(None)`, leaves state unchanged
+/// without broadcasting and returns `Success(default)`.
+pub async fn[A, B, E] SubscriptionRef::modify_some_async(
+  self : SubscriptionRef[A],
+  default : B,
+  f : async (A) -> @Concurrent.Outcome[(B, A)?, E],
+) -> @Concurrent.Outcome[B, E] noraise {
+  let acquired = @async.handle_cancellation(() => self.mutex.acquire()) catch {
+    _ => None
+  }
+  if acquired is None {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("SubscriptionRef lock cancelled"),
+    )
+  }
+  defer self.mutex.release()
+  match
+    (@async.handle_cancellation(() => f(self.value)) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "SubscriptionRef::modify_some_async raised: \{@debug.to_string(err)}",
+            location: "SubscriptionRef::modify_some_async",
+          }),
+        )
+    }) {
+    Some(Success(Some((ret, next_val)))) => {
+      self.value = next_val
+      ignore(self.pubsub.try_publish(next_val))
+      @Concurrent.Outcome::Success(ret)
+    }
+    Some(Success(None)) => @Concurrent.Outcome::Success(default)
+    Some(Failure(e)) => @Concurrent.Outcome::Failure(e)
+    Some(FailureWithCleanup(e, fs)) =>
+      @Concurrent.Outcome::FailureWithCleanup(e, fs)
+    Some(Interrupted(r)) => @Concurrent.Outcome::Interrupted(r)
+    Some(InterruptedWithCleanup(r, fs)) =>
+      @Concurrent.Outcome::InterruptedWithCleanup(r, fs)
+    Some(Defect(d)) => @Concurrent.Outcome::Defect(d)
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("SubscriptionRef::modify_some_async cancelled"),
+      )
+  }
+}
+
+///|
 /// Subscribe to this `SubscriptionRef[A]`. The returned subscription immediately contains
 /// the current committed value followed by all future committed updates.
 pub fn[A] SubscriptionRef::subscribe(
@@ -218,6 +287,7 @@ pub struct PartitionedSemaphore[K] {
 ///|
 /// Create a new `PartitionedSemaphore[K]` granting `permits_per_key` permits independently
 /// to each distinct key (clamped to `>= 0`).
+#alias(make)
 pub fn[K : Eq + Hash] PartitionedSemaphore::new(
   permits_per_key : Int32,
 ) -> PartitionedSemaphore[K] {
