@@ -355,6 +355,12 @@ fn secret_bytes(jwk : Jwk) -> Bytes raise JoseError {
 /// How a `JwsKey` signs and verifies. New backends add variants here.
 priv enum JwsKeyMaterial {
   Hmac(@Crypto.MacKey)
+  Verifier(@Crypto.SignaturePublicKey)
+  Signer(
+    @Crypto.Signature,
+    @Crypto.SignaturePrivateKey,
+    @Crypto.SignaturePublicKey,
+  )
   Unsecured
 }
 
@@ -384,7 +390,8 @@ pub fn JwsKey::kid(self : JwsKey) -> String? {
 /// Whether this key can sign (a public key can only verify).
 pub fn JwsKey::can_sign(self : JwsKey) -> Bool {
   match self.material {
-    Hmac(_) | Unsecured => true
+    Hmac(_) | Signer(_, _, _) | Unsecured => true
+    Verifier(_) => false
   }
 }
 
@@ -417,9 +424,18 @@ pub extend JwsKey with Show::{output, to_string}
 
 ///|
 /// Signs `input` with the key's algorithm.
-fn JwsKey::sign_bytes(self : JwsKey, input : BytesView) -> Bytes {
+fn JwsKey::sign_bytes(
+  self : JwsKey,
+  input : BytesView,
+) -> Bytes raise JoseError {
   match self.material {
     Hmac(key) => @Crypto.Mac::make(no_random()).sign(key, input)
+    Signer(service, key, _) =>
+      crypto_get(
+        "Could not sign with \{self.algorithm.name()}",
+        service.sign(key, input),
+      )
+    Verifier(_) => invalid_key("A public key cannot sign")
     Unsecured => b""
   }
 }
@@ -433,14 +449,15 @@ fn JwsKey::verify_bytes(
 ) -> Bool {
   match self.material {
     Hmac(key) => @Crypto.Mac::make(no_random()).verify(key, signature, input)
+    Verifier(key) | Signer(_, _, key) =>
+      @Crypto.Signature::make(no_random()).verify(key, signature, input)
+      is Success(true)
     Unsecured => signature.length() == 0
   }
 }
 
 ///|
-/// Imports a public JWK for an asymmetric algorithm (used by key sets). Pending
-/// asymmetric support in `Crypto`: every asymmetric algorithm fails with
-/// `CryptoFailed` / `Unsupported` until then.
+/// Imports a public JWK for an asymmetric algorithm (used by key sets).
 fn import_verification_key(
   jwk : Jwk,
   algorithm : JwsAlgorithm,
@@ -448,18 +465,7 @@ fn import_verification_key(
   if !algorithm.is_asymmetric() {
     raise_reason(AlgorithmNotAllowed)
   }
-  if jwk.is_private() {
-    invalid_key("A public JWK cannot contain private members")
-  }
-  check_metadata(jwk, algorithm.name(), "sig", ["verify"])
-  raise_reason(
-    CryptoFailed(
-      description="\{algorithm.name()} verification is not available yet",
-      module_name="Signature",
-      method_name="importKey",
-      reason="Unsupported",
-    ),
-  )
+  import_public_raw(jwk, algorithm)
 }
 
 ///|
@@ -550,6 +556,13 @@ priv enum JweKeyMaterial {
   AesKw(@Crypto.KeyWrapKey)
   AesGcmKw(@Crypto.AeadKey)
   Password(Bytes)
+  OaepPublic(@Crypto.KeyWrapPublicKey)
+  OaepPrivate(@Crypto.KeyWrapPrivateKey, @Crypto.KeyWrapPublicKey)
+  AgreementPublic(@Crypto.KeyAgreementPublicKey)
+  AgreementPrivate(
+    @Crypto.KeyAgreementPrivateKey,
+    @Crypto.KeyAgreementPublicKey,
+  )
 }
 
 ///|

@@ -4,9 +4,8 @@
 /// A JWS algorithm (RFC 7518 section 3.1; Effect `Jwk.Algorithm`).
 ///
 /// Every algorithm Effect names is listed, so code written against this enum does
-/// not change when a backend lands. `is_supported` says whether one is available:
-/// today the HMAC algorithms; the RSA, RSA-PSS, ECDSA and EdDSA ones are pending
-/// asymmetric support in `Crypto`. `Unsecured` is `"none"` (RFC 7519 section 6):
+/// not change when a backend lands. `is_supported` says whether one is available;
+/// every listed algorithm has one. `Unsecured` is `"none"` (RFC 7519 section 6):
 /// it is only accepted with the key from `JwsKey::unsecured`.
 #derive(Eq, Hash, @debug.Debug)
 pub(all) enum JwsAlgorithm {
@@ -119,10 +118,8 @@ pub fn JwsAlgorithm::is_asymmetric(self : JwsAlgorithm) -> Bool {
 ///|
 /// Whether a backend for this algorithm is available today.
 pub fn JwsAlgorithm::is_supported(self : JwsAlgorithm) -> Bool {
-  match self {
-    HS256 | HS384 | HS512 | Unsecured => true
-    _ => false
-  }
+  ignore(self)
+  true
 }
 
 ///|
@@ -147,9 +144,8 @@ fn JwsAlgorithm::hmac(self : JwsAlgorithm) -> @Crypto.MacAlgorithm? {
 ///|
 /// A JWE key-management algorithm (RFC 7518 section 4).
 ///
-/// `is_supported` says whether a backend is available: today `dir`, AES Key Wrap,
-/// AES-GCM key wrap and PBES2; RSA-OAEP and ECDH-ES are pending asymmetric support in
-/// `Crypto`. `RSA1_5` is deliberately absent (RFC 8725 section 3.2), as are the
+/// `is_supported` says whether a backend is available; every listed algorithm has
+/// one. `RSA1_5` is deliberately absent (RFC 8725 section 3.2), as are the
 /// AES-192 variants, which `Crypto` does not provide.
 #derive(Eq, Hash, @debug.Debug)
 pub(all) enum JweKeyAlgorithm {
@@ -230,10 +226,8 @@ pub fn JweKeyAlgorithm::kty(self : JweKeyAlgorithm) -> String {
 ///|
 /// Whether a backend for this algorithm is available today.
 pub fn JweKeyAlgorithm::is_supported(self : JweKeyAlgorithm) -> Bool {
-  match self {
-    RsaOaep | RsaOaep256 | EcdhEs | EcdhEsA128KW | EcdhEsA256KW => false
-    _ => true
-  }
+  ignore(self)
+  true
 }
 
 ///|

@@ -104,16 +104,15 @@ test "KeySet refuses private, symmetric and malformed keys" {
 }
 
 ///|
-async test "Jwks local: selection errors, and asymmetric import pending in Crypto" {
+async test "Jwks local: selection errors, and asymmetric keys import" {
   let jwks = @Jose.Jwks::make_local(
     ok(@Jose.KeySet::parse(key_set([ec_sig, rsa_any]))),
   )
   assert_eq(label(jwks.resolve(selection(ES512))), "fail:KeyNotFound")
-  let pending = jwks.resolve(selection(ES256, kid="ec-1"))
-  guard pending is Failure(e) && e.reason() is CryptoFailed(reason~, ..) else {
-    fail("expected the pending asymmetric import")
-  }
-  assert_eq(reason, "Unsupported")
+  let imported = ok(jwks.resolve(selection(ES256, kid="ec-1")))
+  assert_eq(imported.algorithm(), ES256)
+  assert_eq(imported.kid(), Some("ec-1"))
+  assert_false(imported.can_sign())
   // verify_with_key_set checks the algorithm list before resolving anything
   let es256 = "eyJhbGciOiJFUzI1NiIsImtpZCI6ImVjLTEifQ.e30." + "A".repeat(86)
   assert_eq(
@@ -130,7 +129,7 @@ async test "Jwks local: selection errors, and asymmetric import pending in Crypt
   )
   assert_eq(
     label(@Jose.Jws::verify_with_key_set(es256, jwks, [ES256])),
-    "fail:CryptoFailed",
+    "fail:SignatureVerificationFailed",
   )
   // an HMAC token cannot be verified with a key set (algorithm confusion)
   let hs = token(@Jose.Jws::sign(b"{}", hmac_key(HS256, "A".repeat(43))))
@@ -435,8 +434,8 @@ async test "Jwks::layer_remote reads the HttpClient from the context and closes 
     }
     @Concurrent.Outcome::Success(label(jwks.resolve(selection(ES256))))
   })
-  // the key is found; importing it waits for asymmetric Crypto support
-  assert_eq(out, Success("fail:CryptoFailed"))
+  // the key is found and imported
+  assert_eq(out, Success("ok"))
   assert_eq(ep.calls.val, 1)
   // without an HttpClient the layer fails
   let (missing, _) = @Layer.with_layer(
@@ -445,4 +444,50 @@ async test "Jwks::layer_remote reads the HttpClient from the context and closes 
   )
   guard missing is Failure(e) else { fail("expected a failure") }
   assert_eq(e.reason().tag(), "InvalidArgument")
+}
+
+///|
+async test "remote JWKS verifies jose npm and Effect tokens for every asymmetric algorithm" {
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  // the npm public keys, published under the kids the tokens carry
+  let published : Array[String] = []
+  for name in ["rsa", "p256", "p384", "p521", "ed"] {
+    let (public_text, _, _, _) = npm_key(name)
+    published.push(
+      public_text.replace(old="{", new="{\"kid\":\"npm-\{name}\","),
+    )
+    published.push(
+      public_text.replace(old="{", new="{\"kid\":\"effect-\{name}\","),
+    )
+  }
+  let ep = endpoint(key_set(published))
+  let jwks = remote(ep, tc).to_jwks()
+  let all = @Jose.JwsAlgorithm::all().filter(a => a.is_asymmetric())
+  for fixture in npm_jws {
+    let (alg, _, jws, _) = fixture
+    let verified = ok(@Jose.Jws::verify_with_key_set(jws, jwks, all))
+    assert_eq(verified.protected_header.alg, jws_alg(alg))
+    assert_eq(text_of(verified.payload), "{\"sub\":\"alice\",\"n\":1}")
+  }
+  for fixture in effect_jws {
+    let (alg, _, _, jwt, _) = fixture
+    let decoded = jwt_ok(
+      @Jose.Jwt::verify_with_key_set(
+        @Schema.Schema::json(),
+        jwt,
+        jwks,
+        [jws_alg(alg)],
+        options=@Jose.JwtVerifyOptions::make(clock=fixed_clock(1700000000L)),
+      ),
+    )
+    assert_eq(decoded.protected_header.alg, jws_alg(alg))
+  }
+  // one fetch served every token
+  assert_eq(ep.calls.val, 1)
+  // a token whose alg is outside the allowlist is refused before any lookup
+  let (_, _, es256, _) = npm_jws[6]
+  assert_eq(
+    label(@Jose.Jws::verify_with_key_set(es256, jwks, [RS256, EdDSA])),
+    "fail:AlgorithmNotAllowed",
+  )
 }

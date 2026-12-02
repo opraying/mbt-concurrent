@@ -1098,13 +1098,11 @@ test "algorithm registry names round-trip and mark what is supported" {
   let supported = @Jose.JwsAlgorithm::all()
     .filter(a => a.is_supported())
     .map(a => a.name())
-  assert_eq(supported, ["HS256", "HS384", "HS512", "none"])
+  assert_eq(supported, @Jose.JwsAlgorithm::all().map(a => a.name()))
   let jwe_supported = @Jose.JweKeyAlgorithm::all()
     .filter(a => a.is_supported())
     .map(a => a.name())
-  assert_eq(jwe_supported, [
-    "dir", "A128KW", "A256KW", "A128GCMKW", "A256GCMKW", "PBES2-HS256+A128KW", "PBES2-HS512+A256KW",
-  ])
+  assert_eq(jwe_supported, @Jose.JweKeyAlgorithm::all().map(a => a.name()))
   for
     name in [
       "RSA1_5", "A192KW", "A192GCM", "A192CBC-HS384", "HS1", "ES256K", "None", "",

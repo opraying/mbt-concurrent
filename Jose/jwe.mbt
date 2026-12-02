@@ -296,7 +296,71 @@ fn wrap_cek(
         ],
       }
     }
+    OaepPublic(public) | OaepPrivate(_, public) => {
+      let cek = random_bytes(random, enc.cek_length())
+      let as_key = crypto_get(
+        "Could not wrap the key",
+        @Crypto.Mac::key(HmacSha256, cek),
+      )
+      let encrypted_key = crypto_get(
+        "Could not wrap the key",
+        @Crypto.KeyWrap::make(random).wrap(public, Mac(as_key)),
+      )
+      { cek, encrypted_key, params: [], }
+    }
+    AgreementPublic(public) | AgreementPrivate(_, public) => {
+      let pair = @Crypto.KeyAgreement::make(random).generate_key_pair(
+        public.algorithm(),
+      )
+      let z = crypto_get(
+        "Could not derive the ECDH-ES key",
+        @Crypto.KeyAgreement::make(no_random()).derive_shared_secret(
+          pair.private_key,
+          public,
+        ),
+      )
+      let epk = encode_jwk(pair.public_key)
+      let epk_members : Map[String, Json] = Map([])
+      for
+        entry in [
+          ("kty", epk.kty),
+          ("crv", epk.crv),
+          ("x", epk.x),
+          ("y", epk.y),
+        ] {
+        if entry.1 is Some(v) {
+          epk_members[entry.0] = Json::string(v)
+        }
+      }
+      let params = [("epk", Json::object(epk_members))]
+      let derived = ecdh_key_bytes(key.algorithm, enc, z, b"", b"")
+      match key.algorithm {
+        EcdhEs => { cek: derived, encrypted_key: b"", params, }
+        _ => {
+          let cek = random_bytes(random, enc.cek_length())
+          let kek = ecdh_kek(key.algorithm, derived)
+          { cek, encrypted_key: aes_kw_wrap(kek, cek), params, }
+        }
+      }
+    }
   }
+}
+
+///|
+/// The AES-KW key of ECDH-ES+A128KW / +A256KW.
+fn ecdh_kek(
+  algorithm : JweKeyAlgorithm,
+  derived : Bytes,
+) -> @Crypto.KeyWrapKey raise JoseError {
+  let kw : @Crypto.KeyWrapAlgorithm = if algorithm == EcdhEsA128KW {
+    Aes128Kw
+  } else {
+    Aes256Kw
+  }
+  crypto_get(
+    "Could not derive the ECDH-ES key",
+    @Crypto.KeyWrap::key(kw, derived),
+  )
 }
 
 ///|
@@ -361,6 +425,34 @@ fn unwrap_cek(
         encrypted_key,
       )
     }
+    OaepPrivate(private, _) =>
+      match
+        @Crypto.KeyWrap::make(no_random()).unwrap(
+          private,
+          Mac(HmacSha256),
+          encrypted_key,
+        ) {
+        Success(secret) => secret.to_bytes()
+        _ => raise_reason(DecryptionFailed)
+      }
+    AgreementPrivate(private, public) => {
+      let epk = ephemeral_key(header.members, public)
+      let apu = optional_header_bytes(header.members, "apu")
+      let apv = optional_header_bytes(header.members, "apv")
+      let z = shared_secret(private, epk)
+      let derived = ecdh_key_bytes(key.algorithm, header.enc, z, apu, apv)
+      match key.algorithm {
+        EcdhEs => {
+          if encrypted_key.length() != 0 {
+            invalid_token("ECDH-ES tokens must have an empty encrypted key")
+          }
+          derived
+        }
+        _ => aes_kw_unwrap(ecdh_kek(key.algorithm, derived), encrypted_key)
+      }
+    }
+    OaepPublic(_) | AgreementPublic(_) =>
+      invalid_key("A public key cannot decrypt")
   }
   if cek.length() != header.enc.cek_length() {
     raise_reason(DecryptionFailed)
