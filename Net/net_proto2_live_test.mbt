@@ -100,7 +100,7 @@ async test "proto2 live DNS UDP: a malformed datagram with the right id and sour
 }
 
 ///|
-async test "proto2 live WebSocket: connect_with_trust over ws:// uses the explicit HTTP path" {
+async test "proto2 live WebSocket: connect with trust over ws:// uses the explicit HTTP path" {
   deep_with_raw_ws_server(
     conn => {
       conn.write(deep_frame(0x81, b"hi"))
@@ -112,7 +112,7 @@ async test "proto2 live WebSocket: connect_with_trust over ws:// uses the explic
     url => {
       // trust is irrelevant for ws:// but must not break the handshake
       let conn = p2n_ok(
-        @Net.WebSocketConn::connect_with_trust(url, trust=NoVerification, headers=[
+        @Net.WebSocketConn::connect(url, trust=NoVerification, headers=[
           ("X-Probe", "1"),
         ]),
       )
@@ -125,7 +125,7 @@ async test "proto2 live WebSocket: connect_with_trust over ws:// uses the explic
 }
 
 ///|
-async test "proto2 live WebSocket: connect_with_trust over wss:// to a non-TLS peer fails cleanly" {
+async test "proto2 live WebSocket: connect with trust over wss:// to a non-TLS peer fails cleanly" {
   @async.with_timeout(20000, () => {
     @async.with_task_group(tg => {
       let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
@@ -138,7 +138,7 @@ async test "proto2 live WebSocket: connect_with_trust over wss:// to a non-TLS p
         conn.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
         ignore(conn.read())
       })
-      let out = @Net.WebSocketConn::connect_with_trust(
+      let out = @Net.WebSocketConn::connect(
         "wss://127.0.0.1:\{port}/",
         trust=NoVerification,
         timeout=@Concurrent.Duration::seconds(10L),

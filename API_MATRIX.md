@@ -137,17 +137,17 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `http/FindMyWay` | `Http.FindMyWay` | 2 | 2 | 0 | 0 | 0 | 0 | 5 | 100% |
 | `http/Headers` | `Http.Headers` | 24 | 21 | 1 | 0 | 2 | 0 | 5 | 100% |
 | `http/HttpBody` | `Http.HttpBody` | 15 | 13 | 0 | 0 | 2 | 0 | 5 | 100% |
-| `http/HttpClient` | `Http.HttpClient` | 40 | 36 | 1 | 0 | 3 | 0 | 8 | 100% |
+| `http/HttpClient` | `Http.HttpClient` | 40 | 36 | 1 | 0 | 3 | 0 | 7 | 100% |
 | `http/HttpClientError` | `Http.HttpClientError` | 3 | 2 | 0 | 0 | 1 | 0 | 5 | 100% |
 | `http/HttpClientRequest` | `Http.HttpClientRequest` | 51 | 47 | 0 | 0 | 4 | 0 | 1 | 100% |
 | `http/HttpClientResponse` | `Http.HttpClientResponse` | 13 | 11 | 0 | 0 | 2 | 0 | 5 | 100% |
 | `http/HttpEffect` | `Http.HttpEffect` | 11 | 6 | 0 | 0 | 5 | 0 | 0 | 100% |
 | `http/HttpIncomingMessage` | `Http.HttpIncomingMessage` | 5 | 4 | 0 | 0 | 1 | 0 | 0 | 100% |
-| `http/HttpMethod` | `Http.HttpMethod` | 4 | 3 | 0 | 0 | 1 | 0 | 2 | 100% |
+| `http/HttpMethod` | `Http.HttpMethod` | 4 | 3 | 0 | 0 | 1 | 0 | 3 | 100% |
 | `http/HttpMiddleware` | `Http.HttpMiddleware` | 11 | 11 | 0 | 0 | 0 | 0 | 3 | 100% |
 | `http/HttpPlatform` | `Http.HttpPlatform` | 4 | 2 | 0 | 0 | 2 | 0 | 2 | 100% |
 | `http/HttpRouter` | `Http.HttpRouter` | 20 | 17 | 2 | 0 | 1 | 0 | 16 | 100% |
-| `http/HttpServer` | `Http.HttpServer` `Http.ServerAddress` | 10 | 10 | 0 | 0 | 0 | 0 | 13 | 100% |
+| `http/HttpServer` | `Http.HttpServer` `Http.ServerAddress` | 10 | 10 | 0 | 0 | 0 | 0 | 10 | 100% |
 | `http/HttpServerError` | `Http.HttpServerError` | 4 | 3 | 0 | 0 | 1 | 0 | 2 | 100% |
 | `http/HttpServerRequest` | `Http.HttpServerRequest` | 16 | 13 | 0 | 0 | 3 | 0 | 13 | 100% |
 | `http/HttpServerRespondable` | `Http.HttpServerRespondable` | 5 | 3 | 0 | 0 | 2 | 0 | 1 | 100% |
@@ -166,7 +166,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `process/ChildProcessSpawner` | `Platform.ChildProcessSpawner` `Platform.ChildProcessHandle` | 2 | 0 | 2 | 0 | 0 | 0 | 20 | 100% |
 | `process/CommandLine` | `Platform.CommandLine` | 4 | 4 | 0 | 0 | 0 | 0 | 5 | 100% |
 | `socket/DatagramSocket` | `Net.DatagramSocket` | 3 | 2 | 0 | 0 | 1 | 0 | 11 | 100% |
-| `socket/Socket` | `Net.Socket` | 17 | 6 | 2 | 0 | 9 | 0 | 19 | 100% |
+| `socket/Socket` | `Net.Socket` | 17 | 6 | 2 | 0 | 9 | 0 | 17 | 100% |
 | `socket/SocketServer` | `Net.SocketServer` | 0 | 0 | 0 | 0 | 0 | 0 | 8 | - |
 | `net/AddressResolver` | `Net.AddressResolver` | 2 | 2 | 0 | 0 | 0 | 0 | 11 | 100% |
 | `net/Dns` | `Net.DnsResolver` `Net.DnsRecord` `Net.NameServer` `Net.*` | 12 | 10 | 0 | 0 | 2 | 0 | 13 | 100% |
@@ -4346,7 +4346,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 **n/a (3):** `isHttpClient`, `catchTag`, `catchTags`
 
-**Ours only (8):** `@Http.HttpClient::catch_reason`, `@Http.HttpClient::is_transient_status`, `@Http.HttpClient::layer`, `@Http.HttpClient::layer_live`, `@Http.HttpClient::live`, `@Http.HttpClient::live_with`, `@Http.HttpClient::tag`, `@Http.HttpClient::with_tracer_propagation`
+**Ours only (7):** `@Http.HttpClient::catch_reason`, `@Http.HttpClient::is_transient_status`, `@Http.HttpClient::layer`, `@Http.HttpClient::layer_live`, `@Http.HttpClient::live`, `@Http.HttpClient::tag`, `@Http.HttpClient::with_tracer_propagation`
 
 <details><summary>Matched (37) with MoonBit signatures</summary>
 
@@ -4374,7 +4374,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `mapRequestInput` | `fn HttpClient::map_request_input(Self, (HttpClientRequest) -> HttpClientRequest) -> Self` |
 | `mapRequestInputEffect` | `fn HttpClient::map_request_input_async(Self, async (HttpClientRequest) -> @Concurrent.Outcome[HttpClientRequest, HttpClientError]) -> Self` |
 | `retry` | `fn[Out] HttpClient::retry(Self, @Schedule.StepSchedule[Out, HttpClientError], clock? : @Async.AsyncClock) -> Self` |
-| `retryTransient` | `fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, clock? : @Async.AsyncClock) -> Self` |
+| `retryTransient` | `fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, retry_non_idempotent? : Bool, clock? : @Async.AsyncClock) -> Self` |
 | `timeout` | `fn[D : @Concurrent.ToDuration] HttpClient::timeout(Self, D, clock? : @Async.AsyncClock) -> Self` |
 | `withRateLimiter` | `fn HttpClient::with_rate_limiter(Self, @Resilience.RateLimiter, permits? : Int32, on_exceeded? : @Resilience.RateLimitOnExceeded, max_429_retries? : Int32, async_clock? : @Async.AsyncClock) -> Self` |
 | `withCircuitBreaker` | `fn HttpClient::with_circuit_breaker(Self, @Resilience.CircuitBreaker, classify? : (@Concurrent.Outcome[HttpClientResponse, HttpClientError], Int64) -> @Resilience.BreakerOutcome, clock? : @Concurrent.Clock) -> Self` |
@@ -4527,7 +4527,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 **n/a (1):** `isHttpMethod`
 
-**Ours only (2):** `@Http.HttpMethod::is_http_method`, `@Http.HttpMethod::parse`
+**Ours only (3):** `@Http.HttpMethod::is_http_method`, `@Http.HttpMethod::is_idempotent`, `@Http.HttpMethod::parse`
 
 <details><summary>Matched (3) with MoonBit signatures</summary>
 
@@ -4610,7 +4610,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 ## `http/HttpServer` -> Http.HttpServer, Http.ServerAddress  (100%)
 
-**Ours only (13):** `@Http.HttpServer::address`, `@Http.HttpServer::close`, `@Http.HttpServer::layer`, `@Http.HttpServer::live`, `@Http.HttpServer::live_graceful`, `@Http.HttpServer::live_with`, `@Http.HttpServer::serve_router`, `@Http.HttpServer::serve_with`, `@Http.HttpServer::tag`, `@Http.HttpServer::url`, `@Http.HttpServer::with_live`, `@Http.ServerAddress::format_address`, `@Http.ServerAddress::url`
+**Ours only (10):** `@Http.HttpServer::address`, `@Http.HttpServer::close`, `@Http.HttpServer::layer`, `@Http.HttpServer::live`, `@Http.HttpServer::serve_router`, `@Http.HttpServer::tag`, `@Http.HttpServer::url`, `@Http.HttpServer::with_live`, `@Http.ServerAddress::format_address`, `@Http.ServerAddress::url`
 
 <details><summary>Matched (10) with MoonBit signatures</summary>
 
@@ -4977,7 +4977,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 **n/a (9):** `isSocket`, `isCloseEvent`, `isSocketError`, `layerWebSocketConstructorGlobal`, `makeWebSocket`, `fromWebSocket`, `makeWebSocketChannel`, `layerWebSocket`, `fromTransformStream`
 
-**Ours only (19):** `@Net.Socket::close`, `@Net.Socket::connect`, `@Net.Socket::connect_tls`, `@Net.Socket::connect_tls_with_timeout`, `@Net.Socket::connect_with_timeout`, `@Net.Socket::end`, `@Net.Socket::is_closed`, `@Net.Socket::layer`, `@Net.Socket::pair`, `@Net.Socket::remote_address`, `@Net.Socket::run`, `@Net.Socket::run_string`, `@Net.Socket::tag`, `@Net.Socket::to_sink`, `@Net.Socket::with_connect`, `@Net.Socket::with_connect_tls`, `@Net.Socket::write`, `@Net.Socket::write_string`, `@Net.Socket::writer`
+**Ours only (17):** `@Net.Socket::close`, `@Net.Socket::connect`, `@Net.Socket::connect_tls`, `@Net.Socket::end`, `@Net.Socket::is_closed`, `@Net.Socket::layer`, `@Net.Socket::pair`, `@Net.Socket::remote_address`, `@Net.Socket::run`, `@Net.Socket::run_string`, `@Net.Socket::tag`, `@Net.Socket::to_sink`, `@Net.Socket::with_connect`, `@Net.Socket::with_connect_tls`, `@Net.Socket::write`, `@Net.Socket::write_string`, `@Net.Socket::writer`
 
 <details><summary>Matched (8) with MoonBit signatures</summary>
 
@@ -6247,7 +6247,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `make` | `fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> Self` |
 | `layer` | `fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]` |
 | `layerHttp` | `fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]` |
-| `makeProtocolSocketServer` | `fn RpcServer::make_protocol_socket_server(socket_server~ : @Net.SocketServer, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool) -> RpcServerProtocol` |
+| `makeProtocolSocketServer` | `fn RpcServer::make_protocol_socket_server(socket_server~ : @Net.SocketServer, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?) -> RpcServerProtocol` |
 | `layerProtocolSocketServer` | `fn[E] RpcServer::layer_protocol_socket_server(@async.TaskGroup, socket_server? : @Net.SocketServer, serialization? : RpcSerialization, supports_ack? : Bool) -> @Layer.Layer[E]` |
 | `makeProtocolWithHttpEffect` | `fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])` |
 | `makeProtocolHttp` | `fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)` |

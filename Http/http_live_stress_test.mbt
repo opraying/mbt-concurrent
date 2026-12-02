@@ -306,7 +306,7 @@ async test "Http/live stress: multipart upload, gzip compression, SSE stream, an
 }
 
 ///|
-async test "Http/live stress: 40 concurrent requests against max_connections=8 and HttpClient::live_with" {
+async test "Http/live stress: 40 concurrent requests against max_connections=8 and HttpClient::live with options" {
   let router = @Http.HttpRouter::empty().get("/item/:id", async fn(req) {
     let id = req.param("id").unwrap_or("0")
     let _ = @async.handle_cancellation(() => @async.sleep(5))
@@ -317,7 +317,7 @@ async test "Http/live stress: 40 concurrent requests against max_connections=8 a
     router.to_http_app(),
     host="127.0.0.1",
     port=0,
-    max_connections=8,
+    options=@Http.HttpServerOptions::new(max_connections=Some(8)),
     async fn(addr) {
       let base = addr.url()
       let client = @Http.HttpClient::live()
@@ -335,8 +335,8 @@ async test "Http/live stress: 40 concurrent requests against max_connections=8 a
       })
       assert_eq(ok_count.val, 40)
 
-      // Also verify HttpClient::live_with(verify_tls=false) against localhost HTTP
-      let opts_client = @Http.HttpClient::live_with(
+      // Also verify HttpClient::live(verify_tls=false) against localhost HTTP
+      let opts_client = @Http.HttpClient::live(
         headers=@Http.Headers::from_input([("x-client", "live-with")][:]),
         verify_tls=false,
       )

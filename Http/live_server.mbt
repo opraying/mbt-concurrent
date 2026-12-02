@@ -435,19 +435,176 @@ async fn handle_live_connection_request(
 }
 
 ///|
-/// Read the next request head on a keep-alive connection. Returns `None`
-/// when the connection should be closed: the peer closed it, the idle timeout
-/// elapsed, or the head was malformed (answered with 400/501/505 first).
+/// Limits enforced on every connection of one live server (durations in
+/// milliseconds), resolved from `HttpServerOptions`.
+priv struct LiveLimits {
+  idle_ms : Int32?
+  header_ms : Int32?
+  max_header_size : Int32
+  max_header_count : Int32
+  max_body_size : Int64?
+}
+
+///|
+fn LiveLimits::from_options(options : HttpServerOptions) -> LiveLimits {
+  {
+    idle_ms: duration_to_timeout_ms(options.idle_timeout),
+    header_ms: duration_to_timeout_ms(options.header_read_timeout),
+    max_header_size: if options.max_header_size < 64 {
+      64
+    } else {
+      options.max_header_size
+    },
+    max_header_count: if options.max_header_count < 0 {
+      0
+    } else {
+      options.max_header_count
+    },
+    max_body_size: options.max_body_size,
+  }
+}
+
+///|
+/// How the pre-read of a request head ended.
+priv enum LiveHeadScan {
+  /// The complete head (up to its empty line) is buffered.
+  Complete
+  /// The head is larger than `max_header_size`.
+  TooLarge
+  /// The head has more than `max_header_count` header fields.
+  TooManyFields
+}
+
+///|
+/// Buffer the next request head on `tcp` without consuming it, and check it
+/// against the size and field-count limits before the HTTP parser (which has
+/// no limits of its own) reads it. The upstream parser splits lines on CRLF
+/// only and stops at the first empty line, so the head ends at the first
+/// CRLF CRLF. Raises `UnexpectedEof` when the peer closes first.
+async fn scan_live_request_head(
+  tcp : @socket.Tcp,
+  max_size : Int32,
+  max_fields : Int32,
+) -> LiveHeadScan {
+  let mut need = 1
+  // Bytes already scanned, and CRLF line ends seen in them.
+  let mut pos = 0
+  let mut lines = 0
+  for ;; {
+    let view = tcp.peek_at_least(need)
+    let avail = if view.length() < max_size { view.length() } else { max_size }
+    let mut i = pos
+    while i + 1 < avail {
+      if view[i] == b'\r' && view[i + 1] == b'\n' {
+        if i >= 2 && view[i - 2] == b'\r' && view[i - 1] == b'\n' {
+          return Complete
+        }
+        lines = lines + 1
+        // `lines - 1` header fields so far: the first line is the request line.
+        if lines - 1 > max_fields {
+          return TooManyFields
+        }
+        i = i + 2
+      } else {
+        i = i + 1
+      }
+    }
+    pos = i
+    if view.length() >= max_size {
+      return TooLarge
+    }
+    need = view.length() + 1
+  }
+}
+
+///|
+/// After a request head was rejected, discard what the client may still be
+/// sending (at most 256 KiB, for at most 1 s) before the connection is
+/// closed: closing a socket with unread input resets it, and the reset can
+/// destroy the error response before the client reads it.
+async fn live_linger_drain(tcp : @socket.Tcp) -> Unit {
+  let _ = @async.with_timeout_opt(1000, () => {
+    let mut drained = 0
+    while drained < 262144 {
+      guard tcp.read() is Some(chunk) else { break }
+      drained = drained + chunk.length()
+    }
+  }) catch {
+    _ => None
+  }
+}
+
+///|
+/// Run `f` bounded by `ms` (unbounded when `None`); `None` on timeout.
+async fn[T] live_with_timeout(ms : Int32?, f : async () -> T) -> T? {
+  match ms {
+    None => Some(f())
+    Some(ms) => @async.with_timeout_opt(ms, f)
+  }
+}
+
+///|
+/// Read the next request head on a connection. Returns `None` when the
+/// connection should be closed: the peer closed it, it stayed idle past the
+/// idle timeout, or the head was rejected (408 when it was not complete in
+/// time, 431 when it is too large, 400/501/505 when it is malformed).
 async fn read_live_request_head(
   conn : @http.ServerConnection,
-  idle_timeout_ms : Int32?,
+  tcp : @socket.Tcp,
+  limits : LiveLimits,
+  first~ : Bool,
 ) -> @http.RequestHeader? {
-  try {
-    match idle_timeout_ms {
-      None => Some(conn.read_request())
-      Some(ms) => @async.with_timeout_opt(ms, () => conn.read_request())
+  let started : Ref[Bool] = { val: false, }
+  let wait_first_byte = async fn() {
+    // Drop whatever the handler left of the previous body (no-op otherwise).
+    conn.skip_request_body()
+    ignore(tcp.peek_at_least(1))
+    started.val = true
+  }
+  let scan = async fn() {
+    scan_live_request_head(tcp, limits.max_header_size, limits.max_header_count)
+  }
+  let scanned : LiveHeadScan?? = try {
+    if first {
+      // A new connection must deliver its whole head within the head
+      // timeout, counted from accept (falls back to the idle timeout).
+      let ms = match limits.header_ms {
+        Some(_) => limits.header_ms
+        None => limits.idle_ms
+      }
+      Some(
+        live_with_timeout(ms, () => {
+          wait_first_byte()
+          scan()
+        }),
+      )
+    } else {
+      match live_with_timeout(limits.idle_ms, wait_first_byte) {
+        None => None
+        Some(_) => Some(live_with_timeout(limits.header_ms, scan))
+      }
     }
   } catch {
+    // EOF, reset, or a transport error before the head was complete.
+    _ => return None
+  }
+  match scanned {
+    // Idle keep-alive connection (or a fresh one that never sent a byte).
+    None | Some(None) if !started.val => return None
+    None | Some(None) => {
+      reject_live_request(conn, 408)
+      live_linger_drain(tcp)
+      return None
+    }
+    Some(Some(TooLarge)) | Some(Some(TooManyFields)) => {
+      reject_live_request(conn, 431)
+      live_linger_drain(tcp)
+      return None
+    }
+    Some(Some(Complete)) => ()
+  }
+  // The whole head is buffered: parsing it does not wait on the network.
+  Some(conn.read_request()) catch {
     @io.ReaderError::_ => None
     @http.HttpProtocolError::HttpVersionNotSupported(_) => {
       reject_live_request(conn, 505)
@@ -515,24 +672,26 @@ fn LiveServerState::start_drain(self : LiveServerState) -> Unit {
 /// Serve requests on one accepted connection until it must be closed.
 async fn serve_live_connection(
   app : HttpApp,
-  conn : @http.ServerConnection,
-  idle_timeout_ms : Int32?,
-  max_body_size : Int64?,
+  tcp : @socket.Tcp,
+  limits : LiveLimits,
   state : LiveServerState,
   id : Int32,
 ) -> Unit {
+  let conn = @http.ServerConnection(tcp)
   defer conn.close()
   defer state.idle.remove(id)
+  let mut first = true
   while !state.draining {
     state.idle[id] = ()
-    let head = read_live_request_head(conn, idle_timeout_ms)
+    let head = read_live_request_head(conn, tcp, limits, first~)
+    first = false
     state.idle.remove(id)
     guard head is Some(req_hdr) else { break }
     let keep = handle_live_connection_request(
       app,
       req_hdr,
       conn,
-      max_body_size,
+      limits.max_body_size,
       draining=() => state.draining,
     )
     if !keep {
@@ -552,9 +711,9 @@ fn release_connection_slot(limit : @async.Semaphore?) -> Unit {
 /// Wait for a free connection slot (when limited), then accept one client.
 /// The slot is given back when accepting fails or is cancelled.
 async fn accept_with_slot(
-  accept : async () -> @http.ServerConnection,
+  accept : async () -> @socket.Tcp,
   limit : @async.Semaphore?,
-) -> @http.ServerConnection {
+) -> @socket.Tcp {
   if limit is Some(l) {
     l.acquire()
   }
@@ -592,17 +751,16 @@ fn live_accept_backoff(prev : Int32) -> Int32 {
 ///
 /// The acceptor runs in its own task and is cancelled once `closed_signal`
 /// completes, so shutdown never depends on a closed listener waking a pending
-/// `accept`. When `drain_ms` is set, in-flight requests then get up to that
-/// long to finish (idle keep-alive connections are closed at once); whatever
-/// still runs afterwards is cancelled.
+/// `accept`. When `drain_ms` is positive, in-flight requests then get up to
+/// that long to finish (idle keep-alive connections are closed at once);
+/// whatever still runs afterwards is cancelled.
 async fn run_live_accept_loop(
-  accept : async () -> @http.ServerConnection,
+  accept : async () -> @socket.Tcp,
   app : HttpApp,
   max_connections : Int32?,
-  idle_timeout_ms : Int32?,
-  max_body_size : Int64?,
+  limits : LiveLimits,
   state : LiveServerState,
-  drain_ms : Int32?,
+  drain_ms : Int32,
   closed_signal : @Async.Deferred[Unit, Unit],
 ) -> Unit {
   let limit : @async.Semaphore? = match max_connections {
@@ -613,9 +771,7 @@ async fn run_live_accept_loop(
     let acceptor = group.spawn(no_wait=true, async fn() {
       let mut backoff = 0
       while !state.closed.val {
-        let accepted : @http.ServerConnection? = Some(
-          accept_with_slot(accept, limit),
-        ) catch {
+        let accepted : @socket.Tcp? = Some(accept_with_slot(accept, limit)) catch {
           err => {
             if state.closed.val || @async.is_being_cancelled() {
               break
@@ -628,11 +784,11 @@ async fn run_live_accept_loop(
             None
           }
         }
-        guard accepted is Some(conn) else { continue }
+        guard accepted is Some(tcp) else { continue }
         backoff = 0
         if state.closed.val {
           // closed while the connection was being accepted
-          conn.close()
+          tcp.close()
           release_connection_slot(limit)
           break
         }
@@ -647,9 +803,7 @@ async fn run_live_accept_loop(
             state.tasks.remove(id)
             release_connection_slot(limit)
           }
-          serve_live_connection(
-            app, conn, idle_timeout_ms, max_body_size, state, id,
-          )
+          serve_live_connection(app, tcp, limits, state, id)
         })
         // Registered before shutdown can start, so a drain always sees it.
         if !finished.val {
@@ -659,9 +813,9 @@ async fn run_live_accept_loop(
     })
     ignore(closed_signal.wait())
     acceptor.cancel()
-    if drain_ms is Some(ms) && ms > 0 {
+    if drain_ms > 0 {
       state.start_drain()
-      let _ = @async.with_timeout_opt(ms, () => {
+      let _ = @async.with_timeout_opt(drain_ms, () => {
         while state.active > 0 {
           @async.sleep(5)
         }
@@ -686,21 +840,15 @@ fn duration_to_timeout_ms(d : @Concurrent.Duration?) -> Int32? {
 async fn open_live_server(
   host : String,
   port : Int32,
-  max_connections : Int32?,
-  idle_timeout : @Concurrent.Duration?,
-  max_body_size : Int64?,
-  graceful_shutdown_timeout : @Concurrent.Duration?,
+  options : HttpServerOptions,
 ) -> @Concurrent.Outcome[HttpServer, HttpServerError] noraise {
-  let idle_timeout_ms = duration_to_timeout_ms(idle_timeout)
-  let drain_ms : Int32? = match graceful_shutdown_timeout {
-    None => None
-    Some(d) =>
-      match d.to_millis() {
-        Some(ms) if ms <= 0L => Some(0)
-        Some(ms) if ms > 2147483647L => Some(2147483647)
-        Some(ms) => Some(ms.to_int())
-        None => Some(2147483647)
-      }
+  let limits = LiveLimits::from_options(options)
+  let max_connections = options.max_connections
+  let drain_ms : Int32 = match options.graceful_shutdown_timeout.to_millis() {
+    Some(ms) if ms <= 0L => 0
+    Some(ms) if ms > 2147483647L => 2147483647
+    Some(ms) => ms.to_int()
+    None => 2147483647
   }
   let addr_str = if host.contains(":") {
     "[\{host}]:\{port}"
@@ -714,7 +862,7 @@ async fn open_live_server(
       )
   }
   let opened = @async.handle_cancellation(() => {
-    @http.Server::Server(parsed, reuse_addr=true)
+    @socket.TcpServer::TcpServer(parsed, reuse_addr=true)
   }) catch {
     err =>
       return Failure(
@@ -729,7 +877,7 @@ async fn open_live_server(
     port: raw_server.addr.port.to_int(),
   }
   let closed : Ref[Bool] = { val: false, }
-  // Completed by `close_fn`; wakes the graceful-shutdown watcher.
+  // Completed by `close_fn`; wakes the accept loop's shutdown watcher.
   let closed_signal : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let close_fn = () => {
     if !closed.val {
@@ -748,40 +896,31 @@ async fn open_live_server(
     })
     defer close_fn()
     let state = LiveServerState::new(closed)
-    let accept = async fn() -> @http.ServerConnection {
-      let (conn, _) = raw_server.accept()
-      conn
+    let accept = async fn() -> @socket.Tcp {
+      let (tcp, _) = raw_server.accept()
+      tcp
     }
     let res = @async.handle_cancellation(() => {
-      match drain_ms {
-        None =>
-          run_live_accept_loop(
-            accept,
-            app,
-            max_connections,
-            idle_timeout_ms,
-            max_body_size,
-            state,
-            None,
-            closed_signal,
-          )
-        Some(_) =>
-          // Graceful mode: the accept loop and its connections run shielded
-          // from cancellation, so cancelling the serving fiber (or closing the
-          // server) only closes the listener; the loop then drains in-flight
-          // requests for up to `drain_ms` before cancelling the rest.
-          @async.with_task_group(outer => {
-            outer.spawn_bg(() => {
-              @async.protect_from_cancel(() => {
-                run_live_accept_loop(
-                  accept, app, max_connections, idle_timeout_ms, max_body_size, state,
-                  drain_ms, closed_signal,
-                )
-              })
+      if drain_ms <= 0 {
+        run_live_accept_loop(
+          accept, app, max_connections, limits, state, 0, closed_signal,
+        )
+      } else {
+        // Graceful mode: the accept loop and its connections run shielded
+        // from cancellation, so cancelling the serving fiber (or closing the
+        // server) only closes the listener; the loop then drains in-flight
+        // requests for up to `drain_ms` before cancelling the rest.
+        @async.with_task_group(outer => {
+          outer.spawn_bg(() => {
+            @async.protect_from_cancel(() => {
+              run_live_accept_loop(
+                accept, app, max_connections, limits, state, drain_ms, closed_signal,
+              )
             })
-            let _ = @async.handle_cancellation(() => closed_signal.wait())
-            close_fn()
           })
+          let _ = @async.handle_cancellation(() => closed_signal.wait())
+          close_fn()
+        })
       }
     }) catch {
       err =>

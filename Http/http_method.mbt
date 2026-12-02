@@ -68,6 +68,14 @@ pub fn HttpMethod::has_body(self : HttpMethod) -> Bool {
 }
 
 ///|
+/// Whether repeating a request of this method has the same effect as sending
+/// it once (RFC 9110 9.2.2): GET, HEAD, OPTIONS, TRACE, PUT, DELETE and QUERY.
+/// POST and PATCH are not idempotent.
+pub fn HttpMethod::is_idempotent(self : HttpMethod) -> Bool {
+  !(self is (Post | Patch))
+}
+
+///|
 /// Every method.
 pub fn HttpMethod::all() -> Array[HttpMethod] {
   [Delete, Get, Head, Options, Patch, Post, Put, Trace, Query]

@@ -61,5 +61,6 @@ options(
     "net_live_stress_test.mbt": [ "native" ],
     "net_deep_live_test.mbt": [ "native" ],
     "net_proto2_live_test.mbt": [ "native" ],
+    "net_soak_test.mbt": [ "native" ],
   },
 )

@@ -345,8 +345,7 @@ pub fn HttpClient::is_transient_status(Int32) -> Bool
 pub fn[E] HttpClient::layer(Self) -> @Layer.Layer[E]
 pub fn[E] HttpClient::layer_live(headers? : Headers) -> @Layer.Layer[E]
 pub fn[E] HttpClient::layer_merged_context(async (@Layer.Context) -> @Concurrent.Outcome[Self, E]) -> @Layer.Layer[E]
-pub fn HttpClient::live(headers? : Headers) -> Self
-pub fn HttpClient::live_with(headers? : Headers, proxy_url? : String, proxy_username? : String, proxy_password? : String, verify_tls? : Bool, custom_ca_pem_path? : String) -> Self
+pub fn HttpClient::live(headers? : Headers, proxy_url? : String, proxy_username? : String, proxy_password? : String, verify_tls? : Bool, custom_ca_pem_path? : String, connect_timeout? : @Concurrent.Duration, max_response_size? : Int64) -> Self
 pub fn HttpClient::make(async (HttpClientRequest, @Async.AsyncScope?) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
 pub fn HttpClient::map_request(Self, (HttpClientRequest) -> HttpClientRequest) -> Self
 #alias(map_request_effect)
@@ -360,7 +359,7 @@ pub async fn HttpClient::post(Self, String, headers? : Headers, url_params? : Ur
 pub async fn HttpClient::put(Self, String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
 pub async fn HttpClient::query(Self, String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
 pub fn[Out] HttpClient::retry(Self, @Schedule.StepSchedule[Out, HttpClientError], clock? : @Async.AsyncClock) -> Self
-pub fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, clock? : @Async.AsyncClock) -> Self
+pub fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, retry_non_idempotent? : Bool, clock? : @Async.AsyncClock) -> Self
 pub fn HttpClient::tag() -> @Layer.ServiceTag[Self]
 pub fn HttpClient::tap(Self, async (HttpClientResponse) -> Unit) -> Self
 pub fn HttpClient::tap_error(Self, async (HttpClientError) -> Unit) -> Self
@@ -495,6 +494,7 @@ pub fn HttpMethod::all() -> Array[Self]
 pub fn HttpMethod::all_short() -> Array[(Self, String)]
 pub fn HttpMethod::has_body(Self) -> Bool
 pub fn HttpMethod::is_http_method(String) -> Bool
+pub fn HttpMethod::is_idempotent(Self) -> Bool
 pub fn HttpMethod::parse(String) -> Self?
 pub fn HttpMethod::to_string(Self) -> String
 pub impl Show for HttpMethod
@@ -578,19 +578,27 @@ pub fn HttpServer::format_address(ServerAddress) -> String
 pub fn[E] HttpServer::layer(Self) -> @Layer.Layer[E]
 pub fn[E] HttpServer::layer_services(fs? : @Platform.FileSystem) -> @Layer.Layer[E]
 pub fn[E] HttpServer::layer_test_client(Self) -> @Layer.Layer[E]
-pub async fn HttpServer::live(host? : String, port? : Int32, max_connections? : Int32) -> @Concurrent.Outcome[Self, HttpServerError] noraise
-pub async fn HttpServer::live_graceful(host? : String, port? : Int32, max_connections? : Int32, idle_timeout? : @Concurrent.Duration, max_body_size? : Int64, graceful_shutdown_timeout? : @Concurrent.Duration) -> @Concurrent.Outcome[Self, HttpServerError] noraise
-pub async fn HttpServer::live_with(host? : String, port? : Int32, max_connections? : Int32, idle_timeout? : @Concurrent.Duration, max_body_size? : Int64) -> @Concurrent.Outcome[Self, HttpServerError] noraise
+pub async fn HttpServer::live(host? : String, port? : Int32, options? : HttpServerOptions) -> @Concurrent.Outcome[Self, HttpServerError] noraise
 pub fn HttpServer::log_address(Self, @Observe.Logger) -> Unit
 pub fn HttpServer::make(ServerAddress, async (async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], @Async.AsyncScope) -> @Concurrent.Outcome[Unit, HttpServerError] noraise, close? : () -> Unit) -> Self
 pub fn HttpServer::make_test_client(Self) -> HttpClient
 pub async fn HttpServer::serve(Self, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], @Async.AsyncScope, middleware? : HttpMiddleware) -> @Concurrent.Outcome[Unit, HttpServerError] noraise
 pub async fn HttpServer::serve_router(Self, HttpRouter, @Async.AsyncScope, middleware? : HttpMiddleware) -> @Concurrent.Outcome[Unit, HttpServerError] noraise
-pub async fn[A] HttpServer::serve_with(Self, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], async (ServerAddress) -> @Concurrent.Outcome[A, HttpServerError], middleware? : HttpMiddleware) -> @Concurrent.Outcome[A, HttpServerError] noraise
 pub fn HttpServer::tag() -> @Layer.ServiceTag[Self]
 pub fn HttpServer::url(Self) -> String
-pub async fn[A] HttpServer::with_live(async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], async (ServerAddress) -> @Concurrent.Outcome[A, HttpServerError], host? : String, port? : Int32, middleware? : HttpMiddleware, max_connections? : Int32) -> @Concurrent.Outcome[A, HttpServerError] noraise
+pub async fn[A] HttpServer::with_live(async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], async (ServerAddress) -> @Concurrent.Outcome[A, HttpServerError], host? : String, port? : Int32, middleware? : HttpMiddleware, options? : HttpServerOptions) -> @Concurrent.Outcome[A, HttpServerError] noraise
 pub fn[E] HttpServer::with_log_address(@Layer.Layer[E], @Observe.Logger) -> @Layer.Layer[E]
+
+pub struct HttpServerOptions {
+  max_connections : Int32?
+  idle_timeout : @Concurrent.Duration?
+  header_read_timeout : @Concurrent.Duration?
+  max_header_size : Int32
+  max_header_count : Int32
+  max_body_size : Int64?
+  graceful_shutdown_timeout : @Concurrent.Duration
+}
+pub fn HttpServerOptions::new(max_connections? : Int32?, idle_timeout? : @Concurrent.Duration?, header_read_timeout? : @Concurrent.Duration?, max_header_size? : Int32, max_header_count? : Int32, max_body_size? : Int64?, graceful_shutdown_timeout? : @Concurrent.Duration) -> Self
 
 pub struct HttpServerRequest {
   http_method : HttpMethod

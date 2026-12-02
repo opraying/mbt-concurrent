@@ -5,10 +5,7 @@
 async fn open_live_server(
   _host : String,
   _port : Int32,
-  _max_connections : Int32?,
-  _idle_timeout : @Concurrent.Duration?,
-  _max_body_size : Int64?,
-  _graceful_shutdown_timeout : @Concurrent.Duration?,
+  _options : HttpServerOptions,
 ) -> @Concurrent.Outcome[HttpServer, HttpServerError] noraise {
   Failure(
     ServeError(

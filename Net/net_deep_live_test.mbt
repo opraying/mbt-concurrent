@@ -220,7 +220,7 @@ async test "Net/deep live WebSocket: max_message_size admits the limit and close
     },
     url => {
       let conn = deep_ok(
-        @Net.WebSocketConn::connect_with_options(url, max_message_size=8),
+        @Net.WebSocketConn::connect(url, max_message_size=Some(8)),
       )
       defer conn.close()
       assert_eq(deep_ok(conn.recv()), Some(Binary(b"12345678")))
@@ -239,7 +239,7 @@ async test "Net/deep live WebSocket: max_message_size admits the limit and close
     },
     url => {
       let conn = deep_ok(
-        @Net.WebSocketConn::connect_with_options(url, max_message_size=64),
+        @Net.WebSocketConn::connect(url, max_message_size=Some(64)),
       )
       defer conn.close()
       assert_eq(deep_ok(conn.recv()), Some(Text("héllo wörld")))
@@ -412,7 +412,7 @@ async test "Net/deep live open timeouts and refused connections map to OpenError
         let (c, _) = silent.accept()
         held.val = Some(c)
       })
-      let out = @Net.WebSocketConn::connect_with_options(
+      let out = @Net.WebSocketConn::connect(
         "ws://127.0.0.1:\{port}/",
         timeout=@Concurrent.Duration::millis(300L),
       )
@@ -426,10 +426,10 @@ async test "Net/deep live open timeouts and refused connections map to OpenError
   let ok = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
   defer ok.close()
   let sock = deep_ok(
-    @Net.Socket::connect_with_timeout(
+    @Net.Socket::connect(
       "127.0.0.1",
       ok.addr.port.to_int(),
-      @Concurrent.Duration::seconds(10L),
+      timeout=@Concurrent.Duration::seconds(10L),
     ),
   )
   sock.close()
@@ -591,4 +591,66 @@ async fn net_wait_until(
     }
     @async.sleep(1)
   }
+}
+
+///|
+async test "Net/deep live WebSocket: with_connect keepalive closes a peer that stops answering pings" {
+  let pings : Ref[Int32] = { val: 0, }
+  deep_with_raw_ws_server(
+    conn => {
+      // A raw peer that reads frames but never answers a ping.
+      while true {
+        let frame = deep_read_frame(conn) catch { _ => break }
+        if frame.opcode == 0x9 {
+          pings.val = pings.val + 1
+        }
+      }
+    },
+    url => {
+      let out = @Net.WebSocketConn::with_connect(
+        url,
+        keepalive_interval=@Concurrent.Duration::millis(100L),
+        conn => {
+          // Without keepalive this recv would wait forever.
+          ignore(conn.recv())
+          Success(())
+        },
+      )
+      assert_true(out is Failure(ReadError(_)))
+    },
+  )
+  assert_true(pings.val >= 1)
+}
+
+///|
+async test "Net/deep live WebSocket: connect bounds messages to 16 MiB by default" {
+  let total = @Net.WS_DEFAULT_MAX_MESSAGE_SIZE + 65536
+  deep_with_raw_ws_server(
+    conn => {
+      // binary frame header with a 64-bit length
+      let hdr : Array[Byte] = [b'\x82', b'\x7F', 0, 0, 0, 0]
+      hdr.push(((total >> 24) & 0xFF).to_byte())
+      hdr.push(((total >> 16) & 0xFF).to_byte())
+      hdr.push(((total >> 8) & 0xFF).to_byte())
+      hdr.push((total & 0xFF).to_byte())
+      let chunk = Bytes::make(65536, b'x')
+      try {
+        conn.write(Bytes::from_array(hdr[:])[:])
+        let mut sent = 0
+        while sent < total {
+          conn.write(chunk[:])
+          sent = sent + chunk.length()
+        }
+      } catch {
+        // the client gave up on the message and closed: expected
+        _ => ()
+      }
+    },
+    url => {
+      let conn = deep_ok(@Net.WebSocketConn::connect(url))
+      defer conn.close()
+      assert_true(conn.recv() is Failure(CloseError(code=1009, ..)))
+      assert_true(conn.is_closed())
+    },
+  )
 }

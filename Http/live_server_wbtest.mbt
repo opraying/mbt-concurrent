@@ -1,19 +1,34 @@
 ///|
+/// Limits that never fire, for tests of the accept loop itself.
+fn no_limits() -> LiveLimits {
+  {
+    idle_ms: None,
+    header_ms: None,
+    max_header_size: 1048576,
+    max_header_count: 10000,
+    max_body_size: None,
+  }
+}
+
+///|
 async test "live accept loop: transient accept errors are retried and close stops the loop" {
-  let raw = @http.Server(@socket.Addr::parse("127.0.0.1:0"), reuse_addr=true)
+  let raw = @socket.TcpServer(
+    @socket.Addr::parse("127.0.0.1:0"),
+    reuse_addr=true,
+  )
   let port = raw.addr.port.to_int()
   let closed : Ref[Bool] = { val: false, }
   let state = LiveServerState::new(closed)
   let signal : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let failures : Ref[Int32] = { val: 0, }
-  let accept = async fn() -> @http.ServerConnection {
+  let accept = async fn() -> @socket.Tcp {
     if failures.val < 3 {
       failures.val = failures.val + 1
       // EMFILE: out of file descriptors
       raise @os_error.OsError::from_errno(24, context="test accept")
     }
-    let (conn, _) = raw.accept()
-    conn
+    let (tcp, _) = raw.accept()
+    tcp
   }
   let app = HttpRouter::empty()
     .get("/", _req => Success(HttpServerResponse::text("ok")))
@@ -21,7 +36,7 @@ async test "live accept loop: transient accept errors are retried and close stop
   @async.with_timeout(30000, () => {
     @async.with_task_group(tg => {
       let loop_task = tg.spawn(() => {
-        run_live_accept_loop(accept, app, None, None, None, state, None, signal)
+        run_live_accept_loop(accept, app, None, no_limits(), state, 0, signal)
       })
       let resp = match HttpClient::live().get("http://127.0.0.1:\{port}/") {
         Success(r) => r
@@ -43,14 +58,14 @@ async test "live accept loop: EBADF on the listener is fatal" {
   let closed : Ref[Bool] = { val: false, }
   let state = LiveServerState::new(closed)
   let signal : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
-  let accept = async fn() -> @http.ServerConnection {
+  let accept = async fn() -> @socket.Tcp {
     @async.pause()
     raise @os_error.OsError::from_errno(9, context="test accept")
   }
   let app = HttpRouter::empty().to_http_app()
   let raised = try {
     @async.with_timeout(10000, () => {
-      run_live_accept_loop(accept, app, None, None, None, state, None, signal)
+      run_live_accept_loop(accept, app, None, no_limits(), state, 0, signal)
     })
     false
   } catch {
@@ -66,7 +81,7 @@ async test "live accept loop: cancellation stops a loop that keeps backing off" 
   let state = LiveServerState::new(closed)
   let signal : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let attempts : Ref[Int32] = { val: 0, }
-  let accept = async fn() -> @http.ServerConnection {
+  let accept = async fn() -> @socket.Tcp {
     attempts.val = attempts.val + 1
     @async.pause()
     raise @os_error.OsError::from_errno(23, context="test accept ENFILE")
@@ -75,7 +90,7 @@ async test "live accept loop: cancellation stops a loop that keeps backing off" 
   @async.with_timeout(10000, () => {
     @async.with_task_group(tg => {
       let loop_task = tg.spawn(allow_failure=true, () => {
-        run_live_accept_loop(accept, app, None, None, None, state, None, signal)
+        run_live_accept_loop(accept, app, None, no_limits(), state, 0, signal)
       })
       @async.sleep(100)
       loop_task.cancel()

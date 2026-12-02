@@ -293,10 +293,12 @@ pub fn[A] OtlpExporter::make(
   } else {
     checked
   }
+  // OTLP export is a POST but the spec requires retrying transient failures.
   let transport = bounded.retry_transient(
     schedule,
     times=effective_times,
     retry_on=ErrorsOnly,
+    retry_non_idempotent=true,
     clock=effective_clock,
   )
   let exporter_ua = "OTel-OTLP-Exporter-MoonBit-\{label}/\{@Concurrent.version()}"

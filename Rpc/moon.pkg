@@ -31,5 +31,6 @@ options(
   targets: {
     "rpc_live_test.mbt": [ "native" ],
     "rpc_cancel_write_live_test.mbt": [ "native" ],
+    "rpc_soak_test.mbt": [ "native" ],
   },
 )
