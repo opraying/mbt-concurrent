@@ -5,5 +5,9 @@
     "tag:int64-millis": "Duration::to_millis returns whole Int64 milliseconds (truncated); Effect's toMillis returns a fractional number",
     "tag:non-negative-arith": "MoonBit sub/times/scale/divided_by saturate at zero (delays and timeouts never go negative); signed durations come only from negate()/negative_infinity(), while Effect's arithmetic is signed",
     "tag:nanos-backed-division": "Effect divides a sub-millisecond (bigint Nanos) duration with truncating bigint division and rejects fractional divisors; MoonBit uses one exact nanosecond representation with half-up rounding"
+  },
+  "cron": {
+    "parse/\"* * * * sun-sat\"": "Cron keeps fields as bit masks, so an explicit full weekday range (sun-sat) is indistinguishable from * and formats as *; Effect keeps the explicit 0-6 set (same schedule)",
+    "format/\"* * * * sun-sat\"": "same as parse/\"* * * * sun-sat\": explicit full range formats as *"
   }
 }

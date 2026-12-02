@@ -1087,7 +1087,10 @@ test "Cron timezone offset, format roundtrip, next_ms, prev_ms, and sequence" {
     assert_eq(parsed, reparsed)
   }
   assert_eq(@Schedule.Cron::parse("* * * * *").format(), "* * * * *")
-  assert_eq(@Schedule.Cron::parse("*/15 * * * * *").format(), "*/15 * * * * *")
+  assert_eq(
+    @Schedule.Cron::parse("*/15 * * * * *").format(),
+    "0-45/15 * * * * *",
+  )
   assert_eq(@Schedule.Cron::parse("0 9 * * 1-5").format(), "0 9 * * 1-5")
   assert_eq(@Schedule.Cron::parse("0 12 * * SUN").format(), "0 12 * * 0")
 

@@ -10,6 +10,11 @@ import {
   "opraying/concurrent/Stm",
 }
 
+import {
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+} for "test"
+
 supported_targets = "native+wasm+js"
 
 options(
