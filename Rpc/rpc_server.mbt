@@ -1729,9 +1729,15 @@ fn make_client_frame_decoder(
 }
 
 ///|
+/// Frames queued per socket client before `send` waits for the writer.
+const SOCKET_WRITE_QUEUE_FRAMES : Int32 = 64
+
+///|
 priv struct SocketClientConn {
   socket : @Net.Socket
   parser : RpcParser
+  /// Encoded frames waiting for the writer task; `None` ends the client.
+  out : @async.Queue[Bytes?]
   mut closed : Bool
   /// Request ids received on this connection that have not seen their `Exit`
   /// yet; interrupted when the connection drops.
@@ -1744,13 +1750,33 @@ priv struct SocketClientConn {
 /// `FromServer` messages using `serialization` (defaults to
 /// `RpcSerialization::ndjson()`, also supporting `schema_binary`, `nd_json_rpc`,
 /// and newline-framed `json`/`json_rpc`) (Effect `RpcServer.makeProtocolSocketServer`).
+///
+/// Responses are written to each client in order; a client that stops reading
+/// holds back the handlers producing for it (backpressure). When a single
+/// frame cannot be written within `write_timeout` (default 30 s, `None` to
+/// wait forever) the client is disconnected and its requests interrupted.
+/// Incoming frames are bounded by the serialization's buffer limit (16 MiB by
+/// default, see `RpcSerialization::make_ndjson` / `schema_binary`).
 pub fn RpcServer::make_protocol_socket_server(
   socket_server~ : @Net.SocketServer,
   tg~ : @async.TaskGroup,
   serialization~ : RpcSerialization = RpcSerialization::ndjson(),
   scope? : @Async.AsyncScope,
   supports_ack~ : Bool = true,
+  write_timeout~ : @Concurrent.Duration? = Some(
+    @Concurrent.Duration::seconds(30L),
+  ),
 ) -> RpcServerProtocol {
+  let write_timeout_ms : Int32? = match write_timeout {
+    None => None
+    Some(d) =>
+      match d.to_millis() {
+        Some(ms) if ms <= 0L => Some(1)
+        Some(ms) if ms > 2147483647L => None
+        Some(ms) => Some(ms.to_int())
+        None => None
+      }
+  }
   let clients : Map[Int32, SocketClientConn] = Map([])
   let next_client_id : Ref[Int32] = { val: 1, }
   let handler_ready : @Async.Deferred[
@@ -1761,30 +1787,54 @@ pub fn RpcServer::make_protocol_socket_server(
     Some(sc) => sc
     None => @Async.AsyncScope::new()
   }
+  // Frames are queued per client (bounded: a slow reader holds producers
+  // back) and written by one writer task per connection, so a handler
+  // cancelled while waiting for queue space never leaves half a frame on the
+  // wire, and a write stuck on a peer that stopped reading can time out.
   let write_to_socket : async (SocketClientConn, FromServer) -> Unit noraise = (
     conn,
     resp,
   ) => {
     if conn.closed {
+      // Yield: a producer that never suspends on its own (an unpaced
+      // synchronous stream) would otherwise spin here forever and starve the
+      // task that disconnects the client and cancels it.
+      @async.pause()
       return
     }
     if encode_server_wire_frame(serialization, conn.parser, resp) is Some(bytes) {
-      // Write each frame atomically: a handler cancelled while this write is
-      // blocked on a full send buffer must not leave half a frame on the wire
-      // (or be mistaken for a dead peer and close the whole connection).
-      let wrote : Ref[Bool] = { val: false, }
-      @async.protect_from_cancel(() => {
-        wrote.val = conn.socket.write(bytes) is Success(_)
-      }) catch {
+      conn.out.put(Some(bytes)) catch {
         _ => ()
       }
-      if !wrote.val {
-        // The peer is gone: stop writing and unblock the reader so the
-        // connection's in-flight requests get interrupted.
+    }
+  }
+  // Returns true when the client was evicted (failed or timed-out write).
+  let run_writer = async fn(conn : SocketClientConn) -> Bool {
+    while true {
+      let item = conn.out.get() catch { _ => return false }
+      guard item is Some(bytes) else {
+        // `end_client`: everything queued before it has been written.
         conn.closed = true
+        ignore(conn.socket.end())
+        return false
+      }
+      let wrote = match write_timeout_ms {
+        None => Some(conn.socket.write(bytes) is Success(_))
+        Some(ms) =>
+          @async.with_timeout_opt(ms, () => {
+            conn.socket.write(bytes) is Success(_)
+          })
+      }
+      if !(wrote is Some(true)) {
+        // The peer is gone or too slow: stop writing and close the socket so
+        // the reader ends and the connection's requests get interrupted.
+        conn.closed = true
+        conn.out.close()
         conn.socket.close()
+        return true
       }
     }
+    false
   }
   let accept_task = tg.spawn(no_wait=true, allow_failure=true, async fn() {
     let write_request = match handler_ready.wait() {
@@ -1804,18 +1854,25 @@ pub fn RpcServer::make_protocol_socket_server(
           let conn : SocketClientConn = {
             socket,
             parser,
+            out: @async.Queue(kind=Blocking(SOCKET_WRITE_QUEUE_FRAMES)),
             closed: false,
             pending: Map([]),
           }
           clients[client_id] = conn
           defer {
             conn.closed = true
+            conn.out.close()
             clients.remove(client_id)
             socket.close()
           }
           // A dropped connection is a disconnect (Effect `Protocol.disconnects`):
           // interrupt every request still running for it, then end the client.
+          let disconnected : Ref[Bool] = { val: false, }
           let disconnect = async fn() noraise {
+            if disconnected.val {
+              return
+            }
+            disconnected.val = true
             conn.closed = true
             let ids : Array[RequestId] = []
             for id, _ in conn.pending {
@@ -1827,52 +1884,68 @@ pub fn RpcServer::make_protocol_socket_server(
             }
             write_request(client_id, Eof)
           }
-          while true {
-            match socket.read() {
-              Success(None) => {
+          @async.with_task_group(ctg => {
+            let reader = ctg.spawn(allow_failure=true, async fn() {
+              while true {
+                match socket.read() {
+                  Success(None) => {
+                    disconnect()
+                    return
+                  }
+                  Success(Some(chunk)) => {
+                    if chunk.length() == 0 {
+                      continue
+                    }
+                    let decoded = decode_chunk(chunk) catch {
+                      err => {
+                        decode_errors.push(err)
+                        []
+                      }
+                    }
+                    if decode_errors.length() > 0 {
+                      let errs = decode_errors.copy()
+                      decode_errors.clear()
+                      for err in errs {
+                        write_to_socket(
+                          conn,
+                          RpcMessage::response_defect(
+                            Json::string(err.message()),
+                          ),
+                        )
+                      }
+                    }
+                    for msg in decoded {
+                      if msg is Request(env) && !env.is_notification {
+                        conn.pending[env.id] = true
+                      }
+                      write_request(client_id, msg)
+                    }
+                    if conn.closed {
+                      disconnect()
+                      return
+                    }
+                  }
+                  Failure(_)
+                  | FailureWithCleanup(_, _)
+                  | Defect(_)
+                  | Interrupted(_)
+                  | InterruptedWithCleanup(_, _) => {
+                    disconnect()
+                    return
+                  }
+                }
+              }
+            })
+            ctg.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+              // Closing the socket does not wake a pending read, so an
+              // evicted client is disconnected here and its reader cancelled.
+              if run_writer(conn) {
                 disconnect()
-                return
+                reader.cancel()
               }
-              Success(Some(chunk)) => {
-                if chunk.length() == 0 {
-                  continue
-                }
-                let decoded = decode_chunk(chunk) catch {
-                  err => {
-                    decode_errors.push(err)
-                    []
-                  }
-                }
-                if decode_errors.length() > 0 {
-                  let errs = decode_errors.copy()
-                  decode_errors.clear()
-                  for err in errs {
-                    write_to_socket(
-                      conn,
-                      RpcMessage::response_defect(Json::string(err.message())),
-                    )
-                  }
-                }
-                for msg in decoded {
-                  if msg is Request(env) && !env.is_notification {
-                    conn.pending[env.id] = true
-                  }
-                  write_request(client_id, msg)
-                }
-                if conn.closed {
-                  disconnect()
-                  return
-                }
-              }
-              Failure(_)
-              | FailureWithCleanup(_, _)
-              | Defect(_)
-              | Interrupted(_)
-              | InterruptedWithCleanup(_, _) => {
-                disconnect()
-                return
-              }
-            }
+            })
+          }) catch {
+            _ => ()
           }
         },
         run_scope,
@@ -1891,6 +1964,7 @@ pub fn RpcServer::make_protocol_socket_server(
         socket_server.close()
         for _, conn in clients {
           conn.closed = true
+          conn.out.close()
           conn.socket.close()
         }
         clients.clear()
@@ -1909,9 +1983,10 @@ pub fn RpcServer::make_protocol_socket_server(
       }
     },
     end_client=client_id => {
-      if clients.get(client_id) is Some(conn) {
-        conn.closed = true
-        ignore(conn.socket.end())
+      if clients.get(client_id) is Some(conn) && !conn.closed {
+        conn.out.put(None) catch {
+          _ => ()
+        }
       }
     },
     register_handler=h => ignore(handler_ready.succeed(h)),
