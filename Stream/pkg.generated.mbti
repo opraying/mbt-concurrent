@@ -423,6 +423,7 @@ pub fn[E] Stream::compress_deflate(Self[Bytes, E], level? : Int32, buffer_size? 
 pub fn[E] Stream::compress_gzip(Self[Bytes, E], level? : Int32, buffer_size? : Int32) -> Self[Bytes, E]
 pub fn[E] Stream::compress_zlib(Self[Bytes, E], level? : Int32, buffer_size? : Int32) -> Self[Bytes, E]
 pub fn[A, E] Stream::concat(Self[A, E], Self[A, E]) -> Self[A, E]
+pub fn[A, E] Stream::concat_all(ArrayView[Self[A, E]]) -> Self[A, E]
 pub fn[A, B, E] Stream::cross(Self[A, E], Self[B, E]) -> Self[(A, B), E]
 pub fn[A, B, C, E] Stream::cross_with(Self[A, E], Self[B, E], (A, B) -> C) -> Self[C, E]
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::debounce(Self[A, E], D, clock? : @Async.AsyncClock) -> Self[A, E]

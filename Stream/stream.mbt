@@ -85,6 +85,11 @@ pub fn[A, E] Pull::halt(cause : @Concurrent.Cause[E]) -> Pull[A, E] {
 /// LIFO finalization on normal completion, early `take(n)`, failure, or cancellation.
 pub struct Stream[A, E] {
   priv open_fn : async (@Async.AsyncScope, @async.TaskGroup) -> Pull[A, E]
+  /// For a concatenation, the streams it runs in order (themselves possibly
+  /// concatenations); empty for every other stream. `concat` and
+  /// `concat_all` flatten through it so nested concatenations pull in
+  /// constant time per chunk.
+  priv concat_parts : Array[Stream[A, E]]
 }
 
 ///|
@@ -92,7 +97,7 @@ pub struct Stream[A, E] {
 pub fn[A, E] Stream::from_pull(
   open_fn : async (@Async.AsyncScope, @async.TaskGroup) -> Pull[A, E],
 ) -> Stream[A, E] {
-  { open_fn, }
+  { open_fn, concat_parts: [] }
 }
 
 ///|
