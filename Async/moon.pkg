@@ -6,6 +6,7 @@ import {
   "moonbitlang/core/async/aqueue",
   "moonbitlang/core/async/cond_var",
   "moonbitlang/core/debug",
+  "moonbitlang/core/deque",
   "moonbitlang/core/json",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Observe",

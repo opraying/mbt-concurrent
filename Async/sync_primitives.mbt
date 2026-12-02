@@ -278,7 +278,8 @@ let next_sem_waiter_id : Ref[UInt64] = { val: 1UL, }
 pub struct MultiSemaphore {
   priv mut max_permits : Int32
   priv mut available : Int32
-  priv waiters : Array[SemWaiter]
+  // FIFO waiter queue: the head (the common case) is removed in O(1).
+  priv waiters : @deque.Deque[SemWaiter]
 }
 
 ///|
@@ -290,7 +291,7 @@ pub type Semaphore = MultiSemaphore
 #alias(make)
 pub fn MultiSemaphore::new(permits : Int32) -> MultiSemaphore {
   let p = if permits < 0 { 0 } else { permits }
-  { max_permits: p, available: p, waiters: [], }
+  { max_permits: p, available: p, waiters: @deque.Deque([]), }
 }
 
 ///|
@@ -301,22 +302,25 @@ pub fn MultiSemaphore::available_permits(self : MultiSemaphore) -> Int32 {
 
 ///|
 fn MultiSemaphore::remove_waiter(self : MultiSemaphore, id : UInt64) -> Unit {
-  let mut idx = -1
-  for i in 0..<self.waiters.length() {
-    if self.waiters[i].id == id {
-      idx = i
-      break
+  match self.waiters.front() {
+    Some(w) if w.id == id => {
+      ignore(self.waiters.pop_front())
+      return
     }
+    _ => ()
   }
-  if idx >= 0 {
-    ignore(self.waiters.remove(idx))
+  for i in 1..<self.waiters.length() {
+    if self.waiters[i].id == id {
+      ignore(self.waiters.remove(i))
+      return
+    }
   }
 }
 
 ///|
 fn MultiSemaphore::has_active_waiters(self : MultiSemaphore) -> Bool {
-  for w in self.waiters {
-    if self.is_blocking_waiter(w) {
+  for i in 0..<self.waiters.length() {
+    if self.is_blocking_waiter(self.waiters[i]) {
       return true
     }
   }
@@ -341,7 +345,8 @@ fn MultiSemaphore::is_front_active_waiter(
   self : MultiSemaphore,
   id : UInt64,
 ) -> Bool {
-  for w in self.waiters {
+  for i in 0..<self.waiters.length() {
+    let w = self.waiters[i]
     if self.is_blocking_waiter(w) {
       return w.id == id
     }
@@ -357,7 +362,8 @@ fn MultiSemaphore::wake_eligible_waiters(self : MultiSemaphore) -> Unit {
   }
   // Strict FIFO fairness: stop at the first non-cancelled waiter whose permit
   // request exceeds the remaining budget so smaller later waiters cannot barge.
-  for w in self.waiters {
+  for i in 0..<self.waiters.length() {
+    let w = self.waiters[i]
     if !self.is_blocking_waiter(w) {
       continue
     }
@@ -457,7 +463,7 @@ pub async fn MultiSemaphore::acquire(
     cond: @cond_var.Cond(),
     cancelled: false,
   }
-  self.waiters.push(waiter)
+  self.waiters.push_back(waiter)
   defer {
     waiter.cancelled = true
     self.remove_waiter(wid)

@@ -12,10 +12,12 @@ import {
 
 import {
   "opraying/concurrent/Schedule",
+  "opraying/concurrent/State",
 } for "test"
 
 supported_targets = "native+wasm+js"
 
 options(
   "allow-experimental-packages": [ "moonbitlang/core/async" ],
+  targets: { "bench_native_test.mbt": [ "native" ] },
 )

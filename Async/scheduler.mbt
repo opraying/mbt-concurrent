@@ -5,7 +5,9 @@
 /// parity). Lower numeric priorities run first, and tasks with equal priority execute
 /// in FIFO order.
 pub struct Scheduler {
-  priv buckets : Array[(Int32, Array[() -> Unit])]
+  // One FIFO deque per distinct priority, sorted by ascending priority; `step` pops the
+  // front of the first bucket in O(1).
+  priv buckets : Array[(Int32, @deque.Deque[() -> Unit])]
   priv max_ops_before_yield_val : Int32
 }
 
@@ -65,11 +67,11 @@ pub fn Scheduler::schedule_task(
     idx = idx + 1
   }
   if idx < len && self.buckets[idx].0 == prio {
-    self.buckets[idx].1.push(task)
+    self.buckets[idx].1.push_back(task)
   } else if idx == len {
-    self.buckets.push((prio, [task]))
+    self.buckets.push((prio, @deque.Deque([task])))
   } else {
-    self.buckets.insert(idx, (prio, [task]))
+    self.buckets.insert(idx, (prio, @deque.Deque([task])))
   }
 }
 
@@ -81,7 +83,10 @@ pub fn Scheduler::step(self : Scheduler) -> Bool {
     return false
   }
   let bucket_tasks = self.buckets[0].1
-  let task = bucket_tasks.remove(0)
+  guard bucket_tasks.pop_front() is Some(task) else {
+    ignore(self.buckets.remove(0))
+    return self.step()
+  }
   if bucket_tasks.is_empty() {
     ignore(self.buckets.remove(0))
   }

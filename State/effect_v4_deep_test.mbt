@@ -492,10 +492,12 @@ async test "Effect v4 Queue: take_between bounded incremental path drains on fai
 ///|
 async test "AsyncPool with group: cancelled borrower stops waiting while its item is still being created" {
   let gate = @Async.Latch::new()
-  let created : Ref[Int32] = Ref::new(0)
-  let destroyed : Ref[Int32] = Ref::new(0)
-  let a_done : Ref[Bool] = Ref::new(false)
-  let a_out : Ref[@Concurrent.Outcome[Int32, String]?] = Ref::new(None)
+  let created : @State.Ref[Int32] = @State.Ref::new(0)
+  let destroyed : @State.Ref[Int32] = @State.Ref::new(0)
+  let a_done : @State.Ref[Bool] = @State.Ref::new(false)
+  let a_out : @State.Ref[@Concurrent.Outcome[Int32, String]?] = @State.Ref::new(
+    None,
+  )
   @async.with_task_group(group => {
     let pool : @State.AsyncPool[Int32, String] = @State.AsyncPool::new(
       max_size=1,
@@ -546,7 +548,7 @@ async test "AsyncPool with group: cancelled borrower stops waiting while its ite
 
 ///|
 async test "AsyncPool with group: detached creation failure is delivered to the requesting borrower" {
-  let attempts : Ref[Int32] = Ref::new(0)
+  let attempts : @State.Ref[Int32] = @State.Ref::new(0)
   @async.with_task_group(group => {
     let pool : @State.AsyncPool[Int32, String] = @State.AsyncPool::new(
       max_size=1,
