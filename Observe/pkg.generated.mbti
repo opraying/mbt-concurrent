@@ -239,28 +239,21 @@ pub struct MetricRegistry {
 }
 #alias(boundaries_from_iterable)
 pub fn MetricRegistry::boundaries_from_array(ArrayView[Double]) -> Array[Double]
-pub fn MetricRegistry::counter(Self, String, description? : String, incremental? : Bool) -> Counter
+pub fn MetricRegistry::counter(Self, String, labels? : ArrayView[(String, String)], description? : String, incremental? : Bool) -> Counter
 pub fn MetricRegistry::counter_is_incremental(Self, String, labels? : ArrayView[(String, String)]) -> Bool?
-pub fn MetricRegistry::counter_with_labels(Self, String, ArrayView[(String, String)], description? : String, incremental? : Bool) -> Counter
 pub fn MetricRegistry::dump(Self, prefix? : String) -> String
 pub fn MetricRegistry::exponential_boundaries(start~ : Double, factor~ : Double, count~ : Int32) -> Array[Double]
-pub fn MetricRegistry::frequency(Self, String, max_distinct_keys? : Int32, description? : String) -> Frequency
-pub fn MetricRegistry::frequency_with_labels(Self, String, ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String) -> Frequency
-pub fn MetricRegistry::gauge(Self, String, description? : String) -> Gauge
-pub fn MetricRegistry::gauge_with_labels(Self, String, ArrayView[(String, String)], description? : String) -> Gauge
-pub fn MetricRegistry::histogram(Self, String, ArrayView[Double], description? : String) -> Histogram
-pub fn MetricRegistry::histogram_with_labels(Self, String, ArrayView[Double], ArrayView[(String, String)], description? : String) -> Histogram
+pub fn MetricRegistry::frequency(Self, String, labels? : ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String) -> Frequency
+pub fn MetricRegistry::gauge(Self, String, labels? : ArrayView[(String, String)], description? : String) -> Gauge
+pub fn MetricRegistry::histogram(Self, String, ArrayView[Double], labels? : ArrayView[(String, String)], description? : String) -> Histogram
 pub fn MetricRegistry::linear_boundaries(start~ : Double, width~ : Double, count~ : Int32) -> Array[Double]
 #alias(make)
 pub fn MetricRegistry::new() -> Self
 pub fn MetricRegistry::register_unsafe(Self, String, () -> MetricSnapshot, labels? : ArrayView[(String, String)]) -> MetricRegistration
 pub fn MetricRegistry::remove(Self, String, labels? : ArrayView[(String, String)]) -> Bool
 pub fn MetricRegistry::snapshot(Self) -> Array[MetricSnapshot]
-pub fn MetricRegistry::summary(Self, String, quantiles? : ArrayView[Double], max_samples? : Int32, description? : String) -> Summary
-pub fn MetricRegistry::summary_with_labels(Self, String, ArrayView[(String, String)], quantiles? : ArrayView[Double], max_samples? : Int32, description? : String) -> Summary
-pub fn MetricRegistry::summary_with_timestamp(Self, String, max_age_ms? : Int64, quantiles? : ArrayView[Double], max_samples? : Int32, clock? : @Concurrent.Clock, description? : String, labels? : ArrayView[(String, String)]) -> Summary
-pub fn MetricRegistry::timer(Self, String, description? : String, labels? : ArrayView[(String, String)]) -> Histogram
-pub fn MetricRegistry::timer_with_boundaries(Self, String, ArrayView[Double], description? : String, labels? : ArrayView[(String, String)]) -> Histogram
+pub fn MetricRegistry::summary(Self, String, labels? : ArrayView[(String, String)], quantiles? : ArrayView[Double], max_samples? : Int32, max_age_ms? : Int64, clock? : @Concurrent.Clock, description? : String) -> Summary
+pub fn MetricRegistry::timer(Self, String, boundaries? : ArrayView[Double], description? : String, labels? : ArrayView[(String, String)]) -> Histogram
 pub fn MetricRegistry::to_otlp_json(Self, service_name? : String) -> String
 pub fn MetricRegistry::to_prometheus_text(Self, prefix? : String) -> String
 
@@ -376,13 +369,12 @@ pub fn Tracer::completed_spans(Self) -> Array[SpanSnapshot]
 pub fn Tracer::external_span(trace_id~ : String, span_id~ : String, sampled? : Bool) -> ExternalSpan
 pub fn Tracer::native_tracer(clock? : @Concurrent.Clock, max_completed? : Int32) -> Self
 #alias(make)
-pub fn Tracer::new(clock? : @Concurrent.Clock, max_completed? : Int32) -> Self
+pub fn Tracer::new(rng? : @Concurrent.Random, clock? : @Concurrent.Clock, max_completed? : Int32) -> Self
 pub fn Tracer::on_span_end(Self, (SpanSnapshot) -> Unit) -> Unit
 pub fn Tracer::start_child_span(Self, Span, String, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
 pub fn Tracer::start_span(Self, String, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
 pub fn Tracer::start_span_with_external_parent(Self, String, ExternalSpan, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
 pub fn Tracer::to_otlp_json(Self, service_name? : String) -> String
-pub fn Tracer::with_rng(@Concurrent.Random, clock? : @Concurrent.Clock, max_completed? : Int32) -> Self
 pub async fn[A, E] Tracer::with_span_async(Self, String, async (Span) -> @Concurrent.Outcome[A, E], parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> @Concurrent.Outcome[A, E] noraise
 pub fn[A] Tracer::with_span_sync(Self, String, (Span) -> A raise?, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> A raise?
 

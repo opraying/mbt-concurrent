@@ -631,10 +631,7 @@ async test "v0.3.0 12-package E2E: Task pipeline, Fiber::fork_in, Channel, Scope
       abort("ManagedRuntime::make failed: \{cause}")
   }
   let reg = rt.service(metric_tag).unwrap()
-  let summary = reg.summary_with_labels(
-    "v030_latency_ms",
-    [("service", "e2e")][:],
-  )
+  let summary = reg.summary("v030_latency_ms", labels=[("service", "e2e")][:])
   for v in [10.0, 20.0, 30.0, 40.0, 50.0] {
     summary.observe(v)
   }
@@ -820,10 +817,10 @@ async test "e2e: Wave 3 deep behavioral parity (Schema JsonSchema compile + Stre
   let proto = @Otlp.OtlpSerialization::protobuf()
   assert_eq(proto.content_type(), "application/x-protobuf")
   let reg = @Observe.MetricRegistry::new()
-  let hist = reg.histogram_with_labels(
+  let hist = reg.histogram(
     "req_latency",
     [10.0, 20.0][:],
-    [("service", "api")][:],
+    labels=[("service", "api")][:],
   )
   hist.observe(15.0)
   let prom = @Otlp.PrometheusMetrics::format_unsafe(reg)

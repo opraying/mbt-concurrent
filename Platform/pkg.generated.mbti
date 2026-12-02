@@ -93,7 +93,7 @@ pub struct ChildProcessHandle {
 pub fn ChildProcessHandle::all(Self) -> @Stream.Stream[Bytes, PlatformError]
 pub async fn ChildProcessHandle::exit_code(Self) -> @Concurrent.Outcome[Int32, PlatformError] noraise
 pub async fn ChildProcessHandle::is_running(Self) -> @Concurrent.Outcome[Bool, PlatformError] noraise
-pub async fn ChildProcessHandle::kill(Self, signal? : KillSignal) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn ChildProcessHandle::kill(Self, signal? : KillSignal, force_kill_after? : @Concurrent.Duration) -> @Concurrent.Outcome[Unit, PlatformError] noraise
 pub fn ChildProcessHandle::make(ChildProcessHandleImpl) -> Self
 pub fn ChildProcessHandle::pid(Self) -> Int32
 pub fn ChildProcessHandle::stderr(Self) -> @Stream.Stream[Bytes, PlatformError]
@@ -503,6 +503,7 @@ pub(all) enum SystemErrorKind {
   AlreadyExists
   BadResource
   Busy
+  DirectoryNotEmpty
   InvalidData
   NotFound
   PermissionDenied

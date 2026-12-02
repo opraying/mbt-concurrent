@@ -537,7 +537,7 @@ fn mem_rename(
     (Dir(_), Some(Dir(_))) =>
       if mem_has_children(state, dst) {
         raise mem_sys_err(
-          BadResource,
+          DirectoryNotEmpty,
           "rename",
           new_path,
           "destination directory is not empty",
@@ -1061,7 +1061,7 @@ pub fn FileSystem::memory() -> FileSystem {
           }
           if !children.is_empty() && !recursive {
             raise mem_sys_err(
-              BadResource,
+              DirectoryNotEmpty,
               "remove",
               path,
               "directory is not empty",

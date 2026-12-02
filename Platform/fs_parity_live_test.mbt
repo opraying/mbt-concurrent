@@ -32,7 +32,7 @@ test "PlatformError::from_error maps raw errno values like Effect's Node mapping
   assert_eq(map(20), Some(BadResource)) // ENOTDIR
   assert_eq(map(21), Some(BadResource)) // EISDIR
   assert_eq(map(16), Some(Busy)) // EBUSY
-  assert_eq(map(if mac { 66 } else { 39 }), Some(BadResource)) // ENOTEMPTY
+  assert_eq(map(if mac { 66 } else { 39 }), Some(DirectoryNotEmpty)) // ENOTEMPTY
   assert_eq(map(if mac { 62 } else { 40 }), Some(BadResource)) // ELOOP
   assert_eq(map(22), Some(Unknown)) // EINVAL
   let err = @Platform.PlatformError::from_error(

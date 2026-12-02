@@ -437,9 +437,9 @@ test "MetricRegistry Summary quantiles, multi-dimensional labels, Prometheus esc
   assert_eq(bounded.quantile(0.5), Some(200.0))
 
   // Multi-dimensional labels (canonicalized order) + tagged() on all metric types
-  let req_base = reg.counter_with_labels(
+  let req_base = reg.counter(
     "api_requests",
-    [("service", "edge"), ("env", "prod")][:],
+    labels=[("service", "edge"), ("env", "prod")][:],
     description="API requests",
   )
   assert_eq(req_base.labels(), [("env", "prod"), ("service", "edge")])
@@ -453,16 +453,16 @@ test "MetricRegistry Summary quantiles, multi-dimensional labels, Prometheus esc
   req_get_again.inc(delta=1.0)
   assert_eq(req_get.value(), 4.0)
 
-  let g = reg.gauge_with_labels("active_conns", [("region", "us")][:])
+  let g = reg.gauge("active_conns", labels=[("region", "us")][:])
   g.set(7.0)
   let g_tagged = g.tagged([("pool", "primary")][:])
   g_tagged.set(3.0)
   assert_eq(g_tagged.labels(), [("pool", "primary"), ("region", "us")])
 
-  let h = reg.histogram_with_labels(
+  let h = reg.histogram(
     "payload_bytes",
     [100.0, 500.0][:],
-    [("codec", "json")][:],
+    labels=[("codec", "json")][:],
   )
   h.observe(64.0)
   let h2 = h.tagged([("dir", "in")][:])
@@ -473,7 +473,7 @@ test "MetricRegistry Summary quantiles, multi-dimensional labels, Prometheus esc
   s_tagged.observe(12.0)
   assert_eq(s_tagged.labels(), [("endpoint", "pay")])
 
-  let f = reg.frequency_with_labels("status_codes", [("tier", "web")][:])
+  let f = reg.frequency("status_codes", labels=[("tier", "web")][:])
   f.record("200", count=5L)
   let f2 = f.tagged([("zone", "a")][:])
   f2.record("500")

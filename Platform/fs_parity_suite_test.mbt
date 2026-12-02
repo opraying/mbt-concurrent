@@ -291,10 +291,10 @@ async fn fsp_suite_errors(fs : @Platform.FileSystem, root : String) -> Unit {
   // Effect `exists` only maps NotFound to false; ENOTDIR stays an error
   fsp_kind(fs.access(f + "/x"), BadResource, "access through file")
   fsp_kind(fs.exists(f + "/x"), BadResource, "exists through file")
-  // ENOTEMPTY -> BadResource (Linux may report EEXIST for rename onto a non-empty dir)
-  fsp_kind(fs.remove(d), BadResource, "remove non-empty dir")
+  // ENOTEMPTY -> DirectoryNotEmpty (Linux may report EEXIST for rename onto a non-empty dir)
+  fsp_kind(fs.remove(d), DirectoryNotEmpty, "remove non-empty dir")
   match fs.rename(e, d) {
-    Failure(err) if err.kind() is Some(BadResource | AlreadyExists) => ()
+    Failure(err) if err.kind() is Some(DirectoryNotEmpty | AlreadyExists) => ()
     other => fail("rename onto non-empty dir: \{other}")
   }
   // EINVAL: moving a directory into itself fails

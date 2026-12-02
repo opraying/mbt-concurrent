@@ -129,6 +129,8 @@ pub struct OtlpExporter[A] {
   priv mut exported_batches_ : Int64
   priv mut exported_items_ : Int64
   priv mut failed_batches_ : Int64
+  priv mut discarded_count_ : Int64
+  priv request_timeout : @Concurrent.Duration
   priv armed : @Async.Latch
   priv wake : @Async.Latch
   priv stop_latch : @Async.Latch
@@ -155,11 +157,65 @@ pub fn[E] OtlpExporter::layer_flusher() -> @Layer.Layer[E] {
 }
 
 ///|
+/// Bound every exchange of `client` by `timeout` on `clock`: an exchange still pending
+/// when it expires is cancelled and reported as a (transient, hence retried)
+/// `TransportError`; an exchange that settles first — successfully or not — is returned
+/// as is, immediately.
+fn otlp_attempt_timeout(
+  client : @Http.HttpClient,
+  timeout : @Concurrent.Duration,
+  clock : @Async.AsyncClock,
+) -> @Http.HttpClient {
+  client.transform((request, next) => {
+    match clock.timeout_outcome(timeout, () => next(request)) {
+      Interrupted(TimedOut(_)) =>
+        Failure(
+          TransportError(
+            method_=request.http_method,
+            url=request.url_string(),
+            description="OTLP export request timed out after \{timeout.format()}",
+          ),
+        )
+      other => other
+    }
+  })
+}
+
+///|
+/// Whether `headers` carry a parseable `Retry-After` value.
+fn otlp_has_retry_after(headers : @Http.Headers) -> Bool {
+  match headers.get("retry-after") {
+    Some(value) => {
+      ignore(@Http.Headers::parse_retry_after(value)) catch {
+        _ => return false
+      }
+      true
+    }
+    None => false
+  }
+}
+
+///|
+/// Effect's OTLP retry policy: `1s` between attempts, except a `429` without a valid
+/// `Retry-After` waits `5s` (a valid `Retry-After` is honoured by
+/// `HttpClient::retry_transient` itself). The output counts attempts.
 fn default_otlp_retry_schedule() -> @Schedule.StepSchedule[
   Int32,
   @Http.HttpClientError,
 ] {
-  @Schedule.StepSchedule::spaced(@Concurrent.Duration::seconds(1L))
+  @Schedule.StepSchedule::from_step(() => {
+    let mut attempts = 0
+    (_now, err) => {
+      attempts = attempts + 1
+      let delay = match err {
+        StatusCodeError(status=429, headers~, ..) if !otlp_has_retry_after(
+            headers,
+          ) => 5000L
+        _ => 1000L
+      }
+      Continue(attempts, delay)
+    }
+  })
 }
 
 ///|
@@ -170,10 +226,18 @@ fn default_otlp_retry_schedule() -> @Schedule.StepSchedule[
 /// - Drains FIFO batches of at most `max_batch_size` (pass `0` with `export_empty=true`
 ///   for snapshot-based exporters like `OtlpMetrics`), with up to `concurrency`
 ///   concurrent HTTP POSTs (default `4`; `<= 0` means unbounded).
+/// - Bounds every HTTP attempt by `request_timeout` (default `10s`, the OTel
+///   `OTEL_EXPORTER_OTLP_TIMEOUT` default; a non-positive or infinite duration disables
+///   it), so a collector that accepts the connection but never answers cannot pin an
+///   export slot forever; a timed-out attempt is a transport error and is retried.
 /// - Retries transient failures (`408`, `429` honoring `Retry-After`, `500`, `502`,
-///   `503`, `504`, transport errors) using `retry_schedule` (default `1s` spaced) up
-///   to `retry_times` retries (default `3`) on the injectable `clock`.
+///   `503`, `504`, transport errors) using `retry_schedule` (default: Effect's policy,
+///   `1s` between attempts and `5s` after a `429` without `Retry-After`) up to
+///   `retry_times` retries (default `3`) on the injectable `clock`.
 /// - On exhausted failure, clears the queue and enters a 60-second cooldown window.
+///   Items lost that way (the failed batch, the cleared queue, pushes rejected during
+///   the cooldown or after shutdown, and items abandoned by the shutdown timeout) are
+///   counted by `discarded_count`; queue overflow is counted by `dropped_count`.
 /// - When `scope` is provided, registers a cancellation-protected finalizer that
 ///   stops the periodic loop and flushes buffered items bounded by `shutdown_timeout`.
 /// - When `group` is provided, automatically spawns `run_loop()` as a background task.
@@ -194,6 +258,7 @@ pub fn[A] OtlpExporter::make(
   shutdown_timeout~ : @Concurrent.Duration = @Concurrent.Duration::seconds(3L),
   retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError],
   retry_times~ : Int32 = 3,
+  request_timeout~ : @Concurrent.Duration = @Concurrent.Duration::seconds(10L),
   clock? : @Async.AsyncClock,
   scope? : @Async.AsyncScope,
   group? : @async.TaskGroup,
@@ -222,14 +287,18 @@ pub fn[A] OtlpExporter::make(
     None => default_otlp_retry_schedule()
   }
   let effective_times = if retry_times < 0 { 0 } else { retry_times }
-  let transport = client
-    .filter_status_ok()
-    .retry_transient(
-      schedule,
-      times=effective_times,
-      retry_on=ErrorsOnly,
-      clock=effective_clock,
-    )
+  let checked = client.filter_status_ok()
+  let bounded = if request_timeout.is_finite() && request_timeout.is_positive() {
+    otlp_attempt_timeout(checked, request_timeout, effective_clock)
+  } else {
+    checked
+  }
+  let transport = bounded.retry_transient(
+    schedule,
+    times=effective_times,
+    retry_on=ErrorsOnly,
+    clock=effective_clock,
+  )
   let exporter_ua = "OTel-OTLP-Exporter-MoonBit-\{label}/\{@Concurrent.version()}"
   let base_headers = match headers {
     Some(h) => h
@@ -265,6 +334,8 @@ pub fn[A] OtlpExporter::make(
     exported_batches_: 0L,
     exported_items_: 0L,
     failed_batches_: 0L,
+    discarded_count_: 0L,
+    request_timeout,
     armed: @Async.Latch::new(initial_open=exports_empty_mode),
     wake: @Async.Latch::new(initial_open=false),
     stop_latch: @Async.Latch::new(initial_open=false),
@@ -314,6 +385,7 @@ fn[A] OtlpExporter::is_stopped(self : OtlpExporter[A]) -> Bool {
 /// When `max_batch_size` is reached, wakes any running periodic export loop immediately.
 pub fn[A] OtlpExporter::push(self : OtlpExporter[A], item : A) -> Unit {
   if self.is_stopped() || self.stopping {
+    self.discard(1)
     return
   }
   if self.queue.length() >= self.max_queue_size {
@@ -374,6 +446,24 @@ pub fn[A] OtlpExporter::failed_batches(self : OtlpExporter[A]) -> Int64 {
 }
 
 ///|
+/// Return the total number of accepted-or-offered items lost without being exported:
+/// items of batches that failed after exhausting retries, the queue cleared when the
+/// exporter entered its failure cooldown, pushes rejected during the cooldown or after
+/// shutdown, and items still pending or in flight when the shutdown timeout expired.
+/// Together with `dropped_count` (queue overflow) this accounts for all telemetry
+/// lost during a collector outage.
+pub fn[A] OtlpExporter::discarded_count(self : OtlpExporter[A]) -> Int64 {
+  self.discarded_count_
+}
+
+///|
+fn[A] OtlpExporter::discard(self : OtlpExporter[A], n : Int32) -> Unit {
+  if n > 0 {
+    self.discarded_count_ = self.discarded_count_ + n.to_int64()
+  }
+}
+
+///|
 /// Return `true` when this exporter has been shut down.
 pub fn[A] OtlpExporter::is_closed(self : OtlpExporter[A]) -> Bool {
   self.closed
@@ -398,7 +488,11 @@ fn[A] OtlpExporter::requeue_front(
   self : OtlpExporter[A],
   items : Array[A],
 ) -> Unit {
-  if self.closed || self.stopping || items.is_empty() {
+  if items.is_empty() {
+    return
+  }
+  if self.closed || self.stopping {
+    self.discard(items.length())
     return
   }
   let room = self.max_queue_size - self.queue.length()
@@ -465,6 +559,8 @@ async fn[A] OtlpExporter::export_batch(
   items : Array[A],
 ) -> Bool noraise {
   if self.is_stopped() {
+    // Dequeued by a flush but the exporter entered its cooldown (or closed) first.
+    self.discard(items.length())
     return false
   }
   self.in_flight = self.in_flight + 1
@@ -517,7 +613,10 @@ async fn[A] OtlpExporter::export_batch(
       // outlive the shutdown timeout; draining lets transports reuse
       // connections.
       if out is Success(response) {
-        ignore(response.bytes())
+        let _ : @Concurrent.Outcome[Unit, @Http.HttpClientError] = self.clock.timeout_outcome(
+          self.request_timeout,
+          () => response.bytes().map(_ => ()),
+        )
       }
       @Concurrent.Outcome::Success(out)
     },
@@ -553,11 +652,15 @@ async fn[A] OtlpExporter::export_batch(
       // Interrupted by the shutdown timeout: the items are abandoned. Any
       // other interruption (the flushing task was cancelled) re-queues them.
       settled = self.stopping || self.closed
+      if settled {
+        self.discard(items.length())
+      }
       false
     }
     Failure(_) | FailureWithCleanup(_, _) | Defect(_) => {
       settled = true
       self.failed_batches_ = self.failed_batches_ + 1L
+      self.discard(items.length() + self.queue.length())
       self.queue.clear()
       if !self.is_disabled() {
         self.disabled_until_ms = Some(self.clock.now_ms() + 60_000L)
@@ -754,5 +857,6 @@ pub async fn[A] OtlpExporter::shutdown(self : OtlpExporter[A]) -> Unit noraise {
   }
   ignore(self.shutdown_cancel.open())
   self.closed = true
+  self.discard(self.queue.length())
   self.queue.clear()
 }

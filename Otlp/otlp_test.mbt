@@ -600,9 +600,9 @@ async test "Otlp::layer_from_config configures from ConfigProvider and respects 
 ///|
 async test "PrometheusMetrics format, format_unsafe, to_router, and layer_http" {
   let reg = @Observe.MetricRegistry::new()
-  let reqs = reg.counter_with_labels(
+  let reqs = reg.counter(
     "httpRequests",
-    [("method", "GET")][:],
+    labels=[("method", "GET")][:],
     description="HTTP requests",
   )
   reqs.inc(delta=4.0)
@@ -697,6 +697,8 @@ async test "OtlpExporter honors HTTP 429 Retry-After and OtlpFlusher unregisters
     url="http://collector.local/v1/custom",
     label="RetryAfter429",
     client~,
+    // Only the Retry-After backoff may be pending on the TestClock.
+    request_timeout=@Concurrent.Duration::infinity(),
     retry_schedule=@Schedule.StepSchedule::spaced(
       @Concurrent.Duration::millis(100L),
     ),

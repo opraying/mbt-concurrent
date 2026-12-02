@@ -257,9 +257,9 @@ pub fn Counter::tagged(
   labels : ArrayView[(String, String)],
 ) -> Counter {
   let merged = merge_labels(self.labels_val, labels)
-  self.registry.counter_with_labels(
+  self.registry.counter(
     self.name_val,
-    merged[:],
+    labels=merged[:],
     description=self.description_val,
     incremental=self.incremental_val,
   )
@@ -353,9 +353,9 @@ pub fn Gauge::tagged(
   labels : ArrayView[(String, String)],
 ) -> Gauge {
   let merged = merge_labels(self.labels_val, labels)
-  self.registry.gauge_with_labels(
+  self.registry.gauge(
     self.name_val,
-    merged[:],
+    labels=merged[:],
     description=self.description_val,
   )
 }
@@ -495,10 +495,10 @@ pub fn Histogram::tagged(
   labels : ArrayView[(String, String)],
 ) -> Histogram {
   let merged = merge_labels(self.labels_val, labels)
-  self.registry.histogram_with_labels(
+  self.registry.histogram(
     self.name_val,
     self.bounds[:],
-    merged[:],
+    labels=merged[:],
     description=self.description_val,
   )
 }
@@ -757,7 +757,7 @@ pub fn Summary::tagged(
   let merged = merge_labels(self.labels_val, labels)
   match self.max_age_ms_val {
     Some(max_age_ms) =>
-      self.registry.summary_with_timestamp(
+      self.registry.summary(
         self.name_val,
         max_age_ms~,
         quantiles=self.quantiles_val[:],
@@ -767,9 +767,9 @@ pub fn Summary::tagged(
         labels=merged[:],
       )
     None =>
-      self.registry.summary_with_labels(
+      self.registry.summary(
         self.name_val,
-        merged[:],
+        labels=merged[:],
         quantiles=self.quantiles_val[:],
         max_samples=self.max_samples_val,
         description=self.description_val,
@@ -1024,9 +1024,9 @@ pub fn Frequency::tagged(
   labels : ArrayView[(String, String)],
 ) -> Frequency {
   let merged = merge_labels(self.labels_val, labels)
-  self.registry.frequency_with_labels(
+  self.registry.frequency(
     self.name_val,
-    merged[:],
+    labels=merged[:],
     max_distinct_keys=self.max_distinct_keys_val,
     description=self.description_val,
   )
@@ -1238,24 +1238,13 @@ pub fn MetricRegistry::new() -> MetricRegistry {
 }
 
 ///|
-/// Register or retrieve a `Counter` named `name`.
-/// Pass `incremental=true` to enforce monotonic non-negative updates (default `false`).
+/// Register or retrieve the `Counter` identified by `name` and canonicalized `labels`
+/// (default none). Pass `incremental=true` to enforce monotonic non-negative updates
+/// (default `false`).
 pub fn MetricRegistry::counter(
   self : MetricRegistry,
   name : String,
-  description~ : String = "",
-  incremental~ : Bool = false,
-) -> Counter {
-  self.counter_with_labels(name, [][:], description~, incremental~)
-}
-
-///|
-/// Register or retrieve a labeled `Counter` identified by `name` and canonicalized `labels`.
-/// Pass `incremental=true` to enforce monotonic non-negative updates (default `false`).
-pub fn MetricRegistry::counter_with_labels(
-  self : MetricRegistry,
-  name : String,
-  labels : ArrayView[(String, String)],
+  labels~ : ArrayView[(String, String)] = [][:],
   description~ : String = "",
   incremental~ : Bool = false,
 ) -> Counter {
@@ -1282,21 +1271,12 @@ pub fn MetricRegistry::counter_with_labels(
 }
 
 ///|
-/// Register or retrieve a `Gauge` named `name`.
+/// Register or retrieve the `Gauge` identified by `name` and canonicalized `labels`
+/// (default none).
 pub fn MetricRegistry::gauge(
   self : MetricRegistry,
   name : String,
-  description~ : String = "",
-) -> Gauge {
-  self.gauge_with_labels(name, [][:], description~)
-}
-
-///|
-/// Register or retrieve a labeled `Gauge` identified by `name` and canonicalized `labels`.
-pub fn MetricRegistry::gauge_with_labels(
-  self : MetricRegistry,
-  name : String,
-  labels : ArrayView[(String, String)],
+  labels~ : ArrayView[(String, String)] = [][:],
   description~ : String = "",
 ) -> Gauge {
   let canon = canonicalize_labels(labels)
@@ -1321,23 +1301,13 @@ pub fn MetricRegistry::gauge_with_labels(
 }
 
 ///|
-/// Register or retrieve a `Histogram` named `name` with explicit upper-bound `buckets`.
+/// Register or retrieve the `Histogram` identified by `name` and canonicalized
+/// `labels` (default none), with explicit upper-bound `buckets`.
 pub fn MetricRegistry::histogram(
   self : MetricRegistry,
   name : String,
   buckets : ArrayView[Double],
-  description~ : String = "",
-) -> Histogram {
-  self.histogram_with_labels(name, buckets, [][:], description~)
-}
-
-///|
-/// Register or retrieve a labeled `Histogram` identified by `name` and canonicalized `labels`.
-pub fn MetricRegistry::histogram_with_labels(
-  self : MetricRegistry,
-  name : String,
-  buckets : ArrayView[Double],
-  labels : ArrayView[(String, String)],
+  labels~ : ArrayView[(String, String)] = [][:],
   description~ : String = "",
 ) -> Histogram {
   let canon = canonicalize_labels(labels)
@@ -1366,18 +1336,6 @@ pub fn MetricRegistry::histogram_with_labels(
       h
     }
   }
-}
-
-///|
-/// Register or retrieve a bounded-reservoir `Summary` named `name`.
-pub fn MetricRegistry::summary(
-  self : MetricRegistry,
-  name : String,
-  quantiles~ : ArrayView[Double] = [0.5, 0.9, 0.95, 0.99][:],
-  max_samples~ : Int32 = 1024,
-  description~ : String = "",
-) -> Summary {
-  self.summary_with_labels(name, [][:], quantiles~, max_samples~, description~)
 }
 
 ///|
@@ -1410,96 +1368,45 @@ pub fn MetricRegistry::exponential_boundaries(
 }
 
 ///|
-/// Register or retrieve a millisecond timer `Histogram` with default exponential bucket
-/// boundaries (`start=0.5`, `factor=2.0`, `count=20`) and automatic `("time_unit", "milliseconds")` tag.
+/// Register or retrieve a millisecond timer `Histogram` with `boundaries` (default:
+/// exponential, `start=0.5`, `factor=2.0`, `count=20`) and an automatic
+/// `("time_unit", "milliseconds")` tag merged onto `labels`.
 pub fn MetricRegistry::timer(
   self : MetricRegistry,
   name : String,
+  boundaries? : ArrayView[Double],
   description~ : String = "",
   labels~ : ArrayView[(String, String)] = [][:],
 ) -> Histogram {
-  let default_bounds = MetricBoundaries::exponential(
-    start=0.5,
-    factor=2.0,
-    count=20,
-  ).values()
-  self.timer_with_boundaries(name, default_bounds[:], description~, labels~)
-}
-
-///|
-/// Register or retrieve a millisecond timer `Histogram` with custom `boundaries` and
-/// automatic `("time_unit", "milliseconds")` tag merged onto `labels`.
-pub fn MetricRegistry::timer_with_boundaries(
-  self : MetricRegistry,
-  name : String,
-  boundaries : ArrayView[Double],
-  description~ : String = "",
-  labels~ : ArrayView[(String, String)] = [][:],
-) -> Histogram {
+  let bounds = match boundaries {
+    Some(b) => b.to_owned()
+    None =>
+      MetricBoundaries::exponential(start=0.5, factor=2.0, count=20).values()
+  }
   let base : Array[(String, String)] = [("time_unit", "milliseconds")]
   let merged = merge_labels(base, labels)
-  self.histogram_with_labels(name, boundaries, merged[:], description~)
+  self.histogram(name, bounds[:], labels=merged[:], description~)
 }
 
 ///|
-/// Register or retrieve a labeled bounded-reservoir `Summary` identified by `name` and canonicalized `labels`.
-pub fn MetricRegistry::summary_with_labels(
-  self : MetricRegistry,
-  name : String,
-  labels : ArrayView[(String, String)],
-  quantiles~ : ArrayView[Double] = [0.5, 0.9, 0.95, 0.99][:],
-  max_samples~ : Int32 = 1024,
-  description~ : String = "",
-) -> Summary {
-  let canon = canonicalize_labels(labels)
-  let key = metric_registry_key(name, canon)
-  match self.metrics.get(key) {
-    Some(RegSummary(s)) => s
-    _ => {
-      let cap = if max_samples < 0 { 0 } else { max_samples }
-      let s : Summary = {
-        name_val: name,
-        description_val: description,
-        labels_val: canon,
-        registry: self,
-        quantiles_val: normalize_quantiles(quantiles),
-        max_samples_val: cap,
-        samples: [],
-        sample_timestamps: [],
-        max_age_ms_val: None,
-        clock: None,
-        write_idx: 0,
-        count_val: 0L,
-        sum_val: 0.0,
-        min_val: None,
-        max_val: None,
-      }
-      if !self.metrics.contains(key) {
-        self.order.push(key)
-      }
-      self.metrics[key] = RegSummary(s)
-      s
-    }
-  }
-}
-
-///|
-/// Register or retrieve a timestamped sliding-window `Summary` that expires observations
-/// older than `max_age_ms` relative to `clock` when computing quantiles.
+/// Register or retrieve the bounded-reservoir `Summary` identified by `name` and
+/// canonicalized `labels` (default none), keeping at most `max_samples` observations.
 ///
-/// `count`, `sum`, `min` and `max` are computed over the same window: the
-/// retained samples (at most `max_samples`) younger than `max_age_ms`. Unlike
-/// Effect, which reports lifetime count and sum, they can therefore decrease
-/// between snapshots.
-pub fn MetricRegistry::summary_with_timestamp(
+/// With `max_age_ms`, the summary is a sliding window: observations older than
+/// `max_age_ms` relative to `clock` are expired when computing quantiles, and
+/// `count`, `sum`, `min` and `max` are computed over the same window (the retained
+/// samples younger than `max_age_ms`). Unlike Effect, which reports lifetime count and
+/// sum, they can therefore decrease between snapshots. `clock` is only used for the
+/// window.
+pub fn MetricRegistry::summary(
   self : MetricRegistry,
   name : String,
-  max_age_ms~ : Int64 = 60_000L,
+  labels~ : ArrayView[(String, String)] = [][:],
   quantiles~ : ArrayView[Double] = [0.5, 0.9, 0.95, 0.99][:],
   max_samples~ : Int32 = 1024,
+  max_age_ms? : Int64,
   clock? : @Concurrent.Clock,
   description~ : String = "",
-  labels~ : ArrayView[(String, String)] = [][:],
 ) -> Summary {
   let canon = canonicalize_labels(labels)
   let key = metric_registry_key(name, canon)
@@ -1507,10 +1414,13 @@ pub fn MetricRegistry::summary_with_timestamp(
     Some(RegSummary(s)) => s
     _ => {
       let cap = if max_samples < 0 { 0 } else { max_samples }
-      let age = if max_age_ms < 0L { 0L } else { max_age_ms }
-      let clk = match clock {
-        Some(c) => c
-        None => default_observe_clock()
+      let (age, clk) : (Int64?, @Concurrent.Clock?) = match max_age_ms {
+        Some(ms) =>
+          (
+            Some(if ms < 0L { 0L } else { ms }),
+            Some(clock.unwrap_or(default_observe_clock())),
+          )
+        None => (None, None)
       }
       let s : Summary = {
         name_val: name,
@@ -1521,8 +1431,8 @@ pub fn MetricRegistry::summary_with_timestamp(
         max_samples_val: cap,
         samples: [],
         sample_timestamps: [],
-        max_age_ms_val: Some(age),
-        clock: Some(clk),
+        max_age_ms_val: age,
+        clock: clk,
         write_idx: 0,
         count_val: 0L,
         sum_val: 0.0,
@@ -1624,22 +1534,12 @@ pub fn MetricRegistry::dump(
 }
 
 ///|
-/// Register or retrieve a cardinality-bounded `Frequency` counter named `name`.
+/// Register or retrieve the cardinality-bounded `Frequency` counter identified by
+/// `name` and canonicalized `labels` (default none).
 pub fn MetricRegistry::frequency(
   self : MetricRegistry,
   name : String,
-  max_distinct_keys~ : Int32 = 256,
-  description~ : String = "",
-) -> Frequency {
-  self.frequency_with_labels(name, [][:], max_distinct_keys~, description~)
-}
-
-///|
-/// Register or retrieve a labeled cardinality-bounded `Frequency` counter identified by `name` and canonicalized `labels`.
-pub fn MetricRegistry::frequency_with_labels(
-  self : MetricRegistry,
-  name : String,
-  labels : ArrayView[(String, String)],
+  labels~ : ArrayView[(String, String)] = [][:],
   max_distinct_keys~ : Int32 = 256,
   description~ : String = "",
 ) -> Frequency {

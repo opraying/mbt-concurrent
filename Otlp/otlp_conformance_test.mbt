@@ -229,10 +229,10 @@ async test "OtlpMetrics: delta state keys do not collide on label text (regressi
   let captured : Array[ConfReq] = []
   let registry = @Observe.MetricRegistry::new()
   // Both series used to share the delta key "c{a=x,b=y}".
-  let c1 = registry.counter_with_labels("c", [("a", "x,b=y")], incremental=true)
-  let c2 = registry.counter_with_labels(
+  let c1 = registry.counter("c", labels=[("a", "x,b=y")][:], incremental=true)
+  let c2 = registry.counter(
     "c",
-    [("a", "x"), ("b", "y")],
+    labels=[("a", "x"), ("b", "y")][:],
     incremental=true,
   )
   let metrics = @Otlp.OtlpMetrics::make(

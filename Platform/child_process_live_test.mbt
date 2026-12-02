@@ -473,3 +473,59 @@ async test "ChildProcess live: stream_lines, stream_string with stderr, prefix a
   let literal = @Platform.ChildProcess::make("echo", args=["$((1 + 2)); id"][:]).shell()
   assert_eq(cpl_val(spawner.string(literal), "shell"), "$((1 + 2)); id\n")
 }
+
+///|
+/// Spawn a shell that installs `trap_action` for SIGTERM, then records its pid in a file
+/// (so the trap is known to be in place) and idles until signalled.
+async fn cpl_kill_case(
+  trap_action : String,
+  kill : async (@Platform.ChildProcessHandle) -> @Concurrent.Outcome[
+    Unit,
+    @Platform.PlatformError,
+  ],
+) -> Int32 {
+  let spawner = @Platform.ChildProcessSpawner::live()
+  let fs = @Platform.FileSystem::live()
+  let tmp = cpl_val(fs.make_temp_directory(prefix="mbt-cp-kill"), "temp dir")
+  defer @async.protect_from_cancel(() => {
+    ignore(fs.remove(tmp, recursive=true, force=true))
+  })
+  let pid_file = tmp + "/pid"
+  let script = "trap '\{trap_action}' TERM; echo $$ > \{pid_file}; while :; do sleep 0.02; done"
+  let (out, _) = @Async.with_async_scope(Sequential, 5000, scope => {
+    let h = match spawner.spawn(cpl_sh(script), scope) {
+      Success(h) => h
+      other => return other.map(_ => 0)
+    }
+    ignore(cpl_wait_pid_file(fs, pid_file))
+    match kill(h) {
+      Success(_) => ()
+      other => return other.map(_ => 0)
+    }
+    h.exit_code()
+  })
+  cpl_val(out, "kill case")
+}
+
+///|
+async test "ChildProcess live: kill(SigTerm) sends only SIGTERM and never escalates to SIGKILL" {
+  // The trap takes ~400ms to exit; a kill that escalated (the old 200ms SIGKILL
+  // fallback) would report -9 instead of the trap's exit status.
+  let code = cpl_kill_case("sleep 0.4; exit 42", h => h.kill())
+  assert_eq(code, 42)
+  let code = cpl_kill_case("exit 43", h => h.kill(signal=SigTerm))
+  assert_eq(code, 43)
+}
+
+///|
+async test "ChildProcess live: kill force_kill_after escalates to SIGKILL for a child ignoring SIGTERM" {
+  let code = cpl_kill_case("", h => {
+    h.kill(force_kill_after=@Concurrent.Duration::millis(100L))
+  })
+  assert_eq(code, -9)
+  // A child that exits within the grace period is not escalated.
+  let code = cpl_kill_case("exit 44", h => {
+    h.kill(force_kill_after=@Concurrent.Duration::seconds(30L))
+  })
+  assert_eq(code, 44)
+}

@@ -451,3 +451,17 @@ fn otlp_double_json(v : Double) -> @json.Json {
     @json.Json::number(v)
   }
 }
+
+///|
+/// Per-request timeout from `OTEL_EXPORTER_OTLP_<SIGNAL>_TIMEOUT` (falling back to
+/// `OTEL_EXPORTER_OTLP_TIMEOUT`), in milliseconds as the OTel specification defines;
+/// `None` keeps the exporter default.
+fn otlp_request_timeout(
+  signal_ms : Int32?,
+  base_ms : Int32?,
+) -> @Concurrent.Duration? {
+  match signal_ms {
+    Some(ms) => Some(@Concurrent.Duration::millis(ms.to_int64()))
+    None => base_ms.map(ms => @Concurrent.Duration::millis(ms.to_int64()))
+  }
+}
