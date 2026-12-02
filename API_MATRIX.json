@@ -4270,8 +4270,8 @@
    {
     "effect": "fromInput",
     "status": "same",
-    "ours": "@Concurrent.Duration::parse",
-    "sig": "fn Duration::parse(StringView) -> Self?"
+    "ours": "@Concurrent.Duration::from_input",
+    "sig": "fn Duration::from_input(StringView) -> Self?"
    },
    {
     "effect": "isDuration",
@@ -4565,6 +4565,7 @@
    "@Concurrent.Duration::format_parts",
    "@Concurrent.Duration::from_nanos",
    "@Concurrent.Duration::from_parts",
+   "@Concurrent.Duration::parse",
    "@Concurrent.Duration::scale"
   ],
   "count": {

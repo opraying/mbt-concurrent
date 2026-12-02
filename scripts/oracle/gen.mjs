@@ -17,7 +17,9 @@
 //   <Pkg>/oracle_<name>_data_test.mbt        the fixture as a MoonBit string
 //   <Pkg>/oracle_harness_test.mbt            the shared comparison harness
 // Intentional differences live in scripts/oracle/allowlist.json, keyed by
-// suite then case id (a trailing "*" matches an id prefix), each with a reason.
+// suite then case id, each with a reason. An exact id must still differ (a
+// stale entry fails the test); "<prefix>*" and "tag:<name>" (cases a suite
+// tagged) tolerate a whole class of differences.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
