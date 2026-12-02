@@ -33,5 +33,7 @@
       ]
     }
   },
-  "aliases": {}
+  "aliases": {
+    "Metric.summaryWithTimestamp": "@Observe.MetricRegistry::summary"
+  }
 }

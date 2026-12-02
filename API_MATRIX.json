@@ -9228,43 +9228,43 @@
     "effect": "counter",
     "status": "same",
     "ours": "@Observe.MetricRegistry::counter",
-    "sig": "fn MetricRegistry::counter(Self, String, description? : String, incremental? : Bool) -> Counter"
+    "sig": "fn MetricRegistry::counter(Self, String, labels? : ArrayView[(String, String)], description? : String, incremental? : Bool) -> Counter"
    },
    {
     "effect": "gauge",
     "status": "same",
     "ours": "@Observe.MetricRegistry::gauge",
-    "sig": "fn MetricRegistry::gauge(Self, String, description? : String) -> Gauge"
+    "sig": "fn MetricRegistry::gauge(Self, String, labels? : ArrayView[(String, String)], description? : String) -> Gauge"
    },
    {
     "effect": "frequency",
     "status": "same",
     "ours": "@Observe.MetricRegistry::frequency",
-    "sig": "fn MetricRegistry::frequency(Self, String, max_distinct_keys? : Int32, description? : String) -> Frequency"
+    "sig": "fn MetricRegistry::frequency(Self, String, labels? : ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String) -> Frequency"
    },
    {
     "effect": "histogram",
     "status": "same",
     "ours": "@Observe.MetricRegistry::histogram",
-    "sig": "fn MetricRegistry::histogram(Self, String, ArrayView[Double], description? : String) -> Histogram"
+    "sig": "fn MetricRegistry::histogram(Self, String, ArrayView[Double], labels? : ArrayView[(String, String)], description? : String) -> Histogram"
    },
    {
     "effect": "summary",
     "status": "same",
     "ours": "@Observe.MetricRegistry::summary",
-    "sig": "fn MetricRegistry::summary(Self, String, quantiles? : ArrayView[Double], max_samples? : Int32, description? : String) -> Summary"
+    "sig": "fn MetricRegistry::summary(Self, String, labels? : ArrayView[(String, String)], quantiles? : ArrayView[Double], max_samples? : Int32, max_age_ms? : Int64, clock? : @Concurrent.Clock, description? : String) -> Summary"
    },
    {
     "effect": "summaryWithTimestamp",
-    "status": "same",
-    "ours": "@Observe.MetricRegistry::summary_with_timestamp",
-    "sig": "fn MetricRegistry::summary_with_timestamp(Self, String, max_age_ms? : Int64, quantiles? : ArrayView[Double], max_samples? : Int32, clock? : @Concurrent.Clock, description? : String, labels? : ArrayView[(String, String)]) -> Summary"
+    "status": "alias",
+    "ours": "@Observe.MetricRegistry::summary",
+    "sig": "fn MetricRegistry::summary(Self, String, labels? : ArrayView[(String, String)], quantiles? : ArrayView[Double], max_samples? : Int32, max_age_ms? : Int64, clock? : @Concurrent.Clock, description? : String) -> Summary"
    },
    {
     "effect": "timer",
     "status": "same",
     "ours": "@Observe.MetricRegistry::timer",
-    "sig": "fn MetricRegistry::timer(Self, String, description? : String, labels? : ArrayView[(String, String)]) -> Histogram"
+    "sig": "fn MetricRegistry::timer(Self, String, boundaries? : ArrayView[Double], description? : String, labels? : ArrayView[(String, String)]) -> Histogram"
    },
    {
     "effect": "value",
@@ -9443,13 +9443,7 @@
    "@Observe.Histogram::value",
    "@Observe.Histogram::with_constant_input",
    "@Observe.MetricRegistry::counter_is_incremental",
-   "@Observe.MetricRegistry::counter_with_labels",
-   "@Observe.MetricRegistry::frequency_with_labels",
-   "@Observe.MetricRegistry::gauge_with_labels",
-   "@Observe.MetricRegistry::histogram_with_labels",
    "@Observe.MetricRegistry::new",
-   "@Observe.MetricRegistry::summary_with_labels",
-   "@Observe.MetricRegistry::timer_with_boundaries",
    "@Observe.MetricRegistry::to_otlp_json",
    "@Observe.MetricRegistry::to_prometheus_text",
    "@Observe.Summary::count",
@@ -9472,7 +9466,8 @@
   ],
   "count": {
    "n/a": 1,
-   "same": 26
+   "same": 25,
+   "alias": 1
   }
  },
  {
@@ -17896,7 +17891,7 @@
     "effect": "make",
     "status": "same",
     "ours": "@Observe.Tracer::new",
-    "sig": "fn Tracer::new(clock? : @Concurrent.Clock, max_completed? : Int32) -> Self"
+    "sig": "fn Tracer::new(rng? : @Concurrent.Random, clock? : @Concurrent.Clock, max_completed? : Int32) -> Self"
    },
    {
     "effect": "externalSpan",
@@ -17937,7 +17932,6 @@
    "@Observe.Tracer::start_span",
    "@Observe.Tracer::start_span_with_external_parent",
    "@Observe.Tracer::to_otlp_json",
-   "@Observe.Tracer::with_rng",
    "@Observe.Tracer::with_span_async",
    "@Observe.Tracer::with_span_sync"
   ],
@@ -25032,7 +25026,7 @@
     "effect": "layer",
     "status": "same",
     "ours": "@Otlp.Otlp::layer",
-    "sig": "fn[E] Otlp::layer(base_url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_export_interval? : @Concurrent.Duration, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, metrics_export_interval? : @Concurrent.Duration, metrics_temporality? : AggregationTemporality, tracer_export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
+    "sig": "fn[E] Otlp::layer(base_url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_export_interval? : @Concurrent.Duration, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, metrics_export_interval? : @Concurrent.Duration, metrics_temporality? : AggregationTemporality, tracer_export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, client? : @Http.HttpClient, serialization? : OtlpSerialization, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
    },
    {
     "effect": "layerFromConfig",
@@ -25044,13 +25038,13 @@
     "effect": "layerJson",
     "status": "same",
     "ours": "@Otlp.Otlp::layer_json",
-    "sig": "fn[E] Otlp::layer_json(base_url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_export_interval? : @Concurrent.Duration, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, metrics_export_interval? : @Concurrent.Duration, metrics_temporality? : AggregationTemporality, tracer_export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
+    "sig": "fn[E] Otlp::layer_json(base_url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_export_interval? : @Concurrent.Duration, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, metrics_export_interval? : @Concurrent.Duration, metrics_temporality? : AggregationTemporality, tracer_export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, client? : @Http.HttpClient, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
    },
    {
     "effect": "layerProtobuf",
     "status": "same",
     "ours": "@Otlp.Otlp::layer_protobuf",
-    "sig": "fn[E] Otlp::layer_protobuf(base_url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_export_interval? : @Concurrent.Duration, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, metrics_export_interval? : @Concurrent.Duration, metrics_temporality? : AggregationTemporality, tracer_export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
+    "sig": "fn[E] Otlp::layer_protobuf(base_url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_export_interval? : @Concurrent.Duration, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, metrics_export_interval? : @Concurrent.Duration, metrics_temporality? : AggregationTemporality, tracer_export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, client? : @Http.HttpClient, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
    }
   ],
   "oursOnly": [],
@@ -25077,10 +25071,11 @@
     "effect": "make",
     "status": "same",
     "ours": "@Otlp.OtlpExporter::make",
-    "sig": "fn[A] OtlpExporter::make(url~ : String, label~ : String, client~ : @Http.HttpClient, body~ : (ArrayView[A]) -> (@Http.HttpBody, () -> Unit), headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, export_empty? : Bool, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self[A]"
+    "sig": "fn[A] OtlpExporter::make(url~ : String, label~ : String, client~ : @Http.HttpClient, body~ : (ArrayView[A]) -> (@Http.HttpBody, () -> Unit), headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, export_empty? : Bool, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self[A]"
    }
   ],
   "oursOnly": [
+   "@Otlp.OtlpExporter::discarded_count",
    "@Otlp.OtlpExporter::dropped_count",
    "@Otlp.OtlpExporter::exported_batches",
    "@Otlp.OtlpExporter::exported_items",
@@ -25111,13 +25106,13 @@
     "effect": "make",
     "status": "same",
     "ours": "@Otlp.OtlpLogger::make",
-    "sig": "fn OtlpLogger::make(url~ : String, client~ : @Http.HttpClient, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], serialization? : OtlpSerialization, headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, exclude_log_spans? : Bool, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self"
+    "sig": "fn OtlpLogger::make(url~ : String, client~ : @Http.HttpClient, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], serialization? : OtlpSerialization, headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, exclude_log_spans? : Bool, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self"
    },
    {
     "effect": "layer",
     "status": "same",
     "ours": "@Otlp.OtlpLogger::layer",
-    "sig": "fn[E] OtlpLogger::layer(url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, exclude_log_spans? : Bool, merge_with_existing? : Bool, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
+    "sig": "fn[E] OtlpLogger::layer(url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, exclude_log_spans? : Bool, merge_with_existing? : Bool, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, client? : @Http.HttpClient, serialization? : OtlpSerialization, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
    },
    {
     "effect": "layerFromConfig",
@@ -25150,13 +25145,13 @@
     "effect": "make",
     "status": "same",
     "ours": "@Otlp.OtlpMetrics::make",
-    "sig": "fn OtlpMetrics::make(url~ : String, client~ : @Http.HttpClient, registry? : @Observe.MetricRegistry, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], serialization? : OtlpSerialization, headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, temporality? : AggregationTemporality, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self"
+    "sig": "fn OtlpMetrics::make(url~ : String, client~ : @Http.HttpClient, registry? : @Observe.MetricRegistry, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], serialization? : OtlpSerialization, headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, temporality? : AggregationTemporality, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self"
    },
    {
     "effect": "layer",
     "status": "same",
     "ours": "@Otlp.OtlpMetrics::layer",
-    "sig": "fn[E] OtlpMetrics::layer(url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, temporality? : AggregationTemporality, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, registry? : @Observe.MetricRegistry, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
+    "sig": "fn[E] OtlpMetrics::layer(url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, temporality? : AggregationTemporality, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, client? : @Http.HttpClient, serialization? : OtlpSerialization, registry? : @Observe.MetricRegistry, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
    },
    {
     "effect": "layerFromConfig",
@@ -25309,13 +25304,13 @@
     "effect": "make",
     "status": "same",
     "ours": "@Otlp.OtlpTracer::make",
-    "sig": "fn OtlpTracer::make(url~ : String, client~ : @Http.HttpClient, tracer? : @Observe.Tracer, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], serialization? : OtlpSerialization, headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self"
+    "sig": "fn OtlpTracer::make(url~ : String, client~ : @Http.HttpClient, tracer? : @Observe.Tracer, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], serialization? : OtlpSerialization, headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self"
    },
    {
     "effect": "layer",
     "status": "same",
     "ours": "@Otlp.OtlpTracer::layer",
-    "sig": "fn[E] OtlpTracer::layer(url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
+    "sig": "fn[E] OtlpTracer::layer(url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, request_timeout? : @Concurrent.Duration, client? : @Http.HttpClient, serialization? : OtlpSerialization, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]"
    },
    {
     "effect": "layerFromConfig",
