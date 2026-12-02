@@ -292,7 +292,20 @@ async fn main {
   let aead = @Crypto.Aead::make(rng)
   let aead_key = aead.generate_key(XChaCha20Poly1305)
   let nonce = b"0123456789abcdef01234567"
+  let signer = @Crypto.Signature::make(rng)
+  let crypto_sig_ok = match
+    signer.generate_key_pair(@Crypto.SignatureAlgorithm::ed25519()) {
+    @Concurrent.Outcome::Success(pair) =>
+      match signer.sign(pair.private_key, b"sdk"[:]) {
+        @Concurrent.Outcome::Success(sig) =>
+          signer.verify(pair.public_key, sig[:], b"sdk"[:]) ==
+          @Concurrent.Outcome::Success(true)
+        _ => false
+      }
+    _ => false
+  }
   let crypto_ok = crypto_mac_ok &&
+    crypto_sig_ok &&
     (match aead.encrypt(aead_key, b"sdk"[:], nonce=nonce[:]) {
       @Concurrent.Outcome::Success(boxed) =>
         aead.decrypt(aead_key, boxed[:], nonce=nonce[:]) ==

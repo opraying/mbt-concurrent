@@ -195,14 +195,65 @@ pub fn KeyWrap::generate_key(
 }
 
 ///|
-/// Wrap `key` under `wrap_key` (Effect `KeyWrap.wrap`); the result is 8 bytes longer
-/// than the key. Fails with `InvalidArgument` unless the key is a multiple of 8
-/// bytes and at least 16 bytes long (RFC 3394).
-pub fn KeyWrap::wrap(
-  _self : KeyWrap,
-  wrap_key : KeyWrapKey,
+/// A key that wraps (Effect `KeyWrap.WrapKey`): an AES-KW `KeyWrapKey` or an
+/// RSA-OAEP `KeyWrapPublicKey`. Implemented only by those two types.
+pub trait WrapKey {
+  fn wrap_secret(Self, KeyWrap, SecretKey) -> @Concurrent.Outcome[
+    Bytes,
+    CryptoError,
+  ]
+}
+
+///|
+/// A key that unwraps (Effect `KeyWrap.UnwrapKey`): an AES-KW `KeyWrapKey` or an
+/// RSA-OAEP `KeyWrapPrivateKey`. Implemented only by those two types.
+pub trait UnwrapKey {
+  fn unwrap_secret(Self, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[
+    SecretKey,
+    CryptoError,
+  ]
+}
+
+///|
+/// Wrap `key` under `wrap_key` (Effect `KeyWrap.wrap`): AES-KW (the result is 8
+/// bytes longer than the key) or RSA-OAEP (the result is as long as the modulus).
+/// Fails with `InvalidArgument` when AES-KW cannot take the key (a multiple of 8
+/// bytes, at least 16) or the key does not fit the RSA-OAEP modulus.
+pub fn[K : WrapKey] KeyWrap::wrap(
+  self : KeyWrap,
+  wrap_key : K,
   key : SecretKey,
 ) -> @Concurrent.Outcome[Bytes, CryptoError] {
+  wrap_key.wrap_secret(self, key)
+}
+
+///|
+/// Unwrap `wrapped` into a key of `algorithm` (Effect `KeyWrap.unwrap`). Fails with
+/// `DecryptionFailed` when the integrity check fails (wrong key or tampering),
+/// `InvalidArgument` for a malformed AES-KW length, and `InvalidKey` when the
+/// unwrapped bytes do not fit `algorithm`.
+pub fn[K : UnwrapKey] KeyWrap::unwrap(
+  _self : KeyWrap,
+  unwrap_key : K,
+  algorithm : SecretAlgorithm,
+  wrapped : BytesView,
+) -> @Concurrent.Outcome[SecretKey, CryptoError] {
+  unwrap_key.unwrap_secret(algorithm, wrapped)
+}
+
+///|
+fn import_unwrapped(
+  algorithm : SecretAlgorithm,
+  bytes : BytesView,
+) -> @Concurrent.Outcome[SecretKey, CryptoError] {
+  match algorithm.import_key(bytes) {
+    Failure(e) => crypto_fail("KeyWrap", "unwrap", e.reason())
+    other => other
+  }
+}
+
+///|
+pub impl WrapKey for KeyWrapKey with fn wrap_secret(self, _keywrap, key) {
   let bytes = key.to_bytes()
   if bytes.length() % 8 != 0 || bytes.length() < 16 {
     return invalid_argument(
@@ -211,20 +262,15 @@ pub fn KeyWrap::wrap(
       "AES-KW needs a multiple of 8 bytes and at least 16 bytes, not \{bytes.length()}",
     )
   }
-  Success(aes_kw_wrap(wrap_key.bytes, bytes))
+  Success(aes_kw_wrap(self.bytes, bytes))
 }
 
 ///|
-/// Unwrap `wrapped` into a key of `algorithm` (Effect `KeyWrap.unwrap`). Fails with
-/// `DecryptionFailed` when the integrity check fails (wrong key or tampering),
-/// `InvalidArgument` for a malformed length, and `InvalidKey` when the unwrapped
-/// bytes do not fit `algorithm`.
-pub fn KeyWrap::unwrap(
-  _self : KeyWrap,
-  unwrap_key : KeyWrapKey,
-  algorithm : SecretAlgorithm,
-  wrapped : BytesView,
-) -> @Concurrent.Outcome[SecretKey, CryptoError] {
+pub impl UnwrapKey for KeyWrapKey with fn unwrap_secret(
+  self,
+  algorithm,
+  wrapped,
+) {
   if wrapped.length() % 8 != 0 || wrapped.length() < 24 {
     return invalid_argument(
       "KeyWrap",
@@ -232,12 +278,199 @@ pub fn KeyWrap::unwrap(
       "AES-KW needs a multiple of 8 bytes and at least 24 bytes, not \{wrapped.length()}",
     )
   }
-  match aes_kw_unwrap(unwrap_key.bytes, wrapped) {
+  match aes_kw_unwrap(self.bytes, wrapped) {
     None => decryption_failed("KeyWrap", "unwrap")
-    Some(bytes) =>
-      match algorithm.import_key(bytes) {
-        Failure(e) => crypto_fail("KeyWrap", "unwrap", e.reason())
-        other => other
-      }
+    Some(bytes) => import_unwrapped(algorithm, bytes)
+  }
+}
+
+///|
+/// RSA-OAEP (RFC 8017) with MGF1 over the same hash and no label (Effect
+/// `KeyWrap.RsaOaep`). `modulus_length` (bits) is only read by key generation; a
+/// decoded or generated key reports its real size.
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct RsaOaep {
+  hash : DigestAlgorithm
+  modulus_length : Int32
+}
+
+///|
+/// RSA-OAEP for a hash and modulus length in bits (Effect `KeyWrap.rsaOaep`).
+pub fn RsaOaep::new(hash : DigestAlgorithm, modulus_length~ : Int32) -> RsaOaep {
+  { hash, modulus_length, }
+}
+
+///|
+/// RSA-OAEP with SHA-256 (JOSE RSA-OAEP-256), generating 3072-bit keys (Effect
+/// `KeyWrap.rsaOaepSha256`, the default).
+pub fn RsaOaep::sha256() -> RsaOaep {
+  { hash: Sha256, modulus_length: 3072, }
+}
+
+///|
+/// RSA-OAEP with SHA-1 (JOSE RSA-OAEP), generating 3072-bit keys (Effect
+/// `KeyWrap.rsaOaepSha1`); only for interoperability, prefer `sha256`.
+pub fn RsaOaep::sha1() -> RsaOaep {
+  { hash: Sha1, modulus_length: 3072, }
+}
+
+///|
+/// Effect name of the algorithm (`"rsaOaepSha256"`, ...).
+pub fn RsaOaep::name(self : RsaOaep) -> String {
+  "rsaOaep" + self.hash.name_suffix()
+}
+
+///|
+pub impl Show for RsaOaep with fn output(self, logger) {
+  logger.write_string(self.name())
+}
+
+///|
+pub extend RsaOaep with Show::{output, to_string}
+
+///|
+/// An RSA-OAEP private key, which unwraps (Effect `KeyWrap.PrivateKey`). Only its
+/// algorithm appears in `Show` / `Debug` output.
+pub struct KeyWrapPrivateKey {
+  priv algorithm : RsaOaep
+  priv key : RsaPrivate
+}
+
+///|
+/// An RSA-OAEP public key, which wraps (Effect `KeyWrap.PublicKey`).
+pub struct KeyWrapPublicKey {
+  priv algorithm : RsaOaep
+  priv key : RsaPublic
+}
+
+///|
+/// An RSA-OAEP private key and its public key (Effect `KeyWrap.KeyPair`).
+pub struct KeyWrapKeyPair {
+  private_key : KeyWrapPrivateKey
+  public_key : KeyWrapPublicKey
+}
+
+///|
+/// The algorithm this key belongs to (with the key's real modulus length).
+pub fn KeyWrapPrivateKey::algorithm(self : KeyWrapPrivateKey) -> RsaOaep {
+  self.algorithm
+}
+
+///|
+/// The algorithm this key belongs to (with the key's real modulus length).
+pub fn KeyWrapPublicKey::algorithm(self : KeyWrapPublicKey) -> RsaOaep {
+  self.algorithm
+}
+
+///|
+/// Export the key as PKCS#8 DER (Effect `KeyWrap.toBytes`).
+pub fn KeyWrapPrivateKey::to_bytes(self : KeyWrapPrivateKey) -> Bytes {
+  pkcs8_encode(Rsa(self.key))
+}
+
+///|
+/// Export the key as SPKI DER (Effect `KeyWrap.toBytes`).
+pub fn KeyWrapPublicKey::to_bytes(self : KeyWrapPublicKey) -> Bytes {
+  spki_encode(Rsa(self.key))
+}
+
+///|
+pub impl Show for KeyWrapPrivateKey with fn output(self, logger) {
+  redacted_key_output(logger, "KeyWrapPrivateKey", self.algorithm.name())
+}
+
+///|
+pub extend KeyWrapPrivateKey with Show::{output, to_string}
+
+///|
+pub impl @debug.Debug for KeyWrapPrivateKey with fn to_repr(self) {
+  @debug.Repr::literal(
+    "KeyWrapPrivateKey(\{self.algorithm.name()}, <redacted>)",
+  )
+}
+
+///|
+pub impl Show for KeyWrapPublicKey with fn output(self, logger) {
+  redacted_key_output(logger, "KeyWrapPublicKey", self.algorithm.name())
+}
+
+///|
+pub extend KeyWrapPublicKey with Show::{output, to_string}
+
+///|
+pub impl @debug.Debug for KeyWrapPublicKey with fn to_repr(self) {
+  @debug.Repr::literal("KeyWrapPublicKey(\{self.algorithm.name()}, <redacted>)")
+}
+
+///|
+fn KeyWrapPrivateKey::public(self : KeyWrapPrivateKey) -> KeyWrapPublicKey {
+  { algorithm: self.algorithm, key: self.key.public, }
+}
+
+///|
+/// Generate an RSA-OAEP key pair with e = 65537 (Effect
+/// `KeyWrap.generateKeyPair`). `modulus_length` must be a multiple of 8 from 1024
+/// to 16384 bits (`InvalidArgument` otherwise).
+pub fn KeyWrap::generate_key_pair(
+  self : KeyWrap,
+  algorithm : RsaOaep,
+) -> @Concurrent.Outcome[KeyWrapKeyPair, CryptoError] {
+  if check_modulus_length(algorithm.modulus_length) is Some(e) {
+    return invalid_argument("KeyWrap", "generateKeyPair", e)
+  }
+  let key = rsa_generate(algorithm.modulus_length, self.random)
+  let private_key = KeyWrapPrivateKey::{ algorithm, key, }
+  Success({ private_key, public_key: private_key.public(), })
+}
+
+///|
+fn oaep_hash_problem(op : String, hash : DigestAlgorithm) -> CryptoError? {
+  if hash is Md5 {
+    Some(
+      CryptoError(
+        module_name="KeyWrap",
+        method_name=op,
+        reason=Unsupported(description="RSA-OAEP does not support MD5"),
+      ),
+    )
+  } else {
+    None
+  }
+}
+
+///|
+pub impl WrapKey for KeyWrapPublicKey with fn wrap_secret(self, keywrap, key) {
+  let hash = self.algorithm.hash
+  if oaep_hash_problem("wrap", hash) is Some(e) {
+    return Failure(e)
+  }
+  let bytes = key.to_bytes()
+  let max = rsa_oaep_max(self.key, hash)
+  if bytes.length() > max {
+    return invalid_argument(
+      "KeyWrap",
+      "wrap",
+      "A \{self.key.bits}-bit RSA-OAEP key with \{hash.name()} wraps at most \{max} bytes, not \{bytes.length()}",
+    )
+  }
+  let seed = keywrap.random.next_bytes(hash.output_length())
+  match rsa_oaep_encrypt(self.key, hash, bytes, seed) {
+    Some(c) => Success(c)
+    None => invalid_argument("KeyWrap", "wrap", "RSA-OAEP encryption failed")
+  }
+}
+
+///|
+pub impl UnwrapKey for KeyWrapPrivateKey with fn unwrap_secret(
+  self,
+  algorithm,
+  wrapped,
+) {
+  if oaep_hash_problem("unwrap", self.algorithm.hash) is Some(e) {
+    return Failure(e)
+  }
+  match rsa_oaep_decrypt(self.key, self.algorithm.hash, wrapped) {
+    None => decryption_failed("KeyWrap", "unwrap")
+    Some(bytes) => import_unwrapped(algorithm, bytes)
   }
 }
