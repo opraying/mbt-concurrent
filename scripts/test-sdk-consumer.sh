@@ -85,6 +85,7 @@ import {
   "opraying/concurrent/Protobuf",
   "opraying/concurrent/Crypto",
   "opraying/concurrent/Mcp",
+  "opraying/concurrent/Jose",
 }
 
 pkgtype(kind: "executable")
@@ -300,6 +301,24 @@ async fn main {
       _ => false
     })
 
+  // 12. Jose (HS256 compact JWS sign + verify)
+  let jose_ok = match
+    @Jose.Jwk::parse(
+      "{\"kty\":\"oct\",\"k\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+    ) {
+    @Concurrent.Outcome::Success(jwk) =>
+      match @Jose.Jwk::import_secret(@Config.Redacted::make(jwk), HS256) {
+        @Concurrent.Outcome::Success(key) =>
+          match @Jose.Jws::sign(b"sdk"[:], key) {
+            @Concurrent.Outcome::Success(jws) =>
+              @Jose.Jws::verify(jws, key) is @Concurrent.Outcome::Success(_)
+            _ => false
+          }
+        _ => false
+      }
+    _ => false
+  }
+
   println(
     "mbt-concurrent sdk consumer: ok (" +
     @Concurrent.version() +
@@ -333,6 +352,7 @@ async fn main {
       rpc_ok &&
       pb_ok &&
       crypto_ok &&
+      jose_ok &&
       mcp_ok {
       "ok"
     } else {

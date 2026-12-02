@@ -23,6 +23,7 @@
     "rpc",
     "protobuf",
     "crypto",
+    "jose",
     "ai"
   ],
   "nameRewrites": [

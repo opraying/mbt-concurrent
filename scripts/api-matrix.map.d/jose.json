@@ -1,0 +1,70 @@
+{
+  "modules": {
+    "jose/JoseError": {
+      "targets": [
+        "Jose.JoseError",
+        "Jose.JoseErrorReason",
+        "Jose.JwtError"
+      ],
+      "na": [
+        "isJoseErrorReason"
+      ],
+      "naReasons": {
+        "isJoseErrorReason": "static typing: JoseErrorReason is a closed enum"
+      }
+    },
+    "jose/Jws": {
+      "targets": [
+        "Jose.Jws",
+        "Jose.JwsSigner",
+        "Jose.JwsKey"
+      ],
+      "na": [
+        "parse"
+      ],
+      "naReasons": {
+        "parse": "internal in Effect (not part of the public Jws surface); Jwt::decode_unverified reads an unverified token"
+      }
+    },
+    "jose/Jwe": {
+      "targets": [
+        "Jose.Jwe",
+        "Jose.JweKey"
+      ]
+    },
+    "jose/Jwk": {
+      "targets": [
+        "Jose.Jwk",
+        "Jose.JwsKey",
+        "Jose.JweKey"
+      ],
+      "na": [
+        "generateKeyPair",
+        "importPublic",
+        "importPrivate",
+        "importSpki",
+        "importPkcs8",
+        "exportPublic",
+        "exportPrivate",
+        "exportSpki",
+        "exportPkcs8"
+      ],
+      "naReasons": {
+        "generateKeyPair|importPublic|importPrivate|importSpki|importPkcs8|exportPublic|exportPrivate|exportSpki|exportPkcs8": "pending Crypto asymmetric (wave 2): RS*/PS*/ES*/EdDSA keys plug into JwsKey/JweKey and Jwk import without API change"
+      }
+    },
+    "jose/Jwks": {
+      "targets": [
+        "Jose.Jwks",
+        "Jose.KeySet",
+        "Jose.RemoteKeySet"
+      ]
+    },
+    "jose/Jwt": {
+      "targets": [
+        "Jose.Jwt",
+        "Jose.JwtVerifyOptions"
+      ]
+    }
+  }
+}
