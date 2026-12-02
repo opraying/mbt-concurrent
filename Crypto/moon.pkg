@@ -1,19 +1,36 @@
 // Pure-MoonBit Effect-v4 crypto package: CryptoError, Digest, Mac (HMAC), Kdf (HKDF, PBKDF2),
 // Aead (AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305), Cipher (AES-CTR, AES-CBC), KeyWrap
-// (AES-KW), Password (PBKDF2 PHC, bcrypt) and SecureRandom (ChaCha20 DRBG, UUID, ULID).
-// Hash, HMAC, AES block and ChaCha20 primitives come from moonbitlang/x
+// (AES-KW, RSA-OAEP), Password (PBKDF2 PHC, bcrypt), SecureRandom (ChaCha20 DRBG seeded from
+// @env.rand, UUID, ULID), Signature (Ed25519, ECDSA P-256/384/521, RSA-PSS, RSA-PKCS1v15),
+// KeyAgreement (X25519, ECDH P-256/384/521) and KeyFormat (SPKI, PKCS#8, PKCS#1, SEC1, PEM, JWK).
+// Hash, HMAC, AES block and ChaCha20 primitives come from moonbitlang/x; curve and RSA
+// arithmetic is constant-time Montgomery code in this package
 // (zero FFI, zero core/async, native+wasm+js).
 
 import {
+  "moonbitlang/core/bigint",
   "moonbitlang/core/cmp",
   "moonbitlang/core/debug",
   "moonbitlang/core/encoding/base64",
   "moonbitlang/core/encoding/hex",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
   "moonbitlang/x/bcrypt",
   "moonbitlang/x/crypto",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
 }
 
+import {
+  "moonbitlang/core/bench",
+} for "test"
+
 supported_targets = "native+wasm+js"
+
+options(
+  targets: {
+    "mont_mul_wide.mbt": [ "native", "wasm" ],
+    "mont_mul_js.mbt": [ "js" ],
+  },
+)

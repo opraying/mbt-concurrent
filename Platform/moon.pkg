@@ -1,7 +1,6 @@
 // Pure-MoonBit Effect-v4 platform layer on moonbitlang/core/async: PlatformError, Path,
 // FileSystem (live + in-memory), Stdio, Terminal, ChildProcess, Runtime, UserDirectories,
-// file-system backed KeyValueStore / ConfigProvider (live IO on native+wasm; js reports Unsupported),
-// and the live Crypto SecureRandom (native /dev/urandom; wasm and js report Unsupported).
+// and file-system backed KeyValueStore / ConfigProvider (live IO on native+wasm; js reports Unsupported).
 
 import {
   "moonbitlang/core/async",
@@ -13,7 +12,6 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
-  "opraying/concurrent/Crypto",
   "opraying/concurrent/Data",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
@@ -56,10 +54,6 @@ options(
     "child_process_js.mbt": [ "js" ],
     "runtime_live.mbt": [ "native", "wasm" ],
     "runtime_js.mbt": [ "js" ],
-    "secure_random_native.mbt": [ "native" ],
-    "secure_random_unsupported.mbt": [ "wasm", "js" ],
-    "secure_random_live_test.mbt": [ "native" ],
-    "secure_random_unsupported_test.mbt": [ "wasm", "js" ],
     "platform_live_test.mbt": [ "native" ],
     "fs_parity_live_test.mbt": [ "native" ],
     "kv_case_live_test.mbt": [ "native" ],
