@@ -25,3 +25,29 @@ async fn live_open_connection(
 ) -> @http.ClientConnection {
   @http.ClientConnection::ClientConnection(origin, headers~)
 }
+
+///|
+/// On js `fetch` pools connections itself; `HttpClient::live` ignores pools.
+fn live_pool_supported() -> Bool {
+  false
+}
+
+///|
+/// Never called on js (pooling is disabled there).
+async fn live_open_pooled_connection(
+  url : Url,
+  _t : LiveClientTransport,
+) -> LiveConn {
+  { conn: @http.ClientConnection::ClientConnection(url.origin()), raw: None, }
+}
+
+///|
+/// Errors of a connection that broke under a request.
+fn live_stale_error(err : Error) -> Bool {
+  match err {
+    @io.ReaderError::UnexpectedEof => true
+    @io.ReaderError::TransportError(_, ..) => true
+    @io.WriterError::TransportError(_, ..) => true
+    _ => false
+  }
+}

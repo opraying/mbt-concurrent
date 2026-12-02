@@ -6,12 +6,14 @@ let usage : String =
   #|  loadgen serve-plain [--host H] [--port P]     trivial HttpServer app (GET /, POST /echo)
   #|  loadgen serve-rpc   [--host H] [--port P]     Rpc socket server (unary Increment, ndjson)
   #|  loadgen http --url URL [--method GET|POST] [--body TEXT] [--content-type CT]
-  #|               [-c N] [--duration SEC | --requests N] [--mode keepalive|fresh]
+  #|               [-c N] [--duration SEC | --requests N] [--mode pooled|keepalive|fresh]
   #|               [--name NAME] [--json]
   #|  loadgen rpc --addr HOST:PORT [-c N] [--duration SEC | --requests N] [--name NAME] [--json]
   #|
-  #|Defaults: -c 16, --duration 10, --mode keepalive. "fresh" uses HttpClient::live
-  #|(one TCP connection per request); "keepalive" one persistent connection per worker.
+  #|Defaults: -c 16, --duration 10, --mode pooled. "pooled" shares one HttpClient::live
+  #|with a keep-alive HttpClientPool (at most N connections); "fresh" uses HttpClient::live
+  #|without a pool (one TCP connection per request); "keepalive" gives each worker its own
+  #|hand-written persistent connection (examples/loadgen/transport.mbt).
 
 ///|
 /// Parsed `--flag value` pairs and bare `--switch`es.
@@ -101,12 +103,19 @@ async fn run_http(args : Args) -> Unit {
     _ => fail("--method must be GET or POST")
   }
   let concurrency = int_flag(args, "c", 16)
-  let mode = args.flags.get("mode").unwrap_or("keepalive")
+  let mode = args.flags.get("mode").unwrap_or("pooled")
+  let pool = @Http.HttpClientPool::new(
+    options=@Http.HttpClientPoolOptions::new(
+      max_connections_per_host=Some(concurrency),
+    ),
+  )
+  defer pool.close()
   let clients : Array[@Http.HttpClient] = match mode {
+    "pooled" => Array::make(concurrency, @Http.HttpClient::live(pool~))
     "keepalive" =>
       Array::makei(concurrency, _ => @loadgen.keep_alive_client(origin))
     "fresh" => Array::make(concurrency, @Http.HttpClient::live())
-    _ => fail("--mode must be keepalive or fresh")
+    _ => fail("--mode must be pooled, keepalive or fresh")
   }
   let name = args.flags.get("name").unwrap_or("\{verb} \{url} (\{mode})")
   let report = @loadgen.run_load(name, concurrency, limit_of(args), w => {

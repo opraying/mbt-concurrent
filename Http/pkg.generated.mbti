@@ -351,9 +351,9 @@ pub fn HttpClient::is_transient_error(HttpClientError) -> Bool
 pub fn HttpClient::is_transient_response(HttpClientResponse) -> Bool
 pub fn HttpClient::is_transient_status(Int32) -> Bool
 pub fn[E] HttpClient::layer(Self) -> @Layer.Layer[E]
-pub fn[E] HttpClient::layer_live(headers? : Headers) -> @Layer.Layer[E]
+pub fn[E] HttpClient::layer_live(headers? : Headers, pool? : HttpClientPoolOptions?) -> @Layer.Layer[E]
 pub fn[E] HttpClient::layer_merged_context(async (@Layer.Context) -> @Concurrent.Outcome[Self, E]) -> @Layer.Layer[E]
-pub fn HttpClient::live(headers? : Headers, proxy_url? : String, proxy_username? : String, proxy_password? : String, verify_tls? : Bool, custom_ca_pem_path? : String, connect_timeout? : @Concurrent.Duration, max_response_size? : Int64) -> Self
+pub fn HttpClient::live(headers? : Headers, proxy_url? : String, proxy_username? : String, proxy_password? : String, verify_tls? : Bool, custom_ca_pem_path? : String, connect_timeout? : @Concurrent.Duration, max_response_size? : Int64, pool? : HttpClientPool) -> Self
 pub fn HttpClient::make(async (HttpClientRequest, @Async.AsyncScope?) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
 pub fn HttpClient::map_request(Self, (HttpClientRequest) -> HttpClientRequest) -> Self
 #alias(map_request_effect)
@@ -382,6 +382,36 @@ pub fn HttpClient::with_rate_limiter(Self, @Resilience.RateLimiter, permits? : I
 pub fn HttpClient::with_scope(Self, @Async.AsyncScope) -> Self
 #alias(with_tracer)
 pub fn HttpClient::with_tracer_propagation(Self, @Observe.Tracer, parent? : @Observe.Span) -> Self
+
+pub struct HttpClientPool {
+  // private fields
+}
+pub fn HttpClientPool::close(Self) -> Unit
+pub fn HttpClientPool::is_closed(Self) -> Bool
+pub fn HttpClientPool::new(options? : HttpClientPoolOptions, clock? : @Async.AsyncClock) -> Self
+pub fn HttpClientPool::scoped(@Async.AsyncScope, options? : HttpClientPoolOptions, clock? : @Async.AsyncClock) -> Self
+pub fn HttpClientPool::stats(Self) -> HttpClientPoolStats
+
+pub struct HttpClientPoolOptions {
+  max_connections_per_host : Int32?
+  max_idle_per_host : Int32
+  max_idle_total : Int32
+  idle_timeout : @Concurrent.Duration
+  max_idle_timeout : @Concurrent.Duration
+  keep_alive_timeout_threshold : @Concurrent.Duration
+  max_lifetime : @Concurrent.Duration?
+}
+pub fn HttpClientPoolOptions::new(max_connections_per_host? : Int32?, max_idle_per_host? : Int32, max_idle_total? : Int32, idle_timeout? : @Concurrent.Duration, max_idle_timeout? : @Concurrent.Duration, keep_alive_timeout_threshold? : @Concurrent.Duration, max_lifetime? : @Concurrent.Duration?) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HttpClientPoolStats {
+  open : Int32
+  idle : Int32
+  in_use : Int32
+  waiting : Int32
+  connections_opened : Int32
+  reused : Int32
+}
 
 pub struct HttpClientRequest {
   http_method : HttpMethod
