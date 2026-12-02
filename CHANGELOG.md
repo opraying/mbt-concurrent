@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+### Wave 2: JOSE, asymmetric crypto, WebSocket server, connection pool, parity
+
+26 packages (`Jose` is new). Native tests 2,077 → 2,368; wasm/js 1,961 → 2,215. API matrix: 258 mapped Effect modules, 0 missing.
+
+- **Crypto: asymmetric**
+  - Ed25519, X25519, ECDSA and ECDH on P-256/384/521, and RSA (PKCS#1 v1.5, PSS, OAEP), in constant-time pure MoonBit.
+  - `KeyFormat`: SPKI, PKCS#8, PKCS#1/SEC1 (read only), PEM and JWK.
+  - Verified with Wycheproof subsets and Node WebCrypto cross-checks.
+- **Crypto: randomness** (breaking)
+  - `SecureRandom::system()` is seeded from `@env.rand`, which is OS entropy on native, js and wasm.
+  - `@Platform.secure_random_live` is removed.
+  - MCP HTTP session ids now come from it.
+- **New `Jose`** (Effect `jose/*`):
+  - JWS: HS*, RS*, PS*, ES* and EdDSA; compact, flattened and general JSON forms.
+  - JWE: dir, AES-KW, AES-GCMKW, PBES2, RSA-OAEP and ECDH-ES(+KW), with AES-GCM or AES-CBC-HS content encryption.
+  - JWK/JWKS with RFC 7638 thumbprints and a cached remote key set; JWT claim validation.
+  - Security hardening per RFC 8725: `alg: none` must be opted into, algorithm confusion is blocked, inputs are bounded.
+  - Verified with RFC 7515–7520/8037 vectors, plus jose npm and Effect oracles in both directions.
+- **Server-side WebSocket** (`HttpRouter::websocket`, `HttpServerRequest::upgrade`, a working `upgrade_channel`):
+  - Pure RFC 6455 codec, handshake and engine (`Net/websocket_*.mbt`). Enforces client masking, 1002/1007/1009 closes and size limits.
+  - Keepalive and idle timers, subprotocols, and a same-origin check by default.
+  - Shares the HTTP server's connection limits; open WebSockets get close code 1001 on shutdown.
+- **`HttpClient` connection pool** (`HttpClientPool`, `HttpClient::live(pool?)`):
+  - Keyed by origin, proxy and TLS settings; idle, lifetime and per-host limits; FIFO waiting.
+  - Each idle connection is probed before reuse. Idempotent requests are retried once on a stale connection.
+  - Breaking: `layer_live` pools by default.
+  - Plain GET throughput: about 23k → 31k req/s, with no more port exhaustion after ~16k requests.
+- **Parity and hardening** (several breaking):
+  - `Stream::concat_all`, and `concat` flattens nested chains, so 1000 nested concats take 0.07 s instead of 0.2 s.
+  - YAML, JSON5 and TOML parsers no longer recurse, so `ENCODING_DEFAULT_MAX_DEPTH` is Effect's 1000.
+  - YAML alias-expansion budget (`max_alias_expansion`, default 1M nodes) against billion-laughs input.
+  - `Jsonc::parse` rejects trailing commas by default.
+  - `SemVerRange` excludes pre-releases the node-semver way (`include_prerelease` opts back in).
+  - Schema's JSON Schema output matches Effect: `additionalProperties`, number checks, `minLength`, tuples and unions. HttpApi's OpenAPI output uses `additionalProperties: false`, as Effect does.
+  - `Url` keeps an empty `?` / `#` and converts internationalised hosts to Punycode.
+- **Fixes**:
+  - `Stream::from_iter` can be re-run; it replays up to `replay_limit` elements, and `from_iterable` is new.
+  - `scan_async` and `map_accum_async` keep the elements they emitted before a failure.
+  - `retry` resets its schedule after progress.
+  - `run_main` exit codes follow Effect.
+  - The file-system KeyValueStore queues writers to the same key fairly within a process: 3× throughput, p99 from 726 ms to 33 ms.
+  - HttpApi answers an oversized chunked body with 413 (`HttpBodyError::TooLarge`).
+  - `Config::duration` accepts Effect duration strings.
+  - Cli prints diagnostics to stderr.
+  - The live HTTP server drains the request before closing a rejected connection, and honours HTTP/1.0 connection semantics.
+- **Production evidence**:
+  - Reference service `examples/todo`: HttpApi, Rpc, Layer, a file-system KeyValueStore, metrics, OTLP, Cli, and graceful SIGTERM drain. It has a native e2e test and `scripts/e2e-todo.sh` (CI step 4b).
+  - Load generator `examples/loadgen`, run by `scripts/bench-http.sh`; results in `docs/PERFORMANCE.md`.
+  - Seven guides under `docs/guides`, compiled and tested on all targets.
+
 ### Wave 1: new modules and production backlog
 
 25 packages: `Crypto`, `Protobuf` and `Mcp` are new. Native tests 1,878 → 2,077; wasm/js 1,769 → 1,961. API matrix: 252 mapped Effect modules, 0 missing.
@@ -11,7 +61,7 @@
   - `Digest`, `Mac` (HMAC with constant-time verify), `Kdf` (HKDF, PBKDF2).
   - `Aead` (AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305), `Cipher` (AES-CTR, AES-CBC), `KeyWrap` (AES-KW).
   - `Password` (PBKDF2 and bcrypt, PHC format).
-  - `SecureRandom` (ChaCha20; uuid v4/v7, ulid), plus `@Platform.secure_random_live`.
+  - `SecureRandom` (ChaCha20; uuid v4/v7, ulid). Its live entropy source changed in wave 2.
   - Checked against RFC, NIST and Wycheproof vectors. Signatures, key agreement and asymmetric key formats are planned.
 - **New `Protobuf`** (Effect `protobuf/*`, pure sync):
   - Wire reader and writer with exact 64-bit integers; descriptor registry for proto2, proto3 and editions.

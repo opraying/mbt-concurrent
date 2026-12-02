@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unpack a packed SDK tarball into a temporary workspace and verify a standalone
-# consumer app exercising all 25 packages via moon.work on native, wasm, and js.
+# consumer app exercising all 26 packages via moon.work on native, wasm, and js.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -411,4 +411,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-concurrent sdk consumer: ok (25 packages on native + wasm + js)"
+echo "mbt-concurrent sdk consumer: ok (26 packages on native + wasm + js)"
