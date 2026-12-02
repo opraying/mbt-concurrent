@@ -28,6 +28,8 @@ pub let logger_tag : ServiceTag[@Observe.Logger]
 
 pub let parent_span_tag : ServiceTag[@Observe.Span]
 
+pub let supervisor_tag : ServiceTag[@Async.Supervisor]
+
 pub let tracer_tag : ServiceTag[@Observe.Tracer]
 
 pub async fn[A, E] with_layer(Layer[E], async (Context) -> @Concurrent.Outcome[A, E], cleanup_timeout_ms? : Int32, memo? : MemoMap) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
@@ -227,6 +229,10 @@ pub fn[S] ServiceTag::is_slot_empty(Self[S]) -> Bool
 pub fn[S] ServiceTag::name(Self[S]) -> String
 #alias(make)
 pub fn[S] ServiceTag::new(String) -> Self[S]
+
+pub(all) struct SupervisorLayer {
+}
+pub fn[E] SupervisorLayer::layer(@Async.Supervisor) -> Layer[E]
 
 // Type aliases
 

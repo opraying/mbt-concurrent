@@ -377,6 +377,7 @@ pub fn JsonSchemaDocument::from_schema_open_api3_0(@json.Json) -> Self
 pub fn JsonSchemaDocument::from_schema_open_api3_1(@json.Json) -> Self
 pub fn JsonSchemaDocument::to_document_draft04(Self) -> Self
 pub fn JsonSchemaDocument::to_document_draft07_with_definitions_path(Self, definitions_path? : ArrayView[String]) -> Self
+pub fn JsonSchemaDocument::to_draft04_json(Self) -> @json.Json
 #alias(to_document_draft07)
 pub fn JsonSchemaDocument::to_draft07_json(Self) -> @json.Json
 pub fn JsonSchemaDocument::to_json(Self) -> @json.Json

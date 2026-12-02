@@ -54,6 +54,11 @@ pub fn[A, E] Stream::buffer(
                       return
                     }
                     if !enq.offer(x) {
+                      // A `Dropping` buffer rejects elements while staying open:
+                      // drop the element and keep producing.
+                      if enq.is_open() && !@async.is_being_cancelled() {
+                        continue
+                      }
                       prod_exit.val = Interrupted(
                         UserRequested("Stream::buffer queue shutdown"),
                       )

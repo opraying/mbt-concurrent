@@ -1595,16 +1595,51 @@ pub fn[A, E] Stream::grouped(
 /// batch reaches `max_size` OR flushing a partial non-empty batch after `window`
 /// elapses since the batch started.
 /// Accepts any `@Concurrent.ToDuration` (`Duration`, `Int32`/`Int64`/`Double` milliseconds).
+/// Uses the wall clock; see `Stream::grouped_within_with_clock` for an injectable clock.
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within(
   self : Stream[A, E],
   max_size : Int32,
   window : D,
 ) -> Stream[Array[A], E] {
-  let size = clamp_positive(max_size)
-  let win = clamp_positive(duration_to_ms_i32(window))
+  grouped_within_impl(
+    self,
+    clamp_positive(max_size),
+    clamp_positive(duration_to_ms_i32(window)),
+    None,
+  )
+}
+
+///|
+/// Like `Stream::grouped_within` (Effect `Stream.groupedWithin`), but the window
+/// timer runs on `clock`, so `@Async.AsyncClock::from_test_clock` makes batching
+/// deterministic: a partial batch is emitted once `window` has elapsed on
+/// `clock` since its first element arrived, and a full batch immediately.
+pub fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within_with_clock(
+  self : Stream[A, E],
+  max_size : Int32,
+  window : D,
+  clock~ : @Async.AsyncClock,
+) -> Stream[Array[A], E] {
+  grouped_within_impl(
+    self,
+    clamp_positive(max_size),
+    clamp_positive(duration_to_ms_i32(window)),
+    Some(clock),
+  )
+}
+
+///|
+/// Shared implementation of `grouped_within` and `grouped_within_with_clock`:
+/// `clock=None` keeps the original `@async` wall-clock timer path.
+fn[A, E] grouped_within_impl(
+  upstream : Stream[A, E],
+  size : Int32,
+  win : Int32,
+  clock : @Async.AsyncClock?,
+) -> Stream[Array[A], E] {
   Stream::from_pull((scope, group) => {
     let up_q = spawn_upstream_pump(
-      self, scope, group, 16, "Stream::grouped_within",
+      upstream, scope, group, 16, "Stream::grouped_within",
     )
     let pending : @deque.Deque[A] = @deque.Deque([])
     let done : Ref[Bool] = { val: false, }
@@ -1673,9 +1708,15 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within(
         return Emit([batch])
       }
       // Batch is non-empty and below max_size: fill until full, upstream ends, or window expires.
-      let deadline = @async.now() + win.to_int64()
+      let now_ms = () => {
+        match clock {
+          Some(c) => c.now_ms()
+          None => @async.now()
+        }
+      }
+      let deadline = now_ms() + win.to_int64()
       while batch.length() < size {
-        let rem_i64 = deadline - @async.now()
+        let rem_i64 = deadline - now_ms()
         if rem_i64 <= 0L {
           break
         }
@@ -1683,15 +1724,49 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within(
         let mut timed_out = false
         let mut step_opt : PullStep[A, E]? = None
         let mut closed = false
-        let st = @async.handle_cancellation(() => {
-          match @async.with_timeout_opt(rem, () => up_q.get()) {
-            Some(step) => step_opt = Some(step)
-            None => timed_out = true
-          }
-        }) catch {
-          _ => {
-            closed = true
-            Some(())
+        let st = match clock {
+          None =>
+            @async.handle_cancellation(() => {
+              match @async.with_timeout_opt(rem, () => up_q.get()) {
+                Some(step) => step_opt = Some(step)
+                None => timed_out = true
+              }
+            }) catch {
+              _ => {
+                closed = true
+                Some(())
+              }
+            }
+          Some(c) => {
+            let out : @Concurrent.Outcome[PullStep[A, E]?, Unit] = c.timeout_outcome(
+              @Concurrent.Duration::millis(rem_i64),
+              () => {
+                let s_opt : PullStep[A, E]? = Some(up_q.get()) catch {
+                  _ => None
+                }
+                @Concurrent.Outcome::Success(s_opt)
+              },
+            )
+            match out {
+              Success(Some(step)) => {
+                step_opt = Some(step)
+                Some(())
+              }
+              Success(None) | Failure(_) | FailureWithCleanup(_, _) => {
+                closed = true
+                Some(())
+              }
+              Interrupted(TimedOut(_))
+              | InterruptedWithCleanup(TimedOut(_), _) => {
+                timed_out = true
+                Some(())
+              }
+              Interrupted(_) | InterruptedWithCleanup(_, _) => None
+              Defect(d) => {
+                done.val = true
+                return Halt(@Concurrent.Cause::die(d))
+              }
+            }
           }
         }
         if st is None {

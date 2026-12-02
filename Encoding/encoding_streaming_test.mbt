@@ -227,9 +227,10 @@ async test "Sse: WHATWG parser, encoder, retry, decode_data_schema, encode_schem
     .run_collect()
   assert_eq(payloads, @Concurrent.Outcome::Success([(1, true), (2, false)]))
 
-  // max_event_size enforcement
+  // max_event_size enforcement: like Effect, the limit applies to the pending
+  // (not yet dispatched) event at the end of the chunk.
   let small_parser = @Encoding.Sse::make_parser(_ => (), max_event_size=8)
-  assert_true(small_parser.feed("data: 123456789\n\n") is Some(_))
+  assert_true(small_parser.feed("data: 123456789\n") is Some(_))
 
   // dispatch_empty_named_events + encode_schema / decode_schema
   let empty_seen : Array[@Encoding.SseAnyEvent] = []

@@ -96,9 +96,27 @@ fn[A] kv_map_fs_outcome(
 }
 
 ///|
+/// Remove the temporary file `tmp` of a `set` that did not commit, shielded from
+/// cancellation by the caller's `defer` so a cancelled write cannot leave it behind.
+async fn kv_discard_uncommitted(
+  fs : FileSystem,
+  tmp : String,
+  committed : Ref[Bool],
+) -> Unit noraise {
+  if !committed.val {
+    ignore(fs.remove(tmp, force=true))
+  }
+}
+
+///|
 /// Build a crash-safe, file-system backed `@Persistence.KeyValueStore` storing each key
 /// as a percent-encoded file inside `directory` and writing atomically via temporary file
 /// + rename. Works identically over `FileSystem::live()` and `FileSystem::memory()`.
+///
+/// Key case follows the underlying file system. On a case-insensitive volume (the
+/// macOS APFS default) keys that differ only in letter case, such as `"Key"` and
+/// `"key"`, map to the same file and share one entry. Case-sensitive volumes and
+/// `FileSystem::memory()` keep them apart.
 pub async fn key_value_store_file_system(
   fs : FileSystem,
   directory : String,
@@ -142,16 +160,22 @@ pub async fn key_value_store_file_system(
       }
       let tmp = p.join([directory, ".kv-tmp-\{fs_unique_name()}"][:])
       let target = p.join([directory, encoded][:])
+      // Until the rename commits, any exit (a failed or partial write, a failed rename,
+      // or cancellation) removes the temporary file so no `.kv-tmp-*` debris is left.
+      let committed = Ref(false)
+      defer @async.protect_from_cancel(() => {
+        kv_discard_uncommitted(fs, tmp, committed)
+      })
       match fs.write_file(tmp, value[:], flag=WX) {
         Success(_) => ()
         other => return kv_map_fs_outcome(other)
       }
       match fs.rename(tmp, target) {
-        Success(_) => Success(())
-        other => {
-          ignore(fs.remove(tmp, force=true))
-          kv_map_fs_outcome(other)
+        Success(_) => {
+          committed.val = true
+          Success(())
         }
+        other => kv_map_fs_outcome(other)
       }
     },
     remove=key => {

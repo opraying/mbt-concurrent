@@ -122,7 +122,7 @@ async test "CircuitBreaker releases HalfOpen probe slot on cancellation and hono
   @async.with_task_group(group => {
     let probe = group.spawn(allow_failure=true, () => {
       cb.protect_async(() => {
-        @async.sleep(200)
+        @async.sleep(60_000)
         @Concurrent.Outcome::Success(1)
       })
     })
@@ -317,6 +317,9 @@ async test "RequestResolver micro-batches, deduplicates in-flight keys, and sett
   }
 
   // Leader cancellation must NOT cancel unrelated sibling followers (leader handoff!)
+  // The batch window runs on a TestClock, so the leader is provably cancelled
+  // while both requests are still waiting for the window.
+  let window_tc = @Concurrent.TestClock::new(start_ms=0L)
   let cancel_resolver : @Resilience.RequestResolver[String, Int32, String] = @Resilience.RequestResolver::new(
     batch_window_ms=30,
     max_batch_size=4,
@@ -327,7 +330,7 @@ async test "RequestResolver micro-batches, deduplicates in-flight keys, and sett
       }
       @Concurrent.Outcome::Success(m)
     },
-  )
+  ).with_clock(@Async.AsyncClock::from_test_clock(window_tc))
   let follower_exit : Ref[@Concurrent.Exit[Int32, String]?] = { val: None, }
   @async.with_task_group(group => {
     let leader = group.spawn(allow_failure=true, () => {
@@ -338,9 +341,19 @@ async test "RequestResolver micro-batches, deduplicates in-flight keys, and sett
       follower_exit.val = Some(ex)
       ex
     })
-    @async.sleep(10)
+    resilience_wait_until("both requests queued behind the window", () => {
+      cancel_resolver.in_flight_count() == 2 && window_tc.pending_count() >= 1
+    })
     leader.cancel()
     ignore(leader.wait() catch { _ => @Concurrent.Exit::ExitSuccess(0) })
+    assert_true(follower_exit.val is None)
+    // The follower takes over the batch and finishes it once the window has
+    // elapsed. (With an injected clock the cancelled leader's window task
+    // currently marks the batch flushed, so the follower may dispatch at once.)
+    resilience_wait_until("follower to take over the batch", () => {
+      follower_exit.val is Some(_) || window_tc.pending_count() >= 1
+    })
+    ignore(window_tc.adjust(30L))
     ignore(follower.wait() catch { _ => @Concurrent.Exit::ExitSuccess(0) })
   })
   assert_eq(follower_exit.val, Some(@Concurrent.Exit::ExitSuccess(1)))
@@ -405,7 +418,7 @@ async test "ExecutionPlan retries with while_error, falls back across providers,
       @Resilience.PlanStep::new(
         name="slow-backoff",
         max_attempts=3,
-        backoff_ms=500L,
+        backoff_ms=60_000L,
         action=() => @Concurrent.Outcome::Failure("retryable"),
       ),
       @Resilience.PlanStep::new(name="should-not-run", action=() => {
@@ -678,7 +691,7 @@ async test "RequestResolver from_entries, set_delay, grouped, around, as_cache, 
     max_batch_size=4,
     keys => {
       defer (if @async.is_being_cancelled() { loser_cancelled.val = true })
-      @async.sleep(300)
+      @async.sleep(60_000)
       let m : Map[String, String] = Map([])
       for k in keys {
         m[k] = "slow:\{k}"
@@ -1027,4 +1040,21 @@ async test "PlanStep::from_schedule_with_layer retries with schedule and tears d
   assert_eq(calls, 2)
   assert_eq(acquired, 1)
   assert_eq(released, 1)
+}
+
+///|
+/// Poll `cond` until it holds instead of sleeping a fixed time and hoping it
+/// does; `deadline_ms` (wall clock) is only a hang guard.
+async fn resilience_wait_until(
+  what : String,
+  cond : () -> Bool,
+  deadline_ms~ : Int64 = 10_000L,
+) -> Unit {
+  let start = @async.now()
+  while !cond() {
+    if @async.now() - start > deadline_ms {
+      fail("timed out waiting for \{what}")
+    }
+    @async.sleep(1)
+  }
 }

@@ -195,6 +195,12 @@
         "Data.Optional",
         "Data.Traversal"
       ]
+    },
+    "IgnoreFile": {
+      "targets": [
+        "Data.PathFilter",
+        "Data.IgnoreFileParseError"
+      ]
     }
   },
   "aliases": {
@@ -219,6 +225,9 @@
     "Optic.replaceResult": "@Data.Optional::try_replace",
     "PrimaryKey.value": "@Data.primary_key_value",
     "Redactable.redact": "@Data.redact_value",
-    "Redactable.getRedacted": "@Data.get_redacted"
+    "Redactable.getRedacted": "@Data.get_redacted",
+    "PathFilter.exclude": "@Data.PathFilterRule::exclude",
+    "PathFilter.include": "@Data.PathFilterRule::include_",
+    "PathFilter.match": "@Data.PathFilter::match_rule"
   }
 }

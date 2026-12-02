@@ -218,8 +218,131 @@ pub fn Cookie::serialize(self : Cookie) -> String raise CookiesError {
 }
 
 ///|
+fn is_cookie_date_delimiter(c : Char) -> Bool {
+  let i = c.to_int()
+  i == 0x09 ||
+  (i >= 0x20 && i <= 0x2f) ||
+  (i >= 0x3b && i <= 0x40) ||
+  (i >= 0x5b && i <= 0x60) ||
+  (i >= 0x7b && i <= 0x7e)
+}
+
+///|
+/// `min..max` leading ASCII digits of `s` followed by a non-digit or the end
+/// (the RFC 6265 `1*2DIGIT ( non-digit *OCTET )` shape).
+fn cookie_leading_digits(s : String, min : Int32, max : Int32) -> Int32? {
+  let mut n = 0
+  let mut count = 0
+  for c in s {
+    if !c.is_ascii_digit() {
+      break
+    }
+    count = count + 1
+    if count > max {
+      return None
+    }
+    n = n * 10 + (c.to_int() - 48)
+  }
+  if count < min {
+    None
+  } else {
+    Some(n)
+  }
+}
+
+///|
+fn cookie_time_token(token : String) -> (Int32, Int32, Int32)? {
+  let parts = split_str(token, ":")
+  if parts.length() != 3 {
+    return None
+  }
+  let all_digits = (p : String) => p.iter().all(c => c.is_ascii_digit())
+  if !all_digits(parts[0]) || !all_digits(parts[1]) {
+    return None
+  }
+  match
+    (
+      cookie_leading_digits(parts[0], 1, 2),
+      cookie_leading_digits(parts[1], 1, 2),
+      cookie_leading_digits(parts[2], 1, 2),
+    ) {
+    (Some(h), Some(m), Some(s)) => Some((h, m, s))
+    _ => None
+  }
+}
+
+///|
+/// Lenient cookie date parser (RFC 6265 5.1.1). Accepts the IMF-fixdate,
+/// RFC 850, asctime and the common Netscape `Wed, 21-Oct-2015 07:28:00 GMT`
+/// forms that real servers send in `Expires`.
+fn cookie_date_to_millis(input : String) -> Int64? {
+  let tokens : Array[String] = []
+  let sb = StringBuilder()
+  for c in input {
+    if is_cookie_date_delimiter(c) {
+      if sb.to_string() != "" {
+        tokens.push(sb.to_string())
+        sb.reset()
+      }
+    } else {
+      sb.write_char(c)
+    }
+  }
+  if sb.to_string() != "" {
+    tokens.push(sb.to_string())
+  }
+  let mut time : (Int32, Int32, Int32)? = None
+  let mut day : Int32? = None
+  let mut month : Int32? = None
+  let mut year : Int32? = None
+  for token in tokens {
+    if time is None && cookie_time_token(token) is Some(t) {
+      time = Some(t)
+      continue
+    }
+    if day is None && cookie_leading_digits(token, 1, 2) is Some(d) {
+      day = Some(d)
+      continue
+    }
+    if month is None && token.length() >= 3 {
+      if month_index(sub(token, 0, 3)) is Some(m) {
+        month = Some(m)
+        continue
+      }
+    }
+    if year is None && cookie_leading_digits(token, 2, 4) is Some(y) {
+      year = Some(y)
+    }
+  }
+  guard time is Some((h, mi, s)) &&
+    day is Some(d) &&
+    month is Some(mo) &&
+    year is Some(y0) else {
+    return None
+  }
+  let y = if y0 >= 70 && y0 <= 99 {
+    y0 + 1900
+  } else if y0 >= 0 && y0 <= 69 {
+    y0 + 2000
+  } else {
+    y0
+  }
+  if d < 1 || d > 31 || y < 1601 || h > 23 || mi > 59 || s > 59 {
+    return None
+  }
+  let days = days_from_civil(y, mo, d)
+  if civil_from_days(days) != (y, mo, d) {
+    return None
+  }
+  Some(days * 86400000L + ((h * 60 + mi) * 60 + s).to_int64() * 1000L)
+}
+
+///|
 /// Parse one Set-Cookie header value. Unknown attributes are ignored;
-/// returns None when there is no valid name=value pair.
+/// returns None when there is no valid name=value pair. `Expires` is parsed
+/// with the lenient RFC 6265 date algorithm (so the Netscape
+/// `Wed, 21-Oct-2015 07:28:00 GMT` form is understood); unparsable dates are
+/// ignored.
 pub fn Cookie::parse_set_cookie(header : String) -> Cookie? {
   let parts = split_str(header, ";")
   guard parts.length() > 0 else { return None }
@@ -259,7 +382,7 @@ pub fn Cookie::parse_set_cookie(header : String) -> Cookie? {
         }
       }
       "expires" =>
-        if http_date_to_millis(value) is Some(ms) {
+        if cookie_date_to_millis(value) is Some(ms) {
           expires = Some(ms)
           has_option = true
         }

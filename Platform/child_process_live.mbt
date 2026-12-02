@@ -1,6 +1,8 @@
 /// - **Overlay**: raii-async — Live `ChildProcessSpawner` backend wrapping `moonbitlang/core/async/process` on `native` and `wasm` with OS piping and cancellation-safe process termination.
 
 ///|
+/// `moonbitlang/core/async/signal` has no `SIGKILL`; `kill(SigKill)` goes through
+/// `@process.hard_cancel` instead, so the `SigKill` arm here is only a fallback.
 fn live_kill_signal(sig : KillSignal) -> @signal.Signal {
   match sig {
     SigTerm => SIGTERM
@@ -320,7 +322,24 @@ async fn live_spawn_standard(
   let handle = ChildProcessHandle::make({
     pid: proc.pid,
     exit_code: () => wait_for_exit(),
-    is_running: () => exit_cache.val is None,
+    is_running: () => {
+      // A child that exited without being waited for must not report running
+      // forever: reap it with a short bounded wait. The probe skips the stdin
+      // feeders (cancelling one would truncate its payload) and defers to an
+      // in-flight `exit_code` waiter, which fills the cache itself.
+      if exit_cache.val is None && wait_mu.try_acquire() {
+        defer wait_mu.release()
+        if exit_cache.val is None {
+          let probed = @async.with_timeout_opt(2, () => proc.wait()) catch {
+            _ => None
+          }
+          if probed is Some(code) {
+            exit_cache.val = Some(code)
+          }
+        }
+      }
+      exit_cache.val is None
+    },
     kill: sig => {
       if exit_cache.val is Some(_) {
         return ()

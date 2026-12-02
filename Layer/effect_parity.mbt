@@ -110,7 +110,7 @@ pub fn[E, E2] Layer::catch_all(
         let cfs = close_scope_protected(
           child_scope,
           cause_exit_status(cause),
-          5000,
+          0,
         )
         let mut full = cause
         for cf in cfs {
@@ -165,7 +165,7 @@ pub fn[E, E2] Layer::catch_cause(
         let cfs = close_scope_protected(
           child_scope,
           cause_exit_status(cause),
-          5000,
+          0,
         )
         let mut full = cause
         for cf in cfs {

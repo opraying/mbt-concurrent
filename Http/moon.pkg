@@ -26,6 +26,7 @@ import {
 
 #cfg(any(target="native", target="wasm"))
 import {
+  "moonbitlang/core/async/os_error",
   "moonbitlang/core/async/socket",
   "moonbitlang/core/async/tls",
 }
@@ -41,6 +42,7 @@ options(
     "moonbitlang/core/async",
     "moonbitlang/core/async/http",
     "moonbitlang/core/async/io",
+    "moonbitlang/core/async/os_error",
     "moonbitlang/core/async/socket",
     "moonbitlang/core/async/tls",
     "moonbitlang/core/compress/flate",
@@ -54,5 +56,8 @@ options(
     "live_client_opts_js.mbt": [ "js" ],
     "live_test.mbt": [ "native" ],
     "http_live_stress_test.mbt": [ "native" ],
+    "http_live_wire_test.mbt": [ "native" ],
+    "http_proto2_live_test.mbt": [ "native" ],
+    "live_server_wbtest.mbt": [ "native" ],
   },
 )

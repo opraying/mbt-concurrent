@@ -2,11 +2,12 @@
 fn build_compressed_dns_response(
   id : UInt16,
   qname : String,
+  qtype : Int32,
   ip : @Net.Ipv4Address,
   alias_prefix : String,
 ) -> Bytes {
   // Hand-crafted RFC 1035 response containing:
-  //   Question: <qname> CNAME (at offset 12)
+  //   Question: <qname> <qtype> (at offset 12), echoing the query as RFC 1035 requires
   //   Answer 1: pointer 0xC0 0x0C -> <qname>, CNAME -> <alias_prefix>.<pointer to qname>
   //   Answer 2: pointer to Answer 1's RDATA -> A <ip>
   let buf : Array[Byte] = []
@@ -42,10 +43,10 @@ fn build_compressed_dns_response(
   push_u16(2)
   push_u16(0)
   push_u16(0)
-  // Question at offset 12: <qname> CNAME IN
+  // Question at offset 12: <qname> <qtype> IN
   push_labels(qname)
   buf.push(b'\x00')
-  push_u16(5) // CNAME
+  push_u16(qtype)
   push_u16(1) // IN
   // Answer 1: owner = pointer to offset 12 (0xC00C)
   buf.push(b'\xC0')
@@ -111,9 +112,15 @@ async test "Net/live native UDP DNS server end-to-end with DnsResolver::udp" {
             }
             let q = req.questions[0]
             if q.name == "compressed.example.test" {
+              let qtype = match q.record_type {
+                A => 1
+                AAAA => 28
+                _ => 5
+              }
               let raw = build_compressed_dns_response(
                 req.id,
                 q.name,
+                qtype,
                 v4,
                 "edge",
               )

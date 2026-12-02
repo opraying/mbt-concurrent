@@ -468,6 +468,25 @@ fn TxJournal::merge_reads_from(
 }
 
 ///|
+/// A nested attempt that did not commit (`Retry`, `Conflict`, `Aborted`, or a
+/// typed `Failed`) still steered its enclosing transaction, so its read set is
+/// folded into the parent: the parent's commit then validates those reads and a
+/// parent `Retry` produces a `RetryWatch` that wakes on them (Effect flattens
+/// nested transactions the same way). A nested `Conflict` also marks the parent
+/// conflicted, matching `or_else_watch`.
+fn propagate_uncommitted_reads(journal : TxJournal, conflict : Bool) -> Unit {
+  match journal.parent {
+    Some(parent_tx) => {
+      parent_tx.merge_reads_from(journal.reads)
+      if conflict {
+        parent_tx.conflict_detected = true
+      }
+    }
+    None => ()
+  }
+}
+
+///|
 fn[A] exec_tx_journal_raising(
   journal : TxJournal,
   body : (TxJournal) -> A raise?,
@@ -526,6 +545,9 @@ fn[A] exec_tx_journal_raising(
     for w in journal.writes {
       (w.notify)()
     }
+  }
+  if !(status is Committed(_)) {
+    propagate_uncommitted_reads(journal, status is Conflict)
   }
   let registrars : Array[(UInt64, (() -> Unit) -> () -> Unit)] = []
   match status {
@@ -702,6 +724,9 @@ fn[A, E] exec_tx_journal_typed(
     for w in journal.writes {
       (w.notify)()
     }
+  }
+  if !(outcome is Committed(_)) {
+    propagate_uncommitted_reads(journal, outcome is Conflict)
   }
   let registrars : Array[(UInt64, (() -> Unit) -> () -> Unit)] = []
   match outcome {

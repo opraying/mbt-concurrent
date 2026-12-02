@@ -1296,6 +1296,10 @@ pub fn[In, E] Sink::from_queue(
                   UserRequested("Sink::from_queue offer cancelled"),
                 )
               }
+              // Rejected by a still-open `Dropping` queue: the element is dropped.
+              if enqueue.is_open() {
+                continue
+              }
               return @Concurrent.Outcome::Success(())
             }
           }
@@ -1336,6 +1340,10 @@ pub fn[In, E] Sink::from_pubsub(
                 return @Concurrent.Outcome::Interrupted(
                   UserRequested("Sink::from_pubsub publish cancelled"),
                 )
+              }
+              // Rejected by a still-open `Dropping` hub: the element is dropped.
+              if pubsub.is_open() {
+                continue
               }
               return @Concurrent.Outcome::Success(())
             }

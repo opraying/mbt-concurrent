@@ -47,7 +47,9 @@ test "Chunk constructors: make_by, range, aliases, is_non_empty" {
   assert_eq(@Data.Chunk::range(1, 5).to_array(), [1, 2, 3, 4, 5])
   assert_eq(@Data.Chunk::range(-2, 1).to_array(), [-2, -1, 0, 1])
   assert_eq(@Data.Chunk::range(3, 3).to_array(), [3])
-  assert_true(@Data.Chunk::range(4, 3).is_empty())
+  // Effect: start > end yields the single element [start]
+  assert_eq(@Data.Chunk::range(4, 3).to_array(), [4])
+  assert_eq(@Data.Chunk::range(2147483647, -2147483648).to_array(), [2147483647])
   assert_eq(@Data.Chunk::range(2147483646, 2147483647).to_array(), [
     2147483646, 2147483647,
   ])
@@ -329,7 +331,12 @@ test "property: Chunk slicing ops agree with the Array model" {
         }
         if @Data.Chunk::make_by(n, i => i * 2).size() !=
           (if n < 0 { 0 } else { n }) ||
-          @Data.Chunk::range(0, n - 1) != @Data.Chunk::make_by(n, i => i) {
+          (if n >= 1 {
+            @Data.Chunk::range(0, n - 1) != @Data.Chunk::make_by(n, i => i)
+          } else {
+            // Effect: an empty range (start > end) is the single element [start]
+            @Data.Chunk::range(0, n - 1).to_array() != [0]
+          }) {
           return Err("make_by/range")
         }
         Ok(())

@@ -367,6 +367,19 @@ fn wake_eligible_part_waiters(entry : PartSemEntry) -> Unit {
 }
 
 ///|
+/// `true` when `entry` has a parked waiter that could ever be granted (a request for
+/// more than `capacity` permits waits forever and must not block other requests).
+fn part_entry_has_live_waiters(entry : PartSemEntry, capacity : Int32) -> Bool {
+  for i in 0..<entry.waiters.length() {
+    let w = entry.waiters[i]
+    if !w.cancelled && w.permits <= capacity {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn[K : Eq + Hash] PartitionedSemaphore::maybe_evict(
   self : PartitionedSemaphore[K],
   key : K,
@@ -401,6 +414,8 @@ fn[K : Eq + Hash] PartitionedSemaphore::get_or_create_entry(
 ///|
 /// Try acquiring `permits` for `key` immediately without suspending.
 /// Returns `true` if acquired, or `false` without retaining an idle key entry.
+/// Refuses to barge ahead of parked waiters that can be granted; a parked request for
+/// more than `permits_per_key` (which can never be granted) does not block it.
 pub fn[K : Eq + Hash] PartitionedSemaphore::try_acquire(
   self : PartitionedSemaphore[K],
   key : K,
@@ -411,7 +426,8 @@ pub fn[K : Eq + Hash] PartitionedSemaphore::try_acquire(
   }
   match self.entries.get(key) {
     Some(entry) =>
-      if entry.waiters.is_empty() && entry.available >= permits {
+      if !part_entry_has_live_waiters(entry, self.permits_per_key) &&
+        entry.available >= permits {
         entry.available = entry.available - permits
         true
       } else {
@@ -444,9 +460,11 @@ pub fn[K : Eq + Hash] PartitionedSemaphore::release(
   }
   match self.entries.get(key) {
     Some(entry) => {
-      entry.available = entry.available + permits
-      if entry.available > self.permits_per_key {
-        entry.available = self.permits_per_key
+      // Saturating: `available + permits` must not wrap negative for huge `permits`.
+      entry.available = if permits >= self.permits_per_key - entry.available {
+        self.permits_per_key
+      } else {
+        entry.available + permits
       }
       wake_eligible_part_waiters(entry)
       self.maybe_evict(key)
@@ -458,6 +476,8 @@ pub fn[K : Eq + Hash] PartitionedSemaphore::release(
 ///|
 /// Acquire `permits` for `key` (cancellably while waiting).
 /// Physically removes cancelled waiters and auto-evicts idle keys in `defer`.
+/// A request for more than `permits_per_key` can never be granted and waits until
+/// cancelled (Effect `take` returns `never` in that case) without blocking other requests.
 #alias(take)
 pub async fn[K : Eq + Hash] PartitionedSemaphore::acquire(
   self : PartitionedSemaphore[K],

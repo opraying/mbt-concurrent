@@ -49,6 +49,7 @@ pub fn[A] BackpressurePubSub::end(Self[A], A) -> Bool
 pub fn[A] BackpressurePubSub::end_unsafe(Self[A], A) -> Bool
 pub fn[A] BackpressurePubSub::is_empty(Self[A]) -> Bool
 pub fn[A] BackpressurePubSub::is_full(Self[A]) -> Bool
+pub fn[A] BackpressurePubSub::is_open(Self[A]) -> Bool
 pub fn[A] BackpressurePubSub::is_shutdown(Self[A]) -> Bool
 pub fn[A] BackpressurePubSub::make_atomic_bounded(Int32, replay? : Int32) -> Self[A]
 pub fn[A] BackpressurePubSub::make_atomic_unbounded(replay? : Int32) -> Self[A]
@@ -144,6 +145,7 @@ pub fn[A, E] Enqueue::fail_cause(Self[A, E], @Concurrent.Cause[E]) -> Bool
 pub fn[A, E] Enqueue::interrupt(Self[A, E], reason? : @Concurrent.CancelReason) -> Bool
 pub fn[A, E] Enqueue::is_empty(Self[A, E]) -> Bool
 pub fn[A, E] Enqueue::is_full(Self[A, E]) -> Bool
+pub fn[A, E] Enqueue::is_open(Self[A, E]) -> Bool
 pub fn[A, E] Enqueue::is_shutdown(Self[A, E]) -> Bool
 pub async fn[A, E] Enqueue::offer(Self[A, E], A) -> Bool noraise
 pub async fn[A, E] Enqueue::offer_all(Self[A, E], ArrayView[A]) -> Array[A] noraise
@@ -224,6 +226,7 @@ pub async fn[A, B, E] Queue::into(Self[A, E], async () -> @Concurrent.Outcome[B,
 pub fn[A, E] Queue::is_done(Self[A, E]) -> Bool
 pub fn[A, E] Queue::is_empty(Self[A, E]) -> Bool
 pub fn[A, E] Queue::is_full(Self[A, E]) -> Bool
+pub fn[A, E] Queue::is_open(Self[A, E]) -> Bool
 pub fn[A, E] Queue::is_shutdown(Self[A, E]) -> Bool
 pub fn[A, E] Queue::make(capacity? : Int32, strategy? : QueueStrategy) -> Self[A, E]
 pub async fn[A, E] Queue::offer(Self[A, E], A) -> Bool noraise

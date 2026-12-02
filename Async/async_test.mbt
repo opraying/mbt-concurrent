@@ -12,7 +12,7 @@ async test "bracket_protected shields acquire and bounds cleanup timeout" {
       @Concurrent.Outcome::Success(7)
     },
     _r => {
-      @async.sleep(200)
+      @async.sleep(60_000)
       released.val = true
       Ok(())
     },
@@ -31,7 +31,7 @@ async test "AsyncScope sequential LIFO, parallel teardown, and child fork" {
   let (out_seq, _) : (
     @Concurrent.Outcome[Unit, String],
     @Concurrent.Cause[String],
-  ) = @Async.with_async_scope(Sequential, 200, scope => {
+  ) = @Async.with_async_scope(Sequential, 5000, scope => {
     ignore(
       scope.add_finalizer("outer-1", _e => {
         seq_log.push("outer-1")
@@ -64,7 +64,7 @@ async test "AsyncScope sequential LIFO, parallel teardown, and child fork" {
   let (out_par, _) : (
     @Concurrent.Outcome[Unit, String],
     @Concurrent.Cause[String],
-  ) = @Async.with_async_scope(Parallel, 200, scope => {
+  ) = @Async.with_async_scope(Parallel, 5000, scope => {
     ignore(scope.add_finalizer("bad-fin", _e => Err("fin-err")))
     ignore(
       scope.add_finalizer("good-fin", _e => {
@@ -95,7 +95,7 @@ async test "run_fail_fast_outcomes and race_outcomes cancel losing siblings" {
       "slow-sib",
       () => {
         defer (if @async.is_being_cancelled() { slow_cancelled.val = true })
-        @async.sleep(300)
+        @async.sleep(60_000)
         @Concurrent.Outcome::Success(99)
       },
     ),
@@ -117,7 +117,7 @@ async test "run_fail_fast_outcomes and race_outcomes cancel losing siblings" {
       "slow",
       () => {
         defer (if @async.is_being_cancelled() { loser_cancelled.val = true })
-        @async.sleep(300)
+        @async.sleep(60_000)
         @Concurrent.Outcome::Success(2)
       },
     ),
@@ -229,15 +229,17 @@ async test "FiberHandle, generic FiberMap, and FiberSet back-pressured teardown"
   let fmap : @Async.FiberMap[Int32, Unit, String] = @Async.FiberMap::new()
   let fset : @Async.FiberSet[Unit, String] = @Async.FiberSet::new()
   @async.with_task_group(group => {
+    let h1_started : Ref[Bool] = { val: false, }
     let _ = handle.run(group, () => {
       defer @async.protect_from_cancel(() => {
         @async.sleep(15)
         teardown_order.push("h1-teardown")
       })
-      @async.sleep(200)
+      h1_started.val = true
+      @async.sleep(60_000)
       @Concurrent.Outcome::Success(())
     })
-    @async.sleep(5)
+    async_wait_until("h1 to start", () => h1_started.val)
     // Back-pressured replacement waits for h1-teardown before h2 starts!
     let _ = handle.run(
       group,
@@ -251,15 +253,17 @@ async test "FiberHandle, generic FiberMap, and FiberSet back-pressured teardown"
 
     // FiberMap[Int, _, _] await_empty waits for cancelled task's async defer!
     let fm_cleaned : Ref[Bool] = { val: false, }
+    let fm_started : Ref[Bool] = { val: false, }
     let _ = fmap.run(group, 101, () => {
       defer @async.protect_from_cancel(() => {
         @async.sleep(15)
         fm_cleaned.val = true
       })
-      @async.sleep(200)
+      fm_started.val = true
+      @async.sleep(60_000)
       @Concurrent.Outcome::Success(())
     })
-    @async.sleep(5)
+    async_wait_until("fiber 101 to start", () => fm_started.val)
     assert_true(fmap.remove(101))
     assert_eq(fmap.size(), 0)
     assert_true(fmap.await_empty())
@@ -281,4 +285,21 @@ async test "FiberHandle, generic FiberMap, and FiberSet back-pressured teardown"
     assert_eq(fs_done.val, 2)
   })
   assert_eq(teardown_order, ["h1-teardown", "h2-start"])
+}
+
+///|
+/// Poll `cond` until it holds instead of sleeping a fixed time and hoping it
+/// does; `deadline_ms` (wall clock) is only a hang guard.
+async fn async_wait_until(
+  what : String,
+  cond : () -> Bool,
+  deadline_ms~ : Int64 = 10_000L,
+) -> Unit {
+  let start = @async.now()
+  while !cond() {
+    if @async.now() - start > deadline_ms {
+      fail("timed out waiting for \{what}")
+    }
+    @async.sleep(1)
+  }
 }

@@ -16,6 +16,18 @@ priv struct YamlLine {
 }
 
 ///|
+/// A quote only opens a quoted scalar at the start of a value: at the start of
+/// the line or after whitespace or a flow indicator. Elsewhere (`it's`) it is
+/// an ordinary character of a plain scalar.
+fn yaml_quote_opens(chars : Array[Char], i : Int32) -> Bool {
+  if i == 0 {
+    return true
+  }
+  let prev = chars[i - 1]
+  prev == ' ' || prev == '\t' || prev == '[' || prev == '{' || prev == ','
+}
+
+///|
 fn yaml_strip_comment(s : String) -> String {
   let chars = s.to_array()
   let mut quote : Char? = None
@@ -42,7 +54,7 @@ fn yaml_strip_comment(s : String) -> String {
         }
       Some(_) => ()
       None =>
-        if ch == '"' || ch == '\'' {
+        if (ch == '"' || ch == '\'') && yaml_quote_opens(chars, i) {
           quote = Some(ch)
         } else if ch == '#' &&
           (i == 0 || chars[i - 1] == ' ' || chars[i - 1] == '\t') {
@@ -74,7 +86,7 @@ fn yaml_find_mapping_colon(s : String) -> Int32 {
       Some('\'') => if ch == '\'' { quote = None }
       Some(_) => ()
       None =>
-        if ch == '"' || ch == '\'' {
+        if (ch == '"' || ch == '\'') && yaml_quote_opens(chars, i) {
           quote = Some(ch)
         } else if ch == '[' || ch == '{' {
           flow_depth += 1
@@ -92,6 +104,38 @@ fn yaml_find_mapping_colon(s : String) -> Int32 {
     }
   }
   -1
+}
+
+///|
+/// Read `digits` hex digits at `i` (before `end`); returns the code and the
+/// index after the digits.
+fn yaml_read_hex_escape(
+  chars : Array[Char],
+  i : Int32,
+  end : Int32,
+  digits : Int32,
+  line_no : Int32,
+) -> (Int32, Int32) raise EncodingError {
+  if i + digits > end {
+    raise EncodingError::decode(
+      module_name="Yaml",
+      "Truncated hex escape at line \{line_no}",
+      offset=line_no,
+    )
+  }
+  let mut code = 0
+  for k in 0..<digits {
+    match hex_digit_val(chars[i + k]) {
+      Some(d) => code = (code << 4) | d
+      None =>
+        raise EncodingError::decode(
+          module_name="Yaml",
+          "Invalid hex digit in escape at line \{line_no}",
+          offset=line_no,
+        )
+    }
+  }
+  (code, i + digits)
 }
 
 ///|
@@ -133,53 +177,41 @@ fn yaml_parse_double_quoted(
         'b' => buf.write_char('\u{08}')
         'f' => buf.write_char('\u{0C}')
         '0' => buf.write_char('\u{00}')
-        'u' => {
-          if i + 4 > end {
-            raise EncodingError::decode(
-              module_name="Yaml",
-              "Truncated \\u escape at line \{line_no}",
-              offset=line_no,
-            )
+        'a' => buf.write_char('\u{07}')
+        'v' => buf.write_char('\u{0B}')
+        'e' => buf.write_char('\u{1B}')
+        ' ' => buf.write_char(' ')
+        '\t' => buf.write_char('\t')
+        'N' => buf.write_char('\u{85}')
+        '_' => buf.write_char('\u{A0}')
+        'L' => buf.write_char('\u{2028}')
+        'P' => buf.write_char('\u{2029}')
+        'x' | 'u' | 'U' => {
+          let digits = match esc {
+            'x' => 2
+            'u' => 4
+            _ => 8
           }
-          let mut code = 0
-          for _ in 0..<4 {
-            match hex_digit_val(chars[i]) {
-              Some(d) => {
-                code = (code << 4) | d
-                i += 1
-              }
-              None =>
-                raise EncodingError::decode(
-                  module_name="Yaml",
-                  "Invalid hex digit in \\u escape at line \{line_no}",
-                  offset=line_no,
-                )
-            }
-          }
-          if code >= 0xD800 && code <= 0xDBFF {
-            if i + 6 > end || chars[i] != '\\' || chars[i + 1] != 'u' {
+          let (code, next) = yaml_read_hex_escape(
+            chars, i, end, digits, line_no,
+          )
+          i = next
+          if esc == 'u' && code >= 0xD800 && code <= 0xDBFF {
+            // JSON-style surrogate pair \uD83D\uDE00.
+            if i + 2 > end || chars[i] != '\\' || chars[i + 1] != 'u' {
               raise EncodingError::decode(
                 module_name="Yaml",
                 "Unpaired UTF-16 high surrogate at line \{line_no}",
                 offset=line_no,
               )
             }
-            i += 2
-            let mut low = 0
-            for _ in 0..<4 {
-              match hex_digit_val(chars[i]) {
-                Some(d) => {
-                  low = (low << 4) | d
-                  i += 1
-                }
-                None =>
-                  raise EncodingError::decode(
-                    module_name="Yaml",
-                    "Invalid hex digit in \\u surrogate escape at line \{line_no}",
-                    offset=line_no,
-                  )
-              }
-            }
+            let (low, after) = yaml_read_hex_escape(
+              chars,
+              i + 2,
+              end,
+              4,
+              line_no,
+            )
             if low < 0xDC00 || low > 0xDFFF {
               raise EncodingError::decode(
                 module_name="Yaml",
@@ -187,6 +219,7 @@ fn yaml_parse_double_quoted(
                 offset=line_no,
               )
             }
+            i = after
             let combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
             match Int32::to_char(combined) {
               Some(c) => buf.write_char(c)
@@ -197,25 +230,24 @@ fn yaml_parse_double_quoted(
                   offset=line_no,
                 )
             }
-          } else if code >= 0xDC00 && code <= 0xDFFF {
-            raise EncodingError::decode(
-              module_name="Yaml",
-              "Unpaired UTF-16 low surrogate at line \{line_no}",
-              offset=line_no,
-            )
           } else {
             match Int32::to_char(code) {
-              Some(c) => buf.write_char(c)
-              None =>
+              Some(c) if code < 0xD800 || code > 0xDFFF => buf.write_char(c)
+              _ =>
                 raise EncodingError::decode(
                   module_name="Yaml",
-                  "Invalid Unicode scalar value at line \{line_no}",
+                  "Invalid Unicode scalar value in escape at line \{line_no}",
                   offset=line_no,
                 )
             }
           }
         }
-        _ => buf.write_char(esc)
+        _ =>
+          raise EncodingError::decode(
+            module_name="Yaml",
+            "Invalid escape sequence '\\\{esc}' in double-quoted string at line \{line_no}",
+            offset=line_no,
+          )
       }
     } else {
       buf.write_char(ch)
@@ -687,6 +719,25 @@ fn YamlDocParser::collect_flow_text(
 }
 
 ///|
+fn yaml_is_blank(s : String) -> Bool {
+  for ch in s {
+    if ch != ' ' && ch != '\t' {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn yaml_is_more_indented(s : String) -> Bool {
+  s.has_prefix(" ") || s.has_prefix("\t")
+}
+
+///|
+/// Parse a literal (\`|\`) or folded (\`>\`) block scalar from the raw source
+/// lines (so \`#\` and document markers inside it are content), ending at the
+/// first non-blank line indented at most \`parent_indent\` or less than the
+/// block's own indentation.
 fn YamlDocParser::parse_block_scalar(
   self : YamlDocParser,
   header : String,
@@ -699,8 +750,17 @@ fn YamlDocParser::parse_block_scalar(
   let mut block_indent : Int32? = None
   while self.idx < self.lines.length() {
     let line = self.lines[self.idx]
-    if line.content.is_empty() {
-      collected.push("")
+    if yaml_is_blank(line.raw) {
+      let bi = block_indent.unwrap_or(0)
+      let raw_chars = line.raw.to_array()
+      // Keep spaces beyond the block indentation of an otherwise blank line.
+      collected.push(
+        if raw_chars.length() > bi && bi > 0 {
+          String::from_array(raw_chars[bi:])
+        } else {
+          ""
+        },
+      )
       self.idx += 1
       continue
     }
@@ -714,31 +774,46 @@ fn YamlDocParser::parse_block_scalar(
         line.indent
       }
     }
-    let raw_chars = line.raw.to_array()
-    let slice_start = if bi <= raw_chars.length() {
-      bi
-    } else {
-      raw_chars.length()
+    if line.indent < bi {
+      break
     }
-    collected.push(String::from_array(raw_chars[slice_start:]))
+    let raw_chars = line.raw.to_array()
+    collected.push(String::from_array(raw_chars[bi:]))
     self.idx += 1
   }
-  // Trim trailing empty lines for chomping.
+  // Trailing blank lines only matter for chomping.
   let mut end = collected.length()
-  while end > 0 && collected[end - 1].is_empty() {
+  while end > 0 && yaml_is_blank(collected[end - 1]) {
     end -= 1
   }
   let buf = StringBuilder()
   if folded {
+    let mut last_text : String? = None
     for i in 0..<end {
-      if i > 0 {
-        if collected[i].is_empty() || collected[i - 1].is_empty() {
+      let cur = collected[i]
+      if i == 0 {
+        buf.write_string(cur)
+      } else if cur.is_empty() {
+        // Each empty line between text lines becomes one line feed.
+        buf.write_char('\n')
+      } else if collected[i - 1].is_empty() {
+        // Line breaks next to more-indented lines are kept, not folded.
+        if last_text is Some(t) &&
+          (yaml_is_more_indented(t) || yaml_is_more_indented(cur)) {
           buf.write_char('\n')
-        } else {
-          buf.write_char(' ')
         }
+        buf.write_string(cur)
+      } else if yaml_is_more_indented(collected[i - 1]) ||
+        yaml_is_more_indented(cur) {
+        buf.write_char('\n')
+        buf.write_string(cur)
+      } else {
+        buf.write_char(' ')
+        buf.write_string(cur)
       }
-      buf.write_string(collected[i])
+      if !cur.is_empty() {
+        last_text = Some(cur)
+      }
     }
   } else {
     for i in 0..<end {
@@ -759,6 +834,58 @@ fn YamlDocParser::parse_block_scalar(
     buf.write_char('\n')
   }
   buf.to_string()
+}
+
+///|
+/// Fold the continuation lines of a multi-line plain scalar (lines indented
+/// more than \`parent_indent\` that are not \`key: value\` entries).
+fn YamlDocParser::fold_plain_continuation(
+  self : YamlDocParser,
+  first : String,
+  parent_indent : Int32,
+) -> String {
+  let buf = StringBuilder()
+  buf.write_string(first)
+  let mut pending_newlines = 0
+  let mut j = self.idx
+  while j < self.lines.length() {
+    let line = self.lines[j]
+    if line.content.is_empty() {
+      // A comment line ends a plain scalar.
+      if !yaml_is_blank(line.raw) {
+        break
+      }
+      pending_newlines += 1
+      j += 1
+      continue
+    }
+    if line.indent <= parent_indent ||
+      yaml_find_mapping_colon(line.content) >= 0 {
+      break
+    }
+    if pending_newlines > 0 {
+      for _ in 0..<pending_newlines {
+        buf.write_char('\n')
+      }
+    } else {
+      buf.write_char(' ')
+    }
+    pending_newlines = 0
+    buf.write_string(line.content)
+    j += 1
+    self.idx = j
+  }
+  buf.to_string()
+}
+
+///|
+fn yaml_is_plain_start(s : String) -> Bool {
+  match s.get_char(0) {
+    Some('"' | '\'' | '[' | '{' | '*' | '&' | '!' | '|' | '>' | '%' | '@' | '`') =>
+      false
+    Some(_) => true
+    None => false
+  }
 }
 
 ///|
@@ -792,6 +919,9 @@ fn YamlDocParser::parse_inline_or_nested(
   } else if val_str.has_prefix("[") || val_str.has_prefix("{") {
     let full = self.collect_flow_text(val_str, line_no)
     yaml_parse_flow(full, line_no, self.anchors, self.depth)
+  } else if yaml_is_plain_start(val_str) {
+    let text = self.fold_plain_continuation(val_str, parent_indent)
+    yaml_parse_scalar(text, line_no, self.anchors)
   } else {
     yaml_parse_scalar(val_str, line_no, self.anchors)
   }
@@ -878,13 +1008,13 @@ fn YamlDocParser::parse_sequence(
           !after_dash.has_prefix("[") {
           let map : Map[String, @json.Json] = Map([])
           let ad_chars = after_dash.to_array()
-          let key = yaml_parse_key_str(
-            String::from_array(ad_chars[:colon]),
-            line.line_no,
-          )
+          let raw_key = String::from_array(ad_chars[:colon])
+          // Only the plain spelling merges; a quoted "<<" is an ordinary key.
+          let is_merge = raw_key.trim() == "<<"
+          let key = yaml_parse_key_str(raw_key, line.line_no)
           let rest = String::from_array(ad_chars[colon + 1:]).trim().to_owned()
           let val = self.parse_inline_or_nested(rest, item_indent, line.line_no)
-          if key == "<<" {
+          if is_merge {
             match val {
               Object(src) =>
                 for k, v in src {
@@ -945,13 +1075,13 @@ fn YamlDocParser::parse_mapping_into(
     }
     self.idx += 1
     let line_chars = line.content.to_array()
-    let key = yaml_parse_key_str(
-      String::from_array(line_chars[:colon]),
-      line.line_no,
-    )
+    let raw_key = String::from_array(line_chars[:colon])
+    // Only the plain spelling merges; a quoted "<<" is an ordinary key.
+    let is_merge = raw_key.trim() == "<<"
+    let key = yaml_parse_key_str(raw_key, line.line_no)
     let rest = String::from_array(line_chars[colon + 1:]).trim().to_owned()
     let val = self.parse_inline_or_nested(rest, base_indent, line.line_no)
-    if key == "<<" {
+    if is_merge {
       match val {
         Object(src) =>
           for k, v in src {
@@ -1019,8 +1149,9 @@ fn YamlDocParser::parse_node(
 }
 
 ///|
-/// Parse a YAML 1.2 document into `@json.Json`.
-pub fn Yaml::parse(input : StringView) -> @json.Json raise EncodingError {
+/// Split `input` into raw lines (CR, LF and CRLF breaks), dropping a leading
+/// byte-order mark. A final line break does not start another (empty) line.
+fn yaml_split_raw_lines(input : StringView) -> Array[String] {
   let text = if input.has_prefix("\u{feff}") {
     input[1:].to_owned()
   } else {
@@ -1049,30 +1180,1006 @@ pub fn Yaml::parse(input : StringView) -> @json.Json raise EncodingError {
       i += 1
     }
   }
-  raw_lines.push(lb.to_string())
-  let lines : Array[YamlLine] = []
-  for idx in 0..<raw_lines.length() {
-    let raw = raw_lines[idx]
-    let line_no = idx + 1
-    let cs = raw.to_array()
-    let mut indent = 0
-    while indent < cs.length() && cs[indent] == ' ' {
-      indent += 1
-    }
-    let after_indent = raw[indent:].to_owned()
-    let trimmed = yaml_strip_comment(after_indent)
-    if trimmed == "---" {
-      continue
-    }
-    if trimmed == "..." {
-      break
-    }
-    lines.push({ indent, content: trimmed, raw, line_no, })
+  if !lb.is_empty() {
+    raw_lines.push(lb.to_string())
   }
+  raw_lines
+}
+
+///|
+fn yaml_make_line(raw : String, line_no : Int32) -> YamlLine {
+  let cs = raw.to_array()
+  let mut indent = 0
+  while indent < cs.length() && cs[indent] == ' ' {
+    indent += 1
+  }
+  let after_indent = raw[indent:].to_owned()
+  let content = yaml_strip_comment(after_indent)
+  { indent, content, raw, line_no, }
+}
+
+///|
+/// Parse the lines of one document (document markers already removed).
+fn yaml_parse_lines(lines : Array[YamlLine]) -> @json.Json raise EncodingError {
   let parser : YamlDocParser = { lines, idx: 0, anchors: Map([]), depth: 0, }
   parser.skip_empty_lines()
   if parser.idx >= parser.lines.length() {
     return @json.Json::null()
   }
-  parser.parse_node(parser.lines[parser.idx].indent)
+  let result = parser.parse_node(parser.lines[parser.idx].indent)
+  parser.skip_empty_lines()
+  if parser.idx < parser.lines.length() {
+    let line = parser.lines[parser.idx]
+    raise EncodingError::decode(
+      module_name="Yaml",
+      "Unexpected content at line \{line.line_no} (unsupported or mis-indented YAML)",
+      offset=line.line_no,
+    )
+  }
+  result
+}
+
+///|
+/// Parse a YAML 1.2 document into `@json.Json`.
+///
+/// Empty or comment-only input parses to `null`. Only the first document of a
+/// stream is parsed: content after a second `---` marker or after a `...`
+/// marker is ignored (Effect's `Yaml.parse` fails on multiple documents
+/// instead). Use `Yaml::parse_all` to read every document of a stream.
+pub fn Yaml::parse(input : StringView) -> @json.Json raise EncodingError {
+  let raw_lines = yaml_split_raw_lines(input)
+  let lines : Array[YamlLine] = []
+  let mut seen_content = false
+  for idx in 0..<raw_lines.length() {
+    let line = yaml_make_line(raw_lines[idx], idx + 1)
+    // Document markers only count at column 0 (indented ones can be block
+    // scalar content). Only the first document is parsed.
+    if line.indent == 0 && line.content == "---" {
+      if seen_content {
+        break
+      }
+      continue
+    }
+    if line.indent == 0 && line.content == "..." {
+      break
+    }
+    if !line.content.is_empty() {
+      seen_content = true
+    }
+    lines.push(line)
+  }
+  yaml_parse_lines(lines)
+}
+
+///|
+/// Classify a raw line as a document marker (YAML 1.2.2 §9.1: `---` or `...`
+/// at column 0, followed by white space or the end of the line). Returns
+/// whether it starts a document and the text after the marker.
+fn yaml_document_marker(raw : String) -> (Bool, String)? {
+  let is_start = raw.has_prefix("---")
+  if !is_start && !raw.has_prefix("...") {
+    return None
+  }
+  if raw.length() > 3 {
+    let next = raw.at(3)
+    if next != (' ' : Char).to_int().to_uint16() &&
+      next != ('\t' : Char).to_int().to_uint16() {
+      return None
+    }
+  }
+  Some((is_start, raw[3:].to_owned()))
+}
+
+///|
+/// Parse a YAML stream into one `@json.Json` value per document.
+///
+/// Documents are separated by `---` and `...` markers at the start of a
+/// line; content may follow `---` on the same line (`--- text`). An empty
+/// explicit document parses to `null`, and input holding no documents (empty,
+/// blank or comment-only) parses to an empty array. Anchors are scoped to the
+/// document that defines them. A document may be preceded by a `%YAML 1.2`
+/// directive, which must be followed by `---`; other YAML versions and other
+/// directives (such as `%TAG`) fail. Each document is parsed like
+/// `Yaml::parse`. Mirrors Effect's `Yaml.parseAll`.
+pub fn Yaml::parse_all(
+  input : StringView,
+) -> Array[@json.Json] raise EncodingError {
+  let raw_lines = yaml_split_raw_lines(input)
+  let docs : Array[@json.Json] = []
+  let mut cur : Array[YamlLine] = []
+  let mut in_doc = false
+  let mut directive_line : Int32? = None
+  for idx in 0..<raw_lines.length() {
+    let raw = raw_lines[idx]
+    let line_no = idx + 1
+    match yaml_document_marker(raw) {
+      Some((true, rest)) => {
+        if in_doc {
+          docs.push(yaml_parse_lines(cur))
+        }
+        cur = []
+        in_doc = true
+        directive_line = None
+        let content = yaml_strip_comment(rest.trim().to_owned())
+        if !content.is_empty() {
+          cur.push({ indent: 0, content, raw: content, line_no, })
+        }
+        continue
+      }
+      Some((false, rest)) => {
+        if !yaml_strip_comment(rest.trim().to_owned()).is_empty() {
+          raise EncodingError::decode(
+            module_name="Yaml",
+            "Unexpected content after the document end marker at line \{line_no}",
+            offset=line_no,
+          )
+        }
+        if directive_line is Some(dl) {
+          raise EncodingError::decode(
+            module_name="Yaml",
+            "A YAML directive must be followed by '---' at line \{dl}",
+            offset=dl,
+          )
+        }
+        if in_doc {
+          docs.push(yaml_parse_lines(cur))
+          cur = []
+          in_doc = false
+        }
+        continue
+      }
+      None => ()
+    }
+    let line = yaml_make_line(raw, line_no)
+    if in_doc {
+      cur.push(line)
+      continue
+    }
+    if line.content.is_empty() {
+      continue
+    }
+    if line.indent == 0 && line.content.has_prefix("%") {
+      let parts : Array[String] = []
+      for part in line.content.split(" ") {
+        let p = part.trim().to_owned()
+        if !p.is_empty() {
+          parts.push(p)
+        }
+      }
+      if parts.length() == 2 &&
+        parts[0] == "%YAML" &&
+        parts[1] == "1.2" &&
+        directive_line is None {
+        directive_line = Some(line_no)
+        continue
+      }
+      raise EncodingError::decode(
+        module_name="Yaml",
+        "Unsupported YAML directive '\{line.content}' at line \{line_no} (only %YAML 1.2 is supported)",
+        offset=line_no,
+      )
+    }
+    if directive_line is Some(dl) {
+      raise EncodingError::decode(
+        module_name="Yaml",
+        "A YAML directive must be followed by '---' at line \{dl}",
+        offset=dl,
+      )
+    }
+    in_doc = true
+    cur.push(line)
+  }
+  if directive_line is Some(dl) {
+    raise EncodingError::decode(
+      module_name="Yaml",
+      "A YAML directive must be followed by '---' at line \{dl}",
+      offset=dl,
+    )
+  }
+  if in_doc {
+    docs.push(yaml_parse_lines(cur))
+  }
+  docs
+}
+
+// ---------------------------------------------------------------------------
+// Printing
+// ---------------------------------------------------------------------------
+
+///|
+/// YAML 1.2.2 §7.4.2 limits an implicit key to 1024 characters, quotes included.
+const YAML_IMPLICIT_KEY_LIMIT : Int32 = 1024
+
+///|
+priv enum YamlPathSegment {
+  Key(String)
+  Index(Int32)
+}
+
+///|
+priv struct YamlPrinter {
+  lines : Array[String]
+  step : Int32
+  root : String
+  trail : Array[YamlPathSegment]
+  mut depth : Int32
+}
+
+///|
+fn yaml_is_identifier(key : String) -> Bool {
+  if key.is_empty() {
+    return false
+  }
+  let mut first = true
+  for ch in key {
+    let alpha = (ch >= 'A' && ch <= 'Z') ||
+      (ch >= 'a' && ch <= 'z') ||
+      ch == '_' ||
+      ch == '$'
+    if first {
+      if !alpha {
+        return false
+      }
+      first = false
+    } else if !alpha && !(ch >= '0' && ch <= '9') {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn YamlPrinter::path(self : YamlPrinter) -> String {
+  let buf = StringBuilder()
+  buf.write_string(self.root)
+  for seg in self.trail {
+    match seg {
+      Index(i) => buf.write_string("[\{i}]")
+      Key(k) =>
+        if yaml_is_identifier(k) {
+          buf.write_char('.')
+          buf.write_string(k)
+        } else {
+          buf.write_char('[')
+          buf.write_string(@json.Json::string(k).stringify())
+          buf.write_char(']')
+        }
+    }
+  }
+  buf.to_string()
+}
+
+///|
+fn YamlPrinter::fail(self : YamlPrinter, message : String) -> EncodingError {
+  EncodingError::encode(module_name="Yaml", "\{message} at \{self.path()}")
+}
+
+///|
+fn yaml_pad(width : Int32) -> String {
+  " ".repeat(width)
+}
+
+///|
+fn YamlPrinter::line(
+  self : YamlPrinter,
+  indentation : Int32,
+  prefix : String,
+  text : String,
+) -> Unit {
+  let content = if prefix.is_empty() {
+    text
+  } else if text.is_empty() {
+    prefix
+  } else {
+    prefix + " " + text
+  }
+  self.lines.push(
+    if indentation == 0 {
+      content
+    } else {
+      yaml_pad(indentation) + content
+    },
+  )
+}
+
+///|
+/// YAML 1.2 non-printables (§5.1), the BOM (§5.4) and the YAML 1.1 line and
+/// paragraph separators.
+fn yaml_is_non_printable_code(code : Int32) -> Bool {
+  (code < 0x20 && code != 0x09 && code != 0x0a && code != 0x0d) ||
+  (code >= 0x7f && code <= 0x9f) ||
+  code == 0x2028 ||
+  code == 0x2029 ||
+  code == 0xfeff ||
+  code == 0xfffe ||
+  code == 0xffff
+}
+
+///|
+/// Whether `text` holds a non-printable code unit or a lone surrogate.
+fn yaml_has_non_printable(text : String) -> Bool {
+  let n = text.length()
+  let mut i = 0
+  while i < n {
+    let code = text.at(i).to_int()
+    if yaml_is_non_printable_code(code) {
+      return true
+    }
+    if code >= 0xd800 && code <= 0xdfff {
+      let next = if i + 1 < n { text.at(i + 1).to_int() } else { -1 }
+      if code > 0xdbff || !(next >= 0xdc00 && next <= 0xdfff) {
+        return true
+      }
+      i += 1
+    }
+    i += 1
+  }
+  false
+}
+
+///|
+/// A code unit JavaScript's `\s` matches.
+fn yaml_is_space_code(code : Int32) -> Bool {
+  code == 0x20 ||
+  (code >= 0x09 && code <= 0x0d) ||
+  code == 0xa0 ||
+  code == 0x1680 ||
+  (code >= 0x2000 && code <= 0x200a) ||
+  code == 0x2028 ||
+  code == 0x2029 ||
+  code == 0x202f ||
+  code == 0x205f ||
+  code == 0x3000 ||
+  code == 0xfeff
+}
+
+///|
+fn yaml_js_trim_differs(text : String) -> Bool {
+  let n = text.length()
+  n > 0 &&
+  (
+    yaml_is_space_code(text.at(0).to_int()) ||
+    yaml_is_space_code(text.at(n - 1).to_int())
+  )
+}
+
+///|
+fn yaml_all_in(
+  chars : ArrayView[Char],
+  from : Int32,
+  to : Int32,
+  pred : (Char) -> Bool,
+) -> Bool {
+  if from >= to {
+    return false
+  }
+  for i in from..<to {
+    if !pred(chars[i]) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn yaml_is_dec(ch : Char) -> Bool {
+  ch >= '0' && ch <= '9'
+}
+
+///|
+fn yaml_is_hex_char(ch : Char) -> Bool {
+  (ch >= '0' && ch <= '9') ||
+  (ch >= 'a' && ch <= 'f') ||
+  (ch >= 'A' && ch <= 'F')
+}
+
+///|
+fn yaml_is_oct(ch : Char) -> Bool {
+  ch >= '0' && ch <= '7'
+}
+
+///|
+/// `[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?` over `chars`,
+/// which also covers the integer form `[-+]?[0-9]+`.
+fn yaml_matches_decimal(chars : ArrayView[Char]) -> Bool {
+  let n = chars.length()
+  let mut i = 0
+  if i < n && (chars[i] == '-' || chars[i] == '+') {
+    i += 1
+  }
+  let int_start = i
+  while i < n && yaml_is_dec(chars[i]) {
+    i += 1
+  }
+  let int_digits = i - int_start
+  if i < n && chars[i] == '.' {
+    i += 1
+    let frac_start = i
+    while i < n && yaml_is_dec(chars[i]) {
+      i += 1
+    }
+    if int_digits == 0 && i == frac_start {
+      return false
+    }
+  } else if int_digits == 0 {
+    return false
+  }
+  if i < n && (chars[i] == 'e' || chars[i] == 'E') {
+    i += 1
+    if i < n && (chars[i] == '-' || chars[i] == '+') {
+      i += 1
+    }
+    let exp_start = i
+    while i < n && yaml_is_dec(chars[i]) {
+      i += 1
+    }
+    if i == exp_start {
+      return false
+    }
+  }
+  i == n
+}
+
+///|
+/// Whether the YAML 1.2 core schema (§10.3.2) resolves the plain scalar
+/// `text` to something other than a string.
+fn yaml_core_non_string(text : String) -> Bool {
+  if text.is_empty() {
+    return true
+  }
+  match text {
+    "null" | "Null" | "NULL" | "~" => return true
+    "true" | "True" | "TRUE" | "false" | "False" | "FALSE" => return true
+    ".nan" | ".NaN" | ".NAN" => return true
+    _ => ()
+  }
+  let chars = text.to_array()
+  let n = chars.length()
+  if n > 2 &&
+    chars[0] == '0' &&
+    chars[1] == 'o' &&
+    yaml_all_in(chars[:], 2, n, yaml_is_oct) {
+    return true
+  }
+  if n > 2 &&
+    chars[0] == '0' &&
+    chars[1] == 'x' &&
+    yaml_all_in(chars[:], 2, n, yaml_is_hex_char) {
+    return true
+  }
+  let unsigned = if n > 0 && (chars[0] == '-' || chars[0] == '+') {
+    text[1:].to_owned()
+  } else {
+    text
+  }
+  if unsigned == ".inf" || unsigned == ".Inf" || unsigned == ".INF" {
+    return true
+  }
+  yaml_matches_decimal(chars[:])
+}
+
+///|
+fn yaml_ascii_lower(text : String) -> String {
+  let buf = StringBuilder()
+  for ch in text {
+    buf.write_char(
+      if ch >= 'A' && ch <= 'Z' {
+        (ch.to_int() + 32).unsafe_to_char()
+      } else {
+        ch
+      },
+    )
+  }
+  buf.to_string()
+}
+
+///|
+/// `^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:(?:[Tt]|[ \t]+)[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?)?$`
+fn yaml_is_lenient_timestamp(chars : ArrayView[Char]) -> Bool {
+  let n = chars.length()
+  let digits = fn(from : Int32, count : Int32) -> Bool {
+    from + count <= n && yaml_all_in(chars, from, from + count, yaml_is_dec)
+  }
+  if !(digits(0, 4) &&
+    n > 4 &&
+    chars[4] == '-' &&
+    digits(5, 2) &&
+    n > 7 &&
+    chars[7] == '-' &&
+    digits(8, 2)) {
+    return false
+  }
+  let mut i = 10
+  if i == n {
+    return true
+  }
+  if chars[i] == 'T' || chars[i] == 't' {
+    i += 1
+  } else if chars[i] == ' ' || chars[i] == '\t' {
+    while i < n && (chars[i] == ' ' || chars[i] == '\t') {
+      i += 1
+    }
+  } else {
+    return false
+  }
+  if !(digits(i, 2) &&
+    i + 2 < n &&
+    chars[i + 2] == ':' &&
+    digits(i + 3, 2) &&
+    i + 5 < n &&
+    chars[i + 5] == ':' &&
+    digits(i + 6, 2)) {
+    return false
+  }
+  i += 8
+  if i < n && chars[i] == '.' {
+    i += 1
+    while i < n && yaml_is_dec(chars[i]) {
+      i += 1
+    }
+  }
+  while i < n && (chars[i] == ' ' || chars[i] == '\t') {
+    i += 1
+  }
+  if i == n {
+    return true
+  }
+  if chars[i] == 'Z' {
+    return i + 1 == n
+  }
+  if chars[i] != '-' && chars[i] != '+' {
+    return false
+  }
+  i += 1
+  let hour_start = i
+  while i < n && i - hour_start < 2 && yaml_is_dec(chars[i]) {
+    i += 1
+  }
+  if i == hour_start {
+    return false
+  }
+  if i == n {
+    return true
+  }
+  chars[i] == ':' && digits(i + 1, 2) && i + 3 == n
+}
+
+///|
+/// The closed list of spellings YAML 1.1 readers take for non-strings: any
+/// letter case of `null`, `~`, booleans (`y`/`n`/`yes`/`no`/`on`/`off`),
+/// non-finite numbers, numbers with `_` separators or base prefixes, and
+/// dates/times.
+fn yaml_is_lenient_non_string(text : String) -> Bool {
+  let lower = yaml_ascii_lower(text)
+  match lower {
+    "null" | "~" | "true" | "false" | "y" | "n" | "yes" | "no" | "on" | "off" =>
+      return true
+    ".inf" | "+.inf" | "-.inf" | ".nan" => return true
+    _ => ()
+  }
+  if yaml_is_lenient_timestamp(text.to_array()[:]) {
+    return true
+  }
+  let cleaned = StringBuilder()
+  for ch in lower {
+    if ch != '_' {
+      cleaned.write_char(ch)
+    }
+  }
+  let chars = cleaned.to_string().to_array()
+  let n = chars.length()
+  let mut i = 0
+  if i < n && (chars[i] == '-' || chars[i] == '+') {
+    i += 1
+  }
+  if i + 2 < n && chars[i] == '0' && chars[i + 1] == 'x' {
+    return yaml_all_in(chars[:], i + 2, n, yaml_is_hex_char)
+  }
+  if i + 2 < n && chars[i] == '0' && chars[i + 1] == 'o' {
+    return yaml_all_in(chars[:], i + 2, n, yaml_is_oct)
+  }
+  yaml_matches_decimal(chars[:])
+}
+
+///|
+/// Whether `text` may be printed as a plain scalar that `Yaml::parse` reads
+/// back as the same string. Follows Effect's printer, plus the extra
+/// restrictions of this line-oriented parser (flow brackets and quotes that
+/// would open a quoted scalar are always quoted).
+fn yaml_is_plain_safe(text : String) -> Bool {
+  if text.is_empty() || yaml_js_trim_differs(text) {
+    return false
+  }
+  match text.get_char(0) {
+    Some(
+      ','
+      | '['
+      | ']'
+      | '{'
+      | '}'
+      | '#'
+      | '&'
+      | '*'
+      | '!'
+      | '|'
+      | '>'
+      | '\''
+      | '"'
+      | '%'
+      | '@'
+      | '`',
+    ) => return false
+    Some('-' | '?' | ':') =>
+      if text.length() == 1 || yaml_is_space_code(text.at(1).to_int()) {
+        return false
+      }
+    _ => ()
+  }
+  if text.has_prefix("---") ||
+    text.has_prefix("...") ||
+    yaml_has_non_printable(text) {
+    return false
+  }
+  let n = text.length()
+  for i in 0..<n {
+    let code = text.at(i).to_int()
+    if code == 0x09 || code == 0x0a || code == 0x0d {
+      return false
+    }
+    if code == 0x3a {
+      if i + 1 == n || yaml_is_space_code(text.at(i + 1).to_int()) {
+        return false
+      }
+    } else if code == 0x23 &&
+      i > 0 &&
+      yaml_is_space_code(text.at(i - 1).to_int()) {
+      return false
+    } else if code == 0x5b || code == 0x5d || code == 0x7b || code == 0x7d {
+      return false
+    } else if (code == 0x22 || code == 0x27) &&
+      i > 0 &&
+      yaml_is_space_code(text.at(i - 1).to_int()) {
+      return false
+    }
+  }
+  if yaml_core_non_string(text) || yaml_is_lenient_non_string(text) {
+    return false
+  }
+  // Belt and braces: the scalar resolver of this parser must agree.
+  let back = yaml_parse_scalar(text, 0, Map([])) catch { _ => return false }
+  back == @json.Json::string(text)
+}
+
+///|
+fn yaml_escape_code(code : Int32) -> String {
+  let hex : FixedArray[Char] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+  ]
+  let buf = StringBuilder()
+  let shifts : Array[Int32] = if code < 0x100 {
+    buf.write_string("\\x")
+    [4, 0]
+  } else {
+    buf.write_string("\\u")
+    [12, 8, 4, 0]
+  }
+  for shift in shifts {
+    buf.write_char(hex[(code >> shift) & 15])
+  }
+  buf.to_string()
+}
+
+///|
+fn yaml_double_quote(text : String) -> String {
+  let buf = StringBuilder()
+  buf.write_char('"')
+  let n = text.length()
+  let mut i = 0
+  while i < n {
+    let code = text.at(i).to_int()
+    if code >= 0xd800 && code <= 0xdbff && i + 1 < n {
+      let next = text.at(i + 1).to_int()
+      if next >= 0xdc00 && next <= 0xdfff {
+        buf.write_char(text.get_char(i).unwrap())
+        i += 2
+        continue
+      }
+    }
+    match code {
+      0x00 => buf.write_string("\\0")
+      0x07 => buf.write_string("\\a")
+      0x08 => buf.write_string("\\b")
+      0x09 => buf.write_string("\\t")
+      0x0a => buf.write_string("\\n")
+      0x0b => buf.write_string("\\v")
+      0x0c => buf.write_string("\\f")
+      0x0d => buf.write_string("\\r")
+      0x1b => buf.write_string("\\e")
+      0x22 => buf.write_string("\\\"")
+      0x5c => buf.write_string("\\\\")
+      0x85 => buf.write_string("\\N")
+      0x2028 => buf.write_string("\\L")
+      0x2029 => buf.write_string("\\P")
+      _ =>
+        if code < 0x20 ||
+          (code >= 0x7f && code <= 0x9f) ||
+          (code >= 0xd800 && code <= 0xdfff) ||
+          code == 0xfeff ||
+          code == 0xfffe ||
+          code == 0xffff {
+          buf.write_string(yaml_escape_code(code))
+        } else {
+          buf.write_char(code.unsafe_to_char())
+        }
+    }
+    i += 1
+  }
+  buf.write_char('"')
+  buf.to_string()
+}
+
+///|
+fn yaml_print_single_line(text : String) -> String {
+  if yaml_is_plain_safe(text) {
+    text
+  } else {
+    yaml_double_quote(text)
+  }
+}
+
+///|
+fn yaml_print_number(value : Double, repr : String?) -> String {
+  if value.is_nan() {
+    return ".nan"
+  }
+  if value.is_pos_inf() {
+    return ".inf"
+  }
+  if value.is_neg_inf() {
+    return "-.inf"
+  }
+  if value == 0.0 && 1.0 / value < 0.0 {
+    return "-0.0"
+  }
+  match repr {
+    Some(r) if yaml_matches_decimal(r.to_array()[:]) => r
+    _ => @json.Json::number(value).stringify()
+  }
+}
+
+///|
+/// The header and lines of a literal block scalar for `text`, when its lines
+/// need no escaping or surrounding-whitespace preservation.
+fn yaml_literal_block(text : String) -> (String, Array[String])? {
+  let mut end = text.length()
+  while end > 0 && text.at(end - 1) == ('\n' : Char).to_int().to_uint16() {
+    end -= 1
+  }
+  let body = text[:end].to_owned()
+  if body.is_empty() || body.contains("\r") || yaml_has_non_printable(body) {
+    return None
+  }
+  let lines : Array[String] = []
+  for part in body.split("\n") {
+    let line = part.to_owned()
+    if yaml_js_trim_differs(line) {
+      return None
+    }
+    lines.push(line)
+  }
+  let trailing = text.length() - end
+  for _ in 1..<trailing {
+    lines.push("")
+  }
+  let header = if trailing == 0 {
+    "|-"
+  } else if trailing == 1 {
+    "|"
+  } else {
+    "|+"
+  }
+  Some((header, lines))
+}
+
+///|
+fn YamlPrinter::print_key(
+  self : YamlPrinter,
+  key : String,
+) -> String raise EncodingError {
+  let printed = if key == "<<" {
+    yaml_double_quote(key)
+  } else {
+    yaml_print_single_line(key)
+  }
+  if printed.length() > YAML_IMPLICIT_KEY_LIMIT {
+    raise self.fail(
+      "Cannot print a mapping key of \{printed.length()} characters (implicit keys are limited to \{YAML_IMPLICIT_KEY_LIMIT})",
+    )
+  }
+  printed
+}
+
+///|
+fn YamlPrinter::scalar(
+  self : YamlPrinter,
+  text : String,
+  indentation : Int32,
+  prefix : String,
+) -> Unit {
+  let block = if text.contains("\n") { yaml_literal_block(text) } else { None }
+  match block {
+    None => self.line(indentation, prefix, yaml_print_single_line(text))
+    Some((header, lines)) => {
+      self.line(indentation, prefix, header)
+      let pad = yaml_pad(indentation + self.step)
+      for line in lines {
+        self.lines.push(if line.is_empty() { "" } else { pad + line })
+      }
+    }
+  }
+}
+
+///|
+fn YamlPrinter::node(
+  self : YamlPrinter,
+  value : @json.Json,
+  indentation : Int32,
+  prefix : String,
+) -> Unit raise EncodingError {
+  match value {
+    Null => self.line(indentation, prefix, "null")
+    True => self.line(indentation, prefix, "true")
+    False => self.line(indentation, prefix, "false")
+    Number(d, repr~) =>
+      self.line(indentation, prefix, yaml_print_number(d, repr))
+    String(s) => self.scalar(s, indentation, prefix)
+    Array(_) | Object(_) => {
+      // Count empty collections too, matching `parse` and bounding recursion.
+      if self.depth >= YAML_MAX_DEPTH {
+        raise self.fail(
+          "YAML collections exceed the maximum nesting depth of \{YAML_MAX_DEPTH}",
+        )
+      }
+      self.depth += 1
+      self.collection(value, indentation, prefix)
+      self.depth -= 1
+    }
+  }
+}
+
+///|
+fn YamlPrinter::collection(
+  self : YamlPrinter,
+  value : @json.Json,
+  indentation : Int32,
+  prefix : String,
+) -> Unit raise EncodingError {
+  match value {
+    Array(items) => {
+      if items.is_empty() {
+        self.line(indentation, prefix, "[]")
+        return
+      }
+      let column = if prefix.is_empty() {
+        indentation
+      } else {
+        indentation + self.step
+      }
+      if !prefix.is_empty() {
+        self.line(indentation, prefix, "")
+      }
+      for i, item in items {
+        self.trail.push(Index(i))
+        self.node(item, column, "-")
+        ignore(self.trail.pop())
+      }
+    }
+    Object(map) => {
+      // A mapping starts on the line of its sequence dash and continues two
+      // columns in, aligned with its first key.
+      let item = prefix == "-"
+      let column = if prefix.is_empty() {
+        indentation
+      } else if item {
+        indentation + 2
+      } else {
+        indentation + self.step
+      }
+      let start = self.lines.length()
+      for key, entry in map {
+        if self.lines.length() == start && !item && !prefix.is_empty() {
+          self.line(indentation, prefix, "")
+        }
+        let printed = self.print_key(key)
+        self.trail.push(Key(key))
+        self.node(entry, column, printed + ":")
+        ignore(self.trail.pop())
+      }
+      if self.lines.length() == start {
+        self.line(indentation, prefix, "{}")
+        return
+      }
+      if item {
+        let first = self.lines[start]
+        self.lines[start] = yaml_pad(indentation) +
+          "- " +
+          first[column:].to_owned()
+      }
+    }
+    _ => self.node(value, indentation, prefix)
+  }
+}
+
+///|
+fn yaml_indent_step(indent : Int32) -> Int32 raise EncodingError {
+  if indent < 1 {
+    raise EncodingError::encode(
+      module_name="Yaml",
+      "Indent must be a positive integer, got \{indent}",
+    )
+  }
+  indent
+}
+
+///|
+fn yaml_print_document(
+  value : @json.Json,
+  root : String,
+  step : Int32,
+) -> String raise EncodingError {
+  let printer : YamlPrinter = { lines: [], step, root, trail: [], depth: 0, }
+  printer.node(value, 0, "")
+  let buf = StringBuilder()
+  for line in printer.lines {
+    buf.write_string(line)
+    buf.write_char('\n')
+  }
+  buf.to_string()
+}
+
+///|
+/// Print a `@json.Json` value as a block-style YAML document that
+/// `Yaml::parse` reads back unchanged.
+///
+/// Collections print in block style with keys in insertion order, empty ones
+/// as `{}` and `[]`, nested `indent` spaces per level (default 2; must be
+/// positive). Strings print plain when `Yaml::parse` would read them back
+/// unchanged and double-quoted otherwise, so `"true"`, `"1"`, `"a: b"` and
+/// the merge key `"<<"` stay strings; YAML 1.1 spellings such as `yes`, `on`,
+/// `1_000` and dates are quoted too. Multiline strings print as literal block
+/// scalars when their lines have no surrounding whitespace, and non-printable
+/// characters are escaped. Non-finite numbers print as `.inf`, `-.inf` and
+/// `.nan`. Output ends with a line break. Comments and formatting are not
+/// retained. Fails with an `Encode` `EncodingError` naming the value's path
+/// (such as `value.servers[0]`) for nesting beyond the parser's depth limit
+/// (empty collections included) and for implicit keys longer than 1024
+/// characters. Mirrors Effect's `Yaml.stringify`.
+pub fn Yaml::stringify(
+  value : @json.Json,
+  indent~ : Int32 = 2,
+) -> String raise EncodingError {
+  yaml_print_document(value, "value", yaml_indent_step(indent))
+}
+
+///|
+/// Print `values` as a stream of YAML documents separated by `---`.
+///
+/// Each value is printed with the rules of `Yaml::stringify`, and an empty
+/// view prints as an empty string. A value that cannot be printed fails with
+/// an `EncodingError` whose path starts with the document index, such as
+/// `value[1].id`. `Yaml::parse_all` reads the output back unchanged. Mirrors
+/// Effect's `Yaml.stringifyAll`.
+pub fn Yaml::stringify_all(
+  values : ArrayView[@json.Json],
+  indent~ : Int32 = 2,
+) -> String raise EncodingError {
+  let step = yaml_indent_step(indent)
+  let buf = StringBuilder()
+  for i, value in values {
+    if i > 0 {
+      buf.write_string("---\n")
+    }
+    buf.write_string(yaml_print_document(value, "value[\{i}]", step))
+  }
+  buf.to_string()
 }

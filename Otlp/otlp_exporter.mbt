@@ -325,7 +325,8 @@ pub fn[A] OtlpExporter::push(self : OtlpExporter[A], item : A) -> Unit {
   }
   self.queue.push(item)
   ignore(self.armed.open())
-  if self.max_batch_size > 0 && self.queue.length() >= self.max_batch_size {
+  if self.max_batch_size > 0 &&
+    self.queue.length() >= self.batch_wake_threshold() {
     ignore(self.wake.open())
   }
 }
@@ -379,6 +380,56 @@ pub fn[A] OtlpExporter::is_closed(self : OtlpExporter[A]) -> Bool {
 }
 
 ///|
+/// Queue length that triggers an immediate export: a full batch, or a full
+/// queue when `max_queue_size` is smaller than `max_batch_size` (otherwise the
+/// size trigger could never fire and items would be dropped until the timer).
+fn[A] OtlpExporter::batch_wake_threshold(self : OtlpExporter[A]) -> Int32 {
+  if self.max_queue_size > 0 && self.max_queue_size < self.max_batch_size {
+    self.max_queue_size
+  } else {
+    self.max_batch_size
+  }
+}
+
+///|
+/// Put back items whose export was cancelled before it settled, ahead of newer
+/// items and within `max_queue_size` (overflow is counted as dropped).
+fn[A] OtlpExporter::requeue_front(
+  self : OtlpExporter[A],
+  items : Array[A],
+) -> Unit {
+  if self.closed || self.stopping || items.is_empty() {
+    return
+  }
+  let room = self.max_queue_size - self.queue.length()
+  let keep = if room <= 0 {
+    0
+  } else if room < items.length() {
+    room
+  } else {
+    items.length()
+  }
+  let dropped = items.length() - keep
+  if dropped > 0 {
+    self.dropped_count_ = self.dropped_count_ + dropped.to_int64()
+    if self.on_drop is Some(cb) {
+      cb(dropped)
+    }
+  }
+  if keep > 0 {
+    let rest = self.queue.copy()
+    self.queue.clear()
+    for i in 0..<keep {
+      self.queue.push(items[i])
+    }
+    for item in rest {
+      self.queue.push(item)
+    }
+    ignore(self.armed.open())
+  }
+}
+
+///|
 fn[A] OtlpExporter::take_batches(self : OtlpExporter[A]) -> Array[Array[A]] {
   let batches : Array[Array[A]] = []
   if self.queue.is_empty() {
@@ -418,11 +469,18 @@ async fn[A] OtlpExporter::export_batch(
   }
   self.in_flight = self.in_flight + 1
   ignore(self.idle_latch.close())
+  // Set once the batch is accounted for (exported, failed, or abandoned by
+  // shutdown). If the caller is cancelled first, the items are put back
+  // instead of being lost.
+  let mut settled = false
   defer {
     self.in_flight = self.in_flight - 1
     if self.in_flight <= 0 {
       self.in_flight = 0
       ignore(self.idle_latch.open())
+    }
+    if !settled {
+      self.requeue_front(items)
     }
   }
   let (raw_body, on_success) = (self.body_fn)(items[:])
@@ -453,7 +511,16 @@ async fn[A] OtlpExporter::export_batch(
     @Concurrent.Outcome[@Http.HttpClientResponse, @Http.HttpClientError],
     Unit,
   ] = @Async.race(
-    () => @Concurrent.Outcome::Success(self.client.execute(request)),
+    () => {
+      let out = self.client.execute(request)
+      // Drain the response body inside the race so a stalled body cannot
+      // outlive the shutdown timeout; draining lets transports reuse
+      // connections.
+      if out is Success(response) {
+        ignore(response.bytes())
+      }
+      @Concurrent.Outcome::Success(out)
+    },
     () => {
       ignore(self.shutdown_cancel.when_open())
       @Concurrent.Outcome::Success(
@@ -475,16 +542,21 @@ async fn[A] OtlpExporter::export_batch(
       Interrupted(UserRequested("OtlpExporter shutdown timeout"))
   }
   match exec_out {
-    Success(response) => {
-      // Drain response body cleanly so any underlying transport can reuse connections.
-      ignore(response.bytes())
+    Success(_) => {
+      settled = true
       on_success()
       self.exported_batches_ = self.exported_batches_ + 1L
       self.exported_items_ = self.exported_items_ + items.length().to_int64()
       true
     }
-    Interrupted(_) | InterruptedWithCleanup(_, _) => false
+    Interrupted(_) | InterruptedWithCleanup(_, _) => {
+      // Interrupted by the shutdown timeout: the items are abandoned. Any
+      // other interruption (the flushing task was cancelled) re-queues them.
+      settled = self.stopping || self.closed
+      false
+    }
     Failure(_) | FailureWithCleanup(_, _) | Defect(_) => {
+      settled = true
       self.failed_batches_ = self.failed_batches_ + 1L
       self.queue.clear()
       if !self.is_disabled() {
@@ -505,6 +577,11 @@ pub async fn[A] OtlpExporter::flush(self : OtlpExporter[A]) -> Unit noraise {
     return
   }
   if self.export_empty {
+    // Snapshot exports go out one at a time (as in Effect): a concurrent
+    // snapshot would be built from the same delta baseline and double count.
+    while self.in_flight > 0 {
+      ignore(self.idle_latch.when_open())
+    }
     ignore(self.export_batch([]))
     ignore(self.idle_latch.when_open())
     return
@@ -521,10 +598,25 @@ pub async fn[A] OtlpExporter::flush(self : OtlpExporter[A]) -> Unit noraise {
   } else {
     Bounded(self.concurrency)
   }
+  // Batches that never started (the flush was cancelled first) are put back
+  // so a cancelled flush does not lose them.
+  let started : Array[Bool] = Array::make(batches.length(), false)
+  defer {
+    let unstarted : Array[A] = []
+    for i in 0..<batches.length() {
+      if !started[i] {
+        for item in batches[i] {
+          unstarted.push(item)
+        }
+      }
+    }
+    self.requeue_front(unstarted)
+  }
   let _ : @Concurrent.Outcome[Unit, Unit] = @Async.for_each_discard_concurrent(
     batches[:],
     concurrency=conc,
-    (batch, _) => {
+    (batch, i) => {
+      started[i] = true
       ignore(self.export_batch(batch))
       @Concurrent.Outcome::Success(())
     },
@@ -542,8 +634,29 @@ pub async fn[A] OtlpExporter::flush(self : OtlpExporter[A]) -> Unit noraise {
 /// is called.
 pub async fn[A] OtlpExporter::run_loop(self : OtlpExporter[A]) -> Unit noraise {
   while !self.stopping && !self.closed && !@async.is_being_cancelled() {
+    // During the failure cooldown, wait it out instead of looping (with a zero
+    // export interval the loop would otherwise spin until the cooldown ends).
+    match self.disabled_until_ms {
+      Some(until_ms) if self.clock.now_ms() < until_ms => {
+        let remaining = @Concurrent.Duration::millis(
+          until_ms - self.clock.now_ms(),
+        )
+        let resumed : @Concurrent.Outcome[Bool, Unit] = @Async.race(
+          () => @Concurrent.Outcome::Success(self.clock.sleep(remaining)),
+          () => {
+            ignore(self.stop_latch.when_open())
+            @Concurrent.Outcome::Success(false)
+          },
+        )
+        match resumed {
+          Success(true) => continue
+          _ => break
+        }
+      }
+      _ => ()
+    }
     if self.max_batch_size > 0 &&
-      self.queue.length() >= self.max_batch_size &&
+      self.queue.length() >= self.batch_wake_threshold() &&
       !self.is_disabled() {
       self.flush()
       continue
@@ -569,7 +682,7 @@ pub async fn[A] OtlpExporter::run_loop(self : OtlpExporter[A]) -> Unit noraise {
       break
     }
     if self.max_batch_size > 0 &&
-      self.queue.length() >= self.max_batch_size &&
+      self.queue.length() >= self.batch_wake_threshold() &&
       !self.is_disabled() {
       self.flush()
       continue

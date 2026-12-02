@@ -67,6 +67,10 @@ pub async fn[A, E] Stream::to_queue(
                   UserRequested("Stream::to_queue offer cancelled"),
                 )
               }
+              // Rejected by a still-open `Dropping` queue: the element is dropped.
+              if enqueue.is_open() {
+                continue
+              }
               return @Concurrent.Outcome::Success(())
             }
           }
@@ -153,6 +157,10 @@ pub async fn[A, E] Stream::to_pubsub(
                 return @Concurrent.Outcome::Interrupted(
                   UserRequested("Stream::to_pubsub publish cancelled"),
                 )
+              }
+              // Rejected by a still-open `Dropping` hub: the element is dropped.
+              if pubsub.is_open() {
+                continue
               }
               return @Concurrent.Outcome::Success(())
             }
@@ -400,6 +408,10 @@ pub async fn[A, E] Stream::to_pubsub_take(
                 return @Concurrent.Outcome::Interrupted(
                   UserRequested("Stream::to_pubsub_take publish cancelled"),
                 )
+              }
+              // Rejected by a still-open `Dropping` hub: the chunk is dropped.
+              if pubsub.is_open() {
+                continue
               }
               return @Concurrent.Outcome::Success(())
             }

@@ -1037,6 +1037,10 @@ fn convert_to_draft04_node(node : Json, is_root : Bool) -> Json {
 /// (Effect `JsonSchema.toDocumentDraft04`). Rewrites `#/$defs/...` to `#/definitions/...`,
 /// converts `const` to `enum`, numeric exclusive bounds to boolean flags, `$id` to `id`,
 /// boolean schemas to `{}`/`{"not":{}}`, and lowers `if`/`then`/`else` and `contains`.
+///
+/// The converted `$ref`s point at `#/definitions/...`, whereas `JsonSchemaDocument::to_json`
+/// always renders the Draft 2020-12 envelope (`$schema` 2020-12, `$defs`); use
+/// `to_draft04_json` on the original document for a self-contained Draft-04 object.
 pub fn JsonSchemaDocument::to_document_draft04(
   self : JsonSchemaDocument,
 ) -> JsonSchemaDocument {
@@ -1046,6 +1050,28 @@ pub fn JsonSchemaDocument::to_document_draft04(
     definitions[k] = convert_to_draft04_node(v, false)
   }
   { schema, definitions, }
+}
+
+///|
+/// Render this Draft 2020-12 document as one self-contained JSON Schema Draft-04 object:
+/// the document is converted with `to_document_draft04`, the Draft-04 `"$schema"` URI is
+/// set, and the definitions are placed under `"definitions"`, where the converted
+/// `$ref`s point (the Draft-04 counterpart of `to_draft07_json`).
+pub fn JsonSchemaDocument::to_draft04_json(self : JsonSchemaDocument) -> Json {
+  let converted = self.to_document_draft04()
+  let root : Map[String, Json] = Map([])
+  root["$schema"] = Json::string(draft_04_uri)
+  match converted.schema {
+    Object(m) =>
+      for k, v in m {
+        root[k] = v
+      }
+    other => return other
+  }
+  if converted.definitions.length() > 0 {
+    root["definitions"] = Json::object(converted.definitions)
+  }
+  Json::object(root)
 }
 
 // ---------------------------------------------------------------- OpenAPI 3.1 MultiDocument conversion
@@ -1308,7 +1334,7 @@ fn JsCompiler::compile_def(self : JsCompiler, key : String) -> Schema[Json] {
       let slot : Ref[Schema[Json]?] = { val: None, }
       let susp = make_guarded_ref_schema(
         self.guard_,
-        "#/$defs/\{key}",
+        defs_ref(key),
         slot,
         identifier=key,
       )

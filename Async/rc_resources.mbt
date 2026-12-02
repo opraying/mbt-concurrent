@@ -21,6 +21,29 @@ async fn close_scope_protected(
 }
 
 ///|
+/// Track whether `group` can still accept the idle-eviction timers spawned on behalf of an
+/// `AsyncRcRef` / `AsyncRcMap`. Spawning into a task group that has terminated aborts the
+/// process, and eviction timers are spawned implicitly (from a borrower scope's release
+/// finalizer or from `touch`), possibly long after the group ended. A `no_wait` sentinel
+/// parks in the group and flips the flag when the group cancels it on termination.
+fn eviction_group_liveness(
+  group : @async.TaskGroup?,
+  enabled : Bool,
+) -> Ref[Bool] {
+  let alive : Ref[Bool] = { val: false, }
+  if group is Some(g) && enabled {
+    alive.val = true
+    g.spawn_bg(no_wait=true, allow_failure=true, () => {
+      defer {
+        alive.val = false
+      }
+      @cond_var.Cond().wait()
+    })
+  }
+  alive
+}
+
+///|
 priv struct RcSlot[A, E] {
   generation : UInt64
   deferred : Deferred[A, E]
@@ -56,6 +79,7 @@ pub struct AsyncRcRef[A, E] {
   priv clock : AsyncClock
   priv cleanup_timeout_ms : Int32
   priv group : @async.TaskGroup?
+  priv group_alive : Ref[Bool]
   priv mut closed : Bool
   priv mut next_gen : UInt64
   priv mut slot : RcSlot[A, E]?
@@ -112,6 +136,7 @@ pub fn[A, E] AsyncRcRef::from_scoped(
     clock,
     cleanup_timeout_ms,
     group,
+    group_alive: eviction_group_liveness(group, ttl > 0L),
     closed: false,
     next_gen: 1UL,
     slot: None,
@@ -177,6 +202,10 @@ fn[A, E] AsyncRcRef::schedule_idle_eviction(
     return
   }
   match self.group {
+    // Once the group has terminated the idle generation is no longer evicted
+    // proactively; it is released lazily (`evict_expired`, next acquisition) or when
+    // the owner scope closes.
+    Some(_) if !self.group_alive.val => ()
     Some(g) => {
       let ttl_ms = self.idle_ttl_ms
       let timer = g.spawn(no_wait=true, allow_failure=true, () => {
@@ -312,8 +341,10 @@ pub async fn[A, E] AsyncRcRef::invalidate(
 
 ///|
 /// Borrow the currently cached (or in-flight acquiring) resource for `scope` if one
-/// exists, returning `Success(None)` without triggering acquisition if unacquired or
-/// expired (Effect `RcRef.getOption`).
+/// exists, returning `Success(None)` without triggering acquisition if unacquired,
+/// expired, or when this `AsyncRcRef` has been closed (the same semantics as
+/// `AsyncRcMap::get_option` and Effect `RcMap.getOption`; Effect's `RcRef` has no
+/// `getOption`). Unlike `get_scoped`, a closed ref is therefore not `Interrupted`.
 pub async fn[A, E] AsyncRcRef::get_option(
   self : AsyncRcRef[A, E],
   scope : AsyncScope,
@@ -324,9 +355,7 @@ pub async fn[A, E] AsyncRcRef::get_option(
     )
   }
   if self.closed {
-    return @Concurrent.Outcome::Interrupted(
-      UserRequested("AsyncRcRef owner scope is closed"),
-    )
+    return @Concurrent.Outcome::Success(None)
   }
   if scope.is_closed() {
     return @Concurrent.Outcome::Defect({
@@ -640,6 +669,7 @@ pub struct AsyncRcMap[K, A, E] {
   priv clock : AsyncClock
   priv cleanup_timeout_ms : Int32
   priv group : @async.TaskGroup?
+  priv group_alive : Ref[Bool]
   priv mut closed : Bool
   priv mut next_gen : UInt64
   priv mut next_idle_seq : UInt64
@@ -707,6 +737,10 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::from_scoped(
     clock,
     cleanup_timeout_ms,
     group,
+    group_alive: eviction_group_liveness(
+      group,
+      ttl > 0L || idle_ttl_fn is Some(_),
+    ),
     closed: false,
     next_gen: 1UL,
     next_idle_seq: 1UL,
@@ -822,6 +856,8 @@ fn[K : Eq + Hash, A, E] AsyncRcMap::schedule_idle_eviction(
     None => return
   }
   match self.group {
+    // See `AsyncRcRef::schedule_idle_eviction`: never spawn into a terminated group.
+    Some(_) if !self.group_alive.val => ()
     Some(g) => {
       let timer = g.spawn(no_wait=true, allow_failure=true, () => {
         if self.clock.sleep_ms(ttl_ms) {
@@ -1095,8 +1131,9 @@ pub async fn[K, A, E] AsyncRcMap::invalidate_all(
 
 ///|
 /// Borrow an existing cached (or in-flight acquiring) resource for `key` within `scope`,
-/// returning `Success(None)` without triggering acquisition if `key` is absent or expired
-/// (Effect `RcMap.getOption`).
+/// returning `Success(None)` without triggering acquisition if `key` is absent, expired,
+/// or the map has been closed (Effect `RcMap.getOption`; `get_scoped` on a closed map
+/// is `Interrupted` instead).
 pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_option(
   self : AsyncRcMap[K, A, E],
   scope : AsyncScope,
@@ -1678,6 +1715,9 @@ pub struct Supervisor {
   priv on_start_hook : (String) -> Unit
   priv on_end_hook : (String, @Concurrent.ExitStatus) -> Unit
   priv idle_cond : @cond_var.Cond
+  // Non-empty only for a supervisor built by `Supervisor::combine`: lifecycle events are
+  // forwarded to every member (in order) besides being counted on the combination.
+  priv members : Array[Supervisor]
 }
 
 ///|
@@ -1693,6 +1733,62 @@ pub fn Supervisor::new(
     on_start_hook: on_start,
     on_end_hook: on_end,
     idle_cond: @cond_var.Cond(),
+    members: [],
+  }
+}
+
+///|
+fn Supervisor::members_of(self : Supervisor) -> Array[Supervisor] {
+  if self.members.is_empty() {
+    [self]
+  } else {
+    self.members
+  }
+}
+
+///|
+/// Combine two supervisors so that every lifecycle event reported to the result is
+/// forwarded to the members of `self` and then to those of `inner` (Effect v4
+/// `Supervisor.combine(outer, inner)`). Members are compared by identity: members of
+/// `inner` already present are not added twice, and when `inner` adds nothing `self` is
+/// returned unchanged. Combinations are flattened, so combining combined supervisors
+/// never nests. The result keeps its own `active_count` / `completed_count` /
+/// `await_idle` for the tasks reported through it.
+pub fn Supervisor::combine(self : Supervisor, inner : Supervisor) -> Supervisor {
+  let members = self.members_of()
+  let added : Array[Supervisor] = []
+  for m in inner.members_of() {
+    let mut present = false
+    for existing in members {
+      if physical_equal(existing, m) {
+        present = true
+        break
+      }
+    }
+    for existing in added {
+      if physical_equal(existing, m) {
+        present = true
+        break
+      }
+    }
+    if !present {
+      added.push(m)
+    }
+  }
+  if added.is_empty() {
+    return self
+  }
+  let all = members.copy()
+  for m in added {
+    all.push(m)
+  }
+  {
+    active: 0,
+    completed: 0,
+    on_start_hook: _ => (),
+    on_end_hook: (_, _) => (),
+    idle_cond: @cond_var.Cond(),
+    members: all,
   }
 }
 
@@ -1701,6 +1797,9 @@ pub fn Supervisor::new(
 pub fn Supervisor::on_start(self : Supervisor, name : String) -> Unit {
   self.active = self.active + 1
   (self.on_start_hook)(name)
+  for m in self.members {
+    m.on_start(name)
+  }
 }
 
 ///|
@@ -1716,6 +1815,9 @@ pub fn Supervisor::on_end(
   }
   self.completed = self.completed + 1
   (self.on_end_hook)(name, exit)
+  for m in self.members {
+    m.on_end(name, exit)
+  }
   if self.active == 0 {
     self.idle_cond.broadcast()
   }
@@ -1783,6 +1885,34 @@ pub async fn[A, E] Supervisor::supervise(
   }
   exit_ref.val = res.exit_status()
   res
+}
+
+///|
+/// Run this `Task` under `supervisor` (Effect v4.1 `Effect.withSupervisor`):
+/// `supervisor.on_start(name)` is reported when the task starts and
+/// `supervisor.on_end(name, status)` when it settles (success, failure, defect or
+/// interruption), and the task's `Exit` is returned unchanged. Combine with
+/// `Supervisor::combine` to report to several supervisors.
+/// Unlike Effect, supervision here is explicit rather than an ambient fiber reference:
+/// fibers forked *inside* the task are only observed if they are supervised themselves.
+pub fn[A, E] Task::with_supervisor(
+  self : Task[A, E],
+  supervisor : Supervisor,
+  name? : String,
+) -> Task[A, E] {
+  let label = name.unwrap_or("Task::with_supervisor")
+  Task(async fn() -> @Concurrent.Exit[A, E] noraise {
+    supervisor.on_start(label)
+    let status : Ref[@Concurrent.ExitStatus] = {
+      val: @Concurrent.ExitStatus::Interrupted(
+        UserRequested("supervised task cancelled"),
+      ),
+    }
+    defer supervisor.on_end(label, status.val)
+    let exit = self.run()
+    status.val = exit.to_outcome().exit_status()
+    exit
+  })
 }
 
 ///|

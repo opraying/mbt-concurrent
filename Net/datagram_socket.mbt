@@ -155,7 +155,8 @@ pub fn DatagramSocket::make(
 
 ///|
 /// Build a DatagramSocket over a BackingDatagramSocket, enforcing idempotent close semantics
-/// and registering a cleanup finalizer when `scope` is provided.
+/// and registering a cleanup finalizer when `scope` is provided. If `scope` is already
+/// closed the backing socket is closed immediately, so it never outlives its scope.
 pub fn DatagramSocket::make_from_backing_socket(
   backing : BackingDatagramSocket,
   scope? : @Async.AsyncScope,
@@ -185,10 +186,17 @@ pub fn DatagramSocket::make_from_backing_socket(
     is_closed=() => closed.val || (backing.is_closed)(),
   )
   if scope is Some(s) {
-    let _ = s.add_finalizer("Net.DatagramSocket(\{backing.local_address})", _status => {
+    let registered = s.add_finalizer(
+      "Net.DatagramSocket(\{backing.local_address})",
+      _status => {
+        sock.close()
+        Ok(())
+      },
+    )
+    if registered is Err(_) {
+      // The scope already closed: release the socket now instead of leaking it.
       sock.close()
-      Ok(())
-    })
+    }
   }
   sock
 }
@@ -296,6 +304,8 @@ fn make_datagram_queue_endpoint(
       let pkt = DatagramPacket::make(payload, local_addr)
       if outbound.offer(pkt) {
         Success(())
+      } else if @async.is_being_cancelled() {
+        Interrupted(UserRequested("DatagramSocket::send cancelled"))
       } else {
         Failure(DatagramClosedError("peer loopback datagram socket is closed"))
       }

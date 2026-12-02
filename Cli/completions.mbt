@@ -211,6 +211,112 @@ fn cli_escape_single_quotes(s : String) -> String {
 }
 
 ///|
+fn cli_is_shell_word_char(c : Char) -> Bool {
+  (c >= 'a' && c <= 'z') ||
+  (c >= 'A' && c <= 'Z') ||
+  (c >= '0' && c <= '9') ||
+  c == '_' ||
+  c == '-' ||
+  c == '.' ||
+  c == '/' ||
+  c == '+' ||
+  c == '@' ||
+  c == ',' ||
+  c == ':'
+}
+
+///|
+fn cli_is_shell_word(s : String) -> Bool {
+  if s.is_empty() {
+    return false
+  }
+  for c in s {
+    if !cli_is_shell_word_char(c) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// A literal word for Bash/Zsh source (including case patterns): bare when it only
+/// contains inert characters, otherwise single-quoted so globs, expansions, and command
+/// substitutions in command, subcommand, or flag names are never evaluated.
+fn cli_sh_word(s : String) -> String {
+  if cli_is_shell_word(s) {
+    s
+  } else {
+    "'\{cli_escape_single_quotes(s)}'"
+  }
+}
+
+///|
+/// A literal word for Fish source: bare when inert, otherwise single-quoted with Fish's
+/// backslash escapes for backslash and single quote.
+fn cli_fish_word(s : String) -> String {
+  if cli_is_shell_word(s) {
+    return s
+  }
+  let sb = StringBuilder()
+  sb.write_char('\'')
+  for c in s {
+    if c == '\\' {
+      sb.write_string("\\\\")
+    } else if c == '\'' {
+      sb.write_string("\\'")
+    } else {
+      sb.write_char(c)
+    }
+  }
+  sb.write_char('\'')
+  sb.to_string()
+}
+
+///|
+/// Flatten CR/LF so text interpolated into a comment cannot start a new script line.
+fn cli_one_line(s : String) -> String {
+  let sb = StringBuilder()
+  for c in s {
+    sb.write_char(if c == '\n' || c == '\r' { ' ' } else { c })
+  }
+  sb.to_string()
+}
+
+///|
+/// Escape one word for a Bash `compgen -W` word list, which re-expands its words
+/// (parameter expansion and command substitution included): every non-inert character
+/// is backslash-escaped so the word completes literally and never executes.
+fn cli_bash_compgen_word(s : String) -> String {
+  let sb = StringBuilder()
+  for c in s {
+    if c == '\n' || c == '\r' {
+      sb.write_string("\\ ")
+    } else if cli_is_shell_safe_choice_char(c) {
+      sb.write_char(c)
+    } else {
+      sb.write_char('\\')
+      sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn cli_sh_words(words : ArrayView[String]) -> Array[String] {
+  words.map(cli_sh_word)
+}
+
+///|
+fn cli_fish_words(words : ArrayView[String]) -> Array[String] {
+  words.map(cli_fish_word)
+}
+
+///|
+fn cli_zsh_escape_all(words : ArrayView[String]) -> Array[String] {
+  words.map(cli_escape_zsh)
+}
+
+///|
 fn cli_escape_zsh(s : String) -> String {
   let sb = StringBuilder()
   let mut prev_cr = false
@@ -488,10 +594,11 @@ fn cli_generate_bash_fn(
     fn_parts.push(cli_sanitize_ident(seg))
   }
   let fn_name = "_\{cli_join_words(fn_parts[:], "_")}"
+  // Pre-escaped for `compgen -W`, which re-expands its word list.
   let all_flags : Array[String] = []
   for f in desc.flags {
     for form in cli_flag_all_forms(f) {
-      all_flags.push(form)
+      all_flags.push(cli_bash_compgen_word(form))
     }
   }
   let sub_names : Array[String] = []
@@ -518,7 +625,7 @@ fn cli_generate_bash_fn(
     lines.push("    case \"${COMP_WORDS[i]}\" in")
     for f in desc.flags {
       if cli_flag_takes_separate_value(f) {
-        let forms = cli_flag_non_negated_forms(f)
+        let forms = cli_sh_words(cli_flag_non_negated_forms(f)[:])
         let eq_forms : Array[String] = []
         for fm in forms {
           eq_forms.push("\{fm}=*")
@@ -529,7 +636,7 @@ fn cli_generate_bash_fn(
     }
     for sub in desc.subcommands {
       let sub_fn = "\{fn_name}_\{cli_sanitize_ident(sub.name)}"
-      lines.push("      \{sub.name}) \{sub_fn} \"$i\"; return ;;")
+      lines.push("      \{cli_sh_word(sub.name)}) \{sub_fn} \"$i\"; return ;;")
     }
     lines.push("    esac")
     lines.push("  done")
@@ -550,7 +657,7 @@ fn cli_generate_bash_fn(
       }
       match cli_bash_value_completion(f.value_type, helper_name) {
         Some(comp) => {
-          let forms = cli_flag_non_negated_forms(f)
+          let forms = cli_sh_words(cli_flag_non_negated_forms(f)[:])
           let pattern = cli_join_words(forms[:], "|")
           lines.push("    \{pattern}) \{comp}; return ;;")
         }
@@ -592,11 +699,11 @@ fn cli_generate_bash_fn(
     lines.push("    case \"${COMP_WORDS[i]}\" in")
     lines.push("      --) _end_of_options=1 ;;")
     for f in desc.flags {
-      let forms = cli_flag_all_forms(f)
+      let forms = cli_sh_words(cli_flag_all_forms(f)[:])
       if !cli_flag_takes_separate_value(f) {
         lines.push("      \{cli_join_words(forms[:], "|")}) ;;")
       } else {
-        let nf = cli_flag_non_negated_forms(f)
+        let nf = cli_sh_words(cli_flag_non_negated_forms(f)[:])
         let eq_forms : Array[String] = []
         for fm in nf {
           eq_forms.push("\{fm}=*")
@@ -647,11 +754,14 @@ fn cli_generate_bash(
 ) -> String {
   let safe_exe = cli_sanitize_ident(executable_name)
   let helper_name = "_\{safe_exe}--choices"
-  let lines : Array[String] = ["# bash completion for \{executable_name}", ""]
+  let lines : Array[String] = [
+    "# bash completion for \{cli_one_line(executable_name)}",
+    "",
+  ]
   cli_bash_choices_helper(helper_name, lines)
   cli_generate_bash_fn(descriptor, [], helper_name, lines)
   let root_fn = "_\{cli_sanitize_ident(descriptor.name)}"
-  lines.push("complete -F \{root_fn} \{executable_name}")
+  lines.push("complete -F \{root_fn} \{cli_sh_word(executable_name)}")
   cli_join_words(lines[:], "\n")
 }
 
@@ -717,17 +827,21 @@ fn cli_generate_zsh_fn(
     let excl = if f.repeatable {
       "*"
     } else {
-      "(\{cli_join_words(cli_flag_all_forms(f)[:], " ")})"
+      "(\{cli_join_words(cli_zsh_escape_all(cli_flag_all_forms(f)[:])[:], " ")})"
     }
-    lines.push("    '\{excl}--\{f.name}\{val_suffix}\{d}\{action}'")
+    lines.push(
+      "    '\{excl}--\{cli_escape_zsh(f.name)}\{val_suffix}\{d}\{action}'",
+    )
     for al in f.aliases {
       let pref = if al.length() == 1 { "-" } else { "--" }
-      lines.push("    '\{excl}\{pref}\{al}\{val_suffix}\{d}\{action}'")
+      lines.push(
+        "    '\{excl}\{pref}\{cli_escape_zsh(al)}\{val_suffix}\{d}\{action}'",
+      )
     }
     match f.negation {
       Some(neg) => {
         let neg_d = "[Disable \{cli_escape_zsh(f.name)}]"
-        lines.push("    '\{excl}--\{neg}\{neg_d}'")
+        lines.push("    '\{excl}--\{cli_escape_zsh(neg)}\{neg_d}'")
       }
       None => ()
     }
@@ -767,7 +881,7 @@ fn cli_generate_zsh_fn(
     lines.push("      case \"$words[1]\" in")
     for sub in desc.subcommands {
       let sub_fn = "\{fn_name}_\{cli_sanitize_ident(sub.name)}"
-      lines.push("        \{sub.name}) \{sub_fn} ;;")
+      lines.push("        \{cli_sh_word(sub.name)}) \{sub_fn} ;;")
     }
     lines.push("      esac")
     lines.push("      ;;")
@@ -787,7 +901,7 @@ fn cli_generate_zsh(
   executable_name : String,
   descriptor : CommandDescriptor,
 ) -> String {
-  let lines : Array[String] = ["#compdef \{executable_name}", ""]
+  let lines : Array[String] = ["#compdef \{cli_one_line(executable_name)}", ""]
   cli_generate_zsh_fn(descriptor, [], lines)
   let root_fn = "_\{cli_sanitize_ident(descriptor.name)}"
   lines.push("\{root_fn} \"$@\"")
@@ -814,16 +928,21 @@ fn cli_generate_fish_rec(
   } else {
     let seen_parts : Array[String] = []
     for p in parent_path {
-      seen_parts.push("__fish_seen_subcommand_from \{p}")
+      seen_parts.push("__fish_seen_subcommand_from \{cli_fish_word(p)}")
     }
     let base = cli_join_words(seen_parts[:], "; and ")
     if !sub_names.is_empty() {
-      "\{base}; and not __fish_seen_subcommand_from \{cli_join_words(sub_names[:], " ")}"
+      "\{base}; and not __fish_seen_subcommand_from \{cli_join_words(cli_fish_words(sub_names[:])[:], " ")}"
     } else {
       base
     }
   }
-  let cond_arg = if cond.is_empty() { "" } else { " -n '\{cond}'" }
+  let cond_arg = if cond.is_empty() {
+    ""
+  } else {
+    " -n '\{cli_escape_fish(cond)}'"
+  }
+  let exe = cli_fish_word(executable_name)
   let mut has_path_args = false
   for a in desc.arguments {
     match a.value_type {
@@ -832,7 +951,7 @@ fn cli_generate_fish_rec(
     }
   }
   if !has_path_args {
-    lines.push("complete -c \{executable_name}\{cond_arg} -f")
+    lines.push("complete -c \{exe}\{cond_arg} -f")
   }
   for sub in desc.subcommands {
     let d_part = match sub.description {
@@ -840,17 +959,17 @@ fn cli_generate_fish_rec(
       _ => ""
     }
     lines.push(
-      "complete -c \{executable_name}\{cond_arg} -f -a '\{cli_escape_fish(sub.name)}'\{d_part}",
+      "complete -c \{exe}\{cond_arg} -f -a '\{cli_escape_fish_choice(sub.name)}'\{d_part}",
     )
   }
   for f in desc.flags {
     let sb = StringBuilder()
-    sb.write_string("complete -c \{executable_name}\{cond_arg} -l \{f.name}")
+    sb.write_string("complete -c \{exe}\{cond_arg} -l \{cli_fish_word(f.name)}")
     for al in f.aliases {
       if al.length() == 1 {
-        sb.write_string(" -s \{al}")
+        sb.write_string(" -s \{cli_fish_word(al)}")
       } else {
-        sb.write_string(" -l \{al}")
+        sb.write_string(" -l \{cli_fish_word(al)}")
       }
     }
     match f.description {
@@ -875,7 +994,7 @@ fn cli_generate_fish_rec(
     match f.negation {
       Some(neg) =>
         lines.push(
-          "complete -c \{executable_name}\{cond_arg} -l \{neg} -d 'Disable \{cli_escape_fish(f.name)}'",
+          "complete -c \{exe}\{cond_arg} -l \{cli_fish_word(neg)} -d 'Disable \{cli_escape_fish(f.name)}'",
         )
       None => ()
     }
@@ -899,7 +1018,7 @@ fn cli_generate_fish_rec(
           Some(s) if !s.is_empty() => " -d '\{cli_escape_fish(s)}'"
           _ => ""
         }
-        lines.push("complete -c \{executable_name}\{cond_arg} \{va}\{d_part}")
+        lines.push("complete -c \{exe}\{cond_arg} \{va}\{d_part}")
       }
       None => ()
     }
@@ -916,7 +1035,9 @@ fn cli_generate_fish(
   executable_name : String,
   descriptor : CommandDescriptor,
 ) -> String {
-  let lines : Array[String] = ["# fish completion for \{executable_name}"]
+  let lines : Array[String] = [
+    "# fish completion for \{cli_one_line(executable_name)}",
+  ]
   cli_generate_fish_rec(executable_name, descriptor, [], lines)
   cli_join_words(lines[:], "\n")
 }

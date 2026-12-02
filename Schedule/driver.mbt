@@ -108,13 +108,28 @@ fn resolve_sleep_ms(
   sleep_ms : (async (Int64) -> Bool noraise)?,
   clock : @Async.AsyncClock?,
 ) -> async (Int64) -> Bool noraise {
-  match sleep_ms {
+  let base : async (Int64) -> Bool noraise = match sleep_ms {
     Some(f) => f
     None =>
       match clock {
         Some(c) => async fn(ms : Int64) -> Bool noraise { c.sleep_ms(ms) }
         None => default_sleep_ms
       }
+  }
+  // A zero delay returns without suspending, so `repeat(forever, sync_action)` or a
+  // zero-delay retry of a synchronous action would spin without ever yielding: the
+  // timeout, interrupt or sibling that should stop it could never run. Always yield
+  // once for non-positive delays (Effect's `sleep(0)` yields too).
+  async fn(ms : Int64) -> Bool noraise {
+    let ok = base(ms)
+    if ok && ms <= 0L {
+      let resumed = @async.handle_cancellation(() => @async.pause()) catch {
+        _ => None
+      }
+      resumed is Some(_) && !@async.is_being_cancelled()
+    } else {
+      ok
+    }
   }
 }
 

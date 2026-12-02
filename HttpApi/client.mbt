@@ -1118,6 +1118,31 @@ pub fn HttpApiClient::group(
 }
 
 ///|
+/// Build a client for a single `group` without a full `HttpApi` (Effect
+/// `HttpApiClient.group` / `fromGroup`): the group is wrapped in a fresh
+/// `HttpApi` named after its identifier, so only the group's own prefix,
+/// endpoints and error schemas apply (API-level prefixes and errors of a larger
+/// API that also contains the group are not known here).
+///
+/// `transform_client` rewrites the transport before it is used (Effect
+/// `transformClient`), e.g. to add retries or default headers.
+pub fn HttpApiClient::from_group(
+  group : HttpApiGroup,
+  http_client : @Http.HttpClient,
+  base_url~ : String = "http://localhost:3000",
+  transform_client? : (@Http.HttpClient) -> @Http.HttpClient,
+) -> GroupClient {
+  let transport = match transform_client {
+    Some(f) => f(http_client)
+    None => http_client
+  }
+  let id = group.identifier()
+  HttpApiClient::make(HttpApi::make(id).add(group), transport, base_url~).group(
+    id,
+  )
+}
+
+///|
 /// Execute an endpoint within the bound group.
 pub async fn[Path, Query, Headers, Payload, Success, Err] GroupClient::call(
   self : GroupClient,

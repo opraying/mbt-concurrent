@@ -431,7 +431,10 @@ pub struct Histogram {
 fn normalize_buckets(raw : ArrayView[Double]) -> Array[Double] {
   let sorted : Array[Double] = []
   for b in raw {
-    sorted.push(b)
+    // NaN is not a usable bucket bound (and would break the sort order).
+    if b == b {
+      sorted.push(b)
+    }
   }
   sorted.sort()
   let dedup : Array[Double] = []
@@ -447,6 +450,10 @@ fn normalize_buckets(raw : ArrayView[Double]) -> Array[Double] {
 fn normalize_quantiles(raw : ArrayView[Double]) -> Array[Double] {
   let clamped : Array[Double] = []
   for q in raw {
+    // A NaN quantile has no meaning and would break the sort order.
+    if q != q {
+      continue
+    }
     let v = if q < 0.0 { 0.0 } else if q > 1.0 { 1.0 } else { q }
     clamped.push(v)
   }
@@ -1479,6 +1486,11 @@ pub fn MetricRegistry::summary_with_labels(
 ///|
 /// Register or retrieve a timestamped sliding-window `Summary` that expires observations
 /// older than `max_age_ms` relative to `clock` when computing quantiles.
+///
+/// `count`, `sum`, `min` and `max` are computed over the same window: the
+/// retained samples (at most `max_samples`) younger than `max_age_ms`. Unlike
+/// Effect, which reports lifetime count and sum, they can therefore decrease
+/// between snapshots.
 pub fn MetricRegistry::summary_with_timestamp(
   self : MetricRegistry,
   name : String,
@@ -1554,9 +1566,28 @@ pub fn MetricRegistry::remove(
 }
 
 ///|
+/// Return whether the counter registered under `name` and `labels` is
+/// incremental (monotonic, rejecting negative deltas): `Some(flag)` for a
+/// registered `Counter`, `None` when no counter is registered under that key.
+/// Exporters use it to report OTLP `isMonotonic` like Effect.
+pub fn MetricRegistry::counter_is_incremental(
+  self : MetricRegistry,
+  name : String,
+  labels~ : ArrayView[(String, String)] = [][:],
+) -> Bool? {
+  let key = metric_registry_key(name, canonicalize_labels(labels))
+  match self.metrics.get(key) {
+    Some(RegCounter(c)) => Some(c.is_incremental())
+    _ => None
+  }
+}
+
+///|
 /// Synchronously register a custom metric snapshot producer under `name` and canonicalized
 /// `labels` (Effect `Metric.registerUnsafe` parity), returning a `MetricRegistration`
-/// handle that removes the entry when `unregister()` is called.
+/// handle that removes the entry when `unregister()` is called. Re-registering under
+/// the same key replaces the producer; `unregister()` on the older handle is then a
+/// no-op returning `false`.
 pub fn MetricRegistry::register_unsafe(
   self : MetricRegistry,
   name : String,
@@ -1569,7 +1600,17 @@ pub fn MetricRegistry::register_unsafe(
     self.order.push(key)
   }
   self.metrics[key] = RegCustom(produce)
-  { unregister_fn: () => self.remove(name, labels=canon[:]), }
+  // Only remove this registration: a stale handle must not unregister a
+  // newer metric registered later under the same name and labels.
+  {
+    unregister_fn: () => {
+      match self.metrics.get(key) {
+        Some(RegCustom(current)) if physical_equal(current, produce) =>
+          self.remove(name, labels=canon[:])
+        _ => false
+      }
+    },
+  }
 }
 
 ///|
@@ -1723,6 +1764,21 @@ fn sanitize_prom_label_name(name : String) -> String {
 }
 
 ///|
+/// Prometheus text-format rendering of a sample value or `le`/`quantile`
+/// label: `+Inf`, `-Inf`, and `NaN` instead of `Infinity`-style spellings.
+fn prom_double(d : Double) -> String {
+  if d != d {
+    "NaN"
+  } else if d.is_pos_inf() {
+    "+Inf"
+  } else if d.is_neg_inf() {
+    "-Inf"
+  } else {
+    d.to_string()
+  }
+}
+
+///|
 fn escape_prom_help(s : String) -> String {
   let sb = StringBuilder()
   for ch in s {
@@ -1844,22 +1900,26 @@ pub fn MetricRegistry::to_prometheus_text(
               sb.write_string(pname)
               write_prom_labels(sb, labels)
               sb.write_char(' ')
-              sb.write_string(value.to_string())
+              sb.write_string(prom_double(value))
               sb.write_char('\n')
             }
             GaugeSnapshot(labels~, value~, ..) => {
               sb.write_string(pname)
               write_prom_labels(sb, labels)
               sb.write_char(' ')
-              sb.write_string(value.to_string())
+              sb.write_string(prom_double(value))
               sb.write_char('\n')
             }
             HistogramSnapshot(labels~, buckets~, count~, sum~, ..) => {
               for b in buckets {
                 let (le, c) = b
+                // The +Inf bucket is always written below (as the total count).
+                if le.is_pos_inf() {
+                  continue
+                }
                 sb.write_string(pname)
                 sb.write_string("_bucket")
-                write_prom_labels(sb, labels, extra=("le", le.to_string()))
+                write_prom_labels(sb, labels, extra=("le", prom_double(le)))
                 sb.write_char(' ')
                 sb.write_string(c.to_string())
                 sb.write_char('\n')
@@ -1874,7 +1934,7 @@ pub fn MetricRegistry::to_prometheus_text(
               sb.write_string("_sum")
               write_prom_labels(sb, labels)
               sb.write_char(' ')
-              sb.write_string(sum.to_string())
+              sb.write_string(prom_double(sum))
               sb.write_char('\n')
               sb.write_string(pname)
               sb.write_string("_count")
@@ -1887,16 +1947,20 @@ pub fn MetricRegistry::to_prometheus_text(
               for pair in quantiles {
                 let (q, v) = pair
                 sb.write_string(pname)
-                write_prom_labels(sb, labels, extra=("quantile", q.to_string()))
+                write_prom_labels(
+                  sb,
+                  labels,
+                  extra=("quantile", prom_double(q)),
+                )
                 sb.write_char(' ')
-                sb.write_string(v.to_string())
+                sb.write_string(prom_double(v))
                 sb.write_char('\n')
               }
               sb.write_string(pname)
               sb.write_string("_sum")
               write_prom_labels(sb, labels)
               sb.write_char(' ')
-              sb.write_string(sum.to_string())
+              sb.write_string(prom_double(sum))
               sb.write_char('\n')
               sb.write_string(pname)
               sb.write_string("_count")
@@ -1941,7 +2005,14 @@ pub fn MetricRegistry::to_otlp_json(
                 "sum",
                 @json.Json::object(
                   Map([
-                    ("isMonotonic", @json.Json::boolean(true)),
+                    (
+                      "isMonotonic",
+                      @json.Json::boolean(
+                        self
+                        .counter_is_incremental(name, labels=labels[:])
+                        .unwrap_or(true),
+                      ),
+                    ),
                     ("aggregationTemporality", @json.Json::number(2.0)),
                     (
                       "dataPoints",

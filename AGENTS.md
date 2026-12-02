@@ -21,6 +21,7 @@ Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurre
 - **Cancellation hygiene**: Async callbacks catching `Defect` must distinguish `Cancelled` via `@async.handle_cancellation`; teardown under cancellation uses `@async.protect_from_cancel`; waiter registrations clean up in `defer`.
 - **Idiom & tree hygiene**: Zero tracked `.ts`/`.js`/`.mts`/`.cjs` (`check-tree.sh`); every `pub fn` has `///` docs, `snake_case`, `ArrayView[T]` inputs, and 0 regressions in `node scripts/check-mbt-idioms.mjs`.
 - **Single-process checking & loop bans**: `./scripts/concurrent-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `wasm`, `js`). Never loop `for p in ...; moon check`, never `rm -rf _build` first, and never run `ci.sh` per save.
+- **API changes**: Pre-1.0 fast iteration — breaking changes are allowed when they give a better API. Record each one in `CHANGELOG.md`, then re-save the baseline with `./scripts/api-snapshot.sh save "$API_BASELINE_DIR"` so `ci.sh` step 8 passes.
 - **No machine-local paths or credentials**: Resolve tools via `PATH`, `MOON_HOME`, and `API_BASELINE_DIR`.
 
 ## Forced Recipes

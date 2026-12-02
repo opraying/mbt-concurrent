@@ -86,6 +86,7 @@ pub fn[E] Cause::annotations(AnnotatedCause[E]) -> Map[String, String]
 pub fn[E] Cause::append_reason(Self[E], Reason[E]) -> Self[E]
 pub fn[E] Cause::cleanup(CleanupFailure) -> Self[E]
 pub fn[E] Cause::combine(Self[E], Self[E]) -> Self[E]
+pub fn[E : Eq] Cause::combine_dedupe(Self[E], Self[E]) -> Self[E]
 pub fn[E : Eq] Cause::contains(Self[E], Self[E]) -> Bool
 pub fn[E] Cause::die(Defect) -> Self[E]
 pub fn[E] Cause::die_message(String, location? : String) -> Self[E]

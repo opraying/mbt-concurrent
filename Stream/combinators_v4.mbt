@@ -27,7 +27,9 @@ pub struct StreamEmitter[A, E] {
 
 ///|
 /// Emit a single element `value`, honoring the stream's backpressure strategy.
-/// Returns `false` if the stream has ended, failed, or been cancelled.
+/// Returns `false` if the stream has ended, failed, or been cancelled, and, with the
+/// `Dropping` strategy, when `value` was dropped because the buffer is full
+/// (`is_cancelled()` tells the two cases apart).
 pub async fn[A, E] StreamEmitter::emit(
   self : StreamEmitter[A, E],
   value : A,
@@ -40,6 +42,8 @@ pub async fn[A, E] StreamEmitter::emit(
 
 ///|
 /// Emit a chunk of elements, honoring the stream's backpressure strategy.
+/// Returns `false` like `emit` (stream closed or cancelled, or chunk dropped by the
+/// `Dropping` strategy).
 pub async fn[A, E] StreamEmitter::emit_chunk(
   self : StreamEmitter[A, E],
   chunk : ArrayView[A],
@@ -334,6 +338,9 @@ pub fn[A, E] Stream::repeat_effect(
 
 ///|
 /// Emit overlapping sliding windows of `window_size` elements advancing by `step` elements each time.
+/// When the upstream ends (or fails) with buffered elements that have not been part of
+/// an emitted window yet, a final partial window is emitted before the end (or failure),
+/// as Effect's `Stream.sliding` / `Stream.slidingSize`.
 #alias(sliding_size)
 pub fn[A, E] Stream::sliding(
   self : Stream[A, E],
@@ -346,8 +353,28 @@ pub fn[A, E] Stream::sliding(
     let up = self.to_pull(scope, group)
     let buf : @deque.Deque[A] = @deque.Deque([])
     let mut skip_remaining = 0
+    let mut emitted = false
+    let pending_halt : Ref[@Concurrent.Cause[E]?] = { val: None, }
     let done : Ref[Bool] = { val: false, }
+    // Final partial window: everything still buffered unless it is exactly the
+    // overlap of the last emitted window (no element arrived since).
+    let flush_partial = () => {
+      if buf.is_empty() || (emitted && buf.length() <= win - stride) {
+        None
+      } else {
+        let frame : Array[A] = Array(capacity=buf.length())
+        for x in buf {
+          frame.push(x)
+        }
+        buf.clear()
+        Some(frame)
+      }
+    }
     Pull::new(() => {
+      if pending_halt.val is Some(c) {
+        pending_halt.val = None
+        return Halt(c)
+      }
       if done.val {
         return End
       }
@@ -367,6 +394,7 @@ pub fn[A, E] Stream::sliding(
                   frame.push(buf[i])
                 }
                 out.push(frame)
+                emitted = true
                 if stride >= win {
                   buf.clear()
                   skip_remaining = stride - win
@@ -383,11 +411,20 @@ pub fn[A, E] Stream::sliding(
           }
           End => {
             done.val = true
-            return End
+            match flush_partial() {
+              Some(frame) => return Emit([frame])
+              None => return End
+            }
           }
           Halt(c) => {
             done.val = true
-            return Halt(c)
+            match flush_partial() {
+              Some(frame) => {
+                pending_halt.val = Some(c)
+                return Emit([frame])
+              }
+              None => return Halt(c)
+            }
           }
         }
       }

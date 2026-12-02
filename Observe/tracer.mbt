@@ -338,6 +338,7 @@ pub struct Tracer {
   priv completed : @deque.Deque[SpanSnapshot]
   priv mut active_count : Int32
   priv listeners : Array[(SpanSnapshot) -> Unit]
+  priv rng : @Concurrent.Random
 }
 
 ///|
@@ -370,19 +371,35 @@ fn format_hex_u64(v : UInt64) -> String {
 /// Parse and validate a W3C TraceContext `traceparent` header (`00-<32hex>-<16hex>-<2hex>`).
 /// Rejects invalid versions, non-lowercase/non-hex characters, wrong lengths, and all-zero
 /// `trace_id` or `span_id`. Returns `Some((trace_id, span_id, sampled))` on success.
+///
+/// Per W3C Trace Context §3.2.4 (versioning), a header with a higher version
+/// than `00` (two lowercase hex digits other than the invalid `ff`) is parsed
+/// as version `00` from its first 55 characters, provided it is exactly 55
+/// characters long or continues with `-` (future fields are ignored). A
+/// version `00` header must be exactly 55 characters.
 pub fn parse_traceparent(header : StringView) -> (String, String, Bool)? {
   let chars : Array[Char] = []
   for ch in header {
     chars.push(ch)
   }
-  if chars.length() != 55 {
+  if chars.length() < 55 {
     return None
   }
-  if chars[0] != '0' ||
-    chars[1] != '0' ||
-    chars[2] != '-' ||
-    chars[35] != '-' ||
-    chars[52] != '-' {
+  guard hex_nibble_value(chars[0]) is Some(v_hi) &&
+    hex_nibble_value(chars[1]) is Some(v_lo) else {
+    return None
+  }
+  let version = (v_hi << 4) | v_lo
+  if version == 0xff {
+    return None
+  }
+  if version == 0 && chars.length() != 55 {
+    return None
+  }
+  if chars.length() > 55 && chars[55] != '-' {
+    return None
+  }
+  if chars[2] != '-' || chars[35] != '-' || chars[52] != '-' {
     return None
   }
   let trace_sb = StringBuilder()
@@ -445,8 +462,30 @@ pub fn format_traceparent(
 
 ///|
 /// Create a new `Tracer` with optional deterministic `clock` and bounded `max_completed` history.
+///
+/// Trace ids (16 bytes) and span ids (8 bytes) are random and never all-zero,
+/// like Effect's tracer. The generator is seeded from the current time mixed
+/// with a per-process counter, so independent tracers do not produce
+/// colliding ids. Use `Tracer::with_rng` for reproducible ids in tests.
 #alias(make)
 pub fn Tracer::new(
+  clock? : @Concurrent.Clock,
+  max_completed~ : Int32 = 2048,
+) -> Tracer {
+  let clk = match clock {
+    Some(c) => c
+    None => default_observe_clock()
+  }
+  let mix = @Concurrent.Random::make().next_u64() ^
+    (clk.now_ms().reinterpret_as_uint64() * 0x9E3779B97F4A7C15UL)
+  Tracer::with_rng(@Concurrent.Random::seeded(mix), clock=clk, max_completed~)
+}
+
+///|
+/// Create a `Tracer` like `Tracer::new` whose trace and span ids are drawn
+/// from `rng` (pass `@Concurrent.Random::seeded(n)` for reproducible ids).
+pub fn Tracer::with_rng(
+  rng : @Concurrent.Random,
   clock? : @Concurrent.Clock,
   max_completed~ : Int32 = 2048,
 ) -> Tracer {
@@ -462,7 +501,30 @@ pub fn Tracer::new(
     completed: @deque.Deque([]),
     active_count: 0,
     listeners: [],
+    rng,
   }
+}
+
+///|
+/// Random non-zero 8-byte span id as 16 lowercase hex digits.
+fn Tracer::new_span_id(self : Tracer) -> String {
+  let mut v = self.rng.next_u64()
+  while v == 0UL {
+    v = self.rng.next_u64()
+  }
+  self.next_seq = self.next_seq + 1UL
+  format_hex_u64(v)
+}
+
+///|
+/// Random non-zero 16-byte trace id as 32 lowercase hex digits.
+fn Tracer::new_trace_id(self : Tracer) -> String {
+  let mut hi = self.rng.next_u64()
+  let lo = self.rng.next_u64()
+  while hi == 0UL && lo == 0UL {
+    hi = self.rng.next_u64()
+  }
+  format_hex_u64(hi) + format_hex_u64(lo)
 }
 
 ///|
@@ -508,15 +570,13 @@ pub fn Tracer::start_span(
   kind~ : SpanKind = Internal,
   links~ : ArrayView[SpanLink] = [][:],
 ) -> Span {
-  let seq = self.next_seq
-  self.next_seq = seq + 1UL
-  let span_id = format_hex_u64(seq)
+  let span_id = self.new_span_id()
   let (trace_id, parent_span_id, inherited_sampled) = if root {
-    (format_hex_u64(0UL) + format_hex_u64(seq), None, true)
+    (self.new_trace_id(), None, true)
   } else {
     match parent {
       Some(p) => (p.trace_id(), Some(p.span_id()), p.sampled())
-      None => (format_hex_u64(0UL) + format_hex_u64(seq), None, true)
+      None => (self.new_trace_id(), None, true)
     }
   }
   let eff_sampled = match sampled {
@@ -555,11 +615,9 @@ pub fn Tracer::start_span_with_external_parent(
   kind~ : SpanKind = Internal,
   links~ : ArrayView[SpanLink] = [][:],
 ) -> Span {
-  let seq = self.next_seq
-  self.next_seq = seq + 1UL
-  let span_id = format_hex_u64(seq)
+  let span_id = self.new_span_id()
   let (trace_id, parent_span_id, inherited_sampled) = if root {
-    (format_hex_u64(0UL) + format_hex_u64(seq), None, true)
+    (self.new_trace_id(), None, true)
   } else {
     (parent.trace_id, Some(parent.span_id), parent.sampled)
   }
@@ -768,6 +826,12 @@ fn span_kind_to_otlp_int(kind : SpanKind) -> Int32 {
 
 ///|
 /// Serialize all retained completed spans as an OpenTelemetry OTLP JSON (`resourceSpans`) payload.
+///
+/// Span status follows Effect's OTLP tracer: a successful span is `Unset`
+/// (`code` 0); an interrupted span is `Unset` with the boolean attribute
+/// `effect.fiber.interrupted = true`; a failed or defected span is `Error`
+/// (`code` 2) with the message, plus an `exception` event carrying
+/// `exception.type` (`Failure` / `Defect`) and `exception.message`.
 pub fn Tracer::to_otlp_json(
   self : Tracer,
   service_name~ : String = "mbt-concurrent",
@@ -806,24 +870,61 @@ pub fn Tracer::to_otlp_json(
         ),
       )
     }
+    // Status as in Effect's OTLP tracer: success and interruption are Unset
+    // (0), interruption adds `effect.fiber.interrupted = true`, and failures
+    // are Error (2) with an `exception` event.
+    let attributes_json = otlp_string_attributes(snap.attributes)
+    let exception = fn(exc_type : String, message : String) {
+      events_json.push(
+        @json.Json::object(
+          Map([
+            ("timeUnixNano", @json.Json::string(end_ns.to_string())),
+            ("name", @json.Json::string("exception")),
+            (
+              "attributes",
+              otlp_string_attributes([
+                ("exception.type", exc_type),
+                ("exception.message", message),
+              ]),
+            ),
+          ]),
+        ),
+      )
+    }
     let status_obj : Map[String, @json.Json] = match snap.status {
-      Some(Succeeded) => Map([("code", @json.Json::number(1.0))])
-      Some(Failed(msg)) =>
+      Some(Succeeded) | None => Map([("code", @json.Json::number(0.0))])
+      Some(Failed(msg)) => {
+        exception("Failure", msg)
         Map([
           ("code", @json.Json::number(2.0)),
           ("message", @json.Json::string(msg)),
         ])
-      Some(Defected(defect)) =>
+      }
+      Some(Defected(defect)) => {
+        exception("Defect", defect.message)
         Map([
           ("code", @json.Json::number(2.0)),
           ("message", @json.Json::string(defect.message)),
         ])
-      Some(Interrupted(reason)) =>
-        Map([
-          ("code", @json.Json::number(2.0)),
-          ("message", @json.Json::string(@debug.to_string(reason))),
-        ])
-      None => Map([("code", @json.Json::number(0.0))])
+      }
+      Some(Interrupted(_)) => {
+        if attributes_json is Array(attrs) {
+          attrs.push(
+            @json.Json::object(
+              Map([
+                ("key", @json.Json::string("effect.fiber.interrupted")),
+                (
+                  "value",
+                  @json.Json::object(
+                    Map([("boolValue", @json.Json::boolean(true))]),
+                  ),
+                ),
+              ]),
+            ),
+          )
+        }
+        Map([("code", @json.Json::number(0.0))])
+      }
     }
     let obj : Map[String, @json.Json] = Map([
       ("traceId", @json.Json::string(snap.trace_id)),
@@ -832,7 +933,7 @@ pub fn Tracer::to_otlp_json(
       ("kind", @json.Json::number(span_kind_to_otlp_int(snap.kind).to_double())),
       ("startTimeUnixNano", @json.Json::string(start_ns.to_string())),
       ("endTimeUnixNano", @json.Json::string(end_ns.to_string())),
-      ("attributes", otlp_string_attributes(snap.attributes)),
+      ("attributes", attributes_json),
       ("events", @json.Json::array(events_json)),
       ("links", @json.Json::array(links_json)),
       ("status", @json.Json::object(status_obj)),

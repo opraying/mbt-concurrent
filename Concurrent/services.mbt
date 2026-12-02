@@ -482,16 +482,52 @@ pub fn ErrorReporter::count(self : ErrorReporter) -> Int64 {
 
 ///|
 /// Generate a pseudo-random `Double` uniformly distributed in `[min, max)`.
-/// Returns `min` when `max <= min`.
+/// Returns `min` when `max <= min`, when either bound is `NaN`, or when either bound is
+/// infinite (there is no uniform distribution over an unbounded range). The result never
+/// overflows (`max - min` may exceed `Double`'s range for bounds of opposite sign) and is
+/// always strictly below `max`, even where floating-point rounding would reach it.
 pub fn Random::next_between(
   self : Random,
   min : Double,
   max : Double,
 ) -> Double {
-  if !(max > min) {
+  if !(max > min) || min.is_inf() || max.is_inf() {
     return min
   }
-  min + self.next_double() * (max - min)
+  let d = self.next_double()
+  let span = max - min
+  let r = if span.is_inf() {
+    // Opposite-sign bounds: interpolate without forming the overflowing span.
+    min * (1.0 - d) + max * d
+  } else {
+    min + d * span
+  }
+  if r >= max {
+    double_next_below(max, min)
+  } else if r < min {
+    min
+  } else {
+    r
+  }
+}
+
+///|
+/// Largest `Double` strictly below finite `x`, but never below `floor`.
+fn double_next_below(x : Double, floor : Double) -> Double {
+  let bits = x.reinterpret_as_uint64()
+  let below = if x == 0.0 {
+    // Below +0.0 / -0.0 is the smallest negative subnormal.
+    0x8000_0000_0000_0001UL.reinterpret_as_double()
+  } else if x > 0.0 {
+    (bits - 1UL).reinterpret_as_double()
+  } else {
+    (bits + 1UL).reinterpret_as_double()
+  }
+  if below < floor {
+    floor
+  } else {
+    below
+  }
 }
 
 ///|

@@ -65,13 +65,14 @@ fn metric_series_key(
   let sb = StringBuilder()
   sb.write_string(name)
   sb.write_char('{')
+  // Length-prefix names and values so that label text containing ',' or '='
+  // cannot make two different series share a key.
   for i in 0..<sorted.length() {
     if i > 0 {
       sb.write_char(',')
     }
-    sb.write_string(sorted[i].0)
-    sb.write_char('=')
-    sb.write_string(sorted[i].1)
+    let (k, v) = sorted[i]
+    sb.write_string("\{k.length()}:\{k}=\{v.length()}:\{v}")
   }
   sb.write_char('}')
   sb.to_string()
@@ -112,12 +113,17 @@ fn build_otlp_metrics_snapshot(
     match snap {
       CounterSnapshot(name~, description~, labels~, value~) => {
         let key = metric_series_key(name, labels[:])
+        // Like Effect: only incremental counters are monotonic, and only they
+        // treat a decrease as a reset. Custom producers count as monotonic.
+        let monotonic = registry
+          .counter_is_incremental(name, labels=labels[:])
+          .unwrap_or(true)
         let report_val = if is_delta {
           next_counters[key] = value
           match prev_counters.get(key) {
             Some(prev) => {
               let diff = value - prev
-              if diff < 0.0 {
+              if monotonic && diff < 0.0 {
                 value
               } else {
                 diff
@@ -137,7 +143,7 @@ fn build_otlp_metrics_snapshot(
                 "sum",
                 @json.Json::object(
                   Map([
-                    ("isMonotonic", @json.Json::boolean(true)),
+                    ("isMonotonic", @json.Json::boolean(monotonic)),
                     ("aggregationTemporality", @json.Json::number(temp_code)),
                     (
                       "dataPoints",

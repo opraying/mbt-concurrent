@@ -316,11 +316,24 @@ fn MultiSemaphore::remove_waiter(self : MultiSemaphore, id : UInt64) -> Unit {
 ///|
 fn MultiSemaphore::has_active_waiters(self : MultiSemaphore) -> Bool {
   for w in self.waiters {
-    if !w.cancelled {
+    if self.is_blocking_waiter(w) {
       return true
     }
   }
   false
+}
+
+///|
+/// A parked waiter takes part in FIFO ordering only while it is live and its request can
+/// ever be satisfied. A request larger than the current capacity (`acquire(3)` on a
+/// 2-permit semaphore, or a waiter left over after `resize` shrank the capacity) stays
+/// parked until `resize` makes it satisfiable, but it must not block smaller requests
+/// queued behind it, or the semaphore would deadlock with free permits.
+fn MultiSemaphore::is_blocking_waiter(
+  self : MultiSemaphore,
+  w : SemWaiter,
+) -> Bool {
+  !w.cancelled && w.permits <= self.max_permits
 }
 
 ///|
@@ -329,7 +342,7 @@ fn MultiSemaphore::is_front_active_waiter(
   id : UInt64,
 ) -> Bool {
   for w in self.waiters {
-    if !w.cancelled {
+    if self.is_blocking_waiter(w) {
       return w.id == id
     }
   }
@@ -345,7 +358,7 @@ fn MultiSemaphore::wake_eligible_waiters(self : MultiSemaphore) -> Unit {
   // Strict FIFO fairness: stop at the first non-cancelled waiter whose permit
   // request exceeds the remaining budget so smaller later waiters cannot barge.
   for w in self.waiters {
-    if w.cancelled {
+    if !self.is_blocking_waiter(w) {
       continue
     }
     if w.permits <= budget {
@@ -412,9 +425,11 @@ pub fn MultiSemaphore::release(self : MultiSemaphore, n : Int32) -> Unit {
   if n <= 0 {
     return
   }
-  self.available = self.available + n
-  if self.available > self.max_permits {
-    self.available = self.max_permits
+  // Saturating add: `available + n` must not wrap negative for huge `n`.
+  self.available = if n >= self.max_permits - self.available {
+    self.max_permits
+  } else {
+    self.available + n
   }
   self.wake_eligible_waiters()
 }
@@ -484,6 +499,54 @@ pub async fn[A, E] MultiSemaphore::with_permits(
           @Concurrent.Outcome::Defect({
             message: "semaphore body raised: \{@debug.to_string(err)}",
             location: "MultiSemaphore::with_permits",
+          }),
+        )
+    }) {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("semaphore body cancelled"),
+      )
+  }
+}
+
+///|
+/// Like `with_permits`, but traces only the time spent *waiting* for the permits
+/// (Effect v4.2 `Semaphore.withPermitsTraced`): when the `n` permits are not immediately
+/// available, a span named `span_name` is started from `env` (a child of
+/// `env.current_span()`, via `Env::make_span`), and it ends as soon as the permits are
+/// acquired (`Succeeded`) or the wait is cancelled (`Interrupted`). It never wraps
+/// `body`, and no span is created when the permits are available right away.
+pub async fn[A, E] MultiSemaphore::with_permits_traced(
+  self : MultiSemaphore,
+  n : Int32,
+  span_name : String,
+  env : Env,
+  body : async () -> @Concurrent.Outcome[A, E],
+  attributes? : ArrayView[(String, String)],
+) -> @Concurrent.Outcome[A, E] noraise {
+  if !self.try_acquire(n) {
+    let span = match attributes {
+      Some(attrs) => env.make_span(span_name, attributes=attrs)
+      None => env.make_span(span_name)
+    }
+    if !self.acquire(n) {
+      let reason : @Concurrent.CancelReason = UserRequested(
+        "semaphore acquire cancelled",
+      )
+      span.end(status=Interrupted(reason))
+      return @Concurrent.Outcome::Interrupted(reason)
+    }
+    span.end(status=Succeeded)
+  }
+  defer self.release(n)
+  match
+    (@async.handle_cancellation(() => body()) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "semaphore body raised: \{@debug.to_string(err)}",
+            location: "MultiSemaphore::with_permits_traced",
           }),
         )
     }) {

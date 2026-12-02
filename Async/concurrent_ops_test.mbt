@@ -59,7 +59,7 @@ async test "for_each_concurrent fail-fast cancels siblings and Sequential_ prese
         defer (if @async.is_being_cancelled() {
           cancelled_count.val = cancelled_count.val + 1
         })
-        @async.sleep(300)
+        @async.sleep(60_000)
         @Concurrent.Outcome::Success(x)
       }
     },
@@ -146,7 +146,7 @@ async test "race_all waits for first Success while race_first settles on first O
     },
     () => {
       defer (if @async.is_being_cancelled() { loser_cancelled.val = true })
-      @async.sleep(300)
+      @async.sleep(60_000)
       @Concurrent.Outcome::Success(99)
     },
   ]
@@ -170,7 +170,7 @@ async test "race_all waits for first Success while race_first settles on first O
     },
     () => {
       defer (if @async.is_being_cancelled() { slow_cancelled.val = true })
-      @async.sleep(300)
+      @async.sleep(60_000)
       @Concurrent.Outcome::Success(7)
     },
   ]
@@ -186,7 +186,7 @@ async test "timeout_outcome, timeout_to, and timeout_option cancel slow work and
   let body_cancelled : Ref[Bool] = { val: false, }
   let timed : @Concurrent.Outcome[Int32, String] = @Async.timeout_outcome(15, () => {
     defer (if @async.is_being_cancelled() { body_cancelled.val = true })
-    @async.sleep(400)
+    @async.sleep(60_000)
     @Concurrent.Outcome::Success(1)
   })
   assert_eq(
@@ -203,7 +203,7 @@ async test "timeout_outcome, timeout_to, and timeout_option cancel slow work and
   let opt_timed : @Concurrent.Outcome[Int32?, String] = @Async.timeout_option(
     10,
     () => {
-      @async.sleep(300)
+      @async.sleep(60_000)
       @Concurrent.Outcome::Success(77)
     },
   )
@@ -214,7 +214,7 @@ async test "timeout_outcome, timeout_to, and timeout_option cancel slow work and
     () => "fallback",
     v => "ok:\{v}",
     () => {
-      @async.sleep(300)
+      @async.sleep(60_000)
       @Concurrent.Outcome::Success(5)
     },
   )
@@ -319,7 +319,7 @@ async test "external cancellation returns Interrupted (never Defect) across all 
           x,
           _i,
         ) => {
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(x)
         }),
       )
@@ -345,7 +345,7 @@ async test "external cancellation returns Interrupted (never Defect) across all 
           [1, 2, 3, 4][:],
           concurrency=Bounded(2),
           (_x, _i) => {
-            @async.sleep(500)
+            @async.sleep(60_000)
             @Concurrent.Outcome::Success(())
           },
         ),
@@ -369,11 +369,11 @@ async test "external cancellation returns Interrupted (never Defect) across all 
     let t = group.spawn(allow_failure=true, () => {
       let tasks : Array[async () -> @Concurrent.Outcome[Int32, String]] = [
         () => {
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(1)
         },
         () => {
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(2)
         },
       ]
@@ -399,7 +399,7 @@ async test "external cancellation returns Interrupted (never Defect) across all 
         [1, 2][:],
         concurrency=Bounded(2),
         (x, _i) => {
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(x)
         },
       )
@@ -426,11 +426,11 @@ async test "external cancellation returns Interrupted (never Defect) across all 
     let t = group.spawn(allow_failure=true, () => {
       let racers : Array[async () -> @Concurrent.Outcome[Int32, String]] = [
         () => {
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(1)
         },
         () => {
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(2)
         },
       ]
@@ -454,11 +454,11 @@ async test "external cancellation returns Interrupted (never Defect) across all 
     let t = group.spawn(allow_failure=true, () => {
       let racers : Array[async () -> @Concurrent.Outcome[Int32, String]] = [
         () => {
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(1)
         },
         () => {
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(2)
         },
       ]
@@ -481,8 +481,8 @@ async test "external cancellation returns Interrupted (never Defect) across all 
   @async.with_task_group(group => {
     let t = group.spawn(allow_failure=true, () => {
       to_out.val = Some(
-        @Async.timeout_outcome(500, () => {
-          @async.sleep(500)
+        @Async.timeout_outcome(60_000, () => {
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(1)
         }),
       )
@@ -508,7 +508,7 @@ async test "external cancellation returns Interrupted (never Defect) across all 
     let t = group.spawn(allow_failure=true, () => {
       vto_out.val = Some(
         clock.timeout_outcome(@Concurrent.Duration::seconds(10L), () => {
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(1)
         }),
       )

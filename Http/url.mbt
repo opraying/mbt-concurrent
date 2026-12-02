@@ -90,6 +90,39 @@ fn encode_path(path : String) -> String {
 }
 
 ///|
+/// Percent-encode a query string ("?..." kept) with the WHATWG special-query
+/// percent-encode set: controls, space, `"`, `#`, `<`, `>`, `'` and
+/// non-ASCII are escaped; existing escapes are kept.
+fn encode_search(search : String) -> String {
+  percent_encode(search, "!$%&()*+,-./:;=?@[\\]^_`{|}~")
+}
+
+///|
+/// Percent-encode a fragment ("#..." kept) with the WHATWG fragment
+/// percent-encode set: controls, space, `"`, `<`, `>`, backtick and
+/// non-ASCII are escaped; existing escapes are kept.
+fn encode_hash(hash : String) -> String {
+  percent_encode(hash, "!#$%&'()*+,-./:;=?@[\\]^_{|}~")
+}
+
+///|
+/// Remove ASCII tab and newline characters anywhere in the input, as the
+/// WHATWG URL parser does; this also prevents CR/LF from reaching the HTTP
+/// request line (header injection).
+fn strip_tab_newline(s : String) -> String {
+  if !s.contains_char('\t') && !s.contains_char('\n') && !s.contains_char('\r') {
+    return s
+  }
+  let sb = StringBuilder()
+  for c in s {
+    if c != '\t' && c != '\n' && c != '\r' {
+      sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
 fn parse_authority(
   input : String,
   protocol : String,
@@ -197,12 +230,12 @@ fn split_path(rest : String) -> (String, String, String) {
     if search == "?" {
       ""
     } else {
-      search
+      encode_search(search)
     },
     if hash == "#" {
       ""
     } else {
-      hash
+      encode_hash(hash)
     },
   )
 }
@@ -210,9 +243,11 @@ fn split_path(rest : String) -> (String, String, String) {
 ///|
 /// Parse an absolute URL, or a relative reference resolved against base.
 /// Raises InvalidUrl when the input is relative and no base is given, or when
-/// the authority is malformed.
+/// the authority is malformed. As in the WHATWG URL parser, ASCII tab and
+/// newline characters are removed, and spaces, quotes, `<`, `>` and
+/// non-ASCII characters in the path, query and fragment are percent-encoded.
 pub fn Url::from_string(input : String, base? : Url) -> Url raise UrlError {
-  let trimmed = trim_str(input)
+  let trimmed = strip_tab_newline(trim_str(input))
   let chars = trimmed.to_array()
   match scheme_end(chars) {
     Some(colon) => {
@@ -370,14 +405,16 @@ pub fn Url::mutate(self : Url, f : (Url) -> Url) -> Url {
 }
 
 ///|
-/// Replace the fragment; a leading "#" is optional, "" removes it.
+/// Replace the fragment; a leading "#" is optional, "" removes it. Characters
+/// outside the WHATWG fragment set are percent-encoded.
 pub fn Url::set_hash(self : Url, hash : String) -> Url {
+  let hash = strip_tab_newline(hash)
   let hash = if hash == "" || hash == "#" {
     ""
   } else if hash.has_prefix("#") {
-    hash
+    encode_hash(hash)
   } else {
-    "#" + hash
+    encode_hash("#" + hash)
   }
   { ..self, hash, }
 }
@@ -411,6 +448,7 @@ pub fn Url::set_password(self : Url, password : String) -> Url {
 ///|
 /// Replace the path; a leading "/" is added when missing.
 pub fn Url::set_pathname(self : Url, pathname : String) -> Url {
+  let pathname = strip_tab_newline(pathname)
   let pathname = if pathname.has_prefix("/") {
     pathname
   } else {
@@ -446,13 +484,15 @@ pub fn Url::set_protocol(self : Url, protocol : String) -> Url {
 
 ///|
 /// Replace the query string; a leading "?" is optional, "" removes it.
+/// Characters outside the WHATWG query set are percent-encoded.
 pub fn Url::set_search(self : Url, search : String) -> Url {
+  let search = strip_tab_newline(search)
   let search = if search == "" || search == "?" {
     ""
   } else if search.has_prefix("?") {
-    search
+    encode_search(search)
   } else {
-    "?" + search
+    encode_search("?" + search)
   }
   { ..self, search, }
 }

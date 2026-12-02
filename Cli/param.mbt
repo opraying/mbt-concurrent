@@ -264,8 +264,19 @@ pub fn[A] Param::make_single(
       match kind {
         Flag =>
           match args.flags.get(name) {
+            Some(vals) if vals.length() > 1 =>
+              // Effect `Param.parseFlag`: a non-repeatable flag given more than once is an
+              // error rather than silently keeping one of the values.
+              Failure(
+                CliError::invalid_value(
+                  option=name,
+                  value="\{vals.length()} occurrences",
+                  expected="at most 1 value",
+                  kind=Flag,
+                ),
+              )
             Some(vals) if !vals.is_empty() => {
-              let raw = vals[vals.length() - 1]
+              let raw = vals[0]
               match primitive.parse(raw, env~) {
                 Success(v) => Success(v)
                 Failure(msg) =>
@@ -795,6 +806,12 @@ pub fn[A] Param::with_fallback_prompt(
 }
 
 ///|
+// Effect's count expectation: "at least 1 value", "at most 2 values".
+fn cli_variadic_expected(bound : String, n : Int32) -> String {
+  "\{bound} \{n} value\{if n == 1 { "" } else { "s" }}"
+}
+
+///|
 /// Repeat this single flag or argument, collecting all occurrences into `Array[A]` with optional `min`/`max` bounds (Effect `Param.variadic`).
 pub fn[A] Param::variadic(
   self : Param[A],
@@ -833,8 +850,11 @@ pub fn[A] Param::variadic(
                     return Failure(CliError::missing_option(meta.name))
                   } else {
                     return Failure(
-                      CliError::validation_error(
-                        "Flag --\{meta.name} requires at least \{lo} value(s), got \{count}",
+                      CliError::invalid_value(
+                        option=meta.name,
+                        value="\{count} occurrences",
+                        expected=cli_variadic_expected("at least", lo),
+                        kind=Flag,
                       ),
                     )
                   }
@@ -843,8 +863,11 @@ pub fn[A] Param::variadic(
               match max {
                 Some(hi) if count > hi.to_int() =>
                   return Failure(
-                    CliError::validation_error(
-                      "Flag --\{meta.name} accepts at most \{hi} value(s), got \{count}",
+                    CliError::invalid_value(
+                      option=meta.name,
+                      value="\{count} occurrences",
+                      expected=cli_variadic_expected("at most", hi),
+                      kind=Flag,
                     ),
                   )
                 _ => ()
@@ -886,8 +909,11 @@ pub fn[A] Param::variadic(
                     return Failure(CliError::missing_argument(meta.name))
                   } else {
                     return Failure(
-                      CliError::validation_error(
-                        "Argument <\{meta.name}> requires at least \{lo} value(s), got \{available}",
+                      CliError::invalid_value(
+                        option=meta.name,
+                        value="\{limit} values",
+                        expected=cli_variadic_expected("at least", lo),
+                        kind=Argument,
                       ),
                     )
                   }

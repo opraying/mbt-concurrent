@@ -159,7 +159,9 @@ async fn MemoEntry::attach_to_scope(
             self.owner_memo.entries.remove(self.layer_id)
           _ => ()
         }
-        let cfs = close_scope_protected(self.entry_scope, exit_status, 5000)
+        // Unbounded per-finalizer: each `Layer::scoped` release enforces its own
+        // `cleanup_timeout_ms`; a fixed bound here would silently override it.
+        let cfs = close_scope_protected(self.entry_scope, exit_status, 0)
         if cfs.is_empty() {
           Ok(())
         } else {
@@ -207,11 +209,7 @@ async fn[E] MemoMap::get_or_build(
         )
     }
     if exit is ExitFailure(cause) && !physical_equal(child_scope, scope) {
-      let cfs = close_scope_protected(
-        child_scope,
-        cause_exit_status(cause),
-        5000,
-      )
+      let cfs = close_scope_protected(child_scope, cause_exit_status(cause), 0)
       let mut full = cause
       for cf in cfs {
         full = full.append_reason(Cleanup(cf))
@@ -308,7 +306,7 @@ async fn[E] MemoMap::get_or_build(
             let cfs = close_scope_protected(
               entry_scope,
               cause_exit_status(cause),
-              5000,
+              0,
             )
             let mut full = cause
             for cf in cfs {
@@ -433,18 +431,46 @@ pub fn[S, E] Layer::from_config(
 ///|
 /// Construct a resource-managed `Layer[E]` whose acquisition is shielded from cancellation
 /// via `AsyncScope::acquire_release` and whose `release` finalizer runs in reverse LIFO
-/// topological order when the scope closes.
+/// topological order when the scope closes. `release` is bounded by `cleanup_timeout_ms`
+/// (`<= 0` disables the bound); on timeout it is cancelled and a `CleanupFailure` is
+/// reported for this layer.
 pub fn[S, E] Layer::scoped(
   tag : ServiceTag[S],
   acquire : async (Context) -> @Concurrent.Outcome[S, E],
   release : async (S, @Concurrent.ExitStatus) -> Result[Unit, String],
   cleanup_timeout_ms~ : Int32 = 5000,
 ) -> Layer[E] {
+  let bounded_release = async fn(
+    s : S,
+    exit : @Concurrent.ExitStatus,
+  ) -> Result[Unit, String] {
+    if cleanup_timeout_ms <= 0 {
+      return release(s, exit)
+    }
+    let out : @Concurrent.Outcome[Unit, String] = @Async.timeout(
+      cleanup_timeout_ms,
+      () => {
+        match release(s, exit) {
+          Ok(_) => @Concurrent.Outcome::Success(())
+          Err(msg) => @Concurrent.Outcome::Failure(msg)
+        }
+      },
+    )
+    match out {
+      Success(_) => Ok(())
+      Failure(msg) | FailureWithCleanup(msg, _) => Err(msg)
+      Interrupted(TimedOut(_)) | InterruptedWithCleanup(TimedOut(_), _) =>
+        Err("release of '\{tag.name}' timed out after \{cleanup_timeout_ms}ms")
+      Interrupted(r) | InterruptedWithCleanup(r, _) =>
+        Err("release of '\{tag.name}' interrupted: \{r}")
+      Defect(d) => Err(d.message)
+    }
+  }
   make_layer((input, scope, _memo) => {
     let out = scope.acquire_release(
       tag.name,
       () => acquire(input),
-      release,
+      bounded_release,
       cleanup_timeout_ms~,
     )
     @Concurrent.Exit::from_outcome(out).map(v => Context::make(tag, v))
@@ -541,13 +567,22 @@ pub fn[E] Layer::merge_all(layers : ArrayView[Layer[E]]) -> Layer[E] {
       return memo.get_or_build(copied[0], input, scope)
     }
     let slots : Array[@Concurrent.Exit[Context, E]?] = Array::make(n, None)
+    // Fail fast like Effect's concurrent `mergeAll`: the first layer that fails cancels
+    // the remaining builds (their partial resources are released by `get_or_build`)
+    // instead of waiting for, or hanging on, slow siblings.
+    let fail_fast_trigger : Ref[Int32] = { val: -1, }
     let _ = @async.handle_cancellation(() => {
       @async.with_task_group(group => {
         for i in 0..<n {
           let idx = i
           let l = copied[idx]
           group.spawn_bg(() => {
-            slots[idx] = Some(memo.get_or_build(l, input, scope))
+            let exit = memo.get_or_build(l, input, scope)
+            slots[idx] = Some(exit)
+            if exit is ExitFailure(_) && fail_fast_trigger.val < 0 {
+              fail_fast_trigger.val = idx
+              group.return_immediately()
+            }
           })
         }
       })
@@ -557,13 +592,19 @@ pub fn[E] Layer::merge_all(layers : ArrayView[Layer[E]]) -> Layer[E] {
     let mut merged = Context::empty()
     let mut combined_cause : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
     let mut has_failure = false
-    for s in slots {
+    let trigger = fail_fast_trigger.val
+    for idx, s in slots {
       match s {
         Some(ExitSuccess(ctx)) => merged = merged.merge(ctx)
+        // Siblings interrupted by the fail-fast above are not failures of their own.
+        Some(ExitFailure(cause)) if trigger >= 0 &&
+          idx != trigger &&
+          cause.is_interrupted_only() => has_failure = true
         Some(ExitFailure(cause)) => {
           has_failure = true
           combined_cause = combined_cause.combine(cause)
         }
+        None if trigger >= 0 => has_failure = true
         None => {
           has_failure = true
           combined_cause = combined_cause.append_reason(
@@ -613,7 +654,7 @@ pub fn[E, E2] Layer::or_else(
         let cfs = close_scope_protected(
           child_scope,
           @Concurrent.ExitStatus::Failed("layer or_else primary failed"),
-          5000,
+          0,
         )
         if cause.has_interrupt() {
           let mut int_cause : @Concurrent.Cause[E2] = @Concurrent.Cause::empty()

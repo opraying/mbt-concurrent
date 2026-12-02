@@ -64,7 +64,12 @@ async test "Effect v4 Logger: batched periodic TaskGroup timer and Scope finaliz
       group~,
     )
     logger.info("t1")
-    @async.sleep(35)
+    // wait for the 15ms periodic flush; poll so a loaded machine cannot race it
+    let mut waited = 0
+    while batches.is_empty() && waited < 2000 {
+      @async.sleep(5)
+      waited = waited + 5
+    }
     assert_eq(batches, [["t1"]])
     logger.info("t2")
     let cfs = scope.close_sequential(

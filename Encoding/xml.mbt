@@ -166,6 +166,32 @@ fn xml_is_valid_name(name : String) -> Bool {
 }
 
 ///|
+/// XML 1.0 `Char` production: #x9 | #xA | #xD | [#x20-#xD7FF] |
+/// [#xE000-#xFFFD] | [#x10000-#x10FFFF].
+fn xml_is_char(code : Int32) -> Bool {
+  code == 0x9 ||
+  code == 0xA ||
+  code == 0xD ||
+  (code >= 0x20 && code <= 0xD7FF) ||
+  (code >= 0xE000 && code <= 0xFFFD) ||
+  (code >= 0x10000 && code <= 0x10FFFF)
+}
+
+///|
+fn xml_check_chars(s : String, what : String) -> Unit raise XmlError {
+  for ch in s {
+    if !xml_is_char(ch.to_int()) {
+      raise XmlError(
+        kind=InvalidEvent,
+        message="Character U+\{ch.to_int().to_string(radix=16)} is not allowed in XML \{what}",
+        line=None,
+        column=None,
+      )
+    }
+  }
+}
+
+///|
 fn xml_escape_text(text : String) -> String {
   let buf = StringBuilder()
   for ch in text {
@@ -173,6 +199,8 @@ fn xml_escape_text(text : String) -> String {
       '&' => buf.write_string("&amp;")
       '<' => buf.write_string("&lt;")
       '>' => buf.write_string("&gt;")
+      // A literal CR would be normalized to LF by parsers.
+      '\r' => buf.write_string("&#13;")
       _ => buf.write_char(ch)
     }
   }
@@ -285,7 +313,7 @@ fn xml_unescape_entities(
             )
         }
       }
-      if code <= 0 || code > 0x10FFFF {
+      if !xml_is_char(code) {
         raise XmlError(
           kind=Syntax,
           message="Invalid XML character code point \{code}",
@@ -304,17 +332,26 @@ fn xml_unescape_entities(
           )
       }
     } else if ent.has_prefix("#") {
+      // CharRef ::= '&#' [0-9]+ ';' (no sign, radix prefix or underscores).
       let dec_str = ent[1:].to_owned()
-      let code = @string.parse_int(dec_str) catch {
-        _ =>
-          raise XmlError(
-            kind=Syntax,
-            message="Invalid numeric character reference '&#\{dec_str};'",
-            line=Some(line),
-            column=Some(col),
-          )
+      let mut code = 0
+      let mut valid = !dec_str.is_empty()
+      for dch in dec_str {
+        if dch < '0' || dch > '9' || code > 0x10FFFF {
+          valid = false
+          break
+        }
+        code = code * 10 + (dch.to_int() - '0'.to_int())
       }
-      if code <= 0 || code > 0x10FFFF {
+      if !valid {
+        raise XmlError(
+          kind=Syntax,
+          message="Invalid numeric character reference '&#\{dec_str};'",
+          line=Some(line),
+          column=Some(col),
+        )
+      }
+      if !xml_is_char(code) {
         raise XmlError(
           kind=Syntax,
           message="Invalid XML character code point \{code}",
@@ -435,7 +472,18 @@ fn XmlParser::read_attr_value(self : XmlParser) -> String raise XmlError {
     if ch == '<' {
       raise self.err(Syntax, "Unescaped '<' inside XML attribute value")
     }
-    buf.write_char(ch)
+    // Attribute-value normalization: literal line breaks and tabs become
+    // spaces (character references such as `&#10;` are kept).
+    if ch == '\r' {
+      if self.pos < self.len && self.chars[self.pos] == '\n' {
+        let _ = self.advance()
+      }
+      buf.write_char(' ')
+    } else if ch == '\n' || ch == '\t' {
+      buf.write_char(' ')
+    } else {
+      buf.write_char(ch)
+    }
   }
   raise self.err(Syntax, "Unterminated XML attribute value")
 }
@@ -478,6 +526,26 @@ fn XmlParser::parse_attributes(
 
 ///|
 fn XmlParser::parse_all(self : XmlParser) -> Array[XmlEvent] raise XmlError {
+  // Reject characters outside the XML 1.0 `Char` production up front.
+  let mut line = 1
+  let mut col = 1
+  for i in self.pos..<self.len {
+    let ch = self.chars[i]
+    if !xml_is_char(ch.to_int()) {
+      raise XmlError(
+        kind=Syntax,
+        message="Character U+\{ch.to_int().to_string(radix=16)} is not allowed in XML",
+        line=Some(line),
+        column=Some(col),
+      )
+    }
+    if ch == '\n' {
+      line += 1
+      col = 1
+    } else {
+      col += 1
+    }
+  }
   let events : Array[XmlEvent] = []
   let stack : Array[String] = []
   let mut root_seen = false
@@ -652,9 +720,19 @@ fn XmlParser::parse_all(self : XmlParser) -> Array[XmlEvent] raise XmlError {
       // Skip optional internal subset [...] until '>'.
       let mut bracket_depth = 0
       let mut closed = false
+      let mut quote : Char? = None
       while self.pos < self.len {
         let ch = self.advance()
-        if ch == '[' {
+        // Quoted literals in the internal subset may contain ']' and '>'.
+        if quote is Some(q) {
+          if ch == q {
+            quote = None
+          }
+          continue
+        }
+        if bracket_depth > 0 && (ch == '"' || ch == '\'') {
+          quote = Some(ch)
+        } else if ch == '[' {
           bracket_depth += 1
         } else if ch == ']' && bracket_depth > 0 {
           bracket_depth -= 1
@@ -875,6 +953,22 @@ pub fn Xml::to_events(node : XmlNode) -> Array[XmlEvent] {
 }
 
 ///|
+fn xml_quote_literal(s : String) -> String raise XmlError {
+  if !s.contains("\"") {
+    "\"\{s}\""
+  } else if !s.contains("'") {
+    "'\{s}'"
+  } else {
+    raise XmlError(
+      kind=InvalidEvent,
+      message="DOCTYPE system id cannot contain both quote characters",
+      line=None,
+      column=None,
+    )
+  }
+}
+
+///|
 fn xml_render_event(ev : XmlEvent) -> String raise XmlError {
   let buf = StringBuilder()
   match ev {
@@ -902,9 +996,19 @@ fn xml_render_event(ev : XmlEvent) -> String raise XmlError {
       }
       buf.write_string("<!DOCTYPE \{name}")
       match (public_id, system_id) {
-        (Some(pub_id), Some(sys_id)) =>
-          buf.write_string(" PUBLIC \"\{pub_id}\" \"\{sys_id}\"")
-        (None, Some(sys_id)) => buf.write_string(" SYSTEM \"\{sys_id}\"")
+        (Some(pub_id), Some(sys_id)) => {
+          if pub_id.contains("\"") {
+            raise XmlError(
+              kind=InvalidEvent,
+              message="Invalid DOCTYPE public id",
+              line=None,
+              column=None,
+            )
+          }
+          buf.write_string(" PUBLIC \"\{pub_id}\" \{xml_quote_literal(sys_id)}")
+        }
+        (None, Some(sys_id)) =>
+          buf.write_string(" SYSTEM \{xml_quote_literal(sys_id)}")
         _ => ()
       }
       buf.write_char('>')
@@ -930,6 +1034,7 @@ fn xml_render_event(ev : XmlEvent) -> String raise XmlError {
             column=None,
           )
         }
+        xml_check_chars(v, "attribute values")
         buf.write_char(' ')
         buf.write_string(k)
         buf.write_string("=\"")
@@ -949,8 +1054,12 @@ fn xml_render_event(ev : XmlEvent) -> String raise XmlError {
       }
       buf.write_string("</\{name}>")
     }
-    Text(t) => buf.write_string(xml_escape_text(t))
+    Text(t) => {
+      xml_check_chars(t, "text")
+      buf.write_string(xml_escape_text(t))
+    }
     Comment(c) => {
+      xml_check_chars(c, "comments")
       if c.contains("--") || c.has_suffix("-") {
         raise XmlError(
           kind=InvalidEvent,
@@ -970,6 +1079,17 @@ fn xml_render_event(ev : XmlEvent) -> String raise XmlError {
           column=None,
         )
       }
+      xml_check_chars(data, "processing instructions")
+      // The data must not close the instruction early, and `xml` is reserved
+      // for the declaration.
+      if data.contains("?>") || target.to_lower() == "xml" {
+        raise XmlError(
+          kind=InvalidEvent,
+          message="Invalid processing instruction '\{target}'",
+          line=None,
+          column=None,
+        )
+      }
       if data.is_empty() {
         buf.write_string("<?\{target}?>")
       } else {
@@ -982,12 +1102,40 @@ fn xml_render_event(ev : XmlEvent) -> String raise XmlError {
 
 ///|
 /// Synchronously serialize a sequence of `XmlEvent`s into well-formed XML text.
+/// Raises `XmlErrorKind::InvalidEvent` for invalid names, characters, comments,
+/// or processing instructions, and for end tags that do not match the open
+/// start tags (fragments with several top-level elements are allowed, but every
+/// element must be closed).
 pub fn Xml::stringify_events(
   events : ArrayView[XmlEvent],
 ) -> String raise XmlError {
   let buf = StringBuilder()
+  let open : Array[String] = []
   for ev in events {
+    match ev {
+      StartElement(name~, ..) => open.push(name)
+      EndElement(name~) =>
+        match open.pop() {
+          Some(expected) if expected == name => ()
+          _ =>
+            raise XmlError(
+              kind=InvalidEvent,
+              message="Unbalanced XML end tag </\{name}>",
+              line=None,
+              column=None,
+            )
+        }
+      _ => ()
+    }
     buf.write_string(xml_render_event(ev))
+  }
+  if open.last() is Some(name) {
+    raise XmlError(
+      kind=InvalidEvent,
+      message="Unclosed XML element <\{name}>",
+      line=None,
+      column=None,
+    )
   }
   buf.to_string()
 }

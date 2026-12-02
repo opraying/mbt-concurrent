@@ -849,6 +849,9 @@ pub fn[A] Prompt::multi_select(
                   } else {
                     let values : Array[A] = Array(capacity=count)
                     let titles : Array[String] = Array(capacity=count)
+                    // Effect returns the selection in choice order, not in the
+                    // order the indices were typed
+                    picked_indices.sort()
                     for idx in picked_indices {
                       values.push(saved[idx].value)
                       titles.push(saved[idx].title)

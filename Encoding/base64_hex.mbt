@@ -47,6 +47,48 @@ fn is_url_base64_char(ch : Char) -> Bool {
 }
 
 ///|
+fn std_base64_value(ch : Char) -> Int32 {
+  if ch >= 'A' && ch <= 'Z' {
+    ch.to_int() - 'A'.to_int()
+  } else if ch >= 'a' && ch <= 'z' {
+    ch.to_int() - 'a'.to_int() + 26
+  } else if ch >= '0' && ch <= '9' {
+    ch.to_int() - '0'.to_int() + 52
+  } else if ch == '+' {
+    62
+  } else {
+    63
+  }
+}
+
+///|
+/// Clear the unused low bits of the last sextet of a validated, padded,
+/// standard-alphabet Base64 string. Effect's decoders (and the default
+/// `loose` mode of `Uint8Array.fromBase64`) ignore those bits, so `"QR=="`
+/// decodes like `"QQ=="`; the core decoder rejects them.
+fn base64_clear_trailing_bits(padded : String) -> String {
+  let len = padded.length()
+  if len < 4 || padded.at(len - 1) != ('=' : Char).to_int().to_uint16() {
+    return padded
+  }
+  let (idx, mask) = if padded.at(len - 2) == ('=' : Char).to_int().to_uint16() {
+    (len - 3, 0x30)
+  } else {
+    (len - 2, 0x3C)
+  }
+  let ch = padded.get_char(idx).unwrap_or('A')
+  let value = std_base64_value(ch)
+  let canonical = value & mask
+  if canonical == value {
+    return padded
+  }
+  let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  padded[:idx].to_owned() +
+  alphabet.get_char(canonical).unwrap_or('A').to_string() +
+  padded[idx + 1:].to_owned()
+}
+
+///|
 fn utf8_decode_or_encoding_err(
   bytes : BytesView,
   module_name : String,
@@ -82,6 +124,8 @@ pub fn Base64::encode_unpadded_string(text : StringView) -> String {
 
 ///|
 /// Decode a standard padded RFC 4648 Base64 string (ignoring CR/LF) into bytes.
+/// Like Effect, the unused low bits of the last character are ignored, so
+/// `"QR=="` decodes like `"QQ=="`.
 pub fn Base64::decode(input : StringView) -> Bytes raise EncodingError {
   let stripped = strip_crlf(input)
   let chars = stripped.to_array()
@@ -114,7 +158,7 @@ pub fn Base64::decode(input : StringView) -> Bytes raise EncodingError {
       )
     }
   }
-  @base64.decode(stripped) catch {
+  @base64.decode(base64_clear_trailing_bits(stripped)) catch {
     _ =>
       raise EncodingError::decode(module_name="Base64", "Invalid Base64 input")
   }
@@ -122,7 +166,8 @@ pub fn Base64::decode(input : StringView) -> Bytes raise EncodingError {
 
 ///|
 /// Decode a Base64 string leniently: accepts standard or URL-safe alphabets,
-/// optional padding, and embedded ASCII whitespace.
+/// optional padding, and embedded ASCII whitespace. Unused low bits of the
+/// last character are ignored, as in `Base64::decode`.
 pub fn Base64::decode_lenient(input : StringView) -> Bytes raise EncodingError {
   let buf = StringBuilder()
   let mut count = 0
@@ -189,7 +234,7 @@ pub fn Base64::decode_lenient(input : StringView) -> Bytes raise EncodingError {
   } else if rem == 3 {
     buf.write_char('=')
   }
-  let normalized = buf.to_string()
+  let normalized = base64_clear_trailing_bits(buf.to_string())
   @base64.decode(normalized) catch {
     _ =>
       raise EncodingError::decode(module_name="Base64", "Invalid Base64 input")
@@ -243,7 +288,8 @@ pub fn Base64Url::encode_padded_string(text : StringView) -> String {
 }
 
 ///|
-/// Decode a padded or unpadded URL-safe Base64 string into bytes.
+/// Decode a padded or unpadded URL-safe Base64 string into bytes. Unused low
+/// bits of the last character are ignored, as in `Base64::decode`.
 pub fn Base64Url::decode(input : StringView) -> Bytes raise EncodingError {
   let stripped = strip_crlf(input)
   let chars = stripped.to_array()
@@ -329,7 +375,7 @@ pub fn Base64Url::decode(input : StringView) -> Bytes raise EncodingError {
   } else if rem == 3 {
     buf.write_char('=')
   }
-  @base64.decode(buf.to_string()) catch {
+  @base64.decode(base64_clear_trailing_bits(buf.to_string())) catch {
     _ =>
       raise EncodingError::decode(
         module_name="Base64Url",

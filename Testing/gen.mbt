@@ -238,11 +238,13 @@ fn shrink_int64_toward(target : Int64, current : Int64) -> ShrinkTree[Int64] {
 }
 
 ///|
-/// Generate an `Int32` in the inclusive range `[min_val, max_val]`, shrinking toward 0 (or `min_val`).
+/// Generate an `Int32` in the inclusive range `[min_val, max_val]` (bounds may be given in
+/// either order), shrinking toward 0 or, when 0 is outside the range, toward the bound
+/// closest to 0 (`min_val` for positive ranges, `max_val` for negative ones), like fast-check.
 pub fn Gen::int_between(min_val : Int32, max_val : Int32) -> Gen[Int32] {
   let lo = if min_val <= max_val { min_val } else { max_val }
   let hi = if min_val <= max_val { max_val } else { min_val }
-  let target = if lo <= 0 && hi >= 0 { 0 } else { lo }
+  let target = if lo <= 0 && hi >= 0 { 0 } else if hi < 0 { hi } else { lo }
   {
     run_: (rng, _size) => {
       let span = hi.to_int64() - lo.to_int64() + 1L
@@ -258,11 +260,13 @@ pub fn Gen::int_between(min_val : Int32, max_val : Int32) -> Gen[Int32] {
 }
 
 ///|
-/// Generate an `Int64` in the inclusive range `[min_val, max_val]`, shrinking toward 0 (or `min_val`).
+/// Generate an `Int64` in the inclusive range `[min_val, max_val]` (bounds may be given in
+/// either order), shrinking toward 0 or, when 0 is outside the range, toward the bound
+/// closest to 0 (`min_val` for positive ranges, `max_val` for negative ones), like fast-check.
 pub fn Gen::int64_between(min_val : Int64, max_val : Int64) -> Gen[Int64] {
   let lo = if min_val <= max_val { min_val } else { max_val }
   let hi = if min_val <= max_val { max_val } else { min_val }
-  let target = if lo <= 0L && hi >= 0L { 0L } else { lo }
+  let target = if lo <= 0L && hi >= 0L { 0L } else if hi < 0L { hi } else { lo }
   {
     run_: (rng, _size) => {
       let v = if lo == hi {
@@ -721,9 +725,38 @@ pub fn[A, B] Gen::filter_map(
 }
 
 ///|
-/// Combine two independent generators into a tuple `(A, B)` with joint shrinking.
+/// Product of two shrink trees: shrinking either side keeps the other side shrinkable,
+/// unlike a monadic bind, which freezes the first component once the second shrinks.
+fn[A, B] shrink_tree_zip(
+  left : ShrinkTree[A],
+  right : ShrinkTree[B],
+) -> ShrinkTree[(A, B)] {
+  ShrinkTree::make((left.value(), right.value()), () => {
+    let out : Array[ShrinkTree[(A, B)]] = []
+    for l in left.shrinks() {
+      out.push(shrink_tree_zip(l, right))
+    }
+    for r in right.shrinks() {
+      out.push(shrink_tree_zip(left, r))
+    }
+    out
+  })
+}
+
+///|
+/// Combine two independent generators into a tuple `(A, B)` with joint shrinking: the
+/// shrink tree is the product of both trees, so after the second component shrinks the
+/// first can still shrink further. Draws exactly the same values as
+/// `self.flat_map(a => other.map(b => (a, b)))` for a given seed.
 pub fn[A, B] Gen::zip(self : Gen[A], other : Gen[B]) -> Gen[(A, B)] {
-  self.flat_map(a => other.map(b => (a, b)))
+  {
+    run_: (rng, size) => {
+      let seed_next = rng.next_u64()
+      let left = (self.run_)(rng, size)
+      let right = (other.run_)(@Concurrent.SimRng::make(seed_next), size)
+      shrink_tree_zip(left, right)
+    },
+  }
 }
 
 ///|

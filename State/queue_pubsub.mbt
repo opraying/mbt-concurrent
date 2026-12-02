@@ -213,6 +213,7 @@ pub struct Enqueue[A, E] {
   priv capacity_fn : () -> Int32?
   priv is_empty_fn : () -> Bool
   priv is_full_fn : () -> Bool
+  priv is_open_fn : () -> Bool
 }
 
 ///|
@@ -300,6 +301,7 @@ pub fn[A, E] Queue::as_enqueue(self : Queue[A, E]) -> Enqueue[A, E] {
     capacity_fn: () => self.capacity(),
     is_empty_fn: () => self.is_empty(),
     is_full_fn: () => self.is_full(),
+    is_open_fn: () => self.is_open(),
   }
 }
 
@@ -476,6 +478,14 @@ pub fn[A, E] Queue::is_shutdown(self : Queue[A, E]) -> Bool {
 /// Return `true` when this queue is done (ended and drained, failed and drained, or shut down).
 pub fn[A, E] Queue::is_done(self : Queue[A, E]) -> Bool {
   self.state is Closed(_)
+}
+
+///|
+/// Return `true` while this queue still accepts offers, i.e. it has not been ended,
+/// failed, interrupted or shut down. Lets a producer tell a `Dropping` rejection
+/// (`offer` returns `false` while the queue is still open) from a closed queue.
+pub fn[A, E] Queue::is_open(self : Queue[A, E]) -> Bool {
+  self.state is Open
 }
 
 ///|
@@ -1124,6 +1134,7 @@ pub fn[A, B, E] Enqueue::contramap(
     capacity_fn: self.capacity_fn,
     is_empty_fn: self.is_empty_fn,
     is_full_fn: self.is_full_fn,
+    is_open_fn: self.is_open_fn,
   }
 }
 
@@ -1214,6 +1225,12 @@ pub fn[A, E] Enqueue::is_empty(self : Enqueue[A, E]) -> Bool {
 /// Return `true` when the underlying queue is full.
 pub fn[A, E] Enqueue::is_full(self : Enqueue[A, E]) -> Bool {
   (self.is_full_fn)()
+}
+
+///|
+/// Return `true` while the underlying queue still accepts offers (see `Queue::is_open`).
+pub fn[A, E] Enqueue::is_open(self : Enqueue[A, E]) -> Bool {
+  (self.is_open_fn)()
 }
 
 // --- Dequeue[A, E] capability methods ---
@@ -1821,6 +1838,14 @@ pub fn[A] BackpressurePubSub::pending_publishers(
 /// Return `true` when this `BackpressurePubSub[A]` has been shut down.
 pub fn[A] BackpressurePubSub::is_shutdown(self : BackpressurePubSub[A]) -> Bool {
   self.closed
+}
+
+///|
+/// Return `true` while this `BackpressurePubSub[A]` still accepts publishes, i.e. it
+/// has been neither ended nor shut down. Lets a publisher tell a `Dropping` rejection
+/// (`publish` returns `false` while the hub is still open) from a closed hub.
+pub fn[A] BackpressurePubSub::is_open(self : BackpressurePubSub[A]) -> Bool {
+  !self.closed && self.ended_value is None
 }
 
 ///|

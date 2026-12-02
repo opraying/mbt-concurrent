@@ -22,6 +22,20 @@ fn strip_query_and_hash(url : String) -> String {
 }
 
 ///|
+fn collapse_leading_slashes(path : String) -> String {
+  let chars = path.to_array()
+  let mut start = 0
+  while start < chars.length() && chars[start] == '/' {
+    start = start + 1
+  }
+  if start <= 1 {
+    path
+  } else {
+    "/" + slice_chars(chars, start, chars.length())
+  }
+}
+
+///|
 fn resolve_static_file_path(
   path_service : @Platform.Path,
   resolved_root : String,
@@ -476,7 +490,11 @@ pub fn HttpStaticServer::make(
                     strip_query_and_hash(request.original_url).length(),
                     request.original_url.length(),
                   )
-                  let orig_path = strip_query_and_hash(request.original_url)
+                  // Collapse leading slashes so "//evil.example/dir" cannot
+                  // become a protocol-relative open redirect.
+                  let orig_path = collapse_leading_slashes(
+                    strip_query_and_hash(request.original_url),
+                  )
                   Success(
                     HttpServerResponse::redirect(
                       "\{orig_path}/\{suffix}",

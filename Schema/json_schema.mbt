@@ -65,9 +65,17 @@ fn JsBuilder::find_active(self : JsBuilder, cell : SuspendCell) -> String? {
 }
 
 ///|
+/// Local `$ref` to the `$defs` entry `name`: the key is JSON-Pointer escaped
+/// (`~` → `~0`, `/` → `~1`) and percent-encoded for a URI fragment, as Effect's
+/// `formatUriFragmentToken` does, so identifiers such as `"a/b c"` stay resolvable.
+fn defs_ref(name : String) -> String {
+  "#/$defs/" + @Data.JsonPointer::format_uri_fragment_token(name)
+}
+
+///|
 fn ref_json(name : String) -> Json {
   let obj : Map[String, Json] = Map([])
-  obj["$ref"] = Json::string("#/$defs/\{name}")
+  obj["$ref"] = Json::string(defs_ref(name))
   Json::object(obj)
 }
 
@@ -147,7 +155,7 @@ fn apply_checks(
 ///|
 fn ref_json_with_site(name : String, node : Node, target_ast : Ast) -> Json {
   let obj : Map[String, Json] = Map([])
-  obj["$ref"] = Json::string("#/$defs/\{name}")
+  obj["$ref"] = Json::string(defs_ref(name))
   apply_checks(obj, target_ast, node.checks)
   apply_annotations(obj, node.ann)
   Json::object(obj)
@@ -163,7 +171,7 @@ fn ref_json_with_site_diff(
   apply_checks(site, node.ast, node.checks)
   apply_annotations(site, node.ann)
   let obj : Map[String, Json] = Map([])
-  obj["$ref"] = Json::string("#/$defs/\{name}")
+  obj["$ref"] = Json::string(defs_ref(name))
   match def_json {
     Some(Object(def_map)) =>
       for k, v in site {

@@ -176,6 +176,15 @@ pub async fn[A, E] Bulkhead::with_bulkhead(
         )
       }
     }
+    // A cancel that raced with the slot grant can be swallowed by the
+    // condition-variable wakeup; honour it before starting `action` and hand
+    // the slot on instead of running work the caller already abandoned.
+    if @async.is_being_cancelled() {
+      self.release_slot()
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("Bulkhead::with_bulkhead cancelled while queued"),
+      )
+    }
   }
   let res : @Concurrent.Outcome[A, E]? = @async.handle_cancellation(() => {
     action()

@@ -163,6 +163,16 @@ fn map_core_zip_error(err : @zip.ZipError) -> ZipError {
 }
 
 ///|
+/// Map an error raised by the core streaming `Writer` to a `ZipError`,
+/// keeping the specific kind of core ZIP errors.
+fn zip_writer_error(err : Error) -> ZipError {
+  match err {
+    @zip.ZipError(_) as e => map_core_zip_error(e)
+    _ => ZipError(kind=InvalidData, message="\{err}")
+  }
+}
+
+///|
 /// Create a file `ZipEntry` from in-memory bytes.
 pub fn Zip::file(
   path : String,
@@ -277,8 +287,31 @@ pub fn Zip::encode_bytes(
 
 ///|
 /// Synchronously decode ZIP archive bytes via `moonbitlang/core/archive/zip` into `ZipEntry` values.
+///
+/// CRC-32 and sizes are verified; the core reader's default limits apply (see
+/// `Zip::decode_bytes_limited` for stricter ones).
 pub fn Zip::decode_bytes(bytes : BytesView) -> Array[ZipEntry] raise ZipError {
-  let archive = @zip.read_all(bytes) catch {
+  Zip::decode_bytes_limited(bytes)
+}
+
+///|
+/// Decode ZIP archive bytes like `Zip::decode_bytes` with explicit limits
+/// that guard against ZIP bombs (each defaults to the core reader's limit):
+/// `max_entries` caps the number of entries, `max_entry_size` the
+/// uncompressed size of one entry, and `max_total_size` the total
+/// uncompressed size. Exceeding one raises `ZipErrorKind::LimitExceeded`.
+pub fn Zip::decode_bytes_limited(
+  bytes : BytesView,
+  max_entries? : Int32,
+  max_entry_size? : Int32,
+  max_total_size? : Int32,
+) -> Array[ZipEntry] raise ZipError {
+  let limits = @zip.ReadLimits(
+    max_entries?,
+    max_entry_uncompressed_bytes?=max_entry_size,
+    max_total_uncompressed_bytes?=max_total_size,
+  )
+  let archive = @zip.read_all(bytes, limits~) catch {
     err => raise map_core_zip_error(err)
   }
   let out : Array[ZipEntry] = []
@@ -359,11 +392,7 @@ pub fn Zip::encode(
                 let _ = writer.add(entry.header.path, bytes, compression=comp) catch {
                   err => {
                     finished = true
-                    return Halt(
-                      @Concurrent.Cause::fail(
-                        ZipError(kind=InvalidData, message="\{err}"),
-                      ),
-                    )
+                    return Halt(@Concurrent.Cause::fail(zip_writer_error(err)))
                   }
                 }
               }
@@ -393,9 +422,7 @@ pub fn Zip::encode(
                       err => {
                         finished = true
                         return Halt(
-                          @Concurrent.Cause::fail(
-                            ZipError(kind=InvalidData, message="\{err}"),
-                          ),
+                          @Concurrent.Cause::fail(zip_writer_error(err)),
                         )
                       }
                     }
@@ -418,12 +445,7 @@ pub fn Zip::encode(
         Done(_) => {
           finished = true
           let _ = writer.finish() catch {
-            err =>
-              return Halt(
-                @Concurrent.Cause::fail(
-                  ZipError(kind=InvalidData, message="\{err}"),
-                ),
-              )
+            err => return Halt(@Concurrent.Cause::fail(zip_writer_error(err)))
           }
           let tail = pending.to_bytes()
           pending.reset()
@@ -444,6 +466,9 @@ pub fn Zip::encode(
 
 ///|
 /// Create a streaming `Channel` that decodes ZIP archive byte chunks into `ZipEntry` values.
+///
+/// The central directory sits at the end of a ZIP file, so the whole archive
+/// is buffered until the input ends. Use `Zip::decode_limited` to bound it.
 pub fn Zip::decode() -> @Stream.Channel[
   ZipEntry,
   Bytes,
@@ -452,6 +477,20 @@ pub fn Zip::decode() -> @Stream.Channel[
   Unit,
   Unit,
 ] {
+  Zip::decode_limited()
+}
+
+///|
+/// Streaming ZIP decoder like `Zip::decode` with limits: `max_archive_size`
+/// (bytes, default unlimited) fails the channel with
+/// `ZipErrorKind::LimitExceeded` as soon as more is buffered; the other limits
+/// are those of `Zip::decode_bytes_limited`.
+pub fn Zip::decode_limited(
+  max_archive_size? : Int32,
+  max_entries? : Int32,
+  max_entry_size? : Int32,
+  max_total_size? : Int32,
+) -> @Stream.Channel[ZipEntry, Bytes, ZipError, ZipError, Unit, Unit] {
   @Stream.Channel::from_pull(fn(_scope, _group, upstream) {
     let acc = Buffer()
     let mut done = false
@@ -464,10 +503,26 @@ pub fn Zip::decode() -> @Stream.Channel[
           Emit(chunks) =>
             for b in chunks {
               acc.write_bytes(b)
+              if max_archive_size is Some(limit) && acc.length() > limit {
+                done = true
+                return Halt(
+                  @Concurrent.Cause::fail(
+                    ZipError(
+                      kind=LimitExceeded,
+                      message="ZIP archive exceeded max_archive_size of \{limit} bytes",
+                    ),
+                  ),
+                )
+              }
             }
           Done(_) => {
             done = true
-            let entries = Zip::decode_bytes(acc.to_bytes()) catch {
+            let entries = Zip::decode_bytes_limited(
+              acc.to_bytes(),
+              max_entries?,
+              max_entry_size?,
+              max_total_size?,
+            ) catch {
               err => return Halt(@Concurrent.Cause::fail(err))
             }
             if entries.is_empty() {

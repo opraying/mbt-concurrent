@@ -378,101 +378,493 @@ fn RootArrayScanner::end(
 }
 
 ///|
-fn resolve_pointer_array(
-  doc : @json.Json,
-  tokens : ArrayView[String],
-) -> Array[@json.Json] raise JsonArrayError {
-  let mut cur = doc
-  for tok in tokens {
-    match cur {
-      Object(map) =>
-        match map.get(tok) {
-          Some(next) => cur = next
-          None =>
-            raise JsonArrayError(
-              kind=Pointer,
-              message="JSON Pointer key '\{tok}' not found",
-              offset=None,
-            )
-        }
-      Array(arr) => {
-        let idx = @string.parse_int(tok) catch {
-          _ =>
-            raise JsonArrayError(
-              kind=Pointer,
-              message="Invalid array index '\{tok}' in JSON Pointer",
-              offset=None,
-            )
-        }
-        if idx < 0 || idx >= arr.length() {
-          raise JsonArrayError(
-            kind=Pointer,
-            message="JSON Pointer index \{idx} out of bounds",
-            offset=None,
-          )
-        }
-        cur = arr[idx]
-      }
-      _ =>
-        raise JsonArrayError(
-          kind=Pointer,
-          message="Cannot traverse through scalar at pointer token '\{tok}'",
-          offset=None,
-        )
+fn json_pointer_is_array_index(tok : String) -> Bool {
+  if tok.is_empty() || tok.length() > 10 {
+    return false
+  }
+  if tok.has_prefix("0") {
+    return tok.length() == 1
+  }
+  for ch in tok {
+    if ch < '0' || ch > '9' {
+      return false
     }
   }
-  match cur {
-    Array(arr) => arr
-    _ =>
-      raise JsonArrayError(
-        kind=Pointer,
-        message="Target value at JSON Pointer is not an array",
-        offset=None,
-      )
+  true
+}
+
+///|
+#derive(Eq)
+priv enum JsonPointerState {
+  Value
+  ObjectStart
+  ObjectKey
+  ObjectColon
+  ObjectValue
+  ObjectNext
+  ArrayStart
+  ArrayValue
+  ArrayNext
+  End
+}
+
+///|
+#derive(Eq)
+priv enum JsonPointerCapture {
+  NoCapture
+  Skip
+  Element
+  Key
+}
+
+///|
+priv struct JsonPointerFrame {
+  is_object : Bool
+  // Whether this is the selected array.
+  target : Bool
+  // Whether the pointer token for this container has been found.
+  mut found : Bool
+  mut index : Int32
+}
+
+///|
+/// Streaming scanner for a non-empty RFC 6901 pointer, ported from Effect's
+/// `JsonArray` scanner. It walks the containers along the pointer and the
+/// selected array; every other value is captured whole (bounded by
+/// `max_depth` and `max_element_size`) and validated with `@json.parse`:
+/// elements are emitted, keys are matched against the pointer, and the rest
+/// is discarded. Memory is bounded by the largest single value, not the
+/// document.
+priv struct JsonPointerScanner {
+  tokens : Array[String]
+  // The array index selected by each token, or -1 when it is not an index.
+  indices : Array[Int32]
+  max_depth : Int32
+  max_element_size : Int32
+  mut state : JsonPointerState
+  frames : Array[JsonPointerFrame]
+  mut key : String
+  mut started : Bool
+  // The offset of the start of the current chunk.
+  mut base : Int32
+  mut capture : JsonPointerCapture
+  mut start : Int32
+  buffer : StringBuilder
+  mut buffer_len : Int32
+  mut scalar : Bool
+  mut depth : Int32
+  mut in_string : Bool
+  mut escape : Bool
+}
+
+///|
+fn json_pointer_token_index(tok : String) -> Int32 {
+  if !json_pointer_is_array_index(tok) {
+    return -1
+  }
+  let mut acc = 0L
+  for ch in tok {
+    acc = acc * 10L + (ch.to_int() - '0'.to_int()).to_int64()
+  }
+  if acc > 2147483647L {
+    -1
+  } else {
+    acc.to_int()
   }
 }
 
 ///|
-fn json_array_check_doc_depth(
-  input : StringView,
+fn JsonPointerScanner::new(
+  tokens : Array[String],
   max_depth : Int32,
+  max_element_size : Int32,
+) -> JsonPointerScanner {
+  {
+    tokens,
+    indices: tokens.map(json_pointer_token_index),
+    max_depth,
+    max_element_size,
+    state: Value,
+    frames: [],
+    key: "",
+    started: false,
+    base: 0,
+    capture: NoCapture,
+    start: 0,
+    buffer: StringBuilder(),
+    buffer_len: 0,
+    scalar: false,
+    depth: 0,
+    in_string: false,
+    escape: false,
+  }
+}
+
+///|
+fn json_pointer_escape_token(tok : String) -> String {
+  tok.replace_all(old="~", new="~0").replace_all(old="/", new="~1")
+}
+
+///|
+fn JsonPointerScanner::prefix(
+  self : JsonPointerScanner,
+  length : Int32,
+  extra? : String,
+) -> String {
+  let buf = StringBuilder()
+  for i in 0..<length {
+    buf.write_char('/')
+    buf.write_string(json_pointer_escape_token(self.tokens[i]))
+  }
+  if extra is Some(tok) {
+    buf.write_char('/')
+    buf.write_string(json_pointer_escape_token(tok))
+  }
+  @json.Json::string(buf.to_string()).stringify()
+}
+
+///|
+/// Names the value being captured, for limit errors.
+fn JsonPointerScanner::subject(self : JsonPointerScanner) -> String {
+  match self.capture {
+    Element => "Element"
+    Key => "Key in \{self.prefix(self.frames.length() - 1)}"
+    _ => {
+      let depth = self.frames.length() - 1
+      let frame = self.frames[depth]
+      let token = if frame.is_object {
+        self.key
+      } else {
+        (frame.index - 1).to_string()
+      }
+      "Value outside the selected array at \{self.prefix(depth, extra=token)}"
+    }
+  }
+}
+
+///|
+fn json_value_start(ch : Char) -> Bool {
+  ch == '"' ||
+  ch == '[' ||
+  ch == '{' ||
+  ch == '-' ||
+  (ch >= '0' && ch <= '9') ||
+  ch == 'f' ||
+  ch == 'n' ||
+  ch == 't'
+}
+
+///|
+fn JsonPointerScanner::append(
+  self : JsonPointerScanner,
+  ch : Char,
 ) -> Unit raise JsonArrayError {
-  let mut depth = 0
-  let mut in_string = false
-  let mut escaped = false
-  let mut offset = 0
-  for ch in input {
-    if in_string {
-      if escaped {
-        escaped = false
-      } else if ch == '\\' {
-        escaped = true
-      } else if ch == '"' {
-        in_string = false
+  self.buffer.write_char(ch)
+  self.buffer_len += 1
+  if self.max_element_size > 0 && self.buffer_len > self.max_element_size {
+    raise JsonArrayError(
+      kind=Limit,
+      message="\{self.subject()} exceeded max_element_size of \{self.max_element_size}",
+      offset=Some(self.start),
+    )
+  }
+}
+
+///|
+fn JsonPointerScanner::fail_depth(self : JsonPointerScanner) -> JsonArrayError {
+  JsonArrayError(
+    kind=Limit,
+    message="\{self.subject()} exceeded max_depth of \{self.max_depth}",
+    offset=Some(self.start),
+  )
+}
+
+///|
+fn JsonPointerScanner::complete(
+  self : JsonPointerScanner,
+  out : Array[@json.Json],
+) -> Unit raise JsonArrayError {
+  let source = self.buffer.to_string()
+  self.buffer.reset()
+  self.buffer_len = 0
+  let mode = self.capture
+  self.capture = NoCapture
+  let value = @json.parse(source) catch {
+    err =>
+      raise JsonArrayError(
+        kind=Syntax,
+        message="Invalid JSON value: \{err}",
+        offset=Some(self.start),
+      )
+  }
+  match mode {
+    Element => out.push(value)
+    Key =>
+      self.key = match value {
+        String(s) => s
+        _ => ""
       }
-    } else if ch == '"' {
-      in_string = true
-      escaped = false
-    } else if ch == '[' || ch == '{' {
-      depth += 1
-      if max_depth >= 0 && depth > max_depth {
-        raise JsonArrayError(
-          kind=Limit,
-          message="JSON document exceeded max_depth of \{max_depth}",
-          offset=Some(offset),
-        )
+    _ => ()
+  }
+}
+
+///|
+/// Continue the captured value from `i`; returns the index after the value,
+/// or the chunk length when it continues into the next chunk.
+fn JsonPointerScanner::scan(
+  self : JsonPointerScanner,
+  chars : ArrayView[Char],
+  from : Int32,
+  out : Array[@json.Json],
+) -> Int32 raise JsonArrayError {
+  let n = chars.length()
+  let mut i = from
+  if self.scalar {
+    while i < n {
+      let c = chars[i]
+      if is_json_ws(c) || c == ',' || c == ']' || c == '}' {
+        self.complete(out)
+        return i
       }
-    } else if ch == ']' || ch == '}' {
-      if depth > 0 {
-        depth -= 1
+      self.append(c)
+      i += 1
+    }
+    return n
+  }
+  while i < n {
+    let c = chars[i]
+    self.append(c)
+    i += 1
+    if self.in_string {
+      if self.escape {
+        self.escape = false
+      } else if c == '\\' {
+        self.escape = true
+      } else if c == '"' {
+        self.in_string = false
+        if self.depth == 0 {
+          self.complete(out)
+          return i
+        }
+      }
+    } else if c == '"' {
+      self.in_string = true
+    } else if c == '[' || c == '{' {
+      self.depth += 1
+      if self.depth > self.max_depth {
+        raise self.fail_depth()
+      }
+    } else if c == ']' || c == '}' {
+      self.depth -= 1
+      if self.depth == 0 {
+        self.complete(out)
+        return i
       }
     }
-    offset += 1
+  }
+  n
+}
+
+///|
+/// Start capturing the value that begins at `i`.
+fn JsonPointerScanner::begin(
+  self : JsonPointerScanner,
+  mode : JsonPointerCapture,
+  chars : ArrayView[Char],
+  i : Int32,
+  out : Array[@json.Json],
+) -> Int32 raise JsonArrayError {
+  let c = chars[i]
+  self.capture = mode
+  self.start = self.base + i
+  self.in_string = c == '"'
+  self.escape = false
+  self.depth = if c == '[' || c == '{' { 1 } else { 0 }
+  self.scalar = !self.in_string && self.depth == 0
+  if self.depth > self.max_depth {
+    raise self.fail_depth()
+  }
+  if self.scalar {
+    return self.scan(chars, i, out)
+  }
+  self.append(c)
+  self.scan(chars, i + 1, out)
+}
+
+///|
+fn JsonPointerScanner::close(
+  self : JsonPointerScanner,
+  i : Int32,
+) -> Int32 raise JsonArrayError {
+  guard self.frames.pop() is Some(frame) else { return i + 1 }
+  if !frame.target && !frame.found {
+    raise JsonArrayError(
+      kind=Pointer,
+      message="No value at \{self.prefix(self.frames.length() + 1)}",
+      offset=Some(self.base + i),
+    )
+  }
+  self.state = match self.frames.last() {
+    None => End
+    Some(parent) => if parent.is_object { ObjectNext } else { ArrayNext }
+  }
+  i + 1
+}
+
+///|
+/// Handle one structural character and return the next index.
+fn JsonPointerScanner::step(
+  self : JsonPointerScanner,
+  chars : ArrayView[Char],
+  i : Int32,
+  c : Char,
+  out : Array[@json.Json],
+) -> Int32 raise JsonArrayError {
+  let depth = self.frames.length()
+  match self.state {
+    Value => {
+      let target = depth == self.tokens.length()
+      if c == '[' || (c == '{' && !target) {
+        self.frames.push({
+          is_object: c == '{',
+          target,
+          found: false,
+          index: 0,
+        })
+        self.state = if c == '{' { ObjectStart } else { ArrayStart }
+        return i + 1
+      }
+      if json_value_start(c) {
+        let expected = if target { "an array" } else { "an object or array" }
+        raise JsonArrayError(
+          kind=Pointer,
+          message="Expected \{expected} at \{self.prefix(depth)}",
+          offset=Some(self.base + i),
+        )
+      }
+    }
+    ObjectStart | ObjectKey => {
+      if c == '"' {
+        self.state = ObjectColon
+        return self.begin(Key, chars, i, out)
+      }
+      if c == '}' && self.state == ObjectStart {
+        return self.close(i)
+      }
+    }
+    ObjectColon =>
+      if c == ':' {
+        let frame = self.frames[depth - 1]
+        if self.key == self.tokens[depth - 1] {
+          if frame.found {
+            raise JsonArrayError(
+              kind=Pointer,
+              message="Duplicate key \{@json.Json::string(self.key).stringify()} along the pointer",
+              offset=Some(self.base + i),
+            )
+          }
+          frame.found = true
+          self.state = Value
+        } else {
+          self.state = ObjectValue
+        }
+        return i + 1
+      }
+    ObjectValue =>
+      if json_value_start(c) {
+        self.state = ObjectNext
+        return self.begin(Skip, chars, i, out)
+      }
+    ObjectNext | ArrayNext => {
+      let is_object = self.state == ObjectNext
+      if c == ',' {
+        self.state = if is_object { ObjectKey } else { ArrayValue }
+        return i + 1
+      }
+      if c == (if is_object { '}' } else { ']' }) {
+        return self.close(i)
+      }
+    }
+    ArrayStart | ArrayValue => {
+      if c == ']' && self.state == ArrayStart {
+        return self.close(i)
+      }
+      if json_value_start(c) {
+        let frame = self.frames[depth - 1]
+        self.state = ArrayNext
+        if frame.target {
+          return self.begin(Element, chars, i, out)
+        }
+        let index = frame.index
+        frame.index += 1
+        if index == self.indices[depth - 1] {
+          frame.found = true
+          self.state = Value
+          return i
+        }
+        return self.begin(Skip, chars, i, out)
+      }
+    }
+    End => ()
+  }
+  let message = if self.state == End {
+    "Unexpected content after the document"
+  } else {
+    "Unexpected character '\{c}'"
+  }
+  raise JsonArrayError(kind=Syntax, message~, offset=Some(self.base + i))
+}
+
+///|
+fn JsonPointerScanner::feed(
+  self : JsonPointerScanner,
+  chunk : StringView,
+) -> Array[@json.Json] raise JsonArrayError {
+  let out : Array[@json.Json] = []
+  let chars = chunk.to_array()
+  let n = chars.length()
+  let mut i = 0
+  if !self.started && n > 0 {
+    self.started = true
+    if chars[0] == '\u{feff}' {
+      i = 1
+    }
+  }
+  if self.capture != NoCapture {
+    i = self.scan(chars[:], i, out)
+  }
+  while i < n {
+    let c = chars[i]
+    i = if is_json_ws(c) { i + 1 } else { self.step(chars[:], i, c, out) }
+  }
+  self.base += n
+  out
+}
+
+///|
+fn JsonPointerScanner::end(
+  self : JsonPointerScanner,
+) -> Unit raise JsonArrayError {
+  if self.state != End || self.capture != NoCapture {
+    raise JsonArrayError(
+      kind=Syntax,
+      message="Unexpected end of input while reading JSON document",
+      offset=Some(self.base),
+    )
   }
 }
 
 ///|
 /// Synchronously decode a JSON array (or nested array located by RFC 6901 `pointer`) from a string.
+///
+/// Limits, as in Effect's `JsonArray`: `max_depth` bounds the nesting of
+/// arrays and objects inside one value (an array or object element has depth
+/// 1), and `max_element_size` (`<= 0` disables it) bounds the length of one
+/// value. With a `pointer`, the containers along the pointer are walked
+/// without buffering, and both limits also apply to every value outside the
+/// selected array (and to object keys), which are validated and discarded.
+/// `Pointer` errors report a missing target, a target that is not an array, a
+/// scalar along the pointer, or a key repeated along the pointer.
 pub fn JsonArray::parse_string(
   input : StringView,
   pointer~ : String = "",
@@ -486,16 +878,10 @@ pub fn JsonArray::parse_string(
     let _ = scanner.end()
     items
   } else {
-    json_array_check_doc_depth(input, max_depth)
-    let doc = @json.parse(input) catch {
-      err =>
-        raise JsonArrayError(
-          kind=Syntax,
-          message="Invalid JSON document: \{err}",
-          offset=None,
-        )
-    }
-    resolve_pointer_array(doc, tokens)
+    let scanner = JsonPointerScanner::new(tokens, max_depth, max_element_size)
+    let items = scanner.feed(input)
+    scanner.end()
+    items
   }
 }
 
@@ -516,6 +902,12 @@ pub fn JsonArray::stringify(values : ArrayView[@json.Json]) -> String {
 
 ///|
 /// Create a streaming `Channel` that decodes JSON array string chunks into `@json.Json` elements.
+///
+/// Each output chunk holds the elements completed by one input chunk, also
+/// when a `pointer` selects a nested array: memory stays bounded by the
+/// largest single value rather than the whole document. See
+/// `JsonArray::parse_string` for the `max_depth` and `max_element_size`
+/// limits and pointer errors.
 pub fn JsonArray::decode_string(
   pointer~ : String = "",
   max_depth~ : Int32 = 1000,
@@ -530,7 +922,7 @@ pub fn JsonArray::decode_string(
 ] {
   @Stream.Channel::from_pull(fn(_scope, _group, upstream) {
     let scanner = RootArrayScanner::new(max_depth, max_element_size)
-    let full_buf = StringBuilder()
+    let mut pointer_scanner : JsonPointerScanner? = None
     let mut done = false
     async fn() -> @Stream.ChannelStep[@json.Json, JsonArrayError, Unit] noraise {
       if done {
@@ -562,8 +954,30 @@ pub fn JsonArray::decode_string(
                 return Emit(out)
               }
             } else {
+              let ps = match pointer_scanner {
+                Some(ps) => ps
+                None => {
+                  let ps = JsonPointerScanner::new(
+                    tokens, max_depth, max_element_size,
+                  )
+                  pointer_scanner = Some(ps)
+                  ps
+                }
+              }
+              let out : Array[@json.Json] = []
               for chunk in chunks {
-                full_buf.write_string(chunk)
+                let xs = ps.feed(chunk) catch {
+                  err => {
+                    done = true
+                    return Halt(@Concurrent.Cause::fail(err))
+                  }
+                }
+                for x in xs {
+                  out.push(x)
+                }
+              }
+              if !out.is_empty() {
+                return Emit(out)
               }
             }
           Done(_) => {
@@ -574,30 +988,15 @@ pub fn JsonArray::decode_string(
               }
               return Done(())
             } else {
-              let full_str = full_buf.to_string()
-              let _ = json_array_check_doc_depth(full_str, max_depth) catch {
+              let ps = match pointer_scanner {
+                Some(ps) => ps
+                None =>
+                  JsonPointerScanner::new(tokens, max_depth, max_element_size)
+              }
+              ps.end() catch {
                 err => return Halt(@Concurrent.Cause::fail(err))
               }
-              let doc = @json.parse(full_str) catch {
-                err =>
-                  return Halt(
-                    @Concurrent.Cause::fail(
-                      JsonArrayError(
-                        kind=Syntax,
-                        message="Invalid JSON document: \{err}",
-                        offset=None,
-                      ),
-                    ),
-                  )
-              }
-              let arr = resolve_pointer_array(doc, tokens) catch {
-                err => return Halt(@Concurrent.Cause::fail(err))
-              }
-              if arr.is_empty() {
-                return Done(())
-              } else {
-                return Emit(arr)
-              }
+              return Done(())
             }
           }
           Halt(cause) => {

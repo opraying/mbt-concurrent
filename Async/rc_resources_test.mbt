@@ -3,10 +3,17 @@ async test "AsyncRcRef singleflight, leader-cancel safety, TTL eviction, and inv
   let tc = @Concurrent.TestClock::new(start_ms=100L)
   let clock = @Async.AsyncClock::from_test_clock(tc)
   let acquired_count : Ref[Int32] = { val: 0, }
+  let acquires_started : Ref[Int32] = { val: 0, }
+  // Acquisition parks on the current gate; the first gate is already open.
+  let open_gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  ignore(open_gate.succeed(()))
+  let acquire_gate : Ref[@Async.Deferred[Unit, Unit]] = { val: open_gate, }
   let released : Array[Int32] = []
   let rc : @Async.AsyncRcRef[Int32, String] = @Async.AsyncRcRef::new(
     () => {
+      acquires_started.val = acquires_started.val + 1
       @async.sleep(10)
+      ignore(acquire_gate.val.wait())
       acquired_count.val = acquired_count.val + 1
       @Concurrent.Outcome::Success(acquired_count.val)
     },
@@ -20,7 +27,7 @@ async test "AsyncRcRef singleflight, leader-cancel safety, TTL eviction, and inv
 
   // 10 concurrent borrowers trigger acquire exact once.
   let seen : Array[Int32] = []
-  let (out, _) = @Async.with_async_scope(Sequential, 200, scope => {
+  let (out, _) = @Async.with_async_scope(Sequential, 5000, scope => {
     let res = @Async.for_each_concurrent(
       [0, 1, 2, 3, 4, 5, 6, 7, 8, 9][:],
       concurrency=Unbounded,
@@ -68,6 +75,8 @@ async test "AsyncRcRef singleflight, leader-cancel safety, TTL eviction, and inv
   let follower_out : Ref[@Concurrent.Outcome[Int32, String]?] = { val: None, }
   let s_leader = @Async.AsyncScope::new()
   let s_follower = @Async.AsyncScope::new()
+  let follower_joining : Ref[Bool] = { val: false, }
+  acquire_gate.val = @Async.Deferred::new()
   @async.with_task_group(group => {
     let t_leader = group.spawn(allow_failure=true, () => {
       let o = rc.get_scoped(s_leader)
@@ -75,11 +84,16 @@ async test "AsyncRcRef singleflight, leader-cancel safety, TTL eviction, and inv
     })
     let t_follower = group.spawn(allow_failure=true, () => {
       @async.pause()
+      follower_joining.val = true
       let o = rc.get_scoped(s_follower)
       follower_out.val = Some(o)
     })
-    @async.sleep(3)
+    // cancel the leader while its acquisition is provably still in flight
+    async_wait_until("leader acquisition in flight", () => {
+      acquires_started.val == 2 && follower_joining.val
+    })
     t_leader.cancel()
+    ignore(acquire_gate.val.succeed(()))
     ignore(t_leader.wait() catch { _ => () })
     ignore(t_follower.wait() catch { _ => () })
   })
@@ -89,8 +103,8 @@ async test "AsyncRcRef singleflight, leader-cancel safety, TTL eviction, and inv
   // Invalidate while follower still borrows: old generation closes only when follower closes.
   rc.invalidate()
   assert_eq(released, [1])
-  ignore(s_follower.close_sequential(Succeeded, 200))
-  ignore(s_leader.close_sequential(Succeeded, 200))
+  ignore(s_follower.close_sequential(Succeeded, 5000))
+  ignore(s_leader.close_sequential(Succeeded, 5000))
   assert_eq(released, [1, 2])
 }
 
@@ -120,7 +134,7 @@ async test "AsyncRcMap singleflight per key and 200-key zero-retention TTL evict
   )
 
   // 12 concurrent callers across 2 keys -> each key acquired exact once; ttl=0 releases immediately.
-  let (sf_out, _) = @Async.with_async_scope(Sequential, 200, scope => {
+  let (sf_out, _) = @Async.with_async_scope(Sequential, 5000, scope => {
     let keys = ["a", "b", "a", "b", "a", "b", "a", "b", "a", "b", "a", "b"]
     let res = @Async.for_each_concurrent(keys[:], concurrency=Unbounded, (k, _i) => {
       rmap.get_scoped(scope, k)
@@ -160,7 +174,7 @@ async test "AsyncRcMap singleflight per key and 200-key zero-retention TTL evict
     let s = @Async.AsyncScope::new()
     let got = ttl_map.get_scoped(s, k)
     assert_eq(got, @Concurrent.Outcome::Success(k * 10))
-    ignore(s.close_sequential(Succeeded, 200))
+    ignore(s.close_sequential(Succeeded, 5000))
   }
   assert_eq(ttl_map.size(), 200)
   assert_eq(ttl_destroyed.val, 0)
@@ -182,7 +196,7 @@ async test "AsyncRcMap singleflight per key and 200-key zero-retention TTL evict
     fail_map.get_scoped(fs, "bad").primary_error(),
     Some("connect-failed"),
   )
-  ignore(fs.close_sequential(Succeeded, 200))
+  ignore(fs.close_sequential(Succeeded, 5000))
   assert_eq(fail_map.size(), 0)
   assert_false(fail_map.contains("bad"))
 }
@@ -190,7 +204,7 @@ async test "AsyncRcMap singleflight per key and 200-key zero-retention TTL evict
 ///|
 async test "ScopedRef acquires new resource BEFORE closing old scope and serializes updates" {
   let events : Array[String] = []
-  let (out, _) = @Async.with_async_scope(Sequential, 200, owner => {
+  let (out, _) = @Async.with_async_scope(Sequential, 5000, owner => {
     let sref : @Async.ScopedRef[String, String] = match
       @Async.ScopedRef::from_acquire(owner, gen_scope => {
         events.push("acquire:v1")

@@ -13,6 +13,36 @@ let next_shield_token : Ref[UInt64] = { val: 1UL, }
 let active_enter_shield : Ref[(UInt64, UInt64)?] = { val: None, }
 
 ///|
+/// Shield tokens whose synchronous-entry window is still open (their clear-up task has not
+/// run yet). A token is only meaningful until the first suspension after it was installed;
+/// once its clear-up task ran it must never be re-installed, or an unrelated fiber's
+/// `Restore::run` would observe it and run protected (uninterruptible).
+let live_shield_tokens : Array[UInt64] = []
+
+///|
+fn retire_shield_token(tok : UInt64) -> Unit {
+  for i in 0..<live_shield_tokens.length() {
+    if live_shield_tokens[i] == tok {
+      ignore(live_shield_tokens.remove(i))
+      break
+    }
+  }
+  if active_enter_shield.val is Some((t, _)) && t == tok {
+    active_enter_shield.val = None
+  }
+}
+
+///|
+/// The shield value to put back when leaving a region that saved `prev`: `prev` itself
+/// while its window is still open, otherwise `None`.
+fn restorable_shield(prev : (UInt64, UInt64)?) -> (UInt64, UInt64)? {
+  match prev {
+    Some((t, _)) => if live_shield_tokens.contains(t) { prev } else { None }
+    None => None
+  }
+}
+
+///|
 priv struct MaskState {
   id : UInt64
   mut interrupted : Bool
@@ -171,16 +201,15 @@ pub async fn[A, E] uninterruptible_mask(
           @async.protect_from_cancel(() => {
             let tok = next_shield_token.val
             next_shield_token.val = tok + 1UL
-            group.spawn_bg(no_wait=true, () => {
-              match active_enter_shield.val {
-                Some((t, _)) => if t == tok { active_enter_shield.val = None }
-                None => ()
-              }
-            })
+            live_shield_tokens.push(tok)
+            group.spawn_bg(no_wait=true, () => retire_shield_token(tok))
             let prev = active_enter_shield.val
             active_enter_shield.val = Some((tok, mask_id))
             defer (match active_enter_shield.val {
-              Some((t, _)) => if t == tok { active_enter_shield.val = prev }
+              Some((t, _)) =>
+                if t == tok {
+                  active_enter_shield.val = restorable_shield(prev)
+                }
               None => ()
             })
             let exit : @Concurrent.Exit[A, E] = body(restore) catch {
@@ -268,7 +297,9 @@ pub async fn[A, E] interruptible_mask(
   let prev_shield = active_enter_shield.val
   active_enter_shield.val = None
   defer {
-    active_enter_shield.val = prev_shield
+    // Re-installing `prev_shield` after `body` suspended would leak a retired token to
+    // every other fiber; only restore it while its synchronous window is still open.
+    active_enter_shield.val = restorable_shield(prev_shield)
   }
   match
     (@async.handle_cancellation(() => body(restore)) catch {
@@ -315,16 +346,15 @@ pub fn[A, E] Task::uninterruptible(self : Task[A, E]) -> Task[A, E] {
       @async.with_task_group(g => {
         let tok = next_shield_token.val
         next_shield_token.val = tok + 1UL
-        g.spawn_bg(no_wait=true, () => {
-          match active_enter_shield.val {
-            Some((t, _)) => if t == tok { active_enter_shield.val = None }
-            None => ()
-          }
-        })
+        live_shield_tokens.push(tok)
+        g.spawn_bg(no_wait=true, () => retire_shield_token(tok))
         let prev = active_enter_shield.val
         active_enter_shield.val = Some((tok, 0UL))
         defer (match active_enter_shield.val {
-          Some((t, _)) => if t == tok { active_enter_shield.val = prev }
+          Some((t, _)) =>
+            if t == tok {
+              active_enter_shield.val = restorable_shield(prev)
+            }
           None => ()
         })
         out.val = Some(self.run())

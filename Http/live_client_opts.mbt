@@ -66,7 +66,7 @@ pub fn HttpClient::live_with(
       StreamBody(_, content_length~, ..) => content_length is None
     }
     let extra_headers = to_core_headers(
-      request.headers,
+      live_body_headers(request, live_userinfo_headers(url, request.headers)),
       omit_content_length=omit_cl,
     )
     let conn_opt = @async.handle_cancellation(() => {

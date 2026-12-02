@@ -59,6 +59,14 @@ pub fn GraphError::output(Self, &Logger) -> Unit
 pub impl Show for GraphError
 
 #derive(Eq, @debug.Debug)
+pub(all) suberror IgnoreFileParseError {
+  IgnoreFileParseError(line~ : Int32, pattern~ : String, message~ : String)
+}
+pub fn IgnoreFileParseError::output(Self, &Logger) -> Unit
+pub fn IgnoreFileParseError::to_string(Self) -> String
+pub impl Show for IgnoreFileParseError
+
+#derive(Eq, @debug.Debug)
 pub(all) suberror JsonPatchError {
   InvalidPointer(String)
   RootRemove
@@ -94,6 +102,19 @@ pub(all) suberror OpticError {
 pub fn OpticError::output(Self, &Logger) -> Unit
 pub fn OpticError::to_string(Self) -> String
 pub impl Show for OpticError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror PathFilterError {
+  InvalidPattern(String)
+  InvalidScope(String)
+  InvalidPath(String)
+  InvalidRule(String)
+  IncompatibleFilters(String)
+}
+pub fn PathFilterError::message(Self) -> String
+pub fn PathFilterError::output(Self, &Logger) -> Unit
+pub fn PathFilterError::to_string(Self) -> String
+pub impl Show for PathFilterError
 
 #derive(Eq, @debug.Debug)
 pub(all) suberror RationalError {
@@ -627,6 +648,7 @@ pub fn[A] Filter::from_predicate((A) -> Bool) -> Self[A, A, A]
 pub fn[A, B] Filter::from_predicate_option((A) -> B?) -> Self[A, B, A]
 pub fn[K : Hash + Eq, V] Filter::has(K) -> Self[Map[K, V], Map[K, V], Map[K, V]]
 pub fn[I, P, F] Filter::make((I) -> Result[P, F]) -> Self[I, P, F]
+pub fn[I, P, P2, F] Filter::map(Self[I, P, F], (P) -> P2) -> Self[I, P2, F]
 pub fn[I, P, F, F2] Filter::map_fail(Self[I, P, F], (F) -> F2) -> Self[I, P, F2]
 pub fn Filter::number() -> Self[@json.Json, Double, @json.Json]
 pub fn[I, P, F, F2] Filter::or(Self[I, P, F], Self[I, P, F2]) -> Self[I, P, F2]
@@ -1003,6 +1025,7 @@ pub fn[In, Out] Match::value(In) -> Self[In, Out]
 pub fn[Out] Match::value_tags(@json.Json, Map[String, (@json.Json) -> Out]) -> Out
 pub fn[In, Out] Match::when(Self[In, Out], (In) -> Bool, (In) -> Out) -> Self[In, Out]
 pub fn[In, Out] Match::when_and(Self[In, Out], ArrayView[(In) -> Bool], (In) -> Out) -> Self[In, Out]
+pub fn[In, Pass, Fail, Out] Match::when_filter(Self[In, Out], Filter[In, Pass, Fail], (Pass) -> Out) -> Self[In, Out]
 pub fn[In, Out] Match::when_or(Self[In, Out], ArrayView[(In) -> Bool], (In) -> Out) -> Self[In, Out]
 pub fn[In, Out] Match::with_return_type(Self[In, Out]) -> Self[In, Out]
 
@@ -1027,6 +1050,7 @@ pub fn[Out] Matcher::tags(Self[@json.Json, Out], Map[String, (@json.Json) -> Out
 pub fn[Out] Matcher::tags_exhaustive(Self[@json.Json, Out], Map[String, (@json.Json) -> Out]) -> (@json.Json) -> Out
 pub fn[In, Out] Matcher::when(Self[In, Out], (In) -> Bool, (In) -> Out) -> Self[In, Out]
 pub fn[In, Out] Matcher::when_and(Self[In, Out], ArrayView[(In) -> Bool], (In) -> Out) -> Self[In, Out]
+pub fn[In, Pass, Fail, Out] Matcher::when_filter(Self[In, Out], Filter[In, Pass, Fail], (Pass) -> Out) -> Self[In, Out]
 pub fn[In, Out] Matcher::when_or(Self[In, Out], ArrayView[(In) -> Bool], (In) -> Out) -> Self[In, Out]
 pub fn[In, Out] Matcher::with_return_type(Self[In, Out]) -> Self[In, Out]
 
@@ -1108,6 +1132,93 @@ pub fn Ordering::reducer() -> Reducer[Self]
 pub fn Ordering::reverse(Self) -> Self
 pub fn Ordering::to_int(Self) -> Int32
 pub impl Show for Ordering
+
+pub struct PathFilter {
+  // private fields
+}
+pub fn PathFilter::concat(Self, Self) -> Self raise PathFilterError
+pub fn PathFilter::cursor(Self) -> PathFilterCursor
+pub fn PathFilter::default_excludes(Self) -> Bool
+pub fn PathFilter::dockerignore(StringView) -> Self raise IgnoreFileParseError
+pub fn PathFilter::empty() -> Self
+pub fn PathFilter::excludes(Self, StringView, directory? : Bool) -> Bool raise PathFilterError
+pub fn PathFilter::from_input(ArrayView[PathFilterItem]) -> Self raise PathFilterError
+pub fn PathFilter::from_pattern(StringView) -> Self raise PathFilterError
+pub fn PathFilter::from_patterns(ArrayView[String]) -> Self raise PathFilterError
+pub fn PathFilter::gitignore(StringView, scope? : StringView) -> Self raise PathFilterError
+pub fn PathFilter::make(ArrayView[PathFilterRule]) -> Self
+pub fn PathFilter::match_rule(Self, StringView, directory? : Bool) -> PathFilterMatch raise PathFilterError
+pub fn PathFilter::output(Self, &Logger) -> Unit
+pub fn PathFilter::restrict(Self, Self) -> Self
+pub fn PathFilter::restrictions(Self) -> Array[Self]
+pub fn PathFilter::rules(Self) -> Array[PathFilterRule]
+pub fn PathFilter::select(ArrayView[PathFilterItem], dot? : Bool) -> Self raise PathFilterError
+pub fn PathFilter::select_patterns(ArrayView[String], dot? : Bool) -> Self raise PathFilterError
+pub fn PathFilter::to_json(Self) -> @json.Json
+pub fn PathFilter::to_string(Self) -> String
+pub impl Show for PathFilter
+pub impl @json.ToJson for PathFilter
+
+pub struct PathFilterCursor {
+  // private fields
+}
+pub fn PathFilterCursor::can_descend(Self) -> Bool
+pub fn PathFilterCursor::candidates(Self) -> Array[String]?
+pub fn PathFilterCursor::kept(Self) -> Bool
+pub fn PathFilterCursor::needs_directory(Self) -> Bool
+pub fn PathFilterCursor::step(Self, StringView, directory~ : Bool, link? : Bool) -> Self
+
+pub(all) enum PathFilterItem {
+  Pattern(String)
+  Rule(PathFilterRule)
+}
+
+pub(all) enum PathFilterMatch {
+  NoMatch
+  Excluded(PathFilterRule)
+  Included(PathFilterRule)
+}
+pub fn PathFilterMatch::output(Self, &Logger) -> Unit
+pub fn PathFilterMatch::to_string(Self) -> String
+pub impl Show for PathFilterMatch
+
+pub struct PathFilterRule {
+  // private fields
+}
+pub fn PathFilterRule::directory_only(Self) -> Bool
+pub fn PathFilterRule::exclude(StringView, directory_only? : Bool, scope? : StringView, subtree? : PathFilterSubtree, dot? : Bool) -> Self raise PathFilterError
+pub fn PathFilterRule::exclude_matcher(PathMatcher, directory_only? : Bool, scope? : StringView, subtree? : PathFilterSubtree) -> Self raise PathFilterError
+pub fn PathFilterRule::include_(StringView, directory_only? : Bool, scope? : StringView, subtree? : PathFilterSubtree, dot? : Bool) -> Self raise PathFilterError
+pub fn PathFilterRule::include_matcher(PathMatcher, directory_only? : Bool, scope? : StringView, subtree? : PathFilterSubtree) -> Self raise PathFilterError
+pub fn PathFilterRule::is_exclude(Self) -> Bool
+pub fn PathFilterRule::is_include(Self) -> Bool
+pub fn PathFilterRule::matcher(Self) -> PathMatcher
+pub fn PathFilterRule::output(Self, &Logger) -> Unit
+pub fn PathFilterRule::scope(Self) -> Array[String]
+pub fn PathFilterRule::subtree(Self) -> PathFilterSubtree
+pub fn PathFilterRule::to_json(Self) -> @json.Json
+pub fn PathFilterRule::to_string(Self) -> String
+pub impl Show for PathFilterRule
+pub impl @json.ToJson for PathFilterRule
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum PathFilterSubtree {
+  Barrier
+  Inherit
+  SelfOnly
+}
+pub fn PathFilterSubtree::name(Self) -> String
+pub fn PathFilterSubtree::output(Self, &Logger) -> Unit
+pub fn PathFilterSubtree::to_string(Self) -> String
+pub impl Show for PathFilterSubtree
+
+pub struct PathMatcher {
+  // private fields
+}
+pub fn PathMatcher::from_glob(Glob) -> Self
+pub fn PathMatcher::make((String, Bool) -> Bool, matches_below? : (String) -> Bool) -> Self
+pub fn PathMatcher::matches(Self, StringView, directory? : Bool) -> Bool
+pub fn PathMatcher::matches_below(Self, StringView) -> Bool
 
 pub struct Prism[S, A] {
   // private fields

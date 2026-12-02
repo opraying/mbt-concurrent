@@ -282,7 +282,7 @@ async test "Tracer external_span, child/link helpers, and cancellation hygiene" 
   @async.with_task_group(group => {
     let task = group.spawn(allow_failure=true, () => {
       tracer.with_span_async("cancel-child", parent~, _s => {
-        @async.sleep(500)
+        @async.sleep(60_000)
         @Concurrent.Outcome::Success(())
       })
     })
@@ -389,7 +389,7 @@ async test "Metric boundaries, timers, update/modify/value, map_input, constant_
     let task = group.spawn(allow_failure=true, () => {
       t_custom.time_async(clock, () => {
         clock.advance_ms(20L)
-        @async.sleep(500)
+        @async.sleep(60_000)
         @Concurrent.Outcome::Success(())
       })
     })

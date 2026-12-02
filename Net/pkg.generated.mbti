@@ -847,6 +847,8 @@ pub struct Socket {
 pub fn Socket::close(Self) -> Unit
 pub async fn Socket::connect(String, Int32, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise
 pub async fn Socket::connect_tls(String, Int32, sni? : Bool, server_name? : String, trust? : TlsTrust, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise
+pub async fn Socket::connect_tls_with_timeout(String, Int32, @Concurrent.Duration, sni? : Bool, server_name? : String, trust? : TlsTrust, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise
+pub async fn Socket::connect_with_timeout(String, Int32, @Concurrent.Duration, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise
 pub async fn Socket::end(Self) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub fn Socket::is_closed(Self) -> Bool
 pub fn[E] Socket::layer(Self) -> @Layer.Layer[E]
@@ -920,14 +922,18 @@ pub struct WebSocketConn {
 }
 pub fn WebSocketConn::close(Self) -> Unit
 pub async fn WebSocketConn::connect(String, headers? : ArrayView[(String, String)], scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise
+pub async fn WebSocketConn::connect_with_options(String, headers? : ArrayView[(String, String)], scope? : @Async.AsyncScope, max_message_size? : Int32, timeout? : @Concurrent.Duration) -> @Concurrent.Outcome[Self, SocketError] noraise
+pub async fn WebSocketConn::connect_with_trust(String, trust? : TlsTrust, headers? : ArrayView[(String, String)], scope? : @Async.AsyncScope, max_message_size? : Int32, timeout? : @Concurrent.Duration) -> @Concurrent.Outcome[Self, SocketError] noraise
 pub fn WebSocketConn::is_closed(Self) -> Bool
 pub fn WebSocketConn::pair(capacity? : Int32) -> (Self, Self)
 pub async fn WebSocketConn::ping(Self, payload? : BytesView) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub async fn WebSocketConn::recv(Self) -> @Concurrent.Outcome[WebSocketMessage?, SocketError] noraise
 pub async fn WebSocketConn::send_bytes(Self, BytesView) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub async fn WebSocketConn::send_close(Self, code? : Int32, reason? : String) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub async fn WebSocketConn::send_text(Self, StringView) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub fn WebSocketConn::to_socket(Self) -> Socket
 pub async fn[A] WebSocketConn::with_connect(String, async (Self) -> @Concurrent.Outcome[A, SocketError], headers? : ArrayView[(String, String)]) -> @Concurrent.Outcome[A, SocketError] noraise
+pub async fn[A] WebSocketConn::with_connect_options(String, async (Self) -> @Concurrent.Outcome[A, SocketError], headers? : ArrayView[(String, String)], max_message_size? : Int32, timeout? : @Concurrent.Duration) -> @Concurrent.Outcome[A, SocketError] noraise
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WebSocketMessage {

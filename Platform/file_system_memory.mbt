@@ -122,6 +122,25 @@ fn mem_sys_err(
 }
 
 ///|
+/// Owner permission check: the in-memory backend models a non-root owner, so an entry
+/// whose owner read (`0o400`) or write (`0o200`) bit is clear refuses that access with
+/// `PermissionDenied`, like `EACCES` on a real file system.
+fn mem_check_perm(
+  mode : Int32,
+  read : Bool,
+  write : Bool,
+  method_name : String,
+  path : String,
+) -> Unit raise PlatformError {
+  if read && (mode & 0o400) == 0 {
+    raise mem_sys_err(PermissionDenied, method_name, path, "permission denied")
+  }
+  if write && (mode & 0o200) == 0 {
+    raise mem_sys_err(PermissionDenied, method_name, path, "permission denied")
+  }
+}
+
+///|
 fn mem_resolve_path(
   state : MemFsState,
   raw_path : String,
@@ -259,7 +278,7 @@ fn mem_ensure_parent_dir(
 ) -> Unit raise PlatformError {
   let parent = mem_parent(resolved)
   match state.nodes.get(parent) {
-    Some(Dir(_)) => ()
+    Some(Dir(d)) => mem_check_perm(d.mode, false, true, method_name, resolved)
     Some(_) =>
       raise mem_sys_err(
         BadResource,
@@ -323,6 +342,13 @@ fn mem_open_file_node(
           "file already exists",
         )
       }
+      mem_check_perm(
+        f.mode,
+        flag.can_read(),
+        flag.can_write(),
+        method_name,
+        raw_path,
+      )
       if flag.truncates() {
         f.data = []
         f.mtime = now
@@ -347,6 +373,14 @@ fn mem_open_file_node(
       if !flag.creates() {
         raise fs_not_found(method_name, raw_path)
       }
+      if mem_requires_dir(raw_path) {
+        raise mem_sys_err(
+          BadResource,
+          method_name,
+          raw_path,
+          "path is a directory",
+        )
+      }
       mem_ensure_parent_dir(state, resolved, method_name)
       let f : MemFileData = {
         data: [],
@@ -361,6 +395,195 @@ fn mem_open_file_node(
       (resolved, f)
     }
   }
+}
+
+///|
+/// Largest file size the in-memory backend can represent (its byte buffers are
+/// `Int`-indexed); positions and lengths beyond it fail with `BadArgument` instead of
+/// overflowing.
+let mem_max_file_size : Int64 = 0x7fffffffL
+
+///|
+fn mem_check_extent(
+  method_name : String,
+  start : Int64,
+  extra : Int32,
+) -> Unit raise PlatformError {
+  if start > mem_max_file_size - extra.to_int64() {
+    raise PlatformError::bad_argument(
+      module_name="FileSystem",
+      method_name~,
+      description="position or length exceeds the in-memory file size limit",
+    )
+  }
+}
+
+///|
+/// Create the directory `raw_path` with POSIX `mkdir` / `mkdir -p` semantics:
+/// intermediate symbolic links are followed, an existing non-directory fails with
+/// `AlreadyExists`, a missing parent fails with `NotFound` unless `recursive`.
+fn mem_make_directory(
+  state : MemFsState,
+  raw_path : String,
+  recursive : Bool,
+  perm : Int32,
+) -> Unit raise PlatformError {
+  let target = mem_resolve_path(state, raw_path, false, "make_directory")
+  match state.nodes.get(target) {
+    Some(Dir(_)) =>
+      if recursive {
+        return
+      } else {
+        raise mem_sys_err(
+          AlreadyExists,
+          "make_directory",
+          raw_path,
+          "directory already exists",
+        )
+      }
+    Some(SymLink(_)) => {
+      let resolved_link = mem_resolve_path(
+        state, target, true, "make_directory",
+      ) catch {
+        _ => target
+      }
+      let points_to_dir = state.nodes.get(resolved_link) is Some(Dir(_))
+      if recursive && points_to_dir {
+        return
+      }
+      raise mem_sys_err(
+        AlreadyExists,
+        "make_directory",
+        raw_path,
+        "path already exists",
+      )
+    }
+    Some(File(_)) =>
+      raise mem_sys_err(
+        AlreadyExists,
+        "make_directory",
+        raw_path,
+        "path already exists and is not a directory",
+      )
+    None => ()
+  }
+  let parent = mem_parent(target)
+  match state.nodes.get(parent) {
+    Some(Dir(d)) =>
+      mem_check_perm(d.mode, false, true, "make_directory", raw_path)
+    Some(_) =>
+      raise mem_sys_err(
+        BadResource,
+        "make_directory",
+        raw_path,
+        "parent path is not a directory",
+      )
+    None =>
+      if recursive {
+        mem_make_directory(state, parent, true, perm)
+      } else {
+        raise mem_sys_err(
+          NotFound,
+          "make_directory",
+          raw_path,
+          "parent directory does not exist",
+        )
+      }
+  }
+  let ts = mem_now_ms()
+  state.nodes[target] = Dir({ mode: perm, atime: ts, mtime: ts, birthtime: ts, })
+  ignore(state.events.publish(Create(target)))
+}
+
+///|
+fn mem_has_children(state : MemFsState, dir : String) -> Bool {
+  for k, _ in state.nodes {
+    if mem_is_under(k, dir) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Move `old_path` to `new_path` with POSIX `rename(2)` semantics: an existing file
+/// destination is replaced, an existing empty directory is replaced by a directory, and
+/// moving a directory into itself, a file onto a directory, a directory onto a file, or
+/// onto a non-empty directory fails without touching either tree.
+fn mem_rename(
+  state : MemFsState,
+  old_path : String,
+  new_path : String,
+) -> Unit raise PlatformError {
+  let src = mem_resolve_path(state, old_path, false, "rename")
+  guard state.nodes.get(src) is Some(node) else {
+    raise fs_not_found("rename", old_path)
+  }
+  let dst = mem_resolve_path(state, new_path, false, "rename")
+  if src == dst {
+    return
+  }
+  if node is Dir(_) && mem_is_under(dst, src) {
+    raise mem_sys_err(
+      Unknown,
+      "rename",
+      old_path,
+      "cannot move a directory into its own subdirectory",
+    )
+  }
+  mem_ensure_parent_dir(state, dst, "rename")
+  match (node, state.nodes.get(dst)) {
+    (_, None) => ()
+    (Dir(_), Some(Dir(_))) =>
+      if mem_has_children(state, dst) {
+        raise mem_sys_err(
+          BadResource,
+          "rename",
+          new_path,
+          "destination directory is not empty",
+        )
+      } else {
+        state.nodes.remove(dst)
+      }
+    (Dir(_), Some(_)) =>
+      raise mem_sys_err(
+        BadResource,
+        "rename",
+        new_path,
+        "destination is not a directory",
+      )
+    (_, Some(Dir(_))) =>
+      raise mem_sys_err(
+        BadResource,
+        "rename",
+        new_path,
+        "destination is a directory",
+      )
+    (_, Some(_)) => state.nodes.remove(dst)
+  }
+  match node {
+    Dir(_) => {
+      let moved : Array[(String, MemNode)] = []
+      for k, v in state.nodes {
+        if k == src || mem_is_under(k, src) {
+          moved.push((k, v))
+        }
+      }
+      for item in moved {
+        state.nodes.remove(item.0)
+      }
+      for item in moved {
+        let suffix = item.0[src.length():].to_owned()
+        state.nodes[dst + suffix] = item.1
+      }
+    }
+    _ => {
+      state.nodes.remove(src)
+      state.nodes[dst] = node
+    }
+  }
+  ignore(state.events.publish(Remove(src)))
+  ignore(state.events.publish(Create(dst)))
 }
 
 ///|
@@ -406,7 +629,7 @@ pub fn FileSystem::memory() -> FileSystem {
             Dir(d) => d.mode
             SymLink(_) => 0o777
           }
-          if readable && (m & 0o444) == 0 {
+          if readable && (m & 0o400) == 0 {
             raise mem_sys_err(
               PermissionDenied,
               "access",
@@ -414,7 +637,7 @@ pub fn FileSystem::memory() -> FileSystem {
               "path is not readable",
             )
           }
-          if writable && (m & 0o222) == 0 {
+          if writable && (m & 0o200) == 0 {
             raise mem_sys_err(
               PermissionDenied,
               "access",
@@ -445,7 +668,10 @@ pub fn FileSystem::memory() -> FileSystem {
       let src = mem_resolve_path(state, from_path, true, "copy_file")
       let dst = mem_resolve_path(state, to_path, true, "copy_file")
       let data = match state.nodes.get(src) {
-        Some(File(f)) => f.data.copy()
+        Some(File(f)) => {
+          mem_check_perm(f.mode, true, false, "copy_file", from_path)
+          f.data.copy()
+        }
         Some(_) =>
           raise mem_sys_err(
             BadResource,
@@ -455,24 +681,43 @@ pub fn FileSystem::memory() -> FileSystem {
           )
         None => raise fs_not_found("copy_file", from_path)
       }
+      if src == dst {
+        // Copying a file onto itself is a no-op (libuv `copyfile` semantics).
+        return
+      }
       mem_ensure_parent_dir(state, dst, "copy_file")
       let ts = mem_now_ms()
-      let existed = state.nodes.contains(dst)
-      state.nodes[dst] = File({
-        data,
-        mode: 0o644,
-        atime: ts,
-        mtime: ts,
-        birthtime: ts,
-        lock_state: mem_new_lock_state(),
-      })
-      ignore(
-        state.events.publish(if existed { Update(dst) } else { Create(dst) }),
-      )
+      match state.nodes.get(dst) {
+        Some(File(existing)) => {
+          mem_check_perm(existing.mode, false, true, "copy_file", to_path)
+          // Overwrite in place so hard links and open handles see the new content.
+          existing.data = data
+          existing.mtime = ts
+          ignore(state.events.publish(Update(dst)))
+        }
+        Some(_) =>
+          raise mem_sys_err(
+            BadResource,
+            "copy_file",
+            to_path,
+            "destination is a directory",
+          )
+        None => {
+          state.nodes[dst] = File({
+            data,
+            mode: 0o644,
+            atime: ts,
+            mtime: ts,
+            birthtime: ts,
+            lock_state: mem_new_lock_state(),
+          })
+          ignore(state.events.publish(Create(dst)))
+        }
+      }
     },
     link: (from_path, to_path) => {
       let src = mem_resolve_path(state, from_path, true, "link")
-      let dst = mem_norm(to_path)
+      let dst = mem_resolve_path(state, to_path, false, "link")
       match state.nodes.get(src) {
         Some(File(f)) => {
           if state.nodes.contains(dst) {
@@ -505,72 +750,15 @@ pub fn FileSystem::memory() -> FileSystem {
       }
     },
     make_directory: (path, recursive, mode) => {
-      let norm = mem_norm(path)
-      if state.nodes.get(norm) is Some(node) {
-        match node {
-          Dir(_) =>
-            if recursive {
-              return ()
-            } else {
-              raise mem_sys_err(
-                AlreadyExists,
-                "make_directory",
-                path,
-                "directory already exists",
-              )
-            }
-          _ =>
-            raise mem_sys_err(
-              AlreadyExists,
-              "make_directory",
-              path,
-              "path already exists and is not a directory",
-            )
-        }
-      }
-      let ts = mem_now_ms()
-      let perm = mode.unwrap_or(0o755)
-      if recursive {
-        let mut cur = ""
-        for seg in norm.split("/") {
-          let s = seg.to_owned()
-          if s.is_empty() {
-            continue
-          }
-          cur = cur + "/" + s
-          match state.nodes.get(cur) {
-            Some(Dir(_)) => ()
-            Some(_) =>
-              raise mem_sys_err(
-                BadResource,
-                "make_directory",
-                cur,
-                "ancestor is not a directory",
-              )
-            None => {
-              state.nodes[cur] = Dir({
-                mode: perm,
-                atime: ts,
-                mtime: ts,
-                birthtime: ts,
-              })
-              ignore(state.events.publish(Create(cur)))
-            }
-          }
-        }
-      } else {
-        mem_ensure_parent_dir(state, norm, "make_directory")
-        state.nodes[norm] = Dir({
-          mode: perm,
-          atime: ts,
-          mtime: ts,
-          birthtime: ts,
-        })
-        ignore(state.events.publish(Create(norm)))
-      }
+      mem_make_directory(state, path, recursive, mode.unwrap_or(0o755))
     },
     make_temp_directory: (directory, prefix) => {
-      let base = mem_norm(directory.unwrap_or("/tmp"))
+      let base = mem_resolve_path(
+        state,
+        directory.unwrap_or("/tmp"),
+        true,
+        "make_temp_directory",
+      )
       match state.nodes.get(base) {
         Some(Dir(_)) => ()
         _ =>
@@ -683,6 +871,7 @@ pub fn FileSystem::memory() -> FileSystem {
                 "file was not opened for writing",
               )
             }
+            mem_check_extent("File.write", pos, bytes.length())
             let start = pos.to_int()
             let needed = start + bytes.length()
             while file_data.data.length() < needed {
@@ -705,6 +894,11 @@ pub fn FileSystem::memory() -> FileSystem {
                 "file was not opened for writing",
               )
             }
+            mem_check_extent(
+              "File.write",
+              file_data.data.length().to_int64(),
+              bytes.length(),
+            )
             for b in bytes {
               file_data.data.push(b)
             }
@@ -729,6 +923,7 @@ pub fn FileSystem::memory() -> FileSystem {
                 "file was not opened for writing",
               )
             }
+            mem_check_extent("File.truncate", length, 0)
             let target = length.to_int()
             if target < file_data.data.length() {
               file_data.data = file_data.data[:target].to_owned()
@@ -770,7 +965,8 @@ pub fn FileSystem::memory() -> FileSystem {
         state, path, true, "read_directory_entries",
       )
       match state.nodes.get(resolved) {
-        Some(Dir(_)) => ()
+        Some(Dir(d)) =>
+          mem_check_perm(d.mode, true, false, "read_directory_entries", path)
         Some(_) =>
           raise mem_sys_err(
             BadResource,
@@ -791,13 +987,14 @@ pub fn FileSystem::memory() -> FileSystem {
           out.push({ name, file_type, })
         }
       }
-      out.sort_by((a, b) => a.name.compare(b.name))
+      out.sort_by((a, b) => fs_compare_names(a.name, b.name))
       out
     },
     read_file: path => {
       let resolved = mem_resolve_path(state, path, true, "read_file")
       match state.nodes.get(resolved) {
         Some(File(f)) => {
+          mem_check_perm(f.mode, true, false, "read_file", path)
           f.atime = mem_now_ms()
           Bytes::from_array(f.data)
         }
@@ -851,6 +1048,9 @@ pub fn FileSystem::memory() -> FileSystem {
           "cannot remove root directory",
         )
       }
+      if state.nodes.get(mem_parent(resolved)) is Some(Dir(parent)) {
+        mem_check_perm(parent.mode, false, true, "remove", path)
+      }
       match node {
         Dir(_) => {
           let children : Array[String] = []
@@ -880,41 +1080,7 @@ pub fn FileSystem::memory() -> FileSystem {
         }
       }
     },
-    rename: (old_path, new_path) => {
-      let src = mem_resolve_path(state, old_path, false, "rename")
-      let dst = mem_norm(new_path)
-      guard state.nodes.get(src) is Some(node) else {
-        raise fs_not_found("rename", old_path)
-      }
-      if src == dst {
-        return ()
-      }
-      mem_ensure_parent_dir(state, dst, "rename")
-      match node {
-        Dir(_) => {
-          let moved : Array[(String, MemNode)] = []
-          for k, v in state.nodes {
-            if k == src || mem_is_under(k, src) {
-              moved.push((k, v))
-            }
-          }
-          for item in moved {
-            state.nodes.remove(item.0)
-          }
-          for item in moved {
-            let suffix = item.0[src.length():].to_owned()
-            let target_key = dst + suffix
-            state.nodes[target_key] = item.1
-          }
-        }
-        _ => {
-          state.nodes.remove(src)
-          state.nodes[dst] = node
-        }
-      }
-      ignore(state.events.publish(Remove(src)))
-      ignore(state.events.publish(Create(dst)))
-    },
+    rename: (old_path, new_path) => mem_rename(state, old_path, new_path),
     stat: path => {
       let resolved = mem_resolve_path(state, path, true, "stat")
       match state.nodes.get(resolved) {
@@ -923,7 +1089,7 @@ pub fn FileSystem::memory() -> FileSystem {
       }
     },
     symlink: (target, link_path) => {
-      let dst = mem_norm(link_path)
+      let dst = mem_resolve_path(state, link_path, false, "symlink")
       if state.nodes.contains(dst) {
         raise mem_sys_err(
           AlreadyExists,
@@ -953,6 +1119,7 @@ pub fn FileSystem::memory() -> FileSystem {
       let resolved = mem_resolve_path(state, path, true, "truncate")
       match state.nodes.get(resolved) {
         Some(File(f)) => {
+          mem_check_extent("truncate", length, 0)
           let target = length.to_int()
           if target < f.data.length() {
             f.data = f.data[:target].to_owned()
@@ -1029,6 +1196,11 @@ pub fn FileSystem::memory() -> FileSystem {
         state, path, flag, mode, "write_file",
       )
       if flag.is_append() {
+        mem_check_extent(
+          "write_file",
+          file_data.data.length().to_int64(),
+          data.length(),
+        )
         for b in data {
           file_data.data.push(b)
         }

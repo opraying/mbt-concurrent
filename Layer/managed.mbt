@@ -555,6 +555,11 @@ pub struct ManagedRuntime[E] {
   priv mut disposed : Bool
   priv mut disposing : Bool
   priv _err_marker : E?
+  // `true` while the first `dispose` is closing the fiber scope (before any layer
+  // finalizer runs); `false` once it moved on to the root (layer) scope.
+  priv mut draining_fibers : Bool
+  // Completed once the first `dispose` finished its whole teardown.
+  priv teardown_done : @Async.Deferred[Unit, Unit]
 }
 
 ///|
@@ -597,6 +602,8 @@ pub async fn[E] ManagedRuntime::make(
         disposed: false,
         disposing: false,
         _err_marker: None,
+        draining_fibers: false,
+        teardown_done: @Async.Deferred::new(),
       })
     ExitFailure(cause) => {
       let cfs = close_scope_protected(
@@ -647,6 +654,8 @@ pub fn[E, S] ManagedRuntime::require_service(
 ///|
 /// Execute an async computation `f(ctx, env)` against this runtime's `Context` and `@Async.Env`.
 /// Interrupts cleanly if the runtime has already been disposed or the coroutine is cancelled.
+/// When the context holds a `supervisor_tag` supervisor (see `SupervisorLayer::layer`),
+/// the run is reported to it as `"ManagedRuntime::run"`.
 pub async fn[E, A, E2] ManagedRuntime::run(
   self : ManagedRuntime[E],
   f : async (Context, @Async.Env) -> @Concurrent.Outcome[A, E2],
@@ -661,27 +670,34 @@ pub async fn[E, A, E2] ManagedRuntime::run(
       UserRequested("ManagedRuntime::run cancelled before start"),
     )
   }
-  match
-    (@async.handle_cancellation(() => f(self.ctx, self.runtime_env)) catch {
-      err =>
-        Some(
-          @Concurrent.Outcome::Defect({
-            message: "ManagedRuntime::run raised: \{@debug.to_string(err)}",
-            location: "ManagedRuntime::run",
-          }),
+  let body = async fn() -> @Concurrent.Outcome[A, E2] noraise {
+    match
+      (@async.handle_cancellation(() => f(self.ctx, self.runtime_env)) catch {
+        err =>
+          Some(
+            @Concurrent.Outcome::Defect({
+              message: "ManagedRuntime::run raised: \{@debug.to_string(err)}",
+              location: "ManagedRuntime::run",
+            }),
+          )
+      }) {
+      Some(out) => out
+      None =>
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("ManagedRuntime::run cancelled"),
         )
-    }) {
-    Some(out) => out
-    None =>
-      @Concurrent.Outcome::Interrupted(
-        UserRequested("ManagedRuntime::run cancelled"),
-      )
+    }
+  }
+  match self.ctx.get(supervisor_tag) {
+    Some(sup) => sup.supervise("ManagedRuntime::run", () => body())
+    None => body()
   }
 }
 
 ///|
 /// Construct and execute a lazy `@Async.Task[A, E2]` using this runtime's `Context` and `@Async.Env`.
 /// Interrupts cleanly if the runtime has already been disposed or the coroutine is cancelled.
+/// Reported to the context's `supervisor_tag` supervisor, if any, as `"ManagedRuntime::run_task"`.
 pub async fn[E, A, E2] ManagedRuntime::run_task(
   self : ManagedRuntime[E],
   make_task : (Context, @Async.Env) -> @Async.Task[A, E2],
@@ -696,13 +712,31 @@ pub async fn[E, A, E2] ManagedRuntime::run_task(
       UserRequested("ManagedRuntime::run_task cancelled before start"),
     )
   }
-  let task = make_task(self.ctx, self.runtime_env)
+  let task = supervised_runtime_task(
+    self.ctx,
+    make_task(self.ctx, self.runtime_env),
+    "ManagedRuntime::run_task",
+  )
   task.run()
+}
+
+///|
+/// Wrap `task` with the `supervisor_tag` supervisor of `ctx`, if any.
+fn[A, E] supervised_runtime_task(
+  ctx : Context,
+  task : @Async.Task[A, E],
+  name : String,
+) -> @Async.Task[A, E] {
+  match ctx.get(supervisor_tag) {
+    Some(sup) => task.with_supervisor(sup, name~)
+    None => task
+  }
 }
 
 ///|
 /// Fork a lazy `@Async.Task[A, E2]` into `group`, bound to this runtime's dedicated fiber scope
 /// so disposing the runtime interrupts and awaits all in-flight fibers before closing layers.
+/// Reported to the context's `supervisor_tag` supervisor, if any, as `"ManagedRuntime::fork_task"`.
 pub fn[E, A, E2] ManagedRuntime::fork_task(
   self : ManagedRuntime[E],
   group : @async.TaskGroup,
@@ -715,21 +749,42 @@ pub fn[E, A, E2] ManagedRuntime::fork_task(
   }
   let ctx = self.ctx
   let env = self.runtime_env
-  @Async.Fiber::fork_in(group, self.fiber_scope, () => make_task(ctx, env).run())
+  @Async.Fiber::fork_in(group, self.fiber_scope, () => {
+    supervised_runtime_task(
+      ctx,
+      make_task(ctx, env),
+      "ManagedRuntime::fork_task",
+    ).run()
+  })
 }
 
 ///|
 /// Perform reentrant-safe, idempotent protected LIFO teardown: first interrupts and awaits
 /// all in-flight forked fibers while layer services remain live, then closes the root
-/// `@Async.AsyncScope`. Reentrant calls from layer finalizers return immediately without deadlocking.
+/// `@Async.AsyncScope`.
+///
+/// Only the first call tears down and reports cleanup failures; later calls return `[]`.
+/// While the first call is still draining in-flight fibers, a concurrent call from a fiber
+/// that is not being interrupted waits (cancellably) until the whole teardown has finished,
+/// like Effect's `ManagedRuntime.dispose`. A call from an interrupted fiber (such as a
+/// managed fiber torn down by this dispose) or made once layer finalizers have started
+/// returns `[]` immediately: without fiber-local context such a call cannot be told apart
+/// from a reentrant call made by a layer finalizer, for which waiting would deadlock.
 pub async fn[E] ManagedRuntime::dispose(
   self : ManagedRuntime[E],
 ) -> Array[@Concurrent.CleanupFailure] noraise {
-  if self.disposing || (self.disposed && self.root_scope.is_closed()) {
+  if self.disposing {
+    if self.draining_fibers && !@async.is_being_cancelled() {
+      ignore(self.teardown_done.wait())
+    }
+    return []
+  }
+  if self.disposed && self.root_scope.is_closed() {
     return []
   }
   self.disposed = true
   self.disposing = true
+  self.draining_fibers = true
   let fiber_cfs : Array[@Concurrent.CleanupFailure] = if self.fiber_scope.is_closed() {
     []
   } else {
@@ -751,12 +806,14 @@ pub async fn[E] ManagedRuntime::dispose(
         ]
     }
   }
+  self.draining_fibers = false
   let root_cfs = if self.root_scope.is_closed() {
     []
   } else {
     close_scope_protected(self.root_scope, Succeeded, self.cleanup_timeout_ms)
   }
   self.disposing = false
+  ignore(self.teardown_done.succeed(()))
   if fiber_cfs.is_empty() {
     root_cfs
   } else {

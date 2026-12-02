@@ -575,7 +575,12 @@ async test "Subcommand dispatch, aliases, unlisted commands, shared flags, globa
     .with_subcommands([deploy_cmd.erase(), secret_cmd.erase()][:])
 
   let (stdio, handle) = @Platform.Stdio::memory()
-  let ctx = @Layer.Context::make(@Platform.Stdio::tag(), stdio)
+  // Pin capabilities so host FORCE_COLOR / NO_COLOR / TERM cannot leak into
+  // the plain-text assertions below.
+  let ctx = @Layer.Context::make(@Platform.Stdio::tag(), stdio).add(
+    @Cli.TerminalCapabilities::tag(),
+    @Cli.TerminalCapabilities::make(),
+  )
 
   // Shared flag AFTER subcommand alias (npm-style) + global log-level + custom setting
   let r1 = root.run_with_args(

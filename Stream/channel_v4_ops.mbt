@@ -1116,6 +1116,9 @@ pub async fn[OutElem, OutErr, OutDone] Channel::to_queue(
       @Concurrent.Outcome::Interrupted(
         UserRequested("Channel::to_queue offer cancelled"),
       )
+    } else if enqueue.is_open() {
+      // Rejected by a still-open `Dropping` queue: drop and keep going.
+      @Concurrent.Outcome::Success(true)
     } else {
       @Concurrent.Outcome::Success(false)
     }
@@ -1153,7 +1156,8 @@ pub async fn[OutElem, OutErr, OutDone] Channel::to_queue_array(
           match step_fn() {
             Emit(chunk) =>
               if !chunk.is_empty() {
-                if !enqueue.offer(chunk) {
+                if !enqueue.offer(chunk) &&
+                  (@async.is_being_cancelled() || !enqueue.is_open()) {
                   if @async.is_being_cancelled() {
                     primary_ref.val = @Concurrent.Outcome::Interrupted(
                       UserRequested("Channel::to_queue_array offer cancelled"),
@@ -1229,6 +1233,9 @@ pub async fn[OutElem, OutErr, OutDone] Channel::to_pubsub(
       @Concurrent.Outcome::Interrupted(
         UserRequested("Channel::to_pubsub publish cancelled"),
       )
+    } else if pubsub.is_open() {
+      // Rejected by a still-open `Dropping` hub: drop and keep going.
+      @Concurrent.Outcome::Success(true)
     } else {
       @Concurrent.Outcome::Success(false)
     }
@@ -1258,7 +1265,8 @@ pub async fn[OutElem, OutErr, OutDone] Channel::to_pubsub_array(
           match step_fn() {
             Emit(chunk) =>
               if !chunk.is_empty() {
-                if !pubsub.publish(chunk) {
+                if !pubsub.publish(chunk) &&
+                  (@async.is_being_cancelled() || !pubsub.is_open()) {
                   if @async.is_being_cancelled() {
                     primary_ref.val = @Concurrent.Outcome::Interrupted(
                       UserRequested(
@@ -1439,7 +1447,8 @@ pub async fn[OutElem, OutErr, OutDone] Channel::to_pubsub_take(
           match step_fn() {
             Emit(chunk) =>
               if !chunk.is_empty() {
-                if !pubsub.publish(Take::Chunk(chunk)) {
+                if !pubsub.publish(Take::Chunk(chunk)) &&
+                  (@async.is_being_cancelled() || !pubsub.is_open()) {
                   if @async.is_being_cancelled() {
                     primary_ref.val = @Concurrent.Outcome::Interrupted(
                       UserRequested("Channel::to_pubsub_take publish cancelled"),

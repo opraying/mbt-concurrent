@@ -48,12 +48,7 @@ fn from_core_headers(
 ///|
 fn from_core_cookie(c : @http.Cookie) -> Cookie? {
   let expires : Int64? = match c.expires_raw {
-    Some(raw) =>
-      try Headers::parse_http_date(raw) catch {
-        _ => None
-      } noraise {
-        ms => Some(ms)
-      }
+    Some(raw) => cookie_date_to_millis(raw)
     None => None
   }
   let max_age : @Concurrent.Duration? = match c.max_age {
@@ -369,10 +364,51 @@ async fn execute_live_connection(
 }
 
 ///|
+/// Request target sent on the wire: origin + path + query. The fragment is
+/// never transmitted (RFC 9110 4.2.4) and userinfo is not part of the host.
+fn live_wire_url(url : Url) -> String {
+  let path = if url.pathname == "" { "/" } else { url.pathname }
+  url.origin() + path + url.search
+}
+
+///|
+/// Request headers as sent: `Content-Length` always reflects the body that is
+/// actually written (a stale header left by `modify(body=...)` would
+/// otherwise make the transport fail with an incorrect body length).
+fn live_body_headers(request : HttpClientRequest, headers : Headers) -> Headers {
+  match request.body {
+    BytesBody(bytes, ..) =>
+      headers.set("content-length", bytes.length().to_string())
+    StreamBody(_, content_length=Some(n), ..) =>
+      headers.set("content-length", n.to_string())
+    _ => headers
+  }
+}
+
+///|
+/// Credentials embedded in the URL (`http://user:pass@host/`) become an
+/// `Authorization: Basic` header unless one is already set.
+fn live_userinfo_headers(url : Url, headers : Headers) -> Headers {
+  if (url.username == "" && url.password == "") || headers.has("authorization") {
+    return headers
+  }
+  let user = percent_decode_or_self(url.username)
+  let pass = percent_decode_or_self(url.password)
+  let token = @base64.encode(@utf8.encode("\{user}:\{pass}"))
+  headers.set("authorization", "Basic \{token}")
+}
+
+///|
 /// Live HTTP client backed by moonbitlang/core/async/http (works on native,
 /// wasm, and js targets). Without a scope the response body is fully buffered
 /// and the connection is closed before execute returns; with a scope the body
 /// is streamed and the connection is released when the scope closes.
+///
+/// The URL fragment is never sent, and `user:password@` credentials in the
+/// URL are sent as `Authorization: Basic` (unless the request already has an
+/// `Authorization` header). Connection failures, malformed responses and body
+/// read errors map to `TransportError`; an unparsable URL or a scheme other
+/// than http/https maps to `InvalidUrlError`.
 pub fn HttpClient::live(headers? : Headers) -> HttpClient {
   let default_headers = match headers {
     Some(h) => to_core_headers(h, omit_content_length=true)
@@ -406,13 +442,13 @@ pub fn HttpClient::live(headers? : Headers) -> HttpClient {
       StreamBody(_, content_length~, ..) => content_length is None
     }
     let extra_headers = to_core_headers(
-      request.headers,
+      live_body_headers(request, live_userinfo_headers(url, request.headers)),
       omit_content_length=omit_cl,
     )
     let conn_opt = @async.handle_cancellation(() => {
       client.request_stream(
         to_core_method(request.http_method),
-        full_url,
+        live_wire_url(url),
         extra_headers~,
       )
     }) catch {

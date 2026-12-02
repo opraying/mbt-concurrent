@@ -268,7 +268,7 @@ async test "Layer partial failure cleans up already-acquired dependencies and fr
 async test "MemoMap singleflight leader cancellation wakes follower without hanging" {
   let tag : @Layer.ServiceTag[Int32] = @Layer.ServiceTag::new("slow-svc")
   let slow_layer : @Layer.Layer[String] = @Layer.Layer::from_async(tag, _ctx => {
-    @async.sleep(300)
+    @async.sleep(60_000)
     @Concurrent.Outcome::Success(1)
   })
   let memo = @Layer.MemoMap::new()
@@ -298,7 +298,7 @@ async test "MemoMap singleflight leader cancellation wakes follower without hang
       },
     )
   })
-  ignore(scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 100))
+  ignore(scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   match follower_done.val {
     Some(ExitFailure(c)) => assert_true(c.has_interrupt())
     _ => fail("follower must settle with interrupt on leader cancellation")

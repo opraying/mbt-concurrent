@@ -52,7 +52,7 @@ async test "SubscriptionRef emits initial value, serializes async updates, and u
   assert_eq(seen, [1, 2, 3, 4, 5, 6, 100])
 
   // Closing scope auto-unsubscribes.
-  let fs = scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200)
+  let fs = scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000)
   assert_true(fs.is_empty())
   assert_eq(sref.subscriber_count(), 0)
   assert_false(sub.is_active())
@@ -308,13 +308,16 @@ async test "BackpressurePubSub slow-consumer backpressure, scoped unsubscribe un
   let third_done = @State.Ref::new(false)
   @async.with_task_group(group => {
     group.spawn_bg(() => if ps.publish(3) { third_done.set(true) })
-    @async.sleep(10)
+    state_wait_until("publisher to park", () => ps.pending_publishers() == 1)
     // Publisher MUST still be suspended because slow subscriber is full!
     assert_false(third_done.get())
     assert_eq(ps.pending_publishers(), 1)
 
     // Closing slow_scope auto-unsubscribes slow and immediately wakes the publisher.
-    let fs = slow_scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200)
+    let fs = slow_scope.close_sequential(
+      @Concurrent.ExitStatus::Succeeded,
+      5000,
+    )
     assert_true(fs.is_empty())
     assert_eq(ps.subscriber_count(), 1)
   })
@@ -424,7 +427,7 @@ async test "AsyncPool contention, invalidation, idle reaping, 1,000-cancel reten
   let scoped_out = pool.get_scoped(scope)
   assert_true(scoped_out.is_success())
   assert_eq(pool.stats().in_use, 1)
-  let cfs = scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200)
+  let cfs = scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000)
   assert_true(cfs.is_empty())
   assert_eq(pool.stats().in_use, 0)
   assert_eq(pool.stats().idle, 1)
@@ -445,7 +448,7 @@ async test "AsyncPool contention, invalidation, idle reaping, 1,000-cancel reten
     }
   })
   assert_eq(pool.stats().pending_waiters, 0)
-  ignore(hold_scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(hold_scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   assert_eq(pool.stats().idle, 2)
 
   // 6. Shutdown destroys all idle items and marks pool closed.
@@ -533,33 +536,39 @@ async test "Cache LRU eviction, TTL expiration, refresh, 20-fiber singleflight, 
   // Cancel Fiber A (leader) while 19 follower fibers await the same in-flight key.
   // Lookup is shielded so ALL 19 followers still receive Success without hanging!
   let leader_calls = @State.Ref::new(0)
+  // The lookup stays parked on `lookup_gate` until the leader has been cancelled.
+  let lookup_gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let sf_cache : @State.Cache[String, String, String] = @State.Cache::new(
     capacity=8,
     lookup=k => {
       leader_calls.update(x => x + 1)
-      @async.sleep(100)
+      ignore(lookup_gate.wait())
       @Concurrent.Outcome::Success("loaded:\{k}")
     },
   )
+  let followers_started = @State.Ref::new(0)
   let follower_results : Array[String] = []
   let leader_outcome : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::new(
     @Concurrent.Outcome::Failure("unset"),
   )
   @async.with_task_group(group => {
     let leader = group.spawn(allow_failure=true, () => sf_cache.get("shared"))
-    @async.sleep(5)
+    state_wait_until("leader lookup in flight", () => leader_calls.get() == 1)
     // Spawn 19 followers joining the exact same in-flight Deferred.
     for _ in 0..<19 {
       group.spawn_bg(() => {
+        followers_started.update(x => x + 1)
         if sf_cache.get("shared") is @Concurrent.Outcome::Success(v) {
           follower_results.push(v)
         }
       })
     }
-    @async.sleep(5)
+    state_wait_until("19 followers to join", () => followers_started.get() == 19)
     assert_eq(sf_cache.stats().in_flight, 1)
-    // Cancel the leader while lookup is in progress!
+    assert_eq(follower_results.length(), 0)
+    // Cancel the leader while lookup is in progress, then let the lookup finish.
     leader.cancel()
+    ignore(lookup_gate.succeed(()))
     leader_outcome.set(
       leader.wait() catch {
         _ => @Concurrent.Outcome::Interrupted(UserRequested("task cancelled"))
@@ -629,6 +638,9 @@ async test "Queue take_between wakes on Closing when last parked offerer cancels
 ///|
 async test "AsyncPool cancellation during pop_fresh_idle returns fresh item to idle without leak" {
   let clock = @Concurrent.Clock::fake(start_ms=1000L)
+  // destroy parks on `destroy_gate` so the cancellation provably lands mid-destroy
+  let destroy_started = @State.Ref::new(false)
+  let destroy_gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let next_id = @State.Ref::new(1)
   let destroyed : Array[Int32] = []
   let pool : @State.AsyncPool[Int32, String] = @State.AsyncPool::new(
@@ -640,7 +652,8 @@ async test "AsyncPool cancellation during pop_fresh_idle returns fresh item to i
       @Concurrent.Outcome::Success(next_id.get_and_update(x => x + 1))
     },
     destroy=item => {
-      @async.sleep(25)
+      destroy_started.set(true)
+      ignore(destroy_gate.wait())
       destroyed.push(item)
     },
   )
@@ -649,9 +662,9 @@ async test "AsyncPool cancellation during pop_fresh_idle returns fresh item to i
   let s2 = @Async.AsyncScope::new()
   assert_eq(pool.get_scoped(s1), @Concurrent.Outcome::Success(1))
   assert_eq(pool.get_scoped(s2), @Concurrent.Outcome::Success(2))
-  ignore(s1.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(s1.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   clock.advance_ms(80L)
-  ignore(s2.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(s2.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   // At t=1120: item 1 is expired (120 >= 100), item 2 is fresh (40 < 100).
   clock.advance_ms(40L)
   let body_ran = @State.Ref::new(false)
@@ -665,9 +678,10 @@ async test "AsyncPool cancellation during pop_fresh_idle returns fresh item to i
         @Concurrent.Outcome::Success(item)
       })
     })
-    @async.sleep(5)
+    state_wait_until("destroy of expired item 1", () => destroy_started.get())
     // Cancel while pop_fresh_idle is suspended destroying expired item 1.
     borrower.cancel()
+    ignore(destroy_gate.succeed(()))
     outcome.set(
       borrower.wait() catch {
         _ => @Concurrent.Outcome::Interrupted(UserRequested("task cancelled"))
@@ -688,10 +702,16 @@ async test "AsyncPool cancellation during pop_fresh_idle returns fresh item to i
 
 ///|
 async test "Cache refresh invalidated concurrently does not write stale value back" {
+  // Each refresh lookup parks on the current gate until the invalidation is done.
+  let lookups_started = @State.Ref::new(0)
+  let lookup_gate : @State.Ref[@Async.Deferred[Unit, Unit]] = @State.Ref::new(
+    @Async.Deferred::new(),
+  )
   let cache : @State.Cache[String, String, String] = @State.Cache::new(
     capacity=4,
     lookup=k => {
-      @async.sleep(25)
+      lookups_started.update(x => x + 1)
+      ignore(lookup_gate.get().wait())
       @Concurrent.Outcome::Success("refreshed:\{k}")
     },
   )
@@ -704,8 +724,11 @@ async test "Cache refresh invalidated concurrently does not write stale value ba
   )
   @async.with_task_group(group => {
     group.spawn_bg(() => r1.set(cache.refresh("k1")))
-    @async.sleep(5)
+    state_wait_until("refresh(k1) lookup in flight", () => {
+      lookups_started.get() == 1
+    })
     assert_true(cache.invalidate("k1"))
+    ignore(lookup_gate.get().succeed(()))
   })
   assert_eq(r1.get(), @Concurrent.Outcome::Success("refreshed:k1"))
   assert_false(cache.contains("k1"))
@@ -714,12 +737,33 @@ async test "Cache refresh invalidated concurrently does not write stale value ba
   let r2 : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::new(
     @Concurrent.Outcome::Failure("unset"),
   )
+  lookup_gate.set(@Async.Deferred::new())
   @async.with_task_group(group => {
     group.spawn_bg(() => r2.set(cache.refresh("k2")))
-    @async.sleep(5)
+    state_wait_until("refresh(k2) lookup in flight", () => {
+      lookups_started.get() == 2
+    })
     cache.invalidate_all()
+    ignore(lookup_gate.get().succeed(()))
   })
   assert_eq(r2.get(), @Concurrent.Outcome::Success("refreshed:k2"))
   assert_false(cache.contains("k2"))
   assert_eq(cache.size(), 0)
+}
+
+///|
+/// Poll `cond` until it holds instead of sleeping a fixed time and hoping it
+/// does; `deadline_ms` (wall clock) is only a hang guard.
+async fn state_wait_until(
+  what : String,
+  cond : () -> Bool,
+  deadline_ms~ : Int64 = 10_000L,
+) -> Unit {
+  let start = @async.now()
+  while !cond() {
+    if @async.now() - start > deadline_ms {
+      fail("timed out waiting for \{what}")
+    }
+    @async.sleep(1)
+  }
 }

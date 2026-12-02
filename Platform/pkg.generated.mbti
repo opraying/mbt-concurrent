@@ -6,6 +6,7 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
+  "opraying/concurrent/Data",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
   "opraying/concurrent/Persistence",
@@ -252,6 +253,8 @@ pub async fn FileSystem::chown(Self, String, Int32, Int32) -> @Concurrent.Outcom
 pub async fn FileSystem::copy(Self, String, String, overwrite? : Bool, preserve_timestamps? : Bool) -> @Concurrent.Outcome[Unit, PlatformError] noraise
 pub async fn FileSystem::copy_file(Self, String, String) -> @Concurrent.Outcome[Unit, PlatformError] noraise
 pub async fn FileSystem::exists(Self, String) -> @Concurrent.Outcome[Bool, PlatformError] noraise
+pub async fn FileSystem::glob(Self, @Data.PathFilter, root? : String) -> @Concurrent.Outcome[Array[String], PlatformError] noraise
+pub async fn FileSystem::glob_patterns(Self, ArrayView[String], root? : String) -> @Concurrent.Outcome[Array[String], PlatformError] noraise
 pub fn[E] FileSystem::layer(Self) -> @Layer.Layer[E]
 pub fn[E] FileSystem::layer_live() -> @Layer.Layer[E]
 pub fn[E] FileSystem::layer_memory() -> @Layer.Layer[E]

@@ -1294,6 +1294,7 @@
    "@Concurrent.Cause::all_failures",
    "@Concurrent.Cause::append_reason",
    "@Concurrent.Cause::cleanup",
+   "@Concurrent.Cause::combine_dedupe",
    "@Concurrent.Cause::contains",
    "@Concurrent.Cause::die_message",
    "@Concurrent.Cause::filter_reasons",
@@ -4573,7 +4574,7 @@
  },
  {
   "module": "Effect",
-  "effectExports": 226,
+  "effectExports": 227,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -5738,6 +5739,12 @@
     "sig": "fn Env::with_logger(Self, @Observe.Logger) -> Self"
    },
    {
+    "effect": "withSupervisor",
+    "status": "same",
+    "ours": "@Async.Task::with_supervisor",
+    "sig": "fn[A, E] Task::with_supervisor(Self[A, E], Supervisor, name? : String) -> Self[A, E]"
+   },
+   {
     "effect": "annotateLogs",
     "status": "same",
     "ours": "@Async.Env::annotate_logs",
@@ -5954,7 +5961,7 @@
   ],
   "count": {
    "n/a": 34,
-   "same": 176,
+   "same": 177,
    "alias": 16
   }
  },
@@ -6857,6 +6864,8 @@
    "@Platform.FileSystem::copy",
    "@Platform.FileSystem::copy_file",
    "@Platform.FileSystem::exists",
+   "@Platform.FileSystem::glob",
+   "@Platform.FileSystem::glob_patterns",
    "@Platform.FileSystem::layer",
    "@Platform.FileSystem::layer_live",
    "@Platform.FileSystem::layer_memory",
@@ -6898,7 +6907,7 @@
  },
  {
   "module": "Filter",
-  "effectExports": 28,
+  "effectExports": 29,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -6916,6 +6925,12 @@
     "status": "same",
     "ours": "@Data.Filter::make",
     "sig": "fn[I, P, F] Filter::make((I) -> Result[P, F]) -> Self[I, P, F]"
+   },
+   {
+    "effect": "map",
+    "status": "same",
+    "ours": "@Data.Filter::map",
+    "sig": "fn[I, P, P2, F] Filter::map(Self[I, P, F], (P) -> P2) -> Self[I, P2, F]"
    },
    {
     "effect": "mapFail",
@@ -7071,7 +7086,7 @@
    "@Data.Filter::partition"
   ],
   "count": {
-   "same": 23,
+   "same": 24,
    "alias": 1,
    "n/a": 4
   }
@@ -7816,6 +7831,51 @@
   "count": {}
  },
  {
+  "module": "IgnoreFile",
+  "effectExports": 2,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Data.PathFilter",
+   "Data.IgnoreFileParseError"
+  ],
+  "items": [
+   {
+    "effect": "gitignore",
+    "status": "same",
+    "ours": "@Data.PathFilter::gitignore",
+    "sig": "fn PathFilter::gitignore(StringView, scope? : StringView) -> Self raise PathFilterError"
+   },
+   {
+    "effect": "dockerignore",
+    "status": "same",
+    "ours": "@Data.PathFilter::dockerignore",
+    "sig": "fn PathFilter::dockerignore(StringView) -> Self raise IgnoreFileParseError"
+   }
+  ],
+  "oursOnly": [
+   "@Data.PathFilter::concat",
+   "@Data.PathFilter::cursor",
+   "@Data.PathFilter::default_excludes",
+   "@Data.PathFilter::empty",
+   "@Data.PathFilter::excludes",
+   "@Data.PathFilter::from_input",
+   "@Data.PathFilter::from_pattern",
+   "@Data.PathFilter::from_patterns",
+   "@Data.PathFilter::make",
+   "@Data.PathFilter::match_rule",
+   "@Data.PathFilter::restrict",
+   "@Data.PathFilter::restrictions",
+   "@Data.PathFilter::rules",
+   "@Data.PathFilter::select",
+   "@Data.PathFilter::select_patterns",
+   "@Data.PathFilter::to_json"
+  ],
+  "count": {
+   "same": 2
+  }
+ },
+ {
   "module": "Inspectable",
   "effectExports": 2,
   "status": "skip",
@@ -8031,6 +8091,7 @@
    }
   ],
   "oursOnly": [
+   "@Schema.JsonSchemaDocument::to_draft04_json",
    "@Schema.JsonSchemaDocument::to_json",
    "@Schema.JsonSchemaMultiDocument::make",
    "@Schema.JsonSchemaMultiDocument::to_json",
@@ -8189,7 +8250,7 @@
  },
  {
   "module": "Latch",
-  "effectExports": 10,
+  "effectExports": 11,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -8201,6 +8262,10 @@
     "status": "same",
     "ours": "@Async.Latch::new",
     "sig": "fn Latch::new(initial_open? : Bool) -> Self"
+   },
+   {
+    "effect": "isLatch",
+    "status": "n/a"
    },
    {
     "effect": "make",
@@ -8260,6 +8325,7 @@
   "oursOnly": [],
   "count": {
    "same": 9,
+   "n/a": 1,
    "alias": 1
   }
  },
@@ -8868,7 +8934,7 @@
  },
  {
   "module": "Match",
-  "effectExports": 40,
+  "effectExports": 41,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -8929,6 +8995,12 @@
     "status": "same",
     "ours": "@Data.Match::when_and",
     "sig": "fn[In, Out] Match::when_and(Self[In, Out], ArrayView[(In) -> Bool], (In) -> Out) -> Self[In, Out]"
+   },
+   {
+    "effect": "whenFilter",
+    "status": "same",
+    "ours": "@Data.Match::when_filter",
+    "sig": "fn[In, Pass, Fail, Out] Match::when_filter(Self[In, Out], Filter[In, Pass, Fail], (Pass) -> Out) -> Self[In, Out]"
    },
    {
     "effect": "discriminator",
@@ -9124,11 +9196,12 @@
    "@Data.Matcher::tags_exhaustive",
    "@Data.Matcher::when",
    "@Data.Matcher::when_and",
+   "@Data.Matcher::when_filter",
    "@Data.Matcher::when_or",
    "@Data.Matcher::with_return_type"
   ],
   "count": {
-   "same": 34,
+   "same": 35,
    "n/a": 6
   }
  },
@@ -9369,6 +9442,7 @@
    "@Observe.Histogram::update",
    "@Observe.Histogram::value",
    "@Observe.Histogram::with_constant_input",
+   "@Observe.MetricRegistry::counter_is_incremental",
    "@Observe.MetricRegistry::counter_with_labels",
    "@Observe.MetricRegistry::frequency_with_labels",
    "@Observe.MetricRegistry::gauge_with_labels",
@@ -9856,13 +9930,17 @@
  },
  {
   "module": "PartitionedSemaphore",
-  "effectExports": 9,
+  "effectExports": 10,
   "status": "mapped",
   "reason": "",
   "targets": [
    "State.PartitionedSemaphore"
   ],
   "items": [
+   {
+    "effect": "isPartitionedSemaphore",
+    "status": "n/a"
+   },
    {
     "effect": "makeUnsafe",
     "status": "same",
@@ -9923,6 +10001,7 @@
    "@State.PartitionedSemaphore::try_acquire"
   ],
   "count": {
+   "n/a": 1,
    "same": 9
   }
  },
@@ -9970,6 +10049,98 @@
   "count": {
    "alias": 1,
    "same": 1
+  }
+ },
+ {
+  "module": "PathFilter",
+  "effectExports": 11,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Data.PathFilter"
+  ],
+  "items": [
+   {
+    "effect": "isPathFilter",
+    "status": "n/a"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Data.PathFilter::make",
+    "sig": "fn PathFilter::make(ArrayView[PathFilterRule]) -> Self"
+   },
+   {
+    "effect": "empty",
+    "status": "same",
+    "ours": "@Data.PathFilter::empty",
+    "sig": "fn PathFilter::empty() -> Self"
+   },
+   {
+    "effect": "fromInput",
+    "status": "same",
+    "ours": "@Data.PathFilter::from_input",
+    "sig": "fn PathFilter::from_input(ArrayView[PathFilterItem]) -> Self raise PathFilterError"
+   },
+   {
+    "effect": "select",
+    "status": "same",
+    "ours": "@Data.PathFilter::select",
+    "sig": "fn PathFilter::select(ArrayView[PathFilterItem], dot? : Bool) -> Self raise PathFilterError"
+   },
+   {
+    "effect": "exclude",
+    "status": "alias",
+    "ours": "@Data.PathFilterRule::exclude",
+    "sig": "fn PathFilterRule::exclude(StringView, directory_only? : Bool, scope? : StringView, subtree? : PathFilterSubtree, dot? : Bool) -> Self raise PathFilterError"
+   },
+   {
+    "effect": "include",
+    "status": "alias",
+    "ours": "@Data.PathFilterRule::include_",
+    "sig": "fn PathFilterRule::include_(StringView, directory_only? : Bool, scope? : StringView, subtree? : PathFilterSubtree, dot? : Bool) -> Self raise PathFilterError"
+   },
+   {
+    "effect": "concat",
+    "status": "same",
+    "ours": "@Data.PathFilter::concat",
+    "sig": "fn PathFilter::concat(Self, Self) -> Self raise PathFilterError"
+   },
+   {
+    "effect": "restrict",
+    "status": "same",
+    "ours": "@Data.PathFilter::restrict",
+    "sig": "fn PathFilter::restrict(Self, Self) -> Self"
+   },
+   {
+    "effect": "match",
+    "status": "alias",
+    "ours": "@Data.PathFilter::match_rule",
+    "sig": "fn PathFilter::match_rule(Self, StringView, directory? : Bool) -> PathFilterMatch raise PathFilterError"
+   },
+   {
+    "effect": "excludes",
+    "status": "same",
+    "ours": "@Data.PathFilter::excludes",
+    "sig": "fn PathFilter::excludes(Self, StringView, directory? : Bool) -> Bool raise PathFilterError"
+   }
+  ],
+  "oursOnly": [
+   "@Data.PathFilter::cursor",
+   "@Data.PathFilter::default_excludes",
+   "@Data.PathFilter::dockerignore",
+   "@Data.PathFilter::from_pattern",
+   "@Data.PathFilter::from_patterns",
+   "@Data.PathFilter::gitignore",
+   "@Data.PathFilter::restrictions",
+   "@Data.PathFilter::rules",
+   "@Data.PathFilter::select_patterns",
+   "@Data.PathFilter::to_json"
+  ],
+  "count": {
+   "n/a": 1,
+   "same": 7,
+   "alias": 3
   }
  },
  {
@@ -10149,7 +10320,7 @@
  },
  {
   "module": "PubSub",
-  "effectExports": 29,
+  "effectExports": 30,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -10161,6 +10332,10 @@
   "items": [
    {
     "effect": "isPubSub",
+    "status": "n/a"
+   },
+   {
+    "effect": "isSubscription",
     "status": "n/a"
    },
    {
@@ -10338,6 +10513,7 @@
    "@Async.Subscription::recv",
    "@Async.Subscription::try_recv",
    "@Async.Subscription::unsubscribe",
+   "@State.BackpressurePubSub::is_open",
    "@State.BackpressurePubSub::pending_publishers",
    "@State.BackpressurePubSub::publish",
    "@State.BackpressurePubSub::publish_all",
@@ -10352,7 +10528,7 @@
    "@State.PubSubSubscription::unsubscribe"
   ],
   "count": {
-   "n/a": 1,
+   "n/a": 2,
    "same": 28
   }
  },
@@ -10684,6 +10860,7 @@
    "@State.Enqueue::contramap",
    "@State.Enqueue::is_empty",
    "@State.Enqueue::is_full",
+   "@State.Enqueue::is_open",
    "@State.Enqueue::is_shutdown",
    "@State.Enqueue::shutdown",
    "@State.Enqueue::size",
@@ -10699,6 +10876,7 @@
    "@State.Queue::is_done",
    "@State.Queue::is_empty",
    "@State.Queue::is_full",
+   "@State.Queue::is_open",
    "@State.Queue::is_shutdown",
    "@State.Queue::offer",
    "@State.Queue::offer_all",
@@ -15124,7 +15302,7 @@
  },
  {
   "module": "Semaphore",
-  "effectExports": 11,
+  "effectExports": 13,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -15136,6 +15314,10 @@
     "status": "same",
     "ours": "@Async.MultiSemaphore::new",
     "sig": "fn MultiSemaphore::new(Int32) -> Self"
+   },
+   {
+    "effect": "isSemaphore",
+    "status": "n/a"
    },
    {
     "effect": "make",
@@ -15154,6 +15336,12 @@
     "status": "same",
     "ours": "@Async.MultiSemaphore::with_permits",
     "sig": "async fn[A, E] MultiSemaphore::with_permits(Self, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise"
+   },
+   {
+    "effect": "withPermitsTraced",
+    "status": "same",
+    "ours": "@Async.MultiSemaphore::with_permits_traced",
+    "sig": "async fn[A, E] MultiSemaphore::with_permits_traced(Self, Int32, String, Env, async () -> @Concurrent.Outcome[A, E], attributes? : ArrayView[(String, String)]) -> @Concurrent.Outcome[A, E] noraise"
    },
    {
     "effect": "withPermit",
@@ -15202,7 +15390,8 @@
    "@Async.MultiSemaphore::available_permits"
   ],
   "count": {
-   "same": 11
+   "same": 12,
+   "n/a": 1
   }
  },
  {
@@ -17127,6 +17316,7 @@
    "@Stream.Stream::from_execution_plan",
    "@Stream.Stream::from_subscription_ref",
    "@Stream.Stream::from_task",
+   "@Stream.Stream::grouped_within_with_clock",
    "@Stream.Stream::halt_after",
    "@Stream.Stream::interrupt_after",
    "@Stream.Stream::merge_halt",
@@ -17155,7 +17345,7 @@
  },
  {
   "module": "String",
-  "effectExports": 58,
+  "effectExports": 59,
   "status": "skip",
   "reason": "covered by the MoonBit language or moonbitlang/core",
   "targets": [],
@@ -17332,6 +17522,43 @@
   "count": {
    "n/a": 1,
    "same": 23
+  }
+ },
+ {
+  "module": "Supervisor",
+  "effectExports": 2,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Async.Supervisor"
+  ],
+  "items": [
+   {
+    "effect": "combine",
+    "status": "same",
+    "ours": "@Async.Supervisor::combine",
+    "sig": "fn Supervisor::combine(Self, Self) -> Self"
+   },
+   {
+    "effect": "layer",
+    "status": "alias",
+    "ours": "@Layer.SupervisorLayer::layer",
+    "sig": "fn[E] SupervisorLayer::layer(@Async.Supervisor) -> Layer[E]"
+   }
+  ],
+  "oursOnly": [
+   "@Async.Supervisor::active_count",
+   "@Async.Supervisor::await_idle",
+   "@Async.Supervisor::completed_count",
+   "@Async.Supervisor::new",
+   "@Async.Supervisor::on_end",
+   "@Async.Supervisor::on_start",
+   "@Async.Supervisor::spawn_supervised",
+   "@Async.Supervisor::supervise"
+  ],
+  "count": {
+   "same": 1,
+   "alias": 1
   }
  },
  {
@@ -17710,6 +17937,7 @@
    "@Observe.Tracer::start_span",
    "@Observe.Tracer::start_span_with_external_parent",
    "@Observe.Tracer::to_otlp_json",
+   "@Observe.Tracer::with_rng",
    "@Observe.Tracer::with_span_async",
    "@Observe.Tracer::with_span_sync"
   ],
@@ -19062,13 +19290,17 @@
  },
  {
   "module": "TxRef",
-  "effectExports": 6,
+  "effectExports": 7,
   "status": "mapped",
   "reason": "",
   "targets": [
    "Stm.TxRef"
   ],
   "items": [
+   {
+    "effect": "isTxRef",
+    "status": "n/a"
+   },
    {
     "effect": "make",
     "status": "same",
@@ -19115,6 +19347,7 @@
    "@Stm.TxRef::waiter_count"
   ],
   "count": {
+   "n/a": 1,
    "same": 6
   }
  },
@@ -19379,6 +19612,7 @@
    "@Stream.Stream::group_by_key",
    "@Stream.Stream::grouped",
    "@Stream.Stream::grouped_within",
+   "@Stream.Stream::grouped_within_with_clock",
    "@Stream.Stream::halt_after",
    "@Stream.Stream::halt_when",
    "@Stream.Stream::ignore",
@@ -22154,7 +22388,10 @@
    "@Http.HttpServer::close",
    "@Http.HttpServer::layer",
    "@Http.HttpServer::live",
+   "@Http.HttpServer::live_graceful",
+   "@Http.HttpServer::live_with",
    "@Http.HttpServer::serve_router",
+   "@Http.HttpServer::serve_with",
    "@Http.HttpServer::tag",
    "@Http.HttpServer::url",
    "@Http.HttpServer::with_live",
@@ -23510,6 +23747,8 @@
    "@Net.Socket::close",
    "@Net.Socket::connect",
    "@Net.Socket::connect_tls",
+   "@Net.Socket::connect_tls_with_timeout",
+   "@Net.Socket::connect_with_timeout",
    "@Net.Socket::end",
    "@Net.Socket::is_closed",
    "@Net.Socket::layer",
@@ -25912,7 +26151,7 @@
  },
  {
   "module": "encoding/Yaml",
-  "effectExports": 1,
+  "effectExports": 4,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -25924,11 +26163,29 @@
     "status": "same",
     "ours": "@Encoding.Yaml::parse",
     "sig": "fn Yaml::parse(StringView) -> @json.Json raise EncodingError"
+   },
+   {
+    "effect": "parseAll",
+    "status": "same",
+    "ours": "@Encoding.Yaml::parse_all",
+    "sig": "fn Yaml::parse_all(StringView) -> Array[@json.Json] raise EncodingError"
+   },
+   {
+    "effect": "stringify",
+    "status": "same",
+    "ours": "@Encoding.Yaml::stringify",
+    "sig": "fn Yaml::stringify(@json.Json, indent? : Int32) -> String raise EncodingError"
+   },
+   {
+    "effect": "stringifyAll",
+    "status": "same",
+    "ours": "@Encoding.Yaml::stringify_all",
+    "sig": "fn Yaml::stringify_all(ArrayView[@json.Json], indent? : Int32) -> String raise EncodingError"
    }
   ],
   "oursOnly": [],
   "count": {
-   "same": 1
+   "same": 4
   }
  },
  {
@@ -25977,6 +26234,8 @@
   ],
   "oursOnly": [
    "@Encoding.Zip::decode_bytes",
+   "@Encoding.Zip::decode_bytes_limited",
+   "@Encoding.Zip::decode_limited",
    "@Encoding.Zip::encode_bytes",
    "@Encoding.Zip::file_string"
   ],
@@ -27207,7 +27466,7 @@
  },
  {
   "module": "http-api/HttpApiClient",
-  "effectExports": 8,
+  "effectExports": 9,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -27241,6 +27500,12 @@
     "status": "same",
     "ours": "@HttpApi.HttpApiClient::group",
     "sig": "fn HttpApiClient::group(Self, String) -> GroupClient"
+   },
+   {
+    "effect": "fromGroup",
+    "status": "same",
+    "ours": "@HttpApi.HttpApiClient::from_group",
+    "sig": "fn HttpApiClient::from_group(HttpApiGroup, @Http.HttpClient, base_url? : String, transform_client? : (@Http.HttpClient) -> @Http.HttpClient) -> GroupClient"
    },
    {
     "effect": "endpoint",
@@ -27282,7 +27547,7 @@
   ],
   "count": {
    "n/a": 1,
-   "same": 7
+   "same": 8
   }
  },
  {

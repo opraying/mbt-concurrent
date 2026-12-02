@@ -44,7 +44,11 @@
         "isDequeue"
       ]
     },
-    "PubSub": {},
+    "PubSub": {
+      "na": [
+        "isSubscription"
+      ]
+    },
     "Ref": {},
     "SubscriptionRef": {},
     "PartitionedSemaphore": {},
@@ -128,6 +132,7 @@
     "TxDeferred.await": "@Stm.TxDeferred::await_tx",
     "TxPubSub.releaseSubscriber": "@Stm.TxSubscription::unsubscribe",
     "TxReentrantLock.readLock": "@Stm.TxReentrantLock::acquire_read",
-    "TxReentrantLock.writeLock": "@Stm.TxReentrantLock::acquire_write"
+    "TxReentrantLock.writeLock": "@Stm.TxReentrantLock::acquire_write",
+    "Supervisor.layer": "@Layer.SupervisorLayer::layer"
   }
 }

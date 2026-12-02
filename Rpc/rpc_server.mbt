@@ -530,6 +530,19 @@ fn extract_remote_parent_span(
 }
 
 ///|
+/// One registered in-flight request fiber. `seq` is unique per registration so
+/// that a settling fiber only ever unregisters its own entry, even when a later
+/// request reuses the same wire request id.
+priv struct FlightEntry {
+  seq : Int32
+  client_id : Int32
+  request_id : RequestId
+  /// Whether the client expects an `Exit` for this request.
+  respond : Bool
+  fiber : @Async.Fiber[Unit, Unit]
+}
+
+///|
 /// Stateful RPC server managing handler dispatch, middleware pipelines,
 /// streaming chunk emission, and clean client-to-server `Interrupt` propagation
 /// (Effect `RpcServer`).
@@ -544,10 +557,11 @@ pub struct RpcServer {
   base_context : @Layer.Context
   priv on_from_server : async (Int32, FromServer) -> Unit noraise
   priv on_client_end : async (Int32) -> Unit noraise
-  priv in_flight : Map[String, @Async.Fiber[Unit, Unit]]
+  priv in_flight : Map[String, FlightEntry]
+  priv next_flight_seq : Ref[Int32]
   priv client_flights : Map[Int32, Array[String]]
   priv ack_waiters : Map[String, @Async.Deferred[Unit, Unit]]
-  priv ended_clients : Map[Int32, Bool]
+  priv ended_clients : Map[Int32, Int32]
   priv client_streams : Map[String, @async.Queue[ClientStreamFrame]]
 }
 
@@ -582,6 +596,7 @@ pub fn RpcServer::make_no_serialization(
     on_from_server,
     on_client_end: end_fn,
     in_flight: Map([]),
+    next_flight_seq: { val: 0, },
     client_flights: Map([]),
     ack_waiters: Map([]),
     ended_clients: Map([]),
@@ -628,15 +643,29 @@ pub fn RpcServer::in_flight_count(self : RpcServer) -> Int32 {
 
 ///|
 /// Wait until all currently in-flight server fibers have settled and unregistered.
+/// Returns early (without waiting further) when the calling fiber is cancelled.
 pub async fn RpcServer::await_idle(self : RpcServer) -> Unit noraise {
   while self.in_flight.length() > 0 {
-    let mut next_fiber : @Async.Fiber[Unit, Unit]? = None
-    for _, fiber in self.in_flight {
-      next_fiber = Some(fiber)
+    if @async.is_being_cancelled() {
+      return
+    }
+    let mut next : (String, FlightEntry)? = None
+    for key, entry in self.in_flight {
+      next = Some((key, entry))
       break
     }
-    match next_fiber {
-      Some(f) => ignore(f.join())
+    match next {
+      Some((key, entry)) => {
+        ignore(entry.fiber.join())
+        if @async.is_being_cancelled() {
+          return
+        }
+        // A fiber cancelled before it started never runs its own cleanup, so
+        // drop its registration here to guarantee progress.
+        if entry.fiber.is_done() {
+          self.settle_flight(key, entry)
+        }
+      }
       None => break
     }
   }
@@ -661,8 +690,8 @@ fn RpcServer::disconnect_fork(self : RpcServer, client_id : Int32) -> Unit {
           )
           self.client_streams.remove(k)
         }
-        if self.in_flight.get(k) is Some(fiber) {
-          fiber.interrupt_fork()
+        if self.in_flight.get(k) is Some(entry) {
+          entry.fiber.interrupt_fork()
         }
         if self.ack_waiters.get(k) is Some(waiter) {
           ignore(waiter.interrupt(RpcSchema::client_abort_reason()))
@@ -697,8 +726,8 @@ pub async fn RpcServer::disconnect(
           )
           self.client_streams.remove(k)
         }
-        if self.in_flight.get(k) is Some(fiber) {
-          ignore(fiber.interrupt_as(RpcSchema::client_abort_reason()))
+        if self.in_flight.get(k) is Some(entry) {
+          ignore(entry.fiber.interrupt_as(RpcSchema::client_abort_reason()))
         }
         if self.ack_waiters.get(k) is Some(waiter) {
           ignore(waiter.interrupt(RpcSchema::client_abort_reason()))
@@ -715,9 +744,17 @@ fn RpcServer::register_flight(
   self : RpcServer,
   client_id : Int32,
   key : String,
+  seq : Int32,
+  env : RpcRequestEnvelope,
   fiber : @Async.Fiber[Unit, Unit],
 ) -> Unit {
-  self.in_flight[key] = fiber
+  self.in_flight[key] = {
+    seq,
+    client_id,
+    request_id: env.id,
+    respond: !env.is_notification && !env.discard,
+    fiber,
+  }
   match self.client_flights.get(client_id) {
     Some(arr) => arr.push(key)
     None => self.client_flights[client_id] = [key]
@@ -725,18 +762,58 @@ fn RpcServer::register_flight(
 }
 
 ///|
+fn RpcServer::alloc_flight_seq(self : RpcServer) -> Int32 {
+  let seq = self.next_flight_seq.val
+  self.next_flight_seq.val = seq + 1
+  seq
+}
+
+///|
+/// Called once `entry.fiber` has settled. A fiber interrupted before it ever
+/// started never ran its own cleanup (unregistering and sending its `Exit`), so
+/// do both here; for fibers that did run this is a no-op.
+async fn RpcServer::settle_flight(
+  self : RpcServer,
+  key : String,
+  entry : FlightEntry,
+) -> Unit noraise {
+  guard self.in_flight.get(key) is Some(current) && current.seq == entry.seq else {
+    return
+  }
+  self.unregister_flight(entry.client_id, key, entry.seq)
+  if entry.respond {
+    @async.protect_from_cancel(() => {
+      (self.on_from_server)(
+        entry.client_id,
+        Exit(request_id=entry.request_id, exit=Failure([Interrupt(None)])),
+      )
+    }) catch {
+      _ => ()
+    }
+  }
+}
+
+///|
+/// Drop the registration created for flight `seq`. Entries registered later
+/// under the same key (duplicate request id) are left untouched.
 fn RpcServer::unregister_flight(
   self : RpcServer,
   client_id : Int32,
   key : String,
+  seq : Int32,
 ) -> Unit {
-  self.in_flight.remove(key)
-  self.ack_waiters.remove(key)
-  self.client_streams.remove(key)
+  if self.in_flight.get(key) is Some(entry) && entry.seq == seq {
+    self.in_flight.remove(key)
+    self.ack_waiters.remove(key)
+    self.client_streams.remove(key)
+  }
   if self.client_flights.get(client_id) is Some(arr) {
     let kept : Array[String] = []
+    let mut dropped = false
     for k in arr {
-      if k != key {
+      if !dropped && k == key {
+        dropped = true
+      } else {
         kept.push(k)
       }
     }
@@ -789,7 +866,18 @@ pub async fn RpcServer::write(
   match message {
     Ping => (self.on_from_server)(client_id, Pong)
     Eof => {
-      self.ended_clients[client_id] = true
+      // Requests arriving while the client's in-flight calls drain are
+      // rejected. The mark is dropped once this `Eof` is fully handled (or
+      // cancelled), like Effect's `clients.delete`, so a long-lived server does
+      // not retain one entry per connection forever.
+      self.ended_clients[client_id] = self.ended_clients
+        .get(client_id)
+        .unwrap_or(0) +
+        1
+      defer (match self.ended_clients.get(client_id) {
+        Some(n) if n > 1 => self.ended_clients[client_id] = n - 1
+        _ => self.ended_clients.remove(client_id)
+      })
       while self.client_flights.get(client_id) is Some(keys) &&
             keys.length() > 0 {
         if @async.is_being_cancelled() {
@@ -797,13 +885,18 @@ pub async fn RpcServer::write(
         }
         let key = keys[0]
         match self.in_flight.get(key) {
-          Some(fiber) => {
-            ignore(fiber.join())
+          Some(entry) => {
+            ignore(entry.fiber.join())
             if @async.is_being_cancelled() {
               return
             }
+            // Guarantee progress for fibers cancelled before they started
+            // (their own cleanup never ran).
+            if entry.fiber.is_done() {
+              self.settle_flight(key, entry)
+            }
           }
-          None => break
+          None => keys.remove(0) |> ignore
         }
       }
       @async.protect_from_cancel(() => (self.on_client_end)(client_id)) catch {
@@ -848,8 +941,17 @@ pub async fn RpcServer::write(
         self.ack_waiters.remove(key)
         ignore(waiter.interrupt(RpcSchema::client_abort_reason()))
       }
-      if self.in_flight.get(key) is Some(fiber) {
-        fiber.interrupt_fork()
+      if self.in_flight.get(key) is Some(entry) {
+        entry.fiber.interrupt_fork()
+        // If the fiber had not started yet it settles without running its
+        // cleanup; settle it in the background so the registration (and the
+        // client's `Exit`) is not lost.
+        ignore(
+          tg.spawn(allow_failure=true, async fn() {
+            ignore(entry.fiber.join())
+            self.settle_flight(key, entry)
+          }),
+        )
       }
     }
     Request(env) => {
@@ -865,7 +967,14 @@ pub async fn RpcServer::write(
         }
         return
       }
-      let key = flight_key(client_id, env.id)
+      let seq = self.alloc_flight_seq()
+      // Notifications all decode with the same placeholder id, so give each
+      // one a private key that can never collide with a real request id.
+      let key = if env.is_notification {
+        "\{client_id}:~notification:\{seq}"
+      } else {
+        flight_key(client_id, env.id)
+      }
       let headers = @Http.Headers::from_input(env.headers)
       let remote_parent_span = extract_remote_parent_span(env, headers)
       let info : RpcRequestInfo = {
@@ -884,7 +993,7 @@ pub async fn RpcServer::write(
               client_id,
               RpcMessage::response_exit_die(
                 env.id,
-                Json::string("Unknown RPC procedure: \{env.tag}"),
+                Json::string("\{unknown_procedure_prefix}\{env.tag}"),
               ),
             )
           }
@@ -910,7 +1019,7 @@ pub async fn RpcServer::write(
             i -= 1
           }
           let fiber = @Async.Fiber::fork(tg, async fn() {
-            defer self.unregister_flight(client_id, key)
+            defer self.unregister_flight(client_id, key, seq)
             let out = if uninterruptible {
               @async.protect_from_cancel(() => pipeline(ctx)) catch {
                 _ => Interrupted(UserRequested("unreachable"))
@@ -935,7 +1044,7 @@ pub async fn RpcServer::write(
             }
             @Concurrent.Exit::succeed(())
           })
-          self.register_flight(client_id, key, fiber)
+          self.register_flight(client_id, key, seq, env, fiber)
         }
         Some(Streaming(handler_fn, uninterruptible, handler_mws, defect_schema)) => {
           if env.discard && !env.is_notification {
@@ -957,7 +1066,7 @@ pub async fn RpcServer::write(
             i -= 1
           }
           let fiber = @Async.Fiber::fork(tg, async fn() {
-            defer self.unregister_flight(client_id, key)
+            defer self.unregister_flight(client_id, key, seq)
             let halt_cause : Ref[@Concurrent.Cause[Json]?] = { val: None, }
             let run_stream : async () -> @Concurrent.Outcome[Unit, Json] = async fn() {
               let stream = pipeline(ctx)
@@ -1041,7 +1150,7 @@ pub async fn RpcServer::write(
             }
             @Concurrent.Exit::succeed(())
           })
-          self.register_flight(client_id, key, fiber)
+          self.register_flight(client_id, key, seq, env, fiber)
         }
         Some(
           ClientStreaming(
@@ -1116,7 +1225,7 @@ pub async fn RpcServer::write(
             i -= 1
           }
           let fiber = @Async.Fiber::fork(tg, async fn() {
-            defer self.unregister_flight(client_id, key)
+            defer self.unregister_flight(client_id, key, seq)
             let out = if uninterruptible {
               @async.protect_from_cancel(() => pipeline(ctx)) catch {
                 _ => Interrupted(UserRequested("unreachable"))
@@ -1141,7 +1250,7 @@ pub async fn RpcServer::write(
             }
             @Concurrent.Exit::succeed(())
           })
-          self.register_flight(client_id, key, fiber)
+          self.register_flight(client_id, key, seq, env, fiber)
         }
       }
     }
@@ -1167,7 +1276,15 @@ pub fn RpcServer::to_http_app(
   async fn(request : @Http.HttpServerRequest) {
     let client_id = next_client_id.val
     next_client_id.val = client_id + 1
-    let parser = serialization.make_parser()
+    // JSON-RPC answers each malformed message in a payload with its own
+    // `Invalid Request` error (JSON-RPC 2.0 §6) instead of rejecting the whole
+    // body; other formats keep failing the request as a unit.
+    let decode_errors : Array[RpcSerializationError] = []
+    let parser = if serialization.is_json_rpc_format {
+      serialization.make_parser(on_decode_error=err => decode_errors.push(err))
+    } else {
+      serialization.make_parser()
+    }
     let incoming = if serialization.is_binary() {
       let body_bytes = match request.bytes() {
         Success(b) => b
@@ -1235,10 +1352,21 @@ pub fn RpcServer::to_http_app(
         }
       }
     }
+    let error_frames : Array[FromServer] = []
+    for err in decode_errors {
+      error_frames.push(
+        RpcMessage::response_defect(Json::string(err.message())),
+      )
+    }
     if incoming.length() == 0 {
+      let body = if error_frames.length() > 0 {
+        parser.encode_from_server_batch(error_frames).unwrap_or("")
+      } else {
+        ""
+      }
       return Success(
         @Http.HttpServerResponse::text(
-          "",
+          body,
           status=200,
           content_type=serialization.content_type,
         ),
@@ -1258,7 +1386,7 @@ pub fn RpcServer::to_http_app(
       }
     }
     if !serialization.includes_framing {
-      let collected : Array[FromServer] = []
+      let collected : Array[FromServer] = error_frames.copy()
       let server = RpcServer::make_no_serialization(
         group,
         handlers,
@@ -1324,6 +1452,11 @@ pub fn RpcServer::to_http_app(
           context~,
         )
         server_ref.val = Some(server)
+        for frame in error_frames {
+          if parser.encode_from_server_bytes(frame) is Some(bytes) {
+            ignore(emitter.emit(bytes))
+          }
+        }
         let _ = @async.handle_cancellation(() => {
           @async.with_task_group(tg => {
             defer (@async.protect_from_cancel(() => server.disconnect(client_id)) catch {
@@ -1574,7 +1707,9 @@ fn make_client_frame_decoder(
   serialization : RpcSerialization,
   parser : RpcParser,
 ) -> (Bytes) -> Array[FromClient] raise RpcSerializationError {
-  let unframed_buf : Ref[String] = { val: "", }
+  // Unframed formats are newline-framed on sockets; the splitter keeps the
+  // partial line between reads in linear time and bounds it (16 MiB).
+  let unframed_lines = LineSplitter::new(default_max_buffer_size)
   fn(chunk : Bytes) -> Array[FromClient] raise RpcSerializationError {
     if serialization.includes_framing {
       return parser.decode_from_client_bytes(chunk)
@@ -1583,27 +1718,12 @@ fn make_client_frame_decoder(
     if text.length() == 0 {
       return []
     }
-    unframed_buf.val = unframed_buf.val + text
-    let current = unframed_buf.val
     let out : Array[FromClient] = []
-    let mut pos = 0
-    let mut nl = find_newline(current, pos)
-    while nl >= 0 {
-      let end_idx = if nl > pos && current.code_unit_at(nl - 1) == 13 {
-        nl - 1
-      } else {
-        nl
+    for line in unframed_lines.push(text) {
+      for msg in parser.decode_from_client(line) {
+        out.push(msg)
       }
-      let line = slice_str(current, pos, end_idx)
-      pos = nl + 1
-      if line.length() > 0 {
-        for msg in parser.decode_from_client(line) {
-          out.push(msg)
-        }
-      }
-      nl = find_newline(current, pos)
     }
-    unframed_buf.val = slice_str(current, pos, current.length())
     out
   }
 }
@@ -1613,6 +1733,9 @@ priv struct SocketClientConn {
   socket : @Net.Socket
   parser : RpcParser
   mut closed : Bool
+  /// Request ids received on this connection that have not seen their `Exit`
+  /// yet; interrupted when the connection drops.
+  pending : Map[RequestId, Bool]
 }
 
 ///|
@@ -1646,7 +1769,21 @@ pub fn RpcServer::make_protocol_socket_server(
       return
     }
     if encode_server_wire_frame(serialization, conn.parser, resp) is Some(bytes) {
-      ignore(conn.socket.write(bytes))
+      // Write each frame atomically: a handler cancelled while this write is
+      // blocked on a full send buffer must not leave half a frame on the wire
+      // (or be mistaken for a dead peer and close the whole connection).
+      let wrote : Ref[Bool] = { val: false, }
+      @async.protect_from_cancel(() => {
+        wrote.val = conn.socket.write(bytes) is Success(_)
+      }) catch {
+        _ => ()
+      }
+      if !wrote.val {
+        // The peer is gone: stop writing and unblock the reader so the
+        // connection's in-flight requests get interrupted.
+        conn.closed = true
+        conn.socket.close()
+      }
     }
   }
   let accept_task = tg.spawn(no_wait=true, allow_failure=true, async fn() {
@@ -1664,17 +1801,36 @@ pub fn RpcServer::make_protocol_socket_server(
             decode_errors.push(err)
           })
           let decode_chunk = make_client_frame_decoder(serialization, parser)
-          let conn : SocketClientConn = { socket, parser, closed: false, }
+          let conn : SocketClientConn = {
+            socket,
+            parser,
+            closed: false,
+            pending: Map([]),
+          }
           clients[client_id] = conn
           defer {
             conn.closed = true
             clients.remove(client_id)
             socket.close()
           }
-          while !conn.closed {
+          // A dropped connection is a disconnect (Effect `Protocol.disconnects`):
+          // interrupt every request still running for it, then end the client.
+          let disconnect = async fn() noraise {
+            conn.closed = true
+            let ids : Array[RequestId] = []
+            for id, _ in conn.pending {
+              ids.push(id)
+            }
+            conn.pending.clear()
+            for id in ids {
+              write_request(client_id, Interrupt(request_id=id))
+            }
+            write_request(client_id, Eof)
+          }
+          while true {
             match socket.read() {
               Success(None) => {
-                write_request(client_id, Eof)
+                disconnect()
                 return
               }
               Success(Some(chunk)) => {
@@ -1698,7 +1854,14 @@ pub fn RpcServer::make_protocol_socket_server(
                   }
                 }
                 for msg in decoded {
+                  if msg is Request(env) && !env.is_notification {
+                    conn.pending[env.id] = true
+                  }
                   write_request(client_id, msg)
+                }
+                if conn.closed {
+                  disconnect()
+                  return
                 }
               }
               Failure(_)
@@ -1706,7 +1869,7 @@ pub fn RpcServer::make_protocol_socket_server(
               | Defect(_)
               | Interrupted(_)
               | InterruptedWithCleanup(_, _) => {
-                write_request(client_id, Eof)
+                disconnect()
                 return
               }
             }
@@ -1739,6 +1902,9 @@ pub fn RpcServer::make_protocol_socket_server(
     supports_ack~,
     send=(client_id, resp) => {
       if clients.get(client_id) is Some(conn) {
+        if resp is Exit(request_id~, ..) {
+          conn.pending.remove(request_id)
+        }
         write_to_socket(conn, resp)
       }
     },

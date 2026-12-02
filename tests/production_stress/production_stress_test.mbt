@@ -542,7 +542,7 @@ async test "v0.3.0 12-package E2E: Task pipeline, Fiber::fork_in, Channel, Scope
       Err(e) => abort("fork_in failed: \{e}")
     }
     ignore(started.when_open())
-    let errs = scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200)
+    let errs = scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000)
     assert_eq(errs.length(), 0)
   })
   assert_true(fiber_cleaned.val)

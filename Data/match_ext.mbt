@@ -185,6 +185,25 @@ pub fn[In, Out] Match::when(
 }
 
 ///|
+/// Add a branch that runs `filter` on the input and, when it passes, calls
+/// `handler` with the filter's output instead of the original input (Effect
+/// `Match.whenFilter`). The filter runs once per match; an earlier matching
+/// branch short-circuits it.
+pub fn[In, Pass, Fail, Out] Match::when_filter(
+  self : Match[In, Out],
+  filter : Filter[In, Pass, Fail],
+  handler : (Pass) -> Out,
+) -> Match[In, Out] {
+  if self.matched is Ok(_) {
+    return self
+  }
+  match filter.to_result(self.input) {
+    Ok(pass) => { input: self.input, matched: Ok(handler(pass)), }
+    Err(_) => self
+  }
+}
+
+///|
 /// Add a branch matching when any predicate in `predicates` holds.
 pub fn[In, Out] Match::when_or(
   self : Match[In, Out],
@@ -438,6 +457,25 @@ pub fn[In, Out] Matcher::when(
         Some(handler(input))
       } else {
         None
+      }
+    }),
+  }
+}
+
+///|
+/// Add a branch that runs `filter` on the input and, when it passes, calls
+/// `handler` with the filter's output instead of the original input (Effect
+/// `Match.whenFilter`). The filter runs once per evaluated input.
+pub fn[In, Pass, Fail, Out] Matcher::when_filter(
+  self : Matcher[In, Out],
+  filter : Filter[In, Pass, Fail],
+  handler : (Pass) -> Out,
+) -> Matcher[In, Out] {
+  {
+    cases: match_copy_cases(self.cases, fn(input) {
+      match filter.to_result(input) {
+        Ok(pass) => Some(handler(pass))
+        Err(_) => None
       }
     }),
   }

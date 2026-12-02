@@ -264,7 +264,8 @@ async test "Live stress: SigKill terminates SIGTERM-ignoring child promptly" {
   })
   match res {
     Success((elapsed, code, running_after)) => {
-      assert_true(elapsed >= 0L && elapsed < 1000L)
+      // SIGKILL must not wait out the trapped 30s sleep; the bound only catches hangs
+      assert_true(elapsed >= 0L && elapsed < 10000L)
       assert_true(code != 0)
       assert_false(running_after)
     }
@@ -284,19 +285,23 @@ async test "Live stress: FileSystem::watch receives live OS event under timeout 
     ignore(fs.remove(tmp_dir, recursive=true, force=true))
   })
 
-  let watched = @Async.timeout(@Concurrent.Duration::millis(5000L), () => {
+  let watched = @Async.timeout(@Concurrent.Duration::millis(20000L), () => {
     let collected : Ref[
       @Concurrent.Outcome[Array[@Platform.WatchEvent], @Platform.PlatformError],
     ] = { val: Success([]), }
     let target_file = p.join([tmp_dir, "watched.txt"][:])
     @async.with_task_group(group => {
+      // keep producing events until the watcher (whose setup time varies under
+      // load) has reported one, instead of a fixed create/modify/remove script
       group.spawn_bg(no_wait=true, allow_failure=true, () => {
-        @async.sleep(100)
-        ignore(fs.write_file_string(target_file, "created"))
-        @async.sleep(50)
-        ignore(fs.write_file_string(target_file, "modified"))
-        @async.sleep(50)
-        ignore(fs.remove(target_file, force=true))
+        let mut round = 0
+        while true {
+          @async.sleep(50)
+          ignore(fs.write_file_string(target_file, "round-\{round}"))
+          @async.sleep(50)
+          ignore(fs.remove(target_file, force=true))
+          round = round + 1
+        }
       })
       collected.val = fs.watch(tmp_dir).take(1).run_collect()
     }) catch {

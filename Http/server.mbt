@@ -123,13 +123,94 @@ pub fn HttpServer::make_test_client(self : HttpServer) -> HttpClient {
 
 ///|
 /// Bind a live TCP HTTP server on host:port (use port=0 for an ephemeral OS port).
-/// Supported on native and wasm; returns ServeError on js.
+/// Supported on native and wasm; returns ServeError on js. See
+/// `HttpServer::live_with` for the connection-handling behaviour and the
+/// optional idle-timeout and body-size limits.
 pub async fn HttpServer::live(
   host~ : String = "127.0.0.1",
   port~ : Int32 = 0,
   max_connections? : Int32,
 ) -> @Concurrent.Outcome[HttpServer, HttpServerError] noraise {
-  open_live_server(host, port, max_connections)
+  open_live_server(host, port, max_connections, None, None, None)
+}
+
+///|
+/// Bind a live TCP HTTP server like `HttpServer::live`, with optional
+/// production limits. Supported on native and wasm; returns ServeError on js.
+///
+/// Connection handling (HTTP/1.1, keep-alive):
+/// - `max_connections` bounds the number of connections served concurrently;
+///   further clients wait in the accept backlog.
+/// - `idle_timeout` closes a connection that does not deliver a complete
+///   request head within that duration (idle keep-alive connections and slow
+///   "Slowloris" clients). Without it connections may idle forever.
+/// - `max_body_size` bounds request bodies: a larger declared
+///   `Content-Length` is refused with 413 before the body is read, and a
+///   chunked body that grows past the limit fails the handler's body read (a
+///   resulting `RequestParseError` is answered with 413); the connection is
+///   closed in both cases.
+/// - Malformed request heads are answered with 400 (505 for an unsupported
+///   HTTP version, 501 for an unsupported Transfer-Encoding) and closed; a
+///   request carrying both Content-Length and Transfer-Encoding is rejected
+///   with 400 (request-smuggling defence).
+/// - `Expect: 100-continue` is answered with `100 Continue` when the handler
+///   starts reading the body; `Connection: close` (from the client or set on
+///   the response) closes the connection after the response.
+/// - A streamed response body that fails part-way aborts the connection so
+///   the client never mistakes a truncated body for a complete one.
+/// - A transient `accept` failure (out of file descriptors, a client that
+///   reset before it was accepted, ...) is retried with back-off (5 ms up to
+///   1 s); only closing the server or cancelling `serve` stops it.
+/// - On shutdown in-flight requests are cancelled (their cleanup runs). Use
+///   `HttpServer::live_graceful` to let them finish first.
+pub async fn HttpServer::live_with(
+  host~ : String = "127.0.0.1",
+  port~ : Int32 = 0,
+  max_connections? : Int32,
+  idle_timeout? : @Concurrent.Duration,
+  max_body_size? : Int64,
+) -> @Concurrent.Outcome[HttpServer, HttpServerError] noraise {
+  open_live_server(
+    host,
+    port,
+    max_connections,
+    idle_timeout,
+    max_body_size,
+    None,
+  )
+}
+
+///|
+/// Bind a live TCP HTTP server like `HttpServer::live_with` whose shutdown is
+/// graceful (Effect `NodeHttpServer` `gracefulShutdownTimeout`, default 20
+/// seconds). Supported on native and wasm; returns ServeError on js.
+///
+/// Shutdown starts when the server is closed (`close`, scope close) or the
+/// fiber running `serve` is cancelled. The listener stops accepting at once,
+/// connections idle between requests are closed, and requests already in flight
+/// get up to `graceful_shutdown_timeout` to finish; their responses carry
+/// `Connection: close`. Requests still running after the timeout are cancelled
+/// (their cleanup runs). `serve` returns, and a cancelled `serve` completes its
+/// cancellation, only after the drain, so it can take up to the timeout. A zero
+/// or negative timeout cancels in-flight requests immediately (like `live_with`).
+pub async fn HttpServer::live_graceful(
+  host~ : String = "127.0.0.1",
+  port~ : Int32 = 0,
+  max_connections? : Int32,
+  idle_timeout? : @Concurrent.Duration,
+  max_body_size? : Int64,
+  graceful_shutdown_timeout~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    20L,
+  ),
+) -> @Concurrent.Outcome[HttpServer, HttpServerError] noraise {
+  open_live_server(
+    host,
+    port,
+    max_connections,
+    idle_timeout,
+    max_body_size,
+    Some(graceful_shutdown_timeout),
+  )
 }
 
 ///|
@@ -144,14 +225,28 @@ pub async fn[A] HttpServer::with_live(
   middleware? : HttpMiddleware,
   max_connections? : Int32,
 ) -> @Concurrent.Outcome[A, HttpServerError] noraise {
-  let server = match HttpServer::live(host~, port~, max_connections?) {
-    Success(s) => s
-    Failure(e) => return Failure(e)
-    FailureWithCleanup(e, c) => return FailureWithCleanup(e, c)
-    Interrupted(r) => return Interrupted(r)
-    InterruptedWithCleanup(r, c) => return InterruptedWithCleanup(r, c)
-    Defect(d) => return Defect(d)
+  match HttpServer::live(host~, port~, max_connections?) {
+    Success(server) => server.serve_with(app, body, middleware?)
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, c) => FailureWithCleanup(e, c)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
+    Defect(d) => Defect(d)
   }
+}
+
+///|
+/// Serve app on this (already bound) server in a background task while body
+/// runs with the server address, then shut the server down gracefully on
+/// return, error, or cancellation (the listening socket is always closed).
+/// Combine with `HttpServer::live_with` to scope a server that uses limits.
+pub async fn[A] HttpServer::serve_with(
+  self : HttpServer,
+  app : HttpApp,
+  body : async (ServerAddress) -> @Concurrent.Outcome[A, HttpServerError],
+  middleware? : HttpMiddleware,
+) -> @Concurrent.Outcome[A, HttpServerError] noraise {
+  let server = self
   let scope = @Async.AsyncScope::new()
   let result : Ref[@Concurrent.Outcome[A, HttpServerError]] = {
     val: Interrupted(UserRequested("HttpServer::with_live not completed")),

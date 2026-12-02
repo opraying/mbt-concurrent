@@ -481,18 +481,53 @@ pub fn Terminal::memory(
 }
 
 ///|
+// Lines are split from raw `Stdio::stdin` bytes here rather than through
+// `stdin_lines()`: the stream combinators latch any `Halt`, including the
+// interrupt a cancelled `read_line` sees, which would end the input for good.
+// Splitting on the `\n` / `\r` bytes is UTF-8 safe, and each line is decoded
+// whole, so no multi-byte sequence is ever split.
+fn terminal_stdio_decode_line(bytes : Array[Byte]) -> String raise QuitError {
+  @utf8.decode(Bytes::from_array(bytes)) catch {
+    err => {
+      let error = PlatformError::system_error(
+        InvalidData,
+        module_name="Stdio",
+        method_name="stdin_string",
+        description="invalid UTF-8: \{@debug.to_string(err)}",
+      )
+      raise QuitError(error.message())
+    }
+  }
+}
+
+///|
 /// Build a `Terminal` adapter layered over an existing `Stdio` service.
-/// Reads lines incrementally from `stdio.stdin_lines()` without draining stdin to EOF.
+/// Reads lines incrementally from standard input (split like
+/// `stdio.stdin_lines()` on `\n`, `\r` and `\r\n`) without draining stdin to EOF.
+///
+/// Concurrent `read_line` calls are served one at a time, each receiving a
+/// distinct line. Cancelling a `read_line` blocked on input does not end the
+/// input: the partial line read so far and later lines go to the next call,
+/// provided the stdin `Pull` can be pulled again after an interrupted step (the
+/// built-in backends' can). The stdin stream is opened on the first
+/// `read_line` inside a task group that ends with that call, so a custom
+/// `StdioImpl::stdin` must not rely on background fibers spawned into the
+/// opening group.
 pub fn Terminal::from_stdio(
   stdio : Stdio,
   columns~ : Int32 = 80,
   rows~ : Int32 = 24,
 ) -> Terminal {
-  let pull_state : Ref[@Stream.Pull[String, PlatformError]?] = { val: None, }
+  let pull_state : Ref[@Stream.Pull[Bytes, PlatformError]?] = { val: None, }
   let pull_scope : Ref[@Async.AsyncScope?] = { val: None, }
   let pending_lines : Array[String] = []
   let pending_idx = Ref(0)
+  let line_buf : Array[Byte] = []
+  let mid_cr = Ref(false)
   let eof = Ref(false)
+  // an input error found after complete lines: reported once they are read
+  let deferred_error : Ref[QuitError?] = { val: None, }
+  let read_mu = @async.Mutex::Mutex()
   let close_pull = (status : @Concurrent.ExitStatus) => {
     pull_state.val = None
     match pull_scope.val {
@@ -502,6 +537,15 @@ pub fn Terminal::from_stdio(
       }
       None => ()
     }
+  }
+  let next_pending = () => {
+    let s = pending_lines[pending_idx.val]
+    pending_idx.val += 1
+    if pending_idx.val == pending_lines.length() {
+      pending_lines.clear()
+      pending_idx.val = 0
+    }
+    s
   }
   Terminal::make({
     columns: () => columns,
@@ -529,16 +573,16 @@ pub fn Terminal::from_stdio(
       q.as_dequeue()
     },
     read_line: () => {
+      read_mu.acquire()
+      defer read_mu.release()
       if pending_idx.val < pending_lines.length() {
-        let s = pending_lines[pending_idx.val]
-        pending_idx.val += 1
-        if pending_idx.val == pending_lines.length() {
-          pending_lines.clear()
-          pending_idx.val = 0
-        }
-        return Ok(s)
+        return Ok(next_pending())
       }
       if eof.val {
+        if deferred_error.val is Some(e) {
+          deferred_error.val = None
+          return Err(e)
+        }
         return Err(QuitError("end of input"))
       }
       let pull = match pull_state.val {
@@ -546,12 +590,15 @@ pub fn Terminal::from_stdio(
         None => {
           let sc = @Async.AsyncScope::new()
           pull_scope.val = Some(sc)
-          let opened : Ref[@Stream.Pull[String, PlatformError]?] = {
-            val: None,
-          }
+          let opened : Ref[@Stream.Pull[Bytes, PlatformError]?] = { val: None, }
           @async.with_task_group(tg => {
-            opened.val = Some(stdio.stdin_lines().to_pull(sc, tg))
+            opened.val = Some(stdio.stdin().to_pull(sc, tg))
           })
+          if @async.is_being_cancelled() {
+            // opened (or not) while being cancelled: reopen on the next call
+            close_pull(Failed("read_line cancelled"))
+            return Err(QuitError("interrupted"))
+          }
           match opened.val {
             Some(p) => {
               pull_state.val = Some(p)
@@ -567,22 +614,66 @@ pub fn Terminal::from_stdio(
       }
       while true {
         match pull.next() {
-          Emit(chunk) =>
-            if !chunk.is_empty() {
-              let first = chunk[0]
-              pending_lines.clear()
-              pending_idx.val = 0
-              for i = 1; i < chunk.length(); i = i + 1 {
-                pending_lines.push(chunk[i])
+          Emit(chunk) => {
+            let mut invalid : QuitError? = None
+            for bytes in chunk {
+              for b in bytes {
+                if mid_cr.val {
+                  mid_cr.val = false
+                  if b == b'\n' {
+                    continue
+                  }
+                }
+                if b == b'\n' || b == b'\r' {
+                  let line = terminal_stdio_decode_line(line_buf) catch {
+                    e => {
+                      invalid = Some(e)
+                      break
+                    }
+                  }
+                  pending_lines.push(line)
+                  line_buf.clear()
+                  mid_cr.val = b == b'\r'
+                } else {
+                  line_buf.push(b)
+                }
               }
-              return Ok(first)
+              if invalid is Some(_) {
+                break
+              }
             }
+            if invalid is Some(e) {
+              eof.val = true
+              line_buf.clear()
+              close_pull(Failed("stdin is not valid UTF-8"))
+              if pending_idx.val < pending_lines.length() {
+                deferred_error.val = Some(e)
+                return Ok(next_pending())
+              }
+              return Err(e)
+            }
+            if pending_idx.val < pending_lines.length() {
+              return Ok(next_pending())
+            }
+          }
           End => {
             eof.val = true
             close_pull(Succeeded)
+            if !line_buf.is_empty() {
+              let tail = Ok(terminal_stdio_decode_line(line_buf)) catch {
+                e => Err(e)
+              }
+              line_buf.clear()
+              return tail
+            }
             return Err(QuitError("end of input"))
           }
           Halt(cause) => {
+            if @async.is_being_cancelled() && cause.is_interrupted_only() {
+              // this call was cancelled while waiting for input: keep the
+              // stream, the partial line and buffered lines for the next call
+              return Err(QuitError("interrupted"))
+            }
             eof.val = true
             close_pull(Failed("stdin halted"))
             match

@@ -334,6 +334,7 @@ pub struct RpcSerialization {
   content_type : String
   includes_framing : Bool
   priv is_binary_format : Bool
+  priv is_json_rpc_format : Bool
   priv parser_factory : (((RpcSerializationError) -> Unit)?) -> RpcParser
 }
 
@@ -375,6 +376,79 @@ fn slice_str(s : String, start : Int32, end_ : Int32) -> String {
 }
 
 ///|
+/// Incremental newline splitter shared by the NDJSON parser and the unframed
+/// socket transports. Only the unterminated tail is kept between chunks (in a
+/// `StringBuilder`, so appending is amortized O(1)) and only newly arrived
+/// text is scanned, so decoding is linear in the input size. A complete line
+/// or a pending tail longer than `max` code units (`<= 0` = unbounded) raises
+/// `MaxBufferSizeExceeded` and drops the buffered tail.
+priv struct LineSplitter {
+  pending : StringBuilder
+  mut pending_len : Int32
+  max : Int32
+}
+
+///|
+fn LineSplitter::new(max : Int32) -> LineSplitter {
+  { pending: StringBuilder(), pending_len: 0, max, }
+}
+
+///|
+fn LineSplitter::clear(self : LineSplitter) -> Unit {
+  self.pending.reset()
+  self.pending_len = 0
+}
+
+///|
+/// Feed `data` and return every completed, non-empty line (without its
+/// `\n` and an optional trailing `\r`).
+fn LineSplitter::push(
+  self : LineSplitter,
+  data : String,
+) -> Array[String] raise RpcSerializationError {
+  let lines : Array[String] = []
+  let len = data.length()
+  let mut pos = 0
+  let mut nl = find_newline(data, pos)
+  while nl >= 0 {
+    let seg_len = nl - pos
+    if self.max > 0 && self.pending_len + seg_len > self.max {
+      self.clear()
+      raise MaxBufferSizeExceeded(max_buffer_size=self.max)
+    }
+    let line = if self.pending_len == 0 {
+      slice_str(data, pos, nl)
+    } else {
+      self.pending.write_stringview(data[pos:nl])
+      let joined = self.pending.to_string()
+      self.clear()
+      joined
+    }
+    let line_len = line.length()
+    let line = if line_len > 0 && line.code_unit_at(line_len - 1) == 13 {
+      slice_str(line, 0, line_len - 1)
+    } else {
+      line
+    }
+    if line.length() > 0 {
+      lines.push(line)
+    }
+    pos = nl + 1
+    nl = find_newline(data, pos)
+  }
+  if pos < len {
+    let tail_len = len - pos
+    if self.max > 0 && self.pending_len + tail_len > self.max {
+      self.clear()
+      raise MaxBufferSizeExceeded(max_buffer_size=self.max)
+    }
+    self.pending.write_stringview(data[pos:len])
+    self.pending_len += tail_len
+  }
+  lines
+}
+
+///|
 fn decode_client_frames(
   frames : Array[Json],
 ) -> Array[FromClient] raise RpcSerializationError {
@@ -410,6 +484,7 @@ pub fn RpcSerialization::json() -> RpcSerialization {
     content_type: "application/json",
     includes_framing: false,
     is_binary_format: false,
+    is_json_rpc_format: false,
     parser_factory: _on_err => {
       let decode_fn = fn(
         data : String,
@@ -490,54 +565,32 @@ pub fn RpcSerialization::make_ndjson(
     content_type: "application/x-ndjson",
     includes_framing: true,
     is_binary_format: false,
+    is_json_rpc_format: false,
     parser_factory: on_err => {
-      let buf : Ref[String] = { val: "", }
+      let splitter = LineSplitter::new(max_buffer_size)
       let decode_fn = fn(
         data : String,
       ) -> Array[Json] raise RpcSerializationError {
-        buf.val = buf.val + data
-        let current = buf.val
         let items : Array[Json] = []
-        let mut pos = 0
-        let mut nl = find_newline(current, pos)
-        while nl >= 0 {
-          if max_buffer_size > 0 && nl - pos > max_buffer_size {
-            buf.val = ""
-            raise MaxBufferSizeExceeded(max_buffer_size~)
-          }
-          let end_idx = if nl > pos && current.code_unit_at(nl - 1) == 13 {
-            nl - 1
-          } else {
-            nl
-          }
-          let line = slice_str(current, pos, end_idx)
-          pos = nl + 1
-          if line.length() > 0 {
-            let parsed_opt : Json? = Some(@json.parse(line)) catch {
-              err => {
-                let nd_err = NdjsonDecodeError(message=@debug.to_string(err))
-                match on_err {
-                  Some(f) => {
-                    f(nd_err)
-                    None
-                  }
-                  None => {
-                    buf.val = ""
-                    raise nd_err
-                  }
+        for line in splitter.push(data) {
+          let parsed_opt : Json? = Some(@json.parse(line)) catch {
+            err => {
+              let nd_err = NdjsonDecodeError(message=@debug.to_string(err))
+              match on_err {
+                Some(f) => {
+                  f(nd_err)
+                  None
+                }
+                None => {
+                  splitter.clear()
+                  raise nd_err
                 }
               }
             }
-            if parsed_opt is Some(parsed) {
-              items.push(parsed)
-            }
           }
-          nl = find_newline(current, pos)
-        }
-        buf.val = slice_str(current, pos, current.length())
-        if max_buffer_size > 0 && buf.val.length() > max_buffer_size {
-          buf.val = ""
-          raise MaxBufferSizeExceeded(max_buffer_size~)
+          if parsed_opt is Some(parsed) {
+            items.push(parsed)
+          }
         }
         items
       }
@@ -683,12 +736,16 @@ fn decode_json_rpc_client(
   control_messages : Bool,
 ) -> FromClient raise RpcSerializationError {
   guard frame is Object(obj) else {
-    raise JsonDecodeError(message="JSON-RPC message must be a JSON object")
+    raise JsonDecodeError(
+      message="\{json_rpc_invalid_request_prefix}JSON-RPC message must be a JSON object",
+    )
   }
   let method_name = match obj.get("method") {
     Some(String(s)) => s
     _ =>
-      raise JsonDecodeError(message="JSON-RPC request missing string 'method'")
+      raise JsonDecodeError(
+        message="\{json_rpc_invalid_request_prefix}JSON-RPC request missing string 'method'",
+      )
   }
   if control_messages {
     match method_name {
@@ -782,7 +839,10 @@ fn decode_json_rpc_client(
     Some(v) =>
       match RequestId::from_json(v) {
         Ok(rid) => (rid, false)
-        Err(msg) => raise JsonDecodeError(message=msg)
+        Err(msg) =>
+          raise JsonDecodeError(
+            message="\{json_rpc_invalid_request_prefix}\{msg}",
+          )
       }
   }
   let headers : Array[(String, String)] = []
@@ -825,6 +885,45 @@ fn decode_json_rpc_client(
 }
 
 ///|
+/// Server-side message for an unknown procedure (see `RpcServer::write`).
+let unknown_procedure_prefix : String = "Unknown RPC procedure: "
+
+///|
+/// JSON-RPC `error.code` / `error.message` for a failed exit. Typed failures
+/// follow Effect (`code` / `message` fields of the error when present, else
+/// `0` and the serialized error); unknown procedures map to -32601 and other
+/// defects / interrupts to -32603.
+fn json_rpc_failure_code(entries : Array[CauseEntryEncoded]) -> (Int32, String) {
+  for entry in entries {
+    if entry is Fail(err) {
+      let code = match err {
+        Object(o) =>
+          match o.get("code") {
+            Some(Number(n, ..)) => n.to_int()
+            _ => 0
+          }
+        _ => 0
+      }
+      let message = match err {
+        Object(o) =>
+          match o.get("message") {
+            Some(String(s)) => s
+            _ => err.stringify()
+          }
+        String(s) => s
+        _ => err.stringify()
+      }
+      return (code, message)
+    }
+  }
+  match entries {
+    [Die(String(s))] if s.has_prefix(unknown_procedure_prefix) =>
+      (-32601, "Method not found")
+    _ => (-32603, "Internal error")
+  }
+}
+
+///|
 fn encode_json_rpc_server(msg : FromServer) -> Json? {
   let obj : Map[String, Json] = Map([])
   obj["jsonrpc"] = Json::string("2.0")
@@ -835,8 +934,9 @@ fn encode_json_rpc_server(msg : FromServer) -> Json? {
         Success(v) => obj["result"] = v
         Failure(entries) => {
           let err_obj : Map[String, Json] = Map([])
-          err_obj["code"] = Json::number(-32603.0)
-          err_obj["message"] = Json::string("RPC Failure")
+          let (code, message) = json_rpc_failure_code(entries)
+          err_obj["code"] = Json::number(code.to_double())
+          err_obj["message"] = Json::string(message)
           err_obj["_tag"] = Json::string("Cause")
           let cause_arr : Array[Json] = []
           for entry in entries {
@@ -855,10 +955,21 @@ fn encode_json_rpc_server(msg : FromServer) -> Json? {
       Some(Json::object(obj))
     }
     Defect(defect) => {
+      // JSON-RPC 2.0 §5: a response whose request id cannot be determined
+      // carries `"id": null`; wire decode failures use the standard codes.
+      obj["id"] = Json::null()
       let err_obj : Map[String, Json] = Map([])
-      err_obj["code"] = Json::number(-32603.0)
-      err_obj["message"] = Json::string("Internal defect")
-      err_obj["_tag"] = Json::string("Defect")
+      match json_rpc_standard_error(defect) {
+        Some((code, message)) => {
+          err_obj["code"] = Json::number(code.to_double())
+          err_obj["message"] = Json::string(message)
+        }
+        None => {
+          err_obj["code"] = Json::number(-32603.0)
+          err_obj["message"] = Json::string("Internal defect")
+          err_obj["_tag"] = Json::string("Defect")
+        }
+      }
       err_obj["data"] = defect
       obj["error"] = Json::object(err_obj)
       Some(Json::object(obj))
@@ -883,16 +994,21 @@ fn decode_json_rpc_server(
     return Pong
   }
   if obj.get("error") is Some(Object(err_obj)) {
-    if err_obj.get("_tag") is Some(String("Defect")) && obj.get("id") is None {
+    // Effect encodes protocol defects with `_tag: "Defect"` (and a non-null
+    // id), so the tag alone identifies them.
+    if err_obj.get("_tag") is Some(String("Defect")) {
       return Defect(err_obj.get("data").unwrap_or(Json::null()))
     }
     let request_id = match obj.get("id") {
+      Some(Null) | None =>
+        // An error that cannot be attributed to a request (for example a
+        // -32700 Parse error) is a protocol-level defect.
+        return Defect(Json::object(err_obj))
       Some(v) =>
         match RequestId::from_json(v) {
           Ok(id) => id
           Err(msg) => raise JsonDecodeError(message=msg)
         }
-      None => RequestId::from_int64(0L)
     }
     match err_obj.get("data") {
       Some(Array(cause_items)) if err_obj.get("_tag") is Some(String("Cause")) => {
@@ -905,13 +1021,10 @@ fn decode_json_rpc_server(
         }
         return Exit(request_id~, exit=Failure(entries))
       }
-      _ => {
-        let msg = match err_obj.get("message") {
-          Some(String(s)) => s
-          _ => "JSON-RPC error"
-        }
-        return Exit(request_id~, exit=Failure([Fail(Json::string(msg))]))
-      }
+      _ =>
+        // Plain JSON-RPC peers: keep the whole error object (code, message,
+        // data) as the typed failure, matching Effect.
+        return Exit(request_id~, exit=Failure([Fail(Json::object(err_obj))]))
     }
   }
   let request_id = match obj.get("id") {
@@ -934,7 +1047,251 @@ fn decode_json_rpc_server(
 }
 
 ///|
+/// Prefix marking JSON-RPC structural decode failures ("Invalid Request",
+/// code -32600) as opposed to JSON parse failures (code -32700).
+let json_rpc_invalid_request_prefix : String = "Invalid Request: "
+
+///|
+/// Map a protocol defect produced from an `RpcSerializationError` message to the
+/// JSON-RPC 2.0 standard error code and message.
+fn json_rpc_standard_error(defect : Json) -> (Int32, String)? {
+  guard defect is String(s) else { return None }
+  if s.has_prefix("JsonDecodeError: \{json_rpc_invalid_request_prefix}") {
+    Some((-32600, "Invalid Request"))
+  } else if s.has_prefix("JsonDecodeError:") ||
+    s.has_prefix("NdjsonDecodeError:") ||
+    s.has_prefix("RPC serialization buffer exceeded") {
+    Some((-32700, "Parse error"))
+  } else {
+    None
+  }
+}
+
+///|
+fn json_rpc_invalid_request(detail : String) -> RpcSerializationError {
+  JsonDecodeError(message="\{json_rpc_invalid_request_prefix}\{detail}")
+}
+
+///|
+/// Key correlating a request id with its JSON-RPC batch (numeric and string ids
+/// must not collide).
+fn json_rpc_batch_key(id : RequestId) -> String {
+  match id {
+    Numeric(n) => "n:\{n}"
+    Text(t) => "s:\{t}"
+  }
+}
+
+///|
+/// Responses of one incoming JSON-RPC batch, released together once every
+/// non-notification request in the batch has its `Exit` (JSON-RPC 2.0 §6).
+priv struct JsonRpcBatch {
+  mut remaining : Int32
+  responses : Array[Json]
+}
+
+///|
+/// Shared stateful parser behind `json_rpc` (unframed) and `nd_json_rpc`
+/// (newline framed). `inner` is the plain JSON / NDJSON parser.
+fn make_json_rpc_parser(
+  inner : RpcParser,
+  framed : Bool,
+  control_messages : Bool,
+  on_err : ((RpcSerializationError) -> Unit)?,
+) -> RpcParser {
+  let batches : Map[String, JsonRpcBatch] = Map([])
+  // Report a malformed message. Without an `on_decode_error` hook the
+  // historical lenient behaviour (silently skipping it) is kept.
+  let report_invalid = fn(detail : String) {
+    if on_err is Some(f) {
+      f(json_rpc_invalid_request(detail))
+    }
+  }
+  let decode_item = fn(item : Json) -> FromClient? raise RpcSerializationError {
+    guard item is Object(_) else {
+      report_invalid("JSON-RPC message must be a JSON object")
+      return None
+    }
+    let decoded = decode_json_rpc_client(item, control_messages) catch {
+      JsonDecodeError(message~) => {
+        let err = if message.has_prefix(json_rpc_invalid_request_prefix) {
+          JsonDecodeError(message~)
+        } else {
+          json_rpc_invalid_request(message)
+        }
+        match on_err {
+          Some(f) => {
+            f(err)
+            return None
+          }
+          None => raise err
+        }
+      }
+      err => raise err
+    }
+    Some(decoded)
+  }
+  let decode_raw_client = fn(
+    frame : Json,
+    out : Array[FromClient],
+  ) -> Unit raise RpcSerializationError {
+    match frame {
+      Array(items) => {
+        if items.length() == 0 {
+          report_invalid("empty JSON-RPC batch")
+          return
+        }
+        let batch : JsonRpcBatch = { remaining: 0, responses: [], }
+        for item in items {
+          if decode_item(item) is Some(msg) {
+            out.push(msg)
+            if msg is Request(env) && !env.is_notification {
+              batch.remaining += 1
+              batches[json_rpc_batch_key(env.id)] = batch
+            }
+          }
+        }
+      }
+      other => if decode_item(other) is Some(msg) { out.push(msg) }
+    }
+  }
+  let decode_client = fn(
+    data : String,
+  ) -> Array[FromClient] raise RpcSerializationError {
+    let frames : Array[Json] = if framed {
+      inner.decode(data)
+    } else {
+      let parsed : Json = @json.parse(data) catch {
+        err => raise JsonDecodeError(message=@debug.to_string(err))
+      }
+      [parsed]
+    }
+    let out : Array[FromClient] = []
+    for f in frames {
+      decode_raw_client(f, out)
+    }
+    out
+  }
+  let decode_server = fn(
+    data : String,
+  ) -> Array[FromServer] raise RpcSerializationError {
+    let out : Array[FromServer] = []
+    for f in inner.decode(data) {
+      match f {
+        // A JSON-RPC batch response (one array per NDJSON line when framed).
+        Array(items) =>
+          for item in items {
+            out.push(decode_json_rpc_server(item, control_messages))
+          }
+        other => out.push(decode_json_rpc_server(other, control_messages))
+      }
+    }
+    out
+  }
+  // Encode one server message; `Exit`s belonging to an incoming batch are held
+  // back until the batch is complete and then released as one JSON array.
+  let encode_server_json = fn(m : FromServer) -> (Json, Bool)? {
+    if m is Exit(request_id~, ..) {
+      let key = json_rpc_batch_key(request_id)
+      if batches.get(key) is Some(batch) {
+        batches.remove(key)
+        if encode_json_rpc_server(m) is Some(j) {
+          batch.responses.push(j)
+        }
+        batch.remaining -= 1
+        return if batch.remaining <= 0 {
+          Some((Json::array(batch.responses), true))
+        } else {
+          None
+        }
+      }
+    }
+    encode_json_rpc_server(m).map(j => (j, false))
+  }
+  let encode_server_batch = fn(ms : ArrayView[FromServer]) -> String? {
+    let outs : Array[(Json, Bool)] = []
+    for m in ms {
+      if encode_server_json(m) is Some(o) {
+        outs.push(o)
+      }
+    }
+    if outs.length() == 0 {
+      return None
+    }
+    if framed {
+      // One NDJSON line per response (a released batch is a single line).
+      let sb = StringBuilder()
+      for o in outs {
+        if inner.encode(o.0) is Some(line) {
+          sb.write_string(line)
+        }
+      }
+      return Some(sb.to_string())
+    }
+    if outs.length() == 1 {
+      return inner.encode(outs[0].0)
+    }
+    let flat : Array[Json] = []
+    for o in outs {
+      match o {
+        (Array(items), true) =>
+          for item in items {
+            flat.push(item)
+          }
+        (j, _) => flat.push(j)
+      }
+    }
+    inner.encode(Json::array(flat))
+  }
+  {
+    utf8_tail: { val: [], },
+    decode_fn: data => inner.decode(data),
+    encode_fn: v => inner.encode(v),
+    encode_batch_fn: vs => inner.encode_batch(vs),
+    encode_client_fn: m => {
+      match encode_json_rpc_client(m) {
+        Some(j) => inner.encode(j)
+        None => None
+      }
+    },
+    encode_client_batch_fn: ms => {
+      let js : Array[Json] = []
+      for m in ms {
+        if encode_json_rpc_client(m) is Some(j) {
+          js.push(j)
+        }
+      }
+      inner.encode_batch(js)
+    },
+    decode_client_fn: decode_client,
+    encode_server_fn: m => {
+      match encode_server_json(m) {
+        Some((j, _)) => inner.encode(j)
+        None => None
+      }
+    },
+    encode_server_batch_fn: encode_server_batch,
+    decode_server_fn: decode_server,
+    decode_bytes_override: None,
+    encode_bytes_override: None,
+    encode_batch_bytes_override: None,
+    encode_client_bytes_override: None,
+    encode_client_batch_bytes_override: None,
+    decode_client_bytes_override: None,
+    encode_server_bytes_override: None,
+    encode_server_batch_bytes_override: None,
+    decode_server_bytes_override: None,
+  }
+}
+
+///|
 /// Unframed JSON-RPC 2.0 serialization (`application/json`).
+///
+/// Incoming batches (JSON arrays) are answered with a single array once every
+/// non-notification request in the batch has completed. With
+/// `make_parser(on_decode_error=...)`, malformed messages (non-objects, missing
+/// `method`, empty batches) are reported as `Invalid Request` errors and
+/// skipped instead of failing the whole payload.
 pub fn RpcSerialization::json_rpc(
   content_type~ : String = "application/json",
   control_messages~ : Bool = true,
@@ -944,78 +1301,23 @@ pub fn RpcSerialization::json_rpc(
     content_type,
     includes_framing: false,
     is_binary_format: false,
+    is_json_rpc_format: true,
     parser_factory: on_err => {
-      let inner = base.make_parser(on_decode_error?=on_err)
-      {
-        utf8_tail: { val: [], },
-        decode_fn: data => inner.decode(data),
-        encode_fn: v => inner.encode(v),
-        encode_batch_fn: vs => inner.encode_batch(vs),
-        encode_client_fn: m => {
-          match encode_json_rpc_client(m) {
-            Some(j) => inner.encode(j)
-            None => None
-          }
-        },
-        encode_client_batch_fn: ms => {
-          let js : Array[Json] = []
-          for m in ms {
-            if encode_json_rpc_client(m) is Some(j) {
-              js.push(j)
-            }
-          }
-          inner.encode_batch(js)
-        },
-        decode_client_fn: data => {
-          let frames = inner.decode(data)
-          let out : Array[FromClient] = []
-          for f in frames {
-            if !(f is Object(_)) {
-              continue
-            }
-            out.push(decode_json_rpc_client(f, control_messages))
-          }
-          out
-        },
-        encode_server_fn: m => {
-          match encode_json_rpc_server(m) {
-            Some(j) => inner.encode(j)
-            None => None
-          }
-        },
-        encode_server_batch_fn: ms => {
-          let js : Array[Json] = []
-          for m in ms {
-            if encode_json_rpc_server(m) is Some(j) {
-              js.push(j)
-            }
-          }
-          inner.encode_batch(js)
-        },
-        decode_server_fn: data => {
-          let frames = inner.decode(data)
-          let out : Array[FromServer] = []
-          for f in frames {
-            out.push(decode_json_rpc_server(f, control_messages))
-          }
-          out
-        },
-        decode_bytes_override: None,
-        encode_bytes_override: None,
-        encode_batch_bytes_override: None,
-        encode_client_bytes_override: None,
-        encode_client_batch_bytes_override: None,
-        decode_client_bytes_override: None,
-        encode_server_bytes_override: None,
-        encode_server_batch_bytes_override: None,
-        decode_server_bytes_override: None,
-      }
+      make_json_rpc_parser(
+        base.make_parser(on_decode_error?=on_err),
+        false,
+        control_messages,
+        on_err,
+      )
     },
   }
 }
 
 ///|
 /// Newline-delimited JSON-RPC 2.0 serialization (`application/json-rpc`).
+///
+/// Each line carries one JSON-RPC message or batch (array); batch semantics and
+/// `on_decode_error` handling match `RpcSerialization::json_rpc`.
 pub fn RpcSerialization::nd_json_rpc(
   content_type~ : String = "application/json-rpc",
   max_buffer_size~ : Int32 = default_max_buffer_size,
@@ -1026,72 +1328,14 @@ pub fn RpcSerialization::nd_json_rpc(
     content_type,
     includes_framing: true,
     is_binary_format: false,
+    is_json_rpc_format: true,
     parser_factory: on_err => {
-      let inner = base.make_parser(on_decode_error?=on_err)
-      {
-        utf8_tail: { val: [], },
-        decode_fn: data => inner.decode(data),
-        encode_fn: v => inner.encode(v),
-        encode_batch_fn: vs => inner.encode_batch(vs),
-        encode_client_fn: m => {
-          match encode_json_rpc_client(m) {
-            Some(j) => inner.encode(j)
-            None => None
-          }
-        },
-        encode_client_batch_fn: ms => {
-          let js : Array[Json] = []
-          for m in ms {
-            if encode_json_rpc_client(m) is Some(j) {
-              js.push(j)
-            }
-          }
-          inner.encode_batch(js)
-        },
-        decode_client_fn: data => {
-          let frames = inner.decode(data)
-          let out : Array[FromClient] = []
-          for f in frames {
-            if !(f is Object(_)) {
-              continue
-            }
-            out.push(decode_json_rpc_client(f, control_messages))
-          }
-          out
-        },
-        encode_server_fn: m => {
-          match encode_json_rpc_server(m) {
-            Some(j) => inner.encode(j)
-            None => None
-          }
-        },
-        encode_server_batch_fn: ms => {
-          let js : Array[Json] = []
-          for m in ms {
-            if encode_json_rpc_server(m) is Some(j) {
-              js.push(j)
-            }
-          }
-          inner.encode_batch(js)
-        },
-        decode_server_fn: data => {
-          let frames = inner.decode(data)
-          let out : Array[FromServer] = []
-          for f in frames {
-            out.push(decode_json_rpc_server(f, control_messages))
-          }
-          out
-        },
-        decode_bytes_override: None,
-        encode_bytes_override: None,
-        encode_batch_bytes_override: None,
-        encode_client_bytes_override: None,
-        encode_client_batch_bytes_override: None,
-        decode_client_bytes_override: None,
-        encode_server_bytes_override: None,
-        encode_server_batch_bytes_override: None,
-        decode_server_bytes_override: None,
-      }
+      make_json_rpc_parser(
+        base.make_parser(on_decode_error?=on_err),
+        true,
+        control_messages,
+        on_err,
+      )
     },
   }
 }
@@ -1130,6 +1374,7 @@ pub fn RpcSerialization::schema_binary(
     content_type: "application/vnd.effect.rpc+schema-binary",
     includes_framing: true,
     is_binary_format: true,
+    is_json_rpc_format: false,
     parser_factory: on_err => {
       let encoder = @Encoding.SchemaBinary::encoder(
         envelope_schema,

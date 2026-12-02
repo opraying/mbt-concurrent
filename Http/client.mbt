@@ -623,7 +623,10 @@ pub fn[D : @Concurrent.ToDuration] HttpClient::timeout(
 /// Follow 301, 302, 303, 307 and 308 responses that carry a Location header,
 /// at most max_redirects times (default 10). POST becomes GET on 301/302,
 /// every method but GET/HEAD becomes GET on 303 (the body is dropped);
-/// credentials headers are removed when the redirect changes origin.
+/// credentials headers are removed when the redirect changes origin. A
+/// redirect that would have to resend a streamed body (307/308) is not
+/// followed, because the stream was consumed by the first attempt: the 3xx
+/// response is returned instead (as fetch does).
 pub fn HttpClient::follow_redirects(
   self : HttpClient,
   max_redirects~ : Int32 = 10,
@@ -658,6 +661,9 @@ pub fn HttpClient::follow_redirects(
           .remove_header("content-encoding")
           .remove_header("content-language")
           .remove_header("content-location")
+      }
+      if next_request.body is StreamBody(_, ..) {
+        return out
       }
       if base is Some(b) && b.origin() != target.origin() {
         next_request = next_request

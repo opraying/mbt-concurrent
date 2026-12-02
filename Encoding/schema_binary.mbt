@@ -542,7 +542,16 @@ fn[A] decode_single_frame(
   let payload_view = bytes[reader.pos:reader.pos + payload_len]
   let end_pos = reader.pos + payload_len
   let payload_reader = BinReader::new(payload_view)
-  let json_val = decode_json_binary(payload_reader, dict, 0)
+  // Only dictionary-mode frames read or register dictionary strings.
+  let json_val = decode_json_binary(
+    payload_reader,
+    if has_dict {
+      dict
+    } else {
+      None
+    },
+    0,
+  )
   if payload_reader.remaining() != 0 {
     raise EncodingError::decode(
       module_name="SchemaBinary",
@@ -708,6 +717,23 @@ pub fn[A] BinaryEncoder::encode(
 }
 
 ///|
+/// Remove dictionary entries assigned at or after `committed_next`.
+fn binary_dict_rollback(
+  table : Map[String, Int32],
+  committed_next : Int32,
+) -> Unit {
+  let stale : Array[String] = []
+  for key, id in table {
+    if id >= committed_next {
+      stale.push(key)
+    }
+  }
+  for key in stale {
+    table.remove(key)
+  }
+}
+
+///|
 /// Encode multiple values into concatenated frames using `self`.
 pub fn[A] BinaryEncoder::encode_many(
   self : BinaryEncoder[A],
@@ -720,6 +746,9 @@ pub fn[A] BinaryEncoder::encode_many(
   } else {
     None
   }
+  // The batch is all-or-nothing: on failure, forget the dictionary ids that
+  // were assigned to strings in frames that are never returned.
+  errdefer binary_dict_rollback(self.dict_index, self.dict_next)
   for v in values {
     let json_val = self.schema.encode(v) catch {
       err =>
@@ -833,6 +862,22 @@ pub fn[A] BinaryParser::feed(
   }
   for i in 0..<chunk.length() {
     self.carry.push(chunk[i])
+  }
+  // Peek at the frame header only, and wait (in O(chunk) time) until the
+  // whole frame is buffered: re-copying the carry on every small chunk would
+  // make a large frame fed in tiny chunks quadratic.
+  let head_len = if self.carry.length() < 16 { self.carry.length() } else { 16 }
+  match try_peek_frame_size(Bytes::from_array(self.carry[:head_len])) {
+    Some(total) if total > self.carry.length() => {
+      if self.max_frame_size > 0 && total > self.max_frame_size {
+        raise EncodingError::decode(
+          module_name="SchemaBinary",
+          "Binary frame size \{total} exceeded max_frame_size of \{self.max_frame_size}",
+        )
+      }
+      return []
+    }
+    _ => ()
   }
   if self.max_frame_size > 0 && self.carry.length() > self.max_frame_size {
     let tmp = Bytes::from_array(self.carry)

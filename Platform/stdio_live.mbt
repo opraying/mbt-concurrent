@@ -44,6 +44,8 @@ fn live_stdio_stdin_stream() -> @Stream.Stream[Bytes, PlatformError] {
 ///|
 /// Live `Stdio` service backed by `moonbitlang/core/async/stdio` and `@env.args()` on
 /// `native` and `wasm` (on `js`, stream/sink IO fails with `PlatformError` `Unsupported`).
+/// `moonbitlang/core/async/stdio` exposes no `isatty`, so the `*_is_terminal` checks
+/// always report `false`; build a `Stdio::make` with your own detection when needed.
 pub fn Stdio::live() -> Stdio {
   Stdio::make({
     args: () => @env.args(),
@@ -72,6 +74,10 @@ fn live_env_int(name : String, fallback : Int32) -> Int32 {
         if c >= '0' && c <= '9' {
           acc = acc * 10 + (c.to_int() - '0'.to_int())
           any = true
+          // Reject absurd sizes before `acc` can overflow into a bogus positive value.
+          if acc > 100000 {
+            return fallback
+          }
         } else {
           return fallback
         }

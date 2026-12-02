@@ -948,20 +948,143 @@ fn dns_rcode_to_error(
 }
 
 ///|
+/// True when two endpoints have the same port and (IPv4-mapped-normalized) address.
+fn dns_same_endpoint(a : InetAddress, b : InetAddress) -> Bool {
+  a.port() == b.port() &&
+  a.address().to_canonical().without_zone() ==
+  b.address().to_canonical().without_zone()
+}
+
+///|
+fn IpAddress::without_zone(self : IpAddress) -> IpAddress {
+  match self {
+    V4(_) => self
+    V6(v6) => V6(v6.without_zone())
+  }
+}
+
+///|
+/// True when `packet` has a full header, the QR (response) bit, and id `tx_id`.
+fn dns_raw_is_response_to(packet : BytesView, tx_id : UInt16) -> Bool {
+  packet.length() >= 12 &&
+  (packet[2].to_int() & 0x80) != 0 &&
+  ((packet[0].to_int() << 8) | packet[1].to_int()) == tx_id.to_int()
+}
+
+///|
+/// True when the TC (truncation) header bit is set.
+fn dns_raw_is_truncated(packet : BytesView) -> Bool {
+  packet.length() >= 12 && (packet[2].to_int() & 0x02) != 0
+}
+
+///|
+/// True when `msg` has no question section or echoes `(name, record_type)`,
+/// comparing names case-insensitively and ignoring a trailing dot.
+fn dns_question_matches(
+  msg : DnsMessage,
+  name : String,
+  record_type : DnsRecordType,
+) -> Bool {
+  fn norm(s : String) -> String {
+    let lower = s.to_lower()
+    if lower.length() > 1 && lower.has_suffix(".") {
+      lower[:lower.length() - 1].to_owned()
+    } else {
+      lower
+    }
+  }
+
+  match msg.questions {
+    [] => true
+    [q, ..] => q.record_type == record_type && norm(q.name) == norm(name)
+  }
+}
+
+///|
+/// Send `query` to `nameserver` over TCP with the RFC 1035 section 4.2.2 two-byte
+/// length prefix and return the raw response message.
+async fn dns_tcp_exchange(
+  nameserver : SocketAddress,
+  query : Bytes,
+  method_name : String,
+  host_str : String,
+  record_type : DnsRecordType,
+) -> @Concurrent.Outcome[Bytes, DnsError] noraise {
+  fn fail(reason : DnsErrorReason, detail : String) -> DnsError {
+    dns_error(reason, method_name, host_str, record_type~, detail~)
+  }
+
+  let sock = match Socket::connect(nameserver.host, nameserver.port) {
+    Success(s) => s
+    Failure(UnsupportedError(msg)) => return Failure(fail(Unsupported, msg))
+    Failure(e) | FailureWithCleanup(e, _) =>
+      return Failure(fail(Temporary, "TCP fallback failed: \{e.message()}"))
+    Interrupted(r) => return Interrupted(r)
+    InterruptedWithCleanup(r, c) => return InterruptedWithCleanup(r, c)
+    Defect(d) => return Defect(d)
+  }
+  defer sock.close()
+  let framed = Bytes::makei(query.length() + 2, i => {
+    if i == 0 {
+      ((query.length() >> 8) & 0xFF).to_byte()
+    } else if i == 1 {
+      (query.length() & 0xFF).to_byte()
+    } else {
+      query[i - 2]
+    }
+  })
+  match sock.write(framed) {
+    Success(_) => ()
+    Failure(e) | FailureWithCleanup(e, _) =>
+      return Failure(fail(Temporary, "TCP fallback failed: \{e.message()}"))
+    Interrupted(r) => return Interrupted(r)
+    InterruptedWithCleanup(r, c) => return InterruptedWithCleanup(r, c)
+    Defect(d) => return Defect(d)
+  }
+  let buf : Array[Byte] = []
+  let mut need = -1
+  while need < 0 || buf.length() < need {
+    if need < 0 && buf.length() >= 2 {
+      need = 2 + ((buf[0].to_int() << 8) | buf[1].to_int())
+      continue
+    }
+    match sock.read() {
+      Success(Some(chunk)) =>
+        for b in chunk {
+          buf.push(b)
+        }
+      Success(None) =>
+        return Failure(
+          fail(
+            InvalidResponse,
+            "TCP DNS connection closed after \{buf.length()} bytes",
+          ),
+        )
+      Failure(e) | FailureWithCleanup(e, _) =>
+        return Failure(fail(Temporary, "TCP fallback failed: \{e.message()}"))
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, c) => return InterruptedWithCleanup(r, c)
+      Defect(d) => return Defect(d)
+    }
+  }
+  Success(Bytes::from_array(buf[2:need]))
+}
+
+///|
 /// Create a live RFC 1035 UDP `DnsResolver` querying `nameserver` over an
 /// ephemeral `DatagramSocket`, governed by `timeout` (default 2 seconds) and
-/// optional `clock`.
+/// optional `clock`. Datagrams that do not come from `nameserver`, do not carry the
+/// query id, or do not echo the question are ignored. A truncated (TC=1) answer is
+/// retried over TCP to the same name server within the same `timeout`.
 pub fn DnsResolver::udp(
   nameserver : SocketAddress,
   timeout~ : @Concurrent.Duration = @Concurrent.Duration::seconds(2L),
   clock? : @Async.AsyncClock,
 ) -> DnsResolver {
-  let next_tx_id : Ref[Int32] = { val: 0x1000, }
-  let alloc_tx_id = () => {
-    let cur = next_tx_id.val & 0xFFFF
-    next_tx_id.val = (cur + 1) & 0xFFFF
-    cur.to_uint16()
-  }
+  // RFC 5452 section 9.2: transaction ids must be unpredictable, otherwise an
+  // off-path attacker can race forged answers (cache poisoning). The shared
+  // generator is ChaCha8 seeded from platform entropy.
+  let alloc_tx_id = () => (@random.uint32() & 0xFFFFU).to_uint16()
   let udp_query : async (String, DomainName, DnsRecordType) -> @Concurrent.Outcome[
     Array[DnsRecord],
     DnsError,
@@ -1071,10 +1194,56 @@ pub fn DnsResolver::udp(
         while true {
           match sock.receive(max_len=4096) {
             Success(pkt) => {
-              let msg = DnsMessage::decode(pkt.payload[:]) catch {
-                err => return Failure(err)
+              // Ignore datagrams that are not a response to this query from the
+              // configured name server (stray, spoofed, or garbage packets) instead
+              // of failing the whole lookup on them (RFC 5452 section 9.1).
+              if !dns_same_endpoint(pkt.address, ns_inet) ||
+                !dns_raw_is_response_to(pkt.payload[:], tx_id) {
+                continue
               }
-              if !msg.is_response || msg.id != tx_id {
+              let via_tcp = dns_raw_is_truncated(pkt.payload[:])
+              let wire : Bytes = if via_tcp {
+                // TC=1: the UDP answer is incomplete, retry over TCP (RFC 7766).
+                match
+                  dns_tcp_exchange(
+                    nameserver, query_bytes, method_name, host_str, record_type,
+                  ) {
+                  Success(bytes) => bytes
+                  Failure(e) => return Failure(e)
+                  FailureWithCleanup(e, c) => return FailureWithCleanup(e, c)
+                  Interrupted(r) => return Interrupted(r)
+                  InterruptedWithCleanup(r, c) =>
+                    return InterruptedWithCleanup(r, c)
+                  Defect(d) => return Defect(d)
+                }
+              } else {
+                pkt.payload
+              }
+              let msg = DnsMessage::decode(wire[:]) catch {
+                err => {
+                  // A malformed UDP datagram that merely carries the right id
+                  // (stray or forged) must not abort the lookup: keep waiting
+                  // for the genuine answer. A TCP answer is the final word.
+                  if via_tcp {
+                    return Failure(err)
+                  }
+                  continue
+                }
+              }
+              if !msg.is_response ||
+                msg.id != tx_id ||
+                !dns_question_matches(msg, host_str, record_type) {
+                if via_tcp {
+                  return Failure(
+                    dns_error(
+                      InvalidResponse,
+                      method_name,
+                      host_str,
+                      record_type~,
+                      detail="TCP DNS response does not match the query",
+                    ),
+                  )
+                }
                 continue
               }
               if msg.rcode == 0 {

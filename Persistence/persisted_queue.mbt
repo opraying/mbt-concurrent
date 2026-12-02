@@ -292,13 +292,37 @@ pub async fn[A] PersistedQueue::open(
     Defect(d) => return Defect(d)
   }
   keys.sort()
+  // `String` ordering is not lexicographic across different key lengths, so
+  // visit the state groups explicitly in precedence order (completed, then
+  // dead-letter, then in-flight, then pending) so the duplicate checks below
+  // see every higher-precedence record first.
+  let ordered_keys : Array[String] = []
+  for group in [COMPLETED_PREFIX, DEAD_LETTER_PREFIX, INFLIGHT_PREFIX] {
+    for k in keys {
+      if k.has_prefix(group) {
+        ordered_keys.push(k)
+      }
+    }
+  }
+  for k in keys {
+    if !k.has_prefix(COMPLETED_PREFIX) &&
+      !k.has_prefix(DEAD_LETTER_PREFIX) &&
+      !k.has_prefix(INFLIGHT_PREFIX) {
+      ordered_keys.push(k)
+    }
+  }
   let pending_ids : @deque.Deque[String] = @deque.Deque([])
   let pending_entries : Map[String, StoredQueueEntry] = Map([])
   let inflight_entries : Map[String, StoredQueueEntry] = Map([])
   let dead_letter_entries : Map[String, StoredQueueEntry] = Map([])
   let completed_entries : Map[String, Int64] = Map([])
+  // Keys left behind by a crash between the two store writes of a state
+  // transition (e.g. `pending/X` still present after `inflight/X` was written,
+  // or after X was acknowledged); they are skipped and removed best-effort so an
+  // acknowledged message is never resurrected on a later restart.
+  let stale_keys : Array[String] = []
   let mut max_seq = 0L
-  for k in keys {
+  for k in ordered_keys {
     if k == META_SEQ_KEY {
       match scoped.get(k) {
         Success(Some(raw_seq)) =>
@@ -356,7 +380,9 @@ pub async fn[A] PersistedQueue::open(
       if parse_seq_id(id_view) is Some(s) && s > max_seq {
         max_seq = s
       }
-      if !dead_letter_entries.contains(id) {
+      if dead_letter_entries.contains(id) || completed_entries.contains(id) {
+        stale_keys.push(k)
+      } else {
         match scoped.get(k) {
           Success(Some(raw)) =>
             match decode_queue_entry(raw) {
@@ -380,7 +406,11 @@ pub async fn[A] PersistedQueue::open(
       if parse_seq_id(id_view) is Some(s) && s > max_seq {
         max_seq = s
       }
-      if !dead_letter_entries.contains(id) && !inflight_entries.contains(id) {
+      if dead_letter_entries.contains(id) ||
+        inflight_entries.contains(id) ||
+        completed_entries.contains(id) {
+        stale_keys.push(k)
+      } else {
         match scoped.get(k) {
           Success(Some(raw)) =>
             match decode_queue_entry(raw) {
@@ -403,6 +433,9 @@ pub async fn[A] PersistedQueue::open(
         }
       }
     }
+  }
+  for k in stale_keys {
+    ignore(scoped.remove(k))
   }
   @Concurrent.Outcome::Success({
     store: scoped,

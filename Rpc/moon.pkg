@@ -7,6 +7,7 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
+  "moonbitlang/core/string",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Encoding",
@@ -19,9 +20,16 @@ import {
   "opraying/concurrent/Stream",
 }
 
+import {
+  "opraying/concurrent/Testing",
+} for "test"
+
 supported_targets = "native+wasm+js"
 
 options(
   "allow-experimental-packages": [ "moonbitlang/core/async" ],
-  targets: { "rpc_live_test.mbt": [ "native" ] },
+  targets: {
+    "rpc_live_test.mbt": [ "native" ],
+    "rpc_cancel_write_live_test.mbt": [ "native" ],
+  },
 )

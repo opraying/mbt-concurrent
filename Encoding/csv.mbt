@@ -146,6 +146,17 @@ fn CsvParser::new(
 }
 
 ///|
+/// `max_record_size` counts UTF-16 code units, as Effect does, so a
+/// character outside the BMP counts twice.
+fn csv_utf16_len(ch : Char) -> Int32 {
+  if ch.to_int() > 0xFFFF {
+    2
+  } else {
+    1
+  }
+}
+
+///|
 fn CsvParser::check_size(self : CsvParser) -> CsvError? {
   if self.max_record_size > 0 && self.record_size > self.max_record_size {
     Some(
@@ -180,11 +191,13 @@ fn CsvParser::finish_record(
 }
 
 ///|
+/// Feed `chunk`, pushing completed records into `out`. On a syntax or size
+/// error, the records completed before the error stay in `out`.
 fn CsvParser::feed(
   self : CsvParser,
   chunk : StringView,
-) -> Array[Array[String]] raise CsvError {
-  let out : Array[Array[String]] = []
+  out : Array[Array[String]],
+) -> Unit raise CsvError {
   let mut idx = 0
   let chars = chunk.to_array()
   let len = chars.length()
@@ -209,7 +222,7 @@ fn CsvParser::feed(
       FieldStart => {
         self.col_num += 1
         if ch == '"' {
-          self.record_size += 1
+          self.record_size += csv_utf16_len(ch)
           self.record_has_char = true
           match self.check_size() {
             Some(err) => raise err
@@ -217,7 +230,7 @@ fn CsvParser::feed(
           }
           self.state = Quoted
         } else if ch == self.delimiter {
-          self.record_size += 1
+          self.record_size += csv_utf16_len(ch)
           self.record_has_char = true
           match self.check_size() {
             Some(err) => raise err
@@ -235,7 +248,7 @@ fn CsvParser::feed(
           self.line_num += 1
           self.col_num = 0
         } else {
-          self.record_size += 1
+          self.record_size += csv_utf16_len(ch)
           self.record_has_char = true
           match self.check_size() {
             Some(err) => raise err
@@ -248,7 +261,7 @@ fn CsvParser::feed(
       Unquoted => {
         self.col_num += 1
         if ch == self.delimiter {
-          self.record_size += 1
+          self.record_size += csv_utf16_len(ch)
           match self.check_size() {
             Some(err) => raise err
             None => ()
@@ -274,7 +287,7 @@ fn CsvParser::feed(
           self.line_num += 1
           self.col_num = 0
         } else {
-          self.record_size += 1
+          self.record_size += csv_utf16_len(ch)
           match self.check_size() {
             Some(err) => raise err
             None => ()
@@ -284,7 +297,7 @@ fn CsvParser::feed(
       }
       Quoted => {
         self.col_num += 1
-        self.record_size += 1
+        self.record_size += csv_utf16_len(ch)
         match self.check_size() {
           Some(err) => raise err
           None => ()
@@ -302,7 +315,7 @@ fn CsvParser::feed(
       AfterQuote => {
         self.col_num += 1
         if ch == '"' {
-          self.record_size += 1
+          self.record_size += csv_utf16_len(ch)
           match self.check_size() {
             Some(err) => raise err
             None => ()
@@ -310,7 +323,7 @@ fn CsvParser::feed(
           self.cell.write_char('"')
           self.state = Quoted
         } else if ch == self.delimiter {
-          self.record_size += 1
+          self.record_size += csv_utf16_len(ch)
           match self.check_size() {
             Some(err) => raise err
             None => ()
@@ -340,7 +353,6 @@ fn CsvParser::feed(
     }
     idx += 1
   }
-  out
 }
 
 ///|
@@ -384,7 +396,9 @@ fn csv_validate_delimiter(delimiter : Char) -> CsvError? {
 
 ///|
 fn csv_escape_cell(cell : String, delimiter : Char) -> String {
-  let mut needs_quote = false
+  // A leading U+FEFF would be taken for a byte order mark when it starts the
+  // document, so such cells are always quoted.
+  let mut needs_quote = cell.has_prefix("\u{feff}")
   for ch in cell {
     if ch == delimiter || ch == '"' || ch == '\r' || ch == '\n' {
       needs_quote = true
@@ -414,6 +428,11 @@ fn csv_format_row(
   newline : String,
 ) -> String {
   let buf = StringBuilder()
+  if row.length() == 1 && row[0].is_empty() {
+    // A record holding one empty field is written as `""` so it is not
+    // mistaken for (or skipped as) an empty line.
+    buf.write_string("\"\"")
+  }
   for i in 0..<row.length() {
     if i > 0 {
       buf.write_char(delimiter)
@@ -493,6 +512,10 @@ fn csv_row_to_map(
 
 ///|
 /// Synchronously parse an RFC 4180 CSV string into rows of string cells.
+/// `max_record_size` (default 1 MiB, `<= 0` disables it) bounds one record
+/// in UTF-16 code units, counting quotes and delimiters but not the record
+/// separator, like Effect's `maxRecordSize`; the same limit applies to every
+/// `Csv` decoder.
 pub fn Csv::parse_rows(
   input : StringView,
   delimiter~ : Char = ',',
@@ -504,7 +527,8 @@ pub fn Csv::parse_rows(
     None => ()
   }
   let parser = CsvParser::new(delimiter, ignore_empty_lines, max_record_size)
-  let rows = parser.feed(input)
+  let rows : Array[Array[String]] = []
+  parser.feed(input, rows)
   for r in parser.end() {
     rows.push(r)
   }
@@ -584,10 +608,18 @@ pub fn Csv::decode_string(
   @Stream.Channel::from_pull(fn(_scope, _group, upstream) {
     let parser = CsvParser::new(delimiter, ignore_empty_lines, max_record_size)
     let mut done = false
+    let mut pending_failure : CsvError? = None
     let delim_err = csv_validate_delimiter(delimiter)
     async fn() -> @Stream.ChannelStep[Array[String], CsvError, Unit] noraise {
       match delim_err {
         Some(err) => return Halt(@Concurrent.Cause::fail(err))
+        None => ()
+      }
+      match pending_failure {
+        Some(err) => {
+          pending_failure = None
+          return Halt(@Concurrent.Cause::fail(err))
+        }
         None => ()
       }
       if done {
@@ -598,14 +630,16 @@ pub fn Csv::decode_string(
           Emit(chunks) => {
             let out : Array[Array[String]] = []
             for chunk in chunks {
-              let rows = parser.feed(chunk) catch {
+              parser.feed(chunk, out) catch {
                 err => {
                   done = true
-                  return Halt(@Concurrent.Cause::fail(err))
+                  // Emit the records completed before the error, then fail.
+                  if out.is_empty() {
+                    return Halt(@Concurrent.Cause::fail(err))
+                  }
+                  pending_failure = Some(err)
+                  return Emit(out)
                 }
-              }
-              for r in rows {
-                out.push(r)
               }
             }
             if !out.is_empty() {
@@ -718,28 +752,13 @@ pub fn Csv::decode(
 }
 
 ///|
-/// Create a streaming `Channel` that decodes CSV string chunks into typed values via `@Schema.Schema[A]`.
-/// When `headers=true`, the first row provides object keys; otherwise each row is decoded as a JSON array of cells.
-pub fn[A] Csv::decode_schema_string(
+/// Channel stage decoding parsed CSV rows into typed values (shared by the
+/// string and byte schema decoders, so rows are never re-serialized).
+fn[A] csv_schema_stage(
   schema : @Schema.Schema[A],
-  headers~ : Bool = false,
-  delimiter~ : Char = ',',
-  ignore_empty_lines~ : Bool = false,
-  max_record_size~ : Int32 = 1048576,
-) -> @Stream.Channel[A, String, CsvError, CsvError, Unit, Unit] {
-  let row_ch = Csv::decode_string(
-    delimiter~,
-    ignore_empty_lines~,
-    max_record_size~,
-  )
-  let decode_ch : @Stream.Channel[
-    A,
-    Array[String],
-    CsvError,
-    CsvError,
-    Unit,
-    Unit,
-  ] = @Stream.Channel::from_pull(fn(_scope, _group, upstream) {
+  headers : Bool,
+) -> @Stream.Channel[A, Array[String], CsvError, CsvError, Unit, Unit] {
+  @Stream.Channel::from_pull(fn(_scope, _group, upstream) {
     let mut header_row : Array[String]? = None
     let mut record_num = 0
     async fn() -> @Stream.ChannelStep[A, CsvError, Unit] noraise {
@@ -826,7 +845,24 @@ pub fn[A] Csv::decode_schema_string(
       Done(())
     }
   })
-  row_ch.pipe_to_or_fail(decode_ch)
+}
+
+///|
+/// Create a streaming `Channel` that decodes CSV string chunks into typed values via `@Schema.Schema[A]`.
+/// When `headers=true`, the first row provides object keys; otherwise each row is decoded as a JSON array of cells.
+pub fn[A] Csv::decode_schema_string(
+  schema : @Schema.Schema[A],
+  headers~ : Bool = false,
+  delimiter~ : Char = ',',
+  ignore_empty_lines~ : Bool = false,
+  max_record_size~ : Int32 = 1048576,
+) -> @Stream.Channel[A, String, CsvError, CsvError, Unit, Unit] {
+  let row_ch = Csv::decode_string(
+    delimiter~,
+    ignore_empty_lines~,
+    max_record_size~,
+  )
+  row_ch.pipe_to_or_fail(csv_schema_stage(schema, headers))
 }
 
 ///|
@@ -838,39 +874,8 @@ pub fn[A] Csv::decode_schema(
   ignore_empty_lines~ : Bool = false,
   max_record_size~ : Int32 = 1048576,
 ) -> @Stream.Channel[A, Bytes, CsvError, CsvError, Unit, Unit] {
-  let row_ch = Csv::decode(delimiter~, ignore_empty_lines~, max_record_size~)
-  let to_str_ch : @Stream.Channel[
-    String,
-    Array[String],
-    CsvError,
-    CsvError,
-    Unit,
-    Unit,
-  ] = @Stream.Channel::from_pull(fn(_scope, _group, upstream) {
-    async fn() -> @Stream.ChannelStep[String, CsvError, Unit] noraise {
-      match upstream.next() {
-        Emit(rows) => {
-          let buf = StringBuilder()
-          for r in rows {
-            buf.write_string(csv_format_row(r, delimiter, "\n"))
-          }
-          Emit([buf.to_string()])
-        }
-        Done(_) => Done(())
-        Halt(cause) => Halt(cause)
-      }
-    }
-  })
-  row_ch
-  .pipe_to_or_fail(to_str_ch)
-  .pipe_to_or_fail(
-    Csv::decode_schema_string(
-      schema,
-      headers~,
-      delimiter~,
-      ignore_empty_lines~,
-      max_record_size~,
-    ),
+  Csv::decode(delimiter~, ignore_empty_lines~, max_record_size~).pipe_to_or_fail(
+    csv_schema_stage(schema, headers),
   )
 }
 

@@ -512,18 +512,19 @@ pub fn HttpRouter::route_count(self : HttpRouter) -> Int32 {
 ///|
 /// Compile this router into an HttpApp. Static routes take precedence over
 /// parameterized routes, which take precedence over wildcards; ties preserve
-/// registration order. Unmatched requests fail with RouteNotFound (404).
+/// registration order. A HEAD request that matches no route falls back to the
+/// GET routes (Effect HttpRouter); servers omit the body of HEAD responses.
+/// Unmatched requests fail with RouteNotFound (404).
 #alias(to_http_effect)
 pub fn HttpRouter::to_http_app(self : HttpRouter) -> HttpApp {
   let routes = self.routes.copy()
   let cfg = http_router_config()
-  let base_app : HttpApp = async fn(request) {
-    let actual = split_request_segments(request.path())
+  let find_route = (http_method : HttpMethod, actual : Array[String]) => {
     let mut best_entry : RouteEntry? = None
     let mut best_params : Map[String, String]? = None
     for entry in routes {
       let method_ok = match entry.http_method {
-        Some(m) => m == request.http_method
+        Some(m) => m == http_method
         None => true
       }
       if !method_ok {
@@ -548,7 +549,18 @@ pub fn HttpRouter::to_http_app(self : HttpRouter) -> HttpApp {
       }
     }
     match (best_entry, best_params) {
-      (Some(entry), Some(extracted)) => {
+      (Some(entry), Some(extracted)) => Some((entry, extracted))
+      _ => None
+    }
+  }
+  let base_app : HttpApp = async fn(request) {
+    let actual = split_request_segments(request.path())
+    let found = match find_route(request.http_method, actual) {
+      None if request.http_method is Head => find_route(Get, actual)
+      other => other
+    }
+    match found {
+      Some((entry, extracted)) => {
         let merged : Map[String, String] = Map([])
         for k, v in request.params {
           merged[k] = v
@@ -558,7 +570,8 @@ pub fn HttpRouter::to_http_app(self : HttpRouter) -> HttpApp {
         }
         run_app(entry.handler, request.modify(params=merged))
       }
-      _ => Failure(RouteNotFound(method_=request.http_method, url=request.url))
+      None =>
+        Failure(RouteNotFound(method_=request.http_method, url=request.url))
     }
   }
   let mut app = base_app

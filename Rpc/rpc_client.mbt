@@ -652,7 +652,9 @@ pub fn RpcClient::make_protocol_socket(
 ) -> RpcClientProtocol {
   let state = ClientRouterState::new()
   let parser = serialization.make_parser()
-  let unframed_buf : Ref[String] = { val: "", }
+  // Unframed formats are newline-framed on sockets; the splitter keeps the
+  // partial line between reads in linear time and bounds it (16 MiB).
+  let unframed_lines = LineSplitter::new(default_max_buffer_size)
   let decode_server_chunk = fn(
     chunk : Bytes,
   ) -> Array[FromServer] raise RpcSerializationError {
@@ -663,39 +665,31 @@ pub fn RpcClient::make_protocol_socket(
     if text.length() == 0 {
       return []
     }
-    unframed_buf.val = unframed_buf.val + text
-    let current = unframed_buf.val
     let out : Array[FromServer] = []
-    let mut pos = 0
-    let mut nl = find_newline(current, pos)
-    while nl >= 0 {
-      let end_idx = if nl > pos && current.code_unit_at(nl - 1) == 13 {
-        nl - 1
-      } else {
-        nl
+    for line in unframed_lines.push(text) {
+      for msg in parser.decode_from_server(line) {
+        out.push(msg)
       }
-      let line = slice_str(current, pos, end_idx)
-      pos = nl + 1
-      if line.length() > 0 {
-        for msg in parser.decode_from_server(line) {
-          out.push(msg)
-        }
-      }
-      nl = find_newline(current, pos)
     }
-    unframed_buf.val = slice_str(current, pos, current.length())
     out
+  }
+  // Reader termination always fails stranded calls, marks the protocol closed
+  // (so later calls fail fast instead of waiting for a reader that is gone),
+  // and releases the socket even when `close()` is never called.
+  let shutdown_reader = fn(err : RpcClientError) {
+    if !state.closed {
+      state.closed = true
+      state.fail_all(err)
+    }
+    socket.close()
   }
   let reader_task = tg.spawn(no_wait=true, allow_failure=true, async fn() {
     while !state.closed {
       match socket.read() {
         Success(None) => {
-          if !state.closed {
-            state.closed = true
-            state.fail_all(
-              RpcClientError::disconnected("RPC socket closed by peer"),
-            )
-          }
+          shutdown_reader(
+            RpcClientError::disconnected("RPC socket closed by peer"),
+          )
           return
         }
         Success(Some(chunk)) => {
@@ -704,7 +698,8 @@ pub fn RpcClient::make_protocol_socket(
           }
           let msgs = decode_server_chunk(chunk) catch {
             err => {
-              state.fail_all(RpcClientError::decode(err.message()))
+              // Framing state is unrecoverable after a decode failure.
+              shutdown_reader(RpcClientError::decode(err.message()))
               return
             }
           }
@@ -713,26 +708,17 @@ pub fn RpcClient::make_protocol_socket(
           }
         }
         Failure(err) | FailureWithCleanup(err, _) => {
-          if !state.closed {
-            state.closed = true
-            state.fail_all(RpcClientError::disconnected(err.message()))
-          }
+          shutdown_reader(RpcClientError::disconnected(err.message()))
           return
         }
         Defect(d) => {
-          if !state.closed {
-            state.closed = true
-            state.fail_all(RpcClientError::defect(d.message, cause=d.location))
-          }
+          shutdown_reader(RpcClientError::defect(d.message, cause=d.location))
           return
         }
         Interrupted(_) | InterruptedWithCleanup(_, _) => {
-          if !state.closed {
-            state.closed = true
-            state.fail_all(
-              RpcClientError::disconnected("RPC socket reader cancelled"),
-            )
-          }
+          shutdown_reader(
+            RpcClientError::disconnected("RPC socket reader cancelled"),
+          )
           return
         }
       }
@@ -1747,14 +1733,21 @@ pub async fn[Req, Res, Err, StreamErr] RpcClient::call_client_stream(
 ///|
 /// Close this `RpcClient`, failing any stranded pending unary or streaming calls
 /// with `RpcClientError::Disconnected` and sending a best-effort `Eof` frame.
+/// The `Eof` is written before the transport is torn down (for socket
+/// protocols: before the socket is closed), so the server observes it.
 pub async fn RpcClient::close(self : RpcClient) -> Unit noraise {
-  if self.protocol.state.closed {
+  let protocol = self.protocol
+  if protocol.state.closed {
     return
   }
-  self.protocol.close()
-  @async.protect_from_cancel(() => ignore((self.protocol.send_control)(Eof))) catch {
+  // Mark closed and fail stranded calls first (later calls fail fast and only
+  // `Eof` may still be sent), then send `Eof`, then release the transport.
+  protocol.state.closed = true
+  protocol.state.fail_all(RpcClientError::disconnected("RpcClient closed"))
+  @async.protect_from_cancel(() => ignore((protocol.send_control)(Eof))) catch {
     _ => ()
   }
+  (protocol.on_close)()
 }
 
 ///|

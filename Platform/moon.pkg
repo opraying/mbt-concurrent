@@ -12,6 +12,7 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
+  "opraying/concurrent/Data",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
   "opraying/concurrent/Persistence",
@@ -53,6 +54,10 @@ options(
     "runtime_live.mbt": [ "native", "wasm" ],
     "runtime_js.mbt": [ "js" ],
     "platform_live_test.mbt": [ "native" ],
+    "fs_parity_live_test.mbt": [ "native" ],
+    "kv_case_live_test.mbt": [ "native" ],
+    "fs_glob_live_test.mbt": [ "native" ],
+    "child_process_live_test.mbt": [ "native" ],
     "platform_live_stress_test.mbt": [ "native" ],
   },
 )

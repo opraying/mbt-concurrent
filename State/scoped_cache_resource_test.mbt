@@ -179,7 +179,7 @@ async test "AsyncPool target_utilization idle retention, Pool alias, and use_ite
     assert_true(pool.get_scoped(warm_scope).is_success())
   }
   assert_eq(pool.stats().in_use, 6)
-  ignore(warm_scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(warm_scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   assert_eq(pool.stats().idle, 6)
   assert_eq(pool.stats().in_use, 0)
 
@@ -208,7 +208,7 @@ async test "AsyncPool target_utilization idle retention, Pool alias, and use_ite
   assert_eq(pool.stats().idle, 2)
 
   // Release the 2 held items -> in_use=0, idle=4. After TTL, reap_idle shrinks down to min_size=1!
-  ignore(hold_scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(hold_scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   assert_eq(pool.stats().in_use, 0)
   assert_eq(pool.stats().idle, 4)
   clock.advance_ms(100L)
@@ -458,7 +458,7 @@ async test "Resource manual and auto_refresh on TestClock with clean scope shutd
   let cfs = man_res.close()
   assert_true(cfs.is_empty())
   assert_eq(man_closed, ["v1", "v3", "v2"])
-  ignore(man_scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(man_scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
 
   // 2. Resource::auto_refresh driven deterministically by TestClock
   let tc = @Concurrent.TestClock::make(start_ms=0L)
@@ -652,7 +652,7 @@ async test "AsyncPool::make_duration and Cache::invalidate_when" {
   let b = pool.get_scoped(scope)
   assert_eq(a, @Concurrent.Outcome::Success(1))
   assert_eq(b, @Concurrent.Outcome::Success(2))
-  ignore(scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   assert_eq(pool.stats().idle, 2)
 
   // Before TTL (50ms) -> nothing reaped

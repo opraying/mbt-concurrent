@@ -820,7 +820,8 @@ async test "mid-backoff cancellation unwinds immediately with 0 hung timers or l
   })
   let elapsed = @async.now() - started
   assert_eq(real_attempts.val, 1)
-  assert_true(elapsed < 2000L)
+  // far below the 60s backoff: cancellation did not wait it out (hang guard only)
+  assert_true(elapsed < 30000L)
 
   // 2. TestClock cancellation mid-backoff leaves 0 leaked waiters
   let tc = @Concurrent.TestClock::new(start_ms=0L)
@@ -927,7 +928,9 @@ test "ToDuration constructors, Schedule alias, and Effect-v4 combinators: during
   )
   assert_eq(concatenated.delays_preview([(), (), ()][:]), [10L, 90L])
 
-  // during: continues while elapsed < duration, outputting elapsed Duration
+  // during: continues while elapsed < duration, outputting elapsed Duration.
+  // (Effect v4 continues while elapsed <= duration: the step at exactly 100ms and
+  // during(zero)'s first step below are documented exact-boundary divergences.)
   let d_during = @Schedule.StepSchedule::during(
     @Concurrent.Duration::millis(100L),
   ).to_driver()

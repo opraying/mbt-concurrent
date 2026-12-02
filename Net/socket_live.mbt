@@ -147,10 +147,54 @@ async fn tcp_listen(
   }
   let bound = from_core_addr(raw_server.addr)
   let closed : Ref[Bool] = { val: false, }
+  // Completed by `close_fn`. Closing the listener does not wake a pending
+  // `accept`, so the acceptor task is cancelled explicitly on this signal.
+  let closed_signal : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let close_fn = () => {
     if !closed.val {
       closed.val = true
       raw_server.close()
+      ignore(closed_signal.succeed(()))
+    }
+  }
+  let serve_connection = async fn(
+    handler : async (Socket, @Async.AsyncScope) -> Unit,
+    tcp : @socket.Tcp,
+    peer_addr : @socket.Addr,
+  ) -> Unit {
+    let sock = wrap_tcp_socket(tcp, from_core_addr(peer_addr))
+    let conn_scope = @Async.AsyncScope::new()
+    let _ = conn_scope.add_finalizer("Net.Socket connection", _status => {
+      sock.close()
+      Ok(())
+    })
+    let ran = @async.handle_cancellation(() => handler(sock, conn_scope)) catch {
+      err => {
+        @async.protect_from_cancel(() => {
+          sock.close()
+          ignore(
+            conn_scope.close_sequential(Failed(@debug.to_string(err)), 5000),
+          )
+        }) catch {
+          _ => ()
+        }
+        return
+      }
+    }
+    let status : @Concurrent.ExitStatus = match ran {
+      Some(_) => Succeeded
+      None =>
+        Interrupted(
+          @Concurrent.CancelReason::UserRequested(
+            "SocketServer connection cancelled",
+          ),
+        )
+    }
+    @async.protect_from_cancel(() => {
+      sock.close()
+      ignore(conn_scope.close_sequential(status, 5000))
+    }) catch {
+      _ => ()
     }
   }
   let run_fn : async (
@@ -162,45 +206,53 @@ async fn tcp_listen(
       Ok(())
     })
     defer close_fn()
+    let limit : @async.Semaphore? = match max_connections {
+      Some(n) => Some(@async.Semaphore(if n < 1 { 1 } else { n }))
+      None => None
+    }
     let res = @async.handle_cancellation(() => {
-      raw_server.run_forever(allow_failure=true, max_connections?, async fn(
-        tcp,
-        peer_addr,
-      ) {
-        let sock = wrap_tcp_socket(tcp, from_core_addr(peer_addr))
-        let conn_scope = @Async.AsyncScope::new()
-        let _ = conn_scope.add_finalizer("Net.Socket connection", _status => {
-          sock.close()
-          Ok(())
-        })
-        let ran = @async.handle_cancellation(() => handler(sock, conn_scope)) catch {
-          err => {
-            @async.protect_from_cancel(() => {
-              sock.close()
-              ignore(
-                conn_scope.close_sequential(Failed(@debug.to_string(err)), 5000),
-              )
-            }) catch {
-              _ => ()
+      @async.with_task_group(group => {
+        let acceptor = group.spawn(no_wait=true, async fn() {
+          let mut backoff = 0
+          while !closed.val {
+            if limit is Some(l) {
+              l.acquire()
             }
-            return
+            let accepted : (@socket.Tcp, @socket.Addr)? = Some(
+              raw_server.accept(),
+            ) catch {
+              err => {
+                if limit is Some(l) {
+                  l.release()
+                }
+                if closed.val || @async.is_being_cancelled() {
+                  break
+                }
+                if socket_accept_error_is_fatal(err) {
+                  raise err
+                }
+                // Transient (EMFILE/ENFILE, ECONNABORTED, ...): back off.
+                backoff = socket_accept_backoff(backoff)
+                @async.sleep(backoff)
+                None
+              }
+            }
+            guard accepted is Some((tcp, peer_addr)) else { continue }
+            backoff = 0
+            group.spawn_bg(allow_failure=true, async fn() {
+              defer {
+                tcp.close()
+                if limit is Some(l) {
+                  l.release()
+                }
+              }
+              serve_connection(handler, tcp, peer_addr)
+            })
           }
-        }
-        let status : @Concurrent.ExitStatus = match ran {
-          Some(_) => Succeeded
-          None =>
-            Interrupted(
-              @Concurrent.CancelReason::UserRequested(
-                "SocketServer connection cancelled",
-              ),
-            )
-        }
-        @async.protect_from_cancel(() => {
-          sock.close()
-          ignore(conn_scope.close_sequential(status, 5000))
-        }) catch {
-          _ => ()
-        }
+        })
+        ignore(closed_signal.wait())
+        acceptor.cancel()
+        group.return_immediately()
       })
     }) catch {
       err =>
@@ -216,4 +268,23 @@ async fn tcp_listen(
     }
   }
   Success(SocketServer::make(bound, run_fn, close=close_fn))
+}
+
+///|
+/// Whether an `accept` failure means the listening socket itself is unusable
+/// (EBADF); everything else is per-connection or transient and is retried.
+fn socket_accept_error_is_fatal(err : Error) -> Bool {
+  err is @os_error.OsError(_, raw_code=9, ..)
+}
+
+///|
+/// Next accept back-off delay: 5 ms doubling up to 1 s.
+fn socket_accept_backoff(prev : Int32) -> Int32 {
+  if prev <= 0 {
+    5
+  } else if prev >= 500 {
+    1000
+  } else {
+    prev * 2
+  }
 }

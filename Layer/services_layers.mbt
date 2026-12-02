@@ -289,3 +289,30 @@ pub fn[E] FiberRuntimeMetrics::enable_runtime_metrics_layer(
 pub fn[E] FiberRuntimeMetrics::disable_runtime_metrics_layer() -> Layer[E] {
   Layer::succeed(fiber_runtime_metrics_tag, None)
 }
+
+///|
+/// Built-in `ServiceTag[@Async.Supervisor]` identifying the supervisor that a
+/// `ManagedRuntime` reports its `run` / `run_task` / `fork_task` work to
+/// (Effect `Supervisor` reference).
+pub let supervisor_tag : ServiceTag[@Async.Supervisor] = ServiceTag::new(
+  "effect/Supervisor",
+)
+
+///|
+/// Namespace for the Effect-v4 `Supervisor.layer` constructor.
+pub(all) struct SupervisorLayer {}
+
+///|
+/// Construct a `Layer[E]` providing `supervisor` under `supervisor_tag`, combined with any
+/// supervisor already in the input `Context` as `existing.combine(supervisor)` (Effect v4
+/// `Supervisor.layer`). A `ManagedRuntime` built from the layer reports every
+/// `run`, `run_task` and `fork_task` to it via `on_start` / `on_end`.
+pub fn[E] SupervisorLayer::layer(supervisor : @Async.Supervisor) -> Layer[E] {
+  Layer::sync_outcome(supervisor_tag, input => {
+    let resolved = match input.get(supervisor_tag) {
+      Some(existing) => existing.combine(supervisor)
+      None => supervisor
+    }
+    @Concurrent.Outcome::Success(resolved)
+  })
+}

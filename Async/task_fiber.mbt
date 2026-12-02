@@ -836,7 +836,14 @@ pub fn[A, E] Task::forever(self : Task[A, E]) -> Task[Unit, E] {
         )
       }
       match self.run() {
-        ExitSuccess(_) => ()
+        // Yield between iterations so a synchronous body cannot starve the scheduler
+        // (and thereby the timeout or interrupt meant to stop it), as in Effect.
+        ExitSuccess(_) =>
+          if !yield_now() {
+            return @Concurrent.Exit::interrupt(
+              UserRequested("Task::forever cancelled"),
+            )
+          }
         ExitFailure(cause) => return ExitFailure(cause)
       }
     }
@@ -943,6 +950,8 @@ pub struct Fiber[A, E] {
   priv cancel_requested : Ref[Bool]
   priv cancel_reason : Ref[@Concurrent.CancelReason?]
   priv id_val : UInt64
+  // Callbacks run once when the fiber settles (used to unregister scope finalizers).
+  priv on_settle : Array[() -> Unit]
 }
 
 ///|
@@ -1017,6 +1026,7 @@ fn[A, E] spawn_fiber_internal(
   let cancel_reason : Ref[@Concurrent.CancelReason?] = { val: None, }
   let id_val = next_fiber_id.val
   next_fiber_id.val = id_val + 1UL
+  let on_settle : Array[() -> Unit] = []
   let task = group.spawn(allow_failure=true, no_wait~, () => {
     push_active_fiber_id(id_val)
     defer pop_active_fiber_id(id_val)
@@ -1030,6 +1040,7 @@ fn[A, E] spawn_fiber_internal(
           )
       }
       ignore(settled.complete(final_exit))
+      run_fiber_settle_hooks(on_settle)
       match error_reporter {
         Some(rep) =>
           match final_exit {
@@ -1042,11 +1053,11 @@ fn[A, E] spawn_fiber_internal(
         None => ()
       }
     }
-    if cancel_requested.val || @async.is_being_cancelled() {
-      return @Concurrent.Exit::interrupt(
-        fiber_interrupt_reason(cancel_reason, "fiber interrupted"),
-      )
-    }
+    // The body is always entered, even when the fiber was interrupted before it was
+    // scheduled: it then starts in the cancelled state (its first suspension raises
+    // the cancellation), but `defer` blocks at its start still run. Short-circuiting
+    // here used to skip them, leaking whatever the caller registered for the body to
+    // release (in-flight tables, scope finalizers, permits).
     let res : @Concurrent.Exit[A, E] = match
       (@async.handle_cancellation(() => f()) catch {
         err =>
@@ -1071,11 +1082,23 @@ fn[A, E] spawn_fiber_internal(
     exit_ref.val = Some(res)
     res
   })
-  { task, settled, cancel_requested, cancel_reason, id_val, }
+  { task, settled, cancel_requested, cancel_reason, id_val, on_settle, }
+}
+
+///|
+fn run_fiber_settle_hooks(hooks : Array[() -> Unit]) -> Unit {
+  while hooks.pop() is Some(hook) {
+    hook()
+  }
 }
 
 ///|
 /// Fork a new `Fiber[A, E]` inside `group` running `f`.
+/// `f` is always entered, even when the fiber is interrupted (or its group cancelled)
+/// before it was first scheduled: it then starts in the cancelled state, so its first
+/// suspension point raises the cancellation, but `defer` blocks at its start still run
+/// (the `@async.TaskGroup::spawn` guarantee). A lazy `Task` run inside the body keeps
+/// Effect semantics and does not start when already interrupted.
 pub fn[A, E] Fiber::fork(
   group : @async.TaskGroup,
   f : async () -> @Concurrent.Exit[A, E],
@@ -1113,13 +1136,27 @@ pub fn[A, E] Fiber::fork_in(
   if scope.is_closed() {
     return Err("cannot fork fiber: async scope already closed")
   }
-  let fiber = Fiber::fork(group, f)
-  match
-    scope.add_finalizer("Fiber::fork_in", _exit => {
-      ignore(fiber.interrupt())
-      Ok(())
-    }) {
-    Ok(_) => Ok(fiber)
+  // Once the fiber settles on its own its finalizer is dead weight: unregister it so a
+  // long-lived scope (e.g. a `ManagedRuntime` fiber scope) does not grow without bound.
+  let registered : Ref[
+    (async (@Concurrent.ExitStatus) -> Result[Unit, String])?,
+  ] = { val: None, }
+  let fiber = Fiber::fork(group, () => {
+    defer (match registered.val {
+      Some(fin) => scope.remove_finalizer_identity(fin)
+      None => ()
+    })
+    f()
+  })
+  let finalizer : async (@Concurrent.ExitStatus) -> Result[Unit, String] = _exit => {
+    fiber.interrupt_for_finalizer()
+    Ok(())
+  }
+  match scope.add_finalizer("Fiber::fork_in", finalizer) {
+    Ok(_) => {
+      registered.val = Some(finalizer)
+      Ok(fiber)
+    }
     Err(msg) => {
       fiber.interrupt_fork()
       Err(msg)
@@ -1160,11 +1197,21 @@ pub async fn[A, E] Fiber::wait(
 ///|
 /// Cancel this `Fiber[A, E]` and back-pressure (under `@async.protect_from_cancel`) until
 /// the coroutine and all of its finalizers have completely settled, returning its final `Exit`.
+/// A fiber may interrupt itself: the call then returns an interrupt `Exit` immediately and the
+/// fiber unwinds at its next suspension point (waiting for its own termination would
+/// deadlock).
 pub async fn[A, E] Fiber::interrupt(
   self : Fiber[A, E],
 ) -> @Concurrent.Exit[A, E] noraise {
+  let was_cancelled = @async.is_being_cancelled()
   self.cancel_requested.val = true
   self.task.cancel()
+  if !was_cancelled && @async.is_being_cancelled() {
+    // Cancelling the fiber cancelled the current coroutine: this is a self-interrupt.
+    return @Concurrent.Exit::interrupt(
+      fiber_interrupt_reason(self.cancel_reason, "fiber interrupted itself"),
+    )
+  }
   @async.protect_from_cancel(() => ignore(self.task.wait())) catch {
     _ => ()
   }
@@ -1178,9 +1225,22 @@ pub async fn[A, E] Fiber::interrupt(
         ),
       )
       ignore(self.settled.complete(ex))
+      run_fiber_settle_hooks(self.on_settle)
       ex
     }
   }
+}
+
+///|
+/// Scope-finalizer flavour of `interrupt`: request cancellation, then wait for the fiber to
+/// settle *cancellably*, so the scope's per-finalizer cleanup timeout can bound a teardown
+/// that never finishes (or a fiber that closes its own scope). `interrupt` waits under
+/// `protect_from_cancel`, which the timeout cannot break.
+async fn[A, E] Fiber::interrupt_for_finalizer(
+  self : Fiber[A, E],
+) -> Unit noraise {
+  self.interrupt_fork()
+  ignore(self.settled.wait())
 }
 
 ///|
@@ -1315,17 +1375,27 @@ pub async fn[A, E] Fiber::join_all(
 ///|
 /// Bind this already running fiber to `scope`: closing the scope interrupts the fiber and
 /// waits for its teardown (Effect `Fiber.runIn`). If `scope` is already closed the fiber is
-/// asked to cancel and `Err` is returned.
+/// asked to cancel and `Err` is returned. The finalizer is unregistered as soon as the
+/// fiber settles (immediately when it already has), so a long-lived scope does not grow.
 pub fn[A, E] Fiber::run_in(
   self : Fiber[A, E],
   scope : AsyncScope,
 ) -> Result[Unit, String] {
-  match
-    scope.add_finalizer("Fiber::run_in", _exit => {
-      ignore(self.interrupt())
+  let finalizer : async (@Concurrent.ExitStatus) -> Result[Unit, String] = _exit => {
+    self.interrupt_for_finalizer()
+    Ok(())
+  }
+  match scope.add_finalizer("Fiber::run_in", finalizer) {
+    Ok(_) => {
+      // Once the fiber settles its finalizer is dead weight: unregister it so a
+      // long-lived scope does not accumulate one entry per bound fiber.
+      if self.settled.is_done() {
+        scope.remove_finalizer_identity(finalizer)
+      } else {
+        self.on_settle.push(() => scope.remove_finalizer_identity(finalizer))
+      }
       Ok(())
-    }) {
-    Ok(_) => Ok(())
+    }
     Err(msg) => {
       self.interrupt_fork()
       Err(msg)

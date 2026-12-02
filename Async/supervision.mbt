@@ -129,24 +129,28 @@ pub async fn[A, E] FiberHandle::run(
       @Concurrent.Outcome::Interrupted(UserRequested("FiberHandle is closed"))
     })
   }
-  let prev_opt = self.current_task
-  match prev_opt {
-    Some(prev) => {
-      if only_if_missing {
-        return group.spawn(allow_failure=true, () => {
-          @Concurrent.Outcome::Interrupted(
-            UserRequested("FiberHandle::run skipped (only_if_missing)"),
-          )
-        })
-      }
-      prev.cancel()
-      if wait_previous {
-        @async.protect_from_cancel(() => ignore(prev.wait())) catch {
-          _ => ()
-        }
-      }
+  // With `wait_previous`, this call suspends while the previous task tears down; a
+  // concurrent `run` may install its own task meanwhile. Re-check the slot after every
+  // wait so that task is replaced too instead of being orphaned (still running and
+  // counted in `in_flight_count`, but unreachable from `cancel`).
+  while self.current_task is Some(prev) {
+    if only_if_missing {
+      return group.spawn(allow_failure=true, () => {
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("FiberHandle::run skipped (only_if_missing)"),
+        )
+      })
     }
-    None => ()
+    prev.cancel()
+    if !wait_previous {
+      break
+    }
+    @async.protect_from_cancel(() => ignore(prev.wait())) catch {
+      _ => ()
+    }
+    if self.current_task is Some(cur) && physical_equal(cur, prev) {
+      break
+    }
   }
   if self.closed {
     return group.spawn(allow_failure=true, () => {
@@ -482,23 +486,26 @@ pub async fn[K : Eq + Hash, A, E] FiberMap::run(
       @Concurrent.Outcome::Interrupted(UserRequested("FiberMap is closed"))
     })
   }
-  match self.tasks.get(key) {
-    Some((prev, _)) => {
-      if only_if_missing {
-        return group.spawn(allow_failure=true, () => {
-          @Concurrent.Outcome::Interrupted(
-            UserRequested("FiberMap::run skipped (only_if_missing)"),
-          )
-        })
-      }
-      prev.cancel()
-      if wait_previous {
-        @async.protect_from_cancel(() => ignore(prev.wait())) catch {
-          _ => ()
-        }
-      }
+  // See `FiberHandle::run`: re-check the key after waiting so a task installed by a
+  // concurrent `run` on the same key during the wait is replaced, not orphaned.
+  while self.tasks.get(key) is Some((prev, _)) {
+    if only_if_missing {
+      return group.spawn(allow_failure=true, () => {
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("FiberMap::run skipped (only_if_missing)"),
+        )
+      })
     }
-    None => ()
+    prev.cancel()
+    if !wait_previous {
+      break
+    }
+    @async.protect_from_cancel(() => ignore(prev.wait())) catch {
+      _ => ()
+    }
+    if self.tasks.get(key) is Some((cur, _)) && physical_equal(cur, prev) {
+      break
+    }
   }
   if self.closed {
     return group.spawn(allow_failure=true, () => {

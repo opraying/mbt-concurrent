@@ -1271,24 +1271,58 @@ pub fn[A] Schema::union(
 }
 
 ///|
+/// `true` when `node` is an object schema without a `key` property, i.e. a
+/// `tagged_union` variant that does not declare the discriminator itself.
+fn object_node_lacks_key(node : Node, key : String) -> Bool {
+  match node.ast {
+    AObject(props) => !props.iter().any(p => p.key == key)
+    _ => false
+  }
+}
+
+///|
 /// Discriminated union of object schemas dispatched directly on `tag_key` (default `"_tag"`,
 /// Effect `Schema.TaggedUnion`). Each entry pairs the expected tag string with its variant schema.
+///
+/// Variants are usually `tagged_struct`s that declare the discriminator themselves. A
+/// plain object variant without a `tag_key` field is supported too: the union strips the
+/// discriminator before decoding it (so `OnExcessProperty::Reject` does not flag it),
+/// adds `tag_key: tag` to its encoded output so values round-trip, and exports the
+/// discriminator as a required `const` property in JSON Schema.
 #alias(to_tagged_union)
 pub fn[A] Schema::tagged_union(
   cases : ArrayView[(String, Schema[A])],
   tag_key~ : String = "_tag",
 ) -> Schema[A] {
   let cases = cases.to_owned()
-  let by_tag : Map[String, Schema[A]] = Map([])
+  let by_tag : Map[String, (Schema[A], Bool)] = Map([])
   let tag_names : Array[String] = []
   let members : Array[Schema[A]] = []
+  let member_nodes : Array[Node] = []
+  let untagged : Array[Bool] = []
   for pair in cases {
-    by_tag[pair.0] = pair.1
+    let lacks_tag = object_node_lacks_key(pair.1.node, tag_key)
+    by_tag[pair.0] = (pair.1, lacks_tag)
     tag_names.push(Json::string(pair.0).stringify())
     members.push(pair.1)
+    untagged.push(lacks_tag)
+    member_nodes.push(
+      match pair.1.node.ast {
+        AObject(props) if lacks_tag => {
+          let tag_prop : PropNode = {
+            key: tag_key,
+            node: Node::make(ALiteral([Json::string(pair.0)])),
+            required: true,
+            default: None,
+          }
+          { ..pair.1.node, ast: AObject([tag_prop, ..props]), }
+        }
+        _ => pair.1.node
+      },
+    )
   }
   let expected_tags = tag_names.join(" | ")
-  let node = Node::make(AUnion(members.map(m => m.node), true))
+  let node = Node::make(AUnion(member_nodes, true))
   let expected = node.describe()
   {
     node,
@@ -1304,7 +1338,16 @@ pub fn[A] Schema::tagged_union(
               )
             Some(String(tag)) =>
               match by_tag.get(tag) {
-                Some(schema) => schema.dec(j, ctx)
+                Some((schema, true)) => {
+                  let body : Map[String, Json] = Map([])
+                  for k, v in obj {
+                    if k != tag_key {
+                      body[k] = v
+                    }
+                  }
+                  schema.dec(Json::object(body), ctx)
+                }
+                Some((schema, false)) => schema.dec(j, ctx)
                 None =>
                   raise SchemaError(
                     Composite(expected~, actual=Some(j), issues=[
@@ -1329,10 +1372,18 @@ pub fn[A] Schema::tagged_union(
     },
     enc0: (a, ctx) => {
       let issues : Array[Issue] = []
-      for m in members {
+      for i, m in members {
         try m.enc(a, ctx) catch {
           SchemaError(issue) => issues.push(issue)
         } noraise {
+          Object(out) if untagged[i] && !out.contains(tag_key) => {
+            let tagged : Map[String, Json] = Map([])
+            tagged[tag_key] = Json::string(cases[i].0)
+            for k, v in out {
+              tagged[k] = v
+            }
+            return Json::object(tagged)
+          }
           j => return j
         }
       }

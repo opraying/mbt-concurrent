@@ -76,11 +76,11 @@ async test "Effect v4 Pool: usage TTL shrinks to min in idle order and retains a
 
   // Release in order: 2 (t=1100), 1 (t=1200), 3 (t=1300)
   ignore(tc.adjust(100L))
-  ignore(s2.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(s2.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   ignore(tc.adjust(100L))
-  ignore(s1.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(s1.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   ignore(tc.adjust(100L))
-  ignore(s3.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(s3.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
 
   // At t=2000 (ages 900, 800, 700): nothing expired yet.
   ignore(tc.adjust(700L))
@@ -117,12 +117,12 @@ async test "Effect v4 Pool: usage TTL shrinks to min in idle order and retains a
   let tmp = @Async.AsyncScope::make()
   assert_eq(shared_pool.get_scoped(tmp), @Concurrent.Outcome::Success(1))
   assert_eq(shared_pool.get_scoped(tmp), @Concurrent.Outcome::Success(2))
-  ignore(tmp.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(tmp.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   // Item 1 still has 1 active borrower in `hold`; item 2 is idle.
   ignore(tc.adjust(600L))
   assert_eq(shared_pool.reap_idle_now(), 1)
   assert_eq(shared_destroyed, [2])
-  ignore(hold.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(hold.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   ignore(shared_pool.shutdown())
 }
 
@@ -158,15 +158,15 @@ async test "Effect v4 Pool: reserve_scoped excludes item from sharing and suppor
     @async.pause()
     assert_eq(waiter_res.get(), None)
     // Closing only res1 keeps item 1 reserved because res2 is still open.
-    ignore(res1.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+    ignore(res1.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
     @async.pause()
     assert_eq(waiter_res.get(), None)
     // Closing res2 releases item 1 back to shared circulation -> waiter gets item 1.
-    ignore(res2.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+    ignore(res2.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   })
   assert_eq(waiter_res.get(), Some(@Concurrent.Outcome::Success(1)))
   assert_eq(next_id.get(), 2)
-  ignore(owner.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(owner.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   ignore(pool.shutdown())
 }
 
@@ -287,11 +287,11 @@ async test "Effect v4 ScopedCache: ref-counted caller scopes delay cleanup on in
   assert_eq(finalized, [])
 
   // Closing b1 leaves b2 holding a lease -> still not finalized.
-  ignore(b1.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(b1.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   assert_eq(finalized, [])
 
   // Closing b2 drops lease count to 0 -> immediately finalized!
-  ignore(b2.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(b2.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   assert_eq(finalized, ["a#1"])
 
   // Also test LRU eviction while borrowed:
@@ -302,7 +302,7 @@ async test "Effect v4 ScopedCache: ref-counted caller scopes delay cleanup on in
   // "x#2" was evicted by capacity=2, but b3 still holds it -> not finalized yet.
   assert_false(sc.contains("x"))
   assert_eq(finalized, ["a#1"])
-  ignore(b3.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(b3.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   assert_eq(finalized, ["a#1", "x#2"])
   ignore(sc.close())
 }
@@ -343,9 +343,9 @@ async test "Effect v4 ScopedCache: concurrent singleflight follower with scope s
   assert_eq(follower_out.get(), @Concurrent.Outcome::Success("v:k"))
   assert_true(sc.invalidate("k"))
   assert_eq(finalized, [])
-  ignore(s_leader.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(s_leader.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   assert_eq(finalized, [])
-  ignore(s_follower.close_sequential(@Concurrent.ExitStatus::Succeeded, 200))
+  ignore(s_follower.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
   assert_eq(finalized, ["k"])
   ignore(sc.close())
 }

@@ -88,11 +88,19 @@ pub fn[A] Pool::try_acquire(self : Pool[A]) -> A? {
 ///|
 /// Return a previously acquired resource to the pool.
 /// Unhealthy resources or resources returned after `close()` are destroyed immediately.
+/// Releasing the same resource twice is a no-op for the second call: a resource that is
+/// already idle in the pool (by physical identity) is neither re-queued nor destroyed, so
+/// two later `acquire` calls can never hand out the same resource.
 pub fn[A] Pool::release(
   self : Pool[A],
   item : A,
   healthy~ : Bool = true,
 ) -> Unit {
+  for idle in self.idle {
+    if physical_equal(idle, item) {
+      return
+    }
+  }
   if self.in_use > 0 {
     self.in_use = self.in_use - 1
   }
@@ -160,6 +168,8 @@ priv struct RcEntry[A] {
 /// (synchronous counterpart to Effect v4 `RcMap`).
 pub struct RcMap[K, A] {
   priv entries : Map[K, RcEntry[A]]
+  // Entries invalidated while still referenced: destroyed on their last `release`.
+  priv retired : Map[K, Array[RcEntry[A]]]
   priv clock : Clock
   priv idle_ttl_ms : Int64
   priv create : (K) -> Result[A, String]
@@ -176,7 +186,14 @@ pub fn[K : Eq + Hash, A] RcMap::new(
   destroy : (K, A) -> Unit,
 ) -> RcMap[K, A] {
   let ttl = if idle_ttl_ms < 0L { 0L } else { idle_ttl_ms }
-  { entries: Map([]), clock, idle_ttl_ms: ttl, create, destroy, }
+  {
+    entries: Map([]),
+    retired: Map([]),
+    clock,
+    idle_ttl_ms: ttl,
+    create,
+    destroy,
+  }
 }
 
 ///|
@@ -209,7 +226,23 @@ pub fn[K : Eq + Hash, A] RcMap::acquire(
 /// Release one reference to `key`. When the reference count drops to `0`:
 /// - if `idle_ttl_ms == 0`, destroys and removes the resource immediately;
 /// - otherwise stamps `idle_since_ms` for subsequent TTL eviction.
+///
+/// References outstanding on an entry that was `invalidate`d are released first, so the
+/// invalidated resource is destroyed on its last release and a fresh entry created after the
+/// invalidation is never torn down by a stale holder.
 pub fn[K : Eq + Hash, A] RcMap::release(self : RcMap[K, A], key : K) -> Unit {
+  if self.retired.get(key) is Some(stale) && !stale.is_empty() {
+    let entry = stale[0]
+    entry.refs = entry.refs - 1
+    if entry.refs <= 0 {
+      ignore(stale.remove(0))
+      if stale.is_empty() {
+        ignore(self.retired.remove(key))
+      }
+      (self.destroy)(key, entry.value)
+    }
+    return
+  }
   match self.entries.get(key) {
     Some(entry) => {
       if entry.refs > 0 {
@@ -253,12 +286,22 @@ pub fn[K : Eq + Hash, A] RcMap::evict_expired(self : RcMap[K, A]) -> Int32 {
 }
 
 ///|
-/// Immediately invalidate and remove `key`, invoking `destroy` if present.
+/// Invalidate `key` immediately so the next `acquire` creates a fresh resource, returning
+/// `true` if it was cached. Like Effect's `RcMap.invalidate`, an unreferenced resource is
+/// destroyed right away, while a resource still referenced is destroyed only when its
+/// outstanding references are released (it is never torn down underneath a holder).
 pub fn[K : Eq + Hash, A] RcMap::invalidate(self : RcMap[K, A], key : K) -> Bool {
   match self.entries.get(key) {
     Some(entry) => {
       ignore(self.entries.remove(key))
-      (self.destroy)(key, entry.value)
+      if entry.refs > 0 {
+        match self.retired.get(key) {
+          Some(stale) => stale.push(entry)
+          None => self.retired[key] = [entry]
+        }
+      } else {
+        (self.destroy)(key, entry.value)
+      }
       true
     }
     None => false

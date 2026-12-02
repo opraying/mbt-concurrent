@@ -447,11 +447,16 @@ pub impl Show for XmlNode
 pub(all) struct Yaml {
 }
 pub fn Yaml::parse(StringView) -> @json.Json raise EncodingError
+pub fn Yaml::parse_all(StringView) -> Array[@json.Json] raise EncodingError
+pub fn Yaml::stringify(@json.Json, indent? : Int32) -> String raise EncodingError
+pub fn Yaml::stringify_all(ArrayView[@json.Json], indent? : Int32) -> String raise EncodingError
 
 pub(all) struct Zip {
 }
 pub fn Zip::decode() -> @Stream.Channel[ZipEntry, Bytes, ZipError, ZipError, Unit, Unit]
 pub fn Zip::decode_bytes(BytesView) -> Array[ZipEntry] raise ZipError
+pub fn Zip::decode_bytes_limited(BytesView, max_entries? : Int32, max_entry_size? : Int32, max_total_size? : Int32) -> Array[ZipEntry] raise ZipError
+pub fn Zip::decode_limited(max_archive_size? : Int32, max_entries? : Int32, max_entry_size? : Int32, max_total_size? : Int32) -> @Stream.Channel[ZipEntry, Bytes, ZipError, ZipError, Unit, Unit]
 pub fn Zip::directory(String) -> ZipEntry
 pub fn Zip::encode(level? : Int32) -> @Stream.Channel[Bytes, ZipEntry, ZipError, ZipError, Unit, Unit]
 pub fn Zip::encode_bytes(ArrayView[ZipEntry], level? : Int32) -> Bytes raise ZipError

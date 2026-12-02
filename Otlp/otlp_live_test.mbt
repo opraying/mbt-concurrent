@@ -24,7 +24,7 @@ async test "Otlp/live loopback: Exporter (Protobuf+gzip & JSON) -> OtlpProxy -> 
     @Http.HttpServerError,
   ] = async fn(req) {
     if stall_collector.val {
-      let _ = @async.handle_cancellation(() => @async.sleep(1500))
+      let _ = @async.handle_cancellation(() => @async.sleep(30_000))
       return Success(@Http.HttpServerResponse::empty(status=200))
     }
     let body = match req.bytes() {
@@ -61,7 +61,7 @@ async test "Otlp/live loopback: Exporter (Protobuf+gzip & JSON) -> OtlpProxy -> 
         @Http.HttpClient::live(),
         url=collector_url,
         max_body_size=64L * 1024L,
-        timeout=@Concurrent.Duration::millis(500L),
+        timeout=@Concurrent.Duration::millis(2000L),
       )
 
       let inner_outcome = @Http.HttpServer::with_live(
@@ -205,7 +205,7 @@ async test "Otlp/live loopback: Exporter (Protobuf+gzip & JSON) -> OtlpProxy -> 
           )
           assert_eq(r415.status, 415)
 
-          // 5. Live OtlpProxy fault injection: 504 when upstream collector stalls past 500ms timeout
+          // 5. Live OtlpProxy fault injection: 504 when upstream collector stalls past the 2s timeout
           stall_collector.val = true
           let r504 = otlp_live_expect_ok(
             live_client.execute(

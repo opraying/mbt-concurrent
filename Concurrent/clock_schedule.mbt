@@ -13,7 +13,11 @@ pub fn Clock::fake(start_ms~ : Int64 = 0L) -> Clock {
   let cur : Ref[Int64] = { val: start_ms, }
   {
     now_ms: () => cur.val,
-    advance_ms: delta => if delta > 0L { cur.val = cur.val + delta },
+    advance_ms: delta => {
+      if delta > 0L {
+        cur.val = clock_saturating_add_i64(cur.val, delta)
+      }
+    },
   }
 }
 
@@ -260,7 +264,8 @@ pub fn Schedule::exponential(
   max_ms : Int64,
 ) -> Schedule {
   let b = if base_ms < 0L { 0L } else { base_ms }
-  let f = if factor < 1.0 { 1.0 } else { factor }
+  // `!(x >= 1.0)` also maps `NaN` to the neutral factor `1.0`.
+  let f = if !(factor >= 1.0) { 1.0 } else { factor }
   let m = if max_ms < b { b } else { max_ms }
   Exponential(b, f, m)
 }
@@ -268,7 +273,7 @@ pub fn Schedule::exponential(
 ///|
 /// Apply deterministic jitter scaled by `ratio` in `[0.0, 1.0]` around `self`'s delay.
 pub fn Schedule::jittered(self : Schedule, ratio : Double) -> Schedule {
-  let clamped = if ratio < 0.0 {
+  let clamped = if !(ratio >= 0.0) {
     0.0
   } else if ratio > 1.0 {
     1.0
@@ -316,7 +321,8 @@ fn Schedule::finite_length(self : Schedule) -> Int32? {
       }
     AndThen(a, b) =>
       match (a.finite_length(), b.finite_length()) {
-        (Some(na), Some(nb)) => Some(na + nb)
+        (Some(na), Some(nb)) =>
+          Some(if na > 2147483647 - nb { 2147483647 } else { na + nb })
         _ => None
       }
   }
@@ -341,7 +347,13 @@ pub fn Schedule::delay_for(
       let max_d = max_ms.to_double()
       let mut k = 0
       while k < attempt && d < max_d {
-        d = d * factor
+        let next = d * factor
+        // A zero base or a unit factor never grows: stop instead of spinning
+        // `attempt` times (which is up to `Int32::MAX` iterations).
+        if !(next > d) {
+          break
+        }
+        d = next
         k = k + 1
       }
       if d > max_d {
@@ -354,7 +366,7 @@ pub fn Schedule::delay_for(
       match inner.delay_for(attempt, rng_unit~) {
         None => None
         Some(base) => {
-          let u = if rng_unit < 0.0 {
+          let u = if !(rng_unit >= 0.0) {
             0.0
           } else if rng_unit > 1.0 {
             1.0
@@ -448,5 +460,13 @@ pub fn SimRng::chance_bps(self : SimRng, bps : Int32) -> Bool {
 /// value is always a multiple of `1_000_000`.
 #alias(monotonic_time_nanos)
 pub fn Clock::current_time_nanos(self : Clock) -> Int64 {
-  (self.now_ms)() * 1_000_000L
+  let ms = (self.now_ms)()
+  // Saturate instead of wrapping for timestamps beyond ~292 years of nanoseconds.
+  if ms > clock_i64_max / 1_000_000L {
+    clock_i64_max
+  } else if ms < -(clock_i64_max / 1_000_000L) {
+    -clock_i64_max
+  } else {
+    ms * 1_000_000L
+  }
 }

@@ -1422,15 +1422,25 @@ test "Adversarial Malformed Syntax & UTF-16 Surrogates: Xml, Json5, Jsonc, Yaml,
     #|  - 🚀: *🌟 # inline comment
     #|block: |
     #|   line1
-    #|  🚀
+    #|   🚀
     #|
   match @Encoding.Yaml::parse(emoji_yaml) {
     Object(m) => {
       assert_eq(m.get("🚀"), Some(@json.Json::string("🎉")))
-      assert_true(m.contains("block"))
+      assert_eq(m.get("block"), Some(@json.Json::string("line1\n🚀\n")))
     }
     other => fail("expected YAML object, got \{@debug.to_string(other)}")
   }
+  // A jagged block scalar line (indented less than the block but more than its
+  // parent) is invalid YAML; it used to be silently truncated to "".
+  let jagged = try {
+    let _ = @Encoding.Yaml::parse("block: |\n   line1\n  🚀\n")
+    false
+  } catch {
+    @Encoding.EncodingError(kind=Decode, module_name="Yaml", ..) => true
+    _ => false
+  }
+  assert_true(jagged)
 
   // Toml: unclosed strings, invalid escapes, surrogates, bad numbers, duplicate keys
   for

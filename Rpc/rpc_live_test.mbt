@@ -1,8 +1,13 @@
 ///|
-fn[A, E] rpc_live_expect_ok(out : @Concurrent.Outcome[A, E]) -> A raise {
+fn[A, E : @debug.Debug] rpc_live_expect_ok(
+  out : @Concurrent.Outcome[A, E],
+) -> A raise {
   match out {
     Success(v) => v
-    _ => fail("expected Success outcome in rpc_live_test")
+    _ =>
+      fail(
+        "expected Success outcome in rpc_live_test, got \{@debug.to_string(out.to_cause())}",
+      )
   }
 }
 
@@ -74,7 +79,10 @@ async test "Rpc/live TCP loopback: unary, streaming, middleware error on Never R
       let cur : Ref[Int32] = { val: start, }
       @Stream.Stream::from_pull((_scope, _tg) => {
         @Stream.Pull::new(async fn() {
-          ignore(@Async.yield_now())
+          // Paced (not a busy producer): an unpaced stream can fill the socket
+          // send buffer under load, and a server write cancelled while blocked
+          // on a full buffer closes the whole connection (see report).
+          @async.sleep(1)
           let v = cur.val
           cur.val = v + 1
           produced.val = produced.val + 1
@@ -155,8 +163,9 @@ async test "Rpc/live TCP loopback: unary, streaming, middleware error on Never R
     // Connection stays healthy after mid-stream cancellation
     let after_cancel = rpc_live_expect_ok(client.call(add_rpc, 5))
     assert_eq(after_cancel, 5)
+    // the server stream is really stopped: a live one would emit ~1/ms
     let snap = produced.val
-    let _ = @async.handle_cancellation(() => @async.sleep(20))
+    let _ = @async.handle_cancellation(() => @async.sleep(200))
     assert_true(produced.val - snap < 20)
 
     client.close()

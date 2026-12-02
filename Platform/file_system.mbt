@@ -666,6 +666,21 @@ pub async fn FileSystem::copy_file(
 }
 
 ///|
+/// Order names by UTF-16 code units (`ls` in the C locale). `String::compare` orders by
+/// length first, which would list `"sub"` before `"a.txt"`.
+fn fs_compare_names(a : String, b : String) -> Int32 {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  for i = 0; i < n; i = i + 1 {
+    let ca = a.code_unit_at(i)
+    let cb = b.code_unit_at(i)
+    if ca != cb {
+      return if ca < cb { -1 } else { 1 }
+    }
+  }
+  a.length().compare(b.length())
+}
+
+///|
 fn fs_join(dir : String, name : String) -> String {
   if dir.has_suffix("/") {
     dir + name
@@ -675,10 +690,39 @@ fn fs_join(dir : String, name : String) -> String {
 }
 
 ///|
+/// Whether `to_path` is `from_path` itself or lies inside it, compared both lexically
+/// and through `real_path` (so a symbolic link into the source is caught too). Copying a
+/// directory there would recurse forever.
+async fn fs_copy_target_inside_source(
+  fs : FileSystem,
+  from_path : String,
+  to_path : String,
+) -> Bool noraise {
+  let p = Path::posix()
+  let inside = (src : String, dst : String) => {
+    src == dst || src == "/" || dst.has_prefix(src + "/")
+  }
+  if inside(p.resolve([from_path][:]), p.resolve([to_path][:])) {
+    return true
+  }
+  guard fs.real_path(from_path) is Success(real_from) else { return false }
+  let real_to = match fs.real_path(to_path) {
+    Success(r) => r
+    _ =>
+      match fs.real_path(p.dirname(to_path)) {
+        Success(parent) => fs_join(parent, p.basename(to_path))
+        _ => return false
+      }
+  }
+  inside(real_from, real_to)
+}
+
+///|
 /// Copy a file or a whole directory tree from `from_path` to `to_path`. When `overwrite`
 /// is `false` (default), copying onto an existing destination fails with `AlreadyExists`;
 /// `preserve_timestamps` re-applies the source access and modification times (and fails
-/// on backends without `utimes`). Symbolic links are followed.
+/// on backends without `utimes`). Symbolic links are followed. Copying a directory into
+/// itself or one of its descendants fails with `BadArgument` (Node `ERR_FS_CP_EINVAL`).
 pub async fn FileSystem::copy(
   self : FileSystem,
   from_path : String,
@@ -691,6 +735,15 @@ pub async fn FileSystem::copy(
     other => return other.map(_ => ())
   }
   if info.file_type is Directory {
+    if fs_copy_target_inside_source(self, from_path, to_path) {
+      return Failure(
+        PlatformError::bad_argument(
+          module_name="FileSystem",
+          method_name="copy",
+          description="cannot copy directory \{from_path} into itself (\{to_path})",
+        ),
+      )
+    }
     match self.make_directory(to_path, recursive=true) {
       Success(_) => ()
       other => return other
@@ -959,7 +1012,8 @@ pub async fn FileSystem::open(
 }
 
 ///|
-/// The typed entries of the directory `path`, without `.` and `..`.
+/// The typed entries of the directory `path`, without `.` and `..`. The built-in
+/// backends return them sorted by name in code-unit order.
 pub async fn FileSystem::read_directory_entries(
   self : FileSystem,
   path : String,
@@ -971,7 +1025,8 @@ pub async fn FileSystem::read_directory_entries(
 
 ///|
 /// The names in the directory `path`. With `recursive` the result contains every
-/// descendant as a path relative to `path` (directories before their contents).
+/// descendant as a path relative to `path`, sorted in code-unit order so a directory
+/// comes before its contents. Symbolic links to directories are listed but not entered.
 pub async fn FileSystem::read_directory(
   self : FileSystem,
   path : String,
@@ -1001,7 +1056,7 @@ pub async fn FileSystem::read_directory(
     }
   }
   if recursive {
-    out.sort()
+    out.sort_by(fs_compare_names)
   }
   Success(out)
 }

@@ -174,7 +174,11 @@ pub async fn[A, E, Out] Resource::auto_refresh(
   match
     bg_scope.add_finalizer("resource-auto-refresh", _exit => {
       res.closed = true
-      ignore(fiber.interrupt())
+      // Wait for the refresher cancellably: `Fiber::interrupt` waits under
+      // `protect_from_cancel`, so a refresh stuck in its (protected) acquire would make
+      // close hang past `cleanup_timeout_ms` instead of reporting a timed-out finalizer.
+      fiber.interrupt_fork()
+      ignore(fiber.join())
       Ok(())
     }) {
     Ok(_) => @Concurrent.Outcome::Success(res)

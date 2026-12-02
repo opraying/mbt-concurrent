@@ -239,14 +239,47 @@ pub fn LogEntry::to_json_line(self : LogEntry) -> String {
 }
 
 ///|
+/// White space as matched by JavaScript's `\s` (Effect's logfmt rules).
+fn is_logfmt_space(ch : Char) -> Bool {
+  match ch {
+    ' ' | '\t' | '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{A0}' | '\u{1680}' =>
+      true
+    '\u{2028}'
+    | '\u{2029}'
+    | '\u{202F}'
+    | '\u{205F}'
+    | '\u{3000}'
+    | '\u{FEFF}' => true
+    _ => ch >= '\u{2000}' && ch <= '\u{200A}'
+  }
+}
+
+///|
+fn is_logfmt_control(ch : Char) -> Bool {
+  ch.to_int() < 0x20 || ch.to_int() == 0x7F
+}
+
+///|
+/// Write an annotation key like Effect's `formatLabel`: white space, `=` and
+/// `"` become `_` so a key can never split or forge a `key=value` pair or
+/// a log line. Other control characters are replaced too.
+fn write_logfmt_key(sb : StringBuilder, key : String) -> Unit {
+  for ch in key {
+    if is_logfmt_space(ch) || ch == '=' || ch == '"' || is_logfmt_control(ch) {
+      sb.write_char('_')
+    } else {
+      sb.write_char(ch)
+    }
+  }
+}
+
+///|
 fn write_logfmt_value(sb : StringBuilder, value : String) -> Unit {
   let mut needs_quote = value.is_empty()
   if !needs_quote {
     for ch in value {
-      if ch == ' ' ||
-        ch == '\t' ||
-        ch == '\n' ||
-        ch == '\r' ||
+      if is_logfmt_space(ch) ||
+        is_logfmt_control(ch) ||
         ch == '=' ||
         ch == '"' ||
         ch == '\\' {
@@ -267,7 +300,17 @@ fn write_logfmt_value(sb : StringBuilder, value : String) -> Unit {
       '\n' => sb.write_string("\\n")
       '\r' => sb.write_string("\\r")
       '\t' => sb.write_string("\\t")
-      _ => sb.write_char(ch)
+      _ =>
+        if is_logfmt_control(ch) {
+          // JSON-style escape, as Effect's logfmt quotes values with JSON.
+          let code = ch.to_int()
+          let hex = "0123456789abcdef"
+          sb.write_string("\\u00")
+          sb.write_char(hex.get_char(code >> 4).unwrap_or('0'))
+          sb.write_char(hex.get_char(code & 15).unwrap_or('0'))
+        } else {
+          sb.write_char(ch)
+        }
     }
   }
   sb.write_char('"')
@@ -275,6 +318,9 @@ fn write_logfmt_value(sb : StringBuilder, value : String) -> Unit {
 
 ///|
 /// Serialize this `LogEntry` as a single `logfmt` (`key=value`) line with proper quoting and escaping.
+/// Values with white space, `=`, `"`, `\\` or control characters are quoted and
+/// escaped; in annotation keys those characters become `_` (Effect's
+/// `formatLabel`), so the output is always exactly one line.
 pub fn LogEntry::to_logfmt_line(self : LogEntry) -> String {
   let sb = StringBuilder()
   sb.write_string("ts=")
@@ -294,7 +340,7 @@ pub fn LogEntry::to_logfmt_line(self : LogEntry) -> String {
   for pair in self.annotations {
     let (k, v) = pair
     sb.write_char(' ')
-    sb.write_string(k)
+    write_logfmt_key(sb, k)
     sb.write_char('=')
     write_logfmt_value(sb, v)
   }
@@ -303,7 +349,8 @@ pub fn LogEntry::to_logfmt_line(self : LogEntry) -> String {
 
 ///|
 /// Format this `LogEntry` in Effect's simple key-value style
-/// (`timestamp=<ms> level=<LEVEL> message=<value> ...`).
+/// (`timestamp=<ms> level=<LEVEL> message=<value> ...`), quoting values and
+/// sanitizing annotation keys like `LogEntry::to_logfmt_line`.
 pub fn LogEntry::to_simple_line(self : LogEntry) -> String {
   let sb = StringBuilder()
   sb.write_string("timestamp=")
@@ -323,7 +370,7 @@ pub fn LogEntry::to_simple_line(self : LogEntry) -> String {
   for pair in self.annotations {
     let (k, v) = pair
     sb.write_char(' ')
-    sb.write_string(k)
+    write_logfmt_key(sb, k)
     sb.write_char('=')
     write_logfmt_value(sb, v)
   }

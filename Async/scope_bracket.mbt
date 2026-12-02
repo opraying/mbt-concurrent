@@ -119,6 +119,22 @@ pub fn AsyncScope::add_finalizer(
 }
 
 ///|
+/// Drop a still-registered finalizer whose `release` closure is physically `release`
+/// (used to unregister per-fiber finalizers once their fiber settled on its own, so a
+/// long-lived scope does not accumulate one dead finalizer per forked fiber).
+fn AsyncScope::remove_finalizer_identity(
+  self : AsyncScope,
+  release : async (@Concurrent.ExitStatus) -> Result[Unit, String],
+) -> Unit {
+  for i in 0..<self.entries.length() {
+    if self.entries[i] is Finalizer(fin) && physical_equal(fin.release, release) {
+      ignore(self.entries.remove(i))
+      return
+    }
+  }
+}
+
+///|
 /// Register an async finalizer, OR if the scope is already closed, execute it
 /// immediately under cancellation protection with enforced `cleanup_timeout_ms`.
 pub async fn AsyncScope::add_finalizer_or_run(
@@ -514,13 +530,38 @@ pub async fn[A, E] with_async_scope(
 /// - Once `acquire` begins, it runs inside `@async.protect_from_cancel` so an acquired
 ///   resource is NEVER leaked by a mid-acquire cancellation.
 /// - `use_fn` runs with outer cancellation re-enabled (`@async.handle_cancellation`).
-/// - `release` runs inside `@async.protect_from_cancel` bounded by `cleanup_timeout_ms`.
+/// - `release` runs inside `@async.protect_from_cancel` bounded by `cleanup_timeout_ms`,
+///   measured on the live clock (use `bracket_protected_with_cause_clock` for a
+///   `TestClock`-driven timeout).
 pub async fn[R, A, E] bracket_protected_with_cause(
   resource_name : String,
   cleanup_timeout_ms : Int32,
   acquire : async () -> @Concurrent.Outcome[R, E],
   release : async (R) -> Result[Unit, String],
   use_fn : async (R) -> @Concurrent.Outcome[A, E],
+) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise {
+  bracket_protected_with_cause_clock(
+    resource_name,
+    cleanup_timeout_ms,
+    acquire,
+    release,
+    use_fn,
+    clock=AsyncClock::live(),
+  )
+}
+
+///|
+/// Like `bracket_protected_with_cause`, but the `cleanup_timeout_ms` bound on `release`
+/// is measured on `clock` (for example `AsyncClock::from_test_clock(tc)`, so a hanging
+/// release can be timed out deterministically by advancing the `TestClock`).
+/// `cleanup_timeout_ms <= 0` disables the bound.
+pub async fn[R, A, E] bracket_protected_with_cause_clock(
+  resource_name : String,
+  cleanup_timeout_ms : Int32,
+  acquire : async () -> @Concurrent.Outcome[R, E],
+  release : async (R) -> Result[Unit, String],
+  use_fn : async (R) -> @Concurrent.Outcome[A, E],
+  clock~ : AsyncClock,
 ) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise {
   if @async.is_being_cancelled() {
     let out : @Concurrent.Outcome[A, E] = @Concurrent.Outcome::Interrupted(
@@ -583,7 +624,7 @@ pub async fn[R, A, E] bracket_protected_with_cause(
     { resource: resource_name, release: _exit => release(resource), },
     primary.exit_status(),
     cleanup_timeout_ms,
-    AsyncClock::live(),
+    clock,
   )
   let cleanup_failures : Array[@Concurrent.CleanupFailure] = match maybe_cf {
     Some(cf) => [cf]
@@ -611,6 +652,27 @@ pub async fn[R, A, E] bracket_protected(
 ) -> @Concurrent.Outcome[A, E] noraise {
   bracket_protected_with_cause(
     resource_name, cleanup_timeout_ms, acquire, release, use_fn,
+  ).0
+}
+
+///|
+/// Like `bracket_protected`, but the `cleanup_timeout_ms` bound on `release` is
+/// measured on `clock` (see `bracket_protected_with_cause_clock`).
+pub async fn[R, A, E] bracket_protected_clock(
+  resource_name : String,
+  cleanup_timeout_ms : Int32,
+  acquire : async () -> @Concurrent.Outcome[R, E],
+  release : async (R) -> Result[Unit, String],
+  use_fn : async (R) -> @Concurrent.Outcome[A, E],
+  clock~ : AsyncClock,
+) -> @Concurrent.Outcome[A, E] noraise {
+  bracket_protected_with_cause_clock(
+    resource_name,
+    cleanup_timeout_ms,
+    acquire,
+    release,
+    use_fn,
+    clock~,
   ).0
 }
 

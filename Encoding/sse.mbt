@@ -310,15 +310,8 @@ pub fn SseParser::feed(self : SseParser, chunk : StringView) -> SseError? {
     if self.generation != current_generation {
       return None
     }
-    if self.max_event_size > 0 && self.data_len > self.max_event_size {
-      self.reset()
-      return Some(
-        SseError(
-          reason=EventTooLarge(self.max_event_size),
-          message="Pending SSE event exceeded the maximum size of \{self.max_event_size}",
-        ),
-      )
-    }
+    // Like Effect, accumulated data is only checked at the end of the chunk,
+    // so an event completed within this chunk is dispatched first.
     i = line_end + 1
   }
   if self.max_event_size > 0 &&
@@ -374,22 +367,48 @@ pub fn Sse::make_parser(
 }
 
 ///|
+fn sse_write_sanitized(
+  buf : StringBuilder,
+  value : String,
+  strip_nul~ : Bool,
+) -> Unit {
+  for ch in value {
+    if ch == '\r' || ch == '\n' || (strip_nul && ch == '\u{0}') {
+      continue
+    }
+    buf.write_char(ch)
+  }
+}
+
+///|
 /// Render an `SseAnyEvent` (`Event` or `Retry`) as wire-format Server-Sent Events text.
+/// Like Effect's encoder, CR/LF are stripped from `event` and CR/LF/NUL from `id`.
 pub fn SseEncoder::write(self : SseEncoder, event : SseAnyEvent) -> String {
   ignore(self)
   let buf = StringBuilder()
   match event {
-    Retry(r) => {
-      let ms = r.duration.to_millis().unwrap_or(0L)
-      buf.write_string("retry: \{ms}\n\n")
-    }
+    Retry(r) =>
+      // An infinite duration is written like Effect (`retry: Infinity`), which
+      // parsers ignore, rather than `retry: 0` (reconnect immediately).
+      match r.duration.to_millis() {
+        Some(ms) => buf.write_string("retry: \{ms}\n\n")
+        None => buf.write_string("retry: Infinity\n\n")
+      }
     Event(ev) => {
+      // Strip line terminators (and NUL from ids) so field values cannot
+      // inject extra fields or end the event early.
       match ev.id {
-        Some(id) => buf.write_string("id: \{id}\n")
+        Some(id) => {
+          buf.write_string("id: ")
+          sse_write_sanitized(buf, id, strip_nul=true)
+          buf.write_char('\n')
+        }
         None => ()
       }
       if !ev.event.is_empty() && ev.event != "message" {
-        buf.write_string("event: \{ev.event}\n")
+        buf.write_string("event: ")
+        sse_write_sanitized(buf, ev.event, strip_nul=false)
+        buf.write_char('\n')
       }
       // Split data on \r\n, \n, or \r and prefix each line with "data: ".
       let chars = ev.data.to_array()
@@ -423,7 +442,8 @@ pub fn Sse::encoder() -> SseEncoder {
 }
 
 ///|
-/// Transform an `SseEvent` into its canonical `@json.Json` representation (`event`, `data`, optional `id`).
+/// Transform an `SseEvent` into its canonical `@json.Json` representation:
+/// an object with `"_tag": "Event"`, `event`, `data`, and an optional `id`.
 pub fn Sse::transform_event(ev : SseEvent) -> @json.Json {
   let obj : Map[String, @json.Json] = Map([])
   obj.set("_tag", @json.Json::string("Event"))

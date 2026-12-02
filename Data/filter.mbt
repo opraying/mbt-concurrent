@@ -83,6 +83,23 @@ pub fn[I, P, F] Filter::to_predicate(self : Filter[I, P, F]) -> (I) -> Bool {
 }
 
 ///|
+/// Transform the passing value; failures are untouched (Effect `Filter.map`).
+pub fn[I, P, P2, F] Filter::map(
+  self : Filter[I, P, F],
+  f : (P) -> P2,
+) -> Filter[I, P2, F] {
+  let run = self.run_fn
+  {
+    run_fn: input => {
+      match run(input) {
+        Ok(p) => Ok(f(p))
+        Err(e) => Err(e)
+      }
+    },
+  }
+}
+
+///|
 /// Transform the failing value; passing values are untouched.
 pub fn[I, P, F, F2] Filter::map_fail(
   self : Filter[I, P, F],

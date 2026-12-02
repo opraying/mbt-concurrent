@@ -302,6 +302,7 @@ pub async fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::decode_
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::decode_response_headers(HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], @Http.HttpClientResponse, options? : SlotParseOptions) -> Result[Map[String, String], HttpApiDecodeError]
 pub async fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::decode_stream_response(HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], @Http.HttpClientResponse) -> @Concurrent.Outcome[@Stream.Stream[Success, HttpApiClientError[Err]], HttpApiClientError[Err]] noraise
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::endpoint(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], group_id? : String) -> EndpointClient[Path, Query, Headers, Payload, Success, Err]
+pub fn HttpApiClient::from_group(HttpApiGroup, @Http.HttpClient, base_url? : String, transform_client? : (@Http.HttpClient) -> @Http.HttpClient) -> GroupClient
 pub fn HttpApiClient::group(Self, String) -> GroupClient
 pub fn HttpApiClient::http_client(Self) -> @Http.HttpClient
 #alias(make_client)

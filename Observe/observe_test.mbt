@@ -102,7 +102,7 @@ async test "Tracer hierarchical spans record duration, events, attributes, and E
     let task = group.spawn(allow_failure=true, () => {
       tracer.with_span_async("slow.rpc", span => {
         span.set_attribute("target", "node-9")
-        @async.sleep(300)
+        @async.sleep(60_000)
         @Concurrent.Outcome::Success(())
       })
     })
@@ -336,9 +336,11 @@ test "Tracer SpanKind, SpanLink, W3C traceparent round-trip & rejection, and OTL
 
   // Invalid traceparent values MUST be rejected
   assert_eq(@Observe.parse_traceparent(""[:]), None)
+  // Version ff is forbidden; future versions such as 01 parse (W3C Trace
+  // Context, Effect HttpTraceContext), see observe_audit2_test.mbt.
   assert_eq(
     @Observe.parse_traceparent(
-      "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"[:],
+      "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"[:],
     ),
     None,
   )

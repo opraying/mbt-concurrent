@@ -472,6 +472,225 @@ priv enum SemVerComparator {
   LessEq(SemVer)
   Caret(SemVer)
   Tilde(SemVer)
+  // npm X-range on a partial version: operator (`=`, `>`, `>=`, `<`, `<=`) and the
+  // zero to two numeric components given before the first wildcard (`1`, `1.2.x`, `<*`).
+  XRange(String, Array[Int32])
+  // `^` / `~` on a partial version with one or two components (`^1.2`, `~1`).
+  CaretPartial(Array[Int32])
+  TildePartial(Array[Int32])
+  // npm hyphen range `from - to` whose ends are full or partial versions.
+  Hyphen(SemVerRangeEnd, SemVerRangeEnd)
+}
+
+///|
+/// One end of a hyphen range: a full version or a partial one (`[]` for `*`).
+#derive(Eq, Hash, @debug.Debug)
+priv enum SemVerRangeEnd {
+  Full(SemVer)
+  Partial(Array[Int32])
+}
+
+///|
+/// A single bound produced by node-semver's range desugaring.
+priv enum SemVerBoundOp {
+  BEq
+  BGt
+  BGe
+  BLt
+  BLe
+}
+
+///|
+fn sv_bound_test(op : SemVerBoundOp, bound : SemVer, v : SemVer) -> Bool {
+  let c = v.compare(bound)
+  match op {
+    BEq => c == 0
+    BGt => c > 0
+    BGe => c >= 0
+    BLt => c < 0
+    BLe => c <= 0
+  }
+}
+
+///|
+fn sv_core_of(comps : ArrayView[Int32], prerelease : Array[String]) -> SemVer {
+  {
+    major: if comps.length() > 0 {
+      comps[0]
+    } else {
+      0
+    },
+    minor: if comps.length() > 1 {
+      comps[1]
+    } else {
+      0
+    },
+    patch: if comps.length() > 2 {
+      comps[2]
+    } else {
+      0
+    },
+    prerelease,
+    build_meta: [],
+  }
+}
+
+///|
+/// The first core above every version that the first `precision` components cover;
+/// `None` when that component cannot be incremented (no upper bound then).
+fn sv_after(comps : ArrayView[Int32], precision : Int32) -> Array[Int32]? {
+  let next = comps[:precision].to_owned()
+  if next[precision - 1] >= semver_max_i32 {
+    return None
+  }
+  next[precision - 1] = next[precision - 1] + 1
+  Some(next)
+}
+
+///|
+/// node-semver's exclusive upper bound `<X.Y.Z-0` below the first pre-release of a core.
+fn sv_below(out : Array[(SemVerBoundOp, SemVer)], core : Array[Int32]?) -> Unit {
+  match core {
+    Some(c) => out.push((BLt, sv_core_of(c, ["0"])))
+    None => ()
+  }
+}
+
+///|
+fn sv_core_components(v : SemVer) -> Array[Int32] {
+  [v.major, v.minor, v.patch]
+}
+
+///|
+fn sv_caret_precision(comps : Array[Int32]) -> Int32 {
+  for i, c in comps {
+    if c != 0 {
+      return i + 1
+    }
+  }
+  comps.length()
+}
+
+///|
+/// Expand an X-range on a partial version (node-semver `replaceXRange`).
+fn sv_expand_xrange(
+  out : Array[(SemVerBoundOp, SemVer)],
+  op : String,
+  comps : Array[Int32],
+) -> Unit {
+  let n = comps.length()
+  if n == 0 {
+    if op == "<" || op == ">" {
+      // matches nothing
+      out.push((BLt, sv_core_of([0, 0, 0], ["0"])))
+    }
+    return
+  }
+  match op {
+    ">" =>
+      match sv_after(comps, n) {
+        Some(next) => out.push((BGe, sv_core_of(next, [])))
+        None => out.push((BLt, sv_core_of([0, 0, 0], ["0"])))
+      }
+    ">=" => out.push((BGe, sv_core_of(comps, [])))
+    "<=" => sv_below(out, sv_after(comps, n))
+    "<" => out.push((BLt, sv_core_of(comps, ["0"])))
+    _ => {
+      out.push((BGe, sv_core_of(comps, [])))
+      sv_below(out, sv_after(comps, n))
+    }
+  }
+}
+
+///|
+/// Desugar a comparator into node-semver bounds (used for clauses containing npm
+/// partial / hyphen syntax, which follow node-semver's pre-release rule).
+fn SemVerComparator::bounds(
+  self : SemVerComparator,
+  out : Array[(SemVerBoundOp, SemVer)],
+) -> Unit {
+  match self {
+    Any => ()
+    Exact(v) => out.push((BEq, v))
+    Greater(v) => out.push((BGt, v))
+    GreaterEq(v) => out.push((BGe, v))
+    Less(v) => out.push((BLt, v))
+    LessEq(v) => out.push((BLe, v))
+    Caret(v) => {
+      let comps = sv_core_components(v)
+      out.push((BGe, v))
+      sv_below(out, sv_after(comps, sv_caret_precision(comps)))
+    }
+    Tilde(v) => {
+      out.push((BGe, v))
+      sv_below(out, sv_after(sv_core_components(v), 2))
+    }
+    XRange(op, comps) => sv_expand_xrange(out, op, comps)
+    CaretPartial(comps) => {
+      out.push((BGe, sv_core_of(comps, [])))
+      sv_below(out, sv_after(comps, sv_caret_precision(comps)))
+    }
+    TildePartial(comps) => {
+      out.push((BGe, sv_core_of(comps, [])))
+      let precision = if comps.length() < 2 { comps.length() } else { 2 }
+      sv_below(out, sv_after(comps, precision))
+    }
+    Hyphen(from, to) => {
+      match from {
+        Full(v) => out.push((BGe, v))
+        Partial([]) => ()
+        Partial(comps) => out.push((BGe, sv_core_of(comps, [])))
+      }
+      match to {
+        Full(v) => out.push((BLe, v))
+        Partial(comps) => sv_expand_xrange(out, "<=", comps)
+      }
+    }
+  }
+}
+
+///|
+fn SemVerComparator::is_npm_syntax(self : SemVerComparator) -> Bool {
+  match self {
+    XRange(_, _) | CaretPartial(_) | TildePartial(_) | Hyphen(_, _) => true
+    _ => false
+  }
+}
+
+///|
+/// node-semver clause test: every bound holds, and a pre-release version only matches
+/// when some bound carries a pre-release on the same `major.minor.patch`.
+fn sv_clause_matches_npm(clause : Array[SemVerComparator], v : SemVer) -> Bool {
+  let bounds : Array[(SemVerBoundOp, SemVer)] = []
+  for comp in clause {
+    comp.bounds(bounds)
+  }
+  for b in bounds {
+    if !sv_bound_test(b.0, b.1, v) {
+      return false
+    }
+  }
+  if !v.is_prerelease() {
+    return true
+  }
+  bounds.iter().any(b => !b.1.prerelease.is_empty() && sv_same_core(b.1, v))
+}
+
+///|
+fn sv_format_components(comps : Array[Int32]) -> String {
+  if comps.is_empty() {
+    "*"
+  } else {
+    comps.map(c => c.to_string()).join(".")
+  }
+}
+
+///|
+fn SemVerRangeEnd::format(self : SemVerRangeEnd) -> String {
+  match self {
+    Full(v) => v.format()
+    Partial(comps) => sv_format_components(comps)
+  }
 }
 
 ///|
@@ -524,6 +743,8 @@ fn SemVerComparator::matches(self : SemVerComparator, v : SemVer) -> Bool {
       }
       v.major == base.major && v.minor == base.minor
     }
+    XRange(_, _) | CaretPartial(_) | TildePartial(_) | Hyphen(_, _) =>
+      sv_clause_matches_npm([self], v)
   }
 }
 
@@ -538,6 +759,11 @@ fn SemVerComparator::format(self : SemVerComparator) -> String {
     LessEq(v) => "<=" + v.format()
     Caret(v) => "^" + v.format()
     Tilde(v) => "~" + v.format()
+    XRange(op, comps) =>
+      (if op == "=" { "" } else { op }) + sv_format_components(comps)
+    CaretPartial(comps) => "^" + sv_format_components(comps)
+    TildePartial(comps) => "~" + sv_format_components(comps)
+    Hyphen(from, to) => from.format() + " - " + to.format()
   }
 }
 
@@ -584,62 +810,128 @@ fn sv_is_bare_op(tok : String) -> Bool {
 }
 
 ///|
+/// Parse an npm partial version (`1`, `1.2`, `1.x`, `1.2.*`, `*`, optional leading
+/// `v`) into the numeric components given before the first wildcard. Returns `None` for
+/// malformed input, a component after a wildcard, or three numeric components (a full
+/// version, handled by `SemVer::parse`). Pre-release and build suffixes are not allowed.
+fn sv_parse_partial(input : String) -> Array[Int32]? {
+  let chars : Array[Char] = input.iter().collect()
+  let start = if chars.length() > 0 && (chars[0] == 'v' || chars[0] == 'V') {
+    1
+  } else {
+    0
+  }
+  if start >= chars.length() {
+    return None
+  }
+  let parts : Array[String] = []
+  let sb = StringBuilder()
+  for i in start..<chars.length() {
+    let c = chars[i]
+    if c == '.' {
+      parts.push(sb.to_string())
+      sb.reset()
+    } else {
+      sb.write_char(c)
+    }
+  }
+  parts.push(sb.to_string())
+  if parts.length() > 3 {
+    return None
+  }
+  let comps : Array[Int32] = []
+  let mut wildcard_seen = false
+  for part in parts {
+    if part == "x" || part == "X" || part == "*" {
+      wildcard_seen = true
+      continue
+    }
+    if wildcard_seen || !sv_is_all_digits(part) {
+      return None
+    }
+    let digits : Array[Char] = part.iter().collect()
+    if digits.length() > 1 && digits[0] == '0' {
+      return None
+    }
+    match sv_parse_nonneg_i32(digits, 0, digits.length()) {
+      Some(n) => comps.push(n)
+      None => return None
+    }
+  }
+  if comps.length() >= 3 {
+    return None
+  }
+  Some(comps)
+}
+
+///|
+fn sv_parse_range_end(tok : String) -> SemVerRangeEnd? {
+  match SemVer::parse(tok) {
+    Some(v) => Some(Full(v))
+    None =>
+      match sv_parse_partial(tok) {
+        Some(comps) => Some(Partial(comps))
+        None => None
+      }
+  }
+}
+
+///|
 fn sv_parse_comparator_token(tok : String) -> SemVerComparator? {
   if tok == "*" {
     return Some(Any)
   }
-  let chars : Array[Char] = []
-  for c in tok {
-    chars.push(c)
-  }
+  let chars : Array[Char] = tok.iter().collect()
   let len = chars.length()
   if len == 0 {
     return None
   }
-  if len >= 2 && chars[0] == '>' && chars[1] == '=' {
-    let rest = sv_slice_string(chars, 2, len)
-    return match SemVer::parse(rest) {
-      Some(v) => Some(GreaterEq(v))
-      None => None
+  let (op, skip) = if len >= 2 && chars[0] == '>' && chars[1] == '=' {
+    (">=", 2)
+  } else if len >= 2 && chars[0] == '<' && chars[1] == '=' {
+    ("<=", 2)
+  } else {
+    match chars[0] {
+      '>' => (">", 1)
+      '<' => ("<", 1)
+      '=' => ("=", 1)
+      '^' => ("^", 1)
+      '~' => ("~", 1)
+      _ => ("", 0)
     }
   }
-  if len >= 2 && chars[0] == '<' && chars[1] == '=' {
-    let rest = sv_slice_string(chars, 2, len)
-    return match SemVer::parse(rest) {
-      Some(v) => Some(LessEq(v))
-      None => None
-    }
-  }
-  match chars[0] {
-    '>' =>
-      match SemVer::parse(sv_slice_string(chars, 1, len)) {
-        Some(v) => Some(Greater(v))
+  let rest = sv_slice_string(chars, skip, len)
+  match SemVer::parse(rest) {
+    Some(v) =>
+      Some(
+        match op {
+          ">=" => GreaterEq(v)
+          "<=" => LessEq(v)
+          ">" => Greater(v)
+          "<" => Less(v)
+          "^" => Caret(v)
+          "~" => Tilde(v)
+          _ => Exact(v)
+        },
+      )
+    None =>
+      match sv_parse_partial(rest) {
         None => None
-      }
-    '<' =>
-      match SemVer::parse(sv_slice_string(chars, 1, len)) {
-        Some(v) => Some(Less(v))
-        None => None
-      }
-    '=' =>
-      match SemVer::parse(sv_slice_string(chars, 1, len)) {
-        Some(v) => Some(Exact(v))
-        None => None
-      }
-    '^' =>
-      match SemVer::parse(sv_slice_string(chars, 1, len)) {
-        Some(v) => Some(Caret(v))
-        None => None
-      }
-    '~' =>
-      match SemVer::parse(sv_slice_string(chars, 1, len)) {
-        Some(v) => Some(Tilde(v))
-        None => None
-      }
-    _ =>
-      match SemVer::parse(tok) {
-        Some(v) => Some(Exact(v))
-        None => None
+        Some(comps) =>
+          Some(
+            match op {
+              "^" => if comps.is_empty() { Any } else { CaretPartial(comps) }
+              "~" => if comps.is_empty() { Any } else { TildePartial(comps) }
+              ">" | "<" => XRange(op, comps)
+              ">=" | "<=" =>
+                if comps.is_empty() {
+                  Any
+                } else {
+                  XRange(op, comps)
+                }
+              _ => if comps.is_empty() { Any } else { XRange("=", comps) }
+            },
+          )
       }
   }
 }
@@ -668,6 +960,13 @@ fn sv_parse_clause(
   if raw_tokens.is_empty() {
     return None
   }
+  if raw_tokens.length() == 3 && raw_tokens[1] == "-" {
+    return match
+      (sv_parse_range_end(raw_tokens[0]), sv_parse_range_end(raw_tokens[2])) {
+      (Some(from), Some(to)) => Some([Hyphen(from, to)])
+      _ => None
+    }
+  }
   let comps : Array[SemVerComparator] = []
   let mut t = 0
   while t < raw_tokens.length() {
@@ -692,7 +991,17 @@ fn sv_parse_clause(
 
 ///|
 /// Parse a SemVer range expression supporting `*`, `=`, `^`, `~`, `>=`, `<=`, `>`, `<`,
-/// whitespace-separated AND comparators, and `||` OR unions.
+/// whitespace-separated AND comparators, and `||` OR unions, plus node-semver's partial
+/// versions / X-ranges (`1`, `1.x`, `1.2.*`, `>=1.2`, `<=1`, `^0.1`, `~1`) and hyphen
+/// ranges (`1.2.3 - 2.3.4`, `1.2 - 2`), desugared as node-semver does (e.g. `1.x` is
+/// `>=1.0.0 <2.0.0-0`, `<=1.2` is `<1.3.0-0`, `1.2 - 2` is `>=1.2.0 <3.0.0-0`).
+///
+/// Clauses written with partial or hyphen syntax follow node-semver's pre-release rule: a
+/// pre-release version matches only when a bound of that clause carries a pre-release on
+/// the same `major.minor.patch`. Clauses made only of full-version comparators and `*`
+/// keep their plain precedence semantics (with the same-core rule for `^` and `~`); a bare
+/// `x` / `X` / `^*` / `>=*` is the same as `*` (`SemVerRange::any`, which also matches
+/// pre-releases, unlike node-semver). Returns `None` for empty or malformed input.
 pub fn SemVerRange::parse(input : StringView) -> SemVerRange? {
   let chars : Array[Char] = []
   for c in input {
@@ -728,6 +1037,12 @@ pub fn SemVerRange::parse(input : StringView) -> SemVerRange? {
 /// Return `true` when `version` satisfies at least one OR clause of this `SemVerRange`.
 pub fn SemVerRange::matches(self : SemVerRange, version : SemVer) -> Bool {
   for clause in self.clauses {
+    if clause.iter().any(c => c.is_npm_syntax()) {
+      if sv_clause_matches_npm(clause, version) {
+        return true
+      }
+      continue
+    }
     let mut all_ok = true
     for comp in clause {
       if !comp.matches(version) {

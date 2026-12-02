@@ -439,14 +439,37 @@ pub async fn ChildProcessSpawner::spawn(
 }
 
 ///|
+/// Wait for `handle` to exit while reading and discarding `drain`, so a child blocked
+/// on a full, unread output pipe can still finish (Effect `exitCode` races the exit code
+/// against `runDrain(handle.all)`). Returns as soon as the process exits, even if a
+/// descendant keeps the pipes open; a read failure before then is returned instead.
+async fn cp_exit_code_draining(
+  handle : ChildProcessHandle,
+  drain : @Stream.Stream[Bytes, PlatformError],
+) -> @Concurrent.Outcome[Int32, PlatformError] noraise {
+  let tasks : Array[async () -> @Concurrent.Outcome[Int32, PlatformError]] = [
+    () => handle.exit_code(),
+    () => {
+      match drain.run_drain() {
+        Success(_) => handle.exit_code()
+        other => other.map(_ => 0)
+      }
+    },
+  ]
+  @Async.race_first(tasks[:])
+}
+
+///|
 /// Spawn `command` in a fresh scope, wait for completion, and return its exit code.
+/// Piped `stdout` and `stderr` are read and discarded while waiting, so a chatty child
+/// cannot block on a full pipe (Effect `ChildProcessSpawner.exitCode`).
 pub async fn ChildProcessSpawner::exit_code(
   self : ChildProcessSpawner,
   command : ChildProcess,
 ) -> @Concurrent.Outcome[Int32, PlatformError] noraise {
   let (out, _cleanup) = @Async.with_async_scope(Sequential, 5000, scope => {
     match self.spawn(command, scope) {
-      Success(handle) => handle.exit_code()
+      Success(handle) => cp_exit_code_draining(handle, handle.all())
       other => other.map(_ => 0)
     }
   })
@@ -455,7 +478,9 @@ pub async fn ChildProcessSpawner::exit_code(
 
 ///|
 /// Stream the UTF-8 decoded output of `command` as string chunks (optionally interleaving
-/// `stderr` when `include_stderr` is `true`).
+/// `stderr` when `include_stderr` is `true`). Without `include_stderr`, piped `stderr`
+/// is read and discarded until `stdout` ends so the child cannot block on it (Effect
+/// `Stream.drainFork(handle.stdout, handle.stderr)`).
 pub fn ChildProcessSpawner::stream_string(
   self : ChildProcessSpawner,
   command : ChildProcess,
@@ -467,7 +492,7 @@ pub fn ChildProcessSpawner::stream_string(
         let bytes_stream = if include_stderr {
           handle.all()
         } else {
-          handle.stdout()
+          handle.stdout().merge_left(handle.stderr())
         }
         Success(
           bytes_stream.decode_utf8(on_invalid=msg => {
@@ -497,7 +522,8 @@ pub fn ChildProcessSpawner::stream_lines(
 
 ///|
 /// Run `command` to completion and collect its output as a single `Bytes` value
-/// (optionally interleaving `stderr` when `include_stderr` is `true`).
+/// (optionally interleaving `stderr` when `include_stderr` is `true`). Without
+/// `include_stderr`, piped `stderr` is read and discarded until the process exits.
 pub async fn ChildProcessSpawner::bytes(
   self : ChildProcessSpawner,
   command : ChildProcess,
@@ -511,13 +537,18 @@ pub async fn ChildProcessSpawner::bytes(
     let bytes_stream = if include_stderr {
       handle.all()
     } else {
-      handle.stdout()
+      handle.stdout().merge_left(handle.stderr())
     }
     let chunks = match bytes_stream.run_collect() {
       Success(cs) => cs
       other => return other.map(_ => b"")
     }
-    match handle.exit_code() {
+    let rest : @Stream.Stream[Bytes, PlatformError] = if include_stderr {
+      @Stream.Stream::empty()
+    } else {
+      handle.stderr()
+    }
+    match cp_exit_code_draining(handle, rest) {
       Success(_) => ()
       other => return other.map(_ => b"")
     }

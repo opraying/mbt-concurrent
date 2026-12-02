@@ -209,6 +209,12 @@ fn ini_insert_nested_section(
 /// Parse an INI configuration string into a `@json.Json` object.
 /// Dotted section names (`[a.b]`) produce nested objects, keys ending in `[]`
 /// accumulate arrays, and `true`, `false`, and `null` decode to JSON primitives.
+///
+/// Name collisions resolve in favour of sections: a section replaces a root
+/// key of the same name (`a = 1` then `[a]`), and a nested section replaces
+/// a same-named key of its parent section (`b = 1` in `[a]` and `[a.b]`),
+/// regardless of their order in the input. (Effect's `Ini.parse` throws a
+/// `TypeError` for the first case.)
 pub fn Ini::parse(input : StringView) -> @json.Json {
   let root : Map[String, @json.Json] = Map([])
   let sections : Array[(Array[String], Map[String, @json.Json])] = []
@@ -300,9 +306,22 @@ pub fn Ini::parse(input : StringView) -> @json.Json {
       }
     }
   }
+  // Shallow sections first, so a nested section (`[a.b]`) always replaces a
+  // same-named key of its parent (`b` in `[a]`) whatever their order in the
+  // input, as in Effect. The sort is stable, so equal depths keep their order.
+  let mut max_parts = 0
   for pair in sections {
-    let (parts, tbl) = pair
-    ini_insert_nested_section(root, parts[:], tbl)
+    if pair.0.length() > max_parts {
+      max_parts = pair.0.length()
+    }
+  }
+  for depth in 1..<=max_parts {
+    for pair in sections {
+      let (parts, tbl) = pair
+      if parts.length() == depth {
+        ini_insert_nested_section(root, parts[:], tbl)
+      }
+    }
   }
   @json.Json::object(root)
 }
@@ -503,7 +522,13 @@ fn is_json5_ws(ch : Char) -> Bool {
   code == 0xA0 ||
   code == 0xFEFF ||
   code == 0x2028 ||
-  code == 0x2029
+  code == 0x2029 ||
+  // Remaining Unicode Space_Separator (Zs) code points.
+  code == 0x1680 ||
+  (code >= 0x2000 && code <= 0x200A) ||
+  code == 0x202F ||
+  code == 0x205F ||
+  code == 0x3000
 }
 
 ///|
@@ -512,7 +537,7 @@ fn is_json5_ident_start(ch : Char) -> Bool {
   (ch >= 'A' && ch <= 'Z') ||
   ch == '_' ||
   ch == '$' ||
-  ch.to_int() >= 0x80
+  (ch.to_int() >= 0x80 && !is_json5_ws(ch))
 }
 
 ///|
@@ -659,7 +684,20 @@ fn Json5Parser::parse_string(self : Json5Parser) -> String raise EncodingError {
         'r' => buf.write_char('\r')
         't' => buf.write_char('\t')
         'v' => buf.write_char('\u{0B}')
-        '0' => buf.write_char('\u{00}')
+        '0' =>
+          // `\0` must not be followed by a decimal digit (no legacy octal escapes).
+          if self.pos < self.len &&
+            self.chars[self.pos] >= '0' &&
+            self.chars[self.pos] <= '9' {
+            raise self.err("Octal escape sequences are not allowed in JSON5")
+          } else {
+            buf.write_char('\u{00}')
+          }
+        '1'..<='9' =>
+          raise self.err(
+            "Decimal digit escape sequences are not allowed in JSON5",
+          )
+        '\u{2028}' | '\u{2029}' => ()
         '\n' => ()
         '\r' =>
           if self.pos < self.len && self.chars[self.pos] == '\n' {
@@ -760,12 +798,18 @@ fn Json5Parser::parse_number(
     buf.write_char('-')
   }
   let mut has_int = false
+  let int_start = self.pos
   while self.pos < self.len &&
         self.chars[self.pos] >= '0' &&
         self.chars[self.pos] <= '9' {
     buf.write_char(self.chars[self.pos])
     self.pos += 1
     has_int = true
+  }
+  // ECMAScript NumericLiteral (and so JSON5) forbids leading zeros such as `01`.
+  if self.pos - int_start > 1 && self.chars[int_start] == '0' {
+    self.pos = int_start
+    raise self.err("Leading zeros are not allowed in JSON5 numbers")
   }
   let mut has_frac = false
   if self.pos < self.len && self.chars[self.pos] == '.' {

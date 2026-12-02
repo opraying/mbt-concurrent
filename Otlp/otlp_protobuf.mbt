@@ -208,7 +208,13 @@ fn pb_json_double(v : @json.Json) -> Double {
     String("NaN") => 0.0 / 0.0
     String("Infinity") => 1.0 / 0.0
     String("-Infinity") => -1.0 / 0.0
-    String(s) => pb_parse_int64_str(s).to_double()
+    // Decimal strings such as "1.5" or "1e3": parse as a JSON number so the
+    // fraction and exponent are kept (the integer parser dropped the '.').
+    String(s) =>
+      match (Some(@json.parse(otlp_trim(s))) catch { _ => None }) {
+        Some(@json.Json::Number(n, ..)) => n
+        _ => pb_parse_int64_str(s).to_double()
+      }
     _ => 0.0
   }
 }

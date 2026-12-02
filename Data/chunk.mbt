@@ -480,11 +480,12 @@ pub fn[A] Chunk::make_by(n : Int32, f : (Int32) -> A) -> Chunk[A] {
 }
 
 ///|
-/// Construct the chunk of consecutive integers from `start` through `end`, both inclusive.
-/// Returns an empty chunk when `start > end`.
+/// Construct the non-empty chunk of consecutive integers from `start` through `end`,
+/// both inclusive (Effect `Chunk.range`). When `start > end` the result is the single
+/// element `[start]`, as in Effect.
 pub fn Chunk::range(start : Int32, end : Int32) -> Chunk[Int32] {
   if start > end {
-    return Chunk::empty()
+    return Chunk::singleton(start)
   }
   let out : Array[Int32] = []
   let mut i = start

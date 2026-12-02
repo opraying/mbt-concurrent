@@ -238,10 +238,42 @@ pub fn[E] Cause::append_reason(self : Cause[E], reason : Reason[E]) -> Cause[E] 
 
 ///|
 /// Combine two causes in chronological order without losing any reason.
+/// Unlike Effect's `Cause.combine`, structurally equal reasons are all kept (this works
+/// for any `E`, including error types without `Eq`); use `Cause::combine_dedupe` for
+/// Effect's de-duplicating semantics.
 pub fn[E] Cause::combine(self : Cause[E], other : Cause[E]) -> Cause[E] {
   let out = self.reasons.copy()
   for r in other.reasons {
     out.push(r)
+  }
+  { reasons: out, }
+}
+
+///|
+/// Combine two causes like Effect v4 `Cause.combine`: the reasons of `self` followed by
+/// those of `other`, keeping only the first occurrence of structurally equal reasons
+/// (duplicates already inside `self` or `other` are dropped as well). When either side
+/// is empty the other one is returned unchanged.
+pub fn[E : Eq] Cause::combine_dedupe(
+  self : Cause[E],
+  other : Cause[E],
+) -> Cause[E] {
+  if self.reasons.is_empty() {
+    return other
+  }
+  if other.reasons.is_empty() {
+    return self
+  }
+  let out : Array[Reason[E]] = []
+  for r in self.reasons {
+    if !out.contains(r) {
+      out.push(r)
+    }
+  }
+  for r in other.reasons {
+    if !out.contains(r) {
+      out.push(r)
+    }
   }
   { reasons: out, }
 }

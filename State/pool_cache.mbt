@@ -1190,6 +1190,112 @@ priv struct InFlightEntry[V, E] {
   id : UInt64
   deferred : @Async.Deferred[V, E]
   mut invalidated : Bool
+  /// Followers currently awaiting `deferred`.
+  mut waiters : Int32
+  /// Signalled when the lookup settles or a follower stops waiting.
+  wake : @cond_var.Cond
+}
+
+///|
+fn[V, E] InFlightEntry::new(id : UInt64) -> InFlightEntry[V, E] {
+  {
+    id,
+    deferred: @Async.Deferred::new(),
+    invalidated: false,
+    waiters: 0,
+    wake: @cond_var.Cond(),
+  }
+}
+
+///|
+/// Join `flight` as a follower, registering as an awaiter so a cancelled leader keeps
+/// the shared lookup alive only while somebody still waits for it.
+async fn[V, E] InFlightEntry::join(
+  self : InFlightEntry[V, E],
+) -> @Concurrent.Exit[V, E] noraise {
+  self.waiters = self.waiters + 1
+  defer {
+    self.waiters = self.waiters - 1
+    self.wake.broadcast()
+  }
+  self.deferred.wait()
+}
+
+///|
+/// Run a cache `lookup` on behalf of the singleflight leader with Effect `Cache`
+/// interruption semantics. The lookup runs on its own task, shielded from the
+/// leader's cancellation: while the leader waits it can still observe being
+/// cancelled. A cancelled leader keeps the lookup alive only while followers still
+/// await `flight`; once nobody waits, `on_abandon` runs (so new callers never join an
+/// abandoned lookup), the lookup task is cancelled and its cleanup awaited, and
+/// `None` is returned.
+async fn[V, E] run_shared_lookup(
+  flight : InFlightEntry[V, E],
+  lookup : async () -> @Concurrent.Outcome[V, E],
+  location : String,
+  on_abandon : () -> Unit,
+) -> @Concurrent.Outcome[V, E]? noraise {
+  let result : Ref[@Concurrent.Outcome[V, E]?] = Ref::new(None)
+  let lookup_task : Ref[@async.Task[Unit]?] = Ref::new(None)
+  let finished : Ref[Bool] = Ref::new(false)
+  let _ = @async.handle_cancellation(() => {
+    @async.with_task_group(group => {
+      group.spawn_bg(allow_failure=true, () => {
+        defer {
+          finished.set(true)
+          flight.wake.broadcast()
+        }
+        // Shielded: cancelling the leader's group must not cancel the lookup
+        // itself; only an explicit `Task::cancel` below does.
+        @async.protect_from_cancel(() => {
+          @async.with_task_group(inner => {
+            let task = inner.spawn(allow_failure=true, () => {
+              let res = @async.handle_cancellation(() => lookup()) catch {
+                err =>
+                  Some(
+                    @Concurrent.Outcome::Defect({
+                      message: "cache lookup raised: \{@debug.to_string(err)}",
+                      location,
+                    }),
+                  )
+              }
+              if res is Some(out) {
+                result.set(Some(out))
+              }
+            })
+            lookup_task.set(Some(task))
+          })
+        }) catch {
+          _ => ()
+        }
+      })
+      while result.get() is None && !finished.get() {
+        let waited = @async.handle_cancellation(() => flight.wake.wait()) catch {
+          _ => None
+        }
+        if waited is None {
+          // Leader cancelled: keep the lookup alive while followers still wait.
+          @async.protect_from_cancel(() => {
+            while result.get() is None && !finished.get() && flight.waiters > 0 {
+              flight.wake.wait()
+            }
+          }) catch {
+            _ => ()
+          }
+          if result.get() is None {
+            on_abandon()
+            if lookup_task.get() is Some(task) {
+              task.cancel()
+            }
+          }
+          break
+        }
+      }
+    })
+  }) catch {
+    _ => None
+  }
+  result.get()
 }
 
 ///|
@@ -1605,7 +1711,7 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_exit_option(
       }
   }
   match self.in_flight.get(key) {
-    Some(flight) => Some(flight.deferred.wait())
+    Some(flight) => Some(flight.join())
     None => None
   }
 }
@@ -1646,7 +1752,7 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_option(
   }
   match self.in_flight.get(key) {
     Some(flight) =>
-      match flight.deferred.wait() {
+      match flight.join() {
         ExitSuccess(v) => Some(v)
         ExitFailure(_) => None
       }
@@ -1851,8 +1957,9 @@ pub fn[K : Eq + Hash, V, E] Cache::stats(self : Cache[K, V, E]) -> CacheStats {
 ///|
 /// Look up `key`, returning `CacheEither::Hit(v)` on cache hit or `CacheEither::Miss(v)`
 /// when computed via the miss loader (deduplicating concurrent callers via singleflight).
-/// The leader lookup runs inside `@async.protect_from_cancel` with a guaranteed `defer`
-/// settlement so cancelling the leader fiber NEVER strands or hangs follower fibers!
+/// Cancelling the leader while followers wait keeps the shared lookup running for them
+/// (a guaranteed `defer` settlement never strands or hangs follower fibers); cancelling
+/// it when no follower waits interrupts the lookup promptly (Effect `Cache.get`).
 pub async fn[K : Eq + Hash, V, E] Cache::get_either(
   self : Cache[K, V, E],
   key : K,
@@ -1882,7 +1989,7 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
   match self.in_flight.get(key) {
     Some(flight) => {
       self.misses = self.misses + 1L
-      let exit = flight.deferred.wait()
+      let exit = flight.join()
       return exit.to_outcome().map(v => CacheEither::Miss(v))
     }
     None => ()
@@ -1890,11 +1997,7 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
   // 3. Become the singleflight leader for `key`.
   self.misses = self.misses + 1L
   let flight_id = next_flight_id()
-  let flight : InFlightEntry[V, E] = {
-    id: flight_id,
-    deferred: @Async.Deferred::new(),
-    invalidated: false,
-  }
+  let flight : InFlightEntry[V, E] = InFlightEntry::new(flight_id)
   self.in_flight[key] = flight
   let mut settled = false
   defer (if !settled {
@@ -1910,16 +2013,28 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
       ),
     )
   })
-  // CRITICAL SAFETY: Shield the shared lookup from single-waiter cancellation so
-  // cancelling Fiber A while Fiber B awaits `flight.deferred` NEVER strands Fiber B.
-  let res : @Concurrent.Outcome[V, E] = @async.protect_from_cancel(() => {
-    (self.lookup)(key)
-  }) catch {
-    err =>
-      @Concurrent.Outcome::Defect({
-        message: "cache lookup raised: \{@debug.to_string(err)}",
-        location: "Cache::get_either",
-      })
+  // Cancelling the leader while followers await `flight` keeps the lookup running
+  // for them; cancelling it when nobody else waits interrupts the lookup (Effect
+  // `Cache.get`), so a `with_timeout` around `get` is honoured promptly.
+  let res : @Concurrent.Outcome[V, E] = match
+    run_shared_lookup(flight, () => (self.lookup)(key), "Cache::get_either", () => {
+      settled = true
+      self.remove_in_flight_if_match(key, flight_id)
+      ignore(
+        flight.deferred.complete(
+          ExitFailure(
+            @Concurrent.Cause::interrupt(
+              UserRequested("cache singleflight leader aborted"),
+            ),
+          ),
+        ),
+      )
+    }) {
+    Some(res) => res
+    None =>
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("cache get cancelled"),
+      )
   }
   self.remove_in_flight_if_match(key, flight_id)
   let exit = @Concurrent.Exit::from_outcome(res)
@@ -1994,14 +2109,19 @@ pub async fn[K : Eq + Hash, V, E] Cache::refresh(
     None => self.active_refreshes[key] = [token]
   }
   defer self.remove_refresh_token(key, token.id)
-  let res : @Concurrent.Outcome[V, E] = @async.protect_from_cancel(() => {
-    (self.lookup)(key)
-  }) catch {
-    err =>
-      @Concurrent.Outcome::Defect({
-        message: "cache refresh raised: \{@debug.to_string(err)}",
-        location: "Cache::refresh",
-      })
+  // A refresh has no followers: cancelling the caller interrupts the lookup.
+  let res : @Concurrent.Outcome[V, E] = match
+    run_shared_lookup(
+      InFlightEntry::new(token.id),
+      () => (self.lookup)(key),
+      "Cache::refresh",
+      () => (),
+    ) {
+    Some(res) => res
+    None =>
+      return @Concurrent.Outcome::Interrupted(
+        UserRequested("cache refresh cancelled"),
+      )
   }
   if !token.invalidated && self.invalidation_epoch == start_epoch {
     let exit = @Concurrent.Exit::from_outcome(res)

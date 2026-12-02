@@ -402,6 +402,11 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::spaced(
 /// Recur on a fixed wall-clock cadence of `interval`, subtracting action runtime
 /// from the next wait. If an action overruns an entire window, the next step runs
 /// immediately (`0ms`) without replaying missed ticks.
+///
+/// Divergence from Effect v4 `Schedule.fixed` at the exact boundary: a step taken
+/// exactly one full window after its scheduled run (`now == last_run + interval`) counts
+/// as running behind here and recurs after `0ms`; Effect only treats strictly later
+/// steps as behind and waits a whole extra `interval` instead. Every other step matches.
 pub fn[In, D : @Concurrent.ToDuration] StepSchedule::fixed(
   interval : D,
 ) -> StepSchedule[Int32, In] {
@@ -421,6 +426,7 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::fixed(
         last_run_ms = saturating_add_i64(now_ms, window)
         return Continue(out, window)
       }
+      // `>=` (Effect uses `>`): see the exact-boundary divergence in the doc comment.
       let running_behind = now_ms >= saturating_add_i64(last_run_ms, window)
       if running_behind {
         last_run_ms = now_ms
@@ -466,6 +472,32 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::windowed(
 }
 
 ///|
+/// `factor^exp` by binary exponentiation for `factor > 1.0`, `exp >= 0`; returns early with
+/// `Infinity` once the partial power exceeds `limit` (callers clamp to their cap).
+fn capped_pow(factor : Double, exp : Int32, limit : Double) -> Double {
+  let mut result = 1.0
+  let mut b = factor
+  let mut e = exp
+  while e > 0 {
+    if (e & 1) == 1 {
+      result = result * b
+      if !(result <= limit) {
+        return 1.0 / 0.0
+      }
+    }
+    e = e >> 1
+    if e > 0 {
+      b = b * b
+      if !(b <= limit) {
+        // Any further set bit would multiply by at least `b`.
+        return 1.0 / 0.0
+      }
+    }
+  }
+  result
+}
+
+///|
 /// Recur forever with exponential backoff `base * factor^(attempt - 1)`,
 /// optionally capped at `max_ms`. Outputs each computed delay in milliseconds.
 pub fn[In, D : @Concurrent.ToDuration] StepSchedule::exponential(
@@ -485,10 +517,20 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::exponential(
       let mut d = base_ms.to_double()
       if d > cap_double {
         d = cap_double
+      } else if meta.attempt > 64 && safe_factor > 1.0 && d > 0.0 {
+        // Large attempt counts: O(log attempt) exponentiation instead of one multiply per
+        // attempt (a slow factor such as 1.0001 would otherwise cost O(attempt) per step
+        // and make a long-running `repeat` quadratic).
+        d = d * capped_pow(safe_factor, meta.attempt - 1, cap_double / d)
       } else {
         let mut k = 1
         while k < meta.attempt && d < cap_double && d > 0.0 {
-          d = d * safe_factor
+          let next = d * safe_factor
+          if next == d {
+            // `factor == 1.0` (or underflow): the delay no longer changes.
+            break
+          }
+          d = next
           k = k + 1
         }
       }
@@ -1298,6 +1340,10 @@ pub fn[Out, In, D : @Concurrent.ToDuration] StepSchedule::reset_after(
 ///|
 /// Continue recurring with `0ms` delay while elapsed time since the first step is
 /// strictly less than `duration`, outputting the elapsed `@Concurrent.Duration`.
+///
+/// Divergence from Effect v4 `Schedule.during` at the exact boundary: Effect stops only
+/// once elapsed time is strictly greater than `duration` (so `during(zero)` still recurs
+/// once at elapsed `0`); here the step at exactly `duration` is already `Done`.
 pub fn[In, D : @Concurrent.ToDuration] StepSchedule::during(
   duration : D,
 ) -> StepSchedule[@Concurrent.Duration, In] {
@@ -1469,7 +1515,8 @@ pub fn[Out, In] StepSchedule::delays_preview(
     match driver.step(now, inputs[i]) {
       Continue(_, delay) => {
         out.push(delay)
-        now = if delay > max_delay_i64 - now {
+        // Guard `now > 0`: for a negative `start_ms`, `max - now` itself would overflow.
+        now = if now > 0L && delay > max_delay_i64 - now {
           max_delay_i64
         } else {
           now + delay

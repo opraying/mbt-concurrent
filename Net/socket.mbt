@@ -363,7 +363,11 @@ pub async fn Socket::write_string(
 }
 
 ///|
-/// Signal end-of-write (half-close or close write side).
+/// Signal end-of-write. Loopback `Socket::pair` sockets half-close: the peer reads
+/// the buffered data and then EOF, while this side can keep reading. Live TCP and
+/// TLS sockets close completely, because the underlying transport has no
+/// write-side shutdown; TLS sends close_notify first. WebSocket-backed sockets
+/// send a Close 1000 frame.
 pub async fn Socket::end(
   self : Socket,
 ) -> @Concurrent.Outcome[Unit, SocketError] noraise {
@@ -777,6 +781,8 @@ fn make_queue_endpoint(
       let ok = outbound.offer(chunk)
       if ok {
         Success(())
+      } else if @async.is_being_cancelled() {
+        Interrupted(UserRequested("Socket::write cancelled"))
       } else {
         Failure(WriteError("peer closed loopback socket"))
       }
@@ -807,6 +813,26 @@ pub fn Socket::pair(buffer_size~ : Int32 = 64) -> (Socket, Socket) {
 }
 
 ///|
+/// Run an opening step bounded by an optional `timeout`, mapping expiry to
+/// `Failure(OpenError(_))` (Effect `openTimeout` semantics).
+async fn[A] open_with_timeout(
+  what : String,
+  target : String,
+  timeout : @Concurrent.Duration?,
+  open : async () -> @Concurrent.Outcome[A, SocketError] noraise,
+) -> @Concurrent.Outcome[A, SocketError] noraise {
+  match timeout {
+    None => open()
+    Some(d) =>
+      match @Async.timeout(d, async fn() { open() }) {
+        Interrupted(TimedOut(_)) | InterruptedWithCleanup(TimedOut(_), _) =>
+          Failure(OpenError("\{what} to \{target} timed out after \{d}"))
+        other => other
+      }
+  }
+}
+
+///|
 /// Open a TCP client Socket to host:port. When scope is given, registers a
 /// finalizer so closing the scope closes the socket. Supported on native and
 /// wasm; returns UnsupportedError on js.
@@ -816,6 +842,21 @@ pub async fn Socket::connect(
   scope? : @Async.AsyncScope,
 ) -> @Concurrent.Outcome[Socket, SocketError] noraise {
   tcp_connect(host, port, scope)
+}
+
+///|
+/// `Socket::connect` bounded by `timeout` (Effect `openTimeout`): when the
+/// connection is not established in time the attempt is cancelled and
+/// `Failure(OpenError(_))` is returned.
+pub async fn Socket::connect_with_timeout(
+  host : String,
+  port : Int32,
+  timeout : @Concurrent.Duration,
+  scope? : @Async.AsyncScope,
+) -> @Concurrent.Outcome[Socket, SocketError] noraise {
+  open_with_timeout("Socket::connect", "\{host}:\{port}", Some(timeout), () => {
+    tcp_connect(host, port, scope)
+  })
 }
 
 ///|

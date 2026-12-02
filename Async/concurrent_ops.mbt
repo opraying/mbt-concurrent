@@ -753,7 +753,9 @@ async fn[A, E] run_timeout_flagged(
       ),
     )
   }
-  if duration.is_zero() {
+  // A zero or negative budget (including `negative_infinity()`) times out immediately;
+  // only `Infinity` disables the timeout.
+  if duration.is_zero() || duration.is_negative() {
     return (true, @Concurrent.Outcome::Interrupted(TimedOut(0L)))
   }
   if !duration.is_finite() {
@@ -969,6 +971,11 @@ pub fn AsyncClock::as_clock(self : AsyncClock) -> @Concurrent.Clock {
 
 ///|
 fn duration_to_sleep_ms(duration : @Concurrent.Duration) -> Int64? {
+  // Negative durations (including `negative_infinity()`, whose `to_nanos` is `None`)
+  // elapse immediately, as in Effect; only `Infinity` parks forever.
+  if duration.is_negative() {
+    return Some(0L)
+  }
   match duration.to_nanos() {
     None => None
     Some(ns) =>
@@ -993,7 +1000,8 @@ pub async fn[D : @Concurrent.ToDuration] AsyncClock::sleep(
   if @async.is_being_cancelled() {
     return false
   }
-  if dur.is_zero() {
+  // Zero and negative durations (including `negative_infinity()`) elapse immediately.
+  if dur.is_zero() || dur.is_negative() {
     return true
   }
   match duration_to_sleep_ms(dur) {
@@ -1116,7 +1124,7 @@ async fn[A, E] run_timeout_exit_flagged(
       ),
     )
   }
-  if duration.is_zero() {
+  if duration.is_zero() || duration.is_negative() {
     return (true, @Concurrent.Exit::interrupt(TimedOut(0L)))
   }
   if !duration.is_finite() {
@@ -1990,7 +1998,15 @@ pub async fn[A, E] forever(
         )
     }
     match step {
-      Some(Success(_)) => ()
+      // Yield after every iteration (Effect's `forever` does too): a body that never
+      // suspends would otherwise starve every other task, including the timer or
+      // sibling that is supposed to cancel this loop.
+      Some(Success(_)) =>
+        if !yield_now() {
+          return @Concurrent.Outcome::Interrupted(
+            UserRequested("forever cancelled"),
+          )
+        }
       Some(other) => return recast_non_success(other, "Async::forever")
       None =>
         return @Concurrent.Outcome::Interrupted(

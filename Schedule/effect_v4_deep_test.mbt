@@ -44,8 +44,11 @@ fn deep_casey_tz() -> @Data.TimeZone {
 }
 
 ///|
-test "Effect v4 Schedule: fixed exact-boundary delay (0ms) and overrun cadence" {
-  // Action taking exactly `window` ms hits now_ms == last_run_ms + window -> 0ms delay!
+test "Schedule fixed: exact-boundary delay (0ms, diverges from Effect) and overrun cadence" {
+  // Action taking exactly `window` ms hits now_ms == last_run_ms + window -> 0ms delay.
+  // NOT Effect parity: Effect v4 `Schedule.fixed` uses a strict `now > lastRun + window`
+  // and would wait a whole extra window (1000ms) at each of the two exact boundaries
+  // below. Only the non-boundary steps (600ms remainder, 1500ms overruns) match Effect.
   let driver = @Schedule.StepSchedule::fixed(1000L).to_driver()
   assert_eq(driver.step(0L, ()), @Schedule.StepDecision::Continue(0, 1000L))
   // First scheduled run at t=1000 takes exactly 1000ms -> finishes at t=2000 == 1000 + 1000

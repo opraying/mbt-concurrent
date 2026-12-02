@@ -225,9 +225,9 @@ fn prom_snapshot_meta(
 
 ///|
 /// Format all metrics in `registry` into Prometheus text exposition format
-/// (version 0.0.4). Delegates to `@Observe.MetricRegistry::to_prometheus_text`
-/// when `metric_name_mapper` is omitted, or applies `metric_name_mapper` with
-/// Prometheus name/label sanitization when provided
+/// (version 0.0.4), grouping series into families with one `# HELP`/`# TYPE`
+/// header each. Metric names go through `metric_name_mapper` (identity when
+/// omitted) and are then sanitized; label values and HELP text are escaped
 /// (Effect `PrometheusMetrics.formatUnsafe`).
 pub fn PrometheusMetrics::format_unsafe(
   registry : @Observe.MetricRegistry,

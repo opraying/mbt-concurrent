@@ -579,11 +579,14 @@ pub fn[E] HttpServer::layer(Self) -> @Layer.Layer[E]
 pub fn[E] HttpServer::layer_services(fs? : @Platform.FileSystem) -> @Layer.Layer[E]
 pub fn[E] HttpServer::layer_test_client(Self) -> @Layer.Layer[E]
 pub async fn HttpServer::live(host? : String, port? : Int32, max_connections? : Int32) -> @Concurrent.Outcome[Self, HttpServerError] noraise
+pub async fn HttpServer::live_graceful(host? : String, port? : Int32, max_connections? : Int32, idle_timeout? : @Concurrent.Duration, max_body_size? : Int64, graceful_shutdown_timeout? : @Concurrent.Duration) -> @Concurrent.Outcome[Self, HttpServerError] noraise
+pub async fn HttpServer::live_with(host? : String, port? : Int32, max_connections? : Int32, idle_timeout? : @Concurrent.Duration, max_body_size? : Int64) -> @Concurrent.Outcome[Self, HttpServerError] noraise
 pub fn HttpServer::log_address(Self, @Observe.Logger) -> Unit
 pub fn HttpServer::make(ServerAddress, async (async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], @Async.AsyncScope) -> @Concurrent.Outcome[Unit, HttpServerError] noraise, close? : () -> Unit) -> Self
 pub fn HttpServer::make_test_client(Self) -> HttpClient
 pub async fn HttpServer::serve(Self, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], @Async.AsyncScope, middleware? : HttpMiddleware) -> @Concurrent.Outcome[Unit, HttpServerError] noraise
 pub async fn HttpServer::serve_router(Self, HttpRouter, @Async.AsyncScope, middleware? : HttpMiddleware) -> @Concurrent.Outcome[Unit, HttpServerError] noraise
+pub async fn[A] HttpServer::serve_with(Self, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], async (ServerAddress) -> @Concurrent.Outcome[A, HttpServerError], middleware? : HttpMiddleware) -> @Concurrent.Outcome[A, HttpServerError] noraise
 pub fn HttpServer::tag() -> @Layer.ServiceTag[Self]
 pub fn HttpServer::url(Self) -> String
 pub async fn[A] HttpServer::with_live(async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], async (ServerAddress) -> @Concurrent.Outcome[A, HttpServerError], host? : String, port? : Int32, middleware? : HttpMiddleware, max_connections? : Int32) -> @Concurrent.Outcome[A, HttpServerError] noraise

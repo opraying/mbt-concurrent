@@ -32,7 +32,11 @@ pub async fn[A, E] atomically_typed((@Stm.TxJournal) -> Result[A, E], max_confli
 
 pub async fn[R, A, E] bracket_protected(String, Int32, async () -> @Concurrent.Outcome[R, E], async (R) -> Result[Unit, String], async (R) -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
 
+pub async fn[R, A, E] bracket_protected_clock(String, Int32, async () -> @Concurrent.Outcome[R, E], async (R) -> Result[Unit, String], async (R) -> @Concurrent.Outcome[A, E], clock~ : AsyncClock) -> @Concurrent.Outcome[A, E] noraise
+
 pub async fn[R, A, E] bracket_protected_with_cause(String, Int32, async () -> @Concurrent.Outcome[R, E], async (R) -> Result[Unit, String], async (R) -> @Concurrent.Outcome[A, E]) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
+
+pub async fn[R, A, E] bracket_protected_with_cause_clock(String, Int32, async () -> @Concurrent.Outcome[R, E], async (R) -> Result[Unit, String], async (R) -> @Concurrent.Outcome[A, E], clock~ : AsyncClock) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
 
 pub async fn[A, E] callback(((@Concurrent.Exit[A, E]) -> Unit) -> (async () -> Unit)?) -> @Concurrent.Exit[A, E] noraise
 
@@ -429,6 +433,7 @@ pub fn MultiSemaphore::try_acquire(Self, Int32) -> Bool
 pub async fn[A, E] MultiSemaphore::with_permit(Self, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
 pub async fn[A, E] MultiSemaphore::with_permits(Self, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
 pub async fn[A, E] MultiSemaphore::with_permits_if_available(Self, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise
+pub async fn[A, E] MultiSemaphore::with_permits_traced(Self, Int32, String, Env, async () -> @Concurrent.Outcome[A, E], attributes? : ArrayView[(String, String)]) -> @Concurrent.Outcome[A, E] noraise
 
 pub struct PubSub[A] {
   // private fields
@@ -505,6 +510,7 @@ pub struct Supervisor {
 }
 pub fn Supervisor::active_count(Self) -> Int32
 pub async fn Supervisor::await_idle(Self) -> Bool noraise
+pub fn Supervisor::combine(Self, Self) -> Self
 pub fn Supervisor::completed_count(Self) -> Int32
 #alias(make)
 pub fn Supervisor::new(on_start? : (String) -> Unit, on_end? : (String, @Concurrent.ExitStatus) -> Unit) -> Self
@@ -696,6 +702,7 @@ pub fn[A, E] Task::with_error_reporting(Self[A, E], @Concurrent.ErrorReporter, (
 pub fn[A, E] Task::with_fiber((UInt64) -> Self[A, E]) -> Self[A, E]
 pub fn[A, E] Task::with_fiber_succeed((UInt64) -> A) -> Self[A, E]
 pub fn[A, E] Task::with_span(Self[A, E], Env, String, kind? : @Observe.SpanKind, attributes? : ArrayView[(String, String)]) -> Self[A, E]
+pub fn[A, E] Task::with_supervisor(Self[A, E], Supervisor, name? : String) -> Self[A, E]
 pub fn[A, E] Task::with_tracer_timing(Env, Bool, (Env) -> Self[A, E]) -> Self[A, E]
 pub fn[E] Task::yield_now() -> Self[Unit, E]
 pub fn[E] Task::yield_now_with(priority? : Int32) -> Self[Unit, E]

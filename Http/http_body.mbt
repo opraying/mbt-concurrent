@@ -248,18 +248,23 @@ pub impl Show for HttpBody with fn output(self, logger) {
 
 ///|
 /// Shared, cacheable body of an incoming message (client response or server
-/// request). Streamed bodies are collected at most once.
+/// request). Streamed bodies are collected at most once; a failed collection
+/// is remembered so later reads report the same failure instead of an empty
+/// body.
 priv struct BodyCell {
   mut buffered : Bytes?
   mut stream : @Stream.Stream[Bytes, HttpBodyError]?
+  mut failed : @Concurrent.Outcome[Bytes, HttpBodyError]?
 }
 
 ///|
 fn BodyCell::from_body(body : HttpBody) -> BodyCell {
   match body {
-    Empty => { buffered: Some(b""), stream: None, }
-    BytesBody(bytes, ..) => { buffered: Some(bytes), stream: None, }
-    StreamBody(stream, ..) => { buffered: None, stream: Some(stream), }
+    Empty => { buffered: Some(b""), stream: None, failed: None, }
+    BytesBody(bytes, ..) =>
+      { buffered: Some(bytes), stream: None, failed: None, }
+    StreamBody(stream, ..) =>
+      { buffered: None, stream: Some(stream), failed: None, }
   }
 }
 
@@ -270,11 +275,18 @@ async fn BodyCell::bytes(
   if self.buffered is Some(bytes) {
     return Success(bytes)
   }
-  guard self.stream is Some(stream) else { return Success(b"") }
+  if self.failed is Some(out) {
+    return out
+  }
+  guard self.stream is Some(stream) else {
+    return Failure(StreamError("body stream was already consumed"))
+  }
   self.stream = None
   let out = stream.run_collect().map(concat_bytes)
   if out is Success(bytes) {
     self.buffered = Some(bytes)
+  } else {
+    self.failed = Some(out)
   }
   out
 }

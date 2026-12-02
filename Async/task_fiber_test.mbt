@@ -232,7 +232,7 @@ async test "Task constructors, combinators, pipe helpers, ensuring under cancel,
   let loser_cancelled : Ref[Bool] = { val: false, }
   let slow_loser : @Async.Task[String, String] = @Async.Task::from_outcome(() => {
     defer (if @async.is_being_cancelled() { loser_cancelled.val = true })
-    @async.sleep(300)
+    @async.sleep(60_000)
     @Concurrent.Outcome::Success("slow")
   })
   let fast_winner : @Async.Task[String, String] = @Async.Task::from_outcome(() => {
@@ -252,7 +252,7 @@ async test "Task constructors, combinators, pipe helpers, ensuring under cancel,
   })
   let z2 : @Async.Task[String, String] = @Async.Task::make(() => {
     defer (if @async.is_being_cancelled() { zip_sibling_cancelled.val = true })
-    @async.sleep(300)
+    @async.sleep(60_000)
     @Concurrent.Exit::succeed("right-ok")
   })
   assert_eq(z1.zip_concurrent(z2).run(), @Concurrent.Exit::fail("left-fail"))
@@ -278,7 +278,7 @@ async test "Fiber::fork, fork_in back-pressured scope interruption, fork_daemon,
             }
             teardown_done.val = true
           })
-          @async.sleep(500)
+          @async.sleep(60_000)
           @Concurrent.Exit::succeed(())
         },
       )
@@ -334,14 +334,14 @@ async test "Fiber::fork, fork_in back-pressured scope interruption, fork_daemon,
       defer {
         done_count.val = done_count.val + 1
       }
-      @async.sleep(400)
+      @async.sleep(60_000)
       @Concurrent.Exit::succeed(())
     })
     let w2 : @Async.Fiber[Unit, String] = @Async.Fiber::fork(group, () => {
       defer {
         done_count.val = done_count.val + 1
       }
-      @async.sleep(400)
+      @async.sleep(60_000)
       @Concurrent.Exit::succeed(())
     })
     @async.pause()
@@ -365,7 +365,7 @@ async test "Fiber::fork, fork_in back-pressured scope interruption, fork_daemon,
       group,
       () => {
         defer (if @async.is_being_cancelled() { daemon_cancelled.val = true })
-        @async.sleep(500)
+        @async.sleep(60_000)
         @Concurrent.Exit::succeed(())
       },
       error_reporter=reporter,
@@ -418,7 +418,7 @@ async test "all2..all4 fail-fast cancellation, race, filter/find_first/replicate
       defer (if @async.is_being_cancelled() {
         cancelled.val = cancelled.val + 1
       })
-      @async.sleep(300)
+      @async.sleep(60_000)
       @Concurrent.Outcome::Success(1)
     },
     () => {
@@ -429,7 +429,7 @@ async test "all2..all4 fail-fast cancellation, race, filter/find_first/replicate
       defer (if @async.is_being_cancelled() {
         cancelled.val = cancelled.val + 1
       })
-      @async.sleep(300)
+      @async.sleep(60_000)
       @Concurrent.Outcome::Success(3)
     },
   )
@@ -439,7 +439,7 @@ async test "all2..all4 fail-fast cancellation, race, filter/find_first/replicate
   // race
   let raced : @Concurrent.Outcome[String, String] = @Async.race(
     () => {
-      @async.sleep(200)
+      @async.sleep(60_000)
       @Concurrent.Outcome::Success("slow")
     },
     () => {
@@ -473,7 +473,7 @@ async test "all2..all4 fail-fast cancellation, race, filter/find_first/replicate
         @Concurrent.Outcome::Success(true)
       } else {
         defer (if @async.is_being_cancelled() { find_cancelled.val = true })
-        @async.sleep(300)
+        @async.sleep(60_000)
         @Concurrent.Outcome::Success(false)
       }
     },

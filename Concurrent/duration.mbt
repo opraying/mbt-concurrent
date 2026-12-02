@@ -218,14 +218,28 @@ pub fn Duration::is_finite(self : Duration) -> Bool {
 }
 
 ///|
-/// Add two durations, saturating to `Infinity` on overflow.
+/// Add two durations, saturating to `Infinity` on positive overflow and to
+/// `Duration::negative_infinity()` on negative overflow. Like Effect's `Duration.sum`,
+/// `Infinity + negative_infinity()` is `Duration::zero()`; any other sum involving an
+/// infinity is that infinity.
 #alias(sum)
 pub fn Duration::add(self : Duration, other : Duration) -> Duration {
   match (self, other) {
-    (Infinity, _) | (_, Infinity) => Infinity
-    (Finite(a), Finite(b)) =>
-      if a > duration_max_nanos - b {
+    (Infinity, Finite(n)) | (Finite(n), Infinity) =>
+      if n == duration_neg_inf_nanos {
+        Finite(0L)
+      } else {
         Infinity
+      }
+    (Infinity, Infinity) => Infinity
+    (Finite(a), Finite(b)) =>
+      if a == duration_neg_inf_nanos || b == duration_neg_inf_nanos {
+        Finite(duration_neg_inf_nanos)
+      } else if b > 0L && a > duration_max_nanos - b {
+        Infinity
+      } else if b < 0L && a <= duration_neg_inf_nanos - b {
+        // `a + b` would reach or pass the `Int64` minimum reserved for `-Infinity`.
+        Finite(duration_neg_inf_nanos)
       } else {
         Finite(a + b)
       }
@@ -233,14 +247,27 @@ pub fn Duration::add(self : Duration, other : Duration) -> Duration {
 }
 
 ///|
-/// Subtract `other` from `self`, clamping at `Duration::zero()` on underflow.
+/// Subtract `other` from `self`, clamping at `Duration::zero()` when the exact
+/// difference would be negative and saturating to `Infinity` on positive overflow
+/// (for example when subtracting a negative duration or `negative_infinity()`).
 #alias(subtract)
 pub fn Duration::sub(self : Duration, other : Duration) -> Duration {
   match (self, other) {
     (Infinity, Infinity) => Finite(0L)
     (Infinity, Finite(_)) => Infinity
     (Finite(_), Infinity) => Finite(0L)
-    (Finite(a), Finite(b)) => if a > b { Finite(a - b) } else { Finite(0L) }
+    (Finite(a), Finite(b)) =>
+      if a == duration_neg_inf_nanos {
+        Finite(0L)
+      } else if b == duration_neg_inf_nanos {
+        Infinity
+      } else if a <= b {
+        Finite(0L)
+      } else if b < 0L && a > duration_max_nanos + b {
+        Infinity
+      } else {
+        Finite(a - b)
+      }
   }
 }
 
@@ -305,6 +332,9 @@ pub fn Duration::scale(self : Duration, factor : Double) -> Duration {
   match self {
     Infinity => Infinity
     Finite(0L) => Finite(0L)
+    Finite(n) if n == duration_neg_inf_nanos => Finite(duration_neg_inf_nanos)
+    // Negative durations scale symmetrically: |n| * factor, then negate.
+    Finite(n) if n < 0L => Finite(-n).scale(factor).negate()
     Finite(n) =>
       if factor == duration_pos_inf_f64 {
         Infinity
@@ -387,6 +417,14 @@ pub fn Duration::divided_by(self : Duration, divisor : Double) -> Duration? {
         Some(Infinity)
       }
     Finite(0L) => Some(Finite(0L))
+    Finite(n) if n == duration_neg_inf_nanos =>
+      if divisor == duration_pos_inf_f64 {
+        None
+      } else {
+        Some(Finite(duration_neg_inf_nanos))
+      }
+    // Negative durations divide symmetrically: |n| / divisor, then negate.
+    Finite(n) if n < 0L => Finite(-n).divided_by(divisor).map(d => d.negate())
     Finite(n) =>
       if divisor == duration_pos_inf_f64 {
         Some(Finite(0L))
@@ -495,7 +533,23 @@ pub fn Duration::abs_diff(self : Duration, other : Duration) -> Duration {
   match (self, other) {
     (Infinity, Infinity) => Finite(0L)
     (Infinity, Finite(_)) | (Finite(_), Infinity) => Infinity
-    (Finite(a), Finite(b)) => if a >= b { Finite(a - b) } else { Finite(b - a) }
+    (Finite(a), Finite(b)) => {
+      let neg_a = a == duration_neg_inf_nanos
+      let neg_b = b == duration_neg_inf_nanos
+      if neg_a && neg_b {
+        Finite(0L)
+      } else if neg_a || neg_b {
+        Infinity
+      } else {
+        let (hi, lo) = if a >= b { (a, b) } else { (b, a) }
+        // `hi - lo` overflows only when `lo` is negative and the gap exceeds `Int64::MAX`.
+        if lo < 0L && hi > duration_max_nanos + lo {
+          Infinity
+        } else {
+          Finite(hi - lo)
+        }
+      }
+    }
   }
 }
 
@@ -510,8 +564,12 @@ pub fn Duration::times(self : Duration, factor : Int64) -> Duration {
     Infinity => Infinity
     Finite(0L) => Finite(0L)
     Finite(n) =>
-      if n > duration_max_nanos / factor {
+      if n == duration_neg_inf_nanos {
+        Finite(duration_neg_inf_nanos)
+      } else if n > duration_max_nanos / factor {
         Infinity
+      } else if n < 0L && n < -(duration_max_nanos / factor) {
+        Finite(duration_neg_inf_nanos)
       } else {
         Finite(n * factor)
       }
@@ -520,11 +578,12 @@ pub fn Duration::times(self : Duration, factor : Int64) -> Duration {
 
 ///|
 /// Split a finite duration into `(whole_seconds, remaining_nanos)`.
-/// Returns `None` for `Infinity`.
+/// Returns `None` for `Infinity` and `negative_infinity()`.
 #alias(to_hr_time)
 pub fn Duration::to_hrtime(self : Duration) -> (Int64, Int64)? {
   match self {
     Infinity => None
+    Finite(n) if n == duration_neg_inf_nanos => None
     Finite(n) =>
       Some((n / duration_nanos_per_second, n % duration_nanos_per_second))
   }
@@ -767,7 +826,12 @@ pub fn Duration::is_positive(self : Duration) -> Bool {
 ///|
 fn Duration::to_unit_f64(self : Duration, unit_nanos : Int64) -> Double {
   match self {
-    Finite(n) => n.to_double() / unit_nanos.to_double()
+    Finite(n) =>
+      if n == duration_neg_inf_nanos {
+        -duration_pos_inf_f64
+      } else {
+        n.to_double() / unit_nanos.to_double()
+      }
     Infinity => duration_pos_inf_f64
   }
 }
@@ -836,9 +900,10 @@ pub impl Show for DurationParts with fn output(self, logger) {
 
 ///|
 /// Decompose a finite duration into days, hours (0-23), minutes (0-59), seconds (0-59),
-/// milliseconds (0-999) and the remaining nanoseconds (0-999_999). Returns `None` for `Infinity`.
+/// milliseconds (0-999) and the remaining nanoseconds (0-999_999). Returns `None` for `Infinity`
+/// and `negative_infinity()`; a negative finite duration yields all-non-positive fields.
 pub fn Duration::parts(self : Duration) -> DurationParts? {
-  guard self is Finite(n) else { return None }
+  guard self is Finite(n) && n != duration_neg_inf_nanos else { return None }
   let ms = n / duration_nanos_per_milli
   let sec = ms / 1000L
   let min = sec / 60L
@@ -858,7 +923,7 @@ pub fn Duration::parts(self : Duration) -> DurationParts? {
 /// (e.g. `"Infinity"`, `"0"`, `"5m 19s 500ms"`, `"2d 6h"`, `"42ns"`).
 pub fn Duration::format_parts(self : Duration) -> String {
   match self.parts() {
-    None => "Infinity"
+    None => if self is Infinity { "Infinity" } else { "-Infinity" }
     Some(p) => {
       if self.is_zero() {
         return "0"
@@ -896,9 +961,13 @@ pub fn Duration::format_parts(self : Duration) -> String {
 
 ///|
 /// Format a finite duration as an ISO-8601 duration (`"P1DT2H3M4.5S"`, `"PT0S"` for zero).
-/// Returns `None` for `Infinity`.
+/// Returns `None` for `Infinity` and `negative_infinity()`. Like Effect's `Duration.formatIso`,
+/// a negative finite duration is rendered with a leading `-` (`"-PT1S"`).
 pub fn Duration::format_iso(self : Duration) -> String? {
-  guard self is Finite(n) else { return None }
+  guard self is Finite(n) && n != duration_neg_inf_nanos else { return None }
+  if n < 0L {
+    return Finite(-n).format_iso().map(s => "-" + s)
+  }
   let days = n / duration_nanos_per_day
   let hours = n % duration_nanos_per_day / duration_nanos_per_hour
   let minutes = n % duration_nanos_per_hour / duration_nanos_per_minute

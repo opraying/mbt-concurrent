@@ -240,6 +240,7 @@ pub struct MetricRegistry {
 #alias(boundaries_from_iterable)
 pub fn MetricRegistry::boundaries_from_array(ArrayView[Double]) -> Array[Double]
 pub fn MetricRegistry::counter(Self, String, description? : String, incremental? : Bool) -> Counter
+pub fn MetricRegistry::counter_is_incremental(Self, String, labels? : ArrayView[(String, String)]) -> Bool?
 pub fn MetricRegistry::counter_with_labels(Self, String, ArrayView[(String, String)], description? : String, incremental? : Bool) -> Counter
 pub fn MetricRegistry::dump(Self, prefix? : String) -> String
 pub fn MetricRegistry::exponential_boundaries(start~ : Double, factor~ : Double, count~ : Int32) -> Array[Double]
@@ -381,6 +382,7 @@ pub fn Tracer::start_child_span(Self, Span, String, attributes? : ArrayView[(Str
 pub fn Tracer::start_span(Self, String, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
 pub fn Tracer::start_span_with_external_parent(Self, String, ExternalSpan, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
 pub fn Tracer::to_otlp_json(Self, service_name? : String) -> String
+pub fn Tracer::with_rng(@Concurrent.Random, clock? : @Concurrent.Clock, max_completed? : Int32) -> Self
 pub async fn[A, E] Tracer::with_span_async(Self, String, async (Span) -> @Concurrent.Outcome[A, E], parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> @Concurrent.Outcome[A, E] noraise
 pub fn[A] Tracer::with_span_sync(Self, String, (Span) -> A raise?, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> A raise?
 

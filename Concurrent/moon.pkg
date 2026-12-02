@@ -4,4 +4,8 @@ import {
   "moonbitlang/core/debug",
 }
 
+import {
+  "opraying/concurrent/Testing",
+} for "test"
+
 supported_targets = "native+wasm+js"

@@ -309,6 +309,15 @@ fn punycode_encode_cps(cps : Array[Int32]) -> String? {
 ///|
 /// Pure-MoonBit RFC 3492 Punycode encoder for a single non-ASCII Unicode label.
 fn punycode_encode_label(label : StringView) -> String? {
+  // Every folded code point yields at least one output character, so a label of
+  // more than 63 characters can never fit; reject it before the quadratic encoder.
+  let mut raw_len = 0
+  for _ in label {
+    raw_len = raw_len + 1
+    if raw_len > 63 {
+      return None
+    }
+  }
   let cps : Array[Int32] = []
   for ch in label {
     if !idna_fold_codepoint(ch.to_int(), cps) {
@@ -321,9 +330,6 @@ fn punycode_encode_label(label : StringView) -> String? {
   if cps[0] == 45 || cps[cps.length() - 1] == 45 {
     return None
   }
-  if cps.length() >= 4 && cps[2] == 45 && cps[3] == 45 {
-    return None
-  }
   let mut has_non_ascii = false
   for cp in cps {
     if cp >= 128 {
@@ -332,11 +338,20 @@ fn punycode_encode_label(label : StringView) -> String? {
     }
   }
   if !has_non_ascii {
+    // Fullwidth forms fold to plain ASCII; an `xn--` result must still be a valid
+    // A-label, exactly as if it had been written in ASCII.
     let sb = StringBuilder()
     for cp in cps {
       sb.write_char(cp.unsafe_to_char())
     }
-    return Some(sb.to_string())
+    let ascii = sb.to_string()
+    if ascii.has_prefix("xn--") && !validate_punycode_alabel(ascii) {
+      return None
+    }
+    return Some(ascii)
+  }
+  if cps.length() >= 4 && cps[2] == 45 && cps[3] == 45 {
+    return None
   }
   punycode_encode_cps(cps)
 }

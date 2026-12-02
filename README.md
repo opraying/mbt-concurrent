@@ -26,7 +26,7 @@ Run it with `moon run examples/hello`. The workbench is the place to read fibers
 
 ## Packages
 
-The sync core is `Concurrent`, `Data`, `Stm`, `Schema`, and `Schedule`. `Async` is the package that waits. `Stream`, `State`, `Persistence`, `Layer`, and `Resilience` build on those. Platform IO, HTTP, CLI, and observability are separate packages so a native program does not import them by accident.
+The sync core is `Concurrent`, `Data`, `Config`, `Stm`, and `Schema`; none of them import `moonbitlang/core/async`. `Async` is the package that waits, and `Schedule` drives retries and repeats on top of it. `Stream`, `State`, `Persistence`, `Layer`, and `Resilience` build on those. Platform IO, HTTP, CLI, and observability are separate packages so a native program does not import them by accident.
 
 ## License
 

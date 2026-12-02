@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/async",
   "moonbitlang/core/debug",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/random",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
@@ -16,6 +17,7 @@ import {
 import {
   "moonbitlang/core/async/http",
   "moonbitlang/core/async/io",
+  "moonbitlang/core/async/os_error",
   "moonbitlang/core/async/socket",
   "moonbitlang/core/async/tls",
   "moonbitlang/core/async/websocket",
@@ -39,6 +41,7 @@ options(
     "moonbitlang/core/async",
     "moonbitlang/core/async/http",
     "moonbitlang/core/async/io",
+    "moonbitlang/core/async/os_error",
     "moonbitlang/core/async/socket",
     "moonbitlang/core/async/tls",
     "moonbitlang/core/async/websocket",
@@ -56,5 +59,7 @@ options(
     "datagram_js.mbt": [ "js" ],
     "net_live_test.mbt": [ "native" ],
     "net_live_stress_test.mbt": [ "native" ],
+    "net_deep_live_test.mbt": [ "native" ],
+    "net_proto2_live_test.mbt": [ "native" ],
   },
 )

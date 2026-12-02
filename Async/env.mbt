@@ -153,7 +153,15 @@ pub fn Env::make(
     Some(r) => r
     None => @Concurrent.ErrorReporter::noop()
   }
-  env_base(clk, log, tr, con, rng, rep, concurrency.resolve())
+  let resolved = concurrency.resolve()
+  let base = env_base(clk, log, tr, con, rng, rep, resolved)
+  // A non-default policy counts as an override of `current_concurrency`, exactly like
+  // `with_concurrency`, so scoped updates restore it instead of resetting to `Unbounded`.
+  if resolved == Unbounded {
+    base
+  } else {
+    base.with_concurrency(resolved)
+  }
 }
 
 ///|

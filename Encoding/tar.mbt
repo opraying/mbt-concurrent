@@ -82,6 +82,13 @@ pub extend TarEntryType with Show::{output}
 
 ///|
 /// POSIX UStar / PAX metadata header for a TAR archive entry.
+///
+/// `uid` and `gid` are `Int32`: when a decoded archive holds a larger value
+/// (PAX or GNU base-256), the field is `-1` and the exact decimal value is kept
+/// in `pax["uid"]` / `pax["gid"]`; the encoder writes such a pair back
+/// unchanged and rejects any other negative id. `mtime_secs` may be negative
+/// (PAX or GNU base-256 times before 1970). `pax` holds the entry's
+/// non-standard PAX records.
 #derive(Eq, @debug.Debug)
 pub(all) struct TarHeader {
   path : String
@@ -605,12 +612,10 @@ fn tar_encode_header_blocks(buf : Buffer, h : TarHeader) -> Unit raise TarError 
   if size_needs_pax {
     pax_records.set("size", h.size.to_string())
   }
-  if uid_needs_pax {
-    pax_records.set("uid", h.uid.to_string())
-  }
-  if gid_needs_pax {
-    pax_records.set("gid", h.gid.to_string())
-  }
+  // A negative uid/gid stands for a value above Int32 kept in `pax` (see
+  // `Tar::decode`); otherwise the header field is authoritative.
+  tar_resolve_id_pax(pax_records, "uid", h.uid)
+  tar_resolve_id_pax(pax_records, "gid", h.gid)
   if mtime_needs_pax {
     pax_records.set("mtime", h.mtime_secs.to_string())
   }
@@ -748,6 +753,73 @@ fn tar_parse_octal_field(
     i += 1
   }
   acc
+}
+
+///|
+/// Like `tar_parse_octal_field`, but accepts negative GNU base-256 numbers
+/// (two's complement, sign in bit 6 of the first byte).
+fn tar_parse_signed_field(
+  block : BytesView,
+  start : Int32,
+  len : Int32,
+) -> Int64 raise TarError {
+  if len == 0 || (block[start].to_int() & 0xC0) != 0xC0 {
+    return tar_parse_octal_field(block, start, len)
+  }
+  // Read the magnitude minus one from the inverted bytes.
+  let mut acc : Int64 = 0L
+  for i in 0..<len {
+    let mut c = block[start + i].to_int() ^ 0xFF
+    if i == 0 {
+      c = c & 0x7F
+    }
+    if acc > 0x007F_FFFF_FFFF_FFFFL {
+      raise TarError(
+        kind=InvalidHeader,
+        message="Base-256 TAR header field overflow",
+      )
+    }
+    acc = (acc << 8) | c.to_int64()
+  }
+  -acc - 1L
+}
+
+///|
+fn tar_resolve_id_pax(
+  pax_records : Map[String, String],
+  key : String,
+  value : Int32,
+) -> Unit raise TarError {
+  if value >= 0 {
+    if value > 0o7777777 {
+      pax_records.set(key, value.to_string())
+    } else {
+      pax_records.remove(key)
+    }
+    return
+  }
+  match pax_records.get(key) {
+    Some(v) if !v.is_empty() => ignore(tar_parse_pax_int64(key, v))
+    _ =>
+      raise TarError(
+        kind=InvalidHeader,
+        message="TAR \{key} cannot be negative (use -1 with pax[\"\{key}\"] for values above Int32)",
+      )
+  }
+}
+
+///|
+fn tar_id_or_pax(
+  value : Int64,
+  key : String,
+  pax : Map[String, String],
+) -> Int32 {
+  if value > 2147483647L {
+    pax.set(key, value.to_string())
+    -1
+  } else {
+    value.to_int()
+  }
 }
 
 ///|
@@ -926,8 +998,9 @@ priv struct TarRawHeader {
   mut link_target : String
   mut size : Int64
   mode : Int32
-  mut uid : Int32
-  mut gid : Int32
+  // Kept as Int64 so values above Int32 survive until `build_header`.
+  mut uid : Int64
+  mut gid : Int64
   mut uname : String
   mut gname : String
   mut mtime_secs : Int64
@@ -943,9 +1016,10 @@ fn tar_parse_raw_header(block : BytesView) -> TarRawHeader raise TarError {
   let link_target = tar_read_cstr(block, 157, 100)
   let size = tar_parse_octal_field(block, 124, 12)
   let mode = (tar_parse_octal_field(block, 100, 8) & 0o7777L).to_int()
-  let uid = tar_parse_octal_field(block, 108, 8).to_int()
-  let gid = tar_parse_octal_field(block, 116, 8).to_int()
-  let mtime_secs = tar_parse_octal_field(block, 136, 12)
+  let uid = tar_parse_octal_field(block, 108, 8)
+  let gid = tar_parse_octal_field(block, 116, 8)
+  // GNU base-256 mtimes may be negative (before 1970); other fields may not.
+  let mtime_secs = tar_parse_signed_field(block, 136, 12)
   let mut uname = ""
   let mut gname = ""
   if is_ustar || is_gnu {
@@ -1248,11 +1322,11 @@ fn TarStreamDecoder::build_header(
       }
     } else if k == "uid" {
       if !v.is_empty() {
-        raw.uid = tar_parse_pax_int64("uid", v).to_int()
+        raw.uid = tar_parse_pax_int64("uid", v)
       }
     } else if k == "gid" {
       if !v.is_empty() {
-        raw.gid = tar_parse_pax_int64("gid", v).to_int()
+        raw.gid = tar_parse_pax_int64("gid", v)
       }
     } else if k == "mtime" {
       if !v.is_empty() {
@@ -1284,14 +1358,19 @@ fn TarStreamDecoder::build_header(
   } else {
     Some(raw.link_target)
   }
+  // A uid or gid above Int32 does not fit `TarHeader`: report -1 and keep
+  // the exact decimal value under `pax["uid"]` / `pax["gid"]`, which the
+  // encoder writes back unchanged.
+  let uid = tar_id_or_pax(raw.uid, "uid", rest_pax)
+  let gid = tar_id_or_pax(raw.gid, "gid", rest_pax)
   {
     path: raw.path,
     entry_type,
     typeflag: raw.typeflag,
     size: effective_size,
     mode: raw.mode,
-    uid: raw.uid,
-    gid: raw.gid,
+    uid,
+    gid,
     uname: raw.uname,
     gname: raw.gname,
     mtime_secs: raw.mtime_secs,

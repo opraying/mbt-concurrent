@@ -176,13 +176,24 @@ fn pe_os_kind(kind : @os_error.Kind, raw_code : Int32) -> SystemErrorKind {
     OperationNotSupported => Unsupported
     ConnectionRefused => Unknown
     _ =>
-      // EPERM, EBUSY and EISDIR share their numbers on Linux and macOS
+      // EPERM, EBUSY and EISDIR share their numbers on Linux and macOS; ELOOP does not
+      // (40 on Linux, 62 on macOS). Effect maps ELOOP to `BadResource`.
       match raw_code {
         1 => PermissionDenied
         16 => Busy
         21 => BadResource
+        code if code == pe_eloop_code() => BadResource
         _ => Unknown
       }
+  }
+}
+
+///|
+fn pe_eloop_code() -> Int32 {
+  match HostPlatform::current() {
+    Linux => 40
+    MacOS => 62
+    Windows => -1
   }
 }
 
@@ -190,8 +201,10 @@ fn pe_os_kind(kind : @os_error.Kind, raw_code : Int32) -> SystemErrorKind {
 /// Map any raised error onto a `PlatformError` attributed to `module_name.method_name`:
 /// a `PlatformError` passes through unchanged; `@os_error.OsError` maps by kind
 /// (`NotFound`, `AlreadyExists`, `AccessDenied` to `PermissionDenied`, `NotDirectory` /
-/// `NotEmpty` to `BadResource`, ...); `@io.ReaderError` / `@io.WriterError` map to
-/// `UnexpectedEof` / `InvalidData` or their transport error; anything else is `Unknown`.
+/// `NotEmpty` to `BadResource`, `EPERM` to `PermissionDenied`, `EBUSY` to `Busy`, `EISDIR`
+/// and `ELOOP` to `BadResource`, as Effect's Node mapping does); `@io.ReaderError` /
+/// `@io.WriterError` map to `UnexpectedEof` / `InvalidData` or their transport error;
+/// anything else is `Unknown`.
 pub fn PlatformError::from_error(
   err : Error,
   module_name~ : String,

@@ -131,7 +131,9 @@ async test "unfold_async, tick, from_pubsub, and PullStep End vs E separation" {
       let s : @Stream.Stream[Int32, String] = @Stream.Stream::from_pubsub(bus)
       s.take(2).run_collect()
     })
-    @async.sleep(10)
+    stream_wait_until("from_pubsub to subscribe", () => {
+      bus.subscriber_count() == 1
+    })
     assert_eq(bus.subscriber_count(), 1)
     ignore(bus.publish(101))
     ignore(bus.publish(202))
@@ -298,6 +300,8 @@ async test "map_async enforces max_concurrency bound in ordered and unordered mo
   assert_true(peak.val >= 2 && peak.val <= 3)
 
   // Unordered mode: max_concurrency = 2, fast item overtakes slow item
+  // (item 1 is held until item 2 has finished; the 5s bound only guards a hang)
+  let two_done : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let u_active : Ref[Int32] = { val: 0, }
   let u_peak : Ref[Int32] = { val: 0, }
   let unord_out : @Concurrent.Outcome[Array[Int32], String] = @Stream.Stream::from_view(
@@ -312,8 +316,14 @@ async test "map_async enforces max_concurrency bound in ordered and unordered mo
         defer {
           u_active.val = u_active.val - 1
         }
-        let delay = if n == 1 { 50 } else { 5 }
-        @async.sleep(delay)
+        if n == 1 {
+          ignore(@async.with_timeout_opt(5000, () => ignore(two_done.wait())))
+        } else {
+          @async.sleep(5)
+          if n == 2 {
+            ignore(two_done.succeed(()))
+          }
+        }
         @Concurrent.Outcome::Success(n)
       },
       max_concurrency=2,
@@ -337,14 +347,17 @@ async test "map_async enforces max_concurrency bound in ordered and unordered mo
 
 ///|
 async test "grouped_within flushes partial batch on timer AND full batch immediately" {
-  // Part A: partial batch flushes on window timer (50ms) well before the 220ms pause ends
+  // Part A: partial batch flushes on the 50ms window timer while the producer is
+  // parked for 220ms. Both timers run on a TestClock so the interleaving is exact.
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = @Async.AsyncClock::from_test_clock(tc)
   let src : @Stream.Stream[Int32, String] = @Stream.Stream::unfold_async(0, s => {
     if s == 0 {
       @Concurrent.Outcome::Success(Some((1, 1)))
     } else if s == 1 {
       @Concurrent.Outcome::Success(Some((2, 2)))
     } else if s == 2 {
-      @async.sleep(220)
+      ignore(@Async.sleep(220, clock~))
       @Concurrent.Outcome::Success(Some((3, 3)))
     } else if s == 3 {
       @Concurrent.Outcome::Success(Some((4, 4)))
@@ -355,38 +368,62 @@ async test "grouped_within flushes partial batch on timer AND full batch immedia
     }
   })
   let batch_times : Array[(Array[Int32], Int64)] = []
-  let t0 = @async.now()
-  let out : @Concurrent.Outcome[Unit, String] = src
-    .grouped_within(3, 50)
-    .run_for_each(batch => {
-      batch_times.push((batch, @async.now() - t0))
-      @Concurrent.Outcome::Success(())
+  let out : Ref[@Concurrent.Outcome[Unit, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      out.val = Some(
+        src
+        .grouped_within_with_clock(3, 50, clock~)
+        .run_for_each(batch => {
+          batch_times.push((batch, tc.now_ms()))
+          @Concurrent.Outcome::Success(())
+        }),
+      )
     })
-  assert_eq(out, @Concurrent.Outcome::Success(()))
+    // window timer for [1, 2] + producer parked before element 3
+    stream_await_waiters(tc, 2)
+    assert_eq(batch_times.length(), 0)
+    ignore(tc.adjust(50L))
+    stream_wait_until("window flush of [1, 2]", () => batch_times.length() == 1)
+    // only the parked producer is left; release it
+    stream_await_waiters(tc, 1)
+    ignore(tc.adjust(170L))
+    stream_wait_until("grouped_within to finish", () => out.val is Some(_))
+  })
+  assert_eq(out.val, Some(@Concurrent.Outcome::Success(())))
   assert_eq(batch_times.length(), 2)
-  assert_eq(batch_times[0].0, [1, 2])
-  assert_eq(batch_times[1].0, [3, 4, 5])
-  assert_true(batch_times[0].1 >= 30L && batch_times[0].1 < 180L)
+  // [1, 2] was flushed by the timer exactly at the window, before element 3
+  assert_eq(batch_times[0], ([1, 2], 50L))
+  // [3, 4, 5] filled up and flushed without waiting for another window
+  assert_eq(batch_times[1], ([3, 4, 5], 220L))
 
-  // Part B: full batch flushes IMMEDIATELY without waiting for a 500ms window
+  // Part B: full batch flushes IMMEDIATELY without waiting for the 500ms window.
+  // Virtual time is never advanced, so waiting on the window would hang (caught
+  // by the generous wall-clock guard) instead of passing.
+  let tc2 = @Concurrent.TestClock::new(start_ms=0L)
+  let clock2 = @Async.AsyncClock::from_test_clock(tc2)
   let fast_then_stall : @Stream.Stream[Int32, String] = @Stream.Stream::from_view(
     [10, 20, 30][:],
   ).concat(
     @Stream.Stream::unfold_async(0, _ => {
-      @async.sleep(500)
+      ignore(@Async.sleep(500, clock=clock2))
       @Concurrent.Outcome::Success(None)
     }),
   )
-  let t1 = @async.now()
-  let first_batch = fast_then_stall.grouped_within(3, 500).take(1).run_collect()
-  let full_elapsed = @async.now() - t1
+  let first_batch = @async.with_timeout(10_000, () => {
+    fast_then_stall
+    .grouped_within_with_clock(3, 500, clock=clock2)
+    .take(1)
+    .run_collect()
+  })
   assert_eq(first_batch, @Concurrent.Outcome::Success([[10, 20, 30]]))
-  assert_true(full_elapsed < 200L)
+  assert_eq(tc2.now_ms(), 0L)
 }
 
 ///|
 async test "debounce suppresses rapid bursts and emits settled values" {
-  // Burst 1, 2, 3 spaced 10ms apart; quiet 80ms -> emits 3; then 4, 5 spaced 10ms -> stream ends -> emits 5
+  // Burst 1, 2, 3 spaced 10ms apart; quiet 400ms -> emits 3; then 4, 5 spaced 10ms -> stream ends -> emits 5
+  // (wide margins around the 150ms debounce window keep this stable on a loaded machine)
   let src : @Stream.Stream[Int32, String] = @Stream.Stream::unfold_async(0, s => {
     match s {
       0 => @Concurrent.Outcome::Success(Some((1, 1)))
@@ -399,7 +436,7 @@ async test "debounce suppresses rapid bursts and emits settled values" {
         @Concurrent.Outcome::Success(Some((3, 3)))
       }
       3 => {
-        @async.sleep(80)
+        @async.sleep(400)
         @Concurrent.Outcome::Success(Some((4, 4)))
       }
       4 => {
@@ -409,7 +446,7 @@ async test "debounce suppresses rapid bursts and emits settled values" {
       _ => @Concurrent.Outcome::Success(None)
     }
   })
-  let out = src.debounce(40).run_collect()
+  let out = src.debounce(150).run_collect()
   assert_eq(out, @Concurrent.Outcome::Success([3, 5]))
 }
 
@@ -694,7 +731,7 @@ async test "merge_all failure cancels sibling producers and map_async + take can
         if n <= 2 {
           @async.sleep(5)
         } else {
-          @async.sleep(400)
+          @async.sleep(60_000)
         }
         @Concurrent.Outcome::Success(n)
       },
@@ -731,7 +768,7 @@ async test "merge_all failure cancels sibling producers and map_async + take can
           @async.sleep(15)
           @Concurrent.Outcome::Failure("worker-boom")
         } else {
-          @async.sleep(200)
+          @async.sleep(60_000)
           @Concurrent.Outcome::Success(n)
         }
       },
@@ -795,7 +832,9 @@ async test "bridges: from_queue, to_queue, from_backpressure_pubsub, to_pubsub, 
         .take(3)
         .run_collect()
     })
-    @async.sleep(5)
+    stream_wait_until("from_backpressure_pubsub to subscribe", () => {
+      ps.subscriber_count() == 1
+    })
     let pub_res : @Concurrent.Outcome[Unit, String] = @Stream.Stream::from_view(
       [10, 20, 30][:],
     ).to_pubsub(ps)
@@ -815,7 +854,9 @@ async test "bridges: from_queue, to_queue, from_backpressure_pubsub, to_pubsub, 
         .take(3)
         .run_collect()
     })
-    @async.sleep(5)
+    stream_wait_until("from_subscription_ref to subscribe", () => {
+      sref.subscriber_count() == 1
+    })
     ignore(sref.set_async(200))
     ignore(sref.set_async(300))
     ignore(watcher.wait())
@@ -970,7 +1011,7 @@ async test "concurrency: flat_map_concurrent, merge_with, interleave_with, race"
   // race: fast wins and slow loser is cancelled immediately
   let loser_cleaned : Ref[Bool] = { val: false, }
   let slow : @Stream.Stream[String, String] = @Stream.Stream::from_async(() => {
-    @async.sleep(300)
+    @async.sleep(60_000)
     @Concurrent.Outcome::Success("slow")
   }).ensuring(() => loser_cleaned.val = true)
   let fast : @Stream.Stream[String, String] = @Stream.Stream::from_async(() => {
@@ -1232,43 +1273,56 @@ async test "buffering, chunking, windowing, zipping, and stateful combinators" {
 
 ///|
 async test "time, interruption, retry, schedule, error combinators, transduce, aggregate_within" {
-  // timeout (ends cleanly on idle), timeout_fail, timeout_to
-  let slow_stream : @Stream.Stream[Int32, String] = @Stream.Stream::unfold_async(
+  // timeout (ends cleanly on idle), timeout_fail, timeout_to: the idle timer
+  // and the slow producer both run on a TestClock (see stream_run_idle_timeout)
+  let to_clean = stream_run_idle_timeout((s, clock) => s.timeout(20, clock~))
+  assert_eq(to_clean, @Concurrent.Outcome::Success([1]))
+
+  let to_fail = stream_run_idle_timeout((s, clock) => {
+    s.timeout_fail(20, () => "idle-timeout", clock~)
+  })
+  assert_eq(to_fail, @Concurrent.Outcome::Failure("idle-timeout"))
+
+  let to_fb = stream_run_idle_timeout((s, clock) => {
+    s.timeout_to(20, @Stream.Stream::from_view([99, 100][:]), clock~)
+  })
+  assert_eq(to_fb, @Concurrent.Outcome::Success([1, 99, 100]))
+
+  // interrupt_when preempts slow pull immediately: element 2 is parked on a
+  // TestClock that is never advanced, so only the signal can end the stream
+  let iw_tc = @Concurrent.TestClock::new(start_ms=0L)
+  let iw_clock = @Async.AsyncClock::from_test_clock(iw_tc)
+  let parked_stream : @Stream.Stream[Int32, String] = @Stream.Stream::unfold_async(
     0,
     i => {
       if i == 0 {
         @Concurrent.Outcome::Success(Some((1, 1)))
       } else {
-        @async.sleep(200)
+        ignore(@Async.sleep(200, clock=iw_clock))
         @Concurrent.Outcome::Success(Some((2, 2)))
       }
     },
   )
-  let to_clean = slow_stream.timeout(20).run_collect()
-  assert_eq(to_clean, @Concurrent.Outcome::Success([1]))
-
-  let to_fail = slow_stream.timeout_fail(20, () => "idle-timeout").run_collect()
-  assert_eq(to_fail, @Concurrent.Outcome::Failure("idle-timeout"))
-
-  let to_fb = slow_stream
-    .timeout_to(20, @Stream.Stream::from_view([99, 100][:]))
-    .run_collect()
-  assert_eq(to_fb, @Concurrent.Outcome::Success([1, 99, 100]))
-
-  // interrupt_when preempts slow pull immediately
   let sig : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let first_seen : Ref[Bool] = { val: false, }
   let iw_res : Ref[@Concurrent.Outcome[Array[Int32], String]] = {
     val: @Concurrent.Outcome::Success([]),
   }
   @async.with_task_group(group => {
     let runner = group.spawn(() => {
-      iw_res.val = slow_stream.interrupt_when(sig).run_collect()
+      iw_res.val = parked_stream
+        .interrupt_when(sig)
+        .tap(_ => first_seen.val = true)
+        .run_collect()
     })
-    @async.sleep(15)
+    // signal once element 1 is delivered and the pull of element 2 is parked
+    stream_wait_until("element 1 to pass interrupt_when", () => first_seen.val)
+    stream_await_waiters(iw_tc, 1)
     ignore(sig.succeed(()))
     ignore(runner.wait())
   })
   assert_eq(iw_res.val, @Concurrent.Outcome::Success([1]))
+  assert_eq(iw_tc.now_ms(), 0L)
 
   // halt_when checks between pulls
   let halt_sig : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
@@ -1519,7 +1573,9 @@ async test "Sink combinators: succeed, fail, flat_map, zip, zip_concurrent, race
         .take(3)
         .run_collect()
     })
-    @async.sleep(5)
+    stream_wait_until("Sink::from_pubsub subscriber", () => {
+      ps.subscriber_count() == 1
+    })
     let ps_pub : @Concurrent.Outcome[Unit, String] = @Stream.Stream::from_view(
       [7, 8, 9][:],
     ).run(@Stream.Sink::from_pubsub(ps))
@@ -1698,4 +1754,68 @@ async test "Stream v0.4.0 combinators: paginate, sliding, dedupe, changes_by, th
   )
   assert_eq(few, @Concurrent.Outcome::Success(()))
   assert_eq(seen, [1, 2])
+}
+
+///|
+/// Poll `cond` until it holds instead of sleeping a fixed time and hoping it
+/// does; `deadline_ms` (wall clock) is only a hang guard.
+async fn stream_wait_until(
+  what : String,
+  cond : () -> Bool,
+  deadline_ms~ : Int64 = 10_000L,
+) -> Unit {
+  let start = @async.now()
+  while !cond() {
+    if @async.now() - start > deadline_ms {
+      fail("timed out waiting for \{what}")
+    }
+    @async.sleep(1)
+  }
+}
+
+///|
+/// Wait until `tc` has at least `n` registered waiters, then let any fiber that
+/// was already woken run, so the waiters counted are the ones actually blocked.
+async fn stream_await_waiters(tc : @Concurrent.TestClock, n : Int32) -> Unit {
+  stream_wait_until("\{n} TestClock waiter(s)", () => tc.pending_count() >= n)
+  for _ in 0..<16 {
+    @async.pause()
+  }
+  stream_wait_until("\{n} TestClock waiter(s)", () => tc.pending_count() >= n)
+}
+
+///|
+/// Run `build(slow)` to completion on a fresh TestClock, where `slow` emits 1 at
+/// once and then parks 200ms (virtual) before emitting 2; virtual time is advanced
+/// by exactly 20ms once both the idle timer and the parked producer are waiting.
+async fn stream_run_idle_timeout(
+  build : (@Stream.Stream[Int32, String], @Async.AsyncClock) -> @Stream.Stream[
+    Int32,
+    String,
+  ],
+) -> @Concurrent.Outcome[Array[Int32], String] {
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = @Async.AsyncClock::from_test_clock(tc)
+  let slow : @Stream.Stream[Int32, String] = @Stream.Stream::unfold_async(0, i => {
+    if i == 0 {
+      @Concurrent.Outcome::Success(Some((1, 1)))
+    } else {
+      ignore(@Async.sleep(200, clock~))
+      @Concurrent.Outcome::Success(Some((2, 2)))
+    }
+  })
+  let res : Ref[@Concurrent.Outcome[Array[Int32], String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => res.val = Some(build(slow, clock).run_collect()))
+    // idle timer (20ms) + producer parked for 200ms
+    stream_await_waiters(tc, 2)
+    ignore(tc.adjust(20L))
+    stream_wait_until("idle-timeout stream to finish", () => res.val is Some(_))
+  })
+  // the parked producer was never resumed: only the 20ms idle window elapsed
+  assert_eq(tc.now_ms(), 20L)
+  match res.val {
+    Some(o) => o
+    None => fail("idle-timeout stream produced no outcome")
+  }
 }

@@ -92,6 +92,13 @@ async fn live_truncate_path(path : String, length : Int64) -> Unit {
       description="length must not be negative",
     )
   }
+  if length > 0x7fffffffL {
+    raise PlatformError::bad_argument(
+      module_name="FileSystem",
+      method_name="truncate",
+      description="length exceeds the supported truncate size (2 GiB)",
+    )
+  }
   let existing = @fs.read_binary(path)
   let target = length.to_int()
   let out : Array[Byte] = Array(capacity=target)
@@ -129,9 +136,9 @@ fn live_fs_event_to_watch(ev : @fs.FsEvent) -> Array[WatchEvent] {
 pub fn FileSystem::live() -> FileSystem {
   FileSystem::make({
     access: (path, readable, writable) => {
-      if !@fs.exists(path) {
-        raise fs_not_found("access", path)
-      }
+      // `@fs.kind` (unlike `@fs.exists`) reports why a path is unreachable, so
+      // `access("file/child")` fails with ENOTDIR (`BadResource`) as in Effect.
+      ignore(@fs.kind(path, follow_symlink=true))
       if readable && !@fs.can_read(path) {
         raise PlatformError::system_error(
           PermissionDenied,
@@ -161,6 +168,26 @@ pub fn FileSystem::live() -> FileSystem {
       )
     },
     copy_file: (from_path, to_path) => {
+      // Check the source before creating the destination so a failed copy leaves no
+      // empty file behind, and treat copying a file onto itself as a no-op (libuv
+      // `copyfile`): opening the destination with O_TRUNC would otherwise empty it.
+      guard @fs.kind(from_path, follow_symlink=true) is Regular else {
+        raise PlatformError::system_error(
+          BadResource,
+          module_name="FileSystem",
+          method_name="copy_file",
+          description="source is not a regular file",
+          path_or_descriptor=from_path,
+        )
+      }
+      if @fs.exists(to_path) {
+        let same = (@fs.realpath(from_path) == @fs.realpath(to_path)) catch {
+          _ => false
+        }
+        if same {
+          return
+        }
+      }
       let src = @fs.open(from_path, mode=ReadOnly, create_mode=OpenExisting)
       defer src.close()
       let dst = @fs.open(to_path, mode=WriteOnly, create_mode=CreateOrTruncate)
@@ -227,6 +254,15 @@ pub fn FileSystem::live() -> FileSystem {
                 description="position must not be negative",
               )
             }
+            if !flag.can_read() {
+              raise PlatformError::system_error(
+                PermissionDenied,
+                module_name="FileSystem",
+                method_name="File.read",
+                description="file was not opened for reading",
+                path_or_descriptor=path,
+              )
+            }
             if len <= 0 {
               return b""
             }
@@ -253,14 +289,43 @@ pub fn FileSystem::live() -> FileSystem {
                 description="position must not be negative",
               )
             }
+            if !flag.can_write() {
+              raise PlatformError::system_error(
+                PermissionDenied,
+                module_name="FileSystem",
+                method_name="File.write",
+                description="file was not opened for writing",
+                path_or_descriptor=path,
+              )
+            }
             handle.at(pos).write(bytes[:])
             bytes.length()
           },
           append: bytes => {
+            if !flag.can_write() {
+              raise PlatformError::system_error(
+                PermissionDenied,
+                module_name="FileSystem",
+                method_name="File.write",
+                description="file was not opened for writing",
+                path_or_descriptor=path,
+              )
+            }
             handle.write(bytes[:])
             bytes.length()
           },
-          truncate: length => live_truncate_path(path, length),
+          truncate: length => {
+            if !flag.can_write() {
+              raise PlatformError::system_error(
+                PermissionDenied,
+                module_name="FileSystem",
+                method_name="File.truncate",
+                description="file was not opened for writing",
+                path_or_descriptor=path,
+              )
+            }
+            live_truncate_path(path, length)
+          },
           close: () => handle.close(),
         },
         path~,
@@ -282,7 +347,7 @@ pub fn FileSystem::live() -> FileSystem {
         }
         out.push({ name: entry.name, file_type: ft, })
       }
-      out.sort_by((a, b) => a.name.compare(b.name))
+      out.sort_by((a, b) => fs_compare_names(a.name, b.name))
       out
     },
     read_file: path => @fs.read_binary(path),

@@ -31,19 +31,47 @@ pub fn RequestId::to_string(self : RequestId) -> String {
 }
 
 ///|
-/// Encode this `RequestId` as a JSON number or string.
+/// Encode this `RequestId` as a JSON number or string. Numeric ids beyond
+/// 2^53 keep their exact decimal text so they round-trip without precision loss.
 pub fn RequestId::to_json(self : RequestId) -> Json {
   match self {
-    Numeric(n) => Json::number(n.to_double())
+    Numeric(n) =>
+      if n > max_safe_json_integer || n < -max_safe_json_integer {
+        Json::number(n.to_double(), repr=n.to_string())
+      } else {
+        Json::number(n.to_double())
+      }
     Text(s) => Json::string(s)
   }
 }
 
 ///|
-/// Decode a `RequestId` from a JSON number or string.
+/// 2^53 - 1: the largest integer a JSON (IEEE-754 double) number holds exactly.
+let max_safe_json_integer : Int64 = 9007199254740991L
+
+///|
+/// Decode a `RequestId` from a JSON string or an integral JSON number.
+/// Fractional, non-finite, or out-of-`Int64`-range numbers are rejected rather
+/// than truncated, so two distinct wire ids can never collide.
 pub fn RequestId::from_json(json : Json) -> Result[RequestId, String] {
   match json {
-    Number(n, ..) => Ok(Numeric(n.to_int64()))
+    Number(n, repr~) => {
+      // Prefer the exact source text when the parser kept it (large integers).
+      if repr is Some(text) {
+        let exact : Int64? = Some(@string.parse_int64(text)) catch { _ => None }
+        if exact is Some(v) {
+          return Ok(Numeric(v))
+        }
+      }
+      // [-2^63, 2^63) as doubles; NaN fails every comparison.
+      if n >= -9223372036854775808.0 &&
+        n < 9223372036854775808.0 &&
+        n == n.floor() {
+        Ok(Numeric(n.to_int64()))
+      } else {
+        Err("RequestId number must be an integer within Int64 range")
+      }
+    }
     String(s) => Ok(Text(s))
     _ => Err("RequestId must be a JSON string or number")
   }

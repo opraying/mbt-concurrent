@@ -1151,12 +1151,17 @@ pub fn[A, B, E] Task::schedule_from(
       match step(input) {
         Done(out) => return @Concurrent.Exit::succeed(out)
         Continue(delay, _interim) => {
-          if !delay.is_zero() {
-            if !clock.sleep(delay) {
-              return @Concurrent.Exit::interrupt(
-                UserRequested("Task::schedule_from cancelled"),
-              )
-            }
+          // A zero (or negative) delay still yields, so a schedule of immediate
+          // recurrences over a synchronous task cannot starve the scheduler.
+          let resumed = if delay.is_zero() || delay.is_negative() {
+            yield_now()
+          } else {
+            clock.sleep(delay)
+          }
+          if !resumed {
+            return @Concurrent.Exit::interrupt(
+              UserRequested("Task::schedule_from cancelled"),
+            )
           }
           match self.run() {
             ExitSuccess(a) => input = a

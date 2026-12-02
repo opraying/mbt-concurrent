@@ -726,6 +726,11 @@ async fn[K, V, E] RequestResolver::wait_batch_window(
         @async.with_task_group(group => {
           group.spawn_bg(no_wait=true, () => {
             ignore(clk.sleep_ms(remaining_ms))
+            // `sleep_ms` returns early when cancelled; a cancelled leader must
+            // not flush the batch before its window has elapsed.
+            if @async.is_being_cancelled() {
+              return
+            }
             batch.flushed = true
             batch.flush_cond.broadcast()
           })
