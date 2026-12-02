@@ -518,3 +518,11 @@ async test "WebSocket engine: client and server roles talk through with_socket" 
   })
   assert_eq(got.val, ["one", "two", "three"])
 }
+
+///|
+async test "WebSocketConn::make_channel halts with the open error" {
+  let out = @Stream.Channel::never()
+    .pipe_to(@Net.WebSocketConn::make_channel("http://not-a-websocket"))
+    .run_collect()
+  assert_true(out is Failure(OpenError(_)))
+}

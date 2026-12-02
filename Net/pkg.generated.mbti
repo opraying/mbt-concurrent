@@ -939,6 +939,7 @@ pub fn WebSocketConn::close(Self) -> Unit
 pub async fn WebSocketConn::connect(String, headers? : ArrayView[(String, String)], scope? : @Async.AsyncScope, max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Concurrent.Outcome[Self, SocketError] noraise
 pub fn WebSocketConn::from_socket(Socket, @async.TaskGroup, role? : WebSocketRole, options? : WebSocketOptions, protocol? : String) -> Self
 pub fn WebSocketConn::is_closed(Self) -> Bool
+pub fn WebSocketConn::make_channel(String, headers? : ArrayView[(String, String)], max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit]
 pub fn WebSocketConn::pair(capacity? : Int32) -> (Self, Self)
 pub async fn WebSocketConn::ping(Self, payload? : BytesView) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub fn WebSocketConn::protocol(Self) -> String?

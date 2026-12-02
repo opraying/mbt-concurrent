@@ -233,7 +233,13 @@ async fn main {
     _ => false
   }
   let (sock_a, sock_b) = @Net.Socket::pair()
-  let net_ok = sock_a.write_string("ok").is_success() &&
+  let ws_codec_ok = @Net.WebSocketHandshake::accept_key(
+      "dGhlIHNhbXBsZSBub25jZQ==",
+    ) ==
+    "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" &&
+    @Net.WebSocketFrame::new(Text, b"hi").encode() == b"\x81\x02hi"
+  let net_ok = ws_codec_ok &&
+    sock_a.write_string("ok").is_success() &&
     sock_a.end().is_success() &&
     sock_b.read_string() == @Concurrent.Outcome::Success(Some("ok"))
   sock_a.close()

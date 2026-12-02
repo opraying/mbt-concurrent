@@ -336,6 +336,40 @@ pub async fn[A] WebSocketConn::with_connect(
 }
 
 ///|
+/// A bidirectional byte `@Stream.Channel` over a live WebSocket client
+/// connection to `url` (Effect `Socket.makeWebSocketChannel`): the connection
+/// opens when the channel starts (options as in `WebSocketConn::connect`),
+/// received text and binary messages are emitted as bytes, written chunks are
+/// sent as binary messages, and ending the input closes the connection with
+/// Close 1000. Opening failures halt the channel with the `SocketError`.
+pub fn WebSocketConn::make_channel(
+  url : String,
+  headers~ : ArrayView[(String, String)] = [],
+  max_message_size~ : Int32? = Some(WS_DEFAULT_MAX_MESSAGE_SIZE),
+  timeout? : @Concurrent.Duration,
+  trust~ : TlsTrust = SystemRoot,
+) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit] {
+  let headers = headers.to_owned()
+  @Stream.Channel::unwrap(async fn() {
+    match
+      WebSocketConn::connect(
+        url,
+        headers=headers[:],
+        max_message_size~,
+        timeout?,
+        trust~,
+      ) {
+      Success(conn) => Success(conn.to_socket().to_channel())
+      Failure(e) => Failure(e)
+      FailureWithCleanup(e, c) => FailureWithCleanup(e, c)
+      Interrupted(r) => Interrupted(r)
+      InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
+      Defect(d) => Defect(d)
+    }
+  })
+}
+
+///|
 /// Duration in whole milliseconds clamped to `1..=Int32::MAX` (`None` stays None).
 fn ws_duration_ms(d : @Concurrent.Duration?) -> Int32? {
   guard d is Some(duration) else { return None }

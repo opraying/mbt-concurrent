@@ -384,6 +384,24 @@ async test "Http/WebSocket live: upgrade_channel streams bytes both ways" {
 }
 
 ///|
+async test "Http/WebSocket live: WebSocketConn::make_channel receives until the server closes" {
+  let router = @Http.HttpRouter::empty().websocket("/push", async fn(ws, _req) {
+    ignore(ws.send_text("a"))
+    ignore(ws.send_bytes(b"b"))
+  })
+  ws_live(router, async fn(port) {
+    let out = @Stream.Channel::never()
+      .pipe_to(@Net.WebSocketConn::make_channel("ws://127.0.0.1:\{port}/push"))
+      .run_collect()
+    match out {
+      Success((chunks, _)) => assert_eq(chunks, [b"a", b"b"])
+      Failure(e) => fail(e.message())
+      _ => fail("make_channel was interrupted")
+    }
+  })
+}
+
+///|
 async test "Http/WebSocket live: 64 concurrent connections echo independently" {
   ws_live(ws_echo_router(), async fn(port) {
     let url = "ws://127.0.0.1:\{port}/echo"
