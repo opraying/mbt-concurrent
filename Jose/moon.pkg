@@ -1,0 +1,26 @@
+// Effect-v4-aligned JOSE package: JoseError, Jwk (parse, serialize, RFC 7638 thumbprints,
+// secret import and generation), Jwks (KeySet selection, local and remote cached key sets over
+// the Http client), Jws (compact and JSON serializations), Jwe (compact, symmetric key management
+// and AES-GCM / AES-CBC-HMAC content encryption) and Jwt (schema-typed claims with RFC 7519 and
+// RFC 8725 validation). Cryptography comes from the Crypto package (zero FFI, native+wasm+js).
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Crypto",
+  "opraying/concurrent/Encoding",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Schema",
+}
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)

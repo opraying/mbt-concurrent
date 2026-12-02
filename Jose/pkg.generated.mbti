@@ -1,0 +1,377 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Jose"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Crypto",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Schema",
+}
+
+// Values
+pub let default_max_pbes2_count : Int32
+
+pub let default_max_token_length : Int32
+
+pub let default_pbes2_count : Int32
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror JoseError {
+  JoseError(reason~ : JoseErrorReason)
+}
+pub fn JoseError::make(JoseErrorReason) -> Self
+pub fn JoseError::message(Self) -> String
+pub fn JoseError::output(Self, &Logger) -> Unit
+pub fn JoseError::reason(Self) -> JoseErrorReason
+pub fn JoseError::to_string(Self) -> String
+pub impl Show for JoseError
+
+pub(all) suberror JwtError {
+  Jose(JoseError)
+  Schema(@Schema.SchemaError)
+}
+pub fn JwtError::jose_reason(Self) -> JoseErrorReason?
+pub fn JwtError::message(Self) -> String
+pub fn JwtError::output(Self, &Logger) -> Unit
+pub fn JwtError::to_string(Self) -> String
+pub impl Show for JwtError
+
+// Types and methods
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum ClaimFailure {
+  Invalid
+  Missing
+  Mismatch
+  Expired
+  NotYetValid
+  TooOld
+  Future
+}
+pub fn ClaimFailure::name(Self) -> String
+pub fn ClaimFailure::output(Self, &Logger) -> Unit
+pub fn ClaimFailure::to_string(Self) -> String
+pub impl Show for ClaimFailure
+
+#derive(Eq, @debug.Debug)
+pub(all) enum JoseErrorReason {
+  InvalidToken(description~ : String)
+  InvalidKey(description~ : String)
+  CryptoFailed(description~ : String, module_name~ : String, method_name~ : String, reason~ : String)
+  InvalidArgument(description~ : String)
+  AlgorithmNotAllowed
+  SignatureVerificationFailed
+  DecryptionFailed
+  KeyNotFound
+  AmbiguousKey
+  KeySetUnavailable(description~ : String)
+  ClaimValidationFailed(claim~ : JwtClaim, reason~ : ClaimFailure)
+}
+pub fn JoseErrorReason::message(Self) -> String
+pub fn JoseErrorReason::output(Self, &Logger) -> Unit
+pub fn JoseErrorReason::tag(Self) -> String
+pub fn JoseErrorReason::to_string(Self) -> String
+pub impl Show for JoseErrorReason
+
+pub struct JoseHeader {
+  // private fields
+}
+pub fn JoseHeader::make(kid? : String, typ? : String, cty? : String, crit? : ArrayView[String], extra? : ArrayView[(String, @json.Json)]) -> Self
+
+pub(all) struct Jwe {
+}
+pub fn[T : JoseToken] Jwe::decrypt(T, JweKey, encryptions? : ArrayView[JweEncryption], critical? : ArrayView[String], max_length? : Int32, max_pbes2_count? : Int32) -> @Concurrent.Outcome[JweDecrypted, JoseError]
+pub fn[T : JoseToken] Jwe::decrypt_with(T, (JweProtectedHeader) -> @Concurrent.Outcome[JweKey, JoseError], encryptions? : ArrayView[JweEncryption], critical? : ArrayView[String], max_length? : Int32, max_pbes2_count? : Int32) -> @Concurrent.Outcome[JweDecrypted, JoseError]
+pub fn Jwe::encrypt(BytesView, JweKey, random~ : @Crypto.SecureRandom, encryption? : JweEncryption, header? : JoseHeader, pbes2_count? : Int32) -> @Concurrent.Outcome[@Config.Redacted[String], JoseError]
+
+pub struct JweDecrypted {
+  protected_header : JweProtectedHeader
+  plaintext : Bytes
+  key : JweKey
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum JweEncryption {
+  A128GCM
+  A256GCM
+  A128CbcHs256
+  A256CbcHs512
+}
+pub fn JweEncryption::all() -> Array[Self]
+pub fn JweEncryption::cek_length(Self) -> Int32
+pub fn JweEncryption::from_name(StringView) -> Self?
+pub fn JweEncryption::iv_length(Self) -> Int32
+pub fn JweEncryption::name(Self) -> String
+pub fn JweEncryption::output(Self, &Logger) -> Unit
+pub fn JweEncryption::tag_length(Self) -> Int32
+pub fn JweEncryption::to_string(Self) -> String
+pub impl Show for JweEncryption
+
+pub struct JweKey {
+  // private fields
+}
+pub fn JweKey::algorithm(Self) -> JweKeyAlgorithm
+pub fn JweKey::encryption(Self) -> JweEncryption?
+pub fn JweKey::from_password(@Config.Redacted[String], JweKeyAlgorithm, kid? : String) -> @Concurrent.Outcome[Self, JoseError]
+pub fn JweKey::kid(Self) -> String?
+pub fn JweKey::output(Self, &Logger) -> Unit
+pub fn JweKey::to_string(Self) -> String
+pub impl Show for JweKey
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum JweKeyAlgorithm {
+  Dir
+  A128KW
+  A256KW
+  A128GCMKW
+  A256GCMKW
+  Pbes2Hs256A128KW
+  Pbes2Hs512A256KW
+  RsaOaep
+  RsaOaep256
+  EcdhEs
+  EcdhEsA128KW
+  EcdhEsA256KW
+}
+pub fn JweKeyAlgorithm::all() -> Array[Self]
+pub fn JweKeyAlgorithm::from_name(StringView) -> Self?
+pub fn JweKeyAlgorithm::is_supported(Self) -> Bool
+pub fn JweKeyAlgorithm::kty(Self) -> String
+pub fn JweKeyAlgorithm::name(Self) -> String
+pub fn JweKeyAlgorithm::output(Self, &Logger) -> Unit
+pub fn JweKeyAlgorithm::to_string(Self) -> String
+pub impl Show for JweKeyAlgorithm
+
+pub struct JweProtectedHeader {
+  alg : JweKeyAlgorithm
+  enc : JweEncryption
+  kid : String?
+  typ : String?
+  cty : String?
+  crit : Array[String]
+  members : Map[String, @json.Json]
+}
+pub fn JweProtectedHeader::get(Self, String) -> @json.Json?
+
+#derive(Eq)
+pub struct Jwk {
+  // private fields
+}
+pub fn Jwk::alg(Self) -> String?
+pub fn Jwk::crv(Self) -> String?
+pub fn Jwk::from_json(@json.Json) -> @Concurrent.Outcome[Self, JoseError]
+pub fn Jwk::generate_encryption_secret(JweKeyAlgorithm, random~ : @Crypto.SecureRandom, encryption? : JweEncryption, kid? : String) -> @Concurrent.Outcome[@Config.Redacted[Self], JoseError]
+pub fn Jwk::generate_secret(JwsAlgorithm, random~ : @Crypto.SecureRandom, kid? : String) -> @Concurrent.Outcome[@Config.Redacted[Self], JoseError]
+pub fn Jwk::get(Self, String) -> @json.Json?
+pub fn Jwk::import_encryption_secret(@Config.Redacted[Self], JweKeyAlgorithm, encryption? : JweEncryption) -> @Concurrent.Outcome[JweKey, JoseError]
+pub fn Jwk::import_secret(@Config.Redacted[Self], JwsAlgorithm) -> @Concurrent.Outcome[JwsKey, JoseError]
+pub fn Jwk::is_private(Self) -> Bool
+pub fn Jwk::key_ops(Self) -> Array[String]?
+pub fn Jwk::kid(Self) -> String?
+pub fn Jwk::kty(Self) -> String
+pub fn Jwk::output(Self, &Logger) -> Unit
+pub fn Jwk::parse(StringView) -> @Concurrent.Outcome[Self, JoseError]
+pub fn Jwk::stringify(Self) -> String
+pub fn Jwk::thumbprint(Self, hash? : @Crypto.DigestAlgorithm) -> @Concurrent.Outcome[String, JoseError]
+pub fn Jwk::thumbprint_uri(Self, hash? : @Crypto.DigestAlgorithm) -> @Concurrent.Outcome[String, JoseError]
+pub fn Jwk::to_json(Self) -> @json.Json
+pub fn Jwk::to_public(Self) -> @Concurrent.Outcome[Self, JoseError]
+pub fn Jwk::to_string(Self) -> String
+pub fn Jwk::use_(Self) -> String?
+pub impl Show for Jwk
+
+pub struct JwkSelection {
+  algorithm : JwsAlgorithm
+  kid : String?
+  protected_header : JwsProtectedHeader?
+}
+pub fn JwkSelection::make(JwsAlgorithm, kid? : String, protected_header? : JwsProtectedHeader) -> Self
+
+pub struct Jwks {
+  // private fields
+}
+pub fn[E] Jwks::layer_local(KeySet) -> @Layer.Layer[E]
+pub fn Jwks::layer_remote(JwksRemoteOptions, clock? : @Async.AsyncClock) -> @Layer.Layer[JoseError]
+pub fn Jwks::make(async (JwkSelection) -> @Concurrent.Outcome[JwsKey, JoseError]) -> Self
+pub fn Jwks::make_local(KeySet) -> Self
+pub fn Jwks::make_remote(JwksRemoteOptions, @Http.HttpClient, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Self, JoseError]
+pub async fn Jwks::resolve(Self, JwkSelection) -> @Concurrent.Outcome[JwsKey, JoseError] noraise
+pub fn Jwks::tag() -> @Layer.ServiceTag[Self]
+
+pub struct JwksRemoteOptions {
+  // private fields
+}
+pub fn JwksRemoteOptions::make(String, time_to_live? : @Concurrent.Duration, cooldown? : @Concurrent.Duration, timeout? : @Concurrent.Duration, max_response_bytes? : Int32, max_keys? : Int32, filter? : (Map[String, @json.Json]) -> Bool) -> Self
+
+pub(all) struct Jws {
+}
+pub fn Jws::sign(BytesView, JwsKey, header? : JoseHeader) -> @Concurrent.Outcome[@Config.Redacted[String], JoseError]
+pub fn Jws::sign_flattened(BytesView, JwsKey, header? : JoseHeader, unprotected? : ArrayView[(String, @json.Json)]) -> @Concurrent.Outcome[@Config.Redacted[String], JoseError]
+pub fn Jws::sign_general(BytesView, ArrayView[JwsSigner]) -> @Concurrent.Outcome[@Config.Redacted[String], JoseError]
+pub fn[T : JoseToken] Jws::verify(T, JwsKey, critical? : ArrayView[String], max_length? : Int32) -> @Concurrent.Outcome[JwsVerified, JoseError]
+pub fn[T : JoseToken] Jws::verify_json(T, JwsKey, critical? : ArrayView[String], max_length? : Int32) -> @Concurrent.Outcome[JwsJsonVerified, JoseError]
+pub async fn[T : JoseToken] Jws::verify_with_key_set(T, Jwks, ArrayView[JwsAlgorithm], critical? : ArrayView[String], max_length? : Int32) -> @Concurrent.Outcome[JwsVerified, JoseError] noraise
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum JwsAlgorithm {
+  HS256
+  HS384
+  HS512
+  RS256
+  RS384
+  RS512
+  PS256
+  PS384
+  PS512
+  ES256
+  ES384
+  ES512
+  EdDSA
+  Unsecured
+}
+pub fn JwsAlgorithm::all() -> Array[Self]
+pub fn JwsAlgorithm::crv(Self) -> String?
+pub fn JwsAlgorithm::from_name(StringView) -> Self?
+pub fn JwsAlgorithm::is_asymmetric(Self) -> Bool
+pub fn JwsAlgorithm::is_supported(Self) -> Bool
+pub fn JwsAlgorithm::kty(Self) -> String?
+pub fn JwsAlgorithm::name(Self) -> String
+pub fn JwsAlgorithm::output(Self, &Logger) -> Unit
+pub fn JwsAlgorithm::to_string(Self) -> String
+pub impl Show for JwsAlgorithm
+
+pub struct JwsJsonVerified {
+  protected_header : JwsProtectedHeader
+  unprotected_header : Map[String, @json.Json]
+  payload : Bytes
+  key : JwsKey
+  signature_index : Int32
+}
+
+pub struct JwsKey {
+  // private fields
+}
+pub fn JwsKey::algorithm(Self) -> JwsAlgorithm
+pub fn JwsKey::can_sign(Self) -> Bool
+pub fn JwsKey::kid(Self) -> String?
+pub fn JwsKey::output(Self, &Logger) -> Unit
+pub fn JwsKey::to_string(Self) -> String
+pub fn JwsKey::unsecured() -> Self
+pub impl Show for JwsKey
+
+pub struct JwsProtectedHeader {
+  alg : JwsAlgorithm
+  kid : String?
+  typ : String?
+  cty : String?
+  crit : Array[String]
+  members : Map[String, @json.Json]
+}
+pub fn JwsProtectedHeader::get(Self, String) -> @json.Json?
+
+pub struct JwsSigner {
+  // private fields
+}
+pub fn JwsSigner::make(JwsKey, header? : JoseHeader, unprotected? : ArrayView[(String, @json.Json)]) -> Self
+
+pub struct JwsVerified {
+  protected_header : JwsProtectedHeader
+  payload : Bytes
+  key : JwsKey
+}
+
+pub(all) struct Jwt {
+}
+pub fn[T : JoseToken] Jwt::decode_unverified(T, critical? : ArrayView[String], max_length? : Int32) -> @Concurrent.Outcome[JwtUnverified, JoseError]
+pub fn[A, T : JoseToken] Jwt::decrypt(@Schema.Schema[A], T, JweKey, options? : JwtVerifyOptions, encryptions? : ArrayView[JweEncryption], max_pbes2_count? : Int32) -> @Concurrent.Outcome[JwtDecrypted[A], JwtError]
+pub fn[A, T : JoseToken] Jwt::decrypt_with(@Schema.Schema[A], T, (JweProtectedHeader) -> @Concurrent.Outcome[JweKey, JoseError], options? : JwtVerifyOptions, encryptions? : ArrayView[JweEncryption], max_pbes2_count? : Int32) -> @Concurrent.Outcome[JwtDecrypted[A], JwtError]
+pub fn[A] Jwt::encrypt(@Schema.Schema[A], A, JweKey, random~ : @Crypto.SecureRandom, encryption? : JweEncryption, header? : JoseHeader, pbes2_count? : Int32) -> @Concurrent.Outcome[@Config.Redacted[String], JwtError]
+pub fn[A] Jwt::sign(@Schema.Schema[A], A, JwsKey, header? : JoseHeader) -> @Concurrent.Outcome[@Config.Redacted[String], JwtError]
+pub fn[A, T : JoseToken] Jwt::verify(@Schema.Schema[A], T, JwsKey, options? : JwtVerifyOptions) -> @Concurrent.Outcome[JwtVerified[A], JwtError]
+pub async fn[A, T : JoseToken] Jwt::verify_with_key_set(@Schema.Schema[A], T, Jwks, ArrayView[JwsAlgorithm], options? : JwtVerifyOptions) -> @Concurrent.Outcome[JwtVerified[A], JwtError] noraise
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum JwtClaim {
+  Iss
+  Sub
+  Aud
+  Exp
+  Nbf
+  Iat
+  Jti
+  Typ
+}
+pub fn JwtClaim::name(Self) -> String
+pub fn JwtClaim::output(Self, &Logger) -> Unit
+pub fn JwtClaim::to_string(Self) -> String
+pub impl Show for JwtClaim
+
+pub struct JwtDecrypted[A] {
+  claims : A
+  registered_claims : RegisteredClaims
+  protected_header : JweProtectedHeader
+  key : JweKey
+}
+
+pub struct JwtUnverified {
+  protected_header : JwsProtectedHeader
+  claims : Map[String, @json.Json]
+}
+
+pub struct JwtVerified[A] {
+  claims : A
+  registered_claims : RegisteredClaims
+  protected_header : JwsProtectedHeader
+  key : JwsKey
+}
+
+pub struct JwtVerifyOptions {
+  // private fields
+}
+pub fn JwtVerifyOptions::make(issuer? : ArrayView[String], audience? : ArrayView[String], subject? : String, typ? : String, clock_tolerance? : @Concurrent.Duration, max_token_age? : @Concurrent.Duration, required_claims? : ArrayView[JwtClaim], critical? : ArrayView[String], max_length? : Int32, clock? : @Concurrent.Clock) -> Self
+
+pub struct KeySet {
+  // private fields
+}
+pub fn KeySet::from_json(@json.Json) -> @Concurrent.Outcome[Self, JoseError]
+pub fn KeySet::keys(Self) -> Array[Jwk]
+pub fn KeySet::make(ArrayView[Jwk]) -> @Concurrent.Outcome[Self, JoseError]
+pub fn KeySet::parse(StringView) -> @Concurrent.Outcome[Self, JoseError]
+pub fn KeySet::select(Self, JwkSelection) -> @Concurrent.Outcome[Jwk, JoseError]
+pub fn KeySet::stringify(Self) -> String
+pub fn KeySet::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub struct RegisteredClaims {
+  iss : String?
+  sub : String?
+  aud : Array[String]?
+  exp : Double?
+  nbf : Double?
+  iat : Double?
+  jti : String?
+}
+
+pub struct RemoteKeySet {
+  // private fields
+}
+pub fn RemoteKeySet::close(Self) -> Unit
+pub fn RemoteKeySet::fetch_count(Self) -> Int32
+pub fn RemoteKeySet::make(JwksRemoteOptions, @Http.HttpClient, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Self, JoseError]
+pub async fn RemoteKeySet::resolve(Self, JwkSelection) -> @Concurrent.Outcome[JwsKey, JoseError] noraise
+pub async fn RemoteKeySet::resolve_jwk(Self, JwkSelection) -> @Concurrent.Outcome[Jwk, JoseError] noraise
+pub fn RemoteKeySet::to_jwks(Self) -> Jwks
+
+// Type aliases
+
+// Traits
+pub trait JoseToken {
+  fn token_text(Self) -> String
+}
+pub impl JoseToken for String
+pub impl JoseToken for @Config.Redacted[String]
