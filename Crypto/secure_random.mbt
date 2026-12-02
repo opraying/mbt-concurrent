@@ -4,30 +4,54 @@
 let drbg_buffer_size : Int32 = 1024
 
 ///|
+/// Refills between reseeds of the system generator (64 KiB of output).
+let system_reseed_interval : Int32 = 64
+
+///|
 /// ChaCha20 fast-key-erasure generator (the construction behind OpenBSD
 /// `arc4random`): every refill runs ChaCha20 under the current key, immediately
 /// replaces the key with the first 32 keystream bytes and serves the rest. Served
 /// bytes are zeroed, so a later state compromise reveals nothing about earlier
-/// output.
+/// output. With a `reseed` source, fresh entropy is XORed into the key every
+/// `system_reseed_interval` refills.
 priv struct ChaChaDrbg {
   key : FixedArray[Byte]
   buf : FixedArray[Byte]
   mut pos : Int32
+  reseed : (() -> Bytes?)?
+  mut refills : Int32
 }
 
 ///|
-fn ChaChaDrbg::new(key : FixedArray[Byte]) -> ChaChaDrbg {
+fn ChaChaDrbg::new(
+  key : FixedArray[Byte],
+  reseed? : () -> Bytes?,
+) -> ChaChaDrbg {
   let k = FixedArray::make(32, b'\x00')
   key.blit_to(k, len=32)
   {
     key: k,
     buf: FixedArray::make(drbg_buffer_size, b'\x00'),
     pos: drbg_buffer_size,
+    reseed,
+    refills: 0,
   }
 }
 
 ///|
 fn ChaChaDrbg::refill(self : ChaChaDrbg) -> Unit {
+  if self.reseed is Some(source) {
+    self.refills += 1
+    if self.refills >= system_reseed_interval {
+      self.refills = 0
+      // A failed reseed keeps the current key, which is still secret.
+      if source() is Some(fresh) && fresh.length() == 32 {
+        for i in 0..<32 {
+          self.key[i] = self.key[i] ^ fresh[i]
+        }
+      }
+    }
+  }
   let zero_nonce = FixedArray::make(12, b'\x00')
   self.buf.fill(b'\x00')
   let stream = @crypto.ChaCha::chacha20(self.key, zero_nonce) catch {
@@ -73,9 +97,9 @@ priv struct UlidState {
 ///|
 /// Cryptographically secure random source (Effect `SecureRandom`).
 ///
-/// Construct one with `SecureRandom::from_seed` (a ChaCha20 DRBG keyed by at least
-/// 32 bytes of real entropy; `@Platform.secure_random_live()` does this from
-/// `/dev/urandom` on native), `SecureRandom::make` (any custom fill function), or
+/// Construct one with `SecureRandom::system` (the operating system's entropy; use
+/// this for real keys), `SecureRandom::from_seed` (a ChaCha20 DRBG keyed by at least
+/// 32 bytes of real entropy), `SecureRandom::make` (any custom fill function), or
 /// `SecureRandom::deterministic` (reproducible output for tests; never for secrets).
 /// `uuid_v7` and `ulid` read the wall-clock time from the `clock` supplied at
 /// construction.
@@ -124,6 +148,42 @@ pub fn SecureRandom::from_seed(
   }
   let drbg = ChaChaDrbg::new(key)
   key.fill(b'\x00')
+  Success(SecureRandom::make(out => drbg.fill(out), clock~))
+}
+
+///|
+/// The wall clock of the host (`@env.now`, Unix milliseconds).
+fn system_clock() -> @Concurrent.Clock {
+  { now_ms: () => @env.now().reinterpret_as_int64(), advance_ms: _ => (), }
+}
+
+///|
+/// The operating system's cryptographically secure random source (Effect
+/// `SecureRandom.layerWebCrypto`): a ChaCha20 fast-key-erasure DRBG keyed with 32
+/// bytes from `moonbitlang/core/env`'s `rand` (the runtime's OS entropy on native,
+/// `crypto.getRandomValues` on js, WASI `random_get` on wasm) and reseeded from it
+/// every 64 KiB, so draws stay synchronous and cheap. `uuid_v7` and `ulid` read
+/// `clock` (default: the host wall clock). Fails with `Unsupported` only where the
+/// target has no entropy source (`rand` returns `None`, as on wasm-gc).
+pub fn SecureRandom::system(
+  clock? : @Concurrent.Clock,
+) -> @Concurrent.Outcome[SecureRandom, CryptoError] {
+  guard @env.rand(32) is Some(seed) && seed.length() == 32 else {
+    return crypto_fail(
+      "SecureRandom",
+      "system",
+      Unsupported(
+        description="no operating-system entropy source is available on this target",
+      ),
+    )
+  }
+  let key = seed.to_fixedarray()
+  let drbg = ChaChaDrbg::new(key, reseed=() => @env.rand(32))
+  key.fill(b'\x00')
+  let clock = match clock {
+    Some(c) => c
+    None => system_clock()
+  }
   Success(SecureRandom::make(out => drbg.fill(out), clock~))
 }
 
