@@ -252,6 +252,7 @@ async fn send_live_response(
   http_method : HttpMethod,
   response : HttpServerResponse,
   close~ : Bool,
+  announce_keep_alive~ : Bool = false,
 ) -> Bool {
   let reason = response.status_text.unwrap_or(
     HttpStatus::reason_phrase(response.status),
@@ -260,6 +261,8 @@ async fn send_live_response(
   let with_close = (extra_headers : Map[@http.CaseInsensitiveString, String]) => {
     if close {
       extra_headers[@http.CaseInsensitiveString("connection")] = "close"
+    } else if announce_keep_alive {
+      extra_headers[@http.CaseInsensitiveString("connection")] = "keep-alive"
     }
     extra_headers
   }
@@ -348,6 +351,7 @@ async fn handle_live_connection_request(
   tcp : @socket.Tcp,
   max_body_size : Int64?,
   draining~ : () -> Bool = () => false,
+  http10~ : Bool = false,
 ) -> Bool {
   let headers = from_core_headers(req_hdr.headers)
   // RFC 9112 6.1 / 6.3: a message carrying both Transfer-Encoding and
@@ -377,7 +381,10 @@ async fn handle_live_connection_request(
       return true
     }
   }
-  let client_close = header_has_token(headers, "connection", "close")
+  // RFC 9112 9.3: an HTTP/1.0 connection persists only when the client asks
+  // for it with `Connection: keep-alive` (the response then confirms it).
+  let client_close = header_has_token(headers, "connection", "close") ||
+    (http10 && !header_has_token(headers, "connection", "keep-alive"))
   let body_consumed : Ref[Bool] = { val: false, }
   let continue_pending : Ref[Bool] = {
     val: header_has_token(headers, "expect", "100-continue"),
@@ -421,7 +428,13 @@ async fn handle_live_connection_request(
     !(body_unread && continue_pending.val) &&
     !header_has_token(response.headers, "connection", "close")
   response_started.val = true
-  if !send_live_response(conn, http_method, response, close=!keep_alive) {
+  if !send_live_response(
+      conn,
+      http_method,
+      response,
+      close=!keep_alive,
+      announce_keep_alive=http10,
+    ) {
     return false
   }
   if !keep_alive {
@@ -476,8 +489,9 @@ fn LiveLimits::from_options(options : HttpServerOptions) -> LiveLimits {
 ///|
 /// How the pre-read of a request head ended.
 priv enum LiveHeadScan {
-  /// The complete head (up to its empty line) is buffered.
-  Complete
+  /// The complete head (up to its empty line) is buffered; `true` when the
+  /// request line names HTTP/1.0 (persistent only on `Connection: keep-alive`).
+  Complete(Bool)
   /// The head is larger than `max_header_size`.
   TooLarge
   /// The head has more than `max_header_count` header fields.
@@ -499,6 +513,7 @@ async fn scan_live_request_head(
   // Bytes already scanned, and CRLF line ends seen in them.
   let mut pos = 0
   let mut lines = 0
+  let mut http10 = false
   for ;; {
     let view = tcp.peek_at_least(need)
     let avail = if view.length() < max_size { view.length() } else { max_size }
@@ -506,7 +521,10 @@ async fn scan_live_request_head(
     while i + 1 < avail {
       if view[i] == b'\r' && view[i + 1] == b'\n' {
         if i >= 2 && view[i - 2] == b'\r' && view[i - 1] == b'\n' {
-          return Complete
+          return Complete(http10)
+        }
+        if lines == 0 {
+          http10 = request_line_is_http10(view, i)
         }
         lines = lines + 1
         // `lines - 1` header fields so far: the first line is the request line.
@@ -524,6 +542,21 @@ async fn scan_live_request_head(
     }
     need = view.length() + 1
   }
+}
+
+///|
+/// Whether the request line ending at `end` (its CR) ends in `HTTP/1.0`.
+fn request_line_is_http10(view : BytesView, end : Int32) -> Bool {
+  let tag = b"HTTP/1.0"
+  if end < tag.length() {
+    return false
+  }
+  for k in 0..<tag.length() {
+    if view[end - tag.length() + k] != tag[k] {
+      return false
+    }
+  }
+  true
 }
 
 ///|
@@ -562,7 +595,8 @@ async fn read_live_request_head(
   tcp : @socket.Tcp,
   limits : LiveLimits,
   first~ : Bool,
-) -> @http.RequestHeader? {
+) -> (@http.RequestHeader, Bool)? {
+  let mut http10 = false
   let started : Ref[Bool] = { val: false, }
   let wait_first_byte = async fn() {
     // Drop whatever the handler left of the previous body (no-op otherwise).
@@ -610,10 +644,10 @@ async fn read_live_request_head(
       live_linger_drain(tcp)
       return None
     }
-    Some(Some(Complete)) => ()
+    Some(Some(Complete(v))) => http10 = v
   }
   // The whole head is buffered: parsing it does not wait on the network.
-  Some(conn.read_request()) catch {
+  Some((conn.read_request(), http10)) catch {
     @io.ReaderError::_ => None
     @http.HttpProtocolError::HttpVersionNotSupported(_) => {
       reject_live_request(conn, 505)
@@ -695,7 +729,7 @@ async fn serve_live_connection(
     let head = read_live_request_head(conn, tcp, limits, first~)
     first = false
     state.idle.remove(id)
-    guard head is Some(req_hdr) else { break }
+    guard head is Some((req_hdr, http10)) else { break }
     let keep = handle_live_connection_request(
       app,
       req_hdr,
@@ -703,6 +737,7 @@ async fn serve_live_connection(
       tcp,
       limits.max_body_size,
       draining=() => state.draining,
+      http10~,
     )
     if !keep {
       break
