@@ -129,15 +129,35 @@ key there is no queue: a writer whose backoff has grown keeps losing to
 newcomers polling at 1 ms, so a few requests wait hundreds of milliseconds,
 and the polling itself adds file-system round trips.
 
-Fix (in the example, `TodoStore::next_id`): a FIFO in-process `@async.Mutex`
-around the id allocation, so fibers of one process queue instead of polling
-the lock file; the lock file still protects against other processes (`todo
-seed` next to a running server). Throughput doubled and p99 fell from about
-200 ms to about 20 ms. The same pattern applies to any hot key.
+Fix, first in the example (a FIFO `@async.Mutex` around `TodoStore::next_id`),
+now in the store itself (`Platform/kv_file_system.mbt`), so every user gets
+it and the example no longer needs its own mutex:
 
-Not changed: the store's lock protocol itself (`Platform`, outside the scope
-of this change). A per-key in-process wait queue inside
-`layer_kv_file_system` would give every user of the store this behaviour.
+- writers of one key in one process queue on an in-process per-key FIFO
+  mutex before the lock file, so only other processes ever poll it;
+- `modify_atomic` runs as one locked read-modify-write
+  (`KeyValueStore::custom(modify_atomic=...)`) instead of a compare-and-set
+  retry loop, whose lost races also backed off and starved.
+
+The lock-file protocol between processes is unchanged.
+
+`MBT_KV_BENCH=1 moon test Platform/kv_hot_key_bench_live_test.mbt --target
+native --release` (800 `modify_atomic` of one key, N fibers, one process):
+
+| fibers | before ops/s | before p99 ms | before max ms | after ops/s | after p99 ms | after max ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1275 | 2 | 13 | 1975 | 1 | 1 |
+| 4 | 1212 | 74 | 141 | 2105 | 4 | 6 |
+| 16 | 1010 | 186 | 517 | 2162 | 10 | 11 |
+| 64 | 709 | 726 | 997 | 2115 | 33 | 34 |
+
+`DURATION=3 ./scripts/bench-http.sh`, `POST /todos` with the example's mutex
+removed (a loaded machine, so compare rows only with each other):
+
+| build | conns | req/s | p50 ms | p99 ms | max ms |
+|---|---:|---:|---:|---:|---:|
+| store before | 16 | 280 | 27.66 | 538.88 | 774.08 |
+| store after | 16 | 1500 | 10.35 | 19.73 | 38.52 |
 
 ## Other observations
 

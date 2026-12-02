@@ -22,8 +22,6 @@ pub struct TodoStore {
   priv kv : @Persistence.KeyValueStore
   priv todos : @Persistence.TypedKeyValueStore[Todo]
   priv clock : @Async.AsyncClock
-  /// Serialises id allocation inside this process (see `next_id`).
-  priv id_lock : @async.Mutex
 }
 
 ///|
@@ -36,7 +34,6 @@ pub fn TodoStore::make(
     kv,
     todos: kv.prefix_view(todo_prefix).to_schema_store(Todo::schema()),
     clock: clock.unwrap_or(@Async.AsyncClock::live()),
-    id_lock: @async.Mutex(),
   }
 }
 
@@ -200,16 +197,12 @@ pub async fn TodoStore::migrate(
 /// Allocate the next todo id (atomic across fibers and processes).
 ///
 /// Every create updates the same `meta.next_id` key. The file-system store
-/// guards a key with a lock file that waiters poll with backoff, so N
-/// concurrent creates in one process would poll each other's lock, and the
-/// unlucky ones wait for hundreds of milliseconds (docs/PERFORMANCE.md). A
-/// FIFO in-process mutex queues them instead; the lock file still guards
-/// against other processes (`todo seed` next to a running server).
+/// queues writers of one key in this process (FIFO) and runs `modify_atomic`
+/// under the key's lock; its lock file guards against other processes
+/// (`todo seed` next to a running server).
 async fn TodoStore::next_id(
   self : TodoStore,
 ) -> @Concurrent.Outcome[Int32, TodoError] noraise {
-  self.id_lock.acquire()
-  defer self.id_lock.release()
   lift(
     "next_id",
     self.kv.modify_atomic(meta_next_id, cur => {

@@ -23,7 +23,7 @@ pub async fn KeyValueStore::clear_prefix(Self, String) -> @Concurrent.Outcome[Un
 pub async fn KeyValueStore::compare_and_set(Self, String, expected~ : String?, new_value~ : String?) -> @Concurrent.Outcome[Bool, StoreError] noraise
 pub async fn KeyValueStore::compare_and_set_bytes(Self, String, expected~ : Bytes?, new_value~ : Bytes?) -> @Concurrent.Outcome[Bool, StoreError] noraise
 #alias(make)
-pub fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[Bool, StoreError]) -> Self
+pub fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[Bool, StoreError], modify_atomic? : async (String, (Bytes?) -> Bytes?) -> @Concurrent.Outcome[Bytes?, StoreError]) -> Self
 pub async fn KeyValueStore::export_json(Self) -> @Concurrent.Outcome[String, StoreError] noraise
 #alias(to_typed_store)
 pub fn[A] KeyValueStore::for_codec(Self, encode~ : (A) -> String, decode~ : (String) -> Result[A, String]) -> TypedKeyValueStore[A]

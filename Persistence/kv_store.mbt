@@ -51,6 +51,11 @@ pub struct KeyValueStore {
     StoreError,
   ]
   priv atomic_cas : Bool
+  // a backend's own locked read-modify-write; replaces the CAS retry loop
+  priv modify_fn : (async (String, (Bytes?) -> Bytes?) -> @Concurrent.Outcome[
+    Bytes?,
+    StoreError,
+  ])?
 }
 
 ///|
@@ -148,6 +153,7 @@ pub fn KeyValueStore::memory() -> KeyValueStore {
       @Concurrent.Outcome::Success(true)
     },
     atomic_cas: true,
+    modify_fn: None,
   }
 }
 
@@ -161,6 +167,14 @@ pub fn KeyValueStore::memory() -> KeyValueStore {
 /// `UPDATE ... WHERE value = ?` or a Redis script). When it is omitted, the store
 /// falls back to a read-compare-write sequence that is **not atomic**, and
 /// `supports_atomic_compare_and_set()` returns `false`.
+///
+/// `modify_atomic(key, f)`, when given, is the backend's own atomic
+/// read-modify-write: it applies `f` exactly once to the current value under
+/// exclusive access to `key`, stores `Some(b)` (`None` removes the key; a
+/// result equal to the current value writes nothing) and returns the committed
+/// value. `modify_atomic`/`modify_bytes_atomic` then use it instead of the
+/// compare-and-set retry loop, so concurrent writers of a hot key queue for the
+/// key instead of retrying lost races.
 #alias(make)
 pub fn KeyValueStore::custom(
   get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError],
@@ -170,6 +184,10 @@ pub fn KeyValueStore::custom(
   clear~ : async () -> @Concurrent.Outcome[Unit, StoreError],
   compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[
     Bool,
+    StoreError,
+  ],
+  modify_atomic? : async (String, (Bytes?) -> Bytes?) -> @Concurrent.Outcome[
+    Bytes?,
     StoreError,
   ],
 ) -> KeyValueStore {
@@ -185,6 +203,7 @@ pub fn KeyValueStore::custom(
     clear_fn: clear,
     cas_fn,
     atomic_cas,
+    modify_fn: modify_atomic,
   }
 }
 
@@ -264,13 +283,18 @@ const KV_DEFAULT_CAS_ATTEMPTS : Int32 = 100
 /// key), and commit only if the value is still `current`, retrying otherwise. `f` may
 /// therefore run several times and must be pure. Returns the committed value, or
 /// `Failure(Conflict(_))` after `max_attempts` lost races (default 100, minimum 1).
-/// Linearizable when `supports_atomic_compare_and_set()` is `true`.
+/// Linearizable when `supports_atomic_compare_and_set()` is `true`. A backend
+/// with its own locked read-modify-write (`custom(modify_atomic=...)`, such as
+/// the file-system store) runs `f` once under the key's lock instead.
 pub async fn KeyValueStore::modify_bytes_atomic(
   self : KeyValueStore,
   key : String,
   f : (Bytes?) -> Bytes?,
   max_attempts~ : Int32 = KV_DEFAULT_CAS_ATTEMPTS,
 ) -> @Concurrent.Outcome[Bytes?, StoreError] noraise {
+  if self.modify_fn is Some(m) {
+    return run_store_op("KeyValueStore::modify_bytes_atomic", () => m(key, f))
+  }
   let attempts = if max_attempts < 1 { 1 } else { max_attempts }
   for attempt in 0..<attempts {
     let current = match self.get_bytes(key) {
@@ -628,6 +652,10 @@ pub fn KeyValueStore::prefix_view(
       parent.compare_and_set_bytes(prefix + key, expected~, new_value~)
     },
     atomic_cas: parent.atomic_cas,
+    modify_fn: match parent.modify_fn {
+      Some(m) => Some(async fn(key, f) { m(prefix + key, f) })
+      None => None
+    },
   }
 }
 

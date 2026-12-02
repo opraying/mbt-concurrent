@@ -298,6 +298,42 @@ async fn kv_lock_release(
 }
 
 ///|
+/// In-process FIFO queue in front of one lock file. Writers of a key in this
+/// process wait here in arrival order instead of polling the lock file with
+/// backoff, so only writers in other processes ever contend on the file.
+priv struct KvKeyGate {
+  mutex : @async.Mutex
+  mut users : Int32
+}
+
+///|
+/// Gates by `directory` and lock-file name; an entry lives while some writer
+/// of this process uses it, so the map holds only keys being written.
+let kv_key_gates : Map[String, KvKeyGate] = Map([])
+
+///|
+fn kv_gate_enter(id : String) -> KvKeyGate {
+  let gate = match kv_key_gates.get(id) {
+    Some(g) => g
+    None => {
+      let g : KvKeyGate = { mutex: @async.Mutex(), users: 0, }
+      kv_key_gates[id] = g
+      g
+    }
+  }
+  gate.users = gate.users + 1
+  gate
+}
+
+///|
+fn kv_gate_leave(id : String, gate : KvKeyGate) -> Unit {
+  gate.users = gate.users - 1
+  if gate.users <= 0 {
+    kv_key_gates.remove(id)
+  }
+}
+
+///|
 /// Run `body` holding the lock of `encoded`, with a fresh temporary file holding
 /// `staged` (the value to commit, if any). `body` receives the temporary path, a flag
 /// to set once the temporary file was renamed into place, and an ownership check to
@@ -331,7 +367,20 @@ async fn[A] kv_with_key_lock(
     _ => ()
   })
   let token = @utf8.encode(Path::posix().basename(tmp))
-  let lock_path = fs_join(ctx.directory, kv_lock_name(encoded))
+  let lock_name = kv_lock_name(encoded)
+  let lock_path = fs_join(ctx.directory, lock_name)
+  // Queue behind the other writers of this key in this process first; the lock
+  // file below then only arbitrates between processes.
+  let gate_id = ctx.directory + "\u{0}" + lock_name
+  let gate = kv_gate_enter(gate_id)
+  defer kv_gate_leave(gate_id, gate)
+  let entered : Unit? = @async.handle_cancellation(() => gate.mutex.acquire()) catch {
+    _ => None
+  }
+  if entered is None {
+    return Interrupted(UserRequested("KeyValueStore lock wait cancelled"))
+  }
+  defer gate.mutex.release()
   match kv_lock_acquire(ctx, lock_path, token, key) {
     Success(_) => ()
     other => return other.map(_ => panic())
@@ -377,6 +426,57 @@ async fn kv_locked_remove(
 }
 
 ///|
+/// Read-modify-write of the key file `target` while holding its lock: `f` runs
+/// once on the committed value; an unchanged result writes nothing.
+async fn kv_locked_modify(
+  ctx : KvFsCtx,
+  key : String,
+  encoded : String,
+  target : String,
+  f : (Bytes?) -> Bytes?,
+) -> @Concurrent.Outcome[Bytes?, @Persistence.StoreError] noraise {
+  kv_with_key_lock(ctx, key, encoded, b"", (tmp, committed, check) => {
+    let current = match kv_read_target(ctx, target) {
+      Success(v) => v
+      other => return other
+    }
+    let next = f(current)
+    if next == current {
+      return Success(current)
+    }
+    match next {
+      Some(bytes) => {
+        match ctx.fs.write_file(tmp, bytes[:]) {
+          Success(_) => ()
+          other => return kv_map_fs_outcome(other.map(_ => next))
+        }
+        match check() {
+          Success(_) => ()
+          other => return other.map(_ => next)
+        }
+        match ctx.fs.rename(tmp, target) {
+          Success(_) => {
+            committed.val = true
+            Success(next)
+          }
+          other => kv_map_fs_outcome(other.map(_ => next))
+        }
+      }
+      None => {
+        match check() {
+          Success(_) => ()
+          other => return other.map(_ => next)
+        }
+        match ctx.fs.remove(target, force=true) {
+          Success(_) => Success(None)
+          other => kv_map_fs_outcome(other.map(_ => next))
+        }
+      }
+    }
+  })
+}
+
+///|
 /// Build a crash-safe, file-system backed `@Persistence.KeyValueStore` storing each key
 /// as a percent-encoded file inside `directory`. Works identically over
 /// `FileSystem::live()` and `FileSystem::memory()`.
@@ -392,6 +492,12 @@ async fn kv_locked_remove(
 ///   `@Resilience.PersistedRateLimiter`, `@Resilience.PersistedCircuitBreaker`) is
 ///   atomic across fibers, store instances and processes sharing `directory`.
 ///   `supports_atomic_compare_and_set()` is `true`. `get` and `keys` take no lock.
+/// - **Hot keys**: writers of one key in the same process first queue in FIFO
+///   order on an in-process per-key mutex, so only writers in other processes
+///   ever wait on (and poll) the lock file. `modify_atomic` reads, applies its
+///   function once and writes under the key's lock instead of retrying a
+///   compare-and-set, so concurrent updates of a counter neither starve nor
+///   fail with `Conflict`.
 /// - **Stale locks**: a lock whose content stays unchanged for `stale_lock_timeout`
 ///   (default 10 s) of a waiter's monotonic clock is presumed abandoned by a crashed
 ///   process and broken. Mutual exclusion therefore holds as long as no writer stays
@@ -552,6 +658,13 @@ pub async fn key_value_store_file_system(
             }
         }
       })
+    },
+    modify_atomic=(key, f) => {
+      let encoded = match kv_encode_key(key) {
+        Ok(k) => k
+        Err(e) => return Failure(e)
+      }
+      kv_locked_modify(ctx, key, encoded, fs_join(directory, encoded), f)
     },
   )
   Success(store)

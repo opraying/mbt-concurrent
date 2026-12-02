@@ -76,12 +76,11 @@ test "bounded server options" {
 
 - [ ] **Migrations are explicit and idempotent** (`todo migrate`; the server
   refuses readiness until the store is current).
-- [ ] **Hot keys on the file-system `KeyValueStore`.** Writers of one key take
-  a lock file that waiters poll with backoff; many concurrent writers of the
-  same key (a counter, an id sequence) starve each other (p99 200 ms, max
-  0.7 s at 16 writers). Serialise them in-process first (`TodoStore::next_id`
-  uses a FIFO `@async.Mutex`; 2x throughput, p99 20 ms). The lock file
-  still protects against other processes.
+- [ ] **Hot keys on the file-system `KeyValueStore`.** Writers of one key in
+  one process queue in FIFO order and `modify_atomic` runs under the key's
+  lock, so a counter or id sequence stays fair (p99 about 10 ms at 16 writers
+  of one key). Writers in other processes still meet on the key's lock file,
+  which they poll with backoff: keep hot keys to one process where you can.
 
 ## Observability
 
