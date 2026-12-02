@@ -542,15 +542,15 @@ async fn cli_write_out(ctx : @Layer.Context, text : String) -> Unit noraise {
 }
 
 ///|
+/// Diagnostics go to standard error, as Effect's `Console.error`: the
+/// context's `Stdio`, else the process's own stderr (never the terminal's
+/// display or stdout, which belong to the program's normal output).
 async fn cli_write_err(ctx : @Layer.Context, text : String) -> Unit noraise {
-  match ctx.get(@Platform.Stdio::tag()) {
-    Some(stdio) => ignore(stdio.write_stderr("\{text}\n"[:]))
-    None =>
-      match ctx.get(@Platform.Terminal::tag()) {
-        Some(term) => ignore(term.display("\{text}\n"[:]))
-        None => println(text)
-      }
+  let stdio = match ctx.get(@Platform.Stdio::tag()) {
+    Some(s) => s
+    None => @Platform.Stdio::live()
   }
+  ignore(stdio.write_stderr("\{text}\n"[:]))
 }
 
 ///|

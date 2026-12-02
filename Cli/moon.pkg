@@ -23,5 +23,8 @@ supported_targets = "native+wasm+js"
 
 options(
   "allow-experimental-packages": [ "moonbitlang/core/async" ],
-  targets: { "cli_completions_live_test.mbt": [ "native" ] },
+  targets: {
+    "cli_completions_live_test.mbt": [ "native" ],
+    "cli_stderr_live_test.mbt": [ "native" ],
+  },
 )
