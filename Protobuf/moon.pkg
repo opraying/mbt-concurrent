@@ -1,0 +1,16 @@
+// Pure-MoonBit Effect-v4 protobuf: ProtobufReader, ProtobufWriter, ProtobufMessage,
+// ProtobufDescriptor (registry, resolved descriptors, editions) and descriptor.proto
+// (zero FFI, zero core/async, native+wasm+js).
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+}
+
+import {
+  "moonbitlang/core/bench",
+  "moonbitlang/core/double",
+  "opraying/concurrent/Concurrent",
+} for "test"
+
+supported_targets = "native+wasm+js"

@@ -1,0 +1,589 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Protobuf"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const MAX_FIELD_NUMBER : Int32 = 536870911
+
+pub fn descriptor_file() -> FileDescriptor
+
+pub fn descriptor_registry() -> ProtobufRegistry
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ProtobufDescriptorError {
+  ProtobufDescriptorError(message~ : String)
+}
+pub impl Show for ProtobufDescriptorError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror ProtobufMessageError {
+  ProtobufMessageError(message~ : String, path~ : Array[ProtobufPathSegment])
+}
+pub impl Show for ProtobufMessageError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror ProtobufReaderError {
+  ProtobufReaderError(message~ : String, offset~ : Int32)
+}
+pub impl Show for ProtobufReaderError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct DescriptorProto {
+  name : String?
+  field : Array[FieldDescriptorProto]
+  extension : Array[FieldDescriptorProto]
+  nested_type : Array[DescriptorProto]
+  enum_type : Array[EnumDescriptorProto]
+  extension_range : Array[ExtensionRange]
+  oneof_decl : Array[OneofDescriptorProto]
+  options : MessageOptions?
+  reserved_range : Array[ReservedRange]
+  reserved_name : Array[String]
+  unknown_fields : Bytes?
+}
+pub fn DescriptorProto::new(name? : String, field? : ArrayView[FieldDescriptorProto], extension? : ArrayView[FieldDescriptorProto], nested_type? : ArrayView[Self], enum_type? : ArrayView[EnumDescriptorProto], extension_range? : ArrayView[ExtensionRange], oneof_decl? : ArrayView[OneofDescriptorProto], options? : MessageOptions, reserved_range? : ArrayView[ReservedRange], reserved_name? : ArrayView[String], unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Edition {
+  Proto2
+  Proto3
+  Edition2023
+  Edition2024
+  Edition2026
+}
+pub impl Show for Edition
+
+pub struct EnumDescriptor {
+  type_name : String
+  name : String
+  file : FileDescriptor
+  parent : MessageDescriptor?
+  values : Array[EnumValueDescriptor]
+  open : Bool
+  proto : EnumDescriptorProto
+  // private fields
+}
+pub fn EnumDescriptor::value(Self, Int32) -> EnumValueDescriptor?
+pub impl Show for EnumDescriptor
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnumDescriptorProto {
+  name : String?
+  value : Array[EnumValueDescriptorProto]
+  options : EnumOptions?
+  reserved_range : Array[ReservedRange]
+  reserved_name : Array[String]
+  unknown_fields : Bytes?
+}
+pub fn EnumDescriptorProto::new(name? : String, value? : ArrayView[EnumValueDescriptorProto], options? : EnumOptions, reserved_range? : ArrayView[ReservedRange], reserved_name? : ArrayView[String], unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnumOptions {
+  allow_alias : Bool?
+  deprecated : Bool?
+  features : FeatureSet?
+  unknown_fields : Bytes?
+}
+pub fn EnumOptions::new(allow_alias? : Bool, deprecated? : Bool, features? : FeatureSet, unknown_fields? : Bytes) -> Self
+
+pub struct EnumValueDescriptor {
+  name : String
+  number : Int32
+  parent : EnumDescriptor
+  proto : EnumValueDescriptorProto
+}
+pub impl Show for EnumValueDescriptor
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnumValueDescriptorProto {
+  name : String?
+  number : Int32?
+  options : EnumValueOptions?
+  unknown_fields : Bytes?
+}
+pub fn EnumValueDescriptorProto::new(name? : String, number? : Int32, options? : EnumValueOptions, unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnumValueOptions {
+  deprecated : Bool?
+  features : FeatureSet?
+  unknown_fields : Bytes?
+}
+pub fn EnumValueOptions::new(deprecated? : Bool, features? : FeatureSet, unknown_fields? : Bytes) -> Self
+
+pub struct ExtensionDescriptor {
+  type_name : String
+  name : String
+  file : FileDescriptor
+  parent : MessageDescriptor?
+  extendee : MessageDescriptor
+  field : FieldDescriptor
+  proto : FieldDescriptorProto
+  // private fields
+}
+pub impl Show for ExtensionDescriptor
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ExtensionRange {
+  start : Int32?
+  end : Int32?
+  unknown_fields : Bytes?
+}
+pub fn ExtensionRange::new(start? : Int32, end? : Int32, unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FeatureSet {
+  field_presence : Int32?
+  enum_type : Int32?
+  repeated_field_encoding : Int32?
+  utf8_validation : Int32?
+  message_encoding : Int32?
+  json_format : Int32?
+  unknown_fields : Bytes?
+}
+pub fn FeatureSet::new(field_presence? : Int32, enum_type? : Int32, repeated_field_encoding? : Int32, utf8_validation? : Int32, message_encoding? : Int32, json_format? : Int32, unknown_fields? : Bytes) -> Self
+
+pub struct FieldDescriptor {
+  name : String
+  number : Int32
+  parent : MessageDescriptor
+  oneof : OneofDescriptor?
+  kind : FieldKind
+  value_type : ValueType
+  proto : FieldDescriptorProto
+}
+pub impl Show for FieldDescriptor
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FieldDescriptorProto {
+  name : String?
+  number : Int32?
+  label : FieldLabel?
+  type_ : FieldType?
+  type_name : String?
+  extendee : String?
+  default_value : String?
+  oneof_index : Int32?
+  json_name : String?
+  options : FieldOptions?
+  proto3_optional : Bool?
+  unknown_fields : Bytes?
+}
+pub fn FieldDescriptorProto::new(name? : String, number? : Int32, label? : FieldLabel, type_? : FieldType, type_name? : String, extendee? : String, default_value? : String, oneof_index? : Int32, json_name? : String, options? : FieldOptions, proto3_optional? : Bool, unknown_fields? : Bytes) -> Self
+
+pub(all) enum FieldKind {
+  Singular(Presence)
+  List(packed~ : Bool)
+  Map(key~ : ScalarValueType)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FieldLabel {
+  Optional
+  Required
+  Repeated
+}
+pub fn FieldLabel::from_int(Int32) -> Self?
+pub fn FieldLabel::to_int(Self) -> Int32
+pub impl Show for FieldLabel
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FieldOptions {
+  packed : Bool?
+  deprecated : Bool?
+  jstype : Int32?
+  features : FeatureSet?
+  unknown_fields : Bytes?
+}
+pub fn FieldOptions::new(packed? : Bool, deprecated? : Bool, jstype? : Int32, features? : FeatureSet, unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FieldType {
+  Double
+  Float
+  Int64
+  UInt64
+  Int32
+  Fixed64
+  Fixed32
+  Bool
+  String
+  Group
+  Message
+  Bytes
+  UInt32
+  Enum
+  SFixed32
+  SFixed64
+  SInt32
+  SInt64
+}
+pub fn FieldType::from_int(Int32) -> Self?
+pub fn FieldType::to_int(Self) -> Int32
+pub impl Show for FieldType
+
+pub struct FileDescriptor {
+  name : String
+  package_ : String
+  edition : Edition
+  dependencies : Array[FileDescriptor]
+  messages : Array[MessageDescriptor]
+  enums : Array[EnumDescriptor]
+  extensions : Array[ExtensionDescriptor]
+  services : Array[ServiceDescriptor]
+  proto : FileDescriptorProto
+}
+pub impl Show for FileDescriptor
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FileDescriptorProto {
+  name : String?
+  package_ : String?
+  dependency : Array[String]
+  public_dependency : Array[Int32]
+  weak_dependency : Array[Int32]
+  message_type : Array[DescriptorProto]
+  enum_type : Array[EnumDescriptorProto]
+  service : Array[ServiceDescriptorProto]
+  extension : Array[FieldDescriptorProto]
+  options : FileOptions?
+  syntax : String?
+  edition : Int32?
+  unknown_fields : Bytes?
+}
+pub fn FileDescriptorProto::decode(BytesView) -> Self raise ProtobufDescriptorError
+pub fn FileDescriptorProto::descriptor() -> MessageDescriptor
+pub fn FileDescriptorProto::encode(Self) -> Bytes raise ProtobufDescriptorError
+pub fn FileDescriptorProto::from_message(ProtobufMessage) -> Self raise ProtobufDescriptorError
+pub fn FileDescriptorProto::new(name? : String, package_? : String, dependency? : ArrayView[String], public_dependency? : ArrayView[Int32], weak_dependency? : ArrayView[Int32], message_type? : ArrayView[DescriptorProto], enum_type? : ArrayView[EnumDescriptorProto], service? : ArrayView[ServiceDescriptorProto], extension? : ArrayView[FieldDescriptorProto], options? : FileOptions, syntax? : String, edition? : Int32, unknown_fields? : Bytes) -> Self
+pub fn FileDescriptorProto::to_message(Self) -> ProtobufMessage raise ProtobufDescriptorError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FileDescriptorSet {
+  file : Array[FileDescriptorProto]
+  unknown_fields : Bytes?
+}
+pub fn FileDescriptorSet::decode(BytesView) -> Self raise ProtobufDescriptorError
+pub fn FileDescriptorSet::descriptor() -> MessageDescriptor
+pub fn FileDescriptorSet::encode(Self) -> Bytes raise ProtobufDescriptorError
+pub fn FileDescriptorSet::from_message(ProtobufMessage) -> Self raise ProtobufDescriptorError
+pub fn FileDescriptorSet::new(file? : ArrayView[FileDescriptorProto], unknown_fields? : Bytes) -> Self
+pub fn FileDescriptorSet::to_message(Self) -> ProtobufMessage raise ProtobufDescriptorError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FileOptions {
+  deprecated : Bool?
+  features : FeatureSet?
+  unknown_fields : Bytes?
+}
+pub fn FileOptions::new(deprecated? : Bool, features? : FeatureSet, unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Idempotency {
+  Unknown
+  NoSideEffects
+  Idempotent
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum JsType {
+  BigInt
+  Number
+  String
+}
+
+pub struct MessageDescriptor {
+  type_name : String
+  name : String
+  file : FileDescriptor
+  parent : MessageDescriptor?
+  fields : Array[FieldDescriptor]
+  oneofs : Array[OneofDescriptor]
+  messages : Array[MessageDescriptor]
+  enums : Array[EnumDescriptor]
+  extensions : Array[ExtensionDescriptor]
+  message_set_wire_format : Bool
+  proto : DescriptorProto
+  // private fields
+}
+pub fn MessageDescriptor::field(Self, String) -> FieldDescriptor?
+pub fn MessageDescriptor::field_by_number(Self, Int32) -> FieldDescriptor?
+pub impl Show for MessageDescriptor
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MessageOptions {
+  message_set_wire_format : Bool?
+  deprecated : Bool?
+  map_entry : Bool?
+  features : FeatureSet?
+  unknown_fields : Bytes?
+}
+pub fn MessageOptions::new(message_set_wire_format? : Bool, deprecated? : Bool, map_entry? : Bool, features? : FeatureSet, unknown_fields? : Bytes) -> Self
+
+pub struct MethodDescriptor {
+  name : String
+  parent : ServiceDescriptor
+  input : MessageDescriptor
+  output : MessageDescriptor
+  client_streaming : Bool
+  server_streaming : Bool
+  idempotency : Idempotency
+  proto : MethodDescriptorProto
+}
+pub impl Show for MethodDescriptor
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MethodDescriptorProto {
+  name : String?
+  input_type : String?
+  output_type : String?
+  options : MethodOptions?
+  client_streaming : Bool?
+  server_streaming : Bool?
+  unknown_fields : Bytes?
+}
+pub fn MethodDescriptorProto::new(name? : String, input_type? : String, output_type? : String, options? : MethodOptions, client_streaming? : Bool, server_streaming? : Bool, unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MethodOptions {
+  deprecated : Bool?
+  idempotency_level : Int32?
+  features : FeatureSet?
+  unknown_fields : Bytes?
+}
+pub fn MethodOptions::new(deprecated? : Bool, idempotency_level? : Int32, features? : FeatureSet, unknown_fields? : Bytes) -> Self
+
+pub struct OneofDescriptor {
+  name : String
+  parent : MessageDescriptor
+  fields : Array[FieldDescriptor]
+  proto : OneofDescriptorProto
+}
+pub impl Show for OneofDescriptor
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OneofDescriptorProto {
+  name : String?
+  options : OneofOptions?
+  unknown_fields : Bytes?
+}
+pub fn OneofDescriptorProto::new(name? : String, options? : OneofOptions, unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OneofOptions {
+  features : FeatureSet?
+  unknown_fields : Bytes?
+}
+pub fn OneofOptions::new(features? : FeatureSet, unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Presence {
+  Implicit
+  Explicit
+  Required
+}
+
+pub struct ProtobufMessage {
+  // private fields
+}
+pub fn ProtobufMessage::contains(Self, String) -> Bool
+pub fn ProtobufMessage::copy(Self) -> Self
+pub fn ProtobufMessage::decode(MessageDescriptor, BytesView, read_unknown_fields? : Bool, max_depth? : Int32) -> Self raise ProtobufMessageError
+pub fn ProtobufMessage::encode(Self, MessageDescriptor, write_unknown_fields? : Bool, max_depth? : Int32) -> Bytes raise ProtobufMessageError
+pub fn ProtobufMessage::get(Self, String) -> ProtobufValue?
+pub fn ProtobufMessage::get_extension(Self, ExtensionDescriptor) -> ProtobufValue? raise ProtobufMessageError
+pub fn ProtobufMessage::iter(Self) -> Iter2[String, ProtobufValue]
+pub fn ProtobufMessage::new() -> Self
+pub fn ProtobufMessage::of(ArrayView[(String, ProtobufValue)], unknown_fields? : Bytes) -> Self
+pub fn ProtobufMessage::remove(Self, String) -> Unit
+pub fn ProtobufMessage::set(Self, String, ProtobufValue) -> Unit
+pub fn ProtobufMessage::set_extension(Self, ExtensionDescriptor, ProtobufValue?) -> Self raise ProtobufMessageError
+pub fn ProtobufMessage::set_unknown_fields(Self, Bytes?) -> Unit
+pub fn ProtobufMessage::size(Self) -> Int32
+pub fn ProtobufMessage::unknown_fields(Self) -> Bytes?
+pub impl Eq for ProtobufMessage
+pub impl Show for ProtobufMessage
+pub impl @debug.Debug for ProtobufMessage
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ProtobufPathSegment {
+  Key(String)
+  Index(Int32)
+}
+
+pub struct ProtobufReader {
+  // private fields
+}
+pub fn ProtobufReader::bool(Self) -> Bool raise ProtobufReaderError
+pub fn ProtobufReader::bytes(Self) -> Bytes raise ProtobufReaderError
+pub fn ProtobufReader::bytes_view(Self) -> BytesView raise ProtobufReaderError
+pub fn ProtobufReader::delimited(Self) -> Self raise ProtobufReaderError
+pub fn ProtobufReader::double(Self) -> Double raise ProtobufReaderError
+pub fn ProtobufReader::field_number(UInt32) -> Int32
+pub fn ProtobufReader::fixed32(Self) -> UInt32 raise ProtobufReaderError
+pub fn ProtobufReader::fixed64(Self) -> UInt64 raise ProtobufReaderError
+pub fn ProtobufReader::float(Self) -> Float raise ProtobufReaderError
+pub fn ProtobufReader::int32(Self) -> Int32 raise ProtobufReaderError
+pub fn ProtobufReader::int64(Self) -> Int64 raise ProtobufReaderError
+pub fn ProtobufReader::is_done(Self) -> Bool
+pub fn ProtobufReader::make(BytesView) -> Self
+pub fn ProtobufReader::offset(Self) -> Int32
+pub fn ProtobufReader::sfixed32(Self) -> Int32 raise ProtobufReaderError
+pub fn ProtobufReader::sfixed64(Self) -> Int64 raise ProtobufReaderError
+pub fn ProtobufReader::sint32(Self) -> Int32 raise ProtobufReaderError
+pub fn ProtobufReader::sint64(Self) -> Int64 raise ProtobufReaderError
+pub fn ProtobufReader::skip(Self, UInt32, max_depth? : Int32) -> Unit raise ProtobufReaderError
+pub fn ProtobufReader::string(Self, validate_utf8? : Bool) -> String raise ProtobufReaderError
+pub fn ProtobufReader::tag(Self) -> UInt32 raise ProtobufReaderError
+pub fn ProtobufReader::uint32(Self) -> UInt32 raise ProtobufReaderError
+pub fn ProtobufReader::uint64(Self) -> UInt64 raise ProtobufReaderError
+pub fn ProtobufReader::wire_type(UInt32) -> WireType
+
+pub struct ProtobufRegistry {
+  files : Array[FileDescriptor]
+  // private fields
+}
+pub fn ProtobufRegistry::find_extension(Self, String, Int32) -> ExtensionDescriptor?
+pub fn ProtobufRegistry::from_file_descriptor_set(BytesView) -> Self raise ProtobufDescriptorError
+pub fn ProtobufRegistry::get_enum(Self, String) -> EnumDescriptor?
+pub fn ProtobufRegistry::get_extension(Self, String) -> ExtensionDescriptor?
+pub fn ProtobufRegistry::get_file(Self, String) -> FileDescriptor?
+pub fn ProtobufRegistry::get_message(Self, String) -> MessageDescriptor?
+pub fn ProtobufRegistry::get_service(Self, String) -> ServiceDescriptor?
+pub fn ProtobufRegistry::make(ArrayView[FileDescriptorProto]) -> Self raise ProtobufDescriptorError
+pub impl Show for ProtobufRegistry
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ProtobufValue {
+  Bool(Bool)
+  Int(Int32)
+  UInt(UInt32)
+  Int64(Int64)
+  UInt64(UInt64)
+  Float(Float)
+  Double(Double)
+  String(String)
+  Bytes(Bytes)
+  Enum(Int32)
+  Message(ProtobufMessage)
+  List(Array[ProtobufValue])
+  Map(Map[String, ProtobufValue])
+  Oneof(String, ProtobufValue)
+}
+pub impl Show for ProtobufValue
+
+pub struct ProtobufWriter {
+  // private fields
+}
+pub fn ProtobufWriter::bool(Self, Bool) -> Unit
+pub fn ProtobufWriter::bytes(Self, BytesView) -> Unit
+pub fn ProtobufWriter::double(Self, Double) -> Unit
+pub fn ProtobufWriter::finish(Self) -> Bytes
+pub fn ProtobufWriter::fixed32(Self, UInt32) -> Unit
+pub fn ProtobufWriter::fixed64(Self, UInt64) -> Unit
+pub fn ProtobufWriter::float(Self, Float) -> Unit
+pub fn ProtobufWriter::fork(Self) -> Unit
+pub fn ProtobufWriter::int32(Self, Int32) -> Unit
+pub fn ProtobufWriter::int64(Self, Int64) -> Unit
+pub fn ProtobufWriter::join(Self) -> Unit
+pub fn ProtobufWriter::length(Self) -> Int32
+pub fn ProtobufWriter::make() -> Self
+pub fn ProtobufWriter::raw(Self, BytesView) -> Unit
+pub fn ProtobufWriter::sfixed32(Self, Int32) -> Unit
+pub fn ProtobufWriter::sfixed64(Self, Int64) -> Unit
+pub fn ProtobufWriter::sint32(Self, Int32) -> Unit
+pub fn ProtobufWriter::sint64(Self, Int64) -> Unit
+pub fn ProtobufWriter::string(Self, StringView) -> Unit
+pub fn ProtobufWriter::tag(Self, Int32, WireType) -> Unit
+pub fn ProtobufWriter::uint32(Self, UInt32) -> Unit
+pub fn ProtobufWriter::uint64(Self, UInt64) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ReservedRange {
+  start : Int32?
+  end : Int32?
+  unknown_fields : Bytes?
+}
+pub fn ReservedRange::new(start? : Int32, end? : Int32, unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScalarType {
+  Double
+  Float
+  Int64
+  UInt64
+  Int32
+  Fixed64
+  Fixed32
+  Bool
+  String
+  Bytes
+  UInt32
+  SFixed32
+  SFixed64
+  SInt32
+  SInt64
+}
+pub fn ScalarType::name(Self) -> String
+pub impl Show for ScalarType
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScalarValueType {
+  scalar : ScalarType
+  js_type : JsType
+  validate_utf8 : Bool
+}
+
+pub struct ServiceDescriptor {
+  type_name : String
+  name : String
+  file : FileDescriptor
+  methods : Array[MethodDescriptor]
+  proto : ServiceDescriptorProto
+}
+pub impl Show for ServiceDescriptor
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ServiceDescriptorProto {
+  name : String?
+  method_ : Array[MethodDescriptorProto]
+  options : ServiceOptions?
+  unknown_fields : Bytes?
+}
+pub fn ServiceDescriptorProto::new(name? : String, method_? : ArrayView[MethodDescriptorProto], options? : ServiceOptions, unknown_fields? : Bytes) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ServiceOptions {
+  deprecated : Bool?
+  features : FeatureSet?
+  unknown_fields : Bytes?
+}
+pub fn ServiceOptions::new(deprecated? : Bool, features? : FeatureSet, unknown_fields? : Bytes) -> Self
+
+pub(all) enum ValueType {
+  Scalar(ScalarValueType)
+  Enum(EnumDescriptor)
+  Message(MessageDescriptor, delimited~ : Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WireType {
+  Varint
+  I64
+  Len
+  StartGroup
+  EndGroup
+  I32
+}
+pub fn WireType::from_int(Int32) -> Self?
+pub fn WireType::to_int(Self) -> Int32
+pub impl Show for WireType
+
+// Type aliases
+
+// Traits

@@ -82,6 +82,7 @@ import {
   "opraying/concurrent/Otlp",
   "opraying/concurrent/HttpApi",
   "opraying/concurrent/Rpc",
+  "opraying/concurrent/Protobuf",
 }
 
 pkgtype(kind: "executable")
@@ -248,6 +249,19 @@ async fn main {
   let api_ok = @HttpApi.OpenApi::from_api_json(@HttpApi.HttpApi::make("sdk"))
     .stringify()
     .contains("3.1.0")
+  // 11. Protobuf (wire format: field 1 = 150)
+  let pb = @Protobuf.ProtobufWriter::make()
+  pb.tag(1, Varint)
+  pb.int32(150)
+  let pb_bytes = pb.finish()
+  let pb_ok = pb_bytes == b"\x08\x96\x01" &&
+    (try {
+      let r = @Protobuf.ProtobufReader::make(pb_bytes)
+      ignore(r.tag())
+      r.int32() == 150
+    } catch {
+      _ => false
+    })
   let rpc_ok = @Rpc.RpcGroup::empty()
     .add(
       @Rpc.Rpc::make(
@@ -289,7 +303,8 @@ async fn main {
       enc_ok &&
       otlp_ok &&
       api_ok &&
-      rpc_ok {
+      rpc_ok &&
+      pb_ok {
       "ok"
     } else {
       "fail"

@@ -1,0 +1,32 @@
+{
+  "modules": {
+    "protobuf/ProtobufReader": {
+      "targets": [
+        "Protobuf.ProtobufReader"
+      ]
+    },
+    "protobuf/ProtobufWriter": {
+      "targets": [
+        "Protobuf.ProtobufWriter"
+      ]
+    },
+    "protobuf/ProtobufMessage": {
+      "targets": [
+        "Protobuf.ProtobufMessage"
+      ]
+    },
+    "protobuf/ProtobufDescriptor": {
+      "targets": [
+        "Protobuf.ProtobufRegistry"
+      ]
+    },
+    "protobuf/ProtobufDescriptorProto": {
+      "targets": [
+        "Protobuf.*",
+        "Protobuf.FileDescriptorProto",
+        "Protobuf.FileDescriptorSet"
+      ]
+    }
+  },
+  "aliases": {}
+}
