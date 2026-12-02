@@ -215,3 +215,39 @@ async test "from_queue drains buffered items per pull and survives a cancelled p
   )
   assert_eq(res, @Concurrent.Outcome::Success(()))
 }
+
+///|
+async test "acquire_release resources are released once on early Sink exit and on cancellation" {
+  let log : Array[String] = []
+  let res : @Stream.Stream[Int32, String] = @Stream.Stream::scoped_acquire_release(
+    () => {
+      log.push("acquire")
+      @Concurrent.Outcome::Success(1)
+    },
+    (_r, _exit) => {
+      log.push("release")
+      Ok(())
+    },
+  )
+  // Early termination by the sink: head stops after the first element of an
+  // infinite stream.
+  let infinite = res.flat_map(_ => @Stream.Stream::range(0, 2_000_000_000))
+  assert_eq(infinite.run_head(), @Concurrent.Outcome::Success(Some(0)))
+  assert_eq(log, ["acquire", "release"])
+  // Cancellation of the consuming task while the stream is parked.
+  log.clear()
+  let q : @aqueue.Queue[Int32?] = @aqueue.Queue(kind=Unbounded)
+  let parked = res.flat_map(_ => flow3_queue_stream(q))
+  @async.with_task_group(g => {
+    let t = g.spawn(allow_failure=true, () => ignore(parked.run_count()))
+    for _ in 0..<5 {
+      @async.pause()
+    }
+    assert_eq(log, ["acquire"])
+    t.cancel()
+    ignore(t.wait()) catch {
+      _ => ()
+    }
+  })
+  assert_eq(log, ["acquire", "release"])
+}
