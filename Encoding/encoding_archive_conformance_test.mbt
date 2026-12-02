@@ -313,9 +313,7 @@ async test "Zip: limits stop high-ratio archives (zip bomb guard)" {
     _ => fail("expected LimitExceeded")
   }
   let ok = @Stream.Stream::from_view([many][:])
-    .pipe_through_channel(
-      @Encoding.Zip::decode(max_archive_size=1 << 20),
-    )
+    .pipe_through_channel(@Encoding.Zip::decode(max_archive_size=1 << 20))
     .run_collect()
   match ok {
     Success(es) => assert_eq(es.length(), 2)

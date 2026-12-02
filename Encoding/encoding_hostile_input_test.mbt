@@ -509,9 +509,10 @@ test "Hostile input: JSON-based decoders bound nesting at 256 levels" {
     schema.decode_json_string(deep) |> ignore
   })
 }
+
 ///|
 /// Overwrite the little-endian u32 at `at` in `buf`.
-fn hostile_put_u32(buf : Array[Byte], at : Int, v : Int) -> Unit {
+fn hostile_put_u32(buf : Array[Byte], at : Int32, v : Int32) -> Unit {
   buf[at] = (v & 0xff).to_byte()
   buf[at + 1] = ((v >> 8) & 0xff).to_byte()
   buf[at + 2] = ((v >> 16) & 0xff).to_byte()
