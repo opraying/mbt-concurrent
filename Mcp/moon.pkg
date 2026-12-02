@@ -1,0 +1,27 @@
+// Effect-v4-aligned Model Context Protocol (MCP) SDK on top of Rpc, Schema, Http and Platform:
+// McpSchema, McpProtocol, McpServer, McpClient, McpClientError, and McpTest
+// (stdio NDJSON and streamable HTTP + SSE transports, protocol revisions 2024-11-05 .. 2025-11-25).
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "moonbitlang/core/random",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Encoding",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Rpc",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+  targets: { "mcp_live_test.mbt": [ "native" ] },
+)

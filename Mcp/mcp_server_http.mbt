@@ -1,0 +1,502 @@
+/// - **Overlay**: raii-async — MCP streamable HTTP server transport: POST + SSE, sessions, origin and header checks (Effect McpServer.layerHttp).
+
+///|
+/// Lower-case header carrying the streamable-HTTP session id.
+pub const MCP_SESSION_ID_HEADER : String = "mcp-session-id"
+
+///|
+/// Lower-case header carrying the negotiated protocol revision.
+pub const MCP_PROTOCOL_VERSION_HEADER : String = "mcp-protocol-version"
+
+///|
+/// A random RFC 4122 version-4 UUID from the entropy-seeded shared generator of
+/// `moonbitlang/core/random` (the default HTTP session id generator).
+pub fn random_uuid_v4() -> String {
+  let hi = @random.uint64()
+  let lo = @random.uint64()
+  let hi = (hi & 0xFFFFFFFFFFFF0FFFUL) | 0x0000000000004000UL
+  let lo = (lo & 0x3FFFFFFFFFFFFFFFUL) | 0x8000000000000000UL
+  let hex = fn(x : UInt64, digits : Int32) -> String {
+    let sb = StringBuilder()
+    for i = digits - 1; i >= 0; i = i - 1 {
+      let nibble = ((x >> (i * 4)) & 0xFUL).to_int()
+      sb.write_char("0123456789abcdef"[nibble].unsafe_to_char())
+    }
+    sb.to_string()
+  }
+  "\{hex(hi >> 32, 8)}-\{hex((hi >> 16) & 0xFFFFUL, 4)}-\{hex(hi & 0xFFFFUL, 4)}-\{hex(lo >> 48, 4)}-\{hex(lo & 0xFFFFFFFFFFFFUL, 12)}"
+}
+
+///|
+priv suberror HttpReject {
+  HttpReject(Int32, McpError?)
+}
+
+///|
+fn json_rpc_error_response(
+  status : Int32,
+  error : McpError,
+  id : @Rpc.RequestId?,
+) -> @Http.HttpServerResponse {
+  @Http.HttpServerResponse::json(ErrorResponse(id~, error~).to_json(), status~)
+}
+
+///|
+fn reject_response(
+  status : Int32,
+  error : McpError?,
+  id : @Rpc.RequestId?,
+) -> @Http.HttpServerResponse {
+  match error {
+    Some(e) => json_rpc_error_response(status, e, id)
+    None => @Http.HttpServerResponse::empty(status~)
+  }
+}
+
+///|
+/// Media types of a header value, lower-cased and without parameters.
+fn media_types(header : String?) -> Array[String] {
+  match header {
+    None => []
+    Some(h) =>
+      h
+      .split(",")
+      .map(part => {
+        let t = match part.find(";") {
+          Some(i) => part[:i]
+          None => part
+        }
+        t.trim().to_owned().to_lower()
+      })
+      .filter(t => t != "")
+      .to_array()
+  }
+}
+
+///|
+fn McpServer::version_strings(self : McpServer) -> Array[String] {
+  self.protocols.map(p => p.to_string())
+}
+
+///|
+/// Effect `selectHttpSession`: resolve the session header and validate the
+/// protocol-version header against the configured and negotiated revisions.
+fn McpServer::select_http_session(
+  self : McpServer,
+  headers : @Http.Headers,
+  is_initialize : Bool,
+) -> Session? raise HttpReject {
+  let binding = match headers.get(MCP_SESSION_ID_HEADER) {
+    None => None
+    Some(sid) =>
+      match self.http_sessions.get(sid) {
+        Some(s) => Some(s)
+        None =>
+          raise HttpReject(
+            404,
+            Some(
+              McpError::invalid_request(
+                "Unknown or expired MCP-Session-Id; send initialize without an MCP-Session-Id header to start a new session",
+              ),
+            ),
+          )
+      }
+  }
+  if !is_initialize && headers.get(MCP_PROTOCOL_VERSION_HEADER) is Some(h) {
+    guard ProtocolVersion::parse(h) is Some(pv) && self.protocols.contains(pv) else {
+      raise HttpReject(
+        400,
+        Some(unsupported_version_error(h, self.version_strings())),
+      )
+    }
+    if binding is Some(s) &&
+      s.version.requires_version_header() &&
+      pv != s.version {
+      raise HttpReject(
+        400,
+        Some(
+          McpErrorBase(
+            code=HEADER_MISMATCH_ERROR_CODE,
+            message="MCP-Protocol-Version header '\{h}' does not match negotiated protocol version '\{s.version}'",
+            data=None,
+          ),
+        ),
+      )
+    }
+  }
+  binding
+}
+
+///|
+fn is_final_response(msg : JsonRpcMessage, id : @Rpc.RequestId) -> Bool {
+  match msg {
+    Response(id=rid, ..) => rid == id
+    ErrorResponse(id=Some(rid), ..) => rid == id
+    _ => false
+  }
+}
+
+///|
+fn sse_frame(msg : JsonRpcMessage) -> Bytes {
+  @utf8.encode("data: \{msg.to_text()}\n\n")
+}
+
+///|
+fn session_headers(s : Session, with_id : Bool) -> @Http.Headers {
+  let h = @Http.Headers::empty().set(
+    MCP_PROTOCOL_VERSION_HEADER,
+    s.version.to_string(),
+  )
+  match (with_id, s.http_session_id) {
+    (true, Some(id)) => h.set(MCP_SESSION_ID_HEADER, id)
+    _ => h
+  }
+}
+
+///|
+/// Run one HTTP-borne request. The response is plain JSON when the final
+/// response is the only message, otherwise an SSE stream that carries progress,
+/// log messages and server-to-client requests live, ending with the response.
+async fn http_request(
+  tg : @async.TaskGroup,
+  session : Session,
+  id : @Rpc.RequestId,
+  method_name : String,
+  params : Json?,
+  headers : @Http.Headers,
+) -> @Http.HttpServerResponse {
+  let q : @async.Queue[JsonRpcMessage?] = @async.Queue(kind=Unbounded)
+  let out = (m : JsonRpcMessage) => {
+    ignore(q.try_put(Some(m)) catch { _ => false })
+  }
+  session.flush_backlog(out)
+  let key = id_key(id)
+  let task = tg.spawn(allow_failure=true, async fn() {
+    defer ignore(q.try_put(None) catch { _ => false })
+    let resp = session.process_request(id, method_name, params, out)
+    session.inflight.remove(key)
+    out(resp)
+  })
+  session.inflight[key] = () => task.cancel()
+  let mut handed_off = false
+  defer (if !handed_off { task.cancel() })
+  let first = q.get()
+  match first {
+    None => {
+      handed_off = true
+      // Cancelled before any output: an empty event stream.
+      @Http.HttpServerResponse::stream(
+        @Stream.Stream::empty(),
+        headers~,
+        content_type="text/event-stream",
+      )
+    }
+    Some(msg) if is_final_response(msg, id) => {
+      handed_off = true
+      @Http.HttpServerResponse::json(msg.to_json(), headers~)
+    }
+    Some(msg) => {
+      handed_off = true
+      let pending : Ref[JsonRpcMessage?] = { val: Some(msg), }
+      let finished : Ref[Bool] = { val: false, }
+      let events : @Stream.Stream[Bytes, @Http.HttpBodyError] = @Stream.Stream::from_pull(fn(
+          scope,
+          _tg,
+        ) {
+          // A client that stops reading the stream cancels the handler.
+          ignore(
+            scope.add_finalizer("McpServer http stream", fn(_) {
+              task.cancel()
+              Ok(())
+            }),
+          )
+          @Stream.Pull::new(async fn() {
+            if finished.val {
+              return End
+            }
+            let next = match pending.val {
+              Some(m) => {
+                pending.val = None
+                Some(m)
+              }
+              None => q.get()
+            }
+            match next {
+              None => {
+                finished.val = true
+                End
+              }
+              Some(m) => {
+                if is_final_response(m, id) {
+                  finished.val = true
+                }
+                Emit([sse_frame(m)])
+              }
+            }
+          })
+        },
+      )
+      @Http.HttpServerResponse::stream(
+        events,
+        headers=headers.set("cache-control", "no-cache"),
+        content_type="text/event-stream",
+      )
+    }
+  }
+}
+
+///|
+/// Serve this server over MCP streamable HTTP (Effect `McpServer.layerHttp`):
+/// `POST path` carries JSON-RPC messages (JSON or SSE responses), other methods
+/// answer `405` (`DELETE` ends the session when `allow_session_termination`).
+/// Requests with an `Origin` header not in `allowed_origins` get `403`.
+/// Handlers run in `tg`, so SSE responses outlive the route handler.
+/// `session_id_generator` defaults to `random_uuid_v4`.
+pub fn McpServer::http_router(
+  self : McpServer,
+  tg : @async.TaskGroup,
+  path~ : String = "/mcp",
+  allowed_origins? : ArrayView[String],
+  allow_session_termination~ : Bool = false,
+  session_id_generator? : () -> String,
+) -> @Http.HttpRouter {
+  let origins = match allowed_origins {
+    Some(o) => o.to_owned()
+    None => []
+  }
+  let new_session_id = session_id_generator.unwrap_or(random_uuid_v4)
+  let origin_rejection = fn(
+    req : @Http.HttpServerRequest,
+  ) -> @Http.HttpServerResponse? {
+    match req.headers.get("origin") {
+      None => None
+      Some(o) if origins.contains(o) => None
+      Some(o) =>
+        Some(
+          json_rpc_error_response(
+            403,
+            McpError::invalid_request("Origin '\{o}' is not allowed"),
+            None,
+          ),
+        )
+    }
+  }
+  let method_not_allowed = fn(
+    req : @Http.HttpServerRequest,
+  ) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] {
+    if origin_rejection(req) is Some(r) {
+      return Success(r)
+    }
+    Success(
+      @Http.HttpServerResponse::empty(
+        status=405,
+        headers=@Http.Headers::empty().set(
+          "allow",
+          if allow_session_termination {
+            "POST, DELETE"
+          } else {
+            "POST"
+          },
+        ),
+      ),
+    )
+  }
+  let delete = fn(
+    req : @Http.HttpServerRequest,
+  ) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] {
+    guard allow_session_termination else { return method_not_allowed(req) }
+    if origin_rejection(req) is Some(r) {
+      return Success(r)
+    }
+    guard req.headers.get(MCP_SESSION_ID_HEADER) is Some(_) else {
+      return Success(@Http.HttpServerResponse::empty(status=400))
+    }
+    let session = self.select_http_session(req.headers, false) catch {
+      HttpReject(status, error) =>
+        return Success(reject_response(status, error, None))
+    }
+    if session is Some(s) {
+      self.close_session(s)
+    }
+    Success(@Http.HttpServerResponse::empty(status=204))
+  }
+  let post = async fn(
+    req : @Http.HttpServerRequest,
+  ) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] {
+    if origin_rejection(req) is Some(r) {
+      return Success(r)
+    }
+    if media_types(req.headers.get("content-type")).get(0) !=
+      Some("application/json") {
+      return Success(
+        json_rpc_error_response(
+          415,
+          McpError::invalid_request("Content-Type must be application/json"),
+          None,
+        ),
+      )
+    }
+    let accepted = media_types(req.headers.get("accept"))
+    if !accepted.contains("application/json") ||
+      !accepted.contains("text/event-stream") {
+      return Success(
+        json_rpc_error_response(
+          406,
+          McpError::invalid_request(
+            "Accept header must include both application/json and text/event-stream",
+          ),
+          None,
+        ),
+      )
+    }
+    let text = match req.text() {
+      Success(t) => t
+      _ => ""
+    }
+    Success(self.http_post(tg, req.headers, text, new_session_id))
+  }
+  @Http.HttpRouter::empty()
+  .post(path, post)
+  .get(path, req => method_not_allowed(req))
+  .put(path, req => method_not_allowed(req))
+  .patch(path, req => method_not_allowed(req))
+  .options(path, req => method_not_allowed(req))
+  .del(path, req => delete(req))
+}
+
+///|
+async fn McpServer::http_post(
+  self : McpServer,
+  tg : @async.TaskGroup,
+  headers : @Http.Headers,
+  text : String,
+  new_session_id : () -> String,
+) -> @Http.HttpServerResponse {
+  let parsed = Some(@json.parse(text)) catch { _ => None }
+  guard parsed is Some(input) else {
+    if headers.get(MCP_PROTOCOL_VERSION_HEADER) is Some(v) &&
+      !(ProtocolVersion::parse(v) is Some(pv) && self.protocols.contains(pv)) {
+      return json_rpc_error_response(
+        400,
+        unsupported_version_error(v, self.version_strings()),
+        None,
+      )
+    }
+    ignore(self.select_http_session(headers, false)) catch {
+      HttpReject(status, error) => return reject_response(status, error, None)
+    }
+    return json_rpc_error_response(200, McpError::parse_error(), None)
+  }
+  // JSON-RPC batches (2025-03-26 sessions only).
+  if input is Array(items) {
+    if items.is_empty() {
+      return json_rpc_error_response(
+        400,
+        McpError::invalid_request("Invalid Request"),
+        None,
+      )
+    }
+    let session = self.select_http_session(headers, false) catch {
+      HttpReject(status, error) => return reject_response(status, error, None)
+    }
+    let has_initialize = items
+      .iter()
+      .any(i => i is Object(m) && m.get("method") is Some(String("initialize")))
+    guard session is Some(s) && s.version.accepts_batches() && !has_initialize else {
+      return json_rpc_error_response(
+        400,
+        McpError::invalid_request(
+          "JSON-RPC batches are not supported; send each message in its own POST request",
+        ),
+        None,
+      )
+    }
+    let out = (_ : JsonRpcMessage) => ()
+    let responses = s.run_batch(items, out)
+    if responses.is_empty() {
+      return @Http.HttpServerResponse::empty(
+        status=202,
+        headers=session_headers(s, false),
+      )
+    }
+    return @Http.HttpServerResponse::json(
+      Json::array(responses.map(r => r.to_json())),
+      headers=session_headers(s, false),
+    )
+  }
+  let raw_id = raw_request_id(input)
+  let is_initialize = input is Object(m) &&
+    m.get("jsonrpc") is Some(String("2.0")) &&
+    m.get("method") is Some(String("initialize")) &&
+    m.get("id") is Some(String(_) | Number(_, ..))
+  let session = self.select_http_session(headers, is_initialize) catch {
+    HttpReject(status, error) => return reject_response(status, error, raw_id)
+  }
+  let msg = JsonRpcMessage::from_json(input) catch {
+    _ =>
+      return json_rpc_error_response(
+        200,
+        McpError::invalid_request("Invalid Request"),
+        raw_id,
+      )
+  }
+  let has_session_header = headers.get(MCP_SESSION_ID_HEADER) is Some(_)
+  if is_initialize && has_session_header {
+    return json_rpc_error_response(
+      400,
+      McpError::invalid_request(
+        "initialize must not include an MCP-Session-Id header",
+      ),
+      raw_id,
+    )
+  }
+  if !is_initialize && !has_session_header {
+    return json_rpc_error_response(
+      400,
+      McpError::invalid_request(
+        "MCP-Session-Id header is required; send initialize to start a session",
+      ),
+      raw_id,
+    )
+  }
+  match msg {
+    Request(id~, method_name~, params~) if is_initialize => {
+      let s = self.open_session(Some(new_session_id()), _ => ())
+      let resp = s.process_request(id, method_name, params, _ => ())
+      if resp is ErrorResponse(..) {
+        self.close_session(s)
+        return @Http.HttpServerResponse::json(resp.to_json())
+      }
+      @Http.HttpServerResponse::json(
+        resp.to_json(),
+        headers=session_headers(s, true),
+      )
+    }
+    Request(id~, method_name~, params~) => {
+      guard session is Some(s) else {
+        return @Http.HttpServerResponse::empty(status=404)
+      }
+      http_request(tg, s, id, method_name, params, session_headers(s, false))
+    }
+    Notification(method_name~, params~) => {
+      guard session is Some(s) else {
+        return @Http.HttpServerResponse::empty(status=404)
+      }
+      s.handle_notification(method_name, params)
+      @Http.HttpServerResponse::empty(
+        status=202,
+        headers=session_headers(s, false),
+      )
+    }
+    Response(..) | ErrorResponse(..) => {
+      guard session is Some(s) else {
+        return @Http.HttpServerResponse::empty(status=404)
+      }
+      s.handle_response(msg)
+      @Http.HttpServerResponse::empty(
+        status=202,
+        headers=session_headers(s, false),
+      )
+    }
+  }
+}
