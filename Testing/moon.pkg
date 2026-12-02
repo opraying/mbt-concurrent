@@ -11,6 +11,7 @@ import {
 }
 
 import {
+  "moonbitlang/core/env",
   "opraying/concurrent/Schedule",
   "opraying/concurrent/State",
 } for "test"

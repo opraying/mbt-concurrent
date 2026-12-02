@@ -419,32 +419,59 @@ async test "grouped_within flushes partial batch on timer AND full batch immedia
 
 ///|
 async test "debounce suppresses rapid bursts and emits settled values" {
-  // Burst 1, 2, 3 spaced 10ms apart; quiet 400ms -> emits 3; then 4, 5 spaced 10ms -> stream ends -> emits 5
-  // (wide margins around the 150ms debounce window keep this stable on a loaded machine)
+  // Virtual time: burst 1, 2, 3 at t=0/10/20, quiet until t=420, then 4, 5 at
+  // t=420/430 and the stream ends. A 150ms debounce emits 3 at t=170 and the
+  // final 5 when upstream ends. Driven in 10ms TestClock ticks, so no timer
+  // ever ties with another and the result does not depend on machine load.
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = @Async.AsyncClock::from_test_clock(tc)
   let src : @Stream.Stream[Int32, String] = @Stream.Stream::unfold_async(0, s => {
-    match s {
-      0 => @Concurrent.Outcome::Success(Some((1, 1)))
-      1 => {
-        @async.sleep(10)
-        @Concurrent.Outcome::Success(Some((2, 2)))
-      }
-      2 => {
-        @async.sleep(10)
-        @Concurrent.Outcome::Success(Some((3, 3)))
-      }
-      3 => {
-        @async.sleep(400)
-        @Concurrent.Outcome::Success(Some((4, 4)))
-      }
-      4 => {
-        @async.sleep(10)
-        @Concurrent.Outcome::Success(Some((5, 5)))
-      }
-      _ => @Concurrent.Outcome::Success(None)
+    let wait = match s {
+      1 | 2 | 4 => 10
+      3 => 400
+      _ => 0
+    }
+    if wait > 0 {
+      ignore(@Async.sleep(wait, clock~))
+    }
+    if s < 5 {
+      @Concurrent.Outcome::Success(Some((s + 1, s + 1)))
+    } else {
+      @Concurrent.Outcome::Success(None)
     }
   })
-  let out = src.debounce(150).run_collect()
-  assert_eq(out, @Concurrent.Outcome::Success([3, 5]))
+  let emitted : Array[(Int32, Int64)] = []
+  let out : Ref[@Concurrent.Outcome[Unit, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      out.val = Some(
+        src
+        .debounce(150, clock~)
+        .run_for_each(v => {
+          emitted.push((v, tc.now_ms()))
+          @Concurrent.Outcome::Success(())
+        }),
+      )
+    })
+    let mut ticks = 0
+    while out.val is None {
+      stream_wait_until("a TestClock waiter or completion", () => {
+        tc.pending_count() >= 1 || out.val is Some(_)
+      })
+      for _ in 0..<16 {
+        @async.pause()
+      }
+      if out.val is None {
+        ignore(tc.adjust(10L))
+        ticks = ticks + 1
+        if ticks > 200 {
+          fail("debounce did not finish within 2s of virtual time")
+        }
+      }
+    }
+  })
+  assert_eq(out.val, Some(@Concurrent.Outcome::Success(())))
+  assert_eq(emitted, [(3, 170L), (5, 430L)])
 }
 
 ///|

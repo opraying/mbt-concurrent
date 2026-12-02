@@ -617,6 +617,13 @@ async test "Net/deep live WebSocket: with_connect keepalive closes a peer that s
         },
       )
       assert_true(out is Failure(ReadError(_)))
+      // The ping is on the wire; give a loaded server task time to read it
+      // before the server is torn down.
+      let mut spins = 0
+      while pings.val < 1 && spins < 5000 {
+        @async.sleep(1)
+        spins = spins + 1
+      }
     },
   )
   assert_true(pings.val >= 1)

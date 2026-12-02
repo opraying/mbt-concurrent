@@ -1,7 +1,7 @@
 ///|
 /// Native-only micro-benchmark harness for hot paths. Each test prints its timing
 /// (`bench <name>: <ops> ops in <ms> ms`) and only asserts functional results, never
-/// timings, so it stays deterministic. Run: `moon test --target native --release -p
+/// timings, so it stays deterministic. Run: `MBT_BENCH=1 moon test --target native --release -p
 /// opraying/concurrent/Testing -f bench_native_test.mbt`.
 fn report(name : String, ops : Int32, start_ms : Int64) -> Unit {
   let elapsed = @async.now() - start_ms
@@ -10,6 +10,7 @@ fn report(name : String, ops : Int32, start_ms : Int64) -> Unit {
 
 ///|
 async test "bench Queue offer/take" {
+  guard bench_enabled() else { return }
   let n = 100_000
   let q : @State.Queue[Int32, String] = @State.Queue::unbounded()
   let start = @async.now()
@@ -40,6 +41,7 @@ async test "bench Queue offer/take" {
 
 ///|
 async test "bench Semaphore acquire/release" {
+  guard bench_enabled() else { return }
   let n = 200_000
   let sem = @Async.MultiSemaphore::new(1)
   let start = @async.now()
@@ -71,6 +73,7 @@ async test "bench Semaphore acquire/release" {
 
 ///|
 async test "bench Deferred succeed/wait" {
+  guard bench_enabled() else { return }
   let n = 100_000
   let start = @async.now()
   let mut sum = 0
@@ -87,6 +90,7 @@ async test "bench Deferred succeed/wait" {
 
 ///|
 async test "bench fiber fork/join" {
+  guard bench_enabled() else { return }
   let n = 10_000
   let start = @async.now()
   let mut sum = 0
@@ -109,6 +113,7 @@ async test "bench fiber fork/join" {
 
 ///|
 test "bench Scheduler schedule/flush" {
+  guard bench_enabled() else { return }
   let n = 20_000
   let sched = @Async.Scheduler::default()
   let ran : Ref[Int32] = { val: 0, }
@@ -123,6 +128,7 @@ test "bench Scheduler schedule/flush" {
 
 ///|
 test "bench Duration math" {
+  guard bench_enabled() else { return }
   let n = 1_000_000
   let start = @async.now()
   let mut acc = 0L

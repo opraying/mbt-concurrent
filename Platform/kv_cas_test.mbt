@@ -203,8 +203,14 @@ async test "KeyValueStore file system: a stale lock is broken, a live one times 
   }
   assert_eq(kvl_listing(base, dir).length(), 2)
   // Cancelling a writer that waits for the lock also leaves no temporary file.
+  // Its own lock timeout is far away, so only the cancellation can end it.
+  let stuck = kvl_store(
+    fs,
+    dir,
+    lock_timeout=@Concurrent.Duration::seconds(60L),
+  )
   let cancelled = @Async.timeout(@Concurrent.Duration::millis(20L), () => {
-    patient.set("key", "v3")
+    stuck.set("key", "v3")
   })
   assert_true(cancelled.is_interrupted())
   assert_eq(kvl_listing(base, dir).length(), 2)

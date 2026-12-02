@@ -92,6 +92,13 @@ async test "live accept loop: cancellation stops a loop that keeps backing off" 
       let loop_task = tg.spawn(allow_failure=true, () => {
         run_live_accept_loop(accept, app, None, no_limits(), state, 0, signal)
       })
+      // Wait (bounded) for the first retry so a loaded machine cannot make the
+      // window below start before the loop runs at all.
+      let mut spins = 0
+      while attempts.val < 2 && spins < 5000 {
+        @async.sleep(1)
+        spins = spins + 1
+      }
       @async.sleep(100)
       loop_task.cancel()
     })
