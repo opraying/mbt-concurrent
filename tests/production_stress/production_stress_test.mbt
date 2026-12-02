@@ -790,8 +790,9 @@ async test "e2e: Wave 3 deep behavioral parity (Schema JsonSchema compile + Stre
 
   // 2. Data: DateTime leap-year calendar add & persistent Trie
   let jan31 = @Data.DateTime::from_parts(year=2023, month=1, day=31)
-  let feb29 = jan31.add(years=1L, months=1L)
-  assert_eq(feb29.format_iso_date_utc(), "2024-02-29")
+  // Effect order: months first (2023-02-28), then years (2024-02-28).
+  let feb28 = jan31.add(years=1L, months=1L)
+  assert_eq(feb28.format_iso_date_utc(), "2024-02-28")
   let t0 : @Data.Trie[Int32] = @Data.Trie::empty()
   let t1 = t0.insert("alpha", 1)
   assert_eq(t0.get("alpha"), None)
