@@ -640,7 +640,10 @@ pub fn[A] Sse::decode_data_schema(
           Emit(events) => {
             let out : Array[A] = []
             for ev in events {
-              let parsed = @json.parse(ev.data) catch {
+              let parsed = @json.parse(
+                ev.data,
+                max_nesting_depth=ENCODING_DEFAULT_MAX_DEPTH,
+              ) catch {
                 err =>
                   return Halt(
                     @Concurrent.Cause::fail(

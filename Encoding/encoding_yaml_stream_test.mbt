@@ -144,7 +144,7 @@ test "Yaml.stringify: nested layout, indent option and merge-key quoting" {
 ///|
 test "Yaml.stringify: depth and key-length limits name the path" {
   let mut deep = Json::array([])
-  for _ in 0..<300 {
+  for _ in 0..<1001 {
     deep = Json::array([deep])
   }
   let err = try {
@@ -173,8 +173,9 @@ test "Yaml.stringify: depth and key-length limits name the path" {
 
 ///|
 test "Yaml.stringify: deepest printable value round-trips" {
-  // 256 nested collections (the parser's limit) print and read back; one
-  // more fails to print instead of producing YAML that `parse` rejects.
+  // 256 nested collections (the parser's default limit) print and read
+  // back; one more fails to print instead of producing YAML that `parse`
+  // rejects.
   let mut deep = Json::number(1.0)
   let mut deep_map = Json::number(1.0)
   for _ in 0..<256 {
@@ -302,10 +303,31 @@ test "Yaml.parse_all: anchors are scoped to their document" {
 }
 
 ///|
-test "Yaml.parse vs parse_all: parse keeps only the first document" {
+test "Yaml.parse vs parse_all: parse rejects a multi-document stream" {
   let input = "a: 1\n---\nb: 2\n"
-  assert_eq(@Encoding.Yaml::parse(input), yaml_obj([("a", Json::number(1.0))]))
+  let err = try {
+    ignore(@Encoding.Yaml::parse(input))
+    ""
+  } catch {
+    e => e.message()
+  }
+  assert_true(err.contains("Expected a single YAML document"), msg=err)
+  assert_true(err.contains("parse_all"), msg=err)
   assert_eq(@Encoding.Yaml::parse_all(input).length(), 2)
+  // A trailing `---` starts a second (empty) document, as in Effect.
+  assert_true(
+    try {
+      ignore(@Encoding.Yaml::parse("a: 1\n---\n"))
+      false
+    } catch {
+      _ => true
+    },
+  )
+  // A directive, `---` and `...` around one document are fine.
+  assert_eq(
+    @Encoding.Yaml::parse("%YAML 1.2\n---\na: 1\n...\n# trailing comment\n"),
+    yaml_obj([("a", Json::number(1.0))]),
+  )
 }
 
 ///|

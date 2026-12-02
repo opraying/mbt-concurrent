@@ -71,7 +71,7 @@ test "JSON Schema $ref keys are JSON-Pointer escaped and percent-encoded" {
   }
   // Draft-07 rendering keeps the encoded key under definitions
   let refs07 : Array[String] = []
-  audit_refs(doc.to_draft07_json(), refs07)
+  audit_refs(doc.to_json(dialect=Draft07), refs07)
   for r in refs07 {
     assert_eq(r, "#/definitions/a~1b~0c%20d%25%C3%A9")
   }
@@ -100,7 +100,7 @@ test "JSON Schema refs always resolve inside the exported document" {
 }
 
 ///|
-test "to_draft04_json is self-contained and uses Draft-04 keywords" {
+test "to_json(dialect=Draft04) is self-contained and uses Draft-04 keywords" {
   let schema = @Schema.Schema::struct2(
     @Schema.Field::required("tree", audit_tree_schema("Node")),
     @Schema.Field::required(
@@ -111,7 +111,7 @@ test "to_draft04_json is self-contained and uses Draft-04 keywords" {
     deconstruct=t => t,
   )
   let doc = schema.to_json_schema_document()
-  let d4 = doc.to_draft04_json()
+  let d4 = doc.to_json(dialect=Draft04)
   match d4 {
     Object(root) => {
       assert_eq(root.get("$schema"), Some(Json::string(@Schema.draft_04_uri)))
@@ -337,4 +337,35 @@ test "union issues list every member failure and OneOf reports ambiguity" {
     Err(OneOf(..)) => ()
     other => fail("expected OneOf issue, got " + @debug.to_string(other))
   }
+}
+
+///|
+fn hostile_nested_tree(depth : Int32) -> Json {
+  let mut j : Json = Json::number(1.0)
+  for _ in 0..<depth {
+    j = Json::array([j])
+  }
+  j
+}
+
+///|
+test "suspend: recursion is bounded instead of overflowing the stack" {
+  let schema = audit_tree_schema("HostileTree")
+  // 250 levels decode, encode and validate fine on every target.
+  let ok = hostile_nested_tree(250)
+  let tree = schema.decode(ok)
+  assert_eq(schema.encode(tree), ok)
+  schema.validate(tree)
+  // 100k levels (a hand-built Json, beyond what JSON text parsing allows) fail
+  // with an issue instead of crashing.
+  let deep = hostile_nested_tree(100_000)
+  let msg = try {
+    ignore(schema.decode(deep))
+    ""
+  } catch {
+    e => Show::to_string(e)
+  }
+  assert_true(msg.contains("Maximum recursion depth of 256 exceeded"), msg~)
+  // The counter unwinds after a failure: the next decode still works.
+  assert_eq(schema.decode(ok), tree)
 }

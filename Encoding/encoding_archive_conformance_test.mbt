@@ -278,14 +278,14 @@ async test "Zip: limits stop high-ratio archives (zip bomb guard)" {
   )
   assert_true(bomb.length() < 16384)
   let limited = try {
-    let _ = @Encoding.Zip::decode_bytes_limited(bomb, max_entry_size=4096)
+    let _ = @Encoding.Zip::decode_bytes(bomb, max_entry_size=4096)
     None
   } catch {
     @Encoding.ZipError(_) as e => Some(e.kind())
   }
   assert_eq(limited, Some(LimitExceeded))
   let total = try {
-    let _ = @Encoding.Zip::decode_bytes_limited(bomb, max_total_size=4096)
+    let _ = @Encoding.Zip::decode_bytes(bomb, max_total_size=4096)
     None
   } catch {
     @Encoding.ZipError(_) as e => Some(e.kind())
@@ -295,7 +295,7 @@ async test "Zip: limits stop high-ratio archives (zip bomb guard)" {
     [@Encoding.Zip::file_string("a", "1"), @Encoding.Zip::file_string("b", "2")][:],
   )
   let too_many = try {
-    let _ = @Encoding.Zip::decode_bytes_limited(many, max_entries=1)
+    let _ = @Encoding.Zip::decode_bytes(many, max_entries=1)
     None
   } catch {
     @Encoding.ZipError(_) as e => Some(e.kind())
@@ -306,16 +306,14 @@ async test "Zip: limits stop high-ratio archives (zip bomb guard)" {
   let streamed = @Stream.Stream::from_view(
       [bomb[:1000].to_owned(), bomb[1000:].to_owned()][:],
     )
-    .pipe_through_channel(@Encoding.Zip::decode_limited(max_archive_size=1024))
+    .pipe_through_channel(@Encoding.Zip::decode(max_archive_size=1024))
     .run_collect()
   match streamed {
     Failure(e) => assert_eq(e.kind(), LimitExceeded)
     _ => fail("expected LimitExceeded")
   }
   let ok = @Stream.Stream::from_view([many][:])
-    .pipe_through_channel(
-      @Encoding.Zip::decode_limited(max_archive_size=1 << 20),
-    )
+    .pipe_through_channel(@Encoding.Zip::decode(max_archive_size=1 << 20))
     .run_collect()
   match ok {
     Success(es) => assert_eq(es.length(), 2)

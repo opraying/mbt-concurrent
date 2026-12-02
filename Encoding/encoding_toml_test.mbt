@@ -185,13 +185,13 @@ test "Toml: invalid documents are rejected (TOML 1.0)" {
 test "Toml: depth limit and large documents do not overflow the stack" {
   let deep = StringBuilder()
   deep.write_string("a = ")
-  for _ in 0..<1000 {
+  for _ in 0..<1001 {
     deep.write_char('[')
   }
   assert_true(toml_rejects(deep.to_string()))
   let keys = StringBuilder()
   keys.write_string("k")
-  for _ in 0..<300 {
+  for _ in 0..<1001 {
     keys.write_string(".k")
   }
   keys.write_string(" = 1")

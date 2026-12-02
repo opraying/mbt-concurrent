@@ -325,9 +325,37 @@ pub fn[A] Schema::to_json_schema_document(
 }
 
 ///|
-/// Render this `JsonSchemaDocument` as a single Draft 2020-12 JSON Schema object including
-/// `"$schema"` and (when non-empty) `"$defs"`.
-pub fn JsonSchemaDocument::to_json(self : JsonSchemaDocument) -> Json {
+/// JSON Schema dialect rendered by `JsonSchemaDocument::to_json`.
+#derive(Eq)
+pub(all) enum JsonSchemaDialect {
+  /// Draft 2020-12 (`$defs`, `prefixItems`): the document's native dialect.
+  Draft2020_12
+  /// Draft-07 (`definitions`, `items` + `additionalItems`).
+  Draft07
+  /// Draft-04 (`definitions`, boolean exclusive bounds, `enum` for `const`).
+  Draft04
+}
+
+///|
+/// Render this document as one self-contained JSON Schema object in `dialect`
+/// (default Draft 2020-12), with the dialect's `"$schema"` URI and, when
+/// non-empty, its definitions pool (`"$defs"` for 2020-12, `"definitions"`
+/// for Draft-07 and Draft-04, where the converted `$ref`s point).
+/// Draft-07 and Draft-04 apply Effect's `JsonSchema.toDocumentDraft07` /
+/// `toDocumentDraft04` conversions.
+pub fn JsonSchemaDocument::to_json(
+  self : JsonSchemaDocument,
+  dialect~ : JsonSchemaDialect = Draft2020_12,
+) -> Json {
+  match dialect {
+    Draft2020_12 => self.render_draft2020_12()
+    Draft07 => self.render_draft07()
+    Draft04 => self.render_draft04()
+  }
+}
+
+///|
+fn JsonSchemaDocument::render_draft2020_12(self : JsonSchemaDocument) -> Json {
   let root : Map[String, Json] = Map([])
   root["$schema"] = Json::string(draft_2020_12_uri)
   match self.schema {
@@ -374,10 +402,9 @@ fn rewrite_to_draft07(j : Json) -> Json {
 }
 
 ///|
-/// Convert this document to a JSON Schema Draft-07 object (Effect `JsonSchema.toDocumentDraft07`),
-/// rewriting `$defs` to `definitions` and `prefixItems` to `items` + `additionalItems`.
-#alias(to_document_draft07)
-pub fn JsonSchemaDocument::to_draft07_json(self : JsonSchemaDocument) -> Json {
+/// Draft-07 rendering: rewrites `$defs` to `definitions` and `prefixItems` to
+/// `items` + `additionalItems`.
+fn JsonSchemaDocument::render_draft07(self : JsonSchemaDocument) -> Json {
   let root : Map[String, Json] = Map([])
   root["$schema"] = Json::string(draft_07_uri)
   match rewrite_to_draft07(self.schema) {

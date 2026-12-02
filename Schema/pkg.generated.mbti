@@ -367,6 +367,13 @@ pub impl Show for Issue
 pub impl @debug.Debug for Issue
 
 #derive(Eq)
+pub(all) enum JsonSchemaDialect {
+  Draft2020_12
+  Draft07
+  Draft04
+}
+
+#derive(Eq)
 pub(all) struct JsonSchemaDocument {
   schema : @json.Json
   definitions : Map[String, @json.Json]
@@ -376,11 +383,9 @@ pub fn JsonSchemaDocument::from_schema_draft2020_12(@json.Json) -> Self
 pub fn JsonSchemaDocument::from_schema_open_api3_0(@json.Json) -> Self
 pub fn JsonSchemaDocument::from_schema_open_api3_1(@json.Json) -> Self
 pub fn JsonSchemaDocument::to_document_draft04(Self) -> Self
-pub fn JsonSchemaDocument::to_document_draft07_with_definitions_path(Self, definitions_path? : ArrayView[String]) -> Self
-pub fn JsonSchemaDocument::to_draft04_json(Self) -> @json.Json
-#alias(to_document_draft07)
-pub fn JsonSchemaDocument::to_draft07_json(Self) -> @json.Json
-pub fn JsonSchemaDocument::to_json(Self) -> @json.Json
+#alias(to_document_draft07_with_definitions_path)
+pub fn JsonSchemaDocument::to_document_draft07(Self, definitions_path? : ArrayView[String]) -> Self
+pub fn JsonSchemaDocument::to_json(Self, dialect? : JsonSchemaDialect) -> @json.Json
 
 #derive(Eq)
 pub(all) struct JsonSchemaMultiDocument {

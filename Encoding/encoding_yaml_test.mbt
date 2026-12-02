@@ -131,9 +131,52 @@ test "Yaml: multi-line plain scalars fold; unparsed content is an error" {
     ] {
     assert_true(yaml_rejects(doc), msg=doc)
   }
-  // Only the first document of a stream is parsed; "..." ends it.
-  assert_eq(@Encoding.Yaml::parse("---\na: 1\n---\nb: 2\n"), { "a": 1 })
-  assert_eq(@Encoding.Yaml::parse("a: 1\n...\ngarbage: ["), { "a": 1 })
+  // A second document is an error (use `parse_all`); "..." ends the first.
+  assert_true(yaml_rejects("---\na: 1\n---\nb: 2\n"))
+  assert_true(yaml_rejects("a: 1\n...\ngarbage: ["))
+  assert_eq(@Encoding.Yaml::parse("---\na: 1\n...\n"), { "a": 1 })
   assert_eq(@Encoding.Yaml::parse(""), @json.Json::null())
   assert_eq(@Encoding.Yaml::parse("# only a comment\n"), @json.Json::null())
+}
+
+///|
+test "Yaml.parse: duplicate keys, colons in plain scalars and bad merges fail" {
+  for
+    doc in [
+      "a: 1\na: 2\n", "a: b: c\n", "- a: 1\n  a: 2\n", "{a: 1, a: 2}", "x: &b 1\ny:\n  <<: *b\n",
+      "b: &b {k: 1}\nm:\n  <<: *b\n  <<: *b\n",
+    ] {
+    assert_true(yaml_rejects(doc), msg=doc)
+  }
+  // A merged key may still be overridden by an explicit key, before or after.
+  assert_eq(
+    @Encoding.Yaml::parse("b: &b {k: 1, j: 2}\nm:\n  k: 0\n  <<: *b\n  j: 3\n"),
+    { "b": { "k": 1, "j": 2 }, "m": { "k": 0, "j": 3 } },
+  )
+  // Colons without a following space stay plain text.
+  assert_eq(@Encoding.Yaml::parse("u: http://x:80/a\nt: 12:30\n"), {
+    "u": "http://x:80/a",
+    "t": "12:30",
+  })
+  // Merges copying more than 100,000 keys in one document fail (Effect's
+  // merge budget), bounding quadratic merge chains.
+  let sb = StringBuilder()
+  sb.write_string("b: &b {")
+  for i in 0..<2000 {
+    if i > 0 {
+      sb.write_string(", ")
+    }
+    sb.write_string("k\{i}: \{i}")
+  }
+  sb.write_string("}\n")
+  for i in 0..<60 {
+    sb.write_string("m\{i}:\n  <<: *b\n")
+  }
+  let msg = try {
+    ignore(@Encoding.Yaml::parse(sb.to_string()))
+    ""
+  } catch {
+    e => e.to_string()
+  }
+  assert_true(msg.contains("merge keys copy more than 100000"), msg~)
 }

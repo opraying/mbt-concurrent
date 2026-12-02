@@ -786,8 +786,9 @@ fn convert_to_draft07_node(
 /// Convert this Draft 2020-12 `JsonSchemaDocument` to a Draft-07 `JsonSchemaDocument`,
 /// rewriting `#/$defs/...` references to `definitions_path` (default `["definitions"]`;
 /// e.g. `["components", "schemas"]` for OpenAPI component pools;
-/// Effect `JsonSchema.toDocumentDraft07WithDefinitionsPath`).
-pub fn JsonSchemaDocument::to_document_draft07_with_definitions_path(
+/// Effect `JsonSchema.toDocumentDraft07` / `toDocumentDraft07WithDefinitionsPath`).
+#alias(to_document_draft07_with_definitions_path)
+pub fn JsonSchemaDocument::to_document_draft07(
   self : JsonSchemaDocument,
   definitions_path~ : ArrayView[String] = ["definitions"],
 ) -> JsonSchemaDocument {
@@ -1038,9 +1039,9 @@ fn convert_to_draft04_node(node : Json, is_root : Bool) -> Json {
 /// converts `const` to `enum`, numeric exclusive bounds to boolean flags, `$id` to `id`,
 /// boolean schemas to `{}`/`{"not":{}}`, and lowers `if`/`then`/`else` and `contains`.
 ///
-/// The converted `$ref`s point at `#/definitions/...`, whereas `JsonSchemaDocument::to_json`
-/// always renders the Draft 2020-12 envelope (`$schema` 2020-12, `$defs`); use
-/// `to_draft04_json` on the original document for a self-contained Draft-04 object.
+/// The converted `$ref`s point at `#/definitions/...`; use
+/// `to_json(dialect=Draft04)` on the original document for a self-contained
+/// Draft-04 object.
 pub fn JsonSchemaDocument::to_document_draft04(
   self : JsonSchemaDocument,
 ) -> JsonSchemaDocument {
@@ -1053,11 +1054,10 @@ pub fn JsonSchemaDocument::to_document_draft04(
 }
 
 ///|
-/// Render this Draft 2020-12 document as one self-contained JSON Schema Draft-04 object:
-/// the document is converted with `to_document_draft04`, the Draft-04 `"$schema"` URI is
-/// set, and the definitions are placed under `"definitions"`, where the converted
-/// `$ref`s point (the Draft-04 counterpart of `to_draft07_json`).
-pub fn JsonSchemaDocument::to_draft04_json(self : JsonSchemaDocument) -> Json {
+/// Draft-04 rendering: the document is converted with `to_document_draft04`, the
+/// Draft-04 `"$schema"` URI is set, and the definitions are placed under
+/// `"definitions"`, where the converted `$ref`s point.
+fn JsonSchemaDocument::render_draft04(self : JsonSchemaDocument) -> Json {
   let converted = self.to_document_draft04()
   let root : Map[String, Json] = Map([])
   root["$schema"] = Json::string(draft_04_uri)

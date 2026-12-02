@@ -1249,8 +1249,8 @@ async test "Fuzz & Adversarial Zip: multi-file Store/Deflate roundtrip (1..7-byt
 
 ///|
 test "Adversarial Deep Nesting (300 levels): Xml, Json5, Jsonc, Yaml, Toml, Ini terminate cleanly" {
-  // XML: 300 nested elements
-  let deep_xml = fuzz_repeat("<a>", 300) + "x" + fuzz_repeat("</a>", 300)
+  // XML: 1025 nested elements (one more than the default max_depth of 1024)
+  let deep_xml = fuzz_repeat("<a>", 1025) + "x" + fuzz_repeat("</a>", 1025)
   let xml_err = try {
     let _ = @Encoding.Xml::parse_document(deep_xml)
     false

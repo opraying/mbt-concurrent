@@ -21,6 +21,38 @@ priv struct Ctx {
   all : Bool
   reject_excess : Bool
   checks : Bool
+  /// Nesting of `Schema::suspend` calls in this run (bounded by
+  /// `SCHEMA_MAX_RECURSION`).
+  depth : Ref[Int32]
+}
+
+///|
+/// Recursive (`Schema::suspend`) schemas may recurse at most this deep in one
+/// decode/encode/validate: deeper input (for example a hand-built `Json` nested
+/// 100k levels) fails with an `InvalidValue` issue instead of overflowing the
+/// stack.
+const SCHEMA_MAX_RECURSION : Int32 = 256
+
+///|
+/// Run `f` one `Schema::suspend` level deeper in `ctx`.
+fn[A] Ctx::recurse(
+  self : Ctx,
+  actual : Json?,
+  f : () -> A raise SchemaError,
+) -> A raise SchemaError {
+  if self.depth.val >= SCHEMA_MAX_RECURSION {
+    raise SchemaError(
+      InvalidValue(
+        actual~,
+        message="Maximum recursion depth of \{SCHEMA_MAX_RECURSION} exceeded",
+      ),
+    )
+  }
+  self.depth.val += 1
+  defer {
+    self.depth.val -= 1
+  }
+  f()
 }
 
 ///|
@@ -33,6 +65,7 @@ fn Ctx::make(
     all: errors == All,
     reject_excess: on_excess_property == Reject,
     checks: !disable_checks,
+    depth: Ref(0),
   }
 }
 
@@ -1153,9 +1186,9 @@ pub fn[A] Schema::suspend(
       ..Node::make(ASuspend(cell)),
       ann: { ..Annotations::empty(), identifier, },
     },
-    dec0: (j, ctx) => force().dec(j, ctx),
-    enc0: (a, ctx) => force().enc(a, ctx),
-    val0: (a, ctx) => force().val(a, ctx),
+    dec0: (j, ctx) => ctx.recurse(Some(j), () => force().dec(j, ctx)),
+    enc0: (a, ctx) => ctx.recurse(None, () => force().enc(a, ctx)),
+    val0: (a, ctx) => ctx.recurse(None, () => force().val(a, ctx)),
     arb0: g => force().arb(g.smaller()),
     checks: [],
     eq_override: None,

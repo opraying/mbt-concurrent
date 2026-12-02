@@ -1626,7 +1626,7 @@ pub fn Getter::decode_uri_component() -> Getter[String, String] {
 /// (Effect `SchemaGetter.parseJson`).
 pub fn Getter::parse_json() -> Getter[@json.Json, String] {
   Getter::transform_or_fail(text => {
-    @json.parse(text) catch {
+    @json.parse(text, max_nesting_depth=SCHEMA_JSON_MAX_DEPTH) catch {
       e =>
         raise SchemaError(
           InvalidValue(actual=Some(Json::string(text)), message=e.to_string()),

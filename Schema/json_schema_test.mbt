@@ -81,7 +81,7 @@ test "JSON Schema Draft 2020-12: primitives, checks, annotations, structs, tuple
     }
     _ => abort("expected tuple schema")
   }
-  match doc.to_draft07_json() {
+  match doc.to_json(dialect=Draft07) {
     Object(m) => {
       assert_eq(m.get("$schema"), Some(Json::string(@Schema.draft_07_uri)))
       assert_false(m.contains("prefixItems"))
@@ -146,7 +146,7 @@ test "JSON Schema recursive $defs / $ref and Draft-07 definitions rewrite" {
     }
     _ => abort("expected $ref root")
   }
-  match doc.to_draft07_json() {
+  match doc.to_json(dialect=Draft07) {
     Object(m) => {
       assert_eq(m.get("$ref"), Some(Json::string("#/definitions/JsonNode")))
       assert_true(m.contains("definitions"))
