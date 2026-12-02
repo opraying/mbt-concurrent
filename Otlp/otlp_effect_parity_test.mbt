@@ -869,26 +869,26 @@ test "PrometheusMetrics unified format without mapper formats +Inf, -Inf, NaN, F
   reg.gauge("inf_gauge", description="Pos inf").set(1.0 / 0.0)
   reg.gauge("neg_inf_gauge", description="Neg inf").set(-1.0 / 0.0)
 
-  let hist = reg.histogram_with_labels(
+  let hist = reg.histogram(
     "labeled_histogram",
     [100.0, 500.0][:],
-    [("service", "api")][:],
+    labels=[("service", "api")][:],
     description="Histogram with labels",
   )
   hist.observe(250.0)
 
-  let sum = reg.summary_with_labels(
+  let sum = reg.summary(
     "labeled_summary",
-    [("service", "api")][:],
+    labels=[("service", "api")][:],
     quantiles=[0.5, 0.9][:],
     description="Summary with labels",
   )
   sum.observe(10.0)
   sum.observe(20.0)
 
-  let freq = reg.frequency_with_labels(
+  let freq = reg.frequency(
     "labeled_frequency",
-    [("service", "api")][:],
+    labels=[("service", "api")][:],
     description="Frequency with labels",
   )
   freq.record("200")
@@ -930,13 +930,13 @@ test "PrometheusMetrics unified format without mapper sanitizes names and escape
   reg.counter("123_metric", description="Leading digit").inc()
   reg.counter("multi___under--scores", description="Collapse").inc()
   reg
-  .counter_with_labels(
+  .counter(
     "escape_test",
-    [
-      ("path", "/api/users\"quoted\""),
-      ("message", "line1\nline2"),
-      ("win", "C:\\Users\\test"),
-    ][:],
+    labels=[
+        ("path", "/api/users\"quoted\""),
+        ("message", "line1\nline2"),
+        ("win", "C:\\Users\\test"),
+      ][:],
     description="Line 1\nLine 2 with\\backslash",
   )
   .inc()

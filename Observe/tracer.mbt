@@ -466,9 +466,10 @@ pub fn format_traceparent(
 /// Trace ids (16 bytes) and span ids (8 bytes) are random and never all-zero,
 /// like Effect's tracer. The generator is seeded from the current time mixed
 /// with a per-process counter, so independent tracers do not produce
-/// colliding ids. Use `Tracer::with_rng` for reproducible ids in tests.
+/// colliding ids. Pass `rng` (e.g. `@Concurrent.Random::seeded(n)`) for reproducible ids in tests.
 #alias(make)
 pub fn Tracer::new(
+  rng? : @Concurrent.Random,
   clock? : @Concurrent.Clock,
   max_completed~ : Int32 = 2048,
 ) -> Tracer {
@@ -476,22 +477,13 @@ pub fn Tracer::new(
     Some(c) => c
     None => default_observe_clock()
   }
-  let mix = @Concurrent.Random::make().next_u64() ^
-    (clk.now_ms().reinterpret_as_uint64() * 0x9E3779B97F4A7C15UL)
-  Tracer::with_rng(@Concurrent.Random::seeded(mix), clock=clk, max_completed~)
-}
-
-///|
-/// Create a `Tracer` like `Tracer::new` whose trace and span ids are drawn
-/// from `rng` (pass `@Concurrent.Random::seeded(n)` for reproducible ids).
-pub fn Tracer::with_rng(
-  rng : @Concurrent.Random,
-  clock? : @Concurrent.Clock,
-  max_completed~ : Int32 = 2048,
-) -> Tracer {
-  let clk = match clock {
-    Some(c) => c
-    None => default_observe_clock()
+  let ids = match rng {
+    Some(r) => r
+    None => {
+      let mix = @Concurrent.Random::make().next_u64() ^
+        (clk.now_ms().reinterpret_as_uint64() * 0x9E3779B97F4A7C15UL)
+      @Concurrent.Random::seeded(mix)
+    }
   }
   let cap = if max_completed < 0 { 0 } else { max_completed }
   {
@@ -501,7 +493,7 @@ pub fn Tracer::with_rng(
     completed: @deque.Deque([]),
     active_count: 0,
     listeners: [],
-    rng,
+    rng: ids,
   }
 }
 

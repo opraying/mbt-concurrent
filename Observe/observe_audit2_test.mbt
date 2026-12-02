@@ -55,10 +55,7 @@ fn audit2_has_attr(
 ///|
 test "Tracer.to_otlp_json: span status matches Effect's OTLP tracer" {
   let clock = @Concurrent.TestClock::new(start_ms=1000L).as_clock()
-  let tracer = @Observe.Tracer::with_rng(
-    @Concurrent.Random::seeded(1UL),
-    clock~,
-  )
+  let tracer = @Observe.Tracer::new(rng=@Concurrent.Random::seeded(1UL), clock~)
   tracer.start_span("ok", attributes=[("k", "v")]).end()
   tracer.start_span("failed").end(status=Failed("boom"))
   tracer
@@ -305,13 +302,13 @@ test "MetricRegistry.register_unsafe: a stale handle cannot remove a newer regis
   assert_false(second.unregister())
   // A handle whose key was replaced by a regular counter does not remove it.
   let third = reg.register_unsafe("x", () => snap(3.0), labels=[("a", "1")])
-  ignore(reg.counter_with_labels("x", [("a", "1")]))
+  ignore(reg.counter("x", labels=[("a", "1")][:]))
   assert_false(third.unregister())
   assert_eq(reg.counter_is_incremental("x", labels=[("a", "1")]), Some(false))
 }
 
 ///|
-test "MetricRegistry: counter_is_incremental, boundaries_from_array and summary_with_labels" {
+test "MetricRegistry: counter_is_incremental, boundaries_from_array and labeled summary" {
   let reg = @Observe.MetricRegistry::new()
   ignore(reg.counter("mono", incremental=true))
   ignore(reg.counter("free"))
@@ -333,12 +330,12 @@ test "MetricRegistry: counter_is_incremental, boundaries_from_array and summary_
     ]),
     [1.0, 2.5, 5.0],
   )
-  let s1 = reg.summary_with_labels(
+  let s1 = reg.summary(
     "lat",
-    [("b", "2"), ("a", "1")],
+    labels=[("b", "2"), ("a", "1")][:],
     description="latency",
   )
-  let s2 = reg.summary_with_labels("lat", [("a", "1"), ("b", "2")])
+  let s2 = reg.summary("lat", labels=[("a", "1"), ("b", "2")][:])
   // Label order is canonicalized, so both calls return the same summary.
   s1.observe(10.0)
   s2.observe(20.0)
@@ -356,8 +353,8 @@ test "MetricRegistry: counter_is_incremental, boundaries_from_array and summary_
 ///|
 test "Span and Tracer: is_ended, start_ms, clear and ended-span immutability" {
   let tc = @Concurrent.TestClock::new(start_ms=100L)
-  let tracer = @Observe.Tracer::with_rng(
-    @Concurrent.Random::seeded(2UL),
+  let tracer = @Observe.Tracer::new(
+    rng=@Concurrent.Random::seeded(2UL),
     clock=tc.as_clock(),
   )
   let span = tracer.start_span("op")

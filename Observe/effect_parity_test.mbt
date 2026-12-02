@@ -304,7 +304,7 @@ async test "Tracer external_span, child/link helpers, and cancellation hygiene" 
 }
 
 ///|
-async test "Metric boundaries, timers, update/modify/value, map_input, constant_input, summary_with_timestamp, remove/dump" {
+async test "Metric boundaries, timers, update/modify/value, map_input, constant_input, windowed summary, remove/dump" {
   // MetricBoundaries constructors + MetricRegistry helpers
   let from_arr = @Observe.MetricBoundaries::from_array(
     [-5.0, 0.0, 10.0, 10.0, 25.0, 50.0][:],
@@ -368,14 +368,14 @@ async test "Metric boundaries, timers, update/modify/value, map_input, constant_
   g_reset()
   assert_eq(g.value(), 0.0)
 
-  // Timer + timer_with_boundaries + observe_duration + time_sync + time_async (with cancellation)
+  // Timer (default and custom boundaries) + observe_duration + time_sync + time_async (with cancellation)
   let t_default = reg.timer("rpc_latency", labels=[("svc", "auth")][:])
   assert_eq(t_default.labels(), [("svc", "auth"), ("time_unit", "milliseconds")])
   t_default.observe_duration(@Concurrent.Duration::millis(120L))
   assert_eq(t_default.count(), 1L)
   assert_eq(t_default.sum(), 120.0)
 
-  let t_custom = reg.timer_with_boundaries("db_latency", [10.0, 50.0, 100.0][:])
+  let t_custom = reg.timer("db_latency", boundaries=[10.0, 50.0, 100.0][:])
   let sync_res = t_custom.time_sync(clock, () => {
     clock.advance_ms(35L)
     42
@@ -420,7 +420,7 @@ async test "Metric boundaries, timers, update/modify/value, map_input, constant_
   assert_true(freq.value() is @Observe.MetricSnapshot::FrequencySnapshot(..))
 
   // Summary with sliding timestamp window
-  let sw = reg.summary_with_timestamp(
+  let sw = reg.summary(
     "window_latency",
     max_age_ms=100L,
     quantiles=[0.5][:],

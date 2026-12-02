@@ -600,9 +600,9 @@ async test "Otlp::layer_from_config configures from ConfigProvider and respects 
 ///|
 async test "PrometheusMetrics format, format_unsafe, to_router, and layer_http" {
   let reg = @Observe.MetricRegistry::new()
-  let reqs = reg.counter_with_labels(
+  let reqs = reg.counter(
     "httpRequests",
-    [("method", "GET")][:],
+    labels=[("method", "GET")][:],
     description="HTTP requests",
   )
   reqs.inc(delta=4.0)

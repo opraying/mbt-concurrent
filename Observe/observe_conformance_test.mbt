@@ -45,9 +45,9 @@ test "Prometheus: special sample values use Prometheus spellings" {
 ///|
 test "Prometheus: names, label values and HELP are escaped" {
   let reg = @Observe.MetricRegistry::new()
-  let c = reg.counter_with_labels(
+  let c = reg.counter(
     "http.requests-total",
-    [("path", "a\"b\\c\nd"), ("9bad-key", "v")],
+    labels=[("path", "a\"b\\c\nd"), ("9bad-key", "v")][:],
     description="Line one\\ two\nthree \"q\"",
   )
   c.inc()
@@ -225,12 +225,12 @@ test "Tracer: ids are random, well-formed, and distinct across tracers (regressi
 ///|
 test "Tracer: a seeded rng gives reproducible ids" {
   let tc = @Concurrent.TestClock::new(start_ms=1_000L)
-  let t1 = @Observe.Tracer::with_rng(
-    @Concurrent.Random::seeded(42UL),
+  let t1 = @Observe.Tracer::new(
+    rng=@Concurrent.Random::seeded(42UL),
     clock=tc.as_clock(),
   )
-  let t2 = @Observe.Tracer::with_rng(
-    @Concurrent.Random::seeded(42UL),
+  let t2 = @Observe.Tracer::new(
+    rng=@Concurrent.Random::seeded(42UL),
     clock=tc.as_clock(),
   )
   let a = t1.start_span("x")
@@ -242,8 +242,8 @@ test "Tracer: a seeded rng gives reproducible ids" {
 ///|
 test "Tracer: parent/child linkage, status and sampling" {
   let tc = @Concurrent.TestClock::new(start_ms=1_000L)
-  let t = @Observe.Tracer::with_rng(
-    @Concurrent.Random::seeded(7UL),
+  let t = @Observe.Tracer::new(
+    rng=@Concurrent.Random::seeded(7UL),
     clock=tc.as_clock(),
   )
   let unsampled = t.start_span("unsampled", sampled=false)

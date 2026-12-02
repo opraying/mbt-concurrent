@@ -311,7 +311,7 @@ test "Effect v4 Metric: Histogram ignores NaN observations without corrupting st
 test "Effect v4 Metric: Summary expires count, sum, min, max, and snapshot with sliding window" {
   let clock = @Concurrent.Clock::fake(start_ms=1000L)
   let reg = @Observe.MetricRegistry::new()
-  let s = reg.summary_with_timestamp(
+  let s = reg.summary(
     "rpc_ms",
     max_age_ms=100L,
     quantiles=[0.5, 0.9][:],
@@ -363,12 +363,7 @@ test "Effect v4 Metric: Summary expires count, sum, min, max, and snapshot with 
 test "Effect v4 Metric: Summary ignores NaN and preserves sliding window through tagged()" {
   let clock = @Concurrent.Clock::fake(start_ms=0L)
   let reg = @Observe.MetricRegistry::new()
-  let base = reg.summary_with_timestamp(
-    "db_ms",
-    max_age_ms=50L,
-    quantiles=[0.5][:],
-    clock~,
-  )
+  let base = reg.summary("db_ms", max_age_ms=50L, quantiles=[0.5][:], clock~)
   let child = base.tagged([("op", "select")][:])
   let nan = 0.0 / 0.0
 
