@@ -3,7 +3,16 @@
 ///|
 /// Construct a `Stream[A, E]` reading elements from a `@State.Dequeue[A, E]`
 /// until `Done`, `Failed(cause)`, or `Interrupted(reason)`.
-pub fn[A, E] Stream::from_queue(dequeue : @State.Dequeue[A, E]) -> Stream[A, E] {
+///
+/// Each pull waits for one element and then drains whatever else is already
+/// buffered, emitting chunks of up to `max_chunk_size` elements (clamped `>= 1`;
+/// Effect `Stream.fromQueue`). A cancelled pull reports an interruption without
+/// ending the stream, so the next pull resumes reading the queue.
+pub fn[A, E] Stream::from_queue(
+  dequeue : @State.Dequeue[A, E],
+  max_chunk_size~ : Int32 = 4096,
+) -> Stream[A, E] {
+  let max_chunk = clamp_positive(max_chunk_size)
   Stream::from_pull((_scope, _group) => {
     let done : Ref[Bool] = { val: false, }
     Pull::new(() => {
@@ -11,7 +20,6 @@ pub fn[A, E] Stream::from_queue(dequeue : @State.Dequeue[A, E]) -> Stream[A, E] 
         return End
       }
       if @async.is_being_cancelled() {
-        done.val = true
         return Halt(
           @Concurrent.Cause::interrupt(
             UserRequested("Stream::from_queue cancelled"),
@@ -19,7 +27,20 @@ pub fn[A, E] Stream::from_queue(dequeue : @State.Dequeue[A, E]) -> Stream[A, E] 
         )
       }
       match dequeue.take() {
-        Value(v) => Emit([v])
+        Value(v) =>
+          if max_chunk == 1 {
+            Emit([v])
+          } else {
+            let rest = dequeue.take_up_to(max_chunk - 1)
+            if rest.is_empty() {
+              Emit([v])
+            } else {
+              let chunk : Array[A] = Array(capacity=rest.length() + 1)
+              chunk.push(v)
+              chunk.append(rest)
+              Emit(chunk)
+            }
+          }
         Done => {
           done.val = true
           End
@@ -29,8 +50,11 @@ pub fn[A, E] Stream::from_queue(dequeue : @State.Dequeue[A, E]) -> Stream[A, E] 
           Halt(cause)
         }
         Interrupted(reason) => {
-          done.val = true
-          Halt(@Concurrent.Cause::interrupt(reason))
+          let cause = @Concurrent.Cause::interrupt(reason)
+          if !is_cancelled_pull(cause) {
+            done.val = true
+          }
+          Halt(cause)
         }
       }
     })

@@ -185,8 +185,11 @@ pub struct TxJournal {
   priv reads : Array[TxReadCheck]
   priv writes : Array[TxWriteOp]
   priv cleanups : Array[TxCleanupOp]
-  priv read_seen : Map[UInt64, Bool]
-  priv written_seen : Map[UInt64, Bool]
+  /// Hash index over `reads`, built only once a transaction reads more than
+  /// `TX_SMALL_SET` refs (small transactions use a linear scan instead).
+  priv mut read_index : Map[UInt64, Bool]?
+  /// Hash index over `staged_ids`, built lazily like `read_index`.
+  priv mut write_index : Map[UInt64, Bool]?
   priv staged_ids : Array[UInt64]
   mut aborted : Bool
   mut retry_requested : Bool
@@ -209,12 +212,73 @@ fn TxJournal::new_with_parent(parent : TxJournal?) -> TxJournal {
     reads: [],
     writes: [],
     cleanups: [],
-    read_seen: Map([]),
-    written_seen: Map([]),
+    read_index: None,
+    write_index: None,
     staged_ids: [],
     aborted: false,
     retry_requested: false,
     conflict_detected: false,
+  }
+}
+
+///|
+/// Read/write sets up to this size are searched linearly: most transactions touch
+/// a handful of refs, and a scan beats allocating and hashing into two `Map`s per
+/// transaction attempt.
+const TX_SMALL_SET : Int32 = 8
+
+///|
+fn TxJournal::has_read(self : TxJournal, id : UInt64) -> Bool {
+  match self.read_index {
+    Some(index) => index.contains(id)
+    None => {
+      for r in self.reads {
+        if r.ref_id == id {
+          return true
+        }
+      }
+      false
+    }
+  }
+}
+
+///|
+fn TxJournal::push_read(self : TxJournal, read : TxReadCheck) -> Unit {
+  self.reads.push(read)
+  match self.read_index {
+    Some(index) => index[read.ref_id] = true
+    None =>
+      if self.reads.length() > TX_SMALL_SET {
+        let index : Map[UInt64, Bool] = Map([])
+        for r in self.reads {
+          index[r.ref_id] = true
+        }
+        self.read_index = Some(index)
+      }
+  }
+}
+
+///|
+fn TxJournal::has_written(self : TxJournal, id : UInt64) -> Bool {
+  match self.write_index {
+    Some(index) => index.contains(id)
+    None => self.staged_ids.contains(id)
+  }
+}
+
+///|
+fn TxJournal::mark_written(self : TxJournal, id : UInt64) -> Unit {
+  self.staged_ids.push(id)
+  match self.write_index {
+    Some(index) => index[id] = true
+    None =>
+      if self.staged_ids.length() > TX_SMALL_SET {
+        let index : Map[UInt64, Bool] = Map([])
+        for w in self.staged_ids {
+          index[w] = true
+        }
+        self.write_index = Some(index)
+      }
   }
 }
 
@@ -232,10 +296,9 @@ fn[T] TxJournal::lookup_staged(self : TxJournal, tref : TxRef[T]) -> T? {
 
 ///|
 fn[T] TxJournal::record_read(self : TxJournal, tref : TxRef[T]) -> Unit {
-  if self.read_seen.get(tref.id) is None {
+  if !self.has_read(tref.id) {
     let snap_ver = tref.version
-    self.read_seen[tref.id] = true
-    self.reads.push({
+    self.push_read({
       ref_id: tref.id,
       validate: () => tref.version == snap_ver,
       register_waiter: on_change => {
@@ -288,9 +351,8 @@ pub fn[T] TxJournal::set(
   let my_tx_id = self.tx_id
   self.record_read(tref)
   tref.staged[my_tx_id] = new_value
-  if self.written_seen.get(tref.id) is None {
-    self.written_seen[tref.id] = true
-    self.staged_ids.push(tref.id)
+  if !self.has_written(tref.id) {
+    self.mark_written(tref.id)
     self.writes.push({
       apply: () => {
         match tref.staged.get(my_tx_id) {
@@ -460,9 +522,8 @@ fn TxJournal::merge_reads_from(
   reads : Array[TxReadCheck],
 ) -> Unit {
   for r in reads {
-    if self.read_seen.get(r.ref_id) is None {
-      self.read_seen[r.ref_id] = true
-      self.reads.push(r)
+    if !self.has_read(r.ref_id) {
+      self.push_read(r)
     }
   }
 }

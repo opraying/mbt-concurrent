@@ -192,3 +192,26 @@ async test "take_right keeps its window across a cancelled pull" {
     })
   assert_eq(res, @Concurrent.Outcome::Success([3, 4]))
 }
+
+///|
+async test "from_queue drains buffered items per pull and survives a cancelled pull" {
+  let q : @State.Queue[Int32, String] = @State.Queue::bounded(16)
+  let res = @Stream.Stream::from_queue(q.as_dequeue(), max_chunk_size=3).with_pull(pull => {
+      for i in 1..<=5 {
+        ignore(q.offer(i))
+      }
+      assert_eq(pull.next(), Emit([1, 2, 3]))
+      assert_eq(pull.next(), Emit([4, 5]))
+      let step = flow3_cancelled_pull(pull)
+      guard step is Halt(c) && c.is_interrupted_only() else {
+        fail("expected an interrupt halt, got \{step}")
+      }
+      ignore(q.offer(6))
+      ignore(q.end())
+      assert_eq(pull.next(), Emit([6]))
+      assert_eq(pull.next(), End)
+      @Concurrent.Outcome::Success(())
+    },
+  )
+  assert_eq(res, @Concurrent.Outcome::Success(()))
+}

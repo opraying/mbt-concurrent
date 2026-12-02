@@ -480,7 +480,7 @@ pub fn[A, E] Stream::from_iterator_succeed(Iter[A], chunk_size? : Int32) -> Self
 pub fn[A, E] Stream::from_pubsub(@Async.PubSub[A]) -> Self[A, E]
 pub fn[A, E] Stream::from_pubsub_take(@State.BackpressurePubSub[Take[A, E]]) -> Self[A, E]
 pub fn[A, E] Stream::from_pull(async (@Async.AsyncScope, @async.TaskGroup) -> Pull[A, E]) -> Self[A, E]
-pub fn[A, E] Stream::from_queue(@State.Dequeue[A, E]) -> Self[A, E]
+pub fn[A, E] Stream::from_queue(@State.Dequeue[A, E], max_chunk_size? : Int32) -> Self[A, E]
 pub fn[A, E] Stream::from_schedule(@Schedule.StepSchedule[A, Unit], clock? : @Async.AsyncClock) -> Self[A, E]
 pub fn[A, E] Stream::from_subscription(@State.PubSubSubscription[A]) -> Self[A, E]
 pub fn[A, E] Stream::from_subscription_ref(@State.SubscriptionRef[A]) -> Self[A, E]
