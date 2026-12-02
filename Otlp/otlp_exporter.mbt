@@ -228,6 +228,8 @@ pub fn[A] OtlpExporter::make(
       schedule,
       times=effective_times,
       retry_on=ErrorsOnly,
+      // OTLP export requests are retryable by spec even though they are POSTs.
+      retry_non_idempotent=true,
       clock=effective_clock,
     )
   let exporter_ua = "OTel-OTLP-Exporter-MoonBit-\{label}/\{@Concurrent.version()}"
