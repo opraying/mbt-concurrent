@@ -331,12 +331,10 @@ pub fn Ini::parse(input : StringView) -> @json.Json {
 // =============================================================================
 
 ///|
-const JSONC_MAX_DEPTH : Int32 = 256
-
-///|
 fn jsonc_strip(
   input : StringView,
   allow_trailing_commas : Bool,
+  max_depth : Int32,
 ) -> String raise EncodingError {
   let chars = input.to_array()
   let len = chars.length()
@@ -393,10 +391,10 @@ fn jsonc_strip(
     } else {
       if ch == '[' || ch == '{' {
         depth += 1
-        if depth > JSONC_MAX_DEPTH {
+        if depth > max_depth {
           raise EncodingError::decode(
             module_name="Jsonc",
-            "Maximum JSONC nesting depth of \{JSONC_MAX_DEPTH} exceeded",
+            "Maximum JSONC nesting depth of \{max_depth} exceeded",
             offset=i,
           )
         }
@@ -469,12 +467,17 @@ fn jsonc_strip(
 ///|
 /// Parse a JSONC document supporting `//` line comments, `/* */` block comments,
 /// optional leading BOM, and optional trailing commas.
+///
+/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 256) bounds the nesting
+/// of arrays and objects; deeper input fails with an `EncodingError` instead
+/// of exhausting the stack.
 pub fn Jsonc::parse(
   input : StringView,
   allow_trailing_commas~ : Bool = true,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
 ) -> @json.Json raise EncodingError {
-  let clean = jsonc_strip(input, allow_trailing_commas)
-  @json.parse(clean) catch {
+  let clean = jsonc_strip(input, allow_trailing_commas, max_depth)
+  @json.parse(clean, max_nesting_depth=max_depth) catch {
     err =>
       raise EncodingError::decode(
         module_name="Jsonc",
@@ -488,21 +491,19 @@ pub fn Jsonc::parse(
 // =============================================================================
 
 ///|
-const JSON5_MAX_DEPTH : Int32 = 256
-
-///|
 priv struct Json5Parser {
   chars : Array[Char]
   len : Int32
   mut pos : Int32
   mut depth : Int32
+  max_depth : Int32
 }
 
 ///|
-fn Json5Parser::new(input : StringView) -> Json5Parser {
+fn Json5Parser::new(input : StringView, max_depth : Int32) -> Json5Parser {
   let chars = input.to_array()
   let start = if !chars.is_empty() && chars[0] == '\u{feff}' { 1 } else { 0 }
-  { chars, len: chars.length(), pos: start, depth: 0, }
+  { chars, len: chars.length(), pos: start, depth: 0, max_depth, }
 }
 
 ///|
@@ -901,8 +902,8 @@ fn Json5Parser::parse_object(
   self : Json5Parser,
 ) -> @json.Json raise EncodingError {
   self.depth += 1
-  if self.depth > JSON5_MAX_DEPTH {
-    raise self.err("Maximum JSON5 nesting depth of \{JSON5_MAX_DEPTH} exceeded")
+  if self.depth > self.max_depth {
+    raise self.err("Maximum JSON5 nesting depth of \{self.max_depth} exceeded")
   }
   self.pos += 1 // skip '{'
   let map : Map[String, @json.Json] = Map([])
@@ -960,8 +961,8 @@ fn Json5Parser::parse_array(
   self : Json5Parser,
 ) -> @json.Json raise EncodingError {
   self.depth += 1
-  if self.depth > JSON5_MAX_DEPTH {
-    raise self.err("Maximum JSON5 nesting depth of \{JSON5_MAX_DEPTH} exceeded")
+  if self.depth > self.max_depth {
+    raise self.err("Maximum JSON5 nesting depth of \{self.max_depth} exceeded")
   }
   self.pos += 1 // skip '['
   let arr : Array[@json.Json] = []
@@ -1007,8 +1008,15 @@ fn Json5Parser::parse_array(
 /// Parse a JSON5 1.0 document (comments, trailing commas, unquoted keys,
 /// single-quoted strings, hex and leading/trailing-dot numbers, `Infinity`, `NaN`)
 /// into `@json.Json`.
-pub fn Json5::parse(input : StringView) -> @json.Json raise EncodingError {
-  let parser = Json5Parser::new(input)
+///
+/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 256) bounds the nesting
+/// of arrays and objects; deeper input fails with an `EncodingError` instead
+/// of exhausting the stack.
+pub fn Json5::parse(
+  input : StringView,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
+) -> @json.Json raise EncodingError {
+  let parser = Json5Parser::new(input, max_depth)
   let value = parser.parse_value()
   parser.skip_ws_and_comments()
   if parser.pos < parser.len {

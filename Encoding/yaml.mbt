@@ -5,7 +5,9 @@
 pub(all) struct Yaml {}
 
 ///|
-const YAML_MAX_DEPTH : Int32 = 256
+/// Merges may copy at most this many keys per document (Effect's
+/// `maxMergedKeys`): a chain of merge keys grows the result quadratically.
+const YAML_MAX_MERGED_KEYS : Int32 = 100_000
 
 ///|
 priv struct YamlLine {
@@ -388,6 +390,7 @@ priv struct YamlFlowParser {
   line_no : Int32
   anchors : Map[String, @json.Json]
   mut depth : Int32
+  max_depth : Int32
 }
 
 ///|
@@ -473,10 +476,10 @@ fn YamlFlowParser::parse_sequence(
   self : YamlFlowParser,
 ) -> @json.Json raise EncodingError {
   self.depth += 1
-  if self.depth > YAML_MAX_DEPTH {
+  if self.depth > self.max_depth {
     raise EncodingError::decode(
       module_name="Yaml",
-      "Maximum YAML nesting depth of \{YAML_MAX_DEPTH} exceeded at line \{self.line_no}",
+      "Maximum YAML nesting depth of \{self.max_depth} exceeded at line \{self.line_no}",
       offset=self.line_no,
     )
   }
@@ -525,10 +528,10 @@ fn YamlFlowParser::parse_mapping(
   self : YamlFlowParser,
 ) -> @json.Json raise EncodingError {
   self.depth += 1
-  if self.depth > YAML_MAX_DEPTH {
+  if self.depth > self.max_depth {
     raise EncodingError::decode(
       module_name="Yaml",
-      "Maximum YAML nesting depth of \{YAML_MAX_DEPTH} exceeded at line \{self.line_no}",
+      "Maximum YAML nesting depth of \{self.max_depth} exceeded at line \{self.line_no}",
       offset=self.line_no,
     )
   }
@@ -573,6 +576,13 @@ fn YamlFlowParser::parse_mapping(
     } else {
       @json.Json::null()
     }
+    if map.contains(key) {
+      raise EncodingError::decode(
+        module_name="Yaml",
+        "Duplicate key '\{key}' at line \{self.line_no}",
+        offset=self.line_no,
+      )
+    }
     map.set(key, val)
     self.skip_ws()
     if self.pos < self.len && self.chars[self.pos] == ',' {
@@ -598,6 +608,7 @@ fn yaml_parse_flow(
   line_no : Int32,
   anchors : Map[String, @json.Json],
   initial_depth : Int32,
+  max_depth : Int32,
 ) -> @json.Json raise EncodingError {
   let chars = text.to_array()
   let fp : YamlFlowParser = {
@@ -607,6 +618,7 @@ fn yaml_parse_flow(
     line_no,
     anchors,
     depth: initial_depth,
+    max_depth,
   }
   let v = fp.parse_value()
   fp.skip_ws()
@@ -647,6 +659,106 @@ priv struct YamlDocParser {
   mut idx : Int32
   anchors : Map[String, @json.Json]
   mut depth : Int32
+  max_depth : Int32
+  /// Keys merge keys may still copy in this document (shared with sub-parsers).
+  merge_budget : Ref[Int32]
+}
+
+///|
+/// Builds one block mapping: explicit keys take precedence over merged keys,
+/// earlier merge sources over later ones, and a repeated key fails (as in
+/// Effect's `MappingBuilder`).
+priv struct YamlMapBuilder {
+  map : Map[String, @json.Json]
+  /// Keys added by the merge key, which an explicit key may still override.
+  merged : Map[String, Bool]
+  mut has_merge : Bool
+}
+
+///|
+fn YamlMapBuilder::new() -> YamlMapBuilder {
+  { map: Map([]), merged: Map([]), has_merge: false, }
+}
+
+///|
+fn YamlMapBuilder::set(
+  self : YamlMapBuilder,
+  key : String,
+  value : @json.Json,
+  line_no : Int32,
+) -> Unit raise EncodingError {
+  if self.map.contains(key) {
+    if self.merged.contains(key) {
+      self.merged.remove(key)
+    } else {
+      raise EncodingError::decode(
+        module_name="Yaml",
+        "Duplicate key '\{key}' at line \{line_no}",
+        offset=line_no,
+      )
+    }
+  }
+  self.map.set(key, value)
+}
+
+///|
+fn YamlMapBuilder::merge(
+  self : YamlMapBuilder,
+  value : @json.Json,
+  budget : Ref[Int32],
+  line_no : Int32,
+) -> Unit raise EncodingError {
+  if self.has_merge {
+    raise EncodingError::decode(
+      module_name="Yaml",
+      "Duplicate key '<<' at line \{line_no}",
+      offset=line_no,
+    )
+  }
+  self.has_merge = true
+  let sources = match value {
+    Array(items) => items
+    other => [other]
+  }
+  for source in sources {
+    guard source is Object(src) else {
+      raise EncodingError::decode(
+        module_name="Yaml",
+        "Merge key values must be mappings at line \{line_no}",
+        offset=line_no,
+      )
+    }
+    budget.val -= src.length()
+    if budget.val < 0 {
+      raise EncodingError::decode(
+        module_name="Yaml",
+        "YAML merge keys copy more than \{YAML_MAX_MERGED_KEYS} keys in one document",
+        offset=line_no,
+      )
+    }
+    for k, v in src {
+      if !self.map.contains(k) {
+        self.map.set(k, v)
+        self.merged.set(k, true)
+      }
+    }
+  }
+}
+
+///|
+fn YamlMapBuilder::entry(
+  self : YamlMapBuilder,
+  is_merge : Bool,
+  key : String,
+  value : @json.Json,
+  budget : Ref[Int32],
+  line_no : Int32,
+) -> Unit raise EncodingError {
+  if is_merge {
+    self.merge(value, budget, line_no)
+  } else {
+    self.set(key, value, line_no)
+  }
 }
 
 ///|
@@ -687,10 +799,10 @@ fn YamlDocParser::collect_flow_text(
     d
   }
   depth += count_delta(initial)
-  if self.depth + depth > YAML_MAX_DEPTH {
+  if self.depth + depth > self.max_depth {
     raise EncodingError::decode(
       module_name="Yaml",
-      "Maximum YAML nesting depth of \{YAML_MAX_DEPTH} exceeded at line \{line_no}",
+      "Maximum YAML nesting depth of \{self.max_depth} exceeded at line \{line_no}",
       offset=line_no,
     )
   }
@@ -707,10 +819,10 @@ fn YamlDocParser::collect_flow_text(
     buf.write_char(' ')
     buf.write_string(next_line.content)
     depth += count_delta(next_line.content)
-    if self.depth + depth > YAML_MAX_DEPTH {
+    if self.depth + depth > self.max_depth {
       raise EncodingError::decode(
         module_name="Yaml",
-        "Maximum YAML nesting depth of \{YAML_MAX_DEPTH} exceeded at line \{next_line.line_no}",
+        "Maximum YAML nesting depth of \{self.max_depth} exceeded at line \{next_line.line_no}",
         offset=next_line.line_no,
       )
     }
@@ -918,9 +1030,18 @@ fn YamlDocParser::parse_inline_or_nested(
     @json.Json::string(self.parse_block_scalar(val_str, parent_indent))
   } else if val_str.has_prefix("[") || val_str.has_prefix("{") {
     let full = self.collect_flow_text(val_str, line_no)
-    yaml_parse_flow(full, line_no, self.anchors, self.depth)
+    yaml_parse_flow(full, line_no, self.anchors, self.depth, self.max_depth)
   } else if yaml_is_plain_start(val_str) {
     let text = self.fold_plain_continuation(val_str, parent_indent)
+    // YAML 1.2.2 §7.3.3: `: ` cannot appear in a plain scalar, so
+    // `a: b: c` is an error rather than the string "b: c" (as in Effect).
+    if yaml_find_mapping_colon(text) >= 0 {
+      raise EncodingError::decode(
+        module_name="Yaml",
+        "Invalid colon in plain scalar at line \{line_no}",
+        offset=line_no,
+      )
+    }
     yaml_parse_scalar(text, line_no, self.anchors)
   } else {
     yaml_parse_scalar(val_str, line_no, self.anchors)
@@ -998,7 +1119,10 @@ fn YamlDocParser::parse_sequence(
           lines: sub_lines,
           idx: 0,
           anchors: self.anchors,
-          depth: self.depth + 1,
+          // The nested sequence's own `parse_node` counts its level.
+          depth: self.depth,
+          max_depth: self.max_depth,
+          merge_budget: self.merge_budget,
         }
         items.push(sub_parser.parse_node(item_indent))
       } else {
@@ -1006,7 +1130,7 @@ fn YamlDocParser::parse_sequence(
         if colon >= 0 &&
           !after_dash.has_prefix("{") &&
           !after_dash.has_prefix("[") {
-          let map : Map[String, @json.Json] = Map([])
+          let map = YamlMapBuilder::new()
           let ad_chars = after_dash.to_array()
           let raw_key = String::from_array(ad_chars[:colon])
           // Only the plain spelling merges; a quoted "<<" is an ordinary key.
@@ -1014,19 +1138,7 @@ fn YamlDocParser::parse_sequence(
           let key = yaml_parse_key_str(raw_key, line.line_no)
           let rest = String::from_array(ad_chars[colon + 1:]).trim().to_owned()
           let val = self.parse_inline_or_nested(rest, item_indent, line.line_no)
-          if is_merge {
-            match val {
-              Object(src) =>
-                for k, v in src {
-                  if !map.contains(k) {
-                    map.set(k, v)
-                  }
-                }
-              _ => map.set(key, val)
-            }
-          } else {
-            map.set(key, val)
-          }
+          map.entry(is_merge, key, val, self.merge_budget, line.line_no)
           // Parse additional keys aligned at item_indent (or greater than base_indent).
           self.skip_empty_lines()
           if self.idx < self.lines.length() &&
@@ -1035,7 +1147,7 @@ fn YamlDocParser::parse_sequence(
             let map_indent = self.lines[self.idx].indent
             self.parse_mapping_into(map, map_indent)
           }
-          items.push(@json.Json::object(map))
+          items.push(@json.Json::object(map.map))
         } else {
           items.push(
             self.parse_inline_or_nested(after_dash, base_indent, line.line_no),
@@ -1050,7 +1162,7 @@ fn YamlDocParser::parse_sequence(
 ///|
 fn YamlDocParser::parse_mapping_into(
   self : YamlDocParser,
-  map : Map[String, @json.Json],
+  map : YamlMapBuilder,
   base_indent : Int32,
 ) -> Unit raise EncodingError {
   while true {
@@ -1081,31 +1193,7 @@ fn YamlDocParser::parse_mapping_into(
     let key = yaml_parse_key_str(raw_key, line.line_no)
     let rest = String::from_array(line_chars[colon + 1:]).trim().to_owned()
     let val = self.parse_inline_or_nested(rest, base_indent, line.line_no)
-    if is_merge {
-      match val {
-        Object(src) =>
-          for k, v in src {
-            if !map.contains(k) {
-              map.set(k, v)
-            }
-          }
-        Array(srcs) =>
-          for item in srcs {
-            match item {
-              Object(src) =>
-                for k, v in src {
-                  if !map.contains(k) {
-                    map.set(k, v)
-                  }
-                }
-              _ => ()
-            }
-          }
-        _ => map.set(key, val)
-      }
-    } else {
-      map.set(key, val)
-    }
+    map.entry(is_merge, key, val, self.merge_budget, line.line_no)
   }
 }
 
@@ -1120,10 +1208,10 @@ fn YamlDocParser::parse_node(
   }
   let line = self.lines[self.idx]
   self.depth += 1
-  if self.depth > YAML_MAX_DEPTH {
+  if self.depth > self.max_depth {
     raise EncodingError::decode(
       module_name="Yaml",
-      "Maximum YAML nesting depth of \{YAML_MAX_DEPTH} exceeded at line \{line.line_no}",
+      "Maximum YAML nesting depth of \{self.max_depth} exceeded at line \{line.line_no}",
       offset=line.line_no,
     )
   }
@@ -1132,13 +1220,20 @@ fn YamlDocParser::parse_node(
   } else if line.content.has_prefix("[") || line.content.has_prefix("{") {
     self.idx += 1
     let full = self.collect_flow_text(line.content, line.line_no)
-    yaml_parse_flow(full, line.line_no, self.anchors, self.depth)
+    // The flow parser counts this collection's level itself.
+    yaml_parse_flow(
+      full,
+      line.line_no,
+      self.anchors,
+      self.depth - 1,
+      self.max_depth,
+    )
   } else {
     let colon = yaml_find_mapping_colon(line.content)
     if colon >= 0 {
-      let map : Map[String, @json.Json] = Map([])
+      let map = YamlMapBuilder::new()
       self.parse_mapping_into(map, base_indent)
-      @json.Json::object(map)
+      @json.Json::object(map.map)
     } else {
       self.idx += 1
       self.parse_inline_or_nested(line.content, base_indent, line.line_no)
@@ -1200,8 +1295,18 @@ fn yaml_make_line(raw : String, line_no : Int32) -> YamlLine {
 
 ///|
 /// Parse the lines of one document (document markers already removed).
-fn yaml_parse_lines(lines : Array[YamlLine]) -> @json.Json raise EncodingError {
-  let parser : YamlDocParser = { lines, idx: 0, anchors: Map([]), depth: 0, }
+fn yaml_parse_lines(
+  lines : Array[YamlLine],
+  max_depth : Int32,
+) -> @json.Json raise EncodingError {
+  let parser : YamlDocParser = {
+    lines,
+    idx: 0,
+    anchors: Map([]),
+    depth: 0,
+    max_depth,
+    merge_budget: Ref(YAML_MAX_MERGED_KEYS),
+  }
   parser.skip_empty_lines()
   if parser.idx >= parser.lines.length() {
     return @json.Json::null()
@@ -1220,35 +1325,29 @@ fn yaml_parse_lines(lines : Array[YamlLine]) -> @json.Json raise EncodingError {
 }
 
 ///|
-/// Parse a YAML 1.2 document into `@json.Json`.
+/// Parse a single YAML 1.2 document into `@json.Json`.
 ///
-/// Empty or comment-only input parses to `null`. Only the first document of a
-/// stream is parsed: content after a second `---` marker or after a `...`
-/// marker is ignored (Effect's `Yaml.parse` fails on multiple documents
-/// instead). Use `Yaml::parse_all` to read every document of a stream.
-pub fn Yaml::parse(input : StringView) -> @json.Json raise EncodingError {
-  let raw_lines = yaml_split_raw_lines(input)
-  let lines : Array[YamlLine] = []
-  let mut seen_content = false
-  for idx in 0..<raw_lines.length() {
-    let line = yaml_make_line(raw_lines[idx], idx + 1)
-    // Document markers only count at column 0 (indented ones can be block
-    // scalar content). Only the first document is parsed.
-    if line.indent == 0 && line.content == "---" {
-      if seen_content {
-        break
-      }
-      continue
-    }
-    if line.indent == 0 && line.content == "..." {
-      break
-    }
-    if !line.content.is_empty() {
-      seen_content = true
-    }
-    lines.push(line)
+/// Empty or comment-only input parses to `null`. A stream holding more than
+/// one document fails with an `EncodingError` pointing to
+/// `Yaml::parse_all`, as Effect's `Yaml.parse` does; a `%YAML 1.2`
+/// directive and `---`/`...` markers around the single document are
+/// accepted. Repeated mapping keys, `: ` inside a plain scalar
+/// (`a: b: c`), merge values that are not mappings, and merges copying more
+/// than 100,000 keys per document fail too.
+///
+/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 256)
+/// bounds the combined block and flow collection nesting; deeper input fails
+/// with an `EncodingError` instead of exhausting the stack.
+pub fn Yaml::parse(
+  input : StringView,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
+) -> @json.Json raise EncodingError {
+  let docs = yaml_parse_stream(input, max_depth, true)
+  if docs.is_empty() {
+    @json.Json::null()
+  } else {
+    docs[0]
   }
-  yaml_parse_lines(lines)
 }
 
 ///|
@@ -1280,9 +1379,38 @@ fn yaml_document_marker(raw : String) -> (Bool, String)? {
 /// document that defines them. A document may be preceded by a `%YAML 1.2`
 /// directive, which must be followed by `---`; other YAML versions and other
 /// directives (such as `%TAG`) fail. Each document is parsed like
-/// `Yaml::parse`. Mirrors Effect's `Yaml.parseAll`.
+/// `Yaml::parse` (`max_depth` applies to each document). Mirrors Effect's
+/// `Yaml.parseAll`.
 pub fn Yaml::parse_all(
   input : StringView,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
+) -> Array[@json.Json] raise EncodingError {
+  yaml_parse_stream(input, max_depth, false)
+}
+
+///|
+/// Fail when `single` is set and a second document starts at `line_no`.
+fn yaml_check_single(
+  single : Bool,
+  parsed : Int32,
+  line_no : Int32,
+) -> Unit raise EncodingError {
+  if single && parsed >= 1 {
+    raise EncodingError::decode(
+      module_name="Yaml",
+      "Expected a single YAML document at line \{line_no}, use Yaml::parse_all to parse a document stream",
+      offset=line_no,
+    )
+  }
+}
+
+///|
+/// Split a YAML stream into documents and parse each one. With `single`,
+/// fail as soon as a second document starts (Effect's `parseStream(1)`).
+fn yaml_parse_stream(
+  input : StringView,
+  max_depth : Int32,
+  single : Bool,
 ) -> Array[@json.Json] raise EncodingError {
   let raw_lines = yaml_split_raw_lines(input)
   let docs : Array[@json.Json] = []
@@ -1295,8 +1423,9 @@ pub fn Yaml::parse_all(
     match yaml_document_marker(raw) {
       Some((true, rest)) => {
         if in_doc {
-          docs.push(yaml_parse_lines(cur))
+          docs.push(yaml_parse_lines(cur, max_depth))
         }
+        yaml_check_single(single, docs.length(), line_no)
         cur = []
         in_doc = true
         directive_line = None
@@ -1322,7 +1451,7 @@ pub fn Yaml::parse_all(
           )
         }
         if in_doc {
-          docs.push(yaml_parse_lines(cur))
+          docs.push(yaml_parse_lines(cur, max_depth))
           cur = []
           in_doc = false
         }
@@ -1366,6 +1495,7 @@ pub fn Yaml::parse_all(
         offset=dl,
       )
     }
+    yaml_check_single(single, docs.length(), line_no)
     in_doc = true
     cur.push(line)
   }
@@ -1377,7 +1507,7 @@ pub fn Yaml::parse_all(
     )
   }
   if in_doc {
-    docs.push(yaml_parse_lines(cur))
+    docs.push(yaml_parse_lines(cur, max_depth))
   }
   docs
 }
@@ -2035,9 +2165,9 @@ fn YamlPrinter::node(
     String(s) => self.scalar(s, indentation, prefix)
     Array(_) | Object(_) => {
       // Count empty collections too, matching `parse` and bounding recursion.
-      if self.depth >= YAML_MAX_DEPTH {
+      if self.depth >= ENCODING_DEFAULT_MAX_DEPTH {
         raise self.fail(
-          "YAML collections exceed the maximum nesting depth of \{YAML_MAX_DEPTH}",
+          "YAML collections exceed the maximum nesting depth of \{ENCODING_DEFAULT_MAX_DEPTH}",
         )
       }
       self.depth += 1

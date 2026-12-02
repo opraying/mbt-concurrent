@@ -11,6 +11,7 @@ import {
 }
 
 // Values
+pub const ENCODING_DEFAULT_MAX_DEPTH : Int32 = 256
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -194,7 +195,7 @@ pub fn Ini::parse(StringView) -> @json.Json
 
 pub(all) struct Json5 {
 }
-pub fn Json5::parse(StringView) -> @json.Json raise EncodingError
+pub fn Json5::parse(StringView, max_depth? : Int32) -> @json.Json raise EncodingError
 
 pub(all) struct JsonArray {
 }
@@ -222,7 +223,7 @@ pub impl Show for JsonArrayErrorKind
 
 pub(all) struct Jsonc {
 }
-pub fn Jsonc::parse(StringView, allow_trailing_commas? : Bool) -> @json.Json raise EncodingError
+pub fn Jsonc::parse(StringView, allow_trailing_commas? : Bool, max_depth? : Int32) -> @json.Json raise EncodingError
 
 pub(all) struct Ndjson {
 }
@@ -398,7 +399,7 @@ pub impl Show for TarHeader
 
 pub(all) struct Toml {
 }
-pub fn Toml::parse(StringView) -> @json.Json raise EncodingError
+pub fn Toml::parse(StringView, max_depth? : Int32) -> @json.Json raise EncodingError
 
 pub(all) struct Xml {
 }
@@ -446,8 +447,8 @@ pub impl Show for XmlNode
 
 pub(all) struct Yaml {
 }
-pub fn Yaml::parse(StringView) -> @json.Json raise EncodingError
-pub fn Yaml::parse_all(StringView) -> Array[@json.Json] raise EncodingError
+pub fn Yaml::parse(StringView, max_depth? : Int32) -> @json.Json raise EncodingError
+pub fn Yaml::parse_all(StringView, max_depth? : Int32) -> Array[@json.Json] raise EncodingError
 pub fn Yaml::stringify(@json.Json, indent? : Int32) -> String raise EncodingError
 pub fn Yaml::stringify_all(ArrayView[@json.Json], indent? : Int32) -> String raise EncodingError
 

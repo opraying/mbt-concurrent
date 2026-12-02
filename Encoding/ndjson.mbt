@@ -113,7 +113,7 @@ fn ndjson_parse_line(
   } else {
     line
   }
-  @json.parse(trimmed) catch {
+  @json.parse(trimmed, max_nesting_depth=ENCODING_DEFAULT_MAX_DEPTH) catch {
     err =>
       raise NdjsonError(
         kind=Unpack,

@@ -5,14 +5,12 @@
 pub(all) struct Toml {}
 
 ///|
-const TOML_MAX_DEPTH : Int32 = 256
-
-///|
 priv struct TomlParser {
   chars : Array[Char]
   len : Int32
   mut pos : Int32
   mut depth : Int32
+  max_depth : Int32
 }
 
 ///|
@@ -43,10 +41,10 @@ fn toml_child_id(parent : String, seg : String) -> String {
 }
 
 ///|
-fn TomlParser::new(input : StringView) -> TomlParser {
+fn TomlParser::new(input : StringView, max_depth : Int32) -> TomlParser {
   let chars = input.to_array()
   let start = if !chars.is_empty() && chars[0] == '\u{feff}' { 1 } else { 0 }
-  { chars, len: chars.length(), pos: start, depth: 0, }
+  { chars, len: chars.length(), pos: start, depth: 0, max_depth, }
 }
 
 ///|
@@ -343,9 +341,9 @@ fn TomlParser::parse_key_path(
     self.skip_inline_ws()
     if self.pos < self.len && self.chars[self.pos] == '.' {
       self.pos += 1
-      if path.length() >= TOML_MAX_DEPTH {
+      if path.length() >= self.max_depth {
         raise self.err(
-          "Maximum TOML key nesting depth of \{TOML_MAX_DEPTH} exceeded",
+          "Maximum TOML key nesting depth of \{self.max_depth} exceeded",
         )
       }
       path.push(self.parse_single_key())
@@ -759,8 +757,8 @@ fn TomlParser::parse_scalar_token(
 ///|
 fn TomlParser::parse_array(self : TomlParser) -> @json.Json raise EncodingError {
   self.depth += 1
-  if self.depth > TOML_MAX_DEPTH {
-    raise self.err("Maximum TOML nesting depth of \{TOML_MAX_DEPTH} exceeded")
+  if self.depth > self.max_depth {
+    raise self.err("Maximum TOML nesting depth of \{self.max_depth} exceeded")
   }
   self.pos += 1 // skip '['
   let items : Array[@json.Json] = []
@@ -796,8 +794,8 @@ fn TomlParser::parse_inline_table(
   self : TomlParser,
 ) -> @json.Json raise EncodingError {
   self.depth += 1
-  if self.depth > TOML_MAX_DEPTH {
-    raise self.err("Maximum TOML nesting depth of \{TOML_MAX_DEPTH} exceeded")
+  if self.depth > self.max_depth {
+    raise self.err("Maximum TOML nesting depth of \{self.max_depth} exceeded")
   }
   self.pos += 1 // skip '{'
   let table : Map[String, @json.Json] = Map([])
@@ -1023,8 +1021,15 @@ fn toml_resolve_table(
 /// RFC 3339 text in a JSON string. Table redefinition, extending inline tables
 /// or static arrays, duplicate keys, and malformed literals raise
 /// \`EncodingError\`.
-pub fn Toml::parse(input : StringView) -> @json.Json raise EncodingError {
-  let parser = TomlParser::new(input)
+///
+/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 256) bounds the nesting
+/// of arrays, inline tables and dotted-key segments; deeper input fails with
+/// an `EncodingError` instead of exhausting the stack.
+pub fn Toml::parse(
+  input : StringView,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
+) -> @json.Json raise EncodingError {
+  let parser = TomlParser::new(input, max_depth)
   let root : Map[String, @json.Json] = Map([])
   let states : Map[String, Int32] = Map([])
   let mut current = root

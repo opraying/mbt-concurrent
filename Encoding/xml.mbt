@@ -816,10 +816,15 @@ fn XmlParser::parse_all(self : XmlParser) -> Array[XmlEvent] raise XmlError {
 }
 
 ///|
+/// Default `max_depth` of the XML parsers: Effect's `Xml` default of 1024
+/// nested elements.
+const XML_DEFAULT_MAX_DEPTH : Int32 = 1024
+
+///|
 /// Synchronously parse an XML document string into a flat sequence of `XmlEvent`s.
 pub fn Xml::parse_events(
   input : StringView,
-  max_depth~ : Int32 = 256,
+  max_depth~ : Int32 = XML_DEFAULT_MAX_DEPTH,
 ) -> Array[XmlEvent] raise XmlError {
   let parser = XmlParser::new(input, max_depth)
   parser.parse_all()
@@ -915,7 +920,7 @@ fn collect_elements_from_events(
 /// Synchronously parse an XML document string into its root `XmlNode`.
 pub fn Xml::parse_document(
   input : StringView,
-  max_depth~ : Int32 = 256,
+  max_depth~ : Int32 = XML_DEFAULT_MAX_DEPTH,
 ) -> XmlNode raise XmlError {
   let events = Xml::parse_events(input, max_depth~)
   let roots = collect_elements_from_events(events, 1)
@@ -1149,7 +1154,7 @@ pub fn Xml::stringify_node(node : XmlNode) -> String raise XmlError {
 ///|
 /// Create a streaming `Channel` that decodes XML string chunks into `XmlEvent` values.
 pub fn Xml::decode_string(
-  max_depth~ : Int32 = 256,
+  max_depth~ : Int32 = XML_DEFAULT_MAX_DEPTH,
 ) -> @Stream.Channel[XmlEvent, String, XmlError, XmlError, Unit, Unit] {
   @Stream.Channel::from_pull(fn(_scope, _group, upstream) {
     let acc = StringBuilder()
@@ -1188,7 +1193,7 @@ pub fn Xml::decode_string(
 ///|
 /// Create a streaming `Channel` that decodes UTF-8 XML byte chunks into `XmlEvent` values.
 pub fn Xml::decode(
-  max_depth~ : Int32 = 256,
+  max_depth~ : Int32 = XML_DEFAULT_MAX_DEPTH,
 ) -> @Stream.Channel[XmlEvent, Bytes, XmlError, XmlError, Unit, Unit] {
   let utf8_ch : @Stream.Channel[String, Bytes, XmlError, XmlError, Unit, Unit] = @Stream.Channel::from_pull(fn(
       _scope,

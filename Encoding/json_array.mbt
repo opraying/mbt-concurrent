@@ -188,7 +188,7 @@ fn RootArrayScanner::flush_elem(
   let raw = self.elem_buf.to_string()
   self.elem_buf.reset()
   self.elem_len = 0
-  let v = @json.parse(raw) catch {
+  let v = @json.parse(raw, max_nesting_depth=self.max_depth) catch {
     err =>
       raise JsonArrayError(
         kind=Syntax,
@@ -589,7 +589,7 @@ fn JsonPointerScanner::complete(
   self.buffer_len = 0
   let mode = self.capture
   self.capture = NoCapture
-  let value = @json.parse(source) catch {
+  let value = @json.parse(source, max_nesting_depth=self.max_depth) catch {
     err =>
       raise JsonArrayError(
         kind=Syntax,
@@ -857,7 +857,9 @@ fn JsonPointerScanner::end(
 ///|
 /// Synchronously decode a JSON array (or nested array located by RFC 6901 `pointer`) from a string.
 ///
-/// Limits, as in Effect's `JsonArray`: `max_depth` bounds the nesting of
+/// Limits, as in Effect's `JsonArray`: `max_depth` (default
+/// `ENCODING_DEFAULT_MAX_DEPTH`, 256, below Effect's 1000 so the recursive
+/// element parse stays within every target's stack) bounds the nesting of
 /// arrays and objects inside one value (an array or object element has depth
 /// 1), and `max_element_size` (`<= 0` disables it) bounds the length of one
 /// value. With a `pointer`, the containers along the pointer are walked
@@ -868,7 +870,7 @@ fn JsonPointerScanner::end(
 pub fn JsonArray::parse_string(
   input : StringView,
   pointer~ : String = "",
-  max_depth~ : Int32 = 1000,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
   max_element_size~ : Int32 = 16777216,
 ) -> Array[@json.Json] raise JsonArrayError {
   let tokens = parse_json_pointer_tokens(pointer)
@@ -910,7 +912,7 @@ pub fn JsonArray::stringify(values : ArrayView[@json.Json]) -> String {
 /// limits and pointer errors.
 pub fn JsonArray::decode_string(
   pointer~ : String = "",
-  max_depth~ : Int32 = 1000,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
   max_element_size~ : Int32 = 16777216,
 ) -> @Stream.Channel[
   @json.Json,
@@ -1014,7 +1016,7 @@ pub fn JsonArray::decode_string(
 /// Create a streaming `Channel` that decodes UTF-8 JSON array byte chunks into `@json.Json` elements.
 pub fn JsonArray::decode(
   pointer~ : String = "",
-  max_depth~ : Int32 = 1000,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
   max_element_size~ : Int32 = 16777216,
 ) -> @Stream.Channel[
   @json.Json,
@@ -1128,7 +1130,7 @@ fn[A] json_array_decode_stage(
 pub fn[A] JsonArray::decode_schema_string(
   schema : @Schema.Schema[A],
   pointer~ : String = "",
-  max_depth~ : Int32 = 1000,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
   max_element_size~ : Int32 = 16777216,
 ) -> @Stream.Channel[A, String, JsonArrayError, JsonArrayError, Unit, Unit] {
   JsonArray::decode_string(pointer~, max_depth~, max_element_size~).pipe_to_or_fail(
@@ -1141,7 +1143,7 @@ pub fn[A] JsonArray::decode_schema_string(
 pub fn[A] JsonArray::decode_schema(
   schema : @Schema.Schema[A],
   pointer~ : String = "",
-  max_depth~ : Int32 = 1000,
+  max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
   max_element_size~ : Int32 = 16777216,
 ) -> @Stream.Channel[A, Bytes, JsonArrayError, JsonArrayError, Unit, Unit] {
   JsonArray::decode(pointer~, max_depth~, max_element_size~).pipe_to_or_fail(

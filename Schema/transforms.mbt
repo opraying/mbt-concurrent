@@ -527,7 +527,10 @@ pub fn[A] Schema::from_json_string(inner : Schema[A]) -> Schema[A] {
     dec0: (j, ctx) => {
       match j {
         String(text) => {
-          let parsed = @json.parse(text) catch {
+          let parsed = @json.parse(
+            text,
+            max_nesting_depth=SCHEMA_JSON_MAX_DEPTH,
+          ) catch {
             e =>
               raise SchemaError(
                 Encoding(
