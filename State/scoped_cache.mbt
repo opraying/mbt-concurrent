@@ -31,6 +31,28 @@ priv struct ScopedInFlightEntry[V, E] {
   handle : ScopedEntryHandle
   deferred : @Async.Deferred[V, E]
   mut invalidated : Bool
+  /// Set when the flight settles without a usable value for its followers (the
+  /// leader abandoned it or it was superseded by an invalidation), so followers
+  /// retry instead of surfacing the leader's interruption.
+  mut aborted : Bool
+  /// Followers currently awaiting `deferred`.
+  mut waiters : Int32
+  /// Signalled when the lookup settles or a follower stops waiting.
+  wake : @cond_var.Cond
+}
+
+///|
+/// Join `self` as a follower, registering as an awaiter so a cancelled leader keeps
+/// the shared lookup alive only while somebody still waits for it.
+async fn[V, E] ScopedInFlightEntry::join(
+  self : ScopedInFlightEntry[V, E],
+) -> @Concurrent.Exit[V, E] noraise {
+  self.waiters = self.waiters + 1
+  defer {
+    self.waiters = self.waiters - 1
+    self.wake.broadcast()
+  }
+  self.deferred.wait()
 }
 
 ///|
@@ -753,7 +775,27 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
           self.pending_close.push(flight.handle)
         }
       })
-      let exit = flight.deferred.wait()
+      let exit = flight.join()
+      if flight.aborted &&
+        !exit.is_success() &&
+        !self.closed &&
+        !@async.is_being_cancelled() {
+        // The flight produced nothing usable (its leader was cancelled with no
+        // follower attached yet, or an invalidation superseded it): retry, which
+        // joins the next flight or makes this caller the new leader.
+        if preheld {
+          preheld = false
+          if flight.handle.active_leases > 0 {
+            flight.handle.active_leases = flight.handle.active_leases - 1
+          }
+          if flight.handle.active_leases <= 0 &&
+            flight.handle.release_requested &&
+            !flight.handle.closed {
+            ignore(self.release_handle(flight.handle))
+          }
+        }
+        return self.get(key, scope?)
+      }
       if scope is Some(cs) && exit.is_success() && preheld {
         match self.bind_preheld_lease(flight.handle, cs) {
           Ok(_) => {
@@ -812,6 +854,9 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
     handle,
     deferred: @Async.Deferred::new(),
     invalidated: false,
+    aborted: false,
+    waiters: 0,
+    wake: @cond_var.Cond(),
   }
   self.in_flight[key] = flight
   let mut settled = false
@@ -830,6 +875,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
       handle.release_requested = true
       self.pending_close.push(handle)
     }
+    flight.aborted = true
     ignore(
       flight.deferred.complete(
         ExitFailure(
@@ -840,16 +886,29 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
       ),
     )
   })
+  // Cancelling the leader while followers await `flight` keeps the lookup running
+  // for them (Effect `ScopedCache.get`); cancelling it when nobody else waits
+  // interrupts the lookup promptly and finalizes its partial entry scope.
   let res : @Concurrent.Outcome[V, E] = match
-    (@async.handle_cancellation(() => (self.lookup)(key, entry_scope)) catch {
-      err =>
-        Some(
-          @Concurrent.Outcome::Defect({
-            message: "scoped cache lookup raised: \{@debug.to_string(err)}",
-            location: "ScopedCache::get",
-          }),
+    run_shared_lookup(
+      flight.wake,
+      () => flight.waiters,
+      () => (self.lookup)(key, entry_scope),
+      "ScopedCache::get",
+      () => {
+        flight.aborted = true
+        self.remove_in_flight_if_match(key, flight_id)
+        ignore(
+          flight.deferred.complete(
+            ExitFailure(
+              @Concurrent.Cause::interrupt(
+                UserRequested("scoped cache singleflight leader aborted"),
+              ),
+            ),
+          ),
         )
-    }) {
+      },
+    ) {
     Some(o) => o
     None =>
       @Concurrent.Outcome::Interrupted(
@@ -859,9 +918,18 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
   self.remove_in_flight_if_match(key, flight_id)
   match res {
     Success(v) =>
-      if !flight.invalidated && !self.closed && !@async.is_being_cancelled() {
+      if !flight.invalidated && !self.closed {
+        // A leader cancelled after the shared lookup completed still publishes
+        // the value for its followers and the cache, but takes no lease itself.
+        let leader_cancelled = @async.is_being_cancelled()
         let exit = @Concurrent.Exit::succeed(v)
         let mut lease_bind_err : String? = None
+        if leader_cancelled && leader_preheld {
+          leader_preheld = false
+          if handle.active_leases > 0 {
+            handle.active_leases = handle.active_leases - 1
+          }
+        }
         if scope is Some(cs) && leader_preheld {
           match self.bind_preheld_lease(handle, cs) {
             Ok(_) => leader_preheld = false
@@ -887,13 +955,19 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
             ignore(
               flight.deferred.complete(@Concurrent.Exit::from_outcome(out)),
             )
-            match lease_bind_err {
-              Some(msg) =>
-                @Concurrent.Outcome::Defect({
-                  message: msg,
-                  location: "ScopedCache::get",
-                })
-              None => out
+            if leader_cancelled {
+              @Concurrent.Outcome::Interrupted(
+                UserRequested("scoped cache get cancelled"),
+              )
+            } else {
+              match lease_bind_err {
+                Some(msg) =>
+                  @Concurrent.Outcome::Defect({
+                    message: msg,
+                    location: "ScopedCache::get",
+                  })
+                None => out
+              }
             }
           }
           CacheForever | CacheUntil(_) as dec => {
@@ -914,13 +988,19 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
             ignore(self.drain_pending_closes())
             settled = true
             ignore(flight.deferred.complete(exit))
-            match lease_bind_err {
-              Some(msg) =>
-                @Concurrent.Outcome::Defect({
-                  message: msg,
-                  location: "ScopedCache::get",
-                })
-              None => @Concurrent.Outcome::Success(v)
+            if leader_cancelled {
+              @Concurrent.Outcome::Interrupted(
+                UserRequested("scoped cache get cancelled"),
+              )
+            } else {
+              match lease_bind_err {
+                Some(msg) =>
+                  @Concurrent.Outcome::Defect({
+                    message: msg,
+                    location: "ScopedCache::get",
+                  })
+                None => @Concurrent.Outcome::Success(v)
+              }
             }
           }
         }
@@ -946,6 +1026,8 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
         let out : @Concurrent.Outcome[V, E] = @Concurrent.Outcome::Interrupted(
           reason,
         ).attach_cleanup_failures(cfs[:], location="ScopedCache::get")
+        // Followers retry a superseded flight instead of observing its interruption.
+        flight.aborted = !self.closed
         settled = true
         ignore(flight.deferred.complete(@Concurrent.Exit::from_outcome(out)))
         out
@@ -995,17 +1077,6 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
       out
     }
   }
-}
-
-///|
-/// Look up `key` and bind a ref-counted borrower lease to `scope` so invalidation or
-/// eviction waits until `scope` closes before finalizing the cached entry.
-pub async fn[K : Eq + Hash, V, E] ScopedCache::get_scoped(
-  self : ScopedCache[K, V, E],
-  key : K,
-  scope : @Async.AsyncScope,
-) -> @Concurrent.Outcome[V, E] noraise {
-  self.get(key, scope~)
 }
 
 ///|

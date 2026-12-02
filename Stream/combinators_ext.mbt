@@ -304,11 +304,12 @@ pub fn[A, E] Stream::take_right(self : Stream[A, E], n : Int32) -> Stream[A, E] 
   Stream::from_pull((scope, group) => {
     let up = self.to_pull(scope, group)
     let done : Ref[Bool] = { val: false, }
+    // Lives across pulls so a cancelled pull does not lose the window.
+    let ring : @deque.Deque[A] = @deque.Deque([])
     Pull::new(() => {
       if done.val {
         return End
       }
-      let ring : @deque.Deque[A] = @deque.Deque([])
       for ;; {
         match up.next() {
           Emit(chunk) =>
@@ -330,7 +331,9 @@ pub fn[A, E] Stream::take_right(self : Stream[A, E], n : Int32) -> Stream[A, E] 
             return Emit(out)
           }
           Halt(cause) => {
-            done.val = true
+            if !is_cancelled_pull(cause) {
+              done.val = true
+            }
             return Halt(cause)
           }
         }
@@ -1004,7 +1007,9 @@ pub fn[A, S, E] Stream::scan_async(
             return End
           }
           Halt(cause) => {
-            done.val = true
+            if !is_cancelled_pull(cause) {
+              done.val = true
+            }
             return Halt(cause)
           }
         }
@@ -1109,7 +1114,9 @@ pub fn[A, S, B, E] Stream::map_accum_async(
             return End
           }
           Halt(cause) => {
-            done.val = true
+            if !is_cancelled_pull(cause) {
+              done.val = true
+            }
             return Halt(cause)
           }
         }
@@ -1179,7 +1186,9 @@ pub fn[A, E] Stream::filter_async(
             return End
           }
           Halt(cause) => {
-            done.val = true
+            if !is_cancelled_pull(cause) {
+              done.val = true
+            }
             return Halt(cause)
           }
         }
@@ -1366,7 +1375,9 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::timeout_to(
                 return End
               }
               Halt(cause) => {
-                done.val = true
+                if !is_cancelled_pull(cause) {
+                  done.val = true
+                }
                 return Halt(cause)
               }
             }
@@ -1729,7 +1740,9 @@ pub fn[A, E, Out] Stream::schedule(
             return End
           }
           Halt(cause) => {
-            done.val = true
+            if !is_cancelled_pull(cause) {
+              done.val = true
+            }
             return Halt(cause)
           }
         }
@@ -1793,7 +1806,9 @@ pub fn[A, E] Stream::catch_some(
                 return End
               }
               Halt(cause) => {
-                done.val = true
+                if !is_cancelled_pull(cause) {
+                  done.val = true
+                }
                 return Halt(cause)
               }
             }
@@ -1880,7 +1895,9 @@ pub fn[A, E, E2] Stream::catch_cause(
                 return End
               }
               Halt(cause) => {
-                done.val = true
+                if !is_cancelled_pull(cause) {
+                  done.val = true
+                }
                 return Halt(cause)
               }
             }
@@ -2018,7 +2035,9 @@ pub fn[A, B, E] Stream::transduce(
           return End
         }
         Halt(cause) => {
-          done.val = true
+          if !is_cancelled_pull(cause) {
+            done.val = true
+          }
           return Halt(cause)
         }
         Emit(_) => ()

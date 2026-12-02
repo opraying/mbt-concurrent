@@ -125,12 +125,9 @@ pub fn CircuitBreaker::is_closed(Self) -> Bool
 pub fn CircuitBreaker::is_half_open(Self) -> Bool
 pub fn CircuitBreaker::is_open(Self) -> Bool
 pub fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
-pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self
-pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make_with_policy(trip_policy~ : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self
-pub fn CircuitBreaker::new(max_failures~ : Int32, reset_timeout_ms~ : Int64, backoff_factor? : Double, max_reset_timeout_ms? : Int64, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self
+pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self
 pub fn CircuitBreaker::on_transition(Self, (BreakerState, BreakerState) -> Unit) -> Unit
-pub async fn[A, E] CircuitBreaker::protect_async(Self, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
-pub async fn[A, E] CircuitBreaker::protect_async_with(Self, async () -> @Concurrent.Outcome[A, E], ignore_error? : (E) -> Bool) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
+pub async fn[A, E] CircuitBreaker::protect_async(Self, async () -> @Concurrent.Outcome[A, E], ignore_error? : (E) -> Bool) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
 pub fn[A, E] CircuitBreaker::protect_task(Self, @Async.Task[A, E], ignore_error? : (E) -> Bool) -> @Async.Task[A, BreakerError[E]]
 pub fn CircuitBreaker::rate(threshold? : Double, size? : Int32, minimum_calls? : Int32) -> BreakerTripPolicy
 pub fn CircuitBreaker::reset(Self) -> Unit

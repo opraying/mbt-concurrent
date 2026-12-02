@@ -885,7 +885,9 @@ pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::flatten_take(
               return Done(())
             }
             Halt(cause) => {
-              done.val = true
+              if !is_cancelled_pull(cause) {
+                done.val = true
+              }
               return Halt(cause)
             }
           }
@@ -900,7 +902,9 @@ pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::flatten_take(
               return Done(())
             }
             Halt(cause) => {
-              done.val = true
+              if !is_cancelled_pull(cause) {
+                done.val = true
+              }
               return Halt(cause)
             }
           }

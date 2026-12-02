@@ -311,7 +311,6 @@ pub fn[K, V, E] ScopedCache::entries(Self[K, V, E]) -> Array[(K, V)]
 pub async fn[K : Eq + Hash, V, E] ScopedCache::get(Self[K, V, E], K, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[V, E] noraise
 #alias(get_success)
 pub fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> V?
-pub async fn[K : Eq + Hash, V, E] ScopedCache::get_scoped(Self[K, V, E], K, @Async.AsyncScope) -> @Concurrent.Outcome[V, E] noraise
 pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(Self[K, V, E], K) -> Bool noraise
 pub async fn[K, V, E] ScopedCache::invalidate_all(Self[K, V, E]) -> Int32 noraise
 pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(Self[K, V, E], (K) -> Bool) -> Int32 noraise

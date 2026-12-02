@@ -162,25 +162,39 @@ pub struct CircuitBreaker {
 ///|
 /// Construct a new `CircuitBreaker` starting in `Closed` state.
 ///
-/// - `max_failures`: consecutive failures required to trip open (clamped `>= 1`).
-/// - `reset_timeout_ms`: initial open duration in milliseconds (clamped `>= 0`).
+/// - `max_failures`: consecutive failures required to trip open (default `5`, clamped
+///   `>= 1`); shorthand for `trip_policy=CircuitBreaker::consecutive(max_failures)`.
+/// - `trip_policy`: explicit trip policy (`CircuitBreaker::consecutive` or
+///   `CircuitBreaker::rate`); takes precedence over `max_failures` when given.
+/// - `reset_timeout`: initial open duration (any `@Concurrent.ToDuration`; integers are ms).
 /// - `backoff_factor`: multiplier applied on consecutive re-openings (default `1.0`, clamped `>= 1.0`).
-/// - `max_reset_timeout_ms`: upper bound for backed-off open timeout (default `reset_timeout_ms`).
-/// - `half_open_max_calls`: maximum successful probes needed to close from `HalfOpen` (default `1`, clamped `>= 1`).
+/// - `max_reset_timeout`: upper bound for the backed-off open timeout (default `reset_timeout`).
+/// - `half_open_max_calls`: successful probes needed to close from `HalfOpen` (default `1`, clamped `>= 1`).
 /// - `clock`: optional deterministic clock; defaults to `@async.now()`.
-pub fn CircuitBreaker::new(
-  max_failures~ : Int32,
-  reset_timeout_ms~ : Int64,
+pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(
+  max_failures~ : Int32 = 5,
+  trip_policy? : BreakerTripPolicy,
+  reset_timeout~ : D,
   backoff_factor~ : Double = 1.0,
-  max_reset_timeout_ms? : Int64,
+  max_reset_timeout? : @Concurrent.Duration,
   half_open_max_calls~ : Int32 = 1,
   clock? : @Concurrent.Clock,
 ) -> CircuitBreaker {
-  let mf = if max_failures < 1 { 1 } else { max_failures }
-  let rt = if reset_timeout_ms < 0L { 0L } else { reset_timeout_ms }
+  let trip_policy = match trip_policy {
+    Some(p) => p
+    None => CircuitBreaker::consecutive(max_failures)
+  }
+  let rt = to_duration_ms(reset_timeout)
   let bf = if backoff_factor < 1.0 { 1.0 } else { backoff_factor }
-  let max_rt = match max_reset_timeout_ms {
-    Some(m) => if m < rt { rt } else { m }
+  let max_rt = match max_reset_timeout {
+    Some(d) => {
+      let m = duration_to_ms(d)
+      if m < rt {
+        rt
+      } else {
+        m
+      }
+    }
     None => rt
   }
   let homc = if half_open_max_calls < 1 { 1 } else { half_open_max_calls }
@@ -189,7 +203,7 @@ pub fn CircuitBreaker::new(
     None => default_clock()
   }
   {
-    trip_policy: Consecutive(mf),
+    trip_policy,
     reset_timeout_ms: rt,
     backoff_factor: bf,
     max_reset_timeout_ms: max_rt,
@@ -210,32 +224,6 @@ pub fn CircuitBreaker::new(
     recent_failures: 0,
     transition_log: @deque.Deque([]),
   }
-}
-
-///|
-/// Construct a new `CircuitBreaker` starting in `Closed` state using duration values
-/// for `reset_timeout` and optional `max_reset_timeout`.
-pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(
-  max_failures~ : Int32,
-  reset_timeout~ : D,
-  backoff_factor~ : Double = 1.0,
-  max_reset_timeout? : @Concurrent.Duration,
-  half_open_max_calls~ : Int32 = 1,
-  clock? : @Concurrent.Clock,
-) -> CircuitBreaker {
-  let reset_timeout_ms = to_duration_ms(reset_timeout)
-  let max_reset_timeout_ms = match max_reset_timeout {
-    Some(d) => Some(duration_to_ms(d))
-    None => None
-  }
-  CircuitBreaker::new(
-    max_failures~,
-    reset_timeout_ms~,
-    backoff_factor~,
-    max_reset_timeout_ms?,
-    half_open_max_calls~,
-    clock?,
-  )
 }
 
 ///|
@@ -420,7 +408,7 @@ pub fn CircuitBreaker::reset(self : CircuitBreaker) -> Unit {
 }
 
 ///|
-/// Execute `body` under circuit-breaker protection with an optional `ignore_error` predicate.
+/// Execute `body` under circuit-breaker protection, with an optional `ignore_error` predicate.
 ///
 /// HalfOpen admission is strictly serialized (at most one probe in-flight at a time
 /// and bounded by `half_open_max_calls`) so concurrent fibers cannot stampede a
@@ -430,7 +418,7 @@ pub fn CircuitBreaker::reset(self : CircuitBreaker) -> Unit {
 /// returns `true`, the error is returned as `BreakerError::Inner(e)` without incrementing
 /// failure counters, without tripping `Closed -> Open`, and without reopening `HalfOpen -> Open`
 /// (releasing any held HalfOpen probe slot cleanly).
-pub async fn[A, E] CircuitBreaker::protect_async_with(
+pub async fn[A, E] CircuitBreaker::protect_async(
   self : CircuitBreaker,
   body : async () -> @Concurrent.Outcome[A, E],
   ignore_error~ : (E) -> Bool = _ => false,
@@ -489,7 +477,7 @@ pub async fn[A, E] CircuitBreaker::protect_async_with(
         Some(
           @Concurrent.Outcome::Defect({
             message: "circuit breaker body raised: \{@debug.to_string(err)}",
-            location: "CircuitBreaker::protect_async_with",
+            location: "CircuitBreaker::protect_async",
           }),
         )
     }) {
@@ -584,20 +572,6 @@ pub async fn[A, E] CircuitBreaker::protect_async_with(
 }
 
 ///|
-/// Execute `body` under circuit-breaker protection.
-///
-/// HalfOpen admission is strictly serialized (at most one probe in-flight at a time
-/// and bounded by `half_open_max_calls`) so concurrent fibers cannot stampede a
-/// recovering downstream dependency. Caller cancellation releases any held probe slot
-/// via `defer` without counting as a downstream failure.
-pub async fn[A, E] CircuitBreaker::protect_async(
-  self : CircuitBreaker,
-  body : async () -> @Concurrent.Outcome[A, E],
-) -> @Concurrent.Outcome[A, BreakerError[E]] noraise {
-  self.protect_async_with(body)
-}
-
-///|
 /// Wrap an `@Async.Task[A, E]` with circuit-breaker protection, returning a pipeline-friendly
 /// `@Async.Task[A, BreakerError[E]]`.
 pub fn[A, E] CircuitBreaker::protect_task(
@@ -606,7 +580,7 @@ pub fn[A, E] CircuitBreaker::protect_task(
   ignore_error~ : (E) -> Bool = _ => false,
 ) -> @Async.Task[A, BreakerError[E]] {
   @Async.Task::make(() => {
-    let out = self.protect_async_with(() => task.run_outcome(), ignore_error~)
+    let out = self.protect_async(() => task.run_outcome(), ignore_error~)
     @Concurrent.Exit::from_outcome(out)
   })
 }
@@ -663,59 +637,6 @@ pub fn CircuitBreaker::failure(
     None => None
   }
   RecordFailure(retry_after_ms=hint_ms)
-}
-
-///|
-/// Construct a `CircuitBreaker` configured with an explicit `BreakerTripPolicy`
-/// (`CircuitBreaker::consecutive` or `CircuitBreaker::rate`).
-pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make_with_policy(
-  trip_policy~ : BreakerTripPolicy,
-  reset_timeout~ : D,
-  backoff_factor~ : Double = 1.0,
-  max_reset_timeout? : @Concurrent.Duration,
-  half_open_max_calls~ : Int32 = 1,
-  clock? : @Concurrent.Clock,
-) -> CircuitBreaker {
-  let rt = to_duration_ms(reset_timeout)
-  let bf = if backoff_factor < 1.0 { 1.0 } else { backoff_factor }
-  let max_rt = match max_reset_timeout {
-    Some(d) => {
-      let m = duration_to_ms(d)
-      if m < rt {
-        rt
-      } else {
-        m
-      }
-    }
-    None => rt
-  }
-  let homc = if half_open_max_calls < 1 { 1 } else { half_open_max_calls }
-  let clk = match clock {
-    Some(c) => c
-    None => default_clock()
-  }
-  {
-    trip_policy,
-    reset_timeout_ms: rt,
-    backoff_factor: bf,
-    max_reset_timeout_ms: max_rt,
-    half_open_max_calls: homc,
-    clock: clk,
-    cur_state: Closed,
-    generation: 1UL,
-    consecutive_failures: 0,
-    consecutive_openings: 0,
-    half_open_in_flight: 0,
-    half_open_successes: 0,
-    total_calls: 0L,
-    succeeded_calls: 0L,
-    failed_calls: 0L,
-    rejected_calls: 0L,
-    listeners: [],
-    recent_results: @deque.Deque([]),
-    recent_failures: 0,
-    transition_log: @deque.Deque([]),
-  }
 }
 
 ///|

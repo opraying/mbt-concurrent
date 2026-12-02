@@ -97,11 +97,23 @@ fn[A, E] latched_pull(step : async () -> PullStep[A, E]) -> Pull[A, E] {
         End
       }
       Halt(c) => {
-        done.val = true
+        if !is_cancelled_pull(c) {
+          done.val = true
+        }
         Halt(c)
       }
     }
   })
+}
+
+///|
+/// `true` when `cause` is a pure interruption reported because the *current* pull
+/// was cancelled (as opposed to the upstream terminating with an interrupt).
+/// Stateful pull operators must not latch terminal state (nor drop buffered input)
+/// on such a halt: the pull was abandoned mid-flight, not finished, and the
+/// consumer may pull again (e.g. after a `with_timeout` around `Pull::next`).
+fn[E] is_cancelled_pull(cause : @Concurrent.Cause[E]) -> Bool {
+  cause.is_interrupted_only() && @async.is_being_cancelled()
 }
 
 ///|

@@ -1361,11 +1361,12 @@ async fn[V, E] InFlightEntry::join(
 /// interruption semantics. The lookup runs on its own task, shielded from the
 /// leader's cancellation: while the leader waits it can still observe being
 /// cancelled. A cancelled leader keeps the lookup alive only while followers still
-/// await `flight`; once nobody waits, `on_abandon` runs (so new callers never join an
+/// wait (`waiters() > 0`, re-checked on every `wake` broadcast); once nobody waits, `on_abandon` runs (so new callers never join an
 /// abandoned lookup), the lookup task is cancelled and its cleanup awaited, and
-/// `None` is returned.
+/// `None` is returned (even if the cancelled lookup still produced a value).
 async fn[V, E] run_shared_lookup(
-  flight : InFlightEntry[V, E],
+  wake : @cond_var.Cond,
+  waiters : () -> Int32,
   lookup : async () -> @Concurrent.Outcome[V, E],
   location : String,
   on_abandon : () -> Unit,
@@ -1373,12 +1374,13 @@ async fn[V, E] run_shared_lookup(
   let result : Ref[@Concurrent.Outcome[V, E]?] = Ref::new(None)
   let lookup_task : Ref[@async.Task[Unit]?] = Ref::new(None)
   let finished : Ref[Bool] = Ref::new(false)
+  let abandoned : Ref[Bool] = Ref::new(false)
   let _ = @async.handle_cancellation(() => {
     @async.with_task_group(group => {
       group.spawn_bg(allow_failure=true, () => {
         defer {
           finished.set(true)
-          flight.wake.broadcast()
+          wake.broadcast()
         }
         // Shielded: cancelling the leader's group must not cancel the lookup
         // itself; only an explicit `Task::cancel` below does.
@@ -1405,19 +1407,20 @@ async fn[V, E] run_shared_lookup(
         }
       })
       while result.get() is None && !finished.get() {
-        let waited = @async.handle_cancellation(() => flight.wake.wait()) catch {
+        let waited = @async.handle_cancellation(() => wake.wait()) catch {
           _ => None
         }
         if waited is None {
           // Leader cancelled: keep the lookup alive while followers still wait.
           @async.protect_from_cancel(() => {
-            while result.get() is None && !finished.get() && flight.waiters > 0 {
-              flight.wake.wait()
+            while result.get() is None && !finished.get() && waiters() > 0 {
+              wake.wait()
             }
           }) catch {
             _ => ()
           }
           if result.get() is None {
+            abandoned.set(true)
             on_abandon()
             if lookup_task.get() is Some(task) {
               task.cancel()
@@ -1430,7 +1433,13 @@ async fn[V, E] run_shared_lookup(
   }) catch {
     _ => None
   }
-  result.get()
+  // An abandoned lookup that swallowed its cancellation and still produced a
+  // value is discarded: its flight is already detached.
+  if abandoned.get() {
+    None
+  } else {
+    result.get()
+  }
 }
 
 ///|
@@ -2152,19 +2161,25 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
   // for them; cancelling it when nobody else waits interrupts the lookup (Effect
   // `Cache.get`), so a `with_timeout` around `get` is honoured promptly.
   let res : @Concurrent.Outcome[V, E] = match
-    run_shared_lookup(flight, () => (self.lookup)(key), "Cache::get_either", () => {
-      settled = true
-      self.remove_in_flight_if_match(key, flight_id)
-      ignore(
-        flight.deferred.complete(
-          ExitFailure(
-            @Concurrent.Cause::interrupt(
-              UserRequested("cache singleflight leader aborted"),
+    run_shared_lookup(
+      flight.wake,
+      () => flight.waiters,
+      () => (self.lookup)(key),
+      "Cache::get_either",
+      () => {
+        settled = true
+        self.remove_in_flight_if_match(key, flight_id)
+        ignore(
+          flight.deferred.complete(
+            ExitFailure(
+              @Concurrent.Cause::interrupt(
+                UserRequested("cache singleflight leader aborted"),
+              ),
             ),
           ),
-        ),
-      )
-    }) {
+        )
+      },
+    ) {
     Some(res) => res
     None =>
       return @Concurrent.Outcome::Interrupted(
@@ -2247,7 +2262,8 @@ pub async fn[K : Eq + Hash, V, E] Cache::refresh(
   // A refresh has no followers: cancelling the caller interrupts the lookup.
   let res : @Concurrent.Outcome[V, E] = match
     run_shared_lookup(
-      InFlightEntry::new(token.id),
+      @cond_var.Cond(),
+      () => 0,
       () => (self.lookup)(key),
       "Cache::refresh",
       () => (),

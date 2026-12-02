@@ -253,9 +253,9 @@ async test "e2e: 9-package production pipeline (Layer diamond DI + Cache + Pool 
           @Concurrent.Outcome::Success("\{config.prefix}-\{k}")
         },
       )
-      let breaker = @Resilience.CircuitBreaker::new(
+      let breaker = @Resilience.CircuitBreaker::make(
         max_failures=3,
-        reset_timeout_ms=100L,
+        reset_timeout=100L,
         clock~,
       )
       let limiter = @Resilience.RateLimiter::new(

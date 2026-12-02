@@ -2,11 +2,11 @@
 async test "CircuitBreaker trips, backs off exponentially, and serializes HalfOpen probes without stampede" {
   let clock = @Concurrent.Clock::fake(start_ms=1000L)
   let transitions : Array[(@Resilience.BreakerState, @Resilience.BreakerState)] = []
-  let cb = @Resilience.CircuitBreaker::new(
+  let cb = @Resilience.CircuitBreaker::make(
     max_failures=2,
-    reset_timeout_ms=100L,
+    reset_timeout=100L,
     backoff_factor=2.0,
-    max_reset_timeout_ms=300L,
+    max_reset_timeout=@Concurrent.Duration::millis(300L),
     half_open_max_calls=1,
     clock~,
   )
@@ -105,9 +105,9 @@ async test "CircuitBreaker trips, backs off exponentially, and serializes HalfOp
 ///|
 async test "CircuitBreaker releases HalfOpen probe slot on cancellation and honors half_open_max_calls" {
   let clock = @Concurrent.Clock::fake(start_ms=0L)
-  let cb = @Resilience.CircuitBreaker::new(
+  let cb = @Resilience.CircuitBreaker::make(
     max_failures=1,
-    reset_timeout_ms=50L,
+    reset_timeout=50L,
     half_open_max_calls=2,
     clock~,
   )
@@ -451,7 +451,7 @@ async test "CircuitBreaker::make, ignore_error (4xx does not trip), and protect_
 
   // Repeated 4xx errors do NOT increment failures or trip the breaker
   for _ in 0..<5 {
-    let out : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb.protect_async_with(
+    let out : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb.protect_async(
       () => @Concurrent.Outcome::Failure("404"),
       ignore_error=is_4xx,
     )
@@ -482,7 +482,7 @@ async test "CircuitBreaker::make, ignore_error (4xx does not trip), and protect_
 
   // Advance into HalfOpen: an ignored 4xx must release probe slot WITHOUT reopening!
   clock.advance_ms(100L)
-  let probe_400 : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb.protect_async_with(
+  let probe_400 : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb.protect_async(
     () => @Concurrent.Outcome::Failure("400"),
     ignore_error=is_4xx,
   )

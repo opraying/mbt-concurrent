@@ -802,11 +802,17 @@ pub async fn[A, E] PersistedCircuitBreaker::protect_async(
       match self.load_state() {
         Success(st) => {
           match res {
-            Some(@Concurrent.Outcome::Success(_)) => {
-              st.state = Closed
-              st.consecutive_failures = 0
-              st.consecutive_openings = 0
-            }
+            // A non-probe call admitted while Closed only counts while the
+            // breaker is still Closed: a slow call finishing after concurrent
+            // calls tripped it must neither close nor re-open the breaker.
+            Some(@Concurrent.Outcome::Success(_)) =>
+              if is_probe {
+                st.state = Closed
+                st.consecutive_failures = 0
+                st.consecutive_openings = 0
+              } else if st.state is Closed {
+                st.consecutive_failures = 0
+              }
             Some(@Concurrent.Outcome::Failure(_))
             | Some(@Concurrent.Outcome::FailureWithCleanup(_, _))
             | Some(@Concurrent.Outcome::Defect(_)) =>
@@ -814,7 +820,7 @@ pub async fn[A, E] PersistedCircuitBreaker::protect_async(
                 st.consecutive_openings = st.consecutive_openings + 1
                 let dur = self.compute_open_duration(st.consecutive_openings)
                 st.state = Open((self.clock.now_ms)() + dur)
-              } else {
+              } else if st.state is Closed {
                 st.consecutive_failures = st.consecutive_failures + 1
                 if st.consecutive_failures >= self.max_failures {
                   st.consecutive_openings = st.consecutive_openings + 1

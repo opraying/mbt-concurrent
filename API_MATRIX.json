@@ -14869,7 +14869,6 @@
   ],
   "oursOnly": [
    "@State.ScopedCache::close",
-   "@State.ScopedCache::get_scoped",
    "@State.ScopedCache::stats"
   ],
   "count": {
@@ -16115,7 +16114,7 @@
     "effect": "fromQueue",
     "status": "same",
     "ours": "@Stream.Stream::from_queue",
-    "sig": "fn[A, E] Stream::from_queue(@State.Dequeue[A, E]) -> Self[A, E]"
+    "sig": "fn[A, E] Stream::from_queue(@State.Dequeue[A, E], max_chunk_size? : Int32) -> Self[A, E]"
    },
    {
     "effect": "fromPubSub",
@@ -16883,7 +16882,7 @@
     "effect": "groupedWithin",
     "status": "same",
     "ours": "@Stream.Stream::grouped_within",
-    "sig": "fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within(Self[A, E], Int32, D) -> Self[Array[A], E]"
+    "sig": "fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within(Self[A, E], Int32, D, clock? : @Async.AsyncClock) -> Self[Array[A], E]"
    },
    {
     "effect": "groupBy",
@@ -17311,7 +17310,6 @@
    "@Stream.Stream::from_execution_plan",
    "@Stream.Stream::from_subscription_ref",
    "@Stream.Stream::from_task",
-   "@Stream.Stream::grouped_within_with_clock",
    "@Stream.Stream::halt_after",
    "@Stream.Stream::interrupt_after",
    "@Stream.Stream::merge_halt",
@@ -19606,7 +19604,6 @@
    "@Stream.Stream::group_by_key",
    "@Stream.Stream::grouped",
    "@Stream.Stream::grouped_within",
-   "@Stream.Stream::grouped_within_with_clock",
    "@Stream.Stream::halt_after",
    "@Stream.Stream::halt_when",
    "@Stream.Stream::ignore",
@@ -20025,7 +20022,7 @@
     "effect": "make",
     "status": "same",
     "ours": "@Resilience.CircuitBreaker::make",
-    "sig": "fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self"
+    "sig": "fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self"
    },
    {
     "effect": "layer",
@@ -20083,11 +20080,8 @@
    "@Resilience.CircuitBreaker::is_closed",
    "@Resilience.CircuitBreaker::is_half_open",
    "@Resilience.CircuitBreaker::is_open",
-   "@Resilience.CircuitBreaker::make_with_policy",
-   "@Resilience.CircuitBreaker::new",
    "@Resilience.CircuitBreaker::on_transition",
    "@Resilience.CircuitBreaker::protect_async",
-   "@Resilience.CircuitBreaker::protect_async_with",
    "@Resilience.CircuitBreaker::protect_task",
    "@Resilience.CircuitBreaker::reset",
    "@Resilience.CircuitBreaker::retry_after_ms",
