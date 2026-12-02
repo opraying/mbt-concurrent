@@ -62,15 +62,22 @@ fn merge_labels(
 }
 
 ///|
+/// Registry key of one series: the metric kind, `name` and canonical `labels`. The
+/// kind is part of the identity (Effect `Metric` keys series by type, id, and
+/// attributes), so a counter and a gauge with the same name and labels are distinct
+/// series and registering one never replaces the other.
 fn metric_registry_key(
+  kind : String,
   name : String,
   labels : Array[(String, String)],
 ) -> String {
-  if labels.is_empty() {
-    return name
-  }
   let sb = StringBuilder()
+  sb.write_string(kind)
+  sb.write_char(' ')
   sb.write_string(name)
+  if labels.is_empty() {
+    return sb.to_string()
+  }
   sb.write_char('{')
   for i in 0..<labels.length() {
     if i > 0 {
@@ -1225,6 +1232,12 @@ pub fn MetricRegistration::unregister(self : MetricRegistration) -> Bool {
 ///|
 /// Central metric registry providing idempotent registration, multi-dimensional labels,
 /// point-in-time snapshots, Prometheus text exposition, and OTLP JSON export.
+///
+/// A series is identified by its kind, name and labels (Effect `Metric` parity):
+/// asking for the same kind, name and labels again returns the existing metric, while a
+/// different kind under the same name and labels (say a gauge next to a counter)
+/// registers a separate series and never replaces the existing one. Exporters render
+/// both; keep names unique per kind for a valid Prometheus exposition.
 pub struct MetricRegistry {
   priv metrics : Map[String, RegisteredMetric]
   priv order : Array[String]
@@ -1249,7 +1262,7 @@ pub fn MetricRegistry::counter(
   incremental~ : Bool = false,
 ) -> Counter {
   let canon = canonicalize_labels(labels)
-  let key = metric_registry_key(name, canon)
+  let key = metric_registry_key("counter", name, canon)
   match self.metrics.get(key) {
     Some(RegCounter(c)) => c
     _ => {
@@ -1280,7 +1293,7 @@ pub fn MetricRegistry::gauge(
   description~ : String = "",
 ) -> Gauge {
   let canon = canonicalize_labels(labels)
-  let key = metric_registry_key(name, canon)
+  let key = metric_registry_key("gauge", name, canon)
   match self.metrics.get(key) {
     Some(RegGauge(g)) => g
     _ => {
@@ -1311,7 +1324,7 @@ pub fn MetricRegistry::histogram(
   description~ : String = "",
 ) -> Histogram {
   let canon = canonicalize_labels(labels)
-  let key = metric_registry_key(name, canon)
+  let key = metric_registry_key("histogram", name, canon)
   match self.metrics.get(key) {
     Some(RegHistogram(h)) => h
     _ => {
@@ -1409,7 +1422,7 @@ pub fn MetricRegistry::summary(
   description~ : String = "",
 ) -> Summary {
   let canon = canonicalize_labels(labels)
-  let key = metric_registry_key(name, canon)
+  let key = metric_registry_key("summary", name, canon)
   match self.metrics.get(key) {
     Some(RegSummary(s)) => s
     _ => {
@@ -1449,15 +1462,27 @@ pub fn MetricRegistry::summary(
 }
 
 ///|
-/// Remove a registered metric identified by `name` and canonicalized `labels` from this registry.
-/// Returns `true` if a metric entry was removed, or `false` if none matched.
+/// Remove every registered metric (of any kind) identified by `name` and
+/// canonicalized `labels` from this registry. Returns `true` if at least one entry
+/// was removed, or `false` if none matched.
 pub fn MetricRegistry::remove(
   self : MetricRegistry,
   name : String,
   labels~ : ArrayView[(String, String)] = [][:],
 ) -> Bool {
   let canon = canonicalize_labels(labels)
-  let key = metric_registry_key(name, canon)
+  let mut removed = false
+  for
+    kind in ["counter", "gauge", "histogram", "summary", "frequency", "custom"] {
+    if self.remove_key(metric_registry_key(kind, name, canon)) {
+      removed = true
+    }
+  }
+  removed
+}
+
+///|
+fn MetricRegistry::remove_key(self : MetricRegistry, key : String) -> Bool {
   if !self.metrics.contains(key) {
     return false
   }
@@ -1485,7 +1510,7 @@ pub fn MetricRegistry::counter_is_incremental(
   name : String,
   labels~ : ArrayView[(String, String)] = [][:],
 ) -> Bool? {
-  let key = metric_registry_key(name, canonicalize_labels(labels))
+  let key = metric_registry_key("counter", name, canonicalize_labels(labels))
   match self.metrics.get(key) {
     Some(RegCounter(c)) => Some(c.is_incremental())
     _ => None
@@ -1505,7 +1530,7 @@ pub fn MetricRegistry::register_unsafe(
   labels~ : ArrayView[(String, String)] = [][:],
 ) -> MetricRegistration {
   let canon = canonicalize_labels(labels)
-  let key = metric_registry_key(name, canon)
+  let key = metric_registry_key("custom", name, canon)
   if !self.metrics.contains(key) {
     self.order.push(key)
   }
@@ -1516,7 +1541,7 @@ pub fn MetricRegistry::register_unsafe(
     unregister_fn: () => {
       match self.metrics.get(key) {
         Some(RegCustom(current)) if physical_equal(current, produce) =>
-          self.remove(name, labels=canon[:])
+          self.remove_key(key)
         _ => false
       }
     },
@@ -1544,7 +1569,7 @@ pub fn MetricRegistry::frequency(
   description~ : String = "",
 ) -> Frequency {
   let canon = canonicalize_labels(labels)
-  let key = metric_registry_key(name, canon)
+  let key = metric_registry_key("frequency", name, canon)
   match self.metrics.get(key) {
     Some(RegFrequency(f)) => f
     _ => {

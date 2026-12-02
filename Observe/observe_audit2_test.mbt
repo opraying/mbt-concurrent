@@ -300,10 +300,11 @@ test "MetricRegistry.register_unsafe: a stale handle cannot remove a newer regis
   assert_true(second.unregister())
   assert_eq(reg.snapshot(), [])
   assert_false(second.unregister())
-  // A handle whose key was replaced by a regular counter does not remove it.
+  // A regular counter with the same name and labels is a separate series (Effect
+  // keys series by kind): unregistering the custom producer never removes it.
   let third = reg.register_unsafe("x", () => snap(3.0), labels=[("a", "1")])
   ignore(reg.counter("x", labels=[("a", "1")][:]))
-  assert_false(third.unregister())
+  assert_true(third.unregister())
   assert_eq(reg.counter_is_incremental("x", labels=[("a", "1")]), Some(false))
 }
 
