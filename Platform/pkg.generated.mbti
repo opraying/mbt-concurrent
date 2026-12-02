@@ -19,12 +19,12 @@ pub async fn config_provider_from_dir(FileSystem, root_path? : String) -> @Concu
 
 pub async fn config_provider_from_dot_env_file(FileSystem, path? : String, expand_variables? : Bool, preserve_empty_strings? : Bool) -> @Concurrent.Outcome[@Config.ConfigProvider, PlatformError] noraise
 
-pub async fn key_value_store_file_system(FileSystem, String) -> @Concurrent.Outcome[@Persistence.KeyValueStore, PlatformError] noraise
+pub async fn key_value_store_file_system(FileSystem, String, stale_lock_timeout? : @Concurrent.Duration, lock_timeout? : @Concurrent.Duration) -> @Concurrent.Outcome[@Persistence.KeyValueStore, PlatformError] noraise
 
 pub fn key_value_store_tag() -> @Layer.ServiceTag[@Persistence.KeyValueStore]
 
 #alias(layer_file_system)
-pub fn layer_kv_file_system(String) -> @Layer.Layer[PlatformError]
+pub fn layer_kv_file_system(String, stale_lock_timeout? : @Concurrent.Duration, lock_timeout? : @Concurrent.Duration) -> @Layer.Layer[PlatformError]
 
 #alias(to_file)
 pub async fn logger_to_file(FileSystem, String, @Async.AsyncScope, format? : (@Observe.LogEntry) -> String) -> @Concurrent.Outcome[@Observe.Logger, PlatformError] noraise

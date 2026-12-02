@@ -54,7 +54,9 @@ fn kv_hex_nibble(c : Char) -> Int32? {
 
 ///|
 fn kv_decode_key(filename : String) -> String? {
-  if filename.has_prefix(".kv-tmp-") {
+  // `.kv-*` names are the store's own temporary, lock and stale-lock files; a key
+  // starting with '.' is always stored with its '.' percent-encoded.
+  if filename.has_prefix(".kv-") {
     return None
   }
   let chars : Array[Char] = []
@@ -109,9 +111,301 @@ async fn kv_discard_uncommitted(
 }
 
 ///|
+/// Default `stale_lock_timeout` of `key_value_store_file_system` (10 s).
+const KV_DEFAULT_STALE_LOCK_MS : Int64 = 10_000L
+
+///|
+/// Default `lock_timeout` of `key_value_store_file_system` (60 s).
+const KV_DEFAULT_LOCK_TIMEOUT_MS : Int64 = 60_000L
+
+///|
+/// Shared configuration of one file-system store's lock protocol.
+priv struct KvFsCtx {
+  fs : FileSystem
+  directory : String
+  stale_ms : Int64
+  timeout_ms : Int64
+}
+
+///|
+fn kv_duration_ms(d : @Concurrent.Duration) -> Int64 {
+  match d.to_millis() {
+    Some(ms) => if ms < 0L { 0L } else { ms }
+    None => 9_223_372_036_854_775_807L
+  }
+}
+
+///|
+/// 64-bit FNV-1a of the ASCII-lowercased encoded key, as 16 hex digits. Lock files are
+/// named by this hash so their names stay short whatever the key length; folding case
+/// makes keys that a case-insensitive volume stores in one file share one lock. A hash
+/// collision only makes two keys share a lock, which is safe.
+fn kv_lock_name(encoded : String) -> String {
+  let mut hash = 0xcbf29ce484222325UL
+  for c in encoded {
+    let code = c.to_int()
+    let lowered = if code >= 0x41 && code <= 0x5A { code + 32 } else { code }
+    hash = hash ^ (lowered & 0xFF).to_uint64()
+    hash = hash * 0x100000001b3UL
+  }
+  let hex = hash.to_string(radix=16)
+  let sb = StringBuilder()
+  sb.write_string(".kv-lock-")
+  for _ in hex.length()..<16 {
+    sb.write_char('0')
+  }
+  sb.write_string(hex)
+  sb.to_string()
+}
+
+///|
+fn kv_is_already_exists(err : PlatformError) -> Bool {
+  err.kind() == Some(AlreadyExists)
+}
+
+///|
+/// Create a uniquely named `.kv-tmp-*` file holding `value` with an exclusive create
+/// (`O_CREAT|O_EXCL`), retrying on a name clash. Exclusive creation makes the name
+/// unique among all live writers, so it doubles as the lock token.
+async fn kv_create_temp(
+  ctx : KvFsCtx,
+  value : Bytes,
+) -> @Concurrent.Outcome[String, @Persistence.StoreError] noraise {
+  for _ in 0..<16 {
+    let path = fs_join(ctx.directory, ".kv-tmp-\{fs_unique_name()}")
+    match ctx.fs.write_file(path, value[:], flag=WX) {
+      Success(_) => return Success(path)
+      Failure(err) if kv_is_already_exists(err) => continue
+      other => {
+        // Anything but "already exists" means the file is ours (or was never created).
+        @async.protect_from_cancel(() => ignore(ctx.fs.remove(path, force=true))) catch {
+          _ => ()
+        }
+        return kv_map_fs_outcome(other.map(_ => path))
+      }
+    }
+  }
+  Failure(
+    @Persistence.StoreError::BackendError(
+      "could not create a unique temporary file in \{ctx.directory}",
+    ),
+  )
+}
+
+///|
+/// Move a lock file judged stale out of the way (rename is atomic, so exactly one
+/// breaker wins) and delete it. If the lock changed hands between the staleness check
+/// and the rename, a live lock is removed; its holder notices when it re-checks
+/// ownership before committing and fails its operation instead of writing.
+async fn kv_lock_break(ctx : KvFsCtx, lock_path : String) -> Unit noraise {
+  let stale = fs_join(ctx.directory, ".kv-stale-\{fs_unique_name()}")
+  if ctx.fs.rename(lock_path, stale) is Success(_) {
+    ignore(ctx.fs.remove(stale, force=true))
+  }
+}
+
+///|
+/// Acquire the lock file `lock_path` by creating it exclusively with `token` as
+/// content. A holder is presumed dead once the lock content stays unchanged for
+/// `stale_ms` of this waiter's monotonic clock; its lock is then broken. Gives up with
+/// a `BackendError` after `timeout_ms`.
+async fn kv_lock_acquire(
+  ctx : KvFsCtx,
+  lock_path : String,
+  token : Bytes,
+  key : String,
+) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise {
+  let start = @async.now()
+  let mut observed : Bytes? = None
+  let mut observed_since = start
+  let mut attempt = 0
+  let salt = token.length() +
+    (if token.length() > 0 { token[token.length() - 1].to_int() } else { 0 })
+  while true {
+    match ctx.fs.write_file(lock_path, token[:], flag=WX) {
+      Success(_) => return Success(())
+      Failure(err) if kv_is_already_exists(err) => ()
+      Failure(err) =>
+        return Failure(
+          @Persistence.StoreError::BackendError(
+            "locking key '\{key}' failed: \{err.message()}",
+          ),
+        )
+      other => return kv_map_fs_outcome(other)
+    }
+    let now = @async.now()
+    match ctx.fs.read_file(lock_path) {
+      Success(holder) =>
+        if observed != Some(holder) {
+          observed = Some(holder)
+          observed_since = now
+        } else if now - observed_since >= ctx.stale_ms {
+          kv_lock_break(ctx, lock_path)
+          observed = None
+          continue
+        }
+      Failure(err) if err.is_not_found() => continue
+      other => return kv_map_fs_outcome(other.map(_ => ()))
+    }
+    if now - start >= ctx.timeout_ms {
+      return Failure(
+        @Persistence.StoreError::BackendError(
+          "timed out after \{ctx.timeout_ms} ms waiting for the lock on key '\{key}' (\{lock_path})",
+        ),
+      )
+    }
+    let base = 1 << (if attempt > 4 { 4 } else { attempt })
+    let delay = base + (salt + attempt * 7) % base
+    let slept : Unit? = @async.handle_cancellation(() => @async.sleep(delay)) catch {
+      _ => None
+    }
+    if slept is None {
+      return Interrupted(UserRequested("KeyValueStore lock wait cancelled"))
+    }
+    attempt = attempt + 1
+  }
+  Success(())
+}
+
+///|
+/// Confirm this writer still owns `lock_path` right before committing.
+async fn kv_lock_check(
+  ctx : KvFsCtx,
+  lock_path : String,
+  token : Bytes,
+  key : String,
+) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise {
+  let lost = @Persistence.StoreError::BackendError(
+    "lost the lock on key '\{key}': it was held longer than stale_lock_timeout and broken by another writer",
+  )
+  match ctx.fs.read_file(lock_path) {
+    Success(holder) => if holder == token { Success(()) } else { Failure(lost) }
+    Failure(err) if err.is_not_found() => Failure(lost)
+    other => kv_map_fs_outcome(other.map(_ => ()))
+  }
+}
+
+///|
+/// Release `lock_path` if this writer still owns it.
+async fn kv_lock_release(
+  ctx : KvFsCtx,
+  lock_path : String,
+  token : Bytes,
+) -> Unit noraise {
+  if ctx.fs.read_file(lock_path) is Success(holder) && holder == token {
+    ignore(ctx.fs.remove(lock_path, force=true))
+  }
+}
+
+///|
+/// Run `body` holding the lock of `encoded`, with a fresh temporary file holding
+/// `staged` (the value to commit, if any). `body` receives the temporary path, a flag
+/// to set once the temporary file was renamed into place, and an ownership check to
+/// call right before committing. The temporary file and the lock are always cleaned
+/// up, even under cancellation.
+async fn[A] kv_with_key_lock(
+  ctx : KvFsCtx,
+  key : String,
+  encoded : String,
+  staged : Bytes,
+  body : async (
+    String,
+    Ref[Bool],
+    async () -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise,
+  ) -> @Concurrent.Outcome[A, @Persistence.StoreError] noraise,
+) -> @Concurrent.Outcome[A, @Persistence.StoreError] noraise {
+  match ctx.fs.make_directory(ctx.directory, recursive=true) {
+    Success(_) => ()
+    other => return kv_map_fs_outcome(other.map(_ => panic()))
+  }
+  let tmp = match kv_create_temp(ctx, staged) {
+    Success(p) => p
+    other => return other.map(_ => panic())
+  }
+  // Until the rename commits, any exit (a failed or partial write, a failed rename,
+  // or cancellation) removes the temporary file so no `.kv-tmp-*` debris is left.
+  let committed = Ref(false)
+  defer (@async.protect_from_cancel(() => {
+    kv_discard_uncommitted(ctx.fs, tmp, committed)
+  }) catch {
+    _ => ()
+  })
+  let token = @utf8.encode(Path::posix().basename(tmp))
+  let lock_path = fs_join(ctx.directory, kv_lock_name(encoded))
+  match kv_lock_acquire(ctx, lock_path, token, key) {
+    Success(_) => ()
+    other => return other.map(_ => panic())
+  }
+  defer (@async.protect_from_cancel(() => kv_lock_release(ctx, lock_path, token)) catch {
+    _ => ()
+  })
+  body(tmp, committed, () => kv_lock_check(ctx, lock_path, token, key))
+}
+
+///|
+/// Read the committed value of the key file `target` (`None` when absent).
+async fn kv_read_target(
+  ctx : KvFsCtx,
+  target : String,
+) -> @Concurrent.Outcome[Bytes?, @Persistence.StoreError] noraise {
+  match ctx.fs.read_file(target) {
+    Success(bytes) => Success(Some(bytes))
+    Failure(err) if err.is_not_found() => Success(None)
+    other => kv_map_fs_outcome(other.map(b => Some(b)))
+  }
+}
+
+///|
+/// Remove the key file `target` while holding its lock.
+async fn kv_locked_remove(
+  ctx : KvFsCtx,
+  key : String,
+  encoded : String,
+  target : String,
+) -> @Concurrent.Outcome[Bool, @Persistence.StoreError] noraise {
+  kv_with_key_lock(ctx, key, encoded, b"", (_tmp, _committed, check) => {
+    match check() {
+      Success(_) => ()
+      other => return other.map(_ => false)
+    }
+    match ctx.fs.remove(target, force=false) {
+      Success(_) => Success(true)
+      Failure(err) if err.is_not_found() => Success(false)
+      other => kv_map_fs_outcome(other.map(_ => false))
+    }
+  })
+}
+
+///|
 /// Build a crash-safe, file-system backed `@Persistence.KeyValueStore` storing each key
-/// as a percent-encoded file inside `directory` and writing atomically via temporary file
-/// + rename. Works identically over `FileSystem::live()` and `FileSystem::memory()`.
+/// as a percent-encoded file inside `directory`. Works identically over
+/// `FileSystem::live()` and `FileSystem::memory()`.
+///
+/// ## Guarantees
+///
+/// - **Crash safety**: a value is written to a temporary file and renamed over the key
+///   file, so readers (in any process) see either the old or the new value, never a
+///   torn one, and a crash leaves the previous value intact.
+/// - **Cross-process atomicity**: `set`, `remove` and `compare_and_set` serialize per
+///   key through a lock file (`.kv-lock-<hash>`) created with `O_CREAT|O_EXCL`, so
+///   `compare_and_set` (and everything built on it: `modify_atomic`,
+///   `@Resilience.PersistedRateLimiter`, `@Resilience.PersistedCircuitBreaker`) is
+///   atomic across fibers, store instances and processes sharing `directory`.
+///   `supports_atomic_compare_and_set()` is `true`. `get` and `keys` take no lock.
+/// - **Stale locks**: a lock whose content stays unchanged for `stale_lock_timeout`
+///   (default 10 s) of a waiter's monotonic clock is presumed abandoned by a crashed
+///   process and broken. Mutual exclusion therefore holds as long as no writer stays
+///   inside its critical section (a read, a compare and a rename) for longer than
+///   `stale_lock_timeout`, for example because the process was suspended; a writer
+///   whose lock was broken detects it before committing and fails instead of writing,
+///   except in the narrow window between that check and its rename. After a crash, the
+///   first writer of the affected key waits up to `stale_lock_timeout`.
+/// - **Lock timeout**: an operation that cannot take the lock within `lock_timeout`
+///   (default 60 s) fails with `BackendError`. Keep it above `stale_lock_timeout`.
+/// - `clear` removes the keys one at a time (each under its lock); it is not atomic as
+///   a whole. Files of other writers (`.kv-tmp-*`, `.kv-lock-*`) are left alone.
+/// - The protocol needs a local file system with atomic rename and exclusive create;
+///   NFS before v3 is not supported. On `js` the live file system is unsupported.
 ///
 /// Key case follows the underlying file system. On a case-insensitive volume (the
 /// macOS APFS default) keys that differ only in letter case, such as `"Key"` and
@@ -120,8 +414,9 @@ async fn kv_discard_uncommitted(
 pub async fn key_value_store_file_system(
   fs : FileSystem,
   directory : String,
+  stale_lock_timeout? : @Concurrent.Duration,
+  lock_timeout? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[@Persistence.KeyValueStore, PlatformError] noraise {
-  let p = Path::posix()
   match fs.exists(directory) {
     Success(true) => ()
     Success(false) =>
@@ -131,69 +426,52 @@ pub async fn key_value_store_file_system(
       }
     other => return other.map(_ => @Persistence.KeyValueStore::memory())
   }
+  let ctx : KvFsCtx = {
+    fs,
+    directory,
+    stale_ms: match stale_lock_timeout {
+      Some(d) => kv_duration_ms(d)
+      None => KV_DEFAULT_STALE_LOCK_MS
+    },
+    timeout_ms: match lock_timeout {
+      Some(d) => kv_duration_ms(d)
+      None => KV_DEFAULT_LOCK_TIMEOUT_MS
+    },
+  }
   let store = @Persistence.KeyValueStore::custom(
     get=key => {
       let encoded = match kv_encode_key(key) {
         Ok(k) => k
         Err(e) => return Failure(e)
       }
-      let target = p.join([directory, encoded][:])
-      match fs.read_file(target) {
-        Success(bytes) => Success(Some(bytes))
-        Failure(err) =>
-          if err.is_not_found() {
-            Success(None)
-          } else {
-            Failure(@Persistence.StoreError::BackendError(err.message()))
-          }
-        other => kv_map_fs_outcome(other.map(b => Some(b)))
-      }
+      kv_read_target(ctx, fs_join(directory, encoded))
     },
     set=(key, value) => {
       let encoded = match kv_encode_key(key) {
         Ok(k) => k
         Err(e) => return Failure(e)
       }
-      match fs.make_directory(directory, recursive=true) {
-        Success(_) => ()
-        other => return kv_map_fs_outcome(other)
-      }
-      let tmp = p.join([directory, ".kv-tmp-\{fs_unique_name()}"][:])
-      let target = p.join([directory, encoded][:])
-      // Until the rename commits, any exit (a failed or partial write, a failed rename,
-      // or cancellation) removes the temporary file so no `.kv-tmp-*` debris is left.
-      let committed = Ref(false)
-      defer @async.protect_from_cancel(() => {
-        kv_discard_uncommitted(fs, tmp, committed)
-      })
-      match fs.write_file(tmp, value[:], flag=WX) {
-        Success(_) => ()
-        other => return kv_map_fs_outcome(other)
-      }
-      match fs.rename(tmp, target) {
-        Success(_) => {
-          committed.val = true
-          Success(())
+      let target = fs_join(directory, encoded)
+      kv_with_key_lock(ctx, key, encoded, value, (tmp, committed, check) => {
+        match check() {
+          Success(_) => ()
+          other => return other
         }
-        other => kv_map_fs_outcome(other)
-      }
+        match fs.rename(tmp, target) {
+          Success(_) => {
+            committed.val = true
+            Success(())
+          }
+          other => kv_map_fs_outcome(other)
+        }
+      })
     },
     remove=key => {
       let encoded = match kv_encode_key(key) {
         Ok(k) => k
         Err(e) => return Failure(e)
       }
-      let target = p.join([directory, encoded][:])
-      match fs.remove(target, force=false) {
-        Success(_) => Success(true)
-        Failure(err) =>
-          if err.is_not_found() {
-            Success(false)
-          } else {
-            Failure(@Persistence.StoreError::BackendError(err.message()))
-          }
-        other => kv_map_fs_outcome(other.map(_ => false))
-      }
+      kv_locked_remove(ctx, key, encoded, fs_join(directory, encoded))
     },
     keys=() => {
       match fs.read_directory(directory) {
@@ -217,11 +495,63 @@ pub async fn key_value_store_file_system(
       }
     },
     clear=() => {
-      match fs.remove(directory, recursive=true, force=true) {
-        Success(_) =>
-          kv_map_fs_outcome(fs.make_directory(directory, recursive=true))
-        other => kv_map_fs_outcome(other)
+      let files = match fs.read_directory(directory) {
+        Success(files) => files
+        Failure(err) if err.is_not_found() => return Success(())
+        other => return kv_map_fs_outcome(other.map(_ => ()))
       }
+      for file in files {
+        if kv_decode_key(file) is Some(key) {
+          match kv_locked_remove(ctx, key, file, fs_join(directory, file)) {
+            Success(_) => ()
+            other => return other.map(_ => ())
+          }
+        }
+      }
+      Success(())
+    },
+    compare_and_set=(key, expected, new_value) => {
+      let encoded = match kv_encode_key(key) {
+        Ok(k) => k
+        Err(e) => return Failure(e)
+      }
+      let target = fs_join(directory, encoded)
+      let staged = match new_value {
+        Some(v) => v
+        None => b""
+      }
+      kv_with_key_lock(ctx, key, encoded, staged, (tmp, committed, check) => {
+        let current = match kv_read_target(ctx, target) {
+          Success(v) => v
+          other => return other.map(_ => false)
+        }
+        if current != expected {
+          return Success(false)
+        }
+        match check() {
+          Success(_) => ()
+          other => return other.map(_ => false)
+        }
+        match new_value {
+          Some(_) =>
+            match fs.rename(tmp, target) {
+              Success(_) => {
+                committed.val = true
+                Success(true)
+              }
+              other => kv_map_fs_outcome(other.map(_ => false))
+            }
+          None =>
+            match current {
+              None => Success(true)
+              Some(_) =>
+                match fs.remove(target, force=true) {
+                  Success(_) => Success(true)
+                  other => kv_map_fs_outcome(other.map(_ => false))
+                }
+            }
+        }
+      })
     },
   )
   Success(store)
@@ -242,12 +572,23 @@ pub fn key_value_store_tag() -> @Layer.ServiceTag[@Persistence.KeyValueStore] {
 ///|
 /// Build a `@Layer.Layer[PlatformError]` providing a file-system backed
 /// `@Persistence.KeyValueStore` at `directory`, resolving `FileSystem` from the layer
-/// context (Effect `KeyValueStore.layerFileSystem`).
+/// context (Effect `KeyValueStore.layerFileSystem`). The lock options are those of
+/// `key_value_store_file_system`.
 #alias(layer_file_system)
-pub fn layer_kv_file_system(directory : String) -> @Layer.Layer[PlatformError] {
+pub fn layer_kv_file_system(
+  directory : String,
+  stale_lock_timeout? : @Concurrent.Duration,
+  lock_timeout? : @Concurrent.Duration,
+) -> @Layer.Layer[PlatformError] {
   @Layer.Layer::from_async(kv_service_tag, ctx => {
     match ctx.get(FileSystem::tag()) {
-      Some(fs) => key_value_store_file_system(fs, directory)
+      Some(fs) =>
+        key_value_store_file_system(
+          fs,
+          directory,
+          stale_lock_timeout?,
+          lock_timeout?,
+        )
       None =>
         Failure(
           PlatformError::bad_argument(

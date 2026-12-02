@@ -29,6 +29,7 @@ import {
 }
 
 import {
+  "opraying/concurrent/Resilience",
   "opraying/concurrent/Testing",
 } for "test"
 
@@ -59,5 +60,6 @@ options(
     "fs_glob_live_test.mbt": [ "native" ],
     "child_process_live_test.mbt": [ "native" ],
     "platform_live_stress_test.mbt": [ "native" ],
+    "kv_multiprocess_live_test.mbt": [ "native" ],
   },
 )
