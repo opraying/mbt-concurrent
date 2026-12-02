@@ -402,6 +402,34 @@ async test "Http/WebSocket live: WebSocketConn::make_channel receives until the 
 }
 
 ///|
+async test "Http/WebSocket live: our engine in client role talks to our server over TCP" {
+  ws_live(ws_echo_router(), async fn(port) {
+    let (sock, head, d) = ws_raw_open(port, "/echo")
+    assert_true(head.has_prefix("HTTP/1.1 101"))
+    assert_eq(d.buffered(), 0)
+    let out = @Net.WebSocketConn::with_socket(
+      sock,
+      ws => {
+        let big = Bytes::makei(200000, i => (i % 13).to_byte())
+        guard ws.send_bytes(big) is Success(_) else { return Success(false) }
+        guard ws.recv() is Success(Some(Binary(b))) && b == big else {
+          return Success(false)
+        }
+        guard ws.ping(payload=b"client-ping") is Success(_) else {
+          return Success(false)
+        }
+        guard ws.send_text("bye") is Success(_) else { return Success(false) }
+        Success(ws.recv() is Success(Some(Text("bye"))))
+      },
+      role=Client,
+      options=@Net.WebSocketOptions::new(keepalive_interval=None),
+    )
+    assert_eq(out, Success(true))
+    assert_true(sock.is_closed())
+  })
+}
+
+///|
 async test "Http/WebSocket live: 64 concurrent connections echo independently" {
   ws_live(ws_echo_router(), async fn(port) {
     let url = "ws://127.0.0.1:\{port}/echo"
