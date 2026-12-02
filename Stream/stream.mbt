@@ -97,7 +97,7 @@ pub struct Stream[A, E] {
 pub fn[A, E] Stream::from_pull(
   open_fn : async (@Async.AsyncScope, @async.TaskGroup) -> Pull[A, E],
 ) -> Stream[A, E] {
-  { open_fn, concat_parts: [] }
+  { open_fn, concat_parts: [], }
 }
 
 ///|

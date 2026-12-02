@@ -1071,7 +1071,9 @@ pub fn[A, E] Stream::drop_while(
 /// The leaf streams of `parts` in order, expanding nested concatenations
 /// with an explicit stack (so a chain of any length cannot exhaust the
 /// native stack).
-fn[A, E] stream_concat_leaves(parts : Array[Stream[A, E]]) -> Array[Stream[A, E]] {
+fn[A, E] stream_concat_leaves(
+  parts : Array[Stream[A, E]],
+) -> Array[Stream[A, E]] {
   let leaves : Array[Stream[A, E]] = []
   let pending : Array[Stream[A, E]] = []
   for i = parts.length() - 1; i >= 0; i = i - 1 {
@@ -1104,17 +1106,17 @@ fn[A, E] stream_concat_parts(parts : Array[Stream[A, E]]) -> Stream[A, E] {
     if leaves.is_empty() {
       return Pull::empty()
     }
-    let index : Ref[Int] = { val: 0 }
+    let index : Ref[Int32] = { val: 0, }
     let current_scope = match scope.fork() {
       Ok(c) => c
       Err(msg) =>
         return Pull::halt(@Concurrent.Cause::interrupt(UserRequested(msg)))
     }
-    let current_scope : Ref[@Async.AsyncScope] = { val: current_scope }
+    let current_scope : Ref[@Async.AsyncScope] = { val: current_scope, }
     let current : Ref[Pull[A, E]] = {
       val: leaves[0].to_pull(current_scope.val, group),
     }
-    let done : Ref[Bool] = { val: false }
+    let done : Ref[Bool] = { val: false, }
     Pull::new(() => {
       if done.val {
         return End
@@ -1161,7 +1163,7 @@ fn[A, E] stream_concat_parts(parts : Array[Stream[A, E]]) -> Stream[A, E] {
       }
     })
   }
-  { open_fn, concat_parts: parts }
+  { open_fn, concat_parts: parts, }
 }
 
 ///|
