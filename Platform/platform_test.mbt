@@ -542,3 +542,22 @@ async test "Runtime run_main_with_code, teardown, scope finalizers, and error re
   )
   assert_eq(recorded_code.val, 99)
 }
+
+///|
+async test "ChildProcessSpawner::mock reports the exit code of the signal kill delivered" {
+  let spawner = @Platform.ChildProcessSpawner::mock(_ => {
+    Success(@Platform.MockProcessOutput::text(stdout="x"))
+  })
+  let (out, _) = @Async.with_async_scope(Sequential, 1000, scope => {
+    let h = match spawner.spawn(@Platform.ChildProcess::make("p"), scope) {
+      Success(h) => h
+      other => return other.map(_ => 0)
+    }
+    match h.kill(signal=SigInt) {
+      Success(_) => h.exit_code()
+      other => other.map(_ => 0)
+    }
+  })
+  guard out is Success(code) else { fail("mock kill: \{out}") }
+  assert_eq(code, -2)
+}

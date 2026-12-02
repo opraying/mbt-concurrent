@@ -13,6 +13,20 @@ fn live_kill_signal(sig : KillSignal) -> @signal.Signal {
 }
 
 ///|
+/// Deliver exactly `signal` to `pid`. `moonbitlang/core/async/process` only exposes
+/// signalling through `graceful_cancel`, which sends `signal` synchronously when its
+/// task starts and only then sleeps before a `SIGKILL`; the task is cancelled during that
+/// sleep, so the `SIGKILL` is never sent.
+async fn live_send_signal(pid : Int32, signal : @signal.Signal) -> Unit {
+  @async.with_task_group(group => {
+    group.spawn_bg(allow_failure=true, () => {
+      (@process.graceful_cancel(timeout=0x7fffffff, signal~).0)(pid)
+    })
+    group.return_immediately()
+  })
+}
+
+///|
 fn live_stdin_mode(input : CommandInput) -> @process.ProcessInput {
   match input {
     Pipe | FromBytes(_) | FromString(_) => FeedFromParent
@@ -345,22 +359,8 @@ async fn live_spawn_standard(
         return ()
       }
       match sig {
-        SigKill => {
-          (@process.hard_cancel().0)(proc.pid)
-          ignore(wait_for_exit())
-        }
-        _ => {
-          let signal = live_kill_signal(sig)
-          @async.with_task_group(group => {
-            group.spawn_bg(() => {
-              ignore(wait_for_exit())
-              group.return_immediately()
-            })
-            group.spawn_bg(() => {
-              (@process.graceful_cancel(timeout=200, signal~).0)(proc.pid)
-            })
-          })
-        }
+        SigKill => (@process.hard_cancel().0)(proc.pid)
+        _ => live_send_signal(proc.pid, live_kill_signal(sig))
       }
     },
     stdin: () => live_write_sink(proc.stdin, close_stdin),

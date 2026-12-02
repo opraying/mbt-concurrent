@@ -43,7 +43,8 @@ pub(all) struct PipeOptions {
 }
 
 ///|
-/// Signal sent by `ChildProcessHandle::kill`.
+/// Signal sent by `ChildProcessHandle::kill` (the subset of Effect `ChildProcess.Signal`
+/// that `moonbitlang/core/async` can deliver).
 #derive(Eq, @debug.Debug)
 pub(all) enum KillSignal {
   SigTerm
@@ -305,7 +306,10 @@ pub fn ChildProcess::fd_name(fd : Int32) -> String {
 
 ///|
 /// Primitive operations backing a `ChildProcessHandle` (Effect
-/// `ChildProcessSpawner.makeHandle`).
+/// `ChildProcessSpawner.makeHandle`). `kill` must deliver exactly the given signal (and
+/// nothing else) to a still-running process and may return before the process exits;
+/// `ChildProcessHandle::kill` adds the wait-for-exit and the optional `SigKill`
+/// escalation on top of it.
 pub(all) struct ChildProcessHandleImpl {
   pid : Int32
   exit_code : async () -> Int32
@@ -360,13 +364,43 @@ pub async fn ChildProcessHandle::is_running(
 }
 
 ///|
-/// Send `signal` (default `SigTerm`) to terminate the child process.
+/// Send `signal` (default `SigTerm`) to the child process and wait for it to exit
+/// (Effect `ChildProcessHandle.kill` with `KillOptions`). Exactly `signal` is sent:
+/// without `force_kill_after` there is no escalation, so a child that ignores `signal`
+/// keeps this call waiting until it exits or the caller is cancelled. With
+/// `force_kill_after`, a child still running after that long is sent `SigKill`
+/// (Effect `forceKillAfter`); an infinite duration means "never escalate". Killing a
+/// process that already exited is a no-op.
 pub async fn ChildProcessHandle::kill(
   self : ChildProcessHandle,
   signal~ : KillSignal = SigTerm,
+  force_kill_after? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[Unit, PlatformError] noraise {
   pf_run("ChildProcess", "kill", None, () => {
     (self.ops.kill)(signal)
+    let grace_ms : Int64? = match force_kill_after {
+      Some(d) if signal != SigKill => d.to_millis()
+      _ => None
+    }
+    match grace_ms {
+      None => ignore((self.ops.exit_code)())
+      Some(ms) => {
+        let bounded = if ms < 0L {
+          0
+        } else if ms > 0x7fffffffL {
+          0x7fffffff
+        } else {
+          ms.to_int()
+        }
+        let exited = @async.with_timeout_opt(bounded, () => {
+          (self.ops.exit_code)()
+        })
+        if exited is None {
+          (self.ops.kill)(SigKill)
+          ignore((self.ops.exit_code)())
+        }
+      }
+    }
     Success(())
   })
 }
@@ -624,6 +658,18 @@ pub fn MockProcessOutput::text(
 }
 
 ///|
+/// The exit code reported for a process terminated by `sig` (the negated POSIX signal
+/// number, as `ChildProcessHandle::exit_code` reports for live processes).
+fn cp_signal_exit_code(sig : KillSignal) -> Int32 {
+  match sig {
+    SigHup => -1
+    SigInt => -2
+    SigKill => -9
+    SigTerm => -15
+  }
+}
+
+///|
 /// Create a deterministic in-memory `ChildProcessSpawner` for unit tests across all
 /// targets.
 pub fn ChildProcessSpawner::mock(
@@ -635,7 +681,7 @@ pub fn ChildProcessSpawner::mock(
   ChildProcessSpawner::make((cmd, _scope) => {
     match handler(cmd) {
       Success(out) => {
-        let killed = Ref(false)
+        let killed : Ref[KillSignal?] = Ref(None)
         let stdout_stream = if out.stdout.is_empty() {
           @Stream.Stream::empty()
         } else {
@@ -656,9 +702,14 @@ pub fn ChildProcessSpawner::mock(
         Success(
           ChildProcessHandle::make({
             pid: out.pid,
-            exit_code: () => if killed.val { -15 } else { out.exit_code },
+            exit_code: () => {
+              match killed.val {
+                Some(sig) => cp_signal_exit_code(sig)
+                None => out.exit_code
+              }
+            },
             is_running: () => false,
-            kill: _sig => killed.val = true,
+            kill: sig => if killed.val is None { killed.val = Some(sig) },
             stdin: () => @Stream.Sink::drain(),
             stdout: () => stdout_stream,
             stderr: () => stderr_stream,
