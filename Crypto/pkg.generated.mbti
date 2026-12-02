@@ -1,0 +1,259 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Crypto"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+}
+
+// Values
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CryptoError {
+  CryptoError(module_name~ : String, method_name~ : String, reason~ : CryptoErrorReason)
+}
+pub fn CryptoError::make(module_name~ : String, method_name~ : String, CryptoErrorReason) -> Self
+pub fn CryptoError::message(Self) -> String
+pub fn CryptoError::method_name(Self) -> String
+pub fn CryptoError::module_name(Self) -> String
+pub fn CryptoError::reason(Self) -> CryptoErrorReason
+pub impl Show for CryptoError
+
+// Types and methods
+pub struct Aead {
+  // private fields
+}
+pub fn Aead::decrypt(Self, AeadKey, BytesView, nonce~ : BytesView, aad? : BytesView) -> @Concurrent.Outcome[Bytes, CryptoError]
+pub fn Aead::encrypt(Self, AeadKey, BytesView, nonce~ : BytesView, aad? : BytesView) -> @Concurrent.Outcome[Bytes, CryptoError]
+pub fn Aead::generate_key(Self, AeadAlgorithm) -> AeadKey
+pub fn Aead::key(AeadAlgorithm, BytesView) -> @Concurrent.Outcome[AeadKey, CryptoError]
+pub fn Aead::make(SecureRandom) -> Self
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum AeadAlgorithm {
+  Aes128Gcm
+  Aes256Gcm
+  ChaCha20Poly1305
+  XChaCha20Poly1305
+}
+pub fn AeadAlgorithm::key_length(Self) -> Int32
+pub fn AeadAlgorithm::name(Self) -> String
+pub fn AeadAlgorithm::nonce_length(Self) -> Int32
+pub fn AeadAlgorithm::tag_length(Self) -> Int32
+pub impl Show for AeadAlgorithm
+
+pub struct AeadKey {
+  // private fields
+}
+pub fn AeadKey::algorithm(Self) -> AeadAlgorithm
+pub fn AeadKey::to_bytes(Self) -> Bytes
+pub impl Show for AeadKey
+pub impl @debug.Debug for AeadKey
+
+pub struct Cipher {
+  // private fields
+}
+pub fn Cipher::decrypt(Self, CipherKey, BytesView, iv~ : BytesView) -> @Concurrent.Outcome[Bytes, CryptoError]
+pub fn Cipher::encrypt(Self, CipherKey, BytesView, iv~ : BytesView) -> @Concurrent.Outcome[Bytes, CryptoError]
+pub fn Cipher::generate_key(Self, CipherAlgorithm) -> CipherKey
+pub fn Cipher::key(CipherAlgorithm, BytesView) -> @Concurrent.Outcome[CipherKey, CryptoError]
+pub fn Cipher::make(SecureRandom) -> Self
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum CipherAlgorithm {
+  Aes128Ctr
+  Aes256Ctr
+  Aes128Cbc
+  Aes256Cbc
+}
+pub fn CipherAlgorithm::key_length(Self) -> Int32
+pub fn CipherAlgorithm::mode(Self) -> String
+pub fn CipherAlgorithm::name(Self) -> String
+pub impl Show for CipherAlgorithm
+
+pub struct CipherKey {
+  // private fields
+}
+pub fn CipherKey::algorithm(Self) -> CipherAlgorithm
+pub fn CipherKey::to_bytes(Self) -> Bytes
+pub impl Show for CipherKey
+pub impl @debug.Debug for CipherKey
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CryptoErrorReason {
+  InvalidArgument(description~ : String)
+  InvalidKey(description~ : String)
+  DecryptionFailed
+  Unsupported(description~ : String)
+  NotExtractable(description~ : String)
+}
+pub fn CryptoErrorReason::message(Self) -> String
+pub fn CryptoErrorReason::tag(Self) -> String
+pub impl Show for CryptoErrorReason
+
+pub struct Digest {
+  // private fields
+}
+pub fn Digest::digest(Self, DigestAlgorithm, BytesView) -> Bytes
+pub fn Digest::digest_hex(Self, DigestAlgorithm, BytesView) -> String
+pub fn Digest::make() -> Self
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum DigestAlgorithm {
+  Md5
+  Sha1
+  Sha256
+  Sha384
+  Sha512
+}
+pub fn DigestAlgorithm::block_size(Self) -> Int32
+pub fn DigestAlgorithm::name(Self) -> String
+pub fn DigestAlgorithm::name_suffix(Self) -> String
+pub fn DigestAlgorithm::output_length(Self) -> Int32
+pub impl Show for DigestAlgorithm
+
+pub struct Kdf {
+  // private fields
+}
+pub fn Kdf::derive_key(Self, KdfAlgorithm, BytesView, salt~ : BytesView, length~ : Int32, info? : BytesView) -> @Concurrent.Outcome[Bytes, CryptoError]
+pub fn Kdf::make() -> Self
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum KdfAlgorithm {
+  Hkdf(DigestAlgorithm)
+  Pbkdf2(hash~ : DigestAlgorithm, iterations~ : Int32)
+  Argon2id(memory~ : Int32, passes~ : Int32, parallelism~ : Int32)
+}
+pub fn KdfAlgorithm::argon2id(memory? : Int32, passes? : Int32, parallelism? : Int32) -> Self
+pub fn KdfAlgorithm::name(Self) -> String
+pub fn KdfAlgorithm::pbkdf2_sha256() -> Self
+pub impl Show for KdfAlgorithm
+
+pub struct KeyWrap {
+  // private fields
+}
+pub fn KeyWrap::generate_key(Self, KeyWrapAlgorithm) -> KeyWrapKey
+pub fn KeyWrap::key(KeyWrapAlgorithm, BytesView) -> @Concurrent.Outcome[KeyWrapKey, CryptoError]
+pub fn KeyWrap::make(SecureRandom) -> Self
+pub fn KeyWrap::unwrap(Self, KeyWrapKey, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]
+pub fn KeyWrap::wrap(Self, KeyWrapKey, SecretKey) -> @Concurrent.Outcome[Bytes, CryptoError]
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum KeyWrapAlgorithm {
+  Aes128Kw
+  Aes256Kw
+}
+pub fn KeyWrapAlgorithm::key_length(Self) -> Int32
+pub fn KeyWrapAlgorithm::name(Self) -> String
+pub impl Show for KeyWrapAlgorithm
+
+pub struct KeyWrapKey {
+  // private fields
+}
+pub fn KeyWrapKey::algorithm(Self) -> KeyWrapAlgorithm
+pub fn KeyWrapKey::to_bytes(Self) -> Bytes
+pub impl Show for KeyWrapKey
+pub impl @debug.Debug for KeyWrapKey
+
+pub struct Mac {
+  // private fields
+}
+pub fn Mac::generate_key(Self, MacAlgorithm) -> MacKey
+pub fn Mac::key(MacAlgorithm, BytesView) -> @Concurrent.Outcome[MacKey, CryptoError]
+pub fn Mac::make(SecureRandom) -> Self
+pub fn Mac::sign(Self, MacKey, BytesView) -> Bytes
+pub fn Mac::timing_safe_equal(BytesView, BytesView) -> Bool
+pub fn Mac::verify(Self, MacKey, BytesView, BytesView) -> Bool
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum MacAlgorithm {
+  HmacSha1
+  HmacSha256
+  HmacSha384
+  HmacSha512
+}
+pub fn MacAlgorithm::hash(Self) -> DigestAlgorithm
+pub fn MacAlgorithm::name(Self) -> String
+pub fn MacAlgorithm::tag_length(Self) -> Int32
+pub impl Show for MacAlgorithm
+
+pub struct MacKey {
+  // private fields
+}
+pub fn MacKey::algorithm(Self) -> MacAlgorithm
+pub fn MacKey::to_bytes(Self) -> Bytes
+pub impl Show for MacKey
+pub impl @debug.Debug for MacKey
+
+pub struct Password {
+  // private fields
+}
+pub fn Password::decode(String) -> @Concurrent.Outcome[PasswordHash, CryptoError]
+pub fn Password::encode(PasswordHash) -> String
+pub fn[P : PasswordInput] Password::hash(Self, P) -> @Concurrent.Outcome[String, CryptoError]
+pub fn Password::make(algorithm~ : PasswordAlgorithm, kdf~ : Kdf, random~ : SecureRandom) -> Self
+pub fn Password::needs_rehash(Self, String) -> @Concurrent.Outcome[Bool, CryptoError]
+pub fn[P : PasswordInput] Password::verify(Self, P, String) -> @Concurrent.Outcome[Bool, CryptoError]
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum PasswordAlgorithm {
+  Pbkdf2(hash~ : DigestAlgorithm, iterations~ : Int32)
+  Argon2id(memory~ : Int32, passes~ : Int32, parallelism~ : Int32)
+  Bcrypt(cost~ : Int32)
+}
+pub fn PasswordAlgorithm::kdf_algorithm(Self) -> KdfAlgorithm?
+pub fn PasswordAlgorithm::pbkdf2_sha256() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PasswordHash {
+  algorithm : PasswordAlgorithm
+  salt : Bytes
+  hash : Bytes
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum SecretAlgorithm {
+  Aead(AeadAlgorithm)
+  Cipher(CipherAlgorithm)
+  Mac(MacAlgorithm)
+  KeyWrap(KeyWrapAlgorithm)
+}
+pub fn SecretAlgorithm::import_key(Self, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]
+pub fn SecretAlgorithm::name(Self) -> String
+pub impl Show for SecretAlgorithm
+
+pub(all) enum SecretKey {
+  Aead(AeadKey)
+  Cipher(CipherKey)
+  Mac(MacKey)
+  KeyWrap(KeyWrapKey)
+}
+pub fn SecretKey::algorithm(Self) -> SecretAlgorithm
+pub fn SecretKey::to_bytes(Self) -> Bytes
+pub impl Show for SecretKey
+
+pub struct SecureRandom {
+  // private fields
+}
+pub fn SecureRandom::deterministic(seed? : UInt64, clock? : @Concurrent.Clock) -> Self
+pub fn SecureRandom::from_seed(BytesView, clock~ : @Concurrent.Clock) -> @Concurrent.Outcome[Self, CryptoError]
+pub fn SecureRandom::int_between(Self, Int64, Int64, half_open? : Bool) -> @Concurrent.Outcome[Int64, CryptoError]
+pub fn SecureRandom::make((FixedArray[Byte]) -> Unit, clock~ : @Concurrent.Clock) -> Self
+pub fn SecureRandom::random_bytes(Self, Int32) -> @Concurrent.Outcome[Bytes, CryptoError]
+pub fn[A] SecureRandom::shuffle(Self, ArrayView[A]) -> Array[A]
+pub fn SecureRandom::ulid(Self) -> String
+pub fn SecureRandom::uuid_v4(Self) -> String
+pub fn SecureRandom::uuid_v4_bytes(Self) -> Bytes
+pub fn SecureRandom::uuid_v7(Self) -> String
+pub fn SecureRandom::uuid_v7_bytes(Self) -> Bytes
+
+// Type aliases
+
+// Traits
+pub trait PasswordInput {
+  fn password_utf8(Self) -> Bytes
+}
+pub impl PasswordInput for String
+pub impl PasswordInput for @Config.Redacted[String]
