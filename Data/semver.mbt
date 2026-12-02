@@ -752,7 +752,7 @@ fn SemVerComparator::matches(self : SemVerComparator, v : SemVer) -> Bool {
 fn SemVerComparator::format(self : SemVerComparator) -> String {
   match self {
     Any => "*"
-    Exact(v) => "=" + v.format()
+    Exact(v) => v.format()
     Greater(v) => ">" + v.format()
     GreaterEq(v) => ">=" + v.format()
     Less(v) => "<" + v.format()
