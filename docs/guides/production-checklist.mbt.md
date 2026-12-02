@@ -11,8 +11,7 @@ names the default, the knob, and where the reference service
   the exit code (0 success, 1 or `error_exit_code` failure, 130 interrupt).
   Supervisors that treat non-zero as a crash need `130` declared as a clean
   stop (systemd `SuccessExitStatus=130`). A program that handles the signal
-  itself and returns success still ends with 128+signal (143 for SIGTERM):
-  the runtime only calls `exit` for non-zero codes.
+  itself and returns success exits 0, as with Effect's `runMain`.
 - [ ] **Bound the shutdown.** Everything that runs after cancellation is
   protected and must be bounded: the HTTP drain
   (`graceful_shutdown_timeout`), scope finalizers (`with_async_scope` cleanup

@@ -134,6 +134,29 @@ pub async fn[A, E] Runtime::run_main_with_code(
   interrupt_exit_code~ : Int32 = 130,
   teardown? : (@Concurrent.Exit[A, E], (Int32) -> Unit) -> Unit,
 ) -> (@Concurrent.Exit[A, E], Int32) noraise {
+  let (exit, code, _) = runtime_run_main_impl(
+    program, env, disable_error_reporting, install_signals, cleanup_timeout_ms, render_error,
+    error_exit_code, interrupt_exit_code, teardown,
+  )
+  (exit, code)
+}
+
+///|
+/// Shared body of `run_main_with_code` and `run_main`; the third component
+/// tells whether the program was cancelled (by a cancellation signal under
+/// `run_main`), even if it then handled that and returned.
+async fn[A, E] runtime_run_main_impl(
+  program : async (@Async.Env, @Async.AsyncScope) -> @Concurrent.Exit[A, E],
+  env : @Async.Env,
+  disable_error_reporting : Bool,
+  install_signals : Bool,
+  cleanup_timeout_ms : Int32,
+  render_error : ((E) -> String)?,
+  error_exit_code : ((E) -> Int32)?,
+  interrupt_exit_code : Int32,
+  teardown : ((@Concurrent.Exit[A, E], (Int32) -> Unit) -> Unit)?,
+) -> (@Concurrent.Exit[A, E], Int32, Bool) noraise {
+  let cancelled : Ref[Bool] = { val: false, }
   if install_signals {
     runtime_install_signals([ProcessSignal::SigInt, ProcessSignal::SigTerm][:])
   }
@@ -151,11 +174,19 @@ pub async fn[A, E] Runtime::run_main_with_code(
               }),
             )
         }) {
-        Some(exit) => exit.to_outcome()
-        None =>
+        Some(exit) => {
+          // the program may have caught the cancellation and returned
+          if @async.is_being_cancelled() {
+            cancelled.val = true
+          }
+          exit.to_outcome()
+        }
+        None => {
+          cancelled.val = true
           @Concurrent.Outcome::Interrupted(
             Shutdown("interrupted by cancellation signal"),
           )
+        }
       }
     },
   )
@@ -184,13 +215,16 @@ pub async fn[A, E] Runtime::run_main_with_code(
         interrupt_exit_code~,
       )
   }
-  (final_exit, code_ref.val)
+  (final_exit, code_ref.val, cancelled.val || @async.is_being_cancelled())
 }
 
 ///|
 /// Run `program` as the process entry point (Effect `Runtime.runMain`), invoking
-/// `on_exit` with the final exit code (defaults to calling `@env.exit(code)` when
-/// `code != 0`).
+/// `on_exit` with the final exit code. Without `on_exit` it follows Effect's
+/// Node runner: the process exits explicitly with `code` when `code != 0` or
+/// when a cancellation signal (SIGINT/SIGTERM) was received, so a program that
+/// handles the signal itself and succeeds exits 0 rather than dying from the
+/// signal (128 + signal); otherwise it returns and the process ends normally.
 pub async fn[A, E] Runtime::run_main(
   program : async (@Async.Env, @Async.AsyncScope) -> @Concurrent.Exit[A, E],
   env~ : @Async.Env = @Async.Env::live(),
@@ -203,20 +237,13 @@ pub async fn[A, E] Runtime::run_main(
   teardown? : (@Concurrent.Exit[A, E], (Int32) -> Unit) -> Unit,
   on_exit? : (Int32) -> Unit,
 ) -> Unit noraise {
-  let (_exit, code) = Runtime::run_main_with_code(
-    program,
-    env~,
-    disable_error_reporting~,
-    install_signals~,
-    cleanup_timeout_ms~,
-    render_error?,
-    error_exit_code?,
-    interrupt_exit_code~,
-    teardown?,
+  let (_exit, code, signalled) = runtime_run_main_impl(
+    program, env, disable_error_reporting, install_signals, cleanup_timeout_ms, render_error,
+    error_exit_code, interrupt_exit_code, teardown,
   )
   match on_exit {
     Some(cb) => cb(code)
-    None => if code != 0 { @env.exit(code) }
+    None => if code != 0 || signalled { @env.exit(code) }
   }
 }
 

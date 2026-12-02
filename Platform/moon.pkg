@@ -61,5 +61,6 @@ options(
     "child_process_live_test.mbt": [ "native" ],
     "platform_live_stress_test.mbt": [ "native" ],
     "kv_multiprocess_live_test.mbt": [ "native" ],
+    "runtime_exit_live_test.mbt": [ "native" ],
   },
 )
