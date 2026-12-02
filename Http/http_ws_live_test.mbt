@@ -10,7 +10,8 @@ async fn ws_live(
   let out = @Http.HttpServer::with_live(
     router.to_http_app(),
     async fn(addr) {
-      body(addr.port) catch {
+      // watchdog: a hang fails the test instead of stalling the run
+      @async.with_timeout(20000, () => body(addr.port)) catch {
         err => failure.val = Some(@debug.to_string(err))
       }
       Success(())
@@ -180,6 +181,7 @@ async test "Http/WebSocket live: pings in both directions and server-initiated c
       // a server ping completes when the client's recv answers it
       guard ws.ping(payload=b"from-server") is Success(_) else { return }
       ignore(ws.send_text("pinged"))
+      // wait for the client to finish its own ping; returning closes 1000
       ignore(ws.recv())
     })
     .websocket("/close", async fn(ws, _req) {
@@ -191,11 +193,22 @@ async test "Http/WebSocket live: pings in both directions and server-initiated c
       ws => {
         let got : Ref[Bool] = { val: false, }
         @async.with_task_group(tg => {
-          tg.spawn_bg(() => got.val = ws.recv() is Success(Some(Text("pinged"))))
+          // keep receiving until the server closes: a pong is only
+          // processed while a recv is running
+          tg.spawn_bg(() => {
+            for ;; {
+              match ws.recv() {
+                Success(Some(Text("pinged"))) => got.val = true
+                Success(Some(_)) => ()
+                _ => break
+              }
+            }
+          })
           // the client's own ping is answered by the server's reader
           guard ws.ping(payload=b"from-client") is Success(_) else {
             fail("client ping failed")
           }
+          ignore(ws.send_text("done"))
         })
         Success(got.val)
       },
