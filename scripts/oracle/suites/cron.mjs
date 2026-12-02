@@ -1,36 +1,7 @@
 // Cron: parse/format round trips, match, and next/prev over many instants in
 // UTC, fixed offsets and DST-observing IANA zones (zone tables are recorded
 // from Effect's DateTime so the MoonBit side needs no tz database).
-export const zoneIds = [
-  "America/New_York", "Europe/London", "Australia/Lord_Howe", "Asia/Kathmandu", "Pacific/Chatham", "America/St_Johns"
-]
-
-// Offset table of a named zone between 2018 and 2032: initial offset and the
-// exact UTC millisecond of every transition.
-export async function zoneTable(DT, id) {
-  const zone = DT.zoneMakeNamedUnsafe(id)
-  const off = (ms) => DT.zonedOffset(DT.makeZonedUnsafe(ms, { timeZone: zone }))
-  const start = Date.UTC(2018, 0, 1)
-  const end = Date.UTC(2032, 0, 1)
-  const transitions = []
-  let prev = off(start)
-  const hour = 3600000
-  for (let t = start + hour; t <= end; t += hour) {
-    const o = off(t)
-    if (o !== prev) {
-      let lo = t - hour
-      let hi = t
-      while (hi - lo > 1) {
-        const mid = Math.floor((lo + hi) / 2)
-        if (off(mid) === prev) lo = mid
-        else hi = mid
-      }
-      transitions.push([hi, o])
-      prev = o
-    }
-  }
-  return { id, initial: off(start), transitions }
-}
+import { zoneIds, zoneOf, zoneTable } from "../lib.mjs"
 
 export const suite = {
   name: "cron",
@@ -55,10 +26,6 @@ export const suite = {
       zones.push(id)
       add(id, "zone", table, () => table.transitions.length)
     }
-    const zoneOf = (z) =>
-      z === "UTC" ? DT.zoneMakeNamedUnsafe("UTC") : z.startsWith("+") || z.startsWith("-")
-      ? DT.zoneMakeOffset((z.startsWith("-") ? -1 : 1) * (Number(z.slice(1, 3)) * 60 + Number(z.slice(4, 6))) * 60000)
-      : DT.zoneMakeNamedUnsafe(z)
 
     const exprs = [
       "* * * * *", "0 * * * *", "*/15 * * * *", "0 0 * * *", "30 2 * * *", "0 9 * * 1-5", "0 0 1 * *",
@@ -97,7 +64,7 @@ export const suite = {
     ].map((s) => Date.parse(s))
     const dstExprs = new Set(["30 2 * * *", "30 1 * * *", "30 2 * * 0", "0 3 * 3,10,11 0", "* * * * *", "*/15 * * * *", "0 * * * *", "30 30 2 * * *", "0 30 1 * * 0", "0 0 * * *"])
     for (const z of zoneSet) {
-      const tz = zoneOf(z)
+      const tz = zoneOf(DT, z)
       for (const e of exprs) {
         const cron = C.parseUnsafe(e, tz)
         const pick = z === "UTC" || dstExprs.has(e) ? instants : instants.filter((_, i) => i % 4 === 0)
@@ -114,7 +81,7 @@ export const suite = {
     // Sequences: the first 12 occurrences from a fixed instant.
     for (const z of ["UTC", "America/New_York", "Europe/London", "Australia/Lord_Howe"]) {
       for (const e of ["30 1 * * *", "30 2 * * *", "0 */6 * * *", "0 0 29 2 *", "*/30 * * * *"]) {
-        const cron = C.parseUnsafe(e, zoneOf(z))
+        const cron = C.parseUnsafe(e, zoneOf(DT, z))
         for (const from of [Date.parse("2024-03-09T00:00:00Z"), Date.parse("2024-10-26T00:00:00Z"), Date.parse("2024-04-05T12:00:00Z")]) {
           add(`${z}|${e}|${from}`, "sequence", [e, z, from], () => {
             const it = C.sequence(cron, new Date(from))

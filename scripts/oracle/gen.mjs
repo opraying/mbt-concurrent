@@ -191,6 +191,7 @@ for (const f of suiteFiles) {
     continue
   }
   const cases = await suite.cases({ load, rng })
+  for (const c of cases) c.tags = (c.tags ?? []).filter(Boolean)
   const ids = new Set()
   for (const c of cases) {
     if (ids.has(c.id)) throw new Error(`oracle ${suite.name}: duplicate case id ${c.id}`)

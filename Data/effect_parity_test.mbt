@@ -1,24 +1,25 @@
 ///|
-test "DateTime::add applies years+months clamped once then days and time" {
-  // 2023-01-31 + 1y1m == 2024-02-29 (single clamp in leap Feb 2024, not 2023-02-28 -> 2024-02-28)
+test "DateTime::add applies time, then days, then months, then years (Effect order)" {
+  // Effect 4.1.7 (checked against the real implementation): months clamp first,
+  // then years clamp again, so 2023-01-31 + 1y1m == 2023-02-28 + 1y == 2024-02-28.
   let jan31_2023 = @Data.DateTime::make("2023-01-31T12:00:00Z")
   assert_eq(
     jan31_2023.add(years=1L, months=1L).format_iso(),
-    "2024-02-29T12:00:00.000Z",
+    "2024-02-28T12:00:00.000Z",
   )
 
-  // Years+months applied before days: 2023-01-30 + 1m + 2d == 2023-02-28 + 2d == 2023-03-02
+  // Days before months: 2023-01-30 + 2d == 2023-02-01, + 1m == 2023-03-01
   let jan30_2023 = @Data.DateTime::make("2023-01-30T00:00:00Z")
   assert_eq(
     jan30_2023.add(months=1L, days=2L).format_iso(),
-    "2023-03-02T00:00:00.000Z",
+    "2023-03-01T00:00:00.000Z",
   )
 
-  // Subtract also clamps years+months together: 2025-03-31 - (1y + 1m) == 2024-02-29
+  // Subtract: 2025-03-31 - 1m == 2025-02-28, - 1y == 2024-02-28
   let mar31_2025 = @Data.DateTime::make("2025-03-31T09:15:00Z")
   assert_eq(
     mar31_2025.subtract(years=1L, months=1L).format_iso(),
-    "2024-02-29T09:15:00.000Z",
+    "2024-02-28T09:15:00.000Z",
   )
 }
 

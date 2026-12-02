@@ -1074,11 +1074,12 @@ pub fn DateTime::subtract_duration(
 }
 
 ///|
-/// Adds calendar and clock units in largest-to-smallest order: `years` and `months`
-/// are applied together in the value's zone with a single month-end clamp (e.g.
-/// `2023-01-31 + 1y 1m == 2024-02-29`), then `weeks` and `days` move the wall-clock
-/// date, and finally clock units (`hours` .. `milliseconds`) shift the instant.
-/// Negative amounts subtract.
+/// Adds clock and calendar units in Effect's `DateTime.add` order: clock units
+/// (`milliseconds` .. `hours`) first shift the instant, then `days` and `weeks` move
+/// the wall-clock date in the value's zone, then `months` and finally `years`, each
+/// clamping the day to the target month's length (so `2023-01-31 + 1y 1m` is
+/// `2024-02-28`: January 31 + 1 month is February 28, then + 1 year). Negative
+/// amounts subtract.
 pub fn DateTime::add(
   self : DateTime,
   years~ : Int64 = 0L,
@@ -1090,28 +1091,6 @@ pub fn DateTime::add(
   seconds~ : Int64 = 0L,
   milliseconds~ : Int64 = 0L,
 ) -> DateTime {
-  let mut result = self
-  if years != 0L || months != 0L || weeks != 0L || days != 0L {
-    let limit = 200_000_000L
-    let day_delta = date_time_clamp(days, -limit, limit) +
-      date_time_clamp(weeks, -limit, limit) * 7L
-    let clamped_months = date_time_clamp(months, -5_000_000L, 5_000_000L)
-    let clamped_years = date_time_clamp(years, -400_000L, 400_000L)
-    result = date_time_mutate(
-      result,
-      ms => {
-        let mut t = ms
-        if clamped_years != 0L || clamped_months != 0L {
-          t = date_time_shift_months(t, clamped_years, clamped_months)
-        }
-        if day_delta != 0L {
-          t = t + day_delta * date_time_ms_per_day
-        }
-        t
-      },
-      Compatible,
-    )
-  }
   let mut delta = date_time_sat_mul(milliseconds, 1L)
   delta = date_time_sat_add(delta, date_time_sat_mul(seconds, 1000L))
   delta = date_time_sat_add(
@@ -1122,11 +1101,36 @@ pub fn DateTime::add(
     delta,
     date_time_sat_mul(hours, date_time_ms_per_hour),
   )
-  if delta == 0L {
-    result
+  let shifted = if delta == 0L {
+    self
   } else {
-    result.map_epoch_millis(ms => date_time_sat_add(ms, delta))
+    self.map_epoch_millis(ms => date_time_sat_add(ms, delta))
   }
+  if years == 0L && months == 0L && weeks == 0L && days == 0L {
+    return shifted
+  }
+  let limit = 200_000_000L
+  let day_delta = date_time_clamp(days, -limit, limit) +
+    date_time_clamp(weeks, -limit, limit) * 7L
+  let clamped_months = date_time_clamp(months, -5_000_000L, 5_000_000L)
+  let clamped_years = date_time_clamp(years, -400_000L, 400_000L)
+  date_time_mutate(
+    shifted,
+    ms => {
+      let mut t = ms
+      if day_delta != 0L {
+        t = t + day_delta * date_time_ms_per_day
+      }
+      if clamped_months != 0L {
+        t = date_time_shift_months(t, 0L, clamped_months)
+      }
+      if clamped_years != 0L {
+        t = date_time_shift_months(t, clamped_years, 0L)
+      }
+      t
+    },
+    Compatible,
+  )
 }
 
 ///|
