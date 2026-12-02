@@ -397,18 +397,116 @@ async test "ScopedCache finalizers on LRU eviction, TTL expiration, refresh, inv
     @async.pause()
     assert_eq(csc.stats().in_flight, 1)
     leader.cancel()
-    let _ = leader.wait() catch {
+    @async.pause()
+    @async.pause()
+    // The shared lookup stays alive for the waiting follower (Effect
+    // `ScopedCache.get`): nothing finalized, flight still registered.
+    assert_eq(cancel_finalized, [])
+    assert_eq(csc.stats().in_flight, 1)
+    ignore(leader_gate.succeed(()))
+    let leader_res = leader.wait() catch {
       _ => @Concurrent.Outcome::Interrupted(UserRequested("cancelled"))
     }
+    // The leader still observes its own cancellation.
+    assert_true(leader_res.is_interrupted())
   })
-  // Partial child scope MUST have been finalized on leader cancel!
-  assert_eq(cancel_finalized, ["slow#1"])
+  assert_eq(follower_out.get(), @Concurrent.Outcome::Success("slow#1"))
   assert_eq(csc.stats().in_flight, 0)
-  assert_true(follower_out.get().is_interrupted())
-  // Subsequent lookup succeeds cleanly!
-  assert_eq(csc.get("slow"), @Concurrent.Outcome::Success("slow#2"))
+  assert_eq(cancel_finalized, [])
+  // The follower's value was cached: no second acquisition.
+  assert_eq(csc.get("slow"), @Concurrent.Outcome::Success("slow#1"))
+  assert_eq(cancel_calls.get(), 1)
   assert_eq(csc.close(), 1)
-  assert_eq(cancel_finalized, ["slow#1", "slow#2"])
+  assert_eq(cancel_finalized, ["slow#1"])
+}
+
+///|
+async test "ScopedCache leader cancel without followers finalizes the partial entry scope" {
+  let finalized : Array[String] = []
+  let started : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let calls = @State.Ref::make(0)
+  let csc : @State.ScopedCache[String, String, String] = @State.ScopedCache::new(
+    capacity=4,
+    lookup=(k, entry_scope) => {
+      let gen = calls.update_and_get(x => x + 1)
+      let tag = "\{k}#\{gen}"
+      ignore(
+        entry_scope.add_finalizer(tag, _exit => {
+          finalized.push(tag)
+          Ok(())
+        }),
+      )
+      if gen == 1 {
+        ignore(started.succeed(()))
+        ignore(gate.wait())
+      }
+      @Concurrent.Outcome::Success(tag)
+    },
+  )
+  @async.with_task_group(group => {
+    let leader = group.spawn(allow_failure=true, () => csc.get("k"))
+    ignore(started.wait())
+    leader.cancel()
+    let res = leader.wait() catch {
+      _ => @Concurrent.Outcome::Interrupted(UserRequested("cancelled"))
+    }
+    assert_true(res.is_interrupted())
+  })
+  assert_eq(finalized, ["k#1"])
+  assert_eq(csc.stats().in_flight, 0)
+  assert_eq(csc.get("k"), @Concurrent.Outcome::Success("k#2"))
+  assert_eq(csc.close(), 1)
+  assert_eq(finalized, ["k#1", "k#2"])
+}
+
+///|
+async test "ScopedCache follower retries a flight superseded by invalidate" {
+  let finalized : Array[String] = []
+  let started : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let calls = @State.Ref::make(0)
+  let csc : @State.ScopedCache[String, String, String] = @State.ScopedCache::new(
+    capacity=4,
+    lookup=(k, entry_scope) => {
+      let gen = calls.update_and_get(x => x + 1)
+      let tag = "\{k}#\{gen}"
+      ignore(
+        entry_scope.add_finalizer(tag, _exit => {
+          finalized.push(tag)
+          Ok(())
+        }),
+      )
+      if gen == 1 {
+        ignore(started.succeed(()))
+        ignore(gate.wait())
+      }
+      @Concurrent.Outcome::Success(tag)
+    },
+  )
+  let follower_out : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::make(
+    @Concurrent.Outcome::Failure("unset"),
+  )
+  let leader_out : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::make(
+    @Concurrent.Outcome::Failure("unset"),
+  )
+  @async.with_task_group(group => {
+    group.spawn_bg(() => leader_out.set(csc.get("k")))
+    ignore(started.wait())
+    group.spawn_bg(() => follower_out.set(csc.get("k")))
+    @async.pause()
+    @async.pause()
+    ignore(csc.invalidate("k"))
+    ignore(gate.succeed(()))
+  })
+  // The superseded leader reports the invalidation; its follower does not inherit
+  // it but retries and acquires a fresh entry.
+  assert_true(leader_out.get().is_interrupted())
+  assert_eq(follower_out.get(), @Concurrent.Outcome::Success("k#2"))
+  assert_eq(finalized, ["k#1"])
+  assert_eq(csc.get("k"), @Concurrent.Outcome::Success("k#2"))
+  assert_eq(csc.close(), 1)
+  assert_eq(finalized, ["k#1", "k#2"])
 }
 
 ///|
