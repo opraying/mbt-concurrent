@@ -37,13 +37,15 @@ fn p2h_slow_app(
 }
 
 ///|
-async test "proto2 live: live_graceful lets an in-flight request finish after close" {
+async test "proto2 live: graceful live lets an in-flight request finish after close" {
   let started : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let cleaned : Ref[Bool] = { val: false, }
   let server = p2h_ok(
-    @Http.HttpServer::live_graceful(
-      graceful_shutdown_timeout=@Concurrent.Duration::seconds(20L),
+    @Http.HttpServer::live(
+      options=@Http.HttpServerOptions::new(
+        graceful_shutdown_timeout=@Concurrent.Duration::seconds(20L),
+      ),
     ),
   )
   let port = server.address().port
@@ -80,13 +82,15 @@ async test "proto2 live: live_graceful lets an in-flight request finish after cl
 }
 
 ///|
-async test "proto2 live: live_graceful cancels requests still running when the timeout expires" {
+async test "proto2 live: graceful live cancels requests still running when the timeout expires" {
   let started : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let cleaned : Ref[Bool] = { val: false, }
   let server = p2h_ok(
-    @Http.HttpServer::live_graceful(
-      graceful_shutdown_timeout=@Concurrent.Duration::millis(200L),
+    @Http.HttpServer::live(
+      options=@Http.HttpServerOptions::new(
+        graceful_shutdown_timeout=@Concurrent.Duration::millis(200L),
+      ),
     ),
   )
   let port = server.address().port
@@ -112,8 +116,10 @@ async test "proto2 live: cancelling serve on a graceful server drains in-flight 
   let gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let cleaned : Ref[Bool] = { val: false, }
   let server = p2h_ok(
-    @Http.HttpServer::live_graceful(
-      graceful_shutdown_timeout=@Concurrent.Duration::seconds(20L),
+    @Http.HttpServer::live(
+      options=@Http.HttpServerOptions::new(
+        graceful_shutdown_timeout=@Concurrent.Duration::seconds(20L),
+      ),
     ),
   )
   let port = server.address().port
@@ -140,8 +146,10 @@ async test "proto2 live: cancelling serve on a graceful server drains in-flight 
 ///|
 async test "proto2 live: a graceful shutdown closes idle keep-alive connections at once" {
   let server = p2h_ok(
-    @Http.HttpServer::live_graceful(
-      graceful_shutdown_timeout=@Concurrent.Duration::seconds(60L),
+    @Http.HttpServer::live(
+      options=@Http.HttpServerOptions::new(
+        graceful_shutdown_timeout=@Concurrent.Duration::seconds(60L),
+      ),
     ),
   )
   let port = server.address().port
@@ -176,7 +184,7 @@ async test "proto2 live: a graceful shutdown closes idle keep-alive connections 
 
 ///|
 async test "proto2 live: HttpServer::close alone stops serve (listener close does not wake accept)" {
-  let server = p2h_ok(@Http.HttpServer::live_with())
+  let server = p2h_ok(@Http.HttpServer::live())
   let scope = @Async.AsyncScope::new()
   let app = @Http.HttpRouter::empty()
     .get("/", _req => Success(@Http.HttpServerResponse::text("ok")))

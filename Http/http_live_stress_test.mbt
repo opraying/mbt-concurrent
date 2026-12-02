@@ -317,7 +317,7 @@ async test "Http/live stress: 40 concurrent requests against max_connections=8 a
     router.to_http_app(),
     host="127.0.0.1",
     port=0,
-    max_connections=8,
+    options=@Http.HttpServerOptions::new(max_connections=Some(8)),
     async fn(addr) {
       let base = addr.url()
       let client = @Http.HttpClient::live()

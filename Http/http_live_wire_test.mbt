@@ -257,32 +257,37 @@ async test "Http/live wire: response is sent before draining an unread request b
 }
 
 ///|
-async test "Http/live wire: idle_timeout closes idle and slow (partial head) connections" {
+async test "Http/live wire: idle_timeout closes idle connections and header_read_timeout answers slow heads with 408" {
   let hits : Ref[Int32] = { val: 0, }
-  let server = expect_ok(
-    @Http.HttpServer::live_with(idle_timeout=@Concurrent.Duration::millis(150L)),
+  let options = @Http.HttpServerOptions::new(
+    idle_timeout=Some(@Concurrent.Duration::millis(150L)),
+    header_read_timeout=Some(@Concurrent.Duration::millis(150L)),
   )
-  let out = server.serve_with(wire_echo_router(hits).to_http_app(), async fn(
-    addr,
-  ) {
-    // Completely idle connection: closed by the server without a response.
-    let idle = wire_connect(addr)
-    defer idle.close()
-    assert_eq(wire_read_until_close(idle), "")
-    // Slowloris: an incomplete request head is also cut off.
-    let slow = wire_connect(addr)
-    defer slow.close()
-    slow.write(b"GET /n/1 HTTP/1.1\r\nHost: x\r\n"[:])
-    assert_eq(wire_read_until_close(slow), "")
-    // A keep-alive connection serves a request, then times out while idle.
-    let ka = wire_connect(addr)
-    defer ka.close()
-    ka.write(b"GET /n/8 HTTP/1.1\r\nHost: x\r\n\r\n"[:])
-    let served = wire_read_until_close(ka)
-    assert_true(served.has_prefix("HTTP/1.1 200"))
-    assert_true(served.contains("n=8"))
-    Success(())
-  })
+  let out = @Http.HttpServer::with_live(
+    wire_echo_router(hits).to_http_app(),
+    options~,
+    async fn(addr) {
+      // Completely idle connection: closed by the server without a response.
+      let idle = wire_connect(addr)
+      defer idle.close()
+      assert_eq(wire_read_until_close(idle), "")
+      // Slowloris: an incomplete request head is cut off with 408.
+      let slow = wire_connect(addr)
+      defer slow.close()
+      slow.write(b"GET /n/1 HTTP/1.1\r\nHost: x\r\n"[:])
+      let slow_reply = wire_read_until_close(slow)
+      assert_true(slow_reply.has_prefix("HTTP/1.1 408"))
+      assert_true(slow_reply.to_lower().contains("connection: close"))
+      // A keep-alive connection serves a request, then times out while idle.
+      let ka = wire_connect(addr)
+      defer ka.close()
+      ka.write(b"GET /n/8 HTTP/1.1\r\nHost: x\r\n\r\n"[:])
+      let served = wire_read_until_close(ka)
+      assert_true(served.has_prefix("HTTP/1.1 200"))
+      assert_true(served.contains("n=8"))
+      Success(())
+    },
+  )
   assert_true(out is Success(_))
   assert_eq(hits.val, 1)
 }
@@ -590,31 +595,33 @@ async test "Http/live wire: HttpClient::live sends the real body length even wit
 ///|
 async test "Http/live wire: max_body_size refuses large declared bodies and caps chunked bodies with 413" {
   let hits : Ref[Int32] = { val: 0, }
-  let server = expect_ok(@Http.HttpServer::live_with(max_body_size=8L))
-  let out = server.serve_with(wire_echo_router(hits).to_http_app(), async fn(
-    addr,
-  ) {
-    // declared too large: refused before the handler runs
-    let declared = wire_roundtrip(
-      addr, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n123456789",
-    )
-    assert_true(declared.has_prefix("HTTP/1.1 413"))
-    assert_true(declared.to_lower().contains("connection: close"))
-    // chunked body growing past the limit: the handler's read fails -> 413
-    let chunked = wire_roundtrip(
-      addr,
-      "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" +
-      "6\r\n123456\r\n6\r\n789012\r\n0\r\n\r\n",
-    )
-    assert_true(chunked.has_prefix("HTTP/1.1 413"))
-    assert_eq(wire_count(chunked, "HTTP/1.1 "), 1)
-    // within the limit everything works
-    let small = wire_roundtrip(
-      addr, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 8\r\nConnection: close\r\n\r\n12345678",
-    )
-    assert_true(small.contains("echo:12345678"))
-    Success(())
-  })
+  let options = @Http.HttpServerOptions::new(max_body_size=Some(8L))
+  let out = @Http.HttpServer::with_live(
+    wire_echo_router(hits).to_http_app(),
+    options~,
+    async fn(addr) {
+      // declared too large: refused before the handler runs
+      let declared = wire_roundtrip(
+        addr, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n123456789",
+      )
+      assert_true(declared.has_prefix("HTTP/1.1 413"))
+      assert_true(declared.to_lower().contains("connection: close"))
+      // chunked body growing past the limit: the handler's read fails -> 413
+      let chunked = wire_roundtrip(
+        addr,
+        "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" +
+        "6\r\n123456\r\n6\r\n789012\r\n0\r\n\r\n",
+      )
+      assert_true(chunked.has_prefix("HTTP/1.1 413"))
+      assert_eq(wire_count(chunked, "HTTP/1.1 "), 1)
+      // within the limit everything works
+      let small = wire_roundtrip(
+        addr, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 8\r\nConnection: close\r\n\r\n12345678",
+      )
+      assert_true(small.contains("echo:12345678"))
+      Success(())
+    },
+  )
   assert_true(out is Success(_))
   assert_eq(hits.val, 2)
 }
@@ -642,13 +649,14 @@ async test "Http/live wire: HttpClient::live parses Netscape-style Set-Cookie Ex
 }
 
 ///|
-async test "Http/live wire: serve_with propagates the body outcome and always closes the listener" {
+async test "Http/live wire: with_live propagates the body outcome and always closes the listener" {
   let hits : Ref[Int32] = { val: 0, }
-  let server = expect_ok(@Http.HttpServer::live_with(max_connections=2))
-  let addr = server.address()
-  let out : @Concurrent.Outcome[Unit, @Http.HttpServerError] = server.serve_with(
+  let addr : Ref[@Http.ServerAddress?] = { val: None, }
+  let out : @Concurrent.Outcome[Unit, @Http.HttpServerError] = @Http.HttpServer::with_live(
     wire_echo_router(hits).to_http_app(),
+    options=@Http.HttpServerOptions::new(max_connections=Some(2)),
     async fn(a) {
+      addr.val = Some(a)
       let r = expect_ok(@Http.HttpClient::live().get("\{a.url()}/n/1"))
       assert_eq(expect_ok(r.text()), "n=1")
       Failure(ServeError("stop here"))
@@ -656,8 +664,146 @@ async test "Http/live wire: serve_with propagates the body outcome and always cl
   )
   assert_true(out is Failure(ServeError(_)))
   assert_true(
-    @Http.HttpClient::live().get("\{addr.url()}/n/2")
+    @Http.HttpClient::live().get("\{addr.val.unwrap().url()}/n/2")
     is Failure(TransportError(..)),
   )
+  assert_eq(hits.val, 1)
+}
+
+///|
+fn wire_repeat(s : String, n : Int32) -> String {
+  let sb = StringBuilder()
+  for _ in 0..<n {
+    sb.write_string(s)
+  }
+  sb.to_string()
+}
+
+///|
+/// Read from a keep-alive connection until the received text contains
+/// `needle` (bounded by a generous timeout).
+async fn wire_read_until_contains(
+  conn : @socket.Tcp,
+  needle : String,
+) -> String {
+  @async.with_timeout(20000, () => {
+    let buf = StringBuilder()
+    while true {
+      guard conn.read() is Some(chunk) else { break }
+      buf.write_string(@utf8.decode_lossy(chunk))
+      if buf.to_string().contains(needle) {
+        break
+      }
+    }
+    buf.to_string()
+  })
+}
+
+///|
+async test "Http/live wire: request heads over max_header_size or max_header_count are refused with 431 before parsing" {
+  let hits : Ref[Int32] = { val: 0, }
+  let options = @Http.HttpServerOptions::new(
+    max_header_size=1024,
+    max_header_count=4,
+  )
+  let out = @Http.HttpServer::with_live(
+    wire_echo_router(hits).to_http_app(),
+    options~,
+    async fn(addr) {
+      // one oversized header value
+      let big = wire_roundtrip(
+        addr,
+        "GET /n/1 HTTP/1.1\r\nHost: x\r\nX-Big: " +
+        wire_repeat("a", 2000) +
+        "\r\n\r\n",
+      )
+      assert_true(big.has_prefix("HTTP/1.1 431"))
+      assert_true(big.to_lower().contains("connection: close"))
+      // a head that never ends is cut off at the limit as well
+      let endless = wire_roundtrip(
+        addr,
+        "GET /n/2 HTTP/1.1\r\n" + wire_repeat("z", 3000),
+      )
+      assert_true(endless.has_prefix("HTTP/1.1 431"))
+      // five header fields where four are allowed
+      let many = wire_roundtrip(
+        addr, "GET /n/3 HTTP/1.1\r\nHost: x\r\nA: 1\r\nB: 2\r\nC: 3\r\nD: 4\r\n\r\n",
+      )
+      assert_true(many.has_prefix("HTTP/1.1 431"))
+      // exactly four fields, sent in small pieces: served normally
+      let conn = wire_connect(addr)
+      defer conn.close()
+      for
+        piece in [
+          "GET /n/4 HT", "TP/1.1\r", "\nHost: x\r\nA: 1\r\n", "B: 2\r\nConnection: close\r",
+          "\n\r", "\n",
+        ] {
+        conn.write(@utf8.encode(piece)[:])
+        @async.sleep(5)
+      }
+      let ok = wire_read_until_close(conn)
+      assert_true(ok.has_prefix("HTTP/1.1 200"))
+      assert_true(ok.contains("n=4"))
+      Success(())
+    },
+  )
+  assert_true(out is Success(_))
+  assert_eq(hits.val, 1)
+}
+
+///|
+async test "Http/live wire: default options bound the request head size" {
+  let hits : Ref[Int32] = { val: 0, }
+  let out = @Http.HttpServer::with_live(wire_echo_router(hits).to_http_app(), async fn(
+    addr,
+  ) {
+    // 17 KiB of headers: over the 16 KiB default
+    let big = wire_roundtrip(
+      addr,
+      "GET /n/1 HTTP/1.1\r\nHost: x\r\nX-Big: " +
+      wire_repeat("a", 17 * 1024) +
+      "\r\n\r\n",
+    )
+    assert_true(big.has_prefix("HTTP/1.1 431"))
+    // 101 header fields: over the default of 100
+    let many = wire_roundtrip(
+      addr,
+      "GET /n/2 HTTP/1.1\r\nHost: x\r\n" +
+      wire_repeat("X-F: v\r\n", 100) +
+      "\r\n",
+    )
+    assert_true(many.has_prefix("HTTP/1.1 431"))
+    Success(())
+  })
+  assert_true(out is Success(_))
+  assert_eq(hits.val, 0)
+}
+
+///|
+async test "Http/live wire: header_read_timeout also bounds the next head on a keep-alive connection" {
+  let hits : Ref[Int32] = { val: 0, }
+  let options = @Http.HttpServerOptions::new(
+    idle_timeout=Some(@Concurrent.Duration::seconds(20L)),
+    header_read_timeout=Some(@Concurrent.Duration::millis(200L)),
+  )
+  let out = @Http.HttpServer::with_live(
+    wire_echo_router(hits).to_http_app(),
+    options~,
+    async fn(addr) {
+      let conn = wire_connect(addr)
+      defer conn.close()
+      conn.write(b"GET /n/1 HTTP/1.1\r\nHost: x\r\n\r\n"[:])
+      let first = wire_read_until_contains(conn, "n=1")
+      assert_true(first.has_prefix("HTTP/1.1 200"))
+      // idle well past the head timeout: the connection stays open (the
+      // idle timeout is 20 s), then the next head starts but never ends
+      @async.sleep(400)
+      conn.write(b"GET /n/2 HTTP/1.1\r\nHost: x\r\n"[:])
+      let second = wire_read_until_close(conn)
+      assert_true(second.has_prefix("HTTP/1.1 408"))
+      Success(())
+    },
+  )
+  assert_true(out is Success(_))
   assert_eq(hits.val, 1)
 }
