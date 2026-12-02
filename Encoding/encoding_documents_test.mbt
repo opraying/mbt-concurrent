@@ -67,6 +67,7 @@ test "Jsonc: line/block comments, strings with slashes, trailing commas, strict 
     #|}
   let parsed = @Encoding.Jsonc::parse(
     "\u{feff}{\n  // line comment\n  \"url\": \"https://example.com/*not-a-comment*/\",\n  /* block\n     comment */\n  \"ports\": [80, 443,],\n}",
+    allow_trailing_commas=true,
   )
   ignore(raw)
   match parsed {
@@ -88,7 +89,17 @@ test "Jsonc: line/block comments, strings with slashes, trailing commas, strict 
     other => fail("expected Jsonc object, got \{@debug.to_string(other)}")
   }
 
-  // Trailing comma rejected when allow_trailing_commas=false
+  // Trailing comma rejected by default (as in Effect) and when
+  // allow_trailing_commas=false
+  assert_true(
+    try {
+      let _ = @Encoding.Jsonc::parse("{\"a\": 1,}")
+      false
+    } catch {
+      @Encoding.EncodingError(kind=Decode, ..) => true
+      _ => false
+    },
+  )
   let strict_err = try {
     let _ = @Encoding.Jsonc::parse("{\"a\": 1,}", allow_trailing_commas=false)
     false

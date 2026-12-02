@@ -10,6 +10,11 @@ pub(all) struct Yaml {}
 const YAML_MAX_MERGED_KEYS : Int32 = 100_000
 
 ///|
+/// Default `max_alias_expansion` of `Yaml::parse` and `Yaml::parse_all`:
+/// alias references may add at most this many nodes to one document.
+pub const YAML_DEFAULT_MAX_ALIAS_EXPANSION : Int32 = 1_000_000
+
+///|
 priv struct YamlLine {
   indent : Int32
   content : String
@@ -299,23 +304,15 @@ fn yaml_parse_single_quoted(
 fn yaml_parse_scalar(
   raw : String,
   line_no : Int32,
-  anchors : Map[String, @json.Json],
+  anchors : YamlAnchors,
 ) -> @json.Json raise EncodingError {
   let s = raw.trim().to_owned()
+  if s.has_prefix("*") {
+    return anchors.resolve_alias(s[1:].to_owned(), line_no)
+  }
+  anchors.count()
   if s.is_empty() || s == "null" || s == "Null" || s == "NULL" || s == "~" {
     return @json.Json::null()
-  }
-  if s.has_prefix("*") {
-    let name = s[1:].to_owned()
-    match anchors.get(name) {
-      Some(v) => return v
-      None =>
-        raise EncodingError::decode(
-          module_name="Yaml",
-          "Unknown YAML alias '*\{name}' at line \{line_no}",
-          offset=line_no,
-        )
-    }
   }
   if s.has_prefix("\"") {
     return @json.Json::string(yaml_parse_double_quoted(s, line_no))
@@ -401,14 +398,115 @@ fn yaml_parse_key_str(
 }
 
 ///|
+/// Expanded-size accounting for the anchors and aliases of one document.
+///
+/// An alias shares the anchored `@json.Json` value, so parsing stays linear,
+/// but every consumer that walks the result (printing, comparing, schema
+/// decoding) sees the alias expanded in place. `nodes` counts the nodes of the
+/// document as a tree, with each alias counted at the expanded size of its
+/// anchored value, so a chain of aliases that doubles at every level ("billion
+/// laughs") is caught after a bounded amount of work.
+priv struct YamlAnchors {
+  values : Map[String, @json.Json]
+  /// Expanded node count of each anchored value.
+  sizes : Map[String, Int64]
+  /// Expanded nodes produced so far in this document.
+  mut nodes : Int64
+  /// Nodes added by alias references so far in this document.
+  mut alias_nodes : Int64
+  /// Budget for `alias_nodes`; negative disables the check.
+  max_alias_expansion : Int64
+}
+
+///|
+fn YamlAnchors::new(max_alias_expansion : Int32) -> YamlAnchors {
+  {
+    values: Map([]),
+    sizes: Map([]),
+    nodes: 0L,
+    alias_nodes: 0L,
+    max_alias_expansion: max_alias_expansion.to_int64(),
+  }
+}
+
+///|
+/// Saturating addition of non-negative node counts.
+fn yaml_add_nodes(a : Int64, b : Int64) -> Int64 {
+  let sum = a + b
+  if sum < a {
+    0x7FFF_FFFF_FFFF_FFFFL
+  } else {
+    sum
+  }
+}
+
+///|
+/// Count one node (a scalar or a collection).
+fn YamlAnchors::count(self : YamlAnchors) -> Unit {
+  self.nodes = yaml_add_nodes(self.nodes, 1L)
+}
+
+///|
+/// Resolve `*name`, charging its expanded size to the alias budget.
+fn YamlAnchors::resolve_alias(
+  self : YamlAnchors,
+  name : String,
+  line_no : Int32,
+) -> @json.Json raise EncodingError {
+  guard self.values.get(name) is Some(value) else {
+    raise EncodingError::decode(
+      module_name="Yaml",
+      "Unknown YAML alias '*\{name}' at line \{line_no}",
+      offset=line_no,
+    )
+  }
+  let size = self.sizes.get(name).unwrap_or(1L)
+  self.nodes = yaml_add_nodes(self.nodes, size)
+  self.alias_nodes = yaml_add_nodes(self.alias_nodes, size)
+  if self.max_alias_expansion >= 0L &&
+    self.alias_nodes > self.max_alias_expansion {
+    raise EncodingError::decode(
+      module_name="Yaml",
+      "YAML aliases expand to more than \{self.max_alias_expansion} nodes in one document at line \{line_no} (see max_alias_expansion)",
+      offset=line_no,
+    )
+  }
+  value
+}
+
+///|
+/// Bind `name` to `value`, whose parse started when `nodes` was `start`.
+fn YamlAnchors::bind(
+  self : YamlAnchors,
+  name : String,
+  value : @json.Json,
+  start : Int64,
+) -> Unit {
+  let size = self.nodes - start
+  self.values.set(name, value)
+  self.sizes.set(name, if size < 1L { 1L } else { size })
+}
+
+///|
+/// An open flow collection: a sequence, or a mapping with the key whose value
+/// is being read.
+priv enum YamlFlowFrame {
+  FlowSeq(Array[@json.Json])
+  FlowMap(Map[String, @json.Json], Ref[String])
+}
+
+///|
+/// Flow collection parser. Nesting lives on an explicit stack of open
+/// collections, so the native stack stays flat however deep the input is.
 priv struct YamlFlowParser {
   chars : Array[Char]
   len : Int32
   mut pos : Int32
   line_no : Int32
-  anchors : Map[String, @json.Json]
+  anchors : YamlAnchors
   mut depth : Int32
   max_depth : Int32
+  stack : Array[YamlFlowFrame]
 }
 
 ///|
@@ -461,170 +559,190 @@ fn YamlFlowParser::read_quoted(
 }
 
 ///|
+fn YamlFlowParser::fail(
+  self : YamlFlowParser,
+  message : String,
+) -> EncodingError {
+  EncodingError::decode(
+    module_name="Yaml",
+    "\{message} at line \{self.line_no}",
+    offset=self.line_no,
+  )
+}
+
+///|
+/// Open the collection at `pos` (`[` or `{`).
+fn YamlFlowParser::open(
+  self : YamlFlowParser,
+  frame : YamlFlowFrame,
+) -> Unit raise EncodingError {
+  self.depth += 1
+  if self.depth > self.max_depth {
+    raise self.fail("Maximum YAML nesting depth of \{self.max_depth} exceeded")
+  }
+  self.pos += 1
+  self.anchors.count()
+  self.stack.push(frame)
+}
+
+///|
+/// Close the innermost collection and return its value.
+fn YamlFlowParser::close(self : YamlFlowParser) -> @json.Json {
+  self.depth -= 1
+  match self.stack.pop() {
+    Some(FlowSeq(items)) => @json.Json::array(items)
+    Some(FlowMap(map, _)) => @json.Json::object(map)
+    None => @json.Json::null()
+  }
+}
+
+///|
+/// Loop head of the innermost collection: `None` when an element value comes
+/// next, otherwise the value to hand to the (new) innermost collection: the
+/// value of a collection that just closed, or `null` for a mapping key
+/// without a value.
+fn YamlFlowParser::head(
+  self : YamlFlowParser,
+) -> @json.Json? raise EncodingError {
+  self.skip_ws()
+  match self.stack.last() {
+    Some(FlowSeq(_)) => {
+      if self.pos >= self.len {
+        raise self.fail("Unterminated flow sequence")
+      }
+      if self.chars[self.pos] == ']' {
+        self.pos += 1
+        return Some(self.close())
+      }
+      None
+    }
+    Some(FlowMap(_, key)) => {
+      if self.pos >= self.len {
+        raise self.fail("Unterminated flow mapping")
+      }
+      if self.chars[self.pos] == '}' {
+        self.pos += 1
+        return Some(self.close())
+      }
+      key.val = if self.chars[self.pos] == '"' || self.chars[self.pos] == '\'' {
+        self.read_quoted(self.chars[self.pos])
+      } else {
+        let kbuf = StringBuilder()
+        while self.pos < self.len &&
+              self.chars[self.pos] != ':' &&
+              self.chars[self.pos] != '}' &&
+              self.chars[self.pos] != ',' {
+          kbuf.write_char(self.chars[self.pos])
+          self.pos += 1
+        }
+        kbuf.to_string().trim().to_owned()
+      }
+      self.skip_ws()
+      if self.pos < self.len && self.chars[self.pos] == ':' {
+        self.pos += 1
+        None
+      } else {
+        self.anchors.count()
+        Some(@json.Json::null())
+      }
+    }
+    None => None
+  }
+}
+
+///|
+/// Add `value` to the innermost collection, then read its separator.
+fn YamlFlowParser::add(
+  self : YamlFlowParser,
+  value : @json.Json,
+) -> @json.Json? raise EncodingError {
+  match self.stack.last() {
+    Some(FlowSeq(items)) => {
+      items.push(value)
+      self.skip_ws()
+      if self.pos < self.len && self.chars[self.pos] == ',' {
+        self.pos += 1
+        self.head()
+      } else if self.pos < self.len && self.chars[self.pos] == ']' {
+        self.pos += 1
+        Some(self.close())
+      } else {
+        raise self.fail("Expected ',' or ']' in YAML flow sequence")
+      }
+    }
+    Some(FlowMap(map, key)) => {
+      if map.contains(key.val) {
+        raise self.fail("Duplicate key '\{key.val}'")
+      }
+      map.set(key.val, value)
+      self.skip_ws()
+      if self.pos < self.len && self.chars[self.pos] == ',' {
+        self.pos += 1
+        self.head()
+      } else if self.pos < self.len && self.chars[self.pos] == '}' {
+        self.pos += 1
+        Some(self.close())
+      } else {
+        raise self.fail("Expected ',' or '}' in YAML flow mapping")
+      }
+    }
+    None => Some(value)
+  }
+}
+
+///|
+/// Parse one flow value (a scalar or a whole collection) without recursion.
 fn YamlFlowParser::parse_value(
   self : YamlFlowParser,
 ) -> @json.Json raise EncodingError {
-  self.skip_ws()
-  if self.pos >= self.len {
-    return @json.Json::null()
-  }
-  let ch = self.chars[self.pos]
-  if ch == '[' {
-    self.parse_sequence()
-  } else if ch == '{' {
-    self.parse_mapping()
-  } else if ch == '"' || ch == '\'' {
-    @json.Json::string(self.read_quoted(ch))
-  } else {
-    let buf = StringBuilder()
-    while self.pos < self.len {
-      let c = self.chars[self.pos]
-      if c == ',' || c == ']' || c == '}' {
-        break
+  let mut need_value = true
+  let mut value = @json.Json::null()
+  while need_value || !self.stack.is_empty() {
+    if !need_value {
+      match self.add(value) {
+        Some(next) => value = next
+        None => need_value = true
       }
-      buf.write_char(c)
-      self.pos += 1
+      continue
     }
-    yaml_parse_scalar(buf.to_string(), self.line_no, self.anchors)
-  }
-}
-
-///|
-fn YamlFlowParser::parse_sequence(
-  self : YamlFlowParser,
-) -> @json.Json raise EncodingError {
-  self.depth += 1
-  if self.depth > self.max_depth {
-    raise EncodingError::decode(
-      module_name="Yaml",
-      "Maximum YAML nesting depth of \{self.max_depth} exceeded at line \{self.line_no}",
-      offset=self.line_no,
-    )
-  }
-  self.pos += 1 // '['
-  let arr : Array[@json.Json] = []
-  self.skip_ws()
-  if self.pos < self.len && self.chars[self.pos] == ']' {
-    self.pos += 1
-    self.depth -= 1
-    return @json.Json::array(arr)
-  }
-  while true {
     self.skip_ws()
+    need_value = false
     if self.pos >= self.len {
-      raise EncodingError::decode(
-        module_name="Yaml",
-        "Unterminated flow sequence at line \{self.line_no}",
-        offset=self.line_no,
-      )
+      self.anchors.count()
+      value = @json.Json::null()
+      continue
     }
-    if self.chars[self.pos] == ']' {
-      self.pos += 1
-      break
-    }
-    arr.push(self.parse_value())
-    self.skip_ws()
-    if self.pos < self.len && self.chars[self.pos] == ',' {
-      self.pos += 1
-    } else if self.pos < self.len && self.chars[self.pos] == ']' {
-      self.pos += 1
-      break
+    let ch = self.chars[self.pos]
+    if ch == '[' || ch == '{' {
+      self.open(if ch == '[' { FlowSeq([]) } else { FlowMap(Map([]), Ref("")) })
+      match self.head() {
+        Some(next) => value = next
+        None => need_value = true
+      }
+    } else if ch == '"' || ch == '\'' {
+      self.anchors.count()
+      value = @json.Json::string(self.read_quoted(ch))
     } else {
-      raise EncodingError::decode(
-        module_name="Yaml",
-        "Expected ',' or ']' in YAML flow sequence at line \{self.line_no}",
-        offset=self.line_no,
-      )
-    }
-  }
-  self.depth -= 1
-  @json.Json::array(arr)
-}
-
-///|
-fn YamlFlowParser::parse_mapping(
-  self : YamlFlowParser,
-) -> @json.Json raise EncodingError {
-  self.depth += 1
-  if self.depth > self.max_depth {
-    raise EncodingError::decode(
-      module_name="Yaml",
-      "Maximum YAML nesting depth of \{self.max_depth} exceeded at line \{self.line_no}",
-      offset=self.line_no,
-    )
-  }
-  self.pos += 1 // '{'
-  let map : Map[String, @json.Json] = Map([])
-  self.skip_ws()
-  if self.pos < self.len && self.chars[self.pos] == '}' {
-    self.pos += 1
-    self.depth -= 1
-    return @json.Json::object(map)
-  }
-  while true {
-    self.skip_ws()
-    if self.pos >= self.len {
-      raise EncodingError::decode(
-        module_name="Yaml",
-        "Unterminated flow mapping at line \{self.line_no}",
-        offset=self.line_no,
-      )
-    }
-    if self.chars[self.pos] == '}' {
-      self.pos += 1
-      break
-    }
-    let key = if self.chars[self.pos] == '"' || self.chars[self.pos] == '\'' {
-      self.read_quoted(self.chars[self.pos])
-    } else {
-      let kbuf = StringBuilder()
-      while self.pos < self.len &&
-            self.chars[self.pos] != ':' &&
-            self.chars[self.pos] != '}' &&
-            self.chars[self.pos] != ',' {
-        kbuf.write_char(self.chars[self.pos])
+      let buf = StringBuilder()
+      while self.pos < self.len {
+        let c = self.chars[self.pos]
+        if c == ',' || c == ']' || c == '}' {
+          break
+        }
+        buf.write_char(c)
         self.pos += 1
       }
-      kbuf.to_string().trim().to_owned()
-    }
-    self.skip_ws()
-    let val = if self.pos < self.len && self.chars[self.pos] == ':' {
-      self.pos += 1
-      self.parse_value()
-    } else {
-      @json.Json::null()
-    }
-    if map.contains(key) {
-      raise EncodingError::decode(
-        module_name="Yaml",
-        "Duplicate key '\{key}' at line \{self.line_no}",
-        offset=self.line_no,
-      )
-    }
-    map.set(key, val)
-    self.skip_ws()
-    if self.pos < self.len && self.chars[self.pos] == ',' {
-      self.pos += 1
-    } else if self.pos < self.len && self.chars[self.pos] == '}' {
-      self.pos += 1
-      break
-    } else {
-      raise EncodingError::decode(
-        module_name="Yaml",
-        "Expected ',' or '}' in YAML flow mapping at line \{self.line_no}",
-        offset=self.line_no,
-      )
+      value = yaml_parse_scalar(buf.to_string(), self.line_no, self.anchors)
     }
   }
-  self.depth -= 1
-  @json.Json::object(map)
+  value
 }
 
 ///|
 fn yaml_parse_flow(
   text : String,
   line_no : Int32,
-  anchors : Map[String, @json.Json],
+  anchors : YamlAnchors,
   initial_depth : Int32,
   max_depth : Int32,
 ) -> @json.Json raise EncodingError {
@@ -637,6 +755,7 @@ fn yaml_parse_flow(
     anchors,
     depth: initial_depth,
     max_depth,
+    stack: [],
   }
   let v = fp.parse_value()
   fp.skip_ws()
@@ -672,14 +791,45 @@ fn yaml_is_seq_line(content : String) -> Bool {
 }
 
 ///|
+/// A pending step of the block parser. `Seq` and `Map` are the loops of the
+/// open block collections; the others wait for the value of a child node.
+priv enum YamlFrame {
+  /// A block sequence at this indentation and its items so far.
+  SeqLoop(Int32, Array[@json.Json])
+  /// A block mapping at this indentation.
+  MapLoop(Int32, YamlMapBuilder)
+  /// A mapping entry (merge?, key, line) waiting for its value.
+  Entry(YamlMapBuilder, Bool, String, Int32)
+  /// The first entry of a compact mapping in a sequence item (`- k: v`):
+  /// sequence indentation, mapping, merge?, key, line.
+  SeqMapHead(Int32, YamlMapBuilder, Bool, String, Int32)
+  /// A sequence item waiting for its value.
+  Item(Array[@json.Json])
+  /// An anchored node: the anchor name and the node count at its start.
+  Anchor(String, Int64)
+  /// The end of a node, which leaves one nesting level.
+  NodeEnd
+}
+
+///|
+/// What the block parser does next: hand a finished value to the frame on
+/// top of the stack, or run one more step of the collection loop on top.
+priv enum YamlStep {
+  Done(@json.Json)
+  Resume
+}
+
+///|
 priv struct YamlDocParser {
   lines : Array[YamlLine]
   mut idx : Int32
-  anchors : Map[String, @json.Json]
+  anchors : YamlAnchors
   mut depth : Int32
   max_depth : Int32
-  /// Keys merge keys may still copy in this document (shared with sub-parsers).
+  /// Keys merge keys may still copy in this document.
   merge_budget : Ref[Int32]
+  /// Pending steps; block nesting lives here instead of on the native stack.
+  stack : Array[YamlFrame]
 }
 
 ///|
@@ -1019,32 +1169,208 @@ fn yaml_is_plain_start(s : String) -> Bool {
 }
 
 ///|
-fn YamlDocParser::parse_inline_or_nested(
+/// Drop leading YAML white space (spaces and tabs).
+fn yaml_trim_white_start(text : String) -> String {
+  let chars = text.to_array()
+  let mut i = 0
+  while i < chars.length() && (chars[i] == ' ' || chars[i] == '\t') {
+    i += 1
+  }
+  String::from_array(chars[i:])
+}
+
+///|
+/// Drop trailing YAML white space (spaces and tabs).
+fn yaml_trim_white_end(text : String) -> String {
+  let chars = text.to_array()
+  let mut n = chars.length()
+  while n > 0 && (chars[n - 1] == ' ' || chars[n - 1] == '\t') {
+    n -= 1
+  }
+  String::from_array(chars[:n])
+}
+
+///|
+fn yaml_internal_error(line_no : Int32) -> EncodingError {
+  EncodingError::decode(
+    module_name="Yaml",
+    "Internal YAML parser error at line \{line_no}",
+    offset=line_no,
+  )
+}
+
+///|
+/// Whether a quoted scalar starting at `text[0]` ends on this line.
+fn yaml_quote_closes(text : String) -> Bool {
+  yaml_find_closing_quote(text.to_array(), 1, text.get_char(0).unwrap_or('"')) >=
+  0
+}
+
+///|
+/// Index of the quote closing a `quote`-quoted scalar in `chars` from
+/// `start`, or -1.
+fn yaml_find_closing_quote(
+  chars : Array[Char],
+  start : Int32,
+  quote : Char,
+) -> Int32 {
+  let mut i = start
+  while i < chars.length() {
+    let ch = chars[i]
+    if quote == '"' && ch == '\\' {
+      i += 2
+      continue
+    }
+    if ch == quote {
+      if quote == '\'' && i + 1 < chars.length() && chars[i + 1] == '\'' {
+        i += 2
+        continue
+      }
+      return i
+    }
+    i += 1
+  }
+  -1
+}
+
+///|
+/// Whether `text` ends with an escaped line break (an odd run of trailing
+/// backslashes) inside a double-quoted scalar.
+fn yaml_ends_with_escaped_break(text : String) -> Bool {
+  let chars = text.to_array()
+  let mut n = 0
+  let mut i = chars.length() - 1
+  while i >= 0 && chars[i] == '\\' {
+    n += 1
+    i -= 1
+  }
+  n % 2 == 1
+}
+
+///|
+/// Read a quoted scalar continued over several lines (YAML 1.2.2 §7.3.1 and
+/// §7.3.2) and return it as one line: line breaks fold into a space, empty
+/// lines into line feeds, white space around breaks is dropped, and in a
+/// double-quoted scalar a trailing `\\` joins the next line directly.
+/// Continuation lines must be indented at least `min_indent`.
+fn YamlDocParser::collect_quoted(
+  self : YamlDocParser,
+  first : String,
+  min_indent : Int32,
+  line_no : Int32,
+) -> String raise EncodingError {
+  let quote = first.get_char(0).unwrap_or('"')
+  let double = quote == '"'
+  let buf = StringBuilder()
+  let mut escaped_break = double && yaml_ends_with_escaped_break(first)
+  buf.write_string(
+    if escaped_break {
+      first[:first.length() - 1].to_owned()
+    } else {
+      first
+    },
+  )
+  let mut empty_lines = 0
+  while self.idx < self.lines.length() {
+    let line = self.lines[self.idx]
+    self.idx += 1
+    let text = yaml_trim_white_start(line.raw)
+    if text.is_empty() {
+      empty_lines += 1
+      continue
+    }
+    if line.indent < min_indent {
+      raise EncodingError::decode(
+        module_name="Yaml",
+        "Invalid quoted scalar indentation at line \{line.line_no}",
+        offset=line.line_no,
+      )
+    }
+    let chars = text.to_array()
+    let close = yaml_find_closing_quote(chars, 0, quote)
+    let segment = if close >= 0 {
+      String::from_array(chars[:close])
+    } else {
+      yaml_trim_white_end(text)
+    }
+    if empty_lines > 0 {
+      for _ in 0..<empty_lines {
+        buf.write_char('\n')
+      }
+    } else if !escaped_break {
+      buf.write_char(' ')
+    }
+    empty_lines = 0
+    if close >= 0 {
+      buf.write_string(segment)
+      buf.write_char(quote)
+      // Anything but a comment after the closing quote makes the scalar fail.
+      buf.write_string(
+        yaml_strip_comment(String::from_array(chars[close + 1:])),
+      )
+      return buf.to_string()
+    }
+    escaped_break = double && yaml_ends_with_escaped_break(segment)
+    buf.write_string(
+      if escaped_break {
+        segment[:segment.length() - 1].to_owned()
+      } else {
+        segment
+      },
+    )
+  }
+  raise EncodingError::decode(
+    module_name="Yaml",
+    "Unterminated quoted YAML scalar starting at line \{line_no}",
+    offset=line_no,
+  )
+}
+
+///|
+/// Parse the value after a mapping key or sequence dash. Nested block nodes
+/// are started on the frame stack; everything else completes at once.
+fn YamlDocParser::value(
   self : YamlDocParser,
   rest : String,
   parent_indent : Int32,
   line_no : Int32,
-) -> @json.Json raise EncodingError {
+) -> YamlStep raise EncodingError {
+  self.value_at(rest, parent_indent, line_no, parent_indent + 1)
+}
+
+///|
+/// `value`, with the least indentation of the continuation lines of a
+/// multi-line quoted scalar.
+fn YamlDocParser::value_at(
+  self : YamlDocParser,
+  rest : String,
+  parent_indent : Int32,
+  line_no : Int32,
+  quoted_min_indent : Int32,
+) -> YamlStep raise EncodingError {
   let (anchor_opt, val_str) = yaml_extract_anchor(rest)
+  let start = self.anchors.nodes
   let result : @json.Json = if val_str.is_empty() {
     self.skip_empty_lines()
     if self.idx < self.lines.length() {
       let next = self.lines[self.idx]
       if next.indent > parent_indent ||
         (next.indent == parent_indent && yaml_is_seq_line(next.content)) {
-        self.parse_node(next.indent)
-      } else {
-        @json.Json::null()
+        if anchor_opt is Some(name) {
+          self.stack.push(Anchor(name, start))
+        }
+        return self.start_node(next.indent)
       }
-    } else {
-      @json.Json::null()
     }
+    self.anchors.count()
+    @json.Json::null()
   } else if val_str == "|" ||
     val_str == "|-" ||
     val_str == "|+" ||
     val_str == ">" ||
     val_str == ">-" ||
     val_str == ">+" {
+    self.anchors.count()
     @json.Json::string(self.parse_block_scalar(val_str, parent_indent))
   } else if val_str.has_prefix("[") || val_str.has_prefix("{") {
     let full = self.collect_flow_text(val_str, line_no)
@@ -1061,14 +1387,17 @@ fn YamlDocParser::parse_inline_or_nested(
       )
     }
     yaml_parse_scalar(text, line_no, self.anchors)
+  } else if (val_str.has_prefix("\"") || val_str.has_prefix("'")) &&
+    !yaml_quote_closes(val_str) {
+    let text = self.collect_quoted(val_str, quoted_min_indent, line_no)
+    yaml_parse_scalar(text, line_no, self.anchors)
   } else {
     yaml_parse_scalar(val_str, line_no, self.anchors)
   }
-  match anchor_opt {
-    Some(name) => self.anchors.set(name, result)
-    None => ()
+  if anchor_opt is Some(name) {
+    self.anchors.bind(name, result, start)
   }
-  result
+  Done(result)
 }
 
 ///|
@@ -1080,149 +1409,15 @@ fn YamlDocParser::skip_empty_lines(self : YamlDocParser) -> Unit {
 }
 
 ///|
-fn YamlDocParser::parse_sequence(
+/// Start the block node at the current line, indented `base_indent`.
+fn YamlDocParser::start_node(
   self : YamlDocParser,
   base_indent : Int32,
-) -> @json.Json raise EncodingError {
-  let items : Array[@json.Json] = []
-  while true {
-    self.skip_empty_lines()
-    if self.idx >= self.lines.length() {
-      break
-    }
-    let line = self.lines[self.idx]
-    if line.indent < base_indent || !yaml_is_seq_line(line.content) {
-      break
-    }
-    if line.indent > base_indent {
-      break
-    }
-    self.idx += 1
-    let after_dash = if line.content.length() > 1 {
-      line.content[1:].trim().to_owned()
-    } else {
-      ""
-    }
-    if after_dash.is_empty() {
-      self.skip_empty_lines()
-      if self.idx < self.lines.length() &&
-        self.lines[self.idx].indent > base_indent {
-        items.push(self.parse_node(self.lines[self.idx].indent))
-      } else {
-        items.push(@json.Json::null())
-      }
-    } else {
-      // Check if inline mapping entry like `- name: alice` or nested `- - x`.
-      let item_indent = base_indent + 2
-      if yaml_is_seq_line(after_dash) {
-        // Synthesize virtual line for nested sequence.
-        let sub_lines : Array[YamlLine] = [
-          {
-            indent: item_indent,
-            content: after_dash,
-            raw: line.raw,
-            line_no: line.line_no,
-          },
-        ]
-        while self.idx < self.lines.length() {
-          let nl = self.lines[self.idx]
-          if nl.content.is_empty() || nl.indent >= item_indent {
-            sub_lines.push(nl)
-            self.idx += 1
-          } else {
-            break
-          }
-        }
-        let sub_parser : YamlDocParser = {
-          lines: sub_lines,
-          idx: 0,
-          anchors: self.anchors,
-          // The nested sequence's own `parse_node` counts its level.
-          depth: self.depth,
-          max_depth: self.max_depth,
-          merge_budget: self.merge_budget,
-        }
-        items.push(sub_parser.parse_node(item_indent))
-      } else {
-        let colon = yaml_find_mapping_colon(after_dash)
-        if colon >= 0 &&
-          !after_dash.has_prefix("{") &&
-          !after_dash.has_prefix("[") {
-          let map = YamlMapBuilder::new()
-          let ad_chars = after_dash.to_array()
-          let raw_key = String::from_array(ad_chars[:colon])
-          // Only the plain spelling merges; a quoted "<<" is an ordinary key.
-          let is_merge = raw_key.trim() == "<<"
-          let key = yaml_parse_key_str(raw_key, line.line_no)
-          let rest = String::from_array(ad_chars[colon + 1:]).trim().to_owned()
-          let val = self.parse_inline_or_nested(rest, item_indent, line.line_no)
-          map.entry(is_merge, key, val, self.merge_budget, line.line_no)
-          // Parse additional keys aligned at item_indent (or greater than base_indent).
-          self.skip_empty_lines()
-          if self.idx < self.lines.length() &&
-            self.lines[self.idx].indent > base_indent &&
-            !yaml_is_seq_line(self.lines[self.idx].content) {
-            let map_indent = self.lines[self.idx].indent
-            self.parse_mapping_into(map, map_indent)
-          }
-          items.push(@json.Json::object(map.map))
-        } else {
-          items.push(
-            self.parse_inline_or_nested(after_dash, base_indent, line.line_no),
-          )
-        }
-      }
-    }
-  }
-  @json.Json::array(items)
-}
-
-///|
-fn YamlDocParser::parse_mapping_into(
-  self : YamlDocParser,
-  map : YamlMapBuilder,
-  base_indent : Int32,
-) -> Unit raise EncodingError {
-  while true {
-    self.skip_empty_lines()
-    if self.idx >= self.lines.length() {
-      break
-    }
-    let line = self.lines[self.idx]
-    if line.indent != base_indent {
-      break
-    }
-    if yaml_is_seq_line(line.content) {
-      break
-    }
-    let colon = yaml_find_mapping_colon(line.content)
-    if colon < 0 {
-      raise EncodingError::decode(
-        module_name="Yaml",
-        "Expected ':' in YAML mapping at line \{line.line_no}",
-        offset=line.line_no,
-      )
-    }
-    self.idx += 1
-    let line_chars = line.content.to_array()
-    let raw_key = String::from_array(line_chars[:colon])
-    // Only the plain spelling merges; a quoted "<<" is an ordinary key.
-    let is_merge = raw_key.trim() == "<<"
-    let key = yaml_parse_key_str(raw_key, line.line_no)
-    let rest = String::from_array(line_chars[colon + 1:]).trim().to_owned()
-    let val = self.parse_inline_or_nested(rest, base_indent, line.line_no)
-    map.entry(is_merge, key, val, self.merge_budget, line.line_no)
-  }
-}
-
-///|
-fn YamlDocParser::parse_node(
-  self : YamlDocParser,
-  base_indent : Int32,
-) -> @json.Json raise EncodingError {
+) -> YamlStep raise EncodingError {
   self.skip_empty_lines()
   if self.idx >= self.lines.length() {
-    return @json.Json::null()
+    self.anchors.count()
+    return Done(@json.Json::null())
   }
   let line = self.lines[self.idx]
   self.depth += 1
@@ -1233,32 +1428,243 @@ fn YamlDocParser::parse_node(
       offset=line.line_no,
     )
   }
-  let res : @json.Json = if yaml_is_seq_line(line.content) {
-    self.parse_sequence(base_indent)
+  self.stack.push(NodeEnd)
+  if yaml_is_seq_line(line.content) {
+    self.anchors.count()
+    self.stack.push(SeqLoop(base_indent, []))
+    Resume
   } else if line.content.has_prefix("[") || line.content.has_prefix("{") {
     self.idx += 1
     let full = self.collect_flow_text(line.content, line.line_no)
     // The flow parser counts this collection's level itself.
-    yaml_parse_flow(
-      full,
-      line.line_no,
-      self.anchors,
-      self.depth - 1,
-      self.max_depth,
+    Done(
+      yaml_parse_flow(
+        full,
+        line.line_no,
+        self.anchors,
+        self.depth - 1,
+        self.max_depth,
+      ),
     )
+  } else if yaml_find_mapping_colon(line.content) >= 0 {
+    self.anchors.count()
+    self.stack.push(MapLoop(base_indent, YamlMapBuilder::new()))
+    Resume
   } else {
-    let colon = yaml_find_mapping_colon(line.content)
-    if colon >= 0 {
-      let map = YamlMapBuilder::new()
-      self.parse_mapping_into(map, base_indent)
-      @json.Json::object(map.map)
-    } else {
-      self.idx += 1
-      self.parse_inline_or_nested(line.content, base_indent, line.line_no)
+    self.idx += 1
+    // A scalar node: the continuation lines of a quoted root scalar may
+    // start at column 0, a nested one's at the node's own column.
+    let quoted_min_indent = if self.depth == 1 { 0 } else { base_indent }
+    self.value_at(line.content, base_indent, line.line_no, quoted_min_indent)
+  }
+}
+
+///|
+/// One item of the block sequence on top of the stack, or its end.
+fn YamlDocParser::sequence_step(
+  self : YamlDocParser,
+  base_indent : Int32,
+  items : Array[@json.Json],
+) -> YamlStep raise EncodingError {
+  self.skip_empty_lines()
+  if self.idx >= self.lines.length() {
+    ignore(self.stack.pop())
+    return Done(@json.Json::array(items))
+  }
+  let line = self.lines[self.idx]
+  if line.indent != base_indent || !yaml_is_seq_line(line.content) {
+    ignore(self.stack.pop())
+    return Done(@json.Json::array(items))
+  }
+  self.idx += 1
+  let after_dash = if line.content.length() > 1 {
+    line.content[1:].trim().to_owned()
+  } else {
+    ""
+  }
+  if after_dash.is_empty() {
+    self.skip_empty_lines()
+    if self.idx < self.lines.length() &&
+      self.lines[self.idx].indent > base_indent {
+      self.stack.push(Item(items))
+      return self.start_node(self.lines[self.idx].indent)
+    }
+    self.anchors.count()
+    items.push(@json.Json::null())
+    return Resume
+  }
+  let item_indent = base_indent + 2
+  if yaml_is_seq_line(after_dash) {
+    // A compact nested sequence (`- - x`): re-read the rest of this line as
+    // a line of its own, at the column where the nested dash stands.
+    // Each further dash on this line opens one more level: fail on the whole
+    // run at once instead of re-reading the line once per level.
+    if self.depth + yaml_count_dashes(after_dash) > self.max_depth {
+      raise EncodingError::decode(
+        module_name="Yaml",
+        "Maximum YAML nesting depth of \{self.max_depth} exceeded at line \{line.line_no}",
+        offset=line.line_no,
+      )
+    }
+    self.idx -= 1
+    let column = line.indent + line.content.length() - after_dash.length()
+    self.lines[self.idx] = {
+      indent: column,
+      content: after_dash,
+      raw: line.raw,
+      line_no: line.line_no,
+    }
+    self.stack.push(Item(items))
+    return self.start_node(column)
+  }
+  let colon = yaml_find_mapping_colon(after_dash)
+  if colon >= 0 && !after_dash.has_prefix("{") && !after_dash.has_prefix("[") {
+    // A compact mapping (`- name: alice`).
+    let map = YamlMapBuilder::new()
+    self.anchors.count()
+    let ad_chars = after_dash.to_array()
+    let raw_key = String::from_array(ad_chars[:colon])
+    // Only the plain spelling merges; a quoted "<<" is an ordinary key.
+    let is_merge = raw_key.trim() == "<<"
+    let key = yaml_parse_key_str(raw_key, line.line_no)
+    let rest = String::from_array(ad_chars[colon + 1:]).trim().to_owned()
+    self.stack.push(Item(items))
+    self.stack.push(SeqMapHead(base_indent, map, is_merge, key, line.line_no))
+    return self.value(rest, item_indent, line.line_no)
+  }
+  self.stack.push(Item(items))
+  self.value(after_dash, base_indent, line.line_no)
+}
+
+///|
+/// The number of leading sequence dashes (`- - x` has two).
+fn yaml_count_dashes(text : String) -> Int32 {
+  let chars = text.to_array()
+  let mut i = 0
+  let mut n = 0
+  while i < chars.length() &&
+        chars[i] == '-' &&
+        (i + 1 == chars.length() || chars[i + 1] == ' ' || chars[i + 1] == '\t') {
+    n += 1
+    i += 1
+    while i < chars.length() && (chars[i] == ' ' || chars[i] == '\t') {
+      i += 1
     }
   }
-  self.depth -= 1
-  res
+  n
+}
+
+///|
+/// One entry of the block mapping on top of the stack, or its end.
+fn YamlDocParser::mapping_step(
+  self : YamlDocParser,
+  base_indent : Int32,
+  map : YamlMapBuilder,
+) -> YamlStep raise EncodingError {
+  self.skip_empty_lines()
+  if self.idx >= self.lines.length() {
+    ignore(self.stack.pop())
+    return Done(@json.Json::object(map.map))
+  }
+  let line = self.lines[self.idx]
+  if line.indent != base_indent || yaml_is_seq_line(line.content) {
+    ignore(self.stack.pop())
+    return Done(@json.Json::object(map.map))
+  }
+  let colon = yaml_find_mapping_colon(line.content)
+  if colon < 0 {
+    raise EncodingError::decode(
+      module_name="Yaml",
+      "Expected ':' in YAML mapping at line \{line.line_no}",
+      offset=line.line_no,
+    )
+  }
+  self.idx += 1
+  let line_chars = line.content.to_array()
+  let raw_key = String::from_array(line_chars[:colon])
+  // Only the plain spelling merges; a quoted "<<" is an ordinary key.
+  let is_merge = raw_key.trim() == "<<"
+  let key = yaml_parse_key_str(raw_key, line.line_no)
+  let rest = String::from_array(line_chars[colon + 1:]).trim().to_owned()
+  self.stack.push(Entry(map, is_merge, key, line.line_no))
+  self.value(rest, base_indent, line.line_no)
+}
+
+///|
+/// Hand the finished `value` to `frame`, popped from the top of the stack.
+fn YamlDocParser::deliver(
+  self : YamlDocParser,
+  frame : YamlFrame,
+  value : @json.Json,
+) -> YamlStep raise EncodingError {
+  match frame {
+    Entry(map, is_merge, key, line_no) => {
+      map.entry(is_merge, key, value, self.merge_budget, line_no)
+      Resume
+    }
+    Item(items) => {
+      items.push(value)
+      Resume
+    }
+    SeqMapHead(base_indent, map, is_merge, key, line_no) => {
+      map.entry(is_merge, key, value, self.merge_budget, line_no)
+      // Further keys of the item's mapping, indented past the dash.
+      self.skip_empty_lines()
+      if self.idx < self.lines.length() &&
+        self.lines[self.idx].indent > base_indent &&
+        !yaml_is_seq_line(self.lines[self.idx].content) {
+        self.stack.push(MapLoop(self.lines[self.idx].indent, map))
+        Resume
+      } else {
+        Done(@json.Json::object(map.map))
+      }
+    }
+    Anchor(name, start) => {
+      self.anchors.bind(name, value, start)
+      Done(value)
+    }
+    NodeEnd => {
+      self.depth -= 1
+      Done(value)
+    }
+    SeqLoop(_) | MapLoop(_) => raise yaml_internal_error(self.current_line_no())
+  }
+}
+
+///|
+fn YamlDocParser::current_line_no(self : YamlDocParser) -> Int32 {
+  if self.idx < self.lines.length() {
+    self.lines[self.idx].line_no
+  } else {
+    0
+  }
+}
+
+///|
+/// Parse the block node at the current line, indented `base_indent`. The
+/// loop runs the frame stack until the node's value is complete.
+fn YamlDocParser::parse_node(
+  self : YamlDocParser,
+  base_indent : Int32,
+) -> @json.Json raise EncodingError {
+  let mut step = self.start_node(base_indent)
+  let mut result : @json.Json? = None
+  while result is None {
+    match step {
+      Done(value) =>
+        match self.stack.pop() {
+          None => result = Some(value)
+          Some(frame) => step = self.deliver(frame, value)
+        }
+      Resume =>
+        step = match self.stack.last() {
+          Some(SeqLoop(indent, items)) => self.sequence_step(indent, items)
+          Some(MapLoop(indent, map)) => self.mapping_step(indent, map)
+          _ => raise yaml_internal_error(self.current_line_no())
+        }
+    }
+  }
+  result.unwrap_or(@json.Json::null())
 }
 
 ///|
@@ -1316,14 +1722,16 @@ fn yaml_make_line(raw : String, line_no : Int32) -> YamlLine {
 fn yaml_parse_lines(
   lines : Array[YamlLine],
   max_depth : Int32,
+  max_alias_expansion : Int32,
 ) -> @json.Json raise EncodingError {
   let parser : YamlDocParser = {
     lines,
     idx: 0,
-    anchors: Map([]),
+    anchors: YamlAnchors::new(max_alias_expansion),
     depth: 0,
     max_depth,
     merge_budget: Ref(YAML_MAX_MERGED_KEYS),
+    stack: [],
   }
   parser.skip_empty_lines()
   if parser.idx >= parser.lines.length() {
@@ -1353,14 +1761,26 @@ fn yaml_parse_lines(
 /// (`a: b: c`), merge values that are not mappings, and merges copying more
 /// than 100,000 keys per document fail too.
 ///
-/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 256)
+/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 1000, as in Effect)
 /// bounds the combined block and flow collection nesting; deeper input fails
-/// with an `EncodingError` instead of exhausting the stack.
+/// with an `EncodingError`. The parser keeps nesting on an explicit stack, so
+/// a larger `max_depth` never exhausts the native stack.
+///
+/// `max_alias_expansion` (default `YAML_DEFAULT_MAX_ALIAS_EXPANSION`,
+/// 1,000,000; negative disables the check) bounds how many nodes alias
+/// references (`*name`) may add to one document when expanded in place. An
+/// alias shares the anchored value, so parsing itself stays linear, but every
+/// consumer that walks the result sees it expanded: nine levels of ten
+/// aliases each (the "billion laughs" attack) describe 10^9 nodes in a few
+/// hundred bytes. Past the budget parsing fails with an `EncodingError`.
+/// Effect's `Yaml.parse` has no such budget: it shares the anchored value
+/// the same way and leaves the expansion to whatever walks the result.
 pub fn Yaml::parse(
   input : StringView,
   max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
+  max_alias_expansion~ : Int32 = YAML_DEFAULT_MAX_ALIAS_EXPANSION,
 ) -> @json.Json raise EncodingError {
-  let docs = yaml_parse_stream(input, max_depth, true)
+  let docs = yaml_parse_stream(input, max_depth, max_alias_expansion, true)
   if docs.is_empty() {
     @json.Json::null()
   } else {
@@ -1397,13 +1817,14 @@ fn yaml_document_marker(raw : String) -> (Bool, String)? {
 /// document that defines them. A document may be preceded by a `%YAML 1.2`
 /// directive, which must be followed by `---`; other YAML versions and other
 /// directives (such as `%TAG`) fail. Each document is parsed like
-/// `Yaml::parse` (`max_depth` applies to each document). Mirrors Effect's
-/// `Yaml.parseAll`.
+/// `Yaml::parse` (`max_depth` and `max_alias_expansion` apply to each
+/// document). Mirrors Effect's `Yaml.parseAll`.
 pub fn Yaml::parse_all(
   input : StringView,
   max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
+  max_alias_expansion~ : Int32 = YAML_DEFAULT_MAX_ALIAS_EXPANSION,
 ) -> Array[@json.Json] raise EncodingError {
-  yaml_parse_stream(input, max_depth, false)
+  yaml_parse_stream(input, max_depth, max_alias_expansion, false)
 }
 
 ///|
@@ -1428,6 +1849,7 @@ fn yaml_check_single(
 fn yaml_parse_stream(
   input : StringView,
   max_depth : Int32,
+  max_alias_expansion : Int32,
   single : Bool,
 ) -> Array[@json.Json] raise EncodingError {
   let raw_lines = yaml_split_raw_lines(input)
@@ -1441,7 +1863,7 @@ fn yaml_parse_stream(
     match yaml_document_marker(raw) {
       Some((true, rest)) => {
         if in_doc {
-          docs.push(yaml_parse_lines(cur, max_depth))
+          docs.push(yaml_parse_lines(cur, max_depth, max_alias_expansion))
         }
         yaml_check_single(single, docs.length(), line_no)
         cur = []
@@ -1469,7 +1891,7 @@ fn yaml_parse_stream(
           )
         }
         if in_doc {
-          docs.push(yaml_parse_lines(cur, max_depth))
+          docs.push(yaml_parse_lines(cur, max_depth, max_alias_expansion))
           cur = []
           in_doc = false
         }
@@ -1525,7 +1947,7 @@ fn yaml_parse_stream(
     )
   }
   if in_doc {
-    docs.push(yaml_parse_lines(cur, max_depth))
+    docs.push(yaml_parse_lines(cur, max_depth, max_alias_expansion))
   }
   docs
 }
@@ -1994,7 +2416,9 @@ fn yaml_is_plain_safe(text : String) -> Bool {
     return false
   }
   // Belt and braces: the scalar resolver of this parser must agree.
-  let back = yaml_parse_scalar(text, 0, Map([])) catch { _ => return false }
+  let back = yaml_parse_scalar(text, 0, YamlAnchors::new(-1)) catch {
+    _ => return false
+  }
   back == @json.Json::string(text)
 }
 
@@ -2168,11 +2592,23 @@ fn YamlPrinter::scalar(
 }
 
 ///|
-fn YamlPrinter::node(
+/// An open collection of the printer: the items or entries still to print,
+/// the column of its children, and (for mappings) what `{}` and the sequence
+/// dash rewrite need when it finishes.
+priv enum YamlPrintFrame {
+  PrintSeq(Array[@json.Json], Ref[Int32], Int32)
+  PrintMap(Array[(String, @json.Json)], Ref[Int32], Int32, Int32, String, Int32)
+}
+
+///|
+/// Print `value` at `indentation` after `prefix` (`-` or `key:`): scalars
+/// at once, collections by pushing a frame onto `stack`.
+fn YamlPrinter::enter(
   self : YamlPrinter,
   value : @json.Json,
   indentation : Int32,
   prefix : String,
+  stack : Array[YamlPrintFrame],
 ) -> Unit raise EncodingError {
   match value {
     Null => self.line(indentation, prefix, "null")
@@ -2181,31 +2617,12 @@ fn YamlPrinter::node(
     Number(d, repr~) =>
       self.line(indentation, prefix, yaml_print_number(d, repr))
     String(s) => self.scalar(s, indentation, prefix)
-    Array(_) | Object(_) => {
-      // Count empty collections too, matching `parse` and bounding recursion.
-      if self.depth >= ENCODING_DEFAULT_MAX_DEPTH {
-        raise self.fail(
-          "YAML collections exceed the maximum nesting depth of \{ENCODING_DEFAULT_MAX_DEPTH}",
-        )
-      }
-      self.depth += 1
-      self.collection(value, indentation, prefix)
-      self.depth -= 1
-    }
-  }
-}
-
-///|
-fn YamlPrinter::collection(
-  self : YamlPrinter,
-  value : @json.Json,
-  indentation : Int32,
-  prefix : String,
-) -> Unit raise EncodingError {
-  match value {
     Array(items) => {
+      // Count empty collections too, matching `parse`.
+      self.enter_collection()
       if items.is_empty() {
         self.line(indentation, prefix, "[]")
+        self.depth -= 1
         return
       }
       let column = if prefix.is_empty() {
@@ -2216,45 +2633,104 @@ fn YamlPrinter::collection(
       if !prefix.is_empty() {
         self.line(indentation, prefix, "")
       }
-      for i, item in items {
-        self.trail.push(Index(i))
-        self.node(item, column, "-")
-        ignore(self.trail.pop())
-      }
+      stack.push(PrintSeq(items, Ref(0), column))
     }
     Object(map) => {
+      self.enter_collection()
       // A mapping starts on the line of its sequence dash and continues two
       // columns in, aligned with its first key.
-      let item = prefix == "-"
       let column = if prefix.is_empty() {
         indentation
-      } else if item {
+      } else if prefix == "-" {
         indentation + 2
       } else {
         indentation + self.step
       }
-      let start = self.lines.length()
+      let entries : Array[(String, @json.Json)] = Array(capacity=map.length())
       for key, entry in map {
+        entries.push((key, entry))
+      }
+      stack.push(
+        PrintMap(
+          entries,
+          Ref(0),
+          column,
+          indentation,
+          prefix,
+          self.lines.length(),
+        ),
+      )
+    }
+  }
+}
+
+///|
+fn YamlPrinter::enter_collection(
+  self : YamlPrinter,
+) -> Unit raise EncodingError {
+  if self.depth >= ENCODING_DEFAULT_MAX_DEPTH {
+    raise self.fail(
+      "YAML collections exceed the maximum nesting depth of \{ENCODING_DEFAULT_MAX_DEPTH}",
+    )
+  }
+  self.depth += 1
+}
+
+///|
+/// Print `value` without recursion: open collections live on an explicit
+/// stack, and each step prints the next child of the innermost one.
+fn YamlPrinter::node(
+  self : YamlPrinter,
+  value : @json.Json,
+  indentation : Int32,
+  prefix : String,
+) -> Unit raise EncodingError {
+  let stack : Array[YamlPrintFrame] = []
+  self.enter(value, indentation, prefix, stack)
+  while stack.last() is Some(frame) {
+    match frame {
+      PrintSeq(items, next, column) => {
+        if next.val > 0 {
+          ignore(self.trail.pop())
+        }
+        if next.val >= items.length() {
+          ignore(stack.pop())
+          self.depth -= 1
+          continue
+        }
+        let i = next.val
+        next.val += 1
+        self.trail.push(Index(i))
+        self.enter(items[i], column, "-", stack)
+      }
+      PrintMap(entries, next, column, indentation, prefix, start) => {
+        if next.val > 0 {
+          ignore(self.trail.pop())
+        }
+        let item = prefix == "-"
+        if next.val >= entries.length() {
+          ignore(stack.pop())
+          self.depth -= 1
+          if self.lines.length() == start {
+            self.line(indentation, prefix, "{}")
+          } else if item {
+            let first = self.lines[start]
+            self.lines[start] = yaml_pad(indentation) +
+              "- " +
+              first[column:].to_owned()
+          }
+          continue
+        }
+        let (key, entry) = entries[next.val]
+        next.val += 1
         if self.lines.length() == start && !item && !prefix.is_empty() {
           self.line(indentation, prefix, "")
         }
         let printed = self.print_key(key)
         self.trail.push(Key(key))
-        self.node(entry, column, printed + ":")
-        ignore(self.trail.pop())
-      }
-      if self.lines.length() == start {
-        self.line(indentation, prefix, "{}")
-        return
-      }
-      if item {
-        let first = self.lines[start]
-        self.lines[start] = yaml_pad(indentation) +
-          "- " +
-          first[column:].to_owned()
+        self.enter(entry, column, printed + ":", stack)
       }
     }
-    _ => self.node(value, indentation, prefix)
   }
 }
 

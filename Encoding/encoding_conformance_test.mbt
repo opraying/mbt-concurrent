@@ -604,6 +604,7 @@ test "Json5: spec features and rejections" {
 test "Jsonc: comments, trailing commas and strings containing comment markers" {
   let v = @Encoding.Jsonc::parse(
     "\u{feff}{ // c\n \"url\": \"http://x/*y*/\", /* b */ \"a\": [1, 2,], }",
+    allow_trailing_commas=true,
   )
   assert_eq(v, { "url": "http://x/*y*/", "a": [1, 2] })
   let strict = try {

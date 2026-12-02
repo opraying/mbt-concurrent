@@ -11,7 +11,9 @@ import {
 }
 
 // Values
-pub const ENCODING_DEFAULT_MAX_DEPTH : Int32 = 256
+pub const ENCODING_DEFAULT_MAX_DEPTH : Int32 = 1000
+
+pub const YAML_DEFAULT_MAX_ALIAS_EXPANSION : Int32 = 1_000_000
 
 pub const ZIP_DEFAULT_MAX_ENTRIES : Int32 = 65_535
 
@@ -451,8 +453,8 @@ pub impl Show for XmlNode
 
 pub(all) struct Yaml {
 }
-pub fn Yaml::parse(StringView, max_depth? : Int32) -> @json.Json raise EncodingError
-pub fn Yaml::parse_all(StringView, max_depth? : Int32) -> Array[@json.Json] raise EncodingError
+pub fn Yaml::parse(StringView, max_depth? : Int32, max_alias_expansion? : Int32) -> @json.Json raise EncodingError
+pub fn Yaml::parse_all(StringView, max_depth? : Int32, max_alias_expansion? : Int32) -> Array[@json.Json] raise EncodingError
 pub fn Yaml::stringify(@json.Json, indent? : Int32) -> String raise EncodingError
 pub fn Yaml::stringify_all(ArrayView[@json.Json], indent? : Int32) -> String raise EncodingError
 

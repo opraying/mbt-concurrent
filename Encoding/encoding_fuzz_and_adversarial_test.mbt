@@ -1248,7 +1248,7 @@ async test "Fuzz & Adversarial Zip: multi-file Store/Deflate roundtrip (1..7-byt
 // =============================================================================
 
 ///|
-test "Adversarial Deep Nesting (300 levels): Xml, Json5, Jsonc, Yaml, Toml, Ini terminate cleanly" {
+test "Adversarial Deep Nesting (1001 levels): Xml, Json5, Jsonc, Yaml, Toml, Ini terminate cleanly" {
   // XML: 1025 nested elements (one more than the default max_depth of 1024)
   let deep_xml = fuzz_repeat("<a>", 1025) + "x" + fuzz_repeat("</a>", 1025)
   let xml_err = try {
@@ -1260,9 +1260,9 @@ test "Adversarial Deep Nesting (300 levels): Xml, Json5, Jsonc, Yaml, Toml, Ini 
   }
   assert_true(xml_err)
 
-  // Json5: 300 nested arrays & 300 nested objects
-  let deep_arr = fuzz_repeat("[", 300) + "1" + fuzz_repeat("]", 300)
-  let deep_obj = fuzz_repeat("{\"a\":", 300) + "1" + fuzz_repeat("}", 300)
+  // Json5: 1001 nested arrays & 1001 nested objects (default max_depth is 1000)
+  let deep_arr = fuzz_repeat("[", 1001) + "1" + fuzz_repeat("]", 1001)
+  let deep_obj = fuzz_repeat("{\"a\":", 1001) + "1" + fuzz_repeat("}", 1001)
   for doc in [deep_arr, deep_obj] {
     let j5_err = try {
       let _ = @Encoding.Json5::parse(doc)
@@ -1283,18 +1283,18 @@ test "Adversarial Deep Nesting (300 levels): Xml, Json5, Jsonc, Yaml, Toml, Ini 
     assert_true(jc_err)
   }
 
-  // Yaml: 300-level block maps, block lists, inline `- - -`, flow arrays/objects
+  // Yaml: 1001-level block maps, block lists, inline `- - -`, flow arrays/objects
   let yaml_maps = StringBuilder()
   let yaml_lists = StringBuilder()
-  for i in 0..<300 {
+  for i in 0..<1001 {
     yaml_maps.write_string(fuzz_repeat(" ", i * 2))
     yaml_maps.write_string("k:\n")
     yaml_lists.write_string(fuzz_repeat(" ", i * 2))
     yaml_lists.write_string("-\n")
   }
-  yaml_maps.write_string(fuzz_repeat(" ", 600) + "1\n")
-  yaml_lists.write_string(fuzz_repeat(" ", 600) + "1\n")
-  let yaml_dash_line = fuzz_repeat("- ", 300) + "1"
+  yaml_maps.write_string(fuzz_repeat(" ", 2002) + "1\n")
+  yaml_lists.write_string(fuzz_repeat(" ", 2002) + "1\n")
+  let yaml_dash_line = fuzz_repeat("- ", 1001) + "1"
   for
     doc in [
       yaml_maps.to_string(),
@@ -1313,13 +1313,13 @@ test "Adversarial Deep Nesting (300 levels): Xml, Json5, Jsonc, Yaml, Toml, Ini 
     assert_true(y_err)
   }
 
-  // Toml: 300-level nested arrays, inline tables, and dotted keys
+  // Toml: 1001-level nested arrays, inline tables, and dotted keys
   let toml_arr = "a = " + deep_arr
   let toml_tbl = "a = " +
-    fuzz_repeat("{k = ", 300) +
+    fuzz_repeat("{k = ", 1001) +
     "1" +
-    fuzz_repeat("}", 300)
-  let toml_dotted = fuzz_repeat("a.", 300) + "z = 1"
+    fuzz_repeat("}", 1001)
+  let toml_dotted = fuzz_repeat("a.", 1001) + "z = 1"
   for doc in [toml_arr, toml_tbl, toml_dotted] {
     let t_err = try {
       let _ = @Encoding.Toml::parse(doc)

@@ -173,12 +173,12 @@ test "Yaml.stringify: depth and key-length limits name the path" {
 
 ///|
 test "Yaml.stringify: deepest printable value round-trips" {
-  // 256 nested collections (the parser's default limit) print and read
-  // back; one more fails to print instead of producing YAML that `parse`
-  // rejects.
+  // ENCODING_DEFAULT_MAX_DEPTH (1000) nested collections, the parser's
+  // default limit, print and read back; one more fails to print instead of
+  // producing YAML that `parse` rejects.
   let mut deep = Json::number(1.0)
   let mut deep_map = Json::number(1.0)
-  for _ in 0..<256 {
+  for _ in 0..<@Encoding.ENCODING_DEFAULT_MAX_DEPTH {
     deep = Json::array([deep])
     deep_map = yaml_obj([("k", deep_map)])
   }

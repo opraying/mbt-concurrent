@@ -755,110 +755,176 @@ fn TomlParser::parse_scalar_token(
 }
 
 ///|
-fn TomlParser::parse_array(self : TomlParser) -> @json.Json raise EncodingError {
+/// An open array or inline table on `TomlParser::parse_value`'s explicit
+/// stack: the partially built container and, for an inline table, its
+/// key-definition states and the dotted key whose value is being parsed.
+priv enum TomlFrame {
+  TomlArrayFrame(Array[@json.Json])
+  TomlTableFrame(Map[String, @json.Json], Map[String, Int32], Array[String])
+}
+
+///|
+/// Enter a `[` or `{` container: enforce `max_depth` and consume the opener.
+fn TomlParser::open_container(self : TomlParser) -> Unit raise EncodingError {
   self.depth += 1
   if self.depth > self.max_depth {
     raise self.err("Maximum TOML nesting depth of \{self.max_depth} exceeded")
   }
-  self.pos += 1 // skip '['
-  let items : Array[@json.Json] = []
-  while true {
-    self.skip_doc_ws()
-    if self.pos >= self.len {
-      raise self.err("Unterminated TOML array")
-    }
-    if self.chars[self.pos] == ']' {
-      self.pos += 1
-      break
-    }
-    items.push(self.parse_value())
-    self.skip_doc_ws()
-    if self.pos >= self.len {
-      raise self.err("Unterminated TOML array")
-    }
-    if self.chars[self.pos] == ',' {
-      self.pos += 1
-    } else if self.chars[self.pos] == ']' {
-      self.pos += 1
-      break
-    } else {
-      raise self.err("Expected ',' or ']' in TOML array")
-    }
-  }
-  self.depth -= 1
-  @json.Json::array(items)
+  self.pos += 1
 }
 
 ///|
-fn TomlParser::parse_inline_table(
+/// Head of the array element loop: `true` when an element follows, `false`
+/// once the closing `]` has been consumed.
+fn TomlParser::array_next(self : TomlParser) -> Bool raise EncodingError {
+  self.skip_doc_ws()
+  if self.pos >= self.len {
+    raise self.err("Unterminated TOML array")
+  }
+  if self.chars[self.pos] == ']' {
+    self.pos += 1
+    return false
+  }
+  true
+}
+
+///|
+/// After an array element: `true` when another element follows, `false` once
+/// the closing `]` has been consumed.
+fn TomlParser::array_after_item(self : TomlParser) -> Bool raise EncodingError {
+  self.skip_doc_ws()
+  if self.pos >= self.len {
+    raise self.err("Unterminated TOML array")
+  }
+  if self.chars[self.pos] == ',' {
+    self.pos += 1
+    self.array_next()
+  } else if self.chars[self.pos] == ']' {
+    self.pos += 1
+    false
+  } else {
+    raise self.err("Expected ',' or ']' in TOML array")
+  }
+}
+
+///|
+/// Parse an inline-table member's `key =`, returning the dotted key path.
+fn TomlParser::inline_table_key(
   self : TomlParser,
-) -> @json.Json raise EncodingError {
-  self.depth += 1
-  if self.depth > self.max_depth {
-    raise self.err("Maximum TOML nesting depth of \{self.max_depth} exceeded")
-  }
-  self.pos += 1 // skip '{'
-  let table : Map[String, @json.Json] = Map([])
-  let states : Map[String, Int32] = Map([])
-  self.skip_inline_ws()
-  if self.pos < self.len && self.chars[self.pos] == '}' {
-    self.pos += 1
-    self.depth -= 1
-    return @json.Json::object(table)
-  }
-  while true {
-    self.skip_inline_ws()
-    if self.pos >= self.len {
-      raise self.err("Unterminated TOML inline table")
-    }
-    let path = self.parse_key_path()
-    self.skip_inline_ws()
-    if self.pos >= self.len || self.chars[self.pos] != '=' {
-      raise self.err("Expected '=' in TOML inline table")
-    }
-    self.pos += 1
-    let val = self.parse_value()
-    toml_assign_path(table, "", states, path, val, self.pos)
-    self.skip_inline_ws()
-    if self.pos >= self.len {
-      raise self.err("Unterminated TOML inline table")
-    }
-    if self.chars[self.pos] == ',' {
-      self.pos += 1
-      self.skip_inline_ws()
-      // TOML 1.0 forbids a trailing comma in inline tables.
-      if self.pos < self.len && self.chars[self.pos] == '}' {
-        raise self.err("Trailing comma is not allowed in a TOML inline table")
-      }
-    } else if self.chars[self.pos] == '}' {
-      self.pos += 1
-      break
-    } else {
-      raise self.err("Expected ',' or '}' in TOML inline table")
-    }
-  }
-  self.depth -= 1
-  @json.Json::object(table)
-}
-
-///|
-fn TomlParser::parse_value(self : TomlParser) -> @json.Json raise EncodingError {
+) -> Array[String] raise EncodingError {
   self.skip_inline_ws()
   if self.pos >= self.len {
-    raise self.err("Unexpected end of TOML input")
+    raise self.err("Unterminated TOML inline table")
   }
-  let ch = self.chars[self.pos]
-  if ch == '"' {
-    @json.Json::string(self.parse_basic_string(true))
-  } else if ch == '\'' {
-    @json.Json::string(self.parse_literal_string(true))
-  } else if ch == '[' {
-    self.parse_array()
-  } else if ch == '{' {
-    self.parse_inline_table()
+  let path = self.parse_key_path()
+  self.skip_inline_ws()
+  if self.pos >= self.len || self.chars[self.pos] != '=' {
+    raise self.err("Expected '=' in TOML inline table")
+  }
+  self.pos += 1
+  path
+}
+
+///|
+/// After an inline-table member: `true` when another member follows, `false`
+/// once the closing `}` has been consumed.
+fn TomlParser::inline_table_after_member(
+  self : TomlParser,
+) -> Bool raise EncodingError {
+  self.skip_inline_ws()
+  if self.pos >= self.len {
+    raise self.err("Unterminated TOML inline table")
+  }
+  if self.chars[self.pos] == ',' {
+    self.pos += 1
+    self.skip_inline_ws()
+    // TOML 1.0 forbids a trailing comma in inline tables.
+    if self.pos < self.len && self.chars[self.pos] == '}' {
+      raise self.err("Trailing comma is not allowed in a TOML inline table")
+    }
+    true
+  } else if self.chars[self.pos] == '}' {
+    self.pos += 1
+    false
   } else {
-    self.parse_scalar_token()
+    raise self.err("Expected ',' or '}' in TOML inline table")
   }
+}
+
+///|
+/// Parse one TOML value. Arrays and inline tables are parsed with an explicit
+/// stack of open containers, so native stack use does not grow with the
+/// nesting depth of the input.
+fn TomlParser::parse_value(self : TomlParser) -> @json.Json raise EncodingError {
+  let stack : Array[TomlFrame] = []
+  while true {
+    self.skip_inline_ws()
+    if self.pos >= self.len {
+      raise self.err("Unexpected end of TOML input")
+    }
+    let ch = self.chars[self.pos]
+    let mut value = if ch == '"' {
+      @json.Json::string(self.parse_basic_string(true))
+    } else if ch == '\'' {
+      @json.Json::string(self.parse_literal_string(true))
+    } else if ch == '[' {
+      self.open_container()
+      let items : Array[@json.Json] = []
+      if self.array_next() {
+        stack.push(TomlArrayFrame(items))
+        continue
+      }
+      self.depth -= 1
+      @json.Json::array(items)
+    } else if ch == '{' {
+      self.open_container()
+      let table : Map[String, @json.Json] = Map([])
+      let states : Map[String, Int32] = Map([])
+      self.skip_inline_ws()
+      if self.pos < self.len && self.chars[self.pos] == '}' {
+        self.pos += 1
+        self.depth -= 1
+        @json.Json::object(table)
+      } else {
+        stack.push(TomlTableFrame(table, states, self.inline_table_key()))
+        continue
+      }
+    } else {
+      self.parse_scalar_token()
+    }
+    // Attach the finished value to the innermost open container, closing
+    // every container that ends right after it.
+    while true {
+      guard stack.last() is Some(top) else { return value }
+      match top {
+        TomlArrayFrame(items) => {
+          items.push(value)
+          if self.array_after_item() {
+            break
+          }
+          stack.pop() |> ignore
+          self.depth -= 1
+          value = @json.Json::array(items)
+        }
+        TomlTableFrame(table, states, path) => {
+          toml_assign_path(table, "", states, path, value, self.pos)
+          if self.inline_table_after_member() {
+            stack[stack.length() - 1] = TomlTableFrame(
+              table,
+              states,
+              self.inline_table_key(),
+            )
+            break
+          }
+          stack.pop() |> ignore
+          self.depth -= 1
+          value = @json.Json::object(table)
+        }
+      }
+    }
+  }
+  // Unreachable: the loop only ends by returning the top-level value.
+  raise self.err("Internal TOML parser error")
 }
 
 ///|
@@ -1022,9 +1088,10 @@ fn toml_resolve_table(
 /// or static arrays, duplicate keys, and malformed literals raise
 /// \`EncodingError\`.
 ///
-/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 256) bounds the nesting
-/// of arrays, inline tables and dotted-key segments; deeper input fails with
-/// an `EncodingError` instead of exhausting the stack.
+/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`) bounds the nesting of
+/// arrays, inline tables and dotted-key segments; deeper input fails with an
+/// `EncodingError`. Nesting is parsed with an explicit stack, so no input
+/// depth or `max_depth` can exhaust the native stack.
 pub fn Toml::parse(
   input : StringView,
   max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
