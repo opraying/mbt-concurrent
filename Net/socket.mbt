@@ -834,40 +834,32 @@ async fn[A] open_with_timeout(
 
 ///|
 /// Open a TCP client Socket to host:port. When scope is given, registers a
-/// finalizer so closing the scope closes the socket. Supported on native and
-/// wasm; returns UnsupportedError on js.
+/// finalizer so closing the scope closes the socket. When `timeout` is given
+/// the attempt (DNS resolution and TCP connect) is cancelled once it expires
+/// and `Failure(OpenError(_))` is returned (Effect `openTimeout`).
+/// Supported on native and wasm; returns UnsupportedError on js.
 pub async fn Socket::connect(
   host : String,
   port : Int32,
   scope? : @Async.AsyncScope,
+  timeout? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[Socket, SocketError] noraise {
-  tcp_connect(host, port, scope)
-}
-
-///|
-/// `Socket::connect` bounded by `timeout` (Effect `openTimeout`): when the
-/// connection is not established in time the attempt is cancelled and
-/// `Failure(OpenError(_))` is returned.
-pub async fn Socket::connect_with_timeout(
-  host : String,
-  port : Int32,
-  timeout : @Concurrent.Duration,
-  scope? : @Async.AsyncScope,
-) -> @Concurrent.Outcome[Socket, SocketError] noraise {
-  open_with_timeout("Socket::connect", "\{host}:\{port}", Some(timeout), () => {
+  open_with_timeout("Socket::connect", "\{host}:\{port}", timeout, () => {
     tcp_connect(host, port, scope)
   })
 }
 
 ///|
-/// Connect to host:port, pass the Socket to body, and always close the socket
-/// on return, error, or cancellation.
+/// Connect to host:port (bounded by `timeout`, see `Socket::connect`), pass
+/// the Socket to body, and always close the socket on return, error, or
+/// cancellation.
 pub async fn[A] Socket::with_connect(
   host : String,
   port : Int32,
   body : async (Socket) -> @Concurrent.Outcome[A, SocketError],
+  timeout? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[A, SocketError] noraise {
-  let sock = match Socket::connect(host, port) {
+  let sock = match Socket::connect(host, port, timeout?) {
     Success(s) => s
     Failure(e) => return Failure(e)
     FailureWithCleanup(e, c) => return FailureWithCleanup(e, c)

@@ -202,62 +202,33 @@ pub fn WebSocketConn::pair(
 }
 
 ///|
+/// Default `max_message_size` of a live WebSocket client: 16 MiB.
+pub const WS_DEFAULT_MAX_MESSAGE_SIZE : Int32 = 16777216
+
+///|
 /// Open a live RFC 6455 WebSocket client connection to `url` (`ws://` or `wss://`,
 /// scheme matched case-insensitively). Malformed URLs and other schemes return
 /// `Failure(OpenError(_))` on every target.
-/// When `scope` is given, registers a finalizer so closing the scope closes the connection.
-/// Use `WebSocketConn::connect_with_options` for a message size limit or open timeout.
+///
+/// - `scope`: closing it closes the connection.
+/// - `max_message_size` (default 16 MiB, `None` for unbounded): `recv` rejects a
+///   message whose payload exceeds that many bytes as soon as it is seen: it sends
+///   Close 1009 (message too big), closes the connection, and returns
+///   `Failure(CloseError(code=1009, ..))` instead of buffering the whole message.
+///   A negative limit returns `Failure(OpenError(_))`.
+/// - `timeout` bounds the TCP connect, TLS handshake, and HTTP upgrade; expiry
+///   returns `Failure(OpenError(_))` (Effect `openTimeout`).
+/// - `trust` is the certificate policy of `wss://` URLs: `SystemRoot` (default),
+///   `NoVerification` (testing only), or `CustomPemFile(path)` for a private CA.
+///
 /// Supported on native and wasm; returns `UnsupportedError` on js.
 pub async fn WebSocketConn::connect(
   url : String,
   headers~ : ArrayView[(String, String)] = [],
   scope? : @Async.AsyncScope,
-) -> @Concurrent.Outcome[WebSocketConn, SocketError] noraise {
-  WebSocketConn::connect_with_options(url, headers~, scope?)
-}
-
-///|
-/// `WebSocketConn::connect` with extra options.
-/// When `max_message_size` is given, `recv` rejects any message whose payload exceeds
-/// that many bytes: it sends Close 1009 (message too big), closes the connection, and
-/// returns `Failure(CloseError(code=1009, ..))` instead of buffering the whole message.
-/// A negative limit returns `Failure(OpenError(_))`.
-/// When `timeout` is given it bounds the TCP connect, TLS handshake, and HTTP upgrade;
-/// expiry returns `Failure(OpenError(_))` (Effect `openTimeout`).
-/// Supported on native and wasm; returns `UnsupportedError` on js.
-pub async fn WebSocketConn::connect_with_options(
-  url : String,
-  headers~ : ArrayView[(String, String)] = [],
-  scope? : @Async.AsyncScope,
-  max_message_size? : Int32,
+  max_message_size~ : Int32? = Some(WS_DEFAULT_MAX_MESSAGE_SIZE),
   timeout? : @Concurrent.Duration,
-) -> @Concurrent.Outcome[WebSocketConn, SocketError] noraise {
-  let normalized = match ws_normalize_url(url) {
-    Ok(u) => u
-    Err(msg) => return Failure(OpenError(msg))
-  }
-  if max_message_size is Some(limit) && limit < 0 {
-    return Failure(OpenError("max_message_size must be non-negative: \{limit}"))
-  }
-  open_with_timeout("WebSocketConn::connect", normalized, timeout, () => {
-    ws_connect(normalized, headers, scope, max_message_size, None)
-  })
-}
-
-///|
-/// `WebSocketConn::connect_with_options` with explicit TLS trust for `wss://`
-/// URLs: `SystemRoot` (the default), `NoVerification` (testing only), or
-/// `CustomPemFile(path)` for a private CA. `trust` is ignored for `ws://`.
-/// TLS failures (untrusted or invalid certificates) return
-/// `Failure(OpenError(_))`. Supported on native and wasm; returns
-/// `UnsupportedError` on js.
-pub async fn WebSocketConn::connect_with_trust(
-  url : String,
   trust~ : TlsTrust = SystemRoot,
-  headers~ : ArrayView[(String, String)] = [],
-  scope? : @Async.AsyncScope,
-  max_message_size? : Int32,
-  timeout? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[WebSocketConn, SocketError] noraise {
   let normalized = match ws_normalize_url(url) {
     Ok(u) => u
@@ -266,41 +237,37 @@ pub async fn WebSocketConn::connect_with_trust(
   if max_message_size is Some(limit) && limit < 0 {
     return Failure(OpenError("max_message_size must be non-negative: \{limit}"))
   }
+  let explicit_trust = if trust is SystemRoot { None } else { Some(trust) }
   open_with_timeout("WebSocketConn::connect", normalized, timeout, () => {
-    ws_connect(normalized, headers, scope, max_message_size, Some(trust))
+    ws_connect(normalized, headers, scope, max_message_size, explicit_trust)
   })
 }
 
 ///|
-/// Connect a live WebSocket to `url`, pass it to `f`, and always close the
-/// connection on return, error, or cancellation. When `f` returns normally and the
-/// connection is still open, a Close 1000 frame is sent first (bounded to 2 seconds)
-/// so the peer sees a clean RFC 6455 close handshake.
+/// Connect a live WebSocket to `url` (all options as in `WebSocketConn::connect`),
+/// pass it to `f`, and always close the connection on return, error, or
+/// cancellation.
+///
+/// - When `f` returns normally and the connection is still open, a Close 1000
+///   frame is sent first, bounded by `close_timeout` (default 2 s), so the peer
+///   sees a clean RFC 6455 close handshake.
+/// - `keepalive_interval`: while `f` runs, a ping is sent every interval; when its
+///   pong does not arrive within the next interval the peer is considered dead
+///   and `f` is cancelled, the connection closed, and `Failure(ReadError(_))`
+///   returned. Pongs are processed by `recv`, so `f` must keep receiving for
+///   keepalive to work.
 pub async fn[A] WebSocketConn::with_connect(
   url : String,
   f : async (WebSocketConn) -> @Concurrent.Outcome[A, SocketError],
   headers~ : ArrayView[(String, String)] = [],
-) -> @Concurrent.Outcome[A, SocketError] noraise {
-  WebSocketConn::with_connect_options(url, f, headers~)
-}
-
-///|
-/// `WebSocketConn::with_connect` with the `max_message_size` and `timeout` options of
-/// `WebSocketConn::connect_with_options`.
-pub async fn[A] WebSocketConn::with_connect_options(
-  url : String,
-  f : async (WebSocketConn) -> @Concurrent.Outcome[A, SocketError],
-  headers~ : ArrayView[(String, String)] = [],
-  max_message_size? : Int32,
+  max_message_size~ : Int32? = Some(WS_DEFAULT_MAX_MESSAGE_SIZE),
   timeout? : @Concurrent.Duration,
+  trust~ : TlsTrust = SystemRoot,
+  close_timeout~ : @Concurrent.Duration = @Concurrent.Duration::seconds(2L),
+  keepalive_interval? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[A, SocketError] noraise {
   let conn = match
-    WebSocketConn::connect_with_options(
-      url,
-      headers~,
-      max_message_size?,
-      timeout?,
-    ) {
+    WebSocketConn::connect(url, headers~, max_message_size~, timeout?, trust~) {
     Success(c) => c
     Failure(e) => return Failure(e)
     FailureWithCleanup(e, c) => return FailureWithCleanup(e, c)
@@ -309,23 +276,71 @@ pub async fn[A] WebSocketConn::with_connect_options(
     Defect(d) => return Defect(d)
   }
   defer conn.close()
-  let ran = @async.handle_cancellation(() => f(conn)) catch {
+  let keepalive_ms = ws_duration_ms(keepalive_interval)
+  let result : Ref[@Concurrent.Outcome[A, SocketError]?] = { val: None, }
+  let dead : Ref[Bool] = { val: false, }
+  let ran = @async.handle_cancellation(() => {
+    @async.with_task_group(tg => {
+      let body = tg.spawn(allow_failure=true, () => result.val = Some(f(conn)))
+      if keepalive_ms is Some(ms) {
+        // Ping every interval; a pong missing for a whole interval means the
+        // peer is dead: `f` is cancelled first, then the connection closed.
+        tg.spawn_bg(no_wait=true, allow_failure=true, () => {
+          while !conn.is_closed() {
+            let answered : Ref[Bool?] = { val: None, }
+            tg.spawn_bg(no_wait=true, allow_failure=true, () => {
+              answered.val = Some(conn.ping() is Success(_))
+            })
+            @async.sleep(ms)
+            if !(answered.val is Some(true)) {
+              dead.val = true
+              body.cancel()
+              return
+            }
+          }
+        })
+      }
+    })
+  }) catch {
     err =>
       return Defect({
         message: "WebSocketConn::with_connect raised: \{@debug.to_string(err)}",
         location: "WebSocketConn::with_connect",
       })
   }
-  match ran {
-    Some(out) => {
+  if dead.val {
+    conn.close()
+    return Failure(
+      ReadError(
+        "WebSocket keepalive: no pong within \{keepalive_ms.unwrap_or(0)} ms",
+      ),
+    )
+  }
+  match (ran, result.val) {
+    (Some(_), Some(out)) => {
       if !conn.is_closed() {
-        let _ = @async.with_timeout_opt(2000, () => ignore(conn.send_close())) catch {
+        let close_ms = ws_duration_ms(Some(close_timeout)).unwrap_or(1)
+        let _ = @async.with_timeout_opt(close_ms, () => {
+          ignore(conn.send_close())
+        }) catch {
           _ => None
         }
       }
       out
     }
-    None => Interrupted(UserRequested("WebSocketConn::with_connect cancelled"))
+    _ => Interrupted(UserRequested("WebSocketConn::with_connect cancelled"))
+  }
+}
+
+///|
+/// Duration in whole milliseconds clamped to `1..=Int32::MAX` (`None` stays None).
+fn ws_duration_ms(d : @Concurrent.Duration?) -> Int32? {
+  guard d is Some(duration) else { return None }
+  match duration.to_millis() {
+    Some(ms) if ms <= 0L => Some(1)
+    Some(ms) if ms > 2147483647L => Some(2147483647)
+    Some(ms) => Some(ms.to_int())
+    None => Some(2147483647)
   }
 }
 
