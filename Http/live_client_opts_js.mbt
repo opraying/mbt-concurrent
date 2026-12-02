@@ -1,33 +1,27 @@
-/// - **Overlay**: raii-async — JS target live HTTP client options shim.
+/// - **Overlay**: raii-async — JS target live HTTP client connections (proxy and TLS options unsupported).
 
 ///|
-/// Live HTTP client with configurable HTTP proxy and TLS root certificate
-/// verification options (on `native`/`wasm` targets). On `js`, delegates to
-/// `HttpClient::live` when no native-only TLS/proxy options are set, and fails
-/// with `TransportError` otherwise.
-pub fn HttpClient::live_with(
-  headers? : Headers,
-  proxy_url? : String,
-  proxy_username? : String,
-  proxy_password? : String,
-  verify_tls? : Bool,
-  custom_ca_pem_path? : String,
-) -> HttpClient {
-  let has_native_only = proxy_url is Some(_) ||
-    proxy_username is Some(_) ||
-    proxy_password is Some(_) ||
-    verify_tls is Some(false) ||
-    custom_ca_pem_path is Some(_)
-  if !has_native_only {
-    return HttpClient::live(headers?)
-  }
-  HttpClient::make((request, _scope) => {
-    Failure(
-      TransportError(
-        method_=request.http_method,
-        url=request.url_string(),
-        description="HttpClient::live_with TLS/proxy options are not supported on the js target",
-      ),
+/// Proxy and TLS options are not available on the js target.
+fn live_transport_unsupported(t : LiveClientTransport) -> String? {
+  if t.proxy_url is Some(_) ||
+    t.proxy_username is Some(_) ||
+    t.proxy_password is Some(_) ||
+    !t.verify_tls ||
+    t.custom_ca_pem_path is Some(_) {
+    Some(
+      "HttpClient::live TLS/proxy options are not supported on the js target",
     )
-  })
+  } else {
+    None
+  }
+}
+
+///|
+/// Open a connection to `origin` (system TLS roots, no proxy).
+async fn live_open_connection(
+  origin : String,
+  headers : Map[@http.CaseInsensitiveString, String],
+  _t : LiveClientTransport,
+) -> @http.ClientConnection {
+  @http.ClientConnection::ClientConnection(origin, headers~)
 }

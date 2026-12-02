@@ -345,8 +345,7 @@ pub fn HttpClient::is_transient_status(Int32) -> Bool
 pub fn[E] HttpClient::layer(Self) -> @Layer.Layer[E]
 pub fn[E] HttpClient::layer_live(headers? : Headers) -> @Layer.Layer[E]
 pub fn[E] HttpClient::layer_merged_context(async (@Layer.Context) -> @Concurrent.Outcome[Self, E]) -> @Layer.Layer[E]
-pub fn HttpClient::live(headers? : Headers) -> Self
-pub fn HttpClient::live_with(headers? : Headers, proxy_url? : String, proxy_username? : String, proxy_password? : String, verify_tls? : Bool, custom_ca_pem_path? : String) -> Self
+pub fn HttpClient::live(headers? : Headers, proxy_url? : String, proxy_username? : String, proxy_password? : String, verify_tls? : Bool, custom_ca_pem_path? : String, connect_timeout? : @Concurrent.Duration, max_response_size? : Int64) -> Self
 pub fn HttpClient::make(async (HttpClientRequest, @Async.AsyncScope?) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
 pub fn HttpClient::map_request(Self, (HttpClientRequest) -> HttpClientRequest) -> Self
 #alias(map_request_effect)
@@ -360,7 +359,7 @@ pub async fn HttpClient::post(Self, String, headers? : Headers, url_params? : Ur
 pub async fn HttpClient::put(Self, String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
 pub async fn HttpClient::query(Self, String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
 pub fn[Out] HttpClient::retry(Self, @Schedule.StepSchedule[Out, HttpClientError], clock? : @Async.AsyncClock) -> Self
-pub fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, clock? : @Async.AsyncClock) -> Self
+pub fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, retry_non_idempotent? : Bool, clock? : @Async.AsyncClock) -> Self
 pub fn HttpClient::tag() -> @Layer.ServiceTag[Self]
 pub fn HttpClient::tap(Self, async (HttpClientResponse) -> Unit) -> Self
 pub fn HttpClient::tap_error(Self, async (HttpClientError) -> Unit) -> Self
@@ -495,6 +494,7 @@ pub fn HttpMethod::all() -> Array[Self]
 pub fn HttpMethod::all_short() -> Array[(Self, String)]
 pub fn HttpMethod::has_body(Self) -> Bool
 pub fn HttpMethod::is_http_method(String) -> Bool
+pub fn HttpMethod::is_idempotent(Self) -> Bool
 pub fn HttpMethod::parse(String) -> Self?
 pub fn HttpMethod::to_string(Self) -> String
 pub impl Show for HttpMethod

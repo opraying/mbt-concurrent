@@ -251,3 +251,72 @@ async test "proto2 HttpMiddleware compose order, identity and search_params_pars
   ignore(mw.apply(app)(@Http.HttpServerRequest::make(Get, "/q?")))
   assert_eq(seen_url.val, "/q")
 }
+
+///|
+async test "proto2 HttpClient retry_transient: only idempotent methods are retried by default" {
+  let harness = @Testing.TestHarness::make()
+  let attempts : Ref[Int32] = { val: 0, }
+  let client = p2c_scripted([0, 503, 200], attempts).retry_transient(
+    @Schedule.StepSchedule::forever(),
+    times=5,
+    clock=harness.clock(),
+  )
+  // POST and PATCH may already have taken effect: never resent
+  assert_true(
+    client.post("http://example.test/", body=@Http.HttpBody::text("x"))
+    is Failure(TransportError(..)),
+  )
+  assert_eq(attempts.val, 1)
+  attempts.val = 0
+  assert_true(
+    client.patch("http://example.test/") is Failure(TransportError(..)),
+  )
+  assert_eq(attempts.val, 1)
+  // GET, PUT and DELETE are retried
+  attempts.val = 0
+  assert_eq(p2c_ok(client.get("http://example.test/")).status, 200)
+  assert_eq(attempts.val, 3)
+  attempts.val = 0
+  assert_eq(p2c_ok(client.put("http://example.test/")).status, 200)
+  assert_eq(attempts.val, 3)
+  attempts.val = 0
+  assert_eq(p2c_ok(client.del("http://example.test/")).status, 200)
+  assert_eq(attempts.val, 3)
+  // opting in retries POST as well
+  let attempts2 : Ref[Int32] = { val: 0, }
+  let opted = p2c_scripted([0, 200], attempts2).retry_transient(
+    @Schedule.StepSchedule::forever(),
+    times=5,
+    retry_non_idempotent=true,
+    clock=harness.clock(),
+  )
+  assert_eq(p2c_ok(opted.post("http://example.test/")).status, 200)
+  assert_eq(attempts2.val, 2)
+  assert_true(@Http.HttpMethod::Query.is_idempotent())
+  assert_false(@Http.HttpMethod::Post.is_idempotent())
+}
+
+///|
+async test "proto2 HttpClient timeout: an immediate failure comes back at once, not as a timeout" {
+  let attempts : Ref[Int32] = { val: 0, }
+  let client = p2c_scripted([0], attempts).timeout(
+    @Concurrent.Duration::seconds(10L),
+  )
+  let t0 = @async.now()
+  let out = @async.with_timeout(30000, () => client.get("http://example.test/"))
+  // the real error, well before the 10 s timer
+  assert_true(out is Failure(TransportError(description="reset", ..)))
+  assert_true(@async.now() - t0 < 5000L)
+  assert_eq(attempts.val, 1)
+  // an exchange that never finishes times out with a readable duration
+  let stuck = @Http.HttpClient::make((_req, _scope) => {
+    @async.sleep(60000)
+    Interrupted(UserRequested("unreachable"))
+  }).timeout(@Concurrent.Duration::millis(50L))
+  let timed = @async.with_timeout(30000, () => stuck.get("http://example.test/"))
+  match timed {
+    Failure(TransportError(description~, ..)) =>
+      assert_eq(description, "timed out after 50ms")
+    _ => fail("expected a timeout")
+  }
+}

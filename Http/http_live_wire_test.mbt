@@ -447,9 +447,9 @@ async test "Http/live wire: HttpClient::live never sends the fragment, encodes t
       wire_field(expect_ok(r3.json()), "auth"),
       Some(Json::string("Basic dXNlcjpwQHNz")),
     )
-    // live_with goes through the same path
+    // live with options goes through the same path
     let r4 = expect_ok(
-      @Http.HttpClient::live_with(verify_tls=false).get(with_creds + "#x"),
+      @Http.HttpClient::live(verify_tls=false).get(with_creds + "#x"),
     )
     assert_eq(expect_ok(r4.json()), {
       "url": "/where",
@@ -806,4 +806,57 @@ async test "Http/live wire: header_read_timeout also bounds the next head on a k
   )
   assert_true(out is Success(_))
   assert_eq(hits.val, 1)
+}
+
+///|
+async test "Http/live wire: HttpClient::live max_response_size refuses oversized responses" {
+  let client = @Http.HttpClient::live(max_response_size=8L)
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(tg => {
+      // declared too large: refused before the body is read
+      let p1 = wire_fake_server(
+        tg, "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n123456789",
+      )
+      assert_true(
+        client.get("http://127.0.0.1:\{p1}/")
+        is Failure(DecodeError(status=200, ..)),
+      )
+      // chunked body growing past the limit
+      let p2 = wire_fake_server(
+        tg, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n123456\r\n6\r\n789012\r\n0\r\n\r\n",
+      )
+      assert_true(
+        client.get("http://127.0.0.1:\{p2}/") is Failure(DecodeError(..)),
+      )
+      // within the limit
+      let p3 = wire_fake_server(
+        tg, "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n12345678",
+      )
+      let ok = expect_ok(client.get("http://127.0.0.1:\{p3}/"))
+      assert_eq(expect_ok(ok.text()), "12345678")
+      // a streamed (scoped) body fails its stream past the limit
+      let p4 = wire_fake_server(
+        tg, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n123456\r\n6\r\n789012\r\n0\r\n\r\n",
+      )
+      let scope = @Async.AsyncScope::new()
+      let streamed = expect_ok(
+        client.with_scope(scope).get("http://127.0.0.1:\{p4}/"),
+      )
+      assert_false(streamed.text() is Success(_))
+      ignore(scope.close_sequential(Succeeded, 5000))
+    })
+  })
+}
+
+///|
+async test "Http/live wire: HttpClient::live connect_timeout bounds an unreachable connect" {
+  // 192.0.2.1 (TEST-NET-1) is never routed: the connect either hangs until
+  // the timeout or fails at once without a route; both are TransportError.
+  let client = @Http.HttpClient::live(
+    connect_timeout=@Concurrent.Duration::millis(200L),
+  )
+  let t0 = @async.now()
+  let out = @async.with_timeout(20000, () => client.get("http://192.0.2.1:9/"))
+  assert_true(out is Failure(TransportError(..)))
+  assert_true(@async.now() - t0 < 10000L)
 }

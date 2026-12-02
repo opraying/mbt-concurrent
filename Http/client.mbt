@@ -508,12 +508,19 @@ fn retry_after_ms(err : HttpClientError, now_ms : Int64) -> Int64 {
 ///
 /// When the retries are exhausted on a transient response, that response is
 /// returned as a success, exactly as it would be without this transformer.
+///
+/// Only idempotent requests (see `HttpMethod::is_idempotent`) are retried: a
+/// POST or PATCH that failed part-way may already have taken effect, so
+/// sending it again could duplicate it. Pass `retry_non_idempotent=true` when
+/// the server deduplicates (e.g. idempotency keys). This is stricter than
+/// Effect's `retryTransient`, which retries every method.
 pub fn[Out] HttpClient::retry_transient(
   self : HttpClient,
   schedule : @Schedule.StepSchedule[Out, HttpClientError],
   times? : Int32,
   retry_on~ : RetryOn = ErrorsAndResponses,
   while_? : (HttpClientError) -> Bool,
+  retry_non_idempotent~ : Bool = false,
   clock? : @Async.AsyncClock,
 ) -> HttpClient {
   let policy : @Schedule.StepSchedule[Out, HttpClientError] = @Schedule.StepSchedule::from_step(() => {
@@ -535,6 +542,9 @@ pub fn[Out] HttpClient::retry_transient(
     },
   )
   self.transform((request, next) => {
+    if !retry_non_idempotent && !request.http_method.is_idempotent() {
+      return next(request)
+    }
     // last transient response, kept so it can be handed back when retries end
     let last : Ref[HttpClientResponse?] = { val: None, }
     let retryable = (err : HttpClientError) => {
@@ -591,27 +601,28 @@ pub fn[D : @Concurrent.ToDuration] HttpClient::timeout(
 ) -> HttpClient {
   let d = duration.to_duration()
   self.transform((request, next) => {
-    let timed_out : Ref[Bool] = { val: false, }
-    let out : @Concurrent.Outcome[HttpClientResponse?, HttpClientError] = @Async.race(
-      () => next(request).map(r => Some(r)),
+    // Both sides "succeed" with a tag so the race settles on whichever ends
+    // first: `race` keeps waiting after a failure, so racing the bare
+    // exchange would hold an immediate failure until the timer fired.
+    let raced : @Concurrent.Outcome[HttpClientOutcome?, HttpClientError] = @Async.race(
+      () => Success(Some(next(request))),
       () => {
         let clock = clock.unwrap_or(@Async.AsyncClock::live())
         if clock.sleep(d) {
-          timed_out.val = true
           Success(None)
         } else {
           Interrupted(UserRequested("HttpClient::timeout cancelled"))
         }
       },
     )
-    match out {
-      Success(Some(response)) => Success(response)
+    match raced {
+      Success(Some(out)) => out
       Success(None) =>
         Failure(
           TransportError(
             method_=request.http_method,
             url=request.url_string(),
-            description="timed out after \{d}",
+            description="timed out after \{d.format()}",
           ),
         )
       other => other.flat_map(_r => Interrupted(UserRequested("unreachable")))

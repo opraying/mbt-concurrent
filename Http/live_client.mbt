@@ -216,9 +216,11 @@ async fn write_live_request_body(
 ///|
 fn scoped_response_stream(
   conn : @http.ClientConnection,
+  max_response_size : Int64?,
 ) -> @Stream.Stream[Bytes, HttpBodyError] {
   @Stream.Stream::from_pull((_stream_scope, _tg) => {
     let closed : Ref[Bool] = { val: false, }
+    let received : Ref[Int64] = { val: 0L, }
     @Stream.Pull::new(async fn() {
       if closed.val {
         return End
@@ -249,7 +251,21 @@ fn scoped_response_stream(
             ),
           )
         }
-        Some(Some(chunk)) => Emit([chunk])
+        Some(Some(chunk)) => {
+          received.val = received.val + chunk.length().to_int64()
+          if max_response_size is Some(limit) && received.val > limit {
+            closed.val = true
+            conn.close()
+            return Halt(
+              @Concurrent.Cause::fail(
+                StreamError(
+                  "response body exceeds max_response_size (\{limit})",
+                ),
+              ),
+            )
+          }
+          Emit([chunk])
+        }
         Some(None) => {
           closed.val = true
           conn.close()
@@ -261,11 +277,43 @@ fn scoped_response_stream(
 }
 
 ///|
+/// Raised when a buffered response body grows past `max_response_size`.
+priv suberror LiveResponseTooLarge {
+  LiveResponseTooLarge(Int64)
+}
+
+///|
+/// Read a whole response body, failing as soon as it exceeds `limit`.
+async fn read_live_response_body(
+  conn : @http.ClientConnection,
+  limit : Int64?,
+) -> Bytes {
+  guard limit is Some(max) else { return conn.read_all() }
+  let chunks : Array[Bytes] = []
+  let mut total = 0L
+  while conn.read() is Some(chunk) {
+    total = total + chunk.length().to_int64()
+    if total > max {
+      raise LiveResponseTooLarge(max)
+    }
+    chunks.push(chunk)
+  }
+  let buf = FixedArray::make(total.to_int(), b'\x00')
+  let mut off = 0
+  for chunk in chunks {
+    buf.blit_from_bytes(off, chunk, 0, chunk.length())
+    off = off + chunk.length()
+  }
+  Bytes::from_array(buf[:])
+}
+
+///|
 async fn execute_live_connection(
   conn : @http.ClientConnection,
   request : HttpClientRequest,
   full_url : String,
   scope : @Async.AsyncScope?,
+  max_response_size : Int64?,
 ) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise {
   match write_live_request_body(conn, request, full_url) {
     Success(_) => ()
@@ -291,6 +339,23 @@ async fn execute_live_connection(
     .unwrap_or("application/octet-stream")
   let omits_body = request.http_method is Head ||
     HttpStatus::omits_body(resp_hdr.code)
+  let too_large = (limit : Int64) => {
+    HttpClientError::DecodeError(
+      method_=request.http_method,
+      url=full_url,
+      status=resp_hdr.code,
+      description="response body exceeds max_response_size (\{limit} bytes)",
+    )
+  }
+  // A declared body over the limit is refused before any of it is read.
+  if !omits_body &&
+    max_response_size is Some(limit) &&
+    resp_headers.get("content-length") is Some(raw) &&
+    parse_digits(trim_str(raw)) is Some(declared) &&
+    declared > limit {
+    conn.close()
+    return Failure(too_large(limit))
+  }
   match scope {
     None => {
       defer conn.close()
@@ -305,7 +370,10 @@ async fn execute_live_connection(
           ),
         )
       }
-      let body_opt = @async.handle_cancellation(() => conn.read_all()) catch {
+      let body_opt = @async.handle_cancellation(() => {
+        read_live_response_body(conn, max_response_size)
+      }) catch {
+        LiveResponseTooLarge(limit) => return Failure(too_large(limit))
         @io.ReaderError::_ as err =>
           return Failure(live_transport_error(request, full_url, err))
         err => return Failure(live_transport_error(request, full_url, err))
@@ -349,7 +417,7 @@ async fn execute_live_connection(
         Some(raw) => parse_digits(trim_str(raw))
         None => None
       }
-      let stream = scoped_response_stream(conn)
+      let stream = scoped_response_stream(conn, max_response_size)
       Success(
         HttpClientResponse::make(
           request,
@@ -361,14 +429,6 @@ async fn execute_live_connection(
       )
     }
   }
-}
-
-///|
-/// Request target sent on the wire: origin + path + query. The fragment is
-/// never transmitted (RFC 9110 4.2.4) and userinfo is not part of the host.
-fn live_wire_url(url : Url) -> String {
-  let path = if url.pathname == "" { "/" } else { url.pathname }
-  url.origin() + path + url.search
 }
 
 ///|
@@ -399,22 +459,61 @@ fn live_userinfo_headers(url : Url, headers : Headers) -> Headers {
 }
 
 ///|
-/// Live HTTP client backed by moonbitlang/core/async/http (works on native,
-/// wasm, and js targets). Without a scope the response body is fully buffered
-/// and the connection is closed before execute returns; with a scope the body
-/// is streamed and the connection is released when the scope closes.
+/// Transport options of a live client that only native and wasm support.
+priv struct LiveClientTransport {
+  proxy_url : String?
+  proxy_username : String?
+  proxy_password : String?
+  verify_tls : Bool
+  custom_ca_pem_path : String?
+}
+
+///|
+/// Live HTTP client backed by moonbitlang/core/async/http (native, wasm, and
+/// js). Without a scope the response body is fully buffered and the
+/// connection is closed before execute returns; with a scope the body is
+/// streamed and the connection is released when the scope closes. Every
+/// request opens its own connection (there is no connection pool).
+///
+/// - `headers`: sent with every request.
+/// - `proxy_url` (+ `proxy_username` / `proxy_password`): HTTP proxy.
+/// - `verify_tls` (default true) / `custom_ca_pem_path`: TLS certificate
+///   verification for https URLs. Proxy and TLS options are native/wasm only:
+///   on js a client using them fails every request with `TransportError`.
+/// - `connect_timeout`: bounds DNS, TCP connect, TLS handshake and sending the
+///   request head; expiry fails with `TransportError`. Use
+///   `HttpClient::timeout` to bound a whole exchange.
+/// - `max_response_size`: a response whose declared `Content-Length` exceeds
+///   it fails with `DecodeError` before its body is read; a buffered body that
+///   grows past it fails the same way, and a streamed body fails its stream.
 ///
 /// The URL fragment is never sent, and `user:password@` credentials in the
 /// URL are sent as `Authorization: Basic` (unless the request already has an
 /// `Authorization` header). Connection failures, malformed responses and body
 /// read errors map to `TransportError`; an unparsable URL or a scheme other
 /// than http/https maps to `InvalidUrlError`.
-pub fn HttpClient::live(headers? : Headers) -> HttpClient {
-  let default_headers = match headers {
+pub fn HttpClient::live(
+  headers? : Headers,
+  proxy_url? : String,
+  proxy_username? : String,
+  proxy_password? : String,
+  verify_tls~ : Bool = true,
+  custom_ca_pem_path? : String,
+  connect_timeout? : @Concurrent.Duration,
+  max_response_size? : Int64,
+) -> HttpClient {
+  let conn_headers = match headers {
     Some(h) => to_core_headers(h, omit_content_length=true)
     None => Map([])
   }
-  let client = @http.Client::Client(headers=default_headers)
+  let transport : LiveClientTransport = {
+    proxy_url,
+    proxy_username,
+    proxy_password,
+    verify_tls,
+    custom_ca_pem_path,
+  }
+  let connect_ms = duration_to_connect_ms(connect_timeout)
   HttpClient::make(async fn(request, scope) {
     let url = request.to_url() catch {
       err =>
@@ -436,6 +535,17 @@ pub fn HttpClient::live(headers? : Headers) -> HttpClient {
       )
     }
     let full_url = Url::to_string(url)
+    if live_transport_unsupported(transport) is Some(msg) {
+      return Failure(
+        TransportError(
+          method_=request.http_method,
+          url=full_url,
+          description=msg,
+        ),
+      )
+    }
+    let req_path = (if url.pathname == "" { "/" } else { url.pathname }) +
+      url.search
     let omit_cl = match request.body {
       Empty => true
       BytesBody(_, ..) => false
@@ -445,20 +555,52 @@ pub fn HttpClient::live(headers? : Headers) -> HttpClient {
       live_body_headers(request, live_userinfo_headers(url, request.headers)),
       omit_content_length=omit_cl,
     )
-    let conn_opt = @async.handle_cancellation(() => {
-      client.request_stream(
-        to_core_method(request.http_method),
-        live_wire_url(url),
-        extra_headers~,
-      )
+    // Connect and send the request head, bounded by the connect timeout.
+    let opened = @async.handle_cancellation(() => {
+      let open = async fn() {
+        let conn = live_open_connection(url.origin(), conn_headers, transport)
+        errdefer conn.close()
+        conn.request(
+          to_core_method(request.http_method),
+          req_path,
+          extra_headers~,
+        )
+        conn
+      }
+      match connect_ms {
+        None => Some(open())
+        Some(ms) => @async.with_timeout_opt(ms, open)
+      }
     }) catch {
       err => return Failure(live_transport_error(request, full_url, err))
     }
-    guard conn_opt is Some(conn) else {
-      return Interrupted(UserRequested("HttpClient::live connect cancelled"))
+    match opened {
+      None => Interrupted(UserRequested("HttpClient::live connect cancelled"))
+      Some(None) =>
+        Failure(
+          TransportError(
+            method_=request.http_method,
+            url=full_url,
+            description="connect timed out after \{connect_ms.unwrap_or(0)} ms",
+          ),
+        )
+      Some(Some(conn)) =>
+        execute_live_connection(
+          conn, request, full_url, scope, max_response_size,
+        )
     }
-    execute_live_connection(conn, request, full_url, scope)
   })
+}
+
+///|
+fn duration_to_connect_ms(d : @Concurrent.Duration?) -> Int32? {
+  guard d is Some(duration) else { return None }
+  match duration.to_millis() {
+    Some(ms) if ms <= 0L => Some(1)
+    Some(ms) if ms > 2147483647L => None
+    Some(ms) => Some(ms.to_int())
+    None => None
+  }
 }
 
 ///|
