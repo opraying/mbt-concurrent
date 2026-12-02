@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unpack a packed SDK tarball into a temporary workspace and verify a standalone
-# consumer app exercising all 23 packages via moon.work on native, wasm, and js.
+# consumer app exercising all 25 packages via moon.work on native, wasm, and js.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -84,6 +84,7 @@ import {
   "opraying/concurrent/Rpc",
   "opraying/concurrent/Protobuf",
   "opraying/concurrent/Crypto",
+  "opraying/concurrent/Mcp",
 }
 
 pkgtype(kind: "executable")
@@ -273,6 +274,12 @@ async fn main {
       ),
     )
     .has("echo")
+  let mcp_ok = @Mcp.ProtocolVersion::negotiate(
+      "2025-06-18",
+      @Mcp.ProtocolVersion::all(),
+    ) ==
+    @Mcp.ProtocolVersion::V2025_06_18 &&
+    @Mcp.McpServer::make(name="sdk", version="1").server_info().name == "sdk"
 
   // 11. Crypto (HMAC-SHA256 + XChaCha20-Poly1305 round trip on a seeded DRBG)
   let rng = @Crypto.SecureRandom::deterministic(seed=1UL)
@@ -325,7 +332,8 @@ async fn main {
       api_ok &&
       rpc_ok &&
       pb_ok &&
-      crypto_ok {
+      crypto_ok &&
+      mcp_ok {
       "ok"
     } else {
       "fail"
@@ -358,4 +366,10 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
+<<<<<<< HEAD
 echo "mbt-concurrent sdk consumer: ok (23 packages on native + wasm + js)"
+||||||| da7f6db
+echo "mbt-concurrent sdk consumer: ok (22 packages on native + wasm + js)"
+=======
+echo "mbt-concurrent sdk consumer: ok (22 packages on native + wasm + js)"
+>>>>>>> wave1/mcp

@@ -22,7 +22,8 @@
     "http-api",
     "rpc",
     "protobuf",
-    "crypto"
+    "crypto",
+    "ai"
   ],
   "nameRewrites": [
     [

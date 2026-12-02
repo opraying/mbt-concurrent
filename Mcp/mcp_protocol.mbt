@@ -1,0 +1,477 @@
+/// - **Overlay**: sum-view — MCP protocol revisions, JSON-RPC 2.0 envelopes and per-revision wire projection (Effect McpProtocol).
+
+///|
+/// A dated MCP protocol revision supported by this SDK (Effect
+/// `McpProtocol.v2024_11_05` .. `v2025_11_25`). The ordering is chronological.
+#derive(Eq, Compare, Hash, @debug.Debug)
+pub(all) enum ProtocolVersion {
+  V2024_11_05
+  V2025_03_26
+  V2025_06_18
+  V2025_11_25
+}
+
+///|
+/// The latest stateful revision (`2025-11-25`, Effect `McpSchema.protocolVersion`).
+pub fn ProtocolVersion::latest() -> ProtocolVersion {
+  V2025_11_25
+}
+
+///|
+/// Every supported revision, newest first (the server preference order).
+pub fn ProtocolVersion::all() -> Array[ProtocolVersion] {
+  [V2025_11_25, V2025_06_18, V2025_03_26, V2024_11_05]
+}
+
+///|
+/// The wire string, e.g. `"2025-11-25"`.
+pub fn ProtocolVersion::to_string(self : ProtocolVersion) -> String {
+  match self {
+    V2024_11_05 => "2024-11-05"
+    V2025_03_26 => "2025-03-26"
+    V2025_06_18 => "2025-06-18"
+    V2025_11_25 => "2025-11-25"
+  }
+}
+
+///|
+/// Render as the wire string.
+pub impl Show for ProtocolVersion with fn output(self, logger) {
+  logger.write_string(self.to_string())
+}
+
+///|
+/// Parse a wire revision string.
+pub fn ProtocolVersion::parse(s : StringView) -> ProtocolVersion? {
+  match s {
+    "2024-11-05" => Some(V2024_11_05)
+    "2025-03-26" => Some(V2025_03_26)
+    "2025-06-18" => Some(V2025_06_18)
+    "2025-11-25" => Some(V2025_11_25)
+    _ => None
+  }
+}
+
+///|
+/// Server-side negotiation (Effect `selectStatefulProtocol`): the client's
+/// requested revision when the server supports it, otherwise the server's
+/// first (preferred) revision.
+pub fn ProtocolVersion::negotiate(
+  requested : StringView,
+  supported : ArrayView[ProtocolVersion],
+) -> ProtocolVersion {
+  match ProtocolVersion::parse(requested) {
+    Some(v) if supported.contains(v) => v
+    _ =>
+      match supported {
+        [first, ..] => first
+        [] => V2025_11_25
+      }
+  }
+}
+
+///|
+/// Whether JSON-RPC batches are accepted (only `2025-03-26`).
+pub fn ProtocolVersion::accepts_batches(self : ProtocolVersion) -> Bool {
+  self is V2025_03_26
+}
+
+///|
+/// Whether streamable HTTP requires the `MCP-Protocol-Version` header
+/// (`2025-06-18` and later).
+pub fn ProtocolVersion::requires_version_header(self : ProtocolVersion) -> Bool {
+  self >= V2025_06_18
+}
+
+///|
+/// Whether `notifications/progress` may carry `message` (`2025-03-26` and later).
+pub fn ProtocolVersion::supports_progress_message(
+  self : ProtocolVersion,
+) -> Bool {
+  self >= V2025_03_26
+}
+
+///|
+/// Whether elicitation exists in this revision (`2025-06-18` and later).
+pub fn ProtocolVersion::supports_elicitation(self : ProtocolVersion) -> Bool {
+  self >= V2025_06_18
+}
+
+///|
+/// Whether tool input and execution errors are reported as `isError` tool
+/// results (`2025-11-25`) rather than JSON-RPC errors (earlier revisions).
+pub fn ProtocolVersion::tool_errors_as_results(self : ProtocolVersion) -> Bool {
+  self >= V2025_11_25
+}
+
+///|
+/// A JSON-RPC 2.0 message as used by MCP (no batches, no `null` request ids).
+#derive(Eq, @debug.Debug)
+pub(all) enum JsonRpcMessage {
+  Request(id~ : @Rpc.RequestId, method_name~ : String, params~ : Json?)
+  Notification(method_name~ : String, params~ : Json?)
+  Response(id~ : @Rpc.RequestId, result~ : Json)
+  ErrorResponse(id~ : @Rpc.RequestId?, error~ : McpError)
+}
+
+///|
+/// Encode as a JSON-RPC 2.0 object (`"jsonrpc": "2.0"`).
+pub fn JsonRpcMessage::to_json(self : JsonRpcMessage) -> Json {
+  let m : Map[String, Json] = { "jsonrpc": Json::string("2.0") }
+  match self {
+    Request(id~, method_name~, params~) => {
+      m["id"] = request_id_to_json(id)
+      m["method"] = Json::string(method_name)
+      set_json(m, "params", params)
+    }
+    Notification(method_name~, params~) => {
+      m["method"] = Json::string(method_name)
+      set_json(m, "params", params)
+    }
+    Response(id~, result~) => {
+      m["id"] = request_id_to_json(id)
+      m["result"] = result
+    }
+    ErrorResponse(id~, error~) => {
+      m["id"] = match id {
+        Some(i) => request_id_to_json(i)
+        None => Json::null()
+      }
+      m["error"] = error.to_json()
+    }
+  }
+  Json::object(m)
+}
+
+///|
+/// Decode one JSON-RPC 2.0 message. Anything that is not a well-formed request,
+/// notification or response raises `InvalidRequest("Invalid Request")`.
+pub fn JsonRpcMessage::from_json(json : Json) -> JsonRpcMessage raise McpError {
+  let invalid = McpError::invalid_request("Invalid Request")
+  guard json is Object(m) else { raise invalid }
+  // Like Effect, the "jsonrpc" member is not validated on input.
+  let params = match m.get("params") {
+    None => None
+    Some(Object(_) | Array(_) as p) => Some(p)
+    Some(_) => raise invalid
+  }
+  match m.get("method") {
+    Some(String(name)) =>
+      match m.get("id") {
+        None => Notification(method_name=name, params~)
+        Some(String(_) | Number(_, ..) as id) =>
+          Request(
+            id=request_id_from_json(id) catch { _ => raise invalid },
+            method_name=name,
+            params~,
+          )
+        Some(_) => raise invalid
+      }
+    Some(_) => raise invalid
+    None => {
+      let id = match m.get("id") {
+        Some(Null) => None
+        Some(String(_) | Number(_, ..) as id) =>
+          Some(request_id_from_json(id) catch { _ => raise invalid })
+        _ => raise invalid
+      }
+      match (m.get("result"), m.get("error")) {
+        (Some(result), None) =>
+          match id {
+            Some(id) => Response(id~, result~)
+            None => raise invalid
+          }
+        (None, Some(err)) =>
+          ErrorResponse(
+            id~,
+            error=McpError::from_json(err) catch { _ => raise invalid },
+          )
+        _ => raise invalid
+      }
+    }
+  }
+}
+
+///|
+/// Parse JSON-RPC text; malformed JSON raises `ParseError("Parse error")`.
+pub fn JsonRpcMessage::parse(
+  text : StringView,
+) -> JsonRpcMessage raise McpError {
+  let json = @json.parse(text) catch { _ => raise McpError::parse_error() }
+  JsonRpcMessage::from_json(json)
+}
+
+///|
+/// Serialize as compact JSON text.
+pub fn JsonRpcMessage::to_text(self : JsonRpcMessage) -> String {
+  self.to_json().stringify()
+}
+
+// ---------------------------------------------------------------------------
+// Per-revision projection (Effect internal/mcpProtocol/v20xx_xx_xx.ts)
+// ---------------------------------------------------------------------------
+
+///|
+fn without(json : Json, keys : ArrayView[String]) -> Json {
+  guard json is Object(m) else { return json }
+  let out : Map[String, Json] = Map([])
+  for k, v in m {
+    if !keys.contains(k) {
+      out[k] = v
+    }
+  }
+  Json::object(out)
+}
+
+///|
+fn project_implementation(info : Implementation, v : ProtocolVersion) -> Json {
+  match v {
+    V2025_11_25 => info.to_json()
+    V2025_06_18 =>
+      without(info.to_json(), ["description", "websiteUrl", "icons"])
+    _ =>
+      without(info.to_json(), ["title", "description", "websiteUrl", "icons"])
+  }
+}
+
+///|
+fn project_capabilities(caps : ServerCapabilities, v : ProtocolVersion) -> Json {
+  match v {
+    V2024_11_05 => without(caps.to_json(), ["completions"])
+    _ => caps.to_json()
+  }
+}
+
+///|
+/// Boolean property schemas become `{}` / `{ "not": {} }` for pre-June
+/// revisions (Effect `projectLegacyToolInputSchema`).
+fn project_legacy_input_schema(schema : Json) -> Json {
+  // The dated pre-June `inputSchema` is `{ type, properties?, required? }`;
+  // Effect's encoder drops every other member.
+  guard schema is Object(src) else { return schema }
+  let out : Map[String, Json] = {
+    "type": src.get("type").unwrap_or(Json::string("object")),
+  }
+  match src.get("properties") {
+    Some(Object(props)) => {
+      let out_props : Map[String, Json] = Map([])
+      for k, p in props {
+        out_props[k] = match p {
+          True => empty_object()
+          False => Json::object({ "not": empty_object() })
+          other => other
+        }
+      }
+      out["properties"] = Json::object(out_props)
+    }
+    Some(other) => out["properties"] = other
+    None => ()
+  }
+  if src.get("required") is Some(r) {
+    out["required"] = r
+  }
+  Json::object(out)
+}
+
+///|
+fn project_tool(tool : Tool, v : ProtocolVersion) -> Json {
+  match v {
+    V2024_11_05 => {
+      let m : Map[String, Json] = { "name": Json::string(tool.name) }
+      set_string(m, "description", tool.description)
+      m["inputSchema"] = project_legacy_input_schema(tool.input_schema)
+      Json::object(m)
+    }
+    V2025_03_26 => {
+      let m : Map[String, Json] = { "name": Json::string(tool.name) }
+      set_string(m, "description", tool.description)
+      m["inputSchema"] = project_legacy_input_schema(tool.input_schema)
+      if tool.title is Some(_) || tool.annotations is Some(_) {
+        let a = tool.annotations.unwrap_or(ToolAnnotations::make())
+        m["annotations"] = { ..a, title: tool.title, }.to_json()
+      }
+      Json::object(m)
+    }
+    V2025_06_18 => {
+      let output_ok = tool.output_schema is Some(Object(o)) &&
+        o.get("type") is Some(String("object"))
+      let json = without(tool.to_json(), ["icons"])
+      if output_ok {
+        json
+      } else {
+        without(json, ["outputSchema"])
+      }
+    }
+    V2025_11_25 => tool.to_json()
+  }
+}
+
+///|
+fn project_resource_contents(c : ResourceContents, v : ProtocolVersion) -> Json {
+  if v < V2025_06_18 {
+    without(c.to_json(), ["_meta"])
+  } else {
+    c.to_json()
+  }
+}
+
+///|
+fn unsupported_feature(feature : String, v : ProtocolVersion) -> McpError {
+  McpError::invalid_params("\{feature} is not supported by MCP \{v}")
+}
+
+///|
+fn project_content(
+  c : ContentBlock,
+  v : ProtocolVersion,
+) -> Json raise McpError {
+  if v >= V2025_06_18 {
+    return match c {
+      EmbeddedResource(resource~, ..) =>
+        match c.to_json() {
+          Object(m) => {
+            let out = m.copy()
+            out["resource"] = project_resource_contents(resource, v)
+            Json::object(out)
+          }
+          other => other
+        }
+      ResourceLink(r) if v < V2025_11_25 =>
+        without(ResourceLink(r).to_json(), ["icons"])
+      _ => c.to_json()
+    }
+  }
+  match c {
+    ResourceLink(_) =>
+      raise unsupported_feature("resource_link tool content", v)
+    AudioContent(..) if v == V2024_11_05 =>
+      raise unsupported_feature("audio tool content", v)
+    EmbeddedResource(resource~, annotations~, ..) => {
+      let m : Map[String, Json] = {
+        "type": Json::string("resource"),
+        "resource": project_resource_contents(resource, v),
+      }
+      set_json(m, "annotations", annotations.map(Annotations::to_json))
+      Json::object(m)
+    }
+    _ => without(c.to_json(), ["_meta"])
+  }
+}
+
+///|
+fn project_call_tool_result(
+  r : CallToolResult,
+  v : ProtocolVersion,
+) -> Json raise McpError {
+  let m : Map[String, Json] = Map([])
+  // Effect `unwrapStringStructuredContent`: a string result is mirrored as
+  // its JSON text; since no revision carries non-object structuredContent,
+  // the mirror is unquoted.
+  let blocks = match (r.structured_content, r.content) {
+    (Some(String(s) as j), [TextContent(text~, annotations~, meta~)]) if text ==
+      j.stringify() => [TextContent(text=s, annotations~, meta~)]
+    _ => r.content
+  }
+  let content = Json::array(map_array_view(blocks, c => project_content(c, v)))
+  m["content"] = content
+  if v >= V2025_06_18 && r.structured_content is Some(Object(_) as s) {
+    m["structuredContent"] = s
+  }
+  set_bool(m, "isError", r.is_error)
+  set_json(m, "_meta", r.meta)
+  Json::object(m)
+}
+
+///|
+fn[A] map_array_view(
+  xs : Array[A],
+  f : (A) -> Json raise McpError,
+) -> Array[Json] raise McpError {
+  let out = []
+  for x in xs {
+    out.push(f(x))
+  }
+  out
+}
+
+///|
+fn project_resource(r : Resource, v : ProtocolVersion) -> Json {
+  match v {
+    V2025_11_25 => r.to_json()
+    V2025_06_18 => without(r.to_json(), ["icons"])
+    _ => without(r.to_json(), ["title", "icons", "_meta"])
+  }
+}
+
+///|
+fn project_resource_template(t : ResourceTemplate, v : ProtocolVersion) -> Json {
+  match v {
+    V2025_11_25 => t.to_json()
+    V2025_06_18 => without(t.to_json(), ["icons"])
+    _ => without(t.to_json(), ["title", "icons", "_meta"])
+  }
+}
+
+///|
+fn project_prompt(p : Prompt, v : ProtocolVersion) -> Json {
+  match v {
+    V2025_11_25 => p.to_json()
+    V2025_06_18 => without(p.to_json(), ["icons"])
+    _ => {
+      let m : Map[String, Json] = { "name": Json::string(p.name) }
+      set_string(m, "description", p.description)
+      if p.arguments is Some(args) {
+        m["arguments"] = Json::array(
+          args.map(a => without(a.to_json(), ["title"])),
+        )
+      }
+      Json::object(m)
+    }
+  }
+}
+
+///|
+fn project_read_resource_result(
+  r : ReadResourceResult,
+  v : ProtocolVersion,
+) -> Json {
+  let m : Map[String, Json] = {
+    "contents": Json::array(
+      r.contents.map(c => project_resource_contents(c, v)),
+    ),
+  }
+  set_json(m, "_meta", r.meta)
+  Json::object(m)
+}
+
+///|
+fn project_get_prompt_result(
+  r : GetPromptResult,
+  v : ProtocolVersion,
+) -> Json raise McpError {
+  let m : Map[String, Json] = Map([])
+  set_string(m, "description", r.description)
+  m["messages"] = Json::array(
+    map_array_view(r.messages, msg => {
+      Json::object({
+        "role": msg.role.to_json(),
+        "content": project_content(msg.content, v),
+      })
+    }),
+  )
+  set_json(m, "_meta", r.meta)
+  Json::object(m)
+}
+
+///|
+fn project_notification(
+  n : McpNotification,
+  v : ProtocolVersion,
+) -> McpNotification? {
+  match n {
+    Progress(progress_token~, progress~, total~, message=Some(_)) if !v.supports_progress_message() =>
+      Some(Progress(progress_token~, progress~, total~, message=None))
+    ElicitationComplete(..) if v < V2025_11_25 => None
+    other => Some(other)
+  }
+}

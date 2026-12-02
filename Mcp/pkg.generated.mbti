@@ -1,0 +1,637 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Mcp"
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/aqueue",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Rpc",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+pub const CLIENT_CLOSE_TIMEOUT_MS : Int32 = 5000
+
+pub const DEFAULT_CLIENT_TIMEOUT_MS : Int32 = 60000
+
+pub const DEFAULT_MAX_MESSAGE_SIZE : Int32 = 16777216
+
+pub const HEADER_MISMATCH_ERROR_CODE : Int32 = -32020
+
+pub const INTERNAL_ERROR_CODE : Int32 = -32603
+
+pub const INTERNAL_TOOL_ERROR_MESSAGE : String = "Tool execution failed due to an internal server error."
+
+pub const INVALID_PARAMS_ERROR_CODE : Int32 = -32602
+
+pub const INVALID_REQUEST_ERROR_CODE : Int32 = -32600
+
+pub const MCP_PROTOCOL_VERSION_HEADER : String = "mcp-protocol-version"
+
+pub const MCP_SESSION_ID_HEADER : String = "mcp-session-id"
+
+pub const METHOD_NOT_FOUND_ERROR_CODE : Int32 = -32601
+
+pub const PARSE_ERROR_CODE : Int32 = -32700
+
+pub const RESOURCE_NOT_FOUND_ERROR_CODE : Int32 = -32002
+
+pub const UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE : Int32 = -32022
+
+pub fn random_uuid_v4() -> String
+
+pub fn[A] tool_json_schema(@Schema.Schema[A]) -> @json.Json
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ElicitationError {
+  ElicitationDeclined(cause~ : String?)
+  ElicitationCancelled
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror McpClientError {
+  McpClientError(reason~ : McpClientErrorReason)
+}
+pub fn McpClientError::make(McpClientErrorReason) -> Self
+pub fn McpClientError::message(Self) -> String
+pub fn McpClientError::reason(Self) -> McpClientErrorReason
+pub impl Show for McpClientError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror McpError {
+  ParseError(message~ : String, data~ : @json.Json?)
+  InvalidRequest(message~ : String, data~ : @json.Json?)
+  MethodNotFound(message~ : String, data~ : @json.Json?)
+  InvalidParams(message~ : String, data~ : @json.Json?)
+  InternalError(message~ : String, data~ : @json.Json?)
+  McpErrorBase(code~ : Int32, message~ : String, data~ : @json.Json?)
+}
+pub fn McpError::code(Self) -> Int32
+pub fn McpError::data(Self) -> @json.Json?
+pub fn McpError::from_json(@json.Json) -> Self raise Self
+pub fn McpError::internal_error(String, data? : @json.Json) -> Self
+pub fn McpError::invalid_params(String, data? : @json.Json) -> Self
+pub fn McpError::invalid_request(String, data? : @json.Json) -> Self
+pub fn McpError::make(Int32, String, data? : @json.Json) -> Self
+pub fn McpError::message(Self) -> String
+pub fn McpError::method_not_found(String, data? : @json.Json) -> Self
+pub fn McpError::parse_error(message? : String, data? : @json.Json) -> Self
+pub fn McpError::to_json(Self) -> @json.Json
+pub impl Show for McpError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror McpReverseOperationUnsupported {
+  McpReverseOperationUnsupported(operation~ : String, protocol_version~ : String, reason~ : String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror McpToolFailure {
+  McpToolFailure(message~ : String, payload~ : @json.Json?)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Annotations {
+  audience : Array[Role]?
+  priority : Double?
+  last_modified : String?
+}
+pub fn Annotations::from_json(@json.Json) -> Self raise McpError
+pub fn Annotations::make(audience? : ArrayView[Role], priority? : Double, last_modified? : String) -> Self
+pub fn Annotations::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CallToolResult {
+  content : Array[ContentBlock]
+  structured_content : @json.Json?
+  is_error : Bool?
+  meta : @json.Json?
+}
+pub fn CallToolResult::from_json(@json.Json) -> Self raise McpError
+pub fn CallToolResult::make(ArrayView[ContentBlock], structured_content? : @json.Json, is_error? : Bool, meta? : @json.Json) -> Self
+pub fn CallToolResult::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ClientCapabilities {
+  roots : Bool
+  roots_list_changed : Bool
+  sampling : SamplingCapability?
+  elicitation : ElicitationCapability?
+  experimental : @json.Json?
+}
+pub fn ClientCapabilities::from_json(@json.Json) -> Self raise McpError
+pub fn ClientCapabilities::make(roots? : Bool, roots_list_changed? : Bool, sampling? : SamplingCapability, elicitation? : ElicitationCapability, experimental? : @json.Json) -> Self
+pub fn ClientCapabilities::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CompleteResult {
+  values : Array[String]
+  total : Int32?
+  has_more : Bool?
+}
+pub fn CompleteResult::from_json(@json.Json) -> Self raise McpError
+pub fn CompleteResult::make(ArrayView[String], total? : Int32, has_more? : Bool) -> Self
+pub fn CompleteResult::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CompletionReference {
+  PromptReference(name~ : String, title~ : String?)
+  ResourceTemplateReference(uri~ : String)
+}
+pub fn CompletionReference::from_json(@json.Json) -> Self raise McpError
+pub fn CompletionReference::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ContentBlock {
+  TextContent(text~ : String, annotations~ : Annotations?, meta~ : @json.Json?)
+  ImageContent(data~ : String, mime_type~ : String, annotations~ : Annotations?, meta~ : @json.Json?)
+  AudioContent(data~ : String, mime_type~ : String, annotations~ : Annotations?, meta~ : @json.Json?)
+  EmbeddedResource(resource~ : ResourceContents, annotations~ : Annotations?, meta~ : @json.Json?)
+  ResourceLink(Resource)
+  ToolUseContent(id~ : String, name~ : String, input~ : @json.Json, meta~ : @json.Json?)
+  ToolResultContent(tool_use_id~ : String, content~ : Array[ContentBlock], structured_content~ : @json.Json?, is_error~ : Bool?, meta~ : @json.Json?)
+}
+pub fn ContentBlock::audio(BytesView, String) -> Self
+pub fn ContentBlock::from_json(@json.Json) -> Self raise McpError
+pub fn ContentBlock::image(BytesView, String) -> Self
+pub fn ContentBlock::text(String) -> Self
+pub fn ContentBlock::to_json(Self) -> @json.Json
+pub fn ContentBlock::type_name(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CreateMessageRequest {
+  messages : Array[SamplingMessage]
+  model_preferences : ModelPreferences?
+  system_prompt : String?
+  include_context : String?
+  temperature : Double?
+  max_tokens : Int32
+  stop_sequences : Array[String]?
+  metadata : @json.Json?
+  tools : Array[Tool]?
+  tool_choice : @json.Json?
+}
+pub fn CreateMessageRequest::from_json(@json.Json) -> Self raise McpError
+pub fn CreateMessageRequest::make(ArrayView[SamplingMessage], Int32, model_preferences? : ModelPreferences, system_prompt? : String, include_context? : String, temperature? : Double, stop_sequences? : ArrayView[String], metadata? : @json.Json, tools? : ArrayView[Tool], tool_choice? : @json.Json) -> Self
+pub fn CreateMessageRequest::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CreateMessageResult {
+  role : Role
+  content : Array[ContentBlock]
+  model : String
+  stop_reason : String?
+  meta : @json.Json?
+}
+pub fn CreateMessageResult::from_json(@json.Json) -> Self raise McpError
+pub fn CreateMessageResult::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ElicitRequest {
+  FormElicitation(message~ : String, requested_schema~ : @json.Json)
+  UrlElicitation(message~ : String, url~ : String, elicitation_id~ : String)
+}
+pub fn ElicitRequest::from_json(@json.Json) -> Self raise McpError
+pub fn ElicitRequest::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ElicitResult {
+  ElicitAccept(@json.Json?)
+  ElicitDecline
+  ElicitCancel
+}
+pub fn ElicitResult::from_json(@json.Json) -> Self raise McpError
+pub fn ElicitResult::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ElicitationCapability {
+  form : Bool
+  url : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GetPromptResult {
+  description : String?
+  messages : Array[PromptMessage]
+  meta : @json.Json?
+}
+pub fn GetPromptResult::from_json(@json.Json) -> Self raise McpError
+pub fn GetPromptResult::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Icon {
+  src : String
+  mime_type : String?
+  sizes : Array[String]?
+  theme : String?
+}
+pub fn Icon::from_json(@json.Json) -> Self raise McpError
+pub fn Icon::make(String, mime_type? : String, sizes? : ArrayView[String], theme? : String) -> Self
+pub fn Icon::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Implementation {
+  name : String
+  version : String
+  title : String?
+  description : String?
+  website_url : String?
+  icons : Array[Icon]?
+}
+pub fn Implementation::from_json(@json.Json) -> Self raise McpError
+pub fn Implementation::make(String, String, title? : String, description? : String, website_url? : String, icons? : ArrayView[Icon]) -> Self
+pub fn Implementation::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InitializeRequest {
+  protocol_version : String
+  capabilities : ClientCapabilities
+  client_info : Implementation
+}
+pub fn InitializeRequest::from_json(@json.Json) -> Self raise McpError
+pub fn InitializeRequest::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InitializeResult {
+  protocol_version : String
+  capabilities : ServerCapabilities
+  server_info : Implementation
+  instructions : String?
+}
+pub fn InitializeResult::from_json(@json.Json) -> Self raise McpError
+pub fn InitializeResult::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum JsonRpcMessage {
+  Request(id~ : @Rpc.RequestId, method_name~ : String, params~ : @json.Json?)
+  Notification(method_name~ : String, params~ : @json.Json?)
+  Response(id~ : @Rpc.RequestId, result~ : @json.Json)
+  ErrorResponse(id~ : @Rpc.RequestId?, error~ : McpError)
+}
+pub fn JsonRpcMessage::from_json(@json.Json) -> Self raise McpError
+pub fn JsonRpcMessage::parse(StringView) -> Self raise McpError
+pub fn JsonRpcMessage::to_json(Self) -> @json.Json
+pub fn JsonRpcMessage::to_text(Self) -> String
+
+#derive(Compare, Eq, @debug.Debug)
+pub(all) enum LoggingLevel {
+  Debug
+  Info
+  Notice
+  Warning
+  Error
+  Critical
+  Alert
+  Emergency
+}
+pub fn LoggingLevel::from_json(@json.Json) -> Self raise McpError
+pub fn LoggingLevel::parse(StringView) -> Self?
+pub fn LoggingLevel::to_json(Self) -> @json.Json
+pub fn LoggingLevel::to_string(Self) -> String
+
+pub struct McpClient {
+  // private fields
+}
+pub async fn McpClient::call_tool(Self, String, arguments? : @json.Json, meta? : @json.Json, timeout_ms? : Int32) -> CallToolResult raise McpClientError
+pub async fn[A] McpClient::call_tool_schema(Self, String, @Schema.Schema[A], arguments? : @json.Json, meta? : @json.Json, timeout_ms? : Int32) -> A raise McpClientError
+pub fn McpClient::capabilities(Self) -> ServerCapabilities
+pub async fn McpClient::close(Self) -> Unit noraise
+pub async fn McpClient::complete(Self, CompletionReference, String, String, context? : ArrayView[(String, String)], timeout_ms? : Int32) -> CompleteResult raise McpClientError
+pub async fn McpClient::get_prompt(Self, String, arguments? : ArrayView[(String, String)], timeout_ms? : Int32) -> GetPromptResult raise McpClientError
+pub async fn McpClient::http(@async.TaskGroup, String, http_client? : @Http.HttpClient, headers? : ArrayView[(String, String)], protocol_version? : ProtocolVersion, client_info? : Implementation, capabilities? : ClientCapabilities, handlers? : McpClientHandlers, timeout_ms? : Int32, max_message_size? : Int32) -> Self raise McpClientError
+pub fn McpClient::instructions(Self) -> String?
+pub fn McpClient::layer_http(@async.TaskGroup, String, protocol_version? : ProtocolVersion, client_info? : Implementation, handlers? : McpClientHandlers, timeout_ms? : Int32) -> @Layer.Layer[McpClientError]
+pub fn McpClient::layer_stdio(@async.TaskGroup, @Platform.ChildProcess, protocol_version? : ProtocolVersion, client_info? : Implementation, handlers? : McpClientHandlers, timeout_ms? : Int32) -> @Layer.Layer[McpClientError]
+pub async fn McpClient::list_prompts(Self, timeout_ms? : Int32, max_pages? : Int32, max_items? : Int32) -> Array[Prompt] raise McpClientError
+pub async fn McpClient::list_resource_templates(Self, timeout_ms? : Int32, max_pages? : Int32, max_items? : Int32) -> Array[ResourceTemplate] raise McpClientError
+pub async fn McpClient::list_resources(Self, timeout_ms? : Int32, max_pages? : Int32, max_items? : Int32) -> Array[Resource] raise McpClientError
+pub async fn McpClient::list_tools(Self, timeout_ms? : Int32, max_pages? : Int32, max_items? : Int32) -> Array[Tool] raise McpClientError
+pub async fn[E, E2] McpClient::ndjson(@async.TaskGroup, @Stream.Stream[Bytes, E], @Stream.Sink[Unit, Bytes, E2], protocol_version? : ProtocolVersion, client_info? : Implementation, capabilities? : ClientCapabilities, handlers? : McpClientHandlers, timeout_ms? : Int32, max_message_size? : Int32, on_close? : async () -> Unit) -> Self raise McpClientError
+pub fn McpClient::notifications(Self) -> @aqueue.Queue[McpNotification]
+pub async fn McpClient::notify_roots_list_changed(Self) -> Unit raise McpClientError
+pub async fn McpClient::ping(Self, timeout_ms? : Int32) -> Unit raise McpClientError
+pub fn McpClient::protocol_version(Self) -> ProtocolVersion
+pub async fn McpClient::read_resource(Self, String, timeout_ms? : Int32) -> ReadResourceResult raise McpClientError
+pub fn McpClient::server_info(Self) -> Implementation?
+pub async fn McpClient::set_level(Self, LoggingLevel, timeout_ms? : Int32) -> Unit raise McpClientError
+pub async fn McpClient::stdio(@async.TaskGroup, @Async.AsyncScope, @Platform.ChildProcess, spawner? : @Platform.ChildProcessSpawner, protocol_version? : ProtocolVersion, client_info? : Implementation, capabilities? : ClientCapabilities, handlers? : McpClientHandlers, timeout_ms? : Int32, max_message_size? : Int32) -> Self raise McpClientError
+pub async fn McpClient::subscribe(Self, String, timeout_ms? : Int32) -> Unit raise McpClientError
+pub fn McpClient::tag() -> @Layer.ServiceTag[Self]
+pub async fn McpClient::unsubscribe(Self, String, timeout_ms? : Int32) -> Unit raise McpClientError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum McpClientErrorReason {
+  TransportError(description~ : String?)
+  ProtocolError(code~ : Int32?, data~ : @json.Json?, description~ : String?)
+  HttpError(status~ : Int32, code~ : Int32?, data~ : @json.Json?, description~ : String?, www_authenticate~ : String?, retry_after~ : String?)
+  UnsupportedError(description~ : String)
+  ClosedError(session_expired~ : Bool, description~ : String?)
+  TimeoutError(operation~ : String)
+  LimitError(description~ : String)
+  ConfigurationError(description~ : String)
+  ValidationError(description~ : String)
+  ToolError(result~ : CallToolResult)
+}
+pub fn McpClientErrorReason::message(Self) -> String
+
+pub(all) struct McpClientHandlers {
+  sampling : (async (CreateMessageRequest) -> CreateMessageResult)?
+  roots : (async () -> Array[Root])?
+  elicitation : (async (ElicitRequest) -> ElicitResult)?
+  on_notification : ((McpNotification) -> Unit)?
+}
+pub fn McpClientHandlers::make(sampling? : async (CreateMessageRequest) -> CreateMessageResult, roots? : async () -> Array[Root], elicitation? : async (ElicitRequest) -> ElicitResult, on_notification? : (McpNotification) -> Unit) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum McpNotification {
+  Initialized
+  Cancelled(request_id~ : @Rpc.RequestId, reason~ : String?)
+  Progress(progress_token~ : @json.Json, progress~ : Double, total~ : Double?, message~ : String?)
+  LoggingMessage(level~ : LoggingLevel, logger~ : String?, data~ : @json.Json)
+  ResourceUpdated(uri~ : String)
+  ResourceListChanged
+  ToolListChanged
+  PromptListChanged
+  RootsListChanged
+  ElicitationComplete(elicitation_id~ : String)
+  Custom(method_name~ : String, params~ : @json.Json?)
+}
+pub fn McpNotification::from_message(String, @json.Json?) -> Self raise McpError
+pub fn McpNotification::method_name(Self) -> String
+pub fn McpNotification::params(Self) -> @json.Json?
+
+pub struct McpServer {
+  // private fields
+}
+pub fn McpServer::capabilities(Self, http? : Bool) -> ServerCapabilities
+pub fn McpServer::http_router(Self, @async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, session_id_generator? : () -> String) -> @Http.HttpRouter
+pub fn[E] McpServer::layer(name~ : String, version~ : String, title? : String, description? : String, website_url? : String, icons? : ArrayView[Icon], instructions? : String, protocols? : ArrayView[ProtocolVersion], log_level? : LoggingLevel) -> @Layer.Layer[E]
+pub fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool) -> @Layer.Layer[E]
+pub fn[E] McpServer::layer_stdio(@async.TaskGroup, stdio? : @Platform.Stdio) -> @Layer.Layer[E]
+pub fn McpServer::log(Self, LoggingLevel, @json.Json, logger? : String) -> Unit
+pub fn McpServer::make(name~ : String, version~ : String, title? : String, description? : String, website_url? : String, icons? : ArrayView[Icon], instructions? : String, protocols? : ArrayView[ProtocolVersion], log_level? : LoggingLevel) -> Self
+pub fn McpServer::notify(Self, McpNotification) -> Unit
+pub fn McpServer::notify_resource_updated(Self, String) -> Unit
+pub fn[E] McpServer::prompt(Prompt, content~ : async (Map[String, String], McpServerContext) -> PromptContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> @Layer.Layer[E]
+pub fn McpServer::protocols(Self) -> Array[ProtocolVersion]
+pub fn McpServer::register_prompt(Self, Prompt, content~ : async (Map[String, String], McpServerContext) -> PromptContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> Unit
+pub fn McpServer::register_resource(Self, Resource, content~ : async (McpServerContext) -> ResourceContent) -> Unit
+pub fn McpServer::register_resource_template(Self, ResourceTemplate, content~ : async (String, Map[String, String], McpServerContext) -> ResourceContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> Unit
+pub fn McpServer::register_tool(Self, McpTool) -> Unit
+pub fn McpServer::register_toolkit(Self, McpToolkit) -> Unit
+pub fn McpServer::remove_tool(Self, String) -> Bool
+pub fn[E] McpServer::resource(Resource, content~ : async (McpServerContext) -> ResourceContent) -> @Layer.Layer[E]
+pub fn[E] McpServer::resource_template(ResourceTemplate, content~ : async (String, Map[String, String], McpServerContext) -> ResourceContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> @Layer.Layer[E]
+pub async fn McpServer::run_stdio(Self, stdio? : @Platform.Stdio, max_message_size? : Int32) -> Unit
+pub async fn[E, E2] McpServer::serve_ndjson(Self, @Stream.Stream[Bytes, E], @Stream.Sink[Unit, Bytes, E2], max_message_size? : Int32) -> Unit
+pub fn McpServer::server_info(Self) -> Implementation
+pub fn McpServer::session_count(Self) -> Int32
+pub fn McpServer::tag() -> @Layer.ServiceTag[Self]
+pub fn[E] McpServer::toolkit(McpToolkit) -> @Layer.Layer[E]
+
+pub struct McpServerContext {
+  // private fields
+}
+pub fn McpServerContext::client_capabilities(Self) -> ClientCapabilities
+pub fn McpServerContext::client_info(Self) -> Implementation?
+pub async fn McpServerContext::create_message(Self, CreateMessageRequest) -> CreateMessageResult
+pub async fn[A] McpServerContext::elicit(Self, String, @Schema.Schema[A]) -> A
+pub async fn McpServerContext::elicit_request(Self, ElicitRequest) -> ElicitResult
+pub async fn McpServerContext::list_roots(Self) -> Array[Root]
+pub fn McpServerContext::log(Self, LoggingLevel, @json.Json, logger? : String) -> Unit
+pub async fn McpServerContext::ping(Self) -> Unit
+pub fn McpServerContext::progress(Self, Double, total? : Double, message? : String) -> Unit
+pub fn McpServerContext::protocol_version(Self) -> ProtocolVersion
+pub fn McpServerContext::request_id(Self) -> @Rpc.RequestId?
+pub fn McpServerContext::request_meta(Self) -> @json.Json?
+pub fn McpServerContext::session_id(Self) -> String?
+
+pub(all) struct McpTest {
+}
+pub async fn McpTest::make_client(@async.TaskGroup, McpServer, protocol_version? : ProtocolVersion, client_info? : Implementation, capabilities? : ClientCapabilities, handlers? : McpClientHandlers, timeout_ms? : Int32) -> McpClient raise McpClientError
+pub async fn McpTest::make_http_client(@async.TaskGroup, McpServer, path? : String, protocol_version? : ProtocolVersion, client_info? : Implementation, capabilities? : ClientCapabilities, handlers? : McpClientHandlers, allow_session_termination? : Bool, timeout_ms? : Int32) -> McpClient raise McpClientError
+
+pub struct McpTool {
+  // private fields
+}
+pub fn McpTool::descriptor(Self) -> Tool
+pub fn[P, S] McpTool::make(String, parameters~ : @Schema.Schema[P], success~ : @Schema.Schema[S], handler~ : async (P, McpServerContext) -> S, title? : String, description? : String, read_only? : Bool, destructive? : Bool, idempotent? : Bool, open_world? : Bool, icons? : ArrayView[Icon], meta? : @json.Json) -> Self raise McpError
+pub fn McpTool::make_raw(Tool, handler~ : async (@json.Json, McpServerContext) -> CallToolResult) -> Self raise McpError
+pub fn McpTool::name(Self) -> String
+
+pub struct McpToolkit {
+  // private fields
+}
+pub fn McpToolkit::make(ArrayView[McpTool]) -> Self
+pub fn McpToolkit::merge(Self, Self) -> Self
+pub fn McpToolkit::tools(Self) -> Array[McpTool]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ModelPreferences {
+  hints : Array[String]?
+  cost_priority : Double?
+  speed_priority : Double?
+  intelligence_priority : Double?
+}
+pub fn ModelPreferences::from_json(@json.Json) -> Self raise McpError
+pub fn ModelPreferences::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Prompt {
+  name : String
+  title : String?
+  description : String?
+  arguments : Array[PromptArgument]?
+  icons : Array[Icon]?
+  meta : @json.Json?
+}
+pub fn Prompt::from_json(@json.Json) -> Self raise McpError
+pub fn Prompt::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PromptArgument {
+  name : String
+  title : String?
+  description : String?
+  required : Bool?
+}
+pub fn PromptArgument::from_json(@json.Json) -> Self raise McpError
+pub fn PromptArgument::make(String, title? : String, description? : String, required? : Bool) -> Self
+pub fn PromptArgument::to_json(Self) -> @json.Json
+
+pub(all) enum PromptContent {
+  PromptText(String)
+  PromptMessages(Array[PromptMessage])
+  PromptResult(GetPromptResult)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PromptMessage {
+  role : Role
+  content : ContentBlock
+}
+pub fn PromptMessage::assistant_text(String) -> Self
+pub fn PromptMessage::from_json(@json.Json) -> Self raise McpError
+pub fn PromptMessage::to_json(Self) -> @json.Json
+pub fn PromptMessage::user_text(String) -> Self
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum ProtocolVersion {
+  V2024_11_05
+  V2025_03_26
+  V2025_06_18
+  V2025_11_25
+}
+pub fn ProtocolVersion::accepts_batches(Self) -> Bool
+pub fn ProtocolVersion::all() -> Array[Self]
+pub fn ProtocolVersion::latest() -> Self
+pub fn ProtocolVersion::negotiate(StringView, ArrayView[Self]) -> Self
+pub fn ProtocolVersion::parse(StringView) -> Self?
+pub fn ProtocolVersion::requires_version_header(Self) -> Bool
+pub fn ProtocolVersion::supports_elicitation(Self) -> Bool
+pub fn ProtocolVersion::supports_progress_message(Self) -> Bool
+pub fn ProtocolVersion::to_string(Self) -> String
+pub fn ProtocolVersion::tool_errors_as_results(Self) -> Bool
+pub impl Show for ProtocolVersion
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ReadResourceResult {
+  contents : Array[ResourceContents]
+  meta : @json.Json?
+}
+pub fn ReadResourceResult::from_json(@json.Json) -> Self raise McpError
+pub fn ReadResourceResult::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Resource {
+  uri : String
+  name : String
+  title : String?
+  description : String?
+  mime_type : String?
+  size : Int64?
+  annotations : Annotations?
+  icons : Array[Icon]?
+  meta : @json.Json?
+}
+pub fn Resource::from_json(@json.Json) -> Self raise McpError
+pub fn Resource::make(String, String, title? : String, description? : String, mime_type? : String, size? : Int64, annotations? : Annotations, icons? : ArrayView[Icon], meta? : @json.Json) -> Self
+pub fn Resource::to_json(Self) -> @json.Json
+
+pub(all) enum ResourceContent {
+  ResourceText(String)
+  ResourceBytes(Bytes)
+  ResourceResult(ReadResourceResult)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ResourceContents {
+  TextResourceContents(uri~ : String, mime_type~ : String?, text~ : String, meta~ : @json.Json?)
+  BlobResourceContents(uri~ : String, mime_type~ : String?, blob~ : String, meta~ : @json.Json?)
+}
+pub fn ResourceContents::blob(String, BytesView, mime_type? : String) -> Self
+pub fn ResourceContents::from_json(@json.Json) -> Self raise McpError
+pub fn ResourceContents::text(String, String, mime_type? : String) -> Self
+pub fn ResourceContents::to_json(Self) -> @json.Json
+pub fn ResourceContents::uri(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ResourceTemplate {
+  uri_template : String
+  name : String
+  title : String?
+  description : String?
+  mime_type : String?
+  annotations : Annotations?
+  icons : Array[Icon]?
+  meta : @json.Json?
+}
+pub fn ResourceTemplate::from_json(@json.Json) -> Self raise McpError
+pub fn ResourceTemplate::make(String, String, title? : String, description? : String, mime_type? : String, annotations? : Annotations, icons? : ArrayView[Icon], meta? : @json.Json) -> Self
+pub fn ResourceTemplate::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Role {
+  User
+  Assistant
+}
+pub fn Role::from_json(@json.Json) -> Self raise McpError
+pub fn Role::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Root {
+  uri : String
+  name : String?
+  meta : @json.Json?
+}
+pub fn Root::from_json(@json.Json) -> Self raise McpError
+pub fn Root::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SamplingCapability {
+  context : Bool
+  tools : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SamplingMessage {
+  role : Role
+  content : Array[ContentBlock]
+  meta : @json.Json?
+}
+pub fn SamplingMessage::from_json(@json.Json) -> Self raise McpError
+pub fn SamplingMessage::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ServerCapabilities {
+  logging : Bool
+  completions : Bool
+  prompts : Bool
+  prompts_list_changed : Bool
+  resources : Bool
+  resources_subscribe : Bool
+  resources_list_changed : Bool
+  tools : Bool
+  tools_list_changed : Bool
+  experimental : @json.Json?
+}
+pub fn ServerCapabilities::from_json(@json.Json) -> Self raise McpError
+pub fn ServerCapabilities::make(logging? : Bool, completions? : Bool, prompts? : Bool, prompts_list_changed? : Bool, resources? : Bool, resources_subscribe? : Bool, resources_list_changed? : Bool, tools? : Bool, tools_list_changed? : Bool, experimental? : @json.Json) -> Self
+pub fn ServerCapabilities::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Tool {
+  name : String
+  title : String?
+  description : String?
+  input_schema : @json.Json
+  output_schema : @json.Json?
+  annotations : ToolAnnotations?
+  icons : Array[Icon]?
+  meta : @json.Json?
+}
+pub fn Tool::from_json(@json.Json) -> Self raise McpError
+pub fn Tool::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ToolAnnotations {
+  title : String?
+  read_only_hint : Bool?
+  destructive_hint : Bool?
+  idempotent_hint : Bool?
+  open_world_hint : Bool?
+}
+pub fn ToolAnnotations::from_json(@json.Json) -> Self raise McpError
+pub fn ToolAnnotations::make(title? : String, read_only_hint? : Bool, destructive_hint? : Bool, idempotent_hint? : Bool, open_world_hint? : Bool) -> Self
+pub fn ToolAnnotations::to_json(Self) -> @json.Json
+
+// Type aliases
+
+// Traits
