@@ -2,6 +2,7 @@
 package "opraying/concurrent/Net"
 
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/bigint",
   "moonbitlang/core/debug",
   "opraying/concurrent/Async",
@@ -11,6 +12,8 @@ import {
 }
 
 // Values
+pub const WS_DEFAULT_MAX_FRAME_SIZE : Int32 = 16777216
+
 pub const WS_DEFAULT_MAX_MESSAGE_SIZE : Int32 = 16777216
 
 pub fn compare_ip(IpAddress, IpAddress) -> Int32
@@ -220,6 +223,18 @@ pub(all) suberror SocketServerError {
 }
 pub fn SocketServerError::message(Self) -> String
 pub impl Show for SocketServerError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror WebSocketHandshakeError {
+  WebSocketHandshakeError(status~ : Int32, reason~ : String, headers~ : Array[(String, String)])
+}
+pub impl Show for WebSocketHandshakeError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror WebSocketProtocolError {
+  WebSocketProtocolError(code~ : Int32, reason~ : String)
+}
+pub impl Show for WebSocketProtocolError
 
 // Types and methods
 pub struct AddressResolver {
@@ -922,15 +937,58 @@ pub struct WebSocketConn {
 }
 pub fn WebSocketConn::close(Self) -> Unit
 pub async fn WebSocketConn::connect(String, headers? : ArrayView[(String, String)], scope? : @Async.AsyncScope, max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Concurrent.Outcome[Self, SocketError] noraise
+pub fn WebSocketConn::from_socket(Socket, @async.TaskGroup, role? : WebSocketRole, options? : WebSocketOptions, protocol? : String) -> Self
 pub fn WebSocketConn::is_closed(Self) -> Bool
+pub fn WebSocketConn::make_channel(String, headers? : ArrayView[(String, String)], max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit]
 pub fn WebSocketConn::pair(capacity? : Int32) -> (Self, Self)
 pub async fn WebSocketConn::ping(Self, payload? : BytesView) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub fn WebSocketConn::protocol(Self) -> String?
 pub async fn WebSocketConn::recv(Self) -> @Concurrent.Outcome[WebSocketMessage?, SocketError] noraise
 pub async fn WebSocketConn::send_bytes(Self, BytesView) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub async fn WebSocketConn::send_close(Self, code? : Int32, reason? : String) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub async fn WebSocketConn::send_text(Self, StringView) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub fn WebSocketConn::to_socket(Self) -> Socket
 pub async fn[A] WebSocketConn::with_connect(String, async (Self) -> @Concurrent.Outcome[A, SocketError], headers? : ArrayView[(String, String)], max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust, close_timeout? : @Concurrent.Duration, keepalive_interval? : @Concurrent.Duration) -> @Concurrent.Outcome[A, SocketError] noraise
+pub async fn[A] WebSocketConn::with_socket(Socket, async (Self) -> @Concurrent.Outcome[A, SocketError], role? : WebSocketRole, options? : WebSocketOptions) -> @Concurrent.Outcome[A, SocketError] noraise
+
+pub struct WebSocketDecoder {
+  // private fields
+}
+pub fn WebSocketDecoder::buffered(Self) -> Int32
+pub fn WebSocketDecoder::feed(Self, BytesView) -> Unit
+pub fn WebSocketDecoder::is_closed(Self) -> Bool
+pub fn WebSocketDecoder::is_valid_utf8(BytesView) -> Bool
+pub fn WebSocketDecoder::new(role~ : WebSocketRole, max_frame_size? : Int32?, max_message_size? : Int32?) -> Self
+pub fn WebSocketDecoder::next(Self) -> WebSocketEvent? raise WebSocketProtocolError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WebSocketEvent {
+  Message(WebSocketMessage)
+  Ping(Bytes)
+  Pong(Bytes)
+  Close(code~ : Int32?, reason~ : String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WebSocketFrame {
+  fin : Bool
+  rsv : Int32
+  opcode : WebSocketOpcode
+  payload : Bytes
+}
+pub fn WebSocketFrame::close(code? : Int32, reason? : String) -> Self
+pub fn WebSocketFrame::encode(Self, mask_key? : Bytes) -> Bytes
+pub fn WebSocketFrame::new(WebSocketOpcode, BytesView, fin? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WebSocketHandshake {
+  accept : String
+  protocol : String?
+}
+pub fn WebSocketHandshake::accept_key(StringView) -> String
+pub fn WebSocketHandshake::response_headers(Self) -> Array[(String, String)]
+pub fn WebSocketHandshake::same_origin(String?, String?) -> Bool
+pub fn WebSocketHandshake::validate(StringView, ArrayView[(String, String)], protocols? : ArrayView[String], check_origin? : (String?) -> Bool) -> Self raise WebSocketHandshakeError
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WebSocketMessage {
@@ -939,6 +997,35 @@ pub(all) enum WebSocketMessage {
 }
 pub fn WebSocketMessage::output(Self, &Logger) -> Unit
 pub impl Show for WebSocketMessage
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WebSocketOpcode {
+  Continuation
+  Text
+  Binary
+  Close
+  Ping
+  Pong
+}
+pub fn WebSocketOpcode::from_int(Int32) -> Self?
+pub fn WebSocketOpcode::is_control(Self) -> Bool
+pub fn WebSocketOpcode::to_int(Self) -> Int32
+
+pub struct WebSocketOptions {
+  max_frame_size : Int32?
+  max_message_size : Int32?
+  keepalive_interval : @Concurrent.Duration?
+  idle_timeout : @Concurrent.Duration?
+  close_timeout : @Concurrent.Duration
+  clock : @Async.AsyncClock
+}
+pub fn WebSocketOptions::new(max_frame_size? : Int32?, max_message_size? : Int32?, keepalive_interval? : @Concurrent.Duration?, idle_timeout? : @Concurrent.Duration?, close_timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WebSocketRole {
+  Client
+  Server
+}
 
 // Type aliases
 

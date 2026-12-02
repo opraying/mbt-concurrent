@@ -80,18 +80,23 @@
     },
     "socket/Socket": {
       "targets": [
-        "Net.Socket"
+        "Net.Socket",
+        "Net.WebSocketConn"
       ],
       "na": [
         "isCloseEvent",
         "isSocketError",
         "fromTransformStream",
         "layerWebSocketConstructorGlobal",
-        "makeWebSocket",
-        "fromWebSocket",
-        "makeWebSocketChannel",
         "layerWebSocket"
-      ]
+      ],
+      "naReasons": {
+        "isCloseEvent": "static typing: close codes are SocketError::CloseError / WebSocketEvent::Close values",
+        "isSocketError": "static typing: SocketError is a suberror type",
+        "fromTransformStream": "Web Streams API (browser/Deno) has no MoonBit counterpart",
+        "layerWebSocketConstructorGlobal": "no global WebSocket constructor service: WebSocketConn::connect opens the RFC 6455 client directly",
+        "layerWebSocket": "layers are built from an opened socket: Socket::layer(conn.to_socket())"
+      }
     },
     "socket/SocketServer": {
       "targets": [
@@ -117,6 +122,9 @@
     "net/NetAddress.formatHost": "@Net.InetAddress::format_host",
     "net/NetAddress.formatNativeHost": "@Net.InetAddress::format_native_host",
     "socket/Socket.readerBytes": "@Net.Socket::read",
-    "socket/Socket.readerString": "@Net.Socket::read_string"
+    "socket/Socket.readerString": "@Net.Socket::read_string",
+    "socket/Socket.makeWebSocket": "@Net.WebSocketConn::connect",
+    "socket/Socket.fromWebSocket": "@Net.WebSocketConn::to_socket",
+    "socket/Socket.makeWebSocketChannel": "@Net.WebSocketConn::make_channel"
   }
 }

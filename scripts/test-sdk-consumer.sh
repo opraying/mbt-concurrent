@@ -85,6 +85,7 @@ import {
   "opraying/concurrent/Protobuf",
   "opraying/concurrent/Crypto",
   "opraying/concurrent/Mcp",
+  "opraying/concurrent/Jose",
 }
 
 pkgtype(kind: "executable")
@@ -233,7 +234,13 @@ async fn main {
     _ => false
   }
   let (sock_a, sock_b) = @Net.Socket::pair()
-  let net_ok = sock_a.write_string("ok").is_success() &&
+  let ws_codec_ok = @Net.WebSocketHandshake::accept_key(
+      "dGhlIHNhbXBsZSBub25jZQ==",
+    ) ==
+    "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" &&
+    @Net.WebSocketFrame::new(Text, b"hi").encode() == b"\x81\x02hi"
+  let net_ok = ws_codec_ok &&
+    sock_a.write_string("ok").is_success() &&
     sock_a.end().is_success() &&
     sock_b.read_string() == @Concurrent.Outcome::Success(Some("ok"))
   sock_a.close()
@@ -313,6 +320,24 @@ async fn main {
       _ => false
     })
 
+  // 12. Jose (HS256 compact JWS sign + verify)
+  let jose_ok = match
+    @Jose.Jwk::parse(
+      "{\"kty\":\"oct\",\"k\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+    ) {
+    @Concurrent.Outcome::Success(jwk) =>
+      match @Jose.Jwk::import_secret(@Config.Redacted::make(jwk), HS256) {
+        @Concurrent.Outcome::Success(key) =>
+          match @Jose.Jws::sign(b"sdk"[:], key) {
+            @Concurrent.Outcome::Success(jws) =>
+              @Jose.Jws::verify(jws, key) is @Concurrent.Outcome::Success(_)
+            _ => false
+          }
+        _ => false
+      }
+    _ => false
+  }
+
   println(
     "mbt-concurrent sdk consumer: ok (" +
     @Concurrent.version() +
@@ -346,6 +371,7 @@ async fn main {
       rpc_ok &&
       pb_ok &&
       crypto_ok &&
+      jose_ok &&
       mcp_ok {
       "ok"
     } else {
