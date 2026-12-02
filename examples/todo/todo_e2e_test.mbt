@@ -133,9 +133,8 @@ async test "e2e: CRUD, validation, limits, metrics and RPC on a live server with
     )
     assert_eq(too_large.status, 413)
     // same limit for a chunked body without Content-Length: the server stops
-    // reading at the limit and the response still arrives (no reset). Known
-    // gap: HttpApi turns the failed body read into a 400 decode error instead
-    // of the 413 the plain HttpServer answers (docs/PRODUCTION.md).
+    // reading at the limit, HttpApi answers 413 and the response still
+    // arrives (no reset)
     let chunk = @utf8.encode("x".repeat(8 * 1024))
     let chunked = expect_ok(
       http.execute(
@@ -145,7 +144,7 @@ async test "e2e: CRUD, validation, limits, metrics and RPC on a live server with
         ),
       ),
     )
-    assert_true(chunked.status == 413 || chunked.status == 400)
+    assert_eq(chunked.status, 413)
     assert_eq(expect_ok(typed.call_with_path(api.get_todo, 2)), b2)
     // RPC over the same listener and store
     let rpcs = @todo.TodoRpcs::make()
@@ -169,8 +168,13 @@ async test "e2e: CRUD, validation, limits, metrics and RPC on a live server with
     )
     assert_true(metrics.contains("status=\"400\""))
     // a body refused from its Content-Length never reaches the app (or its
-    // metrics middleware): the server answers 413 itself
-    assert_false(metrics.contains("status=\"413\""))
+    // metrics middleware): the server answers 413 itself; only the chunked
+    // one, refused by HttpApi, is counted
+    assert_true(
+      metrics.contains(
+        "http_requests_total{method=\"POST\",route=\"/todos\",status=\"413\"} 1",
+      ),
+    )
     // graceful stop with nothing in flight
     server.handle.shutdown()
     expect_ok(server.wait_finished())

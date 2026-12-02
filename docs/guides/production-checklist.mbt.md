@@ -48,8 +48,8 @@ test "bounded server options" {
 
 - [ ] **Body size.** Default 16 MiB; a JSON API rarely needs more than
   64 KiB. A declared `Content-Length` over the limit gets `413` before the body
-  is read. A chunked body is cut at the limit; behind `HttpApi` the failed read
-  currently surfaces as `400` (not `413`).
+  is read. A chunked body is cut at the limit and answered with `413` too
+  (also behind `HttpApi`).
 - [ ] **Slow clients.** `header_read_timeout` bounds how long a client may take
   to send its request head (slowloris); `idle_timeout` closes idle keep-alive
   connections.
