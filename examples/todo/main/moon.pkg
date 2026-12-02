@@ -1,0 +1,15 @@
+// Executable entry point of the reference todo service (see examples/todo).
+
+import {
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/examples/todo",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)
