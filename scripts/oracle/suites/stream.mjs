@@ -17,6 +17,7 @@ export const suite = {
     const Cause = await load("Cause")
     const Option = await load("Option")
     const Schedule = await load("Schedule")
+    const Result = await load("Result")
     const src = (s) => {
       switch (s.t) {
         case "array": return S.fromIterable(s.xs).pipe(S.rechunk(s.chunk))
@@ -26,6 +27,7 @@ export const suite = {
         case "paginate": return S.paginate(0, (n) => Effect.succeed([[n, n + 100], n + 1 < s.n ? Option.some(n + 1) : Option.none()]))
         case "fail": return S.fail(s.e)
         case "failAfter": return S.concat(S.fromIterable(s.xs).pipe(S.rechunk(s.chunk)), S.fail(s.e))
+        case "iterFailAfter": return S.concat(S.fromIterable(s.xs), S.fail(s.e))
         case "empty": return S.empty
         case "succeed": return S.succeed(s.v)
         default: throw new Error("unknown source " + s.t)
@@ -77,6 +79,14 @@ export const suite = {
         case "repeat": return S.repeat(stream, Schedule.recurs(o.n))
         case "forever": return S.forever(stream)
         case "flattenArrays": return S.flattenIterable(stream)
+        case "mapEffectFail": return S.mapEffect(stream, (x) => x === o.k ? Effect.fail("boom") : Effect.succeed(x))
+        case "scanEffectFail": return S.scanEffect(stream, () => o.init, (s, x) => x === o.k ? Effect.fail("boom") : Effect.succeed(s + x))
+        case "mapAccumEffectFail": return S.mapAccumEffect(stream, () => 0, (s, x) => x === o.k ? Effect.fail("boom") : Effect.succeed([s + x, [s]]))
+        case "tapError": return S.tapError(stream, () => Effect.void)
+        case "catchIf": return S.catchIf(stream, (e) => e === o.e, () => S.fromIterable(o.xs))
+        case "ignore": return S.ignore(stream)
+        case "result": return S.map(S.result(stream), (r) => Result.isSuccess(r) ? r.success : "E:" + r.failure)
+        case "retry": return S.retry(stream, Schedule.recurs(o.n))
         default: throw new Error("unknown op " + o.t)
       }
     }
@@ -84,6 +94,9 @@ export const suite = {
       let s = src(spec.src)
       for (const o of spec.ops) s = op(s, o)
       const values = []
+      // twice: run the same stream value once first (a Stream is a
+      // re-runnable description) and record the second run
+      if (spec.twice) await Effect.runPromiseExit(S.runDrain(s))
       const exit = await Effect.runPromiseExit(S.runForEach(s, (x) => Effect.sync(() => values.push(x))))
       let error = null
       if (Exit.isFailure(exit)) {
@@ -159,6 +172,28 @@ export const suite = {
       await add(`failAfter|${JSON.stringify(o)}`, { src: failing, ops: [o] })
     }
     await add("fail|catchAll", { src: { t: "fail", e: "x" }, ops: [{ t: "catchAll", xs: [1] }] })
+    // Failure partway through a chunk, then recovery: elements before the
+    // failure are kept (by per-element operators) and recovery sees them.
+    const one = arr([1, 2, 3, 4, 5, 6], 64)
+    const recover = [
+      { t: "catchAll", xs: [-1] }, { t: "catchIf", e: "boom", xs: [-1] }, { t: "orElseSucceed", v: -1 },
+      { t: "ignore" }, { t: "result" }, { t: "mapError" }, { t: "tapError" }
+    ]
+    for (const stage of [{ t: "mapEffectFail", k: 4 }, { t: "scanEffectFail", init: 0, k: 4 }, { t: "mapAccumEffectFail", k: 4 }]) {
+      for (const rec of recover) {
+        await add(`midChunk|${JSON.stringify(stage)}|${JSON.stringify(rec)}`, { src: one, ops: [stage, rec] })
+      }
+    }
+    for (const chunk of [1, 2, 64]) {
+      await add(`midChunk|c${chunk}|retry`, { src: arr([1, 2, 3, 4, 5, 6], chunk), ops: [{ t: "mapEffectFail", k: 4 }, { t: "retry", n: 1 }, { t: "take", n: 8 }] })
+    }
+    // The same stream value run twice (fromIterable re-iterates its input).
+    const iterFail = { t: "iterFailAfter", xs: [1, 2, 3], e: "e" }
+    for (const rec of [{ t: "catchAll", xs: [-1] }, { t: "orElseSucceed", v: -1 }, { t: "result" }]) {
+      await add(`twice|iterFailAfter|${JSON.stringify(rec)}`, { src: iterFail, ops: [rec], twice: true })
+    }
+    await add("twice|iterFailAfter", { src: iterFail, ops: [], twice: true })
+    await add("iterFailAfter|retry", { src: iterFail, ops: [{ t: "retry", n: 2 }, { t: "take", n: 7 }] })
     await add("fail|orElseIfEmpty", { src: { t: "fail", e: "x" }, ops: [{ t: "orElseIfEmpty", xs: [1] }] })
     await add("zip|failRight", { src: arr(base, 2), ops: [{ t: "zip", other: failing }] })
     await add("concat|failRight", { src: arr([1], 1), ops: [{ t: "concat", other: failing }] })

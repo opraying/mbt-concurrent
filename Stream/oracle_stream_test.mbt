@@ -101,6 +101,14 @@ fn ost_source(s : Json) -> @Stream.Stream[Json, String] raise {
         chunk_size=ost_int(o.get("chunk")),
       ).concat(@Stream.Stream::fail(e))
     }
+    "iterFailAfter" => {
+      guard o.get("e") is Some(String(e)) else {
+        fail("stream oracle: bad error")
+      }
+      @Stream.Stream::from_iter(ost_list(o.get("xs")).iter()).concat(
+        @Stream.Stream::fail(e),
+      )
+    }
     "empty" => @Stream.Stream::empty()
     "succeed" => @Stream.Stream::succeed(o.get("v").unwrap_or(Json::null()))
     _ => fail("stream oracle: unknown source \{t}")
@@ -242,6 +250,55 @@ fn ost_op(
     "drain" => stream.drain()
     "repeat" => stream.repeat_schedule(@Schedule.StepSchedule::recurs(k("n")))
     "forever" => stream.forever()
+    "mapEffectFail" => {
+      let at = kd("k")
+      stream.map_async(x => {
+        if ost_num(x) == at {
+          Failure("boom")
+        } else {
+          Success(x)
+        }
+      })
+    }
+    "scanEffectFail" => {
+      let at = kd("k")
+      stream.scan_async(Json::number(kd("init")), (s, x) => {
+        if ost_num(x) == at {
+          Failure("boom")
+        } else {
+          Success(Json::number(ost_num(s) + ost_num(x)))
+        }
+      })
+    }
+    "mapAccumEffectFail" => {
+      let at = kd("k")
+      stream.map_accum_async(0.0, (s, x) => {
+        if ost_num(x) == at {
+          Failure("boom")
+        } else {
+          Success((s + ost_num(x), Json::number(s)))
+        }
+      })
+    }
+    "tapError" => stream.tap_error(_ => ())
+    "catchIf" => {
+      guard o.get("e") is Some(String(want)) else {
+        fail("stream oracle: bad error")
+      }
+      let xs = ost_list(o.get("xs"))
+      stream.catch_if(e => e == want, _ => @Stream.Stream::from_array(xs))
+    }
+    "ignore" => stream.ignore()
+    "result" =>
+      stream
+      .result()
+      .map(r => {
+        match r {
+          Ok(x) => x
+          Err(e) => Json::string("E:" + e)
+        }
+      })
+    "retry" => stream.retry(@Schedule.StepSchedule::recurs(k("n")))
     _ => fail("stream oracle: unknown op \{t}")
   }
 }
@@ -254,6 +311,11 @@ async fn ost_run(input : Json) -> Json {
   let mut stream = ost_source(src)
   for o in ost_list(spec.get("ops")) {
     stream = ost_op(stream, o)
+  }
+  // twice: run the same stream value once first (a Stream is a re-runnable
+  // description) and record the second run
+  if spec.get("twice") is Some(True) {
+    ignore(stream.run_drain())
   }
   let values : Array[Json] = []
   let outcome = stream.run_for_each(x => {

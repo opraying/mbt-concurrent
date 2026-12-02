@@ -316,7 +316,11 @@ pub fn[OutElem, InElem, OutErr, InErr, OutDone, Out, InDone] Channel::retry(
       Some(c) => c
       None => @Async.AsyncClock::live()
     }
-    let driver = schedule.to_driver()
+    // Effect resets the schedule as soon as an element passes through again
+    let driver : Ref[@Schedule.StepDriver[Out, OutErr]] = {
+      val: schedule.to_driver(),
+    }
+    let retried : Ref[Bool] = { val: false, }
     let active_scope : Ref[@Async.AsyncScope?] = { val: None, }
     let active_pull : Ref[
       (async () -> ChannelStep[OutElem, OutErr, OutDone] noraise)?,
@@ -351,7 +355,14 @@ pub fn[OutElem, InElem, OutErr, InErr, OutDone, Out, InDone] Channel::retry(
             }
           Some(p) =>
             match p() {
-              Emit(chunk) => if !chunk.is_empty() { return Emit(chunk) }
+              Emit(chunk) =>
+                if !chunk.is_empty() {
+                  if retried.val {
+                    retried.val = false
+                    driver.val = schedule.to_driver()
+                  }
+                  return Emit(chunk)
+                }
               Done(d) => {
                 close_cur(Succeeded)
                 return Done(d)
@@ -364,9 +375,10 @@ pub fn[OutElem, InElem, OutErr, InErr, OutDone, Out, InDone] Channel::retry(
                 match cause.find_fail() {
                   None => return Halt(cause)
                   Some(err) =>
-                    match driver.step(clk.now_ms(), err) {
+                    match driver.val.step(clk.now_ms(), err) {
                       Done(_) => return Halt(cause)
                       Continue(_, delay_ms) => {
+                        retried.val = true
                         if delay_ms > 0L {
                           ignore(
                             clk.sleep(@Concurrent.Duration::millis(delay_ms)),

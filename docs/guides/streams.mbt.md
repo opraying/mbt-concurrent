@@ -71,11 +71,24 @@ async test "failures end the stream; catch_all switches to a fallback" {
 }
 ```
 
-Known issue: when the failure follows a buffered chunk of a chunked source
-(`from_iter`, `range`, `map_async` over them), `catch_all` currently drops
-that chunk: `from_iter([1, 2, 3].iter()).concat(fail(e)).catch_all(...)`
-yields `[-1]` where Effect yields `[1, 2, 3, -1]`. A per-element stage
-(`tap`) or a callback source, as above, keeps the elements.
+A stream is a description, so running the same value again (as above, or via
+`retry`) starts it over. `from_iter` takes a single-pass `Iter`, so it
+replays the first `replay_limit` elements it pulled (4096 by default);
+`from_iterable(() => xs.iter())` builds a fresh iterator on every run.
+
+```moonbit check
+///|
+async test "a stream value can be run again" {
+  let numbers : @Stream.Stream[Int32, String] = @Stream.Stream::from_iter(
+    [1, 2, 3].iter(),
+  ).concat(@Stream.Stream::fail("boom"))
+  assert_eq(numbers.run_collect(), Failure("boom"))
+  let recovered : @Stream.Stream[Int32, String] = numbers.catch_all(_ => {
+    @Stream.Stream::succeed(-1)
+  })
+  assert_eq(recovered.run_collect(), Success([1, 2, 3, -1]))
+}
+```
 
 ## Batching
 

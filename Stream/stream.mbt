@@ -339,14 +339,50 @@ pub fn[A, E] Stream::from_view(
 }
 
 ///|
+/// Replay state shared by every run of one `Stream::from_iter` stream.
+priv struct IterReplay[A] {
+  iter : Iter[A]
+  cache : Array[A]
+  cap : Int32
+  mut exhausted : Bool
+  mut owner : Int32?
+  mut runs : Int32
+  mut beyond : Int32
+}
+
+///|
 /// Construct a lazy chunked `Stream[A, E]` from an `Iter[A]`, pulling at most
 /// `chunk_size` elements per step without eagerly materializing the iterator.
+///
+/// An `Iter` is single-pass, while a `Stream` is a re-runnable description
+/// (Effect's `Stream.fromIterable` re-iterates its iterable on every run).
+/// So the first `replay_limit` elements pulled (default 4096) are kept and
+/// replayed by later runs: `retry`, `repeat`, a second `run_collect`, or
+/// the same stream used twice in `zip`/`merge` see the same elements. Past
+/// that bound the iterator is read by one run only, and any other run that
+/// needs those elements halts with a defect rather than silently seeing
+/// nothing; memory stays bounded for long or infinite iterators. Use
+/// `Stream::from_iterable` to rebuild the iterator on every run instead.
 pub fn[A, E] Stream::from_iter(
   iter : Iter[A],
   chunk_size~ : Int32 = 64,
+  replay_limit~ : Int32 = 4096,
 ) -> Stream[A, E] {
   let size = clamp_positive(chunk_size)
+  let cap = if replay_limit > 0 { replay_limit } else { 0 }
+  let st : IterReplay[A] = {
+    iter,
+    cache: [],
+    cap,
+    exhausted: false,
+    owner: None,
+    runs: 0,
+    beyond: 0,
+  }
   Stream::from_pull((_scope, _group) => {
+    let id = st.runs
+    st.runs = st.runs + 1
+    let cursor : Ref[Int32] = { val: 0, }
     let done : Ref[Bool] = { val: false, }
     Pull::new(() => {
       if @async.is_being_cancelled() {
@@ -354,6 +390,93 @@ pub fn[A, E] Stream::from_iter(
         return Halt(
           @Concurrent.Cause::interrupt(
             UserRequested("from_iter pull cancelled"),
+          ),
+        )
+      }
+      if done.val {
+        return End
+      }
+      // replay (and extend) the bounded cache
+      if cursor.val >= st.cache.length() &&
+        !st.exhausted &&
+        st.cache.length() < st.cap {
+        let want = size.min(st.cap - st.cache.length())
+        for _ in 0..<want {
+          match st.iter.next() {
+            Some(v) => st.cache.push(v)
+            None => {
+              st.exhausted = true
+              break
+            }
+          }
+        }
+      }
+      if cursor.val < st.cache.length() {
+        let start = cursor.val
+        let end_idx = (start + size).min(st.cache.length())
+        cursor.val = end_idx
+        return Emit(st.cache[start:end_idx].to_owned())
+      }
+      if st.exhausted {
+        done.val = true
+        return End
+      }
+      // single-pass remainder: only one run may read it
+      match st.owner {
+        None => st.owner = Some(id)
+        Some(o) if o != id => {
+          done.val = true
+          return Halt(
+            @Concurrent.Cause::die({
+              message: "Stream::from_iter: the Iter was already read by another run of this stream; an Iter is single-pass, so build re-runnable streams with Stream::from_iterable(() => ...) or Stream::from_view",
+              location: "Stream::from_iter",
+            }),
+          )
+        }
+        Some(_) => ()
+      }
+      let chunk : Array[A] = []
+      for _ in 0..<size {
+        match st.iter.next() {
+          Some(v) => chunk.push(v)
+          None => {
+            done.val = true
+            // nothing lay past the replay bound: every run may end here
+            if st.beyond + chunk.length() == 0 {
+              st.exhausted = true
+            }
+            break
+          }
+        }
+      }
+      st.beyond = st.beyond + chunk.length()
+      if chunk.is_empty() {
+        End
+      } else {
+        Emit(chunk)
+      }
+    })
+  })
+}
+
+///|
+/// Construct a re-runnable lazy chunked `Stream[A, E]` from an iterator
+/// factory (Effect `Stream.fromIterable`): every run calls `make()` for a
+/// fresh `Iter[A]` and pulls at most `chunk_size` elements per step.
+pub fn[A, E] Stream::from_iterable(
+  make : () -> Iter[A],
+  chunk_size~ : Int32 = 64,
+) -> Stream[A, E] {
+  let size = clamp_positive(chunk_size)
+  Stream::from_pull((_scope, _group) => {
+    let iter = make()
+    let done : Ref[Bool] = { val: false, }
+    Pull::new(() => {
+      if @async.is_being_cancelled() {
+        done.val = true
+        return Halt(
+          @Concurrent.Cause::interrupt(
+            UserRequested("from_iterable pull cancelled"),
           ),
         )
       }

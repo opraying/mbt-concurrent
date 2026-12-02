@@ -966,7 +966,13 @@ pub fn[A, S, E] Stream::scan_async(
     let state : Ref[S] = { val: initial, }
     let emitted_init : Ref[Bool] = { val: false, }
     let done : Ref[Bool] = { val: false, }
+    // a failure partway through a chunk emits the successful prefix first
+    let pending_halt : Ref[@Concurrent.Cause[E]?] = { val: None, }
     Pull::new(() => {
+      if pending_halt.val is Some(cause) {
+        pending_halt.val = None
+        return Halt(cause)
+      }
       if done.val {
         return End
       }
@@ -1011,7 +1017,11 @@ pub fn[A, S, E] Stream::scan_async(
                   }
                   other => {
                     done.val = true
-                    return Halt(other.to_cause())
+                    if out.is_empty() {
+                      return Halt(other.to_cause())
+                    }
+                    pending_halt.val = Some(other.to_cause())
+                    return Emit(out)
                   }
                 }
               }
@@ -1077,7 +1087,13 @@ pub fn[A, S, B, E] Stream::map_accum_async(
     let up = self.to_pull(scope, group)
     let state : Ref[S] = { val: initial, }
     let done : Ref[Bool] = { val: false, }
+    // a failure partway through a chunk emits the successful prefix first
+    let pending_halt : Ref[@Concurrent.Cause[E]?] = { val: None, }
     Pull::new(() => {
+      if pending_halt.val is Some(cause) {
+        pending_halt.val = None
+        return Halt(cause)
+      }
       if done.val {
         return End
       }
@@ -1118,7 +1134,11 @@ pub fn[A, S, B, E] Stream::map_accum_async(
                   }
                   other => {
                     done.val = true
-                    return Halt(other.to_cause())
+                    if out.is_empty() {
+                      return Halt(other.to_cause())
+                    }
+                    pending_halt.val = Some(other.to_cause())
+                    return Emit(out)
                   }
                 }
               }
@@ -1609,7 +1629,11 @@ pub fn[A, E, Out] Stream::retry(
   clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
 ) -> Stream[A, E] {
   Stream::from_pull((scope, group) => {
-    let driver = schedule.to_driver()
+    // Effect resets the schedule as soon as an element passes through again
+    let driver : Ref[@Schedule.StepDriver[Out, E]] = {
+      val: schedule.to_driver(),
+    }
+    let retried : Ref[Bool] = { val: false, }
     let cur_scope : Ref[@Async.AsyncScope?] = { val: None, }
     let cur_pull : Ref[Pull[A, E]?] = { val: None, }
     let done : Ref[Bool] = { val: false, }
@@ -1634,7 +1658,14 @@ pub fn[A, E, Out] Stream::retry(
           }
         }
         match pull.next() {
-          Emit(chunk) => if !chunk.is_empty() { return Emit(chunk) }
+          Emit(chunk) =>
+            if !chunk.is_empty() {
+              if retried.val {
+                retried.val = false
+                driver.val = schedule.to_driver()
+              }
+              return Emit(chunk)
+            }
           End => {
             done.val = true
             match cur_scope.val {
@@ -1660,8 +1691,9 @@ pub fn[A, E, Out] Stream::retry(
             }
             match cause.first_failure() {
               Some(err) =>
-                match driver.step(clock.now_ms(), err) {
+                match driver.val.step(clock.now_ms(), err) {
                   Continue(_, delay_ms) => {
+                    retried.val = true
                     if delay_ms > 0L {
                       if !clock.sleep_ms(delay_ms) ||
                         @async.is_being_cancelled() {
