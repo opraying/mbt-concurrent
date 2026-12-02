@@ -16081,8 +16081,8 @@
    {
     "effect": "fromIterable",
     "status": "same",
-    "ours": "@Stream.Stream::from_iter",
-    "sig": "fn[A, E] Stream::from_iter(Iter[A], chunk_size? : Int32) -> Self[A, E]"
+    "ours": "@Stream.Stream::from_iterable",
+    "sig": "fn[A, E] Stream::from_iterable(() -> Iter[A], chunk_size? : Int32) -> Self[A, E]"
    },
    {
     "effect": "fromIterableEffect",
@@ -17313,6 +17313,7 @@
    "@Stream.Stream::flat_map_concurrent",
    "@Stream.Stream::from_backpressure_pubsub",
    "@Stream.Stream::from_execution_plan",
+   "@Stream.Stream::from_iter",
    "@Stream.Stream::from_subscription_ref",
    "@Stream.Stream::from_task",
    "@Stream.Stream::halt_after",
@@ -19595,6 +19596,7 @@
    "@Stream.Stream::from_iter",
    "@Stream.Stream::from_iter_async",
    "@Stream.Stream::from_iter_async_repeat",
+   "@Stream.Stream::from_iterable",
    "@Stream.Stream::from_iterator_succeed",
    "@Stream.Stream::from_pubsub",
    "@Stream.Stream::from_pubsub_take",
@@ -20122,7 +20124,7 @@
     "effect": "make",
     "status": "same",
     "ours": "@Persistence.KeyValueStore::custom",
-    "sig": "fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[Bool, StoreError]) -> Self"
+    "sig": "fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[Bool, StoreError], modify_atomic? : async (String, (Bytes?) -> Bytes?) -> @Concurrent.Outcome[Bytes?, StoreError]) -> Self"
    },
    {
     "effect": "makeStringOnly",
@@ -22304,7 +22306,8 @@
    "@Http.HttpRouter::route_count",
    "@Http.HttpRouter::tag",
    "@Http.HttpRouter::to_client",
-   "@Http.HttpRouter::trace"
+   "@Http.HttpRouter::trace",
+   "@Http.HttpRouter::websocket"
   ],
   "count": {
    "same": 17,
@@ -22543,6 +22546,7 @@
   "oursOnly": [
    "@Http.HttpServerRequest::bytes",
    "@Http.HttpServerRequest::cookies",
+   "@Http.HttpServerRequest::is_websocket_upgrade",
    "@Http.HttpServerRequest::json",
    "@Http.HttpServerRequest::make",
    "@Http.HttpServerRequest::modify",
@@ -22552,6 +22556,7 @@
    "@Http.HttpServerRequest::path",
    "@Http.HttpServerRequest::stream",
    "@Http.HttpServerRequest::text",
+   "@Http.HttpServerRequest::upgrade",
    "@Http.HttpServerRequest::url_params",
    "@Http.HttpServerRequest::url_params_body"
   ],
@@ -23654,7 +23659,8 @@
   "status": "mapped",
   "reason": "",
   "targets": [
-   "Net.Socket"
+   "Net.Socket",
+   "Net.WebSocketConn"
   ],
   "items": [
    {
@@ -23723,15 +23729,21 @@
    },
    {
     "effect": "makeWebSocket",
-    "status": "n/a"
+    "status": "alias",
+    "ours": "@Net.WebSocketConn::connect",
+    "sig": "async fn WebSocketConn::connect(String, headers? : ArrayView[(String, String)], scope? : @Async.AsyncScope, max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Concurrent.Outcome[Self, SocketError] noraise"
    },
    {
     "effect": "fromWebSocket",
-    "status": "n/a"
+    "status": "alias",
+    "ours": "@Net.WebSocketConn::to_socket",
+    "sig": "fn WebSocketConn::to_socket(Self) -> Socket"
    },
    {
     "effect": "makeWebSocketChannel",
-    "status": "n/a"
+    "status": "alias",
+    "ours": "@Net.WebSocketConn::make_channel",
+    "sig": "fn WebSocketConn::make_channel(String, headers? : ArrayView[(String, String)], max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit]"
    },
    {
     "effect": "layerWebSocket",
@@ -23759,12 +23771,24 @@
    "@Net.Socket::with_connect_tls",
    "@Net.Socket::write",
    "@Net.Socket::write_string",
-   "@Net.Socket::writer"
+   "@Net.Socket::writer",
+   "@Net.WebSocketConn::close",
+   "@Net.WebSocketConn::from_socket",
+   "@Net.WebSocketConn::is_closed",
+   "@Net.WebSocketConn::pair",
+   "@Net.WebSocketConn::ping",
+   "@Net.WebSocketConn::protocol",
+   "@Net.WebSocketConn::recv",
+   "@Net.WebSocketConn::send_bytes",
+   "@Net.WebSocketConn::send_close",
+   "@Net.WebSocketConn::send_text",
+   "@Net.WebSocketConn::with_connect",
+   "@Net.WebSocketConn::with_socket"
   ],
   "count": {
-   "n/a": 9,
+   "n/a": 6,
    "same": 6,
-   "alias": 2
+   "alias": 5
   }
  },
  {
@@ -30014,6 +30038,363 @@
   "items": [],
   "oursOnly": [],
   "count": {}
+ },
+ {
+  "module": "jose/JoseError",
+  "effectExports": 2,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Jose.JoseError",
+   "Jose.JoseErrorReason",
+   "Jose.JwtError"
+  ],
+  "items": [
+   {
+    "effect": "isJoseError",
+    "status": "n/a"
+   },
+   {
+    "effect": "isJoseErrorReason",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [
+   "@Jose.JoseError::make",
+   "@Jose.JoseError::message",
+   "@Jose.JoseError::reason",
+   "@Jose.JwtError::jose_reason",
+   "@Jose.JwtError::message",
+   "@Jose.JoseErrorReason::message",
+   "@Jose.JoseErrorReason::tag"
+  ],
+  "count": {
+   "n/a": 2
+  }
+ },
+ {
+  "module": "jose/Jwe",
+  "effectExports": 2,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Jose.Jwe",
+   "Jose.JweKey"
+  ],
+  "items": [
+   {
+    "effect": "encrypt",
+    "status": "same",
+    "ours": "@Jose.Jwe::encrypt",
+    "sig": "fn Jwe::encrypt(BytesView, JweKey, random~ : @Crypto.SecureRandom, encryption? : JweEncryption, header? : JoseHeader, pbes2_count? : Int32) -> @Concurrent.Outcome[@Config.Redacted[String], JoseError]"
+   },
+   {
+    "effect": "decrypt",
+    "status": "same",
+    "ours": "@Jose.Jwe::decrypt",
+    "sig": "fn[T : JoseToken] Jwe::decrypt(T, JweKey, encryptions? : ArrayView[JweEncryption], critical? : ArrayView[String], max_length? : Int32, max_pbes2_count? : Int32) -> @Concurrent.Outcome[JweDecrypted, JoseError]"
+   }
+  ],
+  "oursOnly": [
+   "@Jose.Jwe::decrypt_with",
+   "@Jose.JweKey::algorithm",
+   "@Jose.JweKey::encryption",
+   "@Jose.JweKey::from_password",
+   "@Jose.JweKey::kid"
+  ],
+  "count": {
+   "same": 2
+  }
+ },
+ {
+  "module": "jose/Jwk",
+  "effectExports": 13,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Jose.Jwk",
+   "Jose.JwsKey",
+   "Jose.JweKey"
+  ],
+  "items": [
+   {
+    "effect": "generateKeyPair",
+    "status": "same",
+    "ours": "@Jose.Jwk::generate_key_pair",
+    "sig": "fn Jwk::generate_key_pair(JwsAlgorithm, random~ : @Crypto.SecureRandom, kid? : String, modulus_length? : Int32) -> @Concurrent.Outcome[JwkKeyPair, JoseError]"
+   },
+   {
+    "effect": "generateSecret",
+    "status": "same",
+    "ours": "@Jose.Jwk::generate_secret",
+    "sig": "fn Jwk::generate_secret(JwsAlgorithm, random~ : @Crypto.SecureRandom, kid? : String) -> @Concurrent.Outcome[@Config.Redacted[Self], JoseError]"
+   },
+   {
+    "effect": "importPublic",
+    "status": "same",
+    "ours": "@Jose.Jwk::import_public",
+    "sig": "fn Jwk::import_public(Self, JwsAlgorithm) -> @Concurrent.Outcome[JwsKey, JoseError]"
+   },
+   {
+    "effect": "importPrivate",
+    "status": "same",
+    "ours": "@Jose.Jwk::import_private",
+    "sig": "fn Jwk::import_private(@Config.Redacted[Self], JwsAlgorithm, random? : @Crypto.SecureRandom) -> @Concurrent.Outcome[JwsKey, JoseError]"
+   },
+   {
+    "effect": "importSpki",
+    "status": "same",
+    "ours": "@Jose.Jwk::import_spki",
+    "sig": "fn Jwk::import_spki(BytesView, JwsAlgorithm, kid? : String) -> @Concurrent.Outcome[JwsKey, JoseError]"
+   },
+   {
+    "effect": "importPkcs8",
+    "status": "same",
+    "ours": "@Jose.Jwk::import_pkcs8",
+    "sig": "fn Jwk::import_pkcs8(@Config.Redacted[Bytes], JwsAlgorithm, kid? : String, random? : @Crypto.SecureRandom) -> @Concurrent.Outcome[JwsKey, JoseError]"
+   },
+   {
+    "effect": "importSecret",
+    "status": "same",
+    "ours": "@Jose.Jwk::import_secret",
+    "sig": "fn Jwk::import_secret(@Config.Redacted[Self], JwsAlgorithm) -> @Concurrent.Outcome[JwsKey, JoseError]"
+   },
+   {
+    "effect": "exportPublic",
+    "status": "same",
+    "ours": "@Jose.Jwk::export_public",
+    "sig": "fn Jwk::export_public(JwsKey) -> @Concurrent.Outcome[Self, JoseError]"
+   },
+   {
+    "effect": "exportPrivate",
+    "status": "same",
+    "ours": "@Jose.Jwk::export_private",
+    "sig": "fn Jwk::export_private(JwsKey) -> @Concurrent.Outcome[@Config.Redacted[Self], JoseError]"
+   },
+   {
+    "effect": "exportSpki",
+    "status": "same",
+    "ours": "@Jose.Jwk::export_spki",
+    "sig": "fn Jwk::export_spki(JwsKey) -> @Concurrent.Outcome[Bytes, JoseError]"
+   },
+   {
+    "effect": "exportPkcs8",
+    "status": "same",
+    "ours": "@Jose.Jwk::export_pkcs8",
+    "sig": "fn Jwk::export_pkcs8(JwsKey) -> @Concurrent.Outcome[@Config.Redacted[Bytes], JoseError]"
+   },
+   {
+    "effect": "thumbprint",
+    "status": "same",
+    "ours": "@Jose.Jwk::thumbprint",
+    "sig": "fn Jwk::thumbprint(Self, hash? : @Crypto.DigestAlgorithm) -> @Concurrent.Outcome[String, JoseError]"
+   },
+   {
+    "effect": "thumbprintUri",
+    "status": "same",
+    "ours": "@Jose.Jwk::thumbprint_uri",
+    "sig": "fn Jwk::thumbprint_uri(Self, hash? : @Crypto.DigestAlgorithm) -> @Concurrent.Outcome[String, JoseError]"
+   }
+  ],
+  "oursOnly": [
+   "@Jose.JweKey::algorithm",
+   "@Jose.JweKey::encryption",
+   "@Jose.JweKey::from_password",
+   "@Jose.JweKey::kid",
+   "@Jose.Jwk::alg",
+   "@Jose.Jwk::crv",
+   "@Jose.Jwk::export_encryption_private",
+   "@Jose.Jwk::export_encryption_public",
+   "@Jose.Jwk::export_pkcs8_pem",
+   "@Jose.Jwk::export_spki_pem",
+   "@Jose.Jwk::from_json",
+   "@Jose.Jwk::generate_encryption_key_pair",
+   "@Jose.Jwk::generate_encryption_secret",
+   "@Jose.Jwk::get",
+   "@Jose.Jwk::import_encryption_private",
+   "@Jose.Jwk::import_encryption_public",
+   "@Jose.Jwk::import_encryption_secret",
+   "@Jose.Jwk::import_pkcs8_pem",
+   "@Jose.Jwk::import_spki_pem",
+   "@Jose.Jwk::is_private",
+   "@Jose.Jwk::key_ops",
+   "@Jose.Jwk::kid",
+   "@Jose.Jwk::kty",
+   "@Jose.Jwk::parse",
+   "@Jose.Jwk::stringify",
+   "@Jose.Jwk::to_json",
+   "@Jose.Jwk::to_public",
+   "@Jose.Jwk::use_",
+   "@Jose.JwsKey::algorithm",
+   "@Jose.JwsKey::can_sign",
+   "@Jose.JwsKey::kid",
+   "@Jose.JwsKey::unsecured"
+  ],
+  "count": {
+   "same": 13
+  }
+ },
+ {
+  "module": "jose/Jwks",
+  "effectExports": 4,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Jose.Jwks",
+   "Jose.KeySet",
+   "Jose.RemoteKeySet"
+  ],
+  "items": [
+   {
+    "effect": "makeLocal",
+    "status": "same",
+    "ours": "@Jose.Jwks::make_local",
+    "sig": "fn Jwks::make_local(KeySet) -> Self"
+   },
+   {
+    "effect": "layerLocal",
+    "status": "same",
+    "ours": "@Jose.Jwks::layer_local",
+    "sig": "fn[E] Jwks::layer_local(KeySet) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "makeRemote",
+    "status": "same",
+    "ours": "@Jose.Jwks::make_remote",
+    "sig": "fn Jwks::make_remote(JwksRemoteOptions, @Http.HttpClient, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Self, JoseError]"
+   },
+   {
+    "effect": "layerRemote",
+    "status": "same",
+    "ours": "@Jose.Jwks::layer_remote",
+    "sig": "fn Jwks::layer_remote(JwksRemoteOptions, clock? : @Async.AsyncClock) -> @Layer.Layer[JoseError]"
+   }
+  ],
+  "oursOnly": [
+   "@Jose.Jwks::make",
+   "@Jose.Jwks::resolve",
+   "@Jose.Jwks::tag",
+   "@Jose.KeySet::from_json",
+   "@Jose.KeySet::keys",
+   "@Jose.KeySet::make",
+   "@Jose.KeySet::parse",
+   "@Jose.KeySet::select",
+   "@Jose.KeySet::stringify",
+   "@Jose.KeySet::to_json",
+   "@Jose.RemoteKeySet::close",
+   "@Jose.RemoteKeySet::fetch_count",
+   "@Jose.RemoteKeySet::make",
+   "@Jose.RemoteKeySet::resolve",
+   "@Jose.RemoteKeySet::resolve_jwk",
+   "@Jose.RemoteKeySet::to_jwks"
+  ],
+  "count": {
+   "same": 4
+  }
+ },
+ {
+  "module": "jose/Jws",
+  "effectExports": 4,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Jose.Jws",
+   "Jose.JwsSigner",
+   "Jose.JwsKey"
+  ],
+  "items": [
+   {
+    "effect": "parse",
+    "status": "n/a"
+   },
+   {
+    "effect": "sign",
+    "status": "same",
+    "ours": "@Jose.Jws::sign",
+    "sig": "fn Jws::sign(BytesView, JwsKey, header? : JoseHeader) -> @Concurrent.Outcome[@Config.Redacted[String], JoseError]"
+   },
+   {
+    "effect": "verify",
+    "status": "same",
+    "ours": "@Jose.Jws::verify",
+    "sig": "fn[T : JoseToken] Jws::verify(T, JwsKey, critical? : ArrayView[String], max_length? : Int32) -> @Concurrent.Outcome[JwsVerified, JoseError]"
+   },
+   {
+    "effect": "verifyWithKeySet",
+    "status": "same",
+    "ours": "@Jose.Jws::verify_with_key_set",
+    "sig": "async fn[T : JoseToken] Jws::verify_with_key_set(T, Jwks, ArrayView[JwsAlgorithm], critical? : ArrayView[String], max_length? : Int32) -> @Concurrent.Outcome[JwsVerified, JoseError] noraise"
+   }
+  ],
+  "oursOnly": [
+   "@Jose.Jws::sign_flattened",
+   "@Jose.Jws::sign_general",
+   "@Jose.Jws::verify_json",
+   "@Jose.JwsKey::algorithm",
+   "@Jose.JwsKey::can_sign",
+   "@Jose.JwsKey::kid",
+   "@Jose.JwsKey::unsecured",
+   "@Jose.JwsSigner::make"
+  ],
+  "count": {
+   "n/a": 1,
+   "same": 3
+  }
+ },
+ {
+  "module": "jose/Jwt",
+  "effectExports": 6,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Jose.Jwt",
+   "Jose.JwtVerifyOptions"
+  ],
+  "items": [
+   {
+    "effect": "sign",
+    "status": "same",
+    "ours": "@Jose.Jwt::sign",
+    "sig": "fn[A] Jwt::sign(@Schema.Schema[A], A, JwsKey, header? : JoseHeader) -> @Concurrent.Outcome[@Config.Redacted[String], JwtError]"
+   },
+   {
+    "effect": "verify",
+    "status": "same",
+    "ours": "@Jose.Jwt::verify",
+    "sig": "fn[A, T : JoseToken] Jwt::verify(@Schema.Schema[A], T, JwsKey, options? : JwtVerifyOptions) -> @Concurrent.Outcome[JwtVerified[A], JwtError]"
+   },
+   {
+    "effect": "verifyWithKeySet",
+    "status": "same",
+    "ours": "@Jose.Jwt::verify_with_key_set",
+    "sig": "async fn[A, T : JoseToken] Jwt::verify_with_key_set(@Schema.Schema[A], T, Jwks, ArrayView[JwsAlgorithm], options? : JwtVerifyOptions) -> @Concurrent.Outcome[JwtVerified[A], JwtError] noraise"
+   },
+   {
+    "effect": "encrypt",
+    "status": "same",
+    "ours": "@Jose.Jwt::encrypt",
+    "sig": "fn[A] Jwt::encrypt(@Schema.Schema[A], A, JweKey, random~ : @Crypto.SecureRandom, encryption? : JweEncryption, header? : JoseHeader, pbes2_count? : Int32) -> @Concurrent.Outcome[@Config.Redacted[String], JwtError]"
+   },
+   {
+    "effect": "decrypt",
+    "status": "same",
+    "ours": "@Jose.Jwt::decrypt",
+    "sig": "fn[A, T : JoseToken] Jwt::decrypt(@Schema.Schema[A], T, JweKey, options? : JwtVerifyOptions, encryptions? : ArrayView[JweEncryption], max_pbes2_count? : Int32) -> @Concurrent.Outcome[JwtDecrypted[A], JwtError]"
+   },
+   {
+    "effect": "decodeUnverified",
+    "status": "same",
+    "ours": "@Jose.Jwt::decode_unverified",
+    "sig": "fn[T : JoseToken] Jwt::decode_unverified(T, critical? : ArrayView[String], max_length? : Int32) -> @Concurrent.Outcome[JwtUnverified, JoseError]"
+   }
+  ],
+  "oursOnly": [
+   "@Jose.Jwt::decrypt_with",
+   "@Jose.JwtVerifyOptions::make"
+  ],
+  "count": {
+   "same": 6
+  }
  },
  {
   "module": "ai/AgUi",
