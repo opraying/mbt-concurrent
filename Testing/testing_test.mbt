@@ -103,3 +103,28 @@ async test "check_async verifies concurrent properties with TestHarness" {
   )
   assert_true(report.is_passed())
 }
+
+///|
+test "check drives a stateful model: State.Queue preserves FIFO order under try_offer/poll" {
+  let gen = @Testing.Gen::array_of(
+    @Testing.Gen::int_between(-50, 50),
+    max_len=40,
+  )
+  let report = @Testing.check(
+    gen,
+    xs => {
+      let q : @State.Queue[Int32, String] = @State.Queue::unbounded()
+      for x in xs {
+        ignore(q.try_offer(x))
+      }
+      let out : Array[Int32] = []
+      while q.poll() is Some(v) {
+        out.push(v)
+      }
+      out == xs && q.size() == 0
+    },
+    runs=50,
+    seed=7UL,
+  )
+  assert_true(report.is_passed())
+}
