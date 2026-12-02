@@ -128,7 +128,7 @@ fn oracle_check(
     }
     let input = c.get("in").unwrap_or(Json::null())
     let expected = c.get("out").unwrap_or(Json::null())
-    let actual = run(op, input) catch { _ => { "raised": true } }
+    let actual = oracle_canon(run(op, input) catch { _ => { "raised": true } })
     let tags : Array[String] = match c.get("tags") {
       Some(Array(ts)) =>
         ts.filter_map(t => if t is String(s) { Some(s) } else { None })
@@ -163,6 +163,33 @@ fn oracle_key_matches(key : String, id : String, tags : Array[String]) -> Bool {
     tags.iter().any(t => "tag:" + t == key)
   } else {
     id.has_prefix(key[:key.length() - 1])
+  }
+}
+
+///|
+/// Non-finite numbers as the fixtures encode them ("NaN", "Infinity",
+/// "-Infinity"), so they compare equal.
+fn oracle_canon(j : Json) -> Json {
+  match j {
+    Number(n, ..) =>
+      if n != n {
+        Json::string("NaN")
+      } else if n == 1.0 / 0.0 {
+        Json::string("Infinity")
+      } else if n == -1.0 / 0.0 {
+        Json::string("-Infinity")
+      } else {
+        j
+      }
+    Array(xs) => Json::array(xs.map(oracle_canon))
+    Object(m) => {
+      let out : Map[String, Json] = Map([])
+      for k, v in m {
+        out[k] = oracle_canon(v)
+      }
+      Json::object(out)
+    }
+    _ => j
   }
 }
 `
