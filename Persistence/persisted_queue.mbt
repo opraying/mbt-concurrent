@@ -176,6 +176,19 @@ fn remove_pqueue_waiter(
 /// Durable, crash-recoverable asynchronous queue persisted in a `KeyValueStore`
 /// with pending, in-flight, completed, and dead-letter states, visibility lease timeouts,
 /// idempotent custom IDs, delayed delivery, TTL cleanup, and cancellable consumer wakeups.
+///
+/// ## Single-owner assumption
+///
+/// A `PersistedQueue` loads its store prefix into an in-memory index when it is
+/// opened and from then on treats that index as the truth: the store is its
+/// write-ahead durability log, not a coordination point. Exactly **one** open
+/// instance (in one process) may own a store prefix at a time. Two instances on the
+/// same prefix, in one process or across processes, do not see each other's offers,
+/// both deliver the same pending messages, and can allocate the same sequence IDs
+/// (each overwriting the other's records). Give every instance its own `prefix` (or
+/// store), and open a prefix again only after its previous owner is gone, which is how
+/// crash recovery works. Coordinating several consumers would need claim records and
+/// a shared ID sequence on top of `compare_and_set`; that is not provided.
 pub struct PersistedQueue[A] {
   priv store : KeyValueStore
   priv encode : (A) -> String

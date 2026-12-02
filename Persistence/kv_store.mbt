@@ -7,6 +7,9 @@ pub(all) enum StoreError {
   NotFound(String)
   CodecError(String)
   BackendError(String)
+  /// An atomic update (`KeyValueStore::modify_atomic` or a persisted resilience
+  /// primitive) lost its compare-and-set race more times than its retry budget allows.
+  Conflict(String)
   Closed
 }
 
@@ -21,12 +24,61 @@ pub extend StoreError with Show::{output, to_string}
 ///|
 /// Pluggable asynchronous key-value persistence abstraction supporting in-memory
 /// storage, custom external backends (SQLite/FS/Redis), and key-prefixed views.
+///
+/// ## Atomicity
+///
+/// Single-key `get` / `set` / `remove` are each atomic in every built-in backend, but a
+/// read followed by a write (`modify`, `modify_bytes`, ...) is not: two writers can
+/// interleave and one update is lost. For read-modify-write cycles shared between fibers,
+/// instances or processes, use `compare_and_set` / `compare_and_set_bytes` (or the
+/// `modify_atomic` retry loop built on them). `supports_atomic_compare_and_set` reports
+/// whether the backend provides a native atomic compare-and-set:
+///
+/// - `KeyValueStore::memory()` and `layer_storage` are atomic within the process.
+/// - `@Platform.key_value_store_file_system` is atomic across processes sharing the
+///   directory (lock-file protocol; see its documentation).
+/// - `prefix_view` inherits the parent's guarantee.
+/// - `custom` / `make_string_only` are atomic only when given `compare_and_set`;
+///   otherwise a documented **non-atomic** fallback (read, compare, write) is used.
 pub struct KeyValueStore {
   priv get_fn : async (String) -> @Concurrent.Outcome[Bytes?, StoreError]
   priv set_fn : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError]
   priv remove_fn : async (String) -> @Concurrent.Outcome[Bool, StoreError]
   priv keys_fn : async () -> @Concurrent.Outcome[Array[String], StoreError]
   priv clear_fn : async () -> @Concurrent.Outcome[Unit, StoreError]
+  priv cas_fn : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[
+    Bool,
+    StoreError,
+  ]
+  priv atomic_cas : Bool
+}
+
+///|
+/// The non-atomic compare-and-set used by backends that provide none: read the key,
+/// compare it with `expected`, then write `new_value` (or remove the key). Another
+/// writer can slip in between the read and the write.
+fn kv_fallback_cas(
+  get_fn : async (String) -> @Concurrent.Outcome[Bytes?, StoreError],
+  set_fn : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError],
+  remove_fn : async (String) -> @Concurrent.Outcome[Bool, StoreError],
+) -> async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[Bool, StoreError] {
+  async fn(key, expected, new_value) {
+    let current = match get_fn(key) {
+      Success(v) => v
+      other => return other.map(_ => false)
+    }
+    if current != expected {
+      return Success(false)
+    }
+    match new_value {
+      Some(v) => set_fn(key, v).map(_ => true)
+      None =>
+        match current {
+          None => Success(true)
+          Some(_) => remove_fn(key).map(_ => true)
+        }
+    }
+  }
 }
 
 ///|
@@ -84,12 +136,31 @@ pub fn KeyValueStore::memory() -> KeyValueStore {
       data.clear()
       @Concurrent.Outcome::Success(())
     },
+    // Synchronous: nothing can run between the comparison and the write.
+    cas_fn: (key, expected, new_value) => {
+      if data.get(key) != expected {
+        return @Concurrent.Outcome::Success(false)
+      }
+      match new_value {
+        Some(v) => data[key] = v
+        None => ignore(data.remove(key))
+      }
+      @Concurrent.Outcome::Success(true)
+    },
+    atomic_cas: true,
   }
 }
 
 ///|
 /// Construct a `KeyValueStore` backed by custom asynchronous backend closures
 /// (e.g., SQLite, filesystem, or Redis adapters).
+///
+/// `compare_and_set(key, expected, new_value)` must atomically replace the value at
+/// `key` with `new_value` (`None` removes it) when the current value equals
+/// `expected` (`None` = absent), returning whether it did (for example SQL
+/// `UPDATE ... WHERE value = ?` or a Redis script). When it is omitted, the store
+/// falls back to a read-compare-write sequence that is **not atomic**, and
+/// `supports_atomic_compare_and_set()` returns `false`.
 #alias(make)
 pub fn KeyValueStore::custom(
   get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError],
@@ -97,14 +168,182 @@ pub fn KeyValueStore::custom(
   remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError],
   keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError],
   clear~ : async () -> @Concurrent.Outcome[Unit, StoreError],
+  compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[
+    Bool,
+    StoreError,
+  ],
 ) -> KeyValueStore {
+  let (cas_fn, atomic_cas) = match compare_and_set {
+    Some(f) => (f, true)
+    None => (kv_fallback_cas(get, set, remove), false)
+  }
   {
     get_fn: get,
     set_fn: set,
     remove_fn: remove,
     keys_fn: keys,
     clear_fn: clear,
+    cas_fn,
+    atomic_cas,
   }
+}
+
+///|
+/// Whether `compare_and_set` is natively atomic for this store (see the
+/// `KeyValueStore` "Atomicity" notes). `false` means the non-atomic
+/// read-compare-write fallback is in use, so concurrent writers can lose updates.
+pub fn KeyValueStore::supports_atomic_compare_and_set(
+  self : KeyValueStore,
+) -> Bool {
+  self.atomic_cas
+}
+
+///|
+/// Atomically replace the raw bytes at `key` with `new_value` (`None` removes the
+/// key) if and only if its current value equals `expected` (`None` = the key is
+/// absent). Returns `Success(true)` when the swap happened and `Success(false)` when
+/// the current value differed (nothing is written). Values are compared byte for byte,
+/// so a value that changed and changed back is indistinguishable from an unchanged one.
+/// Atomic only when `supports_atomic_compare_and_set()` is `true`.
+pub async fn KeyValueStore::compare_and_set_bytes(
+  self : KeyValueStore,
+  key : String,
+  expected~ : Bytes?,
+  new_value~ : Bytes?,
+) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+  run_store_op("KeyValueStore::compare_and_set_bytes", () => {
+    (self.cas_fn)(key, expected, new_value)
+  })
+}
+
+///|
+/// UTF-8 form of `compare_and_set_bytes`: atomically replace the value at `key` with
+/// `new_value` (`None` removes it) only if it currently equals `expected` (`None` =
+/// absent), returning whether the swap happened.
+pub async fn KeyValueStore::compare_and_set(
+  self : KeyValueStore,
+  key : String,
+  expected~ : String?,
+  new_value~ : String?,
+) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+  self.compare_and_set_bytes(
+    key,
+    expected=expected.map(s => @utf8.encode(s)),
+    new_value=new_value.map(s => @utf8.encode(s)),
+  )
+}
+
+///|
+/// Wait before retrying a lost compare-and-set race: yield for the first attempts,
+/// then back off exponentially (1 ms doubling to 32 ms). Returns `false` when the
+/// caller was cancelled while waiting.
+async fn kv_cas_backoff(attempt : Int32) -> Bool noraise {
+  if @async.is_being_cancelled() {
+    return false
+  }
+  let waited : Unit? = @async.handle_cancellation(() => {
+    if attempt < 2 {
+      @async.pause()
+    } else {
+      let shift = if attempt - 2 > 5 { 5 } else { attempt - 2 }
+      @async.sleep(1 << shift)
+    }
+  }) catch {
+    _ => None
+  }
+  waited is Some(_)
+}
+
+///|
+/// Default retry budget of `modify_atomic` / `modify_bytes_atomic`.
+const KV_DEFAULT_CAS_ATTEMPTS : Int32 = 100
+
+///|
+/// Atomically apply `f` to the raw bytes at `key` with a compare-and-set retry loop:
+/// read the value, compute `f(current)` (`Some(b)` stores `b`; `None` removes the
+/// key), and commit only if the value is still `current`, retrying otherwise. `f` may
+/// therefore run several times and must be pure. Returns the committed value, or
+/// `Failure(Conflict(_))` after `max_attempts` lost races (default 100, minimum 1).
+/// Linearizable when `supports_atomic_compare_and_set()` is `true`.
+pub async fn KeyValueStore::modify_bytes_atomic(
+  self : KeyValueStore,
+  key : String,
+  f : (Bytes?) -> Bytes?,
+  max_attempts~ : Int32 = KV_DEFAULT_CAS_ATTEMPTS,
+) -> @Concurrent.Outcome[Bytes?, StoreError] noraise {
+  let attempts = if max_attempts < 1 { 1 } else { max_attempts }
+  for attempt in 0..<attempts {
+    let current = match self.get_bytes(key) {
+      Success(v) => v
+      other => return other
+    }
+    let next = f(current)
+    if next == current {
+      return Success(next)
+    }
+    match self.compare_and_set_bytes(key, expected=current, new_value=next) {
+      Success(true) => return Success(next)
+      Success(false) =>
+        if !kv_cas_backoff(attempt) {
+          return Interrupted(
+            UserRequested("KeyValueStore::modify_bytes_atomic cancelled"),
+          )
+        }
+      other => return other.map(_ => next)
+    }
+  }
+  Failure(
+    StoreError::Conflict(
+      "KeyValueStore::modify_bytes_atomic: key '\{key}' changed concurrently \{attempts} times in a row",
+    ),
+  )
+}
+
+///|
+/// Atomically apply `f` to the UTF-8 value at `key` with a compare-and-set retry
+/// loop (see `modify_bytes_atomic`): `Some(v)` stores `v`, `None` removes the key.
+/// `f` may run several times and must be pure. Returns the committed value, a
+/// `CodecError` if the stored bytes are not UTF-8, or `Conflict` after
+/// `max_attempts` lost races.
+pub async fn KeyValueStore::modify_atomic(
+  self : KeyValueStore,
+  key : String,
+  f : (String?) -> String?,
+  max_attempts~ : Int32 = KV_DEFAULT_CAS_ATTEMPTS,
+) -> @Concurrent.Outcome[String?, StoreError] noraise {
+  let codec_error : Ref[StoreError?] = Ref(None)
+  let last_next : Ref[String?] = Ref(None)
+  let out = self.modify_bytes_atomic(
+    key,
+    cur => {
+      codec_error.val = None
+      last_next.val = None
+      let decoded : String? = match cur {
+        None => None
+        Some(bytes) =>
+          try @utf8.decode(bytes) catch {
+            err => {
+              codec_error.val = Some(
+                StoreError::CodecError(
+                  "UTF-8 decode failed for key '\{key}': \{@debug.to_string(err)}",
+                ),
+              )
+              return cur
+            }
+          } noraise {
+            s => Some(s)
+          }
+      }
+      let next = f(decoded)
+      last_next.val = next
+      next.map(s => @utf8.encode(s))
+    },
+    max_attempts~,
+  )
+  if codec_error.val is Some(e) {
+    return Failure(e)
+  }
+  out.map(_ => last_next.val)
 }
 
 ///|
@@ -385,6 +624,10 @@ pub fn KeyValueStore::prefix_view(
         Defect(d) => Defect(d)
       }
     },
+    cas_fn: async fn(key, expected, new_value) {
+      parent.compare_and_set_bytes(prefix + key, expected~, new_value~)
+    },
+    atomic_cas: parent.atomic_cas,
   }
 }
 
@@ -617,18 +860,54 @@ pub async fn KeyValueStore::import_json(
 const KV_BINARY_HEX_PREFIX : String = "__mbt_kv_hex__:"
 
 ///|
+/// Encode raw bytes for a string-only backend: valid UTF-8 verbatim, anything else
+/// (or text that would be mistaken for the binary marker) hex-encoded behind the marker.
+/// Deterministic, so equal bytes always map to equal strings (compare-and-set relies on it).
+fn kv_bytes_to_backend_string(value : Bytes) -> String {
+  try @utf8.decode(value) catch {
+    _ => KV_BINARY_HEX_PREFIX + kv_bytes_to_hex(value)
+  } noraise {
+    s =>
+      if s.has_prefix(KV_BINARY_HEX_PREFIX) {
+        KV_BINARY_HEX_PREFIX + kv_bytes_to_hex(value)
+      } else {
+        s
+      }
+  }
+}
+
+///|
 /// Adapt a string-only asynchronous backing store into a full `KeyValueStore`.
 /// Valid UTF-8 values are stored verbatim as strings, while arbitrary non-UTF-8
 /// binary payloads are hex-encoded with an internal marker so `get_bytes` / `set_bytes`
-/// round-trip losslessly.
+/// round-trip losslessly. `compare_and_set` (string form of
+/// `KeyValueStore::custom`'s) makes compare-and-set atomic; without it the
+/// non-atomic fallback is used.
 pub fn KeyValueStore::make_string_only(
   get~ : async (String) -> @Concurrent.Outcome[String?, StoreError],
   set~ : async (String, String) -> @Concurrent.Outcome[Unit, StoreError],
   remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError],
   keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError],
   clear~ : async () -> @Concurrent.Outcome[Unit, StoreError],
+  compare_and_set? : async (String, String?, String?) -> @Concurrent.Outcome[
+    Bool,
+    StoreError,
+  ],
 ) -> KeyValueStore {
+  let cas : (async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[
+    Bool,
+    StoreError,
+  ])? = compare_and_set.map(f => {
+    async fn(key, expected, new_value) {
+      f(
+        key,
+        expected.map(kv_bytes_to_backend_string),
+        new_value.map(kv_bytes_to_backend_string),
+      )
+    }
+  })
   KeyValueStore::custom(
+    compare_and_set?=cas,
     get=async fn(key) {
       get(key).flat_map(opt => {
         match opt {
@@ -650,19 +929,7 @@ pub fn KeyValueStore::make_string_only(
         }
       })
     },
-    set=async fn(key, value) {
-      let encoded = try @utf8.decode(value) catch {
-        _ => KV_BINARY_HEX_PREFIX + kv_bytes_to_hex(value)
-      } noraise {
-        s =>
-          if s.has_prefix(KV_BINARY_HEX_PREFIX) {
-            KV_BINARY_HEX_PREFIX + kv_bytes_to_hex(value)
-          } else {
-            s
-          }
-      }
-      set(key, encoded)
-    },
+    set=async fn(key, value) { set(key, kv_bytes_to_backend_string(value)) },
     remove~,
     keys~,
     clear~,
@@ -703,7 +970,9 @@ pub fn[E] KeyValueStore::layer(
 ///|
 /// Build a `@Layer.Layer[E]` adapting a synchronous string key-value storage backend
 /// (such as Web Storage `localStorage` / `sessionStorage` or an in-process map) into a
-/// full `KeyValueStore` (Effect `KeyValueStore.layerStorage` parity).
+/// full `KeyValueStore` (Effect `KeyValueStore.layerStorage` parity). The callbacks are
+/// synchronous, so `compare_and_set` is atomic within this process (not across
+/// browser tabs or processes sharing the storage).
 pub fn[E] KeyValueStore::layer_storage(
   get~ : (String) -> String?,
   set~ : (String, String) -> Unit,
@@ -729,6 +998,17 @@ pub fn[E] KeyValueStore::layer_storage(
       clear=() => {
         clear()
         @Concurrent.Outcome::Success(())
+      },
+      compare_and_set=(key, expected, new_value) => {
+        let current = get(key)
+        if current != expected {
+          return @Concurrent.Outcome::Success(false)
+        }
+        match new_value {
+          Some(v) => set(key, v)
+          None => if current is Some(_) { remove(key) }
+        }
+        @Concurrent.Outcome::Success(true)
       },
     )
   })
@@ -864,6 +1144,69 @@ pub async fn[A] TypedKeyValueStore::modify_if_present(
     InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
     Defect(d) => Defect(d)
   }
+}
+
+///|
+/// Atomically apply `f` to the typed value at `key` with a compare-and-set retry loop
+/// over the encoded representation (see `KeyValueStore::modify_atomic`): `Some(v)`
+/// stores `v`, `None` removes the key. `f` may run several times and must be pure.
+/// Returns the committed value, a `CodecError` when decoding or encoding fails, or
+/// `Conflict` after `max_attempts` lost races.
+pub async fn[A] TypedKeyValueStore::modify_atomic(
+  self : TypedKeyValueStore[A],
+  key : String,
+  f : (A?) -> A?,
+  max_attempts~ : Int32 = KV_DEFAULT_CAS_ATTEMPTS,
+) -> @Concurrent.Outcome[A?, StoreError] noraise {
+  let attempts = if max_attempts < 1 { 1 } else { max_attempts }
+  for attempt in 0..<attempts {
+    let raw = match self.store.get(key) {
+      Success(r) => r
+      other => return other.map(_ => None)
+    }
+    let current : A? = match raw {
+      None => None
+      Some(text) =>
+        match (self.decode)(text) {
+          Ok(v) => Some(v)
+          Err(msg) =>
+            return Failure(
+              StoreError::CodecError(
+                "TypedKeyValueStore::modify_atomic failed to decode key '\{key}': \{msg}",
+              ),
+            )
+        }
+    }
+    let next = f(current)
+    let encoded : String? = match next {
+      None => None
+      Some(v) =>
+        match (self.encode)(v) {
+          Ok(s) => Some(s)
+          Err(msg) =>
+            return Failure(
+              StoreError::CodecError(
+                "TypedKeyValueStore::modify_atomic failed to encode key '\{key}': \{msg}",
+              ),
+            )
+        }
+    }
+    match self.store.compare_and_set(key, expected=raw, new_value=encoded) {
+      Success(true) => return Success(next)
+      Success(false) =>
+        if !kv_cas_backoff(attempt) {
+          return Interrupted(
+            UserRequested("TypedKeyValueStore::modify_atomic cancelled"),
+          )
+        }
+      other => return other.map(_ => next)
+    }
+  }
+  Failure(
+    StoreError::Conflict(
+      "TypedKeyValueStore::modify_atomic: key '\{key}' changed concurrently \{attempts} times in a row",
+    ),
+  )
 }
 
 ///|

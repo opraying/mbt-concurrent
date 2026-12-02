@@ -20,8 +20,10 @@ pub struct KeyValueStore {
 }
 pub async fn KeyValueStore::clear(Self) -> @Concurrent.Outcome[Unit, StoreError] noraise
 pub async fn KeyValueStore::clear_prefix(Self, String) -> @Concurrent.Outcome[Unit, StoreError] noraise
+pub async fn KeyValueStore::compare_and_set(Self, String, expected~ : String?, new_value~ : String?) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn KeyValueStore::compare_and_set_bytes(Self, String, expected~ : Bytes?, new_value~ : Bytes?) -> @Concurrent.Outcome[Bool, StoreError] noraise
 #alias(make)
-pub fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError]) -> Self
+pub fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[Bool, StoreError]) -> Self
 pub async fn KeyValueStore::export_json(Self) -> @Concurrent.Outcome[String, StoreError] noraise
 #alias(to_typed_store)
 pub fn[A] KeyValueStore::for_codec(Self, encode~ : (A) -> String, decode~ : (String) -> Result[A, String]) -> TypedKeyValueStore[A]
@@ -36,11 +38,13 @@ pub async fn KeyValueStore::keys(Self) -> @Concurrent.Outcome[Array[String], Sto
 pub fn[E] KeyValueStore::layer(Self, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
 pub fn[E] KeyValueStore::layer_memory(tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
 pub fn[E] KeyValueStore::layer_storage(get~ : (String) -> String?, set~ : (String, String) -> Unit, remove~ : (String) -> Unit, clear~ : () -> Unit, keys~ : () -> Array[String], tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
-pub fn KeyValueStore::make_string_only(get~ : async (String) -> @Concurrent.Outcome[String?, StoreError], set~ : async (String, String) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError]) -> Self
+pub fn KeyValueStore::make_string_only(get~ : async (String) -> @Concurrent.Outcome[String?, StoreError], set~ : async (String, String) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, String?, String?) -> @Concurrent.Outcome[Bool, StoreError]) -> Self
 pub fn KeyValueStore::memory() -> Self
 pub async fn KeyValueStore::modify(Self, String, (String?) -> String?) -> @Concurrent.Outcome[String?, StoreError] noraise
+pub async fn KeyValueStore::modify_atomic(Self, String, (String?) -> String?, max_attempts? : Int32) -> @Concurrent.Outcome[String?, StoreError] noraise
 #alias(modify_uint8_array)
 pub async fn KeyValueStore::modify_bytes(Self, String, (Bytes?) -> Bytes?) -> @Concurrent.Outcome[Bytes?, StoreError] noraise
+pub async fn KeyValueStore::modify_bytes_atomic(Self, String, (Bytes?) -> Bytes?, max_attempts? : Int32) -> @Concurrent.Outcome[Bytes?, StoreError] noraise
 pub async fn KeyValueStore::modify_bytes_if_present(Self, String, (Bytes) -> Bytes) -> @Concurrent.Outcome[Bytes?, StoreError] noraise
 pub async fn KeyValueStore::modify_if_present(Self, String, (String) -> String) -> @Concurrent.Outcome[String?, StoreError] noraise
 #alias(prefix)
@@ -51,6 +55,7 @@ pub async fn KeyValueStore::set(Self, String, String) -> @Concurrent.Outcome[Uni
 pub async fn KeyValueStore::set_bytes(Self, String, Bytes) -> @Concurrent.Outcome[Unit, StoreError] noraise
 pub async fn KeyValueStore::set_many(Self, ArrayView[(String, String)]) -> @Concurrent.Outcome[Unit, StoreError] noraise
 pub async fn KeyValueStore::size(Self) -> @Concurrent.Outcome[Int32, StoreError] noraise
+pub fn KeyValueStore::supports_atomic_compare_and_set(Self) -> Bool
 pub fn KeyValueStore::tag() -> @Layer.ServiceTag[Self]
 pub fn[A] KeyValueStore::to_schema_store(Self, @Schema.Schema[A]) -> TypedKeyValueStore[A]
 
@@ -173,6 +178,7 @@ pub(all) enum StoreError {
   NotFound(String)
   CodecError(String)
   BackendError(String)
+  Conflict(String)
   Closed
 }
 pub fn StoreError::output(Self, &Logger) -> Unit
@@ -188,6 +194,7 @@ pub async fn[A] TypedKeyValueStore::has(Self[A], String) -> @Concurrent.Outcome[
 pub async fn[A] TypedKeyValueStore::is_empty(Self[A]) -> @Concurrent.Outcome[Bool, StoreError] noraise
 pub async fn[A] TypedKeyValueStore::keys(Self[A]) -> @Concurrent.Outcome[Array[String], StoreError] noraise
 pub async fn[A] TypedKeyValueStore::modify(Self[A], String, (A?) -> A?) -> @Concurrent.Outcome[A?, StoreError] noraise
+pub async fn[A] TypedKeyValueStore::modify_atomic(Self[A], String, (A?) -> A?, max_attempts? : Int32) -> @Concurrent.Outcome[A?, StoreError] noraise
 pub async fn[A] TypedKeyValueStore::modify_if_present(Self[A], String, (A) -> A) -> @Concurrent.Outcome[A?, StoreError] noraise
 #alias(prefix)
 pub fn[A] TypedKeyValueStore::prefix_view(Self[A], String) -> Self[A]

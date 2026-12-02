@@ -217,6 +217,24 @@ fn normalize_key_prefix(key_prefix : String) -> String {
 /// Two-tier L1 (in-memory LRU) + L2 (`KeyValueStore`) persisted async cache with
 /// singleflight miss deduplication, TTL expiration, and stale-while-revalidate
 /// background refresh.
+///
+/// ## Sharing one store between instances or processes
+///
+/// Several caches (in one process or many) may share an L2 store and prefix: every L2
+/// entry is one self-contained envelope written with a single `set`, so readers never
+/// observe a torn entry, and every reader re-checks the envelope's expiry. What is
+/// **not** coordinated across instances:
+///
+/// - Singleflight deduplication and the L1 tier are per instance, so concurrent misses
+///   in different instances each run `lookup`.
+/// - L2 writes are last-writer-wins: a slow `lookup` that finishes after another
+///   instance's `invalidate` or newer write can store its older result again.
+/// - `invalidate` / `invalidate_all` clear the L2 entry and this instance's L1 only;
+///   other instances keep serving their L1 copy until its TTL expires.
+///
+/// Staleness is therefore bounded by `ttl` (+ `stale_while_revalidate`). A
+/// compare-and-set would not help without per-entry versions, so none is used; size
+/// the TTL to the staleness you can accept.
 pub struct PersistedCache[K, V, E] {
   priv store : KeyValueStore
   priv capacity : Int32
