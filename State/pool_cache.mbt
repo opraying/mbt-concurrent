@@ -114,6 +114,11 @@ pub struct AsyncPool[A, E] {
   priv mut total_destroyed : Int32
   priv mut closed : Bool
   priv strategy : PoolStrategy[A]?
+  // Task group that runs item creation detached from the requesting borrower, so a
+  // cancelled borrower stops waiting at once (Effect `Pool` forks `resize` into the
+  // pool scope). `None`: the borrower creates inline, shielded from cancellation.
+  priv group : @async.TaskGroup?
+  priv group_alive : Ref[Bool]
 }
 
 ///|
@@ -150,6 +155,13 @@ pub type Pool[A, E] = AsyncPool[A, E]
 /// `max_size` is clamped to `>= 1`, `min_size` to `0..max_size`, `concurrency` to `>= 1`,
 /// `idle_ttl_ms` to `>= 0`, and `target_utilization` to `0.0..1.0` (`0.0` disables
 /// utilization-based idle retention). Pass `clock` for deterministic time testing.
+///
+/// Pass `group` (recommended in production) to run item creation in that task group,
+/// detached from the borrower that triggered it: a borrower cancelled while its item is
+/// still being created stops waiting immediately, and the item, once created, joins the
+/// idle set for the next borrower (nothing leaks). Without `group`, the triggering
+/// borrower runs `acquire` itself, shielded from cancellation, so its cancellation only
+/// takes effect once `acquire` returns.
 pub fn[A, E] AsyncPool::new(
   max_size~ : Int32,
   acquire~ : async () -> @Concurrent.Outcome[A, E],
@@ -159,6 +171,7 @@ pub fn[A, E] AsyncPool::new(
   target_utilization~ : Double = 0.0,
   concurrency~ : Int32 = 1,
   clock~ : @Concurrent.Clock? = None,
+  group? : @async.TaskGroup,
 ) -> AsyncPool[A, E] {
   let max_s = if max_size < 1 { 1 } else { max_size }
   let min_s = if min_size < 0 {
@@ -198,7 +211,25 @@ pub fn[A, E] AsyncPool::new(
     total_destroyed: 0,
     closed: false,
     strategy: None,
+    group,
+    group_alive: pool_group_liveness(group),
   }
+}
+
+///|
+/// Track whether `group` can still accept detached creation tasks: spawning into a task
+/// group that has terminated aborts the process. A `no_wait` sentinel parks in the group
+/// and flips the flag when the group cancels it on termination.
+fn pool_group_liveness(group : @async.TaskGroup?) -> Ref[Bool] {
+  let alive : Ref[Bool] = Ref::new(false)
+  if group is Some(g) {
+    alive.set(true)
+    g.spawn_bg(no_wait=true, allow_failure=true, () => {
+      defer alive.set(false)
+      @cond_var.Cond().wait()
+    })
+  }
+  alive
 }
 
 ///|
@@ -271,6 +302,7 @@ pub async fn[A, E] AsyncPool::make(
   target_utilization~ : Double = 0.0,
   concurrency~ : Int32 = 1,
   clock~ : @Concurrent.Clock? = None,
+  group? : @async.TaskGroup,
 ) -> AsyncPool[A, E] noraise {
   let pool = AsyncPool::new(
     max_size~,
@@ -281,6 +313,7 @@ pub async fn[A, E] AsyncPool::make(
     target_utilization~,
     concurrency~,
     clock~,
+    group?,
   )
   ignore(pool.preallocate())
   pool
@@ -299,6 +332,7 @@ pub fn[A, E] AsyncPool::make_with_strategy(
   target_utilization~ : Double = 0.0,
   concurrency~ : Int32 = 1,
   clock~ : @Concurrent.Clock? = None,
+  group? : @async.TaskGroup,
 ) -> AsyncPool[A, E] {
   let base = AsyncPool::new(
     max_size~,
@@ -309,6 +343,7 @@ pub fn[A, E] AsyncPool::make_with_strategy(
     target_utilization~,
     concurrency~,
     clock~,
+    group?,
   )
   { ..base, strategy: Some(strategy), }
 }
@@ -329,6 +364,7 @@ pub async fn[A, E] AsyncPool::make_duration(
   target_utilization~ : Double = 0.0,
   concurrency~ : Int32 = 1,
   clock~ : @Concurrent.Clock? = None,
+  group? : @async.TaskGroup,
 ) -> AsyncPool[A, E] noraise {
   let idle_ttl_ms : Int64 = match idle_ttl {
     None => 0L
@@ -347,6 +383,7 @@ pub async fn[A, E] AsyncPool::make_duration(
     target_utilization~,
     concurrency~,
     clock~,
+    group?,
   )
 }
 
@@ -653,6 +690,90 @@ async fn[A, E] AsyncPool::create_and_checkout(
 }
 
 ///|
+fn[A, E] AsyncPool::creation_group(self : AsyncPool[A, E]) -> @async.TaskGroup? {
+  match self.group {
+    Some(g) if self.group_alive.get() => Some(g)
+    _ => None
+  }
+}
+
+///|
+/// Run one item creation in `group`, detached from `requester` (caller has already
+/// incremented `self.creating`). A created item joins the idle set and wakes the waiters
+/// (the requester, if still waiting, is woken like any other waiter); a failure is
+/// delivered to `requester` only, or dropped (capacity freed) if it has left.
+fn[A, E] AsyncPool::spawn_creation(
+  self : AsyncPool[A, E],
+  group : @async.TaskGroup,
+  requester : PoolWaiter,
+  failure_slot : Ref[@Concurrent.Outcome[PoolLease[A], E]?],
+) -> Unit {
+  group.spawn_bg(no_wait=true, allow_failure=true, () => {
+    let mut creating_held = true
+    defer (if creating_held {
+      creating_held = false
+      self.creating = self.creating - 1
+      self.wake_waiters()
+    })
+    let acquired : @Concurrent.Outcome[A, E] = @async.protect_from_cancel(() => {
+      (self.acquire)()
+    }) catch {
+      err =>
+        @Concurrent.Outcome::Defect({
+          message: "async pool acquire raised: \{@debug.to_string(err)}",
+          location: "AsyncPool::acquire",
+        })
+    }
+    creating_held = false
+    self.creating = self.creating - 1
+    match acquired {
+      Success(item) => {
+        self.total_created = self.total_created + 1
+        if self.closed {
+          self.wake_waiters()
+          self.destroy_protected(item)
+        } else {
+          self.idle.push_back({
+            id: next_pool_id(),
+            item,
+            active_leases: 0,
+            reservations: 0,
+            invalidated: false,
+            idle_since_ms: self.now_ms(),
+          })
+          self.wake_waiters()
+        }
+      }
+      other => {
+        if !requester.cancelled {
+          failure_slot.set(Some(recast_pool_failure(other)))
+          requester.cond.signal()
+        }
+        self.wake_waiters()
+      }
+    }
+  })
+}
+
+///|
+fn[A, B, E] recast_pool_failure(
+  out : @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[B, E] {
+  match out {
+    Success(_) =>
+      @Concurrent.Outcome::Defect({
+        message: "recast_pool_failure called on Success",
+        location: "AsyncPool::acquire",
+      })
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, fs) => FailureWithCleanup(e, fs)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, fs) => InterruptedWithCleanup(r, fs)
+    Defect(d) => Defect(d)
+  }
+}
+
+///|
 async fn[A, E] AsyncPool::pop_fresh_idle(
   self : AsyncPool[A, E],
 ) -> PoolItem[A]? noraise {
@@ -719,7 +840,9 @@ async fn[A, E] AsyncPool::acquire_lease(
     if self.closed {
       return @Concurrent.Outcome::Interrupted(Shutdown("async pool shutdown"))
     }
-    if self.waiters.is_empty() && self.total_live() < self.max_size {
+    if self.waiters.is_empty() &&
+      self.total_live() < self.max_size &&
+      self.creation_group() is None {
       self.creating = self.creating + 1
       return self.create_and_checkout()
     }
@@ -732,6 +855,10 @@ async fn[A, E] AsyncPool::acquire_lease(
     cancelled: false,
   }
   self.waiters.push_back(waiter)
+  // Failure of a detached creation this borrower requested (delivered to it alone).
+  let creation_failure : Ref[@Concurrent.Outcome[PoolLease[A], E]?] = Ref::new(
+    None,
+  )
   let mut should_create = false
   let wait_outcome : @Concurrent.Outcome[PoolLease[A], E]? = {
     defer {
@@ -744,6 +871,9 @@ async fn[A, E] AsyncPool::acquire_lease(
         break Some(
           @Concurrent.Outcome::Interrupted(Shutdown("async pool shutdown")),
         )
+      }
+      if creation_failure.get() is Some(failed) {
+        break Some(failed)
       }
       if is_front_uncancelled_pool_waiter(self.waiters, wid) {
         if self.try_checkout_shared() is Some(lease) {
@@ -789,8 +919,13 @@ async fn[A, E] AsyncPool::acquire_lease(
         }
         if self.total_live() < self.max_size {
           self.creating = self.creating + 1
-          should_create = true
-          break None
+          match self.creation_group() {
+            Some(g) => self.spawn_creation(g, waiter, creation_failure)
+            None => {
+              should_create = true
+              break None
+            }
+          }
         }
       }
       let w = @async.handle_cancellation(() => waiter.cond.wait()) catch {

@@ -488,3 +488,88 @@ async test "Effect v4 Queue: take_between bounded incremental path drains on fai
   })
   assert_eq(q2.take_all(), [7, 8])
 }
+
+///|
+async test "AsyncPool with group: cancelled borrower stops waiting while its item is still being created" {
+  let gate = @Async.Latch::new()
+  let created : Ref[Int32] = Ref::new(0)
+  let destroyed : Ref[Int32] = Ref::new(0)
+  let a_done : Ref[Bool] = Ref::new(false)
+  let a_out : Ref[@Concurrent.Outcome[Int32, String]?] = Ref::new(None)
+  @async.with_task_group(group => {
+    let pool : @State.AsyncPool[Int32, String] = @State.AsyncPool::new(
+      max_size=1,
+      acquire=() => {
+        ignore(gate.wait())
+        created.set(created.get() + 1)
+        @Concurrent.Outcome::Success(created.get())
+      },
+      destroy=_ => destroyed.set(destroyed.get() + 1),
+      group~,
+    )
+    let a = group.spawn(() => {
+      let out = pool.with_item(n => @Concurrent.Outcome::Success(n))
+      a_out.set(Some(out))
+      a_done.set(true)
+    })
+    for i = 0; i < 1000 && pool.stats().creating < 1; i = i + 1 {
+      @async.pause()
+    }
+    assert_eq(pool.stats().creating, 1)
+    // Cancel the borrower while acquire is blocked on the gate: it must return now.
+    a.cancel()
+    for i = 0; i < 1000 && !a_done.get(); i = i + 1 {
+      @async.pause()
+    }
+    assert_true(a_done.get())
+    assert_true(a_out.get() is Some(Interrupted(_)))
+    assert_eq(pool.stats().creating, 1)
+    // The creation completes later: the item joins the idle set (no leak, no extra build).
+    ignore(gate.open())
+    for i = 0; i < 1000 && pool.stats().idle < 1; i = i + 1 {
+      @async.pause()
+    }
+    let stats = pool.stats()
+    assert_eq(stats.idle, 1)
+    assert_eq(stats.creating, 0)
+    assert_eq(stats.in_use, 0)
+    assert_eq(stats.pending_waiters, 0)
+    assert_eq(
+      pool.with_item(n => @Concurrent.Outcome::Success(n * 10)),
+      @Concurrent.Outcome::Success(10),
+    )
+    assert_eq(created.get(), 1)
+    assert_eq(pool.shutdown(), 1)
+    assert_eq(destroyed.get(), 1)
+  })
+}
+
+///|
+async test "AsyncPool with group: detached creation failure is delivered to the requesting borrower" {
+  let attempts : Ref[Int32] = Ref::new(0)
+  @async.with_task_group(group => {
+    let pool : @State.AsyncPool[Int32, String] = @State.AsyncPool::new(
+      max_size=1,
+      acquire=() => {
+        attempts.set(attempts.get() + 1)
+        if attempts.get() == 1 {
+          @Concurrent.Outcome::Failure("boom")
+        } else {
+          @Concurrent.Outcome::Success(attempts.get())
+        }
+      },
+      destroy=_ => (),
+      group~,
+    )
+    let first : @Concurrent.Outcome[Int32, String] = pool.with_item(n => {
+      @Concurrent.Outcome::Success(n)
+    })
+    assert_eq(first, @Concurrent.Outcome::Failure("boom"))
+    assert_eq(pool.stats().creating, 0)
+    let second : @Concurrent.Outcome[Int32, String] = pool.with_item(n => {
+      @Concurrent.Outcome::Success(n)
+    })
+    assert_eq(second, @Concurrent.Outcome::Success(2))
+    ignore(pool.shutdown())
+  })
+}

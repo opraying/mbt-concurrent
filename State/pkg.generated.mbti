@@ -22,11 +22,11 @@ pub struct AsyncPool[A, E] {
 pub async fn[A, E] AsyncPool::get_scoped(Self[A, E], @Async.AsyncScope) -> @Concurrent.Outcome[A, E] noraise
 pub async fn[A : Eq, E] AsyncPool::invalidate(Self[A, E], A) -> Bool noraise
 pub fn[A, E] AsyncPool::is_shutdown(Self[A, E]) -> Bool
-pub async fn[A, E] AsyncPool::make(max_size~ : Int32, acquire~ : async () -> @Concurrent.Outcome[A, E], destroy~ : async (A) -> Unit, min_size? : Int32, idle_ttl_ms? : Int64, target_utilization? : Double, concurrency? : Int32, clock? : @Concurrent.Clock?) -> Self[A, E] noraise
+pub async fn[A, E] AsyncPool::make(max_size~ : Int32, acquire~ : async () -> @Concurrent.Outcome[A, E], destroy~ : async (A) -> Unit, min_size? : Int32, idle_ttl_ms? : Int64, target_utilization? : Double, concurrency? : Int32, clock? : @Concurrent.Clock?, group? : @async.TaskGroup) -> Self[A, E] noraise
 #alias(make_with_ttl)
-pub async fn[A, E] AsyncPool::make_duration(max_size~ : Int32, acquire~ : async () -> @Concurrent.Outcome[A, E], destroy~ : async (A) -> Unit, min_size? : Int32, idle_ttl? : @Concurrent.Duration, target_utilization? : Double, concurrency? : Int32, clock? : @Concurrent.Clock?) -> Self[A, E] noraise
-pub fn[A, E] AsyncPool::make_with_strategy(max_size~ : Int32, acquire~ : async () -> @Concurrent.Outcome[A, E], destroy~ : async (A) -> Unit, strategy~ : PoolStrategy[A], min_size? : Int32, idle_ttl_ms? : Int64, target_utilization? : Double, concurrency? : Int32, clock? : @Concurrent.Clock?) -> Self[A, E]
-pub fn[A, E] AsyncPool::new(max_size~ : Int32, acquire~ : async () -> @Concurrent.Outcome[A, E], destroy~ : async (A) -> Unit, min_size? : Int32, idle_ttl_ms? : Int64, target_utilization? : Double, concurrency? : Int32, clock? : @Concurrent.Clock?) -> Self[A, E]
+pub async fn[A, E] AsyncPool::make_duration(max_size~ : Int32, acquire~ : async () -> @Concurrent.Outcome[A, E], destroy~ : async (A) -> Unit, min_size? : Int32, idle_ttl? : @Concurrent.Duration, target_utilization? : Double, concurrency? : Int32, clock? : @Concurrent.Clock?, group? : @async.TaskGroup) -> Self[A, E] noraise
+pub fn[A, E] AsyncPool::make_with_strategy(max_size~ : Int32, acquire~ : async () -> @Concurrent.Outcome[A, E], destroy~ : async (A) -> Unit, strategy~ : PoolStrategy[A], min_size? : Int32, idle_ttl_ms? : Int64, target_utilization? : Double, concurrency? : Int32, clock? : @Concurrent.Clock?, group? : @async.TaskGroup) -> Self[A, E]
+pub fn[A, E] AsyncPool::new(max_size~ : Int32, acquire~ : async () -> @Concurrent.Outcome[A, E], destroy~ : async (A) -> Unit, min_size? : Int32, idle_ttl_ms? : Int64, target_utilization? : Double, concurrency? : Int32, clock? : @Concurrent.Clock?, group? : @async.TaskGroup) -> Self[A, E]
 pub async fn[A, E] AsyncPool::preallocate(Self[A, E]) -> Int32 noraise
 pub async fn[A, E] AsyncPool::reap_idle(Self[A, E], Int64) -> Int32 noraise
 pub async fn[A, E] AsyncPool::reap_idle_now(Self[A, E]) -> Int32 noraise
