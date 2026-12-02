@@ -295,8 +295,9 @@ pub fn[A, E] Stream::flatten_iter(self : Stream[Iter[A], E]) -> Stream[A, E] {
 }
 
 ///|
-/// Emit only the last `n` elements of `self` once upstream completes cleanly.
-/// If `n <= 0`, returns an empty stream.
+/// Emit only the last `n` elements of `self` once upstream ends. When upstream
+/// fails, the last `n` elements seen so far are emitted before the failure (as
+/// Effect's `Stream.takeRight` does). If `n <= 0`, returns an empty stream.
 pub fn[A, E] Stream::take_right(self : Stream[A, E], n : Int32) -> Stream[A, E] {
   if n <= 0 {
     return Stream::empty()
@@ -304,9 +305,14 @@ pub fn[A, E] Stream::take_right(self : Stream[A, E], n : Int32) -> Stream[A, E] 
   Stream::from_pull((scope, group) => {
     let up = self.to_pull(scope, group)
     let done : Ref[Bool] = { val: false, }
+    let pending_halt : Ref[@Concurrent.Cause[E]?] = { val: None, }
     // Lives across pulls so a cancelled pull does not lose the window.
     let ring : @deque.Deque[A] = @deque.Deque([])
     Pull::new(() => {
+      if pending_halt.val is Some(cause) {
+        pending_halt.val = None
+        return Halt(cause)
+      }
       if done.val {
         return End
       }
@@ -331,10 +337,19 @@ pub fn[A, E] Stream::take_right(self : Stream[A, E], n : Int32) -> Stream[A, E] 
             return Emit(out)
           }
           Halt(cause) => {
-            if !is_cancelled_pull(cause) {
-              done.val = true
+            if is_cancelled_pull(cause) {
+              return Halt(cause)
             }
-            return Halt(cause)
+            done.val = true
+            if ring.is_empty() {
+              return Halt(cause)
+            }
+            let out : Array[A] = Array(capacity=ring.length())
+            while ring.pop_front() is Some(x) {
+              out.push(x)
+            }
+            pending_halt.val = Some(cause)
+            return Emit(out)
           }
         }
       }

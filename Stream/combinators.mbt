@@ -1546,8 +1546,9 @@ pub fn[A, E] Stream::merge(
 }
 
 ///|
-/// Partition elements into fixed-size arrays of `chunk_size` (flushing any final
-/// non-empty partial batch when upstream terminates).
+/// Partition elements into fixed-size arrays of `chunk_size`, flushing any final
+/// non-empty partial batch when upstream ends or fails (the batch is emitted before
+/// the failure, as Effect's `Stream.grouped` does).
 pub fn[A, E] Stream::grouped(
   self : Stream[A, E],
   chunk_size : Int32,
@@ -1557,7 +1558,12 @@ pub fn[A, E] Stream::grouped(
     let up = self.to_pull(scope, group)
     let acc : Ref[Array[A]] = { val: [], }
     let done : Ref[Bool] = { val: false, }
+    let pending_halt : Ref[@Concurrent.Cause[E]?] = { val: None, }
     Pull::new(() => {
+      if pending_halt.val is Some(cause) {
+        pending_halt.val = None
+        return Halt(cause)
+      }
       if done.val {
         return End
       }
@@ -1587,6 +1593,12 @@ pub fn[A, E] Stream::grouped(
           }
           Halt(cause) => {
             done.val = true
+            if !acc.val.is_empty() && !is_cancelled_pull(cause) {
+              let last = acc.val
+              acc.val = []
+              pending_halt.val = Some(cause)
+              return Emit([last])
+            }
             acc.val = []
             return Halt(cause)
           }
