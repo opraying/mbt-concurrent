@@ -17,6 +17,7 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
   "opraying/concurrent/Observe",
   "opraying/concurrent/Platform",
   "opraying/concurrent/Resilience",
@@ -63,5 +64,7 @@ options(
     "live_server_wbtest.mbt": [ "native" ],
     "http_soak_test.mbt": [ "native" ],
     "http_pool_live_test.mbt": [ "native" ],
+    "http_ws_live_test.mbt": [ "native" ],
+    "http_ws_soak_test.mbt": [ "native" ],
   },
 )
