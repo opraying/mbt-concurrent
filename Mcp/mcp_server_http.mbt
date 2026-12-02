@@ -9,26 +9,39 @@ pub const MCP_SESSION_ID_HEADER : String = "mcp-session-id"
 pub const MCP_PROTOCOL_VERSION_HEADER : String = "mcp-protocol-version"
 
 ///|
-/// A random RFC 4122 version-4 UUID from the shared generator of
-/// `moonbitlang/core/random` (the default HTTP session id generator). That
-/// generator is seeded from OS entropy where the target provides it and from a
-/// fixed seed otherwise; on such targets pass a `session_id_generator` backed
-/// by a cryptographic source to `McpServer::http_router`, because session ids
-/// are bearer credentials for a session.
-pub fn random_uuid_v4() -> String {
-  let hi = @random.uint64()
-  let lo = @random.uint64()
-  let hi = (hi & 0xFFFFFFFFFFFF0FFFUL) | 0x0000000000004000UL
-  let lo = (lo & 0x3FFFFFFFFFFFFFFFUL) | 0x8000000000000000UL
-  let hex = fn(x : UInt64, digits : Int32) -> String {
-    let sb = StringBuilder()
-    for i = digits - 1; i >= 0; i = i - 1 {
-      let nibble = ((x >> (i * 4)) & 0xFUL).to_int()
-      sb.write_char("0123456789abcdef"[nibble].unsafe_to_char())
-    }
-    sb.to_string()
+/// The process-wide session-id source: `@Crypto.SecureRandom::system()`, created on
+/// first use.
+let session_random_cell : Ref[@Crypto.SecureRandom?] = Ref(None)
+
+///|
+fn session_random() -> @Crypto.SecureRandom {
+  match session_random_cell.val {
+    Some(r) => r
+    None =>
+      match @Crypto.SecureRandom::system() {
+        Success(r) => {
+          session_random_cell.val = Some(r)
+          r
+        }
+        // Session ids are bearer credentials: never fall back to a predictable
+        // generator.
+        _ =>
+          abort(
+            "McpServer: no operating-system entropy source for session ids; pass session_id_generator",
+          )
+      }
   }
-  "\{hex(hi >> 32, 8)}-\{hex((hi >> 16) & 0xFFFFUL, 4)}-\{hex(hi & 0xFFFFUL, 4)}-\{hex(lo >> 48, 4)}-\{hex(lo & 0xFFFFFFFFFFFFUL, 12)}"
+}
+
+///|
+/// A random RFC 4122 version-4 UUID from `@Crypto.SecureRandom::system()` (the
+/// default HTTP session id generator). Session ids are bearer credentials for a
+/// session, so they come from the operating system's entropy source (a ChaCha20
+/// DRBG seeded and reseeded from `moonbitlang/core/env`'s `rand`) on every target;
+/// where a target has no entropy source this aborts rather than issue predictable
+/// ids, so pass a `session_id_generator` to `McpServer::http_router` there.
+pub fn random_uuid_v4() -> String {
+  session_random().uuid_v4()
 }
 
 ///|

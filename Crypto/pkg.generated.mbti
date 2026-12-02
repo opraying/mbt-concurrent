@@ -3,6 +3,7 @@ package "opraying/concurrent/Crypto"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
 }
@@ -57,6 +58,18 @@ pub fn AeadKey::to_bytes(Self) -> Bytes
 pub fn AeadKey::to_string(Self) -> String
 pub impl Show for AeadKey
 pub impl @debug.Debug for AeadKey
+pub impl EncodableKey for AeadKey
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum AsymmetricAlgorithm {
+  Signature(SignatureAlgorithm)
+  KeyAgreement(KeyAgreementAlgorithm)
+  KeyWrap(RsaOaep)
+}
+pub fn AsymmetricAlgorithm::name(Self) -> String
+pub fn AsymmetricAlgorithm::output(Self, &Logger) -> Unit
+pub fn AsymmetricAlgorithm::to_string(Self) -> String
+pub impl Show for AsymmetricAlgorithm
 
 pub struct Cipher {
   // private fields
@@ -90,6 +103,7 @@ pub fn CipherKey::to_bytes(Self) -> Bytes
 pub fn CipherKey::to_string(Self) -> String
 pub impl Show for CipherKey
 pub impl @debug.Debug for CipherKey
+pub impl EncodableKey for CipherKey
 
 #derive(Eq, @debug.Debug)
 pub(all) enum CryptoErrorReason {
@@ -128,6 +142,42 @@ pub fn DigestAlgorithm::output_length(Self) -> Int32
 pub fn DigestAlgorithm::to_string(Self) -> String
 pub impl Show for DigestAlgorithm
 
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum EcCurve {
+  P256
+  P384
+  P521
+}
+pub fn EcCurve::coordinate_size(Self) -> Int32
+pub fn EcCurve::name(Self) -> String
+pub fn EcCurve::output(Self, &Logger) -> Unit
+pub fn EcCurve::to_string(Self) -> String
+pub impl Show for EcCurve
+
+#derive(Eq)
+pub(all) struct JsonWebKey {
+  kty : String?
+  crv : String?
+  alg : String?
+  use_ : String?
+  key_ops : Array[String]?
+  ext : Bool?
+  x : String?
+  y : String?
+  d : String?
+  n : String?
+  e : String?
+  p : String?
+  q : String?
+  dp : String?
+  dq : String?
+  qi : String?
+  k : String?
+}
+pub fn JsonWebKey::new(kty? : String, crv? : String, alg? : String, use_? : String, key_ops? : ArrayView[String], ext? : Bool, x? : String, y? : String, d? : String, n? : String, e? : String, p? : String, q? : String, dp? : String, dq? : String, qi? : String, k? : String) -> Self
+pub impl @json.FromJson for JsonWebKey
+pub impl @json.ToJson for JsonWebKey
+
 pub struct Kdf {
   // private fields
 }
@@ -147,14 +197,89 @@ pub fn KdfAlgorithm::pbkdf2_sha256() -> Self
 pub fn KdfAlgorithm::to_string(Self) -> String
 pub impl Show for KdfAlgorithm
 
+pub(all) enum Key {
+  Public(PublicKey)
+  Private(PrivateKey)
+  Secret(SecretKey)
+}
+pub impl EncodableKey for Key
+
+pub struct KeyAgreement {
+  // private fields
+}
+pub fn KeyAgreement::derive_shared_secret(Self, KeyAgreementPrivateKey, KeyAgreementPublicKey) -> @Concurrent.Outcome[Bytes, CryptoError]
+pub fn KeyAgreement::generate_key_pair(Self, KeyAgreementAlgorithm) -> KeyAgreementKeyPair
+pub fn KeyAgreement::make(SecureRandom) -> Self
+pub fn KeyAgreement::private_key(KeyAgreementAlgorithm, BytesView) -> @Concurrent.Outcome[KeyAgreementPrivateKey, CryptoError]
+pub fn KeyAgreement::public_key(KeyAgreementAlgorithm, BytesView) -> @Concurrent.Outcome[KeyAgreementPublicKey, CryptoError]
+pub fn KeyAgreement::public_key_of(Self, KeyAgreementPrivateKey) -> KeyAgreementPublicKey
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum KeyAgreementAlgorithm {
+  X25519
+  Ecdh(EcCurve)
+}
+pub fn KeyAgreementAlgorithm::ecdh_p256() -> Self
+pub fn KeyAgreementAlgorithm::ecdh_p384() -> Self
+pub fn KeyAgreementAlgorithm::ecdh_p521() -> Self
+pub fn KeyAgreementAlgorithm::name(Self) -> String
+pub fn KeyAgreementAlgorithm::output(Self, &Logger) -> Unit
+pub fn KeyAgreementAlgorithm::secret_length(Self) -> Int32
+pub fn KeyAgreementAlgorithm::to_string(Self) -> String
+pub fn KeyAgreementAlgorithm::x25519() -> Self
+pub impl Show for KeyAgreementAlgorithm
+
+pub struct KeyAgreementKeyPair {
+  private_key : KeyAgreementPrivateKey
+  public_key : KeyAgreementPublicKey
+}
+
+pub struct KeyAgreementPrivateKey {
+  // private fields
+}
+pub fn KeyAgreementPrivateKey::algorithm(Self) -> KeyAgreementAlgorithm
+pub fn KeyAgreementPrivateKey::output(Self, &Logger) -> Unit
+pub fn KeyAgreementPrivateKey::to_bytes(Self) -> Bytes
+pub fn KeyAgreementPrivateKey::to_string(Self) -> String
+pub impl Show for KeyAgreementPrivateKey
+pub impl @debug.Debug for KeyAgreementPrivateKey
+pub impl EncodableKey for KeyAgreementPrivateKey
+
+pub struct KeyAgreementPublicKey {
+  // private fields
+}
+pub fn KeyAgreementPublicKey::algorithm(Self) -> KeyAgreementAlgorithm
+pub fn KeyAgreementPublicKey::output(Self, &Logger) -> Unit
+pub fn KeyAgreementPublicKey::to_bytes(Self) -> Bytes
+pub fn KeyAgreementPublicKey::to_string(Self) -> String
+pub impl Show for KeyAgreementPublicKey
+pub impl @debug.Debug for KeyAgreementPublicKey
+pub impl EncodableKey for KeyAgreementPublicKey
+
+pub struct KeyFormat[D] {
+  // private fields
+}
+pub fn[D] KeyFormat::decode_private(Self[D], AsymmetricAlgorithm, D) -> @Concurrent.Outcome[PrivateKey, CryptoError]
+pub fn[D] KeyFormat::decode_public(Self[D], AsymmetricAlgorithm, D) -> @Concurrent.Outcome[PublicKey, CryptoError]
+pub fn[D] KeyFormat::decode_secret(Self[D], SecretAlgorithm, D) -> @Concurrent.Outcome[SecretKey, CryptoError]
+pub fn[D, K : EncodableKey] KeyFormat::encode(Self[D], K) -> @Concurrent.Outcome[D, CryptoError]
+pub fn KeyFormat::jwk() -> Self[JsonWebKey]
+pub fn[D] KeyFormat::name(Self[D]) -> String
+pub fn KeyFormat::pem(Self[Bytes]) -> Self[String]
+pub fn KeyFormat::pkcs1() -> Self[Bytes]
+pub fn KeyFormat::pkcs8() -> Self[Bytes]
+pub fn KeyFormat::sec1() -> Self[Bytes]
+pub fn KeyFormat::spki() -> Self[Bytes]
+
 pub struct KeyWrap {
   // private fields
 }
 pub fn KeyWrap::generate_key(Self, KeyWrapAlgorithm) -> KeyWrapKey
+pub fn KeyWrap::generate_key_pair(Self, RsaOaep) -> @Concurrent.Outcome[KeyWrapKeyPair, CryptoError]
 pub fn KeyWrap::key(KeyWrapAlgorithm, BytesView) -> @Concurrent.Outcome[KeyWrapKey, CryptoError]
 pub fn KeyWrap::make(SecureRandom) -> Self
-pub fn KeyWrap::unwrap(Self, KeyWrapKey, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]
-pub fn KeyWrap::wrap(Self, KeyWrapKey, SecretKey) -> @Concurrent.Outcome[Bytes, CryptoError]
+pub fn[K : UnwrapKey] KeyWrap::unwrap(Self, K, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]
+pub fn[K : WrapKey] KeyWrap::wrap(Self, K, SecretKey) -> @Concurrent.Outcome[Bytes, CryptoError]
 
 #derive(Eq, Hash, @debug.Debug)
 pub(all) enum KeyWrapAlgorithm {
@@ -176,6 +301,38 @@ pub fn KeyWrapKey::to_bytes(Self) -> Bytes
 pub fn KeyWrapKey::to_string(Self) -> String
 pub impl Show for KeyWrapKey
 pub impl @debug.Debug for KeyWrapKey
+pub impl EncodableKey for KeyWrapKey
+pub impl UnwrapKey for KeyWrapKey
+pub impl WrapKey for KeyWrapKey
+
+pub struct KeyWrapKeyPair {
+  private_key : KeyWrapPrivateKey
+  public_key : KeyWrapPublicKey
+}
+
+pub struct KeyWrapPrivateKey {
+  // private fields
+}
+pub fn KeyWrapPrivateKey::algorithm(Self) -> RsaOaep
+pub fn KeyWrapPrivateKey::output(Self, &Logger) -> Unit
+pub fn KeyWrapPrivateKey::to_bytes(Self) -> Bytes
+pub fn KeyWrapPrivateKey::to_string(Self) -> String
+pub impl Show for KeyWrapPrivateKey
+pub impl @debug.Debug for KeyWrapPrivateKey
+pub impl EncodableKey for KeyWrapPrivateKey
+pub impl UnwrapKey for KeyWrapPrivateKey
+
+pub struct KeyWrapPublicKey {
+  // private fields
+}
+pub fn KeyWrapPublicKey::algorithm(Self) -> RsaOaep
+pub fn KeyWrapPublicKey::output(Self, &Logger) -> Unit
+pub fn KeyWrapPublicKey::to_bytes(Self) -> Bytes
+pub fn KeyWrapPublicKey::to_string(Self) -> String
+pub impl Show for KeyWrapPublicKey
+pub impl @debug.Debug for KeyWrapPublicKey
+pub impl EncodableKey for KeyWrapPublicKey
+pub impl WrapKey for KeyWrapPublicKey
 
 pub struct Mac {
   // private fields
@@ -210,6 +367,7 @@ pub fn MacKey::to_bytes(Self) -> Bytes
 pub fn MacKey::to_string(Self) -> String
 pub impl Show for MacKey
 pub impl @debug.Debug for MacKey
+pub impl EncodableKey for MacKey
 
 pub struct Password {
   // private fields
@@ -237,6 +395,41 @@ pub(all) struct PasswordHash {
   hash : Bytes
 }
 
+pub(all) enum PrivateKey {
+  Signature(SignaturePrivateKey)
+  KeyAgreement(KeyAgreementPrivateKey)
+  KeyWrap(KeyWrapPrivateKey)
+}
+pub fn PrivateKey::algorithm(Self) -> AsymmetricAlgorithm
+pub fn PrivateKey::output(Self, &Logger) -> Unit
+pub fn PrivateKey::to_string(Self) -> String
+pub impl Show for PrivateKey
+pub impl EncodableKey for PrivateKey
+
+pub(all) enum PublicKey {
+  Signature(SignaturePublicKey)
+  KeyAgreement(KeyAgreementPublicKey)
+  KeyWrap(KeyWrapPublicKey)
+}
+pub fn PublicKey::algorithm(Self) -> AsymmetricAlgorithm
+pub fn PublicKey::output(Self, &Logger) -> Unit
+pub fn PublicKey::to_string(Self) -> String
+pub impl Show for PublicKey
+pub impl EncodableKey for PublicKey
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct RsaOaep {
+  hash : DigestAlgorithm
+  modulus_length : Int32
+}
+pub fn RsaOaep::name(Self) -> String
+pub fn RsaOaep::new(DigestAlgorithm, modulus_length~ : Int32) -> Self
+pub fn RsaOaep::output(Self, &Logger) -> Unit
+pub fn RsaOaep::sha1() -> Self
+pub fn RsaOaep::sha256() -> Self
+pub fn RsaOaep::to_string(Self) -> String
+pub impl Show for RsaOaep
+
 #derive(Eq, Hash, @debug.Debug)
 pub(all) enum SecretAlgorithm {
   Aead(AeadAlgorithm)
@@ -261,6 +454,7 @@ pub fn SecretKey::output(Self, &Logger) -> Unit
 pub fn SecretKey::to_bytes(Self) -> Bytes
 pub fn SecretKey::to_string(Self) -> String
 pub impl Show for SecretKey
+pub impl EncodableKey for SecretKey
 
 pub struct SecureRandom {
   // private fields
@@ -271,17 +465,93 @@ pub fn SecureRandom::int_between(Self, Int64, Int64, half_open? : Bool) -> @Conc
 pub fn SecureRandom::make((FixedArray[Byte]) -> Unit, clock~ : @Concurrent.Clock) -> Self
 pub fn SecureRandom::random_bytes(Self, Int32) -> @Concurrent.Outcome[Bytes, CryptoError]
 pub fn[A] SecureRandom::shuffle(Self, ArrayView[A]) -> Array[A]
+pub fn SecureRandom::system(clock? : @Concurrent.Clock) -> @Concurrent.Outcome[Self, CryptoError]
 pub fn SecureRandom::ulid(Self) -> String
 pub fn SecureRandom::uuid_v4(Self) -> String
 pub fn SecureRandom::uuid_v4_bytes(Self) -> Bytes
 pub fn SecureRandom::uuid_v7(Self) -> String
 pub fn SecureRandom::uuid_v7_bytes(Self) -> Bytes
 
+pub struct Signature {
+  // private fields
+}
+pub fn Signature::generate_key_pair(Self, SignatureAlgorithm) -> @Concurrent.Outcome[SignatureKeyPair, CryptoError]
+pub fn Signature::make(SecureRandom, deterministic_ecdsa? : Bool) -> Self
+pub fn Signature::private_key(SignatureAlgorithm, BytesView) -> @Concurrent.Outcome[SignaturePrivateKey, CryptoError]
+pub fn Signature::public_key(SignatureAlgorithm, BytesView) -> @Concurrent.Outcome[SignaturePublicKey, CryptoError]
+pub fn Signature::public_key_of(Self, SignaturePrivateKey) -> SignaturePublicKey
+pub fn Signature::sign(Self, SignaturePrivateKey, BytesView) -> @Concurrent.Outcome[Bytes, CryptoError]
+pub fn Signature::verify(Self, SignaturePublicKey, BytesView, BytesView) -> @Concurrent.Outcome[Bool, CryptoError]
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum SignatureAlgorithm {
+  Ed25519
+  Ecdsa(EcCurve)
+  RsaPss(hash~ : DigestAlgorithm, modulus_length~ : Int32, salt_length~ : Int32)
+  RsaPkcs1v15(hash~ : DigestAlgorithm, modulus_length~ : Int32)
+}
+pub fn SignatureAlgorithm::ecdsa_p256() -> Self
+pub fn SignatureAlgorithm::ecdsa_p384() -> Self
+pub fn SignatureAlgorithm::ecdsa_p521() -> Self
+pub fn SignatureAlgorithm::ed25519() -> Self
+pub fn SignatureAlgorithm::hash(Self) -> DigestAlgorithm?
+pub fn SignatureAlgorithm::name(Self) -> String
+pub fn SignatureAlgorithm::output(Self, &Logger) -> Unit
+pub fn SignatureAlgorithm::rsa_pkcs1v15(DigestAlgorithm, modulus_length~ : Int32) -> Self
+pub fn SignatureAlgorithm::rsa_pkcs1v15_sha256() -> Self
+pub fn SignatureAlgorithm::rsa_pkcs1v15_sha384() -> Self
+pub fn SignatureAlgorithm::rsa_pkcs1v15_sha512() -> Self
+pub fn SignatureAlgorithm::rsa_pss(DigestAlgorithm, modulus_length~ : Int32, salt_length? : Int32) -> Self
+pub fn SignatureAlgorithm::rsa_pss_sha256() -> Self
+pub fn SignatureAlgorithm::rsa_pss_sha384() -> Self
+pub fn SignatureAlgorithm::rsa_pss_sha512() -> Self
+pub fn SignatureAlgorithm::to_string(Self) -> String
+pub impl Show for SignatureAlgorithm
+
+pub struct SignatureKeyPair {
+  private_key : SignaturePrivateKey
+  public_key : SignaturePublicKey
+}
+
+pub struct SignaturePrivateKey {
+  // private fields
+}
+pub fn SignaturePrivateKey::algorithm(Self) -> SignatureAlgorithm
+pub fn SignaturePrivateKey::output(Self, &Logger) -> Unit
+pub fn SignaturePrivateKey::to_bytes(Self) -> Bytes
+pub fn SignaturePrivateKey::to_string(Self) -> String
+pub impl Show for SignaturePrivateKey
+pub impl @debug.Debug for SignaturePrivateKey
+pub impl EncodableKey for SignaturePrivateKey
+
+pub struct SignaturePublicKey {
+  // private fields
+}
+pub fn SignaturePublicKey::algorithm(Self) -> SignatureAlgorithm
+pub fn SignaturePublicKey::output(Self, &Logger) -> Unit
+pub fn SignaturePublicKey::to_bytes(Self) -> Bytes
+pub fn SignaturePublicKey::to_string(Self) -> String
+pub impl Show for SignaturePublicKey
+pub impl @debug.Debug for SignaturePublicKey
+pub impl EncodableKey for SignaturePublicKey
+
 // Type aliases
 
 // Traits
+pub trait EncodableKey {
+  fn to_key(Self) -> Key
+}
+
 pub trait PasswordInput {
   fn password_utf8(Self) -> Bytes
 }
 pub impl PasswordInput for String
 pub impl PasswordInput for @Config.Redacted[String]
+
+pub trait UnwrapKey {
+  fn unwrap_secret(Self, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]
+}
+
+pub trait WrapKey {
+  fn wrap_secret(Self, KeyWrap, SecretKey) -> @Concurrent.Outcome[Bytes, CryptoError]
+}

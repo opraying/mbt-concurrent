@@ -29379,24 +29379,35 @@
   "status": "mapped",
   "reason": "",
   "targets": [
-   "Crypto.KeyAgreement"
+   "Crypto.KeyAgreement",
+   "Crypto.KeyAgreementAlgorithm",
+   "Crypto.KeyAgreementPrivateKey",
+   "Crypto.KeyAgreementPublicKey"
   ],
   "items": [
    {
     "effect": "x25519",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyAgreementAlgorithm::x25519",
+    "sig": "fn KeyAgreementAlgorithm::x25519() -> Self"
    },
    {
     "effect": "ecdhP256",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyAgreementAlgorithm::ecdh_p256",
+    "sig": "fn KeyAgreementAlgorithm::ecdh_p256() -> Self"
    },
    {
     "effect": "ecdhP384",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyAgreementAlgorithm::ecdh_p384",
+    "sig": "fn KeyAgreementAlgorithm::ecdh_p384() -> Self"
    },
    {
     "effect": "ecdhP521",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyAgreementAlgorithm::ecdh_p521",
+    "sig": "fn KeyAgreementAlgorithm::ecdh_p521() -> Self"
    },
    {
     "effect": "isPrivateKey",
@@ -29412,15 +29423,21 @@
    },
    {
     "effect": "layerWebCrypto",
-    "status": "n/a"
+    "status": "alias",
+    "ours": "@Crypto.KeyAgreement::make",
+    "sig": "fn KeyAgreement::make(SecureRandom) -> Self"
    },
    {
     "effect": "privateKey",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyAgreement::private_key",
+    "sig": "fn KeyAgreement::private_key(KeyAgreementAlgorithm, BytesView) -> @Concurrent.Outcome[KeyAgreementPrivateKey, CryptoError]"
    },
    {
     "effect": "publicKey",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyAgreement::public_key",
+    "sig": "fn KeyAgreement::public_key(KeyAgreementAlgorithm, BytesView) -> @Concurrent.Outcome[KeyAgreementPublicKey, CryptoError]"
    },
    {
     "effect": "privateKeyFromCryptoKey",
@@ -29432,12 +29449,25 @@
    },
    {
     "effect": "toBytes",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyAgreementPrivateKey::to_bytes",
+    "sig": "fn KeyAgreementPrivateKey::to_bytes(Self) -> Bytes"
    }
   ],
-  "oursOnly": [],
+  "oursOnly": [
+   "@Crypto.KeyAgreement::derive_shared_secret",
+   "@Crypto.KeyAgreement::generate_key_pair",
+   "@Crypto.KeyAgreement::public_key_of",
+   "@Crypto.KeyAgreementAlgorithm::name",
+   "@Crypto.KeyAgreementAlgorithm::secret_length",
+   "@Crypto.KeyAgreementPrivateKey::algorithm",
+   "@Crypto.KeyAgreementPublicKey::algorithm",
+   "@Crypto.KeyAgreementPublicKey::to_bytes"
+  ],
   "count": {
-   "n/a": 13
+   "same": 7,
+   "n/a": 5,
+   "alias": 1
   }
  },
  {
@@ -29446,59 +29476,81 @@
   "status": "mapped",
   "reason": "",
   "targets": [
+   "Crypto.KeyFormat",
    "Crypto.SecretKey",
    "Crypto.SecretAlgorithm"
   ],
   "items": [
    {
     "effect": "spki",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::spki",
+    "sig": "fn KeyFormat::spki() -> Self[Bytes]"
    },
    {
     "effect": "pkcs8",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::pkcs8",
+    "sig": "fn KeyFormat::pkcs8() -> Self[Bytes]"
    },
    {
     "effect": "jwk",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::jwk",
+    "sig": "fn KeyFormat::jwk() -> Self[JsonWebKey]"
    },
    {
     "effect": "pkcs1",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::pkcs1",
+    "sig": "fn KeyFormat::pkcs1() -> Self[Bytes]"
    },
    {
     "effect": "sec1",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::sec1",
+    "sig": "fn KeyFormat::sec1() -> Self[Bytes]"
    },
    {
     "effect": "pem",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::pem",
+    "sig": "fn KeyFormat::pem(Self[Bytes]) -> Self[String]"
    },
    {
     "effect": "decodePublic",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::decode_public",
+    "sig": "fn[D] KeyFormat::decode_public(Self[D], AsymmetricAlgorithm, D) -> @Concurrent.Outcome[PublicKey, CryptoError]"
    },
    {
     "effect": "decodePrivate",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::decode_private",
+    "sig": "fn[D] KeyFormat::decode_private(Self[D], AsymmetricAlgorithm, D) -> @Concurrent.Outcome[PrivateKey, CryptoError]"
    },
    {
     "effect": "decodeSecret",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::decode_secret",
+    "sig": "fn[D] KeyFormat::decode_secret(Self[D], SecretAlgorithm, D) -> @Concurrent.Outcome[SecretKey, CryptoError]"
    },
    {
     "effect": "encode",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyFormat::encode",
+    "sig": "fn[D, K : EncodableKey] KeyFormat::encode(Self[D], K) -> @Concurrent.Outcome[D, CryptoError]"
    }
   ],
   "oursOnly": [
+   "@Crypto.KeyFormat::name",
    "@Crypto.SecretAlgorithm::import_key",
    "@Crypto.SecretAlgorithm::name",
    "@Crypto.SecretKey::algorithm",
    "@Crypto.SecretKey::to_bytes"
   ],
   "count": {
-   "n/a": 10
+   "same": 10
   }
  },
  {
@@ -29510,6 +29562,9 @@
    "Crypto.KeyWrap",
    "Crypto.KeyWrapKey",
    "Crypto.KeyWrapAlgorithm",
+   "Crypto.KeyWrapPrivateKey",
+   "Crypto.KeyWrapPublicKey",
+   "Crypto.RsaOaep",
    "Crypto.SecretKey",
    "Crypto.SecretAlgorithm"
   ],
@@ -29524,15 +29579,21 @@
    },
    {
     "effect": "rsaOaep",
-    "status": "n/a"
+    "status": "alias",
+    "ours": "@Crypto.RsaOaep::new",
+    "sig": "fn RsaOaep::new(DigestAlgorithm, modulus_length~ : Int32) -> Self"
    },
    {
     "effect": "rsaOaepSha256",
-    "status": "n/a"
+    "status": "alias",
+    "ours": "@Crypto.RsaOaep::sha256",
+    "sig": "fn RsaOaep::sha256() -> Self"
    },
    {
     "effect": "rsaOaepSha1",
-    "status": "n/a"
+    "status": "alias",
+    "ours": "@Crypto.RsaOaep::sha1",
+    "sig": "fn RsaOaep::sha1() -> Self"
    },
    {
     "effect": "isKey",
@@ -29589,18 +29650,24 @@
   ],
   "oursOnly": [
    "@Crypto.KeyWrap::generate_key",
+   "@Crypto.KeyWrap::generate_key_pair",
    "@Crypto.KeyWrap::unwrap",
    "@Crypto.KeyWrap::wrap",
    "@Crypto.KeyWrapAlgorithm::key_length",
    "@Crypto.KeyWrapAlgorithm::name",
    "@Crypto.KeyWrapKey::algorithm",
+   "@Crypto.KeyWrapPrivateKey::algorithm",
+   "@Crypto.KeyWrapPrivateKey::to_bytes",
+   "@Crypto.KeyWrapPublicKey::algorithm",
+   "@Crypto.KeyWrapPublicKey::to_bytes",
+   "@Crypto.RsaOaep::name",
    "@Crypto.SecretAlgorithm::name",
    "@Crypto.SecretKey::algorithm",
    "@Crypto.SecretKey::to_bytes"
   ],
   "count": {
-   "n/a": 12,
-   "alias": 2,
+   "n/a": 9,
+   "alias": 5,
    "same": 2
   }
  },
@@ -29742,8 +29809,8 @@
    {
     "effect": "layerWebCrypto",
     "status": "alias",
-    "ours": "@Platform.secure_random_live",
-    "sig": "async fn secure_random_live(clock? : @Async.AsyncClock) -> @Concurrent.Outcome[@Crypto.SecureRandom, @Crypto.CryptoError] noraise"
+    "ours": "@Crypto.SecureRandom::system",
+    "sig": "fn SecureRandom::system(clock? : @Concurrent.Clock) -> @Concurrent.Outcome[Self, CryptoError]"
    },
    {
     "effect": "randomBytesUnsafe",
@@ -29786,24 +29853,35 @@
   "status": "mapped",
   "reason": "",
   "targets": [
-   "Crypto.Signature"
+   "Crypto.Signature",
+   "Crypto.SignatureAlgorithm",
+   "Crypto.SignaturePrivateKey",
+   "Crypto.SignaturePublicKey"
   ],
   "items": [
    {
     "effect": "ed25519",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::ed25519",
+    "sig": "fn SignatureAlgorithm::ed25519() -> Self"
    },
    {
     "effect": "ecdsaP256",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::ecdsa_p256",
+    "sig": "fn SignatureAlgorithm::ecdsa_p256() -> Self"
    },
    {
     "effect": "ecdsaP384",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::ecdsa_p384",
+    "sig": "fn SignatureAlgorithm::ecdsa_p384() -> Self"
    },
    {
     "effect": "ecdsaP521",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::ecdsa_p521",
+    "sig": "fn SignatureAlgorithm::ecdsa_p521() -> Self"
    },
    {
     "effect": "mlDsa44",
@@ -29819,35 +29897,51 @@
    },
    {
     "effect": "rsaPss",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::rsa_pss",
+    "sig": "fn SignatureAlgorithm::rsa_pss(DigestAlgorithm, modulus_length~ : Int32, salt_length? : Int32) -> Self"
    },
    {
     "effect": "rsaPkcs1v15",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::rsa_pkcs1v15",
+    "sig": "fn SignatureAlgorithm::rsa_pkcs1v15(DigestAlgorithm, modulus_length~ : Int32) -> Self"
    },
    {
     "effect": "rsaPssSha256",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::rsa_pss_sha256",
+    "sig": "fn SignatureAlgorithm::rsa_pss_sha256() -> Self"
    },
    {
     "effect": "rsaPssSha384",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::rsa_pss_sha384",
+    "sig": "fn SignatureAlgorithm::rsa_pss_sha384() -> Self"
    },
    {
     "effect": "rsaPssSha512",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::rsa_pss_sha512",
+    "sig": "fn SignatureAlgorithm::rsa_pss_sha512() -> Self"
    },
    {
     "effect": "rsaPkcs1v15Sha256",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::rsa_pkcs1v15_sha256",
+    "sig": "fn SignatureAlgorithm::rsa_pkcs1v15_sha256() -> Self"
    },
    {
     "effect": "rsaPkcs1v15Sha384",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::rsa_pkcs1v15_sha384",
+    "sig": "fn SignatureAlgorithm::rsa_pkcs1v15_sha384() -> Self"
    },
    {
     "effect": "rsaPkcs1v15Sha512",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignatureAlgorithm::rsa_pkcs1v15_sha512",
+    "sig": "fn SignatureAlgorithm::rsa_pkcs1v15_sha512() -> Self"
    },
    {
     "effect": "isPrivateKey",
@@ -29863,15 +29957,21 @@
    },
    {
     "effect": "layerWebCrypto",
-    "status": "n/a"
+    "status": "alias",
+    "ours": "@Crypto.Signature::make",
+    "sig": "fn Signature::make(SecureRandom, deterministic_ecdsa? : Bool) -> Self"
    },
    {
     "effect": "privateKey",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.Signature::private_key",
+    "sig": "fn Signature::private_key(SignatureAlgorithm, BytesView) -> @Concurrent.Outcome[SignaturePrivateKey, CryptoError]"
    },
    {
     "effect": "publicKey",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.Signature::public_key",
+    "sig": "fn Signature::public_key(SignatureAlgorithm, BytesView) -> @Concurrent.Outcome[SignaturePublicKey, CryptoError]"
    },
    {
     "effect": "privateKeyFromCryptoKey",
@@ -29883,12 +29983,26 @@
    },
    {
     "effect": "toBytes",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.SignaturePrivateKey::to_bytes",
+    "sig": "fn SignaturePrivateKey::to_bytes(Self) -> Bytes"
    }
   ],
-  "oursOnly": [],
+  "oursOnly": [
+   "@Crypto.Signature::generate_key_pair",
+   "@Crypto.Signature::public_key_of",
+   "@Crypto.Signature::sign",
+   "@Crypto.Signature::verify",
+   "@Crypto.SignatureAlgorithm::hash",
+   "@Crypto.SignatureAlgorithm::name",
+   "@Crypto.SignaturePrivateKey::algorithm",
+   "@Crypto.SignaturePublicKey::algorithm",
+   "@Crypto.SignaturePublicKey::to_bytes"
+  ],
   "count": {
-   "n/a": 24
+   "same": 15,
+   "n/a": 8,
+   "alias": 1
   }
  },
  {
