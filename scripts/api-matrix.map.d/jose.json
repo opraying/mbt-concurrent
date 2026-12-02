@@ -37,21 +37,7 @@
         "Jose.Jwk",
         "Jose.JwsKey",
         "Jose.JweKey"
-      ],
-      "na": [
-        "generateKeyPair",
-        "importPublic",
-        "importPrivate",
-        "importSpki",
-        "importPkcs8",
-        "exportPublic",
-        "exportPrivate",
-        "exportSpki",
-        "exportPkcs8"
-      ],
-      "naReasons": {
-        "generateKeyPair|importPublic|importPrivate|importSpki|importPkcs8|exportPublic|exportPrivate|exportSpki|exportPkcs8": "pending Crypto asymmetric (wave 2): RS*/PS*/ES*/EdDSA keys plug into JwsKey/JweKey and Jwk import without API change"
-      }
+      ]
     },
     "jose/Jwks": {
       "targets": [
