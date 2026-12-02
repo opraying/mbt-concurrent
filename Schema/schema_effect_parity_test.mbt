@@ -404,10 +404,11 @@ test "JsBuilder::emit_node preserves per-site annotations and checks on $ref" {
         Some(Object(props)) => {
           assert_eq(
             props.get("primary"),
+            // is_min_length(2) counts UTF-16 units: ceil(2 / 2) code points
             Some({
               "$ref": "#/$defs/Label",
               "description": "Primary label",
-              "minLength": 2,
+              "minLength": 1,
             }),
           )
           assert_eq(
@@ -430,7 +431,9 @@ test "JsBuilder::emit_node preserves per-site annotations and checks on $ref" {
     @Schema.Field::required("a", named),
     @Schema.Field::required(
       "b",
-      named.annotate(description="Second token").check(@Schema.is_min_length(4)),
+      named
+      .annotate(description="Second token")
+      .check(@Schema.is_min_code_points(4)),
     ),
     build=(a, b) => (a, b),
     deconstruct=t => t,
@@ -946,8 +949,9 @@ test "JSON Schema round-trip law: Schema -> to_json_schema_document -> from_json
     build=(a, b, c) => (a, b, c),
     deconstruct=t => t,
   )
+  // The cases decode with `Reject`, so the export closes the objects too.
   let imported = @Schema.Schema::from_json_schema_document(
-    user_s.to_json_schema_document(),
+    user_s.to_json_schema_document(on_excess_property=Reject),
   )
   let cases : Array[Json] = [
     { "email": "ada@example.org", "age": 36 },

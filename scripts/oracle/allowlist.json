@@ -31,7 +31,6 @@
     "jsonSchema/struct": "Only the Int field differs: Schema::int exports {\"type\": \"integer\"}; the fixture's Effect Int adds safe-integer minimum/maximum",
     "jsonSchema/nested": "Only the Int field differs: Schema::int exports {\"type\": \"integer\"}; the fixture's Effect Int adds safe-integer minimum/maximum",
     "jsonSchema/pattern": "is_pattern takes a JSON Schema (ECMA-262) pattern string without RegExp flags and always exports it; Effect exports only RegExps with the u flag (non-Unicode JS RegExp semantics can differ) and drops /^a+$/",
-    "jsonSchema/finite": "number().check(is_finite()) carries no check metadata, so the export cannot see the finite check and keeps the number-or-non-finite-string encoding; Effect's Number.check(isFinite) (Finite) has a plain number JSON codec. Schema::finite() exports {\"type\": \"number\"}",
     "jsonSchema/numberFromString": "Ours exports the encoded string's check format (format: number, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
     "jsonSchema/stringFromHex": "Ours exports the encoded string's check format (format: hex, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
     "jsonSchema/stringFromBase64": "Ours exports the encoded string's check format (format: base64, also the arbitrary-generation hint); Effect's transformation encodes to a bare String"

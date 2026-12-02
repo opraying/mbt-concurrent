@@ -27,7 +27,8 @@ test "JSON Schema Draft 2020-12: primitives, checks, annotations, structs, tuple
       )
       assert_eq(root.get("type"), Some(Json::string("object")))
       assert_eq(root.get("title"), Some(Json::string("User")))
-      assert_eq(root.get("additionalProperties"), Some(Json::boolean(false)))
+      // The decoder ignores undeclared keys by default
+      assert_eq(root.get("additionalProperties"), Some(Json::boolean(true)))
       assert_eq(
         root.get("required"),
         Some(Json::array([Json::string("email"), Json::string("age")])),
@@ -38,7 +39,8 @@ test "JSON Schema Draft 2020-12: primitives, checks, annotations, structs, tuple
             Some(Object(em)) => {
               assert_eq(em.get("type"), Some(Json::string("string")))
               assert_eq(em.get("format"), Some(Json::string("email")))
-              assert_eq(em.get("minLength"), Some(Json::number(5.0)))
+              // 5 UTF-16 units: at least ceil(5 / 2) code points
+              assert_eq(em.get("minLength"), Some(Json::number(3.0)))
               assert_eq(em.get("maxLength"), Some(Json::number(100.0)))
               assert_eq(em.get("title"), Some(Json::string("Email")))
             }
@@ -75,7 +77,7 @@ test "JSON Schema Draft 2020-12: primitives, checks, annotations, structs, tuple
     Object(m) => {
       assert_eq(m.get("type"), Some(Json::string("array")))
       assert_true(m.contains("prefixItems"))
-      assert_eq(m.get("items"), Some(Json::boolean(false)))
+      assert_false(m.contains("items"))
       assert_eq(m.get("minItems"), Some(Json::number(2.0)))
       assert_eq(m.get("maxItems"), Some(Json::number(2.0)))
     }
@@ -86,7 +88,7 @@ test "JSON Schema Draft 2020-12: primitives, checks, annotations, structs, tuple
       assert_eq(m.get("$schema"), Some(Json::string(@Schema.draft_07_uri)))
       assert_false(m.contains("prefixItems"))
       assert_true(m.contains("items"))
-      assert_eq(m.get("additionalItems"), Some(Json::boolean(false)))
+      assert_false(m.contains("additionalItems"))
     }
     _ => abort("expected Draft-07 tuple schema")
   }

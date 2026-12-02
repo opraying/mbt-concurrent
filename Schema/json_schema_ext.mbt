@@ -1474,7 +1474,7 @@ fn js_collect_string_checks(m : Map[String, Json]) -> Array[Check[Json]] {
         meta_check(
           s => code_points(s) >= min,
           "a string with at least \{min} code points",
-          [MinLength(min)],
+          [MinCodePoints(min)],
         ),
       ),
     )
@@ -1485,7 +1485,7 @@ fn js_collect_string_checks(m : Map[String, Json]) -> Array[Check[Json]] {
         meta_check(
           s => code_points(s) <= max,
           "a string with at most \{max} code points",
-          [MaxLength(max)],
+          [MaxCodePoints(max)],
         ),
       ),
     )

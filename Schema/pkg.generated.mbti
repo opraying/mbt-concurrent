@@ -575,8 +575,8 @@ pub fn[A] Schema::to_equivalence(Self[A]) -> @Data.Equivalence[A]
 pub fn[A] Schema::to_iso(Self[A]) -> @Data.Iso[A, @json.Json]
 pub fn[A] Schema::to_iso_focus(Self[A]) -> @Data.Iso[@json.Json, @json.Json]
 pub fn[A] Schema::to_iso_source(Self[A]) -> @Data.Iso[A, A]
-pub fn[A] Schema::to_json_schema(Self[A]) -> @json.Json
-pub fn[A] Schema::to_json_schema_document(Self[A]) -> JsonSchemaDocument
+pub fn[A] Schema::to_json_schema(Self[A], on_excess_property? : OnExcessProperty) -> @json.Json
+pub fn[A] Schema::to_json_schema_document(Self[A], on_excess_property? : OnExcessProperty) -> JsonSchemaDocument
 #alias(lowercase)
 pub fn Schema::to_lower_case() -> Self[String]
 pub fn[A] Schema::to_type(Self[A]) -> Self[A]

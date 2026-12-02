@@ -389,8 +389,8 @@ fn gen_string(g : GenCtx) -> String {
   let mut format : String? = None
   for h in g.hints {
     match h {
-      MinLength(n) => if n > min { min = n }
-      MaxLength(n) => if max < 0 || n < max { max = n }
+      MinLength(n) | MinCodePoints(n) => if n > min { min = n }
+      MaxLength(n) | MaxCodePoints(n) => if max < 0 || n < max { max = n }
       StartsWith(s) => prefix = s
       EndsWith(s) => suffix = s
       Includes(s) => infix = s
