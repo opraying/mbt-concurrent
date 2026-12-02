@@ -572,11 +572,13 @@ fn sv_caret_precision(comps : Array[Int32]) -> Int32 {
 }
 
 ///|
-/// Expand an X-range on a partial version (node-semver `replaceXRange`).
+/// Expand an X-range on a partial version (node-semver `replaceXRange`); `z` is the
+/// pre-release a wildcard lower bound carries (`["0"]` with `include_prerelease`).
 fn sv_expand_xrange(
   out : Array[(SemVerBoundOp, SemVer)],
   op : String,
   comps : Array[Int32],
+  z : Array[String],
 ) -> Unit {
   let n = comps.length()
   if n == 0 {
@@ -589,25 +591,27 @@ fn sv_expand_xrange(
   match op {
     ">" =>
       match sv_after(comps, n) {
-        Some(next) => out.push((BGe, sv_core_of(next, [])))
+        Some(next) => out.push((BGe, sv_core_of(next, z)))
         None => out.push((BLt, sv_core_of([0, 0, 0], ["0"])))
       }
-    ">=" => out.push((BGe, sv_core_of(comps, [])))
+    ">=" => out.push((BGe, sv_core_of(comps, z)))
     "<=" => sv_below(out, sv_after(comps, n))
     "<" => out.push((BLt, sv_core_of(comps, ["0"])))
     _ => {
-      out.push((BGe, sv_core_of(comps, [])))
+      out.push((BGe, sv_core_of(comps, z)))
       sv_below(out, sv_after(comps, n))
     }
   }
 }
 
 ///|
-/// Desugar a comparator into node-semver bounds (used for clauses containing npm
-/// partial / hyphen syntax, which follow node-semver's pre-release rule).
+/// Desugar a comparator into node-semver bounds (Effect's `SemVerRange` expansion).
+/// `z` is the pre-release a wildcard lower bound carries: `["0"]` when pre-releases
+/// are included (so `>=1.2` admits `1.2.0-alpha`), and `[]` otherwise.
 fn SemVerComparator::bounds(
   self : SemVerComparator,
   out : Array[(SemVerBoundOp, SemVer)],
+  z : Array[String],
 ) -> Unit {
   match self {
     Any => ()
@@ -625,52 +629,56 @@ fn SemVerComparator::bounds(
       out.push((BGe, v))
       sv_below(out, sv_after(sv_core_components(v), 2))
     }
-    XRange(op, comps) => sv_expand_xrange(out, op, comps)
+    XRange(op, comps) => sv_expand_xrange(out, op, comps, z)
     CaretPartial(comps) => {
-      out.push((BGe, sv_core_of(comps, [])))
+      out.push((BGe, sv_core_of(comps, z)))
       sv_below(out, sv_after(comps, sv_caret_precision(comps)))
     }
     TildePartial(comps) => {
-      out.push((BGe, sv_core_of(comps, [])))
+      out.push((BGe, sv_core_of(comps, z)))
       let precision = if comps.length() < 2 { comps.length() } else { 2 }
       sv_below(out, sv_after(comps, precision))
     }
     Hyphen(from, to) => {
+      // Unlike `>=`, a full hyphen lower bound without a pre-release also takes `z`.
       match from {
-        Full(v) => out.push((BGe, v))
+        Full(v) =>
+          if v.prerelease.is_empty() {
+            out.push((BGe, sv_core_of(sv_core_components(v), z)))
+          } else {
+            out.push((BGe, v))
+          }
         Partial([]) => ()
-        Partial(comps) => out.push((BGe, sv_core_of(comps, [])))
+        Partial(comps) => out.push((BGe, sv_core_of(comps, z)))
       }
       match to {
         Full(v) => out.push((BLe, v))
-        Partial(comps) => sv_expand_xrange(out, "<=", comps)
+        Partial(comps) => sv_expand_xrange(out, "<=", comps, z)
       }
     }
   }
 }
 
 ///|
-fn SemVerComparator::is_npm_syntax(self : SemVerComparator) -> Bool {
-  match self {
-    XRange(_, _) | CaretPartial(_) | TildePartial(_) | Hyphen(_, _) => true
-    _ => false
-  }
-}
-
-///|
-/// node-semver clause test: every bound holds, and a pre-release version only matches
-/// when some bound carries a pre-release on the same `major.minor.patch`.
-fn sv_clause_matches_npm(clause : Array[SemVerComparator], v : SemVer) -> Bool {
+/// node-semver clause test: every bound holds, and (unless `include_prerelease`) a
+/// pre-release version only matches when some bound carries a pre-release on the same
+/// `major.minor.patch`.
+fn sv_clause_matches(
+  clause : Array[SemVerComparator],
+  v : SemVer,
+  include_prerelease : Bool,
+) -> Bool {
+  let z : Array[String] = if include_prerelease { ["0"] } else { [] }
   let bounds : Array[(SemVerBoundOp, SemVer)] = []
   for comp in clause {
-    comp.bounds(bounds)
+    comp.bounds(bounds, z)
   }
   for b in bounds {
     if !sv_bound_test(b.0, b.1, v) {
       return false
     }
   }
-  if !v.is_prerelease() {
+  if include_prerelease || !v.is_prerelease() {
     return true
   }
   bounds.iter().any(b => !b.1.prerelease.is_empty() && sv_same_core(b.1, v))
@@ -694,58 +702,8 @@ fn SemVerRangeEnd::format(self : SemVerRangeEnd) -> String {
 }
 
 ///|
-fn sv_tuple_lt(a : (Int32, Int32, Int32), b : (Int32, Int32, Int32)) -> Bool {
-  if a.0 != b.0 {
-    return a.0 < b.0
-  }
-  if a.1 != b.1 {
-    return a.1 < b.1
-  }
-  a.2 < b.2
-}
-
-///|
 fn sv_same_core(a : SemVer, b : SemVer) -> Bool {
   a.major == b.major && a.minor == b.minor && a.patch == b.patch
-}
-
-///|
-fn SemVerComparator::matches(self : SemVerComparator, v : SemVer) -> Bool {
-  match self {
-    Any => true
-    Exact(target) => v.compare(target) == 0
-    Greater(target) => v.compare(target) > 0
-    GreaterEq(target) => v.compare(target) >= 0
-    Less(target) => v.compare(target) < 0
-    LessEq(target) => v.compare(target) <= 0
-    Caret(base) => {
-      if v.compare(base) < 0 {
-        return false
-      }
-      if v.is_prerelease() && !sv_same_core(v, base) {
-        return false
-      }
-      let upper = if base.major > 0 {
-        (base.major + 1, 0, 0)
-      } else if base.minor > 0 {
-        (0, base.minor + 1, 0)
-      } else {
-        (0, 0, base.patch + 1)
-      }
-      sv_tuple_lt((v.major, v.minor, v.patch), upper)
-    }
-    Tilde(base) => {
-      if v.compare(base) < 0 {
-        return false
-      }
-      if v.is_prerelease() && !sv_same_core(v, base) {
-        return false
-      }
-      v.major == base.major && v.minor == base.minor
-    }
-    XRange(_, _) | CaretPartial(_) | TildePartial(_) | Hyphen(_, _) =>
-      sv_clause_matches_npm([self], v)
-  }
 }
 
 ///|
@@ -775,7 +733,8 @@ pub struct SemVerRange {
 }
 
 ///|
-/// Construct a `SemVerRange` matching any version (`*`).
+/// Construct a `SemVerRange` matching any release (`*`). Like every range, it only matches
+/// pre-releases with `include_prerelease=true`.
 pub fn SemVerRange::any() -> SemVerRange {
   { clauses: [[Any]], }
 }
@@ -996,20 +955,18 @@ fn sv_parse_clause(
 /// ranges (`1.2.3 - 2.3.4`, `1.2 - 2`), desugared as node-semver does (e.g. `1.x` is
 /// `>=1.0.0 <2.0.0-0`, `<=1.2` is `<1.3.0-0`, `1.2 - 2` is `>=1.2.0 <3.0.0-0`).
 ///
-/// Clauses written with partial or hyphen syntax follow node-semver's pre-release rule: a
-/// pre-release version matches only when a bound of that clause carries a pre-release on
-/// the same `major.minor.patch`. Clauses made only of full-version comparators and `*`
-/// keep their plain precedence semantics (with the same-core rule for `^` and `~`); a bare
-/// `x` / `X` / `^*` / `>=*` is the same as `*` (`SemVerRange::any`, which also matches
-/// pre-releases, unlike node-semver). Returns `None` for empty or malformed input.
+/// A bare `x` / `X` / `^*` / `>=*` is the same as `*` (`SemVerRange::any`), and an empty or
+/// whitespace-only input is read as `*`, as in Effect. Pre-release matching follows
+/// node-semver (see `SemVerRange::matches`). Returns `None` for malformed input, including
+/// an empty `||` alternative.
 pub fn SemVerRange::parse(input : StringView) -> SemVerRange? {
   let chars : Array[Char] = []
   for c in input {
     chars.push(c)
   }
   let len = chars.length()
-  if len == 0 {
-    return None
+  if chars.iter().all(sv_is_ws) {
+    return Some(SemVerRange::any())
   }
   let clauses : Array[Array[SemVerComparator]] = []
   let mut clause_start = 0
@@ -1035,22 +992,23 @@ pub fn SemVerRange::parse(input : StringView) -> SemVerRange? {
 
 ///|
 /// Return `true` when `version` satisfies at least one OR clause of this `SemVerRange`.
-pub fn SemVerRange::matches(self : SemVerRange, version : SemVer) -> Bool {
+///
+/// Every comparator expands to bounds as in node-semver: `^1.2.3` is `>=1.2.3 <2.0.0-0`,
+/// `~1.2` is `>=1.2.0 <1.3.0-0`, and `<=1.2` is `<1.3.0-0`. A pre-release version only
+/// matches a clause that contains a comparator with a pre-release on the same
+/// `major.minor.patch`: `^1.2.3-beta.1` matches `1.2.3-beta.2` but not `1.3.0-rc.1`,
+/// `>=1.2.3` does not match `1.2.4-beta`, and `*` matches no pre-release. Pass
+/// `include_prerelease=true` to disable this rule; wildcard lower bounds are then lowered
+/// to admit pre-releases (`>=1.2` admits `1.2.0-alpha`). Alternatives separated by `||`
+/// always form a union, so a `*` alternative does not discard pre-releases admitted by
+/// another alternative.
+pub fn SemVerRange::matches(
+  self : SemVerRange,
+  version : SemVer,
+  include_prerelease~ : Bool = false,
+) -> Bool {
   for clause in self.clauses {
-    if clause.iter().any(c => c.is_npm_syntax()) {
-      if sv_clause_matches_npm(clause, version) {
-        return true
-      }
-      continue
-    }
-    let mut all_ok = true
-    for comp in clause {
-      if !comp.matches(version) {
-        all_ok = false
-        break
-      }
-    }
-    if all_ok {
+    if sv_clause_matches(clause, version, include_prerelease) {
       return true
     }
   }
@@ -1699,7 +1657,8 @@ pub fn SemVerRange::less_than_or_equal_to(version : SemVer) -> SemVerRange {
 
 ///|
 /// Construct a `SemVerRange` matching versions within inclusive bounds (`>=minimum <=maximum`);
-/// it matches the same versions as `SemVer::between`.
+/// it matches the same versions as `SemVer::between`, subject to the pre-release rule of
+/// `SemVerRange::matches`.
 pub fn SemVerRange::between(
   minimum~ : SemVer,
   maximum~ : SemVer,
@@ -1712,10 +1671,11 @@ fn SemVerRange::semver_select(
   self : SemVerRange,
   versions : ArrayView[SemVer],
   better : Int32,
+  include_prerelease : Bool,
 ) -> SemVer? {
   let mut selected : SemVer? = None
   for version in versions {
-    if self.matches(version) {
+    if self.matches(version, include_prerelease~) {
       match selected {
         None => selected = Some(version)
         Some(current) => {
@@ -1733,21 +1693,25 @@ fn SemVerRange::semver_select(
 ///|
 /// Return the version with the highest precedence that this range matches, or `None` when no
 /// version matches. When several versions share the highest precedence, the first one wins.
+/// `include_prerelease` is passed to `SemVerRange::matches`.
 pub fn SemVerRange::max_satisfying(
   self : SemVerRange,
   versions : ArrayView[SemVer],
+  include_prerelease~ : Bool = false,
 ) -> SemVer? {
-  self.semver_select(versions, 1)
+  self.semver_select(versions, 1, include_prerelease)
 }
 
 ///|
 /// Return the version with the lowest precedence that this range matches, or `None` when no
 /// version matches. When several versions share the lowest precedence, the first one wins.
+/// `include_prerelease` is passed to `SemVerRange::matches`.
 pub fn SemVerRange::min_satisfying(
   self : SemVerRange,
   versions : ArrayView[SemVer],
+  include_prerelease~ : Bool = false,
 ) -> SemVer? {
-  self.semver_select(versions, -1)
+  self.semver_select(versions, -1, include_prerelease)
 }
 
 ///|

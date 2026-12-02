@@ -484,7 +484,7 @@ test "SemVer and SemVerRange: from_input and from_input_unsafe" {
   assert_true(r_from_text.matches(v1))
   assert_eq(
     @Data.SemVerRange::from_input(@Data.SemVerRangeInput::Text("")),
-    None,
+    Some(@Data.SemVerRange::any()),
   )
   let bad_range : Result[@Data.SemVerRange, @Data.SemVerError] = Ok(
     @Data.SemVerRange::from_input_unsafe(@Data.SemVerRangeInput::Text(">>>bad")),

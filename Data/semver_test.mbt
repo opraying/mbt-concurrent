@@ -609,14 +609,36 @@ test "property: SemVer ordering laws and semver.org precedence" {
           c.clamp(minimum=lo, maximum=hi) != c {
           return Err("clamp changed a value inside the range")
         }
-        // Ranges built from comparators agree with the comparisons.
-        if @Data.SemVerRange::between(minimum=lo, maximum=hi).matches(c) !=
+        // With include_prerelease, ranges built from comparators agree with the
+        // comparisons.
+        let between = @Data.SemVerRange::between(minimum=lo, maximum=hi)
+        let gt = @Data.SemVerRange::greater_than(a)
+        let le = @Data.SemVerRange::less_than_or_equal_to(a)
+        let lt = @Data.SemVerRange::less_than(a)
+        let ge = @Data.SemVerRange::greater_than_or_equal_to(a)
+        if between.matches(c, include_prerelease=true) !=
           c.between(minimum=lo, maximum=hi) ||
-          @Data.SemVerRange::greater_than(a).matches(b) != (ab < 0) ||
-          @Data.SemVerRange::less_than_or_equal_to(a).matches(b) != (ab >= 0) ||
-          @Data.SemVerRange::less_than(a).matches(b) != (ab > 0) ||
-          @Data.SemVerRange::greater_than_or_equal_to(a).matches(b) != (ab <= 0) {
+          gt.matches(b, include_prerelease=true) != (ab < 0) ||
+          le.matches(b, include_prerelease=true) != (ab >= 0) ||
+          lt.matches(b, include_prerelease=true) != (ab > 0) ||
+          ge.matches(b, include_prerelease=true) != (ab <= 0) {
           return Err("range comparators")
+        }
+        // By default (node-semver), a pre-release only matches when a comparator
+        // carries a pre-release on the same major.minor.patch.
+        let admits = (bound : @Data.SemVer, v : @Data.SemVer) => {
+          !v.is_prerelease() || (bound.is_prerelease() && bound.same_core(v))
+        }
+        if between.matches(c) !=
+          (
+            c.between(minimum=lo, maximum=hi) &&
+            (!c.is_prerelease() || admits(lo, c) || admits(hi, c))
+          ) ||
+          gt.matches(b) != (ab < 0 && admits(a, b)) ||
+          le.matches(b) != (ab >= 0 && admits(a, b)) ||
+          lt.matches(b) != (ab > 0 && admits(a, b)) ||
+          ge.matches(b) != (ab <= 0 && admits(a, b)) {
+          return Err("range comparators (pre-release rule)")
         }
         // difference is symmetric and None exactly for equal precedence.
         if a.difference(b) != b.difference(a) ||
