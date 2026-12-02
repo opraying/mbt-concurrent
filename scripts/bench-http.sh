@@ -51,10 +51,12 @@ row() { "${LOADGEN}" "$@" | grep '^| [^s-]' | grep -v '^| scenario' ; }
 echo "| scenario | conns | requests | errors | req/s | mean ms | p50 ms | p90 ms | p99 ms | max ms |"
 echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
 for c in 1 16 64; do
-  row http --url "${PLAIN}/" -c "$c" --duration "${DURATION}" --name "(a) plain GET / keep-alive"
+  row http --url "${PLAIN}/" -c "$c" --duration "${DURATION}" --name "(a) plain GET / pooled HttpClient::live"
 done
-# HttpClient::live opens one TCP connection per request: macOS runs out of
-# ephemeral ports (TIME_WAIT) after ~16k connections, so use a request budget.
+row http --url "${PLAIN}/" -c 16 --duration "${DURATION}" --mode keepalive --name "(a) plain GET / hand-written keep-alive"
+# HttpClient::live without a pool opens one TCP connection per request: macOS
+# runs out of ephemeral ports (TIME_WAIT) after ~16k connections, so use a
+# request budget.
 row http --url "${PLAIN}/" -c 16 --requests 5000 --mode fresh --name "(a) plain GET / new conn per request"
 for c in 1 16 64; do
   row http --url "${TODO_URL}/todos/1" -c "$c" --duration "${DURATION}" --name "(b) todo GET /todos/1"

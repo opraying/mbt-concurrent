@@ -22,11 +22,14 @@ The load generator is `examples/loadgen`, written with the SDK. It is a
 closed loop: N workers (= connections) each send a request, wait for the
 whole response, record the latency with a microsecond monotonic clock
 (`@bench.monotonic_clock_start`) and send the next one, for a duration or a
-request budget. Keep-alive mode gives each worker one persistent HTTP/1.1
-connection through an `HttpClient` built with `HttpClient::make` over a core
-`@http.ClientConnection` (`examples/loadgen/transport.mbt`), because
-`HttpClient::live` has no connection pool. Latencies include the client's own
-work. Server and client are each one event loop (one core).
+request budget. The default mode (`--mode pooled`) shares one
+`HttpClient::live` with a keep-alive `HttpClientPool` capped at N connections
+per origin. `--mode keepalive` gives each worker a hand-written persistent
+connection (`examples/loadgen/transport.mbt`, an `HttpClient::make` over one
+core `@http.ClientConnection`), kept as a baseline; `--mode fresh` uses
+`HttpClient::live` without a pool (one connection per request). Latencies
+include the client's own work. Server and client are each one event loop
+(one core).
 
 Scenarios:
 
@@ -41,7 +44,27 @@ Scenarios:
 
 ## Results
 
-`DURATION=10 ./scripts/bench-http.sh` (2026-12-03):
+`DURATION=10 ./scripts/bench-http.sh` (2026-12-03, after the connection pool;
+the machine was shared with other jobs, see the noise note above):
+
+| scenario | conns | requests | errors | req/s | mean ms | p50 ms | p90 ms | p99 ms | max ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| (a) plain GET / pooled HttpClient::live | 1 | 51622 | 0 | 5162 | 0.19 | 0.18 | 0.23 | 0.31 | 11.95 |
+| (a) plain GET / pooled HttpClient::live | 16 | 310429 | 0 | 31042 | 0.52 | 0.43 | 0.64 | 2.17 | 37.05 |
+| (a) plain GET / pooled HttpClient::live | 64 | 347041 | 0 | 34700 | 1.84 | 1.72 | 2.03 | 4.39 | 57.81 |
+| (a) plain GET / hand-written keep-alive | 16 | 420543 | 0 | 42053 | 0.38 | 0.37 | 0.46 | 0.60 | 21.60 |
+| (a) plain GET / new conn per request | 16 | 5000 | 0 | 23080 | 0.69 | 0.66 | 0.87 | 0.97 | 1.06 |
+| (b) todo GET /todos/1 | 1 | 33811 | 0 | 3381 | 0.30 | 0.28 | 0.35 | 0.46 | 7.39 |
+| (b) todo GET /todos/1 | 16 | 153969 | 0 | 15395 | 1.04 | 1.02 | 1.20 | 1.39 | 10.75 |
+| (b) todo GET /todos/1 | 64 | 155821 | 0 | 15578 | 4.11 | 3.86 | 4.53 | 7.62 | 201.92 |
+| (b) todo POST /todos (file KV) | 1 | 6557 | 0 | 656 | 1.53 | 1.44 | 1.86 | 2.56 | 18.84 |
+| (b) todo POST /todos (file KV) | 16 | 11826 | 0 | 1181 | 13.54 | 12.29 | 16.19 | 37.25 | 111.10 |
+| (c) rpc Increment (socket, ndjson) | 1 | 91720 | 0 | 9172 | 0.11 | 0.10 | 0.14 | 0.19 | 7.26 |
+| (c) rpc Increment (socket, ndjson) | 16 | 581383 | 0 | 58137 | 0.28 | 0.27 | 0.36 | 0.49 | 4.47 |
+| (c) rpc Increment (socket, ndjson) | 64 | 565396 | 0 | 56537 | 1.13 | 1.13 | 1.39 | 1.63 | 11.56 |
+
+The first run (same day, before the pool, hand-written keep-alive client
+for every keep-alive row):
 
 | scenario | conns | requests | errors | req/s | mean ms | p50 ms | p90 ms | p99 ms | max ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -58,21 +81,27 @@ Scenarios:
 | (c) rpc Increment (socket, ndjson) | 16 | 582200 | 0 | 58219 | 0.27 | 0.26 | 0.36 | 0.48 | 12.13 |
 | (c) rpc Increment (socket, ndjson) | 64 | 529953 | 0 | 52991 | 1.21 | 1.19 | 1.45 | 2.77 | 9.28 |
 
-Reading the table:
+Reading the tables:
 
-- One event loop saturates at about 46 to 48k req/s for a trivial HTTP
-  handler and about 53 to 58k calls/s for unary RPC. Past 16 connections,
-  more connections add latency, not throughput (closed loop: Little's law).
+- One event loop saturates at about 42 to 48k req/s for a trivial HTTP
+  handler with the minimal hand-written client and about 53 to 58k calls/s
+  for unary RPC. Past 16 connections, more connections add latency, not
+  throughput (closed loop: Little's law).
 - The single-connection rows are latency-bound (one request in flight):
-  0.12 ms p50 for HTTP, 0.09 ms for RPC, round trip included.
+  0.12 to 0.18 ms p50 for HTTP, 0.09 to 0.10 ms for RPC, round trip
+  included.
 - The todo GET costs about 3x the plain handler: a file read through the
   async file-system thread pool (`open`, `fstat`, `pread`, `close`), one JSON
   access-log line, metrics, a tracing span and schema encoding per request.
-- "new conn per request" uses `HttpClient::live()` as is. It runs at half
-  the keep-alive throughput, and sustained it exhausts ephemeral ports: a
-  3 s run at 16 connections (≈18k connections) failed 2419 requests once
+  With the server as the bottleneck, the pooled client and the hand-written
+  one give the same throughput (15.4k vs 16.1k req/s at 16 connections,
+  within run-to-run noise).
+- "new conn per request" is `HttpClient::live()` without a pool. It runs at
+  half the keep-alive throughput, and sustained it exhausts ephemeral ports:
+  a 3 s run at 16 connections (≈18k connections) failed 2419 requests once
   macOS's 16k-port range filled with `TIME_WAIT` sockets. The table row
-  therefore uses a 5000-request budget.
+  therefore uses a 5000-request budget. The pooled rows run 10 s (310k and
+  347k requests) on at most 16 / 64 connections with no errors.
 
 ## Cross-check with ab
 
@@ -138,6 +167,39 @@ seed` next to a running server). Throughput doubled and p99 fell from about
 Not changed: the store's lock protocol itself (`Platform`, outside the scope
 of this change). A per-key in-process wait queue inside
 `layer_kv_file_system` would give every user of the store this behaviour.
+
+## Connection pool for HttpClient::live
+
+Before: `HttpClient::live` opened and closed one TCP connection per request
+(23k req/s at 16 connections, and ephemeral-port exhaustion after about 16k
+requests on macOS). After: `HttpClient::live(pool=...)` (and
+`HttpClient::layer_live()`, which pools by default) reuses keep-alive
+connections per origin.
+
+| client, plain GET /, 16 connections | req/s | p50 ms | p99 ms | sustained |
+|---|---:|---:|---:|---|
+| `HttpClient::live()`, no pool (before) | 23080 | 0.66 | 0.97 | fails after ≈16k requests (ports) |
+| `HttpClient::live(pool=...)` (after) | 31042 | 0.43 | 2.17 | 310k requests in 10 s, 16 connections |
+| hand-written keep-alive baseline | 42053 | 0.37 | 0.60 | one connection per worker |
+
+At 64 connections the pooled client does 34.7k req/s. The remaining gap to
+the hand-written baseline is the price of a general client in a closed loop
+on loopback, where the client's own CPU is the limit (one event loop drives
+all 16 workers). An A/B with 4 s runs, alternating:
+
+| build | pooled req/s | baseline req/s |
+|---|---:|---:|
+| idle-connection probe disabled | 38841, 38025 | 44193, 44759 |
+| idle-connection probe enabled (shipped) | 31957, 36722 | 42330, 46531 |
+
+About 10 % is the idle probe: before a pooled connection is reused, a
+non-blocking read (`peek` under a 0 ms timeout, which costs a task group and
+a timer) checks that the server has not closed it or written to it. It is
+what lets a non-idempotent request (POST) avoid a connection the server
+closed while it was idle, so it stays on. The rest (≈13 %) is the general
+client path: URL parsing, header conversion, the pool bookkeeping and the
+byte tunnel under the HTTP connection that the probe reads. On a real
+network the round trip dominates both.
 
 ## Other observations
 

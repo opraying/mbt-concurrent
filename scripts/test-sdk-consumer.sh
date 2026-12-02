@@ -227,9 +227,15 @@ async fn main {
       @Concurrent.Outcome::Success(@Http.HttpServerResponse::text("pong"))
     })
     .to_client()
+  let http_pool = @Http.HttpClientPool::new(
+    options=@Http.HttpClientPoolOptions::new(max_connections_per_host=Some(4)),
+  )
+  let _pooled_client = @Http.HttpClient::live(pool=http_pool)
+  http_pool.close()
+  let pool_ok = http_pool.is_closed() && http_pool.stats().open == 0
   let http_ok = match http_client.get("http://localhost/ping") {
     @Concurrent.Outcome::Success(r) =>
-      r.text() == @Concurrent.Outcome::Success("pong")
+      r.text() == @Concurrent.Outcome::Success("pong") && pool_ok
     _ => false
   }
   let (sock_a, sock_b) = @Net.Socket::pair()
