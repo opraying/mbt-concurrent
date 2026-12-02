@@ -530,38 +530,16 @@ pub async fn[A, E] with_async_scope(
 /// - Once `acquire` begins, it runs inside `@async.protect_from_cancel` so an acquired
 ///   resource is NEVER leaked by a mid-acquire cancellation.
 /// - `use_fn` runs with outer cancellation re-enabled (`@async.handle_cancellation`).
-/// - `release` runs inside `@async.protect_from_cancel` bounded by `cleanup_timeout_ms`,
-///   measured on the live clock (use `bracket_protected_with_cause_clock` for a
-///   `TestClock`-driven timeout).
+/// - `release` runs inside `@async.protect_from_cancel` bounded by `cleanup_timeout_ms`
+///   (`<= 0` disables the bound), measured on `clock` (default: the live clock; pass
+///   `AsyncClock::from_test_clock(tc)` to time out a hanging release deterministically).
 pub async fn[R, A, E] bracket_protected_with_cause(
   resource_name : String,
   cleanup_timeout_ms : Int32,
   acquire : async () -> @Concurrent.Outcome[R, E],
   release : async (R) -> Result[Unit, String],
   use_fn : async (R) -> @Concurrent.Outcome[A, E],
-) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise {
-  bracket_protected_with_cause_clock(
-    resource_name,
-    cleanup_timeout_ms,
-    acquire,
-    release,
-    use_fn,
-    clock=AsyncClock::live(),
-  )
-}
-
-///|
-/// Like `bracket_protected_with_cause`, but the `cleanup_timeout_ms` bound on `release`
-/// is measured on `clock` (for example `AsyncClock::from_test_clock(tc)`, so a hanging
-/// release can be timed out deterministically by advancing the `TestClock`).
-/// `cleanup_timeout_ms <= 0` disables the bound.
-pub async fn[R, A, E] bracket_protected_with_cause_clock(
-  resource_name : String,
-  cleanup_timeout_ms : Int32,
-  acquire : async () -> @Concurrent.Outcome[R, E],
-  release : async (R) -> Result[Unit, String],
-  use_fn : async (R) -> @Concurrent.Outcome[A, E],
-  clock~ : AsyncClock,
+  clock~ : AsyncClock = AsyncClock::live(),
 ) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise {
   if @async.is_being_cancelled() {
     let out : @Concurrent.Outcome[A, E] = @Concurrent.Outcome::Interrupted(
@@ -642,31 +620,17 @@ pub async fn[R, A, E] bracket_protected_with_cause_clock(
 }
 
 ///|
-/// Cancellation-gap-free, duration-bounded async resource bracket returning `Outcome[A, E]`.
+/// Cancellation-gap-free, duration-bounded async resource bracket returning `Outcome[A, E]`
+/// (see `bracket_protected_with_cause` for the guarantees and the `clock` parameter).
 pub async fn[R, A, E] bracket_protected(
   resource_name : String,
   cleanup_timeout_ms : Int32,
   acquire : async () -> @Concurrent.Outcome[R, E],
   release : async (R) -> Result[Unit, String],
   use_fn : async (R) -> @Concurrent.Outcome[A, E],
+  clock~ : AsyncClock = AsyncClock::live(),
 ) -> @Concurrent.Outcome[A, E] noraise {
   bracket_protected_with_cause(
-    resource_name, cleanup_timeout_ms, acquire, release, use_fn,
-  ).0
-}
-
-///|
-/// Like `bracket_protected`, but the `cleanup_timeout_ms` bound on `release` is
-/// measured on `clock` (see `bracket_protected_with_cause_clock`).
-pub async fn[R, A, E] bracket_protected_clock(
-  resource_name : String,
-  cleanup_timeout_ms : Int32,
-  acquire : async () -> @Concurrent.Outcome[R, E],
-  release : async (R) -> Result[Unit, String],
-  use_fn : async (R) -> @Concurrent.Outcome[A, E],
-  clock~ : AsyncClock,
-) -> @Concurrent.Outcome[A, E] noraise {
-  bracket_protected_with_cause_clock(
     resource_name,
     cleanup_timeout_ms,
     acquire,

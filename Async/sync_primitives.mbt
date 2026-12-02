@@ -480,13 +480,40 @@ pub async fn MultiSemaphore::acquire(
 ///|
 /// Execute `body` while holding `n` permits, guaranteeing permit release on success,
 /// failure, defect, or cancellation.
+///
+/// When `wait_span` is `(env, name)`, the time spent *waiting* for the permits is traced
+/// (Effect v4.2 `Semaphore.withPermitsTraced`): if the `n` permits are not immediately
+/// available, a span `name` is started from `env` (a child of `env.current_span()`, via
+/// `Env::make_span`, carrying `wait_span_attributes`) and ends as soon as the permits are
+/// acquired (`Succeeded`) or the wait is cancelled (`Interrupted`). The span never wraps
+/// `body`, and none is created when the permits are available right away.
 pub async fn[A, E] MultiSemaphore::with_permits(
   self : MultiSemaphore,
   n : Int32,
   body : async () -> @Concurrent.Outcome[A, E],
+  wait_span? : (Env, String),
+  wait_span_attributes? : ArrayView[(String, String)],
 ) -> @Concurrent.Outcome[A, E] noraise {
-  let got = self.acquire(n)
-  if !got {
+  let acquired = match wait_span {
+    None => self.acquire(n)
+    Some(_) if self.try_acquire(n) => true
+    Some((env, span_name)) => {
+      let span = match wait_span_attributes {
+        Some(attrs) => env.make_span(span_name, attributes=attrs)
+        None => env.make_span(span_name)
+      }
+      let got = self.acquire(n)
+      span.end(
+        status=if got {
+          Succeeded
+        } else {
+          Interrupted(UserRequested("semaphore acquire cancelled"))
+        },
+      )
+      got
+    }
+  }
+  if !acquired {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("semaphore acquire cancelled"),
     )
@@ -499,54 +526,6 @@ pub async fn[A, E] MultiSemaphore::with_permits(
           @Concurrent.Outcome::Defect({
             message: "semaphore body raised: \{@debug.to_string(err)}",
             location: "MultiSemaphore::with_permits",
-          }),
-        )
-    }) {
-    Some(o) => o
-    None =>
-      @Concurrent.Outcome::Interrupted(
-        UserRequested("semaphore body cancelled"),
-      )
-  }
-}
-
-///|
-/// Like `with_permits`, but traces only the time spent *waiting* for the permits
-/// (Effect v4.2 `Semaphore.withPermitsTraced`): when the `n` permits are not immediately
-/// available, a span named `span_name` is started from `env` (a child of
-/// `env.current_span()`, via `Env::make_span`), and it ends as soon as the permits are
-/// acquired (`Succeeded`) or the wait is cancelled (`Interrupted`). It never wraps
-/// `body`, and no span is created when the permits are available right away.
-pub async fn[A, E] MultiSemaphore::with_permits_traced(
-  self : MultiSemaphore,
-  n : Int32,
-  span_name : String,
-  env : Env,
-  body : async () -> @Concurrent.Outcome[A, E],
-  attributes? : ArrayView[(String, String)],
-) -> @Concurrent.Outcome[A, E] noraise {
-  if !self.try_acquire(n) {
-    let span = match attributes {
-      Some(attrs) => env.make_span(span_name, attributes=attrs)
-      None => env.make_span(span_name)
-    }
-    if !self.acquire(n) {
-      let reason : @Concurrent.CancelReason = UserRequested(
-        "semaphore acquire cancelled",
-      )
-      span.end(status=Interrupted(reason))
-      return @Concurrent.Outcome::Interrupted(reason)
-    }
-    span.end(status=Succeeded)
-  }
-  defer self.release(n)
-  match
-    (@async.handle_cancellation(() => body()) catch {
-      err =>
-        Some(
-          @Concurrent.Outcome::Defect({
-            message: "semaphore body raised: \{@debug.to_string(err)}",
-            location: "MultiSemaphore::with_permits_traced",
           }),
         )
     }) {

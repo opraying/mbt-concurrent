@@ -506,8 +506,11 @@ pub fn[A, E, D : @Concurrent.ToDuration] Task::timeout_or_else(
 }
 
 ///|
-/// Construct a `Task[Unit, E]` that yields to the scheduler once.
-pub fn[E] Task::yield_now() -> Task[Unit, E] {
+/// Construct a `Task[Unit, E]` that yields to the scheduler once (Effect `yieldNow` /
+/// `yieldNowWith`). `priority` is accepted for Effect parity as a scheduling hint; the
+/// `moonbitlang/core/async` scheduler is FIFO, so it does not reorder fibers.
+pub fn[E] Task::yield_now(priority? : Int32) -> Task[Unit, E] {
+  ignore(priority)
   Task(async fn() -> @Concurrent.Exit[Unit, E] noraise {
     if yield_now() {
       ExitSuccess(())
@@ -1411,22 +1414,6 @@ pub fn[A, E] Task::with_fiber_succeed(f : (UInt64) -> A) -> Task[A, E] {
       None => 0UL
     }
     @Concurrent.Exit::succeed(f(id))
-  })
-}
-
-///|
-/// Cooperatively yield to the scheduler with an optional scheduling `priority` hint
-/// (Effect `Effect.yieldNowWith` parity).
-pub fn[E] Task::yield_now_with(priority? : Int32) -> Task[Unit, E] {
-  ignore(priority)
-  Task(async fn() -> @Concurrent.Exit[Unit, E] noraise {
-    if yield_now() {
-      ExitSuccess(())
-    } else {
-      @Concurrent.Exit::interrupt(
-        UserRequested("Task::yield_now_with cancelled"),
-      )
-    }
   })
 }
 

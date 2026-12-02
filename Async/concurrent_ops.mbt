@@ -863,35 +863,21 @@ async fn[A, E] run_timeout_flagged(
 }
 
 ///|
-/// Execute `body` with a wall-clock timeout of `duration` (accepts any `@Concurrent.ToDuration`).
-/// If `body` does not complete in time, cancels `body` and returns
-/// `Interrupted(TimedOut(timeout_ms))`.
-pub async fn[A, E, D : @Concurrent.ToDuration] timeout_outcome(
-  duration : D,
-  body : async () -> @Concurrent.Outcome[A, E],
-) -> @Concurrent.Outcome[A, E] noraise {
-  run_timeout_flagged(
-    duration.to_duration(),
-    AsyncClock::live(),
-    "Async::timeout_outcome",
-    body,
-  ).1
-}
-
-///|
 /// Execute `body` with a timeout of `duration` (accepts any `@Concurrent.ToDuration`),
 /// transforming a success with `on_success` or a timeout with `on_timeout`.
 /// Domain failures, defects, and external cancellations are preserved verbatim.
+/// The deadline is measured on `clock` (default `AsyncClock::live()`).
 pub async fn[A, B, E, D : @Concurrent.ToDuration] timeout_to(
   duration : D,
   on_timeout : () -> B,
   on_success : (A) -> B,
   body : async () -> @Concurrent.Outcome[A, E],
+  clock~ : AsyncClock = AsyncClock::live(),
 ) -> @Concurrent.Outcome[B, E] noraise {
   let (did_timeout, out) = run_timeout_flagged(
     duration.to_duration(),
-    AsyncClock::live(),
-    "Async::timeout_outcome",
+    clock,
+    "Async::timeout_to",
     body,
   )
   if did_timeout {
@@ -904,11 +890,13 @@ pub async fn[A, B, E, D : @Concurrent.ToDuration] timeout_to(
 /// Execute `body` with a timeout of `duration` (accepts any `@Concurrent.ToDuration`),
 /// returning `Success(Some(a))` if `body` succeeds in time, `Success(None)` on timeout,
 /// and preserving domain failures, defects, or external cancellation verbatim.
+/// The deadline is measured on `clock` (default `AsyncClock::live()`).
 pub async fn[A, E, D : @Concurrent.ToDuration] timeout_option(
   duration : D,
   body : async () -> @Concurrent.Outcome[A, E],
+  clock~ : AsyncClock = AsyncClock::live(),
 ) -> @Concurrent.Outcome[A?, E] noraise {
-  timeout_to(duration, () => None, a => Some(a), body)
+  timeout_to(duration, () => None, a => Some(a), body, clock~)
 }
 
 ///|

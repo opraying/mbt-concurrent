@@ -856,7 +856,7 @@ async test "AsyncClock::as_clock, ToDuration timeouts, callback cleanup, and whi
   assert_eq(fast_ex, @Concurrent.Exit::fail("bad"))
 
   // Top-level timeout_outcome/timeout_option/timeout_to with Duration
-  let dur_ok : @Concurrent.Outcome[Int32, String] = @Async.timeout_outcome(
+  let dur_ok : @Concurrent.Outcome[Int32, String] = @Async.timeout(
     @Concurrent.Duration::seconds(1L),
     () => @Concurrent.Outcome::Success(7),
   )
@@ -1261,4 +1261,49 @@ async test "FiberHandle/FiberMap only_if_missing, keys, run_task, and FiberSet::
     assert_true(slow_cancelled.val)
     assert_eq(fset.in_flight_count(), 0)
   })
+}
+
+///|
+async test "timeout_option and timeout_to honour an injected TestClock" {
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let vclock = @Async.AsyncClock::from_test_clock(tc)
+  let opt_out : Ref[@Concurrent.Outcome[Int32?, String]?] = { val: None, }
+  let to_out : Ref[@Concurrent.Outcome[String, String]?] = { val: None, }
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      opt_out.val = Some(
+        @Async.timeout_option(
+          100,
+          () => {
+            ignore(vclock.sleep(1000))
+            @Concurrent.Outcome::Success(1)
+          },
+          clock=vclock,
+        ),
+      )
+    })
+    group.spawn_bg(() => {
+      to_out.val = Some(
+        @Async.timeout_to(
+          100,
+          () => "timed-out",
+          n => "ok:\{n}",
+          () => {
+            ignore(vclock.sleep(1000))
+            @Concurrent.Outcome::Success(2)
+          },
+          clock=vclock,
+        ),
+      )
+    })
+    // Two deadline timers + two body sleeps registered on the virtual clock.
+    for i = 0; i < 10_000 && tc.pending_count() < 4; i = i + 1 {
+      @async.pause()
+    }
+    assert_eq(tc.pending_count(), 4)
+    ignore(tc.adjust(100L))
+  })
+  assert_eq(opt_out.val, Some(@Concurrent.Outcome::Success(None)))
+  assert_eq(to_out.val, Some(@Concurrent.Outcome::Success("timed-out")))
+  assert_eq(tc.pending_count(), 0)
 }

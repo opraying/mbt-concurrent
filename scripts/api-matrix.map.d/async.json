@@ -86,6 +86,8 @@
     "Fiber.await": "@Async.Fiber::wait",
     "Latch.await": "@Async.Latch::wait",
     "Clock.clockWith": "@Async.Env::clock",
-    "Scope.provide": "@Async.AsyncScope::use_"
+    "Scope.provide": "@Async.AsyncScope::use_",
+    "Effect.yieldNowWith": "@Async.Task::yield_now",
+    "Semaphore.withPermitsTraced": "@Async.MultiSemaphore::with_permits"
   }
 }

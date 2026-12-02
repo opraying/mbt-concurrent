@@ -80,13 +80,13 @@ async test "Task::fork_scoped interrupted before start never runs the lazy task"
 }
 
 ///|
-async test "bracket_protected_with_cause_clock bounds a hanging release on a TestClock" {
+async test "bracket_protected_with_cause bounds a hanging release on a TestClock" {
   let tc = @Concurrent.TestClock::new()
   let clock = @Async.AsyncClock::from_test_clock(tc)
   let never : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   @async.with_task_group(group => {
     let task = group.spawn(() => {
-      @Async.bracket_protected_with_cause_clock(
+      @Async.bracket_protected_with_cause(
         "conn",
         100,
         () => @Concurrent.Outcome::Success(1),
@@ -130,10 +130,10 @@ async test "bracket_protected_with_cause_clock bounds a hanging release on a Tes
 }
 
 ///|
-async test "bracket_protected_clock returns the body outcome when release succeeds" {
+async test "bracket_protected returns the body outcome when release succeeds" {
   let tc = @Concurrent.TestClock::new()
   let released : Ref[Int32] = { val: 0, }
-  let out : @Concurrent.Outcome[Int32, String] = @Async.bracket_protected_clock(
+  let out : @Concurrent.Outcome[Int32, String] = @Async.bracket_protected(
     "res",
     50,
     () => @Concurrent.Outcome::Success(20),
@@ -238,15 +238,14 @@ async test "Task::with_supervisor reports start/end with the task's exit status"
 }
 
 ///|
-async test "MultiSemaphore::with_permits_traced spans only the wait" {
+async test "MultiSemaphore::with_permits wait_span traces only the wait" {
   let tracer = @Observe.Tracer::new()
   let env = @Async.Env::make(tracer~)
   let sem = @Async.MultiSemaphore::new(1)
   // Permits immediately available: no span at all.
-  let fast : @Concurrent.Outcome[Int32, String] = sem.with_permits_traced(
+  let fast : @Concurrent.Outcome[Int32, String] = sem.with_permits(
     1,
-    "wait",
-    env,
+    wait_span=(env, "wait"),
     () => Success(1),
   )
   assert_eq(fast, Success(1))
@@ -254,17 +253,16 @@ async test "MultiSemaphore::with_permits_traced spans only the wait" {
   @async.with_task_group(group => {
     assert_true(sem.acquire(1))
     let waiter = group.spawn(() => {
-      let out : @Concurrent.Outcome[Int32, String] = sem.with_permits_traced(
+      let out : @Concurrent.Outcome[Int32, String] = sem.with_permits(
         1,
-        "wait",
-        env,
+        wait_span=(env, "wait"),
         () => {
           // The wait span already ended before the body runs.
           Success(
             tracer.completed_spans().length() * 10 + tracer.active_span_count(),
           )
         },
-        attributes=[("k", "v")],
+        wait_span_attributes=[("k", "v")],
       )
       out
     })
@@ -281,10 +279,9 @@ async test "MultiSemaphore::with_permits_traced spans only the wait" {
   @async.with_task_group(group => {
     assert_true(sem.acquire(1))
     let waiter = group.spawn(() => {
-      let out : @Concurrent.Outcome[Int32, String] = sem.with_permits_traced(
+      let out : @Concurrent.Outcome[Int32, String] = sem.with_permits(
         1,
-        "wait2",
-        env,
+        wait_span=(env, "wait2"),
         () => Success(0),
       )
       out

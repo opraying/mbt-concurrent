@@ -184,7 +184,7 @@ async test "race_all waits for first Success while race_first settles on first O
 ///|
 async test "timeout_outcome, timeout_to, and timeout_option cancel slow work and preserve errors" {
   let body_cancelled : Ref[Bool] = { val: false, }
-  let timed : @Concurrent.Outcome[Int32, String] = @Async.timeout_outcome(15, () => {
+  let timed : @Concurrent.Outcome[Int32, String] = @Async.timeout(15, () => {
     defer (if @async.is_being_cancelled() { body_cancelled.val = true })
     @async.sleep(60_000)
     @Concurrent.Outcome::Success(1)
@@ -481,7 +481,7 @@ async test "external cancellation returns Interrupted (never Defect) across all 
   @async.with_task_group(group => {
     let t = group.spawn(allow_failure=true, () => {
       to_out.val = Some(
-        @Async.timeout_outcome(60_000, () => {
+        @Async.timeout(60_000, () => {
           @async.sleep(60_000)
           @Concurrent.Outcome::Success(1)
         }),

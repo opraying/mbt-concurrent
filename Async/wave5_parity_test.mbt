@@ -145,7 +145,7 @@ async test "Wave5 EnvRef: new built-in references, service_option, and update_se
 }
 
 ///|
-async test "Wave5 Fiber & Task: current fiber tracking, with_fiber, yield_now_with, await_all_children" {
+async test "Wave5 Fiber & Task: current fiber tracking, with_fiber, yield_now(priority), await_all_children" {
   // Outside a forked fiber
   assert_eq(@Async.Fiber::get_current(), None)
   let outer_id : @Concurrent.Exit[UInt64, String] = @Async.Task::fiber().run()
@@ -168,14 +168,14 @@ async test "Wave5 Fiber & Task: current fiber tracking, with_fiber, yield_now_wi
   assert_eq(inside_with_fiber.val, Some(0UL))
   assert_eq(@Async.Fiber::get_current(), None)
 
-  // Inside a forked fiber (including yield_now_with)
+  // Inside a forked fiber (including yield_now(priority=..))
   let id_f1 : Ref[UInt64] = { val: 0UL, }
   let id_f2 : Ref[UInt64] = { val: 0UL, }
   @async.with_task_group(group => {
     let f1 : @Async.Fiber[(UInt64, UInt64, UInt64), String] = @Async.Fiber::fork_task(
       group,
       @Async.Task::fiber().flat_map(id1 => {
-        @Async.Task::yield_now_with(priority=-1).flat_map(_ => {
+        @Async.Task::yield_now(priority=-1).flat_map(_ => {
           @Async.Task::with_fiber(id2 => {
             @Async.Task::with_fiber_succeed(id3 => (id1, id2, id3))
           })
@@ -190,7 +190,7 @@ async test "Wave5 Fiber & Task: current fiber tracking, with_fiber, yield_now_wi
     let f2 : @Async.Fiber[UInt64?, String] = @Async.Fiber::fork(group, () => {
       let seen = @Async.Fiber::get_current()
       ignore(
-        (@Async.Task::yield_now_with(priority=1) : @Async.Task[Unit, String]).run(),
+        (@Async.Task::yield_now(priority=1) : @Async.Task[Unit, String]).run(),
       )
       @Concurrent.Exit::succeed(seen)
     })
@@ -206,12 +206,8 @@ async test "Wave5 Fiber & Task: current fiber tracking, with_fiber, yield_now_wi
   let child_done : Ref[Bool] = { val: false, }
   let parent_exit : @Concurrent.Exit[String, String] = @Async.Task::await_all_children(group => {
       let _child : @Async.Fiber[Unit, String] = @Async.Fiber::fork(group, () => {
-        ignore(
-          (@Async.Task::yield_now_with() : @Async.Task[Unit, String]).run(),
-        )
-        ignore(
-          (@Async.Task::yield_now_with() : @Async.Task[Unit, String]).run(),
-        )
+        ignore((@Async.Task::yield_now() : @Async.Task[Unit, String]).run())
+        ignore((@Async.Task::yield_now() : @Async.Task[Unit, String]).run())
         child_done.val = true
         @Concurrent.Exit::succeed(())
       })
@@ -402,7 +398,7 @@ async test "Wave5 STM: with_permit_scoped acquires, blocks on contention, and re
         @Concurrent.Outcome::Success(())
       })
     })
-    ignore((@Async.Task::yield_now_with() : @Async.Task[Unit, String]).run())
+    ignore((@Async.Task::yield_now() : @Async.Task[Unit, String]).run())
     // f2 must still be waiting
     assert_eq(order, ["f1-enter"])
     ignore(release_gate.succeed(()))
@@ -480,7 +476,7 @@ async test "Wave5 SchemaTask: decode/encode/make/check/transform effects" {
   )
   let check_even = @Async.SchemaTask::check_effect(
     n => {
-      ignore((@Async.Task::yield_now_with() : @Async.Task[Unit, String]).run())
+      ignore((@Async.Task::yield_now() : @Async.Task[Unit, String]).run())
       if n < 0 {
         Err(custom_issue)
       } else {
@@ -506,7 +502,7 @@ async test "Wave5 SchemaTask: decode/encode/make/check/transform effects" {
   // transform_effect
   let xform = @Async.SchemaTask::transform_effect(
     decode=s => {
-      ignore((@Async.Task::yield_now_with() : @Async.Task[Unit, String]).run())
+      ignore((@Async.Task::yield_now() : @Async.Task[Unit, String]).run())
       if s == "ok" {
         @Concurrent.Exit::succeed(1)
       } else {
