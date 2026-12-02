@@ -1294,6 +1294,36 @@ pub fn FileSystem::sink(
 }
 
 ///|
+/// Tie a watcher's `release` to `scope`. When the scope is already closed the
+/// finalizer cannot be registered: the watcher is released at once and the error to
+/// halt the watch stream with is returned (`None` when the finalizer is registered).
+fn fs_watch_bind_to_scope(
+  scope : @Async.AsyncScope,
+  path : String,
+  release : () -> Unit,
+) -> PlatformError? {
+  match
+    scope.add_finalizer("FileSystem.watch", _ => {
+      release()
+      Ok(())
+    }) {
+    Ok(_) => None
+    Err(msg) => {
+      release()
+      Some(
+        PlatformError::system_error(
+          BadResource,
+          module_name="FileSystem",
+          method_name="watch",
+          description=msg,
+          path_or_descriptor=path,
+        ),
+      )
+    }
+  }
+}
+
+///|
 /// Watch `path` for changes and emit a `WatchEvent` for every created, updated or removed
 /// entry; `recursive` includes the whole subtree. The watcher is released when the
 /// stream's scope closes. Fails with `Unsupported` where the backend cannot watch.

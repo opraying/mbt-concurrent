@@ -390,12 +390,10 @@ pub fn FileSystem::live() -> FileSystem {
               ),
             )
         }
-        ignore(
-          scope.add_finalizer("FileSystem.watch", _ => {
-            watcher.close()
-            Ok(())
-          }),
-        )
+        if fs_watch_bind_to_scope(scope, path, () => watcher.close())
+          is Some(err) {
+          return @Stream.Pull::halt(@Concurrent.Cause::fail(err))
+        }
         @Stream.Pull::new(() => {
           match
             (@async.handle_cancellation(() => watcher.wait()) catch {

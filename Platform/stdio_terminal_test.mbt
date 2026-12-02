@@ -167,15 +167,16 @@ async test "Terminal::from_stdio: a cancelled read_line does not end the input" 
   // regression: a read_line cancelled while blocked latched end of input and
   // closed the stream, so every later read failed with QuitError
   let cancelled = @async.with_timeout_opt(20, () => term.read_line())
+  // cancellation propagates as Interrupted, never as a QuitError
   assert_true(
-    cancelled is (None | Some(Failure(_))),
+    cancelled is (None | Some(Interrupted(_))),
     msg=@debug.to_string(cancelled),
   )
   // a partial line read before a cancellation is kept
   ignore(q.try_offer(b"sec"))
   let cancelled2 = @async.with_timeout_opt(20, () => term.read_line())
   assert_true(
-    cancelled2 is (None | Some(Failure(_))),
+    cancelled2 is (None | Some(Interrupted(_))),
     msg=@debug.to_string(cancelled2),
   )
   ignore(q.try_offer(b"ond\r"))
@@ -246,4 +247,38 @@ async test "Terminal::from_stdio: CR line breaks, trailing line, multi-byte text
     Failure(q) => assert_true(q.message().contains("invalid UTF-8"))
     other => fail("expected QuitError for invalid UTF-8, got \{other}")
   }
+}
+
+///|
+async test "Terminal::read_line: cancellation propagates even when the backend turns it into a QuitError" {
+  // Mirrors the live and from_stdio backends: a blocking read that notices the
+  // cancellation and reports it as a QuitError.
+  let held = @async.Mutex::Mutex()
+  held.acquire()
+  let term = @Platform.Terminal::make({
+    columns: () => 80,
+    rows: () => 24,
+    size: _ => @State.Queue::unbounded().as_dequeue(),
+    read_input: _ => @State.Queue::unbounded().as_dequeue(),
+    read_line: () => {
+      held.acquire()
+      if @async.is_being_cancelled() {
+        return Err(@Platform.QuitError("interrupted"))
+      }
+      Ok("never")
+    },
+    display: _ => (),
+  })
+  let seen : Ref[@Concurrent.Outcome[String, @Platform.QuitError]?] = Ref(None)
+  ignore(
+    @async.with_timeout_opt(20, () => {
+      let r = term.read_line()
+      seen.val = Some(r)
+    }),
+  )
+  // the cancelled read surfaces as Interrupted, never as Failure(QuitError(_))
+  assert_true(seen.val is Some(Interrupted(_)), msg=@debug.to_string(seen.val))
+  // a real end of input is still a QuitError
+  let (eof, _) = @Platform.Terminal::memory()
+  assert_true(eof.read_line() is Failure(_))
 }

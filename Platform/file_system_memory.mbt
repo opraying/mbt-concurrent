@@ -1163,12 +1163,10 @@ pub fn FileSystem::memory() -> FileSystem {
       let base = mem_norm(path)
       @Stream.Stream::from_pull((scope, _group) => {
         let sub = state.events.subscribe()
-        ignore(
-          scope.add_finalizer("FileSystem.watch", _ => {
-            sub.unsubscribe()
-            Ok(())
-          }),
-        )
+        if fs_watch_bind_to_scope(scope, path, () => sub.unsubscribe())
+          is Some(err) {
+          return @Stream.Pull::halt(@Concurrent.Cause::fail(err))
+        }
         @Stream.Pull::new(() => {
           while true {
             match sub.recv() {

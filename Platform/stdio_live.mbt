@@ -129,6 +129,8 @@ pub fn Terminal::live() -> Terminal {
     read_line: () => {
       match
         (@stdio.stdin.text.read_line() catch {
+          // Cancellation must propagate to `Terminal::read_line`, not end the input.
+          err if @async.is_being_cancelled() => raise err
           err => return Err(QuitError(@debug.to_string(err)))
         }) {
         Some(line) => Ok(line)

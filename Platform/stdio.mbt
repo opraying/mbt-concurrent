@@ -365,6 +365,8 @@ pub async fn Terminal::read_input(
 
 ///|
 /// Read a single line from the terminal, returning `Failure(QuitError)` on EOF or quit.
+/// Cancelling the caller yields `Interrupted`, never `QuitError`, even when the backend
+/// reports the interrupted read as an error.
 pub async fn Terminal::read_line(
   self : Terminal,
 ) -> @Concurrent.Outcome[String, QuitError] noraise {
@@ -379,6 +381,10 @@ pub async fn Terminal::read_line(
       err => Some(Err(QuitError(@debug.to_string(err))))
     }) {
     Some(Ok(line)) => Success(line)
+    // A backend that catches the cancellation of its blocking read (the live and
+    // `from_stdio` backends do) returns an error; the caller was cancelled, not the input.
+    Some(Err(_)) if @async.is_being_cancelled() =>
+      Interrupted(UserRequested("Terminal.read_line cancelled"))
     Some(Err(q)) => Failure(q)
     None => Interrupted(UserRequested("Terminal.read_line cancelled"))
   }
