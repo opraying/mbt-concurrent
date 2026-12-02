@@ -2,8 +2,9 @@
 # Verify repository tree invariants for pure-MoonBit mbt-concurrent:
 #   (a) Every @Pkg. reference in non-test *.mbt has a matching moon.pkg import.
 #   (b) Zero raw `extern` declarations in zero-FFI native+wasm+js packages.
-#   (c) Strict `moonbitlang/core/async` isolation: Concurrent/, Data/, Config/, Stm/, Schema/ MUST NOT import it.
+#   (c) Strict `moonbitlang/core/async` isolation: Concurrent/, Data/, Config/, Stm/, Schema/, Crypto/ MUST NOT import it.
 #   (d) Zero stray .ts/.js/.mts/.cjs sources tracked/unignored in the repo.
+#   (e) moon.mod depends on nothing but moonbitlang/x (the only allowed external module).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -45,7 +46,7 @@ pkg_files = sorted(
     if not any(seg in p.split(os.sep) for seg in ("_build", "_cache", "_release", ".mooncakes", "node_modules"))
 )
 
-pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema"}
+pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema", "Crypto"}
 mbt_count = 0
 for pkg_file in pkg_files:
     pkg_dir = os.path.dirname(pkg_file)
@@ -72,6 +73,12 @@ for pkg_file in pkg_files:
                 if alias not in aliases and alias not in ("builtin", "json", "debug"):
                     errors.append(f"{mbt}: @{alias}. referenced without import in {pkg_file}")
 
+mod_text = open("moon.mod", encoding="utf-8").read()
+for m in re.finditer(r'^import\s*\{(.*?)\}', mod_text, re.S | re.M):
+    for dep in re.findall(r'"([^"]+)"', m.group(1)):
+        if not dep.startswith("moonbitlang/x@"):
+            errors.append(f"moon.mod: external dependency {dep} is not allowed (only moonbitlang/x)")
+
 stray = subprocess.check_output(
     ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.ts", "*.js", "*.mts", "*.cjs"],
     cwd=root,
@@ -86,5 +93,5 @@ if errors:
         print(f"FAIL: {e}", file=sys.stderr)
     sys.exit(1)
 
-print(f"check-tree: ok ({mbt_count} non-test .mbt files across {len(pkg_files)} packages, 0 FFI leaks, strict async isolation, 0 stray TS/JS files)")
+print(f"check-tree: ok ({mbt_count} non-test .mbt files across {len(pkg_files)} packages, 0 FFI leaks, strict async isolation, only moonbitlang/x external, 0 stray TS/JS files)")
 PY

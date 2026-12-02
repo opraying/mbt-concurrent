@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Unpack a packed SDK tarball into a temporary workspace and verify a standalone
-# consumer app exercising all 22 packages via moon.work on native, wasm, and js.
+# consumer app exercising all 23 packages via moon.work on native, wasm, and js.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 export PATH="${HOME}/.moon/bin:${PATH}"
 ROOT="$(pwd)"
-if [[ -z "${MOON_HOME:-}" && -d "${ROOT}/../../mbt-platforms/local-registry/moon-home" ]]; then
+if [[ -z "${MOON_HOME:-}" && -d "${ROOT}/../../mbt-platforms/local-registry/moon-home" && -d "${ROOT}/../../mbt-platforms/local-registry/moon-home/registry/cache/moonbitlang/x" ]]; then
   export MOON_HOME="$(cd "${ROOT}/../../mbt-platforms/local-registry/moon-home" && pwd)"
 fi
 unset MOON_REGISTRY_API MOONCAKES_REGISTRY
@@ -82,6 +82,7 @@ import {
   "opraying/concurrent/Otlp",
   "opraying/concurrent/HttpApi",
   "opraying/concurrent/Rpc",
+  "opraying/concurrent/Crypto",
 }
 
 pkgtype(kind: "executable")
@@ -257,6 +258,25 @@ async fn main {
     )
     .has("echo")
 
+  // 11. Crypto (HMAC-SHA256 + XChaCha20-Poly1305 round trip on a seeded DRBG)
+  let rng = @Crypto.SecureRandom::deterministic(seed=1UL)
+  let hmac = @Crypto.Mac::make(rng)
+  let crypto_mac_ok = match @Crypto.Mac::key(HmacSha256, b"sdk-key"[:]) {
+    @Concurrent.Outcome::Success(k) =>
+      hmac.verify(k, hmac.sign(k, b"msg"[:]), b"msg"[:])
+    _ => false
+  }
+  let aead = @Crypto.Aead::make(rng)
+  let aead_key = aead.generate_key(XChaCha20Poly1305)
+  let nonce = b"0123456789abcdef01234567"
+  let crypto_ok = crypto_mac_ok &&
+    (match aead.encrypt(aead_key, b"sdk"[:], nonce=nonce[:]) {
+      @Concurrent.Outcome::Success(boxed) =>
+        aead.decrypt(aead_key, boxed[:], nonce=nonce[:]) ==
+        @Concurrent.Outcome::Success(b"sdk")
+      _ => false
+    })
+
   println(
     "mbt-concurrent sdk consumer: ok (" +
     @Concurrent.version() +
@@ -287,7 +307,8 @@ async fn main {
       enc_ok &&
       otlp_ok &&
       api_ok &&
-      rpc_ok {
+      rpc_ok &&
+      crypto_ok {
       "ok"
     } else {
       "fail"
@@ -320,4 +341,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-concurrent sdk consumer: ok (22 packages on native + wasm + js)"
+echo "mbt-concurrent sdk consumer: ok (23 packages on native + wasm + js)"

@@ -10,7 +10,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 REPO_ROOT="$(pwd)"
 
 export PATH="${HOME}/.moon/bin:${PATH}"
-if [[ -z "${MOON_HOME:-}" && -d "${REPO_ROOT}/../../mbt-platforms/local-registry/moon-home" ]]; then
+if [[ -z "${MOON_HOME:-}" && -d "${REPO_ROOT}/../../mbt-platforms/local-registry/moon-home" && -d "${REPO_ROOT}/../../mbt-platforms/local-registry/moon-home/registry/cache/moonbitlang/x" ]]; then
   export MOON_HOME="$(cd "${REPO_ROOT}/../../mbt-platforms/local-registry/moon-home" && pwd)"
 fi
 unset MOON_REGISTRY_API MOONCAKES_REGISTRY
