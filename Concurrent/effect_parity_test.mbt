@@ -126,8 +126,12 @@ test "Duration::format_iso / from_iso round-trip and reject malformed input" {
     @Concurrent.Duration::from_iso("-PT0S"),
     Some(@Concurrent.Duration::zero()),
   )
-  // negative durations are not representable
-  assert_eq(@Concurrent.Duration::from_iso("-PT1S"), None)
+  // a leading sign negates the duration (Effect fromIso parity)
+  assert_eq(
+    @Concurrent.Duration::from_iso("-PT1S"),
+    Some(@Concurrent.Duration::seconds(1L).negate()),
+  )
+  assert_eq(@Concurrent.Duration::from_iso("P1.5D"), None)
   for
     bad in [
       "", "P", "PT", "1D", "P1H", "PT1D", "PT1.5H30M", "PT1M1H", "P1DT", "PT1.S",
@@ -181,7 +185,17 @@ test "Duration::parse accepts Effect unit words and from_input alias" {
   )
   assert_eq(@Concurrent.Duration::from_input("10 parsecs"), None)
   assert_eq(@Concurrent.Duration::from_input("10 "), None)
-  assert_eq(@Concurrent.Duration::from_input("-1 second"), None)
+  assert_eq(
+    @Concurrent.Duration::from_input("-1 second"),
+    Some(@Concurrent.Duration::seconds(1L).negate()),
+  )
+  assert_eq(@Concurrent.Duration::parse("-1 second"), None)
+  assert_eq(@Concurrent.Duration::from_input("--1 second"), None)
+  assert_eq(@Concurrent.Duration::from_input("- 1 second"), None)
+  assert_eq(
+    @Concurrent.Duration::from_input("1.5 nanos"),
+    Some(@Concurrent.Duration::nanos(2L)),
+  )
 }
 
 ///|

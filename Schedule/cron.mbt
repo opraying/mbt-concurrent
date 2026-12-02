@@ -500,6 +500,9 @@ pub fn Cron::time_zone(self : Cron) -> @Data.TimeZone? {
 }
 
 ///|
+/// Format one field like Effect's `Cron.format`: `*` when unrestricted, otherwise
+/// the ascending values with every run of three or more equally spaced values
+/// written as `start-end` (step 1) or `start-end/step`.
 fn format_cron_field(
   mask : UInt64,
   min_val : Int32,
@@ -512,77 +515,47 @@ fn format_cron_field(
       vals.push(v)
     }
   }
-  let total = max_val - min_val + 1
-  if allow_wildcard && vals.length() == total {
+  if allow_wildcard && vals.length() == max_val - min_val + 1 {
     return "*"
   }
-  if allow_wildcard && vals.length() >= 2 && vals[0] == min_val {
-    let step = vals[1] - vals[0]
-    if step > 1 {
-      let mut expected = min_val
-      let mut idx = 0
-      let mut uniform = true
-      while expected <= max_val {
-        if idx >= vals.length() || vals[idx] != expected {
-          uniform = false
-          break
-        }
-        idx = idx + 1
-        expected = expected + step
-      }
-      if uniform && idx == vals.length() {
-        return "*/\{step}"
-      }
-    }
-  }
-  let buf = StringBuilder()
+  let parts : Array[String] = []
   let mut i = 0
-  let mut first = true
   while i < vals.length() {
-    if !first {
-      buf.write_char(',')
-    }
-    first = false
     let start = vals[i]
-    if i + 2 < vals.length() {
+    if i + 2 < vals.length() && vals[i + 2] - vals[i + 1] == vals[i + 1] - start {
       let step = vals[i + 1] - start
-      if vals[i + 2] - vals[i + 1] == step {
-        let mut end_idx = i + 2
-        while end_idx + 1 < vals.length() &&
-              vals[end_idx + 1] - vals[end_idx] == step {
-          end_idx = end_idx + 1
-        }
-        if step == 1 {
-          buf.write_string("\{start}-\{vals[end_idx]}")
-        } else {
-          buf.write_string("\{start}-\{vals[end_idx]}/\{step}")
-        }
-        i = end_idx + 1
-        continue
+      let mut end = i + 2
+      while end + 1 < vals.length() && vals[end + 1] - vals[end] == step {
+        end = end + 1
       }
-    }
-    if i + 1 < vals.length() && vals[i + 1] == start + 1 {
-      buf.write_string("\{start}-\{vals[i + 1]}")
-      i = i + 2
+      parts.push(
+        if step == 1 {
+          "\{start}-\{vals[end]}"
+        } else {
+          "\{start}-\{vals[end]}/\{step}"
+        },
+      )
+      i = end + 1
     } else {
-      buf.write_string("\{start}")
+      parts.push(start.to_string())
       i = i + 1
     }
   }
-  buf.to_string()
+  parts.join(",")
 }
 
 ///|
-/// Format this `Cron` into a canonical normalized 5-field or 6-field cron expression
-/// that round-trips identically through `Cron::parse`. Pass `include_seconds=true`
-/// to always include the leading seconds field even on 5-field schedules.
+/// Format this `Cron` as a cron expression exactly like Effect's `Cron.format`: the seconds
+/// field is omitted when it is just `0` unless `include_seconds=true`, and each field is `*`
+/// or its values with runs of three or more equally spaced values compressed to
+/// `start-end[/step]`. Parsing the result yields the same schedule.
 pub fn Cron::format(self : Cron, include_seconds~ : Bool = false) -> String {
   let min_str = format_cron_field(self.minutes, 0, 59, true)
   let hour_str = format_cron_field(self.hours, 0, 23, true)
   let day_str = format_cron_field(self.days, 1, 31, self.day_and_weekday)
   let month_str = format_cron_field(self.months, 1, 12, true)
   let dow_str = format_cron_field(self.weekdays, 0, 6, self.day_and_weekday)
-  if self.has_seconds || include_seconds {
+  if include_seconds || self.seconds != 1UL {
     let sec_str = format_cron_field(self.seconds, 0, 59, true)
     "\{sec_str} \{min_str} \{hour_str} \{day_str} \{month_str} \{dow_str}"
   } else {
@@ -772,7 +745,9 @@ fn Cron::dynamic_zone(self : Cron) -> @Data.TimeZone? {
 priv enum WallResolution {
   Unique(Int64)
   Fold(Int64, Int64, Int64, Int64)
-  Gap(Int64, Int64, Int64, Int64)
+  /// A wall time inside a spring-forward gap, carrying the instant the
+  /// pre-transition offset maps it to (just after the gap).
+  Gap(Int64)
 }
 
 ///|
@@ -798,9 +773,9 @@ fn resolve_wall_ms(zone : @Data.TimeZone, wall_ms : Int64) -> WallResolution {
   } else if after_valid {
     Unique(with_after)
   } else if with_after <= with_before {
-    Gap(with_after, with_before, before, after)
+    Gap(with_before)
   } else {
-    Gap(with_before, with_after, after, before)
+    Gap(with_after)
   }
 }
 
@@ -895,8 +870,9 @@ pub fn Cron::match_date(
 ///|
 /// Compute the next strictly-future matching UTC epoch millisecond timestamp after
 /// `from_ms`, or `None` if no valid date matches within 100 years (e.g., February 31).
-/// Honors `@Data.TimeZone` DST transitions: skips spring-forward gaps and fires
-/// ambiguous fall-back wall times once (on their first occurrence).
+/// Honors `@Data.TimeZone` DST transitions like Effect: a wall time inside a
+/// spring-forward gap fires shifted forward by the gap (`02:30` fires at `03:30`),
+/// and ambiguous fall-back wall times fire once (on their first occurrence).
 #alias(next)
 pub fn Cron::next_ms(self : Cron, from_ms : Int64) -> Int64? {
   let start_offset_ms = self.offset_ms_at(from_ms)
@@ -1061,15 +1037,14 @@ pub fn Cron::next_ms(self : Cron, from_ms : Int64) -> Int64? {
               second = ns
               continue
             }
-          Gap(lo_utc, hi_utc, before_off, after_off) => {
-            let t_sec = find_transition_sec(zone, lo_utc, hi_utc, before_off)
-            let post_gap_wall_sec = t_sec + floor_div_i64(after_off, 1000L)
-            let next_sec = if post_gap_wall_sec > target_sec {
-              post_gap_wall_sec
-            } else {
-              target_sec + 1L
+          // A wall time inside a spring-forward gap fires at the instant the
+          // pre-transition offset maps it to, i.e. shifted forward by the gap
+          // (Effect `Cron.next` parity: "02:30" fires at 03:30 on that day).
+          Gap(hi_utc) => {
+            if hi_utc > from_ms {
+              return Some(hi_utc)
             }
-            let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(next_sec)
+            let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(target_sec + 1L)
             year = ny
             month = nm
             day = nd
@@ -1087,8 +1062,9 @@ pub fn Cron::next_ms(self : Cron, from_ms : Int64) -> Int64? {
 ///|
 /// Compute the most recent matching UTC epoch millisecond timestamp strictly before
 /// `from_ms`, or `None` if no valid date matches within 100 years (e.g., February 31).
-/// Honors `@Data.TimeZone` DST transitions: skips spring-forward gaps and selects
-/// the preferred (first) occurrence of ambiguous fall-back wall times.
+/// Honors `@Data.TimeZone` DST transitions like `Cron::next_ms`: gap wall times
+/// resolve to the instant after the gap, and ambiguous fall-back wall times select
+/// their first occurrence.
 #alias(prev)
 pub fn Cron::prev_ms(self : Cron, from_ms : Int64) -> Int64? {
   let start_offset_ms = self.offset_ms_at(from_ms)
@@ -1266,15 +1242,12 @@ pub fn Cron::prev_ms(self : Cron, from_ms : Int64) -> Int64? {
               second = ns
               continue
             }
-          Gap(lo_utc, hi_utc, before_off, _after_off) => {
-            let t_sec = find_transition_sec(zone, lo_utc, hi_utc, before_off)
-            let pre_gap_wall_sec = t_sec - 1L + floor_div_i64(before_off, 1000L)
-            let prev_sec = if pre_gap_wall_sec < target_sec {
-              pre_gap_wall_sec
-            } else {
-              target_sec - 1L
+          // Gap wall times resolve to the instant after the gap, as in `next_ms`.
+          Gap(hi_utc) => {
+            if hi_utc < from_ms {
+              return Some(hi_utc)
             }
-            let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(prev_sec)
+            let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(target_sec - 1L)
             year = ny
             month = nm
             day = nd

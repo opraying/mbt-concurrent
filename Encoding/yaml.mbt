@@ -323,6 +323,24 @@ fn yaml_parse_scalar(
   if s.has_prefix("'") {
     return @json.Json::string(yaml_parse_single_quoted(s, line_no))
   }
+  // Standard core-schema tags: `!!str 123` is the string "123".
+  if s.has_prefix("!!") {
+    let (tag, rest) = match s.find(" ") {
+      Some(i) => (s[2:i].to_owned(), s[i + 1:].trim().to_owned())
+      None => (s[2:].to_owned(), "")
+    }
+    match tag {
+      "str" =>
+        return if rest.has_prefix("\"") || rest.has_prefix("'") {
+          yaml_parse_scalar(rest, line_no, anchors)
+        } else {
+          @json.Json::string(rest)
+        }
+      "int" | "float" | "bool" | "null" =>
+        return yaml_parse_scalar(rest, line_no, anchors)
+      _ => ()
+    }
+  }
   if s == "true" || s == "True" || s == "TRUE" {
     return @json.Json::boolean(true)
   }

@@ -9,6 +9,7 @@ import {
 }
 
 import {
+  "moonbitlang/core/string",
   "opraying/concurrent/Testing",
 } for "test"
 

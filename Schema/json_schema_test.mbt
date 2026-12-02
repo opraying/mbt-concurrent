@@ -159,8 +159,12 @@ test "JSON Schema recursive $defs / $ref and Draft-07 definitions rewrite" {
 ///|
 test "JSON Schema literals, enums, uniqueItems, unions (anyOf vs oneOf), named $defs" {
   match @Schema.Schema::literal("only").to_json_schema() {
-    Object(m) => assert_eq(m.get("const"), Some(Json::string("only")))
-    _ => abort("expected const")
+    Object(m) => {
+      // Effect's form for a literal: `{"type": ..., "enum": [...]}`.
+      assert_eq(m.get("type"), Some(Json::string("string")))
+      assert_eq(m.get("enum"), Some(Json::array([Json::string("only")])))
+    }
+    _ => abort("expected enum")
   }
   match @Schema.Schema::literals(["a", "b"]).to_json_schema() {
     Object(m) =>

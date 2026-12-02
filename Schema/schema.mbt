@@ -507,10 +507,13 @@ pub fn Schema::int() -> Schema[Int32] {
     (j, _) => {
       match j {
         Number(d, ..) =>
-          if d == d.floor() && d >= -2147483648.0 && d <= 2147483647.0 {
+          if d != d.floor() {
+            type_error("an integer", j)
+          } else if d >= -2147483648.0 && d <= 2147483647.0 {
             d.to_int()
           } else {
-            type_error("a 32-bit integer", j)
+            // Effect's `Schema.Int.check(Schema.isInt32())` message.
+            type_error("a value between -2147483648 and 2147483647", j)
           }
         _ => type_error("number", j)
       }
@@ -646,7 +649,7 @@ pub fn Schema::double() -> Schema[Double] {
 /// Schema for any `Double` (Effect `Schema.Number`): finite values are JSON numbers, and the
 /// non-finite ones use Effect's JSON codec strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
 pub fn Schema::number() -> Schema[Double] {
-  let non_finite : Array[Json] = ["NaN", "Infinity", "-Infinity"]
+  let non_finite : Array[Json] = ["Infinity", "-Infinity", "NaN"]
   leaf(
     AUnion([Node::make(ANumber), Node::make(ALiteral(non_finite))], false),
     (j, _) => {

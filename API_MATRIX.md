@@ -29,7 +29,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `DateTime` | `Data.DateTime` `Data.TimeZone` `Data.TimeZoneDatabase` `Layer.CurrentTimeZone` | 86 | 72 | 7 | 0 | 7 | 0 | 19 | 100% |
 | `Deferred` | `Async.Deferred` | 22 | 20 | 1 | 0 | 1 | 0 | 0 | 100% |
 | `Differ` | `Data.Differ` `Data.MapPatch` `Data.SetPatch` `Data.ArrayPatch` | 0 | 0 | 0 | 0 | 0 | 0 | 10 | - |
-| `Duration` | `Concurrent.Duration` | 50 | 49 | 0 | 0 | 1 | 0 | 5 | 100% |
+| `Duration` | `Concurrent.Duration` | 50 | 49 | 0 | 0 | 1 | 0 | 6 | 100% |
 | `Effect` | `Async.Task` `Async.*` `Async.Env` `Async.Fiber` `Async.AsyncScope` `Schedule.*` | 227 | 176 | 17 | 0 | 34 | 0 | 75 | 100% |
 | `Equivalence` | `Data.Equivalence` | 6 | 5 | 1 | 0 | 0 | 0 | 8 | 100% |
 | `ErrorReporter` | `Concurrent.ErrorReporter` `Layer.ErrorReporterLayer` | 9 | 9 | 0 | 0 | 0 | 0 | 8 | 100% |
@@ -1096,14 +1096,14 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 **n/a (1):** `isDuration`
 
-**Ours only (5):** `@Concurrent.Duration::abs_diff`, `@Concurrent.Duration::format_parts`, `@Concurrent.Duration::from_nanos`, `@Concurrent.Duration::from_parts`, `@Concurrent.Duration::scale`
+**Ours only (6):** `@Concurrent.Duration::abs_diff`, `@Concurrent.Duration::format_parts`, `@Concurrent.Duration::from_nanos`, `@Concurrent.Duration::from_parts`, `@Concurrent.Duration::parse`, `@Concurrent.Duration::scale`
 
 <details><summary>Matched (49) with MoonBit signatures</summary>
 
 | Effect | MoonBit signature |
 | --- | --- |
 | `fromInputUnsafe` | `fn Duration::from_input_unsafe(StringView) -> Self` |
-| `fromInput` | `fn Duration::parse(StringView) -> Self?` |
+| `fromInput` | `fn Duration::from_input(StringView) -> Self?` |
 | `isFinite` | `fn Duration::is_finite(Self) -> Bool` |
 | `isZero` | `fn Duration::is_zero(Self) -> Bool` |
 | `isNegative` | `fn Duration::is_negative(Self) -> Bool` |

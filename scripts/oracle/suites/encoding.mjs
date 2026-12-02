@@ -1,0 +1,170 @@
+// Encoding: Base64/Base64Url/Hex, YAML, TOML, INI, JSON5, JSONC, CSV and
+// NDJSON (decoded through Effect's string channels), and SSE (incremental
+// parser fed in several chunkings, plus the encoder). Errors are compared as
+// {raised: true} only (messages are not part of the comparison).
+
+export const suite = {
+  name: "encoding",
+  pkg: "Encoding",
+  async cases({ load, rng }) {
+    const B64 = await load("encoding/Base64")
+    const B64U = await load("encoding/Base64Url")
+    const Hex = await load("encoding/Hex")
+    const Yaml = await load("encoding/Yaml")
+    const Toml = await load("encoding/Toml")
+    const Ini = await load("encoding/Ini")
+    const Json5 = await load("encoding/Json5")
+    const Jsonc = await load("encoding/Jsonc")
+    const Csv = await load("encoding/Csv")
+    const Nd = await load("encoding/Ndjson")
+    const Sse = await load("encoding/Sse")
+    const R = await load("Result")
+    const S = await load("Stream")
+    const Effect = await load("Effect")
+    const Exit = await load("Exit")
+    const D = await load("Duration")
+    const out = []
+    const add = (op, id, input, value, tags) => out.push({ id: `${op}/${id}`, op, tags, in: input, out: value })
+    const res = (r, f = (x) => x) => (R.isSuccess(r) ? f(r.success) : { raised: true })
+    // Effect decodes invalid UTF-8 with replacement characters; ours raises.
+    const utf8Tag = (v) => [typeof v === "string" && v.includes("\uFFFD") && "utf8-replacement"]
+    const tryIt = (fn) => {
+      try {
+        const v = fn()
+        return R.isResult(v) ? res(v) : v
+      } catch {
+        return { raised: true }
+      }
+    }
+    const bytes = (u8) => Array.from(u8)
+
+    // ---- Base64 / Base64Url / Hex
+    const b64Inputs = [
+      "", "aGk=", "aGk", "aGVsbG8gd29ybGQ=", "AQL/", "AQL_", "AQL-", "////", "====", "a===", "ab==", "abc=", "YQ==\n", " YQ==",
+      "Y Q = =", "4pyTIMOgIGxhIG1vZGU=", "8J+YgA==", "_-8", "w6k", "w6k=", "YWJj\r\nZGVm"
+    ]
+    for (const s of b64Inputs) {
+      add("base64.decode", JSON.stringify(s), s, res(B64.decode(s), bytes))
+      const text = res(B64.decodeString(s))
+      add("base64.decodeString", JSON.stringify(s), s, text, utf8Tag(text))
+      add("base64.decodeLenient", JSON.stringify(s), s, res(B64.decodeLenient(s), bytes))
+      add("base64url.decode", JSON.stringify(s), s, res(B64U.decode(s), bytes))
+    }
+    const r = rng(5)
+    const byteArrays = [[], [0], [255], [1, 2], [1, 2, 3], [0xfb, 0xff, 0xbf], [104, 105]]
+    for (let i = 0; i < 25; i++) byteArrays.push(Array.from({ length: Math.floor(r() * 12) }, () => Math.floor(r() * 256)))
+    for (const bs of byteArrays) {
+      const u8 = new Uint8Array(bs)
+      add("bytes.encode", JSON.stringify(bs), bs, {
+        base64: B64.encode(u8), unpadded: B64.encodeUnpadded(u8), url: B64U.encode(u8), urlPadded: B64U.encodePadded(u8),
+        hex: Hex.encode(u8)
+      })
+    }
+    for (const s of ["", "hi", "hé", "😀", "a\u0000b", "~~~"]) {
+      add("string.encode", JSON.stringify(s), s, { base64: B64.encode(s), url: B64U.encode(s), hex: Hex.encode(s) })
+    }
+    for (const s of ["", "00ff", "00FF", "abc", "zz", "0x00", "6869", "e282ac", "c3", " 00"]) {
+      add("hex.decode", JSON.stringify(s), s, res(Hex.decode(s), bytes))
+      const text = res(Hex.decodeString(s))
+      add("hex.decodeString", JSON.stringify(s), s, text, utf8Tag(text))
+    }
+
+    // ---- YAML
+    const yamlDocs = [
+      "a: 1\nb: [x, y]\n", "- 1\n- two\n- 3.5\n- true\n- null\n- ~\n", "key: 'single'\nother: \"double\\n\"\n",
+      "nested:\n  a:\n    b: c\n  list:\n    - x\n    - y: 1\n", "text: |\n  line1\n  line2\n", "folded: >\n  a\n  b\n\n  c\n",
+      "anchors:\n  base: &b {x: 1}\n  copy: *b\n", "empty:\n", "", "# only comment\n", "num: 0x1F\noct: 0o17\nexp: 1e3\n",
+      "bools: [yes, no, on, off, True, FALSE]\n", "date: 2024-01-15\n", "quoted: '123'\n", "a: b: c\n", "- [1, [2, [3]]]\n",
+      "{a: 1, b: {c: [d]}}\n", "key with spaces: v\n", "\"quoted key\": 1\n", "multi: \"a\n  b\"\n", "a:\n- 1\n- 2\n",
+      "inf: .inf\nnan: .nan\nneg: -.inf\n", "s: 'it''s'\n", "tab:\t1\n", "a: [1, 2\n", "a: 1\na: 2\n", "? complex\n: value\n",
+      "---\na: 1\n", "a: 1 # comment\n", "list:\n  -\n    a: 1\n", "x: !!str 123\n", "big: 12345678901234567890\n"
+    ]
+    for (const doc of yamlDocs) add("yaml.parse", JSON.stringify(doc), doc, res(Yaml.parse(doc)))
+    for (const doc of ["a: 1\n---\nb: 2\n", "---\n- x\n...\n---\ny\n", "", "a: 1\n"]) {
+      add("yaml.parseAll", JSON.stringify(doc), doc, res(Yaml.parseAll(doc)))
+    }
+    const yamlValues = [
+      { a: 1, b: ["x", "y"] }, [1, "two", 3.5, true, null], "plain", "with: colon", "yes", "123", "", " lead", "multi\nline",
+      { nested: { deep: { deeper: [1, { k: "v" }] } } }, [], {}, [[1, 2], [3]], { "key with space": 1, "#hash": 2 }, "it's",
+      'quote"d', 0, -1.5, 1e21, "null", "~", "- dash", { list: [] }, "tab\there", "é😀"
+    ]
+    for (const v of yamlValues) add("yaml.stringify", JSON.stringify(v), v, res(Yaml.stringify(v)))
+
+    // ---- TOML
+    const tomlDocs = [
+      "a = 1\n[b]\nc = 'x'\n", "title = \"TOML\"\n[owner]\nname = \"Tom\"\n", "arr = [1, 2, 3]\nnested = [[1], [\"a\"]]\n",
+      "[[items]]\nid = 1\n[[items]]\nid = 2\n", "inline = { x = 1, y = { z = 2 } }\n", "s = '''\nmulti\nline'''\n",
+      "s = \"\"\"\nbasic\\\n  cont\"\"\"\n", "f = 3.14\ne = 5e+22\ni = +17\nn = -0\n", "hex = 0xDEAD_BEEF\noct = 0o755\nbin = 0b1101\n",
+      "b = true\nc = false\n", "\"quoted key\" = 1\na.b.c = 2\n", "", "# comment only\n", "a = 1\na = 2\n", "a = \n",
+      "[t]\nx = 1\n[t]\ny = 2\n", "inf = inf\nnan = nan\n", "u = \"\\u00e9\\t\"\n", "bad = 'unterminated\n", "[a.b]\nc = 1\n[a]\nd = 2\n",
+      "x = 1_000\n", "key = \"value\" # trailing\n", "arr = [\n  1,\n  2,\n]\n"
+    ]
+    for (const doc of tomlDocs) add("toml.parse", JSON.stringify(doc), doc, res(Toml.parse(doc)))
+
+    // ---- INI, JSON5, JSONC
+    const iniDocs = ["[s]\nk=v\n", "a=1\n[b]\nc = d e \n", "; comment\n# other\nk=v\n", "[x]\n[y]\nk=\n", "novalue\n", "k=v=w\n", "", "[s]\nk=1\n[s]\nj=2\n"]
+    for (const doc of iniDocs) add("ini.parse", JSON.stringify(doc), doc, tryIt(() => Ini.parse(doc)))
+    const json5Docs = [
+      "{a:1,}", "[1,2,]", "{'s': 'single'}", "// c\n{a: /* b */ 1}", "0x1F", "+1", ".5", "5.", "Infinity", "NaN", "'\\x41'",
+      "{a: 'line\\\ncont'}", "{\"a\": [1, {b: null}]}", "{a 1}", "", "[1 2]"
+    ]
+    for (const doc of json5Docs) add("json5.parse", JSON.stringify(doc), doc, res(Json5.parse(doc)))
+    const jsoncDocs = ["{\"a\":1 // c\n}", "/* x */ [1, 2]", "{\"a\": 1,}", "[1,]", "// only", "{\"a\": \"// not a comment\"}", "{\"a\":1}/*", "{a:1}"]
+    for (const doc of jsoncDocs) add("jsonc.parse", JSON.stringify(doc), doc, res(Jsonc.parse(doc)))
+
+    // ---- CSV / NDJSON through Effect's channels
+    const runChannel = async (chunks, channel) => {
+      const exit = await Effect.runPromiseExit(S.fromIterable(chunks).pipe(S.pipeThroughChannel(channel), S.runCollect))
+      return Exit.isSuccess(exit) ? Array.from(exit.value) : { raised: true }
+    }
+    const csvDocs = [
+      "a,b\n\"x,y\",2\n", "a,b,c\n1,2,3", "\"q\"\"uote\",x\n", "a\r\nb\r\n", "\n\na\n\n", ",,\n", "\"multi\nline\",z\n", "a,\"b\n",
+      "a;b;c\n", "x\"y,z\n", "\"a\" ,b\n", "", "single", "a,b\n1\n1,2,3\n", " a , b \n", "\"\"\n", "a,b\r\n1,2\r\n"
+    ]
+    for (const doc of csvDocs) {
+      add("csv.decode", JSON.stringify(doc), doc, await runChannel([doc], Csv.decodeString()))
+    }
+    for (const rows of [[["a", "b"], ["x,y", "2"]], [["q\"uote", "line\nbreak"]], [[""], ["", ""]], [[" lead", "trail "]], [["semi;colon"]]]) {
+      add("csv.encode", JSON.stringify(rows), rows, (await runChannel(rows, Csv.encodeString())).join(""))
+    }
+    const ndDocs = ["{\"a\":1}\n[2]\n", "1\n2\n3", "\n\n{\"x\":true}\n\n", "{bad}\n", "\"s\"\r\nnull\r\n", "", "  {\"a\": 1}  \n"]
+    for (const doc of ndDocs) {
+      add("ndjson.decode", JSON.stringify(doc), doc, await runChannel([doc], Nd.decodeString()))
+    }
+    for (const vals of [[{ a: 1 }, [2], "s", null], [], [{ nested: { x: [1, 2] } }]]) {
+      add("ndjson.encode", JSON.stringify(vals), vals, (await runChannel(vals, Nd.encodeString())).join(""))
+    }
+
+    // ---- SSE
+    const sseStreams = [
+      "event: x\ndata: 1\ndata: 2\nid: 7\n\nretry: 50\n\n", "data: hello\n\n", "data:no-space\n\n", ": comment\ndata: a\n\n",
+      "data: a\r\n\r\ndata: b\r\rdata: c\n\n", "id: 1\nevent: e\n\n", "data\n\n", "data: x\n", "retry: abc\n\nretry: 10\n\n",
+      "id: a\u0000b\ndata: x\n\n", "event: only\ndata:\n\n", "data:  two spaces\n\n", "unknown: f\ndata: y\n\n",
+      "data: 1\n\ndata: 2\nid\n\ndata: 3\n\n"
+    ]
+    const sseJson = (e) => e._tag === "Retry"
+      ? { retry: D.toMillis(e.duration), lastEventId: e.lastEventId ?? null }
+      : { event: e.event, id: e.id ?? null, data: e.data }
+    for (const s of sseStreams) {
+      for (const size of [0, 1, 3]) {
+        const events = []
+        const parser = Sse.makeParser((e) => events.push(sseJson(e)))
+        const chunks = size === 0 ? [s] : s.match(new RegExp(`[\\s\\S]{1,${size}}`, "g")) ?? []
+        for (const c of chunks) parser.feed(c)
+        add("sse.parse", `${JSON.stringify(s)}|${size}`, [s, size], events)
+      }
+    }
+    const sseEvents = [
+      { event: "message", id: undefined, data: "hello" }, { event: "x", id: "7", data: "1\n2" }, { event: "message", id: undefined, data: "" },
+      { event: "e", id: "", data: "a\r\nb" }
+    ]
+    for (const e of sseEvents) {
+      add("sse.encode", JSON.stringify(e), { event: e.event, id: e.id ?? null, data: e.data },
+        Sse.encoder.write({ _tag: "Event", event: e.event, id: e.id, data: e.data }))
+    }
+    for (const ms of [0, 50, 1500]) {
+      add("sse.encodeRetry", String(ms), ms, Sse.encoder.write(new Sse.Retry({ duration: D.millis(ms) })))
+    }
+    return out
+  }
+}
