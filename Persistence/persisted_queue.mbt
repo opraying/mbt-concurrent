@@ -515,18 +515,25 @@ pub async fn[A] PersistedQueue::offer(
     encoded,
   }
   let raw = encode_queue_entry(entry)
-  match self.store.set(PENDING_PREFIX + msg_id, raw) {
-    Success(_) => ()
-    Failure(e) => return Failure(e)
-    FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
-    Interrupted(r) => return Interrupted(r)
-    InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
-    Defect(d) => return Defect(d)
+  // Reserve the ID before the (possibly suspending) store write so a concurrent
+  // offer of the same custom ID dedupes instead of enqueueing a second copy. The
+  // reservation is invisible to takers until it is pushed onto `pending_ids`.
+  self.pending_entries[msg_id] = entry
+  let written = self.store.set(PENDING_PREFIX + msg_id, raw)
+  if !(written is Success(_)) {
+    ignore(self.pending_entries.remove(msg_id))
+    return match written {
+      Failure(e) => Failure(e)
+      FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+      Interrupted(r) => Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+      Defect(d) => Defect(d)
+      Success(_) => Success(msg_id)
+    }
   }
   if seq_opt is Some(seq) {
     ignore(self.store.set(META_SEQ_KEY, seq.to_string()))
   }
-  self.pending_entries[msg_id] = entry
   self.pending_ids.push_back(msg_id)
   self.wake_takers()
   @Concurrent.Outcome::Success(msg_id)
@@ -838,40 +845,32 @@ pub async fn[A] PersistedQueue::ack(
     None => return @Concurrent.Outcome::Success(false)
   }
   ignore(self.inflight_entries.remove(id))
-  match self.store.remove(INFLIGHT_PREFIX + id) {
-    Success(_) => {
-      let now = self.now_ms()
-      self.completed_entries[id] = now
-      ignore(
-        @async.protect_from_cancel(() => {
-          self.store.set(COMPLETED_PREFIX + id, now.to_string())
-        }) catch {
-          _ => @Concurrent.Outcome::Success(())
-        },
-      )
-      @Concurrent.Outcome::Success(true)
-    }
-    Failure(e) => {
+  // Crash consistency: make the completion record durable *before* dropping the
+  // in-flight record. A crash in between leaves both keys, which `open` resolves
+  // in favour of the completion; the reverse order could lose the dedupe record
+  // and let a re-offer of the same custom ID run the message twice.
+  let now = self.now_ms()
+  match self.store.set(COMPLETED_PREFIX + id, now.to_string()) {
+    Success(_) => ()
+    other => {
       self.inflight_entries[id] = entry
-      Failure(e)
-    }
-    FailureWithCleanup(e, cfs) => {
-      self.inflight_entries[id] = entry
-      FailureWithCleanup(e, cfs)
-    }
-    Interrupted(r) => {
-      self.inflight_entries[id] = entry
-      Interrupted(r)
-    }
-    InterruptedWithCleanup(r, cfs) => {
-      self.inflight_entries[id] = entry
-      InterruptedWithCleanup(r, cfs)
-    }
-    Defect(d) => {
-      self.inflight_entries[id] = entry
-      Defect(d)
+      return match other {
+        Failure(e) => Failure(e)
+        FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+        Interrupted(r) => Interrupted(r)
+        InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+        Defect(d) => Defect(d)
+        Success(_) => Success(false)
+      }
     }
   }
+  self.completed_entries[id] = now
+  ignore(
+    @async.protect_from_cancel(() => self.store.remove(INFLIGHT_PREFIX + id)) catch {
+      _ => @Concurrent.Outcome::Success(false)
+    },
+  )
+  @Concurrent.Outcome::Success(true)
 }
 
 ///|
