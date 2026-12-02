@@ -1601,41 +1601,25 @@ pub fn[A, E] Stream::grouped(
 /// batch reaches `max_size` OR flushing a partial non-empty batch after `window`
 /// elapses since the batch started.
 /// Accepts any `@Concurrent.ToDuration` (`Duration`, `Int32`/`Int64`/`Double` milliseconds).
-/// Uses the wall clock; see `Stream::grouped_within_with_clock` for an injectable clock.
+/// The window timer runs on `clock` (the wall clock by default), so
+/// `@Async.AsyncClock::from_test_clock` makes batching deterministic (Effect
+/// `Stream.groupedWithin`).
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within(
   self : Stream[A, E],
   max_size : Int32,
   window : D,
+  clock? : @Async.AsyncClock,
 ) -> Stream[Array[A], E] {
   grouped_within_impl(
     self,
     clamp_positive(max_size),
     clamp_positive(duration_to_ms_i32(window)),
-    None,
+    clock,
   )
 }
 
 ///|
-/// Like `Stream::grouped_within` (Effect `Stream.groupedWithin`), but the window
-/// timer runs on `clock`, so `@Async.AsyncClock::from_test_clock` makes batching
-/// deterministic: a partial batch is emitted once `window` has elapsed on
-/// `clock` since its first element arrived, and a full batch immediately.
-pub fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within_with_clock(
-  self : Stream[A, E],
-  max_size : Int32,
-  window : D,
-  clock~ : @Async.AsyncClock,
-) -> Stream[Array[A], E] {
-  grouped_within_impl(
-    self,
-    clamp_positive(max_size),
-    clamp_positive(duration_to_ms_i32(window)),
-    Some(clock),
-  )
-}
-
-///|
-/// Shared implementation of `grouped_within` and `grouped_within_with_clock`:
+/// Shared implementation of `grouped_within`:
 /// `clock=None` keeps the original `@async` wall-clock timer path.
 fn[A, E] grouped_within_impl(
   upstream : Stream[A, E],

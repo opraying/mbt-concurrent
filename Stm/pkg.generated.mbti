@@ -18,7 +18,7 @@ pub fn[A, E] or_else_typed_watch((TxJournal) -> Result[A, E], (TxJournal) -> Res
 
 pub fn[A] or_else_watch((TxJournal) -> A, (TxJournal) -> A) -> (TxStatus[A], RetryWatch)
 
-pub fn[A] run_tx((TxJournal) -> A) -> TxStatus[A]
+pub fn[A] run_tx((TxJournal) -> A, max_attempts? : Int32, on_retry? : (Int32) -> Unit) -> TxStatus[A]
 
 pub fn[A] run_tx_isolated((TxJournal) -> A) -> TxStatus[A]
 
@@ -31,8 +31,6 @@ pub fn[A, E] run_tx_typed((TxJournal) -> Result[A, E]) -> TxOutcome[A, E]
 pub fn[A, E] run_tx_typed_watch((TxJournal) -> Result[A, E]) -> (TxOutcome[A, E], RetryWatch)
 
 pub fn[A] run_tx_watch((TxJournal) -> A) -> (TxStatus[A], RetryWatch)
-
-pub fn[A] run_tx_with_retry(Int32, (TxJournal) -> A, on_retry? : (Int32) -> Unit) -> TxStatus[A]
 
 // Errors
 

@@ -373,7 +373,7 @@ async test "grouped_within flushes partial batch on timer AND full batch immedia
     group.spawn_bg(() => {
       out.val = Some(
         src
-        .grouped_within_with_clock(3, 50, clock~)
+        .grouped_within(3, 50, clock~)
         .run_for_each(batch => {
           batch_times.push((batch, tc.now_ms()))
           @Concurrent.Outcome::Success(())
@@ -411,10 +411,7 @@ async test "grouped_within flushes partial batch on timer AND full batch immedia
     }),
   )
   let first_batch = @async.with_timeout(10_000, () => {
-    fast_then_stall
-    .grouped_within_with_clock(3, 500, clock=clock2)
-    .take(1)
-    .run_collect()
+    fast_then_stall.grouped_within(3, 500, clock=clock2).take(1).run_collect()
   })
   assert_eq(first_batch, @Concurrent.Outcome::Success([[10, 20, 30]]))
   assert_eq(tc2.now_ms(), 0L)

@@ -431,7 +431,7 @@ async test "wave6 stress 3: ScopedCache + AsyncPool + CircuitBreaker + RateLimit
           }
           let scope = @Async.AsyncScope::new()
           let res = scope.use_(s => {
-            match scoped_cache.get_scoped(key, s) {
+            match scoped_cache.get(key, scope=s) {
               @Concurrent.Outcome::Success(val) => {
                 let p_out = breaker.protect_async(() => {
                   pool.with_item(
@@ -480,7 +480,7 @@ async test "wave6 stress 3: ScopedCache + AsyncPool + CircuitBreaker + RateLimit
             let key = keys[(wave * 3 + cid) % keys.length()]
             let scope = @Async.AsyncScope::new()
             let cancel_res : @Concurrent.Outcome[Unit, String] = scope.use_(s => {
-              ignore(scoped_cache.get_scoped(key, s))
+              ignore(scoped_cache.get(key, scope=s))
               ignore(pool.get_scoped(s))
               // Hold lease and pool checkout across yield so outer return_immediately cancels us mid-flight
               @async.pause()

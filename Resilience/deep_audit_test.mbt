@@ -9,11 +9,11 @@ async fn ra_settle() -> Unit {
 async test "deep audit CircuitBreaker: full transition cycle with backoff and cancelled half-open probe" {
   let tc = @Concurrent.TestClock::new(start_ms=0L)
   let clock = tc.as_clock()
-  let cb = @Resilience.CircuitBreaker::new(
+  let cb = @Resilience.CircuitBreaker::make(
     max_failures=1,
-    reset_timeout_ms=100L,
+    reset_timeout=100L,
     backoff_factor=2.0,
-    max_reset_timeout_ms=1_000L,
+    max_reset_timeout=@Concurrent.Duration::millis(1_000L),
     half_open_max_calls=1,
     clock~,
   )

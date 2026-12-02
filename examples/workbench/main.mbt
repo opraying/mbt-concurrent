@@ -96,9 +96,9 @@ async fn main {
         capacity=16,
         lookup=k => @Concurrent.Outcome::Success(k * 10),
       )
-      let breaker = @Resilience.CircuitBreaker::new(
+      let breaker = @Resilience.CircuitBreaker::make(
         max_failures=3,
-        reset_timeout_ms=100L,
+        reset_timeout=100L,
         clock=tc.as_clock(),
       )
       let attempts : Ref[Int32] = { val: 0, }

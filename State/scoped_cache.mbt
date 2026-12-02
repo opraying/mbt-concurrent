@@ -1080,17 +1080,6 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
 }
 
 ///|
-/// Look up `key` and bind a ref-counted borrower lease to `scope` so invalidation or
-/// eviction waits until `scope` closes before finalizing the cached entry.
-pub async fn[K : Eq + Hash, V, E] ScopedCache::get_scoped(
-  self : ScopedCache[K, V, E],
-  key : K,
-  scope : @Async.AsyncScope,
-) -> @Concurrent.Outcome[V, E] noraise {
-  self.get(key, scope~)
-}
-
-///|
 /// Acquire a fresh value for `key` inside a new child `@Async.AsyncScope`, atomically swap
 /// it into the cache on success, and release the previous entry's child handle (plus any
 /// LRU-evicted handle) inside `@async.protect_from_cancel`. Any active borrower leases on

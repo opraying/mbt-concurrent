@@ -296,7 +296,7 @@ async test "Effect v4 ScopedCache: ref-counted caller scopes delay cleanup on in
 
   // Also test LRU eviction while borrowed:
   let b3 = @Async.AsyncScope::make()
-  assert_eq(sc.get_scoped("x", b3), @Concurrent.Outcome::Success("x#2"))
+  assert_eq(sc.get("x", scope=b3), @Concurrent.Outcome::Success("x#2"))
   assert_eq(sc.get("y"), @Concurrent.Outcome::Success("y#3"))
   assert_eq(sc.get("z"), @Concurrent.Outcome::Success("z#4"))
   // "x#2" was evicted by capacity=2, but b3 still holds it -> not finalized yet.

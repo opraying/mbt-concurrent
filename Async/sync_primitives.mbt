@@ -1254,7 +1254,7 @@ pub async fn[A, E] with_permit_scoped(
       )
   }
   @async.protect_from_cancel(() => ignore(atomically(tx => sem.release(tx, 1)))) catch {
-    _ => ignore(@Stm.run_tx_with_retry(1024, tx => sem.release(tx, 1)))
+    _ => ignore(@Stm.run_tx(tx => sem.release(tx, 1), max_attempts=1024))
   }
   res
 }

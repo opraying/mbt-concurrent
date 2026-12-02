@@ -327,7 +327,7 @@ pub fn[T] TxJournal::update(
 
 ///|
 /// Request rollback of the transaction (zero staged writes are applied;
-/// `run_tx_with_retry` does NOT retry an explicit abort).
+/// `run_tx(max_attempts=...)` does NOT retry an explicit abort).
 pub fn TxJournal::abort_tx(self : TxJournal) -> Unit {
   self.aborted = true
 }
@@ -629,8 +629,30 @@ pub fn[A] or_else(
 
 ///|
 /// Execute an optimistic STM transaction atomically with composable nesting.
-pub fn[A] run_tx(body : (TxJournal) -> A) -> TxStatus[A] {
-  run_tx_watch(body).0
+///
+/// With `max_attempts > 1` the transaction is re-run on `Conflict` or `Retry` up
+/// to `max_attempts` times in total (`on_retry(attempt)` is called before each
+/// re-run); an explicit `Aborted` stops immediately. The last status is returned
+/// when every attempt conflicted.
+pub fn[A] run_tx(
+  body : (TxJournal) -> A,
+  max_attempts~ : Int32 = 1,
+  on_retry~ : (Int32) -> Unit = _ => (),
+) -> TxStatus[A] {
+  let attempts = if max_attempts <= 0 { 1 } else { max_attempts }
+  let mut last_status : TxStatus[A] = Conflict
+  for attempt in 0..<attempts {
+    match run_tx_watch(body).0 {
+      Committed(v) => return Committed(v)
+      Aborted => return Aborted
+      Conflict => last_status = Conflict
+      Retry => last_status = Retry
+    }
+    if attempt + 1 < attempts {
+      on_retry(attempt)
+    }
+  }
+  last_status
 }
 
 ///|
@@ -838,37 +860,6 @@ pub fn[A, E] or_else_typed(
 pub fn[A] run_tx_isolated(body : (TxJournal) -> A) -> TxStatus[A] {
   let journal = TxJournal::new_with_parent(None)
   exec_tx_journal_raising(journal, body).0
-}
-
-///|
-/// Execute an STM transaction with bounded automatic retries on `Conflict` or `Retry`.
-/// Explicit `Aborted` stops immediately without retrying.
-pub fn[A] run_tx_with_retry(
-  max_attempts : Int32,
-  body : (TxJournal) -> A,
-  on_retry~ : (Int32) -> Unit = _ => (),
-) -> TxStatus[A] {
-  let attempts = if max_attempts <= 0 { 1 } else { max_attempts }
-  let mut last_status : TxStatus[A] = Conflict
-  for attempt in 0..<attempts {
-    match run_tx(body) {
-      Committed(v) => return Committed(v)
-      Aborted => return Aborted
-      Conflict => {
-        last_status = Conflict
-        if attempt + 1 < attempts {
-          on_retry(attempt)
-        }
-      }
-      Retry => {
-        last_status = Retry
-        if attempt + 1 < attempts {
-          on_retry(attempt)
-        }
-      }
-    }
-  }
-  last_status
 }
 
 ///|

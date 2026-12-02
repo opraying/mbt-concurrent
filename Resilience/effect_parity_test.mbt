@@ -189,7 +189,7 @@ async test "CircuitBreaker rate policy, execute classifier, retry_after hint, tr
   let clk = tc.as_clock()
 
   // Failure-rate trip policy: threshold=0.5, size=4, minimum_calls=4
-  let cb = @Resilience.CircuitBreaker::make_with_policy(
+  let cb = @Resilience.CircuitBreaker::make(
     trip_policy=@Resilience.CircuitBreaker::rate(
       threshold=0.5,
       size=4,

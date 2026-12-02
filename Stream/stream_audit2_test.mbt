@@ -1,4 +1,4 @@
-// Second audit pass over Stream: grouped_within_with_clock on a TestClock,
+// Second audit pass over Stream: grouped_within(clock=...) on a TestClock,
 // and previously untested Channel / Sink surface.
 
 ///|
@@ -9,7 +9,7 @@ async fn audit2_settle() -> Unit noraise {
 }
 
 ///|
-async test "grouped_within_with_clock: partial batch waits for the TestClock window, full batch is immediate" {
+async test "grouped_within(clock=...): partial batch waits for the TestClock window, full batch is immediate" {
   let tc = @Concurrent.TestClock::new(start_ms=0L)
   let clock = @Async.AsyncClock::from_test_clock(tc)
   let q : @State.Queue[Int32, String] = @State.Queue::unbounded()
@@ -17,7 +17,7 @@ async test "grouped_within_with_clock: partial batch waits for the TestClock win
   @async.with_task_group(group => {
     let task = group.spawn(() => {
       @Stream.Stream::from_queue(q.as_dequeue())
-      .grouped_within_with_clock(3, @Concurrent.Duration::seconds(1L), clock~)
+      .grouped_within(3, @Concurrent.Duration::seconds(1L), clock~)
       .run_for_each(batch => {
         seen.push(batch)
         @Concurrent.Outcome::Success(())
@@ -59,14 +59,14 @@ async test "grouped_within_with_clock: partial batch waits for the TestClock win
 }
 
 ///|
-async test "grouped_within_with_clock: finite input, upstream failure and take" {
+async test "grouped_within(clock=...): finite input, upstream failure and take" {
   let tc = @Concurrent.TestClock::new(start_ms=0L)
   let clock = @Async.AsyncClock::from_test_clock(tc)
   let finite : @Stream.Stream[Int32, String] = @Stream.Stream::from_arrays(
     [[1, 2], [3, 4, 5, 6], [7]][:],
   )
   assert_eq(
-    finite.grouped_within_with_clock(3, 1000, clock~).run_collect(),
+    finite.grouped_within(3, 1000, clock~).run_collect(),
     Success([[1, 2, 3], [4, 5, 6], [7]]),
   )
   // The batch collected before an upstream failure is emitted, then the failure.
@@ -75,7 +75,7 @@ async test "grouped_within_with_clock: finite input, upstream failure and take" 
     @Stream.Stream::fail("boom"),
   )
   let out = failing
-    .grouped_within_with_clock(5, 1000, clock~)
+    .grouped_within(5, 1000, clock~)
     .run_for_each(b => {
       seen.push(b)
       @Concurrent.Outcome::Success(())
@@ -84,7 +84,7 @@ async test "grouped_within_with_clock: finite input, upstream failure and take" 
   assert_eq(seen, [[1, 2]])
   // max_size <= 0 is clamped to 1.
   assert_eq(
-    finite.grouped_within_with_clock(0, 1000, clock~).take(2).run_collect(),
+    finite.grouped_within(0, 1000, clock~).take(2).run_collect(),
     Success([[1], [2]]),
   )
   // take stops a stream whose upstream never ends once the window fires.
@@ -93,7 +93,7 @@ async test "grouped_within_with_clock: finite input, upstream failure and take" 
   @async.with_task_group(group => {
     let task = group.spawn(() => {
       @Stream.Stream::from_queue(q.as_dequeue())
-      .grouped_within_with_clock(4, 200, clock~)
+      .grouped_within(4, 200, clock~)
       .take(1)
       .run_collect()
     })
