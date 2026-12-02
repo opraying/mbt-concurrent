@@ -47,6 +47,7 @@ pub struct WebSocketConn {
     Unit,
     SocketError,
   ] noraise
+  priv protocol_val : String?
 }
 
 ///|
@@ -58,8 +59,10 @@ fn make_ws_conn(
   close~ : () -> Unit,
   is_closed~ : () -> Bool,
   send_close~ : async (Int32, String) -> @Concurrent.Outcome[Unit, SocketError] noraise,
+  protocol? : String,
 ) -> WebSocketConn {
   {
+    protocol_val: protocol,
     send_text_fn: send_text,
     send_bytes_fn: send_bytes,
     ping_fn: ping,
@@ -423,6 +426,14 @@ pub async fn WebSocketConn::send_close(
     )
   }
   (self.send_close_fn)(code, reason)
+}
+
+///|
+/// The subprotocol negotiated in the opening handshake
+/// (`Sec-WebSocket-Protocol`), when one was selected. Connections accepted by
+/// the HTTP server report it; live clients and loopback pairs return `None`.
+pub fn WebSocketConn::protocol(self : WebSocketConn) -> String? {
+  self.protocol_val
 }
 
 ///|
