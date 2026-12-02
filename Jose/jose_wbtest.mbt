@@ -133,3 +133,103 @@ test "canonical base64url segments follow Effect's rules" {
   assert_true(is_canonical_segment("AQE"))
   assert_false(is_canonical_segment("AQF"))
 }
+
+///|
+fn wb_agreement_private(
+  text : String,
+  algorithm : @Crypto.KeyAgreementAlgorithm,
+) -> @Crypto.KeyAgreementPrivateKey {
+  guard Jwk::parse(text) is Success(jwk) else { abort("bad JWK") }
+  match
+    @Crypto.KeyFormat::jwk().decode_private(
+      KeyAgreement(algorithm),
+      crypto_jwk(jwk),
+    ) {
+    Success(KeyAgreement(k)) => k
+    _ => abort("bad private key")
+  }
+}
+
+///|
+fn wb_agreement_public(
+  text : String,
+  algorithm : @Crypto.KeyAgreementAlgorithm,
+) -> @Crypto.KeyAgreementPublicKey {
+  guard Jwk::parse(text) is Success(jwk) else { abort("bad JWK") }
+  match
+    @Crypto.KeyFormat::jwk().decode_public(
+      KeyAgreement(algorithm),
+      crypto_jwk(jwk),
+    ) {
+    Success(KeyAgreement(k)) => k
+    _ => abort("bad public key")
+  }
+}
+
+///|
+test "RFC 7518 Appendix C: ECDH-ES Z and the Concat KDF output" {
+  let alice = wb_agreement_private(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"gI0GAILBdu7T53akrFmMyGcsF3n5dO7MmwNBHKW5SV0\",\"y\":\"SLW_xSffzlPWrHEVI30DHM_4egVwt3NQqeUD7nMFpps\",\"d\":\"0_NxaRPUMQoAJt50Gz8YiTr8gRTwyEaCumd-MToTmIo\"}",
+    Ecdh(P256),
+  )
+  let bob = wb_agreement_public(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"weNJy2HscCSM6AEDTDg04biOvhFhyyWvOHQfeF_PxMQ\",\"y\":\"e8lnCO-AlStT-NJVX-crhB7QRYhiix03illJOVAOyck\"}",
+    Ecdh(P256),
+  )
+  let z = shared_secret(alice, bob)
+  let expected_z : Array[Int32] = [
+    158, 86, 217, 29, 129, 113, 53, 211, 114, 131, 66, 131, 191, 132, 38, 156, 251,
+    49, 110, 163, 218, 128, 106, 72, 246, 218, 167, 121, 140, 254, 144, 196,
+  ]
+  assert_eq(z, Bytes::makei(32, i => expected_z[i].to_byte()))
+  let derived = concat_kdf(z, 16, "A128GCM", b"Alice", b"Bob")
+  assert_eq(b64u(derived), "VqqN6vgjbSBcIijNcacQGg")
+  // direct agreement derives the content key for enc; key wrapping for alg
+  assert_eq(ecdh_key_bytes(EcdhEs, A128GCM, z, b"Alice", b"Bob"), derived)
+  assert_eq(ecdh_key_bytes(EcdhEsA256KW, A128GCM, z, b"", b"").length(), 32)
+  assert_eq(ecdh_key_bytes(EcdhEs, A256CbcHs512, z, b"", b"").length(), 64)
+}
+
+///|
+test "RFC 8037 A.6: ECDH-ES with X25519 agrees on the RFC's Z" {
+  let ephemeral = wb_agreement_private(
+    "{\"kty\":\"OKP\",\"crv\":\"X25519\",\"x\":\"" +
+    b64u(
+      wb_hex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"),
+    ) +
+    "\",\"d\":\"" +
+    b64u(
+      wb_hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"),
+    ) +
+    "\"}",
+    X25519,
+  )
+  let bob = wb_agreement_public(
+    "{\"kty\":\"OKP\",\"crv\":\"X25519\",\"kid\":\"Bob\",\"x\":\"3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08\"}",
+    X25519,
+  )
+  assert_eq(
+    shared_secret(ephemeral, bob),
+    wb_hex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"),
+  )
+  // the epk of A.6 is accepted for an X25519 recipient, and refused for P-256
+  let header : Map[String, Json] = {
+    "epk": {
+      "kty": "OKP",
+      "crv": "X25519",
+      "x": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo",
+    },
+  }
+  assert_eq(
+    ephemeral_key(header, bob).to_bytes(),
+    wb_hex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"),
+  )
+  let p256 = wb_agreement_public(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"weNJy2HscCSM6AEDTDg04biOvhFhyyWvOHQfeF_PxMQ\",\"y\":\"e8lnCO-AlStT-NJVX-crhB7QRYhiix03illJOVAOyck\"}",
+    Ecdh(P256),
+  )
+  assert_eq(
+    wb_reason(() => ignore(ephemeral_key(header, p256))),
+    "InvalidToken",
+  )
+}
