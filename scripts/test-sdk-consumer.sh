@@ -82,6 +82,7 @@ import {
   "opraying/concurrent/Otlp",
   "opraying/concurrent/HttpApi",
   "opraying/concurrent/Rpc",
+  "opraying/concurrent/Mcp",
 }
 
 pkgtype(kind: "executable")
@@ -256,6 +257,12 @@ async fn main {
       ),
     )
     .has("echo")
+  let mcp_ok = @Mcp.ProtocolVersion::negotiate(
+      "2025-06-18",
+      @Mcp.ProtocolVersion::all(),
+    ) ==
+    @Mcp.ProtocolVersion::V2025_06_18 &&
+    @Mcp.McpServer::make(name="sdk", version="1").server_info().name == "sdk"
 
   println(
     "mbt-concurrent sdk consumer: ok (" +
@@ -287,7 +294,8 @@ async fn main {
       enc_ok &&
       otlp_ok &&
       api_ok &&
-      rpc_ok {
+      rpc_ok &&
+      mcp_ok {
       "ok"
     } else {
       "fail"

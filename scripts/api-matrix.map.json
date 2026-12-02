@@ -20,7 +20,8 @@
     "encoding",
     "cli",
     "http-api",
-    "rpc"
+    "rpc",
+    "ai"
   ],
   "nameRewrites": [
     [

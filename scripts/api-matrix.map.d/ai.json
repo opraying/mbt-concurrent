@@ -1,0 +1,163 @@
+{
+  "modules": {
+    "ai/McpSchema": {
+      "targets": [
+        "Mcp.Tool",
+        "Mcp.Resource",
+        "Mcp.ResourceTemplate",
+        "Mcp.Prompt",
+        "Mcp.ContentBlock",
+        "Mcp.JsonRpcMessage"
+      ],
+      "na": [
+        "optionalWithDefault",
+        "optional",
+        "isParam",
+        "param"
+      ],
+      "naReasons": {
+        "optionalWithDefault|optional": "TypeScript Schema field helpers for MCP payload classes; Mcp payloads are MoonBit records with Option fields and explicit to_json/from_json",
+        "param|isParam": "typed URI-template parameters; McpServer passes template variables to handlers as Map[String, String] (see register_resource_template)"
+      }
+    },
+    "ai/McpProtocol": {
+      "targets": [
+        "Mcp.ProtocolVersion"
+      ],
+      "na": [
+        "v2026_07_28",
+        "v2025_11_25",
+        "v2025_06_18",
+        "v2025_03_26",
+        "v2024_11_05"
+      ],
+      "naReasons": {
+        "v2025_11_25|v2025_06_18|v2025_03_26|v2024_11_05": "protocol adapters are the enum constructors @Mcp.ProtocolVersion::V2025_11_25 .. V2024_11_05 (constructors, not functions, so they cannot be aliased); per-revision projection is internal",
+        "v2026_07_28": "draft stateless 2026-07-28 revision (input continuations, per-request profiles) is not implemented"
+      }
+    },
+    "ai/McpServer": {
+      "targets": [
+        "Mcp.McpServer",
+        "Mcp.McpServerContext"
+      ],
+      "na": [
+        "middleware",
+        "visibility",
+        "layerHttpRequestScoped",
+        "registerToolSource",
+        "toolSource",
+        "registerSkill",
+        "skill",
+        "decodeNameHeader"
+      ],
+      "naReasons": {
+        "middleware|visibility": "deferred: request middleware and per-request visibility filters are not implemented; wrap handlers or use HttpRouter middleware instead",
+        "layerHttpRequestScoped": "deferred: serverless request-scoped HTTP mode depends on the stateless 2026-07-28 revision",
+        "registerToolSource|toolSource": "deferred: dynamic tool sources; register_tool/remove_tool cover runtime changes and emit tools/list_changed",
+        "registerSkill|skill": "deferred: the skills extension is a 2026 draft not covered by revisions 2024-11-05 .. 2025-11-25",
+        "decodeNameHeader": "x-mcp-header tool annotations belong to the 2026-07-28 draft revision"
+      }
+    },
+    "ai/McpClient": {
+      "targets": [
+        "Mcp.McpClient"
+      ],
+      "na": [
+        "toolkit"
+      ],
+      "naReasons": {
+        "toolkit": "LLM provider/chat layer: out of scope, see opraying/agent (converts server tools into a LanguageModel Toolkit)"
+      }
+    },
+    "ai/McpClientError": {
+      "targets": [
+        "Mcp.McpClientError",
+        "Mcp.McpClientErrorReason"
+      ],
+      "na": [
+        "isMcpClientErrorReason"
+      ],
+      "naReasons": {
+        "isMcpClientErrorReason": "runtime type guard; McpClientErrorReason is a closed enum matched statically"
+      }
+    },
+    "ai/McpTest": {
+      "targets": [
+        "Mcp.McpTest"
+      ]
+    },
+    "ai/AgUi": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/AgUiSchema": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/AgUiServer": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/AiError": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/AnthropicStructuredOutput": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Chat": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Decision": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/DecisionModel": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/EmbeddingModel": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/IdGenerator": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/LanguageModel": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Model": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/OpenAiStructuredOutput": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Prompt": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Response": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/ResponseIdTracker": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Skill": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Telemetry": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Tokenizer": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Tool": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/Toolkit": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
+    "ai/WorkloadIdentity": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    }
+  },
+  "aliases": {
+    "ai/McpServer.elicit": "@Mcp.McpServerContext::elicit",
+    "ai/McpServer.clientCapabilities": "@Mcp.McpServerContext::client_capabilities",
+    "ai/McpServer.run": "@Mcp.McpServer::serve_ndjson",
+    "ai/McpClient.make": "@Mcp.McpClient::ndjson"
+  }
+}
