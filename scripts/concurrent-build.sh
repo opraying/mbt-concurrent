@@ -142,7 +142,7 @@ case "${cmd}" in
     ./scripts/check-tree.sh
     "$0" check
     list="$(moon package --list --target-dir _build/publish-check 2>&1)"
-    if grep -E '^(examples|tests|node_modules|scripts|\.zed|\.direnv|\.mooncakes|_build|_cache|_release|scratchpad)/|(^|/)pkg\.generated\.mbti$|(^|/)\.DS_Store$|^(flake\.nix|flake\.lock|\.envrc)$' <<<"${list}" >&2; then
+    if grep -E '^(examples|docs|tests|node_modules|scripts|\.zed|\.direnv|\.mooncakes|_build|_cache|_release|scratchpad)/|(^|/)pkg\.generated\.mbti$|(^|/)\.DS_Store$|^(flake\.nix|flake\.lock|\.envrc)$' <<<"${list}" >&2; then
       echo "error: archive would ship excluded files (see .moonignore)" >&2
       exit 1
     fi

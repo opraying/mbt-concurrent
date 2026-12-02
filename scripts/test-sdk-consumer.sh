@@ -30,7 +30,7 @@ fi
 SDK="concurrent-${VERSION}"
 tar -xzf "${TARBALL}" -C "${WORK}"
 
-for excluded in examples tests scripts node_modules flake.nix flake.lock .zed .envrc .mooncakes; do
+for excluded in examples docs tests scripts node_modules flake.nix flake.lock .zed .envrc .mooncakes; do
   if [[ -e "${WORK}/${SDK}/${excluded}" ]]; then
     echo "error: packed SDK contains excluded path '${excluded}'" >&2
     exit 1

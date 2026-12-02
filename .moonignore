@@ -18,6 +18,7 @@
 **/.DS_Store
 /.worktrees/
 /examples/
+/docs/
 /tests/
 /scripts/
 /flake.nix

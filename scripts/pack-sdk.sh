@@ -73,6 +73,7 @@ fi
 mkdir -p "${STAGE}"
 rsync -a \
   --exclude '/examples/' \
+  --exclude '/docs/' \
   --exclude '/tests/' \
   --exclude '/scripts/' \
   --exclude '/node_modules/' \
@@ -92,7 +93,7 @@ rsync -a \
   --exclude '.DS_Store' \
   ./ "${STAGE}/"
 
-for forbidden in examples tests scripts node_modules flake.nix flake.lock .zed .envrc .mooncakes; do
+for forbidden in examples docs tests scripts node_modules flake.nix flake.lock .zed .envrc .mooncakes; do
   if [[ -e "${STAGE}/${forbidden}" ]]; then
     echo "error: staged SDK contains excluded path: ${forbidden}" >&2
     exit 1
