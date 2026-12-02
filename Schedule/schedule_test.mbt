@@ -928,9 +928,8 @@ test "ToDuration constructors, Schedule alias, and Effect-v4 combinators: during
   )
   assert_eq(concatenated.delays_preview([(), (), ()][:]), [10L, 90L])
 
-  // during: continues while elapsed < duration, outputting elapsed Duration.
-  // (Effect v4 continues while elapsed <= duration: the step at exactly 100ms and
-  // during(zero)'s first step below are documented exact-boundary divergences.)
+  // during: continues while elapsed <= duration (Effect v4: done only once
+  // elapsed > duration), outputting elapsed Duration.
   let d_during = @Schedule.StepSchedule::during(
     @Concurrent.Duration::millis(100L),
   ).to_driver()
@@ -944,13 +943,20 @@ test "ToDuration constructors, Schedule alias, and Effect-v4 combinators: during
   )
   assert_eq(
     d_during.step(1100L, ()),
-    @Schedule.StepDecision::Done(@Concurrent.Duration::millis(100L)),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::millis(100L), 0L),
   )
   assert_eq(
-    @Schedule.StepSchedule::during(@Concurrent.Duration::zero())
-    .to_driver()
-    .step(0L, ()),
-    @Schedule.StepDecision::Done(@Concurrent.Duration::zero()),
+    d_during.step(1101L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::millis(101L)),
+  )
+  let d_zero = @Schedule.StepSchedule::during(@Concurrent.Duration::zero()).to_driver()
+  assert_eq(
+    d_zero.step(0L, ()),
+    @Schedule.StepDecision::Continue(@Concurrent.Duration::zero(), 0L),
+  )
+  assert_eq(
+    d_zero.step(1L, ()),
+    @Schedule.StepDecision::Done(@Concurrent.Duration::millis(1L)),
   )
   assert_true(
     @Schedule.StepSchedule::during(@Concurrent.Duration::infinity())

@@ -403,10 +403,9 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::spaced(
 /// from the next wait. If an action overruns an entire window, the next step runs
 /// immediately (`0ms`) without replaying missed ticks.
 ///
-/// Divergence from Effect v4 `Schedule.fixed` at the exact boundary: a step taken
-/// exactly one full window after its scheduled run (`now == last_run + interval`) counts
-/// as running behind here and recurs after `0ms`; Effect only treats strictly later
-/// steps as behind and waits a whole extra `interval` instead. Every other step matches.
+/// Matches Effect v4 `Schedule.fixed` exactly, including the boundary: a step is only
+/// "running behind" when it lands strictly after `last_run + interval`; a step taken
+/// exactly one window after its scheduled run waits for the next full window boundary.
 pub fn[In, D : @Concurrent.ToDuration] StepSchedule::fixed(
   interval : D,
 ) -> StepSchedule[Int32, In] {
@@ -426,8 +425,8 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::fixed(
         last_run_ms = saturating_add_i64(now_ms, window)
         return Continue(out, window)
       }
-      // `>=` (Effect uses `>`): see the exact-boundary divergence in the doc comment.
-      let running_behind = now_ms >= saturating_add_i64(last_run_ms, window)
+      // Strict `>` (Effect v4 `runningBehind = now > lastRun + window`).
+      let running_behind = now_ms > saturating_add_i64(last_run_ms, window)
       if running_behind {
         last_run_ms = now_ms
         Continue(out, 0L)
@@ -1339,11 +1338,11 @@ pub fn[Out, In, D : @Concurrent.ToDuration] StepSchedule::reset_after(
 
 ///|
 /// Continue recurring with `0ms` delay while elapsed time since the first step is
-/// strictly less than `duration`, outputting the elapsed `@Concurrent.Duration`.
+/// at most `duration`, outputting the elapsed `@Concurrent.Duration`.
 ///
-/// Divergence from Effect v4 `Schedule.during` at the exact boundary: Effect stops only
-/// once elapsed time is strictly greater than `duration` (so `during(zero)` still recurs
-/// once at elapsed `0`); here the step at exactly `duration` is already `Done`.
+/// Matches Effect v4 `Schedule.during` exactly: the schedule stops only once elapsed
+/// time is strictly greater than `duration`, so the step at exactly `duration` still
+/// recurs and `during(zero)` recurs while no time has passed.
 pub fn[In, D : @Concurrent.ToDuration] StepSchedule::during(
   duration : D,
 ) -> StepSchedule[@Concurrent.Duration, In] {
@@ -1351,7 +1350,7 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::during(
   StepSchedule::from_step_with_metadata(() => {
     (_input, meta) => {
       let elapsed = @Concurrent.Duration::millis(meta.elapsed_ms)
-      if elapsed < limit {
+      if elapsed <= limit {
         Continue(elapsed, 0L)
       } else {
         Done(elapsed)

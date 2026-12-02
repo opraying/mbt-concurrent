@@ -44,19 +44,20 @@ fn deep_casey_tz() -> @Data.TimeZone {
 }
 
 ///|
-test "Schedule fixed: exact-boundary delay (0ms, diverges from Effect) and overrun cadence" {
-  // Action taking exactly `window` ms hits now_ms == last_run_ms + window -> 0ms delay.
-  // NOT Effect parity: Effect v4 `Schedule.fixed` uses a strict `now > lastRun + window`
-  // and would wait a whole extra window (1000ms) at each of the two exact boundaries
-  // below. Only the non-boundary steps (600ms remainder, 1500ms overruns) match Effect.
+test "Schedule fixed: exact-boundary step matches Effect (strict running-behind) and overrun cadence" {
+  // Effect v4 `Schedule.fixed`: runningBehind = now > lastRun + window (strict), else
+  // delay = window - ((now - start) % window). A step at exactly lastRun + window is NOT
+  // behind; (now - start) is a whole number of windows so it waits a full window.
   let driver = @Schedule.StepSchedule::fixed(1000L).to_driver()
   assert_eq(driver.step(0L, ()), @Schedule.StepDecision::Continue(0, 1000L))
-  // First scheduled run at t=1000 takes exactly 1000ms -> finishes at t=2000 == 1000 + 1000
-  assert_eq(driver.step(2000L, ()), @Schedule.StepDecision::Continue(1, 0L))
-  // Next run starts immediately at t=2000 and takes 1000ms -> finishes at t=3000 == 2000 + 1000
-  assert_eq(driver.step(3000L, ()), @Schedule.StepDecision::Continue(2, 0L))
-  // Next run starts at t=3000 and takes 400ms -> finishes at t=3400 -> waits 600ms to 4000
-  assert_eq(driver.step(3400L, ()), @Schedule.StepDecision::Continue(3, 600L))
+  // lastRun = 1000; t=2000 == lastRun + window -> not behind -> waits 1000ms (lastRun = 3000)
+  assert_eq(driver.step(2000L, ()), @Schedule.StepDecision::Continue(1, 1000L))
+  // t=4000 == lastRun + window again -> not behind -> waits 1000ms (lastRun = 5000)
+  assert_eq(driver.step(4000L, ()), @Schedule.StepDecision::Continue(2, 1000L))
+  // t=6001 > 5000 + 1000 -> behind -> 0ms (lastRun = 6001)
+  assert_eq(driver.step(6001L, ()), @Schedule.StepDecision::Continue(3, 0L))
+  // t=6400 -> not behind -> waits until the 7000 boundary (600ms)
+  assert_eq(driver.step(6400L, ()), @Schedule.StepDecision::Continue(4, 600L))
   // Action overrunning 1500ms continuously (Effect v4 Schedule.test.ts fixed overrun test)
   let overrun = @Schedule.StepSchedule::fixed(1000L).to_driver()
   assert_eq(overrun.step(0L, ()), @Schedule.StepDecision::Continue(0, 1000L))
