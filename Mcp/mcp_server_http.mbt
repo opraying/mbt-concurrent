@@ -250,6 +250,79 @@ async fn http_request(
 }
 
 ///|
+/// `403` for a request whose `Origin` header is not in `origins`.
+fn origin_rejection(
+  origins : Array[String],
+  req : @Http.HttpServerRequest,
+) -> @Http.HttpServerResponse? {
+  match req.headers.get("origin") {
+    None => None
+    Some(o) if origins.contains(o) => None
+    Some(o) =>
+      Some(
+        json_rpc_error_response(
+          403,
+          McpError::invalid_request("Origin '\{o}' is not allowed"),
+          None,
+        ),
+      )
+  }
+}
+
+///|
+/// `405` with an `Allow` header (after the origin check).
+fn method_not_allowed(
+  origins : Array[String],
+  allow_session_termination : Bool,
+  req : @Http.HttpServerRequest,
+) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] {
+  if origin_rejection(origins, req) is Some(r) {
+    return Success(r)
+  }
+  Success(
+    @Http.HttpServerResponse::empty(
+      status=405,
+      headers=@Http.Headers::empty().set(
+        "allow",
+        if allow_session_termination {
+          "POST, DELETE"
+        } else {
+          "POST"
+        },
+      ),
+    ),
+  )
+}
+
+///|
+/// `DELETE`: terminate the addressed session (`204`), or `405` when
+/// session termination is disabled.
+fn McpServer::http_delete(
+  self : McpServer,
+  origins : Array[String],
+  allow_session_termination : Bool,
+  req : @Http.HttpServerRequest,
+) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] {
+  guard allow_session_termination else {
+    return method_not_allowed(origins, allow_session_termination, req)
+  }
+  if origin_rejection(origins, req) is Some(r) {
+    return Success(r)
+  }
+  guard req.headers.get(MCP_SESSION_ID_HEADER) is Some(_) else {
+    return Success(@Http.HttpServerResponse::empty(status=400))
+  }
+  let session = self.select_http_session(req.headers, false) catch {
+    HttpReject(status, error) =>
+      return Success(reject_response(status, error, None))
+  }
+  if session is Some(s) {
+    self.close_session(s)
+  }
+  Success(@Http.HttpServerResponse::empty(status=204))
+}
+
+///|
 /// Serve this server over MCP streamable HTTP (Effect `McpServer.layerHttp`):
 /// `POST path` carries JSON-RPC messages (JSON or SSE responses), other methods
 /// answer `405` (`DELETE` ends the session when `allow_session_termination`).
@@ -269,65 +342,10 @@ pub fn McpServer::http_router(
     None => []
   }
   let new_session_id = session_id_generator.unwrap_or(random_uuid_v4)
-  let origin_rejection = fn(
-    req : @Http.HttpServerRequest,
-  ) -> @Http.HttpServerResponse? {
-    match req.headers.get("origin") {
-      None => None
-      Some(o) if origins.contains(o) => None
-      Some(o) =>
-        Some(
-          json_rpc_error_response(
-            403,
-            McpError::invalid_request("Origin '\{o}' is not allowed"),
-            None,
-          ),
-        )
-    }
-  }
-  let method_not_allowed = fn(
-    req : @Http.HttpServerRequest,
-  ) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] {
-    if origin_rejection(req) is Some(r) {
-      return Success(r)
-    }
-    Success(
-      @Http.HttpServerResponse::empty(
-        status=405,
-        headers=@Http.Headers::empty().set(
-          "allow",
-          if allow_session_termination {
-            "POST, DELETE"
-          } else {
-            "POST"
-          },
-        ),
-      ),
-    )
-  }
-  let delete = fn(
-    req : @Http.HttpServerRequest,
-  ) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] {
-    guard allow_session_termination else { return method_not_allowed(req) }
-    if origin_rejection(req) is Some(r) {
-      return Success(r)
-    }
-    guard req.headers.get(MCP_SESSION_ID_HEADER) is Some(_) else {
-      return Success(@Http.HttpServerResponse::empty(status=400))
-    }
-    let session = self.select_http_session(req.headers, false) catch {
-      HttpReject(status, error) =>
-        return Success(reject_response(status, error, None))
-    }
-    if session is Some(s) {
-      self.close_session(s)
-    }
-    Success(@Http.HttpServerResponse::empty(status=204))
-  }
   let post = async fn(
     req : @Http.HttpServerRequest,
   ) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] {
-    if origin_rejection(req) is Some(r) {
+    if origin_rejection(origins, req) is Some(r) {
       return Success(r)
     }
     if media_types(req.headers.get("content-type")).get(0) !=
@@ -361,11 +379,15 @@ pub fn McpServer::http_router(
   }
   @Http.HttpRouter::empty()
   .post(path, post)
-  .get(path, req => method_not_allowed(req))
-  .put(path, req => method_not_allowed(req))
-  .patch(path, req => method_not_allowed(req))
-  .options(path, req => method_not_allowed(req))
-  .del(path, req => delete(req))
+  .get(path, req => method_not_allowed(origins, allow_session_termination, req))
+  .put(path, req => method_not_allowed(origins, allow_session_termination, req))
+  .patch(path, req => {
+    method_not_allowed(origins, allow_session_termination, req)
+  })
+  .options(path, req => {
+    method_not_allowed(origins, allow_session_termination, req)
+  })
+  .del(path, req => self.http_delete(origins, allow_session_termination, req))
 }
 
 ///|
