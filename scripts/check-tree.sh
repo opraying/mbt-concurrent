@@ -2,7 +2,7 @@
 # Verify repository tree invariants for pure-MoonBit mbt-concurrent:
 #   (a) Every @Pkg. reference in non-test *.mbt has a matching moon.pkg import.
 #   (b) Zero raw `extern` declarations in zero-FFI native+wasm+js packages.
-#   (c) Strict `moonbitlang/core/async` isolation: Concurrent/, Data/, Config/, Stm/, Schema/ MUST NOT import it.
+#   (c) Strict `moonbitlang/core/async` isolation: Concurrent/, Data/, Config/, Stm/, Schema/, Protobuf/ MUST NOT import it.
 #   (d) Zero stray .ts/.js/.mts/.cjs sources tracked/unignored in the repo.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -45,7 +45,7 @@ pkg_files = sorted(
     if not any(seg in p.split(os.sep) for seg in ("_build", "_cache", "_release", ".mooncakes", "node_modules"))
 )
 
-pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema"}
+pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema", "Protobuf"}
 mbt_count = 0
 for pkg_file in pkg_files:
     pkg_dir = os.path.dirname(pkg_file)
