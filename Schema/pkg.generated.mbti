@@ -366,7 +366,7 @@ pub fn Issue::output(Self, &Logger) -> Unit
 pub impl Show for Issue
 pub impl @debug.Debug for Issue
 
-#derive(Eq, Show)
+#derive(Eq)
 pub(all) enum JsonSchemaDialect {
   Draft2020_12
   Draft07

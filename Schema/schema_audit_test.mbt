@@ -338,3 +338,34 @@ test "union issues list every member failure and OneOf reports ambiguity" {
     other => fail("expected OneOf issue, got " + @debug.to_string(other))
   }
 }
+
+///|
+fn hostile_nested_tree(depth : Int32) -> Json {
+  let mut j : Json = Json::number(1.0)
+  for _ in 0..<depth {
+    j = Json::array([j])
+  }
+  j
+}
+
+///|
+test "suspend: recursion is bounded instead of overflowing the stack" {
+  let schema = audit_tree_schema("HostileTree")
+  // 250 levels decode, encode and validate fine on every target.
+  let ok = hostile_nested_tree(250)
+  let tree = schema.decode(ok)
+  assert_eq(schema.encode(tree), ok)
+  schema.validate(tree)
+  // 100k levels (a hand-built Json, beyond what JSON text parsing allows) fail
+  // with an issue instead of crashing.
+  let deep = hostile_nested_tree(100_000)
+  let msg = try {
+    ignore(schema.decode(deep))
+    ""
+  } catch {
+    e => Show::to_string(e)
+  }
+  assert_true(msg.contains("Maximum recursion depth of 256 exceeded"), msg~)
+  // The counter unwinds after a failure: the next decode still works.
+  assert_eq(schema.decode(ok), tree)
+}
