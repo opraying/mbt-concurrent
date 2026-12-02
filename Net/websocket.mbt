@@ -47,6 +47,7 @@ pub struct WebSocketConn {
     Unit,
     SocketError,
   ] noraise
+  priv protocol_val : String?
 }
 
 ///|
@@ -58,8 +59,10 @@ fn make_ws_conn(
   close~ : () -> Unit,
   is_closed~ : () -> Bool,
   send_close~ : async (Int32, String) -> @Concurrent.Outcome[Unit, SocketError] noraise,
+  protocol? : String,
 ) -> WebSocketConn {
   {
+    protocol_val: protocol,
     send_text_fn: send_text,
     send_bytes_fn: send_bytes,
     ping_fn: ping,
@@ -333,6 +336,40 @@ pub async fn[A] WebSocketConn::with_connect(
 }
 
 ///|
+/// A bidirectional byte `@Stream.Channel` over a live WebSocket client
+/// connection to `url` (Effect `Socket.makeWebSocketChannel`): the connection
+/// opens when the channel starts (options as in `WebSocketConn::connect`),
+/// received text and binary messages are emitted as bytes, written chunks are
+/// sent as binary messages, and ending the input closes the connection with
+/// Close 1000. Opening failures halt the channel with the `SocketError`.
+pub fn WebSocketConn::make_channel(
+  url : String,
+  headers~ : ArrayView[(String, String)] = [],
+  max_message_size~ : Int32? = Some(WS_DEFAULT_MAX_MESSAGE_SIZE),
+  timeout? : @Concurrent.Duration,
+  trust~ : TlsTrust = SystemRoot,
+) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit] {
+  let headers = headers.to_owned()
+  @Stream.Channel::unwrap(async fn() {
+    match
+      WebSocketConn::connect(
+        url,
+        headers=headers[:],
+        max_message_size~,
+        timeout?,
+        trust~,
+      ) {
+      Success(conn) => Success(conn.to_socket().to_channel())
+      Failure(e) => Failure(e)
+      FailureWithCleanup(e, c) => FailureWithCleanup(e, c)
+      Interrupted(r) => Interrupted(r)
+      InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
+      Defect(d) => Defect(d)
+    }
+  })
+}
+
+///|
 /// Duration in whole milliseconds clamped to `1..=Int32::MAX` (`None` stays None).
 fn ws_duration_ms(d : @Concurrent.Duration?) -> Int32? {
   guard d is Some(duration) else { return None }
@@ -385,7 +422,9 @@ pub async fn WebSocketConn::ping(
 }
 
 ///|
-/// Receive the next framed WebSocketMessage, returning `Success(None)` on clean close.
+/// Receive the next framed WebSocketMessage, returning `Success(None)` on a
+/// clean close (codes 1000, 1001, no code, or a local close) and
+/// `Failure(CloseError(code~, reason~))` for any other close code.
 pub async fn WebSocketConn::recv(
   self : WebSocketConn,
 ) -> @Concurrent.Outcome[WebSocketMessage?, SocketError] noraise {
@@ -401,7 +440,10 @@ pub fn WebSocketConn::close(self : WebSocketConn) -> Unit {
 
 ///|
 /// Start the RFC 6455 close handshake: send a Close frame carrying `code` and
-/// `reason`, then close the connection. `code` must be 1000-1003, 1007-1014, or
+/// `reason`, then close the connection. Connections run by
+/// `WebSocketConn::from_socket` (including those accepted by the HTTP server)
+/// wait for the peer's Close, at most for their `close_timeout`, before the
+/// transport is closed. `code` must be 1000-1003, 1007-1014, or
 /// 3000-4999 and `reason` at most 123 UTF-8 bytes; otherwise `Failure(WriteError(_))`
 /// is returned and the connection stays open. The peer's `recv` then reports
 /// `Success(None)` for codes 1000 and 1001, and `Failure(CloseError(code~, reason~))`
@@ -423,6 +465,14 @@ pub async fn WebSocketConn::send_close(
     )
   }
   (self.send_close_fn)(code, reason)
+}
+
+///|
+/// The subprotocol negotiated in the opening handshake
+/// (`Sec-WebSocket-Protocol`), when one was selected. Connections accepted by
+/// the HTTP server report it; live clients and loopback pairs return `None`.
+pub fn WebSocketConn::protocol(self : WebSocketConn) -> String? {
+  self.protocol_val
 }
 
 ///|

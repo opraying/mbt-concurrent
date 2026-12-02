@@ -22,11 +22,19 @@ priv struct JsBuilder {
   defs : Map[String, Json]
   active : Array[(SuspendCell, String)]
   mut next_id : Int32
+  /// `additionalProperties` of struct objects: `true` unless excess
+  /// properties are rejected.
+  open_objects : Bool
 }
 
 ///|
-fn JsBuilder::make() -> JsBuilder {
-  { defs: Map([]), active: [], next_id: 1, }
+fn JsBuilder::make(on_excess_property : OnExcessProperty) -> JsBuilder {
+  {
+    defs: Map([]),
+    active: [],
+    next_id: 1,
+    open_objects: on_excess_property == Ignore,
+  }
 }
 
 ///|
@@ -96,47 +104,177 @@ fn apply_annotations(obj : Map[String, Json], ann : Annotations) -> Unit {
 }
 
 ///|
+/// `minLength` for a string length check of `n` UTF-16 code units: JSON Schema
+/// counts code points and one code point takes at most two UTF-16 units, so the
+/// exported bound is `ceil(n / 2)` (Effect `isMinLength`). Exporting `n` would
+/// reject strings such as `"😀"` (one code point, two units) that the check
+/// accepts for `n = 2`. `maxLength` needs no adjustment: at most `n` units
+/// implies at most `n` code points.
+fn string_min_length(n : Int32) -> Int32 {
+  if n <= 0 {
+    0
+  } else {
+    (n + 1) / 2
+  }
+}
+
+///|
+fn is_lower_bound_keyword(key : String) -> Bool {
+  key
+  is ("minimum"
+  | "exclusiveMinimum"
+  | "minLength"
+  | "minItems"
+  | "minProperties")
+}
+
+///|
+fn is_upper_bound_keyword(key : String) -> Bool {
+  key
+  is ("maximum"
+  | "exclusiveMaximum"
+  | "maxLength"
+  | "maxItems"
+  | "maxProperties")
+}
+
+///|
+/// Add one check keyword to `obj` the way Effect inlines a check
+/// (`mergeInlineCheck`): a new keyword is set; a repeated bound keeps the
+/// tighter value; any other repeated keyword (`pattern`, `multipleOf`,
+/// `format`, ...) is added to `allOf` as `{key: value}`. Then an inclusive
+/// bound implied by the exclusive one on the same side (or the reverse) is
+/// dropped.
+fn add_json_schema_keyword(
+  obj : Map[String, Json],
+  key : String,
+  value : Json,
+) -> Unit {
+  match (obj.get(key), value) {
+    (None, _) => obj[key] = value
+    (Some(Number(a, ..)), Number(b, ..)) if is_lower_bound_keyword(key) =>
+      obj[key] = Json::number(if a >= b { a } else { b })
+    (Some(Number(a, ..)), Number(b, ..)) if is_upper_bound_keyword(key) =>
+      obj[key] = Json::number(if a <= b { a } else { b })
+    _ => {
+      let entry : Map[String, Json] = Map([])
+      entry[key] = value
+      match obj.get("allOf") {
+        Some(Array(items)) => items.push(Json::object(entry))
+        _ => obj["allOf"] = Json::array([Json::object(entry)])
+      }
+      return
+    }
+  }
+  match (obj.get("minimum"), obj.get("exclusiveMinimum")) {
+    (Some(Number(inclusive, ..)), Some(Number(exclusive, ..))) =>
+      obj.remove(
+        if exclusive >= inclusive {
+          "minimum"
+        } else {
+          "exclusiveMinimum"
+        },
+      )
+    _ => ()
+  }
+  match (obj.get("maximum"), obj.get("exclusiveMaximum")) {
+    (Some(Number(inclusive, ..)), Some(Number(exclusive, ..))) =>
+      obj.remove(
+        if exclusive <= inclusive {
+          "maximum"
+        } else {
+          "exclusiveMaximum"
+        },
+      )
+    _ => ()
+  }
+}
+
+///|
 fn apply_checks(
   obj : Map[String, Json],
   ast : Ast,
   checks : Array[CheckMeta],
 ) -> Unit {
+  fn count(n : Int32) -> Json {
+    Json::number(n.to_double())
+  }
+
   for c in checks {
     match c {
       MinLength(n) =>
         match ast {
-          AString => obj["minLength"] = Json::number(n.to_double())
-          AArray(_) | ATuple(_) => obj["minItems"] = Json::number(n.to_double())
+          AString =>
+            add_json_schema_keyword(
+              obj,
+              "minLength",
+              count(string_min_length(n)),
+            )
+          AArray(_) | ATuple(_) =>
+            add_json_schema_keyword(obj, "minItems", count(n))
           ARecord(_, _) | AObject(_) =>
-            obj["minProperties"] = Json::number(n.to_double())
+            add_json_schema_keyword(obj, "minProperties", count(n))
+          // No JSON type (Effect `type === undefined`): the check may apply to
+          // a string or an array.
+          AUnion(_, _) | AUnknown => {
+            add_json_schema_keyword(
+              obj,
+              "minLength",
+              count(string_min_length(n)),
+            )
+            add_json_schema_keyword(obj, "minItems", count(n))
+          }
           _ => ()
         }
       MaxLength(n) =>
         match ast {
-          AString => obj["maxLength"] = Json::number(n.to_double())
-          AArray(_) | ATuple(_) => obj["maxItems"] = Json::number(n.to_double())
+          AString => add_json_schema_keyword(obj, "maxLength", count(n))
+          AArray(_) | ATuple(_) =>
+            add_json_schema_keyword(obj, "maxItems", count(n))
           ARecord(_, _) | AObject(_) =>
-            obj["maxProperties"] = Json::number(n.to_double())
+            add_json_schema_keyword(obj, "maxProperties", count(n))
+          AUnion(_, _) | AUnknown => {
+            add_json_schema_keyword(obj, "maxLength", count(n))
+            add_json_schema_keyword(obj, "maxItems", count(n))
+          }
           _ => ()
         }
-      Format(f) => obj["format"] = Json::string(f)
+      MinCodePoints(n) =>
+        if ast is (AString | AUnion(_, _) | AUnknown) {
+          add_json_schema_keyword(obj, "minLength", count(n))
+        }
+      MaxCodePoints(n) =>
+        if ast is (AString | AUnion(_, _) | AUnknown) {
+          add_json_schema_keyword(obj, "maxLength", count(n))
+        }
+      Finite => ()
+      Format(f) => add_json_schema_keyword(obj, "format", Json::string(f))
       Unique =>
         if ast is (AArray(_) | ATuple(_)) {
-          obj["uniqueItems"] = Json::boolean(true)
+          add_json_schema_keyword(obj, "uniqueItems", Json::boolean(true))
         }
       Minimum(d, exclusive) =>
-        if exclusive {
-          obj["exclusiveMinimum"] = Json::number(d)
-        } else {
-          obj["minimum"] = Json::number(d)
-        }
+        add_json_schema_keyword(
+          obj,
+          if exclusive {
+            "exclusiveMinimum"
+          } else {
+            "minimum"
+          },
+          Json::number(d),
+        )
       Maximum(d, exclusive) =>
-        if exclusive {
-          obj["exclusiveMaximum"] = Json::number(d)
-        } else {
-          obj["maximum"] = Json::number(d)
-        }
-      MultipleOf(d) => obj["multipleOf"] = Json::number(d)
+        add_json_schema_keyword(
+          obj,
+          if exclusive {
+            "exclusiveMaximum"
+          } else {
+            "maximum"
+          },
+          Json::number(d),
+        )
+      MultipleOf(d) =>
+        add_json_schema_keyword(obj, "multipleOf", Json::number(d))
       Integral => if ast is ANumber { obj["type"] = Json::string("integer") }
       Pattern(pat) => add_json_schema_pattern(obj, pat)
       StartsWith(prefix) =>
@@ -238,7 +376,72 @@ fn ref_json_with_site_diff(
 }
 
 ///|
+/// `Schema::number()`'s node: a number or one of the JSON codec's strings
+/// `"Infinity"`, `"-Infinity"`, `"NaN"` (Effect's `Number` JSON encoding).
+fn is_number_encoding(node : Node) -> Bool {
+  guard node.ast is AUnion([num, special], false) else { return false }
+  num.ast is ANumber &&
+  num.checks.is_empty() &&
+  special.ast is ALiteral(values) &&
+  values.length() == 3 &&
+  values.contains(Json::string("Infinity")) &&
+  values.contains(Json::string("-Infinity")) &&
+  values.contains(Json::string("NaN"))
+}
+
+///|
+/// The node to export for `node`, following Effect's JSON codec for `Number`:
+/// with a finite or integer check (`is_finite`, `is_int`, `is_int32`, ...) no
+/// non-finite value can decode, so the JSON form is a plain number carrying the
+/// checks; otherwise the
+/// JSON form is the number-or-non-finite-string encoding and the checks are
+/// dropped (they constrain the decoded `Double`, not the JSON value), as
+/// `Schema.toJsonSchemaDocument` does. Annotations are kept either way.
+fn json_schema_view(node : Node) -> Node {
+  if node.checks.is_empty() || !is_number_encoding(node) {
+    return node
+  }
+  if node.checks.iter().any(c => c is (Integral | Finite)) {
+    { ..node, ast: ANumber, }
+  } else {
+    { ..node, checks: [], }
+  }
+}
+
+///|
+/// Effect's `compactEnums`: a union whose members are all `{"type": t, "enum": [...]}`
+/// with the same `t` and no repeated value becomes one such schema.
+fn compact_json_schema_enums(members : Array[Json]) -> Json? {
+  let mut shared : Json? = None
+  let values : Array[Json] = []
+  for m in members {
+    guard m is Object(o) &&
+      o.length() == 2 &&
+      o.get("type") is Some(t) &&
+      o.get("enum") is Some(Array(vs)) &&
+      vs.length() > 0 else {
+      return None
+    }
+    match shared {
+      None => shared = Some(t)
+      Some(s) => if s != t { return None }
+    }
+    for v in vs {
+      if values.contains(v) {
+        return None
+      }
+      values.push(v)
+    }
+  }
+  match shared {
+    Some(t) => Some({ "type": t, "enum": Json::array(values) })
+    None => None
+  }
+}
+
+///|
 fn JsBuilder::emit_node(self : JsBuilder, node : Node, is_root : Bool) -> Json {
+  let node = json_schema_view(node)
   match node.ast {
     ASuspend(cell) => {
       match self.find_active(cell) {
@@ -279,6 +482,7 @@ fn JsBuilder::emit_node(self : JsBuilder, node : Node, is_root : Bool) -> Json {
 
 ///|
 fn JsBuilder::emit_node_body(self : JsBuilder, node : Node) -> Json {
+  let node = json_schema_view(node)
   let obj : Map[String, Json] = Map([])
   match node.ast {
     AString => obj["type"] = Json::string("string")
@@ -311,12 +515,19 @@ fn JsBuilder::emit_node_body(self : JsBuilder, node : Node) -> Json {
       obj["items"] = self.emit_node(elem, false)
     }
     ATuple(elems) => {
+      // Effect's form: `maxItems` bounds the tuple to its elements, so no
+      // `items: false`; an empty tuple is `items: false`.
       obj["type"] = Json::string("array")
-      obj["prefixItems"] = Json::array(elems.map(e => self.emit_node(e, false)))
-      obj["items"] = Json::boolean(false)
-      let n = elems.length().to_double()
-      obj["minItems"] = Json::number(n)
-      obj["maxItems"] = Json::number(n)
+      if elems.is_empty() {
+        obj["items"] = Json::boolean(false)
+      } else {
+        obj["prefixItems"] = Json::array(
+          elems.map(e => self.emit_node(e, false)),
+        )
+        let n = elems.length().to_double()
+        obj["maxItems"] = Json::number(n)
+        obj["minItems"] = Json::number(n)
+      }
     }
     ARecord(val, key_opt) => {
       obj["type"] = Json::string("object")
@@ -355,11 +566,40 @@ fn JsBuilder::emit_node_body(self : JsBuilder, node : Node) -> Json {
       if required.length() > 0 {
         obj["required"] = Json::array(required)
       }
-      obj["additionalProperties"] = Json::boolean(false)
+      // What the decoder does with undeclared keys: kept open by default
+      // (`OnExcessProperty::Ignore`), closed for `Reject`.
+      obj["additionalProperties"] = Json::boolean(self.open_objects)
     }
     AUnion(members, one_of) => {
-      let keyword = if one_of { "oneOf" } else { "anyOf" }
-      obj[keyword] = Json::array(members.map(m => self.emit_node(m, false)))
+      let emitted = members.map(m => self.emit_node(m, false))
+      if one_of {
+        obj["oneOf"] = Json::array(emitted)
+      } else {
+        match
+          (if emitted.length() > 1 {
+            compact_json_schema_enums(emitted)
+          } else {
+            None
+          }) {
+          Some(Object(compacted)) =>
+            for k, v in compacted {
+              obj[k] = v
+            }
+          _ => {
+            // A member that is only an `anyOf` adds no constraint of its own,
+            // so its alternatives are spliced in (Effect's layout).
+            let flat : Array[Json] = []
+            for m in emitted {
+              match m {
+                Object(o) if o.length() == 1 &&
+                  o.get("anyOf") is Some(Array(alts)) => flat.append(alts)
+                _ => flat.push(m)
+              }
+            }
+            obj["anyOf"] = Json::array(flat)
+          }
+        }
+      }
     }
     ASuspend(cell) => return self.emit_node(cell.force(), false)
     ADeclare(custom) =>
@@ -378,11 +618,35 @@ fn JsBuilder::emit_node_body(self : JsBuilder, node : Node) -> Json {
 }
 
 ///|
-/// Export this schema as a Draft 2020-12 `JsonSchemaDocument` (Effect `Schema.toJsonSchemaDocument`).
+/// Export this schema as a Draft 2020-12 `JsonSchemaDocument` (Effect
+/// `Schema.toJsonSchemaDocument`). The document describes the JSON this
+/// schema decodes, as Effect's describes the encoded side of
+/// `Schema.toCodecJson`; it is a preliminary check, the decoder stays the
+/// authority. Following Effect:
+/// - Struct objects get `additionalProperties` from `on_excess_property`, the
+///   option the decoder takes: `Ignore` (the default of both) emits `true`,
+///   since undeclared keys are accepted and dropped; `Reject` emits `false`.
+/// - `Schema::number()` is `{"anyOf": [{"type": "number"}, {"type": "string",
+///   "enum": ["Infinity", "-Infinity", "NaN"]}]}`. Its checks (`is_between`,
+///   `is_greater_than`, `is_multiple_of`, ...) constrain the decoded
+///   `Double` and are not exported, unless a finite or integer check
+///   (`is_finite`, `is_int`, `is_int32`) rules out the non-finite values:
+///   then it is `{"type": "number"}` (`"integer"` with an integer check)
+///   with the checks, like `Schema::finite()`.
+/// - String `minLength` is `ceil(n / 2)` for a length check of `n` UTF-16
+///   code units (`is_min_length`; JSON Schema counts code points, and a code
+///   point takes one or two units); `maxLength` is `n`. Code-point checks
+///   (`is_min_code_points`, ...) export their bound as is.
+/// - A repeated bound keeps the tighter value, an inclusive bound implied by
+///   the exclusive one is dropped, other repeated keywords go to `allOf`.
+/// - Tuples are `prefixItems` with `minItems`/`maxItems`; an `anyOf` union
+///   splices members that are themselves only an `anyOf` and merges members
+///   that are enums of one JSON type.
 pub fn[A] Schema::to_json_schema_document(
   self : Schema[A],
+  on_excess_property~ : OnExcessProperty = Ignore,
 ) -> JsonSchemaDocument {
-  let builder = JsBuilder::make()
+  let builder = JsBuilder::make(on_excess_property)
   let schema = builder.emit_node(self.node, true)
   { schema, definitions: builder.defs, }
 }
@@ -488,7 +752,12 @@ fn JsonSchemaDocument::render_draft07(self : JsonSchemaDocument) -> Json {
 }
 
 ///|
-/// Export this schema directly as a Draft 2020-12 JSON Schema `Json` object.
-pub fn[A] Schema::to_json_schema(self : Schema[A]) -> Json {
-  self.to_json_schema_document().to_json()
+/// Export this schema directly as a Draft 2020-12 JSON Schema `Json` object
+/// (see `Schema::to_json_schema_document` for `on_excess_property` and the
+/// export rules).
+pub fn[A] Schema::to_json_schema(
+  self : Schema[A],
+  on_excess_property~ : OnExcessProperty = Ignore,
+) -> Json {
+  self.to_json_schema_document(on_excess_property~).to_json()
 }

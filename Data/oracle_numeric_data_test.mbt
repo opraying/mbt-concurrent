@@ -900,13 +900,4 @@ let oracle_numeric_fixture : String =
 ///|
 /// Allowlisted (intentional) differences for suite `numeric`.
 let oracle_numeric_allowlist : String =
-  #|{
-  #| "sr.parse/\"*\"": "Documented deviation (SemVerRange::parse): full-version comparator clauses and * keep plain precedence, so pre-releases can match; Effect applies node-semver's pre-release exclusion everywhere",
-  #| "sr.parse/\"x\"": "Documented deviation (SemVerRange::parse): full-version comparator clauses and * keep plain precedence, so pre-releases can match; Effect applies node-semver's pre-release exclusion everywhere",
-  #| "sr.parse/\">=1.2.3\"": "Documented deviation (SemVerRange::parse): full-version comparator clauses and * keep plain precedence, so pre-releases can match; Effect applies node-semver's pre-release exclusion everywhere",
-  #| "sr.parse/\">1.2.3\"": "Documented deviation (SemVerRange::parse): full-version comparator clauses and * keep plain precedence, so pre-releases can match; Effect applies node-semver's pre-release exclusion everywhere",
-  #| "sr.parse/\"<2.0.0\"": "Documented deviation (SemVerRange::parse): full-version comparator clauses and * keep plain precedence, so pre-releases can match; Effect applies node-semver's pre-release exclusion everywhere",
-  #| "sr.parse/\"<=1.2.3\"": "Documented deviation (SemVerRange::parse): full-version comparator clauses and * keep plain precedence, so pre-releases can match; Effect applies node-semver's pre-release exclusion everywhere",
-  #| "sr.parse/\">=1.2.3 <2.0.0\"": "Documented deviation (SemVerRange::parse): full-version comparator clauses and * keep plain precedence, so pre-releases can match; Effect applies node-semver's pre-release exclusion everywhere",
-  #| "sr.parse/\"\"": "Documented: SemVerRange::parse returns None for empty input; Effect reads it as *"
-  #|}
+  #|{}

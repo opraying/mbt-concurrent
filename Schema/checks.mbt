@@ -253,7 +253,7 @@ pub fn is_min_code_points(min : Int32) -> Check[String] {
   meta_check(
     s => code_points(s) >= min,
     "a string with at least \{min} code points",
-    [],
+    [MinCodePoints(min)],
   )
 }
 
@@ -263,7 +263,7 @@ pub fn is_max_code_points(max : Int32) -> Check[String] {
   meta_check(
     s => code_points(s) <= max,
     "a string with at most \{max} code points",
-    [MaxLength(max * 2)],
+    [MaxCodePoints(max)],
   )
 }
 
@@ -283,7 +283,7 @@ pub fn is_between_code_points(
     } else {
       "a string with between \{minimum} and \{maximum} code points"
     },
-    [MaxLength(maximum * 2)],
+    [MinCodePoints(minimum), MaxCodePoints(maximum)],
   )
 }
 
@@ -1082,7 +1082,7 @@ pub fn is_int() -> Check[Double] {
 ///|
 /// Require a `Double` that is neither `NaN` nor infinite (Effect `isFinite`).
 pub fn is_finite() -> Check[Double] {
-  meta_check(is_finite_double, "a finite number", [])
+  meta_check(is_finite_double, "a finite number", [Finite])
 }
 
 ///|

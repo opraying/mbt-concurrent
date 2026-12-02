@@ -492,21 +492,26 @@ test "Hostile input: nesting at the default max_depth parses without overflowing
 }
 
 ///|
-test "Hostile input: JSON-based decoders bound nesting at 256 levels" {
-  let ok = hostile_repeat("[", 256) + hostile_repeat("]", 256)
-  let deep = hostile_repeat("[", 257) + hostile_repeat("]", 257)
+test "Hostile input: JSON-based decoders bound nesting at their default depth" {
+  // Ndjson and JsonArray use ENCODING_DEFAULT_MAX_DEPTH (1000, as in Effect).
+  let d = @Encoding.ENCODING_DEFAULT_MAX_DEPTH
+  let ok = hostile_repeat("[", d) + hostile_repeat("]", d)
+  let deep = hostile_repeat("[", d + 1) + hostile_repeat("]", d + 1)
   assert_eq(@Encoding.Ndjson::parse_all(ok).length(), 1)
-  hostile_must_fail("Ndjson 257", fn() raise {
+  hostile_must_fail("Ndjson d+1", fn() raise {
     @Encoding.Ndjson::parse_all(deep) |> ignore
   })
   assert_eq(@Encoding.JsonArray::parse_string("[" + ok + "]").length(), 1)
-  hostile_must_fail("JsonArray 257", fn() raise {
+  hostile_must_fail("JsonArray d+1", fn() raise {
     @Encoding.JsonArray::parse_string("[" + deep + "]") |> ignore
   })
+  // Schema's JSON string decoding keeps its own 256-level bound.
+  let schema_ok = hostile_repeat("[", 256) + hostile_repeat("]", 256)
+  let schema_deep = hostile_repeat("[", 257) + hostile_repeat("]", 257)
   let schema = @Schema.Schema::json()
-  assert_true(schema.decode_json_string(ok) is Array(_))
+  assert_true(schema.decode_json_string(schema_ok) is Array(_))
   hostile_must_fail("Schema.decode_json_string 257", fn() raise {
-    schema.decode_json_string(deep) |> ignore
+    schema.decode_json_string(schema_deep) |> ignore
   })
 }
 

@@ -1422,9 +1422,9 @@ pub fn SemVerRange::greater_than(SemVer) -> Self
 pub fn SemVerRange::greater_than_or_equal_to(SemVer) -> Self
 pub fn SemVerRange::less_than(SemVer) -> Self
 pub fn SemVerRange::less_than_or_equal_to(SemVer) -> Self
-pub fn SemVerRange::matches(Self, SemVer) -> Bool
-pub fn SemVerRange::max_satisfying(Self, ArrayView[SemVer]) -> SemVer?
-pub fn SemVerRange::min_satisfying(Self, ArrayView[SemVer]) -> SemVer?
+pub fn SemVerRange::matches(Self, SemVer, include_prerelease? : Bool) -> Bool
+pub fn SemVerRange::max_satisfying(Self, ArrayView[SemVer], include_prerelease? : Bool) -> SemVer?
+pub fn SemVerRange::min_satisfying(Self, ArrayView[SemVer], include_prerelease? : Bool) -> SemVer?
 pub fn SemVerRange::output(Self, &Logger) -> Unit
 pub fn SemVerRange::parse(StringView) -> Self?
 pub fn SemVerRange::tilde(SemVer) -> Self

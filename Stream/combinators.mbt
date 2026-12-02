@@ -1068,75 +1068,130 @@ pub fn[A, E] Stream::drop_while(
 }
 
 ///|
-/// Concatenate `self` followed by `other`. The forked `AsyncScope` of `self` is
-/// closed immediately before opening `other`.
-pub fn[A, E] Stream::concat(
-  self : Stream[A, E],
-  other : Stream[A, E],
-) -> Stream[A, E] {
-  Stream::from_pull((scope, group) => {
-    let first_scope = match scope.fork() {
+/// The leaf streams of `parts` in order, expanding nested concatenations
+/// with an explicit stack (so a chain of any length cannot exhaust the
+/// native stack).
+fn[A, E] stream_concat_leaves(
+  parts : Array[Stream[A, E]],
+) -> Array[Stream[A, E]] {
+  let leaves : Array[Stream[A, E]] = []
+  let pending : Array[Stream[A, E]] = []
+  for i = parts.length() - 1; i >= 0; i = i - 1 {
+    pending.push(parts[i])
+  }
+  while pending.pop() is Some(s) {
+    if s.concat_parts.is_empty() {
+      leaves.push(s)
+    } else {
+      for i = s.concat_parts.length() - 1; i >= 0; i = i - 1 {
+        pending.push(s.concat_parts[i])
+      }
+    }
+  }
+  leaves
+}
+
+///|
+/// Run `parts` one after another. Nested concatenations are flattened when
+/// the stream opens, so every pull goes straight to the running stream
+/// whatever the nesting: a chain of n `concat` calls runs in O(n) instead
+/// of O(n^2). Each stream runs in its own forked `AsyncScope`, closed before
+/// the next one opens; the last stream's scope is left to the parent scope.
+fn[A, E] stream_concat_parts(parts : Array[Stream[A, E]]) -> Stream[A, E] {
+  let open_fn = async fn(
+    scope : @Async.AsyncScope,
+    group : @async.TaskGroup,
+  ) -> Pull[A, E] {
+    let leaves = stream_concat_leaves(parts)
+    if leaves.is_empty() {
+      return Pull::empty()
+    }
+    let index : Ref[Int32] = { val: 0, }
+    let current_scope = match scope.fork() {
       Ok(c) => c
       Err(msg) =>
         return Pull::halt(@Concurrent.Cause::interrupt(UserRequested(msg)))
     }
-    let first_pull = self.to_pull(first_scope, group)
-    let second_pull : Ref[Pull[A, E]?] = { val: None, }
-    let on_first : Ref[Bool] = { val: true, }
+    let current_scope : Ref[@Async.AsyncScope] = { val: current_scope, }
+    let current : Ref[Pull[A, E]] = {
+      val: leaves[0].to_pull(current_scope.val, group),
+    }
     let done : Ref[Bool] = { val: false, }
     Pull::new(() => {
       if done.val {
         return End
       }
       for ;; {
-        if on_first.val {
-          match first_pull.next() {
-            Emit(chunk) => if !chunk.is_empty() { return Emit(chunk) }
-            End => {
-              on_first.val = false
-              ignore(first_scope.close_sequential(Succeeded, 5000))
-              match scope.fork() {
-                Ok(second_scope) =>
-                  second_pull.val = Some(other.to_pull(second_scope, group))
-                Err(msg) => {
-                  done.val = true
-                  return Halt(@Concurrent.Cause::interrupt(UserRequested(msg)))
-                }
-              }
-            }
-            Halt(cause) => {
-              done.val = true
-              ignore(
-                first_scope.close_sequential(cause_to_exit_status(cause), 5000),
-              )
-              return Halt(cause)
-            }
-          }
-        } else {
-          match second_pull.val {
-            Some(sp) =>
-              match sp.next() {
-                Emit(chunk) => if !chunk.is_empty() { return Emit(chunk) }
-                End => {
-                  done.val = true
-                  return End
-                }
-                Halt(cause) => {
-                  if !is_cancelled_pull(cause) {
-                    done.val = true
-                  }
-                  return Halt(cause)
-                }
-              }
-            None => {
+        let last = index.val == leaves.length() - 1
+        match current.val.next() {
+          Emit(chunk) => if !chunk.is_empty() { return Emit(chunk) }
+          End => {
+            if last {
               done.val = true
               return End
             }
+            ignore(current_scope.val.close_sequential(Succeeded, 5000))
+            index.val += 1
+            match scope.fork() {
+              Ok(next_scope) => {
+                current_scope.val = next_scope
+                current.val = leaves[index.val].to_pull(next_scope, group)
+              }
+              Err(msg) => {
+                done.val = true
+                return Halt(@Concurrent.Cause::interrupt(UserRequested(msg)))
+              }
+            }
+          }
+          Halt(cause) => {
+            if last {
+              if !is_cancelled_pull(cause) {
+                done.val = true
+              }
+              return Halt(cause)
+            }
+            done.val = true
+            ignore(
+              current_scope.val.close_sequential(
+                cause_to_exit_status(cause),
+                5000,
+              ),
+            )
+            return Halt(cause)
           }
         }
       }
     })
-  })
+  }
+  { open_fn, concat_parts: parts, }
+}
+
+///|
+/// Concatenate `self` followed by `other`. The forked `AsyncScope` of `self` is
+/// closed immediately before opening `other`.
+///
+/// Nested concatenations are flattened: `a.concat(b).concat(c)` runs like
+/// `Stream::concat_all([a, b, c])`, so building a stream from many `concat`
+/// (or `append`/`prepend`) calls costs O(1) per pulled chunk rather than one
+/// step per nesting level.
+pub fn[A, E] Stream::concat(
+  self : Stream[A, E],
+  other : Stream[A, E],
+) -> Stream[A, E] {
+  stream_concat_parts([self, other])
+}
+
+///|
+/// Run `streams` one after another (Effect 3's `Stream.concatAll`; Effect 4
+/// spells it as a fold of `Stream.concat`). Each stream opens in its own
+/// forked `AsyncScope` only after the previous one ended, and that scope is
+/// closed before the next stream opens; a failure stops the concatenation.
+/// Runs in linear time in the number of streams, nested concatenations
+/// included, and an empty view gives an empty stream.
+pub fn[A, E] Stream::concat_all(
+  streams : ArrayView[Stream[A, E]],
+) -> Stream[A, E] {
+  stream_concat_parts(streams.to_owned())
 }
 
 ///|

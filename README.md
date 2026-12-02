@@ -24,6 +24,19 @@ fn main {
 
 Run it with `moon run examples/hello`. The workbench is the place to read fibers, streams, and the HTTP and CLI packages together.
 
+## Guides
+
+- [Getting started](docs/guides/getting-started.mbt.md)
+- [Structured concurrency and cancellation](docs/guides/structured-concurrency.mbt.md)
+- [Errors: Outcome, Cause and Exit](docs/guides/errors.mbt.md)
+- [Streams](docs/guides/streams.mbt.md)
+- [Building an HTTP service](docs/guides/http-service.mbt.md) (walkthrough of `examples/todo`)
+- [Testing with TestClock and TestHarness](docs/guides/testing.mbt.md)
+- [Production checklist](docs/guides/production-checklist.mbt.md)
+- [Performance](docs/PERFORMANCE.md)
+
+The guide snippets are compiled and tested by `moon test` (`docs/guides` package).
+
 ## Packages
 
 The sync core is `Concurrent`, `Data`, `Config`, `Stm`, and `Schema`; none of them import `moonbitlang/core/async`. `Async` is the package that waits, and `Schedule` drives retries and repeats on top of it. `Stream`, `State`, `Persistence`, `Layer`, and `Resilience` build on those. Platform IO, HTTP, CLI, and observability are separate packages so a native program does not import them by accident.

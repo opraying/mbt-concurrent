@@ -30,7 +30,7 @@ fi
 SDK="concurrent-${VERSION}"
 tar -xzf "${TARBALL}" -C "${WORK}"
 
-for excluded in examples tests scripts node_modules flake.nix flake.lock .zed .envrc .mooncakes; do
+for excluded in examples docs tests scripts node_modules flake.nix flake.lock .zed .envrc .mooncakes; do
   if [[ -e "${WORK}/${SDK}/${excluded}" ]]; then
     echo "error: packed SDK contains excluded path '${excluded}'" >&2
     exit 1
@@ -234,7 +234,13 @@ async fn main {
     _ => false
   }
   let (sock_a, sock_b) = @Net.Socket::pair()
-  let net_ok = sock_a.write_string("ok").is_success() &&
+  let ws_codec_ok = @Net.WebSocketHandshake::accept_key(
+      "dGhlIHNhbXBsZSBub25jZQ==",
+    ) ==
+    "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" &&
+    @Net.WebSocketFrame::new(Text, b"hi").encode() == b"\x81\x02hi"
+  let net_ok = ws_codec_ok &&
+    sock_a.write_string("ok").is_success() &&
     sock_a.end().is_success() &&
     sock_b.read_string() == @Concurrent.Outcome::Success(Some("ok"))
   sock_a.close()

@@ -158,7 +158,7 @@ test "tool_json_schema and registration of non-object parameter schemas" {
   inspect(
     @Mcp.tool_json_schema(add_args_schema()).stringify(),
     content=(
-      #|{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"required":["a","b"],"additionalProperties":false}
+      #|{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"required":["a","b"],"additionalProperties":true}
     ),
   )
   let rejected = try {

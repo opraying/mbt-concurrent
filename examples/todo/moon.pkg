@@ -1,0 +1,39 @@
+// Reference "todo" JSON CRUD service: HttpApi + Schema endpoints, Layer wiring,
+// env Config, file-system KeyValueStore, Observe logging/metrics, optional OTLP
+// tracing, Rpc over HTTP, Cli subcommands and graceful shutdown (native target).
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/aqueue",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Cli",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/HttpApi",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Otlp",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Rpc",
+  "opraying/concurrent/Schema",
+}
+
+// Used only by the native-only todo_e2e_test.mbt.
+#cfg(target="native")
+import {
+  "moonbitlang/core/encoding/utf8",
+  "opraying/concurrent/Stream",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+    "moonbitlang/core/async/aqueue",
+  ],
+  targets: { "todo_e2e_test.mbt": [ "native" ] },
+)

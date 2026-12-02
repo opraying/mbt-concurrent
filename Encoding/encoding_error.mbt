@@ -1,13 +1,13 @@
 /// - **Overlay**: builder-values — Unified `EncodingError` suberror and shared error helpers for `opraying/concurrent/Encoding`.
 
 ///|
-/// Default nesting bound for the recursive-descent document parsers
-/// (`Json5`, `Jsonc`, `Toml`, `Yaml`) and their `max_depth` parameter.
-/// Input nested deeper fails with an `EncodingError` instead of exhausting the
-/// stack. It is lower than Effect's 1000 because these parsers recurse once
-/// per level and must stay within the default stack of every target (a cold,
-/// unoptimised wasm stack overflows on block YAML at about 500 levels).
-pub const ENCODING_DEFAULT_MAX_DEPTH : Int32 = 256
+/// Default nesting bound of the document parsers (`Json5`, `Jsonc`,
+/// `Toml`, `Yaml`, `JsonArray`, NDJSON and SSE JSON) and their
+/// `max_depth` parameter: 1000, as in Effect. Input nested deeper fails with
+/// an `EncodingError`. The `Yaml`, `Json5` and `Toml` parsers keep nesting
+/// on an explicit stack, so even a much larger `max_depth` cannot exhaust
+/// the native stack.
+pub const ENCODING_DEFAULT_MAX_DEPTH : Int32 = 1000
 
 ///|
 /// Phase in which an encoding or decoding failure occurred.

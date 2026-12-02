@@ -19,8 +19,8 @@ test "SemVerRange partial versions and X-ranges follow node-semver desugaring" {
     ("1.x", ["1.0.0", "1.5.3"], ["2.0.0", "0.1.0"]),
     ("1.2.*", ["1.2.0", "1.2.99"], ["1.3.0", "1.1.9"]),
     ("1.X.x", ["1.0.0", "1.99.0"], ["2.0.0"]),
-    // `x` is the same as `*` (SemVerRange::any), which keeps matching pre-releases
-    ("x", ["0.0.0", "99.0.0", "1.0.0-rc.1"], []),
+    // `x` is the same as `*` (SemVerRange::any), which matches no pre-release
+    ("x", ["0.0.0", "99.0.0"], ["1.0.0-rc.1"]),
     (">=1.2", ["1.2.0", "5.0.0"], ["1.1.9", "1.2.0-beta"]),
     (">1.2", ["1.3.0"], ["1.2.9", "1.2.0"]),
     ("<1.2", ["1.1.9", "0.0.1"], ["1.2.0", "1.2.0-alpha"]),

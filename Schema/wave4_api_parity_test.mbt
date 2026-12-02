@@ -189,9 +189,11 @@ test "Schema::to_type and Schema::to_encoded separate decoded and encoded sides"
   )
   assert_eq(enc.decode_option(Json::number(42.0)), None)
 
-  // Pre-transformation encoded checks are preserved on to_encoded
+  // Pre-transformation encoded checks are preserved on to_encoded, through
+  // the exported JSON Schema: code-point bounds as is, a UTF-16 length bound
+  // of n as the code-point bound ceil(n / 2)
   let min3 = @Schema.Schema::string()
-    .check(@Schema.is_min_length(3))
+    .check(@Schema.is_min_code_points(3))
     .transform(decode=s => s.length(), encode=_ => "abc")
   let min3_enc = min3.to_encoded()
   assert_eq(
@@ -199,6 +201,14 @@ test "Schema::to_type and Schema::to_encoded separate decoded and encoded sides"
     Some(Json::string("abc")),
   )
   assert_eq(min3_enc.decode_option(Json::string("ab")), None)
+  let min4_units_enc = @Schema.Schema::string()
+    .check(@Schema.is_min_length(4))
+    .to_encoded()
+  assert_eq(
+    min4_units_enc.decode_option(Json::string("ab")),
+    Some(Json::string("ab")),
+  )
+  assert_eq(min4_units_enc.decode_option(Json::string("a")), None)
 }
 
 ///|

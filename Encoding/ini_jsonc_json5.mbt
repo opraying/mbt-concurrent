@@ -466,14 +466,18 @@ fn jsonc_strip(
 
 ///|
 /// Parse a JSONC document supporting `//` line comments, `/* */` block comments,
-/// optional leading BOM, and optional trailing commas.
+/// and an optional leading BOM.
 ///
-/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 256) bounds the nesting
-/// of arrays and objects; deeper input fails with an `EncodingError` instead
-/// of exhausting the stack.
+/// Trailing commas (`[1,]`, `{"a": 1,}`) are rejected by default, as in
+/// Effect's `Jsonc.parse`; `allow_trailing_commas=true` accepts them (the
+/// VS Code / `tsconfig.json` dialect).
+///
+/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 1000, as in Effect)
+/// bounds the nesting of arrays and objects; deeper input fails with an
+/// `EncodingError`.
 pub fn Jsonc::parse(
   input : StringView,
-  allow_trailing_commas~ : Bool = true,
+  allow_trailing_commas~ : Bool = false,
   max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
 ) -> @json.Json raise EncodingError {
   let clean = jsonc_strip(input, allow_trailing_commas, max_depth)
@@ -862,146 +866,219 @@ fn Json5Parser::parse_number(
 }
 
 ///|
+/// An open array or object on `Json5Parser::parse_value`'s explicit stack:
+/// the partially built container and, for an object, the key whose value is
+/// being parsed.
+priv enum Json5Frame {
+  Json5ArrayFrame(Array[@json.Json])
+  Json5ObjectFrame(Map[String, @json.Json], String)
+}
+
+///|
+/// Enter a `[` or `{` container: enforce `max_depth` and consume the opener.
+fn Json5Parser::open_container(self : Json5Parser) -> Unit raise EncodingError {
+  self.depth += 1
+  if self.depth > self.max_depth {
+    raise self.err("Maximum JSON5 nesting depth of \{self.max_depth} exceeded")
+  }
+  self.pos += 1
+}
+
+///|
+/// Head of the array element loop: `true` when an element follows, `false`
+/// once the closing `]` has been consumed.
+fn Json5Parser::array_next(self : Json5Parser) -> Bool raise EncodingError {
+  self.skip_ws_and_comments()
+  if self.pos >= self.len {
+    raise self.err("Unterminated JSON5 array")
+  }
+  if self.chars[self.pos] == ']' {
+    self.pos += 1
+    return false
+  }
+  true
+}
+
+///|
+/// After an array element: `true` when another element follows, `false` once
+/// the closing `]` (possibly after a trailing comma) has been consumed.
+fn Json5Parser::array_after_item(
+  self : Json5Parser,
+) -> Bool raise EncodingError {
+  self.skip_ws_and_comments()
+  if self.pos >= self.len {
+    raise self.err("Unterminated JSON5 array")
+  }
+  if self.chars[self.pos] == ',' {
+    self.pos += 1
+    self.skip_ws_and_comments()
+    if self.pos < self.len && self.chars[self.pos] == ']' {
+      self.pos += 1
+      return false
+    }
+    self.array_next()
+  } else if self.chars[self.pos] == ']' {
+    self.pos += 1
+    false
+  } else {
+    raise self.err("Expected ',' or ']' in JSON5 array")
+  }
+}
+
+///|
+/// Head of the object member loop: the member's key once its `:` has been
+/// consumed, or `None` once the closing `}` has been consumed.
+fn Json5Parser::object_next(self : Json5Parser) -> String? raise EncodingError {
+  self.skip_ws_and_comments()
+  if self.pos >= self.len {
+    raise self.err("Unterminated JSON5 object")
+  }
+  if self.chars[self.pos] == '}' {
+    self.pos += 1
+    return None
+  }
+  let key = if self.chars[self.pos] == '"' || self.chars[self.pos] == '\'' {
+    self.parse_string()
+  } else {
+    self.parse_identifier()
+  }
+  self.skip_ws_and_comments()
+  if self.pos >= self.len || self.chars[self.pos] != ':' {
+    raise self.err("Expected ':' after object key '\{key}'")
+  }
+  self.pos += 1
+  Some(key)
+}
+
+///|
+/// After an object member: the next member's key, or `None` once the closing
+/// `}` (possibly after a trailing comma) has been consumed.
+fn Json5Parser::object_after_member(
+  self : Json5Parser,
+) -> String? raise EncodingError {
+  self.skip_ws_and_comments()
+  if self.pos >= self.len {
+    raise self.err("Unterminated JSON5 object")
+  }
+  if self.chars[self.pos] == ',' {
+    self.pos += 1
+    self.skip_ws_and_comments()
+    if self.pos < self.len && self.chars[self.pos] == '}' {
+      self.pos += 1
+      return None
+    }
+    self.object_next()
+  } else if self.chars[self.pos] == '}' {
+    self.pos += 1
+    None
+  } else {
+    raise self.err("Expected ',' or '}' in JSON5 object")
+  }
+}
+
+///|
+/// Parse one JSON5 value. Arrays and objects are parsed with an explicit stack
+/// of open containers, so native stack use does not grow with the nesting
+/// depth of the input.
 fn Json5Parser::parse_value(
   self : Json5Parser,
 ) -> @json.Json raise EncodingError {
-  self.skip_ws_and_comments()
-  if self.pos >= self.len {
-    raise self.err("Unexpected end of JSON5 input")
-  }
-  let ch = self.chars[self.pos]
-  if ch == '{' {
-    self.parse_object()
-  } else if ch == '[' {
-    self.parse_array()
-  } else if ch == '"' || ch == '\'' {
-    @json.Json::string(self.parse_string())
-  } else if self.matches_word("true") {
-    self.pos += 4
-    @json.Json::boolean(true)
-  } else if self.matches_word("false") {
-    self.pos += 5
-    @json.Json::boolean(false)
-  } else if self.matches_word("null") {
-    self.pos += 4
-    @json.Json::null()
-  } else if ch == '+' ||
-    ch == '-' ||
-    ch == '.' ||
-    (ch >= '0' && ch <= '9') ||
-    self.matches_word("Infinity") ||
-    self.matches_word("NaN") {
-    self.parse_number()
-  } else {
-    raise self.err("Unexpected character '\{ch}' in JSON5 value")
-  }
-}
-
-///|
-fn Json5Parser::parse_object(
-  self : Json5Parser,
-) -> @json.Json raise EncodingError {
-  self.depth += 1
-  if self.depth > self.max_depth {
-    raise self.err("Maximum JSON5 nesting depth of \{self.max_depth} exceeded")
-  }
-  self.pos += 1 // skip '{'
-  let map : Map[String, @json.Json] = Map([])
-  self.skip_ws_and_comments()
-  if self.pos < self.len && self.chars[self.pos] == '}' {
-    self.pos += 1
-    self.depth -= 1
-    return @json.Json::object(map)
-  }
+  let stack : Array[Json5Frame] = []
   while true {
     self.skip_ws_and_comments()
     if self.pos >= self.len {
-      raise self.err("Unterminated JSON5 object")
+      raise self.err("Unexpected end of JSON5 input")
     }
-    if self.chars[self.pos] == '}' {
-      self.pos += 1
-      break
-    }
-    let key = if self.chars[self.pos] == '"' || self.chars[self.pos] == '\'' {
-      self.parse_string()
-    } else {
-      self.parse_identifier()
-    }
-    self.skip_ws_and_comments()
-    if self.pos >= self.len || self.chars[self.pos] != ':' {
-      raise self.err("Expected ':' after object key '\{key}'")
-    }
-    self.pos += 1
-    let val = self.parse_value()
-    map.set(key, val)
-    self.skip_ws_and_comments()
-    if self.pos >= self.len {
-      raise self.err("Unterminated JSON5 object")
-    }
-    if self.chars[self.pos] == ',' {
-      self.pos += 1
+    let ch = self.chars[self.pos]
+    let mut value = if ch == '{' {
+      self.open_container()
+      let map : Map[String, @json.Json] = Map([])
       self.skip_ws_and_comments()
       if self.pos < self.len && self.chars[self.pos] == '}' {
         self.pos += 1
-        break
+        self.depth -= 1
+        @json.Json::object(map)
+      } else {
+        match self.object_next() {
+          Some(key) => {
+            stack.push(Json5ObjectFrame(map, key))
+            continue
+          }
+          None => {
+            self.depth -= 1
+            @json.Json::object(map)
+          }
+        }
       }
-    } else if self.chars[self.pos] == '}' {
-      self.pos += 1
-      break
-    } else {
-      raise self.err("Expected ',' or '}' in JSON5 object")
-    }
-  }
-  self.depth -= 1
-  @json.Json::object(map)
-}
-
-///|
-fn Json5Parser::parse_array(
-  self : Json5Parser,
-) -> @json.Json raise EncodingError {
-  self.depth += 1
-  if self.depth > self.max_depth {
-    raise self.err("Maximum JSON5 nesting depth of \{self.max_depth} exceeded")
-  }
-  self.pos += 1 // skip '['
-  let arr : Array[@json.Json] = []
-  self.skip_ws_and_comments()
-  if self.pos < self.len && self.chars[self.pos] == ']' {
-    self.pos += 1
-    self.depth -= 1
-    return @json.Json::array(arr)
-  }
-  while true {
-    self.skip_ws_and_comments()
-    if self.pos >= self.len {
-      raise self.err("Unterminated JSON5 array")
-    }
-    if self.chars[self.pos] == ']' {
-      self.pos += 1
-      break
-    }
-    arr.push(self.parse_value())
-    self.skip_ws_and_comments()
-    if self.pos >= self.len {
-      raise self.err("Unterminated JSON5 array")
-    }
-    if self.chars[self.pos] == ',' {
-      self.pos += 1
+    } else if ch == '[' {
+      self.open_container()
+      let arr : Array[@json.Json] = []
       self.skip_ws_and_comments()
       if self.pos < self.len && self.chars[self.pos] == ']' {
         self.pos += 1
-        break
+        self.depth -= 1
+        @json.Json::array(arr)
+      } else if self.array_next() {
+        stack.push(Json5ArrayFrame(arr))
+        continue
+      } else {
+        self.depth -= 1
+        @json.Json::array(arr)
       }
-    } else if self.chars[self.pos] == ']' {
-      self.pos += 1
-      break
+    } else if ch == '"' || ch == '\'' {
+      @json.Json::string(self.parse_string())
+    } else if self.matches_word("true") {
+      self.pos += 4
+      @json.Json::boolean(true)
+    } else if self.matches_word("false") {
+      self.pos += 5
+      @json.Json::boolean(false)
+    } else if self.matches_word("null") {
+      self.pos += 4
+      @json.Json::null()
+    } else if ch == '+' ||
+      ch == '-' ||
+      ch == '.' ||
+      (ch >= '0' && ch <= '9') ||
+      self.matches_word("Infinity") ||
+      self.matches_word("NaN") {
+      self.parse_number()
     } else {
-      raise self.err("Expected ',' or ']' in JSON5 array")
+      raise self.err("Unexpected character '\{ch}' in JSON5 value")
+    }
+    // Attach the finished value to the innermost open container, closing
+    // every container that ends right after it.
+    while true {
+      guard stack.last() is Some(top) else { return value }
+      match top {
+        Json5ArrayFrame(arr) => {
+          arr.push(value)
+          if self.array_after_item() {
+            break
+          }
+          stack.pop() |> ignore
+          self.depth -= 1
+          value = @json.Json::array(arr)
+        }
+        Json5ObjectFrame(map, key) => {
+          map.set(key, value)
+          match self.object_after_member() {
+            Some(next_key) => {
+              stack[stack.length() - 1] = Json5ObjectFrame(map, next_key)
+              break
+            }
+            None => {
+              stack.pop() |> ignore
+              self.depth -= 1
+              value = @json.Json::object(map)
+            }
+          }
+        }
+      }
     }
   }
-  self.depth -= 1
-  @json.Json::array(arr)
+  // Unreachable: the loop only ends by returning the top-level value.
+  raise self.err("Internal JSON5 parser error")
 }
 
 ///|
@@ -1009,9 +1086,10 @@ fn Json5Parser::parse_array(
 /// single-quoted strings, hex and leading/trailing-dot numbers, `Infinity`, `NaN`)
 /// into `@json.Json`.
 ///
-/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`, 256) bounds the nesting
-/// of arrays and objects; deeper input fails with an `EncodingError` instead
-/// of exhausting the stack.
+/// `max_depth` (default `ENCODING_DEFAULT_MAX_DEPTH`) bounds the nesting of
+/// arrays and objects; deeper input fails with an `EncodingError`. Nesting is
+/// parsed with an explicit stack, so no input depth or `max_depth` can
+/// exhaust the native stack.
 pub fn Json5::parse(
   input : StringView,
   max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,

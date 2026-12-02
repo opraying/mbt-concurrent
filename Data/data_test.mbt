@@ -452,7 +452,11 @@ test "SemVerRange caret, tilde, comparators, AND/OR unions, and formatting" {
 
   // any & exact
   assert_true(@Data.SemVerRange::any().matches(v123))
-  assert_true(@Data.SemVerRange::any().matches(v200_pre))
+  // node-semver pre-release rule: `*` matches no pre-release unless asked to
+  assert_false(@Data.SemVerRange::any().matches(v200_pre))
+  assert_true(
+    @Data.SemVerRange::any().matches(v200_pre, include_prerelease=true),
+  )
   let ex = @Data.SemVerRange::exact(v123)
   assert_true(ex.matches(v123))
   assert_true(ex.matches(@Data.SemVer::parse("1.2.3+meta").unwrap()))
@@ -495,7 +499,8 @@ test "SemVerRange caret, tilde, comparators, AND/OR unions, and formatting" {
 
   let r_star = @Data.SemVerRange::parse("*").unwrap()
   assert_eq(r_star, @Data.SemVerRange::any())
-  assert_eq(@Data.SemVerRange::parse(""), None)
+  // An empty range reads as `*`, as in Effect.
+  assert_eq(@Data.SemVerRange::parse(""), Some(@Data.SemVerRange::any()))
   assert_eq(@Data.SemVerRange::parse("^1.0.0 || "), None)
   assert_eq(@Data.SemVerRange::parse(">="), None)
 }

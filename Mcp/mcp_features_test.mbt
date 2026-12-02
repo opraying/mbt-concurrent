@@ -251,7 +251,7 @@ async test "sampling, roots, elicitation and ping from server to client" {
         seen.push("elicit:\{message}")
         assert_eq(
           requested_schema.stringify(),
-          "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"],\"additionalProperties\":false}",
+          "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"],\"additionalProperties\":true}",
         )
         ElicitAccept(Some(Json::object({ "name": Json::string("Ada") })))
       },

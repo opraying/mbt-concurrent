@@ -13141,7 +13141,7 @@
     "effect": "toJsonSchemaDocument",
     "status": "same",
     "ours": "@Schema.Schema::to_json_schema_document",
-    "sig": "fn[A] Schema::to_json_schema_document(Self[A]) -> JsonSchemaDocument"
+    "sig": "fn[A] Schema::to_json_schema_document(Self[A], on_excess_property? : OnExcessProperty) -> JsonSchemaDocument"
    },
    {
     "effect": "toCodecJson",
@@ -15276,19 +15276,19 @@
     "effect": "matches",
     "status": "same",
     "ours": "@Data.SemVerRange::matches",
-    "sig": "fn SemVerRange::matches(Self, SemVer) -> Bool"
+    "sig": "fn SemVerRange::matches(Self, SemVer, include_prerelease? : Bool) -> Bool"
    },
    {
     "effect": "maxSatisfying",
     "status": "same",
     "ours": "@Data.SemVerRange::max_satisfying",
-    "sig": "fn SemVerRange::max_satisfying(Self, ArrayView[SemVer]) -> SemVer?"
+    "sig": "fn SemVerRange::max_satisfying(Self, ArrayView[SemVer], include_prerelease? : Bool) -> SemVer?"
    },
    {
     "effect": "minSatisfying",
     "status": "same",
     "ours": "@Data.SemVerRange::min_satisfying",
-    "sig": "fn SemVerRange::min_satisfying(Self, ArrayView[SemVer]) -> SemVer?"
+    "sig": "fn SemVerRange::min_satisfying(Self, ArrayView[SemVer], include_prerelease? : Bool) -> SemVer?"
    }
   ],
   "oursOnly": [],
@@ -17302,6 +17302,7 @@
    "@Stream.Stream::compress_deflate",
    "@Stream.Stream::compress_gzip",
    "@Stream.Stream::compress_zlib",
+   "@Stream.Stream::concat_all",
    "@Stream.Stream::decode_schema",
    "@Stream.Stream::decompress_deflate",
    "@Stream.Stream::decompress_gzip",
@@ -19544,6 +19545,7 @@
    "@Stream.Stream::compress_gzip",
    "@Stream.Stream::compress_zlib",
    "@Stream.Stream::concat",
+   "@Stream.Stream::concat_all",
    "@Stream.Stream::cross",
    "@Stream.Stream::cross_with",
    "@Stream.Stream::debounce",
@@ -23283,8 +23285,10 @@
    }
   ],
   "oursOnly": [
+   "@Http.Url::fragment",
    "@Http.Url::host",
-   "@Http.Url::origin"
+   "@Http.Url::origin",
+   "@Http.Url::query"
   ],
   "count": {
    "same": 16
@@ -26156,13 +26160,13 @@
     "effect": "parse",
     "status": "same",
     "ours": "@Encoding.Yaml::parse",
-    "sig": "fn Yaml::parse(StringView, max_depth? : Int32) -> @json.Json raise EncodingError"
+    "sig": "fn Yaml::parse(StringView, max_depth? : Int32, max_alias_expansion? : Int32) -> @json.Json raise EncodingError"
    },
    {
     "effect": "parseAll",
     "status": "same",
     "ours": "@Encoding.Yaml::parse_all",
-    "sig": "fn Yaml::parse_all(StringView, max_depth? : Int32) -> Array[@json.Json] raise EncodingError"
+    "sig": "fn Yaml::parse_all(StringView, max_depth? : Int32, max_alias_expansion? : Int32) -> Array[@json.Json] raise EncodingError"
    },
    {
     "effect": "stringify",

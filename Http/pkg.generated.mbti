@@ -7,6 +7,7 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
   "opraying/concurrent/Observe",
   "opraying/concurrent/Platform",
   "opraying/concurrent/Resilience",
@@ -17,6 +18,12 @@ import {
 }
 
 // Values
+pub fn domain_to_ascii(String) -> String?
+
+pub fn punycode_decode(String) -> String?
+
+pub fn punycode_encode(String) -> String?
+
 pub async fn run_app(async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError] noraise
 
 // Errors
@@ -567,6 +574,7 @@ pub fn HttpRouter::trace(Self, String, async (HttpServerRequest) -> @Concurrent.
 #alias(middleware)
 #alias(use_)
 pub fn HttpRouter::use_middleware(Self, HttpMiddleware) -> Self
+pub fn HttpRouter::websocket(Self, String, async (@Net.WebSocketConn, HttpServerRequest) -> Unit, protocols? : ArrayView[String], check_origin? : (String?) -> Bool, options? : @Net.WebSocketOptions) -> Self
 
 pub struct HttpServer {
   // private fields
@@ -613,6 +621,7 @@ pub struct HttpServerRequest {
 pub async fn HttpServerRequest::bytes(Self) -> @Concurrent.Outcome[Bytes, HttpServerError] noraise
 pub fn HttpServerRequest::cookies(Self) -> Map[String, String]
 pub fn HttpServerRequest::from_client_request(HttpClientRequest, remote_address? : String) -> Self raise UrlError
+pub fn HttpServerRequest::is_websocket_upgrade(Self) -> Bool
 pub async fn HttpServerRequest::json(Self) -> @Concurrent.Outcome[@json.Json, HttpServerError] noraise
 pub fn HttpServerRequest::make(HttpMethod, String, headers? : Headers, body? : HttpBody, remote_address? : String) -> Self
 pub fn HttpServerRequest::modify(Self, url? : String, headers? : Headers, remote_address? : String, params? : Map[String, String]) -> Self
@@ -633,6 +642,7 @@ pub fn HttpServerRequest::stream(Self) -> @Stream.Stream[Bytes, HttpServerError]
 pub async fn HttpServerRequest::text(Self) -> @Concurrent.Outcome[String, HttpServerError] noraise
 pub fn HttpServerRequest::to_client_request(Self, origin? : String) -> HttpClientRequest
 pub fn HttpServerRequest::to_url(Self) -> Url?
+pub async fn HttpServerRequest::upgrade(Self, protocols? : ArrayView[String], check_origin? : (String?) -> Bool, headers? : ArrayView[(String, String)], options? : @Net.WebSocketOptions) -> @Concurrent.Outcome[@Net.WebSocketConn, HttpServerError] noraise
 pub fn HttpServerRequest::upgrade_channel(Self) -> @Concurrent.Outcome[@Stream.Channel[Bytes, Bytes, HttpServerError, HttpServerError, Unit, Unit], HttpServerError]
 #alias(search_params)
 pub fn HttpServerRequest::url_params(Self) -> UrlParams
@@ -938,13 +948,16 @@ pub struct Url {
   pathname : String
   search : String
   hash : String
+  // private fields
 }
+pub fn Url::fragment(Self) -> String?
 pub fn Url::from_string(String, base? : Self) -> Self raise UrlError
 pub fn Url::host(Self) -> String
 pub fn Url::make(String, params? : UrlParams, hash? : String, base? : Self) -> Self raise UrlError
 pub fn Url::modify_url_params(Self, (UrlParams) -> UrlParams) -> Self
 pub fn Url::mutate(Self, (Self) -> Self) -> Self
 pub fn Url::origin(Self) -> String
+pub fn Url::query(Self) -> String?
 pub fn Url::set_hash(Self, String) -> Self
 pub fn Url::set_host(Self, String) -> Self raise UrlError
 pub fn Url::set_hostname(Self, String) -> Self

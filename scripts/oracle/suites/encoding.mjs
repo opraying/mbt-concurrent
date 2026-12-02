@@ -77,7 +77,14 @@ export const suite = {
       "bools: [yes, no, on, off, True, FALSE]\n", "date: 2024-01-15\n", "quoted: '123'\n", "a: b: c\n", "- [1, [2, [3]]]\n",
       "{a: 1, b: {c: [d]}}\n", "key with spaces: v\n", "\"quoted key\": 1\n", "multi: \"a\n  b\"\n", "a:\n- 1\n- 2\n",
       "inf: .inf\nnan: .nan\nneg: -.inf\n", "s: 'it''s'\n", "tab:\t1\n", "a: [1, 2\n", "a: 1\na: 2\n", "? complex\n: value\n",
-      "---\na: 1\n", "a: 1 # comment\n", "list:\n  -\n    a: 1\n", "x: !!str 123\n", "big: 12345678901234567890\n"
+      "---\na: 1\n", "a: 1 # comment\n", "list:\n  -\n    a: 1\n", "x: !!str 123\n", "big: 12345678901234567890\n",
+      // multi-line quoted scalars
+      "k: \"a\n\n  b\n\n\n  c\"", "k: \"a\\\n   b\"", "k: \"a  \n   b  \"", "k: 'a\n  b''c\n\n  d'", "- \"x\n  y\"\n- z",
+      "\"top\n line\"", "\"top\nline\"", "k: \"a\nb\"", "k: \"a\n  b\" # c\nz: 1", "k: \"a # x\n  b\"", "k: \"a\n  b",
+      "k: \"a\\tb\n  \\tc\"", "- 'p\n  q'\n",
+      // compact nested sequences, aliases and merges
+      "- - a\n  - b\n", "-   - a\n    - b\n", "- - a\n  b: 1\n", "a: &x [1, 2]\nb: *x\nc: [*x, *x]\n",
+      "base: &b\n  x: 1\nderived:\n  <<: *b\n  y: 2\n"
     ]
     for (const doc of yamlDocs) add("yaml.parse", JSON.stringify(doc), doc, res(Yaml.parse(doc)))
     for (const doc of ["a: 1\n---\nb: 2\n", "---\n- x\n...\n---\ny\n", "", "a: 1\n"]) {

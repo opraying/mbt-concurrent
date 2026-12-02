@@ -116,6 +116,13 @@ priv enum CheckMeta {
   Integral
   Unique
   Pattern(String)
+  /// At least this many Unicode code points (JSON Schema's `minLength` unit;
+  /// `MinLength` counts UTF-16 code units).
+  MinCodePoints(Int32)
+  /// At most this many Unicode code points (JSON Schema's `maxLength` unit).
+  MaxCodePoints(Int32)
+  /// A finite number (no `NaN` or infinity).
+  Finite
 }
 
 ///|
