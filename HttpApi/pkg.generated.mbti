@@ -539,7 +539,7 @@ pub fn[A] HttpApiSchema::schema(Self[A]) -> @Schema.Schema[A]
 pub fn[A] HttpApiSchema::status(Self[A], Int32) -> Self[A]
 pub fn[A] HttpApiSchema::status_schema(@Schema.Schema[A], Int32) -> Self[A]
 pub fn HttpApiSchema::stream_failure_event() -> String
-pub fn[A] HttpApiSchema::to_json_schema_document(Self[A]) -> @Schema.JsonSchemaDocument
+pub fn[A] HttpApiSchema::to_json_schema_document(Self[A], on_excess_property? : @Schema.OnExcessProperty) -> @Schema.JsonSchemaDocument
 pub fn[A] HttpApiSchema::upgrade_protocol(Self[A]) -> String?
 pub fn[A] HttpApiSchema::with_headers(Self[A], @Schema.Schema[Map[String, String]]) -> Self[A]
 pub fn[A, H] HttpApiSchema::with_headers_value(A, H) -> WithHeaders[A, H]

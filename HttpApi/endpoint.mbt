@@ -810,17 +810,23 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::to_spec(
     has_headers: self.has_headers,
     has_payload: self.has_payload,
     path_schema: if self.has_path {
-      Some(self.path_schema.to_json_schema_document())
+      Some(self.path_schema.to_json_schema_document(on_excess_property=Reject))
     } else {
       None
     },
     url_params_schema: if self.has_url_params {
-      Some(self.url_params_schema.to_json_schema_document())
+      Some(
+        self.url_params_schema.to_json_schema_document(
+          on_excess_property=Reject,
+        ),
+      )
     } else {
       None
     },
     headers_schema: if self.has_headers {
-      Some(self.headers_schema.to_json_schema_document())
+      Some(
+        self.headers_schema.to_json_schema_document(on_excess_property=Reject),
+      )
     } else {
       None
     },

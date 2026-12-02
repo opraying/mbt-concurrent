@@ -29,7 +29,7 @@ pub fn[A] ErasedPayloadSpec::from_api_schema(
   let ann = api_schema.schema().annotations()
   {
     encoding: api_schema.get_payload_encoding(),
-    json_schema: api_schema.to_json_schema_document(),
+    json_schema: api_schema.to_json_schema_document(on_excess_property=Reject),
     identifier: ann.identifier,
     description: match api_schema.description() {
       Some(d) => Some(d)
@@ -58,7 +58,7 @@ pub fn[A] ErasedResponseSpec::from_api_schema(
   {
     status,
     encoding: api_schema.get_response_encoding(),
-    json_schema: api_schema.to_json_schema_document(),
+    json_schema: api_schema.to_json_schema_document(on_excess_property=Reject),
     identifier: ann.identifier,
     description: desc,
     is_no_content: api_schema.is_no_content(),

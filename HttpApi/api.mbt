@@ -350,7 +350,7 @@ pub fn[A] HttpApi::add_schema(
   schema : @Schema.Schema[A],
 ) -> HttpApi {
   let extra = self.annotations.additional_schemas.copy()
-  extra[name] = schema.to_json_schema()
+  extra[name] = schema.to_json_schema(on_excess_property=Reject)
   { ..self, annotations: { ..self.annotations, additional_schemas: extra, }, }
 }
 

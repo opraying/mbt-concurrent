@@ -507,7 +507,9 @@ pub fn[A] HttpApiSchema::with_headers(
   {
     ..self,
     headers_schema: Some(headers),
-    headers_json_doc: Some(headers.to_json_schema_document()),
+    headers_json_doc: Some(
+      headers.to_json_schema_document(on_excess_property=Reject),
+    ),
   }
 }
 
@@ -520,7 +522,7 @@ pub fn[A, H] HttpApiSchema::with_typed_headers(
   self : HttpApiSchema[A],
   headers : @Schema.Schema[H],
 ) -> HttpApiSchema[WithHeaders[A, H]] {
-  let inner_doc = self.schema.to_json_schema_document()
+  let inner_doc = self.schema.to_json_schema_document(on_excess_property=Reject)
   let inner_schema = self.schema
   let inner_encode = self.encode_raw
   let inner_decode = self.decode_raw
@@ -572,7 +574,9 @@ pub fn[A, H] HttpApiSchema::with_typed_headers(
     status_code: self.status_code,
     encoding: self.encoding,
     headers_schema: None,
-    headers_json_doc: Some(headers.to_json_schema_document()),
+    headers_json_doc: Some(
+      headers.to_json_schema_document(on_excess_property=Reject),
+    ),
     description: self.description,
     is_no_content_flag: self.is_no_content_flag,
     encode_raw: wh => inner_encode(wh.body),
@@ -657,8 +661,8 @@ pub fn[A, B, H] HttpApiSchema::encode_to_with_headers(
   identifier? : String,
 ) -> HttpApiSchema[A] {
   let body_schema = body.schema
-  let body_doc = body_schema.to_json_schema_document()
-  let headers_doc = headers.to_json_schema_document()
+  let body_doc = body_schema.to_json_schema_document(on_excess_property=Reject)
+  let headers_doc = headers.to_json_schema_document(on_excess_property=Reject)
   let body_encode_raw = body.encode_raw
   let body_decode_raw = body.decode_raw
   let combined_schema : @Schema.Schema[A] = @Schema.Schema::declare_(
@@ -796,7 +800,9 @@ pub fn HttpApiSchema::rebuild_upgrade(
     status_code: Some(101),
     encoding: Empty,
     headers_schema: headers,
-    headers_json_doc: headers.map(h => h.to_json_schema_document()),
+    headers_json_doc: headers.map(h => {
+      h.to_json_schema_document(on_excess_property=Reject)
+    }),
     description: Some("Switching Protocols (\{protocol})"),
     is_no_content_flag: true,
     encode_raw: _u => Ok(@Http.HttpBody::empty()),
@@ -900,7 +906,7 @@ fn[A] HttpApiSchema::headers_json_schema_doc(
     Some(doc) => Some(doc)
     None =>
       match self.headers_schema {
-        Some(hs) => Some(hs.to_json_schema_document())
+        Some(hs) => Some(hs.to_json_schema_document(on_excess_property=Reject))
         None => None
       }
   }
@@ -995,11 +1001,15 @@ pub fn[A] HttpApiSchema::decode_response_parts(
 }
 
 ///|
-/// Export this schema as a Draft 2020-12 JSON Schema document.
+/// Export this schema as a Draft 2020-12 JSON Schema document. Struct
+/// objects default to `additionalProperties: false` (`on_excess_property`
+/// `Reject`), as Effect's OpenAPI generation exports them
+/// (`onExcessProperty: "error"`).
 pub fn[A] HttpApiSchema::to_json_schema_document(
   self : HttpApiSchema[A],
+  on_excess_property~ : @Schema.OnExcessProperty = Reject,
 ) -> @Schema.JsonSchemaDocument {
-  self.schema.to_json_schema_document()
+  self.schema.to_json_schema_document(on_excess_property~)
 }
 
 ///|
