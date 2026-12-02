@@ -180,7 +180,9 @@ async fn main {
   }
   let kv = @Persistence.KeyValueStore::memory()
   ignore(kv.set("k", "v"))
-  let kv_ok = kv.get("k") == @Concurrent.Outcome::Success(Some("v"))
+  let kv_ok = kv.get("k") == @Concurrent.Outcome::Success(Some("v")) &&
+    kv.compare_and_set("k", expected=Some("v"), new_value=Some("w")) ==
+    @Concurrent.Outcome::Success(true)
 
   // 8. Observe (MetricRegistry + Summary) + Layer (ManagedRuntime)
   let reg_tag : @Layer.ServiceTag[@Observe.MetricRegistry] = @Layer.ServiceTag::make(
