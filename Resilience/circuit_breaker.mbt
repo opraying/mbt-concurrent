@@ -19,6 +19,87 @@ fn[D : @Concurrent.ToDuration] to_duration_ms(duration : D) -> Int64 {
 }
 
 ///|
+/// Largest representable millisecond instant; open deadlines saturate here.
+const BREAKER_MAX_MS : Int64 = 9_223_372_036_854_775_807L
+
+///|
+/// Cap applied to a `Retry-After` hint when no `max_reset_timeout` is configured
+/// (one hour, Effect `CircuitBreaker.make`'s `maxOpenDuration` default).
+const BREAKER_DEFAULT_MAX_HINT_MS : Int64 = 3_600_000L
+
+///|
+/// Saturating `a + b` for non-negative `b`.
+fn breaker_sat_add(a : Int64, b : Int64) -> Int64 {
+  if b > 0L && a > BREAKER_MAX_MS - b {
+    BREAKER_MAX_MS
+  } else {
+    a + b
+  }
+}
+
+///|
+/// Resolve the open-timeout configuration shared by `CircuitBreaker` and
+/// `PersistedCircuitBreaker`: `reset_timeout` (clamped `>= 0`), `backoff_factor`
+/// (clamped `>= 1.0`) and the optional `max_reset_timeout` cap (raised to
+/// `reset_timeout` when smaller; `None` = no cap, like Effect's `openDuration`).
+fn breaker_open_config(
+  reset_timeout_ms : Int64,
+  backoff_factor : Double,
+  max_reset_timeout : @Concurrent.Duration?,
+) -> (Int64, Double, Int64?) {
+  let base = if reset_timeout_ms < 0L { 0L } else { reset_timeout_ms }
+  let factor = if backoff_factor.is_nan() || backoff_factor < 1.0 {
+    1.0
+  } else {
+    backoff_factor
+  }
+  let cap = max_reset_timeout.map(d => {
+    let m = duration_to_ms(d)
+    if m < base {
+      base
+    } else {
+      m
+    }
+  })
+  (base, factor, cap)
+}
+
+///|
+/// Duration of the `nth` consecutive opening (1-based):
+/// `reset_timeout * backoff_factor^(nth - 1)`, saturating, capped at `max_ms` when set.
+fn breaker_open_duration_ms(
+  base_ms : Int64,
+  factor : Double,
+  max_ms : Int64?,
+  nth : Int32,
+) -> Int64 {
+  let limit = match max_ms {
+    Some(m) => m
+    None => BREAKER_MAX_MS
+  }
+  let limit_d = limit.to_double()
+  let mut dur = base_ms.to_double()
+  let mut i = 1
+  while i < nth && factor > 1.0 {
+    dur = dur * factor
+    if dur >= limit_d {
+      return limit
+    }
+    i = i + 1
+  }
+  if dur >= limit_d {
+    limit
+  } else {
+    let ms = dur.to_int64()
+    if ms < 0L {
+      0L
+    } else {
+      ms
+    }
+  }
+}
+
+///|
 /// Current state of a `CircuitBreaker`.
 /// - `Closed`: calls pass through normally.
 /// - `Open(open_until_ms)`: calls are rejected until `clock.now_ms() >= open_until_ms`.
@@ -140,7 +221,7 @@ pub struct CircuitBreaker {
   priv trip_policy : BreakerTripPolicy
   priv reset_timeout_ms : Int64
   priv backoff_factor : Double
-  priv max_reset_timeout_ms : Int64
+  priv max_reset_timeout_ms : Int64?
   priv half_open_max_calls : Int32
   priv clock : @Concurrent.Clock
   priv mut cur_state : BreakerState
@@ -166,9 +247,16 @@ pub struct CircuitBreaker {
 ///   `>= 1`); shorthand for `trip_policy=CircuitBreaker::consecutive(max_failures)`.
 /// - `trip_policy`: explicit trip policy (`CircuitBreaker::consecutive` or
 ///   `CircuitBreaker::rate`); takes precedence over `max_failures` when given.
-/// - `reset_timeout`: initial open duration (any `@Concurrent.ToDuration`; integers are ms).
-/// - `backoff_factor`: multiplier applied on consecutive re-openings (default `1.0`, clamped `>= 1.0`).
-/// - `max_reset_timeout`: upper bound for the backed-off open timeout (default `reset_timeout`).
+/// - `reset_timeout`: initial open duration (any `@Concurrent.ToDuration`; integers are
+///   ms; clamped `>= 0`).
+/// - `backoff_factor`: multiplier applied on consecutive re-openings (default `1.0`,
+///   clamped `>= 1.0`): the n-th consecutive opening lasts
+///   `reset_timeout * backoff_factor^(n - 1)`.
+/// - `max_reset_timeout`: cap on the backed-off open duration and on `Retry-After`
+///   hints. Default: no cap on the backoff (Effect `openDuration` is never capped
+///   implicitly; set this whenever `backoff_factor > 1.0`) and a one-hour cap on hints
+///   (Effect's `maxOpenDuration` default). A value below `reset_timeout` is raised to it.
+///   `PersistedCircuitBreaker::make` uses the same defaults.
 /// - `half_open_max_calls`: successful probes needed to close from `HalfOpen` (default `1`, clamped `>= 1`).
 /// - `clock`: optional deterministic clock; defaults to `@async.now()`.
 pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(
@@ -184,19 +272,11 @@ pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(
     Some(p) => p
     None => CircuitBreaker::consecutive(max_failures)
   }
-  let rt = to_duration_ms(reset_timeout)
-  let bf = if backoff_factor < 1.0 { 1.0 } else { backoff_factor }
-  let max_rt = match max_reset_timeout {
-    Some(d) => {
-      let m = duration_to_ms(d)
-      if m < rt {
-        rt
-      } else {
-        m
-      }
-    }
-    None => rt
-  }
+  let (rt, bf, max_rt) = breaker_open_config(
+    to_duration_ms(reset_timeout),
+    backoff_factor,
+    max_reset_timeout,
+  )
   let homc = if half_open_max_calls < 1 { 1 } else { half_open_max_calls }
   let clk = match clock {
     Some(c) => c
@@ -253,23 +333,12 @@ fn CircuitBreaker::transition_to(
 
 ///|
 fn CircuitBreaker::compute_open_duration_ms(self : CircuitBreaker) -> Int64 {
-  let mut timeout = self.reset_timeout_ms.to_double()
-  let mut i = 0
-  while i < self.consecutive_openings {
-    timeout = timeout * self.backoff_factor
-    if timeout >= self.max_reset_timeout_ms.to_double() {
-      return self.max_reset_timeout_ms
-    }
-    i = i + 1
-  }
-  let computed = timeout.to_int64()
-  if computed > self.max_reset_timeout_ms {
-    self.max_reset_timeout_ms
-  } else if computed < 0L {
-    0L
-  } else {
-    computed
-  }
+  breaker_open_duration_ms(
+    self.reset_timeout_ms,
+    self.backoff_factor,
+    self.max_reset_timeout_ms,
+    self.consecutive_openings + 1,
+  )
 }
 
 ///|
@@ -282,10 +351,14 @@ fn CircuitBreaker::trip_internal_with_hint(
   let dur = match retry_after_hint_ms {
     None => base_dur
     Some(hint) => {
+      let hint_cap = match self.max_reset_timeout_ms {
+        Some(m) => m
+        None => BREAKER_DEFAULT_MAX_HINT_MS
+      }
       let clamped_hint = if hint < 0L {
         0L
-      } else if hint > self.max_reset_timeout_ms {
-        self.max_reset_timeout_ms
+      } else if hint > hint_cap {
+        hint_cap
       } else {
         hint
       }
@@ -302,7 +375,7 @@ fn CircuitBreaker::trip_internal_with_hint(
   self.recent_results.clear()
   self.recent_failures = 0
   self.generation = self.generation + 1UL
-  self.transition_to(Open(now + dur))
+  self.transition_to(Open(breaker_sat_add(now, dur)))
 }
 
 ///|
@@ -628,7 +701,8 @@ pub fn CircuitBreaker::ignored() -> BreakerOutcome {
 
 ///|
 /// Return a `BreakerOutcome` classifying a call as a failure with an optional
-/// `retry_after` duration hint that can lengthen opening (capped by `max_reset_timeout`).
+/// `retry_after` duration hint that can lengthen opening (capped by `max_reset_timeout`,
+/// or by one hour when it is unset, Effect's `maxOpenDuration` default).
 pub fn CircuitBreaker::failure(
   retry_after? : @Concurrent.Duration,
 ) -> BreakerOutcome {

@@ -174,7 +174,7 @@ pub struct PersistedCircuitBreaker {
 }
 pub fn[E] PersistedCircuitBreaker::layer_store_memory(tag? : @Layer.ServiceTag[@Persistence.KeyValueStore]) -> @Layer.Layer[E]
 #alias(new)
-pub fn[D : @Concurrent.ToDuration] PersistedCircuitBreaker::make(store~ : @Persistence.KeyValueStore, key~ : String, max_failures? : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self
+pub fn[D : @Concurrent.ToDuration] PersistedCircuitBreaker::make(store~ : @Persistence.KeyValueStore, key~ : String, max_failures? : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, probe_lease? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self
 pub async fn[A, E] PersistedCircuitBreaker::protect_async(Self, async () -> @Concurrent.Outcome[A, E], on_store_error~ : (@Persistence.StoreError) -> E) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
 pub async fn PersistedCircuitBreaker::reset(Self) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise
 pub async fn PersistedCircuitBreaker::state(Self) -> @Concurrent.Outcome[BreakerState, @Persistence.StoreError] noraise

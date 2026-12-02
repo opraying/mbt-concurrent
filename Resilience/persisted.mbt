@@ -75,12 +75,21 @@ priv struct PersistedRlState {
 ///|
 /// Rate limiter whose token-bucket or sliding-window state is durably stored in
 /// a `@Persistence.KeyValueStore`, enabling cross-instance and restart-safe throttling.
+///
+/// Every update is a compare-and-set retry loop on the store key, so any number of
+/// limiters (in one process or in several processes) sharing a store and key enforce
+/// one combined limit without lost updates, provided the store's
+/// `supports_atomic_compare_and_set()` is `true` (memory, file-system, and custom
+/// stores given a `compare_and_set`). With the non-atomic fallback of a custom store
+/// the limit holds only for a single writer. Instances sharing a key must use the same
+/// `policy`, and their clocks should agree (they compare persisted timestamps).
 pub struct PersistedRateLimiter {
   priv store : @Persistence.KeyValueStore
   priv key : String
   priv policy : RateLimitPolicy
   priv clock : @Concurrent.Clock
   priv mutex : @async.Mutex
+  priv salt : Int32
 }
 
 ///|
@@ -96,7 +105,14 @@ pub fn PersistedRateLimiter::make(
     Some(c) => c
     None => default_clock()
   }
-  { store, key, policy, clock: clk, mutex: @async.Mutex(), }
+  {
+    store,
+    key,
+    policy,
+    clock: clk,
+    mutex: @async.Mutex(),
+    salt: persisted_salt(key),
+  }
 }
 
 ///|
@@ -281,28 +297,77 @@ fn PersistedRateLimiter::retry_after_from_state(
 }
 
 ///|
+/// Decode the stored state `raw` (`None` = fresh) and bring it up to `now`.
+fn PersistedRateLimiter::state_from_raw(
+  self : PersistedRateLimiter,
+  raw : String?,
+  now : Int64,
+) -> Result[PersistedRlState, @Persistence.StoreError] {
+  match raw {
+    None => Ok(self.initial_state(now))
+    Some(text) =>
+      self.decode_state(text, now).map(st => self.refill_or_prune(st, now))
+  }
+}
+
+///|
 async fn PersistedRateLimiter::load_state(
   self : PersistedRateLimiter,
   now : Int64,
 ) -> @Concurrent.Outcome[PersistedRlState, @Persistence.StoreError] noraise {
   match self.store.get(self.key) {
-    Success(None) => @Concurrent.Outcome::Success(self.initial_state(now))
-    Success(Some(raw)) =>
-      match self.decode_state(raw, now) {
-        Ok(st) => @Concurrent.Outcome::Success(self.refill_or_prune(st, now))
-        Err(e) => @Concurrent.Outcome::Failure(e)
+    Success(raw) =>
+      match self.state_from_raw(raw, now) {
+        Ok(st) => Success(st)
+        Err(e) => Failure(e)
       }
-    Failure(e) => @Concurrent.Outcome::Failure(e)
-    FailureWithCleanup(e, cs) => @Concurrent.Outcome::FailureWithCleanup(e, cs)
-    Interrupted(r) => @Concurrent.Outcome::Interrupted(r)
-    InterruptedWithCleanup(r, cs) =>
-      @Concurrent.Outcome::InterruptedWithCleanup(r, cs)
-    Defect(d) => @Concurrent.Outcome::Defect(d)
+    other => other.map(_ => self.initial_state(now))
   }
 }
 
 ///|
-/// Attempt to acquire `cost` permits non-blockingly, persisting the updated quota to `store`.
+/// Retry budget of the persisted primitives' compare-and-set loops.
+const PERSISTED_CAS_ATTEMPTS : Int32 = 200
+
+///|
+/// Wait before retrying a lost compare-and-set race: yield for the first attempts, then
+/// back off exponentially from 1 ms to 32 ms, offset by a per-instance `salt` so
+/// competing processes do not retry in lockstep. Returns `false` when cancelled.
+async fn persisted_cas_backoff(attempt : Int32, salt : Int32) -> Bool noraise {
+  if @async.is_being_cancelled() {
+    return false
+  }
+  let waited : Unit? = @async.handle_cancellation(() => {
+    if attempt < 2 {
+      @async.pause()
+    } else {
+      let shift = if attempt - 2 > 5 { 5 } else { attempt - 2 }
+      let base = 1 << shift
+      @async.sleep(base + (salt + attempt) % base)
+    }
+  }) catch {
+    _ => None
+  }
+  waited is Some(_)
+}
+
+///|
+/// A small per-instance number derived from `key` and the creation time, used to
+/// de-synchronize compare-and-set retries of competing instances.
+fn persisted_salt(key : String) -> Int32 {
+  let mut h = @async.now().to_int() & 0x7FFF
+  for c in key {
+    h = (h * 31 + c.to_int()) & 0x7FFFFF
+  }
+  h
+}
+
+///|
+/// Attempt to acquire `cost` permits non-blockingly, persisting the updated quota to
+/// `store`. The read-modify-write runs as a compare-and-set retry loop, so limiters
+/// in other instances or processes sharing the key never lose each other's updates
+/// (when the store's `supports_atomic_compare_and_set()` is `true`). Fails with
+/// `StoreError::Conflict` if the key keeps changing under it.
 pub async fn PersistedRateLimiter::try_acquire(
   self : PersistedRateLimiter,
   cost~ : Int32 = 1,
@@ -322,29 +387,48 @@ pub async fn PersistedRateLimiter::try_acquire(
   }
   defer self.mutex.release()
   let c = if cost < 1 { 1 } else { cost }
-  let now = (self.clock.now_ms)()
-  match self.load_state(now) {
-    Success(st) => {
-      let wait_ms = self.retry_after_from_state(st, now, c)
-      if wait_ms != 0L {
-        return @Concurrent.Outcome::Success(false)
-      }
-      match self.policy {
-        TokenBucket(..) => st.tokens = st.tokens - c.to_double()
-        SlidingWindow(..) =>
-          for _i in 0..<c {
-            st.timestamps.push(now)
-          }
-      }
-      self.store.set(self.key, self.encode_state(st)).map(_ => true)
+  for attempt in 0..<PERSISTED_CAS_ATTEMPTS {
+    let now = (self.clock.now_ms)()
+    let raw = match self.store.get(self.key) {
+      Success(r) => r
+      other => return other.map(_ => false)
     }
-    Failure(e) => @Concurrent.Outcome::Failure(e)
-    FailureWithCleanup(e, cs) => @Concurrent.Outcome::FailureWithCleanup(e, cs)
-    Interrupted(r) => @Concurrent.Outcome::Interrupted(r)
-    InterruptedWithCleanup(r, cs) =>
-      @Concurrent.Outcome::InterruptedWithCleanup(r, cs)
-    Defect(d) => @Concurrent.Outcome::Defect(d)
+    let st = match self.state_from_raw(raw, now) {
+      Ok(st) => st
+      Err(e) => return Failure(e)
+    }
+    let wait_ms = self.retry_after_from_state(st, now, c)
+    if wait_ms != 0L {
+      return @Concurrent.Outcome::Success(false)
+    }
+    match self.policy {
+      TokenBucket(..) => st.tokens = st.tokens - c.to_double()
+      SlidingWindow(..) =>
+        for _i in 0..<c {
+          st.timestamps.push(now)
+        }
+    }
+    match
+      self.store.compare_and_set(
+        self.key,
+        expected=raw,
+        new_value=Some(self.encode_state(st)),
+      ) {
+      Success(true) => return Success(true)
+      Success(false) =>
+        if !persisted_cas_backoff(attempt, self.salt) {
+          return Interrupted(
+            UserRequested("PersistedRateLimiter::try_acquire cancelled"),
+          )
+        }
+      other => return other.map(_ => false)
+    }
   }
+  Failure(
+    @Persistence.StoreError::Conflict(
+      "PersistedRateLimiter: key '\{self.key}' changed concurrently \{PERSISTED_CAS_ATTEMPTS} times in a row",
+    ),
+  )
 }
 
 ///|
@@ -475,25 +559,72 @@ priv struct PersistedCbState {
   mut state : BreakerState
   mut consecutive_failures : Int32
   mut consecutive_openings : Int32
+  /// Bumped on every transition (and every probe admission); an outcome recorded
+  /// under an older generation changes nothing (Effect `CircuitBreakerStore`).
+  mut generation : Int64
+  /// While `HalfOpen(1)`, when the probe's lease ends and another probe may start.
+  mut probe_until_ms : Int64
 }
+
+///|
+fn persisted_cb_fresh() -> PersistedCbState {
+  {
+    state: Closed,
+    consecutive_failures: 0,
+    consecutive_openings: 0,
+    generation: 0L,
+    probe_until_ms: 0L,
+  }
+}
+
+///|
+/// Default probe lease of `PersistedCircuitBreaker` (10 s, Effect's Redis store default).
+const PERSISTED_CB_DEFAULT_PROBE_LEASE_MS : Int64 = 10_000L
 
 ///|
 /// Circuit breaker whose `Closed`/`Open`/`HalfOpen` state and failure/backoff counters
 /// are persisted in a `@Persistence.KeyValueStore`, enabling shared breaker state
 /// across workers or restarts.
+///
+/// ## Sharing one key between instances and processes
+///
+/// Every transition is a compare-and-set retry loop on the store key, so breakers in
+/// several instances or processes sharing a store and key behave as one circuit
+/// (when the store's `supports_atomic_compare_and_set()` is `true`):
+///
+/// - failures from all instances count towards one `max_failures` streak, and no
+///   update is lost;
+/// - exactly one caller across all instances wins the `HalfOpen` probe;
+/// - like Effect's `CircuitBreakerStore`, each transition bumps a persisted generation,
+///   and an outcome of a call admitted under an older generation (before a trip, a
+///   reset or another probe) changes nothing;
+/// - a probe holds its slot for `probe_lease` (default 10 s, Effect's Redis store
+///   default). If its process dies, another caller can probe once the lease expires;
+///   a probe that runs longer than the lease may overlap with a second probe (the
+///   lease is not renewed).
+///
+/// Instances sharing a key must use the same options. Store errors while recording
+/// an outcome are swallowed (the call's own result is returned).
 pub struct PersistedCircuitBreaker {
   priv store : @Persistence.KeyValueStore
   priv key : String
   priv max_failures : Int32
   priv reset_timeout_ms : Int64
   priv backoff_factor : Double
-  priv max_reset_timeout_ms : Int64
+  priv max_reset_timeout_ms : Int64?
+  priv probe_lease_ms : Int64
   priv clock : @Concurrent.Clock
-  priv mutex : @async.Mutex
+  priv salt : Int32
 }
 
 ///|
 /// Construct a `PersistedCircuitBreaker` storing its state at `key` in `store`.
+///
+/// `reset_timeout`, `backoff_factor` and `max_reset_timeout` follow
+/// `CircuitBreaker::make` exactly: the n-th consecutive opening lasts
+/// `reset_timeout * backoff_factor^(n - 1)`, capped at `max_reset_timeout` only when
+/// it is given (raised to `reset_timeout` when smaller). `probe_lease` bounds how long
+/// a `HalfOpen` probe holds its slot (default 10 s, minimum 1 ms).
 #alias(new)
 pub fn[D : @Concurrent.ToDuration] PersistedCircuitBreaker::make(
   store~ : @Persistence.KeyValueStore,
@@ -502,22 +633,25 @@ pub fn[D : @Concurrent.ToDuration] PersistedCircuitBreaker::make(
   reset_timeout~ : D,
   backoff_factor~ : Double = 1.0,
   max_reset_timeout? : @Concurrent.Duration,
+  probe_lease? : @Concurrent.Duration,
   clock? : @Concurrent.Clock,
 ) -> PersistedCircuitBreaker {
   let max_f = if max_failures < 1 { 1 } else { max_failures }
-  let reset_ms = to_duration_ms(reset_timeout)
-  let base_ms = if reset_ms < 1L { 1L } else { reset_ms }
-  let factor = if backoff_factor < 1.0 { 1.0 } else { backoff_factor }
-  let max_ms = match max_reset_timeout {
+  let (base_ms, factor, max_ms) = breaker_open_config(
+    to_duration_ms(reset_timeout),
+    backoff_factor,
+    max_reset_timeout,
+  )
+  let lease = match probe_lease {
     Some(d) => {
-      let v = duration_to_ms(d)
-      if v < base_ms {
-        base_ms
+      let ms = duration_to_ms(d)
+      if ms < 1L {
+        1L
       } else {
-        v
+        ms
       }
     }
-    None => base_ms * 16L
+    None => PERSISTED_CB_DEFAULT_PROBE_LEASE_MS
   }
   let clk = match clock {
     Some(c) => c
@@ -530,8 +664,9 @@ pub fn[D : @Concurrent.ToDuration] PersistedCircuitBreaker::make(
     reset_timeout_ms: base_ms,
     backoff_factor: factor,
     max_reset_timeout_ms: max_ms,
+    probe_lease_ms: lease,
     clock: clk,
-    mutex: @async.Mutex(),
+    salt: persisted_salt(key),
   }
 }
 
@@ -547,6 +682,7 @@ fn PersistedCircuitBreaker::encode_state(st : PersistedCbState) -> String {
     HalfOpen(probes) => {
       obj["state"] = @json.Json::string("half_open")
       obj["active_probes"] = @json.Json::number(probes.to_double())
+      obj["probe_until_ms"] = @json.Json::string(st.probe_until_ms.to_string())
     }
   }
   obj["consecutive_failures"] = @json.Json::number(
@@ -555,10 +691,13 @@ fn PersistedCircuitBreaker::encode_state(st : PersistedCbState) -> String {
   obj["consecutive_openings"] = @json.Json::number(
     st.consecutive_openings.to_double(),
   )
+  obj["generation"] = @json.Json::string(st.generation.to_string())
   @json.Json::object(obj).stringify()
 }
 
 ///|
+/// Decode a stored state; fields missing from records written by older versions
+/// default to zero (a legacy `HalfOpen` probe therefore counts as expired).
 fn PersistedCircuitBreaker::decode_state(
   raw : String,
 ) -> Result[PersistedCbState, @Persistence.StoreError] {
@@ -586,6 +725,8 @@ fn PersistedCircuitBreaker::decode_state(
         consecutive_openings: json_get_i32(obj, "consecutive_openings").unwrap_or(
           0,
         ),
+        generation: json_get_i64(obj, "generation").unwrap_or(0L),
+        probe_until_ms: json_get_i64(obj, "probe_until_ms").unwrap_or(0L),
       })
     }
     _ =>
@@ -602,112 +743,214 @@ fn PersistedCircuitBreaker::compute_open_duration(
   self : PersistedCircuitBreaker,
   consecutive_openings : Int32,
 ) -> Int64 {
-  let mut dur = self.reset_timeout_ms.to_double()
-  let mut i = 1
-  while i < consecutive_openings {
-    dur = dur * self.backoff_factor
-    if dur >= self.max_reset_timeout_ms.to_double() {
-      return self.max_reset_timeout_ms
-    }
-    i = i + 1
-  }
-  let ms = dur.to_int64()
-  if ms > self.max_reset_timeout_ms {
-    self.max_reset_timeout_ms
-  } else if ms < 1L {
-    1L
-  } else {
-    ms
-  }
+  breaker_open_duration_ms(
+    self.reset_timeout_ms,
+    self.backoff_factor,
+    self.max_reset_timeout_ms,
+    consecutive_openings,
+  )
 }
 
 ///|
-async fn PersistedCircuitBreaker::load_state(
+/// Move `st` to `Open` for its next consecutive opening, starting a new generation.
+fn PersistedCircuitBreaker::open_state(
   self : PersistedCircuitBreaker,
-) -> @Concurrent.Outcome[PersistedCbState, @Persistence.StoreError] noraise {
-  match self.store.get(self.key) {
-    Success(None) =>
-      @Concurrent.Outcome::Success({
-        state: Closed,
-        consecutive_failures: 0,
-        consecutive_openings: 0,
-      })
-    Success(Some(raw)) =>
-      match PersistedCircuitBreaker::decode_state(raw) {
-        Ok(st) => @Concurrent.Outcome::Success(st)
-        Err(e) => @Concurrent.Outcome::Failure(e)
-      }
-    Failure(e) => @Concurrent.Outcome::Failure(e)
-    FailureWithCleanup(e, cs) => @Concurrent.Outcome::FailureWithCleanup(e, cs)
-    Interrupted(r) => @Concurrent.Outcome::Interrupted(r)
-    InterruptedWithCleanup(r, cs) =>
-      @Concurrent.Outcome::InterruptedWithCleanup(r, cs)
-    Defect(d) => @Concurrent.Outcome::Defect(d)
+  st : PersistedCbState,
+  now : Int64,
+) -> Unit {
+  st.consecutive_openings = st.consecutive_openings + 1
+  let dur = self.compute_open_duration(st.consecutive_openings)
+  st.state = Open(breaker_sat_add(now, dur))
+  st.consecutive_failures = 0
+  st.probe_until_ms = 0L
+  st.generation = st.generation + 1L
+}
+
+///|
+/// The state as callers see it: a `HalfOpen` probe whose lease expired no longer
+/// holds the slot.
+fn PersistedCircuitBreaker::visible_state(
+  st : PersistedCbState,
+  now : Int64,
+) -> BreakerState {
+  match st.state {
+    HalfOpen(active) if active >= 1 && now >= st.probe_until_ms => HalfOpen(0)
+    other => other
   }
 }
 
 ///|
-/// Return the current persisted `BreakerState` from `store`.
+/// Compare-and-set retry loop over the persisted state: `step` mutates the decoded
+/// state in place for the current time and returns its result and whether the state
+/// must be written back. A lost race re-reads the state and re-runs `step`.
+async fn[R] PersistedCircuitBreaker::update(
+  self : PersistedCircuitBreaker,
+  step : (PersistedCbState, Int64) -> (R, Bool),
+) -> @Concurrent.Outcome[R, @Persistence.StoreError] noraise {
+  for attempt in 0..<PERSISTED_CAS_ATTEMPTS {
+    let now = (self.clock.now_ms)()
+    let raw = match self.store.get(self.key) {
+      Success(r) => r
+      other => return other.map(_ => panic())
+    }
+    let st = match raw {
+      None => persisted_cb_fresh()
+      Some(text) =>
+        match PersistedCircuitBreaker::decode_state(text) {
+          Ok(st) => st
+          Err(e) => return Failure(e)
+        }
+    }
+    let (result, write) = step(st, now)
+    if !write {
+      return Success(result)
+    }
+    match
+      self.store.compare_and_set(
+        self.key,
+        expected=raw,
+        new_value=Some(PersistedCircuitBreaker::encode_state(st)),
+      ) {
+      Success(true) => return Success(result)
+      Success(false) =>
+        if !persisted_cas_backoff(attempt, self.salt) {
+          return Interrupted(UserRequested("PersistedCircuitBreaker cancelled"))
+        }
+      other => return other.map(_ => result)
+    }
+  }
+  Failure(
+    @Persistence.StoreError::Conflict(
+      "PersistedCircuitBreaker: key '\{self.key}' changed concurrently \{PERSISTED_CAS_ATTEMPTS} times in a row",
+    ),
+  )
+}
+
+///|
+/// Return the current persisted `BreakerState` from `store` (a `HalfOpen` probe
+/// whose lease expired is reported as `HalfOpen(0)`).
 pub async fn PersistedCircuitBreaker::state(
   self : PersistedCircuitBreaker,
 ) -> @Concurrent.Outcome[BreakerState, @Persistence.StoreError] noraise {
-  self.load_state().map(st => st.state)
+  self.update((st, now) => {
+    (PersistedCircuitBreaker::visible_state(st, now), false)
+  })
 }
 
 ///|
-/// Reset this persisted circuit breaker back to `Closed` with zero failure counters.
+/// Reset this persisted circuit breaker back to `Closed` with zero failure counters,
+/// for every instance sharing the key. Outcomes of calls admitted before the reset are
+/// discarded.
 pub async fn PersistedCircuitBreaker::reset(
   self : PersistedCircuitBreaker,
 ) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise {
-  let acquired = @async.handle_cancellation(() => self.mutex.acquire()) catch {
-    _ => None
-  }
-  if acquired is None {
-    return @Concurrent.Outcome::Interrupted(
-      UserRequested("PersistedCircuitBreaker::reset cancelled"),
-    )
-  }
-  defer self.mutex.release()
-  let st : PersistedCbState = {
-    state: Closed,
-    consecutive_failures: 0,
-    consecutive_openings: 0,
-  }
-  self.store.set(self.key, PersistedCircuitBreaker::encode_state(st))
+  self.update((st, _now) => {
+    st.state = Closed
+    st.consecutive_failures = 0
+    st.consecutive_openings = 0
+    st.probe_until_ms = 0L
+    st.generation = st.generation + 1L
+    ((), true)
+  })
 }
 
 ///|
-/// Immediately trip this persisted circuit breaker into `Open`.
+/// Immediately trip this persisted circuit breaker into `Open` (for every instance
+/// sharing the key), using the next backed-off open duration.
 pub async fn PersistedCircuitBreaker::trip(
   self : PersistedCircuitBreaker,
 ) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise {
-  let acquired = @async.handle_cancellation(() => self.mutex.acquire()) catch {
-    _ => None
-  }
-  if acquired is None {
-    return @Concurrent.Outcome::Interrupted(
-      UserRequested("PersistedCircuitBreaker::trip cancelled"),
-    )
-  }
-  defer self.mutex.release()
-  match self.load_state() {
-    Success(st) => {
-      st.consecutive_openings = st.consecutive_openings + 1
-      let dur = self.compute_open_duration(st.consecutive_openings)
-      st.state = Open((self.clock.now_ms)() + dur)
-      self.store.set(self.key, PersistedCircuitBreaker::encode_state(st))
+  self.update((st, now) => {
+    self.open_state(st, now)
+    ((), true)
+  })
+}
+
+///|
+/// Result of admitting one call through the persisted breaker.
+priv enum PersistedCbAdmission {
+  Admitted(Int64, Bool)
+  RejectOpen(Int64)
+  RejectHalfOpen
+}
+
+///|
+/// How an admitted call ended, as recorded by the persisted breaker.
+priv enum PersistedCbOutcome {
+  CallSucceeded
+  CallFailed
+  CallIgnored
+}
+
+///|
+/// Record `outcome` for a call admitted under `generation` (`probe` when it was the
+/// HalfOpen probe). Outcomes from an older generation change nothing.
+async fn PersistedCircuitBreaker::record(
+  self : PersistedCircuitBreaker,
+  generation : Int64,
+  probe : Bool,
+  outcome : PersistedCbOutcome,
+) -> Unit noraise {
+  let recorded = self.update((st, now) => {
+    if st.generation != generation {
+      return ((), false)
     }
-    Failure(e) => @Concurrent.Outcome::Failure(e)
-    FailureWithCleanup(e, cs) => @Concurrent.Outcome::FailureWithCleanup(e, cs)
-    Interrupted(r) => @Concurrent.Outcome::Interrupted(r)
-    InterruptedWithCleanup(r, cs) =>
-      @Concurrent.Outcome::InterruptedWithCleanup(r, cs)
-    Defect(d) => @Concurrent.Outcome::Defect(d)
-  }
+    match st.state {
+      HalfOpen(_) if probe =>
+        match outcome {
+          CallSucceeded => {
+            st.state = Closed
+            st.consecutive_failures = 0
+            st.consecutive_openings = 0
+            st.probe_until_ms = 0L
+            st.generation = st.generation + 1L
+            ((), true)
+          }
+          CallFailed => {
+            self.open_state(st, now)
+            ((), true)
+          }
+          CallIgnored => {
+            // Free the probe slot without tripping; the next admission starts a
+            // new probe generation.
+            st.state = HalfOpen(0)
+            st.probe_until_ms = 0L
+            ((), true)
+          }
+        }
+      Closed if !probe =>
+        match outcome {
+          CallSucceeded =>
+            if st.consecutive_failures != 0 {
+              st.consecutive_failures = 0
+              ((), true)
+            } else {
+              ((), false)
+            }
+          CallFailed => {
+            st.consecutive_failures = st.consecutive_failures + 1
+            if st.consecutive_failures >= self.max_failures {
+              self.open_state(st, now)
+            }
+            ((), true)
+          }
+          CallIgnored => ((), false)
+        }
+      _ => ((), false)
+    }
+  })
+  ignore(recorded)
 }
 
 ///|
 /// Protect `action` using the persisted circuit breaker state in `store`.
+///
+/// Admission and the recording of the outcome are compare-and-set loops on the shared
+/// key (see the type's documentation). `Open` rejects with `CircuitOpen(remaining_ms)`;
+/// while another caller holds the `HalfOpen` probe, calls are rejected with
+/// `HalfOpenRejected`. A store error during admission fails the call with
+/// `Inner(on_store_error(e))` without running `action`. A cancelled or interrupted
+/// `action` frees a probe slot without counting as a failure.
 pub async fn[A, E] PersistedCircuitBreaker::protect_async(
   self : PersistedCircuitBreaker,
   action : async () -> @Concurrent.Outcome[A, E],
@@ -718,64 +961,31 @@ pub async fn[A, E] PersistedCircuitBreaker::protect_async(
       UserRequested("PersistedCircuitBreaker::protect_async cancelled"),
     )
   }
-  let mut is_probe = false
-  let lock1 = @async.handle_cancellation(() => self.mutex.acquire()) catch {
-    _ => None
-  }
-  if lock1 is None {
-    return @Concurrent.Outcome::Interrupted(
-      UserRequested("PersistedCircuitBreaker::protect_async cancelled"),
-    )
-  }
-  let admit : Result[Unit, BreakerError[E]] = match self.load_state() {
-    Success(st) => {
-      let now = (self.clock.now_ms)()
-      match st.state {
-        Closed => Ok(())
-        Open(until_ms) =>
-          if now < until_ms {
-            Err(CircuitOpen(until_ms - now))
-          } else {
-            st.state = HalfOpen(1)
-            is_probe = true
-            match
-              self.store.set(
-                self.key,
-                PersistedCircuitBreaker::encode_state(st),
-              ) {
-              Success(_) => Ok(())
-              Failure(se) => Err(Inner(on_store_error(se)))
-              _ => Err(HalfOpenRejected)
-            }
-          }
-        HalfOpen(active) =>
-          if active >= 1 {
-            Err(HalfOpenRejected)
-          } else {
-            st.state = HalfOpen(active + 1)
-            is_probe = true
-            match
-              self.store.set(
-                self.key,
-                PersistedCircuitBreaker::encode_state(st),
-              ) {
-              Success(_) => Ok(())
-              Failure(se) => Err(Inner(on_store_error(se)))
-              _ => Err(HalfOpenRejected)
-            }
-          }
+  let lease = self.probe_lease_ms
+  let admission = self.update((st, now) => {
+    match st.state {
+      Closed => (Admitted(st.generation, false), false)
+      Open(until_ms) if now < until_ms => (RejectOpen(until_ms - now), false)
+      HalfOpen(active) if active >= 1 && now < st.probe_until_ms =>
+        (RejectHalfOpen, false)
+      _ => {
+        // Open window over, or no live probe: this call becomes the probe.
+        st.state = HalfOpen(1)
+        st.generation = st.generation + 1L
+        st.probe_until_ms = breaker_sat_add(now, lease)
+        (Admitted(st.generation, true), true)
       }
     }
-    Failure(se) => Err(Inner(on_store_error(se)))
-    FailureWithCleanup(se, _) => Err(Inner(on_store_error(se)))
-    _ => Err(HalfOpenRejected)
+  })
+  let (generation, is_probe) = match admission {
+    Success(Admitted(g, p)) => (g, p)
+    Success(RejectOpen(ms)) => return Failure(CircuitOpen(ms))
+    Success(RejectHalfOpen) => return Failure(HalfOpenRejected)
+    Failure(se) | FailureWithCleanup(se, _) =>
+      return Failure(Inner(on_store_error(se)))
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
-  self.mutex.release()
-  match admit {
-    Err(be) => return @Concurrent.Outcome::Failure(be)
-    Ok(_) => ()
-  }
-
   let res : @Concurrent.Outcome[A, E]? = @async.handle_cancellation(() => {
     action()
   }) catch {
@@ -787,68 +997,16 @@ pub async fn[A, E] PersistedCircuitBreaker::protect_async(
         }),
       )
   }
-
-  // Persist post-call transition under protect_from_cancel so HalfOpen probes never leak.
-  let mut locked2 = false
-  @async.protect_from_cancel(() => {
-    self.mutex.acquire()
-    locked2 = true
-  }) catch {
+  let outcome = match res {
+    Some(Success(_)) => CallSucceeded
+    Some(Failure(_)) | Some(FailureWithCleanup(_, _)) | Some(Defect(_)) =>
+      CallFailed
+    _ => CallIgnored
+  }
+  // Recorded under protect_from_cancel so a cancelled probe never keeps its slot.
+  @async.protect_from_cancel(() => self.record(generation, is_probe, outcome)) catch {
     _ => ()
   }
-  if locked2 {
-    defer self.mutex.release()
-    @async.protect_from_cancel(() => {
-      match self.load_state() {
-        Success(st) => {
-          match res {
-            // A non-probe call admitted while Closed only counts while the
-            // breaker is still Closed: a slow call finishing after concurrent
-            // calls tripped it must neither close nor re-open the breaker.
-            Some(@Concurrent.Outcome::Success(_)) =>
-              if is_probe {
-                st.state = Closed
-                st.consecutive_failures = 0
-                st.consecutive_openings = 0
-              } else if st.state is Closed {
-                st.consecutive_failures = 0
-              }
-            Some(@Concurrent.Outcome::Failure(_))
-            | Some(@Concurrent.Outcome::FailureWithCleanup(_, _))
-            | Some(@Concurrent.Outcome::Defect(_)) =>
-              if is_probe {
-                st.consecutive_openings = st.consecutive_openings + 1
-                let dur = self.compute_open_duration(st.consecutive_openings)
-                st.state = Open((self.clock.now_ms)() + dur)
-              } else if st.state is Closed {
-                st.consecutive_failures = st.consecutive_failures + 1
-                if st.consecutive_failures >= self.max_failures {
-                  st.consecutive_openings = st.consecutive_openings + 1
-                  let dur = self.compute_open_duration(st.consecutive_openings)
-                  st.state = Open((self.clock.now_ms)() + dur)
-                }
-              }
-            _ =>
-              // Cancelled / Interrupted: release probe slot without tripping.
-              if is_probe {
-                match st.state {
-                  HalfOpen(active) =>
-                    st.state = HalfOpen(if active > 0 { active - 1 } else { 0 })
-                  _ => ()
-                }
-              }
-          }
-          ignore(
-            self.store.set(self.key, PersistedCircuitBreaker::encode_state(st)),
-          )
-        }
-        _ => ()
-      }
-    }) catch {
-      _ => ()
-    }
-  }
-
   match res {
     Some(out) => out.map_error(e => Inner(e))
     None =>
