@@ -214,9 +214,31 @@ async fn write_live_request_body(
 }
 
 ///|
+/// Runs `f(clean)` at most once: `clean` is true when the exchange ended
+/// with the response fully read (the connection may then be reused).
+priv struct LiveDone {
+  f : (Bool) -> Unit
+  mut fired : Bool
+}
+
+///|
+fn LiveDone::new(f : (Bool) -> Unit) -> LiveDone {
+  { f, fired: false, }
+}
+
+///|
+fn LiveDone::fire(self : LiveDone, clean : Bool) -> Unit {
+  if !self.fired {
+    self.fired = true
+    (self.f)(clean)
+  }
+}
+
+///|
 fn scoped_response_stream(
   conn : @http.ClientConnection,
   max_response_size : Int64?,
+  done : LiveDone,
 ) -> @Stream.Stream[Bytes, HttpBodyError] {
   @Stream.Stream::from_pull((_stream_scope, _tg) => {
     let closed : Ref[Bool] = { val: false, }
@@ -228,14 +250,14 @@ fn scoped_response_stream(
       let res = @async.handle_cancellation(() => conn.read()) catch {
         @io.ReaderError::_ as err => {
           closed.val = true
-          conn.close()
+          done.fire(false)
           return Halt(
             @Concurrent.Cause::fail(StreamError(@debug.to_string(err))),
           )
         }
         err => {
           closed.val = true
-          conn.close()
+          done.fire(false)
           return Halt(
             @Concurrent.Cause::fail(StreamError(@debug.to_string(err))),
           )
@@ -244,7 +266,7 @@ fn scoped_response_stream(
       match res {
         None => {
           closed.val = true
-          conn.close()
+          done.fire(false)
           Halt(
             @Concurrent.Cause::interrupt(
               UserRequested("HttpClientResponse stream cancelled"),
@@ -255,7 +277,7 @@ fn scoped_response_stream(
           received.val = received.val + chunk.length().to_int64()
           if max_response_size is Some(limit) && received.val > limit {
             closed.val = true
-            conn.close()
+            done.fire(false)
             return Halt(
               @Concurrent.Cause::fail(
                 StreamError(
@@ -268,7 +290,7 @@ fn scoped_response_stream(
         }
         Some(None) => {
           closed.val = true
-          conn.close()
+          done.fire(true)
           End
         }
       }
@@ -308,30 +330,46 @@ async fn read_live_response_body(
 }
 
 ///|
+/// Send the request body, read the response head and hand back the
+/// response (buffered without a scope, streamed with one). `on_head`
+/// receives the response head before the body is read; `done` fires once,
+/// clean only when the whole response was read. `stale` is set when the
+/// exchange failed before any response arrived on a connection that broke
+/// (EOF, reset or a failed write), which a pooled caller may retry.
 async fn execute_live_connection(
   conn : @http.ClientConnection,
   request : HttpClientRequest,
   full_url : String,
   scope : @Async.AsyncScope?,
   max_response_size : Int64?,
+  done : LiveDone,
+  on_head~ : (@http.ResponseHeader) -> Unit = _ => (),
+  stale~ : Ref[Bool] = { val: false, },
 ) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise {
   match write_live_request_body(conn, request, full_url) {
     Success(_) => ()
     other => {
-      conn.close()
+      if other is Failure(TransportError(..)) {
+        stale.val = true
+      }
+      done.fire(false)
       return other.flat_map(_u => Interrupted(UserRequested("unreachable")))
     }
   }
   let header_opt = @async.handle_cancellation(() => conn.end_request()) catch {
     err => {
-      conn.close()
+      if live_stale_error(err) {
+        stale.val = true
+      }
+      done.fire(false)
       return Failure(live_transport_error(request, full_url, err))
     }
   }
   guard header_opt is Some(resp_hdr) else {
-    conn.close()
+    done.fire(false)
     return Interrupted(UserRequested("HttpClient::live response cancelled"))
   }
+  on_head(resp_hdr)
   let resp_headers = from_core_headers(resp_hdr.headers)
   let resp_cookies = from_core_cookies(resp_hdr.cookies, resp_headers)
   let content_type = resp_headers
@@ -353,23 +391,25 @@ async fn execute_live_connection(
     resp_headers.get("content-length") is Some(raw) &&
     parse_digits(trim_str(raw)) is Some(declared) &&
     declared > limit {
-    conn.close()
+    done.fire(false)
     return Failure(too_large(limit))
+  }
+  if omits_body {
+    done.fire(true)
+    return Success(
+      HttpClientResponse::make(
+        request,
+        resp_hdr.code,
+        headers=resp_headers,
+        body=Empty,
+        cookies=resp_cookies,
+      ),
+    )
   }
   match scope {
     None => {
-      defer conn.close()
-      if omits_body {
-        return Success(
-          HttpClientResponse::make(
-            request,
-            resp_hdr.code,
-            headers=resp_headers,
-            body=Empty,
-            cookies=resp_cookies,
-          ),
-        )
-      }
+      // Cancellation or an error below leaves the response partly read.
+      defer done.fire(false)
       let body_opt = @async.handle_cancellation(() => {
         read_live_response_body(conn, max_response_size)
       }) catch {
@@ -381,6 +421,7 @@ async fn execute_live_connection(
       guard body_opt is Some(bytes) else {
         return Interrupted(UserRequested("HttpClient::live read cancelled"))
       }
+      done.fire(true)
       let body = if bytes.length() == 0 {
         Empty
       } else {
@@ -397,27 +438,16 @@ async fn execute_live_connection(
       )
     }
     Some(s) => {
-      if omits_body {
-        conn.close()
-        return Success(
-          HttpClientResponse::make(
-            request,
-            resp_hdr.code,
-            headers=resp_headers,
-            body=Empty,
-            cookies=resp_cookies,
-          ),
-        )
-      }
+      // A body not read to the end when the scope closes is discarded.
       let _ = s.add_finalizer_or_run("HttpClient::live connection", _status => {
-        conn.close()
+        done.fire(false)
         Ok(())
       })
       let content_length : Int64? = match resp_headers.get("content-length") {
         Some(raw) => parse_digits(trim_str(raw))
         None => None
       }
-      let stream = scoped_response_stream(conn, max_response_size)
+      let stream = scoped_response_stream(conn, max_response_size, done)
       Success(
         HttpClientResponse::make(
           request,
@@ -469,20 +499,396 @@ priv struct LiveClientTransport {
 }
 
 ///|
+/// A pooled connection: `conn` speaks HTTP; `raw` is the byte tunnel under
+/// it (TCP or proxy CONNECT tunnel, below TLS), used to notice a peer that
+/// closed or wrote to an idle connection.
+priv struct LiveConn {
+  conn : @http.ClientConnection
+  raw : @http.ClientConnection?
+}
+
+///|
+fn LiveConn::close(self : LiveConn) -> Unit {
+  self.conn.close()
+  if self.raw is Some(raw) {
+    raw.close()
+  }
+}
+
+///|
+/// Whether an idle connection is unusable: the peer closed it, reset it, or
+/// sent bytes nobody asked for (e.g. a `408` before closing). Never blocks.
+async fn LiveConn::is_stale(self : LiveConn) -> Bool {
+  guard self.raw is Some(raw) else { return false }
+  let probe = @async.with_timeout_opt(0, () => raw.peek()) catch {
+    _ => return true
+  }
+  probe is Some(_)
+}
+
+///|
+/// Pool key: one pool entry per origin and transport setting.
+fn live_pool_key(url : Url, t : LiveClientTransport) -> String {
+  let sb = StringBuilder()
+  sb.write_string(url.origin())
+  sb.write_string("|verify=\{t.verify_tls}")
+  if t.custom_ca_pem_path is Some(ca) {
+    sb.write_string("|ca=\{ca}")
+  }
+  if t.proxy_url is Some(p) {
+    sb.write_string("|proxy=\{p}")
+    sb.write_string("|user=\{t.proxy_username.unwrap_or("")}")
+    sb.write_string("|pass=\{t.proxy_password.unwrap_or("").hash()}")
+  }
+  sb.to_string()
+}
+
+///|
+/// RFC 9110 9.2.2 idempotent methods whose body can be sent again.
+fn live_retryable(request : HttpClientRequest) -> Bool {
+  let idempotent = request.http_method
+    is (Get | Head | Options | Trace | Put | Delete | Query)
+  idempotent && request.body is (Empty | BytesBody(_, ..))
+}
+
+///|
+fn live_header_has_token(value : String?, token : String) -> Bool {
+  guard value is Some(v) else { return false }
+  for part in v.split(",") {
+    if trim_str(part.to_owned()).to_lower() == token {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Whether the connection can carry another request after this response:
+/// no `Connection: close`, no protocol switch, and a body delimited by
+/// length or chunking (a close-delimited body ends with the connection). A
+/// gzip body decoded by the transport loses its `Content-Length`; such a
+/// connection is kept and the idle probe discards it if it was closed.
+fn live_response_reusable(
+  method_ : HttpMethod,
+  head : @http.ResponseHeader,
+) -> Bool {
+  let get = (name : String) => {
+    head.headers.get(@http.CaseInsensitiveString(name))
+  }
+  if head.code == 101 || live_header_has_token(get("connection"), "close") {
+    return false
+  }
+  if method_ is Head || HttpStatus::omits_body(head.code) {
+    return true
+  }
+  get("content-length") is Some(_) ||
+  get("transfer-encoding") is Some(_) ||
+  get("content-encoding") is Some(_)
+}
+
+///|
+/// Idle timeout from a `Keep-Alive: timeout=N` response header, minus
+/// `threshold_ms` and capped at `max_ms` (undici semantics).
+fn live_keep_alive_hint_ms(
+  head : @http.ResponseHeader,
+  threshold_ms : Int64,
+  max_ms : Int64,
+) -> Int64? {
+  guard head.headers.get(@http.CaseInsensitiveString("keep-alive")) is Some(v) else {
+    return None
+  }
+  for part in v.split(",") {
+    let p = trim_str(part.to_owned()).to_lower()
+    if p.strip_prefix("timeout=") is Some(rest) &&
+      parse_digits(trim_str(rest.to_owned())) is Some(secs) {
+      let ms = if secs > 9223372036854775L { max_ms } else { secs * 1000L }
+      let hinted = ms - threshold_ms
+      return Some(if hinted > max_ms { max_ms } else { hinted })
+    }
+  }
+  None
+}
+
+///|
+/// Merge client-wide and request headers (request wins) into the transport
+/// header map.
+fn live_merge_headers(
+  client_headers : Map[@http.CaseInsensitiveString, String],
+  request_headers : Map[@http.CaseInsensitiveString, String],
+) -> Map[@http.CaseInsensitiveString, String] {
+  let out : Map[@http.CaseInsensitiveString, String] = Map([])
+  for k, v in client_headers {
+    out[k] = v
+  }
+  for k, v in request_headers {
+    out[k] = v
+  }
+  out
+}
+
+///|
+fn live_connect_timeout_error(
+  request : HttpClientRequest,
+  full_url : String,
+  connect_ms : Int32?,
+) -> HttpClientError {
+  TransportError(
+    method_=request.http_method,
+    url=full_url,
+    description="connect timed out after \{connect_ms.unwrap_or(0)} ms",
+  )
+}
+
+///|
+/// Open a pooled connection on a slot granted by the pool.
+async fn live_pool_open(
+  pool : ConnPool[LiveConn],
+  key : String,
+  url : Url,
+  transport : LiveClientTransport,
+  request : HttpClientRequest,
+  full_url : String,
+  connect_ms : Int32?,
+) -> Result[PoolEntry[LiveConn], HttpClientOutcome] noraise {
+  let opened = @async.handle_cancellation(() => {
+    match connect_ms {
+      None => Some(live_open_pooled_connection(url, transport))
+      Some(ms) =>
+        @async.with_timeout_opt(ms, () => {
+          live_open_pooled_connection(url, transport)
+        })
+    }
+  }) catch {
+    err => {
+      pool.free_slot(key)
+      return Err(Failure(live_transport_error(request, full_url, err)))
+    }
+  }
+  match opened {
+    None => {
+      pool.free_slot(key)
+      Err(Interrupted(UserRequested("HttpClient::live connect cancelled")))
+    }
+    Some(None) => {
+      pool.free_slot(key)
+      Err(Failure(live_connect_timeout_error(request, full_url, connect_ms)))
+    }
+    Some(Some(conn)) => Ok(pool.register(key, conn))
+  }
+}
+
+///|
+/// Request options shared by the attempts of one pooled exchange.
+priv struct LivePooledRequest {
+  url : Url
+  full_url : String
+  req_path : String
+  headers : Map[@http.CaseInsensitiveString, String]
+  keep_alive : Bool
+  request : HttpClientRequest
+}
+
+///|
+/// One exchange on a pooled connection. `Err` carries the failure of a
+/// reused connection that broke before any response arrived.
+async fn live_pooled_attempt(
+  pool : ConnPool[LiveConn],
+  options : HttpClientPoolOptions,
+  entry : PoolEntry[LiveConn],
+  reused : Bool,
+  req : LivePooledRequest,
+  scope : @Async.AsyncScope?,
+  max_response_size : Int64?,
+) -> Result[HttpClientOutcome, HttpClientOutcome] noraise {
+  let reusable : Ref[Bool] = { val: false, }
+  let hint : Ref[Int64?] = { val: None, }
+  let threshold_ms = duration_ms_or(
+    Some(options.keep_alive_timeout_threshold),
+    0L,
+  )
+  let max_idle_ms = duration_ms_or(Some(options.max_idle_timeout), pool_never)
+  let done = LiveDone::new(clean => {
+    if clean && reusable.val {
+      pool.release(entry, true, idle_timeout_ms?=hint.val)
+    } else {
+      pool.release(entry, false)
+    }
+  })
+  let conn = entry.conn.conn
+  let request = req.request
+  let sent = @async.handle_cancellation(() => {
+    conn.request(
+      to_core_method(request.http_method),
+      req.req_path,
+      extra_headers=req.headers,
+    )
+  }) catch {
+    err => {
+      done.fire(false)
+      let out : HttpClientOutcome = Failure(
+        live_transport_error(request, req.full_url, err),
+      )
+      return if reused && live_stale_error(err) { Err(out) } else { Ok(out) }
+    }
+  }
+  guard sent is Some(_) else {
+    done.fire(false)
+    return Ok(Interrupted(UserRequested("HttpClient::live request cancelled")))
+  }
+  let stale : Ref[Bool] = { val: false, }
+  let out = execute_live_connection(
+    conn,
+    request,
+    req.full_url,
+    scope,
+    max_response_size,
+    done,
+    on_head=head => {
+      reusable.val = req.keep_alive &&
+        live_response_reusable(request.http_method, head)
+      hint.val = live_keep_alive_hint_ms(head, threshold_ms, max_idle_ms)
+    },
+    stale~,
+  )
+  if reused && stale.val {
+    Err(out)
+  } else {
+    Ok(out)
+  }
+}
+
+///|
+/// Run a request through `pool`: reuse an idle connection to the origin
+/// (probing it first) or open one, and retry an idempotent request once on
+/// a fresh connection when a reused one turns out to be stale.
+async fn live_pooled_execute(
+  pool : HttpClientPool,
+  transport : LiveClientTransport,
+  req : LivePooledRequest,
+  scope : @Async.AsyncScope?,
+  max_response_size : Int64?,
+  connect_ms : Int32?,
+) -> HttpClientOutcome noraise {
+  let p = pool.pool
+  let request = req.request
+  let key = live_pool_key(req.url, transport)
+  let retryable = live_retryable(request)
+  let mut fresh = false
+  for ;; {
+    let grant = @async.handle_cancellation(() => p.acquire(key, fresh~)) catch {
+      _ => None
+    }
+    let (entry, reused) = match grant {
+      None | Some(None) =>
+        return Interrupted(
+          UserRequested("HttpClient::live connection wait cancelled"),
+        )
+      Some(Some(Closed)) =>
+        return Failure(
+          TransportError(
+            method_=request.http_method,
+            url=req.full_url,
+            description="HttpClient connection pool is closed",
+          ),
+        )
+      Some(Some(Reused(e))) => {
+        // a retry must not land on another pooled connection, even one
+        // handed over by a finishing request
+        let probe = if fresh {
+          Some(true)
+        } else {
+          @async.handle_cancellation(() => e.conn.is_stale()) catch {
+            _ => Some(true)
+          }
+        }
+        match probe {
+          None => {
+            p.release(e, false)
+            return Interrupted(
+              UserRequested("HttpClient::live connection wait cancelled"),
+            )
+          }
+          Some(false) => (e, true)
+          Some(true) => {
+            p.drop_keep_slot(e)
+            match
+              live_pool_open(
+                p,
+                key,
+                req.url,
+                transport,
+                request,
+                req.full_url,
+                connect_ms,
+              ) {
+              Ok(e) => (e, false)
+              Err(out) => return out
+            }
+          }
+        }
+      }
+      Some(Some(Slot)) =>
+        match
+          live_pool_open(
+            p,
+            key,
+            req.url,
+            transport,
+            request,
+            req.full_url,
+            connect_ms,
+          ) {
+          Ok(e) => (e, false)
+          Err(out) => return out
+        }
+    }
+    match
+      live_pooled_attempt(
+        p,
+        pool.options,
+        entry,
+        reused,
+        req,
+        scope,
+        max_response_size,
+      ) {
+      Ok(out) => return out
+      Err(out) => {
+        if retryable && !fresh {
+          fresh = true
+          continue
+        }
+        return out
+      }
+    }
+  }
+}
+
+///|
 /// Live HTTP client backed by moonbitlang/core/async/http (native, wasm, and
-/// js). Without a scope the response body is fully buffered and the
-/// connection is closed before execute returns; with a scope the body is
-/// streamed and the connection is released when the scope closes. Every
-/// request opens its own connection (there is no connection pool).
+/// js). Without a scope the response body is fully buffered before execute
+/// returns; with a scope the body is streamed and the connection is released
+/// once the body has been read to the end, or closed when the scope closes
+/// first.
 ///
-/// - `headers`: sent with every request.
+/// - `pool`: keep-alive connection pool (see `HttpClientPool`). Without one
+///   every request opens and closes its own connection. With one,
+///   connections are reused per origin, limited and queued per
+///   `HttpClientPoolOptions`; a connection is only reused after a response
+///   that was read to the end, did not ask to close and was not cut short by
+///   an error or cancellation, and an idle connection is probed before reuse.
+///   An idempotent request (GET, HEAD, OPTIONS, TRACE, PUT, DELETE, QUERY)
+///   with an empty or in-memory body whose reused connection fails before
+///   any response arrives is retried once on a new connection. The pool is
+///   ignored on js, where `fetch` pools connections itself.
+/// - `headers`: sent with every request (request headers win).
 /// - `proxy_url` (+ `proxy_username` / `proxy_password`): HTTP proxy.
 /// - `verify_tls` (default true) / `custom_ca_pem_path`: TLS certificate
 ///   verification for https URLs. Proxy and TLS options are native/wasm only:
 ///   on js a client using them fails every request with `TransportError`.
-/// - `connect_timeout`: bounds DNS, TCP connect, TLS handshake and sending the
-///   request head; expiry fails with `TransportError`. Use
-///   `HttpClient::timeout` to bound a whole exchange.
+/// - `connect_timeout`: bounds DNS, TCP connect, the proxy tunnel and TLS
+///   setup; expiry fails with `TransportError`. Use `HttpClient::timeout`
+///   to bound a whole exchange.
 /// - `max_response_size`: a response whose declared `Content-Length` exceeds
 ///   it fails with `DecodeError` before its body is read; a buffered body that
 ///   grows past it fails the same way, and a streamed body fails its stream.
@@ -501,8 +907,9 @@ pub fn HttpClient::live(
   custom_ca_pem_path? : String,
   connect_timeout? : @Concurrent.Duration,
   max_response_size? : Int64,
+  pool? : HttpClientPool,
 ) -> HttpClient {
-  let conn_headers = match headers {
+  let client_headers = match headers {
     Some(h) => to_core_headers(h, omit_content_length=true)
     None => Map([])
   }
@@ -514,6 +921,7 @@ pub fn HttpClient::live(
     custom_ca_pem_path,
   }
   let connect_ms = duration_to_connect_ms(connect_timeout)
+  let pool = if live_pool_supported() { pool } else { None }
   HttpClient::make(async fn(request, scope) {
     let url = request.to_url() catch {
       err =>
@@ -551,14 +959,43 @@ pub fn HttpClient::live(
       BytesBody(_, ..) => false
       StreamBody(_, content_length~, ..) => content_length is None
     }
-    let extra_headers = to_core_headers(
-      live_body_headers(request, live_userinfo_headers(url, request.headers)),
-      omit_content_length=omit_cl,
+    let extra_headers = live_merge_headers(
+      client_headers,
+      to_core_headers(
+        live_body_headers(request, live_userinfo_headers(url, request.headers)),
+        omit_content_length=omit_cl,
+      ),
     )
+    if pool is Some(pool) {
+      let keep_alive = !live_header_has_token(
+        request.headers.get("connection"),
+        "close",
+      )
+      extra_headers[@http.CaseInsensitiveString("Connection")] = if keep_alive {
+        "keep-alive"
+      } else {
+        "close"
+      }
+      return live_pooled_execute(
+        pool,
+        transport,
+        {
+          url,
+          full_url,
+          req_path,
+          headers: extra_headers,
+          keep_alive,
+          request,
+        },
+        scope,
+        max_response_size,
+        connect_ms,
+      )
+    }
     // Connect and send the request head, bounded by the connect timeout.
     let opened = @async.handle_cancellation(() => {
       let open = async fn() {
-        let conn = live_open_connection(url.origin(), conn_headers, transport)
+        let conn = live_open_connection(url.origin(), Map([]), transport)
         errdefer conn.close()
         conn.request(
           to_core_method(request.http_method),
@@ -577,16 +1014,15 @@ pub fn HttpClient::live(
     match opened {
       None => Interrupted(UserRequested("HttpClient::live connect cancelled"))
       Some(None) =>
-        Failure(
-          TransportError(
-            method_=request.http_method,
-            url=full_url,
-            description="connect timed out after \{connect_ms.unwrap_or(0)} ms",
-          ),
-        )
+        Failure(live_connect_timeout_error(request, full_url, connect_ms))
       Some(Some(conn)) =>
         execute_live_connection(
-          conn, request, full_url, scope, max_response_size,
+          conn,
+          request,
+          full_url,
+          scope,
+          max_response_size,
+          LiveDone::new(_ => conn.close()),
         )
     }
   })
@@ -604,7 +1040,21 @@ fn duration_to_connect_ms(d : @Concurrent.Duration?) -> Int32? {
 }
 
 ///|
-/// Layer providing the live HTTP client under HttpClient::tag().
-pub fn[E] HttpClient::layer_live(headers? : Headers) -> @Layer.Layer[E] {
-  HttpClient::layer(HttpClient::live(headers?))
+/// Layer providing the live HTTP client under HttpClient::tag(), with a
+/// keep-alive connection pool (`pool`, default
+/// `HttpClientPoolOptions::new()`) that is closed with the layer's scope
+/// (Effect `NodeHttpClient.layerUndici`). `pool=None` opens a connection
+/// per request.
+pub fn[E] HttpClient::layer_live(
+  headers? : Headers,
+  pool~ : HttpClientPoolOptions? = Some(HttpClientPoolOptions::new()),
+) -> @Layer.Layer[E] {
+  @Layer.Layer::from_context(fn(_input, scope) {
+    let client = match pool {
+      Some(options) =>
+        HttpClient::live(headers?, pool=HttpClientPool::scoped(scope, options~))
+      None => HttpClient::live(headers?)
+    }
+    Success(@Layer.Context::make(http_client_tag, client))
+  })
 }

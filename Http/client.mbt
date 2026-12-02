@@ -7,8 +7,8 @@
 ///
 /// Response lifetime: without a scope the response body is fully buffered
 /// before execute returns and the connection is already released. With a
-/// scope the body is streamed and the connection is released when the scope
-/// closes.
+/// scope the body is streamed and the connection is released once the body
+/// was read to the end, or when the scope closes.
 pub struct HttpClient {
   priv preprocess : async (HttpClientRequest) -> @Concurrent.Outcome[
     HttpClientRequest,

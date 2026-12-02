@@ -1,4 +1,4 @@
-/// - **Overlay**: transport-adapter — keep-alive `HttpClient` over one reused core `@http.ClientConnection` (HttpClient::live opens a connection per request).
+/// - **Overlay**: transport-adapter — hand-written keep-alive `HttpClient` over one reused core `@http.ClientConnection` (baseline for the pooled HttpClient::live).
 
 ///|
 fn to_core_method(m : @Http.HttpMethod) -> @http.RequestMethod {
@@ -38,8 +38,8 @@ pub fn split_origin(url : String) -> (String, String)? {
 ///
 /// Not safe for concurrent requests: give each worker its own client.
 /// Buffered bodies only (`Empty` and `BytesBody`); query parameters must be
-/// part of the URL. `HttpClient::live` has no connection pool, so this is
-/// the way to measure keep-alive throughput with the SDK client.
+/// part of the URL. Kept as a minimal baseline to compare the pooled
+/// `HttpClient::live` (`--mode pooled`) against.
 pub fn keep_alive_client(origin : String) -> @Http.HttpClient {
   let conn : Ref[@http.ClientConnection?] = { val: None, }
   let drop_conn = () => {
