@@ -21,7 +21,8 @@
     "cli",
     "http-api",
     "rpc",
-    "protobuf"
+    "protobuf",
+    "crypto"
   ],
   "nameRewrites": [
     [

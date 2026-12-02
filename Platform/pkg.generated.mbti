@@ -6,6 +6,7 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
+  "opraying/concurrent/Crypto",
   "opraying/concurrent/Data",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
@@ -28,6 +29,8 @@ pub fn layer_kv_file_system(String, stale_lock_timeout? : @Concurrent.Duration, 
 
 #alias(to_file)
 pub async fn logger_to_file(FileSystem, String, @Async.AsyncScope, format? : (@Observe.LogEntry) -> String) -> @Concurrent.Outcome[@Observe.Logger, PlatformError] noraise
+
+pub async fn secure_random_live(clock? : @Async.AsyncClock) -> @Concurrent.Outcome[@Crypto.SecureRandom, @Crypto.CryptoError] noraise
 
 // Errors
 #derive(Eq, @debug.Debug)

@@ -1,0 +1,222 @@
+{
+  "modules": {
+    "crypto/CryptoError": {
+      "targets": [
+        "Crypto.CryptoError",
+        "Crypto.CryptoErrorReason"
+      ],
+      "na": [
+        "isCryptoErrorReason"
+      ],
+      "naReasons": {
+        "isCryptoErrorReason": "static typing: CryptoErrorReason is a closed enum"
+      }
+    },
+    "crypto/Digest": {
+      "targets": [
+        "Crypto.Digest",
+        "Crypto.DigestAlgorithm"
+      ],
+      "na": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha384",
+        "sha512"
+      ],
+      "naReasons": {
+        "md5|sha1|sha256|sha384|sha512": "enum constructor `DigestAlgorithm::Md5 / Sha1 / Sha256 / Sha384 / Sha512`"
+      }
+    },
+    "crypto/Mac": {
+      "targets": [
+        "Crypto.Mac",
+        "Crypto.MacKey",
+        "Crypto.MacAlgorithm"
+      ],
+      "na": [
+        "hmacSha1",
+        "hmacSha256",
+        "hmacSha384",
+        "hmacSha512",
+        "isKey",
+        "fromCryptoKey",
+        "layerWebCryptoWith"
+      ],
+      "naReasons": {
+        "hmacSha*": "enum constructor `MacAlgorithm::HmacSha1 / HmacSha256 / HmacSha384 / HmacSha512`",
+        "isKey": "static typing: MacKey is a distinct type",
+        "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with Mac::key",
+        "layerWebCryptoWith": "hook to override Web Crypto with a JS HMAC; the pure-MoonBit Mac::make covers every algorithm on every target"
+      }
+    },
+    "crypto/Kdf": {
+      "targets": [
+        "Crypto.Kdf",
+        "Crypto.KdfAlgorithm"
+      ],
+      "na": [
+        "hkdf",
+        "pbkdf2",
+        "hkdfSha1",
+        "hkdfSha256",
+        "hkdfSha384",
+        "hkdfSha512"
+      ],
+      "naReasons": {
+        "hkdf|pbkdf2": "enum constructor `KdfAlgorithm::Hkdf(hash) / Pbkdf2(hash~, iterations~)`",
+        "hkdfSha*": "enum constructor `KdfAlgorithm::Hkdf(Sha1 | Sha256 | Sha384 | Sha512)`"
+      }
+    },
+    "crypto/Aead": {
+      "targets": [
+        "Crypto.Aead",
+        "Crypto.AeadKey",
+        "Crypto.AeadAlgorithm"
+      ],
+      "na": [
+        "aes128Gcm",
+        "aes256Gcm",
+        "chacha20Poly1305",
+        "xchacha20Poly1305",
+        "isKey",
+        "fromCryptoKey",
+        "layerWebCryptoWith"
+      ],
+      "naReasons": {
+        "aes128Gcm|aes256Gcm|chacha20Poly1305|xchacha20Poly1305": "enum constructor `AeadAlgorithm::Aes128Gcm / Aes256Gcm / ChaCha20Poly1305 / XChaCha20Poly1305`",
+        "isKey": "static typing: AeadKey is a distinct type",
+        "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with Aead::key",
+        "layerWebCryptoWith": "hook to plug JS AEAD implementations into the Web Crypto layer; Aead::make implements every algorithm in pure MoonBit"
+      }
+    },
+    "crypto/Cipher": {
+      "targets": [
+        "Crypto.Cipher",
+        "Crypto.CipherKey",
+        "Crypto.CipherAlgorithm"
+      ],
+      "na": [
+        "aes128Ctr",
+        "aes256Ctr",
+        "aes128Cbc",
+        "aes256Cbc",
+        "isKey",
+        "fromCryptoKey"
+      ],
+      "naReasons": {
+        "aes128Ctr|aes256Ctr|aes128Cbc|aes256Cbc": "enum constructor `CipherAlgorithm::Aes128Ctr / Aes256Ctr / Aes128Cbc / Aes256Cbc`",
+        "isKey": "static typing: CipherKey is a distinct type",
+        "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with Cipher::key"
+      }
+    },
+    "crypto/KeyWrap": {
+      "targets": [
+        "Crypto.KeyWrap",
+        "Crypto.KeyWrapKey",
+        "Crypto.KeyWrapAlgorithm",
+        "Crypto.SecretKey",
+        "Crypto.SecretAlgorithm"
+      ],
+      "na": [
+        "aes128Kw",
+        "aes256Kw",
+        "rsaOaep",
+        "rsaOaepSha256",
+        "rsaOaepSha1",
+        "isKey",
+        "isPrivateKey",
+        "isPublicKey",
+        "family",
+        "fromCryptoKey",
+        "privateKeyFromCryptoKey",
+        "publicKeyFromCryptoKey"
+      ],
+      "naReasons": {
+        "aes128Kw|aes256Kw": "enum constructor `KeyWrapAlgorithm::Aes128Kw / Aes256Kw`",
+        "rsaOaep*|isPrivateKey|isPublicKey|privateKeyFromCryptoKey|publicKeyFromCryptoKey": "RSA-OAEP key wrapping is planned for a later wave (needs RSA)",
+        "family": "internal Web Crypto asymmetric-key plumbing",
+        "isKey": "static typing: KeyWrapKey is a distinct type",
+        "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with KeyWrap::key"
+      }
+    },
+    "crypto/Password": {
+      "targets": [
+        "Crypto.Password",
+        "Crypto.PasswordAlgorithm"
+      ]
+    },
+    "crypto/SecureRandom": {
+      "targets": [
+        "Crypto.SecureRandom"
+      ],
+      "na": [
+        "randomBytesUnsafe",
+        "uuidV4Unsafe",
+        "uuidV7Unsafe",
+        "ulidUnsafe"
+      ],
+      "naReasons": {
+        "*Unsafe": "no synchronous global entropy source without FFI: draw from a SecureRandom instance (SecureRandom::random_bytes / uuid_v4 / uuid_v7 / ulid; live one from @Platform.secure_random_live)"
+      }
+    },
+    "crypto/KeyFormat": {
+      "targets": [
+        "Crypto.SecretKey",
+        "Crypto.SecretAlgorithm"
+      ],
+      "na": [
+        "spki",
+        "pkcs8",
+        "jwk",
+        "pkcs1",
+        "sec1",
+        "pem",
+        "decodePublic",
+        "decodePrivate",
+        "decodeSecret",
+        "encode"
+      ],
+      "naReasons": {
+        "spki|pkcs8|pkcs1|sec1|pem|decodePublic|decodePrivate": "asymmetric key formats are planned for a later wave together with Signature / KeyAgreement",
+        "jwk|decodeSecret|encode": "JWK import/export is planned for a later wave; secret keys round-trip as raw bytes via each family's key / to_bytes and SecretAlgorithm::import_key"
+      }
+    },
+    "crypto/Signature": {
+      "targets": [
+        "Crypto.Signature"
+      ],
+      "na": [
+        ".*"
+      ],
+      "naReasons": {
+        "*": "Signature (Ed25519, ECDSA, RSA-PSS, RSA-PKCS1v15, ML-DSA) is planned for a later wave"
+      }
+    },
+    "crypto/KeyAgreement": {
+      "targets": [
+        "Crypto.KeyAgreement"
+      ],
+      "na": [
+        ".*"
+      ],
+      "naReasons": {
+        "*": "KeyAgreement (X25519, ECDH P-256/384/521) is planned for a later wave"
+      }
+    },
+    "crypto/WebCrypto": {
+      "skip": "Context reference to the host globalThis.crypto; the pure-MoonBit services need no host crypto"
+    }
+  },
+  "aliases": {
+    "crypto/Digest.layerWebCrypto": "@Crypto.Digest::make",
+    "crypto/Mac.layerWebCrypto": "@Crypto.Mac::make",
+    "crypto/Kdf.layerWebCrypto": "@Crypto.Kdf::make",
+    "crypto/Aead.layerWebCrypto": "@Crypto.Aead::make",
+    "crypto/Cipher.layerWebCrypto": "@Crypto.Cipher::make",
+    "crypto/KeyWrap.layerWebCrypto": "@Crypto.KeyWrap::make",
+    "crypto/KeyWrap.secretFamily": "@Crypto.SecretAlgorithm::import_key",
+    "crypto/Password.layer": "@Crypto.Password::make",
+    "crypto/SecureRandom.layerWebCrypto": "@Platform.secure_random_live"
+  }
+}

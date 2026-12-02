@@ -28839,5 +28839,827 @@
   "items": [],
   "oursOnly": [],
   "count": {}
+ },
+ {
+  "module": "crypto/Aead",
+  "effectExports": 10,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.Aead",
+   "Crypto.AeadKey",
+   "Crypto.AeadAlgorithm"
+  ],
+  "items": [
+   {
+    "effect": "aes128Gcm",
+    "status": "n/a"
+   },
+   {
+    "effect": "aes256Gcm",
+    "status": "n/a"
+   },
+   {
+    "effect": "chacha20Poly1305",
+    "status": "n/a"
+   },
+   {
+    "effect": "xchacha20Poly1305",
+    "status": "n/a"
+   },
+   {
+    "effect": "isKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "layerWebCryptoWith",
+    "status": "n/a"
+   },
+   {
+    "effect": "layerWebCrypto",
+    "status": "alias",
+    "ours": "@Crypto.Aead::make",
+    "sig": "fn Aead::make(SecureRandom) -> Self"
+   },
+   {
+    "effect": "key",
+    "status": "same",
+    "ours": "@Crypto.Aead::key",
+    "sig": "fn Aead::key(AeadAlgorithm, BytesView) -> @Concurrent.Outcome[AeadKey, CryptoError]"
+   },
+   {
+    "effect": "fromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "toBytes",
+    "status": "same",
+    "ours": "@Crypto.AeadKey::to_bytes",
+    "sig": "fn AeadKey::to_bytes(Self) -> Bytes"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.Aead::decrypt",
+   "@Crypto.Aead::encrypt",
+   "@Crypto.Aead::generate_key",
+   "@Crypto.AeadAlgorithm::key_length",
+   "@Crypto.AeadAlgorithm::name",
+   "@Crypto.AeadAlgorithm::nonce_length",
+   "@Crypto.AeadAlgorithm::tag_length",
+   "@Crypto.AeadKey::algorithm"
+  ],
+  "count": {
+   "n/a": 7,
+   "alias": 1,
+   "same": 2
+  }
+ },
+ {
+  "module": "crypto/Cipher",
+  "effectExports": 9,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.Cipher",
+   "Crypto.CipherKey",
+   "Crypto.CipherAlgorithm"
+  ],
+  "items": [
+   {
+    "effect": "aes128Ctr",
+    "status": "n/a"
+   },
+   {
+    "effect": "aes256Ctr",
+    "status": "n/a"
+   },
+   {
+    "effect": "aes128Cbc",
+    "status": "n/a"
+   },
+   {
+    "effect": "aes256Cbc",
+    "status": "n/a"
+   },
+   {
+    "effect": "isKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "layerWebCrypto",
+    "status": "alias",
+    "ours": "@Crypto.Cipher::make",
+    "sig": "fn Cipher::make(SecureRandom) -> Self"
+   },
+   {
+    "effect": "key",
+    "status": "same",
+    "ours": "@Crypto.Cipher::key",
+    "sig": "fn Cipher::key(CipherAlgorithm, BytesView) -> @Concurrent.Outcome[CipherKey, CryptoError]"
+   },
+   {
+    "effect": "fromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "toBytes",
+    "status": "same",
+    "ours": "@Crypto.CipherKey::to_bytes",
+    "sig": "fn CipherKey::to_bytes(Self) -> Bytes"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.Cipher::decrypt",
+   "@Crypto.Cipher::encrypt",
+   "@Crypto.Cipher::generate_key",
+   "@Crypto.CipherAlgorithm::key_length",
+   "@Crypto.CipherAlgorithm::mode",
+   "@Crypto.CipherAlgorithm::name",
+   "@Crypto.CipherKey::algorithm"
+  ],
+  "count": {
+   "n/a": 6,
+   "alias": 1,
+   "same": 2
+  }
+ },
+ {
+  "module": "crypto/CryptoError",
+  "effectExports": 2,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.CryptoError",
+   "Crypto.CryptoErrorReason"
+  ],
+  "items": [
+   {
+    "effect": "isCryptoError",
+    "status": "n/a"
+   },
+   {
+    "effect": "isCryptoErrorReason",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.CryptoError::make",
+   "@Crypto.CryptoError::message",
+   "@Crypto.CryptoError::method_name",
+   "@Crypto.CryptoError::module_name",
+   "@Crypto.CryptoError::reason",
+   "@Crypto.CryptoErrorReason::message",
+   "@Crypto.CryptoErrorReason::tag"
+  ],
+  "count": {
+   "n/a": 2
+  }
+ },
+ {
+  "module": "crypto/Digest",
+  "effectExports": 7,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.Digest",
+   "Crypto.DigestAlgorithm"
+  ],
+  "items": [
+   {
+    "effect": "md5",
+    "status": "n/a"
+   },
+   {
+    "effect": "sha1",
+    "status": "n/a"
+   },
+   {
+    "effect": "sha256",
+    "status": "n/a"
+   },
+   {
+    "effect": "sha384",
+    "status": "n/a"
+   },
+   {
+    "effect": "sha512",
+    "status": "n/a"
+   },
+   {
+    "effect": "nameSuffix",
+    "status": "same",
+    "ours": "@Crypto.DigestAlgorithm::name_suffix",
+    "sig": "fn DigestAlgorithm::name_suffix(Self) -> String"
+   },
+   {
+    "effect": "layerWebCrypto",
+    "status": "alias",
+    "ours": "@Crypto.Digest::make",
+    "sig": "fn Digest::make() -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.Digest::digest",
+   "@Crypto.Digest::digest_hex",
+   "@Crypto.DigestAlgorithm::block_size",
+   "@Crypto.DigestAlgorithm::name",
+   "@Crypto.DigestAlgorithm::output_length"
+  ],
+  "count": {
+   "n/a": 5,
+   "same": 1,
+   "alias": 1
+  }
+ },
+ {
+  "module": "crypto/Kdf",
+  "effectExports": 9,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.Kdf",
+   "Crypto.KdfAlgorithm"
+  ],
+  "items": [
+   {
+    "effect": "hkdf",
+    "status": "n/a"
+   },
+   {
+    "effect": "pbkdf2",
+    "status": "n/a"
+   },
+   {
+    "effect": "hkdfSha1",
+    "status": "n/a"
+   },
+   {
+    "effect": "hkdfSha256",
+    "status": "n/a"
+   },
+   {
+    "effect": "hkdfSha384",
+    "status": "n/a"
+   },
+   {
+    "effect": "hkdfSha512",
+    "status": "n/a"
+   },
+   {
+    "effect": "pbkdf2Sha256",
+    "status": "same",
+    "ours": "@Crypto.KdfAlgorithm::pbkdf2_sha256",
+    "sig": "fn KdfAlgorithm::pbkdf2_sha256() -> Self"
+   },
+   {
+    "effect": "argon2id",
+    "status": "same",
+    "ours": "@Crypto.KdfAlgorithm::argon2id",
+    "sig": "fn KdfAlgorithm::argon2id(memory? : Int32, passes? : Int32, parallelism? : Int32) -> Self"
+   },
+   {
+    "effect": "layerWebCrypto",
+    "status": "alias",
+    "ours": "@Crypto.Kdf::make",
+    "sig": "fn Kdf::make() -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.Kdf::derive_key",
+   "@Crypto.KdfAlgorithm::name"
+  ],
+  "count": {
+   "n/a": 6,
+   "same": 2,
+   "alias": 1
+  }
+ },
+ {
+  "module": "crypto/KeyAgreement",
+  "effectExports": 13,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.KeyAgreement"
+  ],
+  "items": [
+   {
+    "effect": "x25519",
+    "status": "n/a"
+   },
+   {
+    "effect": "ecdhP256",
+    "status": "n/a"
+   },
+   {
+    "effect": "ecdhP384",
+    "status": "n/a"
+   },
+   {
+    "effect": "ecdhP521",
+    "status": "n/a"
+   },
+   {
+    "effect": "isPrivateKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "isPublicKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "family",
+    "status": "n/a"
+   },
+   {
+    "effect": "layerWebCrypto",
+    "status": "n/a"
+   },
+   {
+    "effect": "privateKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "publicKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "privateKeyFromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "publicKeyFromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "toBytes",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [],
+  "count": {
+   "n/a": 13
+  }
+ },
+ {
+  "module": "crypto/KeyFormat",
+  "effectExports": 10,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.SecretKey",
+   "Crypto.SecretAlgorithm"
+  ],
+  "items": [
+   {
+    "effect": "spki",
+    "status": "n/a"
+   },
+   {
+    "effect": "pkcs8",
+    "status": "n/a"
+   },
+   {
+    "effect": "jwk",
+    "status": "n/a"
+   },
+   {
+    "effect": "pkcs1",
+    "status": "n/a"
+   },
+   {
+    "effect": "sec1",
+    "status": "n/a"
+   },
+   {
+    "effect": "pem",
+    "status": "n/a"
+   },
+   {
+    "effect": "decodePublic",
+    "status": "n/a"
+   },
+   {
+    "effect": "decodePrivate",
+    "status": "n/a"
+   },
+   {
+    "effect": "decodeSecret",
+    "status": "n/a"
+   },
+   {
+    "effect": "encode",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.SecretAlgorithm::import_key",
+   "@Crypto.SecretAlgorithm::name",
+   "@Crypto.SecretKey::algorithm",
+   "@Crypto.SecretKey::to_bytes"
+  ],
+  "count": {
+   "n/a": 10
+  }
+ },
+ {
+  "module": "crypto/KeyWrap",
+  "effectExports": 16,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.KeyWrap",
+   "Crypto.KeyWrapKey",
+   "Crypto.KeyWrapAlgorithm",
+   "Crypto.SecretKey",
+   "Crypto.SecretAlgorithm"
+  ],
+  "items": [
+   {
+    "effect": "aes128Kw",
+    "status": "n/a"
+   },
+   {
+    "effect": "aes256Kw",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaOaep",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaOaepSha256",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaOaepSha1",
+    "status": "n/a"
+   },
+   {
+    "effect": "isKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "isPrivateKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "isPublicKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "family",
+    "status": "n/a"
+   },
+   {
+    "effect": "secretFamily",
+    "status": "alias",
+    "ours": "@Crypto.SecretAlgorithm::import_key",
+    "sig": "fn SecretAlgorithm::import_key(Self, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]"
+   },
+   {
+    "effect": "layerWebCrypto",
+    "status": "alias",
+    "ours": "@Crypto.KeyWrap::make",
+    "sig": "fn KeyWrap::make(SecureRandom) -> Self"
+   },
+   {
+    "effect": "key",
+    "status": "same",
+    "ours": "@Crypto.KeyWrap::key",
+    "sig": "fn KeyWrap::key(KeyWrapAlgorithm, BytesView) -> @Concurrent.Outcome[KeyWrapKey, CryptoError]"
+   },
+   {
+    "effect": "fromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "privateKeyFromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "publicKeyFromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "toBytes",
+    "status": "same",
+    "ours": "@Crypto.KeyWrapKey::to_bytes",
+    "sig": "fn KeyWrapKey::to_bytes(Self) -> Bytes"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.KeyWrap::generate_key",
+   "@Crypto.KeyWrap::unwrap",
+   "@Crypto.KeyWrap::wrap",
+   "@Crypto.KeyWrapAlgorithm::key_length",
+   "@Crypto.KeyWrapAlgorithm::name",
+   "@Crypto.KeyWrapKey::algorithm",
+   "@Crypto.SecretAlgorithm::name",
+   "@Crypto.SecretKey::algorithm",
+   "@Crypto.SecretKey::to_bytes"
+  ],
+  "count": {
+   "n/a": 12,
+   "alias": 2,
+   "same": 2
+  }
+ },
+ {
+  "module": "crypto/Mac",
+  "effectExports": 11,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.Mac",
+   "Crypto.MacKey",
+   "Crypto.MacAlgorithm"
+  ],
+  "items": [
+   {
+    "effect": "hmacSha1",
+    "status": "n/a"
+   },
+   {
+    "effect": "hmacSha256",
+    "status": "n/a"
+   },
+   {
+    "effect": "hmacSha384",
+    "status": "n/a"
+   },
+   {
+    "effect": "hmacSha512",
+    "status": "n/a"
+   },
+   {
+    "effect": "isKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "layerWebCryptoWith",
+    "status": "n/a"
+   },
+   {
+    "effect": "layerWebCrypto",
+    "status": "alias",
+    "ours": "@Crypto.Mac::make",
+    "sig": "fn Mac::make(SecureRandom) -> Self"
+   },
+   {
+    "effect": "key",
+    "status": "same",
+    "ours": "@Crypto.Mac::key",
+    "sig": "fn Mac::key(MacAlgorithm, BytesView) -> @Concurrent.Outcome[MacKey, CryptoError]"
+   },
+   {
+    "effect": "fromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "toBytes",
+    "status": "same",
+    "ours": "@Crypto.MacKey::to_bytes",
+    "sig": "fn MacKey::to_bytes(Self) -> Bytes"
+   },
+   {
+    "effect": "timingSafeEqual",
+    "status": "same",
+    "ours": "@Crypto.Mac::timing_safe_equal",
+    "sig": "fn Mac::timing_safe_equal(BytesView, BytesView) -> Bool"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.Mac::generate_key",
+   "@Crypto.Mac::sign",
+   "@Crypto.Mac::verify",
+   "@Crypto.MacAlgorithm::hash",
+   "@Crypto.MacAlgorithm::name",
+   "@Crypto.MacAlgorithm::tag_length",
+   "@Crypto.MacKey::algorithm"
+  ],
+  "count": {
+   "n/a": 7,
+   "alias": 1,
+   "same": 3
+  }
+ },
+ {
+  "module": "crypto/Password",
+  "effectExports": 3,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.Password",
+   "Crypto.PasswordAlgorithm"
+  ],
+  "items": [
+   {
+    "effect": "decode",
+    "status": "same",
+    "ours": "@Crypto.Password::decode",
+    "sig": "fn Password::decode(String) -> @Concurrent.Outcome[PasswordHash, CryptoError]"
+   },
+   {
+    "effect": "encode",
+    "status": "same",
+    "ours": "@Crypto.Password::encode",
+    "sig": "fn Password::encode(PasswordHash) -> String"
+   },
+   {
+    "effect": "layer",
+    "status": "alias",
+    "ours": "@Crypto.Password::make",
+    "sig": "fn Password::make(algorithm~ : PasswordAlgorithm, kdf~ : Kdf, random~ : SecureRandom) -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.Password::hash",
+   "@Crypto.Password::needs_rehash",
+   "@Crypto.Password::verify",
+   "@Crypto.PasswordAlgorithm::kdf_algorithm",
+   "@Crypto.PasswordAlgorithm::pbkdf2_sha256"
+  ],
+  "count": {
+   "same": 2,
+   "alias": 1
+  }
+ },
+ {
+  "module": "crypto/SecureRandom",
+  "effectExports": 6,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.SecureRandom"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Crypto.SecureRandom::make",
+    "sig": "fn SecureRandom::make((FixedArray[Byte]) -> Unit, clock~ : @Concurrent.Clock) -> Self"
+   },
+   {
+    "effect": "layerWebCrypto",
+    "status": "alias",
+    "ours": "@Platform.secure_random_live",
+    "sig": "async fn secure_random_live(clock? : @Async.AsyncClock) -> @Concurrent.Outcome[@Crypto.SecureRandom, @Crypto.CryptoError] noraise"
+   },
+   {
+    "effect": "randomBytesUnsafe",
+    "status": "n/a"
+   },
+   {
+    "effect": "uuidV4Unsafe",
+    "status": "n/a"
+   },
+   {
+    "effect": "uuidV7Unsafe",
+    "status": "n/a"
+   },
+   {
+    "effect": "ulidUnsafe",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [
+   "@Crypto.SecureRandom::deterministic",
+   "@Crypto.SecureRandom::from_seed",
+   "@Crypto.SecureRandom::int_between",
+   "@Crypto.SecureRandom::random_bytes",
+   "@Crypto.SecureRandom::shuffle",
+   "@Crypto.SecureRandom::ulid",
+   "@Crypto.SecureRandom::uuid_v4",
+   "@Crypto.SecureRandom::uuid_v4_bytes",
+   "@Crypto.SecureRandom::uuid_v7",
+   "@Crypto.SecureRandom::uuid_v7_bytes"
+  ],
+  "count": {
+   "same": 1,
+   "alias": 1,
+   "n/a": 4
+  }
+ },
+ {
+  "module": "crypto/Signature",
+  "effectExports": 24,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Crypto.Signature"
+  ],
+  "items": [
+   {
+    "effect": "ed25519",
+    "status": "n/a"
+   },
+   {
+    "effect": "ecdsaP256",
+    "status": "n/a"
+   },
+   {
+    "effect": "ecdsaP384",
+    "status": "n/a"
+   },
+   {
+    "effect": "ecdsaP521",
+    "status": "n/a"
+   },
+   {
+    "effect": "mlDsa44",
+    "status": "n/a"
+   },
+   {
+    "effect": "mlDsa65",
+    "status": "n/a"
+   },
+   {
+    "effect": "mlDsa87",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaPss",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaPkcs1v15",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaPssSha256",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaPssSha384",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaPssSha512",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaPkcs1v15Sha256",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaPkcs1v15Sha384",
+    "status": "n/a"
+   },
+   {
+    "effect": "rsaPkcs1v15Sha512",
+    "status": "n/a"
+   },
+   {
+    "effect": "isPrivateKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "isPublicKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "family",
+    "status": "n/a"
+   },
+   {
+    "effect": "layerWebCrypto",
+    "status": "n/a"
+   },
+   {
+    "effect": "privateKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "publicKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "privateKeyFromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "publicKeyFromCryptoKey",
+    "status": "n/a"
+   },
+   {
+    "effect": "toBytes",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [],
+  "count": {
+   "n/a": 24
+  }
+ },
+ {
+  "module": "crypto/WebCrypto",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "Context reference to the host globalThis.crypto; the pure-MoonBit services need no host crypto",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
  }
 ]

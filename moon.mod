@@ -33,4 +33,5 @@ supported_targets = "native+wasm+js"
 description = "Pure-MoonBit Effect-v4-grade 22-package concurrency, schema, encoding, platform, CLI, OTLP & HTTP/RPC SDK (native+wasm+js, zero FFI): Concurrent, Data, Config, Stm, Schema, Observe, Async, Schedule, Testing, Layer, State, Persistence, Resilience, Stream, Encoding, Platform, Net, Http, Cli, Otlp, HttpApi, and Rpc"
 
 import {
+  "moonbitlang/x@0.5.9",
 }

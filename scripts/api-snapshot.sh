@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="${HOME}/.moon/bin:${PATH}"
-if [[ -z "${MOON_HOME:-}" && -d "../../mbt-platforms/local-registry/moon-home" ]]; then
+if [[ -z "${MOON_HOME:-}" && -d "../../mbt-platforms/local-registry/moon-home" && -d "../../mbt-platforms/local-registry/moon-home/registry/cache/moonbitlang/x" ]]; then
   export MOON_HOME="$(cd "../../mbt-platforms/local-registry/moon-home" && pwd)"
 fi
 unset MOON_REGISTRY_API MOONCAKES_REGISTRY
