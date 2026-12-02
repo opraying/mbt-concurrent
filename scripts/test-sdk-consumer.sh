@@ -156,9 +156,9 @@ async fn main {
   }
 
   // 6. Resilience (CircuitBreaker + RateLimiter)
-  let breaker = @Resilience.CircuitBreaker::new(
+  let breaker = @Resilience.CircuitBreaker::make(
     max_failures=2,
-    reset_timeout_ms=100L,
+    reset_timeout=@Concurrent.Duration::millis(100L),
   )
   let cb_out : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = breaker.protect_async(
     () => @Concurrent.Outcome::Success(7),
@@ -192,7 +192,7 @@ async fn main {
   let layer_v = match @Layer.ManagedRuntime::make(reg_layer) {
     @Concurrent.Exit::ExitSuccess(rt) => {
       let reg = rt.service(reg_tag).unwrap()
-      let c = reg.counter_with_labels("sdk_smoke", [("env", "test")][:])
+      let c = reg.counter("sdk_smoke", labels=[("env", "test")][:])
       c.inc()
       let v = c.value().to_int()
       ignore(rt.dispose())

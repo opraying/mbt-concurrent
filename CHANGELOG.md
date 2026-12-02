@@ -2,7 +2,80 @@
 
 ## Unreleased
 
-Two deep audit passes over all 22 packages: about 120 correctness fixes, each with a regression test, plus a test-hardening pass that removed wall-clock races (8 parallel stress runs × 3 targets with no failures). Native tests 1,306 → 1,809, wasm/js 1,280 → 1,723. `pub fn` 6,009 → 6,095. No breaking signature changes against the `0.5.0` baseline.
+### Production pass (breaking)
+
+Fast-iteration policy: breaking changes are accepted when they give a better API; the API baseline is re-saved afterwards. Native tests 1,810 → 1,878, wasm/js 1,723 → 1,769. `pub fn` 6,095 → 6,066 because duplicated variants were folded together.
+
+- **Breaking: side-by-side variants folded into one canonical function**
+  - `Async`:
+    - `bracket_protected[_with_cause](clock?)` replaces the `*_clock` variants.
+    - `MultiSemaphore::with_permits(wait_span?, wait_span_attributes?)` replaces `with_permits_traced`.
+    - `Task::yield_now(priority?)` replaces `yield_now_with`.
+    - `timeout_outcome` is removed (use `timeout`); `timeout_to` and `timeout_option` gain `clock?`.
+  - `Layer`: `LayerRef::get(scope)` is now async and returns `Outcome`; it borrows the live generation and absorbs `get_scoped`. The old sync `get` could return a service that had already been released.
+  - `Stream`:
+    - `grouped_within(clock?)` replaces `grouped_within_with_clock`.
+    - `from_queue(max_chunk_size~ = 4096)` drains buffered items into one chunk per pull.
+  - `Resilience`:
+    - `CircuitBreaker::make(max_failures?, trip_policy?, reset_timeout~, ...)` replaces `new` and `make_with_policy`.
+    - `protect_async(ignore_error?)` replaces `protect_async_with`.
+  - `State`: `ScopedCache::get_scoped` is removed; use `get(scope~)`.
+  - `Stm`: `run_tx(max_attempts~)` replaces `run_tx_with_retry`.
+  - `Observe`:
+    - `counter`, `gauge`, `frequency`, `summary`, `histogram` and `timer` take `labels?` / `boundaries?` / `max_age_ms?`; the `*_with_labels`, `summary_with_timestamp` and `timer_with_boundaries` variants are removed.
+    - `Tracer::new(rng?)` replaces `Tracer::with_rng`.
+  - `Encoding`: `Zip::decode` and `decode_bytes` take the limits directly, replacing `*_limited`. Defaults are now bounded: 65,535 entries and 256 MiB.
+  - `Schema`: `JsonSchemaDocument::to_json(dialect?)` with the new `JsonSchemaDialect` replaces `to_draft07_json` and `to_draft04_json`.
+  - `Http`:
+    - `HttpServer::live` and `with_live` take `options~ : HttpServerOptions`, replacing `live_with`, `serve_with` and `live_graceful`.
+    - `HttpClient::live(..., connect_timeout?, max_response_size?)` replaces `live_with`.
+  - `Net`:
+    - `Socket::connect` and `connect_tls` take `timeout?`, replacing the `*_with_timeout` variants.
+    - `WebSocketConn::connect` and `with_connect` take `max_message_size` (default 16 MiB), `timeout?`, `trust`, `close_timeout` and `keepalive_interval?`, replacing `connect_with_options`, `connect_with_trust` and `with_connect_options`.
+  - `Platform`: `ChildProcessHandle::kill(signal, force_kill_after?)` sends exactly the requested signal; escalation to SIGKILL is now opt-in. Before, it escalated silently after 200 ms.
+- **Secure defaults**:
+  - `HttpServerOptions` defaults:
+    - 1,024 connections;
+    - 60 s keep-alive idle timeout;
+    - 30 s request-head read timeout (Slowloris protection, answered with 408);
+    - 16 KiB request head and 100 header fields (431 when exceeded);
+    - 16 MiB body;
+    - 20 s graceful drain on close.
+  - `HttpClient::retry_transient` retries only idempotent methods unless `retry_non_idempotent=true`. OTLP opts in.
+  - Rpc socket server: each client gets a bounded write queue, and `write_timeout` (default 30 s) disconnects clients that stop reading.
+  - Parsers have a nesting limit, `max_depth`, defaulting to `ENCODING_DEFAULT_MAX_DEPTH = 256`. Over-deep input returns an error instead of overflowing the stack.
+  - `Schema::suspend` recursion is capped at 256 levels.
+  - `Data.RegExp` is now a linear-time Pike VM, so catastrophic patterns can no longer hang or overflow the stack.
+- **Behavior changes**:
+  - `Yaml::parse` fails on a stream with more than one document (use `parse_all`). It also rejects duplicate keys, `a: b: c`, and invalid merges (Effect parity).
+  - `Schedule::fixed` and `Schedule::during` match Effect exactly at boundaries.
+  - `SystemErrorKind::DirectoryNotEmpty` is new (ENOTEMPTY).
+  - `HttpClient::timeout` returns an immediate failure at once, instead of waiting out the timeout and reporting "timed out".
+- **Fixes**:
+  - `Stream`: a cancelled pull no longer permanently ends `split_lines`, `decode_utf8`, `ndjson_decode`, the compression codecs, `take_right`, `concat` and the other stateful operators.
+  - `State`: `ScopedCache` followers survive leader cancellation and `invalidate`. `Cache` and `ScopedCache` discard values from abandoned lookups. `AsyncPool` borrowers can be cancelled while their item is being created (with `group?`).
+  - `Persistence`: `PersistedQueue` no longer loses its dedupe record when a crash happens during `ack`, and duplicate offers can no longer race.
+  - `Resilience`: in `PersistedCircuitBreaker`, a stale slow result no longer flips the breaker's state.
+  - `Otlp`:
+    - every attempt has a timeout (`request_timeout`, default 10 s), and `OTEL_EXPORTER_OTLP_*_TIMEOUT` is honoured;
+    - a 429 without `Retry-After` backs off 5 s (Effect policy);
+    - `discarded_count` counts all telemetry that was lost.
+  - `Net`: WebSocket keepalive.
+- **Performance** (native, release):
+  - `Scheduler::flush` is no longer quadratic: 20k tasks went from 160 ms to ~0.
+  - The `MultiSemaphore` waiter queue is O(1).
+  - `from_queue` streaming is 5× faster.
+  - Small Stm transactions are ~17% faster.
+  - Base64 and Hex decoding are 2× faster.
+- **New tests**:
+  - Seeded fuzz tests for every Encoding decoder and the Data parsers.
+  - Native soak tests with 200 clients and random cancellation for `HttpServer`, `SocketServer`, WebSocket and the Rpc socket server.
+  - Real-shell syntax checks of the generated completion scripts.
+  - A native benchmark harness (`Testing/bench_native_test.mbt`, `Encoding/encoding_bench_test.mbt`).
+
+### Deep audit
+
+Two deep audit passes over all 22 packages: about 120 correctness fixes, each with a regression test, plus a test-hardening pass that removed wall-clock races (8 parallel stress runs × 3 targets with no failures). Native tests 1,306 → 1,809, wasm/js 1,280 → 1,723. `pub fn` 6,009 → 6,095. Signatures stayed compatible in this pass.
 
 - **Behavior changes callers may notice**:
   - `Cli`: a non-repeatable flag given twice is now an `InvalidValue` error instead of silently keeping the last value (Effect parity).

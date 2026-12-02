@@ -106,6 +106,7 @@ async test "Net/soak: 200 mixed WebSocket clients leave no connection behind" {
   let active : Ref[Int32] = { val: 0, }
   let modes = net_soak_modes(200, 4, 23)
   let echoed : Ref[Int32] = { val: 0, }
+  let echoed_keepalive : Ref[Int32] = { val: 0, }
   @async.with_timeout(60000, () => {
     @async.with_task_group(tg => {
       let http_srv = @http.Server::Server(@socket.Addr::parse("127.0.0.1:0"))
@@ -144,7 +145,10 @@ async test "Net/soak: 200 mixed WebSocket clients leave no connection behind" {
             match mode {
               0 | 3 => {
                 let keepalive_interval = if mode == 3 {
-                  Some(@Concurrent.Duration::millis(50L))
+                  // Generous: under CPU load a pong can take well over 50 ms, which
+                  // (correctly) fails the keepalive. Pong-timeout behaviour has its
+                  // own deterministic test.
+                  Some(@Concurrent.Duration::millis(1000L))
                 } else {
                   None
                 }
@@ -159,7 +163,11 @@ async test "Net/soak: 200 mixed WebSocket clients leave no connection behind" {
                   },
                 )
                 if out is Success(true) {
-                  echoed.val = echoed.val + 1
+                  if mode == 3 {
+                    echoed_keepalive.val = echoed_keepalive.val + 1
+                  } else {
+                    echoed.val = echoed.val + 1
+                  }
                 }
               }
               1 => {
@@ -193,5 +201,6 @@ async test "Net/soak: 200 mixed WebSocket clients leave no connection behind" {
       acceptor.cancel()
     })
   })
-  assert_eq(echoed.val, modes.filter(m => m == 0 || m == 3).length())
+  assert_eq(echoed.val, modes.filter(m => m == 0).length())
+  assert_eq(echoed_keepalive.val, modes.filter(m => m == 3).length())
 }
