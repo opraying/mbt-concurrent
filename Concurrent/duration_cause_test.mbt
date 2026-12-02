@@ -84,7 +84,7 @@ test "Duration arithmetic, scaling, division, ordering, clamp, between, and ToDu
   assert_eq(d2.divided_by(0.0 / 0.0), None)
   assert_eq(inf.divided_by(2.0), Some(inf))
   assert_eq(inf.divided_by(1.0 / 0.0), None)
-  assert_eq(d2.divided_by(1.0 / 0.0), Some(@Concurrent.Duration::zero()))
+  assert_eq(d2.divided_by(1.0 / 0.0), None)
 
   assert_true(d1 < d2)
   assert_true(d2 < inf)

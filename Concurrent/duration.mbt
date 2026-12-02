@@ -403,75 +403,64 @@ pub fn Duration::scale(self : Duration, factor : Double) -> Duration {
 
 ///|
 /// Divide this duration by `divisor` using exact `Int64`-safe arithmetic and half-up
-/// rounding, returning `None` for non-positive, `NaN`, or `Infinity / Infinity`.
+/// rounding, returning `None` for non-positive, `NaN` or infinite divisors (like Effect's
+/// `Duration.divide`, which rejects every non-finite divisor).
 #alias(divide)
 pub fn Duration::divided_by(self : Duration, divisor : Double) -> Duration? {
-  if divisor != divisor || divisor <= 0.0 {
+  if divisor != divisor || divisor <= 0.0 || divisor == duration_pos_inf_f64 {
     return None
   }
   match self {
-    Infinity =>
-      if divisor == duration_pos_inf_f64 {
-        None
-      } else {
-        Some(Infinity)
-      }
+    Infinity => Some(Infinity)
     Finite(0L) => Some(Finite(0L))
     Finite(n) if n == duration_neg_inf_nanos =>
-      if divisor == duration_pos_inf_f64 {
-        None
-      } else {
-        Some(Finite(duration_neg_inf_nanos))
-      }
+      Some(Finite(duration_neg_inf_nanos))
     // Negative durations divide symmetrically: |n| / divisor, then negate.
     Finite(n) if n < 0L => Finite(-n).divided_by(divisor).map(d => d.negate())
-    Finite(n) =>
-      if divisor == duration_pos_inf_f64 {
-        Some(Finite(0L))
-      } else {
-        let max_u = duration_max_nanos.reinterpret_as_uint64()
-        let n_u = n.reinterpret_as_uint64()
-        let (m, e) = decompose_pos_finite_f64(divisor)
-        if m == 0UL {
-          return None
+    Finite(n) => {
+      let max_u = duration_max_nanos.reinterpret_as_uint64()
+      let n_u = n.reinterpret_as_uint64()
+      let (m, e) = decompose_pos_finite_f64(divisor)
+      if m == 0UL {
+        return None
+      }
+      if e >= 0 {
+        if e >= 64 || (e > 0 && m >> (64 - e) != 0UL) {
+          return Some(Finite(0L))
         }
-        if e >= 0 {
-          if e >= 64 || (e > 0 && m >> (64 - e) != 0UL) {
-            return Some(Finite(0L))
+        let d = m << e
+        let q = n_u / d
+        let rem = n_u % d
+        let half = rem >= d - rem
+        let res = q + (if half { 1UL } else { 0UL })
+        Some(Finite(res.reinterpret_as_int64()))
+      } else {
+        let shift = -e
+        if shift >= 128 {
+          return Some(Infinity)
+        }
+        let (hi, lo) = if shift >= 64 {
+          let s = shift - 64
+          if s > 0 && n_u >> (64 - s) != 0UL {
+            return Some(Infinity)
           }
-          let d = m << e
-          let q = n_u / d
-          let rem = n_u % d
-          let half = rem >= d - rem
+          (n_u << s, 0UL)
+        } else {
+          (n_u >> (64 - shift), n_u << shift)
+        }
+        if hi >= m {
+          return Some(Infinity)
+        }
+        let (q, rem) = div_u128_by_u64(hi, lo, m)
+        let half = rem >= m - rem
+        if q > max_u || (q == max_u && half) {
+          Some(Infinity)
+        } else {
           let res = q + (if half { 1UL } else { 0UL })
           Some(Finite(res.reinterpret_as_int64()))
-        } else {
-          let shift = -e
-          if shift >= 128 {
-            return Some(Infinity)
-          }
-          let (hi, lo) = if shift >= 64 {
-            let s = shift - 64
-            if s > 0 && n_u >> (64 - s) != 0UL {
-              return Some(Infinity)
-            }
-            (n_u << s, 0UL)
-          } else {
-            (n_u >> (64 - shift), n_u << shift)
-          }
-          if hi >= m {
-            return Some(Infinity)
-          }
-          let (q, rem) = div_u128_by_u64(hi, lo, m)
-          let half = rem >= m - rem
-          if q > max_u || (q == max_u && half) {
-            Some(Infinity)
-          } else {
-            let res = q + (if half { 1UL } else { 0UL })
-            Some(Finite(res.reinterpret_as_int64()))
-          }
         }
       }
+    }
   }
 }
 
@@ -617,8 +606,8 @@ fn duration_ascii_digit(c : Char) -> Int64? {
 /// (`"nano(s)"`, `"micro(s)"`, `"milli(s)"`, `"second(s)"`, `"minute(s)"`, `"hour(s)"`, `"day(s)"`,
 /// `"week(s)"`, optionally separated from the number by whitespace, e.g. `"10 seconds"`), as well as
 /// `"infinity"` / `"inf"`. Exposed as `from_input` for Effect parity (numeric inputs go through `ToDuration`).
-/// Returns `None` for empty, negative, or malformed inputs.
-#alias(from_input)
+/// Returns `None` for empty, negative, or malformed inputs; see `Duration::from_input`
+/// for the signed variant.
 pub fn Duration::parse(input : StringView) -> Duration? {
   let chars : Array[Char] = []
   for ch in input {
@@ -679,31 +668,21 @@ pub fn Duration::parse(input : StringView) -> Duration? {
   if !has_int_digit {
     return None
   }
-  let mut frac_12 : Int64 = 0L
-  let mut frac_digits = 0
+  let frac_digits : Array[Int64] = []
   if idx < end && chars[idx] == '.' {
     idx = idx + 1
-    let mut has_frac_digit = false
     while idx < end {
       match duration_ascii_digit(chars[idx]) {
         Some(d) => {
-          has_frac_digit = true
-          if frac_digits < 12 {
-            frac_12 = frac_12 * 10L + d
-            frac_digits = frac_digits + 1
-          }
+          frac_digits.push(d)
           idx = idx + 1
         }
         None => break
       }
     }
-    if !has_frac_digit {
+    if frac_digits.is_empty() {
       return None
     }
-  }
-  while frac_digits < 12 {
-    frac_12 = frac_12 * 10L
-    frac_digits = frac_digits + 1
   }
   if idx >= end {
     return None
@@ -719,23 +698,55 @@ pub fn Duration::parse(input : StringView) -> Duration? {
     unit_sb.write_char(chars[i])
   }
   let unit = unit_sb.to_string()
-  let (unit_nanos, frac_mult, frac_div) : (Int64, Int64, Int64) = match unit {
-    "ns" | "nano" | "nanos" => (1L, 1L, 1_000_000_000_000L)
-    "us" | "micro" | "micros" => (duration_nanos_per_micro, 1L, 1_000_000_000L)
-    "ms" | "milli" | "millis" => (duration_nanos_per_milli, 1L, 1_000_000L)
-    "s" | "second" | "seconds" => (duration_nanos_per_second, 1L, 1_000L)
-    "m" | "minute" | "minutes" => (duration_nanos_per_minute, 60L, 1_000L)
-    "h" | "hour" | "hours" => (duration_nanos_per_hour, 3_600L, 1_000L)
-    "d" | "day" | "days" => (duration_nanos_per_day, 86_400L, 1_000L)
-    "w" | "week" | "weeks" => (duration_nanos_per_week, 604_800L, 1_000L)
+  let unit_nanos : Int64 = match unit {
+    "ns" | "nano" | "nanos" => 1L
+    "us" | "micro" | "micros" => duration_nanos_per_micro
+    "ms" | "milli" | "millis" => duration_nanos_per_milli
+    "s" | "second" | "seconds" => duration_nanos_per_second
+    "m" | "minute" | "minutes" => duration_nanos_per_minute
+    "h" | "hour" | "hours" => duration_nanos_per_hour
+    "d" | "day" | "days" => duration_nanos_per_day
+    "w" | "week" | "weeks" => duration_nanos_per_week
     _ => return None
   }
   if int_overflow {
     return Some(Infinity)
   }
   let base = saturating_mul_nanos(int_val, unit_nanos)
-  let frac_ns = frac_12 * frac_mult / frac_div
-  Some(base.add(Duration::nanos(frac_ns)))
+  Some(
+    base.add(Duration::nanos(duration_fraction_nanos(frac_digits, unit_nanos))),
+  )
+}
+
+///|
+/// Exact `0.d1d2...dk * unit_nanos` rounded to the nearest nanosecond with ties
+/// away from zero (Effect's `Duration.fromInput` rounding): the product
+/// `F * unit_nanos` is formed in base 10 and the first discarded digit decides.
+fn duration_fraction_nanos(digits : Array[Int64], unit_nanos : Int64) -> Int64 {
+  let k = digits.length()
+  if k == 0 {
+    return 0L
+  }
+  // Little-endian base-10 product of the fraction digits and the unit.
+  let prod : Array[Int64] = Array::make(k + 20, 0L)
+  for i in 0..<k {
+    prod[k - 1 - i] = digits[i] * unit_nanos
+  }
+  let mut carry = 0L
+  for p in 0..<prod.length() {
+    let v = prod[p] + carry
+    prod[p] = v % 10L
+    carry = v / 10L
+  }
+  let mut whole = 0L
+  for p = prod.length() - 1; p >= k; p = p - 1 {
+    whole = whole * 10L + prod[p]
+  }
+  if prod[k - 1] >= 5L {
+    whole + 1L
+  } else {
+    whole
+  }
 }
 
 ///|
@@ -863,8 +874,8 @@ pub fn Duration::to_weeks(self : Duration) -> Double {
 ///|
 /// Divide this duration by `divisor` with fallback rules instead of an `Option`:
 /// `NaN`, negative and infinite divisors yield `Duration::zero()`; division of a non-zero
-/// finite duration by `0.0` yields `Infinity`; a zero or infinite duration divided by
-/// `0.0` yields `Duration::zero()`.
+/// finite duration by `0.0` yields `Infinity`; a zero or (positive or negative) infinite
+/// duration divided by `0.0` yields `Duration::zero()`.
 pub fn Duration::divide_unsafe(self : Duration, divisor : Double) -> Duration {
   if divisor != divisor || divisor < 0.0 || divisor == duration_pos_inf_f64 {
     return Finite(0L)
@@ -872,6 +883,7 @@ pub fn Duration::divide_unsafe(self : Duration, divisor : Double) -> Duration {
   if divisor == 0.0 {
     return match self {
       Finite(0L) | Infinity => Finite(0L)
+      Finite(n) if n == duration_neg_inf_nanos => Finite(0L)
       Finite(_) => Infinity
     }
   }
@@ -922,6 +934,10 @@ pub fn Duration::parts(self : Duration) -> DurationParts? {
 /// Format this `Duration` as Effect-style space-separated non-zero calendar parts
 /// (e.g. `"Infinity"`, `"0"`, `"5m 19s 500ms"`, `"2d 6h"`, `"42ns"`).
 pub fn Duration::format_parts(self : Duration) -> String {
+  if self.is_finite() && self.is_negative() {
+    // Effect formats the magnitude and prefixes a single sign ("-1ms 500000ns").
+    return "-" + self.abs().format_parts()
+  }
   match self.parts() {
     None => if self is Infinity { "Infinity" } else { "-Infinity" }
     Some(p) => {
@@ -1061,8 +1077,8 @@ fn duration_iso_number(
 
 ///|
 /// Parse an ISO-8601 duration (`P[nW][nD][T[nH][nM][nS]]`, an optional fraction of up to
-/// nine digits on the last time component). Years and months are not supported, and because
-/// this `Duration` is non-negative a leading `-` is only accepted for a zero duration.
+/// nine digits on the last time component; weeks and days must be whole). Years and months
+/// are not supported. A leading `-` negates the result and a leading `+` is ignored.
 pub fn Duration::from_iso(input : StringView) -> Duration? {
   let chars : Array[Char] = []
   for ch in input {
@@ -1105,6 +1121,7 @@ pub fn Duration::from_iso(input : StringView) -> Duration? {
       _ => return None
     }
     guard unit_rank > rank else { return None }
+    guard !(has_frac && unit_rank <= 2) else { return None }
     rank = unit_rank
     seen_fraction = has_frac
     total = total
@@ -1118,10 +1135,7 @@ pub fn Duration::from_iso(input : StringView) -> Duration? {
       .add(Finite(frac * (unit_nanos / duration_nanos_per_second)))
     i = next + 1
   }
-  if negative && !total.is_zero() {
-    return None
-  }
-  Some(total)
+  Some(if negative { total.negate() } else { total })
 }
 
 ///|
@@ -1247,10 +1261,10 @@ pub fn Duration::equals(self : Duration, other : Duration) -> Bool {
 }
 
 ///|
-/// Parse a duration string like `Duration::parse` (also accepting leading `-` for signed
-/// finite durations and `"-infinity"` / `"-inf"`), aborting if `input` is invalid.
-/// For fallible parsing use `Duration::parse` / `Duration::from_input`.
-pub fn Duration::from_input_unsafe(input : StringView) -> Duration {
+/// Parse a signed duration string (Effect `Duration.fromInput` for strings): everything
+/// `Duration::parse` accepts, optionally preceded by `-` to negate it (`"-5 seconds"`,
+/// `"-Infinity"`). Returns `None` for malformed inputs.
+pub fn Duration::from_input(input : StringView) -> Duration? {
   let chars : Array[Char] = []
   for ch in input {
     chars.push(ch)
@@ -1268,12 +1282,23 @@ pub fn Duration::from_input_unsafe(input : StringView) -> Duration {
     for i in (start + 1)..<end {
       sb.write_char(chars[i])
     }
-    match Duration::parse(sb.to_string()) {
-      Some(d) => return d.negate()
-      None => abort("Duration::from_input_unsafe: invalid duration input")
+    let rest = sb.to_string()
+    // A second sign or a gap after the sign is malformed ("--1 s", "- 1 s").
+    if rest.is_empty() ||
+      rest.has_prefix("-") ||
+      duration_is_ascii_ws(rest.get_char(0).unwrap_or(' ')) {
+      return None
     }
+    return Duration::parse(rest).map(d => d.negate())
   }
-  match Duration::parse(input) {
+  Duration::parse(input)
+}
+
+///|
+/// Parse a duration string like `Duration::from_input` (signed), aborting if `input` is
+/// invalid. For fallible parsing use `Duration::from_input` or `Duration::parse`.
+pub fn Duration::from_input_unsafe(input : StringView) -> Duration {
+  match Duration::from_input(input) {
     Some(d) => d
     None => abort("Duration::from_input_unsafe: invalid duration input")
   }
