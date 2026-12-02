@@ -345,6 +345,7 @@ async fn handle_live_connection_request(
   app : HttpApp,
   req_hdr : @http.RequestHeader,
   conn : @http.ServerConnection,
+  tcp : @socket.Tcp,
   max_body_size : Int64?,
   draining~ : () -> Bool = () => false,
 ) -> Bool {
@@ -353,6 +354,7 @@ async fn handle_live_connection_request(
   // Content-Length is a request-smuggling vector; reject it and close.
   if headers.has("transfer-encoding") && headers.has("content-length") {
     reject_live_request(conn, 400)
+    live_linger_drain(tcp)
     return false
   }
   // A declared body larger than the limit is refused before it is read.
@@ -361,6 +363,7 @@ async fn handle_live_connection_request(
     parse_digits(trim_str(raw)) is Some(declared) &&
     declared > limit {
     reject_live_request(conn, 413)
+    live_linger_drain(tcp)
     return false
   }
   let http_method = match from_core_method(req_hdr.meth) {
@@ -422,6 +425,12 @@ async fn handle_live_connection_request(
     return false
   }
   if !keep_alive {
+    // Unread request bytes would turn the close into a reset that can destroy
+    // the response before the client reads it (e.g. a 413 for a body that
+    // grew past the limit): drain them first, bounded.
+    if (body_too_large.val || body_unread) && !continue_pending.val {
+      live_linger_drain(tcp)
+    }
     return false
   }
   // Discard the unread request body only after the response went out, so a
@@ -691,6 +700,7 @@ async fn serve_live_connection(
       app,
       req_hdr,
       conn,
+      tcp,
       limits.max_body_size,
       draining=() => state.draining,
     )
