@@ -183,7 +183,7 @@ fn HttpServerRequest::parse_error(
     method_=self.http_method,
     url=self.url,
     description=@debug.to_string(err),
-    body_too_large=false,
+    body_too_large=err is TooLarge(_),
   )
 }
 

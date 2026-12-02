@@ -53,6 +53,7 @@ pub(all) suberror HttpBodyError {
   JsonError(String)
   DecodeError(String)
   StreamError(String)
+  TooLarge(Int64)
 }
 
 #derive(Eq, @debug.Debug)

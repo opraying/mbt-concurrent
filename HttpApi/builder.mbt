@@ -124,6 +124,10 @@ async fn[Path, Query, Headers, Payload, Success, Err] decode_endpoint_request(
   let payload_val = if endpoint.has_payload {
     let raw_bytes = match effective_req.bytes() {
       Success(b) => b
+      // a chunked body past the server's max_body_size: 413, not a decode error
+      Failure(RequestParseError(body_too_large=true, ..))
+      | FailureWithCleanup(RequestParseError(body_too_large=true, ..), _) =>
+        return Respond(HttpApiError::payload_too_large().to_response())
       Failure(http_err) | FailureWithCleanup(http_err, _) =>
         return Respond(
           render_decode_error(

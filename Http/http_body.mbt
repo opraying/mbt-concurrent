@@ -10,6 +10,9 @@ pub(all) suberror HttpBodyError {
   DecodeError(String)
   /// The underlying byte stream failed.
   StreamError(String)
+  /// The body is larger than the receiver accepts (the limit in bytes), e.g.
+  /// a chunked request body past `HttpServerOptions.max_body_size`.
+  TooLarge(Int64)
 }
 
 ///|

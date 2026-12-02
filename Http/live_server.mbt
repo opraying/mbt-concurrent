@@ -170,11 +170,7 @@ fn server_request_body(
               body_consumed.val = true
               body_failed.val = true
               body_too_large.val = true
-              return Halt(
-                @Concurrent.Cause::fail(
-                  StreamError("request body exceeds max_body_size (\{limit})"),
-                ),
-              )
+              return Halt(@Concurrent.Cause::fail(TooLarge(limit)))
             }
             Emit([chunk])
           }
