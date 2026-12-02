@@ -30,7 +30,7 @@ pub fn MacAlgorithm::hash(self : MacAlgorithm) -> DigestAlgorithm {
 
 ///|
 /// Tag length in bytes (the hash output length).
-pub fn MacAlgorithm::tag_length(self : MacAlgorithm) -> Int {
+pub fn MacAlgorithm::tag_length(self : MacAlgorithm) -> Int32 {
   self.hash().output_length()
 }
 
@@ -38,6 +38,9 @@ pub fn MacAlgorithm::tag_length(self : MacAlgorithm) -> Int {
 pub impl Show for MacAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }
+
+///|
+pub extend MacAlgorithm with Show::{output, to_string}
 
 ///|
 /// An HMAC key (Effect `Mac.Key`). Its bytes never appear in `Show` / `Debug` output.
@@ -62,6 +65,9 @@ pub fn MacKey::to_bytes(self : MacKey) -> Bytes {
 pub impl Show for MacKey with fn output(self, logger) {
   redacted_key_output(logger, "MacKey", self.algorithm.name())
 }
+
+///|
+pub extend MacKey with Show::{output, to_string}
 
 ///|
 pub impl @debug.Debug for MacKey with fn to_repr(self) {
@@ -92,14 +98,14 @@ pub fn Mac::key(
   if bytes.length() == 0 {
     return invalid_key("Mac", "key", "An HMAC key cannot be empty")
   }
-  Success({ algorithm, bytes: bytes.to_owned() })
+  Success({ algorithm, bytes: bytes.to_owned(), })
 }
 
 ///|
 /// Generate a random key of the hash's block size, as Web Crypto does (Effect
 /// `Mac.generateKey`).
 pub fn Mac::generate_key(self : Mac, algorithm : MacAlgorithm) -> MacKey {
-  { algorithm, bytes: self.random.next_bytes(algorithm.hash().block_size()) }
+  { algorithm, bytes: self.random.next_bytes(algorithm.hash().block_size()), }
 }
 
 ///|

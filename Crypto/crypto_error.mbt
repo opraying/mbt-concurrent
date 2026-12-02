@@ -46,6 +46,9 @@ pub impl Show for CryptoErrorReason with fn output(self, logger) {
 }
 
 ///|
+pub extend CryptoErrorReason with Show::{output, to_string}
+
+///|
 /// Error returned by every fallible crypto operation (Effect `CryptoError`):
 /// the service (`module_name`, e.g. `"Aead"`), the operation (`method_name`,
 /// e.g. `"decrypt"`) and the `reason`.
@@ -54,7 +57,7 @@ pub(all) suberror CryptoError {
   CryptoError(
     module_name~ : String,
     method_name~ : String,
-    reason~ : CryptoErrorReason
+    reason~ : CryptoErrorReason,
   )
 }
 
@@ -100,6 +103,9 @@ pub fn CryptoError::message(self : CryptoError) -> String {
 pub impl Show for CryptoError with fn output(self, logger) {
   logger.write_string(self.message())
 }
+
+///|
+pub extend CryptoError with Show::{output, to_string}
 
 ///|
 fn[A] crypto_fail(

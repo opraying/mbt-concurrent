@@ -7,8 +7,8 @@
 #derive(Eq, Hash, @debug.Debug)
 pub(all) enum KdfAlgorithm {
   Hkdf(DigestAlgorithm)
-  Pbkdf2(hash~ : DigestAlgorithm, iterations~ : Int)
-  Argon2id(memory~ : Int, passes~ : Int, parallelism~ : Int)
+  Pbkdf2(hash~ : DigestAlgorithm, iterations~ : Int32)
+  Argon2id(memory~ : Int32, passes~ : Int32, parallelism~ : Int32)
 }
 
 ///|
@@ -32,9 +32,9 @@ pub fn KdfAlgorithm::pbkdf2_sha256() -> KdfAlgorithm {
 /// Argon2id parameters with RFC 9106's second recommended defaults: 64 MiB, 3
 /// passes, 4 lanes (Effect `Kdf.argon2id`).
 pub fn KdfAlgorithm::argon2id(
-  memory~ : Int = 65_536,
-  passes~ : Int = 3,
-  parallelism~ : Int = 4,
+  memory~ : Int32 = 65_536,
+  passes~ : Int32 = 3,
+  parallelism~ : Int32 = 4,
 ) -> KdfAlgorithm {
   Argon2id(memory~, passes~, parallelism~)
 }
@@ -43,6 +43,9 @@ pub fn KdfAlgorithm::argon2id(
 pub impl Show for KdfAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }
+
+///|
+pub extend KdfAlgorithm with Show::{output, to_string}
 
 ///|
 /// Kdf service (Effect `Kdf`): derive key material from a secret.
@@ -55,7 +58,7 @@ pub struct Kdf {
 /// PBKDF2 with SHA-1/256/384/512. Like Effect's Web Crypto layer it reports
 /// `Unsupported` for Argon2id.
 pub fn Kdf::make() -> Kdf {
-  { argon2id: false }
+  { argon2id: false, }
 }
 
 ///|
@@ -68,10 +71,12 @@ pub fn Kdf::derive_key(
   algorithm : KdfAlgorithm,
   secret : BytesView,
   salt~ : BytesView,
-  length~ : Int,
+  length~ : Int32,
   info? : BytesView,
 ) -> @Concurrent.Outcome[Bytes, CryptoError] {
-  let fail = (description : String) => invalid_argument("Kdf", "derive", description)
+  let fail = (description : String) => {
+    invalid_argument("Kdf", "derive", description)
+  }
   match (algorithm, info) {
     (Hkdf(_), _) | (_, None) => ()
     _ => return fail("info only applies to HKDF")
@@ -126,7 +131,7 @@ fn hkdf(
   ikm : BytesView,
   salt : BytesView,
   info : BytesView,
-  length : Int,
+  length : Int32,
 ) -> Bytes {
   let prk = fixed_to_bytes(hmac_fixed(hash, salt, ikm))
   let hlen = hash.output_length()
@@ -159,8 +164,8 @@ fn pbkdf2(
   hash : DigestAlgorithm,
   password : BytesView,
   salt : BytesView,
-  iterations : Int,
-  length : Int,
+  iterations : Int32,
+  length : Int32,
 ) -> Bytes {
   // HMAC hashes keys longer than a block; doing it once keeps every iteration cheap.
   let key = if password.length() > hash.block_size() {

@@ -9,7 +9,7 @@ priv struct Poly1305 {
   pad : FixedArray[UInt64]
   h : FixedArray[UInt64]
   block : FixedArray[Byte]
-  mut fill : Int
+  mut fill : Int32
 }
 
 ///|
@@ -167,14 +167,19 @@ fn Poly1305::finish(self : Poly1305) -> FixedArray[Byte] {
   out
 }
 
-
 ///|
-fn rotl32(x : UInt, n : Int) -> UInt {
+fn rotl32(x : UInt32, n : Int32) -> UInt32 {
   (x << n) | (x >> (32 - n))
 }
 
 ///|
-fn quarter_round(s : FixedArray[UInt], a : Int, b : Int, c : Int, d : Int) -> Unit {
+fn quarter_round(
+  s : FixedArray[UInt32],
+  a : Int32,
+  b : Int32,
+  c : Int32,
+  d : Int32,
+) -> Unit {
   s[a] = s[a] + s[b]
   s[d] = rotl32(s[d] ^ s[a], 16)
   s[c] = s[c] + s[d]
@@ -189,7 +194,7 @@ fn quarter_round(s : FixedArray[UInt], a : Int, b : Int, c : Int, d : Int) -> Un
 /// HChaCha20 (draft-irtf-cfrg-xchacha section 2.2): derive a 32-byte subkey from a
 /// 32-byte key and the first 16 nonce bytes.
 fn hchacha20(key : BytesView, nonce16 : BytesView) -> FixedArray[Byte] {
-  let s : FixedArray[UInt] = FixedArray::make(16, 0U)
+  let s : FixedArray[UInt32] = FixedArray::make(16, 0U)
   s[0] = 0x61707865U
   s[1] = 0x3320646eU
   s[2] = 0x79622d32U
@@ -223,7 +228,7 @@ fn hchacha20(key : BytesView, nonce16 : BytesView) -> FixedArray[Byte] {
 fn chacha20_stream(
   key : BytesView,
   nonce : BytesView,
-  counter : UInt,
+  counter : UInt32,
 ) -> @crypto.ChaCha {
   @crypto.ChaCha::chacha20(key, nonce, counter~) catch {
     _ => abort("ChaCha20 rejected a validated key or nonce length")

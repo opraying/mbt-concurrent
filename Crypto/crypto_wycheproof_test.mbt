@@ -18,15 +18,17 @@ fn wp_rows(data : String) -> Array[Array[StringView]] {
 
 ///|
 fn wp_cat(a : Bytes, b : Bytes) -> Bytes {
-  Bytes::makei(a.length() + b.length(), i => if i < a.length() {
-    a[i]
-  } else {
-    b[i - a.length()]
+  Bytes::makei(a.length() + b.length(), i => {
+    if i < a.length() {
+      a[i]
+    } else {
+      b[i - a.length()]
+    }
   })
 }
 
 ///|
-fn wp_int(s : StringView) -> Int {
+fn wp_int(s : StringView) -> Int32 {
   let mut v = 0
   for c in s {
     v = v * 10 + (c.to_int() - '0'.to_int())
@@ -45,9 +47,15 @@ fn[A] wp_reason(
 }
 
 ///|
-fn wp_report(name : String, total : Int, failed : Array[String]) -> Unit raise {
+fn wp_report(
+  name : String,
+  total : Int32,
+  failed : Array[String],
+) -> Unit raise {
   if failed.length() > 0 {
-    fail("\{name}: \{failed.length()}/\{total} vectors failed: \{failed.join(", ")}")
+    fail(
+      "\{name}: \{failed.length()}/\{total} vectors failed: \{failed.join(", ")}",
+    )
   }
   if total < 10 {
     fail("\{name}: only \{total} vectors ran")
@@ -58,7 +66,7 @@ fn wp_report(name : String, total : Int, failed : Array[String]) -> Unit raise {
 fn wp_run_aead(
   name : String,
   data : String,
-  algorithm_for : (Int) -> @Crypto.AeadAlgorithm,
+  algorithm_for : (Int32) -> @Crypto.AeadAlgorithm,
 ) -> Unit raise {
   let aead = @Crypto.Aead::make(@Crypto.SecureRandom::deterministic())
   let failed = []
@@ -81,7 +89,7 @@ fn wp_run_aead(
       // Other nonce sizes are outside the API: they must be rejected up front.
       if !(wp_reason(opened) is Some(InvalidArgument(..))) ||
         !(wp_reason(aead.encrypt(key, msg, nonce=iv, aad~))
-          is Some(InvalidArgument(..))) {
+        is Some(InvalidArgument(..))) {
         failed.push(id + ":nonce")
       }
       continue
@@ -102,21 +110,27 @@ fn wp_run_aead(
 
 ///|
 test "wycheproof AES-GCM" {
-  wp_run_aead("AES-GCM", wycheproof_aes_gcm, n => if n == 16 {
-    Aes128Gcm
-  } else {
-    Aes256Gcm
+  wp_run_aead("AES-GCM", wycheproof_aes_gcm, n => {
+    if n == 16 {
+      Aes128Gcm
+    } else {
+      Aes256Gcm
+    }
   })
 }
 
 ///|
 test "wycheproof ChaCha20-Poly1305" {
-  wp_run_aead("ChaCha20-Poly1305", wycheproof_chacha20_poly1305, _ => ChaCha20Poly1305)
+  wp_run_aead("ChaCha20-Poly1305", wycheproof_chacha20_poly1305, _ => {
+    ChaCha20Poly1305
+  })
 }
 
 ///|
 test "wycheproof XChaCha20-Poly1305" {
-  wp_run_aead("XChaCha20-Poly1305", wycheproof_xchacha20_poly1305, _ => XChaCha20Poly1305)
+  wp_run_aead("XChaCha20-Poly1305", wycheproof_xchacha20_poly1305, _ => {
+    XChaCha20Poly1305
+  })
 }
 
 ///|

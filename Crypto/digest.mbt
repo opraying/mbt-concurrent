@@ -27,7 +27,7 @@ pub fn DigestAlgorithm::name(self : DigestAlgorithm) -> String {
 
 ///|
 /// Output length in bytes (Effect `outputLength`).
-pub fn DigestAlgorithm::output_length(self : DigestAlgorithm) -> Int {
+pub fn DigestAlgorithm::output_length(self : DigestAlgorithm) -> Int32 {
   match self {
     Md5 => 16
     Sha1 => 20
@@ -39,7 +39,7 @@ pub fn DigestAlgorithm::output_length(self : DigestAlgorithm) -> Int {
 
 ///|
 /// Internal block size in bytes (64 for MD5/SHA-1/SHA-256, 128 for SHA-384/SHA-512).
-pub fn DigestAlgorithm::block_size(self : DigestAlgorithm) -> Int {
+pub fn DigestAlgorithm::block_size(self : DigestAlgorithm) -> Int32 {
   match self {
     Md5 | Sha1 | Sha256 => 64
     Sha384 | Sha512 => 128
@@ -65,7 +65,13 @@ pub impl Show for DigestAlgorithm with fn output(self, logger) {
 }
 
 ///|
-fn digest_fixed(algorithm : DigestAlgorithm, data : BytesView) -> FixedArray[Byte] {
+pub extend DigestAlgorithm with Show::{output, to_string}
+
+///|
+fn digest_fixed(
+  algorithm : DigestAlgorithm,
+  data : BytesView,
+) -> FixedArray[Byte] {
   match algorithm {
     Md5 => @crypto.md5(data)
     Sha1 => @crypto.sha1(data)
@@ -125,9 +131,9 @@ fn hmac_fixed(
 ) -> FixedArray[Byte] {
   match algorithm {
     Md5 => abort("HMAC-MD5 is not offered")
-    Sha1 => @crypto.hmac({ algorithm: Sha1, buf: [] }, key, message)
+    Sha1 => @crypto.hmac({ algorithm: Sha1, buf: [], }, key, message)
     Sha256 => @crypto.hmac(@crypto.SHA256::new(), key, message)
-    Sha384 => @crypto.hmac({ algorithm: Sha384, buf: [] }, key, message)
+    Sha384 => @crypto.hmac({ algorithm: Sha384, buf: [], }, key, message)
     Sha512 => @crypto.hmac(@crypto.SHA512::new(), key, message)
   }
 }
@@ -142,7 +148,11 @@ pub struct Digest {
 /// The pure-MoonBit `Digest` implementation (Effect `Digest.layerWebCrypto`), backed
 /// by the moonbitlang/x hashers on every target.
 pub fn Digest::make() -> Digest {
-  { digest_fn: (algorithm, data) => fixed_to_bytes(digest_fixed(algorithm, data)) }
+  {
+    digest_fn: (algorithm, data) => {
+      fixed_to_bytes(digest_fixed(algorithm, data))
+    },
+  }
 }
 
 ///|

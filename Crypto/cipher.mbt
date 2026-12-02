@@ -33,7 +33,7 @@ pub fn CipherAlgorithm::mode(self : CipherAlgorithm) -> String {
 
 ///|
 /// Key length in bytes (16 or 32).
-pub fn CipherAlgorithm::key_length(self : CipherAlgorithm) -> Int {
+pub fn CipherAlgorithm::key_length(self : CipherAlgorithm) -> Int32 {
   match self {
     Aes128Ctr | Aes128Cbc => 16
     Aes256Ctr | Aes256Cbc => 32
@@ -44,6 +44,9 @@ pub fn CipherAlgorithm::key_length(self : CipherAlgorithm) -> Int {
 pub impl Show for CipherAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }
+
+///|
+pub extend CipherAlgorithm with Show::{output, to_string}
 
 ///|
 /// A cipher key (Effect `Cipher.Key`). Its bytes never appear in `Show` / `Debug`
@@ -69,6 +72,9 @@ pub fn CipherKey::to_bytes(self : CipherKey) -> Bytes {
 pub impl Show for CipherKey with fn output(self, logger) {
   redacted_key_output(logger, "CipherKey", self.algorithm.name())
 }
+
+///|
+pub extend CipherKey with Show::{output, to_string}
 
 ///|
 pub impl @debug.Debug for CipherKey with fn to_repr(self) {
@@ -105,13 +111,16 @@ pub fn Cipher::key(
       "Expected a \{algorithm.key_length()}-byte key for \{algorithm.name()}, not \{bytes.length()} bytes",
     )
   }
-  Success({ algorithm, bytes: bytes.to_owned() })
+  Success({ algorithm, bytes: bytes.to_owned(), })
 }
 
 ///|
 /// Generate a random key (Effect `Cipher.generateKey`).
-pub fn Cipher::generate_key(self : Cipher, algorithm : CipherAlgorithm) -> CipherKey {
-  { algorithm, bytes: self.random.next_bytes(algorithm.key_length()) }
+pub fn Cipher::generate_key(
+  self : Cipher,
+  algorithm : CipherAlgorithm,
+) -> CipherKey {
+  { algorithm, bytes: self.random.next_bytes(algorithm.key_length()), }
 }
 
 ///|
@@ -126,12 +135,16 @@ pub fn Cipher::encrypt(
   iv~ : BytesView,
 ) -> @Concurrent.Outcome[Bytes, CryptoError] {
   if iv.length() != 16 {
-    return invalid_argument("Cipher", "encrypt", "IVs must contain exactly 16 bytes")
+    return invalid_argument(
+      "Cipher", "encrypt", "IVs must contain exactly 16 bytes",
+    )
   }
   match key.algorithm {
     Aes128Ctr | Aes256Ctr =>
       Success(
-        fixed_to_bytes(aes_ctr_xor(key.bytes, iv.to_fixedarray(), plaintext, false)),
+        fixed_to_bytes(
+          aes_ctr_xor(key.bytes, iv.to_fixedarray(), plaintext, false),
+        ),
       )
     Aes128Cbc | Aes256Cbc => Success(aes_cbc_seal(key.bytes, iv, plaintext))
   }
@@ -149,12 +162,16 @@ pub fn Cipher::decrypt(
   iv~ : BytesView,
 ) -> @Concurrent.Outcome[Bytes, CryptoError] {
   if iv.length() != 16 {
-    return invalid_argument("Cipher", "decrypt", "IVs must contain exactly 16 bytes")
+    return invalid_argument(
+      "Cipher", "decrypt", "IVs must contain exactly 16 bytes",
+    )
   }
   match key.algorithm {
     Aes128Ctr | Aes256Ctr =>
       Success(
-        fixed_to_bytes(aes_ctr_xor(key.bytes, iv.to_fixedarray(), ciphertext, false)),
+        fixed_to_bytes(
+          aes_ctr_xor(key.bytes, iv.to_fixedarray(), ciphertext, false),
+        ),
       )
     Aes128Cbc | Aes256Cbc => {
       if ciphertext.length() == 0 || ciphertext.length() % 16 != 0 {

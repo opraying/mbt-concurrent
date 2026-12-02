@@ -18,7 +18,9 @@ pub fn CryptoError::make(module_name~ : String, method_name~ : String, CryptoErr
 pub fn CryptoError::message(Self) -> String
 pub fn CryptoError::method_name(Self) -> String
 pub fn CryptoError::module_name(Self) -> String
+pub fn CryptoError::output(Self, &Logger) -> Unit
 pub fn CryptoError::reason(Self) -> CryptoErrorReason
+pub fn CryptoError::to_string(Self) -> String
 pub impl Show for CryptoError
 
 // Types and methods
@@ -41,14 +43,18 @@ pub(all) enum AeadAlgorithm {
 pub fn AeadAlgorithm::key_length(Self) -> Int32
 pub fn AeadAlgorithm::name(Self) -> String
 pub fn AeadAlgorithm::nonce_length(Self) -> Int32
+pub fn AeadAlgorithm::output(Self, &Logger) -> Unit
 pub fn AeadAlgorithm::tag_length(Self) -> Int32
+pub fn AeadAlgorithm::to_string(Self) -> String
 pub impl Show for AeadAlgorithm
 
 pub struct AeadKey {
   // private fields
 }
 pub fn AeadKey::algorithm(Self) -> AeadAlgorithm
+pub fn AeadKey::output(Self, &Logger) -> Unit
 pub fn AeadKey::to_bytes(Self) -> Bytes
+pub fn AeadKey::to_string(Self) -> String
 pub impl Show for AeadKey
 pub impl @debug.Debug for AeadKey
 
@@ -71,13 +77,17 @@ pub(all) enum CipherAlgorithm {
 pub fn CipherAlgorithm::key_length(Self) -> Int32
 pub fn CipherAlgorithm::mode(Self) -> String
 pub fn CipherAlgorithm::name(Self) -> String
+pub fn CipherAlgorithm::output(Self, &Logger) -> Unit
+pub fn CipherAlgorithm::to_string(Self) -> String
 pub impl Show for CipherAlgorithm
 
 pub struct CipherKey {
   // private fields
 }
 pub fn CipherKey::algorithm(Self) -> CipherAlgorithm
+pub fn CipherKey::output(Self, &Logger) -> Unit
 pub fn CipherKey::to_bytes(Self) -> Bytes
+pub fn CipherKey::to_string(Self) -> String
 pub impl Show for CipherKey
 pub impl @debug.Debug for CipherKey
 
@@ -90,7 +100,9 @@ pub(all) enum CryptoErrorReason {
   NotExtractable(description~ : String)
 }
 pub fn CryptoErrorReason::message(Self) -> String
+pub fn CryptoErrorReason::output(Self, &Logger) -> Unit
 pub fn CryptoErrorReason::tag(Self) -> String
+pub fn CryptoErrorReason::to_string(Self) -> String
 pub impl Show for CryptoErrorReason
 
 pub struct Digest {
@@ -111,7 +123,9 @@ pub(all) enum DigestAlgorithm {
 pub fn DigestAlgorithm::block_size(Self) -> Int32
 pub fn DigestAlgorithm::name(Self) -> String
 pub fn DigestAlgorithm::name_suffix(Self) -> String
+pub fn DigestAlgorithm::output(Self, &Logger) -> Unit
 pub fn DigestAlgorithm::output_length(Self) -> Int32
+pub fn DigestAlgorithm::to_string(Self) -> String
 pub impl Show for DigestAlgorithm
 
 pub struct Kdf {
@@ -128,7 +142,9 @@ pub(all) enum KdfAlgorithm {
 }
 pub fn KdfAlgorithm::argon2id(memory? : Int32, passes? : Int32, parallelism? : Int32) -> Self
 pub fn KdfAlgorithm::name(Self) -> String
+pub fn KdfAlgorithm::output(Self, &Logger) -> Unit
 pub fn KdfAlgorithm::pbkdf2_sha256() -> Self
+pub fn KdfAlgorithm::to_string(Self) -> String
 pub impl Show for KdfAlgorithm
 
 pub struct KeyWrap {
@@ -147,13 +163,17 @@ pub(all) enum KeyWrapAlgorithm {
 }
 pub fn KeyWrapAlgorithm::key_length(Self) -> Int32
 pub fn KeyWrapAlgorithm::name(Self) -> String
+pub fn KeyWrapAlgorithm::output(Self, &Logger) -> Unit
+pub fn KeyWrapAlgorithm::to_string(Self) -> String
 pub impl Show for KeyWrapAlgorithm
 
 pub struct KeyWrapKey {
   // private fields
 }
 pub fn KeyWrapKey::algorithm(Self) -> KeyWrapAlgorithm
+pub fn KeyWrapKey::output(Self, &Logger) -> Unit
 pub fn KeyWrapKey::to_bytes(Self) -> Bytes
+pub fn KeyWrapKey::to_string(Self) -> String
 pub impl Show for KeyWrapKey
 pub impl @debug.Debug for KeyWrapKey
 
@@ -176,14 +196,18 @@ pub(all) enum MacAlgorithm {
 }
 pub fn MacAlgorithm::hash(Self) -> DigestAlgorithm
 pub fn MacAlgorithm::name(Self) -> String
+pub fn MacAlgorithm::output(Self, &Logger) -> Unit
 pub fn MacAlgorithm::tag_length(Self) -> Int32
+pub fn MacAlgorithm::to_string(Self) -> String
 pub impl Show for MacAlgorithm
 
 pub struct MacKey {
   // private fields
 }
 pub fn MacKey::algorithm(Self) -> MacAlgorithm
+pub fn MacKey::output(Self, &Logger) -> Unit
 pub fn MacKey::to_bytes(Self) -> Bytes
+pub fn MacKey::to_string(Self) -> String
 pub impl Show for MacKey
 pub impl @debug.Debug for MacKey
 
@@ -222,6 +246,8 @@ pub(all) enum SecretAlgorithm {
 }
 pub fn SecretAlgorithm::import_key(Self, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]
 pub fn SecretAlgorithm::name(Self) -> String
+pub fn SecretAlgorithm::output(Self, &Logger) -> Unit
+pub fn SecretAlgorithm::to_string(Self) -> String
 pub impl Show for SecretAlgorithm
 
 pub(all) enum SecretKey {
@@ -231,7 +257,9 @@ pub(all) enum SecretKey {
   KeyWrap(KeyWrapKey)
 }
 pub fn SecretKey::algorithm(Self) -> SecretAlgorithm
+pub fn SecretKey::output(Self, &Logger) -> Unit
 pub fn SecretKey::to_bytes(Self) -> Bytes
+pub fn SecretKey::to_string(Self) -> String
 pub impl Show for SecretKey
 
 pub struct SecureRandom {

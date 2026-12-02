@@ -35,7 +35,7 @@ fn bytes_concat(parts : ArrayView[BytesView]) -> Bytes {
 }
 
 ///|
-fn load_le32(b : FixedArray[Byte], off : Int) -> UInt {
+fn load_le32(b : FixedArray[Byte], off : Int32) -> UInt32 {
   b[off].to_uint() |
   (b[off + 1].to_uint() << 8) |
   (b[off + 2].to_uint() << 16) |
@@ -43,7 +43,7 @@ fn load_le32(b : FixedArray[Byte], off : Int) -> UInt {
 }
 
 ///|
-fn load_le32_view(b : BytesView, off : Int) -> UInt {
+fn load_le32_view(b : BytesView, off : Int32) -> UInt32 {
   b[off].to_uint() |
   (b[off + 1].to_uint() << 8) |
   (b[off + 2].to_uint() << 16) |
@@ -51,7 +51,7 @@ fn load_le32_view(b : BytesView, off : Int) -> UInt {
 }
 
 ///|
-fn store_le32(b : FixedArray[Byte], off : Int, v : UInt) -> Unit {
+fn store_le32(b : FixedArray[Byte], off : Int32, v : UInt32) -> Unit {
   b[off] = (v & 0xffU).to_byte()
   b[off + 1] = ((v >> 8) & 0xffU).to_byte()
   b[off + 2] = ((v >> 16) & 0xffU).to_byte()
@@ -59,7 +59,7 @@ fn store_le32(b : FixedArray[Byte], off : Int, v : UInt) -> Unit {
 }
 
 ///|
-fn load_be64(b : FixedArray[Byte], off : Int) -> UInt64 {
+fn load_be64(b : FixedArray[Byte], off : Int32) -> UInt64 {
   let mut v = 0UL
   for i in 0..<8 {
     v = (v << 8) | b[off + i].to_uint64()
@@ -68,14 +68,14 @@ fn load_be64(b : FixedArray[Byte], off : Int) -> UInt64 {
 }
 
 ///|
-fn store_be64(b : FixedArray[Byte], off : Int, v : UInt64) -> Unit {
+fn store_be64(b : FixedArray[Byte], off : Int32, v : UInt64) -> Unit {
   for i in 0..<8 {
     b[off + i] = ((v >> (56 - 8 * i)) & 0xffUL).to_byte()
   }
 }
 
 ///|
-fn store_le64(b : FixedArray[Byte], off : Int, v : UInt64) -> Unit {
+fn store_le64(b : FixedArray[Byte], off : Int32, v : UInt64) -> Unit {
   for i in 0..<8 {
     b[off + i] = ((v >> (8 * i)) & 0xffUL).to_byte()
   }

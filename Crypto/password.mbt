@@ -7,9 +7,9 @@
 /// `$2b$cost$...` strings.
 #derive(Eq, Hash, @debug.Debug)
 pub(all) enum PasswordAlgorithm {
-  Pbkdf2(hash~ : DigestAlgorithm, iterations~ : Int)
-  Argon2id(memory~ : Int, passes~ : Int, parallelism~ : Int)
-  Bcrypt(cost~ : Int)
+  Pbkdf2(hash~ : DigestAlgorithm, iterations~ : Int32)
+  Argon2id(memory~ : Int32, passes~ : Int32, parallelism~ : Int32)
+  Bcrypt(cost~ : Int32)
 }
 
 ///|
@@ -20,7 +20,9 @@ pub fn PasswordAlgorithm::pbkdf2_sha256() -> PasswordAlgorithm {
 
 ///|
 /// The key-derivation algorithm behind a PHC algorithm (`None` for bcrypt).
-pub fn PasswordAlgorithm::kdf_algorithm(self : PasswordAlgorithm) -> KdfAlgorithm? {
+pub fn PasswordAlgorithm::kdf_algorithm(
+  self : PasswordAlgorithm,
+) -> KdfAlgorithm? {
   match self {
     Pbkdf2(hash~, iterations~) => Some(KdfAlgorithm::Pbkdf2(hash~, iterations~))
     Argon2id(memory~, passes~, parallelism~) =>
@@ -42,7 +44,7 @@ pub(all) struct PasswordHash {
 /// A password: a plain `String` or a `@Config.Redacted[String]` (Effect
 /// `string | Redacted`). Hashed as UTF-8.
 pub trait PasswordInput {
-  password_utf8(Self) -> Bytes
+  fn password_utf8(Self) -> Bytes
 }
 
 ///|
@@ -96,7 +98,7 @@ fn phc_b64_decode(text : String) -> Bytes? {
 
 ///|
 /// Parse a canonical decimal (`0` or no leading zeros) that fits an `Int`.
-fn phc_number(text : StringView) -> Int? {
+fn phc_number(text : StringView) -> Int32? {
   if text.is_empty() || text.length() > 10 {
     return None
   }
@@ -116,7 +118,7 @@ fn phc_number(text : StringView) -> Int? {
 
 ///|
 /// Parse `key=value` pairs with exactly the given keys, in order.
-fn phc_fields(text : StringView, keys : ArrayView[String]) -> Array[Int]? {
+fn phc_fields(text : StringView, keys : ArrayView[String]) -> Array[Int32]? {
   let parts = text.split(",").to_array()
   if parts.length() != keys.length() {
     return None
@@ -133,16 +135,21 @@ fn phc_fields(text : StringView, keys : ArrayView[String]) -> Array[Int]? {
 
 ///|
 /// Decode an `argon2id` (v=19) or `pbkdf2-sha1/256/384/512` PHC string (Effect
-/// `Password.decode`). Fails with `InvalidArgument` for anything else, including
-/// non-canonical Base64 or an `l=` that disagrees with the hash length.
+/// `Password.decode`), or a `$2b$` bcrypt string (16-byte salt, 23-byte hash).
+/// Fails with `InvalidArgument` for anything else, including non-canonical Base64
+/// or an `l=` that disagrees with the hash length.
 pub fn Password::decode(
   phc : String,
 ) -> @Concurrent.Outcome[PasswordHash, CryptoError] {
-  let invalid = (description : String) => invalid_argument(
-    "Password",
-    "decode",
-    description,
-  )
+  let invalid = (description : String) => {
+    invalid_argument("Password", "decode", description)
+  }
+  if phc.has_prefix("$2b$") {
+    return match bcrypt_decode(phc) {
+      Some(hash) => Success(hash)
+      None => invalid("expected a $2b$ bcrypt string with a cost in 4..31")
+    }
+  }
   let parts : Array[StringView] = phc.split("$").to_array()
   let bad_format = "expected an argon2id (v=19) or pbkdf2 PHC string"
   guard parts.length() >= 5 && parts[0].is_empty() else {
@@ -193,7 +200,7 @@ pub fn Password::decode(
   if length is Some(l) && l != hash.length() {
     return invalid("l must equal the hash length")
   }
-  Success({ algorithm, salt, hash })
+  Success({ algorithm, salt, hash, })
 }
 
 ///|
@@ -246,25 +253,69 @@ fn bcrypt_b64_encode(bytes : BytesView) -> String {
 }
 
 ///|
+fn bcrypt_b64_decode(text : StringView, length : Int32) -> Bytes? {
+  let out = FixedArray::make(length, b'\x00')
+  let mut n = 0
+  let mut acc = 0
+  let mut bits = 0
+  for c in text {
+    guard bcrypt_alphabet.find(c.to_string()) is Some(index) else {
+      return None
+    }
+    acc = (acc << 6) | index
+    bits += 6
+    if bits >= 8 {
+      bits -= 8
+      guard n < length else { return None }
+      out[n] = ((acc >> bits) & 0xff).to_byte()
+      n += 1
+      acc = acc & ((1 << bits) - 1)
+    }
+  }
+  guard n == length && acc == 0 else { return None }
+  Some(fixed_to_bytes(out))
+}
+
+///|
+/// Parse a `$2b$NN$<22-char salt><31-char hash>` string.
+fn bcrypt_decode(stored : String) -> PasswordHash? {
+  guard stored.length() == 60 && stored.has_prefix("$2b$") else { return None }
+  guard bcrypt_cost(stored) is Some(cost) && cost >= 4 && cost <= 31 else {
+    return None
+  }
+  guard bcrypt_b64_decode(stored.clamped_view(start=7, end=29), 16)
+    is Some(salt) &&
+    bcrypt_b64_decode(stored.clamped_view(start=29, end=60), 23) is Some(hash) else {
+    return None
+  }
+  Some({ algorithm: Bcrypt(cost~), salt, hash, })
+}
+
+///|
 fn is_bcrypt_string(stored : String) -> Bool {
-  stored.has_prefix("$2b$") || stored.has_prefix("$2y$") || stored.has_prefix("$2a$")
+  stored.has_prefix("$2b$") ||
+  stored.has_prefix("$2y$") ||
+  stored.has_prefix("$2a$")
 }
 
 ///|
 /// The cost of a `$2x$NN$` bcrypt string.
-fn bcrypt_cost(stored : String) -> Int? {
+fn bcrypt_cost(stored : String) -> Int32? {
   guard stored.length() >= 7 && stored.get_char(6) == Some('$') else { None }
-  phc_number(stored.clamped_view(start=4, end=6))
+  let tens = stored.get_char(4).unwrap_or('x')
+  let ones = stored.get_char(5).unwrap_or('x')
+  guard tens >= '0' && tens <= '9' && ones >= '0' && ones <= '9' else { None }
+  Some((tens.to_int() - '0'.to_int()) * 10 + (ones.to_int() - '0'.to_int()))
 }
 
 ///|
-let salt_length : Int = 16
+let salt_length : Int32 = 16
 
 ///|
-let hash_length : Int = 32
+let hash_length : Int32 = 32
 
 ///|
-let bcrypt_max_password : Int = 72
+let bcrypt_max_password : Int32 = 72
 
 ///|
 /// Password service (Effect `Password`): hash new passwords with the configured
@@ -284,7 +335,7 @@ pub fn Password::make(
   kdf~ : Kdf,
   random~ : SecureRandom,
 ) -> Password {
-  { algorithm, kdf, random }
+  { algorithm, kdf, random, }
 }
 
 ///|
@@ -310,13 +361,18 @@ pub fn[P : PasswordInput] Password::hash(
       }
       Success(@bcrypt.hash(password=secret, salt~, cost~)) catch {
         e =>
-          invalid_argument("Password", "hash", "bcrypt rejected the input: \{e}")
+          invalid_argument(
+            "Password",
+            "hash",
+            "bcrypt rejected the input: \{e}",
+          )
       }
     }
     algorithm => {
       guard! algorithm.kdf_algorithm() is Some(kdf_algorithm)
-      match self.kdf.derive_key(kdf_algorithm, secret, salt~, length=hash_length) {
-        Success(hash) => Success(Password::encode({ algorithm, salt, hash }))
+      match
+        self.kdf.derive_key(kdf_algorithm, secret, salt~, length=hash_length) {
+        Success(hash) => Success(Password::encode({ algorithm, salt, hash, }))
         Failure(e) => crypto_fail("Password", "hash", e.reason())
         Interrupted(r) => Interrupted(r)
         InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
@@ -347,7 +403,7 @@ pub fn[P : PasswordInput] Password::verify(
     }
   }
   match Password::decode(stored) {
-    Success({ algorithm, salt, hash }) => {
+    Success({ algorithm, salt, hash, }) => {
       guard! algorithm.kdf_algorithm() is Some(kdf_algorithm)
       match
         self.kdf.derive_key(kdf_algorithm, secret, salt~, length=hash.length()) {

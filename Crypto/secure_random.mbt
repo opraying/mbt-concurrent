@@ -1,7 +1,7 @@
 /// - **Overlay**: builder-values — Effect-v4 `SecureRandom` service: ChaCha20 fast-key-erasure DRBG, unbiased integers, shuffle, UUIDv4/v7 and ULID.
 
 ///|
-let drbg_buffer_size : Int = 1024
+let drbg_buffer_size : Int32 = 1024
 
 ///|
 /// ChaCha20 fast-key-erasure generator (the construction behind OpenBSD
@@ -12,14 +12,18 @@ let drbg_buffer_size : Int = 1024
 priv struct ChaChaDrbg {
   key : FixedArray[Byte]
   buf : FixedArray[Byte]
-  mut pos : Int
+  mut pos : Int32
 }
 
 ///|
 fn ChaChaDrbg::new(key : FixedArray[Byte]) -> ChaChaDrbg {
   let k = FixedArray::make(32, b'\x00')
   key.blit_to(k, len=32)
-  { key: k, buf: FixedArray::make(drbg_buffer_size, b'\x00'), pos: drbg_buffer_size }
+  {
+    key: k,
+    buf: FixedArray::make(drbg_buffer_size, b'\x00'),
+    pos: drbg_buffer_size,
+  }
 }
 
 ///|
@@ -93,8 +97,8 @@ pub fn SecureRandom::make(
   {
     fill,
     clock,
-    v7: { last_timestamp: -1L, counter: 0L },
-    ulid_state: { last_timestamp: -1L, random: FixedArray::make(10, b'\x00') },
+    v7: { last_timestamp: -1L, counter: 0L, },
+    ulid_state: { last_timestamp: -1L, random: FixedArray::make(10, b'\x00'), },
   }
 }
 
@@ -144,7 +148,10 @@ pub fn SecureRandom::deterministic(
 }
 
 ///|
-fn SecureRandom::next_fixed(self : SecureRandom, size : Int) -> FixedArray[Byte] {
+fn SecureRandom::next_fixed(
+  self : SecureRandom,
+  size : Int32,
+) -> FixedArray[Byte] {
   let out = FixedArray::make(size, b'\x00')
   if size > 0 {
     (self.fill)(out)
@@ -153,7 +160,7 @@ fn SecureRandom::next_fixed(self : SecureRandom, size : Int) -> FixedArray[Byte]
 }
 
 ///|
-fn SecureRandom::next_bytes(self : SecureRandom, size : Int) -> Bytes {
+fn SecureRandom::next_bytes(self : SecureRandom, size : Int32) -> Bytes {
   fixed_to_bytes(self.next_fixed(size))
 }
 
@@ -167,13 +174,11 @@ fn SecureRandom::next_uint64(self : SecureRandom) -> UInt64 {
 /// `InvalidArgument` when `size` is negative.
 pub fn SecureRandom::random_bytes(
   self : SecureRandom,
-  size : Int,
+  size : Int32,
 ) -> @Concurrent.Outcome[Bytes, CryptoError] {
   if size < 0 {
     return invalid_argument(
-      "SecureRandom",
-      "randomBytes",
-      "size must be a non-negative integer",
+      "SecureRandom", "randomBytes", "size must be a non-negative integer",
     )
   }
   Success(self.next_bytes(size))
@@ -191,9 +196,7 @@ pub fn SecureRandom::int_between(
 ) -> @Concurrent.Outcome[Int64, CryptoError] {
   if max < min || (half_open && max == min) {
     return invalid_argument(
-      "SecureRandom",
-      "intBetween",
-      "range must contain at least one integer",
+      "SecureRandom", "intBetween", "range must contain at least one integer",
     )
   }
   let span = max.reinterpret_as_uint64() - min.reinterpret_as_uint64()
@@ -378,7 +381,9 @@ fn ulid_string(timestamp : Int64, random : FixedArray[Byte]) -> String {
   let mut shift = 45
   while shift >= 0 {
     sb.write_char(
-      crockford_base32.get_char(((timestamp >> shift) & 0x1fL).to_int()).unwrap(),
+      crockford_base32
+      .get_char(((timestamp >> shift) & 0x1fL).to_int())
+      .unwrap(),
     )
     shift -= 5
   }

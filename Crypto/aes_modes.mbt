@@ -2,7 +2,10 @@
 
 ///|
 /// Encrypt whole 16-byte blocks with AES-ECB (one key schedule per call).
-fn aes_encrypt_blocks(key : BytesView, blocks : FixedArray[Byte]) -> FixedArray[Byte] {
+fn aes_encrypt_blocks(
+  key : BytesView,
+  blocks : FixedArray[Byte],
+) -> FixedArray[Byte] {
   let out = @crypto.aes_ecb_encrypt(key, fixed_to_bytes(blocks)) catch {
     _ => abort("AES rejected a validated key or block length")
   }
@@ -10,7 +13,7 @@ fn aes_encrypt_blocks(key : BytesView, blocks : FixedArray[Byte]) -> FixedArray[
 }
 
 ///|
-let ctr_chunk_blocks : Int = 4096
+let ctr_chunk_blocks : Int32 = 4096
 
 ///|
 /// XOR `data` with the AES-CTR keystream starting at counter block `counter`
@@ -69,7 +72,7 @@ priv struct Ghash {
 
 ///|
 fn Ghash::new(h : FixedArray[Byte]) -> Ghash {
-  { h_hi: load_be64(h, 0), h_lo: load_be64(h, 8), y_hi: 0UL, y_lo: 0UL }
+  { h_hi: load_be64(h, 0), h_lo: load_be64(h, 8), y_hi: 0UL, y_lo: 0UL, }
 }
 
 ///|
@@ -122,7 +125,11 @@ fn Ghash::update_padded(self : Ghash, data : BytesView) -> Unit {
 }
 
 ///|
-fn Ghash::finish(self : Ghash, aad_len : Int, ct_len : Int) -> FixedArray[Byte] {
+fn Ghash::finish(
+  self : Ghash,
+  aad_len : Int32,
+  ct_len : Int32,
+) -> FixedArray[Byte] {
   self.y_hi = self.y_hi ^ (aad_len.to_uint64() * 8UL)
   self.y_lo = self.y_lo ^ (ct_len.to_uint64() * 8UL)
   self.mul_h()
@@ -204,7 +211,11 @@ fn aes_gcm_open(
 
 ///|
 /// AES-CBC encryption with PKCS#7 padding (Web Crypto `AES-CBC`).
-fn aes_cbc_seal(key : BytesView, iv : BytesView, plaintext : BytesView) -> Bytes {
+fn aes_cbc_seal(
+  key : BytesView,
+  iv : BytesView,
+  plaintext : BytesView,
+) -> Bytes {
   let n = plaintext.length()
   let pad = 16 - n % 16
   let padded = FixedArray::make(n + pad, pad.to_byte())
@@ -217,7 +228,11 @@ fn aes_cbc_seal(key : BytesView, iv : BytesView, plaintext : BytesView) -> Bytes
 ///|
 /// AES-CBC decryption with PKCS#7 padding; `None` for bad padding. The padding
 /// check inspects all of the last block without data-dependent branches.
-fn aes_cbc_open(key : BytesView, iv : BytesView, ciphertext : BytesView) -> Bytes? {
+fn aes_cbc_open(
+  key : BytesView,
+  iv : BytesView,
+  ciphertext : BytesView,
+) -> Bytes? {
   let plain = @crypto.aes_cbc_decrypt(key, iv, ciphertext) catch {
     _ => abort("AES-CBC rejected validated lengths")
   }
@@ -247,7 +262,7 @@ fn aes_kw_wrap(kek : BytesView, plaintext : BytesView) -> Bytes {
   let block = FixedArray::make(16, b'\x00')
   let mut a = kw_iv
   for j in 0..<6 {
-    for i in 1..=n {
+    for i in 1..<=n {
       store_be64(block, 0, a)
       r.blit_to(block, len=8, src_offset=(i - 1) * 8, dst_offset=8)
       let b = aes_encrypt_blocks(kek, block)

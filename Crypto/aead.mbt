@@ -25,7 +25,7 @@ pub fn AeadAlgorithm::name(self : AeadAlgorithm) -> String {
 
 ///|
 /// Key length in bytes (16 or 32).
-pub fn AeadAlgorithm::key_length(self : AeadAlgorithm) -> Int {
+pub fn AeadAlgorithm::key_length(self : AeadAlgorithm) -> Int32 {
   match self {
     Aes128Gcm => 16
     _ => 32
@@ -34,7 +34,7 @@ pub fn AeadAlgorithm::key_length(self : AeadAlgorithm) -> Int {
 
 ///|
 /// Nonce length in bytes (12, or 24 for XChaCha20-Poly1305).
-pub fn AeadAlgorithm::nonce_length(self : AeadAlgorithm) -> Int {
+pub fn AeadAlgorithm::nonce_length(self : AeadAlgorithm) -> Int32 {
   match self {
     XChaCha20Poly1305 => 24
     _ => 12
@@ -43,7 +43,7 @@ pub fn AeadAlgorithm::nonce_length(self : AeadAlgorithm) -> Int {
 
 ///|
 /// Authentication tag length in bytes (always 16).
-pub fn AeadAlgorithm::tag_length(_self : AeadAlgorithm) -> Int {
+pub fn AeadAlgorithm::tag_length(_self : AeadAlgorithm) -> Int32 {
   16
 }
 
@@ -51,6 +51,9 @@ pub fn AeadAlgorithm::tag_length(_self : AeadAlgorithm) -> Int {
 pub impl Show for AeadAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }
+
+///|
+pub extend AeadAlgorithm with Show::{output, to_string}
 
 ///|
 /// An AEAD key (Effect `Aead.Key`). Its bytes never appear in `Show` / `Debug` output.
@@ -75,6 +78,9 @@ pub fn AeadKey::to_bytes(self : AeadKey) -> Bytes {
 pub impl Show for AeadKey with fn output(self, logger) {
   redacted_key_output(logger, "AeadKey", self.algorithm.name())
 }
+
+///|
+pub extend AeadKey with Show::{output, to_string}
 
 ///|
 pub impl @debug.Debug for AeadKey with fn to_repr(self) {
@@ -112,13 +118,13 @@ pub fn Aead::key(
       "Expected a \{algorithm.key_length()}-byte key for \{algorithm.name()}, not \{bytes.length()} bytes",
     )
   }
-  Success({ algorithm, bytes: bytes.to_owned() })
+  Success({ algorithm, bytes: bytes.to_owned(), })
 }
 
 ///|
 /// Generate a random key (Effect `Aead.generateKey`).
 pub fn Aead::generate_key(self : Aead, algorithm : AeadAlgorithm) -> AeadKey {
-  { algorithm, bytes: self.random.next_bytes(algorithm.key_length()) }
+  { algorithm, bytes: self.random.next_bytes(algorithm.key_length()), }
 }
 
 ///|
@@ -149,9 +155,7 @@ pub fn Aead::encrypt(
       // GCM limits the plaintext to 2^39 - 256 bits.
       if plaintext.length().to_int64() > 0xFFFFFFFE0L {
         return invalid_argument(
-          "Aead",
-          "encrypt",
-          "AES-GCM plaintext cannot exceed 2^36 - 32 bytes",
+          "Aead", "encrypt", "AES-GCM plaintext cannot exceed 2^36 - 32 bytes",
         )
       }
       Success(aes_gcm_seal(key.bytes, nonce, plaintext, aad))
@@ -192,7 +196,8 @@ pub fn Aead::decrypt(
   }
   let opened = match algorithm {
     Aes128Gcm | Aes256Gcm => aes_gcm_open(key.bytes, nonce, ciphertext, aad)
-    ChaCha20Poly1305 => chacha20_poly1305_open(key.bytes, nonce, ciphertext, aad)
+    ChaCha20Poly1305 =>
+      chacha20_poly1305_open(key.bytes, nonce, ciphertext, aad)
     XChaCha20Poly1305 =>
       xchacha20_poly1305_open(key.bytes, nonce, ciphertext, aad)
   }

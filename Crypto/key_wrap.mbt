@@ -19,7 +19,7 @@ pub fn KeyWrapAlgorithm::name(self : KeyWrapAlgorithm) -> String {
 
 ///|
 /// Key length in bytes (16 or 32).
-pub fn KeyWrapAlgorithm::key_length(self : KeyWrapAlgorithm) -> Int {
+pub fn KeyWrapAlgorithm::key_length(self : KeyWrapAlgorithm) -> Int32 {
   match self {
     Aes128Kw => 16
     Aes256Kw => 32
@@ -30,6 +30,9 @@ pub fn KeyWrapAlgorithm::key_length(self : KeyWrapAlgorithm) -> Int {
 pub impl Show for KeyWrapAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }
+
+///|
+pub extend KeyWrapAlgorithm with Show::{output, to_string}
 
 ///|
 /// A key-encryption key (Effect `KeyWrap.Key`). Its bytes never appear in `Show` /
@@ -55,6 +58,9 @@ pub fn KeyWrapKey::to_bytes(self : KeyWrapKey) -> Bytes {
 pub impl Show for KeyWrapKey with fn output(self, logger) {
   redacted_key_output(logger, "KeyWrapKey", self.algorithm.name())
 }
+
+///|
+pub extend KeyWrapKey with Show::{output, to_string}
 
 ///|
 pub impl @debug.Debug for KeyWrapKey with fn to_repr(self) {
@@ -86,6 +92,9 @@ pub fn SecretAlgorithm::name(self : SecretAlgorithm) -> String {
 pub impl Show for SecretAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }
+
+///|
+pub extend SecretAlgorithm with Show::{output, to_string}
 
 ///|
 /// Any secret key (Effect `KeyFormat.SecretKey`).
@@ -129,6 +138,9 @@ pub impl Show for SecretKey with fn output(self, logger) {
 }
 
 ///|
+pub extend SecretKey with Show::{output, to_string}
+
+///|
 /// Import raw bytes as a key of `algorithm` (the per-family `key` functions).
 pub fn SecretAlgorithm::import_key(
   self : SecretAlgorithm,
@@ -170,7 +182,7 @@ pub fn KeyWrap::key(
       "Expected a \{algorithm.key_length()}-byte key for \{algorithm.name()}, not \{bytes.length()} bytes",
     )
   }
-  Success({ algorithm, bytes: bytes.to_owned() })
+  Success({ algorithm, bytes: bytes.to_owned(), })
 }
 
 ///|
@@ -179,7 +191,7 @@ pub fn KeyWrap::generate_key(
   self : KeyWrap,
   algorithm : KeyWrapAlgorithm,
 ) -> KeyWrapKey {
-  { algorithm, bytes: self.random.next_bytes(algorithm.key_length()) }
+  { algorithm, bytes: self.random.next_bytes(algorithm.key_length()), }
 }
 
 ///|
