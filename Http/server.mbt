@@ -210,10 +210,16 @@ pub fn HttpServerOptions::new(
 /// - A transient `accept` failure (out of file descriptors, a client that
 ///   reset before it was accepted, ...) is retried with back-off (5 ms up to
 ///   1 s); only closing the server or cancelling `serve` stops it.
+/// - A handler may upgrade its request to a WebSocket
+///   (`HttpServerRequest::upgrade`, `HttpRouter::websocket`): the connection
+///   then leaves the keep-alive loop and keeps its `max_connections` slot
+///   until the handler returns and the WebSocket is closed.
 /// - Shutdown starts when the server is closed (`close`, scope close) or the
 ///   fiber running `serve` is cancelled: the listener stops accepting,
-///   connections idle between requests are closed, and requests in flight get
-///   up to `graceful_shutdown_timeout` to finish (their responses carry
+///   connections idle between requests are closed, open WebSockets are sent
+///   Close 1001 (their close handshakes get up to the graceful timeout, 2 s
+///   when it is zero), and requests in flight get up to
+///   `graceful_shutdown_timeout` to finish (their responses carry
 ///   `Connection: close`) before they are cancelled. `serve` returns only
 ///   after the drain.
 ///

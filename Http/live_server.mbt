@@ -347,6 +347,8 @@ async fn handle_live_connection_request(
   conn : @http.ServerConnection,
   max_body_size : Int64?,
   draining~ : () -> Bool = () => false,
+  ws_group? : @async.TaskGroup,
+  on_websocket~ : (@Net.WebSocketConn) -> Unit = _ => (),
 ) -> Bool {
   let headers = from_core_headers(req_hdr.headers)
   // RFC 9112 6.1 / 6.3: a message carrying both Transfer-Encoding and
@@ -394,7 +396,36 @@ async fn handle_live_connection_request(
     body~,
     remote_address~,
   )
+  let upgrade : Ref[LiveUpgrade] = { val: NotUpgraded, }
+  let request = match ws_group {
+    Some(group) =>
+      request.with_upgrader(async fn(
+        req : HttpServerRequest,
+        cfg : UpgradeRequest,
+      ) -> @Concurrent.Outcome[@Net.WebSocketConn, HttpServerError] noraise {
+        live_websocket_upgrade(
+          conn,
+          group,
+          upgrade,
+          draining,
+          on_websocket,
+          has_body=!(body is Empty),
+          req,
+          cfg,
+        )
+      })
+    None => request
+  }
   let outcome = run_app(app, request)
+  match upgrade.val {
+    NotUpgraded => ()
+    // the handshake was refused and answered: the connection is done
+    Rejected => return false
+    Upgraded(ws) => {
+      finish_live_websocket(ws, outcome)
+      return false
+    }
+  }
   let response = match outcome {
     // The body parse failure was caused by the size limit: report 413.
     Failure(RequestParseError(..))
@@ -432,6 +463,211 @@ async fn handle_live_connection_request(
     }
   }
   true
+}
+
+///|
+/// Whether the request on a connection was upgraded to a WebSocket.
+priv enum LiveUpgrade {
+  NotUpgraded
+  /// The handshake was refused (and answered) or failed part-way.
+  Rejected
+  Upgraded(@Net.WebSocketConn)
+}
+
+///|
+/// Answer a refused upgrade with `status`, `reason` as text and
+/// `Connection: close`.
+async fn reject_live_upgrade(
+  conn : @http.ServerConnection,
+  http_method : HttpMethod,
+  status : Int32,
+  reason : String,
+  headers : Array[(String, String)],
+) -> Unit noraise {
+  let response = HttpServerResponse::text(
+    reason,
+    status~,
+    headers=Headers::from_input(headers[:]),
+  )
+  let _ = @async.handle_cancellation(() => {
+    ignore(send_live_response(conn, http_method, response, close=true))
+  }) catch {
+    _ => None
+  }
+}
+
+///|
+/// A byte Socket over a connection in passthrough mode (after 101).
+fn live_passthrough_socket(conn : @http.ServerConnection) -> @Net.Socket {
+  let closed : Ref[Bool] = { val: false, }
+  let addr = conn.client_addr()
+  @Net.Socket::make(
+    read=() => {
+      let res = @async.handle_cancellation(() => conn.read()) catch {
+        err =>
+          return if closed.val {
+            Success(None)
+          } else {
+            Failure(ReadError(@debug.to_string(err)))
+          }
+      }
+      match res {
+        Some(chunk) => Success(chunk)
+        None => Interrupted(UserRequested("WebSocket read cancelled"))
+      }
+    },
+    write=bytes => {
+      let res = @async.handle_cancellation(() => conn.write(bytes[:])) catch {
+        err => return Failure(WriteError(@debug.to_string(err)))
+      }
+      match res {
+        Some(_) => Success(())
+        None => Interrupted(UserRequested("WebSocket write cancelled"))
+      }
+    },
+    close=() => {
+      if !closed.val {
+        closed.val = true
+        conn.close()
+      }
+    },
+    is_closed=() => closed.val,
+    remote_address=@Net.SocketAddress::make(
+      addr.ip.to_string(),
+      addr.port.to_int(),
+    ),
+  )
+}
+
+///|
+/// The live server's `HttpServerRequest::upgrade`: validate the handshake,
+/// answer `101 Switching Protocols`, switch the connection to passthrough
+/// mode and run the WebSocket engine in the connection's task group.
+async fn live_websocket_upgrade(
+  conn : @http.ServerConnection,
+  group : @async.TaskGroup,
+  state : Ref[LiveUpgrade],
+  draining : () -> Bool,
+  on_websocket : (@Net.WebSocketConn) -> Unit,
+  has_body~ : Bool,
+  request : HttpServerRequest,
+  cfg : UpgradeRequest,
+) -> @Concurrent.Outcome[@Net.WebSocketConn, HttpServerError] noraise {
+  guard state.val is NotUpgraded else {
+    return Failure(
+      request.upgrade_error("the connection was already upgraded or answered"),
+    )
+  }
+  let refuse = async fn(
+    status : Int32,
+    reason : String,
+    headers : Array[(String, String)],
+  ) -> @Concurrent.Outcome[@Net.WebSocketConn, HttpServerError] noraise {
+    state.val = Rejected
+    reject_live_upgrade(conn, request.http_method, status, reason, headers)
+    Failure(request.upgrade_error(reason))
+  }
+  if draining() {
+    return refuse(503, "server is shutting down", [])
+  }
+  let handshake = @Net.WebSocketHandshake::validate(
+    request.http_method.to_string(),
+    request.headers.to_array(),
+    protocols=cfg.protocols,
+    check_origin?=cfg.check_origin,
+  ) catch {
+    @Net.WebSocketHandshakeError(status~, reason~, headers~) =>
+      return refuse(status, reason, headers)
+  }
+  if has_body {
+    return refuse(400, "a WebSocket handshake request has no body", [])
+  }
+  let extra : Map[@http.CaseInsensitiveString, String] = Map([])
+  for pair in cfg.headers {
+    extra[@http.CaseInsensitiveString(pair.0)] = pair.1
+  }
+  for pair in handshake.response_headers() {
+    extra[@http.CaseInsensitiveString(pair.0)] = pair.1
+  }
+  // From here on a failure leaves the connection in an unknown state.
+  state.val = Rejected
+  let sent = @async.handle_cancellation(() => {
+    conn.send_response(101, "Switching Protocols", extra_headers=extra)
+    conn.end_response()
+    conn.enter_passthrough_mode()
+  }) catch {
+    err =>
+      return Failure(
+        HttpServerError::InternalError(
+          method_=request.http_method,
+          url=request.url,
+          description="WebSocket upgrade failed: \{@debug.to_string(err)}",
+        ),
+      )
+  }
+  guard sent is Some(_) else {
+    return Interrupted(UserRequested("HttpServerRequest::upgrade cancelled"))
+  }
+  let ws = @Net.WebSocketConn::from_socket(
+    live_passthrough_socket(conn),
+    group,
+    role=Server,
+    options=cfg.options,
+    protocol?=handshake.protocol,
+  )
+  state.val = Upgraded(ws)
+  on_websocket(ws)
+  Success(ws)
+}
+
+///|
+/// After the handler of an upgraded request returned: close the WebSocket
+/// with 1000 (1011 when the handler failed, 1001 when it was interrupted),
+/// waiting for the close handshake at most for the connection's close
+/// timeout.
+async fn finish_live_websocket(
+  ws : @Net.WebSocketConn,
+  outcome : HttpServerOutcome,
+) -> Unit {
+  if !ws.is_closed() {
+    let (code, reason) = match outcome {
+      Success(_) => (1000, "")
+      Interrupted(_) | InterruptedWithCleanup(_, _) =>
+        (1001, "server shutting down")
+      _ => (1011, "internal error")
+    }
+    let _ = @async.protect_from_cancel(() => {
+      ignore(ws.send_close(code~, reason~))
+    }) catch {
+      _ => ()
+    }
+  }
+  ws.close()
+}
+
+///|
+/// Shutdown: send Close 1001 to every upgraded WebSocket and wait for their
+/// close handshakes, at most `drain_ms` (2 s when draining is disabled).
+async fn close_live_websockets(
+  state : LiveServerState,
+  drain_ms : Int32,
+) -> Unit {
+  let open = state.websockets.values().collect()
+  if open.is_empty() {
+    return
+  }
+  let limit = if drain_ms > 0 { drain_ms } else { 2000 }
+  let _ = @async.with_timeout_opt(limit, () => {
+    @async.with_task_group(group => {
+      for ws in open {
+        group.spawn_bg(allow_failure=true, () => {
+          ignore(ws.send_close(code=1001, reason="server shutting down"))
+        })
+      }
+    })
+  }) catch {
+    _ => None
+  }
 }
 
 ///|
@@ -634,6 +870,9 @@ priv struct LiveServerState {
   idle : Map[Int32, Unit]
   /// Serving task of every open connection, by connection id.
   tasks : Map[Int32, @async.Task[Unit]]
+  /// Upgraded WebSocket connections, by connection id; they are sent
+  /// Close 1001 when shutdown starts.
+  websockets : Map[Int32, @Net.WebSocketConn]
   /// Connections still being served.
   mut active : Int32
   mut next_id : Int32
@@ -646,6 +885,7 @@ fn LiveServerState::new(closed : Ref[Bool]) -> LiveServerState {
     draining: false,
     idle: Map([]),
     tasks: Map([]),
+    websockets: Map([]),
     active: 0,
     next_id: 0,
   }
@@ -680,24 +920,31 @@ async fn serve_live_connection(
   let conn = @http.ServerConnection(tcp)
   defer conn.close()
   defer state.idle.remove(id)
-  let mut first = true
-  while !state.draining {
-    state.idle[id] = ()
-    let head = read_live_request_head(conn, tcp, limits, first~)
-    first = false
-    state.idle.remove(id)
-    guard head is Some(req_hdr) else { break }
-    let keep = handle_live_connection_request(
-      app,
-      req_hdr,
-      conn,
-      limits.max_body_size,
-      draining=() => state.draining,
-    )
-    if !keep {
-      break
+  defer state.websockets.remove(id)
+  // An upgraded WebSocket runs its reader in this group while the handler
+  // keeps the connection (and its max_connections slot) busy.
+  @async.with_task_group(group => {
+    let mut first = true
+    while !state.draining {
+      state.idle[id] = ()
+      let head = read_live_request_head(conn, tcp, limits, first~)
+      first = false
+      state.idle.remove(id)
+      guard head is Some(req_hdr) else { break }
+      let keep = handle_live_connection_request(
+        app,
+        req_hdr,
+        conn,
+        limits.max_body_size,
+        draining=() => state.draining,
+        ws_group=group,
+        on_websocket=ws => state.websockets[id] = ws,
+      )
+      if !keep {
+        break
+      }
     }
-  }
+  })
 }
 
 ///|
@@ -813,6 +1060,7 @@ async fn run_live_accept_loop(
     })
     ignore(closed_signal.wait())
     acceptor.cancel()
+    close_live_websockets(state, drain_ms)
     if drain_ms > 0 {
       state.start_drain()
       let _ = @async.with_timeout_opt(drain_ms, () => {

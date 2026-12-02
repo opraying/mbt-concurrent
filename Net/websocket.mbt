@@ -388,7 +388,9 @@ pub async fn WebSocketConn::ping(
 }
 
 ///|
-/// Receive the next framed WebSocketMessage, returning `Success(None)` on clean close.
+/// Receive the next framed WebSocketMessage, returning `Success(None)` on a
+/// clean close (codes 1000, 1001, no code, or a local close) and
+/// `Failure(CloseError(code~, reason~))` for any other close code.
 pub async fn WebSocketConn::recv(
   self : WebSocketConn,
 ) -> @Concurrent.Outcome[WebSocketMessage?, SocketError] noraise {
@@ -404,7 +406,10 @@ pub fn WebSocketConn::close(self : WebSocketConn) -> Unit {
 
 ///|
 /// Start the RFC 6455 close handshake: send a Close frame carrying `code` and
-/// `reason`, then close the connection. `code` must be 1000-1003, 1007-1014, or
+/// `reason`, then close the connection. Connections run by
+/// `WebSocketConn::from_socket` (including those accepted by the HTTP server)
+/// wait for the peer's Close, at most for their `close_timeout`, before the
+/// transport is closed. `code` must be 1000-1003, 1007-1014, or
 /// 3000-4999 and `reason` at most 123 UTF-8 bytes; otherwise `Failure(WriteError(_))`
 /// is returned and the connection stays open. The peer's `recv` then reports
 /// `Success(None)` for codes 1000 and 1001, and `Failure(CloseError(code~, reason~))`

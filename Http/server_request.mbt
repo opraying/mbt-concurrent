@@ -14,6 +14,8 @@ pub struct HttpServerRequest {
   remote_address : String?
   params : Map[String, String]
   priv body : BodyCell
+  /// Set by the live server: upgrades the connection the request came on.
+  priv upgrader : HttpUpgrader?
 }
 
 ///|
@@ -49,6 +51,7 @@ pub fn HttpServerRequest::make(
     remote_address,
     params: Map([]),
     body: BodyCell::from_body(body),
+    upgrader: None,
   }
 }
 
@@ -76,6 +79,7 @@ pub fn HttpServerRequest::from_client_request(
     remote_address,
     params: Map([]),
     body: BodyCell::from_body(request.body),
+    upgrader: None,
   }
 }
 
@@ -638,39 +642,6 @@ pub async fn[A] HttpServerRequest::schema_body_form_json(
     Interrupted(r) => Interrupted(r)
     InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
     Defect(d) => Defect(d)
-  }
-}
-
-///|
-/// Upgrade an HTTP request carrying an `Upgrade` header into a bidirectional
-/// byte `@Stream.Channel` (Effect HttpServerRequest.upgradeChannel). Fails with
-/// `RequestParseError` when the request is not an upgrade request or when the
-/// underlying transport does not support live protocol upgrades.
-pub fn HttpServerRequest::upgrade_channel(
-  self : HttpServerRequest,
-) -> @Concurrent.Outcome[
-  @Stream.Channel[Bytes, Bytes, HttpServerError, HttpServerError, Unit, Unit],
-  HttpServerError,
-] {
-  match self.headers.get("upgrade") {
-    None =>
-      Failure(
-        RequestParseError(
-          method_=self.http_method,
-          url=self.url,
-          description="missing Upgrade header",
-          body_too_large=false,
-        ),
-      )
-    Some(_) =>
-      Failure(
-        RequestParseError(
-          method_=self.http_method,
-          url=self.url,
-          description="HTTP protocol upgrade is not supported on this transport",
-          body_too_large=false,
-        ),
-      )
   }
 }
 

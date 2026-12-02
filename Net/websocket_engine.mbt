@@ -279,23 +279,27 @@ async fn WsEngine::send_close(
 }
 
 ///|
-/// The peer sent Close: answer it (unless we started the handshake), report
-/// the code to the receiver, and close the transport. A server closes the TCP
-/// connection first (RFC 6455 section 7.1.1); a client waits for the server
-/// to do so, at most for the close timeout.
+/// The peer sent Close: answer it (unless we started the handshake), then
+/// report the code to the receiver, so that `recv` returns only after the
+/// answer is on the wire. A server then closes the TCP connection (RFC 6455
+/// section 7.1.1: the server closes first); a client waits for the server to
+/// do so, at most for the close timeout.
 async fn WsEngine::on_close_frame(
   self : WsEngine,
   code : Int32?,
   reason : String,
 ) -> Unit {
   self.close_received = true
+  let initiated_here = self.close_sent
   if !self.close_sent {
     self.close_sent = true
+    self.bounded_write(WebSocketFrame::close(code?), "close")
+  }
+  if !initiated_here {
     match code {
       None | Some(1000) | Some(1001) => ()
       Some(c) => ignore(self.inbound.fail(CloseError(code=c, reason~)))
     }
-    self.bounded_write(WebSocketFrame::close(code?), "close")
   }
   match self.role {
     Server => self.shutdown()
@@ -312,13 +316,16 @@ async fn WsEngine::on_close_frame(
 
 ///|
 /// Fail the connection after a protocol violation (RFC 6455 section 7.1.7):
-/// send Close with the violation's code, then drop the transport.
+/// send Close with the violation's code, then discard what the peer still
+/// sends until it closes (at most 256 KiB, for at most the close timeout):
+/// closing a TCP socket with unread input resets it, and the reset can
+/// destroy the Close frame before the peer reads it. The receiver sees the
+/// failure once the transport is closed.
 async fn WsEngine::on_violation(
   self : WsEngine,
   code : Int32,
   reason : String,
 ) -> Unit {
-  ignore(self.inbound.fail(CloseError(code~, reason~)))
   if !self.close_sent {
     self.close_sent = true
     self.bounded_write(
@@ -326,7 +333,20 @@ async fn WsEngine::on_violation(
       "close",
     )
   }
-  self.shutdown()
+  if !self.closed {
+    let _ = self.options.clock.timeout_exit(
+      @Concurrent.Duration::millis(self.close_ms),
+      async fn() -> @Concurrent.Exit[Unit, Unit] {
+        let mut drained = 0
+        while drained < 262144 && !self.closed {
+          guard self.socket.read() is Success(Some(chunk)) else { break }
+          drained = drained + chunk.length()
+        }
+        ExitSuccess(())
+      },
+    )
+  }
+  self.fail(CloseError(code~, reason~))
 }
 
 ///|

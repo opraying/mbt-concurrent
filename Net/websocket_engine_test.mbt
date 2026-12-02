@@ -264,15 +264,18 @@ async test "WebSocket engine: protocol violations fail with 1002, 1007 and 1009"
     @async.with_task_group(g => {
       let ws = @Net.WebSocketConn::from_socket(sock, g, options=small)
       ws_raw_send(raw, frame)
-      match ws.recv() {
-        Failure(CloseError(code~, ..)) => assert_eq(code, expected)
-        other => fail("unexpected \{@debug.to_string(other)}")
-      }
       match ws_raw_event(raw, d) {
         Some(Close(code~, ..)) => assert_eq(code, Some(expected))
         other => fail("expected Close, got \{@debug.to_string(other)}")
       }
-      assert_eq(raw.read(), Success(None))
+      // the server discards input until the peer closes, then reports
+      assert_false(ws.is_closed() && sock.is_closed())
+      raw.close()
+      match ws.recv() {
+        Failure(CloseError(code~, ..)) => assert_eq(code, expected)
+        other => fail("unexpected \{@debug.to_string(other)}")
+      }
+      assert_true(sock.is_closed())
     })
   }
 }
