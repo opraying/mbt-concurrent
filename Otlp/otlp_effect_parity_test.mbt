@@ -230,6 +230,8 @@ async test "OtlpExporter retries reuse identical gzip-compressed body bytes" {
       url="http://localhost:4318/v1/logs",
       label="CompressionRetryTest",
       client~,
+      // Only the Retry-After backoff may be pending on the TestClock.
+      request_timeout=@Concurrent.Duration::infinity(),
       compression="gzip",
       export_interval=@Concurrent.Duration::hours(1L),
       max_batch_size=100,
@@ -730,6 +732,8 @@ async test "OtlpExporter bounds shutdown waiting and interrupts hung in-flight H
       url="http://localhost:4318/v1/logs",
       label="HungShutdown",
       client~,
+      // Only the shutdown timeout may be pending on the TestClock.
+      request_timeout=@Concurrent.Duration::infinity(),
       export_interval=@Concurrent.Duration::hours(1L),
       max_batch_size=1,
       shutdown_timeout=@Concurrent.Duration::seconds(1L),
