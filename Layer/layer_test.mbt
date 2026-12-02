@@ -704,13 +704,13 @@ async test "LayerRef hot-swaps layers atomically and tears down old generation" 
     Success(r) => r
     _ => fail("expected LayerRef::from_layer to succeed")
   }
-  assert_eq(lref.get(), "v1")
+  assert_eq(lref.get(owner), @Concurrent.Outcome::Success("v1"))
   assert_eq(events, ["acquire:v1"])
 
   // Atomic hot-swap: v2 acquired BEFORE v1 released
   let swap_ok = lref.swap_layer(make_ver_layer("v2"))
   assert_eq(swap_ok, @Concurrent.Outcome::Success("v2"))
-  assert_eq(lref.get(), "v2")
+  assert_eq(lref.get(owner), @Concurrent.Outcome::Success("v2"))
   assert_eq(events, ["acquire:v1", "acquire:v2", "release:v1"])
 
   // Failed swap cleans up partial dep and leaves v2 intact
@@ -730,7 +730,7 @@ async test "LayerRef hot-swaps layers atomically and tears down old generation" 
   )
   let swap_err = lref.swap_layer(failing_v3)
   assert_eq(swap_err.primary_error(), Some("bad-config"))
-  assert_eq(lref.get(), "v2")
+  assert_eq(lref.get(owner), @Concurrent.Outcome::Success("v2"))
   assert_eq(events, [
     "acquire:v1", "acquire:v2", "release:v1", "acquire:partial", "release:partial",
   ])

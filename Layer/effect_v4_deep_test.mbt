@@ -504,7 +504,7 @@ async test "Effect v4 LayerRef: lazy acquire, get_option, idle TTL retention, in
 
   // First get_scoped acquires #1; stays warm after borrower scope closes
   let s1 = @Async.AsyncScope::new()
-  assert_eq(lref.get_scoped(s1), @Concurrent.Outcome::Success(1))
+  assert_eq(lref.get(s1), @Concurrent.Outcome::Success(1))
   ignore(s1.close_sequential(Succeeded, 5000))
   assert_eq(acquired, [1])
   assert_eq(released, [])
@@ -519,7 +519,7 @@ async test "Effect v4 LayerRef: lazy acquire, get_option, idle TTL retention, in
   lref.invalidate()
   assert_eq(released, [1])
   let s3 = @Async.AsyncScope::new()
-  assert_eq(lref.get_scoped(s3), @Concurrent.Outcome::Success(2))
+  assert_eq(lref.get(s3), @Concurrent.Outcome::Success(2))
   ignore(s3.close_sequential(Succeeded, 5000))
   assert_eq(acquired, [1, 2])
   assert_eq(released, [1])
@@ -570,7 +570,7 @@ async test "Effect v4 LayerRef: preload=true acquires on construction and propag
   }
   assert_eq(acquired, [1])
   assert_eq(released, [])
-  assert_eq(lref.get(), 1)
+  assert_eq(lref.get(owner), @Concurrent.Outcome::Success(1))
   ignore(owner.close_sequential(Succeeded, 5000))
   assert_eq(released, [1])
 
@@ -585,4 +585,142 @@ async test "Effect v4 LayerRef: preload=true acquires on construction and propag
   )
   assert_eq(bad.primary_error(), Some("preload-boom"))
   ignore(owner2.close_sequential(Succeeded, 5000))
+}
+
+///|
+async test "LayerRef lazy get re-acquires after idle eviction and never returns a released generation" {
+  let acquired : Array[Int32] = []
+  let released : Array[Int32] = []
+  let fail_build : Ref[Bool] = { val: false, }
+  let tag : @Layer.ServiceTag[Int32] = @Layer.ServiceTag::new("stale-svc")
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clk = @Async.AsyncClock::from_test_clock(tc)
+  let layer : @Layer.Layer[String] = @Layer.Layer::scoped(
+    tag,
+    _ctx => {
+      if fail_build.val {
+        @Concurrent.Outcome::Failure("rebuild-failed")
+      } else {
+        let id = acquired.length() + 1
+        acquired.push(id)
+        @Concurrent.Outcome::Success(id)
+      }
+    },
+    (id, _exit) => {
+      released.push(id)
+      Ok(())
+    },
+  )
+  let owner = @Async.AsyncScope::new()
+  let lref = match
+    @Layer.LayerRef::from_layer(
+      owner,
+      tag,
+      layer,
+      idle_ttl=@Concurrent.Duration::millis(100L),
+      clock=clk,
+    ) {
+    Success(r) => r
+    _ => fail("expected lazy LayerRef creation to succeed")
+  }
+  let s1 = @Async.AsyncScope::new()
+  assert_eq(lref.get(s1), @Concurrent.Outcome::Success(1))
+  ignore(s1.close_sequential(Succeeded, 5000))
+  assert_eq(released, [])
+  // Idle TTL elapses: the next get evicts #1 and transparently builds #2.
+  ignore(tc.adjust(100L))
+  let s2 = @Async.AsyncScope::new()
+  assert_eq(lref.get(s2), @Concurrent.Outcome::Success(2))
+  assert_eq(released, [1])
+  ignore(s2.close_sequential(Succeeded, 5000))
+  // Idle again and the rebuild fails: get surfaces the failure instead of handing
+  // out the already-released #2.
+  ignore(tc.adjust(100L))
+  fail_build.val = true
+  let s3 = @Async.AsyncScope::new()
+  assert_eq(lref.get(s3).primary_error(), Some("rebuild-failed"))
+  assert_eq(released, [1, 2])
+  assert_false(lref.is_acquired())
+  assert_eq(lref.get_option(s3), @Concurrent.Outcome::Success(None))
+  // Recovery: the next successful get builds a fresh generation.
+  fail_build.val = false
+  assert_eq(lref.get(s3), @Concurrent.Outcome::Success(3))
+  ignore(s3.close_sequential(Succeeded, 5000))
+  ignore(owner.close_sequential(Succeeded, 5000))
+  assert_eq(released, [1, 2, 3])
+  let s4 = @Async.AsyncScope::new()
+  assert_true(lref.get(s4) is Interrupted(_))
+  ignore(s4.close_sequential(Succeeded, 5000))
+}
+
+///|
+async test "LayerRef with zero idle_ttl releases on last borrower and get never returns it" {
+  let acquired : Array[Int32] = []
+  let released : Array[Int32] = []
+  let tag : @Layer.ServiceTag[Int32] = @Layer.ServiceTag::new("zero-ttl-svc")
+  let layer : @Layer.Layer[String] = @Layer.Layer::scoped(
+    tag,
+    _ctx => {
+      let id = acquired.length() + 1
+      acquired.push(id)
+      @Concurrent.Outcome::Success(id)
+    },
+    (id, _exit) => {
+      released.push(id)
+      Ok(())
+    },
+  )
+  let owner = @Async.AsyncScope::new()
+  let lref = match
+    @Layer.LayerRef::from_layer(
+      owner,
+      tag,
+      layer,
+      idle_ttl=@Concurrent.Duration::zero(),
+    ) {
+    Success(r) => r
+    _ => fail("expected lazy LayerRef creation to succeed")
+  }
+  let s1 = @Async.AsyncScope::new()
+  assert_eq(lref.get(s1), @Concurrent.Outcome::Success(1))
+  ignore(s1.close_sequential(Succeeded, 5000))
+  assert_eq(released, [1])
+  assert_false(lref.is_acquired())
+  let s2 = @Async.AsyncScope::new()
+  assert_eq(lref.get_option(s2), @Concurrent.Outcome::Success(None))
+  assert_eq(lref.get(s2), @Concurrent.Outcome::Success(2))
+  ignore(s2.close_sequential(Succeeded, 5000))
+  assert_eq(released, [1, 2])
+  ignore(owner.close_sequential(Succeeded, 5000))
+}
+
+///|
+async test "eager LayerRef get is Interrupted once its owner scope closed" {
+  let released : Array[String] = []
+  let tag : @Layer.ServiceTag[String] = @Layer.ServiceTag::new("eager-svc")
+  let owner = @Async.AsyncScope::new()
+  let lref = match
+    @Layer.LayerRef::from_layer(
+      owner,
+      tag,
+      (
+        @Layer.Layer::scoped(tag, _ => @Concurrent.Outcome::Success("v1"), (
+          v,
+          _,
+        ) => {
+          released.push(v)
+          Ok(())
+        }) : @Layer.Layer[String]),
+    ) {
+    Success(r) => r
+    _ => fail("expected eager LayerRef creation to succeed")
+  }
+  let s = @Async.AsyncScope::new()
+  assert_eq(lref.get(s), @Concurrent.Outcome::Success("v1"))
+  ignore(owner.close_sequential(Succeeded, 5000))
+  assert_eq(released, ["v1"])
+  assert_true(lref.get(s) is Interrupted(_))
+  assert_eq(lref.get_option(s), @Concurrent.Outcome::Success(None))
+  assert_false(lref.is_acquired())
+  ignore(s.close_sequential(Succeeded, 5000))
 }

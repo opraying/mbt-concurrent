@@ -181,9 +181,8 @@ pub async fn[S, E] LayerRef::close(Self[S, E]) -> Array[@Concurrent.CleanupFailu
 pub async fn[S, E] LayerRef::evict_expired(Self[S, E]) -> Bool noraise
 #alias(make)
 pub async fn[S, E] LayerRef::from_layer(@Async.AsyncScope, ServiceTag[S], Layer[E], cleanup_timeout_ms? : Int32, idle_ttl? : @Concurrent.Duration, preload? : Bool, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Self[S, E], E] noraise
-pub fn[S, E] LayerRef::get(Self[S, E]) -> S
+pub async fn[S, E] LayerRef::get(Self[S, E], @Async.AsyncScope) -> @Concurrent.Outcome[S, E] noraise
 pub async fn[S, E] LayerRef::get_option(Self[S, E], @Async.AsyncScope) -> @Concurrent.Outcome[S?, E] noraise
-pub async fn[S, E] LayerRef::get_scoped(Self[S, E], @Async.AsyncScope) -> @Concurrent.Outcome[S, E] noraise
 pub async fn[S, E] LayerRef::invalidate(Self[S, E]) -> Unit noraise
 pub fn[S, E] LayerRef::is_acquired(Self[S, E]) -> Bool
 pub async fn[S, E] LayerRef::preload(Self[S, E]) -> @Concurrent.Outcome[Unit, E] noraise

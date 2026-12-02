@@ -493,6 +493,7 @@ pub struct ScopedRef[A, E] {
 pub async fn[A, E] ScopedRef::close(Self[A, E]) -> Array[@Concurrent.CleanupFailure] noraise
 pub async fn[A, E] ScopedRef::from_acquire(AsyncScope, async (AsyncScope) -> @Concurrent.Outcome[A, E], cleanup_timeout_ms? : Int32) -> @Concurrent.Outcome[Self[A, E], E] noraise
 pub fn[A, E] ScopedRef::get(Self[A, E]) -> A
+pub fn[A, E] ScopedRef::is_closed(Self[A, E]) -> Bool
 #alias(make)
 pub fn[A, E] ScopedRef::new(AsyncScope, A, cleanup_timeout_ms? : Int32) -> Result[Self[A, E], String]
 #alias(set)

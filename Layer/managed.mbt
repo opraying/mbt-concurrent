@@ -231,16 +231,22 @@ async fn[S, E] build_service_from_layer(
 }
 
 ///|
+priv enum LayerRefMode[S, E] {
+  Eager(@Async.ScopedRef[S, E])
+  Lazy(@Async.AsyncRcRef[S, E], Int64)
+}
+
+///|
 /// Hot-swappable or idle-TTL reference-counted scoped service holder.
 /// By default (`idle_ttl` omitted) builds eagerly into a hot-swappable `@Async.ScopedRef[S, E]`.
 /// When `idle_ttl` is supplied, uses `@Async.AsyncRcRef[S, E]` for lazy acquisition,
 /// cross-scope ref-counting, idle TTL retention, `get_option`, `preload`, and `invalidate`.
+/// There is deliberately no synchronous accessor: a lazy service can be evicted, invalidated
+/// or rebuilt at any time, so every read goes through `get` / `get_option`, which borrow
+/// the live generation for the caller's scope (Effect `RcRef.get` / `ScopedRef.get`).
 pub struct LayerRef[S, E] {
   priv tag : ServiceTag[S]
-  priv inner : @Async.ScopedRef[S, E]?
-  priv rc_ref : @Async.AsyncRcRef[S, E]?
-  priv idle_ttl_ms : Int64
-  priv last_val : Ref[S?]
+  priv mode : LayerRefMode[S, E]
   priv mut closed : Bool
 }
 
@@ -271,14 +277,7 @@ pub async fn[S, E] LayerRef::from_layer(
         },
         cleanup_timeout_ms=timeout_ms,
       )
-      res.map(inner => {
-        tag,
-        inner: Some(inner),
-        rc_ref: None,
-        idle_ttl_ms: 0L,
-        last_val: { val: Some(inner.get()), },
-        closed: false,
-      })
+      res.map(inner => { tag, mode: Eager(inner), closed: false, })
     }
     Some(ttl_dur) => {
       let ttl_ms = match ttl_dur.to_millis() {
@@ -289,16 +288,11 @@ pub async fn[S, E] LayerRef::from_layer(
         Some(c) => c
         None => @Async.AsyncClock::live()
       }
-      let last_val : Ref[S?] = { val: None, }
       let rc_ref = @Async.AsyncRcRef::from_scoped(
         gen_scope => {
-          let out = build_service_from_layer(
+          build_service_from_layer(
             tag, layer, gen_scope, "LayerRef::from_layer",
           )
-          if out is Success(v) {
-            last_val.val = Some(v)
-          }
-          out
         },
         idle_ttl_ms=ttl_ms,
         clock=clk,
@@ -306,10 +300,7 @@ pub async fn[S, E] LayerRef::from_layer(
       )
       let lref : LayerRef[S, E] = {
         tag,
-        inner: None,
-        rc_ref: Some(rc_ref),
-        idle_ttl_ms: ttl_ms,
-        last_val,
+        mode: Lazy(rc_ref, ttl_ms),
         closed: false,
       }
       ignore(
@@ -318,23 +309,13 @@ pub async fn[S, E] LayerRef::from_layer(
           _exit => {
             lref.closed = true
             rc_ref.invalidate()
-            lref.last_val.val = None
             Ok(())
           },
           cleanup_timeout_ms=timeout_ms,
         ),
       )
       if preload && ttl_ms > 0L {
-        match lref.preload() {
-          Success(_) => @Concurrent.Outcome::Success(lref)
-          Failure(e) => @Concurrent.Outcome::Failure(e)
-          FailureWithCleanup(e, fs) =>
-            @Concurrent.Outcome::FailureWithCleanup(e, fs)
-          Interrupted(r) => @Concurrent.Outcome::Interrupted(r)
-          InterruptedWithCleanup(r, fs) =>
-            @Concurrent.Outcome::InterruptedWithCleanup(r, fs)
-          Defect(d) => @Concurrent.Outcome::Defect(d)
-        }
+        lref.preload().map(_ => lref)
       } else {
         @Concurrent.Outcome::Success(lref)
       }
@@ -343,43 +324,41 @@ pub async fn[S, E] LayerRef::from_layer(
 }
 
 ///|
-/// Synchronously read the currently installed service instance.
-pub fn[S, E] LayerRef::get(self : LayerRef[S, E]) -> S {
-  match self.inner {
-    Some(sr) => sr.get()
-    None =>
-      match self.last_val.val {
-        Some(v) => v
-        None =>
-          abort(
-            "LayerRef::get called on unacquired lazy LayerRef '\{self.tag.name()}'; use get_scoped or get_option",
-          )
-      }
+fn[S, E] LayerRef::is_closed_now(self : LayerRef[S, E]) -> Bool {
+  if self.closed {
+    return true
+  }
+  match self.mode {
+    Eager(sr) => sr.is_closed()
+    Lazy(_, _) => false
   }
 }
 
 ///|
-/// Borrow the service instance within `scope`, acquiring lazily on first use when backed
-/// by an idle-TTL `AsyncRcRef`.
-pub async fn[S, E] LayerRef::get_scoped(
+fn[S, E] LayerRef::closed_outcome(
+  self : LayerRef[S, E],
+) -> @Concurrent.Outcome[S, E] {
+  @Concurrent.Outcome::Interrupted(
+    UserRequested("LayerRef '\{self.tag.name()}' has been closed"),
+  )
+}
+
+///|
+/// Borrow the live service instance for the lifetime of `scope` (Effect `RcRef.get` /
+/// `ScopedRef.get`). An eager `LayerRef` returns its currently installed generation; an
+/// idle-TTL `LayerRef` acquires lazily on first use and transparently re-acquires a fresh
+/// generation after idle eviction or `invalidate`, so the value returned is never a torn-down
+/// instance. Returns `Interrupted` once the `LayerRef` (or its owner scope) is closed.
+pub async fn[S, E] LayerRef::get(
   self : LayerRef[S, E],
   scope : @Async.AsyncScope,
 ) -> @Concurrent.Outcome[S, E] noraise {
-  if self.closed {
-    return @Concurrent.Outcome::Interrupted(
-      UserRequested("LayerRef has been closed"),
-    )
+  if self.is_closed_now() {
+    return self.closed_outcome()
   }
-  match self.rc_ref {
-    Some(rc) => rc.get_scoped(scope)
-    None =>
-      match self.inner {
-        Some(sr) => @Concurrent.Outcome::Success(sr.get())
-        None =>
-          @Concurrent.Outcome::Interrupted(
-            UserRequested("LayerRef has been closed"),
-          )
-      }
+  match self.mode {
+    Eager(sr) => @Concurrent.Outcome::Success(sr.get())
+    Lazy(rc, _) => rc.get_scoped(scope)
   }
 }
 
@@ -390,23 +369,12 @@ pub async fn[S, E] LayerRef::get_option(
   self : LayerRef[S, E],
   scope : @Async.AsyncScope,
 ) -> @Concurrent.Outcome[S?, E] noraise {
-  if self.closed {
+  if self.is_closed_now() {
     return @Concurrent.Outcome::Success(None)
   }
-  match self.rc_ref {
-    Some(rc) => {
-      ignore(rc.evict_expired())
-      if !rc.is_acquired() {
-        self.last_val.val = None
-        return @Concurrent.Outcome::Success(None)
-      }
-      rc.get_scoped(scope).map(v => Some(v))
-    }
-    None =>
-      match self.inner {
-        Some(sr) => @Concurrent.Outcome::Success(Some(sr.get()))
-        None => @Concurrent.Outcome::Success(None)
-      }
+  match self.mode {
+    Eager(sr) => @Concurrent.Outcome::Success(Some(sr.get()))
+    Lazy(rc, _) => rc.get_option(scope)
   }
 }
 
@@ -416,14 +384,12 @@ pub async fn[S, E] LayerRef::get_option(
 pub async fn[S, E] LayerRef::preload(
   self : LayerRef[S, E],
 ) -> @Concurrent.Outcome[Unit, E] noraise {
-  if self.closed {
-    return @Concurrent.Outcome::Interrupted(
-      UserRequested("LayerRef has been closed"),
-    )
+  if self.is_closed_now() {
+    return self.closed_outcome().map(_ => ())
   }
-  match self.rc_ref {
-    Some(rc) => {
-      if self.idle_ttl_ms <= 0L {
+  match self.mode {
+    Lazy(rc, ttl_ms) => {
+      if ttl_ms <= 0L {
         return @Concurrent.Outcome::Success(())
       }
       let tmp_scope = @Async.AsyncScope::new()
@@ -431,22 +397,18 @@ pub async fn[S, E] LayerRef::preload(
       ignore(close_scope_protected(tmp_scope, Succeeded, 5000))
       out.map(_ => ())
     }
-    None => @Concurrent.Outcome::Success(())
+    Eager(_) => @Concurrent.Outcome::Success(())
   }
 }
 
 ///|
 /// Invalidate the currently cached resource on an idle-TTL `LayerRef`, closing it
-/// immediately if idle or once all active borrowers release.
+/// immediately if idle or once all active borrowers release. The next `get` builds a
+/// fresh generation.
 pub async fn[S, E] LayerRef::invalidate(self : LayerRef[S, E]) -> Unit noraise {
-  match self.rc_ref {
-    Some(rc) => {
-      rc.invalidate()
-      if !rc.is_acquired() {
-        self.last_val.val = None
-      }
-    }
-    None => ()
+  match self.mode {
+    Lazy(rc, _) => rc.invalidate()
+    Eager(_) => ()
   }
 }
 
@@ -456,39 +418,33 @@ pub async fn[S, E] LayerRef::invalidate(self : LayerRef[S, E]) -> Unit noraise {
 pub async fn[S, E] LayerRef::evict_expired(
   self : LayerRef[S, E],
 ) -> Bool noraise {
-  match self.rc_ref {
-    Some(rc) => {
-      let evicted = rc.evict_expired()
-      if evicted {
-        self.last_val.val = None
-      }
-      evicted
-    }
-    None => false
+  match self.mode {
+    Lazy(rc, _) => rc.evict_expired()
+    Eager(_) => false
   }
 }
 
 ///|
 /// Return `true` if a service instance is currently acquired and live in this `LayerRef`.
 pub fn[S, E] LayerRef::is_acquired(self : LayerRef[S, E]) -> Bool {
-  if self.closed {
+  if self.is_closed_now() {
     return false
   }
-  match self.rc_ref {
-    Some(rc) => rc.is_acquired()
-    None => self.inner is Some(_)
+  match self.mode {
+    Lazy(rc, _) => rc.is_acquired()
+    Eager(_) => true
   }
 }
 
 ///|
 /// Return the active borrower reference count for this `LayerRef`.
 pub fn[S, E] LayerRef::ref_count(self : LayerRef[S, E]) -> Int32 {
-  if self.closed {
+  if self.is_closed_now() {
     return 0
   }
-  match self.rc_ref {
-    Some(rc) => rc.ref_count()
-    None => if self.inner is Some(_) { 1 } else { 0 }
+  match self.mode {
+    Lazy(rc, _) => rc.ref_count()
+    Eager(_) => 1
   }
 }
 
@@ -500,9 +456,12 @@ pub async fn[S, E] LayerRef::swap_layer(
   self : LayerRef[S, E],
   layer : Layer[E],
 ) -> @Concurrent.Outcome[S, E] noraise {
-  match self.inner {
-    Some(sr) => {
-      let out = sr.set_async(gen_scope => {
+  if self.is_closed_now() {
+    return self.closed_outcome()
+  }
+  match self.mode {
+    Eager(sr) =>
+      sr.set_async(gen_scope => {
         build_service_from_layer(
           self.tag,
           layer,
@@ -510,12 +469,7 @@ pub async fn[S, E] LayerRef::swap_layer(
           "LayerRef::swap_layer",
         )
       })
-      if out is Success(v) {
-        self.last_val.val = Some(v)
-      }
-      out
-    }
-    None =>
+    Lazy(_, _) =>
       @Concurrent.Outcome::Defect({
         message: "LayerRef::swap_layer is only supported on eager ScopedRef-backed LayerRef",
         location: "LayerRef::swap_layer",
@@ -529,13 +483,10 @@ pub async fn[S, E] LayerRef::close(
   self : LayerRef[S, E],
 ) -> Array[@Concurrent.CleanupFailure] noraise {
   self.closed = true
-  self.last_val.val = None
-  match self.inner {
-    Some(sr) => sr.close()
-    None => {
-      if self.rc_ref is Some(rc) {
-        rc.invalidate()
-      }
+  match self.mode {
+    Eager(sr) => sr.close()
+    Lazy(rc, _) => {
+      rc.invalidate()
       []
     }
   }

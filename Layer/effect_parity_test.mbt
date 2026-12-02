@@ -345,7 +345,7 @@ async test "LayerMap::from_record and LayerRef::make parity" {
     @Concurrent.Outcome::Success(r) => r
     _ => abort("expected LayerRef::make success")
   }
-  assert_eq(lref.get(), "v1")
+  assert_eq(lref.get(ref_scope), @Concurrent.Outcome::Success("v1"))
   assert_eq(
     lref.swap_layer(
       @Layer.Layer::scoped(tag, _ => @Concurrent.Outcome::Success("v2"), (v, _) => {
@@ -355,7 +355,7 @@ async test "LayerMap::from_record and LayerRef::make parity" {
     ),
     @Concurrent.Outcome::Success("v2"),
   )
-  assert_eq(lref.get(), "v2")
+  assert_eq(lref.get(ref_scope), @Concurrent.Outcome::Success("v2"))
   assert_eq(ref_closed, ["v1"])
   ignore(ref_scope.close_sequential(Succeeded, 5000))
   assert_eq(ref_closed, ["v1", "v2"])

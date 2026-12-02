@@ -1608,6 +1608,13 @@ pub fn[A, E] ScopedRef::get(self : ScopedRef[A, E]) -> A {
 }
 
 ///|
+/// Return `true` once this `ScopedRef` has been closed (explicitly or because its owner
+/// scope closed); the value returned by `get` has then been released.
+pub fn[A, E] ScopedRef::is_closed(self : ScopedRef[A, E]) -> Bool {
+  self.ref_scope.is_closed()
+}
+
+///|
 /// Serialized async replacement: acquires the new resource inside a fresh child
 /// `AsyncScope` BEFORE closing the old generation's `AsyncScope` (Effect `ScopedRef.set`).
 /// If `acquire` fails, cleans up the failed child scope and leaves the previous value intact.
