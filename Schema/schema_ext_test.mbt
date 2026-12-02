@@ -166,7 +166,7 @@ test "JsonSchema: from_schema_open_api3_1 and from_schema_open_api3_0" {
 }
 
 ///|
-test "JsonSchema: to_document_draft07_with_definitions_path and to_document_draft04" {
+test "JsonSchema: to_document_draft07 and to_document_draft04" {
   let doc = @Schema.JsonSchemaDocument::from_schema_draft2020_12(
     parse_test_json(
       (
@@ -174,9 +174,7 @@ test "JsonSchema: to_document_draft07_with_definitions_path and to_document_draf
       ),
     ),
   )
-  let d07 = doc.to_document_draft07_with_definitions_path(definitions_path=[
-    "components", "schemas",
-  ])
+  let d07 = doc.to_document_draft07(definitions_path=["components", "schemas"])
   match d07.schema {
     Object(m) => {
       assert_eq(m.get("$schema"), Some(Json::string(@Schema.draft_07_uri)))
