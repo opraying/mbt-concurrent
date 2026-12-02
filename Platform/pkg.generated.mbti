@@ -503,6 +503,7 @@ pub(all) enum SystemErrorKind {
   AlreadyExists
   BadResource
   Busy
+  DirectoryNotEmpty
   InvalidData
   NotFound
   PermissionDenied

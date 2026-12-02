@@ -8,6 +8,7 @@ pub(all) enum SystemErrorKind {
   AlreadyExists
   BadResource
   Busy
+  DirectoryNotEmpty
   InvalidData
   NotFound
   PermissionDenied
@@ -172,7 +173,7 @@ fn pe_os_kind(kind : @os_error.Kind, raw_code : Int32) -> SystemErrorKind {
     AlreadyExists => AlreadyExists
     AccessDenied => PermissionDenied
     NotDirectory => BadResource
-    NotEmpty => BadResource
+    NotEmpty => DirectoryNotEmpty
     OperationNotSupported => Unsupported
     ConnectionRefused => Unknown
     _ =>
@@ -200,8 +201,9 @@ fn pe_eloop_code() -> Int32 {
 ///|
 /// Map any raised error onto a `PlatformError` attributed to `module_name.method_name`:
 /// a `PlatformError` passes through unchanged; `@os_error.OsError` maps by kind
-/// (`NotFound`, `AlreadyExists`, `AccessDenied` to `PermissionDenied`, `NotDirectory` /
-/// `NotEmpty` to `BadResource`, `EPERM` to `PermissionDenied`, `EBUSY` to `Busy`, `EISDIR`
+/// (`NotFound`, `AlreadyExists`, `AccessDenied` to `PermissionDenied`, `NotDirectory` to
+/// `BadResource`, `NotEmpty` (ENOTEMPTY) to `DirectoryNotEmpty`, `EPERM` to
+/// `PermissionDenied`, `EBUSY` to `Busy`, `EISDIR`
 /// and `ELOOP` to `BadResource`, as Effect's Node mapping does); `@io.ReaderError` /
 /// `@io.WriterError` map to `UnexpectedEof` / `InvalidData` or their transport error;
 /// anything else is `Unknown`.
