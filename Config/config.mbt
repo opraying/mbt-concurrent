@@ -1024,6 +1024,11 @@ pub fn Config::bool(name : String) -> Config[Bool] {
 
 ///|
 fn cfg_parse_duration(raw : String) -> @Concurrent.Duration? {
+  // Effect's Config.Duration (Schema.DurationFromString): "3 seconds",
+  // "100 millis", "1.5 hours", "-1 seconds", "Infinity", ...
+  if @Concurrent.Duration::from_input(raw) is Some(d) {
+    return Some(d)
+  }
   let trimmed = cfg_trim(raw)
   if trimmed.is_empty() {
     return None
@@ -1131,7 +1136,12 @@ fn cfg_parse_duration(raw : String) -> @Concurrent.Duration? {
 }
 
 ///|
-/// Read a required `@Concurrent.Duration` at `name` (supports `ns`, `us`, `ms`, `s`, `m`, `h`, `d`, `infinity`, or millisecond integer fallback).
+/// Read a required `@Concurrent.Duration` at `name` (Effect `Config.Duration`).
+/// Accepts every string `@Concurrent.Duration::from_input` parses, which covers
+/// Effect's `Duration.fromInput` strings (`"3 seconds"`, `"100 millis"`,
+/// `"1.5 hours"`, `"-1 seconds"`, `"Infinity"`) plus the short units (`"10s"`,
+/// `"250ms"`, `"2h"`); also, as before, `sec`/`min`/`hr`/`day` and a bare
+/// integer, read as milliseconds.
 pub fn Config::duration(name : String) -> Config[@Concurrent.Duration] {
   {
     run: (provider, path) => {
