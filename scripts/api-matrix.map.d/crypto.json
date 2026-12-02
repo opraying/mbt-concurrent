@@ -115,29 +115,30 @@
         "Crypto.KeyWrap",
         "Crypto.KeyWrapKey",
         "Crypto.KeyWrapAlgorithm",
+        "Crypto.KeyWrapPrivateKey",
+        "Crypto.KeyWrapPublicKey",
+        "Crypto.RsaOaep",
         "Crypto.SecretKey",
         "Crypto.SecretAlgorithm"
       ],
       "na": [
         "aes128Kw",
         "aes256Kw",
-        "rsaOaep",
-        "rsaOaepSha256",
-        "rsaOaepSha1",
         "isKey",
+        "fromCryptoKey",
         "isPrivateKey",
         "isPublicKey",
         "family",
-        "fromCryptoKey",
         "privateKeyFromCryptoKey",
         "publicKeyFromCryptoKey"
       ],
       "naReasons": {
         "aes128Kw|aes256Kw": "enum constructor `KeyWrapAlgorithm::Aes128Kw / Aes256Kw`",
-        "rsaOaep*|isPrivateKey|isPublicKey|privateKeyFromCryptoKey|publicKeyFromCryptoKey": "RSA-OAEP key wrapping is planned for a later wave (needs RSA)",
-        "family": "internal Web Crypto asymmetric-key plumbing",
         "isKey": "static typing: KeyWrapKey is a distinct type",
-        "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with KeyWrap::key"
+        "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with KeyWrap::key",
+        "isPrivateKey|isPublicKey": "static typing: KeyWrapPrivateKey and KeyWrapPublicKey are distinct types",
+        "family": "internal Web Crypto asymmetric-key plumbing",
+        "privateKeyFromCryptoKey|publicKeyFromCryptoKey": "no Web Crypto CryptoKey: RSA-OAEP keys are imported with KeyFormat (SPKI, PKCS#8, PKCS#1, JWK)"
       }
     },
     "crypto/Password": {
@@ -157,51 +158,58 @@
         "ulidUnsafe"
       ],
       "naReasons": {
-        "*Unsafe": "no synchronous global entropy source without FFI: draw from a SecureRandom instance (SecureRandom::random_bytes / uuid_v4 / uuid_v7 / ulid; live one from @Platform.secure_random_live)"
+        "*Unsafe": "no ambient global random source: take an explicit SecureRandom (SecureRandom::system() for platform entropy) and call random_bytes / uuid_v4 / uuid_v7 / ulid"
       }
     },
     "crypto/KeyFormat": {
       "targets": [
+        "Crypto.KeyFormat",
         "Crypto.SecretKey",
         "Crypto.SecretAlgorithm"
-      ],
-      "na": [
-        "spki",
-        "pkcs8",
-        "jwk",
-        "pkcs1",
-        "sec1",
-        "pem",
-        "decodePublic",
-        "decodePrivate",
-        "decodeSecret",
-        "encode"
-      ],
-      "naReasons": {
-        "spki|pkcs8|pkcs1|sec1|pem|decodePublic|decodePrivate": "asymmetric key formats are planned for a later wave together with Signature / KeyAgreement",
-        "jwk|decodeSecret|encode": "JWK import/export is planned for a later wave; secret keys round-trip as raw bytes via each family's key / to_bytes and SecretAlgorithm::import_key"
-      }
+      ]
     },
     "crypto/Signature": {
       "targets": [
-        "Crypto.Signature"
+        "Crypto.Signature",
+        "Crypto.SignatureAlgorithm",
+        "Crypto.SignaturePrivateKey",
+        "Crypto.SignaturePublicKey"
       ],
       "na": [
-        ".*"
+        "mlDsa44",
+        "mlDsa65",
+        "mlDsa87",
+        "isPrivateKey",
+        "isPublicKey",
+        "family",
+        "privateKeyFromCryptoKey",
+        "publicKeyFromCryptoKey"
       ],
       "naReasons": {
-        "*": "Signature (Ed25519, ECDSA, RSA-PSS, RSA-PKCS1v15, ML-DSA) is planned for a later wave"
+        "mlDsa*": "ML-DSA (FIPS 204) is deferred: a lattice signature scheme is out of scope for this wave; Ed25519, ECDSA P-256/384/521, RSA-PSS and RSA-PKCS1v15 are implemented",
+        "isPrivateKey|isPublicKey": "static typing: SignaturePrivateKey and SignaturePublicKey are distinct types",
+        "family": "internal Web Crypto asymmetric-key plumbing",
+        "privateKeyFromCryptoKey|publicKeyFromCryptoKey": "no Web Crypto CryptoKey: keys are imported from bytes with Signature::private_key / public_key or KeyFormat"
       }
     },
     "crypto/KeyAgreement": {
       "targets": [
-        "Crypto.KeyAgreement"
+        "Crypto.KeyAgreement",
+        "Crypto.KeyAgreementAlgorithm",
+        "Crypto.KeyAgreementPrivateKey",
+        "Crypto.KeyAgreementPublicKey"
       ],
       "na": [
-        ".*"
+        "isPrivateKey",
+        "isPublicKey",
+        "family",
+        "privateKeyFromCryptoKey",
+        "publicKeyFromCryptoKey"
       ],
       "naReasons": {
-        "*": "KeyAgreement (X25519, ECDH P-256/384/521) is planned for a later wave"
+        "isPrivateKey|isPublicKey": "static typing: KeyAgreementPrivateKey and KeyAgreementPublicKey are distinct types",
+        "family": "internal Web Crypto asymmetric-key plumbing",
+        "privateKeyFromCryptoKey|publicKeyFromCryptoKey": "no Web Crypto CryptoKey: keys are imported from bytes with KeyAgreement::private_key / public_key or KeyFormat"
       }
     },
     "crypto/WebCrypto": {
@@ -217,6 +225,11 @@
     "crypto/KeyWrap.layerWebCrypto": "@Crypto.KeyWrap::make",
     "crypto/KeyWrap.secretFamily": "@Crypto.SecretAlgorithm::import_key",
     "crypto/Password.layer": "@Crypto.Password::make",
-    "crypto/SecureRandom.layerWebCrypto": "@Platform.secure_random_live"
+    "crypto/SecureRandom.layerWebCrypto": "@Crypto.SecureRandom::system",
+    "crypto/Signature.layerWebCrypto": "@Crypto.Signature::make",
+    "crypto/KeyAgreement.layerWebCrypto": "@Crypto.KeyAgreement::make",
+    "crypto/KeyWrap.rsaOaep": "@Crypto.RsaOaep::new",
+    "crypto/KeyWrap.rsaOaepSha256": "@Crypto.RsaOaep::sha256",
+    "crypto/KeyWrap.rsaOaepSha1": "@Crypto.RsaOaep::sha1"
   }
 }
