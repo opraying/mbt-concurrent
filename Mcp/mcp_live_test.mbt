@@ -99,7 +99,9 @@ async test "live: stdio client reports a server that exits" {
       @Mcp.McpClient::stdio(
         tg,
         scope,
-        @Platform.ChildProcess::make("/bin/sh", args=["-c", "exit 3"]),
+        // Read the initialize frame first: exiting before the client writes
+        // would race the stdin write (EPIPE, "MCP stdin failed") against EOF.
+        @Platform.ChildProcess::make("/bin/sh", args=["-c", "read line; exit 3"]),
         timeout_ms=10000,
       )
     })
