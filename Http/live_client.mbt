@@ -792,8 +792,14 @@ async fn live_pooled_execute(
           ),
         )
       Some(Some(Reused(e))) => {
-        let probe = @async.handle_cancellation(() => e.conn.is_stale()) catch {
-          _ => Some(true)
+        // a retry must not land on another pooled connection, even one
+        // handed over by a finishing request
+        let probe = if fresh {
+          Some(true)
+        } else {
+          @async.handle_cancellation(() => e.conn.is_stale()) catch {
+            _ => Some(true)
+          }
         }
         match probe {
           None => {
