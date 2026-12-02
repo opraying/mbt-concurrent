@@ -148,8 +148,5 @@ let oracle_http_allowlist : String =
   #| "urlParams.parse/\"%E0%A4%A=1\"": "Undecodable percent-escapes are kept verbatim; URLSearchParams substitutes U+FFFD",
   #| "cookies.fromSetCookie/[\"m=1; Max-Age=-5\"]": "A negative Max-Age is clamped to 0 (both expire the cookie immediately)",
   #| "cookies.fromSetCookie/[\"d=1; Domain=.Example.com; Path=/a\"]": "Cookie domains are lowercased (they are case-insensitive)",
-  #| "cookies.serialize/[\"n\",\"v\",{\"domain\":\"bad domain\"}]": "Cookie::make_cookie validates the domain; Effect accepts any string",
-  #| "url.parse/[\"https://a.b?\",null]": "Url keeps no flag for an empty-but-present query, so the trailing ? is not serialised",
-  #| "url.parse/[\"https://a.b#\",null]": "Url keeps no flag for an empty-but-present fragment, so the trailing # is not serialised",
-  #| "url.parse/[\"https://例え.jp/\",null]": "No IDNA/punycode host conversion"
+  #| "cookies.serialize/[\"n\",\"v\",{\"domain\":\"bad domain\"}]": "Cookie::make_cookie validates the domain; Effect accepts any string"
   #|}

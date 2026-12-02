@@ -64,17 +64,11 @@
     "urlParams.parse/\"%E0%A4%A=1\"": "Undecodable percent-escapes are kept verbatim; URLSearchParams substitutes U+FFFD",
     "cookies.fromSetCookie/[\"m=1; Max-Age=-5\"]": "A negative Max-Age is clamped to 0 (both expire the cookie immediately)",
     "cookies.fromSetCookie/[\"d=1; Domain=.Example.com; Path=/a\"]": "Cookie domains are lowercased (they are case-insensitive)",
-    "cookies.serialize/[\"n\",\"v\",{\"domain\":\"bad domain\"}]": "Cookie::make_cookie validates the domain; Effect accepts any string",
-    "url.parse/[\"https://a.b?\",null]": "Url keeps no flag for an empty-but-present query, so the trailing ? is not serialised",
-    "url.parse/[\"https://a.b#\",null]": "Url keeps no flag for an empty-but-present fragment, so the trailing # is not serialised",
-    "url.parse/[\"https://例え.jp/\",null]": "No IDNA/punycode host conversion"
+    "cookies.serialize/[\"n\",\"v\",{\"domain\":\"bad domain\"}]": "Cookie::make_cookie validates the domain; Effect accepts any string"
   },
   "encoding": {
     "tag:utf8-replacement": "Base64/Hex decode_string reject invalid UTF-8; Effect substitutes U+FFFD",
     "base64.decodeLenient/\" YQ==\"": "Documented: Base64::decode_lenient also skips embedded ASCII whitespace; Effect only strips CR/LF",
-    "base64.decodeLenient/\"Y Q = =\"": "Documented: Base64::decode_lenient also skips embedded ASCII whitespace; Effect only strips CR/LF",
-    "yaml.parse/\"multi: \\\"a\\n  b\\\"\\n\"": "The YAML subset parser does not support double-quoted scalars spanning lines",
-    "jsonc.parse/\"{\\\"a\\\": 1,}\"": "Documented: Jsonc::parse accepts trailing commas by default (allow_trailing_commas=true); Effect rejects them",
-    "jsonc.parse/\"[1,]\"": "Documented: Jsonc::parse accepts trailing commas by default (allow_trailing_commas=true); Effect rejects them"
+    "base64.decodeLenient/\"Y Q = =\"": "Documented: Base64::decode_lenient also skips embedded ASCII whitespace; Effect only strips CR/LF"
   }
 }
