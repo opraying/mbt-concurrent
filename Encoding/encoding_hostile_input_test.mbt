@@ -509,3 +509,38 @@ test "Hostile input: JSON-based decoders bound nesting at 256 levels" {
     schema.decode_json_string(deep) |> ignore
   })
 }
+///|
+/// Overwrite the little-endian u32 at `at` in `buf`.
+fn hostile_put_u32(buf : Array[Byte], at : Int, v : Int) -> Unit {
+  buf[at] = (v & 0xff).to_byte()
+  buf[at + 1] = ((v >> 8) & 0xff).to_byte()
+  buf[at + 2] = ((v >> 16) & 0xff).to_byte()
+  buf[at + 3] = ((v >> 24) & 0xff).to_byte()
+}
+
+///|
+test "Hostile input: Zip::decode_bytes rejects a declared bomb under the default limits" {
+  // A tiny archive whose headers claim a ~2 GiB uncompressed entry: the
+  // default 256 MiB limit must reject it before inflating anything.
+  let zip = @Encoding.Zip::encode_bytes(
+    [@Encoding.Zip::file_string("bomb.bin", "x", zip_method=Store)][:],
+  )
+  let buf = zip.to_array()
+  for i in 0..<(buf.length() - 4) {
+    if buf[i] == b'P' && buf[i + 1] == b'K' {
+      if buf[i + 2] == b'\x03' && buf[i + 3] == b'\x04' {
+        hostile_put_u32(buf, i + 22, 0x7fff_fff0)
+      } else if buf[i + 2] == b'\x01' && buf[i + 3] == b'\x02' {
+        hostile_put_u32(buf, i + 24, 0x7fff_fff0)
+      }
+    }
+  }
+  let kind = try {
+    @Encoding.Zip::decode_bytes(Bytes::from_array(buf)) |> ignore
+    None
+  } catch {
+    e => Some(e.kind())
+  }
+  assert_eq(kind, Some(@Encoding.ZipErrorKind::LimitExceeded))
+  assert_eq(@Encoding.ZIP_DEFAULT_MAX_SIZE, 256 * 1024 * 1024)
+}
