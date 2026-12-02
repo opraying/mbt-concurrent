@@ -1,0 +1,30 @@
+// HTTP / RPC load generator built on opraying/concurrent (manual benchmark,
+// see scripts/bench-http.sh and docs/PERFORMANCE.md; not part of CI runs).
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/bench",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Rpc",
+  "opraying/concurrent/Schema",
+}
+
+// Used only by the native-only loadgen_live_test.mbt.
+#cfg(target="native")
+import {
+  "moonbitlang/core/encoding/utf8",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+    "moonbitlang/core/async/http",
+  ],
+  targets: { "loadgen_live_test.mbt": [ "native" ] },
+)
