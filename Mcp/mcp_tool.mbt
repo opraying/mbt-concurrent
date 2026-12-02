@@ -115,7 +115,10 @@ pub fn[P, S] McpTool::make(
   }
   let handle = async fn(args : Json, ctx : McpServerContext) -> CallToolResult {
     let input = parameters.decode(args) catch {
-      e => raise InvalidToolInput(Show::to_string(e))
+      e =>
+        raise InvalidToolInput(
+          "Invalid parameters for tool '\{name}': \{Show::to_string(e)}",
+        )
     }
     let out = handler(input, ctx) catch {
       McpError::InvalidParams(message~, ..) => raise InvalidToolInput(message)

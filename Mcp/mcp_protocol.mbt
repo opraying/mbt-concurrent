@@ -149,7 +149,7 @@ pub fn JsonRpcMessage::to_json(self : JsonRpcMessage) -> Json {
 pub fn JsonRpcMessage::from_json(json : Json) -> JsonRpcMessage raise McpError {
   let invalid = McpError::invalid_request("Invalid Request")
   guard json is Object(m) else { raise invalid }
-  guard m.get("jsonrpc") is Some(String("2.0")) else { raise invalid }
+  // Like Effect, the "jsonrpc" member is not validated on input.
   let params = match m.get("params") {
     None => None
     Some(Object(_) | Array(_) as p) => Some(p)
@@ -246,20 +246,29 @@ fn project_capabilities(caps : ServerCapabilities, v : ProtocolVersion) -> Json 
 /// Boolean property schemas become `{}` / `{ "not": {} }` for pre-June
 /// revisions (Effect `projectLegacyToolInputSchema`).
 fn project_legacy_input_schema(schema : Json) -> Json {
-  guard schema is Object(m) && m.get("properties") is Some(Object(props)) else {
-    return schema
+  // The dated pre-June `inputSchema` is `{ type, properties?, required? }`;
+  // Effect's encoder drops every other member.
+  guard schema is Object(src) else { return schema }
+  let out : Map[String, Json] = {
+    "type": src.get("type").unwrap_or(Json::string("object")),
   }
-  let out_props : Map[String, Json] = Map([])
-  for k, p in props {
-    out_props[k] = match p {
-      True => empty_object()
-      False => Json::object({ "not": empty_object() })
-      other => other
+  match src.get("properties") {
+    Some(Object(props)) => {
+      let out_props : Map[String, Json] = Map([])
+      for k, p in props {
+        out_props[k] = match p {
+          True => empty_object()
+          False => Json::object({ "not": empty_object() })
+          other => other
+        }
+      }
+      out["properties"] = Json::object(out_props)
     }
+    Some(other) => out["properties"] = other
+    None => ()
   }
-  let out : Map[String, Json] = Map([])
-  for k, x in m {
-    out[k] = if k == "properties" { Json::object(out_props) } else { x }
+  if src.get("required") is Some(r) {
+    out["required"] = r
   }
   Json::object(out)
 }
@@ -355,13 +364,17 @@ fn project_call_tool_result(
   v : ProtocolVersion,
 ) -> Json raise McpError {
   let m : Map[String, Json] = Map([])
-  let content = Json::array(
-    map_array_view(r.content, c => project_content(c, v)),
-  )
+  // Effect `unwrapStringStructuredContent`: a string result is mirrored as
+  // its JSON text; since no revision carries non-object structuredContent,
+  // the mirror is unquoted.
+  let blocks = match (r.structured_content, r.content) {
+    (Some(String(s) as j), [TextContent(text~, annotations~, meta~)]) if text ==
+      j.stringify() => [TextContent(text=s, annotations~, meta~)]
+    _ => r.content
+  }
+  let content = Json::array(map_array_view(blocks, c => project_content(c, v)))
   m["content"] = content
   if v >= V2025_06_18 && r.structured_content is Some(Object(_) as s) {
-    m["structuredContent"] = s
-  } else if v >= V2025_11_25 && r.structured_content is Some(s) {
     m["structuredContent"] = s
   }
   set_bool(m, "isError", r.is_error)

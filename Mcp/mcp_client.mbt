@@ -54,6 +54,7 @@ pub struct McpClient {
   priv mut instructions : String?
   priv timeout_ms : Int32
   priv mut closed : McpClientError?
+  priv mut shut_down : Bool
 }
 
 ///|
@@ -76,6 +77,7 @@ fn McpClient::new_engine(
     instructions: None,
     timeout_ms,
     closed: None,
+    shut_down: false,
   }
 }
 
@@ -415,12 +417,15 @@ pub fn McpClient::notifications(
 /// Close the transport; pending and later requests fail with `ClosedError`.
 /// Idempotent.
 pub async fn McpClient::close(self : McpClient) -> Unit noraise {
-  guard self.closed is None else { return }
+  guard !self.shut_down else { return }
+  self.shut_down = true
+  // The transport may already have failed (fail_all keeps that first error);
+  // it must still be closed so its writer task and process end.
   self.fail_all(
     McpClientError(
       reason=ClosedError(
         session_expired=false,
-        description=Some("MCP client closed"),
+        description=Some("MCP client scope closed"),
       ),
     ),
   )
@@ -842,6 +847,13 @@ pub async fn[E, E2] McpClient::ndjson(
   max_message_size~ : Int32 = DEFAULT_MAX_MESSAGE_SIZE,
   on_close? : async () -> Unit,
 ) -> McpClient raise McpClientError {
+  guard max_message_size > 0 else {
+    raise McpClientError(
+      reason=ConfigurationError(
+        description="maxMessageBytes must be a positive safe integer",
+      ),
+    )
+  }
   McpClient::connect(
     tg,
     (deliver, fail) => {
@@ -872,30 +884,33 @@ pub async fn[E, E2] McpClient::ndjson(
       tg.spawn_bg(no_wait=true, allow_failure=true, async fn() {
         let splitter = LineSplitter::new(max_message_size)
         let mut broken : McpClientError? = None
+        // The first malformed frame fails the transport (Effect fails the
+        // stdout stream); later frames are drained and ignored.
         let handle = fn(frame : Result[String, McpError]) {
           guard broken is None else { return }
-          match frame {
+          let err = match frame {
             Err(InvalidRequest(..)) =>
-              broken = Some(
-                McpClientError(
-                  reason=LimitError(
-                    description="MCP message exceeds maxMessageBytes",
-                  ),
+              McpClientError(
+                reason=LimitError(
+                  description="MCP message exceeds maxMessageBytes",
                 ),
               )
-            Err(_) => broken = Some(client_protocol_error("Invalid MCP JSON"))
+            Err(_) => client_protocol_error("Invalid MCP JSON")
             Ok(text) => {
               let msg = JsonRpcMessage::parse(text) catch {
-                _ => {
-                  broken = Some(
-                    client_protocol_error("Invalid JSON-RPC message"),
-                  )
+                e => {
+                  let err = client_parse_error(e)
+                  broken = Some(err)
+                  fail(err)
                   return
                 }
               }
               deliver(msg)
+              return
             }
           }
+          broken = Some(err)
+          fail(err)
         }
         let r = input.run_for_each(fn(chunk) {
           for frame in splitter.push(chunk) {
@@ -917,15 +932,15 @@ pub async fn[E, E2] McpClient::ndjson(
       {
         send: msg => {
           guard !ended.val else { raise client_closed_error() }
-          let text = msg.to_text()
-          if text.length() > max_message_size {
+          let bytes = @utf8.encode(msg.to_text() + "\n")
+          if bytes.length() - 1 > max_message_size {
             raise McpClientError(
               reason=LimitError(
                 description="MCP message exceeds maxMessageBytes",
               ),
             )
           }
-          ignore(out_q.try_put(Some(@utf8.encode(text + "\n"))))
+          ignore(out_q.try_put(Some(bytes)))
         },
         close: async fn() {
           if !ended.val {
@@ -1028,6 +1043,15 @@ fn Utf8Lines::push(self : Utf8Lines, chunk : Bytes, last : Bool) -> String {
 }
 
 ///|
+/// Effect `parseMessage`: malformed JSON vs a JSON value that is not JSON-RPC.
+fn client_parse_error(e : McpError) -> McpClientError {
+  match e {
+    ParseError(..) => client_protocol_error("Invalid MCP JSON")
+    _ => client_protocol_error("Invalid JSON-RPC message")
+  }
+}
+
+///|
 fn response_media_type(resp : @Http.HttpClientResponse) -> String? {
   media_types(resp.headers.get("content-type")).get(0)
 }
@@ -1078,6 +1102,13 @@ pub async fn McpClient::http(
   timeout_ms~ : Int32 = DEFAULT_CLIENT_TIMEOUT_MS,
   max_message_size~ : Int32 = DEFAULT_MAX_MESSAGE_SIZE,
 ) -> McpClient raise McpClientError {
+  guard max_message_size > 0 else {
+    raise McpClientError(
+      reason=ConfigurationError(
+        description="maxMessageBytes must be a positive safe integer",
+      ),
+    )
+  }
   let client = http_client.unwrap_or(@Http.HttpClient::live())
   let extra = match headers {
     Some(h) => h.to_owned()
@@ -1107,7 +1138,7 @@ pub async fn McpClient::http(
           raise e
         }
         let text = msg.to_text()
-        if text.length() > max_message_size {
+        if @utf8.encode(text).length() > max_message_size {
           raise McpClientError(
             reason=LimitError(description="MCP message exceeds maxMessageBytes"),
           )
@@ -1146,7 +1177,7 @@ pub async fn McpClient::http(
         let found : Ref[Bool] = { val: false, }
         let handle = fn(text : String) raise McpClientError {
           let msg = JsonRpcMessage::parse(text) catch {
-            _ => raise client_protocol_error("Invalid JSON-RPC message")
+            e => raise client_parse_error(e)
           }
           match msg {
             Response(id=rid, ..) | ErrorResponse(id=Some(rid), ..) =>
@@ -1176,10 +1207,10 @@ pub async fn McpClient::http(
                   ),
                 )
             }
-            if text.length() > max_message_size {
+            if @utf8.encode(text).length() > max_message_size {
               raise McpClientError(
                 reason=LimitError(
-                  description="MCP message exceeds maxMessageBytes",
+                  description="MCP response exceeds maxMessageBytes",
                 ),
               )
             }

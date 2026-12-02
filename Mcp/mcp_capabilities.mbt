@@ -158,11 +158,9 @@ pub fn ServerCapabilities::make(
 pub fn ServerCapabilities::to_json(self : ServerCapabilities) -> Json {
   let m : Map[String, Json] = Map([])
   set_json(m, "experimental", self.experimental)
+  // Key order follows Effect's encoder.
   if self.logging {
     m["logging"] = empty_object()
-  }
-  if self.completions {
-    m["completions"] = empty_object()
   }
   if self.prompts {
     m["prompts"] = Json::object({
@@ -171,14 +169,17 @@ pub fn ServerCapabilities::to_json(self : ServerCapabilities) -> Json {
   }
   if self.resources {
     m["resources"] = Json::object({
-      "listChanged": Json::boolean(self.resources_list_changed),
       "subscribe": Json::boolean(self.resources_subscribe),
+      "listChanged": Json::boolean(self.resources_list_changed),
     })
   }
   if self.tools {
     m["tools"] = Json::object({
       "listChanged": Json::boolean(self.tools_list_changed),
     })
+  }
+  if self.completions {
+    m["completions"] = empty_object()
   }
   Json::object(m)
 }

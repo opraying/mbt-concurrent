@@ -885,12 +885,14 @@ async fn Session::process_request(
     Some(Object(m)) =>
       match m.get("_meta") {
         None => None
-        Some(Object(_) as o) => Some(o)
+        Some(Object(mm) as o) =>
+          match mm.get("progressToken") {
+            None | Some(String(_)) | Some(Number(_, ..)) => Some(o)
+            Some(_) =>
+              return ErrorResponse(id=Some(id), error=invalid_method_params())
+          }
         Some(_) =>
-          return ErrorResponse(
-            id=Some(id),
-            error=McpError::invalid_params("Invalid request metadata"),
-          )
+          return ErrorResponse(id=Some(id), error=invalid_method_params())
       }
     _ => None
   }
@@ -943,6 +945,51 @@ fn feature_error(e : Error) -> McpError {
 }
 
 ///|
+/// Apply `initialize` synchronously so frames read after it (including a
+/// pipelined batch) see the negotiated revision.
+fn Session::initialize(self : Session, params : Json?) -> Json raise McpError {
+  let server = self.server
+  let req = InitializeRequest::from_json(params.unwrap_or(empty_object())) catch {
+    _ => raise invalid_method_params()
+  }
+  self.version = ProtocolVersion::negotiate(
+    req.protocol_version,
+    server.protocols,
+  )
+  self.client_capabilities = req.capabilities
+  self.client_info = Some(req.client_info)
+  let v = self.version
+  let m : Map[String, Json] = {
+    "protocolVersion": Json::string(v.to_string()),
+    "capabilities": project_capabilities(
+      server.capabilities(http=self.is_http),
+      v,
+    ),
+    "serverInfo": project_implementation(server.info, v),
+  }
+  set_string(m, "instructions", server.instructions)
+  Json::object(m)
+}
+
+///|
+fn is_feature_method(method_name : String) -> Bool {
+  match method_name {
+    "tools/list"
+    | "tools/call"
+    | "resources/list"
+    | "resources/templates/list"
+    | "resources/read"
+    | "resources/subscribe"
+    | "resources/unsubscribe"
+    | "prompts/list"
+    | "prompts/get"
+    | "completion/complete"
+    | "logging/setLevel" => true
+    _ => false
+  }
+}
+
+///|
 async fn Session::dispatch(
   self : Session,
   method_name : String,
@@ -952,28 +999,7 @@ async fn Session::dispatch(
   let server = self.server
   let v = self.version
   match method_name {
-    "initialize" => {
-      let req = InitializeRequest::from_json(params.unwrap_or(empty_object())) catch {
-        _ => raise invalid_method_params()
-      }
-      self.version = ProtocolVersion::negotiate(
-        req.protocol_version,
-        server.protocols,
-      )
-      self.client_capabilities = req.capabilities
-      self.client_info = Some(req.client_info)
-      let v = self.version
-      let m : Map[String, Json] = {
-        "protocolVersion": Json::string(v.to_string()),
-        "capabilities": project_capabilities(
-          server.capabilities(http=self.is_http),
-          v,
-        ),
-        "serverInfo": project_implementation(server.info, v),
-      }
-      set_string(m, "instructions", server.instructions)
-      Json::object(m)
-    }
+    "initialize" => self.initialize(params)
     "ping" => empty_object()
     "tools/list" => {
       reject_cursor(decode_params(params))
@@ -1130,12 +1156,13 @@ async fn Session::dispatch(
       guard server.prompts.get(name) is Some(entry) else {
         raise McpError::invalid_params("Prompt '\{name}' not found")
       }
-      for a in entry.descriptor.arguments.unwrap_or([]) {
-        if a.required == Some(true) && !args.contains(a.name) {
-          raise McpError::invalid_params(
-            "Missing required argument '\{a.name}' for prompt '\{name}'",
-          )
-        }
+      // Same issue text as Effect's Schema decode of the prompt parameters.
+      let missing = entry.descriptor.arguments
+        .unwrap_or([])
+        .filter(a => a.required == Some(true) && !args.contains(a.name))
+        .map(a => "Missing key\n  at [\{Json::string(a.name).stringify()}]")
+      if missing.length() > 0 {
+        raise McpError::invalid_params(missing.join("\n"))
       }
       let content = (entry.content)(args, ctx) catch {
         e => raise feature_error(e)
@@ -1212,6 +1239,25 @@ fn Session::receive(
   out : (JsonRpcMessage) -> Unit,
 ) -> Unit {
   match msg {
+    Request(id~, method_name="initialize", params~) => {
+      let result = self.initialize(params) catch {
+        error => {
+          out(ErrorResponse(id=Some(id), error~))
+          return
+        }
+      }
+      out(Response(id~, result~))
+    }
+    // Effect answers feature requests that arrive before `initialize` with
+    // -32603; `ping` and unknown methods are answered normally.
+    Request(id~, method_name~, ..) if self.client_info is None &&
+      is_feature_method(method_name) =>
+      out(
+        ErrorResponse(
+          id=Some(id),
+          error=McpError::internal_error("Internal error"),
+        ),
+      )
     Request(id~, method_name~, params~) => {
       let key = id_key(id)
       let task = tg.spawn(allow_failure=true, async fn() {
@@ -1245,16 +1291,8 @@ fn Session::receive_text(
   }
   match json {
     Array(items) => {
-      guard items.length() > 0 else {
-        out(
-          ErrorResponse(
-            id=None,
-            error=McpError::invalid_request("Invalid Request"),
-          ),
-        )
-        return
-      }
-      guard self.version.accepts_batches() &&
+      guard items.length() > 0 &&
+        self.version.accepts_batches() &&
         self.client_info is Some(_) &&
         !items
         .iter()
@@ -1281,7 +1319,8 @@ fn Session::receive_text(
     _ => {
       let msg = JsonRpcMessage::from_json(json) catch {
         e => {
-          out(ErrorResponse(id=raw_request_id(json), error=e))
+          // Effect's stdio transport answers undecodable messages with id null.
+          out(ErrorResponse(id=None, error=e))
           return
         }
       }

@@ -363,11 +363,12 @@ fn resource_fields(m : Map[String, Json], r : Resource) -> Unit {
   set_string(m, "title", r.title)
   set_string(m, "description", r.description)
   set_string(m, "mimeType", r.mime_type)
-  if r.size is Some(s) {
-    m["size"] = json_int64(s)
-  }
+  // Effect's encoder order: annotations before size.
   if r.annotations is Some(a) {
     m["annotations"] = a.to_json()
+  }
+  if r.size is Some(s) {
+    m["size"] = json_int64(s)
   }
   icons_json(m, r.icons)
   set_json(m, "_meta", r.meta)
@@ -600,6 +601,13 @@ pub fn ContentBlock::type_name(self : ContentBlock) -> String {
 ///|
 /// Encode as an MCP content block object.
 pub fn ContentBlock::to_json(self : ContentBlock) -> Json {
+  if self is ResourceLink(r) {
+    // Effect encodes `ResourceLink` as the resource fields, then `type`.
+    let m : Map[String, Json] = Map([])
+    resource_fields(m, r)
+    m["type"] = Json::string("resource_link")
+    return Json::object(m)
+  }
   let m : Map[String, Json] = { "type": Json::string(self.type_name()) }
   match self {
     TextContent(text~, annotations~, meta~) => {
@@ -619,7 +627,7 @@ pub fn ContentBlock::to_json(self : ContentBlock) -> Json {
       set_json(m, "annotations", annotations.map(Annotations::to_json))
       set_json(m, "_meta", meta)
     }
-    ResourceLink(r) => resource_fields(m, r)
+    ResourceLink(_) => ()
     ToolUseContent(id~, name~, input~, meta~) => {
       m["id"] = Json::string(id)
       m["name"] = Json::string(name)
@@ -1442,8 +1450,8 @@ pub fn ElicitRequest::to_json(self : ElicitRequest) -> Json {
       Json::object({
         "mode": Json::string("url"),
         "message": Json::string(message),
-        "url": Json::string(url),
         "elicitationId": Json::string(elicitation_id),
+        "url": Json::string(url),
       })
   }
 }
