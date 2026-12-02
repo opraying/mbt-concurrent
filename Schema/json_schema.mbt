@@ -138,18 +138,68 @@ fn apply_checks(
         }
       MultipleOf(d) => obj["multipleOf"] = Json::number(d)
       Integral => if ast is ANumber { obj["type"] = Json::string("integer") }
-      Pattern(pat) => obj["pattern"] = Json::string(pat)
-      StartsWith(_)
-      | EndsWith(_)
-      | Includes(_)
-      | Trimmed
-      | Uppercased
-      | Lowercased
-      | Capitalized
-      | Uncapitalized
-      | Ascii => ()
+      Pattern(pat) => add_json_schema_pattern(obj, pat)
+      StartsWith(prefix) =>
+        if prefix != "" {
+          add_json_schema_pattern(obj, "^" + escape_json_schema_regex(prefix))
+        }
+      EndsWith(suffix) =>
+        if suffix != "" {
+          add_json_schema_pattern(obj, escape_json_schema_regex(suffix) + "$")
+        }
+      Includes(part) =>
+        if part != "" {
+          add_json_schema_pattern(obj, escape_json_schema_regex(part))
+        }
+      Trimmed => add_json_schema_pattern(obj, "^\\S[\\s\\S]*\\S$|^\\S$|^$")
+      Uppercased => add_json_schema_pattern(obj, "^[^a-z]*$")
+      Lowercased => add_json_schema_pattern(obj, "^[^A-Z]*$")
+      Capitalized => add_json_schema_pattern(obj, "^(?:[^a-z][\\s\\S]*)?$")
+      Uncapitalized => add_json_schema_pattern(obj, "^(?:[^A-Z][\\s\\S]*)?$")
+      Ascii => ()
     }
   }
+}
+
+///|
+/// JSON type name of a literal value, as Effect's JSON Schema output uses it.
+fn literal_json_type(v : Json) -> String {
+  match v {
+    String(_) => "string"
+    Number(_, ..) => "number"
+    True | False => "boolean"
+    Null => "null"
+    Array(_) => "array"
+    Object(_) => "object"
+  }
+}
+
+///|
+/// Set `pattern`, or add it to `allOf` when the schema already has one
+/// (Effect's layout for several pattern checks).
+fn add_json_schema_pattern(obj : Map[String, Json], pattern : String) -> Unit {
+  if !obj.contains("pattern") {
+    obj["pattern"] = Json::string(pattern)
+    return
+  }
+  let entry : Json = { "pattern": Json::string(pattern) }
+  match obj.get("allOf") {
+    Some(Array(items)) => items.push(entry)
+    _ => obj["allOf"] = Json::array([entry])
+  }
+}
+
+///|
+/// Escape regular-expression metacharacters (Effect `RegExp.escape`).
+fn escape_json_schema_regex(s : String) -> String {
+  let buf = StringBuilder()
+  for c in s {
+    if "/\\^$*+?.()|[]{}".contains_char(c) {
+      buf.write_char('\\')
+    }
+    buf.write_char(c)
+  }
+  buf.to_string()
 }
 
 ///|
@@ -237,12 +287,25 @@ fn JsBuilder::emit_node_body(self : JsBuilder, node : Node) -> Json {
     ABoolean => obj["type"] = Json::string("boolean")
     ANull => obj["type"] = Json::string("null")
     AUnknown => ()
-    ALiteral(values) =>
-      match values.length() {
-        0 => return Json::boolean(false)
-        1 => obj["const"] = values[0]
-        _ => obj["enum"] = Json::array(values)
+    ALiteral(values) => {
+      // Effect's form: `{"type": t, "enum": [...]}` when every value has the
+      // same JSON type, otherwise an `anyOf` of one such schema per value.
+      if values.is_empty() {
+        return Json::boolean(false)
       }
+      let types = values.map(literal_json_type)
+      if types.iter().all(t => t == types[0]) {
+        obj["type"] = Json::string(types[0])
+        obj["enum"] = Json::array(values)
+      } else {
+        obj["anyOf"] = Json::array(
+          values.mapi((i, v) => {
+            "type": Json::string(types[i]),
+            "enum": Json::array([v]),
+          }),
+        )
+      }
+    }
     AArray(elem) => {
       obj["type"] = Json::string("array")
       obj["items"] = self.emit_node(elem, false)

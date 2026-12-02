@@ -352,9 +352,11 @@ pub fn[A] Schema::redacted_from_value(
 /// Schema for `Bytes` encoded as standard Base64 text (Effect `Schema.Uint8ArrayFromBase64`).
 #alias(uint8_array_from_base64)
 pub fn Schema::bytes_from_base64() -> Schema[Bytes] {
-  let expected = "a base64-encoded string"
+  let expected = "a valid Base64 string"
   let s = Schema::string()
-    .check(is_base64())
+    .check(
+      meta_check(s => check_base64(s, false), expected, [Format("base64")]),
+    )
     .transform_or_fail(
       decode=text => {
         @base64.decode(text) catch {
@@ -385,9 +387,11 @@ fn base64url_to_std(text : String) -> String {
 /// Schema for `Bytes` encoded as URL-safe Base64 text (Effect `Schema.Uint8ArrayFromBase64Url`).
 #alias(uint8_array_from_base64_url)
 pub fn Schema::bytes_from_base64_url() -> Schema[Bytes] {
-  let expected = "a base64url-encoded string"
+  let expected = "a valid Base64Url string"
   let s = Schema::string()
-    .check(is_base64_url())
+    .check(
+      meta_check(s => check_base64(s, true), expected, [Format("base64url")]),
+    )
     .transform_or_fail(
       decode=text => {
         @base64.decode(base64url_to_std(text)) catch {
@@ -411,9 +415,9 @@ pub fn Schema::bytes_from_base64_url() -> Schema[Bytes] {
 /// Schema for `Bytes` encoded as hexadecimal text (Effect `Schema.Uint8ArrayFromHex`).
 #alias(uint8_array_from_hex)
 pub fn Schema::bytes_from_hex() -> Schema[Bytes] {
-  let expected = "a hexadecimal string"
+  let expected = "a valid hexadecimal string"
   let s = Schema::string()
-    .check(is_hex())
+    .check(meta_check(is_hex_text, expected, [Format("hex")]))
     .transform_or_fail(
       decode=text => {
         @hex.decode(text) catch {

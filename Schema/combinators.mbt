@@ -56,7 +56,18 @@ pub fn[A] Schema::nullable(self : Schema[A]) -> Schema[A?] {
     dec0: (j, ctx) => {
       match j {
         Null => None
-        _ => Some(self.dec(j, ctx))
+        _ =>
+          Some(
+            self.dec(j, ctx) catch {
+              // A type mismatch of the whole value reports the union, as
+              // Effect's `NullOr` does ("Expected number | null").
+              SchemaError(InvalidType(expected~, actual~)) =>
+                raise SchemaError(
+                  InvalidType(expected=expected + " | null", actual~),
+                )
+              e => raise e
+            },
+          )
       }
     },
     enc0: (opt, ctx) => {

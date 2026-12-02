@@ -206,7 +206,12 @@ test "tagged_union with plain object variants round-trips and exports the tag" {
                   Some(Object(props)) =>
                     assert_eq(
                       props.get("_tag"),
-                      Some(Json::object({ "const": Json::string(tag) })),
+                      Some(
+                        Json::object({
+                          "type": Json::string("string"),
+                          "enum": Json::array([Json::string(tag)]),
+                        }),
+                      ),
                     )
                   _ => fail("variant without properties")
                 }

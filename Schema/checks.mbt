@@ -880,22 +880,21 @@ pub fn is_email() -> Check[String] {
 ///|
 /// Require an even-length hexadecimal string (JSON Schema `format: "hex"`).
 pub fn is_hex() -> Check[String] {
-  meta_check(
-    s => {
-      let chars = s.to_array()
-      if chars.length() % 2 != 0 {
-        return false
-      }
-      for c in chars {
-        if !is_hex_char(c) {
-          return false
-        }
-      }
-      true
-    },
-    "a hexadecimal string",
-    [Format("hex")],
-  )
+  meta_check(is_hex_text, "a hexadecimal string", [Format("hex")])
+}
+
+///|
+fn is_hex_text(s : String) -> Bool {
+  let chars = s.to_array()
+  if chars.length() % 2 != 0 {
+    return false
+  }
+  for c in chars {
+    if !is_hex_char(c) {
+      return false
+    }
+  }
+  true
 }
 
 // ---------------------------------------------------------------- numbers

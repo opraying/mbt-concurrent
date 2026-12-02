@@ -235,6 +235,7 @@ pub fn Duration::equals(Self, Self) -> Bool
 pub fn Duration::format(Self) -> String
 pub fn Duration::format_iso(Self) -> String?
 pub fn Duration::format_parts(Self) -> String
+pub fn Duration::from_input(StringView) -> Self?
 pub fn Duration::from_input_unsafe(StringView) -> Self
 pub fn Duration::from_iso(StringView) -> Self?
 pub fn Duration::from_nanos(Int64) -> Self
@@ -260,7 +261,6 @@ pub fn Duration::nanos(Int64) -> Self
 pub fn Duration::negate(Self) -> Self
 pub fn Duration::negative_infinity() -> Self
 pub fn Duration::output(Self, &Logger) -> Unit
-#alias(from_input)
 pub fn Duration::parse(StringView) -> Self?
 pub fn Duration::parts(Self) -> DurationParts?
 pub fn Duration::scale(Self, Double) -> Self

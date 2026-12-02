@@ -16,5 +16,32 @@
     "make/\"2024-01-01T12:00:00+01\"": "DateTime::make also accepts an hour-only offset (+01), which RFC 3339 omits but ISO 8601 allows; the JS Date parser rejects it",
     "zoneFromString/\"+24:00\"": "TimeZone::from_string rejects offsets of 24 hours or more (no real zone has one); Effect accepts any offset",
     "zoneFromString/\"+25:00\"": "same as +24:00: offsets of 24 hours or more are rejected"
+  },
+  "schema": {
+    "tag:non-finite-string": "Our number schemas decode with the JSON codec, which accepts \"Infinity\"/\"-Infinity\"/\"NaN\" strings; Effect's Schema.Number rejects them (only its toCodecJson accepts them)",
+    "tag:lenient-number-from-string": "Schema::number_from_string requires a finite numeric literal; Effect's NumberFromString is Number(s) (\"\" -> 0, \" 7 \" -> 7, junk -> NaN)",
+    "tag:utf8-replacement": "string_from_hex/base64 reject invalid UTF-8; Effect substitutes U+FFFD",
+    "first/int/1e+21": "Effect's Int check fails first (unsafe integer); our Int32 schema reports the 32-bit range",
+    "all/int/1.5": "Effect reports the stacked Int and isInt32 checks separately; ours reports one issue",
+    "all/int/1e+21": "Effect reports the stacked Int and isInt32 checks separately; ours reports one issue",
+    "first/nonEmptyArray/[]": "Effect models NonEmptyArray as a tuple with rest (\"Missing key at [0]\"); ours is an array with a length check",
+    "all/nonEmptyArray/[]": "Effect models NonEmptyArray as a tuple with rest (\"Missing key at [0]\"); ours is an array with a length check",
+    "jsonSchema/int": "Schema::int is a 32-bit integer; Effect's Int.check(isInt32) emits safe-integer bounds plus an allOf of ranges",
+    "jsonSchema/nonEmptyArray": "Effect emits prefixItems for the first element; ours emits minItems: 1 (equivalent)",
+    "jsonSchema/tuple": "We add items: false next to minItems/maxItems (equivalent)",
+    "jsonSchema/struct": "Ours keeps number checks (exclusiveMinimum) Effect drops in the JSON codec, omits Int safe bounds, and documents additionalProperties: false",
+    "jsonSchema/nested": "Ours omits Int safe-integer bounds and documents additionalProperties: false",
+    "jsonSchema/nullable": "Ours nests the number anyOf inside the nullable anyOf (equivalent)",
+    "jsonSchema/minLength": "Effect halves string minLength (JSON Schema counts code points, the check counts UTF-16 units); ours emits the bound as written",
+    "jsonSchema/lengthBoth": "Effect halves string minLength (JSON Schema counts code points, the check counts UTF-16 units); ours emits the bound as written",
+    "jsonSchema/pattern": "Effect only exports RegExps with the u flag; ours always emits the pattern",
+    "jsonSchema/between": "Effect's JSON codec for Number drops checks; ours keeps minimum/maximum",
+    "jsonSchema/betweenExclusive": "Effect's JSON codec for Number drops checks; ours keeps exclusiveMinimum/exclusiveMaximum",
+    "jsonSchema/greaterThan": "Effect's JSON codec for Number drops checks; ours keeps exclusiveMinimum",
+    "jsonSchema/multipleOf": "Effect's JSON codec for Number drops checks; ours keeps multipleOf",
+    "jsonSchema/finite": "Effect's Finite is its own schema; ours is number().check(is_finite()), which still documents the non-finite strings",
+    "jsonSchema/numberFromString": "Ours adds format: number",
+    "jsonSchema/stringFromHex": "Ours adds format: hex",
+    "jsonSchema/stringFromBase64": "Ours adds format: base64"
   }
 }

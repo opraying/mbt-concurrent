@@ -680,7 +680,7 @@ pub fn is_pattern(
 ) -> Check[String] {
   let label = match expected {
     Some(e) => e
-    None => "a string matching pattern \{pattern}"
+    None => "a string matching the RegExp \{pattern}"
   }
   meta_check(matches, label, [Pattern(pattern)])
 }
