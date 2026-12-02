@@ -21326,7 +21326,7 @@
     "effect": "retryTransient",
     "status": "same",
     "ours": "@Http.HttpClient::retry_transient",
-    "sig": "fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, clock? : @Async.AsyncClock) -> Self"
+    "sig": "fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, retry_non_idempotent? : Bool, clock? : @Async.AsyncClock) -> Self"
    },
    {
     "effect": "timeout",
@@ -21419,7 +21419,6 @@
    "@Http.HttpClient::layer",
    "@Http.HttpClient::layer_live",
    "@Http.HttpClient::live",
-   "@Http.HttpClient::live_with",
    "@Http.HttpClient::tag",
    "@Http.HttpClient::with_tracer_propagation"
   ],
@@ -22029,6 +22028,7 @@
   ],
   "oursOnly": [
    "@Http.HttpMethod::is_http_method",
+   "@Http.HttpMethod::is_idempotent",
    "@Http.HttpMethod::parse"
   ],
   "count": {
@@ -22388,10 +22388,7 @@
    "@Http.HttpServer::close",
    "@Http.HttpServer::layer",
    "@Http.HttpServer::live",
-   "@Http.HttpServer::live_graceful",
-   "@Http.HttpServer::live_with",
    "@Http.HttpServer::serve_router",
-   "@Http.HttpServer::serve_with",
    "@Http.HttpServer::tag",
    "@Http.HttpServer::url",
    "@Http.HttpServer::with_live",
@@ -23747,8 +23744,6 @@
    "@Net.Socket::close",
    "@Net.Socket::connect",
    "@Net.Socket::connect_tls",
-   "@Net.Socket::connect_tls_with_timeout",
-   "@Net.Socket::connect_with_timeout",
    "@Net.Socket::end",
    "@Net.Socket::is_closed",
    "@Net.Socket::layer",
@@ -28734,7 +28729,7 @@
     "effect": "makeProtocolSocketServer",
     "status": "same",
     "ours": "@Rpc.RpcServer::make_protocol_socket_server",
-    "sig": "fn RpcServer::make_protocol_socket_server(socket_server~ : @Net.SocketServer, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool) -> RpcServerProtocol"
+    "sig": "fn RpcServer::make_protocol_socket_server(socket_server~ : @Net.SocketServer, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?) -> RpcServerProtocol"
    },
    {
     "effect": "layerProtocolSocketServer",
