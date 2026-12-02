@@ -1,0 +1,22 @@
+// The guides are literate MoonBit: every `moonbit check` block in the
+// *.mbt.md files of this directory is compiled and its tests run by
+// `moon test`, so the snippets cannot drift from the API.
+
+import {
+  "moonbitlang/core/async",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/HttpApi",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+  "opraying/concurrent/Testing",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)

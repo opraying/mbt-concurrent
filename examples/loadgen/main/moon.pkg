@@ -1,0 +1,20 @@
+// Command-line entry of the load generator (see ../moon.pkg).
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/env",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Rpc",
+  "opraying/concurrent/examples/loadgen",
+}
+
+supported_targets = "native+wasm+js"
+
+pkgtype(kind: "executable")
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)

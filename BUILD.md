@@ -33,3 +33,12 @@ Invariants live in [`AGENTS.md`](AGENTS.md); Effect v4 parity matrix lives in [`
 | **R7** | Consumer tarball & workspace smoke | `./scripts/concurrent-build.sh pack --check` and `./scripts/test-sdk-consumer.sh` |
 | **R14** | Force generate hook | `./scripts/concurrent-build.sh generate --force` |
 | **R15** | Targeted generate hook | `./scripts/concurrent-build.sh generate <Pkg>` |
+
+## 3. Reference service, end-to-end tests and load benchmark
+
+| Command | Role |
+| --- | --- |
+| `moon test --target native examples/todo` | Unit tests (all targets) and native end-to-end tests of the reference todo service on `127.0.0.1:0`. |
+| `./scripts/e2e-todo.sh` | Build `examples/todo/main` and smoke-test the binary: `migrate`, `seed`, `serve`, CRUD with curl, real SIGTERM during a slow upload (drain, exit 130). Runs as `ci.sh` step 4b. |
+| `moon test docs/guides` | Compile and run every `moonbit check` snippet of the guides in `docs/guides/*.mbt.md`. |
+| `./scripts/bench-http.sh` | Manual load benchmark (not in CI): release builds of `examples/loadgen` and `examples/todo`, plain HTTP / todo / RPC scenarios; `DURATION=<s>`, `AB=1` for an `ab -k` cross-check. Results: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md). |

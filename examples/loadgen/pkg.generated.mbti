@@ -1,0 +1,67 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/examples/loadgen"
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Rpc",
+}
+
+// Values
+pub fn bench_rpc_group() -> @Rpc.RpcGroup
+
+pub fn bench_rpc_handlers() -> @Rpc.RpcHandlers
+
+pub async fn connect_rpc(String, Int32, @async.TaskGroup, @Async.AsyncScope) -> @Rpc.RpcClient?
+
+pub fn increment_rpc() -> @Rpc.Rpc[Int32, Int32, String]
+
+pub fn keep_alive_client(String) -> @Http.HttpClient
+
+pub fn percentile(ArrayView[Double], Double) -> Double
+
+pub fn plain_router() -> @Http.HttpRouter
+
+pub async fn run_load(String, Int32, LoadLimit, async (Int32) -> Bool, setup? : async (Int32) -> Unit) -> LoadReport
+
+pub async fn serve_plain(host? : String, port? : Int32, on_listening~ : async (String) -> Unit) -> @Concurrent.Outcome[Unit, @Http.HttpServerError]
+
+pub async fn serve_rpc(host? : String, port? : Int32, on_listening~ : async (String) -> Unit) -> @Concurrent.Outcome[Unit, @Net.SocketServerError]
+
+pub fn split_origin(String) -> (String, String)?
+
+// Errors
+
+// Types and methods
+#derive(Eq)
+pub(all) enum LoadLimit {
+  Requests(Int32)
+  DurationMs(Int32)
+}
+
+pub struct LoadReport {
+  name : String
+  concurrency : Int32
+  requests : Int32
+  errors : Int32
+  elapsed_s : Double
+  throughput : Double
+  mean_us : Double
+  p50_us : Double
+  p90_us : Double
+  p99_us : Double
+  max_us : Double
+}
+pub fn LoadReport::from_samples(String, Int32, ArrayView[Double], Int32, Double) -> Self
+pub fn LoadReport::markdown_header() -> String
+pub fn LoadReport::to_json(Self) -> @json.Json
+pub fn LoadReport::to_markdown_row(Self) -> String
+pub fn LoadReport::to_text(Self) -> String
+
+// Type aliases
+
+// Traits

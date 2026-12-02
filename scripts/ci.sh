@@ -18,6 +18,9 @@ echo "==> 3. whole-module 0-warning check (native + wasm + js)"
 echo "==> 4. package tests (debug: native + wasm + js)"
 ./scripts/concurrent-build.sh test
 
+echo "==> 4b. reference service process smoke test (native, real SIGTERM)"
+./scripts/e2e-todo.sh
+
 echo "==> 5. package tests (release: native + wasm + js)"
 ./scripts/concurrent-build.sh test --release
 

@@ -1,0 +1,238 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/examples/todo"
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Cli",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/HttpApi",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Rpc",
+  "opraying/concurrent/Schema",
+}
+
+// Values
+pub fn app_layer(AppConfig, kv? : @Persistence.KeyValueStore, log_sink? : (String) -> Unit, otlp_client? : @Http.HttpClient, group? : @async.TaskGroup, clock? : @Async.AsyncClock) -> @Layer.Layer[AppError]
+
+pub fn cli(provider? : @Config.ConfigProvider, out? : (String) -> Unit, kv? : @Persistence.KeyValueStore, log_sink? : (String) -> Unit) -> @Cli.Command[Unit]
+
+pub let current_schema_version : Int32
+
+pub fn http_router(TodoStore, Telemetry, ServingState) -> @Http.HttpRouter
+
+pub fn make_logger(AppConfig, sink? : (String) -> Unit) -> @Observe.Logger
+
+pub let max_title_length : Int32
+
+pub async fn readiness(TodoStore, ServingState) -> @Concurrent.Outcome[HealthStatus, @HttpApi.HttpApiError] noraise
+
+pub fn[S] require(@Layer.Context, @Layer.ServiceTag[S]) -> Result[S, AppError]
+
+pub fn route_label(String) -> String
+
+pub fn rpc_router(TodoStore) -> @Http.HttpRouter
+
+pub async fn run_server(AppConfig, kv? : @Persistence.KeyValueStore, log_sink? : (String) -> Unit, otlp_client? : @Http.HttpClient, on_listening? : (TodoServer) -> Unit) -> @Concurrent.Outcome[Unit, AppError] noraise
+
+pub async fn serve(@Layer.Context, @Async.AsyncScope, on_listening? : (TodoServer) -> Unit) -> @Concurrent.Outcome[Unit, AppError] noraise
+
+pub fn todo_id_path_schema() -> @Schema.Schema[Int32]
+
+pub let version : String
+
+pub async fn[A] with_store(AppConfig, async (TodoStore, Telemetry) -> @Concurrent.Outcome[A, AppError], kv? : @Persistence.KeyValueStore, log_sink? : (String) -> Unit) -> @Concurrent.Outcome[A, AppError] noraise
+
+// Errors
+
+// Types and methods
+#derive(@debug.Debug)
+pub(all) struct AppConfig {
+  host : String
+  port : Int32
+  data_dir : String
+  log_level : @Observe.LogLevel
+  log_format : LogFormat
+  shutdown_timeout : @Concurrent.Duration
+  idle_timeout : @Concurrent.Duration
+  header_read_timeout : @Concurrent.Duration
+  max_body_size : Int64
+  max_connections : Int32
+  otlp_endpoint : String?
+  otlp_protocol : String
+  service_name : String
+  auto_migrate : Bool
+}
+pub fn AppConfig::config() -> @Config.Config[Self]
+pub fn AppConfig::defaults() -> Self
+pub fn AppConfig::load(@Config.ConfigProvider) -> Result[Self, @Config.ConfigError]
+pub fn AppConfig::server_options(Self) -> @Http.HttpServerOptions
+pub fn AppConfig::tag() -> @Layer.ServiceTag[Self]
+
+#derive(@debug.Debug)
+pub(all) enum AppError {
+  ConfigFailed(@Config.ConfigError)
+  PlatformFailed(@Platform.PlatformError)
+  StoreFailed(TodoError)
+  ServerFailed(@Http.HttpServerError)
+  MissingService(String)
+}
+pub fn AppError::message(Self) -> String
+pub impl Show for AppError
+
+#derive(@debug.Debug)
+pub(all) struct CommonFlags {
+  data_dir : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HealthStatus {
+  status : String
+  checks : Map[String, String]
+}
+pub fn HealthStatus::schema() -> @Schema.Schema[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LogFormat {
+  Json
+  Logfmt
+  Pretty
+}
+
+pub struct LogWriter {
+  // private fields
+}
+pub fn LogWriter::close(Self) -> Unit
+pub fn LogWriter::new(stdio? : @Platform.Stdio) -> Self
+pub async fn LogWriter::run(Self) -> Unit
+pub fn LogWriter::sink(Self) -> (String) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NewTodo {
+  title : String
+}
+pub fn NewTodo::schema() -> @Schema.Schema[Self]
+
+#derive(@debug.Debug)
+pub(all) struct ServeFlags {
+  host : String?
+  port : Int32?
+  data_dir : String?
+}
+
+pub struct ServingState {
+  // private fields
+}
+pub fn ServingState::is_draining(Self) -> Bool
+pub fn ServingState::new() -> Self
+pub fn ServingState::start_draining(Self) -> Unit
+
+pub struct Telemetry {
+  logger : @Observe.Logger
+  registry : @Observe.MetricRegistry
+  tracer : @Observe.Tracer
+  // private fields
+}
+pub fn Telemetry::http_middleware(Self) -> @Http.HttpMiddleware
+pub fn Telemetry::make(@Observe.Logger, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock) -> Self
+pub fn Telemetry::metrics_middleware(Self) -> @Http.HttpMiddleware
+pub fn Telemetry::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Todo {
+  id : Int32
+  title : String
+  done : Bool
+  created_at_ms : Int64
+}
+pub fn Todo::schema() -> @Schema.Schema[Self]
+
+pub struct TodoApi {
+  api : @HttpApi.HttpApi
+  list_todos : @HttpApi.HttpApiEndpoint[Unit, TodoQuery, Unit, Unit, Array[Todo], @HttpApi.HttpApiError]
+  get_todo : @HttpApi.HttpApiEndpoint[Int32, Unit, Unit, Unit, Todo, @HttpApi.HttpApiError]
+  create_todo : @HttpApi.HttpApiEndpoint[Unit, Unit, Unit, NewTodo, Todo, @HttpApi.HttpApiError]
+  update_todo : @HttpApi.HttpApiEndpoint[Int32, Unit, Unit, TodoPatch, Todo, @HttpApi.HttpApiError]
+  delete_todo : @HttpApi.HttpApiEndpoint[Int32, Unit, Unit, Unit, Unit, @HttpApi.HttpApiError]
+  health : @HttpApi.HttpApiEndpoint[Unit, Unit, Unit, Unit, HealthStatus, @HttpApi.HttpApiError]
+  ready : @HttpApi.HttpApiEndpoint[Unit, Unit, Unit, Unit, HealthStatus, @HttpApi.HttpApiError]
+}
+pub fn TodoApi::make() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TodoError {
+  NotFound(Int32)
+  Invalid(String)
+  Unavailable(String)
+}
+pub fn TodoError::message(Self) -> String
+pub fn TodoError::schema() -> @Schema.Schema[Self]
+pub fn TodoError::to_api_error(Self) -> @HttpApi.HttpApiError
+pub impl Show for TodoError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TodoPatch {
+  title : String?
+  done : Bool?
+}
+pub fn TodoPatch::schema() -> @Schema.Schema[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TodoQuery {
+  done : Bool?
+  limit : Int32?
+}
+pub fn TodoQuery::rpc_schema() -> @Schema.Schema[Self]
+pub fn TodoQuery::schema() -> @Schema.Schema[Self]
+
+pub struct TodoRpcs {
+  group : @Rpc.RpcGroup
+  list_todos : @Rpc.Rpc[TodoQuery, Array[Todo], TodoError]
+  get_todo : @Rpc.Rpc[Int32, Todo, TodoError]
+  create_todo : @Rpc.Rpc[NewTodo, Todo, TodoError]
+  update_todo : @Rpc.Rpc[TodoUpdate, Todo, TodoError]
+  delete_todo : @Rpc.Rpc[Int32, Unit, TodoError]
+}
+pub fn TodoRpcs::handlers(Self, TodoStore) -> @Rpc.RpcHandlers
+pub fn TodoRpcs::make() -> Self
+
+pub struct TodoServer {
+  address : @Http.ServerAddress
+  // private fields
+}
+pub fn TodoServer::is_draining(Self) -> Bool
+pub fn TodoServer::shutdown(Self) -> Unit
+pub fn TodoServer::url(Self) -> String
+pub async fn TodoServer::wait_draining(Self) -> Unit noraise
+
+pub struct TodoStore {
+  // private fields
+}
+pub async fn TodoStore::create(Self, NewTodo) -> @Concurrent.Outcome[Todo, TodoError] noraise
+pub async fn TodoStore::delete(Self, Int32) -> @Concurrent.Outcome[Unit, TodoError] noraise
+pub async fn TodoStore::get(Self, Int32) -> @Concurrent.Outcome[Todo, TodoError] noraise
+pub async fn TodoStore::list(Self, query? : TodoQuery) -> @Concurrent.Outcome[Array[Todo], TodoError] noraise
+pub fn TodoStore::make(@Persistence.KeyValueStore, clock? : @Async.AsyncClock) -> Self
+pub async fn TodoStore::migrate(Self) -> @Concurrent.Outcome[Array[Int32], TodoError] noraise
+pub async fn TodoStore::ping(Self) -> @Concurrent.Outcome[Unit, TodoError] noraise
+pub async fn TodoStore::schema_version(Self) -> @Concurrent.Outcome[Int32, TodoError] noraise
+pub async fn TodoStore::seed(Self, Int32) -> @Concurrent.Outcome[Array[Todo], TodoError] noraise
+pub fn TodoStore::tag() -> @Layer.ServiceTag[Self]
+pub async fn TodoStore::update(Self, Int32, TodoPatch) -> @Concurrent.Outcome[Todo, TodoError] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TodoUpdate {
+  id : Int32
+  patch : TodoPatch
+}
+pub fn TodoUpdate::schema() -> @Schema.Schema[Self]
+
+// Type aliases
+
+// Traits
