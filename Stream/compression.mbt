@@ -147,7 +147,9 @@ pub fn[E] Stream::compress_gzip(
             return End
           }
           Halt(c) => {
-            done.val = true
+            if !is_cancelled_pull(c) {
+              done.val = true
+            }
             return Halt(c)
           }
         }
@@ -351,7 +353,9 @@ pub fn[E] Stream::decompress_gzip(
             return End
           }
           Halt(c) => {
-            done.val = true
+            if !is_cancelled_pull(c) {
+              done.val = true
+            }
             return Halt(c)
           }
         }
@@ -440,7 +444,9 @@ pub fn[E] Stream::compress_deflate(
             return End
           }
           Halt(c) => {
-            done.val = true
+            if !is_cancelled_pull(c) {
+              done.val = true
+            }
             return Halt(c)
           }
         }
@@ -651,7 +657,9 @@ pub fn[E] Stream::decompress_deflate(
             return End
           }
           Halt(c) => {
-            done.val = true
+            if !is_cancelled_pull(c) {
+              done.val = true
+            }
             return Halt(c)
           }
         }
@@ -740,7 +748,9 @@ pub fn[E] Stream::compress_zlib(
             return End
           }
           Halt(c) => {
-            done.val = true
+            if !is_cancelled_pull(c) {
+              done.val = true
+            }
             return Halt(c)
           }
         }
@@ -951,7 +961,9 @@ pub fn[E] Stream::decompress_zlib(
             return End
           }
           Halt(c) => {
-            done.val = true
+            if !is_cancelled_pull(c) {
+              done.val = true
+            }
             return Halt(c)
           }
         }

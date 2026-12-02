@@ -389,7 +389,9 @@ pub fn[A, E] Stream::interleave_with(
               return End
             }
             Halt(c) => {
-              done.val = true
+              if !is_cancelled_pull(c) {
+                done.val = true
+              }
               return Halt(c)
             }
           }
@@ -402,7 +404,9 @@ pub fn[A, E] Stream::interleave_with(
               return End
             }
             Halt(c) => {
-              done.val = true
+              if !is_cancelled_pull(c) {
+                done.val = true
+              }
               return Halt(c)
             }
           }
@@ -420,7 +424,9 @@ pub fn[A, E] Stream::interleave_with(
               return End
             }
             Halt(cause) => {
-              done.val = true
+              if !is_cancelled_pull(cause) {
+                done.val = true
+              }
               return Halt(cause)
             }
           }
@@ -432,7 +438,9 @@ pub fn[A, E] Stream::interleave_with(
             Emit(c) => return Emit(c)
             End => ()
             Halt(cause) => {
-              done.val = true
+              if !is_cancelled_pull(cause) {
+                done.val = true
+              }
               return Halt(cause)
             }
           }
@@ -441,7 +449,9 @@ pub fn[A, E] Stream::interleave_with(
             Emit(c) => return Emit(c)
             End => ()
             Halt(cause) => {
-              done.val = true
+              if !is_cancelled_pull(cause) {
+                done.val = true
+              }
               return Halt(cause)
             }
           }

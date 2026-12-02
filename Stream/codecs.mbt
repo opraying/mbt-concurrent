@@ -154,7 +154,9 @@ pub fn[E] Stream::decode_utf8(
             return End
           }
           Halt(c) => {
-            done.val = true
+            if !is_cancelled_pull(c) {
+              done.val = true
+            }
             return Halt(c)
           }
         }
@@ -217,7 +219,9 @@ pub fn[E] Stream::ndjson_decode(
             return End
           }
           Halt(c) => {
-            done.val = true
+            if !is_cancelled_pull(c) {
+              done.val = true
+            }
             return Halt(c)
           }
         }

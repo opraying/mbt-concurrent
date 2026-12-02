@@ -260,7 +260,9 @@ pub fn[A, B, E] Stream::map_async(
               return End
             }
             Halt(c) => {
-              done.val = true
+              if !is_cancelled_pull(c) {
+                done.val = true
+              }
               return Halt(c)
             }
           }
@@ -784,7 +786,9 @@ pub fn[A, B, E] Stream::flat_map(
                   return End
                 }
                 Halt(cause) => {
-                  done.val = true
+                  if !is_cancelled_pull(cause) {
+                    done.val = true
+                  }
                   return Halt(cause)
                 }
               }
@@ -1118,7 +1122,9 @@ pub fn[A, E] Stream::concat(
                   return End
                 }
                 Halt(cause) => {
-                  done.val = true
+                  if !is_cancelled_pull(cause) {
+                    done.val = true
+                  }
                   return Halt(cause)
                 }
               }
@@ -1956,7 +1962,9 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::throttle(
                   return End
                 }
                 Halt(c) => {
-                  done.val = true
+                  if !is_cancelled_pull(c) {
+                    done.val = true
+                  }
                   return Halt(c)
                 }
               }
@@ -2060,7 +2068,9 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::throttle(
                   return End
                 }
                 Halt(c) => {
-                  done.val = true
+                  if !is_cancelled_pull(c) {
+                    done.val = true
+                  }
                   return Halt(c)
                 }
               }
@@ -2186,7 +2196,9 @@ pub fn[A, E, E2] Stream::catch_all(
                 return End
               }
               Halt(cause) => {
-                done.val = true
+                if !is_cancelled_pull(cause) {
+                  done.val = true
+                }
                 return Halt(cause)
               }
             }
@@ -2355,9 +2367,12 @@ pub fn[E] Stream::split_lines(self : Stream[String, E]) -> Stream[String, E] {
             return End
           }
           Halt(cause) => {
-            done.val = true
-            sb.reset()
-            has_buf.val = false
+            // A cancelled pull keeps the partial line for the next pull.
+            if !is_cancelled_pull(cause) {
+              done.val = true
+              sb.reset()
+              has_buf.val = false
+            }
             return Halt(cause)
           }
         }
