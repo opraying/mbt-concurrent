@@ -9,6 +9,8 @@ import {
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Schema",
 }
 
 supported_targets = "native+wasm+js"

@@ -5,15 +5,23 @@ import {
   "moonbitlang/core/async",
   "moonbitlang/core/async/aqueue",
   "moonbitlang/core/async/cond_var",
+  "moonbitlang/core/compress/flate",
+  "moonbitlang/core/compress/gzip",
+  "moonbitlang/core/compress/zlib",
   "moonbitlang/core/debug",
   "moonbitlang/core/deque",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Data",
+  "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
+  "opraying/concurrent/Resilience",
   "opraying/concurrent/Schedule",
+  "opraying/concurrent/Schema",
   "opraying/concurrent/State",
+  "opraying/concurrent/Stm",
 }
 
 supported_targets = "native+wasm+js"
@@ -23,5 +31,8 @@ options(
     "moonbitlang/core/async",
     "moonbitlang/core/async/aqueue",
     "moonbitlang/core/async/cond_var",
+    "moonbitlang/core/compress/flate",
+    "moonbitlang/core/compress/gzip",
+    "moonbitlang/core/compress/zlib",
   ],
 )

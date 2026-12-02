@@ -16,27 +16,37 @@ import {
 pub struct Config[A] {
   // private fields
 }
+pub fn[A] Config::all(ArrayView[Self[A]]) -> Self[Array[A]]
 pub fn[A] Config::array_of(String, Self[A], delim? : String) -> Self[Array[A]]
 pub fn Config::bool(String) -> Self[Bool]
 pub fn Config::byte_size(String) -> Self[@Data.ByteSize]
+pub fn Config::date(String) -> Self[Int64]
 pub fn Config::double(String) -> Self[Double]
 pub fn Config::duration(String) -> Self[@Concurrent.Duration]
 pub fn[A] Config::fail(ConfigError) -> Self[A]
+pub fn Config::finite(String) -> Self[Double]
+pub fn[A, B] Config::flat_map(Self[A], (A) -> Self[B]) -> Self[B]
 pub fn Config::int(String) -> Self[Int32]
 pub fn Config::int64(String) -> Self[Int64]
 pub fn Config::literal(String, ArrayView[String]) -> Self[String]
 pub fn[A] Config::load(Self[A], ConfigProvider) -> Result[A, ConfigError]
 pub fn[A] Config::load_exit(Self[A], ConfigProvider) -> @Concurrent.Exit[A, ConfigError]
+pub fn Config::log_level(String) -> Self[String]
 pub fn[A, B] Config::map(Self[A], (A) -> B) -> Self[B]
 pub fn Config::map_of(String) -> Self[Map[String, String]]
 pub fn[A, B] Config::map_or_fail(Self[A], (A) -> Result[B, String]) -> Self[B]
 pub fn[A] Config::nested(Self[A], String) -> Self[A]
+pub fn Config::non_empty_string(String) -> Self[String]
 pub fn[A] Config::option(Self[A]) -> Self[A?]
 pub fn[A] Config::or_else(Self[A], Self[A]) -> Self[A]
+pub fn Config::port(String) -> Self[Int32]
+pub fn[A] Config::record_of(String, Self[A], separator? : String, key_value_separator? : String) -> Self[Map[String, A]]
 pub fn Config::redacted(String) -> Self[Redacted[String]]
 pub fn Config::string(String) -> Self[String]
 pub fn Config::string_array(String, delim? : String) -> Self[Array[String]]
 pub fn[A] Config::succeed(A) -> Self[A]
+pub fn[A] Config::unwrap(ConfigWrap[A]) -> Self[ConfigTree[A]]
+pub fn Config::url(String) -> Self[String]
 pub fn[A] Config::validate(Self[A], String, (A) -> Bool) -> Self[A]
 pub fn[A] Config::with_default(Self[A], A) -> Self[A]
 pub fn[A, B] Config::zip(Self[A], Self[B]) -> Self[(A, B)]
@@ -55,32 +65,70 @@ pub fn ConfigError::output(Self, &Logger) -> Unit
 pub fn ConfigError::pretty(Self) -> String
 pub impl Show for ConfigError
 
+#derive(Eq, @debug.Debug)
+pub(all) enum ConfigNode {
+  Value(String)
+  Record(Array[String], String?)
+  List(Int32, String?)
+}
+
 pub struct ConfigProvider {
   // private fields
 }
 pub fn ConfigProvider::constant_case(Self) -> Self
+pub fn ConfigProvider::expand_dot_env(Map[String, String]) -> Map[String, String]
+pub fn ConfigProvider::from_dot_env_contents(StringView, expand_variables? : Bool, preserve_empty_strings? : Bool) -> Self
 pub fn ConfigProvider::from_entries(ArrayView[(String, String)], path_delim? : String) -> Self
+pub fn ConfigProvider::from_env(env? : Map[String, String], preserve_empty_strings? : Bool) -> Self
+pub fn ConfigProvider::from_env_record(Map[String, String], preserve_empty_strings? : Bool) -> Self
 pub fn ConfigProvider::from_json(@json.Json) -> Self
 pub fn ConfigProvider::from_map(Map[String, String], path_delim? : String) -> Self
+pub fn ConfigProvider::from_unknown(@json.Json, preserve_empty_strings? : Bool) -> Self
 pub fn ConfigProvider::kebab_case(Self) -> Self
 pub fn[A] ConfigProvider::load(Self, Config[A]) -> Result[A, ConfigError]
 pub fn[A] ConfigProvider::load_exit(Self, Config[A]) -> @Concurrent.Exit[A, ConfigError]
+pub fn ConfigProvider::make((ArrayView[String]) -> Result[ConfigNode?, ConfigError]) -> Self
+pub fn ConfigProvider::make_array(Int32, value? : String) -> ConfigNode
+pub fn ConfigProvider::make_record(ArrayView[String], value? : String) -> ConfigNode
+pub fn ConfigProvider::make_value(String) -> ConfigNode
+pub fn ConfigProvider::map_input(Self, (Array[String]) -> Array[String]) -> Self
+pub fn ConfigProvider::nested(Self, String) -> Self
 pub fn ConfigProvider::or_else(Self, Self) -> Self
+pub fn ConfigProvider::parse_dot_env(StringView) -> Map[String, String]
 pub fn ConfigProvider::within(Self, ArrayView[String]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ConfigTree[A] {
+  Leaf(A)
+  Branch(Map[String, ConfigTree[A]])
+}
+pub fn[A] ConfigTree::as_leaf(Self[A]) -> A?
+pub fn[A] ConfigTree::get(Self[A], String) -> Self[A]?
+
+pub(all) enum ConfigWrap[A] {
+  Single(Config[A])
+  Group(Map[String, ConfigWrap[A]])
+}
 
 pub struct Redacted[T] {
   // private fields
 }
 pub fn[T : Eq] Redacted::equals(Self[T], Self[T]) -> Bool
+pub fn[T] Redacted::label(Self[T]) -> String?
 #alias(new)
-pub fn[T] Redacted::make(T) -> Self[T]
+pub fn[T] Redacted::make(T, label? : String) -> Self[T]
+pub fn[T] Redacted::make_equivalence(@Data.Equivalence[T]) -> @Data.Equivalence[Self[T]]
 pub fn[T, U] Redacted::map(Self[T], (T) -> U) -> Self[U]
 pub fn[T] Redacted::output(Self[T], &Logger) -> Unit
+pub fn[T] Redacted::to_json(Self[T]) -> @json.Json
 pub fn[T] Redacted::to_string(Self[T]) -> String
 pub fn[T] Redacted::value(Self[T]) -> T
+pub fn[T] Redacted::wipe_unsafe(Self[T]) -> Bool
 pub impl[T : Eq] Eq for Redacted[T]
+pub impl[T : Hash] Hash for Redacted[T]
 pub impl[T] Show for Redacted[T]
 pub impl[T] @debug.Debug for Redacted[T]
+pub impl[T] @json.ToJson for Redacted[T]
 
 // Type aliases
 

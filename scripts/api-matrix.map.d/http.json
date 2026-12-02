@@ -1,0 +1,227 @@
+{
+  "modules": {
+    "http/Headers": {
+      "targets": [
+        "Http.Headers"
+      ],
+      "na": [
+        "isHeaderParseError"
+      ]
+    },
+    "http/UrlParams": {
+      "targets": [
+        "Http.UrlParams"
+      ]
+    },
+    "http/Url": {
+      "targets": [
+        "Http.Url"
+      ]
+    },
+    "http/Cookies": {
+      "targets": [
+        "Http.Cookies",
+        "Http.Cookie"
+      ],
+      "na": [
+        "isCookie",
+        "isCookiesError"
+      ]
+    },
+    "http/HttpMethod": {
+      "targets": [
+        "Http.HttpMethod"
+      ]
+    },
+    "http/HttpStatus": {
+      "targets": [
+        "Http.HttpStatus"
+      ]
+    },
+    "http/HttpBody": {
+      "targets": [
+        "Http.HttpBody"
+      ],
+      "na": [
+        "isHttpBodyError"
+      ]
+    },
+    "http/HttpClient": {
+      "targets": [
+        "Http.HttpClient"
+      ],
+      "na": [
+        "catchTag",
+        "catchTags"
+      ]
+    },
+    "http/HttpClientRequest": {
+      "targets": [
+        "Http.HttpClientRequest"
+      ],
+      "na": [
+        "fromWeb",
+        "toWebResult",
+        "toWeb"
+      ]
+    },
+    "http/HttpClientResponse": {
+      "targets": [
+        "Http.HttpClientResponse"
+      ],
+      "na": [
+        "fromWeb",
+        "toWeb"
+      ]
+    },
+    "http/HttpClientError": {
+      "targets": [
+        "Http.HttpClientError"
+      ]
+    },
+    "http/HttpServer": {
+      "targets": [
+        "Http.HttpServer",
+        "Http.ServerAddress"
+      ]
+    },
+    "http/HttpServerRequest": {
+      "targets": [
+        "Http.HttpServerRequest"
+      ],
+      "na": [
+        "fromWeb",
+        "toWebResult",
+        "toWeb"
+      ]
+    },
+    "http/HttpServerResponse": {
+      "targets": [
+        "Http.HttpServerResponse"
+      ],
+      "na": [
+        "toWeb",
+        "fromWeb",
+        "fileWeb"
+      ]
+    },
+    "http/HttpServerError": {
+      "targets": [
+        "Http.HttpServerError"
+      ]
+    },
+    "http/HttpRouter": {
+      "targets": [
+        "Http.HttpRouter"
+      ],
+      "na": [
+        "toWebHandler"
+      ]
+    },
+    "http/HttpMiddleware": {
+      "targets": [
+        "Http.HttpMiddleware"
+      ]
+    },
+    "http/HttpTraceContext": {
+      "targets": [
+        "Http.HttpTraceContext"
+      ]
+    },
+    "http/Mime": {
+      "targets": [
+        "Http.Mime"
+      ]
+    },
+    "http/Etag": {
+      "targets": [
+        "Http.Etag"
+      ]
+    },
+    "http/ProblemDetails": {
+      "targets": [
+        "Http.ProblemDetails"
+      ]
+    },
+    "http/HttpServerRespondable": {
+      "targets": [
+        "Http.HttpServerRespondable"
+      ],
+      "na": [
+        "symbol",
+        "isRespondable"
+      ]
+    },
+    "http/HttpIncomingMessage": {
+      "targets": [
+        "Http.HttpIncomingMessage"
+      ]
+    },
+    "http/HttpPlatform": {
+      "targets": [
+        "Http.HttpPlatform"
+      ],
+      "na": [
+        "compressionTransformWeb",
+        "makeCompressionWeb"
+      ]
+    },
+    "http/HttpStaticServer": {
+      "targets": [
+        "Http.HttpStaticServer"
+      ]
+    },
+    "http/Multipart": {
+      "targets": [
+        "Http.Multipart"
+      ],
+      "na": [
+        "isPart",
+        "isStreamPart",
+        "isField",
+        "isFile",
+        "isPersistedFile",
+        "isMultipartError"
+      ]
+    },
+    "http/MultipartParser": {
+      "targets": [
+        "Http.MultipartParser"
+      ]
+    },
+    "http/Template": {
+      "targets": [
+        "Http.Template"
+      ]
+    },
+    "http/HttpEffect": {
+      "targets": [
+        "Http.HttpEffect"
+      ],
+      "na": [
+        "toWebHandlerWith",
+        "toWebHandler",
+        "toWebHandlerLayerWith",
+        "toWebHandlerLayer",
+        "fromWebHandler"
+      ]
+    },
+    "http/FetchHttpClient": {
+      "targets": [
+        "Http.FetchHttpClient"
+      ]
+    },
+    "http/FindMyWay": {
+      "targets": [
+        "Http.FindMyWay"
+      ]
+    }
+  },
+  "aliases": {
+    "http/Headers.fromRecordUnsafe": "@Http.Headers::from_input",
+    "http/Cookies.serializeCookie": "@Http.Cookie::serialize",
+    "http/HttpClient.makeWith": "@Http.HttpClient::make",
+    "http/HttpRouter.serve": "@Http.HttpServer::serve_router",
+    "http/HttpRouter.params": "@Http.HttpServerRequest::param"
+  }
+}

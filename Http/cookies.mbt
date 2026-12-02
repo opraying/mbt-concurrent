@@ -1,0 +1,712 @@
+/// - **Overlay**: builder-values — HTTP Cookie and Cookies collection with RFC 6265 parsing and serialization.
+
+///|
+/// Reason a cookie could not be built or serialised.
+#derive(Eq, @debug.Debug)
+pub(all) suberror CookiesError {
+  InvalidCookieName(String)
+  InvalidCookieValue(String)
+  InvalidCookieDomain(String)
+  InvalidCookiePath(String)
+  CookieInfinityMaxAge
+}
+
+///|
+/// SameSite attribute of a cookie.
+#derive(Eq, @debug.Debug)
+pub(all) enum SameSite {
+  Lax
+  Strict
+  /// SameSite=None (cross-site cookie; requires Secure in browsers).
+  NoRestriction
+}
+
+///|
+/// Priority attribute of a cookie.
+#derive(Eq, @debug.Debug)
+pub(all) enum CookiePriority {
+  Low
+  Medium
+  High
+}
+
+///|
+/// Attributes of a Set-Cookie header. expires is in epoch milliseconds.
+#derive(Eq, @debug.Debug)
+pub(all) struct CookieOptions {
+  domain : String?
+  expires : Int64?
+  max_age : @Concurrent.Duration?
+  path : String?
+  priority : CookiePriority?
+  http_only : Bool
+  secure : Bool
+  partitioned : Bool
+  same_site : SameSite?
+  host_only : Bool
+}
+
+///|
+/// Cookie attributes; everything defaults to absent / false.
+pub fn CookieOptions::new(
+  domain? : String,
+  expires? : Int64,
+  max_age? : @Concurrent.Duration,
+  path? : String,
+  priority? : CookiePriority,
+  http_only~ : Bool = false,
+  secure~ : Bool = false,
+  partitioned~ : Bool = false,
+  same_site? : SameSite,
+  host_only~ : Bool = false,
+) -> CookieOptions {
+  {
+    domain,
+    expires,
+    max_age,
+    path,
+    priority,
+    http_only,
+    secure,
+    partitioned,
+    same_site,
+    host_only,
+  }
+}
+
+///|
+/// A validated cookie. value_encoded is the percent-encoded wire form of value.
+#derive(Eq, @debug.Debug)
+pub struct Cookie {
+  name : String
+  value : String
+  value_encoded : String
+  options : CookieOptions?
+}
+
+///|
+fn is_cookie_name_char(c : Char) -> Bool {
+  let i = c.to_int()
+  i > 0x20 && i < 0x7f && !"()<>@,;:\\\"/[]?={}".contains_char(c)
+}
+
+///|
+fn is_cookie_value_char(c : Char) -> Bool {
+  let i = c.to_int()
+  i == 0x09 || (i >= 0x20 && i <= 0x7e) || (i >= 0x80 && i <= 0xff)
+}
+
+///|
+fn validate_cookie_options(options : CookieOptions) -> Unit raise CookiesError {
+  if options.domain is Some(domain) {
+    let ok = domain != "" &&
+      domain.iter().all(c => is_alnum(c) || c == '.' || c == '-')
+    if !ok {
+      raise InvalidCookieDomain(domain)
+    }
+  }
+  if options.path is Some(path) {
+    let ok = path != "" &&
+      path.iter().all(c => c.to_int() >= 0x20 && c.to_int() < 0x7f && c != ';')
+    if !ok {
+      raise InvalidCookiePath(path)
+    }
+  }
+  if options.max_age is Some(max_age) && max_age.to_millis() is None {
+    raise CookieInfinityMaxAge
+  }
+}
+
+///|
+fn validate_cookie(
+  name : String,
+  value_encoded : String,
+  options : CookieOptions?,
+) -> Unit raise CookiesError {
+  if name == "" || !name.iter().all(is_cookie_name_char) {
+    raise InvalidCookieName(name)
+  }
+  if value_encoded != "" && !value_encoded.iter().all(is_cookie_value_char) {
+    raise InvalidCookieValue(value_encoded)
+  }
+  if options is Some(o) {
+    validate_cookie_options(o)
+  }
+}
+
+///|
+/// Build a cookie, percent-encoding the value. Raises when the name, domain
+/// or path contain characters that are not allowed, or max_age is infinite.
+pub fn Cookie::make(
+  name : String,
+  value : String,
+  options? : CookieOptions,
+) -> Cookie raise CookiesError {
+  let value_encoded = encode_uri_component(value)
+  validate_cookie(name, value_encoded, options)
+  { name, value, value_encoded, options, }
+}
+
+///|
+/// Build a cookie, percent-encoding the value. Delegates to `Cookie::make`
+/// (Effect `Cookies.makeCookie`).
+pub fn Cookie::make_cookie(
+  name : String,
+  value : String,
+  options? : CookieOptions,
+) -> Cookie raise CookiesError {
+  Cookie::make(name, value, options?)
+}
+
+///|
+/// Build a cookie, percent-encoding the value, aborting on `CookiesError`
+/// (Effect `Cookies.makeCookieUnsafe`).
+pub fn Cookie::make_cookie_unsafe(
+  name : String,
+  value : String,
+  options? : CookieOptions,
+) -> Cookie {
+  Cookie::make(name, value, options?) catch {
+    err => abort("invalid cookie: \{@debug.to_string(err)}")
+  }
+}
+
+///|
+/// Set-Cookie header value of the cookie. Re-validates cookie name, value,
+/// domain, path, and max_age before serializing to prevent attribute-delimiter
+/// injection.
+#alias(serialize_cookie)
+pub fn Cookie::serialize(self : Cookie) -> String raise CookiesError {
+  validate_cookie(self.name, self.value_encoded, self.options)
+  let sb = StringBuilder()
+  sb.write_string("\{self.name}=\{self.value_encoded}")
+  guard self.options is Some(o) else { return sb.to_string() }
+  if o.max_age is Some(max_age) && max_age.to_millis() is Some(ms) {
+    sb.write_string("; Max-Age=\{ms / 1000L}")
+  }
+  if o.domain is Some(domain) && !o.host_only {
+    sb.write_string("; Domain=\{domain}")
+  }
+  if o.path is Some(path) {
+    sb.write_string("; Path=\{path}")
+  }
+  match o.priority {
+    Some(Low) => sb.write_string("; Priority=Low")
+    Some(Medium) => sb.write_string("; Priority=Medium")
+    Some(High) => sb.write_string("; Priority=High")
+    None => ()
+  }
+  if o.expires is Some(expires) {
+    sb.write_string("; Expires=\{Headers::format_http_date(expires)}")
+  }
+  if o.http_only {
+    sb.write_string("; HttpOnly")
+  }
+  if o.secure {
+    sb.write_string("; Secure")
+  }
+  if o.partitioned {
+    sb.write_string("; Partitioned")
+  }
+  match o.same_site {
+    Some(Lax) => sb.write_string("; SameSite=Lax")
+    Some(Strict) => sb.write_string("; SameSite=Strict")
+    Some(NoRestriction) => sb.write_string("; SameSite=None")
+    None => ()
+  }
+  sb.to_string()
+}
+
+///|
+/// Parse one Set-Cookie header value. Unknown attributes are ignored;
+/// returns None when there is no valid name=value pair.
+pub fn Cookie::parse_set_cookie(header : String) -> Cookie? {
+  let parts = split_str(header, ";")
+  guard parts.length() > 0 else { return None }
+  guard parts[0].split_once("=") is Some((raw_name, raw_value)) else {
+    return None
+  }
+  let name = trim_str(raw_name.to_owned())
+  let value_encoded = trim_str(raw_value.to_owned())
+  if name == "" || !name.iter().all(is_cookie_name_char) {
+    return None
+  }
+  let mut domain : String? = None
+  let mut expires : Int64? = None
+  let mut max_age : @Concurrent.Duration? = None
+  let mut path : String? = None
+  let mut priority : CookiePriority? = None
+  let mut http_only = false
+  let mut secure = false
+  let mut partitioned = false
+  let mut same_site : SameSite? = None
+  let mut has_option = false
+  for i = 1; i < parts.length(); i = i + 1 {
+    let (key, value) = match parts[i].split_once("=") {
+      Some((k, v)) =>
+        (trim_str(k.to_owned()).to_lower(), trim_str(v.to_owned()))
+      None => (trim_str(parts[i]).to_lower(), "")
+    }
+    match key {
+      "domain" => {
+        let stripped = match value.strip_prefix(".") {
+          Some(rest) => rest.to_owned().to_lower()
+          None => value.to_lower()
+        }
+        if stripped != "" {
+          domain = Some(stripped)
+          has_option = true
+        }
+      }
+      "expires" =>
+        if http_date_to_millis(value) is Some(ms) {
+          expires = Some(ms)
+          has_option = true
+        }
+      "max-age" => {
+        let (negative, digits) = match value.strip_prefix("-") {
+          Some(rest) => (true, rest.to_owned())
+          None => (false, value)
+        }
+        if parse_digits(digits) is Some(seconds) {
+          max_age = Some(
+            @Concurrent.Duration::seconds(if negative { 0L } else { seconds }),
+          )
+          has_option = true
+        }
+      }
+      "path" =>
+        if value.has_prefix("/") {
+          path = Some(value)
+          has_option = true
+        }
+      "priority" =>
+        match value.to_lower() {
+          "low" => {
+            priority = Some(Low)
+            has_option = true
+          }
+          "medium" => {
+            priority = Some(Medium)
+            has_option = true
+          }
+          "high" => {
+            priority = Some(High)
+            has_option = true
+          }
+          _ => ()
+        }
+      "httponly" => {
+        http_only = true
+        has_option = true
+      }
+      "secure" => {
+        secure = true
+        has_option = true
+      }
+      "partitioned" => {
+        partitioned = true
+        has_option = true
+      }
+      "samesite" =>
+        match value.to_lower() {
+          "lax" => {
+            same_site = Some(Lax)
+            has_option = true
+          }
+          "strict" => {
+            same_site = Some(Strict)
+            has_option = true
+          }
+          "none" => {
+            same_site = Some(NoRestriction)
+            has_option = true
+          }
+          _ => ()
+        }
+      _ => ()
+    }
+  }
+  let options : CookieOptions? = if has_option {
+    Some({
+      domain,
+      expires,
+      max_age,
+      path,
+      priority,
+      http_only,
+      secure,
+      partitioned,
+      same_site,
+      host_only: false,
+    })
+  } else {
+    None
+  }
+  Some({
+    name,
+    value: percent_decode_or_self(value_encoded),
+    value_encoded,
+    options,
+  })
+}
+
+///|
+/// An immutable set of cookies keyed by name (Effect Cookies).
+#derive(Eq, @debug.Debug)
+pub struct Cookies {
+  priv cookies : Array[Cookie]
+}
+
+///|
+/// No cookies.
+pub fn Cookies::empty() -> Cookies {
+  { cookies: [], }
+}
+
+///|
+/// Cookies from a list; a later cookie replaces an earlier one of the same name.
+#alias(from_iterable)
+pub fn Cookies::from_array(cookies : ArrayView[Cookie]) -> Cookies {
+  let mut out = Cookies::empty()
+  for c in cookies {
+    out = out.set_cookie(c)
+  }
+  out
+}
+
+///|
+/// Cookies from name/value pairs without attributes.
+#alias(from_readonly_record)
+pub fn Cookies::from_record(
+  pairs : ArrayView[(String, String)],
+) -> Cookies raise CookiesError {
+  Cookies::empty().set_all(pairs)
+}
+
+///|
+/// Parse Set-Cookie header values; invalid entries are skipped.
+pub fn Cookies::from_set_cookie(headers : ArrayView[String]) -> Cookies {
+  let mut out = Cookies::empty()
+  for h in headers {
+    if Cookie::parse_set_cookie(h) is Some(c) {
+      out = out.set_cookie(c)
+    }
+  }
+  out
+}
+
+///|
+/// Whether there are no cookies.
+pub fn Cookies::is_empty(self : Cookies) -> Bool {
+  self.cookies.is_empty()
+}
+
+///|
+/// Number of cookies.
+pub fn Cookies::size(self : Cookies) -> Int32 {
+  self.cookies.length()
+}
+
+///|
+/// The cookies in insertion order.
+pub fn Cookies::to_array(self : Cookies) -> Array[Cookie] {
+  self.cookies.copy()
+}
+
+///|
+/// Cookie stored under name.
+pub fn Cookies::get(self : Cookies, name : String) -> Cookie? {
+  for c in self.cookies {
+    if c.name == name {
+      return Some(c)
+    }
+  }
+  None
+}
+
+///|
+/// Decoded value of the cookie stored under name.
+pub fn Cookies::get_value(self : Cookies, name : String) -> String? {
+  match self.get(name) {
+    Some(c) => Some(c.value)
+    None => None
+  }
+}
+
+///|
+/// Add or replace a cookie.
+pub fn Cookies::set_cookie(self : Cookies, cookie : Cookie) -> Cookies {
+  let cookies = self.cookies.copy()
+  for i = 0; i < cookies.length(); i = i + 1 {
+    if cookies[i].name == cookie.name {
+      cookies[i] = cookie
+      return { cookies, }
+    }
+  }
+  cookies.push(cookie)
+  { cookies, }
+}
+
+///|
+/// Add or replace several cookies.
+pub fn Cookies::set_all_cookie(
+  self : Cookies,
+  cookies : ArrayView[Cookie],
+) -> Cookies {
+  let mut out = self
+  for c in cookies {
+    out = out.set_cookie(c)
+  }
+  out
+}
+
+///|
+/// Build and add (or replace) a cookie; raises like Cookie::make.
+pub fn Cookies::set(
+  self : Cookies,
+  name : String,
+  value : String,
+  options? : CookieOptions,
+) -> Cookies raise CookiesError {
+  self.set_cookie(Cookie::make(name, value, options?))
+}
+
+///|
+/// Build and add several cookies sharing the same options.
+pub fn Cookies::set_all(
+  self : Cookies,
+  pairs : ArrayView[(String, String)],
+  options? : CookieOptions,
+) -> Cookies raise CookiesError {
+  let mut out = self
+  for p in pairs {
+    out = out.set(p.0, p.1, options?)
+  }
+  out
+}
+
+///|
+/// Right-biased merge.
+pub fn Cookies::merge(self : Cookies, other : Cookies) -> Cookies {
+  self.set_all_cookie(other.cookies[:])
+}
+
+///|
+/// Remove the cookie stored under name.
+pub fn Cookies::remove(self : Cookies, name : String) -> Cookies {
+  { cookies: self.cookies.filter(c => c.name != name), }
+}
+
+///|
+/// Add a cookie that makes clients delete name: empty value, Max-Age=0 and an
+/// Expires date in the past. Domain/path/security attributes of options are
+/// kept so the deletion matches the original cookie.
+pub fn Cookies::expire_cookie(
+  self : Cookies,
+  name : String,
+  options? : CookieOptions,
+) -> Cookies raise CookiesError {
+  let base = match options {
+    Some(o) => o
+    None => CookieOptions::new()
+  }
+  self.set(name, "", options={
+    ..base,
+    max_age: Some(@Concurrent.Duration::zero()),
+    expires: Some(0L),
+  })
+}
+
+///|
+/// Cookie request header value ("a=1; b=2").
+#alias(to_request_cookie_header)
+pub fn Cookies::to_cookie_header(self : Cookies) -> String {
+  self.cookies.map(c => "\{c.name}=\{c.value_encoded}").join("; ")
+}
+
+///|
+/// Name to decoded value.
+pub fn Cookies::to_record(self : Cookies) -> Map[String, String] {
+  let out : Map[String, String] = Map([])
+  for c in self.cookies {
+    out[c.name] = c.value
+  }
+  out
+}
+
+///|
+/// One Set-Cookie header value per cookie. Raises `CookiesError` if any
+/// cookie fails attribute/name/value validation.
+pub fn Cookies::to_set_cookie_headers(
+  self : Cookies,
+) -> Array[String] raise CookiesError {
+  let out : Array[String] = []
+  for c in self.cookies {
+    out.push(c.serialize())
+  }
+  out
+}
+
+///|
+/// Parse a Cookie request header into name to value. The first occurrence of
+/// a name wins, quoted values are unquoted only when both leading and trailing
+/// quotes match, and percent-escapes are decoded when well formed.
+pub fn Cookies::parse_header(header : String) -> Map[String, String] {
+  let out : Map[String, String] = Map([])
+  for part in split_str(header, ";") {
+    guard part.split_once("=") is Some((k, v)) else { continue }
+    let key = trim_str(k.to_owned())
+    if out.contains(key) {
+      continue
+    }
+    let mut value = trim_str(v.to_owned())
+    if value.has_prefix("\"") && value.has_suffix("\"") && value.length() >= 2 {
+      value = trim_str(sub(value, 1, value.length() - 1))
+    }
+    out[key] = percent_decode_or_self(value)
+  }
+  out
+}
+
+///|
+fn cookie_default_path(pathname : String) -> String {
+  if !pathname.has_prefix("/") {
+    return "/"
+  }
+  let chars = pathname.to_array()
+  let mut last_slash = -1
+  for i = 0; i < chars.length(); i = i + 1 {
+    if chars[i] == '/' {
+      last_slash = i
+    }
+  }
+  if last_slash <= 0 {
+    "/"
+  } else {
+    slice_chars(chars, 0, last_slash)
+  }
+}
+
+///|
+fn cookie_is_ip_host(host : String) -> Bool {
+  if host.contains(":") {
+    return true
+  }
+  let parts = split_str(host, ".")
+  if parts.length() != 4 {
+    return false
+  }
+  for p in parts {
+    match parse_digits(p) {
+      Some(n) if n >= 0L && n <= 255L => ()
+      _ => return false
+    }
+  }
+  true
+}
+
+///|
+fn cookie_domain_matches(host : String, domain : String) -> Bool {
+  let h = host.to_lower()
+  let d = domain.to_lower()
+  if h == d {
+    return true
+  }
+  if cookie_is_ip_host(h) || !d.contains(".") {
+    return false
+  }
+  h.has_suffix(".\{d}")
+}
+
+///|
+/// Merge cookies set by `url` into an array of client cookies, returning a new
+/// array (Effect Cookies.mergeIntoArray). Handles RFC 6265 host-only scoping,
+/// domain matching, default path derivation, Max-Age/Expires expiry resolution,
+/// in-place replacement by `(name, domain, path)`, and removal of expired cookies.
+pub fn Cookies::merge_into_array(
+  existing : ArrayView[Cookie],
+  url : String,
+  cookies : Cookies,
+  now_ms : Int64,
+) -> Array[Cookie] {
+  let parsed = Url::from_string(url) catch { _ => return existing.to_owned() }
+  let host = parsed.hostname.to_lower()
+  if host == "" {
+    return existing.to_owned()
+  }
+  let default_path = cookie_default_path(parsed.pathname)
+  let out = existing.to_owned()
+  for incoming in cookies.cookies {
+    let base_opts = match incoming.options {
+      Some(o) => o
+      None => CookieOptions::new()
+    }
+    let (domain, host_only) = match base_opts.domain {
+      None => (Some(host), true)
+      Some(raw_domain) => {
+        let d = match raw_domain.strip_prefix(".") {
+          Some(rest) => rest.to_owned().to_lower()
+          None => raw_domain.to_lower()
+        }
+        if !cookie_domain_matches(host, d) {
+          continue
+        }
+        (Some(d), false)
+      }
+    }
+    let path = match base_opts.path {
+      Some(p) if p.has_prefix("/") => Some(p)
+      _ => Some(default_path)
+    }
+    let expires : Int64? = match base_opts.max_age {
+      Some(d) =>
+        match d.to_millis() {
+          Some(ms) => Some(now_ms + ms)
+          None => None
+        }
+      None => base_opts.expires
+    }
+    let expired = match expires {
+      Some(exp) => exp <= now_ms
+      None => false
+    }
+    let normalized : Cookie = {
+      ..incoming,
+      options: Some({
+        ..base_opts,
+        domain,
+        path,
+        expires,
+        max_age: None,
+        host_only,
+      }),
+    }
+    let mut found_idx = -1
+    for i = 0; i < out.length(); i = i + 1 {
+      let cur = out[i]
+      let cur_domain = match cur.options {
+        Some(o) => o.domain
+        None => None
+      }
+      let cur_path = match cur.options {
+        Some(o) => o.path
+        None => None
+      }
+      if cur.name == normalized.name && cur_domain == domain && cur_path == path {
+        found_idx = i
+        break
+      }
+    }
+    if expired {
+      if found_idx >= 0 {
+        ignore(out.remove(found_idx))
+      }
+    } else if found_idx >= 0 {
+      out[found_idx] = normalized
+    } else {
+      out.push(normalized)
+    }
+  }
+  out
+}

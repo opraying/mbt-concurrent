@@ -33,6 +33,41 @@ pub fn[A] Combiner::combine_all_non_empty(
 }
 
 ///|
+/// Swap the argument order: `flip(c).combine(a, b) == c.combine(b, a)`.
+pub fn[A] Combiner::flip(self : Combiner[A]) -> Combiner[A] {
+  let f = self.combine_fn
+  { combine_fn: (a, b) => f(b, a), }
+}
+
+///|
+/// `Combiner` that ignores both arguments and always returns `value`.
+pub fn[A] Combiner::constant(value : A) -> Combiner[A] {
+  { combine_fn: (_a, _b) => value, }
+}
+
+///|
+/// Insert `middle` between the two values being combined:
+/// `combine(a, b)` becomes `self.combine(a, self.combine(middle, b))`.
+pub fn[A] Combiner::intercalate(self : Combiner[A], middle : A) -> Combiner[A] {
+  let f = self.combine_fn
+  { combine_fn: (a, b) => f(a, f(middle, b)), }
+}
+
+///|
+/// `Combiner` keeping the smaller value under `order` (Effect's `Combiner.min(order)`);
+/// the right value when they compare equal.
+pub fn[A] Combiner::min_by(order : Order[A]) -> Combiner[A] {
+  { combine_fn: (a, b) => if order.compare(a, b) < 0 { a } else { b }, }
+}
+
+///|
+/// `Combiner` keeping the larger value under `order` (Effect's `Combiner.max(order)`);
+/// the right value when they compare equal.
+pub fn[A] Combiner::max_by(order : Order[A]) -> Combiner[A] {
+  { combine_fn: (a, b) => if order.compare(a, b) > 0 { a } else { b }, }
+}
+
+///|
 /// `Combiner` summing `Int32` values.
 pub fn Combiner::sum_int() -> Combiner[Int32] {
   Combiner::make((a, b) => a + b)
@@ -137,6 +172,20 @@ pub fn[A] Reducer::combine_all(self : Reducer[A], items : ArrayView[A]) -> A {
     acc = (self.combine_fn)(acc, item)
   }
   acc
+}
+
+///|
+/// Swap the argument order of `combine`, keeping the same initial value.
+/// `combine_all` of the result therefore folds each new item onto the left.
+pub fn[A] Reducer::flip(self : Reducer[A]) -> Reducer[A] {
+  let f = self.combine_fn
+  { initial_val: self.initial_val, combine_fn: (a, b) => f(b, a), }
+}
+
+///|
+/// Forget the initial value, viewing this reducer as a plain `Combiner[A]`.
+pub fn[A] Reducer::to_combiner(self : Reducer[A]) -> Combiner[A] {
+  { combine_fn: self.combine_fn, }
 }
 
 ///|

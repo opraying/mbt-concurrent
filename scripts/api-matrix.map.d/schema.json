@@ -1,0 +1,128 @@
+{
+  "modules": {
+    "Brand": {
+      "targets": [
+        "Schema.Brand",
+        "Schema.BrandError"
+      ]
+    },
+    "Schema": {
+      "targets": [
+        "Schema.Schema",
+        "Schema.*",
+        "Schema.Check",
+        "Schema.Field",
+        "Schema.Fields",
+        "Async.SchemaTask"
+      ],
+      "na": [
+        "decodePromise",
+        "decodeUnknownPromise",
+        "encodePromise",
+        "encodeUnknownPromise",
+        "instanceOf",
+        "isSchemaError",
+        "isStringSymbol",
+        "makeClassTrusted",
+        "mutable",
+        "mutableKey",
+        "readonlyKey",
+        "revealBottom",
+        "revealCodec",
+        "toRepresentation",
+        "toStandardJSONSchemaV1",
+        "toStandardSchemaV1"
+      ]
+    },
+    "SchemaIssue": {
+      "targets": [
+        "Schema.Issue",
+        "Schema.SchemaError",
+        "Schema.PathSegment"
+      ],
+      "na": [
+        "isIssue"
+      ]
+    },
+    "SchemaParser": {
+      "targets": [
+        "Schema.Schema",
+        "Async.SchemaTask"
+      ],
+      "na": [
+        "decodePromise",
+        "decodeUnknownPromise",
+        "encodePromise",
+        "encodeUnknownPromise",
+        "makeClassSync"
+      ]
+    },
+    "SchemaTransformation": {
+      "targets": [
+        "Schema.Transformation",
+        "Schema.Schema",
+        "Async.SchemaTask"
+      ],
+      "na": [
+        "isTransformation"
+      ]
+    },
+    "SchemaGetter": {
+      "targets": [
+        "Schema.Getter",
+        "Schema.Schema",
+        "Async.SchemaTask"
+      ],
+      "na": []
+    },
+    "JsonSchema": {
+      "targets": [
+        "Schema.JsonSchemaDocument",
+        "Schema.JsonSchemaMultiDocument",
+        "Schema.Schema",
+        "Schema.*"
+      ]
+    },
+    "testing/TestSchema": {
+      "targets": [
+        "Schema.TestSchema"
+      ]
+    },
+    "Arbitrary": {
+      "targets": [
+        "Testing.Gen",
+        "Schema.Schema"
+      ],
+      "na": [
+        "checkEffect",
+        "formatCheckFailure",
+        "isArbitrary"
+      ]
+    },
+    "SchemaAST": {
+      "skip": "internal AST; opraying/concurrent/Schema keeps AST private and exports Draft 2020-12 JSON Schema directly"
+    },
+    "SchemaRepresentation": {
+      "skip": "internal serializable schema IR; out of scope for pure-sync Schema v1"
+    }
+  },
+  "aliases": {
+    "Schema.optionalKey": "@Schema.Field::optional",
+    "Schema.requiredKey": "@Schema.Field::required",
+    "Schema.tag": "@Schema.Field::tag",
+    "Schema.toFormatter": "@Schema.Issue::format",
+    "Schema.withDecodingDefaultKey": "@Schema.Field::with_default",
+    "SchemaIssue.makeFormatterStandardSchemaV1": "@Schema.Issue::flatten",
+    "SchemaParser.asOption": "@Schema.Schema::decode_unknown_option",
+    "SchemaParser.run": "@Schema.Schema::decode_unknown",
+    "SchemaTransformation.optionFromUndefinedOr": "@Schema.Schema::nullable",
+    "SchemaTransformation.stringFromBase64String": "@Schema.Schema::string_from_base64",
+    "SchemaTransformation.stringFromBase64UrlString": "@Schema.Schema::string_from_base64_url",
+    "SchemaTransformation.stringFromHexString": "@Schema.Schema::string_from_hex",
+    "SchemaTransformation.uint8ArrayFromBase64String": "@Schema.Schema::bytes_from_base64",
+    "Arbitrary.all": "@Testing.Gen::zip",
+    "Arbitrary.array": "@Testing.Gen::array_of",
+    "Arbitrary.sampleEffect": "@Schema.Schema::sample",
+    "Arbitrary.schema": "@Schema.Schema::generate"
+  }
+}

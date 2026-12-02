@@ -43,22 +43,37 @@ pub fn[S] ServiceTag::is_slot_empty(self : ServiceTag[S]) -> Bool {
 }
 
 ///|
+let next_context_cache_id : Ref[UInt64] = { val: 2UL, }
+
+///|
+fn alloc_context_cache_id() -> UInt64 {
+  let id = next_context_cache_id.val
+  next_context_cache_id.val = id + 1UL
+  id
+}
+
+///|
 /// Immutable, type-safe heterogeneous service environment backed by Universal Slot thunks.
 pub struct Context {
   priv entries : Map[UInt64, () -> Unit]
   priv names : Map[UInt64, String]
+  priv cache_root_id : UInt64
 }
 
 ///|
 /// Create an empty `Context` containing no services.
 pub fn Context::empty() -> Context {
-  { entries: Map([]), names: Map([]), }
+  { entries: Map([]), names: Map([]), cache_root_id: 1UL, }
 }
 
 ///|
 /// Create a single-service `Context` containing `(tag, value)`.
 pub fn[S] Context::make(tag : ServiceTag[S], value : S) -> Context {
-  Context::empty().add(tag, value)
+  let entries : Map[UInt64, () -> Unit] = Map([])
+  let names : Map[UInt64, String] = Map([])
+  entries[tag.id] = () => tag.slot.val = Some(value)
+  names[tag.id] = tag.name
+  { entries, names, cache_root_id: alloc_context_cache_id(), }
 }
 
 ///|
@@ -72,12 +87,17 @@ pub fn[S] Context::add(
   let next_names = self.names.copy()
   next_entries[tag.id] = () => tag.slot.val = Some(value)
   next_names[tag.id] = tag.name
-  { entries: next_entries, names: next_names, }
+  {
+    entries: next_entries,
+    names: next_names,
+    cache_root_id: self.cache_root_id,
+  }
 }
 
 ///|
 /// Retrieve the typed service bound to `tag`, or `None` if absent.
 /// Immediately resets `tag.slot.val = None` via `defer` so zero memory is retained in `tag`.
+#alias(get_option)
 pub fn[S] Context::get(self : Context, tag : ServiceTag[S]) -> S? {
   tag.slot.val = None
   defer {
@@ -119,17 +139,31 @@ pub fn[S] Context::remove(self : Context, tag : ServiceTag[S]) -> Context {
   let next_names = self.names.copy()
   next_entries.remove(tag.id)
   next_names.remove(tag.id)
-  { entries: next_entries, names: next_names, }
+  {
+    entries: next_entries,
+    names: next_names,
+    cache_root_id: alloc_context_cache_id(),
+  }
 }
 
 ///|
 /// Merge `self` and `other`, with bindings in `other` overriding bindings in `self`.
 pub fn Context::merge(self : Context, other : Context) -> Context {
+  if self.entries.is_empty() {
+    return other
+  }
+  if other.entries.is_empty() {
+    return self
+  }
   let next_entries = self.entries.copy()
   let next_names = self.names.copy()
   other.entries.each((k, v) => next_entries[k] = v)
   other.names.each((k, v) => next_names[k] = v)
-  { entries: next_entries, names: next_names, }
+  {
+    entries: next_entries,
+    names: next_names,
+    cache_root_id: alloc_context_cache_id(),
+  }
 }
 
 ///|
@@ -176,7 +210,11 @@ pub fn Context::pick(self : Context, tag_ids : ArrayView[UInt64]) -> Context {
       }
     }
   })
-  { entries: next_entries, names: next_names, }
+  {
+    entries: next_entries,
+    names: next_names,
+    cache_root_id: alloc_context_cache_id(),
+  }
 }
 
 ///|
@@ -188,7 +226,11 @@ pub fn Context::omit(self : Context, tag_ids : ArrayView[UInt64]) -> Context {
     next_entries.remove(id)
     next_names.remove(id)
   }
-  { entries: next_entries, names: next_names, }
+  {
+    entries: next_entries,
+    names: next_names,
+    cache_root_id: alloc_context_cache_id(),
+  }
 }
 
 ///|
@@ -200,7 +242,11 @@ pub fn Context::merge_all(contexts : ArrayView[Context]) -> Context {
     ctx.entries.each((k, v) => next_entries[k] = v)
     ctx.names.each((k, v) => next_names[k] = v)
   }
-  { entries: next_entries, names: next_names, }
+  {
+    entries: next_entries,
+    names: next_names,
+    cache_root_id: alloc_context_cache_id(),
+  }
 }
 
 ///|
@@ -214,4 +260,63 @@ pub fn[S] Context::update(
     Some(cur) => self.add(tag, f(cur))
     None => self
   }
+}
+
+///|
+/// Return a new `Context` adding `(tag, v)` when `value` is `Some(v)`, or removing `tag` when `None`.
+pub fn[S] Context::add_or_omit(
+  self : Context,
+  tag : ServiceTag[S],
+  value : S?,
+) -> Context {
+  match value {
+    Some(v) => self.add(tag, v)
+    None => self.remove(tag)
+  }
+}
+
+///|
+/// Return `true` when `self` and `other` share the same underlying cache root identity
+/// (Effect `Context.hasSameCache` parity).
+pub fn Context::has_same_cache(self : Context, other : Context) -> Bool {
+  self.cache_root_id == other.cache_root_id
+}
+
+///|
+/// Retrieve the typed service bound to `tag`, or `None` if absent
+/// (Effect `Context.getOrUndefined` parity).
+pub fn[S] Context::get_or_undefined(self : Context, tag : ServiceTag[S]) -> S? {
+  self.get(tag)
+}
+
+///|
+/// Retrieve the typed service bound to `tag` without throwing, returning `None` if absent
+/// (Effect `Context.getOrUndefinedUnsafe` parity).
+pub fn[S] Context::get_or_undefined_unsafe(
+  self : Context,
+  tag : ServiceTag[S],
+) -> S? {
+  self.get(tag)
+}
+
+///|
+/// Read an `@Async.EnvRef[T]` from `env`, falling back to its default value
+/// (Effect `Context.getReferenceUnsafe` parity).
+pub fn[T] Context::get_reference_unsafe(
+  env : @Async.Env,
+  key : @Async.EnvRef[T],
+) -> T {
+  env.get(key)
+}
+
+///|
+/// Memoize `make_default()` once and return an `@Async.EnvRef[T]` whose default value
+/// is that shared instance across all `@Async.Env` lookups
+/// (Effect `Context.shareDefaultValue` parity).
+pub fn[T] Context::share_default_value(
+  name : String,
+  make_default : () -> T,
+) -> @Async.EnvRef[T] {
+  let shared = make_default()
+  @Async.EnvRef::make(name, shared)
 }

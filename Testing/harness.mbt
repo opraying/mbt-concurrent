@@ -1,6 +1,18 @@
 /// - **Overlay**: raii-async — Deterministic `TestHarness` bundling `TestClock`, `AsyncClock`, `TestConsole`, `InMemoryLogSink`, `Tracer`, `MetricRegistry`, `Random`, and `Env`.
 
 ///|
+/// Built-in `@Layer.ServiceTag[@Concurrent.TestClock]` for providing a virtual `TestClock` through a `Layer`.
+pub let test_clock_tag : @Layer.ServiceTag[@Concurrent.TestClock] = @Layer.ServiceTag::new(
+  "effect/testing/TestClock",
+)
+
+///|
+/// Built-in `@Layer.ServiceTag[@Concurrent.TestConsole]` for providing a captured `TestConsole` through a `Layer`.
+pub let test_console_tag : @Layer.ServiceTag[@Concurrent.TestConsole] = @Layer.ServiceTag::new(
+  "effect/testing/TestConsole",
+)
+
+///|
 /// All-in-one deterministic test harness for concurrency, virtual time, logs, spans, and metrics.
 pub struct TestHarness {
   priv test_clock_ : @Concurrent.TestClock
@@ -96,12 +108,19 @@ pub fn TestHarness::now_ms(self : TestHarness) -> Int64 {
 
 ///|
 /// Advance virtual time by `duration` synchronously, returning the number of fired waiters.
+#alias(adjust)
 pub fn[D : @Concurrent.ToDuration] TestHarness::advance(
   self : TestHarness,
   duration : D,
 ) -> Int32 {
   let ms = duration.to_duration().to_millis().unwrap_or(0L)
   self.test_clock_.adjust(ms)
+}
+
+///|
+/// Jump virtual time forward to `target_ms`, firing all due waiters and returning the fired count.
+pub fn TestHarness::set_time(self : TestHarness, target_ms : Int64) -> Int32 {
+  self.test_clock_.set_time(target_ms)
 }
 
 ///|
@@ -133,4 +152,66 @@ pub async fn[D : @Concurrent.ToDuration] TestHarness::advance_until_idle(
     @async.pause()
   }
   total_fired
+}
+
+///|
+/// Construct a `@Layer.Layer[E]` providing a fresh `@Concurrent.TestClock` (`test_clock_tag`)
+/// and `@Concurrent.TestConsole` (`test_console_tag`) initialized with `start_ms` and `seed`
+/// (Effect `TestClock.layer` parity).
+pub fn[E] TestHarness::layer(
+  start_ms~ : Int64 = 0L,
+  seed~ : UInt64 = 1UL,
+) -> @Layer.Layer[E] {
+  @Layer.Layer::sync_context(() => {
+    let h = TestHarness::make(start_ms~, seed~)
+    @Layer.Context::make(test_clock_tag, h.test_clock_).add(
+      test_console_tag,
+      h.test_console_,
+    )
+  })
+}
+
+///|
+/// Run `f` with this harness's underlying `@Concurrent.TestClock`
+/// (Effect `TestClock.testClockWith` parity).
+pub async fn[A] TestHarness::test_clock_with(
+  self : TestHarness,
+  f : async (@Concurrent.TestClock) -> A,
+) -> A {
+  f(self.test_clock_)
+}
+
+///|
+/// Execute `f` against the live wall-clock `@Async.AsyncClock::live()`, bypassing this
+/// harness's virtual `TestClock` (Effect `TestClock.withLive` parity).
+pub async fn[A] TestHarness::with_live(
+  self : TestHarness,
+  f : async (@Async.AsyncClock) -> A,
+) -> A {
+  ignore(self)
+  f(@Async.AsyncClock::live())
+}
+
+///|
+/// Namespace providing `Layer` and helper combinators for `@Concurrent.TestConsole`
+/// (Effect `TestConsole` layer/helper parity).
+pub(all) struct TestConsoleLayer {}
+
+///|
+/// Construct a `@Layer.Layer[E]` providing a fresh `@Concurrent.TestConsole` under
+/// `test_console_tag` (Effect `TestConsole.layer` parity).
+pub fn[E] TestConsoleLayer::layer(max_lines? : Int32) -> @Layer.Layer[E] {
+  @Layer.Layer::sync(test_console_tag, () => {
+    @Concurrent.TestConsole::make(max_lines?)
+  })
+}
+
+///|
+/// Run `f` with `harness`'s `@Concurrent.TestConsole`
+/// (Effect `TestConsole.testConsoleWith` parity).
+pub async fn[A] TestConsoleLayer::test_console_with(
+  harness : TestHarness,
+  f : async (@Concurrent.TestConsole) -> A,
+) -> A {
+  f(harness.test_console_)
 }

@@ -41,6 +41,7 @@ pub fn[A, E] Stream::from_queue(dequeue : @State.Dequeue[A, E]) -> Stream[A, E] 
 /// Run this `Stream[A, E]` and push all emitted elements into `@State.Enqueue[A, E]`.
 /// When `end_on_complete` is `true` (default), signals `enqueue.end()` on clean
 /// completion and `enqueue.fail_cause(cause)` on halt.
+#alias(run_into_queue)
 pub async fn[A, E] Stream::to_queue(
   self : Stream[A, E],
   enqueue : @State.Enqueue[A, E],
@@ -132,6 +133,7 @@ pub fn[A, E] Stream::from_backpressure_pubsub(
 
 ///|
 /// Run this `Stream[A, E]` and publish every emitted element into `@State.BackpressurePubSub[A]`.
+#alias(run_into_pubsub)
 pub async fn[A, E] Stream::to_pubsub(
   self : Stream[A, E],
   pubsub : @State.BackpressurePubSub[A],
@@ -157,6 +159,259 @@ pub async fn[A, E] Stream::to_pubsub(
           }
         End => return @Concurrent.Outcome::Success(())
         Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Run this `Stream[A, E]` and publish every emitted element into `pubsub`.
+/// When `shutdown_on_end` is `true`, shuts down `pubsub` when the stream completes
+/// or halts (Effect `Stream.runIntoPubSub` parity).
+pub async fn[A, E] Stream::run_into_pub_sub(
+  self : Stream[A, E],
+  pubsub : @State.BackpressurePubSub[A],
+  shutdown_on_end~ : Bool = false,
+) -> @Concurrent.Outcome[Unit, E] noraise {
+  let out = self.to_pubsub(pubsub)
+  if shutdown_on_end {
+    ignore(pubsub.shutdown())
+  }
+  out
+}
+
+///|
+/// Allocate a bounded `@State.BackpressurePubSub[A]` bound to `scope`, fork a
+/// background fiber inside `group` pumping `self` into it, and return the pubsub
+/// handle (Effect `Stream.toPubSub` parity). When `scope` closes, the producer
+/// fiber is interrupted and the pubsub is shut down cleanly.
+pub async fn[A, E] Stream::to_pub_sub_scoped(
+  self : Stream[A, E],
+  scope : @Async.AsyncScope,
+  group : @async.TaskGroup,
+  capacity~ : Int32,
+  shutdown_on_end~ : Bool = false,
+) -> @Concurrent.Outcome[@State.BackpressurePubSub[A], E] noraise {
+  scope
+  .acquire_release(
+    "Stream::to_pub_sub_scoped",
+    () => {
+      let pubsub : @State.BackpressurePubSub[A] = @State.BackpressurePubSub::bounded(
+        capacity,
+      )
+      let fiber = @Async.Fiber::fork(group, () => {
+        @Concurrent.Exit::from_outcome(
+          self.run_into_pub_sub(pubsub, shutdown_on_end~),
+        )
+      })
+      @Concurrent.Outcome::Success((pubsub, fiber))
+    },
+    (pair, _status) => {
+      let (pubsub, fiber) = pair
+      ignore(pubsub.shutdown())
+      ignore(fiber.interrupt())
+      Ok(())
+    },
+  )
+  .map(pair => pair.0)
+}
+
+///|
+/// Observe a `@Stm.TxSubscriptionRef[A]` as a `Stream[A, E]`: subscribes atomically
+/// inside an STM transaction via `sub_ref.changes(tx)`, emits the initial value and
+/// every subsequent committed change, and unsubscribes deterministically when the
+/// stream's scope closes (Effect `TxSubscriptionRef.changesStream` parity).
+pub fn[A, E] Stream::changes_stream(
+  sub_ref : @Stm.TxSubscriptionRef[A],
+  poll_interval? : @Concurrent.Duration,
+  clock? : @Async.AsyncClock,
+) -> Stream[A, E] {
+  Stream::from_pull((scope, _group) => {
+    let sub_opt : Ref[@Stm.TxSubscription[A]?] = { val: None, }
+    let mut sub_attempts = 0
+    while sub_attempts < 64 {
+      match @Stm.run_tx(tx => sub_ref.changes(tx)) {
+        Committed(s) => {
+          sub_opt.val = Some(s)
+          break
+        }
+        Conflict => sub_attempts = sub_attempts + 1
+        _ => break
+      }
+    }
+    let sub = match sub_opt.val {
+      Some(s) => s
+      None =>
+        return Pull::halt(
+          @Concurrent.Cause::die({
+            message: "Stream::changes_stream failed to subscribe to TxSubscriptionRef",
+            location: "Stream::changes_stream",
+          }),
+        )
+    }
+    let closed : Ref[Bool] = { val: false, }
+    let active_cond : Ref[@cond_var.Cond?] = { val: None, }
+    match
+      scope.add_finalizer("Stream::changes_stream", fn(_status) {
+        closed.val = true
+        if active_cond.val is Some(c) {
+          c.broadcast()
+        }
+        let mut tries = 0
+        while tries < 64 {
+          match @Stm.run_tx(tx => sub.unsubscribe(tx)) {
+            Committed(_) => break
+            Conflict => tries = tries + 1
+            _ => break
+          }
+        }
+        Ok(())
+      }) {
+      Ok(_) => ()
+      Err(msg) => {
+        let mut tries = 0
+        while tries < 64 {
+          match @Stm.run_tx(tx => sub.unsubscribe(tx)) {
+            Committed(_) => break
+            Conflict => tries = tries + 1
+            _ => break
+          }
+        }
+        return Pull::halt(@Concurrent.Cause::interrupt(UserRequested(msg)))
+      }
+    }
+    let done : Ref[Bool] = { val: false, }
+    Pull::new(() => {
+      for ;; {
+        if done.val || closed.val {
+          done.val = true
+          return End
+        }
+        if @async.is_being_cancelled() {
+          done.val = true
+          return Halt(
+            @Concurrent.Cause::interrupt(
+              UserRequested("Stream::changes_stream cancelled"),
+            ),
+          )
+        }
+        let (status, watch) = @Stm.run_tx_watch(tx => sub.recv(tx))
+        match status {
+          Committed(Some(v)) => return Emit([v])
+          Committed(None) => {
+            done.val = true
+            return End
+          }
+          Conflict => {
+            let paused = @async.handle_cancellation(() => @async.pause()) catch {
+              _ => None
+            }
+            if paused is None {
+              done.val = true
+              return Halt(
+                @Concurrent.Cause::interrupt(
+                  UserRequested("Stream::changes_stream cancelled"),
+                ),
+              )
+            }
+          }
+          Aborted => {
+            done.val = true
+            return End
+          }
+          Retry =>
+            if watch.is_empty() {
+              match poll_interval {
+                Some(dur) => {
+                  let clk = clock.unwrap_or(@Async.AsyncClock::live())
+                  if !clk.sleep(dur) {
+                    done.val = true
+                    return Halt(
+                      @Concurrent.Cause::interrupt(
+                        UserRequested("Stream::changes_stream cancelled"),
+                      ),
+                    )
+                  }
+                }
+                None => {
+                  done.val = true
+                  return End
+                }
+              }
+            } else {
+              let woken : Ref[Bool] = { val: false, }
+              let cond = @cond_var.Cond()
+              active_cond.val = Some(cond)
+              let unsub_watch = watch.subscribe(() => {
+                woken.val = true
+                cond.broadcast()
+              })
+              let wait_ok = {
+                defer {
+                  unsub_watch()
+                  active_cond.val = None
+                }
+                if woken.val || closed.val {
+                  true
+                } else {
+                  let w = @async.handle_cancellation(() => cond.wait()) catch {
+                    _ => None
+                  }
+                  w is Some(_)
+                }
+              }
+              if !wait_ok {
+                done.val = true
+                return Halt(
+                  @Concurrent.Cause::interrupt(
+                    UserRequested("Stream::changes_stream cancelled"),
+                  ),
+                )
+              }
+            }
+        }
+      }
+    })
+  })
+}
+
+///|
+/// Run this `Stream[A, E]` and publish every emitted chunk into a
+/// `@State.BackpressurePubSub[Take[A, E]]`, publishing `Take::End` on clean
+/// completion or `Take::Halt(cause)` on failure/defect/interruption.
+pub async fn[A, E] Stream::to_pubsub_take(
+  self : Stream[A, E],
+  pubsub : @State.BackpressurePubSub[Take[A, E]],
+) -> @Concurrent.Outcome[Unit, E] noraise {
+  self.with_pull(pull => {
+    for ;; {
+      if @async.is_being_cancelled() {
+        let cause : @Concurrent.Cause[E] = @Concurrent.Cause::interrupt(
+          UserRequested("Stream::to_pubsub_take cancelled"),
+        )
+        ignore(pubsub.publish(Take::Halt(cause)))
+        return @Concurrent.Outcome::from_cause(cause)
+      }
+      match pull.next() {
+        Emit(chunk) =>
+          if !chunk.is_empty() {
+            if !pubsub.publish(Take::Chunk(chunk)) {
+              if @async.is_being_cancelled() {
+                return @Concurrent.Outcome::Interrupted(
+                  UserRequested("Stream::to_pubsub_take publish cancelled"),
+                )
+              }
+              return @Concurrent.Outcome::Success(())
+            }
+          }
+        End => {
+          ignore(pubsub.publish(Take::End))
+          return @Concurrent.Outcome::Success(())
+        }
+        Halt(cause) => {
+          ignore(pubsub.publish(Take::Halt(cause)))
+          return @Concurrent.Outcome::from_cause(cause)
+        }
       }
     }
   })
@@ -412,6 +667,7 @@ pub fn[A, E] Stream::to_channel(
 ///|
 /// Pipe elements of `self` through a transforming `Channel[B, A, E, E, Unit, Unit]`,
 /// returning the resulting downstream `Stream[B, E]`.
+#alias(pipe_through_channel_or_fail)
 pub fn[A, B, E] Stream::pipe_through_channel(
   self : Stream[A, E],
   channel : Channel[B, A, E, E, Unit, Unit],

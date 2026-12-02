@@ -6,13 +6,12 @@ import {
   "moonbitlang/core/debug",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Data",
   "opraying/concurrent/Stm",
 }
 
 supported_targets = "native+wasm+js"
 
 options(
-  "allow-experimental-packages": [
-    "moonbitlang/core/async",
-  ],
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
 )

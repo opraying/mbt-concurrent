@@ -1,0 +1,93 @@
+{
+  "modules": {
+    "persistence/KeyValueStore": {
+      "targets": [
+        "Persistence.KeyValueStore",
+        "Persistence.TypedKeyValueStore",
+        "Platform.*"
+      ],
+      "na": [
+        "layerSql"
+      ]
+    },
+    "persistence/PersistedCache": {
+      "targets": [
+        "Persistence.PersistedCache"
+      ]
+    },
+    "persistence/PersistedQueue": {
+      "targets": [
+        "Persistence.PersistedQueue"
+      ],
+      "na": [
+        "makeStoreRedis",
+        "layerStoreRedis",
+        "makeStoreSql",
+        "layerStoreSql"
+      ]
+    },
+    "persistence/Persistable": {
+      "targets": [
+        "Persistence.Persistable"
+      ],
+      "na": [
+        "symbol"
+      ]
+    },
+    "persistence/Persistence": {
+      "targets": [
+        "Persistence.ResultPersistence",
+        "Persistence.ResultPersistenceStore"
+      ],
+      "na": [
+        "layerBackingSqlMultiTable",
+        "layerBackingSql",
+        "layerBackingRedis",
+        "layerRedis",
+        "layerSqlMultiTable",
+        "layerSql"
+      ]
+    },
+    "persistence/RateLimiter": {
+      "targets": [
+        "Resilience.RateLimiter",
+        "Resilience.KeyedRateLimiter",
+        "Resilience.PersistedRateLimiter",
+        "Resilience.RateLimiterMemoryStore"
+      ],
+      "na": [
+        "makeStoreRedis",
+        "layerStoreRedis",
+        "layerStoreRedisConfig"
+      ]
+    },
+    "persistence/CircuitBreaker": {
+      "targets": [
+        "Resilience.CircuitBreaker",
+        "Resilience.PersistedCircuitBreaker"
+      ],
+      "na": [
+        "layerStoreRedis",
+        "layerStoreRedisConfig"
+      ]
+    },
+    "Request": {
+      "targets": [
+        "Resilience.RequestEntry"
+      ]
+    },
+    "RequestResolver": {
+      "targets": [
+        "Resilience.RequestResolver",
+        "Resilience.*"
+      ]
+    },
+    "ExecutionPlan": {
+      "targets": [
+        "Resilience.ExecutionPlan",
+        "Resilience.PlanStep"
+      ]
+    }
+  },
+  "aliases": {}
+}

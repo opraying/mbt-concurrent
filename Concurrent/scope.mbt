@@ -1,11 +1,16 @@
 /// - **Overlay**: raii-async — Hierarchical `CancelToken`, exit-aware LIFO `Scope` with child `fork`, and sync brackets.
 
 ///|
+let next_cancel_token_id : Ref[UInt64] = { val: 1UL, }
+
+///|
 /// Hierarchical cooperative cancellation token with nested shielding (`protect_from_cancel`).
 /// Cancelling a parent token propagates deterministically to all child tokens.
 pub struct CancelToken {
+  priv id : UInt64
   priv mut cancelled : CancelReason?
   priv mut shielded_depth : Int32
+  priv mut parent : CancelToken?
   priv children : Array[CancelToken]
 }
 
@@ -13,29 +18,85 @@ pub struct CancelToken {
 /// Create a fresh uncancelled `CancelToken`.
 #alias(make)
 pub fn CancelToken::new() -> CancelToken {
-  { cancelled: None, shielded_depth: 0, children: [], }
+  let id = next_cancel_token_id.val
+  next_cancel_token_id.val = id + 1UL
+  { id, cancelled: None, shielded_depth: 0, parent: None, children: [], }
 }
 
 ///|
 /// Create a child `CancelToken` linked to this parent. If the parent is already cancelled,
-/// the child starts cancelled with the same reason.
+/// the child starts cancelled with the same reason without retaining a parent reference.
 pub fn CancelToken::child(self : CancelToken) -> CancelToken {
-  let c : CancelToken = {
-    cancelled: self.cancelled,
-    shielded_depth: 0,
-    children: [],
+  let id = next_cancel_token_id.val
+  next_cancel_token_id.val = id + 1UL
+  match self.cancelled {
+    Some(_) =>
+      {
+        id,
+        cancelled: self.cancelled,
+        shielded_depth: 0,
+        parent: None,
+        children: [],
+      }
+    None => {
+      let c : CancelToken = {
+        id,
+        cancelled: None,
+        shielded_depth: 0,
+        parent: Some(self),
+        children: [],
+      }
+      self.children.push(c)
+      c
+    }
   }
-  self.children.push(c)
-  c
 }
 
 ///|
-/// Cancel this token (if not already cancelled) and propagate the reason to all children.
+fn CancelToken::remove_child(self : CancelToken, child_id : UInt64) -> Unit {
+  let mut idx = -1
+  for i in 0..<self.children.length() {
+    if self.children[i].id == child_id {
+      idx = i
+      break
+    }
+  }
+  if idx >= 0 {
+    ignore(self.children.remove(idx))
+  }
+}
+
+///|
+/// Detach this child token from its parent so completed child operations do not
+/// retain references on a long-lived parent `CancelToken`.
+pub fn CancelToken::detach(self : CancelToken) -> Unit {
+  match self.parent {
+    Some(p) => {
+      p.remove_child(self.id)
+      self.parent = None
+    }
+    None => ()
+  }
+}
+
+///|
+/// Return the number of currently attached child tokens.
+pub fn CancelToken::child_count(self : CancelToken) -> Int32 {
+  self.children.length()
+}
+
+///|
+/// Cancel this token (if not already cancelled), detach it from its parent, and
+/// propagate the reason to all children (detaching them once propagated).
 pub fn CancelToken::cancel(self : CancelToken, reason : CancelReason) -> Unit {
   if self.cancelled is None {
     self.cancelled = Some(reason)
   }
-  for c in self.children {
+  self.detach()
+  let snapshot = self.children.copy()
+  self.children.clear()
+  for c in snapshot {
+    c.parent = None
     c.cancel(reason)
   }
 }
@@ -80,12 +141,18 @@ pub struct ExitFinalizer {
 }
 
 ///|
+priv enum ScopeEntry {
+  Finalizer(ExitFinalizer)
+  Child(Scope)
+}
+
+///|
 /// Exit-aware LIFO resource scope supporting nested child scopes (`Scope::fork`),
-/// closed-scope protection, and cumulative cleanup deadline tracking.
+/// closed-scope protection, `FinalizerStrategy`, and cumulative cleanup deadline tracking.
 pub struct Scope {
   priv id : UInt64
-  priv finalizers : Array[ExitFinalizer]
-  priv children : Array[Scope]
+  priv entries : Array[ScopeEntry]
+  priv strategy : FinalizerStrategy
   priv mut parent : Scope?
   priv mut closed : Bool
   priv mut close_exit : ExitStatus?
@@ -96,20 +163,26 @@ pub struct Scope {
 let next_scope_id : Ref[UInt64] = { val: 1UL, }
 
 ///|
-/// Create a new open synchronous `Scope`.
+/// Create a new open synchronous `Scope` with the given `FinalizerStrategy` (default `Sequential`).
 #alias(make)
-pub fn Scope::new() -> Scope {
+pub fn Scope::new(strategy~ : FinalizerStrategy = Sequential) -> Scope {
   let id = next_scope_id.val
   next_scope_id.val = id + 1UL
   {
     id,
-    finalizers: [],
-    children: [],
+    entries: [],
+    strategy,
     parent: None,
     closed: false,
     close_exit: None,
     late_failures: [],
   }
+}
+
+///|
+/// Return the `FinalizerStrategy` configured for this scope.
+pub fn Scope::strategy(self : Scope) -> FinalizerStrategy {
+  self.strategy
 }
 
 ///|
@@ -128,34 +201,36 @@ pub fn Scope::late_cleanup_failures(self : Scope) -> Array[CleanupFailure] {
 ///|
 /// Fork a child `Scope` whose lifetime is bounded by this parent scope.
 /// Closing the child early detaches it from the parent cleanly; closing the parent
-/// automatically closes any remaining open children in LIFO order before parent finalizers.
+/// automatically closes any remaining open children in unified registration-order LIFO
+/// interleaved with parent finalizers.
 pub fn Scope::fork(self : Scope) -> Result[Scope, String] {
   if self.closed {
     return Err("cannot fork child scope: parent scope already closed")
   }
-  let child = Scope::new()
+  let child = Scope::new(strategy=self.strategy)
   child.parent = Some(self)
-  self.children.push(child)
+  self.entries.push(Child(child))
   Ok(child)
 }
 
 ///|
 fn Scope::detach_child(self : Scope, child_id : UInt64) -> Unit {
   let mut idx = -1
-  for i in 0..<self.children.length() {
-    if self.children[i].id == child_id {
+  for i in 0..<self.entries.length() {
+    if self.entries[i] is Child(c) && c.id == child_id {
       idx = i
       break
     }
   }
   if idx >= 0 {
-    ignore(self.children.remove(idx))
+    ignore(self.entries.remove(idx))
   }
 }
 
 ///|
 /// Register an exit-aware finalizer on this scope. If the scope is already closed,
 /// executes the finalizer immediately and records any failure in `late_cleanup_failures`.
+#alias(add_finalizer_exit)
 pub fn Scope::add_finalizer(
   self : Scope,
   resource : String,
@@ -186,7 +261,7 @@ pub fn Scope::add_finalizer_checked(
       }
     }
   }
-  self.finalizers.push({ resource, release, })
+  self.entries.push(Finalizer({ resource, release, }))
   Ok(())
 }
 
@@ -207,7 +282,9 @@ pub fn[R, E] Scope::try_acquire_release(
   }
   match acquire() {
     Ok(r) => {
-      self.finalizers.push({ resource, release: exit => release(r, exit), })
+      self.entries.push(
+        Finalizer({ resource, release: exit => release(r, exit), }),
+      )
       Success(r)
     }
     Err(e) => Failure(e)
@@ -233,11 +310,27 @@ pub fn[R, E] Scope::acquire_release(
 }
 
 ///|
-/// Close this scope and any open child scopes sequentially in strict LIFO order,
-/// protected from cancellation via `token` and enforcing a cumulative cleanup budget
-/// measured against `clock`.
+/// Close this scope and any open child scopes in unified registration-order LIFO,
+/// protected from cancellation via `token`, honoring this scope's `FinalizerStrategy`
+/// (`Sequential` enforces a cumulative budget across entries; `Parallel` runs every
+/// entry without skipping siblings and checks per-entry budget against `clock`).
+#alias(close)
 pub fn Scope::close_sequential(
   self : Scope,
+  exit : ExitStatus,
+  token : CancelToken,
+  clock : Clock,
+  cleanup_budget_ms : Int64,
+) -> Array[CleanupFailure] {
+  self.close_with_strategy(self.strategy, exit, token, clock, cleanup_budget_ms)
+}
+
+///|
+/// Close this scope using an explicit `FinalizerStrategy`, overriding the scope's
+/// default strategy for this close pass.
+pub fn Scope::close_with_strategy(
+  self : Scope,
+  strategy : FinalizerStrategy,
   exit : ExitStatus,
   token : CancelToken,
   clock : Clock,
@@ -258,59 +351,106 @@ pub fn Scope::close_sequential(
   let failures : Array[CleanupFailure] = []
   let start_ms = clock.now_ms()
   token.protect_from_cancel(() => {
-    // Close open child scopes first in reverse (LIFO) order.
-    let children_snapshot = self.children.copy()
-    self.children.clear()
-    let mut ci = children_snapshot.length()
-    while ci > 0 {
-      ci = ci - 1
-      let elapsed = clock.now_ms() - start_ms
-      let remaining = if cleanup_budget_ms <= 0L {
-        0L
-      } else if elapsed >= cleanup_budget_ms {
-        1L
-      } else {
-        cleanup_budget_ms - elapsed
-      }
-      let child_failures = children_snapshot[ci].close_sequential(
-        exit, token, clock, remaining,
-      )
-      for cf in child_failures {
-        failures.push(cf)
-      }
-    }
-    // Run own finalizers in strict reverse (LIFO) order.
-    let mut i = self.finalizers.length()
-    while i > 0 {
-      i = i - 1
-      let fin = self.finalizers[i]
-      let before_elapsed = clock.now_ms() - start_ms
-      if cleanup_budget_ms > 0L && before_elapsed >= cleanup_budget_ms {
-        failures.push({
-          resource: fin.resource,
-          message: "cleanup skipped: cumulative budget \{cleanup_budget_ms}ms exceeded",
-          timed_out: true,
-        })
-        continue
-      }
-      let res = (fin.release)(exit)
-      let after_elapsed = clock.now_ms() - start_ms
-      match res {
-        Ok(_) =>
-          if cleanup_budget_ms > 0L && after_elapsed > cleanup_budget_ms {
-            failures.push({
-              resource: fin.resource,
-              message: "cleanup overran budget (\{after_elapsed}ms > \{cleanup_budget_ms}ms)",
-              timed_out: true,
-            })
+    let entries_snapshot = self.entries.copy()
+    self.entries.clear()
+    match strategy {
+      Sequential => {
+        let mut i = entries_snapshot.length()
+        while i > 0 {
+          i = i - 1
+          match entries_snapshot[i] {
+            Child(child) => {
+              let elapsed = clock.now_ms() - start_ms
+              let remaining = if cleanup_budget_ms <= 0L {
+                0L
+              } else if elapsed >= cleanup_budget_ms {
+                1L
+              } else {
+                cleanup_budget_ms - elapsed
+              }
+              let child_failures = child.close_sequential(
+                exit, token, clock, remaining,
+              )
+              for cf in child_failures {
+                failures.push(cf)
+              }
+            }
+            Finalizer(fin) => {
+              let before_elapsed = clock.now_ms() - start_ms
+              if cleanup_budget_ms > 0L && before_elapsed >= cleanup_budget_ms {
+                failures.push({
+                  resource: fin.resource,
+                  message: "cleanup skipped: cumulative budget \{cleanup_budget_ms}ms exceeded",
+                  timed_out: true,
+                })
+                continue
+              }
+              let res = (fin.release)(exit)
+              let after_elapsed = clock.now_ms() - start_ms
+              match res {
+                Ok(_) =>
+                  if cleanup_budget_ms > 0L && after_elapsed > cleanup_budget_ms {
+                    failures.push({
+                      resource: fin.resource,
+                      message: "cleanup overran budget (\{after_elapsed}ms > \{cleanup_budget_ms}ms)",
+                      timed_out: true,
+                    })
+                  }
+                Err(msg) =>
+                  failures.push({
+                    resource: fin.resource,
+                    message: msg,
+                    timed_out: cleanup_budget_ms > 0L &&
+                    after_elapsed > cleanup_budget_ms,
+                  })
+              }
+            }
           }
-        Err(msg) =>
-          failures.push({
-            resource: fin.resource,
-            message: msg,
-            timed_out: cleanup_budget_ms > 0L &&
-            after_elapsed > cleanup_budget_ms,
-          })
+        }
+      }
+      Parallel => {
+        // In synchronous Parallel mode, every registered entry executes without
+        // sibling-skipping; each entry is evaluated against its own per-entry budget.
+        let mut i = entries_snapshot.length()
+        while i > 0 {
+          i = i - 1
+          match entries_snapshot[i] {
+            Child(child) => {
+              let child_failures = child.close_with_strategy(
+                Parallel,
+                exit,
+                token,
+                clock,
+                cleanup_budget_ms,
+              )
+              for cf in child_failures {
+                failures.push(cf)
+              }
+            }
+            Finalizer(fin) => {
+              let entry_start = clock.now_ms()
+              let res = (fin.release)(exit)
+              let entry_elapsed = clock.now_ms() - entry_start
+              match res {
+                Ok(_) =>
+                  if cleanup_budget_ms > 0L && entry_elapsed > cleanup_budget_ms {
+                    failures.push({
+                      resource: fin.resource,
+                      message: "cleanup overran budget (\{entry_elapsed}ms > \{cleanup_budget_ms}ms)",
+                      timed_out: true,
+                    })
+                  }
+                Err(msg) =>
+                  failures.push({
+                    resource: fin.resource,
+                    message: msg,
+                    timed_out: cleanup_budget_ms > 0L &&
+                    entry_elapsed > cleanup_budget_ms,
+                  })
+              }
+            }
+          }
+        }
       }
     }
   })

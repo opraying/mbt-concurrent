@@ -212,6 +212,7 @@ pub fn[A, E] Stream::chunks(self : Stream[A, E]) -> Stream[Array[A], E] {
 ///|
 /// Flatten a `Stream[Array[A], E]` into a `Stream[A, E]` by emitting each non-empty
 /// inner array as a chunk.
+#alias(flatten_array)
 pub fn[A, E] Stream::flatten_chunks(self : Stream[Array[A], E]) -> Stream[A, E] {
   Stream::from_pull((scope, group) => {
     let up = self.to_pull(scope, group)
@@ -243,6 +244,7 @@ pub fn[A, E] Stream::flatten_chunks(self : Stream[Array[A], E]) -> Stream[A, E] 
 ///|
 /// Flatten a `Stream[Iter[A], E]` lazily into a `Stream[A, E]`, pulling from each
 /// inner iterator without eagerly materializing all iterators at once.
+#alias(flatten_iterable)
 pub fn[A, E] Stream::flatten_iter(self : Stream[Iter[A], E]) -> Stream[A, E] {
   Stream::from_pull((scope, group) => {
     let up = self.to_pull(scope, group)
@@ -1326,6 +1328,7 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::timeout_fail(
 ///|
 /// Switch to `fallback` if no chunk arrives from `self` within `duration`,
 /// immediately cancelling and finalizing the timed-out primary upstream.
+#alias(timeout_or_else)
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::timeout_to(
   self : Stream[A, E],
   duration : D,
@@ -1757,6 +1760,7 @@ pub fn[A, E] Stream::tap_error(
 ///|
 /// Selectively recover from typed domain failures where `recover(e)` returns
 /// `Some(fallback)`, propagating unmatched failures, defects, and interruptions unchanged.
+#alias(catch_filter)
 pub fn[A, E] Stream::catch_some(
   self : Stream[A, E],
   recover : (E) -> Stream[A, E]?,
@@ -2014,11 +2018,11 @@ pub fn[A, B, E] Stream::transduce(
         }
         Emit(_) => ()
       }
-      let consumed_any : Ref[Bool] = { val: false, }
+      let pulled_count : Ref[Int32] = { val: 0, }
       let step_pull : Pull[A, E] = Pull::new(() => {
         for ;; {
           if pending.pop_front() is Some(x) {
-            consumed_any.val = true
+            pulled_count.val = pulled_count.val + 1
             return Emit([x])
           }
           match pending_halt.val {
@@ -2058,8 +2062,13 @@ pub fn[A, B, E] Stream::transduce(
       let out = (sink.consume_fn)(step_pull, child_scope)
       ignore(child_scope.close_sequential(out.exit_status(), 5000))
       match out {
-        Success(b) => {
-          if !consumed_any.val {
+        Success((b, leftover)) => {
+          let mut i = leftover.length() - 1
+          while i >= 0 {
+            pending.push_front(leftover[i])
+            i = i - 1
+          }
+          if pulled_count.val <= leftover.length() {
             done.val = true
           }
           Emit([b])
@@ -2226,7 +2235,7 @@ pub fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(
           return Halt(@Concurrent.Cause::interrupt(UserRequested(msg)))
         }
       }
-      let out = (sink.consume_fn)(win_pull, child_scope)
+      let out = sink.run_discard_leftover(win_pull, child_scope)
       ignore(child_scope.close_sequential(out.exit_status(), 5000))
       match out {
         Success(b) => {

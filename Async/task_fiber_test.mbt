@@ -1200,7 +1200,7 @@ async test "FiberHandle/FiberMap only_if_missing, keys, run_task, and FiberSet::
     let r1 = t1.wait() catch { _ => @Concurrent.Outcome::Failure("wait-err") }
     let r2 = t2.wait() catch { _ => @Concurrent.Outcome::Failure("wait-err") }
     assert_eq(r1, @Concurrent.Outcome::Success(1))
-    assert_eq(r2, @Concurrent.Outcome::Success(1))
+    assert_true(r2 is Interrupted(_))
     assert_true(!second_started.val)
     assert_true(handle.await_idle())
 
@@ -1226,12 +1226,8 @@ async test "FiberHandle/FiberMap only_if_missing, keys, run_task, and FiberSet::
       },
       @Concurrent.Outcome::Success(11),
     )
-    assert_eq(
-      mt2.wait() catch {
-        _ => @Concurrent.Outcome::Failure("err")
-      },
-      @Concurrent.Outcome::Success(11),
-    )
+    let mr2 = mt2.wait() catch { _ => @Concurrent.Outcome::Failure("err") }
+    assert_true(mr2 is Interrupted(_))
     assert_true(!map_second_started.val)
     assert_true(fmap.await_empty())
 

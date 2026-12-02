@@ -23,16 +23,20 @@ pub impl Show for PoolStats with fn output(self, logger) {
 pub extend PoolStats with Show::{output}
 
 ///|
-priv struct PoolIdleEntry[A] {
+priv struct PoolItem[A] {
+  id : UInt64
   item : A
-  idle_since_ms : Int64
+  mut active_leases : Int32
+  mut reservations : Int32
+  mut invalidated : Bool
+  mut idle_since_ms : Int64
 }
 
 ///|
 priv struct PoolLease[A] {
   id : UInt64
-  item : A
-  mut invalidated : Bool
+  entry : PoolItem[A]
+  mut reserved_by_lease : Bool
 }
 
 ///|
@@ -93,12 +97,14 @@ fn is_front_uncancelled_pool_waiter(
 pub struct AsyncPool[A, E] {
   priv min_size : Int32
   priv max_size : Int32
+  priv concurrency : Int32
   priv idle_ttl_ms : Int64
   priv target_utilization : Double
   priv acquire : async () -> @Concurrent.Outcome[A, E]
   priv destroy : async (A) -> Unit
   priv clock : @Concurrent.Clock?
-  priv idle : @deque.Deque[PoolIdleEntry[A]]
+  priv idle : @deque.Deque[PoolItem[A]]
+  priv shared : Array[PoolItem[A]]
   priv active_leases : Array[PoolLease[A]]
   priv pending_destroy : Array[A]
   priv waiters : @deque.Deque[PoolWaiter]
@@ -107,6 +113,32 @@ pub struct AsyncPool[A, E] {
   priv mut total_created : Int32
   priv mut total_destroyed : Int32
   priv mut closed : Bool
+  priv strategy : PoolStrategy[A]?
+}
+
+///|
+/// Custom pool lifecycle strategy for `AsyncPool::make_with_strategy`:
+/// `on_acquire` observes each checked-out item, `on_release` decides whether a returned
+/// item is reusable (`false` destroys it), and `should_reap` decides whether an idle item
+/// of age `idle_ms` should be reaped during `AsyncPool::reap_idle`.
+pub struct PoolStrategy[A] {
+  priv on_acquire_fn : ((A) -> Unit)?
+  priv on_release_fn : ((A) -> Bool)?
+  priv should_reap_fn : ((A, Int64) -> Bool)?
+}
+
+///|
+/// Construct a `PoolStrategy[A]` from optional lifecycle hooks.
+pub fn[A] PoolStrategy::make(
+  on_acquire? : (A) -> Unit,
+  on_release? : (A) -> Bool,
+  should_reap? : (A, Int64) -> Bool,
+) -> PoolStrategy[A] {
+  {
+    on_acquire_fn: on_acquire,
+    on_release_fn: on_release,
+    should_reap_fn: should_reap,
+  }
 }
 
 ///|
@@ -114,11 +146,10 @@ pub struct AsyncPool[A, E] {
 pub type Pool[A, E] = AsyncPool[A, E]
 
 ///|
-/// Create a new elastic `AsyncPool[A, E]`.
-/// `max_size` is clamped to `>= 1`, `min_size` to `0..max_size`, `idle_ttl_ms` to `>= 0`,
-/// and `target_utilization` to `0.0..1.0` (`0.0` disables utilization-based idle retention).
-/// Pass `clock` for deterministic time testing; otherwise `@async.now()` is used.
-#alias(make)
+/// Create a new elastic `AsyncPool[A, E]` synchronously (without eager preallocation).
+/// `max_size` is clamped to `>= 1`, `min_size` to `0..max_size`, `concurrency` to `>= 1`,
+/// `idle_ttl_ms` to `>= 0`, and `target_utilization` to `0.0..1.0` (`0.0` disables
+/// utilization-based idle retention). Pass `clock` for deterministic time testing.
 pub fn[A, E] AsyncPool::new(
   max_size~ : Int32,
   acquire~ : async () -> @Concurrent.Outcome[A, E],
@@ -126,6 +157,7 @@ pub fn[A, E] AsyncPool::new(
   min_size~ : Int32 = 0,
   idle_ttl_ms~ : Int64 = 0L,
   target_utilization~ : Double = 0.0,
+  concurrency~ : Int32 = 1,
   clock~ : @Concurrent.Clock? = None,
 ) -> AsyncPool[A, E] {
   let max_s = if max_size < 1 { 1 } else { max_size }
@@ -136,6 +168,7 @@ pub fn[A, E] AsyncPool::new(
   } else {
     min_size
   }
+  let conc = if concurrency < 1 { 1 } else { concurrency }
   let ttl = if idle_ttl_ms < 0L { 0L } else { idle_ttl_ms }
   let tu = if target_utilization <= 0.0 ||
     target_utilization != target_utilization {
@@ -148,12 +181,14 @@ pub fn[A, E] AsyncPool::new(
   {
     min_size: min_s,
     max_size: max_s,
+    concurrency: conc,
     idle_ttl_ms: ttl,
     target_utilization: tu,
     acquire,
     destroy,
     clock,
     idle: @deque.Deque([]),
+    shared: [],
     active_leases: [],
     pending_destroy: [],
     waiters: @deque.Deque([]),
@@ -162,23 +197,139 @@ pub fn[A, E] AsyncPool::new(
     total_created: 0,
     total_destroyed: 0,
     closed: false,
+    strategy: None,
   }
 }
 
 ///|
+/// Eagerly preallocate idle items up to `min_size`, returning the number of items created.
+/// Stops early if the pool shuts down or `acquire` returns a non-success outcome.
+pub async fn[A, E] AsyncPool::preallocate(
+  self : AsyncPool[A, E],
+) -> Int32 noraise {
+  let mut created = 0
+  while !self.closed && self.total_live() < self.min_size {
+    if @async.is_being_cancelled() {
+      break
+    }
+    self.creating = self.creating + 1
+    let mut creating_held = true
+    defer (if creating_held {
+      creating_held = false
+      self.creating = self.creating - 1
+      self.wake_waiters()
+    })
+    let acquired : @Concurrent.Outcome[A, E] = @async.protect_from_cancel(() => {
+      (self.acquire)()
+    }) catch {
+      err =>
+        @Concurrent.Outcome::Defect({
+          message: "async pool preallocate raised: \{@debug.to_string(err)}",
+          location: "AsyncPool::preallocate",
+        })
+    }
+    creating_held = false
+    self.creating = self.creating - 1
+    match acquired {
+      Success(item) => {
+        self.total_created = self.total_created + 1
+        if self.closed {
+          self.wake_waiters()
+          self.destroy_protected(item)
+          break
+        }
+        let entry : PoolItem[A] = {
+          id: next_pool_id(),
+          item,
+          active_leases: 0,
+          reservations: 0,
+          invalidated: false,
+          idle_since_ms: self.now_ms(),
+        }
+        self.idle.push_back(entry)
+        created = created + 1
+        self.wake_waiters()
+      }
+      _ => {
+        self.wake_waiters()
+        break
+      }
+    }
+  }
+  created
+}
+
+///|
+/// Create a new elastic `AsyncPool[A, E]` and eagerly preallocate `min_size` idle items
+/// (Effect `Pool.make` parity).
+pub async fn[A, E] AsyncPool::make(
+  max_size~ : Int32,
+  acquire~ : async () -> @Concurrent.Outcome[A, E],
+  destroy~ : async (A) -> Unit,
+  min_size~ : Int32 = 0,
+  idle_ttl_ms~ : Int64 = 0L,
+  target_utilization~ : Double = 0.0,
+  concurrency~ : Int32 = 1,
+  clock~ : @Concurrent.Clock? = None,
+) -> AsyncPool[A, E] noraise {
+  let pool = AsyncPool::new(
+    max_size~,
+    acquire~,
+    destroy~,
+    min_size~,
+    idle_ttl_ms~,
+    target_utilization~,
+    concurrency~,
+    clock~,
+  )
+  ignore(pool.preallocate())
+  pool
+}
+
+///|
+/// Create a new elastic `AsyncPool[A, E]` governed by a custom `PoolStrategy[A]`
+/// (Effect `Pool.makeWithStrategy` parity).
+pub fn[A, E] AsyncPool::make_with_strategy(
+  max_size~ : Int32,
+  acquire~ : async () -> @Concurrent.Outcome[A, E],
+  destroy~ : async (A) -> Unit,
+  strategy~ : PoolStrategy[A],
+  min_size~ : Int32 = 0,
+  idle_ttl_ms~ : Int64 = 0L,
+  target_utilization~ : Double = 0.0,
+  concurrency~ : Int32 = 1,
+  clock~ : @Concurrent.Clock? = None,
+) -> AsyncPool[A, E] {
+  let base = AsyncPool::new(
+    max_size~,
+    acquire~,
+    destroy~,
+    min_size~,
+    idle_ttl_ms~,
+    target_utilization~,
+    concurrency~,
+    clock~,
+  )
+  { ..base, strategy: Some(strategy), }
+}
+
+///|
 /// Create a new elastic `AsyncPool[A, E]` using a `@Concurrent.Duration` `idle_ttl`
-/// instead of raw milliseconds.
+/// instead of raw milliseconds, eagerly preallocating `min_size` idle items
+/// (Effect `Pool.makeWithTTL` parity).
 /// `None`, `Duration::zero()`, or `Duration::infinity()` disables idle TTL reaping;
 /// positive finite durations round sub-millisecond values up to at least `1ms`.
-pub fn[A, E] AsyncPool::make_duration(
+#alias(make_with_ttl)
+pub async fn[A, E] AsyncPool::make_duration(
   max_size~ : Int32,
   acquire~ : async () -> @Concurrent.Outcome[A, E],
   destroy~ : async (A) -> Unit,
   min_size~ : Int32 = 0,
   idle_ttl? : @Concurrent.Duration,
   target_utilization~ : Double = 0.0,
+  concurrency~ : Int32 = 1,
   clock~ : @Concurrent.Clock? = None,
-) -> AsyncPool[A, E] {
+) -> AsyncPool[A, E] noraise {
   let idle_ttl_ms : Int64 = match idle_ttl {
     None => 0L
     Some(d) =>
@@ -187,13 +338,14 @@ pub fn[A, E] AsyncPool::make_duration(
         Some(ns) => if ns <= 0L { 0L } else { (ns - 1L) / 1_000_000L + 1L }
       }
   }
-  AsyncPool::new(
+  AsyncPool::make(
     max_size~,
     acquire~,
     destroy~,
     min_size~,
     idle_ttl_ms~,
     target_utilization~,
+    concurrency~,
     clock~,
   )
 }
@@ -208,7 +360,26 @@ fn[A, E] AsyncPool::now_ms(self : AsyncPool[A, E]) -> Int64 {
 
 ///|
 fn[A, E] AsyncPool::total_live(self : AsyncPool[A, E]) -> Int32 {
-  self.in_use + self.creating + self.idle.length()
+  self.shared.length() + self.creating + self.idle.length()
+}
+
+///|
+fn[A, E] AsyncPool::available_checkout_slots(self : AsyncPool[A, E]) -> Int32 {
+  let mut slots = self.idle.length() * self.concurrency
+  if self.concurrency > 1 {
+    for entry in self.shared {
+      if !entry.invalidated &&
+        entry.reservations == 0 &&
+        entry.active_leases < self.concurrency {
+        slots = slots + (self.concurrency - entry.active_leases)
+      }
+    }
+  }
+  let can_create = self.max_size - self.total_live()
+  if can_create > 0 {
+    slots = slots + can_create * self.concurrency
+  }
+  slots
 }
 
 ///|
@@ -222,7 +393,7 @@ fn[A, E] AsyncPool::wake_waiters(self : AsyncPool[A, E]) -> Unit {
     }
     return
   }
-  let mut slots = self.max_size - self.in_use - self.creating
+  let mut slots = self.available_checkout_slots()
   if slots <= 0 {
     return
   }
@@ -251,14 +422,57 @@ async fn[A, E] AsyncPool::destroy_protected(
 }
 
 ///|
-fn[A, E] AsyncPool::checkout_item(
+fn[A, E] AsyncPool::remove_shared_entry(
   self : AsyncPool[A, E],
-  item : A,
+  entry_id : UInt64,
+) -> Bool {
+  for i in 0..<self.shared.length() {
+    if self.shared[i].id == entry_id {
+      ignore(self.shared.remove(i))
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn[A, E] AsyncPool::checkout_entry(
+  self : AsyncPool[A, E],
+  entry : PoolItem[A],
+  already_shared : Bool,
 ) -> PoolLease[A] {
-  let lease : PoolLease[A] = { id: next_pool_id(), item, invalidated: false, }
+  entry.active_leases = entry.active_leases + 1
+  if !already_shared {
+    self.shared.push(entry)
+  }
+  let lease : PoolLease[A] = {
+    id: next_pool_id(),
+    entry,
+    reserved_by_lease: false,
+  }
   self.in_use = self.in_use + 1
   self.active_leases.push(lease)
+  if self.strategy is Some(strat) && strat.on_acquire_fn is Some(f) {
+    f(entry.item)
+  }
   lease
+}
+
+///|
+fn[A, E] AsyncPool::try_checkout_shared(
+  self : AsyncPool[A, E],
+) -> PoolLease[A]? {
+  if self.concurrency <= 1 {
+    return None
+  }
+  for entry in self.shared {
+    if !entry.invalidated &&
+      entry.reservations == 0 &&
+      entry.active_leases < self.concurrency {
+      return Some(self.checkout_entry(entry, true))
+    }
+  }
+  None
 }
 
 ///|
@@ -275,6 +489,21 @@ fn[A, E] AsyncPool::detach_lease(
 }
 
 ///|
+fn[A, E] AsyncPool::strategy_allows_reuse(
+  self : AsyncPool[A, E],
+  item : A,
+) -> Bool {
+  match self.strategy {
+    Some(strat) =>
+      match strat.on_release_fn {
+        Some(f) => f(item)
+        None => true
+      }
+    None => true
+  }
+}
+
+///|
 fn[A, E] AsyncPool::release_lease_sync(
   self : AsyncPool[A, E],
   lease_id : UInt64,
@@ -286,10 +515,24 @@ fn[A, E] AsyncPool::release_lease_sync(
       if self.in_use > 0 {
         self.in_use = self.in_use - 1
       }
-      if !self.closed && !lease.invalidated && !force_invalidate {
-        self.idle.push_back({ item: lease.item, idle_since_ms: self.now_ms(), })
-      } else {
-        self.pending_destroy.push(lease.item)
+      let entry = lease.entry
+      if lease.reserved_by_lease && entry.reservations > 0 {
+        entry.reservations = entry.reservations - 1
+      }
+      if entry.active_leases > 0 {
+        entry.active_leases = entry.active_leases - 1
+      }
+      if force_invalidate || !self.strategy_allows_reuse(entry.item) {
+        entry.invalidated = true
+      }
+      if entry.active_leases <= 0 && entry.reservations <= 0 {
+        ignore(self.remove_shared_entry(entry.id))
+        if !self.closed && !entry.invalidated {
+          entry.idle_since_ms = self.now_ms()
+          self.idle.push_back(entry)
+        } else {
+          self.pending_destroy.push(entry.item)
+        }
       }
       self.wake_waiters()
     }
@@ -308,12 +551,28 @@ async fn[A, E] AsyncPool::release_lease(
       if self.in_use > 0 {
         self.in_use = self.in_use - 1
       }
-      if !self.closed && !lease.invalidated && !force_invalidate {
-        self.idle.push_back({ item: lease.item, idle_since_ms: self.now_ms(), })
-        self.wake_waiters()
+      let entry = lease.entry
+      if lease.reserved_by_lease && entry.reservations > 0 {
+        entry.reservations = entry.reservations - 1
+      }
+      if entry.active_leases > 0 {
+        entry.active_leases = entry.active_leases - 1
+      }
+      if force_invalidate || !self.strategy_allows_reuse(entry.item) {
+        entry.invalidated = true
+      }
+      if entry.active_leases <= 0 && entry.reservations <= 0 {
+        ignore(self.remove_shared_entry(entry.id))
+        if !self.closed && !entry.invalidated {
+          entry.idle_since_ms = self.now_ms()
+          self.idle.push_back(entry)
+          self.wake_waiters()
+        } else {
+          self.wake_waiters()
+          self.destroy_protected(entry.item)
+        }
       } else {
         self.wake_waiters()
-        self.destroy_protected(lease.item)
       }
     }
   }
@@ -349,14 +608,26 @@ async fn[A, E] AsyncPool::create_and_checkout(
         self.destroy_protected(item)
         return @Concurrent.Outcome::Interrupted(Shutdown("async pool shutdown"))
       }
+      let entry : PoolItem[A] = {
+        id: next_pool_id(),
+        item,
+        active_leases: 0,
+        reservations: 0,
+        invalidated: false,
+        idle_since_ms: self.now_ms(),
+      }
       if @async.is_being_cancelled() {
-        self.idle.push_back({ item, idle_since_ms: self.now_ms(), })
+        self.idle.push_back(entry)
         self.wake_waiters()
         return @Concurrent.Outcome::Interrupted(
           UserRequested("async pool acquire cancelled"),
         )
       }
-      @Concurrent.Outcome::Success(self.checkout_item(item))
+      let lease = self.checkout_entry(entry, false)
+      if self.concurrency > 1 {
+        self.wake_waiters()
+      }
+      @Concurrent.Outcome::Success(lease)
     }
     Failure(e) => {
       self.wake_waiters()
@@ -382,7 +653,9 @@ async fn[A, E] AsyncPool::create_and_checkout(
 }
 
 ///|
-async fn[A, E] AsyncPool::pop_fresh_idle(self : AsyncPool[A, E]) -> A? noraise {
+async fn[A, E] AsyncPool::pop_fresh_idle(
+  self : AsyncPool[A, E],
+) -> PoolItem[A]? noraise {
   let now = self.now_ms()
   while self.idle.pop_front() is Some(entry) {
     let expired = self.idle_ttl_ms > 0L &&
@@ -391,7 +664,7 @@ async fn[A, E] AsyncPool::pop_fresh_idle(self : AsyncPool[A, E]) -> A? noraise {
     if expired {
       self.destroy_protected(entry.item)
     } else {
-      return Some(entry.item)
+      return Some(entry)
     }
   }
   None
@@ -411,22 +684,30 @@ async fn[A, E] AsyncPool::acquire_lease(
   }
   // Fast path when no waiters are ahead of us.
   if self.waiters.is_empty() {
+    if self.try_checkout_shared() is Some(lease) {
+      return @Concurrent.Outcome::Success(lease)
+    }
     match self.pop_fresh_idle() {
-      Some(item) => {
+      Some(entry) => {
         if self.closed {
-          self.destroy_protected(item)
+          self.destroy_protected(entry.item)
           return @Concurrent.Outcome::Interrupted(
             Shutdown("async pool shutdown"),
           )
         }
         if @async.is_being_cancelled() {
-          self.idle.push_back({ item, idle_since_ms: self.now_ms(), })
+          entry.idle_since_ms = self.now_ms()
+          self.idle.push_back(entry)
           self.wake_waiters()
           return @Concurrent.Outcome::Interrupted(
             UserRequested("async pool acquire cancelled"),
           )
         }
-        return @Concurrent.Outcome::Success(self.checkout_item(item))
+        let lease = self.checkout_entry(entry, false)
+        if self.concurrency > 1 {
+          self.wake_waiters()
+        }
+        return @Concurrent.Outcome::Success(lease)
       }
       None => ()
     }
@@ -465,10 +746,13 @@ async fn[A, E] AsyncPool::acquire_lease(
         )
       }
       if is_front_uncancelled_pool_waiter(self.waiters, wid) {
+        if self.try_checkout_shared() is Some(lease) {
+          break Some(@Concurrent.Outcome::Success(lease))
+        }
         match self.pop_fresh_idle() {
-          Some(item) => {
+          Some(entry) => {
             if self.closed {
-              self.destroy_protected(item)
+              self.destroy_protected(entry.item)
               break Some(
                 @Concurrent.Outcome::Interrupted(
                   Shutdown("async pool shutdown"),
@@ -476,7 +760,8 @@ async fn[A, E] AsyncPool::acquire_lease(
               )
             }
             if @async.is_being_cancelled() {
-              self.idle.push_back({ item, idle_since_ms: self.now_ms(), })
+              entry.idle_since_ms = self.now_ms()
+              self.idle.push_back(entry)
               self.wake_waiters()
               break Some(
                 @Concurrent.Outcome::Interrupted(
@@ -484,7 +769,9 @@ async fn[A, E] AsyncPool::acquire_lease(
                 ),
               )
             }
-            break Some(@Concurrent.Outcome::Success(self.checkout_item(item)))
+            break Some(
+              @Concurrent.Outcome::Success(self.checkout_entry(entry, false)),
+            )
           }
           None => ()
         }
@@ -556,7 +843,7 @@ pub async fn[A, B, E] AsyncPool::with_item(
     self.release_lease_sync(lease.id, force_inv)
   })
   let out : @Concurrent.Outcome[B, E] = match
-    (@async.handle_cancellation(() => body(lease.item)) catch {
+    (@async.handle_cancellation(() => body(lease.entry.item)) catch {
       err =>
         Some(
           @Concurrent.Outcome::Defect({
@@ -586,6 +873,7 @@ pub async fn[A, B, E] AsyncPool::with_item(
 ///|
 /// Acquire a pooled item whose lifetime is bound to `scope`.
 /// Closing `scope` automatically returns (or destroys if invalidated/closed) the item.
+#alias(get)
 pub async fn[A, E] AsyncPool::get_scoped(
   self : AsyncPool[A, E],
   scope : @Async.AsyncScope,
@@ -620,7 +908,7 @@ pub async fn[A, E] AsyncPool::get_scoped(
       self.release_lease(lease.id)
       Ok(())
     }) {
-    Ok(_) => @Concurrent.Outcome::Success(lease.item)
+    Ok(_) => @Concurrent.Outcome::Success(lease.entry.item)
     Err(msg) => {
       @async.protect_from_cancel(() => self.release_lease(lease.id)) catch {
         _ => ()
@@ -640,9 +928,9 @@ pub async fn[A : Eq, E] AsyncPool::invalidate(
   self : AsyncPool[A, E],
   item : A,
 ) -> Bool noraise {
-  for lease in self.active_leases {
-    if lease.item == item && !lease.invalidated {
-      lease.invalidated = true
+  for entry in self.shared {
+    if entry.item == item && !entry.invalidated {
+      entry.invalidated = true
       return true
     }
   }
@@ -663,11 +951,77 @@ pub async fn[A : Eq, E] AsyncPool::invalidate(
 }
 
 ///|
+/// Reserve a currently leased item for exclusive use until its lease closes, taking it out
+/// of shared circulation for pools with `concurrency > 1` (Effect `Pool.reserve` parity).
+/// Returns `true` when `item` matches an active unreserved lease in this pool, or `false`
+/// if not currently leased or already reserved by its lease.
+pub fn[A : Eq, E] AsyncPool::reserve(self : AsyncPool[A, E], item : A) -> Bool {
+  for lease in self.active_leases {
+    if lease.entry.item == item && !lease.reserved_by_lease {
+      lease.reserved_by_lease = true
+      lease.entry.reservations = lease.entry.reservations + 1
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Reserve a currently active pooled item for the lifetime of `scope`, taking it out of
+/// shared circulation until `scope` closes. Supports overlapping reservations on the same
+/// item (the item returns to shared circulation only once all reservations close).
+pub fn[A : Eq, E] AsyncPool::reserve_scoped(
+  self : AsyncPool[A, E],
+  item : A,
+  scope : @Async.AsyncScope,
+) -> Bool {
+  if scope.is_closed() {
+    return false
+  }
+  for entry in self.shared {
+    if entry.item == item && !entry.invalidated {
+      entry.reservations = entry.reservations + 1
+      match
+        scope.add_finalizer("async-pool-reserve", _exit => {
+          if entry.reservations > 0 {
+            entry.reservations = entry.reservations - 1
+          }
+          if entry.active_leases <= 0 && entry.reservations <= 0 {
+            ignore(self.remove_shared_entry(entry.id))
+            if !self.closed && !entry.invalidated {
+              entry.idle_since_ms = self.now_ms()
+              self.idle.push_back(entry)
+              self.wake_waiters()
+            } else {
+              self.wake_waiters()
+              self.destroy_protected(entry.item)
+            }
+          } else {
+            self.wake_waiters()
+          }
+          Ok(())
+        }) {
+        Ok(_) => return true
+        Err(_) => {
+          if entry.reservations > 0 {
+            entry.reservations = entry.reservations - 1
+          }
+          self.wake_waiters()
+          return false
+        }
+      }
+    }
+  }
+  false
+}
+
+///|
 fn[A, E] AsyncPool::min_live_to_retain(self : AsyncPool[A, E]) -> Int32 {
-  if self.target_utilization <= 0.0 || self.in_use <= 0 {
+  let active_items = self.shared.length()
+  if self.target_utilization <= 0.0 || active_items <= 0 {
     return self.min_size
   }
-  let desired_f = (self.in_use.to_double() / self.target_utilization).ceil()
+  let desired_f = (active_items.to_double() / self.target_utilization).ceil()
   let desired = if desired_f >= self.max_size.to_double() {
     self.max_size
   } else {
@@ -683,7 +1037,7 @@ fn[A, E] AsyncPool::min_live_to_retain(self : AsyncPool[A, E]) -> Int32 {
 ///|
 /// Reap idle items that have exceeded `idle_ttl_ms` at timestamp `now_ms`, keeping at least
 /// `min_size` live items (and enough idle headroom to satisfy `target_utilization` when > 0.0).
-/// Returns the number of destroyed items.
+/// Active or reserved shared items are never reaped. Returns the number of destroyed items.
 pub async fn[A, E] AsyncPool::reap_idle(
   self : AsyncPool[A, E],
   now_ms : Int64,
@@ -693,26 +1047,46 @@ pub async fn[A, E] AsyncPool::reap_idle(
     to_destroy.push(item)
   }
   let min_retain = self.min_live_to_retain()
-  if self.idle_ttl_ms > 0L {
-    while self.total_live() > min_retain {
-      match self.idle.front() {
-        Some(entry) =>
-          if now_ms - entry.idle_since_ms >= self.idle_ttl_ms {
-            match self.idle.pop_front() {
-              Some(e) => to_destroy.push(e.item)
-              None => break
-            }
-          } else {
-            break
-          }
-        None => break
+  let custom_reap = match self.strategy {
+    Some(strat) => strat.should_reap_fn
+    None => None
+  }
+  if self.idle_ttl_ms > 0L || custom_reap is Some(_) {
+    let kept : Array[PoolItem[A]] = []
+    while self.idle.pop_front() is Some(entry) {
+      let age = now_ms - entry.idle_since_ms
+      let expired_by_ttl = self.idle_ttl_ms > 0L && age >= self.idle_ttl_ms
+      let expired_by_strat = match custom_reap {
+        Some(f) => f(entry.item, age)
+        None => false
       }
+      let remaining_live = self.shared.length() +
+        self.creating +
+        kept.length() +
+        self.idle.length() +
+        1
+      if remaining_live > min_retain && (expired_by_ttl || expired_by_strat) {
+        to_destroy.push(entry.item)
+      } else {
+        kept.push(entry)
+      }
+    }
+    for entry in kept {
+      self.idle.push_back(entry)
     }
   }
   for item in to_destroy {
     self.destroy_protected(item)
   }
   to_destroy.length()
+}
+
+///|
+/// Reap idle items using the pool's configured clock (or `@async.now()`).
+pub async fn[A, E] AsyncPool::reap_idle_now(
+  self : AsyncPool[A, E],
+) -> Int32 noraise {
+  self.reap_idle(self.now_ms())
 }
 
 ///|
@@ -933,6 +1307,10 @@ fn[K, V, E] Cache::compute_ttl_decision(
   exit : @Concurrent.Exit[V, E],
   key : K,
 ) -> CacheTtlDecision {
+  // Never retain interrupted lookups even when time_to_live > 0.
+  if exit.has_interrupts() {
+    return DoNotCache
+  }
   match self.time_to_live {
     Some(ttl_fn) => {
       let dur = ttl_fn(exit, key)
@@ -1106,6 +1484,9 @@ fn[K : Eq + Hash, V, E] Cache::put_exit_lru(
       self.move_to_head(idx)
     }
     None => {
+      if self.index_by_key.length() >= self.capacity {
+        self.prune_expired()
+      }
       while self.index_by_key.length() >= self.capacity && self.tail >= 0 {
         self.remove_slot(self.tail)
         self.evictions = self.evictions + 1L
@@ -1147,23 +1528,112 @@ pub fn[K : Eq + Hash, V, E] Cache::set(
 }
 
 ///|
-/// Non-blocking cache hit check for `key` that respects TTL and updates LRU recency.
-/// Returns `Some(value)` on a live positive hit, or `None` on miss, expiration, or negative entry.
-pub fn[K : Eq + Hash, V, E] Cache::get_option(
+/// Store an `@Concurrent.Exit[V, E]` (success, typed failure, or defect) directly under
+/// `key`. Interrupted exits are never cached. When `cache_failures` is `true` and no
+/// custom `time_to_live` policy is configured, failures/defects are cached using `ttl_ms`.
+pub fn[K : Eq + Hash, V, E] Cache::set_exit(
   self : Cache[K, V, E],
   key : K,
-) -> V? {
+  exit : @Concurrent.Exit[V, E],
+  cache_failures~ : Bool = false,
+) -> Unit {
+  if exit.has_interrupts() {
+    return
+  }
+  if exit.is_success() || self.time_to_live is Some(_) || !cache_failures {
+    self.put_exit_lru(key, exit)
+    return
+  }
+  let exp : Int64? = if self.ttl_ms <= 0L {
+    None
+  } else {
+    Some(self.now_ms() + self.ttl_ms)
+  }
   match self.index_by_key.get(key) {
-    None => None
+    Some(idx) => {
+      if self.slots[idx] is Some(node) {
+        node.exit = exit
+        node.expires_at = exp
+      }
+      self.move_to_head(idx)
+    }
+    None => {
+      if self.index_by_key.length() >= self.capacity {
+        self.prune_expired()
+      }
+      while self.index_by_key.length() >= self.capacity && self.tail >= 0 {
+        self.remove_slot(self.tail)
+        self.evictions = self.evictions + 1L
+      }
+      let node : CacheLruNode[K, V, E] = {
+        key,
+        exit,
+        expires_at: exp,
+        prev: -1,
+        next: -1,
+      }
+      let idx = self.alloc_slot(node)
+      self.index_by_key[key] = idx
+      self.push_head_slot(idx)
+    }
+  }
+}
+
+///|
+/// Cache hit check for `key` returning the full cached `@Concurrent.Exit[V, E]`
+/// (including negatively cached failures/defects) or awaiting an active in-flight lookup.
+pub async fn[K : Eq + Hash, V, E] Cache::get_exit_option(
+  self : Cache[K, V, E],
+  key : K,
+) -> @Concurrent.Exit[V, E]? noraise {
+  if @async.is_being_cancelled() {
+    return None
+  }
+  match self.index_by_key.get(key) {
+    None => ()
     Some(idx) =>
       match self.slots[idx] {
-        None => None
+        None => ()
         Some(node) =>
           if self.is_expired(node.expires_at, self.now_ms()) {
             self.remove_slot(idx)
-            None
           } else {
-            match node.exit {
+            self.move_to_head(idx)
+            self.hits = self.hits + 1L
+            return Some(node.exit)
+          }
+      }
+  }
+  match self.in_flight.get(key) {
+    Some(flight) => Some(flight.deferred.wait())
+    None => None
+  }
+}
+
+///|
+/// Cache hit check for `key` that respects TTL, updates LRU recency, and awaits any
+/// currently in-flight singleflight lookup for `key` without triggering a new lookup
+/// (Effect `Cache.getOption` / `Cache.getSuccess` parity).
+/// Returns `Some(value)` on a live positive hit or settled in-flight success, or `None`
+/// on miss, expiration, negative entry, or cancellation.
+#alias(get_success)
+pub async fn[K : Eq + Hash, V, E] Cache::get_option(
+  self : Cache[K, V, E],
+  key : K,
+) -> V? noraise {
+  if @async.is_being_cancelled() {
+    return None
+  }
+  match self.index_by_key.get(key) {
+    None => ()
+    Some(idx) =>
+      match self.slots[idx] {
+        None => ()
+        Some(node) =>
+          if self.is_expired(node.expires_at, self.now_ms()) {
+            self.remove_slot(idx)
+          } else {
+            return match node.exit {
               ExitSuccess(v) => {
                 self.move_to_head(idx)
                 self.hits = self.hits + 1L
@@ -1174,10 +1644,19 @@ pub fn[K : Eq + Hash, V, E] Cache::get_option(
           }
       }
   }
+  match self.in_flight.get(key) {
+    Some(flight) =>
+      match flight.deferred.wait() {
+        ExitSuccess(v) => Some(v)
+        ExitFailure(_) => None
+      }
+    None => None
+  }
 }
 
 ///|
 /// Return `true` if `key` is currently cached and has not expired.
+#alias(has)
 pub fn[K : Eq + Hash, V, E] Cache::contains(
   self : Cache[K, V, E],
   key : K,

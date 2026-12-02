@@ -1,0 +1,31 @@
+// Pure-MoonBit Effect-v4 Encoding package: Base64, Base64Url, Hex, Csv, Ndjson,
+// JsonArray, Sse, SchemaBinary, Ini, Jsonc, Json5, Toml, Yaml, Xml, Tar, Zip
+// (zero FFI, native+wasm+js).
+
+import {
+  "moonbitlang/core/archive/zip",
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+import {
+  "moonbitlang/core/async",
+  "opraying/concurrent/Testing",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/archive/zip",
+    "moonbitlang/core/async",
+  ],
+)

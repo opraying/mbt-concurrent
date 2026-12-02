@@ -734,7 +734,7 @@ pub async fn[A, E] PersistedCircuitBreaker::protect_async(
         Closed => Ok(())
         Open(until_ms) =>
           if now < until_ms {
-            Err(CircuitOpen(until_ms))
+            Err(CircuitOpen(until_ms - now))
           } else {
             st.state = HalfOpen(1)
             is_probe = true
@@ -850,4 +850,13 @@ pub async fn[A, E] PersistedCircuitBreaker::protect_async(
         UserRequested("PersistedCircuitBreaker::protect_async cancelled"),
       )
   }
+}
+
+///|
+/// Build a `@Layer.Layer[E]` providing a fresh in-memory `@Persistence.KeyValueStore`
+/// for `PersistedCircuitBreaker` (Effect `PersistedCircuitBreaker.layerStoreMemory` parity).
+pub fn[E] PersistedCircuitBreaker::layer_store_memory(
+  tag? : @Layer.ServiceTag[@Persistence.KeyValueStore],
+) -> @Layer.Layer[E] {
+  @Persistence.KeyValueStore::layer_memory(tag?)
 }

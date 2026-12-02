@@ -1,0 +1,91 @@
+{
+  "modules": {
+    "Effect": {
+      "na": [
+        "promise",
+        "tryPromise",
+        "abortSignal",
+        "effectify",
+        "runForkWith",
+        "runCallbackWith",
+        "runCallback",
+        "runPromise",
+        "runPromiseWith",
+        "runPromiseExit",
+        "runPromiseExitWith",
+        "runSync",
+        "runSyncWith",
+        "runSyncExit",
+        "runSyncExitWith",
+        "undefined",
+        "catchTag",
+        "catchTags",
+        "catchReason",
+        "catchReasons",
+        "unwrapReason",
+        "tapErrorTag",
+        "satisfiesSuccessType",
+        "satisfiesErrorType",
+        "satisfiesServicesType",
+        "requestUnsafe"
+      ]
+    },
+    "Fiber": {
+      "na": []
+    },
+    "FiberHandle": {
+      "na": [
+        "makeRuntimePromise",
+        "runtimePromise"
+      ]
+    },
+    "FiberMap": {
+      "na": [
+        "makeRuntimePromise",
+        "runtimePromise"
+      ]
+    },
+    "FiberSet": {
+      "na": [
+        "makeRuntimePromise",
+        "runtimePromise"
+      ]
+    },
+    "References": {
+      "targets": [
+        "Async.EnvRef",
+        "Async.*"
+      ]
+    },
+    "Scheduler": {
+      "targets": [
+        "Async.Scheduler",
+        "Async.*"
+      ],
+      "na": []
+    }
+  },
+  "aliases": {
+    "Effect.acquireRelease": "@Async.AsyncScope::acquire_release",
+    "Effect.addFinalizer": "@Async.AsyncScope::add_finalizer",
+    "Effect.fromNullishOr": "@Async.Task::from_option",
+    "Effect.catchFilter": "@Async.Task::catch_some",
+    "Effect.clockWith": "@Async.Env::clock",
+    "Effect.tx": "@Async.atomically",
+    "Effect.txRetry": "@Stm.TxJournal::retry_tx",
+    "Effect.schedule": "@Schedule.repeat_task",
+    "Effect.withExecutionPlan": "@Resilience.ExecutionPlan::run",
+    "Effect.request": "@Resilience.RequestResolver::request",
+    "Effect.provideService": "@Async.Env::with_ref",
+    "Effect.updateService": "@Async.Env::update_ref",
+    "Effect.service": "@Async.Env::get",
+    "Effect.fiberId": "@Async.Fiber::id",
+    "Effect.try": "@Async.Task::try_sync",
+    "Effect.catch": "@Async.Task::catch_all",
+    "Deferred.await": "@Async.Deferred::wait",
+    "Fiber.await": "@Async.Fiber::wait",
+    "Latch.await": "@Async.Latch::wait",
+    "Clock.clockWith": "@Async.Env::clock",
+    "Scope.provide": "@Async.AsyncScope::use_"
+  }
+}

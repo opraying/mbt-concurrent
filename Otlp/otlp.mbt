@@ -1,0 +1,347 @@
+/// - **Overlay**: raii-async — Unified OTLP/HTTP observability layers combining logger, metrics, and tracer exporters.
+
+///|
+/// Unified OpenTelemetry Protocol (OTLP) HTTP observability entry point
+/// combining `OtlpLogger`, `OtlpMetrics`, and `OtlpTracer` with a shared
+/// `OtlpFlusher`, `OtlpResource`, and `@Http.HttpClient` (Effect `Otlp`).
+pub(all) struct Otlp {}
+
+///|
+/// Create a combined OTLP layer for logs (`/v1/logs`), metrics (`/v1/metrics`),
+/// and traces (`/v1/traces`) under `base_url`. Requires `@Http.HttpClient` and
+/// `OtlpSerialization` in the input `@Layer.Context` (unless explicitly supplied)
+/// and provides `OtlpLogger::tag()`, `OtlpMetrics::tag()`, `OtlpTracer::tag()`,
+/// and a single shared `OtlpFlusher` under `OtlpFlusher::tag()`
+/// (Effect `Otlp.layer`).
+pub fn[E] Otlp::layer(
+  base_url~ : String,
+  resource? : OtlpResource,
+  service_name? : String,
+  service_version? : String,
+  attributes~ : ArrayView[(String, OtlpAttributeValue)] = [],
+  headers? : @Http.Headers,
+  compression~ : String = "none",
+  max_batch_size~ : Int32 = 1000,
+  max_queue_size? : Int32,
+  concurrency~ : Int32 = 4,
+  on_drop? : (Int32) -> Unit,
+  logger_export_interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    1L,
+  ),
+  logger_exclude_log_spans~ : Bool = false,
+  logger_merge_with_existing~ : Bool = true,
+  metrics_export_interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    10L,
+  ),
+  metrics_temporality~ : AggregationTemporality = Cumulative,
+  tracer_export_interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    5L,
+  ),
+  shutdown_timeout~ : @Concurrent.Duration = @Concurrent.Duration::seconds(3L),
+  retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError],
+  retry_times~ : Int32 = 3,
+  client? : @Http.HttpClient,
+  serialization? : OtlpSerialization,
+  registry? : @Observe.MetricRegistry,
+  tracer? : @Observe.Tracer,
+  clock? : @Async.AsyncClock,
+  group? : @async.TaskGroup,
+  provider? : @Config.ConfigProvider,
+) -> @Layer.Layer[E] {
+  let logs_url = otlp_append_signal_path(base_url, "/v1/logs")
+  let metrics_url = otlp_append_signal_path(base_url, "/v1/metrics")
+  let traces_url = otlp_append_signal_path(base_url, "/v1/traces")
+  let combined : @Layer.Layer[E] = @Layer.Layer::merge_all(
+    [
+      OtlpLogger::layer(
+        url=logs_url,
+        resource?,
+        service_name?,
+        service_version?,
+        attributes~,
+        headers?,
+        compression~,
+        export_interval=logger_export_interval,
+        max_batch_size~,
+        max_queue_size?,
+        concurrency~,
+        on_drop?,
+        shutdown_timeout~,
+        exclude_log_spans=logger_exclude_log_spans,
+        merge_with_existing=logger_merge_with_existing,
+        retry_schedule?,
+        retry_times~,
+        client?,
+        serialization?,
+        clock?,
+        group?,
+        provider?,
+      ),
+      OtlpMetrics::layer(
+        url=metrics_url,
+        resource?,
+        service_name?,
+        service_version?,
+        attributes~,
+        headers?,
+        compression~,
+        export_interval=metrics_export_interval,
+        shutdown_timeout~,
+        temporality=metrics_temporality,
+        retry_schedule?,
+        retry_times~,
+        client?,
+        serialization?,
+        registry?,
+        clock?,
+        group?,
+        provider?,
+      ),
+      OtlpTracer::layer(
+        url=traces_url,
+        resource?,
+        service_name?,
+        service_version?,
+        attributes~,
+        headers?,
+        compression~,
+        export_interval=tracer_export_interval,
+        max_batch_size~,
+        max_queue_size?,
+        concurrency~,
+        on_drop?,
+        shutdown_timeout~,
+        retry_schedule?,
+        retry_times~,
+        client?,
+        serialization?,
+        tracer?,
+        clock?,
+        group?,
+        provider?,
+      ),
+    ][:],
+  )
+  combined.provide_merge(OtlpExporter::layer_flusher())
+}
+
+///|
+/// Create the combined OTLP logs, metrics, and traces layer pre-wired with
+/// OTLP/HTTP JSON serialization (`OtlpSerialization::layer_json()`,
+/// Effect `Otlp.layerJson`).
+pub fn[E] Otlp::layer_json(
+  base_url~ : String,
+  resource? : OtlpResource,
+  service_name? : String,
+  service_version? : String,
+  attributes~ : ArrayView[(String, OtlpAttributeValue)] = [],
+  headers? : @Http.Headers,
+  compression~ : String = "none",
+  max_batch_size~ : Int32 = 1000,
+  max_queue_size? : Int32,
+  concurrency~ : Int32 = 4,
+  on_drop? : (Int32) -> Unit,
+  logger_export_interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    1L,
+  ),
+  logger_exclude_log_spans~ : Bool = false,
+  logger_merge_with_existing~ : Bool = true,
+  metrics_export_interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    10L,
+  ),
+  metrics_temporality~ : AggregationTemporality = Cumulative,
+  tracer_export_interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    5L,
+  ),
+  shutdown_timeout~ : @Concurrent.Duration = @Concurrent.Duration::seconds(3L),
+  retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError],
+  retry_times~ : Int32 = 3,
+  client? : @Http.HttpClient,
+  registry? : @Observe.MetricRegistry,
+  tracer? : @Observe.Tracer,
+  clock? : @Async.AsyncClock,
+  group? : @async.TaskGroup,
+  provider? : @Config.ConfigProvider,
+) -> @Layer.Layer[E] {
+  Otlp::layer(
+    base_url~,
+    resource?,
+    service_name?,
+    service_version?,
+    attributes~,
+    headers?,
+    compression~,
+    max_batch_size~,
+    max_queue_size?,
+    concurrency~,
+    on_drop?,
+    logger_export_interval~,
+    logger_exclude_log_spans~,
+    logger_merge_with_existing~,
+    metrics_export_interval~,
+    metrics_temporality~,
+    tracer_export_interval~,
+    shutdown_timeout~,
+    retry_schedule?,
+    retry_times~,
+    client?,
+    registry?,
+    tracer?,
+    clock?,
+    group?,
+    provider?,
+  ).provide(OtlpSerialization::layer_json())
+}
+
+///|
+/// Create the combined OTLP logs, metrics, and traces layer pre-wired with
+/// OTLP/HTTP Protobuf serialization (`OtlpSerialization::layer_protobuf()`,
+/// Effect `Otlp.layerProtobuf`).
+pub fn[E] Otlp::layer_protobuf(
+  base_url~ : String,
+  resource? : OtlpResource,
+  service_name? : String,
+  service_version? : String,
+  attributes~ : ArrayView[(String, OtlpAttributeValue)] = [],
+  headers? : @Http.Headers,
+  compression~ : String = "none",
+  max_batch_size~ : Int32 = 1000,
+  max_queue_size? : Int32,
+  concurrency~ : Int32 = 4,
+  on_drop? : (Int32) -> Unit,
+  logger_export_interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    1L,
+  ),
+  logger_exclude_log_spans~ : Bool = false,
+  logger_merge_with_existing~ : Bool = true,
+  metrics_export_interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    10L,
+  ),
+  metrics_temporality~ : AggregationTemporality = Cumulative,
+  tracer_export_interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(
+    5L,
+  ),
+  shutdown_timeout~ : @Concurrent.Duration = @Concurrent.Duration::seconds(3L),
+  retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError],
+  retry_times~ : Int32 = 3,
+  client? : @Http.HttpClient,
+  registry? : @Observe.MetricRegistry,
+  tracer? : @Observe.Tracer,
+  clock? : @Async.AsyncClock,
+  group? : @async.TaskGroup,
+  provider? : @Config.ConfigProvider,
+) -> @Layer.Layer[E] {
+  Otlp::layer(
+    base_url~,
+    resource?,
+    service_name?,
+    service_version?,
+    attributes~,
+    headers?,
+    compression~,
+    max_batch_size~,
+    max_queue_size?,
+    concurrency~,
+    on_drop?,
+    logger_export_interval~,
+    logger_exclude_log_spans~,
+    logger_merge_with_existing~,
+    metrics_export_interval~,
+    metrics_temporality~,
+    tracer_export_interval~,
+    shutdown_timeout~,
+    retry_schedule?,
+    retry_times~,
+    client?,
+    registry?,
+    tracer?,
+    clock?,
+    group?,
+    provider?,
+  ).provide(OtlpSerialization::layer_protobuf())
+}
+
+///|
+/// Create a combined OTLP layer for logs, metrics, and traces driven by
+/// OpenTelemetry environment configuration. Provides a shared `OtlpFlusher`
+/// even when all signals are disabled (Effect `Otlp.layerFromConfig`).
+pub fn[E] Otlp::layer_from_config(
+  resource? : OtlpResource,
+  service_name? : String,
+  service_version? : String,
+  attributes~ : ArrayView[(String, OtlpAttributeValue)] = [],
+  headers? : @Http.Headers,
+  compression? : String,
+  concurrency~ : Int32 = 4,
+  on_drop? : (Int32) -> Unit,
+  logger_exclude_log_spans~ : Bool = false,
+  logger_merge_with_existing~ : Bool = true,
+  retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError],
+  retry_times~ : Int32 = 3,
+  client? : @Http.HttpClient,
+  serialization? : OtlpSerialization,
+  registry? : @Observe.MetricRegistry,
+  tracer? : @Observe.Tracer,
+  clock? : @Async.AsyncClock,
+  group? : @async.TaskGroup,
+  provider? : @Config.ConfigProvider,
+) -> @Layer.Layer[E] {
+  let combined : @Layer.Layer[E] = @Layer.Layer::merge_all(
+    [
+      OtlpLogger::layer_from_config(
+        resource?,
+        service_name?,
+        service_version?,
+        attributes~,
+        headers?,
+        compression?,
+        concurrency~,
+        on_drop?,
+        exclude_log_spans=logger_exclude_log_spans,
+        merge_with_existing=logger_merge_with_existing,
+        retry_schedule?,
+        retry_times~,
+        client?,
+        serialization?,
+        clock?,
+        group?,
+        provider?,
+      ),
+      OtlpMetrics::layer_from_config(
+        resource?,
+        service_name?,
+        service_version?,
+        attributes~,
+        headers?,
+        compression?,
+        retry_schedule?,
+        retry_times~,
+        client?,
+        serialization?,
+        registry?,
+        clock?,
+        group?,
+        provider?,
+      ),
+      OtlpTracer::layer_from_config(
+        resource?,
+        service_name?,
+        service_version?,
+        attributes~,
+        headers?,
+        compression?,
+        concurrency~,
+        on_drop?,
+        retry_schedule?,
+        retry_times~,
+        client?,
+        serialization?,
+        tracer?,
+        clock?,
+        group?,
+        provider?,
+      ),
+    ][:],
+  )
+  combined.provide_merge(OtlpExporter::layer_flusher())
+}

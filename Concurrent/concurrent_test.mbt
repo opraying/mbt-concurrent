@@ -80,7 +80,7 @@ test "Scope LIFO finalizers, exit awareness, child fork, and closed-scope safety
     // Close child early: must run immediately and detach from parent.
     let child_errs = child.close_sequential(Succeeded, token, clock, 500L)
     early_closed_ok.val = child_errs.is_empty() && child.is_closed()
-    // Fork a second child left open: must close automatically before parent finalizers.
+    // Fork a second child left open: must close automatically in unified registration-order LIFO.
     let child2 = match scope.fork() {
       Ok(c) => c
       Err(msg) => return @Concurrent.Outcome::Failure(msg)
@@ -101,7 +101,7 @@ test "Scope LIFO finalizers, exit awareness, child fork, and closed-scope safety
   assert_eq(cause.first_failure(), Some("work-failed"))
   assert_eq(cause.all_cleanup_failures().length(), 1)
   assert_eq(log, [
-    "child-early", "child-auto", "outer-2", "outer-1:Failed(\"domain failure\")",
+    "child-early", "outer-2", "child-auto", "outer-1:Failed(\"domain failure\")",
   ])
 }
 
@@ -190,8 +190,8 @@ test "Pool with_resource and RcMap idle TTL eviction" {
 }
 
 ///|
-test "Concurrent SDK version is 0.4.0 and v0.4.0 Duration/Cause helpers work" {
-  assert_eq(@Concurrent.version(), "0.4.0")
+test "Concurrent SDK version is 0.5.0 and Duration/Cause helpers work" {
+  assert_eq(@Concurrent.version(), "0.5.0")
   let d1 = @Concurrent.Duration::millis(2500L)
   let d2 = @Concurrent.Duration::seconds(1L)
   assert_eq(d1.abs_diff(d2), @Concurrent.Duration::millis(1500L))

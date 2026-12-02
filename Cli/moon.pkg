@@ -1,0 +1,26 @@
+// Pure-MoonBit Effect-v4 typed CLI framework (native+wasm+js, zero FFI):
+// CliError, CliConfig, TerminalCapabilities, HelpDoc, CliOutput, Primitive, Param,
+// Flag, GlobalFlag, Argument, CommandSpec, Command, Completions, and interactive Prompt.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Schema",
+}
+
+import {
+  "opraying/concurrent/Testing",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)

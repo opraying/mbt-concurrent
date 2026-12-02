@@ -12,7 +12,5 @@ import {
 supported_targets = "native+wasm+js"
 
 options(
-  "allow-experimental-packages": [
-    "moonbitlang/core/async",
-  ],
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
 )

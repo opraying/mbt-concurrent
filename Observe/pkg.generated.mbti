@@ -2,8 +2,10 @@
 package "opraying/concurrent/Observe"
 
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/builtin",
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
   "moonbitlang/core/ref",
   "opraying/concurrent/Concurrent",
 }
@@ -23,10 +25,29 @@ pub struct Counter {
 }
 pub fn Counter::description(Self) -> String
 pub fn Counter::inc(Self, delta? : Double) -> Unit
+pub fn Counter::is_incremental(Self) -> Bool
 pub fn Counter::labels(Self) -> Array[(String, String)]
+pub fn[In] Counter::map_input(Self, (In) -> Double) -> MetricRecorder[In]
+pub fn Counter::modify(Self, Double) -> Unit
 pub fn Counter::name(Self) -> String
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Counter::tagged(Self, ArrayView[(String, String)]) -> Self
+pub fn Counter::update(Self, Double) -> Unit
 pub fn Counter::value(Self) -> Double
+pub fn Counter::with_constant_input(Self, Double) -> () -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ExternalSpan {
+  trace_id : String
+  span_id : String
+  sampled : Bool
+}
+pub fn ExternalSpan::from_traceparent(StringView) -> Self?
+pub fn ExternalSpan::output(Self, &@builtin.Logger) -> Unit
+pub fn ExternalSpan::to_link(Self, attributes? : ArrayView[(String, String)]) -> SpanLink
+pub fn ExternalSpan::to_traceparent(Self) -> String
+pub impl Show for ExternalSpan
 
 pub struct Frequency {
   // private fields
@@ -36,11 +57,18 @@ pub fn Frequency::description(Self) -> String
 pub fn Frequency::distinct_count(Self) -> Int32
 pub fn Frequency::entries(Self) -> Array[(String, Int64)]
 pub fn Frequency::labels(Self) -> Array[(String, String)]
+pub fn[In] Frequency::map_input(Self, (In) -> String) -> MetricRecorder[In]
 pub fn Frequency::max_distinct_keys(Self) -> Int32
+pub fn Frequency::modify(Self, String) -> Unit
 pub fn Frequency::name(Self) -> String
 pub fn Frequency::other_count(Self) -> Int64
 pub fn Frequency::record(Self, String, count? : Int64) -> Unit
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Frequency::tagged(Self, ArrayView[(String, String)]) -> Self
+pub fn Frequency::update(Self, String) -> Unit
+pub fn Frequency::value(Self) -> MetricSnapshot
+pub fn Frequency::with_constant_input(Self, String) -> () -> Unit
 
 pub struct Gauge {
   // private fields
@@ -49,10 +77,16 @@ pub fn Gauge::dec(Self, delta? : Double) -> Unit
 pub fn Gauge::description(Self) -> String
 pub fn Gauge::inc(Self, delta? : Double) -> Unit
 pub fn Gauge::labels(Self) -> Array[(String, String)]
+pub fn[In] Gauge::map_input(Self, (In) -> Double) -> MetricRecorder[In]
+pub fn Gauge::modify(Self, Double) -> Unit
 pub fn Gauge::name(Self) -> String
 pub fn Gauge::set(Self, Double) -> Unit
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Gauge::tagged(Self, ArrayView[(String, String)]) -> Self
+pub fn Gauge::update(Self, Double) -> Unit
 pub fn Gauge::value(Self) -> Double
+pub fn Gauge::with_constant_input(Self, Double) -> () -> Unit
 
 pub struct Histogram {
   // private fields
@@ -62,12 +96,22 @@ pub fn Histogram::count(Self) -> Int64
 pub fn Histogram::cumulative_buckets(Self) -> Array[(Double, Int64)]
 pub fn Histogram::description(Self) -> String
 pub fn Histogram::labels(Self) -> Array[(String, String)]
+pub fn[In] Histogram::map_input(Self, (In) -> Double) -> MetricRecorder[In]
 pub fn Histogram::max(Self) -> Double?
 pub fn Histogram::min(Self) -> Double?
+pub fn Histogram::modify(Self, Double) -> Unit
 pub fn Histogram::name(Self) -> String
 pub fn Histogram::observe(Self, Double) -> Unit
+pub fn Histogram::observe_duration(Self, @Concurrent.Duration) -> Unit
 pub fn Histogram::sum(Self) -> Double
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Histogram::tagged(Self, ArrayView[(String, String)]) -> Self
+pub async fn[A, E] Histogram::time_async(Self, @Concurrent.Clock, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub fn[A] Histogram::time_sync(Self, @Concurrent.Clock, () -> A raise?) -> A raise?
+pub fn Histogram::update(Self, Double) -> Unit
+pub fn Histogram::value(Self) -> MetricSnapshot
+pub fn Histogram::with_constant_input(Self, Double) -> () -> Unit
 
 pub struct InMemoryLogSink {
   // private fields
@@ -91,6 +135,9 @@ pub fn LogEntry::output(Self, &@builtin.Logger) -> Unit
 pub fn LogEntry::to_console_line(Self) -> String
 pub fn LogEntry::to_json_line(Self) -> String
 pub fn LogEntry::to_logfmt_line(Self) -> String
+pub fn LogEntry::to_pretty_line(Self, colors? : Bool) -> String
+pub fn LogEntry::to_simple_line(Self) -> String
+pub fn LogEntry::to_structured(Self) -> @json.Json
 pub impl Show for LogEntry
 
 #derive(Compare, Eq, @debug.Debug)
@@ -104,48 +151,115 @@ pub(all) enum LogLevel {
   Off
 }
 pub fn LogLevel::as_str(Self) -> String
+#alias(parse)
+pub fn LogLevel::from_string(StringView) -> Self?
 pub fn LogLevel::is_enabled(Self, Self) -> Bool
+pub fn LogLevel::is_greater_than(Self, Self) -> Bool
+pub fn LogLevel::is_greater_than_or_equal_to(Self, Self) -> Bool
+pub fn LogLevel::is_less_than(Self, Self) -> Bool
+pub fn LogLevel::is_less_than_or_equal_to(Self, Self) -> Bool
+#alias(get_ordinal)
 pub fn LogLevel::ordinal(Self) -> Int32
 pub fn LogLevel::output(Self, &@builtin.Logger) -> Unit
+#alias(all_levels)
+pub fn LogLevel::values() -> Array[Self]
 pub impl Show for LogLevel
 
 pub struct Logger {
   // private fields
 }
+#alias(with_batched)
+pub fn Logger::batched((ArrayView[LogEntry]) -> Unit, max_batch_size? : Int32, flush_interval_ms? : Int64, clock? : @Concurrent.Clock, test_clock? : @Concurrent.TestClock, scope? : @Concurrent.Scope, group? : @async.TaskGroup) -> (Self, () -> Unit)
+#alias(zip)
 pub fn Logger::combine(Self, Self) -> Self
 pub fn Logger::console(sink? : (String) -> Unit, clock? : @Concurrent.Clock) -> Self
+pub fn Logger::console_json(sink? : (String) -> Unit, clock? : @Concurrent.Clock) -> Self
+#alias(console_log_fmt)
+pub fn Logger::console_logfmt(sink? : (String) -> Unit, clock? : @Concurrent.Clock) -> Self
+pub fn Logger::console_pretty(sink? : (String) -> Unit, colors? : Bool, clock? : @Concurrent.Clock) -> Self
+pub fn Logger::console_pretty_tty(sink? : (String) -> Unit, colors? : Bool, clock? : @Concurrent.Clock) -> Self
+pub fn Logger::console_structured(sink? : (String) -> Unit, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::debug(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::default_logger(sink? : (String) -> Unit, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::dynamic_min_level(Self, @ref.Ref[LogLevel]) -> Self
 pub fn Logger::error(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
 pub fn Logger::fatal(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+#alias(filter_log_level)
 pub fn Logger::filter_min_level(Self, LogLevel) -> Self
+pub fn Logger::format_json(LogEntry) -> String
+#alias(format_log_fmt)
+pub fn Logger::format_logfmt(LogEntry) -> String
+pub fn Logger::format_pretty(LogEntry, colors? : Bool) -> String
+pub fn Logger::format_simple(LogEntry) -> String
+pub fn Logger::format_structured(LogEntry) -> @json.Json
+pub fn Logger::from_sink((String) -> Unit, format? : (LogEntry) -> String, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::in_memory(max_entries? : Int32, clock? : @Concurrent.Clock) -> (Self, InMemoryLogSink)
 pub fn Logger::info(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
 pub fn Logger::json_lines((String) -> Unit, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::log(Self, LogLevel, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
 pub fn Logger::logfmt((String) -> Unit, clock? : @Concurrent.Clock) -> Self
+pub fn Logger::map(Self, (LogEntry) -> LogEntry) -> Self
+pub fn Logger::map_input(Self, (String) -> String) -> Self
 #alias(make)
 pub fn Logger::new((LogEntry) -> Unit, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::trace(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::tracer_logger(() -> Span?, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::warn(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
 pub fn Logger::with_annotations(Self, ArrayView[(String, String)]) -> Self
+pub fn Logger::with_console_error((LogEntry) -> String, console? : @Concurrent.Console, clock? : @Concurrent.Clock) -> Self
+pub fn Logger::with_console_log((LogEntry) -> String, console? : @Concurrent.Console, clock? : @Concurrent.Clock) -> Self
+pub fn Logger::with_leveled_console((LogEntry) -> String, console? : @Concurrent.Console, clock? : @Concurrent.Clock) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct MetricBoundaries {
+  // private fields
+}
+pub fn MetricBoundaries::exponential(start~ : Double, factor~ : Double, count~ : Int32) -> Self
+pub fn MetricBoundaries::from_array(ArrayView[Double]) -> Self
+pub fn MetricBoundaries::linear(start~ : Double, width~ : Double, count~ : Int32) -> Self
+pub fn MetricBoundaries::output(Self, &@builtin.Logger) -> Unit
+pub fn MetricBoundaries::values(Self) -> Array[Double]
+pub impl Show for MetricBoundaries
+
+pub struct MetricRecorder[In] {
+  // private fields
+}
+pub fn[In, In2] MetricRecorder::map_input(Self[In], (In2) -> In) -> Self[In2]
+#alias(update)
+pub fn[In] MetricRecorder::record(Self[In], In) -> Unit
+pub fn[In] MetricRecorder::with_constant_input(Self[In], In) -> () -> Unit
+
+pub struct MetricRegistration {
+  // private fields
+}
+pub fn MetricRegistration::unregister(Self) -> Bool
 
 pub struct MetricRegistry {
   // private fields
 }
-pub fn MetricRegistry::counter(Self, String, description? : String) -> Counter
-pub fn MetricRegistry::counter_with_labels(Self, String, ArrayView[(String, String)], description? : String) -> Counter
+#alias(boundaries_from_iterable)
+pub fn MetricRegistry::boundaries_from_array(ArrayView[Double]) -> Array[Double]
+pub fn MetricRegistry::counter(Self, String, description? : String, incremental? : Bool) -> Counter
+pub fn MetricRegistry::counter_with_labels(Self, String, ArrayView[(String, String)], description? : String, incremental? : Bool) -> Counter
+pub fn MetricRegistry::dump(Self, prefix? : String) -> String
+pub fn MetricRegistry::exponential_boundaries(start~ : Double, factor~ : Double, count~ : Int32) -> Array[Double]
 pub fn MetricRegistry::frequency(Self, String, max_distinct_keys? : Int32, description? : String) -> Frequency
 pub fn MetricRegistry::frequency_with_labels(Self, String, ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String) -> Frequency
 pub fn MetricRegistry::gauge(Self, String, description? : String) -> Gauge
 pub fn MetricRegistry::gauge_with_labels(Self, String, ArrayView[(String, String)], description? : String) -> Gauge
 pub fn MetricRegistry::histogram(Self, String, ArrayView[Double], description? : String) -> Histogram
 pub fn MetricRegistry::histogram_with_labels(Self, String, ArrayView[Double], ArrayView[(String, String)], description? : String) -> Histogram
+pub fn MetricRegistry::linear_boundaries(start~ : Double, width~ : Double, count~ : Int32) -> Array[Double]
 #alias(make)
 pub fn MetricRegistry::new() -> Self
+pub fn MetricRegistry::register_unsafe(Self, String, () -> MetricSnapshot, labels? : ArrayView[(String, String)]) -> MetricRegistration
+pub fn MetricRegistry::remove(Self, String, labels? : ArrayView[(String, String)]) -> Bool
 pub fn MetricRegistry::snapshot(Self) -> Array[MetricSnapshot]
 pub fn MetricRegistry::summary(Self, String, quantiles? : ArrayView[Double], max_samples? : Int32, description? : String) -> Summary
 pub fn MetricRegistry::summary_with_labels(Self, String, ArrayView[(String, String)], quantiles? : ArrayView[Double], max_samples? : Int32, description? : String) -> Summary
+pub fn MetricRegistry::summary_with_timestamp(Self, String, max_age_ms? : Int64, quantiles? : ArrayView[Double], max_samples? : Int32, clock? : @Concurrent.Clock, description? : String, labels? : ArrayView[(String, String)]) -> Summary
+pub fn MetricRegistry::timer(Self, String, description? : String, labels? : ArrayView[(String, String)]) -> Histogram
+pub fn MetricRegistry::timer_with_boundaries(Self, String, ArrayView[Double], description? : String, labels? : ArrayView[(String, String)]) -> Histogram
 pub fn MetricRegistry::to_otlp_json(Self, service_name? : String) -> String
 pub fn MetricRegistry::to_prometheus_text(Self, prefix? : String) -> String
 
@@ -172,10 +286,12 @@ pub fn Span::kind(Self) -> SpanKind
 pub fn Span::links(Self) -> Array[SpanLink]
 pub fn Span::name(Self) -> String
 pub fn Span::parent_span_id(Self) -> String?
+pub fn Span::sampled(Self) -> Bool
 pub fn Span::set_attribute(Self, String, String) -> Unit
 pub fn Span::snapshot(Self) -> SpanSnapshot
 pub fn Span::span_id(Self) -> String
 pub fn Span::start_ms(Self) -> Int64
+pub fn Span::to_link(Self, attributes? : ArrayView[(String, String)]) -> SpanLink
 pub fn Span::to_traceparent(Self, sampled? : Bool) -> String
 pub fn Span::trace_id(Self) -> String
 
@@ -215,6 +331,7 @@ pub(all) struct SpanSnapshot {
   parent_span_id : String?
   name : String
   kind : SpanKind
+  sampled : Bool
   start_ms : Int64
   end_ms : Int64?
   duration_ms : Int64?
@@ -232,14 +349,22 @@ pub struct Summary {
 pub fn Summary::count(Self) -> Int64
 pub fn Summary::description(Self) -> String
 pub fn Summary::labels(Self) -> Array[(String, String)]
+pub fn[In] Summary::map_input(Self, (In) -> Double) -> MetricRecorder[In]
 pub fn Summary::max(Self) -> Double?
 pub fn Summary::min(Self) -> Double?
+pub fn Summary::modify(Self, Double) -> Unit
 pub fn Summary::name(Self) -> String
 pub fn Summary::observe(Self, Double) -> Unit
+pub fn Summary::observe_at(Self, Double, Int64) -> Unit
 pub fn Summary::quantile(Self, Double) -> Double?
 pub fn Summary::quantiles_snapshot(Self) -> Array[(Double, Double)]
 pub fn Summary::sum(Self) -> Double
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Summary::tagged(Self, ArrayView[(String, String)]) -> Self
+pub fn Summary::update(Self, Double) -> Unit
+pub fn Summary::value(Self) -> MetricSnapshot
+pub fn Summary::with_constant_input(Self, Double) -> () -> Unit
 
 pub struct Tracer {
   // private fields
@@ -247,13 +372,17 @@ pub struct Tracer {
 pub fn Tracer::active_span_count(Self) -> Int32
 pub fn Tracer::clear(Self) -> Unit
 pub fn Tracer::completed_spans(Self) -> Array[SpanSnapshot]
+pub fn Tracer::external_span(trace_id~ : String, span_id~ : String, sampled? : Bool) -> ExternalSpan
+pub fn Tracer::native_tracer(clock? : @Concurrent.Clock, max_completed? : Int32) -> Self
 #alias(make)
 pub fn Tracer::new(clock? : @Concurrent.Clock, max_completed? : Int32) -> Self
 pub fn Tracer::on_span_end(Self, (SpanSnapshot) -> Unit) -> Unit
-pub fn Tracer::start_span(Self, String, parent? : Span, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
+pub fn Tracer::start_child_span(Self, Span, String, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
+pub fn Tracer::start_span(Self, String, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
+pub fn Tracer::start_span_with_external_parent(Self, String, ExternalSpan, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
 pub fn Tracer::to_otlp_json(Self, service_name? : String) -> String
-pub async fn[A, E] Tracer::with_span_async(Self, String, async (Span) -> @Concurrent.Outcome[A, E], parent? : Span, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> @Concurrent.Outcome[A, E] noraise
-pub fn[A] Tracer::with_span_sync(Self, String, (Span) -> A raise?, parent? : Span, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> A raise?
+pub async fn[A, E] Tracer::with_span_async(Self, String, async (Span) -> @Concurrent.Outcome[A, E], parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> @Concurrent.Outcome[A, E] noraise
+pub fn[A] Tracer::with_span_sync(Self, String, (Span) -> A raise?, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> A raise?
 
 // Type aliases
 

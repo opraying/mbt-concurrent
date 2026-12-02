@@ -1,0 +1,75 @@
+{
+  "modules": {
+    "cli/CliError": {
+      "targets": [
+        "Cli.CliError"
+      ]
+    },
+    "cli/CliConfig": {
+      "targets": [
+        "Cli.CliConfig"
+      ]
+    },
+    "cli/TerminalCapabilities": {
+      "targets": [
+        "Cli.TerminalCapabilities"
+      ]
+    },
+    "cli/HelpDoc": {
+      "targets": [
+        "Cli.HelpDoc"
+      ]
+    },
+    "cli/CliOutput": {
+      "targets": [
+        "Cli.CliOutput"
+      ]
+    },
+    "cli/Primitive": {
+      "targets": [
+        "Cli.Primitive"
+      ]
+    },
+    "cli/Param": {
+      "targets": [
+        "Cli.Param"
+      ]
+    },
+    "cli/Flag": {
+      "targets": [
+        "Cli.Flag"
+      ]
+    },
+    "cli/GlobalFlag": {
+      "targets": [
+        "Cli.GlobalFlag"
+      ]
+    },
+    "cli/Argument": {
+      "targets": [
+        "Cli.Argument"
+      ]
+    },
+    "cli/CommandSpec": {
+      "targets": [
+        "Cli.CommandSpec"
+      ]
+    },
+    "cli/Command": {
+      "targets": [
+        "Cli.Command"
+      ]
+    },
+    "cli/Completions": {
+      "targets": [
+        "Cli.Completions"
+      ]
+    },
+    "cli/Prompt": {
+      "targets": [
+        "Cli.Prompt"
+      ]
+    }
+  },
+  "aliases": {}
+}

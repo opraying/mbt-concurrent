@@ -238,7 +238,10 @@ pub struct Dequeue[A, E] {
 }
 
 ///|
-fn[A, E] Queue::make(strategy : QueueStrategy, capacity : Int32) -> Queue[A, E] {
+fn[A, E] Queue::make_internal(
+  strategy : QueueStrategy,
+  capacity : Int32,
+) -> Queue[A, E] {
   let cap = match strategy {
     Unbounded => -1
     _ => if capacity < 0 { 0 } else { capacity }
@@ -259,25 +262,25 @@ fn[A, E] Queue::make(strategy : QueueStrategy, capacity : Int32) -> Queue[A, E] 
 /// Create a bounded `Queue[A, E]` with true async suspending backpressure when full.
 /// A `capacity` of `0` acts as a synchronous rendezvous queue requiring a waiting taker.
 pub fn[A, E] Queue::bounded(capacity : Int32) -> Queue[A, E] {
-  Queue::make(Bounded, capacity)
+  Queue::make_internal(Bounded, capacity)
 }
 
 ///|
 /// Create an unbounded `Queue[A, E]` whose offers never suspend.
 pub fn[A, E] Queue::unbounded() -> Queue[A, E] {
-  Queue::make(Unbounded, -1)
+  Queue::make_internal(Unbounded, -1)
 }
 
 ///|
 /// Create a dropping `Queue[A, E]` that rejects newly offered items when at `capacity`.
 pub fn[A, E] Queue::dropping(capacity : Int32) -> Queue[A, E] {
-  Queue::make(Dropping, capacity)
+  Queue::make_internal(Dropping, capacity)
 }
 
 ///|
 /// Create a sliding `Queue[A, E]` that evicts the oldest buffered item when at `capacity`.
 pub fn[A, E] Queue::sliding(capacity : Int32) -> Queue[A, E] {
-  Queue::make(Sliding, capacity)
+  Queue::make_internal(Sliding, capacity)
 }
 
 ///|
@@ -806,15 +809,27 @@ pub async fn[A, E] Queue::take_between(
   max : Int32,
 ) -> QueueItem[Array[A], E] noraise {
   if max <= 0 || min > max {
+    if self.state is Closed(term) {
+      return terminal_to_item(term)
+    }
     return QueueItem::Value([])
   }
   if min <= 0 {
-    return QueueItem::Value(self.take_up_to(max))
+    if !self.messages.is_empty() {
+      return QueueItem::Value(self.take_up_to(max))
+    }
+    if self.state is Closed(term) {
+      return terminal_to_item(term)
+    }
+    return QueueItem::Value([])
   }
   // When min exceeds finite buffer capacity, accumulate incrementally across offers
   // so bounded queues never deadlock waiting for more items than can fit at once.
   let incremental = self.capacity >= 0 && min > self.capacity
   if incremental {
+    if self.state is Closed(term) {
+      return terminal_to_item(term)
+    }
     let acc : Array[A] = []
     let wid = next_waiter_id()
     let waiter : QueueTakerWaiter = {
@@ -843,8 +858,13 @@ pub async fn[A, E] Queue::take_between(
       if acc.length() >= min {
         return QueueItem::Value(acc)
       }
+      if self.state is Closing(_) &&
+        self.messages.is_empty() &&
+        self.offerers.is_empty() {
+        self.check_closing_to_done()
+      }
       if self.state is Closed(term) {
-        if !acc.is_empty() {
+        if !(term is TerminalShutdown) && !acc.is_empty() {
           return QueueItem::Value(acc)
         }
         return terminal_to_item(term)
@@ -853,6 +873,11 @@ pub async fn[A, E] Queue::take_between(
         _ => None
       }
       if w is None {
+        let mut idx = acc.length() - 1
+        while idx >= 0 {
+          self.messages.push_front(acc[idx])
+          idx = idx - 1
+        }
         return QueueItem::Interrupted(
           UserRequested("queue take_between cancelled"),
         )
@@ -861,6 +886,16 @@ pub async fn[A, E] Queue::take_between(
   }
   if self.takers.is_empty() && self.messages.length() >= min {
     return QueueItem::Value(self.take_up_to(max))
+  }
+  if self.state is Closing(_) &&
+    !self.messages.is_empty() &&
+    self.offerers.is_empty() {
+    return QueueItem::Value(self.take_up_to(max))
+  }
+  if self.state is Closing(_) &&
+    self.messages.is_empty() &&
+    self.offerers.is_empty() {
+    self.check_closing_to_done()
   }
   if self.state is Closed(term) {
     return terminal_to_item(term)
@@ -886,6 +921,11 @@ pub async fn[A, E] Queue::take_between(
       !self.messages.is_empty() &&
       self.offerers.is_empty() {
       return QueueItem::Value(self.take_up_to(max))
+    }
+    if self.state is Closing(_) &&
+      self.messages.is_empty() &&
+      self.offerers.is_empty() {
+      self.check_closing_to_done()
     }
     if self.state is Closed(term) {
       return terminal_to_item(term)
@@ -1020,6 +1060,27 @@ pub async fn[A, E] Queue::await_completion(self : Queue[A, E]) -> Bool noraise {
       return false
     }
   }
+}
+
+///|
+/// Immediately wake parked queue takers without waiting for a deferred scheduling
+/// tick (Effect `Queue.flushUnsafe` parity).
+pub fn[A, E] Queue::flush_unsafe(self : Queue[A, E]) -> Unit {
+  self.wake_takers()
+}
+
+///|
+/// Wake parked queue takers so buffered items or terminal completion are observed
+/// immediately (Effect `Queue.flush` parity).
+pub fn[A, E] Queue::flush(self : Queue[A, E]) -> Unit {
+  self.flush_unsafe()
+}
+
+///|
+/// Suspend cancellably until this queue reaches its done state (ended/failed and drained,
+/// or shut down; Effect `Queue.await` parity).
+pub async fn[A, E] Queue::wait(self : Queue[A, E]) -> Bool noraise {
+  self.await_completion()
 }
 
 // --- Enqueue[A, E] capability methods ---
@@ -1390,6 +1451,7 @@ pub struct BackpressurePubSub[A] {
   priv replay_buf : @deque.Deque[A]
   priv subscribers : Map[UInt64, PubSubSubState[A]]
   priv publishers : @deque.Deque[PubSubWaiter]
+  priv mut ended_value : A?
   priv mut closed : Bool
   priv shutdown_cond : @cond_var.Cond
 }
@@ -1421,6 +1483,7 @@ fn[A] BackpressurePubSub::make(
     replay_buf: @deque.Deque([]),
     subscribers: Map([]),
     publishers: @deque.Deque([]),
+    ended_value: None,
     closed: false,
     shutdown_cond: @cond_var.Cond(),
   }
@@ -1457,6 +1520,35 @@ pub fn[A] BackpressurePubSub::sliding(
 /// Create an unbounded `BackpressurePubSub[A]` whose publishes never suspend.
 pub fn[A] BackpressurePubSub::unbounded() -> BackpressurePubSub[A] {
   BackpressurePubSub::make(Unbounded, -1)
+}
+
+///|
+/// Create a bounded `BackpressurePubSub[A]` with optional `replay` buffer size
+/// (Effect `PubSub.makeAtomicBounded` parity).
+pub fn[A] BackpressurePubSub::make_atomic_bounded(
+  capacity : Int32,
+  replay~ : Int32 = 0,
+) -> BackpressurePubSub[A] {
+  let ps = BackpressurePubSub::bounded(capacity)
+  if replay > 0 {
+    ps.with_replay(replay)
+  } else {
+    ps
+  }
+}
+
+///|
+/// Create an unbounded `BackpressurePubSub[A]` with optional `replay` buffer size
+/// (Effect `PubSub.makeAtomicUnbounded` parity).
+pub fn[A] BackpressurePubSub::make_atomic_unbounded(
+  replay~ : Int32 = 0,
+) -> BackpressurePubSub[A] {
+  let ps = BackpressurePubSub::unbounded()
+  if replay > 0 {
+    ps.with_replay(replay)
+  } else {
+    ps
+  }
 }
 
 ///|
@@ -1507,7 +1599,7 @@ fn[A] BackpressurePubSub::min_free_space(self : BackpressurePubSub[A]) -> Int32 
 
 ///|
 fn[A] BackpressurePubSub::wake_publishers(self : BackpressurePubSub[A]) -> Unit {
-  if self.closed {
+  if self.closed || self.ended_value is Some(_) {
     for i in 0..<self.publishers.length() {
       let p = self.publishers[i]
       if !p.cancelled {
@@ -1572,7 +1664,7 @@ pub fn[A] BackpressurePubSub::try_publish(
   self : BackpressurePubSub[A],
   item : A,
 ) -> Bool {
-  if self.closed {
+  if self.closed || self.ended_value is Some(_) {
     return false
   }
   match self.strategy {
@@ -1607,7 +1699,7 @@ pub async fn[A] BackpressurePubSub::publish(
   if self.try_publish(item) {
     return true
   }
-  if self.closed || !(self.strategy is Bounded) {
+  if self.closed || self.ended_value is Some(_) || !(self.strategy is Bounded) {
     return false
   }
   let wid = next_waiter_id()
@@ -1623,7 +1715,7 @@ pub async fn[A] BackpressurePubSub::publish(
     self.wake_publishers()
   }
   for ;; {
-    if self.closed {
+    if self.closed || self.ended_value is Some(_) {
       return false
     }
     if self.all_subscribers_have_space() {
@@ -1739,6 +1831,7 @@ pub fn[A] BackpressurePubSub::shutdown(self : BackpressurePubSub[A]) -> Bool {
     return false
   }
   self.closed = true
+  self.ended_value = None
   self.replay_buf.clear()
   self.subscribers.each((_id, sub) => {
     sub.unsubscribed = true
@@ -1750,6 +1843,36 @@ pub fn[A] BackpressurePubSub::shutdown(self : BackpressurePubSub[A]) -> Bool {
   self.wake_publishers()
   self.shutdown_cond.broadcast()
   true
+}
+
+///|
+/// Gracefully end this `BackpressurePubSub[A]` synchronously with a sticky `final_value`:
+/// existing buffered messages and replay windows are preserved for both active and late
+/// subscribers, subsequent publishes (including suspended backpressured publishers) are
+/// rejected with `false`, and once a subscriber drains its buffered/replayed items,
+/// repeated `take` / `take_all` calls yield `final_value` until `shutdown()`
+/// (Effect `PubSub.endUnsafe` parity).
+pub fn[A] BackpressurePubSub::end_unsafe(
+  self : BackpressurePubSub[A],
+  final_value : A,
+) -> Bool {
+  if self.closed || self.ended_value is Some(_) {
+    return false
+  }
+  self.ended_value = Some(final_value)
+  self.subscribers.each((_id, sub) => wake_sub_takers(sub, true))
+  self.wake_publishers()
+  true
+}
+
+///|
+/// Gracefully end this `BackpressurePubSub[A]` with a sticky `final_value` while
+/// preserving buffered messages and replay windows (Effect `PubSub.end` parity).
+pub fn[A] BackpressurePubSub::end(
+  self : BackpressurePubSub[A],
+  final_value : A,
+) -> Bool {
+  self.end_unsafe(final_value)
 }
 
 ///|
@@ -1774,6 +1897,7 @@ pub async fn[A] BackpressurePubSub::await_shutdown(
 
 ///|
 /// Return the number of buffered (replay + live) messages currently awaiting consumption.
+#alias(remaining)
 pub fn[A] PubSubSubscription::size(self : PubSubSubscription[A]) -> Int32 {
   self.state.replay.length() + self.state.buffer.length()
 }
@@ -1816,8 +1940,7 @@ pub fn[A] PubSubSubscription::poll(self : PubSubSubscription[A]) -> A? {
 }
 
 ///|
-/// Non-blocking drain of all currently buffered messages in FIFO order.
-pub fn[A] PubSubSubscription::take_all(
+fn[A] PubSubSubscription::drain_buffered(
   self : PubSubSubscription[A],
 ) -> Array[A] {
   let out : Array[A] = []
@@ -1833,6 +1956,55 @@ pub fn[A] PubSubSubscription::take_all(
     self.pubsub.wake_publishers()
   }
   out
+}
+
+///|
+/// Drain all currently buffered messages in FIFO order, suspending cancellably when empty
+/// until at least one message arrives, the pubsub ends (yielding `[final_value]`), or the
+/// subscription/pubsub shuts down (yielding `[]`) (Effect `PubSub.takeAll` parity).
+pub async fn[A] PubSubSubscription::take_all(
+  self : PubSubSubscription[A],
+) -> Array[A] noraise {
+  if self.state.takers.is_empty() && !self.is_empty() {
+    return self.drain_buffered()
+  }
+  if self.state.unsubscribed || self.pubsub.closed {
+    return []
+  }
+  if self.is_empty() {
+    if self.pubsub.ended_value is Some(final_val) {
+      return [final_val]
+    }
+  }
+  let wid = next_waiter_id()
+  let waiter : PubSubWaiter = {
+    id: wid,
+    cond: @cond_var.Cond(),
+    cancelled: false,
+  }
+  self.state.takers.push_back(waiter)
+  defer {
+    waiter.cancelled = true
+    remove_pubsub_waiter(self.state.takers, wid)
+    wake_sub_takers(self.state, false)
+  }
+  for ;; {
+    if !self.is_empty() {
+      return self.drain_buffered()
+    }
+    if self.state.unsubscribed || self.pubsub.closed {
+      return []
+    }
+    if self.pubsub.ended_value is Some(final_val) {
+      return [final_val]
+    }
+    let w = @async.handle_cancellation(() => waiter.cond.wait()) catch {
+      _ => None
+    }
+    if w is None {
+      return []
+    }
+  }
 }
 
 ///|
@@ -1860,7 +2032,8 @@ pub fn[A] PubSubSubscription::take_up_to(
 }
 
 ///|
-/// Suspend cancellably until the next message arrives, returning `None` if unsubscribed,
+/// Suspend cancellably until the next message arrives, returning `Some(final_value)`
+/// repeatedly once buffered items drain after `end()`, or `None` if unsubscribed,
 /// shut down, or cancelled while waiting.
 pub async fn[A] PubSubSubscription::take(
   self : PubSubSubscription[A],
@@ -1873,6 +2046,11 @@ pub async fn[A] PubSubSubscription::take(
   }
   if self.state.unsubscribed || self.pubsub.closed {
     return None
+  }
+  if self.is_empty() {
+    if self.pubsub.ended_value is Some(final_val) {
+      return Some(final_val)
+    }
   }
   let wid = next_waiter_id()
   let waiter : PubSubWaiter = {
@@ -1893,6 +2071,9 @@ pub async fn[A] PubSubSubscription::take(
     }
     if self.state.unsubscribed || self.pubsub.closed {
       return None
+    }
+    if self.pubsub.ended_value is Some(final_val) {
+      return Some(final_val)
     }
     let w = @async.handle_cancellation(() => waiter.cond.wait()) catch {
       _ => None

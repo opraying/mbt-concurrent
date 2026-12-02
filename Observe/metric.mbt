@@ -87,12 +87,139 @@ fn metric_registry_key(
 }
 
 ///|
+/// Immutable sorted histogram bucket boundaries (excluding the implicit `+Inf` overflow bucket).
+#derive(Eq, @debug.Debug)
+pub struct MetricBoundaries {
+  priv values_val : Array[Double]
+}
+
+///|
+pub impl Show for MetricBoundaries with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend MetricBoundaries with Show::{output}
+
+///|
+fn normalize_positive_boundaries(raw : ArrayView[Double]) -> Array[Double] {
+  let valid : Array[Double] = []
+  for b in raw {
+    if b == b && b > 0.0 && !b.is_inf() {
+      valid.push(b)
+    }
+  }
+  valid.sort()
+  let dedup : Array[Double] = []
+  for b in valid {
+    if dedup.is_empty() || dedup[dedup.length() - 1] != b {
+      dedup.push(b)
+    }
+  }
+  dedup
+}
+
+///|
+/// Build normalized histogram bucket boundaries from `values`, retaining finite positive
+/// bounds in ascending deduplicated order (`+Inf` is automatically tracked by `Histogram`).
+pub fn MetricBoundaries::from_array(
+  values : ArrayView[Double],
+) -> MetricBoundaries {
+  { values_val: normalize_positive_boundaries(values), }
+}
+
+///|
+/// Build linearly spaced histogram bucket boundaries starting at `start` with step `width`.
+/// Produces `count - 1` finite bounds (`start + i * width`), matching Effect's `count`
+/// total buckets including the implicit `+Inf` bucket.
+pub fn MetricBoundaries::linear(
+  start~ : Double,
+  width~ : Double,
+  count~ : Int32,
+) -> MetricBoundaries {
+  let raw : Array[Double] = []
+  if count > 1 {
+    for i in 0..<(count - 1) {
+      raw.push(start + i.to_double() * width)
+    }
+  }
+  { values_val: normalize_positive_boundaries(raw[:]), }
+}
+
+///|
+/// Build exponentially spaced histogram bucket boundaries starting at `start` and
+/// multiplying by `factor` each step (`start * factor^i`). Produces `count - 1` finite
+/// bounds, matching Effect's `count` total buckets including the implicit `+Inf` bucket.
+pub fn MetricBoundaries::exponential(
+  start~ : Double,
+  factor~ : Double,
+  count~ : Int32,
+) -> MetricBoundaries {
+  let raw : Array[Double] = []
+  if count > 1 && start == start && factor == factor && factor > 0.0 {
+    let mut cur = start
+    for _ in 0..<(count - 1) {
+      if cur.is_inf() || cur != cur {
+        break
+      }
+      raw.push(cur)
+      cur = cur * factor
+    }
+  }
+  { values_val: normalize_positive_boundaries(raw[:]), }
+}
+
+///|
+/// Return a copy of the sorted finite boundary upper bounds.
+pub fn MetricBoundaries::values(self : MetricBoundaries) -> Array[Double] {
+  self.values_val.copy()
+}
+
+///|
+/// Contravariant metric input adapter returned by `map_input` on `Counter`, `Gauge`,
+/// `Histogram`, `Summary`, and `Frequency`.
+pub struct MetricRecorder[In] {
+  priv record_fn : (In) -> Unit
+}
+
+///|
+/// Record an input value into the underlying metric.
+#alias(update)
+pub fn[In] MetricRecorder::record(
+  self : MetricRecorder[In],
+  input : In,
+) -> Unit {
+  (self.record_fn)(input)
+}
+
+///|
+/// Contravariantly adapt this `MetricRecorder[In]` to accept `In2` inputs via `f`.
+pub fn[In, In2] MetricRecorder::map_input(
+  self : MetricRecorder[In],
+  f : (In2) -> In,
+) -> MetricRecorder[In2] {
+  let inner = self.record_fn
+  { record_fn: input => inner(f(input)), }
+}
+
+///|
+/// Bind a constant `value` so every invocation of the returned thunk records `value`.
+pub fn[In] MetricRecorder::with_constant_input(
+  self : MetricRecorder[In],
+  value : In,
+) -> () -> Unit {
+  let inner = self.record_fn
+  () => inner(value)
+}
+
+///|
 /// Monotonic counter metric supporting non-negative increments and multi-dimensional labels.
 pub struct Counter {
   priv name_val : String
   priv description_val : String
   priv labels_val : Array[(String, String)]
   priv registry : MetricRegistry
+  priv incremental_val : Bool
   priv mut count : Double
 }
 
@@ -115,8 +242,16 @@ pub fn Counter::labels(self : Counter) -> Array[(String, String)] {
 }
 
 ///|
+/// Return `true` if this `Counter` enforces monotonic non-negative updates (`incremental=true`).
+pub fn Counter::is_incremental(self : Counter) -> Bool {
+  self.incremental_val
+}
+
+///|
 /// Return a labeled child `Counter` registered in the same `MetricRegistry`,
-/// merging `labels` onto this counter's existing labels.
+/// merging `labels` onto this counter's existing labels and preserving `incremental`.
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Counter::tagged(
   self : Counter,
   labels : ArrayView[(String, String)],
@@ -126,15 +261,51 @@ pub fn Counter::tagged(
     self.name_val,
     merged[:],
     description=self.description_val,
+    incremental=self.incremental_val,
   )
 }
 
 ///|
-/// Increment this `Counter` by `delta` (ignores negative deltas to preserve monotonicity).
+/// Update this `Counter` by adding `delta`. Allows negative deltas unless
+/// `incremental=true`, and always ignores `NaN`.
 pub fn Counter::inc(self : Counter, delta~ : Double = 1.0) -> Unit {
-  if delta > 0.0 {
-    self.count = self.count + delta
+  if delta != delta {
+    return
   }
+  if self.incremental_val && delta < 0.0 {
+    return
+  }
+  self.count = self.count + delta
+}
+
+///|
+/// Update this `Counter` by adding `delta` (Effect `Metric.update` counterpart).
+pub fn Counter::update(self : Counter, delta : Double) -> Unit {
+  self.inc(delta~)
+}
+
+///|
+/// Modify this `Counter` by adding `delta` (Effect `Metric.modify` counterpart).
+pub fn Counter::modify(self : Counter, delta : Double) -> Unit {
+  self.inc(delta~)
+}
+
+///|
+/// Adapt this `Counter` to accept arbitrary input `In` values mapped to `Double` deltas via `f`.
+pub fn[In] Counter::map_input(
+  self : Counter,
+  f : (In) -> Double,
+) -> MetricRecorder[In] {
+  { record_fn: input => self.inc(delta=f(input)), }
+}
+
+///|
+/// Bind a constant `delta` increment, returning a zero-argument recorder thunk.
+pub fn Counter::with_constant_input(
+  self : Counter,
+  delta : Double,
+) -> () -> Unit {
+  () => self.inc(delta~)
 }
 
 ///|
@@ -175,6 +346,8 @@ pub fn Gauge::labels(self : Gauge) -> Array[(String, String)] {
 ///|
 /// Return a labeled child `Gauge` registered in the same `MetricRegistry`,
 /// merging `labels` onto this gauge's existing labels.
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Gauge::tagged(
   self : Gauge,
   labels : ArrayView[(String, String)],
@@ -191,6 +364,33 @@ pub fn Gauge::tagged(
 /// Set this `Gauge` to `value`.
 pub fn Gauge::set(self : Gauge, value : Double) -> Unit {
   self.current = value
+}
+
+///|
+/// Update this `Gauge` by setting it to `value` (Effect `Metric.update` counterpart).
+pub fn Gauge::update(self : Gauge, value : Double) -> Unit {
+  self.set(value)
+}
+
+///|
+/// Modify this `Gauge` by adding signed `delta` (Effect `Metric.modify` counterpart).
+pub fn Gauge::modify(self : Gauge, delta : Double) -> Unit {
+  self.inc(delta~)
+}
+
+///|
+/// Adapt this `Gauge` to accept arbitrary input `In` values mapped to `Double` values via `f`.
+pub fn[In] Gauge::map_input(
+  self : Gauge,
+  f : (In) -> Double,
+) -> MetricRecorder[In] {
+  { record_fn: input => self.set(f(input)), }
+}
+
+///|
+/// Bind a constant `value` update, returning a zero-argument recorder thunk.
+pub fn Gauge::with_constant_input(self : Gauge, value : Double) -> () -> Unit {
+  () => self.set(value)
 }
 
 ///|
@@ -281,6 +481,8 @@ pub fn Histogram::labels(self : Histogram) -> Array[(String, String)] {
 ///|
 /// Return a labeled child `Histogram` registered in the same `MetricRegistry`,
 /// preserving bucket boundaries and merging `labels`.
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Histogram::tagged(
   self : Histogram,
   labels : ArrayView[(String, String)],
@@ -301,8 +503,11 @@ pub fn Histogram::boundaries(self : Histogram) -> Array[Double] {
 }
 
 ///|
-/// Record a single observation `value` into this `Histogram`.
+/// Record a single observation `value` into this `Histogram` (ignores `NaN`).
 pub fn Histogram::observe(self : Histogram, value : Double) -> Unit {
+  if value != value {
+    return
+  }
   self.count_val = self.count_val + 1L
   self.sum_val = self.sum_val + value
   match self.min_val {
@@ -367,8 +572,119 @@ pub fn Histogram::cumulative_buckets(
 }
 
 ///|
+/// Update this `Histogram` by observing `value` (Effect `Metric.update` counterpart).
+pub fn Histogram::update(self : Histogram, value : Double) -> Unit {
+  self.observe(value)
+}
+
+///|
+/// Modify this `Histogram` by observing `value` (Effect `Metric.modify` counterpart).
+pub fn Histogram::modify(self : Histogram, value : Double) -> Unit {
+  self.observe(value)
+}
+
+///|
+/// Record a finite `@Concurrent.Duration` into this `Histogram` in milliseconds.
+pub fn Histogram::observe_duration(
+  self : Histogram,
+  duration : @Concurrent.Duration,
+) -> Unit {
+  if duration.to_nanos() is Some(ns) {
+    self.observe(ns.to_double() / 1_000_000.0)
+  }
+}
+
+///|
+/// Measure elapsed time of a synchronous `body` using `clock` (guaranteed via `defer`
+/// even if `body` raises) and record the elapsed milliseconds into this `Histogram`.
+pub fn[A] Histogram::time_sync(
+  self : Histogram,
+  clock : @Concurrent.Clock,
+  body : () -> A raise?,
+) -> A raise? {
+  let start = clock.now_ms()
+  defer {
+    let now = clock.now_ms()
+    let elapsed = if now >= start { now - start } else { 0L }
+    self.observe(elapsed.to_double())
+  }
+  body()
+}
+
+///|
+/// Measure elapsed time of an async `body` using `clock` (guaranteed via `defer`
+/// even under cancellation) and record the elapsed milliseconds into this `Histogram`.
+pub async fn[A, E] Histogram::time_async(
+  self : Histogram,
+  clock : @Concurrent.Clock,
+  body : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  let start = clock.now_ms()
+  defer {
+    let now = clock.now_ms()
+    let elapsed = if now >= start { now - start } else { 0L }
+    self.observe(elapsed.to_double())
+  }
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("histogram timer cancelled before start"),
+    )
+  }
+  match
+    (@async.handle_cancellation(() => body()) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "histogram timer body raised: \{@debug.to_string(err)}",
+            location: "Histogram::time_async",
+          }),
+        )
+    }) {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("histogram timer cancelled"),
+      )
+  }
+}
+
+///|
+/// Adapt this `Histogram` to accept arbitrary input `In` values mapped to `Double` via `f`.
+pub fn[In] Histogram::map_input(
+  self : Histogram,
+  f : (In) -> Double,
+) -> MetricRecorder[In] {
+  { record_fn: input => self.observe(f(input)), }
+}
+
+///|
+/// Bind a constant `value` observation, returning a zero-argument recorder thunk.
+pub fn Histogram::with_constant_input(
+  self : Histogram,
+  value : Double,
+) -> () -> Unit {
+  () => self.observe(value)
+}
+
+///|
+/// Return a point-in-time `MetricSnapshot::HistogramSnapshot` of this `Histogram`.
+pub fn Histogram::value(self : Histogram) -> MetricSnapshot {
+  HistogramSnapshot(
+    name=self.name_val,
+    description=self.description_val,
+    labels=self.labels_val.copy(),
+    buckets=self.cumulative_buckets(),
+    count=self.count_val,
+    sum=self.sum_val,
+    min=self.min_val,
+    max=self.max_val,
+  )
+}
+
+///|
 /// Streaming quantile summary backed by a bounded O(1) ring-buffer sample reservoir
-/// with exact `count`, `sum`, `min`, `max`, and linear-interpolated quantile estimation.
+/// with exact `count`, `sum`, `min`, `max`, optional sliding `max_age_ms` window,
+/// and linear-interpolated quantile estimation.
 pub struct Summary {
   priv name_val : String
   priv description_val : String
@@ -377,6 +693,9 @@ pub struct Summary {
   priv quantiles_val : Array[Double]
   priv max_samples_val : Int32
   priv samples : Array[Double]
+  priv sample_timestamps : Array[Int64]
+  priv max_age_ms_val : Int64?
+  priv clock : @Concurrent.Clock?
   priv mut write_idx : Int32
   priv mut count_val : Int64
   priv mut sum_val : Double
@@ -421,24 +740,47 @@ pub fn Summary::labels(self : Summary) -> Array[(String, String)] {
 
 ///|
 /// Return a labeled child `Summary` registered in the same `MetricRegistry`,
-/// preserving configured quantiles and reservoir size while merging `labels`.
+/// preserving configured quantiles, reservoir size, and sliding window while merging `labels`.
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Summary::tagged(
   self : Summary,
   labels : ArrayView[(String, String)],
 ) -> Summary {
   let merged = merge_labels(self.labels_val, labels)
-  self.registry.summary_with_labels(
-    self.name_val,
-    merged[:],
-    quantiles=self.quantiles_val[:],
-    max_samples=self.max_samples_val,
-    description=self.description_val,
-  )
+  match self.max_age_ms_val {
+    Some(max_age_ms) =>
+      self.registry.summary_with_timestamp(
+        self.name_val,
+        max_age_ms~,
+        quantiles=self.quantiles_val[:],
+        max_samples=self.max_samples_val,
+        clock?=self.clock,
+        description=self.description_val,
+        labels=merged[:],
+      )
+    None =>
+      self.registry.summary_with_labels(
+        self.name_val,
+        merged[:],
+        quantiles=self.quantiles_val[:],
+        max_samples=self.max_samples_val,
+        description=self.description_val,
+      )
+  }
 }
 
 ///|
-/// Record a single observation `value` into this `Summary` reservoir in O(1) time.
-pub fn Summary::observe(self : Summary, value : Double) -> Unit {
+/// Record a single observation `value` at explicit `timestamp_ms` into this `Summary`
+/// reservoir in O(1) time.
+pub fn Summary::observe_at(
+  self : Summary,
+  value : Double,
+  timestamp_ms : Int64,
+) -> Unit {
+  if value != value {
+    return
+  }
   self.count_val = self.count_val + 1L
   self.sum_val = self.sum_val + value
   match self.min_val {
@@ -452,57 +794,157 @@ pub fn Summary::observe(self : Summary, value : Double) -> Unit {
   if self.max_samples_val > 0 {
     if self.samples.length() < self.max_samples_val {
       self.samples.push(value)
+      self.sample_timestamps.push(timestamp_ms)
     } else {
       self.samples[self.write_idx] = value
+      self.sample_timestamps[self.write_idx] = timestamp_ms
       self.write_idx = (self.write_idx + 1) % self.max_samples_val
     }
   }
 }
 
 ///|
-/// Return the total number of recorded observations.
+/// Record a single observation `value` into this `Summary` reservoir in O(1) time.
+pub fn Summary::observe(self : Summary, value : Double) -> Unit {
+  let ts = match self.clock {
+    Some(clk) => clk.now_ms()
+    None => 0L
+  }
+  self.observe_at(value, ts)
+}
+
+///|
+/// Update this `Summary` by observing `value` (Effect `Metric.update` counterpart).
+pub fn Summary::update(self : Summary, value : Double) -> Unit {
+  self.observe(value)
+}
+
+///|
+/// Modify this `Summary` by observing `value` (Effect `Metric.modify` counterpart).
+pub fn Summary::modify(self : Summary, value : Double) -> Unit {
+  self.observe(value)
+}
+
+///|
+/// Adapt this `Summary` to accept arbitrary input `In` values mapped to `Double` via `f`.
+pub fn[In] Summary::map_input(
+  self : Summary,
+  f : (In) -> Double,
+) -> MetricRecorder[In] {
+  { record_fn: input => self.observe(f(input)), }
+}
+
+///|
+/// Bind a constant `value` observation, returning a zero-argument recorder thunk.
+pub fn Summary::with_constant_input(
+  self : Summary,
+  value : Double,
+) -> () -> Unit {
+  () => self.observe(value)
+}
+
+///|
+fn Summary::active_sorted_samples(self : Summary) -> Array[Double] {
+  let out : Array[Double] = []
+  match (self.max_age_ms_val, self.clock) {
+    (Some(max_age), Some(clk)) => {
+      let now = clk.now_ms()
+      for i in 0..<self.samples.length() {
+        let ts = self.sample_timestamps[i]
+        if now - ts <= max_age {
+          out.push(self.samples[i])
+        }
+      }
+    }
+    _ =>
+      for s in self.samples {
+        out.push(s)
+      }
+  }
+  out.sort()
+  out
+}
+
+///|
+
+///|
+fn Summary::window_stats(self : Summary) -> (Int64, Double, Double?, Double?) {
+  match (self.max_age_ms_val, self.clock) {
+    (Some(max_age), Some(clk)) => {
+      let now = clk.now_ms()
+      let mut cnt = 0L
+      let mut sum = 0.0
+      let mut min_v : Double? = None
+      let mut max_v : Double? = None
+      for i in 0..<self.samples.length() {
+        let ts = self.sample_timestamps[i]
+        if now - ts <= max_age {
+          let v = self.samples[i]
+          cnt = cnt + 1L
+          sum = sum + v
+          match min_v {
+            Some(cur) => if v < cur { min_v = Some(v) }
+            None => min_v = Some(v)
+          }
+          match max_v {
+            Some(cur) => if v > cur { max_v = Some(v) }
+            None => max_v = Some(v)
+          }
+        }
+      }
+      (cnt, sum, min_v, max_v)
+    }
+    _ => (self.count_val, self.sum_val, self.min_val, self.max_val)
+  }
+}
+
+///|
+/// Return the number of recorded observations (within the active sliding window when configured).
 pub fn Summary::count(self : Summary) -> Int64 {
-  self.count_val
+  self.window_stats().0
 }
 
 ///|
-/// Return the sum of all recorded observations.
+/// Return the sum of recorded observations (within the active sliding window when configured).
 pub fn Summary::sum(self : Summary) -> Double {
-  self.sum_val
+  self.window_stats().1
 }
 
 ///|
-/// Return the minimum recorded observation, or `None` if empty.
+/// Return the minimum recorded observation (within the active sliding window when configured),
+/// or `None` if empty.
 pub fn Summary::min(self : Summary) -> Double? {
-  self.min_val
+  self.window_stats().2
 }
 
 ///|
-/// Return the maximum recorded observation, or `None` if empty.
+/// Return the maximum recorded observation (within the active sliding window when configured),
+/// or `None` if empty.
 pub fn Summary::max(self : Summary) -> Double? {
-  self.max_val
+  self.window_stats().3
 }
 
 ///|
-/// Estimate the `q`-th quantile (`0.0 <= q <= 1.0`) over the bounded sample reservoir
-/// using linear interpolation, returning `None` if no samples are stored.
+/// Estimate the `q`-th quantile (`0.0 <= q <= 1.0`) over the active bounded sample reservoir
+/// using linear interpolation, returning `None` if no active samples are stored.
 pub fn Summary::quantile(self : Summary, q : Double) -> Double? {
-  if self.samples.is_empty() {
+  let sorted = self.active_sorted_samples()
+  if sorted.is_empty() {
     return None
   }
-  let sorted = self.samples.copy()
-  sorted.sort()
   compute_sorted_quantile(sorted, q)
 }
 
 ///|
 /// Compute `(quantile, estimated_value)` pairs for all configured quantiles of this `Summary`.
 pub fn Summary::quantiles_snapshot(self : Summary) -> Array[(Double, Double)] {
-  if self.samples.is_empty() || self.quantiles_val.is_empty() {
+  if self.quantiles_val.is_empty() {
     return []
   }
-  let sorted = self.samples.copy()
-  sorted.sort()
+  let sorted = self.active_sorted_samples()
+  if sorted.is_empty() {
+    return []
+  }
   let out : Array[(Double, Double)] = []
   for q in self.quantiles_val {
     if compute_sorted_quantile(sorted, q) is Some(v) {
@@ -510,6 +952,22 @@ pub fn Summary::quantiles_snapshot(self : Summary) -> Array[(Double, Double)] {
     }
   }
   out
+}
+
+///|
+/// Return a point-in-time `MetricSnapshot::SummarySnapshot` of this `Summary`.
+pub fn Summary::value(self : Summary) -> MetricSnapshot {
+  let (count, sum, min, max) = self.window_stats()
+  SummarySnapshot(
+    name=self.name_val,
+    description=self.description_val,
+    labels=self.labels_val.copy(),
+    quantiles=self.quantiles_snapshot(),
+    count~,
+    sum~,
+    min~,
+    max~,
+  )
 }
 
 ///|
@@ -552,6 +1010,8 @@ pub fn Frequency::labels(self : Frequency) -> Array[(String, String)] {
 ///|
 /// Return a labeled child `Frequency` registered in the same `MetricRegistry`,
 /// preserving `max_distinct_keys` and merging `labels`.
+#alias(tagged_with_labels)
+#alias(with_attributes)
 pub fn Frequency::tagged(
   self : Frequency,
   labels : ArrayView[(String, String)],
@@ -598,6 +1058,36 @@ pub fn Frequency::record(
 }
 
 ///|
+/// Update this `Frequency` by recording one occurrence of `key` (Effect `Metric.update` counterpart).
+pub fn Frequency::update(self : Frequency, key : String) -> Unit {
+  self.record(key)
+}
+
+///|
+/// Modify this `Frequency` by recording one occurrence of `key` (Effect `Metric.modify` counterpart).
+pub fn Frequency::modify(self : Frequency, key : String) -> Unit {
+  self.record(key)
+}
+
+///|
+/// Adapt this `Frequency` to accept arbitrary input `In` values mapped to `String` keys via `f`.
+pub fn[In] Frequency::map_input(
+  self : Frequency,
+  f : (In) -> String,
+) -> MetricRecorder[In] {
+  { record_fn: input => self.record(f(input)), }
+}
+
+///|
+/// Bind a constant `key` occurrence, returning a zero-argument recorder thunk.
+pub fn Frequency::with_constant_input(
+  self : Frequency,
+  key : String,
+) -> () -> Unit {
+  () => self.record(key)
+}
+
+///|
 /// Return the observed count for `key` (or the overflow count for `"__other__"`).
 pub fn Frequency::count_of(self : Frequency, key : String) -> Int64 {
   if key == frequency_overflow_bucket {
@@ -634,6 +1124,18 @@ pub fn Frequency::entries(self : Frequency) -> Array[(String, Int64)] {
     out.push((frequency_overflow_bucket, self.other_val))
   }
   out
+}
+
+///|
+/// Return a point-in-time `MetricSnapshot::FrequencySnapshot` of this `Frequency`.
+pub fn Frequency::value(self : Frequency) -> MetricSnapshot {
+  FrequencySnapshot(
+    name=self.name_val,
+    description=self.description_val,
+    labels=self.labels_val.copy(),
+    counts=self.entries(),
+    max_distinct_keys=self.max_distinct_keys_val,
+  )
 }
 
 ///|
@@ -696,6 +1198,21 @@ priv enum RegisteredMetric {
   RegHistogram(Histogram)
   RegSummary(Summary)
   RegFrequency(Frequency)
+  RegCustom(() -> MetricSnapshot)
+}
+
+///|
+/// Handle returned by `MetricRegistry::register_unsafe` allowing synchronous
+/// unregistration of a dynamically registered metric producer.
+pub struct MetricRegistration {
+  priv unregister_fn : () -> Bool
+}
+
+///|
+/// Unregister the associated metric entry from its `MetricRegistry`.
+/// Returns `true` if the entry was still present and removed.
+pub fn MetricRegistration::unregister(self : MetricRegistration) -> Bool {
+  (self.unregister_fn)()
 }
 
 ///|
@@ -715,21 +1232,25 @@ pub fn MetricRegistry::new() -> MetricRegistry {
 
 ///|
 /// Register or retrieve a `Counter` named `name`.
+/// Pass `incremental=true` to enforce monotonic non-negative updates (default `false`).
 pub fn MetricRegistry::counter(
   self : MetricRegistry,
   name : String,
   description~ : String = "",
+  incremental~ : Bool = false,
 ) -> Counter {
-  self.counter_with_labels(name, [][:], description~)
+  self.counter_with_labels(name, [][:], description~, incremental~)
 }
 
 ///|
 /// Register or retrieve a labeled `Counter` identified by `name` and canonicalized `labels`.
+/// Pass `incremental=true` to enforce monotonic non-negative updates (default `false`).
 pub fn MetricRegistry::counter_with_labels(
   self : MetricRegistry,
   name : String,
   labels : ArrayView[(String, String)],
   description~ : String = "",
+  incremental~ : Bool = false,
 ) -> Counter {
   let canon = canonicalize_labels(labels)
   let key = metric_registry_key(name, canon)
@@ -741,6 +1262,7 @@ pub fn MetricRegistry::counter_with_labels(
         description_val: description,
         labels_val: canon,
         registry: self,
+        incremental_val: incremental,
         count: 0.0,
       }
       if !self.metrics.contains(key) {
@@ -852,6 +1374,67 @@ pub fn MetricRegistry::summary(
 }
 
 ///|
+/// Build normalized finite positive bucket boundaries from `values`.
+#alias(boundaries_from_iterable)
+pub fn MetricRegistry::boundaries_from_array(
+  values : ArrayView[Double],
+) -> Array[Double] {
+  MetricBoundaries::from_array(values).values()
+}
+
+///|
+/// Build linearly spaced histogram bucket boundaries starting at `start` with width `width`.
+pub fn MetricRegistry::linear_boundaries(
+  start~ : Double,
+  width~ : Double,
+  count~ : Int32,
+) -> Array[Double] {
+  MetricBoundaries::linear(start~, width~, count~).values()
+}
+
+///|
+/// Build exponentially spaced histogram bucket boundaries starting at `start` with factor `factor`.
+pub fn MetricRegistry::exponential_boundaries(
+  start~ : Double,
+  factor~ : Double,
+  count~ : Int32,
+) -> Array[Double] {
+  MetricBoundaries::exponential(start~, factor~, count~).values()
+}
+
+///|
+/// Register or retrieve a millisecond timer `Histogram` with default exponential bucket
+/// boundaries (`start=0.5`, `factor=2.0`, `count=20`) and automatic `("time_unit", "milliseconds")` tag.
+pub fn MetricRegistry::timer(
+  self : MetricRegistry,
+  name : String,
+  description~ : String = "",
+  labels~ : ArrayView[(String, String)] = [][:],
+) -> Histogram {
+  let default_bounds = MetricBoundaries::exponential(
+    start=0.5,
+    factor=2.0,
+    count=20,
+  ).values()
+  self.timer_with_boundaries(name, default_bounds[:], description~, labels~)
+}
+
+///|
+/// Register or retrieve a millisecond timer `Histogram` with custom `boundaries` and
+/// automatic `("time_unit", "milliseconds")` tag merged onto `labels`.
+pub fn MetricRegistry::timer_with_boundaries(
+  self : MetricRegistry,
+  name : String,
+  boundaries : ArrayView[Double],
+  description~ : String = "",
+  labels~ : ArrayView[(String, String)] = [][:],
+) -> Histogram {
+  let base : Array[(String, String)] = [("time_unit", "milliseconds")]
+  let merged = merge_labels(base, labels)
+  self.histogram_with_labels(name, boundaries, merged[:], description~)
+}
+
+///|
 /// Register or retrieve a labeled bounded-reservoir `Summary` identified by `name` and canonicalized `labels`.
 pub fn MetricRegistry::summary_with_labels(
   self : MetricRegistry,
@@ -875,6 +1458,9 @@ pub fn MetricRegistry::summary_with_labels(
         quantiles_val: normalize_quantiles(quantiles),
         max_samples_val: cap,
         samples: [],
+        sample_timestamps: [],
+        max_age_ms_val: None,
+        clock: None,
         write_idx: 0,
         count_val: 0L,
         sum_val: 0.0,
@@ -888,6 +1474,112 @@ pub fn MetricRegistry::summary_with_labels(
       s
     }
   }
+}
+
+///|
+/// Register or retrieve a timestamped sliding-window `Summary` that expires observations
+/// older than `max_age_ms` relative to `clock` when computing quantiles.
+pub fn MetricRegistry::summary_with_timestamp(
+  self : MetricRegistry,
+  name : String,
+  max_age_ms~ : Int64 = 60_000L,
+  quantiles~ : ArrayView[Double] = [0.5, 0.9, 0.95, 0.99][:],
+  max_samples~ : Int32 = 1024,
+  clock? : @Concurrent.Clock,
+  description~ : String = "",
+  labels~ : ArrayView[(String, String)] = [][:],
+) -> Summary {
+  let canon = canonicalize_labels(labels)
+  let key = metric_registry_key(name, canon)
+  match self.metrics.get(key) {
+    Some(RegSummary(s)) => s
+    _ => {
+      let cap = if max_samples < 0 { 0 } else { max_samples }
+      let age = if max_age_ms < 0L { 0L } else { max_age_ms }
+      let clk = match clock {
+        Some(c) => c
+        None => default_observe_clock()
+      }
+      let s : Summary = {
+        name_val: name,
+        description_val: description,
+        labels_val: canon,
+        registry: self,
+        quantiles_val: normalize_quantiles(quantiles),
+        max_samples_val: cap,
+        samples: [],
+        sample_timestamps: [],
+        max_age_ms_val: Some(age),
+        clock: Some(clk),
+        write_idx: 0,
+        count_val: 0L,
+        sum_val: 0.0,
+        min_val: None,
+        max_val: None,
+      }
+      if !self.metrics.contains(key) {
+        self.order.push(key)
+      }
+      self.metrics[key] = RegSummary(s)
+      s
+    }
+  }
+}
+
+///|
+/// Remove a registered metric identified by `name` and canonicalized `labels` from this registry.
+/// Returns `true` if a metric entry was removed, or `false` if none matched.
+pub fn MetricRegistry::remove(
+  self : MetricRegistry,
+  name : String,
+  labels~ : ArrayView[(String, String)] = [][:],
+) -> Bool {
+  let canon = canonicalize_labels(labels)
+  let key = metric_registry_key(name, canon)
+  if !self.metrics.contains(key) {
+    return false
+  }
+  self.metrics.remove(key)
+  let kept : Array[String] = []
+  for k in self.order {
+    if k != key {
+      kept.push(k)
+    }
+  }
+  self.order.clear()
+  for k in kept {
+    self.order.push(k)
+  }
+  true
+}
+
+///|
+/// Synchronously register a custom metric snapshot producer under `name` and canonicalized
+/// `labels` (Effect `Metric.registerUnsafe` parity), returning a `MetricRegistration`
+/// handle that removes the entry when `unregister()` is called.
+pub fn MetricRegistry::register_unsafe(
+  self : MetricRegistry,
+  name : String,
+  produce : () -> MetricSnapshot,
+  labels~ : ArrayView[(String, String)] = [][:],
+) -> MetricRegistration {
+  let canon = canonicalize_labels(labels)
+  let key = metric_registry_key(name, canon)
+  if !self.metrics.contains(key) {
+    self.order.push(key)
+  }
+  self.metrics[key] = RegCustom(produce)
+  { unregister_fn: () => self.remove(name, labels=canon[:]), }
+}
+
+///|
+/// Render a human-readable Prometheus exposition dump of all registered metrics
+/// (Effect `Metric.dump` counterpart).
+pub fn MetricRegistry::dump(
+  self : MetricRegistry,
+  prefix~ : String = "",
+) -> String {
+  self.to_prometheus_text(prefix~)
 }
 
 ///|
@@ -972,19 +1664,7 @@ pub fn MetricRegistry::snapshot(self : MetricRegistry) -> Array[MetricSnapshot] 
             max=h.max_val,
           ),
         )
-      Some(RegSummary(s)) =>
-        out.push(
-          SummarySnapshot(
-            name=s.name_val,
-            description=s.description_val,
-            labels=s.labels_val.copy(),
-            quantiles=s.quantiles_snapshot(),
-            count=s.count_val,
-            sum=s.sum_val,
-            min=s.min_val,
-            max=s.max_val,
-          ),
-        )
+      Some(RegSummary(s)) => out.push(s.value())
       Some(RegFrequency(f)) =>
         out.push(
           FrequencySnapshot(
@@ -995,6 +1675,7 @@ pub fn MetricRegistry::snapshot(self : MetricRegistry) -> Array[MetricSnapshot] 
             max_distinct_keys=f.max_distinct_keys_val,
           ),
         )
+      Some(RegCustom(produce)) => out.push(produce())
       None => ()
     }
   }

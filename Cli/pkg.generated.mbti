@@ -1,0 +1,737 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Cli"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Schema",
+}
+
+// Values
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CliError {
+  UnrecognizedOption(option~ : String, command~ : Array[String]?, suggestions~ : Array[String])
+  DuplicateOption(option~ : String, parent_command~ : String, child_command~ : String)
+  MissingOption(option~ : String)
+  MissingArgument(argument~ : String)
+  UnexpectedArgument(arguments~ : Array[String])
+  InvalidValue(option~ : String, value~ : String, expected~ : String, kind~ : ParamKind)
+  UnknownSubcommand(subcommand~ : String, parent~ : Array[String]?, suggestions~ : Array[String])
+  ValidationError(message~ : String)
+  UserError(cause~ : String, user_message~ : String?)
+  ShowHelp(command_path~ : Array[String], errors~ : Array[CliError])
+}
+pub fn CliError::duplicate_option(String, parent_command~ : String, child_command~ : String) -> Self
+pub fn CliError::exit_code(Self) -> Int32
+pub fn CliError::get_user_message(Self) -> String?
+pub fn CliError::invalid_value(option~ : String, value~ : String, expected~ : String, kind? : ParamKind) -> Self
+pub fn CliError::message(Self) -> String
+pub fn CliError::missing_argument(String) -> Self
+pub fn CliError::missing_option(String) -> Self
+pub fn CliError::output(Self, &Logger) -> Unit
+pub fn CliError::show_help(ArrayView[String], errors? : ArrayView[Self]) -> Self
+pub fn CliError::tag(Self) -> String
+pub fn CliError::to_string(Self) -> String
+pub fn CliError::unexpected_argument(ArrayView[String]) -> Self
+pub fn CliError::unknown_subcommand(String, parent? : ArrayView[String], suggestions? : ArrayView[String]) -> Self
+pub fn CliError::unrecognized_option(String, command? : ArrayView[String], suggestions? : ArrayView[String]) -> Self
+pub fn CliError::user_error(String, user_message? : String) -> Self
+pub fn CliError::user_message(Self) -> String?
+pub fn CliError::validation_error(String) -> Self
+pub impl Show for CliError
+
+// Types and methods
+pub struct AnyCommand {
+  name : String
+  alias_name : String?
+  description : String?
+  short_description : String?
+  unlisted : Bool
+  examples : Array[ExampleDoc]
+  annotations : @Layer.Context
+  local_flags : Array[SingleParamMeta]
+  shared_flags : Array[SingleParamMeta]
+  global_flags : Array[GlobalFlag]
+  arguments : Array[SingleParamMeta]
+  subcommands : Array[SubcommandGroup]
+  has_handler : Bool
+  // private fields
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ArgDoc {
+  name : String
+  value_type : String
+  description : String?
+  required : Bool
+  variadic : Bool
+}
+pub fn ArgDoc::make(String, value_type? : String, description? : String, required? : Bool, variadic? : Bool) -> Self
+
+pub struct Argument[A](Param[A])
+pub fn[A, S] Argument::annotate(Self[A], @Layer.ServiceTag[S], S) -> Self[A]
+pub fn[A] Argument::as_param(Self[A]) -> Param[A]
+pub fn[A] Argument::at_least(Self[A], Int32) -> Self[Array[A]]
+pub fn[A] Argument::at_most(Self[A], Int32) -> Self[Array[A]]
+pub fn[A] Argument::between(Self[A], Int32, Int32) -> Self[Array[A]]
+#alias(literals)
+pub fn Argument::choice(String, ArrayView[String]) -> Self[String]
+pub fn[A] Argument::choice_with_value(String, ArrayView[(String, A)]) -> Self[A]
+pub fn Argument::date(String) -> Self[String]
+pub fn Argument::directory(String, must_exist? : PathMustExist) -> Self[String]
+pub fn Argument::file(String, must_exist? : PathMustExist) -> Self[String]
+pub fn Argument::file_parse(String) -> Self[@json.Json]
+pub fn[A] Argument::file_schema(String, @Schema.Schema[A]) -> Self[A]
+pub fn Argument::file_text(String) -> Self[String]
+pub fn[A] Argument::filter(Self[A], (A) -> Bool, (A) -> String) -> Self[A]
+pub fn[A, B] Argument::filter_map(Self[A], (A) -> B?, (A) -> String) -> Self[B]
+#alias(finite)
+pub fn Argument::float(String) -> Self[Double]
+#alias(int)
+pub fn Argument::integer(String) -> Self[Int32]
+pub fn[A, B] Argument::map(Self[A], (A) -> B) -> Self[B]
+#alias(map_effect)
+pub fn[A, B] Argument::map_async(Self[A], async (A) -> @Concurrent.Outcome[B, CliError]) -> Self[B]
+pub fn[A, B] Argument::map_try_catch(Self[A], (A) -> B raise, (Error) -> String) -> Self[B]
+pub fn[A] Argument::never(String) -> Self[A]
+pub fn[A] Argument::optional(Self[A]) -> Self[A?]
+pub fn[A] Argument::or_else(Self[A], () -> Self[A]) -> Self[A]
+pub fn[A, B] Argument::or_else_result(Self[A], () -> Self[B]) -> Self[Result[A, B]]
+pub fn Argument::path(String, path_type? : PathType, must_exist? : PathMustExist) -> Self[String]
+pub fn Argument::redacted(String) -> Self[@Config.Redacted[String]]
+pub fn Argument::string(String) -> Self[String]
+pub fn[A] Argument::variadic(Self[A], min? : Int32, max? : Int32) -> Self[Array[A]]
+pub fn[A] Argument::with_default(Self[A], A) -> Self[A]
+pub fn[A] Argument::with_description(Self[A], String) -> Self[A]
+pub fn[A] Argument::with_fallback_config(Self[A], @Config.Config[A]) -> Self[A]
+pub fn[A] Argument::with_fallback_prompt(Self[A], Prompt[A]) -> Self[A]
+pub fn[A] Argument::with_metavar(Self[A], String) -> Self[A]
+pub fn[A : @json.ToJson, B] Argument::with_schema(Self[A], @Schema.Schema[B]) -> Self[B]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ArgumentDescriptor {
+  name : String
+  description : String?
+  required : Bool
+  variadic : Bool
+  value_type : CompletionValueType
+}
+
+pub(all) struct ArgumentSpec {
+  name : String
+  description : String?
+  value_type : PrimitiveKind
+  type_name : String
+  metavar : String?
+  required : Bool
+  fallbacks : Array[ParamFallback]
+  variadic : VariadicBounds?
+  annotations : @Layer.Context
+}
+
+pub(all) struct CliConfig {
+  built_ins : Array[GlobalFlag]
+}
+pub fn CliConfig::defaults() -> Self
+pub fn[E] CliConfig::layer(built_ins? : ArrayView[GlobalFlag]) -> @Layer.Layer[E]
+pub fn CliConfig::make(built_ins? : ArrayView[GlobalFlag]) -> Self
+pub fn CliConfig::tag() -> @Layer.ServiceTag[Self]
+
+pub(all) struct CliEnv {
+  file_system : @Platform.FileSystem?
+  path : @Platform.Path?
+  stdio : @Platform.Stdio?
+  terminal : @Platform.Terminal?
+  config_provider : @Config.ConfigProvider
+  capabilities : TerminalCapabilities
+  theme : PromptTheme
+}
+pub fn CliEnv::make(file_system? : @Platform.FileSystem, path? : @Platform.Path, stdio? : @Platform.Stdio, terminal? : @Platform.Terminal, config_provider? : @Config.ConfigProvider, capabilities? : TerminalCapabilities, theme? : PromptTheme) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CliLogLevel {
+  All
+  Trace
+  Debug
+  Info
+  Warn
+  Error
+  Fatal
+  Off
+}
+pub fn CliLogLevel::output(Self, &Logger) -> Unit
+pub fn CliLogLevel::to_string(Self) -> String
+pub impl Show for CliLogLevel
+
+pub(all) struct CliOutput {
+  formatter : Formatter
+  presenter : Presenter
+}
+pub fn CliOutput::default_formatter(colors? : Bool, inherited_flags? : FlagDisplayMode, global_flags? : FlagDisplayMode) -> Formatter
+pub fn CliOutput::default_presenter() -> Presenter
+pub fn CliOutput::display_width(StringView) -> Int32
+pub fn CliOutput::formatter_tag() -> @Layer.ServiceTag[Formatter]
+pub fn[E] CliOutput::layer(Formatter) -> @Layer.Layer[E]
+pub fn[E] CliOutput::layer_presenter(Presenter) -> @Layer.Layer[E]
+pub fn CliOutput::make(formatter? : Formatter, presenter? : Presenter) -> Self
+pub fn CliOutput::presenter_tag() -> @Layer.ServiceTag[Presenter]
+
+pub struct Command[A] {
+  // private fields
+}
+pub fn[A] Command::alias_name(Self[A]) -> String?
+pub fn[A, S] Command::annotate(Self[A], @Layer.ServiceTag[S], S) -> Self[A]
+pub fn[A] Command::annotate_merge(Self[A], @Layer.Context) -> Self[A]
+pub fn[A] Command::description(Self[A]) -> String?
+pub fn Command::empty(String, handler? : async (Unit, @Layer.Context) -> @Concurrent.Outcome[Unit, CliError]) -> Self[Unit]
+pub fn[A] Command::erase(Self[A]) -> AnyCommand
+pub fn[A] Command::help_doc(Self[A], command_path? : ArrayView[String], built_ins? : ArrayView[GlobalFlag]) -> HelpDoc
+pub fn[A] Command::is_unlisted(Self[A]) -> Bool
+pub fn[A] Command::make(String, Param[A], handler? : async (A, @Layer.Context) -> @Concurrent.Outcome[Unit, CliError]) -> Self[A]
+pub fn[A] Command::name(Self[A]) -> String
+pub fn[A] Command::provide(Self[A], @Layer.Layer[CliError]) -> Self[A]
+#alias(provide_effect)
+pub fn[A, S] Command::provide_async(Self[A], @Layer.ServiceTag[S], async (A, @Layer.Context) -> @Concurrent.Outcome[S, CliError]) -> Self[A]
+pub fn[A] Command::provide_effect_discard(Self[A], async (A, @Layer.Context) -> @Concurrent.Outcome[Unit, CliError]) -> Self[A]
+pub fn[A, S] Command::provide_sync(Self[A], @Layer.ServiceTag[S], (A, @Layer.Context) -> S) -> Self[A]
+pub async fn[A] Command::run(Self[A], version~ : String, context? : @Layer.Context, config_provider? : @Config.ConfigProvider) -> @Concurrent.Outcome[Unit, CliError] noraise
+#alias(run_with)
+pub async fn[A] Command::run_with_args(Self[A], ArrayView[String], version~ : String, context? : @Layer.Context, config_provider? : @Config.ConfigProvider) -> @Concurrent.Outcome[Unit, CliError] noraise
+pub fn[A] Command::short_description(Self[A]) -> String?
+pub fn[A] Command::unlisted(Self[A], unlisted? : Bool) -> Self[A]
+pub fn[A] Command::validate(Self[A], async (A, @Layer.Context) -> @Concurrent.Outcome[Unit, CliError]) -> Self[A]
+pub fn[A] Command::with_alias(Self[A], String) -> Self[A]
+pub fn[A] Command::with_description(Self[A], String) -> Self[A]
+pub fn[A] Command::with_examples(Self[A], ArrayView[ExampleDoc]) -> Self[A]
+pub fn[A] Command::with_global_flags(Self[A], ArrayView[GlobalFlag]) -> Self[A]
+pub fn[A] Command::with_handler(Self[A], async (A, @Layer.Context) -> @Concurrent.Outcome[Unit, CliError]) -> Self[A]
+pub fn[A, S] Command::with_shared_flags(Self[A], @Layer.ServiceTag[S], Param[S]) -> Self[A]
+pub fn[A] Command::with_short_description(Self[A], String) -> Self[A]
+pub fn[A] Command::with_subcommands(Self[A], ArrayView[AnyCommand], group? : String) -> Self[A]
+pub async fn[A] Command::wizard(Self[A], @Platform.Terminal, theme? : PromptTheme) -> @Concurrent.Outcome[Array[String], @Platform.QuitError] noraise
+pub async fn[A] Command::wizard_result(Self[A], @Platform.Terminal, theme? : PromptTheme) -> @Concurrent.Outcome[WizardResult, @Platform.QuitError] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CommandDescriptor {
+  name : String
+  description : String?
+  flags : Array[FlagDescriptor]
+  arguments : Array[ArgumentDescriptor]
+  subcommands : Array[CommandDescriptor]
+}
+
+pub(all) struct CommandSpec {
+  path : Array[String]
+  name : String
+  alias_name : String?
+  description : String?
+  short_description : String?
+  unlisted : Bool
+  examples : Array[ExampleDoc]
+  annotations : @Layer.Context
+  flags : Array[FlagSpec]
+  arguments : Array[ArgumentSpec]
+  subcommands : Array[SubcommandSpec]
+}
+pub fn CommandSpec::resolve(AnyCommand, ArrayView[String], built_ins? : ArrayView[GlobalFlag]) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CompletionValueType {
+  Boolean
+  String
+  Int
+  Finite
+  Date
+  Choice(Array[String])
+  Path(PathType)
+}
+
+pub(all) struct Completions {
+  descriptor : CommandDescriptor
+}
+pub fn Completions::from_command(AnyCommand) -> CommandDescriptor
+pub fn Completions::generate(String, Shell, CommandDescriptor) -> String
+pub fn Completions::make(CommandDescriptor) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ExampleDoc {
+  command : String
+  description : String?
+}
+pub fn ExampleDoc::make(String, description? : String) -> Self
+
+pub struct Flag[A](Param[A])
+pub fn[A, S] Flag::annotate(Self[A], @Layer.ServiceTag[S], S) -> Self[A]
+pub fn[A] Flag::as_param(Self[A]) -> Param[A]
+pub fn[A] Flag::at_least(Self[A], Int32) -> Self[Array[A]]
+pub fn[A] Flag::at_most(Self[A], Int32) -> Self[Array[A]]
+pub fn[A] Flag::between(Self[A], Int32, Int32) -> Self[Array[A]]
+pub fn Flag::boolean(String) -> Self[Bool]
+#alias(literals)
+pub fn Flag::choice(String, ArrayView[String]) -> Self[String]
+pub fn[A] Flag::choice_with_value(String, ArrayView[(String, A)]) -> Self[A]
+pub fn Flag::date(String) -> Self[String]
+pub fn Flag::directory(String, must_exist? : PathMustExist) -> Self[String]
+pub fn Flag::file(String, must_exist? : PathMustExist) -> Self[String]
+pub fn Flag::file_parse(String) -> Self[@json.Json]
+pub fn[A] Flag::file_schema(String, @Schema.Schema[A]) -> Self[A]
+pub fn Flag::file_text(String) -> Self[String]
+pub fn[A] Flag::filter(Self[A], (A) -> Bool, (A) -> String) -> Self[A]
+pub fn[A, B] Flag::filter_map(Self[A], (A) -> B?, (A) -> String) -> Self[B]
+#alias(finite)
+pub fn Flag::float(String) -> Self[Double]
+#alias(int)
+pub fn Flag::integer(String) -> Self[Int32]
+pub fn Flag::key_value_pair(String) -> Self[Map[String, String]]
+pub fn[A, B] Flag::map(Self[A], (A) -> B) -> Self[B]
+#alias(map_effect)
+pub fn[A, B] Flag::map_async(Self[A], async (A) -> @Concurrent.Outcome[B, CliError]) -> Self[B]
+pub fn[A, B] Flag::map_try_catch(Self[A], (A) -> B raise, (Error) -> String) -> Self[B]
+pub fn[A] Flag::never(String) -> Self[A]
+pub fn[A] Flag::optional(Self[A]) -> Self[A?]
+pub fn[A] Flag::or_else(Self[A], () -> Self[A]) -> Self[A]
+pub fn[A, B] Flag::or_else_result(Self[A], () -> Self[B]) -> Self[Result[A, B]]
+pub fn Flag::path(String, path_type? : PathType, must_exist? : PathMustExist) -> Self[String]
+pub fn Flag::redacted(String) -> Self[@Config.Redacted[String]]
+#alias(variadic)
+pub fn[A] Flag::repeated(Self[A]) -> Self[Array[A]]
+pub fn Flag::string(String) -> Self[String]
+pub fn[A] Flag::with_alias(Self[A], String) -> Self[A]
+pub fn[A] Flag::with_default(Self[A], A) -> Self[A]
+pub fn[A] Flag::with_description(Self[A], String) -> Self[A]
+pub fn[A] Flag::with_fallback_config(Self[A], @Config.Config[A]) -> Self[A]
+pub fn[A] Flag::with_fallback_prompt(Self[A], Prompt[A]) -> Self[A]
+pub fn[A] Flag::with_hidden(Self[A], hidden? : Bool) -> Self[A]
+pub fn[A] Flag::with_metavar(Self[A], String) -> Self[A]
+pub fn Flag::with_negation(Self[Bool], String) -> Self[Bool]
+pub fn[A] Flag::with_optional_value(Self[A], String) -> Self[A]
+pub fn[A : @json.ToJson, B] Flag::with_schema(Self[A], @Schema.Schema[B]) -> Self[B]
+pub fn Flag::without_negation(Self[Bool]) -> Self[Bool]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlagDescriptor {
+  name : String
+  aliases : Array[String]
+  description : String?
+  value_type : CompletionValueType
+  optional_value : Bool
+  repeatable : Bool
+  negation : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlagDisplayMode {
+  Full
+  Summary
+  Hidden
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlagDoc {
+  name : String
+  aliases : Array[String]
+  value_type : String
+  description : String?
+  required : Bool
+}
+pub fn FlagDoc::make(String, aliases? : ArrayView[String], value_type? : String, description? : String, required? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlagScope {
+  Local
+  Inherited(declared_by~ : Array[String])
+  Global(declared_by~ : Array[String]?, kind~ : GlobalFlagKind)
+}
+
+pub(all) struct FlagSpec {
+  name : String
+  aliases : Array[String]
+  description : String?
+  hidden : Bool
+  value_type : PrimitiveKind
+  type_name : String
+  metavar : String?
+  required : Bool
+  fallbacks : Array[ParamFallback]
+  variadic : VariadicBounds?
+  optional_value : String?
+  negation : String?
+  scope : FlagScope
+  annotations : @Layer.Context
+}
+
+pub(all) struct Formatter {
+  format_help_doc : (HelpDoc) -> String
+  format_cli_error : (CliError) -> String
+  format_error : (CliError) -> String
+  format_version : (String, String) -> String
+  format_errors : (ArrayView[CliError]) -> String
+}
+
+pub struct GlobalFlag {
+  // private fields
+}
+pub fn[A] GlobalFlag::action(Flag[A], (A) -> Bool, async (A, GlobalFlagHandlerContext) -> Unit, id? : String) -> Self
+pub fn GlobalFlag::built_ins() -> Array[Self]
+pub fn GlobalFlag::completions() -> Self
+pub fn GlobalFlag::extract_single_params(Self) -> Array[SingleParamMeta]
+pub fn GlobalFlag::help() -> Self
+pub fn GlobalFlag::id(Self) -> String
+pub fn GlobalFlag::kind(Self) -> GlobalFlagKind
+pub fn GlobalFlag::log_level() -> GlobalSetting[CliLogLevel?]
+pub fn GlobalFlag::log_level_tag() -> @Layer.ServiceTag[CliLogLevel?]
+pub fn[A] GlobalFlag::setting(String, Flag[A]) -> GlobalSetting[A]
+pub fn GlobalFlag::version() -> Self
+pub fn GlobalFlag::wizard() -> Self
+
+pub(all) struct GlobalFlagHandlerContext {
+  command : AnyCommand
+  command_path : Array[String]
+  version : String
+  built_ins : Array[GlobalFlag]
+  context : @Layer.Context
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GlobalFlagKind {
+  Action
+  Setting
+}
+
+pub struct GlobalSetting[A] {
+  // private fields
+}
+pub fn[A] GlobalSetting::as_global_flag(Self[A]) -> GlobalFlag
+pub fn[A] GlobalSetting::id(Self[A]) -> String
+pub fn[A] GlobalSetting::tag(Self[A]) -> @Layer.ServiceTag[A]
+
+pub(all) struct HelpDoc {
+  description : String
+  usage : String
+  flags : Array[FlagDoc]
+  inherited_flags : Array[FlagDoc]
+  global_flags : Array[FlagDoc]
+  global_flags_scope : Array[String]?
+  command_path : Array[String]?
+  annotations : @Layer.Context
+  args : Array[ArgDoc]
+  subcommands : Array[SubcommandGroupDoc]
+  examples : Array[ExampleDoc]
+}
+pub fn HelpDoc::make(usage~ : String, description? : String, flags? : ArrayView[FlagDoc], inherited_flags? : ArrayView[FlagDoc], global_flags? : ArrayView[FlagDoc], global_flags_scope? : ArrayView[String], command_path? : ArrayView[String], annotations? : @Layer.Context, args? : ArrayView[ArgDoc], subcommands? : ArrayView[SubcommandGroupDoc], examples? : ArrayView[ExampleDoc]) -> Self
+pub fn HelpDoc::render(Self, colors? : Bool) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HelpReason {
+  Requested
+  Implicit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum NegationMode {
+  Default
+  Custom(String)
+  Disabled
+}
+
+pub struct Param[A] {
+  // private fields
+}
+pub fn[A] Param::all(ArrayView[Self[A]]) -> Self[Array[A]]
+pub fn[A, S] Param::annotate(Self[A], @Layer.ServiceTag[S], S) -> Self[A]
+pub fn Param::argument_kind() -> ParamKind
+pub fn[A] Param::at_least(Self[A], Int32) -> Self[Array[A]]
+pub fn[A] Param::at_most(Self[A], Int32) -> Self[Array[A]]
+pub fn[A] Param::between(Self[A], Int32, Int32) -> Self[Array[A]]
+pub fn[A] Param::extract_single_params(Self[A]) -> Array[SingleParamMeta]
+pub fn[A] Param::filter(Self[A], (A) -> Bool, (A) -> String) -> Self[A]
+pub fn[A, B] Param::filter_map(Self[A], (A) -> B?, (A) -> String) -> Self[B]
+pub fn Param::flag_kind() -> ParamKind
+pub fn[A] Param::get_param_metadata(Self[A]) -> ParamMetadata
+#alias(get_underlying_single_or_throw)
+pub fn[A] Param::get_underlying_single(Self[A]) -> SingleParamMeta?
+pub fn[A] Param::is_flag_param(Self[A]) -> Bool
+pub fn[A] Param::is_single(Self[A]) -> Bool
+pub fn[A] Param::make_single(ParamKind, String, Primitive[A], aliases? : ArrayView[String], description? : String, hidden? : Bool, metavar? : String) -> Self[A]
+pub fn[A, B] Param::map(Self[A], (A) -> B) -> Self[B]
+#alias(map_effect)
+pub fn[A, B] Param::map_async(Self[A], async (A) -> @Concurrent.Outcome[B, CliError]) -> Self[B]
+pub fn[A, B] Param::map_try_catch(Self[A], (A) -> B raise, (Error) -> String) -> Self[B]
+pub fn[A] Param::optional(Self[A]) -> Self[A?]
+pub fn[A] Param::or_else(Self[A], () -> Self[A]) -> Self[A]
+pub fn[A, B] Param::or_else_result(Self[A], () -> Self[B]) -> Self[Result[A, B]]
+pub async fn[A] Param::parse(Self[A], ParsedArgs, env? : CliEnv) -> @Concurrent.Outcome[A, CliError] noraise
+pub fn[A] Param::succeed(A) -> Self[A]
+pub fn[A] Param::variadic(Self[A], min? : Int32, max? : Int32) -> Self[Array[A]]
+pub fn[A] Param::with_alias(Self[A], String) -> Self[A]
+pub fn[A] Param::with_default(Self[A], A) -> Self[A]
+pub fn[A] Param::with_description(Self[A], String) -> Self[A]
+pub fn[A] Param::with_fallback_config(Self[A], @Config.Config[A]) -> Self[A]
+pub fn[A] Param::with_fallback_prompt(Self[A], Prompt[A]) -> Self[A]
+pub fn[A] Param::with_hidden(Self[A], hidden? : Bool) -> Self[A]
+pub fn[A] Param::with_metavar(Self[A], String) -> Self[A]
+pub fn Param::with_negation(Self[Bool], String) -> Self[Bool]
+pub fn[A] Param::with_optional_value(Self[A], String) -> Self[A]
+pub fn[A : @json.ToJson, B] Param::with_schema(Self[A], @Schema.Schema[B]) -> Self[B]
+pub fn Param::without_negation(Self[Bool]) -> Self[Bool]
+#alias(combine)
+pub fn[A, B] Param::zip(Self[A], Self[B]) -> Self[(A, B)]
+pub fn[A, B, C] Param::zip3(Self[A], Self[B], Self[C]) -> Self[(A, B, C)]
+pub fn[A, B, C, D] Param::zip4(Self[A], Self[B], Self[C], Self[D]) -> Self[(A, B, C, D)]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ParamFallback {
+  Default(String?)
+  Config
+  Prompt
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ParamKind {
+  Flag
+  Argument
+}
+pub fn ParamKind::output(Self, &Logger) -> Unit
+pub fn ParamKind::to_string(Self) -> String
+pub impl Show for ParamKind
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ParamMetadata {
+  is_optional : Bool
+  is_variadic : Bool
+  variadic_min : Int32?
+  variadic_max : Int32?
+  fallbacks : Array[ParamFallback]
+}
+
+pub(all) struct ParsedArgs {
+  flags : Map[String, Array[String]]
+  arguments : Array[String]
+}
+pub fn ParsedArgs::make(flags? : Map[String, Array[String]], arguments? : ArrayView[String]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PathMustExist {
+  Yes
+  No
+  Either
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PathType {
+  File
+  Directory
+  Either
+}
+
+pub(all) struct Presenter {
+  present : async (PresenterEvent, @Layer.Context) -> Unit noraise
+}
+
+pub(all) enum PresenterEvent {
+  Help(reason~ : HelpReason, command_path~ : Array[String], help_doc~ : HelpDoc)
+  InvalidInvocation(command_path~ : Array[String], help_doc~ : HelpDoc, errors~ : Array[CliError])
+  Version(name~ : String, version~ : String)
+}
+
+pub struct Primitive[A] {
+  // private fields
+}
+pub fn Primitive::boolean() -> Self[Bool]
+pub fn[A] Primitive::choice(ArrayView[(String, A)]) -> Self[A]
+pub fn Primitive::date() -> Self[String]
+pub fn Primitive::directory(must_exist? : PathMustExist) -> Self[String]
+pub fn Primitive::file(must_exist? : PathMustExist) -> Self[String]
+pub fn Primitive::file_parse() -> Self[@json.Json]
+pub fn[A] Primitive::file_schema(@Schema.Schema[A]) -> Self[A]
+pub fn Primitive::file_text() -> Self[String]
+#alias(finite)
+pub fn Primitive::float() -> Self[Double]
+pub fn[A] Primitive::get_choice_keys(Self[A]) -> Array[String]?
+pub fn[A] Primitive::get_path_type(Self[A]) -> PathType?
+pub fn[A] Primitive::get_type_name(Self[A]) -> String
+#alias(int)
+pub fn Primitive::integer() -> Self[Int32]
+pub fn[A] Primitive::is_boolean(Self[A]) -> Bool
+pub fn Primitive::is_false_literal(StringView) -> Bool
+pub fn Primitive::is_true_literal(StringView) -> Bool
+pub fn Primitive::key_value_pair() -> Self[(String, String)]
+pub fn[A] Primitive::kind(Self[A]) -> PrimitiveKind
+pub fn Primitive::literals(ArrayView[String]) -> Self[String]
+pub fn[A] Primitive::never() -> Self[A]
+pub async fn[A] Primitive::parse(Self[A], String, env? : CliEnv) -> @Concurrent.Outcome[A, String] noraise
+pub fn Primitive::path(path_type? : PathType, must_exist? : PathMustExist) -> Self[String]
+pub fn Primitive::redacted() -> Self[@Config.Redacted[String]]
+pub fn Primitive::string() -> Self[String]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PrimitiveKind {
+  Boolean
+  String
+  Int
+  Finite
+  Date
+  Choice(Array[String])
+  Path(PathType)
+  Redacted
+  FileText
+  FileParse
+  FileSchema
+  KeyValuePair
+  Never
+}
+
+pub struct Prompt[A] {
+  // private fields
+}
+pub fn[A] Prompt::all(ArrayView[Self[A]]) -> Self[Array[A]]
+pub fn Prompt::confirm(String, initial? : Bool, true_label? : String, false_label? : String) -> Self[Bool]
+pub fn[A] Prompt::custom(async (PromptEnv) -> @Concurrent.Outcome[A, @Platform.QuitError]) -> Self[A]
+pub fn Prompt::date(String, default? : String) -> Self[String]
+pub fn Prompt::file(String, must_exist? : Bool) -> Self[String]
+pub fn[A, B] Prompt::flat_map(Self[A], (A) -> Self[B]) -> Self[B]
+#alias(number)
+pub fn Prompt::float(String, min? : Double, max? : Double, default? : Double) -> Self[Double]
+pub fn Prompt::hidden(String, validate? : (String) -> Result[String, String]) -> Self[@Config.Redacted[String]]
+#alias(int)
+pub fn Prompt::integer(String, min? : Int32, max? : Int32, default? : Int32) -> Self[Int32]
+pub fn Prompt::list(String, delimiter? : String) -> Self[Array[String]]
+pub fn Prompt::make_theme(prefix? : String, pointer? : String, pointer_small? : String, ellipsis? : String, tick? : String, arrow_up? : String, arrow_down? : String, checkbox_on? : String, checkbox_off? : String, description_separator? : String, password_mask? : String, toggle_separator? : String, colors? : Bool) -> PromptTheme
+pub fn[A, B] Prompt::map(Self[A], (A) -> B) -> Self[B]
+pub fn[A] Prompt::multi_select(String, ArrayView[PromptChoice[A]], min? : Int32, max? : Int32) -> Self[Array[A]]
+pub fn Prompt::password(String, validate? : (String) -> Result[String, String]) -> Self[@Config.Redacted[String]]
+pub async fn[A] Prompt::run(Self[A], @Platform.Terminal, theme? : PromptTheme, file_system? : @Platform.FileSystem, path? : @Platform.Path) -> @Concurrent.Outcome[A, @Platform.QuitError] noraise
+pub fn[A] Prompt::select(String, ArrayView[PromptChoice[A]], default_index? : Int32) -> Self[A]
+pub fn[A] Prompt::succeed(A) -> Self[A]
+#alias(string)
+pub fn Prompt::text(String, default? : String, validate? : (String) -> Result[String, String]) -> Self[String]
+pub fn Prompt::toggle(String, active? : String, inactive? : String, initial? : Bool) -> Self[Bool]
+pub fn[A, B] Prompt::zip(Self[A], Self[B]) -> Self[(A, B)]
+
+pub(all) struct PromptChoice[A] {
+  title : String
+  value : A
+  description : String?
+  disabled : Bool
+}
+pub fn[A] PromptChoice::make(String, A, description? : String, disabled? : Bool) -> Self[A]
+
+pub(all) struct PromptEnv {
+  terminal : @Platform.Terminal
+  theme : PromptTheme
+  file_system : @Platform.FileSystem?
+  path : @Platform.Path?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PromptTheme {
+  prefix : String
+  pointer : String
+  pointer_small : String
+  ellipsis : String
+  tick : String
+  arrow_up : String
+  arrow_down : String
+  checkbox_on : String
+  checkbox_off : String
+  description_separator : String
+  password_mask : String
+  toggle_separator : String
+  colors : Bool
+}
+pub fn PromptTheme::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Shell {
+  Bash
+  Zsh
+  Fish
+  PowerShell
+}
+pub fn Shell::parse(StringView) -> Self?
+
+pub(all) struct SingleParamMeta {
+  kind : ParamKind
+  name : String
+  aliases : Array[String]
+  description : String?
+  hidden : Bool
+  primitive_kind : PrimitiveKind
+  type_name : String
+  metavar : String?
+  required : Bool
+  fallbacks : Array[ParamFallback]
+  is_variadic : Bool
+  variadic_min : Int32?
+  variadic_max : Int32?
+  optional_value : String?
+  negation : NegationMode
+  annotations : @Layer.Context
+}
+pub fn SingleParamMeta::effective_negation(Self) -> String?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SubcommandDoc {
+  name : String
+  alias_name : String?
+  short_description : String?
+  description : String
+}
+pub fn SubcommandDoc::make(String, alias_name? : String, short_description? : String, description? : String) -> Self
+
+pub(all) struct SubcommandGroup {
+  group : String?
+  commands : Array[AnyCommand]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SubcommandGroupDoc {
+  group : String?
+  commands : Array[SubcommandDoc]
+}
+pub fn SubcommandGroupDoc::make(ArrayView[SubcommandDoc], group? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SubcommandSpec {
+  name : String
+  alias_name : String?
+  group : String?
+  unlisted : Bool
+  short_description : String?
+  description : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TerminalCapabilities {
+  can_color : Bool
+  can_animate : Bool
+  can_prompt : Bool
+}
+pub fn TerminalCapabilities::detect(no_color? : String, force_color? : String, term? : String, stdin_is_terminal? : Bool, stdout_is_terminal? : Bool) -> Self
+pub fn TerminalCapabilities::from_env(stdin_is_terminal? : Bool, stdout_is_terminal? : Bool) -> Self
+pub fn[E] TerminalCapabilities::layer(config_provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn[E] TerminalCapabilities::layer_value(Self) -> @Layer.Layer[E]
+pub fn TerminalCapabilities::make(can_color? : Bool, can_animate? : Bool, can_prompt? : Bool) -> Self
+pub fn TerminalCapabilities::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VariadicBounds {
+  min : Int32?
+  max : Int32?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WizardResult {
+  args : Array[String]
+  display_args : Array[String]
+}
+
+// Type aliases
+
+// Traits

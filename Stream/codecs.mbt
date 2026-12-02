@@ -55,6 +55,7 @@ fn bytes_slice(b : Bytes, start : Int32, end : Int32) -> Bytes {
 
 ///|
 /// Encode each `String` element in `self` to UTF-8 `Bytes`.
+#alias(encode_text)
 pub fn[E] Stream::encode_utf8(self : Stream[String, E]) -> Stream[Bytes, E] {
   self.map(s => @utf8.encode(s))
 }
@@ -63,6 +64,7 @@ pub fn[E] Stream::encode_utf8(self : Stream[String, E]) -> Stream[Bytes, E] {
 /// Decode a stream of arbitrary `Bytes` chunks into UTF-8 `String` chunks,
 /// buffering trailing incomplete multi-byte UTF-8 sequences across chunk boundaries
 /// so codepoints split between chunks decode losslessly.
+#alias(decode_text)
 pub fn[E] Stream::decode_utf8(
   self : Stream[Bytes, E],
   on_invalid~ : (String) -> E,

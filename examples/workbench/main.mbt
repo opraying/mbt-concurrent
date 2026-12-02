@@ -178,7 +178,7 @@ async fn main {
     |> @Schedule.retry_task(@Schedule.StepSchedule::recurs(1))
   assert_eq(task_out.run(), @Concurrent.Exit::ExitSuccess(Some("ready")))
 
-  // 6. v0.4.0 Showcase: Testing + Bulkhead + EventLog + Workflow
+  // 6. Testing + Bulkhead showcase
   assert_true(
     @Testing.check(@Testing.Gen::int_between(0, 100), x => x == x, runs=20).is_passed(),
   )
@@ -189,75 +189,113 @@ async fn main {
   )
   assert_eq(bh_out, @Concurrent.Outcome::Success(1))
 
-  let journal = @EventLog.EventJournal::backed_by_kv(kv, prefix="wb_ev:")
-  let ev_log : @EventLog.EventLog[String] = @EventLog.EventLog::make(
-    journal,
-    on_store_error=se => se.to_string(),
-    on_decode_error=m => m,
-  )
-  let ping_def : @EventLog.EventDef[String] = @EventLog.EventDef::make(
-    name="WorkbenchPing",
-    encode=s => @json.Json::string(s),
-    decode=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
-    primary_key=s => s,
-  )
-  assert_true(ev_log.emit(ping_def, "wb").is_success())
+  // 7. v0.5.0 22-Package Showcase: Match + Brand + Schema + Encoding + Platform + Net + Http + Cli + Otlp + HttpApi + Rpc
+  let ver = @Concurrent.get_current_version()
+  let matched = @Data.Match::value(42)
+    .when(n => n > 10, n => "big:\{n}")
+    .or_else(_ => "small")
+  assert_eq(matched, "big:42")
 
-  let wf_engine = @Workflow.WorkflowEngine::make(kv, prefix="wb_wf:")
-  let wf : @Workflow.Workflow[String, String, String] = @Workflow.Workflow::make(
-    name="wb-wf",
-    encode_in=s => @json.Json::string(s),
-    decode_in=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
-    encode_out=s => @json.Json::string(s),
-    decode_out=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
-    encode_err=s => @json.Json::string(s),
-    decode_err=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
-    execute=(ctx, msg) => {
-      let act : @Workflow.Activity[String, String] = @Workflow.Activity::make(
-        name="echo",
-        encode=s => @json.Json::string(s),
-        decode=j => {
-          match j {
-            @json.Json::String(s) => Ok(s)
-            _ => Err("bad")
-          }
-        },
-        encode_err=s => @json.Json::string(s),
-        decode_err=j => {
-          match j {
-            @json.Json::String(s) => Ok(s)
-            _ => Err("bad")
-          }
-        },
-        run=_ => @Concurrent.Outcome::Success("wf:" + msg),
-      )
-      ctx.run_activity("echo", act)
-    },
-  )
+  let pos_brand = @Schema.Brand::make(n => n > 0, message="must be positive")
+  assert_true(pos_brand.is_valid(7))
+
+  // Wave 5 additions: Newtype + Config.schema + Scheduler + CurrentTimeZone + OtlpProxy
+  let nt : @Data.Newtype[Unit, Int32] = @Data.Newtype::make(21)
+  assert_eq(nt.value(), 21)
+  let port_cfg = @Schema.schema(@Schema.Schema::int_from_string(), path="PORT")
   assert_eq(
-    wf_engine.start(wf, run_id="wb-1", input="ok"),
-    @Concurrent.Outcome::Success(@Workflow.WorkflowStatus::Completed("wf:ok")),
+    port_cfg.load(@Config.ConfigProvider::from_entries([("PORT", "8080")][:])),
+    Ok(8080),
+  )
+  let sched_def = @Async.get_default_scheduler()
+  let ran_sched : Ref[Int32] = { val: 0, }
+  sched_def.schedule_task(() => ran_sched.val = ran_sched.val + 1)
+  assert_eq(sched_def.flush(), 1)
+  assert_eq(ran_sched.val, 1)
+  let tz_env = @Layer.CurrentTimeZone::with_current_zone_offset(
+    @Async.Env::live(),
+    3600000L,
+  )
+  let zoned_dt = @Layer.CurrentTimeZone::set_zone_current(
+    @Data.DateTime::from_epoch_millis(0L),
+    tz_env,
+  )
+  assert_eq(zoned_dt.zoned_offset(), 3600000L)
+
+  let b64 = @Encoding.Base64::encode_string("v0.5.0")
+  assert_eq(b64, "djAuNS4w")
+
+  let fs = @Platform.FileSystem::memory()
+  assert_true(fs.make_directory("/wb", recursive=true).is_success())
+  assert_true(fs.write_file_string("/wb/ok.txt", ver).is_success())
+  assert_eq(
+    fs.read_file_string("/wb/ok.txt"),
+    @Concurrent.Outcome::Success(ver),
   )
 
-  println("workbench: stm_sum=\{sum.val} batches=\{batch_count} ok")
+  let (sa, sb) = @Net.Socket::pair()
+  assert_true(sa.write_string("hi").is_success())
+  assert_true(sa.end().is_success())
+  assert_eq(sb.read_string(), @Concurrent.Outcome::Success(Some("hi")))
+  sa.close()
+  sb.close()
+
+  let http_client = @Http.HttpRouter::empty()
+    .get("/ping", _req => {
+      @Concurrent.Outcome::Success(@Http.HttpServerResponse::text("pong"))
+    })
+    .to_client()
+  match http_client.get("http://localhost/ping") {
+    @Concurrent.Outcome::Success(resp) =>
+      assert_eq(resp.text(), @Concurrent.Outcome::Success("pong"))
+    _ => abort("workbench http failed")
+  }
+
+  let cli_ran : Ref[String] = { val: "", }
+  let cli_cmd = @Cli.Command::make("wb", @Cli.Flag::string("env").as_param(), handler=(
+    e,
+    _ctx,
+  ) => {
+    cli_ran.val = e
+    @Concurrent.Outcome::Success(())
+  })
+  assert_true(
+    cli_cmd.run_with_args(["--env", "prod"][:], version=ver).is_success(),
+  )
+  assert_eq(cli_ran.val, "prod")
+
+  let otlp_proto = @Otlp.OtlpSerialization::protobuf()
+  assert_eq(otlp_proto.content_type(), "application/x-protobuf")
+  let otlp_proxy_client = @Otlp.OtlpProxy::make(
+    http_client,
+    url="http://localhost",
+  ).to_client()
+  match
+    otlp_proxy_client.execute(
+      @Http.HttpClientRequest::post("http://localhost/v1/traces")
+      .set_header("content-type", "text/plain")
+      .body_text("bad"),
+    ) {
+    @Concurrent.Outcome::Success(resp) => assert_eq(resp.status, 415)
+    _ => abort("workbench otlp proxy failed")
+  }
+
+  let api = @HttpApi.HttpApi::make("workbench")
+  assert_true(
+    @HttpApi.OpenApi::from_api_json(api).stringify().contains("3.1.0"),
+  )
+
+  let rpc_group = @Rpc.RpcGroup::empty().add(
+    @Rpc.Rpc::make(
+      "echo",
+      payload=@Schema.Schema::string(),
+      success=@Schema.Schema::string(),
+      error=@Schema.Schema::string(),
+    ),
+  )
+  assert_true(rpc_group.has("echo"))
+
+  println(
+    "workbench: v=\{ver} stm_sum=\{sum.val} batches=\{batch_count} 22-pkgs ok",
+  )
 }

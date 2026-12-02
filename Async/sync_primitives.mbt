@@ -16,7 +16,8 @@ pub fn[A, E] Deferred::new() -> Deferred[A, E] {
 
 ///|
 /// Complete this `Deferred` with `exit`. Returns `true` if this call settled it,
-/// or `false` if already completed.
+/// or `false` if already completed (Effect `Deferred.done`).
+#alias(done)
 pub fn[A, E] Deferred::complete(
   self : Deferred[A, E],
   exit : @Concurrent.Exit[A, E],
@@ -36,9 +37,29 @@ pub fn[A, E] Deferred::succeed(self : Deferred[A, E], value : A) -> Bool {
 }
 
 ///|
+/// Lazily evaluate `f()` and complete this `Deferred` with `ExitSuccess(f())`.
+/// Skips calling `f` and returns `false` if already completed (Effect `Deferred.sync`).
+pub fn[A, E] Deferred::sync(self : Deferred[A, E], f : () -> A) -> Bool {
+  if self.state is Some(_) {
+    return false
+  }
+  self.complete(ExitSuccess(f()))
+}
+
+///|
 /// Complete this `Deferred` with a typed domain failure `err`.
 pub fn[A, E] Deferred::fail(self : Deferred[A, E], err : E) -> Bool {
   self.complete(ExitFailure(@Concurrent.Cause::fail(err)))
+}
+
+///|
+/// Lazily evaluate `f()` and complete this `Deferred` with a typed domain failure.
+/// Skips calling `f` and returns `false` if already completed (Effect `Deferred.failSync`).
+pub fn[A, E] Deferred::fail_sync(self : Deferred[A, E], f : () -> E) -> Bool {
+  if self.state is Some(_) {
+    return false
+  }
+  self.complete(ExitFailure(@Concurrent.Cause::fail(f())))
 }
 
 ///|
@@ -51,7 +72,44 @@ pub fn[A, E] Deferred::fail_cause(
 }
 
 ///|
-/// Complete this `Deferred` with an interruption reason.
+/// Lazily evaluate `f()` and complete this `Deferred` with a lossless `Cause[E]`.
+/// Skips calling `f` and returns `false` if already completed (Effect `Deferred.failCauseSync`).
+pub fn[A, E] Deferred::fail_cause_sync(
+  self : Deferred[A, E],
+  f : () -> @Concurrent.Cause[E],
+) -> Bool {
+  if self.state is Some(_) {
+    return false
+  }
+  self.complete(ExitFailure(f()))
+}
+
+///|
+/// Complete this `Deferred` with an unexpected `Defect`.
+pub fn[A, E] Deferred::die(
+  self : Deferred[A, E],
+  defect : @Concurrent.Defect,
+) -> Bool {
+  self.complete(ExitFailure(@Concurrent.Cause::die(defect)))
+}
+
+///|
+/// Lazily evaluate `f()` and complete this `Deferred` with an unexpected `Defect`.
+/// Skips calling `f` and returns `false` if already completed (Effect `Deferred.dieSync`).
+pub fn[A, E] Deferred::die_sync(
+  self : Deferred[A, E],
+  f : () -> @Concurrent.Defect,
+) -> Bool {
+  if self.state is Some(_) {
+    return false
+  }
+  self.complete(ExitFailure(@Concurrent.Cause::die(f())))
+}
+
+///|
+/// Complete this `Deferred` with an interruption reason (Effect `interruptWith`, with a
+/// `CancelReason` in place of a fiber id).
+#alias(interrupt_with)
 pub fn[A, E] Deferred::interrupt(
   self : Deferred[A, E],
   reason : @Concurrent.CancelReason,
@@ -98,7 +156,9 @@ pub async fn[A, E] Deferred::wait(
 ///|
 /// If this `Deferred` is not yet settled, run `f` once (handling cancellation and raises)
 /// and complete the deferred with its resulting `@Concurrent.Exit[A, E]`.
-/// Returns `true` if this call settled the deferred, or `false` if already settled.
+/// Returns `true` if this call settled the deferred, or `false` if already settled
+/// (Effect `Deferred.into`).
+#alias(into)
 pub async fn[A, E] Deferred::complete_with(
   self : Deferred[A, E],
   f : async () -> @Concurrent.Exit[A, E],
@@ -194,6 +254,13 @@ pub async fn Latch::when_open(self : Latch) -> Bool noraise {
 }
 
 ///|
+/// Suspend (cancellably) until this latch is opened or released
+/// (Effect `Latch.await` parity; delegates to `Latch::when_open`).
+pub async fn Latch::wait(self : Latch) -> Bool noraise {
+  self.when_open()
+}
+
+///|
 priv struct SemWaiter {
   id : UInt64
   permits : Int32
@@ -247,11 +314,36 @@ fn MultiSemaphore::remove_waiter(self : MultiSemaphore, id : UInt64) -> Unit {
 }
 
 ///|
+fn MultiSemaphore::has_active_waiters(self : MultiSemaphore) -> Bool {
+  for w in self.waiters {
+    if !w.cancelled {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn MultiSemaphore::is_front_active_waiter(
+  self : MultiSemaphore,
+  id : UInt64,
+) -> Bool {
+  for w in self.waiters {
+    if !w.cancelled {
+      return w.id == id
+    }
+  }
+  false
+}
+
+///|
 fn MultiSemaphore::wake_eligible_waiters(self : MultiSemaphore) -> Unit {
   let mut budget = self.available
   if budget <= 0 {
     return
   }
+  // Strict FIFO fairness: stop at the first non-cancelled waiter whose permit
+  // request exceeds the remaining budget so smaller later waiters cannot barge.
   for w in self.waiters {
     if w.cancelled {
       continue
@@ -262,6 +354,8 @@ fn MultiSemaphore::wake_eligible_waiters(self : MultiSemaphore) -> Unit {
       if budget <= 0 {
         break
       }
+    } else {
+      break
     }
   }
 }
@@ -282,12 +376,29 @@ pub fn MultiSemaphore::resize(self : MultiSemaphore, new_max : Int32) -> Unit {
 }
 
 ///|
-/// Try acquiring `n` permits immediately without suspending.
+/// Release every permit currently taken, restoring `available_permits()` to the configured
+/// maximum and waking eligible waiters. Returns the number of permits released.
+/// Bodies still running under `with_permit(s)` release again when they finish; those
+/// extra releases are clamped to the configured maximum.
+pub fn MultiSemaphore::release_all(self : MultiSemaphore) -> Int32 {
+  let taken = self.max_permits - self.available
+  if taken <= 0 {
+    return 0
+  }
+  self.available = self.max_permits
+  self.wake_eligible_waiters()
+  taken
+}
+
+///|
+/// Try acquiring `n` permits immediately without suspending (Effect `takeIfAvailable`).
+/// Respects strict FIFO fairness: refuses to barge ahead of parked waiters.
+#alias(take_if_available)
 pub fn MultiSemaphore::try_acquire(self : MultiSemaphore, n : Int32) -> Bool {
   if n <= 0 {
     return true
   }
-  if self.available >= n {
+  if !self.has_active_waiters() && self.available >= n {
     self.available = self.available - n
     true
   } else {
@@ -309,8 +420,9 @@ pub fn MultiSemaphore::release(self : MultiSemaphore, n : Int32) -> Unit {
 }
 
 ///|
-/// Acquire `n` permits (cancellably while waiting; non-reserving so cancellation
-/// while parked leaks zero permits).
+/// Acquire `n` permits in strict FIFO order (cancellably while waiting; non-reserving
+/// so cancellation while parked leaks zero permits). Returns `false` if cancelled (Effect `take`).
+#alias(take)
 pub async fn MultiSemaphore::acquire(
   self : MultiSemaphore,
   n : Int32,
@@ -318,7 +430,7 @@ pub async fn MultiSemaphore::acquire(
   if n <= 0 {
     return true
   }
-  if self.available >= n {
+  if !self.has_active_waiters() && self.available >= n {
     self.available = self.available - n
     return true
   }
@@ -337,7 +449,7 @@ pub async fn MultiSemaphore::acquire(
     self.wake_eligible_waiters()
   }
   for ;; {
-    if self.available >= n {
+    if self.is_front_active_waiter(wid) && self.available >= n {
       self.available = self.available - n
       return true
     }
@@ -580,6 +692,171 @@ pub async fn[A, B, E] SynchronizedRef::modify_some_async(
 }
 
 ///|
+/// Serialize `f` against every other operation on this ref: waits for in-flight
+/// `*_async` updates, then applies the pure transition `f(current) -> (result, next)`.
+/// Cancellation while waiting for the lock unwinds without touching the state.
+pub async fn[A, B] SynchronizedRef::modify(
+  self : SynchronizedRef[A],
+  f : (A) -> (B, A),
+) -> B noraise {
+  self.mutex.acquire()
+  defer self.mutex.release()
+  let (ret, next) = f(self.value)
+  self.value = next
+  ret
+}
+
+///|
+/// Like `SynchronizedRef::modify`, but `f` may return `None` to leave the state unchanged
+/// and yield `default`.
+pub async fn[A, B] SynchronizedRef::modify_some(
+  self : SynchronizedRef[A],
+  default : B,
+  f : (A) -> (B, A)?,
+) -> B noraise {
+  self.modify(cur => {
+    match f(cur) {
+      Some(pair) => pair
+      None => (default, cur)
+    }
+  })
+}
+
+///|
+/// Replace the state with `value` (after in-flight updates finish).
+pub async fn[A] SynchronizedRef::set(
+  self : SynchronizedRef[A],
+  value : A,
+) -> Unit noraise {
+  self.modify(_ => ((), value))
+}
+
+///|
+/// Replace the state with `value` and return the new state.
+pub async fn[A] SynchronizedRef::set_and_get(
+  self : SynchronizedRef[A],
+  value : A,
+) -> A noraise {
+  self.modify(_ => (value, value))
+}
+
+///|
+/// Replace the state with `value` and return the previous state.
+pub async fn[A] SynchronizedRef::get_and_set(
+  self : SynchronizedRef[A],
+  value : A,
+) -> A noraise {
+  self.modify(cur => (cur, value))
+}
+
+///|
+/// Apply `f` to the state.
+pub async fn[A] SynchronizedRef::update(
+  self : SynchronizedRef[A],
+  f : (A) -> A,
+) -> Unit noraise {
+  self.modify(cur => ((), f(cur)))
+}
+
+///|
+/// Apply `f` to the state and return the new state.
+pub async fn[A] SynchronizedRef::update_and_get(
+  self : SynchronizedRef[A],
+  f : (A) -> A,
+) -> A noraise {
+  self.modify(cur => {
+    let next = f(cur)
+    (next, next)
+  })
+}
+
+///|
+/// Apply `f` to the state and return the previous state.
+pub async fn[A] SynchronizedRef::get_and_update(
+  self : SynchronizedRef[A],
+  f : (A) -> A,
+) -> A noraise {
+  self.modify(cur => (cur, f(cur)))
+}
+
+///|
+/// Apply `f` to the state when it returns `Some(next)`; `None` leaves it unchanged.
+pub async fn[A] SynchronizedRef::update_some(
+  self : SynchronizedRef[A],
+  f : (A) -> A?,
+) -> Unit noraise {
+  self.modify(cur => {
+    match f(cur) {
+      Some(next) => ((), next)
+      None => ((), cur)
+    }
+  })
+}
+
+///|
+/// Apply `f` to the state when it returns `Some(next)` and return the resulting state.
+pub async fn[A] SynchronizedRef::update_some_and_get(
+  self : SynchronizedRef[A],
+  f : (A) -> A?,
+) -> A noraise {
+  self.modify(cur => {
+    match f(cur) {
+      Some(next) => (next, next)
+      None => (cur, cur)
+    }
+  })
+}
+
+///|
+/// Apply `f` to the state when it returns `Some(next)` and return the previous state.
+pub async fn[A] SynchronizedRef::get_and_update_some(
+  self : SynchronizedRef[A],
+  f : (A) -> A?,
+) -> A noraise {
+  self.modify(cur => {
+    match f(cur) {
+      Some(next) => (cur, next)
+      None => (cur, cur)
+    }
+  })
+}
+
+///|
+/// Atomically update the state when async `f(current)` yields `Success(Some(next))`,
+/// returning the resulting state (unchanged on `Success(None)`).
+#alias(update_some_and_get_async)
+pub async fn[A, E] SynchronizedRef::update_some_async(
+  self : SynchronizedRef[A],
+  f : async (A) -> @Concurrent.Outcome[A?, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  self.modify_async(cur => {
+    f(cur).map(next => {
+      match next {
+        Some(v) => (v, v)
+        None => (cur, cur)
+      }
+    })
+  })
+}
+
+///|
+/// Atomically update the state when async `f(current)` yields `Success(Some(next))`,
+/// returning the previous state.
+pub async fn[A, E] SynchronizedRef::get_and_update_some_async(
+  self : SynchronizedRef[A],
+  f : async (A) -> @Concurrent.Outcome[A?, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  self.modify_async(cur => {
+    f(cur).map(next => {
+      match next {
+        Some(v) => (cur, v)
+        None => (cur, cur)
+      }
+    })
+  })
+}
+
+///|
 let next_sub_id : Ref[UInt64] = { val: 1UL, }
 
 ///|
@@ -801,6 +1078,11 @@ pub async fn[A, E] atomically_typed(
     match outcome {
       Committed(v) => return @Concurrent.Exit::succeed(v)
       Failed(e) => return @Concurrent.Exit::fail(e)
+      Aborted =>
+        return @Concurrent.Exit::die({
+          message: "stm transaction aborted",
+          location: "Async::atomically_typed",
+        })
       Conflict => {
         conflicts = conflicts + 1
         if conflicts > max_conflicts {
@@ -864,4 +1146,52 @@ pub async fn[A, D : @Concurrent.ToDuration] atomically_timeout(
   clock.timeout_outcome(duration.to_duration(), () => {
     atomically(body, max_conflicts~)
   })
+}
+
+///|
+/// Atomically acquire 1 permit from STM `sem` (suspending via `tx_retry` if none are
+/// currently available), run `f`, and atomically release the permit inside an
+/// uninterruptible cleanup block on success, failure, defect, or cancellation
+/// (Effect `TxSemaphore.withPermitScoped` parity).
+pub async fn[A, E] with_permit_scoped(
+  sem : @Stm.TxSemaphore,
+  f : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  match atomically(tx => sem.acquire(tx, 1)) {
+    Success(true) => ()
+    Success(false) =>
+      return @Concurrent.Outcome::Defect({
+        message: "TxSemaphore::acquire returned false unexpectedly",
+        location: "Async::with_permit_scoped",
+      })
+    Failure(msg) | FailureWithCleanup(msg, _) =>
+      return @Concurrent.Outcome::Defect({
+        message: "TxSemaphore::acquire failed: \{msg}",
+        location: "Async::with_permit_scoped",
+      })
+    Defect(d) => return @Concurrent.Outcome::Defect(d)
+    Interrupted(r) => return @Concurrent.Outcome::Interrupted(r)
+    InterruptedWithCleanup(r, cfs) =>
+      return @Concurrent.Outcome::InterruptedWithCleanup(r, cfs)
+  }
+  let res : @Concurrent.Outcome[A, E] = match
+    (@async.handle_cancellation(() => f()) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "with_permit_scoped body raised: \{@debug.to_string(err)}",
+            location: "Async::with_permit_scoped",
+          }),
+        )
+    }) {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("with_permit_scoped body cancelled"),
+      )
+  }
+  @async.protect_from_cancel(() => ignore(atomically(tx => sem.release(tx, 1)))) catch {
+    _ => ignore(@Stm.run_tx_with_retry(1024, tx => sem.release(tx, 1)))
+  }
+  res
 }

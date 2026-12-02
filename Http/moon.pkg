@@ -1,0 +1,58 @@
+// Effect-v4-aligned HTTP toolkit: pure Headers/UrlParams/Url/Cookies/HttpBody data types,
+// middleware-composable HttpClient, HttpRouter/HttpServer over moonbitlang/core/async/http.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/io",
+  "moonbitlang/core/compress/flate",
+  "moonbitlang/core/compress/gzip",
+  "moonbitlang/core/compress/zlib",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+#cfg(any(target="native", target="wasm"))
+import {
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/async/tls",
+}
+
+import {
+  "opraying/concurrent/Testing",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+    "moonbitlang/core/async/http",
+    "moonbitlang/core/async/io",
+    "moonbitlang/core/async/socket",
+    "moonbitlang/core/async/tls",
+    "moonbitlang/core/compress/flate",
+    "moonbitlang/core/compress/gzip",
+    "moonbitlang/core/compress/zlib",
+  ],
+  targets: {
+    "live_server.mbt": [ "native", "wasm" ],
+    "live_server_stub.mbt": [ "js" ],
+    "live_client_opts.mbt": [ "native", "wasm" ],
+    "live_client_opts_js.mbt": [ "js" ],
+    "live_test.mbt": [ "native" ],
+    "http_live_stress_test.mbt": [ "native" ],
+  },
+)

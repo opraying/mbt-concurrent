@@ -59,12 +59,14 @@ pub fn Random::int_between(
 
 ///|
 /// Generate a pseudo-random `Double` uniformly distributed in `[0.0, 1.0)`.
+#alias(next)
 pub fn Random::next_double(self : Random) -> Double {
   self.rng.next_double()
 }
 
 ///|
 /// Generate a pseudo-random boolean with 50/50 probability.
+#alias(next_boolean)
 pub fn Random::next_bool(self : Random) -> Bool {
   (self.next_u64() & 1UL) == 1UL
 }
@@ -239,6 +241,7 @@ pub fn TestConsole::as_console(self : TestConsole) -> Console {
 
 ///|
 /// Return all captured log messages in chronological order.
+#alias(log_lines)
 pub fn TestConsole::lines(self : TestConsole) -> Array[String] {
   let out : Array[String] = []
   for entry in self.records {
@@ -283,40 +286,66 @@ pub fn TestConsole::len(self : TestConsole) -> Int32 {
 /// Injectable structured logging console service.
 pub struct Console {
   priv write : (ConsoleLevel, String) -> Unit
+  priv on_clear : () -> Unit
+  priv state : ConsoleState
+}
+
+///|
+priv struct ConsoleState {
+  mut group_depth : Int32
+  counts : Map[String, Int32]
+  timers : Map[String, Int64]
+}
+
+///|
+fn ConsoleState::new() -> ConsoleState {
+  { group_depth: 0, counts: Map([]), timers: Map([]), }
 }
 
 ///|
 /// Create a live `Console` writing leveled lines via `println`.
 pub fn Console::live() -> Console {
-  { write: (level, msg) => println("[\{console_level_tag(level)}] \{msg}"), }
+  {
+    write: (level, msg) => println("[\{console_level_tag(level)}] \{msg}"),
+    on_clear: () => (),
+    state: ConsoleState::new(),
+  }
 }
 
 ///|
 /// Create a silent no-op `Console` that discards all log messages.
 pub fn Console::silent() -> Console {
-  { write: (_, _) => (), }
+  { write: (_, _) => (), on_clear: () => (), state: ConsoleState::new(), }
 }
 
 ///|
 /// Create a `Console` backed by a `TestConsole` capture buffer.
 pub fn Console::from_test(test_console : TestConsole) -> Console {
-  { write: (level, msg) => test_console.record(level, msg), }
+  {
+    write: (level, msg) => test_console.record(level, msg),
+    on_clear: () => test_console.clear(),
+    state: ConsoleState::new(),
+  }
 }
 
 ///|
 /// Create a custom `Console` from a leveled writer callback.
 pub fn Console::make(write : (ConsoleLevel, String) -> Unit) -> Console {
-  { write, }
+  { write, on_clear: () => (), state: ConsoleState::new(), }
 }
 
 ///|
-/// Write `message` at `level` to this console.
+/// Write `message` at `level` to this console, indented by two spaces per open group.
 pub fn Console::log(
   self : Console,
   level : ConsoleLevel,
   message : String,
 ) -> Unit {
-  (self.write)(level, message)
+  if self.state.group_depth <= 0 {
+    (self.write)(level, message)
+  } else {
+    (self.write)(level, "  ".repeat(self.state.group_depth) + message)
+  }
 }
 
 ///|
@@ -437,6 +466,7 @@ pub fn[E] ErrorReporter::report_cause_with(
 ///|
 /// Report a non-empty `Cause[E]` under the `"cause"` category using `Show`.
 /// Empty causes are ignored without incrementing `count()`.
+#alias(report)
 pub fn[E : Show] ErrorReporter::report_cause(
   self : ErrorReporter,
   cause : Cause[E],
@@ -448,4 +478,375 @@ pub fn[E : Show] ErrorReporter::report_cause(
 /// Return the total number of reports delivered through this `ErrorReporter`.
 pub fn ErrorReporter::count(self : ErrorReporter) -> Int64 {
   self.reported_count.val
+}
+
+///|
+/// Generate a pseudo-random `Double` uniformly distributed in `[min, max)`.
+/// Returns `min` when `max <= min`.
+pub fn Random::next_between(
+  self : Random,
+  min : Double,
+  max : Double,
+) -> Double {
+  if !(max > min) {
+    return min
+  }
+  min + self.next_double() * (max - min)
+}
+
+///|
+/// Generate a pseudo-random integer in `[min, max]` (both inclusive, as in Effect), or in
+/// `[min, max)` when `half_open` is `true`. Returns `min` when the range is empty.
+pub fn Random::next_int_between(
+  self : Random,
+  min : Int32,
+  max : Int32,
+  half_open~ : Bool = false,
+) -> Int32 {
+  let span = max.to_int64() - min.to_int64() + (if half_open { 0L } else { 1L })
+  if span <= 0L {
+    return min
+  }
+  let offset = (self.next_u64() % span.reinterpret_as_uint64()).reinterpret_as_int64()
+  (min.to_int64() + offset).to_int()
+}
+
+///|
+/// Return all captured messages logged at `ConsoleLevel::Warn` in chronological order.
+pub fn TestConsole::warn_lines(self : TestConsole) -> Array[String] {
+  self.lines_at(Warn)
+}
+
+///|
+/// Return all captured messages logged at `ConsoleLevel::Info` in chronological order.
+pub fn TestConsole::info_lines(self : TestConsole) -> Array[String] {
+  self.lines_at(Info)
+}
+
+///|
+/// Return all captured messages logged at `ConsoleLevel::Debug` in chronological order.
+pub fn TestConsole::debug_lines(self : TestConsole) -> Array[String] {
+  self.lines_at(Debug)
+}
+
+///|
+/// Return all captured messages logged at `ConsoleLevel::Trace` in chronological order.
+pub fn TestConsole::trace_lines(self : TestConsole) -> Array[String] {
+  self.lines_at(Trace)
+}
+
+///|
+fn TestConsole::lines_at(
+  self : TestConsole,
+  level : ConsoleLevel,
+) -> Array[String] {
+  let out : Array[String] = []
+  for entry in self.records {
+    if entry.0 == level {
+      out.push(entry.1)
+    }
+  }
+  out
+}
+
+///|
+/// Write an `Error`-level `"Assertion failed: <message>"` line when `condition` is `false`;
+/// does nothing otherwise.
+pub fn Console::assert_(
+  self : Console,
+  condition : Bool,
+  message : String,
+) -> Unit {
+  if !condition {
+    self.log(Error, "Assertion failed: " + message)
+  }
+}
+
+///|
+/// Increment the call counter for `label` and write `"<label>: <count>"` at `Info` level.
+pub fn Console::count(self : Console, label~ : String = "default") -> Unit {
+  let n = self.state.counts.get(label).unwrap_or(0) + 1
+  self.state.counts[label] = n
+  self.log(Info, "\{label}: \{n}")
+}
+
+///|
+/// Reset the call counter for `label` so the next `count` starts again at `1`.
+pub fn Console::count_reset(
+  self : Console,
+  label~ : String = "default",
+) -> Unit {
+  self.state.counts.remove(label)
+}
+
+///|
+/// Write the structural (`Debug`) rendering of `item` at `Info` level.
+pub fn[A : @debug.Debug] Console::dir(self : Console, item : A) -> Unit {
+  self.log(Info, @debug.to_string(item))
+}
+
+///|
+/// Open an output group: write the optional `label` at `Info` level, then indent every
+/// following line by two more spaces until the matching `group_end`.
+pub fn Console::group(self : Console, label? : String) -> Unit {
+  if label is Some(text) {
+    self.log(Info, text)
+  }
+  self.state.group_depth = self.state.group_depth + 1
+}
+
+///|
+/// Close the innermost output group opened by `group` (no-op when none is open).
+pub fn Console::group_end(self : Console) -> Unit {
+  if self.state.group_depth > 0 {
+    self.state.group_depth = self.state.group_depth - 1
+  }
+}
+
+///|
+/// Run `body` inside an output group; the group is closed when `body` returns or raises.
+pub fn[T] Console::with_group(
+  self : Console,
+  body : () -> T raise?,
+  label? : String,
+) -> T raise? {
+  self.group(label?)
+  defer self.group_end()
+  body()
+}
+
+///|
+/// Start (or restart) the timer `label`, reading the current time from `clock`.
+pub fn Console::time(
+  self : Console,
+  clock : Clock,
+  label~ : String = "default",
+) -> Unit {
+  self.state.timers[label] = clock.now_ms()
+}
+
+///|
+/// Write `"<label>: <elapsed>ms"` at `Info` level for a running timer without stopping it.
+/// Unknown labels write a `Warn`-level notice instead.
+pub fn Console::time_log(
+  self : Console,
+  clock : Clock,
+  label~ : String = "default",
+) -> Unit {
+  match self.state.timers.get(label) {
+    Some(started) => self.log(Info, "\{label}: \{clock.now_ms() - started}ms")
+    None => self.log(Warn, "Timer '\{label}' does not exist")
+  }
+}
+
+///|
+/// Stop the timer `label` and write `"<label>: <elapsed>ms"` at `Info` level.
+/// Unknown labels write a `Warn`-level notice instead.
+pub fn Console::time_end(
+  self : Console,
+  clock : Clock,
+  label~ : String = "default",
+) -> Unit {
+  self.time_log(clock, label~)
+  self.state.timers.remove(label)
+}
+
+///|
+/// Run `body` under the timer `label`: the timer starts before `body` and its elapsed time
+/// is written when `body` returns or raises.
+pub fn[T] Console::with_time(
+  self : Console,
+  clock : Clock,
+  body : () -> T raise?,
+  label~ : String = "default",
+) -> T raise? {
+  self.time(clock, label~)
+  defer self.time_end(clock, label~)
+  body()
+}
+
+///|
+/// Per-error reporting metadata consulted by `ErrorReporter::report_reportable`
+/// (Effect's `ErrorReporter.ignore` / `severity` / `attributes` annotations).
+/// Every method has a default, so `impl Reportable for MyError` is enough to opt in.
+pub(open) trait Reportable {
+  /// `true` when this error must not be reported at all.
+  fn is_ignored(Self) -> Bool = _
+  /// Severity attached to the report (defaults to `Info`, as in Effect).
+  fn get_severity(Self) -> ConsoleLevel = _
+  /// Extra key/value attributes attached to the report.
+  fn get_attributes(Self) -> Map[String, String] = _
+}
+
+///|
+impl Reportable with fn is_ignored(_self) {
+  false
+}
+
+///|
+impl Reportable with fn get_severity(_self) {
+  Info
+}
+
+///|
+impl Reportable with fn get_attributes(_self) {
+  Map([])
+}
+
+///|
+/// Report a `Cause[E]` reason by reason, honouring `Reportable` metadata: interrupts are
+/// skipped, typed failures with `is_ignored() == true` are skipped, and each remaining reason
+/// is delivered as `on_report(category, message)` where `category` is the upper-case severity
+/// (`"INFO"`, `"ERROR"`, ...; defects and cleanup failures use `"ERROR"`) and `message` is the
+/// pretty-printed reason followed by ` {key=value, ...}` when attributes are present.
+pub fn[E : Show + Reportable] ErrorReporter::report_reportable(
+  self : ErrorReporter,
+  cause : Cause[E],
+) -> Unit {
+  for reason in cause.reasons {
+    match reason {
+      Interrupt(_) => ()
+      Fail(e) =>
+        if !Reportable::is_ignored(e) {
+          let sb = StringBuilder()
+          sb.write_string(reason_pretty(reason, x => Show::to_string(x)))
+          let attrs = Reportable::get_attributes(e)
+          if !attrs.is_empty() {
+            sb.write_string(" {")
+            let mut first = true
+            attrs.each((k, v) => {
+              if !first {
+                sb.write_string(", ")
+              }
+              first = false
+              sb.write_string("\{k}=\{v}")
+            })
+            sb.write_string("}")
+          }
+          self.report_message(
+            console_level_tag(Reportable::get_severity(e)),
+            sb.to_string(),
+          )
+        }
+      Die(_) | Cleanup(_) =>
+        self.report_message(
+          "ERROR",
+          reason_pretty(reason, x => Show::to_string(x)),
+        )
+    }
+  }
+}
+
+///|
+/// Execute `f(self)` with access to this `Console` instance (Effect `Console.consoleWith` parity).
+pub fn[A] Console::console_with(
+  self : Console,
+  f : (Console) -> A raise?,
+) -> A raise? {
+  f(self)
+}
+
+///|
+/// Clear console output (clearing the backing `TestConsole` when attached) and reset
+/// active group indentation, counters, and timers (Effect `Console.clear` parity).
+pub fn Console::clear(self : Console) -> Unit {
+  self.state.group_depth = 0
+  self.state.counts.clear()
+  self.state.timers.clear()
+  (self.on_clear)()
+}
+
+///|
+/// Format tabular `rows` (each row given as `(column, value)` pairs) and log them at `Info`
+/// level, optionally filtering to `columns` when non-empty (Effect `Console.table` parity).
+pub fn Console::table(
+  self : Console,
+  rows : ArrayView[Array[(String, String)]],
+  columns~ : ArrayView[String] = [][:],
+) -> Unit {
+  if rows.is_empty() {
+    self.log(Info, "(empty table)")
+    return
+  }
+  let headers : Array[String] = []
+  if !columns.is_empty() {
+    for col in columns {
+      headers.push(col)
+    }
+  } else {
+    let seen : Map[String, Unit] = Map([])
+    for row in rows {
+      for pair in row {
+        if !seen.contains(pair.0) {
+          seen[pair.0] = ()
+          headers.push(pair.0)
+        }
+      }
+    }
+  }
+  let sb = StringBuilder()
+  for i in 0..<headers.length() {
+    if i > 0 {
+      sb.write_string(" | ")
+    }
+    sb.write_string(headers[i])
+  }
+  for row in rows {
+    sb.write_char('\n')
+    let row_map : Map[String, String] = Map([])
+    for pair in row {
+      row_map[pair.0] = pair.1
+    }
+    for i in 0..<headers.length() {
+      if i > 0 {
+        sb.write_string(" | ")
+      }
+      sb.write_string(row_map.get(headers[i]).unwrap_or(""))
+    }
+  }
+  self.log(Info, sb.to_string())
+}
+
+///|
+/// Return the canonical annotation key marking an error as ignored by error reporting
+/// (Effect `ErrorReporter.ignore` parity).
+pub fn ErrorReporter::ignore() -> String {
+  "~effect/ErrorReporter/ignore"
+}
+
+///|
+/// Return the canonical annotation key overriding the severity level of a reported error
+/// (Effect `ErrorReporter.severity` parity).
+pub fn ErrorReporter::severity() -> String {
+  "~effect/ErrorReporter/severity"
+}
+
+///|
+/// Return the canonical annotation key attaching key-value metadata to a reported error
+/// (Effect `ErrorReporter.attributes` parity).
+pub fn ErrorReporter::attributes() -> String {
+  "~effect/ErrorReporter/attributes"
+}
+
+///|
+/// Return `true` when `error` is marked as ignored by its `Reportable` implementation
+/// (Effect `ErrorReporter.isIgnored`).
+pub fn[E : Reportable] ErrorReporter::is_ignored(error : E) -> Bool {
+  Reportable::is_ignored(error)
+}
+
+///|
+/// Return the reporting severity attached to `error` via its `Reportable` implementation
+/// (Effect `ErrorReporter.getSeverity`).
+pub fn[E : Reportable] ErrorReporter::get_severity(error : E) -> ConsoleLevel {
+  Reportable::get_severity(error)
+}
+
+///|
+/// Return the extra key/value attributes attached to `error` via its `Reportable` implementation
+/// (Effect `ErrorReporter.getAttributes`).
+pub fn[E : Reportable] ErrorReporter::get_attributes(
+  error : E,
+) -> Map[String, String] {
+  Reportable::get_attributes(error)
 }

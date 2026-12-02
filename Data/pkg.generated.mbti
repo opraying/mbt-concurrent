@@ -2,12 +2,137 @@
 package "opraying/concurrent/Data"
 
 import {
+  "moonbitlang/core/bigint",
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Concurrent",
 }
 
 // Values
+pub fn bytes_concat(ArrayView[Bytes]) -> Bytes
+
+pub fn bytes_equivalence() -> Equivalence[Bytes]
+
+pub fn bytes_order() -> Order[Bytes]
+
+pub fn[A : Redactable] get_redacted(A) -> String
+
+pub fn[A : PrimaryKey] primary_key_value(A) -> String
+
+pub fn[A : Redactable] redact_value(A) -> String
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror BigDecimalError {
+  DivisionByZero
+}
+pub fn BigDecimalError::output(Self, &Logger) -> Unit
+pub fn BigDecimalError::to_string(Self) -> String
+pub impl Show for BigDecimalError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror ByteSizeError {
+  InvalidByteSize(String)
+}
+pub fn ByteSizeError::output(Self, &Logger) -> Unit
+pub fn ByteSizeError::to_string(Self) -> String
+pub impl Show for ByteSizeError
+
+pub(all) suberror DateTimeError {
+  InvalidInput(String)
+  InvalidTimeZone(String)
+  GapTime(String)
+  AmbiguousTime(String)
+}
+pub fn DateTimeError::output(Self, &Logger) -> Unit
+pub fn DateTimeError::to_string(Self) -> String
+pub impl Show for DateTimeError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror GraphError {
+  NegativeCycle
+  InvalidWeight
+  Cyclic
+  KindMismatch
+}
+pub fn GraphError::output(Self, &Logger) -> Unit
+pub impl Show for GraphError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror JsonPatchError {
+  InvalidPointer(String)
+  RootRemove
+  ParentNotFound(String, String)
+  PathNotFound(String, String)
+  InvalidIndex(String, String)
+  IndexOutOfBounds(String)
+  MissingProperty(String, String)
+  TestFailed(String)
+  MoveIntoDescendant(String, String)
+  InvalidDocument(String)
+}
+pub fn JsonPatchError::output(Self, &Logger) -> Unit
+pub fn JsonPatchError::to_string(Self) -> String
+pub impl Show for JsonPatchError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror JsonPointerError {
+  MissingLeadingSlash(String)
+  InvalidEscape(String)
+}
+pub fn JsonPointerError::output(Self, &Logger) -> Unit
+pub fn JsonPointerError::to_string(Self) -> String
+pub impl Show for JsonPointerError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror OpticError {
+  Mismatch(expected~ : String)
+  MissingKey(key~ : String)
+  LengthMismatch(expected~ : Int32, actual~ : Int32)
+  AtIndex(index~ : Int32, cause~ : OpticError)
+}
+pub fn OpticError::output(Self, &Logger) -> Unit
+pub fn OpticError::to_string(Self) -> String
+pub impl Show for OpticError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror RationalError {
+  ZeroDenominator
+  DivisionByZero
+  InvalidDegree(Int32)
+  NoRationalRoot(Int32)
+}
+pub fn RationalError::output(Self, &Logger) -> Unit
+pub fn RationalError::to_string(Self) -> String
+pub impl Show for RationalError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror RegExpError {
+  InvalidPattern(String)
+  InvalidFlags(String)
+}
+pub fn RegExpError::output(Self, &Logger) -> Unit
+pub fn RegExpError::to_string(Self) -> String
+pub impl Show for RegExpError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror SemVerError {
+  InvalidSemVer(String)
+}
+pub fn SemVerError::output(Self, &Logger) -> Unit
+pub fn SemVerError::to_string(Self) -> String
+pub impl Show for SemVerError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror TextDiffError {
+  TooManyItems
+  TooFewItems
+  Mismatch(Int32)
+}
+pub fn TextDiffError::message(Self) -> String
+pub fn TextDiffError::output(Self, &Logger) -> Unit
+pub fn TextDiffError::to_string(Self) -> String
+pub impl Show for TextDiffError
 
 // Types and methods
 #derive(Eq, @debug.Debug)
@@ -19,63 +144,295 @@ pub(all) enum ArrayPatch[A] {
 pub fn[A : @debug.Debug] ArrayPatch::output(Self[A], &Logger) -> Unit
 pub impl[A : @debug.Debug] Show for ArrayPatch[A]
 
+#derive(@debug.Debug)
+pub struct BigDecimal {
+  value : @bigint.BigInt
+  scale : Int32
+}
+pub fn BigDecimal::abs(Self) -> Self
+pub fn BigDecimal::between(Self, minimum~ : Self, maximum~ : Self) -> Bool
+pub fn BigDecimal::ceil(Self, scale? : Int32) -> Self
+pub fn BigDecimal::clamp(Self, minimum~ : Self, maximum~ : Self) -> Self
+pub fn BigDecimal::compare(Self, Self) -> Int32
+pub fn BigDecimal::digit_at(Self, Int32) -> @bigint.BigInt
+pub fn BigDecimal::divide(Self, Self) -> Self raise BigDecimalError
+pub fn BigDecimal::divide_option(Self, Self) -> Self?
+pub fn BigDecimal::equals(Self, Self) -> Bool
+pub fn BigDecimal::floor(Self, scale? : Int32) -> Self
+pub fn BigDecimal::format(Self) -> String
+pub fn BigDecimal::from_big_int(@bigint.BigInt) -> Self
+#alias(from_number)
+pub fn BigDecimal::from_double(Double) -> Self?
+pub fn BigDecimal::from_int(Int32) -> Self
+pub fn BigDecimal::from_int64(Int64) -> Self
+#alias(parse)
+pub fn BigDecimal::from_string(StringView) -> Self?
+pub fn BigDecimal::hash(Self) -> Int32
+pub fn BigDecimal::is_greater_than(Self, Self) -> Bool
+pub fn BigDecimal::is_greater_than_or_equal_to(Self, Self) -> Bool
+pub fn BigDecimal::is_integer(Self) -> Bool
+pub fn BigDecimal::is_less_than(Self, Self) -> Bool
+pub fn BigDecimal::is_less_than_or_equal_to(Self, Self) -> Bool
+pub fn BigDecimal::is_negative(Self) -> Bool
+pub fn BigDecimal::is_positive(Self) -> Bool
+pub fn BigDecimal::is_zero(Self) -> Bool
+#alias(new)
+pub fn BigDecimal::make(@bigint.BigInt, Int32) -> Self
+pub fn BigDecimal::make_normalized_unsafe(@bigint.BigInt, Int32) -> Self
+pub fn BigDecimal::max(Self, Self) -> Self
+pub fn BigDecimal::min(Self, Self) -> Self
+pub fn BigDecimal::multiply(Self, Self) -> Self
+pub fn BigDecimal::multiply_all(ArrayView[Self]) -> Self
+pub fn BigDecimal::negate(Self) -> Self
+pub fn BigDecimal::normalize(Self) -> Self
+pub fn BigDecimal::one() -> Self
+pub fn BigDecimal::output(Self, &Logger) -> Unit
+pub fn BigDecimal::remainder(Self, Self) -> Self raise BigDecimalError
+pub fn BigDecimal::remainder_option(Self, Self) -> Self?
+pub fn BigDecimal::round(Self, scale? : Int32, mode? : BigDecimalRoundingMode) -> Self
+pub fn BigDecimal::round_terminal(@bigint.BigInt) -> @bigint.BigInt
+pub fn BigDecimal::scale(Self, Int32) -> Self
+pub fn BigDecimal::sign(Self) -> Int32
+pub fn BigDecimal::subtract(Self, Self) -> Self
+pub fn BigDecimal::sum(Self, Self) -> Self
+pub fn BigDecimal::sum_all(ArrayView[Self]) -> Self
+pub fn BigDecimal::to_big_int(Self) -> @bigint.BigInt?
+#alias(to_number)
+pub fn BigDecimal::to_double(Self) -> Double
+pub fn BigDecimal::to_exponential(Self) -> String
+pub fn BigDecimal::to_int64(Self) -> Int64?
+pub fn BigDecimal::to_json(Self) -> @json.Json
+pub fn BigDecimal::to_string(Self) -> String
+pub fn BigDecimal::truncate(Self, scale? : Int32) -> Self
+pub fn BigDecimal::zero() -> Self
+pub impl Add for BigDecimal
+pub impl Compare for BigDecimal
+pub impl Eq for BigDecimal
+pub impl Hash for BigDecimal
+pub impl Mul for BigDecimal
+pub impl Neg for BigDecimal
+pub impl Show for BigDecimal
+pub impl Sub for BigDecimal
+pub impl @json.ToJson for BigDecimal
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BigDecimalRoundingMode {
+  Ceil
+  Floor
+  ToZero
+  FromZero
+  HalfCeil
+  HalfFloor
+  HalfToZero
+  HalfFromZero
+  HalfEven
+  HalfOdd
+}
+pub fn BigDecimalRoundingMode::output(Self, &Logger) -> Unit
+pub fn BigDecimalRoundingMode::to_string(Self) -> String
+pub impl Show for BigDecimalRoundingMode
+
 #derive(Compare, Eq, @debug.Debug)
 pub struct ByteSize(Int64)
+#alias(sum)
 pub fn ByteSize::add(Self, Self) -> Self
+pub fn ByteSize::between(Self, minimum~ : Self, maximum~ : Self) -> Bool
 pub fn ByteSize::bytes(Int64) -> Self
+pub fn ByteSize::clamp(Self, minimum~ : Self, maximum~ : Self) -> Self
+pub fn ByteSize::divide(Self, Int64) -> Self?
+#alias(exabytes)
+pub fn ByteSize::eb(Int64) -> Self
+#alias(exbibytes)
+pub fn ByteSize::eib(Int64) -> Self
+pub fn ByteSize::equals(Self, Self) -> Bool
 pub fn ByteSize::format(Self) -> String
+pub fn ByteSize::format_with(Self, precision? : Int32, trailing_zeros? : Bool, system? : ByteSizeSystem, unit? : ByteSizeUnit) -> String
+pub fn ByteSize::from_input(ByteSizeInput) -> Self?
+pub fn ByteSize::from_input_unsafe(ByteSizeInput) -> Self raise ByteSizeError
+pub fn ByteSize::from_string(StringView) -> Self raise ByteSizeError
+#alias(gigabytes)
 pub fn ByteSize::gb(Int64) -> Self
+#alias(gibibytes)
 pub fn ByteSize::gib(Int64) -> Self
+pub fn ByteSize::is_greater_than(Self, Self) -> Bool
+pub fn ByteSize::is_greater_than_or_equal_to(Self, Self) -> Bool
+pub fn ByteSize::is_less_than(Self, Self) -> Bool
+pub fn ByteSize::is_less_than_or_equal_to(Self, Self) -> Bool
 pub fn ByteSize::is_zero(Self) -> Bool
+#alias(kilobytes)
 pub fn ByteSize::kb(Int64) -> Self
+#alias(kibibytes)
 pub fn ByteSize::kib(Int64) -> Self
 pub fn ByteSize::max(Self, Self) -> Self
+#alias(megabytes)
 pub fn ByteSize::mb(Int64) -> Self
+#alias(mebibytes)
 pub fn ByteSize::mib(Int64) -> Self
 pub fn ByteSize::min(Self, Self) -> Self
 pub fn ByteSize::output(Self, &Logger) -> Unit
 pub fn ByteSize::parse(StringView) -> Self?
+#alias(petabytes)
+pub fn ByteSize::pb(Int64) -> Self
+#alias(pebibytes)
+pub fn ByteSize::pib(Int64) -> Self
+pub fn ByteSize::quettabytes(Int64) -> Self
+pub fn ByteSize::ronnabytes(Int64) -> Self
 pub fn ByteSize::scale(Self, Double) -> Self
 pub fn ByteSize::sub(Self, Self) -> Self
+pub fn ByteSize::subtract(Self, Self) -> Self?
+#alias(terabytes)
 pub fn ByteSize::tb(Int64) -> Self
+#alias(tebibytes)
 pub fn ByteSize::tib(Int64) -> Self
+pub fn ByteSize::times(Self, Int64) -> Self?
+pub fn ByteSize::to_big_int(Self) -> @bigint.BigInt
 pub fn ByteSize::to_bytes(Self) -> Int64
+pub fn ByteSize::to_number(Self) -> Double?
+pub fn ByteSize::to_unit(Self, ByteSizeUnit) -> Double
+pub fn ByteSize::yobibytes(Int64) -> Self
+pub fn ByteSize::yottabytes(Int64) -> Self
+pub fn ByteSize::zebibytes(Int64) -> Self
 pub fn ByteSize::zero() -> Self
+pub fn ByteSize::zettabytes(Int64) -> Self
+pub impl Hash for ByteSize
 pub impl Show for ByteSize
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ByteSizeInput {
+  Size(ByteSize)
+  Bytes(Int64)
+  BigInt(@bigint.BigInt)
+  Number(Double)
+  Text(String)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum ByteSizeSystem {
+  Decimal
+  Binary
+}
+pub fn ByteSizeSystem::output(Self, &Logger) -> Unit
+pub fn ByteSizeSystem::to_string(Self) -> String
+pub impl Show for ByteSizeSystem
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum ByteSizeUnit {
+  B
+  KB
+  MB
+  GB
+  TB
+  PB
+  EB
+  ZB
+  YB
+  RB
+  QB
+  KiB
+  MiB
+  GiB
+  TiB
+  PiB
+  EiB
+  ZiB
+  YiB
+}
+pub fn ByteSizeUnit::from_string(StringView) -> Self?
+pub fn ByteSizeUnit::is_binary(Self) -> Bool
+pub fn ByteSizeUnit::name(Self) -> String
+pub fn ByteSizeUnit::output(Self, &Logger) -> Unit
+pub fn ByteSizeUnit::symbol(Self) -> String
+pub fn ByteSizeUnit::to_string(Self) -> String
+pub impl Show for ByteSizeUnit
 
 pub struct Chunk[A] {
   // private fields
 }
 pub fn[A] Chunk::append(Self[A], A) -> Self[A]
 pub fn[A] Chunk::chunks_of(Self[A], Int32) -> Self[Self[A]]
+pub fn[A] Chunk::compact(Self[A?]) -> Self[A]
+#alias(append_all)
 pub fn[A] Chunk::concat(Self[A], Self[A]) -> Self[A]
+pub fn[A : Eq] Chunk::contains(Self[A], A) -> Bool
+pub fn[A] Chunk::contains_with(Self[A], A, (A, A) -> Bool) -> Bool
+pub fn[A : Eq] Chunk::dedupe(Self[A]) -> Self[A]
 pub fn[A : Eq] Chunk::dedupe_adjacent(Self[A]) -> Self[A]
+pub fn[A : Eq] Chunk::difference(Self[A], Self[A]) -> Self[A]
+pub fn[A] Chunk::difference_with(Self[A], Self[A], (A, A) -> Bool) -> Self[A]
 pub fn[A] Chunk::drop(Self[A], Int32) -> Self[A]
+pub fn[A] Chunk::drop_right(Self[A], Int32) -> Self[A]
+pub fn[A] Chunk::drop_while(Self[A], (A) -> Bool) -> Self[A]
+pub fn[A] Chunk::each(Self[A], (A) -> Unit raise?) -> Unit raise?
+pub fn[A] Chunk::eachi(Self[A], (Int32, A) -> Unit raise?) -> Unit raise?
 pub fn[A] Chunk::empty() -> Self[A]
+pub fn[A] Chunk::every(Self[A], (A) -> Bool) -> Bool
 pub fn[A] Chunk::filter(Self[A], (A) -> Bool) -> Self[A]
 pub fn[A, B] Chunk::filter_map(Self[A], (A) -> B?) -> Self[B]
+pub fn[A, B] Chunk::filter_map_while(Self[A], (A) -> B?) -> Self[B]
+pub fn[A] Chunk::find_first(Self[A], (A) -> Bool) -> A?
+pub fn[A] Chunk::find_first_index(Self[A], (A) -> Bool) -> Int32?
+pub fn[A] Chunk::find_last(Self[A], (A) -> Bool) -> A?
+pub fn[A] Chunk::find_last_index(Self[A], (A) -> Bool) -> Int32?
 pub fn[A, B] Chunk::flat_map(Self[A], (A) -> Self[B]) -> Self[B]
+pub fn[A] Chunk::flatten(Self[Self[A]]) -> Self[A]
+#alias(reduce)
 pub fn[A, B] Chunk::fold(Self[A], B, (B, A) -> B) -> B
+pub fn[A] Chunk::from_array_unsafe(ArrayView[A]) -> Self[A]
 pub fn[A] Chunk::from_iter(Iter[A]) -> Self[A]
+pub fn[A] Chunk::from_non_empty_array_unsafe(ArrayView[A]) -> Self[A]
 pub fn[A] Chunk::from_view(ArrayView[A]) -> Self[A]
 #alias("_[_]")
 pub fn[A] Chunk::get(Self[A], Int32) -> A?
 pub fn[A] Chunk::head(Self[A]) -> A?
+pub fn[A] Chunk::head_non_empty(Self[A]) -> A
+pub fn[A : Eq] Chunk::intersection(Self[A], Self[A]) -> Self[A]
 pub fn[A] Chunk::is_empty(Self[A]) -> Bool
+pub fn[A] Chunk::is_non_empty(Self[A]) -> Bool
 pub fn[A] Chunk::iter(Self[A]) -> Iter[A]
+pub fn Chunk::join(Self[String], StringView) -> String
 pub fn[A] Chunk::last(Self[A]) -> A?
+pub fn[A] Chunk::last_non_empty(Self[A]) -> A
+#alias(size)
 pub fn[A] Chunk::len(Self[A]) -> Int32
+pub fn[A] Chunk::make(ArrayView[A]) -> Self[A]
+pub fn[A] Chunk::make_by(Int32, (Int32) -> A) -> Self[A]
+pub fn[A] Chunk::make_equivalence(Equivalence[A]) -> Equivalence[Self[A]]
 pub fn[A, B] Chunk::map(Self[A], (A) -> B) -> Self[B]
+pub fn[A, B, S] Chunk::map_accum(Self[A], S, (S, A) -> (S, B)) -> (S, Self[B])
+pub fn[A] Chunk::modify(Self[A], Int32, (A) -> A) -> Self[A]?
 pub fn[A : @debug.Debug] Chunk::output(Self[A], &Logger) -> Unit
 pub fn[A] Chunk::partition(Self[A], (A) -> Bool) -> (Self[A], Self[A])
 pub fn[A] Chunk::prepend(Self[A], A) -> Self[A]
+pub fn[A] Chunk::prepend_all(Self[A], Self[A]) -> Self[A]
+pub fn Chunk::range(Int32, Int32) -> Self[Int32]
+pub fn[A, B] Chunk::reduce_right(Self[A], B, (B, A) -> B) -> B
+pub fn[A] Chunk::remove(Self[A], Int32) -> Self[A]
+pub fn[A] Chunk::replace(Self[A], Int32, A) -> Self[A]?
+pub fn[A] Chunk::reverse(Self[A]) -> Self[A]
+pub fn[A, E] Chunk::separate(Self[Result[A, E]]) -> (Self[A], Self[E])
 #alias(of)
 pub fn[A] Chunk::singleton(A) -> Self[A]
 pub fn[A] Chunk::slice(Self[A], Int32, Int32) -> Self[A]
+pub fn[A] Chunk::some(Self[A], (A) -> Bool) -> Bool
+pub fn[A : Compare] Chunk::sort(Self[A]) -> Self[A]
+pub fn[A] Chunk::sort_by(Self[A], (A, A) -> Int32) -> Self[A]
+pub fn[A, B : Compare] Chunk::sort_with(Self[A], (A) -> B) -> Self[A]
+pub fn[A] Chunk::split(Self[A], Int32) -> Self[Self[A]]
 pub fn[A] Chunk::split_at(Self[A], Int32) -> (Self[A], Self[A])
+pub fn[A] Chunk::split_non_empty_at(Self[A], Int32) -> (Self[A], Self[A])
+pub fn[A] Chunk::split_where(Self[A], (A) -> Bool) -> (Self[A], Self[A])
+pub fn[A] Chunk::tail(Self[A]) -> Self[A]?
+pub fn[A] Chunk::tail_non_empty(Self[A]) -> Self[A]
 pub fn[A] Chunk::take(Self[A], Int32) -> Self[A]
+pub fn[A] Chunk::take_right(Self[A], Int32) -> Self[A]
+pub fn[A] Chunk::take_while(Self[A], (A) -> Bool) -> Self[A]
 pub fn[A] Chunk::to_array(Self[A]) -> Array[A]
+pub fn[A : Eq] Chunk::union(Self[A], Self[A]) -> Self[A]
+pub fn[A, B] Chunk::unzip(Self[(A, B)]) -> (Self[A], Self[B])
+pub fn[A, B] Chunk::zip(Self[A], Self[B]) -> Self[(A, B)]
+pub fn[A, B, C] Chunk::zip_with(Self[A], Self[B], (A, B) -> C) -> Self[C]
 pub impl[A : Eq] Eq for Chunk[A]
+pub impl[A : Hash] Hash for Chunk[A]
 pub impl[A : @debug.Debug] Show for Chunk[A]
 pub impl[A : @debug.Debug] @debug.Debug for Chunk[A]
 
@@ -86,14 +443,143 @@ pub fn[A] Combiner::combine(Self[A], A, A) -> A
 pub fn[A] Combiner::combine_all_non_empty(Self[A], A, ArrayView[A]) -> A
 pub fn[A] Combiner::concat_array() -> Self[Array[A]]
 pub fn Combiner::concat_string() -> Self[String]
+pub fn[A] Combiner::constant(A) -> Self[A]
 pub fn[A] Combiner::first() -> Self[A]
+pub fn[A] Combiner::flip(Self[A]) -> Self[A]
+pub fn[A] Combiner::intercalate(Self[A], A) -> Self[A]
 pub fn[A] Combiner::last() -> Self[A]
 pub fn[A] Combiner::make((A, A) -> A) -> Self[A]
 pub fn[A : Compare] Combiner::max() -> Self[A]
+pub fn[A] Combiner::max_by(Order[A]) -> Self[A]
 pub fn[A : Compare] Combiner::min() -> Self[A]
+pub fn[A] Combiner::min_by(Order[A]) -> Self[A]
 pub fn Combiner::sum_double() -> Self[Double]
 pub fn Combiner::sum_int() -> Self[Int32]
 pub fn Combiner::sum_int64() -> Self[Int64]
+
+pub enum DateTime {
+  Utc(epoch_millis~ : Int64)
+  Zoned(epoch_millis~ : Int64, zone~ : TimeZone)
+}
+pub fn DateTime::add(Self, years? : Int64, months? : Int64, weeks? : Int64, days? : Int64, hours? : Int64, minutes? : Int64, seconds? : Int64, milliseconds? : Int64) -> Self
+pub fn DateTime::add_duration(Self, @Concurrent.Duration) -> Self
+pub fn DateTime::between(Self, minimum~ : Self, maximum~ : Self) -> Bool
+pub fn DateTime::clamp(Self, minimum~ : Self, maximum~ : Self) -> Self
+pub fn DateTime::day_of_year(Self) -> Int32
+pub fn DateTime::distance(Self, Self) -> @Concurrent.Duration
+pub fn DateTime::distance_millis(Self, Self) -> Int64
+pub fn DateTime::end_of(Self, DateTimeUnit, week_starts_on? : Int32) -> Self
+pub fn DateTime::format(Self, StringView) -> String
+pub fn DateTime::format_iso(Self) -> String
+pub fn DateTime::format_iso_date(Self) -> String
+pub fn DateTime::format_iso_date_utc(Self) -> String
+pub fn DateTime::format_iso_offset(Self) -> String
+pub fn DateTime::format_iso_zoned(Self) -> String
+pub fn DateTime::format_local(Self) -> String
+pub fn DateTime::format_utc(Self, StringView) -> String
+pub fn DateTime::from_epoch_millis(Int64) -> Self
+pub fn DateTime::from_epoch_seconds(Int64) -> Self
+pub fn DateTime::from_parts(year? : Int32, month? : Int32, day? : Int32, hour? : Int32, minute? : Int32, second? : Int32, millisecond? : Int32) -> Self
+pub fn DateTime::get_part(Self, DateTimePart) -> Int32
+pub fn DateTime::get_part_utc(Self, DateTimePart) -> Int32
+pub fn DateTime::is_future(Self, @Concurrent.Clock) -> Bool
+pub fn DateTime::is_greater_than(Self, Self) -> Bool
+pub fn DateTime::is_greater_than_or_equal_to(Self, Self) -> Bool
+pub fn DateTime::is_less_than(Self, Self) -> Bool
+pub fn DateTime::is_less_than_or_equal_to(Self, Self) -> Bool
+pub fn DateTime::is_past(Self, @Concurrent.Clock) -> Bool
+pub fn DateTime::is_utc(Self) -> Bool
+pub fn DateTime::is_zoned(Self) -> Bool
+pub fn DateTime::iso_week(Self) -> Int32
+pub fn DateTime::iso_week_utc(Self) -> Int32
+pub fn DateTime::iso_week_year(Self) -> Int32
+pub fn DateTime::iso_week_year_utc(Self) -> Int32
+#alias(parse)
+pub fn DateTime::make(StringView) -> Self raise DateTimeError
+pub fn DateTime::make_zoned(StringView, time_zone~ : TimeZone, adjust_for_time_zone? : Bool, disambiguation? : DateTimeDisambiguation) -> Self raise DateTimeError
+pub fn DateTime::make_zoned_from_string(StringView, database? : TimeZoneDatabase) -> Self raise DateTimeError
+pub fn DateTime::map_epoch_millis(Self, (Int64) -> Int64) -> Self
+pub fn[A] DateTime::match_(Self, on_utc~ : (Self) -> A raise?, on_zoned~ : (Self) -> A raise?) -> A raise?
+pub fn DateTime::max(Self, Self) -> Self
+pub fn DateTime::min(Self, Self) -> Self
+pub fn DateTime::mutate(Self, (Int64) -> Int64, disambiguation? : DateTimeDisambiguation) -> Self raise DateTimeError
+pub fn DateTime::nearest(Self, DateTimeUnit, week_starts_on? : Int32) -> Self
+pub fn DateTime::now(@Concurrent.Clock) -> Self
+pub fn DateTime::output(Self, &Logger) -> Unit
+pub fn DateTime::remove_time(Self) -> Self
+pub fn DateTime::set_parts(Self, year? : Int32, month? : Int32, day? : Int32, week_day? : Int32, hour? : Int32, minute? : Int32, second? : Int32, millisecond? : Int32) -> Self
+pub fn DateTime::set_parts_utc(Self, year? : Int32, month? : Int32, day? : Int32, week_day? : Int32, hour? : Int32, minute? : Int32, second? : Int32, millisecond? : Int32) -> Self
+pub fn DateTime::set_zone(Self, TimeZone) -> Self
+pub fn DateTime::set_zone_adjusted(Self, TimeZone, disambiguation? : DateTimeDisambiguation) -> Self raise DateTimeError
+pub fn DateTime::set_zone_named(Self, StringView, database? : TimeZoneDatabase) -> Self?
+pub fn DateTime::set_zone_offset(Self, Int64, adjust_for_time_zone? : Bool) -> Self
+pub fn DateTime::start_of(Self, DateTimeUnit, week_starts_on? : Int32) -> Self
+pub fn DateTime::subtract(Self, years? : Int64, months? : Int64, weeks? : Int64, days? : Int64, hours? : Int64, minutes? : Int64, seconds? : Int64, milliseconds? : Int64) -> Self
+pub fn DateTime::subtract_duration(Self, @Concurrent.Duration) -> Self
+pub fn DateTime::to_adjusted_epoch_millis(Self) -> Int64
+pub fn DateTime::to_epoch_millis(Self) -> Int64
+pub fn DateTime::to_epoch_seconds(Self) -> Int64
+pub fn DateTime::to_parts(Self) -> DateTimeParts
+pub fn DateTime::to_parts_utc(Self) -> DateTimeParts
+pub fn DateTime::to_string(Self) -> String
+pub fn DateTime::to_utc(Self) -> Self
+pub fn[A] DateTime::with_date(Self, (Int64) -> A raise?) -> A raise?
+pub fn[A] DateTime::with_date_utc(Self, (Int64) -> A raise?) -> A raise?
+pub fn DateTime::zone(Self) -> TimeZone?
+pub fn DateTime::zone_make_named_unsafe(StringView, database? : TimeZoneDatabase) -> TimeZone raise DateTimeError
+pub fn DateTime::zoned_offset(Self) -> Int64
+pub fn DateTime::zoned_offset_iso(Self) -> String
+pub impl Compare for DateTime
+pub impl Eq for DateTime
+pub impl Hash for DateTime
+pub impl Show for DateTime
+pub impl @debug.Debug for DateTime
+pub impl @json.ToJson for DateTime
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DateTimeDisambiguation {
+  Compatible
+  Earlier
+  Later
+  Reject
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DateTimePart {
+  Millisecond
+  Second
+  Minute
+  Hour
+  Day
+  WeekDay
+  Month
+  Year
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DateTimeParts {
+  year : Int32
+  month : Int32
+  day : Int32
+  hour : Int32
+  minute : Int32
+  second : Int32
+  millisecond : Int32
+  week_day : Int32
+}
+pub impl Show for DateTimeParts
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DateTimeUnit {
+  Millisecond
+  Second
+  Minute
+  Hour
+  Day
+  Week
+  Month
+  Year
+}
 
 pub struct Differ[Value, Patch] {
   // private fields
@@ -109,38 +595,254 @@ pub fn[V : Eq + Hash] Differ::set_diff() -> Self[Array[V], SetPatch[V]]
 pub fn[A : Eq] Differ::update() -> Self[A, A?]
 pub fn[V1, P1, V2, P2] Differ::zip(Self[V1, P1], Self[V2, P2]) -> Self[(V1, V2), (P1, P2)]
 
+pub struct Equivalence[A] {
+  // private fields
+}
+pub fn[A] Equivalence::array(Self[A]) -> Self[Array[A]]
+pub fn[A, K : Eq] Equivalence::by((A) -> K) -> Self[A]
+pub fn[A] Equivalence::combine(Self[A], Self[A]) -> Self[A]
+pub fn[A] Equivalence::combine_all(ArrayView[Self[A]]) -> Self[A]
+pub fn Equivalence::double() -> Self[Double]
+pub fn[A] Equivalence::equals(Self[A], A, A) -> Bool
+pub fn[A : Eq] Equivalence::from_eq() -> Self[A]
+pub fn[A] Equivalence::make((A, A) -> Bool) -> Self[A]
+pub fn[A] Equivalence::make_reducer() -> Reducer[Self[A]]
+pub fn[A, B] Equivalence::map_input(Self[A], (B) -> A) -> Self[B]
+pub fn[K : Hash + Eq, A] Equivalence::record(Self[A]) -> Self[Map[K, A]]
+pub fn[A] Equivalence::to_fn(Self[A]) -> (A, A) -> Bool
+pub fn[A, B] Equivalence::tuple2(Self[A], Self[B]) -> Self[(A, B)]
+pub fn[A, B, C] Equivalence::tuple3(Self[A], Self[B], Self[C]) -> Self[(A, B, C)]
+
+pub struct Filter[I, P, F] {
+  // private fields
+}
+pub fn[I, P, P2, F] Filter::and_left(Self[I, P, F], Self[I, P2, F]) -> Self[I, P, F]
+pub fn[I, P, P2, F] Filter::and_right(Self[I, P, F], Self[I, P2, F]) -> Self[I, P2, F]
+pub fn Filter::boolean() -> Self[@json.Json, Bool, @json.Json]
+pub fn[I, P, P2, F] Filter::compose(Self[I, P, F], Self[P, P2, F]) -> Self[I, P2, F]
+pub fn[I, P, P2, F, F2] Filter::compose_passthrough(Self[I, P, F], Self[P, P2, F2]) -> Self[I, P2, I]
+pub fn[A : Eq] Filter::equals(A) -> Self[A, A, A]
+pub fn[I, P, F] Filter::filter_map(Self[I, P, F], ArrayView[I]) -> Array[P]
+pub fn[A] Filter::from_predicate((A) -> Bool) -> Self[A, A, A]
+pub fn[A, B] Filter::from_predicate_option((A) -> B?) -> Self[A, B, A]
+pub fn[K : Hash + Eq, V] Filter::has(K) -> Self[Map[K, V], Map[K, V], Map[K, V]]
+pub fn[I, P, F] Filter::make((I) -> Result[P, F]) -> Self[I, P, F]
+pub fn[I, P, F, F2] Filter::map_fail(Self[I, P, F], (F) -> F2) -> Self[I, P, F2]
+pub fn Filter::number() -> Self[@json.Json, Double, @json.Json]
+pub fn[I, P, F, F2] Filter::or(Self[I, P, F], Self[I, P, F2]) -> Self[I, P, F2]
+pub fn[I, P, F] Filter::partition(Self[I, P, F], ArrayView[I]) -> (Array[P], Array[F])
+pub fn Filter::reason(StringView, StringView) -> Self[@json.Json, @json.Json, @json.Json]
+pub fn Filter::string() -> Self[@json.Json, String, @json.Json]
+pub fn Filter::tagged(StringView) -> Self[@json.Json, @json.Json, @json.Json]
+pub fn[I, P, F] Filter::to_option(Self[I, P, F], I) -> P?
+pub fn[I, P, F] Filter::to_predicate(Self[I, P, F]) -> (I) -> Bool
+#alias(apply)
+pub fn[I, P, F] Filter::to_result(Self[I, P, F], I) -> Result[P, F]
+pub fn[I, O, E : Error] Filter::try_((I) -> O raise E) -> Self[I, O, I]
+pub fn[I, P, P2, F] Filter::zip(Self[I, P, F], Self[I, P2, F]) -> Self[I, (P, P2), F]
+pub fn[I, P, P2, F, A] Filter::zip_with(Self[I, P, F], Self[I, P2, F], (P, P2) -> A) -> Self[I, A, F]
+
+pub struct Glob {
+  // private fields
+}
+pub fn Glob::dot(Self) -> Bool
+pub fn Glob::escape(StringView) -> String
+pub fn Glob::filter(Self, ArrayView[String]) -> Array[String]
+#alias(new)
+pub fn Glob::make(StringView, dot? : Bool) -> Self
+pub fn Glob::matches(Self, StringView) -> Bool
+pub fn Glob::output(Self, &Logger) -> Unit
+pub fn Glob::pattern(Self) -> String
+pub fn Glob::to_json(Self) -> @json.Json
+pub fn Glob::to_string(Self) -> String
+pub impl Eq for Glob
+pub impl Hash for Glob
+pub impl Show for Glob
+pub impl @json.ToJson for Glob
+
 pub struct Graph[N, E] {
   // private fields
 }
 pub fn[N : Eq + Hash, E] Graph::add_edge(Self[N, E], N, N, E) -> Unit
 pub fn[N : Eq + Hash, E] Graph::add_node(Self[N, E], N) -> Unit
+pub fn[N : Eq + Hash, E] Graph::all_shortest_paths(Self[N, E], N, N, (E) -> Double, limit? : Int32) -> Array[(Double, Array[N])] raise GraphError
+pub fn[N : Eq + Hash, E] Graph::articulation_points(Self[N, E]) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::astar(Self[N, E], N, N, (E) -> Double, (N, N) -> Double) -> (Double, Array[N])?
+pub fn[N : Eq + Hash, E] Graph::begin_mutation(Self[N, E]) -> Self[N, E]
+pub fn[N : Eq + Hash, E] Graph::bellman_ford(Self[N, E], N, N, (E) -> Double) -> (Double, Array[N])? raise GraphError
 pub fn[N : Eq + Hash, E] Graph::bfs(Self[N, E], N) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::bfs_with(Self[N, E], N, more_starts? : ArrayView[N], direction? : GraphDirection, radius? : Int32) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::biconnected_components(Self[N, E]) -> Array[Array[N]]
+pub fn[N : Eq + Hash, E] Graph::bridges(Self[N, E]) -> Array[GraphEdge[N, E]]
+pub fn[N : Eq + Hash, E] Graph::complement(Self[N, E], (N, N) -> E) -> Self[N, E]
+pub fn[N : Eq + Hash, E : Eq] Graph::compose(Self[N, E], Self[N, E]) -> Self[N, E] raise GraphError
+#alias(weakly_connected_components)
+pub fn[N : Eq + Hash, E] Graph::connected_components(Self[N, E]) -> Array[Array[N]]
+pub fn[N : Eq + Hash, E] Graph::copy(Self[N, E]) -> Self[N, E]
+pub fn[N : Eq + Hash, E] Graph::degree(Self[N, E], N) -> Int32
 pub fn[N : Eq + Hash, E] Graph::dfs(Self[N, E], N) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::dfs_post_order(Self[N, E], ArrayView[N], direction? : GraphDirection, radius? : Int32) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::dfs_with(Self[N, E], N, more_starts? : ArrayView[N], direction? : GraphDirection, radius? : Int32) -> Array[N]
+pub fn[N : Eq + Hash, E : Eq] Graph::difference(Self[N, E], Self[N, E]) -> Self[N, E] raise GraphError
 pub fn[N : Eq + Hash, E] Graph::dijkstra(Self[N, E], N, N, (E) -> Double) -> (Double, Array[N])?
 pub fn[N : Eq + Hash, E] Graph::directed() -> Self[N, E]
 pub fn[N, E] Graph::edge_count(Self[N, E]) -> Int32
+pub fn[N, E] Graph::edges(Self[N, E]) -> Array[GraphEdge[N, E]]
+pub fn[N : Eq + Hash, E] Graph::edges_between(Self[N, E], N, N) -> Array[GraphEdge[N, E]]
+pub fn[N : Eq + Hash, E] Graph::end_mutation(Self[N, E]) -> Self[N, E]
+pub fn[N, E] Graph::entries(Self[N, E]) -> Array[(Int32, N)]
+pub fn[N : Eq + Hash, E] Graph::externals(Self[N, E], direction? : GraphDirection) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::filter_edges(Self[N, E], (E) -> Bool) -> Unit
+pub fn[N : Eq + Hash, E] Graph::filter_map_edges(Self[N, E], (E) -> E?) -> Unit
+pub fn[N : Eq + Hash, E] Graph::filter_map_nodes(Self[N, E], (N) -> N?) -> Unit
+pub fn[N : Eq + Hash, E] Graph::filter_nodes(Self[N, E], (N) -> Bool) -> Unit
 pub fn[N : Eq + Hash, E] Graph::find_cycle(Self[N, E]) -> Array[N]?
+pub fn[N, E] Graph::find_edge(Self[N, E], (GraphEdge[N, E]) -> Bool) -> GraphEdge[N, E]?
+pub fn[N, E] Graph::find_edges(Self[N, E], (GraphEdge[N, E]) -> Bool) -> Array[GraphEdge[N, E]]
+pub fn[N, E] Graph::find_node(Self[N, E], (N) -> Bool) -> N?
+pub fn[N, E] Graph::find_nodes(Self[N, E], (N) -> Bool) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::floyd_warshall(Self[N, E], (E) -> Double) -> GraphAllPairs[N] raise GraphError
+pub fn[N : Eq + Hash, E] Graph::from_snapshot(GraphSnapshot[N, E]) -> Self[N, E]?
+pub fn[N : Eq + Hash, E] Graph::get_edge(Self[N, E], N, N) -> E?
+pub fn[N, E] Graph::get_node(Self[N, E], Int32) -> N?
 pub fn[N : Eq + Hash, E] Graph::has_cycle(Self[N, E]) -> Bool
 pub fn[N : Eq + Hash, E] Graph::has_edge(Self[N, E], N, N) -> Bool
 pub fn[N : Eq + Hash, E] Graph::has_node(Self[N, E], N) -> Bool
+pub fn[N : Eq + Hash, E] Graph::has_path(Self[N, E], N, N, direction? : GraphDirection) -> Bool
 pub fn[N : Eq + Hash, E] Graph::in_degree(Self[N, E], N) -> Int32
+pub fn[N : Eq, E] Graph::incident_edges(Self[N, E], N) -> Array[GraphEdge[N, E]]
+pub fn[N : Eq + Hash, E] Graph::incoming_edges(Self[N, E], N) -> Array[GraphEdge[N, E]]
+pub fn[N, E] Graph::indices(Self[N, E]) -> Array[Int32]
+pub fn[N : Eq + Hash, E] Graph::induced_subgraph(Self[N, E], ArrayView[N]) -> Self[N, E]
+pub fn[N : Eq + Hash, E : Eq] Graph::intersection(Self[N, E], Self[N, E]) -> Self[N, E] raise GraphError
+pub fn[N : Eq + Hash, E] Graph::is_acyclic(Self[N, E]) -> Bool
+pub fn[N : Eq + Hash, E] Graph::is_bipartite(Self[N, E]) -> Bool
+#alias(is_weakly_connected)
+pub fn[N : Eq + Hash, E] Graph::is_connected(Self[N, E]) -> Bool
+pub fn[N, E] Graph::is_directed(Self[N, E]) -> Bool
+pub fn[N : Eq + Hash, E] Graph::is_strongly_connected(Self[N, E]) -> Bool
+pub fn[N : Eq + Hash, E] Graph::is_tree(Self[N, E]) -> Bool
+pub fn[N : Eq + Hash, E] Graph::make(directed? : Bool) -> Self[N, E]
+pub fn[N : Eq + Hash, E] Graph::map_edges(Self[N, E], (E) -> E) -> Unit
+pub fn[N : Eq + Hash, E] Graph::map_nodes(Self[N, E], (N) -> N) -> Unit
+pub fn[N : Eq + Hash, E] Graph::maximum_bipartite_matching(Self[N, E]) -> Array[(N, N)]?
+pub fn[N : Eq + Hash, E] Graph::maximum_flow(Self[N, E], N, N, (E) -> Double) -> GraphFlowResult[N, E] raise GraphError
+pub fn[N : Eq + Hash, E] Graph::minimum_cut(Self[N, E], N, N, (E) -> Double) -> GraphMinCutResult[N, E] raise GraphError
+pub fn[N : Eq + Hash, E] Graph::minimum_spanning_forest(Self[N, E], (E) -> Double) -> Self[N, E] raise GraphError
+pub fn[N : Eq + Hash, E] Graph::mutate(Self[N, E], (Self[N, E]) -> Unit raise?) -> Self[N, E] raise?
+pub fn[N : Eq + Hash, E] Graph::neighborhood(Self[N, E], N, radius? : Int32, direction? : GraphDirection) -> Self[N, E]
 pub fn[N : Eq + Hash, E] Graph::neighbors(Self[N, E], N) -> Array[(N, E)]
+pub fn[N : Eq + Hash, E] Graph::neighbors_directed(Self[N, E], N, GraphDirection) -> Array[N]
 pub fn[N, E] Graph::node_count(Self[N, E]) -> Int32
 pub fn[N, E] Graph::nodes(Self[N, E]) -> Array[N]
 pub fn[N : Eq + Hash, E] Graph::out_degree(Self[N, E], N) -> Int32
+pub fn[N : Eq + Hash, E] Graph::outgoing_edges(Self[N, E], N) -> Array[GraphEdge[N, E]]
+pub fn[N : Eq + Hash, E] Graph::predecessors(Self[N, E], N) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::remove_edge(Self[N, E], N, N) -> Bool
+pub fn[N : Eq + Hash, E] Graph::remove_edges(Self[N, E], ArrayView[(N, N)]) -> Unit
+pub fn[N : Eq + Hash, E] Graph::remove_node(Self[N, E], N) -> Bool
+pub fn[N : Eq + Hash, E] Graph::remove_nodes(Self[N, E], ArrayView[N]) -> Unit
 pub fn[N : Eq + Hash, E] Graph::reverse(Self[N, E]) -> Self[N, E]
+pub fn[N : Eq + Hash, E] Graph::simple_paths(Self[N, E], N, N, limit? : Int32) -> Array[Array[N]]
 pub fn[N : Eq + Hash, E] Graph::strongly_connected_components(Self[N, E]) -> Array[Array[N]]
+pub fn[N : Eq + Hash, E] Graph::successors(Self[N, E], N) -> Array[N]
+pub fn[N : Eq + Hash, E] Graph::sum(Self[N, E], Self[N, E]) -> Self[N, E] raise GraphError
+pub fn[N : Eq + Hash, E : Eq] Graph::symmetric_difference(Self[N, E], Self[N, E]) -> Self[N, E] raise GraphError
+pub fn[N : Eq + Hash + Show, E : Show] Graph::to_graph_viz(Self[N, E], node_label? : (N) -> String, edge_label? : (E) -> String, graph_name? : String) -> String
+pub fn[N : Eq + Hash + Show, E : Show] Graph::to_mermaid(Self[N, E], node_label? : (N) -> String, edge_label? : (E) -> String, diagram_type? : GraphMermaidDiagramType, direction? : GraphMermaidDirection, node_shape? : (N) -> GraphMermaidNodeShape) -> String
+pub fn[N, E] Graph::to_snapshot(Self[N, E]) -> GraphSnapshot[N, E]
+#alias(topo)
 pub fn[N : Eq + Hash, E] Graph::topo_sort(Self[N, E]) -> Result[Array[N], Array[N]]
+#alias(topo_with)
+pub fn[N : Eq + Hash, E] Graph::topo_sort_with(Self[N, E], initials? : ArrayView[N]) -> Result[Array[N], Array[N]]
+pub fn[N : Eq + Hash, E] Graph::transitive_reduction(Self[N, E]) -> Self[N, E] raise GraphError
 pub fn[N : Eq + Hash, E] Graph::undirected() -> Self[N, E]
+pub fn[N : Eq + Hash, E] Graph::unweighted_distances(Self[N, E], N, direction? : GraphDirection) -> Map[N, Int32]
+pub fn[N : Eq + Hash, E] Graph::update_edge(Self[N, E], N, N, (E) -> E) -> Unit
+pub fn[N : Eq + Hash, E] Graph::update_node(Self[N, E], N, (N) -> N) -> Unit
+pub fn[N, E] Graph::values(Self[N, E]) -> Array[N]
+
+pub struct GraphAllPairs[N] {
+  // private fields
+}
+pub fn[N : Eq + Hash] GraphAllPairs::distance(Self[N], N, N) -> Double?
+pub fn[N] GraphAllPairs::nodes(Self[N]) -> Array[N]
+pub fn[N : Eq + Hash] GraphAllPairs::path(Self[N], N, N) -> Array[N]?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GraphDirection {
+  Outgoing
+  Incoming
+  Undirected
+}
+
+#derive(Eq, @debug.Debug)
+pub struct GraphEdge[N, E] {
+  source : N
+  target : N
+  data : E
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GraphFlowResult[N, E] {
+  value : Double
+  flows : Array[(GraphEdge[N, E], Double)]
+  cut : Array[GraphEdge[N, E]]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GraphMermaidDiagramType {
+  Flowchart
+  Plain
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GraphMermaidDirection {
+  TB
+  TD
+  BT
+  RL
+  LR
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GraphMermaidNodeShape {
+  Rectangle
+  Rounded
+  Circle
+  Diamond
+  Hexagon
+  Stadium
+  Subroutine
+  Cylindrical
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GraphMinCutResult[N, E] {
+  value : Double
+  edges : Array[GraphEdge[N, E]]
+  source : Array[N]
+  target : Array[N]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GraphSnapshot[N, E] {
+  is_directed : Bool
+  nodes : Array[N]
+  edges : Array[GraphEdge[N, E]]
+}
 
 pub struct HashRing[N] {
   // private fields
 }
 pub fn[N : Eq + Hash] HashRing::add(Self[N], N, label~ : String) -> Unit
+pub fn[N : Eq + Hash] HashRing::add_many(Self[N], ArrayView[(N, String)], weight? : Int32) -> Unit
 pub fn[N : Eq + Hash] HashRing::add_weighted(Self[N], N, label~ : String, weight~ : Int32) -> Unit
+#alias(has)
 pub fn[N : Eq + Hash] HashRing::contains(Self[N], N) -> Bool
 pub fn[N] HashRing::get(Self[N], StringView) -> N?
 pub fn[N : Eq] HashRing::get_n(Self[N], StringView, Int32) -> Array[N]
+pub fn[N] HashRing::get_shards(Self[N], Int32) -> Array[N]?
 pub fn[N] HashRing::is_empty(Self[N]) -> Bool
 #alias(new)
 pub fn[N] HashRing::make(replicas? : Int32) -> Self[N]
@@ -148,6 +850,112 @@ pub fn[N] HashRing::node_count(Self[N]) -> Int32
 pub fn[N] HashRing::nodes(Self[N]) -> Array[N]
 pub fn[N : Eq + Hash] HashRing::remove(Self[N], N) -> Bool
 pub fn[N] HashRing::ring_size(Self[N]) -> Int32
+
+pub struct Iso[S, A] {
+  // private fields
+}
+pub fn[S, A, B] Iso::compose(Self[S, A], Self[A, B]) -> Self[S, B]
+pub fn[S, A, B] Iso::compose_lens(Self[S, A], Lens[A, B]) -> Lens[S, B]
+pub fn[S, A, B] Iso::compose_optional(Self[S, A], Optional[A, B]) -> Optional[S, B]
+pub fn[S, A, B] Iso::compose_prism(Self[S, A], Prism[A, B]) -> Prism[S, B]
+pub fn[K : Hash + Eq, V] Iso::entries() -> Self[Map[K, V], Array[(K, V)]]
+pub fn[S, A] Iso::get(Self[S, A], S) -> A
+pub fn[S] Iso::id() -> Self[S, S]
+pub fn[S, A] Iso::make((S) -> A, (A) -> S) -> Self[S, A]
+pub fn[S, A] Iso::modify(Self[S, A], S, (A) -> A) -> S
+pub fn[S, A] Iso::replace(Self[S, A], S, A) -> S
+pub fn[S, A] Iso::reverse(Self[S, A]) -> Self[A, S]
+pub fn[S, A] Iso::set(Self[S, A], A) -> S
+pub fn[S, A] Iso::to_lens(Self[S, A]) -> Lens[S, A]
+pub fn[S, A] Iso::to_optional(Self[S, A]) -> Optional[S, A]
+pub fn[S, A] Iso::to_prism(Self[S, A]) -> Prism[S, A]
+
+#derive(Eq, @debug.Debug)
+pub struct JsonPatch {
+  // private fields
+}
+pub fn JsonPatch::apply(Self, @json.Json) -> @json.Json raise JsonPatchError
+pub fn JsonPatch::concat(Self, Self) -> Self
+pub fn JsonPatch::empty() -> Self
+#alias(make)
+pub fn JsonPatch::from_array(ArrayView[JsonPatchOperation]) -> Self
+pub fn JsonPatch::from_json(@json.Json) -> Self raise JsonPatchError
+#alias(diff)
+pub fn JsonPatch::get(@json.Json, @json.Json) -> Self
+pub fn JsonPatch::is_empty(Self) -> Bool
+pub fn JsonPatch::length(Self) -> Int32
+pub fn JsonPatch::operations(Self) -> Array[JsonPatchOperation]
+pub fn JsonPatch::output(Self, &Logger) -> Unit
+pub fn JsonPatch::to_json(Self) -> @json.Json
+pub fn JsonPatch::to_string(Self) -> String
+pub impl Show for JsonPatch
+pub impl @json.ToJson for JsonPatch
+
+#derive(Eq, @debug.Debug)
+pub(all) enum JsonPatchOperation {
+  Add(path~ : String, value~ : @json.Json)
+  Remove(path~ : String)
+  Replace(path~ : String, value~ : @json.Json)
+  Move(from~ : String, path~ : String)
+  Copy(from~ : String, path~ : String)
+  Test(path~ : String, value~ : @json.Json)
+}
+pub fn JsonPatchOperation::apply(Self, @json.Json) -> @json.Json raise JsonPatchError
+pub fn JsonPatchOperation::from_json(@json.Json) -> Self raise JsonPatchError
+pub fn JsonPatchOperation::op(Self) -> String
+pub fn JsonPatchOperation::output(Self, &Logger) -> Unit
+pub fn JsonPatchOperation::path(Self) -> String
+pub fn JsonPatchOperation::to_json(Self) -> @json.Json
+pub fn JsonPatchOperation::to_string(Self) -> String
+pub impl Show for JsonPatchOperation
+pub impl @json.ToJson for JsonPatchOperation
+
+#derive(Eq, Hash, @debug.Debug)
+pub struct JsonPointer {
+  // private fields
+}
+pub fn JsonPointer::append(Self, StringView) -> Self
+pub fn JsonPointer::append_index(Self, Int32) -> Self
+pub fn JsonPointer::concat(Self, Self) -> Self
+pub fn JsonPointer::decode_uri_fragment(StringView) -> String?
+pub fn JsonPointer::escape_token(StringView) -> String
+pub fn JsonPointer::format(Self) -> String
+pub fn JsonPointer::format_uri_fragment(Self) -> String
+pub fn JsonPointer::format_uri_fragment_token(StringView) -> String
+#alias(make)
+pub fn JsonPointer::from_tokens(ArrayView[String]) -> Self
+#alias(resolve)
+pub fn JsonPointer::get(Self, @json.Json) -> @json.Json?
+pub fn JsonPointer::has(Self, @json.Json) -> Bool
+pub fn JsonPointer::is_prefix_of(Self, Self) -> Bool
+pub fn JsonPointer::is_root(Self) -> Bool
+pub fn JsonPointer::last(Self) -> String?
+pub fn JsonPointer::length(Self) -> Int32
+pub fn JsonPointer::output(Self, &Logger) -> Unit
+pub fn JsonPointer::parent(Self) -> Self?
+pub fn JsonPointer::parse(StringView) -> Self raise JsonPointerError
+pub fn JsonPointer::parse_uri_fragment(StringView) -> Self?
+pub fn JsonPointer::root() -> Self
+pub fn JsonPointer::to_json(Self) -> @json.Json
+pub fn JsonPointer::to_string(Self) -> String
+pub fn JsonPointer::tokens(Self) -> Array[String]
+pub fn JsonPointer::unescape_token(StringView) -> String
+pub impl Show for JsonPointer
+pub impl @json.ToJson for JsonPointer
+
+pub struct Lens[S, A] {
+  // private fields
+}
+pub fn[S, A, B] Lens::compose(Self[S, A], Self[A, B]) -> Self[S, B]
+pub fn[S, A, B] Lens::compose_iso(Self[S, A], Iso[A, B]) -> Self[S, B]
+pub fn[S, A, B] Lens::compose_optional(Self[S, A], Optional[A, B]) -> Optional[S, B]
+pub fn[S, A, B] Lens::compose_prism(Self[S, A], Prism[A, B]) -> Optional[S, B]
+pub fn[S, A] Lens::get(Self[S, A], S) -> A
+pub fn[S, A] Lens::make((S) -> A, (S, A) -> S) -> Self[S, A]
+pub fn[S, A] Lens::modify(Self[S, A], S, (A) -> A) -> S
+pub fn[K : Hash + Eq, V] Lens::optional_key(K) -> Self[Map[K, V], V?]
+pub fn[S, A] Lens::replace(Self[S, A], S, A) -> S
+pub fn[S, A] Lens::to_optional(Self[S, A]) -> Optional[S, A]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum MapPatch[K, V] {
@@ -160,55 +968,378 @@ pub(all) enum MapPatch[K, V] {
 pub fn[K : @debug.Debug, V : @debug.Debug] MapPatch::output(Self[K, V], &Logger) -> Unit
 pub impl[K : @debug.Debug, V : @debug.Debug] Show for MapPatch[K, V]
 
+pub struct Match[In, Out] {
+  // private fields
+}
+pub fn[A] Match::any(A) -> Bool
+pub fn Match::boolean(@json.Json) -> Bool
+pub fn Match::defined(@json.Json) -> Bool
+pub fn[Out] Match::discriminator(Self[@json.Json, Out], StringView, ArrayView[String], (@json.Json) -> Out) -> Self[@json.Json, Out]
+pub fn[Out] Match::discriminator_starts_with(Self[@json.Json, Out], StringView, StringView, (@json.Json) -> Out) -> Self[@json.Json, Out]
+pub fn[Out] Match::discriminators(Self[@json.Json, Out], StringView, Map[String, (@json.Json) -> Out]) -> Self[@json.Json, Out]
+pub fn[Out] Match::discriminators_exhaustive(Self[@json.Json, Out], StringView, Map[String, (@json.Json) -> Out]) -> Out
+pub fn[In, Out] Match::exhaustive(Self[In, Out]) -> Out
+pub fn[Arg, In, Out] Match::fn_((Arg) -> In, Matcher[In, Out]) -> Matcher[Arg, Out]
+pub fn[A : Eq] Match::is_(ArrayView[A]) -> (A) -> Bool
+pub fn[In : Hash + Eq, Out] Match::literals(Self[In, Out], Map[In, (In) -> Out]) -> Self[In, Out]
+pub fn[In : Hash + Eq, Out] Match::literals_exhaustive(Self[In, Out], Map[In, (In) -> Out]) -> Out
+pub fn Match::non_empty_string(@json.Json) -> Bool
+pub fn[In, Out] Match::not(Self[In, Out], (In) -> Bool, (In) -> Out) -> Self[In, Out]
+pub fn Match::null_(@json.Json) -> Bool
+pub fn Match::number(@json.Json) -> Bool
+pub fn[In, Out] Match::option(Self[In, Out]) -> Out?
+pub fn[In, Out] Match::or_else(Self[In, Out], (In) -> Out) -> Out
+pub fn[In, Out] Match::or_else_absurd(Self[In, Out]) -> Out
+pub fn Match::record(@json.Json) -> Bool
+pub fn[In, Out] Match::result(Self[In, Out]) -> Result[Out, In]
+pub fn Match::string(@json.Json) -> Bool
+pub fn[Out] Match::tag(Self[@json.Json, Out], ArrayView[String], (@json.Json) -> Out) -> Self[@json.Json, Out]
+pub fn[Out] Match::tag_starts_with(Self[@json.Json, Out], StringView, (@json.Json) -> Out) -> Self[@json.Json, Out]
+pub fn[Out] Match::tags(Self[@json.Json, Out], Map[String, (@json.Json) -> Out]) -> Self[@json.Json, Out]
+pub fn[Out] Match::tags_exhaustive(Self[@json.Json, Out], Map[String, (@json.Json) -> Out]) -> Out
+pub fn[In, Out] Match::type_() -> Matcher[In, Out]
+pub fn[Out] Match::type_tags(Map[String, (@json.Json) -> Out]) -> (@json.Json) -> Out
+pub fn[In, Out] Match::value(In) -> Self[In, Out]
+pub fn[Out] Match::value_tags(@json.Json, Map[String, (@json.Json) -> Out]) -> Out
+pub fn[In, Out] Match::when(Self[In, Out], (In) -> Bool, (In) -> Out) -> Self[In, Out]
+pub fn[In, Out] Match::when_and(Self[In, Out], ArrayView[(In) -> Bool], (In) -> Out) -> Self[In, Out]
+pub fn[In, Out] Match::when_or(Self[In, Out], ArrayView[(In) -> Bool], (In) -> Out) -> Self[In, Out]
+pub fn[In, Out] Match::with_return_type(Self[In, Out]) -> Self[In, Out]
+
+pub struct Matcher[In, Out] {
+  // private fields
+}
+pub fn[Out] Matcher::discriminator(Self[@json.Json, Out], StringView, ArrayView[String], (@json.Json) -> Out) -> Self[@json.Json, Out]
+pub fn[Out] Matcher::discriminator_starts_with(Self[@json.Json, Out], StringView, StringView, (@json.Json) -> Out) -> Self[@json.Json, Out]
+pub fn[Out] Matcher::discriminators(Self[@json.Json, Out], StringView, Map[String, (@json.Json) -> Out]) -> Self[@json.Json, Out]
+pub fn[Out] Matcher::discriminators_exhaustive(Self[@json.Json, Out], StringView, Map[String, (@json.Json) -> Out]) -> (@json.Json) -> Out
+pub fn[In, Out] Matcher::exhaustive(Self[In, Out]) -> (In) -> Out
+pub fn[In : Hash + Eq, Out] Matcher::literals(Self[In, Out], Map[In, (In) -> Out]) -> Self[In, Out]
+pub fn[In : Hash + Eq, Out] Matcher::literals_exhaustive(Self[In, Out], Map[In, (In) -> Out]) -> (In) -> Out
+pub fn[In, Out] Matcher::not(Self[In, Out], (In) -> Bool, (In) -> Out) -> Self[In, Out]
+pub fn[In, Out] Matcher::option(Self[In, Out]) -> (In) -> Out?
+pub fn[In, Out] Matcher::or_else(Self[In, Out], (In) -> Out) -> (In) -> Out
+pub fn[In, Out] Matcher::or_else_absurd(Self[In, Out]) -> (In) -> Out
+pub fn[In, Out] Matcher::result(Self[In, Out]) -> (In) -> Result[Out, In]
+pub fn[Out] Matcher::tag(Self[@json.Json, Out], ArrayView[String], (@json.Json) -> Out) -> Self[@json.Json, Out]
+pub fn[Out] Matcher::tag_starts_with(Self[@json.Json, Out], StringView, (@json.Json) -> Out) -> Self[@json.Json, Out]
+pub fn[Out] Matcher::tags(Self[@json.Json, Out], Map[String, (@json.Json) -> Out]) -> Self[@json.Json, Out]
+pub fn[Out] Matcher::tags_exhaustive(Self[@json.Json, Out], Map[String, (@json.Json) -> Out]) -> (@json.Json) -> Out
+pub fn[In, Out] Matcher::when(Self[In, Out], (In) -> Bool, (In) -> Out) -> Self[In, Out]
+pub fn[In, Out] Matcher::when_and(Self[In, Out], ArrayView[(In) -> Bool], (In) -> Out) -> Self[In, Out]
+pub fn[In, Out] Matcher::when_or(Self[In, Out], ArrayView[(In) -> Bool], (In) -> Out) -> Self[In, Out]
+pub fn[In, Out] Matcher::with_return_type(Self[In, Out]) -> Self[In, Out]
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct Newtype[Key, Carrier] {
+  // private fields
+}
+pub fn[Key, Carrier] Newtype::make(Carrier) -> Self[Key, Carrier]
+pub fn[Key, Carrier] Newtype::make_combiner(Combiner[Carrier]) -> Combiner[Self[Key, Carrier]]
+pub fn[Key, Carrier] Newtype::make_equivalence(Equivalence[Carrier]) -> Equivalence[Self[Key, Carrier]]
+pub fn[Key, Carrier] Newtype::make_iso() -> Iso[Self[Key, Carrier], Carrier]
+pub fn[Key, Carrier] Newtype::make_order(Order[Carrier]) -> Order[Self[Key, Carrier]]
+pub fn[Key, Carrier] Newtype::make_reducer(Reducer[Carrier]) -> Reducer[Self[Key, Carrier]]
+pub fn[Key, Carrier : Show] Newtype::output(Self[Key, Carrier], &Logger) -> Unit
+pub fn[Key, Carrier] Newtype::value(Self[Key, Carrier]) -> Carrier
+pub impl[Key, Carrier : Show] Show for Newtype[Key, Carrier]
+
+pub struct Optional[S, A] {
+  // private fields
+}
+pub fn[K : Hash + Eq + Show, V] Optional::at(K) -> Self[Map[K, V], V]
+pub fn[S, A, B] Optional::compose(Self[S, A], Self[A, B]) -> Self[S, B]
+pub fn[S, A, B] Optional::compose_iso(Self[S, A], Iso[A, B]) -> Self[S, B]
+pub fn[S, A, B] Optional::compose_lens(Self[S, A], Lens[A, B]) -> Self[S, B]
+pub fn[S, A, B] Optional::compose_prism(Self[S, A], Prism[A, B]) -> Self[S, B]
+pub fn[S, A] Optional::get(Self[S, A], S) -> A raise OpticError
+pub fn[S, A] Optional::get_option(Self[S, A], S) -> A?
+pub fn[A] Optional::index(Int32) -> Self[Array[A], A]
+pub fn[S, A] Optional::make((S) -> A raise OpticError, (S, A) -> S raise OpticError) -> Self[S, A]
+pub fn[S, A] Optional::modify(Self[S, A], S, (A) -> A) -> S
+pub fn[S, A] Optional::replace(Self[S, A], S, A) -> S
+pub fn[S, A] Optional::try_replace(Self[S, A], S, A) -> S raise OpticError
+
+pub struct Order[A] {
+  // private fields
+}
+pub fn[A] Order::always_equal() -> Self[A]
+pub fn[A] Order::array(Self[A]) -> Self[Array[A]]
+pub fn[A, K : Compare] Order::by((A) -> K) -> Self[A]
+pub fn[A] Order::clamp(Self[A], A, minimum~ : A, maximum~ : A) -> A
+pub fn[A] Order::combine(Self[A], Self[A]) -> Self[A]
+pub fn[A] Order::combine_all(ArrayView[Self[A]]) -> Self[A]
+pub fn[A] Order::compare(Self[A], A, A) -> Int32
+pub fn Order::double() -> Self[Double]
+#alias(reverse)
+pub fn[A] Order::flip(Self[A]) -> Self[A]
+pub fn[A : Compare] Order::from_compare() -> Self[A]
+pub fn[A] Order::is_between(Self[A], A, minimum~ : A, maximum~ : A) -> Bool
+pub fn[A] Order::is_greater_than(Self[A], A, A) -> Bool
+pub fn[A] Order::is_greater_than_or_equal_to(Self[A], A, A) -> Bool
+pub fn[A] Order::is_less_than(Self[A], A, A) -> Bool
+pub fn[A] Order::is_less_than_or_equal_to(Self[A], A, A) -> Bool
+pub fn[A] Order::is_sorted(Self[A], ArrayView[A]) -> Bool
+pub fn[A] Order::make((A, A) -> Int32) -> Self[A]
+pub fn[A] Order::make_reducer() -> Reducer[Self[A]]
+pub fn[A, B] Order::map_input(Self[A], (B) -> A) -> Self[B]
+pub fn[A] Order::max(Self[A], A, A) -> A
+pub fn[A] Order::min(Self[A], A, A) -> A
+pub fn[A] Order::ordering(Self[A], A, A) -> Ordering
+pub fn[A] Order::sort(Self[A], ArrayView[A]) -> Array[A]
+pub fn Order::string() -> Self[String]
+pub fn[A, K : Compare] Order::then_by(Self[A], (A) -> K) -> Self[A]
+pub fn[A] Order::to_equivalence(Self[A]) -> Equivalence[A]
+pub fn[A] Order::to_fn(Self[A]) -> (A, A) -> Int32
+pub fn[A, B] Order::tuple2(Self[A], Self[B]) -> Self[(A, B)]
+pub fn[A, B, C] Order::tuple3(Self[A], Self[B], Self[C]) -> Self[(A, B, C)]
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum Ordering {
+  Less
+  Equal
+  Greater
+}
+pub fn Ordering::combine(Self, Self) -> Self
+pub fn Ordering::combine_all(ArrayView[Self]) -> Self
+pub fn Ordering::from_int(Int32) -> Self
+pub fn[A] Ordering::match_(Self, on_less_than~ : () -> A, on_equal~ : () -> A, on_greater_than~ : () -> A) -> A
+pub fn Ordering::reducer() -> Reducer[Self]
+pub fn Ordering::reverse(Self) -> Self
+pub fn Ordering::to_int(Self) -> Int32
+pub impl Show for Ordering
+
+pub struct Prism[S, A] {
+  // private fields
+}
+pub fn[S, A, B] Prism::compose(Self[S, A], Self[A, B]) -> Self[S, B]
+pub fn[S, A, B] Prism::compose_iso(Self[S, A], Iso[A, B]) -> Self[S, B]
+pub fn[S, A, B] Prism::compose_lens(Self[S, A], Lens[A, B]) -> Optional[S, B]
+pub fn[S, A, B] Prism::compose_optional(Self[S, A], Optional[A, B]) -> Optional[S, B]
+pub fn[A, E] Prism::failure() -> Self[Result[A, E], E]
+pub fn[S, A] Prism::from_option((S) -> A?, (A) -> S, expected? : String) -> Self[S, A]
+pub fn[A] Prism::from_predicate((A) -> Bool, expected? : String) -> Self[A, A]
+pub fn[S, A] Prism::get(Self[S, A], S) -> A raise OpticError
+pub fn[S, A] Prism::get_option(Self[S, A], S) -> A?
+pub fn[S, A] Prism::make((S) -> A raise OpticError, (A) -> S) -> Self[S, A]
+pub fn[S, A] Prism::modify(Self[S, A], S, (A) -> A) -> S
+pub fn[A] Prism::none() -> Self[A?, Unit]
+pub fn[S, A] Prism::replace(Self[S, A], S, A) -> S
+pub fn[S, A] Prism::set(Self[S, A], A) -> S
+pub fn[A] Prism::some() -> Self[A?, A]
+pub fn[A, E] Prism::success() -> Self[Result[A, E], A]
+pub fn[S, A] Prism::to_optional(Self[S, A]) -> Optional[S, A]
+
+#derive(Eq, Hash, @debug.Debug)
+pub struct Rational {
+  numerator : @bigint.BigInt
+  denominator : @bigint.BigInt
+}
+pub fn Rational::abs(Self) -> Self
+pub fn Rational::between(Self, minimum~ : Self, maximum~ : Self) -> Bool
+pub fn Rational::clamp(Self, minimum~ : Self, maximum~ : Self) -> Self
+pub fn Rational::compare(Self, Self) -> Int32
+pub fn Rational::divide(Self, Self) -> Self raise RationalError
+pub fn Rational::divide_option(Self, Self) -> Self?
+pub fn Rational::equals(Self, Self) -> Bool
+pub fn Rational::format(Self) -> String
+pub fn Rational::from_big_decimal(BigDecimal) -> Self
+pub fn Rational::from_big_int(@bigint.BigInt) -> Self
+#alias(from_number)
+pub fn Rational::from_double(Double) -> Self?
+pub fn Rational::from_int(Int32) -> Self
+pub fn Rational::from_int64(Int64) -> Self
+#alias(parse)
+pub fn Rational::from_string(StringView) -> Self?
+pub fn Rational::is_greater_than(Self, Self) -> Bool
+pub fn Rational::is_greater_than_or_equal_to(Self, Self) -> Bool
+pub fn Rational::is_integer(Self) -> Bool
+pub fn Rational::is_less_than(Self, Self) -> Bool
+pub fn Rational::is_less_than_or_equal_to(Self, Self) -> Bool
+pub fn Rational::is_negative(Self) -> Bool
+pub fn Rational::is_positive(Self) -> Bool
+pub fn Rational::is_zero(Self) -> Bool
+#alias(new)
+pub fn Rational::make(@bigint.BigInt, @bigint.BigInt) -> Self raise RationalError
+pub fn Rational::make_option(@bigint.BigInt, @bigint.BigInt) -> Self?
+pub fn Rational::max(Self, Self) -> Self
+pub fn Rational::min(Self, Self) -> Self
+pub fn Rational::multiply(Self, Self) -> Self
+pub fn Rational::multiply_all(ArrayView[Self]) -> Self
+pub fn Rational::negate(Self) -> Self
+pub fn Rational::nth_root(Self, Int32) -> Self raise RationalError
+pub fn Rational::nth_root_option(Self, Int32) -> Self?
+pub fn Rational::one() -> Self
+pub fn Rational::output(Self, &Logger) -> Unit
+pub fn Rational::pow(Self, Int32) -> Self raise RationalError
+pub fn Rational::pow_option(Self, Int32) -> Self?
+pub fn Rational::sign(Self) -> Int32
+pub fn Rational::subtract(Self, Self) -> Self
+pub fn Rational::sum(Self, Self) -> Self
+pub fn Rational::sum_all(ArrayView[Self]) -> Self
+pub fn Rational::to_big_decimal(Self, scale~ : Int32, mode? : BigDecimalRoundingMode) -> BigDecimal
+#alias(to_number)
+pub fn Rational::to_double(Self) -> Double
+pub fn Rational::to_json(Self) -> @json.Json
+pub fn Rational::to_string(Self) -> String
+pub fn Rational::zero() -> Self
+pub impl Add for Rational
+pub impl Compare for Rational
+pub impl Mul for Rational
+pub impl Neg for Rational
+pub impl Show for Rational
+pub impl Sub for Rational
+pub impl @json.ToJson for Rational
+
 pub struct Reducer[A] {
   // private fields
 }
 pub fn[A] Reducer::combine(Self[A], A, A) -> A
 pub fn[A] Reducer::combine_all(Self[A], ArrayView[A]) -> A
 pub fn Reducer::concat_string() -> Self[String]
+pub fn[A] Reducer::flip(Self[A]) -> Self[A]
 pub fn[A] Reducer::from_combiner(A, Combiner[A]) -> Self[A]
 pub fn[A] Reducer::initial(Self[A]) -> A
 pub fn[A] Reducer::make(A, (A, A) -> A) -> Self[A]
 pub fn Reducer::sum_double() -> Self[Double]
 pub fn Reducer::sum_int() -> Self[Int32]
 pub fn Reducer::sum_int64() -> Self[Int64]
+pub fn[A] Reducer::to_combiner(Self[A]) -> Combiner[A]
+
+pub struct RegExp {
+  // private fields
+}
+pub fn RegExp::compile(StringView, flags? : StringView) -> Self raise RegExpError
+pub fn RegExp::escape(StringView) -> String
+pub fn RegExp::find(Self, StringView) -> RegExpMatch?
+pub fn RegExp::find_all(Self, StringView) -> Array[RegExpMatch]
+pub fn RegExp::flags(Self) -> String
+pub fn RegExp::new(StringView, flags? : StringView) -> Self raise RegExpError
+pub fn RegExp::output(Self, &Logger) -> Unit
+pub fn RegExp::source(Self) -> String
+pub fn RegExp::test_(Self, StringView) -> Bool
+pub fn RegExp::to_string(Self) -> String
+pub impl Eq for RegExp
+pub impl Show for RegExp
+pub impl @debug.Debug for RegExp
 
 #derive(Eq, @debug.Debug)
+pub struct RegExpMatch {
+  matched : String
+  start : Int32
+  end : Int32
+  groups : Array[String?]
+}
+pub fn RegExpMatch::end(Self) -> Int32
+pub fn RegExpMatch::groups(Self) -> Array[String?]
+pub fn RegExpMatch::matched(Self) -> String
+pub fn RegExpMatch::output(Self, &Logger) -> Unit
+pub fn RegExpMatch::start(Self) -> Int32
+pub fn RegExpMatch::to_string(Self) -> String
+pub impl Show for RegExpMatch
+
+#derive(Eq, Hash, @debug.Debug)
 pub struct SemVer {
   // private fields
 }
+pub fn SemVer::between(Self, minimum~ : Self, maximum~ : Self) -> Bool
 pub fn SemVer::build_meta(Self) -> Array[String]
+pub fn SemVer::bump(Self, SemVerReleaseType, identifier? : String) -> Self raise SemVerError
 pub fn SemVer::bump_major(Self) -> Self
 pub fn SemVer::bump_minor(Self) -> Self
 pub fn SemVer::bump_patch(Self) -> Self
+pub fn SemVer::bump_premajor(Self, identifier? : String) -> Self raise SemVerError
+pub fn SemVer::bump_preminor(Self, identifier? : String) -> Self raise SemVerError
+pub fn SemVer::bump_prepatch(Self, identifier? : String) -> Self raise SemVerError
+pub fn SemVer::bump_prerelease(Self, identifier? : String) -> Self raise SemVerError
+pub fn SemVer::clamp(Self, minimum~ : Self, maximum~ : Self) -> Self
 pub fn SemVer::compare(Self, Self) -> Int32
+pub fn SemVer::compare_core(Self, Self) -> Int32
+pub fn SemVer::difference(Self, Self) -> SemVerReleaseType?
+pub fn SemVer::equals(Self, Self) -> Bool
 pub fn SemVer::format(Self) -> String
+pub fn SemVer::from_input(SemVerInput) -> Self?
+pub fn SemVer::from_input_unsafe(SemVerInput) -> Self raise SemVerError
+pub fn SemVer::from_string(StringView) -> Self raise SemVerError
+pub fn SemVer::has_build(Self) -> Bool
+pub fn[A] SemVer::invalid(StringView) -> A raise SemVerError
+pub fn SemVer::is_greater_than(Self, Self) -> Bool
+pub fn SemVer::is_greater_than_or_equal_to(Self, Self) -> Bool
+pub fn SemVer::is_initial_development(Self) -> Bool
+pub fn SemVer::is_less_than(Self, Self) -> Bool
+pub fn SemVer::is_less_than_or_equal_to(Self, Self) -> Bool
 pub fn SemVer::is_prerelease(Self) -> Bool
 pub fn SemVer::major(Self) -> Int32
 pub fn SemVer::make(Int32, Int32, Int32, prerelease? : ArrayView[String], build_meta? : ArrayView[String]) -> Self
+pub fn SemVer::max(Self, Self) -> Self
+pub fn SemVer::min(Self, Self) -> Self
 pub fn SemVer::minor(Self) -> Int32
 pub fn SemVer::output(Self, &Logger) -> Unit
 pub fn SemVer::parse(StringView) -> Self?
+pub fn SemVer::parse_component(StringView, StringView) -> Int32 raise SemVerError
 pub fn SemVer::patch(Self) -> Int32
 pub fn SemVer::prerelease(Self) -> Array[String]
+pub fn SemVer::prerelease_identifier(StringView) -> String raise SemVerError
+pub fn SemVer::release(Self) -> Self
+pub fn SemVer::same_core(Self, Self) -> Bool
 pub fn SemVer::to_string(Self) -> String
+pub fn[A] SemVer::try_parse(StringView, StringView, (String) -> A raise SemVerError) -> A raise SemVerError
+pub fn SemVer::with_build(Self, ArrayView[String]) -> Self raise SemVerError
+pub fn SemVer::with_prerelease(Self, ArrayView[String]) -> Self raise SemVerError
 pub impl Compare for SemVer
 pub impl Show for SemVer
 
 #derive(Eq, @debug.Debug)
+pub(all) enum SemVerInput {
+  Version(SemVer)
+  Text(String)
+  Parts(major~ : Int32, minor~ : Int32, patch~ : Int32, prerelease~ : Array[String], build_meta~ : Array[String])
+}
+
+#derive(Eq, Hash, @debug.Debug)
 pub struct SemVerRange {
   // private fields
 }
 pub fn SemVerRange::any() -> Self
+pub fn SemVerRange::between(minimum~ : SemVer, maximum~ : SemVer) -> Self
 pub fn SemVerRange::caret(SemVer) -> Self
 pub fn SemVerRange::exact(SemVer) -> Self
 pub fn SemVerRange::format(Self) -> String
+pub fn SemVerRange::from_input(SemVerRangeInput) -> Self?
+pub fn SemVerRange::from_input_unsafe(SemVerRangeInput) -> Self raise SemVerError
+pub fn SemVerRange::greater_than(SemVer) -> Self
+pub fn SemVerRange::greater_than_or_equal_to(SemVer) -> Self
+pub fn SemVerRange::less_than(SemVer) -> Self
+pub fn SemVerRange::less_than_or_equal_to(SemVer) -> Self
 pub fn SemVerRange::matches(Self, SemVer) -> Bool
+pub fn SemVerRange::max_satisfying(Self, ArrayView[SemVer]) -> SemVer?
+pub fn SemVerRange::min_satisfying(Self, ArrayView[SemVer]) -> SemVer?
 pub fn SemVerRange::output(Self, &Logger) -> Unit
 pub fn SemVerRange::parse(StringView) -> Self?
 pub fn SemVerRange::tilde(SemVer) -> Self
 pub fn SemVerRange::to_string(Self) -> String
 pub impl Show for SemVerRange
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SemVerRangeInput {
+  Range(SemVerRange)
+  Text(String)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum SemVerReleaseType {
+  Major
+  Premajor
+  Minor
+  Preminor
+  Patch
+  Prepatch
+  Prerelease
+}
+pub fn SemVerReleaseType::from_string(StringView) -> Self?
+pub fn SemVerReleaseType::output(Self, &Logger) -> Unit
+pub fn SemVerReleaseType::to_string(Self) -> String
+pub impl Show for SemVerReleaseType
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SetPatch[V] {
@@ -220,23 +1351,147 @@ pub(all) enum SetPatch[V] {
 pub fn[V : @debug.Debug] SetPatch::output(Self[V], &Logger) -> Unit
 pub impl[V : @debug.Debug] Show for SetPatch[V]
 
+#derive(Eq, @debug.Debug)
+pub struct TextDiff[A] {
+  // private fields
+}
+pub fn[A] TextDiff::apply(Self[A], ArrayView[A]) -> Array[A] raise TextDiffError
+pub fn TextDiff::apply_text(Self[String], StringView) -> String raise TextDiffError
+pub fn TextDiff::code_points(StringView, StringView, max_edits? : Int32) -> Self[String]
+pub fn[A : Eq] TextDiff::diff(ArrayView[A], ArrayView[A], max_edits? : Int32) -> Self[A]
+pub fn[A] TextDiff::diff_with(ArrayView[A], ArrayView[A], (A, A) -> Bool, max_edits? : Int32) -> Self[A]
+pub fn[A] TextDiff::edits(Self[A]) -> Array[TextDiffEdit[A]]
+#alias(make)
+pub fn[A] TextDiff::from_edits(ArrayView[TextDiffEdit[A]]) -> Self[A]
+pub fn[A] TextDiff::has_changes(Self[A]) -> Bool
+pub fn TextDiff::hunks(Self[String], context? : Int32, inline? : Bool, inline_max_edits? : Int32) -> Array[TextDiffHunk]
+pub fn[A] TextDiff::invert(Self[A]) -> Self[A]
+pub fn TextDiff::lines(StringView, StringView, max_edits? : Int32) -> Self[String]
+pub fn TextDiff::unified(Self[String], context? : Int32, from_file? : String, to_file? : String) -> String
+pub impl[A : Show] Show for TextDiff[A]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TextDiffEdit[A] {
+  Equal(Array[A])
+  Insert(Array[A])
+  Delete(Array[A])
+}
+pub fn[A] TextDiffEdit::items(Self[A]) -> Array[A]
+pub fn[A] TextDiffEdit::tag(Self[A]) -> TextDiffTag
+pub impl[A : Show] Show for TextDiffEdit[A]
+
+#derive(Eq, @debug.Debug)
+pub struct TextDiffHunk {
+  before_start : Int32
+  before_lines : Int32
+  after_start : Int32
+  after_lines : Int32
+  lines : Array[TextDiffHunkLine]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct TextDiffHunkLine {
+  tag : TextDiffTag
+  text : String
+  ranges : Array[(Int32, Int32)]?
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum TextDiffTag {
+  Equal
+  Delete
+  Insert
+}
+pub fn TextDiffTag::output(Self, &Logger) -> Unit
+pub fn TextDiffTag::to_string(Self) -> String
+pub impl Show for TextDiffTag
+
+pub enum TimeZone {
+  Offset(Int64)
+  Named(id~ : String, offset_at~ : (Int64) -> Int64)
+}
+pub fn TimeZone::custom(StringView, (Int64) -> Int64) -> Self
+pub fn TimeZone::from_string(StringView, database? : TimeZoneDatabase) -> Self?
+pub fn TimeZone::from_transitions(StringView, initial_offset~ : Int64, ArrayView[(Int64, Int64)]) -> Self
+pub fn TimeZone::make_named(StringView, database? : TimeZoneDatabase) -> Self?
+pub fn TimeZone::make_offset(Int64) -> Self
+pub fn TimeZone::offset_at(Self, Int64) -> Int64
+pub fn TimeZone::output(Self, &Logger) -> Unit
+pub fn TimeZone::to_string(Self) -> String
+pub fn TimeZone::utc() -> Self
+#alias(make_local)
+pub fn TimeZone::zone_make_local() -> Self
+pub impl Eq for TimeZone
+pub impl Hash for TimeZone
+pub impl Show for TimeZone
+pub impl @debug.Debug for TimeZone
+pub impl @json.ToJson for TimeZone
+
+pub struct TimeZoneDatabase {
+  // private fields
+}
+pub fn TimeZoneDatabase::from_array(ArrayView[TimeZone]) -> Self
+pub fn TimeZoneDatabase::get(Self, StringView) -> TimeZone?
+pub fn TimeZoneDatabase::ids(Self) -> Array[String]
+pub fn TimeZoneDatabase::new() -> Self
+pub fn TimeZoneDatabase::register(Self, TimeZone) -> Unit
+
+pub struct Traversal[S, A] {
+  // private fields
+}
+pub fn[A] Traversal::array() -> Self[Array[A], A]
+pub fn[S, A, B] Traversal::each(Self[S, A], Optional[A, B]) -> Self[S, B]
+pub fn[S, A] Traversal::from_lens(Lens[S, Array[A]]) -> Self[S, A]
+pub fn[S, A] Traversal::from_optional(Optional[S, Array[A]]) -> Self[S, A]
+pub fn[S, A] Traversal::get_all(Self[S, A], S) -> Array[A]
+pub fn[S, A] Traversal::modify_all(Self[S, A], S, (A) -> A) -> S
+pub fn[S, A] Traversal::to_optional(Self[S, A]) -> Optional[S, Array[A]]
+
 pub struct Trie[V] {
   // private fields
 }
+pub fn[A] Trie::compact(Self[A?]) -> Self[A]
+#alias(has)
 pub fn[V] Trie::contains(Self[V], StringView) -> Bool
+pub fn[V] Trie::each(Self[V], (String, V) -> Unit) -> Unit
 pub fn[V] Trie::empty() -> Self[V]
+#alias(to_entries_with_prefix)
 pub fn[V] Trie::entries_with_prefix(Self[V], StringView) -> Array[(String, V)]
+pub fn[V] Trie::filter(Self[V], (String, V) -> Bool) -> Self[V]
+pub fn[V, A] Trie::filter_map(Self[V], (String, V) -> A?) -> Self[A]
+pub fn[V] Trie::from_array(ArrayView[(String, V)]) -> Self[V]
+pub fn[V] Trie::from_iter(Iter[(String, V)]) -> Self[V]
 pub fn[V] Trie::get(Self[V], StringView) -> V?
-pub fn[V] Trie::insert(Self[V], StringView, V) -> V?
+pub fn[V] Trie::insert(Self[V], StringView, V) -> Self[V]
+pub fn[V] Trie::insert_many(Self[V], ArrayView[(String, V)]) -> Self[V]
 pub fn[V] Trie::is_empty(Self[V]) -> Bool
+pub fn[V] Trie::keys(Self[V]) -> Array[String]
 pub fn[V] Trie::keys_with_prefix(Self[V], StringView) -> Array[String]
+#alias(longest_prefix_of)
 pub fn[V] Trie::longest_prefix(Self[V], StringView) -> (String, V)?
+pub fn[V, A] Trie::map(Self[V], (String, V) -> A) -> Self[A]
+pub fn[V] Trie::modify(Self[V], StringView, (V) -> V) -> Self[V]
 #alias(make)
 pub fn[V] Trie::new() -> Self[V]
-pub fn[V] Trie::remove(Self[V], StringView) -> V?
+pub fn[V, Z] Trie::reduce(Self[V], Z, (Z, String, V) -> Z) -> Z
+pub fn[V] Trie::remove(Self[V], StringView) -> Self[V]
+pub fn[V] Trie::remove_many(Self[V], ArrayView[String]) -> Self[V]
 pub fn[V] Trie::size(Self[V]) -> Int32
+#alias(entries)
+#alias(to_entries)
 pub fn[V] Trie::to_array(Self[V]) -> Array[(String, V)]
+pub fn[V] Trie::values(Self[V]) -> Array[V]
+pub fn[V] Trie::values_with_prefix(Self[V], StringView) -> Array[V]
+pub impl[V : Eq] Eq for Trie[V]
+pub impl[V : @debug.Debug] @debug.Debug for Trie[V]
 
 // Type aliases
 
 // Traits
+pub(open) trait PrimaryKey {
+  fn primary_key(Self) -> String
+}
+
+pub(open) trait Redactable {
+  fn redact(Self) -> String
+}

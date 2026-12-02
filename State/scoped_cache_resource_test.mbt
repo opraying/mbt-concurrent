@@ -366,6 +366,8 @@ async test "ScopedCache finalizers on LRU eviction, TTL expiration, refresh, inv
   // leader is cancelled -> partial scope finalized, in_flight=0, follower wakes cleanly!
   let cancel_finalized : Array[String] = []
   let cancel_calls = @State.Ref::make(0)
+  let leader_started : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let leader_gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let csc : @State.ScopedCache[String, String, String] = @State.ScopedCache::new(
     capacity=4,
     lookup=(k, entry_scope) => {
@@ -378,7 +380,8 @@ async test "ScopedCache finalizers on LRU eviction, TTL expiration, refresh, inv
         }),
       )
       if gen == 1 {
-        @async.sleep(100)
+        ignore(leader_started.succeed(()))
+        ignore(leader_gate.wait())
       }
       @Concurrent.Outcome::Success(tag)
     },
@@ -388,9 +391,10 @@ async test "ScopedCache finalizers on LRU eviction, TTL expiration, refresh, inv
   )
   @async.with_task_group(group => {
     let leader = group.spawn(allow_failure=true, () => csc.get("slow"))
-    @async.sleep(5)
+    ignore(leader_started.wait())
     group.spawn_bg(() => follower_out.set(csc.get("slow")))
-    @async.sleep(5)
+    @async.pause()
+    @async.pause()
     assert_eq(csc.stats().in_flight, 1)
     leader.cancel()
     let _ = leader.wait() catch {

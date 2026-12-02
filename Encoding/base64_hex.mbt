@@ -1,0 +1,426 @@
+/// - **Overlay**: builder-values — RFC 4648 `Base64`, URL-safe `Base64Url`, and hexadecimal `Hex` codecs over `moonbitlang/core/encoding`.
+
+///|
+/// Namespace for RFC 4648 standard Base64 encoding and decoding helpers.
+pub(all) struct Base64 {}
+
+///|
+/// Namespace for URL-safe Base64 (RFC 4648 Section 5) encoding and decoding helpers.
+pub(all) struct Base64Url {}
+
+///|
+/// Namespace for lowercase hexadecimal encoding, decoding, and random hex generation.
+pub(all) struct Hex {}
+
+///|
+fn strip_crlf(input : StringView) -> String {
+  let buf = StringBuilder()
+  for ch in input {
+    if ch != '\r' && ch != '\n' {
+      buf.write_char(ch)
+    }
+  }
+  buf.to_string()
+}
+
+///|
+fn is_ascii_ws(ch : Char) -> Bool {
+  ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
+}
+
+///|
+fn is_std_base64_char(ch : Char) -> Bool {
+  (ch >= 'A' && ch <= 'Z') ||
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= '0' && ch <= '9') ||
+  ch == '+' ||
+  ch == '/'
+}
+
+///|
+fn is_url_base64_char(ch : Char) -> Bool {
+  (ch >= 'A' && ch <= 'Z') ||
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= '0' && ch <= '9') ||
+  ch == '-' ||
+  ch == '_'
+}
+
+///|
+fn utf8_decode_or_encoding_err(
+  bytes : BytesView,
+  module_name : String,
+) -> String raise EncodingError {
+  @utf8.decode(bytes) catch {
+    _ => raise EncodingError::decode(module_name~, "Invalid UTF-8 sequence")
+  }
+}
+
+///|
+/// Encode raw bytes as a padded RFC 4648 Base64 string.
+pub fn Base64::encode(bytes : BytesView) -> String {
+  @base64.encode(bytes, padding=true)
+}
+
+///|
+/// Encode a UTF-8 string as a padded RFC 4648 Base64 string.
+pub fn Base64::encode_string(text : StringView) -> String {
+  @base64.encode(@utf8.encode(text), padding=true)
+}
+
+///|
+/// Encode raw bytes as an unpadded RFC 4648 Base64 string.
+pub fn Base64::encode_unpadded(bytes : BytesView) -> String {
+  @base64.encode(bytes, padding=false)
+}
+
+///|
+/// Encode a UTF-8 string as an unpadded RFC 4648 Base64 string.
+pub fn Base64::encode_unpadded_string(text : StringView) -> String {
+  @base64.encode(@utf8.encode(text), padding=false)
+}
+
+///|
+/// Decode a standard padded RFC 4648 Base64 string (ignoring CR/LF) into bytes.
+pub fn Base64::decode(input : StringView) -> Bytes raise EncodingError {
+  let stripped = strip_crlf(input)
+  let chars = stripped.to_array()
+  let len = chars.length()
+  if len % 4 != 0 {
+    raise EncodingError::decode(
+      module_name="Base64",
+      "Length must be a multiple of 4, but is \{len}",
+      offset=len,
+    )
+  }
+  let mut pad_started = false
+  for i in 0..<chars.length() {
+    let ch = chars[i]
+    if ch == '=' {
+      if i < chars.length() - 2 ||
+        (i == chars.length() - 2 && chars[chars.length() - 1] != '=') {
+        raise EncodingError::decode(
+          module_name="Base64",
+          "Found a '=' character, but it is not at the end",
+          offset=i,
+        )
+      }
+      pad_started = true
+    } else if pad_started || !is_std_base64_char(ch) {
+      raise EncodingError::decode(
+        module_name="Base64",
+        "Invalid character '\{ch}'",
+        offset=i,
+      )
+    }
+  }
+  @base64.decode(stripped) catch {
+    _ =>
+      raise EncodingError::decode(module_name="Base64", "Invalid Base64 input")
+  }
+}
+
+///|
+/// Decode a Base64 string leniently: accepts standard or URL-safe alphabets,
+/// optional padding, and embedded ASCII whitespace.
+pub fn Base64::decode_lenient(input : StringView) -> Bytes raise EncodingError {
+  let buf = StringBuilder()
+  let mut count = 0
+  let mut pad_count = 0
+  let mut idx = 0
+  for ch in input {
+    if is_ascii_ws(ch) {
+      idx += 1
+      continue
+    }
+    if ch == '=' {
+      pad_count += 1
+      if pad_count > 2 {
+        raise EncodingError::decode(
+          module_name="Base64",
+          "Too many '=' padding characters",
+          offset=idx,
+        )
+      }
+    } else {
+      if pad_count > 0 {
+        raise EncodingError::decode(
+          module_name="Base64",
+          "Unexpected character after '=' padding",
+          offset=idx,
+        )
+      }
+      if ch == '-' {
+        buf.write_char('+')
+        count += 1
+      } else if ch == '_' {
+        buf.write_char('/')
+        count += 1
+      } else if is_std_base64_char(ch) {
+        buf.write_char(ch)
+        count += 1
+      } else {
+        raise EncodingError::decode(
+          module_name="Base64",
+          "Invalid character '\{ch}'",
+          offset=idx,
+        )
+      }
+    }
+    idx += 1
+  }
+  if pad_count > 0 && (count + pad_count) % 4 != 0 {
+    raise EncodingError::decode(
+      module_name="Base64",
+      "Padded length must be a multiple of 4, but is \{count + pad_count}",
+      offset=idx,
+    )
+  }
+  let rem = count % 4
+  if rem == 1 {
+    raise EncodingError::decode(
+      module_name="Base64",
+      "Unpadded length cannot be 1 more than a multiple of 4",
+      offset=idx,
+    )
+  }
+  if rem == 2 {
+    buf.write_string("==")
+  } else if rem == 3 {
+    buf.write_char('=')
+  }
+  let normalized = buf.to_string()
+  @base64.decode(normalized) catch {
+    _ =>
+      raise EncodingError::decode(module_name="Base64", "Invalid Base64 input")
+  }
+}
+
+///|
+/// Decode a standard padded RFC 4648 Base64 string into UTF-8 text.
+pub fn Base64::decode_string(input : StringView) -> String raise EncodingError {
+  let bytes = Base64::decode(input)
+  utf8_decode_or_encoding_err(bytes, "Base64")
+}
+
+///|
+fn std_to_url_base64(encoded : String) -> String {
+  let buf = StringBuilder()
+  for ch in encoded {
+    if ch == '+' {
+      buf.write_char('-')
+    } else if ch == '/' {
+      buf.write_char('_')
+    } else {
+      buf.write_char(ch)
+    }
+  }
+  buf.to_string()
+}
+
+///|
+/// Encode raw bytes as an unpadded URL-safe Base64 string.
+pub fn Base64Url::encode(bytes : BytesView) -> String {
+  std_to_url_base64(@base64.encode(bytes, padding=false))
+}
+
+///|
+/// Encode a UTF-8 string as an unpadded URL-safe Base64 string.
+pub fn Base64Url::encode_string(text : StringView) -> String {
+  std_to_url_base64(@base64.encode(@utf8.encode(text), padding=false))
+}
+
+///|
+/// Encode raw bytes as a padded URL-safe Base64 string.
+pub fn Base64Url::encode_padded(bytes : BytesView) -> String {
+  std_to_url_base64(@base64.encode(bytes, padding=true))
+}
+
+///|
+/// Encode a UTF-8 string as a padded URL-safe Base64 string.
+pub fn Base64Url::encode_padded_string(text : StringView) -> String {
+  std_to_url_base64(@base64.encode(@utf8.encode(text), padding=true))
+}
+
+///|
+/// Decode a padded or unpadded URL-safe Base64 string into bytes.
+pub fn Base64Url::decode(input : StringView) -> Bytes raise EncodingError {
+  let stripped = strip_crlf(input)
+  let chars = stripped.to_array()
+  let len = chars.length()
+  let padded = len > 0 && chars[len - 1] == '='
+  if padded {
+    if len % 4 != 0 {
+      raise EncodingError::decode(
+        module_name="Base64Url",
+        "Padded length should be a multiple of 4, but is \{len}",
+        offset=len,
+      )
+    }
+  } else if len % 4 == 1 {
+    raise EncodingError::decode(
+      module_name="Base64Url",
+      "Unpadded length should not be 1 more than a multiple of 4, but is \{len}",
+      offset=len,
+    )
+  }
+  let buf = StringBuilder()
+  let mut pad_count = 0
+  let mut data_count = 0
+  for i in 0..<len {
+    let ch = chars[i]
+    if ch == '=' {
+      pad_count += 1
+      if pad_count > 2 || i < len - 2 {
+        raise EncodingError::decode(
+          module_name="Base64Url",
+          "Invalid '=' padding position",
+          offset=i,
+        )
+      }
+    } else {
+      if pad_count > 0 {
+        raise EncodingError::decode(
+          module_name="Base64Url",
+          "Unexpected character after '=' padding",
+          offset=i,
+        )
+      }
+      if !is_url_base64_char(ch) {
+        raise EncodingError::decode(
+          module_name="Base64Url",
+          "Invalid Base64Url character '\{ch}'",
+          offset=i,
+        )
+      }
+      if ch == '-' {
+        buf.write_char('+')
+      } else if ch == '_' {
+        buf.write_char('/')
+      } else {
+        buf.write_char(ch)
+      }
+      data_count += 1
+    }
+  }
+  let rem = data_count % 4
+  if rem == 1 {
+    raise EncodingError::decode(
+      module_name="Base64Url",
+      "Invalid Base64Url length",
+      offset=len,
+    )
+  }
+  if pad_count > 0 &&
+    (
+      (data_count + pad_count) % 4 != 0 ||
+      rem == 0 ||
+      (rem == 2 && pad_count != 2) ||
+      (rem == 3 && pad_count != 1)
+    ) {
+    raise EncodingError::decode(
+      module_name="Base64Url",
+      "Malformed Base64Url padding",
+      offset=len,
+    )
+  }
+  if rem == 2 {
+    buf.write_string("==")
+  } else if rem == 3 {
+    buf.write_char('=')
+  }
+  @base64.decode(buf.to_string()) catch {
+    _ =>
+      raise EncodingError::decode(
+        module_name="Base64Url",
+        "Invalid Base64Url input",
+      )
+  }
+}
+
+///|
+/// Decode a padded or unpadded URL-safe Base64 string into UTF-8 text.
+pub fn Base64Url::decode_string(
+  input : StringView,
+) -> String raise EncodingError {
+  let bytes = Base64Url::decode(input)
+  utf8_decode_or_encoding_err(bytes, "Base64Url")
+}
+
+///|
+/// Encode raw bytes as a lowercase hexadecimal string.
+pub fn Hex::encode(bytes : BytesView) -> String {
+  @hex.encode(bytes)
+}
+
+///|
+/// Encode a UTF-8 string as a lowercase hexadecimal string.
+pub fn Hex::encode_string(text : StringView) -> String {
+  @hex.encode(@utf8.encode(text))
+}
+
+///|
+/// Decode a hexadecimal string (case-insensitive) into raw bytes.
+pub fn Hex::decode(input : StringView) -> Bytes raise EncodingError {
+  let chars = input.to_array()
+  let len = chars.length()
+  if len % 2 != 0 {
+    raise EncodingError::decode(
+      module_name="Hex",
+      "Length must be a multiple of 2, but is \{len}",
+      offset=len,
+    )
+  }
+  for i in 0..<len {
+    let ch = chars[i]
+    let valid = (ch >= '0' && ch <= '9') ||
+      (ch >= 'a' && ch <= 'f') ||
+      (ch >= 'A' && ch <= 'F')
+    if !valid {
+      raise EncodingError::decode(
+        module_name="Hex",
+        "Invalid hex character '\{ch}'",
+        offset=i,
+      )
+    }
+  }
+  @hex.decode(input) catch {
+    _ => raise EncodingError::decode(module_name="Hex", "Invalid hex input")
+  }
+}
+
+///|
+/// Decode a hexadecimal string into UTF-8 text.
+pub fn Hex::decode_string(input : StringView) -> String raise EncodingError {
+  let bytes = Hex::decode(input)
+  utf8_decode_or_encoding_err(bytes, "Hex")
+}
+
+///|
+/// Generate a random lowercase hexadecimal string of `length` characters using
+/// `@Concurrent.Random`.
+pub fn Hex::random(length : Int32, rng? : @Concurrent.Random) -> String {
+  if length <= 0 {
+    return ""
+  }
+  let gen = match rng {
+    Some(r) => r
+    None => @Concurrent.Random::make()
+  }
+  let hex_digits : FixedArray[Char] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+  ]
+  let buf = StringBuilder()
+  let mut remaining = length
+  while remaining > 0 {
+    let mut word = gen.next_u64()
+    let take = if remaining >= 16 { 16 } else { remaining }
+    for _ in 0..<take {
+      let nibble = (word & 0xFUL).to_int()
+      buf.write_char(hex_digits[nibble])
+      word = word >> 4
+    }
+    remaining -= take
+  }
+  buf.to_string()
+}

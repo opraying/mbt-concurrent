@@ -57,7 +57,7 @@ async test "AsyncScope sequential LIFO, parallel teardown, and child fork" {
     @Concurrent.Outcome::Success(())
   })
   assert_true(out_seq.is_success())
-  assert_eq(seq_log, ["child-1", "outer-2", "outer-1"])
+  assert_eq(seq_log, ["outer-2", "child-1", "outer-1"])
 
   // Parallel teardown collects all cleanup failures without cancelling siblings.
   let sibling_finished : Ref[Bool] = { val: false, }

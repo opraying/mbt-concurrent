@@ -29,20 +29,34 @@ priv struct RcSlot[A, E] {
   mut ref_count : Int32
   mut idle_since_ms : Int64?
   mut idle_seq : UInt64
+  mut idle_timer : @async.Task[Unit]?
   mut invalidated : Bool
   mut closed : Bool
+}
+
+///|
+fn[A, E] cancel_slot_idle_timer(slot : RcSlot[A, E]) -> Unit {
+  match slot.idle_timer {
+    Some(t) => {
+      t.cancel()
+      slot.idle_timer = None
+    }
+    None => ()
+  }
 }
 
 ///|
 /// Cancellation-safe, reference-counted shared async resource (Effect v4 `RcRef`).
 /// Lazily acquires the resource once across concurrent callers (singleflight), binds each
 /// borrower's lifetime to its `AsyncScope`, and releases when the last reference closes
-/// (or after `idle_ttl_ms` expires).
+/// (or after `idle_ttl_ms` expires, proactively when `group` is supplied).
 pub struct AsyncRcRef[A, E] {
   priv acquire : async (AsyncScope) -> @Concurrent.Outcome[A, E]
   priv idle_ttl_ms : Int64
   priv clock : AsyncClock
   priv cleanup_timeout_ms : Int32
+  priv group : @async.TaskGroup?
+  priv mut closed : Bool
   priv mut next_gen : UInt64
   priv mut slot : RcSlot[A, E]?
 }
@@ -60,10 +74,12 @@ pub fn[A, E] AsyncRcRef::new(
   idle_ttl_ms~ : Int64 = 0L,
   clock~ : AsyncClock = AsyncClock::live(),
   cleanup_timeout_ms~ : Int32 = 5000,
+  group? : @async.TaskGroup,
+  scope? : AsyncScope,
 ) -> AsyncRcRef[A, E] {
   AsyncRcRef::from_scoped(
-    scope => {
-      scope.acquire_release(
+    inner_scope => {
+      inner_scope.acquire_release(
         "AsyncRcRef",
         acquire,
         (v, _exit) => release(v),
@@ -73,6 +89,8 @@ pub fn[A, E] AsyncRcRef::new(
     idle_ttl_ms~,
     clock~,
     cleanup_timeout_ms~,
+    group?,
+    scope?,
   )
 }
 
@@ -84,16 +102,51 @@ pub fn[A, E] AsyncRcRef::from_scoped(
   idle_ttl_ms~ : Int64 = 0L,
   clock~ : AsyncClock = AsyncClock::live(),
   cleanup_timeout_ms~ : Int32 = 5000,
+  group? : @async.TaskGroup,
+  scope? : AsyncScope,
 ) -> AsyncRcRef[A, E] {
   let ttl = if idle_ttl_ms < 0L { 0L } else { idle_ttl_ms }
-  {
+  let r : AsyncRcRef[A, E] = {
     acquire,
     idle_ttl_ms: ttl,
     clock,
     cleanup_timeout_ms,
+    group,
+    closed: false,
     next_gen: 1UL,
     slot: None,
   }
+  if scope is Some(owner) {
+    if owner.is_closed() {
+      r.closed = true
+    } else {
+      ignore(
+        owner.add_finalizer("AsyncRcRef::owner", _exit => {
+          r.closed = true
+          match r.slot {
+            Some(s) => {
+              cancel_slot_idle_timer(s)
+              s.invalidated = true
+              r.slot = None
+              if !s.closed {
+                s.closed = true
+                ignore(
+                  close_scope_protected(
+                    s.owner_scope,
+                    Succeeded,
+                    r.cleanup_timeout_ms,
+                  ),
+                )
+              }
+            }
+            None => ()
+          }
+          Ok(())
+        }),
+      )
+    }
+  }
+  r
 }
 
 ///|
@@ -115,6 +168,52 @@ pub fn[A, E] AsyncRcRef::is_acquired(self : AsyncRcRef[A, E]) -> Bool {
 }
 
 ///|
+fn[A, E] AsyncRcRef::schedule_idle_eviction(
+  self : AsyncRcRef[A, E],
+  slot : RcSlot[A, E],
+) -> Unit {
+  cancel_slot_idle_timer(slot)
+  if self.idle_ttl_ms <= 0L || self.closed {
+    return
+  }
+  match self.group {
+    Some(g) => {
+      let ttl_ms = self.idle_ttl_ms
+      let timer = g.spawn(no_wait=true, allow_failure=true, () => {
+        if self.clock.sleep_ms(ttl_ms) {
+          if !slot.closed && slot.ref_count == 0 && !slot.invalidated {
+            match slot.idle_since_ms {
+              Some(since) =>
+                if self.clock.now_ms() - since >= ttl_ms {
+                  match self.slot {
+                    Some(cur) =>
+                      if cur.generation == slot.generation {
+                        self.slot = None
+                      }
+                    None => ()
+                  }
+                  slot.idle_timer = None
+                  slot.closed = true
+                  ignore(
+                    close_scope_protected(
+                      slot.owner_scope,
+                      Succeeded,
+                      self.cleanup_timeout_ms,
+                    ),
+                  )
+                }
+              None => ()
+            }
+          }
+        }
+      })
+      slot.idle_timer = Some(timer)
+    }
+    None => ()
+  }
+}
+
+///|
 async fn[A, E] AsyncRcRef::release_slot(
   self : AsyncRcRef[A, E],
   slot : RcSlot[A, E],
@@ -124,7 +223,8 @@ async fn[A, E] AsyncRcRef::release_slot(
   }
   if slot.ref_count == 0 && !slot.closed {
     if slot.ready_value is Some(_) {
-      if slot.invalidated || self.idle_ttl_ms == 0L {
+      if self.closed || slot.invalidated || self.idle_ttl_ms == 0L {
+        cancel_slot_idle_timer(slot)
         match self.slot {
           Some(cur) => if cur.generation == slot.generation { self.slot = None }
           None => ()
@@ -142,6 +242,7 @@ async fn[A, E] AsyncRcRef::release_slot(
         }
       } else {
         slot.idle_since_ms = Some(self.clock.now_ms())
+        self.schedule_idle_eviction(slot)
       }
     }
   }
@@ -159,6 +260,7 @@ pub async fn[A, E] AsyncRcRef::evict_expired(
         match slot.idle_since_ms {
           Some(since) =>
             if self.clock.now_ms() - since >= self.idle_ttl_ms {
+              cancel_slot_idle_timer(slot)
               self.slot = None
               slot.closed = true
               ignore(
@@ -187,6 +289,7 @@ pub async fn[A, E] AsyncRcRef::invalidate(
 ) -> Unit noraise {
   match self.slot {
     Some(slot) => {
+      cancel_slot_idle_timer(slot)
       slot.invalidated = true
       self.slot = None
       if slot.ref_count == 0 && slot.ready_value is Some(_) && !slot.closed {
@@ -208,10 +311,103 @@ pub async fn[A, E] AsyncRcRef::invalidate(
 }
 
 ///|
-/// Borrow the shared resource for the lifetime of `scope`.
+/// Borrow the currently cached (or in-flight acquiring) resource for `scope` if one
+/// exists, returning `Success(None)` without triggering acquisition if unacquired or
+/// expired (Effect `RcRef.getOption`).
+pub async fn[A, E] AsyncRcRef::get_option(
+  self : AsyncRcRef[A, E],
+  scope : AsyncScope,
+) -> @Concurrent.Outcome[A?, E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncRcRef::get_option cancelled before start"),
+    )
+  }
+  if self.closed {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncRcRef owner scope is closed"),
+    )
+  }
+  if scope.is_closed() {
+    return @Concurrent.Outcome::Defect({
+      message: "cannot borrow AsyncRcRef: caller scope already closed",
+      location: "AsyncRcRef::get_option",
+    })
+  }
+  ignore(self.evict_expired())
+  match self.slot {
+    Some(slot) =>
+      if !slot.invalidated && !slot.closed {
+        cancel_slot_idle_timer(slot)
+        match slot.ready_value {
+          Some(v) => {
+            slot.ref_count = slot.ref_count + 1
+            slot.idle_since_ms = None
+            match
+              scope.add_finalizer("AsyncRcRef::release", _exit => {
+                self.release_slot(slot)
+                Ok(())
+              }) {
+              Ok(_) => @Concurrent.Outcome::Success(Some(v))
+              Err(msg) => {
+                self.release_slot(slot)
+                @Concurrent.Outcome::Defect({
+                  message: msg,
+                  location: "AsyncRcRef::get_option",
+                })
+              }
+            }
+          }
+          None => {
+            slot.ref_count = slot.ref_count + 1
+            let exit = slot.deferred.wait()
+            if !slot.deferred.is_done() || @async.is_being_cancelled() {
+              self.release_slot(slot)
+              return @Concurrent.Outcome::Interrupted(
+                UserRequested("AsyncRcRef::get_option cancelled while waiting"),
+              )
+            }
+            match exit {
+              ExitSuccess(v) => {
+                slot.idle_since_ms = None
+                match
+                  scope.add_finalizer("AsyncRcRef::release", _exit => {
+                    self.release_slot(slot)
+                    Ok(())
+                  }) {
+                  Ok(_) => @Concurrent.Outcome::Success(Some(v))
+                  Err(msg) => {
+                    self.release_slot(slot)
+                    @Concurrent.Outcome::Defect({
+                      message: msg,
+                      location: "AsyncRcRef::get_option",
+                    })
+                  }
+                }
+              }
+              ExitFailure(cause) => {
+                self.release_slot(slot)
+                @Concurrent.Outcome::from_cause(
+                  cause,
+                  location="AsyncRcRef::get_option",
+                )
+              }
+            }
+          }
+        }
+      } else {
+        @Concurrent.Outcome::Success(None)
+      }
+    None => @Concurrent.Outcome::Success(None)
+  }
+}
+
+///|
+/// Borrow the shared resource for the lifetime of `scope` (Effect `RcRef.get`).
 /// Acquires lazily on first use with singleflight deduplication across concurrent callers;
 /// cancels cleanly if the caller is cancelled while awaiting acquisition without stranding
 /// sibling borrowers.
+#alias(get)
 pub async fn[A, E] AsyncRcRef::get_scoped(
   self : AsyncRcRef[A, E],
   scope : AsyncScope,
@@ -219,6 +415,11 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("AsyncRcRef::get_scoped cancelled before start"),
+    )
+  }
+  if self.closed {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncRcRef owner scope is closed"),
     )
   }
   if scope.is_closed() {
@@ -233,6 +434,11 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
       UserRequested("AsyncRcRef::get_scoped cancelled after evict"),
     )
   }
+  if self.closed {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncRcRef owner scope closed during evict"),
+    )
+  }
   if scope.is_closed() {
     return @Concurrent.Outcome::Defect({
       message: "cannot borrow AsyncRcRef: caller scope closed during evict",
@@ -242,6 +448,7 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
   match self.slot {
     Some(slot) =>
       if !slot.invalidated && !slot.closed {
+        cancel_slot_idle_timer(slot)
         match slot.ready_value {
           Some(v) => {
             slot.ref_count = slot.ref_count + 1
@@ -310,11 +517,12 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
   let slot : RcSlot[A, E] = {
     generation: gen,
     deferred: Deferred::new(),
-    owner_scope: AsyncScope::new(),
+    owner_scope: AsyncScope::new(clock=self.clock),
     ready_value: None,
     ref_count: 1,
     idle_since_ms: None,
     idle_seq: 0UL,
+    idle_timer: None,
     invalidated: false,
     closed: false,
   }
@@ -346,6 +554,32 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
   }
   match acquired {
     Success(v) => {
+      if self.closed {
+        slot.closed = true
+        match self.slot {
+          Some(cur) => if cur.generation == slot.generation { self.slot = None }
+          None => ()
+        }
+        ignore(
+          close_scope_protected(
+            slot.owner_scope,
+            Interrupted(UserRequested("AsyncRcRef closed during acquire")),
+            self.cleanup_timeout_ms,
+          ),
+        )
+        settled = true
+        ignore(
+          slot.deferred.interrupt(
+            UserRequested("AsyncRcRef closed during acquire"),
+          ),
+        )
+        if slot.ref_count > 0 {
+          slot.ref_count = slot.ref_count - 1
+        }
+        return @Concurrent.Outcome::Interrupted(
+          UserRequested("AsyncRcRef closed during acquire"),
+        )
+      }
       slot.ready_value = Some(v)
       settled = true
       ignore(slot.deferred.succeed(v))
@@ -405,6 +639,8 @@ pub struct AsyncRcMap[K, A, E] {
   priv capacity : Int32?
   priv clock : AsyncClock
   priv cleanup_timeout_ms : Int32
+  priv group : @async.TaskGroup?
+  priv mut closed : Bool
   priv mut next_gen : UInt64
   priv mut next_idle_seq : UInt64
 }
@@ -415,7 +651,8 @@ pub type RcMap[K, A, E] = AsyncRcMap[K, A, E]
 
 ///|
 /// Create a new `AsyncRcMap[K, A, E]` from an async `(acquire, release)` pair.
-/// Supports optional per-key `idle_ttl_fn` and LRU idle `capacity` bounds.
+/// Supports optional per-key `idle_ttl_fn`, LRU idle `capacity` bounds, proactive
+/// TTL eviction via `group`, and owner `scope` shutdown.
 #alias(make)
 pub fn[K : Eq + Hash, A, E] AsyncRcMap::new(
   acquire : async (K) -> @Concurrent.Outcome[A, E],
@@ -425,10 +662,12 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::new(
   capacity? : Int32,
   clock~ : AsyncClock = AsyncClock::live(),
   cleanup_timeout_ms~ : Int32 = 5000,
+  group? : @async.TaskGroup,
+  scope? : AsyncScope,
 ) -> AsyncRcMap[K, A, E] {
   AsyncRcMap::from_scoped(
-    (key, scope) => {
-      scope.acquire_release(
+    (key, inner_scope) => {
+      inner_scope.acquire_release(
         "AsyncRcMap",
         () => acquire(key),
         (v, _exit) => release(key, v),
@@ -440,6 +679,8 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::new(
     capacity?,
     clock~,
     cleanup_timeout_ms~,
+    group?,
+    scope?,
   )
 }
 
@@ -453,9 +694,11 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::from_scoped(
   capacity? : Int32,
   clock~ : AsyncClock = AsyncClock::live(),
   cleanup_timeout_ms~ : Int32 = 5000,
+  group? : @async.TaskGroup,
+  scope? : AsyncScope,
 ) -> AsyncRcMap[K, A, E] {
   let ttl = if idle_ttl_ms < 0L { 0L } else { idle_ttl_ms }
-  {
+  let m : AsyncRcMap[K, A, E] = {
     entries: Map([]),
     acquire,
     idle_ttl_ms: ttl,
@@ -463,9 +706,55 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::from_scoped(
     capacity,
     clock,
     cleanup_timeout_ms,
+    group,
+    closed: false,
     next_gen: 1UL,
     next_idle_seq: 1UL,
   }
+  if scope is Some(owner) {
+    if owner.is_closed() {
+      m.closed = true
+    } else {
+      ignore(
+        owner.add_finalizer("AsyncRcMap::owner", _exit => {
+          m.closed = true
+          let snapshot : Array[(K, RcSlot[A, E])] = []
+          m.entries.each((k, slot) => snapshot.push((k, slot)))
+          m.entries.clear()
+          let errs : Array[String] = []
+          for pair in snapshot {
+            let (_k, slot) = pair
+            cancel_slot_idle_timer(slot)
+            slot.invalidated = true
+            if !slot.closed {
+              slot.closed = true
+              let cfs = close_scope_protected(
+                slot.owner_scope,
+                Succeeded,
+                m.cleanup_timeout_ms,
+              )
+              for cf in cfs {
+                errs.push(cf.message)
+              }
+            }
+          }
+          if errs.is_empty() {
+            Ok(())
+          } else {
+            let sb = StringBuilder()
+            for i in 0..<errs.length() {
+              if i > 0 {
+                sb.write_string("; ")
+              }
+              sb.write_string(errs[i])
+            }
+            Err(sb.to_string())
+          }
+        }),
+      )
+    }
+  }
+  m
 }
 
 ///|
@@ -519,6 +808,56 @@ fn[K, A, E] AsyncRcMap::ttl_for_key(
 }
 
 ///|
+fn[K : Eq + Hash, A, E] AsyncRcMap::schedule_idle_eviction(
+  self : AsyncRcMap[K, A, E],
+  key : K,
+  slot : RcSlot[A, E],
+) -> Unit {
+  cancel_slot_idle_timer(slot)
+  if self.closed {
+    return
+  }
+  let ttl_ms = match self.ttl_for_key(key) {
+    Some(ms) => if ms <= 0L { return } else { ms }
+    None => return
+  }
+  match self.group {
+    Some(g) => {
+      let timer = g.spawn(no_wait=true, allow_failure=true, () => {
+        if self.clock.sleep_ms(ttl_ms) {
+          if !slot.closed && slot.ref_count == 0 && !slot.invalidated {
+            match slot.idle_since_ms {
+              Some(since) =>
+                if self.clock.now_ms() - since >= ttl_ms {
+                  match self.entries.get(key) {
+                    Some(cur) =>
+                      if cur.generation == slot.generation {
+                        ignore(self.entries.remove(key))
+                      }
+                    None => ()
+                  }
+                  slot.idle_timer = None
+                  slot.closed = true
+                  ignore(
+                    close_scope_protected(
+                      slot.owner_scope,
+                      Succeeded,
+                      self.cleanup_timeout_ms,
+                    ),
+                  )
+                }
+              None => ()
+            }
+          }
+        }
+      })
+      slot.idle_timer = Some(timer)
+    }
+    None => ()
+  }
+}
+
+///|
 /// Refresh the idle timestamp and LRU recency of `key` if present and active/idle.
 /// Returns `true` if `key` exists in the map and is not closed/invalidated.
 pub fn[K : Eq + Hash, A, E] AsyncRcMap::touch(
@@ -533,6 +872,7 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::touch(
         slot.idle_seq = seq
         if slot.ref_count == 0 && slot.ready_value is Some(_) {
           slot.idle_since_ms = Some(self.clock.now_ms())
+          self.schedule_idle_eviction(key, slot)
         }
         true
       } else {
@@ -543,15 +883,13 @@ pub fn[K : Eq + Hash, A, E] AsyncRcMap::touch(
 }
 
 ///|
-async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_over_capacity(
+async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_idle_to_limit(
   self : AsyncRcMap[K, A, E],
+  limit : Int32,
 ) -> Int32 noraise {
-  let cap = match self.capacity {
-    Some(c) => if c < 0 { 0 } else { c }
-    None => return 0
-  }
+  let target = if limit < 0 { 0 } else { limit }
   let mut evicted = 0
-  while self.entries.length() > cap {
+  while self.entries.length() > target {
     let mut oldest : (K, RcSlot[A, E], Int64, UInt64)? = None
     self.entries.each((k, slot) => {
       if !slot.closed && slot.ref_count == 0 && slot.ready_value is Some(_) {
@@ -572,6 +910,7 @@ async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_over_capacity(
     match oldest {
       None => break
       Some((k, slot, _, _)) => {
+        cancel_slot_idle_timer(slot)
         match self.entries.get(k) {
           Some(cur) =>
             if cur.generation == slot.generation {
@@ -597,6 +936,16 @@ async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_over_capacity(
 }
 
 ///|
+async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_over_capacity(
+  self : AsyncRcMap[K, A, E],
+) -> Int32 noraise {
+  match self.capacity {
+    Some(c) => self.evict_idle_to_limit(c)
+    None => 0
+  }
+}
+
+///|
 async fn[K : Eq + Hash, A, E] AsyncRcMap::release_entry(
   self : AsyncRcMap[K, A, E],
   key : K,
@@ -608,7 +957,8 @@ async fn[K : Eq + Hash, A, E] AsyncRcMap::release_entry(
   if slot.ref_count == 0 && !slot.closed {
     if slot.ready_value is Some(_) {
       let key_ttl = self.ttl_for_key(key)
-      if slot.invalidated || key_ttl == Some(0L) {
+      if self.closed || slot.invalidated || key_ttl == Some(0L) {
+        cancel_slot_idle_timer(slot)
         match self.entries.get(key) {
           Some(cur) =>
             if cur.generation == slot.generation {
@@ -633,6 +983,9 @@ async fn[K : Eq + Hash, A, E] AsyncRcMap::release_entry(
         self.next_idle_seq = seq + 1UL
         slot.idle_seq = seq
         ignore(self.evict_over_capacity())
+        if !slot.closed && slot.ref_count == 0 && !slot.invalidated {
+          self.schedule_idle_eviction(key, slot)
+        }
       }
     }
   }
@@ -659,6 +1012,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::evict_expired(
   })
   for pair in expired {
     let (k, slot) = pair
+    cancel_slot_idle_timer(slot)
     match self.entries.get(k) {
       Some(cur) =>
         if cur.generation == slot.generation {
@@ -690,6 +1044,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::invalidate(
 ) -> Bool noraise {
   match self.entries.get(key) {
     Some(slot) => {
+      cancel_slot_idle_timer(slot)
       slot.invalidated = true
       ignore(self.entries.remove(key))
       if slot.ref_count == 0 && slot.ready_value is Some(_) && !slot.closed {
@@ -722,6 +1077,7 @@ pub async fn[K, A, E] AsyncRcMap::invalidate_all(
   self.entries.clear()
   for pair in snapshot {
     let (_k, slot) = pair
+    cancel_slot_idle_timer(slot)
     slot.invalidated = true
     if slot.ref_count == 0 && slot.ready_value is Some(_) && !slot.closed {
       slot.closed = true
@@ -738,8 +1094,102 @@ pub async fn[K, A, E] AsyncRcMap::invalidate_all(
 }
 
 ///|
+/// Borrow an existing cached (or in-flight acquiring) resource for `key` within `scope`,
+/// returning `Success(None)` without triggering acquisition if `key` is absent or expired
+/// (Effect `RcMap.getOption`).
+pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_option(
+  self : AsyncRcMap[K, A, E],
+  scope : AsyncScope,
+  key : K,
+) -> @Concurrent.Outcome[A?, E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncRcMap::get_option cancelled before start"),
+    )
+  }
+  if self.closed {
+    return @Concurrent.Outcome::Success(None)
+  }
+  if scope.is_closed() {
+    return @Concurrent.Outcome::Defect({
+      message: "cannot borrow AsyncRcMap entry: caller scope already closed",
+      location: "AsyncRcMap::get_option",
+    })
+  }
+  ignore(self.evict_expired())
+  match self.entries.get(key) {
+    Some(slot) =>
+      if !slot.invalidated && !slot.closed {
+        cancel_slot_idle_timer(slot)
+        match slot.ready_value {
+          Some(v) => {
+            slot.ref_count = slot.ref_count + 1
+            slot.idle_since_ms = None
+            match
+              scope.add_finalizer("AsyncRcMap::release", _exit => {
+                self.release_entry(key, slot)
+                Ok(())
+              }) {
+              Ok(_) => @Concurrent.Outcome::Success(Some(v))
+              Err(msg) => {
+                self.release_entry(key, slot)
+                @Concurrent.Outcome::Defect({
+                  message: msg,
+                  location: "AsyncRcMap::get_option",
+                })
+              }
+            }
+          }
+          None => {
+            slot.ref_count = slot.ref_count + 1
+            let exit = slot.deferred.wait()
+            if !slot.deferred.is_done() || @async.is_being_cancelled() {
+              self.release_entry(key, slot)
+              return @Concurrent.Outcome::Interrupted(
+                UserRequested("AsyncRcMap::get_option cancelled while waiting"),
+              )
+            }
+            match exit {
+              ExitSuccess(v) => {
+                slot.idle_since_ms = None
+                match
+                  scope.add_finalizer("AsyncRcMap::release", _exit => {
+                    self.release_entry(key, slot)
+                    Ok(())
+                  }) {
+                  Ok(_) => @Concurrent.Outcome::Success(Some(v))
+                  Err(msg) => {
+                    self.release_entry(key, slot)
+                    @Concurrent.Outcome::Defect({
+                      message: msg,
+                      location: "AsyncRcMap::get_option",
+                    })
+                  }
+                }
+              }
+              ExitFailure(cause) => {
+                self.release_entry(key, slot)
+                @Concurrent.Outcome::from_cause(
+                  cause,
+                  location="AsyncRcMap::get_option",
+                )
+              }
+            }
+          }
+        }
+      } else {
+        @Concurrent.Outcome::Success(None)
+      }
+    None => @Concurrent.Outcome::Success(None)
+  }
+}
+
+///|
 /// Borrow the shared resource for `key` within `scope`, using singleflight per-key
-/// acquisition so concurrent callers for the same `key` trigger `acquire` at most once.
+/// acquisition so concurrent callers for the same `key` trigger `acquire` at most once
+/// (Effect `RcMap.get`). Enforces `capacity` (evicting oldest idle entries first, or
+/// returning an `ExceededCapacityError` defect when all slots are actively borrowed).
+#alias(get)
 pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
   self : AsyncRcMap[K, A, E],
   scope : AsyncScope,
@@ -748,6 +1198,11 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("AsyncRcMap::get_scoped cancelled before start"),
+    )
+  }
+  if self.closed {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncRcMap owner scope is closed"),
     )
   }
   if scope.is_closed() {
@@ -762,6 +1217,11 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
       UserRequested("AsyncRcMap::get_scoped cancelled after evict"),
     )
   }
+  if self.closed {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncRcMap owner scope closed during evict"),
+    )
+  }
   if scope.is_closed() {
     return @Concurrent.Outcome::Defect({
       message: "cannot borrow AsyncRcMap entry: caller scope closed during evict",
@@ -771,6 +1231,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
   match self.entries.get(key) {
     Some(slot) =>
       if !slot.invalidated && !slot.closed {
+        cancel_slot_idle_timer(slot)
         match slot.ready_value {
           Some(v) => {
             slot.ref_count = slot.ref_count + 1
@@ -830,17 +1291,48 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
       }
     None => ()
   }
+  // Enforce capacity before allocating a new key: evict oldest idle entries first,
+  // and fail with ExceededCapacityError if all capacity slots are actively borrowed.
+  match self.capacity {
+    Some(cap) => {
+      if cap <= 0 {
+        let cap_err = @Concurrent.ExceededCapacityError::make(
+          capacity=cap,
+          message="AsyncRcMap capacity (\{cap}) exceeded",
+        )
+        return @Concurrent.Outcome::Defect({
+          message: cap_err.to_string(),
+          location: "AsyncRcMap::get_scoped",
+        })
+      }
+      if self.entries.length() >= cap {
+        ignore(self.evict_idle_to_limit(cap - 1))
+        if self.entries.length() >= cap {
+          let cap_err = @Concurrent.ExceededCapacityError::make(
+            capacity=cap,
+            message="AsyncRcMap capacity (\{cap}) exceeded",
+          )
+          return @Concurrent.Outcome::Defect({
+            message: cap_err.to_string(),
+            location: "AsyncRcMap::get_scoped",
+          })
+        }
+      }
+    }
+    None => ()
+  }
   // Leader acquisition path (shielded from single-caller cancellation).
   let gen = self.next_gen
   self.next_gen = gen + 1UL
   let slot : RcSlot[A, E] = {
     generation: gen,
     deferred: Deferred::new(),
-    owner_scope: AsyncScope::new(),
+    owner_scope: AsyncScope::new(clock=self.clock),
     ready_value: None,
     ref_count: 1,
     idle_since_ms: None,
     idle_seq: 0UL,
+    idle_timer: None,
     invalidated: false,
     closed: false,
   }
@@ -875,6 +1367,35 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
   }
   match acquired {
     Success(v) => {
+      if self.closed {
+        slot.closed = true
+        match self.entries.get(key) {
+          Some(cur) =>
+            if cur.generation == slot.generation {
+              ignore(self.entries.remove(key))
+            }
+          None => ()
+        }
+        ignore(
+          close_scope_protected(
+            slot.owner_scope,
+            Interrupted(UserRequested("AsyncRcMap closed during acquire")),
+            self.cleanup_timeout_ms,
+          ),
+        )
+        settled = true
+        ignore(
+          slot.deferred.interrupt(
+            UserRequested("AsyncRcMap closed during acquire"),
+          ),
+        )
+        if slot.ref_count > 0 {
+          slot.ref_count = slot.ref_count - 1
+        }
+        return @Concurrent.Outcome::Interrupted(
+          UserRequested("AsyncRcMap closed during acquire"),
+        )
+      }
       slot.ready_value = Some(v)
       settled = true
       ignore(slot.deferred.succeed(v))
@@ -1051,8 +1572,9 @@ pub fn[A, E] ScopedRef::get(self : ScopedRef[A, E]) -> A {
 
 ///|
 /// Serialized async replacement: acquires the new resource inside a fresh child
-/// `AsyncScope` BEFORE closing the old generation's `AsyncScope`.
+/// `AsyncScope` BEFORE closing the old generation's `AsyncScope` (Effect `ScopedRef.set`).
 /// If `acquire` fails, cleans up the failed child scope and leaves the previous value intact.
+#alias(set)
 pub async fn[A, E] ScopedRef::set_async(
   self : ScopedRef[A, E],
   acquire : async (AsyncScope) -> @Concurrent.Outcome[A, E],
@@ -1104,17 +1626,29 @@ pub async fn[A, E] ScopedRef::set_async(
         )
       }
       let old_scope = self.current_gen_scope
-      self.current_gen_scope = next_gen_scope
-      self.current_value = next_val
       let cfs = close_scope_protected(
         old_scope,
         Succeeded,
         self.cleanup_timeout_ms,
       )
-      @Concurrent.Outcome::Success(next_val).attach_cleanup_failures(
-        cfs[:],
-        location="ScopedRef::set_async",
-      )
+      if !cfs.is_empty() {
+        let next_cfs = close_scope_protected(
+          next_gen_scope,
+          Failed("old ScopedRef finalizer failed"),
+          self.cleanup_timeout_ms,
+        )
+        let all_cfs = cfs.copy()
+        for cf in next_cfs {
+          all_cfs.push(cf)
+        }
+        return @Concurrent.Outcome::Success(next_val).attach_cleanup_failures(
+          all_cfs[:],
+          location="ScopedRef::set_async",
+        )
+      }
+      self.current_gen_scope = next_gen_scope
+      self.current_value = next_val
+      @Concurrent.Outcome::Success(next_val)
     }
     other => {
       let cfs = close_scope_protected(

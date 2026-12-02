@@ -1,0 +1,78 @@
+{
+  "modules": {
+    "ChannelSchema": {
+      "targets": [
+        "Stream.ChannelSchema"
+      ]
+    },
+    "Stream": {
+      "na": [
+        "fromReadableStream",
+        "fromAsyncIterable",
+        "fromEventListener",
+        "toReadableStream",
+        "toReadableStreamWith",
+        "toReadableStreamEffect",
+        "toAsyncIterable",
+        "toAsyncIterableWith",
+        "toAsyncIterableEffect",
+        "bind",
+        "bindEffect",
+        "bindTo",
+        "let",
+        "tapErrorTag",
+        "catchTag",
+        "catchTags",
+        "catchReason",
+        "catchReasons",
+        "unwrapReason"
+      ]
+    },
+    "Sink": {
+      "na": [
+        "fromWritableStream"
+      ]
+    },
+    "Channel": {
+      "na": [
+        "fromReadableStream",
+        "pullIntoWritableStream",
+        "fromWritableStream",
+        "fromTransformStream",
+        "fromAsyncIterable",
+        "fromAsyncIterableArray",
+        "bind",
+        "bindTo",
+        "let",
+        "catchTag",
+        "catchReason",
+        "catchReasons",
+        "unwrapReason"
+      ]
+    },
+    "Pull": {
+      "na": []
+    }
+  },
+  "aliases": {
+    "Stream.fromIterableEffect": "@Stream.Stream::from_iter_async",
+    "Stream.fromIterableEffectRepeat": "@Stream.Stream::from_iter_async_repeat",
+    "Stream.fromPubSub": "@Stream.Stream::from_pubsub",
+    "Stream.fromPubSubTake": "@Stream.Stream::from_pubsub_take",
+    "Stream.toPubSub": "@Stream.Stream::to_pub_sub_scoped",
+    "Stream.toPubSubTake": "@Stream.Stream::to_pubsub_take",
+    "Stream.mkUint8Array": "@Stream.Stream::mk_bytes",
+    "Stream.catch": "@Stream.Stream::catch_all",
+    "Sink.fromPubSub": "@Stream.Sink::from_pubsub",
+    "Sink.catch": "@Stream.Sink::catch_all",
+    "Channel.map": "@Stream.Channel::map_out",
+    "Channel.mapInput": "@Stream.Channel::contramap_in",
+    "Channel.catch": "@Stream.Channel::catch_all",
+    "Channel.fromPubSub": "@Stream.Channel::from_pubsub",
+    "Channel.fromPubSubArray": "@Stream.Channel::from_pubsub_array",
+    "Channel.fromPubSubTake": "@Stream.Channel::from_pubsub_take",
+    "Channel.toPubSub": "@Stream.Channel::to_pub_sub_scoped",
+    "Channel.toPubSubArray": "@Stream.Channel::to_pub_sub_array_scoped",
+    "Channel.toPubSubTake": "@Stream.Channel::to_pubsub_take"
+  }
+}

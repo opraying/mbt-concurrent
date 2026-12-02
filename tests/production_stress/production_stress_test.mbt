@@ -649,8 +649,8 @@ async test "v0.3.0 12-package E2E: Task pipeline, Fiber::fork_in, Channel, Scope
 }
 
 ///|
-async test "e2e: v0.4.0 15-package integration (Testing + EventLog + Workflow + Bulkhead + Persisted Resilience + Stream Codecs + Data v0.4)" {
-  // 1. Data v0.4: Chunk + SemVer + Graph SCC
+async test "e2e: 22-package integration (Testing + Bulkhead + Persisted Resilience + Stream Codecs + Data)" {
+  // 1. Data: Chunk + SemVer + Graph SCC
   let ch = @Data.Chunk::from_view([1, 2, 3][:]).append(4)
   assert_eq(ch.to_array(), [1, 2, 3, 4])
   match @Data.SemVer::parse("1.4.2") {
@@ -670,7 +670,7 @@ async test "e2e: v0.4.0 15-package integration (Testing + EventLog + Workflow + 
   )
   assert_true(rep.is_passed())
 
-  // 3. Shared KV store driving EventLog + Workflow + PersistedRateLimiter + PersistedCircuitBreaker
+  // 3. Shared KV store driving PersistedRateLimiter + PersistedCircuitBreaker
   let kv = @Persistence.KeyValueStore::memory()
   let clock = @Concurrent.Clock::fake(start_ms=10_000L)
   let prl = @Resilience.PersistedRateLimiter::make(
@@ -706,119 +706,137 @@ async test "e2e: v0.4.0 15-package integration (Testing + EventLog + Workflow + 
     },
   )
   assert_eq(bh_res, @Concurrent.Outcome::Success(7))
+}
 
-  // 5. EventLog + Workflow durable replay over the same KeyValueStore
-  let journal = @EventLog.EventJournal::backed_by_kv(kv, prefix="e2e_ev:")
-  let ev_log : @EventLog.EventLog[String] = @EventLog.EventLog::make(
-    journal,
-    on_store_error=se => se.to_string(),
-    on_decode_error=m => m,
-  )
-  let item_def : @EventLog.EventDef[String] = @EventLog.EventDef::make(
-    name="ItemDone",
-    encode=s => @json.Json::string(s),
-    decode=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
-    primary_key=s => s,
-  )
-  assert_true(ev_log.emit(item_def, "k1").is_success())
+///|
+async test "e2e: 4 new packages (Schema + Platform + Http + Net)" {
+  // 1. Pure-sync Schema decode + JSON Schema export
+  let port_schema = @Schema.Schema::int_from_string()
+  assert_eq(port_schema.decode_json_string_result("\"8080\""), Ok(8080))
+  assert_true(port_schema.to_json_schema().stringify().contains("\"string\""))
 
-  let side_effects : Ref[Int32] = { val: 0, }
-  let sig : @Workflow.DurableDeferred[String, String] = @Workflow.DurableDeferred::make(
-    name="go",
-    encode=s => @json.Json::string(s),
-    decode=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
-    encode_err=s => @json.Json::string(s),
-    decode_err=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
+  // 2. Platform FileSystem::memory + Path
+  let fs = @Platform.FileSystem::memory()
+  assert_true(fs.make_directory("/app", recursive=true).is_success())
+  let p = @Platform.Path::posix().join(["/app", "hello.txt"][:])
+  assert_eq(p, "/app/hello.txt")
+  assert_true(fs.write_file_string(p, "hi-platform").is_success())
+  assert_eq(fs.read_file_string(p), @Concurrent.Outcome::Success("hi-platform"))
+
+  // 3. Http router -> in-process HttpClient
+  let router = @Http.HttpRouter::empty().get("/greet/:name", req => {
+    let who = req.param("name").unwrap_or("world")
+    @Concurrent.Outcome::Success(@Http.HttpServerResponse::text("hello " + who))
+  })
+  let client = router.to_client()
+  let body = match client.get("http://localhost/greet/moonbit") {
+    @Concurrent.Outcome::Success(resp) => resp.text()
+    _ => @Concurrent.Outcome::Success("")
+  }
+  assert_eq(body, @Concurrent.Outcome::Success("hello moonbit"))
+
+  // 4. Net Socket::pair loopback
+  let (a, b) = @Net.Socket::pair()
+  assert_true(a.write_string("ping").is_success())
+  assert_true(a.end().is_success())
+  assert_eq(b.read_string(), @Concurrent.Outcome::Success(Some("ping")))
+  a.close()
+  b.close()
+
+  // 5. Cli + Encoding + Otlp + HttpApi + Rpc
+  let cli_seen : Ref[String] = { val: "", }
+  let cmd = @Cli.Command::make("demo", @Cli.Flag::string("name").as_param(), handler=(
+    n,
+    _ctx,
+  ) => {
+    cli_seen.val = n
+    @Concurrent.Outcome::Success(())
+  })
+  assert_true(
+    cmd.run_with_args(["--name", "mbt"][:], version="0.5.0").is_success(),
   )
-  let wf : @Workflow.Workflow[String, String, String] = @Workflow.Workflow::make(
-    name="e2e-wf",
-    encode_in=s => @json.Json::string(s),
-    decode_in=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
-    encode_out=s => @json.Json::string(s),
-    decode_out=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
-    encode_err=s => @json.Json::string(s),
-    decode_err=j => {
-      match j {
-        @json.Json::String(s) => Ok(s)
-        _ => Err("bad")
-      }
-    },
-    execute=(ctx, inp) => {
-      let step1 : @Workflow.Activity[String, String] = @Workflow.Activity::make(
-        name="s1",
-        encode=s => @json.Json::string(s),
-        decode=j => {
-          match j {
-            @json.Json::String(s) => Ok(s)
-            _ => Err("bad")
-          }
-        },
-        encode_err=s => @json.Json::string(s),
-        decode_err=j => {
-          match j {
-            @json.Json::String(s) => Ok(s)
-            _ => Err("bad")
-          }
-        },
-        run=_ => {
-          side_effects.val = side_effects.val + 1
-          @Concurrent.Outcome::Success(inp + ":s1")
-        },
-      )
-      let p1 = match ctx.run_activity("s1", step1) {
-        Success(v) => v
-        Failure(e) => return @Concurrent.Outcome::Failure(e)
-        other => return other.map(_ => "")
-      }
-      let p2 = match ctx.await_deferred(sig, suspend_if_pending=true) {
-        Success(v) => v
-        Failure(e) => return @Concurrent.Outcome::Failure(e)
-        other => return other.map(_ => "")
-      }
-      @Concurrent.Outcome::Success(p1 + "+" + p2)
-    },
+  assert_eq(cli_seen.val, "mbt")
+
+  let b64 = @Encoding.Base64::encode_string("moon")
+  assert_eq(b64, "bW9vbg==")
+  let dec_ok = try @Encoding.Base64::decode_string(b64) == "moon" catch {
+    _ => false
+  }
+  assert_true(dec_ok)
+
+  let res = @Otlp.OtlpResource::make(service_name="stress")
+  assert_eq(res.service_name_unsafe(), "stress")
+
+  let api = @HttpApi.HttpApi::make("stress")
+  assert_true(
+    @HttpApi.OpenApi::from_api_json(api).stringify().contains("3.1.0"),
   )
-  let eng1 = @Workflow.WorkflowEngine::make(kv, prefix="e2e_wf:")
-  assert_eq(
-    eng1.start(wf, run_id="r-e2e", input="x"),
-    @Concurrent.Outcome::Success(
-      @Workflow.WorkflowStatus::Suspended("waiting for deferred: go"),
+
+  let rpc_group = @Rpc.RpcGroup::empty().add(
+    @Rpc.Rpc::make(
+      "ping",
+      payload=@Schema.Schema::string(),
+      success=@Schema.Schema::string(),
+      error=@Schema.Schema::string(),
     ),
   )
-  assert_eq(side_effects.val, 1)
-  let eng2 = @Workflow.WorkflowEngine::make(kv, prefix="e2e_wf:")
-  assert_eq(
-    eng2.complete_deferred(run_id="r-e2e", sig, Ok("y")),
-    @Concurrent.Outcome::Success(true),
+  assert_true(rpc_group.has("ping"))
+}
+
+///|
+async test "e2e: Wave 3 deep behavioral parity (Schema JsonSchema compile + Stream peel leftovers + Data persistent Trie/DateTime + Otlp Protobuf/Prometheus + HttpApi colon action + Rpc middleware error)" {
+  // 1. Schema::from_json_schema_document round-trip compile
+  let num_doc = @Schema.Schema::int().to_json_schema_document()
+  let compiled = @Schema.Schema::from_json_schema_document(num_doc)
+  assert_true(compiled.decode_result(@json.Json::number(42.0)) is Ok(_))
+  assert_true(compiled.decode_result(@json.Json::string("bad")) is Err(_))
+
+  // 2. Data: DateTime leap-year calendar add & persistent Trie
+  let jan31 = @Data.DateTime::from_parts(year=2023, month=1, day=31)
+  let feb29 = jan31.add(years=1L, months=1L)
+  assert_eq(feb29.format_iso_date_utc(), "2024-02-29")
+  let t0 : @Data.Trie[Int32] = @Data.Trie::empty()
+  let t1 = t0.insert("alpha", 1)
+  assert_eq(t0.get("alpha"), None)
+  assert_eq(t1.get("alpha"), Some(1))
+
+  // 3. Stream::peel preserves boundary leftover element
+  let scope = @Async.AsyncScope::new()
+  @async.with_task_group(group => {
+    let s : @Stream.Stream[Int32, String] = @Stream.Stream::from_view(
+      [1, 2, 3, 4, 5][:],
+    )
+    match s.peel(@Stream.Sink::collect_all_while(x => x < 3), scope, group) {
+      @Concurrent.Outcome::Success((prefix, rest)) => {
+        assert_eq(prefix, [1, 2])
+        assert_eq(rest.run_collect(), @Concurrent.Outcome::Success([3, 4, 5]))
+      }
+      _ => abort("Stream::peel failed")
+    }
+  })
+  ignore(scope.close_sequential(Succeeded, 1_000))
+
+  // 4. Otlp Protobuf serialization + unified PrometheusMetrics formatting
+  let proto = @Otlp.OtlpSerialization::protobuf()
+  assert_eq(proto.content_type(), "application/x-protobuf")
+  let reg = @Observe.MetricRegistry::new()
+  let hist = reg.histogram_with_labels(
+    "req_latency",
+    [10.0, 20.0][:],
+    [("service", "api")][:],
   )
-  assert_eq(
-    eng2.resume_run(wf, run_id="r-e2e"),
-    @Concurrent.Outcome::Success(@Workflow.WorkflowStatus::Completed("x:s1+y")),
+  hist.observe(15.0)
+  let prom = @Otlp.PrometheusMetrics::format_unsafe(reg)
+  assert_true(prom.contains("le=\"+Inf\""))
+  assert_true(prom.contains("service=\"api\",le="))
+
+  // 5. HttpApi colon action suffix OpenAPI template
+  let action_ep = @HttpApi.HttpApiEndpoint::post(
+    "archiveItem", "/items/:id:archive",
+  ).add_success(@Schema.Schema::string())
+  let action_api = @HttpApi.HttpApi::make("actions").add(
+    @HttpApi.HttpApiGroup::make("items").add(action_ep),
   )
-  assert_eq(side_effects.val, 1)
+  let spec = @HttpApi.OpenApi::from_api_json(action_api).stringify()
+  assert_true(spec.contains("/items/{id}:archive"))
 }

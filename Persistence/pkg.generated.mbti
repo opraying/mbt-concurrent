@@ -4,7 +4,10 @@ package "opraying/concurrent/Persistence"
 import {
   "moonbitlang/core/async",
   "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Schema",
 }
 
 // Values
@@ -16,16 +19,31 @@ pub struct KeyValueStore {
   // private fields
 }
 pub async fn KeyValueStore::clear(Self) -> @Concurrent.Outcome[Unit, StoreError] noraise
+pub async fn KeyValueStore::clear_prefix(Self, String) -> @Concurrent.Outcome[Unit, StoreError] noraise
+#alias(make)
 pub fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError]) -> Self
 pub async fn KeyValueStore::export_json(Self) -> @Concurrent.Outcome[String, StoreError] noraise
+#alias(to_typed_store)
+pub fn[A] KeyValueStore::for_codec(Self, encode~ : (A) -> String, decode~ : (String) -> Result[A, String]) -> TypedKeyValueStore[A]
 pub async fn KeyValueStore::get(Self, String) -> @Concurrent.Outcome[String?, StoreError] noraise
+#alias(get_uint8_array)
 pub async fn KeyValueStore::get_bytes(Self, String) -> @Concurrent.Outcome[Bytes?, StoreError] noraise
 pub async fn KeyValueStore::get_many(Self, ArrayView[String]) -> @Concurrent.Outcome[Array[(String, String?)], StoreError] noraise
 pub async fn KeyValueStore::has(Self, String) -> @Concurrent.Outcome[Bool, StoreError] noraise
 pub async fn KeyValueStore::import_json(Self, StringView) -> @Concurrent.Outcome[Int32, StoreError] noraise
+pub async fn KeyValueStore::is_empty(Self) -> @Concurrent.Outcome[Bool, StoreError] noraise
 pub async fn KeyValueStore::keys(Self) -> @Concurrent.Outcome[Array[String], StoreError] noraise
+pub fn[E] KeyValueStore::layer(Self, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn[E] KeyValueStore::layer_memory(tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn[E] KeyValueStore::layer_storage(get~ : (String) -> String?, set~ : (String, String) -> Unit, remove~ : (String) -> Unit, clear~ : () -> Unit, keys~ : () -> Array[String], tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn KeyValueStore::make_string_only(get~ : async (String) -> @Concurrent.Outcome[String?, StoreError], set~ : async (String, String) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError]) -> Self
 pub fn KeyValueStore::memory() -> Self
 pub async fn KeyValueStore::modify(Self, String, (String?) -> String?) -> @Concurrent.Outcome[String?, StoreError] noraise
+#alias(modify_uint8_array)
+pub async fn KeyValueStore::modify_bytes(Self, String, (Bytes?) -> Bytes?) -> @Concurrent.Outcome[Bytes?, StoreError] noraise
+pub async fn KeyValueStore::modify_bytes_if_present(Self, String, (Bytes) -> Bytes) -> @Concurrent.Outcome[Bytes?, StoreError] noraise
+pub async fn KeyValueStore::modify_if_present(Self, String, (String) -> String) -> @Concurrent.Outcome[String?, StoreError] noraise
+#alias(prefix)
 pub fn KeyValueStore::prefix_view(Self, String) -> Self
 pub async fn KeyValueStore::remove(Self, String) -> @Concurrent.Outcome[Bool, StoreError] noraise
 pub async fn KeyValueStore::remove_many(Self, ArrayView[String]) -> @Concurrent.Outcome[Int32, StoreError] noraise
@@ -33,17 +51,33 @@ pub async fn KeyValueStore::set(Self, String, String) -> @Concurrent.Outcome[Uni
 pub async fn KeyValueStore::set_bytes(Self, String, Bytes) -> @Concurrent.Outcome[Unit, StoreError] noraise
 pub async fn KeyValueStore::set_many(Self, ArrayView[(String, String)]) -> @Concurrent.Outcome[Unit, StoreError] noraise
 pub async fn KeyValueStore::size(Self) -> @Concurrent.Outcome[Int32, StoreError] noraise
+pub fn KeyValueStore::tag() -> @Layer.ServiceTag[Self]
+pub fn[A] KeyValueStore::to_schema_store(Self, @Schema.Schema[A]) -> TypedKeyValueStore[A]
+
+pub struct Persistable[K, V, E] {
+  // private fields
+}
+pub fn[K, V, E] Persistable::deserialize_exit(Self[K, V, E], String) -> Result[@Concurrent.Exit[V, E], StoreError]
+pub fn[V, E] Persistable::exit_schema(@Schema.Schema[V], @Schema.Schema[E]) -> @Schema.Schema[@Concurrent.Exit[V, E]]
+pub fn[K : Show, V, E] Persistable::from_schema(success~ : @Schema.Schema[V], failure~ : @Schema.Schema[E], primary_key? : (K) -> String) -> Self[K, V, E]
+#alias(new)
+pub fn[K, V, E] Persistable::make(primary_key~ : (K) -> String, encode_success~ : (V) -> String, decode_success~ : (String) -> Result[V, String], encode_error~ : (E) -> String, decode_error~ : (String) -> Result[E, String]) -> Self[K, V, E]
+pub fn[K, V, E] Persistable::primary_key(Self[K, V, E], K) -> String
+pub fn[K, V, E] Persistable::serialize_exit(Self[K, V, E], @Concurrent.Exit[V, E]) -> Result[String, StoreError]
 
 pub struct PersistedCache[K, V, E] {
   // private fields
 }
+pub async fn[K : Eq + Hash, V, E] PersistedCache::contains(Self[K, V, E], K) -> Bool noraise
 pub async fn[K : Eq + Hash, V, E] PersistedCache::get(Self[K, V, E], K, refresh_group? : @async.TaskGroup) -> @Concurrent.Outcome[V, E] noraise
 pub async fn[K : Eq + Hash, V, E] PersistedCache::invalidate(Self[K, V, E], K) -> Bool noraise
 pub async fn[K, V, E] PersistedCache::invalidate_all(Self[K, V, E]) -> Unit noraise
 #alias(new)
-pub fn[K : Eq + Hash, V, E] PersistedCache::make(store~ : KeyValueStore, capacity~ : Int32, key_to_string~ : (K) -> String, encode~ : (V) -> String, decode~ : (String) -> Result[V, String], lookup~ : async (K) -> @Concurrent.Outcome[V, E], ttl~ : @Concurrent.Duration, stale_while_revalidate? : @Concurrent.Duration, clock? : @Concurrent.Clock?, prefix? : String) -> Self[K, V, E]
+pub fn[K : Eq + Hash, V, E] PersistedCache::make(store~ : KeyValueStore, capacity~ : Int32, key_to_string~ : (K) -> String, encode~ : (V) -> String, decode~ : (String) -> Result[V, String], lookup~ : async (K) -> @Concurrent.Outcome[V, E], ttl~ : @Concurrent.Duration, stale_while_revalidate? : @Concurrent.Duration, clock? : @Concurrent.Clock?, prefix? : String, encode_error? : (E) -> String, decode_error? : (String) -> Result[E, String], time_to_live? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, cache_failures? : Bool) -> Self[K, V, E]
 pub async fn[K : Eq + Hash, V, E] PersistedCache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise
 pub async fn[K : Eq + Hash, V, E] PersistedCache::set(Self[K, V, E], K, V) -> Unit noraise
+pub async fn[K : Eq + Hash, V, E] PersistedCache::set_exit(Self[K, V, E], K, @Concurrent.Exit[V, E]) -> Unit noraise
+pub fn[K, V, E] PersistedCache::size(Self[K, V, E]) -> Int32
 pub fn[K, V, E] PersistedCache::stats(Self[K, V, E]) -> PersistedCacheStats
 
 #derive(Eq, @debug.Debug)
@@ -62,22 +96,40 @@ pub struct PersistedQueue[A] {
   // private fields
 }
 pub async fn[A] PersistedQueue::ack(Self[A], String) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn[A] PersistedQueue::cleanup(Self[A], time_to_live? : @Concurrent.Duration, failed_time_to_live? : @Concurrent.Duration) -> @Concurrent.Outcome[Int32, StoreError] noraise
 pub async fn[A] PersistedQueue::clear(Self[A]) -> @Concurrent.Outcome[Int32, StoreError] noraise
+pub fn[E] PersistedQueue::dead_letter_cause(reason? : String) -> @Concurrent.Cause[E]
 pub fn[A] PersistedQueue::dead_letter_count(Self[A]) -> Int32
 pub async fn[A] PersistedQueue::dead_letters(Self[A]) -> @Concurrent.Outcome[Array[QueueReceipt[A]], StoreError] noraise
 pub async fn[A] PersistedQueue::drain_batch(Self[A], Int32) -> @Concurrent.Outcome[Array[QueueReceipt[A]], StoreError] noraise
 pub fn[A] PersistedQueue::in_flight_count(Self[A]) -> Int32
+pub fn[E] PersistedQueue::is_dead_letter_cause(@Concurrent.Cause[E]) -> Bool
+pub fn[A] PersistedQueue::is_empty(Self[A]) -> Bool
 pub fn[A] PersistedQueue::is_shutdown(Self[A]) -> Bool
-pub async fn[A] PersistedQueue::nack(Self[A], String, requeue? : Bool) -> @Concurrent.Outcome[Bool, StoreError] noraise
-pub async fn[A] PersistedQueue::offer(Self[A], A) -> @Concurrent.Outcome[String, StoreError] noraise
+pub fn[A] PersistedQueue::layer(tag~ : @Layer.ServiceTag[Self[A]], store~ : KeyValueStore, encode~ : (A) -> String, decode~ : (String) -> Result[A, String], prefix? : String, max_attempts? : Int32) -> @Layer.Layer[StoreError]
+pub fn[A] PersistedQueue::layer_cleanup(Self[A], interval? : @Concurrent.Duration, clock? : @Async.AsyncClock, group? : @async.TaskGroup, run_immediately? : Bool, time_to_live? : @Concurrent.Duration, failed_time_to_live? : @Concurrent.Duration) -> @Layer.Layer[StoreError]
+pub fn[E] PersistedQueue::layer_store_memory(tag? : @Layer.ServiceTag[PersistedQueueFactory]) -> @Layer.Layer[E]
+pub fn PersistedQueue::make_factory(KeyValueStore) -> PersistedQueueFactory
+pub async fn[A] PersistedQueue::memory(encode~ : (A) -> String, decode~ : (String) -> Result[A, String], prefix? : String, max_attempts? : Int32, visibility_timeout? : @Concurrent.Duration, clock? : @Concurrent.Clock?, async_clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Self[A], StoreError] noraise
+pub async fn[A] PersistedQueue::nack(Self[A], String, requeue? : Bool, delay? : @Concurrent.Duration) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn[A] PersistedQueue::offer(Self[A], A, id? : String, delay? : @Concurrent.Duration) -> @Concurrent.Outcome[String, StoreError] noraise
+pub async fn[A] PersistedQueue::offer_all(Self[A], ArrayView[A]) -> @Concurrent.Outcome[Array[String], StoreError] noraise
 #alias(make)
-pub async fn[A] PersistedQueue::open(store~ : KeyValueStore, encode~ : (A) -> String, decode~ : (String) -> Result[A, String], prefix? : String, max_attempts? : Int32) -> @Concurrent.Outcome[Self[A], StoreError] noraise
+pub async fn[A] PersistedQueue::open(store~ : KeyValueStore, encode~ : (A) -> String, decode~ : (String) -> Result[A, String], prefix? : String, max_attempts? : Int32, visibility_timeout? : @Concurrent.Duration, clock? : @Concurrent.Clock?, async_clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Self[A], StoreError] noraise
 pub async fn[A] PersistedQueue::peek(Self[A]) -> @Concurrent.Outcome[QueueReceipt[A]?, StoreError] noraise
 pub fn[A] PersistedQueue::pending_count(Self[A]) -> Int32
-pub async fn[A] PersistedQueue::requeue_unacked(Self[A]) -> @Concurrent.Outcome[Int32, StoreError] noraise
+pub async fn[A] PersistedQueue::requeue_unacked(Self[A], force? : Bool) -> @Concurrent.Outcome[Int32, StoreError] noraise
 pub fn[A] PersistedQueue::shutdown(Self[A]) -> Unit
+pub fn[A] PersistedQueue::size(Self[A]) -> Int32
+pub async fn[A, B, E] PersistedQueue::take(Self[A], async (A, QueueReceipt[A]) -> @Concurrent.Outcome[B, E], on_store_error~ : (StoreError) -> E) -> @Concurrent.Outcome[B?, E] noraise
 pub async fn[A] PersistedQueue::take_receipt(Self[A]) -> @Concurrent.Outcome[QueueReceipt[A]?, StoreError] noraise
 pub async fn[A] PersistedQueue::try_take(Self[A]) -> @Concurrent.Outcome[QueueReceipt[A]?, StoreError] noraise
+
+pub struct PersistedQueueFactory {
+  // private fields
+}
+pub async fn[A] PersistedQueueFactory::open(Self, name~ : String, encode~ : (A) -> String, decode~ : (String) -> Result[A, String], max_attempts? : Int32, visibility_timeout? : @Concurrent.Duration, clock? : @Concurrent.Clock?, async_clock? : @Async.AsyncClock) -> @Concurrent.Outcome[PersistedQueue[A], StoreError] noraise
+pub fn PersistedQueueFactory::tag() -> @Layer.ServiceTag[Self]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct QueueReceipt[A] {
@@ -87,6 +139,34 @@ pub(all) struct QueueReceipt[A] {
 }
 pub fn[A : @debug.Debug] QueueReceipt::output(Self[A], &Logger) -> Unit
 pub impl[A : @debug.Debug] Show for QueueReceipt[A]
+
+pub struct ResultPersistence {
+  // private fields
+}
+#alias(from_kvs)
+#alias(make)
+pub fn ResultPersistence::from_kv(KeyValueStore, clock? : @Concurrent.Clock?) -> Self
+pub fn[E] ResultPersistence::layer(KeyValueStore, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn[E] ResultPersistence::layer_backing_kvs(KeyValueStore, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn[E] ResultPersistence::layer_backing_memory(clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn[E] ResultPersistence::layer_kvs(on_missing~ : (String) -> E, kv_tag? : @Layer.ServiceTag[KeyValueStore], clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn[E] ResultPersistence::layer_memory(clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn[K, V, E] ResultPersistence::make_store(Self, store_id~ : String, persistable~ : Persistable[K, V, E], time_to_live? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration) -> ResultPersistenceStore[K, V, E]
+pub fn ResultPersistence::memory(clock? : @Concurrent.Clock?) -> Self
+pub fn ResultPersistence::tag() -> @Layer.ServiceTag[Self]
+#alias(unsafe_ttl_to_expires)
+pub fn ResultPersistence::ttl_to_expires_ms(@Concurrent.Clock, @Concurrent.Duration?) -> Int64?
+
+pub struct ResultPersistenceStore[K, V, E] {
+  // private fields
+}
+pub async fn[K, V, E] ResultPersistenceStore::clear(Self[K, V, E]) -> @Concurrent.Outcome[Unit, StoreError] noraise
+pub async fn[K, V, E] ResultPersistenceStore::get(Self[K, V, E], K) -> @Concurrent.Outcome[@Concurrent.Exit[V, E]?, StoreError] noraise
+pub async fn[K, V, E] ResultPersistenceStore::get_many(Self[K, V, E], ArrayView[K]) -> @Concurrent.Outcome[Array[@Concurrent.Exit[V, E]?], StoreError] noraise
+pub async fn[K, V, E] ResultPersistenceStore::get_or_compute(Self[K, V, E], K, async (K) -> @Concurrent.Exit[V, E]) -> @Concurrent.Outcome[@Concurrent.Exit[V, E], StoreError] noraise
+pub async fn[K, V, E] ResultPersistenceStore::remove(Self[K, V, E], K) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn[K, V, E] ResultPersistenceStore::set(Self[K, V, E], K, @Concurrent.Exit[V, E], ttl? : @Concurrent.Duration) -> @Concurrent.Outcome[Unit, StoreError] noraise
+pub async fn[K, V, E] ResultPersistenceStore::set_many(Self[K, V, E], ArrayView[(K, @Concurrent.Exit[V, E])]) -> @Concurrent.Outcome[Unit, StoreError] noraise
 
 #derive(Eq, @debug.Debug)
 pub(all) enum StoreError {
@@ -98,6 +178,22 @@ pub(all) enum StoreError {
 pub fn StoreError::output(Self, &Logger) -> Unit
 pub fn StoreError::to_string(Self) -> String
 pub impl Show for StoreError
+
+pub struct TypedKeyValueStore[A] {
+  // private fields
+}
+pub async fn[A] TypedKeyValueStore::clear(Self[A]) -> @Concurrent.Outcome[Unit, StoreError] noraise
+pub async fn[A] TypedKeyValueStore::get(Self[A], String) -> @Concurrent.Outcome[A?, StoreError] noraise
+pub async fn[A] TypedKeyValueStore::has(Self[A], String) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn[A] TypedKeyValueStore::is_empty(Self[A]) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn[A] TypedKeyValueStore::keys(Self[A]) -> @Concurrent.Outcome[Array[String], StoreError] noraise
+pub async fn[A] TypedKeyValueStore::modify(Self[A], String, (A?) -> A?) -> @Concurrent.Outcome[A?, StoreError] noraise
+pub async fn[A] TypedKeyValueStore::modify_if_present(Self[A], String, (A) -> A) -> @Concurrent.Outcome[A?, StoreError] noraise
+#alias(prefix)
+pub fn[A] TypedKeyValueStore::prefix_view(Self[A], String) -> Self[A]
+pub async fn[A] TypedKeyValueStore::remove(Self[A], String) -> @Concurrent.Outcome[Bool, StoreError] noraise
+pub async fn[A] TypedKeyValueStore::set(Self[A], String, A) -> @Concurrent.Outcome[Unit, StoreError] noraise
+pub async fn[A] TypedKeyValueStore::size(Self[A]) -> @Concurrent.Outcome[Int32, StoreError] noraise
 
 // Type aliases
 

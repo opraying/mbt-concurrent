@@ -50,6 +50,7 @@ pub fn[A, E] TxDeferred::await_tx(
 ///|
 /// Complete `self` with `result` if not already settled; returns `true` on first
 /// completion and `false` if already completed.
+#alias(done)
 pub fn[A, E] TxDeferred::complete(
   self : TxDeferred[A, E],
   tx : TxJournal,
@@ -107,12 +108,14 @@ pub struct TxHashMap[K, V] {
 ///|
 /// Create an empty `TxHashMap[K, V]`.
 #alias(make)
+#alias(empty)
 pub fn[K : Eq + Hash, V] TxHashMap::new() -> TxHashMap[K, V] {
   { entries: TxRef::new(Map([])), }
 }
 
 ///|
 /// Create a `TxHashMap[K, V]` populated from `entries`.
+#alias(from_iterable)
 pub fn[K : Eq + Hash, V] TxHashMap::from_entries(
   entries : ArrayView[(K, V)],
 ) -> TxHashMap[K, V] {
@@ -165,6 +168,7 @@ pub fn[K : Eq + Hash, V] TxHashMap::remove(
 
 ///|
 /// Return `true` if `key` exists in `self` within `tx`.
+#alias(has)
 pub fn[K : Eq + Hash, V] TxHashMap::contains(
   self : TxHashMap[K, V],
   tx : TxJournal,
@@ -176,6 +180,7 @@ pub fn[K : Eq + Hash, V] TxHashMap::contains(
 ///|
 /// Atomically transform the entry at `key` using `f`: returning `Some(v)` sets
 /// `key` to `v` and returning `None` removes `key`. Returns the resulting `V?`.
+#alias(modify_at)
 pub fn[K : Eq + Hash, V] TxHashMap::modify(
   self : TxHashMap[K, V],
   tx : TxJournal,
@@ -264,6 +269,7 @@ pub fn[K, V] TxHashMap::keys(
 
 ///|
 /// Return an array snapshot of all values currently in `self`.
+#alias(to_values)
 pub fn[K, V] TxHashMap::values(
   self : TxHashMap[K, V],
   tx : TxJournal,
@@ -275,6 +281,8 @@ pub fn[K, V] TxHashMap::values(
 
 ///|
 /// Return an array snapshot of all `(key, value)` pairs currently in `self`.
+#alias(entries)
+#alias(to_entries)
 pub fn[K, V] TxHashMap::to_array(
   self : TxHashMap[K, V],
   tx : TxJournal,
@@ -297,12 +305,14 @@ pub struct TxHashSet[V] {
 ///|
 /// Create an empty `TxHashSet[V]`.
 #alias(make)
+#alias(empty)
 pub fn[V : Eq + Hash] TxHashSet::new() -> TxHashSet[V] {
   { entries: TxRef::new(Map([])), }
 }
 
 ///|
 /// Create a `TxHashSet[V]` populated from `items`.
+#alias(from_iterable)
 pub fn[V : Eq + Hash] TxHashSet::from_view(
   items : ArrayView[V],
 ) -> TxHashSet[V] {
@@ -350,6 +360,7 @@ pub fn[V : Eq + Hash] TxHashSet::remove(
 
 ///|
 /// Return `true` if `value` is a member of `self` within `tx`.
+#alias(has)
 pub fn[V : Eq + Hash] TxHashSet::contains(
   self : TxHashSet[V],
   tx : TxJournal,
@@ -372,6 +383,7 @@ pub fn[V : Eq + Hash] TxHashSet::union(
 
 ///|
 /// Return a new `TxHashSet[V]` containing the intersection of `self` and `other` observed in `tx`.
+#alias(intersection)
 pub fn[V : Eq + Hash] TxHashSet::inter(
   self : TxHashSet[V],
   tx : TxJournal,
@@ -386,6 +398,7 @@ pub fn[V : Eq + Hash] TxHashSet::inter(
 
 ///|
 /// Return a new `TxHashSet[V]` containing elements in `self` that are not in `other`.
+#alias(difference)
 pub fn[V : Eq + Hash] TxHashSet::diff(
   self : TxHashSet[V],
   tx : TxJournal,
@@ -437,6 +450,8 @@ pub fn[A] TxChunk::empty() -> TxChunk[A] {
 
 ///|
 /// Create a `TxChunk[A]` initialized with elements from `items`.
+#alias(make)
+#alias(from_iterable)
 pub fn[A] TxChunk::from_view(items : ArrayView[A]) -> TxChunk[A] {
   { items: TxRef::new(@deque.Deque(items)), }
 }
@@ -553,6 +568,7 @@ pub fn[A, B] TxChunk::fold(
 
 ///|
 /// Return the number of elements in `self` within `tx`.
+#alias(size)
 pub fn[A] TxChunk::len(self : TxChunk[A], tx : TxJournal) -> Int32 {
   tx.get(self.items).length()
 }
@@ -658,6 +674,7 @@ pub struct TxPriorityQueue[A] {
 ///|
 /// Create an empty `TxPriorityQueue[A]` ordered by `compare`.
 #alias(make)
+#alias(empty)
 pub fn[A] TxPriorityQueue::new(compare : (A, A) -> Int32) -> TxPriorityQueue[A] {
   { compare, heap: TxRef::new([]), }
 }
@@ -695,6 +712,7 @@ pub fn[A] TxPriorityQueue::offer_all(
 
 ///|
 /// Peek the highest-priority (smallest) element in O(1) without removing it.
+#alias(peek_option)
 pub fn[A] TxPriorityQueue::peek(
   self : TxPriorityQueue[A],
   tx : TxJournal,
@@ -793,6 +811,7 @@ pub fn[A] TxPriorityQueue::take_up_to(
 
 ///|
 /// Return the number of elements in `self` within `tx`.
+#alias(size)
 pub fn[A] TxPriorityQueue::len(
   self : TxPriorityQueue[A],
   tx : TxJournal,
@@ -879,6 +898,7 @@ pub fn[A] TxPubSub::is_shutdown(self : TxPubSub[A], tx : TxJournal) -> Bool {
 ///|
 /// Register a new subscriber transactionally; if the enclosing transaction aborts
 /// or retries, the subscription is cleanly rolled back.
+#alias(acquire_subscriber)
 pub fn[A] TxPubSub::subscribe(
   self : TxPubSub[A],
   tx : TxJournal,
@@ -1268,11 +1288,34 @@ pub fn TxReentrantLock::release_write(
   match next_state {
     Some(ns) => {
       tx.set(self.state, ns)
-      if !ns.is_write_locked() {
+      if !ns.is_write_locked() && ns.total_readers() == 0 {
         ignore(tx.update(self.write_gate, v => v + 1UL))
       }
     }
     None => ()
+  }
+}
+
+///|
+/// Return the number of read locks currently held by `owner_id` in `tx`.
+pub fn TxReentrantLock::read_locks_for(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id : UInt64,
+) -> Int32 {
+  tx.get(self.state).readers.get(owner_id).unwrap_or(0)
+}
+
+///|
+/// Return the number of write locks currently held by `owner_id` in `tx`.
+pub fn TxReentrantLock::write_locks_for(
+  self : TxReentrantLock,
+  tx : TxJournal,
+  owner_id : UInt64,
+) -> Int32 {
+  match tx.get(self.state).writer {
+    Some((wid, count)) => if wid == owner_id { count } else { 0 }
+    None => 0
   }
 }
 
@@ -1322,6 +1365,7 @@ pub fn[A] TxReentrantLock::with_read_lock(
 /// Acquire the exclusive write lock within `tx`, execute `body`, and guarantee
 /// release via `defer` even if `body` raises. Returns `None` (after calling
 /// `tx.retry_tx()`) if the write lock cannot be acquired.
+#alias(with_lock)
 pub fn[A] TxReentrantLock::with_write_lock(
   self : TxReentrantLock,
   tx : TxJournal,
@@ -1379,6 +1423,7 @@ pub fn[A] TxSubscriptionRef::set(
 ///|
 /// Atomically transform the stored value with `f`, publish the new value to all
 /// active subscribers, and return the new value.
+#alias(update_and_get)
 pub fn[A] TxSubscriptionRef::update(
   self : TxSubscriptionRef[A],
   tx : TxJournal,
@@ -1392,6 +1437,7 @@ pub fn[A] TxSubscriptionRef::update(
 ///|
 /// Subscribe to changes of `self`: atomically enqueues the current value into
 /// the new `TxSubscription[A]` followed by all future committed updates.
+#alias(changes)
 pub fn[A] TxSubscriptionRef::subscribe(
   self : TxSubscriptionRef[A],
   tx : TxJournal,

@@ -28,6 +28,7 @@ pub extend LogLevel with Show::{output}
 
 ///|
 /// Return the numeric severity ordinal of this `LogLevel` (`Trace = 0` .. `Off = 6`).
+#alias(get_ordinal)
 pub fn LogLevel::ordinal(self : LogLevel) -> Int32 {
   match self {
     Trace => 0
@@ -37,6 +38,98 @@ pub fn LogLevel::ordinal(self : LogLevel) -> Int32 {
     Error => 4
     Fatal => 5
     Off => 6
+  }
+}
+
+///|
+/// Return all `LogLevel` values ordered from least restrictive (`Trace`) to most restrictive (`Off`).
+#alias(all_levels)
+pub fn LogLevel::values() -> Array[LogLevel] {
+  [Trace, Debug, Info, Warn, Error, Fatal, Off]
+}
+
+///|
+/// Return `true` if `self` is strictly more severe than `other`.
+pub fn LogLevel::is_greater_than(self : LogLevel, other : LogLevel) -> Bool {
+  self.ordinal() > other.ordinal()
+}
+
+///|
+/// Return `true` if `self` is at least as severe as `other`.
+pub fn LogLevel::is_greater_than_or_equal_to(
+  self : LogLevel,
+  other : LogLevel,
+) -> Bool {
+  self.ordinal() >= other.ordinal()
+}
+
+///|
+/// Return `true` if `self` is strictly less severe than `other`.
+pub fn LogLevel::is_less_than(self : LogLevel, other : LogLevel) -> Bool {
+  self.ordinal() < other.ordinal()
+}
+
+///|
+/// Return `true` if `self` is at most as severe as `other`.
+pub fn LogLevel::is_less_than_or_equal_to(
+  self : LogLevel,
+  other : LogLevel,
+) -> Bool {
+  self.ordinal() <= other.ordinal()
+}
+
+///|
+fn normalize_log_level_token(raw : StringView) -> String {
+  let chars : Array[Char] = []
+  for ch in raw {
+    chars.push(ch)
+  }
+  let mut lo = 0
+  let mut hi = chars.length()
+  while lo < hi &&
+        (
+          chars[lo] == ' ' ||
+          chars[lo] == '\t' ||
+          chars[lo] == '\n' ||
+          chars[lo] == '\r'
+        ) {
+    lo = lo + 1
+  }
+  while hi > lo &&
+        (
+          chars[hi - 1] == ' ' ||
+          chars[hi - 1] == '\t' ||
+          chars[hi - 1] == '\n' ||
+          chars[hi - 1] == '\r'
+        ) {
+    hi = hi - 1
+  }
+  let sb = StringBuilder()
+  for i in lo..<hi {
+    let ch = chars[i]
+    if ch >= 'A' && ch <= 'Z' {
+      sb.write_char(Int32::unsafe_to_char(ch.to_int() + 32))
+    } else {
+      sb.write_char(ch)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Parse a case-insensitive log level string (`trace`, `debug`, `info`, `warn`/`warning`,
+/// `error`, `fatal`, `off`/`none`, `all` -> `Trace`), returning `None` for unrecognized input.
+#alias(parse)
+pub fn LogLevel::from_string(raw : StringView) -> LogLevel? {
+  match normalize_log_level_token(raw) {
+    "trace" | "all" => Some(Trace)
+    "debug" => Some(Debug)
+    "info" => Some(Info)
+    "warn" | "warning" => Some(Warn)
+    "error" => Some(Error)
+    "fatal" => Some(Fatal)
+    "off" | "none" => Some(Off)
+    _ => None
   }
 }
 
@@ -114,8 +207,9 @@ pub fn LogEntry::to_console_line(self : LogEntry) -> String {
 }
 
 ///|
-/// Serialize this `LogEntry` as a single RFC-8259 JSON line.
-pub fn LogEntry::to_json_line(self : LogEntry) -> String {
+/// Convert this `LogEntry` into a structured `@json.Json` object containing
+/// `timestamp_ms`, `level`, `message`, and optional `trace_id`, `span_id`, and `annotations`.
+pub fn LogEntry::to_structured(self : LogEntry) -> @json.Json {
   let obj : Map[String, @json.Json] = Map([
     ("timestamp_ms", @json.Json::number(self.timestamp_ms.to_double())),
     ("level", @json.Json::string(self.level.as_str())),
@@ -135,7 +229,13 @@ pub fn LogEntry::to_json_line(self : LogEntry) -> String {
     }
     obj["annotations"] = @json.Json::object(ann)
   }
-  @json.Json::object(obj).stringify()
+  @json.Json::object(obj)
+}
+
+///|
+/// Serialize this `LogEntry` as a single RFC-8259 JSON line.
+pub fn LogEntry::to_json_line(self : LogEntry) -> String {
+  self.to_structured().stringify()
 }
 
 ///|
@@ -197,6 +297,85 @@ pub fn LogEntry::to_logfmt_line(self : LogEntry) -> String {
     sb.write_string(k)
     sb.write_char('=')
     write_logfmt_value(sb, v)
+  }
+  sb.to_string()
+}
+
+///|
+/// Format this `LogEntry` in Effect's simple key-value style
+/// (`timestamp=<ms> level=<LEVEL> message=<value> ...`).
+pub fn LogEntry::to_simple_line(self : LogEntry) -> String {
+  let sb = StringBuilder()
+  sb.write_string("timestamp=")
+  sb.write_string(self.timestamp_ms.to_string())
+  sb.write_string(" level=")
+  sb.write_string(self.level.as_str())
+  sb.write_string(" message=")
+  write_logfmt_value(sb, self.message)
+  if self.trace_id is Some(tid) {
+    sb.write_string(" trace_id=")
+    write_logfmt_value(sb, tid)
+  }
+  if self.span_id is Some(sid) {
+    sb.write_string(" span_id=")
+    write_logfmt_value(sb, sid)
+  }
+  for pair in self.annotations {
+    let (k, v) = pair
+    sb.write_char(' ')
+    sb.write_string(k)
+    sb.write_char('=')
+    write_logfmt_value(sb, v)
+  }
+  sb.to_string()
+}
+
+///|
+fn level_ansi_prefix(level : LogLevel) -> String {
+  match level {
+    Trace => "\u001b[90m"
+    Debug => "\u001b[34m"
+    Info => "\u001b[32m"
+    Warn => "\u001b[33m"
+    Error => "\u001b[31m"
+    Fatal => "\u001b[1;31m"
+    Off => "\u001b[90m"
+  }
+}
+
+///|
+/// Format this `LogEntry` as a pretty human-readable console line with optional ANSI colors.
+pub fn LogEntry::to_pretty_line(
+  self : LogEntry,
+  colors~ : Bool = false,
+) -> String {
+  let sb = StringBuilder()
+  sb.write_char('[')
+  sb.write_string(self.timestamp_ms.to_string())
+  sb.write_string("] ")
+  if colors {
+    sb.write_string(level_ansi_prefix(self.level))
+    sb.write_string(self.level.as_str())
+    sb.write_string("\u001b[0m")
+  } else {
+    sb.write_string(self.level.as_str())
+  }
+  sb.write_string(": ")
+  sb.write_string(self.message)
+  if self.trace_id is Some(tid) {
+    sb.write_string(" | trace_id=")
+    sb.write_string(tid)
+  }
+  if self.span_id is Some(sid) {
+    sb.write_string(" | span_id=")
+    sb.write_string(sid)
+  }
+  for pair in self.annotations {
+    let (k, v) = pair
+    sb.write_string(" | ")
+    sb.write_string(k)
+    sb.write_char('=')
+    sb.write_string(v)
   }
   sb.to_string()
 }
@@ -326,7 +505,358 @@ pub fn Logger::in_memory(
 }
 
 ///|
+/// Create a `Logger` backed by a pluggable line `sink` and optional `format` callback
+/// (defaults to `LogEntry::to_console_line`). Useful for bridging `Observe` to external
+/// IO, file writers, or custom transports without adding IO dependencies to `Observe`.
+pub fn Logger::from_sink(
+  sink : (String) -> Unit,
+  format? : (LogEntry) -> String,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  let fmt = match format {
+    Some(f) => f
+    None => entry => entry.to_console_line()
+  }
+  Logger::new(entry => sink(fmt(entry)), clock?)
+}
+
+///|
+/// Format a `LogEntry` as a single RFC-8259 JSON line.
+pub fn Logger::format_json(entry : LogEntry) -> String {
+  entry.to_json_line()
+}
+
+///|
+/// Format a `LogEntry` as a single `logfmt` (`key=value`) line.
+#alias(format_log_fmt)
+pub fn Logger::format_logfmt(entry : LogEntry) -> String {
+  entry.to_logfmt_line()
+}
+
+///|
+/// Format a `LogEntry` as a structured `@json.Json` object.
+pub fn Logger::format_structured(entry : LogEntry) -> @json.Json {
+  entry.to_structured()
+}
+
+///|
+/// Format a `LogEntry` as a pretty human-readable console line with optional ANSI colors.
+pub fn Logger::format_pretty(
+  entry : LogEntry,
+  colors~ : Bool = false,
+) -> String {
+  entry.to_pretty_line(colors~)
+}
+
+///|
+/// Format a `LogEntry` in Effect's simple key-value format.
+pub fn Logger::format_simple(entry : LogEntry) -> String {
+  entry.to_simple_line()
+}
+
+///|
+/// Create the default human-readable logger (Effect `defaultLogger` counterpart).
+/// Defaults to `println` if `sink` is omitted.
+pub fn Logger::default_logger(
+  sink? : (String) -> Unit,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  Logger::console(sink?, clock?)
+}
+
+///|
+/// Create a pretty-formatted console logger with optional ANSI `colors` and pluggable `sink`.
+pub fn Logger::console_pretty(
+  sink? : (String) -> Unit,
+  colors~ : Bool = false,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  let write = match sink {
+    Some(s) => s
+    None => line => println(line)
+  }
+  Logger::from_sink(
+    write,
+    format=entry => entry.to_pretty_line(colors~),
+    clock?,
+  )
+}
+
+///|
+/// Create a TTY pretty-formatted console logger with ANSI colors enabled by default
+/// (`colors=true`) and an optional pluggable `sink` (Effect `Logger.consolePrettyTty` parity).
+pub fn Logger::console_pretty_tty(
+  sink? : (String) -> Unit,
+  colors~ : Bool = true,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  Logger::console_pretty(sink?, colors~, clock?)
+}
+
+///|
+/// Create a console logger emitting `logfmt` lines. Defaults to `println` if `sink` is omitted.
+#alias(console_log_fmt)
+pub fn Logger::console_logfmt(
+  sink? : (String) -> Unit,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  let write = match sink {
+    Some(s) => s
+    None => line => println(line)
+  }
+  Logger::logfmt(write, clock?)
+}
+
+///|
+/// Create a console logger emitting single-line JSON entries. Defaults to `println` if `sink` is omitted.
+pub fn Logger::console_json(
+  sink? : (String) -> Unit,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  let write = match sink {
+    Some(s) => s
+    None => line => println(line)
+  }
+  Logger::json_lines(write, clock?)
+}
+
+///|
+/// Create a console logger emitting structured JSON objects serialized as lines.
+/// Defaults to `println` if `sink` is omitted.
+pub fn Logger::console_structured(
+  sink? : (String) -> Unit,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  let write = match sink {
+    Some(s) => s
+    None => line => println(line)
+  }
+  Logger::from_sink(
+    write,
+    format=entry => entry.to_structured().stringify(),
+    clock?,
+  )
+}
+
+///|
+/// Build a `Logger` that formats each `LogEntry` with `format` and writes it to
+/// `console.info(...)` (or `println` when `console` is omitted).
+pub fn Logger::with_console_log(
+  format : (LogEntry) -> String,
+  console? : @Concurrent.Console,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  let write = match console {
+    Some(c) => line => c.info(line)
+    None => line => println(line)
+  }
+  Logger::from_sink(write, format~, clock?)
+}
+
+///|
+/// Build a `Logger` that formats each `LogEntry` with `format` and writes it to
+/// `console.error(...)` (or `println` when `console` is omitted).
+pub fn Logger::with_console_error(
+  format : (LogEntry) -> String,
+  console? : @Concurrent.Console,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  let write = match console {
+    Some(c) => line => c.error(line)
+    None => line => println(line)
+  }
+  Logger::from_sink(write, format~, clock?)
+}
+
+///|
+/// Build a `Logger` that formats each `LogEntry` with `format` and dispatches to
+/// the matching `@Concurrent.Console` severity method (`trace`/`debug`/`info`/`warn`/`error`),
+/// falling back to `println` when `console` is omitted.
+pub fn Logger::with_leveled_console(
+  format : (LogEntry) -> String,
+  console? : @Concurrent.Console,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  Logger::new(
+    entry => {
+      let line = format(entry)
+      match console {
+        Some(c) =>
+          match entry.level {
+            Trace => c.trace(line)
+            Debug => c.debug(line)
+            Info => c.info(line)
+            Warn => c.warn(line)
+            Error | Fatal => c.error(line)
+            Off => ()
+          }
+        None => println(line)
+      }
+    },
+    clock?,
+  )
+}
+
+///|
+/// Build a `Logger` that records each log entry as a `SpanEvent` on the currently active
+/// `Span` returned by `active_span()` (no-op when no span is active or the span has ended).
+pub fn Logger::tracer_logger(
+  active_span : () -> Span?,
+  clock? : @Concurrent.Clock,
+) -> Logger {
+  Logger::new(
+    entry => {
+      if active_span() is Some(span) && !span.is_ended() {
+        let attrs : Array[(String, String)] = [("level", entry.level.as_str())]
+        for pair in entry.annotations {
+          attrs.push(pair)
+        }
+        span.add_event(entry.message, attributes=attrs[:])
+      }
+    },
+    clock?,
+  )
+}
+
+///|
+fn clamp_sleep_ms_i32(ms : Int64) -> Int32 {
+  if ms <= 0L {
+    0
+  } else if ms > 2_147_483_647L {
+    2_147_483_647
+  } else {
+    ms.to_int()
+  }
+}
+
+///|
+/// Create a batched `Logger` paired with a manual `flush_now` closure.
+/// Buffers emitted `LogEntry` values and delivers them to `flush` whenever
+/// `max_batch_size` (default `64`, clamped to `>= 1`) entries accumulate, when
+/// `flush_interval_ms` has elapsed on `clock` since the previous flush, or when
+/// `flush_now()` is invoked.
+///
+/// When `test_clock` or `group` is supplied alongside a positive `flush_interval_ms`,
+/// schedules a periodic flush timer that automatically flushes buffered entries at each
+/// interval. When `scope` is supplied, registers a scope finalizer that stops any
+/// periodic flush timer and flushes all remaining buffered entries on scope close.
+#alias(with_batched)
+pub fn Logger::batched(
+  flush : (ArrayView[LogEntry]) -> Unit,
+  max_batch_size~ : Int32 = 64,
+  flush_interval_ms? : Int64,
+  clock? : @Concurrent.Clock,
+  test_clock? : @Concurrent.TestClock,
+  scope? : @Concurrent.Scope,
+  group? : @async.TaskGroup,
+) -> (Logger, () -> Unit) {
+  let clk = match clock {
+    Some(c) => c
+    None =>
+      match test_clock {
+        Some(tc) => tc.as_clock()
+        None => default_observe_clock()
+      }
+  }
+  let cap = if max_batch_size < 1 { 1 } else { max_batch_size }
+  let buf : Array[LogEntry] = []
+  let mut last_flush_ms = clk.now_ms()
+  let stopped : Ref[Bool] = { val: false, }
+  let flush_now = () => {
+    if !buf.is_empty() {
+      let snapshot = buf.copy()
+      buf.clear()
+      last_flush_ms = clk.now_ms()
+      flush(snapshot[:])
+    }
+  }
+  let pending_waiter : Ref[UInt64?] = { val: None, }
+  let mut cancel_timer : () -> Unit = () => ()
+  if flush_interval_ms is Some(interval) && interval > 0L {
+    match test_clock {
+      Some(tc) => {
+        let tick_ref : Ref[() -> Unit] = { val: () => (), }
+        tick_ref.val = () => {
+          pending_waiter.val = None
+          if stopped.val {
+            return
+          }
+          flush_now()
+          if !stopped.val {
+            pending_waiter.val = Some(tc.schedule_after(interval, tick_ref.val))
+          }
+        }
+        pending_waiter.val = Some(tc.schedule_after(interval, tick_ref.val))
+        cancel_timer = () => {
+          if pending_waiter.val is Some(wid) {
+            pending_waiter.val = None
+            ignore(tc.cancel_waiter(wid))
+          }
+        }
+      }
+      None =>
+        if group is Some(g) {
+          let sleep_ms = clamp_sleep_ms_i32(interval)
+          let task = g.spawn(no_wait=true, allow_failure=true, () => {
+            while !stopped.val {
+              @async.sleep(sleep_ms)
+              if stopped.val || @async.is_being_cancelled() {
+                break
+              }
+              flush_now()
+            }
+          })
+          cancel_timer = () => task.cancel()
+        }
+    }
+  }
+  if scope is Some(s) {
+    s.add_finalizer("Logger::batched", _exit => {
+      stopped.val = true
+      cancel_timer()
+      flush_now()
+      Ok(())
+    })
+  }
+  let logger = Logger::new(
+    entry => {
+      if flush_interval_ms is Some(interval) &&
+        interval >= 0L &&
+        !buf.is_empty() &&
+        entry.timestamp_ms - last_flush_ms >= interval {
+        flush_now()
+      }
+      buf.push(entry)
+      if buf.length() >= cap {
+        flush_now()
+      }
+    },
+    clock=clk,
+  )
+  (logger, flush_now)
+}
+
+///|
+/// Return a new `Logger` that transforms each `LogEntry` via `f` before emitting to `self`.
+pub fn Logger::map(self : Logger, f : (LogEntry) -> LogEntry) -> Logger {
+  let inner = self.emit
+  {
+    emit: entry => inner(f(entry)),
+    clock: self.clock,
+    base_annotations: self.base_annotations.copy(),
+  }
+}
+
+///|
+/// Return a new `Logger` that transforms every incoming message string via `f`
+/// before delivering the entry to `self`.
+pub fn Logger::map_input(self : Logger, f : (String) -> String) -> Logger {
+  self.map(entry => { ..entry, message: f(entry.message), })
+}
+
+///|
 /// Return a new `Logger` that drops all entries below `min_level`.
+#alias(filter_log_level)
 pub fn Logger::filter_min_level(self : Logger, min_level : LogLevel) -> Logger {
   let inner = self.emit
   {
@@ -352,21 +882,36 @@ pub fn Logger::dynamic_min_level(
 }
 
 ///|
-/// Combine two loggers so every emitted entry is delivered to both `self` and `other`.
+fn prepend_logger_annotations(
+  base : Array[(String, String)],
+  entry : LogEntry,
+) -> LogEntry {
+  if base.is_empty() {
+    return entry
+  }
+  let all = base.copy()
+  for pair in entry.annotations {
+    all.push(pair)
+  }
+  { ..entry, annotations: all, }
+}
+
+///|
+/// Combine two loggers so every emitted entry is delivered to both `self` and `other`,
+/// while keeping each child's private `base_annotations` isolated from its sibling.
+#alias(zip)
 pub fn Logger::combine(self : Logger, other : Logger) -> Logger {
   let emit_a = self.emit
   let emit_b = other.emit
-  let merged = self.base_annotations.copy()
-  for pair in other.base_annotations {
-    merged.push(pair)
-  }
+  let base_a = self.base_annotations.copy()
+  let base_b = other.base_annotations.copy()
   {
     emit: entry => {
-      emit_a(entry)
-      emit_b(entry)
+      emit_a(prepend_logger_annotations(base_a, entry))
+      emit_b(prepend_logger_annotations(base_b, entry))
     },
     clock: self.clock,
-    base_annotations: merged,
+    base_annotations: [],
   }
 }
 

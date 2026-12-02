@@ -1,0 +1,92 @@
+{
+  "modules": {
+    "FileSystem": {
+      "targets": [
+        "Platform.FileSystem",
+        "Platform.File"
+      ],
+      "na": [
+        "isFile"
+      ]
+    },
+    "Path": {
+      "targets": [
+        "Platform.Path"
+      ]
+    },
+    "PlatformError": {
+      "targets": [
+        "Platform.PlatformError"
+      ]
+    },
+    "Stdio": {
+      "targets": [
+        "Platform.Stdio"
+      ]
+    },
+    "Terminal": {
+      "targets": [
+        "Platform.Terminal"
+      ],
+      "na": [
+        "isQuitError"
+      ]
+    },
+    "Runtime": {
+      "targets": [
+        "Platform.Runtime"
+      ]
+    },
+    "process/ChildProcess": {
+      "targets": [
+        "Platform.ChildProcess"
+      ],
+      "na": [
+        "isCommand"
+      ]
+    },
+    "process/ChildProcessSpawner": {
+      "targets": [
+        "Platform.ChildProcessSpawner",
+        "Platform.ChildProcessHandle"
+      ]
+    },
+    "process/CommandLine": {
+      "targets": [
+        "Platform.CommandLine"
+      ]
+    },
+    "persistence/UserDirectories": {
+      "targets": [
+        "Platform.UserDirectories"
+      ]
+    },
+    "Config": {
+      "targets": [
+        "Config.Config",
+        "Schema.*"
+      ],
+      "na": []
+    },
+    "ConfigProvider": {
+      "targets": [
+        "Config.ConfigProvider",
+        "Layer.ConfigProviderLayer"
+      ],
+      "na": []
+    }
+  },
+  "aliases": {
+    "FileSystem.make": "@Platform.FileSystem::make",
+    "Path.make": "@Platform.Path::posix",
+    "Runtime.getErrorExitCode": "@Platform.Runtime::default_exit_code",
+    "process/ChildProcess.isStandardCommand": "@Platform.ChildProcess::is_standard",
+    "process/ChildProcess.isPipedCommand": "@Platform.ChildProcess::is_piped",
+    "process/ChildProcess.setCwd": "@Platform.ChildProcess::cwd",
+    "process/ChildProcess.setEnv": "@Platform.ChildProcess::with_env",
+    "process/ChildProcessSpawner.make": "@Platform.ChildProcessSpawner::make",
+    "process/ChildProcessSpawner.makeHandle": "@Platform.ChildProcessHandle::make",
+    "ConfigProvider.fromDotEnv": "@Platform.config_provider_from_dot_env_file",
+    "ConfigProvider.fromDir": "@Platform.config_provider_from_dir"
+  }
+}

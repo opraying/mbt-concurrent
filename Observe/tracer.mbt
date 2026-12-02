@@ -37,6 +37,56 @@ pub impl Show for SpanLink with fn output(self, logger) {
 pub extend SpanLink with Show::{output}
 
 ///|
+/// Span context propagated from an external tracing system (e.g., an incoming W3C `traceparent`).
+/// Carries `trace_id`, `span_id`, and `sampled` flag so child spans or `SpanLink`s can attach to it.
+#derive(Eq, @debug.Debug)
+pub(all) struct ExternalSpan {
+  trace_id : String
+  span_id : String
+  sampled : Bool
+}
+
+///|
+pub impl Show for ExternalSpan with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend ExternalSpan with Show::{output}
+
+///|
+/// Parse a W3C TraceContext `traceparent` header directly into an `ExternalSpan`.
+pub fn ExternalSpan::from_traceparent(header : StringView) -> ExternalSpan? {
+  match parse_traceparent(header) {
+    Some((trace_id, span_id, sampled)) => Some({ trace_id, span_id, sampled, })
+    None => None
+  }
+}
+
+///|
+/// Format this `ExternalSpan` as a W3C TraceContext `traceparent` header value.
+pub fn ExternalSpan::to_traceparent(self : ExternalSpan) -> String {
+  format_traceparent(
+    trace_id=self.trace_id,
+    span_id=self.span_id,
+    sampled=self.sampled,
+  )
+}
+
+///|
+/// Convert this `ExternalSpan` into a causal `SpanLink` with optional `attributes`.
+pub fn ExternalSpan::to_link(
+  self : ExternalSpan,
+  attributes~ : ArrayView[(String, String)] = [][:],
+) -> SpanLink {
+  let attrs : Array[(String, String)] = []
+  for pair in attributes {
+    attrs.push(pair)
+  }
+  { trace_id: self.trace_id, span_id: self.span_id, attributes: attrs, }
+}
+
+///|
 /// Timestamped event recorded on a `Span`.
 #derive(Eq, @debug.Debug)
 pub(all) struct SpanEvent {
@@ -62,6 +112,7 @@ pub(all) struct SpanSnapshot {
   parent_span_id : String?
   name : String
   kind : SpanKind
+  sampled : Bool
   start_ms : Int64
   end_ms : Int64?
   duration_ms : Int64?
@@ -81,13 +132,14 @@ pub extend SpanSnapshot with Show::{output}
 
 ///|
 /// Active or completed hierarchical trace span recording attributes, timestamped events,
-/// causal links, span kind, duration, and exit status.
+/// causal links, span kind, sampling flag, duration, and exit status.
 pub struct Span {
   priv trace_id_val : String
   priv span_id_val : String
   priv parent_span_id_val : String?
   priv name_val : String
   priv kind_val : SpanKind
+  priv sampled_val : Bool
   priv start_ms_val : Int64
   priv mut end_ms_val : Int64?
   priv attributes : Array[(String, String)]
@@ -127,6 +179,12 @@ pub fn Span::name(self : Span) -> String {
 /// Return the `SpanKind` of this span.
 pub fn Span::kind(self : Span) -> SpanKind {
   self.kind_val
+}
+
+///|
+/// Return `true` if this span is sampled for recording and export.
+pub fn Span::sampled(self : Span) -> Bool {
+  self.sampled_val
 }
 
 ///|
@@ -208,12 +266,30 @@ pub fn Span::add_link(self : Span, link : SpanLink) -> Unit {
 
 ///|
 /// Format this span's identity as a W3C TraceContext `traceparent` header value.
-pub fn Span::to_traceparent(self : Span, sampled~ : Bool = true) -> String {
+/// Defaults the trace-flags bit to `self.sampled()` when `sampled` is omitted.
+pub fn Span::to_traceparent(self : Span, sampled? : Bool) -> String {
+  let eff_sampled = match sampled {
+    Some(s) => s
+    None => self.sampled_val
+  }
   format_traceparent(
     trace_id=self.trace_id_val,
     span_id=self.span_id_val,
-    sampled~,
+    sampled=eff_sampled,
   )
+}
+
+///|
+/// Create a causal `SpanLink` referencing this `Span` with optional `attributes`.
+pub fn Span::to_link(
+  self : Span,
+  attributes~ : ArrayView[(String, String)] = [][:],
+) -> SpanLink {
+  let attrs : Array[(String, String)] = []
+  for pair in attributes {
+    attrs.push(pair)
+  }
+  { trace_id: self.trace_id_val, span_id: self.span_id_val, attributes: attrs, }
 }
 
 ///|
@@ -225,6 +301,7 @@ pub fn Span::snapshot(self : Span) -> SpanSnapshot {
     parent_span_id: self.parent_span_id_val,
     name: self.name_val,
     kind: self.kind_val,
+    sampled: self.sampled_val,
     start_ms: self.start_ms_val,
     end_ms: self.end_ms_val,
     duration_ms: self.duration_ms(),
@@ -398,12 +475,35 @@ pub fn Tracer::on_span_end(
 }
 
 ///|
-/// Start a new active `Span`. If `parent` is provided, inherits `parent.trace_id()`
-/// and links `parent_span_id = Some(parent.span_id())`.
+/// Create an `ExternalSpan` from propagated `trace_id`, `span_id`, and optional `sampled` flag
+/// (defaults to `true`). Matches Effect's `Tracer.externalSpan`.
+pub fn Tracer::external_span(
+  trace_id~ : String,
+  span_id~ : String,
+  sampled~ : Bool = true,
+) -> ExternalSpan {
+  { trace_id, span_id, sampled, }
+}
+
+///|
+/// Create a default in-memory `Tracer` (Effect `Tracer.nativeTracer` counterpart).
+pub fn Tracer::native_tracer(
+  clock? : @Concurrent.Clock,
+  max_completed~ : Int32 = 2048,
+) -> Tracer {
+  Tracer::new(clock?, max_completed~)
+}
+
+///|
+/// Start a new active `Span`. If `parent` is provided and `root` is `false`,
+/// inherits `parent.trace_id()`, `parent.sampled()`, and links `parent_span_id = Some(parent.span_id())`.
+/// When `root=true`, ignores `parent` and starts a fresh root trace.
 pub fn Tracer::start_span(
   self : Tracer,
   name : String,
   parent? : Span,
+  root~ : Bool = false,
+  sampled? : Bool,
   attributes~ : ArrayView[(String, String)] = [][:],
   kind~ : SpanKind = Internal,
   links~ : ArrayView[SpanLink] = [][:],
@@ -411,10 +511,79 @@ pub fn Tracer::start_span(
   let seq = self.next_seq
   self.next_seq = seq + 1UL
   let span_id = format_hex_u64(seq)
-  let (trace_id, parent_span_id) = match parent {
-    Some(p) => (p.trace_id(), Some(p.span_id()))
-    None => (format_hex_u64(0UL) + format_hex_u64(seq), None)
+  let (trace_id, parent_span_id, inherited_sampled) = if root {
+    (format_hex_u64(0UL) + format_hex_u64(seq), None, true)
+  } else {
+    match parent {
+      Some(p) => (p.trace_id(), Some(p.span_id()), p.sampled())
+      None => (format_hex_u64(0UL) + format_hex_u64(seq), None, true)
+    }
   }
+  let eff_sampled = match sampled {
+    Some(s) => s
+    None => inherited_sampled
+  }
+  self.allocate_span(
+    name, trace_id, span_id, parent_span_id, eff_sampled, attributes, kind, links,
+  )
+}
+
+///|
+/// Start a new child `Span` directly under an active `parent` `Span`.
+pub fn Tracer::start_child_span(
+  self : Tracer,
+  parent : Span,
+  name : String,
+  attributes~ : ArrayView[(String, String)] = [][:],
+  kind~ : SpanKind = Internal,
+  links~ : ArrayView[SpanLink] = [][:],
+) -> Span {
+  self.start_span(name, parent~, attributes~, kind~, links~)
+}
+
+///|
+/// Start a new active `Span` whose parent is an `ExternalSpan` propagated from
+/// another service or tracing system, inheriting `parent.trace_id`, `parent.sampled`,
+/// and linking `parent_span_id = Some(parent.span_id)` unless `root=true`.
+pub fn Tracer::start_span_with_external_parent(
+  self : Tracer,
+  name : String,
+  parent : ExternalSpan,
+  root~ : Bool = false,
+  sampled? : Bool,
+  attributes~ : ArrayView[(String, String)] = [][:],
+  kind~ : SpanKind = Internal,
+  links~ : ArrayView[SpanLink] = [][:],
+) -> Span {
+  let seq = self.next_seq
+  self.next_seq = seq + 1UL
+  let span_id = format_hex_u64(seq)
+  let (trace_id, parent_span_id, inherited_sampled) = if root {
+    (format_hex_u64(0UL) + format_hex_u64(seq), None, true)
+  } else {
+    (parent.trace_id, Some(parent.span_id), parent.sampled)
+  }
+  let eff_sampled = match sampled {
+    Some(s) => s
+    None => inherited_sampled
+  }
+  self.allocate_span(
+    name, trace_id, span_id, parent_span_id, eff_sampled, attributes, kind, links,
+  )
+}
+
+///|
+fn Tracer::allocate_span(
+  self : Tracer,
+  name : String,
+  trace_id : String,
+  span_id : String,
+  parent_span_id : String?,
+  sampled : Bool,
+  attributes : ArrayView[(String, String)],
+  kind : SpanKind,
+  links : ArrayView[SpanLink],
+) -> Span {
   let attrs : Array[(String, String)] = []
   for pair in attributes {
     attrs.push(pair)
@@ -434,6 +603,7 @@ pub fn Tracer::start_span(
     parent_span_id_val: parent_span_id,
     name_val: name,
     kind_val: kind,
+    sampled_val: sampled,
     start_ms_val: self.clock.now_ms(),
     end_ms_val: None,
     attributes: attrs,
@@ -445,6 +615,9 @@ pub fn Tracer::start_span(
     on_end: snap => {
       if self.active_count > 0 {
         self.active_count = self.active_count - 1
+      }
+      if !snap.sampled {
+        return
       }
       if self.max_completed > 0 {
         while self.completed.length() >= self.max_completed {
@@ -468,11 +641,21 @@ pub async fn[A, E] Tracer::with_span_async(
   name : String,
   body : async (Span) -> @Concurrent.Outcome[A, E],
   parent? : Span,
+  root~ : Bool = false,
+  sampled? : Bool,
   attributes~ : ArrayView[(String, String)] = [][:],
   kind~ : SpanKind = Internal,
   links~ : ArrayView[SpanLink] = [][:],
 ) -> @Concurrent.Outcome[A, E] noraise {
-  let span = self.start_span(name, parent?, attributes~, kind~, links~)
+  let span = self.start_span(
+    name,
+    parent?,
+    root~,
+    sampled?,
+    attributes~,
+    kind~,
+    links~,
+  )
   let mut exit_status : @Concurrent.ExitStatus = @Concurrent.ExitStatus::Interrupted(
     UserRequested("span '\{name}' cancelled"),
   )
@@ -510,11 +693,21 @@ pub fn[A] Tracer::with_span_sync(
   name : String,
   body : (Span) -> A raise?,
   parent? : Span,
+  root~ : Bool = false,
+  sampled? : Bool,
   attributes~ : ArrayView[(String, String)] = [][:],
   kind~ : SpanKind = Internal,
   links~ : ArrayView[SpanLink] = [][:],
 ) -> A raise? {
-  let span = self.start_span(name, parent?, attributes~, kind~, links~)
+  let span = self.start_span(
+    name,
+    parent?,
+    root~,
+    sampled?,
+    attributes~,
+    kind~,
+    links~,
+  )
   let mut status : @Concurrent.ExitStatus = @Concurrent.ExitStatus::Failed(
     "sync span raised error",
   )

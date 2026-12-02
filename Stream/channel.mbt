@@ -1111,3 +1111,367 @@ pub async fn[OutElem, OutErr, OutDone] Channel::run_collect(
     location="Channel::run_collect",
   )
 }
+
+///|
+let upstream_failure_location : String = "Channel::upstream_failure"
+
+///|
+priv struct StoredUpstreamCause {
+  non_fail_reasons : Array[@Concurrent.Reason[Unit]]
+  has_fail : Bool
+  rendered : String
+}
+
+///|
+let next_upstream_failure_id : Ref[UInt64] = { val: 1UL, }
+
+///|
+let upstream_failure_store : Map[UInt64, StoredUpstreamCause] = Map([])
+
+///|
+let upstream_failure_order : @deque.Deque[UInt64] = @deque.Deque([])
+
+///|
+fn store_upstream_cause(entry : StoredUpstreamCause) -> UInt64 {
+  let id = next_upstream_failure_id.val
+  next_upstream_failure_id.val = id + 1UL
+  upstream_failure_store[id] = entry
+  upstream_failure_order.push_back(id)
+  if upstream_failure_order.length() > 1024 {
+    match upstream_failure_order.pop_front() {
+      Some(old_id) => upstream_failure_store.remove(old_id)
+      None => ()
+    }
+  }
+  id
+}
+
+///|
+fn parse_upstream_failure_id(message : String) -> UInt64? {
+  let mut started = false
+  let mut id : UInt64 = 0UL
+  let mut digits = 0
+  for ch in message {
+    if !started {
+      if ch != '#' {
+        return None
+      }
+      started = true
+      continue
+    }
+    if ch == ':' {
+      return if digits > 0 { Some(id) } else { None }
+    }
+    if ch >= '0' && ch <= '9' {
+      id = id * 10UL + (ch.to_int() - '0'.to_int()).to_uint64()
+      digits = digits + 1
+    } else {
+      return None
+    }
+  }
+  if started && digits > 0 {
+    Some(id)
+  } else {
+    None
+  }
+}
+
+///|
+fn[E] is_upstream_failure_reason(reason : @Concurrent.Reason[E]) -> Bool {
+  match reason {
+    Die(d) => d.location == upstream_failure_location
+    _ => false
+  }
+}
+
+///|
+/// Return `true` when `cause` contains an encoded upstream channel failure
+/// defect created by `Channel::upstream_failure_to_defect`.
+pub fn[E] Channel::has_upstream_failure(cause : @Concurrent.Cause[E]) -> Bool {
+  for reason in cause.reasons {
+    if is_upstream_failure_reason(reason) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Hide upstream `Halt(cause)` failures from downstream error handlers by
+/// re-encoding them as a tagged `Defect`, while passing `Emit` chunks and clean
+/// `End` through unchanged. Supply an optional `slot` to losslessly recover
+/// typed `Fail(E)` values via `Channel::unwrap_upstream_failure`.
+pub fn[A, E, E2] Channel::upstream_failure_to_defect(
+  pull : Pull[A, E],
+  slot? : Ref[@Concurrent.Cause[E]?],
+  render? : (E) -> String,
+) -> Pull[A, E2] {
+  Pull::new(() => {
+    match pull.next() {
+      Emit(chunk) => Emit(chunk)
+      End => End
+      Halt(cause) => {
+        match slot {
+          Some(r) => r.val = Some(cause)
+          None => ()
+        }
+        let non_fail_reasons : Array[@Concurrent.Reason[Unit]] = []
+        let mut has_fail = false
+        let mut rendered = "upstream failure"
+        for reason in cause.reasons {
+          match reason {
+            Fail(e) => {
+              has_fail = true
+              match render {
+                Some(f) => rendered = f(e)
+                None => ()
+              }
+            }
+            Die(d) => non_fail_reasons.push(Die(d))
+            Interrupt(c) => non_fail_reasons.push(Interrupt(c))
+            Cleanup(cf) => non_fail_reasons.push(Cleanup(cf))
+          }
+        }
+        let id = store_upstream_cause({ non_fail_reasons, has_fail, rendered, })
+        Halt(
+          @Concurrent.Cause::die({
+            message: "#\{id}:\{rendered}",
+            location: upstream_failure_location,
+          }),
+        )
+      }
+    }
+  })
+}
+
+///|
+/// Unwrap any encoded upstream failure defects in `cause` back into their
+/// original cause reasons (using `slot` when supplied for typed `Fail(E)`
+/// recovery, and restoring `Die`/`Interrupt`/`Cleanup` reasons directly).
+pub fn[E] Channel::unwrap_upstream_failure(
+  cause : @Concurrent.Cause[E],
+  slot? : Ref[@Concurrent.Cause[E]?],
+) -> @Concurrent.Cause[E] {
+  if !Channel::has_upstream_failure(cause) {
+    return cause
+  }
+  let out : Array[@Concurrent.Reason[E]] = []
+  for reason in cause.reasons {
+    match reason {
+      Die(d) if d.location == upstream_failure_location =>
+        match slot {
+          Some(r) if r.val is Some(orig) =>
+            for orig_r in orig.reasons {
+              out.push(orig_r)
+            }
+          _ =>
+            match parse_upstream_failure_id(d.message) {
+              Some(id) =>
+                match upstream_failure_store.get(id) {
+                  Some(stored) => {
+                    for nr in stored.non_fail_reasons {
+                      match nr {
+                        Die(inner_d) => out.push(Die(inner_d))
+                        Interrupt(c) => out.push(Interrupt(c))
+                        Cleanup(cf) => out.push(Cleanup(cf))
+                        Fail(_) => ()
+                      }
+                    }
+                    if stored.has_fail || stored.non_fail_reasons.is_empty() {
+                      out.push(
+                        Die({
+                          message: stored.rendered,
+                          location: "Channel::unwrap_upstream_failure",
+                        }),
+                      )
+                    }
+                  }
+                  None =>
+                    out.push(
+                      Die({
+                        message: d.message,
+                        location: "Channel::unwrap_upstream_failure",
+                      }),
+                    )
+                }
+              None =>
+                out.push(
+                  Die({
+                    message: d.message,
+                    location: "Channel::unwrap_upstream_failure",
+                  }),
+                )
+            }
+        }
+      other => out.push(other)
+    }
+  }
+  { reasons: out, }
+}
+
+///|
+/// Run `action` and restore any encoded upstream failure defects in its failure
+/// cause via `Channel::unwrap_upstream_failure`.
+pub async fn[A, E] Channel::restore_upstream_failure(
+  action : async () -> @Concurrent.Outcome[A, E],
+  slot? : Ref[@Concurrent.Cause[E]?],
+) -> @Concurrent.Outcome[A, E] noraise {
+  match run_guarded("Channel::restore_upstream_failure", action) {
+    Success(v) => @Concurrent.Outcome::Success(v)
+    other =>
+      @Concurrent.Outcome::from_cause(
+        Channel::unwrap_upstream_failure(other.to_cause(), slot?),
+      )
+  }
+}
+
+///|
+/// Construct a `Channel` by inspecting the active `@Layer.Context` when opened.
+pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::context_with(
+  f : (@Layer.Context) -> Channel[
+    OutElem,
+    InElem,
+    OutErr,
+    InErr,
+    OutDone,
+    InDone,
+  ],
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  Channel::from_pull((scope, group, input) => {
+    let inner = f(active_context())
+    inner.to_pull(scope, group, input)
+  })
+}
+
+///|
+/// Provide a `@Layer.Context` to this `Channel`, merging its services into the
+/// active context for both opening and every subsequent pull step.
+pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::provide_context(
+  self : Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+  context : @Layer.Context,
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  Channel::from_pull((scope, group, input) => {
+    let merged = active_context().merge(context)
+    let step_fn = with_context_noraise(merged, () => {
+      self.to_pull(scope, group, input)
+    })
+    async fn() -> ChannelStep[OutElem, OutErr, OutDone] noraise {
+      with_context_noraise(merged, step_fn)
+    }
+  })
+}
+
+///|
+/// Provide a concrete typed service for `tag` to this `Channel`.
+pub fn[S, OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::provide_service(
+  self : Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+  tag : @Layer.ServiceTag[S],
+  service : S,
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  self.provide_context(@Layer.Context::make(tag, service))
+}
+
+///|
+/// Evaluate `effect` when this `Channel` opens to acquire a typed service for
+/// `tag`, and provide that service to `self`. If `effect` fails, the channel
+/// halts with its cause.
+pub fn[S, OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::provide_service_effect(
+  self : Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+  tag : @Layer.ServiceTag[S],
+  effect : async () -> @Concurrent.Outcome[S, OutErr],
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  Channel::from_pull((scope, group, input) => {
+    let outer = active_context()
+    match
+      with_context_noraise(outer, () => {
+        run_guarded("Channel::provide_service_effect", effect)
+      }) {
+      Success(svc) => {
+        let merged = outer.add(tag, svc)
+        let step_fn = with_context_noraise(merged, () => {
+          self.to_pull(scope, group, input)
+        })
+        async fn() -> ChannelStep[OutElem, OutErr, OutDone] noraise {
+          with_context_noraise(merged, step_fn)
+        }
+      }
+      other => {
+        let cause = other.to_cause()
+        () => Halt(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Build `layer` inside this `Channel`'s `@Async.AsyncScope` and provide its
+/// resulting services to `self`. Pass `local_=true` to build with a fresh
+/// isolated `@Layer.MemoMap`.
+pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::provide(
+  self : Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+  layer : @Layer.Layer[OutErr],
+  local_~ : Bool = false,
+  memo? : @Layer.MemoMap,
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  Channel::from_pull((scope, group, input) => {
+    let outer = active_context()
+    let exit = if local_ {
+      layer.build_with_memo_map(@Layer.MemoMap::new(), scope, input=outer)
+    } else {
+      layer.build_scoped(scope, memo?, input=outer)
+    }
+    match exit {
+      ExitSuccess(built) => {
+        let merged = outer.merge(built)
+        let step_fn = with_context_noraise(merged, () => {
+          self.to_pull(scope, group, input)
+        })
+        async fn() -> ChannelStep[OutElem, OutErr, OutDone] noraise {
+          with_context_noraise(merged, step_fn)
+        }
+      }
+      ExitFailure(cause) => () => Halt(cause)
+    }
+  })
+}
+
+///|
+/// Transform the active `@Layer.Context` with `f` before opening and pulling
+/// this `Channel`.
+pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::update_context(
+  self : Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+  f : (@Layer.Context) -> @Layer.Context,
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  Channel::from_pull((scope, group, input) => {
+    let next = f(active_context())
+    let step_fn = with_context_noraise(next, () => {
+      self.to_pull(scope, group, input)
+    })
+    async fn() -> ChannelStep[OutElem, OutErr, OutDone] noraise {
+      with_context_noraise(next, step_fn)
+    }
+  })
+}
+
+///|
+/// Update the service bound to `tag` in the active `@Layer.Context` via `f`
+/// before opening and pulling this `Channel`.
+pub fn[S, OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::update_service(
+  self : Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
+  tag : @Layer.ServiceTag[S],
+  f : (S) -> S,
+) -> Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone] {
+  self.update_context(ctx => ctx.update(tag, f))
+}
+
+///|
+/// Run a source `Channel` of `Bytes` chunks and concatenate them into a single
+/// `Bytes` buffer (Effect v4 `Channel.mkUint8Array` parity).
+pub async fn[OutErr, OutDone] Channel::mk_uint8_array(
+  self : Channel[Bytes, Unit, OutErr, Unit, OutDone, Unit],
+) -> @Concurrent.Outcome[Bytes, OutErr] noraise {
+  let buf = Buffer()
+  self
+  .run_fold((), (_acc, chunk) => buf.write_bytes(chunk))
+  .map(_ => buf.to_bytes())
+}

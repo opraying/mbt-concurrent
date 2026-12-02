@@ -1,0 +1,594 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Platform"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+pub async fn config_provider_from_dir(FileSystem, root_path? : String) -> @Concurrent.Outcome[@Config.ConfigProvider, PlatformError] noraise
+
+pub async fn config_provider_from_dot_env_file(FileSystem, path? : String, expand_variables? : Bool, preserve_empty_strings? : Bool) -> @Concurrent.Outcome[@Config.ConfigProvider, PlatformError] noraise
+
+pub async fn key_value_store_file_system(FileSystem, String) -> @Concurrent.Outcome[@Persistence.KeyValueStore, PlatformError] noraise
+
+pub fn key_value_store_tag() -> @Layer.ServiceTag[@Persistence.KeyValueStore]
+
+#alias(layer_file_system)
+pub fn layer_kv_file_system(String) -> @Layer.Layer[PlatformError]
+
+#alias(to_file)
+pub async fn logger_to_file(FileSystem, String, @Async.AsyncScope, format? : (@Observe.LogEntry) -> String) -> @Concurrent.Outcome[@Observe.Logger, PlatformError] noraise
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CommandLineError {
+  CommandLineError(reason~ : CommandLineErrorReason, message~ : String)
+}
+pub fn CommandLineError::output(Self, &Logger) -> Unit
+pub fn CommandLineError::to_string(Self) -> String
+pub impl Show for CommandLineError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror PlatformError {
+  BadArgument(module_name~ : String, method_name~ : String, description~ : String, cause~ : String?)
+  SystemError(kind~ : SystemErrorKind, module_name~ : String, method_name~ : String, description~ : String, syscall~ : String?, path_or_descriptor~ : String?, cause~ : String?)
+}
+pub fn PlatformError::bad_argument(module_name~ : String, method_name~ : String, description? : String, cause? : String) -> Self
+pub fn PlatformError::from_error(Error, module_name~ : String, method_name~ : String, path_or_descriptor? : String) -> Self
+pub fn PlatformError::is_not_found(Self) -> Bool
+pub fn PlatformError::is_unsupported(Self) -> Bool
+pub fn PlatformError::kind(Self) -> SystemErrorKind?
+pub fn PlatformError::message(Self) -> String
+pub fn PlatformError::output(Self, &Logger) -> Unit
+pub fn PlatformError::system_error(SystemErrorKind, module_name~ : String, method_name~ : String, description? : String, syscall? : String, path_or_descriptor? : String, cause? : String) -> Self
+pub fn PlatformError::to_string(Self) -> String
+pub fn PlatformError::unsupported(module_name~ : String, method_name~ : String, description? : String, path_or_descriptor? : String) -> Self
+pub impl Show for PlatformError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror QuitError {
+  QuitError(String)
+}
+pub fn QuitError::message(Self) -> String
+pub fn QuitError::output(Self, &Logger) -> Unit
+pub fn QuitError::to_string(Self) -> String
+pub impl Show for QuitError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ChildProcess {
+  Standard(StandardCommand)
+  Piped(ChildProcess, ChildProcess, PipeOptions)
+}
+pub fn ChildProcess::arg(Self, String) -> Self
+pub fn ChildProcess::args(Self, ArrayView[String]) -> Self
+pub fn ChildProcess::cwd(Self, String) -> Self
+pub fn ChildProcess::env(Self, String, String) -> Self
+pub fn ChildProcess::fd_name(Int32) -> String
+pub fn ChildProcess::is_piped(Self) -> Bool
+pub fn ChildProcess::is_standard(Self) -> Bool
+pub fn ChildProcess::make(String, args? : ArrayView[String], cwd? : String, env? : Map[String, String], extend_env? : Bool, stdin? : CommandInput, stdout? : CommandOutput, stderr? : CommandOutput, shell? : Bool) -> Self
+pub fn ChildProcess::parse_fd_name(StringView) -> Int32?
+pub fn ChildProcess::pipe_to(Self, Self, from? : PipeFrom) -> Self
+pub fn ChildProcess::prefix(Self, String, args? : ArrayView[String]) -> Self
+pub fn ChildProcess::shell(Self, enabled? : Bool) -> Self
+pub fn ChildProcess::stderr(Self, CommandOutput) -> Self
+pub fn ChildProcess::stdin(Self, CommandInput) -> Self
+pub fn ChildProcess::stdout(Self, CommandOutput) -> Self
+pub fn ChildProcess::with_env(Self, ArrayView[(String, String)], extend_env? : Bool) -> Self
+
+pub struct ChildProcessHandle {
+  // private fields
+}
+pub fn ChildProcessHandle::all(Self) -> @Stream.Stream[Bytes, PlatformError]
+pub async fn ChildProcessHandle::exit_code(Self) -> @Concurrent.Outcome[Int32, PlatformError] noraise
+pub async fn ChildProcessHandle::is_running(Self) -> @Concurrent.Outcome[Bool, PlatformError] noraise
+pub async fn ChildProcessHandle::kill(Self, signal? : KillSignal) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub fn ChildProcessHandle::make(ChildProcessHandleImpl) -> Self
+pub fn ChildProcessHandle::pid(Self) -> Int32
+pub fn ChildProcessHandle::stderr(Self) -> @Stream.Stream[Bytes, PlatformError]
+pub fn ChildProcessHandle::stdin(Self) -> @Stream.Sink[Unit, Bytes, PlatformError]
+pub fn ChildProcessHandle::stdout(Self) -> @Stream.Stream[Bytes, PlatformError]
+
+pub(all) struct ChildProcessHandleImpl {
+  pid : Int32
+  exit_code : async () -> Int32
+  is_running : async () -> Bool
+  kill : async (KillSignal) -> Unit
+  stdin : () -> @Stream.Sink[Unit, Bytes, PlatformError]
+  stdout : () -> @Stream.Stream[Bytes, PlatformError]
+  stderr : () -> @Stream.Stream[Bytes, PlatformError]
+  all : () -> @Stream.Stream[Bytes, PlatformError]
+}
+
+pub struct ChildProcessSpawner {
+  // private fields
+}
+pub async fn ChildProcessSpawner::bytes(Self, ChildProcess, include_stderr? : Bool) -> @Concurrent.Outcome[Bytes, PlatformError] noraise
+pub async fn ChildProcessSpawner::exit_code(Self, ChildProcess) -> @Concurrent.Outcome[Int32, PlatformError] noraise
+pub fn[E] ChildProcessSpawner::layer(Self) -> @Layer.Layer[E]
+pub fn[E] ChildProcessSpawner::layer_live() -> @Layer.Layer[E]
+pub async fn ChildProcessSpawner::lines(Self, ChildProcess, include_stderr? : Bool) -> @Concurrent.Outcome[Array[String], PlatformError] noraise
+pub fn ChildProcessSpawner::live() -> Self
+pub fn ChildProcessSpawner::make(async (ChildProcess, @Async.AsyncScope) -> @Concurrent.Outcome[ChildProcessHandle, PlatformError]) -> Self
+pub fn ChildProcessSpawner::mock(async (ChildProcess) -> @Concurrent.Outcome[MockProcessOutput, PlatformError]) -> Self
+pub async fn ChildProcessSpawner::spawn(Self, ChildProcess, @Async.AsyncScope) -> @Concurrent.Outcome[ChildProcessHandle, PlatformError] noraise
+pub fn ChildProcessSpawner::stream_lines(Self, ChildProcess, include_stderr? : Bool) -> @Stream.Stream[String, PlatformError]
+pub fn ChildProcessSpawner::stream_string(Self, ChildProcess, include_stderr? : Bool) -> @Stream.Stream[String, PlatformError]
+pub async fn ChildProcessSpawner::string(Self, ChildProcess, include_stderr? : Bool) -> @Concurrent.Outcome[String, PlatformError] noraise
+pub fn ChildProcessSpawner::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandInput {
+  Pipe
+  Inherit
+  Ignore
+  FromBytes(Bytes)
+  FromString(String)
+  FromFile(String)
+}
+
+pub struct CommandLine {
+  format : CommandLineFormat
+}
+pub fn CommandLine::display(ArrayView[CommandLineWord], format? : CommandLineFormat) -> String raise CommandLineError
+pub fn CommandLine::join(ArrayView[String], format? : CommandLineFormat) -> String raise CommandLineError
+pub fn CommandLine::join_words(ArrayView[CommandLineWord], format? : CommandLineFormat) -> String raise CommandLineError
+pub fn CommandLine::make(format? : CommandLineFormat) -> Self
+pub fn CommandLine::parse(StringView) -> Array[String] raise CommandLineError
+pub fn CommandLine::quote(StringView, format? : CommandLineFormat) -> String raise CommandLineError
+pub fn CommandLine::quote_cmd(StringView) -> String raise CommandLineError
+pub fn CommandLine::quote_word(CommandLineWord, format? : CommandLineFormat) -> String raise CommandLineError
+pub fn CommandLine::template(ArrayView[String], ArrayView[CommandLineWord]) -> Array[CommandLineWord] raise CommandLineError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandLineErrorReason {
+  NulCharacter
+  InvalidArgument
+  InvalidEscape
+  UnterminatedQuote
+  UnsupportedSyntax
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandLineFormat {
+  Posix
+  PowerShell
+  Windows
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandLineWord {
+  Plain(String)
+  Secret(@Config.Redacted[String])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandOutput {
+  Pipe
+  Inherit
+  Ignore
+  ToFile(String)
+  AppendFile(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DirectoryEntry {
+  name : String
+  file_type : FileType
+}
+
+pub struct File {
+  // private fields
+}
+pub async fn File::lock(Self, mode? : FileLockMode) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub fn File::make(FileBackend, path? : String, append? : Bool) -> Self
+pub async fn File::read(Self, FixedArray[Byte], position? : Int64) -> @Concurrent.Outcome[Int32, PlatformError] noraise
+pub async fn File::read_alloc(Self, Int32, position? : Int64) -> @Concurrent.Outcome[Bytes?, PlatformError] noraise
+pub fn File::seek(Self, Int64, SeekMode) -> @Concurrent.Outcome[Int64, PlatformError]
+pub async fn File::stat(Self) -> @Concurrent.Outcome[FileInfo, PlatformError] noraise
+pub async fn File::sync(Self) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn File::truncate(Self, length? : Int64) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn File::try_lock(Self, mode? : FileLockMode) -> @Concurrent.Outcome[Bool, PlatformError] noraise
+pub async fn File::unlock(Self) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn[A] File::with_lock(Self, mode? : FileLockMode, async () -> @Concurrent.Outcome[A, PlatformError]) -> @Concurrent.Outcome[A, PlatformError] noraise
+pub fn File::with_lock_ops(Self, FileLockOps) -> Self
+pub async fn File::write(Self, BytesView) -> @Concurrent.Outcome[Int32, PlatformError] noraise
+pub async fn File::write_all(Self, BytesView) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+
+pub(all) struct FileBackend {
+  stat : async () -> FileInfo
+  sync : async () -> Unit
+  read_at : async (Int64, Int32) -> Bytes
+  write_at : async (Int64, Bytes) -> Int32
+  append : async (Bytes) -> Int32
+  truncate : async (Int64) -> Unit
+  close : async () -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FileInfo {
+  file_type : FileType
+  size : Int64
+  mtime : Int64?
+  atime : Int64?
+  birthtime : Int64?
+  mode : Int32?
+  uid : Int32?
+  gid : Int32?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FileLockMode {
+  Shared
+  Exclusive
+}
+pub fn FileLockMode::output(Self, &Logger) -> Unit
+pub fn FileLockMode::to_string(Self) -> String
+pub impl Show for FileLockMode
+
+pub(all) struct FileLockOps {
+  lock : async (FileLockMode) -> Unit
+  try_lock : async (FileLockMode) -> Bool
+  unlock : async () -> Unit
+}
+
+pub struct FileSystem {
+  // private fields
+}
+pub async fn FileSystem::access(Self, String, readable? : Bool, writable? : Bool) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn FileSystem::append(Self, String, BytesView) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn FileSystem::chmod(Self, String, Int32) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn FileSystem::chown(Self, String, Int32, Int32) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn FileSystem::copy(Self, String, String, overwrite? : Bool, preserve_timestamps? : Bool) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn FileSystem::copy_file(Self, String, String) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn FileSystem::exists(Self, String) -> @Concurrent.Outcome[Bool, PlatformError] noraise
+pub fn[E] FileSystem::layer(Self) -> @Layer.Layer[E]
+pub fn[E] FileSystem::layer_live() -> @Layer.Layer[E]
+pub fn[E] FileSystem::layer_memory() -> @Layer.Layer[E]
+pub fn[E] FileSystem::layer_noop() -> @Layer.Layer[E]
+pub async fn FileSystem::link(Self, String, String) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub fn FileSystem::live() -> Self
+pub async fn FileSystem::lstat(Self, String) -> @Concurrent.Outcome[FileInfo, PlatformError] noraise
+pub fn FileSystem::make(FileSystemImpl) -> Self
+pub async fn FileSystem::make_directory(Self, String, recursive? : Bool, mode? : Int32) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub fn FileSystem::make_noop() -> Self
+pub async fn FileSystem::make_temp_directory(Self, directory? : String, prefix? : String) -> @Concurrent.Outcome[String, PlatformError] noraise
+pub async fn FileSystem::make_temp_directory_scoped(Self, @Async.AsyncScope, directory? : String, prefix? : String) -> @Concurrent.Outcome[String, PlatformError] noraise
+pub async fn FileSystem::make_temp_file(Self, directory? : String, prefix? : String, suffix? : String) -> @Concurrent.Outcome[String, PlatformError] noraise
+pub async fn FileSystem::make_temp_file_scoped(Self, @Async.AsyncScope, directory? : String, prefix? : String, suffix? : String) -> @Concurrent.Outcome[String, PlatformError] noraise
+pub fn FileSystem::memory() -> Self
+pub fn FileSystem::noop_impl() -> FileSystemImpl
+pub async fn FileSystem::open(Self, String, @Async.AsyncScope, flag? : OpenFlag, mode? : Int32, no_follow? : Bool) -> @Concurrent.Outcome[File, PlatformError] noraise
+pub async fn FileSystem::read_directory(Self, String, recursive? : Bool) -> @Concurrent.Outcome[Array[String], PlatformError] noraise
+pub async fn FileSystem::read_directory_entries(Self, String) -> @Concurrent.Outcome[Array[DirectoryEntry], PlatformError] noraise
+pub async fn FileSystem::read_file(Self, String) -> @Concurrent.Outcome[Bytes, PlatformError] noraise
+pub async fn FileSystem::read_file_string(Self, String) -> @Concurrent.Outcome[String, PlatformError] noraise
+pub async fn FileSystem::read_link(Self, String) -> @Concurrent.Outcome[String, PlatformError] noraise
+pub async fn FileSystem::real_path(Self, String) -> @Concurrent.Outcome[String, PlatformError] noraise
+pub async fn FileSystem::remove(Self, String, recursive? : Bool, force? : Bool) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn FileSystem::rename(Self, String, String) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub fn FileSystem::sink(Self, String, flag? : OpenFlag, mode? : Int32) -> @Stream.Sink[Unit, Bytes, PlatformError]
+pub async fn FileSystem::stat(Self, String) -> @Concurrent.Outcome[FileInfo, PlatformError] noraise
+pub fn FileSystem::stream(Self, String, chunk_size? : Int32, offset? : Int64, bytes_to_read? : Int64) -> @Stream.Stream[Bytes, PlatformError]
+pub async fn FileSystem::symlink(Self, String, String) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub fn FileSystem::tag() -> @Layer.ServiceTag[Self]
+pub async fn FileSystem::truncate(Self, String, length? : Int64) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn FileSystem::utimes(Self, String, Int64, Int64) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub fn FileSystem::watch(Self, String, recursive? : Bool) -> @Stream.Stream[WatchEvent, PlatformError]
+pub async fn FileSystem::write_file(Self, String, BytesView, flag? : OpenFlag, mode? : Int32) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn FileSystem::write_file_string(Self, String, StringView, flag? : OpenFlag, mode? : Int32) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+
+pub(all) struct FileSystemImpl {
+  access : async (String, Bool, Bool) -> Unit
+  chmod : async (String, Int32) -> Unit
+  chown : async (String, Int32, Int32) -> Unit
+  copy_file : async (String, String) -> Unit
+  link : async (String, String) -> Unit
+  lstat : async (String) -> FileInfo
+  make_directory : async (String, Bool, Int32?) -> Unit
+  make_temp_directory : async (String?, String) -> String
+  open : async (String, OpenFlag, Int32?) -> File
+  read_directory_entries : async (String) -> Array[DirectoryEntry]
+  read_file : async (String) -> Bytes
+  read_link : async (String) -> String
+  real_path : async (String) -> String
+  remove : async (String, Bool, Bool) -> Unit
+  rename : async (String, String) -> Unit
+  stat : async (String) -> FileInfo
+  symlink : async (String, String) -> Unit
+  truncate : async (String, Int64) -> Unit
+  utimes : async (String, Int64, Int64) -> Unit
+  watch : (String, Bool) -> @Stream.Stream[WatchEvent, PlatformError]
+  write_file : async (String, Bytes, OpenFlag, Int32?) -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FileType {
+  File
+  Directory
+  SymbolicLink
+  BlockDevice
+  CharacterDevice
+  FIFO
+  Socket
+  Unknown
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostPlatform {
+  Linux
+  MacOS
+  Windows
+}
+pub fn HostPlatform::current() -> Self
+pub fn HostPlatform::from_name(StringView) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum KillSignal {
+  SigTerm
+  SigKill
+  SigInt
+  SigHup
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MockProcessOutput {
+  exit_code : Int32
+  stdout : Bytes
+  stderr : Bytes
+  pid : Int32
+}
+pub fn MockProcessOutput::text(stdout? : String, stderr? : String, exit_code? : Int32, pid? : Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OpenFlag {
+  R
+  RPlus
+  W
+  WX
+  WPlus
+  WXPlus
+  A
+  AX
+  APlus
+  AXPlus
+}
+pub fn OpenFlag::as_str(Self) -> String
+pub fn OpenFlag::parse(StringView) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ParsedPath {
+  root : String
+  dir : String
+  base : String
+  ext : String
+  name : String
+}
+
+pub struct Path {
+  // private fields
+}
+pub fn Path::basename(Self, StringView, suffix? : String) -> String
+pub fn Path::dirname(Self, StringView) -> String
+pub fn Path::extname(Self, StringView) -> String
+pub fn Path::format(Self, ParsedPath) -> String
+pub fn Path::from_file_url(Self, StringView) -> String raise PlatformError
+pub fn Path::is_absolute(Self, StringView) -> Bool
+pub fn Path::join(Self, ArrayView[String]) -> String
+pub fn[E] Path::layer(Self) -> @Layer.Layer[E]
+pub fn[E] Path::layer_posix() -> @Layer.Layer[E]
+pub fn Path::normalize(Self, StringView) -> String
+pub fn Path::parse(Self, StringView) -> ParsedPath
+pub fn Path::posix(cwd? : () -> String) -> Self
+pub fn Path::relative(Self, String, String) -> String
+pub fn Path::resolve(Self, ArrayView[String]) -> String
+pub fn Path::resolve_within(Self, String, String) -> String?
+pub fn Path::sep(Self) -> String
+pub fn Path::tag() -> @Layer.ServiceTag[Self]
+pub fn Path::to_file_url(Self, String) -> String
+pub fn Path::to_namespaced_path(Self, String) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PipeFrom {
+  Stdout
+  Stderr
+  All
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PipeOptions {
+  from : PipeFrom
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ProcessSignal {
+  SigInt
+  SigTerm
+  SigHup
+  SigBreak
+}
+
+pub struct Runtime {
+  // private fields
+}
+pub fn[A, E] Runtime::default_exit_code(@Concurrent.Exit[A, E], error_exit_code? : (E) -> Int32, interrupt_exit_code? : Int32) -> Int32
+pub fn[A, E] Runtime::default_teardown(@Concurrent.Exit[A, E], (Int32) -> Unit, error_exit_code? : (E) -> Int32, interrupt_exit_code? : Int32) -> Unit
+pub fn Runtime::error_exit_code() -> String
+pub fn Runtime::error_reported() -> String
+pub fn[A, E] Runtime::get_error_reported(@Concurrent.Exit[A, E], error_reported? : (E) -> Bool) -> Bool
+pub fn Runtime::install_cancellation_signals(signals? : ArrayView[ProcessSignal]) -> Unit
+pub fn Runtime::make_run_main((Int32) -> Unit, install_signals? : Bool) -> Self
+pub fn[E] Runtime::report_cause(@Async.Env, @Concurrent.Cause[E], render_error? : (E) -> String) -> Unit
+pub async fn[A, E] Runtime::run(Self, async (@Async.Env, @Async.AsyncScope) -> @Concurrent.Exit[A, E], env? : @Async.Env, disable_error_reporting? : Bool, cleanup_timeout_ms? : Int32, render_error? : (E) -> String, error_exit_code? : (E) -> Int32, interrupt_exit_code? : Int32, teardown? : (@Concurrent.Exit[A, E], (Int32) -> Unit) -> Unit) -> Unit noraise
+pub async fn[A, E] Runtime::run_main(async (@Async.Env, @Async.AsyncScope) -> @Concurrent.Exit[A, E], env? : @Async.Env, disable_error_reporting? : Bool, install_signals? : Bool, cleanup_timeout_ms? : Int32, render_error? : (E) -> String, error_exit_code? : (E) -> Int32, interrupt_exit_code? : Int32, teardown? : (@Concurrent.Exit[A, E], (Int32) -> Unit) -> Unit, on_exit? : (Int32) -> Unit) -> Unit noraise
+pub async fn[A, E] Runtime::run_main_with_code(async (@Async.Env, @Async.AsyncScope) -> @Concurrent.Exit[A, E], env? : @Async.Env, disable_error_reporting? : Bool, install_signals? : Bool, cleanup_timeout_ms? : Int32, render_error? : (E) -> String, error_exit_code? : (E) -> Int32, interrupt_exit_code? : Int32, teardown? : (@Concurrent.Exit[A, E], (Int32) -> Unit) -> Unit) -> (@Concurrent.Exit[A, E], Int32) noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SeekMode {
+  Start
+  Current
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StandardCommand {
+  program : String
+  arguments : Array[String]
+  cwd : String?
+  env : Map[String, String]
+  extend_env : Bool
+  stdin : CommandInput
+  stdout : CommandOutput
+  stderr : CommandOutput
+  shell : Bool
+}
+
+pub struct Stdio {
+  // private fields
+}
+pub async fn Stdio::args(Self) -> @Concurrent.Outcome[Array[String], PlatformError] noraise
+pub fn[E] Stdio::layer(Self) -> @Layer.Layer[E]
+pub fn[E] Stdio::layer_live() -> @Layer.Layer[E]
+pub fn[E] Stdio::layer_test(args? : ArrayView[String], stdin_chunks? : ArrayView[Bytes], stdin_is_terminal? : Bool, stdout_is_terminal? : Bool, stderr_is_terminal? : Bool) -> @Layer.Layer[E]
+pub fn Stdio::live() -> Self
+pub fn Stdio::make(StdioImpl) -> Self
+pub fn Stdio::memory(args? : ArrayView[String], stdin_chunks? : ArrayView[Bytes], stdin_is_terminal? : Bool, stdout_is_terminal? : Bool, stderr_is_terminal? : Bool) -> (Self, StdioMemoryHandle)
+pub fn Stdio::stderr(Self) -> @Stream.Sink[Unit, Bytes, PlatformError]
+pub async fn Stdio::stderr_is_terminal(Self) -> @Concurrent.Outcome[Bool, PlatformError] noraise
+pub fn Stdio::stderr_string(Self) -> @Stream.Sink[Unit, String, PlatformError]
+pub fn Stdio::stdin(Self) -> @Stream.Stream[Bytes, PlatformError]
+pub async fn Stdio::stdin_is_terminal(Self) -> @Concurrent.Outcome[Bool, PlatformError] noraise
+pub fn Stdio::stdin_lines(Self) -> @Stream.Stream[String, PlatformError]
+pub fn Stdio::stdin_string(Self) -> @Stream.Stream[String, PlatformError]
+pub fn Stdio::stdout(Self) -> @Stream.Sink[Unit, Bytes, PlatformError]
+pub async fn Stdio::stdout_is_terminal(Self) -> @Concurrent.Outcome[Bool, PlatformError] noraise
+pub fn Stdio::stdout_string(Self) -> @Stream.Sink[Unit, String, PlatformError]
+pub fn Stdio::tag() -> @Layer.ServiceTag[Self]
+pub async fn Stdio::write_stderr(Self, StringView) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub async fn Stdio::write_stdout(Self, StringView) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+
+pub(all) struct StdioImpl {
+  args : async () -> Array[String]
+  stdin_is_terminal : async () -> Bool
+  stdout_is_terminal : async () -> Bool
+  stderr_is_terminal : async () -> Bool
+  stdin : () -> @Stream.Stream[Bytes, PlatformError]
+  stdout : () -> @Stream.Sink[Unit, Bytes, PlatformError]
+  stderr : () -> @Stream.Sink[Unit, Bytes, PlatformError]
+}
+
+pub struct StdioMemoryHandle {
+  // private fields
+}
+pub fn StdioMemoryHandle::clear(Self) -> Unit
+pub fn StdioMemoryHandle::stderr_bytes(Self) -> Bytes
+pub fn StdioMemoryHandle::stderr_string(Self) -> String
+pub fn StdioMemoryHandle::stdout_bytes(Self) -> Bytes
+pub fn StdioMemoryHandle::stdout_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SystemErrorKind {
+  AlreadyExists
+  BadResource
+  Busy
+  InvalidData
+  NotFound
+  PermissionDenied
+  TimedOut
+  UnexpectedEof
+  Unknown
+  WouldBlock
+  WriteZero
+  Unsupported
+}
+pub fn SystemErrorKind::output(Self, &Logger) -> Unit
+pub fn SystemErrorKind::to_string(Self) -> String
+pub impl Show for SystemErrorKind
+
+pub struct Terminal {
+  // private fields
+}
+pub async fn Terminal::columns(Self) -> @Concurrent.Outcome[Int32, PlatformError] noraise
+pub async fn Terminal::display(Self, StringView) -> @Concurrent.Outcome[Unit, PlatformError] noraise
+pub fn Terminal::from_stdio(Stdio, columns? : Int32, rows? : Int32) -> Self
+pub fn[E] Terminal::layer(Self) -> @Layer.Layer[E]
+pub fn[E] Terminal::layer_live() -> @Layer.Layer[E]
+pub fn Terminal::live() -> Self
+pub fn Terminal::make(TerminalImpl) -> Self
+pub fn Terminal::memory(lines? : ArrayView[String], inputs? : ArrayView[UserInput], columns? : Int32, rows? : Int32) -> (Self, TerminalMemoryHandle)
+pub async fn Terminal::read_input(Self, @Async.AsyncScope) -> @Concurrent.Outcome[@State.Dequeue[UserInput, Unit], PlatformError] noraise
+pub async fn Terminal::read_line(Self) -> @Concurrent.Outcome[String, QuitError] noraise
+pub async fn Terminal::rows(Self) -> @Concurrent.Outcome[Int32, PlatformError] noraise
+pub async fn Terminal::size(Self, @Async.AsyncScope) -> @Concurrent.Outcome[@State.Dequeue[TerminalSize, Unit], PlatformError] noraise
+pub fn Terminal::tag() -> @Layer.ServiceTag[Self]
+
+pub(all) struct TerminalImpl {
+  columns : async () -> Int32
+  rows : async () -> Int32
+  size : async (@Async.AsyncScope) -> @State.Dequeue[TerminalSize, Unit]
+  read_input : async (@Async.AsyncScope) -> @State.Dequeue[UserInput, Unit]
+  read_line : async () -> Result[String, QuitError]
+  display : async (String) -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TerminalKey {
+  name : String
+  ctrl : Bool
+  meta : Bool
+  shift : Bool
+}
+
+pub struct TerminalMemoryHandle {
+  // private fields
+}
+pub fn TerminalMemoryHandle::clear(Self) -> Unit
+pub fn TerminalMemoryHandle::displayed(Self) -> Array[String]
+pub fn TerminalMemoryHandle::output(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TerminalSize {
+  columns : Int32
+  rows : Int32
+}
+
+pub struct UserDirectories {
+  // private fields
+}
+pub fn UserDirectories::cache(Self, StringView) -> String raise PlatformError
+pub fn UserDirectories::config(Self, StringView) -> String raise PlatformError
+pub fn UserDirectories::data(Self, StringView) -> String raise PlatformError
+pub fn UserDirectories::from_platform(StringView, env? : Map[String, String]) -> Self raise PlatformError
+pub fn UserDirectories::home(Self) -> String raise PlatformError
+pub fn[E] UserDirectories::layer(Self) -> @Layer.Layer[E]
+pub fn[E] UserDirectories::layer_live() -> @Layer.Layer[E]
+pub fn[E] UserDirectories::layer_platform(HostPlatform) -> @Layer.Layer[E]
+pub fn UserDirectories::make(platform? : HostPlatform, env? : Map[String, String]) -> Self
+pub fn UserDirectories::state(Self, StringView) -> String raise PlatformError
+pub fn UserDirectories::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UserInput {
+  input : String?
+  key : TerminalKey
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WatchEvent {
+  Create(String)
+  Update(String)
+  Remove(String)
+}
+
+// Type aliases
+
+// Traits

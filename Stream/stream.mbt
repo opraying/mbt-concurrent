@@ -299,6 +299,8 @@ pub fn[A, E] Stream::die(
 ///|
 /// Construct a chunked `Stream[A, E]` from an `ArrayView[A]` snapshot, emitting
 /// contiguous slices of size `chunk_size` (clamped to `>= 1`).
+#alias(from_array)
+#alias(make)
 pub fn[A, E] Stream::from_view(
   items : ArrayView[A],
   chunk_size~ : Int32 = 4096,

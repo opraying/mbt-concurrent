@@ -1,0 +1,28 @@
+// Effect-v4-aligned OpenTelemetry (OTLP/HTTP) exporters and Prometheus exposition:
+// OtlpResource, OtlpSerialization, OtlpExporter, OtlpLogger, OtlpMetrics, OtlpTracer, Otlp, and PrometheusMetrics.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/compress/gzip",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Schedule",
+}
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+    "moonbitlang/core/compress/gzip",
+  ],
+  targets: { "otlp_live_test.mbt": [ "native" ] },
+)

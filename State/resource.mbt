@@ -107,6 +107,7 @@ pub async fn[A, E] Resource::manual(
 /// `group` driven by `schedule` and `clock` (default `@Async.AsyncClock::live()`).
 /// Closing `scope` (or calling `close()`) stops and awaits the background refresh fiber
 /// BEFORE tearing down the active resource generation.
+#alias(auto)
 pub async fn[A, E, Out] Resource::auto_refresh(
   group : @async.TaskGroup,
   scope : @Async.AsyncScope,

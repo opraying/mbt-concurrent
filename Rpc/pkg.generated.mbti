@@ -1,0 +1,574 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Rpc"
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror RpcClientError {
+  HttpError(@Http.HttpClientError)
+  Defect(message~ : String, cause~ : String)
+  ProtocolError(message~ : String)
+  DecodeError(message~ : String)
+  EncodeError(message~ : String)
+  Disconnected(message~ : String)
+}
+pub fn RpcClientError::decode(String) -> Self
+pub fn RpcClientError::defect(String, cause? : String) -> Self
+pub fn RpcClientError::disconnected(String) -> Self
+pub fn RpcClientError::encode(String) -> Self
+pub fn RpcClientError::http(@Http.HttpClientError) -> Self
+pub fn RpcClientError::message(Self) -> String
+pub fn RpcClientError::output(Self, &Logger) -> Unit
+pub fn RpcClientError::protocol(String) -> Self
+pub impl Show for RpcClientError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror RpcSerializationError {
+  MaxBufferSizeExceeded(max_buffer_size~ : Int32)
+  NdjsonDecodeError(message~ : String)
+  JsonDecodeError(message~ : String)
+}
+pub fn RpcSerializationError::message(Self) -> String
+pub fn RpcSerializationError::output(Self, &Logger) -> Unit
+pub impl Show for RpcSerializationError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum CauseEntryEncoded {
+  Fail(@json.Json)
+  Die(@json.Json)
+  Interrupt(Int64?)
+}
+pub fn CauseEntryEncoded::from_json(@json.Json) -> Result[Self, String]
+pub fn CauseEntryEncoded::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ExitEncoded {
+  Success(@json.Json)
+  Failure(Array[CauseEntryEncoded])
+}
+pub fn ExitEncoded::from_cause(@Concurrent.Cause[@json.Json]) -> Self
+pub fn ExitEncoded::from_json(@json.Json) -> Result[Self, String]
+pub fn ExitEncoded::from_outcome(@Concurrent.Outcome[@json.Json, @json.Json]) -> Self
+pub fn ExitEncoded::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FromClient {
+  Request(RpcRequestEnvelope)
+  Ack(request_id~ : RequestId)
+  Interrupt(request_id~ : RequestId)
+  ClientChunk(request_id~ : RequestId, values~ : Array[@json.Json])
+  ClientEnd(request_id~ : RequestId)
+  Eof
+  Ping
+}
+pub fn FromClient::from_json(@json.Json) -> Result[Self, String]
+pub fn FromClient::output(Self, &Logger) -> Unit
+pub fn FromClient::to_json(Self) -> @json.Json
+pub impl Show for FromClient
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FromServer {
+  Exit(request_id~ : RequestId, exit~ : ExitEncoded)
+  Chunk(request_id~ : RequestId, values~ : Array[@json.Json])
+  Defect(@json.Json)
+  Pong
+  ClientProtocolError(error~ : RpcClientError, request_ids~ : Array[RequestId]?)
+}
+pub fn FromServer::from_json(@json.Json) -> Result[Self, String]
+pub fn FromServer::is_terminal_response(Self) -> Bool
+pub fn FromServer::output(Self, &Logger) -> Unit
+pub fn FromServer::to_json(Self) -> @json.Json
+pub impl Show for FromServer
+
+pub(all) struct OpenRpc {
+}
+pub fn OpenRpc::annotations(summary? : String, description? : String, tags? : ArrayView[OpenRpcTag], examples? : ArrayView[OpenRpcExamplePairing], deprecated? : Bool, external_docs? : OpenRpcExternalDocs, errors? : ArrayView[OpenRpcError]) -> @Layer.Context
+pub fn OpenRpc::deprecated_tag() -> @Layer.ServiceTag[Bool]
+pub fn OpenRpc::description_tag() -> @Layer.ServiceTag[String]
+pub fn OpenRpc::errors_tag() -> @Layer.ServiceTag[Array[OpenRpcError]]
+pub fn OpenRpc::examples_tag() -> @Layer.ServiceTag[Array[OpenRpcExamplePairing]]
+pub fn OpenRpc::external_docs_tag() -> @Layer.ServiceTag[OpenRpcExternalDocs]
+#alias(from_rpc_group)
+pub fn OpenRpc::from_group(RpcGroup, info~ : OpenRpcInfo, servers? : ArrayView[OpenRpcServer]) -> OpenRpcSpec
+pub fn OpenRpc::summary_tag() -> @Layer.ServiceTag[String]
+pub fn OpenRpc::tags_tag() -> @Layer.ServiceTag[Array[OpenRpcTag]]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcContact {
+  name : String?
+  url : String?
+  email : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcContentDescriptor {
+  name : String
+  schema : @json.Json
+  required : Bool?
+  summary : String?
+  description : String?
+  deprecated : Bool?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcEffectStream {
+  encoding : String
+  item_schema : @json.Json
+  chunk_schema : @json.Json
+  error_schema : @json.Json
+  cause_schema : @json.Json
+  ack_method : String
+  interrupt_method : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcError {
+  code : Int32
+  message : String
+  data : @json.Json?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcExample {
+  name : String
+  value : @json.Json
+  summary : String?
+  description : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcExamplePairing {
+  name : String
+  params : Array[OpenRpcExample]
+  result : OpenRpcExample
+  summary : String?
+  description : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcExternalDocs {
+  url : String
+  description : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcInfo {
+  title : String
+  version : String
+  description : String?
+  terms_of_service : String?
+  contact : OpenRpcContact?
+  license : OpenRpcLicense?
+}
+pub fn OpenRpcInfo::make(title~ : String, version~ : String, description? : String, terms_of_service? : String, contact? : OpenRpcContact, license? : OpenRpcLicense) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcLicense {
+  name : String
+  url : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcMethod {
+  name : String
+  param_structure : String
+  params : Array[OpenRpcContentDescriptor]
+  result : OpenRpcContentDescriptor
+  summary : String?
+  description : String?
+  tags : Array[OpenRpcTag]?
+  examples : Array[OpenRpcExamplePairing]?
+  deprecated : Bool?
+  external_docs : OpenRpcExternalDocs?
+  errors : Array[OpenRpcError]?
+  x_effect_params_schema : @json.Json?
+  x_effect_stream : OpenRpcEffectStream?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcServer {
+  name : String
+  url : String
+  summary : String?
+  description : String?
+}
+pub fn OpenRpcServer::make(name~ : String, url~ : String, summary? : String, description? : String) -> Self
+
+#derive(Eq)
+pub(all) struct OpenRpcSpec {
+  openrpc : String
+  info : OpenRpcInfo
+  servers : Array[OpenRpcServer]?
+  methods : Array[OpenRpcMethod]
+  components_schemas : Map[String, @json.Json]
+}
+pub fn OpenRpcSpec::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenRpcTag {
+  name : String
+  summary : String?
+  description : String?
+  external_docs : OpenRpcExternalDocs?
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum RequestId {
+  Numeric(Int64)
+  Text(String)
+}
+pub fn RequestId::from_int64(Int64) -> Self
+pub fn RequestId::from_json(@json.Json) -> Result[Self, String]
+pub fn RequestId::from_string(String) -> Self
+pub fn RequestId::output(Self, &Logger) -> Unit
+pub fn RequestId::to_json(Self) -> @json.Json
+pub fn RequestId::to_string(Self) -> String
+pub impl Show for RequestId
+
+pub struct Rpc[Req, Res, Err] {
+  tag : String
+  payload_schema : @Schema.Schema[Req]
+  success_schema : @Schema.Schema[Res]
+  error_schema : @Schema.Schema[Err]
+  defect_schema : @Schema.Schema[@Concurrent.Defect]?
+  is_stream : Bool
+  middlewares : Array[RpcMiddleware]
+  annotations : @Layer.Context
+}
+pub fn[Req, Res, Err, S] Rpc::annotate(Self[Req, Res, Err], @Layer.ServiceTag[S], S) -> Self[Req, Res, Err]
+pub fn[Req, Res, Err] Rpc::annotate_merge(Self[Req, Res, Err], @Layer.Context) -> Self[Req, Res, Err]
+pub fn[Req, Res, Err] Rpc::custom(String, payload~ : @Schema.Schema[Req], result~ : RpcResultSchema[Res, Err], defect? : @Schema.Schema[@Concurrent.Defect]) -> Self[Req, Res, Err]
+pub fn[Req, Res, Err] Rpc::exit_schema(Self[Req, Res, Err]) -> @Schema.Schema[@Concurrent.Exit[Res, Err]]
+pub fn[A] Rpc::fork(A) -> RpcWrapper[A]
+pub fn[Req, Res, Err] Rpc::from_stream_schema(String, payload~ : @Schema.Schema[Req], stream~ : StreamSchema[Res, Err], defect? : @Schema.Schema[@Concurrent.Defect]) -> Self[Req, Res, Err]
+pub fn[Req, Res, Err] Rpc::is_streaming(Self[Req, Res, Err]) -> Bool
+pub fn[A] Rpc::is_wrapper(RpcWrapper[A]) -> Bool
+pub fn[Req, Res, Err] Rpc::make(String, payload~ : @Schema.Schema[Req], success~ : @Schema.Schema[Res], error~ : @Schema.Schema[Err], defect? : @Schema.Schema[@Concurrent.Defect]) -> Self[Req, Res, Err]
+pub fn[Req, Res, Err] Rpc::make_stream(String, payload~ : @Schema.Schema[Req], success~ : @Schema.Schema[Res], error~ : @Schema.Schema[Err], defect? : @Schema.Schema[@Concurrent.Defect]) -> Self[Req, Res, Err]
+pub fn[Req, Res, Err] Rpc::middleware(Self[Req, Res, Err], RpcMiddleware) -> Self[Req, Res, Err]
+pub fn[Req, Res, Err] Rpc::prefix(Self[Req, Res, Err], String) -> Self[Req, Res, Err]
+pub fn[Req, Res, Err] Rpc::to_def(Self[Req, Res, Err]) -> RpcDef
+pub fn[A] Rpc::uninterruptible(A) -> RpcWrapper[A]
+pub fn[A] Rpc::unwrap(RpcWrapper[A]) -> A
+pub fn[Req, Res, Err] Rpc::with_defect_schema(Self[Req, Res, Err], @Schema.Schema[@Concurrent.Defect]) -> Self[Req, Res, Err]
+pub fn[A] Rpc::wrap(A, fork? : Bool, uninterruptible? : Bool) -> RpcWrapper[A]
+pub fn[A, B] Rpc::wrap_map(RpcWrapper[A], (A) -> B) -> RpcWrapper[B]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RpcCallError[E] {
+  RpcError(E)
+  MiddlewareError(middleware~ : String, error~ : @json.Json)
+  ClientError(RpcClientError)
+}
+pub fn[E] RpcCallError::as_client_error(Self[E]) -> RpcClientError?
+pub fn[E] RpcCallError::as_middleware_error(Self[E]) -> (String, @json.Json)?
+pub fn[E] RpcCallError::as_rpc_error(Self[E]) -> E?
+pub fn[E, M] RpcCallError::decode_middleware_error(Self[E], @Schema.Schema[M]) -> Result[M, String]?
+pub fn[E] RpcCallError::is_client_error(Self[E]) -> Bool
+pub fn[E] RpcCallError::is_middleware_error(Self[E]) -> Bool
+pub fn[E] RpcCallError::is_rpc_error(Self[E]) -> Bool
+pub fn[E, E2] RpcCallError::map_rpc_error(Self[E], (E) -> E2) -> Self[E2]
+pub fn[E : @debug.Debug] RpcCallError::output(Self[E], &Logger) -> Unit
+pub impl[E : @debug.Debug] Show for RpcCallError[E]
+
+pub struct RpcClient {
+  protocol : RpcClientProtocol
+  headers : @Http.Headers
+  middlewares : Array[RpcMiddlewareClient]
+  tracer : @Observe.Tracer?
+  parent_span : @Observe.Span?
+  span_prefix : String
+  disable_tracing : Bool
+  // private fields
+}
+pub async fn[Req, Res, Err] RpcClient::call(Self, Rpc[Req, Res, Err], Req, headers? : @Http.Headers, discard? : Bool) -> @Concurrent.Outcome[Res, RpcCallError[Err]] noraise
+pub async fn[Req, Res, Err, StreamErr] RpcClient::call_client_stream(Self, Rpc[Req, Res, Err], @Stream.Stream[Req, StreamErr], headers? : @Http.Headers) -> @Concurrent.Outcome[Res, RpcCallError[Err]] noraise
+pub fn[Req, Res, Err] RpcClient::call_stream(Self, Rpc[Req, Res, Err], Req, headers? : @Http.Headers) -> @Stream.Stream[Res, RpcCallError[Err]]
+pub async fn RpcClient::close(Self) -> Unit noraise
+pub fn RpcClient::is_closed(Self) -> Bool
+pub fn[E] RpcClient::layer(headers? : @Http.Headers, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool) -> @Layer.Layer[E]
+pub fn[E] RpcClient::layer_protocol_http(url~ : String, http_client? : @Http.HttpClient, serialization? : RpcSerialization, batch_window_ms? : Int32, batch_max_size? : Int32) -> @Layer.Layer[E]
+pub fn[E] RpcClient::layer_protocol_socket(@async.TaskGroup, socket? : @Net.Socket, serialization? : RpcSerialization, supports_ack? : Bool, supports_span_propagation? : Bool) -> @Layer.Layer[E]
+pub fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> Self
+pub fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)
+pub fn RpcClient::make_protocol_http(url~ : String, http_client~ : @Http.HttpClient, serialization? : RpcSerialization, batch_window_ms? : Int32, batch_max_size? : Int32) -> RpcClientProtocol
+pub fn RpcClient::make_protocol_socket(socket~ : @Net.Socket, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, supports_span_propagation? : Bool) -> RpcClientProtocol
+pub async fn RpcClient::ping(Self) -> @Concurrent.Outcome[Unit, RpcClientError] noraise
+pub fn RpcClient::tag() -> @Layer.ServiceTag[Self]
+pub fn RpcClient::with_headers(Self, @Http.Headers) -> Self
+pub fn RpcClient::with_middleware(Self, RpcMiddlewareClient) -> Self
+pub fn RpcClient::with_tracer(Self, @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String) -> Self
+
+pub struct RpcClientProtocol {
+  supports_ack : Bool
+  supports_span_propagation : Bool
+  // private fields
+}
+pub fn RpcClientProtocol::close(Self, reason? : String) -> Unit
+pub fn RpcClientProtocol::is_closed(Self) -> Bool
+pub fn RpcClientProtocol::make_duplex(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, supports_span_propagation? : Bool) -> Self
+pub fn RpcClientProtocol::tag() -> @Layer.ServiceTag[Self]
+pub fn RpcClientProtocol::write(Self, FromServer) -> Unit
+
+pub struct RpcDef {
+  tag : String
+  is_stream : Bool
+  payload_json_schema : () -> @Schema.JsonSchemaDocument
+  success_json_schema : () -> @Schema.JsonSchemaDocument
+  error_json_schema : () -> @Schema.JsonSchemaDocument
+  middlewares : Array[RpcMiddleware]
+  annotations : @Layer.Context
+}
+pub fn[S] RpcDef::annotate(Self, @Layer.ServiceTag[S], S) -> Self
+pub fn RpcDef::annotate_merge(Self, @Layer.Context) -> Self
+pub fn RpcDef::middleware(Self, RpcMiddleware) -> Self
+pub fn RpcDef::prefix(Self, String) -> Self
+
+pub struct RpcGroup {
+  annotations : @Layer.Context
+  middlewares : Array[RpcMiddleware]
+  // private fields
+}
+pub fn[Req, Res, Err] RpcGroup::add(Self, Rpc[Req, Res, Err]) -> Self
+pub fn RpcGroup::add_def(Self, RpcDef) -> Self
+pub fn[S] RpcGroup::annotate(Self, @Layer.ServiceTag[S], S) -> Self
+pub fn RpcGroup::annotate_merge(Self, @Layer.Context) -> Self
+pub fn[S] RpcGroup::annotate_rpcs(Self, @Layer.ServiceTag[S], S) -> Self
+pub fn RpcGroup::annotate_rpcs_merge(Self, @Layer.Context) -> Self
+pub fn RpcGroup::defs(Self) -> Array[RpcDef]
+pub fn RpcGroup::empty() -> Self
+pub fn RpcGroup::get(Self, String) -> RpcDef?
+pub fn RpcGroup::has(Self, String) -> Bool
+pub fn RpcGroup::make(ArrayView[RpcDef]) -> Self
+pub fn RpcGroup::merge(Self, Self) -> Self
+pub fn RpcGroup::merge_all(ArrayView[Self]) -> Self
+pub fn RpcGroup::middleware(Self, RpcMiddleware) -> Self
+pub fn RpcGroup::omit(Self, ArrayView[String]) -> Self
+pub fn RpcGroup::prefix(Self, String) -> Self
+pub fn RpcGroup::size(Self) -> Int32
+pub fn RpcGroup::tags(Self) -> Array[String]
+
+pub struct RpcHandlers {
+  // private fields
+}
+pub fn RpcHandlers::empty() -> Self
+pub fn[Req, Res, Err] RpcHandlers::handle(Self, Rpc[Req, Res, Err], async (Req, RpcServerContext) -> @Concurrent.Outcome[Res, Err], fork? : Bool, uninterruptible? : Bool) -> Self
+pub fn[Req, Res, Err] RpcHandlers::handle_client_stream(Self, Rpc[Req, Res, Err], async (@Stream.Stream[Req, RpcClientError], RpcServerContext) -> @Concurrent.Outcome[Res, Err], uninterruptible? : Bool) -> Self
+pub fn[Req, Res, Err] RpcHandlers::handle_stream(Self, Rpc[Req, Res, Err], async (Req, RpcServerContext) -> @Stream.Stream[Res, Err], uninterruptible? : Bool) -> Self
+pub fn[Req, Res, Err] RpcHandlers::handle_wrapped(Self, Rpc[Req, Res, Err], (Req, RpcServerContext) -> RpcWrapper[async () -> @Concurrent.Outcome[Res, Err]]) -> Self
+pub fn RpcHandlers::has(Self, String) -> Bool
+pub fn[E] RpcHandlers::layer(Self) -> @Layer.Layer[E]
+pub fn RpcHandlers::merge(Self, Self) -> Self
+pub fn RpcHandlers::middleware(Self, RpcMiddleware) -> Self
+pub fn RpcHandlers::prefix(Self, String) -> Self
+pub fn RpcHandlers::size(Self) -> Int32
+pub fn RpcHandlers::tag() -> @Layer.ServiceTag[Self]
+
+pub(all) struct RpcMessage {
+}
+pub fn RpcMessage::const_eof() -> FromClient
+pub fn RpcMessage::const_ping() -> FromClient
+pub fn RpcMessage::const_pong() -> FromServer
+pub fn RpcMessage::is_terminal_response(FromServer) -> Bool
+pub fn RpcMessage::response_defect(@json.Json) -> FromServer
+pub fn RpcMessage::response_exit_die(RequestId, @json.Json) -> FromServer
+
+pub struct RpcMiddleware {
+  name : String
+  // private fields
+}
+pub async fn RpcMiddleware::apply_stream(Self, RpcServerContext, async (RpcServerContext) -> @Stream.Stream[@json.Json, @json.Json]) -> @Stream.Stream[@json.Json, @json.Json]
+pub async fn RpcMiddleware::apply_unary(Self, RpcServerContext, async (RpcServerContext) -> @Concurrent.Outcome[@json.Json, @json.Json] noraise) -> @Concurrent.Outcome[@json.Json, @json.Json] noraise
+pub fn RpcMiddleware::before(name~ : String, on_request~ : async (RpcServerContext) -> @Concurrent.Outcome[RpcServerContext, @json.Json], error_json_schema? : () -> @Schema.JsonSchemaDocument, error_decoder? : (@json.Json) -> Result[@json.Json, String]) -> Self
+pub fn RpcMiddleware::compose(Self, Self) -> Self
+pub fn[E] RpcMiddleware::layer_client(RpcMiddlewareClient) -> @Layer.Layer[E]
+pub fn RpcMiddleware::make(name~ : String, wrap~ : async (RpcServerContext, async (RpcServerContext) -> @Concurrent.Outcome[@json.Json, @json.Json] noraise) -> @Concurrent.Outcome[@json.Json, @json.Json] noraise, wrap_stream? : async (RpcServerContext, async (RpcServerContext) -> @Stream.Stream[@json.Json, @json.Json]) -> @Stream.Stream[@json.Json, @json.Json], error_json_schema? : () -> @Schema.JsonSchemaDocument, error_decoder? : (@json.Json) -> Result[@json.Json, String]) -> Self
+pub fn[S, E] RpcMiddleware::provide_service(name~ : String, tag~ : @Layer.ServiceTag[S], error_schema~ : @Schema.Schema[E], extract~ : async (RpcServerContext) -> @Concurrent.Outcome[S, E]) -> Self
+pub fn[E] RpcMiddleware::require_header(name~ : String, header_name~ : String, error_schema~ : @Schema.Schema[E], on_missing~ : () -> E, validate? : (String) -> Result[Unit, E]) -> Self
+pub fn RpcMiddleware::tracer(@Observe.Tracer, span_prefix? : String) -> Self
+
+pub struct RpcMiddlewareClient {
+  name : String
+  // private fields
+}
+pub async fn RpcMiddlewareClient::apply(Self, RpcRequestEnvelope) -> @Concurrent.Outcome[RpcRequestEnvelope, RpcClientError] noraise
+pub fn RpcMiddlewareClient::bearer_token(String) -> Self
+pub fn RpcMiddlewareClient::compose(Self, Self) -> Self
+pub fn RpcMiddlewareClient::make(name~ : String, transform~ : async (RpcRequestEnvelope) -> @Concurrent.Outcome[RpcRequestEnvelope, RpcClientError]) -> Self
+pub fn RpcMiddlewareClient::tag() -> @Layer.ServiceTag[Self]
+pub fn RpcMiddlewareClient::with_headers(@Http.Headers) -> Self
+
+pub struct RpcParser {
+  // private fields
+}
+pub fn RpcParser::decode(Self, String) -> Array[@json.Json] raise RpcSerializationError
+pub fn RpcParser::decode_bytes(Self, Bytes) -> Array[@json.Json] raise RpcSerializationError
+pub fn RpcParser::decode_from_client(Self, String) -> Array[FromClient] raise RpcSerializationError
+pub fn RpcParser::decode_from_client_bytes(Self, Bytes) -> Array[FromClient] raise RpcSerializationError
+pub fn RpcParser::decode_from_server(Self, String) -> Array[FromServer] raise RpcSerializationError
+pub fn RpcParser::decode_from_server_bytes(Self, Bytes) -> Array[FromServer] raise RpcSerializationError
+pub fn RpcParser::encode(Self, @json.Json) -> String?
+pub fn RpcParser::encode_batch(Self, ArrayView[@json.Json]) -> String?
+pub fn RpcParser::encode_batch_bytes(Self, ArrayView[@json.Json]) -> Bytes?
+pub fn RpcParser::encode_bytes(Self, @json.Json) -> Bytes?
+pub fn RpcParser::encode_from_client(Self, FromClient) -> String?
+pub fn RpcParser::encode_from_client_batch(Self, ArrayView[FromClient]) -> String?
+pub fn RpcParser::encode_from_client_batch_bytes(Self, ArrayView[FromClient]) -> Bytes?
+pub fn RpcParser::encode_from_client_bytes(Self, FromClient) -> Bytes?
+pub fn RpcParser::encode_from_server(Self, FromServer) -> String?
+pub fn RpcParser::encode_from_server_batch(Self, ArrayView[FromServer]) -> String?
+pub fn RpcParser::encode_from_server_batch_bytes(Self, ArrayView[FromServer]) -> Bytes?
+pub fn RpcParser::encode_from_server_bytes(Self, FromServer) -> Bytes?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RpcRequestEnvelope {
+  id : RequestId
+  tag : String
+  payload : @json.Json
+  headers : Array[(String, String)]
+  is_notification : Bool
+  discard : Bool
+  trace_id : String?
+  span_id : String?
+  sampled : Bool?
+}
+pub fn RpcRequestEnvelope::from_json(@json.Json) -> Result[Self, String]
+pub fn RpcRequestEnvelope::make(id~ : RequestId, tag~ : String, payload~ : @json.Json, headers? : ArrayView[(String, String)], is_notification? : Bool, discard? : Bool, trace_id? : String, span_id? : String, sampled? : Bool) -> Self
+pub fn RpcRequestEnvelope::to_json(Self) -> @json.Json
+pub fn RpcRequestEnvelope::with_headers(Self, @Http.Headers) -> Self
+
+pub(all) struct RpcRequestInfo {
+  client_id : Int32
+  request_id : RequestId
+  rpc_tag : String
+  payload : @json.Json
+  headers : @Http.Headers
+  remote_parent_span : @Observe.ExternalSpan?
+}
+
+pub(all) enum RpcResultSchema[A, E] {
+  Unary(@Schema.Schema[A], @Schema.Schema[E])
+  Streaming(StreamSchema[A, E])
+}
+
+pub(all) struct RpcSchema {
+}
+pub fn RpcSchema::client_abort_reason() -> @Concurrent.CancelReason
+pub fn RpcSchema::client_abort_tag() -> @Layer.ServiceTag[Bool]
+pub fn[A, E] RpcSchema::get_stream_schemas(RpcResultSchema[A, E]) -> StreamSchema[A, E]?
+pub fn[A, E] RpcSchema::is_stream_schema(RpcResultSchema[A, E]) -> Bool
+pub fn[A, E] RpcSchema::stream(success~ : @Schema.Schema[A], error~ : @Schema.Schema[E]) -> StreamSchema[A, E]
+pub fn[A, E] RpcSchema::stream_schema(success~ : @Schema.Schema[A], error~ : @Schema.Schema[E]) -> RpcResultSchema[A, E]
+
+pub struct RpcSerialization {
+  content_type : String
+  includes_framing : Bool
+  // private fields
+}
+pub fn RpcSerialization::is_binary(Self) -> Bool
+pub fn RpcSerialization::json() -> Self
+pub fn RpcSerialization::json_rpc(content_type? : String, control_messages? : Bool) -> Self
+pub fn[E] RpcSerialization::layer_json() -> @Layer.Layer[E]
+pub fn[E] RpcSerialization::layer_json_rpc(content_type? : String, control_messages? : Bool) -> @Layer.Layer[E]
+pub fn[E] RpcSerialization::layer_nd_json_rpc(content_type? : String, max_buffer_size? : Int32, control_messages? : Bool) -> @Layer.Layer[E]
+pub fn[E] RpcSerialization::layer_ndjson() -> @Layer.Layer[E]
+pub fn[E] RpcSerialization::layer_ndjson_with(max_buffer_size? : Int32) -> @Layer.Layer[E]
+pub fn[E] RpcSerialization::layer_schema_binary(max_frame_size? : Int32, fingerprint_payloads? : Bool, dictionary? : Bool) -> @Layer.Layer[E]
+pub fn RpcSerialization::make_ndjson(max_buffer_size? : Int32) -> Self
+pub fn RpcSerialization::make_parser(Self, on_decode_error? : (RpcSerializationError) -> Unit) -> RpcParser
+pub fn RpcSerialization::nd_json_rpc(content_type? : String, max_buffer_size? : Int32, control_messages? : Bool) -> Self
+pub fn RpcSerialization::ndjson() -> Self
+pub fn RpcSerialization::schema_binary(max_frame_size? : Int32, fingerprint_payloads? : Bool, dictionary? : Bool) -> Self
+pub fn RpcSerialization::tag() -> @Layer.ServiceTag[Self]
+
+pub struct RpcServer {
+  group : RpcGroup
+  handlers : RpcHandlers
+  tracer : @Observe.Tracer?
+  span_prefix : String
+  disable_tracing : Bool
+  disable_fatal_defects : Bool
+  supports_ack : Bool
+  base_context : @Layer.Context
+  // private fields
+}
+pub async fn RpcServer::await_idle(Self) -> Unit noraise
+pub async fn RpcServer::disconnect(Self, Int32) -> Unit noraise
+pub fn RpcServer::in_flight_count(Self) -> Int32
+pub fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]
+pub fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]
+pub fn[E] RpcServer::layer_protocol_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]
+pub fn[E] RpcServer::layer_protocol_socket_server(@async.TaskGroup, socket_server? : @Net.SocketServer, serialization? : RpcSerialization, supports_ack? : Bool) -> @Layer.Layer[E]
+pub fn[E] RpcServer::layer_protocol_stdio(@async.TaskGroup, stdio? : @Platform.Stdio, serialization? : RpcSerialization, supports_ack? : Bool) -> @Layer.Layer[E]
+pub fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> Self
+pub fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, supports_ack? : Bool, context? : @Layer.Context) -> Self
+pub fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)
+pub fn RpcServer::make_protocol_socket_server(socket_server~ : @Net.SocketServer, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool) -> RpcServerProtocol
+pub fn RpcServer::make_protocol_stdio(stdio~ : @Platform.Stdio, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool) -> RpcServerProtocol
+pub fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])
+pub fn RpcServer::tag() -> @Layer.ServiceTag[Self]
+#alias(to_http_effect)
+pub fn RpcServer::to_http_app(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]
+pub fn RpcServer::to_http_router(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> @Http.HttpRouter
+pub async fn RpcServer::write(Self, @async.TaskGroup, Int32, FromClient) -> Unit noraise
+
+pub struct RpcServerContext {
+  info : RpcRequestInfo
+  context : @Layer.Context
+}
+pub fn[S] RpcServerContext::get_service(Self, @Layer.ServiceTag[S]) -> S?
+pub fn RpcServerContext::header(Self, String) -> String?
+pub fn RpcServerContext::make(RpcRequestInfo, context? : @Layer.Context) -> Self
+pub fn RpcServerContext::with_context(Self, @Layer.Context) -> Self
+pub fn RpcServerContext::with_headers(Self, @Http.Headers) -> Self
+pub fn[S] RpcServerContext::with_service(Self, @Layer.ServiceTag[S], S) -> Self
+
+pub struct RpcServerProtocol {
+  supports_ack : Bool
+  send : async (Int32, FromServer) -> Unit noraise
+  end_client : async (Int32) -> Unit noraise
+  // private fields
+}
+pub fn RpcServerProtocol::make(send~ : async (Int32, FromServer) -> Unit noraise, end_client? : async (Int32) -> Unit noraise, supports_ack? : Bool, register_handler? : (async (Int32, FromClient) -> Unit noraise) -> Unit) -> Self
+pub fn RpcServerProtocol::tag() -> @Layer.ServiceTag[Self]
+
+pub(all) struct RpcTest {
+}
+pub fn RpcTest::make_client(RpcGroup, RpcHandlers, @async.TaskGroup, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, supports_ack? : Bool, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> RpcClient
+pub fn RpcTest::make_http_client(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, batch_window_ms? : Int32, batch_max_size? : Int32, disable_tracing? : Bool, context? : @Layer.Context) -> RpcClient
+
+#derive(Eq, @debug.Debug)
+pub struct RpcWrapper[A] {
+  value : A
+  fork : Bool
+  uninterruptible : Bool
+}
+
+pub struct StreamSchema[A, E] {
+  success : @Schema.Schema[A]
+  error : @Schema.Schema[E]
+}
+pub fn[A, E] StreamSchema::error_schema(Self[A, E]) -> @Schema.Schema[E]
+pub fn[A, E] StreamSchema::make(success~ : @Schema.Schema[A], error~ : @Schema.Schema[E]) -> Self[A, E]
+pub fn[A, E] StreamSchema::success_schema(Self[A, E]) -> @Schema.Schema[A]
+
+// Type aliases
+
+// Traits

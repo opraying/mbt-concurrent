@@ -3,6 +3,7 @@ package "opraying/concurrent/Stm"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/hashset",
   "opraying/concurrent/Concurrent",
 }
 
@@ -47,24 +48,35 @@ pub struct TxChunk[A] {
   // private fields
 }
 pub fn[A] TxChunk::append(Self[A], TxJournal, A) -> Unit
+pub fn[A] TxChunk::append_all(Self[A], TxJournal, ArrayView[A]) -> Unit
 pub fn[A] TxChunk::concat(Self[A], TxJournal, Self[A]) -> Unit
+pub fn[A] TxChunk::drop(Self[A], TxJournal, Int32) -> Unit
 pub fn[A] TxChunk::empty() -> Self[A]
 pub fn[A] TxChunk::filter(Self[A], TxJournal, (A) -> Bool) -> Unit
 pub fn[A, B] TxChunk::fold(Self[A], TxJournal, B, (B, A) -> B) -> B
+#alias(from_iterable)
+#alias(make)
 pub fn[A] TxChunk::from_view(ArrayView[A]) -> Self[A]
 pub fn[A] TxChunk::get(Self[A], TxJournal, Int32) -> A?
 pub fn[A] TxChunk::is_empty(Self[A], TxJournal) -> Bool
+pub fn[A] TxChunk::is_non_empty(Self[A], TxJournal) -> Bool
+#alias(size)
 pub fn[A] TxChunk::len(Self[A], TxJournal) -> Int32
 pub fn[A] TxChunk::map(Self[A], TxJournal, (A) -> A) -> Unit
+pub fn[A, B] TxChunk::modify(Self[A], TxJournal, (Array[A]) -> (B, Array[A])) -> B
 pub fn[A] TxChunk::prepend(Self[A], TxJournal, A) -> Unit
+pub fn[A] TxChunk::prepend_all(Self[A], TxJournal, ArrayView[A]) -> Unit
 pub fn[A] TxChunk::set(Self[A], TxJournal, Int32, A) -> Bool
 pub fn[A] TxChunk::slice(Self[A], TxJournal, Int32, Int32) -> Unit
+pub fn[A] TxChunk::take(Self[A], TxJournal, Int32) -> Unit
 pub fn[A] TxChunk::to_array(Self[A], TxJournal) -> Array[A]
+pub fn[A] TxChunk::update(Self[A], TxJournal, (Array[A]) -> Array[A]) -> Unit
 
 pub struct TxDeferred[A, E] {
   // private fields
 }
 pub fn[A, E] TxDeferred::await_tx(Self[A, E], TxJournal) -> Result[A, E]?
+#alias(done)
 pub fn[A, E] TxDeferred::complete(Self[A, E], TxJournal, Result[A, E]) -> Bool
 pub fn[A, E] TxDeferred::fail(Self[A, E], TxJournal, E) -> Bool
 pub fn[A, E] TxDeferred::is_done(Self[A, E], TxJournal) -> Bool
@@ -77,35 +89,75 @@ pub struct TxHashMap[K, V] {
   // private fields
 }
 pub fn[K : Eq + Hash, V] TxHashMap::clear(Self[K, V], TxJournal) -> Unit
+pub fn[K : Eq + Hash, V] TxHashMap::compact(Self[K, V?], TxJournal) -> Self[K, V]
+#alias(has)
 pub fn[K : Eq + Hash, V] TxHashMap::contains(Self[K, V], TxJournal, K) -> Bool
+pub fn[K, V] TxHashMap::each(Self[K, V], TxJournal, (V, K) -> Unit) -> Unit
+pub fn[K, V] TxHashMap::every(Self[K, V], TxJournal, (V, K) -> Bool) -> Bool
+pub fn[K : Eq + Hash, V] TxHashMap::filter(Self[K, V], TxJournal, (V, K) -> Bool) -> Self[K, V]
+pub fn[K : Eq + Hash, V, W] TxHashMap::filter_map(Self[K, V], TxJournal, (V, K) -> W?) -> Self[K, W]
+pub fn[K, V] TxHashMap::find_first(Self[K, V], TxJournal, (V, K) -> Bool) -> (K, V)?
+pub fn[K, V, K2 : Eq + Hash, W] TxHashMap::flat_map(Self[K, V], TxJournal, (V, K) -> Self[K2, W]) -> Self[K2, W]
+#alias(from_iterable)
 pub fn[K : Eq + Hash, V] TxHashMap::from_entries(ArrayView[(K, V)]) -> Self[K, V]
 pub fn[K : Eq + Hash, V] TxHashMap::get(Self[K, V], TxJournal, K) -> V?
+pub fn[K : Eq + Hash, V] TxHashMap::get_hash(Self[K, V], TxJournal, K, Int32) -> V?
+pub fn[K : Eq + Hash, V] TxHashMap::has_hash(Self[K, V], TxJournal, K, Int32) -> Bool
 pub fn[K, V] TxHashMap::is_empty(Self[K, V], TxJournal) -> Bool
+pub fn[K, V] TxHashMap::is_non_empty(Self[K, V], TxJournal) -> Bool
 pub fn[K, V] TxHashMap::keys(Self[K, V], TxJournal) -> Array[K]
+pub fn[K : Eq + Hash, V, W] TxHashMap::map(Self[K, V], TxJournal, (V, K) -> W) -> Self[K, W]
+#alias(modify_at)
 pub fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V?) -> V?) -> V?
+#alias(empty)
 #alias(make)
 pub fn[K : Eq + Hash, V] TxHashMap::new() -> Self[K, V]
+pub fn[K, V, B] TxHashMap::reduce(Self[K, V], TxJournal, B, (B, V, K) -> B) -> B
 pub fn[K : Eq + Hash, V] TxHashMap::remove(Self[K, V], TxJournal, K) -> Bool
+pub fn[K : Eq + Hash, V] TxHashMap::remove_many(Self[K, V], TxJournal, ArrayView[K]) -> Int32
 pub fn[K : Eq + Hash, V] TxHashMap::set(Self[K, V], TxJournal, K, V) -> Unit
+pub fn[K : Eq + Hash, V] TxHashMap::set_many(Self[K, V], TxJournal, ArrayView[(K, V)]) -> Unit
 pub fn[K, V] TxHashMap::size(Self[K, V], TxJournal) -> Int32
+pub fn[K, V] TxHashMap::snapshot(Self[K, V], TxJournal) -> Map[K, V]
+#alias(has_by)
+pub fn[K, V] TxHashMap::some(Self[K, V], TxJournal, (V, K) -> Bool) -> Bool
+#alias(entries)
+#alias(to_entries)
 pub fn[K, V] TxHashMap::to_array(Self[K, V], TxJournal) -> Array[(K, V)]
+pub fn[K : Eq + Hash, V] TxHashMap::union(Self[K, V], TxJournal, Self[K, V]) -> Unit
 pub fn[K : Eq + Hash, V] TxHashMap::update(Self[K, V], TxJournal, K, (V) -> V) -> V?
+#alias(to_values)
 pub fn[K, V] TxHashMap::values(Self[K, V], TxJournal) -> Array[V]
 
 pub struct TxHashSet[V] {
   // private fields
 }
 pub fn[V : Eq + Hash] TxHashSet::add(Self[V], TxJournal, V) -> Bool
+pub fn[V : Eq + Hash] TxHashSet::clear(Self[V], TxJournal) -> Unit
+#alias(has)
 pub fn[V : Eq + Hash] TxHashSet::contains(Self[V], TxJournal, V) -> Bool
+#alias(difference)
 pub fn[V : Eq + Hash] TxHashSet::diff(Self[V], TxJournal, Self[V]) -> Self[V]
+pub fn[V] TxHashSet::every(Self[V], TxJournal, (V) -> Bool) -> Bool
+pub fn[V : Eq + Hash] TxHashSet::filter(Self[V], TxJournal, (V) -> Bool) -> Self[V]
+pub fn[V : Eq + Hash] TxHashSet::from_hash_set(@hashset.HashSet[V]) -> Self[V]
+#alias(from_iterable)
 pub fn[V : Eq + Hash] TxHashSet::from_view(ArrayView[V]) -> Self[V]
+#alias(intersection)
 pub fn[V : Eq + Hash] TxHashSet::inter(Self[V], TxJournal, Self[V]) -> Self[V]
 pub fn[V] TxHashSet::is_empty(Self[V], TxJournal) -> Bool
+pub fn[V] TxHashSet::is_non_empty(Self[V], TxJournal) -> Bool
+pub fn[V : Eq + Hash] TxHashSet::is_subset(Self[V], TxJournal, Self[V]) -> Bool
+pub fn[V, W : Eq + Hash] TxHashSet::map(Self[V], TxJournal, (V) -> W) -> Self[W]
+#alias(empty)
 #alias(make)
 pub fn[V : Eq + Hash] TxHashSet::new() -> Self[V]
+pub fn[V, B] TxHashSet::reduce(Self[V], TxJournal, B, (B, V) -> B) -> B
 pub fn[V : Eq + Hash] TxHashSet::remove(Self[V], TxJournal, V) -> Bool
 pub fn[V] TxHashSet::size(Self[V], TxJournal) -> Int32
+pub fn[V] TxHashSet::some(Self[V], TxJournal, (V) -> Bool) -> Bool
 pub fn[V] TxHashSet::to_array(Self[V], TxJournal) -> Array[V]
+pub fn[V : Eq + Hash] TxHashSet::to_hash_set(Self[V], TxJournal) -> @hashset.HashSet[V]
 pub fn[V : Eq + Hash] TxHashSet::union(Self[V], TxJournal, Self[V]) -> Self[V]
 
 pub struct TxJournal {
@@ -126,6 +178,7 @@ pub(all) enum TxOutcome[A, E] {
   Committed(A)
   Failed(E)
   Conflict
+  Aborted
   Retry
 }
 pub fn[A : @debug.Debug, E : @debug.Debug] TxOutcome::output(Self[A, E], &Logger) -> Unit
@@ -134,53 +187,84 @@ pub impl[A : @debug.Debug, E : @debug.Debug] Show for TxOutcome[A, E]
 pub struct TxPriorityQueue[A] {
   // private fields
 }
+pub fn[A] TxPriorityQueue::from_iterable((A, A) -> Int32, ArrayView[A]) -> Self[A]
 pub fn[A] TxPriorityQueue::is_empty(Self[A], TxJournal) -> Bool
+pub fn[A] TxPriorityQueue::is_non_empty(Self[A], TxJournal) -> Bool
+#alias(size)
 pub fn[A] TxPriorityQueue::len(Self[A], TxJournal) -> Int32
+#alias(empty)
 #alias(make)
 pub fn[A] TxPriorityQueue::new((A, A) -> Int32) -> Self[A]
 pub fn[A] TxPriorityQueue::offer(Self[A], TxJournal, A) -> Unit
 pub fn[A] TxPriorityQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Unit
+#alias(peek_option)
 pub fn[A] TxPriorityQueue::peek(Self[A], TxJournal) -> A?
+pub fn[A] TxPriorityQueue::remove_if(Self[A], TxJournal, (A) -> Bool) -> Int32
+pub fn[A] TxPriorityQueue::retain_if(Self[A], TxJournal, (A) -> Bool) -> Int32
 pub fn[A] TxPriorityQueue::take(Self[A], TxJournal) -> A?
 pub fn[A] TxPriorityQueue::take_all(Self[A], TxJournal) -> Array[A]
 pub fn[A] TxPriorityQueue::take_option(Self[A], TxJournal) -> A?
 pub fn[A] TxPriorityQueue::take_up_to(Self[A], TxJournal, Int32) -> Array[A]
+pub fn[A] TxPriorityQueue::to_array(Self[A], TxJournal) -> Array[A]
 
 pub struct TxPubSub[A] {
   // private fields
 }
+pub fn[A] TxPubSub::await_shutdown(Self[A], TxJournal) -> Bool
+pub fn[A] TxPubSub::bounded(Int32) -> Self[A]
+pub fn[A] TxPubSub::capacity(Self[A]) -> Int32
+pub fn[A] TxPubSub::dropping(Int32) -> Self[A]
+pub fn[A] TxPubSub::is_empty(Self[A], TxJournal) -> Bool
+pub fn[A] TxPubSub::is_full(Self[A], TxJournal) -> Bool
+pub fn[A] TxPubSub::is_non_empty(Self[A], TxJournal) -> Bool
 pub fn[A] TxPubSub::is_shutdown(Self[A], TxJournal) -> Bool
 #alias(make)
 pub fn[A] TxPubSub::new(capacity? : Int32) -> Self[A]
 pub fn[A] TxPubSub::publish(Self[A], TxJournal, A) -> Bool
 pub fn[A] TxPubSub::publish_all(Self[A], TxJournal, ArrayView[A]) -> Bool
 pub fn[A] TxPubSub::shutdown(Self[A], TxJournal) -> Unit
+pub fn[A] TxPubSub::size(Self[A], TxJournal) -> Int32
+pub fn[A] TxPubSub::sliding(Int32) -> Self[A]
+#alias(acquire_subscriber)
 pub fn[A] TxPubSub::subscribe(Self[A], TxJournal) -> TxSubscription[A]
 pub fn[A] TxPubSub::subscriber_count(Self[A], TxJournal) -> Int32
+pub fn[A] TxPubSub::unbounded() -> Self[A]
 
 pub struct TxQueue[A] {
   capacity : Int32
   // private fields
 }
+pub fn[A] TxQueue::await_completion(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::clear(Self[A], TxJournal) -> Array[A]
 pub fn[A] TxQueue::dropping(Int32) -> Self[A]
 pub fn[A] TxQueue::end(Self[A], TxJournal) -> Bool
+pub fn[A] TxQueue::fail(Self[A], TxJournal, StringView) -> Bool
+pub fn[A] TxQueue::fail_cause(Self[A], TxJournal, @Concurrent.Cause[String]) -> Bool
+pub fn[A] TxQueue::failure_cause(Self[A], TxJournal) -> @Concurrent.Cause[String]?
+pub fn[A] TxQueue::interrupt(Self[A], TxJournal, reason? : @Concurrent.CancelReason) -> Bool
+pub fn[A] TxQueue::is_closing(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::is_done(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::is_empty(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::is_full(Self[A], TxJournal) -> Bool
+pub fn[A] TxQueue::is_non_empty(Self[A], TxJournal) -> Bool
+pub fn[A] TxQueue::is_open(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::is_shutdown(Self[A], TxJournal) -> Bool
+#alias(size)
 pub fn[A] TxQueue::len(Self[A], TxJournal) -> Int32
+#alias(bounded)
 #alias(make)
 pub fn[A] TxQueue::new(Int32) -> Self[A]
 pub fn[A] TxQueue::offer(Self[A], TxJournal, A) -> Bool
 pub fn[A] TxQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Bool
 pub fn[A] TxQueue::peek(Self[A], TxJournal) -> A?
 pub fn[A] TxQueue::poll(Self[A], TxJournal) -> A?
+pub fn[A] TxQueue::poll_exit(Self[A], TxJournal) -> @Concurrent.Exit[A, String]?
 pub fn[A] TxQueue::shutdown(Self[A], TxJournal) -> Unit
 pub fn[A] TxQueue::sliding(Int32) -> Self[A]
 pub fn[A] TxQueue::take(Self[A], TxJournal) -> A?
 pub fn[A] TxQueue::take_all(Self[A], TxJournal) -> Array[A]
 pub fn[A] TxQueue::take_between(Self[A], TxJournal, Int32, Int32) -> Array[A]
+pub fn[A] TxQueue::take_exit(Self[A], TxJournal) -> @Concurrent.Exit[A, String]?
 pub fn[A] TxQueue::take_n(Self[A], TxJournal, Int32) -> Array[A]
 pub fn[A] TxQueue::take_up_to(Self[A], TxJournal, Int32) -> Array[A]
 pub fn[A] TxQueue::try_offer(Self[A], TxJournal, A) -> Bool
@@ -194,14 +278,19 @@ pub fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bo
 pub fn TxReentrantLock::locked(Self, TxJournal) -> Bool
 #alias(make)
 pub fn TxReentrantLock::new() -> Self
+pub fn TxReentrantLock::read_locked(Self, TxJournal) -> Bool
 pub fn TxReentrantLock::read_locks(Self, TxJournal) -> Int32
+pub fn TxReentrantLock::read_locks_for(Self, TxJournal, UInt64) -> Int32
 pub fn TxReentrantLock::release_read(Self, TxJournal, owner_id? : UInt64) -> Unit
 pub fn TxReentrantLock::release_write(Self, TxJournal, owner_id? : UInt64) -> Unit
 pub fn TxReentrantLock::try_acquire_read(Self, TxJournal, owner_id? : UInt64) -> Bool
 pub fn TxReentrantLock::try_acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bool
 pub fn[A] TxReentrantLock::with_read_lock(Self, TxJournal, () -> A raise?, owner_id? : UInt64) -> A? raise?
+#alias(with_lock)
 pub fn[A] TxReentrantLock::with_write_lock(Self, TxJournal, () -> A raise?, owner_id? : UInt64) -> A? raise?
 pub fn TxReentrantLock::write_locked(Self, TxJournal) -> Bool
+pub fn TxReentrantLock::write_locks(Self, TxJournal) -> Int32
+pub fn TxReentrantLock::write_locks_for(Self, TxJournal, UInt64) -> Int32
 
 pub struct TxRef[T] {
   id : UInt64
@@ -232,7 +321,10 @@ pub fn TxSemaphore::capacity(Self) -> Int32
 pub fn TxSemaphore::new(Int32) -> Self
 #alias(release_n)
 pub fn TxSemaphore::release(Self, TxJournal, Int32) -> Unit
+#alias(try_acquire_n)
 pub fn TxSemaphore::try_acquire(Self, TxJournal, Int32) -> Bool
+pub fn[A] TxSemaphore::with_permit(Self, () -> A raise?) -> A? raise?
+pub fn[A] TxSemaphore::with_permits(Self, Int32, () -> A raise?) -> A? raise?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TxStatus[A] {
@@ -256,10 +348,15 @@ pub struct TxSubscriptionRef[A] {
   // private fields
 }
 pub fn[A] TxSubscriptionRef::get(Self[A], TxJournal) -> A
+pub fn[A] TxSubscriptionRef::get_and_set(Self[A], TxJournal, A) -> A
+pub fn[A] TxSubscriptionRef::get_and_update(Self[A], TxJournal, (A) -> A) -> A
+pub fn[A, B] TxSubscriptionRef::modify(Self[A], TxJournal, (A) -> (B, A)) -> B
 #alias(make)
 pub fn[A] TxSubscriptionRef::new(A) -> Self[A]
 pub fn[A] TxSubscriptionRef::set(Self[A], TxJournal, A) -> Unit
+#alias(changes)
 pub fn[A] TxSubscriptionRef::subscribe(Self[A], TxJournal) -> TxSubscription[A]
+#alias(update_and_get)
 pub fn[A] TxSubscriptionRef::update(Self[A], TxJournal, (A) -> A) -> A
 
 // Type aliases

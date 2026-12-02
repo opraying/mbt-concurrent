@@ -1,0 +1,25 @@
+// Pure-MoonBit Effect-v4 Schema: bidirectional Json codecs with accumulated SchemaIssue trees,
+// checks, transformations, annotations, JSON Schema export and deterministic value generation
+// (zero core/async, native+wasm+js).
+
+import {
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/cmp",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/double",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/encoding/percent",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Data",
+}
+
+import {
+  "opraying/concurrent/Testing",
+} for "test"
+
+supported_targets = "native+wasm+js"

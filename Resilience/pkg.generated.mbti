@@ -6,12 +6,20 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
   "opraying/concurrent/Persistence",
   "opraying/concurrent/Schedule",
   "opraying/concurrent/State",
 }
 
 // Values
+pub async fn[K : Eq + Hash, V, E] request(K, RequestResolver[K, V, E]) -> @Concurrent.Outcome[V, E] noraise
+
+pub async fn[P, A, E] with_execution_plan(ExecutionPlan[P, E], async (@Layer.Context, PlanMetadata) -> @Concurrent.Outcome[A, E], on_event? : async (PlanAttemptEvent[E]) -> Unit) -> @Concurrent.Exit[A, E] noraise
+
+pub async fn[P, A, E] with_execution_plan_stream(ExecutionPlan[P, E], async (@Layer.Context, PlanMetadata, (A) -> Unit) -> @Concurrent.Outcome[Unit, E], (A) -> Unit, prevent_fallback_on_partial_stream? : Bool, on_event? : async (PlanAttemptEvent[E]) -> Unit) -> @Concurrent.Exit[Unit, E] noraise
+
+pub fn[P, A, E] with_execution_plan_task(@Async.Task[A, E], ExecutionPlan[P, E], on_event? : async (PlanAttemptEvent[E]) -> Unit) -> @Async.Task[A, E]
 
 // Errors
 
@@ -24,6 +32,15 @@ pub(all) enum BreakerError[E] {
 }
 pub fn[E : @debug.Debug] BreakerError::output(Self[E], &Logger) -> Unit
 pub impl[E : @debug.Debug] Show for BreakerError[E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BreakerOutcome {
+  RecordSuccess
+  RecordIgnored
+  RecordFailure(retry_after_ms~ : Int64?)
+}
+pub fn BreakerOutcome::output(Self, &Logger) -> Unit
+pub impl Show for BreakerOutcome
 
 #derive(Eq, @debug.Debug)
 pub(all) enum BreakerState {
@@ -46,6 +63,24 @@ pub(all) struct BreakerStats {
 }
 pub fn BreakerStats::output(Self, &Logger) -> Unit
 pub impl Show for BreakerStats
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BreakerTransition {
+  from : BreakerState
+  to : BreakerState
+  timestamp_ms : Int64
+  consecutive_openings : Int32
+}
+pub fn BreakerTransition::output(Self, &Logger) -> Unit
+pub impl Show for BreakerTransition
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BreakerTripPolicy {
+  Consecutive(Int32)
+  FailureRate(threshold~ : Double, size~ : Int32, minimum_calls~ : Int32)
+}
+pub fn BreakerTripPolicy::output(Self, &Logger) -> Unit
+pub impl Show for BreakerTripPolicy
 
 pub struct Bulkhead {
   // private fields
@@ -82,15 +117,29 @@ pub impl Show for BulkheadStats
 pub struct CircuitBreaker {
   // private fields
 }
+pub fn CircuitBreaker::consecutive(Int32) -> BreakerTripPolicy
+pub async fn[A, E] CircuitBreaker::execute(Self, async () -> @Concurrent.Outcome[A, E], classify~ : (@Concurrent.Outcome[A, E], Bool) -> BreakerOutcome) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
+pub fn CircuitBreaker::failure(retry_after? : @Concurrent.Duration) -> BreakerOutcome
+pub fn CircuitBreaker::ignored() -> BreakerOutcome
+pub fn CircuitBreaker::is_closed(Self) -> Bool
+pub fn CircuitBreaker::is_half_open(Self) -> Bool
+pub fn CircuitBreaker::is_open(Self) -> Bool
+pub fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
 pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self
+pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make_with_policy(trip_policy~ : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self
 pub fn CircuitBreaker::new(max_failures~ : Int32, reset_timeout_ms~ : Int64, backoff_factor? : Double, max_reset_timeout_ms? : Int64, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self
 pub fn CircuitBreaker::on_transition(Self, (BreakerState, BreakerState) -> Unit) -> Unit
 pub async fn[A, E] CircuitBreaker::protect_async(Self, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
 pub async fn[A, E] CircuitBreaker::protect_async_with(Self, async () -> @Concurrent.Outcome[A, E], ignore_error? : (E) -> Bool) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
 pub fn[A, E] CircuitBreaker::protect_task(Self, @Async.Task[A, E], ignore_error? : (E) -> Bool) -> @Async.Task[A, BreakerError[E]]
+pub fn CircuitBreaker::rate(threshold? : Double, size? : Int32, minimum_calls? : Int32) -> BreakerTripPolicy
 pub fn CircuitBreaker::reset(Self) -> Unit
+pub fn CircuitBreaker::retry_after_ms(Self) -> Int64
 pub fn CircuitBreaker::state(Self) -> BreakerState
 pub fn CircuitBreaker::stats(Self) -> BreakerStats
+pub fn CircuitBreaker::success() -> BreakerOutcome
+pub fn CircuitBreaker::tag() -> @Layer.ServiceTag[Self]
+pub fn CircuitBreaker::transitions(Self) -> Array[BreakerTransition]
 pub fn CircuitBreaker::trip(Self) -> Unit
 
 pub struct ExecutionPlan[A, E] {
@@ -106,23 +155,27 @@ pub async fn[A, E] ExecutionPlan::run_with_report(Self[A, E]) -> PlanReport[A, E
 pub fn[A, E] ExecutionPlan::step_count(Self[A, E]) -> Int32
 pub fn[A, E] ExecutionPlan::to_task(Self[A, E]) -> @Async.Task[A, E]
 pub fn[A, E] ExecutionPlan::with_clock(Self[A, E], @Async.AsyncClock) -> Self[A, E]
+pub fn[P, A, E] ExecutionPlan::with_task(Self[P, E], (@Layer.Context, PlanMetadata) -> @Async.Task[A, E], on_event? : async (PlanAttemptEvent[E]) -> Unit) -> @Async.Task[A, E]
 
 pub struct KeyedRateLimiter[K] {
   // private fields
 }
 pub async fn[K : Eq + Hash] KeyedRateLimiter::acquire_async(Self[K], K, permits? : Int32) -> Bool noraise
+pub fn[K : Eq + Hash] KeyedRateLimiter::consume(Self[K], K, permits? : Int32, on_exceeded? : RateLimitOnExceeded) -> Result[RateLimitConsumeResult, RateLimitExceededError]
 pub fn[K : Eq + Hash] KeyedRateLimiter::evict_idle(Self[K], max_idle_ms? : Int64) -> Int32
 pub fn[K] KeyedRateLimiter::key_count(Self[K]) -> Int32
 #alias(make)
 pub fn[K : Eq + Hash] KeyedRateLimiter::new(RateLimitPolicy, max_keys? : Int32, idle_ttl_ms? : Int64, clock? : @Concurrent.Clock) -> Self[K]
 pub fn[K : Eq + Hash, A, E] KeyedRateLimiter::protect_task(Self[K], K, @Async.Task[A, E], permits? : Int32) -> @Async.Task[A, E]
 pub fn[K : Eq + Hash] KeyedRateLimiter::remove(Self[K], K) -> Bool
+pub async fn[K : Eq + Hash] KeyedRateLimiter::sleep(Self[K], K, permits? : Int32, async_clock? : @Async.AsyncClock) -> @Concurrent.Outcome[RateLimitConsumeResult, RateLimitExceededError] noraise
 pub fn[K : Eq + Hash] KeyedRateLimiter::try_acquire(Self[K], K, permits? : Int32) -> Bool
 pub async fn[K : Eq + Hash, A, E] KeyedRateLimiter::with_limit(Self[K], K, async () -> @Concurrent.Outcome[A, E], permits? : Int32) -> @Concurrent.Outcome[A, E] noraise
 
 pub struct PersistedCircuitBreaker {
   // private fields
 }
+pub fn[E] PersistedCircuitBreaker::layer_store_memory(tag? : @Layer.ServiceTag[@Persistence.KeyValueStore]) -> @Layer.Layer[E]
 #alias(new)
 pub fn[D : @Concurrent.ToDuration] PersistedCircuitBreaker::make(store~ : @Persistence.KeyValueStore, key~ : String, max_failures? : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self
 pub async fn[A, E] PersistedCircuitBreaker::protect_async(Self, async () -> @Concurrent.Outcome[A, E], on_store_error~ : (@Persistence.StoreError) -> E) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
@@ -141,6 +194,15 @@ pub async fn PersistedRateLimiter::try_acquire(Self, cost? : Int32) -> @Concurre
 pub async fn[A, E] PersistedRateLimiter::with_limit(Self, cost? : Int32, on_rejected~ : (Int64) -> E, on_store_error~ : (@Persistence.StoreError) -> E, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
 
 #derive(Eq, @debug.Debug)
+pub(all) enum PlanAttemptEvent[E] {
+  Start(meta~ : PlanMetadata)
+  Success(meta~ : PlanMetadata, duration_ms~ : Int64)
+  Failure(meta~ : PlanMetadata, duration_ms~ : Int64, cause~ : @Concurrent.Cause[E])
+}
+pub fn[E : @debug.Debug] PlanAttemptEvent::output(Self[E], &Logger) -> Unit
+pub impl[E : @debug.Debug] Show for PlanAttemptEvent[E]
+
+#derive(Eq, @debug.Debug)
 pub(all) enum PlanEvent[E] {
   AttemptStart(step~ : String, step_index~ : Int32, attempt~ : Int32)
   AttemptSuccess(step~ : String, step_index~ : Int32, attempt~ : Int32, duration_ms~ : Int64)
@@ -148,6 +210,16 @@ pub(all) enum PlanEvent[E] {
 }
 pub fn[E : @debug.Debug] PlanEvent::output(Self[E], &Logger) -> Unit
 pub impl[E : @debug.Debug] Show for PlanEvent[E]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PlanMetadata {
+  step_name : String
+  step_index : Int32
+  attempt : Int32
+  step_attempt : Int32
+}
+pub fn PlanMetadata::output(Self, &Logger) -> Unit
+pub impl Show for PlanMetadata
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PlanReport[A, E] {
@@ -168,8 +240,47 @@ pub struct PlanStep[A, E] {
 }
 pub fn[A, E, Out] PlanStep::from_schedule(name~ : String, action~ : async () -> @Concurrent.Outcome[A, E], schedule~ : @Schedule.StepSchedule[Out, E], while_error? : (E) -> Bool) -> Self[A, E]
 pub fn[A, E, Out] PlanStep::from_schedule_with_layer(name~ : String, layer~ : @Layer.Layer[E], action~ : async (@Layer.Context) -> @Concurrent.Outcome[A, E], schedule~ : @Schedule.StepSchedule[Out, E], while_error? : (E) -> Bool) -> Self[A, E]
+#alias(make)
 pub fn[A, E] PlanStep::new(name~ : String, action~ : async () -> @Concurrent.Outcome[A, E], max_attempts? : Int32, backoff_ms? : Int64, while_error? : (E) -> Bool) -> Self[A, E]
+pub fn[E] PlanStep::provider(name~ : String, layer? : @Layer.Layer[E], max_attempts? : Int32, backoff_ms? : Int64, while_error? : (E) -> Bool) -> Self[Unit, E]
+pub fn[E, Out] PlanStep::provider_with_schedule(name~ : String, schedule~ : @Schedule.StepSchedule[Out, E], layer? : @Layer.Layer[E], while_error? : (E) -> Bool) -> Self[Unit, E]
 pub fn[A, E] PlanStep::with_layer(name~ : String, layer~ : @Layer.Layer[E], action~ : async (@Layer.Context) -> @Concurrent.Outcome[A, E], max_attempts? : Int32, backoff_ms? : Int64, while_error? : (E) -> Bool) -> Self[A, E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RateLimitAlgorithm {
+  FixedWindow
+  TokenBucket
+}
+pub fn RateLimitAlgorithm::output(Self, &Logger) -> Unit
+pub impl Show for RateLimitAlgorithm
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RateLimitConsumeResult {
+  delay : @Concurrent.Duration
+  limit : Int32
+  remaining : Int32
+  reset_after : @Concurrent.Duration
+}
+pub fn RateLimitConsumeResult::output(Self, &Logger) -> Unit
+pub impl Show for RateLimitConsumeResult
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RateLimitExceededError {
+  key : String
+  retry_after : @Concurrent.Duration
+  limit : Int32
+  remaining : Int32
+}
+pub fn RateLimitExceededError::output(Self, &Logger) -> Unit
+pub impl Show for RateLimitExceededError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RateLimitOnExceeded {
+  Delay
+  Fail
+}
+pub fn RateLimitOnExceeded::output(Self, &Logger) -> Unit
+pub impl Show for RateLimitOnExceeded
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RateLimitPolicy {
@@ -184,24 +295,45 @@ pub impl Show for RateLimitPolicy
 pub struct RateLimiter {
   // private fields
 }
-pub async fn RateLimiter::acquire_async(Self, permits? : Int32) -> Bool noraise
+pub async fn RateLimiter::acquire_async(Self, permits? : Int32, async_clock? : @Async.AsyncClock) -> Bool noraise
+pub fn RateLimiter::consume(Self, permits? : Int32, on_exceeded? : RateLimitOnExceeded) -> Result[RateLimitConsumeResult, RateLimitExceededError]
+pub fn[D : @Concurrent.ToDuration] RateLimiter::fixed_window(limit~ : Int32, window~ : D, clock? : @Concurrent.Clock, async_clock? : @Async.AsyncClock) -> Self
+pub fn[E] RateLimiter::layer(RateLimitPolicy, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn[E] RateLimiter::layer_store_memory(clock? : @Concurrent.Clock, async_clock? : @Async.AsyncClock, tag? : @Layer.ServiceTag[RateLimiterMemoryStore]) -> @Layer.Layer[E]
+pub fn RateLimiter::make_memory_store(clock? : @Concurrent.Clock, async_clock? : @Async.AsyncClock) -> RateLimiterMemoryStore
+pub fn[A, E] RateLimiter::make_with_rate_limiter(Self, permits? : Int32, on_exceeded? : RateLimitOnExceeded, on_rejected~ : (RateLimitExceededError) -> E, async_clock? : @Async.AsyncClock) -> (async () -> @Concurrent.Outcome[A, E]) -> async () -> @Concurrent.Outcome[A, E] noraise
 #alias(make)
-pub fn RateLimiter::new(RateLimitPolicy, clock? : @Concurrent.Clock) -> Self
+pub fn RateLimiter::new(RateLimitPolicy, clock? : @Concurrent.Clock, async_clock? : @Async.AsyncClock) -> Self
 pub fn RateLimiter::on_rejected(Self, (Int32, Int64) -> Unit) -> Unit
 pub fn[A, E] RateLimiter::protect_task(Self, @Async.Task[A, E], permits? : Int32) -> @Async.Task[A, E]
 pub fn RateLimiter::retry_after_ms(Self, permits? : Int32) -> Int64
+pub async fn RateLimiter::sleep(Self, permits? : Int32, async_clock? : @Async.AsyncClock) -> @Concurrent.Outcome[RateLimitConsumeResult, RateLimitExceededError] noraise
+pub fn RateLimiter::tag() -> @Layer.ServiceTag[Self]
 pub fn RateLimiter::try_acquire(Self, permits? : Int32) -> Bool
 pub async fn[A, E] RateLimiter::with_limit(Self, async () -> @Concurrent.Outcome[A, E], permits? : Int32) -> @Concurrent.Outcome[A, E] noraise
+
+pub struct RateLimiterMemoryStore {
+  // private fields
+}
+pub fn RateLimiterMemoryStore::clear(Self) -> Unit
+pub fn[D : @Concurrent.ToDuration] RateLimiterMemoryStore::consume(Self, key~ : String, limit~ : Int32, window~ : D, tokens? : Int32, algorithm? : RateLimitAlgorithm, on_exceeded? : RateLimitOnExceeded) -> Result[RateLimitConsumeResult, RateLimitExceededError]
+pub fn RateLimiterMemoryStore::key_count(Self) -> Int32
+pub async fn[D : @Concurrent.ToDuration] RateLimiterMemoryStore::sleep(Self, key~ : String, limit~ : Int32, window~ : D, tokens? : Int32, algorithm? : RateLimitAlgorithm, async_clock? : @Async.AsyncClock) -> @Concurrent.Outcome[RateLimitConsumeResult, RateLimitExceededError] noraise
+pub fn RateLimiterMemoryStore::tag() -> @Layer.ServiceTag[Self]
 
 pub struct RequestEntry[K, V, E] {
   // private fields
 }
+#alias(complete_effect)
 pub fn[K, V, E] RequestEntry::complete(Self[K, V, E], @Concurrent.Exit[V, E]) -> Bool
 pub fn[K, V, E] RequestEntry::fail(Self[K, V, E], E) -> Bool
 pub fn[K, V, E] RequestEntry::fail_cause(Self[K, V, E], @Concurrent.Cause[E]) -> Bool
 pub fn[K, V, E] RequestEntry::is_done(Self[K, V, E]) -> Bool
 pub fn[K, V, E] RequestEntry::key(Self[K, V, E]) -> K
+pub fn[K, V, E] RequestEntry::make_entry(K, @Async.Deferred[V, E]) -> Self[K, V, E]
+pub fn[K, V, E] RequestEntry::of() -> (K) -> Self[K, V, E]
 pub fn[K, V, E] RequestEntry::succeed(Self[K, V, E], V) -> Bool
+pub fn[K] RequestEntry::tagged(String) -> (K) -> TaggedRequest[K]
 
 pub struct RequestResolver[K, V, E] {
   // private fields
@@ -209,16 +341,37 @@ pub struct RequestResolver[K, V, E] {
 pub fn[K : Eq + Hash, V, E, S] RequestResolver::around(Self[K, V, E], async (ArrayView[K]) -> S, async (ArrayView[K], S) -> Unit) -> Self[K, V, E]
 pub fn[K : Eq + Hash, V, E] RequestResolver::as_cache(Self[K, V, E], capacity~ : Int32, ttl? : @Concurrent.Duration, clock? : @Concurrent.Clock?) -> @State.Cache[K, V, E]
 pub fn[K, V, E] RequestResolver::batch_count(Self[K, V, E]) -> Int32
+pub fn[K : Eq + Hash, V, E] RequestResolver::batch_n(Self[K, V, E], Int32) -> Self[K, V, E]
+#alias(from_async)
+pub fn[K : Eq + Hash, V, E] RequestResolver::from_effect(async (K) -> @Concurrent.Outcome[V, E]) -> Self[K, V, E]
+pub fn[K : Eq + Hash, V, E] RequestResolver::from_effect_tagged(Map[String, async (ArrayView[RequestEntry[TaggedRequest[K], V, E]]) -> @Concurrent.Outcome[Array[V], E]], batch_window_ms? : Int32, max_batch_size? : Int32, clock? : @Async.AsyncClock) -> Self[TaggedRequest[K], V, E]
 pub fn[K : Eq + Hash, V, E] RequestResolver::from_entries(batch_window_ms~ : Int32, max_batch_size~ : Int32, async (ArrayView[RequestEntry[K, V, E]]) -> Unit) -> Self[K, V, E]
+pub fn[K : Eq + Hash, V, E] RequestResolver::from_function((K) -> V) -> Self[K, V, E]
+pub fn[K : Eq + Hash, V, E] RequestResolver::from_function_batched((ArrayView[K]) -> Array[V], batch_window_ms? : Int32, max_batch_size? : Int32) -> Self[K, V, E]
 pub fn[K : Eq + Hash, G : Eq + Hash, V, E] RequestResolver::grouped(Self[K, V, E], (K) -> G) -> Self[K, V, E]
 pub fn[K, V, E] RequestResolver::in_flight_count(Self[K, V, E]) -> Int32
+#alias(make_with)
+pub fn[K : Eq + Hash, V, E] RequestResolver::make_batched(async (ArrayView[RequestEntry[K, V, E]]) -> Unit, batch_window_ms? : Int32, max_batch_size? : Int32, clock? : @Async.AsyncClock) -> Self[K, V, E]
+pub fn[K : Eq + Hash, G : Eq + Hash, V, E] RequestResolver::make_grouped(key~ : (K) -> G, resolver~ : async (ArrayView[RequestEntry[K, V, E]], G) -> Unit, batch_window_ms? : Int32, max_batch_size? : Int32, clock? : @Async.AsyncClock) -> Self[K, V, E]
+pub fn[K : Eq + Hash, V, E] RequestResolver::never() -> Self[K, V, E]
 #alias(make)
 pub fn[K : Eq + Hash, V, E] RequestResolver::new(batch_window_ms~ : Int32, max_batch_size~ : Int32, async (ArrayView[K]) -> @Concurrent.Outcome[Map[K, V], E]) -> Self[K, V, E]
+pub fn[K : Eq + Hash, V, E] RequestResolver::persisted(Self[K, V, E], @Persistence.ResultPersistenceStore[K, V, E], on_store_error~ : (@Persistence.StoreError) -> E) -> Self[K, V, E]
 pub fn[K : Eq + Hash, V, E] RequestResolver::race(Self[K, V, E], Self[K, V, E]) -> Self[K, V, E]
 pub async fn[K : Eq + Hash, V, E] RequestResolver::request(Self[K, V, E], K) -> @Concurrent.Exit[V, E] noraise
 pub async fn[K : Eq + Hash, V, E] RequestResolver::request_all(Self[K, V, E], ArrayView[K]) -> Array[@Concurrent.Exit[V, E]] noraise
-pub fn[K : Eq + Hash, V, E, D : @Concurrent.ToDuration] RequestResolver::set_delay(Self[K, V, E], D) -> Self[K, V, E]
+pub fn[K, V, E, D : @Concurrent.ToDuration] RequestResolver::set_delay(Self[K, V, E], D) -> Self[K, V, E]
 pub fn[K : Eq + Hash, V, E] RequestResolver::with_cache(Self[K, V, E], @State.Cache[K, V, E]) -> Self[K, V, E]
+pub fn[K, V, E] RequestResolver::with_clock(Self[K, V, E], @Async.AsyncClock) -> Self[K, V, E]
+pub fn[K : Eq + Hash, V, E] RequestResolver::with_span(Self[K, V, E], @Observe.Tracer, String, kind? : @Observe.SpanKind, attributes? : ArrayView[(String, String)]) -> Self[K, V, E]
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct TaggedRequest[K] {
+  tag : String
+  payload : K
+}
+pub fn[K : @debug.Debug] TaggedRequest::output(Self[K], &Logger) -> Unit
+pub impl[K : @debug.Debug] Show for TaggedRequest[K]
 
 // Type aliases
 

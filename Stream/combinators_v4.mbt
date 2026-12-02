@@ -240,7 +240,11 @@ pub fn[S, A, E] Stream::paginate_async(
 }
 
 ///|
-/// Repeat pulling elements from `self` according to `schedule`, sleeping between repetitions.
+/// Repeat this stream according to `schedule`: after each clean end the schedule
+/// is stepped, its delay is slept on `clock`, and the stream is opened again.
+/// Every repetition runs in its own forked scope that is closed (finalizers run)
+/// before the next repetition starts. Failures are not retried.
+#alias(repeat)
 pub fn[A, E, Out] Stream::repeat_schedule(
   self : Stream[A, E],
   schedule : @Schedule.StepSchedule[Out, Unit],
@@ -249,46 +253,37 @@ pub fn[A, E, Out] Stream::repeat_schedule(
   let clk = clock.unwrap_or(@Async.AsyncClock::live())
   Stream::from_pull((scope, group) => {
     let driver = schedule.to_driver()
-    let current_pull : Ref[Pull[A, E]?] = { val: None, }
-    let done : Ref[Bool] = { val: false, }
-    Pull::new(() => {
-      if done.val {
-        return End
-      }
+    let current : Ref[SubPull[A, E]?] = { val: None, }
+    latched_pull(() => {
       for ;; {
-        if current_pull.val is None {
-          current_pull.val = Some(self.to_pull(scope, group))
-        }
-        match current_pull.val {
-          Some(p) =>
-            match p.next() {
-              Emit(chunk) => return Emit(chunk)
-              Halt(cause) => {
-                done.val = true
-                return Halt(cause)
+        let sub = match current.val {
+          Some(s) => s
+          None =>
+            match SubPull::open(self, scope, group) {
+              Ok(s) => {
+                current.val = Some(s)
+                s
               }
-              End => {
-                current_pull.val = None
-                match driver.step(clk.now_ms(), ()).delay_ms() {
-                  None => {
-                    done.val = true
-                    return End
-                  }
-                  Some(delay_ms) =>
-                    if delay_ms > 0L {
-                      if !clk.sleep_ms(delay_ms) {
-                        done.val = true
-                        return Halt(
-                          @Concurrent.Cause::interrupt(
-                            UserRequested("Stream::repeat_schedule cancelled"),
-                          ),
-                        )
-                      }
-                    }
-                }
-              }
+              Err(cause) => return Halt(cause)
             }
-          None => return End
+        }
+        match sub.next() {
+          Emit(chunk) => return Emit(chunk)
+          Halt(cause) => return Halt(cause)
+          End => {
+            current.val = None
+            match driver.step(clk.now_ms(), ()).delay_ms() {
+              None => return End
+              Some(delay_ms) =>
+                if delay_ms > 0L && !clk.sleep_ms(delay_ms) {
+                  return Halt(
+                    @Concurrent.Cause::interrupt(
+                      UserRequested("Stream::repeat_schedule cancelled"),
+                    ),
+                  )
+                }
+            }
+          }
         }
       }
     })
@@ -297,6 +292,7 @@ pub fn[A, E, Out] Stream::repeat_schedule(
 
 ///|
 /// Infinitely evaluate `effect` and emit each resulting element until failure or cancellation.
+#alias(from_async_repeat)
 pub fn[A, E] Stream::repeat_effect(
   effect : async () -> @Concurrent.Outcome[A, E],
 ) -> Stream[A, E] {
@@ -338,6 +334,7 @@ pub fn[A, E] Stream::repeat_effect(
 
 ///|
 /// Emit overlapping sliding windows of `window_size` elements advancing by `step` elements each time.
+#alias(sliding_size)
 pub fn[A, E] Stream::sliding(
   self : Stream[A, E],
   window_size : Int32,

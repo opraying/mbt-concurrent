@@ -1,10 +1,18 @@
 /// - **Overlay**: raii-async — Effect-v4 `ScopedCache[K, V, E]` managing per-entry child `@Async.AsyncScope` lifecycles with O(1) index-arena LRU, TTL, and cancellation-safe singleflight.
 
 ///|
+priv struct ScopedEntryHandle {
+  scope : @Async.AsyncScope
+  mut active_leases : Int32
+  mut release_requested : Bool
+  mut closed : Bool
+}
+
+///|
 priv struct ScopedCacheNode[K, V, E] {
   key : K
   mut exit : @Concurrent.Exit[V, E]
-  mut entry_scope : @Async.AsyncScope?
+  mut entry_handle : ScopedEntryHandle?
   mut expires_at : Int64?
   mut prev : Int32
   mut next : Int32
@@ -20,6 +28,7 @@ priv enum ScopedCacheTtlDecision {
 ///|
 priv struct ScopedInFlightEntry[V, E] {
   id : UInt64
+  handle : ScopedEntryHandle
   deferred : @Async.Deferred[V, E]
   mut invalidated : Bool
 }
@@ -83,7 +92,7 @@ pub struct ScopedCache[K, V, E] {
   priv index_by_key : Map[K, Int32]
   priv slots : Array[ScopedCacheNode[K, V, E]?]
   priv free_slots : Array[Int32]
-  priv pending_close : Array[@Async.AsyncScope]
+  priv pending_close : Array[ScopedEntryHandle]
   priv mut head : Int32
   priv mut tail : Int32
   priv in_flight : Map[K, ScopedInFlightEntry[V, E]]
@@ -180,6 +189,9 @@ fn[K, V, E] ScopedCache::compute_ttl_decision(
   exit : @Concurrent.Exit[V, E],
   key : K,
 ) -> ScopedCacheTtlDecision {
+  if exit.has_interrupts() {
+    return DoNotCache
+  }
   match self.time_to_live {
     Some(ttl_fn) => {
       let dur = ttl_fn(exit, key)
@@ -292,17 +304,17 @@ fn[K, V, E] ScopedCache::move_to_head(
 fn[K : Eq + Hash, V, E] ScopedCache::remove_slot(
   self : ScopedCache[K, V, E],
   idx : Int32,
-) -> @Async.AsyncScope? {
+) -> ScopedEntryHandle? {
   match self.slots[idx] {
     None => None
     Some(node) => {
       let key = node.key
-      let scope = node.entry_scope
+      let handle = node.entry_handle
       self.unlink_slot(idx)
       ignore(self.index_by_key.remove(key))
       self.slots[idx] = None
       self.free_slots.push(idx)
-      scope
+      handle
     }
   }
 }
@@ -323,6 +335,47 @@ fn[K, V, E] ScopedCache::alloc_slot(
       idx
     }
   }
+}
+
+///|
+async fn[K, V, E] ScopedCache::release_handle(
+  self : ScopedCache[K, V, E],
+  handle : ScopedEntryHandle,
+  exit~ : @Concurrent.ExitStatus = @Concurrent.ExitStatus::Succeeded,
+) -> Array[@Concurrent.CleanupFailure] noraise {
+  handle.release_requested = true
+  if handle.active_leases > 0 || handle.closed {
+    return []
+  }
+  handle.closed = true
+  close_scoped_entry_protected(handle.scope, exit, self.cleanup_timeout_ms)
+}
+
+///|
+fn[K, V, E] ScopedCache::bind_preheld_lease(
+  self : ScopedCache[K, V, E],
+  handle : ScopedEntryHandle,
+  caller_scope : @Async.AsyncScope,
+) -> Result[Unit, String] {
+  if caller_scope.is_closed() {
+    return Err("cannot borrow from scoped cache: caller scope already closed")
+  }
+  caller_scope.add_finalizer("scoped-cache-lease", _exit => {
+    if handle.active_leases > 0 {
+      handle.active_leases = handle.active_leases - 1
+    }
+    if handle.active_leases <= 0 && handle.release_requested && !handle.closed {
+      handle.closed = true
+      ignore(
+        close_scoped_entry_protected(
+          handle.scope,
+          @Concurrent.ExitStatus::Succeeded,
+          self.cleanup_timeout_ms,
+        ),
+      )
+    }
+    Ok(())
+  })
 }
 
 ///|
@@ -348,8 +401,9 @@ fn[K : Eq + Hash, V, E] ScopedCache::prune_expired_to_pending(
     }
   }
   for idx in expired_idxs {
-    if self.remove_slot(idx) is Some(scope) {
-      self.pending_close.push(scope)
+    if self.remove_slot(idx) is Some(handle) {
+      handle.release_requested = true
+      self.pending_close.push(handle)
     }
   }
 }
@@ -361,18 +415,18 @@ async fn[K, V, E] ScopedCache::drain_pending_closes(
   if self.pending_close.is_empty() {
     return 0
   }
-  let scopes = self.pending_close.copy()
+  let handles = self.pending_close.copy()
   self.pending_close.clear()
-  for s in scopes {
-    ignore(
-      close_scoped_entry_protected(
-        s,
-        @Concurrent.ExitStatus::Succeeded,
-        self.cleanup_timeout_ms,
-      ),
-    )
+  let mut closed = 0
+  for h in handles {
+    if !h.closed && h.active_leases <= 0 {
+      ignore(self.release_handle(h))
+      closed = closed + 1
+    } else {
+      h.release_requested = true
+    }
   }
-  scopes.length()
+  closed
 }
 
 ///|
@@ -380,33 +434,36 @@ fn[K : Eq + Hash, V, E] ScopedCache::put_lru_collect_evicted(
   self : ScopedCache[K, V, E],
   key : K,
   exit : @Concurrent.Exit[V, E],
-  entry_scope : @Async.AsyncScope?,
+  entry_handle : ScopedEntryHandle?,
   expires_at : Int64?,
-) -> Array[@Async.AsyncScope] {
-  let evicted : Array[@Async.AsyncScope] = []
+) -> Array[ScopedEntryHandle] {
+  let evicted : Array[ScopedEntryHandle] = []
   match self.index_by_key.get(key) {
     Some(idx) => {
       if self.slots[idx] is Some(node) {
-        if node.entry_scope is Some(old_scope) {
-          evicted.push(old_scope)
+        if node.entry_handle is Some(old_handle) {
+          evicted.push(old_handle)
         }
         node.exit = exit
-        node.entry_scope = entry_scope
+        node.entry_handle = entry_handle
         node.expires_at = expires_at
       }
       self.move_to_head(idx)
     }
     None => {
+      if self.index_by_key.length() >= self.capacity {
+        self.prune_expired_to_pending()
+      }
       while self.index_by_key.length() >= self.capacity && self.tail >= 0 {
-        if self.remove_slot(self.tail) is Some(old_scope) {
-          evicted.push(old_scope)
+        if self.remove_slot(self.tail) is Some(old_handle) {
+          evicted.push(old_handle)
         }
         self.evictions = self.evictions + 1L
       }
       let node : ScopedCacheNode[K, V, E] = {
         key,
         exit,
-        entry_scope,
+        entry_handle,
         expires_at,
         prev: -1,
         next: -1,
@@ -453,8 +510,46 @@ fn[K : Eq + Hash, V, E] ScopedCache::remove_refresh_token(
 }
 
 ///|
+/// Seed or overwrite `key` with a successful `value` without running the lookup function,
+/// closing any replaced or LRU-evicted entry scopes safely under cancellation protection
+/// (Effect `ScopedCache.set` parity).
+pub async fn[K : Eq + Hash, V, E] ScopedCache::set(
+  self : ScopedCache[K, V, E],
+  key : K,
+  value : V,
+) -> Unit noraise {
+  if self.closed {
+    return
+  }
+  self.prune_expired_to_pending()
+  let exit : @Concurrent.Exit[V, E] = ExitSuccess(value)
+  match self.compute_ttl_decision(exit, key) {
+    DoNotCache => ()
+    CacheForever => {
+      let evicted = self.put_lru_collect_evicted(key, exit, None, None)
+      for s in evicted {
+        self.pending_close.push(s)
+      }
+    }
+    CacheUntil(expires_at) => {
+      let evicted = self.put_lru_collect_evicted(
+        key,
+        exit,
+        None,
+        Some(expires_at),
+      )
+      for s in evicted {
+        self.pending_close.push(s)
+      }
+    }
+  }
+  ignore(self.drain_pending_closes())
+}
+
+///|
 /// Non-blocking cache hit check for `key` respecting TTL and updating LRU recency.
 /// Expired entry scopes are queued for cleanup on the next async cache operation.
+#alias(get_success)
 pub fn[K : Eq + Hash, V, E] ScopedCache::get_option(
   self : ScopedCache[K, V, E],
   key : K,
@@ -469,8 +564,9 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::get_option(
         None => None
         Some(node) =>
           if self.is_expired(node.expires_at, self.now_ms()) {
-            if self.remove_slot(idx) is Some(scope) {
-              self.pending_close.push(scope)
+            if self.remove_slot(idx) is Some(handle) {
+              handle.release_requested = true
+              self.pending_close.push(handle)
             }
             None
           } else {
@@ -512,6 +608,7 @@ pub fn[K, V, E] ScopedCache::keys(self : ScopedCache[K, V, E]) -> Array[K] {
 
 ///|
 /// Return `true` if `key` is currently cached, live, and not expired.
+#alias(has)
 pub fn[K : Eq + Hash, V, E] ScopedCache::contains(
   self : ScopedCache[K, V, E],
   key : K,
@@ -526,8 +623,9 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::contains(
         None => false
         Some(node) =>
           if self.is_expired(node.expires_at, self.now_ms()) {
-            if self.remove_slot(idx) is Some(scope) {
-              self.pending_close.push(scope)
+            if self.remove_slot(idx) is Some(handle) {
+              handle.release_requested = true
+              self.pending_close.push(handle)
             }
             false
           } else {
@@ -563,12 +661,13 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::stats(
 ///|
 /// Look up `key`, returning a cached live resource or acquiring a new one in its own
 /// dedicated child `@Async.AsyncScope` with singleflight deduplication.
-/// Evicted or expired entries have their child scopes closed inside `@async.protect_from_cancel`.
-/// If the singleflight leader is cancelled, its in-flight slot is cleared, its partial child
-/// scope is closed, and all waiting followers are woken cleanly.
+/// When `scope` is supplied, the caller acquires a ref-counted lease on the entry's child
+/// scope so invalidation, eviction, refresh, or cache close waits until all active
+/// borrowers close their scopes before running the entry's finalizers.
 pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
   self : ScopedCache[K, V, E],
   key : K,
+  scope? : @Async.AsyncScope,
 ) -> @Concurrent.Outcome[V, E] noraise {
   if self.closed {
     return @Concurrent.Outcome::Interrupted(Shutdown("scoped cache closed"))
@@ -578,24 +677,46 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
       UserRequested("scoped cache get cancelled"),
     )
   }
-  // 1. Check LRU cache for a live hit (closing any expired entry's scope cleanly).
+  if scope is Some(cs) && cs.is_closed() {
+    return @Concurrent.Outcome::Defect({
+      message: "cannot borrow from scoped cache: caller scope already closed",
+      location: "ScopedCache::get",
+    })
+  }
+  // 1. Check LRU cache for a live hit (releasing any expired entry's handle cleanly).
   match self.index_by_key.get(key) {
     Some(idx) =>
       match self.slots[idx] {
         Some(node) =>
           if self.is_expired(node.expires_at, self.now_ms()) {
-            if self.remove_slot(idx) is Some(expired_scope) {
-              ignore(
-                close_scoped_entry_protected(
-                  expired_scope,
-                  @Concurrent.ExitStatus::Succeeded,
-                  self.cleanup_timeout_ms,
-                ),
-              )
+            if self.remove_slot(idx) is Some(expired_handle) {
+              ignore(self.release_handle(expired_handle))
             }
           } else {
             self.move_to_head(idx)
             self.hits = self.hits + 1L
+            if scope is Some(cs) &&
+              node.exit.is_success() &&
+              node.entry_handle is Some(handle) {
+              handle.active_leases = handle.active_leases + 1
+              match self.bind_preheld_lease(handle, cs) {
+                Ok(_) => ()
+                Err(msg) => {
+                  if handle.active_leases > 0 {
+                    handle.active_leases = handle.active_leases - 1
+                  }
+                  if handle.active_leases <= 0 &&
+                    handle.release_requested &&
+                    !handle.closed {
+                    ignore(self.release_handle(handle))
+                  }
+                  return @Concurrent.Outcome::Defect({
+                    message: msg,
+                    location: "ScopedCache::get",
+                  })
+                }
+              }
+            }
             ignore(self.drain_pending_closes())
             return node.exit.to_outcome()
           }
@@ -616,7 +737,57 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
   match self.in_flight.get(key) {
     Some(flight) => {
       self.misses = self.misses + 1L
+      let mut preheld = false
+      if scope is Some(_) {
+        flight.handle.active_leases = flight.handle.active_leases + 1
+        preheld = true
+      }
+      defer (if preheld {
+        preheld = false
+        if flight.handle.active_leases > 0 {
+          flight.handle.active_leases = flight.handle.active_leases - 1
+        }
+        if flight.handle.active_leases <= 0 &&
+          flight.handle.release_requested &&
+          !flight.handle.closed {
+          self.pending_close.push(flight.handle)
+        }
+      })
       let exit = flight.deferred.wait()
+      if scope is Some(cs) && exit.is_success() && preheld {
+        match self.bind_preheld_lease(flight.handle, cs) {
+          Ok(_) => {
+            preheld = false
+            return exit.to_outcome()
+          }
+          Err(msg) => {
+            preheld = false
+            if flight.handle.active_leases > 0 {
+              flight.handle.active_leases = flight.handle.active_leases - 1
+            }
+            if flight.handle.active_leases <= 0 &&
+              flight.handle.release_requested &&
+              !flight.handle.closed {
+              ignore(self.release_handle(flight.handle))
+            }
+            return @Concurrent.Outcome::Defect({
+              message: msg,
+              location: "ScopedCache::get",
+            })
+          }
+        }
+      }
+      if preheld {
+        preheld = false
+        if flight.handle.active_leases > 0 {
+          flight.handle.active_leases = flight.handle.active_leases - 1
+        }
+        if flight.handle.active_leases <= 0 &&
+          flight.handle.release_requested &&
+          !flight.handle.closed {
+          ignore(self.release_handle(flight.handle))
+        }
+      }
       return exit.to_outcome()
     }
     None => ()
@@ -624,21 +795,40 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
   // 3. Become the singleflight leader for `key`.
   self.misses = self.misses + 1L
   let flight_id = next_flight_id()
+  let entry_scope = @Async.AsyncScope::new()
+  let handle : ScopedEntryHandle = {
+    scope: entry_scope,
+    active_leases: 0,
+    release_requested: false,
+    closed: false,
+  }
+  let mut leader_preheld = false
+  if scope is Some(_) {
+    handle.active_leases = handle.active_leases + 1
+    leader_preheld = true
+  }
   let flight : ScopedInFlightEntry[V, E] = {
     id: flight_id,
+    handle,
     deferred: @Async.Deferred::new(),
     invalidated: false,
   }
-  let entry_scope = @Async.AsyncScope::new()
   self.in_flight[key] = flight
   let mut settled = false
   let mut scope_owned = true
   defer (if !settled {
     settled = true
     self.remove_in_flight_if_match(key, flight_id)
+    if leader_preheld {
+      leader_preheld = false
+      if handle.active_leases > 0 {
+        handle.active_leases = handle.active_leases - 1
+      }
+    }
     if scope_owned {
       scope_owned = false
-      self.pending_close.push(entry_scope)
+      handle.release_requested = true
+      self.pending_close.push(handle)
     }
     ignore(
       flight.deferred.complete(
@@ -671,14 +861,23 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
     Success(v) =>
       if !flight.invalidated && !self.closed && !@async.is_being_cancelled() {
         let exit = @Concurrent.Exit::succeed(v)
+        let mut lease_bind_err : String? = None
+        if scope is Some(cs) && leader_preheld {
+          match self.bind_preheld_lease(handle, cs) {
+            Ok(_) => leader_preheld = false
+            Err(msg) => {
+              leader_preheld = false
+              if handle.active_leases > 0 {
+                handle.active_leases = handle.active_leases - 1
+              }
+              lease_bind_err = Some(msg)
+            }
+          }
+        }
         match self.compute_ttl_decision(exit, key) {
           DoNotCache => {
             scope_owned = false
-            let cfs = close_scoped_entry_protected(
-              entry_scope,
-              @Concurrent.ExitStatus::Succeeded,
-              self.cleanup_timeout_ms,
-            )
+            let cfs = self.release_handle(handle)
             ignore(self.drain_pending_closes())
             let out = @Concurrent.Outcome::Success(v).attach_cleanup_failures(
               cfs[:],
@@ -688,7 +887,14 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
             ignore(
               flight.deferred.complete(@Concurrent.Exit::from_outcome(out)),
             )
-            out
+            match lease_bind_err {
+              Some(msg) =>
+                @Concurrent.Outcome::Defect({
+                  message: msg,
+                  location: "ScopedCache::get",
+                })
+              None => out
+            }
           }
           CacheForever | CacheUntil(_) as dec => {
             let exp = match dec {
@@ -699,26 +905,33 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
             let evicted = self.put_lru_collect_evicted(
               key,
               exit,
-              Some(entry_scope),
+              Some(handle),
               exp,
             )
-            for old_scope in evicted {
-              ignore(
-                close_scoped_entry_protected(
-                  old_scope,
-                  @Concurrent.ExitStatus::Succeeded,
-                  self.cleanup_timeout_ms,
-                ),
-              )
+            for old_handle in evicted {
+              ignore(self.release_handle(old_handle))
             }
             ignore(self.drain_pending_closes())
             settled = true
             ignore(flight.deferred.complete(exit))
-            @Concurrent.Outcome::Success(v)
+            match lease_bind_err {
+              Some(msg) =>
+                @Concurrent.Outcome::Defect({
+                  message: msg,
+                  location: "ScopedCache::get",
+                })
+              None => @Concurrent.Outcome::Success(v)
+            }
           }
         }
       } else {
         scope_owned = false
+        if leader_preheld {
+          leader_preheld = false
+          if handle.active_leases > 0 {
+            handle.active_leases = handle.active_leases - 1
+          }
+        }
         let reason : @Concurrent.CancelReason = if self.closed {
           Shutdown("scoped cache closed during lookup")
         } else if @async.is_being_cancelled() {
@@ -726,10 +939,9 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
         } else {
           Superseded("scoped cache entry invalidated during lookup")
         }
-        let cfs = close_scoped_entry_protected(
-          entry_scope,
-          @Concurrent.ExitStatus::Interrupted(reason),
-          self.cleanup_timeout_ms,
+        let cfs = self.release_handle(
+          handle,
+          exit=@Concurrent.ExitStatus::Interrupted(reason),
         )
         let out : @Concurrent.Outcome[V, E] = @Concurrent.Outcome::Interrupted(
           reason,
@@ -740,11 +952,13 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
       }
     other => {
       scope_owned = false
-      let cfs = close_scoped_entry_protected(
-        entry_scope,
-        other.exit_status(),
-        self.cleanup_timeout_ms,
-      )
+      if leader_preheld {
+        leader_preheld = false
+        if handle.active_leases > 0 {
+          handle.active_leases = handle.active_leases - 1
+        }
+      }
+      let cfs = self.release_handle(handle, exit=other.exit_status())
       let out = other.attach_cleanup_failures(
         cfs[:],
         location="ScopedCache::get",
@@ -759,14 +973,8 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
           DoNotCache => ()
           CacheForever => {
             let evicted = self.put_lru_collect_evicted(key, exit, None, None)
-            for old_scope in evicted {
-              ignore(
-                close_scoped_entry_protected(
-                  old_scope,
-                  @Concurrent.ExitStatus::Succeeded,
-                  self.cleanup_timeout_ms,
-                ),
-              )
+            for old_handle in evicted {
+              ignore(self.release_handle(old_handle))
             }
           }
           CacheUntil(ts) => {
@@ -776,14 +984,8 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
               None,
               Some(ts),
             )
-            for old_scope in evicted {
-              ignore(
-                close_scoped_entry_protected(
-                  old_scope,
-                  @Concurrent.ExitStatus::Succeeded,
-                  self.cleanup_timeout_ms,
-                ),
-              )
+            for old_handle in evicted {
+              ignore(self.release_handle(old_handle))
             }
           }
         }
@@ -796,10 +998,21 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
 }
 
 ///|
+/// Look up `key` and bind a ref-counted borrower lease to `scope` so invalidation or
+/// eviction waits until `scope` closes before finalizing the cached entry.
+pub async fn[K : Eq + Hash, V, E] ScopedCache::get_scoped(
+  self : ScopedCache[K, V, E],
+  key : K,
+  scope : @Async.AsyncScope,
+) -> @Concurrent.Outcome[V, E] noraise {
+  self.get(key, scope~)
+}
+
+///|
 /// Acquire a fresh value for `key` inside a new child `@Async.AsyncScope`, atomically swap
-/// it into the cache on success, and close the previous entry's child scope (plus any LRU
-/// evicted scope) inside `@async.protect_from_cancel`. On failure, closes the fresh child
-/// scope and leaves any previously cached entry untouched.
+/// it into the cache on success, and release the previous entry's child handle (plus any
+/// LRU-evicted handle) inside `@async.protect_from_cancel`. Any active borrower leases on
+/// replaced/evicted handles delay finalization until those borrower scopes close.
 pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
   self : ScopedCache[K, V, E],
   key : K,
@@ -820,12 +1033,19 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
     None => self.active_refreshes[key] = [token]
   }
   let new_scope = @Async.AsyncScope::new()
+  let new_handle : ScopedEntryHandle = {
+    scope: new_scope,
+    active_leases: 0,
+    release_requested: false,
+    closed: false,
+  }
   let mut scope_owned = true
   defer {
     self.remove_refresh_token(key, token.id)
     if scope_owned {
       scope_owned = false
-      self.pending_close.push(new_scope)
+      new_handle.release_requested = true
+      self.pending_close.push(new_handle)
     }
   }
   let res : @Concurrent.Outcome[V, E] = match
@@ -854,11 +1074,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
         match self.compute_ttl_decision(exit, key) {
           DoNotCache => {
             scope_owned = false
-            let cfs = close_scoped_entry_protected(
-              new_scope,
-              @Concurrent.ExitStatus::Succeeded,
-              self.cleanup_timeout_ms,
-            )
+            let cfs = self.release_handle(new_handle)
             ignore(self.drain_pending_closes())
             @Concurrent.Outcome::Success(v).attach_cleanup_failures(
               cfs[:],
@@ -874,16 +1090,12 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
             let evicted = self.put_lru_collect_evicted(
               key,
               exit,
-              Some(new_scope),
+              Some(new_handle),
               exp,
             )
             let all_cfs : Array[@Concurrent.CleanupFailure] = []
-            for old_scope in evicted {
-              let cfs = close_scoped_entry_protected(
-                old_scope,
-                @Concurrent.ExitStatus::Succeeded,
-                self.cleanup_timeout_ms,
-              )
+            for old_handle in evicted {
+              let cfs = self.release_handle(old_handle)
               for cf in cfs {
                 all_cfs.push(cf)
               }
@@ -904,10 +1116,9 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
         } else {
           Superseded("scoped cache entry invalidated during refresh")
         }
-        let cfs = close_scoped_entry_protected(
-          new_scope,
-          @Concurrent.ExitStatus::Interrupted(reason),
-          self.cleanup_timeout_ms,
+        let cfs = self.release_handle(
+          new_handle,
+          exit=@Concurrent.ExitStatus::Interrupted(reason),
         )
         @Concurrent.Outcome::Interrupted(reason).attach_cleanup_failures(
           cfs[:],
@@ -916,11 +1127,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
       }
     other => {
       scope_owned = false
-      let cfs = close_scoped_entry_protected(
-        new_scope,
-        other.exit_status(),
-        self.cleanup_timeout_ms,
-      )
+      let cfs = self.release_handle(new_handle, exit=other.exit_status())
       let out = other.attach_cleanup_failures(
         cfs[:],
         location="ScopedCache::refresh",
@@ -936,14 +1143,8 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
           DoNotCache => ()
           CacheForever => {
             let evicted = self.put_lru_collect_evicted(key, exit, None, None)
-            for old_scope in evicted {
-              ignore(
-                close_scoped_entry_protected(
-                  old_scope,
-                  @Concurrent.ExitStatus::Succeeded,
-                  self.cleanup_timeout_ms,
-                ),
-              )
+            for old_handle in evicted {
+              ignore(self.release_handle(old_handle))
             }
           }
           CacheUntil(ts) => {
@@ -953,14 +1154,8 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
               None,
               Some(ts),
             )
-            for old_scope in evicted {
-              ignore(
-                close_scoped_entry_protected(
-                  old_scope,
-                  @Concurrent.ExitStatus::Succeeded,
-                  self.cleanup_timeout_ms,
-                ),
-              )
+            for old_handle in evicted {
+              ignore(self.release_handle(old_handle))
             }
           }
         }
@@ -971,9 +1166,9 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
 }
 
 ///|
-/// Remove `key` from the cache, detach any in-flight lookup/refresh, and close the removed
-/// entry's child `@Async.AsyncScope` inside `@async.protect_from_cancel`.
-/// Returns `true` if a cached entry was removed and closed.
+/// Remove `key` from the cache, detach any in-flight lookup/refresh, and release the removed
+/// entry's child handle (closing immediately if unborrowed, or when the last borrower scope
+/// closes). Returns `true` if a cached entry was removed.
 pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(
   self : ScopedCache[K, V, E],
   key : K,
@@ -989,14 +1184,8 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(
   }
   let removed = match self.index_by_key.get(key) {
     Some(idx) => {
-      if self.remove_slot(idx) is Some(scope) {
-        ignore(
-          close_scoped_entry_protected(
-            scope,
-            @Concurrent.ExitStatus::Succeeded,
-            self.cleanup_timeout_ms,
-          ),
-        )
+      if self.remove_slot(idx) is Some(handle) {
+        ignore(self.release_handle(handle))
       }
       true
     }
@@ -1008,8 +1197,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(
 
 ///|
 /// Remove all cached entries whose key satisfies `predicate`, detach any matching active
-/// in-flight lookups/refreshes, and close each removed entry's child `@Async.AsyncScope`
-/// inside `@async.protect_from_cancel`.
+/// in-flight lookups/refreshes, and release each removed entry's child handle.
 /// Returns the number of matching cached entries removed.
 pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(
   self : ScopedCache[K, V, E],
@@ -1044,29 +1232,23 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(
       None => break
     }
   }
-  let scopes_to_close : Array[@Async.AsyncScope] = []
+  let handles_to_release : Array[ScopedEntryHandle] = []
   for idx in to_remove {
-    if self.remove_slot(idx) is Some(scope) {
-      scopes_to_close.push(scope)
+    if self.remove_slot(idx) is Some(handle) {
+      handles_to_release.push(handle)
     }
   }
-  for scope in scopes_to_close {
-    ignore(
-      close_scoped_entry_protected(
-        scope,
-        @Concurrent.ExitStatus::Succeeded,
-        self.cleanup_timeout_ms,
-      ),
-    )
+  for handle in handles_to_release {
+    ignore(self.release_handle(handle))
   }
   ignore(self.drain_pending_closes())
   to_remove.length()
 }
 
 ///|
-/// Remove every entry from the cache, detach all in-flight lookups/refreshes, and close
-/// every entry's child `@Async.AsyncScope` inside `@async.protect_from_cancel`.
-/// Returns the total number of entry scopes closed.
+/// Remove every entry from the cache, detach all in-flight lookups/refreshes, and release
+/// every entry's child handle (closing unborrowed scopes immediately; borrowed scopes close
+/// once all borrowers finish). Returns the total number of entry scopes closed immediately.
 pub async fn[K, V, E] ScopedCache::invalidate_all(
   self : ScopedCache[K, V, E],
 ) -> Int32 noraise {
@@ -1078,21 +1260,21 @@ pub async fn[K, V, E] ScopedCache::invalidate_all(
       t.invalidated = true
     }
   })
-  let to_close : Array[@Async.AsyncScope] = []
+  let to_release : Array[ScopedEntryHandle] = []
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
-        if node.entry_scope is Some(scope) {
-          to_close.push(scope)
+        if node.entry_handle is Some(handle) {
+          to_release.push(handle)
         }
         cur = node.next
       }
       None => break
     }
   }
-  for s in self.pending_close {
-    to_close.push(s)
+  for h in self.pending_close {
+    to_release.push(h)
   }
   self.pending_close.clear()
   self.index_by_key.clear()
@@ -1100,22 +1282,20 @@ pub async fn[K, V, E] ScopedCache::invalidate_all(
   self.free_slots.clear()
   self.head = -1
   self.tail = -1
-  for s in to_close {
-    ignore(
-      close_scoped_entry_protected(
-        s,
-        @Concurrent.ExitStatus::Succeeded,
-        self.cleanup_timeout_ms,
-      ),
-    )
+  let mut closed = 0
+  for h in to_release {
+    let was_closed = h.closed
+    ignore(self.release_handle(h))
+    if !was_closed && h.closed {
+      closed = closed + 1
+    }
   }
-  to_close.length()
+  closed
 }
 
 ///|
-/// Mark this `ScopedCache[K, V, E]` as closed and tear down every cached entry's child
-/// `@Async.AsyncScope` inside `@async.protect_from_cancel`.
-/// Returns the number of entry scopes closed.
+/// Mark this `ScopedCache[K, V, E]` as closed and release every cached entry's child handle
+/// inside `@async.protect_from_cancel`. Returns the number of entry scopes closed immediately.
 pub async fn[K, V, E] ScopedCache::close(
   self : ScopedCache[K, V, E],
 ) -> Int32 noraise {

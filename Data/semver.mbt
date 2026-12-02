@@ -5,7 +5,7 @@ let semver_max_i32 : Int32 = 2147483647
 
 ///|
 /// Semantic version following SemVer 2.0.0 (`major.minor.patch[-prerelease][+build_meta]`).
-#derive(Eq, @debug.Debug)
+#derive(Eq, Hash, @debug.Debug)
 pub struct SemVer {
   priv major : Int32
   priv minor : Int32
@@ -347,21 +347,39 @@ pub fn SemVer::is_prerelease(self : SemVer) -> Bool {
 }
 
 ///|
-/// Increment the major component and reset minor, patch, prerelease, and build metadata.
+/// Bump the major component following npm/Effect SemVer semantics: clears prerelease
+/// and build metadata, promoting `X.0.0-pre` to `X.0.0` and incrementing `major`
+/// otherwise (resetting minor and patch to 0).
 pub fn SemVer::bump_major(self : SemVer) -> SemVer {
-  SemVer::make(self.major + 1, 0, 0)
+  if self.minor != 0 || self.patch != 0 || self.prerelease.is_empty() {
+    SemVer::make(self.major + 1, 0, 0)
+  } else {
+    SemVer::make(self.major, 0, 0)
+  }
 }
 
 ///|
-/// Increment the minor component and reset patch, prerelease, and build metadata.
+/// Bump the minor component following npm/Effect SemVer semantics: clears prerelease
+/// and build metadata, promoting `X.Y.0-pre` to `X.Y.0` and incrementing `minor`
+/// otherwise (resetting patch to 0).
 pub fn SemVer::bump_minor(self : SemVer) -> SemVer {
-  SemVer::make(self.major, self.minor + 1, 0)
+  if self.patch != 0 || self.prerelease.is_empty() {
+    SemVer::make(self.major, self.minor + 1, 0)
+  } else {
+    SemVer::make(self.major, self.minor, 0)
+  }
 }
 
 ///|
-/// Increment the patch component and clear prerelease and build metadata.
+/// Bump the patch component following npm/Effect SemVer semantics: clears prerelease
+/// and build metadata, promoting `X.Y.Z-pre` to `X.Y.Z` and incrementing `patch`
+/// for non-prerelease versions.
 pub fn SemVer::bump_patch(self : SemVer) -> SemVer {
-  SemVer::make(self.major, self.minor, self.patch + 1)
+  if self.prerelease.is_empty() {
+    SemVer::make(self.major, self.minor, self.patch + 1)
+  } else {
+    SemVer::make(self.major, self.minor, self.patch)
+  }
 }
 
 ///|
@@ -444,7 +462,7 @@ pub impl Show for SemVer with fn output(self, logger) {
 pub extend SemVer with Show::{output, to_string}
 
 ///|
-#derive(Eq, @debug.Debug)
+#derive(Eq, Hash, @debug.Debug)
 priv enum SemVerComparator {
   Any
   Exact(SemVer)
@@ -525,7 +543,7 @@ fn SemVerComparator::format(self : SemVerComparator) -> String {
 
 ///|
 /// Semantic version range represented as an OR-disjunction of AND-conjunction comparator clauses.
-#derive(Eq, @debug.Debug)
+#derive(Eq, Hash, @debug.Debug)
 pub struct SemVerRange {
   priv clauses : Array[Array[SemVerComparator]]
 }
@@ -754,3 +772,748 @@ pub impl Show for SemVerRange with fn output(self, logger) {
 
 ///|
 pub extend SemVerRange with Show::{output, to_string}
+
+///|
+/// Error raised for invalid version strings or identifiers, and for component overflow on bumps.
+#derive(Eq, @debug.Debug)
+pub(all) suberror SemVerError {
+  InvalidSemVer(String)
+}
+
+///|
+pub impl Show for SemVerError with fn output(self, logger) {
+  match self {
+    InvalidSemVer(message) => logger.write_string(message)
+  }
+}
+
+///|
+pub extend SemVerError with Show::{output, to_string}
+
+///|
+/// Names of version changes, matching npm's release types.
+#derive(Eq, Compare, Hash, @debug.Debug)
+pub(all) enum SemVerReleaseType {
+  Major
+  Premajor
+  Minor
+  Preminor
+  Patch
+  Prepatch
+  Prerelease
+}
+
+///|
+pub impl Show for SemVerReleaseType with fn output(self, logger) {
+  logger.write_string(
+    match self {
+      Major => "major"
+      Premajor => "premajor"
+      Minor => "minor"
+      Preminor => "preminor"
+      Patch => "patch"
+      Prepatch => "prepatch"
+      Prerelease => "prerelease"
+    },
+  )
+}
+
+///|
+pub extend SemVerReleaseType with Show::{output, to_string}
+
+///|
+/// Parse an npm release type name (`"major"`, `"premajor"`, `"minor"`, `"preminor"`,
+/// `"patch"`, `"prepatch"`, `"prerelease"`; lowercase).
+pub fn SemVerReleaseType::from_string(input : StringView) -> SemVerReleaseType? {
+  match input {
+    "major" => Some(Major)
+    "premajor" => Some(Premajor)
+    "minor" => Some(Minor)
+    "preminor" => Some(Preminor)
+    "patch" => Some(Patch)
+    "prepatch" => Some(Prepatch)
+    "prerelease" => Some(Prerelease)
+    _ => None
+  }
+}
+
+///|
+fn semver_is_identifier(id : String) -> Bool {
+  if id.is_empty() {
+    return false
+  }
+  for c in id {
+    if !sv_is_ident_char(c) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn semver_check_prerelease_identifier(id : String) -> Unit raise SemVerError {
+  if !semver_is_identifier(id) {
+    raise InvalidSemVer(
+      "pre-release identifier must be non-empty [0-9A-Za-z-], received \{id.escape()}",
+    )
+  }
+  if sv_is_all_digits(id) && id.length() > 1 && id.unsafe_get(0) == '0' {
+    raise InvalidSemVer(
+      "numeric pre-release identifier must be a non-negative integer without leading zeros, received \{id.escape()}",
+    )
+  }
+}
+
+///|
+fn semver_check_build_identifier(id : String) -> Unit raise SemVerError {
+  if !semver_is_identifier(id) {
+    raise InvalidSemVer(
+      "build identifier must be non-empty [0-9A-Za-z-], received \{id.escape()}",
+    )
+  }
+}
+
+///|
+fn semver_split(chars : ArrayView[Char], separator : Char) -> Array[String] {
+  let out : Array[String] = []
+  let sb = StringBuilder()
+  for c in chars {
+    if c == separator {
+      out.push(sb.to_string())
+      sb.reset()
+    } else {
+      sb.write_char(c)
+    }
+  }
+  out.push(sb.to_string())
+  out
+}
+
+///|
+fn semver_index_of(chars : ArrayView[Char], target : Char) -> Int32? {
+  for i, c in chars {
+    if c == target {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
+fn semver_parse_component(
+  value : String,
+  label : String,
+) -> Int32 raise SemVerError {
+  let chars : Array[Char] = value.iter().collect()
+  let well_formed = sv_is_all_digits(value) &&
+    !(chars.length() > 1 && chars[0] == '0')
+  if !well_formed {
+    raise InvalidSemVer(
+      "\{label} must be a non-negative integer without leading zeros, received \{value.escape()}",
+    )
+  }
+  match sv_parse_nonneg_i32(chars, 0, chars.length()) {
+    Some(n) => n
+    None =>
+      raise InvalidSemVer(
+        "\{label} must fit a 32-bit signed integer, received \{value.escape()}",
+      )
+  }
+}
+
+///|
+fn semver_parse_strict(input : String) -> SemVer raise SemVerError {
+  let chars : Array[Char] = input.iter().collect()
+  let mut rest = chars[:]
+  let mut build_meta : Array[String] = []
+  if semver_index_of(rest, '+') is Some(plus) {
+    build_meta = semver_split(rest[plus + 1:], '.')
+    for id in build_meta {
+      semver_check_build_identifier(id)
+    }
+    rest = rest[:plus]
+  }
+  let mut prerelease : Array[String] = []
+  if semver_index_of(rest, '-') is Some(dash) {
+    prerelease = semver_split(rest[dash + 1:], '.')
+    for id in prerelease {
+      semver_check_prerelease_identifier(id)
+    }
+    rest = rest[:dash]
+  }
+  let core = semver_split(rest, '.')
+  if core.length() != 3 {
+    raise InvalidSemVer("expected MAJOR.MINOR.PATCH")
+  }
+  {
+    major: semver_parse_component(core[0], "major"),
+    minor: semver_parse_component(core[1], "minor"),
+    patch: semver_parse_component(core[2], "patch"),
+    prerelease,
+    build_meta,
+  }
+}
+
+///|
+/// Parse a strict Semantic Versioning 2.0.0 string, raising a descriptive `SemVerError` for
+/// invalid input. The input must match the spec grammar exactly: unlike the lenient
+/// `SemVer::parse` no surrounding whitespace and no `v` prefix are accepted.
+/// Components must fit a 32-bit signed integer.
+pub fn SemVer::from_string(input : StringView) -> SemVer raise SemVerError {
+  let text = input.to_owned()
+  semver_parse_strict(text) catch {
+    InvalidSemVer(message) =>
+      raise InvalidSemVer("Invalid SemVer \{text.escape()}: \{message}")
+  }
+}
+
+///|
+/// Return `true` when this version has build metadata. Build metadata does not affect
+/// precedence (`compare`), but it is part of structural equality (`==`).
+pub fn SemVer::has_build(self : SemVer) -> Bool {
+  !self.build_meta.is_empty()
+}
+
+///|
+/// Return `true` when this version is in initial development (major version `0`).
+pub fn SemVer::is_initial_development(self : SemVer) -> Bool {
+  self.major == 0
+}
+
+///|
+/// Return `true` when both versions are structurally equal, including build metadata (same as `==`).
+pub fn SemVer::equals(self : SemVer, other : SemVer) -> Bool {
+  self == other
+}
+
+///|
+/// Return `true` when `self` has lower precedence than `other`.
+pub fn SemVer::is_less_than(self : SemVer, other : SemVer) -> Bool {
+  self.compare(other) < 0
+}
+
+///|
+/// Return `true` when `self` has lower or equal precedence than `other`.
+pub fn SemVer::is_less_than_or_equal_to(self : SemVer, other : SemVer) -> Bool {
+  self.compare(other) <= 0
+}
+
+///|
+/// Return `true` when `self` has higher precedence than `other`.
+pub fn SemVer::is_greater_than(self : SemVer, other : SemVer) -> Bool {
+  self.compare(other) > 0
+}
+
+///|
+/// Return `true` when `self` has higher or equal precedence than `other`.
+pub fn SemVer::is_greater_than_or_equal_to(
+  self : SemVer,
+  other : SemVer,
+) -> Bool {
+  self.compare(other) >= 0
+}
+
+///|
+/// Return `true` when the precedence of `self` lies in the inclusive range `[minimum, maximum]`.
+pub fn SemVer::between(
+  self : SemVer,
+  minimum~ : SemVer,
+  maximum~ : SemVer,
+) -> Bool {
+  self.compare(minimum) >= 0 && self.compare(maximum) <= 0
+}
+
+///|
+/// Return the version with lower precedence, preferring `self` on ties.
+pub fn SemVer::min(self : SemVer, other : SemVer) -> SemVer {
+  if other.compare(self) < 0 {
+    other
+  } else {
+    self
+  }
+}
+
+///|
+/// Return the version with higher precedence, preferring `self` on ties.
+pub fn SemVer::max(self : SemVer, other : SemVer) -> SemVer {
+  if other.compare(self) > 0 {
+    other
+  } else {
+    self
+  }
+}
+
+///|
+/// Constrain the precedence of this version to the inclusive range `[minimum, maximum]`:
+/// returns `minimum` when below it, `maximum` when above it, and `self` otherwise.
+pub fn SemVer::clamp(
+  self : SemVer,
+  minimum~ : SemVer,
+  maximum~ : SemVer,
+) -> SemVer {
+  if self.compare(minimum) < 0 {
+    minimum
+  } else if self.compare(maximum) > 0 {
+    maximum
+  } else {
+    self
+  }
+}
+
+///|
+/// Replace the pre-release identifiers (an empty view removes them), keeping build metadata.
+/// Raises `SemVerError` for identifiers that are empty, contain characters outside
+/// `[0-9A-Za-z-]`, or are numeric with leading zeros.
+pub fn SemVer::with_prerelease(
+  self : SemVer,
+  prerelease : ArrayView[String],
+) -> SemVer raise SemVerError {
+  for id in prerelease {
+    semver_check_prerelease_identifier(id)
+  }
+  { ..self, prerelease: prerelease.to_owned(), }
+}
+
+///|
+/// Replace the build metadata (an empty view removes it), keeping pre-release identifiers.
+/// Raises `SemVerError` for identifiers that are empty or contain characters outside `[0-9A-Za-z-]`.
+pub fn SemVer::with_build(
+  self : SemVer,
+  build : ArrayView[String],
+) -> SemVer raise SemVerError {
+  for id in build {
+    semver_check_build_identifier(id)
+  }
+  { ..self, build_meta: build.to_owned(), }
+}
+
+///|
+/// Remove pre-release identifiers and build metadata, keeping `major.minor.patch`.
+pub fn SemVer::release(self : SemVer) -> SemVer {
+  if self.prerelease.is_empty() && self.build_meta.is_empty() {
+    self
+  } else {
+    { ..self, prerelease: [], build_meta: [], }
+  }
+}
+
+///|
+fn semver_increment(value : Int32, label : String) -> Int32 raise SemVerError {
+  if value >= semver_max_i32 {
+    raise InvalidSemVer("\{label} cannot be incremented past \{semver_max_i32}")
+  }
+  value + 1
+}
+
+///|
+fn semver_start_prerelease(
+  identifier : String?,
+) -> Array[String] raise SemVerError {
+  match identifier {
+    None => ["0"]
+    Some(id) => {
+      semver_check_prerelease_identifier(id)
+      [id, "0"]
+    }
+  }
+}
+
+///|
+fn semver_increment_decimal(digits : String) -> String {
+  let chars : Array[Char] = digits.iter().collect()
+  let mut i = chars.length() - 1
+  while i >= 0 {
+    if chars[i] == '9' {
+      chars[i] = '0'
+      i -= 1
+    } else {
+      chars[i] = Int32::unsafe_to_char(chars[i].to_int() + 1)
+      return String::from_array(chars)
+    }
+  }
+  "1" + String::from_array(chars)
+}
+
+///|
+fn semver_next_prerelease(prerelease : Array[String]) -> Array[String] {
+  let next = prerelease.copy()
+  let mut i = next.length() - 1
+  while i >= 0 {
+    if sv_is_all_digits(next[i]) {
+      next[i] = semver_increment_decimal(next[i])
+      return next
+    }
+    i -= 1
+  }
+  next.push("0")
+  next
+}
+
+///|
+/// Return the first pre-release of the next major version: increments major, resets minor and
+/// patch, and starts the pre-release at `[identifier, 0]` (or `[0]` without an identifier).
+/// Build metadata is removed. Raises `SemVerError` for an invalid identifier or on overflow.
+pub fn SemVer::bump_premajor(
+  self : SemVer,
+  identifier? : String,
+) -> SemVer raise SemVerError {
+  {
+    major: semver_increment(self.major, "major"),
+    minor: 0,
+    patch: 0,
+    prerelease: semver_start_prerelease(identifier),
+    build_meta: [],
+  }
+}
+
+///|
+/// Return the first pre-release of the next minor version: increments minor, resets patch, and
+/// starts the pre-release at `[identifier, 0]` (or `[0]` without an identifier).
+/// Build metadata is removed. Raises `SemVerError` for an invalid identifier or on overflow.
+pub fn SemVer::bump_preminor(
+  self : SemVer,
+  identifier? : String,
+) -> SemVer raise SemVerError {
+  {
+    major: self.major,
+    minor: semver_increment(self.minor, "minor"),
+    patch: 0,
+    prerelease: semver_start_prerelease(identifier),
+    build_meta: [],
+  }
+}
+
+///|
+/// Return the first pre-release of the next patch version: increments patch and starts the
+/// pre-release at `[identifier, 0]` (or `[0]` without an identifier).
+/// Build metadata is removed. Raises `SemVerError` for an invalid identifier or on overflow.
+pub fn SemVer::bump_prepatch(
+  self : SemVer,
+  identifier? : String,
+) -> SemVer raise SemVerError {
+  {
+    major: self.major,
+    minor: self.minor,
+    patch: semver_increment(self.patch, "patch"),
+    prerelease: semver_start_prerelease(identifier),
+    build_meta: [],
+  }
+}
+
+///|
+/// Return the next pre-release. Build metadata is removed.
+///
+/// - A release starts the pre-release of the next patch, like `bump_prepatch`.
+/// - A pre-release whose first identifier differs from `identifier` restarts at `[identifier, 0]`.
+/// - Otherwise the right-most numeric identifier is incremented, or `0` is appended when
+///   there is none (`1.0.0-alpha` becomes `1.0.0-alpha.0`).
+///
+/// Raises `SemVerError` for an invalid identifier or on overflow.
+pub fn SemVer::bump_prerelease(
+  self : SemVer,
+  identifier? : String,
+) -> SemVer raise SemVerError {
+  if self.prerelease.is_empty() {
+    return self.bump_prepatch(identifier?)
+  }
+  if identifier is Some(id) {
+    semver_check_prerelease_identifier(id)
+    if self.prerelease[0] != id {
+      return { ..self, prerelease: [id, "0"], build_meta: [], }
+    }
+  }
+  {
+    ..self,
+    prerelease: semver_next_prerelease(self.prerelease),
+    build_meta: [],
+  }
+}
+
+///|
+/// Bump a version by release type, for when the release type is data (a CLI argument,
+/// configuration, or the result of `SemVer::difference`). `identifier` is only used by the
+/// `Pre*` release types. Delegates to `bump_major`, `bump_premajor`, ...
+pub fn SemVer::bump(
+  self : SemVer,
+  release_type : SemVerReleaseType,
+  identifier? : String,
+) -> SemVer raise SemVerError {
+  match release_type {
+    Major => {
+      if self.minor != 0 || self.patch != 0 || self.prerelease.is_empty() {
+        ignore(semver_increment(self.major, "major"))
+      }
+      self.bump_major()
+    }
+    Minor => {
+      if self.patch != 0 || self.prerelease.is_empty() {
+        ignore(semver_increment(self.minor, "minor"))
+      }
+      self.bump_minor()
+    }
+    Patch => {
+      if self.prerelease.is_empty() {
+        ignore(semver_increment(self.patch, "patch"))
+      }
+      self.bump_patch()
+    }
+    Premajor => self.bump_premajor(identifier?)
+    Preminor => self.bump_preminor(identifier?)
+    Prepatch => self.bump_prepatch(identifier?)
+    Prerelease => self.bump_prerelease(identifier?)
+  }
+}
+
+///|
+/// Classify the change between two versions by release type (following node-semver's `diff`):
+/// the result names the bump leading from the lower to the higher version, with the `Pre*`
+/// variants when the higher version is a pre-release. Returns `None` when both versions have
+/// the same precedence (build metadata is ignored).
+pub fn SemVer::difference(self : SemVer, other : SemVer) -> SemVerReleaseType? {
+  let comparison = self.compare(other)
+  if comparison == 0 {
+    return None
+  }
+  let (low, high) = if comparison < 0 { (self, other) } else { (other, self) }
+  let high_is_prerelease = !high.prerelease.is_empty()
+  if !low.prerelease.is_empty() && !high_is_prerelease {
+    if low.minor == 0 && low.patch == 0 {
+      return Some(Major)
+    }
+    if sv_same_core(low, high) {
+      return Some(if low.patch == 0 { Minor } else { Patch })
+    }
+  }
+  if self.major != other.major {
+    return Some(if high_is_prerelease { Premajor } else { Major })
+  }
+  if self.minor != other.minor {
+    return Some(if high_is_prerelease { Preminor } else { Minor })
+  }
+  if self.patch != other.patch {
+    return Some(if high_is_prerelease { Prepatch } else { Patch })
+  }
+  Some(Prerelease)
+}
+
+///|
+/// Raise `SemVerError::InvalidSemVer` with the given diagnostic message.
+pub fn[A] SemVer::invalid(message : StringView) -> A raise SemVerError {
+  raise InvalidSemVer(message.to_owned())
+}
+
+///|
+/// Run `parse` on `input`, re-raising any `SemVerError` with `label` and `input`
+/// context attached.
+pub fn[A] SemVer::try_parse(
+  label : StringView,
+  input : StringView,
+  parse : (String) -> A raise SemVerError,
+) -> A raise SemVerError {
+  let text = input.to_owned()
+  parse(text) catch {
+    InvalidSemVer(message) =>
+      raise InvalidSemVer("Invalid \{label} \{text.escape()}: \{message}")
+  }
+}
+
+///|
+/// Parse a strict non-negative SemVer numeric component without leading zeros.
+pub fn SemVer::parse_component(
+  value : StringView,
+  label : StringView,
+) -> Int32 raise SemVerError {
+  semver_parse_component(value.to_owned(), label.to_owned())
+}
+
+///|
+/// Validate a single SemVer 2.0.0 pre-release identifier (non-empty `[0-9A-Za-z-]`,
+/// no leading zeros on numeric identifiers) and return it on success.
+pub fn SemVer::prerelease_identifier(
+  identifier : StringView,
+) -> String raise SemVerError {
+  let id = identifier.to_owned()
+  semver_check_prerelease_identifier(id)
+  id
+}
+
+///|
+/// Return `true` when `self` and `other` share the same `major`, `minor`, and `patch`
+/// core version numbers (ignoring pre-release and build metadata).
+pub fn SemVer::same_core(self : SemVer, other : SemVer) -> Bool {
+  sv_same_core(self, other)
+}
+
+///|
+/// Compare the precedence-bearing components of `self` and `other` (`major`, `minor`,
+/// `patch`, and `prerelease`), ignoring build metadata; returns `-1`, `0`, or `1`.
+pub fn SemVer::compare_core(self : SemVer, other : SemVer) -> Int32 {
+  let cmp = self.compare(other)
+  if cmp < 0 {
+    -1
+  } else if cmp > 0 {
+    1
+  } else {
+    0
+  }
+}
+
+///|
+/// Construct a `SemVerRange` matching versions with higher precedence than `version` (`>version`).
+pub fn SemVerRange::greater_than(version : SemVer) -> SemVerRange {
+  { clauses: [[Greater(version)]], }
+}
+
+///|
+/// Construct a `SemVerRange` matching versions with at least the precedence of `version` (`>=version`).
+pub fn SemVerRange::greater_than_or_equal_to(version : SemVer) -> SemVerRange {
+  { clauses: [[GreaterEq(version)]], }
+}
+
+///|
+/// Construct a `SemVerRange` matching versions with lower precedence than `version` (`<version`).
+pub fn SemVerRange::less_than(version : SemVer) -> SemVerRange {
+  { clauses: [[Less(version)]], }
+}
+
+///|
+/// Construct a `SemVerRange` matching versions with at most the precedence of `version` (`<=version`).
+pub fn SemVerRange::less_than_or_equal_to(version : SemVer) -> SemVerRange {
+  { clauses: [[LessEq(version)]], }
+}
+
+///|
+/// Construct a `SemVerRange` matching versions within inclusive bounds (`>=minimum <=maximum`);
+/// it matches the same versions as `SemVer::between`.
+pub fn SemVerRange::between(
+  minimum~ : SemVer,
+  maximum~ : SemVer,
+) -> SemVerRange {
+  { clauses: [[GreaterEq(minimum), LessEq(maximum)]], }
+}
+
+///|
+fn SemVerRange::semver_select(
+  self : SemVerRange,
+  versions : ArrayView[SemVer],
+  better : Int32,
+) -> SemVer? {
+  let mut selected : SemVer? = None
+  for version in versions {
+    if self.matches(version) {
+      match selected {
+        None => selected = Some(version)
+        Some(current) => {
+          let cmp = version.compare(current)
+          if (better > 0 && cmp > 0) || (better < 0 && cmp < 0) {
+            selected = Some(version)
+          }
+        }
+      }
+    }
+  }
+  selected
+}
+
+///|
+/// Return the version with the highest precedence that this range matches, or `None` when no
+/// version matches. When several versions share the highest precedence, the first one wins.
+pub fn SemVerRange::max_satisfying(
+  self : SemVerRange,
+  versions : ArrayView[SemVer],
+) -> SemVer? {
+  self.semver_select(versions, 1)
+}
+
+///|
+/// Return the version with the lowest precedence that this range matches, or `None` when no
+/// version matches. When several versions share the lowest precedence, the first one wins.
+pub fn SemVerRange::min_satisfying(
+  self : SemVerRange,
+  versions : ArrayView[SemVer],
+) -> SemVer? {
+  self.semver_select(versions, -1)
+}
+
+///|
+/// Flexible input accepted by `SemVer::from_input` and `SemVer::from_input_unsafe`.
+#derive(Eq, @debug.Debug)
+pub(all) enum SemVerInput {
+  Version(SemVer)
+  Text(String)
+  Parts(
+    major~ : Int32,
+    minor~ : Int32,
+    patch~ : Int32,
+    prerelease~ : Array[String],
+    build_meta~ : Array[String],
+  )
+}
+
+///|
+/// Convert a `SemVerInput` into a `SemVer`, raising `SemVerError` for invalid input.
+pub fn SemVer::from_input_unsafe(
+  input : SemVerInput,
+) -> SemVer raise SemVerError {
+  match input {
+    Version(v) => v
+    Text(s) => SemVer::from_string(s)
+    Parts(major~, minor~, patch~, prerelease~, build_meta~) => {
+      if major < 0 || minor < 0 || patch < 0 {
+        raise InvalidSemVer(
+          "SemVer components must be non-negative: \{major}.\{minor}.\{patch}",
+        )
+      }
+      let pre : Array[String] = []
+      for id in prerelease {
+        semver_check_prerelease_identifier(id)
+        pre.push(id)
+      }
+      let build : Array[String] = []
+      for id in build_meta {
+        semver_check_build_identifier(id)
+        build.push(id)
+      }
+      { major, minor, patch, prerelease: pre, build_meta: build, }
+    }
+  }
+}
+
+///|
+/// Convert a `SemVerInput` into a `SemVer`, returning `None` for invalid input.
+pub fn SemVer::from_input(input : SemVerInput) -> SemVer? {
+  Some(SemVer::from_input_unsafe(input)) catch {
+    _ => None
+  }
+}
+
+///|
+/// Flexible input accepted by `SemVerRange::from_input` and `SemVerRange::from_input_unsafe`.
+#derive(Eq, @debug.Debug)
+pub(all) enum SemVerRangeInput {
+  Range(SemVerRange)
+  Text(String)
+}
+
+///|
+/// Convert a `SemVerRangeInput` into a `SemVerRange`, raising `SemVerError` for invalid input.
+pub fn SemVerRange::from_input_unsafe(
+  input : SemVerRangeInput,
+) -> SemVerRange raise SemVerError {
+  match input {
+    Range(r) => r
+    Text(s) =>
+      match SemVerRange::parse(s) {
+        Some(r) => r
+        None => raise InvalidSemVer("Invalid SemVerRange \{s.escape()}")
+      }
+  }
+}
+
+///|
+/// Convert a `SemVerRangeInput` into a `SemVerRange`, returning `None` for invalid input.
+pub fn SemVerRange::from_input(input : SemVerRangeInput) -> SemVerRange? {
+  Some(SemVerRange::from_input_unsafe(input)) catch {
+    _ => None
+  }
+}

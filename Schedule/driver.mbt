@@ -135,9 +135,77 @@ fn[E, E2] recast_cause_non_failures(
 }
 
 ///|
+/// Instantiate an async step function `(input) -> StepDecision[Out]` that reads timestamps
+/// from `clock`/`now_ms`, advances `self`, and automatically sleeps for each continuing delay
+/// via `clock`/`sleep_ms` (Effect `Schedule.toStepWithSleep` counterpart).
+/// Returns `Done(output)` immediately if sleep is interrupted by cancellation.
+pub fn[Out, In] StepSchedule::to_step_with_sleep(
+  self : StepSchedule[Out, In],
+  now_ms? : () -> Int64,
+  sleep_ms? : async (Int64) -> Bool noraise,
+  clock? : @Async.AsyncClock,
+) -> async (In) -> StepDecision[Out] noraise {
+  let driver = self.to_driver()
+  let now_fn = resolve_now_ms(now_ms, clock)
+  let sleep_fn = resolve_sleep_ms(sleep_ms, clock)
+  async fn(input : In) -> StepDecision[Out] noraise {
+    let now = now_fn()
+    match driver.step(now, input) {
+      Done(out) => Done(out)
+      Continue(out, delay) =>
+        if @async.is_being_cancelled() {
+          Done(out)
+        } else if delay > 0L {
+          if sleep_fn(delay) {
+            Continue(out, delay)
+          } else {
+            Done(out)
+          }
+        } else {
+          Continue(out, delay)
+        }
+    }
+  }
+}
+
+///|
+fn[A, E] prepend_cleanup_failures(
+  outcome : @Concurrent.Outcome[A, E],
+  prior : Array[@Concurrent.CleanupFailure],
+  location : String,
+) -> @Concurrent.Outcome[A, E] {
+  if prior.is_empty() {
+    return outcome
+  }
+  match outcome {
+    Success(_) => outcome
+    Failure(e) => @Concurrent.Outcome::FailureWithCleanup(e, prior.copy())
+    FailureWithCleanup(e, current) => {
+      let merged = prior.copy()
+      for cf in current {
+        merged.push(cf)
+      }
+      @Concurrent.Outcome::FailureWithCleanup(e, merged)
+    }
+    Interrupted(r) =>
+      @Concurrent.Outcome::InterruptedWithCleanup(r, prior.copy())
+    InterruptedWithCleanup(r, current) => {
+      let merged = prior.copy()
+      for cf in current {
+        merged.push(cf)
+      }
+      @Concurrent.Outcome::InterruptedWithCleanup(r, merged)
+    }
+    Defect(_) => outcome.attach_cleanup_failures(prior[:], location~)
+  }
+}
+
+///|
 /// Retry `action` on typed failures (`Failure` / `FailureWithCleanup`) according to
-/// `schedule`. Defects and interruptions never retry. Checks `@async.is_being_cancelled()`
-/// before every attempt and retry wait so cancellation unwinds immediately with 0 hung timers.
+/// `schedule`. Defects and interruptions never retry. Preserves all accumulated
+/// `CleanupFailure`s across retry attempts on failure, interruption, or defect.
+/// Checks `@async.is_being_cancelled()` before every attempt and retry wait so
+/// cancellation unwinds immediately with 0 hung timers.
 /// When `clock` is provided and explicit `now_ms`/`sleep_ms` are omitted, uses `clock`.
 pub async fn[A, E, Out] retry(
   schedule : StepSchedule[Out, E],
@@ -149,44 +217,77 @@ pub async fn[A, E, Out] retry(
   let get_now = resolve_now_ms(now_ms, clock)
   let sleeper = resolve_sleep_ms(sleep_ms, clock)
   let driver = schedule.to_driver()
+  let accumulated_cleanups : Array[@Concurrent.CleanupFailure] = []
   for ;; {
     if @async.is_being_cancelled() {
-      return @Concurrent.Outcome::Interrupted(
-        @Concurrent.CancelReason::UserRequested(
-          "cancelled before retry attempt",
+      return prepend_cleanup_failures(
+        @Concurrent.Outcome::Interrupted(
+          @Concurrent.CancelReason::UserRequested(
+            "cancelled before retry attempt",
+          ),
         ),
+        accumulated_cleanups,
+        "Schedule::retry",
       )
     }
     let outcome = run_action_safely("Schedule::retry", action)
     match outcome {
-      Success(_) | Interrupted(_) | InterruptedWithCleanup(_, _) | Defect(_) =>
-        return outcome
+      Success(_) => return outcome
+      Interrupted(_) | InterruptedWithCleanup(_, _) | Defect(_) =>
+        return prepend_cleanup_failures(
+          outcome, accumulated_cleanups, "Schedule::retry",
+        )
       Failure(err) | FailureWithCleanup(err, _) => {
+        if outcome is FailureWithCleanup(_, fs) {
+          for cf in fs {
+            accumulated_cleanups.push(cf)
+          }
+        }
         if @async.is_being_cancelled() {
-          return @Concurrent.Outcome::Interrupted(
-            @Concurrent.CancelReason::UserRequested(
-              "cancelled before retry step",
+          return prepend_cleanup_failures(
+            @Concurrent.Outcome::Interrupted(
+              @Concurrent.CancelReason::UserRequested(
+                "cancelled before retry step",
+              ),
             ),
+            accumulated_cleanups,
+            "Schedule::retry",
           )
         }
         match driver.step(get_now(), err) {
           Continue(_, delay) => {
             if @async.is_being_cancelled() {
-              return @Concurrent.Outcome::Interrupted(
-                @Concurrent.CancelReason::UserRequested(
-                  "cancelled before retry backoff",
+              return prepend_cleanup_failures(
+                @Concurrent.Outcome::Interrupted(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled before retry backoff",
+                  ),
                 ),
+                accumulated_cleanups,
+                "Schedule::retry",
               )
             }
             if !sleeper(delay) || @async.is_being_cancelled() {
-              return @Concurrent.Outcome::Interrupted(
-                @Concurrent.CancelReason::UserRequested(
-                  "cancelled during retry backoff",
+              return prepend_cleanup_failures(
+                @Concurrent.Outcome::Interrupted(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled during retry backoff",
+                  ),
                 ),
+                accumulated_cleanups,
+                "Schedule::retry",
               )
             }
           }
-          Done(_) => return outcome
+          Done(_) =>
+            return if accumulated_cleanups.is_empty() {
+              @Concurrent.Outcome::Failure(err)
+            } else {
+              @Concurrent.Outcome::FailureWithCleanup(
+                err,
+                accumulated_cleanups.copy(),
+              )
+            }
         }
       }
     }
@@ -222,49 +323,91 @@ pub async fn[A, E, E2, Out] retry_or_else(
   let get_now = resolve_now_ms(now_ms, clock)
   let sleeper = resolve_sleep_ms(sleep_ms, clock)
   let driver = schedule.to_driver()
+  let accumulated_cleanups : Array[@Concurrent.CleanupFailure] = []
   for ;; {
     if @async.is_being_cancelled() {
-      return @Concurrent.Outcome::Interrupted(
-        @Concurrent.CancelReason::UserRequested(
-          "cancelled before retry_or_else attempt",
+      return prepend_cleanup_failures(
+        @Concurrent.Outcome::Interrupted(
+          @Concurrent.CancelReason::UserRequested(
+            "cancelled before retry_or_else attempt",
+          ),
         ),
+        accumulated_cleanups,
+        "Schedule::retry_or_else",
       )
     }
-    match run_action_safely("Schedule::retry_or_else", action) {
+    let outcome = run_action_safely("Schedule::retry_or_else", action)
+    match outcome {
       Success(v) => return @Concurrent.Outcome::Success(v)
-      Interrupted(r) => return @Concurrent.Outcome::Interrupted(r)
+      Interrupted(r) =>
+        return prepend_cleanup_failures(
+          @Concurrent.Outcome::Interrupted(r),
+          accumulated_cleanups,
+          "Schedule::retry_or_else",
+        )
       InterruptedWithCleanup(r, fs) =>
-        return @Concurrent.Outcome::InterruptedWithCleanup(r, fs)
-      Defect(d) => return @Concurrent.Outcome::Defect(d)
+        return prepend_cleanup_failures(
+          @Concurrent.Outcome::InterruptedWithCleanup(r, fs),
+          accumulated_cleanups,
+          "Schedule::retry_or_else",
+        )
+      Defect(d) =>
+        return prepend_cleanup_failures(
+          @Concurrent.Outcome::Defect(d),
+          accumulated_cleanups,
+          "Schedule::retry_or_else",
+        )
       Failure(err) | FailureWithCleanup(err, _) => {
+        if outcome is FailureWithCleanup(_, fs) {
+          for cf in fs {
+            accumulated_cleanups.push(cf)
+          }
+        }
         if @async.is_being_cancelled() {
-          return @Concurrent.Outcome::Interrupted(
-            @Concurrent.CancelReason::UserRequested(
-              "cancelled before retry_or_else step",
+          return prepend_cleanup_failures(
+            @Concurrent.Outcome::Interrupted(
+              @Concurrent.CancelReason::UserRequested(
+                "cancelled before retry_or_else step",
+              ),
             ),
+            accumulated_cleanups,
+            "Schedule::retry_or_else",
           )
         }
         match driver.step(get_now(), err) {
           Continue(_, delay) => {
             if @async.is_being_cancelled() {
-              return @Concurrent.Outcome::Interrupted(
-                @Concurrent.CancelReason::UserRequested(
-                  "cancelled before retry_or_else backoff",
+              return prepend_cleanup_failures(
+                @Concurrent.Outcome::Interrupted(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled before retry_or_else backoff",
+                  ),
                 ),
+                accumulated_cleanups,
+                "Schedule::retry_or_else",
               )
             }
             if !sleeper(delay) || @async.is_being_cancelled() {
-              return @Concurrent.Outcome::Interrupted(
-                @Concurrent.CancelReason::UserRequested(
-                  "cancelled during retry_or_else backoff",
+              return prepend_cleanup_failures(
+                @Concurrent.Outcome::Interrupted(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled during retry_or_else backoff",
+                  ),
                 ),
+                accumulated_cleanups,
+                "Schedule::retry_or_else",
               )
             }
           }
-          Done(last_out) =>
-            return run_action_safely("Schedule::retry_or_else.fallback", () => {
-              or_else(err, last_out)
-            })
+          Done(last_out) => {
+            let fallback_out = run_action_safely(
+              "Schedule::retry_or_else.fallback",
+              () => or_else(err, last_out),
+            )
+            return prepend_cleanup_failures(
+              fallback_out, accumulated_cleanups, "Schedule::retry_or_else",
+            )
+          }
         }
       }
     }
@@ -416,10 +559,19 @@ pub async fn[A, E, E2, Out] repeat_or_else(
           Done(final_out) => return @Concurrent.Outcome::Success(final_out)
         }
       }
-      Failure(err) | FailureWithCleanup(err, _) =>
+      Failure(err) =>
         return run_action_safely("Schedule::repeat_or_else.fallback", () => {
           or_else(err, last_out)
         })
+      FailureWithCleanup(err, fs) => {
+        let fallback_out = run_action_safely(
+          "Schedule::repeat_or_else.fallback",
+          () => or_else(err, last_out),
+        )
+        return prepend_cleanup_failures(
+          fallback_out, fs, "Schedule::repeat_or_else",
+        )
+      }
       Interrupted(r) => return @Concurrent.Outcome::Interrupted(r)
       InterruptedWithCleanup(r, fs) =>
         return @Concurrent.Outcome::InterruptedWithCleanup(r, fs)
@@ -438,52 +590,88 @@ pub async fn[A, E, Out] retry_async(
   clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
 ) -> @Concurrent.Outcome[A, E] noraise {
   let driver = schedule.to_driver()
+  let accumulated_cleanups : Array[@Concurrent.CleanupFailure] = []
   for ;; {
     if @async.is_being_cancelled() {
-      return @Concurrent.Outcome::Interrupted(
-        @Concurrent.CancelReason::UserRequested(
-          "cancelled before retry_async attempt",
+      return prepend_cleanup_failures(
+        @Concurrent.Outcome::Interrupted(
+          @Concurrent.CancelReason::UserRequested(
+            "cancelled before retry_async attempt",
+          ),
         ),
+        accumulated_cleanups,
+        "Schedule::retry_async",
       )
     }
     let outcome = run_action_safely("Schedule::retry_async", action)
     match outcome {
-      Success(_) | Interrupted(_) | InterruptedWithCleanup(_, _) | Defect(_) =>
-        return outcome
+      Success(_) => return outcome
+      Interrupted(_) | InterruptedWithCleanup(_, _) | Defect(_) =>
+        return prepend_cleanup_failures(
+          outcome, accumulated_cleanups, "Schedule::retry_async",
+        )
       Failure(err) | FailureWithCleanup(err, _) => {
+        if outcome is FailureWithCleanup(_, fs) {
+          for cf in fs {
+            accumulated_cleanups.push(cf)
+          }
+        }
         if @async.is_being_cancelled() {
-          return @Concurrent.Outcome::Interrupted(
-            @Concurrent.CancelReason::UserRequested(
-              "cancelled before retry_async step",
+          return prepend_cleanup_failures(
+            @Concurrent.Outcome::Interrupted(
+              @Concurrent.CancelReason::UserRequested(
+                "cancelled before retry_async step",
+              ),
             ),
+            accumulated_cleanups,
+            "Schedule::retry_async",
           )
         }
         match driver.step(clock.now_ms(), err) {
           Continue(_, delay) => {
             if @async.is_being_cancelled() {
-              return @Concurrent.Outcome::Interrupted(
-                @Concurrent.CancelReason::UserRequested(
-                  "cancelled before retry_async backoff",
+              return prepend_cleanup_failures(
+                @Concurrent.Outcome::Interrupted(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled before retry_async backoff",
+                  ),
                 ),
+                accumulated_cleanups,
+                "Schedule::retry_async",
               )
             }
             if !clock.sleep_ms(delay) || @async.is_being_cancelled() {
-              return @Concurrent.Outcome::Interrupted(
-                @Concurrent.CancelReason::UserRequested(
-                  "cancelled during retry_async backoff",
+              return prepend_cleanup_failures(
+                @Concurrent.Outcome::Interrupted(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled during retry_async backoff",
+                  ),
                 ),
+                accumulated_cleanups,
+                "Schedule::retry_async",
               )
             }
           }
           Done(_) => {
             if @async.is_being_cancelled() {
-              return @Concurrent.Outcome::Interrupted(
-                @Concurrent.CancelReason::UserRequested(
-                  "cancelled during retry_async step",
+              return prepend_cleanup_failures(
+                @Concurrent.Outcome::Interrupted(
+                  @Concurrent.CancelReason::UserRequested(
+                    "cancelled during retry_async step",
+                  ),
                 ),
+                accumulated_cleanups,
+                "Schedule::retry_async",
               )
             }
-            return outcome
+            return if accumulated_cleanups.is_empty() {
+              @Concurrent.Outcome::Failure(err)
+            } else {
+              @Concurrent.Outcome::FailureWithCleanup(
+                err,
+                accumulated_cleanups.copy(),
+              )
+            }
           }
         }
       }

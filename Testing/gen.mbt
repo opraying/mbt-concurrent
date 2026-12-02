@@ -97,6 +97,46 @@ pub fn[A] ShrinkTree::filter(
 }
 
 ///|
+/// Map and filter a shrink tree simultaneously: returns `None` when `f(root)` is `None`,
+/// otherwise keeps valid mapped shrink branches and promotes valid grandchildren across
+/// one filtered intermediate candidate (e.g. stepping past an odd integer to reach the next even one).
+pub fn[A, B] ShrinkTree::filter_map(
+  self : ShrinkTree[A],
+  f : (A) -> B?,
+) -> ShrinkTree[B]? {
+  match f(self.value_) {
+    None => None
+    Some(root) =>
+      Some({
+        value_: root,
+        shrinks_: () => {
+          let out : Array[ShrinkTree[B]] = []
+          let rejected : Array[ShrinkTree[A]] = []
+          for c in (self.shrinks_)() {
+            match c.filter_map(f) {
+              Some(mapped) => out.push(mapped)
+              None => rejected.push(c)
+            }
+          }
+          let mut promo = 0
+          for r in rejected {
+            for gc in (r.shrinks_)() {
+              if promo >= 32 {
+                break
+              }
+              if gc.filter_map(f) is Some(mapped) {
+                out.push(mapped)
+                promo = promo + 1
+              }
+            }
+          }
+          out
+        },
+      })
+  }
+}
+
+///|
 /// Deterministic generator producing values with integrated shrinking (`ShrinkTree[A]`).
 pub struct Gen[A] {
   priv run_ : (@Concurrent.SimRng, Int32) -> ShrinkTree[A]
@@ -242,20 +282,39 @@ pub fn Gen::int64_between(min_val : Int64, max_val : Int64) -> Gen[Int64] {
 }
 
 ///|
-/// Generate a `Double` in `[0.0, 1.0)`, shrinking toward `0.0`.
+fn shrink_double_toward_zero(
+  current : Double,
+  max_depth : Int32,
+) -> ShrinkTree[Double] {
+  ShrinkTree::make(current, () => {
+    if current == 0.0 || max_depth <= 0 {
+      return []
+    }
+    let out : Array[ShrinkTree[Double]] = []
+    out.push(ShrinkTree::singleton(0.0))
+    let mut step = current
+    let mut count = 0
+    while count < 12 {
+      let half = step / 2.0
+      if half == 0.0 || half == current {
+        break
+      }
+      out.push(shrink_double_toward_zero(half, max_depth - 1))
+      let upper = current - half
+      if upper != half && upper != current && upper > 0.0 {
+        out.push(shrink_double_toward_zero(upper, max_depth - 1))
+      }
+      step = half
+      count = count + 1
+    }
+    out
+  })
+}
+
+///|
+/// Generate a `Double` in `[0.0, 1.0)`, shrinking toward `0.0` via multi-step binary halving.
 pub fn Gen::double_unit() -> Gen[Double] {
-  {
-    run_: (rng, _size) => {
-      let v = rng.next_double()
-      ShrinkTree::make(v, () => {
-        if v == 0.0 {
-          []
-        } else {
-          [ShrinkTree::singleton(0.0), ShrinkTree::singleton(v / 2.0)]
-        }
-      })
-    },
-  }
+  { run_: (rng, _size) => shrink_double_toward_zero(rng.next_double(), 32), }
 }
 
 ///|
@@ -280,10 +339,10 @@ pub fn Gen::char_range(min_code : Int32, max_code : Int32) -> Gen[Char] {
 }
 
 ///|
-/// Generate an ASCII alphanumeric/printable string up to `max_len`, shrinking length and characters.
+/// Generate a printable ASCII string (`0x20..=0x7E`) up to `max_len`, shrinking length and characters.
 pub fn Gen::ascii_string(max_len~ : Int32 = 24) -> Gen[String] {
   let capped = if max_len < 0 { 0 } else { max_len }
-  Gen::array_of(Gen::char_range(97, 122), max_len=capped).map(chars => {
+  Gen::array_of(Gen::char_range(32, 126), max_len=capped).map(chars => {
     let sb = StringBuilder()
     for ch in chars {
       sb.write_char(ch)
@@ -349,6 +408,23 @@ pub fn[A] Gen::frequency(weighted : ArrayView[(Int32, Gen[A])]) -> Gen[A] {
 }
 
 ///|
+fn[A] array_without_slice(
+  trees : Array[ShrinkTree[A]],
+  start : Int32,
+  len : Int32,
+) -> Array[ShrinkTree[A]] {
+  let n = trees.length()
+  let out : Array[ShrinkTree[A]] = []
+  for i in 0..<start {
+    out.push(trees[i])
+  }
+  for i in (start + len)..<n {
+    out.push(trees[i])
+  }
+  out
+}
+
+///|
 fn[A] shrink_tree_array(trees : Array[ShrinkTree[A]]) -> ShrinkTree[Array[A]] {
   let vals : Array[A] = []
   for t in trees {
@@ -362,36 +438,48 @@ fn[A] shrink_tree_array(trees : Array[ShrinkTree[A]]) -> ShrinkTree[Array[A]] {
     let out : Array[ShrinkTree[Array[A]]] = []
     // 1. Try empty array immediately.
     out.push(ShrinkTree::singleton([]))
-    // 2. Try dropping halves / chunks (binary reduction in length).
+    // 2. Try dropping contiguous blocks (halves and middle-block slices of length >= 2).
     if n > 1 {
-      let half = n / 2
-      let left : Array[ShrinkTree[A]] = []
-      let right : Array[ShrinkTree[A]] = []
-      for i in 0..<half {
-        left.push(trees[i])
+      let blocks : Array[Int32] = []
+      if n >= 5 && n - 2 > n / 2 {
+        blocks.push(n - 2)
       }
-      for i in half..<n {
-        right.push(trees[i])
+      let mut block = n / 2
+      while block >= 2 {
+        if !blocks.contains(block) {
+          blocks.push(block)
+        }
+        block = block / 2
       }
-      out.push(shrink_tree_array(left))
-      out.push(shrink_tree_array(right))
-    }
-    // 3. Drop single elements (capped for large arrays).
-    let drop_limit = if n < 16 { n } else { 16 }
-    for i in 0..<drop_limit {
-      let smaller : Array[ShrinkTree[A]] = []
-      for j in 0..<n {
-        if j != i {
-          smaller.push(trees[j])
+      for b in blocks {
+        let step = if n <= 64 {
+          1
+        } else {
+          let half_b = b / 2
+          if half_b > 1 {
+            half_b
+          } else {
+            1
+          }
+        }
+        let mut start = 0
+        while start + b <= n {
+          out.push(shrink_tree_array(array_without_slice(trees, start, b)))
+          start = start + step
+        }
+        if start - step != n - b {
+          out.push(shrink_tree_array(array_without_slice(trees, n - b, b)))
         }
       }
-      out.push(shrink_tree_array(smaller))
     }
-    // 4. Shrink individual elements in place.
-    let elem_limit = if n < 16 { n } else { 16 }
-    for i in 0..<elem_limit {
+    // 3. Drop single elements across the entire array (no index cap).
+    for i in 0..<n {
+      out.push(shrink_tree_array(array_without_slice(trees, i, 1)))
+    }
+    // 4. Shrink individual elements in place across the entire array (no index cap).
+    let max_per_elem = if n <= 4 { 32 } else { 8 }
+    for i in 0..<n {
       let elem_shrinks = trees[i].shrinks()
-      let max_per_elem = if n <= 4 { 32 } else { 8 }
       let per_elem = if elem_shrinks.length() < max_per_elem {
         elem_shrinks.length()
       } else {
@@ -409,6 +497,7 @@ fn[A] shrink_tree_array(trees : Array[ShrinkTree[A]]) -> ShrinkTree[Array[A]] {
 
 ///|
 /// Generate an `Array[A]` of length `0..min(size, max_len)` with integrated length and element shrinking.
+#alias(array)
 pub fn[A] Gen::array_of(elem : Gen[A], max_len~ : Int32 = 20) -> Gen[Array[A]] {
   let cap = if max_len < 0 { 0 } else { max_len }
   {
@@ -430,6 +519,99 @@ pub fn[A] Gen::array_of(elem : Gen[A], max_len~ : Int32 = 20) -> Gen[Array[A]] {
       shrink_tree_array(trees)
     },
   }
+}
+
+///|
+fn[A] shrink_tree_fixed_array(
+  trees : Array[ShrinkTree[A]],
+) -> ShrinkTree[Array[A]] {
+  let vals : Array[A] = []
+  for t in trees {
+    vals.push(t.value())
+  }
+  ShrinkTree::make(vals, () => {
+    let n = trees.length()
+    let out : Array[ShrinkTree[Array[A]]] = []
+    let max_per_elem = if n <= 4 { 32 } else { 8 }
+    for i in 0..<n {
+      let elem_shrinks = trees[i].shrinks()
+      let per_elem = if elem_shrinks.length() < max_per_elem {
+        elem_shrinks.length()
+      } else {
+        max_per_elem
+      }
+      for k in 0..<per_elem {
+        let next = trees.copy()
+        next[i] = elem_shrinks[k]
+        out.push(shrink_tree_fixed_array(next))
+      }
+    }
+    out
+  })
+}
+
+///|
+/// Combine an array of generators into a single fixed-length `Gen[Array[A]]` whose
+/// shrinks simplify one element at a time while preserving array length.
+pub fn[A] Gen::all(gens : ArrayView[Gen[A]]) -> Gen[Array[A]] {
+  let copy : Array[Gen[A]] = []
+  for g in gens {
+    copy.push(g)
+  }
+  {
+    run_: (rng, size) => {
+      let trees : Array[ShrinkTree[A]] = []
+      for g in copy {
+        trees.push((g.run_)(rng, size))
+      }
+      shrink_tree_fixed_array(trees)
+    },
+  }
+}
+
+///|
+/// Generate a non-empty `Array[A]` of length `1..max(1, min(size, max_len))` whose
+/// shrinks never drop below length 1.
+pub fn[A] Gen::non_empty_array_of(
+  elem : Gen[A],
+  max_len~ : Int32 = 20,
+) -> Gen[Array[A]] {
+  let cap = if max_len < 1 { 1 } else { max_len }
+  {
+    run_: (rng, size) => {
+      let eff_max = if size < cap {
+        if size < 1 {
+          1
+        } else {
+          size
+        }
+      } else {
+        cap
+      }
+      let len = if eff_max <= 1 { 1 } else { 1 + rng.next_int(eff_max) }
+      let trees : Array[ShrinkTree[A]] = []
+      for _ in 0..<len {
+        trees.push((elem.run_)(rng, size))
+      }
+      shrink_tree_array(trees).filter(xs => !xs.is_empty())
+    },
+  }
+}
+
+///|
+/// Generate a `String` built from `char_gen` up to `max_len`, shrinking length and characters.
+pub fn Gen::string_of(
+  char_gen : Gen[Char],
+  max_len~ : Int32 = 24,
+) -> Gen[String] {
+  let capped = if max_len < 0 { 0 } else { max_len }
+  Gen::array_of(char_gen, max_len=capped).map(chars => {
+    let sb = StringBuilder()
+    for ch in chars {
+      sb.write_char(ch)
+    }
+    sb.to_string()
+  })
 }
 
 ///|
@@ -492,7 +674,8 @@ pub fn[A, B] Gen::flat_map(self : Gen[A], f : (A) -> Gen[B]) -> Gen[B] {
 }
 
 ///|
-/// Filter generated values by `pred` (retrying up to `max_attempts` times before accepting last).
+/// Filter generated values by `pred`, retrying up to `max_attempts` times and aborting
+/// if no candidate satisfies `pred` (never returning a value violating `pred`).
 pub fn[A] Gen::filter(
   self : Gen[A],
   pred : (A) -> Bool,
@@ -501,18 +684,38 @@ pub fn[A] Gen::filter(
   let limit = if max_attempts <= 0 { 1 } else { max_attempts }
   {
     run_: (rng, size) => {
-      let mut last = (self.run_)(rng, size)
-      if pred(last.value()) {
-        return last.filter(pred)
-      }
-      for _ in 1..<limit {
+      for _ in 0..<limit {
         let cand = (self.run_)(rng, size)
-        if pred(cand.value()) {
-          return cand.filter(pred)
+        if cand.filter_map(a => if pred(a) { Some(a) } else { None })
+          is Some(filtered) {
+          return filtered
         }
-        last = cand
       }
-      last.filter(pred)
+      abort(
+        "Gen::filter exhausted max_attempts without finding a value satisfying predicate",
+      )
+    },
+  }
+}
+
+///|
+/// Transform and filter generated values in one step, retrying up to `max_attempts` times
+/// until `f` returns `Some(b)` and preserving only mapped shrink candidates.
+pub fn[A, B] Gen::filter_map(
+  self : Gen[A],
+  f : (A) -> B?,
+  max_attempts~ : Int32 = 64,
+) -> Gen[B] {
+  let limit = if max_attempts <= 0 { 1 } else { max_attempts }
+  {
+    run_: (rng, size) => {
+      for _ in 0..<limit {
+        let cand = (self.run_)(rng, size)
+        if cand.filter_map(f) is Some(mapped) {
+          return mapped
+        }
+      }
+      abort("Gen::filter_map exhausted max_attempts without producing Some")
     },
   }
 }
@@ -537,4 +740,203 @@ pub fn[A, B, C] Gen::zip3(
 /// Construct a size-dependent generator receiving the current run size parameter.
 pub fn[A] Gen::sized(f : (Int32) -> Gen[A]) -> Gen[A] {
   { run_: (rng, size) => (f(size).run_)(rng, size), }
+}
+
+///|
+fn[E] shrink_cause_leaf(
+  inner : ShrinkTree[@Concurrent.Cause[E]],
+) -> ShrinkTree[@Concurrent.Cause[E]] {
+  ShrinkTree::make(inner.value(), () => {
+    let out : Array[ShrinkTree[@Concurrent.Cause[E]]] = []
+    if !inner.value().is_empty() {
+      out.push(ShrinkTree::singleton(@Concurrent.Cause::empty()))
+    }
+    for c in inner.shrinks() {
+      out.push(shrink_cause_leaf(c))
+    }
+    out
+  })
+}
+
+///|
+fn[E] shrink_cause_combine(
+  left : ShrinkTree[@Concurrent.Cause[E]],
+  right : ShrinkTree[@Concurrent.Cause[E]],
+) -> ShrinkTree[@Concurrent.Cause[E]] {
+  let combined = left.value().combine(right.value())
+  ShrinkTree::make(combined, () => {
+    let out : Array[ShrinkTree[@Concurrent.Cause[E]]] = []
+    if !combined.is_empty() {
+      out.push(ShrinkTree::singleton(@Concurrent.Cause::empty()))
+    }
+    out.push(left)
+    out.push(right)
+    for lc in left.shrinks() {
+      out.push(shrink_cause_combine(lc, right))
+    }
+    for rc in right.shrinks() {
+      out.push(shrink_cause_combine(left, rc))
+    }
+    out
+  })
+}
+
+///|
+fn default_defect_gen() -> Gen[@Concurrent.Defect] {
+  Gen::ascii_string(max_len=12)
+  .zip(Gen::ascii_string(max_len=12))
+  .map(p => @Concurrent.Defect::{ message: p.0, location: p.1, })
+}
+
+///|
+fn default_interrupt_gen() -> Gen[@Concurrent.CancelReason] {
+  Gen::choice_gen(
+    [
+      Gen::ascii_string(max_len=12).map(s => {
+        @Concurrent.CancelReason::UserRequested(s)
+      }),
+      Gen::ascii_string(max_len=12).map(s => {
+        @Concurrent.CancelReason::SiblingFailed(s)
+      }),
+      Gen::int64_between(0L, 10_000L).map(ms => {
+        @Concurrent.CancelReason::TimedOut(ms)
+      }),
+      Gen::ascii_string(max_len=12).map(s => {
+        @Concurrent.CancelReason::Superseded(s)
+      }),
+      Gen::ascii_string(max_len=12).map(s => {
+        @Concurrent.CancelReason::Shutdown(s)
+      }),
+    ][:],
+  )
+}
+
+///|
+fn[E] gen_cause_tree(
+  rng : @Concurrent.SimRng,
+  size : Int32,
+  err_gen : Gen[E],
+  defect_gen : Gen[@Concurrent.Defect],
+  interrupt_gen : Gen[@Concurrent.CancelReason],
+) -> ShrinkTree[@Concurrent.Cause[E]] {
+  if size <= 1 {
+    match rng.next_int(4) {
+      0 => ShrinkTree::singleton(@Concurrent.Cause::empty())
+      1 =>
+        shrink_cause_leaf(
+          (err_gen.run_)(rng, size).map(e => @Concurrent.Cause::fail(e)),
+        )
+      2 =>
+        shrink_cause_leaf(
+          (defect_gen.run_)(rng, size).map(d => @Concurrent.Cause::die(d)),
+        )
+      _ =>
+        shrink_cause_leaf(
+          (interrupt_gen.run_)(rng, size).map(r => {
+            @Concurrent.Cause::interrupt(r)
+          }),
+        )
+    }
+  } else {
+    let sub_size = size / 2
+    match rng.next_int(12) {
+      0 => ShrinkTree::singleton(@Concurrent.Cause::empty())
+      1 | 2 | 3 =>
+        shrink_cause_leaf(
+          (err_gen.run_)(rng, size).map(e => @Concurrent.Cause::fail(e)),
+        )
+      4 | 5 =>
+        shrink_cause_leaf(
+          (defect_gen.run_)(rng, size).map(d => @Concurrent.Cause::die(d)),
+        )
+      6 | 7 =>
+        shrink_cause_leaf(
+          (interrupt_gen.run_)(rng, size).map(r => {
+            @Concurrent.Cause::interrupt(r)
+          }),
+        )
+      8 | 9 => {
+        // Sequential composition of two causes
+        let left = gen_cause_tree(
+          rng, sub_size, err_gen, defect_gen, interrupt_gen,
+        )
+        let right = gen_cause_tree(
+          rng, sub_size, err_gen, defect_gen, interrupt_gen,
+        )
+        shrink_cause_combine(left, right)
+      }
+      _ => {
+        // Parallel composition of two causes
+        let left = gen_cause_tree(
+          rng, sub_size, err_gen, defect_gen, interrupt_gen,
+        )
+        let right = gen_cause_tree(
+          rng, sub_size, err_gen, defect_gen, interrupt_gen,
+        )
+        shrink_cause_combine(left, right)
+      }
+    }
+  }
+}
+
+///|
+/// Generate a `@Concurrent.Cause[E]` covering empty, `Fail`, `Die`, `Interrupt`, and
+/// sequential/parallel combined causes with integrated shrinking toward simpler causes.
+pub fn[E] Gen::cause(
+  err_gen : Gen[E],
+  defect_gen? : Gen[@Concurrent.Defect],
+  interrupt_gen? : Gen[@Concurrent.CancelReason],
+) -> Gen[@Concurrent.Cause[E]] {
+  let d_gen = match defect_gen {
+    Some(g) => g
+    None => default_defect_gen()
+  }
+  let i_gen = match interrupt_gen {
+    Some(g) => g
+    None => default_interrupt_gen()
+  }
+  { run_: (rng, size) => gen_cause_tree(rng, size, err_gen, d_gen, i_gen), }
+}
+
+///|
+priv struct GenGlobalConfig {
+  mut runs : Int32?
+  mut max_shrinks : Int32?
+  mut seed : UInt64?
+}
+
+///|
+let gen_global_config : GenGlobalConfig = {
+  runs: None,
+  max_shrinks: None,
+  seed: None,
+}
+
+///|
+/// Configure process-wide default parameters (`runs`, `max_shrinks`, `seed`) consulted by
+/// `check`, `check_result`, and `check_async` whenever the corresponding optional argument is omitted
+/// (Effect `Arbitrary.configureGlobal` / fast-check global config parity).
+pub fn Gen::configure_global(
+  runs? : Int32,
+  max_shrinks? : Int32,
+  seed? : UInt64,
+) -> Unit {
+  if runs is Some(v) {
+    gen_global_config.runs = Some(v)
+  }
+  if max_shrinks is Some(v) {
+    gen_global_config.max_shrinks = Some(v)
+  }
+  if seed is Some(v) {
+    gen_global_config.seed = Some(v)
+  }
+}
+
+///|
+/// Reset all global generator / property-testing overrides configured via `Gen::configure_global`
+/// back to each runner's built-in defaults.
+pub fn Gen::reset_global_config() -> Unit {
+  gen_global_config.runs = None
+  gen_global_config.max_shrinks = None
+  gen_global_config.seed = None
 }

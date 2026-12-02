@@ -147,6 +147,7 @@ pub fn[A, B, E] Stream::map(self : Stream[A, E], f : (A) -> B) -> Stream[B, E] {
 ///|
 /// Transform each emitted chunk as an `ArrayView[A]` into a new chunk `Array[B]`,
 /// automatically skipping empty output chunks.
+#alias(map_array)
 pub fn[A, B, E] Stream::map_chunks(
   self : Stream[A, E],
   f : (ArrayView[A]) -> Array[B],
@@ -1735,12 +1736,18 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::grouped_within(
 ///|
 /// Emit an element only after `quiet` elapses without another upstream
 /// element arriving (emitting the latest element on quiet expiration or upstream `End`).
-/// Accepts any `@Concurrent.ToDuration` (`Duration`, `Int32`/`Int64`/`Double` milliseconds).
+/// Accepts any `@Concurrent.ToDuration` (`Duration`, `Int32`/`Int64`/`Double` milliseconds)
+/// and an optional `@Async.AsyncClock` (default `AsyncClock::live()`).
+/// When `quiet` is zero, all elements pass through unmodified without dropping leading items.
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::debounce(
   self : Stream[A, E],
   quiet : D,
+  clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
 ) -> Stream[A, E] {
-  let quiet_ms = duration_to_ms_i32(quiet)
+  let quiet_dur = quiet.to_duration()
+  if quiet_dur.is_zero() {
+    return self
+  }
   Stream::from_pull((scope, group) => {
     let up_q = spawn_upstream_pump(self, scope, group, 16, "Stream::debounce")
     let done : Ref[Bool] = { val: false, }
@@ -1784,49 +1791,40 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::debounce(
         }
       }
       let mut latest = latest_opt.unwrap()
-      if quiet_ms == 0 {
-        return Emit([latest])
-      }
       for ;; {
-        let mut timed_out = false
-        let mut step_opt : PullStep[A, E]? = None
-        let mut closed = false
-        let st = @async.handle_cancellation(() => {
-          match @async.with_timeout_opt(quiet_ms, () => up_q.get()) {
-            Some(step) => step_opt = Some(step)
-            None => timed_out = true
-          }
-        }) catch {
-          _ => {
-            closed = true
-            Some(())
-          }
-        }
-        if st is None {
-          done.val = true
-          return Halt(
-            @Concurrent.Cause::interrupt(UserRequested("debounce cancelled")),
-          )
-        }
-        if timed_out {
-          return Emit([latest])
-        }
-        if closed {
-          done.val = true
-          return Emit([latest])
-        }
-        match step_opt {
-          Some(Emit(chunk)) =>
+        let step_out : @Concurrent.Outcome[PullStep[A, E]?, Unit] = clock.timeout_outcome(
+          quiet_dur,
+          () => {
+            let s_opt : PullStep[A, E]? = Some(up_q.get()) catch { _ => None }
+            @Concurrent.Outcome::Success(s_opt)
+          },
+        )
+        match step_out {
+          Success(Some(Emit(chunk))) =>
             if !chunk.is_empty() {
               latest = chunk[chunk.length() - 1]
             }
-          Some(End) | None => {
+          Success(Some(End)) | Success(None) => {
             done.val = true
             return Emit([latest])
           }
-          Some(Halt(c)) => {
+          Success(Some(Halt(c))) => {
             done.val = true
             return Halt(c)
+          }
+          Interrupted(TimedOut(_)) | InterruptedWithCleanup(TimedOut(_), _) =>
+            return Emit([latest])
+          Interrupted(reason) | InterruptedWithCleanup(reason, _) => {
+            done.val = true
+            return Halt(@Concurrent.Cause::interrupt(reason))
+          }
+          Defect(d) => {
+            done.val = true
+            return Halt(@Concurrent.Cause::die(d))
+          }
+          Failure(_) | FailureWithCleanup(_, _) => {
+            done.val = true
+            return Emit([latest])
           }
         }
       }
@@ -1835,88 +1833,218 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::debounce(
 }
 
 ///|
-/// Rate-limit emissions using a sliding window allowing at most `max_items` (+ `burst`)
-/// elements per `window` duration.
+/// Rate-limit emissions using a sliding window (default) or weighted token bucket
+/// (when `cost?` is provided) allowing at most `max_items` (+ `burst`) units per
+/// `window` duration, driven by `clock` (default `AsyncClock::live()`).
 /// - When `shaping=true` (default), sleeps to shape emissions without dropping elements.
-/// - When `shaping=false` (enforcing), drops elements that exceed the window quota.
+/// - When `shaping=false` (enforcing), drops elements that exceed the quota.
 pub fn[A, E, D : @Concurrent.ToDuration] Stream::throttle(
   self : Stream[A, E],
   max_items : Int32,
   window : D,
   burst~ : Int32 = 0,
   shaping~ : Bool = true,
+  cost? : (A) -> Int32,
+  clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
 ) -> Stream[A, E] {
-  let extra = if burst < 0 { 0 } else { burst }
-  let limit = clamp_positive(max_items) + extra
-  let win = duration_to_ms_i32(window)
-  if win == 0 {
+  let win_dur = window.to_duration()
+  if win_dur.is_zero() {
     return self
   }
-  let win_i64 = win.to_int64()
-  Stream::from_pull((scope, group) => {
-    let up = self.to_pull(scope, group)
-    let timestamps : @deque.Deque[Int64] = @deque.Deque([])
-    let buf : Ref[Array[A]] = { val: [], }
-    let idx : Ref[Int32] = { val: 0, }
-    let done : Ref[Bool] = { val: false, }
-    Pull::new(() => {
-      if done.val {
-        return End
-      }
-      for ;; {
-        while idx.val >= buf.val.length() {
-          match up.next() {
-            Emit(chunk) => {
-              buf.val = chunk
-              idx.val = 0
-            }
-            End => {
-              done.val = true
-              return End
-            }
-            Halt(c) => {
-              done.val = true
-              return Halt(c)
-            }
+  let extra = if burst < 0 { 0 } else { burst }
+  match cost {
+    Some(cost_fn) => {
+      let units = if max_items < 0 { 0 } else { max_items }
+      let max_tokens = (units + extra).to_double()
+      let units_f = units.to_double()
+      let win_ms_opt = win_dur.to_millis()
+      Stream::from_pull((scope, group) => {
+        let up = self.to_pull(scope, group)
+        let tokens : Ref[Double] = { val: units_f, }
+        let last_nanos : Ref[Int64] = { val: clock.current_time_nanos(), }
+        let buf : Ref[Array[A]] = { val: [], }
+        let idx : Ref[Int32] = { val: 0, }
+        let done : Ref[Bool] = { val: false, }
+        Pull::new(() => {
+          if done.val {
+            return End
           }
-        }
-        let now = @async.now()
-        while timestamps.front() is Some(ts) && now - ts >= win_i64 {
-          ignore(timestamps.pop_front())
-        }
-        if timestamps.length() < limit {
-          let avail = limit - timestamps.length()
-          let rem = buf.val.length() - idx.val
-          let take_cnt = if rem < avail { rem } else { avail }
-          let out : Array[A] = Array(capacity=take_cnt)
-          let emit_now = @async.now()
-          for _ in 0..<take_cnt {
-            out.push(buf.val[idx.val])
+          for ;; {
+            while idx.val >= buf.val.length() {
+              match up.next() {
+                Emit(chunk) => {
+                  buf.val = chunk
+                  idx.val = 0
+                }
+                End => {
+                  done.val = true
+                  return End
+                }
+                Halt(c) => {
+                  done.val = true
+                  return Halt(c)
+                }
+              }
+            }
+            let elem = buf.val[idx.val]
             idx.val = idx.val + 1
-            timestamps.push_back(emit_now)
+            let raw_cost = cost_fn(elem)
+            let weight = if raw_cost <= 0 { 0 } else { raw_cost }
+            if weight == 0 {
+              return Emit([elem])
+            }
+            let now_nanos = clock.current_time_nanos()
+            let available = match win_ms_opt {
+              Some(win_ms) if win_ms > 0L && units > 0 => {
+                let elapsed_nanos = if now_nanos > last_nanos.val {
+                  now_nanos - last_nanos.val
+                } else {
+                  0L
+                }
+                let elapsed_ms = elapsed_nanos.to_double() / 1_000_000.0
+                let cycles = elapsed_ms / win_ms.to_double()
+                let refilled = tokens.val + cycles * units_f
+                if refilled > max_tokens {
+                  max_tokens
+                } else {
+                  refilled
+                }
+              }
+              _ => tokens.val
+            }
+            let remaining = available - weight.to_double()
+            if remaining >= 0.0 {
+              tokens.val = remaining
+              last_nanos.val = now_nanos
+              return Emit([elem])
+            }
+            if !shaping {
+              continue
+            }
+            match win_ms_opt {
+              Some(win_ms) if win_ms > 0L && units > 0 => {
+                let wait_cycles = -remaining / units_f
+                let delay_f = wait_cycles * win_ms.to_double()
+                let delay_ceil = delay_f.ceil().to_int64()
+                let wait_ms = if delay_ceil > 0L { delay_ceil } else { 1L }
+                if !clock.sleep_ms(wait_ms) {
+                  done.val = true
+                  return Halt(
+                    @Concurrent.Cause::interrupt(
+                      UserRequested("throttle cancelled"),
+                    ),
+                  )
+                }
+                tokens.val = remaining
+                last_nanos.val = now_nanos
+                return Emit([elem])
+              }
+              _ => {
+                if !clock.sleep(@Concurrent.Duration::infinity()) {
+                  done.val = true
+                  return Halt(
+                    @Concurrent.Cause::interrupt(
+                      UserRequested("throttle cancelled"),
+                    ),
+                  )
+                }
+                return Emit([elem])
+              }
+            }
           }
-          return Emit(out)
-        }
-        if !shaping {
-          // Enforcing mode: drop excess elements in the current window.
-          idx.val = idx.val + 1
-          continue
-        }
-        let oldest = timestamps.front().unwrap()
-        let wait_i64 = oldest + win_i64 - now
-        let wait_ms = if wait_i64 > 0L { wait_i64.to_int() } else { 1 }
-        let slept = @async.handle_cancellation(() => @async.sleep(wait_ms)) catch {
-          _ => None
-        }
-        if slept is None {
-          done.val = true
-          return Halt(
-            @Concurrent.Cause::interrupt(UserRequested("throttle cancelled")),
-          )
-        }
+        })
+      })
+    }
+    None => {
+      let units = if max_items < 0 { 0 } else { max_items }
+      let limit = if units == 0 && extra == 0 {
+        0
+      } else {
+        clamp_positive(max_items) + extra
       }
-    })
-  })
+      let win_ms_opt = win_dur.to_millis()
+      Stream::from_pull((scope, group) => {
+        let up = self.to_pull(scope, group)
+        let timestamps : @deque.Deque[Int64] = @deque.Deque([])
+        let buf : Ref[Array[A]] = { val: [], }
+        let idx : Ref[Int32] = { val: 0, }
+        let done : Ref[Bool] = { val: false, }
+        Pull::new(() => {
+          if done.val {
+            return End
+          }
+          for ;; {
+            while idx.val >= buf.val.length() {
+              match up.next() {
+                Emit(chunk) => {
+                  buf.val = chunk
+                  idx.val = 0
+                }
+                End => {
+                  done.val = true
+                  return End
+                }
+                Halt(c) => {
+                  done.val = true
+                  return Halt(c)
+                }
+              }
+            }
+            let now = clock.now_ms()
+            match win_ms_opt {
+              Some(win_i64) =>
+                while timestamps.front() is Some(ts) && now - ts >= win_i64 {
+                  ignore(timestamps.pop_front())
+                }
+              None => ()
+            }
+            if timestamps.length() < limit {
+              let avail = limit - timestamps.length()
+              let rem = buf.val.length() - idx.val
+              let take_cnt = if rem < avail { rem } else { avail }
+              let out : Array[A] = Array(capacity=take_cnt)
+              let emit_now = clock.now_ms()
+              for _ in 0..<take_cnt {
+                out.push(buf.val[idx.val])
+                idx.val = idx.val + 1
+                timestamps.push_back(emit_now)
+              }
+              return Emit(out)
+            }
+            if !shaping {
+              // Enforcing mode: drop excess elements in the current window.
+              idx.val = idx.val + 1
+              continue
+            }
+            match win_ms_opt {
+              Some(win_i64) if limit > 0 => {
+                let oldest = timestamps.front().unwrap()
+                let wait_i64 = oldest + win_i64 - now
+                let wait_ms = if wait_i64 > 0L { wait_i64 } else { 1L }
+                if !clock.sleep_ms(wait_ms) {
+                  done.val = true
+                  return Halt(
+                    @Concurrent.Cause::interrupt(
+                      UserRequested("throttle cancelled"),
+                    ),
+                  )
+                }
+              }
+              _ =>
+                if !clock.sleep(@Concurrent.Duration::infinity()) {
+                  done.val = true
+                  return Halt(
+                    @Concurrent.Cause::interrupt(
+                      UserRequested("throttle cancelled"),
+                    ),
+                  )
+                }
+            }
+          }
+        })
+      })
+    }
+  }
 }
 
 ///|

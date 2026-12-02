@@ -128,3 +128,17 @@ pub fn[A, E] Take::is_failure(self : Take[A, E]) -> Bool {
     _ => false
   }
 }
+
+///|
+/// Convert this `Take[A, E]` into a single-step `Pull[A, E]` that yields the
+/// take's chunk/halt once and `End` thereafter.
+pub fn[A, E] Take::to_pull(self : Take[A, E]) -> Pull[A, E] {
+  let emitted : Ref[Bool] = { val: false, }
+  Pull::new(() => {
+    if emitted.val {
+      return End
+    }
+    emitted.val = true
+    self.to_pull_step()
+  })
+}

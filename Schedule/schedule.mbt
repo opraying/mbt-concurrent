@@ -73,6 +73,10 @@ pub(all) struct StepMetadata {
   attempt : Int32
   elapsed_ms : Int64
   previous_delay_ms : Int64
+  start_ms : Int64
+  now_ms : Int64
+  elapsed_since_previous_ms : Int64
+  delay_ms : Int64
 }
 
 ///|
@@ -170,6 +174,66 @@ pub fn[Out, In] StepSchedule::to_driver(
 }
 
 ///|
+/// Instantiate a fresh stateful step function `(now_ms, input) -> StepDecision[Out]`
+/// for manual schedule stepping (Effect `Schedule.toStep` counterpart).
+pub fn[Out, In] StepSchedule::to_step(
+  self : StepSchedule[Out, In],
+) -> (Int64, In) -> StepDecision[Out] {
+  (self.make_driver)()
+}
+
+///|
+/// Instantiate a fresh metadata-tracking step function `(input) -> (StepDecision[Out], StepMetadata)`
+/// reading timestamps from `clock` (defaults to `@async.now()`). Matches Effect `Schedule.toStepWithMetadata`.
+pub fn[Out, In] StepSchedule::to_step_with_metadata(
+  self : StepSchedule[Out, In],
+  clock? : @Concurrent.Clock,
+) -> (In) -> (StepDecision[Out], StepMetadata) {
+  let driver = self.to_driver()
+  let now_fn = match clock {
+    Some(c) => () => c.now_ms()
+    None => @async.now
+  }
+  let mut attempt = 0
+  let mut start_ms : Int64? = None
+  let mut prev_now_ms : Int64? = None
+  let mut prev_delay_ms = 0L
+  input => {
+    let now = now_fn()
+    let start = match start_ms {
+      Some(s) => s
+      None => {
+        start_ms = Some(now)
+        now
+      }
+    }
+    let elapsed_since_previous_ms = match prev_now_ms {
+      Some(p) => if now >= p { now - p } else { 0L }
+      None => 0L
+    }
+    attempt = attempt + 1
+    let elapsed_ms = if now >= start { now - start } else { 0L }
+    let decision = driver.step(now, input)
+    let step_delay = match decision {
+      Continue(_, delay) => clamp_non_neg_i64(delay)
+      Done(_) => 0L
+    }
+    let meta : StepMetadata = {
+      attempt,
+      elapsed_ms,
+      previous_delay_ms: prev_delay_ms,
+      start_ms: start,
+      now_ms: now,
+      elapsed_since_previous_ms,
+      delay_ms: step_delay,
+    }
+    prev_delay_ms = step_delay
+    prev_now_ms = Some(now)
+    (decision, meta)
+  }
+}
+
+///|
 /// Construct a `StepSchedule[Out, In]` from a factory returning a fresh per-execution
 /// step closure `(now_ms, input) -> StepDecision[Out]`.
 pub fn[Out, In] StepSchedule::from_step(
@@ -189,6 +253,7 @@ pub fn[Out, In] StepSchedule::from_step_with_metadata(
       let inner = make()
       let mut attempt = 0
       let mut start_ms : Int64? = None
+      let mut prev_now_ms : Int64? = None
       let mut prev_delay_ms = 0L
       (now_ms, input) => {
         let start = match start_ms {
@@ -198,14 +263,23 @@ pub fn[Out, In] StepSchedule::from_step_with_metadata(
             now_ms
           }
         }
+        let elapsed_since_previous_ms = match prev_now_ms {
+          Some(p) => if now_ms >= p { now_ms - p } else { 0L }
+          None => 0L
+        }
         attempt = attempt + 1
         let elapsed_ms = if now_ms >= start { now_ms - start } else { 0L }
         let meta : StepMetadata = {
           attempt,
           elapsed_ms,
           previous_delay_ms: prev_delay_ms,
+          start_ms: start,
+          now_ms,
+          elapsed_since_previous_ms,
+          delay_ms: 0L,
         }
         let decision = inner(input, meta)
+        prev_now_ms = Some(now_ms)
         match decision {
           Continue(out, delay) => {
             let safe_delay = clamp_non_neg_i64(delay)
@@ -240,6 +314,42 @@ pub fn[In] StepSchedule::once() -> StepSchedule[Unit, In] {
       } else {
         Done(())
       }
+    }
+  })
+}
+
+///|
+/// Recur once after `delay` (outputting `delay.to_duration()`), then complete with
+/// `Duration::zero()` (Effect `Schedule.duration` counterpart).
+pub fn[In, D : @Concurrent.ToDuration] StepSchedule::duration(
+  delay : D,
+) -> StepSchedule[@Concurrent.Duration, In] {
+  let dur = delay.to_duration()
+  let ms = to_delay_ms(dur)
+  StepSchedule::from_step_with_metadata(() => {
+    (_input, meta) => {
+      if meta.attempt == 1 {
+        Continue(dur, ms)
+      } else {
+        Done(@Concurrent.Duration::zero())
+      }
+    }
+  })
+}
+
+///|
+/// Recur forever with `0ms` delay, unfolding state `initial`, `f(initial)`, `f(f(initial))`, ...
+/// Each execution driver maintains its own isolated state.
+pub fn[S, In] StepSchedule::unfold(
+  initial : S,
+  f : (S) -> S,
+) -> StepSchedule[S, In] {
+  StepSchedule::from_step(() => {
+    let mut state = initial
+    (_now_ms, _input) => {
+      let current = state
+      state = f(state)
+      Continue(current, 0L)
     }
   })
 }
@@ -308,10 +418,10 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::fixed(
       }
       if attempt == 1 {
         start_ms = now_ms
-        last_run_ms = now_ms + window
+        last_run_ms = saturating_add_i64(now_ms, window)
         return Continue(out, window)
       }
-      let running_behind = now_ms > last_run_ms + window
+      let running_behind = now_ms >= saturating_add_i64(last_run_ms, window)
       if running_behind {
         last_run_ms = now_ms
         Continue(out, 0L)
@@ -320,7 +430,7 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::fixed(
         let rem = elapsed % window
         let boundary = window - rem
         let delay = if boundary == 0L { window } else { boundary }
-        last_run_ms = now_ms + delay
+        last_run_ms = saturating_add_i64(now_ms, delay)
         Continue(out, delay)
       }
     }
@@ -334,15 +444,21 @@ pub fn[In, D : @Concurrent.ToDuration] StepSchedule::windowed(
   interval : D,
 ) -> StepSchedule[Int32, In] {
   let window = to_delay_ms(interval)
-  StepSchedule::from_step_with_metadata(() => {
-    (_input, meta) => {
-      let out = meta.attempt - 1
+  StepSchedule::from_step(() => {
+    let mut attempt = 0
+    let mut start_ms = 0L
+    (now_ms, _input) => {
+      attempt = attempt + 1
+      let out = attempt - 1
       if window == 0L {
         Continue(out, 0L)
       } else {
-        let rem = meta.elapsed_ms % window
-        let boundary = window - rem
-        let delay = if boundary == 0L { window } else { boundary }
+        if attempt == 1 {
+          start_ms = now_ms
+        }
+        let elapsed = if now_ms >= start_ms { now_ms - start_ms } else { 0L }
+        let rem = elapsed % window
+        let delay = window - rem
         Continue(out, delay)
       }
     }
@@ -504,6 +620,7 @@ pub fn[In] StepSchedule::elapsed() -> StepSchedule[Int64, In] {
 
 ///|
 /// Recur forever with `0ms` delay, echoing each input value directly as the output.
+#alias(identity)
 pub fn[In] StepSchedule::passthrough() -> StepSchedule[In, In] {
   StepSchedule::from_step(() => (_now_ms, input) => Continue(input, 0L))
 }
@@ -554,6 +671,7 @@ pub fn[Out, Out2, In] StepSchedule::as_value(
 ///|
 /// Accumulate continuing outputs of `self` starting from `initial` using `f`.
 /// Each execution driver maintains its own isolated accumulator.
+#alias(reduce)
 pub fn[Out, Acc, In] StepSchedule::fold(
   self : StepSchedule[Out, In],
   initial : Acc,
@@ -593,6 +711,26 @@ pub fn[Out, In] StepSchedule::collect_all(
       }
     }
   })
+}
+
+///|
+/// Accumulate continuing outputs into an `Array[Out]` while `predicate(output)` returns `true`,
+/// stopping with the collected snapshot when `predicate(output)` returns `false` or `self` ends.
+pub fn[Out, In] StepSchedule::collect_while(
+  self : StepSchedule[Out, In],
+  predicate : (Out) -> Bool,
+) -> StepSchedule[Array[Out], In] {
+  self.while_output(predicate).collect_all()
+}
+
+///|
+/// Accumulate continuing outputs into an `Array[Out]` until `predicate(output)` returns `true`,
+/// stopping with the collected snapshot when `predicate(output)` becomes `true` or `self` ends.
+pub fn[Out, In] StepSchedule::collect_until(
+  self : StepSchedule[Out, In],
+  predicate : (Out) -> Bool,
+) -> StepSchedule[Array[Out], In] {
+  self.until_output(predicate).collect_all()
 }
 
 ///|
@@ -673,6 +811,64 @@ pub fn[Out, In] StepSchedule::until_output(
   predicate : (Out) -> Bool,
 ) -> StepSchedule[Out, In] {
   self.while_output(output => !predicate(output))
+}
+
+///|
+/// Continue recurring while metadata-aware `predicate(input, output, metadata)` returns `true`,
+/// stopping with `Done(output)` when `false` (Effect `Schedule.while` counterpart).
+pub fn[Out, In] StepSchedule::while_(
+  self : StepSchedule[Out, In],
+  predicate : (In, Out, StepMetadata) -> Bool,
+) -> StepSchedule[Out, In] {
+  StepSchedule::from_step(() => {
+    let driver = self.to_driver()
+    let mut attempt = 0
+    let mut start_ms : Int64? = None
+    let mut prev_now_ms : Int64? = None
+    let mut prev_delay_ms = 0L
+    (now_ms, input) => {
+      let start = match start_ms {
+        Some(s) => s
+        None => {
+          start_ms = Some(now_ms)
+          now_ms
+        }
+      }
+      let elapsed_since_previous_ms = match prev_now_ms {
+        Some(p) => if now_ms >= p { now_ms - p } else { 0L }
+        None => 0L
+      }
+      attempt = attempt + 1
+      let elapsed_ms = if now_ms >= start { now_ms - start } else { 0L }
+      let decision = driver.step(now_ms, input)
+      prev_now_ms = Some(now_ms)
+      match decision {
+        Continue(out, delay) => {
+          let safe_delay = clamp_non_neg_i64(delay)
+          let meta : StepMetadata = {
+            attempt,
+            elapsed_ms,
+            previous_delay_ms: prev_delay_ms,
+            start_ms: start,
+            now_ms,
+            elapsed_since_previous_ms,
+            delay_ms: safe_delay,
+          }
+          if predicate(input, out, meta) {
+            prev_delay_ms = safe_delay
+            Continue(out, safe_delay)
+          } else {
+            prev_delay_ms = 0L
+            Done(out)
+          }
+        }
+        Done(out) => {
+          prev_delay_ms = 0L
+          Done(out)
+        }
+      }
+    }
+  })
 }
 
 ///|
@@ -765,6 +961,7 @@ pub fn[Out, In] StepSchedule::jittered(
 ///|
 /// Intersect two schedules: continue only while BOTH continue, waiting for the
 /// maximum of the two delays and outputting `(Out1, Out2)`.
+#alias(intersect)
 pub fn[Out1, Out2, In] StepSchedule::both(
   self : StepSchedule[Out1, In],
   other : StepSchedule[Out2, In],
@@ -785,8 +982,19 @@ pub fn[Out1, Out2, In] StepSchedule::both(
 }
 
 ///|
+/// Intersect two schedules and merge their outputs using `combine`.
+pub fn[Out1, Out2, Out3, In] StepSchedule::intersect_with(
+  self : StepSchedule[Out1, In],
+  other : StepSchedule[Out2, In],
+  combine : (Out1, Out2) -> Out3,
+) -> StepSchedule[Out3, In] {
+  self.both(other).map(pair => combine(pair.0, pair.1))
+}
+
+///|
 /// Union two schedules: continue while EITHER continues, waiting for the minimum
 /// delay among active branches and outputting `(Out1?, Out2?)`.
+#alias(union)
 pub fn[Out1, Out2, In] StepSchedule::either(
   self : StepSchedule[Out1, In],
   other : StepSchedule[Out2, In],
@@ -840,6 +1048,16 @@ pub fn[Out1, Out2, In] StepSchedule::either(
 }
 
 ///|
+/// Union two schedules and merge their optional outputs using `combine`.
+pub fn[Out1, Out2, Out3, In] StepSchedule::union_with(
+  self : StepSchedule[Out1, In],
+  other : StepSchedule[Out2, In],
+  combine : (Out1?, Out2?) -> Out3,
+) -> StepSchedule[Out3, In] {
+  self.either(other).map(pair => combine(pair.0, pair.1))
+}
+
+///|
 /// Run `self` until it terminates, then seamlessly fail over to `other` starting
 /// at the transition timestamp.
 #alias(concat)
@@ -862,6 +1080,124 @@ pub fn[Out, In] StepSchedule::and_then(
               driver.step(now_ms, input)
             }
           }
+      }
+    }
+  })
+}
+
+///|
+/// Observe every decision of `self` with `(input, output, metadata)` via side-effecting
+/// callback `f` without altering outputs or delays (Effect `Schedule.tap` counterpart).
+pub fn[Out, In] StepSchedule::tap(
+  self : StepSchedule[Out, In],
+  f : (In, Out, StepMetadata) -> Unit,
+) -> StepSchedule[Out, In] {
+  StepSchedule::from_step(() => {
+    let driver = self.to_driver()
+    let mut attempt = 0
+    let mut start_ms : Int64? = None
+    let mut prev_now_ms : Int64? = None
+    let mut prev_delay_ms = 0L
+    (now_ms, input) => {
+      let start = match start_ms {
+        Some(s) => s
+        None => {
+          start_ms = Some(now_ms)
+          now_ms
+        }
+      }
+      let elapsed_since_previous_ms = match prev_now_ms {
+        Some(p) => if now_ms >= p { now_ms - p } else { 0L }
+        None => 0L
+      }
+      attempt = attempt + 1
+      let elapsed_ms = if now_ms >= start { now_ms - start } else { 0L }
+      let decision = driver.step(now_ms, input)
+      prev_now_ms = Some(now_ms)
+      match decision {
+        Continue(out, delay) => {
+          let safe_delay = clamp_non_neg_i64(delay)
+          let meta : StepMetadata = {
+            attempt,
+            elapsed_ms,
+            previous_delay_ms: prev_delay_ms,
+            start_ms: start,
+            now_ms,
+            elapsed_since_previous_ms,
+            delay_ms: safe_delay,
+          }
+          f(input, out, meta)
+          prev_delay_ms = safe_delay
+          Continue(out, delay)
+        }
+        Done(out) => {
+          let meta : StepMetadata = {
+            attempt,
+            elapsed_ms,
+            previous_delay_ms: prev_delay_ms,
+            start_ms: start,
+            now_ms,
+            elapsed_since_previous_ms,
+            delay_ms: 0L,
+          }
+          f(input, out, meta)
+          prev_delay_ms = 0L
+          Done(out)
+        }
+      }
+    }
+  })
+}
+
+///|
+/// Transform each continuing delay using full step metadata `(input, output, metadata)`
+/// (Effect `Schedule.modifyDelay` full-metadata counterpart). Negative results clamp to `0ms`.
+pub fn[Out, In] StepSchedule::modify_delay_with_metadata(
+  self : StepSchedule[Out, In],
+  f : (In, Out, StepMetadata) -> Int64,
+) -> StepSchedule[Out, In] {
+  StepSchedule::from_step(() => {
+    let driver = self.to_driver()
+    let mut attempt = 0
+    let mut start_ms : Int64? = None
+    let mut prev_now_ms : Int64? = None
+    let mut prev_delay_ms = 0L
+    (now_ms, input) => {
+      let start = match start_ms {
+        Some(s) => s
+        None => {
+          start_ms = Some(now_ms)
+          now_ms
+        }
+      }
+      let elapsed_since_previous_ms = match prev_now_ms {
+        Some(p) => if now_ms >= p { now_ms - p } else { 0L }
+        None => 0L
+      }
+      attempt = attempt + 1
+      let elapsed_ms = if now_ms >= start { now_ms - start } else { 0L }
+      let decision = driver.step(now_ms, input)
+      prev_now_ms = Some(now_ms)
+      match decision {
+        Continue(out, delay) => {
+          let safe_delay = clamp_non_neg_i64(delay)
+          let meta : StepMetadata = {
+            attempt,
+            elapsed_ms,
+            previous_delay_ms: prev_delay_ms,
+            start_ms: start,
+            now_ms,
+            elapsed_since_previous_ms,
+            delay_ms: safe_delay,
+          }
+          let modified = clamp_non_neg_i64(f(input, out, meta))
+          prev_delay_ms = modified
+          Continue(out, modified)
+        }
+        Done(out) => {
+          prev_delay_ms = 0L
+          Done(out)
+        }
       }
     }
   })
@@ -1203,6 +1539,15 @@ pub fn[Out, In] AsyncSchedule::to_driver(
   self : AsyncSchedule[Out, In],
 ) -> AsyncStepDriver[Out, In] {
   { step_fn: (self.make_driver)(), }
+}
+
+///|
+/// Instantiate a fresh stateful async step closure `(now_ms, input) -> StepDecision[Out]`
+/// for manual stepping (Effect `Schedule.toStep` counterpart).
+pub fn[Out, In] AsyncSchedule::to_step(
+  self : AsyncSchedule[Out, In],
+) -> async (Int64, In) -> StepDecision[Out] noraise {
+  (self.make_driver)()
 }
 
 ///|

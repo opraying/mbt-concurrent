@@ -1,0 +1,37 @@
+{
+  "modules": {
+    "Logger": {
+      "targets": [
+        "Observe.Logger",
+        "Layer.LoggerLayer",
+        "Platform.*"
+      ],
+      "na": [
+        "consolePrettyBrowser"
+      ]
+    },
+    "Metric": {
+      "targets": [
+        "Observe.MetricRegistry",
+        "Observe.Counter",
+        "Observe.Gauge",
+        "Observe.Histogram",
+        "Observe.Summary",
+        "Observe.Frequency",
+        "Layer.FiberRuntimeMetrics"
+      ],
+      "na": []
+    },
+    "Schedule": {
+      "na": [
+        "setInputType"
+      ]
+    },
+    "Cron": {
+      "na": [
+        "isCronParseError"
+      ]
+    }
+  },
+  "aliases": {}
+}

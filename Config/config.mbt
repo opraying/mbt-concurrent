@@ -62,6 +62,39 @@ pub struct ConfigProvider {
   priv lookup_fn : (ArrayView[String]) -> Result[String?, ConfigError]
   priv list_len_fn : (ArrayView[String]) -> Result[Int32?, ConfigError]
   priv map_fn : (ArrayView[String]) -> Result[Map[String, String]?, ConfigError]
+  priv keys_fn : (ArrayView[String]) -> Result[Array[String]?, ConfigError]
+  priv map_input_fn : ((Array[String]) -> Array[String]) -> ConfigProvider
+}
+
+///|
+fn cfg_make_source(
+  lookup_fn : (ArrayView[String]) -> Result[String?, ConfigError],
+  list_len_fn : (ArrayView[String]) -> Result[Int32?, ConfigError],
+  map_fn : (ArrayView[String]) -> Result[Map[String, String]?, ConfigError],
+  keys_fn : (ArrayView[String]) -> Result[Array[String]?, ConfigError],
+  transform : (Array[String]) -> Array[String],
+) -> ConfigProvider {
+  {
+    lookup_fn: path => lookup_fn(transform(cfg_copy_path(path))[:]),
+    list_len_fn: path => list_len_fn(transform(cfg_copy_path(path))[:]),
+    map_fn: path => map_fn(transform(cfg_copy_path(path))[:]),
+    keys_fn: path => keys_fn(transform(cfg_copy_path(path))[:]),
+    map_input_fn: f => {
+      cfg_make_source(lookup_fn, list_len_fn, map_fn, keys_fn, path => {
+        f(transform(path))
+      })
+    },
+  }
+}
+
+///|
+fn cfg_make_provider(
+  lookup_fn : (ArrayView[String]) -> Result[String?, ConfigError],
+  list_len_fn : (ArrayView[String]) -> Result[Int32?, ConfigError],
+  map_fn : (ArrayView[String]) -> Result[Map[String, String]?, ConfigError],
+  keys_fn : (ArrayView[String]) -> Result[Array[String]?, ConfigError],
+) -> ConfigProvider {
+  cfg_make_source(lookup_fn, list_len_fn, map_fn, keys_fn, path => path)
 }
 
 ///|
@@ -86,16 +119,21 @@ fn cfg_copy_path(path : ArrayView[String]) -> Array[String] {
 }
 
 ///|
-fn cfg_append_path(path : ArrayView[String], segment : String) -> Array[String] {
-  if segment.is_empty() {
-    return cfg_copy_path(path)
-  }
+fn cfg_push_path(path : ArrayView[String], segment : String) -> Array[String] {
   let out : Array[String] = Array(capacity=path.length() + 1)
   for s in path {
     out.push(s)
   }
   out.push(segment)
   out
+}
+
+///|
+fn cfg_append_path(path : ArrayView[String], segment : String) -> Array[String] {
+  if segment.is_empty() {
+    return cfg_copy_path(path)
+  }
+  cfg_push_path(path, segment)
 }
 
 ///|
@@ -337,7 +375,31 @@ pub fn ConfigProvider::from_map(
       Ok(None)
     }
   }
-  { lookup_fn, list_len_fn, map_fn, }
+  let keys_fn = (path : ArrayView[String]) => {
+    let base = cfg_join_path(path, path_delim)
+    let prefix = if base.is_empty() { "" } else { "\{base}\{path_delim}" }
+    let seen : Map[String, Bool] = Map([])
+    let out : Array[String] = []
+    snapshot.each((k, _v) => {
+      match cfg_starts_with_and_strip(k, prefix) {
+        Some(rest) if !rest.is_empty() => {
+          let parts = cfg_split_delim(rest, path_delim)
+          let first = parts[0]
+          if !seen.contains(first) {
+            seen[first] = true
+            out.push(first)
+          }
+        }
+        _ => ()
+      }
+    })
+    if out.is_empty() {
+      Ok(None)
+    } else {
+      Ok(Some(out))
+    }
+  }
+  cfg_make_provider(lookup_fn, list_len_fn, map_fn, keys_fn)
 }
 
 ///|
@@ -456,157 +518,79 @@ pub fn ConfigProvider::from_json(json : @json.Json) -> ConfigProvider {
       _ => Ok(None)
     }
   }
-  { lookup_fn, list_len_fn, map_fn, }
+  let keys_fn = (path : ArrayView[String]) => {
+    match cfg_resolve_json(json, path) {
+      Some(Object(obj)) => Ok(Some(obj.keys().collect()))
+      _ => Ok(None)
+    }
+  }
+  cfg_make_provider(lookup_fn, list_len_fn, map_fn, keys_fn)
 }
 
 ///|
-/// Transform path segments to `CONSTANT_CASE`, mapping e.g. `["db", "maxPool"]` to `"DB_MAX_POOL"`
-/// (with segment-by-segment `["DB", "MAX_POOL"]` fallback for nested providers).
+/// Transform path segments to `CONSTANT_CASE`, mapping e.g. `["db", "maxPool"]` to `["DB", "MAX_POOL"]`
+/// (with flat `"DB_MAX_POOL"` fallback for dot-delimited flat providers). Composes in FIFO order with
+/// `map_input` / `nested` / `within` so outer prefixes added afterwards are not re-cased.
 pub fn ConfigProvider::constant_case(self : ConfigProvider) -> ConfigProvider {
-  let to_joined = (path : ArrayView[String]) => {
-    let sb = StringBuilder()
-    for i in 0..<path.length() {
-      if i > 0 {
-        sb.write_char('_')
-      }
-      sb.write_string(cfg_segment_constant_case(path[i]))
-    }
-    [sb.to_string()]
-  }
-  let to_segments = (path : ArrayView[String]) => {
+  let segs = self.map_input(path => {
     let out : Array[String] = Array(capacity=path.length())
     for seg in path {
       out.push(cfg_segment_constant_case(seg))
     }
     out
-  }
-  let lookup_fn = (path : ArrayView[String]) => {
-    if path.is_empty() {
-      return (self.lookup_fn)(path)
-    }
-    let flat = to_joined(path)
-    match (self.lookup_fn)(flat[:]) {
-      Ok(Some(v)) => Ok(Some(v))
-      Ok(None) =>
-        if path.length() > 1 {
-          let segs = to_segments(path)
-          (self.lookup_fn)(segs[:])
-        } else {
-          Ok(None)
+  })
+  let flat = self.map_input(path => {
+    if path.length() <= 1 {
+      let out : Array[String] = Array(capacity=path.length())
+      for seg in path {
+        out.push(cfg_segment_constant_case(seg))
+      }
+      out
+    } else {
+      let sb = StringBuilder()
+      for i in 0..<path.length() {
+        if i > 0 {
+          sb.write_char('_')
         }
-      Err(e) => Err(e)
+        sb.write_string(cfg_segment_constant_case(path[i]))
+      }
+      [sb.to_string()]
     }
-  }
-  let list_len_fn = (path : ArrayView[String]) => {
-    if path.is_empty() {
-      return (self.list_len_fn)(path)
-    }
-    let flat = to_joined(path)
-    match (self.list_len_fn)(flat[:]) {
-      Ok(Some(n)) => Ok(Some(n))
-      Ok(None) =>
-        if path.length() > 1 {
-          let segs = to_segments(path)
-          (self.list_len_fn)(segs[:])
-        } else {
-          Ok(None)
-        }
-      Err(e) => Err(e)
-    }
-  }
-  let map_fn = (path : ArrayView[String]) => {
-    if path.is_empty() {
-      return (self.map_fn)(path)
-    }
-    let flat = to_joined(path)
-    match (self.map_fn)(flat[:]) {
-      Ok(Some(m)) => Ok(Some(m))
-      Ok(None) =>
-        if path.length() > 1 {
-          let segs = to_segments(path)
-          (self.map_fn)(segs[:])
-        } else {
-          Ok(None)
-        }
-      Err(e) => Err(e)
-    }
-  }
-  { lookup_fn, list_len_fn, map_fn, }
+  })
+  segs.or_else(flat)
 }
 
 ///|
 /// Transform path segments to `kebab-case`, mapping e.g. `["db", "maxPool"]` to `["db", "max-pool"]`
-/// (with flat `"db-max-pool"` fallback).
+/// (with flat `"db-max-pool"` fallback). Composes in FIFO order with `map_input` / `nested` / `within`
+/// so outer prefixes added afterwards are not re-cased.
 pub fn ConfigProvider::kebab_case(self : ConfigProvider) -> ConfigProvider {
-  let to_segments = (path : ArrayView[String]) => {
+  let segs = self.map_input(path => {
     let out : Array[String] = Array(capacity=path.length())
     for seg in path {
       out.push(cfg_segment_kebab_case(seg))
     }
     out
-  }
-  let to_joined = (path : ArrayView[String]) => {
-    let sb = StringBuilder()
-    for i in 0..<path.length() {
-      if i > 0 {
-        sb.write_char('-')
+  })
+  let flat = self.map_input(path => {
+    if path.length() <= 1 {
+      let out : Array[String] = Array(capacity=path.length())
+      for seg in path {
+        out.push(cfg_segment_kebab_case(seg))
       }
-      sb.write_string(cfg_segment_kebab_case(path[i]))
-    }
-    [sb.to_string()]
-  }
-  let lookup_fn = (path : ArrayView[String]) => {
-    if path.is_empty() {
-      return (self.lookup_fn)(path)
-    }
-    let segs = to_segments(path)
-    match (self.lookup_fn)(segs[:]) {
-      Ok(Some(v)) => Ok(Some(v))
-      Ok(None) =>
-        if path.length() > 1 {
-          let flat = to_joined(path)
-          (self.lookup_fn)(flat[:])
-        } else {
-          Ok(None)
+      out
+    } else {
+      let sb = StringBuilder()
+      for i in 0..<path.length() {
+        if i > 0 {
+          sb.write_char('-')
         }
-      Err(e) => Err(e)
+        sb.write_string(cfg_segment_kebab_case(path[i]))
+      }
+      [sb.to_string()]
     }
-  }
-  let list_len_fn = (path : ArrayView[String]) => {
-    if path.is_empty() {
-      return (self.list_len_fn)(path)
-    }
-    let segs = to_segments(path)
-    match (self.list_len_fn)(segs[:]) {
-      Ok(Some(n)) => Ok(Some(n))
-      Ok(None) =>
-        if path.length() > 1 {
-          let flat = to_joined(path)
-          (self.list_len_fn)(flat[:])
-        } else {
-          Ok(None)
-        }
-      Err(e) => Err(e)
-    }
-  }
-  let map_fn = (path : ArrayView[String]) => {
-    if path.is_empty() {
-      return (self.map_fn)(path)
-    }
-    let segs = to_segments(path)
-    match (self.map_fn)(segs[:]) {
-      Ok(Some(m)) => Ok(Some(m))
-      Ok(None) =>
-        if path.length() > 1 {
-          let flat = to_joined(path)
-          (self.map_fn)(flat[:])
-        } else {
-          Ok(None)
-        }
-      Err(e) => Err(e)
-    }
-  }
-  { lookup_fn, list_len_fn, map_fn, }
+  })
+  segs.or_else(flat)
 }
 
 ///|
@@ -616,7 +600,7 @@ pub fn ConfigProvider::within(
   prefix : ArrayView[String],
 ) -> ConfigProvider {
   let owned_prefix = cfg_copy_path(prefix)
-  let prepend = (path : ArrayView[String]) => {
+  self.map_input(path => {
     let out : Array[String] = Array(
       capacity=owned_prefix.length() + path.length(),
     )
@@ -627,25 +611,13 @@ pub fn ConfigProvider::within(
       out.push(s)
     }
     out
-  }
-  {
-    lookup_fn: path => {
-      let full = prepend(path)
-      (self.lookup_fn)(full[:])
-    },
-    list_len_fn: path => {
-      let full = prepend(path)
-      (self.list_len_fn)(full[:])
-    },
-    map_fn: path => {
-      let full = prepend(path)
-      (self.map_fn)(full[:])
-    },
-  }
+  })
 }
 
 ///|
-/// Chain a `fallback` provider consulted whenever `self` does not find a key or encounters an error.
+/// Chain a `fallback` provider consulted whenever `self` does not find a key (`Ok(None)` or `Missing`).
+/// `SourceUnavailable` and `InvalidData` errors from `self` propagate immediately without consulting `fallback`.
+/// Later `map_input` / `nested` / `within` transformations distribute across both operands.
 pub fn ConfigProvider::or_else(
   self : ConfigProvider,
   fallback : ConfigProvider,
@@ -655,10 +627,14 @@ pub fn ConfigProvider::or_else(
       Ok(Some(v)) => Ok(Some(v))
       Ok(None) => (fallback.lookup_fn)(path)
       Err(e1) =>
-        match (fallback.lookup_fn)(path) {
-          Ok(Some(v)) => Ok(Some(v))
-          Ok(None) => Err(e1)
-          Err(e2) => Err(Or(e1, e2))
+        if cfg_is_missing_only(e1) {
+          match (fallback.lookup_fn)(path) {
+            Ok(Some(v)) => Ok(Some(v))
+            Ok(None) => Err(e1)
+            Err(e2) => Err(Or(e1, e2))
+          }
+        } else {
+          Err(e1)
         }
     }
   }
@@ -667,10 +643,14 @@ pub fn ConfigProvider::or_else(
       Ok(Some(n)) => Ok(Some(n))
       Ok(None) => (fallback.list_len_fn)(path)
       Err(e1) =>
-        match (fallback.list_len_fn)(path) {
-          Ok(Some(n)) => Ok(Some(n))
-          Ok(None) => Err(e1)
-          Err(e2) => Err(Or(e1, e2))
+        if cfg_is_missing_only(e1) {
+          match (fallback.list_len_fn)(path) {
+            Ok(Some(n)) => Ok(Some(n))
+            Ok(None) => Err(e1)
+            Err(e2) => Err(Or(e1, e2))
+          }
+        } else {
+          Err(e1)
         }
     }
   }
@@ -679,20 +659,46 @@ pub fn ConfigProvider::or_else(
       Ok(Some(m)) => Ok(Some(m))
       Ok(None) => (fallback.map_fn)(path)
       Err(e1) =>
-        match (fallback.map_fn)(path) {
-          Ok(Some(m)) => Ok(Some(m))
-          Ok(None) => Err(e1)
-          Err(e2) => Err(Or(e1, e2))
+        if cfg_is_missing_only(e1) {
+          match (fallback.map_fn)(path) {
+            Ok(Some(m)) => Ok(Some(m))
+            Ok(None) => Err(e1)
+            Err(e2) => Err(Or(e1, e2))
+          }
+        } else {
+          Err(e1)
         }
     }
   }
-  { lookup_fn, list_len_fn, map_fn, }
+  let keys_fn = (path : ArrayView[String]) => {
+    match (self.keys_fn)(path) {
+      Ok(Some(ks)) => Ok(Some(ks))
+      Ok(None) => (fallback.keys_fn)(path)
+      Err(e1) =>
+        if cfg_is_missing_only(e1) {
+          match (fallback.keys_fn)(path) {
+            Ok(Some(ks)) => Ok(Some(ks))
+            Ok(None) => Err(e1)
+            Err(e2) => Err(Or(e1, e2))
+          }
+        } else {
+          Err(e1)
+        }
+    }
+  }
+  let map_input_fn = (f : (Array[String]) -> Array[String]) => {
+    self.map_input(f).or_else(fallback.map_input(f))
+  }
+  { lookup_fn, list_len_fn, map_fn, keys_fn, map_input_fn, }
 }
 
 ///|
 /// Declarative typed configuration schema producing a value of type `A` from a `ConfigProvider`.
 pub struct Config[A] {
-  priv run : (ConfigProvider, ArrayView[String]) -> Result[A, ConfigError]
+  priv run : (ConfigProvider, ArrayView[String]) -> Result[
+    (A, Array[String]),
+    ConfigError,
+  ]
 }
 
 ///|
@@ -701,7 +707,10 @@ pub fn[A] ConfigProvider::load(
   self : ConfigProvider,
   config : Config[A],
 ) -> Result[A, ConfigError] {
-  (config.run)(self, [][:])
+  match (config.run)(self, [][:]) {
+    Ok((a, _)) => Ok(a)
+    Err(e) => Err(e)
+  }
 }
 
 ///|
@@ -719,7 +728,7 @@ pub fn[A] ConfigProvider::load_exit(
 ///|
 /// Always succeed with `value` without consulting the provider.
 pub fn[A] Config::succeed(value : A) -> Config[A] {
-  { run: (_provider, _path) => Ok(value), }
+  { run: (_provider, path) => Ok((value, cfg_copy_path(path))), }
 }
 
 ///|
@@ -747,14 +756,36 @@ fn cfg_read_leaf(
 }
 
 ///|
+fn cfg_read_named_leaf(
+  provider : ConfigProvider,
+  path : ArrayView[String],
+  name : String,
+) -> Result[(String, Array[String]), ConfigError] {
+  if name.is_empty() && !path.is_empty() {
+    let with_empty = cfg_push_path(path, "")
+    match (provider.lookup_fn)(with_empty[:]) {
+      Ok(Some(raw)) => return Ok((raw, with_empty))
+      Err(e) if !cfg_is_missing_only(e) => return Err(e)
+      _ => ()
+    }
+    let cur = cfg_copy_path(path)
+    match cfg_read_leaf(provider, cur[:]) {
+      Ok(raw) => Ok((raw, cur))
+      Err(e) => Err(e)
+    }
+  } else {
+    let full = cfg_push_path(path, name)
+    match cfg_read_leaf(provider, full[:]) {
+      Ok(raw) => Ok((raw, full))
+      Err(e) => Err(e)
+    }
+  }
+}
+
+///|
 /// Read a required string value at `name`.
 pub fn Config::string(name : String) -> Config[String] {
-  {
-    run: (provider, path) => {
-      let full = cfg_append_path(path, name)
-      cfg_read_leaf(provider, full[:])
-    },
-  }
+  { run: (provider, path) => cfg_read_named_leaf(provider, path, name), }
 }
 
 ///|
@@ -927,12 +958,11 @@ fn cfg_parse_double(raw : String) -> Double? {
 pub fn Config::int(name : String) -> Config[Int32] {
   {
     run: (provider, path) => {
-      let full = cfg_append_path(path, name)
-      match cfg_read_leaf(provider, full[:]) {
+      match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
-        Ok(raw) =>
+        Ok((raw, full)) =>
           match cfg_parse_int32(raw) {
-            Some(v) => Ok(v)
+            Some(v) => Ok((v, full))
             None => Err(InvalidData(full, "invalid Int32 value '\{raw}'"))
           }
       }
@@ -945,12 +975,11 @@ pub fn Config::int(name : String) -> Config[Int32] {
 pub fn Config::int64(name : String) -> Config[Int64] {
   {
     run: (provider, path) => {
-      let full = cfg_append_path(path, name)
-      match cfg_read_leaf(provider, full[:]) {
+      match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
-        Ok(raw) =>
+        Ok((raw, full)) =>
           match cfg_parse_int64(raw) {
-            Some(v) => Ok(v)
+            Some(v) => Ok((v, full))
             None => Err(InvalidData(full, "invalid Int64 value '\{raw}'"))
           }
       }
@@ -963,12 +992,11 @@ pub fn Config::int64(name : String) -> Config[Int64] {
 pub fn Config::double(name : String) -> Config[Double] {
   {
     run: (provider, path) => {
-      let full = cfg_append_path(path, name)
-      match cfg_read_leaf(provider, full[:]) {
+      match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
-        Ok(raw) =>
+        Ok((raw, full)) =>
           match cfg_parse_double(raw) {
-            Some(v) => Ok(v)
+            Some(v) => Ok((v, full))
             None => Err(InvalidData(full, "invalid Double value '\{raw}'"))
           }
       }
@@ -981,13 +1009,12 @@ pub fn Config::double(name : String) -> Config[Double] {
 pub fn Config::bool(name : String) -> Config[Bool] {
   {
     run: (provider, path) => {
-      let full = cfg_append_path(path, name)
-      match cfg_read_leaf(provider, full[:]) {
+      match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
-        Ok(raw) =>
+        Ok((raw, full)) =>
           match cfg_to_lower(cfg_trim(raw)) {
-            "true" | "1" | "yes" | "on" => Ok(true)
-            "false" | "0" | "no" | "off" => Ok(false)
+            "true" | "1" | "yes" | "on" => Ok((true, full))
+            "false" | "0" | "no" | "off" => Ok((false, full))
             _ => Err(InvalidData(full, "invalid Bool value '\{raw}'"))
           }
       }
@@ -1108,12 +1135,11 @@ fn cfg_parse_duration(raw : String) -> @Concurrent.Duration? {
 pub fn Config::duration(name : String) -> Config[@Concurrent.Duration] {
   {
     run: (provider, path) => {
-      let full = cfg_append_path(path, name)
-      match cfg_read_leaf(provider, full[:]) {
+      match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
-        Ok(raw) =>
+        Ok((raw, full)) =>
           match cfg_parse_duration(raw) {
-            Some(d) => Ok(d)
+            Some(d) => Ok((d, full))
             None => Err(InvalidData(full, "invalid Duration value '\{raw}'"))
           }
       }
@@ -1126,12 +1152,11 @@ pub fn Config::duration(name : String) -> Config[@Concurrent.Duration] {
 pub fn Config::byte_size(name : String) -> Config[@Data.ByteSize] {
   {
     run: (provider, path) => {
-      let full = cfg_append_path(path, name)
-      match cfg_read_leaf(provider, full[:]) {
+      match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
-        Ok(raw) =>
+        Ok((raw, full)) =>
           match @Data.ByteSize::parse(raw) {
-            Some(bs) => Ok(bs)
+            Some(bs) => Ok((bs, full))
             None => Err(InvalidData(full, "invalid ByteSize value '\{raw}'"))
           }
       }
@@ -1154,13 +1179,12 @@ pub fn Config::literal(
   let valid = cfg_copy_path(allowed)
   {
     run: (provider, path) => {
-      let full = cfg_append_path(path, name)
-      match cfg_read_leaf(provider, full[:]) {
+      match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
-        Ok(raw) => {
+        Ok((raw, full)) => {
           for candidate in valid {
             if raw == candidate {
-              return Ok(raw)
+              return Ok((raw, full))
             }
           }
           Err(
@@ -1173,12 +1197,16 @@ pub fn Config::literal(
 }
 
 ///|
-fn cfg_single_value_provider(val : String) -> ConfigProvider {
-  {
-    lookup_fn: _path => Ok(Some(val)),
-    list_len_fn: _path => Ok(None),
-    map_fn: _path => Ok(None),
-  }
+fn cfg_single_value_provider(
+  val : String,
+  expected_len : Int32,
+) -> ConfigProvider {
+  cfg_make_provider(
+    path => if path.length() == expected_len { Ok(Some(val)) } else { Ok(None) },
+    _path => Ok(None),
+    _path => Ok(None),
+    _path => Ok(None),
+  )
 }
 
 ///|
@@ -1206,9 +1234,9 @@ pub fn[A] Config::array_of(
           let values : Array[A] = []
           let mut combined_err : ConfigError? = None
           for i in 0..<len {
-            let elem_path = cfg_append_path(full[:], i.to_string())
+            let elem_path = cfg_push_path(full[:], i.to_string())
             match (item.run)(provider, elem_path[:]) {
-              Ok(v) => values.push(v)
+              Ok((v, _)) => values.push(v)
               Err(e) =>
                 combined_err = match combined_err {
                   None => Some(e)
@@ -1218,7 +1246,7 @@ pub fn[A] Config::array_of(
           }
           match combined_err {
             Some(err) => Err(err)
-            None => Ok(values)
+            None => Ok((values, full))
           }
         }
         Ok(None) =>
@@ -1227,17 +1255,20 @@ pub fn[A] Config::array_of(
             Ok(raw) => {
               let trimmed = cfg_trim(raw)
               if trimmed.is_empty() {
-                return Ok([])
+                return Ok(([], full))
               }
               let parts = cfg_split_delim(trimmed, delim)
               let values : Array[A] = []
               let mut combined_err : ConfigError? = None
               for i in 0..<parts.length() {
                 let piece = cfg_trim(parts[i])
-                let elem_path = cfg_append_path(full[:], i.to_string())
+                let elem_path = cfg_push_path(full[:], i.to_string())
                 match
-                  (item.run)(cfg_single_value_provider(piece), elem_path[:]) {
-                  Ok(v) => values.push(v)
+                  (item.run)(
+                    cfg_single_value_provider(piece, elem_path.length()),
+                    elem_path[:],
+                  ) {
+                  Ok((v, _)) => values.push(v)
                   Err(e) =>
                     combined_err = match combined_err {
                       None => Some(e)
@@ -1247,7 +1278,7 @@ pub fn[A] Config::array_of(
               }
               match combined_err {
                 Some(err) => Err(err)
-                None => Ok(values)
+                None => Ok((values, full))
               }
             }
           }
@@ -1263,7 +1294,7 @@ pub fn Config::map_of(name : String) -> Config[Map[String, String]] {
     run: (provider, path) => {
       let full = cfg_append_path(path, name)
       match (provider.map_fn)(full[:]) {
-        Ok(Some(m)) => Ok(m)
+        Ok(Some(m)) => Ok((m, full))
         Ok(None) =>
           Err(
             Missing(
@@ -1278,13 +1309,138 @@ pub fn Config::map_of(name : String) -> Config[Map[String, String]] {
 }
 
 ///|
+fn cfg_split_first(input : String, delim : String) -> (String, String)? {
+  if delim.is_empty() {
+    return None
+  }
+  let sc = cfg_chars(input)
+  let dc = cfg_chars(delim)
+  let slen = sc.length()
+  let dlen = dc.length()
+  let mut i = 0
+  while i + dlen <= slen {
+    let mut matched = true
+    for j in 0..<dlen {
+      if sc[i + j] != dc[j] {
+        matched = false
+        break
+      }
+    }
+    if matched {
+      return Some(
+        (cfg_chars_to_string(sc[0:i]), cfg_chars_to_string(sc[i + dlen:slen])),
+      )
+    }
+    i += 1
+  }
+  None
+}
+
+///|
+/// Read a typed key-value record at `name` whose values are parsed by `value`,
+/// supporting both structural provider records (JSON objects, env var prefixes) and
+/// delimited `key=value` strings (`separator` defaults to `","` and `key_value_separator` to `"="`).
+pub fn[A] Config::record_of(
+  name : String,
+  value : Config[A],
+  separator~ : String = ",",
+  key_value_separator~ : String = "=",
+) -> Config[Map[String, A]] {
+  {
+    run: (provider, path) => {
+      let full = cfg_append_path(path, name)
+      match (provider.keys_fn)(full[:]) {
+        Err(e) => Err(e)
+        Ok(Some(keys)) => {
+          let out : Map[String, A] = Map([])
+          let mut combined_err : ConfigError? = None
+          for k in keys {
+            let elem_path = cfg_push_path(full[:], k)
+            match (value.run)(provider, elem_path[:]) {
+              Ok((v, _)) => out[k] = v
+              Err(e) =>
+                combined_err = match combined_err {
+                  None => Some(e)
+                  Some(prev) => Some(And(prev, e))
+                }
+            }
+          }
+          match combined_err {
+            Some(err) => Err(err)
+            None => Ok((out, full))
+          }
+        }
+        Ok(None) =>
+          match cfg_read_leaf(provider, full[:]) {
+            Err(e) => Err(e)
+            Ok(raw) => {
+              let trimmed = cfg_trim(raw)
+              if trimmed.is_empty() {
+                return Ok((Map([]), full))
+              }
+              let parts = cfg_split_delim(trimmed, separator)
+              let out : Map[String, A] = Map([])
+              let mut combined_err : ConfigError? = None
+              for part in parts {
+                let entry = cfg_trim(part)
+                match cfg_split_first(entry, key_value_separator) {
+                  None => {
+                    let e = InvalidData(
+                      full,
+                      "invalid record entry '\{entry}': expected '\{key_value_separator}'",
+                    )
+                    combined_err = match combined_err {
+                      None => Some(e)
+                      Some(prev) => Some(And(prev, e))
+                    }
+                  }
+                  Some((raw_k, raw_v)) => {
+                    let k = cfg_trim(raw_k)
+                    let v_str = cfg_trim(raw_v)
+                    let elem_path = cfg_push_path(full[:], k)
+                    match
+                      (value.run)(
+                        cfg_single_value_provider(v_str, elem_path.length()),
+                        elem_path[:],
+                      ) {
+                      Ok((v, _)) => out[k] = v
+                      Err(e) =>
+                        combined_err = match combined_err {
+                          None => Some(e)
+                          Some(prev) => Some(And(prev, e))
+                        }
+                    }
+                  }
+                }
+              }
+              match combined_err {
+                Some(err) => Err(err)
+                None => Ok((out, full))
+              }
+            }
+          }
+      }
+    },
+  }
+}
+
+///|
 /// Make this config optional: missing keys resolve to `None`, while parse/validation errors still fail.
 pub fn[A] Config::option(self : Config[A]) -> Config[A?] {
   {
     run: (provider, path) => {
       match (self.run)(provider, path) {
-        Ok(v) => Ok(Some(v))
-        Err(e) => if cfg_is_missing_only(e) { Ok(None) } else { Err(e) }
+        Ok((v, leaf_path)) => Ok((Some(v), leaf_path))
+        Err(e) =>
+          if cfg_is_missing_only(e) {
+            let p = match e {
+              Missing(mp, _) => mp
+              _ => cfg_copy_path(path)
+            }
+            Ok((None, p))
+          } else {
+            Err(e)
+          }
       }
     },
   }
@@ -1299,10 +1455,14 @@ pub fn[A] Config::with_default(
   {
     run: (provider, path) => {
       match (self.run)(provider, path) {
-        Ok(v) => Ok(v)
+        Ok((v, leaf_path)) => Ok((v, leaf_path))
         Err(e) =>
           if cfg_is_missing_only(e) {
-            Ok(default_value)
+            let p = match e {
+              Missing(mp, _) => mp
+              _ => cfg_copy_path(path)
+            }
+            Ok((default_value, p))
           } else {
             Err(e)
           }
@@ -1312,16 +1472,21 @@ pub fn[A] Config::with_default(
 }
 
 ///|
-/// Try `self`, falling back to `fallback` on any error and combining both failures into `ConfigError::Or`.
+/// Try `self`, falling back to `fallback` only when `self` fails with missing data (`Missing`).
+/// `SourceUnavailable` and `InvalidData` errors propagate without consulting `fallback`.
 pub fn[A] Config::or_else(self : Config[A], fallback : Config[A]) -> Config[A] {
   {
     run: (provider, path) => {
       match (self.run)(provider, path) {
-        Ok(v) => Ok(v)
+        Ok((v, leaf_path)) => Ok((v, leaf_path))
         Err(e1) =>
-          match (fallback.run)(provider, path) {
-            Ok(v) => Ok(v)
-            Err(e2) => Err(Or(e1, e2))
+          if cfg_is_missing_only(e1) {
+            match (fallback.run)(provider, path) {
+              Ok((v, leaf_path)) => Ok((v, leaf_path))
+              Err(e2) => Err(Or(e1, e2))
+            }
+          } else {
+            Err(e1)
           }
       }
     },
@@ -1334,7 +1499,7 @@ pub fn[A, B] Config::map(self : Config[A], f : (A) -> B) -> Config[B] {
   {
     run: (provider, path) => {
       match (self.run)(provider, path) {
-        Ok(v) => Ok(f(v))
+        Ok((v, leaf_path)) => Ok((f(v), leaf_path))
         Err(e) => Err(e)
       }
     },
@@ -1342,7 +1507,7 @@ pub fn[A, B] Config::map(self : Config[A], f : (A) -> B) -> Config[B] {
 }
 
 ///|
-/// Transform the loaded value of this config with a fallible parser `f`, turning `Err(msg)` into `ConfigError::InvalidData`.
+/// Transform the loaded value of this config with a fallible parser `f`, turning `Err(msg)` into `ConfigError::InvalidData` at the full leaf path.
 pub fn[A, B] Config::map_or_fail(
   self : Config[A],
   f : (A) -> Result[B, String],
@@ -1351,10 +1516,10 @@ pub fn[A, B] Config::map_or_fail(
     run: (provider, path) => {
       match (self.run)(provider, path) {
         Err(e) => Err(e)
-        Ok(v) =>
+        Ok((v, leaf_path)) =>
           match f(v) {
-            Ok(b) => Ok(b)
-            Err(msg) => Err(InvalidData(cfg_copy_path(path), msg))
+            Ok(b) => Ok((b, leaf_path))
+            Err(msg) => Err(InvalidData(leaf_path, msg))
           }
       }
     },
@@ -1362,7 +1527,7 @@ pub fn[A, B] Config::map_or_fail(
 }
 
 ///|
-/// Validate the loaded value with `predicate`, failing with `ConfigError::InvalidData` carrying `message` if false.
+/// Validate the loaded value with `predicate`, failing with `ConfigError::InvalidData` at the full leaf path carrying `message` if false.
 pub fn[A] Config::validate(
   self : Config[A],
   message : String,
@@ -1372,11 +1537,11 @@ pub fn[A] Config::validate(
     run: (provider, path) => {
       match (self.run)(provider, path) {
         Err(e) => Err(e)
-        Ok(v) =>
+        Ok((v, leaf_path)) =>
           if predicate(v) {
-            Ok(v)
+            Ok((v, leaf_path))
           } else {
-            Err(InvalidData(cfg_copy_path(path), message))
+            Err(InvalidData(leaf_path, message))
           }
       }
     },
@@ -1384,11 +1549,11 @@ pub fn[A] Config::validate(
 }
 
 ///|
-/// Scope this config under a nested `prefix` path segment.
+/// Scope this config under a nested `prefix` path segment (preserving empty segments).
 pub fn[A] Config::nested(self : Config[A], prefix : String) -> Config[A] {
   {
     run: (provider, path) => {
-      let nested_path = cfg_append_path(path, prefix)
+      let nested_path = cfg_push_path(path, prefix)
       (self.run)(provider, nested_path[:])
     },
   }
@@ -1400,7 +1565,7 @@ pub fn[A, B] Config::zip(self : Config[A], other : Config[B]) -> Config[(A, B)] 
   {
     run: (provider, path) => {
       match ((self.run)(provider, path), (other.run)(provider, path)) {
-        (Ok(a), Ok(b)) => Ok((a, b))
+        (Ok((a, _)), Ok((b, _))) => Ok(((a, b), cfg_copy_path(path)))
         (Err(e1), Err(e2)) => Err(And(e1, e2))
         (Err(e1), Ok(_)) => Err(e1)
         (Ok(_), Err(e2)) => Err(e2)

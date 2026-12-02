@@ -5,17 +5,30 @@ import {
   "moonbitlang/core/debug",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
 }
 
 // Values
 pub fn[A] check(Gen[A], (A) -> Bool, runs? : Int32, seed? : UInt64, max_shrinks? : Int32) -> CheckReport[A]
 
-pub async fn[A, E : Show] check_async(Gen[A], async (A, TestHarness) -> @Concurrent.Outcome[Bool, E], runs? : Int32, seed? : UInt64, max_shrinks? : Int32) -> CheckReport[A] noraise
+pub async fn[A, E : Show] check_async(Gen[A], async (A, TestHarness) -> @Concurrent.Outcome[Bool, E], runs? : Int32, seed? : UInt64, max_shrinks? : Int32) -> CheckReport[A]
 
 pub fn[A] check_result(Gen[A], (A) -> Result[Unit, String], runs? : Int32, seed? : UInt64, max_shrinks? : Int32) -> CheckReport[A]
 
+pub let test_clock_tag : @Layer.ServiceTag[@Concurrent.TestClock]
+
+pub let test_console_tag : @Layer.ServiceTag[@Concurrent.TestConsole]
+
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CheckAbort {
+  Defect(@Concurrent.Defect)
+  Interrupted(@Concurrent.CancelReason)
+  InterruptedWithCleanup(@Concurrent.CancelReason, Array[@Concurrent.CleanupFailure])
+}
+pub fn CheckAbort::output(Self, &Logger) -> Unit
+pub impl Show for CheckAbort
 
 // Types and methods
 #derive(Eq, @debug.Debug)
@@ -23,6 +36,7 @@ pub(all) enum CheckReport[A] {
   Passed(Int32)
   Falsified(seed~ : UInt64, run_index~ : Int32, original~ : A, shrunk~ : A, shrink_steps~ : Int32, reason~ : String)
 }
+pub fn[A : Show] CheckReport::format_failure(Self[A]) -> String?
 pub fn[A] CheckReport::is_passed(Self[A]) -> Bool
 pub fn[A : @debug.Debug] CheckReport::output(Self[A], &Logger) -> Unit
 pub fn[A] CheckReport::shrunk_counterexample(Self[A]) -> A?
@@ -31,14 +45,19 @@ pub impl[A : @debug.Debug] Show for CheckReport[A]
 pub struct Gen[A] {
   // private fields
 }
+pub fn[A] Gen::all(ArrayView[Self[A]]) -> Self[Array[A]]
+#alias(array)
 pub fn[A] Gen::array_of(Self[A], max_len? : Int32) -> Self[Array[A]]
 pub fn Gen::ascii_string(max_len? : Int32) -> Self[String]
 pub fn Gen::bool() -> Self[Bool]
+pub fn[E] Gen::cause(Self[E], defect_gen? : Self[@Concurrent.Defect], interrupt_gen? : Self[@Concurrent.CancelReason]) -> Self[@Concurrent.Cause[E]]
 pub fn Gen::char_range(Int32, Int32) -> Self[Char]
 pub fn[A] Gen::choice_gen(ArrayView[Self[A]]) -> Self[A]
+pub fn Gen::configure_global(runs? : Int32, max_shrinks? : Int32, seed? : UInt64) -> Unit
 pub fn[A] Gen::constant(A) -> Self[A]
 pub fn Gen::double_unit() -> Self[Double]
 pub fn[A] Gen::filter(Self[A], (A) -> Bool, max_attempts? : Int32) -> Self[A]
+pub fn[A, B] Gen::filter_map(Self[A], (A) -> B?, max_attempts? : Int32) -> Self[B]
 pub fn[A, B] Gen::flat_map(Self[A], (A) -> Self[B]) -> Self[B]
 pub fn[A] Gen::frequency(ArrayView[(Int32, Self[A])]) -> Self[A]
 pub fn[A] Gen::generate(Self[A], @Concurrent.SimRng, size? : Int32) -> ShrinkTree[A]
@@ -46,11 +65,14 @@ pub fn Gen::int64_between(Int64, Int64) -> Self[Int64]
 pub fn Gen::int_between(Int32, Int32) -> Self[Int32]
 pub fn[A] Gen::make((@Concurrent.SimRng, Int32) -> ShrinkTree[A]) -> Self[A]
 pub fn[A, B] Gen::map(Self[A], (A) -> B) -> Self[B]
+pub fn[A] Gen::non_empty_array_of(Self[A], max_len? : Int32) -> Self[Array[A]]
 pub fn[A] Gen::one_of(ArrayView[A]) -> Self[A]
 pub fn[A] Gen::option_of(Self[A]) -> Self[A?]
+pub fn Gen::reset_global_config() -> Unit
 pub fn[A, E] Gen::result_of(Self[A], Self[E]) -> Self[Result[A, E]]
 pub fn[A] Gen::sample(Self[A], seed? : UInt64, count? : Int32) -> Array[A]
 pub fn[A] Gen::sized((Int32) -> Self[A]) -> Self[A]
+pub fn Gen::string_of(Self[Char], max_len? : Int32) -> Self[String]
 pub fn[A, B] Gen::zip(Self[A], Self[B]) -> Self[(A, B)]
 pub fn[A, B, C] Gen::zip3(Self[A], Self[B], Self[C]) -> Self[(A, B, C)]
 
@@ -58,6 +80,7 @@ pub struct ShrinkTree[A] {
   // private fields
 }
 pub fn[A] ShrinkTree::filter(Self[A], (A) -> Bool) -> Self[A]
+pub fn[A, B] ShrinkTree::filter_map(Self[A], (A) -> B?) -> Self[B]?
 pub fn[A, B] ShrinkTree::flat_map(Self[A], (A) -> Self[B]) -> Self[B]
 pub fn[A] ShrinkTree::make(A, () -> Array[Self[A]]) -> Self[A]
 pub fn[A, B] ShrinkTree::map(Self[A], (A) -> B) -> Self[B]
@@ -65,14 +88,21 @@ pub fn[A] ShrinkTree::shrinks(Self[A]) -> Array[Self[A]]
 pub fn[A] ShrinkTree::singleton(A) -> Self[A]
 pub fn[A] ShrinkTree::value(Self[A]) -> A
 
+pub(all) struct TestConsoleLayer {
+}
+pub fn[E] TestConsoleLayer::layer(max_lines? : Int32) -> @Layer.Layer[E]
+pub async fn[A] TestConsoleLayer::test_console_with(TestHarness, async (@Concurrent.TestConsole) -> A) -> A
+
 pub struct TestHarness {
   // private fields
 }
+#alias(adjust)
 pub fn[D : @Concurrent.ToDuration] TestHarness::advance(Self, D) -> Int32
 pub async fn[D : @Concurrent.ToDuration] TestHarness::advance_until_idle(Self, D, max_steps? : Int32) -> Int32 noraise
 pub fn TestHarness::clock(Self) -> @Async.AsyncClock
 pub fn TestHarness::console(Self) -> @Concurrent.TestConsole
 pub fn TestHarness::env(Self) -> @Async.Env
+pub fn[E] TestHarness::layer(start_ms? : Int64, seed? : UInt64) -> @Layer.Layer[E]
 pub fn TestHarness::logs(Self) -> @Observe.InMemoryLogSink
 #alias(new)
 pub fn TestHarness::make(start_ms? : Int64, seed? : UInt64) -> Self
@@ -80,8 +110,11 @@ pub fn TestHarness::metrics(Self) -> @Observe.MetricRegistry
 pub fn TestHarness::now_ms(Self) -> Int64
 pub fn TestHarness::random(Self) -> @Concurrent.Random
 pub async fn[A] TestHarness::run(async (Self) -> A, start_ms? : Int64, seed? : UInt64) -> A
+pub fn TestHarness::set_time(Self, Int64) -> Int32
 pub fn TestHarness::test_clock(Self) -> @Concurrent.TestClock
+pub async fn[A] TestHarness::test_clock_with(Self, async (@Concurrent.TestClock) -> A) -> A
 pub fn TestHarness::tracer(Self) -> @Observe.Tracer
+pub async fn[A] TestHarness::with_live(Self, async (@Async.AsyncClock) -> A) -> A
 
 // Type aliases
 

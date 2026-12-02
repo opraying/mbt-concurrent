@@ -1,0 +1,58 @@
+// Pure-MoonBit Effect-v4 platform layer on moonbitlang/core/async: PlatformError, Path,
+// FileSystem (live + in-memory), Stdio, Terminal, ChildProcess, Runtime, UserDirectories,
+// and file-system backed KeyValueStore / ConfigProvider (live IO on native+wasm; js reports Unsupported).
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/io",
+  "moonbitlang/core/async/os_error",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+#cfg(any(target="native", target="wasm"))
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/signal",
+  "moonbitlang/core/async/stdio",
+}
+
+import {
+  "opraying/concurrent/Testing",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+    "moonbitlang/core/async/fs",
+    "moonbitlang/core/async/io",
+    "moonbitlang/core/async/os_error",
+    "moonbitlang/core/async/process",
+    "moonbitlang/core/async/signal",
+    "moonbitlang/core/async/stdio",
+  ],
+  targets: {
+    "file_system_live.mbt": [ "native", "wasm" ],
+    "file_system_js.mbt": [ "js" ],
+    "stdio_live.mbt": [ "native", "wasm" ],
+    "stdio_js.mbt": [ "js" ],
+    "child_process_live.mbt": [ "native", "wasm" ],
+    "child_process_js.mbt": [ "js" ],
+    "runtime_live.mbt": [ "native", "wasm" ],
+    "runtime_js.mbt": [ "js" ],
+    "platform_live_test.mbt": [ "native" ],
+    "platform_live_stress_test.mbt": [ "native" ],
+  },
+)

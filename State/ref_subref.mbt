@@ -95,6 +95,7 @@ pub fn[A] SubscriptionRef::get(self : SubscriptionRef[A]) -> A {
 ///|
 /// Serialized async write that updates the stored value and emits it to all active subscribers.
 /// Returns `true` if committed, or `false` if cancelled while waiting for the internal lock.
+#alias(set)
 pub async fn[A] SubscriptionRef::set_async(
   self : SubscriptionRef[A],
   value : A,
@@ -236,6 +237,7 @@ pub async fn[A, B, E] SubscriptionRef::modify_some_async(
 ///|
 /// Subscribe to this `SubscriptionRef[A]`. The returned subscription immediately contains
 /// the current committed value followed by all future committed updates.
+#alias(changes)
 pub fn[A] SubscriptionRef::subscribe(
   self : SubscriptionRef[A],
 ) -> PubSubSubscription[A] {
@@ -298,6 +300,7 @@ pub fn[K : Eq + Hash] PartitionedSemaphore::new(
 ///|
 /// Return the number of permits currently available for `key`.
 /// Idle or unseen keys report the full `permits_per_key` without allocating an entry.
+#alias(available)
 pub fn[K : Eq + Hash] PartitionedSemaphore::available_permits(
   self : PartitionedSemaphore[K],
   key : K,
@@ -455,6 +458,7 @@ pub fn[K : Eq + Hash] PartitionedSemaphore::release(
 ///|
 /// Acquire `permits` for `key` (cancellably while waiting).
 /// Physically removes cancelled waiters and auto-evicts idle keys in `defer`.
+#alias(take)
 pub async fn[K : Eq + Hash] PartitionedSemaphore::acquire(
   self : PartitionedSemaphore[K],
   key : K,

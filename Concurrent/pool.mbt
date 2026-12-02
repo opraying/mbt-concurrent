@@ -182,6 +182,7 @@ pub fn[K : Eq + Hash, A] RcMap::new(
 ///|
 /// Acquire a shared reference to the resource for `key`, creating it lazily on demand
 /// and incrementing its active reference count.
+#alias(get)
 pub fn[K : Eq + Hash, A] RcMap::acquire(
   self : RcMap[K, A],
   key : K,
@@ -277,4 +278,42 @@ pub fn[K : Eq + Hash, A] RcMap::ref_count(self : RcMap[K, A], key : K) -> Int32 
 /// Return the number of currently cached entries (active + idle).
 pub fn[K, A] RcMap::size(self : RcMap[K, A]) -> Int32 {
   self.entries.length()
+}
+
+///|
+/// Return `true` when `key` currently has a cached entry (active or idle), without running
+/// the lookup function or changing reference counts.
+pub fn[K : Eq + Hash, A] RcMap::has(self : RcMap[K, A], key : K) -> Bool {
+  self.entries.contains(key)
+}
+
+///|
+/// Retain and return the resource for `key` only if it is already cached; a missing key
+/// returns `None` without invoking the lookup function. A `Some` result must be paired with
+/// `release`.
+pub fn[K : Eq + Hash, A] RcMap::get_option(self : RcMap[K, A], key : K) -> A? {
+  ignore(self.evict_expired())
+  match self.entries.get(key) {
+    Some(entry) => {
+      entry.refs = entry.refs + 1
+      entry.idle_since_ms = None
+      Some(entry.value)
+    }
+    None => None
+  }
+}
+
+///|
+/// Return the keys of all currently cached entries (active and idle).
+pub fn[K, A] RcMap::keys(self : RcMap[K, A]) -> Array[K] {
+  self.entries.keys().collect()
+}
+
+///|
+/// Reset the idle timer of `key` when it is cached and currently unreferenced, postponing
+/// its TTL eviction.
+pub fn[K : Eq + Hash, A] RcMap::touch(self : RcMap[K, A], key : K) -> Unit {
+  if self.entries.get(key) is Some(entry) && entry.idle_since_ms is Some(_) {
+    entry.idle_since_ms = Some(self.clock.now_ms())
+  }
 }

@@ -19,12 +19,19 @@ pub struct AsyncFinalizer {
 }
 
 ///|
-/// Async exit-aware resource scope supporting LIFO sequential teardown, parallel
-/// bounded teardown, closed-scope late finalizer protection, and child `AsyncScope::fork`.
+priv enum AsyncScopeEntry {
+  Finalizer(AsyncFinalizer)
+  Child(AsyncScope)
+}
+
+///|
+/// Async exit-aware resource scope supporting unified registration-order LIFO sequential
+/// teardown, parallel bounded teardown, `AsyncClock`/`TestClock`-aware finalizer timeouts,
+/// closed-scope late finalizer protection, and child `AsyncScope::fork`.
 pub struct AsyncScope {
   priv id : UInt64
-  priv finalizers : Array[AsyncFinalizer]
-  priv children : Array[AsyncScope]
+  priv entries : Array[AsyncScopeEntry]
+  priv clock : AsyncClock
   priv mut parent : AsyncScope?
   priv mut closed : Bool
   priv mut close_exit : @Concurrent.ExitStatus?
@@ -32,15 +39,15 @@ pub struct AsyncScope {
 }
 
 ///|
-/// Create a new open `AsyncScope`.
+/// Create a new open `AsyncScope` with optional `clock` (default `AsyncClock::live()`).
 #alias(make)
-pub fn AsyncScope::new() -> AsyncScope {
+pub fn AsyncScope::new(clock~ : AsyncClock = AsyncClock::live()) -> AsyncScope {
   let id = next_async_scope_id.val
   next_async_scope_id.val = id + 1UL
   {
     id,
-    finalizers: [],
-    children: [],
+    entries: [],
+    clock,
     parent: None,
     closed: false,
     close_exit: None,
@@ -65,28 +72,29 @@ pub fn AsyncScope::late_cleanup_failures(
 ///|
 /// Fork a child `AsyncScope` whose lifetime is bounded by this parent scope.
 /// Closing the child early detaches it from the parent cleanly; closing the parent
-/// automatically closes remaining open children before parent finalizers.
+/// automatically closes remaining open children in unified registration-order LIFO
+/// interleaved with parent finalizers.
 pub fn AsyncScope::fork(self : AsyncScope) -> Result[AsyncScope, String] {
   if self.closed {
     return Err("cannot fork child async scope: parent scope already closed")
   }
-  let child = AsyncScope::new()
+  let child = AsyncScope::new(clock=self.clock)
   child.parent = Some(self)
-  self.children.push(child)
+  self.entries.push(Child(child))
   Ok(child)
 }
 
 ///|
 fn AsyncScope::detach_child(self : AsyncScope, child_id : UInt64) -> Unit {
   let mut idx = -1
-  for i in 0..<self.children.length() {
-    if self.children[i].id == child_id {
+  for i in 0..<self.entries.length() {
+    if self.entries[i] is Child(c) && c.id == child_id {
       idx = i
       break
     }
   }
   if idx >= 0 {
-    ignore(self.children.remove(idx))
+    ignore(self.entries.remove(idx))
   }
 }
 
@@ -94,6 +102,8 @@ fn AsyncScope::detach_child(self : AsyncScope, child_id : UInt64) -> Unit {
 /// Register an async finalizer on an open `AsyncScope`.
 /// Rejects deterministically (`Err`) if already closed; use `add_finalizer_or_run`
 /// when late registration should execute immediately under cancellation protection.
+/// The finalizer receives the scope's `ExitStatus` (Effect `addFinalizerExit`).
+#alias(add_finalizer_exit)
 pub fn AsyncScope::add_finalizer(
   self : AsyncScope,
   resource : String,
@@ -104,7 +114,7 @@ pub fn AsyncScope::add_finalizer(
       "cannot register finalizer '\{resource}': async scope already closed",
     )
   }
-  self.finalizers.push({ resource, release, })
+  self.entries.push(Finalizer({ resource, release, }))
   Ok(())
 }
 
@@ -127,6 +137,7 @@ pub async fn AsyncScope::add_finalizer_or_run(
         { resource, release, },
         exit,
         cleanup_timeout_ms,
+        self.clock,
       ) {
       Some(cf) => {
         self.late_failures.push(cf)
@@ -135,7 +146,7 @@ pub async fn AsyncScope::add_finalizer_or_run(
       None => return Ok(())
     }
   }
-  self.finalizers.push({ resource, release, })
+  self.entries.push(Finalizer({ resource, release, }))
   Ok(())
 }
 
@@ -182,6 +193,7 @@ pub async fn[R, E] AsyncScope::acquire_release(
           { resource, release: e => release(r, e), },
           exit,
           cleanup_timeout_ms,
+          self.clock,
         )
         match maybe_cf {
           Some(cf) => {
@@ -198,7 +210,7 @@ pub async fn[R, E] AsyncScope::acquire_release(
             })
         }
       } else {
-        self.finalizers.push({ resource, release: e => release(r, e), })
+        self.entries.push(Finalizer({ resource, release: e => release(r, e), }))
         @Concurrent.Outcome::Success(r)
       }
     other => other
@@ -206,10 +218,26 @@ pub async fn[R, E] AsyncScope::acquire_release(
 }
 
 ///|
+/// Acquire a disposable resource `R` inside this `AsyncScope` and register `dispose`
+/// to run when the scope closes (Effect `Effect.acquireDisposable` parity).
+pub async fn[R, E] AsyncScope::acquire_disposable(
+  self : AsyncScope,
+  name : String,
+  acquire : async () -> @Concurrent.Outcome[R, E],
+  dispose : async (R) -> Unit,
+) -> @Concurrent.Outcome[R, E] noraise {
+  self.acquire_release(name, acquire, (r, _exit) => {
+    dispose(r)
+    Ok(())
+  })
+}
+
+///|
 async fn run_one_bounded_finalizer(
   fin : AsyncFinalizer,
   exit : @Concurrent.ExitStatus,
   cleanup_timeout_ms : Int32,
+  clock : AsyncClock,
 ) -> @Concurrent.CleanupFailure? noraise {
   let release_res : Ref[Result[Unit, String]?] = { val: None, }
   let timed_out : Ref[Bool] = { val: false, }
@@ -221,8 +249,8 @@ async fn run_one_bounded_finalizer(
       })
       if cleanup_timeout_ms > 0 {
         group.spawn_bg(no_wait=true, () => {
-          @async.sleep(cleanup_timeout_ms)
-          if release_res.val is None {
+          if clock.sleep_ms(cleanup_timeout_ms.to_int64()) &&
+            release_res.val is None {
             timed_out.val = true
             task.cancel()
           }
@@ -268,12 +296,15 @@ async fn run_one_bounded_finalizer(
 }
 
 ///|
-/// Close `AsyncScope` and any open child scopes sequentially in strict LIFO order,
-/// shielded from outer cancellation and collecting all cleanup failures without loss.
+/// Close `AsyncScope` and any open child scopes sequentially in unified registration-order
+/// LIFO, shielded from outer cancellation and collecting all cleanup failures without loss
+/// (Effect `Scope.close`).
+#alias(close)
 pub async fn AsyncScope::close_sequential(
   self : AsyncScope,
   exit : @Concurrent.ExitStatus,
   cleanup_timeout_ms : Int32,
+  clock? : AsyncClock,
 ) -> Array[@Concurrent.CleanupFailure] noraise {
   if self.closed {
     return self.late_failures.copy()
@@ -287,26 +318,30 @@ pub async fn AsyncScope::close_sequential(
     }
     None => ()
   }
+  let eff_clock = clock.unwrap_or(self.clock)
   let failures : Array[@Concurrent.CleanupFailure] = []
-  let children_snapshot = self.children.copy()
-  self.children.clear()
-  let mut ci = children_snapshot.length()
-  while ci > 0 {
-    ci = ci - 1
-    let child_fs = children_snapshot[ci].close_sequential(
-      exit, cleanup_timeout_ms,
-    )
-    for cf in child_fs {
-      failures.push(cf)
-    }
-  }
-  let mut i = self.finalizers.length()
+  let entries_snapshot = self.entries.copy()
+  self.entries.clear()
+  let mut i = entries_snapshot.length()
   while i > 0 {
     i = i - 1
-    match
-      run_one_bounded_finalizer(self.finalizers[i], exit, cleanup_timeout_ms) {
-      Some(cf) => failures.push(cf)
-      None => ()
+    match entries_snapshot[i] {
+      Child(child) => {
+        let child_fs = child.close_sequential(
+          exit,
+          cleanup_timeout_ms,
+          clock=eff_clock,
+        )
+        for cf in child_fs {
+          failures.push(cf)
+        }
+      }
+      Finalizer(fin) =>
+        match
+          run_one_bounded_finalizer(fin, exit, cleanup_timeout_ms, eff_clock) {
+          Some(cf) => failures.push(cf)
+          None => ()
+        }
     }
   }
   for lf in self.late_failures {
@@ -316,13 +351,15 @@ pub async fn AsyncScope::close_sequential(
 }
 
 ///|
-/// Close `AsyncScope` with all finalizers running in parallel, shielded from outer
-/// cancellation, with each finalizer bounded by `cleanup_timeout_ms`.
+/// Close `AsyncScope` with all entries (children and finalizers) running in parallel,
+/// shielded from outer cancellation, with each finalizer bounded by `cleanup_timeout_ms`
+/// measured on `clock` (or the scope's configured clock).
 /// A failing finalizer never cancels sibling finalizers; all failures are collected.
 pub async fn AsyncScope::close_parallel(
   self : AsyncScope,
   exit : @Concurrent.ExitStatus,
   cleanup_timeout_ms : Int32,
+  clock? : AsyncClock,
 ) -> Array[@Concurrent.CleanupFailure] noraise {
   if self.closed {
     return self.late_failures.copy()
@@ -336,58 +373,94 @@ pub async fn AsyncScope::close_parallel(
     }
     None => ()
   }
+  let eff_clock = clock.unwrap_or(self.clock)
   let failures : Array[@Concurrent.CleanupFailure] = []
-  let children_snapshot = self.children.copy()
-  self.children.clear()
-  let cn = children_snapshot.length()
-  if cn > 0 {
-    let child_slots : Array[Array[@Concurrent.CleanupFailure]] = Array::make(
-      cn,
-      [],
-    )
+  let entries_snapshot = self.entries.copy()
+  self.entries.clear()
+  let n = entries_snapshot.length()
+  if n > 0 {
+    let slots : Array[Array[@Concurrent.CleanupFailure]] = Array::make(n, [])
     @async.protect_from_cancel(() => {
       @async.with_task_group(group => {
-        for i in 0..<cn {
+        for i in 0..<n {
           let idx = i
-          let ch = children_snapshot[idx]
+          let entry = entries_snapshot[idx]
           group.spawn_bg(() => {
-            child_slots[idx] = ch.close_parallel(exit, cleanup_timeout_ms)
+            match entry {
+              Child(ch) =>
+                slots[idx] = ch.close_parallel(
+                  exit,
+                  cleanup_timeout_ms,
+                  clock=eff_clock,
+                )
+              Finalizer(fin) =>
+                match
+                  run_one_bounded_finalizer(
+                    fin, exit, cleanup_timeout_ms, eff_clock,
+                  ) {
+                  Some(cf) => slots[idx] = [cf]
+                  None => ()
+                }
+            }
           })
         }
       })
     }) catch {
       _ => ()
     }
-    for list in child_slots {
+    for list in slots {
       for cf in list {
         failures.push(cf)
       }
-    }
-  }
-  let n = self.finalizers.length()
-  let slots : Array[@Concurrent.CleanupFailure?] = Array::make(n, None)
-  @async.protect_from_cancel(() => {
-    @async.with_task_group(group => {
-      for i in 0..<n {
-        let idx = i
-        let fin = self.finalizers[idx]
-        group.spawn_bg(() => {
-          slots[idx] = run_one_bounded_finalizer(fin, exit, cleanup_timeout_ms)
-        })
-      }
-    })
-  }) catch {
-    _ => ()
-  }
-  for slot in slots {
-    if slot is Some(cf) {
-      failures.push(cf)
     }
   }
   for lf in self.late_failures {
     failures.push(lf)
   }
   failures
+}
+
+///|
+/// Run `body` with this existing scope and then close the scope with the body's exit
+/// status, whatever the outcome (Effect `Scope.use`). Cleanup failures are attached to
+/// the returned `Outcome`.
+pub async fn[A, E] AsyncScope::use_(
+  self : AsyncScope,
+  body : async (AsyncScope) -> @Concurrent.Outcome[A, E],
+  strategy~ : @Concurrent.FinalizerStrategy = Sequential,
+  cleanup_timeout_ms~ : Int32 = 5000,
+) -> @Concurrent.Outcome[A, E] noraise {
+  let primary : @Concurrent.Outcome[A, E] = if @async.is_being_cancelled() {
+    @Concurrent.Outcome::Interrupted(
+      UserRequested("AsyncScope::use_ cancelled before start"),
+    )
+  } else {
+    match
+      (@async.handle_cancellation(() => body(self)) catch {
+        err =>
+          Some(
+            @Concurrent.Outcome::Defect({
+              message: "AsyncScope::use_ body raised: \{@debug.to_string(err)}",
+              location: "AsyncScope::use_",
+            }),
+          )
+      }) {
+      Some(o) => o
+      None =>
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("AsyncScope::use_ body cancelled"),
+        )
+    }
+  }
+  let exit_status = primary.exit_status()
+  let cleanup_failures = match strategy {
+    Parallel => self.close_parallel(exit_status, cleanup_timeout_ms)
+    Sequential => self.close_sequential(exit_status, cleanup_timeout_ms)
+  }
+  primary.attach_cleanup_failures(
+    cleanup_failures[:],
+    location="AsyncScope::use_",
+  )
 }
 
 ///|
@@ -397,8 +470,9 @@ pub async fn[A, E] with_async_scope(
   strategy : @Concurrent.FinalizerStrategy,
   cleanup_timeout_ms : Int32,
   body : async (AsyncScope) -> @Concurrent.Outcome[A, E],
+  clock~ : AsyncClock = AsyncClock::live(),
 ) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise {
-  let scope = AsyncScope::new()
+  let scope = AsyncScope::new(clock~)
   let primary : @Concurrent.Outcome[A, E] = match
     (@async.handle_cancellation(() => body(scope)) catch {
       err =>
@@ -509,6 +583,7 @@ pub async fn[R, A, E] bracket_protected_with_cause(
     { resource: resource_name, release: _exit => release(resource), },
     primary.exit_status(),
     cleanup_timeout_ms,
+    AsyncClock::live(),
   )
   let cleanup_failures : Array[@Concurrent.CleanupFailure] = match maybe_cf {
     Some(cf) => [cf]

@@ -1,0 +1,942 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Net"
+
+import {
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+pub fn compare_ip(IpAddress, IpAddress) -> Int32
+
+pub fn domain_name_from_input(DomainNameInput) -> DomainName raise NetAddressError
+
+pub fn domain_name_from_input_unsafe(DomainNameInput) -> DomainName
+
+pub fn domain_name_from_string(StringView) -> DomainName raise NetAddressError
+
+pub fn equals_ip(IpAddress, IpAddress) -> Bool
+
+pub fn family_of(IpAddress) -> IpFamily
+
+pub fn format_host(Host) -> String
+
+pub fn format_host_port(HostPort) -> String
+
+pub fn format_inet(InetAddress) -> String
+
+pub fn format_ip(IpAddress) -> String
+
+pub fn format_mac_address(MacAddress) -> String
+
+pub fn format_multicast_interface(UInt32, Map[String, UInt32], platform? : String) -> String
+
+pub fn format_record(DnsRecord) -> String
+
+pub fn format_socket_address(NetSocketAddress) -> String
+
+pub fn format_unix_path(UnixPathAddress) -> String
+
+pub fn format_url(NetSocketAddress, scheme? : String) -> String raise NetAddressError
+
+pub fn format_url_host(IpAddress) -> String
+
+pub fn format_url_host_string(StringView) -> String
+
+pub fn from_bytes(BytesView) -> IpAddress raise NetAddressError
+
+pub fn host_from_input(HostInput) -> Host raise NetAddressError
+
+pub fn host_from_input_unsafe(HostInput) -> Host
+
+pub fn host_from_string(StringView) -> Host raise NetAddressError
+
+pub fn host_port(Host, Int32) -> HostPort raise NetAddressError
+
+pub fn host_port_from_input(HostPortInput) -> HostPort raise NetAddressError
+
+pub fn host_port_from_input_unsafe(HostPortInput) -> HostPort
+
+pub fn host_port_from_string(StringView) -> HostPort raise NetAddressError
+
+pub fn inet_address(IpAddress, Int32) -> InetAddress raise NetAddressError
+
+pub fn inet_address_from_host_string(StringView, Int32, scope_ids? : Map[String, UInt32]) -> InetAddress raise NetAddressError
+
+pub fn inet_address_from_input(InetAddressInput) -> InetAddress raise NetAddressError
+
+pub fn inet_address_from_input_unsafe(InetAddressInput) -> InetAddress
+
+pub fn inet_address_from_ip_string(StringView, Int32) -> InetAddress raise NetAddressError
+
+pub fn inet_address_from_string(StringView) -> InetAddress raise NetAddressError
+
+pub fn inet_address_v4(Ipv4Address, Int32) -> InetAddressV4 raise NetAddressError
+
+pub fn inet_address_v6(Ipv6Address, Int32, scope_id? : UInt32) -> InetAddressV6 raise NetAddressError
+
+pub fn ip_from_input(IpAddressInput) -> IpAddress raise NetAddressError
+
+pub fn ip_from_input_unsafe(IpAddressInput) -> IpAddress
+
+pub fn ip_from_string(StringView) -> IpAddress raise NetAddressError
+
+pub fn ipv4_broadcast() -> Ipv4Address
+
+pub fn ipv4_from_bytes_unsafe(BytesView) -> Ipv4Address
+
+pub fn ipv4_from_input(Ipv4AddressInput) -> Ipv4Address raise NetAddressError
+
+pub fn ipv4_from_octets(Int32, Int32, Int32, Int32) -> Ipv4Address raise NetAddressError
+
+pub fn ipv4_from_string(StringView) -> Ipv4Address raise NetAddressError
+
+pub fn ipv4_loopback() -> Ipv4Address
+
+pub fn ipv4_to_octets(Ipv4Address) -> (Byte, Byte, Byte, Byte)
+
+pub fn ipv4_unspecified() -> Ipv4Address
+
+pub fn ipv6_from_bytes_unsafe(BytesView) -> Ipv6Address
+
+pub fn ipv6_from_input(Ipv6AddressInput) -> Ipv6Address raise NetAddressError
+
+pub fn ipv6_from_segments(Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32) -> Ipv6Address raise NetAddressError
+
+pub fn ipv6_from_string(StringView) -> Ipv6Address raise NetAddressError
+
+pub fn ipv6_loopback() -> Ipv6Address
+
+pub fn ipv6_to_octets(Ipv6Address) -> Array[Byte]
+
+pub fn ipv6_to_segments(Ipv6Address) -> Array[Int32]
+
+pub fn ipv6_unspecified() -> Ipv6Address
+
+pub fn is_family(IpAddress, IpFamily) -> Bool
+
+pub fn loopback_addresses() -> (Ipv4Address, Ipv6Address)
+
+pub fn mac_address_from_input(MacAddressInput) -> MacAddress raise NetAddressError
+
+pub fn mac_address_from_input_unsafe(MacAddressInput) -> MacAddress
+
+pub fn mac_address_from_octets(Int32, Int32, Int32, Int32, Int32, Int32) -> MacAddress raise NetAddressError
+
+pub fn mac_address_from_string(StringView) -> MacAddress raise NetAddressError
+
+pub fn mac_address_to_octets(MacAddress) -> Array[Byte]
+
+pub fn make_record(DnsRecord) -> DnsRecord raise NetAddressError
+
+pub fn name_server_from_input(NameServerInput) -> NameServer raise NetAddressError
+
+pub fn name_server_from_string(StringView) -> NameServer raise NetAddressError
+
+pub fn parse_hosts_file(StringView) -> Map[DomainName, Array[IpAddress]]
+
+pub fn record_types() -> Array[DnsRecordType]
+
+pub fn reverse_name(IpAddress) -> DomainName
+
+pub fn scope_id_from_interface(ArrayView[NetworkInterfaceAddress]) -> UInt32?
+
+pub fn scope_ids_from_interfaces(ArrayView[(String, ArrayView[NetworkInterfaceAddress])]) -> Map[String, UInt32]
+
+pub fn scoped_ipv6_literal_from_input(ScopedIpv6LiteralInput) -> Ipv6Address raise NetAddressError
+
+pub fn scoped_ipv6_literal_from_string(StringView) -> Ipv6Address raise NetAddressError
+
+pub fn socket_address_from_input(NetSocketAddressInput) -> NetSocketAddress raise NetAddressError
+
+pub fn socket_address_from_input_unsafe(NetSocketAddressInput) -> NetSocketAddress
+
+pub fn to_bytes(IpAddress) -> Bytes
+
+pub fn to_url(UrlTarget, scheme? : String) -> String raise NetAddressError
+
+pub fn unix_path_address(String) -> UnixPathAddress
+
+pub fn width(IpAddress) -> Int32
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror AddressResolverError {
+  DnsFailure(DnsError)
+  InvalidAddress(NetAddressError)
+  Unsupported(String)
+}
+pub fn AddressResolverError::message(Self) -> String
+pub impl Show for AddressResolverError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror DatagramSocketError {
+  DatagramOpenError(String)
+  DatagramReadError(String)
+  DatagramWriteError(String)
+  DatagramClosedError(String)
+  DatagramUnsupportedError(String)
+}
+pub fn DatagramSocketError::message(Self) -> String
+pub impl Show for DatagramSocketError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror DnsError {
+  DnsError(reason~ : DnsErrorReason, method_name~ : String, hostname~ : String, record_type~ : DnsRecordType?, detail~ : String)
+}
+pub fn DnsError::is_temporary(Self) -> Bool
+pub fn DnsError::message(Self) -> String
+pub impl Show for DnsError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror NetAddressError {
+  InvalidAddress(input~ : String, message~ : String)
+}
+pub fn NetAddressError::message(Self) -> String
+pub impl Show for NetAddressError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror SocketError {
+  OpenError(String)
+  ReadError(String)
+  WriteError(String)
+  CloseError(code~ : Int32, reason~ : String)
+  UpgradeError(String)
+  UnsupportedError(String)
+}
+pub fn SocketError::message(Self) -> String
+pub impl Show for SocketError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror SocketServerError {
+  ServerOpenError(String)
+  ServerUnknownError(String)
+}
+pub fn SocketServerError::message(Self) -> String
+pub impl Show for SocketServerError
+
+// Types and methods
+pub struct AddressResolver {
+  // private fields
+}
+pub fn AddressResolver::cached(Self, @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self
+pub fn AddressResolver::layer(scope_id? : async (String) -> @Concurrent.Outcome[UInt32?, NetAddressError] noraise) -> @Layer.Layer[AddressResolverError]
+pub fn[E] AddressResolver::layer_value(Self) -> @Layer.Layer[E]
+pub fn AddressResolver::live() -> Self
+pub fn AddressResolver::make(DnsResolver, scope_id? : async (String) -> @Concurrent.Outcome[UInt32?, NetAddressError] noraise, cache_ttl? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self
+pub async fn AddressResolver::resolve(Self, StringView, family? : IpFamily) -> @Concurrent.Outcome[InetAddress, AddressResolverError] noraise
+pub async fn AddressResolver::resolve_all(Self, StringView, family? : IpFamily) -> @Concurrent.Outcome[Array[InetAddress], AddressResolverError] noraise
+pub async fn AddressResolver::resolve_all_host_port(Self, HostPort, family? : IpFamily) -> @Concurrent.Outcome[Array[InetAddress], AddressResolverError] noraise
+pub async fn AddressResolver::resolve_host_port(Self, HostPort, family? : IpFamily) -> @Concurrent.Outcome[Array[InetAddress], AddressResolverError] noraise
+pub fn AddressResolver::resolve_inet(Self, InetAddress, family? : IpFamily) -> @Concurrent.Outcome[Array[InetAddress], AddressResolverError]
+pub fn AddressResolver::resolve_socket_address(Self, NetSocketAddress, family? : IpFamily) -> @Concurrent.Outcome[Array[NetSocketAddress], AddressResolverError]
+pub fn AddressResolver::resolve_unix(Self, UnixPathAddress) -> @Concurrent.Outcome[Array[UnixPathAddress], AddressResolverError]
+pub fn AddressResolver::tag() -> @Layer.ServiceTag[Self]
+
+pub struct BackingDatagramSocket {
+  local_address : InetAddress
+  send : async (Bytes, InetAddress) -> @Concurrent.Outcome[Unit, DatagramSocketError] noraise
+  receive : async (Int32) -> @Concurrent.Outcome[DatagramPacket, DatagramSocketError] noraise
+  close : () -> Unit
+  is_closed : () -> Bool
+}
+pub fn BackingDatagramSocket::make(local_address~ : InetAddress, send~ : async (Bytes, InetAddress) -> @Concurrent.Outcome[Unit, DatagramSocketError] noraise, receive~ : async (Int32) -> @Concurrent.Outcome[DatagramPacket, DatagramSocketError] noraise, close~ : () -> Unit, is_closed? : () -> Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DatagramPacket {
+  payload : Bytes
+  address : InetAddress
+}
+pub fn DatagramPacket::make(Bytes, InetAddress) -> Self
+pub fn DatagramPacket::payload_string(Self) -> String raise DatagramSocketError
+pub fn DatagramPacket::to_string(Self) -> String
+pub impl Show for DatagramPacket
+
+pub struct DatagramSocket {
+  // private fields
+}
+pub async fn DatagramSocket::bind(host? : String, port? : Int32, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, DatagramSocketError] noraise
+pub fn DatagramSocket::close(Self) -> Unit
+pub async fn DatagramSocket::connect(String, Int32, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, DatagramSocketError] noraise
+pub fn DatagramSocket::is_closed(Self) -> Bool
+pub fn[E] DatagramSocket::layer(Self) -> @Layer.Layer[E]
+pub fn DatagramSocket::local_address(Self) -> InetAddress
+pub fn DatagramSocket::make(local_address~ : InetAddress, send~ : async (Bytes, InetAddress) -> @Concurrent.Outcome[Unit, DatagramSocketError] noraise, receive~ : async (Int32) -> @Concurrent.Outcome[DatagramPacket, DatagramSocketError] noraise, close~ : () -> Unit, is_closed? : () -> Bool) -> Self
+pub fn DatagramSocket::make_from_backing_socket(BackingDatagramSocket, scope? : @Async.AsyncScope) -> Self
+pub fn DatagramSocket::pair(buffer_size? : Int32) -> (Self, Self)
+pub async fn DatagramSocket::receive(Self, max_len? : Int32) -> @Concurrent.Outcome[DatagramPacket, DatagramSocketError] noraise
+pub async fn DatagramSocket::send(Self, Bytes, InetAddress) -> @Concurrent.Outcome[Unit, DatagramSocketError] noraise
+pub async fn DatagramSocket::send_string(Self, String, InetAddress) -> @Concurrent.Outcome[Unit, DatagramSocketError] noraise
+pub fn DatagramSocket::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DnsErrorReason {
+  NotFound
+  Timeout
+  Temporary
+  Refused
+  ServerFailure
+  FormatError
+  BadName
+  InvalidResponse
+  Unsupported
+  Unknown
+}
+pub fn DnsErrorReason::to_string(Self) -> String
+pub impl Show for DnsErrorReason
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DnsMessage {
+  id : UInt16
+  is_response : Bool
+  rcode : Int32
+  recursion_desired : Bool
+  recursion_available : Bool
+  questions : Array[DnsQuestion]
+  answers : Array[DnsRecord]
+}
+pub fn DnsMessage::decode(BytesView) -> Self raise DnsError
+pub fn DnsMessage::encode_query(UInt16, StringView, DnsRecordType, recursion_desired? : Bool) -> Bytes raise DnsError
+pub fn DnsMessage::encode_response(Self) -> Bytes raise DnsError
+pub fn DnsMessage::output(Self, &Logger) -> Unit
+pub impl Show for DnsMessage
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DnsQuestion {
+  name : String
+  record_type : DnsRecordType
+}
+pub fn DnsQuestion::output(Self, &Logger) -> Unit
+pub impl Show for DnsQuestion
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DnsRecord {
+  A(Ipv4Address)
+  AAAA(Ipv6Address)
+  CNAME(target~ : DomainName)
+  MX(priority~ : Int32, exchange~ : DomainName)
+  TXT(chunks~ : Array[String])
+  SRV(priority~ : Int32, weight~ : Int32, port~ : Int32, target~ : DomainName)
+  NS(host~ : DomainName)
+  PTR(host~ : String)
+  SOA(primary~ : DomainName, admin~ : DomainName, serial~ : UInt32, refresh~ : @Concurrent.Duration, retry~ : @Concurrent.Duration, expire~ : @Concurrent.Duration, minimum~ : @Concurrent.Duration)
+  CAA(critical~ : Bool, tag~ : String, value~ : String)
+}
+pub fn DnsRecord::format(Self) -> String
+pub fn DnsRecord::record_type(Self) -> DnsRecordType
+pub fn DnsRecord::to_string(Self) -> String
+pub impl Show for DnsRecord
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum DnsRecordType {
+  A
+  AAAA
+  CNAME
+  MX
+  TXT
+  SRV
+  NS
+  PTR
+  SOA
+  CAA
+}
+pub fn DnsRecordType::all() -> Array[Self]
+pub fn DnsRecordType::from_string(StringView) -> Self?
+pub fn DnsRecordType::to_string(Self) -> String
+pub impl Show for DnsRecordType
+
+pub struct DnsResolver {
+  // private fields
+}
+pub fn[E] DnsResolver::layer(Self) -> @Layer.Layer[E]
+pub fn DnsResolver::layer_static(hosts? : ArrayView[(String, ArrayView[String])], records? : ArrayView[(String, ArrayView[DnsRecord])]) -> @Layer.Layer[NetAddressError]
+pub async fn DnsResolver::lookup(Self, StringView, family? : IpFamily) -> @Concurrent.Outcome[Array[IpAddress], DnsError] noraise
+pub fn DnsResolver::make(lookup~ : async (DomainName, IpFamily?) -> @Concurrent.Outcome[Array[IpAddress], DnsError] noraise, resolve? : async (DomainName, DnsRecordType) -> @Concurrent.Outcome[Array[DnsRecord], DnsError] noraise, reverse? : async (IpAddress) -> @Concurrent.Outcome[Array[String], DnsError] noraise) -> Self
+pub fn DnsResolver::make_static(hosts? : ArrayView[(String, ArrayView[String])], records? : ArrayView[(String, ArrayView[DnsRecord])]) -> Self raise NetAddressError
+pub async fn DnsResolver::resolve(Self, StringView, DnsRecordType) -> @Concurrent.Outcome[Array[DnsRecord], DnsError] noraise
+pub async fn DnsResolver::resolve_a(Self, StringView) -> @Concurrent.Outcome[Array[Ipv4Address], DnsError] noraise
+pub async fn DnsResolver::resolve_aaaa(Self, StringView) -> @Concurrent.Outcome[Array[Ipv6Address], DnsError] noraise
+pub async fn DnsResolver::reverse(Self, IpAddress) -> @Concurrent.Outcome[Array[DomainName], DnsError] noraise
+pub fn DnsResolver::tag() -> @Layer.ServiceTag[Self]
+pub fn DnsResolver::udp(SocketAddress, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> Self
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct DomainName {
+  // private fields
+}
+pub fn DomainName::as_string(Self) -> String
+pub fn DomainName::from_string(StringView) -> Self raise NetAddressError
+pub fn DomainName::is_fully_qualified(Self) -> Bool
+pub fn DomainName::labels(Self) -> Array[String]
+pub fn DomainName::to_fully_qualified(Self) -> Self
+pub fn DomainName::to_relative(Self) -> Self
+pub fn DomainName::to_string(Self) -> String
+pub impl Show for DomainName
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DomainNameInput {
+  Domain(DomainName)
+  Text(String)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum Host {
+  Ip(IpAddress)
+  Domain(DomainName)
+}
+pub fn Host::format(Self) -> String
+pub fn Host::from_string(StringView) -> Self raise NetAddressError
+pub fn Host::is_domain(Self) -> Bool
+pub fn Host::is_ip(Self) -> Bool
+pub fn Host::to_string(Self) -> String
+pub impl Show for Host
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostInput {
+  Host(Host)
+  Ip(IpAddressInput)
+  Text(String)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct HostPort {
+  host : Host
+  port : Int32
+}
+pub fn HostPort::format(Self) -> String
+pub fn HostPort::from_string(StringView) -> Self raise NetAddressError
+pub fn HostPort::make(Host, Int32) -> Self raise NetAddressError
+pub fn HostPort::to_string(Self) -> String
+pub impl Show for HostPort
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostPortInput {
+  Endpoint(HostPort)
+  Text(String)
+  Parts(host~ : HostInput, port~ : Int32)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum InetAddress {
+  V4(InetAddressV4)
+  V6(InetAddressV6)
+}
+pub fn InetAddress::address(Self) -> IpAddress
+pub fn InetAddress::family(Self) -> IpFamily
+pub fn InetAddress::format_host(Self) -> String
+pub fn InetAddress::format_native_host(Self, Map[String, UInt32], platform? : String) -> String
+pub fn InetAddress::from_host_string(StringView, Int32, scope_ids? : Map[String, UInt32]) -> Self raise NetAddressError
+pub fn InetAddress::from_ip_string(StringView, Int32) -> Self raise NetAddressError
+pub fn InetAddress::make(IpAddress, Int32) -> Self raise NetAddressError
+pub fn InetAddress::parse(StringView) -> Self raise NetAddressError
+pub fn InetAddress::port(Self) -> Int32
+pub fn InetAddress::to_canonical(Self) -> Self
+pub fn InetAddress::to_socket_address(Self) -> SocketAddress
+pub fn InetAddress::to_string(Self) -> String
+pub impl Show for InetAddress
+
+#derive(Eq, @debug.Debug)
+pub(all) enum InetAddressInput {
+  Address(InetAddress)
+  Text(String)
+  Parts(address~ : IpAddressInput, port~ : Int32, scope_id~ : UInt32?)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct InetAddressV4 {
+  address : Ipv4Address
+  port : Int32
+}
+pub fn InetAddressV4::make(Ipv4Address, Int32) -> Self raise NetAddressError
+pub fn InetAddressV4::to_string(Self) -> String
+pub impl Show for InetAddressV4
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct InetAddressV6 {
+  address : Ipv6Address
+  port : Int32
+  scope_id : UInt32
+}
+pub fn InetAddressV6::format_host(Self) -> String
+pub fn InetAddressV6::make(Ipv6Address, Int32, scope_id? : UInt32) -> Self raise NetAddressError
+pub fn InetAddressV6::to_string(Self) -> String
+pub impl Show for InetAddressV6
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum IpAddress {
+  V4(Ipv4Address)
+  V6(Ipv6Address)
+}
+pub fn IpAddress::compare_addr(Self, Self) -> Int32
+pub fn IpAddress::equals(Self, Self) -> Bool
+pub fn IpAddress::family(Self) -> IpFamily
+pub fn IpAddress::from_bytes(BytesView) -> Self raise NetAddressError
+pub fn IpAddress::is_broadcast(Self) -> Bool
+pub fn IpAddress::is_family(Self, IpFamily) -> Bool
+pub fn IpAddress::is_global(Self) -> Bool
+pub fn IpAddress::is_ipv4_mapped(Self) -> Bool
+pub fn IpAddress::is_link_local(Self) -> Bool
+pub fn IpAddress::is_loopback(Self) -> Bool
+pub fn IpAddress::is_multicast(Self) -> Bool
+pub fn IpAddress::is_private(Self) -> Bool
+pub fn IpAddress::is_unicast(Self) -> Bool
+pub fn IpAddress::is_unique_local(Self) -> Bool
+pub fn IpAddress::is_unspecified(Self) -> Bool
+pub fn IpAddress::is_v4(Self) -> Bool
+pub fn IpAddress::is_v6(Self) -> Bool
+pub fn[A] IpAddress::match_ip(Self, on_ipv4~ : (Ipv4Address) -> A, on_ipv6~ : (Ipv6Address) -> A) -> A
+pub fn IpAddress::parse(StringView) -> Self raise NetAddressError
+pub fn IpAddress::to_bytes(Self) -> Bytes
+pub fn IpAddress::to_canonical(Self) -> Self
+pub fn IpAddress::to_string(Self) -> String
+pub fn IpAddress::width(Self) -> Int32
+pub impl Show for IpAddress
+
+#derive(Eq, @debug.Debug)
+pub(all) enum IpAddressInput {
+  Address(IpAddress)
+  V4(Ipv4AddressInput)
+  V6(Ipv6AddressInput)
+  Text(String)
+  RawBytes(Bytes)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum IpFamily {
+  IPv4
+  IPv6
+}
+pub fn IpFamily::to_string(Self) -> String
+pub fn IpFamily::width(Self) -> Int32
+pub impl Show for IpFamily
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum IpInterface {
+  V4(Ipv4Interface)
+  V6(Ipv6Interface)
+}
+pub fn IpInterface::address(Self) -> IpAddress
+pub fn IpInterface::format(Self) -> String
+pub fn IpInterface::from_input(IpInterfaceInput, require_prefix? : Bool) -> Self raise NetAddressError
+pub fn IpInterface::from_input_unsafe(IpInterfaceInput, require_prefix? : Bool) -> Self
+pub fn IpInterface::from_string(StringView, require_prefix? : Bool) -> Self raise NetAddressError
+pub fn IpInterface::ipv4_from_input(Ipv4InterfaceInput, require_prefix? : Bool) -> Ipv4Interface raise NetAddressError
+pub fn IpInterface::ipv4_from_string(StringView, require_prefix? : Bool) -> Ipv4Interface raise NetAddressError
+pub fn IpInterface::ipv6_from_input(Ipv6InterfaceInput, require_prefix? : Bool) -> Ipv6Interface raise NetAddressError
+pub fn IpInterface::ipv6_from_string(StringView, require_prefix? : Bool) -> Ipv6Interface raise NetAddressError
+pub fn IpInterface::make(IpAddress, Int32) -> Self raise NetAddressError
+pub fn IpInterface::network(Self) -> IpNetwork
+pub fn IpInterface::prefix_length(Self) -> Int32
+pub fn IpInterface::to_string(Self) -> String
+pub impl Show for IpInterface
+
+#derive(Eq, @debug.Debug)
+pub(all) enum IpInterfaceInput {
+  Interface(IpInterface)
+  Text(String)
+  Parts(address~ : IpAddressInput, prefix_length~ : Int32)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum IpNetwork {
+  V4(Ipv4Network)
+  V6(Ipv6Network)
+}
+#alias(last_address)
+pub fn IpNetwork::broadcast_address(Self) -> IpAddress
+pub fn IpNetwork::contains(Self, IpAddress) -> Bool
+pub fn IpNetwork::contains_network(Self, Self) -> Bool
+pub fn IpNetwork::format(Self) -> String
+pub fn IpNetwork::from_address(IpAddress, Int32) -> Self raise NetAddressError
+pub fn IpNetwork::from_input(IpNetworkInput) -> Self raise NetAddressError
+pub fn IpNetwork::from_input_unsafe(IpNetworkInput) -> Self
+pub fn IpNetwork::from_interface(IpInterface) -> Self
+pub fn IpNetwork::from_string(StringView) -> Self raise NetAddressError
+pub fn IpNetwork::hostmask(Self) -> IpAddress
+pub fn IpNetwork::ipv4_from_input(Ipv4NetworkInput) -> Ipv4Network raise NetAddressError
+pub fn IpNetwork::ipv4_from_string(StringView) -> Ipv4Network raise NetAddressError
+pub fn IpNetwork::ipv6_from_input(Ipv6NetworkInput) -> Ipv6Network raise NetAddressError
+pub fn IpNetwork::ipv6_from_string(StringView) -> Ipv6Network raise NetAddressError
+pub fn IpNetwork::is_subnet_of(Self, Self) -> Bool
+pub fn IpNetwork::is_supernet_of(Self, Self) -> Bool
+pub fn IpNetwork::make(IpAddress, Int32) -> Self raise NetAddressError
+pub fn IpNetwork::netmask(Self) -> IpAddress
+#alias(first_address)
+pub fn IpNetwork::network_address(Self) -> IpAddress
+pub fn IpNetwork::overlaps(Self, Self) -> Bool
+pub fn IpNetwork::prefix_length(Self) -> Int32
+#alias(address_count)
+pub fn IpNetwork::size(Self) -> @bigint.BigInt
+pub fn IpNetwork::subnets(Self, new_prefix? : Int32) -> Array[Self] raise NetAddressError
+pub fn IpNetwork::supernet(Self, new_prefix? : Int32) -> Self raise NetAddressError
+pub fn IpNetwork::to_string(Self) -> String
+pub impl Show for IpNetwork
+
+#derive(Eq, @debug.Debug)
+pub(all) enum IpNetworkInput {
+  Network(IpNetwork)
+  Text(String)
+  Parts(address~ : IpAddressInput, prefix_length~ : Int32)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct Ipv4Address {
+  // private fields
+}
+pub fn Ipv4Address::broadcast() -> Self
+pub fn Ipv4Address::from_bytes(BytesView) -> Self raise NetAddressError
+pub fn Ipv4Address::from_bytes_unsafe(BytesView) -> Self
+pub fn Ipv4Address::from_octets(Int32, Int32, Int32, Int32) -> Self raise NetAddressError
+pub fn Ipv4Address::from_u32(UInt32) -> Self
+pub fn Ipv4Address::is_broadcast(Self) -> Bool
+pub fn Ipv4Address::is_cgnat(Self) -> Bool
+pub fn Ipv4Address::is_documentation(Self) -> Bool
+pub fn Ipv4Address::is_global(Self) -> Bool
+pub fn Ipv4Address::is_link_local(Self) -> Bool
+pub fn Ipv4Address::is_loopback(Self) -> Bool
+pub fn Ipv4Address::is_multicast(Self) -> Bool
+pub fn Ipv4Address::is_private(Self) -> Bool
+pub fn Ipv4Address::is_unicast(Self) -> Bool
+pub fn Ipv4Address::is_unspecified(Self) -> Bool
+pub fn Ipv4Address::loopback() -> Self
+pub fn Ipv4Address::octets(Self) -> (Byte, Byte, Byte, Byte)
+pub fn Ipv4Address::parse(StringView) -> Self raise NetAddressError
+pub fn Ipv4Address::to_bytes(Self) -> Bytes
+pub fn Ipv4Address::to_ipv4_mapped(Self) -> Ipv6Address
+pub fn Ipv4Address::to_string(Self) -> String
+pub fn Ipv4Address::to_u32(Self) -> UInt32
+pub fn Ipv4Address::unspecified() -> Self
+pub impl Show for Ipv4Address
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Ipv4AddressInput {
+  Address(Ipv4Address)
+  Text(String)
+  Octets(Int32, Int32, Int32, Int32)
+  RawBytes(Bytes)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct Ipv4Interface {
+  // private fields
+}
+pub fn Ipv4Interface::address(Self) -> Ipv4Address
+pub fn Ipv4Interface::format(Self) -> String
+pub fn Ipv4Interface::from_string(StringView, require_prefix? : Bool) -> Self raise NetAddressError
+pub fn Ipv4Interface::make(Ipv4Address, Int32) -> Self raise NetAddressError
+pub fn Ipv4Interface::network(Self) -> Ipv4Network
+pub fn Ipv4Interface::prefix_length(Self) -> Int32
+pub fn Ipv4Interface::to_string(Self) -> String
+pub impl Show for Ipv4Interface
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Ipv4InterfaceInput {
+  Interface(Ipv4Interface)
+  Text(String)
+  Parts(address~ : Ipv4AddressInput, prefix_length~ : Int32)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct Ipv4Network {
+  // private fields
+}
+#alias(last_address)
+pub fn Ipv4Network::broadcast_address(Self) -> Ipv4Address
+pub fn Ipv4Network::contains(Self, Ipv4Address) -> Bool
+pub fn Ipv4Network::contains_network(Self, Self) -> Bool
+pub fn Ipv4Network::from_address(Ipv4Address, Int32) -> Self raise NetAddressError
+pub fn Ipv4Network::from_interface(Ipv4Interface) -> Self
+pub fn Ipv4Network::hostmask(Self) -> Ipv4Address
+pub fn Ipv4Network::is_subnet_of(Self, Self) -> Bool
+pub fn Ipv4Network::is_supernet_of(Self, Self) -> Bool
+pub fn Ipv4Network::make(Ipv4Address, Int32) -> Self raise NetAddressError
+pub fn Ipv4Network::netmask(Self) -> Ipv4Address
+#alias(first_address)
+pub fn Ipv4Network::network_address(Self) -> Ipv4Address
+pub fn Ipv4Network::overlaps(Self, Self) -> Bool
+pub fn Ipv4Network::parse(StringView) -> Self raise NetAddressError
+pub fn Ipv4Network::prefix_length(Self) -> Int32
+#alias(address_count)
+pub fn Ipv4Network::size(Self) -> @bigint.BigInt
+pub fn Ipv4Network::subnets(Self, new_prefix? : Int32) -> Array[Self] raise NetAddressError
+pub fn Ipv4Network::supernet(Self, new_prefix? : Int32) -> Self raise NetAddressError
+pub fn Ipv4Network::to_string(Self) -> String
+pub impl Show for Ipv4Network
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Ipv4NetworkInput {
+  Network(Ipv4Network)
+  Text(String)
+  Parts(address~ : Ipv4AddressInput, prefix_length~ : Int32)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct Ipv6Address {
+  // private fields
+}
+pub fn Ipv6Address::from_bytes(BytesView) -> Self raise NetAddressError
+pub fn Ipv6Address::from_bytes_unsafe(BytesView) -> Self
+pub fn Ipv6Address::from_ipv4_mapped(Self) -> Ipv4Address?
+pub fn Ipv6Address::from_segments(Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32) -> Self raise NetAddressError
+pub fn Ipv6Address::from_u64(UInt64, UInt64, zone? : String) -> Self
+pub fn Ipv6Address::hi(Self) -> UInt64
+pub fn Ipv6Address::is_documentation(Self) -> Bool
+pub fn Ipv6Address::is_global(Self) -> Bool
+pub fn Ipv6Address::is_ipv4_mapped(Self) -> Bool
+pub fn Ipv6Address::is_link_local(Self) -> Bool
+pub fn Ipv6Address::is_loopback(Self) -> Bool
+pub fn Ipv6Address::is_multicast(Self) -> Bool
+pub fn Ipv6Address::is_unicast(Self) -> Bool
+pub fn Ipv6Address::is_unique_local(Self) -> Bool
+pub fn Ipv6Address::is_unspecified(Self) -> Bool
+pub fn Ipv6Address::lo(Self) -> UInt64
+pub fn Ipv6Address::loopback() -> Self
+pub fn Ipv6Address::parse(StringView) -> Self raise NetAddressError
+pub fn Ipv6Address::to_bytes(Self) -> Bytes
+pub fn Ipv6Address::to_octets(Self) -> Array[Byte]
+pub fn Ipv6Address::to_segments(Self) -> Array[Int32]
+pub fn Ipv6Address::to_string(Self) -> String
+pub fn Ipv6Address::unspecified() -> Self
+pub fn Ipv6Address::with_zone(Self, String?) -> Self
+pub fn Ipv6Address::without_zone(Self) -> Self
+pub fn Ipv6Address::zone_id(Self) -> String?
+pub impl Show for Ipv6Address
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Ipv6AddressInput {
+  Address(Ipv6Address)
+  Text(String)
+  Segments(Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32)
+  RawBytes(Bytes)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct Ipv6Interface {
+  // private fields
+}
+pub fn Ipv6Interface::address(Self) -> Ipv6Address
+pub fn Ipv6Interface::format(Self) -> String
+pub fn Ipv6Interface::from_string(StringView, require_prefix? : Bool) -> Self raise NetAddressError
+pub fn Ipv6Interface::make(Ipv6Address, Int32) -> Self raise NetAddressError
+pub fn Ipv6Interface::network(Self) -> Ipv6Network
+pub fn Ipv6Interface::prefix_length(Self) -> Int32
+pub fn Ipv6Interface::to_string(Self) -> String
+pub impl Show for Ipv6Interface
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Ipv6InterfaceInput {
+  Interface(Ipv6Interface)
+  Text(String)
+  Parts(address~ : Ipv6AddressInput, prefix_length~ : Int32)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct Ipv6Network {
+  // private fields
+}
+#alias(last_address)
+pub fn Ipv6Network::broadcast_address(Self) -> Ipv6Address
+pub fn Ipv6Network::contains(Self, Ipv6Address) -> Bool
+pub fn Ipv6Network::contains_network(Self, Self) -> Bool
+pub fn Ipv6Network::from_address(Ipv6Address, Int32) -> Self raise NetAddressError
+pub fn Ipv6Network::from_interface(Ipv6Interface) -> Self
+pub fn Ipv6Network::hostmask(Self) -> Ipv6Address
+pub fn Ipv6Network::is_subnet_of(Self, Self) -> Bool
+pub fn Ipv6Network::is_supernet_of(Self, Self) -> Bool
+pub fn Ipv6Network::make(Ipv6Address, Int32) -> Self raise NetAddressError
+pub fn Ipv6Network::netmask(Self) -> Ipv6Address
+#alias(first_address)
+pub fn Ipv6Network::network_address(Self) -> Ipv6Address
+pub fn Ipv6Network::overlaps(Self, Self) -> Bool
+pub fn Ipv6Network::parse(StringView) -> Self raise NetAddressError
+pub fn Ipv6Network::prefix_length(Self) -> Int32
+#alias(address_count)
+pub fn Ipv6Network::size(Self) -> @bigint.BigInt
+pub fn Ipv6Network::subnets(Self, new_prefix? : Int32) -> Array[Self] raise NetAddressError
+pub fn Ipv6Network::supernet(Self, new_prefix? : Int32) -> Self raise NetAddressError
+pub fn Ipv6Network::to_string(Self) -> String
+pub impl Show for Ipv6Network
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Ipv6NetworkInput {
+  Network(Ipv6Network)
+  Text(String)
+  Parts(address~ : Ipv6AddressInput, prefix_length~ : Int32)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct MacAddress {
+  // private fields
+}
+pub fn MacAddress::from_bytes(BytesView) -> Self raise NetAddressError
+pub fn MacAddress::from_octets(Int32, Int32, Int32, Int32, Int32, Int32) -> Self raise NetAddressError
+pub fn MacAddress::is_broadcast(Self) -> Bool
+pub fn MacAddress::is_locally_administered(Self) -> Bool
+pub fn MacAddress::is_multicast(Self) -> Bool
+pub fn MacAddress::is_unicast(Self) -> Bool
+pub fn MacAddress::is_universally_administered(Self) -> Bool
+pub fn MacAddress::octets(Self) -> Array[Byte]
+pub fn MacAddress::parse(StringView) -> Self raise NetAddressError
+pub fn MacAddress::to_bytes(Self) -> Bytes
+pub fn MacAddress::to_string(Self) -> String
+pub impl Show for MacAddress
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MacAddressInput {
+  Address(MacAddress)
+  Text(String)
+  Octets(Int32, Int32, Int32, Int32, Int32, Int32)
+  RawBytes(Bytes)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct NameServer {
+  address : InetAddress
+}
+pub fn NameServer::from_inet(InetAddress) -> Self
+pub fn NameServer::from_ip(IpAddress, port? : Int32) -> Self raise NetAddressError
+pub fn NameServer::from_string(StringView) -> Self raise NetAddressError
+pub fn NameServer::to_string(Self) -> String
+pub impl Show for NameServer
+
+#derive(Eq, @debug.Debug)
+pub(all) enum NameServerInput {
+  Server(NameServer)
+  Text(String)
+  Inet(InetAddressInput)
+  Ip(IpAddressInput)
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum NetSocketAddress {
+  Inet(InetAddress)
+  Unix(UnixPathAddress)
+}
+pub fn NetSocketAddress::format_url(Self, scheme? : String) -> String raise NetAddressError
+pub fn NetSocketAddress::from_string(StringView) -> Self raise NetAddressError
+pub fn NetSocketAddress::to_string(Self) -> String
+pub impl Show for NetSocketAddress
+
+#derive(Eq, @debug.Debug)
+pub(all) enum NetSocketAddressInput {
+  Socket(NetSocketAddress)
+  Inet(InetAddressInput)
+  UnixPath(String)
+  Text(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NetworkInterfaceAddress {
+  family : IpFamily
+  scope_id : UInt32?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScopedIpv6LiteralInput {
+  Address(Ipv6Address)
+  Text(String)
+}
+
+pub struct Socket {
+  // private fields
+}
+pub fn Socket::close(Self) -> Unit
+pub async fn Socket::connect(String, Int32, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise
+pub async fn Socket::connect_tls(String, Int32, sni? : Bool, server_name? : String, trust? : TlsTrust, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise
+pub async fn Socket::end(Self) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub fn Socket::is_closed(Self) -> Bool
+pub fn[E] Socket::layer(Self) -> @Layer.Layer[E]
+pub fn Socket::make(read~ : async () -> @Concurrent.Outcome[Bytes?, SocketError] noraise, write~ : async (Bytes) -> @Concurrent.Outcome[Unit, SocketError] noraise, end? : async () -> @Concurrent.Outcome[Unit, SocketError] noraise, close~ : () -> Unit, is_closed? : () -> Bool, remote_address? : SocketAddress) -> Self
+pub fn Socket::make_channel(@Layer.Context) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit]
+pub fn Socket::pair(buffer_size? : Int32) -> (Self, Self)
+pub async fn Socket::read(Self) -> @Concurrent.Outcome[Bytes?, SocketError] noraise
+pub async fn Socket::read_string(Self) -> @Concurrent.Outcome[String?, SocketError] noraise
+pub fn Socket::remote_address(Self) -> SocketAddress?
+pub async fn Socket::run(Self, async (Bytes) -> @Concurrent.Outcome[Unit, SocketError]) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub async fn Socket::run_string(Self, async (String) -> @Concurrent.Outcome[Unit, SocketError]) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub fn Socket::tag() -> @Layer.ServiceTag[Self]
+pub fn Socket::to_channel(Self) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit]
+pub fn Socket::to_channel_string(Self) -> @Stream.Channel[String, String, SocketError, SocketError, Unit, Unit]
+pub fn[IE] Socket::to_channel_with(Self, (IE) -> SocketError) -> @Stream.Channel[Bytes, Bytes, SocketError, IE, Unit, Unit]
+pub fn Socket::to_sink(Self, close_on_done? : Bool) -> @Stream.Sink[Unit, Bytes, SocketError]
+pub fn Socket::to_stream(Self) -> @Stream.Stream[Bytes, SocketError]
+pub async fn[A] Socket::with_connect(String, Int32, async (Self) -> @Concurrent.Outcome[A, SocketError]) -> @Concurrent.Outcome[A, SocketError] noraise
+pub async fn[A] Socket::with_connect_tls(String, Int32, async (Self) -> @Concurrent.Outcome[A, SocketError], sni? : Bool, server_name? : String, trust? : TlsTrust) -> @Concurrent.Outcome[A, SocketError] noraise
+pub async fn Socket::write(Self, Bytes) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub async fn Socket::write_string(Self, String) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub fn Socket::writer(Self) -> async (Bytes?) -> @Concurrent.Outcome[Unit, SocketError] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SocketAddress {
+  host : String
+  port : Int32
+}
+pub fn SocketAddress::make(String, Int32) -> Self
+pub fn SocketAddress::to_string(Self) -> String
+pub impl Show for SocketAddress
+
+pub struct SocketServer {
+  // private fields
+}
+pub fn SocketServer::address(Self) -> SocketAddress
+pub fn SocketServer::close(Self) -> Unit
+pub fn[E] SocketServer::layer(Self) -> @Layer.Layer[E]
+pub async fn SocketServer::listen(host? : String, port? : Int32, max_connections? : Int32) -> @Concurrent.Outcome[Self, SocketServerError] noraise
+pub fn SocketServer::make(SocketAddress, async (async (Socket, @Async.AsyncScope) -> Unit, @Async.AsyncScope) -> @Concurrent.Outcome[Unit, SocketServerError] noraise, close? : () -> Unit) -> Self
+pub async fn SocketServer::run(Self, async (Socket, @Async.AsyncScope) -> Unit, @Async.AsyncScope) -> @Concurrent.Outcome[Unit, SocketServerError] noraise
+pub fn SocketServer::tag() -> @Layer.ServiceTag[Self]
+pub async fn[A] SocketServer::with_listen(async (Socket, @Async.AsyncScope) -> Unit, async (SocketAddress) -> @Concurrent.Outcome[A, SocketServerError], host? : String, port? : Int32, max_connections? : Int32) -> @Concurrent.Outcome[A, SocketServerError] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TlsTrust {
+  SystemRoot
+  NoVerification
+  CustomPemFile(String)
+}
+pub fn TlsTrust::output(Self, &Logger) -> Unit
+pub impl Show for TlsTrust
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct UnixPathAddress {
+  path : String
+}
+pub fn UnixPathAddress::format_unix_path(Self) -> String
+pub fn UnixPathAddress::make(String) -> Self
+pub fn UnixPathAddress::to_string(Self) -> String
+pub impl Show for UnixPathAddress
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UrlTarget {
+  Ip(IpAddress)
+  Inet(InetAddress)
+}
+
+pub struct WebSocketConn {
+  // private fields
+}
+pub fn WebSocketConn::close(Self) -> Unit
+pub async fn WebSocketConn::connect(String, headers? : ArrayView[(String, String)], scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise
+pub fn WebSocketConn::is_closed(Self) -> Bool
+pub fn WebSocketConn::pair(capacity? : Int32) -> (Self, Self)
+pub async fn WebSocketConn::ping(Self, payload? : BytesView) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub async fn WebSocketConn::recv(Self) -> @Concurrent.Outcome[WebSocketMessage?, SocketError] noraise
+pub async fn WebSocketConn::send_bytes(Self, BytesView) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub async fn WebSocketConn::send_text(Self, StringView) -> @Concurrent.Outcome[Unit, SocketError] noraise
+pub fn WebSocketConn::to_socket(Self) -> Socket
+pub async fn[A] WebSocketConn::with_connect(String, async (Self) -> @Concurrent.Outcome[A, SocketError], headers? : ArrayView[(String, String)]) -> @Concurrent.Outcome[A, SocketError] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WebSocketMessage {
+  Text(String)
+  Binary(Bytes)
+}
+pub fn WebSocketMessage::output(Self, &Logger) -> Unit
+pub impl Show for WebSocketMessage
+
+// Type aliases
+
+// Traits

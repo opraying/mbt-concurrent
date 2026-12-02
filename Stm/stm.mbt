@@ -190,6 +190,7 @@ pub struct TxJournal {
   priv staged_ids : Array[UInt64]
   mut aborted : Bool
   mut retry_requested : Bool
+  priv mut conflict_detected : Bool
 }
 
 ///|
@@ -213,6 +214,7 @@ fn TxJournal::new_with_parent(parent : TxJournal?) -> TxJournal {
     staged_ids: [],
     aborted: false,
     retry_requested: false,
+    conflict_detected: false,
   }
 }
 
@@ -364,6 +366,7 @@ pub(all) enum TxOutcome[A, E] {
   Committed(A)
   Failed(E)
   Conflict
+  Aborted
   Retry
 }
 
@@ -383,7 +386,7 @@ pub extend TxOutcome with Show::{output}
 /// conflicted transaction attempt. Used by `Async::atomically` to suspend fibers
 /// without busy-polling until any read `TxRef` commits a new version.
 pub struct RetryWatch {
-  priv registrars : Array[(() -> Unit) -> () -> Unit]
+  priv registrars : Array[(UInt64, (() -> Unit) -> () -> Unit)]
 }
 
 ///|
@@ -394,14 +397,22 @@ pub fn RetryWatch::is_empty(self : RetryWatch) -> Bool {
 
 ///|
 /// Combine two `RetryWatch` handles so subscribing wakes when ANY `TxRef`
-/// observed by either branch commits a new version.
+/// observed by either branch commits a new version, deduplicating per-`TxRef`
+/// registrations to avoid duplicate waiters.
 pub fn RetryWatch::combine(self : RetryWatch, other : RetryWatch) -> RetryWatch {
-  let merged : Array[(() -> Unit) -> () -> Unit] = []
-  for reg in self.registrars {
-    merged.push(reg)
+  let merged : Array[(UInt64, (() -> Unit) -> () -> Unit)] = []
+  let seen : Map[UInt64, Bool] = Map([])
+  for entry in self.registrars {
+    if seen.get(entry.0) is None {
+      seen[entry.0] = true
+      merged.push(entry)
+    }
   }
-  for reg in other.registrars {
-    merged.push(reg)
+  for entry in other.registrars {
+    if seen.get(entry.0) is None {
+      seen[entry.0] = true
+      merged.push(entry)
+    }
   }
   { registrars: merged, }
 }
@@ -430,11 +441,11 @@ pub fn RetryWatch::subscribe(
       on_change()
     }
   }
-  for reg in self.registrars {
+  for entry in self.registrars {
     if fired.val {
       break
     }
-    unsubs.push(reg(trigger))
+    unsubs.push((entry.1)(trigger))
   }
   if fired.val {
     unsub_all()
@@ -480,11 +491,13 @@ fn[A] exec_tx_journal_raising(
   } else if journal.retry_requested {
     Retry
   } else {
-    let mut conflict = false
-    for r in journal.reads {
-      if !(r.validate)() {
-        conflict = true
-        break
+    let mut conflict = journal.conflict_detected
+    if !conflict {
+      for r in journal.reads {
+        if !(r.validate)() {
+          conflict = true
+          break
+        }
       }
     }
     if conflict {
@@ -514,11 +527,11 @@ fn[A] exec_tx_journal_raising(
       (w.notify)()
     }
   }
-  let registrars : Array[(() -> Unit) -> () -> Unit] = []
+  let registrars : Array[(UInt64, (() -> Unit) -> () -> Unit)] = []
   match status {
     Retry | Conflict =>
       for r in journal.reads {
-        registrars.push(r.register_waiter)
+        registrars.push((r.ref_id, r.register_waiter))
       }
     _ => ()
   }
@@ -531,7 +544,8 @@ fn[A] exec_tx_journal_raising(
 /// rolls back `left` cleanly and runs `right` (validating both branches' read
 /// sets on commit). If both branches return `Retry`, merges both `RetryWatch`es
 /// (and merges both read sets into any enclosing transaction) so callers wake
-/// when ANY `TxRef` read by either branch commits.
+/// when ANY `TxRef` read by either branch commits. Propagates `Conflict` to any
+/// enclosing `parent_tx`.
 pub fn[A] or_else_watch(
   left : (TxJournal) -> A,
   right : (TxJournal) -> A,
@@ -553,14 +567,29 @@ pub fn[A] or_else_watch(
       match right_status {
         Committed(v) => (Committed(v), right_watch)
         Aborted => (Aborted, right_watch)
-        Conflict => (Conflict, right_watch)
-        Retry => {
+        Conflict => {
           if parent is Some(parent_tx) {
+            parent_tx.conflict_detected = true
+            parent_tx.merge_reads_from(left_journal.reads)
             parent_tx.merge_reads_from(right_journal.reads)
           }
-          (Retry, right_watch)
+          (Conflict, left_watch.combine(right_watch))
+        }
+        Retry => {
+          if parent is Some(parent_tx) {
+            parent_tx.merge_reads_from(left_journal.reads)
+            parent_tx.merge_reads_from(right_journal.reads)
+          }
+          (Retry, left_watch.combine(right_watch))
         }
       }
+    }
+    Conflict => {
+      if parent is Some(parent_tx) {
+        parent_tx.conflict_detected = true
+        parent_tx.merge_reads_from(left_journal.reads)
+      }
+      (Conflict, left_watch)
     }
     other => (other, left_watch)
   }
@@ -628,43 +657,44 @@ fn[A, E] exec_tx_journal_typed(
   defer cleanup_now()
   let result = body(journal)
   let mut notify_top_level = false
-  let outcome : TxOutcome[A, E] = if journal.retry_requested {
+  let outcome : TxOutcome[A, E] = if journal.aborted {
+    Aborted
+  } else if journal.retry_requested {
     Retry
   } else {
     match result {
       Err(err) => Failed(err)
-      Ok(val) =>
-        if journal.aborted {
-          Conflict
-        } else {
-          let mut conflict = false
+      Ok(val) => {
+        let mut conflict = journal.conflict_detected
+        if !conflict {
           for r in journal.reads {
             if !(r.validate)() {
               conflict = true
               break
             }
           }
-          if conflict {
-            Conflict
-          } else {
-            match journal.parent {
-              Some(parent_tx) => {
-                parent_tx.merge_reads_from(journal.reads)
-                for w in journal.writes {
-                  (w.merge_into)(parent_tx)
-                }
-                Committed(val)
+        }
+        if conflict {
+          Conflict
+        } else {
+          match journal.parent {
+            Some(parent_tx) => {
+              parent_tx.merge_reads_from(journal.reads)
+              for w in journal.writes {
+                (w.merge_into)(parent_tx)
               }
-              None => {
-                for w in journal.writes {
-                  (w.apply)()
-                }
-                notify_top_level = true
-                Committed(val)
+              Committed(val)
+            }
+            None => {
+              for w in journal.writes {
+                (w.apply)()
               }
+              notify_top_level = true
+              Committed(val)
             }
           }
         }
+      }
     }
   }
   if notify_top_level {
@@ -673,11 +703,11 @@ fn[A, E] exec_tx_journal_typed(
       (w.notify)()
     }
   }
-  let registrars : Array[(() -> Unit) -> () -> Unit] = []
+  let registrars : Array[(UInt64, (() -> Unit) -> () -> Unit)] = []
   match outcome {
     Retry | Conflict =>
       for r in journal.reads {
-        registrars.push(r.register_waiter)
+        registrars.push((r.ref_id, r.register_waiter))
       }
     _ => ()
   }
@@ -716,6 +746,7 @@ pub fn[A, E] run_tx_typed(
 /// `RetryWatch`: runs `left` in a nested savepoint; if `left` requests `Retry`,
 /// rolls back `left` cleanly and runs `right` (validating both branches' read sets).
 /// Typed `Failed(e)` from `left` rolls back and short-circuits without running `right`.
+/// Propagates `Conflict` to any enclosing `parent_tx` and merges both watches on `Retry`/`Conflict`.
 pub fn[A, E] or_else_typed_watch(
   left : (TxJournal) -> Result[A, E],
   right : (TxJournal) -> Result[A, E],
@@ -737,14 +768,30 @@ pub fn[A, E] or_else_typed_watch(
       match right_outcome {
         Committed(v) => (Committed(v), right_watch)
         Failed(e) => (Failed(e), right_watch)
-        Conflict => (Conflict, right_watch)
-        Retry => {
+        Aborted => (Aborted, right_watch)
+        Conflict => {
           if parent is Some(parent_tx) {
+            parent_tx.conflict_detected = true
+            parent_tx.merge_reads_from(left_journal.reads)
             parent_tx.merge_reads_from(right_journal.reads)
           }
-          (Retry, right_watch)
+          (Conflict, left_watch.combine(right_watch))
+        }
+        Retry => {
+          if parent is Some(parent_tx) {
+            parent_tx.merge_reads_from(left_journal.reads)
+            parent_tx.merge_reads_from(right_journal.reads)
+          }
+          (Retry, left_watch.combine(right_watch))
         }
       }
+    }
+    Conflict => {
+      if parent is Some(parent_tx) {
+        parent_tx.conflict_detected = true
+        parent_tx.merge_reads_from(left_journal.reads)
+      }
+      (Conflict, left_watch)
     }
     other => (other, left_watch)
   }
@@ -940,11 +987,13 @@ pub struct TxQueue[A] {
   priv items : TxRef[QueueBuf[A]]
   priv shutdown_ref : TxRef[Bool]
   priv ended_ref : TxRef[Bool]
+  priv cause_ref : TxRef[@Concurrent.Cause[String]?]
 }
 
 ///|
 /// Create a new bounded `TxQueue[A]` with `capacity >= 1`.
 #alias(make)
+#alias(bounded)
 pub fn[A] TxQueue::new(capacity : Int32) -> TxQueue[A] {
   let cap = if capacity <= 0 { 1 } else { capacity }
   {
@@ -953,6 +1002,7 @@ pub fn[A] TxQueue::new(capacity : Int32) -> TxQueue[A] {
     items: TxRef::new(QueueBuf::empty()),
     shutdown_ref: TxRef::new(false),
     ended_ref: TxRef::new(false),
+    cause_ref: TxRef::new(None),
   }
 }
 
@@ -965,6 +1015,7 @@ pub fn[A] TxQueue::unbounded() -> TxQueue[A] {
     items: TxRef::new(QueueBuf::empty()),
     shutdown_ref: TxRef::new(false),
     ended_ref: TxRef::new(false),
+    cause_ref: TxRef::new(None),
   }
 }
 
@@ -979,6 +1030,7 @@ pub fn[A] TxQueue::dropping(capacity : Int32) -> TxQueue[A] {
     items: TxRef::new(QueueBuf::empty()),
     shutdown_ref: TxRef::new(false),
     ended_ref: TxRef::new(false),
+    cause_ref: TxRef::new(None),
   }
 }
 
@@ -993,11 +1045,13 @@ pub fn[A] TxQueue::sliding(capacity : Int32) -> TxQueue[A] {
     items: TxRef::new(QueueBuf::empty()),
     shutdown_ref: TxRef::new(false),
     ended_ref: TxRef::new(false),
+    cause_ref: TxRef::new(None),
   }
 }
 
 ///|
 /// Return the current number of items queued in `self` within `tx`.
+#alias(size)
 pub fn[A] TxQueue::len(self : TxQueue[A], tx : TxJournal) -> Int32 {
   tx.get(self.items).size
 }
@@ -1210,16 +1264,22 @@ pub fn[A] TxQueue::offer_all(
 ///|
 /// Take the front item from the queue in amortized O(1) time.
 /// Calls `tx.retry_tx()` and returns `None` if empty and open; returns `None`
-/// without retrying if the queue is ended or shut down.
+/// without retrying if the queue is ended, failed (`cause_ref`), or shut down.
 pub fn[A] TxQueue::take(self : TxQueue[A], tx : TxJournal) -> A? {
   let cur = tx.get(self.items)
   match cur.pop_front() {
     Some((first, rest)) => {
       tx.set(self.items, rest)
+      if rest.size == 0 &&
+        tx.get(self.ended_ref) &&
+        tx.get(self.cause_ref) is Some(_) {
+        tx.set(self.shutdown_ref, true)
+      }
       Some(first)
     }
     None => {
-      if !tx.get(self.shutdown_ref) && !tx.get(self.ended_ref) {
+      let has_cause = tx.get(self.cause_ref) is Some(_)
+      if !has_cause && !tx.get(self.shutdown_ref) && !tx.get(self.ended_ref) {
         tx.retry_tx()
       }
       None
@@ -1229,15 +1289,84 @@ pub fn[A] TxQueue::take(self : TxQueue[A], tx : TxJournal) -> A? {
 
 ///|
 /// Non-blocking take: removes and returns the front item if available, or returns
-/// `None` without calling `tx.retry_tx()` when empty.
+/// `None` without calling `tx.retry_tx()` when empty (honoring `cause_ref` completion).
 pub fn[A] TxQueue::poll(self : TxQueue[A], tx : TxJournal) -> A? {
   let cur = tx.get(self.items)
   match cur.pop_front() {
     Some((first, rest)) => {
       tx.set(self.items, rest)
+      if rest.size == 0 &&
+        tx.get(self.ended_ref) &&
+        tx.get(self.cause_ref) is Some(_) {
+        tx.set(self.shutdown_ref, true)
+      }
       Some(first)
     }
-    None => None
+    None => {
+      ignore(tx.get(self.cause_ref))
+      None
+    }
+  }
+}
+
+///|
+/// Take the front item from `self` as a lossless `@Concurrent.Exit[A, String]?`,
+/// honoring `cause_ref`: returns `Some(Exit::succeed(v))` for buffered items,
+/// `Some(Exit::fail_cause(cause))` once drained on a failed/interrupted queue,
+/// `None` on graceful end/shutdown, or calls `tx.retry_tx()` when open and empty.
+pub fn[A] TxQueue::take_exit(
+  self : TxQueue[A],
+  tx : TxJournal,
+) -> @Concurrent.Exit[A, String]? {
+  let cur = tx.get(self.items)
+  match cur.pop_front() {
+    Some((first, rest)) => {
+      tx.set(self.items, rest)
+      if rest.size == 0 &&
+        tx.get(self.ended_ref) &&
+        tx.get(self.cause_ref) is Some(_) {
+        tx.set(self.shutdown_ref, true)
+      }
+      Some(@Concurrent.Exit::succeed(first))
+    }
+    None =>
+      match tx.get(self.cause_ref) {
+        Some(cause) => Some(@Concurrent.Exit::fail_cause(cause))
+        None => {
+          if !tx.get(self.shutdown_ref) && !tx.get(self.ended_ref) {
+            tx.retry_tx()
+          }
+          None
+        }
+      }
+  }
+}
+
+///|
+/// Non-blocking take returning a lossless `@Concurrent.Exit[A, String]?` honoring
+/// `cause_ref`: returns `Some(Exit::succeed(v))` when an item is buffered,
+/// `Some(Exit::fail_cause(cause))` when drained after `fail`/`fail_cause`/`interrupt`,
+/// or `None` when empty and open/gracefully closed (without calling `tx.retry_tx()`).
+pub fn[A] TxQueue::poll_exit(
+  self : TxQueue[A],
+  tx : TxJournal,
+) -> @Concurrent.Exit[A, String]? {
+  let cur = tx.get(self.items)
+  match cur.pop_front() {
+    Some((first, rest)) => {
+      tx.set(self.items, rest)
+      if rest.size == 0 &&
+        tx.get(self.ended_ref) &&
+        tx.get(self.cause_ref) is Some(_) {
+        tx.set(self.shutdown_ref, true)
+      }
+      Some(@Concurrent.Exit::succeed(first))
+    }
+    None =>
+      match tx.get(self.cause_ref) {
+        Some(cause) => Some(@Concurrent.Exit::fail_cause(cause))
+        None => None
+      }
   }
 }
 
@@ -1381,6 +1510,7 @@ pub fn TxSemaphore::acquire(
 ///|
 /// Non-retrying permit acquisition: acquires `n` permits and returns `true` if
 /// available, or returns `false` without calling `tx.retry_tx()`.
+#alias(try_acquire_n)
 pub fn TxSemaphore::try_acquire(
   self : TxSemaphore,
   tx : TxJournal,

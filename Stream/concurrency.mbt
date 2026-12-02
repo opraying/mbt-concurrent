@@ -739,6 +739,7 @@ pub fn[A, E] Stream::race(
 /// every emitted chunk to `n` independent subscriber `Stream[A, E]`s backed by
 /// bounded queues (`buffer_size`). Closing `scope` cancels the producer and
 /// finalizes all upstream resources.
+#alias(broadcast_n)
 pub async fn[A, E] Stream::broadcast(
   self : Stream[A, E],
   n : Int32,

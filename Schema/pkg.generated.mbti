@@ -1,0 +1,661 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Schema"
+
+import {
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Data",
+}
+
+// Values
+pub let draft_04_uri : String
+
+pub let draft_07_uri : String
+
+pub let draft_2020_12_uri : String
+
+pub fn get_reference_key(String) -> String?
+
+pub fn is_ascii() -> Check[String]
+
+pub fn is_base64() -> Check[String]
+
+pub fn is_base64_url() -> Check[String]
+
+pub fn[A : Compare + Show] is_between(minimum~ : A, maximum~ : A, exclusive_minimum? : Bool, exclusive_maximum? : Bool) -> Check[A]
+
+pub fn is_between_big_decimal(minimum~ : @Data.BigDecimal, maximum~ : @Data.BigDecimal, exclusive_minimum? : Bool, exclusive_maximum? : Bool) -> Check[@Data.BigDecimal]
+
+pub fn is_between_big_int(minimum~ : @bigint.BigInt, maximum~ : @bigint.BigInt, exclusive_minimum? : Bool, exclusive_maximum? : Bool) -> Check[@bigint.BigInt]
+
+pub fn is_between_code_points(Int32, Int32) -> Check[String]
+
+pub fn is_between_date(minimum~ : @Data.DateTime, maximum~ : @Data.DateTime, exclusive_minimum? : Bool, exclusive_maximum? : Bool) -> Check[@Data.DateTime]
+
+#alias(is_between_properties)
+#alias(is_between_size)
+pub fn[A : HasLength] is_between_length(Int32, Int32) -> Check[A]
+
+pub fn is_capitalized() -> Check[String]
+
+pub fn is_date() -> Check[String]
+
+pub fn is_date_time() -> Check[String]
+
+pub fn is_email() -> Check[String]
+
+pub fn is_ending_with(String) -> Check[String]
+
+pub fn is_finite() -> Check[Double]
+
+pub fn[A : Compare + Show] is_greater_than(A) -> Check[A]
+
+pub fn is_greater_than_big_decimal(@Data.BigDecimal) -> Check[@Data.BigDecimal]
+
+pub fn is_greater_than_big_int(@bigint.BigInt) -> Check[@bigint.BigInt]
+
+pub fn is_greater_than_date(@Data.DateTime) -> Check[@Data.DateTime]
+
+pub fn[A : Compare + Show] is_greater_than_or_equal_to(A) -> Check[A]
+
+pub fn is_greater_than_or_equal_to_big_decimal(@Data.BigDecimal) -> Check[@Data.BigDecimal]
+
+pub fn is_greater_than_or_equal_to_big_int(@bigint.BigInt) -> Check[@bigint.BigInt]
+
+pub fn is_greater_than_or_equal_to_date(@Data.DateTime) -> Check[@Data.DateTime]
+
+pub fn is_guid() -> Check[String]
+
+pub fn is_hex() -> Check[String]
+
+pub fn is_including(String) -> Check[String]
+
+pub fn is_int() -> Check[Double]
+
+pub fn is_int32() -> Check[Double]
+
+pub fn[A : Compare + Show] is_less_than(A) -> Check[A]
+
+pub fn is_less_than_big_decimal(@Data.BigDecimal) -> Check[@Data.BigDecimal]
+
+pub fn is_less_than_big_int(@bigint.BigInt) -> Check[@bigint.BigInt]
+
+pub fn is_less_than_date(@Data.DateTime) -> Check[@Data.DateTime]
+
+pub fn[A : Compare + Show] is_less_than_or_equal_to(A) -> Check[A]
+
+pub fn is_less_than_or_equal_to_big_decimal(@Data.BigDecimal) -> Check[@Data.BigDecimal]
+
+pub fn is_less_than_or_equal_to_big_int(@bigint.BigInt) -> Check[@bigint.BigInt]
+
+pub fn is_less_than_or_equal_to_date(@Data.DateTime) -> Check[@Data.DateTime]
+
+pub fn is_lowercased() -> Check[String]
+
+pub fn is_max_code_points(Int32) -> Check[String]
+
+#alias(is_max_properties)
+#alias(is_max_size)
+pub fn[A : HasLength] is_max_length(Int32) -> Check[A]
+
+pub fn is_min_code_points(Int32) -> Check[String]
+
+#alias(is_min_properties)
+#alias(is_min_size)
+pub fn[A : HasLength] is_min_length(Int32) -> Check[A]
+
+pub fn[A : Mod + Eq + Show + Default] is_multiple_of(A) -> Check[A]
+
+pub fn[A : Compare + Show + Default] is_negative() -> Check[A]
+
+pub fn[A : HasLength] is_non_empty() -> Check[A]
+
+pub fn[A : Compare + Show + Default] is_non_negative() -> Check[A]
+
+pub fn[A : Compare + Show + Default] is_non_positive() -> Check[A]
+
+pub fn is_pattern(String, matches~ : (String) -> Bool, expected? : String) -> Check[String]
+
+pub fn[A : Compare + Show + Default] is_positive() -> Check[A]
+
+pub fn[V] is_property_names(Schema[String], expected? : String) -> Check[Map[String, V]]
+
+pub fn is_starting_with(String) -> Check[String]
+
+#alias(is_string_bigint)
+pub fn is_string_big_int() -> Check[String]
+
+pub fn is_string_finite() -> Check[String]
+
+pub fn is_time() -> Check[String]
+
+pub fn is_trimmed() -> Check[String]
+
+pub fn is_uint32() -> Check[Double]
+
+pub fn is_ulid() -> Check[String]
+
+pub fn is_uncapitalized() -> Check[String]
+
+pub fn[A : Eq] is_unique() -> Check[Array[A]]
+
+pub fn[K : Eq, V] is_unique_key(expected? : String) -> Check[Array[(K, V)]]
+
+pub fn is_uppercased() -> Check[String]
+
+pub fn is_uuid(version? : Int32) -> Check[String]
+
+pub fn[A] make_filter((A) -> Bool, expected? : String, message? : String, abort? : Bool) -> Check[A]
+
+pub fn[A] make_filter_group(ArrayView[Check[A]], expected? : String) -> Check[A]
+
+pub fn[A] make_filter_issues((A) -> Array[Issue], expected? : String, abort? : Bool) -> Check[A]
+
+pub fn[A : Compare + Show] make_is_between(minimum~ : A, maximum~ : A, exclusive_minimum? : Bool, exclusive_maximum? : Bool, order? : @Data.Order[A], format? : (A) -> String) -> Check[A]
+
+pub fn[A : Compare + Show] make_is_greater_than(A, order? : @Data.Order[A], format? : (A) -> String) -> Check[A]
+
+pub fn[A : Compare + Show] make_is_greater_than_or_equal_to(A, order? : @Data.Order[A], format? : (A) -> String) -> Check[A]
+
+pub fn[A : Compare + Show] make_is_less_than(A, order? : @Data.Order[A], format? : (A) -> String) -> Check[A]
+
+pub fn[A : Compare + Show] make_is_less_than_or_equal_to(A, order? : @Data.Order[A], format? : (A) -> String) -> Check[A]
+
+pub fn[A : Eq + Show] make_is_multiple_of(A, remainder~ : (A, A) -> A, zero~ : A) -> Check[A]
+
+pub let open_api_3_1_uri : String
+
+pub fn rewrite_refs(@json.Json, (String) -> String) -> @json.Json
+
+pub fn sanitize_open_api_components_schemas_key(String) -> String
+
+pub fn[A] schema(Schema[A], path? : String) -> @Config.Config[A]
+
+// Errors
+#derive(Eq)
+pub(all) suberror BrandError {
+  BrandError(Issue)
+}
+pub fn BrandError::issue(Self) -> Issue
+pub fn BrandError::message(Self) -> String
+pub fn BrandError::output(Self, &Logger) -> Unit
+pub fn BrandError::to_string(Self) -> String
+pub impl Show for BrandError
+pub impl @debug.Debug for BrandError
+
+#derive(Eq)
+pub(all) suberror SchemaError {
+  SchemaError(Issue)
+}
+pub fn SchemaError::issue(Self) -> Issue
+pub fn SchemaError::output(Self, &Logger) -> Unit
+pub impl Show for SchemaError
+pub impl @debug.Debug for SchemaError
+
+// Types and methods
+#derive(Eq)
+pub(all) struct Annotations {
+  title : String?
+  description : String?
+  identifier : String?
+  documentation : String?
+  examples : Array[@json.Json]
+  default : @json.Json?
+  message : String?
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct Brand[A] {
+  // private fields
+}
+pub fn[A] Brand::all(ArrayView[BrandConstructor[A]], tag? : String) -> BrandConstructor[A]
+pub fn[A] Brand::check(ArrayView[Check[A]], tag? : String) -> BrandConstructor[A]
+pub fn[A] Brand::make((A) -> Bool, tag? : String, expected? : String, message? : String, on_fail? : (A) -> String) -> BrandConstructor[A]
+pub fn[A] Brand::nominal(tag? : String) -> BrandConstructor[A]
+pub fn[A : Show] Brand::output(Self[A], &Logger) -> Unit
+pub fn[A] Brand::tag(Self[A]) -> String
+pub fn[A : Show] Brand::to_string(Self[A]) -> String
+pub fn[A] Brand::value(Self[A]) -> A
+pub impl[A : Show] Show for Brand[A]
+
+pub struct BrandConstructor[A] {
+  // private fields
+}
+pub fn[A] BrandConstructor::checks(Self[A]) -> Array[Check[A]]
+pub fn[A] BrandConstructor::is_valid(Self[A], A) -> Bool
+pub fn[A] BrandConstructor::make_unsafe(Self[A], A) -> Brand[A] raise BrandError
+pub fn[A] BrandConstructor::option(Self[A], A) -> Brand[A]?
+pub fn[A] BrandConstructor::result(Self[A], A) -> Result[Brand[A], BrandError]
+pub fn[A] BrandConstructor::schema(Self[A], Schema[A]) -> Schema[Brand[A]]
+pub fn[A] BrandConstructor::tag(Self[A]) -> String
+
+pub struct Check[A] {
+  // private fields
+}
+pub fn[A] Check::abort(Self[A]) -> Self[A]
+pub fn[A] Check::annotate(Self[A], expected? : String, message? : String) -> Self[A]
+pub fn[A] Check::expected(Self[A]) -> String
+pub fn[A] Check::run(Self[A], A) -> Issue?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Errors {
+  First
+  All
+}
+
+pub struct Field[A] {
+  // private fields
+}
+pub fn[A] Field::annotate_key(Self[A], title? : String, description? : String, documentation? : String, message_missing_key? : String) -> Self[A]
+pub fn[A] Field::optional(String, Schema[A]) -> Self[A?]
+pub fn[A] Field::optional_or_null(String, Schema[A]) -> Self[A?]
+#alias(field)
+pub fn[A] Field::required(String, Schema[A]) -> Self[A]
+pub fn[A] Field::resolve_annotations_key(Self[A]) -> Annotations
+pub fn Field::tag(String, String) -> Self[Unit]
+pub fn Field::tag_default_omit(String, String) -> Self[Unit]
+pub fn[A] Field::with_constructor_default(String, Schema[A], () -> A) -> Self[A]
+pub fn[A] Field::with_decoding_default_type_key(String, Schema[A], () -> A, omit_on_encode? : Bool) -> Self[A]
+pub fn[A] Field::with_default(String, Schema[A], A) -> Self[A]
+pub fn[A] Field::with_default_fn(String, Schema[A], () -> A) -> Self[A]
+
+pub struct Fields[A] {
+  // private fields
+}
+pub fn[A, B] Fields::and_field(Self[A], Field[B]) -> Self[(A, B)]
+pub fn[A, B] Fields::both(Self[A], Self[B]) -> Self[(A, B)]
+pub fn[A, B] Fields::fields_assign(Self[A], Self[B]) -> Self[(A, B)]
+pub fn[A, B] Fields::map(Self[A], build~ : (A) -> B, deconstruct~ : (B) -> A) -> Self[B]
+pub fn[A] Fields::one(Field[A]) -> Self[A]
+
+#derive(Eq)
+pub(all) enum FilterOutput {
+  Pass
+  Fail
+  Message(String)
+  Custom(Issue)
+  AtPath(Array[PathSegment], Issue)
+  Many(Array[FilterOutput])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlatIssue {
+  path : Array[PathSegment]
+  message : String
+}
+
+pub struct Getter[Out, In] {
+  // private fields
+}
+pub fn Getter::camel_to_snake() -> Self[String, String]
+pub fn Getter::collect_bracket_path_entries(Map[String, @json.Json]) -> Array[(String, @json.Json)]
+pub fn[Mid, Out, In] Getter::compose(Self[Mid, In], Self[Out, Mid]) -> Self[Out, In]
+pub fn Getter::date_time_utc_from_input() -> Self[@Data.DateTime, String]
+pub fn Getter::decode_base64() -> Self[Bytes, String]
+pub fn Getter::decode_base64_string() -> Self[String, String]
+pub fn Getter::decode_base64_url() -> Self[Bytes, String]
+pub fn Getter::decode_base64_url_string() -> Self[String, String]
+pub fn Getter::decode_form_data() -> Self[Map[String, @json.Json], Array[(String, @json.Json)]]
+pub fn Getter::decode_hex() -> Self[Bytes, String]
+pub fn Getter::decode_hex_string() -> Self[String, String]
+pub fn Getter::decode_uri_component() -> Self[String, String]
+pub fn Getter::decode_url_search_params() -> Self[Map[String, @json.Json], String]
+pub fn Getter::encode_base64() -> Self[String, Bytes]
+pub fn Getter::encode_base64_url(padding? : Bool) -> Self[String, Bytes]
+pub fn Getter::encode_form_data() -> Self[Array[(String, @json.Json)], Map[String, @json.Json]]
+pub fn Getter::encode_hex() -> Self[String, Bytes]
+pub fn Getter::encode_uri_component() -> Self[String, String]
+pub fn Getter::encode_url_search_params() -> Self[String, Map[String, @json.Json]]
+pub fn[Out, In] Getter::fail((In?) -> Issue) -> Self[Out, In]
+pub fn[Out, In] Getter::forbidden((In?) -> String) -> Self[Out, In]
+pub fn[Out, In] Getter::forbidden_encoding() -> Self[Out, In]
+pub fn Getter::join_key_value(separator? : String, key_value_separator? : String) -> Self[String, Map[String, String]]
+pub fn Getter::make_tree_record(ArrayView[(String, @json.Json)]) -> Map[String, @json.Json]
+pub fn[Mid, Out, In] Getter::map(Self[Mid, In], (Mid) -> Out) -> Self[Out, In]
+pub fn[Out, In] Getter::omit() -> Self[Out, In]
+pub fn Getter::parse_json() -> Self[@json.Json, String]
+pub fn[A] Getter::passthrough() -> Self[A, A]
+pub fn[A] Getter::passthrough_subtype() -> Self[A, A]
+pub fn[A] Getter::passthrough_supertype() -> Self[A, A]
+pub fn[A] Getter::required(expected? : String) -> Self[A, A]
+pub fn[Out, In] Getter::run(Self[Out, In], In?) -> Out? raise SchemaError
+pub fn Getter::snake_to_camel() -> Self[String, String]
+pub fn Getter::split(separator? : String) -> Self[Array[String], String]
+pub fn Getter::split_key_value(separator? : String, key_value_separator? : String, trim? : Bool, keep_empty_values? : Bool) -> Self[Map[String, String], String]
+pub fn Getter::stringify_json(indent? : Int32) -> Self[String, @json.Json]
+pub fn[Out, In] Getter::succeed(Out) -> Self[Out, In]
+pub fn[Out, In] Getter::transform((In) -> Out) -> Self[Out, In]
+pub fn[Out, In] Getter::transform_optional((In?) -> Out?) -> Self[Out, In]
+pub fn[Out, In] Getter::transform_optional_or_fail((In?) -> Out? raise) -> Self[Out, In]
+pub fn[Out, In] Getter::transform_or_fail((In) -> Out raise) -> Self[Out, In]
+pub fn[A] Getter::with_default(() -> A) -> Self[A, A]
+
+#derive(Eq)
+pub(all) enum Issue {
+  InvalidType(expected~ : String, actual~ : @json.Json?)
+  InvalidValue(actual~ : @json.Json?, message~ : String)
+  MissingKey
+  UnexpectedKey(actual~ : @json.Json)
+  Forbidden(message~ : String)
+  Filter(actual~ : @json.Json?, expected~ : String, issue~ : Issue)
+  Encoding(actual~ : @json.Json?, issue~ : Issue)
+  Pointer(path~ : Array[PathSegment], issue~ : Issue)
+  Composite(expected~ : String, actual~ : @json.Json?, issues~ : Array[Issue])
+  AnyOf(expected~ : String, actual~ : @json.Json?, issues~ : Array[Issue])
+  OneOf(expected~ : String, actual~ : @json.Json?, successes~ : Array[String])
+}
+pub fn Issue::actual(Self) -> @json.Json?
+pub fn Issue::at(Self, ArrayView[PathSegment]) -> Self
+pub fn Issue::default_check_hook(Self) -> String?
+pub fn Issue::default_formatter() -> (Self) -> String
+pub fn Issue::default_leaf_hook(Self) -> String
+pub fn Issue::flatten(Self) -> Array[FlatIssue]
+pub fn Issue::format(Self) -> String
+pub fn Issue::format_flat(Self) -> String
+pub fn Issue::format_tree(Self) -> String
+pub fn Issue::format_with_hooks(Self, leaf_hook? : (Self) -> String, check_hook? : (Self) -> String?) -> String
+pub fn Issue::has_input(Self) -> Bool
+pub fn Issue::make_composite_at_key(String, PathSegment, Self, actual? : @json.Json) -> Self
+pub fn Issue::make_formatter_default(leaf_hook? : (Self) -> String, check_hook? : (Self) -> String?) -> (Self) -> String
+pub fn Issue::make_single(FilterOutput, actual? : @json.Json) -> Self?
+pub fn Issue::normalize_filter_output(String, FilterOutput, actual? : @json.Json) -> Self?
+pub fn Issue::output(Self, &Logger) -> Unit
+pub impl Show for Issue
+pub impl @debug.Debug for Issue
+
+#derive(Eq)
+pub(all) struct JsonSchemaDocument {
+  schema : @json.Json
+  definitions : Map[String, @json.Json]
+}
+pub fn JsonSchemaDocument::from_schema_draft07(@json.Json) -> Self
+pub fn JsonSchemaDocument::from_schema_draft2020_12(@json.Json) -> Self
+pub fn JsonSchemaDocument::from_schema_open_api3_0(@json.Json) -> Self
+pub fn JsonSchemaDocument::from_schema_open_api3_1(@json.Json) -> Self
+pub fn JsonSchemaDocument::to_document_draft04(Self) -> Self
+pub fn JsonSchemaDocument::to_document_draft07_with_definitions_path(Self, definitions_path? : ArrayView[String]) -> Self
+#alias(to_document_draft07)
+pub fn JsonSchemaDocument::to_draft07_json(Self) -> @json.Json
+pub fn JsonSchemaDocument::to_json(Self) -> @json.Json
+
+#derive(Eq)
+pub(all) struct JsonSchemaMultiDocument {
+  dialect : String
+  schemas : Array[@json.Json]
+  definitions : Map[String, @json.Json]
+}
+pub fn JsonSchemaMultiDocument::make(ArrayView[@json.Json], definitions? : Map[String, @json.Json], dialect? : String) -> Self
+pub fn JsonSchemaMultiDocument::to_json(Self) -> @json.Json
+pub fn JsonSchemaMultiDocument::to_multi_document_components(Self, dialect? : String) -> Self
+pub fn JsonSchemaMultiDocument::to_multi_document_open_api3_1(Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OnExcessProperty {
+  Ignore
+  Reject
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct ParsedUrl {
+  protocol : String
+  host : String
+  port : String
+  pathname : String
+  search : String
+  hash : String
+  href : String
+}
+pub fn ParsedUrl::output(Self, &Logger) -> Unit
+pub fn ParsedUrl::parse(String) -> Self?
+pub impl Show for ParsedUrl
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PathSegment {
+  Key(String)
+  Index(Int32)
+}
+pub fn PathSegment::format_dotted(ArrayView[Self]) -> String
+pub fn PathSegment::format_path(ArrayView[Self]) -> String
+
+pub struct Schema[A] {
+  // private fields
+}
+pub fn[A] Schema::annotate(Self[A], title? : String, description? : String, identifier? : String, documentation? : String, examples? : ArrayView[A], default? : A, message? : String, expected? : String) -> Self[A]
+pub fn[A] Schema::annotate_encoded(Self[A], title? : String, description? : String, identifier? : String, documentation? : String, examples? : ArrayView[@json.Json], default? : @json.Json, message? : String, expected? : String) -> Self[A]
+#alias(resolve_annotations)
+pub fn[A] Schema::annotations(Self[A]) -> Annotations
+pub fn[A] Schema::array(Self[A]) -> Self[Array[A]]
+pub fn[A] Schema::asserts(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty) -> Unit raise SchemaError
+pub fn Schema::bigint() -> Self[@bigint.BigInt]
+pub fn Schema::bigint_from_string() -> Self[@bigint.BigInt]
+pub fn Schema::bool() -> Self[Bool]
+pub fn Schema::bool_from_string() -> Self[Bool]
+pub fn[A] Schema::brand(Self[A], String) -> Self[Brand[A]]
+#alias(byte_size_from_string)
+pub fn Schema::byte_size() -> Self[@Data.ByteSize]
+pub fn Schema::byte_size_from_int64() -> Self[@Data.ByteSize]
+#alias(uint8_array_from_base64)
+pub fn Schema::bytes_from_base64() -> Self[Bytes]
+#alias(uint8_array_from_base64_url)
+pub fn Schema::bytes_from_base64_url() -> Self[Bytes]
+#alias(uint8_array_from_hex)
+pub fn Schema::bytes_from_hex() -> Self[Bytes]
+pub fn Schema::capitalize() -> Self[String]
+pub fn[A] Schema::catch_decoding(Self[A], (Issue) -> A raise SchemaError) -> Self[A]
+pub fn[A] Schema::catch_decoding_with_context(Self[A], (Issue, @json.Json) -> A raise SchemaError) -> Self[A]
+pub fn[A] Schema::catch_encoding(Self[A], (Issue) -> @json.Json raise SchemaError) -> Self[A]
+pub fn[A] Schema::catch_encoding_with_context(Self[A], (Issue, A) -> @json.Json raise SchemaError) -> Self[A]
+pub fn[A] Schema::check(Self[A], Check[A]) -> Self[A]
+pub fn[A] Schema::chunk(Self[A]) -> Self[@Data.Chunk[A]]
+pub fn[A] Schema::declare_(decode~ : (@json.Json) -> A raise, encode~ : (A) -> @json.Json raise, expected? : String, json_schema? : @json.Json, arbitrary? : (@Concurrent.SimRng, Int32) -> A) -> Self[A]
+pub fn[A] Schema::declare_constructor(decode~ : (@json.Json) -> A raise, encode~ : (A) -> @json.Json raise, validate~ : (A) -> Unit raise, expected? : String, json_schema? : @json.Json, arbitrary? : (@Concurrent.SimRng, Int32) -> A) -> Self[A]
+#alias(decode_sync)
+pub fn[A] Schema::decode(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> A raise SchemaError
+pub fn[A] Schema::decode_exit(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> @Concurrent.Exit[A, Issue]
+pub fn[A] Schema::decode_json_string(Self[A], String, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> A raise SchemaError
+pub fn[A] Schema::decode_json_string_result(Self[A], String, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> Result[A, Issue]
+pub fn[A] Schema::decode_option(Self[A], @json.Json, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> A?
+pub fn[A] Schema::decode_result(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> Result[A, Issue]
+pub fn[A, B] Schema::decode_to(Self[A], Self[B], transformation? : Transformation[B, A]) -> Self[B]
+pub fn[A, B] Schema::decode_to_with(Self[A], Self[B], Transformation[B, A]) -> Self[B]
+#alias(decode_unknown_sync)
+pub fn[A] Schema::decode_unknown(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> A raise SchemaError
+pub fn[A] Schema::decode_unknown_exit(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> @Concurrent.Exit[A, Issue]
+pub fn[A] Schema::decode_unknown_option(Self[A], @json.Json, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> A?
+pub fn[A] Schema::decode_unknown_result(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> Result[A, Issue]
+#alias(finite)
+pub fn Schema::double() -> Self[Double]
+#alias(duration_from_string)
+pub fn Schema::duration() -> Self[@Concurrent.Duration]
+pub fn Schema::duration_from_millis() -> Self[@Concurrent.Duration]
+pub fn Schema::duration_from_nanos() -> Self[@Concurrent.Duration]
+#alias(encode_sync)
+#alias(encode_unknown_sync)
+pub fn[A] Schema::encode(Self[A], A, errors? : Errors, disable_checks? : Bool) -> @json.Json raise SchemaError
+#alias(encode_unknown_exit)
+pub fn[A] Schema::encode_exit(Self[A], A, errors? : Errors, disable_checks? : Bool) -> @Concurrent.Exit[@json.Json, Issue]
+pub fn[A] Schema::encode_json_string(Self[A], A, indent? : Int32, errors? : Errors, disable_checks? : Bool) -> String raise SchemaError
+pub fn[A] Schema::encode_json_string_result(Self[A], A, indent? : Int32, errors? : Errors, disable_checks? : Bool) -> Result[String, Issue]
+pub fn[A] Schema::encode_keys(Self[A], ArrayView[(String, String)]) -> Self[A]
+#alias(encode_unknown_option)
+pub fn[A] Schema::encode_option(Self[A], A, disable_checks? : Bool) -> @json.Json?
+#alias(encode_unknown_result)
+pub fn[A] Schema::encode_result(Self[A], A, errors? : Errors, disable_checks? : Bool) -> Result[@json.Json, Issue]
+pub fn[A, B] Schema::encode_to(Self[A], Self[B], transformation? : Transformation[A, B]) -> Self[A]
+pub fn[A : Eq] Schema::enum_of(ArrayView[(String, A)]) -> Self[A]
+pub fn[A] Schema::expected(Self[A]) -> String
+pub fn[A, B] Schema::extend_to(Self[A], (A) -> B) -> Self[(A, B)]
+pub fn[A] Schema::filter(Self[A], (A) -> Bool, expected? : String, message? : String) -> Self[A]
+pub fn Schema::flip(Self[@json.Json]) -> Self[@json.Json]
+pub fn[A] Schema::format_value(Self[A], A) -> String
+pub fn[A] Schema::from_brand(Self[A], BrandConstructor[A]) -> Self[Brand[A]]
+pub fn[A] Schema::from_form_data(Self[A]) -> Self[A]
+pub fn Schema::from_json_schema_document(JsonSchemaDocument) -> Self[@json.Json]
+pub fn[A] Schema::from_json_string(Self[A]) -> Self[A]
+pub fn[A : @json.ToJson + @json.FromJson] Schema::from_json_traits(expected? : String, json_schema? : @json.Json, arbitrary? : (@Concurrent.SimRng, Int32) -> A) -> Self[A]
+pub fn[A] Schema::from_url_search_params(Self[A]) -> Self[A]
+pub fn[A] Schema::generate(Self[A], @Concurrent.SimRng, size? : Int32) -> A raise SchemaError
+pub fn Schema::int() -> Self[Int32]
+pub fn Schema::int64() -> Self[Int64]
+pub fn Schema::int64_from_string() -> Self[Int64]
+pub fn Schema::int_from_string() -> Self[Int32]
+pub fn[A] Schema::is_(Self[A], @json.Json, on_excess_property? : OnExcessProperty) -> Bool
+pub fn[A] Schema::is_valid(Self[A], A) -> Bool
+#alias(unknown)
+pub fn Schema::json() -> Self[@json.Json]
+pub fn[From, To] Schema::link(Self[To], Transformation[From, To]) -> Transformation[From, @json.Json]
+pub fn[T, To] Schema::link_decoding(Self[To], Getter[T, To]) -> Self[T]
+pub fn[A : @json.ToJson] Schema::literal(A) -> Self[A]
+pub fn[A : @json.ToJson] Schema::literals(ArrayView[A]) -> Self[A]
+pub fn[A] Schema::make(Self[A], A, errors? : Errors, disable_checks? : Bool) -> A raise SchemaError
+pub fn[A] Schema::make_option(Self[A], A, disable_checks? : Bool) -> A?
+pub fn[K : Eq + Hash, V] Schema::map_entries(Self[K], Self[V]) -> Self[Map[K, V]]
+pub fn[A] Schema::middleware_decoding(Self[A], (() -> A raise SchemaError) -> A raise SchemaError) -> Self[A]
+pub fn[A] Schema::middleware_encoding(Self[A], (() -> @json.Json raise SchemaError) -> @json.Json raise SchemaError) -> Self[A]
+pub fn Schema::natural() -> Self[Int32]
+pub fn[A] Schema::never() -> Self[A]
+pub fn[A] Schema::non_empty_array(Self[A]) -> Self[Array[A]]
+pub fn Schema::non_empty_string() -> Self[String]
+pub fn Schema::null() -> Self[Unit]
+#alias(null_or)
+#alias(option_from_null_or)
+#alias(option_from_nullish_or)
+pub fn[A] Schema::nullable(Self[A]) -> Self[A?]
+pub fn Schema::number() -> Self[Double]
+#alias(finite_from_string)
+pub fn Schema::number_from_string() -> Self[Double]
+pub fn[T] Schema::object(Fields[T]) -> Self[T]
+pub fn[A, B] Schema::override_to_codec_iso(Self[A], Self[B], Transformation[A, B]) -> Self[A]
+pub fn[A] Schema::override_to_equivalence(Self[A], @Data.Equivalence[A]) -> Self[A]
+pub fn[A] Schema::override_to_formatter(Self[A], (A) -> String) -> Self[A]
+pub fn Schema::port() -> Self[Int32]
+#alias(map_of)
+pub fn[V] Schema::record(Self[V], key? : Self[String]) -> Self[Map[String, V]]
+pub fn[A] Schema::redacted(Self[A]) -> Self[@Config.Redacted[A]]
+pub fn[A] Schema::redacted_from_value(Self[A]) -> Self[@Config.Redacted[A]]
+pub fn[A, B] Schema::refine(Self[A], (A) -> B?, (B) -> A, expected? : String) -> Self[B]
+pub fn[A] Schema::sample(Self[A], seed? : UInt64, count? : Int32) -> Array[A] raise SchemaError
+#alias(sem_ver_from_string)
+pub fn Schema::sem_ver() -> Self[@Data.SemVer]
+pub fn Schema::string() -> Self[String]
+pub fn Schema::string_from_base64() -> Self[String]
+pub fn Schema::string_from_base64_url() -> Self[String]
+pub fn Schema::string_from_hex() -> Self[String]
+pub fn Schema::string_from_uri_component() -> Self[String]
+pub fn[T, F1] Schema::struct1(Field[F1], build~ : (F1) -> T, deconstruct~ : (T) -> F1) -> Self[T]
+pub fn[T, F1, F2] Schema::struct2(Field[F1], Field[F2], build~ : (F1, F2) -> T, deconstruct~ : (T) -> (F1, F2)) -> Self[T]
+pub fn[T, F1, F2, F3] Schema::struct3(Field[F1], Field[F2], Field[F3], build~ : (F1, F2, F3) -> T, deconstruct~ : (T) -> (F1, F2, F3)) -> Self[T]
+pub fn[T, F1, F2, F3, F4] Schema::struct4(Field[F1], Field[F2], Field[F3], Field[F4], build~ : (F1, F2, F3, F4) -> T, deconstruct~ : (T) -> (F1, F2, F3, F4)) -> Self[T]
+pub fn[T, F1, F2, F3, F4, F5] Schema::struct5(Field[F1], Field[F2], Field[F3], Field[F4], Field[F5], build~ : (F1, F2, F3, F4, F5) -> T, deconstruct~ : (T) -> (F1, F2, F3, F4, F5)) -> Self[T]
+pub fn[T, F1, F2, F3, F4, F5, F6] Schema::struct6(Field[F1], Field[F2], Field[F3], Field[F4], Field[F5], Field[F6], build~ : (F1, F2, F3, F4, F5, F6) -> T, deconstruct~ : (T) -> (F1, F2, F3, F4, F5, F6)) -> Self[T]
+pub fn[T, F1, F2, F3, F4, F5, F6, F7] Schema::struct7(Field[F1], Field[F2], Field[F3], Field[F4], Field[F5], Field[F6], Field[F7], build~ : (F1, F2, F3, F4, F5, F6, F7) -> T, deconstruct~ : (T) -> (F1, F2, F3, F4, F5, F6, F7)) -> Self[T]
+pub fn[T, F1, F2, F3, F4, F5, F6, F7, F8] Schema::struct8(Field[F1], Field[F2], Field[F3], Field[F4], Field[F5], Field[F6], Field[F7], Field[F8], build~ : (F1, F2, F3, F4, F5, F6, F7, F8) -> T, deconstruct~ : (T) -> (F1, F2, F3, F4, F5, F6, F7, F8)) -> Self[T]
+pub fn[A] Schema::suspend(() -> Self[A], identifier? : String) -> Self[A]
+pub fn[T] Schema::tagged_struct(String, Fields[T], tag_key? : String) -> Self[T]
+#alias(to_tagged_union)
+pub fn[A] Schema::tagged_union(ArrayView[(String, Self[A])], tag_key? : String) -> Self[A]
+pub fn[A] Schema::to_codec_array_from_single(Self[Array[A]]) -> Self[Array[A]]
+pub fn[A] Schema::to_codec_go_json(Self[A]) -> Self[A]
+pub fn[A] Schema::to_codec_iso(Self[A]) -> Self[A]
+pub fn[A] Schema::to_codec_json(Self[A]) -> Self[A]
+pub fn[A] Schema::to_codec_string_tree(Self[A]) -> Self[A]
+pub fn[A] Schema::to_differ_json_patch(Self[A]) -> @Data.Differ[A, @Data.JsonPatch]
+pub fn[A] Schema::to_encoded(Self[A]) -> Self[@json.Json]
+pub fn[A] Schema::to_encoder_xml(Self[A], root_name? : String, array_item_name? : String, pretty? : Bool, indent? : String, sort_keys? : Bool) -> (A) -> String raise SchemaError
+pub fn[A] Schema::to_equivalence(Self[A]) -> @Data.Equivalence[A]
+pub fn[A] Schema::to_iso(Self[A]) -> @Data.Iso[A, @json.Json]
+pub fn[A] Schema::to_iso_focus(Self[A]) -> @Data.Iso[@json.Json, @json.Json]
+pub fn[A] Schema::to_iso_source(Self[A]) -> @Data.Iso[A, A]
+pub fn[A] Schema::to_json_schema(Self[A]) -> @json.Json
+pub fn[A] Schema::to_json_schema_document(Self[A]) -> JsonSchemaDocument
+#alias(lowercase)
+pub fn Schema::to_lower_case() -> Self[String]
+pub fn[A] Schema::to_type(Self[A]) -> Self[A]
+#alias(uppercase)
+pub fn Schema::to_upper_case() -> Self[String]
+pub fn[A, B] Schema::transform(Self[A], decode~ : (A) -> B, encode~ : (B) -> A) -> Self[B]
+pub fn[A, B] Schema::transform_or_fail(Self[A], decode~ : (A) -> B raise, encode~ : (B) -> A raise) -> Self[B]
+pub fn Schema::trim() -> Self[String]
+pub fn Schema::trimmed() -> Self[String]
+pub fn[A, B] Schema::tuple2(Self[A], Self[B]) -> Self[(A, B)]
+pub fn[A, B, C] Schema::tuple3(Self[A], Self[B], Self[C]) -> Self[(A, B, C)]
+pub fn[A, B, C, D] Schema::tuple4(Self[A], Self[B], Self[C], Self[D]) -> Self[(A, B, C, D)]
+pub fn[A, B, C, D, E] Schema::tuple5(Self[A], Self[B], Self[C], Self[D], Self[E]) -> Self[(A, B, C, D, E)]
+pub fn Schema::uncapitalize() -> Self[String]
+pub fn[A] Schema::union(ArrayView[Self[A]], mode? : UnionMode) -> Self[A]
+pub fn[A : Eq] Schema::unique_array(Self[A]) -> Self[Array[A]]
+pub fn[A] Schema::validate(Self[A], A, errors? : Errors) -> Unit raise SchemaError
+pub fn[A] Schema::validate_result(Self[A], A, errors? : Errors) -> Result[Unit, Issue]
+pub fn[A, B] Schema::variant(Self[B], (B) -> A, (A) -> B?) -> Self[A]
+pub fn[A] Schema::with_arbitrary(Self[A], (@Concurrent.SimRng, Int32) -> A) -> Self[A]
+pub fn[A] Schema::with_array_length_constraints(Self[Array[A]], minimum? : Int32, maximum? : Int32) -> Self[Array[A]]
+pub fn[A] Schema::with_decoding_default_type(Self[A], () -> A) -> Self[A]
+#alias(with_decoding_default)
+pub fn[A] Schema::with_default(Self[A], A) -> Self[A]
+pub fn[A, B] Schema::with_transformation(Self[A], Transformation[B, A]) -> Self[B]
+
+pub struct TestSchema[A] {
+  // private fields
+}
+pub fn[A : Eq] TestSchema::assert_decode(Self[A], @json.Json, A, errors? : Errors, on_excess_property? : OnExcessProperty) -> Unit raise Failure
+pub fn[A] TestSchema::assert_decode_fail(Self[A], @json.Json, expected_message? : String, errors? : Errors, on_excess_property? : OnExcessProperty) -> Issue raise Failure
+pub fn[A] TestSchema::assert_encode(Self[A], A, @json.Json, errors? : Errors) -> Unit raise Failure
+pub fn[A] TestSchema::assert_encode_fail(Self[A], A, expected_message? : String, errors? : Errors) -> Issue raise Failure
+pub fn[A] TestSchema::assert_make(Self[A], A) -> A raise Failure
+pub fn[A] TestSchema::assert_make_fail(Self[A], A, expected_message? : String) -> Issue raise Failure
+pub fn[A] TestSchema::make(Schema[A]) -> Self[A]
+pub fn[A] TestSchema::schema(Self[A]) -> Schema[A]
+pub fn[A] TestSchema::verify_generation(Self[A], seed? : UInt64, runs? : Int32) -> Unit raise Failure
+pub fn[A : Eq] TestSchema::verify_round_trip(Self[A], seed? : UInt64, runs? : Int32) -> Unit raise Failure
+
+pub struct Transformation[To, From] {
+  decode : Getter[To, From]
+  encode : Getter[From, To]
+}
+pub fn Transformation::big_decimal_from_string() -> Self[@Data.BigDecimal, String]
+pub fn Transformation::byte_size_from_big_int() -> Self[@Data.ByteSize, @bigint.BigInt]
+pub fn Transformation::byte_size_from_number() -> Self[@Data.ByteSize, Double]
+pub fn[Mid, To, From] Transformation::compose_transformation(Self[Mid, From], Self[To, Mid]) -> Self[To, From]
+pub fn Transformation::date_from_millis() -> Self[@Data.DateTime, Int64]
+pub fn Transformation::date_from_string() -> Self[@Data.DateTime, String]
+pub fn Transformation::date_time_utc_from_string() -> Self[@Data.DateTime, String]
+pub fn Transformation::date_time_zoned_from_string(database? : @Data.TimeZoneDatabase) -> Self[@Data.DateTime, String]
+pub fn Transformation::defect_from_json() -> Self[@Concurrent.Defect, @json.Json]
+pub fn Transformation::error_from_json_error() -> Self[@Concurrent.Defect, @json.Json]
+pub fn[To, From] Transformation::flip(Self[To, From]) -> Self[From, To]
+pub fn Transformation::from_form_data() -> Self[Map[String, @json.Json], Array[(String, @json.Json)]]
+pub fn Transformation::from_url_search_params() -> Self[Map[String, @json.Json], String]
+pub fn[To, From] Transformation::make_transformation(decode~ : Getter[To, From], encode~ : Getter[From, To]) -> Self[To, From]
+pub fn[A] Transformation::option_from_optional() -> Getter[A?, A]
+pub fn[A] Transformation::option_from_optional_key() -> Self[A?, A]
+pub fn[A] Transformation::passthrough() -> Self[A, A]
+pub fn[A] Transformation::passthrough_subtype() -> Self[A, A]
+pub fn[A] Transformation::passthrough_supertype() -> Self[A, A]
+pub fn Transformation::snake_to_camel() -> Self[String, String]
+pub fn Transformation::split_key_value(separator? : String, key_value_separator? : String, trim? : Bool, keep_empty_values? : Bool) -> Self[Map[String, String], String]
+pub fn Transformation::time_zone_from_string(database? : @Data.TimeZoneDatabase) -> Self[@Data.TimeZone, String]
+pub fn Transformation::time_zone_named_from_string(database? : @Data.TimeZoneDatabase) -> Self[@Data.TimeZone, String]
+pub fn Transformation::time_zone_offset_from_number() -> Self[@Data.TimeZone, Int64]
+pub fn[To, From] Transformation::transform(decode~ : (From) -> To, encode~ : (To) -> From) -> Self[To, From]
+pub fn[To, From] Transformation::transform_optional(decode~ : (From?) -> To?, encode~ : (To?) -> From?) -> Self[To, From]
+pub fn Transformation::url_from_string() -> Self[ParsedUrl, String]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UnionMode {
+  AnyOf
+  OneOf
+}
+
+// Type aliases
+
+// Traits
+pub(open) trait HasLength {
+  fn length(Self) -> Int32
+}
+pub impl HasLength for String
+pub impl HasLength for Bytes
+pub impl[T] HasLength for Array[T]
+pub impl[K, V] HasLength for Map[K, V]

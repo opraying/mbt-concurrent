@@ -256,7 +256,9 @@ pub fn[A, E] Task::tap_error(self : Task[A, E], f : (E) -> Unit) -> Task[A, E] {
 
 ///|
 /// Guarantee `finalizer(exit)` executes inside `@async.protect_from_cancel` after this
-/// `Task[A, E]` settles—whether on success, failure, defect, or external cancellation.
+/// `Task[A, E]` settles—whether on success, failure, defect, or external cancellation
+/// (Effect `onExit`; ignore the argument for Effect's exit-less `ensuring`).
+#alias(on_exit)
 pub fn[A, E] Task::ensuring(
   self : Task[A, E],
   finalizer : async (@Concurrent.Exit[A, E]) -> Unit,
@@ -476,7 +478,8 @@ pub fn[A, E] Task::race_all(tasks : ArrayView[Task[A, E]]) -> Task[A, E] {
 
 ///|
 /// Race `tasks` concurrently and return the first task to settle (whether success or failure),
-/// cancelling all losing tasks immediately.
+/// cancelling all losing tasks immediately (Effect `raceAllFirst`).
+#alias(race_all_first)
 pub fn[A, E] Task::race_first(tasks : ArrayView[Task[A, E]]) -> Task[A, E] {
   let copied : Array[Task[A, E]] = []
   for t in tasks {
@@ -490,7 +493,8 @@ pub fn[A, E] Task::race_first(tasks : ArrayView[Task[A, E]]) -> Task[A, E] {
 ///|
 /// Open a fresh `AsyncScope`, construct and run the inner `Task[A, E]` with it, then close
 /// the scope according to `strategy` (`Sequential` or `Parallel`) bounded by `cleanup_timeout_ms`.
-/// Any cleanup failures are merged into the lossless `@Concurrent.Cause[E]`.
+/// Any cleanup failures are merged into the lossless `@Concurrent.Cause[E]` (Effect `scopedWith`).
+#alias(scoped_with)
 pub fn[A, E] Task::scoped(
   body : async (AsyncScope) -> Task[A, E],
   strategy~ : @Concurrent.FinalizerStrategy = Sequential,
@@ -586,6 +590,7 @@ pub fn[R, A, E] Task::acquire_use_release(
       { resource, release: st => release(res_val, st), },
       exit_status,
       cleanup_timeout_ms,
+      AsyncClock::live(),
     )
     match maybe_cf {
       None => primary
@@ -936,6 +941,68 @@ pub struct Fiber[A, E] {
   priv task : @async.Task[@Concurrent.Exit[A, E]]
   priv settled : Deferred[A, E]
   priv cancel_requested : Ref[Bool]
+  priv cancel_reason : Ref[@Concurrent.CancelReason?]
+  priv id_val : UInt64
+}
+
+///|
+let next_fiber_id : Ref[UInt64] = { val: 1UL, }
+
+///|
+let active_fiber_ids : Array[UInt64] = []
+
+///|
+fn push_active_fiber_id(id_val : UInt64) -> Unit {
+  active_fiber_ids.push(id_val)
+}
+
+///|
+fn pop_active_fiber_id(id_val : UInt64) -> Unit {
+  let mut idx = active_fiber_ids.length()
+  while idx > 0 {
+    idx = idx - 1
+    if active_fiber_ids[idx] == id_val {
+      ignore(active_fiber_ids.remove(idx))
+      return
+    }
+  }
+}
+
+///|
+fn promote_active_fiber_id(id_val : UInt64) -> Unit {
+  let mut idx = active_fiber_ids.length()
+  while idx > 0 {
+    idx = idx - 1
+    if active_fiber_ids[idx] == id_val {
+      if idx != active_fiber_ids.length() - 1 {
+        ignore(active_fiber_ids.remove(idx))
+        active_fiber_ids.push(id_val)
+      }
+      return
+    }
+  }
+}
+
+///|
+/// Return the currently executing fiber's id, or `None` when called outside a
+/// forked `Fiber` (and outside `Task::with_fiber`) (Effect `Fiber.getCurrent` parity).
+pub fn Fiber::get_current() -> UInt64? {
+  if active_fiber_ids.is_empty() {
+    None
+  } else {
+    Some(active_fiber_ids[active_fiber_ids.length() - 1])
+  }
+}
+
+///|
+fn fiber_interrupt_reason(
+  reason : Ref[@Concurrent.CancelReason?],
+  fallback : String,
+) -> @Concurrent.CancelReason {
+  match reason.val {
+    Some(r) => r
+    None => UserRequested(fallback)
+  }
 }
 
 ///|
@@ -947,12 +1014,21 @@ fn[A, E] spawn_fiber_internal(
 ) -> Fiber[A, E] {
   let settled : Deferred[A, E] = Deferred::new()
   let cancel_requested : Ref[Bool] = { val: false, }
+  let cancel_reason : Ref[@Concurrent.CancelReason?] = { val: None, }
+  let id_val = next_fiber_id.val
+  next_fiber_id.val = id_val + 1UL
   let task = group.spawn(allow_failure=true, no_wait~, () => {
-    let exit_ref : Ref[@Concurrent.Exit[A, E]] = {
-      val: @Concurrent.Exit::interrupt(UserRequested("fiber interrupted")),
-    }
+    push_active_fiber_id(id_val)
+    defer pop_active_fiber_id(id_val)
+    let exit_ref : Ref[@Concurrent.Exit[A, E]?] = { val: None, }
     defer {
-      let final_exit = exit_ref.val
+      let final_exit : @Concurrent.Exit[A, E] = match exit_ref.val {
+        Some(ex) => ex
+        None =>
+          @Concurrent.Exit::interrupt(
+            fiber_interrupt_reason(cancel_reason, "fiber interrupted"),
+          )
+      }
       ignore(settled.complete(final_exit))
       match error_reporter {
         Some(rep) =>
@@ -967,7 +1043,9 @@ fn[A, E] spawn_fiber_internal(
       }
     }
     if cancel_requested.val || @async.is_being_cancelled() {
-      return exit_ref.val
+      return @Concurrent.Exit::interrupt(
+        fiber_interrupt_reason(cancel_reason, "fiber interrupted"),
+      )
     }
     let res : @Concurrent.Exit[A, E] = match
       (@async.handle_cancellation(() => f()) catch {
@@ -979,13 +1057,21 @@ fn[A, E] spawn_fiber_internal(
             }),
           )
       }) {
-      Some(ex) => ex
-      None => @Concurrent.Exit::interrupt(UserRequested("fiber interrupted"))
+      Some(ex) =>
+        match (cancel_reason.val, ex) {
+          (Some(reason), ExitFailure(cause)) if cancel_requested.val &&
+            cause.is_interrupted_only() => @Concurrent.Exit::interrupt(reason)
+          _ => ex
+        }
+      None =>
+        @Concurrent.Exit::interrupt(
+          fiber_interrupt_reason(cancel_reason, "fiber interrupted"),
+        )
     }
-    exit_ref.val = res
+    exit_ref.val = Some(res)
     res
   })
-  { task, settled, cancel_requested, }
+  { task, settled, cancel_requested, cancel_reason, id_val, }
 }
 
 ///|
@@ -1063,6 +1149,15 @@ pub async fn[A, E] Fiber::join(
 }
 
 ///|
+/// Suspend (cancellably) until this `Fiber[A, E]` settles, returning its `@Concurrent.Exit[A, E]`
+/// (Effect `Fiber.await` parity; delegates to `Fiber::join`).
+pub async fn[A, E] Fiber::wait(
+  self : Fiber[A, E],
+) -> @Concurrent.Exit[A, E] noraise {
+  self.join()
+}
+
+///|
 /// Cancel this `Fiber[A, E]` and back-pressure (under `@async.protect_from_cancel`) until
 /// the coroutine and all of its finalizers have completely settled, returning its final `Exit`.
 pub async fn[A, E] Fiber::interrupt(
@@ -1077,7 +1172,10 @@ pub async fn[A, E] Fiber::interrupt(
     Some(ex) => ex
     None => {
       let ex : @Concurrent.Exit[A, E] = @Concurrent.Exit::interrupt(
-        UserRequested("fiber interrupted before start"),
+        fiber_interrupt_reason(
+          self.cancel_reason,
+          "fiber interrupted before start",
+        ),
       )
       ignore(self.settled.complete(ex))
       ex
@@ -1140,4 +1238,97 @@ pub async fn[A, E] Fiber::interrupt_all(
     exits.push(f.interrupt())
   }
   exits
+}
+
+///|
+/// Return this fiber's process-unique, monotonically increasing id (Effect `fiber.id`).
+pub fn[A, E] Fiber::id(self : Fiber[A, E]) -> UInt64 {
+  self.id_val
+}
+
+///|
+/// Like `Fiber::interrupt`, but record `reason` as the interruption reason: a fiber that
+/// is torn down by this cancellation settles with `Exit::interrupt(reason)` (Effect
+/// `interruptAs`, with a `CancelReason` in place of the interruptor's fiber id).
+/// A fiber whose body converts the cancellation into its own `Exit` keeps that exit.
+pub async fn[A, E] Fiber::interrupt_as(
+  self : Fiber[A, E],
+  reason : @Concurrent.CancelReason,
+) -> @Concurrent.Exit[A, E] noraise {
+  if self.cancel_reason.val is None && !self.settled.is_done() {
+    self.cancel_reason.val = Some(reason)
+  }
+  self.interrupt()
+}
+
+///|
+/// Cancel every fiber in `fibers` with `reason` (see `Fiber::interrupt_as`) and
+/// back-pressure until all of them settle, returning their exits in input order.
+pub async fn[A, E] Fiber::interrupt_all_as(
+  fibers : ArrayView[Fiber[A, E]],
+  reason : @Concurrent.CancelReason,
+) -> Array[@Concurrent.Exit[A, E]] noraise {
+  for f in fibers {
+    if f.cancel_reason.val is None && !f.settled.is_done() {
+      f.cancel_reason.val = Some(reason)
+    }
+    f.interrupt_fork()
+  }
+  let exits : Array[@Concurrent.Exit[A, E]] = []
+  for f in fibers {
+    exits.push(f.interrupt())
+  }
+  exits
+}
+
+///|
+/// Suspend (cancellably) until every fiber in `fibers` settles, returning their exits in
+/// input order without failing. If the waiting fiber is cancelled, the exits of fibers
+/// that had not settled yet are reported as `Exit::interrupt(...)`; the awaited fibers
+/// themselves are not interrupted.
+pub async fn[A, E] Fiber::await_all(
+  fibers : ArrayView[Fiber[A, E]],
+) -> Array[@Concurrent.Exit[A, E]] noraise {
+  let exits : Array[@Concurrent.Exit[A, E]] = []
+  for f in fibers {
+    exits.push(f.join())
+  }
+  exits
+}
+
+///|
+/// Join `fibers` one after another in input order, succeeding with all their values or
+/// settling with the first failing fiber's cause without waiting for the remaining ones.
+pub async fn[A, E] Fiber::join_all(
+  fibers : ArrayView[Fiber[A, E]],
+) -> @Concurrent.Exit[Array[A], E] noraise {
+  let values : Array[A] = []
+  for f in fibers {
+    match f.join() {
+      ExitSuccess(a) => values.push(a)
+      ExitFailure(cause) => return ExitFailure(cause)
+    }
+  }
+  ExitSuccess(values)
+}
+
+///|
+/// Bind this already running fiber to `scope`: closing the scope interrupts the fiber and
+/// waits for its teardown (Effect `Fiber.runIn`). If `scope` is already closed the fiber is
+/// asked to cancel and `Err` is returned.
+pub fn[A, E] Fiber::run_in(
+  self : Fiber[A, E],
+  scope : AsyncScope,
+) -> Result[Unit, String] {
+  match
+    scope.add_finalizer("Fiber::run_in", _exit => {
+      ignore(self.interrupt())
+      Ok(())
+    }) {
+    Ok(_) => Ok(())
+    Err(msg) => {
+      self.interrupt_fork()
+      Err(msg)
+    }
+  }
 }

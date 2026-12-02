@@ -1,0 +1,182 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Otlp"
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Schedule",
+}
+
+// Values
+pub let prometheus_content_type : String
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AggregationTemporality {
+  Cumulative
+  Delta
+}
+pub fn AggregationTemporality::output(Self, &Logger) -> Unit
+pub impl Show for AggregationTemporality
+
+pub(all) struct Otlp {
+}
+pub fn[E] Otlp::layer(base_url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_export_interval? : @Concurrent.Duration, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, metrics_export_interval? : @Concurrent.Duration, metrics_temporality? : AggregationTemporality, tracer_export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn[E] Otlp::layer_from_config(resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn[E] Otlp::layer_json(base_url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_export_interval? : @Concurrent.Duration, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, metrics_export_interval? : @Concurrent.Duration, metrics_temporality? : AggregationTemporality, tracer_export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn[E] Otlp::layer_protobuf(base_url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, logger_export_interval? : @Concurrent.Duration, logger_exclude_log_spans? : Bool, logger_merge_with_existing? : Bool, metrics_export_interval? : @Concurrent.Duration, metrics_temporality? : AggregationTemporality, tracer_export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, registry? : @Observe.MetricRegistry, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OtlpAttributeValue {
+  StringValue(String)
+  BoolValue(Bool)
+  IntValue(Int64)
+  DoubleValue(Double)
+  ArrayValue(Array[OtlpAttributeValue])
+  KvListValue(Array[OtlpKeyValue])
+  BytesValue(Bytes)
+}
+pub fn OtlpAttributeValue::output(Self, &Logger) -> Unit
+pub fn OtlpAttributeValue::to_json(Self) -> @json.Json
+pub impl Show for OtlpAttributeValue
+
+pub struct OtlpExporter[A] {
+  // private fields
+}
+pub fn[A] OtlpExporter::dropped_count(Self[A]) -> Int64
+pub fn[A] OtlpExporter::exported_batches(Self[A]) -> Int64
+pub fn[A] OtlpExporter::exported_items(Self[A]) -> Int64
+pub fn[A] OtlpExporter::failed_batches(Self[A]) -> Int64
+pub async fn[A] OtlpExporter::flush(Self[A]) -> Unit noraise
+pub fn[A] OtlpExporter::is_closed(Self[A]) -> Bool
+pub fn[A] OtlpExporter::label(Self[A]) -> String
+pub fn[E] OtlpExporter::layer_flusher() -> @Layer.Layer[E]
+pub fn[A] OtlpExporter::make(url~ : String, label~ : String, client~ : @Http.HttpClient, body~ : (ArrayView[A]) -> (@Http.HttpBody, () -> Unit), headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, export_empty? : Bool, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self[A]
+pub fn[A] OtlpExporter::pending_count(Self[A]) -> Int32
+pub fn[A] OtlpExporter::push(Self[A], A) -> Unit
+pub async fn[A] OtlpExporter::run_loop(Self[A]) -> Unit noraise
+pub async fn[A] OtlpExporter::shutdown(Self[A]) -> Unit noraise
+pub fn[A] OtlpExporter::url(Self[A]) -> String
+
+pub struct OtlpFlusher {
+  // private fields
+}
+pub async fn OtlpFlusher::flush(Self) -> Unit noraise
+#alias(make)
+pub fn OtlpFlusher::new() -> Self
+pub fn OtlpFlusher::register(Self, async () -> Unit noraise, scope? : @Async.AsyncScope) -> Result[Unit, String]
+pub fn OtlpFlusher::size(Self) -> Int32
+pub fn OtlpFlusher::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OtlpKeyValue {
+  key : String
+  value : OtlpAttributeValue
+}
+pub fn OtlpKeyValue::output(Self, &Logger) -> Unit
+pub fn OtlpKeyValue::to_json(Self) -> @json.Json
+pub impl Show for OtlpKeyValue
+
+pub struct OtlpLogger {
+  // private fields
+}
+pub fn OtlpLogger::exporter(Self) -> OtlpExporter[@json.Json]
+pub async fn OtlpLogger::flush(Self) -> Unit noraise
+pub fn[E] OtlpLogger::layer(url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, exclude_log_spans? : Bool, merge_with_existing? : Bool, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn[E] OtlpLogger::layer_from_config(resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, concurrency? : Int32, on_drop? : (Int32) -> Unit, exclude_log_spans? : Bool, merge_with_existing? : Bool, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn OtlpLogger::logger(Self) -> @Observe.Logger
+pub fn OtlpLogger::make(url~ : String, client~ : @Http.HttpClient, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], serialization? : OtlpSerialization, headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, exclude_log_spans? : Bool, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self
+pub async fn OtlpLogger::shutdown(Self) -> Unit noraise
+pub fn OtlpLogger::tag() -> @Layer.ServiceTag[@Observe.Logger]
+
+pub struct OtlpMetrics {
+  // private fields
+}
+pub fn OtlpMetrics::exporter(Self) -> OtlpExporter[Unit]
+pub async fn OtlpMetrics::flush(Self) -> Unit noraise
+pub fn[E] OtlpMetrics::layer(url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, temporality? : AggregationTemporality, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, registry? : @Observe.MetricRegistry, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn[E] OtlpMetrics::layer_from_config(resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, registry? : @Observe.MetricRegistry, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn OtlpMetrics::make(url~ : String, client~ : @Http.HttpClient, registry? : @Observe.MetricRegistry, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], serialization? : OtlpSerialization, headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, temporality? : AggregationTemporality, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self
+pub fn OtlpMetrics::registry(Self) -> @Observe.MetricRegistry
+pub async fn OtlpMetrics::shutdown(Self) -> Unit noraise
+pub fn OtlpMetrics::tag() -> @Layer.ServiceTag[@Observe.MetricRegistry]
+pub fn OtlpMetrics::temporality(Self) -> AggregationTemporality
+
+pub(all) struct OtlpProxy {
+}
+pub fn OtlpProxy::layer(router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Layer.Layer[@Http.HttpClientError]
+pub fn OtlpProxy::layer_from_config(@Config.ConfigProvider, router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], prefix? : String, max_body_size? : Int64, clock? : @Async.AsyncClock) -> @Layer.Layer[@Config.ConfigError]
+pub fn OtlpProxy::make(@Http.HttpClient, url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Http.HttpRouter
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OtlpResource {
+  attributes : Array[OtlpKeyValue]
+  dropped_attributes_count : Int32
+}
+pub fn OtlpResource::entries_to_attributes(ArrayView[(String, @json.Json)]) -> Array[OtlpKeyValue]
+pub fn OtlpResource::from_config(service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], provider? : @Config.ConfigProvider) -> Result[Self, @Config.ConfigError]
+pub fn OtlpResource::make(service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)]) -> Self
+pub fn OtlpResource::output(Self, &Logger) -> Unit
+pub fn OtlpResource::service_name(Self) -> String?
+pub fn OtlpResource::service_name_unsafe(Self) -> String
+pub fn OtlpResource::tag() -> @Layer.ServiceTag[Self]
+pub fn OtlpResource::to_otlp_json(Self) -> @json.Json
+pub fn OtlpResource::unknown_to_attribute_value(@json.Json) -> OtlpAttributeValue
+pub impl Show for OtlpResource
+
+pub struct OtlpSerialization {
+  // private fields
+}
+pub fn OtlpSerialization::content_type(Self) -> String
+pub fn OtlpSerialization::json() -> Self
+pub fn[E] OtlpSerialization::layer(Self) -> @Layer.Layer[E]
+pub fn[E] OtlpSerialization::layer_json() -> @Layer.Layer[E]
+pub fn[E] OtlpSerialization::layer_protobuf() -> @Layer.Layer[E]
+pub fn OtlpSerialization::logs(Self, @json.Json) -> @Http.HttpBody
+pub fn OtlpSerialization::make(content_type~ : String, traces~ : (@json.Json) -> @Http.HttpBody, metrics~ : (@json.Json) -> @Http.HttpBody, logs~ : (@json.Json) -> @Http.HttpBody) -> Self
+pub fn OtlpSerialization::metrics(Self, @json.Json) -> @Http.HttpBody
+pub fn OtlpSerialization::protobuf() -> Self
+pub fn OtlpSerialization::tag() -> @Layer.ServiceTag[Self]
+pub fn OtlpSerialization::traces(Self, @json.Json) -> @Http.HttpBody
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum OtlpSignal {
+  Traces
+  Logs
+  Metrics
+}
+pub fn OtlpSignal::as_str(Self) -> String
+pub fn OtlpSignal::output(Self, &Logger) -> Unit
+pub impl Show for OtlpSignal
+
+pub struct OtlpTracer {
+  // private fields
+}
+pub fn OtlpTracer::exporter(Self) -> OtlpExporter[@Observe.SpanSnapshot]
+pub async fn OtlpTracer::flush(Self) -> Unit noraise
+pub fn[E] OtlpTracer::layer(url~ : String, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn[E] OtlpTracer::layer_from_config(resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], headers? : @Http.Headers, compression? : String, concurrency? : Int32, on_drop? : (Int32) -> Unit, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, client? : @Http.HttpClient, serialization? : OtlpSerialization, tracer? : @Observe.Tracer, clock? : @Async.AsyncClock, group? : @async.TaskGroup, provider? : @Config.ConfigProvider) -> @Layer.Layer[E]
+pub fn OtlpTracer::make(url~ : String, client~ : @Http.HttpClient, tracer? : @Observe.Tracer, resource? : OtlpResource, service_name? : String, service_version? : String, attributes? : ArrayView[(String, OtlpAttributeValue)], serialization? : OtlpSerialization, headers? : @Http.Headers, compression? : String, export_interval? : @Concurrent.Duration, max_batch_size? : Int32, max_queue_size? : Int32, concurrency? : Int32, on_drop? : (Int32) -> Unit, shutdown_timeout? : @Concurrent.Duration, retry_schedule? : @Schedule.StepSchedule[Int32, @Http.HttpClientError], retry_times? : Int32, clock? : @Async.AsyncClock, scope? : @Async.AsyncScope, group? : @async.TaskGroup, flusher? : OtlpFlusher) -> Self
+pub async fn OtlpTracer::shutdown(Self) -> Unit noraise
+pub fn OtlpTracer::tag() -> @Layer.ServiceTag[@Observe.Tracer]
+pub fn OtlpTracer::tracer(Self) -> @Observe.Tracer
+
+pub(all) struct PrometheusMetrics {
+}
+pub fn PrometheusMetrics::format(@Layer.Context, prefix? : String, metric_name_mapper? : (String) -> String) -> String
+pub fn PrometheusMetrics::format_unsafe(@Observe.MetricRegistry, prefix? : String, metric_name_mapper? : (String) -> String) -> String
+pub fn[E] PrometheusMetrics::layer_http(registry? : @Observe.MetricRegistry, path? : String, prefix? : String, metric_name_mapper? : (String) -> String) -> @Layer.Layer[E]
+pub fn PrometheusMetrics::to_router(@Observe.MetricRegistry, path? : String, prefix? : String, metric_name_mapper? : (String) -> String) -> @Http.HttpRouter
+
+// Type aliases
+
+// Traits

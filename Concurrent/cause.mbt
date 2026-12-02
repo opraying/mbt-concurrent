@@ -307,6 +307,7 @@ pub fn[E] Cause::all_cleanup_failures(self : Cause[E]) -> Array[CleanupFailure] 
 
 ///|
 /// Return `true` if this cause contains at least one interruption reason.
+#alias(has_interrupts)
 pub fn[E] Cause::has_interrupt(self : Cause[E]) -> Bool {
   for r in self.reasons {
     if r is Interrupt(_) {
@@ -373,6 +374,7 @@ pub fn[E] Cause::squash_with(
 
 ///|
 /// Return the first typed domain failure `E` in this cause, if present.
+#alias(find_error_option)
 pub fn[E] Cause::find_fail(self : Cause[E]) -> E? {
   self.first_failure()
 }
@@ -487,6 +489,7 @@ pub fn[E] Cause::is_fail_only(self : Cause[E]) -> Bool {
 
 ///|
 /// Return `true` when this cause is non-empty and contains only `Interrupt` reasons.
+#alias(has_interrupts_only)
 pub fn[E] Cause::is_interrupted_only(self : Cause[E]) -> Bool {
   if self.reasons.is_empty() {
     return false
@@ -851,24 +854,24 @@ pub fn[A, E] Outcome::from_cause(
         FailureWithCleanup(e, cleanups)
       }
     None => {
-      let interrupts = cause.all_interrupts()
-      if !interrupts.is_empty() {
+      let defects = cause.all_defects()
+      if !defects.is_empty() {
+        let base = defects[0]
         if cleanups.is_empty() {
-          Interrupted(interrupts[0])
+          Defect(base)
         } else {
-          InterruptedWithCleanup(interrupts[0], cleanups)
+          Defect({
+            message: "\{base.message}; cleanup failures: \{format_cleanup_summary(cleanups[:])}",
+            location: base.location,
+          })
         }
       } else {
-        let defects = cause.all_defects()
-        if !defects.is_empty() {
-          let base = defects[0]
+        let interrupts = cause.all_interrupts()
+        if !interrupts.is_empty() {
           if cleanups.is_empty() {
-            Defect(base)
+            Interrupted(interrupts[0])
           } else {
-            Defect({
-              message: "\{base.message}; cleanup failures: \{format_cleanup_summary(cleanups[:])}",
-              location: base.location,
-            })
+            InterruptedWithCleanup(interrupts[0], cleanups)
           }
         } else if !cleanups.is_empty() {
           Defect({
@@ -1014,7 +1017,9 @@ pub fn[A, E, F] Outcome::catch_all(
 ) -> Outcome[A, F] {
   match self {
     Success(a) => Success(a)
-    Failure(e) | FailureWithCleanup(e, _) => f(e)
+    Failure(e) => f(e)
+    FailureWithCleanup(e, fs) =>
+      f(e).attach_cleanup_failures(fs[:], location="Outcome::catch_all")
     Interrupted(r) => Interrupted(r)
     InterruptedWithCleanup(r, fs) => InterruptedWithCleanup(r, fs)
     Defect(d) => Defect(d)
@@ -1039,9 +1044,18 @@ pub fn[A, E] Outcome::catch_some(
   f : (E) -> Outcome[A, E]?,
 ) -> Outcome[A, E] {
   match self {
-    Failure(e) | FailureWithCleanup(e, _) =>
+    Failure(e) =>
       match f(e) {
         Some(recovered) => recovered
+        None => self
+      }
+    FailureWithCleanup(e, fs) =>
+      match f(e) {
+        Some(recovered) =>
+          recovered.attach_cleanup_failures(
+            fs[:],
+            location="Outcome::catch_some",
+          )
         None => self
       }
     _ => self
@@ -1303,6 +1317,7 @@ pub fn[A, B, E] Exit::match_exit(
 
 ///|
 /// Extract `Some(cause)` if this exit failed, or `None` on success.
+#alias(get_cause)
 pub fn[A, E] Exit::cause_option(self : Exit[A, E]) -> Cause[E]? {
   match self {
     ExitSuccess(_) => None
@@ -1312,6 +1327,7 @@ pub fn[A, E] Exit::cause_option(self : Exit[A, E]) -> Cause[E]? {
 
 ///|
 /// Extract `Some(value)` if this exit succeeded, or `None` on failure.
+#alias(get_success)
 pub fn[A, E] Exit::value_option(self : Exit[A, E]) -> A? {
   match self {
     ExitSuccess(a) => Some(a)
@@ -1344,7 +1360,19 @@ pub fn[A, E, F] Exit::catch_all(
     ExitSuccess(a) => ExitSuccess(a)
     ExitFailure(cause) =>
       match cause.find_fail() {
-        Some(e) => f(e)
+        Some(e) => {
+          let remaining = cause_without_failures(cause)
+          let recovered = f(e)
+          if remaining.is_empty() {
+            recovered
+          } else {
+            match recovered {
+              ExitSuccess(_) => ExitFailure(remaining)
+              ExitFailure(next_cause) =>
+                ExitFailure(remaining.combine(next_cause))
+            }
+          }
+        }
         None => ExitFailure(cause_without_failures(cause))
       }
   }
@@ -1372,7 +1400,18 @@ pub fn[A, E] Exit::catch_some(
       match cause.find_fail() {
         Some(e) =>
           match f(e) {
-            Some(recovered) => recovered
+            Some(recovered) => {
+              let remaining = cause_without_failures(cause)
+              if remaining.is_empty() {
+                recovered
+              } else {
+                match recovered {
+                  ExitSuccess(_) => ExitFailure(remaining)
+                  ExitFailure(next_cause) =>
+                    ExitFailure(remaining.combine(next_cause))
+                }
+              }
+            }
             None => self
           }
         None => self
@@ -1418,4 +1457,528 @@ fn format_cleanup_summary(failures : ArrayView[CleanupFailure]) -> String {
     }
   }
   sb.to_string()
+}
+
+///|
+/// Structured error wrapping a failure of unknown shape (Effect `UnknownError`).
+#derive(Eq, @debug.Debug)
+pub(all) struct UnknownError {
+  message : String
+}
+
+///|
+pub impl Show for UnknownError with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend UnknownError with Show::{output, to_string}
+
+///|
+/// Construct an `UnknownError` with an optional diagnostic `message`.
+pub fn UnknownError::make(message? : String) -> UnknownError {
+  { message: message.unwrap_or("An unknown error occurred"), }
+}
+
+///|
+/// Build a `Cause[E]` from a sequence of reasons, preserving their order.
+pub fn[E] Cause::from_reasons(reasons : ArrayView[Reason[E]]) -> Cause[E] {
+  { reasons: reasons.to_owned(), }
+}
+
+///|
+/// Return `true` if this cause contains at least one typed `Fail` reason.
+pub fn[E] Cause::has_fails(self : Cause[E]) -> Bool {
+  for r in self.reasons {
+    if r is Fail(_) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Return `true` if this cause contains at least one `Die` defect reason.
+pub fn[E] Cause::has_dies(self : Cause[E]) -> Bool {
+  for r in self.reasons {
+    if r is Die(_) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Return the first typed failure as `Ok(error)`, or `Err(cause)` carrying the remaining
+/// (failure-free) reasons when the cause holds no typed failure.
+pub fn[E, F] Cause::find_error(self : Cause[E]) -> Result[E, Cause[F]] {
+  match self.first_failure() {
+    Some(e) => Ok(e)
+    None => Err(cause_without_failures(self))
+  }
+}
+
+///|
+/// Return the first defect as `Ok(defect)`, or `Err(self)` when the cause holds no defect.
+pub fn[E] Cause::find_defect(self : Cause[E]) -> Result[Defect, Cause[E]] {
+  match self.find_die() {
+    Some(d) => Ok(d)
+    None => Err(self)
+  }
+}
+
+///|
+/// Collapse this cause into its single most important message using `Show` for typed
+/// failures: first typed failure, else first defect, else cleanup failures, else interrupt.
+pub fn[E : Show] Cause::squash(self : Cause[E]) -> String {
+  self.squash_with(e => e.to_string())
+}
+
+///|
+fn[E] reason_pretty(reason : Reason[E], format_error : (E) -> String) -> String {
+  match reason {
+    Fail(e) => "Fail: " + format_error(e)
+    Die(d) => "Die(" + d.location + "): " + d.message
+    Interrupt(c) => "Interrupt: " + @debug.to_string(c)
+    Cleanup(cf) =>
+      "Cleanup(" +
+      cf.resource +
+      (if cf.timed_out { ", timed_out" } else { "" }) +
+      "): " +
+      cf.message
+  }
+}
+
+///|
+/// Render every reason of this cause as its own diagnostic line, using `format_error` for
+/// typed failures. An empty cause yields an empty array.
+pub fn[E] Cause::pretty_errors_with(
+  self : Cause[E],
+  format_error : (E) -> String,
+) -> Array[String] {
+  self.reasons.map(r => reason_pretty(r, format_error))
+}
+
+///|
+/// Render every reason of this cause as its own diagnostic line using `Show`.
+pub fn[E : Show] Cause::pretty_errors(self : Cause[E]) -> Array[String] {
+  self.pretty_errors_with(e => e.to_string())
+}
+
+///|
+/// Return `true` if this exit failed with at least one typed `Fail` reason.
+pub fn[A, E] Exit::has_fails(self : Exit[A, E]) -> Bool {
+  self is ExitFailure(cause) && cause.has_fails()
+}
+
+///|
+/// Return `true` if this exit failed with at least one defect.
+pub fn[A, E] Exit::has_dies(self : Exit[A, E]) -> Bool {
+  self is ExitFailure(cause) && cause.has_dies()
+}
+
+///|
+/// Return `true` if this exit failed with at least one interruption.
+pub fn[A, E] Exit::has_interrupts(self : Exit[A, E]) -> Bool {
+  self is ExitFailure(cause) && cause.has_interrupt()
+}
+
+///|
+/// Return the first typed failure of a failed exit, or `None` for successes and for
+/// failures without a typed error.
+pub fn[A, E] Exit::find_error_option(self : Exit[A, E]) -> E? {
+  match self {
+    ExitSuccess(_) => None
+    ExitFailure(cause) => cause.first_failure()
+  }
+}
+
+///|
+/// Return the first typed failure as `Ok(error)`; otherwise `Err(self)` (retyped, since no
+/// typed failure remains) so the caller can keep handling the original exit.
+pub fn[A, E, F] Exit::find_error(self : Exit[A, E]) -> Result[E, Exit[A, F]] {
+  match self {
+    ExitSuccess(a) => Err(ExitSuccess(a))
+    ExitFailure(cause) =>
+      match cause.first_failure() {
+        Some(e) => Ok(e)
+        None => Err(ExitFailure(cause_without_failures(cause)))
+      }
+  }
+}
+
+///|
+/// Return the first defect as `Ok(defect)`, or `Err(self)` when this exit is a success or
+/// holds no defect.
+pub fn[A, E] Exit::find_defect(self : Exit[A, E]) -> Result[Defect, Exit[A, E]] {
+  match self {
+    ExitFailure(cause) if cause.find_die() is Some(d) => Ok(d)
+    _ => Err(self)
+  }
+}
+
+///|
+/// Transform both channels at once: `on_success` maps the value, `on_failure` maps typed
+/// failures (defects, interrupts and cleanup failures are preserved).
+pub fn[A, B, E, F] Exit::map_both(
+  self : Exit[A, E],
+  on_failure~ : (E) -> F,
+  on_success~ : (A) -> B,
+) -> Exit[B, F] {
+  match self {
+    ExitSuccess(a) => ExitSuccess(on_success(a))
+    ExitFailure(cause) => ExitFailure(cause.map_error(on_failure))
+  }
+}
+
+///|
+/// Discard the success value, keeping the failure cause.
+pub fn[A, E] Exit::as_void(self : Exit[A, E]) -> Exit[Unit, E] {
+  match self {
+    ExitSuccess(_) => ExitSuccess(())
+    ExitFailure(cause) => ExitFailure(cause)
+  }
+}
+
+///|
+/// Collapse many exits into one: success when every exit succeeded, otherwise a failure
+/// whose cause combines the causes of all failed exits in order.
+pub fn[A, E] Exit::as_void_all(exits : ArrayView[Exit[A, E]]) -> Exit[Unit, E] {
+  let reasons : Array[Reason[E]] = []
+  let mut failed = false
+  for exit in exits {
+    if exit is ExitFailure(cause) {
+      failed = true
+      for r in cause.reasons {
+        reasons.push(r)
+      }
+    }
+  }
+  if failed {
+    ExitFailure({ reasons, })
+  } else {
+    ExitSuccess(())
+  }
+}
+
+///|
+/// Construct a successful unit `Exit[Unit, E]` (Effect `Exit.void` parity).
+pub fn[E] Exit::unit() -> Exit[Unit, E] {
+  ExitSuccess(())
+}
+
+///|
+/// Non-breaking wrapper pairing a lossless `Cause[E]` with structured key-value
+/// diagnostic annotations (preserving `v0.4.0` `Cause[E]` and `Reason[E]` layouts).
+#derive(Eq, @debug.Debug)
+pub struct AnnotatedCause[E] {
+  cause : Cause[E]
+  annotations : Map[String, String]
+}
+
+///|
+pub impl[E : @debug.Debug] Show for AnnotatedCause[E] with fn output(
+  self,
+  logger,
+) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend AnnotatedCause with Show::{output}
+
+///|
+/// Attach key-value diagnostic `entries` to `self`, returning an `AnnotatedCause[E]`.
+/// When `overwrite` is `false` (default), earlier entries win over later duplicate keys.
+pub fn[E] Cause::annotate(
+  self : Cause[E],
+  entries : ArrayView[(String, String)],
+  overwrite~ : Bool = false,
+) -> AnnotatedCause[E] {
+  let annotations : Map[String, String] = Map([])
+  for pair in entries {
+    let (k, v) = pair
+    if overwrite || !annotations.contains(k) {
+      annotations[k] = v
+    }
+  }
+  { cause: self, annotations, }
+}
+
+///|
+/// Attach additional diagnostic `entries` onto an existing `AnnotatedCause[E]`.
+/// When `overwrite` is `false` (default), existing keys are preserved.
+pub fn[E] AnnotatedCause::annotate(
+  self : AnnotatedCause[E],
+  entries : ArrayView[(String, String)],
+  overwrite~ : Bool = false,
+) -> AnnotatedCause[E] {
+  let annotations = self.annotations.copy()
+  for pair in entries {
+    let (k, v) = pair
+    if overwrite || !annotations.contains(k) {
+      annotations[k] = v
+    }
+  }
+  { cause: self.cause, annotations, }
+}
+
+///|
+/// Return the underlying lossless `Cause[E]` of an `AnnotatedCause[E]`.
+pub fn[E] AnnotatedCause::cause(self : AnnotatedCause[E]) -> Cause[E] {
+  self.cause
+}
+
+///|
+/// Return a copy of the diagnostic annotations attached to an `AnnotatedCause[E]`.
+pub fn[E] AnnotatedCause::annotations(
+  self : AnnotatedCause[E],
+) -> Map[String, String] {
+  self.annotations.copy()
+}
+
+///|
+/// Map typed domain failures inside an `AnnotatedCause[E]` while preserving all
+/// diagnostic annotations verbatim.
+pub fn[E, F] AnnotatedCause::map(
+  self : AnnotatedCause[E],
+  f : (E) -> F,
+) -> AnnotatedCause[F] {
+  { cause: self.cause.map(f), annotations: self.annotations.copy(), }
+}
+
+///|
+/// Flat-map typed domain failures inside an `AnnotatedCause[E]` into a `Cause[F]`
+/// while preserving all diagnostic annotations verbatim.
+pub fn[E, F] AnnotatedCause::flat_map(
+  self : AnnotatedCause[E],
+  f : (E) -> Cause[F],
+) -> AnnotatedCause[F] {
+  { cause: self.cause.flat_map(f), annotations: self.annotations.copy(), }
+}
+
+///|
+/// Flat-map typed domain failures inside an `AnnotatedCause[E]` into another
+/// `AnnotatedCause[F]`, preserving outer annotations and merging inner annotations.
+pub fn[E, F] AnnotatedCause::flat_map_annotated(
+  self : AnnotatedCause[E],
+  f : (E) -> AnnotatedCause[F],
+) -> AnnotatedCause[F] {
+  let out : Array[Reason[F]] = []
+  let annotations = self.annotations.copy()
+  for r in self.cause.reasons {
+    match r {
+      Fail(e) => {
+        let inner = f(e)
+        for ir in inner.cause.reasons {
+          out.push(ir)
+        }
+        inner.annotations.each((k, v) => {
+          if !annotations.contains(k) {
+            annotations[k] = v
+          }
+        })
+      }
+      Die(d) => out.push(Die(d))
+      Interrupt(c) => out.push(Interrupt(c))
+      Cleanup(cf) => out.push(Cleanup(cf))
+    }
+  }
+  { cause: { reasons: out, }, annotations, }
+}
+
+///|
+/// Combine two `AnnotatedCause[E]` values in chronological order, preserving
+/// annotations from both (earlier keys take precedence on conflict).
+pub fn[E] AnnotatedCause::combine(
+  self : AnnotatedCause[E],
+  other : AnnotatedCause[E],
+) -> AnnotatedCause[E] {
+  let annotations = self.annotations.copy()
+  other.annotations.each((k, v) => {
+    if !annotations.contains(k) {
+      annotations[k] = v
+    }
+  })
+  { cause: self.cause.combine(other.cause), annotations, }
+}
+
+///|
+/// Combine an `AnnotatedCause[E]` with an unannotated `Cause[E]`, preserving
+/// all diagnostic annotations.
+pub fn[E] AnnotatedCause::combine_cause(
+  self : AnnotatedCause[E],
+  other : Cause[E],
+) -> AnnotatedCause[E] {
+  { cause: self.cause.combine(other), annotations: self.annotations.copy(), }
+}
+
+///|
+/// Return a copy of the diagnostic annotations attached to an `AnnotatedCause[E]`.
+pub fn[E] Cause::annotations(
+  annotated : AnnotatedCause[E],
+) -> Map[String, String] {
+  annotated.annotations.copy()
+}
+
+///|
+/// Extract structured diagnostic annotations for a single `Reason[E]`
+/// (`kind`, and `location`/`message`/`reason` when present).
+pub fn[E] Cause::reason_annotations(reason : Reason[E]) -> Map[String, String] {
+  let out : Map[String, String] = Map([])
+  match reason {
+    Fail(_) => out["kind"] = "fail"
+    Die(defect) => {
+      out["kind"] = "die"
+      if defect.message != "" {
+        out["message"] = defect.message
+      }
+      if defect.location != "" {
+        out["location"] = defect.location
+      }
+    }
+    Interrupt(cancel_reason) => {
+      out["kind"] = "interrupt"
+      out["reason"] = cancel_reason.to_string()
+    }
+    Cleanup(cleanup) => {
+      out["kind"] = "cleanup"
+      if cleanup.resource != "" {
+        out["resource"] = cleanup.resource
+      }
+      if cleanup.message != "" {
+        out["message"] = cleanup.message
+      }
+      if cleanup.timed_out {
+        out["timed_out"] = "true"
+      }
+    }
+  }
+  out
+}
+
+///|
+/// Graceful completion signal carried in a failure channel to indicate normal producer
+/// termination (Effect `Cause.Done` parity).
+#derive(Eq, @debug.Debug)
+pub(all) struct Done[A] {
+  value : A
+}
+
+///|
+pub impl[A : @debug.Debug] Show for Done[A] with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend Done with Show::{output}
+
+///|
+/// Construct a standalone `Fail` reason (Effect `Cause.makeFailReason` parity).
+pub fn[E] Cause::make_fail_reason(error : E) -> Reason[E] {
+  Fail(error)
+}
+
+///|
+/// Construct a standalone `Die` defect reason (Effect `Cause.makeDieReason` parity).
+pub fn[E] Cause::make_die_reason(defect : Defect) -> Reason[E] {
+  Die(defect)
+}
+
+///|
+/// Construct a standalone `Interrupt` reason (Effect `Cause.makeInterruptReason` parity).
+pub fn[E] Cause::make_interrupt_reason(reason : CancelReason) -> Reason[E] {
+  Interrupt(reason)
+}
+
+///|
+/// Return `true` when `reason` is a `Reason::Fail(_)` variant (Effect `Cause.isFailReason` parity).
+pub fn[E] Cause::is_fail_reason(reason : Reason[E]) -> Bool {
+  reason is Fail(_)
+}
+
+///|
+/// Return `true` when `reason` is a `Reason::Die(_)` variant (Effect `Cause.isDieReason` parity).
+pub fn[E] Cause::is_die_reason(reason : Reason[E]) -> Bool {
+  reason is Die(_)
+}
+
+///|
+/// Return `true` when `reason` is a `Reason::Interrupt(_)` variant (Effect `Cause.isInterruptReason` parity).
+pub fn[E] Cause::is_interrupt_reason(reason : Reason[E]) -> Bool {
+  reason is Interrupt(_)
+}
+
+///|
+/// Extract all interruption reasons from this `Cause[E]` as `Ok(interrupts)` when at least
+/// one interruption is present, or `Err(self)` otherwise (Effect `Cause.filterInterruptors` parity).
+pub fn[E] Cause::filter_interruptors(
+  self : Cause[E],
+) -> Result[Array[CancelReason], Cause[E]] {
+  let interrupts = self.all_interrupts()
+  if interrupts.is_empty() {
+    Err(self)
+  } else {
+    Ok(interrupts)
+  }
+}
+
+///|
+/// Construct a `Cause[Done[A]]` carrying a single graceful completion signal `Done({ value })`
+/// (Effect `Cause.done` parity).
+pub fn[A] Cause::done(value : A) -> Cause[Done[A]] {
+  Cause::fail({ value, })
+}
+
+///|
+/// Return `true` when this `Cause[Done[A]]` carries a `Done` failure signal
+/// (Effect `Cause.isDone` parity).
+pub fn[A] Cause::is_done(self : Cause[Done[A]]) -> Bool {
+  self.first_failure() is Some(_)
+}
+
+///|
+/// Filter an `Exit[A, E]` for the success variant: returns `Ok(self)` on `ExitSuccess`,
+/// or `Err(self)` on `ExitFailure` (Effect `Exit.filterSuccess` parity).
+pub fn[A, E] Exit::filter_success(
+  self : Exit[A, E],
+) -> Result[Exit[A, E], Exit[A, E]] {
+  match self {
+    ExitSuccess(_) => Ok(self)
+    ExitFailure(_) => Err(self)
+  }
+}
+
+///|
+/// Extract the success value of an `Exit[A, E]` as `Ok(value)`, or `Err(self)` on failure
+/// (Effect `Exit.filterValue` parity).
+pub fn[A, E] Exit::filter_value(self : Exit[A, E]) -> Result[A, Exit[A, E]] {
+  match self {
+    ExitSuccess(a) => Ok(a)
+    ExitFailure(_) => Err(self)
+  }
+}
+
+///|
+/// Filter an `Exit[A, E]` for the failure variant: returns `Ok(self)` on `ExitFailure`,
+/// or `Err(self)` on `ExitSuccess` (Effect `Exit.filterFailure` parity).
+pub fn[A, E] Exit::filter_failure(
+  self : Exit[A, E],
+) -> Result[Exit[A, E], Exit[A, E]] {
+  match self {
+    ExitFailure(_) => Ok(self)
+    ExitSuccess(_) => Err(self)
+  }
+}
+
+///|
+/// Extract the failure `Cause[E]` of an `Exit[A, E]` as `Ok(cause)`, or `Err(self)` on success
+/// (Effect `Exit.filterCause` parity).
+pub fn[A, E] Exit::filter_cause(
+  self : Exit[A, E],
+) -> Result[Cause[E], Exit[A, E]] {
+  match self {
+    ExitFailure(cause) => Ok(cause)
+    ExitSuccess(_) => Err(self)
+  }
 }

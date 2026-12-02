@@ -1,3 +1,5 @@
+/// - **Overlay**: raii-async — Pluggable async KeyValueStore, prefix views, string-only adapter, typed codec store, and Layer providers.
+
 ///|
 /// Error returned by `KeyValueStore` and `PersistedQueue` persistence operations.
 #derive(Eq, @debug.Debug)
@@ -88,6 +90,7 @@ pub fn KeyValueStore::memory() -> KeyValueStore {
 ///|
 /// Construct a `KeyValueStore` backed by custom asynchronous backend closures
 /// (e.g., SQLite, filesystem, or Redis adapters).
+#alias(make)
 pub fn KeyValueStore::custom(
   get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError],
   set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError],
@@ -106,6 +109,7 @@ pub fn KeyValueStore::custom(
 
 ///|
 /// Retrieve the raw `Bytes` stored under `key`, or `None` if absent.
+#alias(get_uint8_array)
 pub async fn KeyValueStore::get_bytes(
   self : KeyValueStore,
   key : String,
@@ -196,11 +200,33 @@ pub async fn KeyValueStore::size(
 }
 
 ///|
+/// Return `true` if this `KeyValueStore` contains zero entries.
+pub async fn KeyValueStore::is_empty(
+  self : KeyValueStore,
+) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+  self.size().map(n => n == 0)
+}
+
+///|
 /// Remove all entries from this `KeyValueStore` (scoped to the prefix if this is a `prefix_view`).
 pub async fn KeyValueStore::clear(
   self : KeyValueStore,
 ) -> @Concurrent.Outcome[Unit, StoreError] noraise {
   run_store_op("KeyValueStore::clear", () => (self.clear_fn)())
+}
+
+///|
+/// Remove all entries whose keys start with `prefix`.
+/// Delegates to `clear()` when `prefix` is empty.
+pub async fn KeyValueStore::clear_prefix(
+  self : KeyValueStore,
+  prefix : String,
+) -> @Concurrent.Outcome[Unit, StoreError] noraise {
+  if prefix.is_empty() {
+    self.clear()
+  } else {
+    self.prefix_view(prefix).clear()
+  }
 }
 
 ///|
@@ -216,9 +242,86 @@ pub async fn KeyValueStore::modify(
       let next = f(cur)
       match next {
         Some(v) => self.set(key, v).map(_ => Some(v))
-        None => self.remove(key).map(_ => None)
+        None =>
+          match cur {
+            None => @Concurrent.Outcome::Success(None)
+            Some(_) => self.remove(key).map(_ => None)
+          }
       }
     }
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+    Defect(d) => Defect(d)
+  }
+}
+
+///|
+/// Update an existing UTF-8 value at `key` using `f`, leaving the store untouched and
+/// returning `Success(None)` when `key` does not exist (Effect `KeyValueStore.modify` parity).
+pub async fn KeyValueStore::modify_if_present(
+  self : KeyValueStore,
+  key : String,
+  f : (String) -> String,
+) -> @Concurrent.Outcome[String?, StoreError] noraise {
+  match self.get(key) {
+    Success(Some(cur)) => {
+      let next = f(cur)
+      self.set(key, next).map(_ => Some(next))
+    }
+    Success(None) => @Concurrent.Outcome::Success(None)
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+    Defect(d) => Defect(d)
+  }
+}
+
+///|
+/// Read the current raw `Bytes` at `key`, apply `f`, and persist the resulting
+/// bytes (`Some(b)` stores `b`; `None` removes `key`), returning the new value.
+#alias(modify_uint8_array)
+pub async fn KeyValueStore::modify_bytes(
+  self : KeyValueStore,
+  key : String,
+  f : (Bytes?) -> Bytes?,
+) -> @Concurrent.Outcome[Bytes?, StoreError] noraise {
+  match self.get_bytes(key) {
+    Success(cur) => {
+      let next = f(cur)
+      match next {
+        Some(v) => self.set_bytes(key, v).map(_ => Some(v))
+        None =>
+          match cur {
+            None => @Concurrent.Outcome::Success(None)
+            Some(_) => self.remove(key).map(_ => None)
+          }
+      }
+    }
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+    Defect(d) => Defect(d)
+  }
+}
+
+///|
+/// Update existing raw `Bytes` at `key` using `f`, leaving the store untouched and
+/// returning `Success(None)` when `key` does not exist (Effect `modifyUint8Array` parity).
+pub async fn KeyValueStore::modify_bytes_if_present(
+  self : KeyValueStore,
+  key : String,
+  f : (Bytes) -> Bytes,
+) -> @Concurrent.Outcome[Bytes?, StoreError] noraise {
+  match self.get_bytes(key) {
+    Success(Some(cur)) => {
+      let next = f(cur)
+      self.set_bytes(key, next).map(_ => Some(next))
+    }
+    Success(None) => @Concurrent.Outcome::Success(None)
     Failure(e) => Failure(e)
     FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
     Interrupted(r) => Interrupted(r)
@@ -231,6 +334,7 @@ pub async fn KeyValueStore::modify(
 /// Return a namespaced `KeyValueStore` view that prepends `prefix` to all keys
 /// on read/write/remove, strips `prefix` from `keys()`, and only deletes matching
 /// prefixed keys on `clear()`.
+#alias(prefix)
 pub fn KeyValueStore::prefix_view(
   self : KeyValueStore,
   prefix : String,
@@ -507,4 +611,321 @@ pub async fn KeyValueStore::import_json(
     }
   }
   @Concurrent.Outcome::Success(imported)
+}
+
+///|
+const KV_BINARY_HEX_PREFIX : String = "__mbt_kv_hex__:"
+
+///|
+/// Adapt a string-only asynchronous backing store into a full `KeyValueStore`.
+/// Valid UTF-8 values are stored verbatim as strings, while arbitrary non-UTF-8
+/// binary payloads are hex-encoded with an internal marker so `get_bytes` / `set_bytes`
+/// round-trip losslessly.
+pub fn KeyValueStore::make_string_only(
+  get~ : async (String) -> @Concurrent.Outcome[String?, StoreError],
+  set~ : async (String, String) -> @Concurrent.Outcome[Unit, StoreError],
+  remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError],
+  keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError],
+  clear~ : async () -> @Concurrent.Outcome[Unit, StoreError],
+) -> KeyValueStore {
+  KeyValueStore::custom(
+    get=async fn(key) {
+      get(key).flat_map(opt => {
+        match opt {
+          None => @Concurrent.Outcome::Success(None)
+          Some(raw) =>
+            match raw.strip_prefix(KV_BINARY_HEX_PREFIX) {
+              Some(hex_view) =>
+                match kv_hex_to_bytes(hex_view) {
+                  Some(bs) => @Concurrent.Outcome::Success(Some(bs))
+                  None =>
+                    @Concurrent.Outcome::Failure(
+                      StoreError::CodecError(
+                        "invalid encoded binary payload for key '\{key}'",
+                      ),
+                    )
+                }
+              None => @Concurrent.Outcome::Success(Some(@utf8.encode(raw)))
+            }
+        }
+      })
+    },
+    set=async fn(key, value) {
+      let encoded = try @utf8.decode(value) catch {
+        _ => KV_BINARY_HEX_PREFIX + kv_bytes_to_hex(value)
+      } noraise {
+        s =>
+          if s.has_prefix(KV_BINARY_HEX_PREFIX) {
+            KV_BINARY_HEX_PREFIX + kv_bytes_to_hex(value)
+          } else {
+            s
+          }
+      }
+      set(key, encoded)
+    },
+    remove~,
+    keys~,
+    clear~,
+  )
+}
+
+///|
+let kv_store_service_tag : @Layer.ServiceTag[KeyValueStore] = @Layer.ServiceTag::new(
+  "opraying/concurrent/Persistence/KeyValueStore",
+)
+
+///|
+/// Return the canonical `@Layer.ServiceTag[KeyValueStore]` used by `KeyValueStore::layer`
+/// and `KeyValueStore::layer_memory`.
+pub fn KeyValueStore::tag() -> @Layer.ServiceTag[KeyValueStore] {
+  kv_store_service_tag
+}
+
+///|
+/// Construct a `@Layer.Layer[E]` providing a fresh in-memory `KeyValueStore`.
+pub fn[E] KeyValueStore::layer_memory(
+  tag? : @Layer.ServiceTag[KeyValueStore],
+) -> @Layer.Layer[E] {
+  let resolved = tag.unwrap_or(kv_store_service_tag)
+  @Layer.Layer::sync(resolved, () => KeyValueStore::memory())
+}
+
+///|
+/// Construct a `@Layer.Layer[E]` providing an existing `KeyValueStore` instance.
+pub fn[E] KeyValueStore::layer(
+  store : KeyValueStore,
+  tag? : @Layer.ServiceTag[KeyValueStore],
+) -> @Layer.Layer[E] {
+  let resolved = tag.unwrap_or(kv_store_service_tag)
+  @Layer.Layer::succeed(resolved, store)
+}
+
+///|
+/// Build a `@Layer.Layer[E]` adapting a synchronous string key-value storage backend
+/// (such as Web Storage `localStorage` / `sessionStorage` or an in-process map) into a
+/// full `KeyValueStore` (Effect `KeyValueStore.layerStorage` parity).
+pub fn[E] KeyValueStore::layer_storage(
+  get~ : (String) -> String?,
+  set~ : (String, String) -> Unit,
+  remove~ : (String) -> Unit,
+  clear~ : () -> Unit,
+  keys~ : () -> Array[String],
+  tag? : @Layer.ServiceTag[KeyValueStore],
+) -> @Layer.Layer[E] {
+  let resolved = tag.unwrap_or(kv_store_service_tag)
+  @Layer.Layer::sync(resolved, () => {
+    KeyValueStore::make_string_only(
+      get=key => @Concurrent.Outcome::Success(get(key)),
+      set=(key, value) => {
+        set(key, value)
+        @Concurrent.Outcome::Success(())
+      },
+      remove=key => {
+        let existed = get(key) is Some(_)
+        remove(key)
+        @Concurrent.Outcome::Success(existed)
+      },
+      keys=() => @Concurrent.Outcome::Success(keys()),
+      clear=() => {
+        clear()
+        @Concurrent.Outcome::Success(())
+      },
+    )
+  })
+}
+
+///|
+/// Codec-backed typed view over a `KeyValueStore`, providing typed `get`, `set`,
+/// `modify`, and key-prefixed views without requiring a separate schema runtime.
+pub struct TypedKeyValueStore[A] {
+  priv store : KeyValueStore
+  priv encode : (A) -> Result[String, String]
+  priv decode : (String) -> Result[A, String]
+}
+
+///|
+/// Wrap this `KeyValueStore` in a codec-backed `TypedKeyValueStore[A]`.
+#alias(to_typed_store)
+pub fn[A] KeyValueStore::for_codec(
+  self : KeyValueStore,
+  encode~ : (A) -> String,
+  decode~ : (String) -> Result[A, String],
+) -> TypedKeyValueStore[A] {
+  { store: self, encode: v => Ok(encode(v)), decode, }
+}
+
+///|
+/// Wrap this `KeyValueStore` in a schema-validated `TypedKeyValueStore[A]` that
+/// encodes and decodes JSON strings via `schema`, mapping `@Schema.Issue` errors
+/// into `StoreError::CodecError` (Effect `KeyValueStore.toSchemaStore` parity).
+pub fn[A] KeyValueStore::to_schema_store(
+  self : KeyValueStore,
+  schema : @Schema.Schema[A],
+) -> TypedKeyValueStore[A] {
+  {
+    store: self,
+    encode: value => {
+      schema.encode_json_string_result(value).map_err(issue => issue.format())
+    },
+    decode: raw => {
+      schema.decode_json_string_result(raw).map_err(issue => issue.format())
+    },
+  }
+}
+
+///|
+/// Retrieve and decode the typed value stored under `key`, or `None` if absent.
+pub async fn[A] TypedKeyValueStore::get(
+  self : TypedKeyValueStore[A],
+  key : String,
+) -> @Concurrent.Outcome[A?, StoreError] noraise {
+  self.store
+  .get(key)
+  .flat_map(opt => {
+    match opt {
+      None => @Concurrent.Outcome::Success(None)
+      Some(raw) =>
+        match (self.decode)(raw) {
+          Ok(v) => @Concurrent.Outcome::Success(Some(v))
+          Err(msg) =>
+            @Concurrent.Outcome::Failure(
+              StoreError::CodecError(
+                "TypedKeyValueStore::get failed for key '\{key}': \{msg}",
+              ),
+            )
+        }
+    }
+  })
+}
+
+///|
+/// Encode and store `value` under `key`.
+pub async fn[A] TypedKeyValueStore::set(
+  self : TypedKeyValueStore[A],
+  key : String,
+  value : A,
+) -> @Concurrent.Outcome[Unit, StoreError] noraise {
+  match (self.encode)(value) {
+    Ok(encoded) => self.store.set(key, encoded)
+    Err(msg) =>
+      @Concurrent.Outcome::Failure(
+        StoreError::CodecError(
+          "TypedKeyValueStore::set failed for key '\{key}': \{msg}",
+        ),
+      )
+  }
+}
+
+///|
+/// Read the current typed value at `key`, apply `f`, and persist the resulting
+/// value (`Some(v)` stores `v`; `None` removes `key`), returning the new value.
+pub async fn[A] TypedKeyValueStore::modify(
+  self : TypedKeyValueStore[A],
+  key : String,
+  f : (A?) -> A?,
+) -> @Concurrent.Outcome[A?, StoreError] noraise {
+  match self.get(key) {
+    Success(cur) => {
+      let next = f(cur)
+      match next {
+        Some(v) => self.set(key, v).map(_ => Some(v))
+        None =>
+          match cur {
+            None => @Concurrent.Outcome::Success(None)
+            Some(_) => self.store.remove(key).map(_ => None)
+          }
+      }
+    }
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+    Defect(d) => Defect(d)
+  }
+}
+
+///|
+/// Update an existing typed value at `key` using `f`, leaving the store untouched and
+/// returning `Success(None)` when `key` does not exist (Effect `SchemaStore.modify` parity).
+pub async fn[A] TypedKeyValueStore::modify_if_present(
+  self : TypedKeyValueStore[A],
+  key : String,
+  f : (A) -> A,
+) -> @Concurrent.Outcome[A?, StoreError] noraise {
+  match self.get(key) {
+    Success(Some(cur)) => {
+      let next = f(cur)
+      self.set(key, next).map(_ => Some(next))
+    }
+    Success(None) => @Concurrent.Outcome::Success(None)
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+    Defect(d) => Defect(d)
+  }
+}
+
+///|
+/// Remove `key` from the typed store, returning `true` if an entry existed.
+pub async fn[A] TypedKeyValueStore::remove(
+  self : TypedKeyValueStore[A],
+  key : String,
+) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+  self.store.remove(key)
+}
+
+///|
+/// Return `true` if `key` currently exists in the typed store.
+pub async fn[A] TypedKeyValueStore::has(
+  self : TypedKeyValueStore[A],
+  key : String,
+) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+  self.store.has(key)
+}
+
+///|
+/// Return all keys currently stored in this typed store.
+pub async fn[A] TypedKeyValueStore::keys(
+  self : TypedKeyValueStore[A],
+) -> @Concurrent.Outcome[Array[String], StoreError] noraise {
+  self.store.keys()
+}
+
+///|
+/// Return the number of keys currently stored in this typed store.
+pub async fn[A] TypedKeyValueStore::size(
+  self : TypedKeyValueStore[A],
+) -> @Concurrent.Outcome[Int32, StoreError] noraise {
+  self.store.size()
+}
+
+///|
+/// Return `true` if this typed store contains zero entries.
+pub async fn[A] TypedKeyValueStore::is_empty(
+  self : TypedKeyValueStore[A],
+) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+  self.store.is_empty()
+}
+
+///|
+/// Remove all entries from this typed store.
+pub async fn[A] TypedKeyValueStore::clear(
+  self : TypedKeyValueStore[A],
+) -> @Concurrent.Outcome[Unit, StoreError] noraise {
+  self.store.clear()
+}
+
+///|
+/// Return a key-prefixed `TypedKeyValueStore[A]` sharing the same codec.
+#alias(prefix)
+pub fn[A] TypedKeyValueStore::prefix_view(
+  self : TypedKeyValueStore[A],
+  prefix : String,
+) -> TypedKeyValueStore[A] {
+  {
+    store: self.store.prefix_view(prefix),
+    encode: self.encode,
+    decode: self.decode,
+  }
 }

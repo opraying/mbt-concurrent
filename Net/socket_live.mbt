@@ -1,0 +1,219 @@
+/// - **Overlay**: raii-async — Native and Wasm TCP Socket and SocketServer backed by moonbitlang/core/async/socket.
+
+///|
+fn from_core_addr(addr : @socket.Addr) -> SocketAddress {
+  { host: addr.ip.to_string(), port: addr.port.to_int(), }
+}
+
+///|
+fn wrap_tcp_socket(tcp : @socket.Tcp, remote : SocketAddress) -> Socket {
+  let closed : Ref[Bool] = { val: false, }
+  let close_fn = () => {
+    if !closed.val {
+      closed.val = true
+      tcp.close()
+    }
+  }
+  Socket::make(
+    read=() => {
+      if closed.val {
+        return Success(None)
+      }
+      let res = @async.handle_cancellation(() => tcp.read()) catch {
+        @io.ReaderError::_ as err =>
+          return if closed.val {
+            Success(None)
+          } else {
+            Failure(ReadError(@debug.to_string(err)))
+          }
+        err =>
+          return if closed.val {
+            Success(None)
+          } else {
+            Failure(ReadError(@debug.to_string(err)))
+          }
+      }
+      match res {
+        Some(Some(bytes)) => Success(Some(bytes))
+        Some(None) => Success(None)
+        None => {
+          close_fn()
+          Interrupted(UserRequested("Socket::read cancelled"))
+        }
+      }
+    },
+    write=chunk => {
+      if closed.val {
+        return Failure(WriteError("socket is closed"))
+      }
+      if chunk.length() == 0 {
+        return Success(())
+      }
+      let res = @async.handle_cancellation(() => tcp.write(chunk[:])) catch {
+        @io.WriterError::_ as err =>
+          return Failure(WriteError(@debug.to_string(err)))
+        err => return Failure(WriteError(@debug.to_string(err)))
+      }
+      match res {
+        Some(_) => Success(())
+        None => {
+          close_fn()
+          Interrupted(UserRequested("Socket::write cancelled"))
+        }
+      }
+    },
+    end=() => {
+      close_fn()
+      Success(())
+    },
+    close=close_fn,
+    is_closed=() => closed.val,
+    remote_address=remote,
+  )
+}
+
+///|
+async fn tcp_connect(
+  host : String,
+  port : Int32,
+  scope : @Async.AsyncScope?,
+) -> @Concurrent.Outcome[Socket, SocketError] noraise {
+  if port < 0 || port > 65535 {
+    return Failure(OpenError("invalid port: \{port}"))
+  }
+  let addr_str = if host.contains(":") {
+    "[\{host}]:\{port}"
+  } else {
+    "\{host}:\{port}"
+  }
+  let connected = @async.handle_cancellation(() => {
+    let parsed : @socket.Addr? = try @socket.Addr::parse(addr_str) catch {
+      _ => None
+    } noraise {
+      a => Some(a)
+    }
+    match parsed {
+      Some(addr) => @socket.Tcp::connect(addr)
+      None => @socket.Tcp::connect_to_host(host, port=port.to_uint16())
+    }
+  }) catch {
+    err => return Failure(OpenError(@debug.to_string(err)))
+  }
+  guard connected is Some(tcp) else {
+    return Interrupted(UserRequested("Socket::connect cancelled"))
+  }
+  let sock = wrap_tcp_socket(tcp, from_core_addr(tcp.addr()))
+  if scope is Some(s) {
+    let _ = s.add_finalizer_or_run("Net.Socket(\{addr_str})", _status => {
+      sock.close()
+      Ok(())
+    })
+  }
+  Success(sock)
+}
+
+///|
+async fn tcp_listen(
+  host : String,
+  port : Int32,
+  max_connections : Int32?,
+) -> @Concurrent.Outcome[SocketServer, SocketServerError] noraise {
+  if port < 0 || port > 65535 {
+    return Failure(ServerOpenError("invalid port: \{port}"))
+  }
+  let addr_str = if host.contains(":") {
+    "[\{host}]:\{port}"
+  } else {
+    "\{host}:\{port}"
+  }
+  let parsed = @socket.Addr::parse(addr_str) catch {
+    err =>
+      return Failure(
+        ServerOpenError("invalid address \{addr_str}: \{@debug.to_string(err)}"),
+      )
+  }
+  let opened = @async.handle_cancellation(() => {
+    @socket.TcpServer::TcpServer(parsed, reuse_addr=true)
+  }) catch {
+    err =>
+      return Failure(
+        ServerOpenError(
+          "failed to listen on \{addr_str}: \{@debug.to_string(err)}",
+        ),
+      )
+  }
+  guard opened is Some(raw_server) else {
+    return Interrupted(UserRequested("SocketServer::listen cancelled"))
+  }
+  let bound = from_core_addr(raw_server.addr)
+  let closed : Ref[Bool] = { val: false, }
+  let close_fn = () => {
+    if !closed.val {
+      closed.val = true
+      raw_server.close()
+    }
+  }
+  let run_fn : async (
+    async (Socket, @Async.AsyncScope) -> Unit,
+    @Async.AsyncScope,
+  ) -> @Concurrent.Outcome[Unit, SocketServerError] noraise = (handler, scope) => {
+    let _ = scope.add_finalizer_or_run("Net.SocketServer(\{bound})", _status => {
+      close_fn()
+      Ok(())
+    })
+    defer close_fn()
+    let res = @async.handle_cancellation(() => {
+      raw_server.run_forever(allow_failure=true, max_connections?, async fn(
+        tcp,
+        peer_addr,
+      ) {
+        let sock = wrap_tcp_socket(tcp, from_core_addr(peer_addr))
+        let conn_scope = @Async.AsyncScope::new()
+        let _ = conn_scope.add_finalizer("Net.Socket connection", _status => {
+          sock.close()
+          Ok(())
+        })
+        let ran = @async.handle_cancellation(() => handler(sock, conn_scope)) catch {
+          err => {
+            @async.protect_from_cancel(() => {
+              sock.close()
+              ignore(
+                conn_scope.close_sequential(Failed(@debug.to_string(err)), 5000),
+              )
+            }) catch {
+              _ => ()
+            }
+            return
+          }
+        }
+        let status : @Concurrent.ExitStatus = match ran {
+          Some(_) => Succeeded
+          None =>
+            Interrupted(
+              @Concurrent.CancelReason::UserRequested(
+                "SocketServer connection cancelled",
+              ),
+            )
+        }
+        @async.protect_from_cancel(() => {
+          sock.close()
+          ignore(conn_scope.close_sequential(status, 5000))
+        }) catch {
+          _ => ()
+        }
+      })
+    }) catch {
+      err =>
+        return if closed.val {
+          Success(())
+        } else {
+          Failure(ServerUnknownError(@debug.to_string(err)))
+        }
+    }
+    match res {
+      Some(_) => Success(())
+      None => Interrupted(UserRequested("SocketServer::run cancelled"))
+    }
+  }
+  Success(SocketServer::make(bound, run_fn, close=close_fn))
+}

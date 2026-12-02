@@ -1,0 +1,83 @@
+{
+  "modules": {
+    "rpc/Rpc": {
+      "targets": [
+        "Rpc.Rpc"
+      ]
+    },
+    "rpc/RpcGroup": {
+      "targets": [
+        "Rpc.RpcGroup"
+      ]
+    },
+    "rpc/RpcMessage": {
+      "targets": [
+        "Rpc.RpcMessage",
+        "Rpc.FromClient",
+        "Rpc.FromServer"
+      ]
+    },
+    "rpc/RpcSerialization": {
+      "targets": [
+        "Rpc.RpcSerialization"
+      ]
+    },
+    "rpc/RpcMiddleware": {
+      "targets": [
+        "Rpc.RpcMiddleware",
+        "Rpc.RpcMiddlewareClient"
+      ]
+    },
+    "rpc/RpcClient": {
+      "targets": [
+        "Rpc.RpcClient"
+      ],
+      "na": [
+        "makeProtocolWorker",
+        "layerProtocolWorker"
+      ]
+    },
+    "rpc/RpcClientError": {
+      "targets": [
+        "Rpc.RpcClientError"
+      ]
+    },
+    "rpc/RpcServer": {
+      "targets": [
+        "Rpc.RpcServer"
+      ],
+      "na": [
+        "makeProtocolWithHttpEffectWebsocket",
+        "makeProtocolWebsocket",
+        "layerProtocolWebsocket",
+        "toHttpEffectWebsocket",
+        "makeProtocolWorkerRunner",
+        "layerProtocolWorkerRunner"
+      ]
+    },
+    "rpc/RpcSchema": {
+      "targets": [
+        "Rpc.RpcSchema",
+        "Rpc.StreamSchema"
+      ]
+    },
+    "rpc/RpcTest": {
+      "targets": [
+        "Rpc.RpcTest"
+      ]
+    },
+    "rpc/OpenRpc": {
+      "targets": [
+        "Rpc.OpenRpc",
+        "Rpc.OpenRpcSpec"
+      ]
+    },
+    "rpc/RpcWorker": {
+      "skip": "JS WebWorker / MessagePort Transferable initial message transport is out of scope for pure tri-target native+wasm+js SDK"
+    },
+    "rpc/Utils": {
+      "skip": "internal JS protocol buffering helpers (withRun / withRunClient); handled directly inside RpcClient and RpcServer"
+    }
+  },
+  "aliases": {}
+}

@@ -4,16 +4,27 @@
 let next_layer_id : Ref[UInt64] = { val: 1UL, }
 
 ///|
+let next_memo_entry_id : Ref[UInt64] = { val: 1UL, }
+
+///|
 priv struct MemoEntry {
+  entry_id : UInt64
+  owner_memo : MemoMap
+  layer_id : UInt64
   gate : @Async.Deferred[Unit, String]
   project : Ref[(() -> Unit)?]
+  entry_scope : @Async.AsyncScope
+  mut succeeded : Bool
+  mut ref_count : Int32
 }
 
 ///|
-/// Singleflight DAG memoization table keyed by layer identity.
+/// Singleflight DAG memoization table keyed by layer identity with cross-scope reference counting.
 /// Ensures shared diamond dependencies build **exactly once** even under concurrent `merge` / `merge_all`,
-/// while registering scoped finalizers in strict topological build order for reverse LIFO teardown.
+/// keeps shared services alive across sibling scopes until the last referencing scope closes,
+/// and evicts failed/died/interrupted entries so retries rebuild cleanly.
 pub struct MemoMap {
+  priv parent : MemoMap?
   priv entries : Map[UInt64, MemoEntry]
   priv mut build_count_val : Int32
 }
@@ -22,7 +33,26 @@ pub struct MemoMap {
 /// Create a new empty `MemoMap`.
 #alias(make)
 pub fn MemoMap::new() -> MemoMap {
-  { entries: Map([]), build_count_val: 0, }
+  { parent: None, entries: Map([]), build_count_val: 0, }
+}
+
+///|
+/// Create a child `MemoMap` that reuses layers already memoized in `self`
+/// while isolating newly built layers to the child map.
+pub fn MemoMap::fork(self : MemoMap) -> MemoMap {
+  { parent: Some(self), entries: Map([]), build_count_val: 0, }
+}
+
+///|
+fn MemoMap::find_entry(self : MemoMap, id : UInt64) -> MemoEntry? {
+  match self.entries.get(id) {
+    Some(entry) => Some(entry)
+    None =>
+      match self.parent {
+        Some(p) => p.find_entry(id)
+        None => None
+      }
+  }
 }
 
 ///|
@@ -115,6 +145,38 @@ fn[E] Layer::read_projected(
 }
 
 ///|
+async fn MemoEntry::attach_to_scope(
+  self : MemoEntry,
+  scope : @Async.AsyncScope,
+) -> Unit noraise {
+  self.ref_count = self.ref_count + 1
+  ignore(
+    scope.add_finalizer_or_run("memo-layer-#\{self.layer_id}", exit_status => {
+      self.ref_count = self.ref_count - 1
+      if self.ref_count == 0 {
+        match self.owner_memo.entries.get(self.layer_id) {
+          Some(cur) if cur.entry_id == self.entry_id =>
+            self.owner_memo.entries.remove(self.layer_id)
+          _ => ()
+        }
+        let cfs = close_scope_protected(self.entry_scope, exit_status, 5000)
+        if cfs.is_empty() {
+          Ok(())
+        } else {
+          let msgs : Array[String] = []
+          for cf in cfs {
+            msgs.push("\{cf.resource}: \{cf.message}")
+          }
+          Err(msgs.join("; "))
+        }
+      } else {
+        Ok(())
+      }
+    }),
+  )
+}
+
+///|
 async fn[E] MemoMap::get_or_build(
   self : MemoMap,
   layer : Layer[E],
@@ -122,8 +184,12 @@ async fn[E] MemoMap::get_or_build(
   scope : @Async.AsyncScope,
 ) -> @Concurrent.Exit[Context, E] noraise {
   if !layer.memoize {
-    return match
-      (@async.handle_cancellation(() => (layer.build)(input, scope, self)) catch {
+    let child_scope = match scope.fork() {
+      Ok(c) => c
+      Err(_) => scope
+    }
+    let exit : @Concurrent.Exit[Context, E] = match
+      (@async.handle_cancellation(() => (layer.build)(input, child_scope, self)) catch {
         err =>
           Some(
             @Concurrent.Exit::ExitFailure(
@@ -140,63 +206,131 @@ async fn[E] MemoMap::get_or_build(
           @Concurrent.Cause::interrupt(UserRequested("layer build cancelled")),
         )
     }
-  }
-  match self.entries.get(layer.id) {
-    Some(existing) => {
-      let wait_res = existing.gate.wait()
-      match wait_res {
-        ExitSuccess(_) => layer.read_projected(existing.project.val)
-        ExitFailure(_) =>
-          @Concurrent.Exit::ExitFailure(
-            @Concurrent.Cause::interrupt(
-              UserRequested("memoized layer wait cancelled"),
-            ),
-          )
+    if exit is ExitFailure(cause) && !physical_equal(child_scope, scope) {
+      let cfs = close_scope_protected(
+        child_scope,
+        cause_exit_status(cause),
+        5000,
+      )
+      let mut full = cause
+      for cf in cfs {
+        full = full.append_reason(Cleanup(cf))
       }
+      return @Concurrent.Exit::ExitFailure(full)
     }
-    None => {
-      let entry : MemoEntry = {
-        gate: @Async.Deferred::new(),
-        project: { val: None, },
-      }
-      self.entries[layer.id] = entry
-      self.build_count_val = self.build_count_val + 1
-      defer (if !entry.gate.is_done() {
-        let cancel_exit : @Concurrent.Exit[Context, E] = @Concurrent.Exit::ExitFailure(
-          @Concurrent.Cause::interrupt(
-            UserRequested("memoized layer leader cancelled"),
-          ),
-        )
-        entry.project.val = Some(() => layer.memo_slot.val = Some(cancel_exit))
-        ignore(entry.gate.succeed(()))
-        self.entries.remove(layer.id)
-      })
-      let exit : @Concurrent.Exit[Context, E] = match
-        (@async.handle_cancellation(() => (layer.build)(input, scope, self)) catch {
-          err =>
-            Some(
-              @Concurrent.Exit::ExitFailure(
-                @Concurrent.Cause::die({
-                  message: "layer build raised: \{@debug.to_string(err)}",
-                  location: "MemoMap::get_or_build",
-                }),
+    return exit
+  }
+  for ;; {
+    match self.find_entry(layer.id) {
+      Some(existing) => {
+        let wait_res = existing.gate.wait()
+        match wait_res {
+          ExitSuccess(_) => {
+            if !existing.succeeded {
+              return layer.read_projected(existing.project.val)
+            }
+            if existing.entry_scope.is_closed() {
+              continue
+            }
+            existing.attach_to_scope(scope)
+            return layer.read_projected(existing.project.val)
+          }
+          ExitFailure(_) =>
+            return @Concurrent.Exit::ExitFailure(
+              @Concurrent.Cause::interrupt(
+                UserRequested("memoized layer wait cancelled"),
               ),
             )
-        }) {
-        Some(e) => e
-        None =>
-          @Concurrent.Exit::ExitFailure(
+        }
+      }
+      None => {
+        let entry_id = next_memo_entry_id.val
+        next_memo_entry_id.val = entry_id + 1UL
+        let entry_scope = @Async.AsyncScope::new()
+        let entry : MemoEntry = {
+          entry_id,
+          owner_memo: self,
+          layer_id: layer.id,
+          gate: @Async.Deferred::new(),
+          project: { val: None, },
+          entry_scope,
+          succeeded: false,
+          ref_count: 0,
+        }
+        self.entries[layer.id] = entry
+        self.build_count_val = self.build_count_val + 1
+        defer (if !entry.gate.is_done() {
+          let cancel_exit : @Concurrent.Exit[Context, E] = @Concurrent.Exit::ExitFailure(
             @Concurrent.Cause::interrupt(
-              UserRequested("memoized layer build cancelled"),
+              UserRequested("memoized layer leader cancelled"),
             ),
           )
+          entry.succeeded = false
+          entry.project.val = Some(() => layer.memo_slot.val = Some(cancel_exit))
+          match self.entries.get(layer.id) {
+            Some(cur) if cur.entry_id == entry_id =>
+              self.entries.remove(layer.id)
+            _ => ()
+          }
+          ignore(entry.gate.succeed(()))
+        })
+        let exit : @Concurrent.Exit[Context, E] = match
+          (@async.handle_cancellation(() => {
+            (layer.build)(input, entry_scope, self)
+          }) catch {
+            err =>
+              Some(
+                @Concurrent.Exit::ExitFailure(
+                  @Concurrent.Cause::die({
+                    message: "layer build raised: \{@debug.to_string(err)}",
+                    location: "MemoMap::get_or_build",
+                  }),
+                ),
+              )
+          }) {
+          Some(e) => e
+          None =>
+            @Concurrent.Exit::ExitFailure(
+              @Concurrent.Cause::interrupt(
+                UserRequested("memoized layer build cancelled"),
+              ),
+            )
+        }
+        match exit {
+          ExitSuccess(_) => {
+            entry.succeeded = true
+            entry.project.val = Some(() => layer.memo_slot.val = Some(exit))
+            entry.attach_to_scope(scope)
+            ignore(entry.gate.succeed(()))
+            return exit
+          }
+          ExitFailure(cause) => {
+            let cfs = close_scope_protected(
+              entry_scope,
+              cause_exit_status(cause),
+              5000,
+            )
+            let mut full = cause
+            for cf in cfs {
+              full = full.append_reason(Cleanup(cf))
+            }
+            let final_exit : @Concurrent.Exit[Context, E] = @Concurrent.Exit::ExitFailure(
+              full,
+            )
+            entry.succeeded = false
+            entry.project.val = Some(() => {
+              layer.memo_slot.val = Some(final_exit)
+            })
+            match self.entries.get(layer.id) {
+              Some(cur) if cur.entry_id == entry_id =>
+                self.entries.remove(layer.id)
+              _ => ()
+            }
+            ignore(entry.gate.succeed(()))
+            return final_exit
+          }
+        }
       }
-      entry.project.val = Some(() => layer.memo_slot.val = Some(exit))
-      ignore(entry.gate.succeed(()))
-      if exit is ExitFailure(cause) && cause.has_interrupt() {
-        self.entries.remove(layer.id)
-      }
-      exit
     }
   }
 }
@@ -320,6 +454,7 @@ pub fn[S, E] Layer::scoped(
 ///|
 /// Construct a `Layer[E]` directly from an async builder receiving `(input_context, scope)`
 /// and producing an arbitrary `Context`.
+#alias(effect_context)
 pub fn[E] Layer::from_context(
   build : async (Context, @Async.AsyncScope) -> @Concurrent.Outcome[Context, E],
 ) -> Layer[E] {
@@ -471,20 +606,22 @@ pub fn[E, E2] Layer::or_else(
           }),
         )
     }
-    let attempt_memo = MemoMap::new()
+    let attempt_memo = memo.fork()
     match attempt_memo.get_or_build(self, input, child_scope) {
       ExitSuccess(ctx) => @Concurrent.Exit::ExitSuccess(ctx)
       ExitFailure(cause) => {
-        ignore(
-          child_scope.close_sequential(
-            @Concurrent.ExitStatus::Failed("layer or_else primary failed"),
-            5000,
-          ),
+        let cfs = close_scope_protected(
+          child_scope,
+          @Concurrent.ExitStatus::Failed("layer or_else primary failed"),
+          5000,
         )
         if cause.has_interrupt() {
           let mut int_cause : @Concurrent.Cause[E2] = @Concurrent.Cause::empty()
           for r in cause.all_interrupts() {
             int_cause = int_cause.append_reason(Interrupt(r))
+          }
+          for cf in cfs {
+            int_cause = int_cause.append_reason(Cleanup(cf))
           }
           @Concurrent.Exit::ExitFailure(int_cause)
         } else {
@@ -615,6 +752,7 @@ pub fn[E] Layer::tap(self : Layer[E], f : async (Context) -> Unit) -> Layer[E] {
 ///|
 /// Observe a build failure `@Concurrent.Cause[E]` with an async callback without altering
 /// the failure exit. Does not run if the layer succeeds.
+#alias(tap_cause)
 pub fn[E] Layer::tap_error(
   self : Layer[E],
   f : async (@Concurrent.Cause[E]) -> Unit,
@@ -639,7 +777,7 @@ pub fn[E, Out] Layer::retry(
   schedule : @Schedule.StepSchedule[Out, E],
   clock? : @Async.AsyncClock,
 ) -> Layer[E] {
-  make_layer((input, scope, _memo) => {
+  make_layer((input, scope, memo) => {
     let clk = match clock {
       Some(c) => c
       None => @Async.AsyncClock::live()
@@ -663,7 +801,7 @@ pub fn[E, Out] Layer::retry(
             }),
           )
       }
-      let attempt_memo = MemoMap::new()
+      let attempt_memo = memo.fork()
       match attempt_memo.get_or_build(self, input, child_scope) {
         ExitSuccess(ctx) => return @Concurrent.Exit::ExitSuccess(ctx)
         ExitFailure(cause) => {
@@ -792,6 +930,8 @@ pub async fn[E] Layer::launch(
 ///|
 /// Build this `Layer[E]` inside `scope`, optionally sharing `memo` across builds
 /// (creates a fresh `MemoMap` if omitted).
+#alias(build)
+#alias(build_with_scope)
 pub async fn[E] Layer::build_scoped(
   self : Layer[E],
   scope : @Async.AsyncScope,

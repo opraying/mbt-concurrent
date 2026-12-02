@@ -1,0 +1,133 @@
+{
+  "modules": {
+    "Version": {
+      "targets": [
+        "Concurrent.*"
+      ]
+    },
+    "Cause": {
+      "na": [
+        "isReason",
+        "is(NoSuchElement|Timeout|IllegalArgument|ExceededCapacity|AsyncFiber|Unknown)Error"
+      ]
+    },
+    "Exit": {},
+    "Duration": {},
+    "Scope": {
+      "na": [
+        "provide"
+      ]
+    },
+    "Clock": {
+      "na": [
+        "clockWith"
+      ]
+    },
+    "Random": {},
+    "Console": {
+      "na": [
+        "dirxml"
+      ]
+    },
+    "ErrorReporter": {
+      "targets": [
+        "Concurrent.ErrorReporter",
+        "Layer.ErrorReporterLayer"
+      ],
+      "na": []
+    },
+    "Pool": {},
+    "RcMap": {},
+    "Queue": {
+      "na": [
+        "isEnqueue",
+        "isDequeue"
+      ]
+    },
+    "PubSub": {},
+    "Ref": {},
+    "SubscriptionRef": {},
+    "PartitionedSemaphore": {},
+    "Cache": {},
+    "ScopedCache": {},
+    "Resource": {},
+    "Context": {
+      "na": [
+        "isKey",
+        "isReference"
+      ]
+    },
+    "Layer": {
+      "na": [
+        "catchTag",
+        "satisfies(Success|Error|Services)Type"
+      ]
+    },
+    "LayerMap": {},
+    "LayerRef": {},
+    "ManagedRuntime": {},
+    "Arbitrary": {
+      "na": [
+        "schema"
+      ]
+    },
+    "testing/TestClock": {
+      "na": []
+    },
+    "testing/TestConsole": {
+      "targets": [
+        "Concurrent.TestConsole",
+        "Testing.TestConsoleLayer"
+      ],
+      "na": []
+    },
+    "TxChunk": {},
+    "TxDeferred": {},
+    "TxHashMap": {},
+    "TxHashSet": {},
+    "TxPriorityQueue": {},
+    "TxPubSub": {},
+    "TxQueue": {
+      "na": [
+        "isTxEnqueue",
+        "isTxDequeue"
+      ]
+    },
+    "TxRef": {},
+    "TxReentrantLock": {},
+    "TxSemaphore": {
+      "targets": [
+        "Stm.TxSemaphore",
+        "Async.*"
+      ],
+      "na": []
+    },
+    "TxSubscriptionRef": {
+      "targets": [
+        "Stm.TxSubscriptionRef",
+        "Stream.Stream"
+      ],
+      "na": []
+    }
+  },
+  "aliases": {
+    "Cause.interruptors": "@Concurrent.Cause::all_interrupts",
+    "Exit.match": "@Concurrent.Exit::match_exit",
+    "Exit.void": "@Concurrent.Exit::unit",
+    "Scope.use": "@Concurrent.with_scope_sync",
+    "Random.withSeed": "@Concurrent.Random::seeded",
+    "Pool.use": "@State.AsyncPool::with_item",
+    "Queue.await": "@State.Queue::wait",
+    "Layer.catch": "@Layer.Layer::catch_all",
+    "Layer.makeMemoMap": "@Layer.MemoMap::new",
+    "Layer.makeMemoMapUnsafe": "@Layer.MemoMap::new",
+    "Layer.forkMemoMap": "@Layer.MemoMap::fork",
+    "Layer.forkMemoMapUnsafe": "@Layer.MemoMap::fork",
+    "Arbitrary.formatCheckFailure": "@Testing.CheckReport::format_failure",
+    "Arbitrary.checkEffect": "@Testing.check_async",
+    "TxDeferred.await": "@Stm.TxDeferred::await_tx",
+    "TxPubSub.releaseSubscriber": "@Stm.TxSubscription::unsubscribe",
+    "TxReentrantLock.readLock": "@Stm.TxReentrantLock::acquire_read",
+    "TxReentrantLock.writeLock": "@Stm.TxReentrantLock::acquire_write"
+  }
+}

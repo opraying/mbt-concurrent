@@ -1,0 +1,511 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Encoding"
+
+import {
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CsvError {
+  CsvError(kind~ : CsvErrorKind, message~ : String, record~ : Int32, line~ : Int32, column~ : Int32?)
+}
+pub fn CsvError::column(Self) -> Int32?
+pub fn CsvError::kind(Self) -> CsvErrorKind
+pub fn CsvError::line(Self) -> Int32
+pub fn CsvError::message(Self) -> String
+pub fn CsvError::output(Self, &Logger) -> Unit
+pub fn CsvError::record(Self) -> Int32
+pub fn CsvError::to_string(Self) -> String
+pub impl Show for CsvError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror EncodingError {
+  EncodingError(kind~ : EncodingErrorKind, module_name~ : String, message~ : String, offset~ : Int32?)
+}
+pub fn EncodingError::decode(module_name~ : String, String, offset? : Int32) -> Self
+pub fn EncodingError::encode(module_name~ : String, String, offset? : Int32) -> Self
+pub fn EncodingError::kind(Self) -> EncodingErrorKind
+pub fn EncodingError::message(Self) -> String
+pub fn EncodingError::module_name(Self) -> String
+pub fn EncodingError::offset(Self) -> Int32?
+pub fn EncodingError::output(Self, &Logger) -> Unit
+pub fn EncodingError::to_string(Self) -> String
+pub impl Show for EncodingError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror JsonArrayError {
+  JsonArrayError(kind~ : JsonArrayErrorKind, message~ : String, offset~ : Int32?)
+}
+pub fn JsonArrayError::kind(Self) -> JsonArrayErrorKind
+pub fn JsonArrayError::message(Self) -> String
+pub fn JsonArrayError::offset(Self) -> Int32?
+pub fn JsonArrayError::output(Self, &Logger) -> Unit
+pub fn JsonArrayError::to_string(Self) -> String
+pub impl Show for JsonArrayError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror NdjsonError {
+  NdjsonError(kind~ : NdjsonErrorKind, reason~ : NdjsonErrorReason?, unterminated~ : Bool, message~ : String)
+}
+pub fn NdjsonError::kind(Self) -> NdjsonErrorKind
+pub fn NdjsonError::message(Self) -> String
+pub fn NdjsonError::output(Self, &Logger) -> Unit
+pub fn NdjsonError::reason(Self) -> NdjsonErrorReason?
+pub fn NdjsonError::to_string(Self) -> String
+pub fn NdjsonError::unterminated(Self) -> Bool
+pub impl Show for NdjsonError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror SseError {
+  SseError(reason~ : SseErrorReason, message~ : String)
+}
+pub fn SseError::message(Self) -> String
+pub fn SseError::output(Self, &Logger) -> Unit
+pub fn SseError::reason(Self) -> SseErrorReason
+pub fn SseError::to_string(Self) -> String
+pub impl Show for SseError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror TarError {
+  TarError(kind~ : TarErrorKind, message~ : String)
+}
+pub fn TarError::kind(Self) -> TarErrorKind
+pub fn TarError::message(Self) -> String
+pub fn TarError::output(Self, &Logger) -> Unit
+pub fn TarError::to_string(Self) -> String
+pub impl Show for TarError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror XmlError {
+  XmlError(kind~ : XmlErrorKind, message~ : String, line~ : Int32?, column~ : Int32?)
+}
+pub fn XmlError::column(Self) -> Int32?
+pub fn XmlError::kind(Self) -> XmlErrorKind
+pub fn XmlError::line(Self) -> Int32?
+pub fn XmlError::message(Self) -> String
+pub fn XmlError::output(Self, &Logger) -> Unit
+pub fn XmlError::to_string(Self) -> String
+pub impl Show for XmlError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror ZipError {
+  ZipError(kind~ : ZipErrorKind, message~ : String)
+}
+pub fn ZipError::kind(Self) -> ZipErrorKind
+pub fn ZipError::message(Self) -> String
+pub fn ZipError::output(Self, &Logger) -> Unit
+pub fn ZipError::to_string(Self) -> String
+pub impl Show for ZipError
+
+// Types and methods
+pub(all) struct Base64 {
+}
+pub fn Base64::decode(StringView) -> Bytes raise EncodingError
+pub fn Base64::decode_lenient(StringView) -> Bytes raise EncodingError
+pub fn Base64::decode_string(StringView) -> String raise EncodingError
+pub fn Base64::encode(BytesView) -> String
+pub fn Base64::encode_string(StringView) -> String
+pub fn Base64::encode_unpadded(BytesView) -> String
+pub fn Base64::encode_unpadded_string(StringView) -> String
+
+pub(all) struct Base64Url {
+}
+pub fn Base64Url::decode(StringView) -> Bytes raise EncodingError
+pub fn Base64Url::decode_string(StringView) -> String raise EncodingError
+pub fn Base64Url::encode(BytesView) -> String
+pub fn Base64Url::encode_padded(BytesView) -> String
+pub fn Base64Url::encode_padded_string(StringView) -> String
+pub fn Base64Url::encode_string(StringView) -> String
+
+pub struct BinaryCodec[A] {
+  // private fields
+}
+pub fn[A] BinaryCodec::decode(Self[A], BytesView) -> A raise EncodingError
+pub fn[A] BinaryCodec::encode(Self[A], A) -> Bytes raise EncodingError
+
+pub struct BinaryEncoder[A] {
+  // private fields
+}
+pub fn[A] BinaryEncoder::encode(Self[A], A) -> Bytes raise EncodingError
+pub fn[A] BinaryEncoder::encode_many(Self[A], ArrayView[A]) -> Bytes raise EncodingError
+
+pub struct BinaryParser[A] {
+  // private fields
+}
+pub fn[A] BinaryParser::end(Self[A]) -> Unit raise EncodingError
+pub fn[A] BinaryParser::feed(Self[A], BytesView) -> Array[A] raise EncodingError
+
+pub(all) struct Csv {
+}
+pub fn Csv::decode(delimiter? : Char, ignore_empty_lines? : Bool, max_record_size? : Int32) -> @Stream.Channel[Array[String], Bytes, CsvError, CsvError, Unit, Unit]
+pub fn[A] Csv::decode_schema(@Schema.Schema[A], headers? : Bool, delimiter? : Char, ignore_empty_lines? : Bool, max_record_size? : Int32) -> @Stream.Channel[A, Bytes, CsvError, CsvError, Unit, Unit]
+pub fn[A] Csv::decode_schema_string(@Schema.Schema[A], headers? : Bool, delimiter? : Char, ignore_empty_lines? : Bool, max_record_size? : Int32) -> @Stream.Channel[A, String, CsvError, CsvError, Unit, Unit]
+pub fn Csv::decode_stream(@Stream.Stream[Bytes, CsvError], delimiter? : Char, ignore_empty_lines? : Bool, max_record_size? : Int32) -> @Stream.Stream[Array[String], CsvError]
+pub fn Csv::decode_stream_string(@Stream.Stream[String, CsvError], delimiter? : Char, ignore_empty_lines? : Bool, max_record_size? : Int32) -> @Stream.Stream[Array[String], CsvError]
+pub fn Csv::decode_string(delimiter? : Char, ignore_empty_lines? : Bool, max_record_size? : Int32) -> @Stream.Channel[Array[String], String, CsvError, CsvError, Unit, Unit]
+pub fn Csv::encode(delimiter? : Char, newline? : String) -> @Stream.Channel[Bytes, Array[String], CsvError, CsvError, Unit, Unit]
+pub fn[A] Csv::encode_schema(@Schema.Schema[A], columns? : ArrayView[String], headers? : Bool, delimiter? : Char, newline? : String) -> @Stream.Channel[Bytes, A, CsvError, CsvError, Unit, Unit]
+pub fn[A] Csv::encode_schema_string(@Schema.Schema[A], columns? : ArrayView[String], headers? : Bool, delimiter? : Char, newline? : String) -> @Stream.Channel[String, A, CsvError, CsvError, Unit, Unit]
+pub fn Csv::encode_string(delimiter? : Char, newline? : String) -> @Stream.Channel[String, Array[String], CsvError, CsvError, Unit, Unit]
+pub fn Csv::format_objects(ArrayView[Map[String, String]], ArrayView[String], headers? : Bool, delimiter? : Char, newline? : String) -> String
+pub fn Csv::format_rows(ArrayView[Array[String]], delimiter? : Char, newline? : String) -> String
+pub fn Csv::parse_objects(StringView, delimiter? : Char, ignore_empty_lines? : Bool, max_record_size? : Int32) -> Array[Map[String, String]] raise CsvError
+pub fn Csv::parse_rows(StringView, delimiter? : Char, ignore_empty_lines? : Bool, max_record_size? : Int32) -> Array[Array[String]] raise CsvError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CsvErrorKind {
+  Syntax
+  RecordSize
+  Header
+  Schema
+  InvalidUtf8
+  Encode
+}
+pub fn CsvErrorKind::output(Self, &Logger) -> Unit
+pub impl Show for CsvErrorKind
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EncodingErrorKind {
+  Decode
+  Encode
+}
+pub fn EncodingErrorKind::output(Self, &Logger) -> Unit
+pub impl Show for EncodingErrorKind
+
+pub(all) struct Hex {
+}
+pub fn Hex::decode(StringView) -> Bytes raise EncodingError
+pub fn Hex::decode_string(StringView) -> String raise EncodingError
+pub fn Hex::encode(BytesView) -> String
+pub fn Hex::encode_string(StringView) -> String
+pub fn Hex::random(Int32, rng? : @Concurrent.Random) -> String
+
+pub(all) struct Ini {
+}
+pub fn Ini::parse(StringView) -> @json.Json
+
+pub(all) struct Json5 {
+}
+pub fn Json5::parse(StringView) -> @json.Json raise EncodingError
+
+pub(all) struct JsonArray {
+}
+pub fn JsonArray::decode(pointer? : String, max_depth? : Int32, max_element_size? : Int32) -> @Stream.Channel[@json.Json, Bytes, JsonArrayError, JsonArrayError, Unit, Unit]
+pub fn[A] JsonArray::decode_schema(@Schema.Schema[A], pointer? : String, max_depth? : Int32, max_element_size? : Int32) -> @Stream.Channel[A, Bytes, JsonArrayError, JsonArrayError, Unit, Unit]
+pub fn[A] JsonArray::decode_schema_string(@Schema.Schema[A], pointer? : String, max_depth? : Int32, max_element_size? : Int32) -> @Stream.Channel[A, String, JsonArrayError, JsonArrayError, Unit, Unit]
+pub fn JsonArray::decode_string(pointer? : String, max_depth? : Int32, max_element_size? : Int32) -> @Stream.Channel[@json.Json, String, JsonArrayError, JsonArrayError, Unit, Unit]
+pub fn JsonArray::encode() -> @Stream.Channel[Bytes, @json.Json, JsonArrayError, JsonArrayError, Unit, Unit]
+pub fn[A] JsonArray::encode_schema(@Schema.Schema[A]) -> @Stream.Channel[Bytes, A, JsonArrayError, JsonArrayError, Unit, Unit]
+pub fn[A] JsonArray::encode_schema_string(@Schema.Schema[A]) -> @Stream.Channel[String, A, JsonArrayError, JsonArrayError, Unit, Unit]
+pub fn JsonArray::encode_string() -> @Stream.Channel[String, @json.Json, JsonArrayError, JsonArrayError, Unit, Unit]
+pub fn JsonArray::parse_string(StringView, pointer? : String, max_depth? : Int32, max_element_size? : Int32) -> Array[@json.Json] raise JsonArrayError
+pub fn JsonArray::stringify(ArrayView[@json.Json]) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum JsonArrayErrorKind {
+  Syntax
+  Limit
+  Pointer
+  Encode
+  Schema
+}
+pub fn JsonArrayErrorKind::output(Self, &Logger) -> Unit
+pub impl Show for JsonArrayErrorKind
+
+pub(all) struct Jsonc {
+}
+pub fn Jsonc::parse(StringView, allow_trailing_commas? : Bool) -> @json.Json raise EncodingError
+
+pub(all) struct Ndjson {
+}
+pub fn Ndjson::decode(ignore_empty_lines? : Bool, max_line_bytes? : Int32) -> @Stream.Channel[@json.Json, Bytes, NdjsonError, NdjsonError, Unit, Unit]
+pub fn[A] Ndjson::decode_schema(@Schema.Schema[A], ignore_empty_lines? : Bool, max_line_bytes? : Int32) -> @Stream.Channel[A, Bytes, NdjsonError, NdjsonError, Unit, Unit]
+pub fn[A] Ndjson::decode_schema_string(@Schema.Schema[A], ignore_empty_lines? : Bool, max_line_bytes? : Int32) -> @Stream.Channel[A, String, NdjsonError, NdjsonError, Unit, Unit]
+pub fn Ndjson::decode_string(ignore_empty_lines? : Bool, max_line_bytes? : Int32) -> @Stream.Channel[@json.Json, String, NdjsonError, NdjsonError, Unit, Unit]
+pub fn Ndjson::duplex(@Stream.Channel[Bytes, Bytes, NdjsonError, NdjsonError, Unit, Unit], ignore_empty_lines? : Bool, max_line_bytes? : Int32) -> @Stream.Channel[@json.Json, @json.Json, NdjsonError, NdjsonError, Unit, Unit]
+pub fn[In, Out] Ndjson::duplex_schema(@Stream.Channel[Bytes, Bytes, NdjsonError, NdjsonError, Unit, Unit], input_schema~ : @Schema.Schema[In], output_schema~ : @Schema.Schema[Out], ignore_empty_lines? : Bool, max_line_bytes? : Int32) -> @Stream.Channel[Out, In, NdjsonError, NdjsonError, Unit, Unit]
+pub fn[In, Out] Ndjson::duplex_schema_string(@Stream.Channel[String, String, NdjsonError, NdjsonError, Unit, Unit], input_schema~ : @Schema.Schema[In], output_schema~ : @Schema.Schema[Out], ignore_empty_lines? : Bool, max_line_bytes? : Int32) -> @Stream.Channel[Out, In, NdjsonError, NdjsonError, Unit, Unit]
+pub fn Ndjson::duplex_string(@Stream.Channel[String, String, NdjsonError, NdjsonError, Unit, Unit], ignore_empty_lines? : Bool, max_line_bytes? : Int32) -> @Stream.Channel[@json.Json, @json.Json, NdjsonError, NdjsonError, Unit, Unit]
+pub fn Ndjson::encode() -> @Stream.Channel[Bytes, @json.Json, NdjsonError, NdjsonError, Unit, Unit]
+pub fn[A] Ndjson::encode_schema(@Schema.Schema[A]) -> @Stream.Channel[Bytes, A, NdjsonError, NdjsonError, Unit, Unit]
+pub fn[A] Ndjson::encode_schema_string(@Schema.Schema[A]) -> @Stream.Channel[String, A, NdjsonError, NdjsonError, Unit, Unit]
+pub fn Ndjson::encode_string() -> @Stream.Channel[String, @json.Json, NdjsonError, NdjsonError, Unit, Unit]
+pub fn Ndjson::parse_all(StringView, ignore_empty_lines? : Bool) -> Array[@json.Json] raise NdjsonError
+pub fn Ndjson::stringify_all(ArrayView[@json.Json]) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum NdjsonErrorKind {
+  Pack
+  Unpack
+}
+pub fn NdjsonErrorKind::output(Self, &Logger) -> Unit
+pub impl Show for NdjsonErrorKind
+
+#derive(Eq, @debug.Debug)
+pub(all) enum NdjsonErrorReason {
+  InvalidJson
+  InvalidUtf8
+  LineTooLarge
+  Schema
+}
+pub fn NdjsonErrorReason::output(Self, &Logger) -> Unit
+pub impl Show for NdjsonErrorReason
+
+pub(all) struct SchemaBinary {
+}
+pub fn[A] SchemaBinary::decode(@Schema.Schema[A], fingerprint? : Bool, strict? : Bool, dictionary? : Bool, max_frame_size? : Int32) -> @Stream.Channel[A, Bytes, EncodingError, EncodingError, Unit, Unit]
+pub fn[In, Out] SchemaBinary::duplex(@Stream.Channel[Bytes, Bytes, EncodingError, EncodingError, Unit, Unit], input_schema~ : @Schema.Schema[In], output_schema~ : @Schema.Schema[Out], fingerprint? : Bool, strict? : Bool, dictionary? : Bool, max_frame_size? : Int32) -> @Stream.Channel[Out, In, EncodingError, EncodingError, Unit, Unit]
+pub fn[A] SchemaBinary::encode(@Schema.Schema[A], fingerprint? : Bool, dictionary? : Bool) -> @Stream.Channel[Bytes, A, EncodingError, EncodingError, Unit, Unit]
+pub fn[A] SchemaBinary::encode_many_unknown_sync(@Schema.Schema[A], ArrayView[A], fingerprint? : Bool) -> Bytes raise EncodingError
+pub fn[A] SchemaBinary::encode_unknown_sync(@Schema.Schema[A], A, fingerprint? : Bool) -> Bytes raise EncodingError
+pub fn[A] SchemaBinary::encoder(@Schema.Schema[A], fingerprint? : Bool, dictionary? : Bool) -> BinaryEncoder[A]
+pub fn[A] SchemaBinary::field_id(@Schema.Schema[A], Int32) -> @Schema.Schema[A]
+pub fn SchemaBinary::int32() -> @Schema.Schema[Int32]
+pub fn SchemaBinary::int64() -> @Schema.Schema[Int64]
+pub fn[A] SchemaBinary::parser(@Schema.Schema[A], fingerprint? : Bool, strict? : Bool, dictionary? : Bool, max_frame_size? : Int32) -> BinaryParser[A]
+pub fn[A] SchemaBinary::to_codec(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]
+pub fn[A] SchemaBinary::to_codec_direct(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]
+pub fn[A] SchemaBinary::to_codec_strict(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]
+pub fn SchemaBinary::uint32() -> @Schema.Schema[Int64]
+pub fn SchemaBinary::uint64() -> @Schema.Schema[@bigint.BigInt]
+
+pub(all) struct Sse {
+}
+pub fn Sse::decode(max_event_size? : Int32, dispatch_empty_named_events? : Bool) -> @Stream.Channel[SseEvent, String, SseError, SseError, Unit, Unit]
+pub fn[A] Sse::decode_data_schema(@Schema.Schema[A], max_event_size? : Int32, dispatch_empty_named_events? : Bool) -> @Stream.Channel[A, String, SseError, SseError, Unit, Unit]
+pub fn[A] Sse::decode_schema(@Schema.Schema[A], max_event_size? : Int32, dispatch_empty_named_events? : Bool) -> @Stream.Channel[A, String, SseError, SseError, Unit, Unit]
+pub fn Sse::encode() -> @Stream.Channel[String, SseAnyEvent, SseError, SseError, Unit, Unit]
+pub fn[A] Sse::encode_schema(@Schema.Schema[A]) -> @Stream.Channel[String, A, SseError, SseError, Unit, Unit]
+pub fn Sse::encoder() -> SseEncoder
+pub fn Sse::event_from_json(@json.Json) -> SseEvent raise SseError
+pub fn Sse::make_parser((SseAnyEvent) -> Unit, max_event_size? : Int32, dispatch_empty_named_events? : Bool) -> SseParser
+pub fn Sse::transform_event(SseEvent) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SseAnyEvent {
+  Event(SseEvent)
+  Retry(SseRetry)
+}
+pub fn SseAnyEvent::output(Self, &Logger) -> Unit
+pub impl Show for SseAnyEvent
+
+pub(all) struct SseEncoder {
+}
+pub fn SseEncoder::write(Self, SseAnyEvent) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SseErrorReason {
+  EventTooLarge(Int32)
+  RetryRequested(@Concurrent.Duration, String?)
+  Schema(String)
+  InvalidJson(String)
+}
+pub fn SseErrorReason::output(Self, &Logger) -> Unit
+pub impl Show for SseErrorReason
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SseEvent {
+  event : String
+  id : String?
+  data : String
+}
+pub fn SseEvent::output(Self, &Logger) -> Unit
+pub impl Show for SseEvent
+
+pub struct SseParser {
+  // private fields
+}
+pub fn SseParser::feed(Self, StringView) -> SseError?
+pub fn SseParser::reset(Self) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SseRetry {
+  duration : @Concurrent.Duration
+  last_event_id : String?
+}
+pub fn SseRetry::output(Self, &Logger) -> Unit
+pub impl Show for SseRetry
+
+pub(all) struct Tar {
+}
+pub fn Tar::decode() -> @Stream.Channel[TarEntry, Bytes, TarError, TarError, Unit, Unit]
+pub fn Tar::decode_bytes(BytesView) -> Array[TarEntry] raise TarError
+pub fn Tar::directory(String, mode? : Int32, uid? : Int32, gid? : Int32, uname? : String, gname? : String, mtime_secs? : Int64, pax? : Map[String, String]) -> TarEntry
+pub fn Tar::encode() -> @Stream.Channel[Bytes, TarEntry, TarError, TarError, Unit, Unit]
+pub fn Tar::encode_bytes(ArrayView[TarEntry]) -> Bytes raise TarError
+pub fn Tar::file(String, BytesView, mode? : Int32, uid? : Int32, gid? : Int32, uname? : String, gname? : String, mtime_secs? : Int64, pax? : Map[String, String]) -> TarEntry
+pub fn Tar::file_stream(String, Int64, @Stream.Stream[Bytes, TarError], mode? : Int32, uid? : Int32, gid? : Int32, uname? : String, gname? : String, mtime_secs? : Int64, pax? : Map[String, String]) -> TarEntry
+pub fn Tar::file_string(String, StringView, mode? : Int32, uid? : Int32, gid? : Int32, uname? : String, gname? : String, mtime_secs? : Int64, pax? : Map[String, String]) -> TarEntry
+pub fn Tar::hardlink(String, String, mode? : Int32, uid? : Int32, gid? : Int32, uname? : String, gname? : String, mtime_secs? : Int64, pax? : Map[String, String]) -> TarEntry
+pub fn Tar::symlink(String, String, mode? : Int32, uid? : Int32, gid? : Int32, uname? : String, gname? : String, mtime_secs? : Int64, pax? : Map[String, String]) -> TarEntry
+
+pub(all) struct TarEntry {
+  header : TarHeader
+  content : Bytes?
+  body : @Stream.Stream[Bytes, TarError]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TarEntryType {
+  File
+  Directory
+  Symlink
+  Hardlink
+  CharDevice
+  BlockDevice
+  Fifo
+  Other
+}
+pub fn TarEntryType::output(Self, &Logger) -> Unit
+pub impl Show for TarEntryType
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TarErrorKind {
+  InvalidHeader
+  Truncated
+  SizeMismatch
+  Unsupported
+  BodyConsumed
+}
+pub fn TarErrorKind::output(Self, &Logger) -> Unit
+pub impl Show for TarErrorKind
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TarHeader {
+  path : String
+  entry_type : TarEntryType
+  typeflag : Byte
+  size : Int64
+  mode : Int32
+  uid : Int32
+  gid : Int32
+  uname : String
+  gname : String
+  mtime_secs : Int64
+  link_target : String?
+  pax : Map[String, String]
+}
+pub fn TarHeader::output(Self, &Logger) -> Unit
+pub impl Show for TarHeader
+
+pub(all) struct Toml {
+}
+pub fn Toml::parse(StringView) -> @json.Json raise EncodingError
+
+pub(all) struct Xml {
+}
+pub fn Xml::decode(max_depth? : Int32) -> @Stream.Channel[XmlEvent, Bytes, XmlError, XmlError, Unit, Unit]
+pub fn Xml::decode_string(max_depth? : Int32) -> @Stream.Channel[XmlEvent, String, XmlError, XmlError, Unit, Unit]
+pub fn Xml::elements(depth? : Int32) -> @Stream.Channel[XmlNode, XmlEvent, XmlError, XmlError, Unit, Unit]
+pub fn Xml::encode() -> @Stream.Channel[Bytes, XmlEvent, XmlError, XmlError, Unit, Unit]
+pub fn Xml::encode_string() -> @Stream.Channel[String, XmlEvent, XmlError, XmlError, Unit, Unit]
+pub fn Xml::parse_document(StringView, max_depth? : Int32) -> XmlNode raise XmlError
+pub fn Xml::parse_events(StringView, max_depth? : Int32) -> Array[XmlEvent] raise XmlError
+pub fn Xml::stringify_events(ArrayView[XmlEvent]) -> String raise XmlError
+pub fn Xml::stringify_node(XmlNode) -> String raise XmlError
+pub fn Xml::to_events(XmlNode) -> Array[XmlEvent]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum XmlErrorKind {
+  Syntax
+  Unsupported
+  Limit
+  InvalidEvent
+}
+pub fn XmlErrorKind::output(Self, &Logger) -> Unit
+pub impl Show for XmlErrorKind
+
+#derive(Eq, @debug.Debug)
+pub(all) enum XmlEvent {
+  Declaration(version~ : String, encoding~ : String?, standalone~ : Bool?)
+  Doctype(name~ : String, public_id~ : String?, system_id~ : String?)
+  StartElement(name~ : String, attributes~ : Array[(String, String)])
+  EndElement(name~ : String)
+  Text(String)
+  Comment(String)
+  ProcessingInstruction(target~ : String, data~ : String)
+}
+pub fn XmlEvent::output(Self, &Logger) -> Unit
+pub impl Show for XmlEvent
+
+#derive(Eq, @debug.Debug)
+pub(all) enum XmlNode {
+  Element(name~ : String, attributes~ : Array[(String, String)], children~ : Array[XmlNode])
+  Text(String)
+}
+pub fn XmlNode::output(Self, &Logger) -> Unit
+pub impl Show for XmlNode
+
+pub(all) struct Yaml {
+}
+pub fn Yaml::parse(StringView) -> @json.Json raise EncodingError
+
+pub(all) struct Zip {
+}
+pub fn Zip::decode() -> @Stream.Channel[ZipEntry, Bytes, ZipError, ZipError, Unit, Unit]
+pub fn Zip::decode_bytes(BytesView) -> Array[ZipEntry] raise ZipError
+pub fn Zip::directory(String) -> ZipEntry
+pub fn Zip::encode(level? : Int32) -> @Stream.Channel[Bytes, ZipEntry, ZipError, ZipError, Unit, Unit]
+pub fn Zip::encode_bytes(ArrayView[ZipEntry], level? : Int32) -> Bytes raise ZipError
+pub fn Zip::file(String, BytesView, zip_method? : ZipMethod) -> ZipEntry
+pub fn Zip::file_stream(String, @Stream.Stream[Bytes, ZipError], zip_method? : ZipMethod, size? : Int64) -> ZipEntry
+pub fn Zip::file_string(String, StringView, zip_method? : ZipMethod) -> ZipEntry
+
+pub(all) struct ZipEntry {
+  header : ZipHeader
+  content : Bytes?
+  body : @Stream.Stream[Bytes, ZipError]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ZipEntryType {
+  File
+  Directory
+}
+pub fn ZipEntryType::output(Self, &Logger) -> Unit
+pub impl Show for ZipEntryType
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ZipErrorKind {
+  InvalidHeader
+  InvalidData
+  Truncated
+  Checksum
+  SizeMismatch
+  Unsupported
+  LimitExceeded
+  BodyConsumed
+}
+pub fn ZipErrorKind::output(Self, &Logger) -> Unit
+pub impl Show for ZipErrorKind
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ZipHeader {
+  path : String
+  entry_type : ZipEntryType
+  zip_method : ZipMethod
+  size : Int64?
+  crc32 : UInt32?
+}
+pub fn ZipHeader::output(Self, &Logger) -> Unit
+pub impl Show for ZipHeader
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ZipMethod {
+  Store
+  Deflate
+}
+pub fn ZipMethod::output(Self, &Logger) -> Unit
+pub impl Show for ZipMethod
+
+// Type aliases
+
+// Traits

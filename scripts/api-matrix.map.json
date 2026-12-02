@@ -1,0 +1,318 @@
+{
+  "effectSrcCandidates": [
+    "../mbt-effect/node_modules/effect/src",
+    "node_modules/effect/src"
+  ],
+  "excludePackages": [
+    "EventLog",
+    "Workflow",
+    "examples",
+    "tests"
+  ],
+  "includeDirs": [
+    "testing",
+    "persistence",
+    "http",
+    "process",
+    "socket",
+    "net",
+    "observability",
+    "encoding",
+    "cli",
+    "http-api",
+    "rpc"
+  ],
+  "nameRewrites": [
+    [
+      "for_each",
+      "each"
+    ],
+    [
+      "_effect",
+      "_async"
+    ],
+    [
+      "_effect",
+      ""
+    ],
+    [
+      "make",
+      "new"
+    ],
+    [
+      "from_iterable",
+      "from_iter"
+    ],
+    [
+      "from_iterable",
+      "from_array"
+    ],
+    [
+      "to_array",
+      "to_array"
+    ],
+    [
+      "succeed",
+      "of"
+    ]
+  ],
+  "globalNa": [
+    "TypeId$",
+    "^pipe$"
+  ],
+  "modules": {
+    "Array": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Option": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Result": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Boolean": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Number": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "String": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "BigInt": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Tuple": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Struct": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Record": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Iterable": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "HashMap": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "HashSet": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "MutableHashMap": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "MutableHashSet": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "MutableList": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "MutableRef": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Function": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Predicate": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Equal": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Hash": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "HKT": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Types": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Unify": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Utils": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Pipeable": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Effectable": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Inspectable": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Symbol": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "NonEmptyIterable": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "UndefinedOr": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Newtype": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Data": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "index": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "StandardSchema": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Codegen": {
+      "skip": "covered by the MoonBit language or moonbitlang/core"
+    },
+    "Effect": {
+      "targets": [
+        "Async.Task",
+        "Async.*",
+        "Async.Env",
+        "Async.Fiber",
+        "Async.AsyncScope",
+        "Schedule.*"
+      ],
+      "na": [
+        "gen",
+        "fn",
+        "fnUntraced",
+        "fnUntracedEager",
+        "Do",
+        "bind",
+        "bindTo",
+        "let"
+      ]
+    },
+    "Semaphore": {
+      "targets": [
+        "Async.MultiSemaphore"
+      ]
+    },
+    "PubSub": {
+      "targets": [
+        "State.BackpressurePubSub",
+        "State.PubSubSubscription",
+        "Async.PubSub",
+        "Async.Subscription"
+      ]
+    },
+    "Queue": {
+      "targets": [
+        "State.Queue",
+        "State.Enqueue",
+        "State.Dequeue"
+      ]
+    },
+    "Pool": {
+      "targets": [
+        "State.AsyncPool",
+        "Concurrent.Pool"
+      ]
+    },
+    "RcMap": {
+      "targets": [
+        "Async.AsyncRcMap",
+        "Concurrent.RcMap"
+      ]
+    },
+    "RcRef": {
+      "targets": [
+        "Async.AsyncRcRef"
+      ]
+    },
+    "Scope": {
+      "targets": [
+        "Concurrent.Scope",
+        "Async.AsyncScope"
+      ]
+    },
+    "Exit": {
+      "targets": [
+        "Concurrent.Exit",
+        "Concurrent.Outcome"
+      ]
+    },
+    "Clock": {
+      "targets": [
+        "Concurrent.Clock",
+        "Async.AsyncClock"
+      ]
+    },
+    "Schedule": {
+      "targets": [
+        "Schedule.StepSchedule",
+        "Schedule.AsyncSchedule",
+        "Schedule.*"
+      ]
+    },
+    "Context": {
+      "targets": [
+        "Layer.Context",
+        "Layer.ServiceTag"
+      ]
+    },
+    "Tracer": {
+      "targets": [
+        "Observe.Tracer",
+        "Observe.Span"
+      ]
+    },
+    "Metric": {
+      "targets": [
+        "Observe.MetricRegistry",
+        "Observe.Counter",
+        "Observe.Gauge",
+        "Observe.Histogram",
+        "Observe.Summary",
+        "Observe.Frequency"
+      ]
+    },
+    "Request": {
+      "targets": [
+        "Resilience.RequestEntry"
+      ]
+    },
+    "Arbitrary": {
+      "targets": [
+        "Testing.Gen"
+      ]
+    },
+    "testing/TestClock": {
+      "targets": [
+        "Concurrent.TestClock",
+        "Testing.TestHarness"
+      ]
+    },
+    "testing/TestConsole": {
+      "targets": [
+        "Concurrent.TestConsole"
+      ]
+    },
+    "persistence/RateLimiter": {
+      "targets": [
+        "Resilience.RateLimiter",
+        "Resilience.KeyedRateLimiter",
+        "Resilience.PersistedRateLimiter"
+      ]
+    },
+    "persistence/CircuitBreaker": {
+      "targets": [
+        "Resilience.CircuitBreaker",
+        "Resilience.PersistedCircuitBreaker"
+      ]
+    },
+    "persistence/Redis": {
+      "skip": "out of scope (decided 2026-12-01)"
+    },
+    "observability/OtlpProxy": {
+      "skip": "out of scope (decided 2026-12-01)"
+    }
+  },
+  "aliases": {}
+}

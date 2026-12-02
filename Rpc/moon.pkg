@@ -1,0 +1,27 @@
+// Effect-v4-aligned Schema-typed unary & streaming RPC framework:
+// Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcMiddleware, RpcClient,
+// RpcClientError, RpcServer, RpcSchema, RpcTest, and OpenRpc.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Encoding",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+  targets: { "rpc_live_test.mbt": [ "native" ] },
+)

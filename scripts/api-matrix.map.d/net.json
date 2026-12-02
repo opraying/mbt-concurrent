@@ -1,0 +1,122 @@
+{
+  "modules": {
+    "net/NetAddress": {
+      "targets": [
+        "Net.*",
+        "Net.IpAddress",
+        "Net.Ipv4Address",
+        "Net.Ipv6Address",
+        "Net.MacAddress",
+        "Net.InetAddress",
+        "Net.InetAddressV4",
+        "Net.InetAddressV6",
+        "Net.UnixPathAddress",
+        "Net.NetSocketAddress"
+      ],
+      "na": [
+        "isIpv4Address",
+        "isIpv6Address",
+        "isIpAddress",
+        "isMacAddress",
+        "isInetAddressV4",
+        "isInetAddressV6",
+        "isInetAddress",
+        "isUnixPathAddress",
+        "isSocketAddress",
+        "isScopedIpv6Literal",
+        "inetAddressFromNativeUnsafe"
+      ]
+    },
+    "net/IpNetwork": {
+      "targets": [
+        "Net.IpNetwork",
+        "Net.Ipv4Network",
+        "Net.Ipv6Network"
+      ],
+      "na": [
+        "isIpv4Network",
+        "isIpv6Network"
+      ]
+    },
+    "net/IpInterface": {
+      "targets": [
+        "Net.IpInterface",
+        "Net.Ipv4Interface",
+        "Net.Ipv6Interface"
+      ],
+      "na": [
+        "isIpv4Interface",
+        "isIpv6Interface"
+      ]
+    },
+    "net/Host": {
+      "targets": [
+        "Net.Host",
+        "Net.DomainName",
+        "Net.HostPort",
+        "Net.*"
+      ],
+      "na": [
+        "isDomainName",
+        "isHostPort"
+      ]
+    },
+    "net/Dns": {
+      "targets": [
+        "Net.DnsResolver",
+        "Net.DnsRecord",
+        "Net.NameServer",
+        "Net.*"
+      ],
+      "na": [
+        "isRecordType",
+        "isDnsRecord"
+      ]
+    },
+    "net/AddressResolver": {
+      "targets": [
+        "Net.AddressResolver"
+      ]
+    },
+    "socket/Socket": {
+      "targets": [
+        "Net.Socket"
+      ],
+      "na": [
+        "isCloseEvent",
+        "isSocketError",
+        "fromTransformStream",
+        "layerWebSocketConstructorGlobal",
+        "makeWebSocket",
+        "fromWebSocket",
+        "makeWebSocketChannel",
+        "layerWebSocket"
+      ]
+    },
+    "socket/SocketServer": {
+      "targets": [
+        "Net.SocketServer"
+      ]
+    },
+    "socket/DatagramSocket": {
+      "targets": [
+        "Net.DatagramSocket"
+      ],
+      "na": [
+        "isDatagramSocketError"
+      ]
+    }
+  },
+  "aliases": {
+    "net/NetAddress.isMacBroadcast": "@Net.MacAddress::is_broadcast",
+    "net/NetAddress.isMacMulticast": "@Net.MacAddress::is_multicast",
+    "net/NetAddress.isMacUnicast": "@Net.MacAddress::is_unicast",
+    "net/NetAddress.isMacLocallyAdministered": "@Net.MacAddress::is_locally_administered",
+    "net/NetAddress.isMacUniversallyAdministered": "@Net.MacAddress::is_universally_administered",
+    "net/NetAddress.match": "@Net.IpAddress::match_ip",
+    "net/NetAddress.formatHost": "@Net.InetAddress::format_host",
+    "net/NetAddress.formatNativeHost": "@Net.InetAddress::format_native_host",
+    "socket/Socket.readerBytes": "@Net.Socket::read",
+    "socket/Socket.readerString": "@Net.Socket::read_string"
+  }
+}

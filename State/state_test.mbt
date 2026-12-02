@@ -537,7 +537,7 @@ async test "Cache LRU eviction, TTL expiration, refresh, 20-fiber singleflight, 
     capacity=8,
     lookup=k => {
       leader_calls.update(x => x + 1)
-      @async.sleep(30)
+      @async.sleep(100)
       @Concurrent.Outcome::Success("loaded:\{k}")
     },
   )

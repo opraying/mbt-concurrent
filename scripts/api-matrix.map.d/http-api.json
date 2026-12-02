@@ -1,0 +1,75 @@
+{
+  "modules": {
+    "http-api/HttpApi": {
+      "targets": [
+        "HttpApi.HttpApi"
+      ]
+    },
+    "http-api/HttpApiBuilder": {
+      "targets": [
+        "HttpApi.HttpApiBuilder"
+      ]
+    },
+    "http-api/HttpApiClient": {
+      "targets": [
+        "HttpApi.HttpApiClient"
+      ],
+      "na": [
+        "isUpgraded"
+      ]
+    },
+    "http-api/HttpApiEndpoint": {
+      "targets": [
+        "HttpApi.HttpApiEndpoint"
+      ]
+    },
+    "http-api/HttpApiError": {
+      "targets": [
+        "HttpApi.HttpApiError",
+        "HttpApi.HttpApiDecodeError",
+        "HttpApi.ProblemDetails"
+      ]
+    },
+    "http-api/HttpApiGroup": {
+      "targets": [
+        "HttpApi.HttpApiGroup"
+      ]
+    },
+    "http-api/HttpApiMiddleware": {
+      "targets": [
+        "HttpApi.HttpApiMiddleware"
+      ]
+    },
+    "http-api/HttpApiScalar": {
+      "targets": [
+        "HttpApi.HttpApiScalar"
+      ]
+    },
+    "http-api/HttpApiSchema": {
+      "targets": [
+        "HttpApi.HttpApiSchema"
+      ]
+    },
+    "http-api/HttpApiSecurity": {
+      "targets": [
+        "HttpApi.HttpApiSecurity"
+      ]
+    },
+    "http-api/HttpApiSwagger": {
+      "targets": [
+        "HttpApi.HttpApiSwagger"
+      ]
+    },
+    "http-api/HttpApiTest": {
+      "targets": [
+        "HttpApi.HttpApiTest"
+      ]
+    },
+    "http-api/OpenApi": {
+      "targets": [
+        "HttpApi.OpenApi"
+      ]
+    }
+  },
+  "aliases": {}
+}

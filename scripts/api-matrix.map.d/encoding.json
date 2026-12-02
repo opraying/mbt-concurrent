@@ -1,0 +1,108 @@
+{
+  "modules": {
+    "encoding/EncodingError": {
+      "targets": [
+        "Encoding.EncodingError"
+      ]
+    },
+    "encoding/Base64": {
+      "targets": [
+        "Encoding.Base64"
+      ]
+    },
+    "encoding/Base64Url": {
+      "targets": [
+        "Encoding.Base64Url"
+      ]
+    },
+    "encoding/Hex": {
+      "targets": [
+        "Encoding.Hex"
+      ]
+    },
+    "encoding/Csv": {
+      "targets": [
+        "Encoding.Csv"
+      ],
+      "na": [
+        "isCsvError"
+      ]
+    },
+    "encoding/Ndjson": {
+      "targets": [
+        "Encoding.Ndjson"
+      ],
+      "na": [
+        "isNdjsonError"
+      ]
+    },
+    "encoding/JsonArray": {
+      "targets": [
+        "Encoding.JsonArray"
+      ],
+      "na": [
+        "isJsonArrayError"
+      ]
+    },
+    "encoding/Sse": {
+      "targets": [
+        "Encoding.Sse"
+      ]
+    },
+    "encoding/SchemaBinary": {
+      "targets": [
+        "Encoding.SchemaBinary"
+      ]
+    },
+    "encoding/Ini": {
+      "targets": [
+        "Encoding.Ini"
+      ]
+    },
+    "encoding/Jsonc": {
+      "targets": [
+        "Encoding.Jsonc"
+      ]
+    },
+    "encoding/Json5": {
+      "targets": [
+        "Encoding.Json5"
+      ]
+    },
+    "encoding/Toml": {
+      "targets": [
+        "Encoding.Toml"
+      ]
+    },
+    "encoding/Yaml": {
+      "targets": [
+        "Encoding.Yaml"
+      ]
+    },
+    "encoding/Xml": {
+      "targets": [
+        "Encoding.Xml"
+      ],
+      "na": [
+        "isXmlError"
+      ]
+    },
+    "encoding/Tar": {
+      "targets": [
+        "Encoding.Tar"
+      ],
+      "na": [
+        "isTarError"
+      ]
+    },
+    "encoding/Zip": {
+      "targets": [
+        "Encoding.Zip"
+      ],
+      "na": [
+        "isZipError"
+      ]
+    }
+  },
+  "aliases": {}
+}

@@ -1,0 +1,460 @@
+/// - **Overlay**: builder-values — Internal path normalization, encoding, HTML escaping, and JSON conversion helpers.
+
+///|
+let hex_digits : String = "0123456789ABCDEF"
+
+///|
+fn trim_whitespace(s : String) -> String {
+  let chars = s.to_array()
+  let mut start = 0
+  let mut end = chars.length()
+  while start < end && is_ascii_space(chars[start]) {
+    start += 1
+  }
+  while end > start && is_ascii_space(chars[end - 1]) {
+    end -= 1
+  }
+  let sb = StringBuilder()
+  for i = start; i < end; i = i + 1 {
+    sb.write_char(chars[i])
+  }
+  sb.to_string()
+}
+
+///|
+fn is_ascii_space(c : Char) -> Bool {
+  c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+///|
+fn slice_str(s : String, start : Int32, end : Int32) -> String {
+  let chars = s.to_array()
+  let lo = if start < 0 { 0 } else { start }
+  let hi = if end > chars.length() { chars.length() } else { end }
+  let sb = StringBuilder()
+  for i = lo; i < hi; i = i + 1 {
+    sb.write_char(chars[i])
+  }
+  sb.to_string()
+}
+
+///|
+fn to_lower_ascii(s : String) -> String {
+  let sb = StringBuilder()
+  for c in s {
+    if c >= 'A' && c <= 'Z' {
+      sb.write_char(Int32::unsafe_to_char(c.to_int() + 32))
+    } else {
+      sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn normalize_api_path(path : String) -> String {
+  let trimmed = trim_whitespace(path)
+  if trimmed.is_empty() || trimmed == "/" {
+    return "/"
+  }
+  let with_slash = if trimmed.has_prefix("/") { trimmed } else { "/\{trimmed}" }
+  if with_slash.length() > 1 && with_slash.has_suffix("/") {
+    slice_str(with_slash, 0, with_slash.length() - 1)
+  } else {
+    with_slash
+  }
+}
+
+///|
+fn join_api_paths(prefix : String, path : String) -> String {
+  let norm_prefix = normalize_api_path(prefix)
+  let norm_path = normalize_api_path(path)
+  if norm_prefix == "/" {
+    norm_path
+  } else if norm_path == "/" {
+    norm_prefix
+  } else {
+    "\{norm_prefix}\{norm_path}"
+  }
+}
+
+///|
+fn encode_uri_segment(s : String) -> String {
+  let keep = "-_.!~*'()"
+  let hex_arr = hex_digits.to_array()
+  let sb = StringBuilder()
+  for c in s {
+    if c.is_ascii_alphabetic() || c.is_ascii_digit() || keep.contains_char(c) {
+      sb.write_char(c)
+    } else {
+      let bytes = @utf8.encode(c.to_string())
+      for b in bytes {
+        let v = b.to_int()
+        sb.write_char('%')
+        sb.write_char(hex_arr[v / 16])
+        sb.write_char(hex_arr[v % 16])
+      }
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn is_param_ident_char(c : Char) -> Bool {
+  (c >= 'a' && c <= 'z') ||
+  (c >= 'A' && c <= 'Z') ||
+  (c >= '0' && c <= '9') ||
+  c == '_'
+}
+
+///|
+fn split_param_segment(seg : String) -> (String, String)? {
+  if !seg.has_prefix(":") || seg.length() <= 1 {
+    return None
+  }
+  let chars = seg.to_array()
+  let mut end = 1
+  while end < chars.length() && is_param_ident_char(chars[end]) {
+    end += 1
+  }
+  if end <= 1 {
+    return None
+  }
+  let name = slice_str(seg, 1, end)
+  let suffix = slice_str(seg, end, chars.length())
+  Some((name, suffix))
+}
+
+///|
+fn extract_path_param_names(path : String) -> Array[String] {
+  let names : Array[String] = []
+  let norm = normalize_api_path(path)
+  if norm == "/" {
+    return names
+  }
+  for part in norm.split("/") {
+    let seg = part.to_owned()
+    if split_param_segment(seg) is Some((name, _suffix)) {
+      names.push(name)
+    }
+  }
+  names
+}
+
+///|
+fn path_to_openapi_template(path : String) -> String {
+  let norm = normalize_api_path(path)
+  if norm == "/" {
+    return "/"
+  }
+  let sb = StringBuilder()
+  for part in norm.split("/") {
+    let seg = part.to_owned()
+    if seg.is_empty() {
+      continue
+    }
+    sb.write_char('/')
+    match split_param_segment(seg) {
+      Some((name, suffix)) => {
+        sb.write_char('{')
+        sb.write_string(name)
+        sb.write_char('}')
+        sb.write_string(suffix)
+      }
+      None => sb.write_string(seg)
+    }
+  }
+  let out = sb.to_string()
+  if out.is_empty() {
+    "/"
+  } else {
+    out
+  }
+}
+
+///|
+fn route_has_param_suffixes(path : String) -> Bool {
+  let norm = normalize_api_path(path)
+  if norm == "/" {
+    return false
+  }
+  for part in norm.split("/") {
+    let seg = part.to_owned()
+    if split_param_segment(seg) is Some((_name, suffix)) && !suffix.is_empty() {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn route_router_shape(path : String) -> String {
+  let norm = normalize_api_path(path)
+  if norm == "/" {
+    return "/"
+  }
+  let sb = StringBuilder()
+  for part in norm.split("/") {
+    let seg = part.to_owned()
+    if seg.is_empty() {
+      continue
+    }
+    sb.write_char('/')
+    if seg.has_prefix(":") && seg.length() > 1 {
+      sb.write_string(":param")
+    } else {
+      sb.write_string(seg)
+    }
+  }
+  let out = sb.to_string()
+  if out.is_empty() {
+    "/"
+  } else {
+    out
+  }
+}
+
+///|
+fn normalize_router_params(
+  route_path : String,
+  raw_params : Map[String, String],
+) -> Map[String, String]? {
+  let norm = normalize_api_path(route_path)
+  if !route_has_param_suffixes(norm) {
+    return Some(raw_params)
+  }
+  let out : Map[String, String] = Map([])
+  let handled_raw : Map[String, Bool] = Map([])
+  for part in norm.split("/") {
+    let seg = part.to_owned()
+    if split_param_segment(seg) is Some((name, suffix)) && !suffix.is_empty() {
+      let raw_key = "\{name}\{suffix}"
+      handled_raw[raw_key] = true
+      match raw_params.get(raw_key) {
+        Some(raw_val) => {
+          if !raw_val.has_suffix(suffix) {
+            return None
+          }
+          let clean = slice_str(raw_val, 0, raw_val.length() - suffix.length())
+          out[name] = clean
+        }
+        None =>
+          match raw_params.get(name) {
+            Some(v) => out[name] = v
+            None => return None
+          }
+      }
+    }
+  }
+  for k, v in raw_params {
+    if !handled_raw.contains(k) && !out.contains(k) {
+      out[k] = v
+    }
+  }
+  Some(out)
+}
+
+///|
+fn json_scalar_to_string(value : @json.Json) -> String? {
+  match value {
+    String(s) => Some(s)
+    Number(n, repr~) =>
+      match repr {
+        Some(r) => Some(r)
+        None => {
+          let i = n.to_int()
+          if i.to_double() == n {
+            Some(i.to_string())
+          } else {
+            Some(n.to_string())
+          }
+        }
+      }
+    True => Some("true")
+    False => Some("false")
+    Null => None
+    _ => Some(value.stringify())
+  }
+}
+
+///|
+fn substitute_path_params(
+  path : String,
+  encoded : @json.Json,
+) -> Result[String, HttpApiDecodeError] {
+  let norm = normalize_api_path(path)
+  let param_names = extract_path_param_names(norm)
+  if param_names.is_empty() {
+    return Ok(norm)
+  }
+  let param_map : Map[String, String] = Map([])
+  match encoded {
+    Object(obj) =>
+      for k, v in obj {
+        if json_scalar_to_string(v) is Some(s) {
+          param_map[k] = s
+        }
+      }
+    other =>
+      if param_names.length() == 1 {
+        if json_scalar_to_string(other) is Some(s) {
+          param_map[param_names[0]] = s
+        }
+      }
+  }
+  let sb = StringBuilder()
+  for part in norm.split("/") {
+    let seg = part.to_owned()
+    if seg.is_empty() {
+      continue
+    }
+    sb.write_char('/')
+    match split_param_segment(seg) {
+      Some((name, suffix)) =>
+        match param_map.get(name) {
+          Some(val) => {
+            sb.write_string(encode_uri_segment(val))
+            sb.write_string(suffix)
+          }
+          None =>
+            return Err(
+              HttpApiDecodeError::new(
+                Path,
+                "missing required path parameter: \{name}",
+                issues=[
+                  @Schema.FlatIssue::{
+                    path: [@Schema.PathSegment::Key(name)],
+                    message: "missing required path parameter",
+                  },
+                ],
+              ),
+            )
+        }
+      None => sb.write_string(seg)
+    }
+  }
+  let out = sb.to_string()
+  Ok(if out.is_empty() { "/" } else { out })
+}
+
+///|
+fn json_object_to_headers(
+  value : @json.Json,
+) -> Result[@Http.Headers, @Schema.Issue] {
+  match value {
+    Object(obj) => {
+      let pairs : Array[(String, String)] = []
+      for k, v in obj {
+        if json_scalar_to_string(v) is Some(s) {
+          pairs.push((k, s))
+        }
+      }
+      Ok(@Http.Headers::from_input(pairs[:]))
+    }
+    Null => Ok(@Http.Headers::empty())
+    other =>
+      Err(
+        @Schema.Issue::InvalidType(
+          expected="object for response headers",
+          actual=Some(other),
+        ),
+      )
+  }
+}
+
+///|
+fn string_map_to_json(m : Map[String, String]) -> @json.Json {
+  let obj : Map[String, @json.Json] = Map([])
+  for k, v in m {
+    obj[k] = @json.Json::string(v)
+  }
+  @json.Json::object(obj)
+}
+
+///|
+fn url_params_to_json(params : @Http.UrlParams) -> @json.Json {
+  let record = params.to_record()
+  let obj : Map[String, @json.Json] = Map([])
+  for k, values in record {
+    if values.length() == 1 {
+      obj[k] = @json.Json::string(values[0])
+    } else if values.length() > 1 {
+      let arr : Array[@json.Json] = []
+      for v in values {
+        arr.push(@json.Json::string(v))
+      }
+      obj[k] = @json.Json::array(arr)
+    }
+  }
+  @json.Json::object(obj)
+}
+
+///|
+fn headers_to_json(headers : @Http.Headers) -> @json.Json {
+  let obj : Map[String, @json.Json] = Map([])
+  for entry in headers.to_array() {
+    let (k, v) = entry
+    obj[to_lower_ascii(k)] = @json.Json::string(v)
+  }
+  @json.Json::object(obj)
+}
+
+///|
+fn escape_html(s : String) -> String {
+  let sb = StringBuilder()
+  for c in s {
+    match c {
+      '&' => sb.write_string("&amp;")
+      '<' => sb.write_string("&lt;")
+      '>' => sb.write_string("&gt;")
+      '"' => sb.write_string("&quot;")
+      '\'' => sb.write_string("&#39;")
+      _ => sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn escape_html_json(value : @json.Json) -> String {
+  let raw = value.stringify()
+  let sb = StringBuilder()
+  for c in raw {
+    match c {
+      '<' => sb.write_string("\\u003c")
+      '>' => sb.write_string("\\u003e")
+      '&' => sb.write_string("\\u0026")
+      _ => sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn unit_api_schema() -> @Schema.Schema[Unit] {
+  @Schema.Schema::declare_(
+    decode=_j => (),
+    encode=_u => @json.Json::object(Map([])),
+    expected="empty",
+    json_schema=@json.Json::object(Map([])),
+  )
+}
+
+///|
+async fn[A, E] guarded_async(
+  location : String,
+  f : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  let out = @async.handle_cancellation(f) catch {
+    err =>
+      return @Concurrent.Outcome::Defect({
+        message: "\{location} raised: \{@debug.to_string(err)}",
+        location,
+      })
+  }
+  match out {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(UserRequested("\{location} cancelled"))
+  }
+}

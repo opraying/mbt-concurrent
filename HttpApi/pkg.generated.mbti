@@ -1,0 +1,701 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/HttpApi"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror HttpApiError {
+  BadRequest(String)
+  Unauthorized(String)
+  Forbidden(String)
+  NotFound(String)
+  MethodNotAllowed(String)
+  NotAcceptable(String)
+  RequestTimeout(String)
+  Conflict(String)
+  Gone(String)
+  PayloadTooLarge(String)
+  UnprocessableEntity(String)
+  TooManyRequests(String)
+  InternalServerError(String)
+  NotImplemented(String)
+  ServiceUnavailable(String)
+  DecodeError(HttpApiDecodeError)
+  Custom(status~ : Int32, tag~ : String, message~ : String, body~ : @json.Json?)
+}
+pub fn HttpApiError::bad_request(message? : String) -> Self
+pub fn HttpApiError::bad_request_schema() -> @Schema.Schema[Self]
+pub fn HttpApiError::conflict(message? : String) -> Self
+pub fn HttpApiError::conflict_schema() -> @Schema.Schema[Self]
+pub fn HttpApiError::decode_error(HttpApiDecodeError) -> Self
+pub fn HttpApiError::forbidden(message? : String) -> Self
+pub fn HttpApiError::forbidden_schema() -> @Schema.Schema[Self]
+pub fn HttpApiError::from_json(@json.Json) -> Self?
+pub fn HttpApiError::from_status(Int32, message? : String) -> Self
+pub fn HttpApiError::gone(message? : String) -> Self
+pub fn HttpApiError::internal_server_error(message? : String) -> Self
+pub fn HttpApiError::internal_server_error_schema() -> @Schema.Schema[Self]
+pub fn HttpApiError::message(Self) -> String
+pub fn HttpApiError::method_not_allowed(message? : String) -> Self
+pub fn HttpApiError::not_acceptable(message? : String) -> Self
+pub fn HttpApiError::not_found(message? : String) -> Self
+pub fn HttpApiError::not_found_schema() -> @Schema.Schema[Self]
+pub fn HttpApiError::not_implemented(message? : String) -> Self
+pub fn HttpApiError::payload_too_large(message? : String) -> Self
+pub fn HttpApiError::request_timeout(message? : String) -> Self
+pub fn HttpApiError::schema() -> @Schema.Schema[Self]
+pub fn HttpApiError::service_unavailable(message? : String) -> Self
+pub fn HttpApiError::service_unavailable_schema() -> @Schema.Schema[Self]
+pub fn HttpApiError::status(Self) -> Int32
+pub fn HttpApiError::status_schema(Int32, name? : String) -> @Schema.Schema[Self]
+pub fn HttpApiError::tag(Self) -> String
+pub fn HttpApiError::to_empty_response(Self) -> @Http.HttpServerResponse
+pub fn HttpApiError::to_json(Self) -> @json.Json
+pub fn HttpApiError::to_response(Self) -> @Http.HttpServerResponse
+pub fn HttpApiError::too_many_requests(message? : String) -> Self
+pub fn HttpApiError::too_many_requests_schema() -> @Schema.Schema[Self]
+pub fn HttpApiError::unauthorized(message? : String) -> Self
+pub fn HttpApiError::unauthorized_schema() -> @Schema.Schema[Self]
+pub fn HttpApiError::unprocessable_entity(message? : String) -> Self
+pub fn HttpApiError::unprocessable_entity_schema() -> @Schema.Schema[Self]
+pub impl Show for HttpApiError
+
+// Types and methods
+#derive(Eq)
+pub(all) struct ApiAnnotations {
+  title : String?
+  version : String?
+  summary : String?
+  description : String?
+  license : OpenApiLicense?
+  servers : Array[OpenApiServer]
+  additional_schemas : Map[String, @json.Json]
+}
+pub fn ApiAnnotations::empty() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ApiKeyLocation {
+  Header
+  Query
+  Cookie
+}
+pub fn ApiKeyLocation::to_string(Self) -> String
+pub impl Show for ApiKeyLocation
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BasicCredentials {
+  username : String
+  password : @Config.Redacted[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BodyEncoding {
+  Json(content_type~ : String)
+  Text(content_type~ : String)
+  Bytes(content_type~ : String)
+  FormUrlEncoded(content_type~ : String)
+  Empty
+  Problem(content_type~ : String)
+  Multipart(content_type~ : String)
+  MultipartStream(content_type~ : String)
+  StreamSse(content_type~ : String)
+  StreamUint8Array(content_type~ : String)
+  StreamNdjson(content_type~ : String)
+}
+pub fn BodyEncoding::content_type(Self) -> String?
+pub fn BodyEncoding::tag(Self) -> String
+
+pub struct ClientMiddlewareHook {
+  // private fields
+}
+pub fn ClientMiddlewareHook::apply(Self, @Http.HttpClientRequest) -> @Http.HttpClientRequest
+
+#derive(Eq)
+pub(all) struct EncodeToWithHeadersParts {
+  body : @Schema.JsonSchemaDocument
+  headers : @Schema.JsonSchemaDocument
+  body_encoding : BodyEncoding
+  status_code : Int32?
+  is_no_content : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EndpointAnnotations {
+  title : String?
+  summary : String?
+  description : String?
+  deprecated : Bool
+  operation_id : String?
+  exclude : Bool
+}
+pub fn EndpointAnnotations::empty() -> Self
+
+pub struct EndpointClient[Path, Query, Headers, Payload, Success, Err] {
+  // private fields
+}
+pub async fn[Path, Query, Headers, Payload, Success, Err] EndpointClient::call(Self[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, headers~ : Headers, payload~ : Payload, extra_headers? : @Http.Headers, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Success, HttpApiClientError[Err]] noraise
+pub async fn[Path, Query, Headers, Payload, Success, Err] EndpointClient::call_stream(Self[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, headers~ : Headers, payload~ : Payload, extra_headers? : @Http.Headers, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[@Stream.Stream[Success, HttpApiClientError[Err]], HttpApiClientError[Err]] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EndpointRedactedNames {
+  headers : Array[String]
+  params : Array[String]
+}
+
+pub(all) struct EndpointRequest[Path, Query, Headers, Payload] {
+  path : Path
+  url_params : Query
+  headers : Headers
+  payload : Payload
+  request : @Http.HttpServerRequest
+  context : @Layer.Context
+}
+
+pub struct EndpointSpec {
+  name : String
+  http_method : @Http.HttpMethod
+  path : String
+  has_path : Bool
+  has_url_params : Bool
+  has_headers : Bool
+  has_payload : Bool
+  path_schema : @Schema.JsonSchemaDocument?
+  url_params_schema : @Schema.JsonSchemaDocument?
+  headers_schema : @Schema.JsonSchemaDocument?
+  payload_specs : Array[ErasedPayloadSpec]
+  success_specs : Array[ErasedResponseSpec]
+  error_specs : Array[ErasedResponseSpec]
+  middlewares : Array[HttpApiMiddleware]
+  security_schemes : Array[HttpApiSecurity]
+  annotations : EndpointAnnotations
+  // private fields
+}
+pub fn EndpointSpec::prefix(Self, String) -> Self
+
+pub struct ErasedErrorCodec {
+  status : Int32
+  encoding : BodyEncoding
+  // private fields
+}
+pub fn ErasedErrorCodec::decode_response(Self, Bytes, @Http.Headers, options? : SlotParseOptions) -> Result[@json.Json, HttpApiDecodeError]
+pub fn ErasedErrorCodec::encode_json(Self, @json.Json) -> Result[@Http.HttpBody, @Schema.Issue]
+pub fn[E] ErasedErrorCodec::from_api_schema(HttpApiSchema[E], status~ : Int32) -> Self
+
+pub(all) struct ErasedPayloadSpec {
+  encoding : BodyEncoding
+  json_schema : @Schema.JsonSchemaDocument
+  identifier : String?
+  description : String?
+}
+pub fn[A] ErasedPayloadSpec::from_api_schema(HttpApiSchema[A]) -> Self
+
+pub(all) struct ErasedResponseSpec {
+  status : Int32
+  encoding : BodyEncoding
+  json_schema : @Schema.JsonSchemaDocument
+  identifier : String?
+  description : String?
+  is_no_content : Bool
+  headers_json_schema : @Schema.JsonSchemaDocument?
+}
+pub fn[A] ErasedResponseSpec::from_api_schema(HttpApiSchema[A], status~ : Int32, description? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GroupAnnotations {
+  title : String?
+  description : String?
+  external_docs_url : String?
+  external_docs_description : String?
+  exclude : Bool
+}
+pub fn GroupAnnotations::empty() -> Self
+
+pub struct GroupClient {
+  // private fields
+}
+pub async fn[Path, Query, Headers, Payload, Success, Err] GroupClient::call(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, headers~ : Headers, payload~ : Payload, extra_headers? : @Http.Headers, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Success, HttpApiClientError[Err]] noraise
+pub async fn[Path, Query, Headers, Payload, Success, Err] GroupClient::call_stream(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, headers~ : Headers, payload~ : Payload, extra_headers? : @Http.Headers, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[@Stream.Stream[Success, HttpApiClientError[Err]], HttpApiClientError[Err]] noraise
+
+pub struct HttpApi {
+  // private fields
+}
+pub fn HttpApi::add(Self, HttpApiGroup) -> Self
+pub fn[E] HttpApi::add_error(Self, @Schema.Schema[E], status? : Int32, description? : String) -> Self
+pub fn[E] HttpApi::add_error_schema(Self, HttpApiSchema[E], description? : String) -> Self
+pub fn HttpApi::add_error_status(Self, Int32, description? : String) -> Self
+pub fn HttpApi::add_http_api(Self, Self) -> Self
+pub fn[A] HttpApi::add_schema(Self, String, @Schema.Schema[A]) -> Self
+pub fn HttpApi::annotate(Self, title? : String, version? : String, summary? : String, description? : String, license? : OpenApiLicense, servers? : ArrayView[OpenApiServer]) -> Self
+pub fn HttpApi::annotate_all(Self, ApiAnnotations) -> Self
+pub fn HttpApi::annotations(Self) -> ApiAnnotations
+pub fn HttpApi::error_codecs(Self) -> Array[ErasedErrorCodec]
+pub fn HttpApi::error_specs(Self) -> Array[ErasedResponseSpec]
+pub fn HttpApi::find_group(Self, String) -> HttpApiGroup?
+pub fn HttpApi::get_endpoint_redacted_names(Self, String, String) -> EndpointRedactedNames
+pub fn HttpApi::get_endpoint_redacted_params(Self, String, String) -> Array[String]
+pub fn HttpApi::get_slot_parse_options(Self) -> SlotParseOptions
+pub fn HttpApi::groups(Self) -> Array[HttpApiGroup]
+pub fn HttpApi::identifier(Self) -> String
+pub fn HttpApi::make(String) -> Self
+pub fn HttpApi::middleware(Self, HttpApiMiddleware) -> Self
+pub fn HttpApi::middlewares(Self) -> Array[HttpApiMiddleware]
+pub fn HttpApi::prefix(Self, String) -> Self
+pub fn HttpApi::reflect(Self, on_group? : (HttpApiGroup) -> Unit, on_endpoint? : (HttpApiGroup, EndpointSpec, Array[HttpApiMiddleware]) -> Unit) -> Unit
+pub fn HttpApi::security(Self, HttpApiSecurity) -> Self
+pub fn HttpApi::security_schemes(Self) -> Array[HttpApiSecurity]
+pub fn HttpApi::tag() -> @Layer.ServiceTag[Self]
+pub fn HttpApi::with_parse_options(Self, SlotParseOptions) -> Self
+
+pub struct HttpApiBuilder {
+  // private fields
+}
+pub fn HttpApiBuilder::add_group(Self, HttpApiGroupBuilder) -> Self
+pub fn HttpApiBuilder::api(Self) -> HttpApi
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiBuilder::endpoint(HttpApi, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[Success, Err], context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]
+pub fn HttpApiBuilder::group(Self, String, (HttpApiGroupBuilder) -> HttpApiGroupBuilder) -> Self
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiBuilder::handle(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[Success, Err], group_id? : String) -> Self
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiBuilder::handle_payload_stream(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, @Stream.Stream[Payload, HttpApiDecodeError]]) -> @Concurrent.Outcome[Success, Err], group_id? : String) -> Self
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiBuilder::handle_raw(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[@Http.HttpServerResponse, Err], group_id? : String) -> Self
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiBuilder::handle_stream(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[@Stream.Stream[Success, Err], Err], group_id? : String) -> Self
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiBuilder::handler(HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[Success, Err]) -> async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiBuilder::handler_to_route(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[Success, Err], group_id? : String) -> @Http.HttpRouter
+pub fn[E] HttpApiBuilder::layer(Self) -> @Layer.Layer[E]
+pub fn HttpApiBuilder::make(HttpApi, context? : @Layer.Context) -> Self
+pub fn HttpApiBuilder::middleware(Self, HttpApiMiddleware) -> Self
+pub fn HttpApiBuilder::mount_router(Self, @Http.HttpRouter) -> Self
+pub fn HttpApiBuilder::security_decode(HttpApiSecurity, @Http.HttpServerRequest) -> SecurityCredential?
+pub fn HttpApiBuilder::security_set_cookie(HttpApiSecurity, @Http.HttpServerResponse, @Config.Redacted[String], options? : @Http.CookieOptions) -> @Http.HttpServerResponse raise @Http.CookiesError
+pub async fn HttpApiBuilder::serve(Self, @Http.HttpServer, @Async.AsyncScope, middleware? : @Http.HttpMiddleware) -> @Concurrent.Outcome[Unit, @Http.HttpServerError] noraise
+pub fn HttpApiBuilder::to_router(Self) -> @Http.HttpRouter
+pub fn HttpApiBuilder::use_http_middleware(Self, @Http.HttpMiddleware) -> Self
+pub fn HttpApiBuilder::with_context(Self, @Layer.Context) -> Self
+pub fn HttpApiBuilder::with_decode_error_handler(Self, (HttpApiDecodeError) -> @Http.HttpServerResponse) -> Self
+pub fn HttpApiBuilder::with_scalar(Self, path? : String, openapi_path? : String, config? : ScalarConfig) -> Self
+pub fn HttpApiBuilder::with_swagger(Self, path? : String, openapi_path? : String) -> Self
+
+pub struct HttpApiClient {
+  // private fields
+}
+pub fn HttpApiClient::base_url(Self) -> String
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::build_request(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, headers~ : Headers, payload~ : Payload, extra_headers? : @Http.Headers, group_id? : String) -> Result[@Http.HttpClientRequest, HttpApiDecodeError]
+pub async fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::call(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, headers~ : Headers, payload~ : Payload, extra_headers? : @Http.Headers, group_id? : String, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Success, HttpApiClientError[Err]] noraise
+pub async fn[Success, Err] HttpApiClient::call_empty(Self, HttpApiEndpoint[Unit, Unit, Unit, Unit, Success, Err], extra_headers? : @Http.Headers, group_id? : String, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Success, HttpApiClientError[Err]] noraise
+pub async fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::call_stream(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, headers~ : Headers, payload~ : Payload, extra_headers? : @Http.Headers, group_id? : String, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[@Stream.Stream[Success, HttpApiClientError[Err]], HttpApiClientError[Err]] noraise
+pub async fn[Success, Err] HttpApiClient::call_stream_empty(Self, HttpApiEndpoint[Unit, Unit, Unit, Unit, Success, Err], extra_headers? : @Http.Headers, group_id? : String, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[@Stream.Stream[Success, HttpApiClientError[Err]], HttpApiClientError[Err]] noraise
+pub async fn[Path, Success, Err] HttpApiClient::call_with_path(Self, HttpApiEndpoint[Path, Unit, Unit, Unit, Success, Err], Path, extra_headers? : @Http.Headers, group_id? : String, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Success, HttpApiClientError[Err]] noraise
+pub async fn[Payload, Success, Err] HttpApiClient::call_with_payload(Self, HttpApiEndpoint[Unit, Unit, Unit, Payload, Success, Err], Payload, extra_headers? : @Http.Headers, group_id? : String, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Success, HttpApiClientError[Err]] noraise
+pub async fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::call_with_payload_stream(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, headers~ : Headers, payload_stream~ : @Stream.Stream[Payload, HttpApiDecodeError], extra_headers? : @Http.Headers, group_id? : String, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Success, HttpApiClientError[Err]] noraise
+pub async fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::decode_response(HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], @Http.HttpClientResponse) -> @Concurrent.Outcome[Success, HttpApiClientError[Err]] noraise
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::decode_response_headers(HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], @Http.HttpClientResponse, options? : SlotParseOptions) -> Result[Map[String, String], HttpApiDecodeError]
+pub async fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::decode_stream_response(HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], @Http.HttpClientResponse) -> @Concurrent.Outcome[@Stream.Stream[Success, HttpApiClientError[Err]], HttpApiClientError[Err]] noraise
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::endpoint(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], group_id? : String) -> EndpointClient[Path, Query, Headers, Payload, Success, Err]
+pub fn HttpApiClient::group(Self, String) -> GroupClient
+pub fn HttpApiClient::http_client(Self) -> @Http.HttpClient
+#alias(make_client)
+#alias(make_with)
+pub fn HttpApiClient::make(HttpApi, @Http.HttpClient, base_url? : String) -> Self
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::url_builder(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, group_id? : String) -> Result[String, HttpApiDecodeError]
+pub fn HttpApiClient::with_api_key(Self, HttpApiSecurity, String) -> Self
+pub fn HttpApiClient::with_basic_auth(Self, String, String) -> Self
+pub fn HttpApiClient::with_bearer_token(Self, String) -> Self
+pub fn HttpApiClient::with_request_transform(Self, (@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> Self
+pub fn HttpApiClient::with_security(Self, HttpApiSecurity, SecurityCredential) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HttpApiClientError[Err] {
+  ApiError(status~ : Int32, error~ : Err)
+  DecodeError(status~ : Int32, error~ : HttpApiDecodeError)
+  EncodeError(HttpApiDecodeError)
+  TransportError(@Http.HttpClientError)
+  UnexpectedStatus(status~ : Int32, body~ : String)
+}
+pub fn[Err : @debug.Debug] HttpApiClientError::message(Self[Err]) -> String
+pub fn[Err] HttpApiClientError::status(Self[Err]) -> Int32?
+pub impl[Err : @debug.Debug] Show for HttpApiClientError[Err]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HttpApiDecodeError {
+  location : HttpApiDecodeLocation
+  message : String
+  issues : Array[@Schema.FlatIssue]
+}
+pub fn HttpApiDecodeError::from_issue(HttpApiDecodeLocation, @Schema.Issue) -> Self
+pub fn HttpApiDecodeError::from_json(@json.Json) -> Self?
+pub fn HttpApiDecodeError::new(HttpApiDecodeLocation, String, issues? : ArrayView[@Schema.FlatIssue]) -> Self
+pub fn HttpApiDecodeError::schema() -> @Schema.Schema[Self]
+pub fn HttpApiDecodeError::status(Self) -> Int32
+pub fn HttpApiDecodeError::to_json(Self) -> @json.Json
+pub fn HttpApiDecodeError::to_response(Self) -> @Http.HttpServerResponse
+pub impl Show for HttpApiDecodeError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HttpApiDecodeLocation {
+  Path
+  Query
+  Headers
+  Payload
+  Body
+  ResponseHeaders
+}
+pub fn HttpApiDecodeLocation::from_string(String) -> Self?
+pub fn HttpApiDecodeLocation::to_string(Self) -> String
+pub impl Show for HttpApiDecodeLocation
+
+pub struct HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err] {
+  // private fields
+}
+pub fn[Path, Query, Headers, Payload, Success, Err, NewErr] HttpApiEndpoint::add_error(Self[Path, Query, Headers, Payload, Success, Err], @Schema.Schema[NewErr], status? : Int32, status_of? : (NewErr) -> Int32, description? : String) -> Self[Path, Query, Headers, Payload, Success, NewErr]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::add_error_for_status(Self[Path, Query, Headers, Payload, Success, Err], @Schema.Schema[Err], status? : Int32, status_of? : (Err) -> Int32, description? : String) -> Self[Path, Query, Headers, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err, NewErr] HttpApiEndpoint::add_error_schema(Self[Path, Query, Headers, Payload, Success, Err], HttpApiSchema[NewErr], status_of? : (NewErr) -> Int32, description? : String) -> Self[Path, Query, Headers, Payload, Success, NewErr]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::add_error_schema_for_status(Self[Path, Query, Headers, Payload, Success, Err], HttpApiSchema[Err], status_of? : (Err) -> Int32, description? : String) -> Self[Path, Query, Headers, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::add_error_status(Self[Path, Query, Headers, Payload, Success, Err], Int32, description? : String) -> Self[Path, Query, Headers, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err, NewSuccess] HttpApiEndpoint::add_success(Self[Path, Query, Headers, Payload, Success, Err], @Schema.Schema[NewSuccess], status? : Int32, content_type? : String, description? : String) -> Self[Path, Query, Headers, Payload, NewSuccess, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err, NewSuccess] HttpApiEndpoint::add_success_schema(Self[Path, Query, Headers, Payload, Success, Err], HttpApiSchema[NewSuccess], description? : String) -> Self[Path, Query, Headers, Payload, NewSuccess, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::annotate(Self[Path, Query, Headers, Payload, Success, Err], title? : String, summary? : String, description? : String, deprecated? : Bool, operation_id? : String, exclude? : Bool) -> Self[Path, Query, Headers, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::annotations(Self[Path, Query, Headers, Payload, Success, Err]) -> EndpointAnnotations
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::decode_payload_stream(Self[Path, Query, Headers, Payload, Success, Err], @Http.HttpServerRequest, options? : SlotParseOptions) -> @Stream.Stream[Payload, HttpApiDecodeError]
+#alias(delete)
+pub fn HttpApiEndpoint::del(String, String) -> Self[Unit, Unit, Unit, Unit, Unit, HttpApiError]
+pub fn HttpApiEndpoint::get(String, String) -> Self[Unit, Unit, Unit, Unit, Unit, HttpApiError]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::get_error_schemas(Self[Path, Query, Headers, Payload, Success, Err]) -> Array[ErasedResponseSpec]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::get_parse_options(Self[Path, Query, Headers, Payload, Success, Err]) -> SlotParseOptions?
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::get_payload_schemas(Self[Path, Query, Headers, Payload, Success, Err]) -> Array[ErasedPayloadSpec]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::get_success_schemas(Self[Path, Query, Headers, Payload, Success, Err]) -> Array[ErasedResponseSpec]
+pub fn HttpApiEndpoint::head(String, String) -> Self[Unit, Unit, Unit, Unit, Unit, HttpApiError]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::http_method(Self[Path, Query, Headers, Payload, Success, Err]) -> @Http.HttpMethod
+pub fn HttpApiEndpoint::make(String, @Http.HttpMethod, String) -> Self[Unit, Unit, Unit, Unit, Unit, HttpApiError]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::middleware(Self[Path, Query, Headers, Payload, Success, Err], HttpApiMiddleware) -> Self[Path, Query, Headers, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::middlewares(Self[Path, Query, Headers, Payload, Success, Err]) -> Array[HttpApiMiddleware]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::name(Self[Path, Query, Headers, Payload, Success, Err]) -> String
+pub fn HttpApiEndpoint::options(String, String) -> Self[Unit, Unit, Unit, Unit, Unit, HttpApiError]
+pub fn HttpApiEndpoint::patch(String, String) -> Self[Unit, Unit, Unit, Unit, Unit, HttpApiError]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::path(Self[Path, Query, Headers, Payload, Success, Err]) -> String
+pub fn HttpApiEndpoint::post(String, String) -> Self[Unit, Unit, Unit, Unit, Unit, HttpApiError]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::prefix(Self[Path, Query, Headers, Payload, Success, Err], String) -> Self[Path, Query, Headers, Payload, Success, Err]
+pub fn HttpApiEndpoint::put(String, String) -> Self[Unit, Unit, Unit, Unit, Unit, HttpApiError]
+pub fn HttpApiEndpoint::query(String, String) -> Self[Unit, Unit, Unit, Unit, Unit, HttpApiError]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::security(Self[Path, Query, Headers, Payload, Success, Err], HttpApiSecurity, verify? : async (SecurityCredential, @Http.HttpServerRequest) -> @Concurrent.Outcome[@Layer.Context, HttpApiError], optional? : Bool) -> Self[Path, Query, Headers, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::security_schemes(Self[Path, Query, Headers, Payload, Success, Err]) -> Array[HttpApiSecurity]
+pub fn[Path, Query, Headers, Payload, Success, Err, NewHeaders] HttpApiEndpoint::set_headers(Self[Path, Query, Headers, Payload, Success, Err], @Schema.Schema[NewHeaders]) -> Self[Path, Query, NewHeaders, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err, NewPath] HttpApiEndpoint::set_path(Self[Path, Query, Headers, Payload, Success, Err], @Schema.Schema[NewPath]) -> Self[NewPath, Query, Headers, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err, NewPayload] HttpApiEndpoint::set_payload(Self[Path, Query, Headers, Payload, Success, Err], @Schema.Schema[NewPayload], content_type? : String) -> Self[Path, Query, Headers, NewPayload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err, NewPayload] HttpApiEndpoint::set_payload_schema(Self[Path, Query, Headers, Payload, Success, Err], HttpApiSchema[NewPayload]) -> Self[Path, Query, Headers, NewPayload, Success, Err]
+#alias(set_query)
+pub fn[Path, Query, Headers, Payload, Success, Err, NewQuery] HttpApiEndpoint::set_url_params(Self[Path, Query, Headers, Payload, Success, Err], @Schema.Schema[NewQuery]) -> Self[Path, NewQuery, Headers, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::to_spec(Self[Path, Query, Headers, Payload, Success, Err]) -> EndpointSpec
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::with_parse_options(Self[Path, Query, Headers, Payload, Success, Err], SlotParseOptions) -> Self[Path, Query, Headers, Payload, Success, Err]
+
+pub struct HttpApiGroup {
+  // private fields
+}
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiGroup::add(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err]) -> Self
+pub fn[E] HttpApiGroup::add_error(Self, @Schema.Schema[E], status? : Int32, description? : String) -> Self
+pub fn[E] HttpApiGroup::add_error_schema(Self, HttpApiSchema[E], description? : String) -> Self
+pub fn HttpApiGroup::add_error_status(Self, Int32, description? : String) -> Self
+pub fn HttpApiGroup::add_spec(Self, EndpointSpec) -> Self
+pub fn HttpApiGroup::annotate(Self, title? : String, description? : String, external_docs_url? : String, external_docs_description? : String, exclude? : Bool) -> Self
+pub fn HttpApiGroup::annotations(Self) -> GroupAnnotations
+pub fn HttpApiGroup::endpoints(Self) -> Array[EndpointSpec]
+pub fn HttpApiGroup::error_codecs(Self) -> Array[ErasedErrorCodec]
+pub fn HttpApiGroup::error_specs(Self) -> Array[ErasedResponseSpec]
+pub fn HttpApiGroup::find_endpoint(Self, String) -> EndpointSpec?
+pub fn HttpApiGroup::get_parse_options(Self) -> SlotParseOptions?
+pub fn HttpApiGroup::identifier(Self) -> String
+pub fn HttpApiGroup::is_top_level(Self) -> Bool
+pub fn HttpApiGroup::make(String, top_level? : Bool) -> Self
+pub fn HttpApiGroup::middleware(Self, HttpApiMiddleware) -> Self
+pub fn HttpApiGroup::middlewares(Self) -> Array[HttpApiMiddleware]
+pub fn HttpApiGroup::prefix(Self, String) -> Self
+pub fn HttpApiGroup::security(Self, HttpApiSecurity) -> Self
+pub fn HttpApiGroup::security_schemes(Self) -> Array[HttpApiSecurity]
+pub fn HttpApiGroup::with_parse_options(Self, SlotParseOptions) -> Self
+
+pub struct HttpApiGroupBuilder {
+  // private fields
+}
+pub fn HttpApiGroupBuilder::group_id(Self) -> String
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiGroupBuilder::handle(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[Success, Err]) -> Self
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiGroupBuilder::handle_payload_stream(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, @Stream.Stream[Payload, HttpApiDecodeError]]) -> @Concurrent.Outcome[Success, Err]) -> Self
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiGroupBuilder::handle_raw(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[@Http.HttpServerResponse, Err]) -> Self
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiGroupBuilder::handle_stream(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], async (EndpointRequest[Path, Query, Headers, Payload]) -> @Concurrent.Outcome[@Stream.Stream[Success, Err], Err]) -> Self
+pub fn HttpApiGroupBuilder::make(String) -> Self
+pub fn HttpApiGroupBuilder::middleware(Self, HttpApiMiddleware) -> Self
+
+pub struct HttpApiMiddleware {
+  // private fields
+}
+pub fn HttpApiMiddleware::after(String, async (@Http.HttpServerRequest, @Http.HttpServerResponse) -> @Http.HttpServerResponse) -> Self
+pub fn HttpApiMiddleware::apply(Self, async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]) -> async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]
+pub fn HttpApiMiddleware::apply_client(Self, @Http.HttpClientRequest) -> @Http.HttpClientRequest
+pub fn HttpApiMiddleware::before(String, async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[(@Http.HttpServerRequest, @Layer.Context), @Http.HttpServerResponse]) -> Self
+pub fn HttpApiMiddleware::client_middleware_tag() -> @Layer.ServiceTag[ClientMiddlewareHook]
+pub fn HttpApiMiddleware::compose(Self, Self) -> Self
+pub fn HttpApiMiddleware::error_specs(Self) -> Array[ErasedResponseSpec]
+pub fn HttpApiMiddleware::from_http(String, @Http.HttpMiddleware) -> Self
+pub fn HttpApiMiddleware::is_optional(Self) -> Bool
+pub fn HttpApiMiddleware::is_security(Self) -> Bool
+pub fn[E] HttpApiMiddleware::layer_client((@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> @Layer.Layer[E]
+pub fn[E] HttpApiMiddleware::layer_problem_details() -> @Layer.Layer[E]
+pub fn[E] HttpApiMiddleware::layer_schema_error_transform((HttpApiDecodeError) -> @Http.HttpServerResponse) -> @Layer.Layer[E]
+pub fn HttpApiMiddleware::make(String, (async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]) -> async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError], client? : (@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> Self
+pub fn HttpApiMiddleware::name(Self) -> String
+pub fn HttpApiMiddleware::schema_error_transform_tag() -> @Layer.ServiceTag[SchemaErrorTransform]
+pub fn HttpApiMiddleware::schemes(Self) -> Array[HttpApiSecurity]
+pub fn HttpApiMiddleware::security(String, ArrayView[HttpApiSecurity], async (SecurityCredential, @Http.HttpServerRequest) -> @Concurrent.Outcome[@Layer.Context, HttpApiError], optional? : Bool) -> Self
+pub fn[A] HttpApiMiddleware::security_tag(String, HttpApiSecurity, @Layer.ServiceTag[A], async (SecurityCredential, @Http.HttpServerRequest) -> @Concurrent.Outcome[A, HttpApiError], optional? : Bool) -> Self
+pub fn HttpApiMiddleware::with_client(Self, (@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> Self
+pub fn[E] HttpApiMiddleware::with_error(Self, Int32, @Schema.Schema[E], description? : String) -> Self
+
+pub struct HttpApiParam[A] {
+  name : String
+  schema : @Schema.Schema[A]
+  description : String?
+}
+pub fn[A] HttpApiParam::decode(Self[A], String) -> Result[A, @Schema.Issue]
+pub fn[A] HttpApiParam::encode(Self[A], A) -> Result[String, @Schema.Issue]
+pub fn[A] HttpApiParam::to_object_schema(Self[A]) -> @Schema.Schema[A]
+
+pub(all) struct HttpApiScalar {
+}
+pub fn HttpApiScalar::html(HttpApi, config? : ScalarConfig, cdn_version? : String, openapi_path? : String) -> String
+pub fn[E] HttpApiScalar::layer(HttpApi, path? : String, openapi_path? : String, config? : ScalarConfig) -> @Layer.Layer[E]
+pub fn[E] HttpApiScalar::layer_cdn(HttpApi, path? : String, openapi_path? : String, config? : ScalarConfig, version? : String) -> @Layer.Layer[E]
+pub fn HttpApiScalar::make_router(HttpApi, path? : String, openapi_path? : String, config? : ScalarConfig, cdn_version? : String) -> @Http.HttpRouter
+
+pub struct HttpApiSchema[A] {
+  // private fields
+}
+pub fn HttpApiSchema::accepted() -> Self[Unit]
+pub fn[A] HttpApiSchema::annotate(Self[A], description? : String) -> Self[A]
+#alias(as_uint8_array)
+pub fn HttpApiSchema::as_bytes(content_type? : String, status? : Int32) -> Self[Bytes]
+#alias(empty)
+pub fn HttpApiSchema::as_empty(status? : Int32) -> Self[Unit]
+pub fn[A] HttpApiSchema::as_form_url_encoded(@Schema.Schema[A], content_type? : String, status? : Int32) -> Self[A]
+pub fn[A] HttpApiSchema::as_json(@Schema.Schema[A], content_type? : String, status? : Int32) -> Self[A]
+pub fn[A] HttpApiSchema::as_multipart(@Schema.Schema[A], content_type? : String, status? : Int32) -> Self[A]
+pub fn HttpApiSchema::as_multipart_form_data(content_type? : String, status? : Int32) -> Self[@Http.FormData]
+pub fn[A] HttpApiSchema::as_multipart_stream(@Schema.Schema[A], content_type? : String, status? : Int32) -> Self[A]
+pub fn[A] HttpApiSchema::as_no_content(@Schema.Schema[A], decode~ : () -> A, status? : Int32) -> Self[A]
+pub fn[A] HttpApiSchema::as_problem(@Schema.Schema[A], status? : Int32, content_type? : String) -> Self[A]
+pub fn[A] HttpApiSchema::as_stream_ndjson(@Schema.Schema[A], content_type? : String, status? : Int32) -> Self[A]
+pub fn[A] HttpApiSchema::as_stream_sse(@Schema.Schema[A], content_type? : String, status? : Int32) -> Self[A]
+pub fn HttpApiSchema::as_stream_uint8_array(content_type? : String, status? : Int32) -> Self[Bytes]
+pub fn HttpApiSchema::as_text(schema? : @Schema.Schema[String], content_type? : String, status? : Int32) -> Self[String]
+pub fn[A] HttpApiSchema::as_text_with(@Schema.Schema[A], encode~ : (A) -> String, decode~ : (String) -> Result[A, @Schema.Issue], content_type? : String, status? : Int32) -> Self[A]
+pub fn HttpApiSchema::created() -> Self[Unit]
+pub fn[A] HttpApiSchema::decode_body(Self[A], Bytes) -> Result[A, @Schema.Issue]
+pub fn[A] HttpApiSchema::decode_body_with_options(Self[A], Bytes, content_type? : String, options? : SlotParseOptions) -> Result[A, @Schema.Issue]
+pub fn[E] HttpApiSchema::decode_bytes_stream(@Stream.Stream[Bytes, @Http.HttpClientError]) -> @Stream.Stream[Bytes, HttpApiClientError[E]]
+pub fn[A, E] HttpApiSchema::decode_ndjson_stream(Self[A], @Stream.Stream[Bytes, @Http.HttpClientError], options? : SlotParseOptions) -> @Stream.Stream[A, HttpApiClientError[E]]
+pub fn[A] HttpApiSchema::decode_response_parts(Self[A], Bytes, @Http.Headers, options? : SlotParseOptions) -> Result[A, HttpApiDecodeError]
+pub fn[A, E] HttpApiSchema::decode_sse_stream(Self[A], @Stream.Stream[Bytes, @Http.HttpClientError], error_schema? : @Schema.Schema[E], options? : SlotParseOptions) -> @Stream.Stream[A, HttpApiClientError[E]]
+pub fn[A] HttpApiSchema::description(Self[A]) -> String?
+pub fn[A] HttpApiSchema::encode_body(Self[A], A) -> Result[@Http.HttpBody, @Schema.Issue]
+pub fn[E] HttpApiSchema::encode_bytes_stream(@Stream.Stream[Bytes, E]) -> @Stream.Stream[Bytes, @Http.HttpBodyError]
+pub fn[A, E] HttpApiSchema::encode_ndjson_stream(Self[A], @Stream.Stream[A, E]) -> @Stream.Stream[Bytes, @Http.HttpBodyError]
+pub fn[A] HttpApiSchema::encode_response_headers(Self[A], A) -> Result[@Http.Headers, @Schema.Issue]
+pub fn[A] HttpApiSchema::encode_sse_event(Self[A], A, event? : String, id? : String) -> Result[String, @Schema.Issue]
+pub fn[E] HttpApiSchema::encode_sse_failure(@Schema.Schema[E], E) -> Result[String, @Schema.Issue]
+pub fn[A, E] HttpApiSchema::encode_sse_stream(Self[A], @Stream.Stream[A, E], error_schema? : @Schema.Schema[E]) -> @Stream.Stream[Bytes, @Http.HttpBodyError]
+pub fn[A, B, H] HttpApiSchema::encode_to_with_headers(body~ : Self[B], headers~ : @Schema.Schema[H], decode~ : (WithHeaders[B, H]) -> A, encode~ : (A) -> WithHeaders[B, H], description? : String, identifier? : String) -> Self[A]
+pub fn[A] HttpApiSchema::get_encode_to_with_headers_parts(Self[A]) -> EncodeToWithHeadersParts?
+pub fn[A] HttpApiSchema::get_payload_encoding(Self[A]) -> BodyEncoding
+#alias(get_response_encoding_schema)
+pub fn[A] HttpApiSchema::get_response_encoding(Self[A]) -> BodyEncoding
+#alias(get_status_error_schema)
+pub fn[A] HttpApiSchema::get_status_error(Self[A]) -> Int32
+#alias(get_status_success_schema)
+pub fn[A] HttpApiSchema::get_status_success(Self[A]) -> Int32
+#alias(get_with_headers_annotation)
+pub fn[A] HttpApiSchema::headers_schema(Self[A]) -> @Schema.Schema[Map[String, String]]?
+pub fn[A] HttpApiSchema::is_no_content(Self[A]) -> Bool
+pub fn[A] HttpApiSchema::is_stream_ndjson(Self[A]) -> Bool
+pub fn[A] HttpApiSchema::is_stream_schema(Self[A]) -> Bool
+pub fn[A] HttpApiSchema::is_stream_sse(Self[A]) -> Bool
+pub fn[A] HttpApiSchema::is_stream_uint8_array(Self[A]) -> Bool
+pub fn[A] HttpApiSchema::is_upgrade(Self[A]) -> Bool
+pub fn[A] HttpApiSchema::is_with_headers(Self[A]) -> Bool
+pub fn HttpApiSchema::is_with_headers_value(@json.Json) -> Bool
+pub fn HttpApiSchema::no_content() -> Self[Unit]
+pub fn[A] HttpApiSchema::param(String, @Schema.Schema[A], description? : String) -> HttpApiParam[A]
+pub fn HttpApiSchema::rebuild_upgrade(String, headers? : @Schema.Schema[Map[String, String]]) -> Self[Unit]
+pub fn[A, B, H] HttpApiSchema::rebuild_with_headers(Self[A], Self[B], @Schema.Schema[H]) -> Self[WithHeaders[B, H]]
+pub fn[A] HttpApiSchema::schema(Self[A]) -> @Schema.Schema[A]
+pub fn[A] HttpApiSchema::status(Self[A], Int32) -> Self[A]
+pub fn[A] HttpApiSchema::status_schema(@Schema.Schema[A], Int32) -> Self[A]
+pub fn HttpApiSchema::stream_failure_event() -> String
+pub fn[A] HttpApiSchema::to_json_schema_document(Self[A]) -> @Schema.JsonSchemaDocument
+pub fn[A] HttpApiSchema::upgrade_protocol(Self[A]) -> String?
+pub fn[A] HttpApiSchema::with_headers(Self[A], @Schema.Schema[Map[String, String]]) -> Self[A]
+pub fn[A, H] HttpApiSchema::with_headers_value(A, H) -> WithHeaders[A, H]
+pub fn[A, H] HttpApiSchema::with_typed_headers(Self[A], @Schema.Schema[H]) -> Self[WithHeaders[A, H]]
+
+#derive(Eq, @debug.Debug)
+pub struct HttpApiSecurity {
+  // private fields
+}
+pub fn HttpApiSecurity::annotate(Self, description? : String, bearer_format? : String, name? : String) -> Self
+pub fn HttpApiSecurity::annotate_merge(Self, SecurityAnnotations) -> Self
+pub fn HttpApiSecurity::annotations(Self) -> SecurityAnnotations
+pub fn HttpApiSecurity::api_key(key~ : String, location? : ApiKeyLocation, name? : String, description? : String) -> Self
+pub fn HttpApiSecurity::basic(name? : String, description? : String) -> Self
+pub fn HttpApiSecurity::bearer(name? : String, description? : String, bearer_format? : String) -> Self
+pub fn HttpApiSecurity::cookie(key~ : String, name? : String, description? : String) -> Self
+pub fn HttpApiSecurity::decode_security(Self, @Http.HttpServerRequest) -> SecurityCredential?
+pub fn HttpApiSecurity::encode_security(Self, @Http.HttpClientRequest, SecurityCredential) -> @Http.HttpClientRequest
+pub fn HttpApiSecurity::http(scheme~ : String, name? : String, description? : String, bearer_format? : String) -> Self
+pub fn HttpApiSecurity::kind(Self) -> SecurityKind
+pub fn HttpApiSecurity::name(Self) -> String
+pub fn HttpApiSecurity::redacted_header_names(Self) -> Array[String]
+pub fn HttpApiSecurity::redacted_query_names(Self) -> Array[String]
+pub fn HttpApiSecurity::set_cookie_response(Self, @Http.HttpServerResponse, @Config.Redacted[String], options? : @Http.CookieOptions) -> @Http.HttpServerResponse raise @Http.CookiesError
+pub fn HttpApiSecurity::to_openapi_scheme(Self) -> @json.Json
+
+pub(all) struct HttpApiSwagger {
+}
+pub fn HttpApiSwagger::html(HttpApi, openapi_path? : String, title? : String) -> String
+pub fn[E] HttpApiSwagger::layer(HttpApi, path? : String, openapi_path? : String) -> @Layer.Layer[E]
+pub fn HttpApiSwagger::make_router(HttpApi, path? : String, openapi_path? : String) -> @Http.HttpRouter
+
+pub(all) struct HttpApiTest {
+}
+pub fn HttpApiTest::from_router(HttpApi, @Http.HttpRouter, base_url? : String) -> HttpApiClient
+pub fn HttpApiTest::groups(HttpApi, ArrayView[HttpApiGroupBuilder], context? : @Layer.Context, base_url? : String) -> HttpApiClient
+pub fn HttpApiTest::make(HttpApiBuilder, base_url? : String) -> HttpApiClient
+
+pub(all) struct OpenApi {
+}
+pub fn OpenApi::annotations(title? : String, version? : String, summary? : String, description? : String, license? : OpenApiLicense, servers? : ArrayView[OpenApiServer]) -> ApiAnnotations
+pub fn OpenApi::from_api(HttpApi, title? : String, version? : String, description? : String) -> OpenApiSpec
+pub fn OpenApi::from_api_json(HttpApi, title? : String, version? : String, description? : String) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenApiLicense {
+  name : String
+  url : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OpenApiServer {
+  url : String
+  description : String?
+}
+
+#derive(Eq)
+pub(all) struct OpenApiSpec {
+  openapi : String
+  json : @json.Json
+}
+pub fn OpenApiSpec::to_json(Self) -> @json.Json
+pub fn OpenApiSpec::to_json_string(Self, indent? : Int32) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ProblemDetails {
+  problem_type : String
+  status : Int32
+  title : String
+  detail : String?
+  instance : String?
+  errors : Array[@Schema.FlatIssue]
+}
+pub fn ProblemDetails::from_decode_error(HttpApiDecodeError) -> Self
+pub fn ProblemDetails::new(status~ : Int32, title~ : String, problem_type? : String, detail? : String, instance? : String, errors? : ArrayView[@Schema.FlatIssue]) -> Self
+pub fn ProblemDetails::schema() -> @Schema.Schema[Self]
+pub fn ProblemDetails::to_json(Self) -> @json.Json
+pub fn ProblemDetails::to_response(Self) -> @Http.HttpServerResponse
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScalarConfig {
+  theme : ScalarTheme?
+  layout : String?
+  dark_mode : Bool?
+  show_sidebar : Bool?
+  hide_models : Bool?
+  hide_search : Bool?
+  default_open_all_tags : Bool?
+  show_operation_id : Bool?
+  custom_css : String?
+}
+pub fn ScalarConfig::new(theme? : ScalarTheme, layout? : String, dark_mode? : Bool, show_sidebar? : Bool, hide_models? : Bool, hide_search? : Bool, default_open_all_tags? : Bool, show_operation_id? : Bool, custom_css? : String) -> Self
+pub fn ScalarConfig::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScalarTheme {
+  Default
+  Alternate
+  Moon
+  Purple
+  Solarized
+  BluePlanet
+  Saturn
+  Kepler
+  Mars
+  DeepSpace
+  Laserwave
+  None_
+}
+pub fn ScalarTheme::to_string(Self) -> String
+pub impl Show for ScalarTheme
+
+pub struct SchemaErrorTransform {
+  // private fields
+}
+pub fn SchemaErrorTransform::apply(Self, HttpApiDecodeError) -> @Http.HttpServerResponse
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SecurityAnnotations {
+  description : String?
+  bearer_format : String?
+  name : String?
+}
+pub fn SecurityAnnotations::empty() -> Self
+pub fn SecurityAnnotations::new(description? : String, bearer_format? : String, name? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SecurityCredential {
+  Token(@Config.Redacted[String])
+  Basic(BasicCredentials)
+}
+pub fn SecurityCredential::as_basic(Self) -> BasicCredentials?
+pub fn SecurityCredential::as_token(Self) -> @Config.Redacted[String]?
+pub fn SecurityCredential::basic(String, String) -> Self
+pub fn SecurityCredential::token(String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SecurityKind {
+  Http(scheme~ : String)
+  ApiKey(key~ : String, location~ : ApiKeyLocation)
+  Basic
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SlotParseOptions {
+  errors : @Schema.Errors
+  on_excess_property : @Schema.OnExcessProperty
+}
+pub fn SlotParseOptions::default() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WithHeaders[A, H] {
+  body : A
+  headers : H
+}
+
+// Type aliases
+pub type ApiHandler = async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]
+
+// Traits

@@ -104,14 +104,26 @@ pub fn[N : Eq + Hash] HashRing::add(
 }
 
 ///|
-/// Add a physical node with the given positive `weight` (clamped to `>= 1`) and virtual-node `label`.
-/// Re-adding an existing node updates its label and weight cleanly.
-pub fn[N : Eq + Hash] HashRing::add_weighted(
+fn hash_ring_sort(ring : Array[(UInt64, Int32)]) -> Unit {
+  ring.sort_by((a, b) => {
+    let c = a.0.compare(b.0)
+    if c != 0 {
+      c
+    } else {
+      a.1.compare(b.1)
+    }
+  })
+}
+
+///|
+/// Register or update one node without re-sorting; returns `true` when an existing
+/// node changed and the whole ring must be rebuilt.
+fn[N : Eq + Hash] HashRing::put_unsorted(
   self : HashRing[N],
   node : N,
-  label~ : String,
-  weight~ : Int32,
-) -> Unit {
+  label : String,
+  weight : Int32,
+) -> Bool {
   let w = if weight <= 0 { 1 } else { weight }
   let idx_map = match self.index_by_node {
     Some(m) => m
@@ -124,7 +136,7 @@ pub fn[N : Eq + Hash] HashRing::add_weighted(
   match idx_map.get(node) {
     Some(existing_idx) => {
       self.entries[existing_idx] = { node, label, weight: w, }
-      self.rebuild_ring()
+      true
     }
     None => {
       let new_idx = self.entries.length()
@@ -135,15 +147,45 @@ pub fn[N : Eq + Hash] HashRing::add_weighted(
         let h = hash_ring_vnode_u64(label, r)
         self.ring.push((h, new_idx))
       }
-      self.ring.sort_by((a, b) => {
-        let c = a.0.compare(b.0)
-        if c != 0 {
-          c
-        } else {
-          a.1.compare(b.1)
-        }
-      })
+      false
     }
+  }
+}
+
+///|
+/// Add a physical node with the given positive `weight` (clamped to `>= 1`) and virtual-node `label`.
+/// Re-adding an existing node updates its label and weight cleanly.
+pub fn[N : Eq + Hash] HashRing::add_weighted(
+  self : HashRing[N],
+  node : N,
+  label~ : String,
+  weight~ : Int32,
+) -> Unit {
+  if self.put_unsorted(node, label, weight) {
+    self.rebuild_ring()
+  } else {
+    hash_ring_sort(self.ring)
+  }
+}
+
+///|
+/// Add (or update) several `(node, label)` pairs at once with a shared `weight` (default `1`,
+/// clamped to `>= 1`), sorting the ring only once. Existing nodes get the new label and weight.
+pub fn[N : Eq + Hash] HashRing::add_many(
+  self : HashRing[N],
+  nodes : ArrayView[(N, String)],
+  weight~ : Int32 = 1,
+) -> Unit {
+  let mut rebuild = false
+  for pair in nodes {
+    if self.put_unsorted(pair.0, pair.1, weight) {
+      rebuild = true
+    }
+  }
+  if rebuild {
+    self.rebuild_ring()
+  } else {
+    hash_ring_sort(self.ring)
   }
 }
 
@@ -179,6 +221,7 @@ pub fn[N : Eq + Hash] HashRing::remove(self : HashRing[N], node : N) -> Bool {
 
 ///|
 /// Return `true` when `node` is currently registered in this hash ring.
+#alias(has)
 pub fn[N : Eq + Hash] HashRing::contains(self : HashRing[N], node : N) -> Bool {
   match self.index_by_node {
     Some(m) => m.contains(node)
@@ -277,4 +320,162 @@ pub fn[N] HashRing::ring_size(self : HashRing[N]) -> Int32 {
 /// Return `true` when no physical nodes are present in the ring.
 pub fn[N] HashRing::is_empty(self : HashRing[N]) -> Bool {
   self.entries.is_empty()
+}
+
+///|
+fn hash_ring_distance(a : UInt64, b : UInt64) -> UInt64 {
+  if a >= b {
+    a - b
+  } else {
+    b - a
+  }
+}
+
+///|
+/// Find the virtual node nearest to `hash` (in either direction, no wrap-around), optionally
+/// skipping physical nodes flagged in `exclude`. Returns `(ring_index, distance)`.
+fn[N] HashRing::nearest_index(
+  self : HashRing[N],
+  hash : UInt64,
+  exclude : Array[Bool]?,
+) -> (Int32, UInt64) {
+  let ring = self.ring
+  let len = ring.length()
+  let mut lo = 0
+  let mut hi = len
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if ring[mid].0 < hash {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  let a = if lo == len { lo - 1 } else { lo }
+  let dist_a = hash_ring_distance(ring[a].0, hash)
+  match exclude {
+    None => {
+      let b = lo - 1
+      if b < 0 {
+        return (a, dist_a)
+      }
+      let dist_b = hash_ring_distance(ring[b].0, hash)
+      if dist_a <= dist_b {
+        (a, dist_a)
+      } else {
+        (b, dist_b)
+      }
+    }
+    Some(excluded) => {
+      if !excluded[ring[a].1] {
+        return (a, dist_a)
+      }
+      let range = if lo > len - lo { lo } else { len - lo }
+      for i in 1..<(range + 1) {
+        let below = lo - i
+        if below >= 0 && below < len && !excluded[ring[below].1] {
+          return (below, hash_ring_distance(ring[below].0, hash))
+        }
+        let above = lo + i
+        if above >= 0 && above < len && !excluded[ring[above].1] {
+          return (above, hash_ring_distance(ring[above].0, hash))
+        }
+      }
+      (a, dist_a)
+    }
+  }
+}
+
+///|
+/// Compute a balanced assignment of `count` shards to the ring's nodes: element `i` is the node
+/// owning shard `i` (hashed as `"shard-<i>"`). Shards go to their nearest virtual node, closest
+/// first, while each node is capped at `max(1, count * weight / total_weight)` shards; leftovers
+/// go to the nearest node still under its cap (or simply the nearest once all are capped).
+/// Returns `None` when the ring is empty; a non-positive `count` yields `Some([])`.
+pub fn[N] HashRing::get_shards(self : HashRing[N], count : Int32) -> Array[N]? {
+  if self.ring.is_empty() {
+    return None
+  }
+  let count = if count > 0 { count } else { 0 }
+  let node_total = self.entries.length()
+  let mut total_weight = 0
+  for entry in self.entries {
+    total_weight += entry.weight
+  }
+  let max_per_node = (idx : Int32) => {
+    let share = (count.to_int64() *
+    self.entries[idx].weight.to_int64() /
+    total_weight.to_int64()).to_int()
+    if share < 1 {
+      1
+    } else {
+      share
+    }
+  }
+  let owners : Array[Int32] = Array::make(count, -1)
+  let hashes : Array[UInt64] = Array(capacity=count)
+  let allocations : Array[Int32] = Array::make(node_total, 0)
+  let exclude : Array[Bool] = Array::make(node_total, false)
+  let mut excluded = 0
+  // First pass: closest shards first, skipping nodes that reached their cap.
+  let distances : Array[(Int32, Int32, UInt64)] = Array(capacity=count)
+  for shard in 0..<count {
+    let hash = hash_ring_key_u64("shard-\{shard}")
+    hashes.push(hash)
+    let (index, distance) = self.nearest_index(hash, None)
+    distances.push((shard, self.ring[index].1, distance))
+  }
+  distances.sort_by((a, b) => {
+    let c = a.2.compare(b.2)
+    if c != 0 {
+      c
+    } else {
+      a.0.compare(b.0)
+    }
+  })
+  for item in distances {
+    let (shard, node, _) = item
+    if exclude[node] {
+      continue
+    }
+    owners[shard] = node
+    allocations[node] += 1
+    if allocations[node] >= max_per_node(node) {
+      exclude[node] = true
+      excluded += 1
+    }
+  }
+  // Second pass: remaining shards go to the nearest node that still has room.
+  let mut all_at_max = excluded == node_total
+  for shard in 0..<count {
+    if owners[shard] >= 0 {
+      continue
+    }
+    let (index, _) = self.nearest_index(
+      hashes[shard],
+      if all_at_max {
+        None
+      } else {
+        Some(exclude)
+      },
+    )
+    let node = self.ring[index].1
+    owners[shard] = node
+    if all_at_max {
+      continue
+    }
+    allocations[node] += 1
+    if allocations[node] >= max_per_node(node) {
+      exclude[node] = true
+      excluded += 1
+      if excluded == node_total {
+        all_at_max = true
+      }
+    }
+  }
+  let out : Array[N] = Array(capacity=count)
+  for owner in owners {
+    out.push(self.entries[owner].node)
+  }
+  Some(out)
 }

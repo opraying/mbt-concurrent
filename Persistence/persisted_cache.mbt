@@ -1,3 +1,5 @@
+/// - **Overlay**: raii-async — Two-tier L1 LRU + L2 KeyValueStore PersistedCache with singleflight deduplication and stale-while-revalidate.
+
 ///|
 /// Operational statistics snapshot for `PersistedCache[K, V, E]`.
 #derive(Eq, @debug.Debug)
@@ -19,9 +21,9 @@ pub impl Show for PersistedCacheStats with fn output(self, logger) {
 pub extend PersistedCacheStats with Show::{output}
 
 ///|
-priv struct PersistedL1Node[K, V] {
+priv struct PersistedL1Node[K, V, E] {
   key : K
-  mut value : V
+  mut exit : @Concurrent.Exit[V, E]
   mut fresh_until_ms : Int64
   mut stale_until_ms : Int64
   mut prev : Int32
@@ -96,6 +98,13 @@ fn parse_int64_view(view : StringView) -> Int64? {
 }
 
 ///|
+priv enum DecodedCacheEnvelope {
+  SuccessEnv(Int64, Int64, String)
+  FailureEnv(Int64, Int64, String)
+  DefectEnv(Int64, Int64, String, String)
+}
+
+///|
 fn encode_cache_envelope(
   fresh_until_ms : Int64,
   stale_until_ms : Int64,
@@ -105,32 +114,91 @@ fn encode_cache_envelope(
 }
 
 ///|
-fn decode_cache_envelope(raw : String) -> (Int64, Int64, String)? {
+fn encode_failure_envelope(
+  fresh_until_ms : Int64,
+  stale_until_ms : Int64,
+  payload : String,
+) -> String {
+  "E|\{fresh_until_ms}|\{stale_until_ms}|\{payload}"
+}
+
+///|
+fn encode_defect_envelope(
+  fresh_until_ms : Int64,
+  stale_until_ms : Int64,
+  location : String,
+  message : String,
+) -> String {
+  "D|\{fresh_until_ms}|\{stale_until_ms}|\{location.length()}|\{location}|\{message}"
+}
+
+///|
+fn decode_cache_envelope(raw : String) -> DecodedCacheEnvelope? {
   let len = raw.length()
-  let mut first_sep = -1
-  let mut second_sep = -1
-  let mut i = 0
-  while i < len {
-    if raw.code_unit_at(i) == '|' {
-      if first_sep < 0 {
-        first_sep = i
-      } else {
-        second_sep = i
-        break
-      }
+  if raw.has_prefix("E|") {
+    let p1 = find_pipe_from(raw, 2)
+    if p1 <= 2 {
+      return None
     }
-    i = i + 1
-  }
-  if first_sep <= 0 || second_sep <= first_sep + 1 {
-    return None
-  }
-  let fresh_view = raw[0:first_sep]
-  let stale_view = raw[first_sep + 1:second_sep]
-  let payload_view = raw[second_sep + 1:len]
-  match (parse_int64_view(fresh_view), parse_int64_view(stale_view)) {
-    (Some(fresh_ms), Some(stale_ms)) =>
-      Some((fresh_ms, stale_ms, payload_view.to_owned()))
-    _ => None
+    let p2 = find_pipe_from(raw, p1 + 1)
+    if p2 <= p1 + 1 {
+      return None
+    }
+    match (parse_int64_view(raw[2:p1]), parse_int64_view(raw[p1 + 1:p2])) {
+      (Some(fresh_ms), Some(stale_ms)) =>
+        Some(FailureEnv(fresh_ms, stale_ms, raw[p2 + 1:len].to_owned()))
+      _ => None
+    }
+  } else if raw.has_prefix("D|") {
+    let p1 = find_pipe_from(raw, 2)
+    if p1 <= 2 {
+      return None
+    }
+    let p2 = find_pipe_from(raw, p1 + 1)
+    if p2 <= p1 + 1 {
+      return None
+    }
+    let p3 = find_pipe_from(raw, p2 + 1)
+    if p3 <= p2 + 1 {
+      return None
+    }
+    match
+      (
+        parse_int64_view(raw[2:p1]),
+        parse_int64_view(raw[p1 + 1:p2]),
+        parse_int64_view(raw[p2 + 1:p3]),
+      ) {
+      (Some(fresh_ms), Some(stale_ms), Some(loc_len64)) => {
+        let loc_len = loc_len64.to_int()
+        let loc_start = p3 + 1
+        let loc_end = loc_start + loc_len
+        if loc_len < 0 || loc_end >= len || raw.code_unit_at(loc_end) != '|' {
+          return None
+        }
+        let loc = raw[loc_start:loc_end].to_owned()
+        let msg = raw[loc_end + 1:len].to_owned()
+        Some(DefectEnv(fresh_ms, stale_ms, loc, msg))
+      }
+      _ => None
+    }
+  } else {
+    let first_sep = find_pipe_from(raw, 0)
+    if first_sep <= 0 {
+      return None
+    }
+    let second_sep = find_pipe_from(raw, first_sep + 1)
+    if second_sep <= first_sep + 1 {
+      return None
+    }
+    match
+      (
+        parse_int64_view(raw[0:first_sep]),
+        parse_int64_view(raw[first_sep + 1:second_sep]),
+      ) {
+      (Some(fresh_ms), Some(stale_ms)) =>
+        Some(SuccessEnv(fresh_ms, stale_ms, raw[second_sep + 1:len].to_owned()))
+      _ => None
+    }
   }
 }
 
@@ -155,12 +223,16 @@ pub struct PersistedCache[K, V, E] {
   priv key_to_string : (K) -> String
   priv encode : (V) -> String
   priv decode : (String) -> Result[V, String]
+  priv encode_error : ((E) -> String)?
+  priv decode_error : ((String) -> Result[E, String])?
+  priv time_to_live : ((@Concurrent.Exit[V, E], K) -> @Concurrent.Duration)?
+  priv cache_failures : Bool
   priv lookup : async (K) -> @Concurrent.Outcome[V, E]
   priv ttl : @Concurrent.Duration
   priv stale_while_revalidate : @Concurrent.Duration?
   priv clock : @Concurrent.Clock?
   priv index_by_key : Map[K, Int32]
-  priv slots : Array[PersistedL1Node[K, V]?]
+  priv slots : Array[PersistedL1Node[K, V, E]?]
   priv free_slots : Array[Int32]
   priv mut head : Int32
   priv mut tail : Int32
@@ -179,6 +251,8 @@ pub struct PersistedCache[K, V, E] {
 /// Create a new two-tier `PersistedCache[K, V, E]` backed by an L1 in-memory LRU
 /// cache of size `capacity` and an L2 `KeyValueStore` (`store`), with fresh window
 /// `ttl` and optional `stale_while_revalidate` grace window.
+/// Pass optional `encode_error`/`decode_error`, `time_to_live`, or `cache_failures=true`
+/// to enable L1+L2 `Exit` failure and defect caching.
 #alias(new)
 pub fn[K : Eq + Hash, V, E] PersistedCache::make(
   store~ : KeyValueStore,
@@ -191,16 +265,27 @@ pub fn[K : Eq + Hash, V, E] PersistedCache::make(
   stale_while_revalidate? : @Concurrent.Duration,
   clock~ : @Concurrent.Clock? = None,
   prefix~ : String = "cache:",
+  encode_error? : (E) -> String,
+  decode_error? : (String) -> Result[E, String],
+  time_to_live? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration,
+  cache_failures~ : Bool = false,
 ) -> PersistedCache[K, V, E] {
   let cap = if capacity < 1 { 1 } else { capacity }
   let normalized = normalize_key_prefix(prefix)
   let scoped_store = store.prefix_view(normalized)
+  let enable_fail_cache = cache_failures ||
+    time_to_live is Some(_) ||
+    (encode_error is Some(_) && decode_error is Some(_))
   {
     store: scoped_store,
     capacity: cap,
     key_to_string,
     encode,
     decode,
+    encode_error,
+    decode_error,
+    time_to_live,
+    cache_failures: enable_fail_cache,
     lookup,
     ttl,
     stale_while_revalidate,
@@ -231,29 +316,48 @@ fn[K, V, E] PersistedCache::now_ms(self : PersistedCache[K, V, E]) -> Int64 {
 }
 
 ///|
-fn[K, V, E] PersistedCache::compute_deadlines(
+fn[K, V, E] PersistedCache::compute_exit_deadlines(
   self : PersistedCache[K, V, E],
+  key : K,
+  exit : @Concurrent.Exit[V, E],
   now : Int64,
-) -> (Int64, Int64) {
-  match duration_to_ms_opt(self.ttl) {
-    None => (INFINITE_DEADLINE_MS, INFINITE_DEADLINE_MS)
-    Some(ttl_ms) => {
-      let fresh_until = now + ttl_ms
-      let stale_until = match self.stale_while_revalidate {
-        None => fresh_until
-        Some(swr) =>
-          match duration_to_ms_opt(swr) {
-            None => INFINITE_DEADLINE_MS
-            Some(swr_ms) =>
-              if swr_ms > 0L {
-                fresh_until + swr_ms
-              } else {
-                fresh_until
-              }
-          }
+) -> (Int64, Int64)? {
+  if exit.has_interrupts() {
+    return None
+  }
+  let effective_ttl : @Concurrent.Duration = match self.time_to_live {
+    Some(ttl_fn) => ttl_fn(exit, key)
+    None =>
+      if exit.is_success() {
+        self.ttl
+      } else if self.cache_failures {
+        self.ttl
+      } else {
+        return None
       }
-      (fresh_until, stale_until)
-    }
+  }
+  match duration_to_ms_opt(effective_ttl) {
+    None => Some((INFINITE_DEADLINE_MS, INFINITE_DEADLINE_MS))
+    Some(ttl_ms) =>
+      if ttl_ms <= 0L {
+        None
+      } else {
+        let fresh_until = now + ttl_ms
+        let stale_until = match self.stale_while_revalidate {
+          None => fresh_until
+          Some(swr) =>
+            match duration_to_ms_opt(swr) {
+              None => INFINITE_DEADLINE_MS
+              Some(swr_ms) =>
+                if swr_ms > 0L {
+                  fresh_until + swr_ms
+                } else {
+                  fresh_until
+                }
+            }
+        }
+        Some((fresh_until, stale_until))
+      }
   }
 }
 
@@ -341,7 +445,7 @@ fn[K : Eq + Hash, V, E] PersistedCache::remove_slot(
 ///|
 fn[K, V, E] PersistedCache::alloc_slot(
   self : PersistedCache[K, V, E],
-  node : PersistedL1Node[K, V],
+  node : PersistedL1Node[K, V, E],
 ) -> Int32 {
   match self.free_slots.pop() {
     Some(idx) => {
@@ -357,17 +461,17 @@ fn[K, V, E] PersistedCache::alloc_slot(
 }
 
 ///|
-fn[K : Eq + Hash, V, E] PersistedCache::put_l1(
+fn[K : Eq + Hash, V, E] PersistedCache::put_l1_exit(
   self : PersistedCache[K, V, E],
   key : K,
-  value : V,
+  exit : @Concurrent.Exit[V, E],
   fresh_until_ms : Int64,
   stale_until_ms : Int64,
 ) -> Unit {
   match self.index_by_key.get(key) {
     Some(idx) => {
       if self.slots[idx] is Some(node) {
-        node.value = value
+        node.exit = exit
         node.fresh_until_ms = fresh_until_ms
         node.stale_until_ms = stale_until_ms
       }
@@ -377,9 +481,9 @@ fn[K : Eq + Hash, V, E] PersistedCache::put_l1(
       while self.index_by_key.length() >= self.capacity && self.tail >= 0 {
         self.remove_slot(self.tail)
       }
-      let node : PersistedL1Node[K, V] = {
+      let node : PersistedL1Node[K, V, E] = {
         key,
-        value,
+        exit,
         fresh_until_ms,
         stale_until_ms,
         prev: -1,
@@ -393,24 +497,63 @@ fn[K : Eq + Hash, V, E] PersistedCache::put_l1(
 }
 
 ///|
-async fn[K : Eq + Hash, V, E] PersistedCache::write_both_tiers(
+async fn[K : Eq + Hash, V, E] PersistedCache::write_exit_both_tiers(
   self : PersistedCache[K, V, E],
   key : K,
-  value : V,
+  exit : @Concurrent.Exit[V, E],
 ) -> Unit noraise {
-  let (fresh_until_ms, stale_until_ms) = self.compute_deadlines(self.now_ms())
-  self.put_l1(key, value, fresh_until_ms, stale_until_ms)
-  let l2_key = (self.key_to_string)(key)
-  let env = encode_cache_envelope(
-    fresh_until_ms,
-    stale_until_ms,
-    (self.encode)(value),
-  )
-  let res = @async.protect_from_cancel(() => self.store.set(l2_key, env)) catch {
-    _ => @Concurrent.Outcome::Failure(StoreError::BackendError("set raised"))
+  let (fresh_until_ms, stale_until_ms) = match
+    self.compute_exit_deadlines(key, exit, self.now_ms()) {
+    Some(ds) => ds
+    None => return
   }
-  if res.is_success() {
-    self.l2_writes = self.l2_writes + 1L
+  self.put_l1_exit(key, exit, fresh_until_ms, stale_until_ms)
+  let env_opt : String? = match exit {
+    ExitSuccess(value) =>
+      Some(
+        encode_cache_envelope(
+          fresh_until_ms,
+          stale_until_ms,
+          (self.encode)(value),
+        ),
+      )
+    ExitFailure(cause) =>
+      match cause.find_fail() {
+        Some(err) =>
+          match self.encode_error {
+            Some(enc_e) =>
+              Some(
+                encode_failure_envelope(
+                  fresh_until_ms,
+                  stale_until_ms,
+                  enc_e(err),
+                ),
+              )
+            None => None
+          }
+        None =>
+          match cause.find_die() {
+            Some(d) =>
+              Some(
+                encode_defect_envelope(
+                  fresh_until_ms,
+                  stale_until_ms,
+                  d.location,
+                  d.message,
+                ),
+              )
+            None => None
+          }
+      }
+  }
+  if env_opt is Some(env) {
+    let l2_key = (self.key_to_string)(key)
+    let res = @async.protect_from_cancel(() => self.store.set(l2_key, env)) catch {
+      _ => @Concurrent.Outcome::Failure(StoreError::BackendError("set raised"))
+    }
+    if res.is_success() {
+      self.l2_writes = self.l2_writes + 1L
+    }
   }
 }
 
@@ -497,20 +640,54 @@ fn[K : Eq + Hash, V, E] PersistedCache::trigger_background_refresh(
         )
     }
     self.remove_in_flight_if_match(key, flight_id)
-    if res is Success(v) &&
-      !flight.invalidated &&
-      self.invalidation_epoch == start_epoch {
-      self.write_both_tiers(key, v)
+    let exit = @Concurrent.Exit::from_outcome(res)
+    if !flight.invalidated && self.invalidation_epoch == start_epoch {
+      self.write_exit_both_tiers(key, exit)
     }
     settled = true
-    ignore(flight.deferred.complete(@Concurrent.Exit::from_outcome(res)))
+    ignore(flight.deferred.complete(exit))
   })
 }
 
 ///|
+fn[K, V, E] PersistedCache::decode_l2_entry(
+  self : PersistedCache[K, V, E],
+  raw : String,
+) -> (Int64, Int64, @Concurrent.Exit[V, E])? {
+  match decode_cache_envelope(raw) {
+    Some(SuccessEnv(fresh_until, stale_until, payload)) =>
+      match (self.decode)(payload) {
+        Ok(val) =>
+          Some((fresh_until, stale_until, @Concurrent.Exit::succeed(val)))
+        Err(_) => None
+      }
+    Some(FailureEnv(fresh_until, stale_until, payload)) =>
+      match self.decode_error {
+        Some(dec_e) =>
+          match dec_e(payload) {
+            Ok(err) =>
+              Some((fresh_until, stale_until, @Concurrent.Exit::fail(err)))
+            Err(_) => None
+          }
+        None => None
+      }
+    Some(DefectEnv(fresh_until, stale_until, location, message)) =>
+      Some(
+        (
+          fresh_until,
+          stale_until,
+          @Concurrent.Exit::die({ message, location, }),
+        ),
+      )
+    None => None
+  }
+}
+
+///|
 /// Look up `key` across L1 LRU -> L2 `KeyValueStore` -> singleflight `lookup`.
+/// User `lookup` runs interruptibly so cancelling the caller aborts the lookup cleanly.
 /// If the entry is within its `stale_while_revalidate` window (`fresh_until <= now < stale_until`),
-/// returns the cached stale value immediately and, when `refresh_group` is `Some(tg)`,
+/// returns the cached stale exit immediately and, when `refresh_group` is `Some(tg)`,
 /// spawns a deduplicated singleflight background refresh on `tg`.
 pub async fn[K : Eq + Hash, V, E] PersistedCache::get(
   self : PersistedCache[K, V, E],
@@ -531,14 +708,14 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::get(
           if now < node.fresh_until_ms {
             self.move_to_head(idx)
             self.l1_hits = self.l1_hits + 1L
-            return @Concurrent.Outcome::Success(node.value)
+            return node.exit.to_outcome()
           } else if now < node.stale_until_ms {
             self.move_to_head(idx)
             self.stale_hits = self.stale_hits + 1L
             if refresh_group is Some(tg) {
               self.trigger_background_refresh(key, tg)
             }
-            return @Concurrent.Outcome::Success(node.value)
+            return node.exit.to_outcome()
           } else {
             self.remove_slot(idx)
           }
@@ -550,21 +727,19 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::get(
   let l2_key = (self.key_to_string)(key)
   match self.store.get(l2_key) {
     Success(Some(raw)) =>
-      if decode_cache_envelope(raw) is Some((fresh_until, stale_until, payload)) {
+      if self.decode_l2_entry(raw) is Some((fresh_until, stale_until, exit)) {
         let now2 = self.now_ms()
         if now2 < stale_until {
-          if (self.decode)(payload) is Ok(val) {
-            self.put_l1(key, val, fresh_until, stale_until)
-            if now2 < fresh_until {
-              self.l2_hits = self.l2_hits + 1L
-            } else {
-              self.stale_hits = self.stale_hits + 1L
-              if refresh_group is Some(tg) {
-                self.trigger_background_refresh(key, tg)
-              }
+          self.put_l1_exit(key, exit, fresh_until, stale_until)
+          if now2 < fresh_until {
+            self.l2_hits = self.l2_hits + 1L
+          } else {
+            self.stale_hits = self.stale_hits + 1L
+            if refresh_group is Some(tg) {
+              self.trigger_background_refresh(key, tg)
             }
-            return @Concurrent.Outcome::Success(val)
           }
+          return exit.to_outcome()
         }
       }
     Interrupted(r) => return @Concurrent.Outcome::Interrupted(r)
@@ -581,7 +756,7 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::get(
     }
     None => ()
   }
-  // 4. Become singleflight leader for `key`
+  // 4. Become singleflight leader for `key` (interruptible user lookup)
   self.misses = self.misses + 1L
   let flight_id = next_pcache_id()
   let start_epoch = self.invalidation_epoch
@@ -605,23 +780,29 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::get(
       ),
     )
   })
-  let res : @Concurrent.Outcome[V, E] = @async.protect_from_cancel(() => {
-    (self.lookup)(key)
-  }) catch {
-    err =>
-      @Concurrent.Outcome::Defect({
-        message: "persisted cache lookup raised: \{@debug.to_string(err)}",
-        location: "PersistedCache::get",
-      })
+  let res : @Concurrent.Outcome[V, E] = match
+    (@async.handle_cancellation(() => (self.lookup)(key)) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "persisted cache lookup raised: \{@debug.to_string(err)}",
+            location: "PersistedCache::get",
+          }),
+        )
+    }) {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("persisted cache lookup cancelled"),
+      )
   }
   self.remove_in_flight_if_match(key, flight_id)
-  if res is Success(v) &&
-    !flight.invalidated &&
-    self.invalidation_epoch == start_epoch {
-    self.write_both_tiers(key, v)
+  let exit = @Concurrent.Exit::from_outcome(res)
+  if !flight.invalidated && self.invalidation_epoch == start_epoch {
+    self.write_exit_both_tiers(key, exit)
   }
   settled = true
-  ignore(flight.deferred.complete(@Concurrent.Exit::from_outcome(res)))
+  ignore(flight.deferred.complete(exit))
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("persisted cache get cancelled"),
@@ -631,8 +812,8 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::get(
 }
 
 ///|
-/// Force a fresh lookup for `key` and, on success, update both L1 LRU and L2 `KeyValueStore`
-/// unless invalidated while in-flight.
+/// Force a fresh interruptible lookup for `key` and update both L1 LRU and L2
+/// `KeyValueStore` unless invalidated while in-flight.
 pub async fn[K : Eq + Hash, V, E] PersistedCache::refresh(
   self : PersistedCache[K, V, E],
   key : K,
@@ -652,19 +833,24 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::refresh(
     None => self.active_refreshes[key] = [token]
   }
   defer self.remove_refresh_token(key, token.id)
-  let res : @Concurrent.Outcome[V, E] = @async.protect_from_cancel(() => {
-    (self.lookup)(key)
-  }) catch {
-    err =>
-      @Concurrent.Outcome::Defect({
-        message: "persisted cache refresh raised: \{@debug.to_string(err)}",
-        location: "PersistedCache::refresh",
-      })
+  let res : @Concurrent.Outcome[V, E] = match
+    (@async.handle_cancellation(() => (self.lookup)(key)) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "persisted cache refresh raised: \{@debug.to_string(err)}",
+            location: "PersistedCache::refresh",
+          }),
+        )
+    }) {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("persisted cache refresh cancelled"),
+      )
   }
-  if res is Success(v) &&
-    !token.invalidated &&
-    self.invalidation_epoch == start_epoch {
-    self.write_both_tiers(key, v)
+  if !token.invalidated && self.invalidation_epoch == start_epoch {
+    self.write_exit_both_tiers(key, @Concurrent.Exit::from_outcome(res))
   }
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
@@ -682,7 +868,18 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::set(
   key : K,
   value : V,
 ) -> Unit noraise {
-  self.write_both_tiers(key, value)
+  self.write_exit_both_tiers(key, @Concurrent.Exit::succeed(value))
+}
+
+///|
+/// Directly write an `@Concurrent.Exit[V, E]` (success, typed failure, or defect) under `key`
+/// into L1 and L2 respecting this cache's TTL and failure-caching policy.
+pub async fn[K : Eq + Hash, V, E] PersistedCache::set_exit(
+  self : PersistedCache[K, V, E],
+  key : K,
+  exit : @Concurrent.Exit[V, E],
+) -> Unit noraise {
+  self.write_exit_both_tiers(key, exit)
 }
 
 ///|
@@ -758,5 +955,37 @@ pub fn[K, V, E] PersistedCache::stats(
     misses: self.misses,
     background_refreshes: self.background_refreshes,
     l2_writes: self.l2_writes,
+  }
+}
+
+///|
+/// Return the current number of entries resident in the L1 in-memory LRU cache.
+pub fn[K, V, E] PersistedCache::size(self : PersistedCache[K, V, E]) -> Int32 {
+  self.index_by_key.length()
+}
+
+///|
+/// Return `true` if `key` currently has a fresh entry in L1 or L2 without invoking `lookup`.
+pub async fn[K : Eq + Hash, V, E] PersistedCache::contains(
+  self : PersistedCache[K, V, E],
+  key : K,
+) -> Bool noraise {
+  let now = self.now_ms()
+  match self.index_by_key.get(key) {
+    Some(idx) =>
+      match self.slots[idx] {
+        Some(node) if now < node.fresh_until_ms => return true
+        _ => ()
+      }
+    None => ()
+  }
+  let l2_key = (self.key_to_string)(key)
+  match self.store.get(l2_key) {
+    Success(Some(raw)) =>
+      match self.decode_l2_entry(raw) {
+        Some((fresh_until, _stale_until, _exit)) => now < fresh_until
+        None => false
+      }
+    _ => false
   }
 }

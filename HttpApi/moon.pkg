@@ -1,0 +1,27 @@
+// Effect-v4-aligned declarative @Schema-typed HTTP API & OpenAPI 3.1 framework:
+// HttpApiError, HttpApiSchema, HttpApiSecurity, HttpApiMiddleware, HttpApiEndpoint,
+// HttpApiGroup, HttpApi, HttpApiBuilder, HttpApiClient, HttpApiTest, OpenApi,
+// HttpApiSwagger, and HttpApiScalar.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Encoding",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+  targets: { "http_api_live_test.mbt": [ "native" ] },
+)

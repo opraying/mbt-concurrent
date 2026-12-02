@@ -376,9 +376,33 @@ test "combinators: both, either, and_then, up_to, reset_after, and StepMetadata"
   ignore(dm.step(1025L, ()))
   ignore(dm.step(1075L, ()))
   assert_eq(seen_meta, [
-    { attempt: 1, elapsed_ms: 0L, previous_delay_ms: 0L, },
-    { attempt: 2, elapsed_ms: 25L, previous_delay_ms: 25L, },
-    { attempt: 3, elapsed_ms: 75L, previous_delay_ms: 50L, },
+    {
+      attempt: 1,
+      elapsed_ms: 0L,
+      previous_delay_ms: 0L,
+      start_ms: 1000L,
+      now_ms: 1000L,
+      elapsed_since_previous_ms: 0L,
+      delay_ms: 0L,
+    },
+    {
+      attempt: 2,
+      elapsed_ms: 25L,
+      previous_delay_ms: 25L,
+      start_ms: 1000L,
+      now_ms: 1025L,
+      elapsed_since_previous_ms: 25L,
+      delay_ms: 0L,
+    },
+    {
+      attempt: 3,
+      elapsed_ms: 75L,
+      previous_delay_ms: 50L,
+      start_ms: 1000L,
+      now_ms: 1075L,
+      elapsed_since_previous_ms: 50L,
+      delay_ms: 0L,
+    },
   ])
   assert_true(Show::to_string(seen_meta[0]).contains("attempt"))
 }
@@ -649,7 +673,7 @@ async test "virtual-time 0ms retry, retry_while, retry_or_else, and retry_times"
   assert_eq(int_attempts.val, 1)
   assert_true(int_out.is_interrupted())
 
-  // FailureWithCleanup preserves cleanup failures when retries exhaust
+  // FailureWithCleanup preserves cleanup failures across all attempts when retries exhaust
   let fwc_out : @Concurrent.Outcome[Int32, String] = @Schedule.retry(
     @Schedule.StepSchedule::recurs(1),
     () => {
@@ -661,7 +685,7 @@ async test "virtual-time 0ms retry, retry_while, retry_or_else, and retry_times"
     sleep_ms=_ => true,
   )
   assert_eq(fwc_out.primary_error(), Some("db-down"))
-  assert_eq(fwc_out.cleanup_failures().length(), 1)
+  assert_eq(fwc_out.cleanup_failures().length(), 2)
 }
 
 ///|

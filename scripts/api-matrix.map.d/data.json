@@ -1,0 +1,224 @@
+{
+  "modules": {
+    "Bytes": {
+      "targets": [
+        "Data.*"
+      ]
+    },
+    "ByteSize": {
+      "targets": [
+        "Data.ByteSize",
+        "Data.ByteSizeUnit"
+      ]
+    },
+    "Chunk": {
+      "targets": [
+        "Data.Chunk"
+      ]
+    },
+    "Combiner": {
+      "targets": [
+        "Data.Combiner"
+      ]
+    },
+    "Reducer": {
+      "targets": [
+        "Data.Reducer"
+      ]
+    },
+    "Differ": {
+      "targets": [
+        "Data.Differ",
+        "Data.MapPatch",
+        "Data.SetPatch",
+        "Data.ArrayPatch"
+      ]
+    },
+    "Graph": {
+      "targets": [
+        "Data.Graph",
+        "Data.GraphAllPairs"
+      ]
+    },
+    "HashRing": {
+      "targets": [
+        "Data.HashRing"
+      ]
+    },
+    "SemVer": {
+      "targets": [
+        "Data.SemVer",
+        "Data.SemVerReleaseType"
+      ],
+      "na": [
+        "isSemVerError"
+      ]
+    },
+    "SemVerRange": {
+      "targets": [
+        "Data.SemVerRange"
+      ]
+    },
+    "Trie": {
+      "targets": [
+        "Data.Trie"
+      ]
+    },
+    "DateTime": {
+      "targets": [
+        "Data.DateTime",
+        "Data.TimeZone",
+        "Data.TimeZoneDatabase",
+        "Layer.CurrentTimeZone"
+      ],
+      "na": [
+        "isTimeZone",
+        "isTimeZoneOffset",
+        "isTimeZoneNamed",
+        "fromDateUnsafe",
+        "nowAsDate",
+        "formatIntl"
+      ]
+    },
+    "BigDecimal": {
+      "targets": [
+        "Data.BigDecimal",
+        "Data.BigDecimalRoundingMode"
+      ]
+    },
+    "Rational": {
+      "targets": [
+        "Data.Rational"
+      ]
+    },
+    "Order": {
+      "targets": [
+        "Data.Order"
+      ]
+    },
+    "Ordering": {
+      "targets": [
+        "Data.Ordering"
+      ]
+    },
+    "Equivalence": {
+      "targets": [
+        "Data.Equivalence"
+      ]
+    },
+    "JsonPointer": {
+      "targets": [
+        "Data.JsonPointer"
+      ]
+    },
+    "JsonPatch": {
+      "targets": [
+        "Data.JsonPatch",
+        "Data.JsonPatchOperation"
+      ]
+    },
+    "Glob": {
+      "targets": [
+        "Data.Glob"
+      ]
+    },
+    "TextDiff": {
+      "targets": [
+        "Data.TextDiff",
+        "Data.TextDiffEdit",
+        "Data.TextDiffTag",
+        "Data.TextDiffError"
+      ],
+      "na": [
+        "isTextDiffError"
+      ]
+    },
+    "PrimaryKey": {
+      "targets": [
+        "Data.PrimaryKey"
+      ],
+      "na": [
+        "symbol"
+      ]
+    },
+    "Redactable": {
+      "targets": [
+        "Data.Redactable"
+      ],
+      "na": [
+        "symbolRedactable"
+      ]
+    },
+    "Filter": {
+      "targets": [
+        "Data.Filter"
+      ],
+      "na": [
+        "instanceOf",
+        "bigint",
+        "symbol",
+        "date"
+      ]
+    },
+    "Match": {
+      "targets": [
+        "Data.Match",
+        "Data.Matcher"
+      ],
+      "na": [
+        "bigint",
+        "date",
+        "instanceOf",
+        "instanceOfUnsafe",
+        "symbol",
+        "undefined"
+      ]
+    },
+    "Newtype": {
+      "targets": [
+        "Data.Newtype"
+      ]
+    },
+    "RegExp": {
+      "targets": [
+        "Data.RegExp"
+      ]
+    },
+    "Formatter": {
+      "skip": "JS runtime value reflection (WeakSet cycles, Symbol, non-enumerable keys); covered by Show, @debug.Debug, and ToJson in MoonBit"
+    },
+    "Optic": {
+      "targets": [
+        "Data.Iso",
+        "Data.Lens",
+        "Data.Prism",
+        "Data.Optional",
+        "Data.Traversal"
+      ]
+    }
+  },
+  "aliases": {
+    "Bytes.concat": "@Data.bytes_concat",
+    "Chunk.toReadonlyArray": "@Data.Chunk::to_array",
+    "DateTime.zoneMakeOffset": "@Data.TimeZone::make_offset",
+    "DateTime.zoneMakeNamed": "@Data.TimeZone::make_named",
+    "DateTime.zoneFromString": "@Data.TimeZone::from_string",
+    "DateTime.zoneToString": "@Data.TimeZone::to_string",
+    "DateTime.mutateUtc": "@Data.DateTime::map_epoch_millis",
+    "DateTime.toDate": "@Data.DateTime::to_adjusted_epoch_millis",
+    "DateTime.toDateUtc": "@Data.DateTime::to_epoch_millis",
+    "Equivalence.strictEqual": "@Data.Equivalence::from_eq",
+    "Filter.equalsStrict": "@Data.Filter::equals",
+    "Glob.match": "@Data.Glob::matches",
+    "Optic.makeIso": "@Data.Iso::make",
+    "Optic.makeLens": "@Data.Lens::make",
+    "Optic.makePrism": "@Data.Prism::make",
+    "Optic.makeOptional": "@Data.Optional::make",
+    "Optic.fromChecks": "@Data.Prism::from_predicate",
+    "Optic.getResult": "@Data.Optional::get",
+    "Optic.replaceResult": "@Data.Optional::try_replace",
+    "PrimaryKey.value": "@Data.primary_key_value",
+    "Redactable.redact": "@Data.redact_value",
+    "Redactable.getRedacted": "@Data.get_redacted"
+  }
+}

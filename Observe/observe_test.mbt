@@ -182,10 +182,11 @@ test "MetricRegistry Counter, Gauge, Histogram, bounded Frequency overflow, and 
   let reqs = reg.counter(
     "http_requests_total",
     description="Total HTTP requests",
+    incremental=true,
   )
   reqs.inc()
   reqs.inc(delta=4.0)
-  reqs.inc(delta=-10.0) // monotonic counter ignores negative
+  reqs.inc(delta=-10.0) // incremental=true counter ignores negative
   assert_eq(reqs.value(), 5.0)
 
   let in_flight = reg.gauge("http_in_flight", description="Active requests")

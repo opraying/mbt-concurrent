@@ -33,6 +33,7 @@ pub struct Cron {
   priv has_seconds : Bool
   priv day_and_weekday : Bool
   priv tz_offset_minutes : Int32
+  priv tz : @Data.TimeZone?
 }
 
 ///|
@@ -309,6 +310,7 @@ fn parse_cron_field(
 pub fn Cron::parse(
   expr : String,
   tz_offset_minutes~ : Int32 = 0,
+  tz? : @Data.TimeZone,
 ) -> Cron raise CronParseError {
   let parts = split_ws(expr)
   let count = parts.length()
@@ -368,6 +370,10 @@ pub fn Cron::parse(
     true,
   )
   let day_and_weekday = days_wildcard || weekdays_wildcard
+  let eff_tz_offset_minutes = match tz {
+    Some(@Data.TimeZone::Offset(ms)) => (ms / 60_000L).to_int()
+    _ => tz_offset_minutes
+  }
   {
     seconds,
     minutes,
@@ -377,8 +383,102 @@ pub fn Cron::parse(
     weekdays,
     has_seconds,
     day_and_weekday,
-    tz_offset_minutes,
+    tz_offset_minutes: eff_tz_offset_minutes,
+    tz,
   }
+}
+
+///|
+fn build_cron_field_mask(
+  field_name : String,
+  values : ArrayView[Int32],
+  min_val : Int32,
+  max_val : Int32,
+  normalize_sunday : Bool,
+) -> (UInt64, Bool) raise CronParseError {
+  let mut mask = 0UL
+  if values.is_empty() {
+    for v in min_val..<=max_val {
+      mask = set_field_bit(mask, v, normalize_sunday)
+    }
+    return (mask, true)
+  }
+  for v in values {
+    if v < min_val || v > max_val {
+      raise OutOfRange(field_name, v, min_val, max_val)
+    }
+    mask = set_field_bit(mask, v, normalize_sunday)
+  }
+  (mask, false)
+}
+
+///|
+/// Construct a `Cron` directly from explicit allowed field values (Effect `Cron.make` counterpart).
+/// Empty `ArrayView`s leave that unit unrestricted (except `seconds`, which defaults to `[0]` and
+/// produces a 5-field cron unless explicit `seconds` are provided). Raises `CronParseError::OutOfRange`
+/// if any value falls outside its valid field bounds. Weekdays accept `0..=7` (`0` and `7` are Sunday).
+pub fn Cron::make(
+  seconds~ : ArrayView[Int32] = [][:],
+  minutes~ : ArrayView[Int32] = [][:],
+  hours~ : ArrayView[Int32] = [][:],
+  days~ : ArrayView[Int32] = [][:],
+  months~ : ArrayView[Int32] = [][:],
+  weekdays~ : ArrayView[Int32] = [][:],
+  day_and_weekday~ : Bool = false,
+  tz_offset_minutes~ : Int32 = 0,
+  tz? : @Data.TimeZone,
+) -> Cron raise CronParseError {
+  let (sec_mask, has_seconds) = if seconds.is_empty() {
+    (1UL, false)
+  } else {
+    let (m, _) = build_cron_field_mask("second", seconds, 0, 59, false)
+    (m, true)
+  }
+  let (min_mask, _) = build_cron_field_mask("minute", minutes, 0, 59, false)
+  let (hour_mask, _) = build_cron_field_mask("hour", hours, 0, 23, false)
+  let (day_mask, days_wildcard) = build_cron_field_mask(
+    "day", days, 1, 31, false,
+  )
+  let (month_mask, _) = build_cron_field_mask("month", months, 1, 12, false)
+  let (weekday_mask, weekdays_wildcard) = build_cron_field_mask(
+    "weekday", weekdays, 0, 7, true,
+  )
+  let eff_and = day_and_weekday || days_wildcard || weekdays_wildcard
+  let eff_tz_offset_minutes = match tz {
+    Some(@Data.TimeZone::Offset(ms)) => (ms / 60_000L).to_int()
+    _ => tz_offset_minutes
+  }
+  {
+    seconds: sec_mask,
+    minutes: min_mask,
+    hours: hour_mask,
+    days: day_mask,
+    months: month_mask,
+    weekdays: weekday_mask,
+    has_seconds,
+    day_and_weekday: eff_and,
+    tz_offset_minutes: eff_tz_offset_minutes,
+    tz,
+  }
+}
+
+///|
+/// Parse a 5-field or 6-field cron expression, aborting if invalid (Effect `Cron.parseUnsafe`).
+/// Prefer `Cron::parse` when handling untrusted input.
+pub fn Cron::parse_unsafe(
+  expr : String,
+  tz_offset_minutes~ : Int32 = 0,
+  tz? : @Data.TimeZone,
+) -> Cron {
+  Cron::parse(expr, tz_offset_minutes~, tz?) catch {
+    err => abort("Cron::parse_unsafe failed for '\{expr}': \{err}")
+  }
+}
+
+///|
+/// Return `true` if `self` and `other` have identical cron field constraints and timezone.
+pub fn Cron::equals(self : Cron, other : Cron) -> Bool {
+  self == other
 }
 
 ///|
@@ -391,6 +491,12 @@ pub fn Cron::has_seconds(self : Cron) -> Bool {
 /// Return this `Cron`'s fixed timezone offset in minutes relative to UTC (`0` for UTC).
 pub fn Cron::tz_offset_minutes(self : Cron) -> Int32 {
   self.tz_offset_minutes
+}
+
+///|
+/// Return the optional `@Data.TimeZone` attached to this `Cron`, if any.
+pub fn Cron::time_zone(self : Cron) -> @Data.TimeZone? {
+  self.tz
 }
 
 ///|
@@ -433,36 +539,50 @@ fn format_cron_field(
   let mut i = 0
   let mut first = true
   while i < vals.length() {
-    let start = vals[i]
-    let mut end = start
-    while i + 1 < vals.length() && vals[i + 1] == end + 1 {
-      i = i + 1
-      end = vals[i]
-    }
     if !first {
       buf.write_char(',')
     }
     first = false
-    if end > start {
-      buf.write_string("\{start}-\{end}")
+    let start = vals[i]
+    if i + 2 < vals.length() {
+      let step = vals[i + 1] - start
+      if vals[i + 2] - vals[i + 1] == step {
+        let mut end_idx = i + 2
+        while end_idx + 1 < vals.length() &&
+              vals[end_idx + 1] - vals[end_idx] == step {
+          end_idx = end_idx + 1
+        }
+        if step == 1 {
+          buf.write_string("\{start}-\{vals[end_idx]}")
+        } else {
+          buf.write_string("\{start}-\{vals[end_idx]}/\{step}")
+        }
+        i = end_idx + 1
+        continue
+      }
+    }
+    if i + 1 < vals.length() && vals[i + 1] == start + 1 {
+      buf.write_string("\{start}-\{vals[i + 1]}")
+      i = i + 2
     } else {
       buf.write_string("\{start}")
+      i = i + 1
     }
-    i = i + 1
   }
   buf.to_string()
 }
 
 ///|
 /// Format this `Cron` into a canonical normalized 5-field or 6-field cron expression
-/// that round-trips identically through `Cron::parse`.
-pub fn Cron::format(self : Cron) -> String {
+/// that round-trips identically through `Cron::parse`. Pass `include_seconds=true`
+/// to always include the leading seconds field even on 5-field schedules.
+pub fn Cron::format(self : Cron, include_seconds~ : Bool = false) -> String {
   let min_str = format_cron_field(self.minutes, 0, 59, true)
   let hour_str = format_cron_field(self.hours, 0, 23, true)
   let day_str = format_cron_field(self.days, 1, 31, self.day_and_weekday)
   let month_str = format_cron_field(self.months, 1, 12, true)
   let dow_str = format_cron_field(self.weekdays, 0, 6, self.day_and_weekday)
-  if self.has_seconds {
+  if self.has_seconds || include_seconds {
     let sec_str = format_cron_field(self.seconds, 0, 59, true)
     "\{sec_str} \{min_str} \{hour_str} \{day_str} \{month_str} \{dow_str}"
   } else {
@@ -631,18 +751,109 @@ fn Cron::matches_local_minutes(self : Cron, local_minutes : Int64) -> Bool {
 }
 
 ///|
+
+///|
+fn Cron::offset_ms_at(self : Cron, epoch_ms : Int64) -> Int64 {
+  match self.tz {
+    Some(zone) => zone.offset_at(epoch_ms)
+    None => self.tz_offset_minutes.to_int64() * 60_000L
+  }
+}
+
+///|
+fn Cron::dynamic_zone(self : Cron) -> @Data.TimeZone? {
+  match self.tz {
+    Some(@Data.TimeZone::Named(id~, ..) as zone) if id != "UTC" => Some(zone)
+    _ => None
+  }
+}
+
+///|
+priv enum WallResolution {
+  Unique(Int64)
+  Fold(Int64, Int64, Int64, Int64)
+  Gap(Int64, Int64, Int64, Int64)
+}
+
+///|
+fn resolve_wall_ms(zone : @Data.TimeZone, wall_ms : Int64) -> WallResolution {
+  let day_ms = 86_400_000L
+  let before = zone.offset_at(wall_ms - day_ms)
+  let after = zone.offset_at(wall_ms + day_ms)
+  if before == after {
+    return Unique(wall_ms - before)
+  }
+  let with_before = wall_ms - before
+  let with_after = wall_ms - after
+  let before_valid = zone.offset_at(with_before) == before
+  let after_valid = zone.offset_at(with_after) == after
+  if before_valid && after_valid {
+    if with_before <= with_after {
+      Fold(with_before, with_after, before, after)
+    } else {
+      Fold(with_after, with_before, after, before)
+    }
+  } else if before_valid {
+    Unique(with_before)
+  } else if after_valid {
+    Unique(with_after)
+  } else if with_after <= with_before {
+    Gap(with_after, with_before, before, after)
+  } else {
+    Gap(with_before, with_after, after, before)
+  }
+}
+
+///|
+fn find_transition_sec(
+  zone : @Data.TimeZone,
+  lo_utc_ms : Int64,
+  hi_utc_ms : Int64,
+  before_offset : Int64,
+) -> Int64 {
+  let mut lo = floor_div_i64(lo_utc_ms, 1000L)
+  let mut hi = floor_div_i64(hi_utc_ms + 999L, 1000L)
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2L
+    if zone.offset_at(mid * 1000L) == before_offset {
+      lo = mid + 1L
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+///|
+fn wall_sec_to_parts(
+  wall_sec : Int64,
+) -> (Int32, Int32, Int32, Int32, Int32, Int32) {
+  let days = floor_div_i64(wall_sec, 86400L)
+  let sec_of_day = floor_mod_i64(wall_sec, 86400L).to_int()
+  let (y, m, d) = civil_from_days(days)
+  (y, m, d, sec_of_day / 3600, sec_of_day % 3600 / 60, sec_of_day % 60)
+}
+
+///|
 /// Return `true` when the given UTC epoch minute (`epoch_ms / 60_000`), shifted by
-/// `self.tz_offset_minutes()`, matches this cron expression's minute, hour,
+/// this `Cron`'s timezone or offset, matches this cron expression's minute, hour,
 /// day-of-month, month, and weekday fields.
 pub fn Cron::matches_utc_minutes(self : Cron, epoch_minutes : Int64) -> Bool {
-  self.matches_local_minutes(epoch_minutes + self.tz_offset_minutes.to_int64())
+  let epoch_ms = epoch_minutes * 60_000L
+  let local_minutes = floor_div_i64(
+    epoch_ms + self.offset_ms_at(epoch_ms),
+    60_000L,
+  )
+  self.matches_local_minutes(local_minutes)
 }
 
 ///|
 /// Return `true` when the given UTC epoch millisecond timestamp, shifted by
-/// `self.tz_offset_minutes()`, matches all fields (including seconds) of this cron expression.
+/// this `Cron`'s timezone or offset, matches all fields (including seconds) of this cron expression.
+#alias(match_)
+#alias(match_epoch_ms)
 pub fn Cron::matches_utc_ms(self : Cron, epoch_ms : Int64) -> Bool {
-  let local_ms = epoch_ms + self.tz_offset_minutes.to_int64() * 60_000L
+  let local_ms = epoch_ms + self.offset_ms_at(epoch_ms)
   let total_secs = floor_div_i64(local_ms, 1000L)
   let second = floor_mod_i64(total_secs, 60L).to_int()
   if !has_bit(self.seconds, second) {
@@ -653,21 +864,51 @@ pub fn Cron::matches_utc_ms(self : Cron, epoch_ms : Int64) -> Bool {
 }
 
 ///|
+/// Return `true` when the given UTC civil date/time components match this cron expression
+/// (shifted by this `Cron`'s timezone or offset). Returns `false` for invalid calendar dates.
+pub fn Cron::match_date(
+  self : Cron,
+  year~ : Int32,
+  month~ : Int32,
+  day~ : Int32,
+  hour~ : Int32 = 0,
+  minute~ : Int32 = 0,
+  second~ : Int32 = 0,
+) -> Bool {
+  if month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > days_in_month(year, month) ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59 {
+    return false
+  }
+  let secs = days_from_civil(year, month, day) * 86400L +
+    (hour * 3600 + minute * 60 + second).to_int64()
+  self.matches_utc_ms(secs * 1000L)
+}
+
+///|
 /// Compute the next strictly-future matching UTC epoch millisecond timestamp after
 /// `from_ms`, or `None` if no valid date matches within 100 years (e.g., February 31).
+/// Honors `@Data.TimeZone` DST transitions: skips spring-forward gaps and fires
+/// ambiguous fall-back wall times once (on their first occurrence).
+#alias(next)
 pub fn Cron::next_ms(self : Cron, from_ms : Int64) -> Int64? {
-  let offset_ms = self.tz_offset_minutes.to_int64() * 60_000L
-  let local_from_ms = from_ms + offset_ms
+  let start_offset_ms = self.offset_ms_at(from_ms)
+  let local_from_ms = from_ms + start_offset_ms
   let start_sec = floor_div_i64(local_from_ms, 1000L) + 1L
-  let start_days = floor_div_i64(start_sec, 86400L)
-  let sec_of_day = floor_mod_i64(start_sec, 86400L).to_int()
-  let (y0, m0, d0) = civil_from_days(start_days)
+  let (y0, m0, d0, h0, min0, s0) = wall_sec_to_parts(start_sec)
   let mut year = y0
   let mut month = m0
   let mut day = d0
-  let mut hour = sec_of_day / 3600
-  let mut minute = sec_of_day % 3600 / 60
-  let mut second = sec_of_day % 60
+  let mut hour = h0
+  let mut minute = min0
+  let mut second = s0
 
   let first_month = first_bit(self.months, 1, 12)
   let first_hour = first_bit(self.hours, 0, 23)
@@ -779,8 +1020,66 @@ pub fn Cron::next_ms(self : Cron, from_ms : Int64) -> Int64? {
 
     let target_sec = days_from_civil(year, month, day) * 86400L +
       (hour * 3600 + minute * 60 + second).to_int64()
-    let target_ms = target_sec * 1000L - offset_ms
-    return Some(target_ms)
+    match self.dynamic_zone() {
+      None => return Some(target_sec * 1000L - start_offset_ms)
+      Some(zone) =>
+        match resolve_wall_ms(zone, target_sec * 1000L) {
+          Unique(utc_ms) =>
+            if utc_ms > from_ms {
+              return Some(utc_ms)
+            } else {
+              let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(
+                target_sec + 1L,
+              )
+              year = ny
+              month = nm
+              day = nd
+              hour = nh
+              minute = nmin
+              second = ns
+              continue
+            }
+          Fold(earlier_utc, later_utc, before_off, _after_off) =>
+            if earlier_utc > from_ms {
+              return Some(earlier_utc)
+            } else {
+              let t_sec = find_transition_sec(
+                zone, earlier_utc, later_utc, before_off,
+              )
+              let post_fold_wall_sec = t_sec + floor_div_i64(before_off, 1000L)
+              let next_sec = if post_fold_wall_sec > target_sec {
+                post_fold_wall_sec
+              } else {
+                target_sec + 1L
+              }
+              let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(next_sec)
+              year = ny
+              month = nm
+              day = nd
+              hour = nh
+              minute = nmin
+              second = ns
+              continue
+            }
+          Gap(lo_utc, hi_utc, before_off, after_off) => {
+            let t_sec = find_transition_sec(zone, lo_utc, hi_utc, before_off)
+            let post_gap_wall_sec = t_sec + floor_div_i64(after_off, 1000L)
+            let next_sec = if post_gap_wall_sec > target_sec {
+              post_gap_wall_sec
+            } else {
+              target_sec + 1L
+            }
+            let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(next_sec)
+            year = ny
+            month = nm
+            day = nd
+            hour = nh
+            minute = nmin
+            second = ns
+            continue
+          }
+        }
+    }
   }
   None
 }
@@ -788,19 +1087,33 @@ pub fn Cron::next_ms(self : Cron, from_ms : Int64) -> Int64? {
 ///|
 /// Compute the most recent matching UTC epoch millisecond timestamp strictly before
 /// `from_ms`, or `None` if no valid date matches within 100 years (e.g., February 31).
+/// Honors `@Data.TimeZone` DST transitions: skips spring-forward gaps and selects
+/// the preferred (first) occurrence of ambiguous fall-back wall times.
+#alias(prev)
 pub fn Cron::prev_ms(self : Cron, from_ms : Int64) -> Int64? {
-  let offset_ms = self.tz_offset_minutes.to_int64() * 60_000L
-  let local_from_ms = from_ms + offset_ms
-  let start_sec = floor_div_i64(local_from_ms - 1L, 1000L)
-  let start_days = floor_div_i64(start_sec, 86400L)
-  let sec_of_day = floor_mod_i64(start_sec, 86400L).to_int()
-  let (y0, m0, d0) = civil_from_days(start_days)
+  let start_offset_ms = self.offset_ms_at(from_ms)
+  let local_from_ms = from_ms + start_offset_ms
+  let mut start_sec = floor_div_i64(local_from_ms - 1L, 1000L)
+  if self.dynamic_zone() is Some(zone) {
+    if resolve_wall_ms(zone, local_from_ms)
+      is Fold(earlier_utc, later_utc, before_off, _after_off) &&
+      from_ms >= later_utc {
+      let t_sec = find_transition_sec(zone, earlier_utc, later_utc, before_off)
+      let first_fold_end_wall_sec = t_sec -
+        1L +
+        floor_div_i64(before_off, 1000L)
+      if first_fold_end_wall_sec > start_sec {
+        start_sec = first_fold_end_wall_sec
+      }
+    }
+  }
+  let (y0, m0, d0, h0, min0, s0) = wall_sec_to_parts(start_sec)
   let mut year = y0
   let mut month = m0
   let mut day = d0
-  let mut hour = sec_of_day / 3600
-  let mut minute = sec_of_day % 3600 / 60
-  let mut second = sec_of_day % 60
+  let mut hour = h0
+  let mut minute = min0
+  let mut second = s0
 
   let last_month = last_bit(self.months, 1, 12)
   let last_hour = last_bit(self.hours, 0, 23)
@@ -919,8 +1232,59 @@ pub fn Cron::prev_ms(self : Cron, from_ms : Int64) -> Int64? {
 
     let target_sec = days_from_civil(year, month, day) * 86400L +
       (hour * 3600 + minute * 60 + second).to_int64()
-    let target_ms = target_sec * 1000L - offset_ms
-    return Some(target_ms)
+    match self.dynamic_zone() {
+      None => return Some(target_sec * 1000L - start_offset_ms)
+      Some(zone) =>
+        match resolve_wall_ms(zone, target_sec * 1000L) {
+          Unique(utc_ms) =>
+            if utc_ms < from_ms {
+              return Some(utc_ms)
+            } else {
+              let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(
+                target_sec - 1L,
+              )
+              year = ny
+              month = nm
+              day = nd
+              hour = nh
+              minute = nmin
+              second = ns
+              continue
+            }
+          Fold(earlier_utc, _later_utc, _before_off, _after_off) =>
+            if earlier_utc < from_ms {
+              return Some(earlier_utc)
+            } else {
+              let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(
+                target_sec - 1L,
+              )
+              year = ny
+              month = nm
+              day = nd
+              hour = nh
+              minute = nmin
+              second = ns
+              continue
+            }
+          Gap(lo_utc, hi_utc, before_off, _after_off) => {
+            let t_sec = find_transition_sec(zone, lo_utc, hi_utc, before_off)
+            let pre_gap_wall_sec = t_sec - 1L + floor_div_i64(before_off, 1000L)
+            let prev_sec = if pre_gap_wall_sec < target_sec {
+              pre_gap_wall_sec
+            } else {
+              target_sec - 1L
+            }
+            let (ny, nm, nd, nh, nmin, ns) = wall_sec_to_parts(prev_sec)
+            year = ny
+            month = nm
+            day = nd
+            hour = nh
+            minute = nmin
+            second = ns
+            continue
+          }
+        }
+    }
   }
   None
 }
@@ -964,6 +1328,7 @@ pub fn Cron::next_delay_ms(self : Cron, now_ms : Int64) -> Int64? {
 /// Construct a `StepSchedule[Int64, In]` that recurs on every instant matched
 /// by `cron`, outputting each computed delay in milliseconds. Stops if the cron
 /// expression has no future matching instant.
+#alias(from_cron)
 pub fn[In] StepSchedule::cron(cron : Cron) -> StepSchedule[Int64, In] {
   StepSchedule::from_step(() => {
     (now_ms, _input) => {
@@ -976,11 +1341,12 @@ pub fn[In] StepSchedule::cron(cron : Cron) -> StepSchedule[Int64, In] {
 }
 
 ///|
-/// Parse a 5-field or 6-field cron expression (with optional `tz_offset_minutes`)
+/// Parse a 5-field or 6-field cron expression (with optional `tz_offset_minutes` or `tz`)
 /// and wrap it as a `StepSchedule[Int64, In]`.
 pub fn[In] StepSchedule::cron_expr(
   expr : String,
   tz_offset_minutes~ : Int32 = 0,
+  tz? : @Data.TimeZone,
 ) -> StepSchedule[Int64, In] raise CronParseError {
-  StepSchedule::cron(Cron::parse(expr, tz_offset_minutes~))
+  StepSchedule::cron(Cron::parse(expr, tz_offset_minutes~, tz?))
 }

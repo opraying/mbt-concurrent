@@ -6,23 +6,54 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
+  "opraying/concurrent/Data",
+  "opraying/concurrent/Observe",
   "opraying/concurrent/Schedule",
 }
 
 // Values
+pub let config_provider_tag : ServiceTag[@Config.ConfigProvider]
+
+pub let current_time_zone_ref : @Async.EnvRef[@Data.TimeZone]
+
+pub let current_time_zone_tag : ServiceTag[@Data.TimeZone]
+
+pub let error_reporter_tag : ServiceTag[@Concurrent.ErrorReporter]
+
+pub let fiber_runtime_metrics_ref : @Async.EnvRef[FiberRuntimeMetrics?]
+
+pub let fiber_runtime_metrics_tag : ServiceTag[FiberRuntimeMetrics?]
+
+pub let logger_tag : ServiceTag[@Observe.Logger]
+
+pub let parent_span_tag : ServiceTag[@Observe.Span]
+
+pub let tracer_tag : ServiceTag[@Observe.Tracer]
+
 pub async fn[A, E] with_layer(Layer[E], async (Context) -> @Concurrent.Outcome[A, E], cleanup_timeout_ms? : Int32, memo? : MemoMap) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
 
 // Errors
 
 // Types and methods
+pub(all) struct ConfigProviderLayer {
+}
+pub fn[E] ConfigProviderLayer::layer(@Config.ConfigProvider) -> Layer[E]
+pub fn[E] ConfigProviderLayer::layer_add(@Config.ConfigProvider, as_primary? : Bool) -> Layer[E]
+
 pub struct Context {
   // private fields
 }
 pub fn[S] Context::add(Self, ServiceTag[S], S) -> Self
+pub fn[S] Context::add_or_omit(Self, ServiceTag[S], S?) -> Self
 pub fn Context::empty() -> Self
+#alias(get_option)
 pub fn[S] Context::get(Self, ServiceTag[S]) -> S?
 pub fn[S] Context::get_or_else(Self, ServiceTag[S], () -> S) -> S
+pub fn[S] Context::get_or_undefined(Self, ServiceTag[S]) -> S?
+pub fn[S] Context::get_or_undefined_unsafe(Self, ServiceTag[S]) -> S?
+pub fn[T] Context::get_reference_unsafe(@Async.Env, @Async.EnvRef[T]) -> T
 pub fn[S] Context::has(Self, ServiceTag[S]) -> Bool
+pub fn Context::has_same_cache(Self, Self) -> Bool
 pub fn[S] Context::make(ServiceTag[S], S) -> Self
 pub fn Context::merge(Self, Self) -> Self
 pub fn Context::merge_all(ArrayView[Self]) -> Self
@@ -31,21 +62,67 @@ pub fn Context::pick(Self, ArrayView[UInt64]) -> Self
 pub fn[S] Context::remove(Self, ServiceTag[S]) -> Self
 pub fn[S] Context::require(Self, ServiceTag[S]) -> Result[S, String]
 pub fn Context::service_names(Self) -> Array[String]
+pub fn[T] Context::share_default_value(String, () -> T) -> @Async.EnvRef[T]
 pub fn Context::size(Self) -> Int32
 pub fn[S] Context::update(Self, ServiceTag[S], (S) -> S) -> Self
+
+pub(all) struct CurrentTimeZone {
+}
+pub fn[E] CurrentTimeZone::layer_current_zone(@Data.TimeZone) -> Layer[E]
+pub fn[E] CurrentTimeZone::layer_current_zone_local() -> Layer[E]
+pub fn CurrentTimeZone::layer_current_zone_named(StringView, database? : @Data.TimeZoneDatabase) -> Layer[@Concurrent.IllegalArgumentError]
+pub fn[E] CurrentTimeZone::layer_current_zone_offset(Int64) -> Layer[E]
+pub fn[E] CurrentTimeZone::now_in_current_zone(@Async.Env) -> @Async.Task[@Data.DateTime, E]
+pub fn CurrentTimeZone::set_zone_current(@Data.DateTime, @Async.Env) -> @Data.DateTime
+pub fn CurrentTimeZone::with_current_zone(@Async.Env, @Data.TimeZone) -> @Async.Env
+pub fn CurrentTimeZone::with_current_zone_local(@Async.Env) -> @Async.Env
+pub fn CurrentTimeZone::with_current_zone_named(@Async.Env, StringView, database? : @Data.TimeZoneDatabase) -> Result[@Async.Env, @Concurrent.IllegalArgumentError]
+pub fn CurrentTimeZone::with_current_zone_offset(@Async.Env, Int64) -> @Async.Env
+pub fn CurrentTimeZone::zone_make_named_effect(StringView, database? : @Data.TimeZoneDatabase) -> @Async.Task[@Data.TimeZone, @Concurrent.IllegalArgumentError]
+
+pub(all) struct ErrorReporterLayer {
+}
+pub fn[E] ErrorReporterLayer::layer(@Concurrent.ErrorReporter, merge_existing? : Bool) -> Layer[E]
+
+pub struct FiberRuntimeMetrics {
+  // private fields
+}
+pub fn FiberRuntimeMetrics::disable_runtime_metrics(@Async.Env) -> @Async.Env
+pub fn[E] FiberRuntimeMetrics::disable_runtime_metrics_layer() -> Layer[E]
+pub fn FiberRuntimeMetrics::enable_runtime_metrics(@Async.Env, registry? : @Observe.MetricRegistry) -> @Async.Env
+pub fn[E] FiberRuntimeMetrics::enable_runtime_metrics_layer(registry? : @Observe.MetricRegistry) -> Layer[E]
+pub fn FiberRuntimeMetrics::fibers_active(Self) -> @Observe.Gauge
+pub fn FiberRuntimeMetrics::fibers_errored(Self) -> @Observe.Counter
+pub fn FiberRuntimeMetrics::fibers_interrupted(Self) -> @Observe.Counter
+pub fn FiberRuntimeMetrics::fibers_started(Self) -> @Observe.Counter
+pub fn FiberRuntimeMetrics::fibers_succeeded(Self) -> @Observe.Counter
+pub fn FiberRuntimeMetrics::make(@Observe.MetricRegistry) -> Self
+pub fn[A, E] FiberRuntimeMetrics::record_fiber_end(Self, @Concurrent.Exit[A, E]) -> Unit
+pub fn FiberRuntimeMetrics::record_fiber_start(Self) -> Unit
+pub fn FiberRuntimeMetrics::registry(Self) -> @Observe.MetricRegistry
 
 pub struct Layer[E] {
   // private fields
 }
+#alias(build)
+#alias(build_with_scope)
 pub async fn[E] Layer::build_scoped(Self[E], @Async.AsyncScope, memo? : MemoMap, input? : Context) -> @Concurrent.Exit[Context, E] noraise
+pub async fn[E] Layer::build_with_memo_map(Self[E], MemoMap, @Async.AsyncScope, input? : Context) -> @Concurrent.Exit[Context, E] noraise
+pub fn[E, E2] Layer::catch_all(Self[E], (E) -> Self[E2]) -> Self[E2]
+pub fn[E, E2] Layer::catch_cause(Self[E], (@Concurrent.Cause[E]) -> Self[E2]) -> Self[E2]
+pub fn[A, E] Layer::effect_discard(async (Context, @Async.AsyncScope) -> @Concurrent.Outcome[A, E]) -> Self[E]
 pub fn[E] Layer::empty() -> Self[E]
 pub fn[E] Layer::fail(E) -> Self[E]
 pub fn[E] Layer::fail_cause(@Concurrent.Cause[E]) -> Self[E]
+pub fn[E] Layer::flat_map(Self[E], (Context) -> Self[E]) -> Self[E]
 pub fn[E] Layer::fresh(Self[E]) -> Self[E]
 #alias(effect)
 #alias(make)
 pub fn[S, E] Layer::from_async(ServiceTag[S], async (Context) -> @Concurrent.Outcome[S, E]) -> Self[E]
+pub fn[E] Layer::from_build(async (Context, @Async.AsyncScope, MemoMap) -> @Concurrent.Exit[Context, E]) -> Self[E]
+pub fn[E] Layer::from_build_memo(async (Context, @Async.AsyncScope, MemoMap) -> @Concurrent.Exit[Context, E]) -> Self[E]
 pub fn[S, E] Layer::from_config(ServiceTag[S], @Config.Config[S], @Config.ConfigProvider, (@Config.ConfigError) -> E) -> Self[E]
+#alias(effect_context)
 pub fn[E] Layer::from_context(async (Context, @Async.AsyncScope) -> @Concurrent.Outcome[Context, E]) -> Self[E]
 pub fn[E] Layer::id(Self[E]) -> UInt64
 pub fn[E] Layer::is_memo_slot_empty(Self[E]) -> Bool
@@ -54,29 +131,44 @@ pub fn[E, E2] Layer::map_error(Self[E], (E) -> E2) -> Self[E2]
 pub async fn[E] Layer::memoize(Self[E], @Async.AsyncScope, memo? : MemoMap, input? : Context) -> @Concurrent.Exit[Self[E], E] noraise
 pub fn[E] Layer::merge(Self[E], Self[E]) -> Self[E]
 pub fn[E] Layer::merge_all(ArrayView[Self[E]]) -> Self[E]
+pub fn[S, E] Layer::mock(ServiceTag[S], S) -> Self[E]
+pub fn[E : Show, E2] Layer::or_die(Self[E]) -> Self[E2]
+pub fn[E, E2] Layer::or_die_with(Self[E], (E) -> String) -> Self[E2]
 pub fn[E, E2] Layer::or_else(Self[E], () -> Self[E2]) -> Self[E2]
+pub fn[E] Layer::parent_span(@Observe.Span) -> Self[E]
 pub fn[E] Layer::provide(Self[E], Self[E]) -> Self[E]
 pub fn[E] Layer::provide_merge(Self[E], Self[E]) -> Self[E]
 pub fn[E, Out] Layer::retry(Self[E], @Schedule.StepSchedule[Out, E], clock? : @Async.AsyncClock) -> Self[E]
 pub fn[S, E] Layer::scoped(ServiceTag[S], async (Context) -> @Concurrent.Outcome[S, E], async (S, @Concurrent.ExitStatus) -> Result[Unit, String], cleanup_timeout_ms? : Int32) -> Self[E]
+pub fn[E] Layer::span(String, tracer? : @Observe.Tracer, kind? : @Observe.SpanKind, attributes? : ArrayView[(String, String)], on_end? : (@Observe.Span, @Concurrent.ExitStatus) -> Unit) -> Self[E]
 pub fn[S, E] Layer::succeed(ServiceTag[S], S) -> Self[E]
+pub fn[E] Layer::succeed_context(Context) -> Self[E]
+pub fn[E] Layer::suspend(() -> Self[E]) -> Self[E]
 pub fn[S, E] Layer::sync(ServiceTag[S], () -> S) -> Self[E]
+pub fn[E] Layer::sync_context(() -> Context) -> Self[E]
 pub fn[S, E] Layer::sync_outcome(ServiceTag[S], (Context) -> @Concurrent.Outcome[S, E]) -> Self[E]
 pub fn[E] Layer::tap(Self[E], async (Context) -> Unit) -> Self[E]
+#alias(tap_cause)
 pub fn[E] Layer::tap_error(Self[E], async (@Concurrent.Cause[E]) -> Unit) -> Self[E]
 pub fn[E] Layer::unwrap(async (Context) -> @Concurrent.Outcome[Self[E], E]) -> Self[E]
+pub fn[S, E] Layer::update_service(Self[E], ServiceTag[S], (S) -> S) -> Self[E]
+pub fn[E] Layer::with_parent_span(Self[E], @Observe.Span) -> Self[E]
+pub fn[E] Layer::with_span(Self[E], String, tracer? : @Observe.Tracer, kind? : @Observe.SpanKind, attributes? : ArrayView[(String, String)], on_end? : (@Observe.Span, @Concurrent.ExitStatus) -> Unit) -> Self[E]
 
 pub struct LayerMap[K, E] {
   // private fields
 }
 pub fn[K : Eq + Hash, E] LayerMap::contains(Self[K, E], K) -> Bool
 pub async fn[K : Eq + Hash, E] LayerMap::evict_expired(Self[K, E]) -> Int32 noraise
+pub fn[K : Eq + Hash, E] LayerMap::from_record(Map[K, Layer[E]], on_missing? : (K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, E]
+pub async fn[K : Eq + Hash, E] LayerMap::get_option(Self[K, E], @Async.AsyncScope, K) -> @Concurrent.Outcome[Context?, E] noraise
 pub async fn[K : Eq + Hash, E] LayerMap::get_scoped(Self[K, E], @Async.AsyncScope, K) -> @Concurrent.Outcome[Context, E] noraise
 pub async fn[K : Eq + Hash, E] LayerMap::invalidate(Self[K, E], K) -> Bool noraise
 pub async fn[K, E] LayerMap::invalidate_all(Self[K, E]) -> Int32 noraise
 pub fn[K, E] LayerMap::keys(Self[K, E]) -> Array[K]
 #alias(new)
-pub fn[K : Eq + Hash, E] LayerMap::make((K) -> Layer[E], idle_ttl? : @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, E]
+pub fn[K : Eq + Hash, E] LayerMap::make((K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, E]
+pub async fn[K : Eq + Hash, E] LayerMap::preload(Self[K, E], ArrayView[K]) -> @Concurrent.Outcome[Unit, E] noraise
 pub fn[K : Eq + Hash, E] LayerMap::ref_count(Self[K, E], K) -> Int32
 pub fn[K, E] LayerMap::size(Self[K, E]) -> Int32
 
@@ -84,9 +176,21 @@ pub struct LayerRef[S, E] {
   // private fields
 }
 pub async fn[S, E] LayerRef::close(Self[S, E]) -> Array[@Concurrent.CleanupFailure] noraise
-pub async fn[S, E] LayerRef::from_layer(@Async.AsyncScope, ServiceTag[S], Layer[E], cleanup_timeout_ms? : Int32) -> @Concurrent.Outcome[Self[S, E], E] noraise
+pub async fn[S, E] LayerRef::evict_expired(Self[S, E]) -> Bool noraise
+#alias(make)
+pub async fn[S, E] LayerRef::from_layer(@Async.AsyncScope, ServiceTag[S], Layer[E], cleanup_timeout_ms? : Int32, idle_ttl? : @Concurrent.Duration, preload? : Bool, clock? : @Async.AsyncClock) -> @Concurrent.Outcome[Self[S, E], E] noraise
 pub fn[S, E] LayerRef::get(Self[S, E]) -> S
+pub async fn[S, E] LayerRef::get_option(Self[S, E], @Async.AsyncScope) -> @Concurrent.Outcome[S?, E] noraise
+pub async fn[S, E] LayerRef::get_scoped(Self[S, E], @Async.AsyncScope) -> @Concurrent.Outcome[S, E] noraise
+pub async fn[S, E] LayerRef::invalidate(Self[S, E]) -> Unit noraise
+pub fn[S, E] LayerRef::is_acquired(Self[S, E]) -> Bool
+pub async fn[S, E] LayerRef::preload(Self[S, E]) -> @Concurrent.Outcome[Unit, E] noraise
+pub fn[S, E] LayerRef::ref_count(Self[S, E]) -> Int32
 pub async fn[S, E] LayerRef::swap_layer(Self[S, E], Layer[E]) -> @Concurrent.Outcome[S, E] noraise
+
+pub(all) struct LoggerLayer {
+}
+pub fn[E] LoggerLayer::layer(@Observe.Logger, merge_existing? : Bool) -> Layer[E]
 
 pub struct ManagedRuntime[E] {
   // private fields
@@ -108,6 +212,7 @@ pub struct MemoMap {
 }
 pub fn MemoMap::build_count(Self) -> Int32
 pub fn MemoMap::clear(Self) -> Unit
+pub fn MemoMap::fork(Self) -> Self
 #alias(make)
 pub fn MemoMap::new() -> Self
 pub fn MemoMap::size(Self) -> Int32

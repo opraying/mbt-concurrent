@@ -1,0 +1,50 @@
+{
+  "modules": {
+    "observability/Otlp": {
+      "targets": [
+        "Otlp.Otlp"
+      ]
+    },
+    "observability/OtlpExporter": {
+      "targets": [
+        "Otlp.OtlpExporter"
+      ]
+    },
+    "observability/OtlpLogger": {
+      "targets": [
+        "Otlp.OtlpLogger"
+      ]
+    },
+    "observability/OtlpMetrics": {
+      "targets": [
+        "Otlp.OtlpMetrics"
+      ]
+    },
+    "observability/OtlpProxy": {
+      "targets": [
+        "Otlp.OtlpProxy"
+      ]
+    },
+    "observability/OtlpResource": {
+      "targets": [
+        "Otlp.OtlpResource"
+      ]
+    },
+    "observability/OtlpSerialization": {
+      "targets": [
+        "Otlp.OtlpSerialization"
+      ]
+    },
+    "observability/OtlpTracer": {
+      "targets": [
+        "Otlp.OtlpTracer"
+      ]
+    },
+    "observability/PrometheusMetrics": {
+      "targets": [
+        "Otlp.PrometheusMetrics"
+      ]
+    }
+  },
+  "aliases": {}
+}

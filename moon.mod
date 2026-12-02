@@ -1,10 +1,10 @@
-// Pure-MoonBit Effect-v4-grade 15-package concurrency SDK (native+wasm+js, zero FFI):
-// Concurrent, Data, Config, Stm, Observe, Async, Schedule, Testing, Layer, State,
-// Persistence, Resilience, Stream/Channel, EventLog, and Workflow.
+// Pure-MoonBit Effect-v4-grade 22-package concurrency, schema, encoding, platform, CLI & network SDK (native+wasm+js, zero FFI):
+// Concurrent, Data, Config, Stm, Schema, Observe, Async, Schedule, Testing, Layer, State,
+// Persistence, Resilience, Stream/Channel, Encoding, Platform, Net, Http, Cli, Otlp, HttpApi, and Rpc.
 
 name = "opraying/concurrent"
 
-version = "0.4.0"
+version = "0.5.0"
 
 repository = "https://github.com/opraying/mbt-concurrent"
 
@@ -30,7 +30,7 @@ preferred_target = "native"
 
 supported_targets = "native+wasm+js"
 
-description = "Pure-MoonBit Effect-v4-grade 15-package concurrency & durable runtime SDK (native+wasm+js, zero FFI): Concurrent, Data, Config, Stm, Observe, Async, Schedule, Testing, Layer, State, Persistence, Resilience, Stream, EventLog, and Workflow"
+description = "Pure-MoonBit Effect-v4-grade 22-package concurrency, schema, encoding, platform, CLI, OTLP & HTTP/RPC SDK (native+wasm+js, zero FFI): Concurrent, Data, Config, Stm, Schema, Observe, Async, Schedule, Testing, Layer, State, Persistence, Resilience, Stream, Encoding, Platform, Net, Http, Cli, Otlp, HttpApi, and Rpc"
 
 import {
 }

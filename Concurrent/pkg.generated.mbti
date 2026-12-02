@@ -10,7 +10,11 @@ pub fn[R, A, E] bracket_protected_sync(String, CancelToken, Clock, Int64, () -> 
 
 pub fn[R, A, E] bracket_protected_sync_with_cause(String, CancelToken, Clock, Int64, () -> Outcome[R, E], (R) -> Result[Unit, String], (R, CancelToken) -> Outcome[A, E]) -> (Outcome[A, E], Cause[E])
 
+pub fn get_current_version() -> String
+
 pub fn[A, E] run_fail_fast_sync(ArrayView[(String, (CancelToken) -> Outcome[A, E])], CancelToken) -> Outcome[Array[A], E]
+
+pub fn set_current_version(String) -> Unit
 
 pub fn version() -> String
 
@@ -28,6 +32,22 @@ pub impl Show for PoolError
 
 // Types and methods
 #derive(Eq, @debug.Debug)
+pub struct AnnotatedCause[E] {
+  cause : Cause[E]
+  annotations : Map[String, String]
+}
+pub fn[E] AnnotatedCause::annotate(Self[E], ArrayView[(String, String)], overwrite? : Bool) -> Self[E]
+pub fn[E] AnnotatedCause::annotations(Self[E]) -> Map[String, String]
+pub fn[E] AnnotatedCause::cause(Self[E]) -> Cause[E]
+pub fn[E] AnnotatedCause::combine(Self[E], Self[E]) -> Self[E]
+pub fn[E] AnnotatedCause::combine_cause(Self[E], Cause[E]) -> Self[E]
+pub fn[E, F] AnnotatedCause::flat_map(Self[E], (E) -> Cause[F]) -> Self[F]
+pub fn[E, F] AnnotatedCause::flat_map_annotated(Self[E], (E) -> Self[F]) -> Self[F]
+pub fn[E, F] AnnotatedCause::map(Self[E], (E) -> F) -> Self[F]
+pub fn[E : @debug.Debug] AnnotatedCause::output(Self[E], &Logger) -> Unit
+pub impl[E : @debug.Debug] Show for AnnotatedCause[E]
+
+#derive(Eq, @debug.Debug)
 pub(all) enum CancelReason {
   UserRequested(String)
   SiblingFailed(String)
@@ -44,6 +64,8 @@ pub struct CancelToken {
 }
 pub fn CancelToken::cancel(Self, CancelReason) -> Unit
 pub fn CancelToken::child(Self) -> Self
+pub fn CancelToken::child_count(Self) -> Int32
+pub fn CancelToken::detach(Self) -> Unit
 pub fn CancelToken::is_cancelled(Self) -> Bool
 pub fn CancelToken::is_effectively_cancelled(Self) -> Bool
 #alias(make)
@@ -59,35 +81,58 @@ pub fn[E] Cause::all_cleanup_failures(Self[E]) -> Array[CleanupFailure]
 pub fn[E] Cause::all_defects(Self[E]) -> Array[Defect]
 pub fn[E] Cause::all_failures(Self[E]) -> Array[E]
 pub fn[E] Cause::all_interrupts(Self[E]) -> Array[CancelReason]
+pub fn[E] Cause::annotate(Self[E], ArrayView[(String, String)], overwrite? : Bool) -> AnnotatedCause[E]
+pub fn[E] Cause::annotations(AnnotatedCause[E]) -> Map[String, String]
 pub fn[E] Cause::append_reason(Self[E], Reason[E]) -> Self[E]
 pub fn[E] Cause::cleanup(CleanupFailure) -> Self[E]
 pub fn[E] Cause::combine(Self[E], Self[E]) -> Self[E]
 pub fn[E : Eq] Cause::contains(Self[E], Self[E]) -> Bool
 pub fn[E] Cause::die(Defect) -> Self[E]
 pub fn[E] Cause::die_message(String, location? : String) -> Self[E]
+pub fn[A] Cause::done(A) -> Self[Done[A]]
 pub fn[E] Cause::empty() -> Self[E]
 pub fn[E] Cause::fail(E) -> Self[E]
+pub fn[E] Cause::filter_interruptors(Self[E]) -> Result[Array[CancelReason], Self[E]]
 pub fn[E] Cause::filter_reasons(Self[E], (Reason[E]) -> Bool) -> Self[E]
+pub fn[E] Cause::find_defect(Self[E]) -> Result[Defect, Self[E]]
 pub fn[E] Cause::find_die(Self[E]) -> Defect?
+pub fn[E, F] Cause::find_error(Self[E]) -> Result[E, Self[F]]
+#alias(find_error_option)
 pub fn[E] Cause::find_fail(Self[E]) -> E?
 pub fn[E] Cause::find_interrupt(Self[E]) -> CancelReason?
 pub fn[E] Cause::first_failure(Self[E]) -> E?
 pub fn[E, F] Cause::flat_map(Self[E], (E) -> Self[F]) -> Self[F]
 pub fn[E] Cause::flip_option(Self[E?]) -> Self[E]?
+pub fn[E] Cause::from_reasons(ArrayView[Reason[E]]) -> Self[E]
+pub fn[E] Cause::has_dies(Self[E]) -> Bool
+pub fn[E] Cause::has_fails(Self[E]) -> Bool
+#alias(has_interrupts)
 pub fn[E] Cause::has_interrupt(Self[E]) -> Bool
 pub fn[E] Cause::interrupt(CancelReason) -> Self[E]
 pub fn[E] Cause::is_die_only(Self[E]) -> Bool
+pub fn[E] Cause::is_die_reason(Reason[E]) -> Bool
+pub fn[A] Cause::is_done(Self[Done[A]]) -> Bool
 pub fn[E] Cause::is_empty(Self[E]) -> Bool
 pub fn[E] Cause::is_fail_only(Self[E]) -> Bool
+pub fn[E] Cause::is_fail_reason(Reason[E]) -> Bool
+pub fn[E] Cause::is_interrupt_reason(Reason[E]) -> Bool
+#alias(has_interrupts_only)
 pub fn[E] Cause::is_interrupted_only(Self[E]) -> Bool
 pub fn[E] Cause::iter(Self[E]) -> Iter[Reason[E]]
 pub fn[E] Cause::keep_defects(Self[E]) -> Self[E]
+pub fn[E] Cause::make_die_reason(Defect) -> Reason[E]
+pub fn[E] Cause::make_fail_reason(E) -> Reason[E]
+pub fn[E] Cause::make_interrupt_reason(CancelReason) -> Reason[E]
 pub fn[E, F] Cause::map(Self[E], (E) -> F) -> Self[F]
 pub fn[E, F] Cause::map_error(Self[E], (E) -> F) -> Self[F]
 pub fn[E : @debug.Debug] Cause::output(Self[E], &Logger) -> Unit
 pub fn[E : Show] Cause::pretty(Self[E]) -> String
+pub fn[E : Show] Cause::pretty_errors(Self[E]) -> Array[String]
+pub fn[E] Cause::pretty_errors_with(Self[E], (E) -> String) -> Array[String]
 pub fn[E] Cause::pretty_with(Self[E], (E) -> String) -> String
+pub fn[E] Cause::reason_annotations(Reason[E]) -> Map[String, String]
 pub fn[E] Cause::size(Self[E]) -> Int32
+pub fn[E : Show] Cause::squash(Self[E]) -> String
 pub fn[E] Cause::squash_option(Self[E]) -> E?
 pub fn[E] Cause::squash_with(Self[E], (E) -> String) -> String
 pub fn[E] Cause::strip_failures(Self[E]) -> Self[E]
@@ -109,22 +154,39 @@ pub(all) struct Clock {
   advance_ms : (Int64) -> Unit
 }
 pub fn Clock::advance_ms(Self, Int64) -> Unit
+#alias(monotonic_time_nanos)
+pub fn Clock::current_time_nanos(Self) -> Int64
 pub fn Clock::fake(start_ms? : Int64) -> Self
+#alias(current_time_millis)
 pub fn Clock::now_ms(Self) -> Int64
 
 pub struct Console {
   // private fields
 }
+pub fn Console::assert_(Self, Bool, String) -> Unit
+pub fn Console::clear(Self) -> Unit
+pub fn[A] Console::console_with(Self, (Self) -> A raise?) -> A raise?
+pub fn Console::count(Self, label? : String) -> Unit
+pub fn Console::count_reset(Self, label? : String) -> Unit
 pub fn Console::debug(Self, String) -> Unit
+pub fn[A : @debug.Debug] Console::dir(Self, A) -> Unit
 pub fn Console::error(Self, String) -> Unit
 pub fn Console::from_test(TestConsole) -> Self
+pub fn Console::group(Self, label? : String) -> Unit
+pub fn Console::group_end(Self) -> Unit
 pub fn Console::info(Self, String) -> Unit
 pub fn Console::live() -> Self
 pub fn Console::log(Self, ConsoleLevel, String) -> Unit
 pub fn Console::make((ConsoleLevel, String) -> Unit) -> Self
 pub fn Console::silent() -> Self
+pub fn Console::table(Self, ArrayView[Array[(String, String)]], columns? : ArrayView[String]) -> Unit
+pub fn Console::time(Self, Clock, label? : String) -> Unit
+pub fn Console::time_end(Self, Clock, label? : String) -> Unit
+pub fn Console::time_log(Self, Clock, label? : String) -> Unit
 pub fn Console::trace(Self, String) -> Unit
 pub fn Console::warn(Self, String) -> Unit
+pub fn[T] Console::with_group(Self, () -> T raise?, label? : String) -> T raise?
+pub fn[T] Console::with_time(Self, Clock, () -> T raise?, label? : String) -> T raise?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ConsoleLevel {
@@ -147,58 +209,113 @@ pub fn Defect::to_string(Self) -> String
 pub impl Show for Defect
 
 #derive(Eq, @debug.Debug)
+pub(all) struct Done[A] {
+  value : A
+}
+pub fn[A : @debug.Debug] Done::output(Self[A], &Logger) -> Unit
+pub impl[A : @debug.Debug] Show for Done[A]
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Duration {
   Finite(Int64)
   Infinity
 }
+pub fn Duration::abs(Self) -> Self
 pub fn Duration::abs_diff(Self, Self) -> Self
+#alias(sum)
 pub fn Duration::add(Self, Self) -> Self
 pub fn Duration::between(Self, minimum~ : Self, maximum~ : Self) -> Bool
 pub fn Duration::clamp(Self, minimum~ : Self, maximum~ : Self) -> Self
 pub fn Duration::days(Int64) -> Self
+pub fn Duration::divide_unsafe(Self, Double) -> Self
+#alias(divide)
 pub fn Duration::divided_by(Self, Double) -> Self?
+pub fn Duration::equals(Self, Self) -> Bool
 pub fn Duration::format(Self) -> String
+pub fn Duration::format_iso(Self) -> String?
+pub fn Duration::format_parts(Self) -> String
+pub fn Duration::from_input_unsafe(StringView) -> Self
+pub fn Duration::from_iso(StringView) -> Self?
 pub fn Duration::from_nanos(Int64) -> Self
 pub fn Duration::from_parts(days? : Int64, hours? : Int64, minutes? : Int64, seconds? : Int64, millis? : Int64, micros? : Int64, nanos? : Int64) -> Self
 pub fn Duration::hours(Int64) -> Self
 pub fn Duration::infinity() -> Self
 pub fn Duration::is_finite(Self) -> Bool
+pub fn Duration::is_greater_than(Self, Self) -> Bool
+pub fn Duration::is_greater_than_or_equal_to(Self, Self) -> Bool
+pub fn Duration::is_less_than(Self, Self) -> Bool
+pub fn Duration::is_less_than_or_equal_to(Self, Self) -> Bool
+pub fn Duration::is_negative(Self) -> Bool
+pub fn Duration::is_positive(Self) -> Bool
 pub fn Duration::is_zero(Self) -> Bool
+pub fn[A] Duration::match_(Self, on_finite~ : (Int64) -> A, on_infinity~ : () -> A, on_negative_infinity? : () -> A) -> A
+pub fn[A] Duration::match_pair(Self, Self, on_finite~ : (Int64, Int64) -> A, on_infinity~ : (Self, Self) -> A) -> A
 pub fn Duration::max(Self, Self) -> Self
 pub fn Duration::micros(Int64) -> Self
 pub fn Duration::millis(Int64) -> Self
 pub fn Duration::min(Self, Self) -> Self
 pub fn Duration::minutes(Int64) -> Self
 pub fn Duration::nanos(Int64) -> Self
+pub fn Duration::negate(Self) -> Self
+pub fn Duration::negative_infinity() -> Self
 pub fn Duration::output(Self, &Logger) -> Unit
+#alias(from_input)
 pub fn Duration::parse(StringView) -> Self?
+pub fn Duration::parts(Self) -> DurationParts?
 pub fn Duration::scale(Self, Double) -> Self
 pub fn Duration::seconds(Int64) -> Self
+#alias(subtract)
 pub fn Duration::sub(Self, Self) -> Self
 pub fn Duration::times(Self, Int64) -> Self
+pub fn Duration::to_days(Self) -> Double
+pub fn Duration::to_hours(Self) -> Double
+#alias(to_hr_time)
 pub fn Duration::to_hrtime(Self) -> (Int64, Int64)?
 pub fn Duration::to_micros(Self) -> Int64?
 pub fn Duration::to_millis(Self) -> Int64?
+pub fn Duration::to_minutes(Self) -> Double
 pub fn Duration::to_nanos(Self) -> Int64?
+#alias(to_seconds)
 pub fn Duration::to_seconds_f64(Self) -> Double
 pub fn Duration::to_string(Self) -> String
+pub fn Duration::to_weeks(Self) -> Double
+pub fn Duration::weeks(Int64) -> Self
 pub fn Duration::zero() -> Self
 pub impl Compare for Duration
 pub impl Show for Duration
 pub impl ToDuration for Duration
 
+#derive(Eq, @debug.Debug)
+pub(all) struct DurationParts {
+  days : Int64
+  hours : Int64
+  minutes : Int64
+  seconds : Int64
+  millis : Int64
+  nanos : Int64
+}
+pub impl Show for DurationParts
+
 pub struct ErrorReporter {
   // private fields
 }
+pub fn ErrorReporter::attributes() -> String
 pub fn ErrorReporter::combine(Self, Self) -> Self
 pub fn ErrorReporter::count(Self) -> Int64
+pub fn[E : Reportable] ErrorReporter::get_attributes(E) -> Map[String, String]
+pub fn[E : Reportable] ErrorReporter::get_severity(E) -> ConsoleLevel
+pub fn ErrorReporter::ignore() -> String
 pub fn ErrorReporter::in_memory(max_entries? : Int32) -> (Self, () -> Array[(String, String)])
+pub fn[E : Reportable] ErrorReporter::is_ignored(E) -> Bool
 pub fn ErrorReporter::make((String, String) -> Unit) -> Self
 pub fn ErrorReporter::noop() -> Self
+#alias(report)
 pub fn[E : Show] ErrorReporter::report_cause(Self, Cause[E]) -> Unit
 pub fn[E] ErrorReporter::report_cause_with(Self, Cause[E], (E) -> String) -> Unit
 pub fn ErrorReporter::report_defect(Self, Defect) -> Unit
 pub fn ErrorReporter::report_message(Self, String, String) -> Unit
+pub fn[E : Show + Reportable] ErrorReporter::report_reportable(Self, Cause[E]) -> Unit
+pub fn ErrorReporter::severity() -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ExceededCapacityError {
@@ -215,22 +332,36 @@ pub(all) enum Exit[A, E] {
   ExitSuccess(A)
   ExitFailure(Cause[E])
 }
+pub fn[A, E] Exit::as_void(Self[A, E]) -> Self[Unit, E]
+pub fn[A, E] Exit::as_void_all(ArrayView[Self[A, E]]) -> Self[Unit, E]
 pub fn[A, E, F] Exit::catch_all(Self[A, E], (E) -> Self[A, F]) -> Self[A, F]
 pub fn[A, E] Exit::catch_some(Self[A, E], (E) -> Self[A, E]?) -> Self[A, E]
+#alias(get_cause)
 pub fn[A, E] Exit::cause_option(Self[A, E]) -> Cause[E]?
 pub fn[A, E] Exit::die(Defect) -> Self[A, E]
 pub fn[A, E] Exit::exists(Self[A, E], (A) -> Bool) -> Bool
 pub fn[A, E] Exit::fail(E) -> Self[A, E]
 pub fn[A, E] Exit::fail_cause(Cause[E]) -> Self[A, E]
+pub fn[A, E] Exit::filter_cause(Self[A, E]) -> Result[Cause[E], Self[A, E]]
+pub fn[A, E] Exit::filter_failure(Self[A, E]) -> Result[Self[A, E], Self[A, E]]
+pub fn[A, E] Exit::filter_success(Self[A, E]) -> Result[Self[A, E], Self[A, E]]
+pub fn[A, E] Exit::filter_value(Self[A, E]) -> Result[A, Self[A, E]]
+pub fn[A, E] Exit::find_defect(Self[A, E]) -> Result[Defect, Self[A, E]]
+pub fn[A, E, F] Exit::find_error(Self[A, E]) -> Result[E, Self[A, F]]
+pub fn[A, E] Exit::find_error_option(Self[A, E]) -> E?
 pub fn[A, B, E] Exit::flat_map(Self[A, E], (A) -> Self[B, E]) -> Self[B, E]
 pub fn[A, E] Exit::flatten(Self[Self[A, E], E]) -> Self[A, E]
 pub fn[A, E] Exit::for_each(Self[A, E], (A) -> Unit) -> Unit
 pub fn[A, E] Exit::from_outcome(Outcome[A, E]) -> Self[A, E]
 pub fn[A, E] Exit::get_or_else(Self[A, E], (Cause[E]) -> A) -> A
+pub fn[A, E] Exit::has_dies(Self[A, E]) -> Bool
+pub fn[A, E] Exit::has_fails(Self[A, E]) -> Bool
+pub fn[A, E] Exit::has_interrupts(Self[A, E]) -> Bool
 pub fn[A, E] Exit::interrupt(CancelReason) -> Self[A, E]
 pub fn[A, E] Exit::is_failure(Self[A, E]) -> Bool
 pub fn[A, E] Exit::is_success(Self[A, E]) -> Bool
 pub fn[A, B, E] Exit::map(Self[A, E], (A) -> B) -> Self[B, E]
+pub fn[A, B, E, F] Exit::map_both(Self[A, E], on_failure~ : (E) -> F, on_success~ : (A) -> B) -> Self[B, F]
 pub fn[A, E, F] Exit::map_error(Self[A, E], (E) -> F) -> Self[A, F]
 pub fn[A, B, E] Exit::match_exit(Self[A, E], on_success~ : (A) -> B, on_failure~ : (Cause[E]) -> B) -> B
 pub fn[A, E, F] Exit::or_else(Self[A, E], () -> Self[A, F]) -> Self[A, F]
@@ -239,6 +370,8 @@ pub fn[A, E] Exit::succeed(A) -> Self[A, E]
 pub fn[A, E] Exit::tap(Self[A, E], (A) -> Unit) -> Self[A, E]
 pub fn[A, E] Exit::tap_error(Self[A, E], (E) -> Unit) -> Self[A, E]
 pub fn[A, E] Exit::to_outcome(Self[A, E]) -> Outcome[A, E]
+pub fn[E] Exit::unit() -> Self[Unit, E]
+#alias(get_success)
 pub fn[A, E] Exit::value_option(Self[A, E]) -> A?
 pub fn[A, B, E] Exit::zip(Self[A, E], Self[B, E]) -> Self[(A, B), E]
 pub fn[A, B, C, E] Exit::zip_with(Self[A, E], Self[B, E], (A, B) -> C) -> Self[C, E]
@@ -353,9 +486,13 @@ pub fn[A] Random::choice(Self, ArrayView[A]) -> A?
 pub fn Random::from_sim_rng(SimRng) -> Self
 pub fn Random::int_between(Self, Int32, Int32) -> Int32
 pub fn Random::make() -> Self
+pub fn Random::next_between(Self, Double, Double) -> Double
+#alias(next_boolean)
 pub fn Random::next_bool(Self) -> Bool
+#alias(next)
 pub fn Random::next_double(Self) -> Double
 pub fn Random::next_int(Self, Int32) -> Int32
+pub fn Random::next_int_between(Self, Int32, Int32, half_open? : Bool) -> Int32
 pub fn Random::next_u64(Self) -> UInt64
 pub fn Random::seeded(UInt64) -> Self
 pub fn[A] Random::shuffle(Self, ArrayView[A]) -> Array[A]
@@ -364,14 +501,19 @@ pub fn Random::uuid_v4(Self) -> String
 pub struct RcMap[K, A] {
   // private fields
 }
+#alias(get)
 pub fn[K : Eq + Hash, A] RcMap::acquire(Self[K, A], K) -> Result[A, String]
 pub fn[K : Eq + Hash, A] RcMap::evict_expired(Self[K, A]) -> Int32
+pub fn[K : Eq + Hash, A] RcMap::get_option(Self[K, A], K) -> A?
+pub fn[K : Eq + Hash, A] RcMap::has(Self[K, A], K) -> Bool
 pub fn[K : Eq + Hash, A] RcMap::invalidate(Self[K, A], K) -> Bool
+pub fn[K, A] RcMap::keys(Self[K, A]) -> Array[K]
 #alias(make)
 pub fn[K : Eq + Hash, A] RcMap::new(Clock, Int64, (K) -> Result[A, String], (K, A) -> Unit) -> Self[K, A]
 pub fn[K : Eq + Hash, A] RcMap::ref_count(Self[K, A], K) -> Int32
 pub fn[K : Eq + Hash, A] RcMap::release(Self[K, A], K) -> Unit
 pub fn[K, A] RcMap::size(Self[K, A]) -> Int32
+pub fn[K : Eq + Hash, A] RcMap::touch(Self[K, A], K) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Reason[E] {
@@ -414,14 +556,18 @@ pub struct Scope {
   // private fields
 }
 pub fn[R, E] Scope::acquire_release(Self, String, () -> Result[R, E], (R, ExitStatus) -> Result[Unit, String]) -> Result[R, E]
+#alias(add_finalizer_exit)
 pub fn Scope::add_finalizer(Self, String, (ExitStatus) -> Result[Unit, String]) -> Unit
 pub fn Scope::add_finalizer_checked(Self, String, (ExitStatus) -> Result[Unit, String]) -> Result[Unit, CleanupFailure]
+#alias(close)
 pub fn Scope::close_sequential(Self, ExitStatus, CancelToken, Clock, Int64) -> Array[CleanupFailure]
+pub fn Scope::close_with_strategy(Self, FinalizerStrategy, ExitStatus, CancelToken, Clock, Int64) -> Array[CleanupFailure]
 pub fn Scope::fork(Self) -> Result[Self, String]
 pub fn Scope::is_closed(Self) -> Bool
 pub fn Scope::late_cleanup_failures(Self) -> Array[CleanupFailure]
 #alias(make)
-pub fn Scope::new() -> Self
+pub fn Scope::new(strategy? : FinalizerStrategy) -> Self
+pub fn Scope::strategy(Self) -> FinalizerStrategy
 pub fn[R, E] Scope::try_acquire_release(Self, String, () -> Result[R, E], (R, ExitStatus) -> Result[Unit, String]) -> Outcome[R, E]
 
 pub struct SimRng {
@@ -440,6 +586,8 @@ pub struct TestClock {
 pub fn TestClock::adjust(Self, Int64) -> Int32
 pub fn TestClock::as_clock(Self) -> Clock
 pub fn TestClock::cancel_waiter(Self, UInt64) -> Bool
+pub fn TestClock::monotonic_ms(Self) -> Int64
+pub fn TestClock::monotonic_nanos(Self) -> Int64
 #alias(make)
 pub fn TestClock::new(start_ms? : Int64) -> Self
 pub fn TestClock::now_ms(Self) -> Int64
@@ -452,11 +600,16 @@ pub struct TestConsole {
 }
 pub fn TestConsole::as_console(Self) -> Console
 pub fn TestConsole::clear(Self) -> Unit
+pub fn TestConsole::debug_lines(Self) -> Array[String]
 pub fn TestConsole::entries(Self) -> Array[(ConsoleLevel, String)]
 pub fn TestConsole::error_lines(Self) -> Array[String]
+pub fn TestConsole::info_lines(Self) -> Array[String]
 pub fn TestConsole::len(Self) -> Int32
+#alias(log_lines)
 pub fn TestConsole::lines(Self) -> Array[String]
 pub fn TestConsole::make(max_lines? : Int32) -> Self
+pub fn TestConsole::trace_lines(Self) -> Array[String]
+pub fn TestConsole::warn_lines(Self) -> Array[String]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TimeoutError {
@@ -468,9 +621,24 @@ pub fn TimeoutError::output(Self, &Logger) -> Unit
 pub fn TimeoutError::to_string(Self) -> String
 pub impl Show for TimeoutError
 
+#derive(Eq, @debug.Debug)
+pub(all) struct UnknownError {
+  message : String
+}
+pub fn UnknownError::make(message? : String) -> Self
+pub fn UnknownError::output(Self, &Logger) -> Unit
+pub fn UnknownError::to_string(Self) -> String
+pub impl Show for UnknownError
+
 // Type aliases
 
 // Traits
+pub(open) trait Reportable {
+  fn is_ignored(Self) -> Bool = _
+  fn get_severity(Self) -> ConsoleLevel = _
+  fn get_attributes(Self) -> Map[String, String] = _
+}
+
 pub(open) trait ToDuration {
   fn to_duration(Self) -> Duration
 }

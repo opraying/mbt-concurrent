@@ -19,6 +19,7 @@ pub fn Clock::fake(start_ms~ : Int64 = 0L) -> Clock {
 
 ///|
 /// Read the current timestamp in milliseconds from this clock.
+#alias(current_time_millis)
 pub fn Clock::now_ms(self : Clock) -> Int64 {
   (self.now_ms)()
 }
@@ -38,29 +39,70 @@ pub struct ScheduledWaiter {
 }
 
 ///|
-/// Deterministic virtual clock with priority-ordered waiters ordered by `(wake_at_ms, waiter_id)`.
+let clock_i64_max : Int64 = 9223372036854775807L
+
+///|
+fn clock_saturating_add_i64(a : Int64, b : Int64) -> Int64 {
+  if b > 0L && a > clock_i64_max - b {
+    clock_i64_max
+  } else {
+    a + b
+  }
+}
+
+///|
+fn clock_saturating_sub_nonneg_i64(hi : Int64, lo : Int64) -> Int64 {
+  if hi <= lo {
+    0L
+  } else if lo < 0L && hi > clock_i64_max + lo {
+    clock_i64_max
+  } else {
+    hi - lo
+  }
+}
+
+///|
+/// Deterministic virtual clock with separated wall-clock and monotonic time,
+/// plus priority-ordered waiters ordered by `(wake_at_ms, waiter_id)`.
 /// Advancing time via `adjust` or `set_time` fires due callbacks at their exact virtual timestamps.
 pub struct TestClock {
   priv mut current_ms : Int64
+  priv mut monotonic_ms : Int64
   priv mut next_waiter_id : UInt64
   priv waiters : Array[ScheduledWaiter]
 }
 
 ///|
-/// Create a new `TestClock` initialized at `start_ms`.
+/// Create a new `TestClock` initialized at wall-clock `start_ms` and monotonic `0ms`.
 #alias(make)
 pub fn TestClock::new(start_ms~ : Int64 = 0L) -> TestClock {
-  { current_ms: start_ms, next_waiter_id: 1UL, waiters: [], }
+  { current_ms: start_ms, monotonic_ms: 0L, next_waiter_id: 1UL, waiters: [], }
 }
 
 ///|
-/// Return the current virtual timestamp in milliseconds.
+/// Return the current virtual wall-clock timestamp in milliseconds.
 pub fn TestClock::now_ms(self : TestClock) -> Int64 {
   self.current_ms
 }
 
 ///|
-/// Schedule a callback to fire once virtual time reaches `now_ms() + delay_ms`.
+/// Return the strictly non-decreasing monotonic elapsed time in milliseconds.
+pub fn TestClock::monotonic_ms(self : TestClock) -> Int64 {
+  self.monotonic_ms
+}
+
+///|
+/// Return the strictly non-decreasing monotonic elapsed time in nanoseconds (saturating at `Int64::MAX`).
+pub fn TestClock::monotonic_nanos(self : TestClock) -> Int64 {
+  if self.monotonic_ms > clock_i64_max / 1_000_000L {
+    clock_i64_max
+  } else {
+    self.monotonic_ms * 1_000_000L
+  }
+}
+
+///|
+/// Schedule a callback to fire once virtual time reaches `now_ms() + delay_ms` (saturating at `Int64::MAX`).
 /// Returns a deterministic `waiter_id` that can be cancelled via `cancel_waiter`.
 pub fn TestClock::schedule_after(
   self : TestClock,
@@ -70,7 +112,7 @@ pub fn TestClock::schedule_after(
   let id = self.next_waiter_id
   self.next_waiter_id = self.next_waiter_id + 1UL
   let effective_delay = if delay_ms < 0L { 0L } else { delay_ms }
-  let wake_at = self.current_ms + effective_delay
+  let wake_at = clock_saturating_add_i64(self.current_ms, effective_delay)
   self.waiters.push({ waiter_id: id, wake_at_ms: wake_at, callback, })
   id
 }
@@ -94,27 +136,37 @@ pub fn TestClock::cancel_waiter(self : TestClock, waiter_id : UInt64) -> Bool {
 }
 
 ///|
-/// Advance virtual time by `delta_ms`, firing every due waiter in strict
-/// `(wake_at_ms, waiter_id)` order. Returns the number of callbacks fired.
+/// Advance virtual wall and monotonic time by `delta_ms` (guarded against `Int64` overflow),
+/// firing every due waiter in strict `(wake_at_ms, waiter_id)` order. Returns the number of callbacks fired.
 pub fn TestClock::adjust(self : TestClock, delta_ms : Int64) -> Int32 {
   if delta_ms <= 0L {
     return self.drain_due_until(self.current_ms)
   }
-  let target = self.current_ms + delta_ms
+  let target = clock_saturating_add_i64(self.current_ms, delta_ms)
   let fired = self.drain_due_until(target)
-  self.current_ms = target
+  if target > self.current_ms {
+    let step = clock_saturating_sub_nonneg_i64(target, self.current_ms)
+    self.monotonic_ms = clock_saturating_add_i64(self.monotonic_ms, step)
+    self.current_ms = target
+  }
   fired
 }
 
 ///|
-/// Set virtual time forward to `target_ms`, firing every due waiter up to `target_ms`.
-/// Going backwards is a no-op returning `0`.
+/// Set virtual wall-clock time to `target_ms`. Moving forward advances monotonic time
+/// and fires every due waiter up to `target_ms`. Moving backward updates wall-clock time
+/// without rewinding monotonic time.
 pub fn TestClock::set_time(self : TestClock, target_ms : Int64) -> Int32 {
   if target_ms < self.current_ms {
+    self.current_ms = target_ms
     return 0
   }
   let fired = self.drain_due_until(target_ms)
-  self.current_ms = target_ms
+  if target_ms > self.current_ms {
+    let step = clock_saturating_sub_nonneg_i64(target_ms, self.current_ms)
+    self.monotonic_ms = clock_saturating_add_i64(self.monotonic_ms, step)
+    self.current_ms = target_ms
+  }
   fired
 }
 
@@ -142,6 +194,8 @@ fn TestClock::drain_due_until(self : TestClock, target_ms : Int64) -> Int32 {
     }
     let w = self.waiters.remove(best_idx)
     if w.wake_at_ms > self.current_ms {
+      let step = clock_saturating_sub_nonneg_i64(w.wake_at_ms, self.current_ms)
+      self.monotonic_ms = clock_saturating_add_i64(self.monotonic_ms, step)
       self.current_ms = w.wake_at_ms
     }
     (w.callback)()
@@ -386,4 +440,13 @@ pub fn SimRng::chance_bps(self : SimRng, bps : Int32) -> Bool {
     return true
   }
   self.next_int(10000) < bps
+}
+
+///|
+/// Return the current clock time in nanoseconds since the clock's epoch. This `Clock` has a
+/// single millisecond time source, so the wall-clock and monotonic readings coincide and the
+/// value is always a multiple of `1_000_000`.
+#alias(monotonic_time_nanos)
+pub fn Clock::current_time_nanos(self : Clock) -> Int64 {
+  (self.now_ms)() * 1_000_000L
 }

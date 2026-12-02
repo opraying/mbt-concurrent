@@ -19,6 +19,60 @@ pub struct Env {
   priv random_val : @Concurrent.Random
   priv error_reporter_val : @Concurrent.ErrorReporter
   priv concurrency_val : Concurrency
+  priv refs_val : Array[(UInt64, () -> Unit)]
+  priv overridden_builtins_val : UInt64
+  priv current_log_level_val : @Observe.LogLevel
+  priv minimum_log_level_val : @Observe.LogLevel
+  priv log_annotations_val : Array[(String, String)]
+  priv log_spans_val : Array[(String, Int64)]
+  priv tracer_enabled_val : Bool
+  priv tracer_timing_enabled_val : Bool
+  priv span_annotations_val : Array[(String, String)]
+  priv span_links_val : Array[@Observe.SpanLink]
+  priv max_ops_before_yield_val : Int32
+  priv prevent_scheduler_yield_val : Bool
+  priv unhandled_log_level_val : @Observe.LogLevel?
+  priv log_to_stderr_val : Bool
+  priv current_stack_frame_val : Array[String]
+  priv current_loggers_val : Array[@Observe.Logger]
+}
+
+///|
+fn env_base(
+  clock : AsyncClock,
+  logger : @Observe.Logger,
+  tracer : @Observe.Tracer,
+  console : @Concurrent.Console,
+  random : @Concurrent.Random,
+  error_reporter : @Concurrent.ErrorReporter,
+  concurrency : Concurrency,
+) -> Env {
+  {
+    clock_val: clock,
+    logger_val: logger,
+    tracer_val: tracer,
+    current_span_val: None,
+    console_val: console,
+    random_val: random,
+    error_reporter_val: error_reporter,
+    concurrency_val: concurrency,
+    refs_val: [],
+    overridden_builtins_val: 0UL,
+    current_log_level_val: Info,
+    minimum_log_level_val: Trace,
+    log_annotations_val: [],
+    log_spans_val: [],
+    tracer_enabled_val: true,
+    tracer_timing_enabled_val: true,
+    span_annotations_val: [],
+    span_links_val: [],
+    max_ops_before_yield_val: 2048,
+    prevent_scheduler_yield_val: false,
+    unhandled_log_level_val: Some(@Observe.LogLevel::Debug),
+    log_to_stderr_val: false,
+    current_stack_frame_val: [],
+    current_loggers_val: [],
+  }
 }
 
 ///|
@@ -27,16 +81,15 @@ pub struct Env {
 pub fn Env::live() -> Env {
   let clock = AsyncClock::live()
   let sync_clock = async_clock_to_sync_clock(clock)
-  {
-    clock_val: clock,
-    logger_val: @Observe.Logger::console(clock=sync_clock),
-    tracer_val: @Observe.Tracer::new(clock=sync_clock),
-    current_span_val: None,
-    console_val: @Concurrent.Console::live(),
-    random_val: @Concurrent.Random::make(),
-    error_reporter_val: @Concurrent.ErrorReporter::noop(),
-    concurrency_val: Unbounded,
-  }
+  env_base(
+    clock,
+    @Observe.Logger::console(clock=sync_clock),
+    @Observe.Tracer::new(clock=sync_clock),
+    @Concurrent.Console::live(),
+    @Concurrent.Random::make(),
+    @Concurrent.ErrorReporter::noop(),
+    Unbounded,
+  )
 }
 
 ///|
@@ -51,16 +104,15 @@ pub fn Env::test_env(
   let (logger, log_sink) = @Observe.Logger::in_memory(clock=sync_clock)
   let tracer = @Observe.Tracer::new(clock=sync_clock)
   let test_console = @Concurrent.TestConsole::make()
-  let env : Env = {
-    clock_val: clock,
-    logger_val: logger,
-    tracer_val: tracer,
-    current_span_val: None,
-    console_val: test_console.as_console(),
-    random_val: @Concurrent.Random::seeded(seed),
-    error_reporter_val: @Concurrent.ErrorReporter::noop(),
-    concurrency_val: Unbounded,
-  }
+  let env = env_base(
+    clock,
+    logger,
+    tracer,
+    test_console.as_console(),
+    @Concurrent.Random::seeded(seed),
+    @Concurrent.ErrorReporter::noop(),
+    Unbounded,
+  )
   (env, log_sink, test_console)
 }
 
@@ -101,16 +153,7 @@ pub fn Env::make(
     Some(r) => r
     None => @Concurrent.ErrorReporter::noop()
   }
-  {
-    clock_val: clk,
-    logger_val: log,
-    tracer_val: tr,
-    current_span_val: None,
-    console_val: con,
-    random_val: rng,
-    error_reporter_val: rep,
-    concurrency_val: concurrency.resolve(),
-  }
+  env_base(clk, log, tr, con, rng, rep, concurrency.resolve())
 }
 
 ///|
@@ -132,7 +175,9 @@ pub fn Env::with_tracer(self : Env, tracer : @Observe.Tracer) -> Env {
 }
 
 ///|
-/// Return a new `Env` with `current_span` set to `Some(span)`.
+/// Return a new `Env` with `current_span` set to `Some(span)`
+/// (Effect `withParentSpan`: later spans and logs become children of `span`).
+#alias(with_parent_span)
 pub fn Env::with_span(self : Env, span : @Observe.Span) -> Env {
   { ..self, current_span_val: Some(span), }
 }
@@ -167,7 +212,12 @@ pub fn Env::with_error_reporter(
 ///|
 /// Return a new `Env` with `concurrency` policy replaced.
 pub fn Env::with_concurrency(self : Env, concurrency : Concurrency) -> Env {
-  { ..self, concurrency_val: concurrency, }
+  {
+    ..self,
+    concurrency_val: concurrency,
+    overridden_builtins_val: self.overridden_builtins_val |
+    bit_current_concurrency,
+  }
 }
 
 ///|
@@ -190,6 +240,7 @@ pub fn Env::tracer(self : Env) -> @Observe.Tracer {
 
 ///|
 /// Return the currently active `@Observe.Span`, if any.
+#alias(current_parent_span)
 pub fn Env::current_span(self : Env) -> @Observe.Span? {
   self.current_span_val
 }
@@ -219,6 +270,24 @@ pub fn Env::concurrency(self : Env) -> Concurrency {
 }
 
 ///|
+/// Return `true` when tracer timing is enabled on this `Env` (default `true`).
+pub fn Env::tracer_timing_enabled(self : Env) -> Bool {
+  self.tracer_timing_enabled_val
+}
+
+///|
+/// Return a new `Env` with tracer timing enabled or disabled
+/// (Effect `Effect.withTracerTiming` environment toggle).
+pub fn Env::with_tracer_timing(self : Env, enabled : Bool) -> Env {
+  {
+    ..self,
+    tracer_timing_enabled_val: enabled,
+    overridden_builtins_val: self.overridden_builtins_val |
+    bit_tracer_timing_enabled,
+  }
+}
+
+///|
 /// Return the current timestamp in milliseconds from this `Env`'s clock.
 pub fn Env::now_ms(self : Env) -> Int64 {
   self.clock_val.now_ms()
@@ -241,7 +310,7 @@ pub fn Env::log_trace(
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
 ) -> Unit {
-  self.logger_val.trace(message, annotations~, span?=self.current_span_val)
+  self.emit_log(Trace, message, annotations)
 }
 
 ///|
@@ -251,7 +320,7 @@ pub fn Env::log_debug(
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
 ) -> Unit {
-  self.logger_val.debug(message, annotations~, span?=self.current_span_val)
+  self.emit_log(Debug, message, annotations)
 }
 
 ///|
@@ -261,17 +330,18 @@ pub fn Env::log_info(
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
 ) -> Unit {
-  self.logger_val.info(message, annotations~, span?=self.current_span_val)
+  self.emit_log(Info, message, annotations)
 }
 
 ///|
 /// Emit a `Warn`-level structured log entry automatically correlated with `self.current_span()`.
+#alias(log_warning)
 pub fn Env::log_warn(
   self : Env,
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
 ) -> Unit {
-  self.logger_val.warn(message, annotations~, span?=self.current_span_val)
+  self.emit_log(Warn, message, annotations)
 }
 
 ///|
@@ -281,12 +351,15 @@ pub fn Env::log_error(
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
 ) -> Unit {
-  self.logger_val.error(message, annotations~, span?=self.current_span_val)
+  self.emit_log(Error, message, annotations)
 }
 
 ///|
 /// Execute an async `Outcome` body inside a child span derived from `self.current_span()`,
-/// passing `self.with_span(span)` and `span` into `body`.
+/// passing `self.with_span(span)` and `span` into `body` (Effect `useSpan` + `withSpan`).
+/// Span annotations and links installed with `annotate_spans` / `link_spans` are applied,
+/// and when `tracer_enabled` is `false` the span is created on a throwaway tracer.
+#alias(use_span)
 pub async fn[A, E] Env::in_span(
   self : Env,
   name : String,
@@ -294,12 +367,16 @@ pub async fn[A, E] Env::in_span(
   kind~ : @Observe.SpanKind = Internal,
   attributes~ : ArrayView[(String, String)] = [][:],
 ) -> @Concurrent.Outcome[A, E] noraise {
-  self.tracer_val.with_span_async(
+  let merged = self.merged_span_attributes(attributes)
+  self
+  .span_tracer()
+  .with_span_async(
     name,
     span => body(self.with_span(span), span),
     parent?=self.current_span_val,
-    attributes~,
+    attributes=merged[:],
     kind~,
+    links=self.span_links_val[:],
   )
 }
 
@@ -314,21 +391,25 @@ pub async fn[A, E] Env::in_span_exit(
   attributes~ : ArrayView[(String, String)] = [][:],
 ) -> @Concurrent.Exit[A, E] noraise {
   let exit_ref : Ref[@Concurrent.Exit[A, E]?] = { val: None, }
-  let out : @Concurrent.Outcome[Unit, E] = self.tracer_val.with_span_async(
-    name,
-    span => {
-      let ex = body(self.with_span(span), span)
-      exit_ref.val = Some(ex)
-      match ex {
-        ExitSuccess(_) => @Concurrent.Outcome::Success(())
-        ExitFailure(cause) =>
-          @Concurrent.Outcome::from_cause(cause, location="Env::in_span_exit")
-      }
-    },
-    parent?=self.current_span_val,
-    attributes~,
-    kind~,
-  )
+  let merged = self.merged_span_attributes(attributes)
+  let out : @Concurrent.Outcome[Unit, E] = self
+    .span_tracer()
+    .with_span_async(
+      name,
+      span => {
+        let ex = body(self.with_span(span), span)
+        exit_ref.val = Some(ex)
+        match ex {
+          ExitSuccess(_) => @Concurrent.Outcome::Success(())
+          ExitFailure(cause) =>
+            @Concurrent.Outcome::from_cause(cause, location="Env::in_span_exit")
+        }
+      },
+      parent?=self.current_span_val,
+      attributes=merged[:],
+      kind~,
+      links=self.span_links_val[:],
+    )
   match exit_ref.val {
     Some(ex) => ex
     None =>

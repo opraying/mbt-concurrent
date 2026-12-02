@@ -1,3 +1,5 @@
+/// - **Overlay**: raii-async — Durable crash-recoverable PersistedQueue over KeyValueStore with ack/nack, dead-lettering, and cancellable consumers.
+
 ///|
 /// Delivery receipt returned when dequeuing an item from `PersistedQueue[A]`.
 #derive(Eq, @debug.Debug)
@@ -18,6 +20,9 @@ pub extend QueueReceipt with Show::{output}
 ///|
 priv struct StoredQueueEntry {
   attempts : Int32
+  available_at_ms : Int64
+  lease_until_ms : Int64
+  completed_at_ms : Int64
   encoded : String
 }
 
@@ -48,6 +53,9 @@ const INFLIGHT_PREFIX : String = "inflight/"
 const DEAD_LETTER_PREFIX : String = "dead_letter/"
 
 ///|
+const COMPLETED_PREFIX : String = "completed/"
+
+///|
 const META_SEQ_KEY : String = "meta/seq"
 
 ///|
@@ -71,30 +79,76 @@ fn parse_seq_id(id : StringView) -> Int64? {
 }
 
 ///|
-fn encode_queue_entry(attempts : Int32, encoded : String) -> String {
-  "\{attempts}|\{encoded}"
+fn encode_queue_entry(entry : StoredQueueEntry) -> String {
+  "v2|\{entry.attempts}|\{entry.available_at_ms}|\{entry.lease_until_ms}|\{entry.completed_at_ms}|\{entry.encoded}"
+}
+
+///|
+fn find_pipe_from(raw : String, start : Int32) -> Int32 {
+  let len = raw.length()
+  let mut i = start
+  while i < len {
+    if raw.code_unit_at(i) == '|' {
+      return i
+    }
+    i = i + 1
+  }
+  -1
 }
 
 ///|
 fn decode_queue_entry(raw : String) -> StoredQueueEntry? {
   let len = raw.length()
-  let mut sep = -1
-  let mut i = 0
-  while i < len {
-    if raw.code_unit_at(i) == '|' {
-      sep = i
-      break
+  if raw.has_prefix("v2|") {
+    let p1 = find_pipe_from(raw, 3)
+    if p1 <= 3 {
+      return None
     }
-    i = i + 1
-  }
-  if sep <= 0 {
-    return None
-  }
-  let attempts_view = raw[0:sep]
-  let payload_view = raw[sep + 1:len]
-  match parse_int64_view(attempts_view) {
-    Some(n) => Some({ attempts: n.to_int(), encoded: payload_view.to_owned(), })
-    None => None
+    let p2 = find_pipe_from(raw, p1 + 1)
+    if p2 <= p1 + 1 {
+      return None
+    }
+    let p3 = find_pipe_from(raw, p2 + 1)
+    if p3 <= p2 + 1 {
+      return None
+    }
+    let p4 = find_pipe_from(raw, p3 + 1)
+    if p4 <= p3 + 1 {
+      return None
+    }
+    match
+      (
+        parse_int64_view(raw[3:p1]),
+        parse_int64_view(raw[p1 + 1:p2]),
+        parse_int64_view(raw[p2 + 1:p3]),
+        parse_int64_view(raw[p3 + 1:p4]),
+      ) {
+      (Some(att), Some(avail), Some(lease), Some(done_at)) =>
+        Some({
+          attempts: att.to_int(),
+          available_at_ms: avail,
+          lease_until_ms: lease,
+          completed_at_ms: done_at,
+          encoded: raw[p4 + 1:len].to_owned(),
+        })
+      _ => None
+    }
+  } else {
+    let sep = find_pipe_from(raw, 0)
+    if sep <= 0 {
+      return None
+    }
+    match parse_int64_view(raw[0:sep]) {
+      Some(n) =>
+        Some({
+          attempts: n.to_int(),
+          available_at_ms: 0L,
+          lease_until_ms: 0L,
+          completed_at_ms: 0L,
+          encoded: raw[sep + 1:len].to_owned(),
+        })
+      None => None
+    }
   }
 }
 
@@ -120,19 +174,37 @@ fn remove_pqueue_waiter(
 
 ///|
 /// Durable, crash-recoverable asynchronous queue persisted in a `KeyValueStore`
-/// with pending, in-flight, and dead-letter states, plus cancellable consumer wakeups.
+/// with pending, in-flight, completed, and dead-letter states, visibility lease timeouts,
+/// idempotent custom IDs, delayed delivery, TTL cleanup, and cancellable consumer wakeups.
 pub struct PersistedQueue[A] {
   priv store : KeyValueStore
   priv encode : (A) -> String
   priv decode : (String) -> Result[A, String]
   priv max_attempts : Int32
+  priv visibility_timeout_ms : Int64
+  priv clock : @Concurrent.Clock?
+  priv async_clock : @Async.AsyncClock?
   priv mut next_seq : Int64
   priv pending_ids : @deque.Deque[String]
   priv pending_entries : Map[String, StoredQueueEntry]
   priv inflight_entries : Map[String, StoredQueueEntry]
+  priv active_handlers : Map[String, Bool]
   priv dead_letter_entries : Map[String, StoredQueueEntry]
+  priv completed_entries : Map[String, Int64]
   priv takers : @deque.Deque[PersistedQueueWaiter]
   priv mut closed : Bool
+}
+
+///|
+fn[A] PersistedQueue::now_ms(self : PersistedQueue[A]) -> Int64 {
+  match self.clock {
+    Some(c) => c.now_ms()
+    None =>
+      match self.async_clock {
+        Some(ac) => ac.now_ms()
+        None => @async.now()
+      }
+  }
 }
 
 ///|
@@ -158,9 +230,37 @@ fn[A] PersistedQueue::wake_takers(self : PersistedQueue[A]) -> Unit {
 }
 
 ///|
+fn[A] PersistedQueue::has_known_id(
+  self : PersistedQueue[A],
+  id : String,
+) -> Bool {
+  self.pending_entries.contains(id) ||
+  self.inflight_entries.contains(id) ||
+  self.dead_letter_entries.contains(id) ||
+  self.completed_entries.contains(id)
+}
+
+///|
+fn[A] PersistedQueue::next_ready_delay_ms(self : PersistedQueue[A]) -> Int64? {
+  let now = self.now_ms()
+  let mut earliest : Int64? = None
+  self.pending_entries.each((_id, entry) => {
+    if entry.available_at_ms > now {
+      let rem = entry.available_at_ms - now
+      match earliest {
+        None => earliest = Some(rem)
+        Some(cur) => if rem < cur { earliest = Some(rem) }
+      }
+    }
+  })
+  earliest
+}
+
+///|
 /// Open (or recover) a durable `PersistedQueue[A]` backed by `store` under `prefix`.
-/// Automatically recovers any existing pending, in-flight, and dead-letter records
-/// persisted in `store`.
+/// Automatically recovers any existing pending, in-flight, completed, and dead-letter records
+/// persisted in `store`. Optional `visibility_timeout` protects in-flight items from early
+/// redelivery; optional `clock` / `async_clock` enable deterministic virtual-time tests.
 #alias(make)
 pub async fn[A] PersistedQueue::open(
   store~ : KeyValueStore,
@@ -168,8 +268,19 @@ pub async fn[A] PersistedQueue::open(
   decode~ : (String) -> Result[A, String],
   prefix~ : String = "queue:",
   max_attempts~ : Int32 = 3,
+  visibility_timeout? : @Concurrent.Duration,
+  clock~ : @Concurrent.Clock? = None,
+  async_clock? : @Async.AsyncClock,
 ) -> @Concurrent.Outcome[PersistedQueue[A], StoreError] noraise {
   let max_att = if max_attempts < 1 { 1 } else { max_attempts }
+  let vis_ms : Int64 = match visibility_timeout {
+    None => 0L
+    Some(d) =>
+      match duration_to_ms_opt(d) {
+        None => INFINITE_DEADLINE_MS
+        Some(ms) => if ms < 0L { 0L } else { ms }
+      }
+  }
   let normalized = normalize_key_prefix(prefix)
   let scoped = store.prefix_view(normalized)
   let keys = match scoped.keys() {
@@ -185,6 +296,7 @@ pub async fn[A] PersistedQueue::open(
   let pending_entries : Map[String, StoredQueueEntry] = Map([])
   let inflight_entries : Map[String, StoredQueueEntry] = Map([])
   let dead_letter_entries : Map[String, StoredQueueEntry] = Map([])
+  let completed_entries : Map[String, Int64] = Map([])
   let mut max_seq = 0L
   for k in keys {
     if k == META_SEQ_KEY {
@@ -192,6 +304,24 @@ pub async fn[A] PersistedQueue::open(
         Success(Some(raw_seq)) =>
           if parse_int64_view(raw_seq) is Some(s) && s > max_seq {
             max_seq = s
+          }
+        Success(None) => ()
+        Failure(e) => return Failure(e)
+        FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+        Interrupted(r) => return Interrupted(r)
+        InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+        Defect(d) => return Defect(d)
+      }
+    } else if k.strip_prefix(COMPLETED_PREFIX) is Some(id_view) {
+      let id = id_view.to_owned()
+      if parse_seq_id(id_view) is Some(s) && s > max_seq {
+        max_seq = s
+      }
+      match scoped.get(k) {
+        Success(Some(raw)) =>
+          completed_entries[id] = match parse_int64_view(raw) {
+            Some(ts) => ts
+            None => 0L
           }
         Success(None) => ()
         Failure(e) => return Failure(e)
@@ -279,11 +409,16 @@ pub async fn[A] PersistedQueue::open(
     encode,
     decode,
     max_attempts: max_att,
+    visibility_timeout_ms: vis_ms,
+    clock,
+    async_clock,
     next_seq: max_seq + 1L,
     pending_ids,
     pending_entries,
     inflight_entries,
+    active_handlers: Map([]),
     dead_letter_entries,
+    completed_entries,
     takers: @deque.Deque([]),
     closed: false,
   })
@@ -292,20 +427,62 @@ pub async fn[A] PersistedQueue::open(
 ///|
 /// Persist `item` into the pending queue, wake a waiting consumer if any,
 /// and return the assigned durable message ID.
+/// - Optional `id`: enables idempotent deduplication across pending, in-flight,
+///   completed (within TTL), and dead-lettered records. Duplicate offers return
+///   `Success(id)` without re-enqueuing or altering an existing entry's delay.
+/// - Optional `delay`: defers first delivery until `now + delay` without consuming
+///   an attempt. Zero/negative delays deliver immediately; `Duration::infinity()`
+///   writes nothing and returns an ID without creating a dedupe record.
 pub async fn[A] PersistedQueue::offer(
   self : PersistedQueue[A],
   item : A,
+  id? : String,
+  delay? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[String, StoreError] noraise {
   if self.closed {
     return @Concurrent.Outcome::Failure(StoreError::Closed)
   }
-  let seq = self.next_seq
-  self.next_seq = seq + 1L
-  let id = format_seq_id(seq)
+  let mut available_at_ms = 0L
+  if delay is Some(d) {
+    match duration_to_ms_opt(d) {
+      None => {
+        // Infinite delay writes nothing (no pending entry, no dedupe record).
+        let msg_id = match id {
+          Some(custom) => custom
+          None => {
+            let seq = self.next_seq
+            self.next_seq = seq + 1L
+            format_seq_id(seq)
+          }
+        }
+        return @Concurrent.Outcome::Success(msg_id)
+      }
+      Some(ms) => if ms > 0L { available_at_ms = self.now_ms() + ms }
+    }
+  }
+  let (msg_id, seq_opt) : (String, Int64?) = match id {
+    Some(custom) => {
+      if self.has_known_id(custom) {
+        return @Concurrent.Outcome::Success(custom)
+      }
+      (custom, None)
+    }
+    None => {
+      let seq = self.next_seq
+      self.next_seq = seq + 1L
+      (format_seq_id(seq), Some(seq))
+    }
+  }
   let encoded = (self.encode)(item)
-  let entry : StoredQueueEntry = { attempts: 0, encoded, }
-  let raw = encode_queue_entry(0, encoded)
-  match self.store.set(PENDING_PREFIX + id, raw) {
+  let entry : StoredQueueEntry = {
+    attempts: 0,
+    available_at_ms,
+    lease_until_ms: 0L,
+    completed_at_ms: 0L,
+    encoded,
+  }
+  let raw = encode_queue_entry(entry)
+  match self.store.set(PENDING_PREFIX + msg_id, raw) {
     Success(_) => ()
     Failure(e) => return Failure(e)
     FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
@@ -313,66 +490,121 @@ pub async fn[A] PersistedQueue::offer(
     InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
     Defect(d) => return Defect(d)
   }
-  ignore(self.store.set(META_SEQ_KEY, seq.to_string()))
-  self.pending_entries[id] = entry
-  self.pending_ids.push_back(id)
+  if seq_opt is Some(seq) {
+    ignore(self.store.set(META_SEQ_KEY, seq.to_string()))
+  }
+  self.pending_entries[msg_id] = entry
+  self.pending_ids.push_back(msg_id)
   self.wake_takers()
-  @Concurrent.Outcome::Success(id)
+  @Concurrent.Outcome::Success(msg_id)
 }
 
 ///|
-/// Non-blockingly dequeue the next pending item, durably transitioning it to
-/// in-flight and returning `Some(receipt)`, or `None` if no pending item exists.
+/// Non-blockingly dequeue the next ready pending item, durably transitioning it to
+/// in-flight with its visibility lease deadline and returning `Some(receipt)`, or
+/// `None` if no ready pending item exists.
+/// Items that fail to decode are automatically moved to the durable dead-letter store
+/// and skipped so healthy subsequent items are never blocked by a poison message.
 pub async fn[A] PersistedQueue::try_take(
   self : PersistedQueue[A],
 ) -> @Concurrent.Outcome[QueueReceipt[A]?, StoreError] noraise {
-  let id = match self.pending_ids.pop_front() {
-    Some(id) => id
-    None => return @Concurrent.Outcome::Success(None)
-  }
-  let entry = match self.pending_entries.get(id) {
-    Some(e) => e
-    None => return @Concurrent.Outcome::Success(None)
-  }
-  let payload = match (self.decode)(entry.encoded) {
-    Ok(v) => v
-    Err(msg) => {
-      self.pending_ids.push_front(id)
-      return @Concurrent.Outcome::Failure(
-        StoreError::CodecError("failed to decode message '\{id}': \{msg}"),
-      )
+  let deferred_ids : Array[String] = []
+  let now = self.now_ms()
+  let mut result : @Concurrent.Outcome[QueueReceipt[A]?, StoreError] = @Concurrent.Outcome::Success(
+    None,
+  )
+  while self.pending_ids.pop_front() is Some(id) {
+    let entry = match self.pending_entries.get(id) {
+      Some(e) => e
+      None => continue
     }
-  }
-  ignore(self.pending_entries.remove(id))
-  let next_attempts = entry.attempts + 1
-  let next_entry : StoredQueueEntry = {
-    attempts: next_attempts,
-    encoded: entry.encoded,
-  }
-  let raw = encode_queue_entry(next_attempts, entry.encoded)
-  match self.store.set(INFLIGHT_PREFIX + id, raw) {
-    Success(_) => ()
-    other => {
-      self.pending_entries[id] = entry
-      self.pending_ids.push_front(id)
-      self.wake_takers()
-      return match other {
-        Failure(e) => Failure(e)
-        FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
-        Interrupted(r) => Interrupted(r)
-        InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
-        Defect(d) => Defect(d)
-        Success(_) => @Concurrent.Outcome::Success(None)
+    if entry.available_at_ms > now {
+      deferred_ids.push(id)
+      continue
+    }
+    let payload = match (self.decode)(entry.encoded) {
+      Ok(v) => v
+      Err(_) => {
+        // Dead-letter poison-decode entry and continue to next healthy item.
+        ignore(self.pending_entries.remove(id))
+        let dl_entry : StoredQueueEntry = {
+          attempts: entry.attempts + 1,
+          available_at_ms: entry.available_at_ms,
+          lease_until_ms: 0L,
+          completed_at_ms: now,
+          encoded: entry.encoded,
+        }
+        ignore(
+          @async.protect_from_cancel(() => {
+            self.store.set(
+              DEAD_LETTER_PREFIX + id,
+              encode_queue_entry(dl_entry),
+            )
+          }) catch {
+            _ => @Concurrent.Outcome::Success(())
+          },
+        )
+        ignore(
+          @async.protect_from_cancel(() => {
+            self.store.remove(PENDING_PREFIX + id)
+          }) catch {
+            _ => @Concurrent.Outcome::Success(false)
+          },
+        )
+        self.dead_letter_entries[id] = dl_entry
+        continue
       }
     }
+    ignore(self.pending_entries.remove(id))
+    let next_attempts = entry.attempts + 1
+    let lease_until_ms : Int64 = if self.visibility_timeout_ms <= 0L {
+      0L
+    } else if self.visibility_timeout_ms >= INFINITE_DEADLINE_MS - now {
+      INFINITE_DEADLINE_MS
+    } else {
+      now + self.visibility_timeout_ms
+    }
+    let next_entry : StoredQueueEntry = {
+      attempts: next_attempts,
+      available_at_ms: 0L,
+      lease_until_ms,
+      completed_at_ms: 0L,
+      encoded: entry.encoded,
+    }
+    let raw = encode_queue_entry(next_entry)
+    match self.store.set(INFLIGHT_PREFIX + id, raw) {
+      Success(_) => ()
+      other => {
+        self.pending_entries[id] = entry
+        deferred_ids.push(id)
+        result = match other {
+          Failure(e) => Failure(e)
+          FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+          Interrupted(r) => Interrupted(r)
+          InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+          Defect(d) => Defect(d)
+          Success(_) => @Concurrent.Outcome::Success(None)
+        }
+        break
+      }
+    }
+    self.inflight_entries[id] = next_entry
+    ignore(
+      @async.protect_from_cancel(() => self.store.remove(PENDING_PREFIX + id)) catch {
+        _ => @Concurrent.Outcome::Success(false)
+      },
+    )
+    result = @Concurrent.Outcome::Success(
+      Some({ id, payload, attempts: next_attempts, }),
+    )
+    break
   }
-  self.inflight_entries[id] = next_entry
-  ignore(
-    @async.protect_from_cancel(() => self.store.remove(PENDING_PREFIX + id)) catch {
-      _ => @Concurrent.Outcome::Success(false)
-    },
-  )
-  @Concurrent.Outcome::Success(Some({ id, payload, attempts: next_attempts, }))
+  let mut idx = deferred_ids.length() - 1
+  while idx >= 0 {
+    self.pending_ids.push_front(deferred_ids[idx])
+    idx = idx - 1
+  }
+  result
 }
 
 ///|
@@ -500,8 +732,57 @@ pub async fn[A] PersistedQueue::take_receipt(
     if self.closed {
       return @Concurrent.Outcome::Success(None)
     }
-    let w = @async.handle_cancellation(() => waiter.cond.wait()) catch {
-      _ => None
+    let delay_ms = self.next_ready_delay_ms()
+    let w : Unit? = match delay_ms {
+      Some(ms) =>
+        match self.async_clock {
+          Some(ac) => {
+            let outcome : Ref[Unit?] = { val: Some(()), }
+            let res = @async.handle_cancellation(() => {
+              @async.with_task_group(group => {
+                let wait_task = group.spawn(allow_failure=true, () => {
+                  waiter.cond.wait()
+                })
+                let sleep_task = group.spawn(allow_failure=true, () => {
+                  ignore(ac.sleep_ms(ms))
+                })
+                let done_cond = @async.Cond()
+                let finished : Ref[Bool] = { val: false, }
+                group.spawn_bg(() => {
+                  ignore(wait_task.wait() catch { _ => () })
+                  if !finished.val {
+                    finished.val = true
+                    sleep_task.cancel()
+                    done_cond.signal()
+                  }
+                })
+                group.spawn_bg(() => {
+                  ignore(sleep_task.wait() catch { _ => () })
+                  if !finished.val {
+                    finished.val = true
+                    wait_task.cancel()
+                    done_cond.signal()
+                  }
+                })
+                if !finished.val {
+                  done_cond.wait()
+                }
+              })
+            }) catch {
+              _ => None
+            }
+            outcome.val = res
+            outcome.val
+          }
+          None =>
+            @async.handle_cancellation(() => waiter.cond.wait()) catch {
+              _ => None
+            }
+        }
+      None =>
+        @async.handle_cancellation(() => waiter.cond.wait()) catch {
+          _ => None
+        }
     }
     if w is None {
       return @Concurrent.Outcome::Interrupted(
@@ -513,7 +794,8 @@ pub async fn[A] PersistedQueue::take_receipt(
 
 ///|
 /// Acknowledge completion of in-flight message `id`, permanently removing it from
-/// durable storage. Returns `true` if `id` was in-flight.
+/// active storage and recording a completion timestamp for custom-ID deduplication
+/// until `cleanup` prunes it. Returns `true` if `id` was in-flight.
 pub async fn[A] PersistedQueue::ack(
   self : PersistedQueue[A],
   id : String,
@@ -524,7 +806,18 @@ pub async fn[A] PersistedQueue::ack(
   }
   ignore(self.inflight_entries.remove(id))
   match self.store.remove(INFLIGHT_PREFIX + id) {
-    Success(_) => @Concurrent.Outcome::Success(true)
+    Success(_) => {
+      let now = self.now_ms()
+      self.completed_entries[id] = now
+      ignore(
+        @async.protect_from_cancel(() => {
+          self.store.set(COMPLETED_PREFIX + id, now.to_string())
+        }) catch {
+          _ => @Concurrent.Outcome::Success(())
+        },
+      )
+      @Concurrent.Outcome::Success(true)
+    }
     Failure(e) => {
       self.inflight_entries[id] = entry
       Failure(e)
@@ -550,20 +843,45 @@ pub async fn[A] PersistedQueue::ack(
 
 ///|
 /// Negatively acknowledge in-flight message `id`. Requeues it back to pending when
-/// `requeue` is `true` and `attempts < max_attempts`; otherwise moves it to the
-/// durable dead-letter store. Returns `true` if `id` was in-flight.
+/// `requeue` is `true` and `attempts < max_attempts` (with optional retry `delay`);
+/// otherwise moves it to the durable dead-letter store. Returns `true` if `id` was in-flight.
 pub async fn[A] PersistedQueue::nack(
   self : PersistedQueue[A],
   id : String,
   requeue~ : Bool = true,
+  delay? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[Bool, StoreError] noraise {
   let entry = match self.inflight_entries.get(id) {
     Some(e) => e
     None => return @Concurrent.Outcome::Success(false)
   }
   ignore(self.inflight_entries.remove(id))
-  let raw = encode_queue_entry(entry.attempts, entry.encoded)
+  let now = self.now_ms()
   let should_requeue = requeue && entry.attempts < self.max_attempts
+  let next_avail : Int64 = match delay {
+    Some(d) =>
+      match duration_to_ms_opt(d) {
+        Some(ms) if ms > 0L => now + ms
+        _ => 0L
+      }
+    None => 0L
+  }
+  let updated_entry : StoredQueueEntry = {
+    attempts: entry.attempts,
+    available_at_ms: if should_requeue {
+      next_avail
+    } else {
+      0L
+    },
+    lease_until_ms: 0L,
+    completed_at_ms: if should_requeue {
+      0L
+    } else {
+      now
+    },
+    encoded: entry.encoded,
+  }
+  let raw = encode_queue_entry(updated_entry)
   let dest_key = if should_requeue {
     PENDING_PREFIX + id
   } else {
@@ -598,30 +916,57 @@ pub async fn[A] PersistedQueue::nack(
     },
   )
   if should_requeue {
-    self.pending_entries[id] = entry
+    self.pending_entries[id] = updated_entry
     self.pending_ids.push_back(id)
     self.wake_takers()
   } else {
-    self.dead_letter_entries[id] = entry
+    self.dead_letter_entries[id] = updated_entry
   }
   @Concurrent.Outcome::Success(true)
 }
 
 ///|
-/// Move all currently in-flight (unacknowledged) items back to the pending queue
-/// for redelivery (essential for crash recovery after `PersistedQueue::open`).
-/// Returns the number of requeued items.
+/// Requeue expired in-flight (unacknowledged) items back to pending, or move them to
+/// dead-letter if they have already reached `max_attempts` (preventing infinite crash loops).
+/// Live actively-executing `take` items and items whose `visibility_timeout` lease has not
+/// expired are skipped unless `force=true`. Returns the number of items moved.
 pub async fn[A] PersistedQueue::requeue_unacked(
   self : PersistedQueue[A],
+  force~ : Bool = false,
 ) -> @Concurrent.Outcome[Int32, StoreError] noraise {
+  let now = self.now_ms()
   let ids : Array[String] = []
   self.inflight_entries.each((id, _entry) => ids.push(id))
   ids.sort()
   let mut moved = 0
+  let mut requeued_any = false
   for id in ids {
+    if !force && self.active_handlers.contains(id) {
+      continue
+    }
     if self.inflight_entries.get(id) is Some(entry) {
-      let raw = encode_queue_entry(entry.attempts, entry.encoded)
-      match self.store.set(PENDING_PREFIX + id, raw) {
+      if !force && entry.lease_until_ms > now {
+        continue
+      }
+      let exhausted = entry.attempts >= self.max_attempts
+      let next_entry : StoredQueueEntry = {
+        attempts: entry.attempts,
+        available_at_ms: 0L,
+        lease_until_ms: 0L,
+        completed_at_ms: if exhausted {
+          now
+        } else {
+          0L
+        },
+        encoded: entry.encoded,
+      }
+      let dest_key = if exhausted {
+        DEAD_LETTER_PREFIX + id
+      } else {
+        PENDING_PREFIX + id
+      }
+      let raw = encode_queue_entry(next_entry)
+      match self.store.set(dest_key, raw) {
         Success(_) => ()
         Failure(e) => return Failure(e)
         FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
@@ -635,15 +980,94 @@ pub async fn[A] PersistedQueue::requeue_unacked(
           _ => @Concurrent.Outcome::Success(false)
         },
       )
-      self.pending_entries[id] = entry
-      self.pending_ids.push_back(id)
+      if exhausted {
+        self.dead_letter_entries[id] = next_entry
+      } else {
+        self.pending_entries[id] = next_entry
+        self.pending_ids.push_back(id)
+        requeued_any = true
+      }
       moved = moved + 1
     }
   }
-  if moved > 0 {
+  if requeued_any {
     self.wake_takers()
   }
   @Concurrent.Outcome::Success(moved)
+}
+
+///|
+/// Run maintenance cleanup on this `PersistedQueue[A]`:
+/// 1. Requeues expired unacknowledged in-flight items (dead-lettering any at `max_attempts`,
+///    while never disturbing live active `take` items or unexpired visibility leases).
+/// 2. When `time_to_live` is provided, prunes completed dedupe records older than `time_to_live`
+///    (releasing their custom IDs for reuse) without touching unprocessed pending/in-flight items.
+/// 3. When `failed_time_to_live` is provided, prunes dead-letter records older than
+///    `failed_time_to_live` (releasing their custom IDs for reuse).
+/// Returns the total number of records requeued or pruned.
+pub async fn[A] PersistedQueue::cleanup(
+  self : PersistedQueue[A],
+  time_to_live? : @Concurrent.Duration,
+  failed_time_to_live? : @Concurrent.Duration,
+) -> @Concurrent.Outcome[Int32, StoreError] noraise {
+  let mut total = match self.requeue_unacked() {
+    Success(n) => n
+    Failure(e) => return Failure(e)
+    FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+    Interrupted(r) => return Interrupted(r)
+    InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+    Defect(d) => return Defect(d)
+  }
+  let now = self.now_ms()
+  if time_to_live is Some(ttl) {
+    if duration_to_ms_opt(ttl) is Some(ttl_ms) {
+      let expired_done : Array[String] = []
+      self.completed_entries.each((id, done_at) => {
+        if now - done_at >= ttl_ms {
+          expired_done.push(id)
+        }
+      })
+      for id in expired_done {
+        match self.store.remove(COMPLETED_PREFIX + id) {
+          Success(_) => {
+            ignore(self.completed_entries.remove(id))
+            total = total + 1
+          }
+          Failure(e) => return Failure(e)
+          FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+          Interrupted(r) => return Interrupted(r)
+          InterruptedWithCleanup(r, cfs) =>
+            return InterruptedWithCleanup(r, cfs)
+          Defect(d) => return Defect(d)
+        }
+      }
+    }
+  }
+  if failed_time_to_live is Some(fttl) {
+    if duration_to_ms_opt(fttl) is Some(fttl_ms) {
+      let expired_dl : Array[String] = []
+      self.dead_letter_entries.each((id, entry) => {
+        if now - entry.completed_at_ms >= fttl_ms {
+          expired_dl.push(id)
+        }
+      })
+      for id in expired_dl {
+        match self.store.remove(DEAD_LETTER_PREFIX + id) {
+          Success(_) => {
+            ignore(self.dead_letter_entries.remove(id))
+            total = total + 1
+          }
+          Failure(e) => return Failure(e)
+          FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+          Interrupted(r) => return Interrupted(r)
+          InterruptedWithCleanup(r, cfs) =>
+            return InterruptedWithCleanup(r, cfs)
+          Defect(d) => return Defect(d)
+        }
+      }
+    }
+  }
+  @Concurrent.Outcome::Success(total)
 }
 
 ///|
@@ -789,6 +1213,18 @@ pub async fn[A] PersistedQueue::clear(
       Defect(d) => return Defect(d)
     }
   }
+  let comp_keys : Array[String] = []
+  self.completed_entries.each((id, _ts) => comp_keys.push(id))
+  for id in comp_keys {
+    match self.store.remove(COMPLETED_PREFIX + id) {
+      Success(_) => ignore(self.completed_entries.remove(id))
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
   @Concurrent.Outcome::Success(cleared)
 }
 
@@ -806,4 +1242,342 @@ pub fn[A] PersistedQueue::shutdown(self : PersistedQueue[A]) -> Unit {
 /// Return `true` if `shutdown()` has been called on this queue handle.
 pub fn[A] PersistedQueue::is_shutdown(self : PersistedQueue[A]) -> Bool {
   self.closed
+}
+
+///|
+/// Open a fresh in-memory `PersistedQueue[A]` backed by `KeyValueStore::memory()`.
+pub async fn[A] PersistedQueue::memory(
+  encode~ : (A) -> String,
+  decode~ : (String) -> Result[A, String],
+  prefix~ : String = "queue:",
+  max_attempts~ : Int32 = 3,
+  visibility_timeout? : @Concurrent.Duration,
+  clock~ : @Concurrent.Clock? = None,
+  async_clock? : @Async.AsyncClock,
+) -> @Concurrent.Outcome[PersistedQueue[A], StoreError] noraise {
+  PersistedQueue::open(
+    store=KeyValueStore::memory(),
+    encode~,
+    decode~,
+    prefix~,
+    max_attempts~,
+    visibility_timeout?,
+    clock~,
+    async_clock?,
+  )
+}
+
+///|
+/// Return the total number of active (pending + in-flight) items in the queue.
+pub fn[A] PersistedQueue::size(self : PersistedQueue[A]) -> Int32 {
+  self.pending_entries.length() + self.inflight_entries.length()
+}
+
+///|
+/// Return `true` when no pending or in-flight items exist in the queue.
+pub fn[A] PersistedQueue::is_empty(self : PersistedQueue[A]) -> Bool {
+  self.pending_entries.is_empty() && self.inflight_entries.is_empty()
+}
+
+///|
+/// Enqueue every item in `values` sequentially, returning their durable message IDs in order.
+pub async fn[A] PersistedQueue::offer_all(
+  self : PersistedQueue[A],
+  values : ArrayView[A],
+) -> @Concurrent.Outcome[Array[String], StoreError] noraise {
+  let ids : Array[String] = Array(capacity=values.length())
+  for v in values {
+    match self.offer(v) {
+      Success(id) => ids.push(id)
+      Failure(e) => return Failure(e)
+      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+      Defect(d) => return Defect(d)
+    }
+  }
+  @Concurrent.Outcome::Success(ids)
+}
+
+///|
+/// Dequeue the next item, execute `handler(payload, receipt)`, and automatically
+/// acknowledge on `Success` or negatively acknowledge (requeueing up to `max_attempts`,
+/// then dead-lettering) on `Failure`, `Defect`, or cancellation.
+/// Returns `Success(None)` if the queue is shut down before an item arrives.
+pub async fn[A, B, E] PersistedQueue::take(
+  self : PersistedQueue[A],
+  handler : async (A, QueueReceipt[A]) -> @Concurrent.Outcome[B, E],
+  on_store_error~ : (StoreError) -> E,
+) -> @Concurrent.Outcome[B?, E] noraise {
+  let receipt = match self.take_receipt() {
+    Success(Some(r)) => r
+    Success(None) => return @Concurrent.Outcome::Success(None)
+    Failure(e) => return @Concurrent.Outcome::Failure(on_store_error(e))
+    FailureWithCleanup(e, cfs) =>
+      return @Concurrent.Outcome::FailureWithCleanup(on_store_error(e), cfs)
+    Interrupted(r) => return @Concurrent.Outcome::Interrupted(r)
+    InterruptedWithCleanup(r, cfs) =>
+      return @Concurrent.Outcome::InterruptedWithCleanup(r, cfs)
+    Defect(d) => return @Concurrent.Outcome::Defect(d)
+  }
+  self.active_handlers[receipt.id] = true
+  defer ignore(self.active_handlers.remove(receipt.id))
+  let res : @Concurrent.Outcome[B, E] = match
+    (@async.handle_cancellation(() => handler(receipt.payload, receipt)) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "PersistedQueue::take handler raised: \{@debug.to_string(err)}",
+            location: "PersistedQueue::take",
+          }),
+        )
+    }) {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("PersistedQueue::take handler cancelled"),
+      )
+  }
+  match res {
+    Success(v) => {
+      let ack_out = @async.protect_from_cancel(() => self.ack(receipt.id)) catch {
+        _ => @Concurrent.Outcome::Success(true)
+      }
+      match ack_out {
+        Success(_) => @Concurrent.Outcome::Success(Some(v))
+        Failure(e) => @Concurrent.Outcome::Failure(on_store_error(e))
+        FailureWithCleanup(e, cfs) =>
+          @Concurrent.Outcome::FailureWithCleanup(on_store_error(e), cfs)
+        Interrupted(r) => @Concurrent.Outcome::Interrupted(r)
+        InterruptedWithCleanup(r, cfs) =>
+          @Concurrent.Outcome::InterruptedWithCleanup(r, cfs)
+        Defect(d) => @Concurrent.Outcome::Defect(d)
+      }
+    }
+    Failure(e) => {
+      ignore(
+        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=true)) catch {
+          _ => @Concurrent.Outcome::Success(true)
+        },
+      )
+      @Concurrent.Outcome::Failure(e)
+    }
+    FailureWithCleanup(e, cfs) => {
+      ignore(
+        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=true)) catch {
+          _ => @Concurrent.Outcome::Success(true)
+        },
+      )
+      @Concurrent.Outcome::FailureWithCleanup(e, cfs)
+    }
+    Interrupted(r) => {
+      ignore(
+        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=true)) catch {
+          _ => @Concurrent.Outcome::Success(true)
+        },
+      )
+      @Concurrent.Outcome::Interrupted(r)
+    }
+    InterruptedWithCleanup(r, cfs) => {
+      ignore(
+        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=true)) catch {
+          _ => @Concurrent.Outcome::Success(true)
+        },
+      )
+      @Concurrent.Outcome::InterruptedWithCleanup(r, cfs)
+    }
+    Defect(d) => {
+      let is_dl = d.location == "PersistedQueue::dead_letter" ||
+        d.message.has_prefix("PersistedQueue::DeadLetter")
+      ignore(
+        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=!is_dl)) catch {
+          _ => @Concurrent.Outcome::Success(true)
+        },
+      )
+      @Concurrent.Outcome::Defect(d)
+    }
+  }
+}
+
+///|
+/// Build a scoped `@Layer.Layer[StoreError]` that opens a `PersistedQueue[A]`
+/// backed by `store` and shuts it down cleanly on scope exit.
+pub fn[A] PersistedQueue::layer(
+  tag~ : @Layer.ServiceTag[PersistedQueue[A]],
+  store~ : KeyValueStore,
+  encode~ : (A) -> String,
+  decode~ : (String) -> Result[A, String],
+  prefix~ : String = "queue:",
+  max_attempts~ : Int32 = 3,
+) -> @Layer.Layer[StoreError] {
+  @Layer.Layer::scoped(
+    tag,
+    async fn(_ctx) {
+      PersistedQueue::open(store~, encode~, decode~, prefix~, max_attempts~)
+    },
+    (q, _status) => {
+      q.shutdown()
+      Ok(())
+    },
+  )
+}
+
+///|
+/// Construct a `@Concurrent.Cause[E]` carrying the canonical `PersistedQueue` dead-letter
+/// signal recognized by `PersistedQueue::is_dead_letter_cause` and `PersistedQueue::take`.
+pub fn[E] PersistedQueue::dead_letter_cause(
+  reason~ : String = "dead-letter",
+) -> @Concurrent.Cause[E] {
+  @Concurrent.Cause::die({
+    message: "PersistedQueue::DeadLetter: \{reason}",
+    location: "PersistedQueue::dead_letter",
+  })
+}
+
+///|
+/// Return `true` when `cause` carries a `PersistedQueue` dead-letter signal
+/// (Effect `PersistedQueue.isDeadLetterCause` parity).
+pub fn[E] PersistedQueue::is_dead_letter_cause(
+  cause : @Concurrent.Cause[E],
+) -> Bool {
+  for defect in cause.all_defects() {
+    if defect.location == "PersistedQueue::dead_letter" ||
+      defect.message.has_prefix("PersistedQueue::DeadLetter") {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Reusable factory bound to a `KeyValueStore` for opening named `PersistedQueue[A]`
+/// instances sharing the same backing store (Effect `PersistedQueue.makeFactory` parity).
+pub struct PersistedQueueFactory {
+  priv store : KeyValueStore
+}
+
+///|
+let persisted_queue_factory_service_tag : @Layer.ServiceTag[
+  PersistedQueueFactory,
+] = @Layer.ServiceTag::new(
+  "opraying/concurrent/Persistence/PersistedQueueFactory",
+)
+
+///|
+/// Return the canonical `@Layer.ServiceTag[PersistedQueueFactory]` used by
+/// `PersistedQueue::layer_store_memory`.
+pub fn PersistedQueueFactory::tag() -> @Layer.ServiceTag[PersistedQueueFactory] {
+  persisted_queue_factory_service_tag
+}
+
+///|
+/// Build a `@Layer.Layer[E]` providing an in-memory `PersistedQueueFactory`
+/// backed by a fresh `KeyValueStore::memory()` (Effect `PersistedQueue.layerStoreMemory` parity).
+pub fn[E] PersistedQueue::layer_store_memory(
+  tag? : @Layer.ServiceTag[PersistedQueueFactory],
+) -> @Layer.Layer[E] {
+  let resolved = tag.unwrap_or(persisted_queue_factory_service_tag)
+  @Layer.Layer::sync(resolved, () => {
+    PersistedQueue::make_factory(KeyValueStore::memory())
+  })
+}
+
+///|
+/// Create a `PersistedQueueFactory` backed by `store` (Effect `PersistedQueue.makeFactory` parity).
+pub fn PersistedQueue::make_factory(
+  store : KeyValueStore,
+) -> PersistedQueueFactory {
+  { store, }
+}
+
+///|
+/// Open a named `PersistedQueue[A]` using this factory's `KeyValueStore`.
+pub async fn[A] PersistedQueueFactory::open(
+  self : PersistedQueueFactory,
+  name~ : String,
+  encode~ : (A) -> String,
+  decode~ : (String) -> Result[A, String],
+  max_attempts~ : Int32 = 3,
+  visibility_timeout? : @Concurrent.Duration,
+  clock~ : @Concurrent.Clock? = None,
+  async_clock? : @Async.AsyncClock,
+) -> @Concurrent.Outcome[PersistedQueue[A], StoreError] noraise {
+  PersistedQueue::open(
+    store=self.store,
+    encode~,
+    decode~,
+    prefix="queue:\{name}:",
+    max_attempts~,
+    visibility_timeout?,
+    clock~,
+    async_clock?,
+  )
+}
+
+///|
+/// Build a `@Layer.Layer[StoreError]` that performs `PersistedQueue` cleanup
+/// (`cleanup(time_to_live?, failed_time_to_live?)` — requeuing expired unacked items
+/// without disturbing live active `take` handlers, and pruning expired completed/dead-letter
+/// records) on startup (when `run_immediately` is `true`), periodically every `interval`
+/// on `clock` when a background `group` is provided, and once more on scope shutdown
+/// (Effect `PersistedQueue.layerCleanup` parity).
+pub fn[A] PersistedQueue::layer_cleanup(
+  queue : PersistedQueue[A],
+  interval~ : @Concurrent.Duration = @Concurrent.Duration::seconds(60L),
+  clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
+  group? : @async.TaskGroup,
+  run_immediately~ : Bool = true,
+  time_to_live? : @Concurrent.Duration,
+  failed_time_to_live? : @Concurrent.Duration,
+) -> @Layer.Layer[StoreError] {
+  @Layer.Layer::effect_discard(async fn(_ctx, scope) {
+    if run_immediately {
+      match queue.cleanup(time_to_live?, failed_time_to_live?) {
+        Success(_) => ()
+        Failure(e) => return @Concurrent.Outcome::Failure(e)
+        FailureWithCleanup(e, cs) =>
+          return @Concurrent.Outcome::FailureWithCleanup(e, cs)
+        Interrupted(r) => return @Concurrent.Outcome::Interrupted(r)
+        InterruptedWithCleanup(r, cs) =>
+          return @Concurrent.Outcome::InterruptedWithCleanup(r, cs)
+        Defect(d) => return @Concurrent.Outcome::Defect(d)
+      }
+    }
+    if group is Some(g) {
+      let stopped : Ref[Bool] = { val: false, }
+      ignore(
+        @Async.Fiber::fork_in(g, scope, async fn() -> @Concurrent.Exit[
+          Unit,
+          StoreError,
+        ] {
+          for ;; {
+            if stopped.val || queue.is_shutdown() {
+              return @Concurrent.Exit::succeed(())
+            }
+            if !clock.sleep(interval) {
+              return @Concurrent.Exit::succeed(())
+            }
+            if stopped.val || queue.is_shutdown() {
+              return @Concurrent.Exit::succeed(())
+            }
+            ignore(queue.cleanup(time_to_live?, failed_time_to_live?))
+          }
+        }),
+      )
+      ignore(
+        scope.add_finalizer("PersistedQueue::layer_cleanup", fn(_status) {
+          stopped.val = true
+          Ok(())
+        }),
+      )
+    } else {
+      ignore(
+        scope.add_finalizer("PersistedQueue::layer_cleanup", async fn(_status) {
+          ignore(queue.cleanup(time_to_live?, failed_time_to_live?))
+          Ok(())
+        }),
+      )
+    }
+    @Concurrent.Outcome::Success(())
+  })
 }

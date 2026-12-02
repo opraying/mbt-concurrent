@@ -659,7 +659,9 @@ pub async fn[A, E] race_all(
 
 ///|
 /// Race `tasks` concurrently and return the FIRST task to settle (whether success,
-/// failure, defect, or interruption), immediately cancelling all losing tasks.
+/// failure, defect, or interruption), immediately cancelling all losing tasks
+/// (Effect `raceAllFirst`).
+#alias(race_all_first)
 pub async fn[A, E] race_first(
   tasks : ArrayView[async () -> @Concurrent.Outcome[A, E]],
 ) -> @Concurrent.Outcome[A, E] noraise {
@@ -936,7 +938,17 @@ pub fn AsyncClock::from_test_clock(tc : @Concurrent.TestClock) -> AsyncClock {
 }
 
 ///|
+/// Return the current timestamp in nanoseconds from this `AsyncClock` (millisecond
+/// resolution). The live clock is backed by `@async.now`, which is suitable for measuring
+/// elapsed time, so this also serves as Effect's `monotonicTimeNanos`.
+#alias(monotonic_time_nanos)
+pub fn AsyncClock::current_time_nanos(self : AsyncClock) -> Int64 {
+  self.now_ms() * 1000000L
+}
+
+///|
 /// Return the current timestamp in milliseconds from this `AsyncClock`.
+#alias(current_time_millis)
 pub fn AsyncClock::now_ms(self : AsyncClock) -> Int64 {
   match self.kind {
     Live => @async.now()

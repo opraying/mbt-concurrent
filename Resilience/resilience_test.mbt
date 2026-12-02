@@ -316,9 +316,9 @@ async test "RequestResolver micro-batches, deduplicates in-flight keys, and sett
     ExitSuccess(_) => fail("missing key must fail with defect")
   }
 
-  // Leader cancellation must settle follower waiters immediately (0 hung callers)
+  // Leader cancellation must NOT cancel unrelated sibling followers (leader handoff!)
   let cancel_resolver : @Resilience.RequestResolver[String, Int32, String] = @Resilience.RequestResolver::new(
-    batch_window_ms=500,
+    batch_window_ms=30,
     max_batch_size=4,
     keys => {
       let m : Map[String, Int32] = Map([])
@@ -343,11 +343,7 @@ async test "RequestResolver micro-batches, deduplicates in-flight keys, and sett
     ignore(leader.wait() catch { _ => @Concurrent.Exit::ExitSuccess(0) })
     ignore(follower.wait() catch { _ => @Concurrent.Exit::ExitSuccess(0) })
   })
-  match follower_exit.val {
-    Some(ExitFailure(cause)) => assert_true(cause.has_interrupt())
-    _ =>
-      fail("follower should have settled with interrupt when leader cancelled")
-  }
+  assert_eq(follower_exit.val, Some(@Concurrent.Exit::ExitSuccess(1)))
   assert_eq(cancel_resolver.in_flight_count(), 0)
 }
 
@@ -980,7 +976,7 @@ async test "PersistedRateLimiter and PersistedCircuitBreaker share state via Key
   )
   assert_eq(
     blocked,
-    @Concurrent.Outcome::Failure(@Resilience.BreakerError::CircuitOpen(1150L)),
+    @Concurrent.Outcome::Failure(@Resilience.BreakerError::CircuitOpen(50L)),
   )
   clock.advance_ms(50L)
   let recovered : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb_a.protect_async(

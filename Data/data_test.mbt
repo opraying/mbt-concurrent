@@ -181,18 +181,20 @@ test "Graph directed/undirected traversals, topo_sort, cycle detection, and Dijk
 
 ///|
 test "Trie insert, get, remove pruning, longest_prefix, and prefix scans" {
-  let trie : @Data.Trie[Int32] = @Data.Trie::new()
-  assert_true(trie.is_empty())
-  assert_eq(trie.size(), 0)
-  assert_eq(trie.longest_prefix("/api/v1/users"), None)
+  let empty : @Data.Trie[Int32] = @Data.Trie::new()
+  assert_true(empty.is_empty())
+  assert_eq(empty.size(), 0)
+  assert_eq(empty.longest_prefix("/api/v1/users"), None)
 
-  assert_eq(trie.insert("/api", 1), None)
-  assert_eq(trie.insert("/api/v1", 2), None)
-  assert_eq(trie.insert("/api/v1/users", 3), None)
-  assert_eq(trie.insert("/api/v2", 4), None)
-  assert_eq(trie.insert("/health", 5), None)
-  assert_eq(trie.insert("/api", 10), Some(1))
+  let trie = empty
+    .insert("/api", 1)
+    .insert("/api/v1", 2)
+    .insert("/api/v1/users", 3)
+    .insert("/api/v2", 4)
+    .insert("/health", 5)
+    .insert("/api", 10)
 
+  assert_true(empty.is_empty())
   assert_eq(trie.size(), 5)
   assert_true(trie.contains("/api/v1"))
   assert_eq(trie.get("/api"), Some(10))
@@ -210,11 +212,16 @@ test "Trie insert, get, remove pruning, longest_prefix, and prefix scans" {
   ])
   assert_eq(trie.to_array().length(), 5)
 
-  assert_eq(trie.remove("/api/v1/users"), Some(3))
-  assert_eq(trie.remove("/api/v1/users"), None)
-  assert_eq(trie.size(), 4)
-  assert_false(trie.contains("/api/v1/users"))
-  assert_eq(trie.longest_prefix("/api/v1/users/42"), Some(("/api/v1", 2)))
+  let after_remove = trie.remove("/api/v1/users")
+  assert_eq(trie.size(), 5)
+  assert_true(trie.contains("/api/v1/users"))
+  assert_eq(after_remove.remove("/api/v1/users"), after_remove)
+  assert_eq(after_remove.size(), 4)
+  assert_false(after_remove.contains("/api/v1/users"))
+  assert_eq(
+    after_remove.longest_prefix("/api/v1/users/42"),
+    Some(("/api/v1", 2)),
+  )
 }
 
 ///|
@@ -391,7 +398,8 @@ test "SemVer 2.0.0 parsing, ordering, prerelease, build_meta, and bumps" {
   assert_eq(v1.to_string(), "1.2.3-alpha.1+build.42")
   assert_eq("\{v1}", "1.2.3-alpha.1+build.42")
 
-  assert_eq(v1.bump_patch(), @Data.SemVer::make(1, 2, 4))
+  assert_eq(v1.bump_patch(), @Data.SemVer::make(1, 2, 3))
+  assert_eq(v1.bump_patch().bump_patch(), @Data.SemVer::make(1, 2, 4))
   assert_eq(v1.bump_minor(), @Data.SemVer::make(1, 3, 0))
   assert_eq(v1.bump_major(), @Data.SemVer::make(2, 0, 0))
 

@@ -5,9 +5,28 @@
 /// final `@Concurrent.Outcome[Out, E]` inside the stream's `@Async.AsyncScope`.
 pub struct Sink[Out, In, E] {
   priv consume_fn : async (Pull[In, E], @Async.AsyncScope) -> @Concurrent.Outcome[
-    Out,
+    (Out, Array[In]),
     E,
   ]
+}
+
+///|
+fn[Out, In, E] sink_with_leftover(
+  consume_fn : async (Pull[In, E], @Async.AsyncScope) -> @Concurrent.Outcome[
+    (Out, Array[In]),
+    E,
+  ],
+) -> Sink[Out, In, E] {
+  { consume_fn, }
+}
+
+///|
+async fn[Out, In, E] Sink::run_discard_leftover(
+  self : Sink[Out, In, E],
+  pull : Pull[In, E],
+  scope : @Async.AsyncScope,
+) -> @Concurrent.Outcome[Out, E] {
+  (self.consume_fn)(pull, scope).map(pair => pair.0)
 }
 
 ///|
@@ -18,11 +37,12 @@ pub fn[Out, In, E] Sink::new(
     E,
   ],
 ) -> Sink[Out, In, E] {
-  { consume_fn, }
+  { consume_fn: (pull, scope) => consume_fn(pull, scope).map(v => (v, [])), }
 }
 
 ///|
 /// Collect all stream elements into an `Array[In]`.
+#alias(collect)
 pub fn[In, E] Sink::collect_all() -> Sink[Array[In], In, E] {
   Sink::new((pull, _scope) => {
     let out : Array[In] = []
@@ -72,14 +92,16 @@ pub fn[In, E] Sink::count() -> Sink[Int32, In, E] {
 /// Consume at most the first element of the stream and return `Some(first)`,
 /// or `None` if the stream is empty. Stops immediately without pulling further chunks.
 pub fn[In, E] Sink::head() -> Sink[In?, In, E] {
-  Sink::new((pull, _scope) => {
+  sink_with_leftover((pull, _scope) => {
     for ;; {
       match pull.next() {
         Emit(chunk) =>
           if !chunk.is_empty() {
-            return @Concurrent.Outcome::Success(Some(chunk[0]))
+            return @Concurrent.Outcome::Success(
+              (Some(chunk[0]), slice_from(chunk, 1)),
+            )
           }
-        End => return @Concurrent.Outcome::Success(None)
+        End => return @Concurrent.Outcome::Success((None, []))
         Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
       }
     }
@@ -133,21 +155,23 @@ pub fn[Out, In, E] Sink::fold_until(
   cont : (Out) -> Bool,
   f : (Out, In) -> Out,
 ) -> Sink[Out, In, E] {
-  Sink::new((pull, _scope) => {
+  sink_with_leftover((pull, _scope) => {
     let mut acc = initial
     if !cont(acc) {
-      return @Concurrent.Outcome::Success(acc)
+      return @Concurrent.Outcome::Success((acc, []))
     }
     for ;; {
       match pull.next() {
         Emit(chunk) =>
-          for x in chunk {
-            acc = f(acc, x)
+          for i in 0..<chunk.length() {
+            acc = f(acc, chunk[i])
             if !cont(acc) {
-              return @Concurrent.Outcome::Success(acc)
+              return @Concurrent.Outcome::Success(
+                (acc, slice_from(chunk, i + 1)),
+              )
             }
           }
-        End => return @Concurrent.Outcome::Success(acc)
+        End => return @Concurrent.Outcome::Success((acc, []))
         Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
       }
     }
@@ -201,21 +225,23 @@ pub fn[In, E] Sink::for_each(
 ///|
 /// Collect at most `n` elements and stop immediately without pulling further chunks.
 pub fn[In, E] Sink::take(n : Int32) -> Sink[Array[In], In, E] {
-  Sink::new((pull, _scope) => {
+  sink_with_leftover((pull, _scope) => {
     if n <= 0 {
-      return @Concurrent.Outcome::Success([])
+      return @Concurrent.Outcome::Success(([], []))
     }
     let out : Array[In] = Array(capacity=n)
     for ;; {
       match pull.next() {
         Emit(chunk) =>
-          for x in chunk {
-            out.push(x)
+          for i in 0..<chunk.length() {
+            out.push(chunk[i])
             if out.length() >= n {
-              return @Concurrent.Outcome::Success(out)
+              return @Concurrent.Outcome::Success(
+                (out, slice_from(chunk, i + 1)),
+              )
             }
           }
-        End => return @Concurrent.Outcome::Success(out)
+        End => return @Concurrent.Outcome::Success((out, []))
         Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
       }
     }
@@ -260,6 +286,7 @@ pub fn[In : Eq, E] Sink::contains(target : In) -> Sink[Bool, In, E] {
 
 ///|
 /// Invoke async callback `f` on every emitted non-empty chunk until upstream completes or `f` fails.
+#alias(for_each_array)
 pub fn[In, E] Sink::for_each_chunk(
   f : async (ArrayView[In]) -> @Concurrent.Outcome[Unit, E],
 ) -> Sink[Unit, In, E] {
@@ -302,11 +329,12 @@ pub fn[In, E] Sink::for_each_chunk(
 pub fn[In, E] Sink::for_each_while(
   f : async (In) -> @Concurrent.Outcome[Bool, E],
 ) -> Sink[Unit, In, E] {
-  Sink::new((pull, _scope) => {
+  sink_with_leftover((pull, _scope) => {
     for ;; {
       match pull.next() {
         Emit(chunk) =>
-          for x in chunk {
+          for i in 0..<chunk.length() {
+            let x = chunk[i]
             let out = match
               (@async.handle_cancellation(() => f(x)) catch {
                 err =>
@@ -325,7 +353,10 @@ pub fn[In, E] Sink::for_each_while(
             }
             match out {
               Success(true) => ()
-              Success(false) => return @Concurrent.Outcome::Success(())
+              Success(false) =>
+                return @Concurrent.Outcome::Success(
+                  ((), slice_from(chunk, i + 1)),
+                )
               Failure(e) => return @Concurrent.Outcome::Failure(e)
               FailureWithCleanup(e, cs) =>
                 return @Concurrent.Outcome::FailureWithCleanup(e, cs)
@@ -335,7 +366,7 @@ pub fn[In, E] Sink::for_each_while(
               Defect(d) => return @Concurrent.Outcome::Defect(d)
             }
           }
-        End => return @Concurrent.Outcome::Success(())
+        End => return @Concurrent.Outcome::Success(((), []))
         Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
       }
     }
@@ -343,18 +374,19 @@ pub fn[In, E] Sink::for_each_while(
 }
 
 ///|
-/// Drop leading elements while `pred` holds, then stop and return `()`.
+/// Drop leading elements while `pred` holds, then stop and return `()`,
+/// preserving the first element failing `pred` (and remaining chunk elements) as leftovers.
 pub fn[In, E] Sink::drop_while(pred : (In) -> Bool) -> Sink[Unit, In, E] {
-  Sink::new((pull, _scope) => {
+  sink_with_leftover((pull, _scope) => {
     for ;; {
       match pull.next() {
         Emit(chunk) =>
-          for x in chunk {
-            if !pred(x) {
-              return @Concurrent.Outcome::Success(())
+          for i in 0..<chunk.length() {
+            if !pred(chunk[i]) {
+              return @Concurrent.Outcome::Success(((), slice_from(chunk, i)))
             }
           }
-        End => return @Concurrent.Outcome::Success(())
+        End => return @Concurrent.Outcome::Success(((), []))
         Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
       }
     }
@@ -378,7 +410,7 @@ pub fn[Out, In, E, E2] Sink::map_error(
   self : Sink[Out, In, E],
   f : (E) -> E2,
 ) -> Sink[Out, In, E2] {
-  Sink::new((pull, scope) => {
+  sink_with_leftover((pull, scope) => {
     let lifted : Pull[In, E] = Pull::new(() => {
       match pull.next() {
         Emit(c) => Emit(c)
@@ -396,7 +428,7 @@ pub fn[Out, In, E] Sink::or_else(
   self : Sink[Out, In, E],
   fallback : () -> Sink[Out, In, E],
 ) -> Sink[Out, In, E] {
-  Sink::new((pull, scope) => {
+  sink_with_leftover((pull, scope) => {
     match (self.consume_fn)(pull, scope) {
       Failure(_) | FailureWithCleanup(_, _) =>
         (fallback().consume_fn)(pull, scope)
@@ -438,7 +470,7 @@ pub fn[Out, In, E] Sink::to_channel(
         }
       })
       let out = match
-        (@async.handle_cancellation(() => (self.consume_fn)(pull, scope)) catch {
+        (@async.handle_cancellation(() => self.run_discard_leftover(pull, scope)) catch {
           err =>
             Some(
               @Concurrent.Outcome::Defect({
@@ -500,11 +532,14 @@ pub fn[Out, Out2, In, E] Sink::map(
   self : Sink[Out, In, E],
   f : (Out) -> Out2,
 ) -> Sink[Out2, In, E] {
-  Sink::new((pull, scope) => (self.consume_fn)(pull, scope).map(f))
+  sink_with_leftover((pull, scope) => {
+    (self.consume_fn)(pull, scope).map(pair => (f(pair.0), pair.1))
+  })
 }
 
 ///|
 /// Adapt this `Sink` to accept `In2` inputs by mapping each incoming element via `f : (In2) -> In`.
+#alias(map_input)
 pub fn[Out, In, In2, E] Sink::contramap(
   self : Sink[Out, In, E],
   f : (In2) -> In,
@@ -523,7 +558,7 @@ pub fn[Out, In, In2, E] Sink::contramap(
         Halt(c) => Halt(c)
       }
     })
-    (self.consume_fn)(mapped_pull, scope)
+    self.run_discard_leftover(mapped_pull, scope)
   })
 }
 
@@ -549,41 +584,32 @@ pub fn[Out, In, E] Sink::fail_cause(
 
 ///|
 /// Run `self`, then feed the remaining unconsumed stream elements into `f(out)`.
-/// Uses element-level chunk buffering so elements remaining in a partially consumed
-/// chunk are never lost between `self` and `f(out)`.
+/// Uses element-level chunk buffering and preserves unconsumed leftovers from
+/// both `self` and `f(out)` across chunk boundaries and nested `flat_map`s.
 pub fn[Out, Out2, In, E] Sink::flat_map(
   self : Sink[Out, In, E],
   f : (Out) -> Sink[Out2, In, E],
 ) -> Sink[Out2, In, E] {
-  Sink::new((pull, scope) => {
-    let pending : @deque.Deque[In] = @deque.Deque([])
-    let up_done : Ref[Bool] = { val: false, }
-    let elem_pull : Pull[In, E] = Pull::new(() => {
-      for ;; {
-        if pending.pop_front() is Some(x) {
-          return Emit([x])
-        }
-        if up_done.val {
-          return End
-        }
-        match pull.next() {
-          Emit(chunk) =>
-            for x in chunk {
-              pending.push_back(x)
-            }
-          End => {
-            up_done.val = true
-            return End
+  sink_with_leftover((pull, scope) => {
+    let feed = ElemFeed::new(pull)
+    let elem_pull = feed.pull()
+    match (self.consume_fn)(elem_pull, scope) {
+      Success((out, first_leftover)) => {
+        feed.prepend_leftover(first_leftover)
+        match (f(out).consume_fn)(elem_pull, scope) {
+          Success((out2, second_leftover)) => {
+            feed.prepend_leftover(second_leftover)
+            @Concurrent.Outcome::Success((out2, feed.leftover()))
           }
-          Halt(cause) => {
-            up_done.val = true
-            return Halt(cause)
-          }
+          Failure(e) => @Concurrent.Outcome::Failure(e)
+          FailureWithCleanup(e, cfs) =>
+            @Concurrent.Outcome::FailureWithCleanup(e, cfs)
+          Interrupted(r) => @Concurrent.Outcome::Interrupted(r)
+          InterruptedWithCleanup(r, cfs) =>
+            @Concurrent.Outcome::InterruptedWithCleanup(r, cfs)
+          Defect(d) => @Concurrent.Outcome::Defect(d)
         }
       }
-    })
-    match (self.consume_fn)(elem_pull, scope) {
-      Success(out) => (f(out).consume_fn)(elem_pull, scope)
       Failure(e) => @Concurrent.Outcome::Failure(e)
       FailureWithCleanup(e, cfs) =>
         @Concurrent.Outcome::FailureWithCleanup(e, cfs)
@@ -753,7 +779,7 @@ pub fn[Out, Out2, In, E] Sink::zip_concurrent(
               return
             }
           }
-          let out = (self.consume_fn)(
+          let out = self.run_discard_leftover(
             mk_pull(q1, "Sink::zip_concurrent left cancelled"),
             s1,
           )
@@ -779,7 +805,7 @@ pub fn[Out, Out2, In, E] Sink::zip_concurrent(
               return
             }
           }
-          let out = (other.consume_fn)(
+          let out = other.run_discard_leftover(
             mk_pull(q2, "Sink::zip_concurrent right cancelled"),
             s2,
           )
@@ -968,7 +994,7 @@ pub fn[Out, In, E] Sink::race(
               return
             }
           }
-          let out = (self.consume_fn)(
+          let out = self.run_discard_leftover(
             mk_pull(q1, "Sink::race left cancelled"),
             s1,
           )
@@ -993,7 +1019,7 @@ pub fn[Out, In, E] Sink::race(
               return
             }
           }
-          let out = (other.consume_fn)(
+          let out = other.run_discard_leftover(
             mk_pull(q2, "Sink::race right cancelled"),
             s2,
           )
@@ -1052,7 +1078,7 @@ pub fn[Out, In, E] Sink::filter_input(
   self : Sink[Out, In, E],
   predicate : (In) -> Bool,
 ) -> Sink[Out, In, E] {
-  Sink::new((pull, scope) => {
+  sink_with_leftover((pull, scope) => {
     let filtered = Pull::new(() => {
       for ;; {
         match pull.next() {
@@ -1079,6 +1105,7 @@ pub fn[Out, In, E] Sink::filter_input(
 ///|
 /// Adapt this `Sink` to accept `In2` inputs by mapping each incoming chunk via
 /// `f : (ArrayView[In2]) -> Array[In]`.
+#alias(map_input_array)
 pub fn[Out, In, In2, E] Sink::contramap_chunks(
   self : Sink[Out, In, E],
   f : (ArrayView[In2]) -> Array[In],
@@ -1098,7 +1125,7 @@ pub fn[Out, In, In2, E] Sink::contramap_chunks(
         }
       }
     })
-    (self.consume_fn)(mapped, scope)
+    self.run_discard_leftover(mapped, scope)
   })
 }
 
@@ -1110,22 +1137,25 @@ pub fn[In, E] Sink::collect_all_n(n : Int32) -> Sink[Array[In], In, E] {
 
 ///|
 /// Collect elements into an `Array[In]` while `predicate(x)` returns `true`,
-/// stopping immediately upon encountering the first element where `predicate(x)` is `false`.
+/// stopping immediately upon encountering the first element where `predicate(x)` is `false`,
+/// and preserving that boundary element (plus any remaining chunk elements) as leftovers.
+#alias(take_while)
 pub fn[In, E] Sink::collect_all_while(
   predicate : (In) -> Bool,
 ) -> Sink[Array[In], In, E] {
-  Sink::new((pull, _scope) => {
+  sink_with_leftover((pull, _scope) => {
     let out : Array[In] = []
     for ;; {
       match pull.next() {
         Emit(chunk) =>
-          for x in chunk {
+          for i in 0..<chunk.length() {
+            let x = chunk[i]
             if !predicate(x) {
-              return @Concurrent.Outcome::Success(out)
+              return @Concurrent.Outcome::Success((out, slice_from(chunk, i)))
             }
             out.push(x)
           }
-        End => return @Concurrent.Outcome::Success(out)
+        End => return @Concurrent.Outcome::Success((out, []))
         Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
       }
     }
@@ -1135,32 +1165,33 @@ pub fn[In, E] Sink::collect_all_while(
 ///|
 /// Fold elements left-to-right starting from `initial` while the cumulative cost
 /// computed by `cost_fn(x)` remains `<= max_weight`, stopping immediately before
-/// accepting any element that would exceed `max_weight`.
+/// accepting any element that would exceed `max_weight` (preserving it as leftover).
 pub fn[Out, In, E] Sink::fold_weighted(
   initial : Out,
   max_weight : Int64,
   cost_fn : (In) -> Int64,
   f : (Out, In) -> Out,
 ) -> Sink[Out, In, E] {
-  Sink::new((pull, _scope) => {
+  sink_with_leftover((pull, _scope) => {
     let mut acc = initial
     let mut weight = 0L
     if max_weight <= 0L {
-      return @Concurrent.Outcome::Success(acc)
+      return @Concurrent.Outcome::Success((acc, []))
     }
     for ;; {
       match pull.next() {
         Emit(chunk) =>
-          for x in chunk {
+          for i in 0..<chunk.length() {
+            let x = chunk[i]
             let raw_cost = cost_fn(x)
             let cost = if raw_cost < 0L { 0L } else { raw_cost }
             if weight + cost > max_weight {
-              return @Concurrent.Outcome::Success(acc)
+              return @Concurrent.Outcome::Success((acc, slice_from(chunk, i)))
             }
             weight = weight + cost
             acc = f(acc, x)
           }
-        End => return @Concurrent.Outcome::Success(acc)
+        End => return @Concurrent.Outcome::Success((acc, []))
         Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
       }
     }
@@ -1406,11 +1437,19 @@ pub async fn[A, E, Out] Stream::run_with_cause(
     ),
   }
   let cleanup_ref : Ref[Array[@Concurrent.CleanupFailure]] = { val: [], }
+  let halt_ref : Ref[@Concurrent.Cause[E]?] = { val: None, }
   let _ = @async.handle_cancellation(() => {
     @async.with_task_group(group => {
       let body_status = @async.handle_cancellation(() => {
-        let pull = self.to_pull(scope, group)
-        primary_ref.val = (sink.consume_fn)(pull, scope)
+        let raw = self.to_pull(scope, group)
+        let pull : Pull[A, E] = Pull::new(() => {
+          let step = raw.next()
+          if step is Halt(c) {
+            halt_ref.val = Some(c)
+          }
+          step
+        })
+        primary_ref.val = sink.run_discard_leftover(pull, scope)
       }) catch {
         err => {
           primary_ref.val = @Concurrent.Outcome::Defect({
@@ -1449,7 +1488,14 @@ pub async fn[A, E, Out] Stream::run_with_cause(
   }
   let primary = primary_ref.val
   let cleanup_failures = cleanup_ref.val
-  let mut cause = primary.to_cause()
+  // `Outcome` keeps only the primary reason; when the sink merely relayed the
+  // upstream halt, report the full upstream cause (parallel failures included).
+  let mut cause = match halt_ref.val {
+    Some(up) if (primary.is_failure() && up.find_fail() is Some(_)) ||
+      (primary.is_defect() && up.find_die() is Some(_)) ||
+      (primary.is_interrupted() && up.has_interrupt()) => up
+    _ => primary.to_cause()
+  }
   for cf in cleanup_failures {
     cause = cause.append_reason(Cleanup(cf))
   }

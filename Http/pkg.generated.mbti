@@ -1,0 +1,1001 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Http"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+pub async fn run_app(async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError] noraise
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CookiesError {
+  InvalidCookieName(String)
+  InvalidCookieValue(String)
+  InvalidCookieDomain(String)
+  InvalidCookiePath(String)
+  CookieInfinityMaxAge
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror FindMyWayError {
+  DuplicateRoute(String)
+  InvalidRoute(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror HeaderParseError {
+  InvalidHttpDate(String)
+  InvalidRetryAfter(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror HttpBodyError {
+  JsonError(String)
+  DecodeError(String)
+  StreamError(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror HttpClientError {
+  TransportError(method_~ : HttpMethod, url~ : String, description~ : String)
+  EncodeError(method_~ : HttpMethod, url~ : String, description~ : String)
+  InvalidUrlError(method_~ : HttpMethod, url~ : String, description~ : String)
+  StatusCodeError(method_~ : HttpMethod, url~ : String, status~ : Int32, headers~ : Headers, description~ : String)
+  DecodeError(method_~ : HttpMethod, url~ : String, status~ : Int32, description~ : String)
+  EmptyBodyError(method_~ : HttpMethod, url~ : String, status~ : Int32)
+}
+pub fn HttpClientError::add_failure_redacted_names(Self, ArrayView[String]) -> Self
+pub fn HttpClientError::add_response_redacted_names(HttpClientResponse, ArrayView[String]) -> HttpClientResponse
+pub fn HttpClientError::http_method(Self) -> HttpMethod
+pub fn HttpClientError::is_request_error(Self) -> Bool
+pub fn HttpClientError::message(Self) -> String
+pub fn HttpClientError::status(Self) -> Int32?
+pub fn HttpClientError::url(Self) -> String
+pub impl Show for HttpClientError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror HttpServerError {
+  RequestParseError(method_~ : HttpMethod, url~ : String, description~ : String, body_too_large~ : Bool)
+  RouteNotFound(method_~ : HttpMethod, url~ : String)
+  InternalError(method_~ : HttpMethod, url~ : String, description~ : String)
+  ResponseError(method_~ : HttpMethod, url~ : String, status~ : Int32, description~ : String)
+  ServeError(String)
+}
+pub fn HttpServerError::cause_response(@Concurrent.Cause[Self], client_abort? : Bool) -> (HttpServerResponse, @Concurrent.Cause[Self])
+pub fn HttpServerError::cause_response_stripped(@Concurrent.Cause[Self]) -> (HttpServerResponse, @Concurrent.Cause[Self]?)
+pub fn HttpServerError::exit_response(@Concurrent.Exit[HttpServerResponse, Self]) -> HttpServerResponse
+pub fn HttpServerError::message(Self) -> String
+pub fn HttpServerError::to_response(Self) -> HttpServerResponse
+pub impl Show for HttpServerError
+pub impl Respondable for HttpServerError
+
+#derive(Eq)
+pub(all) suberror IncomingMessageError {
+  BodyError(HttpBodyError)
+  SchemaError(@Schema.Issue)
+}
+pub impl Show for IncomingMessageError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror MultipartError {
+  MultipartError(reason~ : MultipartErrorReason, message~ : String)
+}
+pub fn MultipartError::to_response(Self) -> HttpServerResponse
+pub impl Show for MultipartError
+pub impl Respondable for MultipartError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror UrlError {
+  InvalidUrl(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum CompressionAlgorithm {
+  Gzip
+  Deflate
+}
+pub fn CompressionAlgorithm::as_str(Self) -> String
+pub fn CompressionAlgorithm::parse(String) -> Self?
+pub impl Show for CompressionAlgorithm
+
+#derive(Eq, @debug.Debug)
+pub struct Cookie {
+  name : String
+  value : String
+  value_encoded : String
+  options : CookieOptions?
+}
+pub fn Cookie::make(String, String, options? : CookieOptions) -> Self raise CookiesError
+pub fn Cookie::make_cookie(String, String, options? : CookieOptions) -> Self raise CookiesError
+pub fn Cookie::make_cookie_unsafe(String, String, options? : CookieOptions) -> Self
+pub fn Cookie::parse_set_cookie(String) -> Self?
+#alias(serialize_cookie)
+pub fn Cookie::serialize(Self) -> String raise CookiesError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CookieOptions {
+  domain : String?
+  expires : Int64?
+  max_age : @Concurrent.Duration?
+  path : String?
+  priority : CookiePriority?
+  http_only : Bool
+  secure : Bool
+  partitioned : Bool
+  same_site : SameSite?
+  host_only : Bool
+}
+pub fn CookieOptions::new(domain? : String, expires? : Int64, max_age? : @Concurrent.Duration, path? : String, priority? : CookiePriority, http_only? : Bool, secure? : Bool, partitioned? : Bool, same_site? : SameSite, host_only? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CookiePriority {
+  Low
+  Medium
+  High
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Cookies {
+  // private fields
+}
+pub fn Cookies::empty() -> Self
+pub fn Cookies::expire_cookie(Self, String, options? : CookieOptions) -> Self raise CookiesError
+#alias(from_iterable)
+pub fn Cookies::from_array(ArrayView[Cookie]) -> Self
+#alias(from_readonly_record)
+pub fn Cookies::from_record(ArrayView[(String, String)]) -> Self raise CookiesError
+pub fn Cookies::from_set_cookie(ArrayView[String]) -> Self
+pub fn Cookies::get(Self, String) -> Cookie?
+pub fn Cookies::get_value(Self, String) -> String?
+pub fn Cookies::is_empty(Self) -> Bool
+pub fn Cookies::merge(Self, Self) -> Self
+pub fn Cookies::merge_into_array(ArrayView[Cookie], String, Self, Int64) -> Array[Cookie]
+pub fn Cookies::parse_header(String) -> Map[String, String]
+pub fn Cookies::remove(Self, String) -> Self
+pub fn Cookies::set(Self, String, String, options? : CookieOptions) -> Self raise CookiesError
+pub fn Cookies::set_all(Self, ArrayView[(String, String)], options? : CookieOptions) -> Self raise CookiesError
+pub fn Cookies::set_all_cookie(Self, ArrayView[Cookie]) -> Self
+pub fn Cookies::set_cookie(Self, Cookie) -> Self
+pub fn Cookies::size(Self) -> Int32
+pub fn Cookies::to_array(Self) -> Array[Cookie]
+#alias(to_request_cookie_header)
+pub fn Cookies::to_cookie_header(Self) -> String
+pub fn Cookies::to_record(Self) -> Map[String, String]
+pub fn Cookies::to_set_cookie_headers(Self) -> Array[String] raise CookiesError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CorsOptions {
+  allowed_origins : Array[String]
+  allowed_methods : Array[HttpMethod]
+  allowed_headers : Array[String]
+  exposed_headers : Array[String]
+  max_age : Int32?
+  credentials : Bool
+}
+pub fn CorsOptions::new(allowed_origins? : ArrayView[String], allowed_methods? : ArrayView[HttpMethod], allowed_headers? : ArrayView[String], exposed_headers? : ArrayView[String], max_age? : Int32, credentials? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Etag {
+  Weak(String)
+  Strong(String)
+}
+pub fn Etag::from_bytes(BytesView, weak? : Bool) -> Self
+pub fn Etag::from_file_info(@Platform.FileInfo, weak? : Bool) -> Self
+pub fn[E] Etag::layer() -> @Layer.Layer[E]
+pub fn[E] Etag::layer_weak() -> @Layer.Layer[E]
+pub fn Etag::strong_generator() -> EtagGenerator
+pub fn Etag::to_string(Self) -> String
+pub fn Etag::weak_generator() -> EtagGenerator
+pub impl Show for Etag
+
+pub struct EtagGenerator {
+  // private fields
+}
+pub fn EtagGenerator::from_bytes(Self, BytesView) -> Etag
+pub fn EtagGenerator::from_file_info(Self, @Platform.FileInfo) -> Etag
+pub fn EtagGenerator::make(from_file_info~ : (@Platform.FileInfo) -> Etag, from_bytes? : (BytesView) -> Etag) -> Self
+pub fn EtagGenerator::tag() -> @Layer.ServiceTag[Self]
+
+pub(all) struct FetchHttpClient {
+}
+pub fn[E] FetchHttpClient::layer(headers? : Headers) -> @Layer.Layer[E]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FieldPart {
+  key : String
+  content_type : String
+  value : String
+}
+
+pub struct FilePart {
+  key : String
+  name : String
+  content_type : String
+  content : @Stream.Stream[Bytes, MultipartError]
+}
+pub async fn FilePart::bytes(Self) -> @Concurrent.Outcome[Bytes, MultipartError] noraise
+
+pub struct FindMyWay[A] {
+  // private fields
+}
+pub fn[A] FindMyWay::all(Self[A], String, A) -> Unit raise FindMyWayError
+pub fn FindMyWay::default_config() -> RouterConfig
+pub fn[A] FindMyWay::find(Self[A], HttpMethod, String) -> FindResult[A]?
+pub fn[A] FindMyWay::has(Self[A], HttpMethod, String) -> Bool
+pub fn[A] FindMyWay::make(config? : RouterConfig) -> Self[A]
+pub fn[A] FindMyWay::on(Self[A], HttpMethod, String, A) -> Unit raise FindMyWayError
+pub fn FindMyWay::strict_config() -> RouterConfig
+
+pub(all) struct FindResult[A] {
+  handler : A
+  params : Map[String, String]
+  search_params : UrlParams
+}
+
+#derive(Eq, @debug.Debug)
+pub struct FormData {
+  entries : Array[FormDataEntry]
+}
+pub fn FormData::append_field(Self, String, String, content_type? : String) -> Self
+pub fn FormData::append_file(Self, String, String, Bytes, content_type? : String) -> Self
+pub fn FormData::empty() -> Self
+pub fn FormData::encode(Self, boundary? : String) -> (String, Bytes)
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FormDataEntry {
+  TextField(name~ : String, value~ : String, content_type~ : String?)
+  FileField(name~ : String, filename~ : String, content_type~ : String, data~ : Bytes)
+}
+
+pub struct Headers {
+  // private fields
+}
+pub fn Headers::append(Self, String, String) -> Self
+pub fn Headers::default_redacted_names() -> Array[String]
+pub fn Headers::empty() -> Self
+pub fn Headers::format_http_date(Int64) -> String
+pub fn Headers::format_link(ArrayView[Link]) -> String
+pub fn Headers::format_retry_after(RetryAfter) -> String
+pub fn Headers::from_input(ArrayView[(String, String)]) -> Self
+pub fn Headers::get(Self, String) -> String?
+pub fn Headers::has(Self, String) -> Bool
+pub fn Headers::is_empty(Self) -> Bool
+pub fn Headers::is_redacted_name(String, ArrayView[String]) -> Bool
+pub fn Headers::iter(Self) -> Iter[(String, String)]
+pub fn Headers::merge(Self, Self) -> Self
+pub fn Headers::output(Self, &Logger) -> Unit
+pub fn Headers::parse_http_date(String) -> Int64 raise HeaderParseError
+pub fn Headers::parse_link(String) -> Array[Link]
+pub fn Headers::parse_retry_after(String) -> RetryAfter raise HeaderParseError
+pub fn Headers::redact(Self, names? : ArrayView[String]) -> Self
+pub fn Headers::remove(Self, String) -> Self
+pub fn Headers::remove_many(Self, ArrayView[String]) -> Self
+pub fn Headers::retry_after_date_time(Int64) -> RetryAfter
+pub fn Headers::retry_after_delay(RetryAfter, Int64) -> @Concurrent.Duration
+pub fn[D : @Concurrent.ToDuration] Headers::retry_after_duration(D) -> RetryAfter
+pub fn Headers::set(Self, String, String) -> Self
+pub fn Headers::set_all(Self, ArrayView[(String, String)]) -> Self
+pub fn Headers::size(Self) -> Int32
+pub fn Headers::to_array(Self) -> Array[(String, String)]
+pub fn Headers::to_string(Self) -> String
+pub impl Eq for Headers
+pub impl Show for Headers
+pub impl @debug.Debug for Headers
+
+pub(all) enum HttpBody {
+  Empty
+  BytesBody(Bytes, content_type~ : String)
+  StreamBody(@Stream.Stream[Bytes, HttpBodyError], content_type~ : String, content_length~ : Int64?)
+}
+pub fn HttpBody::content_length(Self) -> Int64?
+pub fn HttpBody::content_type(Self) -> String?
+pub fn HttpBody::empty() -> Self
+pub async fn HttpBody::file(@Platform.FileSystem, String, content_type? : String, chunk_size? : Int32) -> @Concurrent.Outcome[Self, @Platform.PlatformError] noraise
+pub fn HttpBody::file_from_info(@Platform.FileSystem, String, @Platform.FileInfo, content_type? : String, chunk_size? : Int32) -> Self
+pub fn HttpBody::form_data(FormData, boundary? : String) -> Self
+pub fn HttpBody::form_data_record(ArrayView[(String, String)], boundary? : String) -> Self
+pub fn HttpBody::is_empty(Self) -> Bool
+#alias(json_unsafe)
+pub fn HttpBody::json(@json.Json) -> Self
+pub fn[A] HttpBody::json_schema(@Schema.Schema[A], A, content_type? : String, errors? : @Schema.Errors) -> Self raise HttpBodyError
+pub fn HttpBody::raw(Bytes, content_type? : String, content_length? : Int64) -> Self
+pub fn HttpBody::stream(@Stream.Stream[Bytes, HttpBodyError], content_type? : String, content_length? : Int64) -> Self
+pub fn HttpBody::text(String, content_type? : String) -> Self
+pub async fn HttpBody::to_bytes(Self) -> @Concurrent.Outcome[Bytes, HttpBodyError] noraise
+pub fn HttpBody::to_stream(Self) -> @Stream.Stream[Bytes, HttpBodyError]
+#alias(bytes)
+pub fn HttpBody::uint8_array(Bytes, content_type? : String) -> Self
+pub fn HttpBody::url_params(UrlParams) -> Self
+pub impl Show for HttpBody
+
+pub struct HttpClient {
+  // private fields
+}
+#alias(catch_)
+pub fn HttpClient::catch_all(Self, async (HttpClientError) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
+pub fn HttpClient::catch_reason(Self, (HttpClientError) -> Bool, async (HttpClientError) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
+pub fn HttpClient::circuit_breaker_classifier(@Concurrent.Outcome[HttpClientResponse, HttpClientError], now_ms? : Int64) -> @Resilience.BreakerOutcome
+#alias(delete)
+pub async fn HttpClient::del(Self, String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
+pub async fn HttpClient::execute(Self, HttpClientRequest, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
+pub fn HttpClient::filter_or_else(Self, (HttpClientResponse) -> Bool, async (HttpClientResponse) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
+pub fn HttpClient::filter_or_fail(Self, (HttpClientResponse) -> Bool, (HttpClientResponse) -> HttpClientError) -> Self
+pub fn HttpClient::filter_status(Self, (Int32) -> Bool) -> Self
+pub fn HttpClient::filter_status_ok(Self) -> Self
+pub fn HttpClient::follow_redirects(Self, max_redirects? : Int32) -> Self
+pub async fn HttpClient::get(Self, String, headers? : Headers, url_params? : UrlParams, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
+pub async fn HttpClient::head(Self, String, headers? : Headers, url_params? : UrlParams, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
+pub fn HttpClient::is_transient_error(HttpClientError) -> Bool
+pub fn HttpClient::is_transient_response(HttpClientResponse) -> Bool
+pub fn HttpClient::is_transient_status(Int32) -> Bool
+pub fn[E] HttpClient::layer(Self) -> @Layer.Layer[E]
+pub fn[E] HttpClient::layer_live(headers? : Headers) -> @Layer.Layer[E]
+pub fn[E] HttpClient::layer_merged_context(async (@Layer.Context) -> @Concurrent.Outcome[Self, E]) -> @Layer.Layer[E]
+pub fn HttpClient::live(headers? : Headers) -> Self
+pub fn HttpClient::live_with(headers? : Headers, proxy_url? : String, proxy_username? : String, proxy_password? : String, verify_tls? : Bool, custom_ca_pem_path? : String) -> Self
+pub fn HttpClient::make(async (HttpClientRequest, @Async.AsyncScope?) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
+pub fn HttpClient::map_request(Self, (HttpClientRequest) -> HttpClientRequest) -> Self
+#alias(map_request_effect)
+pub fn HttpClient::map_request_async(Self, async (HttpClientRequest) -> @Concurrent.Outcome[HttpClientRequest, HttpClientError]) -> Self
+pub fn HttpClient::map_request_input(Self, (HttpClientRequest) -> HttpClientRequest) -> Self
+#alias(map_request_input_effect)
+pub fn HttpClient::map_request_input_async(Self, async (HttpClientRequest) -> @Concurrent.Outcome[HttpClientRequest, HttpClientError]) -> Self
+pub async fn HttpClient::options(Self, String, headers? : Headers, url_params? : UrlParams, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
+pub async fn HttpClient::patch(Self, String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
+pub async fn HttpClient::post(Self, String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
+pub async fn HttpClient::put(Self, String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
+pub async fn HttpClient::query(Self, String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise
+pub fn[Out] HttpClient::retry(Self, @Schedule.StepSchedule[Out, HttpClientError], clock? : @Async.AsyncClock) -> Self
+pub fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, clock? : @Async.AsyncClock) -> Self
+pub fn HttpClient::tag() -> @Layer.ServiceTag[Self]
+pub fn HttpClient::tap(Self, async (HttpClientResponse) -> Unit) -> Self
+pub fn HttpClient::tap_error(Self, async (HttpClientError) -> Unit) -> Self
+pub fn HttpClient::tap_request(Self, async (HttpClientRequest) -> Unit) -> Self
+pub fn[D : @Concurrent.ToDuration] HttpClient::timeout(Self, D, clock? : @Async.AsyncClock) -> Self
+pub fn HttpClient::transform(Self, async (HttpClientRequest, async (HttpClientRequest) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
+pub fn HttpClient::transform_response(Self, async (@Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
+pub fn HttpClient::with_circuit_breaker(Self, @Resilience.CircuitBreaker, classify? : (@Concurrent.Outcome[HttpClientResponse, HttpClientError], Int64) -> @Resilience.BreakerOutcome, clock? : @Concurrent.Clock) -> Self
+#alias(with_cookies)
+pub fn HttpClient::with_cookies_ref(Self, @State.Ref[Cookies]) -> Self
+pub fn HttpClient::with_rate_limiter(Self, @Resilience.RateLimiter, permits? : Int32, on_exceeded? : @Resilience.RateLimitOnExceeded, max_429_retries? : Int32, async_clock? : @Async.AsyncClock) -> Self
+pub fn HttpClient::with_scope(Self, @Async.AsyncScope) -> Self
+#alias(with_tracer)
+pub fn HttpClient::with_tracer_propagation(Self, @Observe.Tracer, parent? : @Observe.Span) -> Self
+
+pub struct HttpClientRequest {
+  http_method : HttpMethod
+  url : String
+  url_params : UrlParams
+  hash : String?
+  headers : Headers
+  body : HttpBody
+}
+pub fn HttpClientRequest::accept(Self, String) -> Self
+pub fn HttpClientRequest::accept_json(Self) -> Self
+pub fn HttpClientRequest::append_header(Self, String, String) -> Self
+pub fn HttpClientRequest::append_url(Self, String) -> Self
+pub fn HttpClientRequest::append_url_param(Self, String, String) -> Self
+pub fn HttpClientRequest::append_url_params(Self, ArrayView[(String, String)]) -> Self
+pub fn HttpClientRequest::basic_auth(Self, String, String) -> Self
+pub fn HttpClientRequest::bearer_token(Self, String) -> Self
+pub async fn HttpClientRequest::body_file(Self, @Platform.FileSystem, String, content_type? : String, chunk_size? : Int32) -> @Concurrent.Outcome[Self, @Platform.PlatformError] noraise
+pub fn HttpClientRequest::body_form_data(Self, FormData, boundary? : String) -> Self
+pub fn HttpClientRequest::body_form_data_record(Self, ArrayView[(String, String)], boundary? : String) -> Self
+#alias(body_json_unsafe)
+pub fn HttpClientRequest::body_json(Self, @json.Json) -> Self
+pub fn HttpClientRequest::body_stream(Self, @Stream.Stream[Bytes, HttpBodyError], content_type? : String, content_length? : Int64) -> Self
+pub fn HttpClientRequest::body_text(Self, String, content_type? : String) -> Self
+#alias(body_bytes)
+pub fn HttpClientRequest::body_uint8_array(Self, Bytes, content_type? : String) -> Self
+pub fn HttpClientRequest::body_url_params(Self, UrlParams) -> Self
+pub async fn HttpClientRequest::compress_body(Self, algorithm? : CompressionAlgorithm) -> @Concurrent.Outcome[Self, HttpBodyError] noraise
+#alias(delete)
+pub fn HttpClientRequest::del(String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool) -> Self
+pub fn HttpClientRequest::empty() -> Self
+pub fn HttpClientRequest::get(String, headers? : Headers, url_params? : UrlParams, accept? : String, accept_json? : Bool) -> Self
+pub fn HttpClientRequest::head(String, headers? : Headers, url_params? : UrlParams) -> Self
+#alias(make_with)
+pub fn HttpClientRequest::make(HttpMethod, String, headers? : Headers, url_params? : UrlParams, hash? : String, body? : HttpBody, accept? : String, accept_json? : Bool) -> Self
+pub fn HttpClientRequest::modify(Self, http_method? : HttpMethod, url? : String, url_params? : UrlParams, hash? : String?, headers? : Headers, body? : HttpBody) -> Self
+pub fn HttpClientRequest::options(String, headers? : Headers, url_params? : UrlParams) -> Self
+pub fn HttpClientRequest::patch(String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool) -> Self
+pub fn HttpClientRequest::post(String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool) -> Self
+pub fn HttpClientRequest::prepend_url(Self, String) -> Self
+pub fn HttpClientRequest::put(String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool) -> Self
+pub fn HttpClientRequest::query(String, headers? : Headers, url_params? : UrlParams, body? : HttpBody, accept? : String, accept_json? : Bool) -> Self
+pub fn HttpClientRequest::remove_hash(Self) -> Self
+pub fn HttpClientRequest::remove_header(Self, String) -> Self
+pub fn[A] HttpClientRequest::schema_body_json(Self, @Schema.Schema[A], A, content_type? : String, errors? : @Schema.Errors) -> Self raise HttpBodyError
+pub fn HttpClientRequest::set_body(Self, HttpBody) -> Self
+pub fn HttpClientRequest::set_hash(Self, String) -> Self
+pub fn HttpClientRequest::set_header(Self, String, String) -> Self
+pub fn HttpClientRequest::set_headers(Self, ArrayView[(String, String)]) -> Self
+pub fn HttpClientRequest::set_method(Self, HttpMethod) -> Self
+pub fn HttpClientRequest::set_url(Self, String) -> Self
+pub fn HttpClientRequest::set_url_param(Self, String, String) -> Self
+pub fn HttpClientRequest::set_url_params(Self, ArrayView[(String, String)]) -> Self
+pub fn HttpClientRequest::to_url(Self, base? : Url) -> Url raise UrlError
+pub fn HttpClientRequest::trace(String, headers? : Headers, url_params? : UrlParams) -> Self
+pub fn HttpClientRequest::update_headers(Self, (Headers) -> Headers) -> Self
+pub fn HttpClientRequest::update_url(Self, (String) -> String) -> Self
+pub fn HttpClientRequest::upgrade(Self, protocol? : String) -> Self
+pub fn HttpClientRequest::url_string(Self) -> String
+pub impl Show for HttpClientRequest
+
+pub struct HttpClientResponse {
+  request : HttpClientRequest
+  status : Int32
+  headers : Headers
+  cookies : Cookies
+  // private fields
+}
+#alias(array_buffer)
+pub async fn HttpClientResponse::bytes(Self) -> @Concurrent.Outcome[Bytes, HttpClientError] noraise
+pub fn HttpClientResponse::filter_status(Self, (Int32) -> Bool) -> Self raise HttpClientError
+pub fn HttpClientResponse::filter_status_ok(Self) -> Self raise HttpClientError
+pub async fn HttpClientResponse::json(Self) -> @Concurrent.Outcome[@json.Json, HttpClientError] noraise
+pub fn HttpClientResponse::link(Self, String) -> Link?
+pub fn HttpClientResponse::links(Self) -> Array[Link]
+pub fn HttpClientResponse::make(HttpClientRequest, Int32, headers? : Headers, body? : HttpBody, cookies? : Cookies) -> Self
+pub fn[A] HttpClientResponse::match_status(Self, cases? : ArrayView[(Int32, (Self) -> A)], on_2xx? : (Self) -> A, on_3xx? : (Self) -> A, on_4xx? : (Self) -> A, on_5xx? : (Self) -> A, or_else~ : (Self) -> A) -> A
+pub async fn[A] HttpClientResponse::schema_body_json(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpClientError] noraise
+pub async fn[A] HttpClientResponse::schema_body_url_params(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpClientError] noraise
+pub fn[A] HttpClientResponse::schema_headers(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> A raise HttpClientError
+pub async fn[A] HttpClientResponse::schema_json(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpClientError] noraise
+pub fn[A] HttpClientResponse::schema_no_body(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> A raise HttpClientError
+pub fn HttpClientResponse::stream(Self) -> @Stream.Stream[Bytes, HttpClientError]
+pub async fn HttpClientResponse::text(Self) -> @Concurrent.Outcome[String, HttpClientError] noraise
+pub async fn HttpClientResponse::url_params_body(Self) -> @Concurrent.Outcome[UrlParams, HttpClientError] noraise
+pub impl Show for HttpClientResponse
+pub impl IncomingMessage for HttpClientResponse
+
+pub(all) struct HttpEffect {
+}
+pub fn HttpEffect::append_pre_response_handler(RequestScope, async (HttpServerRequest, HttpServerResponse) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Unit
+pub fn HttpEffect::append_pre_response_handler_unsafe(@Layer.Context, async (HttpServerRequest, HttpServerResponse) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Unit
+pub fn HttpEffect::scope_disable_close(RequestScope) -> Unit
+pub fn HttpEffect::scope_transfer_to_stream(HttpServerResponse, RequestScope) -> HttpServerResponse
+pub async fn HttpEffect::to_handled(async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], HttpServerRequest, async (HttpServerRequest, HttpServerResponse) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], middleware? : HttpMiddleware, request_scope? : RequestScope) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError] noraise
+pub fn HttpEffect::with_pre_response_handler(async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], async (HttpServerRequest, HttpServerResponse) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]
+
+pub(all) struct HttpIncomingMessage {
+}
+pub fn[M : IncomingMessage] HttpIncomingMessage::inspect(M, extra? : ArrayView[(String, @json.Json)], redacted_names? : ArrayView[String]) -> @json.Json
+pub async fn[M : IncomingMessage, A] HttpIncomingMessage::schema_body_json(M, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, IncomingMessageError] noraise
+pub async fn[M : IncomingMessage, A] HttpIncomingMessage::schema_body_url_params(M, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, IncomingMessageError] noraise
+pub fn[M : IncomingMessage, A] HttpIncomingMessage::schema_headers(M, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> Result[A, @Schema.Issue]
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum HttpMethod {
+  Get
+  Post
+  Put
+  Delete
+  Patch
+  Head
+  Options
+  Trace
+  Query
+}
+pub fn HttpMethod::all() -> Array[Self]
+pub fn HttpMethod::all_short() -> Array[(Self, String)]
+pub fn HttpMethod::has_body(Self) -> Bool
+pub fn HttpMethod::is_http_method(String) -> Bool
+pub fn HttpMethod::parse(String) -> Self?
+pub fn HttpMethod::to_string(Self) -> String
+pub impl Show for HttpMethod
+
+pub struct HttpMiddleware {
+  // private fields
+}
+pub fn HttpMiddleware::apply(Self, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]
+pub fn HttpMiddleware::compose(Self, Self) -> Self
+pub fn HttpMiddleware::compression(algorithms? : ArrayView[CompressionAlgorithm], min_size? : Int32, compressible? : (String) -> Bool) -> Self
+pub fn HttpMiddleware::cors(options? : CorsOptions) -> Self
+pub fn HttpMiddleware::decompression(max_decompressed_size? : Int32) -> Self
+pub fn HttpMiddleware::identity() -> Self
+pub fn HttpMiddleware::is_tracer_disabled_unsafe(@Layer.Context, HttpServerRequest) -> Bool
+pub fn[E] HttpMiddleware::layer_tracer_disabled_for_urls(ArrayView[String]) -> @Layer.Layer[E]
+pub fn HttpMiddleware::logger(@Observe.Logger, clock? : @Concurrent.Clock, disabled_when? : (HttpServerRequest) -> Bool) -> Self
+pub fn HttpMiddleware::make((async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub fn HttpMiddleware::search_params_parser() -> Self
+pub fn HttpMiddleware::tracer(@Observe.Tracer, span_name? : (HttpServerRequest) -> String, disabled_when? : (HttpServerRequest) -> Bool) -> Self
+pub fn HttpMiddleware::with_logger_disabled() -> Self
+pub fn HttpMiddleware::x_forwarded_headers(trusted_proxies? : ArrayView[String]) -> Self
+
+pub struct HttpPlatform {
+  // private fields
+}
+pub async fn HttpPlatform::file_response(Self, String, status? : Int32, status_text? : String, headers? : Headers, content_type? : String, offset? : Int64, bytes_to_read? : Int64, chunk_size? : Int32) -> @Concurrent.Outcome[HttpServerResponse, @Platform.PlatformError] noraise
+pub fn[E] HttpPlatform::layer(fs? : @Platform.FileSystem, etag_generator? : EtagGenerator) -> @Layer.Layer[E]
+pub fn HttpPlatform::make(@Platform.FileSystem, etag_generator? : EtagGenerator) -> Self
+pub fn HttpPlatform::tag() -> @Layer.ServiceTag[Self]
+
+pub struct HttpRouter {
+  // private fields
+}
+#alias(route)
+pub fn HttpRouter::add(Self, HttpMethod, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub fn HttpRouter::all(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+#alias(add_all)
+pub fn HttpRouter::concat(Self, Self) -> Self
+pub fn HttpRouter::cors(Self, options? : CorsOptions) -> Self
+#alias(delete)
+pub fn HttpRouter::del(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub fn HttpRouter::disable_logger(Self) -> Self
+#alias(make)
+pub fn HttpRouter::empty() -> Self
+pub fn HttpRouter::get(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub async fn HttpRouter::handle(Self, HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError] noraise
+pub fn HttpRouter::head(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub fn[E] HttpRouter::layer(Self) -> @Layer.Layer[E]
+pub fn HttpRouter::mount(Self, String, Self) -> Self
+pub fn HttpRouter::mount_app(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub fn HttpRouter::options(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub fn HttpRouter::patch(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub fn HttpRouter::post(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+#alias(prefix_path)
+pub fn HttpRouter::prefix_all(Self, String) -> Self
+pub fn HttpRouter::prefix_route(String, String) -> String
+pub fn HttpRouter::provide_request(Self, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerRequest, HttpServerError]) -> Self
+pub fn HttpRouter::put(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub fn HttpRouter::query(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+pub fn HttpRouter::route_count(Self) -> Int32
+pub async fn[A] HttpRouter::schema_json(HttpServerRequest, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpServerError] noraise
+pub fn[A] HttpRouter::schema_no_body(HttpServerRequest, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> A raise HttpServerError
+pub fn[A] HttpRouter::schema_params(HttpServerRequest, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> A raise HttpServerError
+pub fn[A] HttpRouter::schema_path_params(HttpServerRequest, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> A raise HttpServerError
+pub fn HttpRouter::tag() -> @Layer.ServiceTag[Self]
+pub fn HttpRouter::to_client(Self) -> HttpClient
+#alias(to_http_effect)
+pub fn HttpRouter::to_http_app(Self) -> async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]
+pub fn HttpRouter::trace(Self, String, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Self
+#alias(middleware)
+#alias(use_)
+pub fn HttpRouter::use_middleware(Self, HttpMiddleware) -> Self
+
+pub struct HttpServer {
+  // private fields
+}
+pub fn HttpServer::address(Self) -> ServerAddress
+pub fn[A] HttpServer::address_formatted_with(Self, (String) -> A) -> A
+pub fn HttpServer::close(Self) -> Unit
+pub fn HttpServer::format_address(ServerAddress) -> String
+pub fn[E] HttpServer::layer(Self) -> @Layer.Layer[E]
+pub fn[E] HttpServer::layer_services(fs? : @Platform.FileSystem) -> @Layer.Layer[E]
+pub fn[E] HttpServer::layer_test_client(Self) -> @Layer.Layer[E]
+pub async fn HttpServer::live(host? : String, port? : Int32, max_connections? : Int32) -> @Concurrent.Outcome[Self, HttpServerError] noraise
+pub fn HttpServer::log_address(Self, @Observe.Logger) -> Unit
+pub fn HttpServer::make(ServerAddress, async (async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], @Async.AsyncScope) -> @Concurrent.Outcome[Unit, HttpServerError] noraise, close? : () -> Unit) -> Self
+pub fn HttpServer::make_test_client(Self) -> HttpClient
+pub async fn HttpServer::serve(Self, async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], @Async.AsyncScope, middleware? : HttpMiddleware) -> @Concurrent.Outcome[Unit, HttpServerError] noraise
+pub async fn HttpServer::serve_router(Self, HttpRouter, @Async.AsyncScope, middleware? : HttpMiddleware) -> @Concurrent.Outcome[Unit, HttpServerError] noraise
+pub fn HttpServer::tag() -> @Layer.ServiceTag[Self]
+pub fn HttpServer::url(Self) -> String
+pub async fn[A] HttpServer::with_live(async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], async (ServerAddress) -> @Concurrent.Outcome[A, HttpServerError], host? : String, port? : Int32, middleware? : HttpMiddleware, max_connections? : Int32) -> @Concurrent.Outcome[A, HttpServerError] noraise
+pub fn[E] HttpServer::with_log_address(@Layer.Layer[E], @Observe.Logger) -> @Layer.Layer[E]
+
+pub struct HttpServerRequest {
+  http_method : HttpMethod
+  url : String
+  original_url : String
+  headers : Headers
+  remote_address : String?
+  params : Map[String, String]
+  // private fields
+}
+#alias(array_buffer)
+pub async fn HttpServerRequest::bytes(Self) -> @Concurrent.Outcome[Bytes, HttpServerError] noraise
+pub fn HttpServerRequest::cookies(Self) -> Map[String, String]
+pub fn HttpServerRequest::from_client_request(HttpClientRequest, remote_address? : String) -> Self raise UrlError
+pub async fn HttpServerRequest::json(Self) -> @Concurrent.Outcome[@json.Json, HttpServerError] noraise
+pub fn HttpServerRequest::make(HttpMethod, String, headers? : Headers, body? : HttpBody, remote_address? : String) -> Self
+pub fn HttpServerRequest::modify(Self, url? : String, headers? : Headers, remote_address? : String, params? : Map[String, String]) -> Self
+pub fn HttpServerRequest::multipart(Self, limits? : MultipartLimits) -> @Stream.Stream[Part, MultipartError]
+pub async fn HttpServerRequest::multipart_persisted(Self, @Platform.FileSystem, @Async.AsyncScope, limits? : MultipartLimits, path_service? : @Platform.Path, directory? : String) -> @Concurrent.Outcome[Persisted, MultipartError] noraise
+pub fn HttpServerRequest::param(Self, String) -> String?
+pub fn HttpServerRequest::path(Self) -> String
+pub async fn[A] HttpServerRequest::schema_body_form(Self, @Schema.Schema[A], fs? : @Platform.FileSystem, scope? : @Async.AsyncScope, limits? : MultipartLimits, path_service? : @Platform.Path, directory? : String, errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpServerError] noraise
+pub async fn[A] HttpServerRequest::schema_body_form_json(Self, @Schema.Schema[A], String, fs? : @Platform.FileSystem, scope? : @Async.AsyncScope, limits? : MultipartLimits, path_service? : @Platform.Path, directory? : String, errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpServerError] noraise
+pub async fn[A] HttpServerRequest::schema_body_json(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpServerError] noraise
+pub async fn[A] HttpServerRequest::schema_body_multipart(Self, @Schema.Schema[A], @Platform.FileSystem, @Async.AsyncScope, limits? : MultipartLimits, path_service? : @Platform.Path, directory? : String, errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpServerError] noraise
+pub async fn[A] HttpServerRequest::schema_body_url_params(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpServerError] noraise
+pub fn[A] HttpServerRequest::schema_cookies(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> A raise HttpServerError
+pub fn[A] HttpServerRequest::schema_headers(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> A raise HttpServerError
+pub fn[A] HttpServerRequest::schema_search_params(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> A raise HttpServerError
+pub fn HttpServerRequest::search_params_from_url(Url) -> UrlParams
+pub fn HttpServerRequest::stream(Self) -> @Stream.Stream[Bytes, HttpServerError]
+pub async fn HttpServerRequest::text(Self) -> @Concurrent.Outcome[String, HttpServerError] noraise
+pub fn HttpServerRequest::to_client_request(Self, origin? : String) -> HttpClientRequest
+pub fn HttpServerRequest::to_url(Self) -> Url?
+pub fn HttpServerRequest::upgrade_channel(Self) -> @Concurrent.Outcome[@Stream.Channel[Bytes, Bytes, HttpServerError, HttpServerError, Unit, Unit], HttpServerError]
+#alias(search_params)
+pub fn HttpServerRequest::url_params(Self) -> UrlParams
+pub async fn HttpServerRequest::url_params_body(Self) -> @Concurrent.Outcome[UrlParams, HttpServerError] noraise
+pub impl Show for HttpServerRequest
+pub impl IncomingMessage for HttpServerRequest
+
+pub(all) struct HttpServerRespondable {
+}
+pub fn HttpServerRespondable::error_to_response(Error, HttpServerResponse) -> HttpServerResponse
+pub async fn[A : Respondable] HttpServerRespondable::to_response(A) -> HttpServerResponse noraise
+pub async fn[A : Respondable] HttpServerRespondable::to_response_or_else(A, HttpServerResponse) -> HttpServerResponse noraise
+pub async fn[A : Respondable] HttpServerRespondable::to_response_or_else_defect(A, HttpServerResponse) -> HttpServerResponse noraise
+
+pub struct HttpServerResponse {
+  status : Int32
+  status_text : String?
+  headers : Headers
+  cookies : Cookies
+  body : HttpBody
+}
+pub fn HttpServerResponse::append_header(Self, String, String) -> Self
+pub fn HttpServerResponse::empty(status? : Int32, headers? : Headers) -> Self
+pub fn HttpServerResponse::expire_cookie(Self, String, options? : CookieOptions) -> Self raise CookiesError
+pub async fn HttpServerResponse::file(@Platform.FileSystem, String, status? : Int32, headers? : Headers, content_type? : String, offset? : Int64, bytes_to_read? : Int64, chunk_size? : Int32, etag_generator? : EtagGenerator) -> @Concurrent.Outcome[Self, @Platform.PlatformError] noraise
+pub fn HttpServerResponse::form_data(FormData, status? : Int32, headers? : Headers, boundary? : String) -> Self
+pub fn HttpServerResponse::from_client_response(HttpClientResponse) -> Self
+pub fn HttpServerResponse::html(String, status? : Int32, headers? : Headers) -> Self
+pub fn HttpServerResponse::html_stream(@Stream.Stream[String, HttpBodyError], status? : Int32, headers? : Headers) -> Self
+#alias(json_unsafe)
+pub fn HttpServerResponse::json(@json.Json, status? : Int32, headers? : Headers) -> Self
+pub fn HttpServerResponse::merge_cookies(Self, Cookies) -> Self
+pub fn HttpServerResponse::omits_body(Self, HttpMethod) -> Bool
+pub fn HttpServerResponse::raw(Bytes, status? : Int32, status_text? : String, headers? : Headers, cookies? : Cookies, content_type? : String, content_length? : Int64) -> Self
+pub fn HttpServerResponse::redirect(String, status? : Int32, headers? : Headers) -> Self
+pub fn HttpServerResponse::remove_cookie(Self, String) -> Self
+pub fn HttpServerResponse::remove_header(Self, String) -> Self
+pub fn HttpServerResponse::replace_cookies(Self, Cookies) -> Self
+pub fn[A] HttpServerResponse::schema_json(@Schema.Schema[A], A, status? : Int32, headers? : Headers, content_type? : String, errors? : @Schema.Errors) -> Self raise HttpBodyError
+pub fn HttpServerResponse::set_body(Self, HttpBody) -> Self
+pub fn HttpServerResponse::set_body_keep_headers(Self, HttpBody) -> Self
+pub fn HttpServerResponse::set_cookie(Self, String, String, options? : CookieOptions) -> Self raise CookiesError
+pub fn HttpServerResponse::set_cookies(Self, ArrayView[(String, String)], options? : CookieOptions) -> Self raise CookiesError
+pub fn HttpServerResponse::set_header(Self, String, String) -> Self
+pub fn HttpServerResponse::set_headers(Self, ArrayView[(String, String)]) -> Self
+pub fn HttpServerResponse::set_status(Self, Int32, status_text? : String) -> Self
+pub fn HttpServerResponse::stream(@Stream.Stream[Bytes, HttpBodyError], status? : Int32, headers? : Headers, content_type? : String, content_length? : Int64) -> Self
+pub fn HttpServerResponse::text(String, status? : Int32, headers? : Headers, content_type? : String) -> Self
+pub fn HttpServerResponse::to_client_response(Self, HttpClientRequest) -> HttpClientResponse
+#alias(bytes)
+pub fn HttpServerResponse::uint8_array(Bytes, status? : Int32, headers? : Headers, content_type? : String) -> Self
+pub fn HttpServerResponse::update_cookies(Self, (Cookies) -> Cookies) -> Self
+pub fn HttpServerResponse::url_params(UrlParams, status? : Int32, headers? : Headers) -> Self
+pub fn HttpServerResponse::wire_headers(Self) -> Headers
+pub impl Show for HttpServerResponse
+pub impl Respondable for HttpServerResponse
+
+pub struct HttpStaticServer {
+  // private fields
+}
+pub fn[E] HttpStaticServer::layer(root~ : String, fs? : @Platform.FileSystem, path_service? : @Platform.Path, platform? : HttpPlatform, index? : String?, spa? : Bool, cache_control? : String, mime_types? : ArrayView[(String, String)], prefix? : String) -> @Layer.Layer[E]
+pub fn HttpStaticServer::make(root~ : String, @Platform.FileSystem, path_service? : @Platform.Path, platform? : HttpPlatform, index? : String?, spa? : Bool, cache_control? : String, mime_types? : ArrayView[(String, String)], prefix? : String) -> Self
+pub fn HttpStaticServer::tag() -> @Layer.ServiceTag[Self]
+pub fn HttpStaticServer::to_http_app(Self) -> async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]
+pub fn HttpStaticServer::to_router(Self, prefix? : String) -> HttpRouter
+
+pub(all) struct HttpStatus(Int32)
+pub fn HttpStatus::from_literal(StringView) -> Int32?
+pub fn HttpStatus::is_redirect(Int32) -> Bool
+pub fn HttpStatus::is_success(Int32) -> Bool
+pub fn HttpStatus::omits_body(Int32) -> Bool
+pub fn HttpStatus::reason_phrase(Int32) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HttpTraceContext {
+  trace_id : String
+  span_id : String
+  sampled : Bool
+}
+pub fn HttpTraceContext::b3(Headers) -> Self?
+pub fn HttpTraceContext::from_headers(Headers) -> Self?
+pub fn HttpTraceContext::from_span(@Observe.Span, sampled? : Bool) -> Self
+pub fn HttpTraceContext::to_headers(Self, parent_span_id? : String) -> Headers
+pub fn HttpTraceContext::w3c(Headers) -> Self?
+pub fn HttpTraceContext::xb3(Headers) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Link {
+  target : String
+  rel : Array[String]
+  params : Array[(String, String)]
+}
+
+pub(all) struct Mime {
+}
+pub fn Mime::get_all_extensions(String) -> Array[String]?
+pub fn Mime::get_extension(String) -> String?
+pub fn Mime::get_type(String) -> String?
+
+pub(all) struct Multipart {
+}
+pub async fn Multipart::collect_uint8_array(@Stream.Stream[Bytes, MultipartError], max_size? : Int64) -> @Concurrent.Outcome[Bytes, MultipartError] noraise
+pub fn[E] Multipart::limits_services(MultipartLimits) -> @Layer.Layer[E]
+pub fn Multipart::make_channel(Headers, limits? : MultipartLimits) -> @Stream.Channel[Part, Bytes, MultipartError, MultipartError, Unit, Unit]
+pub fn Multipart::make_config(Headers, limits? : MultipartLimits) -> MultipartParserConfig
+pub fn Multipart::persisted_file_schema() -> @Schema.Schema[PersistedFile]
+pub fn[A] Multipart::schema_json(@Schema.Schema[A], Persisted, String, errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> Result[A, @Schema.Issue]
+pub fn[A] Multipart::schema_persisted(@Schema.Schema[A], Persisted, errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> Result[A, @Schema.Issue]
+pub fn Multipart::stream(Headers, @Stream.Stream[Bytes, HttpBodyError], limits? : MultipartLimits) -> @Stream.Stream[Part, MultipartError]
+pub async fn Multipart::to_persisted(@Stream.Stream[Part, MultipartError], @Platform.FileSystem, @Async.AsyncScope, path_service? : @Platform.Path, directory? : String) -> @Concurrent.Outcome[Persisted, MultipartError] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MultipartErrorReason {
+  FileTooLarge
+  FieldTooLarge
+  BodyTooLarge
+  TooManyParts
+  InternalError
+  Parse
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MultipartLimit {
+  MaxParts
+  MaxTotalSize
+  MaxPartSize
+  MaxFieldSize
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MultipartLimits {
+  max_parts : Int32?
+  max_field_size : Int64?
+  max_file_size : Int64?
+  max_total_size : Int64?
+  field_mime_types : Array[String]
+}
+pub fn MultipartLimits::new(max_parts? : Int32, max_field_size? : Int64, max_file_size? : Int64, max_total_size? : Int64, field_mime_types? : ArrayView[String]) -> Self
+pub fn MultipartLimits::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MultipartParseError {
+  InvalidBoundary
+  BadHeaders(String)
+  InvalidDisposition
+  ReachedLimit(MultipartLimit)
+  EndNotReached
+}
+pub impl Show for MultipartParseError
+
+pub struct MultipartParser {
+  // private fields
+}
+pub fn MultipartParser::decode_field(PartInfo, BytesView) -> String
+pub fn MultipartParser::default_is_file(PartInfo) -> Bool
+pub fn MultipartParser::end(Self) -> Unit
+pub fn MultipartParser::make(headers~ : Headers, on_field~ : (PartInfo, Bytes) -> Unit, on_file~ : (PartInfo) -> (Bytes?) -> Unit, on_error~ : (MultipartParseError) -> Unit, on_done~ : () -> Unit, is_file? : (PartInfo) -> Bool, max_parts? : Int32, max_total_size? : Int64, max_part_size? : Int64, max_field_size? : Int64) -> Self
+pub fn MultipartParser::write(Self, BytesView) -> Unit
+
+pub struct MultipartParserConfig {
+  headers : Headers
+  is_file : ((PartInfo) -> Bool)?
+  max_parts : Int32?
+  max_total_size : Int64?
+  max_part_size : Int64?
+  max_field_size : Int64?
+}
+
+pub(all) enum Part {
+  Field(FieldPart)
+  File(FilePart)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PartInfo {
+  name : String
+  filename : String?
+  content_type : String
+  content_type_parameters : Map[String, String]
+  content_disposition : String
+  content_disposition_parameters : Map[String, String]
+  headers : Map[String, Array[String]]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Persisted {
+  entries : Map[String, PersistedValue]
+}
+pub fn Persisted::get_field(Self, String) -> String?
+pub fn Persisted::get_fields(Self, String) -> Array[String]
+pub fn Persisted::get_files(Self, String) -> Array[PersistedFile]
+pub fn Persisted::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PersistedFile {
+  key : String
+  name : String
+  content_type : String
+  path : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PersistedValue {
+  Text(String)
+  Texts(Array[String])
+  Files(Array[PersistedFile])
+}
+
+#derive(Eq)
+pub(all) struct ProblemDetails {
+  problem_type : String
+  status : Int32?
+  title : String?
+  detail : String?
+  instance : String?
+  extensions : Map[String, @json.Json]
+}
+pub fn ProblemDetails::blank_type() -> String
+pub fn ProblemDetails::content_type() -> String
+pub fn[A : @json.ToJson] ProblemDetails::fixed_member(A) -> @Schema.Schema[A]
+pub fn ProblemDetails::make(problem_type? : String, status? : Int32, title? : String, detail? : String, instance? : String, extensions? : ArrayView[(String, @json.Json)]) -> Self
+pub fn[A] ProblemDetails::optional_member(@Schema.Schema[A]) -> @Schema.Schema[A?]
+pub fn ProblemDetails::schema() -> @Schema.Schema[Self]
+pub fn ProblemDetails::to_json(Self) -> @json.Json
+pub fn ProblemDetails::to_response(Self) -> HttpServerResponse
+pub impl Show for ProblemDetails
+pub impl Respondable for ProblemDetails
+
+pub struct RequestScope {
+  scope : @Async.AsyncScope
+  // private fields
+}
+pub fn RequestScope::is_close_disabled(Self) -> Bool
+pub fn RequestScope::new(scope? : @Async.AsyncScope) -> Self
+pub fn RequestScope::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RetryAfter {
+  Delay(@Concurrent.Duration)
+  At(Int64)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RetryOn {
+  ErrorsOnly
+  ResponseOnly
+  ErrorsAndResponses
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RouterConfig {
+  ignore_trailing_slash : Bool
+  ignore_duplicate_slashes : Bool
+  case_sensitive : Bool
+  max_param_length : Int32
+  use_semicolon_delimiter : Bool
+  decode_static_path : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SameSite {
+  Lax
+  Strict
+  NoRestriction
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ServerAddress {
+  host : String
+  port : Int32
+}
+pub fn ServerAddress::format_address(Self) -> String
+pub fn ServerAddress::url(Self) -> String
+pub impl Show for ServerAddress
+
+pub(all) struct Template {
+}
+pub fn Template::escape_html(String) -> String
+pub async fn[E] Template::make(ArrayView[TemplatePart[E]], escape_html? : Bool) -> @Concurrent.Outcome[String, E] noraise
+pub fn[E] Template::stream(ArrayView[TemplatePart[E]], escape_html? : Bool) -> @Stream.Stream[String, E]
+
+pub(all) enum TemplatePart[E] {
+  Raw(String)
+  Text(String)
+  Opt(String?)
+  Async(async () -> @Concurrent.Outcome[String, E])
+  Stream(@Stream.Stream[String, E])
+}
+
+#derive(Eq, @debug.Debug)
+pub struct TracerDisabledUrls {
+  patterns : Array[String]
+}
+pub fn TracerDisabledUrls::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub struct Url {
+  protocol : String
+  username : String
+  password : String
+  hostname : String
+  port : String
+  pathname : String
+  search : String
+  hash : String
+}
+pub fn Url::from_string(String, base? : Self) -> Self raise UrlError
+pub fn Url::host(Self) -> String
+pub fn Url::make(String, params? : UrlParams, hash? : String, base? : Self) -> Self raise UrlError
+pub fn Url::modify_url_params(Self, (UrlParams) -> UrlParams) -> Self
+pub fn Url::mutate(Self, (Self) -> Self) -> Self
+pub fn Url::origin(Self) -> String
+pub fn Url::set_hash(Self, String) -> Self
+pub fn Url::set_host(Self, String) -> Self raise UrlError
+pub fn Url::set_hostname(Self, String) -> Self
+pub fn Url::set_href(Self, String) -> Self raise UrlError
+pub fn Url::set_password(Self, String) -> Self
+pub fn Url::set_pathname(Self, String) -> Self
+pub fn Url::set_port(Self, String) -> Self raise UrlError
+pub fn Url::set_protocol(Self, String) -> Self
+pub fn Url::set_search(Self, String) -> Self
+pub fn Url::set_url_params(Self, UrlParams) -> Self
+pub fn Url::set_username(Self, String) -> Self
+#alias(href)
+pub fn Url::to_string(Self) -> String
+pub fn Url::url_params(Self) -> UrlParams
+pub impl Show for Url
+
+#derive(Eq, @debug.Debug)
+pub struct UrlParams {
+  // private fields
+}
+pub fn UrlParams::append(Self, String, String) -> Self
+pub fn UrlParams::append_all(Self, ArrayView[(String, String)]) -> Self
+pub fn UrlParams::default_redacted_names() -> Array[String]
+pub fn UrlParams::empty() -> Self
+#alias(parse)
+pub fn UrlParams::from_string(String) -> Self
+pub fn UrlParams::get_all(Self, String) -> Array[String]
+pub fn UrlParams::get_first(Self, String) -> String?
+pub fn UrlParams::get_last(Self, String) -> String?
+pub fn UrlParams::is_empty(Self) -> Bool
+pub fn UrlParams::is_redacted_name(String, ArrayView[String]) -> Bool
+#alias(from_input)
+pub fn UrlParams::make(ArrayView[(String, String)]) -> Self
+pub fn UrlParams::redact(Self, ArrayView[String]) -> Self
+pub fn UrlParams::redact_url(String, names? : ArrayView[String]) -> String
+pub fn UrlParams::remove(Self, String) -> Self
+pub fn UrlParams::set(Self, String, String) -> Self
+pub fn UrlParams::set_all(Self, ArrayView[(String, String)]) -> Self
+pub fn UrlParams::to_array(Self) -> Array[(String, String)]
+#alias(to_readonly_record)
+pub fn UrlParams::to_record(Self) -> Map[String, Array[String]]
+pub fn UrlParams::to_string(Self) -> String
+pub fn UrlParams::transform(Self, (Array[(String, String)]) -> Array[(String, String)]) -> Self
+pub impl Show for UrlParams
+
+// Type aliases
+pub type HttpApp = async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]
+
+pub type HttpClientOutcome = @Concurrent.Outcome[HttpClientResponse, HttpClientError]
+
+pub type HttpServerOutcome = @Concurrent.Outcome[HttpServerResponse, HttpServerError]
+
+pub type PreResponseHandler = async (HttpServerRequest, HttpServerResponse) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]
+
+// Traits
+pub(open) trait IncomingMessage {
+  fn incoming_headers(Self) -> Headers
+  fn incoming_remote_address(Self) -> String?
+  async fn incoming_bytes(Self) -> @Concurrent.Outcome[Bytes, HttpBodyError] noraise
+  fn incoming_stream(Self) -> @Stream.Stream[Bytes, HttpBodyError]
+}
+
+pub(open) trait Respondable {
+  async fn to_http_response(Self) -> HttpServerResponse
+}
