@@ -100,8 +100,41 @@ pub struct RegExp {
   priv multiline : Bool
   priv dot_all : Bool
   priv group_count : Int32
-  priv root : RegExpNode
+  priv prog : Array[RegExpInst]
 }
+
+///|
+/// Pike-VM instruction compiled from a `RegExpNode`.
+priv enum RegExpInst {
+  /// Consume one code point equal to the operand (ASCII-folded under `i`).
+  Char(Int32)
+  /// Consume any code point (line terminators only under `s`).
+  Any
+  /// Consume one code point in (or, negated, not in) the class.
+  Class(Array[RegExpClassItem], Bool)
+  /// Zero-width assertion.
+  Assert(RegExpAnchor)
+  /// Fork: try the first target before the second (priority order).
+  Split(Int32, Int32)
+  Jmp(Int32)
+  /// Record the current position in capture slot `n`.
+  Save(Int32)
+  Match
+}
+
+///|
+/// Groups may nest at most this deep: the parser and compiler recurse once
+/// per level, so deeper hostile patterns fail instead of overflowing.
+const REGEXP_MAX_NESTING : Int32 = 256
+
+///|
+/// Compiled programs may hold at most this many instructions (counted
+/// repetitions are expanded), bounding memory and the per-character cost.
+const REGEXP_MAX_PROGRAM : Int32 = 100_000
+
+///|
+/// Quantifier bounds saturate here, so `{99999999999}` cannot overflow.
+const REGEXP_MAX_REPEAT : Int32 = 1_000_000
 
 ///|
 pub impl Show for RegExp with fn output(self, logger) {
@@ -357,6 +390,7 @@ priv struct RegExpParser {
   chars : Array[Char]
   mut pos : Int32
   mut group_count : Int32
+  mut depth : Int32
 }
 
 ///|
@@ -527,7 +561,9 @@ fn RegExpParser::parse_uint(self : RegExpParser) -> Int32? {
   let mut acc = 0
   while self.peek() is Some(c) && c >= '0' && c <= '9' {
     ignore(self.next())
-    acc = acc * 10 + (c.to_int() - 48)
+    if acc < REGEXP_MAX_REPEAT {
+      acc = acc * 10 + (c.to_int() - 48)
+    }
   }
   if self.pos == start {
     None
@@ -651,7 +687,14 @@ fn RegExpParser::parse_atom(
       } else {
         -1
       }
+      self.depth += 1
+      if self.depth > REGEXP_MAX_NESTING {
+        raise InvalidPattern(
+          "groups nested deeper than \{REGEXP_MAX_NESTING} levels",
+        )
+      }
       let inner = self.parse_alt()
+      self.depth -= 1
       if self.next() != Some(')') {
         raise InvalidPattern("unmatched '('")
       }
@@ -818,8 +861,9 @@ pub fn RegExp::new(
 ) -> RegExp raise RegExpError {
   let (norm_flags, ignore_case, multiline, dot_all) = regexp_parse_flags(flags)
   let chars : Array[Char] = pattern.iter().collect()
-  let parser : RegExpParser = { chars, pos: 0, group_count: 0, }
+  let parser : RegExpParser = { chars, pos: 0, group_count: 0, depth: 0, }
   let root = parser.parse_alt()
+  let prog = regexp_compile(root)
   if parser.pos < parser.chars.length() {
     raise InvalidPattern("unexpected ')'")
   }
@@ -830,7 +874,7 @@ pub fn RegExp::new(
     multiline,
     dot_all,
     group_count: parser.group_count,
-    root,
+    prog,
   }
 }
 
@@ -910,187 +954,254 @@ fn RegExp::match_anchor(
 }
 
 ///|
-priv struct RegExpState {
-  pos : Int32
-  groups : Array[(Int32, Int32)?]
+priv struct RegExpCompiler {
+  prog : Array[RegExpInst]
 }
 
 ///|
-fn RegExp::eval_node(
-  self : RegExp,
+fn RegExpCompiler::emit(
+  self : RegExpCompiler,
+  inst : RegExpInst,
+) -> Int32 raise RegExpError {
+  if self.prog.length() >= REGEXP_MAX_PROGRAM {
+    raise InvalidPattern(
+      "pattern too large (more than \{REGEXP_MAX_PROGRAM} instructions after expanding repetitions)",
+    )
+  }
+  self.prog.push(inst)
+  self.prog.length() - 1
+}
+
+///|
+fn RegExpCompiler::compile(
+  self : RegExpCompiler,
   node : RegExpNode,
-  chars : Array[Int32],
-  state : RegExpState,
-  cont : (RegExpState) -> RegExpState?,
-) -> RegExpState? {
+) -> Unit raise RegExpError {
   match node {
-    Empty => cont(state)
-    Literal(target) => {
-      if state.pos >= chars.length() {
-        return None
+    Empty => ()
+    Literal(c) => ignore(self.emit(Char(c)))
+    AnyChar => ignore(self.emit(Any))
+    CharClass(items, negated) => ignore(self.emit(Class(items, negated)))
+    Anchor(a) => ignore(self.emit(Assert(a)))
+    Seq(parts) =>
+      for part in parts {
+        self.compile(part)
       }
-      let actual = chars[state.pos]
-      let ok = if self.ignore_case {
-        regexp_fold_ascii(actual) == regexp_fold_ascii(target)
-      } else {
-        actual == target
+    Alt(branches) => {
+      let jumps : Array[Int32] = []
+      for i, branch in branches {
+        if i == branches.length() - 1 {
+          self.compile(branch)
+        } else {
+          let split = self.emit(Match)
+          self.compile(branch)
+          jumps.push(self.emit(Match))
+          self.prog[split] = Split(split + 1, self.prog.length())
+        }
       }
-      if ok {
-        cont({ pos: state.pos + 1, groups: state.groups, })
-      } else {
-        None
+      let end = self.prog.length()
+      for j in jumps {
+        self.prog[j] = Jmp(end)
       }
     }
-    AnyChar => {
-      if state.pos >= chars.length() {
-        return None
-      }
-      let actual = chars[state.pos]
-      if !self.dot_all && regexp_is_line_terminator(actual) {
-        return None
-      }
-      cont({ pos: state.pos + 1, groups: state.groups, })
+    Group(idx, inner) => {
+      ignore(self.emit(Save(2 * idx + 2)))
+      self.compile(inner)
+      ignore(self.emit(Save(2 * idx + 3)))
     }
-    CharClass(items, negated) => {
-      if state.pos >= chars.length() {
-        return None
+    Repeat(inner, min_count, max_count, lazy_) => {
+      for _ in 0..<min_count {
+        self.compile(inner)
       }
-      let actual = chars[state.pos]
+      match max_count {
+        None => {
+          let split = self.emit(Match)
+          self.compile(inner)
+          ignore(self.emit(Jmp(split)))
+          let end = self.prog.length()
+          self.prog[split] = if lazy_ {
+            Split(end, split + 1)
+          } else {
+            Split(split + 1, end)
+          }
+        }
+        Some(hi) => {
+          // `x{m,n}` = m copies of x, then n-m nested optional copies.
+          let splits : Array[Int32] = []
+          for _ in min_count..<hi {
+            splits.push(self.emit(Match))
+            self.compile(inner)
+          }
+          let end = self.prog.length()
+          for split in splits {
+            self.prog[split] = if lazy_ {
+              Split(end, split + 1)
+            } else {
+              Split(split + 1, end)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
+/// Compile `root` into a Pike-VM program: `Save(0)`, body, `Save(1)`, `Match`.
+fn regexp_compile(root : RegExpNode) -> Array[RegExpInst] raise RegExpError {
+  let c : RegExpCompiler = { prog: [], }
+  ignore(c.emit(Save(0)))
+  c.compile(root)
+  ignore(c.emit(Save(1)))
+  ignore(c.emit(Match))
+  c.prog
+}
+
+///|
+/// Follow the zero-width instructions from `pc` at position `pos` and append
+/// the reachable consuming threads to `list` in priority order. Uses an
+/// explicit stack, and `marks` (stamped with `pos`) visits each instruction at
+/// most once per position, so empty loops terminate.
+fn RegExp::add_thread(
+  self : RegExp,
+  list : Array[(Int32, Array[Int32])],
+  marks : Array[Int32],
+  stack : Array[(Int32, Array[Int32])],
+  pc : Int32,
+  caps : Array[Int32],
+  chars : Array[Int32],
+  pos : Int32,
+) -> Unit {
+  stack.push((pc, caps))
+  while stack.pop() is Some((pc, caps)) {
+    if marks[pc] == pos {
+      continue
+    }
+    marks[pc] = pos
+    match self.prog[pc] {
+      Jmp(target) => stack.push((target, caps))
+      Split(first, second) => {
+        stack.push((second, caps))
+        stack.push((first, caps))
+      }
+      Save(slot) => {
+        let next = caps.copy()
+        next[slot] = pos
+        stack.push((pc + 1, next))
+      }
+      Assert(anchor) =>
+        if self.match_anchor(anchor, chars, pos) {
+          stack.push((pc + 1, caps))
+        }
+      _ => list.push((pc, caps))
+    }
+  }
+}
+
+///|
+/// Whether the consuming instruction `inst` accepts code point `cp`.
+fn RegExp::step_accepts(self : RegExp, inst : RegExpInst, cp : Int32) -> Bool {
+  match inst {
+    Char(target) =>
+      if self.ignore_case {
+        regexp_fold_ascii(cp) == regexp_fold_ascii(target)
+      } else {
+        cp == target
+      }
+    Any => self.dot_all || !regexp_is_line_terminator(cp)
+    Class(items, negated) => {
       let mut found = false
       for item in items {
-        if self.match_char_item(item, actual) {
+        if self.match_char_item(item, cp) {
           found = true
           break
         }
       }
-      if found != negated {
-        cont({ pos: state.pos + 1, groups: state.groups, })
-      } else {
-        None
-      }
+      found != negated
     }
-    Anchor(anchor) =>
-      if self.match_anchor(anchor, chars, state.pos) {
-        cont(state)
-      } else {
-        None
-      }
-    Seq(parts) => self.eval_seq(parts, 0, chars, state, cont)
-    Alt(branches) => {
-      for branch in branches {
-        if self.eval_node(branch, chars, state, cont) is Some(res) {
-          return Some(res)
+    _ => false
+  }
+}
+
+///|
+/// Leftmost-first search (JS priority semantics) for a match starting at or
+/// after `from`, returning the capture slots (`-1` when unset). A Pike VM:
+/// O(input × program) time and no recursion on the input, so hostile
+/// patterns such as `(a+)+b` and long inputs cannot hang or overflow.
+fn RegExp::search(
+  self : RegExp,
+  chars : Array[Int32],
+  from : Int32,
+) -> Array[Int32]? {
+  let len = chars.length()
+  let marks = Array::make(self.prog.length(), -1)
+  let stack : Array[(Int32, Array[Int32])] = []
+  let init = Array::make(2 * (self.group_count + 1), -1)
+  let mut clist : Array[(Int32, Array[Int32])] = []
+  let mut matched : Array[Int32]? = None
+  let mut pos = from
+  self.add_thread(clist, marks, stack, 0, init, chars, pos)
+  while true {
+    let nlist : Array[(Int32, Array[Int32])] = []
+    for thread in clist {
+      let (pc, caps) = thread
+      match self.prog[pc] {
+        Match => {
+          matched = Some(caps)
+          // Lower-priority threads can no longer win.
+          break
         }
+        inst =>
+          if pos < len && self.step_accepts(inst, chars[pos]) {
+            self.add_thread(nlist, marks, stack, pc + 1, caps, chars, pos + 1)
+          }
       }
-      None
     }
-    Group(idx, inner) => {
-      let start_pos = state.pos
-      self.eval_node(inner, chars, state, fn(after) {
-        let next_groups = after.groups.copy()
-        next_groups[idx] = Some((start_pos, after.pos))
-        cont({ pos: after.pos, groups: next_groups, })
-      })
+    if pos >= len {
+      break
     }
-    Repeat(inner, min_count, max_count, lazy_) =>
-      self.eval_repeat(
-        inner, min_count, max_count, lazy_, 0, chars, state, cont,
-      )
+    pos += 1
+    if matched is None {
+      self.add_thread(nlist, marks, stack, 0, init, chars, pos)
+    } else if nlist.is_empty() {
+      break
+    }
+    clist = nlist
+  }
+  matched
+}
+
+///|
+fn RegExp::to_match(
+  self : RegExp,
+  chars : Array[Int32],
+  caps : Array[Int32],
+) -> RegExpMatch {
+  let out_groups : Array[String?] = []
+  for g in 0..<self.group_count {
+    let gs = caps[2 * g + 2]
+    let ge = caps[2 * g + 3]
+    if gs < 0 || ge < 0 || ge < gs {
+      out_groups.push(None)
+    } else {
+      out_groups.push(Some(regexp_slice_codepoints(chars, gs, ge)))
+    }
+  }
+  {
+    matched: regexp_slice_codepoints(chars, caps[0], caps[1]),
+    start: caps[0],
+    end: caps[1],
+    groups: out_groups,
   }
 }
 
 ///|
-fn RegExp::eval_seq(
-  self : RegExp,
-  parts : Array[RegExpNode],
-  idx : Int32,
-  chars : Array[Int32],
-  state : RegExpState,
-  cont : (RegExpState) -> RegExpState?,
-) -> RegExpState? {
-  if idx >= parts.length() {
-    return cont(state)
+fn regexp_codepoints(input : StringView) -> Array[Int32] {
+  let chars : Array[Int32] = []
+  for c in input {
+    chars.push(c.to_int())
   }
-  self.eval_node(parts[idx], chars, state, fn(next) {
-    self.eval_seq(parts, idx + 1, chars, next, cont)
-  })
-}
-
-///|
-fn RegExp::eval_repeat(
-  self : RegExp,
-  inner : RegExpNode,
-  min_count : Int32,
-  max_count : Int32?,
-  lazy_ : Bool,
-  count : Int32,
-  chars : Array[Int32],
-  state : RegExpState,
-  cont : (RegExpState) -> RegExpState?,
-) -> RegExpState? {
-  if count < min_count {
-    return self.eval_node(inner, chars, state, fn(next) {
-      self.eval_repeat(
-        inner,
-        min_count,
-        max_count,
-        lazy_,
-        count + 1,
-        chars,
-        next,
-        cont,
-      )
-    })
-  }
-  let can_more = match max_count {
-    None => true
-    Some(hi) => count < hi
-  }
-  if !can_more {
-    return cont(state)
-  }
-  if lazy_ {
-    if cont(state) is Some(res) {
-      return Some(res)
-    }
-    self.eval_node(inner, chars, state, fn(next) {
-      if next.pos == state.pos {
-        cont(next)
-      } else {
-        self.eval_repeat(
-          inner,
-          min_count,
-          max_count,
-          lazy_,
-          count + 1,
-          chars,
-          next,
-          cont,
-        )
-      }
-    })
-  } else {
-    let try_more = self.eval_node(inner, chars, state, fn(next) {
-      if next.pos == state.pos {
-        cont(next)
-      } else {
-        self.eval_repeat(
-          inner,
-          min_count,
-          max_count,
-          lazy_,
-          count + 1,
-          chars,
-          next,
-          cont,
-        )
-      }
-    })
-    match try_more {
-      Some(res) => Some(res)
-      None => cont(state)
-    }
-  }
+  chars
 }
 
 ///|
@@ -1109,83 +1220,35 @@ fn regexp_slice_codepoints(
 }
 
 ///|
-fn RegExp::match_from(
-  self : RegExp,
-  chars : Array[Int32],
-  start : Int32,
-) -> RegExpMatch? {
-  let groups : Array[(Int32, Int32)?] = Array::make(self.group_count, None)
-  let init : RegExpState = { pos: start, groups, }
-  match self.eval_node(self.root, chars, init, fn(done) { Some(done) }) {
-    None => None
-    Some(done) => {
-      let out_groups : Array[String?] = []
-      for g in done.groups {
-        match g {
-          None => out_groups.push(None)
-          Some((gs, ge)) =>
-            out_groups.push(Some(regexp_slice_codepoints(chars, gs, ge)))
-        }
-      }
-      Some({
-        matched: regexp_slice_codepoints(chars, start, done.pos),
-        start,
-        end: done.pos,
-        groups: out_groups,
-      })
-    }
-  }
-}
-
-///|
-/// Find the first match of this regular expression in `input`, if any.
+/// Find the first (leftmost, JS-priority) match of this regular expression in
+/// `input`, if any. Runs in O(input × pattern) time.
 pub fn RegExp::find(self : RegExp, input : StringView) -> RegExpMatch? {
-  let chars : Array[Int32] = []
-  for c in input {
-    chars.push(c.to_int())
-  }
-  let len = chars.length()
-  let mut i = 0
-  while i <= len {
-    if self.match_from(chars, i) is Some(m) {
-      return Some(m)
-    }
-    i += 1
-  }
-  None
+  let chars = regexp_codepoints(input)
+  self.search(chars, 0).map(caps => self.to_match(chars, caps))
 }
 
 ///|
 /// Return `true` when this regular expression matches anywhere in `input`.
 pub fn RegExp::test_(self : RegExp, input : StringView) -> Bool {
-  self.find(input) is Some(_)
+  self.search(regexp_codepoints(input), 0) is Some(_)
 }
 
 ///|
-/// Find all non-overlapping matches of this regular expression in `input`.
+/// Find all non-overlapping matches of this regular expression in `input`
+/// (an empty match advances one position).
 pub fn RegExp::find_all(
   self : RegExp,
   input : StringView,
 ) -> Array[RegExpMatch] {
-  let chars : Array[Int32] = []
-  for c in input {
-    chars.push(c.to_int())
-  }
+  let chars = regexp_codepoints(input)
   let len = chars.length()
   let out : Array[RegExpMatch] = []
   let mut i = 0
   while i <= len {
-    match self.match_from(chars, i) {
-      Some(m) => {
-        out.push(m)
-        if m.end > i {
-          i = m.end
-        } else {
-          i += 1
-        }
-      }
-      None => i += 1
-    }
+    guard self.search(chars, i) is Some(caps) else { break }
+    let m = self.to_match(chars, caps)
+    out.push(m)
+    i = if m.end > m.start { m.end } else { m.start + 1 }
   }
   out
 }
