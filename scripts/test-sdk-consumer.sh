@@ -366,10 +366,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-<<<<<<< HEAD
-echo "mbt-concurrent sdk consumer: ok (23 packages on native + wasm + js)"
-||||||| da7f6db
-echo "mbt-concurrent sdk consumer: ok (22 packages on native + wasm + js)"
-=======
-echo "mbt-concurrent sdk consumer: ok (22 packages on native + wasm + js)"
->>>>>>> wave1/mcp
+echo "mbt-concurrent sdk consumer: ok (25 packages on native + wasm + js)"

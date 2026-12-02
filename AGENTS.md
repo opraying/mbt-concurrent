@@ -1,12 +1,12 @@
 # concurrent (`mbt-concurrent`)
 
-Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): zero-FFI pure-sync foundation (`Concurrent`, `Data`, `Config`, `Stm`, `Schema`) plus 17 isolated `moonbitlang/core/async` packages.
+Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): zero-FFI pure-sync foundation (`Concurrent`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`) plus 18 isolated `moonbitlang/core/async` packages.
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/` | Pure synchronous zero-FFI foundation (`native+wasm+js`, zero `core/async`) |
+| `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/`, `Protobuf/`, `Crypto/` | Pure synchronous zero-FFI foundation (`native+wasm+js`, zero `core/async`) |
 | `Async/`, `Schedule/`, `Layer/`, `State/`, `Persistence/`, `Resilience/`, `Stream/` | Structured concurrency (`Task`, `Fiber`, `Scheduler`, `Layer`, `Channel`, `Stream`, `Sink`, `CircuitBreaker`, `RateLimiter`) |
 | `Observe/`, `Otlp/`, `Testing/`, `Encoding/` | Observability (`Logger`, `Tracer`, `MetricRegistry`, OTLP/Prometheus), shrinking property tests, wire/text encodings |
 | `Platform/`, `Net/`, `Http/`, `Cli/`, `HttpApi/`, `Rpc/` | Tri-target platform services, TCP/TLS/WebSocket/DNS, HTTP client/server, CLI, typed HttpApi & RPC |
@@ -16,11 +16,12 @@ Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurre
 
 ## Invariants
 
-- **Strict `core/async` isolation**: `Concurrent/`, `Data/`, `Config/`, `Stm/`, and `Schema/` MUST NOT import `moonbitlang/core/async` (`scripts/check-tree.sh` enforces it).
-- **Zero raw FFI / zero `%identity`**: All 22 packages declare `supported_targets = "native+wasm+js"` with zero `extern` declarations and zero unsafe type-punning.
+- **Strict `core/async` isolation**: `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/`, `Protobuf/`, and `Crypto/` MUST NOT import `moonbitlang/core/async` (`scripts/check-tree.sh` enforces it).
+- **Zero raw FFI / zero `%identity`**: All 25 packages declare `supported_targets = "native+wasm+js"` with zero `extern` declarations and zero unsafe type-punning.
 - **Cancellation hygiene**: Async callbacks catching `Defect` must distinguish `Cancelled` via `@async.handle_cancellation`; teardown under cancellation uses `@async.protect_from_cancel`; waiter registrations clean up in `defer`.
 - **Idiom & tree hygiene**: Zero tracked `.ts`/`.js`/`.mts`/`.cjs` (`check-tree.sh`); every `pub fn` has `///` docs, `snake_case`, `ArrayView[T]` inputs, and 0 regressions in `node scripts/check-mbt-idioms.mjs`.
 - **Single-process checking & loop bans**: `./scripts/concurrent-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `wasm`, `js`). Never loop `for p in ...; moon check`, never `rm -rf _build` first, and never run `ci.sh` per save.
+- **Dependencies**: `moonbitlang/x` is the only external module allowed (`scripts/check-tree.sh` enforces it). Wrap its primitives in Effect-style APIs instead of re-implementing them.
 - **API changes**: Pre-1.0 fast iteration — breaking changes are allowed when they give a better API. Record each one in `CHANGELOG.md`, then re-save the baseline with `./scripts/api-snapshot.sh save "$API_BASELINE_DIR"` so `ci.sh` step 8 passes.
 - **No machine-local paths or credentials**: Resolve tools via `PATH`, `MOON_HOME`, and `API_BASELINE_DIR`.
 

@@ -11840,6 +11840,7 @@
   "status": "mapped",
   "reason": "",
   "targets": [
+   "Mcp.Resource",
    "State.Resource"
   ],
   "items": [
@@ -11873,6 +11874,9 @@
    }
   ],
   "oursOnly": [
+   "@Mcp.Resource::from_json",
+   "@Mcp.Resource::make",
+   "@Mcp.Resource::to_json",
    "@State.Resource::close",
    "@State.Resource::refresh_count"
   ],
@@ -20116,13 +20120,13 @@
     "effect": "make",
     "status": "same",
     "ours": "@Persistence.KeyValueStore::custom",
-    "sig": "fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError]) -> Self"
+    "sig": "fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[Bool, StoreError]) -> Self"
    },
    {
     "effect": "makeStringOnly",
     "status": "same",
     "ours": "@Persistence.KeyValueStore::make_string_only",
-    "sig": "fn KeyValueStore::make_string_only(get~ : async (String) -> @Concurrent.Outcome[String?, StoreError], set~ : async (String, String) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError]) -> Self"
+    "sig": "fn KeyValueStore::make_string_only(get~ : async (String) -> @Concurrent.Outcome[String?, StoreError], set~ : async (String, String) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, String?, String?) -> @Concurrent.Outcome[Bool, StoreError]) -> Self"
    },
    {
     "effect": "prefix",
@@ -20140,7 +20144,7 @@
     "effect": "layerFileSystem",
     "status": "same",
     "ours": "@Platform.layer_kv_file_system",
-    "sig": "fn layer_kv_file_system(String) -> @Layer.Layer[PlatformError]"
+    "sig": "fn layer_kv_file_system(String, stale_lock_timeout? : @Concurrent.Duration, lock_timeout? : @Concurrent.Duration) -> @Layer.Layer[PlatformError]"
    },
    {
     "effect": "layerSql",
@@ -20162,6 +20166,8 @@
   "oursOnly": [
    "@Persistence.KeyValueStore::clear",
    "@Persistence.KeyValueStore::clear_prefix",
+   "@Persistence.KeyValueStore::compare_and_set",
+   "@Persistence.KeyValueStore::compare_and_set_bytes",
    "@Persistence.KeyValueStore::export_json",
    "@Persistence.KeyValueStore::for_codec",
    "@Persistence.KeyValueStore::get",
@@ -20174,7 +20180,9 @@
    "@Persistence.KeyValueStore::layer",
    "@Persistence.KeyValueStore::memory",
    "@Persistence.KeyValueStore::modify",
+   "@Persistence.KeyValueStore::modify_atomic",
    "@Persistence.KeyValueStore::modify_bytes",
+   "@Persistence.KeyValueStore::modify_bytes_atomic",
    "@Persistence.KeyValueStore::modify_bytes_if_present",
    "@Persistence.KeyValueStore::modify_if_present",
    "@Persistence.KeyValueStore::remove",
@@ -20183,6 +20191,7 @@
    "@Persistence.KeyValueStore::set_bytes",
    "@Persistence.KeyValueStore::set_many",
    "@Persistence.KeyValueStore::size",
+   "@Persistence.KeyValueStore::supports_atomic_compare_and_set",
    "@Persistence.KeyValueStore::tag",
    "@Persistence.TypedKeyValueStore::clear",
    "@Persistence.TypedKeyValueStore::get",
@@ -20190,6 +20199,7 @@
    "@Persistence.TypedKeyValueStore::is_empty",
    "@Persistence.TypedKeyValueStore::keys",
    "@Persistence.TypedKeyValueStore::modify",
+   "@Persistence.TypedKeyValueStore::modify_atomic",
    "@Persistence.TypedKeyValueStore::modify_if_present",
    "@Persistence.TypedKeyValueStore::prefix_view",
    "@Persistence.TypedKeyValueStore::remove",
@@ -28842,6 +28852,230 @@
   "count": {}
  },
  {
+  "module": "protobuf/ProtobufDescriptor",
+  "effectExports": 2,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Protobuf.ProtobufRegistry"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufRegistry::make",
+    "sig": "fn ProtobufRegistry::make(ArrayView[FileDescriptorProto]) -> Self raise ProtobufDescriptorError"
+   },
+   {
+    "effect": "fromFileDescriptorSet",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufRegistry::from_file_descriptor_set",
+    "sig": "fn ProtobufRegistry::from_file_descriptor_set(BytesView) -> Self raise ProtobufDescriptorError"
+   }
+  ],
+  "oursOnly": [
+   "@Protobuf.ProtobufRegistry::find_extension",
+   "@Protobuf.ProtobufRegistry::get_enum",
+   "@Protobuf.ProtobufRegistry::get_extension",
+   "@Protobuf.ProtobufRegistry::get_file",
+   "@Protobuf.ProtobufRegistry::get_message",
+   "@Protobuf.ProtobufRegistry::get_service"
+  ],
+  "count": {
+   "same": 2
+  }
+ },
+ {
+  "module": "protobuf/ProtobufDescriptorProto",
+  "effectExports": 1,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Protobuf.*",
+   "Protobuf.FileDescriptorProto",
+   "Protobuf.FileDescriptorSet"
+  ],
+  "items": [
+   {
+    "effect": "descriptorFile",
+    "status": "same",
+    "ours": "@Protobuf.descriptor_file",
+    "sig": "fn descriptor_file() -> FileDescriptor"
+   }
+  ],
+  "oursOnly": [
+   "@Protobuf.FileDescriptorProto::decode",
+   "@Protobuf.FileDescriptorProto::descriptor",
+   "@Protobuf.FileDescriptorProto::encode",
+   "@Protobuf.FileDescriptorProto::from_message",
+   "@Protobuf.FileDescriptorProto::new",
+   "@Protobuf.FileDescriptorProto::to_message",
+   "@Protobuf.FileDescriptorSet::decode",
+   "@Protobuf.FileDescriptorSet::descriptor",
+   "@Protobuf.FileDescriptorSet::encode",
+   "@Protobuf.FileDescriptorSet::from_message",
+   "@Protobuf.FileDescriptorSet::new",
+   "@Protobuf.FileDescriptorSet::to_message"
+  ],
+  "count": {
+   "same": 1
+  }
+ },
+ {
+  "module": "protobuf/ProtobufMessage",
+  "effectExports": 5,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Protobuf.ProtobufMessage"
+  ],
+  "items": [
+   {
+    "effect": "unknownFields",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufMessage::unknown_fields",
+    "sig": "fn ProtobufMessage::unknown_fields(Self) -> Bytes?"
+   },
+   {
+    "effect": "decode",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufMessage::decode",
+    "sig": "fn ProtobufMessage::decode(MessageDescriptor, BytesView, read_unknown_fields? : Bool, max_depth? : Int32) -> Self raise ProtobufMessageError"
+   },
+   {
+    "effect": "encode",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufMessage::encode",
+    "sig": "fn ProtobufMessage::encode(Self, MessageDescriptor, write_unknown_fields? : Bool, max_depth? : Int32) -> Bytes raise ProtobufMessageError"
+   },
+   {
+    "effect": "getExtension",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufMessage::get_extension",
+    "sig": "fn ProtobufMessage::get_extension(Self, ExtensionDescriptor) -> ProtobufValue? raise ProtobufMessageError"
+   },
+   {
+    "effect": "setExtension",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufMessage::set_extension",
+    "sig": "fn ProtobufMessage::set_extension(Self, ExtensionDescriptor, ProtobufValue?) -> Self raise ProtobufMessageError"
+   }
+  ],
+  "oursOnly": [
+   "@Protobuf.ProtobufMessage::contains",
+   "@Protobuf.ProtobufMessage::copy",
+   "@Protobuf.ProtobufMessage::get",
+   "@Protobuf.ProtobufMessage::iter",
+   "@Protobuf.ProtobufMessage::new",
+   "@Protobuf.ProtobufMessage::of",
+   "@Protobuf.ProtobufMessage::remove",
+   "@Protobuf.ProtobufMessage::set",
+   "@Protobuf.ProtobufMessage::set_unknown_fields",
+   "@Protobuf.ProtobufMessage::size"
+  ],
+  "count": {
+   "same": 5
+  }
+ },
+ {
+  "module": "protobuf/ProtobufReader",
+  "effectExports": 3,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Protobuf.ProtobufReader"
+  ],
+  "items": [
+   {
+    "effect": "fieldNumber",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufReader::field_number",
+    "sig": "fn ProtobufReader::field_number(UInt32) -> Int32"
+   },
+   {
+    "effect": "wireType",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufReader::wire_type",
+    "sig": "fn ProtobufReader::wire_type(UInt32) -> WireType"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufReader::make",
+    "sig": "fn ProtobufReader::make(BytesView) -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Protobuf.ProtobufReader::bool",
+   "@Protobuf.ProtobufReader::bytes",
+   "@Protobuf.ProtobufReader::bytes_view",
+   "@Protobuf.ProtobufReader::delimited",
+   "@Protobuf.ProtobufReader::double",
+   "@Protobuf.ProtobufReader::fixed32",
+   "@Protobuf.ProtobufReader::fixed64",
+   "@Protobuf.ProtobufReader::float",
+   "@Protobuf.ProtobufReader::int32",
+   "@Protobuf.ProtobufReader::int64",
+   "@Protobuf.ProtobufReader::is_done",
+   "@Protobuf.ProtobufReader::offset",
+   "@Protobuf.ProtobufReader::sfixed32",
+   "@Protobuf.ProtobufReader::sfixed64",
+   "@Protobuf.ProtobufReader::sint32",
+   "@Protobuf.ProtobufReader::sint64",
+   "@Protobuf.ProtobufReader::skip",
+   "@Protobuf.ProtobufReader::string",
+   "@Protobuf.ProtobufReader::tag",
+   "@Protobuf.ProtobufReader::uint32",
+   "@Protobuf.ProtobufReader::uint64"
+  ],
+  "count": {
+   "same": 3
+  }
+ },
+ {
+  "module": "protobuf/ProtobufWriter",
+  "effectExports": 1,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Protobuf.ProtobufWriter"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Protobuf.ProtobufWriter::make",
+    "sig": "fn ProtobufWriter::make() -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Protobuf.ProtobufWriter::bool",
+   "@Protobuf.ProtobufWriter::bytes",
+   "@Protobuf.ProtobufWriter::double",
+   "@Protobuf.ProtobufWriter::finish",
+   "@Protobuf.ProtobufWriter::fixed32",
+   "@Protobuf.ProtobufWriter::fixed64",
+   "@Protobuf.ProtobufWriter::float",
+   "@Protobuf.ProtobufWriter::fork",
+   "@Protobuf.ProtobufWriter::int32",
+   "@Protobuf.ProtobufWriter::int64",
+   "@Protobuf.ProtobufWriter::join",
+   "@Protobuf.ProtobufWriter::length",
+   "@Protobuf.ProtobufWriter::raw",
+   "@Protobuf.ProtobufWriter::sfixed32",
+   "@Protobuf.ProtobufWriter::sfixed64",
+   "@Protobuf.ProtobufWriter::sint32",
+   "@Protobuf.ProtobufWriter::sint64",
+   "@Protobuf.ProtobufWriter::string",
+   "@Protobuf.ProtobufWriter::tag",
+   "@Protobuf.ProtobufWriter::uint32",
+   "@Protobuf.ProtobufWriter::uint64"
+  ],
+  "count": {
+   "same": 1
+  }
+ },
+ {
   "module": "crypto/Aead",
   "effectExports": 10,
   "status": "mapped",
@@ -29658,6 +29892,606 @@
   "effectExports": 1,
   "status": "skip",
   "reason": "Context reference to the host globalThis.crypto; the pure-MoonBit services need no host crypto",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/AgUi",
+  "effectExports": 3,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/AgUiSchema",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/AgUiServer",
+  "effectExports": 5,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/AiError",
+  "effectExports": 5,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/AnthropicStructuredOutput",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/Chat",
+  "effectExports": 6,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/Decision",
+  "effectExports": 5,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/DecisionModel",
+  "effectExports": 3,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/EmbeddingModel",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/IdGenerator",
+  "effectExports": 3,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/LanguageModel",
+  "effectExports": 6,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/McpClient",
+  "effectExports": 7,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Mcp.McpClient"
+  ],
+  "items": [
+   {
+    "effect": "isMcpClient",
+    "status": "n/a"
+   },
+   {
+    "effect": "make",
+    "status": "alias",
+    "ours": "@Mcp.McpClient::ndjson",
+    "sig": "async fn[E, E2] McpClient::ndjson(@async.TaskGroup, @Stream.Stream[Bytes, E], @Stream.Sink[Unit, Bytes, E2], protocol_version? : ProtocolVersion, client_info? : Implementation, capabilities? : ClientCapabilities, handlers? : McpClientHandlers, timeout_ms? : Int32, max_message_size? : Int32, on_close? : async () -> Unit) -> Self raise McpClientError"
+   },
+   {
+    "effect": "toolkit",
+    "status": "n/a"
+   },
+   {
+    "effect": "stdio",
+    "status": "same",
+    "ours": "@Mcp.McpClient::stdio",
+    "sig": "async fn McpClient::stdio(@async.TaskGroup, @Async.AsyncScope, @Platform.ChildProcess, spawner? : @Platform.ChildProcessSpawner, protocol_version? : ProtocolVersion, client_info? : Implementation, capabilities? : ClientCapabilities, handlers? : McpClientHandlers, timeout_ms? : Int32, max_message_size? : Int32) -> Self raise McpClientError"
+   },
+   {
+    "effect": "layerStdio",
+    "status": "same",
+    "ours": "@Mcp.McpClient::layer_stdio",
+    "sig": "fn McpClient::layer_stdio(@async.TaskGroup, @Platform.ChildProcess, protocol_version? : ProtocolVersion, client_info? : Implementation, handlers? : McpClientHandlers, timeout_ms? : Int32) -> @Layer.Layer[McpClientError]"
+   },
+   {
+    "effect": "http",
+    "status": "same",
+    "ours": "@Mcp.McpClient::http",
+    "sig": "async fn McpClient::http(@async.TaskGroup, String, http_client? : @Http.HttpClient, headers? : ArrayView[(String, String)], protocol_version? : ProtocolVersion, client_info? : Implementation, capabilities? : ClientCapabilities, handlers? : McpClientHandlers, timeout_ms? : Int32, max_message_size? : Int32) -> Self raise McpClientError"
+   },
+   {
+    "effect": "layerHttp",
+    "status": "same",
+    "ours": "@Mcp.McpClient::layer_http",
+    "sig": "fn McpClient::layer_http(@async.TaskGroup, String, protocol_version? : ProtocolVersion, client_info? : Implementation, handlers? : McpClientHandlers, timeout_ms? : Int32) -> @Layer.Layer[McpClientError]"
+   }
+  ],
+  "oursOnly": [
+   "@Mcp.McpClient::call_tool",
+   "@Mcp.McpClient::call_tool_schema",
+   "@Mcp.McpClient::capabilities",
+   "@Mcp.McpClient::close",
+   "@Mcp.McpClient::complete",
+   "@Mcp.McpClient::get_prompt",
+   "@Mcp.McpClient::instructions",
+   "@Mcp.McpClient::list_prompts",
+   "@Mcp.McpClient::list_resource_templates",
+   "@Mcp.McpClient::list_resources",
+   "@Mcp.McpClient::list_tools",
+   "@Mcp.McpClient::notifications",
+   "@Mcp.McpClient::notify_roots_list_changed",
+   "@Mcp.McpClient::ping",
+   "@Mcp.McpClient::protocol_version",
+   "@Mcp.McpClient::read_resource",
+   "@Mcp.McpClient::server_info",
+   "@Mcp.McpClient::set_level",
+   "@Mcp.McpClient::subscribe",
+   "@Mcp.McpClient::tag",
+   "@Mcp.McpClient::unsubscribe"
+  ],
+  "count": {
+   "n/a": 2,
+   "alias": 1,
+   "same": 4
+  }
+ },
+ {
+  "module": "ai/McpClientError",
+  "effectExports": 2,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Mcp.McpClientError",
+   "Mcp.McpClientErrorReason"
+  ],
+  "items": [
+   {
+    "effect": "isMcpClientError",
+    "status": "n/a"
+   },
+   {
+    "effect": "isMcpClientErrorReason",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [
+   "@Mcp.McpClientError::make",
+   "@Mcp.McpClientError::message",
+   "@Mcp.McpClientError::reason",
+   "@Mcp.McpClientErrorReason::message"
+  ],
+  "count": {
+   "n/a": 2
+  }
+ },
+ {
+  "module": "ai/McpProtocol",
+  "effectExports": 5,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Mcp.ProtocolVersion"
+  ],
+  "items": [
+   {
+    "effect": "v2026_07_28",
+    "status": "n/a"
+   },
+   {
+    "effect": "v2025_11_25",
+    "status": "n/a"
+   },
+   {
+    "effect": "v2025_06_18",
+    "status": "n/a"
+   },
+   {
+    "effect": "v2025_03_26",
+    "status": "n/a"
+   },
+   {
+    "effect": "v2024_11_05",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [
+   "@Mcp.ProtocolVersion::accepts_batches",
+   "@Mcp.ProtocolVersion::all",
+   "@Mcp.ProtocolVersion::latest",
+   "@Mcp.ProtocolVersion::negotiate",
+   "@Mcp.ProtocolVersion::parse",
+   "@Mcp.ProtocolVersion::requires_version_header",
+   "@Mcp.ProtocolVersion::supports_elicitation",
+   "@Mcp.ProtocolVersion::supports_progress_message",
+   "@Mcp.ProtocolVersion::tool_errors_as_results"
+  ],
+  "count": {
+   "n/a": 5
+  }
+ },
+ {
+  "module": "ai/McpSchema",
+  "effectExports": 4,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Mcp.Tool",
+   "Mcp.Resource",
+   "Mcp.ResourceTemplate",
+   "Mcp.Prompt",
+   "Mcp.ContentBlock",
+   "Mcp.JsonRpcMessage"
+  ],
+  "items": [
+   {
+    "effect": "optionalWithDefault",
+    "status": "n/a"
+   },
+   {
+    "effect": "optional",
+    "status": "n/a"
+   },
+   {
+    "effect": "isParam",
+    "status": "n/a"
+   },
+   {
+    "effect": "param",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [
+   "@Mcp.ContentBlock::audio",
+   "@Mcp.ContentBlock::from_json",
+   "@Mcp.ContentBlock::image",
+   "@Mcp.ContentBlock::text",
+   "@Mcp.ContentBlock::to_json",
+   "@Mcp.ContentBlock::type_name",
+   "@Mcp.JsonRpcMessage::from_json",
+   "@Mcp.JsonRpcMessage::parse",
+   "@Mcp.JsonRpcMessage::to_json",
+   "@Mcp.JsonRpcMessage::to_text",
+   "@Mcp.Prompt::from_json",
+   "@Mcp.Prompt::to_json",
+   "@Mcp.Resource::from_json",
+   "@Mcp.Resource::make",
+   "@Mcp.Resource::to_json",
+   "@Mcp.ResourceTemplate::from_json",
+   "@Mcp.ResourceTemplate::make",
+   "@Mcp.ResourceTemplate::to_json",
+   "@Mcp.Tool::from_json",
+   "@Mcp.Tool::to_json"
+  ],
+  "count": {
+   "n/a": 4
+  }
+ },
+ {
+  "module": "ai/McpServer",
+  "effectExports": 20,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Mcp.McpServer",
+   "Mcp.McpServerContext"
+  ],
+  "items": [
+   {
+    "effect": "middleware",
+    "status": "n/a"
+   },
+   {
+    "effect": "visibility",
+    "status": "n/a"
+   },
+   {
+    "effect": "run",
+    "status": "alias",
+    "ours": "@Mcp.McpServer::serve_ndjson",
+    "sig": "async fn[E, E2] McpServer::serve_ndjson(Self, @Stream.Stream[Bytes, E], @Stream.Sink[Unit, Bytes, E2], max_message_size? : Int32) -> Unit"
+   },
+   {
+    "effect": "layer",
+    "status": "same",
+    "ours": "@Mcp.McpServer::layer",
+    "sig": "fn[E] McpServer::layer(name~ : String, version~ : String, title? : String, description? : String, website_url? : String, icons? : ArrayView[Icon], instructions? : String, protocols? : ArrayView[ProtocolVersion], log_level? : LoggingLevel) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "layerStdio",
+    "status": "same",
+    "ours": "@Mcp.McpServer::layer_stdio",
+    "sig": "fn[E] McpServer::layer_stdio(@async.TaskGroup, stdio? : @Platform.Stdio) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "layerHttp",
+    "status": "same",
+    "ours": "@Mcp.McpServer::layer_http",
+    "sig": "fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "layerHttpRequestScoped",
+    "status": "n/a"
+   },
+   {
+    "effect": "registerToolkit",
+    "status": "same",
+    "ours": "@Mcp.McpServer::register_toolkit",
+    "sig": "fn McpServer::register_toolkit(Self, McpToolkit) -> Unit"
+   },
+   {
+    "effect": "toolkit",
+    "status": "same",
+    "ours": "@Mcp.McpServer::toolkit",
+    "sig": "fn[E] McpServer::toolkit(McpToolkit) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "registerToolSource",
+    "status": "n/a"
+   },
+   {
+    "effect": "toolSource",
+    "status": "n/a"
+   },
+   {
+    "effect": "registerResource",
+    "status": "same",
+    "ours": "@Mcp.McpServer::register_resource",
+    "sig": "fn McpServer::register_resource(Self, Resource, content~ : async (McpServerContext) -> ResourceContent) -> Unit"
+   },
+   {
+    "effect": "resource",
+    "status": "same",
+    "ours": "@Mcp.McpServer::resource",
+    "sig": "fn[E] McpServer::resource(Resource, content~ : async (McpServerContext) -> ResourceContent) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "registerSkill",
+    "status": "n/a"
+   },
+   {
+    "effect": "skill",
+    "status": "n/a"
+   },
+   {
+    "effect": "registerPrompt",
+    "status": "same",
+    "ours": "@Mcp.McpServer::register_prompt",
+    "sig": "fn McpServer::register_prompt(Self, Prompt, content~ : async (Map[String, String], McpServerContext) -> PromptContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> Unit"
+   },
+   {
+    "effect": "prompt",
+    "status": "same",
+    "ours": "@Mcp.McpServer::prompt",
+    "sig": "fn[E] McpServer::prompt(Prompt, content~ : async (Map[String, String], McpServerContext) -> PromptContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "elicit",
+    "status": "alias",
+    "ours": "@Mcp.McpServerContext::elicit",
+    "sig": "async fn[A] McpServerContext::elicit(Self, String, @Schema.Schema[A]) -> A"
+   },
+   {
+    "effect": "clientCapabilities",
+    "status": "alias",
+    "ours": "@Mcp.McpServerContext::client_capabilities",
+    "sig": "fn McpServerContext::client_capabilities(Self) -> ClientCapabilities"
+   },
+   {
+    "effect": "decodeNameHeader",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [
+   "@Mcp.McpServer::capabilities",
+   "@Mcp.McpServer::http_router",
+   "@Mcp.McpServer::log",
+   "@Mcp.McpServer::make",
+   "@Mcp.McpServer::notify",
+   "@Mcp.McpServer::notify_resource_updated",
+   "@Mcp.McpServer::protocols",
+   "@Mcp.McpServer::register_resource_template",
+   "@Mcp.McpServer::register_tool",
+   "@Mcp.McpServer::remove_tool",
+   "@Mcp.McpServer::resource_template",
+   "@Mcp.McpServer::run_stdio",
+   "@Mcp.McpServer::server_info",
+   "@Mcp.McpServer::session_count",
+   "@Mcp.McpServer::tag",
+   "@Mcp.McpServerContext::client_info",
+   "@Mcp.McpServerContext::create_message",
+   "@Mcp.McpServerContext::elicit_request",
+   "@Mcp.McpServerContext::list_roots",
+   "@Mcp.McpServerContext::log",
+   "@Mcp.McpServerContext::ping",
+   "@Mcp.McpServerContext::progress",
+   "@Mcp.McpServerContext::protocol_version",
+   "@Mcp.McpServerContext::request_id",
+   "@Mcp.McpServerContext::request_meta",
+   "@Mcp.McpServerContext::session_id"
+  ],
+  "count": {
+   "n/a": 8,
+   "alias": 3,
+   "same": 9
+  }
+ },
+ {
+  "module": "ai/McpTest",
+  "effectExports": 1,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Mcp.McpTest"
+  ],
+  "items": [
+   {
+    "effect": "makeClient",
+    "status": "same",
+    "ours": "@Mcp.McpTest::make_client",
+    "sig": "async fn McpTest::make_client(@async.TaskGroup, McpServer, protocol_version? : ProtocolVersion, client_info? : Implementation, capabilities? : ClientCapabilities, handlers? : McpClientHandlers, timeout_ms? : Int32) -> McpClient raise McpClientError"
+   }
+  ],
+  "oursOnly": [
+   "@Mcp.McpTest::make_http_client"
+  ],
+  "count": {
+   "same": 1
+  }
+ },
+ {
+  "module": "ai/Model",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/OpenAiStructuredOutput",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/Prompt",
+  "effectExports": 25,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/Response",
+  "effectExports": 5,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/ResponseIdTracker",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/Skill",
+  "effectExports": 3,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/Telemetry",
+  "effectExports": 2,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/Tokenizer",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/Tool",
+  "effectExports": 14,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/Toolkit",
+  "effectExports": 4,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/WorkloadIdentity",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],

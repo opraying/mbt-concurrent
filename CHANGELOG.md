@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+### Wave 1: new modules and production backlog
+
+25 packages: `Crypto`, `Protobuf` and `Mcp` are new. Native tests 1,878 → 2,077; wasm/js 1,769 → 1,961. API matrix: 252 mapped Effect modules, 0 missing.
+
+- **Dependency policy**: `moonbitlang/x@0.5.9` is now the only allowed external module. Its hashes, HMAC, AES, ChaCha and bcrypt back `Crypto`. `scripts/check-tree.sh` enforces the rule.
+- **New `Crypto`** (Effect `crypto/*`, pure sync):
+  - `Digest`, `Mac` (HMAC with constant-time verify), `Kdf` (HKDF, PBKDF2).
+  - `Aead` (AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305), `Cipher` (AES-CTR, AES-CBC), `KeyWrap` (AES-KW).
+  - `Password` (PBKDF2 and bcrypt, PHC format).
+  - `SecureRandom` (ChaCha20; uuid v4/v7, ulid), plus `@Platform.secure_random_live`.
+  - Checked against RFC, NIST and Wycheproof vectors. Signatures, key agreement and asymmetric key formats are planned.
+- **New `Protobuf`** (Effect `protobuf/*`, pure sync):
+  - Wire reader and writer with exact 64-bit integers; descriptor registry for proto2, proto3 and editions.
+  - Dynamic message codec with unknown fields and extensions; limits against hostile input.
+  - Checked against Effect golden vectors, canonical vectors and fuzzing.
+- **New `Mcp`** (Effect `ai/Mcp*`):
+  - Model Context Protocol server and client: tools, resources, prompts, completion, logging, sampling, roots and elicitation.
+  - stdio and streamable-HTTP transports, plus `McpTest`.
+  - Checked against Effect transcript oracles.
+- **Persistence**:
+  - Breaking: `KeyValueStore::compare_and_set` and `modify_atomic`, and `StoreError::Conflict`.
+  - The file-system store uses a cross-process lock-file protocol with stale-lock recovery, and is tested with two real processes.
+  - `PersistedRateLimiter` and `PersistedCircuitBreaker` use CAS loops, so instances and processes can share a key. The breaker adds generations and a probe lease.
+- **Resilience defaults unified** (breaking):
+  - Both breakers back off uncapped unless `max_reset_timeout` is given.
+  - `Retry-After` hints are capped at one hour.
+- **Observe**: a metric's kind is part of its identity. A gauge no longer replaces a counter of the same name (Effect behaviour).
+- **Platform**: `FileSystem::watch` releases its watcher when the scope is already closed.
+- **Effect oracle pipeline** (`scripts/oracle/`, `node scripts/oracle/gen.mjs`):
+  - 25,510 differential cases across Duration, Cron, DateTime, Schedule, Stream, Schema, numeric types, collections, Http and Encoding.
+  - Behaviour fixed to match Effect:
+    - Duration parsing and formatting;
+    - Cron DST-gap firing and `format`;
+    - `DateTime::add` unit order;
+    - `Stream::grouped` and `take_right` flush before failing;
+    - Schema JSON Schema output and messages;
+    - `SemVerRange` formatting;
+    - `Url.origin` for opaque schemes;
+    - YAML core tags.
+  - Remaining intentional differences are in `scripts/oracle/allowlist.json`, each with a reason.
+
 ### Production pass (breaking)
 
 Fast-iteration policy: breaking changes are accepted when they give a better API; the API baseline is re-saved afterwards. Native tests 1,810 → 1,878, wasm/js 1,723 → 1,769. `pub fn` 6,095 → 6,066 because duplicated variants were folded together.
