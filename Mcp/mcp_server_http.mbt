@@ -9,8 +9,12 @@ pub const MCP_SESSION_ID_HEADER : String = "mcp-session-id"
 pub const MCP_PROTOCOL_VERSION_HEADER : String = "mcp-protocol-version"
 
 ///|
-/// A random RFC 4122 version-4 UUID from the entropy-seeded shared generator of
-/// `moonbitlang/core/random` (the default HTTP session id generator).
+/// A random RFC 4122 version-4 UUID from the shared generator of
+/// `moonbitlang/core/random` (the default HTTP session id generator). That
+/// generator is seeded from OS entropy where the target provides it and from a
+/// fixed seed otherwise; on such targets pass a `session_id_generator` backed
+/// by a cryptographic source to `McpServer::http_router`, because session ids
+/// are bearer credentials for a session.
 pub fn random_uuid_v4() -> String {
   let hi = @random.uint64()
   let lo = @random.uint64()
