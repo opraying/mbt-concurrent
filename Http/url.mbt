@@ -365,9 +365,15 @@ pub fn Url::host(self : Url) -> String {
 }
 
 ///|
-/// Scheme, host and port ("https://example.com:8443").
+/// Scheme, host and port ("https://example.com:8443"). As in the WHATWG URL
+/// standard, URLs whose scheme has no tuple origin (`file:`, `mailto:`,
+/// `data:`, ...) have the opaque origin `"null"`.
 pub fn Url::origin(self : Url) -> String {
-  "\{self.protocol}//\{self.host()}"
+  match self.protocol {
+    "http:" | "https:" | "ws:" | "wss:" | "ftp:" =>
+      "\{self.protocol}//\{self.host()}"
+    _ => "null"
+  }
 }
 
 ///|

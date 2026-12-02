@@ -1,0 +1,136 @@
+// Http parsers and serializers: HTTP dates, Link and Retry-After headers,
+// Headers.fromInput, UrlParams (parsed from query strings via
+// URLSearchParams, as Effect's fromInput expects), Cookie header parsing,
+// Set-Cookie parsing/serialization, and Url parsing.
+import { attempt } from "../lib.mjs"
+
+export const suite = {
+  name: "http",
+  pkg: "Http",
+  async cases({ load }) {
+    const H = await load("http/Headers")
+    const U = await load("http/UrlParams")
+    const C = await load("http/Cookies")
+    const Url = await load("http/Url")
+    const DT = await load("DateTime")
+    const D = await load("Duration")
+    const R = await load("Result")
+    const out = []
+    const add = (op, id, input, value, tags) => out.push({ id: `${op}/${id}`, op, tags, in: input, out: value })
+    const ok = (r, f = (x) => x) => (R.isSuccess(r) ? f(r.success) : { raised: true })
+
+    // ---- HTTP dates
+    const dates = [
+      "Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994", "Thu, 01 Jan 1970 00:00:00 GMT",
+      "Wed, 21 Oct 2015 07:28:00 GMT", "Mon, 29 Feb 2016 23:59:59 GMT", "Tue, 29 Feb 2015 00:00:00 GMT", "Sun, 06 Nov 1994 08:49:37 UTC",
+      "Sun, 06 Nov 1994 08:49:37", "06 Nov 1994 08:49:37 GMT", "Sun, 6 Nov 1994 08:49:37 GMT", "sun, 06 nov 1994 08:49:37 gmt",
+      "Sun, 06 Nov 1994 24:00:00 GMT", "Sun, 06 Nov 1994 08:60:00 GMT", "", "garbage", "Friday, 31-Dec-99 23:59:59 GMT",
+      "Saturday, 01-Jan-00 00:00:00 GMT", "Fri Dec 31 23:59:59 1999", "Sun,  06 Nov 1994 08:49:37 GMT", " Sun, 06 Nov 1994 08:49:37 GMT "
+    ]
+    for (const s of dates) add("httpDate.parse", JSON.stringify(s), s, ok(H.parseHttpDate(s), (d) => DT.toEpochMillis(d)))
+    for (const ms of [0, 784111777000, 1445412480000, 951782400000, 4102444799000, -86400000, 1700000000123]) {
+      add("httpDate.format", String(ms), ms, H.formatHttpDate(DT.makeUnsafe(ms)))
+    }
+
+    // ---- Link
+    const links = [
+      '<https://a.b/c?page=2>; rel="next"', '<https://a.b/c?page=2>; rel="next", <https://a.b/c?page=9>; rel="last"',
+      '<https://a.b/1>; rel=prev; title="a, b"', '<https://a.b/1>; rel="prev next"; type="text/html"', '<https://a.b/1>',
+      "<https://a.b/1>; rel=next; title*=UTF-8''%E2%82%AC%20rates", '<x>; rel="NEXT"; Title="Hi"', "", "garbage", "<a>, <b>; rel=x",
+      '<https://a.b/1>; rel="next"; rel="last"', ' <https://a.b/1> ; rel = "next" ', '<https://a.b/1>; anchor="#x"; hreflang=en'
+    ]
+    const linkJson = (l) => ({ target: l.target, rel: [...l.rel], params: Object.entries(l.params) })
+    for (const s of links) {
+      const parsed = attempt(() => H.parseLink(s))
+      add("link", JSON.stringify(s), s, parsed.raised ? parsed : { parsed: parsed.map(linkJson), formatted: H.formatLink(parsed) })
+    }
+
+    // ---- Retry-After
+    for (const s of ["120", "0", "1.5", "-1", "Wed, 21 Oct 2015 07:28:00 GMT", "abc", "", " 30 ", "999999999"]) {
+      add("retryAfter", JSON.stringify(s), s, ok(H.parseRetryAfter(s), (r) => ({
+        value: r._tag === "Duration" ? { delayMs: D.toMillis(r.duration) } : { at: DT.toEpochMillis(r.dateTime) },
+        formatted: H.formatRetryAfter(r)
+      })))
+    }
+    for (const ms of [0, 1, 999, 1000, 1500, 60000]) {
+      add("retryAfter.format", String(ms), ms, H.formatRetryAfter({ _tag: "Duration", duration: D.millis(ms) }))
+    }
+
+    // ---- Headers
+    const headerInputs = [
+      [["A", "1"], ["a", "2"], ["B", "x"]], [["Content-Type", "text/html"], ["content-type", "text/plain"]], [],
+      [["X-Empty", ""], ["x-SPACE", " v "]], [["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"]], [["ÄÖ", "1"]]
+    ]
+    for (const pairs of headerInputs) {
+      add("headers.fromInput", JSON.stringify(pairs), pairs, Object.entries(H.fromInput(pairs)))
+    }
+
+    // ---- UrlParams
+    const queries = [
+      "a=1&b=2&a=3", "c&=x&d=%20+", "", "?a=1", "a=%E2%82%AC&b=%ZZ", "a+b=c+d", "a=1&&b=2&", "=&=", "a==b", "%26=%3D",
+      "x=1;y=2", "a=%2B", "a=caf%C3%A9", "%E0%A4%A=1"
+    ]
+    for (const q of queries) {
+      const p = U.fromInput(new URLSearchParams(q))
+      add("urlParams.parse", JSON.stringify(q), q, {
+        params: p.params.map(([k, v]) => [k, v]), string: U.toString(p),
+        getAll: U.getAll(p, "a"), first: U.getFirst(p, "a").pipe ? (U.getFirst(p, "a")._tag === "Some" ? U.getFirst(p, "a").value : null) : null,
+        record: Object.entries(U.toRecord(p))
+      })
+    }
+    const paramPairs = [[["a b", "c&d"], ["é", "="]], [["k", "v1"], ["k", "v2"], ["j", ""]], [["~-._*", "!'()"]], [["emoji", "😀"]]]
+    for (const pairs of paramPairs) {
+      const p = U.fromInput(pairs)
+      add("urlParams.toString", JSON.stringify(pairs), pairs, U.toString(p))
+    }
+
+    // ---- Cookies
+    const cookieHeaders = [
+      "a=1; b=2; a=3", 'c="q"; d=%41', "", "novalue", "=x", "a=1;b=2", " a = 1 ; b= 2 ", "a=%ZZ", "a=b=c", "a=1;; ;b=2",
+      'q="a b"', "é=1"
+    ]
+    for (const s of cookieHeaders) add("cookies.parseHeader", JSON.stringify(s), s, Object.entries(C.parseHeader(s)))
+    const setCookies = [
+      ["id=a3fWa; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Secure; HttpOnly"],
+      ["x=y; Max-Age=60; Path=/; SameSite=Lax; Domain=example.com"],
+      ["a=1", "a=2"], ["bad"], ["s=%20v; Partitioned; Secure; SameSite=None; Priority=High"], ["m=1; Max-Age=-5"],
+      ["d=1; Domain=.Example.com; Path=/a"], ["e=1; Expires=garbage"], ["f=1; SameSite=bogus"], ["g=; Max-Age=0"]
+    ]
+    for (const hs of setCookies) {
+      const cs = C.fromSetCookie(hs)
+      add("cookies.fromSetCookie", JSON.stringify(hs), hs, {
+        values: Object.entries(C.toRecord(cs)),
+        setCookie: attempt(() => C.toSetCookieHeaders(cs)),
+        cookie: C.toCookieHeader(cs)
+      })
+    }
+    const cookieDefs = [
+      ["n", "v", {}], ["n", "v w", { maxAge: 3600000, path: "/", sameSite: "strict", partitioned: true, secure: true }],
+      ["n", "v", { domain: "example.com", httpOnly: true, sameSite: "lax" }], ["n", "é;", { expires: 1445412480000 }],
+      ["n", "v", { maxAge: 1500 }], ["n", "v", { priority: "high", sameSite: "none", secure: true }], ["bad name", "v", {}],
+      ["n", "v", { domain: "bad domain" }], ["n", "v", { path: "/a;b" }], ["", "v", {}]
+    ]
+    for (const [name, value, o] of cookieDefs) {
+      const options = { ...o }
+      if (o.maxAge !== undefined) options.maxAge = D.millis(o.maxAge)
+      if (o.expires !== undefined) options.expires = new Date(o.expires)
+      add("cookies.serialize", JSON.stringify([name, value, o]), [name, value, o],
+        ok(C.makeCookie(name, value, options), (c) => C.serializeCookie(c)))
+    }
+
+    // ---- Url
+    const urls = [
+      ["http://u:p@Example.COM:80/a/../b?x=1#h"], ["https://a.b/c/d"], ["/x?y=2", "https://a.b/c/d"], ["../z", "https://a.b/c/d/e"],
+      ["https://a.b:8443/"], ["http://a.b:65536/"], ["not a url"], ["mailto:x@y.z"], ["file:///tmp/a b"], ["https://a.b/%7Efoo?q=a b"],
+      ["https://[::1]:8080/p"], ["HTTPS://A.B/P?Q#F"], ["https://a.b?"], ["https://a.b#"], ["//c.d/e", "https://a.b/"],
+      ["https://xn--nxasmq6b.com/"], ["https://例え.jp/"], ["http://a.b/./c/./d/../e"], ["https://a.b/p?a=1&a=2"], ["?q=1", "https://a.b/c?d=e#f"]
+    ]
+    for (const [s, base] of urls) {
+      add("url.parse", JSON.stringify([s, base ?? null]), [s, base ?? null], ok(base ? Url.fromString(s, base) : Url.fromString(s), (u) => ({
+        href: u.href, protocol: u.protocol, username: u.username, password: u.password, host: u.host, hostname: u.hostname,
+        port: u.port, pathname: u.pathname, search: u.search, hash: u.hash, origin: u.origin
+      })))
+    }
+    return out
+  }
+}
