@@ -48,14 +48,19 @@ fn live_stdout_mode(output : CommandOutput) -> @process.ProcessOutput {
 }
 
 ///|
+/// Reads go through `gate`, so closing it (the handle's scope closed, or the child
+/// killed and reaped) ends a pending read with end of stream even when a grandchild
+/// still holds the pipe open; core/async does not wake a read when its pipe is
+/// closed (docs/UPSTREAM_ISSUES.md#u1).
 fn live_read_stream(
   reader : @process.ReadFromProcess,
   method_name : String,
+  gate : @Async.CloseGate,
 ) -> @Stream.Stream[Bytes, PlatformError] {
   @Stream.Stream::from_pull((_scope, _group) => {
     @Stream.Pull::new(() => {
       match
-        (@async.handle_cancellation(() => reader.read()) catch {
+        (@async.handle_cancellation(() => gate.race(() => reader.read())) catch {
           err =>
             return Halt(
               @Concurrent.Cause::fail(
@@ -67,8 +72,8 @@ fn live_read_stream(
               ),
             )
         }) {
-        Some(Some(bytes)) => Emit([bytes])
-        Some(None) => End
+        Some(Some(Some(bytes))) => Emit([bytes])
+        Some(Some(None)) | Some(None) => End
         None =>
           Halt(
             @Concurrent.Cause::interrupt(
@@ -117,6 +122,7 @@ fn live_attach_feeders(
 fn live_write_sink(
   writer : @process.WriteToProcess,
   close_stdin : () -> Unit,
+  gate : @Async.CloseGate,
 ) -> @Stream.Sink[Unit, Bytes, PlatformError] {
   @Stream.Sink::new((pull, _scope) => {
     defer close_stdin()
@@ -126,7 +132,17 @@ fn live_write_sink(
           for bytes in chunk {
             match
               pf_run("ChildProcess", "stdin", None, () => {
-                writer.write(bytes[:])
+                // a write blocked on a full pipe is woken when stdin is closed
+                if gate.race(() => writer.write(bytes[:])) is None {
+                  return Failure(
+                    PlatformError::system_error(
+                      BadResource,
+                      module_name="ChildProcess",
+                      method_name="stdin",
+                      description="the child process's standard input was closed",
+                    ),
+                  )
+                }
                 Success(())
               }) {
               Success(_) => ()
@@ -213,12 +229,27 @@ async fn live_spawn_standard(
         stderr=stderr_cfg,
       )
   }
+  // Writes to stdin and reads from stdout/stderr run through close gates: closing a
+  // gate wakes the pending call, and the pipe itself is closed (the gate's release)
+  // only once no call is in flight.
   let stdin_closed = Ref(false)
-  let close_stdin = () => {
+  let in_gate = @Async.CloseGate::new(release=() => {
     if !stdin_closed.val {
       stdin_closed.val = true
       proc.stdin.close()
     }
+  })
+  let close_stdin = () => in_gate.close()
+  let out_gate = @Async.CloseGate::new(release=() => {
+    proc.stdout.close()
+    proc.stderr.close()
+  })
+  // set by `kill`: once the child is reaped, pending reads and writes are woken
+  // even if a grandchild still holds a pipe open
+  let kill_requested = Ref(false)
+  let close_gates = () => {
+    in_gate.close()
+    out_gate.close()
   }
   // Prepare lazy concurrent stdin feeder for inline bytes/string payloads so large
   // (>64 KiB) payloads never deadlock against unread child stdout pipes.
@@ -238,9 +269,11 @@ async fn live_spawn_standard(
             started: Ref(false),
             feed: () => {
               defer close_stdin()
-              proc.stdin.write(payload[:]) catch {
-                _ => ()
-              }
+              ignore(
+                in_gate.race(() => proc.stdin.write(payload[:])) catch {
+                  _ => None
+                },
+              )
             },
           })
         }
@@ -266,6 +299,9 @@ async fn live_spawn_standard(
           })
         }
         exit_cache.val = Some(code)
+        if kill_requested.val {
+          close_gates()
+        }
         code
       }
     }
@@ -273,9 +309,7 @@ async fn live_spawn_standard(
   let close_handles = () => {
     if !handles_closed.val {
       handles_closed.val = true
-      close_stdin()
-      proc.stdout.close()
-      proc.stderr.close()
+      close_gates()
       proc.close()
     }
   }
@@ -310,14 +344,20 @@ async fn live_spawn_standard(
   let has_stderr_pipe = override_stderr is None && spec.stderr is Pipe
   let stdout_stream = () => {
     if has_stdout_pipe {
-      live_attach_feeders(live_read_stream(proc.stdout, "stdout"), feeders)
+      live_attach_feeders(
+        live_read_stream(proc.stdout, "stdout", out_gate),
+        feeders,
+      )
     } else {
       @Stream.Stream::empty()
     }
   }
   let stderr_stream = () => {
     if has_stderr_pipe {
-      live_attach_feeders(live_read_stream(proc.stderr, "stderr"), feeders)
+      live_attach_feeders(
+        live_read_stream(proc.stderr, "stderr", out_gate),
+        feeders,
+      )
     } else {
       @Stream.Stream::empty()
     }
@@ -355,7 +395,9 @@ async fn live_spawn_standard(
       exit_cache.val is None
     },
     kill: sig => {
+      kill_requested.val = true
       if exit_cache.val is Some(_) {
+        close_gates()
         return ()
       }
       match sig {
@@ -363,7 +405,7 @@ async fn live_spawn_standard(
         _ => live_send_signal(proc.pid, live_kill_signal(sig))
       }
     },
-    stdin: () => live_write_sink(proc.stdin, close_stdin),
+    stdin: () => live_write_sink(proc.stdin, close_stdin, in_gate),
     stdout: stdout_stream,
     stderr: stderr_stream,
     all: all_stream,

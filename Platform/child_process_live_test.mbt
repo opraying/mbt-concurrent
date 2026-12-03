@@ -529,3 +529,92 @@ async test "ChildProcess live: kill force_kill_after escalates to SIGKILL for a 
   })
   assert_eq(code, 44)
 }
+
+///|
+/// Spawn a shell whose background grandchild keeps the stdio pipes open after the
+/// shell itself is killed; returns the grandchild's pid for cleanup.
+async fn cpl_with_pipe_holder(
+  tag : String,
+  body : async (@Platform.ChildProcessHandle, Int32) -> Bool,
+) -> Bool {
+  let spawner = @Platform.ChildProcessSpawner::live()
+  let fs = @Platform.FileSystem::live()
+  let tmp = cpl_val(fs.make_temp_directory(prefix="mbt-cp-\{tag}"), "temp dir")
+  let pid_file = tmp + "/grandchild.pid"
+  let grandchild : Ref[Int32] = { val: 0, }
+  defer @async.protect_from_cancel(() => {
+    if grandchild.val > 0 {
+      ignore(
+        spawner.exit_code(
+          @Platform.ChildProcess::make(
+            "/bin/kill",
+            args=["-9", grandchild.val.to_string()][:],
+            stderr=Ignore,
+          ),
+        ),
+      )
+    }
+    ignore(fs.remove(tmp, recursive=true))
+  })
+  let (out, _) = @Async.with_async_scope(Sequential, 10000, scope => {
+    let h = match
+      spawner.spawn(
+        cpl_sh("sleep 30 & echo ready; echo $! > '\{pid_file}'; exec sleep 30"),
+        scope,
+      ) {
+      Success(h) => h
+      other => return other.map(_ => false)
+    }
+    grandchild.val = cpl_wait_pid_file(fs, pid_file)
+    Success(body(h, grandchild.val))
+  })
+  cpl_val(out, tag)
+}
+
+///|
+async test "ChildProcess live: kill wakes a stdout read held open by a grandchild" {
+  let ended = cpl_with_pipe_holder("read-wake", (h, _) => {
+    let text = StringBuilder()
+    let ended : Ref[Bool?] = { val: None, }
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        // without the close gate this read waits for the grandchild (30 s)
+        ended.val = @async.with_timeout_opt(8000, () => {
+          h
+          .stdout()
+          .run_for_each(c => {
+            text.write_string(@utf8.decode_lossy(c[:]))
+            Success(())
+          })
+          is Success(_)
+        })
+      })
+      // kill once the read has seen the output and is pending again
+      for i = 0; i < 500 && text.to_string().is_empty(); i = i + 1 {
+        @async.sleep(10)
+      }
+      ignore(h.kill(signal=SigKill))
+    })
+    ended.val == Some(true) && text.to_string() == "ready\n"
+  })
+  assert_true(ended)
+}
+
+///|
+async test "ChildProcess live: kill wakes a stdin write blocked on a full pipe" {
+  let woken = cpl_with_pipe_holder("write-wake", (h, _) => {
+    let result : Ref[Bool?] = { val: None, }
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        // nobody reads stdin, so the pipe fills after ~64 KiB and the write blocks
+        let big = Bytes::make(1 << 20, b'x')
+        result.val = @async.with_timeout_opt(8000, () => {
+          @Stream.Stream::from_view([big][:]).run(h.stdin()) is Success(_)
+        })
+      })
+      ignore(h.kill(signal=SigKill))
+    })
+    result.val == Some(false)
+  })
+  assert_true(woken)
+}

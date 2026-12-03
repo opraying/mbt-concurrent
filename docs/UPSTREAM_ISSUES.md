@@ -100,6 +100,7 @@ fail when the socket is closed.
 - `Net/socket_live.mbt:150-158` and `Net/socket_live.mbt:254-255` (`SocketServer`)
 - `Http/live_server.mbt:1035-1046`, `Http/live_server.mbt:1103-1104`, `Http/live_server.mbt:1170-1176` and `Http/live_server.mbt:1211` (`HttpServer`)
 - `Rpc/rpc_server.mbt:1940-1946` (an evicted socket client's reader is cancelled)
+- `Platform/child_process_live.mbt` (`live_read_stream`, `live_write_sink`): child-process pipe reads and writes run through `@Async.CloseGate`. Killing the child (once it is reaped) or closing its scope wakes them, even when a grandchild still holds the pipe. Regression tests: "kill wakes a stdout read held open by a grandchild" and "kill wakes a stdin write blocked on a full pipe" in `Platform/child_process_live_test.mbt`.
 - Regression tests: `Net/net_proto2_live_test.mbt:152`, `Http/http_proto2_live_test.mbt:186`
 
 **Status.** Reproduced on native and wasm with the commands above.
