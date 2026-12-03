@@ -259,16 +259,11 @@ pub fn HttpApiMiddleware::security(
   for s in schemes {
     scheme_arr.push(s)
   }
-  let unauth_spec = ErasedResponseSpec::from_api_schema(
-    HttpApiSchema::as_json(HttpApiError::unauthorized_schema(), status=401),
-    status=401,
-    description="Unauthorized",
-  )
   {
     name,
     security_schemes: scheme_arr,
     is_optional: optional,
-    error_specs: [unauth_spec],
+    error_specs: [],
     server_hook: fn(next) {
       async fn(req, ctx) {
         let mut extracted : SecurityCredential? = None

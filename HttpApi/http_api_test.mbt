@@ -223,7 +223,7 @@ test "HttpApiSchema encodings, status, param, and no-content" {
     Ok(b) => b
     Err(_) => fail("text encode failed")
   }
-  assert_eq(encoded_text.content_type(), Some("text/plain; charset=utf-8"))
+  assert_eq(encoded_text.content_type(), Some("text/plain"))
   assert_eq(text_s.decode_body(b"hello"), Ok("hello"))
 
   let bin_s = @HttpApi.HttpApiSchema::as_bytes()

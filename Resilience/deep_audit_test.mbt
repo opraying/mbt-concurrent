@@ -53,7 +53,9 @@ async test "deep audit CircuitBreaker: full transition cycle with backoff and ca
   )
   assert_eq(ok, Success(3))
   assert_true(cb.is_closed())
-  // Re-tripping after a close restarts backoff from the base timeout.
+  // Re-tripping once the breaker has stayed closed for as long as it was last
+  // open restarts backoff from the base timeout (Effect 4.2.0).
+  ignore(tc.adjust(100L))
   let again : @Concurrent.Outcome[Int32, @Resilience.BreakerError[String]] = cb.protect_async(() => {
       Failure("again")
     },

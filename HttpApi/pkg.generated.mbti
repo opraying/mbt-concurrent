@@ -46,16 +46,21 @@ pub fn HttpApiError::forbidden_schema() -> @Schema.Schema[Self]
 pub fn HttpApiError::from_json(@json.Json) -> Self?
 pub fn HttpApiError::from_status(Int32, message? : String) -> Self
 pub fn HttpApiError::gone(message? : String) -> Self
+pub fn HttpApiError::gone_schema() -> @Schema.Schema[Self]
 pub fn HttpApiError::internal_server_error(message? : String) -> Self
 pub fn HttpApiError::internal_server_error_schema() -> @Schema.Schema[Self]
 pub fn HttpApiError::message(Self) -> String
 pub fn HttpApiError::method_not_allowed(message? : String) -> Self
+pub fn HttpApiError::method_not_allowed_schema() -> @Schema.Schema[Self]
 pub fn HttpApiError::not_acceptable(message? : String) -> Self
+pub fn HttpApiError::not_acceptable_schema() -> @Schema.Schema[Self]
 pub fn HttpApiError::not_found(message? : String) -> Self
 pub fn HttpApiError::not_found_schema() -> @Schema.Schema[Self]
 pub fn HttpApiError::not_implemented(message? : String) -> Self
+pub fn HttpApiError::not_implemented_schema() -> @Schema.Schema[Self]
 pub fn HttpApiError::payload_too_large(message? : String) -> Self
 pub fn HttpApiError::request_timeout(message? : String) -> Self
+pub fn HttpApiError::request_timeout_schema() -> @Schema.Schema[Self]
 pub fn HttpApiError::schema() -> @Schema.Schema[Self]
 pub fn HttpApiError::service_unavailable(message? : String) -> Self
 pub fn HttpApiError::service_unavailable_schema() -> @Schema.Schema[Self]

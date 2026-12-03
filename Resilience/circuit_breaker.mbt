@@ -28,6 +28,11 @@ const BREAKER_MAX_MS : Int64 = 9_223_372_036_854_775_807L
 const BREAKER_DEFAULT_MAX_HINT_MS : Int64 = 3_600_000L
 
 ///|
+/// Default `idle_time_to_live` of `CircuitBreaker` (one hour, Effect's in-memory
+/// store `idleTimeToLive` default).
+const BREAKER_DEFAULT_IDLE_TTL_MS : Int64 = 3_600_000L
+
+///|
 /// Saturating `a + b` for non-negative `b`.
 fn breaker_sat_add(a : Int64, b : Int64) -> Int64 {
   if b > 0L && a > BREAKER_MAX_MS - b {
@@ -238,6 +243,10 @@ pub struct CircuitBreaker {
   priv recent_results : @deque.Deque[Bool]
   priv mut recent_failures : Int32
   priv transition_log : @deque.Deque[BreakerTransition]
+  priv idle_ttl_ms : Int64
+  priv mut last_activity_ms : Int64
+  priv mut last_open_for_ms : Int64
+  priv mut reset_at_ms : Int64
 }
 
 ///|
@@ -258,7 +267,16 @@ pub struct CircuitBreaker {
 ///   (Effect's `maxOpenDuration` default). A value below `reset_timeout` is raised to it.
 ///   `PersistedCircuitBreaker::make` uses the same defaults.
 /// - `half_open_max_calls`: successful probes needed to close from `HalfOpen` (default `1`, clamped `>= 1`).
+/// - `idle_time_to_live`: a breaker left idle this long forgets its state and is
+///   `Closed` again with zeroed counters (default one hour, Effect's in-memory store
+///   `idleTimeToLive`). `Closed` and `HalfOpen` (with no probe in flight) count
+///   from the last admitted or recorded call, `Open` from the later of that and the
+///   end of the open period.
 /// - `clock`: optional deterministic clock; defaults to `@async.now()`.
+///
+/// After a probe closes the circuit, the consecutive-opening count used for
+/// backoff is kept until the circuit has stayed closed for as long as it was last
+/// open, so a circuit that re-trips right away keeps backing off (Effect 4.2.0).
 pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(
   max_failures~ : Int32 = 5,
   trip_policy? : BreakerTripPolicy,
@@ -266,6 +284,7 @@ pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(
   backoff_factor~ : Double = 1.0,
   max_reset_timeout? : @Concurrent.Duration,
   half_open_max_calls~ : Int32 = 1,
+  idle_time_to_live? : @Concurrent.Duration,
   clock? : @Concurrent.Clock,
 ) -> CircuitBreaker {
   let trip_policy = match trip_policy {
@@ -303,6 +322,13 @@ pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(
     recent_results: @deque.Deque([]),
     recent_failures: 0,
     transition_log: @deque.Deque([]),
+    idle_ttl_ms: match idle_time_to_live {
+      Some(d) => duration_to_ms(d)
+      None => BREAKER_DEFAULT_IDLE_TTL_MS
+    },
+    last_activity_ms: clk.now_ms(),
+    last_open_for_ms: 0L,
+    reset_at_ms: 0L,
   }
 }
 
@@ -370,6 +396,7 @@ fn CircuitBreaker::trip_internal_with_hint(
     }
   }
   self.consecutive_openings = self.consecutive_openings + 1
+  self.last_open_for_ms = dur
   self.half_open_in_flight = 0
   self.half_open_successes = 0
   self.recent_results.clear()
@@ -386,10 +413,13 @@ fn CircuitBreaker::trip_internal(self : CircuitBreaker) -> Unit {
 ///|
 fn CircuitBreaker::record_closed_call(
   self : CircuitBreaker,
+  admitted_gen : UInt64,
   is_failure : Bool,
   retry_after_hint_ms : Int64?,
 ) -> Unit {
-  if !(self.cur_state is Closed) {
+  // A call admitted before the circuit last opened or closed belongs to an
+  // older generation and is not recorded (Effect's store fences it the same way).
+  if !(self.cur_state is Closed) || self.generation != admitted_gen {
     return
   }
   match self.trip_policy {
@@ -433,8 +463,106 @@ fn CircuitBreaker::record_closed_call(
 }
 
 ///|
-/// Return the current `BreakerState`.
+/// Forget the state of a breaker idle for `idle_time_to_live` (no transition is
+/// reported, as in Effect where the stale store entry simply expires).
+fn CircuitBreaker::expire_if_idle(self : CircuitBreaker, now : Int64) -> Unit {
+  let idle = now - self.last_activity_ms
+  let expired = match self.cur_state {
+    Closed => idle >= self.idle_ttl_ms
+    Open(until) =>
+      now -
+      (if until > self.last_activity_ms {
+        until
+      } else {
+        self.last_activity_ms
+      }) >=
+      self.idle_ttl_ms
+    HalfOpen(_) => self.half_open_in_flight == 0 && idle >= self.idle_ttl_ms
+  }
+  if expired {
+    self.cur_state = Closed
+    self.consecutive_failures = 0
+    self.consecutive_openings = 0
+    self.half_open_in_flight = 0
+    self.half_open_successes = 0
+    self.recent_results.clear()
+    self.recent_failures = 0
+    self.last_open_for_ms = 0L
+    self.reset_at_ms = 0L
+    self.generation = self.generation + 1UL
+    self.last_activity_ms = now
+  }
+}
+
+///|
+/// Admit one call: `Ok((is_probe, generation))`, or the rejection while `Open`
+/// or while a `HalfOpen` probe is in flight. HalfOpen admission is serialized:
+/// exactly one probe is admitted before any yield.
+fn[E] CircuitBreaker::admit(
+  self : CircuitBreaker,
+) -> Result[(Bool, UInt64), BreakerError[E]] {
+  let now = self.clock.now_ms()
+  self.expire_if_idle(now)
+  match self.cur_state {
+    Closed =>
+      if self.consecutive_openings > 0 && now >= self.reset_at_ms {
+        self.consecutive_openings = 0
+      }
+    Open(open_until) =>
+      if now < open_until {
+        return Err(CircuitOpen(open_until - now))
+      } else {
+        self.generation = self.generation + 1UL
+        self.half_open_in_flight = 1
+        self.half_open_successes = 0
+        self.last_activity_ms = now
+        self.transition_to(HalfOpen(1))
+        return Ok((true, self.generation))
+      }
+    HalfOpen(_) =>
+      if self.half_open_in_flight > 0 ||
+        self.half_open_in_flight + self.half_open_successes >=
+        self.half_open_max_calls {
+        return Err(HalfOpenRejected)
+      } else {
+        self.generation = self.generation + 1UL
+        self.half_open_in_flight = self.half_open_in_flight + 1
+        self.cur_state = HalfOpen(self.half_open_in_flight)
+        self.last_activity_ms = now
+        return Ok((true, self.generation))
+      }
+  }
+  self.last_activity_ms = now
+  Ok((false, self.generation))
+}
+
+///|
+/// Record activity for a call admitted in generation `gen` that just settled.
+fn CircuitBreaker::touch(self : CircuitBreaker, gen : UInt64) -> Unit {
+  if self.generation == gen {
+    self.last_activity_ms = self.clock.now_ms()
+  }
+}
+
+///|
+/// Close the circuit after enough successful probes. The opening count is kept
+/// until the circuit has stayed closed for as long as it was last open.
+fn CircuitBreaker::close_after_probes(self : CircuitBreaker) -> Unit {
+  self.consecutive_failures = 0
+  self.half_open_in_flight = 0
+  self.half_open_successes = 0
+  self.recent_results.clear()
+  self.recent_failures = 0
+  self.reset_at_ms = breaker_sat_add(self.clock.now_ms(), self.last_open_for_ms)
+  self.generation = self.generation + 1UL
+  self.transition_to(Closed)
+}
+
+///|
+/// Return the current `BreakerState` (a breaker idle for `idle_time_to_live` is
+/// `Closed` again).
 pub fn CircuitBreaker::state(self : CircuitBreaker) -> BreakerState {
+  self.expire_if_idle(self.clock.now_ms())
   self.cur_state
 }
 
@@ -442,7 +570,7 @@ pub fn CircuitBreaker::state(self : CircuitBreaker) -> BreakerState {
 /// Return a snapshot of current breaker statistics and state.
 pub fn CircuitBreaker::stats(self : CircuitBreaker) -> BreakerStats {
   {
-    state: self.cur_state,
+    state: self.state(),
     total_calls: self.total_calls,
     succeeded_calls: self.succeeded_calls,
     failed_calls: self.failed_calls,
@@ -502,38 +630,12 @@ pub async fn[A, E] CircuitBreaker::protect_async(
     )
   }
   self.total_calls = self.total_calls + 1L
-  let now = self.clock.now_ms()
-  let mut is_probe = false
-  let mut probe_gen = self.generation
-  match self.cur_state {
-    Closed => ()
-    Open(open_until) =>
-      if now < open_until {
-        self.rejected_calls = self.rejected_calls + 1L
-        return @Concurrent.Outcome::Failure(CircuitOpen(open_until - now))
-      } else {
-        // Atomically admit exactly one serialized probe before any yield.
-        self.generation = self.generation + 1UL
-        probe_gen = self.generation
-        self.half_open_in_flight = 1
-        self.half_open_successes = 0
-        is_probe = true
-        self.transition_to(HalfOpen(1))
-      }
-    HalfOpen(_) =>
-      // Serialize probe admission: reject concurrent callers while a probe is in-flight
-      // or once `half_open_max_calls` probes are already accounted for.
-      if self.half_open_in_flight > 0 ||
-        self.half_open_in_flight + self.half_open_successes >=
-        self.half_open_max_calls {
-        self.rejected_calls = self.rejected_calls + 1L
-        return @Concurrent.Outcome::Failure(HalfOpenRejected)
-      } else {
-        probe_gen = self.generation
-        self.half_open_in_flight = self.half_open_in_flight + 1
-        is_probe = true
-        self.cur_state = HalfOpen(self.half_open_in_flight)
-      }
+  let (is_probe, probe_gen) = match self.admit() {
+    Ok(admission) => admission
+    Err(rejection) => {
+      self.rejected_calls = self.rejected_calls + 1L
+      return @Concurrent.Outcome::Failure(rejection)
+    }
   }
   let mut settled = false
   defer (if !settled && is_probe && self.generation == probe_gen {
@@ -561,6 +663,7 @@ pub async fn[A, E] CircuitBreaker::protect_async(
       )
   }
   settled = true
+  self.touch(probe_gen)
   match raw_out {
     Success(v) => {
       self.succeeded_calls = self.succeeded_calls + 1L
@@ -571,18 +674,13 @@ pub async fn[A, E] CircuitBreaker::protect_async(
           }
           self.half_open_successes = self.half_open_successes + 1
           if self.half_open_successes >= self.half_open_max_calls {
-            self.consecutive_failures = 0
-            self.consecutive_openings = 0
-            self.half_open_in_flight = 0
-            self.half_open_successes = 0
-            self.generation = self.generation + 1UL
-            self.transition_to(Closed)
+            self.close_after_probes()
           } else if self.cur_state is HalfOpen(_) {
             self.cur_state = HalfOpen(self.half_open_in_flight)
           }
         }
       } else {
-        self.record_closed_call(false, None)
+        self.record_closed_call(probe_gen, false, None)
       }
       @Concurrent.Outcome::Success(v)
     }
@@ -626,7 +724,7 @@ pub async fn[A, E] CircuitBreaker::protect_async(
           self.trip_internal()
         }
       } else {
-        self.record_closed_call(true, None)
+        self.record_closed_call(probe_gen, true, None)
       }
       raw_out.map_error(err => BreakerError::Inner(err))
     }
@@ -637,7 +735,7 @@ pub async fn[A, E] CircuitBreaker::protect_async(
           self.trip_internal()
         }
       } else {
-        self.record_closed_call(true, None)
+        self.record_closed_call(probe_gen, true, None)
       }
       raw_out.map_error(err => BreakerError::Inner(err))
     }
@@ -728,35 +826,12 @@ pub async fn[A, E] CircuitBreaker::execute(
     )
   }
   self.total_calls = self.total_calls + 1L
-  let now = self.clock.now_ms()
-  let mut is_probe = false
-  let mut probe_gen = self.generation
-  match self.cur_state {
-    Closed => ()
-    Open(open_until) =>
-      if now < open_until {
-        self.rejected_calls = self.rejected_calls + 1L
-        return @Concurrent.Outcome::Failure(CircuitOpen(open_until - now))
-      } else {
-        self.generation = self.generation + 1UL
-        probe_gen = self.generation
-        self.half_open_in_flight = 1
-        self.half_open_successes = 0
-        is_probe = true
-        self.transition_to(HalfOpen(1))
-      }
-    HalfOpen(_) =>
-      if self.half_open_in_flight > 0 ||
-        self.half_open_in_flight + self.half_open_successes >=
-        self.half_open_max_calls {
-        self.rejected_calls = self.rejected_calls + 1L
-        return @Concurrent.Outcome::Failure(HalfOpenRejected)
-      } else {
-        probe_gen = self.generation
-        self.half_open_in_flight = self.half_open_in_flight + 1
-        is_probe = true
-        self.cur_state = HalfOpen(self.half_open_in_flight)
-      }
+  let (is_probe, probe_gen) = match self.admit() {
+    Ok(admission) => admission
+    Err(rejection) => {
+      self.rejected_calls = self.rejected_calls + 1L
+      return @Concurrent.Outcome::Failure(rejection)
+    }
   }
   let mut settled = false
   defer (if !settled && is_probe && self.generation == probe_gen {
@@ -784,6 +859,7 @@ pub async fn[A, E] CircuitBreaker::execute(
       )
   }
   settled = true
+  self.touch(probe_gen)
   if raw_out is Interrupted(_) || raw_out is InterruptedWithCleanup(_, _) {
     if is_probe && self.generation == probe_gen {
       if self.half_open_in_flight > 0 {
@@ -805,20 +881,13 @@ pub async fn[A, E] CircuitBreaker::execute(
           }
           self.half_open_successes = self.half_open_successes + 1
           if self.half_open_successes >= self.half_open_max_calls {
-            self.consecutive_failures = 0
-            self.consecutive_openings = 0
-            self.half_open_in_flight = 0
-            self.half_open_successes = 0
-            self.recent_results.clear()
-            self.recent_failures = 0
-            self.generation = self.generation + 1UL
-            self.transition_to(Closed)
+            self.close_after_probes()
           } else if self.cur_state is HalfOpen(_) {
             self.cur_state = HalfOpen(self.half_open_in_flight)
           }
         }
       } else {
-        self.record_closed_call(false, None)
+        self.record_closed_call(probe_gen, false, None)
       }
     }
     RecordIgnored =>
@@ -837,7 +906,7 @@ pub async fn[A, E] CircuitBreaker::execute(
           self.trip_internal_with_hint(retry_after_ms)
         }
       } else {
-        self.record_closed_call(true, retry_after_ms)
+        self.record_closed_call(probe_gen, true, retry_after_ms)
       }
     }
   }
@@ -857,26 +926,26 @@ pub fn CircuitBreaker::transitions(
 ///|
 /// Return `true` if the circuit breaker is currently `Closed`.
 pub fn CircuitBreaker::is_closed(self : CircuitBreaker) -> Bool {
-  self.cur_state is Closed
+  self.state() is Closed
 }
 
 ///|
 /// Return `true` if the circuit breaker is currently `Open`.
 pub fn CircuitBreaker::is_open(self : CircuitBreaker) -> Bool {
-  self.cur_state is Open(_)
+  self.state() is Open(_)
 }
 
 ///|
 /// Return `true` if the circuit breaker is currently `HalfOpen`.
 pub fn CircuitBreaker::is_half_open(self : CircuitBreaker) -> Bool {
-  self.cur_state is HalfOpen(_)
+  self.state() is HalfOpen(_)
 }
 
 ///|
 /// Return the remaining open duration in milliseconds (`0L` if closed, half-open,
 /// or past the open deadline).
 pub fn CircuitBreaker::retry_after_ms(self : CircuitBreaker) -> Int64 {
-  match self.cur_state {
+  match self.state() {
     Open(until_ms) => {
       let rem = until_ms - self.clock.now_ms()
       if rem < 0L {
@@ -908,6 +977,7 @@ pub fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(
   backoff_factor~ : Double = 1.0,
   max_reset_timeout? : @Concurrent.Duration,
   half_open_max_calls~ : Int32 = 1,
+  idle_time_to_live? : @Concurrent.Duration,
   clock? : @Concurrent.Clock,
   tag? : @Layer.ServiceTag[CircuitBreaker],
 ) -> @Layer.Layer[E] {
@@ -919,6 +989,7 @@ pub fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(
       backoff_factor~,
       max_reset_timeout?,
       half_open_max_calls~,
+      idle_time_to_live?,
       clock?,
     )
   })

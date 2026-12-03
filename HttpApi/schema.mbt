@@ -177,7 +177,7 @@ pub fn[A] HttpApiSchema::as_json(
 /// for `text/plain` request/response bodies.
 pub fn HttpApiSchema::as_text(
   schema~ : @Schema.Schema[String] = @Schema.Schema::string(),
-  content_type~ : String = "text/plain; charset=utf-8",
+  content_type~ : String = "text/plain",
   status? : Int32,
 ) -> HttpApiSchema[String] {
   {
@@ -224,7 +224,7 @@ pub fn[A] HttpApiSchema::as_text_with(
   schema : @Schema.Schema[A],
   encode~ : (A) -> String,
   decode~ : (String) -> Result[A, @Schema.Issue],
-  content_type~ : String = "text/plain; charset=utf-8",
+  content_type~ : String = "text/plain",
   status? : Int32,
 ) -> HttpApiSchema[A] {
   {
@@ -380,7 +380,7 @@ pub fn HttpApiSchema::as_empty(status~ : Int32 = 204) -> HttpApiSchema[Unit] {
     encoding: Empty,
     headers_schema: None,
     headers_json_doc: None,
-    description: Some(@Http.HttpStatus::reason_phrase(status)),
+    description: None,
     is_no_content_flag: true,
     encode_raw: _u => Ok(@Http.HttpBody::empty()),
     decode_raw: (_b, _ct, _options) => Ok(()),

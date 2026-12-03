@@ -828,7 +828,16 @@ test "RpcSerialization json_rpc preserves id 0, empty string id, notifications, 
   )
   let wire_notif = jrpc.encode_from_client(notif).unwrap()
   assert_false(wire_notif.contains("\"id\""))
-  assert_eq(jrpc.decode_from_client(wire_notif), [notif])
+  // Like Effect, a decoded notification has the id "".
+  let decoded_notif = @Rpc.FromClient::Request(
+    @Rpc.RpcRequestEnvelope::make(
+      id=@Rpc.RequestId::from_string(""),
+      tag="Notify",
+      payload=Json::number(1.0),
+      is_notification=true,
+    ),
+  )
+  assert_eq(jrpc.decode_from_client(wire_notif), [decoded_notif])
 
   // Batch skips non-objects without losing valid requests
   let batch_raw = "[123, \"bad\", {\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"Ok\",\"params\":42}]"

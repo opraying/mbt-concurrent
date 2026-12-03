@@ -449,14 +449,15 @@ pub fn Prompt::confirm(
               cli_prompt_display(env, "\{env.theme.tick} \{message}: \{lbl}\n")
               return Success(initial)
             }
-            if Primitive::is_true_literal(trimmed[:]) {
+            let literal = cli_to_lower_ascii(trimmed)
+            if Primitive::is_true_literal(literal[:]) {
               cli_prompt_display(
                 env,
                 "\{env.theme.tick} \{message}: \{true_label}\n",
               )
               return Success(true)
             }
-            if Primitive::is_false_literal(trimmed[:]) {
+            if Primitive::is_false_literal(literal[:]) {
               cli_prompt_display(
                 env,
                 "\{env.theme.tick} \{message}: \{false_label}\n",

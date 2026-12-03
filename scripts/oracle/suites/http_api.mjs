@@ -1,0 +1,502 @@
+// HttpApi: OpenAPI generation (OpenApi.fromApi), endpoint path templates and
+// prefixes, the typed URL builder (HttpApiClient.urlBuilder, including
+// percent-encoding and base URLs) and HTTP status mapping of success/error
+// schemas. APIs are described by a small JSON spec interpreted identically on
+// both sides (HttpApi/oracle_http_api_test.mbt): schemas, endpoints, groups,
+// security middleware and OpenAPI annotations. Generated documents are split
+// into per-root / per-operation / per-component / per-security-scheme cases
+// so a difference pinpoints the part of the document that diverges.
+import { attempt } from "../lib.mjs"
+
+export const suite = {
+  name: "http_api",
+  pkg: "HttpApi",
+  async cases({ load }) {
+    const S = await load("Schema")
+    const HA = await load("http-api/HttpApi")
+    const HG = await load("http-api/HttpApiGroup")
+    const HE = await load("http-api/HttpApiEndpoint")
+    const HS = await load("http-api/HttpApiSchema")
+    const HErr = await load("http-api/HttpApiError")
+    const HM = await load("http-api/HttpApiMiddleware")
+    const Sec = await load("http-api/HttpApiSecurity")
+    const OA = await load("http-api/OpenApi")
+    const HC = await load("http-api/HttpApiClient")
+
+    // ---- schema specs
+    const schema = (s) => {
+      if (typeof s === "string") {
+        switch (s) {
+          case "String": return S.String
+          case "Int": return S.Int
+          case "Number": return S.Number
+          case "Finite": return S.Finite
+          case "Boolean": return S.Boolean
+          case "NumberFromString": return S.NumberFromString
+          default: throw new Error("unknown schema " + s)
+        }
+      }
+      if (s.lit) return s.lit.length === 1 ? S.Literal(s.lit[0]) : S.Literals(s.lit)
+      if (s.struct) return S.Struct(fields(s.struct))
+      if (s.array) return S.Array(schema(s.array))
+      if (s.nullable) return S.NullOr(schema(s.nullable))
+      if (s.union) return S.Union(s.union.map(schema))
+      if (s.record) return S.Record(S.String, schema(s.record))
+      if (s.ann) return schema(s.of).annotate(s.ann)
+      throw new Error("bad schema " + JSON.stringify(s))
+    }
+    const fields = (fs) => {
+      const out = {}
+      for (const [name, s, opt] of fs) out[name] = opt ? S.optional(schema(s)) : schema(s)
+      return out
+    }
+    const builtin = {
+      BadRequest: HErr.BadRequest, Unauthorized: HErr.Unauthorized, Forbidden: HErr.Forbidden,
+      NotFound: HErr.NotFound, MethodNotAllowed: HErr.MethodNotAllowed, NotAcceptable: HErr.NotAcceptable,
+      RequestTimeout: HErr.RequestTimeout, Conflict: HErr.Conflict, Gone: HErr.Gone,
+      UnprocessableEntity: HErr.UnprocessableEntity, InternalServerError: HErr.InternalServerError,
+      NotImplemented: HErr.NotImplemented, ServiceUnavailable: HErr.ServiceUnavailable
+    }
+    // Response spec: {builtin} | {empty: status} | {text: true, status?, ct?} | {s, status?, ct?}
+    const response = (r) => {
+      if (r.builtin) return builtin[r.builtin]
+      if (r.empty !== undefined) return HS.Empty(r.empty)
+      let sch = r.text ? S.String.pipe(HS.asText(r.ct ? { contentType: r.ct } : undefined)) : schema(r.s)
+      if (!r.text && r.ct) sch = sch.pipe(HS.asJson({ contentType: r.ct }))
+      if (r.status !== undefined) sch = sch.pipe(HS.status(r.status))
+      return sch
+    }
+    // Payload spec: {s, form?} | {text: true}
+    const payload = (p) => {
+      if (p.text) return S.String.pipe(HS.asText())
+      const sch = schema(p.s)
+      return p.form ? sch.pipe(HS.asFormUrlEncoded()) : sch
+    }
+    const security = (d) => {
+      let s
+      switch (d.t) {
+        case "bearer": s = Sec.bearer; break
+        case "basic": s = Sec.basic; break
+        case "http": s = Sec.http({ scheme: d.scheme }); break
+        case "apiKey": s = Sec.apiKey({ key: d.key, in: d.in }); break
+        default: throw new Error("bad security " + d.t)
+      }
+      if (d.description) s = Sec.annotate(s, OA.Description, d.description)
+      if (d.format) s = Sec.annotate(s, OA.Format, d.format)
+      return s
+    }
+    const middlewares = (spec) => {
+      const out = {}
+      for (const [name, m] of Object.entries(spec.middlewares ?? {})) {
+        const sec = {}
+        for (const [key, d] of m.security) sec[key] = security(d)
+        const opts = { security: sec }
+        if (m.error) opts.error = m.error.map(response)
+        out[name] = HM.Service()(name, opts)
+      }
+      return out
+    }
+    const endpoint = (e, mws) => {
+      const opts = {}
+      if (e.params) opts.params = fields(e.params)
+      if (e.query) opts.query = fields(e.query)
+      if (e.headers) opts.headers = fields(e.headers)
+      if (e.payload) opts.payload = payload(e.payload)
+      if (e.success) opts.success = response(e.success)
+      if (e.error) opts.error = e.error.map(response)
+      let ep = HE.make(e.method)(e.name, e.path, opts)
+      if (e.ann) ep = ep.annotateMerge(OA.annotations(e.ann))
+      for (const m of e.mw ?? []) ep = ep.middleware(mws[m])
+      if (e.prefix) ep = ep.prefix(e.prefix)
+      return ep
+    }
+    const build = (spec) => {
+      const mws = middlewares(spec)
+      let api = HA.make(spec.id)
+      for (const g of spec.groups) {
+        let group = HG.make(g.id, g.topLevel ? { topLevel: true } : undefined)
+        for (const e of g.endpoints) group = group.add(endpoint(e, mws))
+        if (g.ann) group = group.annotateMerge(OA.annotations(g.ann))
+        for (const m of g.mw ?? []) group = group.middleware(mws[m])
+        if (g.prefix) group = group.prefix(g.prefix)
+        api = api.add(group)
+      }
+      for (const m of spec.mw ?? []) api = api.middleware(mws[m])
+      if (spec.prefix) api = api.prefix(spec.prefix)
+      if (spec.ann) api = api.annotateMerge(OA.annotations(spec.ann))
+      return api
+    }
+
+    const out = []
+    const add = (op, id, input, value, tags) => out.push({ id: op + "/" + id, op, tags, in: input, out: value })
+
+
+    // ---- Classes of intentional differences, tagged from Effect's output
+    // (see the "http_api" section of scripts/oracle/allowlist.json).
+    const endpointOf = (spec, operationId) => {
+      for (const g of spec.groups) {
+        for (const e of g.endpoints) {
+          const id = e.ann?.identifier ?? (g.topLevel ? e.name : g.id + "." + e.name)
+          if (id === operationId) return e
+        }
+      }
+      return undefined
+    }
+    const optionalNull = (v) => {
+      if (Array.isArray(v)) return v.some(optionalNull)
+      if (v === null || typeof v !== "object") return false
+      if (v.properties) {
+        const req = v.required ?? []
+        for (const [k, p] of Object.entries(v.properties)) {
+          if (!req.includes(k) && Array.isArray(p.anyOf) && p.anyOf.some((x) => x.type === "null")) return true
+        }
+      }
+      return Object.values(v).some(optionalNull)
+    }
+    const docTags = (value, ep, schemaName) => {
+      const text = JSON.stringify(value)
+      const tags = []
+      if (text.includes("9007199254740991")) tags.push("int-range")
+      if (optionalNull(value)) tags.push("optional-null")
+      if (text.includes("effect_HttpApiError_") || schemaName?.startsWith("effect_HttpApiError_")) tags.push("builtin-error")
+      if (/_\d+"/.test(text) || (schemaName !== undefined && /_\d+$/.test(schemaName))) tags.push("schema-dedup")
+      if (ep !== undefined) {
+        const inputs = JSON.stringify([ep.params ?? [], ep.query ?? [], ep.headers ?? [], ep.method === "GET" ? ep.payload ?? null : null])
+        if (inputs.includes("NumberFromString")) tags.push("number-from-string-format")
+        if ((ep.params ?? []).some(([, s]) => s === "Int")) tags.push("int-path-param")
+      }
+      return tags.length > 0 ? tags : undefined
+    }
+
+    // Our paths are normalized: a leading "/" is added and a trailing one dropped.
+    const normalizeTags = (path, prefix) =>
+      (path.length > 1 && path.endsWith("/")) || (prefix !== undefined && !prefix.startsWith("/"))
+        ? ["path-normalize"]
+        : undefined
+
+    // ---- OpenAPI documents, split per part
+    const addDoc = (name, spec) => {
+      const doc = OA.fromApi(build(spec))
+      const root = {
+        keys: Object.keys(doc).sort(),
+        openapi: doc.openapi,
+        info: doc.info,
+        servers: doc.servers ?? null,
+        security: doc.security,
+        tags: doc.tags,
+        paths: Object.keys(doc.paths).sort().map((p) => [p, Object.keys(doc.paths[p]).sort()]),
+        schemas: Object.keys(doc.components.schemas).sort(),
+        securitySchemes: Object.keys(doc.components.securitySchemes).sort()
+      }
+      add("openapi.root", name, { api: spec }, root, docTags(root))
+      for (const p of Object.keys(doc.paths).sort()) {
+        for (const m of Object.keys(doc.paths[p]).sort()) {
+          const op = doc.paths[p][m]
+          add("openapi.operation", name + ":" + m + " " + p, { api: spec, path: p, method: m }, op, docTags(op, endpointOf(spec, op.operationId)))
+        }
+      }
+      for (const k of Object.keys(doc.components.schemas).sort()) {
+        const s = doc.components.schemas[k]
+        add("openapi.schema", name + ":" + k, { api: spec, name: k }, s, docTags(s, undefined, k))
+      }
+      for (const k of Object.keys(doc.components.securitySchemes).sort()) {
+        add("openapi.securityScheme", name + ":" + k, { api: spec, name: k }, doc.components.securitySchemes[k])
+      }
+    }
+
+    const Pet = {
+      ann: { identifier: "Pet", description: "A pet" },
+      of: { struct: [["id", "Int"], ["name", "String"], ["tag", "String", true], ["status", { lit: ["available", "pending", "sold"] }]] }
+    }
+    const NewPet = { ann: { identifier: "NewPet" }, of: { struct: [["name", "String"], ["tag", "String", true]] } }
+    const PetUpdate = { ann: { identifier: "PetUpdate", title: "Pet update" }, of: { struct: [["name", "String", true], ["tag", { nullable: "String" }]] } }
+    const PetSummary = { ann: { identifier: "PetSummary" }, of: { struct: [["id", "Finite"], ["name", "String"]] } }
+    const PetCreated = { ann: { identifier: "PetCreated", description: "The created pet" }, of: { struct: [["id", "Finite"], ["href", "String"]] } }
+    const PetNotFound = { ann: { identifier: "PetNotFound" }, of: { struct: [["petId", "String"]] } }
+    const PetConflict = { ann: { identifier: "PetConflict" }, of: { struct: [["message", "String"], ["existing", "Int"]] } }
+    const ValidationError = {
+      ann: { identifier: "ValidationError", description: "Invalid input" },
+      of: { struct: [["field", "String"], ["reason", "String"]] }
+    }
+    const Order = {
+      ann: { identifier: "Order" },
+      of: {
+        struct: [
+          ["id", "Int"], ["petIds", { array: "Int" }], ["note", { nullable: "String" }],
+          ["shipping", { struct: [["street", "String"], ["zip", "String", true]] }],
+          ["total", "Finite"], ["complete", "Boolean"], ["channel", { union: [{ lit: ["web"] }, { lit: ["store"] }] }]
+        ]
+      }
+    }
+
+    addDoc("petstore", {
+      id: "petstore",
+      ann: {
+        title: "Pet Store", version: "1.2.3", description: "A sample pet store", summary: "Pets!",
+        license: { name: "MIT", url: "https://opensource.org/licenses/MIT" },
+        servers: [{ url: "https://api.example.com", description: "production" }, { url: "http://localhost:3000" }]
+      },
+      groups: [
+        {
+          id: "pets",
+          ann: { title: "Pets", description: "Pet operations", externalDocs: { url: "https://docs.example.com/pets", description: "More" } },
+          endpoints: [
+            {
+              name: "list", method: "GET", path: "/pets",
+              query: [["limit", "NumberFromString", true], ["tag", "String", true], ["status", { lit: ["available", "sold"] }]],
+              success: { s: { array: PetSummary } }
+            },
+            {
+              name: "get", method: "GET", path: "/pets/:petId", params: [["petId", "String"]],
+              success: { s: Pet }, error: [{ s: PetNotFound, status: 404 }],
+              ann: { summary: "Find pet by id", description: "Returns a single pet" }
+            },
+            {
+              name: "create", method: "POST", path: "/pets", payload: { s: NewPet },
+              success: { s: PetCreated, status: 201 }, error: [{ s: PetConflict, status: 409 }]
+            },
+            {
+              name: "update", method: "PUT", path: "/pets/:petId", params: [["petId", "String"]], payload: { s: PetUpdate },
+              success: { s: { struct: [["updated", "Boolean"]] } }, error: [{ s: ValidationError, status: 422 }, { s: { struct: [["missing", "String"]] }, status: 404 }]
+            },
+            { name: "remove", method: "DELETE", path: "/pets/:petId", params: [["petId", "String"]], ann: { deprecated: true } },
+            {
+              name: "photo", method: "POST", path: "/pets/:petId/photo", params: [["petId", "String"]],
+              payload: { text: true }, success: { empty: 202 }
+            }
+          ]
+        },
+        {
+          id: "store", prefix: "/store",
+          endpoints: [
+            { name: "inventory", method: "GET", path: "/inventory", success: { s: { record: "Int" } }, ann: { identifier: "getInventory" } },
+            {
+              name: "order", method: "GET", path: "/orders/:orderId", params: [["orderId", "NumberFromString"]],
+              headers: [["x-request-id", "String"], ["x-trace", "String", true]], success: { s: Order }
+            }
+          ]
+        },
+        { id: "internal", ann: { exclude: true }, endpoints: [{ name: "ping", method: "GET", path: "/ping", success: { text: true } }] },
+        {
+          id: "health", topLevel: true,
+          endpoints: [
+            { name: "health", method: "GET", path: "/health", success: { text: true } },
+            { name: "hidden", method: "GET", path: "/hidden", ann: { exclude: true } }
+          ]
+        }
+      ]
+    })
+
+    addDoc("security", {
+      id: "secure",
+      ann: { title: "Secure API" },
+      middlewares: {
+        Auth: { security: [["bearerAuth", { t: "bearer", format: "JWT", description: "JWT bearer token" }]] },
+        Keys: {
+          security: [["apiKeyHeader", { t: "apiKey", key: "X-API-Key", in: "header" }], ["apiKeyQuery", { t: "apiKey", key: "api_key", in: "query" }]],
+          error: [{ builtin: "Unauthorized" }]
+        },
+        Basic: { security: [["basicAuth", { t: "basic", description: "Basic credentials" }]] },
+        Cookie: { security: [["session", { t: "apiKey", key: "sid", in: "cookie" }]] },
+        Digest: { security: [["digest", { t: "http", scheme: "Digest" }]] }
+      },
+      groups: [
+        {
+          id: "secure",
+          endpoints: [
+            { name: "a", method: "GET", path: "/a", mw: ["Auth"], success: { s: "String" } },
+            { name: "b", method: "GET", path: "/b", mw: ["Keys"] },
+            { name: "c", method: "GET", path: "/c", mw: ["Auth", "Basic"] },
+            { name: "d", method: "POST", path: "/d", mw: ["Cookie"], payload: { s: { struct: [["x", "Int"]] } } },
+            { name: "e", method: "GET", path: "/e", mw: ["Digest"] },
+            { name: "open", method: "GET", path: "/open" }
+          ]
+        },
+        {
+          id: "admin", mw: ["Auth"],
+          endpoints: [
+            { name: "x", method: "GET", path: "/admin/x" },
+            { name: "y", method: "DELETE", path: "/admin/y/:id", params: [["id", "Int"]] }
+          ]
+        }
+      ]
+    })
+
+    // Effect emits a suffixed duplicate component (Item_1, ...) for each further
+    // endpoint that uses the same identified schema.
+    const Item = { ann: { identifier: "Item" }, of: { struct: [["sku", "String"]] } }
+    addDoc("reuse", {
+      id: "reuse",
+      groups: [{
+        id: "items",
+        endpoints: [
+          { name: "one", method: "GET", path: "/items/one", success: { s: Item } },
+          { name: "two", method: "GET", path: "/items/two", success: { s: Item } },
+          { name: "many", method: "GET", path: "/items", success: { s: { array: Item } } },
+          { name: "put", method: "PUT", path: "/items", payload: { s: Item } }
+        ]
+      }]
+    })
+
+    addDoc("minimal", { id: "bare", groups: [{ id: "root", endpoints: [{ name: "index", method: "GET", path: "/" }] }] })
+
+    const allBuiltins = Object.keys(builtin)
+    addDoc("statuses", {
+      id: "statuses",
+      ann: { version: "2.0.0" },
+      groups: [
+        {
+          id: "s",
+          endpoints: [
+            { name: "ok", method: "GET", path: "/ok", success: { s: "String" } },
+            { name: "created", method: "POST", path: "/created", success: { empty: 201 } },
+            { name: "accepted", method: "POST", path: "/accepted", success: { s: { struct: [["job", "String"]] }, status: 202 } },
+            { name: "nonAuth", method: "GET", path: "/203", success: { s: "Int", status: 203 } },
+            { name: "noContent", method: "PUT", path: "/nc", success: { empty: 204 } },
+            { name: "text", method: "GET", path: "/text", success: { text: true, ct: "text/csv" } },
+            { name: "vendorJson", method: "GET", path: "/vendor", success: { s: "Boolean", ct: "application/vnd.api+json" } },
+            { name: "defaultError", method: "GET", path: "/err500", error: [{ s: { struct: [["msg", "String"]] } }] },
+            { name: "teapot", method: "GET", path: "/teapot", error: [{ s: { ann: { description: "I am a teapot" }, of: { struct: [["brew", "String"]] } }, status: 418 }] },
+            {
+              name: "sameStatus", method: "GET", path: "/same",
+              error: [
+                { s: { ann: { identifier: "ErrA" }, of: { struct: [["a", "String"]] } }, status: 400 },
+                { s: { ann: { identifier: "ErrB" }, of: { struct: [["b", "Int"]] } }, status: 400 }
+              ]
+            },
+            { name: "builtins", method: "GET", path: "/builtins", error: allBuiltins.map((b) => ({ builtin: b })) },
+            { name: "head", method: "HEAD", path: "/head" },
+            { name: "options", method: "OPTIONS", path: "/options" },
+            { name: "patch", method: "PATCH", path: "/patch", payload: { s: { struct: [["v", "Int", true]] } }, success: { s: "Int" } },
+            { name: "getPayload", method: "GET", path: "/search", payload: { s: { struct: [["q", "String"], ["page", "NumberFromString", true]] } } },
+            { name: "deleteBody", method: "DELETE", path: "/batch", payload: { s: { struct: [["ids", { array: "Int" }]] } } },
+            { name: "form", method: "POST", path: "/form", payload: { s: { struct: [["user", "String"], ["pass", "String"]] }, form: true } },
+            { name: "textBody", method: "PUT", path: "/textbody", payload: { text: true }, success: { text: true } },
+            { name: "numbers", method: "POST", path: "/numbers", payload: { s: { struct: [["n", "Number"], ["f", "Finite"], ["i", "Int"]] } } }
+          ]
+        }
+      ]
+    })
+
+    // ---- path templates: OpenAPI path key and the path parameters
+    const paths = [
+      ["/users/:id", ["id"]], ["/users/:id/posts/:postId", ["id", "postId"]], ["/files/:name.json", ["name"]],
+      ["/range/:from-:to", ["from", "to"]], ["/opt/:id?", ["id"]], ["/re/:id(\\d+)", ["id"]], ["/x::y", []],
+      ["/:a", ["a"]], ["/", []], ["/plain/path", []], ["/a/:b/c/:d/e", ["b", "d"]], ["/v1/:ver/items", ["ver"]],
+      ["/users/:id", ["id", "extra"]], ["/users/:id/:name", ["id"]], ["/trailing/", []], ["/x/:id_2", ["id_2"]]
+    ]
+    for (const [path, names] of paths) {
+      const input = { path, params: names }
+      const r = attempt(() => {
+        const params = {}
+        for (const n of names) params[n] = path.includes(":" + n + "?") ? S.optional(S.String) : S.String
+        const api = HA.make("p").add(HG.make("g").add(HE.get("e", path, names.length ? { params } : {})))
+        const doc = OA.fromApi(api)
+        const key = Object.keys(doc.paths)[0]
+        return { key, params: doc.paths[key].get.parameters.map((p) => [p.name, p.in, p.required]) }
+      })
+      add("path", JSON.stringify(input), input, r, normalizeTags(path))
+    }
+
+    // ---- prefixes
+    const prefixes = [
+      ["/users", "/v1"], ["/users", "/v1/"], ["/users", "/"], ["/", "/v1"], ["/users/:id", "/api/v2"], ["/users", "v1"],
+      ["/users", "/a/b/"], ["/users/", "/v1"]
+    ]
+    for (const [path, prefix] of prefixes) {
+      const input = { path, prefix }
+      add("prefix", JSON.stringify(input), input, attempt(() => {
+        const params = path.includes(":id") ? { params: { id: S.String } } : {}
+        const ep = HE.get("e", path, params)
+        const g = HG.make("g").add(ep).prefix(prefix)
+        return { path: g.endpoints.e.path, key: Object.keys(OA.fromApi(HA.make("p").add(g)).paths)[0] }
+      }), normalizeTags(path, prefix))
+    }
+
+    // ---- URL builder: params and query encoding, base URLs
+    const urlCase = (path, params, query, baseUrl) => {
+      const input = { path, params, query, baseUrl }
+      const r = attempt(() => {
+        const opts = {}
+        if (params) {
+          opts.params = {}
+          for (const k of Object.keys(params.schema)) {
+            opts.params[k] = path.includes(":" + k + "?") ? S.optional(schema(params.schema[k])) : schema(params.schema[k])
+          }
+        }
+        if (query) opts.query = fields(query.schema)
+        const api = HA.make("u").add(HG.make("g").add(HE.get("e", path, opts)))
+        const b = HC.urlBuilder(api, baseUrl === null ? undefined : { baseUrl })
+        const req = {}
+        if (params) req.params = params.value
+        if (query) req.query = query.value
+        return { url: b.g.e(req) }
+      })
+      add("url", JSON.stringify(input), input, r)
+    }
+    const values = [
+      "abc", "hello world", "a/b", "a?b", "a#b", "a&b=c", "100%", "café", "日本", "😀", "a+b", "~-._*!'()", ".", "..", "...", "", " "
+    ]
+    for (const v of values) urlCase("/items/:id", { schema: { id: "String" }, value: { id: v } }, null, null)
+    for (const v of ["x y", "a/b", "é"]) urlCase("/items/:id", { schema: { id: "String" }, value: { id: v } }, null, "https://api.example.com")
+    for (const base of ["https://api.example.com", "https://api.example.com/", "https://api.example.com/base", "https://api.example.com/base/", "http://localhost:8080"]) {
+      urlCase("/users/:id/posts", { schema: { id: "String" }, value: { id: "42" } }, { schema: [["q", "String"]], value: { q: "a b&c" } }, base)
+    }
+    urlCase("/users/:id/posts/:postId", { schema: { id: "String", postId: "String" }, value: { id: "1", postId: "2" } }, null, null)
+    urlCase("/users/:id/posts/:postId", { schema: { id: "String", postId: "String" }, value: { id: "1" } }, null, null)
+    urlCase("/n/:num", { schema: { num: "NumberFromString" }, value: { num: 12.5 } }, null, null)
+    urlCase("/n/:num", { schema: { num: "NumberFromString" }, value: { num: -3 } }, null, null)
+    urlCase("/files/:name.json", { schema: { name: "String" }, value: { name: "re port" } }, null, null)
+    urlCase("/opt/:id?", { schema: { id: "String" }, value: {} }, null, null)
+    urlCase("/opt/:id?", { schema: { id: "String" }, value: { id: "z" } }, null, null)
+    urlCase("/static", null, null, null)
+    urlCase("/static", null, null, "https://h.example")
+    const queries = [
+      [[["q", "String"]], { q: "hello world" }], [[["q", "String"]], { q: "a&b=c" }], [[["q", "String"]], { q: "café ☕" }],
+      [[["q", "String"]], { q: "" }], [[["q", "String"], ["r", "String", true]], { q: "1" }],
+      [[["q", "String"], ["r", "String", true]], { q: "1", r: "2" }], [[["tags", { array: "String" }]], { tags: ["a", "b", "c d"] }],
+      [[["tags", { array: "String" }]], { tags: [] }], [[["n", "NumberFromString"]], { n: 7 }], [[["n", "NumberFromString"]], { n: 0.25 }],
+      [[["plus", "String"]], { plus: "1+1=2" }], [[["slash", "String"]], { slash: "/a/b?c" }], [[["star", "String"]], { star: "~-._*!'()" }],
+      [[["a b", "String"]], { "a b": "x" }], [[["emoji", "String"]], { emoji: "😀" }], [[["z", "String"], ["a", "String"]], { z: "1", a: "2" }]
+    ]
+    for (const [schemaFields, value] of queries) {
+      urlCase("/search", null, { schema: schemaFields, value }, null)
+      urlCase("/search", null, { schema: schemaFields, value }, "https://api.example.com/v1")
+    }
+
+    // ---- status mapping of single success/error schemas: response key, description, content types
+    const statusOf = (kind, r, method = "GET") => {
+      const input = { kind, r, method }
+      add("status", JSON.stringify(input), input, attempt(() => {
+        const opts = kind === "success" ? { success: response(r) } : { error: [response(r)] }
+        const api = HA.make("st").add(HG.make("g").add(HE.make(method)("e", "/e", opts)))
+        const doc = OA.fromApi(api)
+        const op = doc.paths["/e"][method.toLowerCase()]
+        return Object.entries(op.responses).map(([k, v]) => [k, v.description, Object.keys(v.content ?? {})])
+      }))
+    }
+    for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+      add("status", "default:" + method, { kind: "none", r: null, method }, (() => {
+        const api = HA.make("st").add(HG.make("g").add(HE.make(method)("e", "/e", {})))
+        const op = OA.fromApi(api).paths["/e"][method.toLowerCase()]
+        return Object.entries(op.responses).map(([k, v]) => [k, v.description, Object.keys(v.content ?? {})])
+      })())
+      statusOf("success", { s: "String" }, method)
+    }
+    for (const st of [200, 201, 202, 203, 206, 299]) statusOf("success", { s: "Int", status: st })
+    for (const st of [201, 202, 204, 205]) statusOf("success", { empty: st })
+    statusOf("success", { s: { ann: { identifier: "Named" }, of: { struct: [["a", "Int"]] } } })
+    statusOf("success", { s: { ann: { description: "Described" }, of: "String" } })
+    statusOf("success", { s: { ann: { identifier: "Both", description: "Wins" }, of: "String" } })
+    statusOf("success", { text: true })
+    statusOf("success", { text: true, ct: "text/html" })
+    statusOf("success", { s: "String", ct: "application/problem+json" })
+    for (const st of [400, 401, 403, 404, 409, 418, 422, 429, 500, 502, 503]) statusOf("error", { s: "String", status: st })
+    statusOf("error", { s: "String" })
+    statusOf("error", { s: { ann: { identifier: "Oops" }, of: { struct: [["e", "String"]] } } })
+    statusOf("error", { empty: 404 })
+    for (const b of allBuiltins) statusOf("error", { builtin: b })
+
+    return out
+  }
+}

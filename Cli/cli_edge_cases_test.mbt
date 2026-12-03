@@ -378,45 +378,49 @@ test "Cli edge: completion scripts never evaluate command, subcommand, or flag n
   let bash = @Cli.Completions::generate(exe, Bash, d)
   let bash_lines = bash.split("\n").map(l => l.to_owned()).collect()
   // A newline in the executable name cannot escape the header comment
-  assert_eq(bash_lines[0], "# bash completion for my tool $(touch PWNED)")
+  assert_eq(bash_lines[0], "###-begin-my tool $(touch PWNED)-completions-###")
   // case patterns are quoted literals
   assert_true(
     bash.contains(
-      "      '$(touch PWNED)|*') _tool___touch_PWNED___ \"$i\"; return ;;",
+      "      '$(touch PWNED)|*')\n        _tool___touch_PWNED___ \"$i\"",
     ),
   )
-  assert_true(bash.contains("      'it'\\''s') "))
+  assert_true(bash.contains("      'it'\\''s')\n"))
   assert_true(bash.contains("      '--out$(touch PWNED)'|-o) _skip_next=1 ;;"))
   assert_true(bash.contains("      '--out$(touch PWNED)'=*|-o=*) ;;"))
   // compgen -W re-expands its word list, so every metacharacter is backslash-escaped
   assert_true(
     bash.contains(
-      "compgen -W '--out\\$\\(touch\\ PWNED\\) -o --v\\* --no-v\\*' -- \"$cur\"",
+      "_filtered_flags+=\" --out\\\\\\$\\\\(touch\\\\ PWNED\\\\) -o\"",
     ),
   )
-  assert_true(bash.has_suffix("complete -F _tool 'my tool\n$(touch PWNED)'"))
+  assert_true(bash.contains("_filtered_flags+=\" --v\\\\* --no-v\\\\*\""))
+  assert_true(
+    bash.contains(
+      "complete -F _my_tool___touch_PWNED_ 'my tool\n$(touch PWNED)'\n",
+    ),
+  )
   // Ordinary names stay bare so existing scripts are unchanged
   let plain_bash = @Cli.Completions::generate("tool", Bash, {
     ..d,
     flags: [],
     subcommands: [{ ..d.subcommands[0], name: "sub", }],
   })
-  assert_true(plain_bash.contains("      sub) _tool_sub \"$i\"; return ;;"))
-  assert_true(plain_bash.has_suffix("complete -F _tool tool"))
+  assert_true(plain_bash.contains("      sub)\n        _tool_sub \"$i\""))
+  assert_true(plain_bash.contains("complete -F _tool tool\n"))
   let zsh = @Cli.Completions::generate(exe, Zsh, d)
   assert_true(zsh.has_prefix("#compdef my tool $(touch PWNED)\n"))
   assert_true(
-    zsh.contains("        '$(touch PWNED)|*') _tool___touch_PWNED___ ;;"),
-  )
-  assert_true(zsh.contains("        'it'\\''s') "))
-  let fish = @Cli.Completions::generate(exe, Fish, d)
-  let fish_exe = "'my tool\n$(touch PWNED)'"
-  assert_true(fish.has_prefix("# fish completion for my tool $(touch PWNED)\n"))
-  assert_true(
-    fish.contains(
-      "complete -c \{fish_exe} -n '__fish_use_subcommand' -l 'out$(touch PWNED)' -s o -r -f",
+    zsh.contains(
+      "        '$(touch PWNED)|*')\n          _tool___touch_PWNED___",
     ),
   )
+  assert_true(zsh.contains("        'it'\\''s')\n"))
+  let fish = @Cli.Completions::generate(exe, Fish, d)
+  assert_true(
+    fish.has_prefix("###-begin-my tool $(touch PWNED)-completions-###\n"),
+  )
+  assert_true(fish.contains("-l 'out$(touch PWNED)' -s o -r -f"))
   assert_true(fish.contains("-l 'v*'"))
   assert_true(fish.contains("-l 'no-v*'"))
   assert_true(

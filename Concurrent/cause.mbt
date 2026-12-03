@@ -378,8 +378,10 @@ pub fn[E] Cause::size(self : Cause[E]) -> Int32 {
 }
 
 ///|
-/// Collapse a `Cause[E]` into a single summary string, prioritizing typed failures,
-/// then defects, then cleanup failures, then interruptions.
+/// Collapse a `Cause[E]` into a single summary string like Effect's `Cause.squash`:
+/// the first typed failure, else the first defect's message, else the cleanup failures,
+/// else `"All fibers interrupted without error"` for an interrupt-only cause and
+/// `"Empty cause"` for an empty one.
 pub fn[E] Cause::squash_with(
   self : Cause[E],
   on_fail : (E) -> String,
@@ -393,11 +395,10 @@ pub fn[E] Cause::squash_with(
           let cleanups = self.all_cleanup_failures()
           if !cleanups.is_empty() {
             format_cleanup_summary(cleanups[:])
+          } else if self.reasons.is_empty() {
+            "Empty cause"
           } else {
-            match self.find_interrupt() {
-              Some(r) => @debug.to_string(r)
-              None => ""
-            }
+            "All fibers interrupted without error"
           }
         }
       }
@@ -590,46 +591,40 @@ pub fn[E] Cause::filter_reasons(
 }
 
 ///|
-/// Render this `Cause[E]` as a multi-line human-readable diagnostic using `format_error`.
+/// Render this `Cause[E]` like Effect's `Cause.pretty`, using `format_error` for typed
+/// failures. Each failure, defect and cleanup failure is one error block
+/// (`Error: <message>`; a defect with a non-empty location adds an
+/// `    at <location>` frame; a cleanup failure renders as `CleanupError: ...`), and the
+/// blocks are joined by newlines. An empty message renders as `Unknown error: `.
+/// Interrupts are only rendered when nothing else failed, as Effect's
+/// `InterruptError: All fibers interrupted without error` block listing each
+/// interruptor. An empty cause renders as the empty string.
 pub fn[E] Cause::pretty_with(
   self : Cause[E],
   format_error : (E) -> String,
 ) -> String {
-  if self.reasons.is_empty() {
-    return "EmptyCause"
-  }
-  let sb = StringBuilder()
-  for i in 0..<self.reasons.length() {
-    if i > 0 {
-      sb.write_string("\n")
-    }
-    match self.reasons[i] {
-      Fail(e) => {
-        sb.write_string("Fail: ")
-        sb.write_string(format_error(e))
-      }
-      Die(d) => {
-        sb.write_string("Die(")
-        sb.write_string(d.location)
-        sb.write_string("): ")
-        sb.write_string(d.message)
-      }
-      Interrupt(c) => {
-        sb.write_string("Interrupt: ")
-        sb.write_string(@debug.to_string(c))
-      }
-      Cleanup(cf) => {
-        sb.write_string("Cleanup(")
-        sb.write_string(cf.resource)
-        if cf.timed_out {
-          sb.write_string(", timed_out")
-        }
-        sb.write_string("): ")
-        sb.write_string(cf.message)
-      }
+  let blocks : Array[String] = []
+  let interrupts : Array[CancelReason] = []
+  for reason in self.reasons {
+    match reason {
+      Interrupt(c) => interrupts.push(c)
+      _ => blocks.push(reason_pretty(reason, format_error, frames=true))
     }
   }
-  sb.to_string()
+  if blocks.is_empty() && !interrupts.is_empty() {
+    let sb = StringBuilder()
+    sb.write_string(
+      "InterruptError: All fibers interrupted without error {\n  [cause]: InterruptCause: The fiber was interrupted by:",
+    )
+    for c in interrupts {
+      sb.write_string("\n      at fiber (")
+      sb.write_string(c.to_string())
+      sb.write_string(")")
+    }
+    sb.write_string("\n}")
+    return sb.to_string()
+  }
+  blocks.join("\n")
 }
 
 ///|
@@ -1561,34 +1556,66 @@ pub fn[E] Cause::find_defect(self : Cause[E]) -> Result[Defect, Cause[E]] {
 
 ///|
 /// Collapse this cause into its single most important message using `Show` for typed
-/// failures: first typed failure, else first defect, else cleanup failures, else interrupt.
+/// failures (see `squash_with`).
 pub fn[E : Show] Cause::squash(self : Cause[E]) -> String {
   self.squash_with(e => e.to_string())
 }
 
 ///|
-fn[E] reason_pretty(reason : Reason[E], format_error : (E) -> String) -> String {
-  match reason {
-    Fail(e) => "Fail: " + format_error(e)
-    Die(d) => "Die(" + d.location + "): " + d.message
-    Interrupt(c) => "Interrupt: " + @debug.to_string(c)
-    Cleanup(cf) =>
-      "Cleanup(" +
-      cf.resource +
-      (if cf.timed_out { ", timed_out" } else { "" }) +
-      "): " +
-      cf.message
+/// Effect's message rule: an empty message renders as `Unknown error: `.
+fn pretty_message(message : String) -> String {
+  if message == "" {
+    "Unknown error: "
+  } else {
+    message
   }
 }
 
 ///|
-/// Render every reason of this cause as its own diagnostic line, using `format_error` for
-/// typed failures. An empty cause yields an empty array.
+fn[E] reason_pretty(
+  reason : Reason[E],
+  format_error : (E) -> String,
+  frames~ : Bool = false,
+) -> String {
+  match reason {
+    Fail(e) => "Error: " + pretty_message(format_error(e))
+    Die(d) =>
+      "Error: " +
+      pretty_message(d.message) +
+      (if frames && d.location != "" { "\n    at " + d.location } else { "" })
+    Interrupt(_) => "InterruptError: All fibers interrupted without error"
+    Cleanup(cf) =>
+      "CleanupError: " +
+      pretty_message(
+        (if cf.resource == "" { "" } else { cf.resource + ": " }) +
+        cf.message +
+        (if cf.timed_out { " (timed out)" } else { "" }),
+      )
+  }
+}
+
+///|
+/// Render each error of this cause as one `<name>: <message>` line, like the errors of
+/// Effect's `Cause.prettyErrors`, using `format_error` for typed failures. Interrupts
+/// are skipped unless nothing else failed, in which case the result is the single
+/// `InterruptError: All fibers interrupted without error`. An empty cause yields an
+/// empty array.
 pub fn[E] Cause::pretty_errors_with(
   self : Cause[E],
   format_error : (E) -> String,
 ) -> Array[String] {
-  self.reasons.map(r => reason_pretty(r, format_error))
+  let out : Array[String] = []
+  let mut interrupted = false
+  for reason in self.reasons {
+    match reason {
+      Interrupt(_) => interrupted = true
+      _ => out.push(reason_pretty(reason, format_error, frames=false))
+    }
+  }
+  if out.is_empty() && interrupted {
+    out.push("InterruptError: All fibers interrupted without error")
+  }
+  out
 }
 
 ///|
@@ -1942,12 +1969,18 @@ pub fn[E] Cause::is_interrupt_reason(reason : Reason[E]) -> Bool {
 }
 
 ///|
-/// Extract all interruption reasons from this `Cause[E]` as `Ok(interrupts)` when at least
-/// one interruption is present, or `Err(self)` otherwise (Effect `Cause.filterInterruptors` parity).
+/// Extract the distinct interruption reasons of this `Cause[E]` (first occurrence order,
+/// like the set Effect returns) as `Ok(interrupts)` when at least one interruption is
+/// present, or `Err(self)` otherwise (Effect `Cause.filterInterruptors` parity).
 pub fn[E] Cause::filter_interruptors(
   self : Cause[E],
 ) -> Result[Array[CancelReason], Cause[E]] {
-  let interrupts = self.all_interrupts()
+  let interrupts : Array[CancelReason] = []
+  for c in self.all_interrupts() {
+    if !interrupts.contains(c) {
+      interrupts.push(c)
+    }
+  }
   if interrupts.is_empty() {
     Err(self)
   } else {

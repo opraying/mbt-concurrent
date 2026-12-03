@@ -66,6 +66,9 @@ test "Logger formatters, from_sink, map/map_input, filter_log_level, zip, and co
     annotations: [("db", "primary")],
     span_id: Some("0000000000000002"),
     trace_id: Some("00000000000000000000000000000001"),
+    fiber_id: None,
+    log_spans: [],
+    cause: None,
   }
 
   let json_line = @Observe.Logger::format_json(entry)
@@ -75,17 +78,17 @@ test "Logger formatters, from_sink, map/map_input, filter_log_level, zip, and co
 
   let logfmt_line = @Observe.Logger::format_logfmt(entry)
   assert_eq(logfmt_line, @Observe.Logger::format_log_fmt(entry))
-  assert_true(logfmt_line.contains("msg=\"slow query\""))
+  assert_true(logfmt_line.contains("message=\"slow query\""))
   assert_true(logfmt_line.contains("db=primary"))
 
   let simple_line = @Observe.Logger::format_simple(entry)
-  assert_true(simple_line.contains("timestamp=500"))
+  assert_true(simple_line.contains("timestamp=1970-01-01T00:00:00.500Z"))
   assert_true(simple_line.contains("level=WARN"))
   assert_true(simple_line.contains("message=\"slow query\""))
 
   let pretty_plain = @Observe.Logger::format_pretty(entry)
-  assert_true(pretty_plain.contains("[500] WARN: slow query"))
-  assert_true(pretty_plain.contains("| db=primary"))
+  assert_true(pretty_plain.contains("[00:00:00.500] WARN: slow query"))
+  assert_true(pretty_plain.contains("\n  db: primary"))
   let pretty_color = @Observe.Logger::format_pretty(entry, colors=true)
   assert_true(pretty_color.contains("\u001b[33mWARN\u001b[0m"))
 
@@ -134,7 +137,7 @@ test "Logger formatters, from_sink, map/map_input, filter_log_level, zip, and co
   assert_eq(out_logfmt.length(), 1)
   assert_eq(out_json.length(), 1)
   assert_eq(out_struct.length(), 1)
-  assert_true(out_logfmt[0].contains("msg=l"))
+  assert_true(out_logfmt[0].contains("message=l"))
   assert_true(out_json[0].contains("\"message\":\"j\""))
   assert_true(out_struct[0].contains("\"message\":\"s\""))
 
@@ -312,13 +315,13 @@ async test "Metric boundaries, timers, update/modify/value, map_input, constant_
   assert_eq(from_arr.values(), [10.0, 25.0, 50.0])
   assert_eq(
     @Observe.MetricRegistry::boundaries_from_iterable([-1.0, 5.0, 2.0, 5.0][:]),
-    [2.0, 5.0],
+    [5.0, 2.0, 1.0 / 0.0],
   )
   let lin = @Observe.MetricBoundaries::linear(start=10.0, width=20.0, count=5)
   assert_eq(lin.values(), [10.0, 30.0, 50.0, 70.0])
   assert_eq(
     @Observe.MetricRegistry::linear_boundaries(start=10.0, width=20.0, count=5),
-    [10.0, 30.0, 50.0, 70.0],
+    [10.0, 30.0, 50.0, 70.0, 1.0 / 0.0],
   )
   let exp = @Observe.MetricBoundaries::exponential(
     start=1.0,
@@ -332,7 +335,7 @@ async test "Metric boundaries, timers, update/modify/value, map_input, constant_
       factor=2.0,
       count=5,
     ),
-    [1.0, 2.0, 4.0, 8.0],
+    [1.0, 2.0, 4.0, 8.0, 1.0 / 0.0],
   )
   assert_eq(
     @Observe.MetricBoundaries::linear(start=1.0, width=1.0, count=1).values(),
@@ -429,22 +432,25 @@ async test "Metric boundaries, timers, update/modify/value, map_input, constant_
   sw.observe_at(10.0, clock.now_ms())
   clock.advance_ms(60L)
   sw.observe(20.0)
-  assert_eq(sw.quantile(0.5), Some(15.0))
+  // Nearest-rank median of [10, 20] (Effect: sorted[ceil(0.5 * 2) - 1]).
+  assert_eq(sw.quantile(0.5), Some(10.0))
   // Advance past 100ms from first observation (now elapsed=120ms for first, 60ms for second)
   clock.advance_ms(60L)
   assert_eq(sw.quantile(0.5), Some(20.0))
   assert_true(
-    sw.value() is @Observe.MetricSnapshot::SummarySnapshot(count=1L, ..),
+    // Count, sum, min and max cover the summary's lifetime, like Effect.
+    sw.value() is @Observe.MetricSnapshot::SummarySnapshot(count=2L, ..),
   )
 
   // dump & remove
   let text = reg.dump()
-  assert_true(text.contains("jobs_total{env=\"prod\"}"))
+  assert_true(text.contains("name=jobs_total"))
+  assert_true(text.contains("attributes=[env: prod]"))
   assert_true(text.contains("window_latency"))
   assert_true(reg.remove("jobs_total", labels=[("env", "prod")][:]))
   assert_false(reg.remove("jobs_total", labels=[("env", "prod")][:]))
   let after_labeled_remove = reg.dump()
-  assert_false(after_labeled_remove.contains("jobs_total{env=\"prod\"}"))
+  assert_false(after_labeled_remove.contains("attributes=[env: prod]"))
   assert_true(reg.remove("jobs_total"))
   let after_all_remove = reg.dump()
   assert_false(after_all_remove.contains("jobs_total"))

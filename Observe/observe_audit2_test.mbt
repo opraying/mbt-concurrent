@@ -176,15 +176,30 @@ test "LogEntry logfmt and simple lines: keys cannot split or forge lines" {
     ],
     span_id: None,
     trace_id: None,
+    fiber_id: None,
+    log_spans: [],
+    cause: None,
   }
   let logfmt = entry.to_logfmt_line()
+  // Effect's logfmt only quotes values with white space, `"` or `=`.
   assert_eq(
-    logfmt, "ts=5 level=INFO msg=\"hi\\u001b[31m\" user_id__x__level=\"a b\" ok=plain ctl=\"a\\u0000b\"",
+    logfmt, "timestamp=1970-01-01T00:00:00.005Z level=INFO message=hi\u{1b}[31m user_id__x__level=\"a b\" ok=plain ctl=a\u{0}b",
   )
   assert_false(logfmt.contains("\n"))
   let simple = entry.to_simple_line()
+  assert_eq(simple, logfmt)
+  let multiline : @Observe.LogEntry = {
+    ..entry,
+    message: "a\nb",
+    annotations: [],
+  }
   assert_eq(
-    simple, "timestamp=5 level=INFO message=\"hi\\u001b[31m\" user_id__x__level=\"a b\" ok=plain ctl=\"a\\u0000b\"",
+    multiline.to_logfmt_line(),
+    "timestamp=1970-01-01T00:00:00.005Z level=INFO message=\"a\\nb\"",
+  )
+  assert_eq(
+    multiline.to_simple_line(),
+    "timestamp=1970-01-01T00:00:00.005Z level=INFO message=\"a\nb\"",
   )
   // Unicode white space in values is quoted, like JavaScript's \s.
   let nbsp : @Observe.LogEntry = {
@@ -192,7 +207,10 @@ test "LogEntry logfmt and simple lines: keys cannot split or forge lines" {
     message: "a\u{a0}b",
     annotations: [],
   }
-  assert_eq(nbsp.to_logfmt_line(), "ts=5 level=INFO msg=\"a\u{a0}b\"")
+  assert_eq(
+    nbsp.to_logfmt_line(),
+    "timestamp=1970-01-01T00:00:00.005Z level=INFO message=\"a\u{a0}b\"",
+  )
   assert_eq(@Observe.Logger::format_logfmt(entry), logfmt)
   assert_eq(@Observe.Logger::format_simple(entry), simple)
 }
@@ -206,18 +224,22 @@ test "LogEntry console, structured and level names" {
     annotations: [("pct", "93")],
     span_id: Some("s1"),
     trace_id: Some("t1"),
+    fiber_id: None,
+    log_spans: [],
+    cause: None,
   }
   assert_eq(
     entry.to_console_line(),
-    "[7] WARN disk trace_id=t1 span_id=s1 pct=93",
+    "[00:00:00.007] WARN: disk { pct: '93' } trace_id=t1 span_id=s1",
   )
   assert_eq(entry.to_structured(), {
-    "timestamp_ms": 7,
-    "level": "WARN",
     "message": "disk",
+    "level": "WARN",
+    "timestamp": "1970-01-01T00:00:00.007Z",
+    "annotations": { "pct": "93" },
+    "spans": {},
     "trace_id": "t1",
     "span_id": "s1",
-    "annotations": { "pct": "93" },
   })
   let bare : @Observe.LogEntry = {
     ..entry,
@@ -226,9 +248,11 @@ test "LogEntry console, structured and level names" {
     trace_id: None,
   }
   assert_eq(bare.to_structured(), {
-    "timestamp_ms": 7,
-    "level": "WARN",
     "message": "disk",
+    "level": "WARN",
+    "timestamp": "1970-01-01T00:00:00.007Z",
+    "annotations": {},
+    "spans": {},
   })
   assert_eq(@Observe.LogLevel::values().map(l => l.as_str()), [
     "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL", "OFF",
@@ -255,8 +279,8 @@ test "Logger.console_logfmt and console_pretty_tty write through their sink" {
   )
   plain.debug("quiet")
   assert_eq(lines, [
-    "ts=42 level=INFO msg=started port=8080", "[42] \u{1b}[31mERROR\u{1b}[0m: failed",
-    "[42] DEBUG: quiet",
+    "timestamp=1970-01-01T00:00:00.042Z level=INFO message=started port=8080", "\u{1b}[37m[00:00:00.042]\u{1b}[0m \u{1b}[31mERROR\u{1b}[0m: \u{1b}[1m\u{1b}[36mfailed\u{1b}[0m",
+    "[00:00:00.042] DEBUG: quiet",
   ])
   // Off is never emitted, whatever the logger.
   lf.log(Off, "never")
@@ -318,7 +342,8 @@ test "MetricRegistry: counter_is_incremental, boundaries_from_array and labeled 
   assert_eq(reg.counter_is_incremental("free"), Some(false))
   assert_eq(reg.counter_is_incremental("g"), None)
   assert_eq(reg.counter_is_incremental("missing"), None)
-  // Boundaries are sorted, de-duplicated, finite and positive.
+  // Like Effect's boundariesFromIterable: the distinct positive values in
+  // their original order, then +Infinity.
   assert_eq(
     @Observe.MetricRegistry::boundaries_from_array([
       5.0,
@@ -329,7 +354,7 @@ test "MetricRegistry: counter_is_incremental, boundaries_from_array and labeled 
       1.0 / 0.0,
       2.5,
     ]),
-    [1.0, 2.5, 5.0],
+    [5.0, 1.0, 1.0 / 0.0, 2.5, 1.0 / 0.0],
   )
   let s1 = reg.summary(
     "lat",

@@ -160,6 +160,12 @@ pub fn LogLevel::is_enabled(self : LogLevel, min_level : LogLevel) -> Bool {
 
 ///|
 /// Structured log record emitted by a `Logger`.
+///
+/// Besides the level, message, time and annotations it carries Effect's log
+/// context: `fiber_id` (rendered as `#<id>`), `log_spans` (Effect
+/// `withLogSpan` labels with their start time in milliseconds, innermost
+/// first) and `cause` (an already rendered cause, e.g. `Cause::pretty`).
+/// `span_id` and `trace_id` correlate the record with a tracer `Span`.
 #derive(Eq, @debug.Debug)
 pub(all) struct LogEntry {
   timestamp_ms : Int64
@@ -168,6 +174,9 @@ pub(all) struct LogEntry {
   annotations : Array[(String, String)]
   span_id : String?
   trace_id : String?
+  fiber_id : Int32?
+  log_spans : Array[(String, Int64)]
+  cause : String?
 }
 
 ///|
@@ -179,63 +188,102 @@ pub impl Show for LogEntry with fn output(self, logger) {
 pub extend LogEntry with Show::{output}
 
 ///|
-/// Format this `LogEntry` as a compact human-readable console line.
-pub fn LogEntry::to_console_line(self : LogEntry) -> String {
-  let sb = StringBuilder()
-  sb.write_char('[')
-  sb.write_string(self.timestamp_ms.to_string())
-  sb.write_string("] ")
-  sb.write_string(self.level.as_str())
-  sb.write_char(' ')
-  sb.write_string(self.message)
-  if self.trace_id is Some(tid) {
-    sb.write_string(" trace_id=")
-    sb.write_string(tid)
+/// Build a `LogEntry`; every field other than the time, level and message is
+/// optional (no annotations, log spans, fiber, cause or tracer correlation).
+pub fn LogEntry::new(
+  timestamp_ms~ : Int64,
+  level~ : LogLevel,
+  message~ : String,
+  annotations? : ArrayView[(String, String)],
+  span_id? : String,
+  trace_id? : String,
+  fiber_id? : Int32,
+  log_spans? : ArrayView[(String, Int64)],
+  cause? : String,
+) -> LogEntry {
+  {
+    timestamp_ms,
+    level,
+    message,
+    annotations: match annotations {
+      Some(a) => a.to_owned()
+      None => []
+    },
+    span_id,
+    trace_id,
+    fiber_id,
+    log_spans: match log_spans {
+      Some(s) => s.to_owned()
+      None => []
+    },
+    cause,
   }
-  if self.span_id is Some(sid) {
-    sb.write_string(" span_id=")
-    sb.write_string(sid)
-  }
-  for pair in self.annotations {
-    let (k, v) = pair
-    sb.write_char(' ')
-    sb.write_string(k)
-    sb.write_char('=')
-    sb.write_string(v)
-  }
-  sb.to_string()
 }
 
 ///|
-/// Convert this `LogEntry` into a structured `@json.Json` object containing
-/// `timestamp_ms`, `level`, `message`, and optional `trace_id`, `span_id`, and `annotations`.
-pub fn LogEntry::to_structured(self : LogEntry) -> @json.Json {
-  let obj : Map[String, @json.Json] = Map([
-    ("timestamp_ms", @json.Json::number(self.timestamp_ms.to_double())),
-    ("level", @json.Json::string(self.level.as_str())),
-    ("message", @json.Json::string(self.message)),
-  ])
-  if self.trace_id is Some(tid) {
-    obj["trace_id"] = @json.Json::string(tid)
+fn pad_int(n : Int64, width : Int32) -> String {
+  let s = n.to_string()
+  if s.length() >= width {
+    s
+  } else {
+    "0".repeat(width - s.length()) + s
   }
-  if self.span_id is Some(sid) {
-    obj["span_id"] = @json.Json::string(sid)
-  }
-  if !self.annotations.is_empty() {
-    let ann : Map[String, @json.Json] = Map([])
-    for pair in self.annotations {
-      let (k, v) = pair
-      ann[k] = @json.Json::string(v)
-    }
-    obj["annotations"] = @json.Json::object(ann)
-  }
-  @json.Json::object(obj)
 }
 
 ///|
-/// Serialize this `LogEntry` as a single RFC-8259 JSON line.
-pub fn LogEntry::to_json_line(self : LogEntry) -> String {
-  self.to_structured().stringify()
+/// Split an epoch millisecond time into the UTC civil date and time of day:
+/// (year, month, day, hour, minute, second, millisecond).
+fn civil_from_epoch_ms(
+  ms : Int64,
+) -> (Int64, Int64, Int64, Int64, Int64, Int64, Int64) {
+  let day_ms = 86_400_000L
+  let mut days = ms / day_ms
+  let mut rem = ms % day_ms
+  if rem < 0L {
+    rem = rem + day_ms
+    days = days - 1L
+  }
+  // Howard Hinnant's days_from_civil inverse.
+  let z = days + 719_468L
+  let era = (if z >= 0L { z } else { z - 146_096L }) / 146_097L
+  let doe = z - era * 146_097L
+  let yoe = (doe - doe / 1460L + doe / 36_524L - doe / 146_096L) / 365L
+  let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+  let mp = (5L * doy + 2L) / 153L
+  let d = doy - (153L * mp + 2L) / 5L + 1L
+  let m = if mp < 10L { mp + 3L } else { mp - 9L }
+  let y = yoe + era * 400L + (if m <= 2L { 1L } else { 0L })
+  (
+    y,
+    m,
+    d,
+    rem / 3_600_000L,
+    rem / 60_000L % 60L,
+    rem / 1000L % 60L,
+    rem % 1000L,
+  )
+}
+
+///|
+/// `Date.prototype.toISOString` of an epoch millisecond time
+/// (`YYYY-MM-DDTHH:MM:SS.mmmZ`, with a signed six-digit year outside 0..9999).
+fn iso_timestamp(ms : Int64) -> String {
+  let (y, mo, d, h, mi, s, milli) = civil_from_epoch_ms(ms)
+  let year = if y >= 0L && y <= 9999L {
+    pad_int(y, 4)
+  } else if y < 0L {
+    "-" + pad_int(-y, 6)
+  } else {
+    "+" + pad_int(y, 6)
+  }
+  "\{year}-\{pad_int(mo, 2)}-\{pad_int(d, 2)}T\{pad_int(h, 2)}:\{pad_int(mi, 2)}:\{pad_int(s, 2)}.\{pad_int(milli, 3)}Z"
+}
+
+///|
+/// `HH:MM:SS.mmm` in UTC: Effect's default date format for the console loggers.
+fn time_of_day(ms : Int64) -> String {
+  let (_, _, _, h, mi, s, milli) = civil_from_epoch_ms(ms)
+  "\{pad_int(h, 2)}:\{pad_int(mi, 2)}:\{pad_int(s, 2)}.\{pad_int(milli, 3)}"
 }
 
 ///|
@@ -255,57 +303,247 @@ fn is_logfmt_space(ch : Char) -> Bool {
 }
 
 ///|
-fn is_logfmt_control(ch : Char) -> Bool {
-  ch.to_int() < 0x20 || ch.to_int() == 0x7F
-}
-
-///|
-/// Write an annotation key like Effect's `formatLabel`: white space, `=` and
-/// `"` become `_` so a key can never split or forge a `key=value` pair or
-/// a log line. Other control characters are replaced too.
-fn write_logfmt_key(sb : StringBuilder, key : String) -> Unit {
+/// Effect's `formatLabel`: white space, `=` and `"` become `_` so a key can
+/// never split or forge a `key=value` pair.
+fn format_log_label(key : String) -> String {
+  let sb = StringBuilder()
   for ch in key {
-    if is_logfmt_space(ch) || ch == '=' || ch == '"' || is_logfmt_control(ch) {
+    if is_logfmt_space(ch) || ch == '=' || ch == '"' {
       sb.write_char('_')
     } else {
       sb.write_char(ch)
     }
   }
+  sb.to_string()
 }
 
 ///|
-fn write_logfmt_value(sb : StringBuilder, value : String) -> Unit {
-  let mut needs_quote = value.is_empty()
-  if !needs_quote {
-    for ch in value {
-      if is_logfmt_space(ch) ||
-        is_logfmt_control(ch) ||
-        ch == '=' ||
-        ch == '"' ||
-        ch == '\\' {
-        needs_quote = true
+/// A value is written bare unless it contains white space, `"` or `=`.
+fn is_text_only(value : String) -> Bool {
+  for ch in value {
+    if is_logfmt_space(ch) || ch == '"' || ch == '=' {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Quote a value with JSON string syntax (Effect's `formatLogFmt`).
+fn json_quote(value : String) -> String {
+  @json.Json::string(value).stringify()
+}
+
+///|
+/// Quote a value in double quotes, escaping bare `"` and leaving backslash
+/// sequences as they are (Effect's `formatSimple`).
+fn simple_quote(value : String) -> String {
+  let sb = StringBuilder()
+  sb.write_char('"')
+  let chars = value.to_array()
+  let mut i = 0
+  while i < chars.length() {
+    let ch = chars[i]
+    if ch == '\\' && i + 1 < chars.length() {
+      sb.write_char('\\')
+      sb.write_char(chars[i + 1])
+      i = i + 2
+      continue
+    }
+    if ch == '"' {
+      sb.write_string("\\\"")
+    } else {
+      sb.write_char(ch)
+    }
+    i = i + 1
+  }
+  sb.write_char('"')
+  sb.to_string()
+}
+
+///|
+/// Annotations as a record: a repeated key keeps its first position and its last value.
+fn dedupe_annotations(
+  annotations : Array[(String, String)],
+) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  for pair in annotations {
+    let mut replaced = false
+    for i in 0..<out.length() {
+      if out[i].0 == pair.0 {
+        out[i] = pair
+        replaced = true
         break
       }
     }
+    if !replaced {
+      out.push(pair)
+    }
   }
-  if !needs_quote {
-    sb.write_string(value)
-    return
+  out
+}
+
+///|
+/// The key-value line shared by Effect's `formatLogFmt` and `formatSimple`.
+fn LogEntry::key_value_line(
+  self : LogEntry,
+  quote : (String) -> String,
+) -> String {
+  let sb = StringBuilder()
+  let field = (label : String, value : String) => {
+    sb.write_string(format_log_label(label))
+    sb.write_char('=')
+    sb.write_string(if is_text_only(value) { value } else { quote(value) })
   }
-  sb.write_char('"')
-  for ch in value {
+  field("timestamp", iso_timestamp(self.timestamp_ms))
+  sb.write_char(' ')
+  field("level", self.level.as_str())
+  if self.fiber_id is Some(id) {
+    sb.write_char(' ')
+    field("fiber", "#\{id}")
+  }
+  sb.write_char(' ')
+  field("message", self.message)
+  if self.cause is Some(cause) && !cause.is_empty() {
+    sb.write_char(' ')
+    field("cause", cause)
+  }
+  for span in self.log_spans {
+    sb.write_char(' ')
+    sb.write_string(format_log_label(span.0))
+    sb.write_char('=')
+    sb.write_string((self.timestamp_ms - span.1).to_string())
+    sb.write_string("ms")
+  }
+  for pair in dedupe_annotations(self.annotations) {
+    sb.write_char(' ')
+    field(pair.0, pair.1)
+  }
+  if self.trace_id is Some(tid) {
+    sb.write_char(' ')
+    field("trace_id", tid)
+  }
+  if self.span_id is Some(sid) {
+    sb.write_char(' ')
+    field("span_id", sid)
+  }
+  sb.to_string()
+}
+
+///|
+/// Format this `LogEntry` as Effect's `Logger.formatLogFmt` line:
+/// `timestamp=<ISO> level=<LEVEL> fiber=#<id> message=<msg> cause=<cause> <span>=<n>ms <key>=<value>`.
+/// Values containing white space, `"` or `=` are JSON-quoted; in keys and span
+/// labels those characters become `_`. `fiber` and `cause` are omitted when
+/// absent; `trace_id` and `span_id` follow the annotations when present.
+pub fn LogEntry::to_logfmt_line(self : LogEntry) -> String {
+  self.key_value_line(json_quote)
+}
+
+///|
+/// Format this `LogEntry` as Effect's `Logger.formatSimple` line: the same fields
+/// as `LogEntry::to_logfmt_line`, but quoted values only escape bare `"`
+/// (control characters and backslash sequences are written as they are).
+pub fn LogEntry::to_simple_line(self : LogEntry) -> String {
+  self.key_value_line(simple_quote)
+}
+
+///|
+/// Convert this `LogEntry` into Effect's `Logger.formatStructured` object:
+/// `message`, `level`, `timestamp` (ISO-8601), `cause` (when present), `annotations`,
+/// `spans` (label to elapsed milliseconds) and `fiberId` (`#<id>`, when known),
+/// followed by `trace_id` and `span_id` when the entry is correlated with a span.
+pub fn LogEntry::to_structured(self : LogEntry) -> @json.Json {
+  let obj : Map[String, @json.Json] = Map([
+    ("message", @json.Json::string(self.message)),
+    ("level", @json.Json::string(self.level.as_str())),
+    ("timestamp", @json.Json::string(iso_timestamp(self.timestamp_ms))),
+  ])
+  if self.cause is Some(cause) && !cause.is_empty() {
+    obj["cause"] = @json.Json::string(cause)
+  }
+  let ann : Map[String, @json.Json] = Map([])
+  for pair in self.annotations {
+    ann[pair.0] = @json.Json::string(pair.1)
+  }
+  obj["annotations"] = @json.Json::object(ann)
+  let spans : Map[String, @json.Json] = Map([])
+  for span in self.log_spans {
+    spans[span.0] = @json.Json::number((self.timestamp_ms - span.1).to_double())
+  }
+  obj["spans"] = @json.Json::object(spans)
+  if self.fiber_id is Some(id) {
+    obj["fiberId"] = @json.Json::string("#\{id}")
+  }
+  if self.trace_id is Some(tid) {
+    obj["trace_id"] = @json.Json::string(tid)
+  }
+  if self.span_id is Some(sid) {
+    obj["span_id"] = @json.Json::string(sid)
+  }
+  @json.Json::object(obj)
+}
+
+///|
+/// Serialize this `LogEntry` as Effect's `Logger.formatJson` line (the
+/// `LogEntry::to_structured` object as compact JSON).
+pub fn LogEntry::to_json_line(self : LogEntry) -> String {
+  self.to_structured().stringify()
+}
+
+///|
+/// The `[<time>] <LEVEL> (#<fiber>) <span>=<n>ms...` prefix shared by the console loggers.
+fn LogEntry::console_header(
+  self : LogEntry,
+  color : (String, Array[String]) -> String,
+) -> String {
+  let sb = StringBuilder()
+  sb.write_string(color("[" + time_of_day(self.timestamp_ms) + "]", ["37"]))
+  sb.write_char(' ')
+  sb.write_string(color(self.level.as_str(), level_ansi_colors(self.level)))
+  if self.fiber_id is Some(id) {
+    sb.write_string(" (#\{id})")
+  }
+  for span in self.log_spans {
+    sb.write_char(' ')
+    sb.write_string(format_log_label(span.0))
+    sb.write_char('=')
+    sb.write_string((self.timestamp_ms - span.1).to_string())
+    sb.write_string("ms")
+  }
+  sb.write_char(':')
+  sb.to_string()
+}
+
+///|
+/// Node's `util.inspect` quoting of a string: single quotes unless the text
+/// contains one (then double quotes, then backticks), with control characters,
+/// the chosen quote and backslash escaped.
+fn inspect_string(s : String) -> String {
+  let mut quote = '\''
+  if s.contains("'") {
+    if !s.contains("\"") {
+      quote = '"'
+    } else if !s.contains("`") && !s.contains("$" + "{") {
+      quote = '`'
+    }
+  }
+  let hex = "0123456789ABCDEF"
+  let sb = StringBuilder()
+  sb.write_char(quote)
+  for ch in s {
+    let code = ch.to_int()
     match ch {
-      '\\' => sb.write_string("\\\\")
-      '"' => sb.write_string("\\\"")
       '\n' => sb.write_string("\\n")
-      '\r' => sb.write_string("\\r")
       '\t' => sb.write_string("\\t")
+      '\r' => sb.write_string("\\r")
+      '\u{08}' => sb.write_string("\\b")
+      '\u{0C}' => sb.write_string("\\f")
+      '\\' => sb.write_string("\\\\")
+      '\'' if quote == '\'' => sb.write_string("\\'")
       _ =>
-        if is_logfmt_control(ch) {
-          // JSON-style escape, as Effect's logfmt quotes values with JSON.
-          let code = ch.to_int()
-          let hex = "0123456789abcdef"
-          sb.write_string("\\u00")
+        if code < 0x20 || (code >= 0x7F && code <= 0x9F) {
+          sb.write_string("\\x")
           sb.write_char(hex.get_char(code >> 4).unwrap_or('0'))
           sb.write_char(hex.get_char(code & 15).unwrap_or('0'))
         } else {
@@ -313,116 +551,158 @@ fn write_logfmt_value(sb : StringBuilder, value : String) -> Unit {
         }
     }
   }
-  sb.write_char('"')
+  sb.write_char(quote)
+  sb.to_string()
 }
 
 ///|
-/// Serialize this `LogEntry` as a single `logfmt` (`key=value`) line with proper quoting and escaping.
-/// Values with white space, `=`, `"`, `\\` or control characters are quoted and
-/// escaped; in annotation keys those characters become `_` (Effect's
-/// `formatLabel`), so the output is always exactly one line.
-pub fn LogEntry::to_logfmt_line(self : LogEntry) -> String {
+fn is_inspect_identifier(key : String) -> Bool {
+  if key.is_empty() {
+    return false
+  }
+  let mut first = true
+  for ch in key {
+    let ok = (ch >= 'a' && ch <= 'z') ||
+      (ch >= 'A' && ch <= 'Z') ||
+      ch == '_' ||
+      (!first && ch >= '0' && ch <= '9')
+    if !ok {
+      return false
+    }
+    first = false
+  }
+  true
+}
+
+///|
+/// Node's `util.inspect` of a flat record of strings: on one line when it fits
+/// the 80-column break length, otherwise one property per line.
+fn inspect_record(pairs : Array[(String, String)]) -> String {
+  let entries = pairs.map(pair => {
+    let key = if is_inspect_identifier(pair.0) {
+      pair.0
+    } else {
+      inspect_string(pair.0)
+    }
+    key + ": " + inspect_string(pair.1)
+  })
+  let n = entries.length()
+  let mut total = 2 * n + 11
+  let mut fits = total + n <= 80
+  if fits {
+    for e in entries {
+      total = total + e.length()
+      if total > 80 {
+        fits = false
+        break
+      }
+    }
+  }
+  if fits {
+    "{ " + entries.join(", ") + " }"
+  } else {
+    "{\n  " + entries.join(",\n  ") + "\n}"
+  }
+}
+
+///|
+/// Format this `LogEntry` like Effect's `Logger.defaultLogger` console output:
+/// `[HH:MM:SS.mmm] <LEVEL> (#<fiber>) <span>=<n>ms: <message> <cause> { key: 'value' }`,
+/// with the time in UTC and the annotations rendered as Node's `util.inspect` does.
+/// Tracer correlation, when present, follows as `trace_id=`/`span_id=`.
+pub fn LogEntry::to_console_line(self : LogEntry) -> String {
   let sb = StringBuilder()
-  sb.write_string("ts=")
-  sb.write_string(self.timestamp_ms.to_string())
-  sb.write_string(" level=")
-  sb.write_string(self.level.as_str())
-  sb.write_string(" msg=")
-  write_logfmt_value(sb, self.message)
+  sb.write_string(self.console_header((text, _) => text))
+  sb.write_char(' ')
+  sb.write_string(self.message)
+  if self.cause is Some(cause) && !cause.is_empty() {
+    sb.write_char(' ')
+    sb.write_string(cause)
+  }
+  let anns = dedupe_annotations(self.annotations)
+  if !anns.is_empty() {
+    sb.write_char(' ')
+    sb.write_string(inspect_record(anns))
+  }
   if self.trace_id is Some(tid) {
     sb.write_string(" trace_id=")
-    write_logfmt_value(sb, tid)
+    sb.write_string(tid)
   }
   if self.span_id is Some(sid) {
     sb.write_string(" span_id=")
-    write_logfmt_value(sb, sid)
-  }
-  for pair in self.annotations {
-    let (k, v) = pair
-    sb.write_char(' ')
-    write_logfmt_key(sb, k)
-    sb.write_char('=')
-    write_logfmt_value(sb, v)
+    sb.write_string(sid)
   }
   sb.to_string()
 }
 
 ///|
-/// Format this `LogEntry` in Effect's simple key-value style
-/// (`timestamp=<ms> level=<LEVEL> message=<value> ...`), quoting values and
-/// sanitizing annotation keys like `LogEntry::to_logfmt_line`.
-pub fn LogEntry::to_simple_line(self : LogEntry) -> String {
-  let sb = StringBuilder()
-  sb.write_string("timestamp=")
-  sb.write_string(self.timestamp_ms.to_string())
-  sb.write_string(" level=")
-  sb.write_string(self.level.as_str())
-  sb.write_string(" message=")
-  write_logfmt_value(sb, self.message)
-  if self.trace_id is Some(tid) {
-    sb.write_string(" trace_id=")
-    write_logfmt_value(sb, tid)
-  }
-  if self.span_id is Some(sid) {
-    sb.write_string(" span_id=")
-    write_logfmt_value(sb, sid)
-  }
-  for pair in self.annotations {
-    let (k, v) = pair
-    sb.write_char(' ')
-    write_logfmt_key(sb, k)
-    sb.write_char('=')
-    write_logfmt_value(sb, v)
-  }
-  sb.to_string()
-}
-
-///|
-fn level_ansi_prefix(level : LogLevel) -> String {
+/// ANSI SGR codes Effect's pretty logger uses for each level.
+fn level_ansi_colors(level : LogLevel) -> Array[String] {
   match level {
-    Trace => "\u001b[90m"
-    Debug => "\u001b[34m"
-    Info => "\u001b[32m"
-    Warn => "\u001b[33m"
-    Error => "\u001b[31m"
-    Fatal => "\u001b[1;31m"
-    Off => "\u001b[90m"
+    Trace => ["90"]
+    Debug => ["34"]
+    Info => ["32"]
+    Warn => ["33"]
+    Error => ["31"]
+    Fatal => ["101", "30"]
+    Off => []
   }
 }
 
 ///|
-/// Format this `LogEntry` as a pretty human-readable console line with optional ANSI colors.
+fn ansi_color(text : String, codes : Array[String]) -> String {
+  let sb = StringBuilder()
+  for code in codes {
+    sb.write_string("\u001b[")
+    sb.write_string(code)
+    sb.write_char('m')
+  }
+  sb.write_string(text)
+  sb.write_string("\u001b[0m")
+  sb.to_string()
+}
+
+///|
+fn write_indented(sb : StringBuilder, text : String) -> Unit {
+  for line in text.split("\n") {
+    sb.write_string("\n  ")
+    sb.write_view(line)
+  }
+}
+
+///|
+/// Format this `LogEntry` like Effect's `Logger.consolePrettyTty`: a first line
+/// `[HH:MM:SS.mmm] <LEVEL> (#<fiber>) <span>=<n>ms: <message>` (time in UTC), then,
+/// indented by two spaces, the cause and one `key: value` line per annotation.
+/// With `colors`, the time, level, message and keys get Effect's ANSI colors.
+/// Tracer correlation, when present, is listed as `trace_id`/`span_id` annotations.
 pub fn LogEntry::to_pretty_line(
   self : LogEntry,
   colors~ : Bool = false,
 ) -> String {
-  let sb = StringBuilder()
-  sb.write_char('[')
-  sb.write_string(self.timestamp_ms.to_string())
-  sb.write_string("] ")
-  if colors {
-    sb.write_string(level_ansi_prefix(self.level))
-    sb.write_string(self.level.as_str())
-    sb.write_string("\u001b[0m")
-  } else {
-    sb.write_string(self.level.as_str())
+  let color = (text : String, codes : Array[String]) => {
+    if colors {
+      ansi_color(text, codes)
+    } else {
+      text
+    }
   }
-  sb.write_string(": ")
-  sb.write_string(self.message)
+  let sb = StringBuilder()
+  sb.write_string(self.console_header(color))
+  sb.write_char(' ')
+  sb.write_string(color(self.message, ["1", "36"]))
+  if self.cause is Some(cause) && !cause.is_empty() {
+    write_indented(sb, cause)
+  }
+  let anns = dedupe_annotations(self.annotations)
   if self.trace_id is Some(tid) {
-    sb.write_string(" | trace_id=")
-    sb.write_string(tid)
+    anns.push(("trace_id", tid))
   }
   if self.span_id is Some(sid) {
-    sb.write_string(" | span_id=")
-    sb.write_string(sid)
+    anns.push(("span_id", sid))
   }
-  for pair in self.annotations {
-    let (k, v) = pair
-    sb.write_string(" | ")
-    sb.write_string(k)
-    sb.write_char('=')
-    sb.write_string(v)
+  for pair in anns {
+    write_indented(sb, color(pair.0 + ":", ["1", "37"]) + " " + pair.1)
   }
   sb.to_string()
 }
@@ -492,6 +772,8 @@ pub struct Logger {
   priv emit : (LogEntry) -> Unit
   priv clock : @Concurrent.Clock
   priv base_annotations : Array[(String, String)]
+  priv base_spans : Array[(String, Int64)]
+  priv fiber_id : Int32?
 }
 
 ///|
@@ -505,7 +787,7 @@ pub fn Logger::new(
     Some(c) => c
     None => default_observe_clock()
   }
-  { emit, clock: clk, base_annotations: [], }
+  { emit, clock: clk, base_annotations: [], base_spans: [], fiber_id: None, }
 }
 
 ///|
@@ -887,10 +1169,18 @@ pub fn Logger::batched(
 /// Return a new `Logger` that transforms each `LogEntry` via `f` before emitting to `self`.
 pub fn Logger::map(self : Logger, f : (LogEntry) -> LogEntry) -> Logger {
   let inner = self.emit
+  self.with_emit(entry => inner(f(entry)))
+}
+
+///|
+/// This logger's context (clock, annotations, log spans, fiber) with a new sink.
+fn Logger::with_emit(self : Logger, emit : (LogEntry) -> Unit) -> Logger {
   {
-    emit: entry => inner(f(entry)),
+    emit,
     clock: self.clock,
     base_annotations: self.base_annotations.copy(),
+    base_spans: self.base_spans.copy(),
+    fiber_id: self.fiber_id,
   }
 }
 
@@ -906,11 +1196,7 @@ pub fn Logger::map_input(self : Logger, f : (String) -> String) -> Logger {
 #alias(filter_log_level)
 pub fn Logger::filter_min_level(self : Logger, min_level : LogLevel) -> Logger {
   let inner = self.emit
-  {
-    emit: entry => if entry.level.is_enabled(min_level) { inner(entry) },
-    clock: self.clock,
-    base_annotations: self.base_annotations.copy(),
-  }
+  self.with_emit(entry => if entry.level.is_enabled(min_level) { inner(entry) })
 }
 
 ///|
@@ -921,44 +1207,58 @@ pub fn Logger::dynamic_min_level(
   level_ref : Ref[LogLevel],
 ) -> Logger {
   let inner = self.emit
-  {
-    emit: entry => if entry.level.is_enabled(level_ref.val) { inner(entry) },
-    clock: self.clock,
-    base_annotations: self.base_annotations.copy(),
-  }
+  self.with_emit(entry => {
+    if entry.level.is_enabled(level_ref.val) {
+      inner(entry)
+    }
+  })
 }
 
 ///|
-fn prepend_logger_annotations(
-  base : Array[(String, String)],
-  entry : LogEntry,
-) -> LogEntry {
-  if base.is_empty() {
+fn prepend_logger_context(logger : Logger, entry : LogEntry) -> LogEntry {
+  if logger.base_annotations.is_empty() &&
+    logger.base_spans.is_empty() &&
+    (logger.fiber_id is None || entry.fiber_id is Some(_)) {
     return entry
   }
-  let all = base.copy()
+  let all = logger.base_annotations.copy()
   for pair in entry.annotations {
     all.push(pair)
   }
-  { ..entry, annotations: all, }
+  let spans = entry.log_spans.copy()
+  for span in logger.base_spans {
+    spans.push(span)
+  }
+  {
+    ..entry,
+    annotations: dedupe_annotations(all),
+    log_spans: spans,
+    fiber_id: match entry.fiber_id {
+      Some(id) => Some(id)
+      None => logger.fiber_id
+    },
+  }
 }
 
 ///|
 /// Combine two loggers so every emitted entry is delivered to both `self` and `other`,
-/// while keeping each child's private `base_annotations` isolated from its sibling.
+/// while keeping each child's private annotations, log spans and fiber id isolated
+/// from its sibling.
 #alias(zip)
 pub fn Logger::combine(self : Logger, other : Logger) -> Logger {
   let emit_a = self.emit
   let emit_b = other.emit
-  let base_a = self.base_annotations.copy()
-  let base_b = other.base_annotations.copy()
+  let ctx_a = self.with_emit(emit_a)
+  let ctx_b = other.with_emit(emit_b)
   {
     emit: entry => {
-      emit_a(prepend_logger_annotations(base_a, entry))
-      emit_b(prepend_logger_annotations(base_b, entry))
+      emit_a(prepend_logger_context(ctx_a, entry))
+      emit_b(prepend_logger_context(ctx_b, entry))
     },
     clock: self.clock,
     base_annotations: [],
+    base_spans: [],
+    fiber_id: None,
   }
 }
 
@@ -972,16 +1272,47 @@ pub fn Logger::with_annotations(
   for pair in annotations {
     merged.push(pair)
   }
-  { emit: self.emit, clock: self.clock, base_annotations: merged, }
+  { ..self.with_emit(self.emit), base_annotations: dedupe_annotations(merged), }
 }
 
 ///|
-/// Emit a structured log entry at `level` with optional per-call annotations and `Span` correlation.
+/// Return a new `Logger` that adds an Effect log span (`Effect.withLogSpan`) to every
+/// entry: `label` with its start time `start_ms` (default: now on this logger's
+/// clock). Formatters render it as `<label>=<elapsed>ms`; the newest span comes first.
+pub fn Logger::with_log_span(
+  self : Logger,
+  label : String,
+  start_ms? : Int64,
+) -> Logger {
+  let start = match start_ms {
+    Some(ms) => ms
+    None => self.clock.now_ms()
+  }
+  let spans = [(label, start)]
+  for span in self.base_spans {
+    spans.push(span)
+  }
+  { ..self.with_emit(self.emit), base_spans: spans, }
+}
+
+///|
+/// Return a new `Logger` whose entries carry `fiber_id` (rendered as `#<id>`, like
+/// the id of the Effect fiber that logs).
+pub fn Logger::with_fiber_id(self : Logger, fiber_id : Int32) -> Logger {
+  { ..self.with_emit(self.emit), fiber_id: Some(fiber_id), }
+}
+
+///|
+/// Emit a structured log entry at `level` with optional per-call annotations, an
+/// already rendered `cause` (e.g. `@Concurrent.Cause::pretty`) and `Span` correlation.
+/// Annotations behave as a record: a repeated key keeps its first position and
+/// takes the last value.
 pub fn Logger::log(
   self : Logger,
   level : LogLevel,
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
+  cause? : String,
   span? : Span,
 ) -> Unit {
   if level is Off {
@@ -999,9 +1330,12 @@ pub fn Logger::log(
     timestamp_ms: self.clock.now_ms(),
     level,
     message,
-    annotations: all_anns,
+    annotations: dedupe_annotations(all_anns),
     span_id: sid,
     trace_id: tid,
+    fiber_id: self.fiber_id,
+    log_spans: self.base_spans.copy(),
+    cause,
   }
   (self.emit)(entry)
 }
@@ -1012,9 +1346,10 @@ pub fn Logger::trace(
   self : Logger,
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
+  cause? : String,
   span? : Span,
 ) -> Unit {
-  self.log(Trace, message, annotations~, span?)
+  self.log(Trace, message, annotations~, cause?, span?)
 }
 
 ///|
@@ -1023,9 +1358,10 @@ pub fn Logger::debug(
   self : Logger,
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
+  cause? : String,
   span? : Span,
 ) -> Unit {
-  self.log(Debug, message, annotations~, span?)
+  self.log(Debug, message, annotations~, cause?, span?)
 }
 
 ///|
@@ -1034,9 +1370,10 @@ pub fn Logger::info(
   self : Logger,
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
+  cause? : String,
   span? : Span,
 ) -> Unit {
-  self.log(Info, message, annotations~, span?)
+  self.log(Info, message, annotations~, cause?, span?)
 }
 
 ///|
@@ -1045,9 +1382,10 @@ pub fn Logger::warn(
   self : Logger,
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
+  cause? : String,
   span? : Span,
 ) -> Unit {
-  self.log(Warn, message, annotations~, span?)
+  self.log(Warn, message, annotations~, cause?, span?)
 }
 
 ///|
@@ -1056,9 +1394,10 @@ pub fn Logger::error(
   self : Logger,
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
+  cause? : String,
   span? : Span,
 ) -> Unit {
-  self.log(Error, message, annotations~, span?)
+  self.log(Error, message, annotations~, cause?, span?)
 }
 
 ///|
@@ -1067,7 +1406,8 @@ pub fn Logger::fatal(
   self : Logger,
   message : String,
   annotations~ : ArrayView[(String, String)] = [][:],
+  cause? : String,
   span? : Span,
 ) -> Unit {
-  self.log(Fatal, message, annotations~, span?)
+  self.log(Fatal, message, annotations~, cause?, span?)
 }

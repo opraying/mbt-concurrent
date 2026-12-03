@@ -108,87 +108,231 @@ fn register_schema_doc(
 }
 
 ///|
+/// Push one OpenAPI parameter per property of the object schema `doc` (Effect
+/// `processParameters`): path parameters are always required, others when the
+/// property is required.
 fn extract_parameters_from_doc(
   doc : @Schema.JsonSchemaDocument,
   location : String,
   components_schemas : Map[String, @json.Json],
   out : Array[@json.Json],
-) -> Map[String, Bool] {
-  for def_name, def_schema in doc.definitions {
-    components_schemas[def_name] = rewrite_openapi_refs(def_schema)
+) -> Unit {
+  register_container_definitions(doc, components_schemas)
+  let schema = openapi_resolve_root(doc)
+  guard schema is Object(obj) && obj.get("properties") is Some(Object(props)) else {
+    return
   }
-  let emitted : Map[String, Bool] = Map([])
-  match doc.schema {
-    Object(obj) =>
-      if obj.get("properties") is Some(Object(props)) {
-        let req_set : Map[String, Bool] = Map([])
-        if obj.get("required") is Some(Array(reqs)) {
-          for r in reqs {
-            if r is String(name) {
-              req_set[name] = true
-            }
-          }
-        }
-        for name, prop_schema in props {
-          let param_obj : Map[String, @json.Json] = Map([])
-          param_obj["name"] = @json.Json::string(name)
-          param_obj["in"] = @json.Json::string(location)
-          let is_req = location == "path" || req_set.contains(name)
-          param_obj["required"] = @json.Json::boolean(is_req)
-          param_obj["schema"] = rewrite_openapi_refs(prop_schema)
-          out.push(@json.Json::object(param_obj))
-          emitted[name] = true
-        }
-      }
-    _ => ()
+  let required = openapi_required_names(schema)
+  for name, prop_schema in props {
+    out.push(
+      @json.Json::object(
+        Map([
+          ("name", @json.Json::string(name)),
+          ("in", @json.Json::string(location)),
+          ("schema", rewrite_openapi_refs(prop_schema)),
+          (
+            "required",
+            @json.Json::boolean(location == "path" || required.contains(name)),
+          ),
+        ]),
+      ),
+    )
   }
-  emitted
 }
 
 ///|
-fn add_response_spec_to_map(
-  spec : ErasedResponseSpec,
-  responses : Map[String, @json.Json],
+/// Accumulated OpenAPI response object for one status code (Effect's
+/// ResponseBodies entry): descriptions, content schemas by media type, and
+/// response headers.
+priv struct OpenApiResponseAcc {
+  descriptions : Array[String]
+  content : Array[(String, Array[@json.Json])]
+  headers : Map[String, @json.Json]
+}
+
+///|
+fn OpenApiResponseAcc::add_description(
+  self : OpenApiResponseAcc,
+  description : String,
+) -> Unit {
+  if !self.descriptions.contains(description) {
+    self.descriptions.push(description)
+  }
+}
+
+///|
+fn OpenApiResponseAcc::add_content(
+  self : OpenApiResponseAcc,
+  content_type : String,
+  schema : @json.Json,
+) -> Unit {
+  for entry in self.content {
+    let (ct, schemas) = entry
+    if ct == content_type {
+      if !schemas.contains(schema) {
+        schemas.push(schema)
+      }
+      return
+    }
+  }
+  self.content.push((content_type, [schema]))
+}
+
+///|
+/// A media-type map with one schema per content type, or an `anyOf` union when
+/// several schemas share a content type (Effect unions them).
+fn openapi_content_json(
+  content : Array[(String, Array[@json.Json])],
+) -> @json.Json {
+  let out : Map[String, @json.Json] = Map([])
+  for entry in content {
+    let (ct, schemas) = entry
+    let schema = if schemas.length() == 1 {
+      schemas[0]
+    } else {
+      @json.Json::object(Map([("anyOf", @json.Json::array(schemas))]))
+    }
+    out[ct] = @json.Json::object(Map([("schema", schema)]))
+  }
+  @json.Json::object(out)
+}
+
+///|
+/// The schema of a document, following a root `$ref` into its definitions.
+fn openapi_resolve_root(doc : @Schema.JsonSchemaDocument) -> @json.Json {
+  match doc.schema {
+    Object(obj) if obj.get("$ref") is Some(String(target)) =>
+      match target.rev_find("/") {
+        Some(i) =>
+          doc.definitions.get(target[i + 1:].to_owned()).unwrap_or(doc.schema)
+        None => doc.schema
+      }
+    other => other
+  }
+}
+
+///|
+fn openapi_required_names(schema : @json.Json) -> Array[String] {
+  match schema {
+    Object(obj) =>
+      match obj.get("required") {
+        Some(Array(reqs)) =>
+          reqs.filter_map(r => if r is String(name) { Some(name) } else { None })
+        _ => []
+      }
+    _ => []
+  }
+}
+
+///|
+/// Register the definitions a parameter or header container references; the
+/// container itself, when it is a named root definition, is not a component
+/// (Effect only keeps definitions reachable from the projected properties).
+fn register_container_definitions(
+  doc : @Schema.JsonSchemaDocument,
   components_schemas : Map[String, @json.Json],
 ) -> Unit {
-  let key = spec.status.to_string()
-  let resp_obj : Map[String, @json.Json] = Map([])
-  let desc = spec.description.unwrap_or(
-    @Http.HttpStatus::reason_phrase(spec.status),
-  )
-  resp_obj["description"] = @json.Json::string(desc)
-  if !spec.is_no_content {
+  let root_name = match doc.schema {
+    Object(obj) if obj.get("$ref") is Some(String(target)) =>
+      target.rev_find("/").map(i => target[i + 1:].to_owned())
+    _ => None
+  }
+  for def_name, def_schema in doc.definitions {
+    if root_name != Some(def_name) {
+      components_schemas[def_name] = rewrite_openapi_refs(def_schema)
+    }
+  }
+}
+
+///|
+fn add_response_spec(
+  spec : ErasedResponseSpec,
+  responses : Map[Int32, OpenApiResponseAcc],
+  order : Array[Int32],
+  components_schemas : Map[String, @json.Json],
+) -> Unit {
+  let acc = match responses.get(spec.status) {
+    Some(acc) => acc
+    None => {
+      let acc : OpenApiResponseAcc = {
+        descriptions: [],
+        content: [],
+        headers: Map([]),
+      }
+      responses[spec.status] = acc
+      order.push(spec.status)
+      acc
+    }
+  }
+  // Effect resolves a response description from the schema's description,
+  // then its identifier; no-content responses fall back to "<No Content>".
+  let description = match spec.description {
+    Some(d) => Some(d)
+    None => spec.identifier
+  }
+  if spec.is_no_content {
+    acc.add_description(description.unwrap_or("<No Content>"))
+  } else {
+    if description is Some(d) {
+      acc.add_description(d)
+    }
     if spec.encoding.content_type() is Some(ct) {
-      let schema_json = register_schema_doc(
-        spec.json_schema,
-        spec.identifier,
-        components_schemas,
+      acc.add_content(
+        ct,
+        register_schema_doc(
+          spec.json_schema,
+          spec.identifier,
+          components_schemas,
+        ),
       )
-      let media_obj : Map[String, @json.Json] = Map([])
-      media_obj["schema"] = schema_json
-      let content_obj : Map[String, @json.Json] = Map([])
-      content_obj[ct] = @json.Json::object(media_obj)
-      resp_obj["content"] = @json.Json::object(content_obj)
     }
   }
   if spec.headers_json_schema is Some(hdoc) {
-    let headers_out : Map[String, @json.Json] = Map([])
-    match hdoc.schema {
-      Object(hobj) =>
-        if hobj.get("properties") is Some(Object(props)) {
-          for hname, hschema in props {
-            headers_out[hname] = @json.Json::object(
-              Map([("schema", rewrite_openapi_refs(hschema))]),
-            )
-          }
+    register_container_definitions(hdoc, components_schemas)
+    let hschema = openapi_resolve_root(hdoc)
+    let required = openapi_required_names(hschema)
+    if hschema is Object(hobj) && hobj.get("properties") is Some(Object(props)) {
+      for hname, prop in props {
+        let name = to_lower_ascii(hname)
+        if name != "content-type" {
+          acc.headers[name] = @json.Json::object(
+            Map([
+              ("schema", rewrite_openapi_refs(prop)),
+              ("required", @json.Json::boolean(required.contains(hname))),
+            ]),
+          )
         }
-      _ => ()
-    }
-    if !headers_out.is_empty() {
-      resp_obj["headers"] = @json.Json::object(headers_out)
+      }
     }
   }
-  responses[key] = @json.Json::object(resp_obj)
+}
+
+///|
+fn openapi_responses_json(
+  responses : Map[Int32, OpenApiResponseAcc],
+  order : Array[Int32],
+  default_success : (Int32) -> String,
+) -> @json.Json {
+  let out : Map[String, @json.Json] = Map([])
+  for status in order {
+    guard responses.get(status) is Some(acc) else { continue }
+    let obj : Map[String, @json.Json] = Map([])
+    obj["description"] = @json.Json::string(
+      if acc.descriptions.is_empty() {
+        default_success(status)
+      } else {
+        acc.descriptions.join(" | ")
+      },
+    )
+    if !acc.content.is_empty() {
+      obj["content"] = openapi_content_json(acc.content)
+    }
+    if !acc.headers.is_empty() {
+      obj["headers"] = @json.Json::object(acc.headers)
+    }
+    out[status.to_string()] = @json.Json::object(obj)
+  }
+  @json.Json::object(out)
 }
 
 ///|
@@ -207,8 +351,27 @@ fn openapi_method_key(m : @Http.HttpMethod) -> String {
 }
 
 ///|
+/// Comparable form of a security scheme: HTTP schemes are case-insensitive and
+/// header API keys are compared by lower-cased header name (Effect
+/// `securitySchemeForComparison`).
+fn security_scheme_for_comparison(scheme : @json.Json) -> @json.Json {
+  guard scheme is Object(obj) else { return scheme }
+  let out = obj.copy()
+  match (obj.get("type"), obj.get("scheme"), obj.get("in"), obj.get("name")) {
+    (Some(String("http")), Some(String(s)), _, _) =>
+      out["scheme"] = @json.Json::string(to_lower_ascii(s))
+    (Some(String("apiKey")), _, Some(String("header")), Some(String(n))) =>
+      out["name"] = @json.Json::string(to_lower_ascii(n))
+    _ => ()
+  }
+  @json.Json::object(out)
+}
+
+///|
 /// Generate a complete OpenAPI 3.1.0 specification from an `HttpApi`
-/// (Effect `OpenApi.fromApi`).
+/// (Effect `OpenApi.fromApi`). The title defaults to "Api" and the version to
+/// "0.0.1" unless the API is annotated; the `title`, `version` and
+/// `description` arguments override the annotations.
 pub fn OpenApi::from_api(
   api : HttpApi,
   title? : String,
@@ -220,7 +383,7 @@ pub fn OpenApi::from_api(
   info_obj["title"] = @json.Json::string(
     match title {
       Some(t) => t
-      None => ann.title.unwrap_or(api.identifier())
+      None => ann.title.unwrap_or("Api")
     },
   )
   info_obj["version"] = @json.Json::string(
@@ -253,6 +416,9 @@ pub fn OpenApi::from_api(
     components_schemas[name] = rewrite_openapi_refs(schema_json)
   }
   let security_schemes : Map[String, @json.Json] = Map([])
+  let same_scheme = fn(a : @json.Json, b : @json.Json) {
+    security_scheme_for_comparison(a) == security_scheme_for_comparison(b)
+  }
   let register_security_scheme = fn(
     s : HttpApiSecurity,
     owner_name : String?,
@@ -264,7 +430,7 @@ pub fn OpenApi::from_api(
         security_schemes[base] = scheme_json
         return base
       }
-      Some(existing) if existing == scheme_json => return base
+      Some(existing) if same_scheme(existing, scheme_json) => return base
       Some(_) => ()
     }
     if owner_name is Some(mw_name) && !mw_name.is_empty() && mw_name != base {
@@ -274,7 +440,7 @@ pub fn OpenApi::from_api(
           security_schemes[prefixed] = scheme_json
           return prefixed
         }
-        Some(existing) if existing == scheme_json => return prefixed
+        Some(existing) if same_scheme(existing, scheme_json) => return prefixed
         Some(_) => ()
       }
     }
@@ -286,7 +452,7 @@ pub fn OpenApi::from_api(
           security_schemes[candidate] = scheme_json
           return candidate
         }
-        Some(existing) if existing == scheme_json => return candidate
+        Some(existing) if same_scheme(existing, scheme_json) => return candidate
         Some(_) => suffix += 1
       }
     }
@@ -346,107 +512,97 @@ pub fn OpenApi::from_api(
         op_obj["deprecated"] = @json.Json::boolean(true)
       }
 
-      // Parameters (path, query, header)
+      // Parameters: path, payload of a body-less method (sent as query
+      // parameters), headers, then query.
+      let has_body = ep.http_method.has_body()
       let parameters : Array[@json.Json] = []
-      let emitted_path_params = match ep.path_schema {
-        Some(doc) =>
-          extract_parameters_from_doc(
-            doc, "path", components_schemas, parameters,
-          )
-        None => Map([])
+      if ep.path_schema is Some(doc) {
+        extract_parameters_from_doc(doc, "path", components_schemas, parameters)
       }
-      let path_param_names = extract_path_param_names(ep.path)
-      for pname in path_param_names {
-        if !emitted_path_params.contains(pname) {
-          let fallback_schema = match ep.path_schema {
-            Some(doc) if path_param_names.length() == 1 =>
-              rewrite_openapi_refs(doc.schema)
-            _ =>
-              @json.Json::object(Map([("type", @json.Json::string("string"))]))
-          }
-          parameters.push(
-            @json.Json::object(
-              Map([
-                ("name", @json.Json::string(pname)),
-                ("in", @json.Json::string("path")),
-                ("required", @json.Json::boolean(true)),
-                ("schema", fallback_schema),
-              ]),
-            ),
-          )
-        }
-      }
-      if ep.url_params_schema is Some(doc) {
-        ignore(
-          extract_parameters_from_doc(
-            doc, "query", components_schemas, parameters,
-          ),
+      if !has_body && ep.has_payload && ep.payload_specs.length() == 1 {
+        extract_parameters_from_doc(
+          ep.payload_specs[0].json_schema,
+          "query",
+          components_schemas,
+          parameters,
         )
       }
       if ep.headers_schema is Some(doc) {
-        ignore(
-          extract_parameters_from_doc(
-            doc, "header", components_schemas, parameters,
-          ),
+        extract_parameters_from_doc(
+          doc, "header", components_schemas, parameters,
+        )
+      }
+      if ep.url_params_schema is Some(doc) {
+        extract_parameters_from_doc(
+          doc, "query", components_schemas, parameters,
         )
       }
       op_obj["parameters"] = @json.Json::array(parameters)
 
-      // Request body
-      if ep.has_payload && !ep.payload_specs.is_empty() {
-        let content_obj : Map[String, @json.Json] = Map([])
+      // Request body (only for methods that carry one)
+      if has_body && ep.has_payload {
+        let content : Array[(String, Array[@json.Json])] = []
+        let acc : OpenApiResponseAcc = {
+          descriptions: [],
+          content,
+          headers: Map([]),
+        }
         for pspec in ep.payload_specs {
           if pspec.encoding.content_type() is Some(ct) {
-            let schema_json = register_schema_doc(
-              pspec.json_schema,
-              pspec.identifier,
-              components_schemas,
+            acc.add_content(
+              ct,
+              register_schema_doc(
+                pspec.json_schema,
+                pspec.identifier,
+                components_schemas,
+              ),
             )
-            content_obj[ct] = @json.Json::object(Map([("schema", schema_json)]))
           }
         }
-        let rb_obj : Map[String, @json.Json] = Map([
-          ("required", @json.Json::boolean(true)),
-          ("content", @json.Json::object(content_obj)),
-        ])
-        if ep.payload_specs[0].description is Some(d) {
-          rb_obj["description"] = @json.Json::string(d)
+        if !content.is_empty() {
+          op_obj["requestBody"] = @json.Json::object(
+            Map([
+              ("content", openapi_content_json(content)),
+              ("required", @json.Json::boolean(true)),
+            ]),
+          )
         }
-        op_obj["requestBody"] = @json.Json::object(rb_obj)
       }
 
-      // Responses (success + api/group/middleware/endpoint errors)
-      let responses : Map[String, @json.Json] = Map([])
+      // Responses: successes, then API/group/endpoint (incl. middleware) errors,
+      // grouped by status.
+      let successes : Map[Int32, OpenApiResponseAcc] = Map([])
+      let success_order : Array[Int32] = []
       for sspec in ep.success_specs {
-        add_response_spec_to_map(sspec, responses, components_schemas)
+        add_response_spec(sspec, successes, success_order, components_schemas)
       }
+      let errors : Map[Int32, OpenApiResponseAcc] = Map([])
+      let error_order : Array[Int32] = []
       for espec in api.error_specs() {
-        add_response_spec_to_map(espec, responses, components_schemas)
+        add_response_spec(espec, errors, error_order, components_schemas)
       }
       for espec in group.error_specs() {
-        add_response_spec_to_map(espec, responses, components_schemas)
-      }
-      for mw in effective_mws {
-        for espec in mw.error_specs() {
-          add_response_spec_to_map(espec, responses, components_schemas)
-        }
+        add_response_spec(espec, errors, error_order, components_schemas)
       }
       for espec in ep.error_specs {
-        add_response_spec_to_map(espec, responses, components_schemas)
+        add_response_spec(espec, errors, error_order, components_schemas)
       }
-      if (ep.has_path || ep.has_url_params || ep.has_headers || ep.has_payload) &&
-        !responses.contains("400") {
-        let decode_spec = ErasedResponseSpec::from_api_schema(
-          HttpApiSchema::as_json(HttpApiDecodeError::schema(), status=400),
-          status=400,
-          description="Bad Request",
-        )
-        add_response_spec_to_map(decode_spec, responses, components_schemas)
+      let responses : Map[String, @json.Json] = Map([])
+      if openapi_responses_json(successes, success_order, _ => "Success")
+        is Object(s) {
+        for k, v in s {
+          responses[k] = v
+        }
+      }
+      if openapi_responses_json(errors, error_order, _ => "Error") is Object(e) {
+        for k, v in e {
+          responses[k] = v
+        }
       }
       op_obj["responses"] = @json.Json::object(responses)
 
       // Security requirements (AND across stacked middlewares, OR within one
-      // middleware; optional middleware adds `{}` alternative; omit empty `[]`).
+      // middleware; optional middleware adds an `{}` alternative).
       let mut req_maps : Array[Map[String, @json.Json]] = []
       let apply_alternatives = fn(alts : Array[String?]) {
         if alts.is_empty() {
@@ -506,15 +662,9 @@ pub fn OpenApi::from_api(
         let sname = register_security_scheme(s, None)
         apply_alternatives([Some(sname)])
       }
-      if !req_maps.is_empty() {
-        let op_security : Array[@json.Json] = []
-        for req_obj in req_maps {
-          op_security.push(@json.Json::object(req_obj))
-        }
-        op_obj["security"] = @json.Json::array(op_security)
-      }
+      op_obj["security"] = @json.Json::array(req_maps.map(@json.Json::object))
 
-      let tpl = path_to_openapi_template(ep.path)
+      let tpl = path_to_openapi_template(ep.path, ep.path_schema)
       let path_item = match paths.get(tpl) {
         Some(existing) => existing
         None => {
@@ -542,6 +692,7 @@ pub fn OpenApi::from_api(
     ("info", @json.Json::object(info_obj)),
     ("paths", @json.Json::object(paths_json)),
     ("components", @json.Json::object(components_obj)),
+    ("security", @json.Json::array([])),
     ("tags", @json.Json::array(tags)),
   ])
 

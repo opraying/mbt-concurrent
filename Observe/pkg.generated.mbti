@@ -130,7 +130,11 @@ pub(all) struct LogEntry {
   annotations : Array[(String, String)]
   span_id : String?
   trace_id : String?
+  fiber_id : Int32?
+  log_spans : Array[(String, Int64)]
+  cause : String?
 }
+pub fn LogEntry::new(timestamp_ms~ : Int64, level~ : LogLevel, message~ : String, annotations? : ArrayView[(String, String)], span_id? : String, trace_id? : String, fiber_id? : Int32, log_spans? : ArrayView[(String, Int64)], cause? : String) -> Self
 pub fn LogEntry::output(Self, &@builtin.Logger) -> Unit
 pub fn LogEntry::to_console_line(Self) -> String
 pub fn LogEntry::to_json_line(Self) -> String
@@ -179,11 +183,11 @@ pub fn Logger::console_logfmt(sink? : (String) -> Unit, clock? : @Concurrent.Clo
 pub fn Logger::console_pretty(sink? : (String) -> Unit, colors? : Bool, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::console_pretty_tty(sink? : (String) -> Unit, colors? : Bool, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::console_structured(sink? : (String) -> Unit, clock? : @Concurrent.Clock) -> Self
-pub fn Logger::debug(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::debug(Self, String, annotations? : ArrayView[(String, String)], cause? : String, span? : Span) -> Unit
 pub fn Logger::default_logger(sink? : (String) -> Unit, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::dynamic_min_level(Self, @ref.Ref[LogLevel]) -> Self
-pub fn Logger::error(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
-pub fn Logger::fatal(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::error(Self, String, annotations? : ArrayView[(String, String)], cause? : String, span? : Span) -> Unit
+pub fn Logger::fatal(Self, String, annotations? : ArrayView[(String, String)], cause? : String, span? : Span) -> Unit
 #alias(filter_log_level)
 pub fn Logger::filter_min_level(Self, LogLevel) -> Self
 pub fn Logger::format_json(LogEntry) -> String
@@ -194,21 +198,23 @@ pub fn Logger::format_simple(LogEntry) -> String
 pub fn Logger::format_structured(LogEntry) -> @json.Json
 pub fn Logger::from_sink((String) -> Unit, format? : (LogEntry) -> String, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::in_memory(max_entries? : Int32, clock? : @Concurrent.Clock) -> (Self, InMemoryLogSink)
-pub fn Logger::info(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::info(Self, String, annotations? : ArrayView[(String, String)], cause? : String, span? : Span) -> Unit
 pub fn Logger::json_lines((String) -> Unit, clock? : @Concurrent.Clock) -> Self
-pub fn Logger::log(Self, LogLevel, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::log(Self, LogLevel, String, annotations? : ArrayView[(String, String)], cause? : String, span? : Span) -> Unit
 pub fn Logger::logfmt((String) -> Unit, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::map(Self, (LogEntry) -> LogEntry) -> Self
 pub fn Logger::map_input(Self, (String) -> String) -> Self
 #alias(make)
 pub fn Logger::new((LogEntry) -> Unit, clock? : @Concurrent.Clock) -> Self
-pub fn Logger::trace(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::trace(Self, String, annotations? : ArrayView[(String, String)], cause? : String, span? : Span) -> Unit
 pub fn Logger::tracer_logger(() -> Span?, clock? : @Concurrent.Clock) -> Self
-pub fn Logger::warn(Self, String, annotations? : ArrayView[(String, String)], span? : Span) -> Unit
+pub fn Logger::warn(Self, String, annotations? : ArrayView[(String, String)], cause? : String, span? : Span) -> Unit
 pub fn Logger::with_annotations(Self, ArrayView[(String, String)]) -> Self
 pub fn Logger::with_console_error((LogEntry) -> String, console? : @Concurrent.Console, clock? : @Concurrent.Clock) -> Self
 pub fn Logger::with_console_log((LogEntry) -> String, console? : @Concurrent.Console, clock? : @Concurrent.Clock) -> Self
+pub fn Logger::with_fiber_id(Self, Int32) -> Self
 pub fn Logger::with_leveled_console((LogEntry) -> String, console? : @Concurrent.Console, clock? : @Concurrent.Clock) -> Self
+pub fn Logger::with_log_span(Self, String, start_ms? : Int64) -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct MetricBoundaries {
@@ -241,9 +247,9 @@ pub struct MetricRegistry {
 pub fn MetricRegistry::boundaries_from_array(ArrayView[Double]) -> Array[Double]
 pub fn MetricRegistry::counter(Self, String, labels? : ArrayView[(String, String)], description? : String, incremental? : Bool) -> Counter
 pub fn MetricRegistry::counter_is_incremental(Self, String, labels? : ArrayView[(String, String)]) -> Bool?
-pub fn MetricRegistry::dump(Self, prefix? : String) -> String
+pub fn MetricRegistry::dump(Self) -> String
 pub fn MetricRegistry::exponential_boundaries(start~ : Double, factor~ : Double, count~ : Int32) -> Array[Double]
-pub fn MetricRegistry::frequency(Self, String, labels? : ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String) -> Frequency
+pub fn MetricRegistry::frequency(Self, String, labels? : ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String, preregistered_words? : ArrayView[String]) -> Frequency
 pub fn MetricRegistry::gauge(Self, String, labels? : ArrayView[(String, String)], description? : String) -> Gauge
 pub fn MetricRegistry::histogram(Self, String, ArrayView[Double], labels? : ArrayView[(String, String)], description? : String) -> Histogram
 pub fn MetricRegistry::linear_boundaries(start~ : Double, width~ : Double, count~ : Int32) -> Array[Double]

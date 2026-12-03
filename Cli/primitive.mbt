@@ -71,21 +71,17 @@ pub struct Primitive[A] {
 }
 
 ///|
-/// Check whether `value` is a recognized CLI truthy literal (`true`, `1`, `y`, `yes`, `on`) (Effect `Primitive.isTrueLiteral`).
+/// Check whether `value` is exactly one of the CLI truthy literals `true`,
+/// `yes`, `on`, `1` or `y` (case-sensitive, Effect `Primitive.isTrueLiteral`).
 pub fn Primitive::is_true_literal(value : StringView) -> Bool {
-  match cli_to_lower_ascii(value.to_owned()) {
-    "true" | "1" | "y" | "yes" | "on" => true
-    _ => false
-  }
+  value is ("true" | "yes" | "on" | "1" | "y")
 }
 
 ///|
-/// Check whether `value` is a recognized CLI falsy literal (`false`, `0`, `n`, `no`, `off`) (Effect `Primitive.isFalseLiteral`).
+/// Check whether `value` is exactly one of the CLI falsy literals `false`,
+/// `no`, `off`, `0` or `n` (case-sensitive, Effect `Primitive.isFalseLiteral`).
 pub fn Primitive::is_false_literal(value : StringView) -> Bool {
-  match cli_to_lower_ascii(value.to_owned()) {
-    "false" | "0" | "n" | "no" | "off" => true
-    _ => false
-  }
+  value is ("false" | "no" | "off" | "0" | "n")
 }
 
 ///|
@@ -109,23 +105,16 @@ fn cli_primitive_kind_type_name(kind : PrimitiveKind) -> String {
     Boolean => "boolean"
     String => "string"
     Int => "integer"
-    Finite => "float"
+    Finite => "number"
     Date => "date"
-    Choice(keys) =>
-      if keys.is_empty() {
-        "choice"
-      } else {
-        cli_join_words(keys[:], "|")
-      }
-    Path(File) => "file"
-    Path(Directory) => "directory"
-    Path(Either) => "path"
-    Redacted => "redacted"
+    Choice(_) => "choice"
+    Path(_) => "path"
+    Redacted => "string"
     FileText => "file"
     FileParse => "file"
     FileSchema => "file"
     KeyValuePair => "key=value"
-    Never => "never"
+    Never => "none"
   }
 }
 
@@ -211,7 +200,8 @@ fn cli_is_valid_iso_date(s : String) -> Bool {
 }
 
 ///|
-/// Primitive parser for boolean literals (`true`/`false`/`yes`/`no`/`1`/`0`/`on`/`off`) (Effect `Primitive.Boolean`).
+/// Primitive parser for the boolean literals `true`/`yes`/`on`/`1`/`y` and
+/// `false`/`no`/`off`/`0`/`n` (case-sensitive, Effect `Primitive.Boolean`).
 pub fn Primitive::boolean() -> Primitive[Bool] {
   {
     kind: Boolean,
@@ -221,7 +211,9 @@ pub fn Primitive::boolean() -> Primitive[Bool] {
       } else if Primitive::is_false_literal(raw[:]) {
         Ok(false)
       } else {
-        Err("Expected boolean (true/false/yes/no/1/0/on/off)")
+        Err(
+          "Expected \"true\" | \"yes\" | \"on\" | \"1\" | \"y\" | \"false\" | \"no\" | \"off\" | \"0\" | \"n\"",
+        )
       }
     },
   }
@@ -234,17 +226,129 @@ pub fn Primitive::string() -> Primitive[String] {
 }
 
 ///|
-/// Primitive parser for 32-bit integers (Effect `Primitive.Int`).
+/// Primitive parser for 32-bit integers written as a decimal number literal
+/// (`42`, `+7`, `1e3`, `2.0`; no surrounding whitespace) (Effect
+/// `Primitive.Int`, which is not limited to 32 bits).
 #alias(int)
 pub fn Primitive::integer() -> Primitive[Int32] {
-  { kind: Int, parse_fn: (raw, _) => cli_parse_int32_strict(raw), }
+  {
+    kind: Int,
+    parse_fn: (raw, _) => {
+      guard cli_parse_finite_literal(raw) is Some(v) else {
+        return Err(cli_expected_finite_string)
+      }
+      if !cli_is_safe_integer(v) {
+        return Err("Expected an integer")
+      }
+      if v < -2147483648.0 || v > 2147483647.0 {
+        return Err("Expected a 32-bit integer")
+      }
+      Ok(v.to_int())
+    },
+  }
 }
 
 ///|
-/// Primitive parser for finite floating-point numbers (Effect `Primitive.Finite`).
+/// Primitive parser for finite numbers written as a decimal number literal
+/// (`1.5`, `-.5`, `+2e-3`; no surrounding whitespace, hex or `Infinity`)
+/// (Effect `Primitive.Finite`).
 #alias(finite)
 pub fn Primitive::float() -> Primitive[Double] {
-  { kind: Finite, parse_fn: (raw, _) => cli_parse_double_strict(raw), }
+  {
+    kind: Finite,
+    parse_fn: (raw, _) => {
+      guard cli_parse_finite_literal(raw) is Some(v) else {
+        return Err(cli_expected_finite_string)
+      }
+      if v.is_nan() || v.is_inf() {
+        return Err("Expected a finite number")
+      }
+      Ok(if v == 0.0 { 0.0 } else { v })
+    },
+  }
+}
+
+///|
+let cli_expected_finite_string = "Expected a string representing a finite number"
+
+///|
+/// Parse `raw` when it matches Effect's finite-number pattern
+/// `[+-]?(\d+(\.\d+)?|\.\d+)([Ee][+-]?\d+)?`; the value may still overflow
+/// to an infinity.
+fn cli_parse_finite_literal(raw : String) -> Double? {
+  let chars = raw.to_array()
+  let n = chars.length()
+  let mut i = 0
+  let mut negative = false
+  if i < n && (chars[i] == '+' || chars[i] == '-') {
+    negative = chars[i] == '-'
+    i += 1
+  }
+  let int_start = i
+  while i < n && cli_is_digit(chars[i]) {
+    i += 1
+  }
+  let int_digits = i - int_start
+  let mut frac_digits = 0
+  if i < n && chars[i] == '.' {
+    let frac_start = i + 1
+    let mut j = frac_start
+    while j < n && cli_is_digit(chars[j]) {
+      j += 1
+    }
+    frac_digits = j - frac_start
+    if frac_digits == 0 {
+      return None
+    }
+    i = j
+  }
+  if int_digits == 0 && frac_digits == 0 {
+    return None
+  }
+  let mantissa_end = i
+  let mut exp_text = ""
+  if i < n && (chars[i] == 'e' || chars[i] == 'E') {
+    let exp_start = i + 1
+    let mut j = exp_start
+    if j < n && (chars[j] == '+' || chars[j] == '-') {
+      j += 1
+    }
+    let digits_start = j
+    while j < n && cli_is_digit(chars[j]) {
+      j += 1
+    }
+    if j == digits_start {
+      return None
+    }
+    exp_text = String::from_array(chars[exp_start:j])
+    i = j
+  }
+  if i != n {
+    return None
+  }
+  // Canonical form accepted by every parser: optional sign, at least one
+  // integer digit, optional fraction, optional exponent.
+  let sb = StringBuilder()
+  if negative {
+    sb.write_char('-')
+  }
+  if int_digits == 0 {
+    sb.write_char('0')
+  }
+  sb.write_string(String::from_array(chars[int_start:mantissa_end]))
+  if exp_text != "" {
+    sb.write_char('e')
+    sb.write_string(exp_text)
+  }
+  // The pattern already matched, so a parse failure can only be an overflow.
+  Some(@string.parse_double(sb.to_string())) catch {
+    _ => Some(if negative { -1.0 / 0.0 } else { 1.0 / 0.0 })
+  }
+}
+
+///|
+fn cli_is_safe_integer(v : Double) -> Bool {
+  v.abs() <= 9007199254740991.0 && v.floor() == v
 }
 
 ///|
@@ -271,7 +375,10 @@ pub fn[A] Primitive::choice(choices : ArrayView[(String, A)]) -> Primitive[A] {
   for entry in saved {
     keys.push(entry.0)
   }
-  let expected = "one of: \{cli_join_words(keys[:], ", ")}"
+  let expected = cli_join_words(
+    keys.map(k => @json.Json::string(k).stringify())[:],
+    " | ",
+  )
   {
     kind: Choice(keys),
     parse_fn: (raw, _) => {
@@ -280,7 +387,7 @@ pub fn[A] Primitive::choice(choices : ArrayView[(String, A)]) -> Primitive[A] {
           return Ok(entry.1)
         }
       }
-      Err("Expected \{expected}")
+      Err(expected)
     },
   }
 }
@@ -447,7 +554,8 @@ pub fn[A] Primitive::file_schema(schema : @Schema.Schema[A]) -> Primitive[A] {
 }
 
 ///|
-/// Primitive parser splitting a `KEY=VALUE` pair into `(String, String)` (Effect `Primitive.KeyValuePair`).
+/// Primitive parser splitting a `KEY=VALUE` pair at its first `=` into
+/// `(String, String)`; both sides must be non-empty (Effect `Primitive.KeyValuePair`).
 pub fn Primitive::key_value_pair() -> Primitive[(String, String)] {
   {
     kind: KeyValuePair,
@@ -463,8 +571,15 @@ pub fn Primitive::key_value_pair() -> Primitive[(String, String)] {
           break
         }
       }
-      if eq_idx <= 0 {
-        return Err("Expected key=value pair")
+      if eq_idx < 0 {
+        return Err(
+          "Invalid key=value format. Expected format: key=value, got: \{raw}",
+        )
+      }
+      if eq_idx == 0 || eq_idx == chars.length() - 1 {
+        return Err(
+          "Invalid key=value format. Both key and value must be non-empty. Got: \{raw}",
+        )
       }
       let k = StringBuilder()
       for i in 0..<eq_idx {

@@ -126,8 +126,8 @@ test "Cause Effect v4 combinators preserve lossless multi-reason semantics" {
   assert_false(empty.is_fail_only())
   assert_false(empty.is_interrupted_only())
   assert_false(empty.is_die_only())
-  assert_eq(empty.pretty(), "EmptyCause")
-  assert_eq(empty.squash_with(e => e), "")
+  assert_eq(empty.pretty(), "")
+  assert_eq(empty.squash_with(e => e), "Empty cause")
 
   let fail_only : @Concurrent.Cause[String] = @Concurrent.Cause::fail("e1").combine(
     @Concurrent.Cause::fail("e2"),
@@ -194,10 +194,11 @@ test "Cause Effect v4 combinators preserve lossless multi-reason semantics" {
   assert_eq(filtered.all_cleanup_failures().length(), 1)
 
   let pretty = mixed.pretty()
-  assert_true(pretty.contains("Fail: e1"))
-  assert_true(pretty.contains("Die(test): invariant broken"))
-  assert_true(pretty.contains("Interrupt:"))
-  assert_true(pretty.contains("Cleanup(sock, timed_out): close failed"))
+  assert_true(pretty.contains("Error: e1"))
+  assert_true(pretty.contains("Error: invariant broken\n    at test"))
+  // interrupts are only rendered when nothing else failed (Effect Cause.pretty)
+  assert_false(pretty.contains("Interrupt"))
+  assert_true(pretty.contains("CleanupError: sock: close failed (timed out)"))
 }
 
 ///|

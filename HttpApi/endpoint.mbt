@@ -147,13 +147,7 @@ pub fn HttpApiEndpoint::make(
       }
     }),
     payload_specs: [],
-    success_specs: [
-      ErasedResponseSpec::from_api_schema(
-        empty_body,
-        status=204,
-        description="No Content",
-      ),
-    ],
+    success_specs: [ErasedResponseSpec::from_api_schema(empty_body, status=204)],
     error_specs: [],
     middlewares: [],
     security_schemes: [],

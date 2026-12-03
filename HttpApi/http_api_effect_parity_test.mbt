@@ -803,7 +803,7 @@ async test "parity: multi-status endpoint errors dispatch by status (404 JSON, 4
   let raw = builder.to_router().to_client()
   let r409 = parity_expect_ok(raw.get("http://localhost:3000/items/409"))
   assert_eq(r409.status, 409)
-  assert_eq(r409.headers.get("content-type"), Some("text/plain; charset=utf-8"))
+  assert_eq(r409.headers.get("content-type"), Some("text/plain"))
   assert_eq(parity_expect_ok(r409.text()), "CONFLICT:already-exists")
 
   let r422 = parity_expect_ok(raw.get("http://localhost:3000/items/422"))
@@ -1430,8 +1430,9 @@ async test "parity: colon action suffix paths route and decode cleanly end-to-en
 }
 
 ///|
-// 26. OpenAPI omits empty "security": [] on root and unprotected operations
-test "parity: OpenApi omits empty security arrays when no security applies" {
+// 26. OpenAPI emits empty "security": [] on root and unprotected operations
+// (Effect OpenApi.fromApi always writes both)
+test "parity: OpenApi emits empty security arrays when no security applies" {
   let public_ep = @HttpApi.HttpApiEndpoint::get("health", "/health").add_success(
     @Schema.Schema::string(),
   )
@@ -1441,13 +1442,14 @@ test "parity: OpenApi omits empty security arrays when no security applies" {
   let spec = @HttpApi.OpenApi::from_api_json(api)
   match spec {
     Object(root) => {
-      assert_false(root.contains("security"))
+      assert_eq(root.get("security"), Some(Json::array([])))
       match root.get("paths") {
         Some(Object(paths)) =>
           match paths.get("/health") {
             Some(Object(item)) =>
               match item.get("get") {
-                Some(Object(op)) => assert_false(op.contains("security"))
+                Some(Object(op)) =>
+                  assert_eq(op.get("security"), Some(Json::array([])))
                 _ => fail("expected get op")
               }
             _ => fail("expected /health")

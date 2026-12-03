@@ -53,6 +53,9 @@
   "graphql": {
     "tag:async": "execution and introspection are async in MoonBit; the synchronous harness skips them and the async test \"oracle: GraphQL execution and introspection against graphql-js 16\" compares them exactly"
   },
+  "cli": {
+    "tag:int32": "Flag/Argument/Primitive integer() parses into a 32-bit Int and rejects safe integers outside its range (\"Expected a 32-bit integer\"); Effect's Int is any safe JS integer"
+  },
   "config": {
     "tag:trim": "Config's scalar parsers trim surrounding whitespace (\" 7 \" reads as 7); Effect's StringTree codecs reject it",
     "tag:bool-case": "Config::bool is case-insensitive (TRUE, On); Effect's BooleanLiterals are lowercase only",
@@ -68,5 +71,34 @@
   "persisted_queue_sql": {
     "mssql/effect_queue/1_create_table": "Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name",
     "mssql/jobs_q/1_create_table": "Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name"
+  },
+  "cause": {
+    "tag:interrupt-label": "An interrupt is a CancelReason (UserRequested, SiblingFailed, TimedOut, ...), not a fiber id, so the InterruptError block names the reason (at fiber (UserRequested(\"#1\"))) where Effect prints the interrupting fiber id (#1) or unknown",
+    "tag:interrupt-without-fiber-id": "Effect's filterInterruptors only collects interrupts that carry a fiber id; every CancelReason is an interruptor here, so an Effect interrupt without a fiber id is still reported"
+  },
+  "rpc": {
+    "tag:null-id-error": "A JSON-RPC error response with a null id (a peer's -32700 Parse error / -32600 Invalid Request) cannot be attributed to a request, so it decodes to a protocol Defect that fails the in-flight calls; Effect decodes it as an Exit for request id \"\", which no call waits for, so the error is silently dropped",
+    "tag:ndjsonrpc-batch-array": "nd_json_rpc answers a JSON-RPC batch line with one array line (JSON-RPC 2.0 §6: the batch response is an Array); Effect's ndJsonRpc writes each response of the batch on its own line",
+    "tag:unknown-control": "An unknown @effect/rpc/* method decodes as an ordinary request (answered with an unknown-procedure Exit); Effect turns it into a message with an arbitrary _tag that its server rejects as a protocol defect",
+    "tag:undefined-result": "A JSON-RPC response without result decodes to Success(null): Json has no undefined, so the absent value is null (Effect keeps value undefined)",
+    "tag:lenient-object": "Without on_decode_error, an object that is neither a request nor a response (no method/result/error) raises JsonRpcDecodeError (Invalid Request); Effect decodes any object, here as an Exit for request id \"\" with an undefined value",
+    "tag:exact-int64-id": "RequestId keeps numeric ids past 2^53 exactly (Int64 with the source digits); JSON.parse rounds them to the nearest double",
+    "tag:schema-binary-envelope": "schema_binary frames each message as a fingerprinted SchemaBinary Json value; Effect encodes RpcMessage.EncodedSchema (a union of structs with Uint8Array payload holes) with its own fingerprint, so the binary wire format is not interoperable (open gap)"
+  },
+  "observe": {
+    "tag:level-all": "Observe.LogLevel has no All member (pre-existing enum shared by Async, Otlp, Http, Layer); Effect's All maps to Trace, the least severe level, so it ranks equal to Trace instead of below it, prints as TRACE and parses to Trace",
+    "tag:level-none-label": "Effect's None level is Observe's Off variant, whose as_str label is OFF rather than NONE; it is never the level of an emitted record",
+    "tag:parse-lenient": "LogLevel::from_string is a lenient superset of Effect's exact Schema.Literals(LogLevel.values) decode: it trims, ignores case and accepts warning/off/none/all",
+    "trace/6": "Observe's tracer has no ambient current span, so an explicit parent plays the role of Effect's fiber span and root=true detaches from it; Effect 4.2.0 lets an explicit parent option win over root"
+  },
+  "http_api": {
+    "tag:int-range": "MoonBit Int is 32-bit, so Schema::int() documents minimum/maximum as the Int32 range; Effect's Int is a JS safe integer (+-9007199254740991)",
+    "tag:optional-null": "An optional struct field is documented as the plain field schema: MoonBit has no undefined, while Effect's optional is optionalKey(UndefinedOr) and its JSON Schema widens to anyOf [T, null] (Schema package's JSON Schema)",
+    "tag:builtin-error": "HttpApiError builtins keep this port's {error, status, message} wire body inlined per response; Effect encodes them as {_tag} and emits effect_HttpApiError_<Tag>Encoded components",
+    "tag:schema-dedup": "An identified schema reused across endpoints is emitted once as components/schemas/<id>; Effect 4.2.0 emits a suffixed copy (Item_1, Item_2, ...) for each further reference",
+    "tag:number-from-string-format": "Schema::number_from_string() documents {type: string, format: number} (Schema package's JSON Schema); Effect's NumberFromString is a bare {type: string}",
+    "tag:int-path-param": "An Int path parameter is documented as an integer and decoded from its string form; Effect documents its string-tree codec (type string with a numeric pattern)",
+    "tag:path-normalize": "Endpoint paths and group prefixes are normalized: a leading / is added and a trailing / dropped (\"v1\" + \"/users\" is /v1/users, /trailing/ is /trailing); Effect keeps them as written",
+    "path/{\"path\":\"/users/:id/:name\",\"params\":[\"id\"]}": "A closed params schema missing a path parameter aborts when the endpoint is declared (assert_path_params), which the runner reports as {aborts: true}; Effect throws, which the oracle records as raised"
   }
 }

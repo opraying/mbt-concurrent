@@ -847,6 +847,36 @@ pub fn HttpApiError::not_found_schema() -> @Schema.Schema[HttpApiError] {
 }
 
 ///|
+/// Schema for 405 Method Not Allowed responses.
+pub fn HttpApiError::method_not_allowed_schema() -> @Schema.Schema[HttpApiError] {
+  HttpApiError::status_schema(405, name="MethodNotAllowed")
+}
+
+///|
+/// Schema for 406 Not Acceptable responses.
+pub fn HttpApiError::not_acceptable_schema() -> @Schema.Schema[HttpApiError] {
+  HttpApiError::status_schema(406, name="NotAcceptable")
+}
+
+///|
+/// Schema for 408 Request Timeout responses.
+pub fn HttpApiError::request_timeout_schema() -> @Schema.Schema[HttpApiError] {
+  HttpApiError::status_schema(408, name="RequestTimeout")
+}
+
+///|
+/// Schema for 410 Gone responses.
+pub fn HttpApiError::gone_schema() -> @Schema.Schema[HttpApiError] {
+  HttpApiError::status_schema(410, name="Gone")
+}
+
+///|
+/// Schema for 501 Not Implemented responses.
+pub fn HttpApiError::not_implemented_schema() -> @Schema.Schema[HttpApiError] {
+  HttpApiError::status_schema(501, name="NotImplemented")
+}
+
+///|
 /// Schema for 409 Conflict responses.
 pub fn HttpApiError::conflict_schema() -> @Schema.Schema[HttpApiError] {
   HttpApiError::status_schema(409, name="Conflict")

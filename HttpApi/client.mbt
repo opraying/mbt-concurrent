@@ -273,7 +273,16 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::url_builder(
   let concrete_path = if endpoint.has_path {
     match endpoint.path_schema.encode_result(path) {
       Ok(encoded) =>
-        match substitute_path_params(resolved_path, encoded) {
+        match
+          substitute_path_params(
+            resolved_path,
+            encoded,
+            names?=closed_object_property_names(
+              endpoint.path_schema.to_json_schema_document(
+                on_excess_property=Reject,
+              ),
+            ),
+          ) {
           Ok(p) => p
           Err(err) => return Err(err)
         }
@@ -323,7 +332,16 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::build_request
   let concrete_path = if endpoint.has_path {
     match endpoint.path_schema.encode_result(path) {
       Ok(encoded) =>
-        match substitute_path_params(resolved_path, encoded) {
+        match
+          substitute_path_params(
+            resolved_path,
+            encoded,
+            names?=closed_object_property_names(
+              endpoint.path_schema.to_json_schema_document(
+                on_excess_property=Reject,
+              ),
+            ),
+          ) {
           Ok(p) => p
           Err(err) => return Err(err)
         }
@@ -359,11 +377,24 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::build_request
   if extra_headers is Some(extra) {
     req_headers = req_headers.merge(extra)
   }
-  let body = if endpoint.has_payload {
+  // A body-less method (GET, HEAD, OPTIONS, TRACE) sends its payload as URL
+  // parameters ahead of the query (Effect HttpApiClient).
+  let mut url_params_val = url_params_val
+  let body = if endpoint.has_payload && endpoint.http_method.has_body() {
     match endpoint.payload_schema.encode_body(payload) {
       Ok(b) => b
       Err(issue) => return Err(HttpApiDecodeError::from_issue(Payload, issue))
     }
+  } else if endpoint.has_payload {
+    match endpoint.payload_schema.schema().encode_result(payload) {
+      Ok(encoded) =>
+        match encode_query_to_url_params(encoded) {
+          Ok(up) => url_params_val = up.append_all(url_params_val.to_array()[:])
+          Err(err) => return Err({ ..err, location: Payload, })
+        }
+      Err(issue) => return Err(HttpApiDecodeError::from_issue(Payload, issue))
+    }
+    @Http.HttpBody::empty()
   } else {
     @Http.HttpBody::empty()
   }
@@ -889,7 +920,16 @@ pub async fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::call_wi
   let concrete_path = if endpoint.has_path {
     match endpoint.path_schema.encode_result(path) {
       Ok(encoded) =>
-        match substitute_path_params(resolved_path, encoded) {
+        match
+          substitute_path_params(
+            resolved_path,
+            encoded,
+            names?=closed_object_property_names(
+              endpoint.path_schema.to_json_schema_document(
+                on_excess_property=Reject,
+              ),
+            ),
+          ) {
           Ok(p) => p
           Err(err) => return Failure(EncodeError(err))
         }

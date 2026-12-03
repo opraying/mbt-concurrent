@@ -846,13 +846,8 @@ fn cli_scan_command_level(
       local_only_names.push(m.name)
     }
   }
+  // Effect suggests only the flags declared on this command level.
   let suggestion_metas : Array[SingleParamMeta] = level_metas.copy()
-  for m in ancestor_shared_metas {
-    suggestion_metas.push(m)
-  }
-  for m in cli_extract_global_metas(level_globals[:]) {
-    suggestion_metas.push(m)
-  }
   let level_flags : Map[String, Array[String]] = Map([])
   let pos : Ref[Int32] = { val: 0, }
   let mut awaiting_first_value = true

@@ -252,7 +252,6 @@ priv struct CliStyle {
   dim : (String) -> String
   cyan : (String) -> String
   green : (String) -> String
-  yellow : (String) -> String
 }
 
 ///|
@@ -263,77 +262,87 @@ fn cli_make_style(use_color : Bool) -> CliStyle {
       dim: s => "\u{001b}[2m\{s}\u{001b}[0m",
       cyan: s => "\u{001b}[36m\{s}\u{001b}[0m",
       green: s => "\u{001b}[32m\{s}\u{001b}[0m",
-      yellow: s => "\u{001b}[33m\{s}\u{001b}[0m",
     }
   } else {
-    { bold: s => s, dim: s => s, cyan: s => s, green: s => s, yellow: s => s, }
+    { bold: s => s, dim: s => s, cyan: s => s, green: s => s, }
   }
 }
 
 ///|
-fn cli_format_flag_label(flag : FlagDoc) -> String {
-  let parts : Array[String] = []
-  for a in flag.aliases {
-    if a.has_prefix("-") {
-      parts.push(a)
-    } else if a.length() == 1 {
-      parts.push("-\{a}")
-    } else {
-      parts.push("--\{a}")
+/// One row of a two-column help table.
+priv struct CliHelpRow {
+  left : String
+  right : String
+}
+
+///|
+/// Render aligned rows: the right column starts at the widest left cell plus
+/// four (capped at `width_cap`), and a left cell wider than the column
+/// keeps one space before its description (Effect `renderTable`).
+fn cli_render_help_table(
+  rows : ArrayView[CliHelpRow],
+  width_cap? : Int32,
+) -> String {
+  let mut max_column = 0
+  for row in rows {
+    let w = CliOutput::display_width(row.left[:])
+    if w > max_column {
+      max_column = w
     }
   }
-  parts.push("--\{flag.name}")
-  let base = cli_join_words(parts[:], ", ")
-  if flag.value_type == "boolean" {
-    base
-  } else {
-    "\{base} <\{flag.value_type}>"
+  max_column = max_column + 4
+  let col = match width_cap {
+    Some(cap) if cap < max_column => cap
+    _ => max_column
+  }
+  let lines : Array[String] = []
+  for row in rows {
+    let w = CliOutput::display_width(row.left[:])
+    let target = if col > w + 1 { col } else { w + 1 }
+    lines.push("  " + cli_pad_right(row.left, target) + row.right)
+  }
+  cli_join_words(lines[:], "\n")
+}
+
+///|
+fn cli_subcommand_label(sub : SubcommandDoc) -> String {
+  match sub.alias_name {
+    Some(al) if !al.is_empty() => "\{sub.name}, \{al}"
+    _ => sub.name
   }
 }
 
 ///|
-fn cli_render_flags_section(
-  title : String,
+fn cli_help_flag_rows(
   flags : ArrayView[FlagDoc],
   style : CliStyle,
-  sections : Array[String],
-) -> Unit {
-  if flags.is_empty() {
-    return
-  }
-  let labels : Array[String] = []
-  let mut max_w : Int32 = 0
-  for f in flags {
-    let lbl = cli_format_flag_label(f)
-    let w = CliOutput::display_width(lbl[:])
-    if w > max_w {
-      max_w = w
+) -> Array[CliHelpRow] {
+  flags
+  .iter()
+  .map(flag => {
+    let names = ["--\{flag.name}"]
+    for a in flag.aliases {
+      names.push(a)
     }
-    labels.push(lbl)
-  }
-  let lines : Array[String] = [(style.bold)(title)]
-  for i in 0..<flags.length() {
-    let f = flags[i]
-    let padded = cli_pad_right(labels[i], max_w)
-    let desc = match f.description {
-      Some(d) => d
-      None => ""
-    }
-    let req_suffix = if f.required {
-      " " + (style.dim)("(required)")
+    let colored = names.map(n => (style.green)(n))
+    let type_part = if flag.value_type != "boolean" {
+      " " + (style.dim)(flag.value_type)
     } else {
       ""
     }
-    if desc.is_empty() && req_suffix.is_empty() {
-      lines.push("  \{(style.cyan)(padded)}")
-    } else {
-      lines.push("  \{(style.cyan)(padded)}  \{desc}\{req_suffix}")
+    {
+      left: cli_join_words(colored[:], ", ") + type_part,
+      right: flag.description.unwrap_or(""),
     }
-  }
-  sections.push(cli_join_words(lines[:], "\n"))
+  })
+  .collect()
 }
 
 ///|
+/// Render a `HelpDoc` exactly as Effect's default formatter does
+/// (`formatHelpDocImpl`): DESCRIPTION, USAGE, ARGUMENTS, FLAGS, INHERITED
+/// FLAGS, GLOBAL FLAGS (or a one-line pointer in summary mode), SUBCOMMANDS
+/// and grouped subcommands, then EXAMPLES.
 fn cli_format_help_doc_impl(
   doc : HelpDoc,
   use_color : Bool,
@@ -343,134 +352,148 @@ fn cli_format_help_doc_impl(
   let style = cli_make_style(use_color)
   let sections : Array[String] = []
   if !doc.description.is_empty() {
-    sections.push("\{(style.bold)("DESCRIPTION")}\n  \{doc.description}")
+    sections.push((style.bold)("DESCRIPTION"))
+    sections.push("  \{doc.description}")
+    sections.push("")
   }
-  sections.push("\{(style.bold)("USAGE")}\n  \{(style.cyan)(doc.usage)}")
+  sections.push((style.bold)("USAGE"))
+  sections.push("  \{(style.cyan)(doc.usage)}")
+  sections.push("")
   if !doc.args.is_empty() {
-    let labels : Array[String] = []
-    let mut max_w : Int32 = 0
-    for a in doc.args {
-      let suffix = if a.variadic { "..." } else { "" }
-      let lbl = if a.required {
-        "<\{a.name}\{suffix}>"
+    sections.push((style.bold)("ARGUMENTS"))
+    let rows = doc.args.map(arg => {
+      let name = if arg.variadic { arg.name + "..." } else { arg.name }
+      let optional_suffix = if arg.required {
+        ""
       } else {
-        "[\{a.name}\{suffix}]"
+        (style.dim)(" (optional)")
       }
-      let w = CliOutput::display_width(lbl[:])
-      if w > max_w {
-        max_w = w
+      {
+        left: "\{(style.green)(name)} \{(style.dim)(arg.value_type)}",
+        right: arg.description.unwrap_or("") + optional_suffix,
       }
-      labels.push(lbl)
-    }
-    let lines : Array[String] = [(style.bold)("ARGUMENTS")]
-    for i in 0..<doc.args.length() {
-      let a = doc.args[i]
-      let padded = cli_pad_right(labels[i], max_w)
-      let desc = match a.description {
-        Some(d) => d
-        None => a.value_type
-      }
-      lines.push("  \{(style.green)(padded)}  \{desc}")
-    }
-    sections.push(cli_join_words(lines[:], "\n"))
+    })
+    sections.push(cli_render_help_table(rows[:], width_cap=25))
+    sections.push("")
   }
-  cli_render_flags_section("FLAGS", doc.flags[:], style, sections)
-  if !doc.inherited_flags.is_empty() {
-    match inherited_mode {
-      Full =>
-        cli_render_flags_section(
-          "INHERITED FLAGS",
-          doc.inherited_flags[:],
-          style,
-          sections,
+  fn render_flags(title : String, flags : ArrayView[FlagDoc]) {
+    sections.push((style.bold)(title))
+    sections.push(cli_render_help_table(cli_help_flag_rows(flags, style)[:]))
+    sections.push("")
+  }
+
+  let summaries : Array[String] = []
+  fn render_flag_section(
+    title : String,
+    flags : ArrayView[FlagDoc],
+    mode : FlagDisplayMode,
+    summary_path : Array[String]?,
+  ) {
+    if flags.is_empty() || mode == Hidden {
+      return
+    }
+    match (mode, summary_path) {
+      (Summary, Some(path)) if !path.is_empty() =>
+        summaries.push(
+          "Run '\{cli_join_words(path[:], " ")} --help' for \{cli_to_lower_ascii(title)}",
         )
-      Summary => {
-        let parent_hint = match doc.command_path {
-          Some(path) if path.length() > 1 => {
-            let parent_parts : Array[String] = []
-            for i in 0..<(path.length() - 1) {
-              parent_parts.push(path[i])
-            }
-            "Run `\{cli_join_words(parent_parts[:], " ")} --help` for inherited flags."
-          }
-          _ => "Run the parent command with `--help` for inherited flags."
-        }
-        sections.push("\{(style.bold)("INHERITED FLAGS")}\n  \{parent_hint}")
-      }
-      Hidden => ()
+      _ => render_flags(title, flags)
     }
   }
-  if !doc.global_flags.is_empty() {
-    match global_mode {
-      Full =>
-        cli_render_flags_section(
-          "GLOBAL FLAGS",
-          doc.global_flags[:],
-          style,
-          sections,
-        )
-      Summary => {
-        let scope_hint = match doc.global_flags_scope {
-          Some(scope) if !scope.is_empty() =>
-            "Run `\{cli_join_words(scope[:], " ")} --help` for global flags."
-          _ => "Run the root command with `--help` for global flags."
-        }
-        sections.push("\{(style.bold)("GLOBAL FLAGS")}\n  \{scope_hint}")
-      }
-      Hidden => ()
-    }
+
+  if !doc.flags.is_empty() {
+    render_flags("FLAGS", doc.flags[:])
   }
-  for grp in doc.subcommands {
-    if grp.commands.is_empty() {
-      continue
+  let command_path = doc.command_path
+  let parent_path = command_path.map(p => p[:p.length() - 1].to_owned())
+  render_flag_section(
+    "INHERITED FLAGS",
+    doc.inherited_flags[:],
+    inherited_mode,
+    parent_path,
+  )
+  // Keep globals discoverable on their declaring command, even in "none" mode.
+  let global_scope = match doc.global_flags_scope {
+    Some(scope) => Some(scope)
+    None =>
+      command_path.map(p => {
+        p[:if p.length() < 1 { p.length() } else { 1 }].to_owned()
+      })
+  }
+  let declares_global_flags = match (command_path, global_scope) {
+    (None, _) => true
+    (Some(p), Some(scope)) => scope.length() == p.length()
+    (Some(_), None) => false
+  }
+  render_flag_section(
+    "GLOBAL FLAGS",
+    doc.global_flags[:],
+    if declares_global_flags {
+      Full
+    } else {
+      global_mode
+    },
+    global_scope,
+  )
+  if !summaries.is_empty() {
+    for s in summaries {
+      sections.push(s)
     }
-    let heading = match grp.group {
-      Some(g) if !g.is_empty() => g
-      _ => "COMMANDS"
-    }
-    let labels : Array[String] = []
-    let mut max_w : Int32 = 0
-    for sub in grp.commands {
-      let lbl = match sub.alias_name {
-        Some(al) => "\{sub.name}, \{al}"
-        None => sub.name
-      }
-      let w = CliOutput::display_width(lbl[:])
-      if w > max_w {
-        max_w = w
-      }
-      labels.push(lbl)
-    }
-    let lines : Array[String] = [(style.bold)(heading)]
-    for i in 0..<grp.commands.length() {
-      let sub = grp.commands[i]
-      let padded = cli_pad_right(labels[i], max_w)
-      let desc = match sub.short_description {
-        Some(sd) if !sd.is_empty() => sd
-        _ => sub.description
-      }
-      if desc.is_empty() {
-        lines.push("  \{(style.yellow)(padded)}")
-      } else {
-        lines.push("  \{(style.yellow)(padded)}  \{desc}")
+    sections.push("")
+  }
+  let groups = doc.subcommands.filter(g => !g.commands.is_empty())
+  if !groups.is_empty() {
+    let ungrouped = groups.iter().find_first(g => g.group is None)
+    if ungrouped is Some(g) {
+      sections.push((style.bold)("SUBCOMMANDS"))
+      let rows = g.commands.map(sub => {
+        left: (style.cyan)(cli_subcommand_label(sub)),
+        right: sub.short_description.unwrap_or(sub.description),
+      })
+      sections.push(cli_render_help_table(rows[:], width_cap=20))
+      if groups.length() > 1 {
+        sections.push("")
       }
     }
-    sections.push(cli_join_words(lines[:], "\n"))
+    for group in groups {
+      guard group.group is Some(name) else { continue }
+      sections.push((style.bold)("\{name}:"))
+      let rows = group.commands.map(sub => {
+        left: (style.cyan)(cli_subcommand_label(sub)),
+        right: sub.short_description.unwrap_or(sub.description),
+      })
+      sections.push(cli_render_help_table(rows[:], width_cap=20))
+      sections.push("")
+    }
   }
   if !doc.examples.is_empty() {
-    let lines : Array[String] = [(style.bold)("EXAMPLES")]
-    for ex in doc.examples {
-      match ex.description {
-        Some(d) if !d.is_empty() => {
-          lines.push("  # \{d}")
-          lines.push("  \{ex.command}")
-        }
-        _ => lines.push("  \{ex.command}")
+    sections.push((style.bold)("EXAMPLES"))
+    let mut first = true
+    let mut previous_had_description = false
+    for example in doc.examples {
+      let description = match example.description {
+        Some(d) if !d.is_empty() => Some(d)
+        _ => None
       }
+      match description {
+        Some(d) => {
+          if !first {
+            sections.push("")
+          }
+          sections.push("  \{(style.dim)("# " + d)}")
+        }
+        None => if previous_had_description { sections.push("") }
+      }
+      sections.push("  \{(style.cyan)(example.command)}")
+      first = false
+      previous_had_description = description is Some(_)
     }
-    sections.push(cli_join_words(lines[:], "\n"))
+    sections.push("")
   }
-  cli_join_words(sections[:], "\n\n")
+  if sections.last() is Some("") {
+    ignore(sections.pop())
+  }
+  cli_join_words(sections[:], "\n")
 }
 
 ///|

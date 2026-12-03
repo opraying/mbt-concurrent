@@ -152,6 +152,17 @@ pub fn RpcRequestEnvelope::to_json(self : RpcRequestEnvelope) -> Json {
   obj["id"] = self.id.to_json()
   obj["tag"] = Json::string(self.tag)
   obj["payload"] = self.payload
+  // Key order follows Effect's RpcClient (trace fields before headers), so
+  // the JSON encodings are byte-identical.
+  if self.trace_id is Some(tid) {
+    obj["traceId"] = Json::string(tid)
+  }
+  if self.span_id is Some(sid) {
+    obj["spanId"] = Json::string(sid)
+  }
+  if self.sampled is Some(s) {
+    obj["sampled"] = Json::boolean(s)
+  }
   let hdr_arr : Array[Json] = []
   for pair in self.headers {
     hdr_arr.push(Json::array([Json::string(pair.0), Json::string(pair.1)]))
@@ -162,15 +173,6 @@ pub fn RpcRequestEnvelope::to_json(self : RpcRequestEnvelope) -> Json {
   }
   if self.discard {
     obj["discard"] = Json::boolean(true)
-  }
-  if self.trace_id is Some(tid) {
-    obj["traceId"] = Json::string(tid)
-  }
-  if self.span_id is Some(sid) {
-    obj["spanId"] = Json::string(sid)
-  }
-  if self.sampled is Some(s) {
-    obj["sampled"] = Json::boolean(s)
   }
   Json::object(obj)
 }

@@ -142,34 +142,124 @@ fn extract_path_param_names(path : String) -> Array[String] {
 }
 
 ///|
-fn path_to_openapi_template(path : String) -> String {
-  let norm = normalize_api_path(path)
-  if norm == "/" {
-    return "/"
+/// A route path split into literal text and `:name` parameters.
+priv enum PathToken {
+  Lit(String)
+  Param(String, Bool)
+}
+
+///|
+/// Index of the `)` closing the `(` at `open` (find-my-way's
+/// getClosingParenthensePosition), or the last index when unbalanced.
+fn closing_paren_index(chars : Array[Char], open : Int32) -> Int32 {
+  let mut depth = 1
+  let mut k = open + 1
+  while k < chars.length() {
+    match chars[k] {
+      '\\' => k += 1
+      '(' => depth += 1
+      ')' => {
+        depth -= 1
+        if depth == 0 {
+          return k
+        }
+      }
+      _ => ()
+    }
+    k += 1
   }
-  let sb = StringBuilder()
-  for part in norm.split("/") {
-    let seg = part.to_owned()
-    if seg.is_empty() {
+  chars.length() - 1
+}
+
+///|
+/// Tokenize a route path like Effect's internal `replaceParams`: `::` is a
+/// literal; `:name` is a parameter when `names` is `None` (an open params
+/// schema) or contains it, otherwise literal text. A `(regex)` constraint after
+/// the name is dropped and a trailing `?` marks the parameter optional.
+fn tokenize_route_path(
+  path : String,
+  names : Map[String, Bool]?,
+) -> Array[PathToken] {
+  let chars = path.to_array()
+  let n = chars.length()
+  let tokens : Array[PathToken] = []
+  let lit = StringBuilder()
+  let mut i = 0
+  while i < n {
+    let c = chars[i]
+    if c != ':' {
+      lit.write_char(c)
+      i += 1
       continue
     }
-    sb.write_char('/')
-    match split_param_segment(seg) {
-      Some((name, suffix)) => {
-        sb.write_char('{')
-        sb.write_string(name)
-        sb.write_char('}')
-        sb.write_string(suffix)
-      }
-      None => sb.write_string(seg)
+    if i + 1 < n && chars[i + 1] == ':' {
+      lit.write_string("::")
+      i += 2
+      continue
+    }
+    let mut j = i + 1
+    while j < n && is_param_ident_char(chars[j]) {
+      j += 1
+    }
+    if j == i + 1 {
+      lit.write_char(':')
+      i += 1
+      continue
+    }
+    let name = String::from_array(chars[i + 1:j])
+    if names is Some(declared) && !declared.contains(name) {
+      lit.write_string(String::from_array(chars[i:j]))
+      i = j
+      continue
+    }
+    let mut end = j
+    if end < n && chars[end] == '(' {
+      end = closing_paren_index(chars, end) + 1
+    }
+    let optional = end < n && chars[end] == '?'
+    if optional {
+      end += 1
+    }
+    if lit.to_string() != "" {
+      tokens.push(Lit(lit.to_string()))
+      lit.reset()
+    }
+    tokens.push(Param(name, optional))
+    i = end
+  }
+  if lit.to_string() != "" {
+    tokens.push(Lit(lit.to_string()))
+  }
+  tokens
+}
+
+///|
+/// Parameter names a path schema declares: `Some(empty)` without a schema (no
+/// parameter is replaced), `None` for an open schema (every one is).
+fn path_schema_param_names(
+  doc : @Schema.JsonSchemaDocument?,
+) -> Map[String, Bool]? {
+  match doc {
+    None => Some(Map([]))
+    Some(d) => closed_object_property_names(d)
+  }
+}
+
+///|
+/// OpenAPI path template of a route path: declared `:name` parameters (with
+/// any regex constraint or `?`) become `{name}` (Effect `OpenApi.fromApi`).
+fn path_to_openapi_template(
+  path : String,
+  path_schema : @Schema.JsonSchemaDocument?,
+) -> String {
+  let sb = StringBuilder()
+  for token in tokenize_route_path(path, path_schema_param_names(path_schema)) {
+    match token {
+      Lit(s) => sb.write_string(s)
+      Param(name, _) => sb.write_string("{\{name}}")
     }
   }
-  let out = sb.to_string()
-  if out.is_empty() {
-    "/"
-  } else {
-    out
-  }
+  sb.to_string()
 }
 
 ///|
@@ -278,15 +368,24 @@ fn json_scalar_to_string(value : @json.Json) -> String? {
 }
 
 ///|
+/// Fill the parameters of `path` from the encoded path value (Effect
+/// HttpApiClient's `compilePath`): values are percent-encoded like
+/// `encodeURIComponent`, an absent optional parameter is dropped with its
+/// leading `/`, and a missing required one, `.` or `..` is an error.
 fn substitute_path_params(
   path : String,
   encoded : @json.Json,
+  names? : Map[String, Bool],
 ) -> Result[String, HttpApiDecodeError] {
   let norm = normalize_api_path(path)
-  let param_names = extract_path_param_names(norm)
-  if param_names.is_empty() {
-    return Ok(norm)
-  }
+  let tokens = tokenize_route_path(norm, names)
+  let params = tokens.filter_map(t => {
+    if t is Param(name, _) {
+      Some(name)
+    } else {
+      None
+    }
+  })
   let param_map : Map[String, String] = Map([])
   match encoded {
     Object(obj) =>
@@ -296,44 +395,36 @@ fn substitute_path_params(
         }
       }
     other =>
-      if param_names.length() == 1 {
-        if json_scalar_to_string(other) is Some(s) {
-          param_map[param_names[0]] = s
-        }
+      if params.length() == 1 && json_scalar_to_string(other) is Some(s) {
+        param_map[params[0]] = s
       }
   }
-  let sb = StringBuilder()
-  for part in norm.split("/") {
-    let seg = part.to_owned()
-    if seg.is_empty() {
-      continue
-    }
-    sb.write_char('/')
-    match split_param_segment(seg) {
-      Some((name, suffix)) =>
+  let fail_with = fn(name : String, message : String) {
+    Err(
+      HttpApiDecodeError::new(Path, "\{message}: \{name}", issues=[
+        @Schema.FlatIssue::{ path: [@Schema.PathSegment::Key(name)], message, },
+      ]),
+    )
+  }
+  let mut out = ""
+  for token in tokens {
+    match token {
+      Lit(s) => out = out + s
+      Param(name, optional) =>
         match param_map.get(name) {
-          Some(val) => {
-            sb.write_string(encode_uri_segment(val))
-            sb.write_string(suffix)
-          }
-          None =>
-            return Err(
-              HttpApiDecodeError::new(
-                Path,
-                "missing required path parameter: \{name}",
-                issues=[
-                  @Schema.FlatIssue::{
-                    path: [@Schema.PathSegment::Key(name)],
-                    message: "missing required path parameter",
-                  },
-                ],
-              ),
-            )
+          Some("." | "..") =>
+            // dot segments survive encoding and would be resolved by URL
+            // normalization
+            return fail_with(name, "invalid path parameter")
+          Some(val) => out = out + encode_uri_segment(val)
+          None if optional =>
+            if out.has_suffix("/") {
+              out = out[:out.length() - 1].to_owned()
+            }
+          None => return fail_with(name, "missing required path parameter")
         }
-      None => sb.write_string(seg)
     }
   }
-  let out = sb.to_string()
   Ok(if out.is_empty() { "/" } else { out })
 }
 

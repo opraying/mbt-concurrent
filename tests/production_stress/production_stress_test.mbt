@@ -828,10 +828,19 @@ async test "e2e: Wave 3 deep behavioral parity (Schema JsonSchema compile + Stre
   assert_true(prom.contains("le=\"+Inf\""))
   assert_true(prom.contains("service=\"api\",le="))
 
-  // 5. HttpApi colon action suffix OpenAPI template
+  // 5. HttpApi colon action suffix OpenAPI template (like Effect, only parameters
+  // the path schema declares become {name})
   let action_ep = @HttpApi.HttpApiEndpoint::post(
-    "archiveItem", "/items/:id:archive",
-  ).add_success(@Schema.Schema::string())
+      "archiveItem", "/items/:id:archive",
+    )
+    .set_path(
+      @Schema.Schema::struct1(
+        @Schema.Field::required("id", @Schema.Schema::string()),
+        build=s => s,
+        deconstruct=s => s,
+      ),
+    )
+    .add_success(@Schema.Schema::string())
   let action_api = @HttpApi.HttpApi::make("actions").add(
     @HttpApi.HttpApiGroup::make("items").add(action_ep),
   )

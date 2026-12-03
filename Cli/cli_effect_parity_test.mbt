@@ -1176,7 +1176,7 @@ test "Effect parity 28: Bash completions escape tricky choices, skip option valu
   assert_true(script.contains("--config=*|-c=*) ;;"))
   // Positional argument completion
   assert_true(script.contains("case \"$_position\" in"))
-  assert_true(script.contains("0) _deploy--choices"))
+  assert_true(script.contains("    0)\n      _deploy--choices"))
   assert_true(script.contains("'o'\\''clock' 'a:b'"))
 }
 

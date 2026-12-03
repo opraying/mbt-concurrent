@@ -81,6 +81,7 @@ pub struct PlanStep[A, E] {
   while_error : (E) -> Bool
   action : async () -> @Concurrent.Outcome[A, E]
   priv make_retry_driver : (() -> (Int64, E) -> Int64?)?
+  priv schedule_attempts : Int32?
   priv layer : @Layer.Layer[E]?
   priv ctx_action : (async (@Layer.Context) -> @Concurrent.Outcome[A, E])?
 }
@@ -104,18 +105,24 @@ pub fn[A, E] PlanStep::new(
     while_error,
     action,
     make_retry_driver: None,
+    schedule_attempts: None,
     layer: None,
     ctx_action: None,
   }
 }
 
 ///|
-/// Construct a `PlanStep[A, E]` whose within-step retries and backoff delays are driven
-/// by an isolated `@Schedule.StepSchedule[Out, E]` driver.
+/// Construct a `PlanStep[A, E]` whose retries and delays are driven by an isolated
+/// `@Schedule.StepSchedule[Out, E]` driver (Effect `ExecutionPlan.make` step with
+/// `schedule`), optionally capped at `max_attempts` runs of the step (Effect
+/// `attempts`). As in Effect, a step other than the first feeds the previous
+/// step's error to its schedule and `while_error` before its first run: the
+/// schedule's first delay applies and a rejected error skips the step.
 pub fn[A, E, Out] PlanStep::from_schedule(
   name~ : String,
   action~ : async () -> @Concurrent.Outcome[A, E],
   schedule~ : @Schedule.StepSchedule[Out, E],
+  max_attempts? : Int32,
   while_error~ : (E) -> Bool = _ => true,
 ) -> PlanStep[A, E] {
   let make_driver : () -> (Int64, E) -> Int64? = () => {
@@ -129,6 +136,7 @@ pub fn[A, E, Out] PlanStep::from_schedule(
     while_error,
     action,
     make_retry_driver: Some(make_driver),
+    schedule_attempts: max_attempts.map(n => if n < 1 { 1 } else { n }),
     layer: None,
     ctx_action: None,
   }
@@ -159,6 +167,7 @@ pub fn[A, E] PlanStep::with_layer(
     while_error,
     action: fallback_action,
     make_retry_driver: None,
+    schedule_attempts: None,
     layer: Some(layer),
     ctx_action: Some(action),
   }
@@ -166,12 +175,14 @@ pub fn[A, E] PlanStep::with_layer(
 
 ///|
 /// Construct a `PlanStep[A, E]` combining a `@Schedule.StepSchedule[Out, E]` retry driver
-/// with step-scoped `@Layer.Layer[E]` acquisition and LIFO teardown.
+/// (optionally capped at `max_attempts` runs, see `PlanStep::from_schedule`) with
+/// step-scoped `@Layer.Layer[E]` acquisition and LIFO teardown.
 pub fn[A, E, Out] PlanStep::from_schedule_with_layer(
   name~ : String,
   layer~ : @Layer.Layer[E],
   action~ : async (@Layer.Context) -> @Concurrent.Outcome[A, E],
   schedule~ : @Schedule.StepSchedule[Out, E],
+  max_attempts? : Int32,
   while_error~ : (E) -> Bool = _ => true,
 ) -> PlanStep[A, E] {
   let make_driver : () -> (Int64, E) -> Int64? = () => {
@@ -189,6 +200,7 @@ pub fn[A, E, Out] PlanStep::from_schedule_with_layer(
     while_error,
     action: fallback_action,
     make_retry_driver: Some(make_driver),
+    schedule_attempts: max_attempts.map(n => if n < 1 { 1 } else { n }),
     layer: Some(layer),
     ctx_action: Some(action),
   }
@@ -214,6 +226,7 @@ pub fn[E] PlanStep::provider(
     while_error,
     action: () => @Concurrent.Outcome::Success(()),
     make_retry_driver: None,
+    schedule_attempts: None,
     layer,
     ctx_action: None,
   }
@@ -221,11 +234,13 @@ pub fn[E] PlanStep::provider(
 
 ///|
 /// Construct a reusable provider `PlanStep[Unit, E]` driven by a `@Schedule.StepSchedule`
-/// with optional step-scoped `layer` and `while_error` predicate.
+/// with optional step-scoped `layer`, `max_attempts` cap and `while_error` predicate
+/// (see `PlanStep::from_schedule` for how later steps gate on the previous error).
 pub fn[E, Out] PlanStep::provider_with_schedule(
   name~ : String,
   schedule~ : @Schedule.StepSchedule[Out, E],
   layer? : @Layer.Layer[E],
+  max_attempts? : Int32,
   while_error~ : (E) -> Bool = _ => true,
 ) -> PlanStep[Unit, E] {
   let make_driver : () -> (Int64, E) -> Int64? = () => {
@@ -239,6 +254,7 @@ pub fn[E, Out] PlanStep::provider_with_schedule(
     while_error,
     action: () => @Concurrent.Outcome::Success(()),
     make_retry_driver: Some(make_driver),
+    schedule_attempts: max_attempts.map(n => if n < 1 { 1 } else { n }),
     layer,
     ctx_action: None,
   }
@@ -394,190 +410,291 @@ async fn close_plan_scope(
 }
 
 ///|
-/// Execute the plan and return a detailed `PlanReport[A, E]` containing the final
-/// `@Concurrent.Exit[A, E]`, the winning step name (if any), and attempt counts per step.
-pub async fn[A, E] ExecutionPlan::run_with_report(
-  self : ExecutionPlan[A, E],
-) -> PlanReport[A, E] noraise {
-  if self.steps.is_empty() {
-    return {
-      exit: @Concurrent.Exit::ExitFailure(
-        @Concurrent.Cause::die({
-          message: "execution plan contains zero steps",
-          location: "ExecutionPlan::run_with_report",
-        }),
-      ),
-      succeeded_step: None,
-      attempts_by_step: [],
-    }
+/// Retry policy of one step, following Effect's `scheduleFromStep`: called with
+/// the clock and the latest error, `Some(delay)` runs the step (again) after
+/// `delay` and `None` stops it. On the plan's first step it is consulted after
+/// each failure (`None` when the step runs once). On a later step its first call
+/// takes the previous step's error and gates entry, so `while_error` and the
+/// schedule's first delay apply before the step's first run, and `max_attempts`
+/// then counts that entry decision.
+fn[A, E] plan_step_policy(
+  step : PlanStep[A, E],
+  first : Bool,
+) -> ((Int64, E) -> Int64?)? {
+  let limit : Int32? = match step.make_retry_driver {
+    Some(_) => step.schedule_attempts
+    None => Some(if step.max_attempts < 1 { 1 } else { step.max_attempts })
   }
-  let clock = self.clock.unwrap_or(@Async.AsyncClock::live())
-  let mut combined_cause : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
-  let attempts_by_step : Array[(String, Int32)] = []
-  let mut global_attempt = 0
-  for step_idx in 0..<self.steps.length() {
-    let step = self.steps[step_idx]
-    if @async.is_being_cancelled() {
-      combined_cause = combined_cause.append_reason(
-        Interrupt(UserRequested("execution plan cancelled")),
+  if first && limit == Some(1) {
+    return None
+  }
+  let decisions : Ref[Int32] = Ref(0)
+  let driver : (Int64, E) -> Int64? = match step.make_retry_driver {
+    Some(make) => make()
+    None =>
+      (_, _) => {
+        Some(if !first && decisions.val == 1 { 0L } else { step.backoff_ms })
+      }
+  }
+  let times = limit.map(n => if first { n - 1 } else { n })
+  Some((now, err) => {
+    decisions.val = decisions.val + 1
+    let delay = driver(now, err)
+    guard delay is Some(_) && (step.while_error)(err) else { return None }
+    match times {
+      Some(t) if decisions.val > t => None
+      _ => delay
+    }
+  })
+}
+
+///|
+/// Outcome of one plan attempt: a value, a retryable typed failure, or a fatal
+/// cause (defect or interruption) that ends the plan.
+priv enum PlanAttemptOutcome[A, E] {
+  Done(A)
+  Failed(E, @Concurrent.Cause[E], @Concurrent.ExitStatus)
+  Fatal(@Concurrent.Cause[E], @Concurrent.ExitStatus)
+}
+
+///|
+fn[A, E] plan_attempt_outcome(
+  out : @Concurrent.Outcome[A, E],
+) -> PlanAttemptOutcome[A, E] {
+  match out {
+    Success(v) => Done(v)
+    Failure(e) | FailureWithCleanup(e, _) =>
+      Failed(e, out.to_cause(), out.exit_status())
+    _ => Fatal(out.to_cause(), out.exit_status())
+  }
+}
+
+///|
+/// Run `body` as one attempt, turning a raised error into a defect and caller
+/// cancellation into an interruption.
+async fn[A, E] plan_guard(
+  location : String,
+  step_name : String,
+  body : async () -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  match
+    (@async.handle_cancellation(body) catch {
+      err =>
+        Some(
+          @Concurrent.Outcome::Defect({
+            message: "plan step '\{step_name}' raised: \{@debug.to_string(err)}",
+            location,
+          }),
+        )
+    }) {
+    Some(o) => o
+    None =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("plan step '\{step_name}' cancelled"),
       )
-      return {
-        exit: @Concurrent.Exit::ExitFailure(combined_cause),
-        succeeded_step: None,
-        attempts_by_step,
-      }
+  }
+}
+
+///|
+priv struct PlanRun[A, E] {
+  exit : @Concurrent.Exit[A, E]
+  succeeded_step : String?
+  attempts_by_step : Array[(String, Int32)]
+}
+
+///|
+/// Shared engine of `ExecutionPlan::run_with_report`, `with_execution_plan` and
+/// `with_execution_plan_stream` (Effect `Effect.withExecutionPlan`). Steps run in
+/// order until one succeeds; each step's retries follow `plan_step_policy`. A
+/// step's layer is built (in its own scope) before its first successful attempt
+/// and a failed build counts as a failed attempt. Typed failures are retried or
+/// fall back; a defect or interruption ends the plan. The final failure combines
+/// every attempt's cause in order. `attempt` may set its `abort` flag to end the
+/// plan on a failure without retrying (the failure's own cause is returned).
+async fn[P, A, E] plan_run(
+  plan : ExecutionPlan[P, E],
+  location : String,
+  attempt : async (PlanStep[P, E], @Layer.Context, PlanMetadata, Ref[Bool]) -> @Concurrent.Outcome[
+    A,
+    E,
+  ],
+  on_event : (async (PlanAttemptEvent[E]) -> Unit)?,
+) -> PlanRun[A, E] noraise {
+  let attempts_by_step : Array[(String, Int32)] = []
+  let failed = fn(cause : @Concurrent.Cause[E]) -> PlanRun[A, E] {
+    { exit: ExitFailure(cause), succeeded_step: None, attempts_by_step, }
+  }
+  if plan.steps.is_empty() {
+    return failed(
+      @Concurrent.Cause::die({
+        message: "execution plan contains zero steps",
+        location,
+      }),
+    )
+  }
+  let clock = plan.clock.unwrap_or(@Async.AsyncClock::live())
+  let mut combined : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
+  let mut global_attempt = 0
+  let mut last_error : E? = None
+  for step_idx in 0..<plan.steps.length() {
+    let step = plan.steps[step_idx]
+    if @async.is_being_cancelled() {
+      return failed(
+        combined.append_reason(
+          Interrupt(UserRequested("execution plan cancelled")),
+        ),
+      )
     }
-    let mut step_scope : @Async.AsyncScope? = None
-    let mut step_ctx : @Layer.Context? = None
-    match step.layer {
-      Some(layer) => {
-        let scope = @Async.AsyncScope::new()
-        let build_start = clock.now_ms()
-        match layer.build_scoped(scope) {
-          ExitSuccess(ctx) => {
-            step_scope = Some(scope)
-            step_ctx = Some(ctx)
-          }
-          ExitFailure(layer_cause) => {
-            let cfs = close_plan_scope(
-              scope,
-              plan_cause_exit_status(layer_cause),
-            )
-            let mut full_cause = layer_cause
-            for cf in cfs {
-              full_cause = full_cause.append_reason(Cleanup(cf))
-            }
-            let elapsed = clock.now_ms() - build_start
-            let duration_ms = if elapsed < 0L { 0L } else { elapsed }
-            global_attempt = global_attempt + 1
-            self.emit_event(
-              AttemptStart(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-              ),
-            )
-            self.emit_event(
-              AttemptFailure(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-                duration_ms~,
-                cause=full_cause,
-              ),
-            )
-            attempts_by_step.push((step.name, 1))
-            combined_cause = combined_cause.combine(full_cause)
-            if full_cause.has_interrupt() {
-              return {
-                exit: @Concurrent.Exit::ExitFailure(combined_cause),
-                succeeded_step: None,
-                attempts_by_step,
-              }
-            }
-            continue
-          }
+    let policy = plan_step_policy(step, step_idx == 0)
+    // A later step runs only if its policy accepts the previous step's error.
+    if (last_error, policy) is (Some(prev), Some(decide)) {
+      match decide(clock.now_ms(), prev) {
+        None => {
+          attempts_by_step.push((step.name, 0))
+          continue
         }
+        Some(delay) =>
+          if delay > 0L && !clock.sleep_ms(delay) {
+            return failed(
+              combined.append_reason(
+                Interrupt(UserRequested("execution plan backoff cancelled")),
+              ),
+            )
+          }
       }
-      None => ()
     }
-    let scope_closed : Ref[Bool] = { val: false, }
-    let close_step_scope = async fn(
+    let scope : Ref[@Async.AsyncScope?] = Ref(None)
+    let ctx : Ref[@Layer.Context?] = Ref(
+      if step.layer is None {
+        Some(@Layer.Context::empty())
+      } else {
+        None
+      },
+    )
+    let close_scope = async fn(
       status : @Concurrent.ExitStatus,
     ) -> Array[@Concurrent.CleanupFailure] noraise {
-      if scope_closed.val {
-        return []
-      }
-      scope_closed.val = true
-      match step_scope {
-        Some(sc) => close_plan_scope(sc, status)
+      match scope.val {
+        Some(sc) => {
+          scope.val = None
+          close_plan_scope(sc, status)
+        }
         None => []
       }
     }
     defer (@async.protect_from_cancel(() => {
-      if !scope_closed.val {
-        match step_scope {
-          Some(sc) => {
-            scope_closed.val = true
-            ignore(
-              sc.close_sequential(
-                Interrupted(UserRequested("execution plan step aborted")),
-                5000,
-              ),
-            )
-          }
-          None => ()
-        }
+      if scope.val is Some(sc) {
+        scope.val = None
+        ignore(
+          sc.close_sequential(
+            Interrupted(UserRequested("execution plan step aborted")),
+            5000,
+          ),
+        )
       }
     }) catch {
       _ => ()
     })
-    let retry_driver : ((Int64, E) -> Int64?)? = match step.make_retry_driver {
-      Some(make_fn) => Some(make_fn())
-      None => None
+    let with_cleanups = fn(
+      cause : @Concurrent.Cause[E],
+      cfs : Array[@Concurrent.CleanupFailure],
+    ) {
+      let mut full = cause
+      for cf in cfs {
+        full = full.append_reason(Cleanup(cf))
+      }
+      full
     }
-    let max_att = if step.max_attempts < 1 { 1 } else { step.max_attempts }
-    let mut used = 0
+    let mut step_attempt = 0
     let mut last_status : @Concurrent.ExitStatus = Failed(
       "execution plan step exhausted",
     )
     for ;; {
       if @async.is_being_cancelled() {
-        let cfs = close_step_scope(
+        let cfs = close_scope(
           Interrupted(UserRequested("execution plan cancelled")),
         )
-        attempts_by_step.push((step.name, used))
-        combined_cause = combined_cause.append_reason(
-          Interrupt(UserRequested("execution plan cancelled")),
+        attempts_by_step.push((step.name, step_attempt))
+        return failed(
+          with_cleanups(
+            combined.append_reason(
+              Interrupt(UserRequested("execution plan cancelled")),
+            ),
+            cfs,
+          ),
         )
-        for cf in cfs {
-          combined_cause = combined_cause.append_reason(Cleanup(cf))
-        }
-        return {
-          exit: @Concurrent.Exit::ExitFailure(combined_cause),
-          succeeded_step: None,
-          attempts_by_step,
-        }
       }
-      used = used + 1
+      step_attempt = step_attempt + 1
       global_attempt = global_attempt + 1
-      self.emit_event(
+      let meta : PlanMetadata = {
+        step_name: step.name,
+        step_index: step_idx,
+        attempt: global_attempt,
+        step_attempt,
+      }
+      plan.emit_event(
         AttemptStart(
           step=step.name,
           step_index=step_idx,
           attempt=global_attempt,
         ),
       )
+      emit_observer_isolated(on_event, Start(meta~))
       let started_ms = clock.now_ms()
-      let out : @Concurrent.Outcome[A, E] = match
-        (@async.handle_cancellation(() => {
-          match (step.ctx_action, step_ctx) {
-            (Some(ca), Some(ctx)) => ca(ctx)
-            _ => (step.action)()
-          }
-        }) catch {
-          err =>
-            Some(
-              @Concurrent.Outcome::Defect({
-                message: "plan step '\{step.name}' raised: \{@debug.to_string(err)}",
-                location: "ExecutionPlan::run_with_report",
-              }),
-            )
-        }) {
-        Some(o) => o
-        None =>
-          @Concurrent.Outcome::Interrupted(
-            UserRequested("plan step '\{step.name}' cancelled"),
+      let abort : Ref[Bool] = Ref(false)
+      let result : PlanAttemptOutcome[A, E] = match (ctx.val, step.layer) {
+        (Some(c), _) =>
+          plan_attempt_outcome(
+            plan_guard(location, step.name, () => attempt(step, c, meta, abort)),
           )
+        (None, Some(layer)) => {
+          let sc = @Async.AsyncScope::new()
+          match layer.build_scoped(sc) {
+            ExitSuccess(c) => {
+              scope.val = Some(sc)
+              ctx.val = Some(c)
+              plan_attempt_outcome(
+                plan_guard(location, step.name, () => {
+                  attempt(step, c, meta, abort)
+                }),
+              )
+            }
+            ExitFailure(layer_cause) => {
+              let status = plan_cause_exit_status(layer_cause)
+              let full = with_cleanups(
+                layer_cause,
+                close_plan_scope(sc, status),
+              )
+              match full.find_fail() {
+                Some(e) if !full.has_interrupt() && !full.has_dies() =>
+                  Failed(e, full, status)
+                _ => Fatal(full, status)
+              }
+            }
+          }
+        }
+        (None, None) => Fatal(@Concurrent.Cause::empty(), Succeeded)
       }
       let raw_dur = clock.now_ms() - started_ms
       let duration_ms = if raw_dur < 0L { 0L } else { raw_dur }
-      match out {
-        Success(v) => {
-          let cfs = close_step_scope(Succeeded)
-          attempts_by_step.push((step.name, used))
+      let report_failure = async fn(cause : @Concurrent.Cause[E]) noraise {
+        plan.emit_event(
+          AttemptFailure(
+            step=step.name,
+            step_index=step_idx,
+            attempt=global_attempt,
+            duration_ms~,
+            cause~,
+          ),
+        )
+        emit_observer_isolated(on_event, Failure(meta~, duration_ms~, cause~))
+      }
+      match result {
+        Done(v) => {
+          let cfs = close_scope(Succeeded)
+          attempts_by_step.push((step.name, step_attempt))
           if cfs.is_empty() {
-            self.emit_event(
+            plan.emit_event(
               AttemptSuccess(
                 step=step.name,
                 step_index=step_idx,
@@ -585,131 +702,90 @@ pub async fn[A, E] ExecutionPlan::run_with_report(
                 duration_ms~,
               ),
             )
+            emit_observer_isolated(on_event, Success(meta~, duration_ms~))
             return {
-              exit: @Concurrent.Exit::ExitSuccess(v),
+              exit: ExitSuccess(v),
               succeeded_step: Some(step.name),
               attempts_by_step,
             }
-          } else {
-            let mut cleanup_cause : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
-            for cf in cfs {
-              cleanup_cause = cleanup_cause.append_reason(Cleanup(cf))
-            }
-            self.emit_event(
-              AttemptFailure(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-                duration_ms~,
-                cause=cleanup_cause,
-              ),
-            )
-            combined_cause = combined_cause.combine(cleanup_cause)
-            return {
-              exit: @Concurrent.Exit::ExitFailure(combined_cause),
-              succeeded_step: None,
-              attempts_by_step,
-            }
           }
+          let cleanup_cause = with_cleanups(@Concurrent.Cause::empty(), cfs)
+          report_failure(cleanup_cause)
+          return failed(combined.combine(cleanup_cause))
         }
-        Interrupted(_) | InterruptedWithCleanup(_, _) => {
-          let step_cause = out.to_cause()
-          let cfs = close_step_scope(out.exit_status())
-          let mut full_step_cause = step_cause
-          for cf in cfs {
-            full_step_cause = full_step_cause.append_reason(Cleanup(cf))
-          }
-          self.emit_event(
-            AttemptFailure(
-              step=step.name,
-              step_index=step_idx,
-              attempt=global_attempt,
-              duration_ms~,
-              cause=full_step_cause,
-            ),
-          )
-          attempts_by_step.push((step.name, used))
-          combined_cause = combined_cause.combine(full_step_cause)
-          return {
-            exit: @Concurrent.Exit::ExitFailure(combined_cause),
-            succeeded_step: None,
-            attempts_by_step,
-          }
+        Fatal(cause, status) => {
+          let full = with_cleanups(cause, close_scope(status))
+          report_failure(full)
+          attempts_by_step.push((step.name, step_attempt))
+          return failed(combined.combine(full))
         }
-        Defect(_) => {
-          let step_cause = out.to_cause()
-          last_status = out.exit_status()
-          self.emit_event(
-            AttemptFailure(
-              step=step.name,
-              step_index=step_idx,
-              attempt=global_attempt,
-              duration_ms~,
-              cause=step_cause,
-            ),
-          )
-          combined_cause = combined_cause.combine(step_cause)
-          break
-        }
-        Failure(e) | FailureWithCleanup(e, _) => {
-          let step_cause = out.to_cause()
-          last_status = out.exit_status()
-          self.emit_event(
-            AttemptFailure(
-              step=step.name,
-              step_index=step_idx,
-              attempt=global_attempt,
-              duration_ms~,
-              cause=step_cause,
-            ),
-          )
-          combined_cause = combined_cause.combine(step_cause)
-          if !(step.while_error)(e) {
-            break
+        Failed(e, cause, status) => {
+          report_failure(cause)
+          combined = combined.combine(cause)
+          last_status = status
+          last_error = Some(e)
+          if abort.val {
+            attempts_by_step.push((step.name, step_attempt))
+            return failed(with_cleanups(cause, close_scope(status)))
           }
-          let next_delay_ms : Int64? = match retry_driver {
-            Some(driver_step) => driver_step(clock.now_ms(), e)
-            None => if used < max_att { Some(step.backoff_ms) } else { None }
+          let next = match policy {
+            Some(decide) => decide(clock.now_ms(), e)
+            None => None
           }
-          match next_delay_ms {
+          match next {
             None => break
-            Some(delay_ms) =>
-              if delay_ms > 0L {
-                let slept = clock.sleep_ms(delay_ms)
-                if !slept {
-                  let cfs = close_step_scope(
-                    Interrupted(
-                      UserRequested("execution plan backoff cancelled"),
+            Some(delay) =>
+              if delay > 0L && !clock.sleep_ms(delay) {
+                let cfs = close_scope(
+                  Interrupted(UserRequested("execution plan backoff cancelled")),
+                )
+                attempts_by_step.push((step.name, step_attempt))
+                return failed(
+                  with_cleanups(
+                    combined.append_reason(
+                      Interrupt(
+                        UserRequested("execution plan backoff cancelled"),
+                      ),
                     ),
-                  )
-                  attempts_by_step.push((step.name, used))
-                  combined_cause = combined_cause.append_reason(
-                    Interrupt(UserRequested("execution plan backoff cancelled")),
-                  )
-                  for cf in cfs {
-                    combined_cause = combined_cause.append_reason(Cleanup(cf))
-                  }
-                  return {
-                    exit: @Concurrent.Exit::ExitFailure(combined_cause),
-                    succeeded_step: None,
-                    attempts_by_step,
-                  }
-                }
+                    cfs,
+                  ),
+                )
               }
           }
         }
       }
     }
-    let cfs = close_step_scope(last_status)
-    for cf in cfs {
-      combined_cause = combined_cause.append_reason(Cleanup(cf))
-    }
-    attempts_by_step.push((step.name, used))
+    combined = with_cleanups(combined, close_scope(last_status))
+    attempts_by_step.push((step.name, step_attempt))
   }
+  failed(combined)
+}
+
+///|
+/// Execute the plan and return a detailed `PlanReport[A, E]` containing the final
+/// `@Concurrent.Exit[A, E]`, the winning step name (if any), and attempt counts per
+/// step (`0` for a step skipped because its `while_error` or schedule rejected the
+/// previous step's error). Retries and fallback follow Effect's
+/// `Effect.withExecutionPlan` (see `with_execution_plan`); a defect or
+/// interruption ends the plan at once.
+pub async fn[A, E] ExecutionPlan::run_with_report(
+  self : ExecutionPlan[A, E],
+) -> PlanReport[A, E] noraise {
+  let r = plan_run(
+    self,
+    "ExecutionPlan::run_with_report",
+    async fn(step, ctx, _meta, _abort) {
+      match step.ctx_action {
+        Some(ca) if step.layer is Some(_) => ca(ctx)
+        _ => (step.action)()
+      }
+    },
+    None,
+  )
   {
-    exit: @Concurrent.Exit::ExitFailure(combined_cause),
-    succeeded_step: None,
-    attempts_by_step,
+    exit: r.exit,
+    succeeded_step: r.succeeded_step,
+    attempts_by_step: r.attempts_by_step,
   }
 }
 
@@ -747,325 +823,31 @@ async fn[E] emit_observer_isolated(
 }
 
 ///|
-/// Execute an arbitrary async action `run(ctx, meta)` under a reusable `ExecutionPlan[P, E]`,
-/// tracking both global `attempt` across steps and per-step `step_attempt` in `PlanMetadata`,
-/// tearing down each step's `@Layer.Layer` scope cleanly, isolating observer defects, and
-/// stopping immediately without retrying on `Defect` or `Interrupted`
-/// (Effect `Effect.withExecutionPlan` parity).
+/// Execute an arbitrary async action `run(ctx, meta)` under a reusable `ExecutionPlan[P, E]`
+/// (Effect `Effect.withExecutionPlan`), tracking both global `attempt` across steps and
+/// per-step `step_attempt` in `PlanMetadata`, tearing down each step's `@Layer.Layer`
+/// scope cleanly and isolating observer defects.
+///
+/// Steps run in order until one succeeds. The first step runs once, or up to
+/// `max_attempts` times / as its schedule allows while `while_error` accepts the
+/// error. A later step first feeds the previous step's error to its policy: if
+/// `while_error` (or its schedule) rejects it the step is skipped, otherwise the
+/// schedule's first delay elapses and the step runs up to `max_attempts` times in
+/// total. A failed layer build is a failed attempt with the layer's error. A
+/// `Defect` or `Interrupted` outcome ends the plan without retrying. When every
+/// step fails, the failure combines the causes of all attempts in order (Effect
+/// keeps only the last error).
 pub async fn[P, A, E] with_execution_plan(
   plan : ExecutionPlan[P, E],
   run : async (@Layer.Context, PlanMetadata) -> @Concurrent.Outcome[A, E],
   on_event? : async (PlanAttemptEvent[E]) -> Unit,
 ) -> @Concurrent.Exit[A, E] noraise {
-  if plan.steps.is_empty() {
-    return @Concurrent.Exit::ExitFailure(
-      @Concurrent.Cause::die({
-        message: "execution plan contains zero steps",
-        location: "Resilience::with_execution_plan",
-      }),
-    )
-  }
-  let clock = plan.clock.unwrap_or(@Async.AsyncClock::live())
-  let mut combined_cause : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
-  let mut global_attempt = 0
-  for step_idx in 0..<plan.steps.length() {
-    let step = plan.steps[step_idx]
-    if @async.is_being_cancelled() {
-      combined_cause = combined_cause.append_reason(
-        Interrupt(UserRequested("execution plan cancelled")),
-      )
-      return @Concurrent.Exit::ExitFailure(combined_cause)
-    }
-    let mut step_scope : @Async.AsyncScope? = None
-    let mut step_ctx = @Layer.Context::empty()
-    match step.layer {
-      Some(layer) => {
-        let scope = @Async.AsyncScope::new()
-        let build_start = clock.now_ms()
-        match layer.build_scoped(scope) {
-          ExitSuccess(ctx) => {
-            step_scope = Some(scope)
-            step_ctx = ctx
-          }
-          ExitFailure(layer_cause) => {
-            let cfs = close_plan_scope(
-              scope,
-              plan_cause_exit_status(layer_cause),
-            )
-            let mut full_cause = layer_cause
-            for cf in cfs {
-              full_cause = full_cause.append_reason(Cleanup(cf))
-            }
-            let elapsed = clock.now_ms() - build_start
-            let duration_ms = if elapsed < 0L { 0L } else { elapsed }
-            global_attempt = global_attempt + 1
-            let meta : PlanMetadata = {
-              step_name: step.name,
-              step_index: step_idx,
-              attempt: global_attempt,
-              step_attempt: 1,
-            }
-            plan.emit_event(
-              AttemptStart(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-              ),
-            )
-            emit_observer_isolated(on_event, Start(meta~))
-            plan.emit_event(
-              AttemptFailure(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-                duration_ms~,
-                cause=full_cause,
-              ),
-            )
-            emit_observer_isolated(
-              on_event,
-              Failure(meta~, duration_ms~, cause=full_cause),
-            )
-            combined_cause = combined_cause.combine(full_cause)
-            if full_cause.has_interrupt() || full_cause.has_dies() {
-              return @Concurrent.Exit::ExitFailure(full_cause)
-            }
-            continue
-          }
-        }
-      }
-      None => ()
-    }
-    let scope_closed : Ref[Bool] = { val: false, }
-    let close_step_scope = async fn(
-      status : @Concurrent.ExitStatus,
-    ) -> Array[@Concurrent.CleanupFailure] noraise {
-      if scope_closed.val {
-        return []
-      }
-      scope_closed.val = true
-      match step_scope {
-        Some(sc) => close_plan_scope(sc, status)
-        None => []
-      }
-    }
-    defer (@async.protect_from_cancel(() => {
-      if !scope_closed.val {
-        match step_scope {
-          Some(sc) => {
-            scope_closed.val = true
-            ignore(
-              sc.close_sequential(
-                Interrupted(UserRequested("execution plan step aborted")),
-                5000,
-              ),
-            )
-          }
-          None => ()
-        }
-      }
-    }) catch {
-      _ => ()
-    })
-    let retry_driver : ((Int64, E) -> Int64?)? = match step.make_retry_driver {
-      Some(make_fn) => Some(make_fn())
-      None => None
-    }
-    let max_att = if step.max_attempts < 1 { 1 } else { step.max_attempts }
-    let mut step_attempt = 0
-    let mut last_status : @Concurrent.ExitStatus = Failed(
-      "execution plan step exhausted",
-    )
-    for ;; {
-      if @async.is_being_cancelled() {
-        let cfs = close_step_scope(
-          Interrupted(UserRequested("execution plan cancelled")),
-        )
-        combined_cause = combined_cause.append_reason(
-          Interrupt(UserRequested("execution plan cancelled")),
-        )
-        for cf in cfs {
-          combined_cause = combined_cause.append_reason(Cleanup(cf))
-        }
-        return @Concurrent.Exit::ExitFailure(combined_cause)
-      }
-      step_attempt = step_attempt + 1
-      global_attempt = global_attempt + 1
-      let meta : PlanMetadata = {
-        step_name: step.name,
-        step_index: step_idx,
-        attempt: global_attempt,
-        step_attempt,
-      }
-      plan.emit_event(
-        AttemptStart(
-          step=step.name,
-          step_index=step_idx,
-          attempt=global_attempt,
-        ),
-      )
-      emit_observer_isolated(on_event, Start(meta~))
-      let started_ms = clock.now_ms()
-      let out : @Concurrent.Outcome[A, E] = match
-        (@async.handle_cancellation(() => run(step_ctx, meta)) catch {
-          err =>
-            Some(
-              @Concurrent.Outcome::Defect({
-                message: "plan step '\{step.name}' raised: \{@debug.to_string(err)}",
-                location: "Resilience::with_execution_plan",
-              }),
-            )
-        }) {
-        Some(o) => o
-        None =>
-          @Concurrent.Outcome::Interrupted(
-            UserRequested("plan step '\{step.name}' cancelled"),
-          )
-      }
-      let raw_dur = clock.now_ms() - started_ms
-      let duration_ms = if raw_dur < 0L { 0L } else { raw_dur }
-      match out {
-        Success(v) => {
-          let cfs = close_step_scope(Succeeded)
-          if cfs.is_empty() {
-            plan.emit_event(
-              AttemptSuccess(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-                duration_ms~,
-              ),
-            )
-            emit_observer_isolated(on_event, Success(meta~, duration_ms~))
-            return @Concurrent.Exit::ExitSuccess(v)
-          } else {
-            let mut cleanup_cause : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
-            for cf in cfs {
-              cleanup_cause = cleanup_cause.append_reason(Cleanup(cf))
-            }
-            plan.emit_event(
-              AttemptFailure(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-                duration_ms~,
-                cause=cleanup_cause,
-              ),
-            )
-            emit_observer_isolated(
-              on_event,
-              Failure(meta~, duration_ms~, cause=cleanup_cause),
-            )
-            return @Concurrent.Exit::ExitFailure(
-              combined_cause.combine(cleanup_cause),
-            )
-          }
-        }
-        Interrupted(_) | InterruptedWithCleanup(_, _) => {
-          let step_cause = out.to_cause()
-          let cfs = close_step_scope(out.exit_status())
-          let mut full_cause = step_cause
-          for cf in cfs {
-            full_cause = full_cause.append_reason(Cleanup(cf))
-          }
-          plan.emit_event(
-            AttemptFailure(
-              step=step.name,
-              step_index=step_idx,
-              attempt=global_attempt,
-              duration_ms~,
-              cause=full_cause,
-            ),
-          )
-          emit_observer_isolated(
-            on_event,
-            Failure(meta~, duration_ms~, cause=full_cause),
-          )
-          return @Concurrent.Exit::ExitFailure(
-            combined_cause.combine(full_cause),
-          )
-        }
-        Defect(_) => {
-          let step_cause = out.to_cause()
-          let cfs = close_step_scope(out.exit_status())
-          let mut full_cause = step_cause
-          for cf in cfs {
-            full_cause = full_cause.append_reason(Cleanup(cf))
-          }
-          plan.emit_event(
-            AttemptFailure(
-              step=step.name,
-              step_index=step_idx,
-              attempt=global_attempt,
-              duration_ms~,
-              cause=full_cause,
-            ),
-          )
-          emit_observer_isolated(
-            on_event,
-            Failure(meta~, duration_ms~, cause=full_cause),
-          )
-          return @Concurrent.Exit::ExitFailure(full_cause)
-        }
-        Failure(e) | FailureWithCleanup(e, _) => {
-          let step_cause = out.to_cause()
-          last_status = out.exit_status()
-          plan.emit_event(
-            AttemptFailure(
-              step=step.name,
-              step_index=step_idx,
-              attempt=global_attempt,
-              duration_ms~,
-              cause=step_cause,
-            ),
-          )
-          emit_observer_isolated(
-            on_event,
-            Failure(meta~, duration_ms~, cause=step_cause),
-          )
-          combined_cause = combined_cause.combine(step_cause)
-          if !(step.while_error)(e) {
-            break
-          }
-          let next_delay_ms : Int64? = match retry_driver {
-            Some(driver_step) => driver_step(clock.now_ms(), e)
-            None =>
-              if step_attempt < max_att {
-                Some(step.backoff_ms)
-              } else {
-                None
-              }
-          }
-          match next_delay_ms {
-            None => break
-            Some(delay_ms) =>
-              if delay_ms > 0L {
-                let slept = clock.sleep_ms(delay_ms)
-                if !slept {
-                  let cfs = close_step_scope(
-                    Interrupted(
-                      UserRequested("execution plan backoff cancelled"),
-                    ),
-                  )
-                  combined_cause = combined_cause.append_reason(
-                    Interrupt(UserRequested("execution plan backoff cancelled")),
-                  )
-                  for cf in cfs {
-                    combined_cause = combined_cause.append_reason(Cleanup(cf))
-                  }
-                  return @Concurrent.Exit::ExitFailure(combined_cause)
-                }
-              }
-          }
-        }
-      }
-    }
-    let cfs = close_step_scope(last_status)
-    for cf in cfs {
-      combined_cause = combined_cause.append_reason(Cleanup(cf))
-    }
-  }
-  @Concurrent.Exit::ExitFailure(combined_cause)
+  plan_run(
+    plan,
+    "Resilience::with_execution_plan",
+    async fn(_step, ctx, meta, _abort) { run(ctx, meta) },
+    on_event,
+  ).exit
 }
 
 ///|
@@ -1120,330 +902,20 @@ pub async fn[P, A, E] with_execution_plan_stream(
   prevent_fallback_on_partial_stream~ : Bool = false,
   on_event? : async (PlanAttemptEvent[E]) -> Unit,
 ) -> @Concurrent.Exit[Unit, E] noraise {
-  if plan.steps.is_empty() {
-    return @Concurrent.Exit::ExitFailure(
-      @Concurrent.Cause::die({
-        message: "execution plan contains zero steps",
-        location: "Resilience::with_execution_plan_stream",
-      }),
-    )
-  }
-  let clock = plan.clock.unwrap_or(@Async.AsyncClock::live())
-  let mut combined_cause : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
-  let mut global_attempt = 0
-  for step_idx in 0..<plan.steps.length() {
-    let step = plan.steps[step_idx]
-    if @async.is_being_cancelled() {
-      combined_cause = combined_cause.append_reason(
-        Interrupt(UserRequested("execution plan stream cancelled")),
-      )
-      return @Concurrent.Exit::ExitFailure(combined_cause)
-    }
-    let mut step_scope : @Async.AsyncScope? = None
-    let mut step_ctx = @Layer.Context::empty()
-    match step.layer {
-      Some(layer) => {
-        let scope = @Async.AsyncScope::new()
-        let build_start = clock.now_ms()
-        match layer.build_scoped(scope) {
-          ExitSuccess(ctx) => {
-            step_scope = Some(scope)
-            step_ctx = ctx
-          }
-          ExitFailure(layer_cause) => {
-            let cfs = close_plan_scope(
-              scope,
-              plan_cause_exit_status(layer_cause),
-            )
-            let mut full_cause = layer_cause
-            for cf in cfs {
-              full_cause = full_cause.append_reason(Cleanup(cf))
-            }
-            let elapsed = clock.now_ms() - build_start
-            let duration_ms = if elapsed < 0L { 0L } else { elapsed }
-            global_attempt = global_attempt + 1
-            let meta : PlanMetadata = {
-              step_name: step.name,
-              step_index: step_idx,
-              attempt: global_attempt,
-              step_attempt: 1,
-            }
-            plan.emit_event(
-              AttemptStart(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-              ),
-            )
-            emit_observer_isolated(on_event, Start(meta~))
-            plan.emit_event(
-              AttemptFailure(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-                duration_ms~,
-                cause=full_cause,
-              ),
-            )
-            emit_observer_isolated(
-              on_event,
-              Failure(meta~, duration_ms~, cause=full_cause),
-            )
-            combined_cause = combined_cause.combine(full_cause)
-            if full_cause.has_interrupt() || full_cause.has_dies() {
-              return @Concurrent.Exit::ExitFailure(full_cause)
-            }
-            continue
-          }
-        }
-      }
-      None => ()
-    }
-    let scope_closed : Ref[Bool] = { val: false, }
-    let close_step_scope = async fn(
-      status : @Concurrent.ExitStatus,
-    ) -> Array[@Concurrent.CleanupFailure] noraise {
-      if scope_closed.val {
-        return []
-      }
-      scope_closed.val = true
-      match step_scope {
-        Some(sc) => close_plan_scope(sc, status)
-        None => []
-      }
-    }
-    defer (@async.protect_from_cancel(() => {
-      if !scope_closed.val {
-        match step_scope {
-          Some(sc) => {
-            scope_closed.val = true
-            ignore(
-              sc.close_sequential(
-                Interrupted(UserRequested("execution plan stream step aborted")),
-                5000,
-              ),
-            )
-          }
-          None => ()
-        }
-      }
-    }) catch {
-      _ => ()
-    })
-    let retry_driver : ((Int64, E) -> Int64?)? = match step.make_retry_driver {
-      Some(make_fn) => Some(make_fn())
-      None => None
-    }
-    let max_att = if step.max_attempts < 1 { 1 } else { step.max_attempts }
-    let mut step_attempt = 0
-    let mut last_status : @Concurrent.ExitStatus = Failed(
-      "execution plan stream step exhausted",
-    )
-    for ;; {
-      if @async.is_being_cancelled() {
-        let cfs = close_step_scope(
-          Interrupted(UserRequested("execution plan stream cancelled")),
-        )
-        combined_cause = combined_cause.append_reason(
-          Interrupt(UserRequested("execution plan stream cancelled")),
-        )
-        for cf in cfs {
-          combined_cause = combined_cause.append_reason(Cleanup(cf))
-        }
-        return @Concurrent.Exit::ExitFailure(combined_cause)
-      }
-      step_attempt = step_attempt + 1
-      global_attempt = global_attempt + 1
-      let meta : PlanMetadata = {
-        step_name: step.name,
-        step_index: step_idx,
-        attempt: global_attempt,
-        step_attempt,
-      }
-      plan.emit_event(
-        AttemptStart(
-          step=step.name,
-          step_index=step_idx,
-          attempt=global_attempt,
-        ),
-      )
-      emit_observer_isolated(on_event, Start(meta~))
-      let emitted_any : Ref[Bool] = { val: false, }
-      let tracked_emit = fn(item : A) {
+  plan_run(
+    plan,
+    "Resilience::with_execution_plan_stream",
+    async fn(_step, ctx, meta, abort) {
+      let emitted_any : Ref[Bool] = Ref(false)
+      let out = run_stream(ctx, meta, item => {
         emitted_any.val = true
         emit(item)
+      })
+      if prevent_fallback_on_partial_stream && emitted_any.val {
+        abort.val = true
       }
-      let started_ms = clock.now_ms()
-      let out : @Concurrent.Outcome[Unit, E] = match
-        (@async.handle_cancellation(() => {
-          run_stream(step_ctx, meta, tracked_emit)
-        }) catch {
-          err =>
-            Some(
-              @Concurrent.Outcome::Defect({
-                message: "plan stream step '\{step.name}' raised: \{@debug.to_string(err)}",
-                location: "Resilience::with_execution_plan_stream",
-              }),
-            )
-        }) {
-        Some(o) => o
-        None =>
-          @Concurrent.Outcome::Interrupted(
-            UserRequested("plan stream step '\{step.name}' cancelled"),
-          )
-      }
-      let raw_dur = clock.now_ms() - started_ms
-      let duration_ms = if raw_dur < 0L { 0L } else { raw_dur }
-      match out {
-        Success(_) => {
-          let cfs = close_step_scope(Succeeded)
-          if cfs.is_empty() {
-            plan.emit_event(
-              AttemptSuccess(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-                duration_ms~,
-              ),
-            )
-            emit_observer_isolated(on_event, Success(meta~, duration_ms~))
-            return @Concurrent.Exit::ExitSuccess(())
-          } else {
-            let mut cleanup_cause : @Concurrent.Cause[E] = @Concurrent.Cause::empty()
-            for cf in cfs {
-              cleanup_cause = cleanup_cause.append_reason(Cleanup(cf))
-            }
-            plan.emit_event(
-              AttemptFailure(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-                duration_ms~,
-                cause=cleanup_cause,
-              ),
-            )
-            emit_observer_isolated(
-              on_event,
-              Failure(meta~, duration_ms~, cause=cleanup_cause),
-            )
-            return @Concurrent.Exit::ExitFailure(
-              combined_cause.combine(cleanup_cause),
-            )
-          }
-        }
-        Interrupted(_) | InterruptedWithCleanup(_, _) => {
-          let step_cause = out.to_cause()
-          let cfs = close_step_scope(out.exit_status())
-          let mut full_cause = step_cause
-          for cf in cfs {
-            full_cause = full_cause.append_reason(Cleanup(cf))
-          }
-          plan.emit_event(
-            AttemptFailure(
-              step=step.name,
-              step_index=step_idx,
-              attempt=global_attempt,
-              duration_ms~,
-              cause=full_cause,
-            ),
-          )
-          emit_observer_isolated(
-            on_event,
-            Failure(meta~, duration_ms~, cause=full_cause),
-          )
-          return @Concurrent.Exit::ExitFailure(
-            combined_cause.combine(full_cause),
-          )
-        }
-        Defect(_) => {
-          let step_cause = out.to_cause()
-          let cfs = close_step_scope(out.exit_status())
-          let mut full_cause = step_cause
-          for cf in cfs {
-            full_cause = full_cause.append_reason(Cleanup(cf))
-          }
-          plan.emit_event(
-            AttemptFailure(
-              step=step.name,
-              step_index=step_idx,
-              attempt=global_attempt,
-              duration_ms~,
-              cause=full_cause,
-            ),
-          )
-          emit_observer_isolated(
-            on_event,
-            Failure(meta~, duration_ms~, cause=full_cause),
-          )
-          return @Concurrent.Exit::ExitFailure(full_cause)
-        }
-        Failure(e) | FailureWithCleanup(e, _) => {
-          let step_cause = out.to_cause()
-          last_status = out.exit_status()
-          plan.emit_event(
-            AttemptFailure(
-              step=step.name,
-              step_index=step_idx,
-              attempt=global_attempt,
-              duration_ms~,
-              cause=step_cause,
-            ),
-          )
-          emit_observer_isolated(
-            on_event,
-            Failure(meta~, duration_ms~, cause=step_cause),
-          )
-          combined_cause = combined_cause.combine(step_cause)
-          if prevent_fallback_on_partial_stream && emitted_any.val {
-            let cfs = close_step_scope(last_status)
-            let mut full_cause = step_cause
-            for cf in cfs {
-              full_cause = full_cause.append_reason(Cleanup(cf))
-            }
-            return @Concurrent.Exit::ExitFailure(full_cause)
-          }
-          if !(step.while_error)(e) {
-            break
-          }
-          let next_delay_ms : Int64? = match retry_driver {
-            Some(driver_step) => driver_step(clock.now_ms(), e)
-            None =>
-              if step_attempt < max_att {
-                Some(step.backoff_ms)
-              } else {
-                None
-              }
-          }
-          match next_delay_ms {
-            None => break
-            Some(delay_ms) =>
-              if delay_ms > 0L {
-                let slept = clock.sleep_ms(delay_ms)
-                if !slept {
-                  let cfs = close_step_scope(
-                    Interrupted(
-                      UserRequested("execution plan stream backoff cancelled"),
-                    ),
-                  )
-                  combined_cause = combined_cause.append_reason(
-                    Interrupt(
-                      UserRequested("execution plan stream backoff cancelled"),
-                    ),
-                  )
-                  for cf in cfs {
-                    combined_cause = combined_cause.append_reason(Cleanup(cf))
-                  }
-                  return @Concurrent.Exit::ExitFailure(combined_cause)
-                }
-              }
-          }
-        }
-      }
-    }
-    let cfs = close_step_scope(last_status)
-    for cf in cfs {
-      combined_cause = combined_cause.append_reason(Cleanup(cf))
-    }
-  }
-  @Concurrent.Exit::ExitFailure(combined_cause)
+      out
+    },
+    on_event,
+  ).exit
 }

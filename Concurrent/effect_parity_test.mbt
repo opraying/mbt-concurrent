@@ -216,10 +216,9 @@ test "Cause: from_reasons, has_*, find_error/find_defect, squash, pretty_errors"
   assert_eq(found, Ok("bad"))
   assert_eq(cause.find_defect(), Ok(defect))
   assert_eq(cause.squash(), "bad")
-  assert_eq(cause.pretty_errors(), [
-    "Interrupt: UserRequested(\"stop\")", "Die(here): boom", "Fail: bad",
-  ])
-  assert_eq(cause.pretty_errors().join("\n"), cause.pretty())
+  // Effect format: interrupts are left out when something else failed
+  assert_eq(cause.pretty_errors(), ["Error: boom", "Error: bad"])
+  assert_eq(cause.pretty(), "Error: boom\n    at here\nError: bad")
 
   let only_interrupt : @Concurrent.Cause[String] = @Concurrent.Cause::interrupt(
     Shutdown("bye"),
@@ -232,7 +231,7 @@ test "Cause: from_reasons, has_*, find_error/find_defect, squash, pretty_errors"
   assert_eq(only_interrupt.find_defect(), Err(only_interrupt))
   let empty : @Concurrent.Cause[String] = @Concurrent.Cause::empty()
   assert_eq(empty.pretty_errors(), [])
-  assert_eq(empty.squash(), "")
+  assert_eq(empty.squash(), "Empty cause")
   assert_false(empty.has_interrupts_only())
   assert_eq(
     @Concurrent.UnknownError::make().message,
@@ -455,18 +454,18 @@ test "ErrorReporter::report_reportable honours ignore, severity and attributes" 
   ])
   reporter.report_reportable(cause)
   assert_eq(snapshot(), [
-    ("ERROR", "Fail: fatal {code=E1}"),
-    ("WARN", "Fail: minor"),
-    ("ERROR", "Die(loc): bug"),
+    ("ERROR", "Error: fatal {code=E1}"),
+    ("WARN", "Error: minor"),
+    ("ERROR", "Error: bug"),
   ])
   assert_eq(reporter.count(), 3L)
   // defaults: not ignored, Info severity, no attributes
   let (plain, plain_snapshot) = @Concurrent.ErrorReporter::in_memory()
   plain.report_reportable(@Concurrent.Cause::fail(PlainError(4)))
-  assert_eq(plain_snapshot(), [("INFO", "Fail: plain 4")])
+  assert_eq(plain_snapshot(), [("INFO", "Error: plain 4")])
   // `report` is the Effect name of `report_cause`
   plain.report(@Concurrent.Cause::fail(PlainError(5)))
-  assert_eq(plain_snapshot()[1], ("cause", "Fail: plain 5"))
+  assert_eq(plain_snapshot()[1], ("cause", "Error: plain 5"))
 }
 
 ///|

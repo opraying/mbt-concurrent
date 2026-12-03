@@ -449,6 +449,11 @@ fn LineSplitter::push(
 }
 
 ///|
+fn is_blank_line(line : String) -> Bool {
+  line.iter().all(c => c == ' ' || c == '\t')
+}
+
+///|
 fn decode_client_frames(
   frames : Array[Json],
 ) -> Array[FromClient] raise RpcSerializationError {
@@ -501,43 +506,21 @@ pub fn RpcSerialization::json() -> RpcSerialization {
         utf8_tail: { val: [], },
         decode_fn,
         encode_fn: v => Some(v.stringify()),
-        encode_batch_fn: vs => {
-          if vs.length() == 0 {
-            None
-          } else if vs.length() == 1 {
-            Some(vs[0].stringify())
-          } else {
-            Some(Json::array(vs.to_owned()).stringify())
-          }
-        },
+        // A batch is always a JSON array (even of zero or one message), as in
+        // Effect's `RpcSerialization.json`.
+        encode_batch_fn: vs => Some(Json::array(vs.to_owned()).stringify()),
         encode_client_fn: m => Some(m.to_json().stringify()),
         encode_client_batch_fn: ms => {
-          if ms.length() == 0 {
-            None
-          } else if ms.length() == 1 {
-            Some(ms[0].to_json().stringify())
-          } else {
-            let arr : Array[Json] = []
-            for m in ms {
-              arr.push(m.to_json())
-            }
-            Some(Json::array(arr).stringify())
-          }
+          Some(
+            Json::array(ms.iter().map(m => m.to_json()).collect()).stringify(),
+          )
         },
         decode_client_fn: data => decode_client_frames(decode_fn(data)),
         encode_server_fn: m => Some(m.to_json().stringify()),
         encode_server_batch_fn: ms => {
-          if ms.length() == 0 {
-            None
-          } else if ms.length() == 1 {
-            Some(ms[0].to_json().stringify())
-          } else {
-            let arr : Array[Json] = []
-            for m in ms {
-              arr.push(m.to_json())
-            }
-            Some(Json::array(arr).stringify())
-          }
+          Some(
+            Json::array(ms.iter().map(m => m.to_json()).collect()).stringify(),
+          )
         },
         decode_server_fn: data => decode_server_frames(decode_fn(data)),
         decode_bytes_override: None,
@@ -574,6 +557,8 @@ pub fn RpcSerialization::make_ndjson(
         let items : Array[Json] = []
         for line in splitter.push(data) {
           let parsed_opt : Json? = Some(@json.parse(line)) catch {
+            // Like Effect, a line of only spaces and tabs is skipped.
+            _ if is_blank_line(line) => None
             err => {
               let nd_err = NdjsonDecodeError(message=@debug.to_string(err))
               match on_err {
@@ -660,15 +645,24 @@ pub fn RpcSerialization::ndjson() -> RpcSerialization {
 
 ///|
 fn encode_json_rpc_client(msg : FromClient) -> Json? {
+  // Key order follows Effect's `encodeJsonRpcMessage`.
   let obj : Map[String, Json] = Map([])
   obj["jsonrpc"] = Json::string("2.0")
+  let control = fn(tag : String, request_id : RequestId?) {
+    obj["method"] = Json::string("@effect/rpc/\{tag}")
+    if request_id is Some(id) {
+      obj["params"] = { "requestId": id.to_json() }
+    }
+    Some(Json::object(obj))
+  }
   match msg {
     Request(env) => {
+      obj["method"] = Json::string(env.tag)
+      obj["params"] = env.payload
+      // A JSON-RPC notification is a request without an id.
       if !env.is_notification {
         obj["id"] = env.id.to_json()
       }
-      obj["method"] = Json::string(env.tag)
-      obj["params"] = env.payload
       if env.headers.length() > 0 {
         let hdrs : Array[Json] = []
         for pair in env.headers {
@@ -690,43 +684,19 @@ fn encode_json_rpc_client(msg : FromClient) -> Json? {
       }
       Some(Json::object(obj))
     }
-    Ack(request_id~) => {
-      obj["method"] = Json::string("@effect/rpc/Ack")
-      let params : Map[String, Json] = Map([])
-      params["requestId"] = request_id.to_json()
-      obj["params"] = Json::object(params)
-      Some(Json::object(obj))
-    }
-    Interrupt(request_id~) => {
-      obj["method"] = Json::string("@effect/rpc/Interrupt")
-      let params : Map[String, Json] = Map([])
-      params["requestId"] = request_id.to_json()
-      obj["params"] = Json::object(params)
-      Some(Json::object(obj))
-    }
+    Ack(request_id~) => control("Ack", Some(request_id))
+    Interrupt(request_id~) => control("Interrupt", Some(request_id))
     ClientChunk(request_id~, values~) => {
       obj["method"] = Json::string("@effect/rpc/ClientChunk")
-      let params : Map[String, Json] = Map([])
-      params["requestId"] = request_id.to_json()
-      params["values"] = Json::array(values)
-      obj["params"] = Json::object(params)
+      obj["params"] = {
+        "requestId": request_id.to_json(),
+        "values": Json::array(values),
+      }
       Some(Json::object(obj))
     }
-    ClientEnd(request_id~) => {
-      obj["method"] = Json::string("@effect/rpc/ClientEnd")
-      let params : Map[String, Json] = Map([])
-      params["requestId"] = request_id.to_json()
-      obj["params"] = Json::object(params)
-      Some(Json::object(obj))
-    }
-    Ping => {
-      obj["method"] = Json::string("@effect/rpc/Ping")
-      Some(Json::object(obj))
-    }
-    Eof => {
-      obj["method"] = Json::string("@effect/rpc/Eof")
-      Some(Json::object(obj))
-    }
+    ClientEnd(request_id~) => control("ClientEnd", Some(request_id))
+    Ping => control("Ping", None)
+    Eof => control("Eof", None)
   }
 }
 
@@ -747,7 +717,10 @@ fn decode_json_rpc_client(
         message="\{json_rpc_invalid_request_prefix}JSON-RPC request missing string 'method'",
       )
   }
-  if control_messages {
+  // Like Effect, a `@effect/rpc/*` method is a control message only when the
+  // id is absent or null; with an id it is an ordinary request.
+  let nullish_id = obj.get("id") is (None | Some(Null))
+  if control_messages && nullish_id {
     match method_name {
       "@effect/rpc/Ping" => return Ping
       "@effect/rpc/Eof" => return Eof
@@ -834,8 +807,11 @@ fn decode_json_rpc_client(
       _ => ()
     }
   }
+  // JSON-RPC 2.0: a notification is a request without an `id` member; a null
+  // id is a request (Effect decodes both ids as "").
   let (id, is_notification) = match obj.get("id") {
-    Some(Null) | None => (RequestId::from_int64(0L), true)
+    None => (RequestId::from_string(""), true)
+    Some(Null) => (RequestId::from_string(""), false)
     Some(v) =>
       match RequestId::from_json(v) {
         Ok(rid) => (rid, false)
@@ -858,18 +834,21 @@ fn decode_json_rpc_client(
     None => obj.get("params").unwrap_or(Json::null())
   }
   let discard = obj.get("discard") is Some(True)
-  let trace_id = match obj.get("traceId") {
-    Some(String(s)) => Some(s)
-    _ => None
-  }
-  let span_id = match obj.get("spanId") {
-    Some(String(s)) => Some(s)
-    _ => None
-  }
-  let sampled = match obj.get("sampled") {
-    Some(True) => Some(true)
-    Some(False) => Some(false)
-    _ => None
+  // Trace context is only taken together with a non-empty span id (Effect).
+  let (trace_id, span_id, sampled) = match obj.get("spanId") {
+    Some(String(sid)) if sid != "" => {
+      let trace_id = match obj.get("traceId") {
+        Some(String(s)) => Some(s)
+        _ => None
+      }
+      let sampled = match obj.get("sampled") {
+        Some(True) => Some(true)
+        Some(False) => Some(false)
+        _ => None
+      }
+      (trace_id, Some(sid), sampled)
+    }
+    _ => (None, None, None)
   }
   Request({
     id,
@@ -889,42 +868,61 @@ fn decode_json_rpc_client(
 let unknown_procedure_prefix : String = "Unknown RPC procedure: "
 
 ///|
-/// JSON-RPC `error.code` / `error.message` for a failed exit. Typed failures
-/// follow Effect (`code` / `message` fields of the error when present, else
-/// `0` and the serialized error); unknown procedures map to -32601 and other
-/// defects / interrupts to -32603.
-fn json_rpc_failure_code(entries : Array[CauseEntryEncoded]) -> (Int32, String) {
-  for entry in entries {
-    if entry is Fail(err) {
-      let code = match err {
-        Object(o) =>
-          match o.get("code") {
-            Some(Number(n, ..)) => n.to_int()
-            _ => 0
-          }
-        _ => 0
+/// Effect's `Number(u)` for a JSON value, as used for the JSON-RPC
+/// `error.code` (`None` stands for NaN, which `JSON.stringify` writes as null).
+fn json_rpc_code_number(v : Json) -> Double? {
+  match v {
+    Number(n, ..) => Some(n)
+    True => Some(1.0)
+    False | Null => Some(0.0)
+    String(s) => {
+      let t = s.trim().to_owned()
+      if t == "" {
+        Some(0.0)
+      } else {
+        let parsed : Double? = Some(@string.parse_double(t)) catch { _ => None }
+        parsed
       }
-      let message = match err {
-        Object(o) =>
-          match o.get("message") {
-            Some(String(s)) => s
-            _ => err.stringify()
-          }
-        String(s) => s
-        _ => err.stringify()
-      }
-      return (code, message)
     }
-  }
-  match entries {
-    [Die(String(s))] if s.has_prefix(unknown_procedure_prefix) =>
-      (-32601, "Method not found")
-    _ => (-32603, "Internal error")
+    _ => None
   }
 }
 
 ///|
+/// JSON-RPC `error.code` / `error.message` for a failed exit, as Effect's
+/// `encodeJsonRpcMessage`: taken from the `code` and `message` properties
+/// of the first typed failure when it is an object, else `0` and the
+/// serialized cause.
+fn json_rpc_failure_code(entries : Array[CauseEntryEncoded]) -> (Json, Json) {
+  let mut error : Json? = None
+  for entry in entries {
+    if entry is Fail(err) {
+      error = Some(err)
+      break
+    }
+  }
+  let fields = match error {
+    Some(Object(o)) => Some(o)
+    _ => None
+  }
+  let code = match fields {
+    Some(o) if o.get("code") is Some(c) =>
+      match json_rpc_code_number(c) {
+        Some(n) => Json::number(n)
+        None => Json::null()
+      }
+    _ => Json::number(0.0)
+  }
+  let message = match fields {
+    Some(o) if o.get("message") is Some(m) => m
+    _ => Json::string(Json::array(entries.map(e => e.to_json())).stringify())
+  }
+  (code, message)
+}
+
+///|
 fn encode_json_rpc_server(msg : FromServer) -> Json? {
+  // Key order follows Effect's `encodeJsonRpcMessage`.
   let obj : Map[String, Json] = Map([])
   obj["jsonrpc"] = Json::string("2.0")
   match msg {
@@ -933,47 +931,45 @@ fn encode_json_rpc_server(msg : FromServer) -> Json? {
       match exit {
         Success(v) => obj["result"] = v
         Failure(entries) => {
-          let err_obj : Map[String, Json] = Map([])
           let (code, message) = json_rpc_failure_code(entries)
-          err_obj["code"] = Json::number(code.to_double())
-          err_obj["message"] = Json::string(message)
-          err_obj["_tag"] = Json::string("Cause")
-          let cause_arr : Array[Json] = []
-          for entry in entries {
-            cause_arr.push(entry.to_json())
+          obj["error"] = {
+            "_tag": "Cause",
+            "code": code,
+            "message": message,
+            "data": Json::array(entries.map(e => e.to_json())),
           }
-          err_obj["data"] = Json::array(cause_arr)
-          obj["error"] = Json::object(err_obj)
         }
       }
       Some(Json::object(obj))
     }
     Chunk(request_id~, values~) => {
-      obj["id"] = request_id.to_json()
       obj["chunk"] = Json::boolean(true)
+      obj["id"] = request_id.to_json()
       obj["result"] = Json::array(values)
       Some(Json::object(obj))
     }
-    Defect(defect) => {
-      // JSON-RPC 2.0 §5: a response whose request id cannot be determined
-      // carries `"id": null`; wire decode failures use the standard codes.
-      obj["id"] = Json::null()
-      let err_obj : Map[String, Json] = Map([])
+    Defect(defect) =>
       match json_rpc_standard_error(defect) {
+        // Wire decode failures: JSON-RPC 2.0 §5 standard errors with a null id.
         Some((code, message)) => {
-          err_obj["code"] = Json::number(code.to_double())
-          err_obj["message"] = Json::string(message)
+          obj["id"] = Json::null()
+          obj["error"] = {
+            "code": Json::number(code.to_double()),
+            "message": Json::string(message),
+          }
+          Some(Json::object(obj))
         }
         None => {
-          err_obj["code"] = Json::number(-32603.0)
-          err_obj["message"] = Json::string("Internal defect")
-          err_obj["_tag"] = Json::string("Defect")
+          obj["id"] = Json::number(-32603.0)
+          obj["error"] = {
+            "_tag": "Defect",
+            "code": 1,
+            "message": "A defect occurred",
+            "data": defect,
+          }
+          Some(Json::object(obj))
         }
       }
-      err_obj["data"] = defect
-      obj["error"] = Json::object(err_obj)
-      Some(Json::object(obj))
-    }
     Pong => {
       obj["method"] = Json::string("@effect/rpc/Pong")
       Some(Json::object(obj))
@@ -1028,12 +1024,13 @@ fn decode_json_rpc_server(
     }
   }
   let request_id = match obj.get("id") {
+    // Effect reads a missing or null id as "".
+    None | Some(Null) => RequestId::from_string("")
     Some(v) =>
       match RequestId::from_json(v) {
         Ok(id) => id
         Err(msg) => raise JsonDecodeError(message=msg)
       }
-    None => raise JsonDecodeError(message="JSON-RPC response missing 'id'")
   }
   if obj.get("chunk") is Some(True) {
     let values = match obj.get("result") {
@@ -1055,6 +1052,14 @@ let json_rpc_invalid_request_prefix : String = "Invalid Request: "
 /// Map a protocol defect produced from an `RpcSerializationError` message to the
 /// JSON-RPC 2.0 standard error code and message.
 fn json_rpc_standard_error(defect : Json) -> (Int32, String)? {
+  // Effect's encoded decode errors carry their class name.
+  if defect is Object(o) {
+    return match o.get("name") {
+      Some(String("NdjsonDecodeError")) => Some((-32700, "Parse error"))
+      Some(String("JsonRpcDecodeError")) => Some((-32600, "Invalid Request"))
+      _ => None
+    }
+  }
   guard defect is String(s) else { return None }
   if s.has_prefix("JsonDecodeError: \{json_rpc_invalid_request_prefix}") {
     Some((-32600, "Invalid Request"))
@@ -1261,7 +1266,18 @@ fn make_json_rpc_parser(
           js.push(j)
         }
       }
-      inner.encode_batch(js)
+      // As Effect: nothing for an empty batch, one line per message when
+      // framed, else a lone message as an object and several as an array.
+      match js {
+        [] => None
+        [j] => inner.encode(j)
+        _ =>
+          if framed {
+            inner.encode_batch(js)
+          } else {
+            inner.encode(Json::array(js))
+          }
+      }
     },
     decode_client_fn: decode_client,
     encode_server_fn: m => {

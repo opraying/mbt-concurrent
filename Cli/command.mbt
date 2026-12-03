@@ -525,9 +525,24 @@ pub fn[A] Command::erase(self : Command[A]) -> AnyCommand {
 
 ///|
 fn cli_flag_spec_to_doc(fs : FlagSpec) -> FlagDoc {
-  let type_label = match fs.metavar {
+  let base_type = match fs.metavar {
     Some(mv) if !mv.is_empty() => mv
     _ => fs.type_name
+  }
+  let type_label = match fs.optional_value {
+    Some(_) => "[=\{base_type}]"
+    None => base_type
+  }
+  // Effect appends the accepted choices to the description.
+  let description = match fs.value_type {
+    Choice(keys) if !keys.is_empty() => {
+      let suffix = "(choices: \{cli_join_words(keys[:], ", ")})"
+      match fs.description {
+        Some(d) => Some("\{d} \{suffix}")
+        None => Some(suffix)
+      }
+    }
+    _ => fs.description
   }
   let aliases : Array[String] = []
   for al in fs.aliases {
@@ -541,8 +556,8 @@ fn cli_flag_spec_to_doc(fs : FlagSpec) -> FlagDoc {
     name: fs.name,
     aliases,
     value_type: type_label,
-    description: fs.description,
-    required: fs.required,
+    description,
+    required: fs.value_type != Boolean && fs.required,
   }
 }
 
@@ -582,7 +597,7 @@ fn cli_build_help_for_path(
       Local => local_flags.push(doc)
       Inherited(..) => inherited_flags.push(doc)
       Global(declared_by~, ..) => {
-        global_flags.push(doc)
+        global_flags.push({ ..doc, required: false, })
         match declared_by {
           Some(scope) => global_scope = Some(scope)
           None => ()
@@ -641,23 +656,15 @@ fn cli_build_help_for_path(
       _ => ()
     }
   }
-  // Construct usage string
+  // Usage as Effect builds it: `path [<subcommand>] [flags] <arg> [<opt>] <many...>`.
   let usage_parts : Array[String] = [cli_join_words(spec.path[:], " ")]
   if !subcommand_groups.is_empty() {
-    usage_parts.push("<command>")
+    usage_parts.push("<subcommand>")
   }
-  if !local_flags.is_empty() ||
-    !inherited_flags.is_empty() ||
-    !global_flags.is_empty() {
-    usage_parts.push("[flags]")
-  }
+  usage_parts.push("[flags]")
   for a in args {
-    let suffix = if a.variadic { "..." } else { "" }
-    if a.required {
-      usage_parts.push("<\{a.name}\{suffix}>")
-    } else {
-      usage_parts.push("[\{a.name}\{suffix}]")
-    }
+    let arg_name = if a.variadic { "<\{a.name}...>" } else { "<\{a.name}>" }
+    usage_parts.push(if a.required { arg_name } else { "[\{arg_name}]" })
   }
   {
     description: spec.description.unwrap_or(""),

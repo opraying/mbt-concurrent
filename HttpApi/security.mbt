@@ -422,7 +422,7 @@ pub fn HttpApiSecurity::to_openapi_scheme(self : HttpApiSecurity) -> @json.Json 
   match self.kind {
     Http(scheme~) => {
       obj["type"] = @json.Json::string("http")
-      obj["scheme"] = @json.Json::string(to_lower_ascii(scheme))
+      obj["scheme"] = @json.Json::string(scheme)
       if self.annotations.bearer_format is Some(bf) {
         obj["bearerFormat"] = @json.Json::string(bf)
       }

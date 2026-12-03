@@ -1,0 +1,388 @@
+// Resilience: Effect's persistence/RateLimiter (in-memory store: fixed-window
+// and token-bucket consume in fail and delay modes, sleep, adaptive
+// consume/feedback), persistence/CircuitBreaker (in-memory store: trip
+// policies, open durations, probes, Retry-After hints, classification) and
+// ExecutionPlan (step selection with attempts / schedule / while). Every case
+// is a scripted sequence driven by a virtual clock; the MoonBit side replays it
+// in Resilience/oracle_resilience_test.mbt. Durations are recorded as integer
+// nanoseconds ("Infinity" when infinite).
+
+const ns = (D, d) => {
+  const ms = D.toMillis(d)
+  return Number.isFinite(ms) ? Math.round(ms * 1e6) : "Infinity"
+}
+
+// A clock whose time only moves when the script says so. sleep() either never
+// completes (so background sweeps stay parked) or advances the clock at once.
+function makeClock(Effect, D, state, sleepMode) {
+  const nanos = () => BigInt(Math.round(state.now * 1e6))
+  return {
+    currentTimeMillisUnsafe: () => state.now,
+    currentTimeMillis: Effect.sync(() => state.now),
+    currentTimeNanosUnsafe: nanos,
+    currentTimeNanos: Effect.sync(nanos),
+    monotonicTimeNanosUnsafe: nanos,
+    monotonicTimeNanos: Effect.sync(nanos),
+    sleep: (d) => {
+      const ms = D.toMillis(d)
+      if (sleepMode === "never" || ms >= 60000) return Effect.never
+      return Effect.sync(() => { state.now += ms })
+    }
+  }
+}
+
+export const suite = {
+  name: "resilience",
+  pkg: "Resilience",
+  async cases({ load, rng }) {
+    const Effect = await load("Effect")
+    const Layer = await load("Layer")
+    const Clock = await load("Clock")
+    const D = await load("Duration")
+    const RL = await load("persistence/RateLimiter")
+    const out = []
+
+    // ---------------------------------------------------------------- RateLimiter
+    const rlResult = (r) => ({ ok: { delay: ns(D, r.delay), limit: r.limit, remaining: r.remaining, resetAfter: ns(D, r.resetAfter) } })
+    const rlError = (e) => {
+      const r = e.reason
+      if (r._tag !== "RateLimitExceeded") return { err: r._tag }
+      return { err: { retryAfter: ns(D, r.retryAfter), limit: r.limit, remaining: r.remaining } }
+    }
+    const runRl = async (spec) => {
+      const state = { now: spec.start ?? 1000 }
+      const clock = makeClock(Effect, D, state, "sleep")
+      const program = Effect.gen(function*() {
+        const rl = yield* RL.RateLimiter
+        const store = yield* RL.RateLimiterStore
+        const res = []
+        const epochs = {}
+        for (const op of spec.ops) {
+          state.now += op.at ?? 0
+          const opts = { key: op.key, limit: op.limit, window: D.millis(op.window), tokens: op.tokens, algorithm: op.algorithm, onExceeded: op.onExceeded }
+          if (op.t === "consume") {
+            const r = yield* Effect.result(rl.consume(opts))
+            res.push(r._tag === "Success" ? rlResult(r.success) : rlError(r.failure))
+          } else if (op.t === "sleep") {
+            const before = state.now
+            const r = yield* Effect.result(RL.sleep(rl, { key: op.key, limit: op.limit, window: D.millis(op.window), tokens: op.tokens, algorithm: op.algorithm }))
+            const slept = state.now - before
+            res.push(r._tag === "Success" ? { ...rlResult(r.success), slept } : { ...rlError(r.failure), slept })
+          } else if (op.t === "aconsume") {
+            const r = yield* store.adaptiveConsume({ key: op.key, tokens: op.tokens, fallbackLimit: op.limit ?? 10, fallbackWindow: D.millis(op.window ?? 1000) })
+            epochs[op.key] = r.epoch
+            res.push({ delay: ns(D, r.delay), epoch: r.epoch, phase: r.phase })
+          } else if (op.t === "afeedback") {
+            const epoch = op.epoch === "last" ? (epochs[op.key] ?? 0) : op.epoch
+            yield* store.adaptiveFeedback({ key: op.key, epoch, tokens: op.tokens, status: op.status, retryAfter: op.retryAfter === undefined ? undefined : D.millis(op.retryAfter) })
+            res.push(null)
+          }
+        }
+        return res
+      })
+      return Effect.runPromise(program.pipe(
+        Effect.provide(RL.layer.pipe(Layer.provideMerge(RL.layerStoreMemory))),
+        Effect.provideService(Clock.Clock, clock)
+      ))
+    }
+    const addRl = async (id, spec, tags = []) => out.push({ id: "rl/" + id, op: "rateLimiter", tags, in: spec, out: await runRl(spec) })
+
+
+    // Hand-written scenarios.
+    const c = (key, limit, window, extra = {}) => ({ t: "consume", key, limit, window, ...extra })
+    const rep = (n, f) => Array.from({ length: n }, (_, i) => f(i))
+    for (const alg of ["fixed-window", "token-bucket"]) {
+      const a = alg === "fixed-window" ? "fw" : "tb"
+      for (const mode of ["fail", "delay"]) {
+        await addRl(`${a}-${mode}-burst`, { ops: rep(6, () => c("a", 3, 1000, { algorithm: alg, onExceeded: mode })) })
+        await addRl(`${a}-${mode}-refill`, { ops: [...rep(4, () => c("a", 4, 1000, { algorithm: alg, onExceeded: mode })), ...rep(6, () => c("a", 4, 1000, { algorithm: alg, onExceeded: mode, at: 250 }))] })
+        await addRl(`${a}-${mode}-tokens`, { ops: [c("a", 5, 1000, { algorithm: alg, onExceeded: mode, tokens: 2 }), c("a", 5, 1000, { algorithm: alg, onExceeded: mode, tokens: 3 }), c("a", 5, 1000, { algorithm: alg, onExceeded: mode, tokens: 2 }), c("a", 5, 1000, { algorithm: alg, onExceeded: mode, tokens: 1, at: 400 }), c("a", 5, 1000, { algorithm: alg, onExceeded: mode, tokens: 5, at: 1000 })] })
+        await addRl(`${a}-${mode}-oversized`, { ops: [c("a", 3, 900, { algorithm: alg, onExceeded: mode, tokens: 4 }), c("a", 3, 900, { algorithm: alg, onExceeded: mode, tokens: 1 }), c("a", 3, 900, { algorithm: alg, onExceeded: mode, tokens: 7 }), c("a", 3, 900, { algorithm: alg, onExceeded: mode, tokens: 1, at: 100 })] })
+        await addRl(`${a}-${mode}-zero-tokens`, { ops: [c("a", 2, 1000, { algorithm: alg, onExceeded: mode, tokens: 0 }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode, tokens: 0 }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode, tokens: 0 })] })
+        await addRl(`${a}-${mode}-nonpositive-limit`, { ops: [c("a", 0, 1000, { algorithm: alg, onExceeded: mode }), c("a", 0, 1000, { algorithm: alg, onExceeded: mode, tokens: 0 }), c("a", -2, 1000, { algorithm: alg, onExceeded: mode }), c("a", -2, 1000, { algorithm: alg, onExceeded: mode, tokens: 0 })] })
+        await addRl(`${a}-${mode}-tiny-window`, { ops: [c("a", 2, 0, { algorithm: alg, onExceeded: mode }), c("a", 2, 0, { algorithm: alg, onExceeded: mode }), c("a", 2, 0, { algorithm: alg, onExceeded: mode }), c("a", 2, 1, { algorithm: alg, onExceeded: mode, at: 1 }), c("a", 2, 1, { algorithm: alg, onExceeded: mode })] })
+        await addRl(`${a}-${mode}-fractional-rate`, { ops: [...rep(5, () => c("a", 3, 1000, { algorithm: alg, onExceeded: mode })), ...rep(5, (i) => c("a", 3, 1000, { algorithm: alg, onExceeded: mode, at: 111 * (i + 1) }))] })
+        await addRl(`${a}-${mode}-keys`, { ops: [c("a", 2, 1000, { algorithm: alg, onExceeded: mode }), c("b", 2, 1000, { algorithm: alg, onExceeded: mode }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode }), c("b", 2, 1000, { algorithm: alg, onExceeded: mode }), c("b", 2, 1000, { algorithm: alg, onExceeded: mode }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode, at: 600 })] })
+        await addRl(`${a}-${mode}-changed-config`, { ops: [c("a", 4, 1000, { algorithm: alg, onExceeded: mode }), c("a", 4, 1000, { algorithm: alg, onExceeded: mode }), c("a", 2, 500, { algorithm: alg, onExceeded: mode }), c("a", 2, 500, { algorithm: alg, onExceeded: mode }), c("a", 8, 4000, { algorithm: alg, onExceeded: mode, at: 100 })] })
+        await addRl(`${a}-${mode}-expiry`, { ops: [c("a", 2, 1000, { algorithm: alg, onExceeded: mode }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode, at: 999 }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode, at: 1 }), c("a", 2, 1000, { algorithm: alg, onExceeded: mode, at: 5000 })] })
+      }
+    }
+    await addRl("delay-queue-fw", { ops: rep(9, () => c("a", 2, 1000, { onExceeded: "delay" })) })
+    await addRl("delay-queue-tb", { ops: rep(9, () => c("a", 2, 1000, { onExceeded: "delay", algorithm: "token-bucket" })) })
+    await addRl("delay-queue-fw-drain", { ops: [...rep(6, () => c("a", 2, 1000, { onExceeded: "delay" })), c("a", 2, 1000, { onExceeded: "delay", at: 1500 }), c("a", 2, 1000, { onExceeded: "delay", at: 1500 }), c("a", 2, 1000, { onExceeded: "delay", at: 3000 })] })
+    await addRl("delay-queue-tb-drain", { ops: [...rep(6, () => c("a", 2, 1000, { onExceeded: "delay", algorithm: "token-bucket" })), c("a", 2, 1000, { onExceeded: "delay", algorithm: "token-bucket", at: 1500 }), c("a", 2, 1000, { onExceeded: "delay", algorithm: "token-bucket", at: 1500 }), c("a", 2, 1000, { onExceeded: "delay", algorithm: "token-bucket", at: 3000 })] })
+    await addRl("mixed-modes-fw", { ops: [c("a", 3, 1000, { onExceeded: "delay" }), c("a", 3, 1000, { onExceeded: "delay" }), c("a", 3, 1000), c("a", 3, 1000), c("a", 3, 1000, { onExceeded: "delay" }), c("a", 3, 1000, { at: 800 }), c("a", 3, 1000, { at: 400 })] })
+    await addRl("mixed-modes-tb", { ops: [c("a", 3, 1000, { onExceeded: "delay", algorithm: "token-bucket" }), c("a", 3, 1000, { onExceeded: "delay", algorithm: "token-bucket", tokens: 4 }), c("a", 3, 1000, { algorithm: "token-bucket" }), c("a", 3, 1000, { algorithm: "token-bucket", at: 700 }), c("a", 3, 1000, { algorithm: "token-bucket", at: 700 })] })
+    await addRl("mixed-algorithms-same-key", { ops: [c("a", 2, 1000), c("a", 2, 1000, { algorithm: "token-bucket" }), c("a", 2, 1000), c("a", 2, 1000, { algorithm: "token-bucket" }), c("a", 2, 1000), c("a", 2, 1000, { algorithm: "token-bucket" })] })
+    await addRl("sleep-fw", { ops: rep(6, () => ({ t: "sleep", key: "s", limit: 2, window: 1000 })) })
+    await addRl("sleep-tb", { ops: rep(6, () => ({ t: "sleep", key: "s", limit: 2, window: 1000, algorithm: "token-bucket" })) })
+    await addRl("sleep-tokens", { ops: [{ t: "sleep", key: "s", limit: 4, window: 2000, tokens: 3 }, { t: "sleep", key: "s", limit: 4, window: 2000, tokens: 3 }, { t: "sleep", key: "s", limit: 4, window: 2000, tokens: 9, algorithm: "token-bucket" }, { t: "sleep", key: "s", limit: 4, window: 2000, tokens: 2, algorithm: "token-bucket" }] })
+
+    // Sampled sequences.
+    const r = rng(0x5eed1)
+    const pick = (xs) => xs[Math.floor(r() * xs.length)]
+    for (let n = 0; n < 60; n++) {
+      const alg = pick(["fixed-window", "token-bucket"])
+      const limit = pick([1, 2, 3, 5, 7])
+      const window = pick([1000, 1000, 600, 2500, 90, 7])
+      const ops = []
+      const len = 6 + Math.floor(r() * 10)
+      for (let i = 0; i < len; i++) {
+        const mode = pick(["fail", "fail", "delay"])
+        ops.push(c(pick(["a", "a", "a", "b"]), limit, window, {
+          algorithm: alg,
+          onExceeded: mode,
+          tokens: pick([1, 1, 1, 2, 3, 0, limit + 1]),
+          at: pick([0, 0, 0, 1, 50, 150, 333, Math.round(window / 2), window, window * 3])
+        }))
+      }
+      await addRl(`sampled-${n}`, { ops })
+    }
+
+    // Adaptive consume / feedback.
+    const ac = (key, tokens = 1, extra = {}) => ({ t: "aconsume", key, tokens, ...extra })
+    const af = (key, status, retryAfter, extra = {}) => ({ t: "afeedback", key, epoch: "last", tokens: 1, status, retryAfter, ...extra })
+    await addRl("adaptive-inactive", { ops: [ac("k"), ac("k", 3), af("k", 200, 1000), ac("k"), af("k", 429, undefined), ac("k")] })
+    await addRl("adaptive-cooldown", { ops: [af("k", 429, 1000, { epoch: 0 }), ac("k"), ac("k", 1, { at: 400 }), ac("k", 1, { at: 600 }), ac("k", 2), ac("k", 1, { at: 50 })] })
+    await addRl("adaptive-learned", { ops: [af("k", 429, 500, { epoch: 0 }), ac("k", 1, { at: 500 }), ac("k"), ac("k"), ac("k", 1, { at: 100 }), af("k", 429, 400), ...rep(8, () => ac("k")), ac("k", 1, { at: 300 }), ac("k", 1, { at: 2000 })] })
+    await addRl("adaptive-learning-rejected", { ops: [af("k", 429, 200, { epoch: 0 }), ac("k", 1, { at: 300 }), af("k", 429, 700), ac("k"), ac("k", 1, { at: 700 })] })
+    await addRl("adaptive-stale-epoch", { ops: [af("k", 429, 200, { epoch: 0 }), ac("k", 1, { at: 300 }), af("k", 429, 700, { epoch: 0 }), ac("k"), af("k", 429, 50, { epoch: 7 }), ac("k")] })
+    await addRl("adaptive-extend-cooldown", { ops: [af("k", 429, 1000, { epoch: 0 }), af("k", 429, 300, { epoch: 0, at: 100 }), ac("k"), af("k", 429, 5000, { epoch: 0 }), ac("k")] })
+    await addRl("adaptive-clamps", { ops: [af("k", 429, 0, { epoch: 0 }), ac("k"), ac("k", 1, { at: 2 }), af("k", 429, 99999999), ac("k"), af("j", 429, -5, { epoch: 0 }), ac("j")] })
+    await addRl("adaptive-relearn", { ops: [af("k", 429, 100, { epoch: 0 }), ac("k", 2, { at: 100 }), ac("k", 2, { at: 10 }), ac("k", 2, { at: 10 }), af("k", 429, 300, { tokens: 2 }), ac("k", 1), ac("k", 1), ac("k", 1), af("k", 429, 250, { tokens: 1 }), ac("k"), ac("k", 1, { at: 250 }), ac("k", 1, { at: 400 })] })
+    await addRl("adaptive-expiry", { ops: [af("k", 429, 100, { epoch: 0 }), ac("k", 1, { at: 61000 })] })
+    await addRl("adaptive-learned-expiry", { ops: [af("k", 429, 100, { epoch: 0 }), ac("k", 1, { at: 100 }), ac("k"), af("k", 429, 100), ac("k"), ac("k", 1, { at: 59000 }), ac("k", 1, { at: 2000 })] })
+
+    // ------------------------------------------------------------- CircuitBreaker
+    const CB = await load("persistence/CircuitBreaker")
+    const Exit = await load("Exit")
+    const Cause = await load("Cause")
+    const Fiber = await load("Fiber")
+    const Deferred = await load("Deferred")
+    const Schedule = await load("Schedule")
+    const cbPolicy = (p) => p.t === "consecutive" ? CB.consecutive(p.failures) : CB.rate({ threshold: p.threshold, size: p.size, minimumCalls: p.minimumCalls })
+    const cbOpenDuration = (o) => {
+      if (typeof o === "number") return D.millis(o)
+      let s = Schedule.exponential(D.millis(o.base), o.factor)
+      if (o.max !== undefined) s = Schedule.modifyDelay(s, ({ duration }) => Effect.succeed(D.min(duration, D.millis(o.max))))
+      return s
+    }
+    const cbBody = (result) => {
+      switch (result) {
+        case "success": return Effect.succeed(1)
+        case "failure": return Effect.fail("boom")
+        case "die": return Effect.die("defect")
+        case "interrupt": return Effect.interrupt
+      }
+      throw new Error("unknown result " + result)
+    }
+    const cbClassify = (c) => {
+      if (c === undefined) return undefined
+      if (c === "success") return () => CB.success
+      if (c === "ignored") return () => CB.ignored
+      if (c === "failure") return () => CB.failure()
+      return () => CB.failure({ retryAfter: D.millis(c.failure) })
+    }
+    const cbExit = (exit) => {
+      if (Exit.isSuccess(exit)) return { ok: exit.value }
+      const err = Cause.findErrorOption(exit.cause)
+      if (err._tag === "Some") {
+        const e = err.value
+        if (e && e._tag === "CircuitBreakerError") {
+          return e.reason._tag === "CircuitOpen" ? { open: ns(D, e.reason.retryAfter) } : { halfOpen: true }
+        }
+        return { fail: e }
+      }
+      if (Cause.hasDies(exit.cause)) return { die: true }
+      return { interrupted: true }
+    }
+    const cbState = (s) => {
+      switch (s._tag) {
+        case "Closed": return { s: "closed" }
+        case "Open": return { s: "open", retryAfter: ns(D, s.retryAfter), openings: s.consecutiveOpenings }
+        case "HalfOpen": return { s: "halfOpen", probing: s.probing, openings: s.consecutiveOpenings }
+      }
+    }
+    const runCb = async (spec) => {
+      const state = { now: spec.start ?? 1000 }
+      const clock = makeClock(Effect, D, state, "never")
+      const program = Effect.gen(function*() {
+        const cb = yield* CB.CircuitBreaker
+        const res = []
+        const pending = {}
+        for (const op of spec.ops) {
+          state.now += op.at ?? 0
+          if (op.t === "call") {
+            const exit = yield* Effect.exit(cb.execute(cbBody(op.result), { key: "k", classify: cbClassify(op.classify) }))
+            res.push({ r: cbExit(exit), st: cbState(yield* cb.state("k")) })
+          } else if (op.t === "start") {
+            const d = yield* Deferred.make()
+            const fiber = yield* Effect.forkChild(cb.execute(Effect.flatMap(Deferred.await(d), () => cbBody(op.result)), { key: "k", classify: cbClassify(op.classify) }))
+            for (let i = 0; i < 5; i++) yield* Effect.yieldNow
+            pending[op.id] = { d, fiber }
+            res.push({ st: cbState(yield* cb.state("k")) })
+          } else if (op.t === "finish") {
+            const p = pending[op.id]
+            yield* Deferred.succeed(p.d, undefined)
+            const exit = yield* Fiber.await(p.fiber)
+            res.push({ r: cbExit(exit), st: cbState(yield* cb.state("k")) })
+          } else if (op.t === "state") {
+            res.push({ st: cbState(yield* cb.state("k")) })
+          }
+        }
+        return res
+      })
+      const layer = CB.layer({ tripPolicy: cbPolicy(spec.policy), openDuration: cbOpenDuration(spec.openDuration), maxOpenDuration: spec.maxOpenDuration === undefined ? undefined : D.millis(spec.maxOpenDuration) })
+      return Effect.runPromise(program.pipe(
+        Effect.provide(layer.pipe(Layer.provide(CB.layerStoreMemory()))),
+        Effect.provideService(Clock.Clock, clock)
+      ))
+    }
+    const addCb = async (id, spec, tags = []) => out.push({ id: "cb/" + id, op: "circuitBreaker", tags, in: spec, out: await runCb(spec) })
+    const call = (result, extra = {}) => ({ t: "call", result, ...extra })
+    const cons = (n) => ({ t: "consecutive", failures: n })
+    const F = "failure", S = "success"
+    await addCb("consecutive-trip", { policy: cons(3), openDuration: 1000, ops: [call(F), call(F), call(S), call(F), call(F), call(F), call(S), call(S, { at: 500 }), { t: "state", at: 499 }, { t: "state", at: 1 }, call(S), call(S)] })
+    await addCb("probe-failure-reopens", { policy: cons(1), openDuration: 1000, ops: [call(F), call(S, { at: 1000 }), call(F), call(F, { at: 1000 }), call(S, { at: 999 }), call(S, { at: 1 }), call(F), call(S)] })
+    await addCb("die-counts-as-failure", { policy: cons(2), openDuration: 500, ops: [call("die"), call("die"), call(S), call(S, { at: 500 }), call("die")] })
+    await addCb("interrupt-ignored", { policy: cons(2), openDuration: 500, ops: [call(F), call("interrupt"), call(F), call("interrupt", { at: 500 }), { t: "state" }, call(F), call(S, { at: 500 }), call(S)] })
+    await addCb("classify-ignored", { policy: cons(2), openDuration: 500, ops: [call(F, { classify: "ignored" }), call(F, { classify: "ignored" }), call(F), call(S, { classify: "ignored" }), call(F), call(S, { at: 500, classify: "ignored" }), { t: "state" }, call(S), call(F)] })
+    await addCb("classify-success-failure", { policy: cons(2), openDuration: 500, ops: [call(F, { classify: "success" }), call(S, { classify: "failure" }), call(S, { classify: "failure" }), call(S, { at: 500, classify: "failure" }), call(F, { at: 500, classify: "success" }), call(F)] })
+    await addCb("retry-after-hint", { policy: cons(1), openDuration: 1000, ops: [call(F, { classify: { failure: 5000 } }), call(S, { at: 1000 }), call(S, { at: 4000 }), call(F, { classify: { failure: 200 } }), call(S, { at: 1000 }), call(F, { classify: { failure: 99999999 } }), { t: "state" }] })
+    await addCb("retry-after-max", { policy: cons(1), openDuration: 1000, maxOpenDuration: 3000, ops: [call(F, { classify: { failure: 5000 } }), { t: "state" }, call(S, { at: 3000 }), call(F, { classify: { failure: 500 } })] })
+    await addCb("exponential-backoff", { policy: cons(1), openDuration: { base: 100, factor: 2 }, ops: [call(F), call(F, { at: 100 }), call(F, { at: 200 }), call(F, { at: 400 }), { t: "state" }, call(S, { at: 800 }), { t: "state" }, call(F, { at: 100 }), { t: "state" }] })
+    await addCb("exponential-reset-after-close", { policy: cons(1), openDuration: { base: 100, factor: 2 }, ops: [call(F), call(F, { at: 100 }), call(S, { at: 200 }), call(S, { at: 200 }), call(F), call(S, { at: 100 }), call(F, { at: 50 }), call(S, { at: 200 })] })
+    await addCb("exponential-capped", { policy: cons(1), openDuration: { base: 100, factor: 3, max: 1000 }, maxOpenDuration: 1000, ops: rep(6, (i) => call(F, { at: i === 0 ? 0 : 1000 })).concat([{ t: "state" }]) })
+    await addCb("exponential-hint", { policy: cons(1), openDuration: { base: 100, factor: 2 }, ops: [call(F, { classify: { failure: 150 } }), call(F, { at: 150, classify: { failure: 150 } }), { t: "state" }, call(F, { at: 200, classify: { failure: 150 } }), { t: "state" }] })
+    await addCb("rate-basic", { policy: { t: "rate", threshold: 0.5, size: 4, minimumCalls: 4 }, openDuration: 1000, ops: [call(F), call(S), call(F), call(S), call(F), call(S, { at: 1000 }), call(S), call(F), call(F), call(F), call(F)] })
+    await addCb("rate-min-calls", { policy: { t: "rate", threshold: 0.25, size: 10, minimumCalls: 3 }, openDuration: 700, ops: [call(S), call(F), call(S), call(S), call(S), call(F), call(S), call(S), call(S), call(S), call(S), call(F), call(S, { at: 700 }), call(F)] })
+    await addCb("rate-window-slides", { policy: { t: "rate", threshold: 0.6, size: 3, minimumCalls: 3 }, openDuration: 300, ops: [call(F), call(S), call(S), call(F), call(S), call(F), call(F), call(S, { at: 300 }), call(F), call(F), call(F)] })
+    await addCb("rate-threshold-one", { policy: { t: "rate", threshold: 1, size: 3, minimumCalls: 2 }, openDuration: 300, ops: [call(F), call(S), call(F), call(F), call(F), call(F)] })
+    await addCb("rate-threshold-zero", { policy: { t: "rate", threshold: 0, size: 3, minimumCalls: 2 }, openDuration: 300, ops: [call(S), call(S), call(S), call(F), call(S, { at: 300 }), call(S), call(F)] })
+    await addCb("rate-success-on-probe", { policy: { t: "rate", threshold: 0.5, size: 2, minimumCalls: 2 }, openDuration: { base: 100, factor: 2 }, ops: [call(F), call(F), call(S, { at: 100 }), call(F), call(F), call(F), call(F, { at: 200 })] })
+    await addCb("half-open-concurrent", { policy: cons(1), openDuration: 500, ops: [call(F), { t: "start", id: 1, result: S, at: 500 }, call(S), { t: "start", id: 2, result: S }, { t: "finish", id: 1 }, { t: "finish", id: 2 }, call(S)] })
+    await addCb("half-open-probe-ignored", { policy: cons(1), openDuration: 500, ops: [call(F), { t: "start", id: 1, result: S, classify: "ignored", at: 500 }, call(S), { t: "finish", id: 1 }, { t: "start", id: 2, result: F }, call(S), { t: "finish", id: 2 }, call(S)] })
+    await addCb("stale-closed-call", { policy: cons(2), openDuration: 500, ops: [{ t: "start", id: 1, result: F }, call(F), call(F), { t: "finish", id: 1 }, call(S, { at: 500 }), { t: "start", id: 2, result: F }, call(F), call(F), call(S, { at: 500 }), { t: "finish", id: 2 }, call(F)] })
+    await addCb("closed-concurrent-failures", { policy: cons(2), openDuration: 500, ops: [{ t: "start", id: 1, result: F }, { t: "start", id: 2, result: F }, { t: "start", id: 3, result: F }, { t: "finish", id: 1 }, { t: "finish", id: 2 }, { t: "finish", id: 3 }, call(S)] })
+    await addCb("idle-expiry-closed", { policy: cons(2), openDuration: 500, ops: [call(F), call(F, { at: 3600000 }), call(F), { t: "state" }] })
+    await addCb("idle-expiry-open", { policy: cons(1), openDuration: { base: 1000, factor: 2 }, ops: [call(F), call(S, { at: 1000 }), call(F), { t: "state", at: 3600000 }, { t: "state", at: 2000 }, call(F), { t: "state" }] })
+    await addCb("idle-just-before-expiry", { policy: cons(2), openDuration: 500, ops: [call(F), call(F, { at: 3599999 }), { t: "state" }] })
+
+    // Sampled sequences.
+    const rc = rng(0xc1c1)
+    const pc = (xs) => xs[Math.floor(rc() * xs.length)]
+    for (let n = 0; n < 60; n++) {
+      const policy = rc() < 0.6 ? cons(pc([1, 2, 3])) : { t: "rate", threshold: pc([0.3, 0.5, 0.75]), size: pc([2, 4, 5]), minimumCalls: 2 }
+      const openDuration = pc([500, 1000, { base: 200, factor: 2 }, { base: 100, factor: 3 }])
+      const ops = []
+      const len = 8 + Math.floor(rc() * 12)
+      for (let i = 0; i < len; i++) {
+        const result = pc([S, S, F, F, F, "die", "interrupt"])
+        const extra = { at: pc([0, 0, 0, 100, 200, 500, 1000, 1500]) }
+        const cls = pc([undefined, undefined, undefined, undefined, "ignored", "success", "failure", { failure: 1200 }])
+        if (cls !== undefined && result !== "interrupt") extra.classify = cls
+        ops.push(call(result, extra))
+      }
+      await addCb(`sampled-${n}`, { policy, openDuration, ops })
+    }
+
+    // -------------------------------------------------------------- ExecutionPlan
+    const EP = await load("ExecutionPlan")
+    const Context = await load("Context")
+    const epSchedule = (s) => {
+      if (s === undefined) return undefined
+      switch (s.t) {
+        case "spaced": return Schedule.spaced(D.millis(s.ms))
+        case "exponential": return Schedule.exponential(D.millis(s.base), s.factor)
+        case "recurs": return Schedule.recurs(s.n)
+        case "spacedRecurs": return Schedule.max([Schedule.spaced(D.millis(s.ms)), Schedule.recurs(s.n)])
+      }
+      throw new Error("unknown schedule " + s.t)
+    }
+    const runEp = async (spec) => {
+      const state = { now: 0 }
+      const clock = makeClock(Effect, D, state, "advance")
+      let next = 0
+      const attempts = []
+      const events = []
+      const body = Effect.gen(function*() {
+        const meta = yield* EP.CurrentMetadata
+        const r = spec.script[Math.min(next, spec.script.length - 1)]
+        next++
+        attempts.push({ step: meta.stepIndex, attempt: meta.attempt, t: state.now })
+        if (r === "ok") return "ok@" + meta.attempt
+        if (r === "die") return yield* Effect.die("defect")
+        return yield* Effect.fail(r)
+      })
+      const plan = EP.make(...spec.steps.map((st) => ({
+        provide: st.layerFail === undefined ? Context.empty() : Layer.effectDiscard(Effect.fail(st.layerFail)),
+        attempts: st.attempts,
+        schedule: epSchedule(st.schedule),
+        while: st.while === undefined ? undefined : (e) => st.while.includes(e)
+      })))
+      const exit = await Effect.runPromise(Effect.exit(Effect.withExecutionPlan(body, plan, {
+        onEvent: (ev) => Effect.sync(() => events.push([ev._tag, ev.stepIndex, ev.attempt, ev.stepAttempt]))
+      })).pipe(Effect.provideService(Clock.Clock, clock)))
+      let result
+      if (Exit.isSuccess(exit)) result = { ok: exit.value }
+      else {
+        const err = Cause.findErrorOption(exit.cause)
+        result = err._tag === "Some" ? { err: err.value } : Cause.hasDies(exit.cause) ? { die: true } : { interrupted: true }
+      }
+      return { attempts, events, result }
+    }
+    const addEp = async (id, spec, tags = []) => out.push({ id: "ep/" + id, op: "executionPlan", tags, in: spec, out: await runEp(spec) })
+    await addEp("single-attempts", { steps: [{ attempts: 3 }], script: ["a", "a", "ok"] })
+    await addEp("single-attempts-exhausted", { steps: [{ attempts: 3 }], script: ["a", "b", "c", "d"] })
+    await addEp("single-default", { steps: [{}], script: ["a", "ok"] })
+    await addEp("fallback-default", { steps: [{}, {}], script: ["a", "ok"] })
+    await addEp("fallback-exhausted", { steps: [{}, {}, {}], script: ["a", "b", "c", "d"] })
+    await addEp("fallback-attempts", { steps: [{ attempts: 2 }, { attempts: 3 }], script: ["a", "a", "b", "b", "ok"] })
+    await addEp("fallback-first-succeeds", { steps: [{ attempts: 2 }, { attempts: 3 }], script: ["ok"] })
+    await addEp("while-gates-next-step", { steps: [{}, { while: ["a"] }], script: ["b", "ok"] })
+    await addEp("while-admits-next-step", { steps: [{}, { while: ["a"] }], script: ["a", "ok"] })
+    await addEp("while-skips-to-third", { steps: [{}, { while: ["a"], attempts: 3 }, {}], script: ["b", "ok"] })
+    await addEp("while-stops-retrying", { steps: [{ attempts: 5, while: ["a"] }, {}], script: ["a", "a", "b", "ok"] })
+    await addEp("while-on-first-step-only-retries", { steps: [{ attempts: 3, while: ["a"] }], script: ["b", "ok"] })
+    await addEp("while-without-attempts", { steps: [{ while: ["a"] }, {}], script: ["a", "a", "a", "b", "ok"] })
+    await addEp("while-without-attempts-later", { steps: [{}, { while: ["a"] }], script: ["a", "a", "a", "b", "ok"] })
+    await addEp("schedule-first-step", { steps: [{ schedule: { t: "spacedRecurs", ms: 100, n: 2 } }, {}], script: ["a", "a", "a", "ok"] })
+    await addEp("schedule-second-step", { steps: [{}, { schedule: { t: "spacedRecurs", ms: 100, n: 2 } }], script: ["a", "a", "a", "ok"] })
+    await addEp("schedule-second-step-success", { steps: [{}, { schedule: { t: "spacedRecurs", ms: 100, n: 3 } }], script: ["a", "a", "ok"] })
+    await addEp("recurs-first-vs-later", { steps: [{ schedule: { t: "recurs", n: 2 } }, { schedule: { t: "recurs", n: 2 } }], script: ["a", "b", "c", "d", "e", "ok"] })
+    await addEp("recurs-zero-later", { steps: [{}, { schedule: { t: "recurs", n: 0 } }, {}], script: ["a", "ok"] })
+    await addEp("exponential-first-step", { steps: [{ schedule: { t: "exponential", base: 50, factor: 2 }, attempts: 4 }], script: ["a", "a", "a", "a", "ok"] })
+    await addEp("exponential-second-step", { steps: [{ attempts: 2 }, { schedule: { t: "exponential", base: 50, factor: 2 }, attempts: 3 }], script: ["a", "a", "b", "b", "b"] })
+    await addEp("spaced-attempts-later", { steps: [{}, { schedule: { t: "spaced", ms: 200 }, attempts: 2 }], script: ["a", "b", "ok"] })
+    await addEp("spaced-with-while-later", { steps: [{}, { schedule: { t: "spaced", ms: 200 }, attempts: 4, while: ["a"] }, {}], script: ["a", "a", "b", "ok"] })
+    await addEp("attempts-one-later", { steps: [{ attempts: 1 }, { attempts: 1 }], script: ["a", "b"] })
+    await addEp("die-stops-plan", { steps: [{ attempts: 3 }, {}], script: ["a", "die", "ok"] })
+    await addEp("die-in-later-step", { steps: [{}, { attempts: 3 }, {}], script: ["a", "b", "die", "ok"] })
+    await addEp("layer-fails", { steps: [{ layerFail: "L" }, {}], script: ["ok"] })
+    await addEp("layer-fails-attempts", { steps: [{ layerFail: "L", attempts: 3 }, {}], script: ["ok"] })
+    await addEp("layer-fails-gate", { steps: [{}, { layerFail: "L" }, { while: ["L"] }], script: ["a", "ok"] })
+    await addEp("layer-fails-last", { steps: [{}, { layerFail: "L", attempts: 2 }], script: ["a", "ok"] })
+
+    const re = rng(0xe9e9)
+    const pe = (xs) => xs[Math.floor(re() * xs.length)]
+    for (let n = 0; n < 60; n++) {
+      const steps = []
+      const count = 1 + Math.floor(re() * 3)
+      for (let k = 0; k < count; k++) {
+        const st = {}
+        const kind = pe(["none", "attempts", "attempts", "schedule", "both"])
+        if (kind === "attempts" || kind === "both") st.attempts = pe([1, 2, 3])
+        if (kind === "schedule" || kind === "both") st.schedule = pe([{ t: "spaced", ms: 100 }, { t: "recurs", n: 1 }, { t: "recurs", n: 2 }, { t: "spacedRecurs", ms: 50, n: 2 }, { t: "exponential", base: 10, factor: 2 }])
+        if (st.schedule && st.schedule.t === "spaced" && st.attempts === undefined) st.attempts = 3
+        if (st.schedule && st.schedule.t === "exponential" && st.attempts === undefined) st.attempts = 4
+        if (re() < 0.3) st.while = pe([["a"], ["b"], ["a", "b"]])
+        steps.push(st)
+      }
+      const script = []
+      const len = 1 + Math.floor(re() * 8)
+      for (let k = 0; k < len; k++) script.push(pe(["a", "a", "b", "c", "ok"]))
+      await addEp(`sampled-${n}`, { steps, script })
+    }
+    return out
+  }
+}

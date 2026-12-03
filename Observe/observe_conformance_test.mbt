@@ -68,7 +68,7 @@ test "Prometheus: names, label values and HELP are escaped" {
 }
 
 ///|
-test "Summary: quantiles interpolate linearly and clamp out-of-range q" {
+test "Summary: nearest-rank quantiles and clamped out-of-range q" {
   let reg = @Observe.MetricRegistry::new()
   let s = reg.summary("s", quantiles=[0.5, 0.0 / 0.0, 0.9], max_samples=1000)
   assert_eq(s.quantile(0.5), None)
@@ -82,11 +82,11 @@ test "Summary: quantiles interpolate linearly and clamp out-of-range q" {
   assert_eq(s.quantile(1.0), Some(100.0))
   assert_eq(s.quantile(-3.0), Some(1.0))
   assert_eq(s.quantile(7.0), Some(100.0))
-  assert_eq(s.quantile(0.5), Some(50.5))
+  assert_eq(s.quantile(0.5), Some(50.0))
   assert_eq(s.min(), Some(1.0))
   assert_eq(s.max(), Some(100.0))
   let text = reg.to_prometheus_text()
-  assert_true(text.contains("s{quantile=\"0.5\"} 50.5\n"))
+  assert_true(text.contains("s{quantile=\"0.5\"} 50\n"))
   assert_true(text.contains("s_count 100\n"))
   // The NaN quantile is dropped from the configuration.
   assert_eq(s.quantiles_snapshot().map(p => p.0), [0.5, 0.9])
@@ -101,10 +101,13 @@ test "Logger: logfmt quoting and escaping" {
     annotations: [("k", ""), ("tab", "x\ty"), ("plain", "ok")],
     span_id: None,
     trace_id: Some("abc"),
+    fiber_id: None,
+    log_spans: [],
+    cause: None,
   }
   assert_eq(
     e.to_logfmt_line(),
-    "ts=7 level=WARN msg=\"a b=\\\"c\\\"\\\\\" trace_id=abc k=\"\" tab=\"x\\ty\" plain=ok",
+    "timestamp=1970-01-01T00:00:00.007Z level=WARN message=\"a b=\\\"c\\\"\\\\\" k= tab=\"x\\ty\" plain=ok trace_id=abc",
   )
 }
 
@@ -117,6 +120,9 @@ test "Logger: JSON lines escape control characters and parse back" {
     annotations: [("k", "v\\")],
     span_id: Some("s"),
     trace_id: None,
+    fiber_id: None,
+    log_spans: [],
+    cause: None,
   }
   let line = e.to_json_line()
   assert_false(line.contains("\n"))
@@ -140,10 +146,13 @@ test "Logger: pretty lines only contain ANSI codes when colors are requested" {
     annotations: [],
     span_id: None,
     trace_id: None,
+    fiber_id: None,
+    log_spans: [],
+    cause: None,
   }
   // Independent of FORCE_COLOR or a TTY: colors are an explicit argument.
-  assert_eq(e.to_pretty_line(colors=false), "[1] INFO: hi")
-  assert_eq(e.to_pretty_line(), "[1] INFO: hi")
+  assert_eq(e.to_pretty_line(colors=false), "[00:00:00.001] INFO: hi")
+  assert_eq(e.to_pretty_line(), "[00:00:00.001] INFO: hi")
   assert_true(e.to_pretty_line(colors=true).contains("\u001b[32mINFO\u001b[0m"))
 }
 

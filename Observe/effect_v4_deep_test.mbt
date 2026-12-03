@@ -308,7 +308,7 @@ test "Effect v4 Metric: Histogram ignores NaN observations without corrupting st
 }
 
 ///|
-test "Effect v4 Metric: Summary expires count, sum, min, max, and snapshot with sliding window" {
+test "Effect v4 Metric: Summary expires quantile samples but keeps lifetime count, sum, min, max" {
   let clock = @Concurrent.Clock::fake(start_ms=1000L)
   let reg = @Observe.MetricRegistry::new()
   let s = reg.summary(
@@ -329,34 +329,31 @@ test "Effect v4 Metric: Summary expires count, sum, min, max, and snapshot with 
   assert_eq(s.min(), Some(10.0))
   assert_eq(s.max(), Some(50.0))
 
-  // Advance to t=1110: sample at t=1000 (age 110 > 100) expires!
+  // Advance to t=1110: the sample at t=1000 (age 110 > 100) leaves the
+  // quantile window; count, sum, min and max stay lifetime values (Effect).
   clock.advance_ms(30L)
-  assert_eq(s.count(), 2L)
-  assert_eq(s.sum(), 80.0)
-  assert_eq(s.min(), Some(30.0))
+  assert_eq(s.count(), 3L)
+  assert_eq(s.sum(), 90.0)
+  assert_eq(s.min(), Some(10.0))
   assert_eq(s.max(), Some(50.0))
-  assert_eq(s.quantile(0.5), Some(40.0))
+  assert_eq(s.quantile(0.5), Some(30.0))
 
-  // Registry snapshot reflects expired window too
   let snaps = reg.snapshot()
   assert_eq(snaps.length(), 1)
   match snaps[0] {
-    @Observe.MetricSnapshot::SummarySnapshot(count~, sum~, min~, max~, ..) => {
-      assert_eq(count, 2L)
-      assert_eq(sum, 80.0)
-      assert_eq(min, Some(30.0))
-      assert_eq(max, Some(50.0))
+    @Observe.MetricSnapshot::SummarySnapshot(count~, sum~, quantiles~, ..) => {
+      assert_eq(count, 3L)
+      assert_eq(sum, 90.0)
+      assert_eq(quantiles, [(0.5, 30.0), (0.9, 50.0)])
     }
     _ => fail("expected SummarySnapshot")
   }
 
-  // Advance past all samples (t=1250): count=0, sum=0, min=None, max=None, quantile=None
+  // Advance past all samples (t=1250): no quantile samples remain.
   clock.advance_ms(140L)
-  assert_eq(s.count(), 0L)
-  assert_eq(s.sum(), 0.0)
-  assert_eq(s.min(), None)
-  assert_eq(s.max(), None)
+  assert_eq(s.count(), 3L)
   assert_eq(s.quantile(0.5), None)
+  assert_eq(s.quantiles_snapshot(), [])
 }
 
 ///|
@@ -375,8 +372,6 @@ test "Effect v4 Metric: Summary ignores NaN and preserves sliding window through
   assert_eq(child.max(), Some(25.0))
 
   clock.advance_ms(60L)
-  assert_eq(child.count(), 0L)
-  assert_eq(child.sum(), 0.0)
-  assert_eq(child.min(), None)
-  assert_eq(child.max(), None)
+  assert_eq(child.count(), 1L)
+  assert_eq(child.quantile(0.5), None)
 }

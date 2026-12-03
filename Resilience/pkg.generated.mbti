@@ -124,8 +124,8 @@ pub fn CircuitBreaker::ignored() -> BreakerOutcome
 pub fn CircuitBreaker::is_closed(Self) -> Bool
 pub fn CircuitBreaker::is_half_open(Self) -> Bool
 pub fn CircuitBreaker::is_open(Self) -> Bool
-pub fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
-pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self
+pub fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]
+pub fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self
 pub fn CircuitBreaker::on_transition(Self, (BreakerState, BreakerState) -> Unit) -> Unit
 pub async fn[A, E] CircuitBreaker::protect_async(Self, async () -> @Concurrent.Outcome[A, E], ignore_error? : (E) -> Bool) -> @Concurrent.Outcome[A, BreakerError[E]] noraise
 pub fn[A, E] CircuitBreaker::protect_task(Self, @Async.Task[A, E], ignore_error? : (E) -> Bool) -> @Async.Task[A, BreakerError[E]]
@@ -235,13 +235,32 @@ pub struct PlanStep[A, E] {
   action : async () -> @Concurrent.Outcome[A, E]
   // private fields
 }
-pub fn[A, E, Out] PlanStep::from_schedule(name~ : String, action~ : async () -> @Concurrent.Outcome[A, E], schedule~ : @Schedule.StepSchedule[Out, E], while_error? : (E) -> Bool) -> Self[A, E]
-pub fn[A, E, Out] PlanStep::from_schedule_with_layer(name~ : String, layer~ : @Layer.Layer[E], action~ : async (@Layer.Context) -> @Concurrent.Outcome[A, E], schedule~ : @Schedule.StepSchedule[Out, E], while_error? : (E) -> Bool) -> Self[A, E]
+pub fn[A, E, Out] PlanStep::from_schedule(name~ : String, action~ : async () -> @Concurrent.Outcome[A, E], schedule~ : @Schedule.StepSchedule[Out, E], max_attempts? : Int32, while_error? : (E) -> Bool) -> Self[A, E]
+pub fn[A, E, Out] PlanStep::from_schedule_with_layer(name~ : String, layer~ : @Layer.Layer[E], action~ : async (@Layer.Context) -> @Concurrent.Outcome[A, E], schedule~ : @Schedule.StepSchedule[Out, E], max_attempts? : Int32, while_error? : (E) -> Bool) -> Self[A, E]
 #alias(make)
 pub fn[A, E] PlanStep::new(name~ : String, action~ : async () -> @Concurrent.Outcome[A, E], max_attempts? : Int32, backoff_ms? : Int64, while_error? : (E) -> Bool) -> Self[A, E]
 pub fn[E] PlanStep::provider(name~ : String, layer? : @Layer.Layer[E], max_attempts? : Int32, backoff_ms? : Int64, while_error? : (E) -> Bool) -> Self[Unit, E]
-pub fn[E, Out] PlanStep::provider_with_schedule(name~ : String, schedule~ : @Schedule.StepSchedule[Out, E], layer? : @Layer.Layer[E], while_error? : (E) -> Bool) -> Self[Unit, E]
+pub fn[E, Out] PlanStep::provider_with_schedule(name~ : String, schedule~ : @Schedule.StepSchedule[Out, E], layer? : @Layer.Layer[E], max_attempts? : Int32, while_error? : (E) -> Bool) -> Self[Unit, E]
 pub fn[A, E] PlanStep::with_layer(name~ : String, layer~ : @Layer.Layer[E], action~ : async (@Layer.Context) -> @Concurrent.Outcome[A, E], max_attempts? : Int32, backoff_ms? : Int64, while_error? : (E) -> Bool) -> Self[A, E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RateLimitAdaptivePhase {
+  Inactive
+  Cooldown
+  Learning
+  Learned
+}
+pub fn RateLimitAdaptivePhase::output(Self, &Logger) -> Unit
+pub impl Show for RateLimitAdaptivePhase
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RateLimitAdaptiveResult {
+  delay : @Concurrent.Duration
+  epoch : Int32
+  phase : RateLimitAdaptivePhase
+}
+pub fn RateLimitAdaptiveResult::output(Self, &Logger) -> Unit
+pub impl Show for RateLimitAdaptiveResult
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RateLimitAlgorithm {
@@ -312,10 +331,13 @@ pub async fn[A, E] RateLimiter::with_limit(Self, async () -> @Concurrent.Outcome
 pub struct RateLimiterMemoryStore {
   // private fields
 }
+pub fn[D : @Concurrent.ToDuration] RateLimiterMemoryStore::adaptive_consume(Self, key~ : String, tokens? : Int32, fallback_window~ : D) -> RateLimitAdaptiveResult
+pub fn RateLimiterMemoryStore::adaptive_feedback(Self, key~ : String, epoch~ : Int32, tokens? : Int32, status~ : Int32, retry_after? : @Concurrent.Duration) -> Unit
 pub fn RateLimiterMemoryStore::clear(Self) -> Unit
 pub fn[D : @Concurrent.ToDuration] RateLimiterMemoryStore::consume(Self, key~ : String, limit~ : Int32, window~ : D, tokens? : Int32, algorithm? : RateLimitAlgorithm, on_exceeded? : RateLimitOnExceeded) -> Result[RateLimitConsumeResult, RateLimitExceededError]
 pub fn RateLimiterMemoryStore::key_count(Self) -> Int32
 pub async fn[D : @Concurrent.ToDuration] RateLimiterMemoryStore::sleep(Self, key~ : String, limit~ : Int32, window~ : D, tokens? : Int32, algorithm? : RateLimitAlgorithm, async_clock? : @Async.AsyncClock) -> @Concurrent.Outcome[RateLimitConsumeResult, RateLimitExceededError] noraise
+pub fn RateLimiterMemoryStore::sweep(Self) -> Int32
 pub fn RateLimiterMemoryStore::tag() -> @Layer.ServiceTag[Self]
 
 pub struct RequestEntry[K, V, E] {

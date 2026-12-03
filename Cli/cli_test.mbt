@@ -197,7 +197,7 @@ test "CliOutput display_width, default_formatter, and HelpDoc rendering" {
     global_flags=@Cli.FlagDisplayMode::Hidden,
   )
   let summary_text = (summary_fmt.format_help_doc)(doc)
-  assert_true(summary_text.contains("Run `app --help` for inherited flags."))
+  assert_true(summary_text.contains("Run 'app --help' for inherited flags"))
   assert_false(summary_text.contains("GLOBAL FLAGS"))
 
   let multi_err = (fmt.format_errors)(
@@ -210,7 +210,8 @@ test "CliOutput display_width, default_formatter, and HelpDoc rendering" {
 
 ///|
 async test "Primitive parsing, type inspection, and FileSystem-backed primitives" {
-  assert_true(@Cli.Primitive::is_true_literal("YES"[:]))
+  assert_true(@Cli.Primitive::is_true_literal("yes"[:]))
+  assert_false(@Cli.Primitive::is_true_literal("YES"[:]))
   assert_true(@Cli.Primitive::is_true_literal("1"[:]))
   assert_true(@Cli.Primitive::is_false_literal("off"[:]))
   assert_false(@Cli.Primitive::is_true_literal("maybe"[:]))
@@ -228,7 +229,7 @@ async test "Primitive parsing, type inspection, and FileSystem-backed primitives
   assert_true(p_int.parse("3.14").is_failure())
 
   let p_float = @Cli.Primitive::float()
-  assert_eq(p_float.get_type_name(), "float")
+  assert_eq(p_float.get_type_name(), "number")
   assert_eq(p_float.parse("-3.5"), @Concurrent.Outcome::Success(-3.5))
 
   let p_date = @Cli.Primitive::date()
@@ -390,7 +391,7 @@ async test "Flag parsing: aliases, clusters, negation, optional value, repeated,
 
   // Test filter failure (--port 70000)
   let res_bad_port = cmd.run_with_args(
-    ["-n", "svc", "-t", "alpha", "--port", "70000"][:],
+    ["-n", "svc", "-t", "alpha", "-e", "K=V", "--port", "70000"][:],
     version="1.0.0",
     context=ctx,
   )
@@ -756,8 +757,8 @@ test "CommandSpec::resolve and Completions generation for bash, zsh, fish, power
 
   // Completions omit hidden flags and unlisted subcommands
   let desc = @Cli.Completions::from_command(erased)
-  assert_eq(desc.subcommands.length(), 1)
-  assert_eq(desc.subcommands[0].name, "start")
+  // The aliased subcommand is listed again under its alias "s".
+  assert_eq(desc.subcommands.map(s => s.name), ["start", "s"])
   for f in desc.subcommands[0].flags {
     assert_true(f.name != "debug-token")
   }

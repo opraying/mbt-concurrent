@@ -121,7 +121,27 @@ async fn[Path, Query, Headers, Payload, Success, Err] decode_endpoint_request(
       return Respond(render_decode_error(ctx, config.on_decode_error, err))
   }
   let ct_header = effective_req.headers.get("content-type")
-  let payload_val = if endpoint.has_payload {
+  let payload_val = if endpoint.has_payload && !endpoint.http_method.has_body() {
+    // A body-less method reads its payload from the URL parameters (Effect).
+    match
+      endpoint.payload_schema
+      .schema()
+      .decode_result(
+        url_params_to_json(effective_req.url_params()),
+        errors=config.parse_options.errors,
+        on_excess_property=config.parse_options.on_excess_property,
+      ) {
+      Ok(v) => v
+      Err(issue) =>
+        return Respond(
+          render_decode_error(
+            ctx,
+            config.on_decode_error,
+            HttpApiDecodeError::from_issue(Payload, issue),
+          ),
+        )
+    }
+  } else if endpoint.has_payload {
     let raw_bytes = match effective_req.bytes() {
       Success(b) => b
       // a chunked body past the server's max_body_size: 413, not a decode error

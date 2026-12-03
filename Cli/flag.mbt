@@ -119,7 +119,7 @@ pub fn Flag::key_value_pair(name : String) -> Flag[Map[String, String]] {
   let single = Param::make_single(Flag, name, Primitive::key_value_pair())
   Flag(
     single
-    .variadic()
+    .variadic(min=1)
     .map(pairs => {
       let map : Map[String, String] = Map([])
       for pair in pairs {

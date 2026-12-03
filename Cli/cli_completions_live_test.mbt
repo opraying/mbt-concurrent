@@ -99,7 +99,7 @@ async test "Completions: generated bash script completes subcommands, flags and 
   // `t WORD...` completes the last word and prints each candidate as [candidate].
   let driver =
     #|source "$1"
-    #|t() { COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); COMPREPLY=(); _my_cli; printf '[%s]' "${COMPREPLY[@]}"; echo; }
+    #|t() { COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); COMP_LINE="$*"; COMP_POINT=${#COMP_LINE}; COMPREPLY=(); _my_cli "$1" "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}"; printf '[%s]' "${COMPREPLY[@]}"; echo; }
     #|t my-cli ''
     #|t my-cli r
     #|t my-cli run-task --mode ''

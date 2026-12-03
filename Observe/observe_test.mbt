@@ -47,7 +47,7 @@ test "Logger bounded in_memory ring buffer, level filter, annotations, json_line
   assert_true(escaped_lines[0].contains("\\\"quoted\\\""))
   assert_true(escaped_lines[0].contains("\\nline2"))
   assert_true(console_lines.length() == 10)
-  assert_true(console_lines[0].contains("WARN warn-0"))
+  assert_true(console_lines[0].contains("WARN: warn-0"))
 
   // Off level drops everything
   let (off_log, off_sink) = @Observe.Logger::in_memory(max_entries=5, clock~)
@@ -259,14 +259,15 @@ test "Logger logfmt formatting, dynamic_min_level, and make alias" {
   span.end()
   assert_eq(lines.length(), 1)
   let line = lines[0]
-  assert_true(line.contains("ts=250"))
+  assert_true(line.contains("timestamp=1970-01-01T00:00:00.250Z"))
   assert_true(line.contains("level=INFO"))
-  assert_true(line.contains("msg=\"order \\\"created\\\"\\nnext\""))
+  assert_true(line.contains("message=\"order \\\"created\\\"\\nnext\""))
   assert_true(line.contains("trace_id=\{span.trace_id()}"))
   assert_true(line.contains("span_id=\{span.span_id()}"))
   assert_true(line.contains("user=alice"))
   assert_true(line.contains("note=\"has space=1\""))
-  assert_true(line.contains("empty=\"\""))
+  // Like Effect, an empty value is written bare.
+  assert_true(line.contains("empty="))
 
   // dynamic_min_level responds immediately to Ref[LogLevel] changes
   let min_lvl : Ref[@Observe.LogLevel] = { val: Warn, }
@@ -411,10 +412,11 @@ test "MetricRegistry Summary quantiles, multi-dimensional labels, Prometheus esc
   assert_eq(lat_sum.quantile(0.0), Some(10.0))
   assert_eq(lat_sum.quantile(0.5), Some(30.0))
   assert_eq(lat_sum.quantile(1.0), Some(50.0))
+  // Nearest-rank quantiles (Effect): sorted[ceil(q * n) - 1].
   assert_eq(lat_sum.quantiles_snapshot(), [
     (0.5, 30.0),
-    (0.9, 46.0),
-    (0.99, 49.6),
+    (0.9, 50.0),
+    (0.99, 50.0),
   ])
 
   // Bounded reservoir overwrites oldest samples while keeping exact count/sum/min/max

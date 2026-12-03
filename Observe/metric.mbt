@@ -697,8 +697,8 @@ pub fn Histogram::value(self : Histogram) -> MetricSnapshot {
 
 ///|
 /// Streaming quantile summary backed by a bounded O(1) ring-buffer sample reservoir
-/// with exact `count`, `sum`, `min`, `max`, optional sliding `max_age_ms` window,
-/// and linear-interpolated quantile estimation.
+/// with exact lifetime `count`, `sum`, `min`, `max`, an optional sliding `max_age_ms`
+/// window for the quantile samples, and nearest-rank quantiles (Effect `Metric.summary`).
 pub struct Summary {
   priv name_val : String
   priv description_val : String
@@ -718,20 +718,23 @@ pub struct Summary {
 }
 
 ///|
+/// Nearest-rank quantile (Effect's `Metric.summary`): the largest sample `v` such
+/// that at most `q * n` samples are `<= v`, i.e. `sorted[ceil(q * n) - 1]`; `q <= 0`
+/// is the minimum and `q >= 1` the maximum.
 fn compute_sorted_quantile(sorted : Array[Double], q : Double) -> Double? {
   let n = sorted.length()
   if n == 0 {
     return None
   }
-  if n == 1 {
+  if q <= 0.0 {
     return Some(sorted[0])
   }
-  let clamped = if q < 0.0 { 0.0 } else if q > 1.0 { 1.0 } else { q }
-  let pos = clamped * (n - 1).to_double()
-  let lo = pos.to_int()
-  let hi = if lo + 1 < n { lo + 1 } else { n - 1 }
-  let frac = pos - lo.to_double()
-  Some(sorted[lo] + (sorted[hi] - sorted[lo]) * frac)
+  if q >= 1.0 {
+    return Some(sorted[n - 1])
+  }
+  let rank = (q * n.to_double()).ceil().to_int() - 1
+  let idx = if rank < 0 { 0 } else if rank >= n { n - 1 } else { rank }
+  Some(sorted[idx])
 }
 
 ///|
@@ -864,8 +867,8 @@ fn Summary::active_sorted_samples(self : Summary) -> Array[Double] {
     (Some(max_age), Some(clk)) => {
       let now = clk.now_ms()
       for i in 0..<self.samples.length() {
-        let ts = self.sample_timestamps[i]
-        if now - ts <= max_age {
+        let age = now - self.sample_timestamps[i]
+        if age >= 0L && age <= max_age {
           out.push(self.samples[i])
         }
       }
@@ -883,64 +886,36 @@ fn Summary::active_sorted_samples(self : Summary) -> Array[Double] {
 
 ///|
 fn Summary::window_stats(self : Summary) -> (Int64, Double, Double?, Double?) {
-  match (self.max_age_ms_val, self.clock) {
-    (Some(max_age), Some(clk)) => {
-      let now = clk.now_ms()
-      let mut cnt = 0L
-      let mut sum = 0.0
-      let mut min_v : Double? = None
-      let mut max_v : Double? = None
-      for i in 0..<self.samples.length() {
-        let ts = self.sample_timestamps[i]
-        if now - ts <= max_age {
-          let v = self.samples[i]
-          cnt = cnt + 1L
-          sum = sum + v
-          match min_v {
-            Some(cur) => if v < cur { min_v = Some(v) }
-            None => min_v = Some(v)
-          }
-          match max_v {
-            Some(cur) => if v > cur { max_v = Some(v) }
-            None => max_v = Some(v)
-          }
-        }
-      }
-      (cnt, sum, min_v, max_v)
-    }
-    _ => (self.count_val, self.sum_val, self.min_val, self.max_val)
-  }
+  (self.count_val, self.sum_val, self.min_val, self.max_val)
 }
 
 ///|
-/// Return the number of recorded observations (within the active sliding window when configured).
+/// Return the number of recorded observations over the summary's lifetime.
 pub fn Summary::count(self : Summary) -> Int64 {
   self.window_stats().0
 }
 
 ///|
-/// Return the sum of recorded observations (within the active sliding window when configured).
+/// Return the sum of recorded observations over the summary's lifetime.
 pub fn Summary::sum(self : Summary) -> Double {
   self.window_stats().1
 }
 
 ///|
-/// Return the minimum recorded observation (within the active sliding window when configured),
-/// or `None` if empty.
+/// Return the minimum recorded observation over the summary's lifetime, or `None` if empty.
 pub fn Summary::min(self : Summary) -> Double? {
   self.window_stats().2
 }
 
 ///|
-/// Return the maximum recorded observation (within the active sliding window when configured),
-/// or `None` if empty.
+/// Return the maximum recorded observation over the summary's lifetime, or `None` if empty.
 pub fn Summary::max(self : Summary) -> Double? {
   self.window_stats().3
 }
 
 ///|
-/// Estimate the `q`-th quantile (`0.0 <= q <= 1.0`) over the active bounded sample reservoir
-/// using linear interpolation, returning `None` if no active samples are stored.
+/// Return the nearest-rank `q`-th quantile (`0.0 <= q <= 1.0`) over the active bounded
+/// sample reservoir (samples no older than `max_age_ms`), or `None` if none are active.
 pub fn Summary::quantile(self : Summary, q : Double) -> Double? {
   let sorted = self.active_sorted_samples()
   if sorted.is_empty() {
@@ -1352,38 +1327,71 @@ pub fn MetricRegistry::histogram(
 }
 
 ///|
-/// Build normalized finite positive bucket boundaries from `values`.
+/// Histogram boundaries from `values` exactly like Effect's
+/// `Metric.boundariesFromIterable`: the distinct values greater than `0`, in their
+/// original order, followed by `+Infinity` (the overflow bucket).
 #alias(boundaries_from_iterable)
 pub fn MetricRegistry::boundaries_from_array(
   values : ArrayView[Double],
 ) -> Array[Double] {
-  MetricBoundaries::from_array(values).values()
+  let out : Array[Double] = []
+  for v in values {
+    if v > 0.0 && !out.contains(v) {
+      out.push(v)
+    }
+  }
+  out.push(1.0 / 0.0)
+  out
 }
 
 ///|
-/// Build linearly spaced histogram bucket boundaries starting at `start` with width `width`.
+/// The number of generated boundaries for a `count` (Effect's `Array.makeBy`
+/// generates at least one element).
+fn boundary_steps(count : Int32) -> Int32 {
+  if count - 1 < 1 {
+    1
+  } else {
+    count - 1
+  }
+}
+
+///|
+/// Linear histogram boundaries like Effect's `Metric.linearBoundaries`:
+/// `start + i * width` for `i` in `0 ..< max(1, count - 1)`, passed through
+/// `MetricRegistry::boundaries_from_array` (positive, distinct, then `+Infinity`).
 pub fn MetricRegistry::linear_boundaries(
   start~ : Double,
   width~ : Double,
   count~ : Int32,
 ) -> Array[Double] {
-  MetricBoundaries::linear(start~, width~, count~).values()
+  let raw : Array[Double] = []
+  for i in 0..<boundary_steps(count) {
+    raw.push(start + i.to_double() * width)
+  }
+  MetricRegistry::boundaries_from_array(raw[:])
 }
 
 ///|
-/// Build exponentially spaced histogram bucket boundaries starting at `start` with factor `factor`.
+/// Exponential histogram boundaries like Effect's `Metric.exponentialBoundaries`:
+/// `start * factor^i` for `i` in `0 ..< max(1, count - 1)`, passed through
+/// `MetricRegistry::boundaries_from_array` (positive, distinct, then `+Infinity`).
 pub fn MetricRegistry::exponential_boundaries(
   start~ : Double,
   factor~ : Double,
   count~ : Int32,
 ) -> Array[Double] {
-  MetricBoundaries::exponential(start~, factor~, count~).values()
+  let raw : Array[Double] = []
+  for i in 0..<boundary_steps(count) {
+    raw.push(start * @math.pow(factor, i.to_double()))
+  }
+  MetricRegistry::boundaries_from_array(raw[:])
 }
 
 ///|
-/// Register or retrieve a millisecond timer `Histogram` with `boundaries` (default:
-/// exponential, `start=0.5`, `factor=2.0`, `count=20`) and an automatic
-/// `("time_unit", "milliseconds")` tag merged onto `labels`.
+/// Register or retrieve a millisecond timer `Histogram` (Effect `Metric.timer`) with
+/// `boundaries` (default: `MetricRegistry::exponential_boundaries(start=0.5, factor=2.0,
+/// count=35)`, ending in `+Infinity`) and a `("time_unit", "milliseconds")` label that
+/// takes precedence over `labels`.
 pub fn MetricRegistry::timer(
   self : MetricRegistry,
   name : String,
@@ -1394,10 +1402,9 @@ pub fn MetricRegistry::timer(
   let bounds = match boundaries {
     Some(b) => b.to_owned()
     None =>
-      MetricBoundaries::exponential(start=0.5, factor=2.0, count=20).values()
+      MetricRegistry::exponential_boundaries(start=0.5, factor=2.0, count=35)
   }
-  let base : Array[(String, String)] = [("time_unit", "milliseconds")]
-  let merged = merge_labels(base, labels)
+  let merged = merge_labels(labels.to_owned(), [("time_unit", "milliseconds")])
   self.histogram(name, bounds[:], labels=merged[:], description~)
 }
 
@@ -1405,12 +1412,11 @@ pub fn MetricRegistry::timer(
 /// Register or retrieve the bounded-reservoir `Summary` identified by `name` and
 /// canonicalized `labels` (default none), keeping at most `max_samples` observations.
 ///
-/// With `max_age_ms`, the summary is a sliding window: observations older than
-/// `max_age_ms` relative to `clock` are expired when computing quantiles, and
-/// `count`, `sum`, `min` and `max` are computed over the same window (the retained
-/// samples younger than `max_age_ms`). Unlike Effect, which reports lifetime count and
-/// sum, they can therefore decrease between snapshots. `clock` is only used for the
-/// window.
+/// With `max_age_ms`, the quantile samples are a sliding window: only observations
+/// whose age relative to `clock` is between `0` and `max_age_ms` are used for
+/// quantiles. Like Effect, `count`, `sum`, `min` and `max` cover the summary's whole
+/// lifetime. Quantiles are nearest-rank (`sorted[ceil(q * n) - 1]`). `clock` is used
+/// to timestamp observations and to evaluate the window.
 pub fn MetricRegistry::summary(
   self : MetricRegistry,
   name : String,
@@ -1549,24 +1555,197 @@ pub fn MetricRegistry::register_unsafe(
 }
 
 ///|
-/// Render a human-readable Prometheus exposition dump of all registered metrics
-/// (Effect `Metric.dump` counterpart).
-pub fn MetricRegistry::dump(
-  self : MetricRegistry,
-  prefix~ : String = "",
-) -> String {
-  self.to_prometheus_text(prefix~)
+fn dump_pairs(pairs : Array[(String, String)]) -> String {
+  pairs.map(p => "(\{p.0} -> \{p.1})").join(", ")
+}
+
+///|
+fn dump_extreme(v : Double?, empty : Double) -> String {
+  v.unwrap_or(empty).to_string()
+}
+
+///|
+/// Effect's `Metric.dump` state column of one snapshot. `quantiles` lists every
+/// configured quantile of a summary with its value (`0` when it has no samples).
+fn dump_state(
+  snap : MetricSnapshot,
+  quantiles : Array[(Double, Double?)]?,
+) -> (String, String, String, Array[(String, String)], String) {
+  let max_finite = 1.7976931348623157e308
+  match snap {
+    CounterSnapshot(name~, description~, labels~, value~) =>
+      (name, description, "Counter", labels, "state=[count: [\{value}]]")
+    GaugeSnapshot(name~, description~, labels~, value~) =>
+      (name, description, "Gauge", labels, "state=[value: [\{value}]]")
+    HistogramSnapshot(
+      name~,
+      description~,
+      labels~,
+      buckets~,
+      count~,
+      sum~,
+      min~,
+      max~,
+    ) => {
+      let bs = dump_pairs(buckets.map(b => (b.0.to_string(), b.1.to_string())))
+      let state = "state=[buckets: [\{bs}], count: [\{count}], min: [\{dump_extreme(min, max_finite)}], max: [\{dump_extreme(max, -max_finite)}], sum: [\{sum}]]"
+      (name, description, "Histogram", labels, state)
+    }
+    SummarySnapshot(
+      name~,
+      description~,
+      labels~,
+      quantiles=qs,
+      count~,
+      sum~,
+      min~,
+      max~,
+    ) => {
+      let shown = match quantiles {
+        Some(all) => all.map(q => (q.0, q.1.unwrap_or(0.0)))
+        None => qs
+      }
+      let rendered = dump_pairs(
+        shown.map(q => (q.0.to_string(), q.1.to_string())),
+      )
+      let state = "state=[quantiles: [\{rendered}], count: [\{count}], min: [\{dump_extreme(min, max_finite)}], max: [\{dump_extreme(max, -max_finite)}], sum: [\{sum}]]"
+      (name, description, "Summary", labels, state)
+    }
+    FrequencySnapshot(name~, description~, labels~, counts~, ..) => {
+      let rendered = dump_pairs(counts.map(c => (c.0, c.1.to_string())))
+      (
+        name,
+        description,
+        "Frequency",
+        labels,
+        "state=[occurrences: \{rendered}]",
+      )
+    }
+  }
+}
+
+///|
+fn max_int(a : Int32, b : Int32) -> Int32 {
+  if a > b {
+    a
+  } else {
+    b
+  }
+}
+
+///|
+fn pad_end(s : String, width : Int32) -> String {
+  if s.length() >= width {
+    s
+  } else {
+    s + " ".repeat(width - s.length())
+  }
+}
+
+///|
+/// Render every registered metric like Effect's `Metric.dump`: one line per series,
+/// `name=<id> description=<text> type=<Kind> attributes=[k: v, ...] state=[...]`,
+/// with the name, description, type and attributes columns padded to the widest
+/// entry plus two spaces (a series without labels counts as having no attributes),
+/// sorted by name and in registration order within a name. Empty histogram and
+/// summary extremes render as `±1.7976931348623157e+308` and a summary quantile
+/// without samples as `0`, like Effect. Returns `""` for an empty registry. Use
+/// `MetricRegistry::to_prometheus_text` for the Prometheus exposition format.
+pub fn MetricRegistry::dump(self : MetricRegistry) -> String {
+  let rows : Array[(String, String, String, Array[(String, String)], String)] = []
+  for key in self.order {
+    match self.metrics.get(key) {
+      Some(RegSummary(s)) =>
+        rows.push(
+          dump_state(
+            s.value(),
+            Some(s.quantiles_val.map(q => (q, s.quantile(q)))),
+          ),
+        )
+      Some(RegCounter(c)) =>
+        rows.push(
+          dump_state(
+            CounterSnapshot(
+              name=c.name_val,
+              description=c.description_val,
+              labels=c.labels_val,
+              value=c.count,
+            ),
+            None,
+          ),
+        )
+      Some(RegGauge(g)) =>
+        rows.push(
+          dump_state(
+            GaugeSnapshot(
+              name=g.name_val,
+              description=g.description_val,
+              labels=g.labels_val,
+              value=g.current,
+            ),
+            None,
+          ),
+        )
+      Some(RegHistogram(h)) => rows.push(dump_state(h.value(), None))
+      Some(RegFrequency(f)) => rows.push(dump_state(f.value(), None))
+      Some(RegCustom(produce)) => rows.push(dump_state(produce(), None))
+      None => ()
+    }
+  }
+  if rows.is_empty() {
+    return ""
+  }
+  let attrs_text = (labels : Array[(String, String)]) => {
+    "attributes=[" + labels.map(l => "\{l.0}: \{l.1}").join(", ") + "]"
+  }
+  let mut name_w = 0
+  let mut desc_w = 0
+  let mut type_w = 0
+  let mut attr_w = 0
+  for row in rows {
+    name_w = max_int(name_w, row.0.length())
+    desc_w = max_int(desc_w, row.1.length())
+    type_w = max_int(type_w, row.2.length())
+    if !row.3.is_empty() {
+      attr_w = max_int(attr_w, attrs_text(row.3).length())
+    }
+  }
+  let sorted = rows.copy()
+  // Stable insertion sort by name keeps registration order within a name.
+  for i in 1..<sorted.length() {
+    let row = sorted[i]
+    let mut j = i
+    while j > 0 && lexical_compare_str(sorted[j - 1].0, row.0) > 0 {
+      sorted[j] = sorted[j - 1]
+      j = j - 1
+    }
+    sorted[j] = row
+  }
+  sorted
+  .map(row => {
+    "name=" +
+    pad_end(row.0, name_w + 2) +
+    "description=" +
+    pad_end(row.1, desc_w + 2) +
+    "type=" +
+    pad_end(row.2, type_w + 2) +
+    pad_end(attrs_text(row.3), attr_w + 2) +
+    row.4
+  })
+  .join("\n")
 }
 
 ///|
 /// Register or retrieve the cardinality-bounded `Frequency` counter identified by
-/// `name` and canonicalized `labels` (default none).
+/// `name` and canonicalized `labels` (default none). `preregistered_words` start at a
+/// count of `0` (Effect's `preregisteredWords`), in order and within `max_distinct_keys`.
 pub fn MetricRegistry::frequency(
   self : MetricRegistry,
   name : String,
   labels~ : ArrayView[(String, String)] = [][:],
   max_distinct_keys~ : Int32 = 256,
   description~ : String = "",
+  preregistered_words? : ArrayView[String],
 ) -> Frequency {
   let canon = canonicalize_labels(labels)
   let key = metric_registry_key("frequency", name, canon)
@@ -1583,6 +1762,14 @@ pub fn MetricRegistry::frequency(
         counts: Map([]),
         key_order: [],
         other_val: 0L,
+      }
+      if preregistered_words is Some(words) {
+        for word in words {
+          if !f.counts.contains(word) && f.counts.length() < cap {
+            f.counts[word] = 0L
+            f.key_order.push(word)
+          }
+        }
       }
       if !self.metrics.contains(key) {
         self.order.push(key)

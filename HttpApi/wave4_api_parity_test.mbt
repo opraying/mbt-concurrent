@@ -158,7 +158,7 @@ test "wave4: HttpApiSchema::rebuild_with_headers replaces body and headers while
     Ok(b) => b
     Err(issue) => fail(issue.format_flat())
   }
-  assert_eq(body.content_type(), Some("text/plain; charset=utf-8"))
+  assert_eq(body.content_type(), Some("text/plain"))
   let hdrs = match rebuilt.encode_response_headers(val) {
     Ok(h) => h
     Err(issue) => fail(issue.format_flat())

@@ -591,15 +591,16 @@ test "audit: JSON-RPC decodes Effect defects, unattributable errors, and plain e
 }
 
 ///|
-test "audit: JSON-RPC responses use standard error codes and id null" {
+test "audit: JSON-RPC responses follow Effect's error encoding" {
   let p = @Rpc.RpcSerialization::json_rpc().make_parser()
   let enc = fn(m : @Rpc.FromServer) -> Json raise {
     audit_json(p.encode_from_server(m).unwrap())
   }
-  // Protocol defects carry "id": null (JSON-RPC 2.0 §5) and round-trip.
+  // Protocol defects are encoded as Effect does (id -32603, code 1, _tag
+  // Defect) and round-trip.
   let defect = enc(Defect(Json::string("socket reset")))
-  assert_eq(audit_obj_field(defect, "id"), Some(Json::null()))
-  assert_eq(audit_error_code(defect), Some(-32603))
+  assert_eq(audit_obj_field(defect, "id"), Some(Json::number(-32603.0)))
+  assert_eq(audit_error_code(defect), Some(1))
   assert_eq(p.decode_from_server(defect.stringify()), [
     Defect(Json::string("socket reset")),
   ])
@@ -644,14 +645,15 @@ test "audit: JSON-RPC responses use standard error codes and id null" {
       Json::string("Unknown RPC procedure: Nope"),
     ),
   )
-  assert_eq(audit_error_code(unknown), Some(-32601))
+  // Effect: code 0 when the cause has no typed failure with a code.
+  assert_eq(audit_error_code(unknown), Some(0))
   let died = enc(
     @Rpc.RpcMessage::response_exit_die(
       @Rpc.RequestId::from_int64(3L),
       Json::string("kaboom"),
     ),
   )
-  assert_eq(audit_error_code(died), Some(-32603))
+  assert_eq(audit_error_code(died), Some(0))
   // Every failure still round-trips its full cause.
   assert_eq(p.decode_from_server(died.stringify()), [
     Exit(
@@ -802,7 +804,7 @@ async test "audit: JSON-RPC over HTTP answers batches, notifications and malform
         audit_obj_field(by_id.get("1").unwrap(), "result"),
         Some(Json::string("a|a")),
       )
-      assert_eq(audit_error_code(by_id.get("2").unwrap()), Some(-32601))
+      assert_eq(audit_error_code(by_id.get("2").unwrap()), Some(0))
     }
     other => fail("expected batch response, got \{other.stringify()}")
   }
