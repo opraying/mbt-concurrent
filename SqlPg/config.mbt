@@ -60,12 +60,34 @@ pub(all) struct PgConfig {
   allow_md5_password : Bool
   /// Extra startup parameters (GUCs such as `search_path`).
   startup_params : Array[(String, String)]
+  /// Cache prepared statements by name (Effect `prepare`). Disable it behind poolers
+  /// that cannot keep named statements, such as PgBouncer in transaction mode;
+  /// statements then use the unnamed statement.
+  prepare : Bool
+  /// Sessions the pool opens eagerly and keeps (Effect `minConnections`).
+  min_connections : Int32
+  /// Idle time after which a pooled session above `min_connections` is closed (0
+  /// keeps idle sessions; Effect `idleTimeout`).
+  idle_timeout_ms : Int32
+  /// Lifetime after which a session is closed when returned to the pool (0: no
+  /// limit; Effect `connectionTTL`).
+  connection_ttl_ms : Int32
+  /// Bound on waiting for a pooled session (None waits; Effect `acquireTimeout`).
+  acquire_timeout_ms : Int32?
+  /// Extra span attributes reported by the client (Effect `spanAttributes`).
+  span_attributes : Array[(String, String)]
+  /// Largest CopyData message sent by COPY FROM STDIN; bigger chunks are split.
+  copy_chunk_size : Int32
+  /// Bytes one COPY may transfer in either direction before it is aborted (None: no
+  /// limit; memory stays bounded by `copy_chunk_size` and `max_message_size`).
+  max_copy_bytes : Int64?
 }
 
 ///|
 /// A configuration with secure defaults: TLS preferred, SCRAM only (cleartext and MD5
 /// disabled), 16 MiB messages, 1,000,000 rows / 64 MiB per non-streamed result, 10
-/// connections, 5 s connect and cancel timeouts, 100 cached prepared statements.
+/// connections, 5 s connect and cancel timeouts, 100 cached prepared statements, 64 KiB
+/// COPY chunks.
 pub fn PgConfig::make(
   host~ : String = "localhost",
   port~ : Int32 = 5432,
@@ -89,6 +111,14 @@ pub fn PgConfig::make(
   allow_cleartext_password~ : Bool = false,
   allow_md5_password~ : Bool = false,
   startup_params~ : ArrayView[(String, String)] = [],
+  prepare~ : Bool = true,
+  min_connections~ : Int32 = 0,
+  idle_timeout_ms~ : Int32 = 0,
+  connection_ttl_ms~ : Int32 = 0,
+  acquire_timeout_ms? : Int32,
+  span_attributes~ : ArrayView[(String, String)] = [],
+  copy_chunk_size~ : Int32 = 64 * 1024,
+  max_copy_bytes? : Int64,
 ) -> PgConfig {
   {
     host,
@@ -113,6 +143,14 @@ pub fn PgConfig::make(
     allow_cleartext_password,
     allow_md5_password,
     startup_params: startup_params.to_owned(),
+    prepare,
+    min_connections,
+    idle_timeout_ms,
+    connection_ttl_ms,
+    acquire_timeout_ms,
+    span_attributes: span_attributes.to_owned(),
+    copy_chunk_size,
+    max_copy_bytes,
   }
 }
 
@@ -327,4 +365,116 @@ pub fn PgConfig::startup_parameters(
     out.push(p)
   }
   out
+}
+
+///|
+/// Milliseconds of a duration, clamped to the Int32 range (infinite: the maximum).
+fn duration_ms(d : @Concurrent.Duration) -> Int32 {
+  match d.to_millis() {
+    Some(ms) if ms <= 0L => 0
+    Some(ms) if ms < 2147483647L => ms.to_int()
+    _ => 2147483647
+  }
+}
+
+///|
+fn[A] config_field(
+  c : @Config.Config[PgConfig],
+  f : @Config.Config[A]?,
+  set : (PgConfig, A) -> PgConfig,
+) -> @Config.Config[PgConfig] {
+  match f {
+    Some(f) => c.zip(f).map(p => set(p.0, p.1))
+    None => c
+  }
+}
+
+///|
+/// A `@Config.Config` descriptor of a `PgConfig` assembled from optional per-field
+/// configs (Effect `Config.Wrap<PgPoolConfig>` for `PgClient.layerConfig`): `url` is
+/// parsed over `base` first, then each given field overrides it, as in
+/// @effect/sql-pg. Every given config must load; wrap one with
+/// `@Config.Config::option` or `with_default` to make it optional. `ssl_mode` takes
+/// libpq names (`disable`, `prefer`, `require`, `verify-ca`, `verify-full`). An invalid
+/// URL or sslmode is reported as invalid data. For example
+/// `PgConfig::config(url=@Config.Config::redacted("DATABASE_URL"))` reads a
+/// `postgres://` URL from `DATABASE_URL`.
+pub fn PgConfig::config(
+  url? : @Config.Config[@Config.Redacted[String]],
+  host? : @Config.Config[String],
+  port? : @Config.Config[Int32],
+  database? : @Config.Config[String],
+  username? : @Config.Config[String],
+  password? : @Config.Config[@Config.Redacted[String]],
+  ssl_mode? : @Config.Config[String],
+  application_name? : @Config.Config[String],
+  max_connections? : @Config.Config[Int32],
+  min_connections? : @Config.Config[Int32],
+  connect_timeout? : @Config.Config[@Concurrent.Duration],
+  idle_timeout? : @Config.Config[@Concurrent.Duration],
+  connection_ttl? : @Config.Config[@Concurrent.Duration],
+  acquire_timeout? : @Config.Config[@Concurrent.Duration],
+  statement_timeout? : @Config.Config[@Concurrent.Duration],
+  base~ : PgConfig = PgConfig::make(),
+) -> @Config.Config[PgConfig] {
+  let mut c : @Config.Config[PgConfig] = @Config.Config::succeed(base)
+  if url is Some(u) {
+    c = c
+      .zip(u)
+      .map_or_fail(p => {
+        Ok(PgConfig::from_url(p.1.value(), base=p.0)) catch {
+          e => Err(e.message())
+        }
+      })
+  }
+  c = config_field(c, host, (cfg, v) => { ..cfg, host: v, })
+  c = config_field(c, port, (cfg, v) => { ..cfg, port: v, })
+  c = config_field(c, database, (cfg, v) => { ..cfg, database: v, })
+  c = config_field(c, username, (cfg, v) => { ..cfg, user: v, })
+  c = config_field(c, password, (cfg, v) => {
+    ..cfg,
+    password: Some(v.value()),
+  })
+  if ssl_mode is Some(s) {
+    c = c
+      .zip(s)
+      .map_or_fail(p => {
+        Ok({ ..p.0, ssl_mode: parse_ssl_mode(p.1), }) catch {
+          e => Err(e.message())
+        }
+      })
+  }
+  c = config_field(c, application_name, (cfg, v) => {
+    ..cfg,
+    application_name: Some(v),
+  })
+  c = config_field(c, max_connections, (cfg, v) => {
+    ..cfg,
+    max_connections: v,
+  })
+  c = config_field(c, min_connections, (cfg, v) => {
+    ..cfg,
+    min_connections: v,
+  })
+  c = config_field(c, connect_timeout, (cfg, v) => {
+    ..cfg,
+    connect_timeout_ms: duration_ms(v),
+  })
+  c = config_field(c, idle_timeout, (cfg, v) => {
+    ..cfg,
+    idle_timeout_ms: duration_ms(v),
+  })
+  c = config_field(c, connection_ttl, (cfg, v) => {
+    ..cfg,
+    connection_ttl_ms: duration_ms(v),
+  })
+  c = config_field(c, acquire_timeout, (cfg, v) => {
+    ..cfg,
+    acquire_timeout_ms: Some(duration_ms(v)),
+  })
+  c = config_field(c, statement_timeout, (cfg, v) => {
+    ..cfg,
+    statement_timeout_ms: Some(duration_ms(v)),
+  })
+  c
 }

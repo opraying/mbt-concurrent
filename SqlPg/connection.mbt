@@ -62,6 +62,7 @@ pub struct PgConnection {
   priv mut next_statement : Int32
   priv mut tx_status : Byte
   priv notifications : Array[Notification]
+  priv created_at : Int64
 }
 
 ///|
@@ -199,6 +200,7 @@ pub async fn PgConnection::connect(
     next_statement: 0,
     tx_status: b'I',
     notifications: [],
+    created_at: @async.now(),
   }
   match conn.startup(ps, rng) {
     Success(_) => Success(conn)
@@ -838,7 +840,7 @@ async fn PgConnection::drain_results(
             if error is None {
               error = Some(error_from_fields(fields))
             }
-          CopyInResponse => {
+          CopyInResponse(..) => {
             let fail = encode_copy_fail(
               "COPY FROM STDIN is not supported by this driver",
             ) catch {
@@ -849,7 +851,7 @@ async fn PgConnection::drain_results(
               other => return relay(other)
             }
           }
-          CopyOutResponse | CopyData(_) | CopyDone =>
+          CopyOutResponse(..) | CopyData(_) | CopyDone =>
             if error is None {
               error = Some(
                 @Sql.SqlError::unknown(
@@ -1018,10 +1020,11 @@ pub async fn PgConnection::execute(
     if !prepared && params.length() == 0 {
       return self.simple_query(sql)
     }
+    let named = prepared && self.config.prepare
     let mut attempt = 0
     while true {
       attempt += 1
-      let stmt = match self.prepare(sql, prepared) {
+      let stmt = match self.prepare(sql, named) {
         Success(p) => p
         other => return relay(other)
       }
@@ -1048,7 +1051,7 @@ pub async fn PgConnection::execute(
       let collector = Collector::new(self.config)
       collector.describe(stmt.fields, formats)
       match self.drain_results_described(collector) {
-        Failure(e) if prepared && is_stale_statement(e) => {
+        Failure(e) if named && is_stale_statement(e) => {
           self.evict(sql)
           if attempt == 1 && self.tx_status == b'I' {
             continue
@@ -1101,7 +1104,7 @@ async fn PgConnection::drain_results_described(
             if error is None {
               error = Some(error_from_fields(f))
             }
-          CopyInResponse => {
+          CopyInResponse(..) => {
             let fail = encode_copy_fail(
               "COPY FROM STDIN is not supported by this driver",
             ) catch {
@@ -1112,7 +1115,7 @@ async fn PgConnection::drain_results_described(
               other => return relay(other)
             }
           }
-          CopyOutResponse | CopyData(_) | CopyDone =>
+          CopyOutResponse(..) | CopyData(_) | CopyDone =>
             if error is None {
               error = Some(
                 @Sql.SqlError::unknown(
@@ -1182,7 +1185,7 @@ pub fn PgConnection::stream(
       return Failure(closed_error())
     }
     self.busy = true
-    let stmt = match self.prepare(sql, true) {
+    let stmt = match self.prepare(sql, self.config.prepare) {
       Success(p) => p
       other => {
         finished.val = true

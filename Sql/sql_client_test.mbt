@@ -319,3 +319,24 @@ test "on_dialect picks the client's dialect" {
   assert_eq(pg.on_dialect_or_else(or_else=() => 0, pg=() => 1), 1)
   assert_eq(lite.dialect().name(), "sqlite")
 }
+
+///|
+async test "SqlClient::layer provides the client under SqlClient::tag" {
+  let driver = @Sql.RecordingDriver::new()
+  let scope = @Async.AsyncScope::new()
+  let layer : @Layer.Layer[@Sql.SqlError] = @Sql.SqlClient::layer(
+    driver.client(),
+  )
+  match layer.build_scoped(scope) {
+    ExitSuccess(ctx) => {
+      guard ctx.get(@Sql.SqlClient::tag()) is Some(sql) else {
+        fail("no SqlClient")
+      }
+      let _ = ok(sql.unsafe_("SELECT 1").execute())
+      assert_eq(driver.sql_log(), ["SELECT 1"])
+    }
+    ExitFailure(_) => fail("layer failed")
+  }
+  ignore(scope.close_sequential(Succeeded, 1000))
+  assert_eq(@Sql.SqlClient::tag().name(), "effect/sql/SqlClient")
+}

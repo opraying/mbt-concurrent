@@ -122,6 +122,25 @@ pub fn SqlClient::make(
 }
 
 ///|
+let sql_client_tag : @Layer.ServiceTag[SqlClient] = @Layer.ServiceTag::new(
+  "effect/sql/SqlClient",
+)
+
+///|
+/// The service tag of the generic SQL client (Effect `SqlClient.SqlClient`). Driver
+/// layers such as `@SqlPg.PgClient::layer` provide their client under it, so code
+/// written against `SqlClient` runs on any driver.
+pub fn SqlClient::tag() -> @Layer.ServiceTag[SqlClient] {
+  sql_client_tag
+}
+
+///|
+/// A layer that provides `client` under `SqlClient::tag()`.
+pub fn[E] SqlClient::layer(client : SqlClient) -> @Layer.Layer[E] {
+  @Layer.Layer::succeed(sql_client_tag, client)
+}
+
+///|
 /// The driver name (`"pg"`, `"sqlite"`, ...).
 pub fn SqlClient::driver(self : SqlClient) -> String {
   self.driver

@@ -513,3 +513,271 @@ async test "live: channel_binding=require fails without TLS" {
     _ => fail("expected channel binding to be required")
   }
 }
+
+///|
+async test "live: COPY FROM STDIN from bytes and rows, COPY TO STDOUT as a stream" {
+  guard live_config(f=c => { ..c, copy_chunk_size: 7, }) is Some(config) else {
+    return
+  }
+  with_client(config, client => {
+    let sql = client.sql()
+    let _ = live_ok(
+      sql
+      .unsafe_(
+        "DROP TABLE IF EXISTS mbt_live_copy; CREATE TABLE mbt_live_copy (id int, name text, tags text[], data jsonb)",
+      )
+      .unprepared(),
+    )
+    // Raw bytes split mid-row and across CopyData messages (copy_chunk_size 7).
+    let n = live_ok(
+      client.copy_from(
+        "COPY mbt_live_copy (id, name) FROM STDIN",
+        @Stream.Stream::from_arrays([[b"1\tal", b"pha\n2\t"], [b"\\N\n"]]),
+      ),
+    )
+    assert_eq(n, 2L)
+    let rows : Array[Array[@Sql.SqlValue]] = [
+      [
+        Int(3L),
+        Text("tab\there\nnew\\line"),
+        Array([Text("a,b"), Null]),
+        Json({ "k": [1, "x"] }),
+      ],
+      [Int(4L), Null, Null, Null],
+    ]
+    let m = live_ok(
+      client.copy_from_rows(
+        "COPY mbt_live_copy FROM STDIN",
+        @Stream.Stream::from_arrays([rows]),
+      ),
+    )
+    assert_eq(m, 2L)
+    assert_eq(
+      live_ok(
+        sql
+        .unsafe_("SELECT id, name, tags, data FROM mbt_live_copy ORDER BY id")
+        .values(),
+      ),
+      [
+        [Int(1L), Text("alpha"), Null, Null],
+        [Int(2L), Null, Null, Null],
+        rows[0],
+        rows[1],
+      ],
+    )
+    let out = live_ok(
+      client
+      .copy_to_rows(
+        "COPY (SELECT id, name FROM mbt_live_copy ORDER BY id) TO STDOUT",
+      )
+      .run_collect(),
+    )
+    assert_eq(out, [
+      [Some("1"), Some("alpha")],
+      [Some("2"), None],
+      [Some("3"), Some("tab\there\nnew\\line")],
+      [Some("4"), None],
+    ])
+    let csv = live_ok(
+      client
+      .copy_to(
+        "COPY (SELECT id FROM mbt_live_copy ORDER BY id) TO STDOUT (FORMAT csv)",
+      )
+      .run_collect(),
+    )
+    assert_eq(csv, [b"1\n", b"2\n", b"3\n", b"4\n"])
+    let _ = live_ok(sql.unsafe_("DROP TABLE mbt_live_copy").unprepared())
+  })
+}
+
+///|
+async test "live: a failing COPY source and an abandoned COPY TO keep the session usable" {
+  guard live_config(f=c => { ..c, max_connections: 1, }) is Some(config) else {
+    return
+  }
+  with_client(config, client => {
+    let sql = client.sql()
+    let _ = live_ok(
+      sql
+      .unsafe_(
+        "DROP TABLE IF EXISTS mbt_live_copy2; CREATE TABLE mbt_live_copy2 (id int)",
+      )
+      .unprepared(),
+    )
+    let source : @Stream.Stream[Bytes, @Sql.SqlError] = @Stream.Stream::from_arrays([
+        [b"1\n", b"2\n"],
+      ],
+    ).concat(@Stream.Stream::fail(@Sql.SqlError::unknown("source broke")))
+    match client.copy_from("COPY mbt_live_copy2 FROM STDIN", source) {
+      Failure(e) => assert_eq(e.message(), "source broke")
+      _ => fail("expected the source's error")
+    }
+    // CopyFail discarded the partial input.
+    assert_eq(
+      live_ok(sql.unsafe_("SELECT count(*)::int FROM mbt_live_copy2").values()),
+      [[Int(0L)]],
+    )
+    // Bad data is the server's error.
+    match
+      client.copy_from(
+        "COPY mbt_live_copy2 FROM STDIN",
+        @Stream.Stream::succeed(b"x\n"),
+      ) {
+      Failure(e) => assert_eq(e.reason().info().code, Some("22P02"))
+      _ => fail("expected invalid input")
+    }
+    // Take a few rows of a huge COPY TO STDOUT, then reuse the single session.
+    let first = live_ok(
+      client
+      .copy_to("COPY (SELECT g FROM generate_series(1, 5000000) g) TO STDOUT")
+      .take(3)
+      .run_collect(),
+    )
+    assert_eq(first, [b"1\n", b"2\n", b"3\n"])
+    assert_eq(live_ok(sql.unsafe_("SELECT 6 AS x").values()), [[Int(6L)]])
+    // Interrupting a COPY FROM STDIN whose source stalls.
+    let res = @async.with_timeout_opt(300, () => {
+      client.copy_from(
+        "COPY mbt_live_copy2 FROM STDIN",
+        @Stream.Stream::succeed(b"7\n").concat(@Stream.Stream::never()),
+      )
+    })
+    assert_true(res is (None | Some(Interrupted(_))))
+    assert_eq(
+      live_ok(sql.unsafe_("SELECT count(*)::int FROM mbt_live_copy2").values()),
+      [[Int(0L)]],
+    )
+    assert_eq(client.stats().total_created, 1)
+    let _ = live_ok(sql.unsafe_("DROP TABLE mbt_live_copy2").unprepared())
+  })
+}
+
+///|
+async test "live: COPY joins the transaction of a bound client and enforces max_copy_bytes" {
+  guard live_config(f=c => { ..c, max_copy_bytes: Some(64L), }) is Some(config) else {
+    return
+  }
+  with_client(config, client => {
+    let sql = client.sql()
+    let _ = live_ok(
+      sql
+      .unsafe_(
+        "DROP TABLE IF EXISTS mbt_live_copy3; CREATE TABLE mbt_live_copy3 (id int)",
+      )
+      .unprepared(),
+    )
+    let res : @Concurrent.Outcome[Unit, @Sql.SqlError] = client.with_transaction(tx => {
+        assert_true(tx.in_transaction())
+        let n = live_ok(
+          tx.copy_from(
+            "COPY mbt_live_copy3 FROM STDIN",
+            @Stream.Stream::succeed(b"1\n2\n"),
+          ),
+        )
+        assert_eq(n, 2L)
+        // The COPY's rows are visible inside the transaction only.
+        let inside = live_ok(
+          tx.query_text_values("SELECT count(*) FROM mbt_live_copy3"),
+        )
+        assert_eq(inside.values, [[Some("2")]])
+        Failure(@Sql.SqlError::unknown("roll back"))
+      },
+    )
+    assert_true(res is Failure(_))
+    assert_eq(
+      live_ok(sql.unsafe_("SELECT count(*)::int FROM mbt_live_copy3").values()),
+      [[Int(0L)]],
+    )
+    match
+      client.copy_from(
+        "COPY mbt_live_copy3 FROM STDIN",
+        @Stream.Stream::succeed(b"1\n".repeat(40)),
+      ) {
+      Failure(e) => assert_true(e.message().contains("max_copy_bytes"))
+      _ => fail("expected the byte limit")
+    }
+    match
+      client
+      .copy_to("COPY (SELECT g FROM generate_series(1, 1000) g) TO STDOUT")
+      .run_collect() {
+      Failure(e) => assert_true(e.message().contains("max_copy_bytes"))
+      _ => fail("expected the byte limit")
+    }
+    let _ = live_ok(sql.unsafe_("DROP TABLE mbt_live_copy3").unprepared())
+  })
+}
+
+///|
+async test "live: query_text_values, pipelined batches and prepare=false" {
+  guard live_config(f=c => { ..c, prepare: false, }) is Some(config) else {
+    return
+  }
+  with_client(config, client => {
+    let sql = client.sql()
+    let text = live_ok(
+      client.query_text_values(
+        "SELECT $1::numeric AS amount, NULL::text AS nothing, '2024-01-02'::date AS d",
+        params=[Text("1.50")],
+      ),
+    )
+    assert_eq(text.fields.map(f => f.name), ["amount", "nothing", "d"])
+    assert_eq(text.fields[0].type_id, @SqlPg.OID_NUMERIC)
+    assert_eq(text.values, [[Some("1.50"), None, Some("2024-01-02")]])
+    let results = live_ok(
+      sql.batch([
+        sql.unsafe_("SELECT 1 AS a"),
+        sql.unsafe_("SELECT $1::text AS b", params=[Text("two")]),
+      ]),
+    )
+    assert_eq(results.length(), 2)
+    assert_eq(results[1][0].get("b"), Some(Text("two")))
+    // A failing statement fails the whole pipeline.
+    assert_true(
+      sql.batch([sql.unsafe_("SELECT 1"), sql.unsafe_("SELECT 1/0")])
+      is Failure(_),
+    )
+    // Statements still run (on the unnamed statement) with prepare disabled.
+    assert_eq(
+      live_ok(sql.unsafe_("SELECT $1::int AS x", params=[Int(9L)]).values()),
+      [[Int(9L)]],
+    )
+  })
+}
+
+///|
+async test "live: PgClient::layer_config provides PgClient and SqlClient" {
+  guard @env.get_env_vars().get("MBT_PG_URL") is Some(url) && url != "" else {
+    return
+  }
+  let layer = @SqlPg.PgClient::layer_config(
+    @SqlPg.PgConfig::config(
+      url=@Config.Config::redacted("PG_URL"),
+      max_connections=@Config.Config::int("PG_POOL"),
+      application_name=@Config.Config::string("PG_APP"),
+    ),
+    config_provider=@Config.ConfigProvider::from_map({
+      "PG_URL": url,
+      "PG_POOL": "2",
+      "PG_APP": "mbt-layer",
+    }),
+  )
+  let scope = @Async.AsyncScope::new()
+  let ctx = match layer.build_scoped(scope) {
+    ExitSuccess(ctx) => ctx
+    ExitFailure(cause) => fail("layer: \{cause}")
+  }
+  guard ctx.get(@Sql.SqlClient::tag()) is Some(sql) &&
+    ctx.get(@SqlPg.PgClient::tag()) is Some(pg) else {
+    fail("missing services")
+  }
+  assert_eq(pg.config().max_connections, 2)
+  assert_eq(
+    live_ok(
+      sql.unsafe_("SELECT current_setting('application_name') AS a").values(),
+    ),
+    [[Text("mbt-layer")]],
+  )
+  ignore(scope.close_sequential(Succeeded, 5000))
+  // The pool is shut down with the layer.
+  assert_true(sql.unsafe_("SELECT 1").execute() is Failure(_))
+}

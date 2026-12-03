@@ -232,11 +232,28 @@ pub fn encode_close(kind : Byte, name : String) -> Bytes raise @Sql.SqlError {
 }
 
 ///|
-/// A CopyFail aborting a COPY FROM STDIN the driver does not support.
+/// A CopyFail aborting a COPY FROM STDIN with `message` (the server answers with an
+/// ErrorResponse carrying it).
 pub fn encode_copy_fail(message : String) -> Bytes raise @Sql.SqlError {
   let body = @buffer.Buffer()
   write_cstring(body, message)
   frame(b'f', body)
+}
+
+///|
+/// A CopyData message carrying `data` (one chunk of COPY FROM STDIN input).
+pub fn encode_copy_data(data : BytesView) -> Bytes {
+  let out = @buffer.Buffer(capacity=data.length() + 5)
+  out.write_byte(b'd')
+  out.write_int_be(data.length() + 4)
+  out.write_bytes(data)
+  out.to_bytes()
+}
+
+///|
+/// The CopyDone message ending COPY FROM STDIN input.
+pub fn encode_copy_done() -> Bytes {
+  frame(b'c', @buffer.Buffer())
 }
 
 ///|
@@ -301,9 +318,13 @@ pub(all) enum BackendMessage {
     channel~ : String,
     payload~ : String,
   )
-  CopyInResponse
-  CopyOutResponse
-  CopyBothResponse
+  /// The server is ready for COPY FROM STDIN data: the overall format (0 text, 1
+  /// binary) and each column's format.
+  CopyInResponse(format~ : Int32, columns~ : Array[Int32])
+  /// The server is about to send COPY TO STDOUT data.
+  CopyOutResponse(format~ : Int32, columns~ : Array[Int32])
+  /// Bidirectional COPY (streaming replication); not supported by the driver.
+  CopyBothResponse(format~ : Int32, columns~ : Array[Int32])
   CopyData(Bytes)
   CopyDone
   NegotiateProtocolVersion(minor~ : Int32, unsupported~ : Array[String])
@@ -509,9 +530,22 @@ pub fn decode_message(
       let channel = c.cstring()
       NotificationResponse(process_id~, channel~, payload=c.cstring())
     }
-    b'G' => CopyInResponse
-    b'H' => CopyOutResponse
-    b'W' => CopyBothResponse
+    b'G' | b'H' | b'W' => {
+      let format = c.byte().to_int()
+      let n = c.int16()
+      if n < 0 {
+        raise protocol_error("negative COPY column count")
+      }
+      let columns : Array[Int32] = []
+      for _ in 0..<n {
+        columns.push(c.int16())
+      }
+      match tag {
+        b'G' => CopyInResponse(format~, columns~)
+        b'H' => CopyOutResponse(format~, columns~)
+        _ => CopyBothResponse(format~, columns~)
+      }
+    }
     b'd' => CopyData(c.rest())
     b'c' => CopyDone
     b'v' => {

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Wave 4
+
+- **SqlPg: layers, COPY and the rest of the @effect/sql-pg surface** (several breaking):
+  - Layers: `PgClient::layer(config)`, `PgClient::layer_config(config)` and `PgClient::layer_from(acquire)` provide the client under both `PgClient::tag()` and `@Sql.SqlClient::tag()`. The pool shuts down when the layer's scope closes. `PgConfig::config(url?, host?, port?, ...)` builds the `@Config.Config[PgConfig]` that `layer_config` loads (Effect `Config.Wrap`): the URL is applied first and explicit fields override it. The provider comes from the argument, else the context, else the environment. Configuration errors fail the layer with a `ConnectionError` whose operation is `"config"`.
+  - `@Sql.SqlClient::tag()` and `@Sql.SqlClient::layer(client)` add the generic `SqlClient` service. `Sql` now imports `Layer`.
+  - COPY: `PgConnection::copy_from` / `PgClient::copy_from` feed `COPY ... FROM STDIN` from a `Stream[Bytes, SqlError]`, and `copy_from_rows` takes a stream of rows. `PgConnection::copy_to` / `PgClient::copy_to` stream `COPY ... TO STDOUT`, and `copy_to_rows` parses rows from the text format.
+    - The source is only pulled after the previous chunk has been written, and `copy_to` only reads when the consumer pulls.
+    - Data is sent in CopyData messages of at most `copy_chunk_size` bytes (default 64 KiB), and `max_copy_bytes` caps the total in either direction.
+    - When the source fails, the caller is interrupted, or the limit is hit, the driver sends CopyFail and the session stays usable. An abandoned `copy_to` sends a CancelRequest and drains back to ReadyForQuery.
+    - Helpers: `encode_copy_text_row`, `parse_copy_text_row`, `encode_copy_data` and `encode_copy_done`.
+  - Breaking: `BackendMessage::CopyInResponse`, `CopyOutResponse` and `CopyBothResponse` now carry `format~` and `columns~`.
+  - `PgClient::query_text_values` / `PgConnection::query_text_values` return raw text values with field metadata in a new `PgTextResult` (Effect `queryTextValues`).
+  - `PgConnection::execute_batch` pipelines a batch in one round trip, and `SqlClient::batch` on a `PgClient` uses it.
+  - `PgClient::with_transaction` passes a transaction-bound `PgClient`, so COPY and text-value queries join the transaction. `PgClient::reserve` returns the native session, and `PgClient::in_transaction` is new.
+  - Breaking: `PgConfig` gains the fields `prepare` (turn off the named-statement cache for PgBouncer), `min_connections`, `idle_timeout_ms`, `connection_ttl_ms`, `acquire_timeout_ms`, `span_attributes`, `copy_chunk_size` and `max_copy_bytes`. `PgConfig::make` takes matching optional arguments.
+  - Behaviour changes:
+    - Nested pg transactions now issue `RELEASE SAVEPOINT`, as @effect/sql-pg does.
+    - A closed `PgClient` fails new statements instead of reopening sessions.
+    - `PgClient::scoped` preallocates `min_connections`.
+  - Tests: hermetic fake-server transcripts for every COPY path, layers, batches and `prepare=false`. A second postgres:17 session (COPY, CopyFail, text values, batch) is captured and replayed byte for byte. New live tests are gated by `MBT_PG_URL`.
+
 ### Wave 3: GraphQL, Sql and SqlPg, DevTools, our own WebSocket client, follow-ups
 
 30 packages. `DevTools`, `GraphQL`, `Sql` and `SqlPg` are new. Native tests 2,368 → 2,549; wasm and js 2,215 → 2,368 each. API matrix: 279 mapped Effect modules, 0 missing.

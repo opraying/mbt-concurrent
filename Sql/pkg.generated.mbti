@@ -6,6 +6,7 @@ import {
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
   "opraying/concurrent/Platform",
   "opraying/concurrent/Resilience",
   "opraying/concurrent/Schema",
@@ -294,6 +295,7 @@ pub fn SqlClient::compiler(Self) -> Compiler
 pub fn SqlClient::dialect(Self) -> Dialect
 pub fn SqlClient::driver(Self) -> String
 pub fn SqlClient::in_transaction(Self) -> Bool
+pub fn[E] SqlClient::layer(Self) -> @Layer.Layer[E]
 pub fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, prepare_transaction_controls? : Bool) -> Self
 pub fn[A] SqlClient::on_dialect(Self, sqlite~ : () -> A, pg~ : () -> A, mysql~ : () -> A, mssql~ : () -> A, clickhouse~ : () -> A) -> A
 pub fn[A] SqlClient::on_dialect_or_else(Self, or_else~ : () -> A, sqlite? : () -> A, pg? : () -> A, mysql? : () -> A, mssql? : () -> A, clickhouse? : () -> A) -> A
@@ -301,6 +303,7 @@ pub async fn SqlClient::reserve(Self, @Async.AsyncScope) -> @Concurrent.Outcome[
 pub fn SqlClient::span_attributes(Self) -> Array[(String, String)]
 pub fn SqlClient::sql(Self, ArrayView[String], ArrayView[&SqlArg]) -> Statement
 pub fn SqlClient::statement(Self, Fragment) -> Statement
+pub fn SqlClient::tag() -> @Layer.ServiceTag[Self]
 pub fn SqlClient::unsafe_(Self, String, params? : ArrayView[SqlValue]) -> Statement
 pub async fn[A] SqlClient::with_transaction(Self, async (Self) -> @Concurrent.Outcome[A, SqlError], begin? : String) -> @Concurrent.Outcome[A, SqlError] noraise
 pub async fn[A, E] SqlClient::with_transaction_lift(Self, async (Self) -> @Concurrent.Outcome[A, E], lift~ : (SqlError) -> E, begin? : String) -> @Concurrent.Outcome[A, E] noraise

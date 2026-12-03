@@ -6,7 +6,9 @@ import {
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
   "opraying/concurrent/Crypto",
+  "opraying/concurrent/Layer",
   "opraying/concurrent/Net",
   "opraying/concurrent/Sql",
   "opraying/concurrent/State",
@@ -76,7 +78,13 @@ pub fn encode_cancel_request(Int32, BytesView) -> Bytes
 
 pub fn encode_close(Byte, String) -> Bytes raise @Sql.SqlError
 
+pub fn encode_copy_data(BytesView) -> Bytes
+
+pub fn encode_copy_done() -> Bytes
+
 pub fn encode_copy_fail(String) -> Bytes raise @Sql.SqlError
+
+pub fn encode_copy_text_row(ArrayView[@Sql.SqlValue]) -> Bytes
 
 pub fn encode_describe(Byte, String) -> Bytes raise @Sql.SqlError
 
@@ -109,6 +117,8 @@ pub fn error_from_fields(ArrayView[(String, String)], operation? : String) -> @S
 pub fn md5_password(String, String, BytesView) -> String
 
 pub fn parse_command_tag(String) -> (String, Int64)
+
+pub fn parse_copy_text_row(BytesView) -> Array[String?] raise @Sql.SqlError
 
 pub fn parse_text_array(Int32, String) -> Array[@Sql.SqlValue] raise @Sql.SqlError
 
@@ -144,9 +154,9 @@ pub(all) enum BackendMessage {
   PortalSuspended
   ParameterDescription(Array[Int32])
   NotificationResponse(process_id~ : Int32, channel~ : String, payload~ : String)
-  CopyInResponse
-  CopyOutResponse
-  CopyBothResponse
+  CopyInResponse(format~ : Int32, columns~ : Array[Int32])
+  CopyOutResponse(format~ : Int32, columns~ : Array[Int32])
+  CopyBothResponse(format~ : Int32, columns~ : Array[Int32])
   CopyData(Bytes)
   CopyDone
   NegotiateProtocolVersion(minor~ : Int32, unsupported~ : Array[String])
@@ -190,13 +200,25 @@ pub struct PgClient {
 }
 pub async fn PgClient::close(Self) -> Unit noraise
 pub fn PgClient::config(Self) -> PgConfig
+pub async fn PgClient::copy_from(Self, String, @Stream.Stream[Bytes, @Sql.SqlError]) -> @Concurrent.Outcome[Int64, @Sql.SqlError] noraise
+pub async fn PgClient::copy_from_rows(Self, String, @Stream.Stream[Array[@Sql.SqlValue], @Sql.SqlError]) -> @Concurrent.Outcome[Int64, @Sql.SqlError] noraise
+pub fn PgClient::copy_to(Self, String) -> @Stream.Stream[Bytes, @Sql.SqlError]
+pub fn PgClient::copy_to_rows(Self, String) -> @Stream.Stream[Array[String?], @Sql.SqlError]
+pub fn PgClient::in_transaction(Self) -> Bool
 pub fn PgClient::json(Self, @json.Json) -> @Sql.Fragment
+pub fn PgClient::layer(PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> @Layer.Layer[@Sql.SqlError]
+pub fn PgClient::layer_config(@Config.Config[PgConfig], config_provider? : @Config.ConfigProvider, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> @Layer.Layer[@Sql.SqlError]
+pub fn PgClient::layer_from(async (@Async.AsyncScope) -> @Concurrent.Outcome[Self, @Sql.SqlError]) -> @Layer.Layer[@Sql.SqlError]
 pub fn PgClient::listen(Self, String) -> @Stream.Stream[String, @Sql.SqlError]
 pub fn PgClient::make(PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> Self
 pub async fn PgClient::notify(Self, String, String) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise
+pub async fn PgClient::query_text_values(Self, String, params? : ArrayView[@Sql.SqlValue]) -> @Concurrent.Outcome[PgTextResult, @Sql.SqlError] noraise
+pub async fn PgClient::reserve(Self, @Async.AsyncScope) -> @Concurrent.Outcome[PgConnection, @Sql.SqlError] noraise
 pub async fn PgClient::scoped(@Async.AsyncScope, PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> @Concurrent.Outcome[Self, @Sql.SqlError] noraise
 pub fn PgClient::sql(Self) -> @Sql.SqlClient
 pub fn PgClient::stats(Self) -> @State.PoolStats
+pub fn PgClient::tag() -> @Layer.ServiceTag[Self]
+pub async fn[A] PgClient::with_transaction(Self, async (Self) -> @Concurrent.Outcome[A, @Sql.SqlError], begin? : String) -> @Concurrent.Outcome[A, @Sql.SqlError] noraise
 
 pub(all) struct PgConfig {
   host : String
@@ -221,9 +243,18 @@ pub(all) struct PgConfig {
   allow_cleartext_password : Bool
   allow_md5_password : Bool
   startup_params : Array[(String, String)]
+  prepare : Bool
+  min_connections : Int32
+  idle_timeout_ms : Int32
+  connection_ttl_ms : Int32
+  acquire_timeout_ms : Int32?
+  span_attributes : Array[(String, String)]
+  copy_chunk_size : Int32
+  max_copy_bytes : Int64?
 }
+pub fn PgConfig::config(url? : @Config.Config[@Config.Redacted[String]], host? : @Config.Config[String], port? : @Config.Config[Int32], database? : @Config.Config[String], username? : @Config.Config[String], password? : @Config.Config[@Config.Redacted[String]], ssl_mode? : @Config.Config[String], application_name? : @Config.Config[String], max_connections? : @Config.Config[Int32], min_connections? : @Config.Config[Int32], connect_timeout? : @Config.Config[@Concurrent.Duration], idle_timeout? : @Config.Config[@Concurrent.Duration], connection_ttl? : @Config.Config[@Concurrent.Duration], acquire_timeout? : @Config.Config[@Concurrent.Duration], statement_timeout? : @Config.Config[@Concurrent.Duration], base? : Self) -> @Config.Config[Self]
 pub fn PgConfig::from_url(String, base? : Self) -> Self raise @Sql.SqlError
-pub fn PgConfig::make(host? : String, port? : Int32, database? : String, user? : String, password? : String, ssl_mode? : SslMode, ssl_root_cert? : String, ssl_server_name? : String, channel_binding? : ChannelBindingMode, application_name? : String, statement_timeout_ms? : Int32, connect_timeout_ms? : Int32, cancel_timeout_ms? : Int32, max_connections? : Int32, max_message_size? : Int32, max_result_rows? : Int32, max_result_bytes? : Int32, stream_batch_rows? : Int32, prepared_cache_size? : Int32, allow_cleartext_password? : Bool, allow_md5_password? : Bool, startup_params? : ArrayView[(String, String)]) -> Self
+pub fn PgConfig::make(host? : String, port? : Int32, database? : String, user? : String, password? : String, ssl_mode? : SslMode, ssl_root_cert? : String, ssl_server_name? : String, channel_binding? : ChannelBindingMode, application_name? : String, statement_timeout_ms? : Int32, connect_timeout_ms? : Int32, cancel_timeout_ms? : Int32, max_connections? : Int32, max_message_size? : Int32, max_result_rows? : Int32, max_result_bytes? : Int32, stream_batch_rows? : Int32, prepared_cache_size? : Int32, allow_cleartext_password? : Bool, allow_md5_password? : Bool, startup_params? : ArrayView[(String, String)], prepare? : Bool, min_connections? : Int32, idle_timeout_ms? : Int32, connection_ttl_ms? : Int32, acquire_timeout_ms? : Int32, span_attributes? : ArrayView[(String, String)], copy_chunk_size? : Int32, max_copy_bytes? : Int64) -> Self
 pub fn PgConfig::startup_parameters(Self) -> Array[(String, String)] raise @Sql.SqlError
 
 pub struct PgConnection {
@@ -232,12 +263,16 @@ pub struct PgConnection {
 pub async fn PgConnection::cancel(Self) -> Unit noraise
 pub async fn PgConnection::close(Self) -> Unit noraise
 pub async fn PgConnection::connect(PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom) -> @Concurrent.Outcome[Self, @Sql.SqlError] noraise
+pub async fn PgConnection::copy_from(Self, String, @Stream.Stream[Bytes, @Sql.SqlError]) -> @Concurrent.Outcome[Int64, @Sql.SqlError] noraise
+pub fn PgConnection::copy_to(Self, String) -> @Stream.Stream[Bytes, @Sql.SqlError]
 pub async fn PgConnection::execute(Self, String, ArrayView[@Sql.SqlValue], prepared? : Bool) -> @Concurrent.Outcome[@Sql.SqlResult, @Sql.SqlError] noraise
+pub async fn PgConnection::execute_batch(Self, ArrayView[(String, Array[@Sql.SqlValue])]) -> @Concurrent.Outcome[Array[@Sql.SqlResult], @Sql.SqlError] noraise
 pub fn PgConnection::is_open(Self) -> Bool
 pub fn PgConnection::is_tls(Self) -> Bool
 pub async fn PgConnection::next_notification(Self) -> @Concurrent.Outcome[Notification, @Sql.SqlError] noraise
 pub fn PgConnection::parameter(Self, String) -> String?
 pub fn PgConnection::process_id(Self) -> Int32
+pub async fn PgConnection::query_text_values(Self, String, ArrayView[@Sql.SqlValue]) -> @Concurrent.Outcome[PgTextResult, @Sql.SqlError] noraise
 pub fn PgConnection::stream(Self, String, ArrayView[@Sql.SqlValue]) -> @Stream.Stream[@Sql.Row, @Sql.SqlError]
 pub fn PgConnection::transaction_status(Self) -> Byte
 pub impl Eq for PgConnection
@@ -246,6 +281,14 @@ pub(all) struct PgSocket {
   socket : @Net.Socket
   tls : Bool
   channel_binding : Bytes?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PgTextResult {
+  command : String
+  rows_affected : Int64
+  fields : Array[@Sql.Column]
+  values : Array[Array[String?]]
 }
 
 #derive(Eq, @debug.Debug)
