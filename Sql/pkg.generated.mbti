@@ -213,11 +213,22 @@ pub async fn Migrator::run(Self, SqlClient, loader~ : async () -> @Concurrent.Ou
 pub(all) struct PersistedQueueSql {
 }
 pub fn PersistedQueueSql::layer_migrations_sql(table_name? : String) -> @Layer.Layer[MigrationError]
-pub fn PersistedQueueSql::layer_storage_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[SqlError]
-pub fn PersistedQueueSql::layer_store_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[MigrationError]
-pub fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String) -> @Persistence.PersistedQueueFactory
-pub async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise
+pub fn PersistedQueueSql::layer_storage_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory], poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Layer.Layer[SqlError]
+pub fn PersistedQueueSql::layer_store_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory], poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Layer.Layer[MigrationError]
+pub fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Persistence.PersistedQueueFactory
+pub async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise
 pub fn PersistedQueueSql::migrations_sql(SqlClient, table_name? : String) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise
+
+pub struct PersistedQueueSqlStore {
+  // private fields
+}
+pub async fn PersistedQueueSqlStore::cleanup(Self, time_to_live? : @Concurrent.Duration, failed_time_to_live? : @Concurrent.Duration) -> @Concurrent.Outcome[Int32, @Persistence.StoreError] noraise
+pub async fn PersistedQueueSqlStore::fail_expired(Self, String, max_attempts~ : Int32) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise
+pub fn PersistedQueueSqlStore::new(SqlClient, table_name? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock, lock_generator? : () -> String) -> Self
+pub async fn PersistedQueueSqlStore::offer(Self, @Persistence.PersistedQueueOffer) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise
+pub async fn PersistedQueueSqlStore::poll(Self, String, max_attempts~ : Int32, retry_delay? : (Int32) -> @Concurrent.Duration) -> @Concurrent.Outcome[@Persistence.PersistedQueueClaim?, @Persistence.StoreError] noraise
+pub async fn PersistedQueueSqlStore::refresh_locks(Self) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise
+pub fn PersistedQueueSqlStore::to_store(Self) -> @Persistence.PersistedQueueStore
 
 #derive(Eq, @debug.Debug)
 pub(all) struct RecordedStatement {

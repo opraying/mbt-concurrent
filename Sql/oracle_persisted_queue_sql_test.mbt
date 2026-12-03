@@ -89,18 +89,29 @@ async fn opq_record(
 }
 
 ///|
-async test "oracle persisted_queue_sql: migrations match Effect per dialect and table" {
+async test "oracle persisted_queue_sql: migrations and the SQL store match Effect per dialect" {
   let recorded : Map[String, (Json, Map[Int32, Json])] = Map([])
+  let store_phases : Map[String, Map[String, Json]] = Map([])
   for dialect in ["pg", "mysql", "mssql", "sqlite"] {
     for table in ["effect_queue", "jobs_q"] {
       recorded["\{dialect}/\{table}"] = opq_record(opq_dialect(dialect), table)
     }
+    store_phases[dialect] = opqs_record(opq_dialect(dialect))
   }
   oracle_check(
     "persisted_queue_sql",
     oracle_persisted_queue_sql_fixture,
     oracle_persisted_queue_sql_allowlist,
     (op, input) => {
+      if op == "store" {
+        guard input is Object(m) &&
+          m.get("dialect") is Some(String(dialect)) &&
+          m.get("phase") is Some(String(phase)) &&
+          store_phases.get(dialect) is Some(phases) else {
+          fail("persisted_queue_sql oracle: bad input \{input.stringify()}")
+        }
+        return phases.get(phase).unwrap_or(Json::string("missing phase"))
+      }
       guard input is Object(m) &&
         m.get("dialect") is Some(String(dialect)) &&
         m.get("table") is Some(String(table)) &&

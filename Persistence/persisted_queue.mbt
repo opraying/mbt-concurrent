@@ -206,6 +206,7 @@ pub struct PersistedQueue[A] {
   priv completed_entries : Map[String, Int64]
   priv takers : @deque.Deque[PersistedQueueWaiter]
   priv mut closed : Bool
+  priv remote : RemotePersistedQueue?
 }
 
 ///|
@@ -255,6 +256,15 @@ fn[A] PersistedQueue::has_known_id(
 
 ///|
 fn[A] PersistedQueue::next_ready_delay_ms(self : PersistedQueue[A]) -> Int64? {
+  if self.remote is Some(remote) {
+    return duration_to_ms_opt(remote.store.poll_interval()).map(ms => {
+      if ms < 1L {
+        1L
+      } else {
+        ms
+      }
+    })
+  }
   let now = self.now_ms()
   let mut earliest : Int64? = None
   self.pending_entries.each((_id, entry) => {
@@ -467,6 +477,7 @@ pub async fn[A] PersistedQueue::open(
     completed_entries,
     takers: @deque.Deque([]),
     closed: false,
+    remote: None,
   })
 }
 
@@ -479,12 +490,20 @@ pub async fn[A] PersistedQueue::open(
 /// - Optional `delay`: defers first delivery until `now + delay` without consuming
 ///   an attempt. Zero/negative delays deliver immediately; `Duration::infinity()`
 ///   writes nothing and returns an ID without creating a dedupe record.
+/// - `deduplicate` (Effect `offer({ deduplicate })`): with `UntilRemoved` (default) a
+///   custom ID stays reserved until `cleanup` prunes its completed or dead-letter record;
+///   with `UntilExecuted` an offer of a completed or dead-lettered ID drops that record
+///   and enqueues a new element.
 pub async fn[A] PersistedQueue::offer(
   self : PersistedQueue[A],
   item : A,
   id? : String,
   delay? : @Concurrent.Duration,
+  deduplicate~ : PersistedQueueDeduplicate = UntilRemoved,
 ) -> @Concurrent.Outcome[String, StoreError] noraise {
+  if self.remote is Some(remote) {
+    return remote_offer(self, remote, item, id, delay, deduplicate)
+  }
   if self.closed {
     return @Concurrent.Outcome::Failure(StoreError::Closed)
   }
@@ -508,6 +527,29 @@ pub async fn[A] PersistedQueue::offer(
   }
   let (msg_id, seq_opt) : (String, Int64?) = match id {
     Some(custom) => {
+      if deduplicate is UntilExecuted &&
+        (
+          self.completed_entries.contains(custom) ||
+          self.dead_letter_entries.contains(custom)
+        ) {
+        let prefix = if self.completed_entries.contains(custom) {
+          COMPLETED_PREFIX
+        } else {
+          DEAD_LETTER_PREFIX
+        }
+        match self.store.remove(prefix + custom) {
+          Success(_) => {
+            ignore(self.completed_entries.remove(custom))
+            ignore(self.dead_letter_entries.remove(custom))
+          }
+          Failure(e) => return Failure(e)
+          FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+          Interrupted(r) => return Interrupted(r)
+          InterruptedWithCleanup(r, cfs) =>
+            return InterruptedWithCleanup(r, cfs)
+          Defect(d) => return Defect(d)
+        }
+      }
       if self.has_known_id(custom) {
         return @Concurrent.Outcome::Success(custom)
       }
@@ -561,6 +603,9 @@ pub async fn[A] PersistedQueue::offer(
 pub async fn[A] PersistedQueue::try_take(
   self : PersistedQueue[A],
 ) -> @Concurrent.Outcome[QueueReceipt[A]?, StoreError] noraise {
+  if self.remote is Some(remote) {
+    return remote_try_take(self, remote)
+  }
   let deferred_ids : Array[String] = []
   let now = self.now_ms()
   let mut result : @Concurrent.Outcome[QueueReceipt[A]?, StoreError] = @Concurrent.Outcome::Success(
@@ -667,6 +712,9 @@ pub async fn[A] PersistedQueue::try_take(
 pub async fn[A] PersistedQueue::peek(
   self : PersistedQueue[A],
 ) -> @Concurrent.Outcome[QueueReceipt[A]?, StoreError] noraise {
+  if self.remote is Some(_) {
+    return remote_unsupported("peek")
+  }
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("persisted queue peek cancelled"),
@@ -786,9 +834,19 @@ pub async fn[A] PersistedQueue::take_receipt(
       return @Concurrent.Outcome::Success(None)
     }
     let delay_ms = self.next_ready_delay_ms()
+    // A store-backed queue polls, so it always needs a clock to sleep on.
+    let sleeper = match self.async_clock {
+      Some(ac) => Some(ac)
+      None =>
+        if self.remote is Some(_) {
+          Some(@Async.AsyncClock::live())
+        } else {
+          None
+        }
+    }
     let w : Unit? = match delay_ms {
       Some(ms) =>
-        match self.async_clock {
+        match sleeper {
           Some(ac) => {
             let outcome : Ref[Unit?] = { val: Some(()), }
             let res = @async.handle_cancellation(() => {
@@ -853,6 +911,9 @@ pub async fn[A] PersistedQueue::ack(
   self : PersistedQueue[A],
   id : String,
 ) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+  if self.remote is Some(remote) {
+    return remote_settle(remote, id, Completed)
+  }
   let entry = match self.inflight_entries.get(id) {
     Some(e) => e
     None => return @Concurrent.Outcome::Success(false)
@@ -896,6 +957,17 @@ pub async fn[A] PersistedQueue::nack(
   requeue~ : Bool = true,
   delay? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+  if self.remote is Some(remote) {
+    return remote_settle(
+      remote,
+      id,
+      if requeue {
+        Failed("Error: PersistedQueue::nack", delay~)
+      } else {
+        DeadLettered("Error: PersistedQueue::nack")
+      },
+    )
+  }
   let entry = match self.inflight_entries.get(id) {
     Some(e) => e
     None => return @Concurrent.Outcome::Success(false)
@@ -979,6 +1051,10 @@ pub async fn[A] PersistedQueue::requeue_unacked(
   self : PersistedQueue[A],
   force~ : Bool = false,
 ) -> @Concurrent.Outcome[Int32, StoreError] noraise {
+  if self.remote is Some(_) {
+    // The store recovers claims whose lock expired by itself.
+    return Success(0)
+  }
   let now = self.now_ms()
   let ids : Array[String] = []
   self.inflight_entries.each((id, _entry) => ids.push(id))
@@ -1055,6 +1131,12 @@ pub async fn[A] PersistedQueue::cleanup(
   time_to_live? : @Concurrent.Duration,
   failed_time_to_live? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[Int32, StoreError] noraise {
+  if self.remote is Some(remote) {
+    if time_to_live is None && failed_time_to_live is None {
+      return Success(0)
+    }
+    return remote.store.cleanup(time_to_live?, failed_time_to_live?)
+  }
   let mut total = match self.requeue_unacked() {
     Success(n) => n
     Failure(e) => return Failure(e)
@@ -1120,6 +1202,9 @@ pub async fn[A] PersistedQueue::cleanup(
 pub async fn[A] PersistedQueue::dead_letters(
   self : PersistedQueue[A],
 ) -> @Concurrent.Outcome[Array[QueueReceipt[A]], StoreError] noraise {
+  if self.remote is Some(_) {
+    return remote_unsupported("dead_letters")
+  }
   let keys = match self.store.keys() {
     Success(ks) => ks
     Failure(e) => return Failure(e)
@@ -1173,7 +1258,10 @@ pub fn[A] PersistedQueue::pending_count(self : PersistedQueue[A]) -> Int32 {
 ///|
 /// Return the number of in-flight (unacknowledged) items.
 pub fn[A] PersistedQueue::in_flight_count(self : PersistedQueue[A]) -> Int32 {
-  self.inflight_entries.length()
+  match self.remote {
+    Some(remote) => remote.claims.length()
+    None => self.inflight_entries.length()
+  }
 }
 
 ///|
@@ -1189,6 +1277,9 @@ pub fn[A] PersistedQueue::dead_letter_count(self : PersistedQueue[A]) -> Int32 {
 pub async fn[A] PersistedQueue::clear(
   self : PersistedQueue[A],
 ) -> @Concurrent.Outcome[Int32, StoreError] noraise {
+  if self.remote is Some(_) {
+    return remote_unsupported("clear")
+  }
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("persisted queue clear cancelled"),
@@ -1315,13 +1406,13 @@ pub async fn[A] PersistedQueue::memory(
 ///|
 /// Return the total number of active (pending + in-flight) items in the queue.
 pub fn[A] PersistedQueue::size(self : PersistedQueue[A]) -> Int32 {
-  self.pending_entries.length() + self.inflight_entries.length()
+  self.pending_entries.length() + self.in_flight_count()
 }
 
 ///|
 /// Return `true` when no pending or in-flight items exist in the queue.
 pub fn[A] PersistedQueue::is_empty(self : PersistedQueue[A]) -> Bool {
-  self.pending_entries.is_empty() && self.inflight_entries.is_empty()
+  self.pending_entries.is_empty() && self.in_flight_count() == 0
 }
 
 ///|
@@ -1367,6 +1458,7 @@ pub async fn[A, B, E] PersistedQueue::take(
   }
   self.active_handlers[receipt.id] = true
   defer ignore(self.active_handlers.remove(receipt.id))
+  let remote = self.remote
   let res : @Concurrent.Outcome[B, E] = match
     (@async.handle_cancellation(() => handler(receipt.payload, receipt)) catch {
       err =>
@@ -1382,6 +1474,9 @@ pub async fn[A, B, E] PersistedQueue::take(
       @Concurrent.Outcome::Interrupted(
         UserRequested("PersistedQueue::take handler cancelled"),
       )
+  }
+  if remote is Some(r) {
+    return remote_finish_take(r, receipt, res, on_store_error)
   }
   match res {
     Success(v) => {
@@ -1499,6 +1594,7 @@ pub fn[E] PersistedQueue::is_dead_letter_cause(
 /// instances sharing the same backing store (Effect `PersistedQueue.makeFactory` parity).
 pub struct PersistedQueueFactory {
   priv store : KeyValueStore
+  priv queue_store : PersistedQueueStore?
 }
 
 ///|
@@ -1532,11 +1628,14 @@ pub fn[E] PersistedQueue::layer_store_memory(
 pub fn PersistedQueue::make_factory(
   store : KeyValueStore,
 ) -> PersistedQueueFactory {
-  { store, }
+  { store, queue_store: None, }
 }
 
 ///|
-/// Open a named `PersistedQueue[A]` using this factory's `KeyValueStore`.
+/// Open a named `PersistedQueue[A]` using this factory's `KeyValueStore`, or, for a
+/// factory from `PersistedQueue::make_factory_from_store`, a handle on its shared
+/// `PersistedQueueStore` (see `PersistedQueue::from_store`; `retry_delay` applies
+/// only there, and defaults to `persisted_queue_default_retry_delay`).
 pub async fn[A] PersistedQueueFactory::open(
   self : PersistedQueueFactory,
   name~ : String,
@@ -1546,7 +1645,22 @@ pub async fn[A] PersistedQueueFactory::open(
   visibility_timeout? : @Concurrent.Duration,
   clock~ : @Concurrent.Clock? = None,
   async_clock? : @Async.AsyncClock,
+  retry_delay? : (Int32) -> @Concurrent.Duration,
 ) -> @Concurrent.Outcome[PersistedQueue[A], StoreError] noraise {
+  if self.queue_store is Some(queue_store) {
+    return Success(
+      PersistedQueue::from_store(
+        queue_store,
+        name~,
+        encode~,
+        decode~,
+        max_attempts~,
+        retry_delay=retry_delay.unwrap_or(persisted_queue_default_retry_delay),
+        clock~,
+        async_clock?,
+      ),
+    )
+  }
   PersistedQueue::open(
     store=self.store,
     encode~,

@@ -452,176 +452,30 @@ pub fn PersistedQueueSql::layer_migrations_sql(
 }
 
 ///|
-fn sql_kv_error(err : SqlError) -> @Persistence.StoreError {
-  @Persistence.StoreError::BackendError("\{err}")
-}
-
-///|
-fn sql_backed_kv_store(
-  client : SqlClient,
-  table_name : String,
-) -> @Persistence.KeyValueStore {
-  let sql = client.without_transforms()
-  let tbl = identifier(table_name)
-  let queue_tag = "__kv__"
-  @Persistence.KeyValueStore::custom(
-    get=async fn(key) {
-      let stmt = sql.statement(
-        literal("SELECT element FROM ") +
-        tbl +
-        literal(" WHERE queue_name = ") +
-        param(queue_tag) +
-        literal(" AND id = ") +
-        param(key),
-      )
-      match stmt.execute() {
-        Success(rows) =>
-          if rows.length() == 0 {
-            Success(None)
-          } else {
-            match rows[0].get("element") {
-              Some(Text(encoded)) => {
-                let decoded : Bytes? = Some(@base64.decode(encoded[:])) catch {
-                  _ => None
-                }
-                match decoded {
-                  Some(raw) => Success(Some(raw))
-                  None =>
-                    Failure(
-                      @Persistence.StoreError::CodecError(
-                        "invalid base64 payload for key \{key}",
-                      ),
-                    )
-                }
-              }
-              Some(Bytes(raw)) => Success(Some(raw))
-              _ => Success(None)
-            }
-          }
-        Failure(e) => Failure(sql_kv_error(e))
-        FailureWithCleanup(e, cs) => FailureWithCleanup(sql_kv_error(e), cs)
-        Interrupted(r) => Interrupted(r)
-        InterruptedWithCleanup(r, cs) => InterruptedWithCleanup(r, cs)
-        Defect(d) => Defect(d)
-      }
-    },
-    set=async fn(key, value) {
-      let encoded = @base64.encode(value[:])
-      let del_stmt = sql.statement(
-        literal("DELETE FROM ") +
-        tbl +
-        literal(" WHERE queue_name = ") +
-        param(queue_tag) +
-        literal(" AND id = ") +
-        param(key),
-      )
-      match del_stmt.execute() {
-        Success(_) => ()
-        Failure(e) => return Failure(sql_kv_error(e))
-        FailureWithCleanup(e, cs) =>
-          return FailureWithCleanup(sql_kv_error(e), cs)
-        Interrupted(r) => return Interrupted(r)
-        InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
-        Defect(d) => return Defect(d)
-      }
-      let ins_stmt = sql.statement(
-        literal("INSERT INTO ") +
-        tbl +
-        literal(
-          " (id, queue_name, element, state, attempts, visible_at, created_at, updated_at) VALUES (",
-        ) +
-        param(key) +
-        literal(", ") +
-        param(queue_tag) +
-        literal(", ") +
-        param(encoded) +
-        literal(
-          ", 'pending', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        ),
-      )
-      match ins_stmt.execute() {
-        Success(_) => Success(())
-        Failure(e) => Failure(sql_kv_error(e))
-        FailureWithCleanup(e, cs) => FailureWithCleanup(sql_kv_error(e), cs)
-        Interrupted(r) => Interrupted(r)
-        InterruptedWithCleanup(r, cs) => InterruptedWithCleanup(r, cs)
-        Defect(d) => Defect(d)
-      }
-    },
-    remove=async fn(key) {
-      let del_stmt = sql.statement(
-        literal("DELETE FROM ") +
-        tbl +
-        literal(" WHERE queue_name = ") +
-        param(queue_tag) +
-        literal(" AND id = ") +
-        param(key),
-      )
-      match del_stmt.raw() {
-        Success(res) => Success(res.rows_affected > 0L)
-        Failure(e) => Failure(sql_kv_error(e))
-        FailureWithCleanup(e, cs) => FailureWithCleanup(sql_kv_error(e), cs)
-        Interrupted(r) => Interrupted(r)
-        InterruptedWithCleanup(r, cs) => InterruptedWithCleanup(r, cs)
-        Defect(d) => Defect(d)
-      }
-    },
-    keys=async fn() {
-      let stmt = sql.statement(
-        literal("SELECT id FROM ") +
-        tbl +
-        literal(" WHERE queue_name = ") +
-        param(queue_tag) +
-        literal(" ORDER BY sequence ASC"),
-      )
-      match stmt.execute() {
-        Success(rows) => {
-          let out : Array[String] = []
-          for row in rows {
-            if row.get("id") is Some(Text(k)) {
-              out.push(k)
-            }
-          }
-          Success(out)
-        }
-        Failure(e) => Failure(sql_kv_error(e))
-        FailureWithCleanup(e, cs) => FailureWithCleanup(sql_kv_error(e), cs)
-        Interrupted(r) => Interrupted(r)
-        InterruptedWithCleanup(r, cs) => InterruptedWithCleanup(r, cs)
-        Defect(d) => Defect(d)
-      }
-    },
-    clear=async fn() {
-      let stmt = sql.statement(
-        literal("DELETE FROM ") +
-        tbl +
-        literal(" WHERE queue_name = ") +
-        param(queue_tag),
-      )
-      match stmt.execute() {
-        Success(_) => Success(())
-        Failure(e) => Failure(sql_kv_error(e))
-        FailureWithCleanup(e, cs) => FailureWithCleanup(sql_kv_error(e), cs)
-        Interrupted(r) => Interrupted(r)
-        InterruptedWithCleanup(r, cs) => InterruptedWithCleanup(r, cs)
-        Defect(d) => Defect(d)
-      }
-    },
-  )
-}
-
-///|
 /// Create a SQL-backed `@Persistence.PersistedQueueFactory` without running
 /// migrations or checking the schema (Effect `PersistedQueue.makeStorageSql` parity).
+/// Its queues share the queue table through a `PersistedQueueSqlStore` (Effect's
+/// statements per dialect; see there for `poll_interval` (default 1 second),
+/// `lock_refresh_interval` (30 seconds) and `lock_expiration` (2 minutes)).
 ///
 /// Apply migrations first with `layer_migrations_sql` or pass `migrations_sql`
-/// to `Migrator::run`.
+/// to `Migrator::run`. The connection needs `SELECT`, `INSERT`, `UPDATE` and
+/// `DELETE` on the table.
 pub fn PersistedQueueSql::make_storage_sql(
   client : SqlClient,
   table_name~ : String = "effect_queue",
+  poll_interval? : @Concurrent.Duration,
+  lock_refresh_interval? : @Concurrent.Duration,
+  lock_expiration? : @Concurrent.Duration,
 ) -> @Persistence.PersistedQueueFactory {
-  @Persistence.PersistedQueue::make_factory(
-    sql_backed_kv_store(client, table_name),
+  @Persistence.PersistedQueue::make_factory_from_store(
+    PersistedQueueSqlStore::new(
+      client,
+      table_name~,
+      poll_interval?,
+      lock_refresh_interval?,
+      lock_expiration?,
+    ).to_store(),
   )
 }
 
@@ -631,6 +485,9 @@ pub fn PersistedQueueSql::make_storage_sql(
 pub async fn PersistedQueueSql::make_store_sql(
   client : SqlClient,
   table_name~ : String = "effect_queue",
+  poll_interval? : @Concurrent.Duration,
+  lock_refresh_interval? : @Concurrent.Duration,
+  lock_expiration? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise {
   match
     Migrator::make().run(
@@ -639,7 +496,15 @@ pub async fn PersistedQueueSql::make_store_sql(
       table="\{table_name}_migrations",
     ) {
     Success(_) =>
-      Success(PersistedQueueSql::make_storage_sql(client, table_name~))
+      Success(
+        PersistedQueueSql::make_storage_sql(
+          client,
+          table_name~,
+          poll_interval?,
+          lock_refresh_interval?,
+          lock_expiration?,
+        ),
+      )
     Failure(e) => Failure(e)
     FailureWithCleanup(e, cs) => FailureWithCleanup(e, cs)
     Interrupted(r) => Interrupted(r)
@@ -656,12 +521,23 @@ pub async fn PersistedQueueSql::make_store_sql(
 pub fn PersistedQueueSql::layer_storage_sql(
   table_name~ : String = "effect_queue",
   tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory],
+  poll_interval? : @Concurrent.Duration,
+  lock_refresh_interval? : @Concurrent.Duration,
+  lock_expiration? : @Concurrent.Duration,
 ) -> @Layer.Layer[SqlError] {
   let resolved = tag.unwrap_or(@Persistence.PersistedQueueFactory::tag())
   @Layer.Layer::sync_outcome(resolved, ctx => {
     match ctx.get(SqlClient::tag()) {
       Some(client) =>
-        Success(PersistedQueueSql::make_storage_sql(client, table_name~))
+        Success(
+          PersistedQueueSql::make_storage_sql(
+            client,
+            table_name~,
+            poll_interval?,
+            lock_refresh_interval?,
+            lock_expiration?,
+          ),
+        )
       None =>
         Failure(
           SqlError::unknown(
@@ -681,11 +557,21 @@ pub fn PersistedQueueSql::layer_storage_sql(
 pub fn PersistedQueueSql::layer_store_sql(
   table_name~ : String = "effect_queue",
   tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory],
+  poll_interval? : @Concurrent.Duration,
+  lock_refresh_interval? : @Concurrent.Duration,
+  lock_expiration? : @Concurrent.Duration,
 ) -> @Layer.Layer[MigrationError] {
   let resolved = tag.unwrap_or(@Persistence.PersistedQueueFactory::tag())
   @Layer.Layer::effect(resolved, async fn(ctx) {
     match ctx.get(SqlClient::tag()) {
-      Some(client) => PersistedQueueSql::make_store_sql(client, table_name~)
+      Some(client) =>
+        PersistedQueueSql::make_store_sql(
+          client,
+          table_name~,
+          poll_interval?,
+          lock_refresh_interval?,
+          lock_expiration?,
+        )
       None =>
         Failure(
           MigrationError(

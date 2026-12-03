@@ -76,3 +76,49 @@ async test "PersistedQueueSql: layer_migrations_sql and layer_storage_sql separa
   // Worker startup ran ZERO migration SQL statements
   assert_eq(drv.sql_log().length(), before_worker)
 }
+
+///|
+async test "PersistedQueueSql: make_storage_sql queues run the SQL store statements" {
+  let claimed : Ref[Bool] = { val: false, }
+  let drv = @Sql.RecordingDriver::new(dialect=Pg, handler=st => {
+    if st.sql.has_prefix("WITH cte AS") && !claimed.val {
+      claimed.val = true
+      {
+        command: "SELECT",
+        rows_affected: 1L,
+        columns: [],
+        rows: @Sql.rows_of(["sequence", "id", "element", "attempts"], [
+          [Int(3L), Text("job-1"), Text("hello"), Int(1L)],
+        ]),
+      }
+    } else {
+      @Sql.SqlResult::empty()
+    }
+  })
+  let factory = @Sql.PersistedQueueSql::make_storage_sql(
+    drv.client(),
+    table_name="jobs",
+  )
+  guard factory.open(name="mail", encode=(s : String) => s, decode=s => Ok(s))
+    is Success(q) else {
+    fail("open failed")
+  }
+  guard q.offer("hello", id="job-1") is Success("job-1") else {
+    fail("offer failed")
+  }
+  let got : @Concurrent.Outcome[String?, String] = q.take(
+    fn(s, r) { Success("\{s}#\{r.attempts}") },
+    on_store_error=e => "\{e}",
+  )
+  assert_eq(got, Success(Some("hello#1")))
+  let log = drv.sql_log()
+  assert_true(log[0].has_prefix("INSERT INTO \"jobs\""))
+  assert_true(log[0].contains("ON CONFLICT (id, queue_name) DO NOTHING"))
+  assert_true(log[1].has_prefix("WITH cte AS"))
+  assert_true(
+    log[2].contains(
+      "state = 'completed' WHERE sequence = $1 AND acquired_by = '",
+    ),
+  )
+  assert_eq(log.length(), 3)
+}
