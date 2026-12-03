@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-### Wave 5: Effect 4.2.0, scope accounting in the API matrix
+### Wave 5: Effect 4.2.0, scope accounting, Schema Model/VariantSchema, SqlModel on Model, 4.2.0 follow-ups
 
-Reference moved from Effect 4.1.7 (snapshot 4641c9c7) to 4.2.0. API matrix: 282 mapped Effect modules, 0 missing, 0 in-scope modules without a counterpart (`schema/Model` and `schema/VariantSchema` landed in this wave); 8 excluded directories. Oracle: 33,315 cases re-recorded from 4.2.0, no case differences.
+Reference moved from Effect 4.1.7 (snapshot 4641c9c7) to 4.2.0. API matrix: 282 mapped Effect modules, 0 missing, 0 in-scope modules without a counterpart (`schema/Model` and `schema/VariantSchema` landed in this wave); 8 excluded directories. Oracle: 33,315 cases re-recorded from 4.2.0 with no case differences; 33,609 after the new `model` suite and later additions.
 
 - **API matrix scope accounting** (`scripts/api-matrix.mjs`, `scripts/api-matrix.map.json`, new `scripts/api-matrix.map.d/scope.json`):
   - Every top-level Effect `src/` directory is now either scanned (`includeDirs`) or excluded with a reason (`excludeDirs`). `API_MATRIX.md` gains an "Excluded directories" table with the modules of each one, `API_MATRIX.json` gains `excluded` rows, and an unclassified directory fails the script.
