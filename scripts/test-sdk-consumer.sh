@@ -86,6 +86,7 @@ import {
   "opraying/concurrent/Crypto",
   "opraying/concurrent/Mcp",
   "opraying/concurrent/Jose",
+  "opraying/concurrent/GraphQL",
 }
 
 pkgtype(kind: "executable")
@@ -344,6 +345,21 @@ async fn main {
     _ => false
   }
 
+  // 14. GraphQL (SDL schema + graphql() request pipeline with safe limits)
+  let graphql_ok = match
+    (try {
+      Some(@GraphQL.GraphQLSchema::from_sdl("type Query { hello: String! }"))
+    } catch {
+      _ => None
+    }) {
+    Some(schema) =>
+      @GraphQL.graphql(schema, "{ hello }", root_value={ "hello": "sdk" })
+      .to_json()
+      .stringify() ==
+      "{\"data\":{\"hello\":\"sdk\"}}"
+    None => false
+  }
+
   println(
     "mbt-concurrent sdk consumer: ok (" +
     @Concurrent.version() +
@@ -378,7 +394,8 @@ async fn main {
       pb_ok &&
       crypto_ok &&
       jose_ok &&
-      mcp_ok {
+      mcp_ok &&
+      graphql_ok {
       "ok"
     } else {
       "fail"
@@ -411,4 +428,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-concurrent sdk consumer: ok (26 packages on native + wasm + js)"
+echo "mbt-concurrent sdk consumer: ok (27 packages on native + wasm + js)"

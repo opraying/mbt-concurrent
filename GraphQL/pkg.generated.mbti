@@ -336,8 +336,10 @@ pub struct GraphQLProtocol {
 pub async fn GraphQLProtocol::execute(Self, GraphQLRequest) -> @Concurrent.Outcome[ProtocolResponse, TransportError] noraise
 pub fn GraphQLProtocol::from_schema(GraphQLSchema, options? : RequestOptions, root_value? : @json.Json, context? : @Layer.Context) -> Self
 pub fn GraphQLProtocol::http(@Http.HttpClient, String, query_method? : QueryMethod, clock? : @Async.AsyncClock) -> Self
+pub fn[E] GraphQLProtocol::layer(Self) -> @Layer.Layer[E]
 pub fn GraphQLProtocol::make(execute~ : async (GraphQLRequest) -> @Concurrent.Outcome[ProtocolResponse, TransportError], subscribe~ : (GraphQLRequest) -> @Stream.Stream[ProtocolResponse, TransportError]) -> Self
 pub fn GraphQLProtocol::subscribe(Self, GraphQLRequest) -> @Stream.Stream[ProtocolResponse, TransportError]
+pub fn GraphQLProtocol::tag() -> @Layer.ServiceTag[Self]
 pub fn GraphQLProtocol::websocket(async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?) -> Self
 pub fn GraphQLProtocol::websocket_url(String, headers? : ArrayView[(String, String)], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?) -> Self
 pub fn GraphQLProtocol::with_subscriptions(Self, Self) -> Self
@@ -648,7 +650,7 @@ pub(all) struct ResponseError {
   headers : Array[(String, String)]
   retry_after : @Concurrent.Duration?
 }
-pub fn ResponseError::of_result(ExecutionResult, errors? : Array[GraphQLError], now_ms? : Int64) -> Self
+pub fn ResponseError::of_result(ExecutionResult, errors? : ArrayView[GraphQLError], now_ms? : Int64) -> Self
 
 pub(all) struct ScalarType {
   name : String

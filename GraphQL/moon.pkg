@@ -2,8 +2,8 @@
 // GraphQL (typed operations, document templates), GraphQLGroup, GraphQLMiddleware,
 // GraphQLProtocol (HTTP, graphql-sse and graphql-transport-ws transports), GraphQLClient,
 // GraphQLClientError and GraphQLResolver (batched lookups); plus the server side Effect does
-// not ship: an October 2021 spec parser and printer, a type system built from SDL or from
-// Schema codecs, validation, execution with null propagation, introspection, query cost
+// not ship: an October 2021 spec parser and printer, a type system built from SDL or in
+// code, validation, execution with null propagation, introspection, query cost
 // limits, and GraphQL-over-HTTP / graphql-transport-ws / graphql-sse servers on HttpRouter.
 
 import {
@@ -27,4 +27,5 @@ supported_targets = "native+wasm+js"
 
 options(
   "allow-experimental-packages": [ "moonbitlang/core/async" ],
+  targets: { "graphql_live_test.mbt": [ "native" ] },
 )

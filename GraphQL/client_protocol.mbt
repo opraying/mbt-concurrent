@@ -118,6 +118,24 @@ pub fn GraphQLProtocol::subscribe(
 }
 
 ///|
+let graphql_protocol_tag : @Layer.ServiceTag[GraphQLProtocol] = @Layer.ServiceTag::new(
+  "effect/graphql/GraphQLProtocol",
+)
+
+///|
+/// The service tag of `GraphQLProtocol`.
+pub fn GraphQLProtocol::tag() -> @Layer.ServiceTag[GraphQLProtocol] {
+  graphql_protocol_tag
+}
+
+///|
+/// A layer providing `protocol` under `GraphQLProtocol::tag()` (Effect
+/// `GraphQLProtocol.layerHttp` / `layerWebSocket` with a built transport).
+pub fn[E] GraphQLProtocol::layer(protocol : GraphQLProtocol) -> @Layer.Layer[E] {
+  @Layer.Layer::succeed(graphql_protocol_tag, protocol)
+}
+
+///|
 /// This transport with subscriptions sent over `subscriptions` instead
 /// (e.g. HTTP queries with WebSocket subscriptions).
 pub fn GraphQLProtocol::with_subscriptions(

@@ -169,6 +169,7 @@ export const suite = {
       const fixture = JSON.parse(readFileSync(join(here, "..", "fixtures", "graphql.json"), "utf8"))
       return fixture.cases
     }
+    const effectCases = await clientCases(ctx)
     const g = await import(pathToFileURL(join(dir, "index.mjs")).href)
     const corpus = JSON.parse(readFileSync(join(here, "..", "graphql-corpus.json"), "utf8"))
     const out = []
@@ -259,6 +260,139 @@ export const suite = {
       if (operationName !== undefined) input.operationName = operationName
       add("execute", input, JSON.parse(JSON.stringify(value)), ["async"])
     }
+    for (const c of effectCases) add(c.op, c.in, c.out, c.tags)
     return out
   }
+}
+
+// Document templates used for Effect's template rendering and slicing.
+const TEMPLATES = [
+  { variables: [], selections: [{ name: "viewer", body: ["{id}"] }], fragments: [] },
+  {
+    variables: [{ name: "id", body: "ID!" }],
+    selections: [{ name: "user", body: ["(id:$", "id", "){...U}"] }],
+    fragments: [{ name: "U", body: ["on User{id name}"] }]
+  },
+  {
+    variables: [{ name: "id", body: "ID!" }, { name: "n", body: "Int=3" }],
+    directives: ["@cached"],
+    selections: [
+      { alias: "a", name: "user", body: ["(id:$", "id", "){...F}"] },
+      { name: "posts", body: ["(first:$", "n", ")"] }
+    ],
+    fragments: [{ name: "F", body: ["on User{friends(first:$", "n", "){id}}"] }]
+  },
+  {
+    variables: [{ name: "id", body: "ID!" }],
+    directives: ["@include(if:$", "x", ")"],
+    selections: [{ name: "user", body: ["(id:$", "id", ")"] }],
+    fragments: []
+  },
+  { variables: [], selections: [{ body: ["...Root"] }], fragments: [{ name: "Root", body: ["on Query{a}"] }] },
+  {
+    variables: [{ name: "id", body: "ID!" }],
+    selections: [{ name: "user", body: ["(id:$", "id", "){..._0_F ...F}"] }],
+    fragments: [
+      { name: "_0_F", body: ["on User{id}"] },
+      { name: "F", body: ["on User{friends(id:$", "id", "){id}}"] }
+    ]
+  },
+  { variables: [{ name: "q", body: "String" }], selections: [{ alias: "x-y", name: "search", body: ["(q:$", "q", ")"] }], fragments: [] }
+]
+
+// Effect's graphql client encodings: template rendering and slicing, close
+// codes, retry classification and response decoding.
+async function clientCases({ load }) {
+  const internal = await load("internal/graphql")
+  const Err = await load("graphql/GraphQLClientError")
+  const GraphQL = await load("graphql/GraphQL")
+  const Schema = await load("Schema")
+  const Effect = await load("Effect")
+  const Exit = await load("Exit")
+  const Cause = await load("Cause")
+  const Duration = await load("Duration")
+  const Headers = await load("http/Headers")
+  const out = []
+  const add = (op, input, value, tags) => out.push({ op, in: input, out: value, tags })
+  TEMPLATES.forEach((t, i) => {
+    for (const kind of ["query", "mutation"]) {
+      add("template_join", { kind, name: "Op" + i, template: t }, internal.joinTemplate(kind, "Op" + i, t))
+    }
+    for (const prefixes of [["_0_"], ["_0_", "_1_"], ["_0_", "_1_", "_2_"]]) {
+      let v
+      try {
+        v = { doc: internal.renderSlices("query", "Op" + i, t, prefixes) }
+      } catch (e) {
+        v = { error: e.message }
+      }
+      add("template_slices", { name: "Op" + i, template: t, prefixes }, v)
+    }
+  })
+  const splitTemplate = TEMPLATES[2]
+  const splits = [
+    { data: { _0_a: { id: "1" }, _0_posts: [1], _1_a: null, _1_posts: [] } },
+    { data: { _0_a: 1, _1_posts: 2 }, errors: [{ message: "x", path: ["_1_a", "friends", 0] }] },
+    { data: { _0_a: 1 }, errors: [{ message: "x", path: ["other"] }] },
+    { data: { _0_a: 1 }, errors: [{ message: "x" }] },
+    { data: null, errors: [{ message: "x", path: ["_0_a"] }] },
+    { errors: [] }
+  ]
+  for (const r of splits) {
+    const v = internal.splitSlices(r, splitTemplate, ["_0_", "_1_"])
+    add("template_split", { result: r, prefixes: ["_0_", "_1_"] }, v === undefined ? null : JSON.parse(JSON.stringify(v)))
+  }
+  for (let code = 999; code <= 1016; code++) add("close_code", code, Err.isFatalCloseCode(code))
+  for (const code of [2000, 3000, 3999, 4000, 4399, 4400, 4401, 4402, 4403, 4404, 4406, 4408, 4409, 4429, 4499, 4500, 4501, 4999]) {
+    add("close_code", code, Err.isFatalCloseCode(code))
+  }
+  const transports = [
+    {}, { status: 500 }, { status: 503 }, { status: 429 }, { status: 400 }, { status: 404 },
+    { closeCode: 1006 }, { closeCode: 4403 }, { closeCode: 4500 }, { closeCode: 4408 },
+    { fatal: true }, { status: 400, retryAfter: 1000 }, { closeCode: 4400, retryAfter: 1000 }
+  ]
+  for (const t of transports) {
+    const { retryAfter, ...rest } = t
+    const e = new Err.TransportError({
+      description: "d",
+      ...rest,
+      ...(retryAfter === undefined ? {} : { retryAfter: Duration.millis(retryAfter) })
+    })
+    add("retryable", { reason: "TransportError", ...t }, e.isRetryable)
+  }
+  for (const r of [{}, { status: 500 }, { status: 400 }, { status: 429 }, { status: 400, retryAfter: "5" }]) {
+    const e = new Err.ResponseError({
+      errors: [{ message: "a" }, { message: "b" }],
+      ...(r.status === undefined ? {} : { status: r.status }),
+      ...(r.retryAfter === undefined ? {} : { headers: Headers.fromInput({ "retry-after": r.retryAfter }) })
+    })
+    add("retryable", { reason: "ResponseError", ...r }, e.isRetryable)
+  }
+  // decodeStrict / decodePartial of execution results.
+  const op = GraphQL.query("Op", { document: "query Op { a }", result: Schema.Struct({ a: Schema.String }) })
+  const codec = internal.makeCodec(op)
+  const results = [
+    { data: { a: "x" } },
+    { data: { a: "x" }, status: 200 },
+    { data: { a: 1 } },
+    { data: null },
+    {},
+    { data: { a: "x" }, errors: [{ message: "e1" }, { message: "e2", path: ["a"] }] },
+    { data: null, errors: [{ message: "e1" }], status: 400 },
+    { status: 500 },
+    { status: 503, headers: { "retry-after": "2" } },
+    { data: { a: "x" }, status: 502 },
+    { data: { a: "x" }, errors: [], status: 200 }
+  ]
+  const run = (effect) => {
+    const exit = Effect.runSync(Effect.exit(effect))
+    if (Exit.isSuccess(exit)) return { ok: JSON.parse(JSON.stringify(exit.value)) }
+    const err = Cause.squash(exit.cause)
+    return { tag: err.reason._tag, message: err.message, status: err.status ?? null, retryable: err.isRetryable }
+  }
+  for (const r of results) {
+    const live = r.headers === undefined ? r : { ...r, headers: Headers.fromInput(r.headers) }
+    add("decode_result", { result: r, partial: false }, run(codec.decodeStrict(live)), ["async"])
+    add("decode_result", { result: r, partial: true }, run(codec.decodePartial(live)), ["async"])
+  }
+  return out
 }

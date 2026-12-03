@@ -246,11 +246,11 @@ pub impl Show for GraphQLClientError with fn output(self, logger) {
 /// `retry-after` header.
 pub fn ResponseError::of_result(
   result : ExecutionResult,
-  errors~ : Array[GraphQLError] = result.errors,
+  errors~ : ArrayView[GraphQLError] = result.errors,
   now_ms~ : Int64 = 0L,
 ) -> ResponseError {
   {
-    errors,
+    errors: errors.to_owned(),
     data: result.data,
     extensions: result.extensions,
     status: result.status,
