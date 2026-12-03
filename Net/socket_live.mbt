@@ -149,6 +149,7 @@ async fn tcp_listen(
   let closed : Ref[Bool] = { val: false, }
   // Completed by `close_fn`. Closing the listener does not wake a pending
   // `accept`, so the acceptor task is cancelled explicitly on this signal.
+  // Upstream issue: docs/UPSTREAM_ISSUES.md#u1.
   let closed_signal : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let close_fn = () => {
     if !closed.val {

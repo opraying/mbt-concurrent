@@ -1042,6 +1042,7 @@ fn live_accept_backoff(prev : Int32) -> Int32 {
 /// `accept`. When `drain_ms` is positive, in-flight requests then get up to
 /// that long to finish (idle keep-alive connections are closed at once);
 /// whatever still runs afterwards is cancelled.
+/// Upstream issue: docs/UPSTREAM_ISSUES.md#u1.
 async fn run_live_accept_loop(
   accept : async () -> @socket.Tcp,
   app : HttpApp,
