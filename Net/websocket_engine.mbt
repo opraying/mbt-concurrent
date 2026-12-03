@@ -1,22 +1,34 @@
-/// - **Overlay**: raii-async — Tri-target RFC 6455 connection engine over any byte Socket (server or client role): background reader with automatic pong, close handshake, size limits, keepalive pings, idle timeout, byte-bounded receive buffer and backpressured sends.
+/// - **Overlay**: raii-async — Tri-target RFC 6455 connection engine over any byte Socket (server or client role): reader (background task or driven by recv) with automatic pong, close handshake, size limits, permessage-deflate, secure client masking, keepalive pings, idle timeout, byte-bounded receive buffer and serialized backpressured sends.
 
 ///|
-/// Behaviour of a WebSocket connection run by `WebSocketConn::from_socket`
-/// (and by the HTTP server's `upgrade`).
+/// Behaviour of a WebSocket connection (server or client).
 ///
 /// - `max_frame_size` / `max_message_size`: larger incoming frames or
 ///   messages fail the connection with Close 1009 as soon as their header is
-///   read (`None` lifts a limit).
+///   read (`None` lifts a limit). For compressed messages
+///   `max_message_size` also bounds the inflated size.
 /// - `keepalive_interval`: a ping is sent every interval; when nothing at all
 ///   was received during the following interval the peer is considered dead
 ///   and the connection is dropped (pending and later `recv` calls fail with
-///   `ReadError`).
+///   `ReadError`). Any received byte counts, so a pong that races the next
+///   tick is never lost.
 /// - `idle_timeout`: when no data message was sent or received for this long,
 ///   the connection is closed with 1001 (going away).
 /// - `close_timeout`: how long the close handshake waits for the peer's Close
 ///   frame (or, for a client, for the server to drop the TCP connection)
 ///   before the transport is closed anyway.
 /// - `clock`: drives the three timers (a TestClock makes them deterministic).
+/// - `permessage_deflate`: offer (client) or accept (server) the RFC 7692
+///   permessage-deflate extension. Off by default: compression costs memory
+///   (two 32 KiB windows per connection) and CPU, and compressing secrets
+///   next to attacker-controlled data can leak them (CRIME/BREACH).
+/// - `random`: the source of client masking keys and `Sec-WebSocket-Key`
+///   nonces; `None` uses `@Crypto.SecureRandom::system()`. Where the platform
+///   has no entropy source a client cannot send frames, unless one is given.
+///
+/// Keepalive and the idle timeout need a task group to run in: they apply to
+/// connections made by `from_socket`, `with_socket`, `accept`, the HTTP server,
+/// and clients opened with a `group` (or by `with_connect`).
 pub struct WebSocketOptions {
   max_frame_size : Int32?
   max_message_size : Int32?
@@ -24,12 +36,15 @@ pub struct WebSocketOptions {
   idle_timeout : @Concurrent.Duration?
   close_timeout : @Concurrent.Duration
   clock : @Async.AsyncClock
+  permessage_deflate : Bool
+  random : @Crypto.SecureRandom?
 }
 
 ///|
 /// Connection options with bounded defaults: 16 MiB frames and messages, a
-/// keepalive ping every 30 s, no idle timeout and a 2 s close timeout, on the
-/// live clock. See `WebSocketOptions` for each field.
+/// keepalive ping every 30 s, no idle timeout, a 2 s close timeout, no
+/// compression, on the live clock with the system random source. See
+/// `WebSocketOptions` for each field.
 pub fn WebSocketOptions::new(
   max_frame_size~ : Int32? = Some(WS_DEFAULT_MAX_FRAME_SIZE),
   max_message_size~ : Int32? = Some(WS_DEFAULT_MAX_MESSAGE_SIZE),
@@ -39,6 +54,8 @@ pub fn WebSocketOptions::new(
   idle_timeout~ : @Concurrent.Duration? = None,
   close_timeout~ : @Concurrent.Duration = @Concurrent.Duration::seconds(2L),
   clock~ : @Async.AsyncClock = @Async.AsyncClock::live(),
+  permessage_deflate~ : Bool = false,
+  random? : @Crypto.SecureRandom,
 ) -> WebSocketOptions {
   {
     max_frame_size,
@@ -47,20 +64,72 @@ pub fn WebSocketOptions::new(
     idle_timeout,
     close_timeout,
     clock,
+    permessage_deflate,
+    random,
   }
 }
 
 ///|
-/// State of one connection driven by `WebSocketConn::from_socket`.
+/// The secure random source of these options (`random`, else the system
+/// source); `None` when the platform has none.
+fn WebSocketOptions::secure_random(
+  self : WebSocketOptions,
+) -> @Crypto.SecureRandom? {
+  match self.random {
+    Some(r) => Some(r)
+    None =>
+      match @Crypto.SecureRandom::system() {
+        Success(r) => Some(r)
+        _ => None
+      }
+  }
+}
+
+///|
+/// Client masking keys (RFC 6455 section 5.3) drawn from a secure random
+/// source, 64 keys per refill.
+priv struct WsMasker {
+  random : @Crypto.SecureRandom?
+  mut pool : Bytes
+  mut pos : Int32
+}
+
+///|
+fn WsMasker::new(random : @Crypto.SecureRandom?) -> WsMasker {
+  { random, pool: b"", pos: 0, }
+}
+
+///|
+/// The next 4-byte key; `None` without a working random source.
+fn WsMasker::next(self : WsMasker) -> Bytes? {
+  if self.pos + 4 > self.pool.length() {
+    guard self.random is Some(r) else { return None }
+    guard r.random_bytes(256) is Success(fresh) else { return None }
+    self.pool = fresh
+    self.pos = 0
+  }
+  let key = self.pool[self.pos:self.pos + 4].to_owned()
+  self.pos = self.pos + 4
+  Some(key)
+}
+
+///|
+/// State of one connection.
 priv struct WsEngine {
   socket : Socket
-  group : @async.TaskGroup
+  /// Where the reader and timers run; `None`: `recv` drives the reader.
+  group : @async.TaskGroup?
   role : WebSocketRole
   options : WebSocketOptions
   decoder : WebSocketDecoder
-  /// Serializes frame writes: the reader (pongs, close replies) and the
-  /// application write concurrently.
+  /// Serializes frame writes (and the compressor, whose context must follow
+  /// wire order): the reader (pongs, close replies) and the application
+  /// write concurrently.
   send_lock : @async.Mutex
+  /// Serializes readers when `recv` drives the reader.
+  recv_lock : @async.Mutex
+  deflater : WsDeflater?
+  masker : WsMasker
   inbound : @State.Queue[WebSocketMessage, SocketError]
   /// Most bytes of received messages buffered before the reader stops
   /// reading (one message is always admitted).
@@ -81,6 +150,10 @@ priv struct WsEngine {
   /// Clock time of the last data message sent or received.
   mut last_activity : Int64
   close_ms : Int64
+  /// A failure was returned by `recv`; later calls report the end.
+  mut failure_reported : Bool
+  /// Set when keepalive declared the peer dead.
+  mut keepalive_error : SocketError?
 }
 
 ///|
@@ -91,17 +164,6 @@ fn ws_millis(d : @Concurrent.Duration) -> Int64 {
     Some(ms) => ms
     None => 9223372036854775807L
   }
-}
-
-///|
-/// A fresh client masking key from the platform-seeded generator.
-fn ws_mask_key() -> Bytes {
-  let r = @random.uint32()
-  let out = FixedArray::make(4, b'\x00')
-  for i in 0..<4 {
-    out[i] = ((r >> (8 * i)) & 0xFFU).reinterpret_as_int().to_byte()
-  }
-  Bytes::from_array(out[:])
 }
 
 ///|
@@ -152,25 +214,50 @@ fn WsEngine::fail(self : WsEngine, err : SocketError) -> Unit {
 }
 
 ///|
+/// Serialize a frame for the wire: compress data frames when asked and
+/// permessage-deflate is in use, mask client frames.
+fn WsEngine::encode(
+  self : WsEngine,
+  frame : WebSocketFrame,
+  compress : Bool,
+) -> Bytes? {
+  let frame = match self.deflater {
+    Some(d) if compress =>
+      { ..frame, rsv: 4, payload: d.compress(frame.payload[:]), }
+    _ => frame
+  }
+  match self.role {
+    Client =>
+      match self.masker.next() {
+        Some(key) => Some(frame.encode(mask_key=key))
+        None => None
+      }
+    Server => Some(frame.encode())
+  }
+}
+
+///|
 /// Write one frame under the send lock. A failed or cancelled write may leave
 /// a partial frame on the wire, so it closes the transport.
 async fn WsEngine::write_frame(
   self : WsEngine,
   frame : WebSocketFrame,
   what : String,
+  compress~ : Bool = false,
 ) -> @Concurrent.Outcome[Unit, SocketError] noraise {
   if self.closed {
     return Failure(WriteError("websocket is closed"))
   }
-  let bytes = match self.role {
-    Client => frame.encode(mask_key=ws_mask_key())
-    Server => frame.encode()
-  }
   let writing : Ref[Bool] = { val: false, }
+  let no_random : Ref[Bool] = { val: false, }
   let res = @async.handle_cancellation(() => {
     self.send_lock.acquire()
     defer self.send_lock.release()
     if self.closed || @async.is_being_cancelled() {
+      return None
+    }
+    guard self.encode(frame, compress) is Some(bytes) else {
+      no_random.val = true
       return None
     }
     writing.val = true
@@ -180,6 +267,13 @@ async fn WsEngine::write_frame(
       self.shutdown()
       return Failure(WriteError(@debug.to_string(err)))
     }
+  }
+  if no_random.val {
+    return Failure(
+      WriteError(
+        "no secure random source for client masking keys; pass WebSocketOptions random",
+      ),
+    )
   }
   match res {
     Some(Some(Success(_))) => Success(())
@@ -211,8 +305,8 @@ async fn WsEngine::write_frame(
 }
 
 ///|
-/// Run `write` bounded by the close timeout; the transport is closed when it
-/// does not finish in time.
+/// Write a control frame bounded by the close timeout; the transport is
+/// closed when it does not finish in time.
 async fn WsEngine::bounded_write(
   self : WsEngine,
   frame : WebSocketFrame,
@@ -242,7 +336,11 @@ async fn WsEngine::send_data(
   if self.closed || self.close_sent {
     return Failure(WriteError("websocket is closed"))
   }
-  let out = self.write_frame({ fin: true, rsv: 0, opcode, payload, }, what)
+  let out = self.write_frame(
+    { fin: true, rsv: 0, opcode, payload, },
+    what,
+    compress=true,
+  )
   if out is Success(_) {
     self.last_activity = self.options.clock.now_ms()
   }
@@ -271,11 +369,48 @@ async fn WsEngine::send_close(
   if !self.closed {
     let _ = self.options.clock.timeout_exit(
       @Concurrent.Duration::millis(self.close_ms),
-      async fn() { self.done.wait() },
+      async fn() -> @Concurrent.Exit[Unit, Unit] {
+        match self.group {
+          Some(_) => self.done.wait()
+          None => {
+            // Nobody else reads: drive the reader until the peer's Close
+            // (data still in flight is discarded).
+            self.recv_lock.acquire()
+            defer self.recv_lock.release()
+            while !self.closed {
+              if self.pump() is None {
+                break
+              }
+            }
+            ExitSuccess(())
+          }
+        }
+      },
     )
   }
   self.shutdown()
   Success(())
+}
+
+///|
+/// Read and discard until the peer closes the transport, at most for the
+/// close timeout and 256 KiB: closing a TCP socket with unread input resets
+/// it, and the reset can destroy our last frame before the peer reads it.
+async fn WsEngine::drain_until_eof(self : WsEngine) -> Unit {
+  if self.closed {
+    return
+  }
+  let _ = self.options.clock.timeout_exit(
+    @Concurrent.Duration::millis(self.close_ms),
+    async fn() -> @Concurrent.Exit[Unit, Unit] {
+      let mut drained = 0
+      while drained < 262144 && !self.closed {
+        guard self.socket.read() is Success(Some(chunk)) else { break }
+        drained = drained + chunk.length()
+      }
+      ExitSuccess(())
+    },
+  )
 }
 
 ///|
@@ -303,23 +438,18 @@ async fn WsEngine::on_close_frame(
   }
   match self.role {
     Server => self.shutdown()
-    Client =>
-      if !self.closed {
-        ignore(self.inbound.end())
-        self.group.spawn_bg(no_wait=true, allow_failure=true, () => {
-          ignore(self.options.clock.sleep_ms(self.close_ms))
-          self.shutdown()
-        })
-      }
+    Client => {
+      ignore(self.inbound.end())
+      self.drain_until_eof()
+      self.shutdown()
+    }
   }
 }
 
 ///|
 /// Fail the connection after a protocol violation (RFC 6455 section 7.1.7):
 /// send Close with the violation's code, then discard what the peer still
-/// sends until it closes (at most 256 KiB, for at most the close timeout):
-/// closing a TCP socket with unread input resets it, and the reset can
-/// destroy the Close frame before the peer reads it. The receiver sees the
+/// sends until it closes (see `drain_until_eof`). The receiver sees the
 /// failure once the transport is closed.
 async fn WsEngine::on_violation(
   self : WsEngine,
@@ -333,19 +463,7 @@ async fn WsEngine::on_violation(
       "close",
     )
   }
-  if !self.closed {
-    let _ = self.options.clock.timeout_exit(
-      @Concurrent.Duration::millis(self.close_ms),
-      async fn() -> @Concurrent.Exit[Unit, Unit] {
-        let mut drained = 0
-        while drained < 262144 && !self.closed {
-          guard self.socket.read() is Success(Some(chunk)) else { break }
-          drained = drained + chunk.length()
-        }
-        ExitSuccess(())
-      },
-    )
-  }
+  self.drain_until_eof()
   self.fail(CloseError(code~, reason~))
 }
 
@@ -363,74 +481,92 @@ async fn WsEngine::deliver(self : WsEngine, m : WebSocketMessage) -> Bool {
     return false
   }
   self.buffered = self.buffered + size
-  self.last_activity = self.options.clock.now_ms()
   ignore(self.inbound.offer(m))
   true
 }
 
 ///|
-/// The background reader: decode frames until the connection ends.
-async fn WsEngine::run_reader(self : WsEngine) -> Unit {
-  while !self.closed {
-    let chunk = match self.socket.read() {
-      Success(Some(c)) => c
-      Success(None) => {
-        if !(self.close_received || self.close_sent) {
+/// Decode (reading the transport as needed) until the next data message,
+/// handling control frames on the way. `None` once the connection is over:
+/// the outcome (end or failure) is then recorded in `inbound` and the
+/// transport closed. Bytes after the message stay in the decoder, so one
+/// call never inflates more than one message.
+async fn WsEngine::pump(self : WsEngine) -> WebSocketMessage? {
+  for ;; {
+    if self.closed {
+      return None
+    }
+    let event = self.decoder.next() catch {
+      WebSocketProtocolError(code~, reason~) => {
+        self.on_violation(code, reason)
+        return None
+      }
+    }
+    match event {
+      Some(Message(m)) => {
+        self.last_activity = self.options.clock.now_ms()
+        return Some(m)
+      }
+      Some(Ping(payload)) =>
+        if !self.close_sent {
           ignore(
-            self.inbound.fail(
-              CloseError(
-                code=1006,
-                reason="connection closed without a close frame",
-              ),
-            ),
+            self.write_frame(WebSocketFrame::new(Pong, payload[:]), "pong"),
           )
         }
-        self.shutdown()
-        return
-      }
-      Failure(e) | FailureWithCleanup(e, _) => {
-        if !self.closed && !(self.close_received || self.close_sent) {
-          self.fail(e)
+      Some(Pong(payload)) =>
+        if self.pings.get(payload) is Some(waiter) {
+          ignore(waiter.succeed(()))
         }
+      Some(Close(code~, reason~)) => {
+        self.on_close_frame(code, reason)
         self.shutdown()
-        return
+        return None
       }
-      _ => {
-        self.shutdown()
-        return
+      None => {
+        let chunk = match self.socket.read() {
+          Success(Some(c)) => c
+          Success(None) => {
+            if !(self.close_received || self.close_sent) {
+              self.fail(
+                CloseError(
+                  code=1006,
+                  reason="connection closed without a close frame",
+                ),
+              )
+            }
+            self.shutdown()
+            return None
+          }
+          Failure(e) | FailureWithCleanup(e, _) => {
+            if !(self.close_received || self.close_sent) {
+              self.fail(e)
+            }
+            self.shutdown()
+            return None
+          }
+          _ => {
+            self.shutdown()
+            return None
+          }
+        }
+        if @async.is_being_cancelled() {
+          self.shutdown()
+          return None
+        }
+        self.rx_since_tick = true
+        self.decoder.feed(chunk[:])
       }
     }
-    if @async.is_being_cancelled() {
-      self.shutdown()
+  }
+}
+
+///|
+/// The background reader: pump messages into the receive buffer until the
+/// connection ends.
+async fn WsEngine::run_reader(self : WsEngine) -> Unit {
+  while self.pump() is Some(m) {
+    if !self.deliver(m) {
       return
-    }
-    self.rx_since_tick = true
-    self.decoder.feed(chunk[:])
-    for ;; {
-      let event = self.decoder.next() catch {
-        WebSocketProtocolError(code~, reason~) => {
-          self.on_violation(code, reason)
-          return
-        }
-      }
-      match event {
-        None => break
-        Some(Message(m)) => if !self.deliver(m) { return }
-        Some(Ping(payload)) =>
-          if !self.close_sent {
-            ignore(
-              self.write_frame(WebSocketFrame::new(Pong, payload[:]), "pong"),
-            )
-          }
-        Some(Pong(payload)) =>
-          if self.pings.get(payload) is Some(waiter) {
-            ignore(waiter.succeed(()))
-          }
-        Some(Close(code~, reason~)) => {
-          self.on_close_frame(code, reason)
-          break
-        }
-      }
     }
   }
 }
@@ -438,7 +574,11 @@ async fn WsEngine::run_reader(self : WsEngine) -> Unit {
 ///|
 /// Keepalive: ping every interval; drop the connection when nothing was
 /// received during the interval after a ping.
-async fn WsEngine::run_keepalive(self : WsEngine, interval_ms : Int64) -> Unit {
+async fn WsEngine::run_keepalive(
+  self : WsEngine,
+  group : @async.TaskGroup,
+  interval_ms : Int64,
+) -> Unit {
   let mut pinged = false
   let mut seq = 0
   while !self.closed {
@@ -449,18 +589,18 @@ async fn WsEngine::run_keepalive(self : WsEngine, interval_ms : Int64) -> Unit {
       return
     }
     if pinged && !self.rx_since_tick {
-      self.fail(
-        ReadError(
-          "WebSocket keepalive: nothing received within \{interval_ms} ms of a ping",
-        ),
+      let err = ReadError(
+        "WebSocket keepalive: nothing received within \{interval_ms} ms of a ping",
       )
+      self.keepalive_error = Some(err)
+      self.fail(err)
       return
     }
     self.rx_since_tick = false
     pinged = true
     seq = seq + 1
     let payload = @utf8.encode("keepalive-\{seq}")
-    self.group.spawn_bg(no_wait=true, allow_failure=true, () => {
+    group.spawn_bg(no_wait=true, allow_failure=true, () => {
       ignore(
         self.write_frame(WebSocketFrame::new(Ping, payload[:]), "keepalive"),
       )
@@ -489,8 +629,34 @@ async fn WsEngine::run_idle(self : WsEngine, idle_ms : Int64) -> Unit {
 async fn WsEngine::recv(
   self : WsEngine,
 ) -> @Concurrent.Outcome[WebSocketMessage?, SocketError] noraise {
-  if self.closed_locally {
+  if self.closed_locally || self.failure_reported {
     return Success(None)
+  }
+  if self.group is None {
+    // No background reader: this call reads.
+    let got = @async.handle_cancellation(() => {
+      self.recv_lock.acquire()
+      defer self.recv_lock.release()
+      if self.closed {
+        return None
+      }
+      self.pump()
+    }) catch {
+      err => {
+        self.fail(ReadError(@debug.to_string(err)))
+        return Failure(ReadError(@debug.to_string(err)))
+      }
+    }
+    match got {
+      Some(Some(m)) => return Success(Some(m))
+      Some(None) =>
+        if @async.is_being_cancelled() {
+          return Interrupted(UserRequested("WebSocketConn::recv cancelled"))
+        }
+      None => return Interrupted(UserRequested("WebSocketConn::recv cancelled"))
+    }
+    // The connection is over: the outcome is in inbound.
+    self.shutdown()
   }
   match self.inbound.take() {
     Value(m) => {
@@ -503,11 +669,13 @@ async fn WsEngine::recv(
     }
     Done => Success(None)
     Failed(_) if self.closed_locally => Success(None)
-    Failed(cause) =>
+    Failed(cause) => {
+      self.failure_reported = true
       match cause.first_failure() {
         Some(e) => Failure(e)
         None => Failure(ReadError(@debug.to_string(cause)))
       }
+    }
     Interrupted(_) if self.closed_locally => Success(None)
     Interrupted(reason) => Interrupted(reason)
   }
@@ -545,32 +713,16 @@ async fn WsEngine::ping(
 }
 
 ///|
-/// Run the WebSocket protocol over an already upgraded byte `socket` (after
-/// the HTTP handshake) and return the connection. A background reader is
-/// spawned in `group` and runs until the connection closes; it answers pings,
-/// completes the close handshake, enforces `options` and buffers received
-/// messages for `recv` (at most about `max_message_size` bytes; beyond that it
-/// stops reading, which pushes back on the peer through TCP). Keepalive and
-/// idle timers also run in `group`.
-///
-/// - `role`: `Server` (default) requires masked frames from the peer and sends
-///   unmasked ones; `Client` does the opposite with fresh random masks.
-/// - `protocol`: the subprotocol negotiated by the handshake, reported by
-///   `WebSocketConn::protocol`.
-///
-/// Sends wait for the transport to accept the frame (backpressure) and are
-/// serialized with the reader's control frames. `recv` returns `Success(None)`
-/// after a 1000/1001/1005 close or a local close, and
-/// `Failure(CloseError(code~, reason~))` for any other code, for a protocol
-/// violation (1002, 1007, 1009, sent to the peer too) and for a transport that
-/// ends without a Close frame (1006). `send_close` waits up to
-/// `close_timeout` for the peer's Close before closing the transport.
-pub fn WebSocketConn::from_socket(
+/// Start the engine over an upgraded `socket`. With a `group` the reader,
+/// keepalive and idle timer run there; without one `recv` drives the reader
+/// and there are no timers.
+fn ws_start_engine(
   socket : Socket,
-  group : @async.TaskGroup,
-  role~ : WebSocketRole = Server,
-  options~ : WebSocketOptions = WebSocketOptions::new(),
-  protocol? : String,
+  group : @async.TaskGroup?,
+  role : WebSocketRole,
+  options : WebSocketOptions,
+  protocol : String?,
+  deflate : WebSocketDeflate?,
 ) -> WebSocketConn {
   let budget = match options.max_message_size {
     Some(n) if n > 0 => n
@@ -586,8 +738,21 @@ pub fn WebSocketConn::from_socket(
       role~,
       max_frame_size=options.max_frame_size,
       max_message_size=options.max_message_size,
+      permessage_deflate?=deflate,
     ),
     send_lock: @async.Mutex(),
+    recv_lock: @async.Mutex(),
+    deflater: match deflate {
+      Some(p) => WsDeflater::for_role(p, role)
+      None => None
+    },
+    masker: WsMasker::new(
+      if role is Client {
+        options.secure_random()
+      } else {
+        None
+      },
+    ),
     inbound: @State.Queue::unbounded(),
     budget,
     buffered: 0,
@@ -601,17 +766,21 @@ pub fn WebSocketConn::from_socket(
     rx_since_tick: false,
     last_activity: options.clock.now_ms(),
     close_ms: ws_millis(options.close_timeout),
+    failure_reported: false,
+    keepalive_error: None,
   }
-  group.spawn_bg(no_wait=true, allow_failure=true, () => engine.run_reader())
-  if options.keepalive_interval is Some(d) {
-    let ms = ws_millis(d)
-    group.spawn_bg(no_wait=true, allow_failure=true, () => {
-      engine.run_keepalive(ms)
-    })
-  }
-  if options.idle_timeout is Some(d) {
-    let ms = ws_millis(d)
-    group.spawn_bg(no_wait=true, allow_failure=true, () => engine.run_idle(ms))
+  if group is Some(g) {
+    g.spawn_bg(no_wait=true, allow_failure=true, () => engine.run_reader())
+    if options.keepalive_interval is Some(d) {
+      let ms = ws_millis(d)
+      g.spawn_bg(no_wait=true, allow_failure=true, () => {
+        engine.run_keepalive(g, ms)
+      })
+    }
+    if options.idle_timeout is Some(d) {
+      let ms = ws_millis(d)
+      g.spawn_bg(no_wait=true, allow_failure=true, () => engine.run_idle(ms))
+    }
   }
   make_ws_conn(
     send_text=text => engine.send_data(Text, @utf8.encode(text), "send_text"),
@@ -625,12 +794,54 @@ pub fn WebSocketConn::from_socket(
     is_closed=() => engine.closed || engine.close_sent,
     send_close=(code, reason) => engine.send_close(code, reason),
     protocol?,
+    keepalive_error=() => engine.keepalive_error,
+    extensions=match deflate {
+      Some(d) => d.to_header()
+      None => ""
+    },
   )
 }
 
 ///|
+/// Run the WebSocket protocol over an already upgraded byte `socket` (after
+/// the HTTP handshake) and return the connection. A background reader is
+/// spawned in `group` and runs until the connection closes; it answers pings,
+/// completes the close handshake, enforces `options` and buffers received
+/// messages for `recv` (at most about `max_message_size` bytes; beyond that it
+/// stops reading, which pushes back on the peer through TCP). Keepalive and
+/// idle timers also run in `group`.
+///
+/// - `role`: `Server` (default) requires masked frames from the peer and sends
+///   unmasked ones; `Client` does the opposite with keys from the secure
+///   random source of `options`.
+/// - `protocol`: the subprotocol negotiated by the handshake, reported by
+///   `WebSocketConn::protocol`.
+/// - `deflate`: the permessage-deflate parameters negotiated by the
+///   handshake (RFC 7692); data messages are then compressed and compressed
+///   messages accepted.
+///
+/// Sends wait for the transport to accept the frame (backpressure) and are
+/// serialized with each other and with the reader's control frames, so any
+/// number of tasks may send at once. `recv` returns `Success(None)`
+/// after a 1000/1001/1005 close or a local close, and
+/// `Failure(CloseError(code~, reason~))` for any other code, for a protocol
+/// violation (1002, 1007, 1009, sent to the peer too) and for a transport that
+/// ends without a Close frame (1006). `send_close` waits up to
+/// `close_timeout` for the peer's Close before closing the transport.
+pub fn WebSocketConn::from_socket(
+  socket : Socket,
+  group : @async.TaskGroup,
+  role~ : WebSocketRole = Server,
+  options~ : WebSocketOptions = WebSocketOptions::new(),
+  protocol? : String,
+  deflate? : WebSocketDeflate,
+) -> WebSocketConn {
+  ws_start_engine(socket, Some(group), role, options, protocol, deflate)
+}
+
+///|
 /// Run the WebSocket protocol over an already upgraded byte `socket` (see
-/// `WebSocketConn::from_socket` for `role` and `options`), pass the
+/// `WebSocketConn::from_socket` for `role`, `options` and `deflate`), pass the
 /// connection to `f`, and always close it on return, error, or cancellation.
 /// When `f` returns with the connection still open, the close handshake runs
 /// first (Close 1000, bounded by `close_timeout`).
@@ -639,11 +850,18 @@ pub async fn[A] WebSocketConn::with_socket(
   f : async (WebSocketConn) -> @Concurrent.Outcome[A, SocketError],
   role~ : WebSocketRole = Server,
   options~ : WebSocketOptions = WebSocketOptions::new(),
+  deflate? : WebSocketDeflate,
 ) -> @Concurrent.Outcome[A, SocketError] noraise {
   let result : Ref[@Concurrent.Outcome[A, SocketError]?] = { val: None, }
   let ran = @async.handle_cancellation(() => {
     @async.with_task_group(group => {
-      let conn = WebSocketConn::from_socket(socket, group, role~, options~)
+      let conn = WebSocketConn::from_socket(
+        socket,
+        group,
+        role~,
+        options~,
+        deflate?,
+      )
       defer conn.close()
       result.val = Some(f(conn))
       if !conn.is_closed() {

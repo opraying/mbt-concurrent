@@ -85,7 +85,8 @@ pub impl Show for WebSocketProtocolError with fn output(self, logger) {
 
 ///|
 /// One RFC 6455 frame. `rsv` holds the three reserved bits (RSV1..RSV3 as
-/// 0b100..0b001); no extension is negotiated, so peers must send 0.
+/// 0b100..0b001); only RSV1 is ever set, on the first frame of a message
+/// compressed with permessage-deflate (RFC 7692).
 #derive(Eq, @debug.Debug)
 pub(all) struct WebSocketFrame {
   fin : Bool
@@ -312,7 +313,14 @@ pub struct WebSocketDecoder {
   /// Text or Binary while a data message is being assembled.
   priv mut msg_opcode : WebSocketOpcode?
   priv msg_chunks : Array[Bytes]
+  /// Bytes of the message assembled so far (inflated when compressed).
   priv mut msg_len : Int64
+  /// Payload bytes of the message read from the wire so far.
+  priv mut wire_len : Int64
+  /// The message being assembled was sent compressed (RSV1).
+  priv mut msg_compressed : Bool
+  /// Present when permessage-deflate was negotiated.
+  priv inflater : WsInflater?
   priv utf8 : Utf8Validator
   priv mut failure : WebSocketProtocolError?
   priv mut closed : Bool
@@ -321,10 +329,17 @@ pub struct WebSocketDecoder {
 ///|
 /// A decoder for the frames an endpoint of `role` receives. Limits default
 /// to 16 MiB; `None` lifts one. A negative limit is treated as 0.
+///
+/// With `permessage_deflate` (the parameters negotiated by the handshake,
+/// RFC 7692) a data message may set RSV1 on its first frame: its payload is
+/// inflated as it arrives, `max_message_size` bounds the inflated size
+/// (a decompression bomb fails with 1009 after at most one 16 KiB step past
+/// the limit) and invalid compressed data fails with 1007.
 pub fn WebSocketDecoder::new(
   role~ : WebSocketRole,
   max_frame_size~ : Int32? = Some(WS_DEFAULT_MAX_FRAME_SIZE),
   max_message_size~ : Int32? = Some(WS_DEFAULT_MAX_MESSAGE_SIZE),
+  permessage_deflate? : WebSocketDeflate,
 ) -> WebSocketDecoder {
   {
     role,
@@ -337,6 +352,12 @@ pub fn WebSocketDecoder::new(
     msg_opcode: None,
     msg_chunks: [],
     msg_len: 0L,
+    wire_len: 0L,
+    msg_compressed: false,
+    inflater: match permessage_deflate {
+      Some(p) => Some(WsInflater::for_role(p, role))
+      None => None
+    },
     utf8: Utf8Validator::new(),
     failure: None,
     closed: false,
@@ -466,12 +487,20 @@ fn WebSocketDecoder::read_header(
   let b0 = self.buf[self.start].to_int()
   let b1 = self.buf[self.start + 1].to_int()
   let fin = (b0 & 0x80) != 0
-  if (b0 & 0x70) != 0 {
-    self.violation(1002, "reserved bits set without a negotiated extension")
-  }
+  let rsv = (b0 >> 4) & 7
   let opcode = match WebSocketOpcode::from_int(b0 & 0x0F) {
     Some(op) => op
     None => self.violation(1002, "reserved opcode \{b0 & 0x0F}")
+  }
+  if rsv != 0 {
+    // RFC 7692 6.1: only RSV1, only with the extension, only on the first
+    // frame of a data message.
+    if rsv != 4 || self.inflater is None {
+      self.violation(1002, "reserved bits set without a negotiated extension")
+    }
+    if !(opcode is (Text | Binary)) {
+      self.violation(1002, "RSV1 set on a control or continuation frame")
+    }
   }
   let masked = (b1 & 0x80) != 0
   let len7 = b1 & 0x7F
@@ -519,14 +548,16 @@ fn WebSocketDecoder::read_header(
   if opcode is (Text | Binary) {
     self.msg_opcode = Some(opcode)
     self.msg_len = 0L
+    self.wire_len = 0L
+    self.msg_compressed = rsv == 4
     self.utf8.reset()
   }
   if !opcode.is_control() &&
     self.max_message_size is Some(limit) &&
-    self.msg_len + len > limit {
+    self.wire_len + len > limit {
     self.violation(
       1009,
-      "message of at least \{self.msg_len + len} bytes exceeds max_message_size \{limit}",
+      "message of at least \{self.wire_len + len} bytes exceeds max_message_size \{limit}",
     )
   }
   let mask_key = if masked {
@@ -582,11 +613,12 @@ fn WebSocketDecoder::consume_data(
   }
   if n > 0 {
     let chunk = self.take_payload(frame, n)
-    if self.msg_opcode is Some(Text) && !self.utf8.feed(chunk[:]) {
-      self.violation(1007, "text message is not valid UTF-8")
+    self.wire_len = self.wire_len + n.to_int64()
+    if self.msg_compressed {
+      self.inflate(chunk[:])
+    } else {
+      self.accept_plain(chunk)
     }
-    self.msg_chunks.push(chunk)
-    self.msg_len = self.msg_len + n.to_int64()
   }
   if frame.remaining > 0L {
     return None
@@ -594,6 +626,14 @@ fn WebSocketDecoder::consume_data(
   self.frame = None
   if !frame.fin {
     return None
+  }
+  if self.msg_compressed {
+    // RFC 7692 7.2.2: append the sync-flush tail before the last inflate.
+    self.inflate(b"\x00\x00\xff\xff")
+    if self.inflater is Some(inf) {
+      inf.end_message()
+    }
+    self.msg_compressed = false
   }
   let payload = ws_concat_bytes(self.msg_chunks, self.msg_len.to_int())
   self.msg_chunks.clear()
@@ -611,6 +651,61 @@ fn WebSocketDecoder::consume_data(
       Some(Message(Text(text)))
     }
     _ => Some(Message(Binary(payload)))
+  }
+}
+
+///|
+/// Add an uncompressed payload chunk to the message being assembled.
+fn WebSocketDecoder::accept_plain(
+  self : WebSocketDecoder,
+  chunk : Bytes,
+) -> Unit raise WebSocketProtocolError {
+  if self.msg_opcode is Some(Text) && !self.utf8.feed(chunk[:]) {
+    self.violation(1007, "text message is not valid UTF-8")
+  }
+  self.msg_chunks.push(chunk)
+  self.msg_len = self.msg_len + chunk.length().to_int64()
+}
+
+///|
+/// Inflate compressed payload bytes of the current message (RFC 7692),
+/// enforcing `max_message_size` on the inflated output after every 16 KiB
+/// step, so a decompression bomb is stopped early.
+fn WebSocketDecoder::inflate(
+  self : WebSocketDecoder,
+  input : BytesView,
+) -> Unit raise WebSocketProtocolError {
+  guard self.inflater is Some(inf) else { return }
+  // After a final block the rest of the message (at least the appended
+  // tail) is not part of the stream.
+  if inf.finished {
+    return
+  }
+  let mut rest = input
+  for ;; {
+    let r = inf.decoder.step(rest, inf.buf.mut_view()) catch {
+      _ => self.violation(1007, "invalid permessage-deflate data")
+    }
+    if r.produced > 0 {
+      let total = self.msg_len + r.produced.to_int64()
+      if self.max_message_size is Some(limit) && total > limit {
+        self.violation(
+          1009,
+          "inflated message of at least \{total} bytes exceeds max_message_size \{limit}",
+        )
+      }
+      let out = Bytes::from_array(inf.buf[:r.produced])
+      self.accept_plain(out)
+    }
+    rest = rest[r.consumed:]
+    match r.status {
+      Done => {
+        inf.finished = true
+        return
+      }
+      NeedMoreInput => if rest.length() == 0 || r.consumed == 0 { return }
+      NeedMoreOutput => ()
+    }
   }
 }
 

@@ -220,7 +220,10 @@ async test "Net/deep live WebSocket: max_message_size admits the limit and close
     },
     url => {
       let conn = deep_ok(
-        @Net.WebSocketConn::connect(url, max_message_size=Some(8)),
+        @Net.WebSocketConn::connect(
+          url,
+          options=@Net.WebSocketOptions::new(max_message_size=Some(8)),
+        ),
       )
       defer conn.close()
       assert_eq(deep_ok(conn.recv()), Some(Binary(b"12345678")))
@@ -239,7 +242,10 @@ async test "Net/deep live WebSocket: max_message_size admits the limit and close
     },
     url => {
       let conn = deep_ok(
-        @Net.WebSocketConn::connect(url, max_message_size=Some(64)),
+        @Net.WebSocketConn::connect(
+          url,
+          options=@Net.WebSocketOptions::new(max_message_size=Some(64)),
+        ),
       )
       defer conn.close()
       assert_eq(deep_ok(conn.recv()), Some(Text("héllo wörld")))
@@ -609,7 +615,9 @@ async test "Net/deep live WebSocket: with_connect keepalive closes a peer that s
     url => {
       let out = @Net.WebSocketConn::with_connect(
         url,
-        keepalive_interval=@Concurrent.Duration::millis(100L),
+        options=@Net.WebSocketOptions::new(
+          keepalive_interval=Some(@Concurrent.Duration::millis(100L)),
+        ),
         conn => {
           // Without keepalive this recv would wait forever.
           ignore(conn.recv())

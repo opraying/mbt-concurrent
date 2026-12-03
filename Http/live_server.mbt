@@ -593,6 +593,7 @@ async fn live_websocket_upgrade(
     request.headers.to_array(),
     protocols=cfg.protocols,
     check_origin?=cfg.check_origin,
+    permessage_deflate=cfg.options.permessage_deflate,
   ) catch {
     @Net.WebSocketHandshakeError(status~, reason~, headers~) =>
       return refuse(status, reason, headers)
@@ -632,6 +633,7 @@ async fn live_websocket_upgrade(
     role=Server,
     options=cfg.options,
     protocol?=handshake.protocol,
+    deflate?=handshake.deflate,
   )
   state.val = Upgraded(ws)
   on_websocket(ws)

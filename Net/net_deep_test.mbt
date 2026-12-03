@@ -590,7 +590,7 @@ async test "Net/deep WebSocketConn::connect rejects malformed URLs on every targ
   }
   let neg = @Net.WebSocketConn::connect(
     "ws://127.0.0.1:1/",
-    max_message_size=Some(-1),
+    options=@Net.WebSocketOptions::new(max_message_size=Some(-1)),
   )
   assert_true(neg is Failure(OpenError(_)))
 }

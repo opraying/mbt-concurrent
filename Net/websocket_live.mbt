@@ -1,326 +1,118 @@
-/// - **Overlay**: raii-async — Native and Wasm live RFC 6455 WebSocket client backed by moonbitlang/core/async/websocket.
+/// - **Overlay**: raii-async — Native and Wasm HTTP CONNECT proxy tunnel (plain or TLS) for the WebSocket client, over moonbitlang/core/async/socket and tls.
 
 ///|
-fn ws_close_code_to_int(code : @websocket.CloseCode) -> Int32 {
-  match code {
-    Normal => 1000
-    GoingAway => 1001
-    ProtocolError => 1002
-    UnsupportedData => 1003
-    Abnormal => 1006
-    InvalidFramePayload => 1007
-    PolicyViolation => 1008
-    MessageTooBig => 1009
-    MissingExtension => 1010
-    InternalError => 1011
-    Other(c) => c.to_int()
+/// The `CONNECT` request for a tunnel to `url`.
+fn ws_connect_request(url : WebSocketUrl, proxy : WsProxy) -> Bytes {
+  let host = if url.host.contains(":") { "[\{url.host}]" } else { url.host }
+  let target = "\{host}:\{url.port}"
+  let sb = StringBuilder()
+  sb.write_string("CONNECT \{target} HTTP/1.1\r\nHost: \{target}\r\n")
+  if proxy.authorization is Some(a) {
+    sb.write_string("Proxy-Authorization: \{a}\r\n")
+  }
+  sb.write_string("\r\n")
+  @utf8.encode(sb.to_string())
+}
+
+///|
+/// Check the proxy's answer to `CONNECT`: a 2xx status with nothing after
+/// the head (the tunnel is silent until the client speaks).
+fn ws_check_connect_response(
+  status : Int32,
+  extra : Int32,
+) -> Unit raise SocketError {
+  if status < 200 || status > 299 {
+    raise OpenError("proxy refused the CONNECT tunnel with status \{status}")
+  }
+  if extra > 0 {
+    raise OpenError("proxy sent data before the tunnel was used")
   }
 }
 
 ///|
-fn ws_close_code_from_int(code : Int32) -> @websocket.CloseCode {
-  match code {
-    1000 => Normal
-    1001 => GoingAway
-    1002 => ProtocolError
-    1003 => UnsupportedData
-    1006 => Abnormal
-    1007 => InvalidFramePayload
-    1008 => PolicyViolation
-    1009 => MessageTooBig
-    1010 => MissingExtension
-    1011 => InternalError
-    c => Other(c.to_uint16())
-  }
-}
-
-///|
-/// Outcome of one serialized `recv` step on a live connection.
-priv enum WsRecvStep {
-  Got(WebSocketMessage)
-  ClosedLocally
-  TooBig(Int32)
-}
-
-///|
-/// Concatenate chunks read from one WebSocket message into a single `Bytes`.
-fn ws_concat_chunks(chunks : Array[Bytes], total : Int32) -> Bytes {
-  let buf = FixedArray::make(total, b'\x00')
-  let mut off = 0
-  for chunk in chunks {
-    buf.blit_from_bytes(off, chunk, 0, chunk.length())
-    off = off + chunk.length()
-  }
-  Bytes::from_array(buf[:])
-}
-
-///|
-/// Split a normalized `ws(s)://host[:port]/path` URL into the HTTP origin
-/// (`http(s)://host[:port]`) and the request path (`/` when absent).
-fn ws_split_url(url : String) -> (String, String) {
-  let sep = url.find("://").unwrap_or(0)
-  let scheme = if url[:sep] == "wss" { "https" } else { "http" }
-  let rest = url[sep + 3:]
-  match rest.find("/") {
-    Some(i) => ("\{scheme}://\{rest[:i]}", rest[i:].to_owned())
-    None => ("\{scheme}://\{rest}", "/")
-  }
-}
-
-///|
-async fn ws_connect(
-  url : String,
-  headers : ArrayView[(String, String)],
-  scope : @Async.AsyncScope?,
-  max_message_size : Int32?,
-  trust : TlsTrust?,
-) -> @Concurrent.Outcome[WebSocketConn, SocketError] noraise {
-  let hdr_map : Map[@http.CaseInsensitiveString, String] = Map([])
-  for kv in headers {
-    let (k, v) = kv
-    hdr_map[@http.CaseInsensitiveString(k)] = v
+/// Connect to the proxy, open a `CONNECT` tunnel to `url`'s host, and layer
+/// TLS on it for `wss://`.
+async fn ws_proxy_transport(
+  url : WebSocketUrl,
+  trust : TlsTrust,
+  proxy : WsProxy,
+) -> @Concurrent.Outcome[Socket, SocketError] noraise {
+  let addr_str = if proxy.host.contains(":") {
+    "[\{proxy.host}]:\{proxy.port}"
+  } else {
+    "\{proxy.host}:\{proxy.port}"
   }
   let connected = @async.handle_cancellation(() => {
-    match trust {
-      None => @websocket.Conn::connect(url, headers=hdr_map)
-      Some(t) => {
-        // `url` is already normalized to `ws://` / `wss://` with a host.
-        let (http_origin, path) = ws_split_url(url)
-        let core_trust : @tls.TrustedRoot = match t {
-          SystemRoot => SystemRoot
-          NoVerification => NoVerification
-          CustomPemFile(file) => CustomPemFile(file)
+    let parsed : @socket.Addr? = try @socket.Addr::parse(addr_str) catch {
+      _ => None
+    } noraise {
+      a => Some(a)
+    }
+    match parsed {
+      Some(addr) => @socket.Tcp::connect(addr)
+      None =>
+        @socket.Tcp::connect_to_host(proxy.host, port=proxy.port.to_uint16())
+    }
+  }) catch {
+    err =>
+      return Failure(OpenError("proxy \{addr_str}: \{@debug.to_string(err)}"))
+  }
+  guard connected is Some(tcp) else {
+    return Interrupted(UserRequested("WebSocketConn::connect cancelled"))
+  }
+  let tunnel = @async.handle_cancellation(() => {
+    tcp.write(ws_connect_request(url, proxy)[:])
+    let buf = Buffer(capacity=256)
+    for ;; {
+      guard tcp.read() is Some(chunk) else {
+        raise OpenError("proxy closed the connection during CONNECT")
+      }
+      buf.write_bytes(chunk)
+      let bytes = buf.to_bytes()
+      match WebSocketClientHandshake::parse_response_head(bytes[:]) {
+        None => continue
+        Some((status, _, consumed)) => {
+          ws_check_connect_response(status, bytes.length() - consumed)
+          break
         }
-        let http_conn = @http.ClientConnection(http_origin, trust=core_trust)
-        @websocket.Conn::from_http_client(
-          http_conn,
-          path,
-          extra_headers=hdr_map,
-        )
       }
     }
   }) catch {
-    @websocket.WebSocketError::InvalidHandshake(msg) =>
-      return Failure(UpgradeError(msg))
-    @websocket.WebSocketError::HandshakeRejected(msg, _resp) =>
-      return Failure(UpgradeError(msg))
-    @websocket.WebSocketError::ConnectionClosed(code, reason) =>
+    SocketError::_ as e => {
+      tcp.close()
+      return Failure(e)
+    }
+    err => {
+      tcp.close()
       return Failure(
-        CloseError(code=ws_close_code_to_int(code), reason=reason.unwrap_or("")),
+        OpenError("proxy CONNECT failed: \{@debug.to_string(err)}"),
       )
-    @websocket.WebSocketError::ProtocolError(msg) =>
-      return Failure(UpgradeError(msg))
-    err => return Failure(OpenError(@debug.to_string(err)))
+    }
   }
-  guard connected is Some(raw) else {
+  if tunnel is None {
+    tcp.close()
     return Interrupted(UserRequested("WebSocketConn::connect cancelled"))
   }
-  let closed : Ref[Bool] = { val: false, }
-  // Completed by close_fn so that pings waiting for a pong wake up on close.
-  let closed_signal : @Async.Deferred[Unit, SocketError] = @Async.Deferred::new()
-  // The upstream connection aborts the process if two messages are started at
-  // once or a new message is received while another is half-read, so sends
-  // and receives are each serialized here.
-  let send_lock = @async.Mutex()
-  let recv_lock = @async.Mutex()
-  let pending_pings : Map[Bytes, Unit] = Map([])
-  let close_fn = () => {
-    if !closed.val {
-      closed.val = true
-      raw.close()
-      ignore(closed_signal.succeed(()))
+  let remote = from_core_addr(tcp.addr())
+  if !url.secure {
+    return Success(wrap_tcp_socket(tcp, remote))
+  }
+  let core_trust : @tls.TrustedRoot = match trust {
+    SystemRoot => SystemRoot
+    NoVerification => NoVerification
+    CustomPemFile(path) => CustomPemFile(path)
+  }
+  let upgraded = @async.handle_cancellation(() => {
+    @tls.Tls::client(tcp, host=url.host, trust=core_trust)
+  }) catch {
+    err => {
+      tcp.close()
+      return Failure(UpgradeError(@debug.to_string(err)))
     }
   }
-  // Runs one write under the send lock. A failure or a cancellation in the middle
-  // of a write leaves a partial frame on the wire, so the connection is closed.
-  async fn locked_write(
-    what : String,
-    write : async () -> Unit,
-  ) -> @Concurrent.Outcome[Unit, SocketError] noraise {
-    if closed.val {
-      return Failure(WriteError("websocket is closed"))
-    }
-    let writing : Ref[Bool] = { val: false, }
-    let res = @async.handle_cancellation(() => {
-      send_lock.acquire()
-      defer send_lock.release()
-      if closed.val {
-        return false
-      }
-      writing.val = true
-      write()
-      true
-    }) catch {
-      err => {
-        close_fn()
-        return Failure(WriteError(@debug.to_string(err)))
-      }
-    }
-    match res {
-      Some(true) => Success(())
-      Some(false) => Failure(WriteError("websocket is closed"))
-      None => {
-        if writing.val {
-          close_fn()
-        }
-        Interrupted(UserRequested("WebSocketConn::\{what} cancelled"))
-      }
-    }
+  guard upgraded is Some(tls) else {
+    tcp.close()
+    return Interrupted(UserRequested("WebSocketConn::connect cancelled"))
   }
-
-  let conn = make_ws_conn(
-    send_text=text => locked_write("send_text", () => raw.send_text(text)),
-    send_bytes=bytes => locked_write("send_bytes", () => raw.send_binary(bytes)),
-    ping=payload => {
-      if closed.val {
-        return Failure(WriteError("websocket is closed"))
-      }
-      let key = payload.to_owned()
-      if pending_pings.contains(key) {
-        return Failure(
-          WriteError(
-            "a ping with the same payload is already waiting for its pong",
-          ),
-        )
-      }
-      pending_pings[key] = ()
-      defer pending_pings.remove(key)
-      let res = @async.handle_cancellation(() => {
-        @Async.race_first(
-          [
-            async fn() -> @Concurrent.Outcome[Unit, SocketError] {
-              raw.ping(msg=payload) catch {
-                err => {
-                  close_fn()
-                  return Failure(WriteError(@debug.to_string(err)))
-                }
-              }
-              Success(())
-            },
-            async fn() -> @Concurrent.Outcome[Unit, SocketError] {
-              ignore(closed_signal.wait())
-              Failure(WriteError("websocket closed before the pong arrived"))
-            },
-          ][:],
-        )
-      }) catch {
-        err => return Failure(WriteError(@debug.to_string(err)))
-      }
-      match res {
-        Some(out) => out
-        None => {
-          close_fn()
-          Interrupted(UserRequested("WebSocketConn::ping cancelled"))
-        }
-      }
-    },
-    recv=() => {
-      if closed.val {
-        return Success(None)
-      }
-      let res = @async.handle_cancellation(() => {
-        recv_lock.acquire()
-        defer recv_lock.release()
-        if closed.val {
-          return ClosedLocally
-        }
-        let msg = raw.recv()
-        match max_message_size {
-          None =>
-            match msg.kind {
-              Text => Got(Text(msg.text.read_all()))
-              Binary => Got(Binary(msg.read_all()))
-            }
-          Some(limit) => {
-            let chunks : Array[Bytes] = []
-            let mut total = 0
-            while msg.read() is Some(chunk) {
-              total = total + chunk.length()
-              if total > limit {
-                return TooBig(total)
-              }
-              chunks.push(chunk)
-            }
-            let payload = ws_concat_chunks(chunks, total)
-            match msg.kind {
-              // The upstream reader already validated the text frames as UTF-8.
-              Text => Got(Text(@utf8.decode(payload)))
-              Binary => Got(Binary(payload))
-            }
-          }
-        }
-      }) catch {
-        @websocket.WebSocketError::ConnectionClosed(Normal, _)
-        | @websocket.WebSocketError::ConnectionClosed(GoingAway, _) => {
-          close_fn()
-          return Success(None)
-        }
-        @websocket.WebSocketError::ConnectionClosed(code, reason) => {
-          let was_closed = closed.val
-          close_fn()
-          return if was_closed {
-            Success(None)
-          } else {
-            Failure(
-              CloseError(
-                code=ws_close_code_to_int(code),
-                reason=reason.unwrap_or(""),
-              ),
-            )
-          }
-        }
-        err => {
-          let was_closed = closed.val
-          close_fn()
-          return if was_closed {
-            Success(None)
-          } else {
-            Failure(ReadError(@debug.to_string(err)))
-          }
-        }
-      }
-      match res {
-        Some(Got(m)) => Success(Some(m))
-        Some(ClosedLocally) => Success(None)
-        Some(TooBig(seen)) => {
-          let limit = max_message_size.unwrap_or(0)
-          let _ = @async.protect_from_cancel(() => {
-            @async.with_timeout_opt(2000, () => {
-              raw.send_close(code=MessageTooBig, reason="message too big")
-            })
-          }) catch {
-            _ => None
-          }
-          close_fn()
-          Failure(
-            CloseError(
-              code=1009,
-              reason="message exceeds max_message_size \{limit} (received at least \{seen} bytes)",
-            ),
-          )
-        }
-        None => {
-          close_fn()
-          Interrupted(UserRequested("WebSocketConn::recv cancelled"))
-        }
-      }
-    },
-    close=close_fn,
-    is_closed=() => closed.val,
-    send_close=(code, reason) => {
-      let reason_opt = if reason.is_empty() { None } else { Some(reason) }
-      let out = locked_write("send_close", () => {
-        raw.send_close(code=ws_close_code_from_int(code), reason?=reason_opt)
-      })
-      close_fn()
-      out
-    },
-  )
-  if scope is Some(s) {
-    let _ = s.add_finalizer_or_run("Net.WebSocketConn(\{url})", _status => {
-      conn.close()
-      Ok(())
-    })
-  }
-  Success(conn)
+  Success(wrap_tls_socket(tls, tcp, remote))
 }

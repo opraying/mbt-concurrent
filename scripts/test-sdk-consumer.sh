@@ -245,7 +245,15 @@ async fn main {
     ) ==
     "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" &&
     @Net.WebSocketFrame::new(Text, b"hi").encode() == b"\x81\x02hi"
+  let ws_client_ok = @Net.WebSocketDeflate::negotiate("permessage-deflate") is
+    Some(_) &&
+    (try {
+      @Net.WebSocketUrl::parse("wss://sdk.example/chat").port == 443
+    } catch {
+      _ => false
+    })
   let net_ok = ws_codec_ok &&
+    ws_client_ok &&
     sock_a.write_string("ok").is_success() &&
     sock_a.end().is_success() &&
     sock_b.read_string() == @Concurrent.Outcome::Success(Some("ok"))
