@@ -439,8 +439,14 @@ pub fn Signature::sign(
       }
       let signed = match algorithm {
         RsaPss(hash~, salt_length~, ..) =>
-          rsa_pss_sign(key, hash, self.random.next_bytes(salt_length), data)
-        RsaPkcs1v15(hash~, ..) => rsa_pkcs1_sign(key, hash, data)
+          rsa_pss_sign(
+            key,
+            hash,
+            self.random.next_bytes(salt_length),
+            data,
+            self.random,
+          )
+        RsaPkcs1v15(hash~, ..) => rsa_pkcs1_sign(key, hash, data, self.random)
         _ => None
       }
       match signed {

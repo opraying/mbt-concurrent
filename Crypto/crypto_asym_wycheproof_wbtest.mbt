@@ -100,7 +100,12 @@ fn wb_oaep(name : String, hash : DigestAlgorithm, data : String) -> Unit raise {
       continue
     }
     total += 1
-    let got = rsa_oaep_decrypt(key.unwrap(), hash, wb_hex(t[3]))
+    let got = rsa_oaep_decrypt(
+      key.unwrap(),
+      hash,
+      wb_hex(t[3]),
+      SecureRandom::deterministic(seed=total.to_uint64()),
+    )
     let ok = match t[4] {
       "valid" => got == Some(wb_hex(t[2]))
       _ => got is None

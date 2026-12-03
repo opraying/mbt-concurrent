@@ -549,7 +549,7 @@ pub impl PasswordInput for String
 pub impl PasswordInput for @Config.Redacted[String]
 
 pub trait UnwrapKey {
-  fn unwrap_secret(Self, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]
+  fn unwrap_secret(Self, KeyWrap, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]
 }
 
 pub trait WrapKey {

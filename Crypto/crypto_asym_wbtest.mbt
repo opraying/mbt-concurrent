@@ -108,11 +108,11 @@ test "rsa generate sign verify oaep" {
   let random = SecureRandom::deterministic(seed=3UL)
   let key = rsa_generate(1024, random)
   assert_eq(key.public.bits, 1024)
-  let sig = rsa_pkcs1_sign(key, Sha256, b"msg").unwrap()
+  let sig = rsa_pkcs1_sign(key, Sha256, b"msg", random).unwrap()
   assert_true(rsa_pkcs1_verify(key.public, Sha256, sig, b"msg"))
   assert_false(rsa_pkcs1_verify(key.public, Sha256, sig, b"msh"))
   let salt = random.next_bytes(32)
-  let pss = rsa_pss_sign(key, Sha256, salt, b"msg").unwrap()
+  let pss = rsa_pss_sign(key, Sha256, salt, b"msg", random).unwrap()
   assert_true(rsa_pss_verify(key.public, Sha256, 32, pss, b"msg"))
   assert_false(rsa_pss_verify(key.public, Sha256, 31, pss, b"msg"))
   let ct = rsa_oaep_encrypt(
@@ -121,5 +121,48 @@ test "rsa generate sign verify oaep" {
     b"secret",
     random.next_bytes(32),
   ).unwrap()
-  assert_eq(rsa_oaep_decrypt(key, Sha256, ct), Some(b"secret"))
+  assert_eq(rsa_oaep_decrypt(key, Sha256, ct, random), Some(b"secret"))
+}
+
+///|
+test "rsa private operations are blinded with a fresh secret factor" {
+  let random = SecureRandom::deterministic(seed=5UL)
+  let key = rsa_generate(1024, random)
+  let pub_ = key.public
+  let mont = pub_.mont
+  let (blind, unblind) = key.blinding(b"input", random)
+  // blind = r^e and unblind = r^-1, so blind * unblind^e = 1 (mod n)
+  let check = mont.mul(blind, mont.pow_public(unblind, pub_.e))
+  assert_eq(limbs_eq(check, mont.one), 1U)
+  // a new draw of the service random, or another input, gives another factor
+  let (_, unblind2) = key.blinding(b"input", random)
+  let (_, unblind3) = key.blinding(
+    b"other",
+    SecureRandom::deterministic(seed=5UL),
+  )
+  assert_eq(limbs_eq(unblind, unblind2), 0U)
+  assert_eq(limbs_eq(unblind, unblind3), 0U)
+  // the factor is keyed by the private exponent: the same random and input
+  // under another key give an unrelated factor
+  let other = rsa_generate(1024, SecureRandom::deterministic(seed=6UL))
+  let (_, u_same) = key.blinding(b"x", SecureRandom::deterministic(seed=9UL))
+  let (_, u_other) = other.blinding(b"x", SecureRandom::deterministic(seed=9UL))
+  assert_false(
+    limbs_to_be(u_same, pub_.size()) == limbs_to_be(u_other, pub_.size()),
+  )
+  // blinded results equal the plain CRT result for many inputs and draws
+  for i in 0..<16 {
+    let c = random.next_bytes(pub_.size())
+    let cl = limbs_from_be(c, mont.k)
+    if limbs_lt(cl, mont.n) == 0U {
+      continue
+    }
+    let plain = limbs_to_be(key.crt(cl), pub_.size())
+    assert_eq(
+      key.apply(c, SecureRandom::deterministic(seed=i.to_uint64())),
+      Some(plain),
+    )
+  }
+  // inputs not below n are still rejected
+  assert_eq(key.apply(pub_.n, random), None)
 }
