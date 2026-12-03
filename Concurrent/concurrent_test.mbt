@@ -190,8 +190,8 @@ test "Pool with_resource and RcMap idle TTL eviction" {
 }
 
 ///|
-test "Concurrent SDK version is 0.5.0 and Duration/Cause helpers work" {
-  assert_eq(@Concurrent.version(), "0.5.0")
+test "Concurrent SDK version is 0.6.0 and Duration/Cause helpers work" {
+  assert_eq(@Concurrent.version(), "0.6.0")
   let d1 = @Concurrent.Duration::millis(2500L)
   let d2 = @Concurrent.Duration::seconds(1L)
   assert_eq(d1.abs_diff(d2), @Concurrent.Duration::millis(1500L))

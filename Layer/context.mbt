@@ -310,6 +310,55 @@ pub fn[T] Context::get_reference_unsafe(
 }
 
 ///|
+/// Error raised when a required service is missing from a `Context`
+/// (Effect `Context.ServiceNotFoundError` parity).
+#derive(Eq, @debug.Debug)
+pub(all) suberror ServiceNotFoundError {
+  ServiceNotFoundError(key~ : String)
+}
+
+///|
+/// Return the diagnostic key of the missing service.
+pub fn ServiceNotFoundError::key(self : ServiceNotFoundError) -> String {
+  let ServiceNotFoundError(key~) = self
+  key
+}
+
+///|
+pub impl Show for ServiceNotFoundError with fn output(self, logger) {
+  let ServiceNotFoundError(key~) = self
+  if key == "" {
+    logger.write_string("Service not found")
+  } else {
+    logger.write_string("Service not found: ")
+    logger.write_string(key)
+  }
+}
+
+///|
+pub extend ServiceNotFoundError with Show::{output, to_string}
+
+///|
+/// Return `true` when `err` is a `ServiceNotFoundError`
+/// (Effect `Context.isServiceNotFoundError` parity).
+pub fn Context::is_service_not_found_error(err : Error) -> Bool {
+  err is ServiceNotFoundError(_)
+}
+
+///|
+/// Retrieve the typed service bound to `tag`, raising `ServiceNotFoundError` if absent
+/// (Effect `Context.getUnsafe` parity).
+pub fn[S] Context::get_unsafe(
+  self : Context,
+  tag : ServiceTag[S],
+) -> S raise ServiceNotFoundError {
+  match self.get(tag) {
+    Some(v) => v
+    None => raise ServiceNotFoundError(key=tag.name())
+  }
+}
+
+///|
 /// Memoize `make_default()` once and return an `@Async.EnvRef[T]` whose default value
 /// is that shared instance across all `@Async.Env` lookups
 /// (Effect `Context.shareDefaultValue` parity).

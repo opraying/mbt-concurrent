@@ -1102,7 +1102,11 @@ pub async fn RpcServer::write(
           let fiber = @Async.Fiber::fork(tg, async fn() {
             defer self.unregister_flight(client_id, key, seq)
             let out = if uninterruptible {
-              @async.protect_from_cancel(() => pipeline(ctx)) catch {
+              @async.protect_from_cancel(() => {
+                run_guarded_outcome("RpcServer::unary(\{env.tag})", () => {
+                  pipeline(ctx)
+                })
+              }) catch {
                 _ => Interrupted(UserRequested("unreachable"))
               }
             } else {
@@ -1318,7 +1322,11 @@ pub async fn RpcServer::write(
           let fiber = @Async.Fiber::fork(tg, async fn() {
             defer self.unregister_flight(client_id, key, seq)
             let out = if uninterruptible {
-              @async.protect_from_cancel(() => pipeline(ctx)) catch {
+              @async.protect_from_cancel(() => {
+                run_guarded_outcome("RpcServer::client_stream(\{env.tag})", () => {
+                  pipeline(ctx)
+                })
+              }) catch {
                 _ => Interrupted(UserRequested("unreachable"))
               }
             } else {

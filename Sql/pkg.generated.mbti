@@ -7,6 +7,7 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Persistence",
   "opraying/concurrent/Platform",
   "opraying/concurrent/Resilience",
   "opraying/concurrent/Schema",
@@ -209,6 +210,15 @@ pub struct Migrator {
 pub fn Migrator::make(dump_schema? : async (SqlClient, String, String) -> @Concurrent.Outcome[Unit, MigrationError] noraise) -> Self
 pub async fn Migrator::run(Self, SqlClient, loader~ : async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise, table? : String, schema_directory? : String) -> @Concurrent.Outcome[Array[(Int32, String)], MigrationError] noraise
 
+pub(all) struct PersistedQueueSql {
+}
+pub fn PersistedQueueSql::layer_migrations_sql(table_name? : String) -> @Layer.Layer[MigrationError]
+pub fn PersistedQueueSql::layer_storage_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[SqlError]
+pub fn PersistedQueueSql::layer_store_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[MigrationError]
+pub fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String) -> @Persistence.PersistedQueueFactory
+pub async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise
+pub fn PersistedQueueSql::migrations_sql(SqlClient, table_name? : String) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise
+
 #derive(Eq, @debug.Debug)
 pub(all) struct RecordedStatement {
   connection : Int32
@@ -296,7 +306,7 @@ pub fn SqlClient::dialect(Self) -> Dialect
 pub fn SqlClient::driver(Self) -> String
 pub fn SqlClient::in_transaction(Self) -> Bool
 pub fn[E] SqlClient::layer(Self) -> @Layer.Layer[E]
-pub fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, prepare_transaction_controls? : Bool) -> Self
+pub fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, is_transaction? : (SqlConnection) -> Bool, prepare_transaction_controls? : Bool) -> Self
 pub fn[A] SqlClient::on_dialect(Self, sqlite~ : () -> A, pg~ : () -> A, mysql~ : () -> A, mssql~ : () -> A, clickhouse~ : () -> A) -> A
 pub fn[A] SqlClient::on_dialect_or_else(Self, or_else~ : () -> A, sqlite? : () -> A, pg? : () -> A, mysql? : () -> A, mssql? : () -> A, clickhouse? : () -> A) -> A
 pub async fn SqlClient::reserve(Self, @Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise

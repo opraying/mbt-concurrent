@@ -1,6 +1,6 @@
 # Build, Test & Packaging Guide (`opraying/concurrent`)
 
-How to check, test, run examples, and package consumer SDKs for pure-MoonBit `opraying/concurrent` (`v0.5.0`, 30 packages, `native + wasm + js`).
+How to check, test, run examples, and package consumer SDKs for pure-MoonBit `opraying/concurrent` (`v0.6.0`, 30 packages, `native + wasm + js`).
 Invariants live in [`AGENTS.md`](AGENTS.md); Effect v4 parity matrix lives in [`API_PARITY.md`](API_PARITY.md).
 
 ## 1. Prerequisites

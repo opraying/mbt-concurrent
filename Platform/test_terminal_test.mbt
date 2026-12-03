@@ -49,3 +49,29 @@ async test "TestTerminal read_input delivers keys and returns unread input to th
   guard terminal.read_line() is Success(line) else { fail("line") }
   assert_eq(line, "x")
 }
+
+///|
+async test "TestTerminal open=true wakes a pending read_line, quit keys fail partial lines" {
+  let tt = @Platform.TestTerminal::make(open=true)
+  let term = tt.terminal()
+  let mut line_res : @Concurrent.Outcome[String, @Platform.QuitError] = Failure(
+    QuitError("unset"),
+  )
+  @async.with_task_group(tg => {
+    let task = tg.spawn(() => term.read_line())
+    @async.pause()
+    tt.input_text("Ada\n")
+    line_res = task.wait()
+  })
+  assert_eq(line_res, Success("Ada"))
+  // Escape fails read_line even after partial input
+  tt.input_text("partial")
+  tt.input_key("escape")
+  assert_true(term.read_line() is Failure(_))
+  // Ctrl+C ends reader and returns QuitError
+  tt.input_key("c", ctrl=true)
+  assert_true(term.read_line() is Failure(_))
+  // Closing open terminal causes empty read_line to return QuitError
+  tt.end_input()
+  assert_true(term.read_line() is Failure(_))
+}

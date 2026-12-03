@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (unreleased)
 
 ### Wave 5: Effect 4.2.0, scope accounting, Schema Model/VariantSchema, SqlModel on Model, 4.2.0 follow-ups
 
@@ -19,7 +19,7 @@ Reference moved from Effect 4.1.7 (snapshot 4641c9c7) to 4.2.0. API matrix: 282 
   - Platform: `TestTerminal` (Effect `testing/TestTerminal`): `make(columns?, rows?, open?)`, `terminal`, `layer`, `input_text`, `input_key`, `end_input`, `output`.
   - Encoding: `Tar::encode(omit_end_of_archive?)` leaves out the two closing zero blocks, so archives can be concatenated.
   - Mcp: `TOOL_ERROR_META_KEY` (`"website.effect/toolError"`, Effect `McpSchema.ToolErrorInfo`).
-  - n/a with reasons in the matrix: `Context.isServiceNotFoundError` (`Context::get` returns `Option`, nothing is thrown), PersistedQueue SQL storage (`makeStorageSql`, `migrationsSql`, `layerMigrationsSql`, `layerStorageSql`), `ai/TranscriptionModel` (LLM layer).
+  - n/a with reasons in the matrix: `ai/TranscriptionModel` (LLM layer). (`Context.isServiceNotFoundError` and the PersistedQueue SQL storage were first marked n/a here; the merged 0.6.0 port below implements them.)
 - **Behaviour changes and breaks** (to match 4.2.0):
   - Mcp: a failed tool result carries `_meta: {"website.effect/toolError": {"kind": ...}}` with `invalidInput`, `failure` (plus the payload's `_tag` as `tag`) or `internal`. `CallToolResult::to_json` and the wire projection now write `_meta` first, as Effect's schema does.
   - Mcp: a tool whose `success` schema is a string returns the raw string as its only text block, with no `outputSchema` and no `structuredContent` (it used to send the JSON-quoted string plus `structuredContent`).
@@ -55,6 +55,18 @@ Reference moved from Effect 4.1.7 (snapshot 4641c9c7) to 4.2.0. API matrix: 282 
   - `Transformation::date_time_utc_from_string` failures now read `Expected a valid UTC DateTime string, got "..."` (Effect's message).
 - **Sql: `SqlModel` on `@Schema.Model` (breaking):** `make_repository(client, model, id~, table_name~, soft_delete_column?)` and `make_resolvers(client, model, id~, table_name~, soft_delete_column?, batch_window_ms?)` take a `@Schema.Model` and its id `VariantField` (the id column is its key, its `select` schema encodes ids) instead of separate `model~` / `insert_schema~` / `update_schema~` / `id_schema~` / `id_column~` / `id_of~`. Inserts encode the `insert` variant (filling `date_time_insert` / generated-id defaults), updates the `update` variant, and rows decode as the class (`select`) schema. `Repository[A, I, U, Id]` is now `Repository[Id]` and `RepositoryResolvers[A, I, Id]` is `RepositoryResolvers[Id]`, over `@Schema.Record` values.
 - API matrix: `schema/Model` and `schema/VariantSchema` are mapped in `scripts/api-matrix.map.json` (100%; `isStruct` / `isField` n/a) and their "not implemented yet" entries left `scripts/api-matrix.map.d/scope.json`.
+
+- **Merged the parallel 0.6.0 port** (branch `agy-0.6.0`, also on Effect 4.2.0). Where both sides implemented the same 4.2.0 item, the wave-5 version above was kept: W3C baggage, `HttpMiddleware::rate_limit`, `HttpClient::retry_after_at_most`, `HttpApiClient::security_encode` / `HttpApiMiddleware::layer_client_security` and the cookie encoding, the HttpApi path-parameter check (an abort, as Effect asserts; the port's non-aborting `undeclared_path_params` / `validate_path_params` were not taken), `TestTerminal`, Rpc `on_invalid_request` / `span_attributes`, Mcp `max_sessions` and string tool results, and `Prompt::list(delimiter="")`. Its tests that covered behaviour the wave-5 tests did not were kept (`*/effect_420_test.mbt`). New from the port:
+  - Version 0.6.0: `moon.mod` and `@Concurrent.version()` (was 0.5.0).
+  - Layer: `ServiceNotFoundError` (`key()`), `Context::get_unsafe(tag)` raising it and `Context::is_service_not_found_error(err)` (Effect `Context.getUnsafe`, `ServiceNotFoundError`, `isServiceNotFoundError`).
+  - Sql: `PersistedQueueSql` (Effect `PersistedQueue.migrationsSql`, `layerMigrationsSql`, `makeStorageSql`, `layerStorageSql`, `makeStoreSql`, `layerStoreSql`): SQL-backed `@Persistence.PersistedQueueFactory` with its own migrations (PostgreSQL also gets `0003_widen_sequence`), so the schema can be migrated separately from worker startup. `Sql` now imports `Persistence`.
+  - Sql (source compatible): `SqlClient::make` takes `is_transaction? : (SqlConnection) -> Bool`; when the database ended a transaction by itself (SQLite `ON CONFLICT ROLLBACK`), later statements and savepoints fail with `"SqlClient: the transaction has already ended"` and no rollback is sent.
+  - Encoding: `Xml::elements_ns`, `Xml::attribute(element, namespace_uri, local_name)` and `Xml::resolve_qname` with `XmlNamespaces`, `XmlQName`, `XmlElement`, `XmlElementChild`; namespace bindings inherited from outside the collected subtree are kept.
+  - Mcp: legacy (`2024-11-05`, `2025-03-26`) tool input schemas keep `$defs`.
+  - Rpc (behaviour): an `uninterruptible` unary or client-streaming handler is also guarded against a raising middleware/handler (it becomes a `Defect` instead of escaping the fiber).
+  - Bug fixes from 4.2.0: `DateTime::end_of` across a forward time-zone transition clamps to the last instant before the gap instead of jumping into the next period; `OtlpTracer` does not export spans with `sampled=false` (they still propagate their trace context).
+  - Regression tests for `Ini::parse` section precedence, `SchemaBinary::to_codec` encode validation, `StepSchedule::min` with a completed child, and linear-time `Schema::is_email`.
+  - API matrix: `isServiceNotFoundError` and the PersistedQueue SQL functions are mapped (n/a 416 → 409). Tests after the merge: native 2,666, wasm 2,466, js 2,467.
 
 ### Wave 4: SqlPg layers and COPY, multiplexed GraphQL WebSocket client, generic HTTP upgrades, core parity audit
 

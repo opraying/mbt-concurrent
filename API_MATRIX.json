@@ -3374,8 +3374,8 @@
    {
     "effect": "getUnsafe",
     "status": "same",
-    "ours": "@Layer.Context::get",
-    "sig": "fn[S] Context::get(Self, ServiceTag[S]) -> S?"
+    "ours": "@Layer.Context::get_unsafe",
+    "sig": "fn[S] Context::get_unsafe(Self, ServiceTag[S]) -> S raise ServiceNotFoundError"
    },
    {
     "effect": "get",
@@ -3397,7 +3397,9 @@
    },
    {
     "effect": "isServiceNotFoundError",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Layer.Context::is_service_not_found_error",
+    "sig": "fn Context::is_service_not_found_error(Error) -> Bool"
    },
    {
     "effect": "getOption",
@@ -3443,8 +3445,8 @@
    "@Layer.ServiceTag::new"
   ],
   "count": {
-   "same": 19,
-   "n/a": 4
+   "same": 20,
+   "n/a": 3
   }
  },
  {
@@ -20354,7 +20356,8 @@
   "status": "mapped",
   "reason": "",
   "targets": [
-   "Persistence.PersistedQueue"
+   "Persistence.PersistedQueue",
+   "Sql.PersistedQueueSql"
   ],
   "items": [
    {
@@ -20403,27 +20406,39 @@
    },
    {
     "effect": "makeStoreSql",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::make_store_sql",
+    "sig": "async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise"
    },
    {
     "effect": "makeStorageSql",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::make_storage_sql",
+    "sig": "fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String) -> @Persistence.PersistedQueueFactory"
    },
    {
     "effect": "migrationsSql",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::migrations_sql",
+    "sig": "fn PersistedQueueSql::migrations_sql(SqlClient, table_name? : String) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise"
    },
    {
     "effect": "layerMigrationsSql",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::layer_migrations_sql",
+    "sig": "fn PersistedQueueSql::layer_migrations_sql(table_name? : String) -> @Layer.Layer[MigrationError]"
    },
    {
     "effect": "layerStorageSql",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::layer_storage_sql",
+    "sig": "fn PersistedQueueSql::layer_storage_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[SqlError]"
    },
    {
     "effect": "layerStoreSql",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::layer_store_sql",
+    "sig": "fn PersistedQueueSql::layer_store_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[MigrationError]"
    }
   ],
   "oursOnly": [
@@ -20451,8 +20466,8 @@
    "@Persistence.PersistedQueue::try_take"
   ],
   "count": {
-   "same": 6,
-   "n/a": 8
+   "same": 12,
+   "n/a": 2
   }
  },
  {
@@ -26286,8 +26301,11 @@
    }
   ],
   "oursOnly": [
+   "@Encoding.Xml::attribute",
+   "@Encoding.Xml::elements_ns",
    "@Encoding.Xml::parse_document",
    "@Encoding.Xml::parse_events",
+   "@Encoding.Xml::resolve_qname",
    "@Encoding.Xml::stringify_events",
    "@Encoding.Xml::stringify_node"
   ],
@@ -31382,7 +31400,7 @@
     "effect": "make",
     "status": "same",
     "ours": "@Sql.SqlClient::make",
-    "sig": "fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, prepare_transaction_controls? : Bool) -> Self"
+    "sig": "fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, is_transaction? : (SqlConnection) -> Bool, prepare_transaction_controls? : Bool) -> Self"
    },
    {
     "effect": "makeSqliteAcquirers",
