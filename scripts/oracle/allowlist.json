@@ -61,5 +61,8 @@
     "tag:int32": "Config::int reads an Int32; Effect's Int is any safe integer (use Config::int64)",
     "tag:split-trim": "Config::string_array / array_of / record_of trim each separated item; Effect keeps the surrounding spaces",
     "tag:record-strict": "Config::record_of rejects a delimited entry without the key/value separator; Effect silently drops it"
+  },
+  "model": {
+    "jsonSchema/User.insert": "Schema::from_json_string exports a bare string (no contentMediaType/contentSchema), and our is_int() check exports type integer without Effect's safe-integer minimum/maximum (same accepted values)"
   }
 }

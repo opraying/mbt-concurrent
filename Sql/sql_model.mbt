@@ -17,14 +17,15 @@ pub fn record_from_json(json : Json) -> Array[(String, SqlValue)] {
 }
 
 ///|
-/// A CRUD repository for one table (Effect `SqlModel.makeRepository`). `A` is the
-/// row type (`model`), `I` the insert payload, `U` the update payload (it must encode
-/// the id column), `Id` the id.
-pub struct Repository[A, I, U, Id] {
+/// A CRUD repository for one table (Effect `SqlModel.makeRepository`), built on a
+/// `@Schema.Model`: inserts encode the model's `insert` variant, updates its `update`
+/// variant, and every row read back decodes as the class schema (the `select`
+/// variant). `Id` is the value type of the id field.
+pub struct Repository[Id] {
   priv client : SqlClient
-  priv model : @Schema.Schema[A]
-  priv insert_schema : @Schema.Schema[I]
-  priv update_schema : @Schema.Schema[U]
+  priv model : @Schema.Schema[@Schema.Record]
+  priv insert_schema : @Schema.Schema[@Schema.Record]
+  priv update_schema : @Schema.Schema[@Schema.Record]
   priv id_schema : @Schema.Schema[Id]
   priv table : String
   priv id_column : String
@@ -32,24 +33,34 @@ pub struct Repository[A, I, U, Id] {
 }
 
 ///|
-/// Builds a repository (Effect `SqlModel.makeRepository`). With `soft_delete_column`,
-/// rows whose column is not null are hidden and `delete` sets it to
-/// `CURRENT_TIMESTAMP`.
-pub fn[A, I, U, Id] make_repository(
+/// The id column and schema of a model's id field: its key, and its schema in the
+/// `select` variant (Effect `Model.fields[idColumn]`).
+fn[Id] model_id(id : @Schema.VariantField[Id]) -> (String, @Schema.Schema[Id]) {
+  let schema = match id.schema("select") {
+    Some(s) => s
+    None => @Schema.Schema::never()
+  }
+  (id.key(), schema)
+}
+
+///|
+/// Builds a repository for `model` (Effect `SqlModel.makeRepository`); `id` is the
+/// model's id field (its key is the id column, and it must be in the `select` and
+/// `update` variants). With `soft_delete_column`, rows whose column is not null are
+/// hidden and `delete` sets it to `CURRENT_TIMESTAMP`.
+pub fn[Id] make_repository(
   client : SqlClient,
-  model~ : @Schema.Schema[A],
-  insert_schema~ : @Schema.Schema[I],
-  update_schema~ : @Schema.Schema[U],
-  id_schema~ : @Schema.Schema[Id],
+  model : @Schema.Model,
+  id~ : @Schema.VariantField[Id],
   table_name~ : String,
-  id_column~ : String,
   soft_delete_column? : String,
-) -> Repository[A, I, U, Id] {
+) -> Repository[Id] {
+  let (id_column, id_schema) = model_id(id)
   {
     client,
-    model,
-    insert_schema,
-    update_schema,
+    model: model.schema(),
+    insert_schema: model.insert(),
+    update_schema: model.update(),
     id_schema,
     table: table_name,
     id_column,
@@ -96,12 +107,13 @@ fn[A] no_such_element_dies(
 }
 
 ///|
-/// Inserts a row and returns it as stored (`RETURNING *`; on MySQL a follow-up select
+/// Inserts a value of the model's `insert` variant (missing values with a constructor
+/// default, such as `Model::date_time_insert`, are filled) and returns the row as stored (`RETURNING *`; on MySQL a follow-up select
 /// of `LAST_INSERT_ID()` on the same connection).
-pub async fn[A, I, U, Id] Repository::insert(
-  self : Repository[A, I, U, Id],
-  value : I,
-) -> @Concurrent.Outcome[A, SqlSchemaError] noraise {
+pub async fn[Id] Repository::insert(
+  self : Repository[Id],
+  value : @Schema.Record,
+) -> @Concurrent.Outcome[@Schema.Record, SqlSchemaError] noraise {
   let sql = self.client
   let run = find_one(request=self.insert_schema, result=self.model, execute=encoded => {
     let rec = record_from_json(encoded)
@@ -139,9 +151,9 @@ pub async fn[A, I, U, Id] Repository::insert(
 
 ///|
 /// Inserts a row without reading it back.
-pub async fn[A, I, U, Id] Repository::insert_void(
-  self : Repository[A, I, U, Id],
-  value : I,
+pub async fn[Id] Repository::insert_void(
+  self : Repository[Id],
+  value : @Schema.Record,
 ) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise {
   let sql = self.client
   let run = void_(request=self.insert_schema, execute=encoded => {
@@ -158,8 +170,8 @@ pub async fn[A, I, U, Id] Repository::insert_void(
 }
 
 ///|
-fn[A, I, U, Id] Repository::update_statement(
-  self : Repository[A, I, U, Id],
+fn[Id] Repository::update_statement(
+  self : Repository[Id],
   rec : Array[(String, SqlValue)],
   returning : Bool,
 ) -> Fragment {
@@ -189,11 +201,12 @@ fn[A, I, U, Id] Repository::update_statement(
 }
 
 ///|
-/// Updates the row with the payload's id and returns it as stored.
-pub async fn[A, I, U, Id] Repository::update(
-  self : Repository[A, I, U, Id],
-  value : U,
-) -> @Concurrent.Outcome[A, SqlSchemaError] noraise {
+/// Updates the row with the id of `value` (a value of the model's `update` variant) and
+/// returns it as stored.
+pub async fn[Id] Repository::update(
+  self : Repository[Id],
+  value : @Schema.Record,
+) -> @Concurrent.Outcome[@Schema.Record, SqlSchemaError] noraise {
   let sql = self.client
   let run = find_one(request=self.update_schema, result=self.model, execute=encoded => {
     let rec = record_from_json(encoded)
@@ -221,9 +234,9 @@ pub async fn[A, I, U, Id] Repository::update(
 
 ///|
 /// Updates the row with the payload's id without reading it back.
-pub async fn[A, I, U, Id] Repository::update_void(
-  self : Repository[A, I, U, Id],
-  value : U,
+pub async fn[Id] Repository::update_void(
+  self : Repository[Id],
+  value : @Schema.Record,
 ) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise {
   let sql = self.client
   let run = void_(request=self.update_schema, execute=encoded => {
@@ -236,10 +249,10 @@ pub async fn[A, I, U, Id] Repository::update_void(
 
 ///|
 /// The row with `id`, or `NoSuchElement`.
-pub async fn[A, I, U, Id] Repository::find_by_id(
-  self : Repository[A, I, U, Id],
+pub async fn[Id] Repository::find_by_id(
+  self : Repository[Id],
   id : Id,
-) -> @Concurrent.Outcome[A, SqlSchemaError] noraise {
+) -> @Concurrent.Outcome[@Schema.Record, SqlSchemaError] noraise {
   let sql = self.client
   let run = find_one(request=self.id_schema, result=self.model, execute=encoded => {
     sql
@@ -281,8 +294,8 @@ fn delete_fragment(
 
 ///|
 /// Deletes (or soft-deletes) the row with `id`.
-pub async fn[A, I, U, Id] Repository::delete(
-  self : Repository[A, I, U, Id],
+pub async fn[Id] Repository::delete(
+  self : Repository[Id],
   id : Id,
 ) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise {
   let sql = self.client
@@ -302,34 +315,43 @@ pub async fn[A, I, U, Id] Repository::delete(
 }
 
 ///|
-/// Batched resolvers for a table (Effect `SqlModel.makeResolvers`).
-pub(all) struct RepositoryResolvers[A, I, Id] {
-  insert : @Resilience.RequestResolver[I, A, SqlSchemaError]
-  insert_void : @Resilience.RequestResolver[I, Unit, SqlSchemaError]
-  find_by_id : @Resilience.RequestResolver[Id, A, SqlSchemaError]
+/// Batched resolvers for a model's table (Effect `SqlModel.makeResolvers`).
+pub(all) struct RepositoryResolvers[Id] {
+  insert : @Resilience.RequestResolver[
+    @Schema.Record,
+    @Schema.Record,
+    SqlSchemaError,
+  ]
+  insert_void : @Resilience.RequestResolver[
+    @Schema.Record,
+    Unit,
+    SqlSchemaError,
+  ]
+  find_by_id : @Resilience.RequestResolver[Id, @Schema.Record, SqlSchemaError]
   delete : @Resilience.RequestResolver[Id, Unit, SqlSchemaError]
 }
 
 ///|
-/// Builds batched resolvers for a table (Effect `SqlModel.makeResolvers`): inserts
-/// batch into one multi-row `INSERT ... RETURNING *` (MySQL: one insert-and-select per
-/// row), lookups into one `IN` query, deletes into one `IN` delete.
-pub fn[A, I : Eq + Hash, Id : Eq + Hash] make_resolvers(
+/// Builds batched resolvers for `model` (Effect `SqlModel.makeResolvers`): inserts
+/// (of the `insert` variant) batch into one multi-row `INSERT ... RETURNING *` (MySQL:
+/// one insert-and-select per row), lookups into one `IN` query, deletes into one `IN`
+/// delete. Rows decode as the class schema (`select`).
+pub fn[Id : Eq + Hash] make_resolvers(
   client : SqlClient,
-  model~ : @Schema.Schema[A],
-  insert_schema~ : @Schema.Schema[I],
-  id_schema~ : @Schema.Schema[Id],
-  id_of~ : (A) -> Id,
+  model : @Schema.Model,
+  id~ : @Schema.VariantField[Id],
   table_name~ : String,
-  id_column~ : String,
   soft_delete_column? : String,
   batch_window_ms~ : Int32 = 0,
-) -> RepositoryResolvers[A, I, Id] {
+) -> RepositoryResolvers[Id] {
+  let (id_column, id_schema) = model_id(id)
+  let insert_schema = model.insert()
+  let model_schema = model.schema()
   let sql = client
   let table = identifier(table_name)
   let insert_resolver = ordered(
     request=insert_schema,
-    result=model,
+    result=model_schema,
     execute=encoded => {
       let records = encoded.map(record_from_json)
       if sql.dialect() == Mysql {
@@ -384,8 +406,8 @@ pub fn[A, I : Eq + Hash, Id : Eq + Hash] make_resolvers(
   )
   let find_resolver = find_by_id(
     id=id_schema,
-    result=model,
-    result_id=(a, _) => id_of(a),
+    result=model_schema,
+    result_id=(a, _) => a.get(id).unwrap(),
     execute=ids => {
       sql
       .statement(

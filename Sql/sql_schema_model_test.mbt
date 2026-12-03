@@ -218,30 +218,79 @@ async test "SqlResolver.ordered, grouped and void_resolver" {
 }
 
 ///|
+fn user_model_id() -> @Schema.VariantField[Int32] {
+  @Schema.Model::field("id", [
+    ("select", @Schema.Schema::int()),
+    ("update", @Schema.Schema::int()),
+    ("json", @Schema.Schema::int()),
+  ])
+}
+
+///|
+fn user_model_name() -> @Schema.VariantField[String] {
+  @Schema.VariantField::new("name", @Schema.Schema::string())
+}
+
+///|
 async test "SqlModel repository CRUD compiles parameterized statements" {
   let driver = users_driver()
   let sql = driver.client()
-  let repo = @Sql.make_repository(
-    sql,
-    model=user_schema(),
-    insert_schema=new_user_schema(),
-    update_schema=user_schema(),
-    id_schema=@Schema.Schema::int(),
-    table_name="users",
-    id_column="id",
-  )
-  assert_eq(ok(repo.insert({ name: "zed", })), { id: 100, name: "zed", })
-  assert_eq(ok(repo.find_by_id(1)), { id: 1, name: "ann", })
+  let id = user_model_id()
+  let name = user_model_name()
+  let model = @Schema.Model::class_("User").add(id).add(name)
+  let repo = @Sql.make_repository(sql, model, id~, table_name="users")
+  let user = (i : Int32, n : String) => {
+    @Schema.Record::new().set(id, i).set(name, n)
+  }
+  let inserted = ok(repo.insert(@Schema.Record::new().set(name, "zed")))
+  assert_true(inserted == user(100, "zed"))
+  assert_true(ok(repo.find_by_id(1)) == user(1, "ann"))
   assert_true(repo.find_by_id(7) is Failure(NoSuchElement))
-  assert_eq(ok(repo.update({ id: 1, name: "ann", })), { id: 1, name: "ann", })
-  ok(repo.update_void({ id: 1, name: "bo", }))
-  ok(repo.insert_void({ name: "x", }))
+  assert_true(ok(repo.update(user(1, "ann"))) == user(1, "ann"))
+  ok(repo.update_void(user(1, "bo")))
+  ok(repo.insert_void(@Schema.Record::new().set(name, "x")))
   ok(repo.delete(1))
+  // insert encodes the insert variant: an id set on the value is not written.
+  ok(repo.insert_void(user(5, "y")))
+  // update encodes the update variant: a missing id fails before any statement.
+  assert_true(
+    repo.update_void(@Schema.Record::new().set(name, "z")) is Failure(_),
+  )
   assert_eq(driver.statements().map(s => s.to_string()), [
     "#1 insert into \"users\" (\"name\") VALUES ($1) RETURNING * [\"zed\"]", "#1 select * from \"users\" where \"id\" = $1 [1]",
     "#1 select * from \"users\" where \"id\" = $1 [7]", "#1 update \"users\" set \"name\" = $1 where \"id\" = $2 returning * [\"ann\",1]",
     "#1 update \"users\" set \"name\" = $1 where \"id\" = $2 [\"bo\",1]", "#1 insert into \"users\" (\"name\") VALUES ($1) [\"x\"]",
-    "#1 delete from \"users\" where \"id\" = $1 [1]",
+    "#1 delete from \"users\" where \"id\" = $1 [1]", "#1 insert into \"users\" (\"name\") VALUES ($1) [\"y\"]",
+  ])
+}
+
+///|
+async test "SqlModel insert fills model defaults from the injected clock" {
+  let driver = users_driver()
+  let sql = driver.client()
+  let clock = @Concurrent.TestClock::new(start_ms=1_704_067_200_000L)
+  let id = user_model_id()
+  let name = user_model_name()
+  let created = @Schema.Model::date_time_insert(
+    "created_at",
+    clock=clock.as_clock(),
+  )
+  let updated = @Schema.Model::date_time_update(
+    "updated_at",
+    clock=clock.as_clock(),
+  )
+  let model = @Schema.Model::class_("User")
+    .add(id)
+    .add(name)
+    .add(created)
+    .add(updated)
+  let repo = @Sql.make_repository(sql, model, id~, table_name="users")
+  ok(repo.insert_void(@Schema.Record::new().set(name, "ann")))
+  ignore(clock.adjust(60_000L))
+  ok(repo.update_void(@Schema.Record::new().set(id, 1).set(name, "bo")))
+  assert_eq(driver.statements().map(s => s.to_string()), [
+    "#1 insert into \"users\" (\"name\",\"created_at\",\"updated_at\") VALUES ($1,$2,$3) [\"ann\",\"2024-01-01T00:00:00.000Z\",\"2024-01-01T00:00:00.000Z\"]",
+    "#1 update \"users\" set \"name\" = $1, \"updated_at\" = $2 where \"id\" = $3 [\"bo\",\"2024-01-01T00:01:00.000Z\",1]",
   ])
 }
 
@@ -249,34 +298,37 @@ async test "SqlModel repository CRUD compiles parameterized statements" {
 async test "SqlModel soft delete and resolvers" {
   let driver = users_driver()
   let sql = driver.client()
+  let id = user_model_id()
+  let name = user_model_name()
+  let model = @Schema.Model::class_("User").add(id).add(name)
   let repo = @Sql.make_repository(
     sql,
-    model=user_schema(),
-    insert_schema=new_user_schema(),
-    update_schema=user_schema(),
-    id_schema=@Schema.Schema::int(),
+    model,
+    id~,
     table_name="users",
-    id_column="id",
     soft_delete_column="deleted_at",
   )
   ok(repo.delete(1))
   let _ = repo.find_by_id(1)
   let resolvers = @Sql.make_resolvers(
     sql,
-    model=user_schema(),
-    insert_schema=new_user_schema(),
-    id_schema=@Schema.Schema::int(),
-    id_of=u => u.id,
+    model,
+    id~,
     table_name="users",
-    id_column="id",
     soft_delete_column="deleted_at",
   )
   let found = resolvers.find_by_id.request_all([1, 3])
-  assert_true(found.iter().all(e => e.is_success()))
-  let inserted = resolvers.insert.request_all([{ name: "p", }, { name: "q", }])
-  assert_eq(inserted.map(e => e.value_option()), [
-    Some({ id: 100, name: "p", }),
-    Some({ id: 101, name: "q", }),
+  assert_eq(found.map(e => e.value_option().map(r => r.get(name))), [
+    Some(Some("ann")),
+    Some(Some("cy")),
+  ])
+  let inserted = resolvers.insert.request_all([
+    @Schema.Record::new().set(name, "p"),
+    @Schema.Record::new().set(name, "q"),
+  ])
+  assert_eq(inserted.map(e => e.value_option().map(r => r.get(id))), [
+    Some(Some(100)),
+    Some(Some(101)),
   ])
   assert_eq(driver.sql_log(), [
     "update \"users\" set \"deleted_at\" = CURRENT_TIMESTAMP where (\"id\" = $1 AND \"deleted_at\" is null)",

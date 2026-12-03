@@ -207,6 +207,13 @@ pub(all) struct Annotations {
   message : String?
 }
 
+pub struct AnyVariantField {
+  // private fields
+}
+pub fn AnyVariantField::has_variant(Self, String) -> Bool
+pub fn AnyVariantField::key(Self) -> String
+pub fn AnyVariantField::variants(Self) -> Array[String]?
+
 #derive(Compare, Eq, Hash, @debug.Debug)
 pub struct Brand[A] {
   // private fields
@@ -398,6 +405,53 @@ pub fn JsonSchemaMultiDocument::to_json(Self) -> @json.Json
 pub fn JsonSchemaMultiDocument::to_multi_document_components(Self, dialect? : String) -> Self
 pub fn JsonSchemaMultiDocument::to_multi_document_open_api3_1(Self) -> Self
 
+pub struct Model {
+  // private fields
+}
+pub fn[A] Model::add(Self, VariantField[A]) -> Self
+pub fn Model::as_class(Self) -> VariantClass
+pub fn Model::as_struct(Self) -> VariantStruct
+pub fn Model::boolean_sqlite(String) -> VariantField[Bool]
+pub fn Model::class_(String) -> Self
+pub fn Model::date() -> Schema[@Data.DateTime]
+pub fn Model::date_time_from_number_with_now(String, clock~ : @Concurrent.Clock) -> VariantField[@Data.DateTime]
+pub fn Model::date_time_insert(String, clock~ : @Concurrent.Clock) -> VariantField[@Data.DateTime]
+pub fn Model::date_time_insert_from_number(String, clock~ : @Concurrent.Clock) -> VariantField[@Data.DateTime]
+pub fn Model::date_time_update(String, clock~ : @Concurrent.Clock) -> VariantField[@Data.DateTime]
+pub fn Model::date_time_update_from_number(String, clock~ : @Concurrent.Clock) -> VariantField[@Data.DateTime]
+pub fn Model::date_time_with_now(String, clock~ : @Concurrent.Clock) -> VariantField[@Data.DateTime]
+pub fn Model::date_with_now(String, clock~ : @Concurrent.Clock) -> VariantField[@Data.DateTime]
+pub fn Model::extend_(Self, String) -> Self
+pub fn Model::extract(VariantStruct, String) -> Schema[Record]
+pub fn[A] Model::field(String, ArrayView[(String, Schema[A])]) -> VariantField[A]
+pub fn[A] Model::field_evolve(VariantField[A], ArrayView[(String, (Schema[A]) -> Schema[A])]) -> VariantField[A]
+pub fn[A] Model::field_except(String, ArrayView[String], Schema[A]) -> VariantField[A]
+pub fn[A] Model::field_only(String, ArrayView[String], Schema[A]) -> VariantField[A]
+pub fn[A] Model::field_option(VariantField[A]) -> VariantField[A?]
+pub fn Model::fields(Self) -> Array[AnyVariantField]
+pub fn[A] Model::generated_by_app(String, Schema[A]) -> VariantField[A]
+#alias(generated)
+pub fn[A] Model::generated_by_db(String, Schema[A]) -> VariantField[A]
+pub fn Model::identifier(Self) -> String
+pub fn Model::insert(Self) -> Schema[Record]
+pub fn Model::json(Self) -> Schema[Record]
+pub fn Model::json_create(Self) -> Schema[Record]
+pub fn[A] Model::json_from_string(String, Schema[A]) -> VariantField[A]
+pub fn Model::json_update(Self) -> Schema[Record]
+pub fn Model::make(Self, String, Record, disable_checks? : Bool) -> Record raise SchemaError
+pub fn Model::merge(Self, VariantStruct) -> Self
+pub fn[A] Model::optional_option(String, Schema[A]) -> VariantField[A?]
+pub fn Model::schema(Self) -> Schema[Record]
+pub fn Model::select(Self) -> Schema[Record]
+pub fn[A] Model::sensitive(String, Schema[A]) -> VariantField[A]
+pub fn Model::union(ArrayView[VariantStruct]) -> VariantUnion
+pub fn Model::update(Self) -> Schema[Record]
+pub fn Model::uuid_v4_bytes_insert(String, generate~ : () -> Bytes, schema? : Schema[Bytes]) -> VariantField[Bytes]
+pub fn Model::uuid_v4_insert(String, generate~ : () -> String, schema? : Schema[String]) -> VariantField[String]
+pub fn Model::uuid_v7_insert(String, generate~ : () -> String, schema? : Schema[String]) -> VariantField[String]
+pub fn Model::variant(Self, String) -> Schema[Record]
+pub fn Model::variant_schema() -> VariantSchema
+
 #derive(Eq, @debug.Debug)
 pub(all) enum OnExcessProperty {
   Ignore
@@ -425,6 +479,23 @@ pub(all) enum PathSegment {
 }
 pub fn PathSegment::format_dotted(ArrayView[Self]) -> String
 pub fn PathSegment::format_path(ArrayView[Self]) -> String
+
+pub struct Record {
+  // private fields
+}
+pub fn[A] Record::get(Self, VariantField[A]) -> A?
+pub fn Record::has(Self, String) -> Bool
+pub fn Record::keys(Self) -> Array[String]
+pub fn Record::length(Self) -> Int32
+pub fn Record::merge(Self, Self) -> Self
+pub fn Record::new() -> Self
+pub fn Record::output(Self, &Logger) -> Unit
+pub fn Record::remove(Self, String) -> Self
+pub fn[A] Record::set(Self, VariantField[A], A) -> Self
+pub fn Record::to_string(Self) -> String
+pub impl Eq for Record
+pub impl Hash for Record
+pub impl Show for Record
 
 pub struct Schema[A] {
   // private fields
@@ -654,6 +725,64 @@ pub(all) enum UnionMode {
   AnyOf
   OneOf
 }
+
+pub struct VariantClass {
+  // private fields
+}
+pub fn[A] VariantClass::add(Self, VariantField[A]) -> Self
+pub fn VariantClass::as_struct(Self) -> VariantStruct
+pub fn VariantClass::extend_(Self, String) -> Self
+pub fn VariantClass::fields(Self) -> Array[AnyVariantField]
+pub fn VariantClass::identifier(Self) -> String
+pub fn VariantClass::make(Self, String, Record, disable_checks? : Bool) -> Record raise SchemaError
+pub fn VariantClass::merge(Self, VariantStruct) -> Self
+pub fn VariantClass::schema(Self) -> Schema[Record]
+pub fn VariantClass::variant(Self, String) -> Schema[Record]
+pub fn VariantClass::variant_schema(Self) -> VariantSchema
+
+pub struct VariantField[A] {
+  // private fields
+}
+pub fn[A] VariantField::has_variant(Self[A], String) -> Bool
+pub fn[A] VariantField::key(Self[A]) -> String
+pub fn VariantField::nested(String, VariantStruct) -> Self[Record]
+pub fn[A] VariantField::new(String, Schema[A]) -> Self[A]
+pub fn[A] VariantField::schema(Self[A], String) -> Schema[A]?
+pub fn[A] VariantField::to_any(Self[A]) -> AnyVariantField
+pub fn[A] VariantField::variants(Self[A]) -> Array[String]?
+pub fn[A] VariantField::with_default(Self[A], () -> A, variants? : ArrayView[String]) -> Self[A]
+
+pub struct VariantSchema {
+  // private fields
+}
+pub fn VariantSchema::class_(Self, String) -> VariantClass
+pub fn VariantSchema::default_variant(Self) -> String
+pub fn VariantSchema::extract(Self, VariantStruct, String) -> Schema[Record]
+pub fn[A] VariantSchema::field(Self, String, ArrayView[(String, Schema[A])]) -> VariantField[A]
+pub fn[A] VariantSchema::field_evolve(Self, VariantField[A], ArrayView[(String, (Schema[A]) -> Schema[A])]) -> VariantField[A]
+pub fn[A] VariantSchema::field_except(Self, String, ArrayView[String], Schema[A]) -> VariantField[A]
+pub fn[A] VariantSchema::field_only(Self, String, ArrayView[String], Schema[A]) -> VariantField[A]
+pub fn VariantSchema::make(ArrayView[String], default_variant~ : String) -> Self
+pub fn VariantSchema::union(Self, ArrayView[VariantStruct]) -> VariantUnion
+pub fn VariantSchema::variants(Self) -> Array[String]
+
+pub struct VariantStruct {
+  // private fields
+}
+pub fn[A] VariantStruct::add(Self, VariantField[A]) -> Self
+pub fn VariantStruct::extract(Self, String) -> Schema[Record]
+pub fn VariantStruct::fields(Self) -> Array[AnyVariantField]
+pub fn VariantStruct::make(Self, String, Record, disable_checks? : Bool) -> Record raise SchemaError
+pub fn VariantStruct::merge(Self, Self) -> Self
+pub fn VariantStruct::new() -> Self
+pub fn VariantStruct::variant_keys(Self, String) -> Array[String]
+
+pub struct VariantUnion {
+  // private fields
+}
+pub fn VariantUnion::members(Self) -> Array[VariantStruct]
+pub fn VariantUnion::schema(Self) -> Schema[Record]
+pub fn VariantUnion::variant(Self, String) -> Schema[Record]
 
 // Type aliases
 

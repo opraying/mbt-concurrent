@@ -1,0 +1,537 @@
+/// - **Overlay**: builder-values — Effect `schema/Model`: `VariantSchema` preset with the database (`select`, `insert`, `update`) and JSON (`json`, `jsonCreate`, `jsonUpdate`) variants, and the field helpers SQL models use (generated columns, sensitive values, options, timestamps with an injected clock, JSON text columns, generated ids).
+
+///|
+let model_variants : Array[String] = [
+  "select", "insert", "update", "json", "jsonCreate", "jsonUpdate",
+]
+
+///|
+let model_json_variants : Array[String] = ["json", "jsonCreate", "jsonUpdate"]
+
+///|
+/// A model class (Effect `Model.Class`): one field list with six variants. `select`
+/// (the default, also the class schema) is a row read from the database, `insert`
+/// and `update` are the rows written, and `json`, `jsonCreate` and `jsonUpdate` are
+/// the API views. Values are `Record`s read through the `VariantField` keys.
+pub struct Model {
+  priv class_ : VariantClass
+}
+
+///|
+/// The Model variant set: `select`, `insert`, `update`, `json`, `jsonCreate`,
+/// `jsonUpdate`, with `select` as the default.
+pub fn Model::variant_schema() -> VariantSchema {
+  VariantSchema::make(model_variants, default_variant="select")
+}
+
+///|
+/// Start a model named `identifier` (Effect `Model.Class<Self>(identifier)`); add fields
+/// with `Model::add`.
+pub fn Model::class_(identifier : String) -> Model {
+  { class_: Model::variant_schema().class_(identifier), }
+}
+
+///|
+/// This model with `field` added (a field with the same key is replaced in place).
+pub fn[A] Model::add(self : Model, field : VariantField[A]) -> Model {
+  { class_: self.class_.add(field), }
+}
+
+///|
+/// This model with every field of `fields` added.
+pub fn Model::merge(self : Model, fields : VariantStruct) -> Model {
+  { class_: self.class_.merge(fields), }
+}
+
+///|
+/// A new model named `identifier` with this model's fields, to add more to (Effect
+/// `Model.extend<Self>(identifier)(fields)`).
+pub fn Model::extend_(self : Model, identifier : String) -> Model {
+  { class_: self.class_.extend_(identifier), }
+}
+
+///|
+/// The model identifier.
+pub fn Model::identifier(self : Model) -> String {
+  self.class_.identifier()
+}
+
+///|
+/// The fields of the model (Effect `Model.fields`).
+pub fn Model::fields(self : Model) -> Array[AnyVariantField] {
+  self.class_.fields()
+}
+
+///|
+/// The model as a generic variant class.
+pub fn Model::as_class(self : Model) -> VariantClass {
+  self.class_
+}
+
+///|
+/// The fields of the model as a variant struct (to nest it, or use it in a union).
+pub fn Model::as_struct(self : Model) -> VariantStruct {
+  self.class_.as_struct()
+}
+
+///|
+/// The class schema: the `select` variant with the model identifier.
+pub fn Model::schema(self : Model) -> Schema[Record] {
+  self.class_.schema()
+}
+
+///|
+/// The struct schema of `variant` (identifier and title `Name.variant`).
+pub fn Model::variant(self : Model, variant : String) -> Schema[Record] {
+  self.class_.variant(variant)
+}
+
+///|
+/// The `select` variant: a row as read from the database.
+pub fn Model::select(self : Model) -> Schema[Record] {
+  self.variant("select")
+}
+
+///|
+/// The `insert` variant: a row as written by an insert.
+pub fn Model::insert(self : Model) -> Schema[Record] {
+  self.variant("insert")
+}
+
+///|
+/// The `update` variant: a row as written by an update.
+pub fn Model::update(self : Model) -> Schema[Record] {
+  self.variant("update")
+}
+
+///|
+/// The `json` variant: the model as an API response.
+pub fn Model::json(self : Model) -> Schema[Record] {
+  self.variant("json")
+}
+
+///|
+/// The `jsonCreate` variant: the payload of an API create request.
+pub fn Model::json_create(self : Model) -> Schema[Record] {
+  self.variant("jsonCreate")
+}
+
+///|
+/// The `jsonUpdate` variant: the payload of an API update request.
+pub fn Model::json_update(self : Model) -> Schema[Record] {
+  self.variant("jsonUpdate")
+}
+
+///|
+/// Build a value of `variant` (Effect `Model.insert.make(...)`): fill the missing
+/// values that have a constructor default (`date_time_insert`, generated ids, ...),
+/// then validate.
+pub fn Model::make(
+  self : Model,
+  variant : String,
+  record : Record,
+  disable_checks~ : Bool = false,
+) -> Record raise SchemaError {
+  self.class_.make(variant, record, disable_checks~)
+}
+
+// ---------------------------------------------------------------- field constructors
+
+///|
+/// A field with its own schema in each listed variant (Effect `Model.Field`).
+pub fn[A] Model::field(
+  key : String,
+  config : ArrayView[(String, Schema[A])],
+) -> VariantField[A] {
+  Model::variant_schema().field(key, config)
+}
+
+///|
+/// A field present in the listed variants only (Effect `Model.FieldOnly`).
+pub fn[A] Model::field_only(
+  key : String,
+  variants : ArrayView[String],
+  schema : Schema[A],
+) -> VariantField[A] {
+  Model::variant_schema().field_only(key, variants, schema)
+}
+
+///|
+/// A field present in every variant except the listed ones (Effect `Model.FieldExcept`).
+pub fn[A] Model::field_except(
+  key : String,
+  variants : ArrayView[String],
+  schema : Schema[A],
+) -> VariantField[A] {
+  Model::variant_schema().field_except(key, variants, schema)
+}
+
+///|
+/// Map the schema of `field` in some variants (Effect `Model.fieldEvolve`).
+pub fn[A] Model::field_evolve(
+  field : VariantField[A],
+  mapping : ArrayView[(String, (Schema[A]) -> Schema[A])],
+) -> VariantField[A] {
+  Model::variant_schema().field_evolve(field, mapping)
+}
+
+///|
+/// The struct schema of `variant` of `fields` (Effect `Model.extract`).
+pub fn Model::extract(
+  fields : VariantStruct,
+  variant : String,
+) -> Schema[Record] {
+  fields.extract(variant)
+}
+
+///|
+/// A union of variant structs over the Model variants (Effect `Model.Union`).
+pub fn Model::union(members : ArrayView[VariantStruct]) -> VariantUnion {
+  Model::variant_schema().union(members)
+}
+
+///|
+/// A column generated by the database, such as an auto-increment id (Effect
+/// `Model.GeneratedByDb`): present in `select` and `json` only.
+#alias(generated)
+pub fn[A] Model::generated_by_db(
+  key : String,
+  schema : Schema[A],
+) -> VariantField[A] {
+  Model::field_only(key, ["select", "json"], schema)
+}
+
+///|
+/// A column generated by the application, such as a UUID it assigns (Effect
+/// `Model.GeneratedByApp`): present in `select`, `insert`, `update` and `json`, but
+/// not in the JSON create and update payloads.
+pub fn[A] Model::generated_by_app(
+  key : String,
+  schema : Schema[A],
+) -> VariantField[A] {
+  Model::field_only(key, ["select", "insert", "update", "json"], schema)
+}
+
+///|
+/// A value kept out of every JSON variant, such as a password hash (Effect
+/// `Model.Sensitive`): present in `select`, `insert` and `update` only.
+pub fn[A] Model::sensitive(key : String, schema : Schema[A]) -> VariantField[A] {
+  Model::field_only(key, ["select", "insert", "update"], schema)
+}
+
+///|
+/// An optional value in every variant (Effect `Model.optionalOption`): the key may be
+/// missing or `null` (both decode to `None`), and `None` is encoded by omitting it.
+pub fn[A] Model::optional_option(
+  key : String,
+  schema : Schema[A],
+) -> VariantField[A?] {
+  let s = optional_option_slot(schema)
+  VariantField::build(
+    key,
+    None,
+    _ => Some(s),
+    option_format(a => schema.format_value(a)),
+    option_equivalence(schema.to_equivalence()),
+  )
+}
+
+///|
+fn[A] optional_option_slot(schema : Schema[A]) -> VariantSlot[A?] {
+  {
+    schema: schema.nullable(),
+    to_field: key => Field::optional_or_null(key, schema),
+    default: None,
+  }
+}
+
+///|
+fn[A] option_format(format : (A) -> String) -> (A?) -> String {
+  o => {
+    match o {
+      Some(a) => format(a)
+      None => "null"
+    }
+  }
+}
+
+///|
+fn[A] option_equivalence(eqv : @Data.Equivalence[A]) -> @Data.Equivalence[A?] {
+  @Data.Equivalence::make((x, y) => {
+    match (x, y) {
+      (None, None) => true
+      (Some(a), Some(b)) => eqv.equals(a, b)
+      _ => false
+    }
+  })
+}
+
+///|
+/// Make `field` optional (Effect `Model.FieldOption`): in the database variants it is
+/// nullable (`null` is `None`), in the JSON variants it may also be missing and
+/// `None` is encoded by omitting the key. Variants the field is absent from stay
+/// absent; a plain field becomes a field of all six variants.
+pub fn[A] Model::field_option(field : VariantField[A]) -> VariantField[A?] {
+  let orig = field.slot
+  let listed = match field.listed {
+    Some(l) => l
+    None => model_variants.copy()
+  }
+  VariantField::build(
+    field.key,
+    Some(listed),
+    v => {
+      if !listed.contains(v) {
+        return None
+      }
+      match orig(v) {
+        Some(s) =>
+          if model_json_variants.contains(v) {
+            Some(optional_option_slot(s.schema))
+          } else {
+            Some(VariantSlot::required(s.schema.nullable()))
+          }
+        None => None
+      }
+    },
+    option_format(field.format),
+    option_equivalence(field.equivalence),
+  )
+}
+
+///|
+/// A boolean stored as `0` / `1` (SQLite): `BooleanFromBit` in the database variants
+/// and a JSON boolean in the JSON variants (Effect `Model.BooleanSqlite`).
+pub fn Model::boolean_sqlite(key : String) -> VariantField[Bool] {
+  let bit = boolean_from_bit()
+  let b = Schema::bool()
+  Model::field(key, [
+    ("select", bit),
+    ("insert", bit),
+    ("update", bit),
+    ("json", b),
+    ("jsonCreate", b),
+    ("jsonUpdate", b),
+  ])
+}
+
+///|
+/// `0` / `1` as `false` / `true` (Effect `Schema.BooleanFromBit`).
+fn boolean_from_bit() -> Schema[Bool] {
+  Schema::literals([0, 1]).transform(decode=n => n == 1, encode=b => {
+    if b {
+      1
+    } else {
+      0
+    }
+  })
+}
+
+///|
+/// A calendar date as an ISO `YYYY-MM-DD` string, decoded to a UTC `DateTime` at
+/// midnight (Effect `Model.Date`); any date-time input is accepted and its time
+/// dropped.
+pub fn Model::date() -> Schema[@Data.DateTime] {
+  Schema::string().transform_or_fail(
+    decode=s => {
+      let dt = @Data.DateTime::make(s) catch {
+        _ =>
+          raise SchemaError(
+            InvalidValue(
+              actual=Some(Json::string(s)),
+              message="Invalid DateTime input",
+            ),
+          )
+      }
+      dt.to_utc().remove_time()
+    },
+    encode=d => d.format_iso_date(),
+  )
+}
+
+///|
+/// A UTC date-time as an ISO 8601 string (Effect `Schema.DateTimeUtcFromString`).
+fn date_time_utc_from_string() -> Schema[@Data.DateTime] {
+  Schema::string().with_transformation(
+    Transformation::date_time_utc_from_string(),
+  )
+}
+
+///|
+/// A UTC date-time as integral epoch milliseconds (Effect
+/// `Schema.DateTimeUtcFromMillis`).
+fn date_time_utc_from_millis() -> Schema[@Data.DateTime] {
+  Schema::number()
+  .check(is_int())
+  .transform(decode=ms => @Data.DateTime::from_epoch_millis(ms.to_int64()), encode=dt => {
+    dt.to_epoch_millis().to_double()
+  })
+}
+
+///|
+/// A date (`Model::date`) in every variant, defaulting to today in UTC on `clock`
+/// (Effect `Model.DateWithNow`).
+pub fn Model::date_with_now(
+  key : String,
+  clock~ : @Concurrent.Clock,
+) -> VariantField[@Data.DateTime] {
+  VariantField::new(key, Model::date()).with_default(() => {
+    @Data.DateTime::now(clock).to_utc().remove_time()
+  })
+}
+
+///|
+/// An ISO date-time in every variant, defaulting to the current time on `clock`
+/// (Effect `Model.DateTimeWithNow`).
+pub fn Model::date_time_with_now(
+  key : String,
+  clock~ : @Concurrent.Clock,
+) -> VariantField[@Data.DateTime] {
+  VariantField::new(key, date_time_utc_from_string()).with_default(() => {
+    @Data.DateTime::now(clock).to_utc()
+  })
+}
+
+///|
+/// An epoch-milliseconds date-time in every variant, defaulting to the current time on
+/// `clock` (Effect `Model.DateTimeFromNumberWithNow`).
+pub fn Model::date_time_from_number_with_now(
+  key : String,
+  clock~ : @Concurrent.Clock,
+) -> VariantField[@Data.DateTime] {
+  VariantField::new(key, date_time_utc_from_millis()).with_default(() => {
+    @Data.DateTime::now(clock).to_utc()
+  })
+}
+
+///|
+fn date_time_field(
+  key : String,
+  db : Schema[@Data.DateTime],
+  json : Schema[@Data.DateTime],
+  defaulted : Array[String],
+  clock : @Concurrent.Clock,
+) -> VariantField[@Data.DateTime] {
+  let config : Array[(String, Schema[@Data.DateTime])] = [("select", db)]
+  for v in defaulted {
+    config.push((v, db))
+  }
+  config.push(("json", json))
+  Model::field(key, config).with_default(
+    () => @Data.DateTime::now(clock).to_utc(),
+    variants=defaulted,
+  )
+}
+
+///|
+/// A creation timestamp (Effect `Model.DateTimeInsert`): an ISO date-time in `select`,
+/// `insert` and `json`, set to the current time on `clock` when an insert value
+/// leaves it out, and absent from `update` and the JSON payloads.
+pub fn Model::date_time_insert(
+  key : String,
+  clock~ : @Concurrent.Clock,
+) -> VariantField[@Data.DateTime] {
+  let s = date_time_utc_from_string()
+  date_time_field(key, s, s, ["insert"], clock)
+}
+
+///|
+/// `Model::date_time_insert` stored as epoch milliseconds (Effect
+/// `Model.DateTimeInsertFromNumber`).
+pub fn Model::date_time_insert_from_number(
+  key : String,
+  clock~ : @Concurrent.Clock,
+) -> VariantField[@Data.DateTime] {
+  let s = date_time_utc_from_millis()
+  date_time_field(key, s, s, ["insert"], clock)
+}
+
+///|
+/// A modification timestamp (Effect `Model.DateTimeUpdate`): an ISO date-time in
+/// `select`, `insert`, `update` and `json`, set to the current time on `clock` when
+/// an insert or update value leaves it out, and absent from the JSON payloads.
+pub fn Model::date_time_update(
+  key : String,
+  clock~ : @Concurrent.Clock,
+) -> VariantField[@Data.DateTime] {
+  let s = date_time_utc_from_string()
+  date_time_field(key, s, s, ["insert", "update"], clock)
+}
+
+///|
+/// `Model::date_time_update` stored as epoch milliseconds (Effect
+/// `Model.DateTimeUpdateFromNumber`).
+pub fn Model::date_time_update_from_number(
+  key : String,
+  clock~ : @Concurrent.Clock,
+) -> VariantField[@Data.DateTime] {
+  let s = date_time_utc_from_millis()
+  date_time_field(key, s, s, ["insert", "update"], clock)
+}
+
+///|
+/// A value stored as JSON text (Effect `Model.JsonFromString`): a JSON string holding
+/// the encoded value in the database variants, the encoded value itself in the JSON
+/// variants.
+pub fn[A] Model::json_from_string(
+  key : String,
+  schema : Schema[A],
+) -> VariantField[A] {
+  let text = Schema::from_json_string(schema)
+  Model::field(key, [
+    ("select", text),
+    ("insert", text),
+    ("update", text),
+    ("json", schema),
+    ("jsonCreate", schema),
+    ("jsonUpdate", schema),
+  ])
+}
+
+///|
+fn[A] generated_insert(
+  key : String,
+  schema : Schema[A],
+  generate : () -> A,
+) -> VariantField[A] {
+  Model::generated_by_app(key, schema).with_default(generate, variants=[
+    "insert",
+  ])
+}
+
+///|
+/// A UUID v4 primary key assigned by the application (Effect `Model.UuidV4Insert`):
+/// present in `select`, `insert`, `update` and `json`, and set to `generate()` when
+/// an insert value leaves it out. Pass a secure source, such as
+/// `() => secure_random.uuid_v4()` from `@Crypto.SecureRandom`.
+pub fn Model::uuid_v4_insert(
+  key : String,
+  generate~ : () -> String,
+  schema~ : Schema[String] = Schema::string().check(is_uuid(version=4)),
+) -> VariantField[String] {
+  generated_insert(key, schema, generate)
+}
+
+///|
+/// A UUID v7 primary key assigned by the application (Effect `Model.UuidV7Insert`), as
+/// `Model::uuid_v4_insert`; pass a time-ordered source such as
+/// `() => secure_random.uuid_v7()`.
+pub fn Model::uuid_v7_insert(
+  key : String,
+  generate~ : () -> String,
+  schema~ : Schema[String] = Schema::string().check(is_uuid(version=7)),
+) -> VariantField[String] {
+  generated_insert(key, schema, generate)
+}
+
+///|
+/// A 16-byte UUID v4 primary key assigned by the application (Effect
+/// `Model.UuidV4BytesInsert`), base64 in JSON; pass a source such as
+/// `() => secure_random.uuid_v4_bytes()`.
+pub fn Model::uuid_v4_bytes_insert(
+  key : String,
+  generate~ : () -> Bytes,
+  schema~ : Schema[Bytes] = Schema::bytes_from_base64(),
+) -> VariantField[Bytes] {
+  generated_insert(key, schema, generate)
+}

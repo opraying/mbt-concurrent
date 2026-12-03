@@ -330,7 +330,34 @@
     },
     "observability/OtlpProxy": {
       "skip": "out of scope (decided 2026-12-01)"
+    },
+    "schema/VariantSchema": {
+      "targets": [
+        "Schema.VariantSchema",
+        "Schema.VariantStruct",
+        "Schema.VariantField",
+        "Schema.VariantClass",
+        "Schema.VariantUnion",
+        "Schema.AnyVariantField",
+        "Schema.Record"
+      ],
+      "na": [
+        "isStruct",
+        "isField"
+      ],
+      "naReasons": {
+        "isStruct|isField": "runtime type guards: VariantStruct and VariantField are distinct static types"
+      }
+    },
+    "schema/Model": {
+      "targets": [
+        "Schema.Model",
+        "Schema.VariantField",
+        "Schema.VariantStruct"
+      ]
     }
   },
-  "aliases": {}
+  "aliases": {
+    "schema/VariantSchema.make": "@Schema.VariantSchema::make"
+  }
 }

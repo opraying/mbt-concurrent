@@ -31498,13 +31498,13 @@
     "effect": "makeRepository",
     "status": "same",
     "ours": "@Sql.make_repository",
-    "sig": "fn[A, I, U, Id] make_repository(SqlClient, model~ : @Schema.Schema[A], insert_schema~ : @Schema.Schema[I], update_schema~ : @Schema.Schema[U], id_schema~ : @Schema.Schema[Id], table_name~ : String, id_column~ : String, soft_delete_column? : String) -> Repository[A, I, U, Id]"
+    "sig": "fn[Id] make_repository(SqlClient, @Schema.Model, id~ : @Schema.VariantField[Id], table_name~ : String, soft_delete_column? : String) -> Repository[Id]"
    },
    {
     "effect": "makeResolvers",
     "status": "same",
     "ours": "@Sql.make_resolvers",
-    "sig": "fn[A, I : Eq + Hash, Id : Eq + Hash] make_resolvers(SqlClient, model~ : @Schema.Schema[A], insert_schema~ : @Schema.Schema[I], id_schema~ : @Schema.Schema[Id], id_of~ : (A) -> Id, table_name~ : String, id_column~ : String, soft_delete_column? : String, batch_window_ms? : Int32) -> RepositoryResolvers[A, I, Id]"
+    "sig": "fn[Id : Eq + Hash] make_resolvers(SqlClient, @Schema.Model, id~ : @Schema.VariantField[Id], table_name~ : String, soft_delete_column? : String, batch_window_ms? : Int32) -> RepositoryResolvers[Id]"
    }
   ],
   "oursOnly": [
@@ -32166,30 +32166,96 @@
  {
   "module": "schema/Model",
   "effectExports": 4,
-  "status": "module-missing",
-  "reason": "not implemented yet: Model (Class/Struct variants for select, insert, update, json, ...) is the next Schema task",
-  "targets": [],
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Schema.Model",
+   "Schema.VariantField",
+   "Schema.VariantStruct"
+  ],
   "items": [
    {
     "effect": "fields",
-    "status": "missing"
+    "status": "same",
+    "ours": "@Schema.Model::fields",
+    "sig": "fn Model::fields(Self) -> Array[AnyVariantField]"
    },
    {
     "effect": "optionalOption",
-    "status": "missing"
+    "status": "same",
+    "ours": "@Schema.Model::optional_option",
+    "sig": "fn[A] Model::optional_option(String, Schema[A]) -> VariantField[A?]"
    },
    {
     "effect": "extract",
-    "status": "missing"
+    "status": "same",
+    "ours": "@Schema.Model::extract",
+    "sig": "fn Model::extract(VariantStruct, String) -> Schema[Record]"
    },
    {
     "effect": "fieldEvolve",
-    "status": "missing"
+    "status": "same",
+    "ours": "@Schema.Model::field_evolve",
+    "sig": "fn[A] Model::field_evolve(VariantField[A], ArrayView[(String, (Schema[A]) -> Schema[A])]) -> VariantField[A]"
    }
   ],
-  "oursOnly": [],
+  "oursOnly": [
+   "@Schema.Model::add",
+   "@Schema.Model::as_class",
+   "@Schema.Model::as_struct",
+   "@Schema.Model::boolean_sqlite",
+   "@Schema.Model::class_",
+   "@Schema.Model::date",
+   "@Schema.Model::date_time_from_number_with_now",
+   "@Schema.Model::date_time_insert",
+   "@Schema.Model::date_time_insert_from_number",
+   "@Schema.Model::date_time_update",
+   "@Schema.Model::date_time_update_from_number",
+   "@Schema.Model::date_time_with_now",
+   "@Schema.Model::date_with_now",
+   "@Schema.Model::extend_",
+   "@Schema.Model::field",
+   "@Schema.Model::field_except",
+   "@Schema.Model::field_only",
+   "@Schema.Model::field_option",
+   "@Schema.Model::generated_by_app",
+   "@Schema.Model::generated_by_db",
+   "@Schema.Model::identifier",
+   "@Schema.Model::insert",
+   "@Schema.Model::json",
+   "@Schema.Model::json_create",
+   "@Schema.Model::json_from_string",
+   "@Schema.Model::json_update",
+   "@Schema.Model::make",
+   "@Schema.Model::merge",
+   "@Schema.Model::schema",
+   "@Schema.Model::select",
+   "@Schema.Model::sensitive",
+   "@Schema.Model::union",
+   "@Schema.Model::update",
+   "@Schema.Model::uuid_v4_bytes_insert",
+   "@Schema.Model::uuid_v4_insert",
+   "@Schema.Model::uuid_v7_insert",
+   "@Schema.Model::variant",
+   "@Schema.Model::variant_schema",
+   "@Schema.VariantField::has_variant",
+   "@Schema.VariantField::key",
+   "@Schema.VariantField::nested",
+   "@Schema.VariantField::new",
+   "@Schema.VariantField::schema",
+   "@Schema.VariantField::to_any",
+   "@Schema.VariantField::variants",
+   "@Schema.VariantField::with_default",
+   "@Schema.VariantStruct::add",
+   "@Schema.VariantStruct::extract",
+   "@Schema.VariantStruct::fields",
+   "@Schema.VariantStruct::make",
+   "@Schema.VariantStruct::merge",
+   "@Schema.VariantStruct::new",
+   "@Schema.VariantStruct::variant_keys"
+  ],
   "count": {
-   "missing": 4
+   "same": 4
   }
  },
  {
@@ -32225,30 +32291,92 @@
  {
   "module": "schema/VariantSchema",
   "effectExports": 4,
-  "status": "module-missing",
-  "reason": "not implemented yet: VariantSchema (multi-variant struct schemas) is the next Schema task",
-  "targets": [],
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Schema.VariantSchema",
+   "Schema.VariantStruct",
+   "Schema.VariantField",
+   "Schema.VariantClass",
+   "Schema.VariantUnion",
+   "Schema.AnyVariantField",
+   "Schema.Record"
+  ],
   "items": [
    {
     "effect": "isStruct",
-    "status": "missing"
+    "status": "n/a"
    },
    {
     "effect": "isField",
-    "status": "missing"
+    "status": "n/a"
    },
    {
     "effect": "fields",
-    "status": "missing"
+    "status": "same",
+    "ours": "@Schema.VariantClass::fields",
+    "sig": "fn VariantClass::fields(Self) -> Array[AnyVariantField]"
    },
    {
     "effect": "make",
-    "status": "missing"
+    "status": "alias",
+    "ours": "@Schema.VariantSchema::make",
+    "sig": "fn VariantSchema::make(ArrayView[String], default_variant~ : String) -> Self"
    }
   ],
-  "oursOnly": [],
+  "oursOnly": [
+   "@Schema.AnyVariantField::has_variant",
+   "@Schema.AnyVariantField::key",
+   "@Schema.AnyVariantField::variants",
+   "@Schema.Record::get",
+   "@Schema.Record::has",
+   "@Schema.Record::keys",
+   "@Schema.Record::length",
+   "@Schema.Record::merge",
+   "@Schema.Record::new",
+   "@Schema.Record::remove",
+   "@Schema.Record::set",
+   "@Schema.VariantClass::add",
+   "@Schema.VariantClass::as_struct",
+   "@Schema.VariantClass::extend_",
+   "@Schema.VariantClass::identifier",
+   "@Schema.VariantClass::make",
+   "@Schema.VariantClass::merge",
+   "@Schema.VariantClass::schema",
+   "@Schema.VariantClass::variant",
+   "@Schema.VariantClass::variant_schema",
+   "@Schema.VariantField::has_variant",
+   "@Schema.VariantField::key",
+   "@Schema.VariantField::nested",
+   "@Schema.VariantField::new",
+   "@Schema.VariantField::schema",
+   "@Schema.VariantField::to_any",
+   "@Schema.VariantField::variants",
+   "@Schema.VariantField::with_default",
+   "@Schema.VariantSchema::class_",
+   "@Schema.VariantSchema::default_variant",
+   "@Schema.VariantSchema::extract",
+   "@Schema.VariantSchema::field",
+   "@Schema.VariantSchema::field_evolve",
+   "@Schema.VariantSchema::field_except",
+   "@Schema.VariantSchema::field_only",
+   "@Schema.VariantSchema::union",
+   "@Schema.VariantSchema::variants",
+   "@Schema.VariantStruct::add",
+   "@Schema.VariantStruct::extract",
+   "@Schema.VariantStruct::fields",
+   "@Schema.VariantStruct::make",
+   "@Schema.VariantStruct::merge",
+   "@Schema.VariantStruct::new",
+   "@Schema.VariantStruct::variant_keys",
+   "@Schema.VariantUnion::members",
+   "@Schema.VariantUnion::schema",
+   "@Schema.VariantUnion::variant"
+  ],
   "count": {
-   "missing": 4
+   "n/a": 2,
+   "same": 1,
+   "alias": 1
   }
  },
  {

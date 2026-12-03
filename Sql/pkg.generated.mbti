@@ -68,9 +68,9 @@ pub async fn latest_migration(SqlClient, table? : String) -> @Concurrent.Outcome
 
 pub fn literal(String, params? : ArrayView[SqlValue]) -> Fragment
 
-pub fn[A, I, U, Id] make_repository(SqlClient, model~ : @Schema.Schema[A], insert_schema~ : @Schema.Schema[I], update_schema~ : @Schema.Schema[U], id_schema~ : @Schema.Schema[Id], table_name~ : String, id_column~ : String, soft_delete_column? : String) -> Repository[A, I, U, Id]
+pub fn[Id] make_repository(SqlClient, @Schema.Model, id~ : @Schema.VariantField[Id], table_name~ : String, soft_delete_column? : String) -> Repository[Id]
 
-pub fn[A, I : Eq + Hash, Id : Eq + Hash] make_resolvers(SqlClient, model~ : @Schema.Schema[A], insert_schema~ : @Schema.Schema[I], id_schema~ : @Schema.Schema[Id], id_of~ : (A) -> Id, table_name~ : String, id_column~ : String, soft_delete_column? : String, batch_window_ms? : Int32) -> RepositoryResolvers[A, I, Id]
+pub fn[Id : Eq + Hash] make_resolvers(SqlClient, @Schema.Model, id~ : @Schema.VariantField[Id], table_name~ : String, soft_delete_column? : String, batch_window_ms? : Int32) -> RepositoryResolvers[Id]
 
 pub fn or_(ArrayView[Fragment]) -> Fragment
 
@@ -232,20 +232,20 @@ pub fn RecordingDriver::new(dialect? : Dialect, handler? : (RecordedStatement) -
 pub fn RecordingDriver::sql_log(Self) -> Array[String]
 pub fn RecordingDriver::statements(Self) -> Array[RecordedStatement]
 
-pub struct Repository[A, I, U, Id] {
+pub struct Repository[Id] {
   // private fields
 }
-pub async fn[A, I, U, Id] Repository::delete(Self[A, I, U, Id], Id) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
-pub async fn[A, I, U, Id] Repository::find_by_id(Self[A, I, U, Id], Id) -> @Concurrent.Outcome[A, SqlSchemaError] noraise
-pub async fn[A, I, U, Id] Repository::insert(Self[A, I, U, Id], I) -> @Concurrent.Outcome[A, SqlSchemaError] noraise
-pub async fn[A, I, U, Id] Repository::insert_void(Self[A, I, U, Id], I) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
-pub async fn[A, I, U, Id] Repository::update(Self[A, I, U, Id], U) -> @Concurrent.Outcome[A, SqlSchemaError] noraise
-pub async fn[A, I, U, Id] Repository::update_void(Self[A, I, U, Id], U) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
+pub async fn[Id] Repository::delete(Self[Id], Id) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
+pub async fn[Id] Repository::find_by_id(Self[Id], Id) -> @Concurrent.Outcome[@Schema.Record, SqlSchemaError] noraise
+pub async fn[Id] Repository::insert(Self[Id], @Schema.Record) -> @Concurrent.Outcome[@Schema.Record, SqlSchemaError] noraise
+pub async fn[Id] Repository::insert_void(Self[Id], @Schema.Record) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
+pub async fn[Id] Repository::update(Self[Id], @Schema.Record) -> @Concurrent.Outcome[@Schema.Record, SqlSchemaError] noraise
+pub async fn[Id] Repository::update_void(Self[Id], @Schema.Record) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
 
-pub(all) struct RepositoryResolvers[A, I, Id] {
-  insert : @Resilience.RequestResolver[I, A, SqlSchemaError]
-  insert_void : @Resilience.RequestResolver[I, Unit, SqlSchemaError]
-  find_by_id : @Resilience.RequestResolver[Id, A, SqlSchemaError]
+pub(all) struct RepositoryResolvers[Id] {
+  insert : @Resilience.RequestResolver[@Schema.Record, @Schema.Record, SqlSchemaError]
+  insert_void : @Resilience.RequestResolver[@Schema.Record, Unit, SqlSchemaError]
+  find_by_id : @Resilience.RequestResolver[Id, @Schema.Record, SqlSchemaError]
   delete : @Resilience.RequestResolver[Id, Unit, SqlSchemaError]
 }
 

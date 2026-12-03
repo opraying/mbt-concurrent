@@ -1192,7 +1192,7 @@ pub fn Transformation::date_time_utc_from_string() -> Transformation[
           raise SchemaError(
             InvalidValue(
               actual=Some(Json::string(s)),
-              message="Expected a valid UTC DateTime string",
+              message="Expected a valid UTC DateTime string, got \{Json::string(s).stringify()}",
             ),
           )
       }
