@@ -14,11 +14,14 @@ export const suite = {
   async cases({ load }) {
     const S = await load("Schema")
     const Cause = await load("Cause")
+    // Our Schema::int is a 32-bit integer: an integral number within the
+    // int32 range (S.Int.check(S.isInt32()) would add safe-integer bounds and
+    // a duplicate allOf to the JSON Schema, and report 1.5 twice).
+    const int32 = S.Number.check(S.isInt(), S.isBetween({ minimum: -2147483648, maximum: 2147483647 }))
     const schemas = {
       string: S.String,
       number: S.Number,
-      // Our Schema::int is a 32-bit integer.
-      int: S.Int.check(S.isInt32()),
+      int: int32,
       boolean: S.Boolean,
       null: S.Null,
       literal: S.Literal("a"),
@@ -27,15 +30,17 @@ export const suite = {
       nonEmptyArray: S.NonEmptyArray(S.String),
       uniqueArray: S.UniqueArray(S.Number),
       tuple: S.Tuple([S.String, S.Number]),
-      struct: S.Struct({ a: S.String, b: S.optionalKey(S.Number.check(S.isGreaterThan(0))), c: S.Array(S.Int) }),
-      nested: S.Array(S.Struct({ id: S.Int, tags: S.Array(S.String).check(S.isMaxLength(2)) })),
+      struct: S.Struct({ a: S.String, b: S.optionalKey(S.Number.check(S.isGreaterThan(0))), c: S.Array(int32) }),
+      nested: S.Array(S.Struct({ id: int32, tags: S.Array(S.String).check(S.isMaxLength(2)) })),
       record: S.Record(S.String, S.Number),
       union: S.Union([S.String.check(S.isMaxLength(1)), S.String.check(S.isStartingWith("ab"))]),
       nullable: S.NullOr(S.Number),
       minLength: S.String.check(S.isMinLength(2)),
       maxLength: S.String.check(S.isMaxLength(3)),
       lengthBoth: S.String.check(S.isMinLength(2), S.isMaxLength(3)),
-      pattern: S.String.check(S.isPattern(/^a+$/)),
+      // JSON Schema patterns are ECMA-262 with Unicode semantics (the u flag),
+      // which is what Schema::is_pattern exports.
+      pattern: S.String.check(S.isPattern(/^a+$/u)),
       nonEmptyString: S.NonEmptyString,
       between: S.Number.check(S.isBetween({ minimum: 1, maximum: 10 })),
       betweenExclusive: S.Number.check(S.isBetween({ minimum: 1, maximum: 10, exclusiveMinimum: true, exclusiveMaximum: true })),

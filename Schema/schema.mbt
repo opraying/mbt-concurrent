@@ -506,28 +506,57 @@ pub fn Schema::bool() -> Schema[Bool] {
 }
 
 ///|
-/// Schema for a JSON number holding a 32-bit integer (Effect `Schema.Int`); fractional or
-/// out-of-range numbers are rejected.
+/// Schema for a 32-bit integer: an integral JSON number between -2147483648
+/// and 2147483647 (Effect `Schema.Number.check(Schema.isInt(),
+/// Schema.isBetween({ minimum: -2147483648, maximum: 2147483647 }))`).
+/// A non-integer or unsafe number fails with "Expected an integer", an
+/// out-of-range one with "Expected a value between -2147483648 and
+/// 2147483647" (both when collecting all errors). The JSON Schema export is
+/// `{"type": "integer", "minimum": -2147483648, "maximum": 2147483647}`.
 pub fn Schema::int() -> Schema[Int32] {
-  leaf(
+  let base = leaf(
     AInteger,
-    (j, _) => {
+    (j, ctx) => {
       match j {
-        Number(d, ..) =>
-          if d != d.floor() {
-            type_error("an integer", j)
-          } else if d >= -2147483648.0 && d <= 2147483647.0 {
-            d.to_int()
+        Number(d, ..) => {
+          let not_integer = d != d.floor() ||
+            d.abs() > max_safe_integer.to_double()
+          let out_of_range = !(d >= -2147483648.0 && d <= 2147483647.0)
+          let integer_issue : Issue = InvalidType(
+            expected="an integer",
+            actual=Some(j),
+          )
+          let range_issue : Issue = InvalidType(
+            expected="a value between -2147483648 and 2147483647",
+            actual=Some(j),
+          )
+          if not_integer && out_of_range && ctx.all {
+            raise SchemaError(
+              Composite(expected="integer", actual=Some(j), issues=[
+                integer_issue, range_issue,
+              ]),
+            )
+          } else if not_integer {
+            raise SchemaError(integer_issue)
+          } else if out_of_range {
+            raise SchemaError(range_issue)
           } else {
-            // Effect's `Schema.Int.check(Schema.isInt32())` message.
-            type_error("a value between -2147483648 and 2147483647", j)
+            d.to_int()
           }
+        }
         _ => type_error("number", j)
       }
     },
     (i, _) => Json::number(i.to_double()),
     g => gen_int64(g, -2147483648L, 2147483647L).to_int(),
   )
+  {
+    ..base,
+    node: {
+      ..base.node,
+      checks: [Minimum(-2147483648.0, false), Maximum(2147483647.0, false)],
+    },
+  }
 }
 
 ///|

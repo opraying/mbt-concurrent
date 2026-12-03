@@ -40,7 +40,7 @@ test "OpenAPI exports struct objects with additionalProperties false (Effect onE
   ])
   assert_eq(
     payload.unwrap_or(Json::null()).stringify(),
-    "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"qty\":{\"type\":\"integer\"}},\"required\":[\"name\",\"qty\"],\"additionalProperties\":false}",
+    "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"qty\":{\"type\":\"integer\",\"minimum\":-2147483648,\"maximum\":2147483647}},\"required\":[\"name\",\"qty\"],\"additionalProperties\":false}",
   )
   assert_eq(
     ox_find(spec, ["components", "schemas", "Item", "additionalProperties"]),
