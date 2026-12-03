@@ -812,7 +812,8 @@ pub fn[E] Layer::tap_error(
 ///|
 /// Retry failed builds of this `Layer[E]` according to `schedule`, closing any partially
 /// acquired child `@Async.AsyncScope` between attempts via protected LIFO teardown so
-/// zero resources leak. Defects and external interruptions are never retried.
+/// zero resources leak. Defects and pure interruptions are never retried; a typed
+/// failure next to an interruption is (Effect's `findRecoverableError`).
 pub fn[E, Out] Layer::retry(
   self : Layer[E],
   schedule : @Schedule.StepSchedule[Out, E],
@@ -855,7 +856,10 @@ pub fn[E, Out] Layer::retry(
           for cf in cfs {
             full_cause = full_cause.append_reason(Cleanup(cf))
           }
-          if full_cause.has_interrupt() || !full_cause.all_defects().is_empty() {
+          // Effect's findRecoverableError: defects are never retried; a typed
+          // failure next to an interruption is (cancellation of this fiber is
+          // checked below before every step)
+          if full_cause.has_dies() {
             return @Concurrent.Exit::ExitFailure(full_cause)
           }
           match full_cause.first_failure() {

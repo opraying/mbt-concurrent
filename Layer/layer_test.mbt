@@ -929,3 +929,51 @@ async test "Context::update, Layer::from_config, and ManagedRuntime::fork_task" 
     )
   })
 }
+
+///|
+async test "Layer::retry: defects never retry, failure next to an interruption does (Effect findRecoverableError)" {
+  let tag : @Layer.ServiceTag[Int32] = @Layer.ServiceTag::make("retry-cause")
+  let attempts : Ref[Int32] = { val: 0, }
+  let mixed : @Layer.Layer[String] = @Layer.Layer::from_build((
+    _input,
+    _scope,
+    _memo,
+  ) => {
+    attempts.val += 1
+    if attempts.val < 3 {
+      ExitFailure(
+        @Concurrent.Cause::fail("e").combine(
+          @Concurrent.Cause::interrupt(UserRequested("child")),
+        ),
+      )
+    } else {
+      ExitSuccess(@Layer.Context::empty().add(tag, attempts.val))
+    }
+  })
+  let (out, _) : (@Concurrent.Outcome[Int32, String], @Concurrent.Cause[String]) = @Layer.with_layer(
+    mixed.retry(@Schedule.StepSchedule::recurs(5)),
+    ctx => Success(ctx.get(tag).unwrap_or(0)),
+  )
+  assert_eq(out, Success(3))
+  attempts.val = 0
+  let dying : @Layer.Layer[String] = @Layer.Layer::from_build((
+    _input,
+    _scope,
+    _memo,
+  ) => {
+    attempts.val += 1
+    ExitFailure(
+      @Concurrent.Cause::fail("e").combine(
+        @Concurrent.Cause::die({ message: "d", location: "test", }),
+      ),
+    )
+  })
+  let (died, _) : (
+    @Concurrent.Outcome[Int32, String],
+    @Concurrent.Cause[String],
+  ) = @Layer.with_layer(dying.retry(@Schedule.StepSchedule::recurs(5)), _ctx => {
+    Success(0)
+  })
+  assert_true(died is Defect(_) || died.is_failure())
+  assert_eq(attempts.val, 1)
+}

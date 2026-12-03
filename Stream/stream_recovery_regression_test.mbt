@@ -199,3 +199,98 @@ async test "Channel.from_iter replays a single-pass Iter like Stream.from_iter" 
     other => fail("expected a defect, got \{other}")
   }
 }
+
+///|
+// Effect's Stream.retry / Channel.retry use findRecoverableError: a defect is
+// never retried, a pure interruption is not retried, but a typed failure that
+// arrives next to an interruption is.
+
+///|
+fn mixed_cause(run : Int32) -> @Concurrent.Cause[String]? {
+  if run < 3 {
+    Some(
+      @Concurrent.Cause::fail("e").combine(
+        @Concurrent.Cause::interrupt(UserRequested("child")),
+      ),
+    )
+  } else {
+    None
+  }
+}
+
+///|
+async test "Stream.retry skips defects and interruptions, retries failure+interrupt" {
+  let runs : Ref[Int32] = { val: 0, }
+  let src : @Stream.Stream[Int32, String] = @Stream.Stream::suspend(() => {
+    runs.val += 1
+    match mixed_cause(runs.val) {
+      Some(c) => @Stream.Stream::fail_cause(c)
+      None => @Stream.Stream::succeed(runs.val)
+    }
+  })
+  assert_eq(
+    src.retry(@Schedule.StepSchedule::recurs(5)).run_collect(),
+    Success([3]),
+  )
+  assert_eq(runs.val, 3)
+  runs.val = 0
+  let die : @Stream.Stream[Int32, String] = @Stream.Stream::suspend(() => {
+    runs.val += 1
+    @Stream.Stream::fail_cause(
+      @Concurrent.Cause::fail("e").combine(
+        @Concurrent.Cause::die({ message: "d", location: "test", }),
+      ),
+    )
+  })
+  assert_false(
+    die.retry(@Schedule.StepSchedule::recurs(5)).run_collect() is Success(_),
+  )
+  assert_eq(runs.val, 1)
+  runs.val = 0
+  let interrupted : @Stream.Stream[Int32, String] = @Stream.Stream::suspend(() => {
+    runs.val += 1
+    @Stream.Stream::fail_cause(@Concurrent.Cause::interrupt(UserRequested("x")))
+  })
+  ignore(interrupted.retry(@Schedule.StepSchedule::recurs(5)).run_collect())
+  assert_eq(runs.val, 1)
+}
+
+///|
+async test "Channel.retry skips defects and interruptions, retries failure+interrupt" {
+  let runs : Ref[Int32] = { val: 0, }
+  let src : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::suspend(() => {
+      runs.val += 1
+      match mixed_cause(runs.val) {
+        Some(c) => @Stream.Channel::fail_cause(c)
+        None => @Stream.Channel::from_array([runs.val][:])
+      }
+    },
+  )
+  assert_eq(
+    src.retry(@Schedule.StepSchedule::recurs(5)).run_collect(),
+    Success(([3], ())),
+  )
+  assert_eq(runs.val, 3)
+  runs.val = 0
+  let die : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::suspend(() => {
+      runs.val += 1
+      @Stream.Channel::fail_cause(
+        @Concurrent.Cause::fail("e").combine(
+          @Concurrent.Cause::die({ message: "d", location: "test", }),
+        ),
+      )
+    },
+  )
+  ignore(die.retry(@Schedule.StepSchedule::recurs(5)).run_collect())
+  assert_eq(runs.val, 1)
+  runs.val = 0
+  let interrupted : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::suspend(() => {
+      runs.val += 1
+      @Stream.Channel::fail_cause(
+        @Concurrent.Cause::interrupt(UserRequested("x")),
+      )
+    },
+  )
+  ignore(interrupted.retry(@Schedule.StepSchedule::recurs(5)).run_collect())
+  assert_eq(runs.val, 1)
+}
