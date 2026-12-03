@@ -66,8 +66,20 @@ async test "Net/live native SocketServer graceful shutdown on cancellation" {
   })
 
   assert_true(closed_flag.val)
-  let after = @Net.Socket::connect(addr.host, addr.port)
-  assert_true(after is Failure(OpenError(_)))
+  // the listener closes as the cancelled task unwinds; allow it a moment under load
+  let mut refused = false
+  for _ in 0..<100 {
+    match @Net.Socket::connect(addr.host, addr.port) {
+      Failure(OpenError(_)) => {
+        refused = true
+        break
+      }
+      Success(sock) => sock.close()
+      _ => ()
+    }
+    let _ = @Async.sleep(@Concurrent.Duration::millis(20L))
+  }
+  assert_true(refused)
 }
 
 ///|

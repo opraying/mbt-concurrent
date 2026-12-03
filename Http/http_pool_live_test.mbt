@@ -159,6 +159,9 @@ async test "Http/pool live: a connection the server closed while idle is not reu
     while srv.open.val > 0 {
       @async.pause()
     }
+    // the idle probe is a zero-timeout peek, so give the FIN time to reach
+    // the client socket (under load it can lag the server-side close)
+    @async.sleep(50)
     // a POST is never retried, so this only succeeds because the idle
     // probe noticed the close before sending
     let out = client.execute(

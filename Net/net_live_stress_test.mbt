@@ -580,7 +580,14 @@ async test "Net/live fault injection: abrupt disconnect, cancellation, closed po
     let c1 = expect_ok(@Net.Socket::connect(addr.host, addr.port))
     let _ = expect_ok(c1.write(Bytes::make(64, b'\xAA')))
     c1.close()
-    let _ = @Async.sleep(@Concurrent.Duration::millis(25L))
+    // wait (bounded) until the server observed the abrupt EOF; under load the
+    // handler may run well after 25 ms, and closing the server cancels it
+    for _ in 0..<1000 {
+      if abrupt_eofs.val >= 1 {
+        break
+      }
+      let _ = @Async.sleep(@Concurrent.Duration::millis(10L))
+    }
 
     // Healthy client after abrupt disconnect still succeeds
     let c2_res = @Net.Socket::with_connect(addr.host, addr.port, async fn(c2) {

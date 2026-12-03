@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+### Wave 3: GraphQL, Sql and SqlPg, DevTools, our own WebSocket client, follow-ups
+
+30 packages. `DevTools`, `GraphQL`, `Sql` and `SqlPg` are new. Native tests 2,368 → 2,549; wasm and js 2,215 → 2,368 each. API matrix: 279 mapped Effect modules, 0 missing.
+
+- **`docs/UPSTREAM_ISSUES.md`** (new) lists 11 upstream bugs and limitations, each with a standalone repro project under `docs/upstream-repros/`:
+  - core/async: closing a listener does not wake `accept`;
+  - the core/async WebSocket client aborts the process on concurrent sends, on pings over 125 bytes and on scheme-less URLs, and `close` does not wake `ping`;
+  - a moonc `--release` internal assertion;
+  - x json5 has no nesting limit;
+  - `@env.rand` returns `None` on wasm-gc;
+  - and others. Each entry links to the workaround in our code.
+- **New `GraphQL`** (Effect `graphql/*`):
+  - Typed client with HTTP, SSE, graphql-transport-ws and in-process transports, plus groups, middleware, resolvers and pagination.
+  - A spec server: October 2021 parser and printer, all 27 graphql-js validation rules, async execution, introspection, `QueryLimits` (size, tokens, depth, complexity, aliases), and GraphQL-over-HTTP, graphql-sse and graphql-transport-ws endpoints.
+  - 2,590 graphql-js and Effect oracle cases.
+- **New `Sql`** (Effect `sql/*`):
+  - Parameter-bound `Statement` builder with pg, sqlite and mysql compilers.
+  - `SqlClient` with nested savepoint transactions and `after_commit`.
+  - `SqlResolver`, `SqlSchema`, `SqlModel`, `Migrator` (file-system loader) and a recording test driver.
+- **New `SqlPg`**: a pure-MoonBit PostgreSQL protocol v3 driver.
+  - Authentication: SCRAM-SHA-256(-PLUS); MD5 and cleartext only when opted in. TLS with libpq-style `sslmode`.
+  - Queries: prepared-statement LRU cache; binary and text decoding (arrays, numeric, json, timestamps); streaming portals.
+  - LISTEN/NOTIFY as a Stream, and a CancelRequest when a query fiber is interrupted.
+  - Pool, row and byte limits, and `statement_timeout`.
+  - Live suite against postgres:17, gated by `MBT_PG_URL`.
+- **New `DevTools`** (Effect `devtools/*`):
+  - Byte-compatible wire schema.
+  - A client that mirrors the Tracer, the metrics and the pings, and reconnects on a Schedule with a bounded buffer.
+  - A server hub on `HttpRouter::websocket`, and layers.
+  - Interop with Effect's client and server in Node is tested in both directions.
+  - `Observe` gains `Tracer::subscribe`.
+- **WebSocket client on our own engine** (breaking):
+  - The client no longer uses the core/async WebSocket client.
+  - Masks come from `SecureRandom::system`. Sends are serialised. The close handshake has a timeout, and keepalive has no lost-pong race.
+  - Supports subprotocols, custom headers (reserved ones refused), `wss://` and HTTP CONNECT proxies.
+  - permessage-deflate (RFC 7692) on client and server, with a decompression-bomb limit.
+  - `connect`, `with_connect` and `make_channel` now take `options`, `protocols`, `group` and `proxy*`.
+  - `WebSocketConn::accept` performs the server handshake on a raw socket. Handshakes time out after 30 s by default.
+- **Follow-ups** (several breaking):
+  - RSA private-key operations are blinded and each result is verified.
+  - `Url` hosts: full UTS #46 mapping and NFC normalisation (Unicode 17), the CONTEXTJ and Bidi rules, the WHATWG IPv4 host parser, and percent-encoded userinfo.
+  - `HttpClientPool` evicts idle connections in the background when given a `group`.
+  - Jose imports and exports RSA-OAEP and ECDH-ES JWE keys as SPKI, PKCS#8 and PEM.
+  - `handle_payload_stream` answers 413.
+  - `Channel::from_iterable` takes an iterator factory and runs again on every run.
+  - Retry never retries a defect or a plain interruption, as in Effect.
+  - `Schema::int` exports int32 bounds and reports Effect's issues.
+  - The table generators are in `scripts/gen/idna/`.
+- **Test hardening**: three live tests no longer race under parallel load: the Net abrupt-disconnect test, the Net listener-closed test, and the HttpClientPool idle-close test.
+
 ### Wave 2: JOSE, asymmetric crypto, WebSocket server, connection pool, parity
 
 26 packages (`Jose` is new). Native tests 2,077 → 2,368; wasm/js 1,961 → 2,215. API matrix: 258 mapped Effect modules, 0 missing.

@@ -11,6 +11,9 @@ Every reproduced entry has a standalone reproduction under
 this library. Each one is its own moon module and is ignored by the root
 module's build.
 
+
+> **Note (wave 3):** our WebSocket client now runs on our own RFC 6455 engine (`Net/websocket_client.mbt`, `Net/websocket_engine.mbt`), so U2, U3, U5 and U6 no longer affect this library. The file references in those entries point to commit `f9cd7b3`, from before the switch. The repro projects still show each bug in core/async.
+
 ## Environment
 
 | Item | Version |

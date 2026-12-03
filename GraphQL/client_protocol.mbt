@@ -886,9 +886,14 @@ pub fn GraphQLProtocol::websocket_url(
   keep_alive_ms~ : Int32? = Some(10000),
 ) -> GraphQLProtocol {
   let headers = headers.to_owned()
-  headers.push(("sec-websocket-protocol", GRAPHQL_TRANSPORT_WS_PROTOCOL))
   GraphQLProtocol::websocket(
-    () => @Net.WebSocketConn::connect(url, headers~),
+    () => {
+      @Net.WebSocketConn::connect(
+        url,
+        protocols=[GRAPHQL_TRANSPORT_WS_PROTOCOL],
+        headers~,
+      )
+    },
     connection_params~,
     ack_timeout_ms~,
     keep_alive_ms~,
