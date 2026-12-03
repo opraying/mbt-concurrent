@@ -309,6 +309,12 @@ pub(all) enum SpanKind {
 pub fn SpanKind::output(Self, &@builtin.Logger) -> Unit
 pub impl Show for SpanKind
 
+pub(all) enum SpanLifecycle {
+  SpanStarted(Span)
+  SpanEventAdded(Span, SpanEvent)
+  SpanEnded(Span)
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct SpanLink {
   trace_id : String
@@ -374,9 +380,15 @@ pub fn Tracer::on_span_end(Self, (SpanSnapshot) -> Unit) -> Unit
 pub fn Tracer::start_child_span(Self, Span, String, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
 pub fn Tracer::start_span(Self, String, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
 pub fn Tracer::start_span_with_external_parent(Self, String, ExternalSpan, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
+pub fn Tracer::subscribe(Self, (SpanLifecycle) -> Unit) -> TracerSubscription
 pub fn Tracer::to_otlp_json(Self, service_name? : String) -> String
 pub async fn[A, E] Tracer::with_span_async(Self, String, async (Span) -> @Concurrent.Outcome[A, E], parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> @Concurrent.Outcome[A, E] noraise
 pub fn[A] Tracer::with_span_sync(Self, String, (Span) -> A raise?, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> A raise?
+
+pub struct TracerSubscription {
+  // private fields
+}
+pub fn TracerSubscription::unsubscribe(Self) -> Bool
 
 // Type aliases
 
