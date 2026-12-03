@@ -151,7 +151,9 @@ export const suite = {
         if (j && typeof j === "object") {
           const o = {}
           for (const [k, v] of Object.entries(j)) {
-            o[k] = k === "spanId" ? stable(v, 16) : k === "traceId" ? stable(v, 32) : normalize(v)
+            // fiber ids come from a process-global counter, so they depend on which
+            // suites ran first: pin them
+            o[k] = k === "spanId" ? stable(v, 16) : k === "traceId" ? stable(v, 32) : k === "effect.fiberId" ? 2 : normalize(v)
           }
           return o
         }
