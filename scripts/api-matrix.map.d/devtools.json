@@ -1,0 +1,32 @@
+{
+  "modules": {
+    "devtools/DevTools": {
+      "targets": [
+        "DevTools.DevTools"
+      ]
+    },
+    "devtools/DevToolsClient": {
+      "targets": [
+        "DevTools.DevToolsClient"
+      ]
+    },
+    "devtools/DevToolsSchema": {
+      "targets": [
+        "DevTools.Request",
+        "DevTools.Response",
+        "DevTools.Span",
+        "DevTools.SpanEvent",
+        "DevTools.ExternalSpan",
+        "DevTools.Metric",
+        "DevTools.SpanExit"
+      ]
+    },
+    "devtools/DevToolsServer": {
+      "targets": [
+        "DevTools.DevToolsServer",
+        "DevTools.DevToolsServerClient"
+      ]
+    }
+  },
+  "aliases": {}
+}
