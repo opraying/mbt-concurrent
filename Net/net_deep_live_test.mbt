@@ -397,13 +397,24 @@ async test "Net/deep live WebSocket: concurrent large sends from two tasks arriv
 
 ///|
 async test "Net/deep live open timeouts and refused connections map to OpenError" {
-  // a closed port fails fast
-  let probe = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
-  let closed_port = probe.addr.port.to_int()
-  probe.close()
-  assert_true(
-    @Net.Socket::connect("127.0.0.1", closed_port) is Failure(OpenError(_)),
-  )
+  // a closed port fails fast; under parallel load another process can grab a
+  // just-released ephemeral port, so try a few fresh ones
+  let mut closed_port = 0
+  let mut refused = false
+  for _ in 0..<5 {
+    let probe = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    closed_port = probe.addr.port.to_int()
+    probe.close()
+    match @Net.Socket::connect("127.0.0.1", closed_port) {
+      Failure(OpenError(_)) => {
+        refused = true
+        break
+      }
+      Success(sock) => sock.close()
+      _ => ()
+    }
+  }
+  assert_true(refused)
   assert_true(
     @Net.WebSocketConn::connect("ws://127.0.0.1:\{closed_port}/") is Failure(_),
   )
