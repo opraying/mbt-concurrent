@@ -19,7 +19,7 @@ import {
 }
 
 // Values
-pub fn domain_to_ascii(String) -> String?
+pub fn domain_to_ascii(String, check_bidi? : Bool) -> String?
 
 pub fn punycode_decode(String) -> String?
 
