@@ -166,8 +166,12 @@ pub struct Jwk {
 }
 pub fn Jwk::alg(Self) -> String?
 pub fn Jwk::crv(Self) -> String?
+pub fn Jwk::export_encryption_pkcs8(JweKey) -> @Concurrent.Outcome[@Config.Redacted[Bytes], JoseError]
+pub fn Jwk::export_encryption_pkcs8_pem(JweKey) -> @Concurrent.Outcome[@Config.Redacted[String], JoseError]
 pub fn Jwk::export_encryption_private(JweKey) -> @Concurrent.Outcome[@Config.Redacted[Self], JoseError]
 pub fn Jwk::export_encryption_public(JweKey) -> @Concurrent.Outcome[Self, JoseError]
+pub fn Jwk::export_encryption_spki(JweKey) -> @Concurrent.Outcome[Bytes, JoseError]
+pub fn Jwk::export_encryption_spki_pem(JweKey) -> @Concurrent.Outcome[String, JoseError]
 pub fn Jwk::export_pkcs8(JwsKey) -> @Concurrent.Outcome[@Config.Redacted[Bytes], JoseError]
 pub fn Jwk::export_pkcs8_pem(JwsKey) -> @Concurrent.Outcome[@Config.Redacted[String], JoseError]
 pub fn Jwk::export_private(JwsKey) -> @Concurrent.Outcome[@Config.Redacted[Self], JoseError]
@@ -180,9 +184,13 @@ pub fn Jwk::generate_encryption_secret(JweKeyAlgorithm, random~ : @Crypto.Secure
 pub fn Jwk::generate_key_pair(JwsAlgorithm, random~ : @Crypto.SecureRandom, kid? : String, modulus_length? : Int32) -> @Concurrent.Outcome[JwkKeyPair, JoseError]
 pub fn Jwk::generate_secret(JwsAlgorithm, random~ : @Crypto.SecureRandom, kid? : String) -> @Concurrent.Outcome[@Config.Redacted[Self], JoseError]
 pub fn Jwk::get(Self, String) -> @json.Json?
+pub fn Jwk::import_encryption_pkcs8(@Config.Redacted[Bytes], JweKeyAlgorithm, encryption? : JweEncryption, kid? : String) -> @Concurrent.Outcome[JweKey, JoseError]
+pub fn Jwk::import_encryption_pkcs8_pem(@Config.Redacted[String], JweKeyAlgorithm, encryption? : JweEncryption, kid? : String) -> @Concurrent.Outcome[JweKey, JoseError]
 pub fn Jwk::import_encryption_private(@Config.Redacted[Self], JweKeyAlgorithm, encryption? : JweEncryption) -> @Concurrent.Outcome[JweKey, JoseError]
 pub fn Jwk::import_encryption_public(Self, JweKeyAlgorithm, encryption? : JweEncryption) -> @Concurrent.Outcome[JweKey, JoseError]
 pub fn Jwk::import_encryption_secret(@Config.Redacted[Self], JweKeyAlgorithm, encryption? : JweEncryption) -> @Concurrent.Outcome[JweKey, JoseError]
+pub fn Jwk::import_encryption_spki(BytesView, JweKeyAlgorithm, encryption? : JweEncryption, kid? : String) -> @Concurrent.Outcome[JweKey, JoseError]
+pub fn Jwk::import_encryption_spki_pem(String, JweKeyAlgorithm, encryption? : JweEncryption, kid? : String) -> @Concurrent.Outcome[JweKey, JoseError]
 pub fn Jwk::import_pkcs8(@Config.Redacted[Bytes], JwsAlgorithm, kid? : String, random? : @Crypto.SecureRandom) -> @Concurrent.Outcome[JwsKey, JoseError]
 pub fn Jwk::import_pkcs8_pem(@Config.Redacted[String], JwsAlgorithm, kid? : String, random? : @Crypto.SecureRandom) -> @Concurrent.Outcome[JwsKey, JoseError]
 pub fn Jwk::import_private(@Config.Redacted[Self], JwsAlgorithm, random? : @Crypto.SecureRandom) -> @Concurrent.Outcome[JwsKey, JoseError]

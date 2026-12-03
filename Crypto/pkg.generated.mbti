@@ -278,6 +278,7 @@ pub fn KeyWrap::generate_key(Self, KeyWrapAlgorithm) -> KeyWrapKey
 pub fn KeyWrap::generate_key_pair(Self, RsaOaep) -> @Concurrent.Outcome[KeyWrapKeyPair, CryptoError]
 pub fn KeyWrap::key(KeyWrapAlgorithm, BytesView) -> @Concurrent.Outcome[KeyWrapKey, CryptoError]
 pub fn KeyWrap::make(SecureRandom) -> Self
+pub fn KeyWrap::public_key_of(Self, KeyWrapPrivateKey) -> KeyWrapPublicKey
 pub fn[K : UnwrapKey] KeyWrap::unwrap(Self, K, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[SecretKey, CryptoError]
 pub fn[K : WrapKey] KeyWrap::wrap(Self, K, SecretKey) -> @Concurrent.Outcome[Bytes, CryptoError]
 

@@ -933,3 +933,263 @@ fn optional_header_bytes(
     Some(_) => invalid_token("The \{name} header parameter must be a string")
   }
 }
+
+///|
+/// The Crypto key families an asymmetric JWE algorithm accepts: RSA-OAEP with
+/// its hash, or ECDH on P-256 / P-384 / P-521 / X25519 (the key itself says
+/// which curve).
+fn encryption_candidates(
+  algorithm : JweKeyAlgorithm,
+) -> Array[@Crypto.AsymmetricAlgorithm] raise JoseError {
+  match oaep_algorithm(algorithm) {
+    Some(oaep) => [KeyWrap(oaep)]
+    None => {
+      if !is_ecdh(algorithm) {
+        invalid_argument(
+          "\{algorithm.name()} is not an asymmetric algorithm: use import_encryption_secret",
+        )
+      }
+      [
+        KeyAgreement(Ecdh(P256)),
+        KeyAgreement(Ecdh(P384)),
+        KeyAgreement(Ecdh(P521)),
+        KeyAgreement(X25519),
+      ]
+    }
+  }
+}
+
+///|
+/// Decode with the first candidate family that accepts the key; the error of
+/// the last attempt explains a key that fits none.
+fn[D, K] decode_encryption_key(
+  algorithm : JweKeyAlgorithm,
+  description : String,
+  decode : (@Crypto.AsymmetricAlgorithm, D) -> @Concurrent.Outcome[
+    K,
+    @Crypto.CryptoError,
+  ],
+  data : D,
+) -> K raise JoseError {
+  let mut last : @Crypto.CryptoError? = None
+  for family in encryption_candidates(algorithm) {
+    match decode(family, data) {
+      Success(key) => return key
+      Failure(e) | FailureWithCleanup(e, _) => last = Some(e)
+      _ => ()
+    }
+  }
+  match last {
+    Some(e) => raise crypto_failure(description, e)
+    None => invalid_key(description)
+  }
+}
+
+///|
+fn[D] decode_encryption_public_with(
+  format : @Crypto.KeyFormat[D],
+  data : D,
+  algorithm : JweKeyAlgorithm,
+  encryption : JweEncryption?,
+  kid : String?,
+) -> @Concurrent.Outcome[JweKey, JoseError] {
+  run_jose(() => {
+    let key = decode_encryption_key(
+      algorithm,
+      "Invalid public key for \{algorithm.name()}",
+      (family, d) => format.decode_public(family, d),
+      data,
+    )
+    { algorithm, encryption, kid, material: jwe_public_material(key), }
+  })
+}
+
+///|
+fn[D] decode_encryption_private_with(
+  format : @Crypto.KeyFormat[D],
+  data : D,
+  algorithm : JweKeyAlgorithm,
+  encryption : JweEncryption?,
+  kid : String?,
+) -> @Concurrent.Outcome[JweKey, JoseError] {
+  run_jose(() => {
+    let key = decode_encryption_key(
+      algorithm,
+      "Could not import the private key for \{algorithm.name()}",
+      (family, d) => format.decode_private(family, d),
+      data,
+    )
+    let material = match key {
+      KeyWrap(k) => {
+        check_rsa_bits(Some(k.algorithm().modulus_length))
+        OaepPrivate(k, @Crypto.KeyWrap::make(no_random()).public_key_of(k))
+      }
+      KeyAgreement(k) =>
+        AgreementPrivate(
+          k,
+          @Crypto.KeyAgreement::make(no_random()).public_key_of(k),
+        )
+      _ => invalid_key("Expected an encryption key")
+    }
+    { algorithm, encryption, kid, material, }
+  })
+}
+
+///|
+/// Imports an SPKI (DER) public key for an asymmetric JWE algorithm (jose
+/// `importSPKI`): RSA-OAEP / RSA-OAEP-256 need an RSA key of at least 2048
+/// bits; the ECDH-ES algorithms take an EC P-256 / P-384 / P-521 or X25519 key,
+/// whichever curve the key names. The key encrypts; it cannot decrypt.
+/// `encryption`, when given, restricts the content encryption.
+pub fn Jwk::import_encryption_spki(
+  der : BytesView,
+  algorithm : JweKeyAlgorithm,
+  encryption? : JweEncryption,
+  kid? : String,
+) -> @Concurrent.Outcome[JweKey, JoseError] {
+  decode_encryption_public_with(
+    @Crypto.KeyFormat::spki(),
+    der.to_owned(),
+    algorithm,
+    encryption,
+    kid,
+  )
+}
+
+///|
+/// Imports a PEM `PUBLIC KEY` (SPKI) for an asymmetric JWE algorithm (see
+/// `import_encryption_spki`).
+pub fn Jwk::import_encryption_spki_pem(
+  pem : String,
+  algorithm : JweKeyAlgorithm,
+  encryption? : JweEncryption,
+  kid? : String,
+) -> @Concurrent.Outcome[JweKey, JoseError] {
+  decode_encryption_public_with(
+    @Crypto.KeyFormat::pem(@Crypto.KeyFormat::spki()),
+    pem,
+    algorithm,
+    encryption,
+    kid,
+  )
+}
+
+///|
+/// Imports a redacted PKCS#8 (DER) private key for an asymmetric JWE algorithm
+/// (jose `importPKCS8`; families as in `import_encryption_spki`). The key
+/// decrypts, and encrypts to itself.
+pub fn Jwk::import_encryption_pkcs8(
+  input : @Config.Redacted[Bytes],
+  algorithm : JweKeyAlgorithm,
+  encryption? : JweEncryption,
+  kid? : String,
+) -> @Concurrent.Outcome[JweKey, JoseError] {
+  decode_encryption_private_with(
+    @Crypto.KeyFormat::pkcs8(),
+    input.value(),
+    algorithm,
+    encryption,
+    kid,
+  )
+}
+
+///|
+/// Imports a redacted PEM `PRIVATE KEY` (PKCS#8) for an asymmetric JWE
+/// algorithm (see `import_encryption_pkcs8`).
+pub fn Jwk::import_encryption_pkcs8_pem(
+  input : @Config.Redacted[String],
+  algorithm : JweKeyAlgorithm,
+  encryption? : JweEncryption,
+  kid? : String,
+) -> @Concurrent.Outcome[JweKey, JoseError] {
+  decode_encryption_private_with(
+    @Crypto.KeyFormat::pem(@Crypto.KeyFormat::pkcs8()),
+    input.value(),
+    algorithm,
+    encryption,
+    kid,
+  )
+}
+
+///|
+fn jwe_public_crypto_key(key : JweKey) -> @Crypto.Key raise JoseError {
+  match key.material {
+    OaepPublic(k) | OaepPrivate(_, k) => Public(KeyWrap(k))
+    AgreementPublic(k) | AgreementPrivate(_, k) => Public(KeyAgreement(k))
+    _ => invalid_key("\{key.algorithm.name()} keys are not asymmetric")
+  }
+}
+
+///|
+fn jwe_private_crypto_key(key : JweKey) -> @Crypto.Key raise JoseError {
+  match key.material {
+    OaepPrivate(k, _) => Private(KeyWrap(k))
+    AgreementPrivate(k, _) => Private(KeyAgreement(k))
+    _ => invalid_key("Expected a private key")
+  }
+}
+
+///|
+/// The SPKI (DER) public key of an asymmetric JWE key (jose `exportSPKI`); a
+/// private key exports its public half.
+pub fn Jwk::export_encryption_spki(
+  key : JweKey,
+) -> @Concurrent.Outcome[Bytes, JoseError] {
+  run_jose(() => {
+    crypto_get(
+      "Could not export the SPKI key",
+      @Crypto.KeyFormat::spki().encode(jwe_public_crypto_key(key)),
+    )
+  })
+}
+
+///|
+/// The PEM `PUBLIC KEY` of an asymmetric JWE key (see `export_encryption_spki`).
+pub fn Jwk::export_encryption_spki_pem(
+  key : JweKey,
+) -> @Concurrent.Outcome[String, JoseError] {
+  run_jose(() => {
+    crypto_get(
+      "Could not export the SPKI key",
+      @Crypto.KeyFormat::pem(@Crypto.KeyFormat::spki()).encode(
+        jwe_public_crypto_key(key),
+      ),
+    )
+  })
+}
+
+///|
+/// The redacted PKCS#8 (DER) private key of a private asymmetric JWE key (jose
+/// `exportPKCS8`).
+pub fn Jwk::export_encryption_pkcs8(
+  key : JweKey,
+) -> @Concurrent.Outcome[@Config.Redacted[Bytes], JoseError] {
+  run_jose(() => {
+    @Config.Redacted::make(
+      crypto_get(
+        "Could not export the PKCS#8 key",
+        @Crypto.KeyFormat::pkcs8().encode(jwe_private_crypto_key(key)),
+      ),
+      label="pkcs8",
+    )
+  })
+}
+
+///|
+/// The redacted PEM `PRIVATE KEY` of a private asymmetric JWE key (see
+/// `export_encryption_pkcs8`).
+pub fn Jwk::export_encryption_pkcs8_pem(
+  key : JweKey,
+) -> @Concurrent.Outcome[@Config.Redacted[String], JoseError] {
+  run_jose(() => {
+    @Config.Redacted::make(
+      crypto_get(
+        "Could not export the PKCS#8 key",
+        @Crypto.KeyFormat::pem(@Crypto.KeyFormat::pkcs8()).encode(
+          jwe_private_crypto_key(key),
+        ),
+      ),
+      label="pkcs8",
+    )
+  })
+}

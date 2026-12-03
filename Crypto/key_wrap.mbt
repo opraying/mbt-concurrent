@@ -411,6 +411,16 @@ fn KeyWrapPrivateKey::public(self : KeyWrapPrivateKey) -> KeyWrapPublicKey {
 }
 
 ///|
+/// The public key of an RSA-OAEP private key (like `KeyAgreement::public_key_of`
+/// and `Signature::public_key_of`; Effect's KeyWrap has no counterpart).
+pub fn KeyWrap::public_key_of(
+  _self : KeyWrap,
+  private_key : KeyWrapPrivateKey,
+) -> KeyWrapPublicKey {
+  private_key.public()
+}
+
+///|
 /// Generate an RSA-OAEP key pair with e = 65537 (Effect
 /// `KeyWrap.generateKeyPair`). `modulus_length` must be a multiple of 8 from 1024
 /// to 16384 bits (`InvalidArgument` otherwise).
