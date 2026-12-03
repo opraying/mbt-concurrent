@@ -1,0 +1,515 @@
+// Live tests against a real PostgreSQL (native only). They run when MBT_PG_URL is
+// set, e.g. MBT_PG_URL=postgres://postgres:test@127.0.0.1:55432/postgres after
+// docker run --rm -d -p 55432:5432 -e POSTGRES_PASSWORD=test postgres:17
+
+///|
+fn live_config(
+  f~ : (@SqlPg.PgConfig) -> @SqlPg.PgConfig = c => c,
+) -> @SqlPg.PgConfig? raise {
+  match @env.get_env_vars().get("MBT_PG_URL") {
+    Some(url) if url != "" => Some(f(@SqlPg.PgConfig::from_url(url)))
+    _ => None
+  }
+}
+
+///|
+fn[A, E : Show] live_ok(o : @Concurrent.Outcome[A, E]) -> A raise {
+  match o {
+    Success(a) => a
+    Failure(e) => fail("expected success, got failure: \{e}")
+    Interrupted(r) =>
+      fail("expected success, got interrupted: \{@debug.to_string(r)}")
+    Defect(d) => fail("expected success, got defect: \{d.message}")
+    _ => fail("expected success")
+  }
+}
+
+///|
+async fn[A] with_client(
+  config : @SqlPg.PgConfig,
+  f : async (@SqlPg.PgClient) -> A,
+) -> A {
+  let scope = @Async.AsyncScope::new()
+  let client = live_ok(@SqlPg.PgClient::scoped(scope, config))
+  defer (@async.protect_from_cancel(() => {
+    ignore(scope.close_sequential(Succeeded, 5000))
+  }) catch {
+    _ => ()
+  })
+  f(client)
+}
+
+///|
+async test "live: decodes every supported type in binary (prepared) and text (simple) formats" {
+  guard live_config() is Some(config) else { return }
+  with_client(config, client => {
+    let sql = client.sql()
+    let query =
+      #|SELECT true AS b, 7::int2 AS i2, 70000::int4 AS i4, 9007199254740993::int8 AS i8,
+      #|  1.5::float4 AS f4, 2.25::float8 AS f8, 'NaN'::float8 AS nan,
+      #|  12345678901234567890.000123::numeric AS num, (-0.5)::numeric AS neg,
+      #|  'héllo'::text AS t, 'v'::varchar AS v, '\x00ff'::bytea AS by,
+      #|  'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid AS u,
+      #|  '{"k":[1,2]}'::json AS j, '{"k":true}'::jsonb AS jb,
+      #|  '2024-02-29'::date AS d, 'infinity'::date AS dinf, '13:14:15.5'::time AS tm,
+      #|  '2024-02-29 01:02:03.456789'::timestamp AS ts,
+      #|  '2024-02-29 01:02:03+02'::timestamptz AS tz,
+      #|  ARRAY[1,NULL,3]::int4[] AS arr, ARRAY[['a','b'],['c','d']] AS arr2,
+      #|  ARRAY['x"y', 'a,b']::text[] AS tarr, NULL::int4 AS nul
+    let expected : Array[(String, @Sql.SqlValue)] = [
+      ("b", Bool(true)),
+      ("i2", Int(7L)),
+      ("i4", Int(70000L)),
+      ("i8", Int(9007199254740993L)),
+      ("f4", Double(1.5)),
+      ("f8", Double(2.25)),
+      ("num", Numeric("12345678901234567890.000123")),
+      ("neg", Numeric("-0.5")),
+      ("t", Text("héllo")),
+      ("v", Text("v")),
+      ("by", Bytes(b"\x00\xff")),
+      ("u", Uuid("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")),
+      ("j", Json({ "k": [1, 2] })),
+      ("jb", Json({ "k": true })),
+      ("d", Date(19782)),
+      ("dinf", Date(@int.MAX_VALUE)),
+      ("tm", Time(47655500000L)),
+      ("ts", Timestamp(1709168523456789L)),
+      ("tz", Timestamptz(1709161323000000L)),
+      ("arr", Array([Int(1L), Null, Int(3L)])),
+      (
+        "arr2",
+        Array([Array([Text("a"), Text("b")]), Array([Text("c"), Text("d")])]),
+      ),
+      ("tarr", Array([Text("x\"y"), Text("a,b")])),
+      ("nul", Null),
+    ]
+    let check = (rows : Array[@Sql.Row], label : String) => {
+      assert_eq(rows.length(), 1)
+      for e in expected {
+        guard rows[0].get(e.0) is Some(v) else {
+          fail("\{label}: missing \{e.0}")
+        }
+        if v != e.1 {
+          fail("\{label}: column \{e.0}: got \{v}, expected \{e.1}")
+        }
+      }
+      guard rows[0].get("nan") is Some(Double(n)) && n.is_nan() else {
+        fail("\{label}: NaN")
+      }
+    }
+    check(live_ok(sql.unsafe_(query).execute()), "binary")
+    check(live_ok(sql.unsafe_(query).unprepared()), "text")
+  })
+}
+
+///|
+async test "live: parameters of every kind round-trip through the server" {
+  guard live_config() is Some(config) else { return }
+  with_client(config, client => {
+    let sql = client.sql()
+    let params : Array[@Sql.SqlValue] = [
+      Int(-42L),
+      Text("it's \"quoted\"; DROP TABLE x"),
+      Bytes(b"\x00\x01\xfe"),
+      Json({ "a": [1, "two", null] }),
+      Timestamptz(1709161323000000L),
+      Date(19782),
+      Uuid("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"),
+      Numeric("-123.4500"),
+      Array([Int(1L), Null, Int(3L)]),
+      Bool(false),
+      Double(0.1),
+      Array([Text("x\"y"), Text("a,b"), Null]),
+    ]
+    let rows = live_ok(
+      sql
+      .unsafe_(
+        "SELECT $1::int4 AS a, $2::text AS b, $3::bytea AS c, $4::jsonb AS d, $5::timestamptz AS e, $6::date AS f, $7::uuid AS g, $8::numeric AS h, $9::int8[] AS i, $10::bool AS j, $11::float8 AS k, $12::text[] AS l",
+        params~,
+      )
+      .values(),
+    )
+    assert_eq(rows, [params])
+    // Unprepared with parameters uses an unnamed statement.
+    let one = live_ok(
+      sql
+      .unsafe_("SELECT $1::text AS x", params=[Text("u")])
+      .values_unprepared(),
+    )
+    assert_eq(one, [[Text("u")]])
+  })
+}
+
+///|
+async test "live: transactions commit, roll back and nest with savepoints" {
+  guard live_config() is Some(config) else { return }
+  with_client(config, client => {
+    let sql = client.sql()
+    let _ = live_ok(
+      sql.unsafe_("DROP TABLE IF EXISTS mbt_live_tx").unprepared(),
+    )
+    let _ = live_ok(
+      sql
+      .unsafe_("CREATE TABLE mbt_live_tx (id int primary key, name text)")
+      .unprepared(),
+    )
+    let _ = live_ok(
+      sql.with_transaction(tx => {
+        let _ = live_ok(
+          tx
+          .sql(["INSERT INTO mbt_live_tx ", ""], [
+            @Sql.insert([[("id", Int(1L)), ("name", Text("a"))]]),
+          ])
+          .execute(),
+        )
+        let inner : @Concurrent.Outcome[Unit, @Sql.SqlError] = tx.with_transaction(tx2 => {
+            let _ = live_ok(
+              tx2.unsafe_("INSERT INTO mbt_live_tx VALUES (2, 'b')").execute(),
+            )
+            Failure(@Sql.SqlError::unknown("undo inner"))
+          },
+        )
+        assert_true(inner is Failure(_))
+        Success(())
+      }),
+    )
+    let failed : @Concurrent.Outcome[Unit, @Sql.SqlError] = sql.with_transaction(tx => {
+        let _ = live_ok(
+          tx.unsafe_("INSERT INTO mbt_live_tx VALUES (3, 'c')").execute(),
+        )
+        tx
+        .unsafe_("INSERT INTO mbt_live_tx VALUES (1, 'dup')")
+        .execute()
+        .map(_ => ())
+      },
+    )
+    match failed {
+      Failure(e) => {
+        inspect(e.reason().tag(), content="UniqueViolation")
+        assert_eq(e.reason().info().code, Some("23505"))
+      }
+      _ => fail("expected a unique violation")
+    }
+    let ids = live_ok(
+      sql.unsafe_("SELECT id FROM mbt_live_tx ORDER BY id").values(),
+    )
+    assert_eq(ids, [[Int(1L)]])
+    let _ = live_ok(sql.unsafe_("DROP TABLE mbt_live_tx").unprepared())
+  })
+}
+
+///|
+async test "live: errors are classified and leave the session usable" {
+  guard live_config() is Some(config) else { return }
+  with_client(config, client => {
+    let sql = client.sql()
+    match sql.unsafe_("SELEC 1").execute() {
+      Failure(e) => {
+        inspect(e.reason().tag(), content="SqlSyntaxError")
+        assert_eq(e.reason().info().field("position"), Some("1"))
+      }
+      _ => fail("expected a syntax error")
+    }
+    match sql.unsafe_("SELECT 1/0").execute() {
+      Failure(e) => assert_eq(e.reason().info().code, Some("22012"))
+      _ => fail("expected division by zero")
+    }
+    assert_eq(live_ok(sql.unsafe_("SELECT 2 AS x").values()), [[Int(2L)]])
+    // Wrong parameter count is caught before Bind.
+    assert_true(
+      sql.unsafe_("SELECT $1::int", params=[]).execute() is Failure(_),
+    )
+  })
+}
+
+///|
+async test "live: streams rows in batches and survives early termination" {
+  guard live_config(f=c => { ..c, stream_batch_rows: 100, max_connections: 1, })
+    is Some(config) else {
+    return
+  }
+  with_client(config, client => {
+    let sql = client.sql()
+    let rows = live_ok(
+      sql
+      .unsafe_("SELECT g AS n FROM generate_series(1, 1000) g")
+      .stream()
+      .run_collect(),
+    )
+    assert_eq(rows.length(), 1000)
+    assert_eq(rows[999].get("n"), Some(Int(1000L)))
+    let first = live_ok(
+      sql
+      .unsafe_("SELECT g AS n FROM generate_series(1, 100000) g")
+      .stream()
+      .take(5)
+      .run_collect(),
+    )
+    assert_eq(first.length(), 5)
+    // The single pooled session is clean afterwards.
+    assert_eq(live_ok(sql.unsafe_("SELECT 3 AS x").values()), [[Int(3L)]])
+  })
+}
+
+///|
+async test "live: result limits fail oversized queries without poisoning the session" {
+  guard live_config(f=c => { ..c, max_result_rows: 10, max_connections: 1, })
+    is Some(config) else {
+    return
+  }
+  with_client(config, client => {
+    let sql = client.sql()
+    match sql.unsafe_("SELECT g FROM generate_series(1, 100) g").execute() {
+      Failure(e) => assert_true(e.message().contains("max_result_rows"))
+      _ => fail("expected the row limit to fail")
+    }
+    assert_eq(live_ok(sql.unsafe_("SELECT 4 AS x").values()), [[Int(4L)]])
+  })
+}
+
+///|
+async test "live: statement_timeout maps to StatementTimeoutError" {
+  guard live_config(f=c => { ..c, statement_timeout_ms: Some(100), })
+    is Some(config) else {
+    return
+  }
+  with_client(config, client => {
+    match client.sql().unsafe_("SELECT pg_sleep(2)").execute() {
+      Failure(e) => inspect(e.reason().tag(), content="StatementTimeoutError")
+      _ => fail("expected a statement timeout")
+    }
+  })
+}
+
+///|
+async test "live: interrupting a query sends CancelRequest and discards the session" {
+  guard live_config(f=c => { ..c, max_connections: 1, }) is Some(config) else {
+    return
+  }
+  with_client(config, client => {
+    let sql = client.sql()
+    let marker = "mbt_cancel_probe"
+    let res = @async.with_timeout_opt(300, () => {
+      sql.unsafe_("SELECT pg_sleep(30), '\{marker}'").execute()
+    })
+    match res {
+      None | Some(Interrupted(_)) => ()
+      Some(Success(_)) => fail("expected an interrupted query, got success")
+      Some(_) => fail("expected an interrupted query")
+    }
+    // The backend stops promptly: poll pg_stat_activity for the sleeping query.
+    let mut running = 1
+    for _ in 0..<50 {
+      let rows = live_ok(
+        sql
+        .unsafe_(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE query LIKE '%pg_sleep(30)%' AND query NOT LIKE '%pg_stat_activity%'",
+        )
+        .values(),
+      )
+      guard rows[0][0] is Int(n) else { fail("count") }
+      running = n.to_int()
+      if running == 0 {
+        break
+      }
+      @async.sleep(100)
+    }
+    assert_eq(running, 0)
+  })
+}
+
+///|
+async test "live: LISTEN/NOTIFY delivers payloads as a stream" {
+  guard live_config() is Some(config) else { return }
+  with_client(config, client => {
+    let got : Array[String] = []
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        let rows = live_ok(client.listen("mbt_live_chan").take(2).run_collect())
+        got.push_iter(rows.iter())
+      })
+      // Notify until the listener has received both payloads.
+      for i in 0..<100 {
+        if got.length() == 2 {
+          break
+        }
+        let _ = live_ok(client.notify("mbt_live_chan", "p\{i}"))
+        @async.sleep(50)
+      }
+    })
+    assert_eq(got.length(), 2)
+    assert_true(got[0].has_prefix("p"))
+    assert_true(client.notify("x".repeat(64), "y") is Failure(_))
+  })
+}
+
+///|
+async test "live: wrong password is an AuthenticationError; md5/cleartext stay disabled" {
+  guard live_config(f=c => { ..c, password: Some("wrong"), }) is Some(config) else {
+    return
+  }
+  match @SqlPg.PgConnection::connect(config) {
+    Failure(e) => inspect(e.reason().tag(), content="AuthenticationError")
+    _ => fail("expected authentication failure")
+  }
+}
+
+///|
+async test "live: Migrator applies file migrations once under the pg lock" {
+  guard live_config() is Some(config) else { return }
+  with_client(config, client => {
+    let sql = client.sql()
+    let _ = live_ok(
+      sql
+      .unsafe_(
+        "DROP TABLE IF EXISTS mbt_live_mig_t; DROP TABLE IF EXISTS mbt_live_migrations",
+      )
+      .unprepared(),
+    )
+    let loader = @Sql.from_record([
+      (
+        "1_create",
+        c => {
+          c
+          .unsafe_("CREATE TABLE mbt_live_mig_t (id int)")
+          .unprepared()
+          .map(_ => ())
+        },
+      ),
+      (
+        "2_seed",
+        c => {
+          c
+          .unsafe_(
+            "INSERT INTO mbt_live_mig_t VALUES (1); INSERT INTO mbt_live_mig_t VALUES (2)",
+          )
+          .unprepared()
+          .map(_ => ())
+        },
+      ),
+    ])
+    let migrator = @Sql.Migrator::make()
+    assert_eq(
+      live_ok(migrator.run(sql, loader~, table="mbt_live_migrations")),
+      [(1, "create"), (2, "seed")],
+    )
+    assert_eq(
+      live_ok(migrator.run(sql, loader~, table="mbt_live_migrations")),
+      [],
+    )
+    assert_eq(
+      live_ok(
+        sql.unsafe_("SELECT count(*)::int AS n FROM mbt_live_mig_t").values(),
+      ),
+      [[Int(2L)]],
+    )
+    let _ = live_ok(
+      sql
+      .unsafe_("DROP TABLE mbt_live_mig_t; DROP TABLE mbt_live_migrations")
+      .unprepared(),
+    )
+  })
+}
+
+///|
+async test "live: concurrent queries share the pool" {
+  guard live_config(f=c => { ..c, max_connections: 3, }) is Some(config) else {
+    return
+  }
+  with_client(config, client => {
+    let sql = client.sql()
+    let results : Array[Int32] = []
+    @async.with_task_group(group => {
+      for i in 0..<12 {
+        group.spawn_bg(() => {
+          let rows = live_ok(
+            sql.sql(["SELECT ", "::int AS n, pg_sleep(0.02)"], [i]).values(),
+          )
+          guard rows[0][0] is Int(n) else { fail("n") }
+          results.push(n.to_int())
+        })
+      }
+    })
+    results.sort()
+    assert_eq(results, Array::makei(12, i => i))
+    assert_true(client.stats().total_created <= 3)
+  })
+}
+
+///|
+/// TLS tests additionally need MBT_PG_TLS_ROOT: the PEM of a server with ssl=on.
+fn tls_root() -> String? {
+  match @env.get_env_vars().get("MBT_PG_TLS_ROOT") {
+    Some(p) if p != "" => Some(p)
+    _ => None
+  }
+}
+
+///|
+async test "live: TLS with SCRAM-SHA-256-PLUS channel binding and certificate verification" {
+  guard live_config() is Some(base) && tls_root() is Some(root) else { return }
+  let ssl_in_use = async fn(config : @SqlPg.PgConfig) -> Bool {
+    with_client(config, client => {
+      let rows = live_ok(
+        client
+        .sql()
+        .unsafe_("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+        .values(),
+      )
+      rows == [[Bool(true)]]
+    })
+  }
+  // require + channel_binding=require: only SCRAM-PLUS over TLS can authenticate.
+  assert_true(
+    ssl_in_use({
+      ..base,
+      ssl_mode: Require,
+      channel_binding: RequireChannelBinding,
+    }),
+  )
+  // verify-full against the server's own root, by host name.
+  assert_true(
+    ssl_in_use({
+      ..base,
+      host: "localhost",
+      ssl_mode: VerifyFull,
+      ssl_root_cert: Some(root),
+      channel_binding: RequireChannelBinding,
+    }),
+  )
+  // A self-signed server fails verification against the system roots.
+  match
+    @SqlPg.PgConnection::connect({
+      ..base,
+      host: "localhost",
+      ssl_mode: VerifyFull,
+    }) {
+    Failure(e) => assert_true(e.message().contains("TLS"))
+    _ => fail("expected certificate verification to fail")
+  }
+  // Interrupting a TLS session sends the CancelRequest over TLS too.
+  with_client({ ..base, ssl_mode: Require, max_connections: 1, }, client => {
+    let sql = client.sql()
+    let _ = @async.with_timeout_opt(300, () => {
+      sql.unsafe_("SELECT pg_sleep(30)").execute()
+    })
+    assert_eq(live_ok(sql.unsafe_("SELECT 5 AS x").values()), [[Int(5L)]])
+  })
+}
+
+///|
+async test "live: channel_binding=require fails without TLS" {
+  guard live_config(f=c => {
+      ..c,
+      ssl_mode: Disable,
+      channel_binding: RequireChannelBinding,
+    })
+    is Some(config) else {
+    return
+  }
+  match @SqlPg.PgConnection::connect(config) {
+    Failure(e) => inspect(e.reason().tag(), content="AuthenticationError")
+    _ => fail("expected channel binding to be required")
+  }
+}

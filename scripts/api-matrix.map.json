@@ -25,7 +25,8 @@
     "crypto",
     "jose",
     "ai",
-    "devtools"
+    "devtools",
+    "sql"
   ],
   "nameRewrites": [
     [

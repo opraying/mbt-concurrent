@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unpack a packed SDK tarball into a temporary workspace and verify a standalone
-# consumer app exercising all 26 packages via moon.work on native, wasm, and js.
+# consumer app exercising all 28 packages via moon.work on native, wasm, and js.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -87,6 +87,8 @@ import {
   "opraying/concurrent/Mcp",
   "opraying/concurrent/Jose",
   "opraying/concurrent/DevTools",
+  "opraying/concurrent/Sql",
+  "opraying/concurrent/SqlPg",
 }
 
 pkgtype(kind: "executable")
@@ -360,6 +362,16 @@ async fn main {
     _ => @DevTools.Request::MetricsSnapshot([])
   }) is Ping &&
     @DevTools.Response::MetricsRequest.encode() == "{\"_tag\":\"MetricsRequest\"}"
+  // 14. Sql (pg compiler binds values) + SqlPg (connection URL config)
+  let (sql_text, sql_params) = @Sql.Compiler::pg().compile(
+    @Sql.sql(["SELECT * FROM ", " WHERE id = ", ""], [@Sql.identifier("users"), 7]),
+  )
+  let pg_cfg = @SqlPg.PgConfig::from_url("postgres://u:p@h:5433/db") catch {
+    _ => @SqlPg.PgConfig::make()
+  }
+  let sql_ok = sql_text == "SELECT * FROM \"users\" WHERE id = $1" &&
+    sql_params == [@Sql.SqlValue::Int(7L)] &&
+    pg_cfg.port == 5433
 
   println(
     "mbt-concurrent sdk consumer: ok (" +
@@ -396,6 +408,7 @@ async fn main {
       crypto_ok &&
       jose_ok &&
       devtools_ok &&
+      sql_ok &&
       mcp_ok {
       "ok"
     } else {
@@ -429,4 +442,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-concurrent sdk consumer: ok (26 packages on native + wasm + js)"
+echo "mbt-concurrent sdk consumer: ok (28 packages on native + wasm + js)"

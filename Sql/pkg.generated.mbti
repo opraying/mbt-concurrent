@@ -1,0 +1,449 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Sql"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+pub fn and_(ArrayView[Fragment]) -> Fragment
+
+pub fn array_helper(ArrayView[SqlValue]) -> Fragment
+
+pub fn classify_sql_state(String?, SqlErrorInfo, constraint? : String) -> SqlErrorReason
+
+pub fn classify_sqlite_error(code? : String, numeric_code? : Int32, message? : String, operation? : String, cause? : String, constraint? : String) -> SqlErrorReason
+
+pub fn csv(ArrayView[Fragment], prefix? : String) -> Fragment
+
+pub fn custom(String, SqlValue) -> Fragment
+
+pub fn default_escape(String) -> (String) -> String
+
+pub fn default_transforms((String) -> String, nested? : Bool) -> DefaultTransforms
+
+pub fn[Req, A] find_all(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (@json.Json) -> @Concurrent.Outcome[Array[Row], SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[Array[A], SqlSchemaError] noraise
+
+pub fn[Id : Eq + Hash, A] find_by_id(id~ : @Schema.Schema[Id], result~ : @Schema.Schema[A], result_id~ : (A, Row) -> Id, execute~ : async (Array[@json.Json]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[Id, A, SqlSchemaError]
+
+pub fn[Req, A] find_non_empty(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (@json.Json) -> @Concurrent.Outcome[Array[Row], SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[Array[A], SqlSchemaError] noraise
+
+pub fn[Req, A] find_one(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (@json.Json) -> @Concurrent.Outcome[Array[Row], SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[A, SqlSchemaError] noraise
+
+pub fn[Req, A] find_one_option(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (@json.Json) -> @Concurrent.Outcome[Array[Row], SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[A?, SqlSchemaError] noraise
+
+pub fn format_date(Int32) -> String
+
+pub fn format_time(Int64) -> String
+
+pub fn format_timestamp(Int64, Bool) -> String
+
+pub fn fragment(ArrayView[Segment]) -> Fragment
+
+pub fn from_file_system(@Platform.FileSystem, String) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise
+
+pub fn from_record(ArrayView[(String, async (SqlClient) -> @Concurrent.Outcome[Unit, SqlError] noraise)]) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise
+
+pub fn[Req : Eq + Hash, K : Eq + Hash, A] grouped(request~ : @Schema.Schema[Req], request_group_key~ : (Req) -> K, result~ : @Schema.Schema[A], result_group_key~ : (A, Row) -> K, execute~ : async (Array[@json.Json]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[Req, Array[A], SqlSchemaError]
+
+pub fn identifier(String) -> Fragment
+
+pub fn[T : ToSqlValue] in_(ArrayView[T]) -> Fragment
+
+pub fn[T : ToSqlValue] in_column(String, ArrayView[T]) -> Fragment
+
+pub fn insert(ArrayView[Array[(String, SqlValue)]]) -> Fragment
+
+pub fn join(String, add_parens? : Bool, fallback? : String) -> (ArrayView[Fragment]) -> Fragment
+
+pub async fn latest_migration(SqlClient, table? : String) -> @Concurrent.Outcome[Migration?, SqlError] noraise
+
+pub fn literal(String, params? : ArrayView[SqlValue]) -> Fragment
+
+pub fn[A, I, U, Id] make_repository(SqlClient, model~ : @Schema.Schema[A], insert_schema~ : @Schema.Schema[I], update_schema~ : @Schema.Schema[U], id_schema~ : @Schema.Schema[Id], table_name~ : String, id_column~ : String, soft_delete_column? : String) -> Repository[A, I, U, Id]
+
+pub fn[A, I : Eq + Hash, Id : Eq + Hash] make_resolvers(SqlClient, model~ : @Schema.Schema[A], insert_schema~ : @Schema.Schema[I], id_schema~ : @Schema.Schema[Id], id_of~ : (A) -> Id, table_name~ : String, id_column~ : String, soft_delete_column? : String, batch_window_ms? : Int32) -> RepositoryResolvers[A, I, Id]
+
+pub fn or_(ArrayView[Fragment]) -> Fragment
+
+pub fn[Req : Eq + Hash, A] ordered(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (Array[@json.Json]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[Req, A, SqlSchemaError]
+
+pub fn[T : ToSqlValue] param(T) -> Fragment
+
+pub fn parameter(SqlValue) -> Fragment
+
+pub fn parse_date(StringView) -> Int32?
+
+pub fn parse_time(StringView) -> Int64?
+
+pub fn parse_timestamp(StringView) -> Int64?
+
+pub fn pg_json(@json.Json) -> Fragment
+
+pub fn primitive_kind(SqlValue) -> String
+
+pub fn record_from_json(@json.Json) -> Array[(String, SqlValue)]
+
+pub fn record_insert_helper(ArrayView[Array[(String, SqlValue)]]) -> Fragment
+
+pub fn record_update_helper(ArrayView[Array[(String, SqlValue)]], String) -> Fragment
+
+pub fn record_update_helper_single(ArrayView[(String, SqlValue)], omit? : ArrayView[String]) -> Fragment
+
+pub async fn[K : Eq + Hash, V] request(K, @Resilience.RequestResolver[K, V, SqlSchemaError]) -> @Concurrent.Outcome[V, SqlSchemaError] noraise
+
+pub fn rows_of(ArrayView[String], ArrayView[Array[SqlValue]]) -> Array[Row]
+
+pub fn span_name(ArrayView[(String, String)]) -> String
+
+pub fn span_target(ArrayView[(String, String)]) -> String?
+
+pub fn sql(ArrayView[String], ArrayView[&SqlArg]) -> Fragment
+
+pub fn update(ArrayView[(String, SqlValue)], omit? : ArrayView[String]) -> Fragment
+
+pub fn update_values(ArrayView[Array[(String, SqlValue)]], String) -> Fragment
+
+pub fn[Req, X] void_(request~ : @Schema.Schema[Req], execute~ : async (@json.Json) -> @Concurrent.Outcome[X, SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
+
+pub fn[Req : Eq + Hash, X] void_resolver(request~ : @Schema.Schema[Req], execute~ : async (Array[@json.Json]) -> @Concurrent.Outcome[X, SqlError] noraise, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[Req, Unit, SqlSchemaError]
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror MigrationError {
+  MigrationError(kind~ : MigrationErrorKind, message~ : String, cause~ : String?)
+  SqlFailed(SqlError)
+}
+pub fn MigrationError::output(Self, &Logger) -> Unit
+pub fn MigrationError::to_string(Self) -> String
+pub impl Show for MigrationError
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror SqlError {
+  SqlError(reason~ : SqlErrorReason)
+}
+pub fn SqlError::connection(String, operation? : String, cause? : String) -> Self
+pub fn SqlError::is_retryable(Self) -> Bool
+pub fn SqlError::make(SqlErrorReason) -> Self
+pub fn SqlError::message(Self) -> String
+pub fn SqlError::output(Self, &Logger) -> Unit
+pub fn SqlError::reason(Self) -> SqlErrorReason
+pub fn SqlError::to_string(Self) -> String
+pub fn SqlError::unknown(String, operation? : String, cause? : String) -> Self
+pub impl Show for SqlError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Column {
+  name : String
+  type_id : Int32
+}
+
+pub struct Compiler {
+  // private fields
+}
+pub fn Compiler::compile(Self, Fragment, without_transform? : Bool) -> (String, Array[SqlValue])
+pub fn Compiler::dialect(Self) -> Dialect
+pub fn Compiler::make(dialect~ : Dialect, placeholder~ : (Int32) -> String, on_identifier~ : (String, Bool) -> String, on_record_update~ : (String, String, String, Array[Array[SqlValue]], (String, Array[SqlValue])?) -> (String, Array[SqlValue]), on_custom~ : (String, SqlValue, (SqlValue) -> String, Bool) -> (String, Array[SqlValue]), on_insert? : (Array[String], String, Array[Array[SqlValue]], (String, Array[SqlValue])?) -> (String, Array[SqlValue]), on_record_update_single? : (Array[String], Array[SqlValue], (String, Array[SqlValue])?) -> (String, Array[SqlValue])) -> Self
+pub fn Compiler::mysql(transform? : (String) -> String) -> Self
+pub fn Compiler::pg(transform? : (String) -> String, transform_json? : Bool) -> Self
+pub fn Compiler::sqlite(transform? : (String) -> String) -> Self
+pub fn Compiler::without_transform(Self) -> Self
+
+pub struct DefaultTransforms {
+  // private fields
+}
+pub fn DefaultTransforms::array(Self, ArrayView[Row]) -> Array[Row]
+pub fn DefaultTransforms::object(Self, Map[String, @json.Json]) -> @json.Json
+pub fn DefaultTransforms::value(Self, @json.Json) -> @json.Json
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum Dialect {
+  Sqlite
+  Pg
+  Mysql
+  Mssql
+  Clickhouse
+}
+pub fn Dialect::name(Self) -> String
+pub fn Dialect::output(Self, &Logger) -> Unit
+pub fn Dialect::to_string(Self) -> String
+pub impl Show for Dialect
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Fragment {
+  segments : Array[Segment]
+}
+pub fn Fragment::returning(Self, String) -> Self
+pub fn Fragment::returning_fragment(Self, Self) -> Self
+pub impl Add for Fragment
+pub impl SqlArg for Fragment
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Migration {
+  id : Int32
+  name : String
+  created_at : SqlValue
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MigrationErrorKind {
+  BadState
+  ImportError
+  Failed
+  Duplicates
+  Locked
+}
+
+pub struct Migrator {
+  // private fields
+}
+pub fn Migrator::make(dump_schema? : async (SqlClient, String, String) -> @Concurrent.Outcome[Unit, MigrationError] noraise) -> Self
+pub async fn Migrator::run(Self, SqlClient, loader~ : async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise, table? : String, schema_directory? : String) -> @Concurrent.Outcome[Array[(Int32, String)], MigrationError] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RecordedStatement {
+  connection : Int32
+  sql : String
+  params : Array[SqlValue]
+  prepared : Bool
+}
+pub fn RecordedStatement::output(Self, &Logger) -> Unit
+pub fn RecordedStatement::to_string(Self) -> String
+pub impl Show for RecordedStatement
+
+pub struct RecordingDriver {
+  // private fields
+}
+pub fn RecordingDriver::break_connection(Self, Int32) -> Unit
+pub fn RecordingDriver::clear(Self) -> Unit
+pub fn RecordingDriver::client(Self, transform_rows? : (ArrayView[Row]) -> Array[Row], release_savepoint? : (String) -> String) -> SqlClient
+pub fn RecordingDriver::connections_created(Self) -> Int32
+pub fn RecordingDriver::leased(Self) -> Int32
+pub fn RecordingDriver::new(dialect? : Dialect, handler? : (RecordedStatement) -> SqlResult raise SqlError, reuse_connections? : Bool) -> Self
+pub fn RecordingDriver::sql_log(Self) -> Array[String]
+pub fn RecordingDriver::statements(Self) -> Array[RecordedStatement]
+
+pub struct Repository[A, I, U, Id] {
+  // private fields
+}
+pub async fn[A, I, U, Id] Repository::delete(Self[A, I, U, Id], Id) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
+pub async fn[A, I, U, Id] Repository::find_by_id(Self[A, I, U, Id], Id) -> @Concurrent.Outcome[A, SqlSchemaError] noraise
+pub async fn[A, I, U, Id] Repository::insert(Self[A, I, U, Id], I) -> @Concurrent.Outcome[A, SqlSchemaError] noraise
+pub async fn[A, I, U, Id] Repository::insert_void(Self[A, I, U, Id], I) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
+pub async fn[A, I, U, Id] Repository::update(Self[A, I, U, Id], U) -> @Concurrent.Outcome[A, SqlSchemaError] noraise
+pub async fn[A, I, U, Id] Repository::update_void(Self[A, I, U, Id], U) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise
+
+pub(all) struct RepositoryResolvers[A, I, Id] {
+  insert : @Resilience.RequestResolver[I, A, SqlSchemaError]
+  insert_void : @Resilience.RequestResolver[I, Unit, SqlSchemaError]
+  find_by_id : @Resilience.RequestResolver[Id, A, SqlSchemaError]
+  delete : @Resilience.RequestResolver[Id, Unit, SqlSchemaError]
+}
+
+pub(all) struct ResolvedMigration {
+  id : Int32
+  name : String
+  load : async () -> @Concurrent.Outcome[async (SqlClient) -> @Concurrent.Outcome[Unit, SqlError] noraise, MigrationError] noraise
+}
+
+pub struct Row {
+  // private fields
+}
+pub fn Row::at(Self, Int32) -> SqlValue?
+pub fn Row::columns(Self) -> Array[String]
+pub fn Row::from_pairs(ArrayView[(String, SqlValue)]) -> Self
+pub fn Row::get(Self, StringView) -> SqlValue?
+pub fn Row::length(Self) -> Int32
+pub fn Row::make(ArrayView[String], ArrayView[SqlValue]) -> Self
+pub fn Row::output(Self, &Logger) -> Unit
+pub fn Row::rename(Self, (String) -> String) -> Self
+pub fn Row::to_json(Self) -> @json.Json
+pub fn Row::to_pairs(Self) -> Array[(String, SqlValue)]
+pub fn Row::to_string(Self) -> String
+pub fn Row::values(Self) -> Array[SqlValue]
+pub impl Eq for Row
+pub impl Show for Row
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Segment {
+  Literal(String, params~ : Array[SqlValue])
+  Identifier(String)
+  Parameter(SqlValue)
+  ArrayHelper(Array[SqlValue])
+  RecordInsertHelper(Array[Array[(String, SqlValue)]], returning~ : Fragment?)
+  RecordUpdateHelper(Array[Array[(String, SqlValue)]], value_alias~ : String, returning~ : Fragment?)
+  RecordUpdateHelperSingle(Array[(String, SqlValue)], omit~ : Array[String], returning~ : Fragment?)
+  Custom(kind~ : String, value~ : SqlValue)
+}
+pub impl SqlArg for Segment
+
+pub struct SqlClient {
+  // private fields
+}
+pub async fn SqlClient::after_commit(Self, async () -> Unit) -> @Concurrent.Outcome[Unit, SqlError] noraise
+pub async fn SqlClient::batch(Self, ArrayView[Statement]) -> @Concurrent.Outcome[Array[Array[Row]], SqlError] noraise
+pub fn SqlClient::compiler(Self) -> Compiler
+pub fn SqlClient::dialect(Self) -> Dialect
+pub fn SqlClient::driver(Self) -> String
+pub fn SqlClient::in_transaction(Self) -> Bool
+pub fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, prepare_transaction_controls? : Bool) -> Self
+pub fn[A] SqlClient::on_dialect(Self, sqlite~ : () -> A, pg~ : () -> A, mysql~ : () -> A, mssql~ : () -> A, clickhouse~ : () -> A) -> A
+pub fn[A] SqlClient::on_dialect_or_else(Self, or_else~ : () -> A, sqlite? : () -> A, pg? : () -> A, mysql? : () -> A, mssql? : () -> A, clickhouse? : () -> A) -> A
+pub async fn SqlClient::reserve(Self, @Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise
+pub fn SqlClient::span_attributes(Self) -> Array[(String, String)]
+pub fn SqlClient::sql(Self, ArrayView[String], ArrayView[&SqlArg]) -> Statement
+pub fn SqlClient::statement(Self, Fragment) -> Statement
+pub fn SqlClient::unsafe_(Self, String, params? : ArrayView[SqlValue]) -> Statement
+pub async fn[A] SqlClient::with_transaction(Self, async (Self) -> @Concurrent.Outcome[A, SqlError], begin? : String) -> @Concurrent.Outcome[A, SqlError] noraise
+pub async fn[A, E] SqlClient::with_transaction_lift(Self, async (Self) -> @Concurrent.Outcome[A, E], lift~ : (SqlError) -> E, begin? : String) -> @Concurrent.Outcome[A, E] noraise
+pub fn SqlClient::without_transforms(Self) -> Self
+
+pub struct SqlConnection {
+  // private fields
+}
+pub async fn SqlConnection::execute(Self, String, ArrayView[SqlValue]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise
+pub async fn SqlConnection::execute_batch(Self, ArrayView[(String, Array[SqlValue])]) -> @Concurrent.Outcome[Array[SqlResult], SqlError] noraise
+pub async fn SqlConnection::execute_raw(Self, String, ArrayView[SqlValue], prepared? : Bool) -> @Concurrent.Outcome[SqlResult, SqlError] noraise
+pub fn SqlConnection::execute_stream(Self, String, ArrayView[SqlValue]) -> @Stream.Stream[Row, SqlError]
+pub async fn SqlConnection::execute_unprepared(Self, String, ArrayView[SqlValue]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise
+pub async fn SqlConnection::execute_values(Self, String, ArrayView[SqlValue]) -> @Concurrent.Outcome[Array[Array[SqlValue]], SqlError] noraise
+pub async fn SqlConnection::execute_values_unprepared(Self, String, ArrayView[SqlValue]) -> @Concurrent.Outcome[Array[Array[SqlValue]], SqlError] noraise
+pub fn SqlConnection::is_open(Self) -> Bool
+pub fn SqlConnection::make(execute~ : async (String, Array[SqlValue], Bool) -> @Concurrent.Outcome[SqlResult, SqlError] noraise, execute_stream? : (String, Array[SqlValue]) -> @Stream.Stream[Row, SqlError], execute_batch? : async (Array[(String, Array[SqlValue])]) -> @Concurrent.Outcome[Array[SqlResult], SqlError] noraise, is_open? : () -> Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SqlErrorInfo {
+  message : String?
+  operation : String?
+  cause : String?
+  code : String?
+  fields : Array[(String, String)]
+}
+pub fn SqlErrorInfo::field(Self, StringView) -> String?
+pub fn SqlErrorInfo::make(message? : String, operation? : String, cause? : String, code? : String, fields? : ArrayView[(String, String)]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SqlErrorReason {
+  ConnectionError(SqlErrorInfo)
+  AuthenticationError(SqlErrorInfo)
+  AuthorizationError(SqlErrorInfo)
+  SqlSyntaxError(SqlErrorInfo)
+  UniqueViolation(SqlErrorInfo, constraint~ : String)
+  ConstraintError(SqlErrorInfo)
+  DeadlockError(SqlErrorInfo)
+  SerializationError(SqlErrorInfo)
+  LockTimeoutError(SqlErrorInfo)
+  StatementTimeoutError(SqlErrorInfo)
+  UnknownError(SqlErrorInfo)
+}
+pub fn SqlErrorReason::info(Self) -> SqlErrorInfo
+pub fn SqlErrorReason::is_retryable(Self) -> Bool
+pub fn SqlErrorReason::message(Self) -> String
+pub fn SqlErrorReason::output(Self, &Logger) -> Unit
+pub fn SqlErrorReason::tag(Self) -> String
+pub fn SqlErrorReason::to_string(Self) -> String
+pub impl Show for SqlErrorReason
+
+pub(all) struct SqlResult {
+  command : String
+  rows_affected : Int64
+  columns : Array[Column]
+  rows : Array[Row]
+}
+pub fn SqlResult::empty(command? : String, rows_affected? : Int64) -> Self
+pub fn SqlResult::values(Self) -> Array[Array[SqlValue]]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SqlSchemaError {
+  Sql(SqlError)
+  Schema(@Schema.SchemaError)
+  NoSuchElement
+  ResultLengthMismatch(expected~ : Int32, actual~ : Int32)
+}
+pub fn SqlSchemaError::message(Self) -> String
+pub fn SqlSchemaError::output(Self, &Logger) -> Unit
+pub fn SqlSchemaError::to_string(Self) -> String
+pub impl Show for SqlSchemaError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SqlValue {
+  Null
+  Bool(Bool)
+  Int(Int64)
+  Double(Double)
+  Numeric(String)
+  Text(String)
+  Bytes(Bytes)
+  Uuid(String)
+  Json(@json.Json)
+  Date(Int32)
+  Time(Int64)
+  Timestamp(Int64)
+  Timestamptz(Int64)
+  Array(Array[SqlValue])
+}
+pub fn SqlValue::from_json(@json.Json) -> Self
+pub fn SqlValue::is_null(Self) -> Bool
+pub fn SqlValue::output(Self, &Logger) -> Unit
+pub fn SqlValue::to_json(Self) -> @json.Json
+pub fn SqlValue::to_string(Self) -> String
+pub impl Show for SqlValue
+pub impl SqlArg for SqlValue
+pub impl ToSqlValue for SqlValue
+
+pub struct Statement {
+  // private fields
+}
+pub fn Statement::compile(Self, without_transform? : Bool) -> (String, Array[SqlValue])
+pub async fn Statement::execute(Self) -> @Concurrent.Outcome[Array[Row], SqlError] noraise
+pub fn Statement::fragment(Self) -> Fragment
+pub async fn Statement::raw(Self) -> @Concurrent.Outcome[SqlResult, SqlError] noraise
+pub fn Statement::stream(Self) -> @Stream.Stream[Row, SqlError]
+pub async fn Statement::unprepared(Self) -> @Concurrent.Outcome[Array[Row], SqlError] noraise
+pub async fn Statement::values(Self) -> @Concurrent.Outcome[Array[Array[SqlValue]], SqlError] noraise
+pub async fn Statement::values_unprepared(Self) -> @Concurrent.Outcome[Array[Array[SqlValue]], SqlError] noraise
+pub async fn Statement::without_transform(Self) -> @Concurrent.Outcome[Array[Row], SqlError] noraise
+
+// Type aliases
+pub type MigrationLoader = async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise
+
+pub type MigrationRun = async (SqlClient) -> @Concurrent.Outcome[Unit, SqlError] noraise
+
+pub type SqlAcquirer = async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise
+
+pub type SqlExecute = async (String, Array[SqlValue], Bool) -> @Concurrent.Outcome[SqlResult, SqlError] noraise
+
+// Traits
+pub(open) trait SqlArg {
+  fn to_fragment(Self) -> Fragment
+}
+pub impl SqlArg for Bool
+pub impl SqlArg for Int32
+pub impl SqlArg for Int64
+pub impl SqlArg for Double
+pub impl SqlArg for String
+pub impl[T : ToSqlValue] SqlArg for T?
+pub impl SqlArg for Bytes
+pub impl[T : ToSqlValue] SqlArg for Array[T]
+pub impl SqlArg for @json.Json
+
+pub(open) trait ToSqlValue {
+  fn to_sql_value(Self) -> SqlValue
+}
+pub impl ToSqlValue for Bool
+pub impl ToSqlValue for Int32
+pub impl ToSqlValue for Int64
+pub impl ToSqlValue for Double
+pub impl ToSqlValue for String
+pub impl[T : ToSqlValue] ToSqlValue for T?
+pub impl ToSqlValue for Bytes
+pub impl[T : ToSqlValue] ToSqlValue for Array[T]
+pub impl ToSqlValue for @json.Json

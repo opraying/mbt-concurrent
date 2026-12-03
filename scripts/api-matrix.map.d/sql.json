@@ -1,0 +1,106 @@
+{
+  "modules": {
+    "sql/Statement": {
+      "targets": [
+        "Sql.*",
+        "Sql.Statement",
+        "Sql.Fragment",
+        "Sql.Compiler",
+        "Sql.SqlClient",
+        "Sql.SqlConnection",
+        "Sql.DefaultTransforms"
+      ],
+      "na": [
+        "isFragment",
+        "isCustom"
+      ],
+      "naReasons": {
+        "isFragment|isCustom": "runtime type guards over JS objects; Fragment and Segment are MoonBit types matched statically (pattern-match Segment::Custom)"
+      }
+    },
+    "sql/SqlError": {
+      "targets": [
+        "Sql.SqlError",
+        "Sql.SqlErrorReason",
+        "Sql.*"
+      ],
+      "na": [
+        "isSqlErrorReason"
+      ],
+      "naReasons": {
+        "isSqlErrorReason": "runtime type guard; SqlErrorReason is a MoonBit enum (match on it, or SqlError::reason)"
+      }
+    },
+    "sql/SqlClient": {
+      "targets": [
+        "Sql.SqlClient",
+        "Sql.*"
+      ],
+      "na": [
+        "makeSqliteAcquirers",
+        "activeTransactionConnection"
+      ],
+      "naReasons": {
+        "makeSqliteAcquirers": "SQLite-specific shared-connection acquirer helper; this SDK ships no SQLite driver (drivers pass acquirer~ / transaction_acquirer~ to SqlClient::make)",
+        "activeTransactionConnection": "no ambient fiber context: with_transaction passes a transaction-bound SqlClient to its callback explicitly (SqlClient::in_transaction reports it)"
+      }
+    },
+    "sql/SqlConnection": {
+      "targets": [
+        "Sql.SqlConnection"
+      ]
+    },
+    "sql/Migrator": {
+      "targets": [
+        "Sql.Migrator",
+        "Sql.*"
+      ],
+      "na": [
+        "fromGlob",
+        "fromBabelGlob"
+      ],
+      "naReasons": {
+        "fromGlob|fromBabelGlob": "bundler import.meta.glob / Babel module-glob loaders for JavaScript migration modules; use from_record or from_file_system (SQL files)"
+      }
+    },
+    "sql/MigratorFileSystem": {
+      "targets": [
+        "Sql.*"
+      ]
+    },
+    "sql/SqlModel": {
+      "targets": [
+        "Sql.*",
+        "Sql.Repository"
+      ]
+    },
+    "sql/SqlResolver": {
+      "targets": [
+        "Sql.*"
+      ]
+    },
+    "sql/SqlSchema": {
+      "targets": [
+        "Sql.*"
+      ]
+    },
+    "sql/SqlStream": {
+      "targets": [
+        "Sql.*"
+      ],
+      "na": [
+        "asyncPauseResume"
+      ],
+      "naReasons": {
+        "asyncPauseResume": "adapter for Node-style pause/resume driver callbacks; drivers expose rows through @Stream.Stream (paginate_async over suspended portals in SqlPg) with pull-based backpressure"
+      }
+    }
+  },
+  "aliases": {
+    "sql/Statement.makeCompiler": "@Sql.Compiler::make",
+    "sql/Statement.makeCompilerSqlite": "@Sql.Compiler::sqlite",
+    "sql/Statement.make": "@Sql.SqlClient::sql",
+    "sql/SqlClient.makeWithTransaction": "@Sql.SqlClient::with_transaction",
+    "sql/SqlResolver.void": "@Sql.void_resolver"
+  }
+}
