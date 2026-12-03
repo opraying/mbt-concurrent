@@ -663,3 +663,46 @@ async test "WebSocket client: handshake timeout and negative limits" {
   )
   assert_true(neg is Failure(OpenError(_)))
 }
+///|
+async test "WebSocket client: keepalive with a group answers late pongs and drops a silent server (TestClock)" {
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = @Async.AsyncClock::from_test_clock(tc)
+  let options = @Net.WebSocketOptions::new(
+    keepalive_interval=Some(@Concurrent.Duration::seconds(1L)),
+    clock~,
+    random=@Crypto.SecureRandom::deterministic(seed=3UL),
+  )
+  let (raw, sock) = @Net.Socket::pair()
+  @async.with_task_group(g => {
+    let server = g.spawn(() => wsc_raw_accept(raw))
+    let ws = wsc_ok(
+      @Net.WebSocketConn::handshake(sock, "ws://raw.local/", group=g, options~),
+    )
+    let d = server.wait()
+    // nobody calls recv: the background reader still sees the pongs, even
+    // one that arrives just before the next tick
+    for i in 1..<=3 {
+      ws_pause(10)
+      ignore(tc.adjust(1000L))
+      let payload = @utf8.encode("keepalive-\{i}")
+      assert_eq(ws_raw_event(raw, d), Some(Ping(payload)))
+      ignore(tc.adjust(999L))
+      ws_raw_send(raw, wsd_s(Pong, payload))
+      ws_pause(10)
+      ignore(tc.adjust(-999L))
+    }
+    ws_pause(10)
+    assert_false(ws.is_closed())
+    // now the server goes silent: dropped one interval after the next ping
+    ignore(tc.adjust(1000L))
+    assert_eq(ws_raw_event(raw, d), Some(Ping(b"keepalive-4")))
+    ws_pause(10)
+    ignore(tc.adjust(1000L))
+    ws_pause(10)
+    assert_true(ws.is_closed())
+    match ws.recv() {
+      Failure(ReadError(msg)) => assert_true(msg.contains("keepalive"))
+      other => fail("unexpected \{@debug.to_string(other)}")
+    }
+  })
+}

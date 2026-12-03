@@ -145,7 +145,8 @@ async fn ws_accept_handshake(
 /// `options.permessage_deflate`, RFC 7692 negotiation. `headers` are added to
 /// the `101 Switching Protocols` response. A refused handshake is answered
 /// with its status (400, 403, 405, 426), the socket closed and
-/// `Failure(UpgradeError(_))` returned. `timeout` bounds the whole handshake
+/// `Failure(UpgradeError(_))` returned. `timeout` (default 30 s) bounds the
+/// whole handshake, so a client that stalls cannot hold the socket
 /// (`Failure(OpenError(_))` on expiry).
 pub async fn WebSocketConn::accept(
   socket : Socket,
@@ -156,11 +157,16 @@ pub async fn WebSocketConn::accept(
   options~ : WebSocketOptions = WebSocketOptions::new(),
   timeout? : @Concurrent.Duration,
 ) -> @Concurrent.Outcome[WebSocketConn, SocketError] noraise {
-  let out = open_with_timeout("WebSocketConn::accept", "peer", timeout, () => {
-    ws_accept_handshake(
-      socket, group, protocols, check_origin, headers, options,
-    )
-  })
+  let out = open_with_timeout(
+    "WebSocketConn::accept",
+    "peer",
+    ws_open_timeout(timeout),
+    () => {
+      ws_accept_handshake(
+        socket, group, protocols, check_origin, headers, options,
+      )
+    },
+  )
   if !(out is Success(_)) {
     socket.close()
   }

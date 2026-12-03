@@ -53,6 +53,16 @@ async fn[T] ws_read_head(
 }
 
 ///|
+/// The opening-handshake timeout: the given one, else 30 s, so a peer that
+/// never answers cannot hold a connection attempt forever.
+fn ws_open_timeout(timeout : @Concurrent.Duration?) -> @Concurrent.Duration? {
+  match timeout {
+    Some(d) => Some(d)
+    None => Some(@Concurrent.Duration::seconds(30L))
+  }
+}
+
+///|
 /// Reject negative size limits.
 fn ws_check_options(options : WebSocketOptions) -> Unit raise SocketError {
   if options.max_frame_size is Some(n) && n < 0 {
@@ -168,9 +178,14 @@ pub async fn WebSocketConn::handshake(
       return Failure(e)
     }
   }
-  let out = open_with_timeout("WebSocketConn::handshake", url, timeout, () => {
-    ws_client_handshake(socket, parsed, group, protocols, headers, options)
-  })
+  let out = open_with_timeout(
+    "WebSocketConn::handshake",
+    url,
+    ws_open_timeout(timeout),
+    () => {
+      ws_client_handshake(socket, parsed, group, protocols, headers, options)
+    },
+  )
   if !(out is Success(_)) {
     socket.close()
   }
@@ -258,8 +273,8 @@ async fn ws_open_transport(
 ///   replacement `Host`); headers the handshake owns are refused.
 /// - `options`: limits, timers, `permessage_deflate` (offer RFC 7692
 ///   compression), the random source; see `WebSocketOptions`.
-/// - `timeout`: bounds the connect, TLS and HTTP handshakes (Effect
-///   `openTimeout`); expiry returns `Failure(OpenError(_))`.
+/// - `timeout` (default 30 s): bounds the connect, TLS and HTTP handshakes
+///   (Effect `openTimeout`); expiry returns `Failure(OpenError(_))`.
 /// - `trust`: certificate policy of `wss://`: `SystemRoot` (default),
 ///   `NoVerification` (testing only), or `CustomPemFile(path)`.
 /// - `proxy` (`http://host[:port]`), `proxy_username`, `proxy_password`: tunnel
@@ -298,17 +313,22 @@ pub async fn WebSocketConn::connect(
       )
     None => None
   }
-  let out = open_with_timeout("WebSocketConn::connect", url, timeout, () => {
-    let transport = match ws_open_transport(parsed, trust, proxy) {
-      Success(s) => s
-      Failure(e) => return Failure(e)
-      FailureWithCleanup(e, c) => return FailureWithCleanup(e, c)
-      Interrupted(r) => return Interrupted(r)
-      InterruptedWithCleanup(r, c) => return InterruptedWithCleanup(r, c)
-      Defect(d) => return Defect(d)
-    }
-    ws_client_handshake(transport, parsed, group, protocols, headers, options)
-  })
+  let out = open_with_timeout(
+    "WebSocketConn::connect",
+    url,
+    ws_open_timeout(timeout),
+    () => {
+      let transport = match ws_open_transport(parsed, trust, proxy) {
+        Success(s) => s
+        Failure(e) => return Failure(e)
+        FailureWithCleanup(e, c) => return FailureWithCleanup(e, c)
+        Interrupted(r) => return Interrupted(r)
+        InterruptedWithCleanup(r, c) => return InterruptedWithCleanup(r, c)
+        Defect(d) => return Defect(d)
+      }
+      ws_client_handshake(transport, parsed, group, protocols, headers, options)
+    },
+  )
   if out is Success(conn) && scope is Some(s) {
     let _ = s.add_finalizer_or_run("Net.WebSocketConn(\{url})", _status => {
       conn.close()
