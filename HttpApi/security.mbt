@@ -358,12 +358,27 @@ pub fn HttpApiSecurity::encode_security(
     (ApiKey(key~, location=Query), Token(tok)) =>
       request.set_url_param(key, tok.value())
     (ApiKey(key~, location=Cookie), Token(tok)) => {
-      let pair = "\{key}=\{tok.value()}"
-      match request.headers.get("cookie") {
-        Some(existing) if !existing.is_empty() =>
-          request.set_header("cookie", "\{existing}; \{pair}")
-        _ => request.set_header("cookie", pair)
+      let encoded = encode_uri_segment(tok.value())
+      let pairs : Array[String] = []
+      if request.headers.get("cookie") is Some(existing) && !existing.is_empty() {
+        for raw_pair in existing.split(";") {
+          let trimmed = trim_whitespace(raw_pair.to_owned())
+          if trimmed.is_empty() {
+            continue
+          }
+          let eq = find_eq_index(trimmed)
+          let existing_name = if eq < 0 {
+            trimmed
+          } else {
+            trim_whitespace(slice_str(trimmed, 0, eq))
+          }
+          if existing_name != key {
+            pairs.push(trimmed)
+          }
+        }
       }
+      pairs.push("\{key}=\{encoded}")
+      request.set_header("cookie", pairs.join("; "))
     }
     _ => request
   }

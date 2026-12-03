@@ -681,6 +681,7 @@ pub fn HttpClient::follow_redirects(
           .remove_header("authorization")
           .remove_header("proxy-authorization")
           .remove_header("cookie")
+          .remove_header("baggage")
       }
       current = {
         ..next_request,

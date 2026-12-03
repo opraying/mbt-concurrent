@@ -3291,7 +3291,7 @@
  },
  {
   "module": "Context",
-  "effectExports": 22,
+  "effectExports": 23,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -3374,8 +3374,8 @@
    {
     "effect": "getUnsafe",
     "status": "same",
-    "ours": "@Layer.Context::get",
-    "sig": "fn[S] Context::get(Self, ServiceTag[S]) -> S?"
+    "ours": "@Layer.Context::get_unsafe",
+    "sig": "fn[S] Context::get_unsafe(Self, ServiceTag[S]) -> S raise ServiceNotFoundError"
    },
    {
     "effect": "get",
@@ -3394,6 +3394,12 @@
     "status": "same",
     "ours": "@Layer.Context::get_reference_unsafe",
     "sig": "fn[T] Context::get_reference_unsafe(@Async.Env, @Async.EnvRef[T]) -> T"
+   },
+   {
+    "effect": "isServiceNotFoundError",
+    "status": "same",
+    "ours": "@Layer.Context::is_service_not_found_error",
+    "sig": "fn Context::is_service_not_found_error(Error) -> Bool"
    },
    {
     "effect": "getOption",
@@ -3439,7 +3445,7 @@
    "@Layer.ServiceTag::new"
   ],
   "count": {
-   "same": 19,
+   "same": 20,
    "n/a": 3
   }
  },
@@ -20020,6 +20026,60 @@
   "count": {}
  },
  {
+  "module": "testing/TestTerminal",
+  "effectExports": 6,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Platform.TestTerminal"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::make",
+    "sig": "fn TestTerminal::make(columns? : Int32, rows? : Int32, open? : Bool) -> Self"
+   },
+   {
+    "effect": "layer",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::layer",
+    "sig": "fn[E] TestTerminal::layer(columns? : Int32, rows? : Int32, open? : Bool) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "inputText",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::input_text",
+    "sig": "fn TestTerminal::input_text(Self, StringView) -> Unit"
+   },
+   {
+    "effect": "inputKey",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::input_key",
+    "sig": "fn TestTerminal::input_key(Self, String, ctrl? : Bool, meta? : Bool, shift? : Bool) -> Unit"
+   },
+   {
+    "effect": "endInput",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::end_input",
+    "sig": "fn TestTerminal::end_input(Self) -> Unit"
+   },
+   {
+    "effect": "output",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::output",
+    "sig": "fn TestTerminal::output(Self) -> Array[String]"
+   }
+  ],
+  "oursOnly": [
+   "@Platform.TestTerminal::tag",
+   "@Platform.TestTerminal::terminal"
+  ],
+  "count": {
+   "same": 6
+  }
+ },
+ {
   "module": "persistence/CircuitBreaker",
   "effectExports": 10,
   "status": "mapped",
@@ -20293,11 +20353,12 @@
  },
  {
   "module": "persistence/PersistedQueue",
-  "effectExports": 10,
+  "effectExports": 14,
   "status": "mapped",
   "reason": "",
   "targets": [
-   "Persistence.PersistedQueue"
+   "Persistence.PersistedQueue",
+   "Sql.PersistedQueueSql"
   ],
   "items": [
    {
@@ -20346,11 +20407,39 @@
    },
    {
     "effect": "makeStoreSql",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::make_store_sql",
+    "sig": "async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise"
+   },
+   {
+    "effect": "makeStorageSql",
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::make_storage_sql",
+    "sig": "fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String) -> @Persistence.PersistedQueueFactory"
+   },
+   {
+    "effect": "migrationsSql",
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::migrations_sql",
+    "sig": "fn PersistedQueueSql::migrations_sql(SqlClient, table_name? : String) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise"
+   },
+   {
+    "effect": "layerMigrationsSql",
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::layer_migrations_sql",
+    "sig": "fn PersistedQueueSql::layer_migrations_sql(table_name? : String) -> @Layer.Layer[MigrationError]"
+   },
+   {
+    "effect": "layerStorageSql",
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::layer_storage_sql",
+    "sig": "fn PersistedQueueSql::layer_storage_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[SqlError]"
    },
    {
     "effect": "layerStoreSql",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Sql.PersistedQueueSql::layer_store_sql",
+    "sig": "fn PersistedQueueSql::layer_store_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[MigrationError]"
    }
   ],
   "oursOnly": [
@@ -20378,8 +20467,8 @@
    "@Persistence.PersistedQueue::try_take"
   ],
   "count": {
-   "same": 6,
-   "n/a": 4
+   "same": 12,
+   "n/a": 2
   }
  },
  {
@@ -21176,7 +21265,7 @@
  },
  {
   "module": "http/HttpClient",
-  "effectExports": 40,
+  "effectExports": 42,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -21388,6 +21477,12 @@
     "sig": "fn HttpClient::with_scope(Self, @Async.AsyncScope) -> Self"
    },
    {
+    "effect": "withBaggage",
+    "status": "same",
+    "ours": "@Http.HttpClient::with_baggage",
+    "sig": "fn HttpClient::with_baggage(Self, () -> Map[String, BaggageEntry]) -> Self"
+   },
+   {
     "effect": "followRedirects",
     "status": "same",
     "ours": "@Http.HttpClient::follow_redirects",
@@ -21404,6 +21499,12 @@
     "status": "same",
     "ours": "@Http.HttpClient::is_transient_error",
     "sig": "fn HttpClient::is_transient_error(HttpClientError) -> Bool"
+   },
+   {
+    "effect": "retryAfterAtMost",
+    "status": "same",
+    "ours": "@Http.HttpClient::retry_after_at_most",
+    "sig": "fn[Out, D : @Concurrent.ToDuration] HttpClient::retry_after_at_most(D) -> (HttpClientError, Out, @Schedule.StepMetadata) -> Bool"
    },
    {
     "effect": "isTransientResponse",
@@ -21429,7 +21530,7 @@
   ],
   "count": {
    "n/a": 3,
-   "same": 36,
+   "same": 38,
    "alias": 1
   }
  },
@@ -22044,7 +22145,7 @@
  },
  {
   "module": "http/HttpMiddleware",
-  "effectExports": 11,
+  "effectExports": 13,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -22088,6 +22189,12 @@
     "sig": "fn HttpMiddleware::tracer(@Observe.Tracer, span_name? : (HttpServerRequest) -> String, disabled_when? : (HttpServerRequest) -> Bool) -> Self"
    },
    {
+    "effect": "baggage",
+    "status": "same",
+    "ours": "@Http.HttpMiddleware::baggage",
+    "sig": "fn HttpMiddleware::baggage(on_baggage? : (Map[String, BaggageEntry]) -> Unit) -> Self"
+   },
+   {
     "effect": "xForwardedHeaders",
     "status": "same",
     "ours": "@Http.HttpMiddleware::x_forwarded_headers",
@@ -22104,6 +22211,12 @@
     "status": "same",
     "ours": "@Http.HttpMiddleware::cors",
     "sig": "fn HttpMiddleware::cors(options? : CorsOptions) -> Self"
+   },
+   {
+    "effect": "rateLimit",
+    "status": "same",
+    "ours": "@Http.HttpMiddleware::rate_limit",
+    "sig": "fn[D : @Concurrent.ToDuration] HttpMiddleware::rate_limit(limiter~ : @Resilience.RateLimiterMemoryStore, limit~ : Int32, window~ : D, key~ : (HttpServerRequest) -> String, algorithm? : @Resilience.RateLimitAlgorithm, tokens? : Int32, exceeded_response? : (@Resilience.RateLimitExceededError, HttpServerRequest) -> HttpServerResponse) -> Self"
    },
    {
     "effect": "compression",
@@ -22124,7 +22237,7 @@
    "@Http.HttpMiddleware::identity"
   ],
   "count": {
-   "same": 11
+   "same": 13
   }
  },
  {
@@ -22548,6 +22661,7 @@
    }
   ],
   "oursOnly": [
+   "@Http.HttpServerRequest::baggage",
    "@Http.HttpServerRequest::bytes",
    "@Http.HttpServerRequest::cookies",
    "@Http.HttpServerRequest::is_websocket_upgrade",
@@ -22564,7 +22678,8 @@
    "@Http.HttpServerRequest::upgrade_protocols",
    "@Http.HttpServerRequest::upgrade_socket",
    "@Http.HttpServerRequest::url_params",
-   "@Http.HttpServerRequest::url_params_body"
+   "@Http.HttpServerRequest::url_params_body",
+   "@Http.HttpServerRequest::with_baggage"
   ],
   "count": {
    "same": 13,
@@ -22912,7 +23027,7 @@
  },
  {
   "module": "http/HttpTraceContext",
-  "effectExports": 5,
+  "effectExports": 7,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -22948,13 +23063,26 @@
     "status": "same",
     "ours": "@Http.HttpTraceContext::w3c",
     "sig": "fn HttpTraceContext::w3c(Headers) -> Self?"
+   },
+   {
+    "effect": "baggageFromHeader",
+    "status": "same",
+    "ours": "@Http.HttpTraceContext::baggage_from_header",
+    "sig": "fn HttpTraceContext::baggage_from_header(StringView) -> Map[String, BaggageEntry]"
+   },
+   {
+    "effect": "baggageToHeader",
+    "status": "same",
+    "ours": "@Http.HttpTraceContext::baggage_to_header",
+    "sig": "fn HttpTraceContext::baggage_to_header(Map[String, BaggageEntry]) -> String"
    }
   ],
   "oursOnly": [
+   "@Http.HttpTraceContext::current_baggage_tag",
    "@Http.HttpTraceContext::from_span"
   ],
   "count": {
-   "same": 5
+   "same": 7
   }
  },
  {
@@ -26170,8 +26298,11 @@
    }
   ],
   "oursOnly": [
+   "@Encoding.Xml::attribute",
+   "@Encoding.Xml::elements_ns",
    "@Encoding.Xml::parse_document",
    "@Encoding.Xml::parse_events",
+   "@Encoding.Xml::resolve_qname",
    "@Encoding.Xml::stringify_events",
    "@Encoding.Xml::stringify_node"
   ],
@@ -27495,7 +27626,7 @@
  },
  {
   "module": "http-api/HttpApiClient",
-  "effectExports": 9,
+  "effectExports": 10,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -27553,6 +27684,12 @@
     "status": "same",
     "ours": "@HttpApi.HttpApiClient::url_builder",
     "sig": "fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::url_builder(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, group_id? : String) -> Result[String, HttpApiDecodeError]"
+   },
+   {
+    "effect": "securityEncode",
+    "status": "same",
+    "ours": "@HttpApi.HttpApiClient::security_encode",
+    "sig": "fn HttpApiClient::security_encode(@Http.HttpClientRequest, HttpApiSecurity, SecurityCredential) -> @Http.HttpClientRequest"
    }
   ],
   "oursOnly": [
@@ -27576,7 +27713,7 @@
   ],
   "count": {
    "n/a": 1,
-   "same": 8
+   "same": 9
   }
  },
  {
@@ -27691,6 +27828,8 @@
    "@HttpApi.HttpApiEndpoint::set_payload_schema",
    "@HttpApi.HttpApiEndpoint::set_url_params",
    "@HttpApi.HttpApiEndpoint::to_spec",
+   "@HttpApi.HttpApiEndpoint::undeclared_path_params",
+   "@HttpApi.HttpApiEndpoint::validate_path_params",
    "@HttpApi.HttpApiEndpoint::with_parse_options"
   ],
   "count": {
@@ -27809,7 +27948,7 @@
  },
  {
   "module": "http-api/HttpApiMiddleware",
-  "effectExports": 4,
+  "effectExports": 5,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -27839,6 +27978,12 @@
     "status": "same",
     "ours": "@HttpApi.HttpApiMiddleware::layer_client",
     "sig": "fn[E] HttpApiMiddleware::layer_client((@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "layerClientSecurity",
+    "status": "same",
+    "ours": "@HttpApi.HttpApiMiddleware::layer_client_security",
+    "sig": "fn[E] HttpApiMiddleware::layer_client_security(HttpApiSecurity, () -> SecurityCredential) -> @Layer.Layer[E]"
    }
   ],
   "oursOnly": [
@@ -27861,7 +28006,7 @@
    "@HttpApi.HttpApiMiddleware::with_error"
   ],
   "count": {
-   "same": 4
+   "same": 5
   }
  },
  {
@@ -28395,13 +28540,13 @@
     "effect": "makeNoSerialization",
     "status": "same",
     "ours": "@Rpc.RpcClient::make_no_serialization",
-    "sig": "fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)"
+    "sig": "fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)"
    },
    {
     "effect": "make",
     "status": "same",
     "ours": "@Rpc.RpcClient::make",
-    "sig": "fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> Self"
+    "sig": "fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> Self"
    },
    {
     "effect": "withHeaders",
@@ -28739,25 +28884,25 @@
     "effect": "makeNoSerialization",
     "status": "same",
     "ours": "@Rpc.RpcServer::make_no_serialization",
-    "sig": "fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, supports_ack? : Bool, context? : @Layer.Context) -> Self"
+    "sig": "fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, on_invalid_request? : async (InvalidRequest) -> Unit, tracer? : @Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, disable_fatal_defects? : Bool, supports_ack? : Bool, context? : @Layer.Context) -> Self"
    },
    {
     "effect": "make",
     "status": "same",
     "ours": "@Rpc.RpcServer::make",
-    "sig": "fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> Self"
+    "sig": "fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, on_invalid_request? : async (InvalidRequest) -> Unit, tracer? : @Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> Self"
    },
    {
     "effect": "layer",
     "status": "same",
     "ours": "@Rpc.RpcServer::layer",
-    "sig": "fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]"
+    "sig": "fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, on_invalid_request? : async (InvalidRequest) -> Unit, tracer? : @Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]"
    },
    {
     "effect": "layerHttp",
     "status": "same",
     "ours": "@Rpc.RpcServer::layer_http",
-    "sig": "fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]"
+    "sig": "fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, on_invalid_request? : async (InvalidRequest) -> Unit, tracer? : @Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]"
    },
    {
     "effect": "makeProtocolSocketServer",
@@ -28787,25 +28932,25 @@
     "effect": "makeProtocolWithHttpEffect",
     "status": "same",
     "ours": "@Rpc.RpcServer::make_protocol_with_http_effect",
-    "sig": "fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])"
+    "sig": "fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, on_invalid_request? : async (InvalidRequest) -> Unit, tracer? : @Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])"
    },
    {
     "effect": "makeProtocolHttp",
     "status": "same",
     "ours": "@Rpc.RpcServer::make_protocol_http",
-    "sig": "fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)"
+    "sig": "fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, on_invalid_request? : async (InvalidRequest) -> Unit, tracer? : @Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)"
    },
    {
     "effect": "layerProtocolHttp",
     "status": "same",
     "ours": "@Rpc.RpcServer::layer_protocol_http",
-    "sig": "fn[E] RpcServer::layer_protocol_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]"
+    "sig": "fn[E] RpcServer::layer_protocol_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, on_invalid_request? : async (InvalidRequest) -> Unit, tracer? : @Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]"
    },
    {
     "effect": "toHttpEffect",
     "status": "same",
     "ours": "@Rpc.RpcServer::to_http_app",
-    "sig": "fn RpcServer::to_http_app(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]"
+    "sig": "fn RpcServer::to_http_app(RpcGroup, RpcHandlers, serialization? : RpcSerialization, on_invalid_request? : async (InvalidRequest) -> Unit, tracer? : @Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]"
    },
    {
     "effect": "toHttpEffectWebsocket",
@@ -28858,7 +29003,7 @@
     "effect": "makeClient",
     "status": "same",
     "ours": "@Rpc.RpcTest::make_client",
-    "sig": "fn RpcTest::make_client(RpcGroup, RpcHandlers, @async.TaskGroup, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, supports_ack? : Bool, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> RpcClient"
+    "sig": "fn RpcTest::make_client(RpcGroup, RpcHandlers, @async.TaskGroup, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], on_invalid_request? : async (InvalidRequest) -> Unit, tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], supports_ack? : Bool, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> RpcClient"
    }
   ],
   "oursOnly": [
@@ -30772,7 +30917,7 @@
     "effect": "layerHttp",
     "status": "same",
     "ours": "@Mcp.McpServer::layer_http",
-    "sig": "fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool) -> @Layer.Layer[E]"
+    "sig": "fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, max_sessions? : Int32?) -> @Layer.Layer[E]"
    },
    {
     "effect": "layerHttpRequestScoped",
@@ -30996,6 +31141,16 @@
  },
  {
   "module": "ai/Toolkit",
+  "effectExports": 4,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ai/TranscriptionModel",
   "effectExports": 4,
   "status": "skip",
   "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
@@ -31244,7 +31399,7 @@
     "effect": "make",
     "status": "same",
     "ours": "@Sql.SqlClient::make",
-    "sig": "fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, prepare_transaction_controls? : Bool) -> Self"
+    "sig": "fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, is_transaction? : (SqlConnection) -> Bool, prepare_transaction_controls? : Bool) -> Self"
    },
    {
     "effect": "makeSqliteAcquirers",

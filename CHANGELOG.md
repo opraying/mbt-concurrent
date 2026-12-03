@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.6.0 — 2026-12-03
+
+Effect `4.2.0` (`b16fde22dd9ade441a56c0b05006b171cf3a31a8`) parity release + upstream bugfixes and hardenings. API matrix: 280 mapped Effect modules (`3,389 same + 164 alias | 0 elsewhere | 0 missing | 0 unmapped modules`).
+
+- **Layer (`Context`)**:
+  - Added `ServiceNotFoundError`, `Context::get_unsafe`, and `Context::is_service_not_found_error`.
+- **Platform (`TestTerminal`)**:
+  - Added `Platform.TestTerminal` (`make`, `layer`, `tag`, `terminal`, `input_text`, `input_key`, `end_input`, `output`) with scripted input queues, unread input return on reader scope close, finite vs `open=true` modes, and Escape/Ctrl+C/Ctrl+D quit handling (Effect `testing/TestTerminal`).
+- **Http (`HttpTraceContext`, `HttpMiddleware`, `HttpClient`)**:
+  - Added W3C Baggage propagation: `BaggageEntry`, `Baggage`, `HttpTraceContext::{current_baggage_tag, baggage_from_header, baggage_to_header}`, `HttpMiddleware::baggage` (`#alias(with_baggage_propagation)`), `HttpServerRequest::{baggage, with_baggage}`, `HttpClient::with_baggage`, and cross-origin redirect stripping of `baggage` in `HttpClient::follow_redirects`.
+  - Added `HttpMiddleware::rate_limit` backed by `@Resilience.RateLimiterMemoryStore` with `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, and `Retry-After` headers.
+  - Added `HttpClient::retry_after_at_most` schedule predicate for bounding server-requested `Retry-After` waits in `retry_transient`.
+- **HttpApi (`HttpApiClient`, `HttpApiMiddleware`, `HttpApiEndpoint`, `HttpApiSecurity`)**:
+  - Added `HttpApiClient::security_encode` and `HttpApiMiddleware::layer_client_security`.
+  - Updated cookie credential encoding in `HttpApiSecurity::encode_security` to URI-encode values and replace existing cookies of the same name while preserving other cookies' order.
+  - Added `HttpApiEndpoint::{undeclared_path_params, validate_path_params}` and `EndpointSpec::{undeclared_path_params, validate_path_params}` to detect segment-leading `:param` segments omitted from closed object path schemas.
+- **Rpc (`RpcServer`, `RpcClient`, `RpcMiddleware`, `RpcTest`)**:
+  - Added `InvalidRequestReason`, `InvalidRequest`, and optional `on_invalid_request?` hooks across `RpcServer` constructors/layers (reporting `UnknownTag` and `InvalidPayload` before middleware or handler dispatch, isolating hook errors).
+  - Added `span_prefix?` and `span_attributes?` options on `RpcTest::{make_client, make_http_client}`, `RpcServer::*`, `RpcClient::*`, and `RpcMiddleware::tracer`.
+  - Hardened `uninterruptible` RPC middleware/handler dispatch to guard synchronous throws via `run_guarded_outcome` (`e307b4b8`).
+  - **Breaking** (`.mbti` signature additions): optional labelled parameters `on_invalid_request?` and `span_attributes?` were added to `RpcServer::*`, `RpcClient::{make, make_no_serialization}`, `RpcMiddleware::tracer`, and `RpcTest::{make_client, make_http_client}` (source-compatible for existing call sites).
+- **Sql (`PersistedQueueSql`, `SqlClient`)**:
+  - Added `PersistedQueueSql::{migrations_sql, layer_migrations_sql, make_storage_sql, layer_storage_sql, make_store_sql, layer_store_sql}` separating SQL queue schema migrations from worker store startup (with PostgreSQL-only `0003_widen_sequence`).
+  - Added optional `is_transaction?` hook to `SqlClient::make` so writes and nested savepoints fail with `"SqlClient: the transaction has already ended"` when the database implicitly ends a transaction (e.g., SQLite `ON CONFLICT ROLLBACK`, `890703f2`).
+  - **Breaking** (`.mbti` signature addition): optional labelled parameter `is_transaction?` was added to `SqlClient::make` (source-compatible for existing call sites).
+- **Mcp (`McpServer`, `McpTool`, `McpProtocol`)**:
+  - Added `DEFAULT_MAX_HTTP_SESSIONS` (`10000`) and optional `max_sessions?` on `McpServer::{http_router, layer_http}` with LRU eviction of idle sessions and in-flight POST/SSE protection.
+  - Preserved `$defs` in legacy `2024-11-05` and `2025-03-26` tool input schemas (`a2d31c4a4`).
+  - Omitted `output_schema` and `structured_content` for `McpTool` string/void results, returning plain unquoted text blocks for string results (`50c532796`, `04a50009d`).
+  - **Breaking** (`.mbti` signature additions): optional labelled parameter `max_sessions?` was added to `McpServer::{http_router, layer_http}` (source-compatible for existing call sites).
+- **Upstream bugfixes & hardenings**:
+  - `Data/DateTime`: fixed `DateTime::end_of` across forward time zone transitions to clamp to the last instant before the gap instead of jumping into the next period (`da11bcfa`).
+  - `Cli/Prompt`: preserved empty string `delimiter=""` in `Prompt::list` to split input character-by-character (`fff554df`).
+  - `Encoding/Xml`: added `XmlNamespaces`, `XmlQName`, `XmlElement`, `XmlElementChild`, `Xml::elements_ns`, `Xml::attribute`, and `Xml::resolve_qname` preserving inherited namespace bindings (`d9fe5d64`).
+  - `Otlp/OtlpTracer`: guarded span export on `snap.sampled` so explicit `sampled=false` spans propagate valid trace context without being exported (`1741c944`).
+  - Verified and added regression tests for `Ini::parse` section-over-scalar/array precedence (`eb384450`), `SchemaBinary::to_codec` encode validation (`45cbe18e`), `StepSchedule::min` completed-child permanence (`17e44337`), and linear-time `Schema::is_email` validation (`4e806076`).
+
 ## Unreleased
 
 ### Wave 4: SqlPg layers and COPY, multiplexed GraphQL WebSocket client, generic HTTP upgrades, core parity audit

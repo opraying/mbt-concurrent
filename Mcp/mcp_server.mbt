@@ -682,6 +682,7 @@ priv struct Session {
   channel : (JsonRpcMessage) -> Unit
   backlog : Array[JsonRpcMessage]
   mut closed : Bool
+  mut http_in_flight : Int32
 }
 
 ///|
@@ -712,6 +713,7 @@ fn McpServer::open_session(
     channel,
     backlog: [],
     closed: false,
+    http_in_flight: 0,
   }
   self.sessions[key] = s
   if http_session_id is Some(id) {

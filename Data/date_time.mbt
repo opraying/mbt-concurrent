@@ -541,12 +541,38 @@ fn date_time_checked_millis(ms : Int64) -> Int64? {
 }
 
 ///|
+priv enum InternalDisambiguation {
+  Pub(DateTimeDisambiguation)
+  EndOf
+}
+
+///|
+fn date_time_clamp_before_gap(
+  adjusted : Int64,
+  lo : Int64,
+  hi : Int64,
+  zone : TimeZone,
+) -> DateTime {
+  let mut lo = lo
+  let mut hi = hi
+  while lo + 1L < hi {
+    let mid = lo + (hi - lo) / 2L
+    if mid + zone.offset_at(mid) <= adjusted {
+      lo = mid
+    } else {
+      hi = mid
+    }
+  }
+  DateTime::Zoned(epoch_millis=date_time_clamp_millis(lo), zone~)
+}
+
+///|
 /// Resolves wall-clock ("adjusted") milliseconds in `zone` to an instant.
 /// Raises only for `Reject`.
-fn date_time_from_adjusted(
+fn date_time_from_adjusted_internal(
   adjusted : Int64,
   zone : TimeZone,
-  disambiguation : DateTimeDisambiguation,
+  disambiguation : InternalDisambiguation,
 ) -> DateTime raise DateTimeError {
   let make = (ms : Int64) => {
     DateTime::Zoned(epoch_millis=date_time_clamp_millis(ms), zone~)
@@ -569,9 +595,9 @@ fn date_time_from_adjusted(
   if before_valid && after_valid {
     // Overlap: the wall-clock time occurs twice.
     match disambiguation {
-      Compatible | Earlier => make(earlier)
-      Later => make(later)
-      Reject =>
+      Pub(Compatible | Earlier) => make(earlier)
+      Pub(Later) | EndOf => make(later)
+      Pub(Reject) =>
         raise AmbiguousTime(
           date_time_iso_local(adjusted) + "Z occurs twice in time zone " + id,
         )
@@ -583,13 +609,39 @@ fn date_time_from_adjusted(
   } else {
     // Gap: the wall-clock time does not exist.
     match disambiguation {
-      Compatible | Later => make(later)
-      Earlier => make(earlier)
-      Reject =>
+      Pub(Compatible | Later) => make(later)
+      Pub(Earlier) => make(earlier)
+      EndOf => date_time_clamp_before_gap(adjusted, earlier, later, zone)
+      Pub(Reject) =>
         raise GapTime(
           date_time_iso_local(adjusted) + "Z does not exist in time zone " + id,
         )
     }
+  }
+}
+
+///|
+fn date_time_from_adjusted(
+  adjusted : Int64,
+  zone : TimeZone,
+  disambiguation : DateTimeDisambiguation,
+) -> DateTime raise DateTimeError {
+  date_time_from_adjusted_internal(adjusted, zone, Pub(disambiguation))
+}
+
+///|
+/// `date_time_from_adjusted_internal` for the disambiguations that cannot fail.
+fn date_time_from_adjusted_total_internal(
+  adjusted : Int64,
+  zone : TimeZone,
+  disambiguation : InternalDisambiguation,
+) -> DateTime {
+  date_time_from_adjusted_internal(adjusted, zone, disambiguation) catch {
+    _ =>
+      date_time_from_adjusted_internal(adjusted, zone, Pub(Compatible)) catch {
+        _ =>
+          DateTime::Zoned(epoch_millis=date_time_clamp_millis(adjusted), zone~)
+      }
   }
 }
 
@@ -600,12 +652,24 @@ fn date_time_from_adjusted_total(
   zone : TimeZone,
   disambiguation : DateTimeDisambiguation,
 ) -> DateTime {
-  date_time_from_adjusted(adjusted, zone, disambiguation) catch {
-    _ =>
-      date_time_from_adjusted(adjusted, zone, Compatible) catch {
-        _ =>
-          DateTime::Zoned(epoch_millis=date_time_clamp_millis(adjusted), zone~)
-      }
+  date_time_from_adjusted_total_internal(adjusted, zone, Pub(disambiguation))
+}
+
+///|
+fn date_time_mutate_internal(
+  dt : DateTime,
+  f : (Int64) -> Int64,
+  disambiguation : InternalDisambiguation,
+) -> DateTime {
+  match dt {
+    Utc(epoch_millis~) =>
+      DateTime::Utc(epoch_millis=date_time_clamp_millis(f(epoch_millis)))
+    Zoned(zone~, ..) =>
+      date_time_from_adjusted_total_internal(
+        f(dt.to_adjusted_epoch_millis()),
+        zone,
+        disambiguation,
+      )
   }
 }
 
@@ -616,28 +680,19 @@ fn date_time_mutate(
   f : (Int64) -> Int64,
   disambiguation : DateTimeDisambiguation,
 ) -> DateTime {
-  match dt {
-    Utc(epoch_millis~) =>
-      DateTime::Utc(epoch_millis=date_time_clamp_millis(f(epoch_millis)))
-    Zoned(zone~, ..) =>
-      date_time_from_adjusted_total(
-        f(dt.to_adjusted_epoch_millis()),
-        zone,
-        disambiguation,
-      )
-  }
+  date_time_mutate_internal(dt, f, Pub(disambiguation))
 }
 
 ///|
 /// Effect's `mutateWithOffset`: keeps the current offset when it is still valid
 /// for the updated wall-clock time, so repeated hours stay in the same occurrence.
-fn date_time_mutate_with_offset(
+fn date_time_mutate_with_offset_internal(
   dt : DateTime,
   f : (Int64) -> Int64,
-  disambiguation : DateTimeDisambiguation,
+  disambiguation : InternalDisambiguation,
 ) -> DateTime {
   guard dt is Zoned(epoch_millis~, zone~) && zone is Named(..) else {
-    return date_time_mutate(dt, f, disambiguation)
+    return date_time_mutate_internal(dt, f, disambiguation)
   }
   let offset = zone.offset_at(epoch_millis)
   let adjusted = f(epoch_millis + offset)
@@ -645,8 +700,17 @@ fn date_time_mutate_with_offset(
   if zone.offset_at(candidate) == offset {
     DateTime::Zoned(epoch_millis=candidate, zone~)
   } else {
-    date_time_from_adjusted_total(adjusted, zone, disambiguation)
+    date_time_from_adjusted_total_internal(adjusted, zone, disambiguation)
   }
+}
+
+///|
+fn date_time_mutate_with_offset(
+  dt : DateTime,
+  f : (Int64) -> Int64,
+  disambiguation : DateTimeDisambiguation,
+) -> DateTime {
+  date_time_mutate_with_offset_internal(dt, f, Pub(disambiguation))
 }
 
 ///|
@@ -1247,11 +1311,12 @@ fn date_time_mutate_rounding(
   dt : DateTime,
   unit : DateTimeUnit,
   f : (Int64) -> Int64,
-  disambiguation : DateTimeDisambiguation,
+  disambiguation : InternalDisambiguation,
 ) -> DateTime {
   match unit {
-    Day | Week | Month | Year => date_time_mutate(dt, f, disambiguation)
-    _ => date_time_mutate_with_offset(dt, f, disambiguation)
+    Day | Week | Month | Year =>
+      date_time_mutate_internal(dt, f, disambiguation)
+    _ => date_time_mutate_with_offset_internal(dt, f, disambiguation)
   }
 }
 
@@ -1267,12 +1332,14 @@ pub fn DateTime::start_of(
     self,
     unit,
     ms => date_time_start_of_millis(ms, unit, week_starts_on),
-    Compatible,
+    Pub(Compatible),
   )
 }
 
 ///|
 /// Last millisecond of the enclosing `unit` in the value's own zone (e.g. `23:59:59.999` for `Day`).
+/// When a forward time zone transition skips the period's final wall-clock millisecond,
+/// returns the last instant before the gap.
 pub fn DateTime::end_of(
   self : DateTime,
   unit : DateTimeUnit,
@@ -1282,7 +1349,7 @@ pub fn DateTime::end_of(
     self,
     unit,
     ms => date_time_end_of_millis(ms, unit, week_starts_on),
-    Later,
+    EndOf,
   )
 }
 
@@ -1309,7 +1376,7 @@ pub fn DateTime::nearest(
         end
       }
     },
-    Compatible,
+    Pub(Compatible),
   )
 }
 

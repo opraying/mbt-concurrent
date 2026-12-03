@@ -184,6 +184,8 @@ pub struct EndpointSpec {
   // private fields
 }
 pub fn EndpointSpec::prefix(Self, String) -> Self
+pub fn EndpointSpec::undeclared_path_params(Self) -> Array[String]
+pub fn EndpointSpec::validate_path_params(Self) -> Result[Unit, String]
 
 pub struct ErasedErrorCodec {
   status : Int32
@@ -308,6 +310,7 @@ pub fn HttpApiClient::http_client(Self) -> @Http.HttpClient
 #alias(make_client)
 #alias(make_with)
 pub fn HttpApiClient::make(HttpApi, @Http.HttpClient, base_url? : String) -> Self
+pub fn HttpApiClient::security_encode(@Http.HttpClientRequest, HttpApiSecurity, SecurityCredential) -> @Http.HttpClientRequest
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::url_builder(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, group_id? : String) -> Result[String, HttpApiDecodeError]
 pub fn HttpApiClient::with_api_key(Self, HttpApiSecurity, String) -> Self
 pub fn HttpApiClient::with_basic_auth(Self, String, String) -> Self
@@ -397,6 +400,8 @@ pub fn[Path, Query, Headers, Payload, Success, Err, NewPayload] HttpApiEndpoint:
 #alias(set_query)
 pub fn[Path, Query, Headers, Payload, Success, Err, NewQuery] HttpApiEndpoint::set_url_params(Self[Path, Query, Headers, Payload, Success, Err], @Schema.Schema[NewQuery]) -> Self[Path, NewQuery, Headers, Payload, Success, Err]
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::to_spec(Self[Path, Query, Headers, Payload, Success, Err]) -> EndpointSpec
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::undeclared_path_params(Self[Path, Query, Headers, Payload, Success, Err]) -> Array[String]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::validate_path_params(Self[Path, Query, Headers, Payload, Success, Err]) -> Result[Unit, String]
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::with_parse_options(Self[Path, Query, Headers, Payload, Success, Err], SlotParseOptions) -> Self[Path, Query, Headers, Payload, Success, Err]
 
 pub struct HttpApiGroup {
@@ -449,6 +454,7 @@ pub fn HttpApiMiddleware::from_http(String, @Http.HttpMiddleware) -> Self
 pub fn HttpApiMiddleware::is_optional(Self) -> Bool
 pub fn HttpApiMiddleware::is_security(Self) -> Bool
 pub fn[E] HttpApiMiddleware::layer_client((@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> @Layer.Layer[E]
+pub fn[E] HttpApiMiddleware::layer_client_security(HttpApiSecurity, () -> SecurityCredential) -> @Layer.Layer[E]
 pub fn[E] HttpApiMiddleware::layer_problem_details() -> @Layer.Layer[E]
 pub fn[E] HttpApiMiddleware::layer_schema_error_transform((HttpApiDecodeError) -> @Http.HttpServerResponse) -> @Layer.Layer[E]
 pub fn HttpApiMiddleware::make(String, (async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]) -> async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError], client? : (@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> Self

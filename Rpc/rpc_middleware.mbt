@@ -284,7 +284,12 @@ pub fn[E] RpcMiddleware::require_header(
 pub fn RpcMiddleware::tracer(
   tracer : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
 ) -> RpcMiddleware {
+  let extra_attrs = match span_attributes {
+    Some(xs) => xs.to_owned()
+    None => []
+  }
   {
     name: "RpcMiddleware::tracer",
     error_json_schema: None,
@@ -296,6 +301,9 @@ pub fn RpcMiddleware::tracer(
         ("rpc.method", ctx.info.rpc_tag),
         ("rpc.request_id", ctx.info.request_id.to_string()),
       ]
+      for kv in extra_attrs {
+        attrs.push(kv)
+      }
       let span = match ctx.info.remote_parent_span {
         Some(ext) =>
           tracer.start_span_with_external_parent(
@@ -317,6 +325,9 @@ pub fn RpcMiddleware::tracer(
         ("rpc.method", ctx.info.rpc_tag),
         ("rpc.request_id", ctx.info.request_id.to_string()),
       ]
+      for kv in extra_attrs {
+        attrs.push(kv)
+      }
       let span = match ctx.info.remote_parent_span {
         Some(ext) =>
           tracer.start_span_with_external_parent(

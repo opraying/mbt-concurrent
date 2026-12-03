@@ -858,6 +858,7 @@ pub struct RpcClient {
   tracer : @Observe.Tracer?
   parent_span : @Observe.Span?
   span_prefix : String
+  priv span_attributes : Array[(String, String)]
   disable_tracing : Bool
   priv next_id : Ref[Int64]
 }
@@ -871,9 +872,14 @@ pub fn RpcClient::make(
   tracer? : @Observe.Tracer,
   parent_span? : @Observe.Span,
   span_prefix~ : String = "RpcClient",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
 ) -> RpcClient {
   let mws = match middlewares {
+    Some(view) => view.to_owned()
+    None => []
+  }
+  let attrs = match span_attributes {
     Some(view) => view.to_owned()
     None => []
   }
@@ -884,6 +890,7 @@ pub fn RpcClient::make(
     tracer,
     parent_span,
     span_prefix,
+    span_attributes: attrs,
     disable_tracing,
     next_id: { val: 1L, },
   }
@@ -901,6 +908,7 @@ pub fn RpcClient::make_no_serialization(
   tracer? : @Observe.Tracer,
   parent_span? : @Observe.Span,
   span_prefix~ : String = "RpcClient",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
 ) -> (RpcClient, (FromServer) -> Unit) {
   let protocol = RpcClientProtocol::make_duplex(on_from_client~, supports_ack~)
@@ -911,6 +919,7 @@ pub fn RpcClient::make_no_serialization(
     tracer?,
     parent_span?,
     span_prefix~,
+    span_attributes?,
     disable_tracing~,
   )
   (client, msg => protocol.write(msg))
@@ -986,14 +995,18 @@ async fn RpcClient::prepare_envelope(
   let span : @Observe.Span? = if !self.disable_tracing {
     match self.tracer {
       Some(tr) => {
+        let attrs : Array[(String, String)] = [
+          ("rpc.system", "effect-rpc"),
+          ("rpc.method", tag),
+          ("rpc.request_id", id.to_string()),
+        ]
+        for kv in self.span_attributes {
+          attrs.push(kv)
+        }
         let sp = tr.start_span(
           "\{self.span_prefix}.\{tag}",
           parent?=self.parent_span,
-          attributes=[
-            ("rpc.system", "effect-rpc"),
-            ("rpc.method", tag),
-            ("rpc.request_id", id.to_string()),
-          ],
+          attributes=attrs,
           kind=Client,
         )
         Some(sp)

@@ -158,9 +158,16 @@ pub fn[E] McpServer::layer_http(
   path~ : String = "/mcp",
   allowed_origins? : ArrayView[String],
   allow_session_termination~ : Bool = false,
+  max_sessions~ : Int32? = Some(DEFAULT_MAX_HTTP_SESSIONS),
 ) -> @Layer.Layer[E] {
   let origins = allowed_origins.map(o => o.to_owned())
   @Layer.Layer::from_context(fn(ctx, _scope) {
+    if max_sessions is Some(limit) && limit <= 0 {
+      return Defect({
+        message: "McpServer max_sessions must be a positive integer or None (unbounded)",
+        location: "McpServer::layer_http",
+      })
+    }
     guard ctx.get(mcp_server_tag) is Some(server) else {
       return Defect({
         message: "McpServer::layer_http requires McpServer in Layer.Context",
@@ -172,6 +179,7 @@ pub fn[E] McpServer::layer_http(
       path~,
       allowed_origins?=origins.map(o => o[:]),
       allow_session_termination~,
+      max_sessions~,
     )
     let router = match ctx.get(@Http.HttpRouter::tag()) {
       Some(existing) => existing.concat(routes)

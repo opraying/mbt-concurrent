@@ -11,6 +11,7 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Persistence",
   "opraying/concurrent/Platform",
   "opraying/concurrent/Resilience",
   "opraying/concurrent/Schema",

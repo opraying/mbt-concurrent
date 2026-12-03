@@ -261,7 +261,7 @@ pub fn OtlpTracer::make(
     Some(t) => t
     None => @Observe.Tracer::new(clock=effective_clock.as_clock())
   }
-  resolved_tracer.on_span_end(snap => exporter.push(snap))
+  resolved_tracer.on_span_end(snap => if snap.sampled { exporter.push(snap) })
   { tracer_: resolved_tracer, exporter_: exporter, }
 }
 

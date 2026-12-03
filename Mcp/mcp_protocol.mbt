@@ -270,6 +270,9 @@ fn project_legacy_input_schema(schema : Json) -> Json {
   if src.get("required") is Some(r) {
     out["required"] = r
   }
+  if src.get("$defs") is Some(defs) {
+    out["$defs"] = defs
+  }
   Json::object(out)
 }
 

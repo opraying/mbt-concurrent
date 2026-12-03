@@ -63,6 +63,28 @@ fn is_object_schema(schema : Json) -> Bool {
 }
 
 ///|
+fn is_string_schema(schema : Json) -> Bool {
+  schema is Object(m) && m.get("type") is Some(String("string"))
+}
+
+///|
+fn is_absent_schema(schema : Json) -> Bool {
+  match schema {
+    Object(m) =>
+      match m.get("type") {
+        Some(String("null")) => true
+        _ =>
+          match m.get("anyOf") {
+            Some(Array(items)) if items.length() > 0 =>
+              items.iter().all(is_absent_schema)
+            _ => false
+          }
+      }
+    _ => false
+  }
+}
+
+///|
 /// Build a Schema-typed tool (Effect `Tool.make` registered via
 /// `McpServer.registerToolkit`). Parameters are decoded with `parameters`
 /// (failures become invalid-input results), the handler result is encoded with
@@ -93,12 +115,14 @@ pub fn[P, S] McpTool::make(
     )
   }
   let output = tool_json_schema(success)
+  let absent_result = is_absent_schema(output)
+  let text_result = !absent_result && is_string_schema(output)
   let descriptor : Tool = {
     name,
     title,
     description,
     input_schema,
-    output_schema: if is_object_schema(output) {
+    output_schema: if !absent_result && !text_result && is_object_schema(output) {
       Some(output)
     } else {
       None
@@ -138,10 +162,25 @@ pub fn[P, S] McpTool::make(
     let encoded = success.encode(out) catch {
       _ => return tool_error_result(INTERNAL_TOOL_ERROR_MESSAGE)
     }
+    if absent_result {
+      return {
+        content: [],
+        structured_content: None,
+        is_error: Some(false),
+        meta: None,
+      }
+    }
     match encoded {
       Null =>
         {
           content: [],
+          structured_content: None,
+          is_error: Some(false),
+          meta: None,
+        }
+      String(text) if text_result =>
+        {
+          content: [ContentBlock::text(text)],
           structured_content: None,
           is_error: Some(false),
           meta: None,

@@ -150,6 +150,9 @@
     "ai/Toolkit": {
       "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
     },
+    "ai/TranscriptionModel": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    },
     "ai/WorkloadIdentity": {
       "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
     }

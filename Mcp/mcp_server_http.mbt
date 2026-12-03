@@ -1,6 +1,52 @@
 /// - **Overlay**: raii-async — MCP streamable HTTP server transport: POST + SSE, sessions, origin and header checks (Effect McpServer.layerHttp).
 
 ///|
+/// Default maximum number of stateful HTTP sessions held in memory by
+/// `McpServer::http_router` and `McpServer::layer_http`
+/// (Effect `McpServer.layerHttp` `maxSessions` default `10_000`).
+pub const DEFAULT_MAX_HTTP_SESSIONS : Int32 = 10000
+
+///|
+fn McpServer::acquire_http_session(self : McpServer, s : Session) -> Unit {
+  ignore(self)
+  s.http_in_flight += 1
+}
+
+///|
+fn McpServer::release_http_session(self : McpServer, s : Session) -> Unit {
+  if s.http_in_flight > 0 {
+    s.http_in_flight -= 1
+  }
+  if s.http_in_flight == 0 && !s.closed {
+    if s.http_session_id is Some(id) && self.http_sessions.contains(id) {
+      self.http_sessions.remove(id)
+      self.http_sessions[id] = s
+    }
+  }
+}
+
+///|
+fn McpServer::evict_idle_http_sessions(
+  self : McpServer,
+  max_sessions : Int32,
+) -> Unit {
+  let to_evict : Array[Session] = []
+  let mut remaining = self.http_sessions.length()
+  for _, existing in self.http_sessions {
+    if remaining < max_sessions {
+      break
+    }
+    if existing.http_in_flight == 0 {
+      to_evict.push(existing)
+      remaining -= 1
+    }
+  }
+  for victim in to_evict {
+    self.close_session(victim)
+  }
+}
+
+///|
 /// Lower-case header carrying the streamable-HTTP session id.
 pub const MCP_SESSION_ID_HEADER : String = "mcp-session-id"
 
@@ -175,6 +221,7 @@ fn session_headers(s : Session, with_id : Bool) -> @Http.Headers {
 /// response is the only message, otherwise an SSE stream that carries progress,
 /// log messages and server-to-client requests live, ending with the response.
 async fn http_request(
+  server : McpServer,
   tg : @async.TaskGroup,
   session : Session,
   id : @Rpc.RequestId,
@@ -182,6 +229,14 @@ async fn http_request(
   params : Json?,
   headers : @Http.Headers,
 ) -> @Http.HttpServerResponse {
+  server.acquire_http_session(session)
+  let released = Ref(false)
+  let release_once = () => {
+    if !released.val {
+      released.val = true
+      server.release_http_session(session)
+    }
+  }
   let q : @async.Queue[JsonRpcMessage?] = @async.Queue(kind=Unbounded)
   let out = (m : JsonRpcMessage) => {
     ignore(q.try_put(Some(m)) catch { _ => false })
@@ -196,11 +251,15 @@ async fn http_request(
   })
   session.inflight[key] = () => task.cancel()
   let mut handed_off = false
-  defer (if !handed_off { task.cancel() })
+  defer (if !handed_off {
+    task.cancel()
+    release_once()
+  })
   let first = q.get()
   match first {
     None => {
       handed_off = true
+      release_once()
       // Cancelled before any output: an empty event stream.
       @Http.HttpServerResponse::stream(
         @Stream.Stream::empty(),
@@ -210,6 +269,7 @@ async fn http_request(
     }
     Some(msg) if is_final_response(msg, id) => {
       handed_off = true
+      release_once()
       @Http.HttpServerResponse::json(msg.to_json(), headers~)
     }
     Some(msg) => {
@@ -224,11 +284,13 @@ async fn http_request(
           ignore(
             scope.add_finalizer("McpServer http stream", fn(_) {
               task.cancel()
+              release_once()
               Ok(())
             }),
           )
           @Stream.Pull::new(async fn() {
             if finished.val {
+              release_once()
               return End
             }
             let next = match pending.val {
@@ -241,6 +303,7 @@ async fn http_request(
             match next {
               None => {
                 finished.val = true
+                release_once()
                 End
               }
               Some(m) => {
@@ -350,6 +413,7 @@ pub fn McpServer::http_router(
   path~ : String = "/mcp",
   allowed_origins? : ArrayView[String],
   allow_session_termination~ : Bool = false,
+  max_sessions~ : Int32? = Some(DEFAULT_MAX_HTTP_SESSIONS),
   session_id_generator? : () -> String,
 ) -> @Http.HttpRouter {
   let origins = match allowed_origins {
@@ -390,7 +454,7 @@ pub fn McpServer::http_router(
       Success(t) => t
       _ => ""
     }
-    Success(self.http_post(tg, req.headers, text, new_session_id))
+    Success(self.http_post(tg, req.headers, text, new_session_id, max_sessions))
   }
   @Http.HttpRouter::empty()
   .post(path, post)
@@ -412,6 +476,7 @@ async fn McpServer::http_post(
   headers : @Http.Headers,
   text : String,
   new_session_id : () -> String,
+  max_sessions : Int32?,
 ) -> @Http.HttpServerResponse {
   let parsed = Some(@json.parse(text)) catch { _ => None }
   guard parsed is Some(input) else {
@@ -452,6 +517,8 @@ async fn McpServer::http_post(
         None,
       )
     }
+    self.acquire_http_session(s)
+    defer self.release_http_session(s)
     let out = (_ : JsonRpcMessage) => ()
     let responses = s.run_batch(items, out)
     if responses.is_empty() {
@@ -502,7 +569,12 @@ async fn McpServer::http_post(
   }
   match msg {
     Request(id~, method_name~, params~) if is_initialize => {
+      if max_sessions is Some(limit) && limit > 0 {
+        self.evict_idle_http_sessions(limit)
+      }
       let s = self.open_session(Some(new_session_id()), _ => ())
+      self.acquire_http_session(s)
+      defer self.release_http_session(s)
       let resp = s.process_request(id, method_name, params, _ => ())
       if resp is ErrorResponse(..) {
         self.close_session(s)
@@ -517,12 +589,22 @@ async fn McpServer::http_post(
       guard session is Some(s) else {
         return @Http.HttpServerResponse::empty(status=404)
       }
-      http_request(tg, s, id, method_name, params, session_headers(s, false))
+      http_request(
+        self,
+        tg,
+        s,
+        id,
+        method_name,
+        params,
+        session_headers(s, false),
+      )
     }
     Notification(method_name~, params~) => {
       guard session is Some(s) else {
         return @Http.HttpServerResponse::empty(status=404)
       }
+      self.acquire_http_session(s)
+      defer self.release_http_session(s)
       s.handle_notification(method_name, params)
       @Http.HttpServerResponse::empty(
         status=202,
@@ -533,6 +615,8 @@ async fn McpServer::http_post(
       guard session is Some(s) else {
         return @Http.HttpServerResponse::empty(status=404)
       }
+      self.acquire_http_session(s)
+      defer self.release_http_session(s)
       s.handle_response(msg)
       @Http.HttpServerResponse::empty(
         status=202,

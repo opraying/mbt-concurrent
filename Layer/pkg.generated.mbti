@@ -3,6 +3,7 @@ package "opraying/concurrent/Layer"
 
 import {
   "moonbitlang/core/async",
+  "moonbitlang/core/debug",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
@@ -35,6 +36,14 @@ pub let tracer_tag : ServiceTag[@Observe.Tracer]
 pub async fn[A, E] with_layer(Layer[E], async (Context) -> @Concurrent.Outcome[A, E], cleanup_timeout_ms? : Int32, memo? : MemoMap) -> (@Concurrent.Outcome[A, E], @Concurrent.Cause[E]) noraise
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ServiceNotFoundError {
+  ServiceNotFoundError(key~ : String)
+}
+pub fn ServiceNotFoundError::key(Self) -> String
+pub fn ServiceNotFoundError::output(Self, &Logger) -> Unit
+pub fn ServiceNotFoundError::to_string(Self) -> String
+pub impl Show for ServiceNotFoundError
 
 // Types and methods
 pub(all) struct ConfigProviderLayer {
@@ -54,8 +63,10 @@ pub fn[S] Context::get_or_else(Self, ServiceTag[S], () -> S) -> S
 pub fn[S] Context::get_or_undefined(Self, ServiceTag[S]) -> S?
 pub fn[S] Context::get_or_undefined_unsafe(Self, ServiceTag[S]) -> S?
 pub fn[T] Context::get_reference_unsafe(@Async.Env, @Async.EnvRef[T]) -> T
+pub fn[S] Context::get_unsafe(Self, ServiceTag[S]) -> S raise ServiceNotFoundError
 pub fn[S] Context::has(Self, ServiceTag[S]) -> Bool
 pub fn Context::has_same_cache(Self, Self) -> Bool
+pub fn Context::is_service_not_found_error(Error) -> Bool
 pub fn[S] Context::make(ServiceTag[S], S) -> Self
 pub fn Context::merge(Self, Self) -> Self
 pub fn Context::merge_all(ArrayView[Self]) -> Self

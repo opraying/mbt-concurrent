@@ -301,6 +301,11 @@
         "Concurrent.TestConsole"
       ]
     },
+    "testing/TestTerminal": {
+      "targets": [
+        "Platform.TestTerminal"
+      ]
+    },
     "persistence/RateLimiter": {
       "targets": [
         "Resilience.RateLimiter",

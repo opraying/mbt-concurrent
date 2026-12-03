@@ -15,12 +15,14 @@ priv enum RegisteredHandler {
     Bool, // uninterruptible
     Array[RpcMiddleware],
     @Schema.Schema[@Concurrent.Defect]?,
+    (Json) -> String?,
   )
   Streaming(
     async (Json, RpcServerContext) -> @Stream.Stream[Json, Json],
     Bool, // uninterruptible
     Array[RpcMiddleware],
     @Schema.Schema[@Concurrent.Defect]?,
+    (Json) -> String?,
   )
   ClientStreaming(
     async (@Stream.Stream[Json, RpcClientError], RpcServerContext) -> @Concurrent.Outcome[
@@ -111,6 +113,13 @@ pub fn[Req, Res, Err] RpcHandlers::handle(
       InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
     }
   }
+  let validate_payload : (Json) -> String? = raw => {
+    match payload_s.decode_result(raw) {
+      Ok(_) => None
+      Err(issue) =>
+        Some("RPC '\{rpc_tag}' payload decode failed: \{issue.format()}")
+    }
+  }
   let handlers = self.handlers.copy()
   handlers[rpc_tag] = Unary(
     erased,
@@ -118,6 +127,7 @@ pub fn[Req, Res, Err] RpcHandlers::handle(
     uninterruptible,
     rpc_mws,
     rpc.defect_schema,
+    validate_payload,
   )
   { ..self, handlers, }
 }
@@ -198,8 +208,22 @@ pub fn[Req, Res, Err] RpcHandlers::handle_wrapped(
       InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
     }
   }
+  let validate_payload : (Json) -> String? = raw => {
+    match payload_s.decode_result(raw) {
+      Ok(_) => None
+      Err(issue) =>
+        Some("RPC '\{rpc_tag}' payload decode failed: \{issue.format()}")
+    }
+  }
   let handlers = self.handlers.copy()
-  handlers[rpc_tag] = Unary(erased, true, false, rpc_mws, rpc.defect_schema)
+  handlers[rpc_tag] = Unary(
+    erased,
+    true,
+    false,
+    rpc_mws,
+    rpc.defect_schema,
+    validate_payload,
+  )
   { ..self, handlers, }
 }
 
@@ -278,12 +302,20 @@ pub fn[Req, Res, Err] RpcHandlers::handle_stream(
       })
     })
   }
+  let validate_payload : (Json) -> String? = raw => {
+    match payload_s.decode_result(raw) {
+      Ok(_) => None
+      Err(issue) =>
+        Some("RPC '\{rpc_tag}' stream payload decode failed: \{issue.format()}")
+    }
+  }
   let handlers = self.handlers.copy()
   handlers[rpc_tag] = Streaming(
     erased,
     uninterruptible,
     rpc_mws,
     rpc.defect_schema,
+    validate_payload,
   )
   { ..self, handlers, }
 }
@@ -543,6 +575,44 @@ priv struct FlightEntry {
 }
 
 ///|
+/// Reason a request was rejected before handler/middleware dispatch
+/// (Effect `RpcServer.InvalidRequest["reason"]`).
+#derive(Eq, @debug.Debug)
+pub(all) enum InvalidRequestReason {
+  UnknownTag
+  InvalidPayload
+  InvalidHeaders
+  InvalidId
+}
+
+///|
+pub impl Show for InvalidRequestReason with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend InvalidRequestReason with Show::{output, to_string}
+
+///|
+/// Describes an RPC request rejected before dispatch, passed to
+/// `on_invalid_request` (Effect `RpcServer.InvalidRequest`).
+#derive(Eq, @debug.Debug)
+pub(all) struct InvalidRequest {
+  reason : InvalidRequestReason
+  message : String
+  client_id : Int32
+  request : RpcRequestEnvelope
+}
+
+///|
+pub impl Show for InvalidRequest with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+pub extend InvalidRequest with Show::{output, to_string}
+
+///|
 /// Stateful RPC server managing handler dispatch, middleware pipelines,
 /// streaming chunk emission, and clean client-to-server `Interrupt` propagation
 /// (Effect `RpcServer`).
@@ -551,12 +621,14 @@ pub struct RpcServer {
   handlers : RpcHandlers
   tracer : @Observe.Tracer?
   span_prefix : String
+  priv span_attributes : Array[(String, String)]
   disable_tracing : Bool
   disable_fatal_defects : Bool
   supports_ack : Bool
   base_context : @Layer.Context
   priv on_from_server : async (Int32, FromServer) -> Unit noraise
   priv on_client_end : async (Int32) -> Unit noraise
+  priv on_invalid_request : (async (InvalidRequest) -> Unit)?
   priv in_flight : Map[String, FlightEntry]
   priv next_flight_seq : Ref[Int32]
   priv client_flights : Map[Int32, Array[String]]
@@ -573,8 +645,10 @@ pub fn RpcServer::make_no_serialization(
   handlers : RpcHandlers,
   on_from_server~ : async (Int32, FromServer) -> Unit noraise,
   on_client_end? : async (Int32) -> Unit noraise,
+  on_invalid_request? : async (InvalidRequest) -> Unit,
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
   supports_ack~ : Bool = false,
@@ -584,17 +658,23 @@ pub fn RpcServer::make_no_serialization(
     Some(f) => f
     None => _cid => ()
   }
+  let attrs = match span_attributes {
+    Some(xs) => xs.to_owned()
+    None => []
+  }
   {
     group,
     handlers,
     tracer,
     span_prefix,
+    span_attributes: attrs,
     disable_tracing,
     disable_fatal_defects,
     supports_ack,
     base_context: context,
     on_from_server,
     on_client_end: end_fn,
+    on_invalid_request,
     in_flight: Map([]),
     next_flight_seq: { val: 0, },
     client_flights: Map([]),
@@ -605,14 +685,35 @@ pub fn RpcServer::make_no_serialization(
 }
 
 ///|
+async fn RpcServer::notify_invalid_request(
+  self : RpcServer,
+  client_id : Int32,
+  reason : InvalidRequestReason,
+  message : String,
+  request : RpcRequestEnvelope,
+) -> Unit noraise {
+  if self.on_invalid_request is Some(cb) {
+    ignore(
+      @async.handle_cancellation(() => {
+        cb({ reason, message, client_id, request, })
+      }) catch {
+        _ => None
+      },
+    )
+  }
+}
+
+///|
 /// Create an `RpcServer` wired to an `RpcServerProtocol` (Effect `RpcServer.make`).
 pub fn RpcServer::make(
   group : RpcGroup,
   handlers : RpcHandlers,
   protocol : RpcServerProtocol,
   tg : @async.TaskGroup,
+  on_invalid_request? : async (InvalidRequest) -> Unit,
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
   context~ : @Layer.Context = @Layer.Context::empty(),
@@ -622,8 +723,10 @@ pub fn RpcServer::make(
     handlers,
     on_from_server=protocol.send,
     on_client_end=protocol.end_client,
+    on_invalid_request?,
     tracer?,
     span_prefix~,
+    span_attributes?,
     disable_tracing~,
     disable_fatal_defects~,
     supports_ack=protocol.supports_ack,
@@ -834,7 +937,13 @@ fn RpcServer::collect_middlewares(
   let all : Array[RpcMiddleware] = []
   if !self.disable_tracing {
     if self.tracer is Some(tr) {
-      all.push(RpcMiddleware::tracer(tr, span_prefix=self.span_prefix))
+      all.push(
+        RpcMiddleware::tracer(
+          tr,
+          span_prefix=self.span_prefix,
+          span_attributes=self.span_attributes[:],
+        ),
+      )
     }
   }
   for mw in self.group.middlewares {
@@ -987,19 +1096,43 @@ pub async fn RpcServer::write(
       }
       let ctx = RpcServerContext::make(info, context=self.base_context)
       match self.handlers.handlers.get(env.tag) {
-        None =>
+        None => {
+          let msg = "\{unknown_procedure_prefix}\{env.tag}"
+          self.notify_invalid_request(client_id, UnknownTag, msg, env)
           if !env.is_notification {
             (self.on_from_server)(
               client_id,
-              RpcMessage::response_exit_die(
-                env.id,
-                Json::string("\{unknown_procedure_prefix}\{env.tag}"),
-              ),
+              RpcMessage::response_exit_die(env.id, Json::string(msg)),
             )
           }
+        }
         Some(
-          Unary(handler_fn, _fork, uninterruptible, handler_mws, defect_schema),
+          Unary(
+            handler_fn,
+            _fork,
+            uninterruptible,
+            handler_mws,
+            defect_schema,
+            validate_payload,
+          ),
         ) => {
+          if validate_payload(env.payload) is Some(err_msg) {
+            self.notify_invalid_request(client_id, InvalidPayload, err_msg, env)
+            if !env.is_notification {
+              let defect : @Concurrent.Defect = {
+                message: err_msg,
+                location: "RpcHandlers::handle",
+              }
+              (self.on_from_server)(
+                client_id,
+                RpcMessage::response_exit_die(
+                  env.id,
+                  encode_defect_json(defect, defect_schema),
+                ),
+              )
+            }
+            return
+          }
           if env.discard && !env.is_notification {
             (self.on_from_server)(
               client_id,
@@ -1021,7 +1154,11 @@ pub async fn RpcServer::write(
           let fiber = @Async.Fiber::fork(tg, async fn() {
             defer self.unregister_flight(client_id, key, seq)
             let out = if uninterruptible {
-              @async.protect_from_cancel(() => pipeline(ctx)) catch {
+              @async.protect_from_cancel(() => {
+                run_guarded_outcome("RpcServer::unary(\{env.tag})", () => {
+                  pipeline(ctx)
+                })
+              }) catch {
                 _ => Interrupted(UserRequested("unreachable"))
               }
             } else {
@@ -1046,7 +1183,32 @@ pub async fn RpcServer::write(
           })
           self.register_flight(client_id, key, seq, env, fiber)
         }
-        Some(Streaming(handler_fn, uninterruptible, handler_mws, defect_schema)) => {
+        Some(
+          Streaming(
+            handler_fn,
+            uninterruptible,
+            handler_mws,
+            defect_schema,
+            validate_payload,
+          ),
+        ) => {
+          if validate_payload(env.payload) is Some(err_msg) {
+            self.notify_invalid_request(client_id, InvalidPayload, err_msg, env)
+            if !env.is_notification {
+              let defect : @Concurrent.Defect = {
+                message: err_msg,
+                location: "RpcHandlers::handle_stream",
+              }
+              (self.on_from_server)(
+                client_id,
+                RpcMessage::response_exit_die(
+                  env.id,
+                  encode_defect_json(defect, defect_schema),
+                ),
+              )
+            }
+            return
+          }
           if env.discard && !env.is_notification {
             (self.on_from_server)(
               client_id,
@@ -1227,7 +1389,11 @@ pub async fn RpcServer::write(
           let fiber = @Async.Fiber::fork(tg, async fn() {
             defer self.unregister_flight(client_id, key, seq)
             let out = if uninterruptible {
-              @async.protect_from_cancel(() => pipeline(ctx)) catch {
+              @async.protect_from_cancel(() => {
+                run_guarded_outcome("RpcServer::client_stream(\{env.tag})", () => {
+                  pipeline(ctx)
+                })
+              }) catch {
                 _ => Interrupted(UserRequested("unreachable"))
               }
             } else {
@@ -1266,8 +1432,10 @@ pub fn RpcServer::to_http_app(
   group : RpcGroup,
   handlers : RpcHandlers,
   serialization~ : RpcSerialization = RpcSerialization::ndjson(),
+  on_invalid_request? : async (InvalidRequest) -> Unit,
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
   context~ : @Layer.Context = @Layer.Context::empty(),
@@ -1391,8 +1559,10 @@ pub fn RpcServer::to_http_app(
         group,
         handlers,
         on_from_server=(_cid, resp) => collected.push(resp),
+        on_invalid_request?,
         tracer?,
         span_prefix~,
+        span_attributes?,
         disable_tracing~,
         disable_fatal_defects~,
         supports_ack=false,
@@ -1444,8 +1614,10 @@ pub fn RpcServer::to_http_app(
               }
             }
           },
+          on_invalid_request?,
           tracer?,
           span_prefix~,
+          span_attributes?,
           disable_tracing~,
           disable_fatal_defects~,
           supports_ack=false,
@@ -1499,8 +1671,10 @@ pub fn RpcServer::to_http_router(
   path~ : String = "/rpc",
   router~ : @Http.HttpRouter = @Http.HttpRouter::empty(),
   serialization~ : RpcSerialization = RpcSerialization::ndjson(),
+  on_invalid_request? : async (InvalidRequest) -> Unit,
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
   context~ : @Layer.Context = @Layer.Context::empty(),
@@ -1509,8 +1683,10 @@ pub fn RpcServer::to_http_router(
     group,
     handlers,
     serialization~,
+    on_invalid_request?,
     tracer?,
     span_prefix~,
+    span_attributes?,
     disable_tracing~,
     disable_fatal_defects~,
     context~,
@@ -1525,8 +1701,10 @@ pub fn RpcServer::make_protocol_with_http_effect(
   group : RpcGroup,
   handlers : RpcHandlers,
   serialization~ : RpcSerialization = RpcSerialization::ndjson(),
+  on_invalid_request? : async (InvalidRequest) -> Unit,
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
   context~ : @Layer.Context = @Layer.Context::empty(),
@@ -1535,8 +1713,10 @@ pub fn RpcServer::make_protocol_with_http_effect(
     group,
     handlers,
     serialization~,
+    on_invalid_request?,
     tracer?,
     span_prefix~,
+    span_attributes?,
     disable_tracing~,
     disable_fatal_defects~,
     context~,
@@ -1556,8 +1736,10 @@ pub fn RpcServer::make_protocol_http(
   path~ : String = "/rpc",
   router~ : @Http.HttpRouter = @Http.HttpRouter::empty(),
   serialization~ : RpcSerialization = RpcSerialization::ndjson(),
+  on_invalid_request? : async (InvalidRequest) -> Unit,
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
   context~ : @Layer.Context = @Layer.Context::empty(),
@@ -1566,8 +1748,10 @@ pub fn RpcServer::make_protocol_http(
     group,
     handlers,
     serialization~,
+    on_invalid_request?,
     tracer?,
     span_prefix~,
+    span_attributes?,
     disable_tracing~,
     disable_fatal_defects~,
     context~,
@@ -1583,8 +1767,10 @@ pub fn[E] RpcServer::layer_protocol_http(
   handlers : RpcHandlers,
   path~ : String = "/rpc",
   serialization? : RpcSerialization,
+  on_invalid_request? : async (InvalidRequest) -> Unit,
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
 ) -> @Layer.Layer[E] {
@@ -1603,8 +1789,10 @@ pub fn[E] RpcServer::layer_protocol_http(
       path~,
       router=base_router,
       serialization=ser,
+      on_invalid_request?,
       tracer?,
       span_prefix~,
+      span_attributes?,
       disable_tracing~,
       disable_fatal_defects~,
       context=ctx,
@@ -1635,8 +1823,10 @@ pub fn[E] RpcServer::layer(
   group : RpcGroup,
   handlers : RpcHandlers,
   tg : @async.TaskGroup,
+  on_invalid_request? : async (InvalidRequest) -> Unit,
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
 ) -> @Layer.Layer[E] {
@@ -1654,8 +1844,10 @@ pub fn[E] RpcServer::layer(
       handlers,
       protocol,
       tg,
+      on_invalid_request?,
       tracer?,
       span_prefix~,
+      span_attributes?,
       disable_tracing~,
       disable_fatal_defects~,
       context=ctx,
@@ -1672,8 +1864,10 @@ pub fn[E] RpcServer::layer_http(
   handlers : RpcHandlers,
   path~ : String = "/rpc",
   serialization? : RpcSerialization,
+  on_invalid_request? : async (InvalidRequest) -> Unit,
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes? : ArrayView[(String, String)],
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
 ) -> @Layer.Layer[E] {
@@ -1682,8 +1876,10 @@ pub fn[E] RpcServer::layer_http(
     handlers,
     path~,
     serialization?,
+    on_invalid_request?,
     tracer?,
     span_prefix~,
+    span_attributes?,
     disable_tracing~,
     disable_fatal_defects~,
   )

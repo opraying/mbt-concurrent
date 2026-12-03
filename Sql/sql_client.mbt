@@ -14,6 +14,7 @@ priv struct TxControls {
   savepoint : (String) -> String
   release_savepoint : ((String) -> String)?
   rollback_savepoint : (String) -> String
+  is_transaction : ((SqlConnection) -> Bool)?
   prepare_controls : Bool
 }
 
@@ -97,6 +98,7 @@ pub fn SqlClient::make(
   rollback_savepoint~ : (String) -> String = name => {
     "ROLLBACK TO SAVEPOINT " + name
   },
+  is_transaction? : (SqlConnection) -> Bool,
   prepare_transaction_controls~ : Bool = false,
 ) -> SqlClient {
   {
@@ -115,6 +117,7 @@ pub fn SqlClient::make(
       savepoint,
       release_savepoint,
       rollback_savepoint,
+      is_transaction,
       prepare_controls: prepare_transaction_controls,
     },
     tx: None,
@@ -165,10 +168,24 @@ pub fn SqlClient::span_attributes(self : SqlClient) -> Array[(String, String)] {
 }
 
 ///|
+fn SqlClient::ended_by_database(self : SqlClient, conn : SqlConnection) -> Bool {
+  match self.controls.is_transaction {
+    Some(check) => !check(conn)
+    None => false
+  }
+}
+
+///|
+fn SqlClient::tx_ended(self : SqlClient, level : TxLevel) -> Bool {
+  // Check our transaction lifetime before asking the driver: the connection may already be closed.
+  level.ended() || self.ended_by_database(level.conn)
+}
+
+///|
 /// Whether this client is bound to an open transaction.
 pub fn SqlClient::in_transaction(self : SqlClient) -> Bool {
   match self.tx {
-    Some(level) => !level.ended()
+    Some(level) => !self.tx_ended(level)
     None => false
   }
 }
@@ -257,7 +274,7 @@ async fn[A] SqlClient::with_connection(
 ) -> @Concurrent.Outcome[A, SqlError] noraise {
   match self.tx {
     Some(level) =>
-      if level.ended() {
+      if self.tx_ended(level) {
         Failure(transaction_ended())
       } else {
         f(level.conn)
@@ -281,7 +298,7 @@ pub async fn SqlClient::reserve(
 ) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise {
   match self.tx {
     Some(level) =>
-      if level.ended() {
+      if self.tx_ended(level) {
         Failure(transaction_ended())
       } else {
         Success(level.conn)
@@ -466,7 +483,7 @@ async fn[A, E] SqlClient::top_level_transaction(
           }
         }
         _ =>
-          if conn.is_open() {
+          if conn.is_open() && !self.ended_by_database(conn) {
             match run_control(controls, conn, controls.rollback) {
               Success(_) => out
               Failure(e) | FailureWithCleanup(e, _) =>
@@ -500,7 +517,7 @@ async fn[A, E] SqlClient::savepoint_transaction(
   let controls = self.controls
   parent.children.acquire()
   defer parent.children.release()
-  if parent.ended() {
+  if self.tx_ended(parent) {
     return Failure(lift(transaction_ended()))
   }
   let id = parent.depth + 1
@@ -532,6 +549,8 @@ async fn[A, E] SqlClient::savepoint_transaction(
   shielded("SqlClient.savepoint finalize", () => {
     let undo : @Concurrent.Outcome[Unit, SqlError] = if out is Success(_) {
       Success(())
+    } else if self.ended_by_database(conn) {
+      Success(())
     } else {
       run_control(controls, conn, (controls.rollback_savepoint)(name))
     }
@@ -544,7 +563,7 @@ async fn[A, E] SqlClient::savepoint_transaction(
         })
       other => return relay(other).map_error(lift)
     }
-    if controls.release_savepoint is Some(release) && !parent.ended() {
+    if controls.release_savepoint is Some(release) && !self.tx_ended(parent) {
       match run_control(controls, conn, release(name)) {
         Success(_) => ()
         Failure(e) | FailureWithCleanup(e, _) =>

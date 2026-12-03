@@ -211,10 +211,9 @@ fn ini_insert_nested_section(
 /// accumulate arrays, and `true`, `false`, and `null` decode to JSON primitives.
 ///
 /// Name collisions resolve in favour of sections: a section replaces a root
-/// key of the same name (`a = 1` then `[a]`), and a nested section replaces
-/// a same-named key of its parent section (`b = 1` in `[a]` and `[a.b]`),
-/// regardless of their order in the input. (Effect's `Ini.parse` throws a
-/// `TypeError` for the first case.)
+/// key or array of the same name (`a = 1` then `[a]`, including empty sections),
+/// repeated sections merge, and a nested section replaces a same-named key of
+/// its parent section (`b = 1` in `[a]` and `[a.b]`).
 pub fn Ini::parse(input : StringView) -> @json.Json {
   let root : Map[String, @json.Json] = Map([])
   let sections : Array[(Array[String], Map[String, @json.Json])] = []

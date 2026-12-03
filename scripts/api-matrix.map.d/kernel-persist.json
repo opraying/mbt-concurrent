@@ -17,13 +17,12 @@
     },
     "persistence/PersistedQueue": {
       "targets": [
-        "Persistence.PersistedQueue"
+        "Persistence.PersistedQueue",
+        "Sql.PersistedQueueSql"
       ],
       "na": [
         "makeStoreRedis",
-        "layerStoreRedis",
-        "makeStoreSql",
-        "layerStoreSql"
+        "layerStoreRedis"
       ]
     },
     "persistence/Persistable": {

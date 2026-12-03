@@ -2,9 +2,9 @@
 test "Wave4 Version: get_current_version, set_current_version, and version" {
   let initial = @Concurrent.get_current_version()
   assert_eq(initial, @Concurrent.version())
-  @Concurrent.set_current_version("0.5.0-wave4")
-  assert_eq(@Concurrent.get_current_version(), "0.5.0-wave4")
-  assert_eq(@Concurrent.version(), "0.5.0")
+  @Concurrent.set_current_version("0.6.0-wave4")
+  assert_eq(@Concurrent.get_current_version(), "0.6.0-wave4")
+  assert_eq(@Concurrent.version(), "0.6.0")
   @Concurrent.set_current_version(initial)
   assert_eq(@Concurrent.get_current_version(), initial)
 }

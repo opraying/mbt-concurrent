@@ -16,6 +16,7 @@ pub struct HttpServerRequest {
   priv body : BodyCell
   /// Set by the live server: upgrades the connection the request came on.
   priv upgrader : HttpUpgrader?
+  priv baggage : Baggage?
 }
 
 ///|
@@ -52,6 +53,7 @@ pub fn HttpServerRequest::make(
     params: Map([]),
     body: BodyCell::from_body(body),
     upgrader: None,
+    baggage: None,
   }
 }
 
@@ -80,6 +82,7 @@ pub fn HttpServerRequest::from_client_request(
     params: Map([]),
     body: BodyCell::from_body(request.body),
     upgrader: None,
+    baggage: None,
   }
 }
 

@@ -984,6 +984,12 @@ pub fn Prompt::list(
     let trimmed = cli_trim(s)
     if trimmed.is_empty() {
       []
+    } else if delimiter.is_empty() {
+      let out : Array[String] = []
+      for ch in trimmed {
+        out.push(ch.to_string())
+      }
+      out
     } else {
       let out : Array[String] = []
       for item in cli_split_string(trimmed, delimiter) {

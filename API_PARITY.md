@@ -1,8 +1,8 @@
 # `opraying/concurrent` — Effect v4 Full Core, Protocol & Platform Parity Matrix (30 Packages)
 
-Pure-MoonBit (**`native + wasm + js`**, `preferred_target = "native"`, zero FFI, zero `%identity`, one external dependency: `moonbitlang/x`) Effect-v4-aligned direct-style concurrency, data, config, STM, schema, scheduling, deterministic/property testing, state, persistence, streaming/channel/codecs, encodings, resilience, platform IO, networking, HTTP, CLI, OTLP observability, declarative HttpApi/OpenAPI, RPC/OpenRPC, and dependency-injection SDK (`0.5.0`).
+Pure-MoonBit (**`native + wasm + js`**, `preferred_target = "native"`, zero FFI, zero `%identity`, one external dependency: `moonbitlang/x`) Effect-v4-aligned direct-style concurrency, data, config, STM, schema, scheduling, deterministic/property testing, state, persistence, streaming/channel/codecs, encodings, resilience, platform IO, networking, HTTP, CLI, OTLP observability, declarative HttpApi/OpenAPI, RPC/OpenRPC, and dependency-injection SDK (`0.6.0`).
 
-> **Methodology**: Exact public function and type counts are extracted directly from each package's `pkg.generated.mbti` (`moon info --target native`, matching `^pub (?:async )?fn\b`). Automated function-by-function comparison against Effect v4.1.7 lives in [`API_MATRIX.md`](./API_MATRIX.md) (`node scripts/api-matrix.mjs`): **279 mapped modules | 3,368 same + 164 alias = 3,532 matched | 0 elsewhere | 409 n/a | 0 missing | 0 unmapped modules** (`EventLog` and `Workflow` were removed in `0.5.0`).
+> **Methodology**: Exact public function and type counts are extracted directly from each package's `pkg.generated.mbti` (`moon info --target native`, matching `^pub (?:async )?fn\b`). Automated function-by-function comparison against Effect v4.2.0 lives in [`API_MATRIX.md`](./API_MATRIX.md) (`node scripts/api-matrix.mjs`): **280 mapped modules | 3,389 same + 164 alias = 3,553 matched | 0 elsewhere | 407 n/a | 0 missing | 0 unmapped modules** (`EventLog` and `Workflow` were removed in `0.5.0`).
 
 ## Summary Table (30 Packages, 7,240 `pub fn`s, ~1,000 Public Types)
 

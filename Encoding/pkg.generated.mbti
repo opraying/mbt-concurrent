@@ -409,16 +409,39 @@ pub fn Toml::parse(StringView, max_depth? : Int32) -> @json.Json raise EncodingE
 
 pub(all) struct Xml {
 }
+pub fn Xml::attribute(XmlElement, String, String) -> String? raise XmlError
 pub fn Xml::decode(max_depth? : Int32) -> @Stream.Channel[XmlEvent, Bytes, XmlError, XmlError, Unit, Unit]
 pub fn Xml::decode_string(max_depth? : Int32) -> @Stream.Channel[XmlEvent, String, XmlError, XmlError, Unit, Unit]
 pub fn Xml::elements(depth? : Int32) -> @Stream.Channel[XmlNode, XmlEvent, XmlError, XmlError, Unit, Unit]
+pub fn Xml::elements_ns(path? : ArrayView[String], depth? : Int32) -> @Stream.Channel[XmlElement, XmlEvent, XmlError, XmlError, Unit, Unit]
 pub fn Xml::encode() -> @Stream.Channel[Bytes, XmlEvent, XmlError, XmlError, Unit, Unit]
 pub fn Xml::encode_string() -> @Stream.Channel[String, XmlEvent, XmlError, XmlError, Unit, Unit]
 pub fn Xml::parse_document(StringView, max_depth? : Int32) -> XmlNode raise XmlError
 pub fn Xml::parse_events(StringView, max_depth? : Int32) -> Array[XmlEvent] raise XmlError
+pub fn Xml::resolve_qname(XmlElement, String) -> XmlQName? raise XmlError
 pub fn Xml::stringify_events(ArrayView[XmlEvent]) -> String raise XmlError
 pub fn Xml::stringify_node(XmlNode) -> String raise XmlError
 pub fn Xml::to_events(XmlNode) -> Array[XmlEvent]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct XmlElement {
+  name : String
+  namespace_uri : String?
+  local_name : String?
+  namespaces : XmlNamespaces?
+  attributes : Array[(String, String)]
+  children : Array[XmlElementChild]
+}
+pub fn XmlElement::output(Self, &Logger) -> Unit
+pub impl Show for XmlElement
+
+#derive(Eq, @debug.Debug)
+pub(all) enum XmlElementChild {
+  ChildElement(XmlElement)
+  ChildText(String)
+}
+pub fn XmlElementChild::output(Self, &Logger) -> Unit
+pub impl Show for XmlElementChild
 
 #derive(Eq, @debug.Debug)
 pub(all) enum XmlErrorKind {
@@ -444,12 +467,28 @@ pub fn XmlEvent::output(Self, &Logger) -> Unit
 pub impl Show for XmlEvent
 
 #derive(Eq, @debug.Debug)
+pub(all) struct XmlNamespaces {
+  declarations : Map[String, String]
+  parent : XmlNamespaces?
+}
+pub fn XmlNamespaces::output(Self, &Logger) -> Unit
+pub impl Show for XmlNamespaces
+
+#derive(Eq, @debug.Debug)
 pub(all) enum XmlNode {
   Element(name~ : String, attributes~ : Array[(String, String)], children~ : Array[XmlNode])
   Text(String)
 }
 pub fn XmlNode::output(Self, &Logger) -> Unit
 pub impl Show for XmlNode
+
+#derive(Eq, @debug.Debug)
+pub(all) struct XmlQName {
+  namespace_uri : String
+  local_name : String
+}
+pub fn XmlQName::output(Self, &Logger) -> Unit
+pub impl Show for XmlQName
 
 pub(all) struct Yaml {
 }
