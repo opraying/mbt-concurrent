@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-### Wave 4
+### Wave 4: SqlPg layers and COPY, multiplexed GraphQL WebSocket client, generic HTTP upgrades, core parity audit
+
+30 packages. Native tests 2,549 → 2,604; wasm 2,368 → 2,409, js 2,368 → 2,410. Oracle (Effect differential) cases: 33,285. API matrix: 279 mapped Effect modules, 0 missing.
 
 - **SqlPg: layers, COPY and the rest of the @effect/sql-pg surface** (several breaking):
   - Layers: `PgClient::layer(config)`, `PgClient::layer_config(config)` and `PgClient::layer_from(acquire)` provide the client under both `PgClient::tag()` and `@Sql.SqlClient::tag()`. The pool shuts down when the layer's scope closes. `PgConfig::config(url?, host?, port?, ...)` builds the `@Config.Config[PgConfig]` that `layer_config` loads (Effect `Config.Wrap`): the URL is applied first and explicit fields override it. The provider comes from the argument, else the context, else the environment. Configuration errors fail the layer with a `ConnectionError` whose operation is `"config"`.
