@@ -253,6 +253,7 @@ fn scoped_response_stream(
   conn : @http.ClientConnection,
   max_response_size : Int64?,
   done : LiveDone,
+  gate : @Async.CloseGate,
 ) -> @Stream.Stream[Bytes, HttpBodyError] {
   @Stream.Stream::from_pull((_stream_scope, _tg) => {
     let closed : Ref[Bool] = { val: false, }
@@ -261,7 +262,15 @@ fn scoped_response_stream(
       if closed.val {
         return End
       }
-      let res = @async.handle_cancellation(() => conn.read()) catch {
+      if gate.is_closed() {
+        closed.val = true
+        return Halt(
+          @Concurrent.Cause::fail(
+            StreamError("response body discarded: its scope was closed"),
+          ),
+        )
+      }
+      let res = @async.handle_cancellation(() => gate.race(() => conn.read())) catch {
         @io.ReaderError::_ as err => {
           closed.val = true
           done.fire(false)
@@ -287,7 +296,16 @@ fn scoped_response_stream(
             ),
           )
         }
-        Some(Some(chunk)) => {
+        // the request scope closed while this read was pending
+        Some(None) => {
+          closed.val = true
+          Halt(
+            @Concurrent.Cause::fail(
+              StreamError("response body discarded: its scope was closed"),
+            ),
+          )
+        }
+        Some(Some(Some(chunk))) => {
           received.val = received.val + chunk.length().to_int64()
           if max_response_size is Some(limit) && received.val > limit {
             closed.val = true
@@ -302,7 +320,7 @@ fn scoped_response_stream(
           }
           Emit([chunk])
         }
-        Some(None) => {
+        Some(Some(None)) => {
           closed.val = true
           done.fire(true)
           End
@@ -457,16 +475,19 @@ async fn execute_live_connection(
       )
     }
     Some(s) => {
-      // A body not read to the end when the scope closes is discarded.
+      // A body not read to the end when the scope closes is discarded. The
+      // gate also wakes a read pending in another task: closing the
+      // connection alone does not (docs/UPSTREAM_ISSUES.md#u1).
+      let gate = @Async.CloseGate::new(release=() => done.fire(false))
       let _ = s.add_finalizer_or_run("HttpClient::live connection", _status => {
-        done.fire(false)
+        gate.close()
         Ok(())
       })
       let content_length : Int64? = match resp_headers.get("content-length") {
         Some(raw) => parse_digits(trim_str(raw))
         None => None
       }
-      let stream = scoped_response_stream(conn, max_response_size, done)
+      let stream = scoped_response_stream(conn, max_response_size, done, gate)
       Success(
         HttpClientResponse::make(
           request,

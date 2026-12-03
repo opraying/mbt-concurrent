@@ -358,7 +358,8 @@ fn McpServer::http_delete(
 /// capacity, `initialize` closes the least recently used idle sessions to
 /// make room, and requests with an evicted id get `404`. Sessions with a
 /// running request are not evicted, so the count can exceed the limit until
-/// they become idle. Aborts when the limit is not positive.
+/// they become idle. Raises `McpIllegalArgumentError` when the limit is not
+/// positive (Effect fails with `IllegalArgumentError`).
 pub fn McpServer::http_router(
   self : McpServer,
   tg : @async.TaskGroup,
@@ -367,10 +368,47 @@ pub fn McpServer::http_router(
   allow_session_termination~ : Bool = false,
   session_id_generator? : () -> String,
   max_sessions~ : Int32? = Some(10_000),
-) -> @Http.HttpRouter {
-  if max_sessions is Some(n) && n <= 0 {
-    abort("McpServer::http_router: max_sessions must be positive, got \{n}")
+) -> @Http.HttpRouter raise McpIllegalArgumentError {
+  if invalid_max_sessions(max_sessions) is Some(e) {
+    raise McpIllegalArgumentError(e)
   }
+  self.http_router_checked(
+    tg,
+    path~,
+    allowed_origins?,
+    allow_session_termination~,
+    session_id_generator?,
+    max_sessions~,
+  )
+}
+
+///|
+/// The error for a non-positive `max_sessions`, if it is one.
+fn invalid_max_sessions(
+  max_sessions : Int32?,
+) -> @Concurrent.IllegalArgumentError? {
+  match max_sessions {
+    Some(n) if n <= 0 =>
+      Some(
+        @Concurrent.IllegalArgumentError::make(
+          "McpServer max_sessions must be a positive integer or None (unbounded), got \{n}",
+        ),
+      )
+    _ => None
+  }
+}
+
+///|
+/// `http_router` with an already validated `max_sessions`.
+fn McpServer::http_router_checked(
+  self : McpServer,
+  tg : @async.TaskGroup,
+  path~ : String,
+  allowed_origins? : ArrayView[String],
+  allow_session_termination~ : Bool,
+  session_id_generator? : () -> String,
+  max_sessions~ : Int32?,
+) -> @Http.HttpRouter {
   let origins = match allowed_origins {
     Some(o) => o.to_owned()
     None => []

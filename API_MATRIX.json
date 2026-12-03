@@ -146,6 +146,7 @@
    "@Schema.Schema::int_from_string",
    "@Schema.Schema::is_",
    "@Schema.Schema::is_valid",
+   "@Schema.Schema::is_void",
    "@Schema.Schema::json",
    "@Schema.Schema::link",
    "@Schema.Schema::link_decoding",
@@ -221,6 +222,7 @@
    "@Schema.Schema::validate",
    "@Schema.Schema::validate_result",
    "@Schema.Schema::variant",
+   "@Schema.Schema::void_",
    "@Schema.Schema::with_arbitrary",
    "@Schema.Schema::with_array_length_constraints",
    "@Schema.Schema::with_decoding_default_type",
@@ -8168,6 +8170,7 @@
    "@Schema.Schema::int_from_string",
    "@Schema.Schema::is_",
    "@Schema.Schema::is_valid",
+   "@Schema.Schema::is_void",
    "@Schema.Schema::json",
    "@Schema.Schema::link",
    "@Schema.Schema::link_decoding",
@@ -8244,6 +8247,7 @@
    "@Schema.Schema::validate",
    "@Schema.Schema::validate_result",
    "@Schema.Schema::variant",
+   "@Schema.Schema::void_",
    "@Schema.Schema::with_arbitrary",
    "@Schema.Schema::with_array_length_constraints",
    "@Schema.Schema::with_decoding_default_type",
@@ -13277,6 +13281,7 @@
    "@Schema.Schema::int64_from_string",
    "@Schema.Schema::int_from_string",
    "@Schema.Schema::is_valid",
+   "@Schema.Schema::is_void",
    "@Schema.Schema::json",
    "@Schema.Schema::literal",
    "@Schema.Schema::literals",
@@ -13328,6 +13333,7 @@
    "@Schema.Schema::validate",
    "@Schema.Schema::validate_result",
    "@Schema.Schema::variant",
+   "@Schema.Schema::void_",
    "@Schema.Schema::with_arbitrary",
    "@Schema.Schema::with_transformation"
   ],
@@ -13721,6 +13727,7 @@
    "@Schema.Schema::int_from_string",
    "@Schema.Schema::is_",
    "@Schema.Schema::is_valid",
+   "@Schema.Schema::is_void",
    "@Schema.Schema::json",
    "@Schema.Schema::link",
    "@Schema.Schema::link_decoding",
@@ -13793,6 +13800,7 @@
    "@Schema.Schema::validate",
    "@Schema.Schema::validate_result",
    "@Schema.Schema::variant",
+   "@Schema.Schema::void_",
    "@Schema.Schema::with_arbitrary",
    "@Schema.Schema::with_array_length_constraints",
    "@Schema.Schema::with_decoding_default_type",
@@ -14140,6 +14148,7 @@
    "@Schema.Schema::int64_from_string",
    "@Schema.Schema::int_from_string",
    "@Schema.Schema::is_valid",
+   "@Schema.Schema::is_void",
    "@Schema.Schema::json",
    "@Schema.Schema::link",
    "@Schema.Schema::link_decoding",
@@ -14214,6 +14223,7 @@
    "@Schema.Schema::validate",
    "@Schema.Schema::validate_result",
    "@Schema.Schema::variant",
+   "@Schema.Schema::void_",
    "@Schema.Schema::with_arbitrary",
    "@Schema.Schema::with_array_length_constraints",
    "@Schema.Schema::with_decoding_default_type",
@@ -14599,6 +14609,7 @@
    "@Schema.Schema::int_from_string",
    "@Schema.Schema::is_",
    "@Schema.Schema::is_valid",
+   "@Schema.Schema::is_void",
    "@Schema.Schema::json",
    "@Schema.Schema::link",
    "@Schema.Schema::link_decoding",
@@ -14664,6 +14675,7 @@
    "@Schema.Schema::validate",
    "@Schema.Schema::validate_result",
    "@Schema.Schema::variant",
+   "@Schema.Schema::void_",
    "@Schema.Schema::with_arbitrary",
    "@Schema.Schema::with_array_length_constraints",
    "@Schema.Schema::with_decoding_default_type",
@@ -20044,7 +20056,7 @@
     "effect": "layer",
     "status": "same",
     "ours": "@Platform.TestTerminal::layer",
-    "sig": "fn[E] TestTerminal::layer(Self) -> @Layer.Layer[E]"
+    "sig": "fn[E] TestTerminal::layer(columns? : Int32, rows? : Int32, open? : Bool) -> @Layer.Layer[E]"
    },
    {
     "effect": "inputText",
@@ -20072,6 +20084,7 @@
    }
   ],
   "oursOnly": [
+   "@Platform.TestTerminal::tag",
    "@Platform.TestTerminal::terminal"
   ],
   "count": {
@@ -30918,7 +30931,7 @@
     "effect": "layerHttp",
     "status": "same",
     "ours": "@Mcp.McpServer::layer_http",
-    "sig": "fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, max_sessions? : Int32?) -> @Layer.Layer[E]"
+    "sig": "fn McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, max_sessions? : Int32?) -> @Layer.Layer[@Concurrent.IllegalArgumentError]"
    },
    {
     "effect": "layerHttpRequestScoped",

@@ -19,7 +19,6 @@ import {
 
 #cfg(any(target="native", target="wasm"))
 import {
-  "moonbitlang/core/async/io",
   "moonbitlang/core/async/os_error",
   "moonbitlang/core/async/socket",
   "moonbitlang/core/async/tls",

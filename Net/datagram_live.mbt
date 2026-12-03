@@ -36,25 +36,27 @@ async fn udp_bind(
     return Interrupted(UserRequested("DatagramSocket::bind cancelled"))
   }
   let local_address = inet_from_core_addr(raw.addr)
-  let closed : Ref[Bool] = { val: false, }
-  let close_fn = () => {
-    if !closed.val {
-      closed.val = true
-      raw.close()
-    }
-  }
+  // Closing the core socket does not wake a pending receive or send
+  // (docs/UPSTREAM_ISSUES.md#u1): both race the gate, which closes the fd
+  // once neither is in flight.
+  let gate = @Async.CloseGate::new(release=() => raw.close())
+  let close_fn = () => gate.close()
   let backing = BackingDatagramSocket::make(
     local_address~,
     send=(payload, target) => {
-      if closed.val {
+      if gate.is_closed() {
         return Failure(DatagramClosedError("UDP socket is closed"))
       }
       let dst = core_addr_from_inet(target)
-      let res = @async.handle_cancellation(() => raw.send(payload, dst)) catch {
+      let res = @async.handle_cancellation(() => {
+        gate.race(() => raw.send(payload, dst))
+      }) catch {
         err => return Failure(DatagramWriteError(@debug.to_string(err)))
       }
       match res {
-        Some(_) => Success(())
+        Some(Some(_)) => Success(())
+        Some(None) =>
+          Failure(DatagramClosedError("UDP socket closed during send"))
         None => {
           close_fn()
           Interrupted(UserRequested("DatagramSocket::send cancelled"))
@@ -62,20 +64,24 @@ async fn udp_bind(
       }
     },
     receive=max_len => {
-      if closed.val {
+      if gate.is_closed() {
         return Failure(DatagramClosedError("UDP socket is closed"))
       }
-      let res = @async.handle_cancellation(() => raw.recv(max_len~)) catch {
+      let res = @async.handle_cancellation(() => {
+        gate.race(() => raw.recv(max_len~))
+      }) catch {
         err =>
-          return if closed.val {
+          return if gate.is_closed() {
             Failure(DatagramClosedError("UDP socket closed during receive"))
           } else {
             Failure(DatagramReadError(@debug.to_string(err)))
           }
       }
       match res {
-        Some((payload, peer)) =>
+        Some(Some((payload, peer))) =>
           Success(DatagramPacket::make(payload, inet_from_core_addr(peer)))
+        Some(None) =>
+          Failure(DatagramClosedError("UDP socket closed during receive"))
         None => {
           close_fn()
           Interrupted(UserRequested("DatagramSocket::receive cancelled"))
@@ -83,7 +89,7 @@ async fn udp_bind(
       }
     },
     close=close_fn,
-    is_closed=() => closed.val,
+    is_closed=() => gate.is_closed(),
   )
   Success(DatagramSocket::make_from_backing_socket(backing, scope?))
 }
@@ -133,24 +139,26 @@ async fn udp_connect(
     return Interrupted(UserRequested("DatagramSocket::connect cancelled"))
   }
   let local_address = inet_from_core_addr(raw.addr)
-  let closed : Ref[Bool] = { val: false, }
-  let close_fn = () => {
-    if !closed.val {
-      closed.val = true
-      raw.close()
-    }
-  }
+  // Closing the core socket does not wake a pending receive or send
+  // (docs/UPSTREAM_ISSUES.md#u1): both race the gate, which closes the fd
+  // once neither is in flight.
+  let gate = @Async.CloseGate::new(release=() => raw.close())
+  let close_fn = () => gate.close()
   let backing = BackingDatagramSocket::make(
     local_address~,
     send=(payload, _target) => {
-      if closed.val {
+      if gate.is_closed() {
         return Failure(DatagramClosedError("UDP client socket is closed"))
       }
-      let res = @async.handle_cancellation(() => raw.send(payload)) catch {
+      let res = @async.handle_cancellation(() => {
+        gate.race(() => raw.send(payload))
+      }) catch {
         err => return Failure(DatagramWriteError(@debug.to_string(err)))
       }
       match res {
-        Some(_) => Success(())
+        Some(Some(_)) => Success(())
+        Some(None) =>
+          Failure(DatagramClosedError("UDP socket closed during send"))
         None => {
           close_fn()
           Interrupted(UserRequested("DatagramSocket::send cancelled"))
@@ -158,12 +166,14 @@ async fn udp_connect(
       }
     },
     receive=max_len => {
-      if closed.val {
+      if gate.is_closed() {
         return Failure(DatagramClosedError("UDP client socket is closed"))
       }
-      let res = @async.handle_cancellation(() => raw.recv_with_addr(max_len~)) catch {
+      let res = @async.handle_cancellation(() => {
+        gate.race(() => raw.recv_with_addr(max_len~))
+      }) catch {
         err =>
-          return if closed.val {
+          return if gate.is_closed() {
             Failure(
               DatagramClosedError("UDP client socket closed during receive"),
             )
@@ -172,8 +182,10 @@ async fn udp_connect(
           }
       }
       match res {
-        Some((payload, peer)) =>
+        Some(Some((payload, peer))) =>
           Success(DatagramPacket::make(payload, inet_from_core_addr(peer)))
+        Some(None) =>
+          Failure(DatagramClosedError("UDP socket closed during receive"))
         None => {
           close_fn()
           Interrupted(UserRequested("DatagramSocket::receive cancelled"))
@@ -181,7 +193,7 @@ async fn udp_connect(
       }
     },
     close=close_fn,
-    is_closed=() => closed.val,
+    is_closed=() => gate.is_closed(),
   )
   Success(DatagramSocket::make_from_backing_socket(backing, scope?))
 }

@@ -1,78 +1,73 @@
 /// - **Overlay**: raii-async — Native and Wasm live client TLS Socket backed by moonbitlang/core/async/tls.
 
 ///|
+/// A Socket over a core/async TLS session on `tcp`. Closing it wakes a
+/// pending read (EOF) or write (`WriteError`) through a `CloseGate`; the
+/// session is freed and the fd closed once no call is in flight.
 fn wrap_tls_socket(
   tls : @tls.Tls,
   tcp : @socket.Tcp,
   remote : SocketAddress,
 ) -> Socket {
-  let closed : Ref[Bool] = { val: false, }
-  let close_fn = () => {
-    if !closed.val {
-      closed.val = true
-      tls.close()
-      tcp.close()
-    }
-  }
+  let gate = @Async.CloseGate::new(release=() => {
+    tls.close()
+    tcp.close()
+  })
   Socket::make(
     read=() => {
-      if closed.val {
+      if gate.is_closed() {
         return Success(None)
       }
-      let res = @async.handle_cancellation(() => tls.read()) catch {
-        @io.ReaderError::_ as err =>
-          return if closed.val {
-            Success(None)
-          } else {
-            Failure(ReadError(@debug.to_string(err)))
-          }
+      let res = @async.handle_cancellation(() => gate.race(() => tls.read())) catch {
         err =>
-          return if closed.val {
+          return if gate.is_closed() {
             Success(None)
           } else {
             Failure(ReadError(@debug.to_string(err)))
           }
       }
       match res {
-        Some(Some(bytes)) => Success(Some(bytes))
-        Some(None) => Success(None)
+        Some(Some(Some(bytes))) => Success(Some(bytes))
+        // EOF, or woken by close
+        Some(Some(None)) | Some(None) => Success(None)
         None => {
-          close_fn()
+          gate.close()
           Interrupted(UserRequested("Socket::read cancelled"))
         }
       }
     },
     write=chunk => {
-      if closed.val {
+      if gate.is_closed() {
         return Failure(WriteError("tls socket is closed"))
       }
       if chunk.length() == 0 {
         return Success(())
       }
-      let res = @async.handle_cancellation(() => tls.write(chunk[:])) catch {
-        @io.WriterError::_ as err =>
-          return Failure(WriteError(@debug.to_string(err)))
+      let res = @async.handle_cancellation(() => {
+        gate.race(() => tls.write(chunk[:]))
+      }) catch {
         err => return Failure(WriteError(@debug.to_string(err)))
       }
       match res {
-        Some(_) => Success(())
+        Some(Some(_)) => Success(())
+        Some(None) => Failure(WriteError("tls socket closed during write"))
         None => {
-          close_fn()
+          gate.close()
           Interrupted(UserRequested("Socket::write cancelled"))
         }
       }
     },
     end=() => {
-      if !closed.val {
-        let _ = @async.handle_cancellation(() => tls.shutdown()) catch {
+      if !gate.is_closed() {
+        let _ = @async.handle_cancellation(() => gate.race(() => tls.shutdown())) catch {
           _ => None
         }
-        close_fn()
+        gate.close()
       }
       Success(())
     },
-    close=close_fn,
-    is_closed=() => closed.val,
+    close=() => gate.close(),
+    is_closed=() => gate.is_closed(),
     remote_address=remote,
   )
 }

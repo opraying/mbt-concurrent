@@ -571,9 +571,10 @@ pub struct TestTerminal {
 pub fn TestTerminal::end_input(Self) -> Unit
 pub fn TestTerminal::input_key(Self, String, ctrl? : Bool, meta? : Bool, shift? : Bool) -> Unit
 pub fn TestTerminal::input_text(Self, String) -> Unit
-pub fn[E] TestTerminal::layer(Self) -> @Layer.Layer[E]
+pub fn[E] TestTerminal::layer(columns? : Int32, rows? : Int32, open? : Bool) -> @Layer.Layer[E]
 pub fn TestTerminal::make(columns? : Int32, rows? : Int32, open? : Bool) -> Self
 pub fn TestTerminal::output(Self) -> Array[String]
+pub fn TestTerminal::tag() -> @Layer.ServiceTag[Self]
 pub fn TestTerminal::terminal(Self) -> Terminal
 
 pub struct UserDirectories {

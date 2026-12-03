@@ -72,7 +72,12 @@ pub async fn McpTest::make_http_client(
   allow_session_termination~ : Bool = true,
   timeout_ms~ : Int32 = DEFAULT_CLIENT_TIMEOUT_MS,
 ) -> McpClient raise McpClientError {
-  let router = server.http_router(tg, path~, allow_session_termination~)
+  let router = server.http_router_checked(
+    tg,
+    path~,
+    allow_session_termination~,
+    max_sessions=Some(10_000),
+  )
   McpClient::http(
     tg,
     "http://mcp.test\{path}",

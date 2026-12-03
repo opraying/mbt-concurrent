@@ -211,6 +211,15 @@ pub fn AsyncScope::new(clock? : AsyncClock) -> Self
 pub fn[T, E] AsyncScope::update_service_scoped(Self, @ref.Ref[Env], EnvRef[T], (T) -> T) -> @Concurrent.Outcome[Env, E]
 pub async fn[A, E] AsyncScope::use_(Self, async (Self) -> @Concurrent.Outcome[A, E], strategy? : @Concurrent.FinalizerStrategy, cleanup_timeout_ms? : Int32) -> @Concurrent.Outcome[A, E] noraise
 
+pub struct CloseGate {
+  // private fields
+}
+pub fn CloseGate::close(Self) -> Unit
+pub fn CloseGate::in_flight(Self) -> Int32
+pub fn CloseGate::is_closed(Self) -> Bool
+pub fn CloseGate::new(release? : () -> Unit) -> Self
+pub async fn[X] CloseGate::race(Self, async () -> X) -> X?
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Concurrency {
   Unbounded

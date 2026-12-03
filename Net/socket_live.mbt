@@ -6,68 +6,61 @@ fn from_core_addr(addr : @socket.Addr) -> SocketAddress {
 }
 
 ///|
+/// A Socket over a core/async TCP stream. Closing it wakes a pending read
+/// (EOF) or write (`WriteError`) through a `CloseGate`; the fd is closed
+/// once no call is in flight.
 fn wrap_tcp_socket(tcp : @socket.Tcp, remote : SocketAddress) -> Socket {
-  let closed : Ref[Bool] = { val: false, }
-  let close_fn = () => {
-    if !closed.val {
-      closed.val = true
-      tcp.close()
-    }
-  }
+  let gate = @Async.CloseGate::new(release=() => tcp.close())
   Socket::make(
     read=() => {
-      if closed.val {
+      if gate.is_closed() {
         return Success(None)
       }
-      let res = @async.handle_cancellation(() => tcp.read()) catch {
-        @io.ReaderError::_ as err =>
-          return if closed.val {
-            Success(None)
-          } else {
-            Failure(ReadError(@debug.to_string(err)))
-          }
+      let res = @async.handle_cancellation(() => gate.race(() => tcp.read())) catch {
         err =>
-          return if closed.val {
+          return if gate.is_closed() {
             Success(None)
           } else {
             Failure(ReadError(@debug.to_string(err)))
           }
       }
       match res {
-        Some(Some(bytes)) => Success(Some(bytes))
-        Some(None) => Success(None)
+        Some(Some(Some(bytes))) => Success(Some(bytes))
+        // EOF, or woken by close
+        Some(Some(None)) | Some(None) => Success(None)
         None => {
-          close_fn()
+          gate.close()
           Interrupted(UserRequested("Socket::read cancelled"))
         }
       }
     },
     write=chunk => {
-      if closed.val {
+      if gate.is_closed() {
         return Failure(WriteError("socket is closed"))
       }
       if chunk.length() == 0 {
         return Success(())
       }
-      let res = @async.handle_cancellation(() => tcp.write(chunk[:])) catch {
-        @io.WriterError::_ as err =>
-          return Failure(WriteError(@debug.to_string(err)))
+      let res = @async.handle_cancellation(() => {
+        gate.race(() => tcp.write(chunk[:]))
+      }) catch {
         err => return Failure(WriteError(@debug.to_string(err)))
       }
       match res {
-        Some(_) => Success(())
+        Some(Some(_)) => Success(())
+        Some(None) => Failure(WriteError("socket closed during write"))
         None => {
-          close_fn()
+          gate.close()
           Interrupted(UserRequested("Socket::write cancelled"))
         }
       }
     },
     end=() => {
-      close_fn()
+      gate.close()
       Success(())
     },
-    close=close_fn,
-    is_closed=() => closed.val,
+    close=() => gate.close(),
+    is_closed=() => gate.is_closed(),
     remote_address=remote,
   )
 }

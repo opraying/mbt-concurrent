@@ -6,103 +6,111 @@ fn transport_error(message : String) -> @Sql.SqlError {
 }
 
 ///|
+/// A plain TCP PostgreSQL transport. Closing it wakes a pending read (EOF) or write
+/// (`WriteError`): closing a core/async socket does not
+/// (docs/UPSTREAM_ISSUES.md#u1), so both race an `@Async.CloseGate` that
+/// releases the transport once no call is in flight.
 fn wrap_plain(tcp : @socket.Tcp) -> @Net.Socket {
-  let closed : Ref[Bool] = { val: false, }
-  let close_fn = () => {
-    if !closed.val {
-      closed.val = true
-      tcp.close()
-    }
-  }
+  let gate = @Async.CloseGate::new(release=() => tcp.close())
   @Net.Socket::make(
     read=() => {
-      if closed.val {
+      if gate.is_closed() {
         return Success(None)
       }
-      let res = @async.handle_cancellation(() => tcp.read()) catch {
+      let res = @async.handle_cancellation(() => gate.race(() => tcp.read())) catch {
         err =>
-          return if closed.val {
+          return if gate.is_closed() {
             Success(None)
           } else {
             Failure(ReadError(@debug.to_string(err)))
           }
       }
       match res {
-        Some(chunk) => Success(chunk)
+        Some(Some(chunk)) => Success(chunk)
+        // woken by close
+        Some(None) => Success(None)
         None => {
-          close_fn()
+          gate.close()
           Interrupted(UserRequested("PgSocket read cancelled"))
         }
       }
     },
     write=chunk => {
-      if closed.val {
+      if gate.is_closed() {
         return Failure(WriteError("socket is closed"))
       }
-      let res = @async.handle_cancellation(() => tcp.write(chunk[:])) catch {
+      let res = @async.handle_cancellation(() => {
+        gate.race(() => tcp.write(chunk[:]))
+      }) catch {
         err => return Failure(WriteError(@debug.to_string(err)))
       }
       match res {
-        Some(_) => Success(())
+        Some(Some(_)) => Success(())
+        Some(None) => Failure(WriteError("socket closed during write"))
         None => {
-          close_fn()
+          gate.close()
           Interrupted(UserRequested("PgSocket write cancelled"))
         }
       }
     },
-    close=close_fn,
-    is_closed=() => closed.val,
+    close=() => gate.close(),
+    is_closed=() => gate.is_closed(),
   )
 }
 
 ///|
+/// A TLS PostgreSQL transport over `tcp`. Closing it wakes a pending read (EOF) or write
+/// (`WriteError`): closing a core/async socket does not
+/// (docs/UPSTREAM_ISSUES.md#u1), so both race an `@Async.CloseGate` that
+/// releases the transport once no call is in flight.
 fn wrap_tls(tls : @tls.Tls, tcp : @socket.Tcp) -> @Net.Socket {
-  let closed : Ref[Bool] = { val: false, }
-  let close_fn = () => {
-    if !closed.val {
-      closed.val = true
-      tls.close()
-      tcp.close()
-    }
-  }
+  let gate = @Async.CloseGate::new(release=() => {
+    tls.close()
+    tcp.close()
+  })
   @Net.Socket::make(
     read=() => {
-      if closed.val {
+      if gate.is_closed() {
         return Success(None)
       }
-      let res = @async.handle_cancellation(() => tls.read()) catch {
+      let res = @async.handle_cancellation(() => gate.race(() => tls.read())) catch {
         err =>
-          return if closed.val {
+          return if gate.is_closed() {
             Success(None)
           } else {
             Failure(ReadError(@debug.to_string(err)))
           }
       }
       match res {
-        Some(chunk) => Success(chunk)
+        Some(Some(chunk)) => Success(chunk)
+        // woken by close
+        Some(None) => Success(None)
         None => {
-          close_fn()
+          gate.close()
           Interrupted(UserRequested("PgSocket read cancelled"))
         }
       }
     },
     write=chunk => {
-      if closed.val {
+      if gate.is_closed() {
         return Failure(WriteError("socket is closed"))
       }
-      let res = @async.handle_cancellation(() => tls.write(chunk[:])) catch {
+      let res = @async.handle_cancellation(() => {
+        gate.race(() => tls.write(chunk[:]))
+      }) catch {
         err => return Failure(WriteError(@debug.to_string(err)))
       }
       match res {
-        Some(_) => Success(())
+        Some(Some(_)) => Success(())
+        Some(None) => Failure(WriteError("socket closed during write"))
         None => {
-          close_fn()
+          gate.close()
           Interrupted(UserRequested("PgSocket write cancelled"))
         }
       }
     },
-    close=close_fn,
-    is_closed=() => closed.val,
+    close=() => gate.close(),
+    is_closed=() => gate.is_closed(),
   )
 }
 

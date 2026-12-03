@@ -153,22 +153,19 @@ pub fn[E] McpServer::layer_stdio(
 /// Layer adding the context's `McpServer` streamable-HTTP routes to the
 /// context's `@Http.HttpRouter` (created when absent) (Effect
 /// `McpServer.layerHttp`). `max_sessions` is passed to
-/// `McpServer::http_router`; a non-positive limit fails the layer with a
-/// defect (Effect: `IllegalArgumentError`).
-pub fn[E] McpServer::layer_http(
+/// `McpServer::http_router`; a non-positive limit fails the layer with an
+/// `IllegalArgumentError` (as Effect's `layerHttp`).
+pub fn McpServer::layer_http(
   tg : @async.TaskGroup,
   path~ : String = "/mcp",
   allowed_origins? : ArrayView[String],
   allow_session_termination~ : Bool = false,
   max_sessions~ : Int32? = Some(10_000),
-) -> @Layer.Layer[E] {
+) -> @Layer.Layer[@Concurrent.IllegalArgumentError] {
   let origins = allowed_origins.map(o => o.to_owned())
   @Layer.Layer::from_context(fn(ctx, _scope) {
-    if max_sessions is Some(n) && n <= 0 {
-      return Defect({
-        message: "McpServer::layer_http: max_sessions must be positive, got \{n}",
-        location: "McpServer::layer_http",
-      })
+    if invalid_max_sessions(max_sessions) is Some(e) {
+      return Failure(e)
     }
     guard ctx.get(mcp_server_tag) is Some(server) else {
       return Defect({
@@ -176,7 +173,7 @@ pub fn[E] McpServer::layer_http(
         location: "McpServer::layer_http",
       })
     }
-    let routes = server.http_router(
+    let routes = server.http_router_checked(
       tg,
       path~,
       allowed_origins?=origins.map(o => o[:]),

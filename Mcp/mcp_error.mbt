@@ -182,3 +182,10 @@ fn unsupported_version_error(
     ),
   )
 }
+
+///|
+/// An invalid server option (Effect `Cause.IllegalArgumentError`): raised by
+/// `McpServer::http_router` for a non-positive `max_sessions`.
+pub(all) suberror McpIllegalArgumentError {
+  McpIllegalArgumentError(@Concurrent.IllegalArgumentError)
+}

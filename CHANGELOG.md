@@ -2,6 +2,36 @@
 
 ## 0.6.0 (unreleased)
 
+### Wave 6: close-wakes-read (U1), Mcp limits and void results, TestTerminal layer, new oracles
+
+- **Async**: new `CloseGate` (`new(release?)`, `race`, `close`, `is_closed`, `in_flight`). `race` runs a blocking call and returns `None` when the gate is closed while it is pending. The release callback runs once the gate is closed and no call is in flight, so a handle (for example a TLS session) is never freed under a pending read. This is the workaround for upstream U1: core/async does not wake a pending read when the socket is closed.
+- **Net** (fix): `close`/`end` on sockets from `wrap_tcp_socket`, `wrap_tls_socket`, `udp_bind` and `udp_connect` now wake a pending read, write or receive in another task. TCP/TLS reads see end of stream (`Success(None)`), and a write fails with `WriteError`. Datagram receive and send fail with `DatagramClosedError`. Before this fix they stayed blocked forever.
+- **SqlPg** (fix): the plain and TLS transports use the same gate, so closing a session wakes its pending read.
+- **Http** (fix): closing an upgraded socket wakes its pending read, on both the server passthrough socket and the client upgrade socket. Closing the scope of a streamed client response wakes a body read pending in another task, which then fails with `StreamError("response body discarded: its scope was closed")`.
+- **Mcp** (breaking): `McpServer::http_router` now raises the new `McpIllegalArgumentError` when `max_sessions` is `Some(n)` with `n <= 0`, instead of aborting. `McpServer::layer_http` now returns `Layer[@Concurrent.IllegalArgumentError]` and fails with that error, matching Effect's `Cause.IllegalArgumentError`. This is testable on wasm.
+- **Mcp** (breaking): a tool returns an absent result (no content, no `structuredContent`, no `outputSchema`) only when its success schema is void, as Effect 4.2.0's `isAbsentAst` decides. Previously this depended on the encoded value being `null`. A `Schema::null()` success now returns the text content `"null"`.
+- **Schema**: new `Schema::void_()` (Effect `Schema.Void`; `void` is a reserved word) and `Schema::is_void()`. `is_void` is also true for unions made only of void members.
+- **Platform** (breaking): `TestTerminal::layer(self)` is replaced by `TestTerminal::layer(columns~ = 80, rows~ = 24, open~ = false)`, matching Effect's `TestTerminal.layer`. It builds a fresh test terminal on every build and provides both `Terminal::tag()` and the new `TestTerminal::tag()`. For an existing instance, use `tt.terminal().layer()`.
+- **Sql** (fix): the `PersistedQueueSql` migrations now match Effect 4.2.0:
+  - The MySQL sequence is `BIGINT UNSIGNED AUTO_INCREMENT`.
+  - The MSSQL create checks `sysobjects`.
+  - The MSSQL 0002 migration copies the existing rows with `IDENTITY_INSERT`. Before this fix, upgrading lost the queue's data.
+- **Sql**: the `RecordingDriver` `Mssql` dialect compiles `[x]` identifiers and `@pN` placeholders.
+- **Encoding** (breaking): `Xml::elements_ns` now fails with a `Syntax` `XmlError` when any start tag of the document is not namespace-well-formed, as Effect's `namespaces: "strict"` does. This covers:
+  - an undeclared element or attribute prefix;
+  - a rebound `xml` or `xmlns` prefix or namespace;
+  - a prefix bound to `""`;
+  - two attributes with the same expanded name.
+
+  Docs now say that `Xml::attribute` and `Xml::resolve_qname` follow Effect #11406, which is not in 4.2.0.
+- **Oracle**: new suites:
+  - `persisted_queue_sql` (26 cases: pg, mysql, mssql and sqlite migrations). Two MSSQL cases are allowlisted because Effect itself interpolates the table name inside the `N'idx_...'` literals.
+  - `xml_namespaces` (28 cases).
+- **Tests**:
+  - New close-wakes-read regression tests for Net TCP, TLS and UDP, SqlPg transport, the Http upgrade and the Http response stream. Each fails without the fix.
+  - Each process running the SqlPg live tests now uses its own database, so parallel runs against one server do not collide.
+  - The COPY interrupt test now waits until the source has stalled instead of using a fixed 300 ms timeout. It also uses a longer `cancel_timeout_ms`.
+
 ### Wave 5: Effect 4.2.0, scope accounting, Schema Model/VariantSchema, SqlModel on Model, 4.2.0 follow-ups
 
 Reference moved from Effect 4.1.7 (snapshot 4641c9c7) to 4.2.0. API matrix: 282 mapped Effect modules, 0 missing, 0 in-scope modules without a counterpart (`schema/Model` and `schema/VariantSchema` landed in this wave); 8 excluded directories. Oracle: 33,315 cases re-recorded from 4.2.0 with no case differences; 33,609 after the new `model` suite and later additions.

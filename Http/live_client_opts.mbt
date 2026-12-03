@@ -128,48 +128,59 @@ fn live_upgrade_unsupported() -> String? {
 ///|
 /// Switch `conn` (after its `101` response head) to passthrough mode and
 /// expose it as a raw byte socket; `close` closes the whole connection.
+/// Closing the connection does not wake a pending read
+/// (docs/UPSTREAM_ISSUES.md#u1), so reads and writes race an
+/// `@Async.CloseGate`: closing the socket ends a pending read with EOF, and
+/// `close` runs once no call is in flight.
 async fn live_upgrade_socket(
   conn : @http.ClientConnection,
   close : () -> Unit,
   remote : @Net.SocketAddress?,
 ) -> @Net.Socket {
   conn.enter_passthrough_mode()
-  let closed : Ref[Bool] = { val: false, }
+  let gate = @Async.CloseGate::new(release=close)
   @Net.Socket::make(
     read=() => {
-      let res = @async.handle_cancellation(() => conn.read()) catch {
+      if gate.is_closed() {
+        return Success(None)
+      }
+      let res = @async.handle_cancellation(() => gate.race(() => conn.read())) catch {
         err =>
-          return if closed.val {
+          return if gate.is_closed() {
             Success(None)
           } else {
             Failure(ReadError(@debug.to_string(err)))
           }
       }
       match res {
-        Some(chunk) => Success(chunk)
+        Some(Some(chunk)) => Success(chunk)
+        // woken by close
+        Some(None) => Success(None)
         None => Interrupted(UserRequested("upgraded connection read cancelled"))
       }
     },
     write=bytes => {
+      if gate.is_closed() {
+        return Failure(WriteError("upgraded connection is closed"))
+      }
       let res = @async.handle_cancellation(() => {
-        conn.write(bytes[:])
-        conn.flush_partial_data()
+        gate.race(() => {
+          conn.write(bytes[:])
+          conn.flush_partial_data()
+        })
       }) catch {
         err => return Failure(WriteError(@debug.to_string(err)))
       }
       match res {
-        Some(_) => Success(())
+        Some(Some(_)) => Success(())
+        Some(None) =>
+          Failure(WriteError("upgraded connection closed during write"))
         None =>
           Interrupted(UserRequested("upgraded connection write cancelled"))
       }
     },
-    close=() => {
-      if !closed.val {
-        closed.val = true
-        close()
-      }
-    },
-    is_closed=() => closed.val,
+    close=() => gate.close(),
+    is_closed=() => gate.is_closed(),
     remote_address?=remote,
   )
 }

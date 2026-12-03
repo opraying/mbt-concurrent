@@ -48,6 +48,7 @@ options(
     "tls_live.mbt": [ "native", "wasm" ],
     "tls_js.mbt": [ "js" ],
     "pg_live_test.mbt": [ "native" ],
+    "transport_live_test.mbt": [ "native" ],
     "transcript_capture_test.mbt": [ "native" ],
   },
 )

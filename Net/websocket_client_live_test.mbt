@@ -522,3 +522,47 @@ async test "WebSocket live interop: wss:// through a Node TLS server" {
     })
   })
 }
+
+///|
+async test "TLS live: close wakes a pending read on a TLS socket (Node TLS server)" {
+  if !wsl_node_available() {
+    return
+  }
+  // the upstream never writes, so the client's read can only end through close
+  wsl_server(
+    sock => {
+      while sock.read() is Success(Some(_)) {
+
+      }
+    },
+    async fn(plain_port) {
+      @async.with_task_group(g => {
+        let p = wsl_node(g, wsl_node_tls, [plain_port.to_string()])
+        defer p.cancel()
+        let line = wsl_read_line(p)
+        if line == "nokeys" {
+          return
+        }
+        let mut tls_port = 0
+        for c in line {
+          tls_port = tls_port * 10 + (c.to_int() - '0'.to_int())
+        }
+        let sock = wsc_ok(
+          @Net.Socket::connect_tls(
+            "127.0.0.1",
+            tls_port,
+            trust=NoVerification,
+            timeout=@Concurrent.Duration::seconds(10L),
+          ),
+        )
+        let reader = g.spawn(() => sock.read())
+        for _ in 0..<8 {
+          @async.pause()
+        }
+        sock.close()
+        assert_true(reader.wait() is Success(None))
+        assert_true(sock.write_string("late") is Failure(WriteError(_)))
+      })
+    },
+  )
+}

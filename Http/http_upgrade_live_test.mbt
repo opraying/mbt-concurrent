@@ -471,3 +471,29 @@ async test "Http/upgrade live: upgrade_socket is refused with 503 while the serv
   })
   assert_eq(refused.val, Some("server is shutting down"))
 }
+
+///|
+async test "Http/upgrade live: closing the client's upgraded socket wakes its pending read" {
+  ws_live(up_router(), async fn(port) {
+    let resp = ws_ok(
+      @Http.HttpClient::live().execute(
+        @Http.HttpClientRequest::get(up_url(port, "/echo")).upgrade(
+          protocol="echo/1",
+        ),
+      ),
+    )
+    let sock = ws_ok(resp.upgrade())
+    @async.with_timeout(10000, () => {
+      @async.with_task_group(g => {
+        // the server echoes and never writes first: only close ends this read
+        let reader = g.spawn(() => sock.read())
+        for _ in 0..<8 {
+          @async.pause()
+        }
+        sock.close()
+        assert_true(reader.wait() is Success(None))
+        assert_true(sock.write_string("late") is Failure(WriteError(_)))
+      })
+    })
+  })
+}

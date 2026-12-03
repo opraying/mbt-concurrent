@@ -140,7 +140,28 @@ fn RecordingDriver::connection(
 }
 
 ///|
-/// A client over this driver.
+/// A SQL Server shaped compiler for recording: `[name]` identifiers (`]`
+/// doubled, `.` splitting parts) and `@pN` placeholders; record updates and
+/// custom fragments render nothing.
+fn recording_mssql_compiler() -> Compiler {
+  Compiler::make(
+    dialect=Mssql,
+    placeholder=i => "@p\{i}",
+    on_identifier=(s, _) => {
+      "[" +
+      s.replace_all(old="]", new="]]").replace_all(old=".", new="].[") +
+      "]"
+    },
+    on_record_update=(_, _, _, _, _) => ("", []),
+    on_custom=(_, _, _, _) => ("", []),
+  )
+}
+
+///|
+/// A client over this driver. Its compiler follows the driver's dialect:
+/// `Compiler::pg`, `Compiler::mysql`, a SQL Server shaped one (`[name]`
+/// identifiers, `@pN` placeholders) for `Mssql`, and `Compiler::sqlite`
+/// otherwise.
 pub fn RecordingDriver::client(
   self : RecordingDriver,
   transform_rows? : (ArrayView[Row]) -> Array[Row],
@@ -172,6 +193,7 @@ pub fn RecordingDriver::client(
   let compiler = match self.dialect {
     Pg => Compiler::pg()
     Mysql => Compiler::mysql()
+    Mssql => recording_mssql_compiler()
     _ => Compiler::sqlite()
   }
   SqlClient::make(

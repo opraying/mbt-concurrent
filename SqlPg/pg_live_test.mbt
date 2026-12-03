@@ -1,13 +1,72 @@
 // Live tests against a real PostgreSQL (native only). They run when MBT_PG_URL is
 // set, e.g. MBT_PG_URL=postgres://postgres:test@127.0.0.1:55432/postgres after
 // docker run --rm -d -p 55432:5432 -e POSTGRES_PASSWORD=test postgres:17
+//
+// Each test process works in a database of its own (see \`live_database\`), so
+// several runs against one server do not share tables or NOTIFY channels.
 
 ///|
-fn live_config(
+/// The database of this test process, created on first use.
+let live_db_name : Ref[String?] = { val: None, }
+
+///|
+/// Create a database for this test process, named after the creating
+/// session's backend pid and the time (unique across concurrent runs), and
+/// drop leftovers of earlier runs that are more than an hour old.
+async fn live_database(base : @SqlPg.PgConfig) -> String {
+  if live_db_name.val is Some(name) {
+    return name
+  }
+  let name = with_client(base, client => {
+    let sql = client.sql()
+    let now = @env.now()
+    guard live_ok(sql.unsafe_("SELECT pg_backend_pid() AS pid").values())
+      is [[Int(pid)]] else {
+      fail("live: no backend pid")
+    }
+    let stale = live_ok(
+      sql
+      .unsafe_(
+        "SELECT datname FROM pg_database WHERE datname LIKE 'mbt\\_live\\_%'",
+      )
+      .values(),
+    )
+    for row in stale {
+      guard row is [Text(old)] else { continue }
+      let parts = old.split("_").collect()
+      // mbt_live_<millis>_<pid>
+      let mut created = 0UL
+      if parts.length() == 4 {
+        for c in parts[2] {
+          if c < '0' || c > '9' {
+            created = 0UL
+            break
+          }
+          created = created * 10UL + (c.to_int() - '0'.to_int()).to_uint64()
+        }
+      }
+      if created > 0UL && created + 3_600_000UL < now {
+        ignore(sql.unsafe_("DROP DATABASE IF EXISTS \"\{old}\"").unprepared())
+      }
+    }
+    let name = "mbt_live_\{now}_\{pid}"
+    let _ = live_ok(sql.unsafe_("CREATE DATABASE \"\{name}\"").unprepared())
+    name
+  })
+  live_db_name.val = Some(name)
+  name
+}
+
+///|
+async fn live_config(
   f~ : (@SqlPg.PgConfig) -> @SqlPg.PgConfig = c => c,
-) -> @SqlPg.PgConfig? raise {
+) -> @SqlPg.PgConfig? {
   match @env.get_env_vars().get("MBT_PG_URL") {
-    Some(url) if url != "" => Some(f(@SqlPg.PgConfig::from_url(url)))
+    Some(url) if url != "" => {
+      let base = @SqlPg.PgConfig::from_url(url)
+      let database = live_database(base)
+      Some(f({ ..base, database, }))
+    }
     _ => None
   }
 }
@@ -596,7 +655,15 @@ async test "live: COPY FROM STDIN from bytes and rows, COPY TO STDOUT as a strea
 
 ///|
 async test "live: a failing COPY source and an abandoned COPY TO keep the session usable" {
-  guard live_config(f=c => { ..c, max_connections: 1, }) is Some(config) else {
+  // Draining an abandoned COPY TO takes longer on a loaded machine; the
+  // default 5 s cancel_timeout_ms would then close the session (by design)
+  // and the reuse checks below would see a second connection.
+  guard live_config(f=c => {
+      ..c,
+      max_connections: 1,
+      cancel_timeout_ms: 60_000,
+    })
+    is Some(config) else {
     return
   }
   with_client(config, client => {
@@ -639,14 +706,29 @@ async test "live: a failing COPY source and an abandoned COPY TO keep the sessio
     )
     assert_eq(first, [b"1\n", b"2\n", b"3\n"])
     assert_eq(live_ok(sql.unsafe_("SELECT 6 AS x").values()), [[Int(6L)]])
-    // Interrupting a COPY FROM STDIN whose source stalls.
-    let res = @async.with_timeout_opt(300, () => {
-      client.copy_from(
-        "COPY mbt_live_copy2 FROM STDIN",
-        @Stream.Stream::succeed(b"7\n").concat(@Stream.Stream::never()),
-      )
+    // Interrupting a COPY FROM STDIN whose source stalls. The interrupt
+    // comes once the source is stalled (the COPY is under way), not after a
+    // fixed delay that a loaded machine may not reach the COPY within.
+    let stalled : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+    let res : Ref[@Concurrent.Outcome[Int64, @Sql.SqlError]?] = { val: None, }
+    @async.with_task_group(g => {
+      g.spawn_bg(no_wait=true, () => {
+        res.val = Some(
+          client.copy_from(
+            "COPY mbt_live_copy2 FROM STDIN",
+            @Stream.Stream::succeed(b"7\n").concat(
+              @Stream.Stream::suspend(() => {
+                ignore(stalled.succeed(()))
+                @Stream.Stream::never()
+              }),
+            ),
+          ),
+        )
+      })
+      ignore(stalled.wait())
+      g.return_immediately()
     })
-    assert_true(res is (None | Some(Interrupted(_))))
+    assert_true(res.val is (None | Some(Interrupted(_))))
     assert_eq(
       live_ok(sql.unsafe_("SELECT count(*)::int FROM mbt_live_copy2").values()),
       [[Int(0L)]],

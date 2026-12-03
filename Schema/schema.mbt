@@ -726,6 +726,52 @@ pub fn Schema::null() -> Schema[Unit] {
 }
 
 ///|
+/// Schema for an absent value, decoded to `Unit` (Effect `Schema.Void`;
+/// `void` is a reserved word in MoonBit).
+/// JSON has no `undefined`, so it decodes and encodes `null` like
+/// `Schema::null()`; unlike it, `is_void` reports it as absent (an MCP
+/// tool with a void success schema returns no content).
+pub fn Schema::void_() -> Schema[Unit] {
+  {
+    ..leaf(
+      ANull,
+      (j, _) => {
+        match j {
+          Null => ()
+          _ => type_error("void", j)
+        }
+      },
+      (_, _) => Json::null(),
+      _ => (),
+    ),
+    node: { ..Node::make(ANull), expected: Some("void"), },
+  }
+}
+
+///|
+/// Whether this schema describes an absent value (Effect's `isVoid` /
+/// `isUndefined` test on the encoded side): `Schema::void_()`, a union whose
+/// members are all absent, or a suspended schema that resolves to one.
+/// `Schema::null()` is a present `null` and is not absent.
+pub fn[A] Schema::is_void(self : Schema[A]) -> Bool {
+  node_is_void(self.node, 0)
+}
+
+///|
+fn node_is_void(node : Node, depth : Int32) -> Bool {
+  if depth > 64 {
+    return false
+  }
+  match node.ast {
+    ANull => node.expected is Some("void")
+    AUnion(members, _) =>
+      !members.is_empty() && members.iter().all(m => node_is_void(m, depth + 1))
+    ASuspend(cell) => node_is_void(cell.force(), depth + 1)
+    _ => false
+  }
+}
+
+///|
 /// Schema that accepts any `Json` value unchanged (Effect `Schema.Unknown` / `Schema.Json`).
 #alias(unknown)
 pub fn Schema::json() -> Schema[Json] {

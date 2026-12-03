@@ -581,6 +581,7 @@ pub fn Schema::int64_from_string() -> Self[Int64]
 pub fn Schema::int_from_string() -> Self[Int32]
 pub fn[A] Schema::is_(Self[A], @json.Json, on_excess_property? : OnExcessProperty) -> Bool
 pub fn[A] Schema::is_valid(Self[A], A) -> Bool
+pub fn[A] Schema::is_void(Self[A]) -> Bool
 #alias(unknown)
 pub fn Schema::json() -> Self[@json.Json]
 pub fn[From, To] Schema::link(Self[To], Transformation[From, To]) -> Transformation[From, @json.Json]
@@ -667,6 +668,7 @@ pub fn[A : Eq] Schema::unique_array(Self[A]) -> Self[Array[A]]
 pub fn[A] Schema::validate(Self[A], A, errors? : Errors) -> Unit raise SchemaError
 pub fn[A] Schema::validate_result(Self[A], A, errors? : Errors) -> Result[Unit, Issue]
 pub fn[A, B] Schema::variant(Self[B], (B) -> A, (A) -> B?) -> Self[A]
+pub fn Schema::void_() -> Self[Unit]
 pub fn[A] Schema::with_arbitrary(Self[A], (@Concurrent.SimRng, Int32) -> A) -> Self[A]
 pub fn[A] Schema::with_array_length_constraints(Self[Array[A]], minimum? : Int32, maximum? : Int32) -> Self[Array[A]]
 pub fn[A] Schema::with_decoding_default_type(Self[A], () -> A) -> Self[A]

@@ -57,15 +57,15 @@ fn pq_sql_migrations(
           literal("CREATE TABLE IF NOT EXISTS ") +
           table_id +
           literal(
-            " (\n  sequence INT AUTO_INCREMENT PRIMARY KEY,\n  id VARCHAR(36) NOT NULL,\n  queue_name VARCHAR(100) NOT NULL,\n  element TEXT NOT NULL,\n  completed BOOLEAN NOT NULL,\n  attempts INT NOT NULL DEFAULT 0,\n  last_failure TEXT NULL,\n  acquired_at DATETIME NULL,\n  acquired_by VARCHAR(36) NULL,\n  created_at DATETIME NOT NULL,\n  updated_at DATETIME NOT NULL\n)",
+            " (\n  sequence BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,\n  id VARCHAR(36) NOT NULL,\n  queue_name VARCHAR(100) NOT NULL,\n  element TEXT NOT NULL,\n  completed BOOLEAN NOT NULL,\n  attempts INT NOT NULL DEFAULT 0,\n  last_failure TEXT NULL,\n  acquired_at DATETIME NULL,\n  acquired_by VARCHAR(36) NULL,\n  created_at DATETIME NOT NULL,\n  updated_at DATETIME NOT NULL\n)",
           ),
         )
       },
       mssql=() => {
         sql.statement(
-          literal("IF OBJECT_ID(N'") +
-          literal(table_name) +
-          literal("', N'U') IS NULL CREATE TABLE ") +
+          literal("IF NOT EXISTS (SELECT * FROM sysobjects WHERE name=") +
+          param(table_name) +
+          literal(" AND xtype='U') CREATE TABLE ") +
           table_id +
           literal(
             " (\n  sequence INT IDENTITY(1,1) PRIMARY KEY,\n  id NVARCHAR(36) NOT NULL,\n  queue_name NVARCHAR(100) NOT NULL,\n  element NVARCHAR(MAX) NOT NULL,\n  completed BIT NOT NULL,\n  attempts INT NOT NULL DEFAULT 0,\n  last_failure NVARCHAR(MAX) NULL,\n  acquired_at DATETIME2 NULL,\n  acquired_by UNIQUEIDENTIFIER NULL,\n  created_at DATETIME2 NOT NULL,\n  updated_at DATETIME2 NOT NULL\n)",
@@ -277,6 +277,17 @@ fn pq_sql_migrations(
           literal(
             " (\n  sequence BIGINT IDENTITY(1,1) PRIMARY KEY,\n  id NVARCHAR(255) NOT NULL,\n  queue_name NVARCHAR(255) NOT NULL,\n  element NVARCHAR(MAX) NOT NULL,\n  state NVARCHAR(10) NOT NULL,\n  attempts INT NOT NULL DEFAULT 0,\n  last_failure NVARCHAR(MAX) NULL,\n  visible_at DATETIME2 NOT NULL,\n  acquired_at DATETIME2 NULL,\n  acquired_by UNIQUEIDENTIFIER NULL,\n  created_at DATETIME2 NOT NULL,\n  updated_at DATETIME2 NOT NULL\n)",
           ),
+          literal("SET IDENTITY_INSERT ") +
+          up_id +
+          literal(" ON; INSERT INTO ") +
+          up_id +
+          literal(
+            " (sequence, id, queue_name, element, state, attempts, last_failure, visible_at, acquired_at, acquired_by, created_at, updated_at) SELECT sequence, id, queue_name, element, CASE WHEN completed = 1 THEN 'completed' ELSE 'pending' END, attempts, last_failure, updated_at, acquired_at, acquired_by, created_at, updated_at FROM ",
+          ) +
+          table_id +
+          literal("; SET IDENTITY_INSERT ") +
+          up_id +
+          literal(" OFF"),
           literal("DROP TABLE ") + table_id,
           literal("EXEC sp_rename ") +
           param(up_name) +

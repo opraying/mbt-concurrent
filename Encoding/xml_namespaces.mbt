@@ -1,4 +1,4 @@
-/// - **Overlay**: raii-async — XML namespace bindings for `Xml::elements_ns`, `Xml::attribute`, and `Xml::resolve_qname` (Effect #11406 / `d9fe5d64`).
+/// - **Overlay**: raii-async — XML namespace bindings for `Xml::elements_ns`, `Xml::attribute`, and `Xml::resolve_qname` (Effect #11406 / `d9fe5d64`, merged after 4.2.0; the 4.2.0 equivalent is `Xml.decodeString` with `namespaces: "strict"` plus Clark-notation `Xml.elements` paths, which `elements_ns` matches, oracle `xml_namespaces`).
 
 ///|
 let xml_namespace_uri : String = "http://www.w3.org/XML/1998/namespace"
@@ -177,7 +177,7 @@ fn xml_namespaces_of(element : XmlElement) -> XmlNamespaces raise XmlError {
 
 ///|
 /// Return an attribute's value on `element` matched by `namespace_uri` and
-/// `local_name`, or `None` if absent (Effect `Xml.attribute` parity).
+/// `local_name`, or `None` if absent (Effect `Xml.attribute` from #11406; not exported by Effect 4.2.0).
 ///
 /// Raises `XmlError(kind=InvalidEvent)` if `element.namespaces` is `None`.
 pub fn Xml::attribute(
@@ -228,7 +228,7 @@ pub fn Xml::attribute(
 ///|
 /// Resolve a qualified name in a value (such as `"tns:Order"`) against
 /// `element`'s in-scope namespace bindings, returning `None` for an invalid
-/// name or undeclared prefix (Effect `Xml.resolveQName` parity).
+/// name or undeclared prefix (Effect `Xml.resolveQName` from #11406; not exported by Effect 4.2.0).
 ///
 /// Ignores leading and trailing XML whitespace. An unprefixed value uses the
 /// default namespace (`""`), unlike unprefixed attributes.
@@ -266,6 +266,95 @@ pub fn Xml::resolve_qname(
     Some(uri) => Some({ namespace_uri: uri, local_name, })
     None => None
   }
+}
+
+///|
+/// Namespaces in XML 1.0 constraints for one start tag, checked against the
+/// bindings in scope after its own declarations (\`scope\`): reserved prefixes
+/// and namespace names, empty prefix bindings, undeclared prefixes on the
+/// element or its attributes, malformed qualified names, and attributes with
+/// the same expanded name. Returns the violation, if any (Effect's
+/// \`namespaces: "strict"\` decoder fails with a \`Syntax\` error).
+fn xml_namespace_violation(
+  name : String,
+  attributes : ArrayView[(String, String)],
+  scope : XmlNamespaces,
+) -> String? {
+  for pair in attributes {
+    let (attr, value) = pair
+    if attr.has_prefix("xmlns:") {
+      let prefix = attr.clamped_view(start=6).to_owned()
+      if prefix == "xmlns" {
+        return Some("the xmlns prefix must not be declared")
+      }
+      if prefix == "xml" {
+        if value != xml_namespace_uri {
+          return Some("the xml prefix must be bound to \{xml_namespace_uri}")
+        }
+        continue
+      }
+      if value == "" {
+        return Some(
+          "the prefix '\{prefix}' must not be bound to an empty namespace",
+        )
+      }
+      if value == xml_namespace_uri || value == xmlns_namespace_uri {
+        return Some(
+          "the reserved namespace \{value} must not be bound to '\{prefix}'",
+        )
+      }
+    } else if attr == "xmlns" {
+      if value == xml_namespace_uri || value == xmlns_namespace_uri {
+        return Some(
+          "the reserved namespace \{value} must not be the default namespace",
+        )
+      }
+    }
+  }
+  let colon = xml_qname_colon(name)
+  if colon == -2 {
+    return Some("'\{name}' is not a valid qualified name")
+  }
+  if colon > 0 {
+    let prefix = String::from_array(name.to_array()[:colon])
+    if prefix == "xmlns" {
+      return Some("element '\{name}' must not use the xmlns prefix")
+    }
+    if lookup_xml_namespace(scope, prefix) is None {
+      return Some(
+        "undeclared namespace prefix '\{prefix}' on element '\{name}'",
+      )
+    }
+  }
+  let seen : Array[(String, String)] = []
+  for pair in attributes {
+    let attr = pair.0
+    if attr == "xmlns" || attr.has_prefix("xmlns:") {
+      continue
+    }
+    let attr_colon = xml_qname_colon(attr)
+    if attr_colon == -2 {
+      return Some("'\{attr}' is not a valid qualified name")
+    }
+    if attr_colon < 0 {
+      continue
+    }
+    let chars = attr.to_array()
+    let prefix = String::from_array(chars[:attr_colon])
+    let local_name = String::from_array(chars[attr_colon + 1:])
+    guard lookup_xml_namespace(scope, prefix) is Some(uri) else {
+      return Some(
+        "undeclared namespace prefix '\{prefix}' on attribute '\{attr}'",
+      )
+    }
+    if seen.contains((uri, local_name)) {
+      return Some(
+        "attribute '\{attr}' repeats the expanded name {\{uri}}\{local_name}",
+      )
+    }
+    seen.push((uri, local_name))
+  }
+  None
 }
 
 ///|
@@ -333,6 +422,10 @@ fn segment_matches(
 /// Collect namespace-aware `XmlElement` trees along `path` (or at `depth` when
 /// `path` is empty), preserving inherited namespace bindings from ancestors
 /// outside the collected subtree (Effect `Xml.elements` with `namespaces: "strict"`).
+/// As Effect's strict decoder, every start tag of the document must be
+/// namespace-well-formed: an undeclared prefix, a rebound `xml`/`xmlns`
+/// prefix or namespace, a prefix bound to `""` or two attributes with the
+/// same expanded name fail with a `Syntax` `XmlError`.
 pub fn Xml::elements_ns(
   path~ : ArrayView[String] = [],
   depth~ : Int32 = 1,
@@ -372,6 +465,21 @@ pub fn Xml::elements_ns(
                     None
                   }
                   let collecting = !stack.is_empty()
+                  // Every start tag is checked, as Effect's strict decoder
+                  // checks the whole document, not only collected subtrees.
+                  let checked_scope = declare_xml_namespaces(
+                    parent,
+                    attributes[:],
+                  ).unwrap_or(empty_xml_namespaces())
+                  if xml_namespace_violation(name, attributes[:], checked_scope)
+                    is Some(message) {
+                    done = true
+                    return Halt(
+                      @Concurrent.Cause::fail(
+                        XmlError(kind=Syntax, message~, line=None, column=None),
+                      ),
+                    )
+                  }
                   if use_path {
                     let next_scope = declare_xml_namespaces(
                       parent,

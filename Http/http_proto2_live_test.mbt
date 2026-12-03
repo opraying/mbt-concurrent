@@ -226,3 +226,49 @@ async fn p2h_get_raw_close(port : Int32, path : String) -> String {
   )
   @utf8.decode_lossy(@async.with_timeout(20000, () => conn.read_all()))
 }
+
+///|
+async test "proto2 live HttpClient: closing the request scope wakes a pending body read in another task" {
+  guard @Net.SocketServer::listen(host="127.0.0.1", port=0) is Success(server) else {
+    fail("listen failed")
+  }
+  let port = server.address().port
+  let server_scope = @Async.AsyncScope::new()
+  @async.with_timeout(20000, () => {
+    @async.with_task_group(tg => {
+      tg.spawn_bg(no_wait=true, () => {
+        ignore(
+          server.run(
+            async fn(sock, _scope) {
+              ignore(sock.read())
+              // a head and part of the body, then nothing more
+              ignore(
+                sock.write_string(
+                  "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc",
+                ),
+              )
+              while sock.read() is Success(Some(_)) {
+
+              }
+            },
+            server_scope,
+          ),
+        )
+      })
+      let scope = @Async.AsyncScope::new()
+      let resp = p2h_ok(
+        @Http.HttpClient::live().execute(
+          @Http.HttpClientRequest::get("http://127.0.0.1:\{port}/partial"),
+          scope~,
+        ),
+      )
+      let reader = tg.spawn(() => resp.stream().run_collect())
+      for _ in 0..<8 {
+        @async.pause()
+      }
+      ignore(scope.close_sequential(Succeeded, 5000))
+      assert_true(reader.wait() is Failure(_))
+      server.close()
+    })
+  })
+}

@@ -7,6 +7,7 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
   "opraying/concurrent/Http",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Platform",
@@ -87,6 +88,10 @@ pub fn McpError::method_not_found(String, data? : @json.Json) -> Self
 pub fn McpError::parse_error(message? : String, data? : @json.Json) -> Self
 pub fn McpError::to_json(Self) -> @json.Json
 pub impl Show for McpError
+
+pub(all) suberror McpIllegalArgumentError {
+  McpIllegalArgumentError(@Concurrent.IllegalArgumentError)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) suberror McpReverseOperationUnsupported {
@@ -373,9 +378,9 @@ pub struct McpServer {
   // private fields
 }
 pub fn McpServer::capabilities(Self, http? : Bool) -> ServerCapabilities
-pub fn McpServer::http_router(Self, @async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, session_id_generator? : () -> String, max_sessions? : Int32?) -> @Http.HttpRouter
+pub fn McpServer::http_router(Self, @async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, session_id_generator? : () -> String, max_sessions? : Int32?) -> @Http.HttpRouter raise McpIllegalArgumentError
 pub fn[E] McpServer::layer(name~ : String, version~ : String, title? : String, description? : String, website_url? : String, icons? : ArrayView[Icon], instructions? : String, protocols? : ArrayView[ProtocolVersion], log_level? : LoggingLevel) -> @Layer.Layer[E]
-pub fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, max_sessions? : Int32?) -> @Layer.Layer[E]
+pub fn McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, max_sessions? : Int32?) -> @Layer.Layer[@Concurrent.IllegalArgumentError]
 pub fn[E] McpServer::layer_stdio(@async.TaskGroup, stdio? : @Platform.Stdio) -> @Layer.Layer[E]
 pub fn McpServer::log(Self, LoggingLevel, @json.Json, logger? : String) -> Unit
 pub fn McpServer::make(name~ : String, version~ : String, title? : String, description? : String, website_url? : String, icons? : ArrayView[Icon], instructions? : String, protocols? : ArrayView[ProtocolVersion], log_level? : LoggingLevel) -> Self

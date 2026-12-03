@@ -217,3 +217,92 @@ async test "proto2 live SocketServer: closing the run scope stops the server and
     })
   })
 }
+
+///|
+/// A read that is pending when `close()` is called must end, not hang.
+/// Closing a core/async socket does not wake a pending read
+/// (docs/UPSTREAM_ISSUES.md#u1).
+async fn p2n_read_after_close(sock : @Net.Socket) -> Unit {
+  @async.with_task_group(tg => {
+    let reader = tg.spawn(() => sock.read())
+    // let the reader block in read()
+    for _ in 0..<8 {
+      @async.pause()
+    }
+    sock.close()
+    assert_true(reader.wait() is Success(None))
+    assert_true(sock.is_closed())
+    assert_true(sock.read() is Success(None))
+  })
+}
+
+///|
+async test "proto2 live Socket: close wakes a pending read on a client socket" {
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  let port = server.addr.port.to_int()
+  @async.with_timeout(20000, () => {
+    @async.with_task_group(tg => {
+      tg.spawn_bg(no_wait=true, () => {
+        defer server.close()
+        let (conn, _) = server.accept()
+        defer conn.close()
+        // never writes: the client's read can only end through close
+        while conn.read() is Some(_) {
+
+        }
+      })
+      let client = p2n_ok(@Net.Socket::connect("127.0.0.1", port))
+      p2n_read_after_close(client)
+    })
+  })
+}
+
+///|
+async test "proto2 live SocketServer: closing a served socket wakes the handler's pending read" {
+  let server = p2n_ok(@Net.SocketServer::listen(host="127.0.0.1", port=0))
+  let port = server.address().port
+  let scope = @Async.AsyncScope::new()
+  let woke : @Async.Deferred[Bool, Unit] = @Async.Deferred::new()
+  @async.with_timeout(20000, () => {
+    @async.with_task_group(tg => {
+      tg.spawn_bg(no_wait=true, () => {
+        ignore(
+          server.run(
+            async fn(sock, _scope) {
+              ignore(
+                woke.succeed(
+                  try {
+                    p2n_read_after_close(sock)
+                    true
+                  } catch {
+                    _ => false
+                  },
+                ),
+              )
+            },
+            scope,
+          ),
+        )
+      })
+      let client = p2n_ok(@Net.Socket::connect("127.0.0.1", port))
+      defer client.close()
+      assert_true(woke.wait() is ExitSuccess(true))
+      server.close()
+    })
+  })
+}
+
+///|
+async test "proto2 live DatagramSocket: close wakes a pending receive" {
+  let sock = p2n_ok(@Net.DatagramSocket::bind(host="127.0.0.1", port=0))
+  @async.with_timeout(20000, () => {
+    @async.with_task_group(tg => {
+      let receiver = tg.spawn(() => sock.receive())
+      for _ in 0..<8 {
+        @async.pause()
+      }
+      sock.close()
+      assert_true(receiver.wait() is Failure(DatagramClosedError(_)))
+    })
+  })
+}

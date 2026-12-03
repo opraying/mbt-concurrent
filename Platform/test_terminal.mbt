@@ -180,10 +180,38 @@ pub fn TestTerminal::terminal(self : TestTerminal) -> Terminal {
 }
 
 ///|
-/// Layer providing this test terminal as the `Terminal` service (Effect
-/// `TestTerminal.layer`).
-pub fn[E] TestTerminal::layer(self : TestTerminal) -> @Layer.Layer[E] {
-  self.terminal_val.layer()
+let test_terminal_tag : @Layer.ServiceTag[TestTerminal] = @Layer.ServiceTag::new(
+  "Platform.TestTerminal",
+)
+
+///|
+/// Service tag under which `TestTerminal::layer` also provides the test
+/// terminal itself, so a test can script it (`input_text`, `input_key`,
+/// `end_input`, `output`) from the built context. Effect reads it back from
+/// the `Terminal` service instead.
+pub fn TestTerminal::tag() -> @Layer.ServiceTag[TestTerminal] {
+  test_terminal_tag
+}
+
+///|
+/// Layer providing a fresh test terminal of `columns` x `rows` (default
+/// 80 x 24, `open` as in `make`) as the `Terminal` service, and as itself
+/// under `TestTerminal::tag()` (Effect `TestTerminal.layer(options)`). Each
+/// build makes a new terminal with an empty script. To provide an existing
+/// test terminal, use `test_terminal.terminal().layer()`.
+pub fn[E] TestTerminal::layer(
+  columns~ : Int32 = 80,
+  rows~ : Int32 = 24,
+  open~ : Bool = false,
+) -> @Layer.Layer[E] {
+  @Layer.Layer::from_context(fn(_input, _scope) {
+    let test_terminal = TestTerminal::make(columns~, rows~, open~)
+    Success(
+      @Layer.Context::make(Terminal::tag(), test_terminal.terminal()).add(
+        test_terminal_tag, test_terminal,
+      ),
+    )
+  })
 }
 
 ///|

@@ -542,63 +542,53 @@ async fn reject_live_upgrade(
 
 ///|
 /// A byte Socket over a connection in passthrough mode (after 101).
+/// Closing the connection does not wake a pending read
+/// (docs/UPSTREAM_ISSUES.md#u1), so reads and writes race an
+/// `@Async.CloseGate`: `close` (for example `end()` from a channel whose
+/// input finished) ends a pending read with EOF, and the connection is
+/// closed once no call is in flight.
 fn live_passthrough_socket(conn : @http.ServerConnection) -> @Net.Socket {
-  let closed : Ref[Bool] = { val: false, }
-  // Completed by `close`: closing the connection does not wake a pending
-  // read, so every read races this signal and ends with EOF once the socket
-  // is closed (for example by `end()` from a channel whose input finished).
-  // Upstream issue: docs/UPSTREAM_ISSUES.md#u1.
-  let closed_signal : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let gate = @Async.CloseGate::new(release=() => conn.close())
   let addr = conn.client_addr()
   @Net.Socket::make(
     read=() => {
-      if closed.val {
+      if gate.is_closed() {
         return Success(None)
       }
-      let got : Ref[Bytes??] = { val: None, }
-      let res = @async.handle_cancellation(() => {
-        @async.with_task_group(group => {
-          group.spawn_bg(no_wait=true, () => {
-            ignore(closed_signal.wait())
-            group.return_immediately()
-          })
-          got.val = Some(conn.read())
-          group.return_immediately()
-        })
-      }) catch {
+      let res = @async.handle_cancellation(() => gate.race(() => conn.read())) catch {
         err =>
-          return if closed.val {
+          return if gate.is_closed() {
             Success(None)
           } else {
             Failure(ReadError(@debug.to_string(err)))
           }
       }
-      match (res, got.val) {
-        (None, _) =>
-          Interrupted(UserRequested("upgraded connection read cancelled"))
-        (Some(_), Some(chunk)) => Success(chunk)
+      match res {
+        None => Interrupted(UserRequested("upgraded connection read cancelled"))
+        Some(Some(chunk)) => Success(chunk)
         // woken by close
-        (Some(_), None) => Success(None)
+        Some(None) => Success(None)
       }
     },
     write=bytes => {
-      let res = @async.handle_cancellation(() => conn.write(bytes[:])) catch {
+      if gate.is_closed() {
+        return Failure(WriteError("upgraded connection is closed"))
+      }
+      let res = @async.handle_cancellation(() => {
+        gate.race(() => conn.write(bytes[:]))
+      }) catch {
         err => return Failure(WriteError(@debug.to_string(err)))
       }
       match res {
-        Some(_) => Success(())
+        Some(Some(_)) => Success(())
+        Some(None) =>
+          Failure(WriteError("upgraded connection closed during write"))
         None =>
           Interrupted(UserRequested("upgraded connection write cancelled"))
       }
     },
-    close=() => {
-      if !closed.val {
-        closed.val = true
-        conn.close()
-        ignore(closed_signal.succeed(()))
-      }
-    },
-    is_closed=() => closed.val,
+    close=() => gate.close(),
+    is_closed=() => gate.is_closed(),
     remote_address=@Net.SocketAddress::make(
       addr.ip.to_string(),
       addr.port.to_int(),

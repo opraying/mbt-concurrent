@@ -64,5 +64,9 @@
   },
   "model": {
     "jsonSchema/User.insert": "Schema::from_json_string exports a bare string (no contentMediaType/contentSchema), and our is_int() check exports type integer without Effect's safe-integer minimum/maximum (same accepted values)"
+  },
+  "persisted_queue_sql": {
+    "mssql/effect_queue/1_create_table": "Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name",
+    "mssql/jobs_q/1_create_table": "Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name"
   }
 }

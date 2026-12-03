@@ -107,7 +107,10 @@ fn is_object_schema(schema : Json) -> Bool {
 /// (failures become invalid-input results), the handler result is encoded with
 /// `success` into `structuredContent` plus a JSON text block (a string
 /// `success` schema sends the raw string as the only text block, without
-/// `outputSchema` or `structuredContent`, as Effect 4.2.0). Handler errors map
+/// `outputSchema` or `structuredContent`, as Effect 4.2.0). A void `success`
+/// schema (`@Schema.Schema::void_()`, see `@Schema.Schema::is_void`) returns an
+/// empty `content` and no `structuredContent`; a present `null` (for example
+/// `@Schema.Schema::null()`) is sent like any other value. Handler errors map
 /// as in Effect: `McpError::InvalidParams` is invalid input,
 /// `McpError::InternalError` an execution error, `McpToolFailure` a declared
 /// failure, any other `McpError` a JSON-RPC error, and anything else the
@@ -133,16 +136,20 @@ pub fn[P, S] McpTool::make(
       "McpServer cannot register tool '\{name}': its parameters must encode to a JSON Schema with an object root (type: \"object\"), such as a struct schema",
     )
   }
+  // Effect 4.2.0 decides by the success schema, not by the encoded value:
+  // an absent (void) result has no output schema and no content.
+  let absent_result = success.is_void()
   let output = tool_json_schema(success)
   // Effect 4.2.0: a string success schema yields plain text results
-  let text_result = output is Object(o) &&
+  let text_result = !absent_result &&
+    output is Object(o) &&
     o.get("type") is Some(String("string"))
   let descriptor : Tool = {
     name,
     title,
     description,
     input_schema,
-    output_schema: if is_object_schema(output) {
+    output_schema: if !absent_result && is_object_schema(output) {
       Some(output)
     } else {
       None
@@ -181,7 +188,7 @@ pub fn[P, S] McpTool::make(
         return tool_error_result(INTERNAL_TOOL_ERROR_MESSAGE, kind="internal")
     }
     match encoded {
-      Null =>
+      _ if absent_result =>
         {
           content: [],
           structured_content: None,

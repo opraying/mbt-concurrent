@@ -40,7 +40,7 @@ async test "layers: registrations, stdio and HTTP transports from one server lay
     let app = @Layer.Layer::merge_all([
       layered_registrations(),
       @Mcp.McpServer::layer_stdio(tg, stdio~),
-      @Mcp.McpServer::layer_http(tg, path="/rpc/mcp"),
+      @Mcp.McpServer::layer_http(tg, path="/rpc/mcp").map_error(e => e.message),
     ]).provide_merge(@Mcp.McpServer::layer(name="layered", version="2.0.0"))
     let scope = @Async.AsyncScope::new()
     defer (@async.protect_from_cancel(() => {
