@@ -300,6 +300,29 @@ fn apply_checks(
       Capitalized => add_json_schema_pattern(obj, "^(?:[^a-z][\\s\\S]*)?$")
       Uncapitalized => add_json_schema_pattern(obj, "^(?:[^A-Z][\\s\\S]*)?$")
       Ascii => ()
+      NonEmptyRest => ()
+      Group(members) => {
+        // Effect's FilterGroup: `{allOf: [member fragments]}`, where a
+        // member's `type: integer` is lifted onto a number schema.
+        let fragments : Array[Json] = []
+        for part in members {
+          let fragment : Map[String, Json] = Map([])
+          apply_checks(fragment, ast, part)
+          if fragment.get("type") is Some(String("integer")) {
+            fragment.remove("type")
+            obj["type"] = Json::string("integer")
+          }
+          if !fragment.is_empty() {
+            fragments.push(Json::object(fragment))
+          }
+        }
+        if !fragments.is_empty() {
+          match obj.get("allOf") {
+            Some(Array(items)) => items.append(fragments)
+            _ => obj["allOf"] = Json::array(fragments)
+          }
+        }
+      }
     }
   }
 }
@@ -406,7 +429,7 @@ fn json_schema_view(node : Node) -> Node {
   if node.checks.is_empty() || !is_number_encoding(node) {
     return node
   }
-  if node.checks.iter().any(c => c is (Integral | Finite)) {
+  if flatten_metas(node.checks).iter().any(c => c is (Integral | Finite)) {
     { ..node, ast: ANumber, }
   } else {
     { ..node, checks: [], }
@@ -517,7 +540,11 @@ fn JsBuilder::emit_node_body(self : JsBuilder, node : Node) -> Json {
     }
     AArray(elem) => {
       obj["type"] = Json::string("array")
-      obj["items"] = self.emit_node(elem, false)
+      let items = self.emit_node(elem, false)
+      if node.checks.iter().any(c => c is NonEmptyRest) {
+        obj["prefixItems"] = Json::array([items])
+      }
+      obj["items"] = items
     }
     ATuple(elems) => {
       // Effect's form: `maxItems` bounds the tuple to its elements, so no
@@ -617,9 +644,39 @@ fn JsBuilder::emit_node_body(self : JsBuilder, node : Node) -> Json {
         None => ()
       }
   }
+  if node.content_json is Some(inner) {
+    obj["contentMediaType"] = Json::string("application/json")
+    // Effect writes the number encoding's strings in this schema's
+    // `Number` order (NaN first) inside `contentSchema`.
+    obj["contentSchema"] = content_schema_number_order(
+      self.emit_node(inner, false),
+    )
+  }
   apply_checks(obj, node.ast, node.checks)
   apply_annotations(obj, node.ann)
   Json::object(obj)
+}
+
+///|
+/// `schema` with every non-finite number `enum` written `["NaN", "Infinity",
+/// "-Infinity"]`, as Effect's `fromJsonString` exports its `contentSchema`.
+fn content_schema_number_order(schema : Json) -> Json {
+  match schema {
+    Object(m) => {
+      let out : Map[String, Json] = Map([])
+      for k, v in m {
+        out[k] = if k == "enum" &&
+          v == Json::array(["Infinity", "-Infinity", "NaN"]) {
+          Json::array(["NaN", "Infinity", "-Infinity"])
+        } else {
+          content_schema_number_order(v)
+        }
+      }
+      Json::object(out)
+    }
+    Array(items) => Json::array(items.map(content_schema_number_order))
+    other => other
+  }
 }
 
 ///|

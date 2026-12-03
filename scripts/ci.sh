@@ -21,6 +21,9 @@ echo "==> 4. package tests (debug: native + wasm + js)"
 echo "==> 4b. reference service process smoke test (native, real SIGTERM)"
 ./scripts/e2e-todo.sh
 
+echo "==> 4c. cross-runtime interop with Effect (optional: needs node and an Effect checkout)"
+./scripts/interop/run.sh
+
 echo "==> 5. package tests (release: native + wasm + js)"
 ./scripts/concurrent-build.sh test --release
 

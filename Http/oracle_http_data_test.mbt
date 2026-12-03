@@ -168,11 +168,4 @@ let oracle_http_fixture : String =
 ///|
 /// Allowlisted (intentional) differences for suite `http`.
 let oracle_http_allowlist : String =
-  #|{
-  #| "httpDate.parse/\"Sun,  06 Nov 1994 08:49:37 GMT\"": "Our HTTP-date parser tolerates repeated spaces between fields",
-  #| "headers.fromInput/[[\"ÄÖ\",\"1\"]]": "Header names are ASCII tokens; we lowercase ASCII only, Effect uses Unicode toLowerCase",
-  #| "urlParams.parse/\"%E0%A4%A=1\"": "Undecodable percent-escapes are kept verbatim; URLSearchParams substitutes U+FFFD",
-  #| "cookies.fromSetCookie/[\"m=1; Max-Age=-5\"]": "A negative Max-Age is clamped to 0 (both expire the cookie immediately)",
-  #| "cookies.fromSetCookie/[\"d=1; Domain=.Example.com; Path=/a\"]": "Cookie domains are lowercased (they are case-insensitive)",
-  #| "cookies.serialize/[\"n\",\"v\",{\"domain\":\"bad domain\"}]": "Cookie::make_cookie validates the domain; Effect accepts any string"
-  #|}
+  #|{}

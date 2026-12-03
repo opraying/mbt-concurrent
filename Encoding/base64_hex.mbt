@@ -24,11 +24,6 @@ fn strip_crlf(input : StringView) -> String {
 }
 
 ///|
-fn is_ascii_ws(ch : Char) -> Bool {
-  ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
-}
-
-///|
 fn is_std_base64_char(ch : Char) -> Bool {
   (ch >= 'A' && ch <= 'Z') ||
   (ch >= 'a' && ch <= 'z') ||
@@ -207,12 +202,16 @@ fn hex_fast_decode(input : StringView) -> Bytes? {
 }
 
 ///|
-fn utf8_decode_or_encoding_err(
-  bytes : BytesView,
-  module_name : String,
-) -> String raise EncodingError {
-  @utf8.decode(bytes) catch {
-    _ => raise EncodingError::decode(module_name~, "Invalid UTF-8 sequence")
+/// UTF-8 text of `bytes` as Effect's `TextDecoder("utf-8", { ignoreBOM: true })`:
+/// a leading BOM is kept and each malformed sequence becomes U+FFFD.
+fn utf8_decode_replacing(bytes : BytesView) -> String {
+  if bytes.length() >= 3 &&
+    bytes[0] == b'\xEF' &&
+    bytes[1] == b'\xBB' &&
+    bytes[2] == b'\xBF' {
+    "\u{FEFF}" + @utf8.decode_lossy(bytes[3:])
+  } else {
+    @utf8.decode_lossy(bytes)
   }
 }
 
@@ -287,87 +286,41 @@ pub fn Base64::decode(input : StringView) -> Bytes raise EncodingError {
 }
 
 ///|
-/// Decode a Base64 string leniently: accepts standard or URL-safe alphabets,
-/// optional padding, and embedded ASCII whitespace. Unused low bits of the
-/// last character are ignored, as in `Base64::decode`.
+/// Decode a Base64 string leniently, as Effect's `Base64.decodeLenient`: an
+/// input containing `-` or `_` is decoded as URL-safe Base64
+/// (`Base64Url::decode`); otherwise CR/LF are removed, missing `=` padding is
+/// added and the result is decoded as standard Base64 (`Base64::decode`).
+/// Each input uses a single alphabet; whitespace other than CR/LF is rejected.
 pub fn Base64::decode_lenient(input : StringView) -> Bytes raise EncodingError {
-  let buf = StringBuilder()
-  let mut count = 0
-  let mut pad_count = 0
-  let mut idx = 0
+  if input.contains_char('-') || input.contains_char('_') {
+    return Base64Url::decode(input) catch {
+      EncodingError(kind~, message~, offset~, ..) =>
+        raise EncodingError(kind~, module_name="Base64", message~, offset~)
+    }
+  }
+  let stripped = StringBuilder()
   for ch in input {
-    if is_ascii_ws(ch) {
-      idx += 1
-      continue
+    if ch != '\r' && ch != '\n' {
+      stripped.write_char(ch)
     }
-    if ch == '=' {
-      pad_count += 1
-      if pad_count > 2 {
-        raise EncodingError::decode(
-          module_name="Base64",
-          "Too many '=' padding characters",
-          offset=idx,
-        )
-      }
-    } else {
-      if pad_count > 0 {
-        raise EncodingError::decode(
-          module_name="Base64",
-          "Unexpected character after '=' padding",
-          offset=idx,
-        )
-      }
-      if ch == '-' {
-        buf.write_char('+')
-        count += 1
-      } else if ch == '_' {
-        buf.write_char('/')
-        count += 1
-      } else if is_std_base64_char(ch) {
-        buf.write_char(ch)
-        count += 1
-      } else {
-        raise EncodingError::decode(
-          module_name="Base64",
-          "Invalid character '\{ch}'",
-          offset=idx,
-        )
-      }
-    }
-    idx += 1
   }
-  if pad_count > 0 && (count + pad_count) % 4 != 0 {
-    raise EncodingError::decode(
-      module_name="Base64",
-      "Padded length must be a multiple of 4, but is \{count + pad_count}",
-      offset=idx,
-    )
+  let s = stripped.to_string()
+  let rem = s.length() % 4
+  let padded = if rem < 2 || s.has_suffix("=") {
+    s
+  } else if rem == 2 {
+    s + "=="
+  } else {
+    s + "="
   }
-  let rem = count % 4
-  if rem == 1 {
-    raise EncodingError::decode(
-      module_name="Base64",
-      "Unpadded length cannot be 1 more than a multiple of 4",
-      offset=idx,
-    )
-  }
-  if rem == 2 {
-    buf.write_string("==")
-  } else if rem == 3 {
-    buf.write_char('=')
-  }
-  let normalized = base64_clear_trailing_bits(buf.to_string())
-  @base64.decode(normalized) catch {
-    _ =>
-      raise EncodingError::decode(module_name="Base64", "Invalid Base64 input")
-  }
+  Base64::decode(padded)
 }
 
 ///|
-/// Decode a standard padded RFC 4648 Base64 string into UTF-8 text.
+/// Decode a standard padded RFC 4648 Base64 string into UTF-8 text. Invalid
+/// UTF-8 becomes U+FFFD and a leading BOM is kept (Effect's `decodeString`).
 pub fn Base64::decode_string(input : StringView) -> String raise EncodingError {
-  let bytes = Base64::decode(input)
-  utf8_decode_or_encoding_err(bytes, "Base64")
+  utf8_decode_replacing(Base64::decode(input))
 }
 
 ///|
@@ -512,11 +465,11 @@ pub fn Base64Url::decode(input : StringView) -> Bytes raise EncodingError {
 
 ///|
 /// Decode a padded or unpadded URL-safe Base64 string into UTF-8 text.
+/// Invalid UTF-8 becomes U+FFFD and a leading BOM is kept.
 pub fn Base64Url::decode_string(
   input : StringView,
 ) -> String raise EncodingError {
-  let bytes = Base64Url::decode(input)
-  utf8_decode_or_encoding_err(bytes, "Base64Url")
+  utf8_decode_replacing(Base64Url::decode(input))
 }
 
 ///|
@@ -566,10 +519,10 @@ pub fn Hex::decode(input : StringView) -> Bytes raise EncodingError {
 }
 
 ///|
-/// Decode a hexadecimal string into UTF-8 text.
+/// Decode a hexadecimal string into UTF-8 text. Invalid UTF-8 becomes U+FFFD
+/// and a leading BOM is kept (Effect's `Hex.decodeString`).
 pub fn Hex::decode_string(input : StringView) -> String raise EncodingError {
-  let bytes = Hex::decode(input)
-  utf8_decode_or_encoding_err(bytes, "Hex")
+  utf8_decode_replacing(Hex::decode(input))
 }
 
 ///|

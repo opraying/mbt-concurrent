@@ -45,7 +45,9 @@ pub(all) suberror GraphError {
   InvalidWeight
   /// The operation requires an acyclic graph.
   Cyclic
-  /// Two graphs of different kinds (directed vs undirected) were combined.
+  /// Two graphs of different kinds (directed vs undirected) were combined, or the
+  /// operation does not support this graph's kind (e.g. a minimum spanning forest of a
+  /// directed graph, or a maximum flow on an undirected one).
   KindMismatch
 }
 
@@ -1720,12 +1722,16 @@ pub fn[N : Eq + Hash, E] Graph::complement(
 ///|
 /// Return a minimum spanning forest computed with Kruskal's algorithm: all nodes, plus the
 /// cheapest edges (by `cost`, ties broken by insertion order) joining each connected component
-/// without cycles. Edge direction is ignored and edges of infinite cost are never selected.
-/// Raises `InvalidWeight` when a cost is `NaN` or negative infinity.
+/// without cycles. Edges of infinite cost are never selected. Like Effect, the graph must be
+/// undirected: a directed graph raises `KindMismatch`. Raises `InvalidWeight` when a cost
+/// is `NaN` or negative infinity.
 pub fn[N : Eq + Hash, E] Graph::minimum_spanning_forest(
   self : Graph[N, E],
   cost : (E) -> Double,
 ) -> Graph[N, E] raise GraphError {
+  if self.is_directed {
+    raise KindMismatch
+  }
   let index = self.index_map()
   let weighted : Array[(Double, Int32)] = []
   for i in 0..<self.edge_list.length() {

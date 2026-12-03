@@ -36,8 +36,9 @@ pub fn OtlpAttributeValue::to_json(self : OtlpAttributeValue) -> @json.Json {
       @json.Json::object(Map([("stringValue", @json.Json::string(s))]))
     BoolValue(b) =>
       @json.Json::object(Map([("boolValue", @json.Json::boolean(b))]))
-    IntValue(n) =>
-      @json.Json::object(Map([("intValue", @json.Json::string(n.to_string()))]))
+    // Like Effect for a JS number: a safe integer is a JSON number, a larger
+    // one a decimal string (exact beyond 2^53).
+    IntValue(n) => @json.Json::object(Map([("intValue", otlp_count_json(n))]))
     DoubleValue(d) =>
       @json.Json::object(Map([("doubleValue", otlp_double_json(d))]))
     ArrayValue(items) => {

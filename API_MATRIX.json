@@ -132,6 +132,7 @@
    "@Schema.Schema::enum_of",
    "@Schema.Schema::expected",
    "@Schema.Schema::extend_to",
+   "@Schema.Schema::finite_from_string",
    "@Schema.Schema::flip",
    "@Schema.Schema::format_value",
    "@Schema.Schema::from_brand",
@@ -4575,7 +4576,8 @@
    "@Concurrent.Duration::from_nanos",
    "@Concurrent.Duration::from_parts",
    "@Concurrent.Duration::parse",
-   "@Concurrent.Duration::scale"
+   "@Concurrent.Duration::scale",
+   "@Concurrent.Duration::to_millis_f64"
   ],
   "count": {
    "same": 49,
@@ -8155,6 +8157,7 @@
    "@Schema.Schema::expected",
    "@Schema.Schema::extend_to",
    "@Schema.Schema::filter",
+   "@Schema.Schema::finite_from_string",
    "@Schema.Schema::flip",
    "@Schema.Schema::format_value",
    "@Schema.Schema::from_brand",
@@ -8740,7 +8743,8 @@
   ],
   "oursOnly": [
    "@Observe.LogLevel::as_str",
-   "@Observe.LogLevel::from_string"
+   "@Observe.LogLevel::from_string",
+   "@Observe.LogLevel::from_string_lenient"
   ],
   "count": {
    "same": 7
@@ -13274,6 +13278,7 @@
    "@Schema.Schema::enum_of",
    "@Schema.Schema::expected",
    "@Schema.Schema::filter",
+   "@Schema.Schema::finite_from_string",
    "@Schema.Schema::format_value",
    "@Schema.Schema::from_json_schema_document",
    "@Schema.Schema::from_json_traits",
@@ -13714,6 +13719,7 @@
    "@Schema.Schema::expected",
    "@Schema.Schema::extend_to",
    "@Schema.Schema::filter",
+   "@Schema.Schema::finite_from_string",
    "@Schema.Schema::flip",
    "@Schema.Schema::format_value",
    "@Schema.Schema::from_brand",
@@ -14136,6 +14142,7 @@
    "@Schema.Schema::expected",
    "@Schema.Schema::extend_to",
    "@Schema.Schema::filter",
+   "@Schema.Schema::finite_from_string",
    "@Schema.Schema::flip",
    "@Schema.Schema::format_value",
    "@Schema.Schema::from_brand",
@@ -14599,6 +14606,7 @@
    "@Schema.Schema::expected",
    "@Schema.Schema::extend_to",
    "@Schema.Schema::filter",
+   "@Schema.Schema::finite_from_string",
    "@Schema.Schema::flip",
    "@Schema.Schema::format_value",
    "@Schema.Schema::from_brand",
@@ -28620,6 +28628,7 @@
    "@Rpc.RpcClient::close",
    "@Rpc.RpcClient::is_closed",
    "@Rpc.RpcClient::layer",
+   "@Rpc.RpcClient::make_protocol_websocket",
    "@Rpc.RpcClient::ping",
    "@Rpc.RpcClient::tag",
    "@Rpc.RpcClient::with_middleware",
@@ -28948,7 +28957,9 @@
    },
    {
     "effect": "makeProtocolWebsocket",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Rpc.RpcServer::make_protocol_websocket",
+    "sig": "fn RpcServer::make_protocol_websocket(path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?) -> (RpcServerProtocol, @Http.HttpRouter)"
    },
    {
     "effect": "layerProtocolWebsocket",
@@ -29012,8 +29023,8 @@
    "@Rpc.RpcServer::write"
   ],
   "count": {
-   "same": 12,
-   "n/a": 6
+   "same": 13,
+   "n/a": 5
   }
  },
  {

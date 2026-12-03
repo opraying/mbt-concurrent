@@ -79,6 +79,45 @@ fn metric_series_key(
 }
 
 ///|
+/// The OTLP unit of a series, from its `unit` (else `time_unit`) label, with
+/// Effect's UCUM short forms; `""` without one (Effect `toUcumUnit`).
+fn otlp_metric_unit(labels : Array[(String, String)]) -> String {
+  let mut unit : String? = None
+  let mut time_unit : String? = None
+  for pair in labels {
+    if pair.0 == "unit" && unit is None {
+      unit = Some(pair.1)
+    } else if pair.0 == "time_unit" && time_unit is None {
+      time_unit = Some(pair.1)
+    }
+  }
+  let raw = match unit {
+    Some(u) => u
+    None => time_unit.unwrap_or("")
+  }
+  match raw {
+    "nanoseconds" => "ns"
+    "microseconds" => "us"
+    "milliseconds" => "ms"
+    "seconds" => "s"
+    "bytes" => "By"
+    other => other
+  }
+}
+
+///|
+/// An integer count as Effect writes it: a JSON number when it is a safe
+/// integer, else a decimal string (Effect `bigintToInt64`).
+fn otlp_count_json(n : Int64) -> @json.Json {
+  let max_safe = 9007199254740991L
+  if n <= max_safe && n >= -max_safe {
+    @json.Json::number(n.to_double())
+  } else {
+    @json.Json::string(n.to_string())
+  }
+}
+
+///|
 fn build_otlp_metrics_snapshot(
   registry : @Observe.MetricRegistry,
   resource : OtlpResource,
@@ -109,6 +148,38 @@ fn build_otlp_metrics_snapshot(
   let next_histograms : Map[String, PrevHistogramState] = Map([])
   let next_frequencies : Map[String, Map[String, Int64]] = Map([])
   let metrics_json : Array[@json.Json] = []
+  // Like Effect, series of one metric name share a single metric entry.
+  let points_by_name : Map[String, Array[@json.Json]] = Map([])
+  let add_metric = fn(
+    name : String,
+    description : String,
+    labels : Array[(String, String)],
+    kind : String,
+    kind_fields : Array[(String, @json.Json)],
+    points : Array[@json.Json],
+  ) {
+    match points_by_name.get(name) {
+      Some(existing) => existing.append(points)
+      None => {
+        points_by_name[name] = points
+        let kind_obj : Map[String, @json.Json] = Map([])
+        for field in kind_fields {
+          kind_obj[field.0] = field.1
+        }
+        kind_obj["dataPoints"] = @json.Json::array(points)
+        let metric : Map[String, @json.Json] = Map([
+          ("name", @json.Json::string(name)),
+        ])
+        // Effect omits an absent description (`undefined`).
+        if description != "" {
+          metric["description"] = @json.Json::string(description)
+        }
+        metric["unit"] = @json.Json::string(otlp_metric_unit(labels))
+        metric[kind] = @json.Json::object(kind_obj)
+        metrics_json.push(@json.Json::object(metric))
+      }
+    }
+  }
   for snap in registry.snapshot() {
     match snap {
       CounterSnapshot(name~, description~, labels~, value~) => {
@@ -134,75 +205,38 @@ fn build_otlp_metrics_snapshot(
         } else {
           value
         }
-        metrics_json.push(
-          @json.Json::object(
-            Map([
-              ("name", @json.Json::string(name)),
-              ("description", @json.Json::string(description)),
-              (
-                "sum",
-                @json.Json::object(
-                  Map([
-                    ("isMonotonic", @json.Json::boolean(monotonic)),
-                    ("aggregationTemporality", @json.Json::number(temp_code)),
-                    (
-                      "dataPoints",
-                      @json.Json::array([
-                        @json.Json::object(
-                          Map([
-                            (
-                              "attributes",
-                              string_entries_to_otlp_json_array(labels[:]),
-                            ),
-                            (
-                              "startTimeUnixNano",
-                              @json.Json::string(interval_start_str),
-                            ),
-                            ("timeUnixNano", @json.Json::string(now_str)),
-                            ("asDouble", otlp_double_json(report_val)),
-                          ]),
-                        ),
-                      ]),
-                    ),
-                  ]),
-                ),
-              ),
-            ]),
-          ),
+        add_metric(
+          name,
+          description,
+          labels,
+          "sum",
+          [
+            ("aggregationTemporality", @json.Json::number(temp_code)),
+            ("isMonotonic", @json.Json::boolean(monotonic)),
+          ],
+          [
+            @json.Json::object(
+              Map([
+                ("attributes", string_entries_to_otlp_json_array(labels[:])),
+                ("startTimeUnixNano", @json.Json::string(interval_start_str)),
+                ("timeUnixNano", @json.Json::string(now_str)),
+                ("asDouble", otlp_double_json(report_val)),
+              ]),
+            ),
+          ],
         )
       }
       GaugeSnapshot(name~, description~, labels~, value~) =>
-        metrics_json.push(
+        add_metric(name, description, labels, "gauge", [], [
           @json.Json::object(
             Map([
-              ("name", @json.Json::string(name)),
-              ("description", @json.Json::string(description)),
-              (
-                "gauge",
-                @json.Json::object(
-                  Map([
-                    (
-                      "dataPoints",
-                      @json.Json::array([
-                        @json.Json::object(
-                          Map([
-                            (
-                              "attributes",
-                              string_entries_to_otlp_json_array(labels[:]),
-                            ),
-                            ("startTimeUnixNano", @json.Json::string(start_str)),
-                            ("timeUnixNano", @json.Json::string(now_str)),
-                            ("asDouble", otlp_double_json(value)),
-                          ]),
-                        ),
-                      ]),
-                    ),
-                  ]),
-                ),
-              ),
+              ("attributes", string_entries_to_otlp_json_array(labels[:])),
+              ("startTimeUnixNano", @json.Json::string(start_str)),
+              ("timeUnixNano", @json.Json::string(now_str)),
+              ("asDouble", otlp_double_json(value)),
             ]),
           ),
-        )
+        ])
       HistogramSnapshot(
         name~,
         description~,
@@ -274,41 +308,31 @@ fn build_otlp_metrics_snapshot(
         }
         let bucket_counts_json : Array[@json.Json] = []
         for bc in report_buckets {
-          bucket_counts_json.push(@json.Json::string(bc.to_string()))
+          bucket_counts_json.push(otlp_count_json(bc))
         }
+        // Effect's key order: count, [min, max], sum, bucketCounts, explicitBounds.
         let dp : Map[String, @json.Json] = Map([
           ("attributes", string_entries_to_otlp_json_array(labels[:])),
           ("startTimeUnixNano", @json.Json::string(interval_start_str)),
           ("timeUnixNano", @json.Json::string(now_str)),
-          ("count", @json.Json::string(report_count.to_string())),
-          ("sum", otlp_double_json(report_sum)),
-          ("explicitBounds", @json.Json::array(explicit_bounds)),
-          ("bucketCounts", @json.Json::array(bucket_counts_json)),
+          ("count", otlp_count_json(report_count)),
         ])
         if report_extrema {
-          if min is Some(mn) {
-            dp["min"] = otlp_double_json(mn)
-          }
-          if max is Some(mx) {
-            dp["max"] = otlp_double_json(mx)
-          }
+          // An empty Effect histogram reports min = Number.MAX_VALUE and
+          // max = -Number.MAX_VALUE.
+          dp["min"] = otlp_double_json(min.unwrap_or(1.7976931348623157e308))
+          dp["max"] = otlp_double_json(max.unwrap_or(-1.7976931348623157e308))
         }
-        metrics_json.push(
-          @json.Json::object(
-            Map([
-              ("name", @json.Json::string(name)),
-              ("description", @json.Json::string(description)),
-              (
-                "histogram",
-                @json.Json::object(
-                  Map([
-                    ("aggregationTemporality", @json.Json::number(temp_code)),
-                    ("dataPoints", @json.Json::array([@json.Json::object(dp)])),
-                  ]),
-                ),
-              ),
-            ]),
-          ),
+        dp["sum"] = otlp_double_json(report_sum)
+        dp["bucketCounts"] = @json.Json::array(bucket_counts_json)
+        dp["explicitBounds"] = @json.Json::array(explicit_bounds)
+        add_metric(
+          name,
+          description,
+          labels,
+          "histogram",
+          [("aggregationTemporality", @json.Json::number(temp_code))],
+          [@json.Json::object(dp)],
         )
       }
       SummarySnapshot(
@@ -321,8 +345,9 @@ fn build_otlp_metrics_snapshot(
         ..
       ) => {
         let q_json : Array[@json.Json] = []
+        // Effect drops quantiles without a value from quantileValues.
         for pair in quantiles {
-          let (q, v) = pair
+          guard pair is (q, Some(v)) else { continue }
           q_json.push(
             @json.Json::object(
               Map([
@@ -332,39 +357,18 @@ fn build_otlp_metrics_snapshot(
             ),
           )
         }
-        metrics_json.push(
+        add_metric(name, description, labels, "summary", [], [
           @json.Json::object(
             Map([
-              ("name", @json.Json::string(name)),
-              ("description", @json.Json::string(description)),
-              (
-                "summary",
-                @json.Json::object(
-                  Map([
-                    (
-                      "dataPoints",
-                      @json.Json::array([
-                        @json.Json::object(
-                          Map([
-                            (
-                              "attributes",
-                              string_entries_to_otlp_json_array(labels[:]),
-                            ),
-                            ("startTimeUnixNano", @json.Json::string(start_str)),
-                            ("timeUnixNano", @json.Json::string(now_str)),
-                            ("count", @json.Json::string(count.to_string())),
-                            ("sum", otlp_double_json(sum)),
-                            ("quantileValues", @json.Json::array(q_json)),
-                          ]),
-                        ),
-                      ]),
-                    ),
-                  ]),
-                ),
-              ),
+              ("attributes", string_entries_to_otlp_json_array(labels[:])),
+              ("startTimeUnixNano", @json.Json::string(start_str)),
+              ("timeUnixNano", @json.Json::string(now_str)),
+              ("count", otlp_count_json(count)),
+              ("sum", otlp_double_json(sum)),
+              ("quantileValues", @json.Json::array(q_json)),
             ]),
           ),
-        )
+        ])
       }
       FrequencySnapshot(name~, description~, labels~, counts~, ..) => {
         let key = metric_series_key(name, labels[:])
@@ -397,7 +401,7 @@ fn build_otlp_metrics_snapshot(
                 ("attributes", string_entries_to_otlp_json_array(attrs[:])),
                 ("startTimeUnixNano", @json.Json::string(interval_start_str)),
                 ("timeUnixNano", @json.Json::string(now_str)),
-                ("asInt", @json.Json::string(report_c.to_string())),
+                ("asInt", otlp_count_json(report_c)),
               ]),
             ),
           )
@@ -405,23 +409,16 @@ fn build_otlp_metrics_snapshot(
         if is_delta {
           next_frequencies[key] = current_occ
         }
-        metrics_json.push(
-          @json.Json::object(
-            Map([
-              ("name", @json.Json::string(name)),
-              ("description", @json.Json::string(description)),
-              (
-                "sum",
-                @json.Json::object(
-                  Map([
-                    ("isMonotonic", @json.Json::boolean(true)),
-                    ("aggregationTemporality", @json.Json::number(temp_code)),
-                    ("dataPoints", @json.Json::array(dps)),
-                  ]),
-                ),
-              ),
-            ]),
-          ),
+        add_metric(
+          name,
+          description,
+          labels,
+          "sum",
+          [
+            ("aggregationTemporality", @json.Json::number(temp_code)),
+            ("isMonotonic", @json.Json::boolean(true)),
+          ],
+          dps,
         )
       }
     }
@@ -439,16 +436,11 @@ fn build_otlp_metrics_snapshot(
                 @json.Json::array([
                   @json.Json::object(
                     Map([
+                      // Effect's metrics scope is the service name only.
                       (
                         "scope",
                         @json.Json::object(
-                          Map([
-                            ("name", @json.Json::string(scope_name)),
-                            (
-                              "version",
-                              @json.Json::string(@Concurrent.version()),
-                            ),
-                          ]),
+                          Map([("name", @json.Json::string(scope_name))]),
                         ),
                       ),
                       ("metrics", @json.Json::array(metrics_json)),

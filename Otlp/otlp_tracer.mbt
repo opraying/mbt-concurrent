@@ -31,6 +31,55 @@ fn otlp_span_kind_code(kind : @Observe.SpanKind) -> Int32 {
 }
 
 ///|
+/// The instrumentation scope of exported spans and logs. Effect writes
+/// `{"name":"effect","version":"4.2.0"}`; this library names itself.
+fn otlp_instrumentation_scope() -> @json.Json {
+  @json.Json::object(
+    Map([
+      ("name", @json.Json::string("opraying/concurrent")),
+      ("version", @json.Json::string(@Concurrent.version())),
+    ]),
+  )
+}
+
+///|
+/// The `exception.*` attributes Effect derives from a failure's first pretty
+/// error: an `Error` named "Error" whose stack starts with `Error: <message>`.
+fn otlp_exception_attributes(message : String) -> Array[(String, String)] {
+  [
+    ("exception.type", "Error"),
+    ("exception.message", message),
+    ("exception.stacktrace", "Error: \{message}"),
+  ]
+}
+
+///|
+/// The span event Effect records for a failure (note its key order).
+fn otlp_exception_event(
+  end_ns : Int64,
+  message : String,
+  stack : String,
+) -> @json.Json {
+  @json.Json::object(
+    Map([
+      ("name", @json.Json::string("exception")),
+      ("timeUnixNano", @json.Json::string(end_ns.to_string())),
+      ("droppedAttributesCount", @json.Json::number(0.0)),
+      (
+        "attributes",
+        string_entries_to_otlp_json_array(
+          [
+            ("exception.type", "Error"),
+            ("exception.message", message),
+            ("exception.stacktrace", stack),
+          ][:],
+        ),
+      ),
+    ]),
+  )
+}
+
+///|
 fn span_snapshot_to_otlp_json(snap : @Observe.SpanSnapshot) -> @json.Json {
   let start_ns = snap.start_ms * 1_000_000L
   let end_ns = match snap.end_ms {
@@ -70,46 +119,19 @@ fn span_snapshot_to_otlp_json(snap : @Observe.SpanSnapshot) -> @json.Json {
       Map([("code", @json.Json::number(0.0))])
     }
     Some(Failed(msg)) => {
-      events_json.push(
-        @json.Json::object(
-          Map([
-            ("name", @json.Json::string("exception")),
-            ("timeUnixNano", @json.Json::string(end_ns.to_string())),
-            (
-              "attributes",
-              string_entries_to_otlp_json_array(
-                [("exception.type", "Failure"), ("exception.message", msg)][:],
-              ),
-            ),
-            ("droppedAttributesCount", @json.Json::number(0.0)),
-          ]),
-        ),
-      )
+      events_json.push(otlp_exception_event(end_ns, msg, "Error: \{msg}"))
       Map([
         ("code", @json.Json::number(2.0)),
         ("message", @json.Json::string(msg)),
       ])
     }
     Some(Defected(defect)) => {
-      events_json.push(
-        @json.Json::object(
-          Map([
-            ("name", @json.Json::string("exception")),
-            ("timeUnixNano", @json.Json::string(end_ns.to_string())),
-            (
-              "attributes",
-              string_entries_to_otlp_json_array(
-                [
-                  ("exception.type", "Defect"),
-                  ("exception.message", defect.message),
-                  ("exception.stacktrace", defect.location),
-                ][:],
-              ),
-            ),
-            ("droppedAttributesCount", @json.Json::number(0.0)),
-          ]),
-        ),
-      )
+      let stack = if defect.location.is_empty() {
+        "Error: \{defect.message}"
+      } else {
+        "Error: \{defect.message}\n    at \{defect.location}"
+      }
+      events_json.push(otlp_exception_event(end_ns, defect.message, stack))
       Map([
         ("code", @json.Json::number(2.0)),
         ("message", @json.Json::string(defect.message)),
@@ -130,23 +152,29 @@ fn span_snapshot_to_otlp_json(snap : @Observe.SpanSnapshot) -> @json.Json {
       ),
     )
   }
+  // Effect's key order; `parentSpanId` is left out of root spans.
   let obj : Map[String, @json.Json] = Map([
     ("traceId", @json.Json::string(otlp_pad_hex(snap.trace_id, 32))),
     ("spanId", @json.Json::string(snap.span_id)),
-    ("name", @json.Json::string(snap.name)),
-    ("kind", @json.Json::number(otlp_span_kind_code(snap.kind).to_double())),
-    ("startTimeUnixNano", @json.Json::string(start_ns.to_string())),
-    ("endTimeUnixNano", @json.Json::string(end_ns.to_string())),
-    ("attributes", @json.Json::array(attrs_json)),
-    ("droppedAttributesCount", @json.Json::number(0.0)),
-    ("events", @json.Json::array(events_json)),
-    ("droppedEventsCount", @json.Json::number(0.0)),
-    ("status", @json.Json::object(status_obj)),
-    ("links", @json.Json::array(links_json)),
-    ("droppedLinksCount", @json.Json::number(0.0)),
   ])
   if snap.parent_span_id is Some(pid) && !pid.is_empty() {
     obj["parentSpanId"] = @json.Json::string(pid)
+  }
+  for
+    field in [
+      ("name", @json.Json::string(snap.name)),
+      ("kind", @json.Json::number(otlp_span_kind_code(snap.kind).to_double())),
+      ("startTimeUnixNano", @json.Json::string(start_ns.to_string())),
+      ("endTimeUnixNano", @json.Json::string(end_ns.to_string())),
+      ("attributes", @json.Json::array(attrs_json)),
+      ("droppedAttributesCount", @json.Json::number(0.0)),
+      ("events", @json.Json::array(events_json)),
+      ("droppedEventsCount", @json.Json::number(0.0)),
+      ("status", @json.Json::object(status_obj)),
+      ("links", @json.Json::array(links_json)),
+      ("droppedLinksCount", @json.Json::number(0.0)),
+    ] {
+    obj[field.0] = field.1
   }
   @json.Json::object(obj)
 }
@@ -160,12 +188,7 @@ fn build_otlp_traces_payload(
   for snap in spans {
     spans_json.push(span_snapshot_to_otlp_json(snap))
   }
-  let scope_obj = @json.Json::object(
-    Map([
-      ("name", @json.Json::string("opraying/concurrent")),
-      ("version", @json.Json::string(@Concurrent.version())),
-    ]),
-  )
+  let scope_obj = otlp_instrumentation_scope()
   @json.Json::object(
     Map([
       (

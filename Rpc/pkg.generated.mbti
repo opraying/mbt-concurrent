@@ -77,6 +77,7 @@ pub(all) enum FromClient {
   ClientEnd(request_id~ : RequestId)
   Eof
   Ping
+  Unexpected(@json.Json)
 }
 pub fn FromClient::from_json(@json.Json) -> Result[Self, String]
 pub fn FromClient::output(Self, &Logger) -> Unit
@@ -311,6 +312,7 @@ pub fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares?
 pub fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)
 pub fn RpcClient::make_protocol_http(url~ : String, http_client~ : @Http.HttpClient, serialization? : RpcSerialization, batch_window_ms? : Int32, batch_max_size? : Int32) -> RpcClientProtocol
 pub fn RpcClient::make_protocol_socket(socket~ : @Net.Socket, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, supports_span_propagation? : Bool) -> RpcClientProtocol
+pub fn RpcClient::make_protocol_websocket(conn~ : @Net.WebSocketConn, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, supports_span_propagation? : Bool) -> RpcClientProtocol
 pub async fn RpcClient::ping(Self) -> @Concurrent.Outcome[Unit, RpcClientError] noraise
 pub fn RpcClient::tag() -> @Layer.ServiceTag[Self]
 pub fn RpcClient::with_headers(Self, @Http.Headers) -> Self
@@ -538,6 +540,7 @@ pub fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ :
 pub fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)
 pub fn RpcServer::make_protocol_socket_server(socket_server~ : @Net.SocketServer, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?) -> RpcServerProtocol
 pub fn RpcServer::make_protocol_stdio(stdio~ : @Platform.Stdio, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool) -> RpcServerProtocol
+pub fn RpcServer::make_protocol_websocket(path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?) -> (RpcServerProtocol, @Http.HttpRouter)
 pub fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])
 pub fn RpcServer::tag() -> @Layer.ServiceTag[Self]
 #alias(to_http_effect)

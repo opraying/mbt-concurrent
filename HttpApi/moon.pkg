@@ -19,6 +19,11 @@ import {
   "opraying/concurrent/Stream",
 }
 
+import {
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/State",
+} for "test"
+
 supported_targets = "native+wasm+js"
 
 options(
@@ -26,5 +31,6 @@ options(
   targets: {
     "http_api_live_test.mbt": [ "native" ],
     "http_api_body_limit_live_test.mbt": [ "native" ],
+    "http_api_interop_live_test.mbt": [ "native" ],
   },
 )

@@ -58,14 +58,16 @@ test "Duration::sub and abs_diff never overflow with negative operands" {
     @Concurrent.Duration::Finite(i64_max).sub(@Concurrent.Duration::Finite(-1L)),
     @Concurrent.Duration::infinity(),
   )
-  // Documented clamp: a negative difference is zero.
-  assert_eq(
-    neg_inf.sub(@Concurrent.Duration::seconds(1L)),
-    @Concurrent.Duration::zero(),
-  )
+  // Signed like Effect: -Infinity stays -Infinity and differences can be negative.
+  assert_eq(neg_inf.sub(@Concurrent.Duration::seconds(1L)), neg_inf)
   assert_eq(
     @Concurrent.Duration::seconds(1L).sub(@Concurrent.Duration::seconds(3L)),
-    @Concurrent.Duration::zero(),
+    @Concurrent.Duration::seconds(2L).negate(),
+  )
+  // A negative result past the Int64 range saturates to -Infinity.
+  assert_eq(
+    @Concurrent.Duration::Finite(-i64_max).sub(@Concurrent.Duration::Finite(5L)),
+    neg_inf,
   )
   assert_eq(
     @Concurrent.Duration::seconds(1L).sub(
@@ -122,9 +124,11 @@ test "Duration::times/scale/divided_by keep the sign of negative durations" {
   assert_eq(neg_inf.divided_by(4.0), Some(neg_inf))
   assert_eq(neg_inf.divided_by(1.0 / 0.0), None)
   assert_eq(neg_1s.divided_by(0.0), None)
-  // Non-positive factors still yield zero (documented).
+  // A zero factor yields zero; a negative factor flips the sign like Effect.
   assert_eq(neg_1s.times(0L), @Concurrent.Duration::zero())
-  assert_eq(neg_1s.scale(-2.0), @Concurrent.Duration::zero())
+  assert_eq(neg_1s.scale(-2.0), @Concurrent.Duration::seconds(2L))
+  assert_eq(neg_1s.times(-3L), @Concurrent.Duration::seconds(3L))
+  assert_eq(neg_inf.times(-1L), @Concurrent.Duration::infinity())
 }
 
 ///|

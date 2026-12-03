@@ -1,38 +1,167 @@
 /// - **Overlay**: builder-values — built-in codecs and transformations (numbers/booleans from strings, durations, byte sizes, semver, redacted, binary encodings, JSON strings).
 
 ///|
-/// Decode a finite `Double` from its decimal string representation (Effect `Schema.NumberFromString`
-/// / `Schema.FiniteFromString`).
-#alias(finite_from_string)
+/// Schema for a `Double` encoded as a string (Effect `Schema.NumberFromString`).
+/// Decoding is JavaScript's `Number(s)`: surrounding whitespace is ignored, `""`
+/// is `0`, `0x`/`0o`/`0b` integers and `Infinity` are accepted and any other
+/// text decodes to `NaN` (add `is_finite()` to reject those). Encoding is
+/// `String(n)`, with `-0` written as `"-0"`.
 pub fn Schema::number_from_string() -> Schema[Double] {
-  let base = Schema::string().check(is_string_finite())
-  let s = base.transform_or_fail(
-    decode=text => {
-      match parse_finite(text) {
-        Some(d) => d
-        None =>
-          raise SchemaError(
-            InvalidType(
-              expected="a string representing a finite number",
-              actual=Some(Json::string(text)),
-            ),
-          )
-      }
-    },
-    encode=d => {
-      if is_finite_double(d) {
-        d.to_string()
-      } else {
-        raise SchemaError(
-          InvalidType(
-            expected="a finite number",
-            actual=Some(double_to_json(d)),
-          ),
-        )
-      }
-    },
-  )
+  let s = Schema::string()
+    .annotate(expected="a string that will be decoded as a number")
+    .transform(decode=js_number_from_string, encode=js_number_to_string)
   s.with_arbitrary((rng, size) => gen_double({ rng, size, hints: [], }))
+}
+
+///|
+/// Schema for a finite `Double` encoded as a string (Effect
+/// `Schema.FiniteFromString`): `Schema::number_from_string` with `is_finite`,
+/// so text that decodes to `NaN` or `±Infinity` is rejected.
+pub fn Schema::finite_from_string() -> Schema[Double] {
+  Schema::number_from_string().check(is_finite())
+}
+
+///|
+/// JavaScript's `String(n)` for a `Double`, except that `-0` is `"-0"`.
+fn js_number_to_string(d : Double) -> String {
+  if d != d {
+    "NaN"
+  } else if d == 1.0 / 0.0 {
+    "Infinity"
+  } else if d == -1.0 / 0.0 {
+    "-Infinity"
+  } else if d == 0.0 && d.reinterpret_as_uint64() != 0UL {
+    "-0"
+  } else {
+    Json::number(d).stringify()
+  }
+}
+
+///|
+/// JavaScript white space and line terminators (what `String.prototype.trim`
+/// and `Number(s)` skip).
+fn is_js_space(c : Char) -> Bool {
+  c
+  is ('\t'
+  | '\n'
+  | '\u{0B}'
+  | '\u{0C}'
+  | '\r'
+  | ' '
+  | '\u{A0}'
+  | '\u{1680}'
+  | '\u{2000}'..<='\u{200A}'
+  | '\u{2028}'
+  | '\u{2029}'
+  | '\u{202F}'
+  | '\u{205F}'
+  | '\u{3000}'
+  | '\u{FEFF}')
+}
+
+///|
+/// JavaScript's `Number(s)` for a string (ECMAScript StringToNumber).
+fn js_number_from_string(s : String) -> Double {
+  let chars = s.to_array()
+  let mut start = 0
+  let mut end = chars.length()
+  while start < end && is_js_space(chars[start]) {
+    start += 1
+  }
+  while end > start && is_js_space(chars[end - 1]) {
+    end -= 1
+  }
+  let t = chars[start:end]
+  let nan = 0.0 / 0.0
+  if t.length() == 0 {
+    return 0.0
+  }
+  let text = String::from_array(t)
+  match text {
+    "Infinity" | "+Infinity" => return 1.0 / 0.0
+    "-Infinity" => return -1.0 / 0.0
+    _ => ()
+  }
+  if t.length() > 2 && t[0] == '0' {
+    let radix = match t[1] {
+      'x' | 'X' => 16
+      'o' | 'O' => 8
+      'b' | 'B' => 2
+      _ => 0
+    }
+    if radix > 0 {
+      let mut acc = 0.0
+      for c in t[2:] {
+        let digit = match c {
+          '0'..<='9' => c.to_int() - '0'.to_int()
+          'a'..<='f' => c.to_int() - 'a'.to_int() + 10
+          'A'..<='F' => c.to_int() - 'A'.to_int() + 10
+          _ => return nan
+        }
+        if digit >= radix {
+          return nan
+        }
+        acc = acc * radix.to_double() + digit.to_double()
+      }
+      return acc
+    }
+  }
+  // StrDecimalLiteral: [+-] (digits [. digits?] | . digits) ([eE] [+-] digits)?
+  let mut i = 0
+  let mut negative = false
+  if t[0] == '+' || t[0] == '-' {
+    negative = t[0] == '-'
+    i = 1
+  }
+  let int_digits = StringBuilder()
+  while i < t.length() && t[i] >= '0' && t[i] <= '9' {
+    int_digits.write_char(t[i])
+    i += 1
+  }
+  let frac_digits = StringBuilder()
+  if i < t.length() && t[i] == '.' {
+    i += 1
+    while i < t.length() && t[i] >= '0' && t[i] <= '9' {
+      frac_digits.write_char(t[i])
+      i += 1
+    }
+  }
+  let int_part = int_digits.to_string()
+  let frac_part = frac_digits.to_string()
+  if int_part == "" && frac_part == "" {
+    return nan
+  }
+  let mut exponent = ""
+  if i < t.length() && (t[i] == 'e' || t[i] == 'E') {
+    let exp = StringBuilder()
+    i += 1
+    if i < t.length() && (t[i] == '+' || t[i] == '-') {
+      exp.write_char(t[i])
+      i += 1
+    }
+    let digits_start = i
+    while i < t.length() && t[i] >= '0' && t[i] <= '9' {
+      exp.write_char(t[i])
+      i += 1
+    }
+    if i == digits_start {
+      return nan
+    }
+    exponent = "e" + exp.to_string()
+  }
+  if i != t.length() {
+    return nan
+  }
+  let normalized = (if int_part == "" { "0" } else { int_part }) +
+    "." +
+    (if frac_part == "" { "0" } else { frac_part }) +
+    exponent
+  let magnitude = @string.parse_double(normalized) catch { _ => return nan }
+  if negative {
+    -magnitude
+  } else {
+    magnitude
+  }
 }
 
 ///|
@@ -354,9 +483,7 @@ pub fn[A] Schema::redacted_from_value(
 pub fn Schema::bytes_from_base64() -> Schema[Bytes] {
   let expected = "a valid Base64 string"
   let s = Schema::string()
-    .check(
-      meta_check(s => check_base64(s, false), expected, [Format("base64")]),
-    )
+    .check(meta_check(s => check_base64(s, false), expected, []))
     .transform_or_fail(
       decode=text => {
         @base64.decode(text) catch {
@@ -389,9 +516,7 @@ fn base64url_to_std(text : String) -> String {
 pub fn Schema::bytes_from_base64_url() -> Schema[Bytes] {
   let expected = "a valid Base64Url string"
   let s = Schema::string()
-    .check(
-      meta_check(s => check_base64(s, true), expected, [Format("base64url")]),
-    )
+    .check(meta_check(s => check_base64(s, true), expected, []))
     .transform_or_fail(
       decode=text => {
         @base64.decode(base64url_to_std(text)) catch {
@@ -417,7 +542,7 @@ pub fn Schema::bytes_from_base64_url() -> Schema[Bytes] {
 pub fn Schema::bytes_from_hex() -> Schema[Bytes] {
   let expected = "a valid hexadecimal string"
   let s = Schema::string()
-    .check(meta_check(is_hex_text, expected, [Format("hex")]))
+    .check(meta_check(is_hex_text, expected, []))
     .transform_or_fail(
       decode=text => {
         @hex.decode(text) catch {
@@ -436,20 +561,7 @@ pub fn Schema::bytes_from_hex() -> Schema[Bytes] {
 /// Schema for a UTF-8 `String` encoded as standard Base64 text (Effect `Schema.StringFromBase64`).
 pub fn Schema::string_from_base64() -> Schema[String] {
   Schema::bytes_from_base64()
-  .transform_or_fail(
-    decode=bytes => {
-      @utf8.decode(bytes) catch {
-        _ =>
-          raise SchemaError(
-            InvalidValue(
-              actual=None,
-              message="Invalid UTF-8 sequence in base64 payload",
-            ),
-          )
-      }
-    },
-    encode=text => @utf8.encode(text),
-  )
+  .transform(decode=utf8_decode_replacing, encode=text => @utf8.encode(text))
   .with_arbitrary((rng, size) => gen_string({ rng, size, hints: [], }))
 }
 
@@ -458,20 +570,7 @@ pub fn Schema::string_from_base64() -> Schema[String] {
 /// (Effect `Schema.StringFromBase64Url`).
 pub fn Schema::string_from_base64_url() -> Schema[String] {
   Schema::bytes_from_base64_url()
-  .transform_or_fail(
-    decode=bytes => {
-      @utf8.decode(bytes) catch {
-        _ =>
-          raise SchemaError(
-            InvalidValue(
-              actual=None,
-              message="Invalid UTF-8 sequence in base64url payload",
-            ),
-          )
-      }
-    },
-    encode=text => @utf8.encode(text),
-  )
+  .transform(decode=utf8_decode_replacing, encode=text => @utf8.encode(text))
   .with_arbitrary((rng, size) => gen_string({ rng, size, hints: [], }))
 }
 
@@ -479,20 +578,7 @@ pub fn Schema::string_from_base64_url() -> Schema[String] {
 /// Schema for a UTF-8 `String` encoded as hexadecimal text (Effect `Schema.StringFromHex`).
 pub fn Schema::string_from_hex() -> Schema[String] {
   Schema::bytes_from_hex()
-  .transform_or_fail(
-    decode=bytes => {
-      @utf8.decode(bytes) catch {
-        _ =>
-          raise SchemaError(
-            InvalidValue(
-              actual=None,
-              message="Invalid UTF-8 sequence in hex payload",
-            ),
-          )
-      }
-    },
-    encode=text => @utf8.encode(text),
-  )
+  .transform(decode=utf8_decode_replacing, encode=text => @utf8.encode(text))
   .with_arbitrary((rng, size) => gen_string({ rng, size, hints: [], }))
 }
 
@@ -527,6 +613,7 @@ pub fn[A] Schema::from_json_string(inner : Schema[A]) -> Schema[A] {
       ..Node::make(AString),
       expected: Some(expected),
       transformed: true,
+      content_json: Some(inner.node),
     },
     dec0: (j, ctx) => {
       match j {
@@ -563,5 +650,20 @@ pub fn[A] Schema::from_json_string(inner : Schema[A]) -> Schema[A] {
     checks: [],
     eq_override: None,
     fmt_override: None,
+  }
+}
+
+///|
+/// UTF-8 text of `bytes` as Effect's `TextDecoder("utf-8", { ignoreBOM: true })`
+/// (`StringFromBase64`, `StringFromHex`, ...): a leading BOM is kept and each
+/// malformed sequence becomes U+FFFD.
+fn utf8_decode_replacing(bytes : Bytes) -> String {
+  if bytes.length() >= 3 &&
+    bytes[0] == b'\xEF' &&
+    bytes[1] == b'\xBB' &&
+    bytes[2] == b'\xBF' {
+    "\u{FEFF}" + @utf8.decode_lossy(bytes[3:])
+  } else {
+    @utf8.decode_lossy(bytes)
   }
 }

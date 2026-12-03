@@ -96,8 +96,8 @@ test "bounded server options" {
 
 - [ ] **Validate at startup.** Load the whole config before binding and fail
   with every problem listed (`AppConfig::load`). Durations use the
-  `Config::duration` format (`10s`, `500ms`, `1m`), sizes `Config::byte_size`
-  (`64KiB`).
+  `Config::duration` format (`10 seconds`, `500 millis`, `1 minute`), sizes
+  `Config::byte_size` (`64KiB`).
 - [ ] **Secrets** via `Config::redacted` so they never reach logs.
 
 ## Before release

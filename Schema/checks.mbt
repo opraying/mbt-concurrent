@@ -80,10 +80,7 @@ pub fn[A] make_filter_group(
   expected? : String,
 ) -> Check[A] {
   let checks = checks.to_owned()
-  let metas : Array[CheckMeta] = []
-  for c in checks {
-    metas.append(c.metas)
-  }
+  let metas : Array[CheckMeta] = [Group(checks.map(c => c.metas))]
   {
     run: (a, actual) => {
       let out : Array[Issue] = []
@@ -1087,7 +1084,12 @@ pub fn is_int() -> Check[Double] {
   meta_check(
     d => is_finite_double(d) && d == d.floor() && d.abs() <= 9007199254740991.0,
     "an integer",
-    [Integral],
+    // Effect's isInt exports the safe-integer bounds.
+    [
+      Integral,
+      Minimum(-9007199254740991.0, false),
+      Maximum(9007199254740991.0, false),
+    ],
   )
 }
 

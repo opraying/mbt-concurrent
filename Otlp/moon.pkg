@@ -17,6 +17,10 @@ import {
   "opraying/concurrent/Schedule",
 }
 
+import {
+  "opraying/concurrent/Platform",
+} for "test"
+
 supported_targets = "native+wasm+js"
 
 options(
@@ -24,5 +28,8 @@ options(
     "moonbitlang/core/async",
     "moonbitlang/core/compress/gzip",
   ],
-  targets: { "otlp_live_test.mbt": [ "native" ] },
+  targets: {
+    "otlp_live_test.mbt": [ "native" ],
+    "otlp_interop_live_test.mbt": [ "native" ],
+  },
 )

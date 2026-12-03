@@ -290,12 +290,12 @@ test "property: Duration::add is exact for small finite values of any sign" {
 }
 
 ///|
-test "property: Duration::sub clamps at zero and abs_diff is symmetric and non-negative" {
+test "property: Duration::sub is anti-symmetric and abs_diff is symmetric and non-negative" {
   expect_pass(
     @Testing.check(@Testing.Gen::zip(gen_duration(), gen_duration()), p => {
       let (a, b) = p
-      let d = a.sub(b)
-      !d.is_negative() &&
+      a.sub(b) == b.sub(a).negate() &&
+      a.sub(a).is_zero() &&
       a.abs_diff(b) == b.abs_diff(a) &&
       !a.abs_diff(b).is_negative() &&
       a.abs_diff(a).is_zero()

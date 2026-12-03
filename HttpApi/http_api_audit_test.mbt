@@ -145,7 +145,9 @@ fn haudit_api() -> @HttpApi.HttpApi {
 
 ///|
 fn haudit_builder() -> @HttpApi.HttpApiBuilder {
+  // Structured decode-error bodies are opt-in (Effect answers an empty 400).
   @HttpApi.HttpApiBuilder::make(haudit_api())
+  .with_decode_error_handler(e => e.to_response())
   .handle(haudit_get_endpoint(), req => {
     if req.path == 0 {
       Failure(HauditError::Missing(0))
@@ -531,4 +533,18 @@ async test "audit: path, query and header values round-trip reserved and non-ASC
       }
     }
   }
+}
+
+///|
+async test "audit: by default a decode failure is an empty 400 and a router miss an empty 404, like Effect" {
+  let raw = @HttpApi.HttpApiBuilder::make(haudit_api())
+    .handle(haudit_get_endpoint(), req => Success({ id: req.path, label: "x", }))
+    .to_router()
+    .to_client()
+  let tenant = @Http.Headers::from_input([("x-tenant", "acme")])
+  let bad = haudit_ok(
+    raw.get("http://localhost/items/x?page=2", headers=tenant),
+  )
+  assert_eq(bad.status, 400)
+  assert_eq(haudit_ok(bad.text()), "")
 }

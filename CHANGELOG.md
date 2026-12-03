@@ -2,6 +2,90 @@
 
 ## 0.6.0 (unreleased)
 
+### Wave 8: wire compatibility with Effect 4.2.0 (oracle allowlist burn-down, cross-runtime interop tests)
+
+Policy (new AGENTS.md invariant "Wire compatibility with Effect"): encodings, wire formats and standards produce exactly what Effect 4.2.0 produces. `scripts/oracle/allowlist.json` now keeps only differences forced by the language or the JS engine, plus the open SchemaBinary gap and one Effect SQL bug, each with its reason.
+
+- **Rpc** (breaking): `FromClient` gains `Unexpected(Json)`. `FromClient::from_json` returns it for an unknown or missing `_tag` (it used to fail), and `RpcServer` answers it with Effect's `Defect("Unknown request tag: <tag>")`.
+- **Rpc** (breaking, wire): JSON-RPC decoding follows Effect's `decodeJsonRpcMessage`:
+  - An unknown `@effect/rpc/<X>` control becomes `Unexpected({_tag: X, requestId?})`.
+  - A message without `method` becomes Effect's response shape.
+  - An error with a null id decodes as an `Exit` failure for request id `""` (it used to be a `Defect`).
+  - `nd_json_rpc` writes each response of a batch on its own line.
+- **Rpc** (breaking, wire): a defect is encoded as `{"name":"Error","message":...}`, Effect's encoding of an `Error`. It used to be a debug string, affecting `ExitEncoded::from_cause` and `from_outcome`.
+- **Rpc** (breaking): a server `Defect` frame ends pending client calls with a `Defect` outcome (it used to be `Failure(ClientError(Defect(..)))`). A defect object with a string `message` decodes to that message.
+- **Rpc**: new `RpcServer::make_protocol_websocket` and `RpcClient::make_protocol_websocket`. As in Effect, each WebSocket message carries whole messages.
+- **Encoding** (breaking): `Base64::decode_lenient` follows Effect:
+  - input containing `-` or `_` goes to Base64Url;
+  - otherwise only CR/LF are stripped, then padding is added;
+  - spaces are rejected.
+
+  `Base64::decode_string`, `Base64Url::decode_string` and `Hex::decode_string` decode UTF-8 lossily (U+FFFD) and keep a BOM, like `TextDecoder` with `ignoreBOM`.
+- **Schema** (breaking): `number_from_string` uses JS `Number(s)` / `String(n)` semantics, with expected text "a string that will be decoded as a number".
+- **Schema** (breaking): `non_empty_array` reports a missing `[0]`. Its JSON Schema adds `minItems: 1` and `prefixItems`.
+- **Schema** (breaking, JSON Schema):
+  - `is_int` documents safe-integer bounds.
+  - Filter groups export `allOf`.
+  - `from_json_string` emits `contentMediaType` and `contentSchema`.
+  - `bytes_from_base64`, `bytes_from_base64_url` and `bytes_from_hex` no longer emit a `format` keyword.
+  - The `string_from_*` schemas decode UTF-8 lossily.
+- **Schema**: the `finite_from_string` alias of `number_from_string` is now its own function, `Schema::finite_from_string` (Effect `FiniteFromString`: `number_from_string` plus `is_finite`).
+- **Concurrent** (breaking, output): `Cause` pretty output labels the interruptor like Effect, with the new `CancelReason::interruptor_label`. `Cause::filter_interruptors` returns `Ok` for any interrupt cause and drops anonymous interruptors.
+- **Concurrent** (breaking): `Duration::from_input` / `from_input_unsafe` accept only Effect's grammar (`<n> <unit>`, `Infinity`, `-Infinity`). Use `Duration::parse` for lenient input.
+- **Concurrent** (breaking): `Duration` arithmetic is signed:
+  - `sub` can return negative values; finite minus `Infinity` is `-Infinity`.
+  - `times` / `scale` accept negative factors.
+  - `divided_by` / `divide_unsafe` follow Effect's millis vs nanos rules.
+  - New `Duration::to_millis_f64` is Effect's `toMillis`.
+- **Observe** (breaking): `LogLevel` gains `All` (ordinal 0; `Trace`..`Off` shift to 1..7). `as_str` gives `ALL` and `NONE` (for `Off`).
+- **Observe** (breaking): `LogLevel::from_string` / `parse` decode only Effect's exact literals (`All`, `Trace`, …, `None`). The new `LogLevel::from_string_lenient` keeps the old trimmed, case-insensitive parsing.
+- **Observe** (breaking, output): `Logger::tracer_logger` writes Effect's `effect.fiberId`, `effect.logLevel` and `effect.cause` attributes after the annotations.
+- **Observe** (breaking): `Summary::quantiles_snapshot` and `MetricSnapshot::SummarySnapshot.quantiles` are `Array[(Double, Double?)]`, with every configured quantile present and `None` when it has no sample. Prometheus and OTLP output skip the `None` ones, as Effect does.
+- **Observe** (breaking): `Tracer::start_span`, `start_span_with_external_parent`, `with_span_async` and `with_span_sync` drop the `root` parameter. In Effect an explicit parent always wins over `root`, and there is no ambient parent here.
+- **Otlp** (breaking, wire): the JSON export bodies match Effect byte for byte (checked live), apart from the SDK-identity resource and scope fields:
+  - key order;
+  - `count`, `bucketCounts` and `asInt` as numbers;
+  - `unit` always written;
+  - metrics that share a name grouped into one entry;
+  - the metrics scope is `{name}` only;
+  - log `severityText` and `effect.*` attributes;
+  - span `parentSpanId` order and the exception event.
+
+  `OtlpAttributeValue::to_json` writes a safe-integer `IntValue` as a JSON number.
+- **HttpApi** (breaking, wire): built-in errors travel as Effect's `{"_tag":"<Tag>"}`. `HttpApiError::to_json` and `from_json` use that form, and the message is not on the wire. `HttpApiError::status_schema` for a built-in tag documents the component `effect_HttpApiError_<Tag>Encoded`.
+- **HttpApi** (breaking, wire): request decode failures answer an empty 400, and unknown routes and oversized bodies an empty 404 / 413, as in Effect. Structured `HttpApiDecodeError` bodies are opt-in with `HttpApiBuilder::with_decode_error_handler(e => e.to_response())`.
+- **HttpApi** (breaking, OpenAPI):
+  - Parameters are documented in Effect's string form: numbers become a string pattern, and booleans, `null` and literals become string enums.
+  - Optional parameters drop their `null` alternative.
+  - Endpoint paths are kept as written, and prefixes join like `HttpRouter.prefixPath`.
+- **Config** (breaking): parsing follows Effect's `Config`:
+  - numbers are not trimmed and use Effect's number pattern;
+  - `bool` is case-sensitive (adds `y`/`n`);
+  - `duration` takes only `Duration.fromInput` strings;
+  - `byte_size` is exact;
+  - `string_array` / `array_of` do not trim;
+  - `record_of` skips malformed entries and gains `trim~` and `keep_empty_values~`.
+- **Http** (breaking):
+  - `Headers` lowercase names with JS (Unicode) rules.
+  - `UrlParams::from_string` decodes like `URLSearchParams` (U+FFFD, a literal bad `%`).
+  - `parse_http_date` / `parse_retry_after` require Effect's exact layouts.
+  - `Cookie::parse_set_cookie` keeps the Domain's case and a negative Max-Age.
+  - Cookie domain validation follows Effect.
+- **Data** (breaking):
+  - `Chunk::make_by(n < 1)` returns one element.
+  - `Chunk::union` with an empty side returns the other side unchanged.
+  - `Graph::minimum_spanning_forest` raises `KindMismatch` on directed graphs.
+  - `TimeZone::from_string` reads offsets like Effect (`+24:00` and `+25:00` are accepted).
+  - `DateTime::make` rolls days 29–31 over like V8 and rejects `±HH` offsets.
+- **Schedule** (breaking): `Cron::format` writes `*` only for fields written as `*` (`sun-sat` formats as `0-6`). `Cron` equality distinguishes the two.
+- **Interop**: new live tests against Effect 4.2.0 in Node:
+  - `Rpc/rpc_interop_*`: both directions over HTTP and WebSocket, with json, ndjson, jsonRpc and ndJsonRpc.
+  - `Otlp/otlp_interop_*`: byte comparison of trace, metric and log payloads.
+  - `HttpApi/http_api_interop_*`: our client against an Effect server, plus the OpenAPI document.
+
+  `scripts/interop/run.sh` runs them, and `ci.sh` step 4c runs it when node and an Effect checkout are available.
+- **Open gap**: Rpc `schema_binary` is not byte-compatible with Effect's `RpcSerialization.makeSchemaBinary` (allowlisted as `tag:schema-binary-envelope`).
+
 ### Wave 7: oracle suites for Cause, Observe, Resilience, Cli, HttpApi and Rpc; real PersistedQueue SQL; child-process close wakes reads
 
 - **Concurrent** (breaking, output): `Cause::pretty` / `pretty_with` now produce Effect 4.2.0's `Cause.pretty` text:

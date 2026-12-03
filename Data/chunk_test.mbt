@@ -41,9 +41,11 @@ fn chunk_clamp(n : Int32, len : Int32) -> Int32 {
 ///|
 test "Chunk constructors: make_by, range, aliases, is_non_empty" {
   assert_eq(@Data.Chunk::make_by(4, i => i * i).to_array(), [0, 1, 4, 9])
-  let none : @Data.Chunk[Int32] = @Data.Chunk::make_by(0, i => i)
-  assert_true(none.is_empty())
-  assert_true(@Data.Chunk::make_by(-3, i => i).is_empty())
+  // Effect: a length below 1 counts as 1, so make_by is never empty.
+  let one : @Data.Chunk[Int32] = @Data.Chunk::make_by(0, i => i + 7)
+  assert_eq(one.to_array(), [7])
+  assert_eq(@Data.Chunk::make_by(-3, i => i).to_array(), [0])
+  let none : @Data.Chunk[Int32] = @Data.Chunk::empty()
   assert_eq(@Data.Chunk::range(1, 5).to_array(), [1, 2, 3, 4, 5])
   assert_eq(@Data.Chunk::range(-2, 1).to_array(), [-2, -1, 0, 1])
   assert_eq(@Data.Chunk::range(3, 3).to_array(), [3])
@@ -241,7 +243,9 @@ test "Chunk set-like operations and Hash" {
   assert_eq(empty.dedupe(), empty)
   assert_eq(a.union(b).to_array(), [1, 2, 3, 4, 5])
   assert_eq(b.union(a).to_array(), [3, 5, 1, 2, 4])
-  assert_eq(a.union(empty).to_array(), [1, 2, 3, 4])
+  // Effect: an empty side returns the other unchanged, duplicates included.
+  assert_eq(a.union(empty).to_array(), [1, 2, 2, 3, 1, 4])
+  assert_eq(empty.union(a).to_array(), [1, 2, 2, 3, 1, 4])
   assert_eq(a.intersection(b).to_array(), [1, 3, 1])
   assert_eq(b.intersection(a).to_array(), [3, 1])
   assert_eq(a.intersection(empty), empty)
@@ -330,7 +334,7 @@ test "property: Chunk slicing ops agree with the Array model" {
           return Err("replace/modify out of bounds")
         }
         if @Data.Chunk::make_by(n, i => i * 2).size() !=
-          (if n < 0 { 0 } else { n }) ||
+          (if n < 1 { 1 } else { n }) ||
           (if n >= 1 {
             @Data.Chunk::range(0, n - 1) != @Data.Chunk::make_by(n, i => i)
           } else {
@@ -441,8 +445,15 @@ test "property: Chunk set-like ops and zips agree with the Array model" {
         }
         let both = xs.copy()
         both.append(ys)
-        if a.union(b).to_array() != chunk_model_dedupe(both) ||
-          a.union(b) != a.concat(b).dedupe() {
+        // Effect returns the other side unchanged when one side is empty.
+        let union_model = if xs.is_empty() {
+          ys
+        } else if ys.is_empty() {
+          xs
+        } else {
+          chunk_model_dedupe(both)
+        }
+        if a.union(b).to_array() != union_model {
           return Err("union")
         }
         if a.intersection(b).to_array() != xs.filter(x => ys.contains(x)) {

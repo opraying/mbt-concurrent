@@ -117,6 +117,6 @@ let oracle_persisted_queue_sql_fixture : String =
 /// Allowlisted (intentional) differences for suite `persisted_queue_sql`.
 let oracle_persisted_queue_sql_allowlist : String =
   #|{
-  #| "mssql/effect_queue/1_create_table": "Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name",
-  #| "mssql/jobs_q/1_create_table": "Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name"
+  #| "mssql/effect_queue/1_create_table": "Kept on purpose (Effect bug, not wire format): Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name",
+  #| "mssql/jobs_q/1_create_table": "Kept on purpose (Effect bug, not wire format): Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name"
   #|}

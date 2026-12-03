@@ -96,20 +96,8 @@ fn od_run(op : String, input : Json) -> Json raise {
         Some(n) => Json::string(n.to_string())
         None => Json::null()
       }
-    "toMillis" => {
-      let d = od_dec(input)
-      match d.to_millis() {
-        Some(n) => Json::number(n.to_double())
-        None =>
-          od_double(
-            if d.is_negative() {
-              @double.neg_infinity
-            } else {
-              @double.infinity
-            },
-          )
-      }
-    }
+    // Effect's toMillis is fractional; our truncating `to_millis` is an Int64 variant.
+    "toMillis" => od_double(od_dec(input).to_millis_f64())
     "toSeconds" => od_double(od_dec(input).to_seconds_f64())
     "toMinutes" => od_double(od_dec(input).to_minutes())
     "toHours" => od_double(od_dec(input).to_hours())

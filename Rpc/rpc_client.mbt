@@ -44,13 +44,9 @@ fn ClientRouterState::deliver(
       if self.pending.get(request_id) is Some(PendingStream(q)) {
         ignore(q.try_put(FrameChunks(values)) catch { _ => false })
       }
-    Defect(defect_json) => {
-      let err = RpcClientError::defect(
-        "Server protocol defect",
-        cause=json_to_message(defect_json),
-      )
-      self.fail_all(err)
-    }
+    // A server `Defect` ends every pending call with that defect (Effect
+    // `clearEntries(Exit.die(defect))`): calls see a `Defect` outcome.
+    Defect(defect_json) => self.exit_all(Failure([Die(defect_json)]))
     ClientProtocolError(error~, request_ids~) =>
       match request_ids {
         Some(ids) =>
@@ -74,6 +70,25 @@ fn ClientRouterState::fail_one(
       PendingUnary(d) => ignore(d.fail(err))
       PendingStream(q) =>
         ignore(q.try_put(FrameError(err)) catch { _ => false })
+    }
+  }
+}
+
+///|
+fn ClientRouterState::exit_all(
+  self : ClientRouterState,
+  exit : ExitEncoded,
+) -> Unit {
+  let entries : Array[PendingCall] = []
+  for _, v in self.pending {
+    entries.push(v)
+  }
+  self.pending.clear()
+  for entry in entries {
+    match entry {
+      PendingUnary(d) => ignore(d.succeed(exit))
+      PendingStream(q) =>
+        ignore(q.try_put(FrameExit(exit)) catch { _ => false })
     }
   }
 }
@@ -627,9 +642,12 @@ fn encode_client_wire_frame(
   serialization : RpcSerialization,
   parser : RpcParser,
   msg : FromClient,
+  message_framed~ : Bool,
 ) -> Bytes? {
   if serialization.includes_framing {
     parser.encode_from_client_bytes(msg)
+  } else if message_framed {
+    parser.encode_from_client(msg).map(s => @utf8.encode(s))
   } else {
     parser.encode_from_client(msg).map(s => @utf8.encode(s + "\n"))
   }
@@ -650,6 +668,51 @@ pub fn RpcClient::make_protocol_socket(
   supports_ack~ : Bool = true,
   supports_span_propagation~ : Bool = true,
 ) -> RpcClientProtocol {
+  make_socket_client_protocol(
+    socket, tg, serialization, scope, supports_ack, supports_span_propagation, false,
+  )
+}
+
+///|
+/// Build a WebSocket-backed `RpcClientProtocol` over an open
+/// `@Net.WebSocketConn` (Effect `RpcClient.makeProtocolSocket` over
+/// `Socket.makeWebSocket`), e.g. from `@Net.WebSocketConn::connect(url)`.
+///
+/// Each WebSocket message carries whole messages: unframed formats (`json`,
+/// `json_rpc`) send one message per WebSocket message without a trailing
+/// newline, framed ones (`ndjson`, `nd_json_rpc`, `schema_binary`) frame as
+/// usual; text formats use text messages. Pairs with
+/// `RpcServer::make_protocol_websocket` and Effect's websocket RPC servers.
+pub fn RpcClient::make_protocol_websocket(
+  conn~ : @Net.WebSocketConn,
+  tg~ : @async.TaskGroup,
+  serialization~ : RpcSerialization = RpcSerialization::ndjson(),
+  scope? : @Async.AsyncScope,
+  supports_ack~ : Bool = true,
+  supports_span_propagation~ : Bool = true,
+) -> RpcClientProtocol {
+  make_socket_client_protocol(
+    websocket_rpc_socket(conn, serialization),
+    tg,
+    serialization,
+    scope,
+    supports_ack,
+    supports_span_propagation,
+    true,
+  )
+}
+
+///|
+/// `message_framed`: see `make_socket_protocol_core`.
+fn make_socket_client_protocol(
+  socket : @Net.Socket,
+  tg : @async.TaskGroup,
+  serialization : RpcSerialization,
+  scope : @Async.AsyncScope?,
+  supports_ack : Bool,
+  supports_span_propagation : Bool,
+  message_framed : Bool,
+) -> RpcClientProtocol {
   let state = ClientRouterState::new()
   let parser = serialization.make_parser()
   // Unframed formats are newline-framed on sockets; the splitter keeps the
@@ -660,6 +723,9 @@ pub fn RpcClient::make_protocol_socket(
   ) -> Array[FromServer] raise RpcSerializationError {
     if serialization.includes_framing {
       return parser.decode_from_server_bytes(chunk)
+    }
+    if message_framed {
+      return parser.decode_from_server(@utf8.decode_lossy(chunk[:]))
     }
     let text = parser.decode_utf8_incremental(chunk)
     if text.length() == 0 {
@@ -731,7 +797,8 @@ pub fn RpcClient::make_protocol_socket(
     if state.closed && !(msg is Eof) {
       return Failure(RpcClientError::disconnected("RPC socket closed"))
     }
-    let bytes = match encode_client_wire_frame(serialization, parser, msg) {
+    let bytes = match
+      encode_client_wire_frame(serialization, parser, msg, message_framed~) {
       Some(b) => b
       None =>
         return Failure(
@@ -1067,10 +1134,20 @@ fn decode_defect_json(
     Some(ds) =>
       match ds.decode_result(raw) {
         Ok(d) => d
-        Err(_) =>
-          { message: json_to_message(raw), location: fallback_location, }
+        Err(_) => { message: defect_message(raw), location: fallback_location, }
       }
-    None => { message: json_to_message(raw), location: fallback_location, }
+    None => { message: defect_message(raw), location: fallback_location, }
+  }
+}
+
+///|
+/// The message of an encoded defect: Effect's `Schema.Defect` decodes an
+/// object with a string `message` (an encoded `Error`) to that error; any
+/// other value is the defect itself.
+fn defect_message(raw : Json) -> String {
+  match raw {
+    Object({ "message": String(message), .. }) => message
+    other => json_to_message(other)
   }
 }
 

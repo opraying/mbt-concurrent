@@ -39,6 +39,7 @@ Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one 
 - **Dependencies**: `moonbitlang/x` is the only external module allowed (`scripts/check-tree.sh` enforces it). Wrap its primitives in Effect-style APIs instead of re-implementing them.
 - **API changes**: Pre-1.0 fast iteration — breaking changes are allowed when they give a better API. Record each one in `CHANGELOG.md`, then re-save the baseline with `./scripts/api-snapshot.sh save "$API_BASELINE_DIR"` so `ci.sh` step 8 passes.
 - **No machine-local paths or credentials**: Resolve tools via `PATH`, `MOON_HOME`, and `API_BASELINE_DIR`.
+- **Wire compatibility with Effect**: Data encodings, wire formats and standards (JSON/NDJSON/JSON-RPC envelopes, Schema JSON codecs and JSON Schema, OpenAPI documents, HTTP error bodies, Base64/Hex, OTLP payloads, log/metric text formats, Duration/DateTime/Cron text, Cookies/headers/URL params) MUST produce exactly what Effect 4.2.0 produces, so our services interoperate with Effect (TypeScript) services. This holds even where Effect deviates from the RFC or spec (e.g. keep Effect's JSON-RPC error codes). The oracle suites (`node scripts/oracle/gen.mjs`) and the interop tests (`scripts/interop/run.sh`) check it. An entry in `scripts/oracle/allowlist.json` about encoding or wire output is a bug to fix. Only differences forced by the language (e.g. 32-bit `Int` vs JS number range, `Json` having no `undefined`) may stay allowlisted, each with a precise reason.
 
 ## Forced Recipes
 

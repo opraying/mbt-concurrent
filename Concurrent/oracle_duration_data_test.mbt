@@ -2361,9 +2361,5 @@ let oracle_duration_fixture : String =
 /// Allowlisted (intentional) differences for suite `duration`.
 let oracle_duration_allowlist : String =
   #|{
-  #| "tag:lenient-parse": "Duration::from_input also accepts the short units (10s, 5m, 2h, ...), surrounding whitespace and case-insensitive infinity/inf, which Effect's fromInput regex rejects",
-  #| "tag:int64-range": "MoonBit Duration is Int64 nanoseconds and saturates to Infinity past ~292 years; Effect uses an unbounded bigint",
-  #| "tag:int64-millis": "Duration::to_millis returns whole Int64 milliseconds (truncated); Effect's toMillis returns a fractional number",
-  #| "tag:non-negative-arith": "MoonBit sub/times/scale/divided_by saturate at zero (delays and timeouts never go negative); signed durations come only from negate()/negative_infinity(), while Effect's arithmetic is signed",
-  #| "tag:nanos-backed-division": "Effect divides a sub-millisecond (bigint Nanos) duration with truncating bigint division and rejects fractional divisors; MoonBit uses one exact nanosecond representation with half-up rounding"
+  #| "tag:int64-range": "Forced by the language: Duration is Int64 nanoseconds and saturates to Infinity past ~292 years (\"1000000 weeks\"); Effect keeps an unbounded bigint"
   #|}

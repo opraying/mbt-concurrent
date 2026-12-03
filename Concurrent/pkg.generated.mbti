@@ -55,6 +55,7 @@ pub(all) enum CancelReason {
   Superseded(String)
   Shutdown(String)
 }
+pub fn CancelReason::interruptor_label(Self) -> String
 pub fn CancelReason::output(Self, &Logger) -> Unit
 pub fn CancelReason::to_string(Self) -> String
 pub impl Show for CancelReason
@@ -274,6 +275,7 @@ pub fn Duration::to_hours(Self) -> Double
 pub fn Duration::to_hrtime(Self) -> (Int64, Int64)?
 pub fn Duration::to_micros(Self) -> Int64?
 pub fn Duration::to_millis(Self) -> Int64?
+pub fn Duration::to_millis_f64(Self) -> Double
 pub fn Duration::to_minutes(Self) -> Double
 pub fn Duration::to_nanos(Self) -> Int64?
 #alias(to_seconds)

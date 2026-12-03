@@ -24,7 +24,7 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "e2e-todo: FAIL: $*" >&2; echo "--- server log:" >&2; cat "${WORK}/log" >&2 2>/dev/null || true; exit 1; }
 
-export TODO_DATA_DIR="${WORK}/data" TODO_PORT=0 TODO_SHUTDOWN_TIMEOUT=20s
+export TODO_DATA_DIR="${WORK}/data" TODO_PORT=0 TODO_SHUTDOWN_TIMEOUT="20 seconds"
 
 out="$("${BIN}" migrate)"; [[ "${out}" == "applied migrations: v1, v2" ]] || fail "migrate: ${out}"
 out="$("${BIN}" migrate)"; [[ "${out}" == "store already at schema v2" ]] || fail "migrate twice: ${out}"

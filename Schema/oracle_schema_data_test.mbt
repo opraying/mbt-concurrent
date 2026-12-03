@@ -7116,16 +7116,5 @@ let oracle_schema_fixture : String =
 /// Allowlisted (intentional) differences for suite `schema`.
 let oracle_schema_allowlist : String =
   #|{
-  #| "tag:non-finite-string": "Our number schemas decode with the JSON codec, which accepts \"Infinity\"/\"-Infinity\"/\"NaN\" strings; Effect's Schema.Number rejects them (only its toCodecJson accepts them)",
-  #| "tag:lenient-number-from-string": "Schema::number_from_string requires a finite numeric literal; Effect's NumberFromString is Number(s) (\"\" -> 0, \" 7 \" -> 7, junk -> NaN)",
-  #| "tag:utf8-replacement": "string_from_hex/base64 reject invalid UTF-8; Effect substitutes U+FFFD",
-  #| "first/nonEmptyArray/[]": "Effect models NonEmptyArray as a tuple with rest (\"Missing key at [0]\"); ours is an array with a length check",
-  #| "all/nonEmptyArray/[]": "Effect models NonEmptyArray as a tuple with rest (\"Missing key at [0]\"); ours is an array with a length check",
-  #| "jsonSchema/nonEmptyArray": "Ours is array().check(is_non_empty()) and exports minItems: 1 (what Effect emits for Array.check(isMinLength(1))); Effect's NonEmptyArray is a tuple with a rest element and adds prefixItems (equivalent)",
-  #| "jsonSchema/numberFromString": "Ours exports the encoded string's check format (format: number, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
-  #| "jsonSchema/stringFromHex": "Ours exports the encoded string's check format (format: hex, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
-  #| "jsonSchema/stringFromBase64": "Ours exports the encoded string's check format (format: base64, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
-  #| "jsonSchema/int32": "Same constraint: Effect's isInt32 group exports the safe-integer bounds of isInt and the int32 bounds as an allOf; ours exports the int32 bounds directly",
-  #| "jsonSchema/uint32": "Same constraint: Effect's isUint32 group exports the safe-integer bounds of isInt and the uint32 bounds as an allOf; ours exports the uint32 bounds directly",
-  #| "jsonSchema/fromJsonString": "Schema::from_json_string exports a plain string; Effect adds contentMediaType application/json and the inner contentSchema (open gap, docs/AUDIT_WAVE4.md)"
+  #| "tag:non-finite-string": "Forced by JSON: our Schema decodes through Effect's toCodecJson, where non-finite numbers travel as the strings \"Infinity\"/\"-Infinity\"/\"NaN\" (the same wire form Effect uses); the suite calls Effect's type-level decodeUnknown, which rejects those strings"
   #|}

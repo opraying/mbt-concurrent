@@ -26,8 +26,13 @@ test "Base64: encode, encode_unpadded, decode, decode_lenient, decode_string" {
   assert_eq(@Encoding.Base64::decode_string("aGVsbG8="), "hello")
   // CRLF ignored in standard decode
   assert_eq(@Encoding.Base64::decode_string("aGVs\r\nbG8="), "hello")
-  // Lenient accepts unpadded, URL-safe, and whitespace
-  assert_eq(@Encoding.Base64::decode_lenient("  aGVsbG8 \n"), b"hello")
+  // Lenient accepts unpadded, URL-safe and CR/LF (Effect: other whitespace
+  // is rejected)
+  assert_eq(@Encoding.Base64::decode_lenient("aGVs\r\nbG8"), b"hello")
+  let spaced : Bytes? = Some(@Encoding.Base64::decode_lenient("  aGVsbG8 \n")) catch {
+    _ => None
+  }
+  assert_eq(spaced, None)
   assert_eq(@Encoding.Base64::decode_lenient("aGVsbG8_"), b"hello?")
   // Invalid length / misplaced '=' rejected
   let bad_len = try {

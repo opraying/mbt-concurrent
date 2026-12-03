@@ -633,7 +633,10 @@ pub fn HttpApiError::message(self : HttpApiError) -> String {
 }
 
 ///|
-/// Serialize an `HttpApiError` to a structured JSON object.
+/// Serialize an `HttpApiError` to JSON. Built-in errors use Effect's wire form
+/// `{"_tag": "<Tag>"}` (`HttpApiError.<Tag>` encoded by its schema); a
+/// `DecodeError` uses `HttpApiDecodeError::to_json` and `Custom` errors a
+/// structured `{error, status, message, body?}` object.
 pub fn HttpApiError::to_json(self : HttpApiError) -> @json.Json {
   match self {
     DecodeError(err) => err.to_json()
@@ -647,13 +650,38 @@ pub fn HttpApiError::to_json(self : HttpApiError) -> @json.Json {
       }
       @json.Json::object(obj)
     }
-    _ => {
-      let obj : Map[String, @json.Json] = Map([])
-      obj["error"] = @json.Json::string(self.tag())
-      obj["status"] = @json.Json::number(self.status().to_double())
-      obj["message"] = @json.Json::string(self.message())
-      @json.Json::object(obj)
-    }
+    _ => @json.Json::object(Map([("_tag", @json.Json::string(self.tag()))]))
+  }
+}
+
+///|
+/// The built-in error for an Effect `HttpApiError` tag, with its default message.
+fn builtin_error_of_tag(tag : String, message? : String) -> HttpApiError? {
+  match tag {
+    "BadRequest" => Some(BadRequest(message.unwrap_or("Bad Request")))
+    "Unauthorized" => Some(Unauthorized(message.unwrap_or("Unauthorized")))
+    "Forbidden" => Some(Forbidden(message.unwrap_or("Forbidden")))
+    "NotFound" => Some(NotFound(message.unwrap_or("Not Found")))
+    "MethodNotAllowed" =>
+      Some(MethodNotAllowed(message.unwrap_or("Method Not Allowed")))
+    "NotAcceptable" => Some(NotAcceptable(message.unwrap_or("Not Acceptable")))
+    "RequestTimeout" =>
+      Some(RequestTimeout(message.unwrap_or("Request Timeout")))
+    "Conflict" => Some(Conflict(message.unwrap_or("Conflict")))
+    "Gone" => Some(Gone(message.unwrap_or("Gone")))
+    "PayloadTooLarge" =>
+      Some(PayloadTooLarge(message.unwrap_or("Payload Too Large")))
+    "UnprocessableEntity" =>
+      Some(UnprocessableEntity(message.unwrap_or("Unprocessable Entity")))
+    "TooManyRequests" =>
+      Some(TooManyRequests(message.unwrap_or("Too Many Requests")))
+    "InternalServerError" =>
+      Some(InternalServerError(message.unwrap_or("Internal Server Error")))
+    "NotImplemented" =>
+      Some(NotImplemented(message.unwrap_or("Not Implemented")))
+    "ServiceUnavailable" =>
+      Some(ServiceUnavailable(message.unwrap_or("Service Unavailable")))
+    _ => None
   }
 }
 
@@ -688,12 +716,15 @@ pub fn HttpApiError::from_status(
 }
 
 ///|
-/// Decode an `HttpApiError` from a structured JSON value.
+/// Decode an `HttpApiError` from JSON: Effect's `{"_tag": "<Tag>"}` form of a
+/// built-in error, an `HttpApiDecodeError` object, or a structured
+/// `{error, status?, message?, body?}` object.
 pub fn HttpApiError::from_json(value : @json.Json) -> HttpApiError? {
   if HttpApiDecodeError::from_json(value) is Some(derr) {
     return Some(DecodeError(derr))
   }
   match value {
+    Object(obj) if obj.get("_tag") is Some(String(t)) => builtin_error_of_tag(t)
     Object(obj) => {
       let tag = match obj.get("error") {
         Some(String(s)) => s
@@ -755,33 +786,23 @@ pub fn HttpApiError::to_empty_response(
 }
 
 ///|
-fn error_json_schema(title : String, status : Int32) -> @json.Json {
-  let props : Map[String, @json.Json] = Map([])
-  props["error"] = @json.Json::object(
-    Map([("type", @json.Json::string("string"))]),
-  )
-  props["status"] = @json.Json::object(
-    Map([
-      ("type", @json.Json::string("integer")),
-      ("default", @json.Json::number(status.to_double())),
-    ]),
-  )
-  props["message"] = @json.Json::object(
-    Map([("type", @json.Json::string("string"))]),
-  )
+/// Effect's encoded JSON Schema of a built-in error: `{"_tag": <tags>}`.
+fn error_json_schema(tags : Array[String]) -> @json.Json {
+  let tag_schema : Map[String, @json.Json] = Map([
+    ("type", @json.Json::string("string")),
+  ])
+  if !tags.is_empty() {
+    tag_schema["enum"] = @json.Json::array(tags.map(t => @json.Json::string(t)))
+  }
   @json.Json::object(
     Map([
       ("type", @json.Json::string("object")),
-      ("title", @json.Json::string(title)),
-      ("properties", @json.Json::object(props)),
       (
-        "required",
-        @json.Json::array([
-          @json.Json::string("error"),
-          @json.Json::string("status"),
-          @json.Json::string("message"),
-        ]),
+        "properties",
+        @json.Json::object(Map([("_tag", @json.Json::object(tag_schema))])),
       ),
+      ("required", @json.Json::array([@json.Json::string("_tag")])),
+      ("additionalProperties", @json.Json::boolean(false)),
     ]),
   )
 }
@@ -798,18 +819,21 @@ pub fn HttpApiError::schema() -> @Schema.Schema[HttpApiError] {
     },
     encode=err => err.to_json(),
     expected="HttpApiError",
-    json_schema=error_json_schema("HttpApiError", 500),
+    json_schema=error_json_schema([]),
   ).annotate(identifier="HttpApiError")
 }
 
 ///|
 /// Build a status-tagged `@Schema.Schema[HttpApiError]` for OpenAPI documentation.
+/// For a built-in tag (`name` such as `"Unauthorized"`) it matches Effect's
+/// `HttpApiError.<Tag>`: the body is `{"_tag": "<Tag>"}`, documented as the
+/// component `effect_HttpApiError_<Tag>Encoded` with response description `<Tag>`.
 pub fn HttpApiError::status_schema(
   status : Int32,
   name? : String,
 ) -> @Schema.Schema[HttpApiError] {
   let title = name.unwrap_or(@Http.HttpStatus::reason_phrase(status))
-  @Schema.Schema::declare_(
+  let schema = @Schema.Schema::declare_(
     decode=j => {
       match HttpApiError::from_json(j) {
         Some(err) => err
@@ -818,8 +842,23 @@ pub fn HttpApiError::status_schema(
     },
     encode=err => err.to_json(),
     expected=title,
-    json_schema=error_json_schema(title, status),
-  ).annotate(title~, description=title)
+    json_schema=error_json_schema(
+      if builtin_error_of_tag(title) is Some(_) {
+        [title]
+      } else {
+        []
+      },
+    ),
+  )
+  // Effect's built-in errors are components named after their encoded side.
+  if builtin_error_of_tag(title) is Some(_) {
+    schema.annotate(
+      identifier="effect_HttpApiError_\{title}Encoded",
+      description=title,
+    )
+  } else {
+    schema.annotate(description=title)
+  }
 }
 
 ///|

@@ -32,6 +32,9 @@ pub struct Cron {
   priv weekdays : UInt64
   priv has_seconds : Bool
   priv day_and_weekday : Bool
+  /// Bit `i` set when field `i` (second, minute, hour, day, month, weekday) is Effect's
+  /// empty (unrestricted) set rather than an explicit list, which only `format` observes.
+  priv unrestricted : Int32
   priv tz_offset_minutes : Int32
   priv tz : @Data.TimeZone?
 }
@@ -370,6 +373,13 @@ pub fn Cron::parse(
     true,
   )
   let day_and_weekday = days_wildcard || weekdays_wildcard
+  let field_offset = if has_seconds { 0 } else { 1 }
+  let mut unrestricted = 0
+  for i in 0..<count {
+    if cron_field_is_unrestricted(parts[i]) {
+      unrestricted = unrestricted | (1 << (i + field_offset))
+    }
+  }
   let eff_tz_offset_minutes = match tz {
     Some(@Data.TimeZone::Offset(ms)) => (ms / 60_000L).to_int()
     _ => tz_offset_minutes
@@ -383,9 +393,23 @@ pub fn Cron::parse(
     weekdays,
     has_seconds,
     day_and_weekday,
+    unrestricted,
     tz_offset_minutes: eff_tz_offset_minutes,
     tz,
   }
+}
+
+///|
+/// Effect's `parseSegment` leaves a field's set empty (unrestricted) exactly when its
+/// first comma item is `*` or `*/1`; every other field lists its values explicitly.
+fn cron_field_is_unrestricted(raw : String) -> Bool {
+  let first = split_char(raw, ',')[0]
+  let slash_parts = split_char(first, '/')
+  slash_parts[0] == "*" &&
+  (
+    slash_parts.length() == 1 ||
+    (slash_parts.length() == 2 && parse_uint_strict(slash_parts[1]) == Some(1))
+  )
 }
 
 ///|
@@ -457,6 +481,11 @@ pub fn Cron::make(
     weekdays: weekday_mask,
     has_seconds,
     day_and_weekday: eff_and,
+    unrestricted: (if minutes.is_empty() { 1 << 1 } else { 0 }) |
+    (if hours.is_empty() { 1 << 2 } else { 0 }) |
+    (if days.is_empty() { 1 << 3 } else { 0 }) |
+    (if months.is_empty() { 1 << 4 } else { 0 }) |
+    (if weekdays.is_empty() { 1 << 5 } else { 0 }),
     tz_offset_minutes: eff_tz_offset_minutes,
     tz,
   }
@@ -500,7 +529,8 @@ pub fn Cron::time_zone(self : Cron) -> @Data.TimeZone? {
 }
 
 ///|
-/// Format one field like Effect's `Cron.format`: `*` when unrestricted, otherwise
+/// Format one field like Effect's `Cron.format`: `*` when unrestricted (Effect's empty
+/// set; an explicit full list such as `sun-sat` is written out), otherwise
 /// the ascending values with every run of three or more equally spaced values
 /// written as `start-end` (step 1) or `start-end/step`.
 fn format_cron_field(
@@ -550,13 +580,14 @@ fn format_cron_field(
 /// or its values with runs of three or more equally spaced values compressed to
 /// `start-end[/step]`. Parsing the result yields the same schedule.
 pub fn Cron::format(self : Cron, include_seconds~ : Bool = false) -> String {
-  let min_str = format_cron_field(self.minutes, 0, 59, true)
-  let hour_str = format_cron_field(self.hours, 0, 23, true)
-  let day_str = format_cron_field(self.days, 1, 31, self.day_and_weekday)
-  let month_str = format_cron_field(self.months, 1, 12, true)
-  let dow_str = format_cron_field(self.weekdays, 0, 6, self.day_and_weekday)
+  let free = i => (self.unrestricted & (1 << i)) != 0
+  let min_str = format_cron_field(self.minutes, 0, 59, free(1))
+  let hour_str = format_cron_field(self.hours, 0, 23, free(2))
+  let day_str = format_cron_field(self.days, 1, 31, free(3))
+  let month_str = format_cron_field(self.months, 1, 12, free(4))
+  let dow_str = format_cron_field(self.weekdays, 0, 6, free(5))
   if include_seconds || self.seconds != 1UL {
-    let sec_str = format_cron_field(self.seconds, 0, 59, true)
+    let sec_str = format_cron_field(self.seconds, 0, 59, free(0))
     "\{sec_str} \{min_str} \{hour_str} \{day_str} \{month_str} \{dow_str}"
   } else {
     "\{min_str} \{hour_str} \{day_str} \{month_str} \{dow_str}"

@@ -23,7 +23,8 @@ pub fn UrlParams::empty() -> UrlParams {
 
 ///|
 /// Parse a query string ("a=1&b=2", with or without a leading "?").
-/// Percent-escapes and "+" are decoded; malformed escapes are kept verbatim.
+/// Decoded like WHATWG `URLSearchParams` (what Effect's UrlParams are built from): "+" is
+/// a space, "%XX" a byte, a malformed "%" is kept literally, and invalid UTF-8 becomes U+FFFD.
 #alias(parse)
 pub fn UrlParams::from_string(query : String) -> UrlParams {
   let query = match query.strip_prefix("?") {
@@ -40,11 +41,11 @@ pub fn UrlParams::from_string(query : String) -> UrlParams {
       Some((k, v)) =>
         params.push(
           (
-            percent_decode_or_self(k.to_owned(), plus_space=true),
-            percent_decode_or_self(v.to_owned(), plus_space=true),
+            form_urlencoded_decode(k.to_owned()),
+            form_urlencoded_decode(v.to_owned()),
           ),
         )
-      None => params.push((percent_decode_or_self(part, plus_space=true), ""))
+      None => params.push((form_urlencoded_decode(part), ""))
     }
   }
   { params, }

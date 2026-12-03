@@ -20,7 +20,7 @@ test "Duration: weeks, unit conversions, is_positive and Effect-style aliases" {
     @Concurrent.Duration::seconds(3L).subtract(
       @Concurrent.Duration::seconds(5L),
     ),
-    @Concurrent.Duration::zero(),
+    @Concurrent.Duration::seconds(2L).negate(),
   )
   assert_eq(
     @Concurrent.Duration::seconds(10L).divide(2.0),
@@ -46,7 +46,7 @@ test "Duration::divide_unsafe follows the fallback rules" {
     @Concurrent.Duration::infinity().divide_unsafe(0.0),
     @Concurrent.Duration::zero(),
   )
-  assert_eq(ten.divide_unsafe(-1.0), @Concurrent.Duration::zero())
+  assert_eq(ten.divide_unsafe(-1.0), ten.negate())
   assert_eq(ten.divide_unsafe(0.0 / 0.0), @Concurrent.Duration::zero())
   assert_eq(ten.divide_unsafe(1.0 / 0.0), @Concurrent.Duration::zero())
   assert_eq(

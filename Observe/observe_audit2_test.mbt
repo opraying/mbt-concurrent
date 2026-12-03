@@ -255,12 +255,10 @@ test "LogEntry console, structured and level names" {
     "spans": {},
   })
   assert_eq(@Observe.LogLevel::values().map(l => l.as_str()), [
-    "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL", "OFF",
+    "ALL", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL", "NONE",
   ])
   for l in @Observe.LogLevel::values() {
-    if l != Off {
-      assert_eq(@Observe.LogLevel::from_string(l.as_str()), Some(l))
-    }
+    assert_eq(@Observe.LogLevel::from_string_lenient(l.as_str()), Some(l))
   }
 }
 

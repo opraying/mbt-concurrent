@@ -119,24 +119,6 @@ fn date_time_make_day(year : Int64, month0 : Int64, day : Int64) -> Int64 {
 }
 
 ///|
-fn date_time_is_leap(year : Int64) -> Bool {
-  date_time_floor_mod(year, 4L) == 0L &&
-  (
-    date_time_floor_mod(year, 100L) != 0L ||
-    date_time_floor_mod(year, 400L) == 0L
-  )
-}
-
-///|
-fn date_time_days_in_month(year : Int64, month : Int64) -> Int64 {
-  match month {
-    2L => if date_time_is_leap(year) { 29L } else { 28L }
-    4L | 6L | 9L | 11L => 30L
-    _ => 31L
-  }
-}
-
-///|
 /// How a wall-clock time that does not map to exactly one instant is resolved
 /// (Effect `Disambiguation`): in a gap (clocks jump forward) `Compatible` and
 /// `Later` pick the later instant, `Earlier` the earlier one; in an overlap
@@ -462,10 +444,10 @@ fn date_time_parse_iso(input : StringView) -> Int64? {
     }
   }
   guard month >= 1L && month <= 12L else { return None }
-  guard day >= 1L && day <= date_time_days_in_month(year, month) else {
-    return None
-  }
-  let days = date_time_days_from_civil(year, month, day)
+  // Like V8's `Date` (what Effect's `DateTime.make` runs on), any day 1-31 is accepted
+  // and an impossible date rolls over into the next month ("2023-02-29" is March 1).
+  guard day >= 1L && day <= 31L else { return None }
+  let days = date_time_days_from_civil(year, month, 1L) + day - 1L
   if pos == n {
     return date_time_checked_millis(days * date_time_ms_per_day)
   }
@@ -513,13 +495,9 @@ fn date_time_parse_iso(input : StringView) -> Int64? {
     0L
   } else if (chars[pos] == 'Z' || chars[pos] == 'z') && pos + 1 == n {
     0L
-  } else if n - pos == 3 && (chars[pos] == '+' || chars[pos] == '-') {
-    // ±HH
-    guard date_time_read_digits(chars, pos + 1, 2) is Some(h) && h <= 23L else {
-      return None
-    }
-    (if chars[pos] == '-' { -h } else { h }) * date_time_ms_per_hour
   } else {
+    // ECMAScript accepts only `±HH:MM` / `±HHMM` (no hour-only or seconds offsets).
+    guard n - pos == 5 || n - pos == 6 else { return None }
     guard time_zone_parse_offset(chars, pos) is Some(o) else { return None }
     o
   }
@@ -759,8 +737,10 @@ pub fn DateTime::from_parts(
 /// Parses an ISO-8601 / ECMAScript date-time string into a `Utc` value:
 /// `YYYY`, `YYYY-MM`, `YYYY-MM-DD` (or `±YYYYYY` years), optionally followed by
 /// `T` (or a space) `HH:mm[:ss[.fff]]` and a zone designator `Z` / `±HH:MM` /
-/// `±HHMM` / `±HH`. Strings without a designator are read as UTC, as Effect
-/// does. Unlike lenient JS engines, impossible dates such as `2023-02-30` are rejected.
+/// `±HHMM` (like JavaScript's `Date`, an hour-only `±HH` offset is rejected). Strings without a designator are read as UTC, as Effect
+/// does. Like V8's `Date`, an impossible day up to 31 rolls over into the next month
+/// (`2023-02-30` is March 2). Non-ISO strings (`"March 7, 2024"`, `"2024/01/01"`), which JS
+/// engines parse with implementation-defined heuristics in host-local time, are rejected.
 #alias(parse)
 pub fn DateTime::make(input : StringView) -> DateTime raise DateTimeError {
   match date_time_parse_iso(input) {
@@ -791,7 +771,8 @@ pub fn DateTime::make_zoned(
 /// Parses a zoned string as produced by `format_iso_zoned`:
 /// `2024-01-01T12:00:00.000+01:00[Europe/Paris]` (zone resolved through
 /// `TimeZone::from_string` and the optional `database`) or a plain ISO string
-/// ending in an offset such as `2024-01-01T12:00:00+01:00` (fixed-offset zone).
+/// ending in an offset such as `2024-01-01T12:00:00+01:00` (fixed-offset zone, read like
+/// Effect's `parseOffset`: a trailing `±HH:MM` / `±HHMM`, so seconds offsets are rejected).
 pub fn DateTime::make_zoned_from_string(
   input : StringView,
   database? : TimeZoneDatabase,
@@ -809,9 +790,8 @@ pub fn DateTime::make_zoned_from_string(
     }
     return DateTime::make(String::from_array(chars[0:i])).set_zone(zone)
   }
-  match time_zone_parse_offset_suffix(chars) {
-    Some(offset) =>
-      DateTime::make(input).set_zone(TimeZone::make_offset(offset))
+  match time_zone_effect_offset_suffix(chars) {
+    Some(offset) => DateTime::make(input).set_zone(TimeZone::Offset(offset))
     None => raise InvalidInput(input.to_owned())
   }
 }

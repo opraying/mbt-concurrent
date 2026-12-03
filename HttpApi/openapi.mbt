@@ -98,12 +98,135 @@ fn register_schema_doc(
   let rewritten = rewrite_openapi_refs(doc.schema)
   match identifier {
     Some(id) if !id.is_empty() => {
+      // Effect's built-in error components carry no description (it only
+      // labels the response).
+      let rewritten = if id.has_prefix("effect_HttpApiError_") &&
+        rewritten is Object(o) &&
+        o.contains("description") {
+        let copy : Map[String, @json.Json] = Map([])
+        for k, v in o {
+          if k != "description" {
+            copy[k] = v
+          }
+        }
+        @json.Json::object(copy)
+      } else {
+        rewritten
+      }
       components_schemas[id] = rewritten
       @json.Json::object(
         Map([("$ref", @json.Json::string("#/components/schemas/\{id}"))]),
       )
     }
     _ => rewritten
+  }
+}
+
+///|
+/// Effect's pattern for a number written as a string (`toCodecStringTree`).
+let string_tree_number_pattern : String = "^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?$"
+
+///|
+/// The JSON Schema of a parameter's string form, as Effect documents
+/// parameters through `Schema.toCodecStringTree`: numbers and integers become
+/// strings matching a number pattern (their checks are dropped), booleans,
+/// `null` and non-string literals become string enums, and arrays, unions
+/// and objects are converted member by member.
+fn string_tree_json_schema(schema : @json.Json) -> @json.Json {
+  guard schema is Object(obj) else { return schema }
+  let out : Map[String, @json.Json] = Map([])
+  for k, v in obj {
+    out[k] = v
+  }
+  if obj.get("enum") is Some(Array(values)) &&
+    values.iter().any(v => !(v is String(_))) {
+    let strings = values.map(v => {
+      match v {
+        String(_) => v
+        Null => @json.Json::string("null")
+        True => @json.Json::string("true")
+        False => @json.Json::string("false")
+        other => @json.Json::string(other.stringify())
+      }
+    })
+    return @json.Json::object(
+      Map([
+        ("type", @json.Json::string("string")),
+        ("enum", @json.Json::array(strings)),
+      ]),
+    )
+  }
+  match obj.get("type") {
+    Some(String("integer" | "number")) =>
+      return @json.Json::object(
+        Map([
+          ("type", @json.Json::string("string")),
+          ("pattern", @json.Json::string(string_tree_number_pattern)),
+        ]),
+      )
+    Some(String("boolean")) =>
+      return @json.Json::object(
+        Map([
+          ("type", @json.Json::string("string")),
+          (
+            "enum",
+            @json.Json::array([
+              @json.Json::string("true"),
+              @json.Json::string("false"),
+            ]),
+          ),
+        ]),
+      )
+    Some(String("null")) =>
+      return @json.Json::object(
+        Map([
+          ("type", @json.Json::string("string")),
+          ("enum", @json.Json::array([@json.Json::string("null")])),
+        ]),
+      )
+    _ => ()
+  }
+  for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
+    if obj.get(key) is Some(Array(members)) {
+      out[key] = @json.Json::array(members.map(string_tree_json_schema))
+    }
+  }
+  for key in ["items", "additionalProperties"] {
+    if obj.get(key) is Some(Object(_) as item) {
+      out[key] = string_tree_json_schema(item)
+    }
+  }
+  if obj.get("properties") is Some(Object(props)) {
+    let next : Map[String, @json.Json] = Map([])
+    for k, v in props {
+      next[k] = string_tree_json_schema(v)
+    }
+    out["properties"] = @json.Json::object(next)
+  }
+  @json.Json::object(out)
+}
+
+///|
+/// `schema` without its `{"type": "null"}` alternative (an `anyOf` of one
+/// remaining member collapses to that member).
+fn drop_null_member(schema : @json.Json) -> @json.Json {
+  guard schema is Object(obj) && obj.get("anyOf") is Some(Array(members)) else {
+    return schema
+  }
+  let kept = members.filter(m => {
+    !(m is Object(o) && o.length() == 1 && o.get("type") is Some(String("null")))
+  })
+  if kept.length() == members.length() {
+    schema
+  } else if kept.length() == 1 && obj.length() == 1 {
+    kept[0]
+  } else {
+    let out : Map[String, @json.Json] = Map([])
+    for k, v in obj {
+      out[k] = v
+    }
+    out["anyOf"] = @json.Json::array(kept)
+    @json.Json::object(out)
   }
 }
 
@@ -124,16 +247,21 @@ fn extract_parameters_from_doc(
   }
   let required = openapi_required_names(schema)
   for name, prop_schema in props {
+    let is_required = location == "path" || required.contains(name)
+    // An optional parameter is absent rather than null in Effect's string
+    // codec, so its `null` alternative is not documented.
+    let prop_schema = if is_required {
+      prop_schema
+    } else {
+      drop_null_member(prop_schema)
+    }
     out.push(
       @json.Json::object(
         Map([
           ("name", @json.Json::string(name)),
           ("in", @json.Json::string(location)),
-          ("schema", rewrite_openapi_refs(prop_schema)),
-          (
-            "required",
-            @json.Json::boolean(location == "path" || required.contains(name)),
-          ),
+          ("schema", string_tree_json_schema(rewrite_openapi_refs(prop_schema))),
+          ("required", @json.Json::boolean(is_required)),
         ]),
       ),
     )

@@ -3,7 +3,8 @@ test "LogLevel ordering, ordinal alias, values/all_levels, and from_string/parse
   let levels = @Observe.LogLevel::values()
   assert_eq(levels, @Observe.LogLevel::all_levels())
   assert_eq(levels, [
-    @Observe.LogLevel::Trace,
+    @Observe.LogLevel::All,
+    Trace,
     Debug,
     Info,
     Warn,
@@ -30,29 +31,37 @@ test "LogLevel ordering, ordinal alias, values/all_levels, and from_string/parse
   assert_false(@Observe.LogLevel::Off.is_enabled(@Observe.LogLevel::Trace))
   assert_false(@Observe.LogLevel::Fatal.is_enabled(@Observe.LogLevel::Off))
 
+  // from_string / parse decode exactly Effect's literals.
+  for
+    pair in [
+      ("All", @Observe.LogLevel::All),
+      ("Trace", Trace),
+      ("Debug", Debug),
+      ("Info", Info),
+      ("Warn", Warn),
+      ("Error", Error),
+      ("Fatal", Fatal),
+      ("None", Off),
+    ] {
+    assert_eq(@Observe.LogLevel::from_string(pair.0), Some(pair.1))
+    assert_eq(@Observe.LogLevel::parse(pair.0), Some(pair.1))
+  }
+  assert_eq(@Observe.LogLevel::from_string("trace"), None)
+  assert_eq(@Observe.LogLevel::from_string(" Info"), None)
+  // from_string_lenient takes user input.
   assert_eq(
-    @Observe.LogLevel::from_string("trace"),
-    Some(@Observe.LogLevel::Trace),
+    @Observe.LogLevel::from_string_lenient("  ALL \t"),
+    Some(@Observe.LogLevel::All),
   )
   assert_eq(
-    @Observe.LogLevel::parse("  ALL \t"),
-    Some(@Observe.LogLevel::Trace),
-  )
-  assert_eq(@Observe.LogLevel::parse("DEBUG"), Some(@Observe.LogLevel::Debug))
-  assert_eq(
-    @Observe.LogLevel::from_string("Info"),
-    Some(@Observe.LogLevel::Info),
-  )
-  assert_eq(@Observe.LogLevel::parse("WARN"), Some(@Observe.LogLevel::Warn))
-  assert_eq(
-    @Observe.LogLevel::from_string("warning"),
+    @Observe.LogLevel::from_string_lenient("warning"),
     Some(@Observe.LogLevel::Warn),
   )
-  assert_eq(@Observe.LogLevel::parse("error"), Some(@Observe.LogLevel::Error))
-  assert_eq(@Observe.LogLevel::parse("FATAL"), Some(@Observe.LogLevel::Fatal))
-  assert_eq(@Observe.LogLevel::from_string("off"), Some(@Observe.LogLevel::Off))
-  assert_eq(@Observe.LogLevel::parse("None"), Some(@Observe.LogLevel::Off))
-  assert_eq(@Observe.LogLevel::from_string("verbose"), None)
+  assert_eq(
+    @Observe.LogLevel::from_string_lenient("off"),
+    Some(@Observe.LogLevel::Off),
+  )
+  assert_eq(@Observe.LogLevel::from_string_lenient("verbose"), None)
   assert_eq(@Observe.LogLevel::parse(""), None)
 }
 
@@ -232,7 +241,10 @@ test "Logger::batched deterministic batch size, clock interval flush, and tracer
   let snap = span.snapshot()
   assert_eq(snap.events.length(), 1)
   assert_eq(snap.events[0].name, "cache-miss")
-  assert_eq(snap.events[0].attributes, [("level", "WARN"), ("key", "u42")])
+  assert_eq(snap.events[0].attributes, [
+    ("key", "u42"),
+    ("effect.logLevel", "WARN"),
+  ])
 }
 
 ///|

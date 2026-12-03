@@ -6,9 +6,12 @@ fn default_observe_clock() -> @Concurrent.Clock {
 }
 
 ///|
-/// Severity level for structured log records, ordered from `Trace` to `Off`.
+/// Severity level for structured log records, ordered from `All` (least
+/// restrictive, Effect's `All`) through `Trace` .. `Fatal` to `Off` (Effect's
+/// `None`).
 #derive(Eq, Compare, @debug.Debug)
 pub(all) enum LogLevel {
+  All
   Trace
   Debug
   Info
@@ -27,25 +30,27 @@ pub impl Show for LogLevel with fn output(self, logger) {
 pub extend LogLevel with Show::{output}
 
 ///|
-/// Return the numeric severity ordinal of this `LogLevel` (`Trace = 0` .. `Off = 6`).
+/// Return the numeric severity ordinal of this `LogLevel` (`All = 0`,
+/// `Trace = 1` .. `Off = 7`).
 #alias(get_ordinal)
 pub fn LogLevel::ordinal(self : LogLevel) -> Int32 {
   match self {
-    Trace => 0
-    Debug => 1
-    Info => 2
-    Warn => 3
-    Error => 4
-    Fatal => 5
-    Off => 6
+    All => 0
+    Trace => 1
+    Debug => 2
+    Info => 3
+    Warn => 4
+    Error => 5
+    Fatal => 6
+    Off => 7
   }
 }
 
 ///|
-/// Return all `LogLevel` values ordered from least restrictive (`Trace`) to most restrictive (`Off`).
+/// Return all `LogLevel` values ordered from least restrictive (`All`) to most restrictive (`Off`).
 #alias(all_levels)
 pub fn LogLevel::values() -> Array[LogLevel] {
-  [Trace, Debug, Info, Warn, Error, Fatal, Off]
+  [All, Trace, Debug, Info, Warn, Error, Fatal, Off]
 }
 
 ///|
@@ -117,12 +122,33 @@ fn normalize_log_level_token(raw : StringView) -> String {
 }
 
 ///|
-/// Parse a case-insensitive log level string (`trace`, `debug`, `info`, `warn`/`warning`,
-/// `error`, `fatal`, `off`/`none`, `all` -> `Trace`), returning `None` for unrecognized input.
+/// Parse a log level exactly as Effect decodes `LogLevel` (`Schema.Literals` of
+/// its values): `All`, `Trace`, `Debug`, `Info`, `Warn`, `Error`, `Fatal` and
+/// `None` (`Off`), case-sensitive and untrimmed. Returns `None` for anything
+/// else; see `LogLevel::from_string_lenient` for user-facing input.
 #alias(parse)
 pub fn LogLevel::from_string(raw : StringView) -> LogLevel? {
+  match raw {
+    "All" => Some(All)
+    "Trace" => Some(Trace)
+    "Debug" => Some(Debug)
+    "Info" => Some(Info)
+    "Warn" => Some(Warn)
+    "Error" => Some(Error)
+    "Fatal" => Some(Fatal)
+    "None" => Some(Off)
+    _ => None
+  }
+}
+
+///|
+/// Parse a log level leniently (environment variables, flags): surrounding
+/// whitespace is ignored, case is ignored, and `warning`, `off` and `none` are
+/// accepted (`all`, `trace`, `debug`, `info`, `warn`, `error`, `fatal`).
+pub fn LogLevel::from_string_lenient(raw : StringView) -> LogLevel? {
   match normalize_log_level_token(raw) {
-    "trace" | "all" => Some(Trace)
+    "all" => Some(All)
+    "trace" => Some(Trace)
     "debug" => Some(Debug)
     "info" => Some(Info)
     "warn" | "warning" => Some(Warn)
@@ -134,16 +160,18 @@ pub fn LogLevel::from_string(raw : StringView) -> LogLevel? {
 }
 
 ///|
-/// Return the uppercase string name of this `LogLevel`.
+/// Return the uppercase label of this `LogLevel` (Effect's `label`: `ALL`,
+/// `TRACE`, ..., `FATAL`, and `NONE` for `Off`).
 pub fn LogLevel::as_str(self : LogLevel) -> String {
   match self {
+    All => "ALL"
     Trace => "TRACE"
     Debug => "DEBUG"
     Info => "INFO"
     Warn => "WARN"
     Error => "ERROR"
     Fatal => "FATAL"
-    Off => "OFF"
+    Off => "NONE"
   }
 }
 
@@ -645,7 +673,7 @@ fn level_ansi_colors(level : LogLevel) -> Array[String] {
     Warn => ["33"]
     Error => ["31"]
     Fatal => ["101", "30"]
-    Off => []
+    All | Off => []
   }
 }
 
@@ -1012,7 +1040,7 @@ pub fn Logger::with_leveled_console(
       match console {
         Some(c) =>
           match entry.level {
-            Trace => c.trace(line)
+            All | Trace => c.trace(line)
             Debug => c.debug(line)
             Info => c.info(line)
             Warn => c.warn(line)
@@ -1029,6 +1057,9 @@ pub fn Logger::with_leveled_console(
 ///|
 /// Build a `Logger` that records each log entry as a `SpanEvent` on the currently active
 /// `Span` returned by `active_span()` (no-op when no span is active or the span has ended).
+/// Like Effect's `Logger.tracerLogger`, the event's attributes are the entry's
+/// annotations followed by `effect.fiberId` (when known), `effect.logLevel` (the
+/// uppercase label) and `effect.cause` (when the entry has a cause).
 pub fn Logger::tracer_logger(
   active_span : () -> Span?,
   clock? : @Concurrent.Clock,
@@ -1036,9 +1067,18 @@ pub fn Logger::tracer_logger(
   Logger::new(
     entry => {
       if active_span() is Some(span) && !span.is_ended() {
-        let attrs : Array[(String, String)] = [("level", entry.level.as_str())]
+        // Effect's tracerLogger: the annotations, then `effect.fiberId`,
+        // `effect.logLevel` and (with a cause) `effect.cause`.
+        let attrs : Array[(String, String)] = []
         for pair in entry.annotations {
           attrs.push(pair)
+        }
+        if entry.fiber_id is Some(id) {
+          attrs.push(("effect.fiberId", id.to_string()))
+        }
+        attrs.push(("effect.logLevel", entry.level.as_str()))
+        if entry.cause is Some(cause) && cause != "" {
+          attrs.push(("effect.cause", cause))
         }
         span.add_event(entry.message, attributes=attrs[:])
       }

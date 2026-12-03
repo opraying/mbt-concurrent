@@ -618,27 +618,24 @@ pub fn Tracer::native_tracer(
 }
 
 ///|
-/// Start a new active `Span`. If `parent` is provided and `root` is `false`,
-/// inherits `parent.trace_id()`, `parent.sampled()`, and links `parent_span_id = Some(parent.span_id())`.
-/// When `root=true`, ignores `parent` and starts a fresh root trace.
+/// Start a new active `Span`. If `parent` is provided it inherits
+/// `parent.trace_id()`, `parent.sampled()`, and links `parent_span_id = Some(parent.span_id())`.
+/// Without a `parent` it starts a fresh root trace. (There is no ambient
+/// parent, so Effect's `root` option, which an explicit `parent` overrides,
+/// has no counterpart.)
 pub fn Tracer::start_span(
   self : Tracer,
   name : String,
   parent? : Span,
-  root~ : Bool = false,
   sampled? : Bool,
   attributes~ : ArrayView[(String, String)] = [][:],
   kind~ : SpanKind = Internal,
   links~ : ArrayView[SpanLink] = [][:],
 ) -> Span {
   let span_id = self.new_span_id()
-  let (trace_id, parent_span_id, inherited_sampled) = if root {
-    (self.new_trace_id(), None, true)
-  } else {
-    match parent {
-      Some(p) => (p.trace_id(), Some(p.span_id()), p.sampled())
-      None => (self.new_trace_id(), None, true)
-    }
+  let (trace_id, parent_span_id, inherited_sampled) = match parent {
+    Some(p) => (p.trace_id(), Some(p.span_id()), p.sampled())
+    None => (self.new_trace_id(), None, true)
   }
   let eff_sampled = match sampled {
     Some(s) => s
@@ -665,23 +662,22 @@ pub fn Tracer::start_child_span(
 ///|
 /// Start a new active `Span` whose parent is an `ExternalSpan` propagated from
 /// another service or tracing system, inheriting `parent.trace_id`, `parent.sampled`,
-/// and linking `parent_span_id = Some(parent.span_id)` unless `root=true`.
+/// and linking `parent_span_id = Some(parent.span_id)`.
 pub fn Tracer::start_span_with_external_parent(
   self : Tracer,
   name : String,
   parent : ExternalSpan,
-  root~ : Bool = false,
   sampled? : Bool,
   attributes~ : ArrayView[(String, String)] = [][:],
   kind~ : SpanKind = Internal,
   links~ : ArrayView[SpanLink] = [][:],
 ) -> Span {
   let span_id = self.new_span_id()
-  let (trace_id, parent_span_id, inherited_sampled) = if root {
-    (self.new_trace_id(), None, true)
-  } else {
-    (parent.trace_id, Some(parent.span_id), parent.sampled)
-  }
+  let (trace_id, parent_span_id, inherited_sampled) = (
+    parent.trace_id,
+    Some(parent.span_id),
+    parent.sampled,
+  )
   let eff_sampled = match sampled {
     Some(s) => s
     None => inherited_sampled
@@ -763,7 +759,6 @@ pub async fn[A, E] Tracer::with_span_async(
   name : String,
   body : async (Span) -> @Concurrent.Outcome[A, E],
   parent? : Span,
-  root~ : Bool = false,
   sampled? : Bool,
   attributes~ : ArrayView[(String, String)] = [][:],
   kind~ : SpanKind = Internal,
@@ -772,7 +767,6 @@ pub async fn[A, E] Tracer::with_span_async(
   let span = self.start_span(
     name,
     parent?,
-    root~,
     sampled?,
     attributes~,
     kind~,
@@ -815,7 +809,6 @@ pub fn[A] Tracer::with_span_sync(
   name : String,
   body : (Span) -> A raise?,
   parent? : Span,
-  root~ : Bool = false,
   sampled? : Bool,
   attributes~ : ArrayView[(String, String)] = [][:],
   kind~ : SpanKind = Internal,
@@ -824,7 +817,6 @@ pub fn[A] Tracer::with_span_sync(
   let span = self.start_span(
     name,
     parent?,
-    root~,
     sampled?,
     attributes~,
     kind~,

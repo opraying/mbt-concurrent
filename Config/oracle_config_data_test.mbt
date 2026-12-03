@@ -959,11 +959,5 @@ let oracle_config_fixture : String =
 /// Allowlisted (intentional) differences for suite `config`.
 let oracle_config_allowlist : String =
   #|{
-  #| "tag:trim": "Config's scalar parsers trim surrounding whitespace (\" 7 \" reads as 7); Effect's StringTree codecs reject it",
-  #| "tag:bool-case": "Config::bool is case-insensitive (TRUE, On); Effect's BooleanLiterals are lowercase only",
-  #| "tag:bare-number": "Config::duration and Config::byte_size also accept a bare number (milliseconds / bytes); Effect requires a unit",
-  #| "tag:byte-size-compact": "Config::byte_size accepts a unit without a space (1KB, as @Data.ByteSize::parse does); Effect requires \"1 KB\"",
-  #| "tag:int32": "Config::int reads an Int32; Effect's Int is any safe integer (use Config::int64)",
-  #| "tag:split-trim": "Config::string_array / array_of / record_of trim each separated item; Effect keeps the surrounding spaces",
-  #| "tag:record-strict": "Config::record_of rejects a delimited entry without the key/value separator; Effect silently drops it"
+  #| "tag:int32": "Config::int reads an Int32; Effect's Int is any safe integer (use Config::int64)"
   #|}

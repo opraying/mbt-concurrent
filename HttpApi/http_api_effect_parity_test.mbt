@@ -668,10 +668,12 @@ async test "parity: with_typed_headers server header encoding error responds wit
   let api = @HttpApi.HttpApi::make("EncFailApi").add(
     @HttpApi.HttpApiGroup::make("hdrs").add(ep),
   )
-  let builder = @HttpApi.HttpApiBuilder::make(api).handle(ep, fn(_req) {
-    // "ab" violates min_length(5) on encode
-    Success(@HttpApi.HttpApiSchema::with_headers_value("ok", "ab"))
-  })
+  let builder = @HttpApi.HttpApiBuilder::make(api)
+    .with_decode_error_handler(e => e.to_response())
+    .handle(ep, fn(_req) {
+      // "ab" violates min_length(5) on encode
+      Success(@HttpApi.HttpApiSchema::with_headers_value("ok", "ab"))
+    })
   let raw_client = builder.to_router().to_client()
   let resp = parity_expect_ok(raw_client.get("http://localhost:3000/enc-fail"))
   assert_eq(resp.status, 500)
@@ -966,10 +968,11 @@ async test "parity: API ParseOptions (on_excess_property=Error, errors=First/All
       on_excess_property: @Schema.OnExcessProperty::Reject,
     })
 
-  let strict_builder = @HttpApi.HttpApiBuilder::make(strict_api).group(
-    "items",
-    fn(g) { g.handle(ep, fn(req) { Success(req.payload.name) }) },
-  )
+  let strict_builder = @HttpApi.HttpApiBuilder::make(strict_api)
+    .with_decode_error_handler(e => e.to_response())
+    .group("items", fn(g) {
+      g.handle(ep, fn(req) { Success(req.payload.name) })
+    })
   let raw_strict = strict_builder.to_router().to_client()
   // Excess property "extra" must be rejected with 400
   let excess_resp = parity_expect_ok(
@@ -1001,11 +1004,11 @@ async test "parity: API ParseOptions (on_excess_property=Error, errors=First/All
       errors: @Schema.Errors::First,
       on_excess_property: @Schema.OnExcessProperty::Ignore,
     })
-  let first_builder = @HttpApi.HttpApiBuilder::make(first_api).group("items", fn(
-    g,
-  ) {
-    g.handle(ep, fn(req) { Success(req.payload.name) })
-  })
+  let first_builder = @HttpApi.HttpApiBuilder::make(first_api)
+    .with_decode_error_handler(e => e.to_response())
+    .group("items", fn(g) {
+      g.handle(ep, fn(req) { Success(req.payload.name) })
+    })
   let first_bad = parity_expect_ok(
     first_builder
     .to_router()

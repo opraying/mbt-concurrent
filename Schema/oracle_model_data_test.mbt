@@ -304,6 +304,4 @@ let oracle_model_fixture : String =
 ///|
 /// Allowlisted (intentional) differences for suite `model`.
 let oracle_model_allowlist : String =
-  #|{
-  #| "jsonSchema/User.insert": "Schema::from_json_string exports a bare string (no contentMediaType/contentSchema), and our is_int() check exports type integer without Effect's safe-integer minimum/maximum (same accepted values)"
-  #|}
+  #|{}

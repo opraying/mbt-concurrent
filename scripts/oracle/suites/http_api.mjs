@@ -23,8 +23,17 @@ export const suite = {
     const OA = await load("http-api/OpenApi")
     const HC = await load("http-api/HttpApiClient")
 
-    // ---- schema specs
+    // ---- schema specs. A spec object stands for one schema value, so each is
+    // built once: Effect dedups OpenAPI components by schema identity.
+    const built = new WeakMap()
     const schema = (s) => {
+      if (typeof s === "object" && s !== null) {
+        if (!built.has(s)) built.set(s, buildSchema(s))
+        return built.get(s)
+      }
+      return buildSchema(s)
+    }
+    const buildSchema = (s) => {
       if (typeof s === "string") {
         switch (s) {
           case "String": return S.String
@@ -168,7 +177,7 @@ export const suite = {
       return tags.length > 0 ? tags : undefined
     }
 
-    // Our paths are normalized: a leading "/" is added and a trailing one dropped.
+    // Paths whose prefix/trailing-slash handling once differed (kept as a tag).
     const normalizeTags = (path, prefix) =>
       (path.length > 1 && path.endsWith("/")) || (prefix !== undefined && !prefix.startsWith("/"))
         ? ["path-normalize"]
@@ -322,8 +331,7 @@ export const suite = {
       ]
     })
 
-    // Effect emits a suffixed duplicate component (Item_1, ...) for each further
-    // endpoint that uses the same identified schema.
+    // One identified schema value used by several endpoints is one component.
     const Item = { ann: { identifier: "Item" }, of: { struct: [["sku", "String"]] } }
     addDoc("reuse", {
       id: "reuse",

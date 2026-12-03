@@ -182,9 +182,12 @@ test "HttpApiError standard status codes, JSON codec, and ProblemDetails" {
     let (err, expected_status, expected_tag) = item
     assert_eq(err.status(), expected_status)
     assert_eq(err.tag(), expected_tag)
+    // Effect's wire form of a built-in error carries only its tag.
     let encoded = schema.encode(err)
+    assert_eq(encoded, { "_tag": Json::string(expected_tag) })
     let decoded = schema.decode(encoded)
-    assert_eq(decoded, err)
+    assert_eq(decoded.tag(), err.tag())
+    assert_eq(decoded.status(), err.status())
     let resp = err.to_response()
     assert_eq(resp.status, expected_status)
   }
@@ -453,7 +456,9 @@ async test "HttpApi end-to-end typed CRUD, validation 400, typed 404/409, securi
   ]
   let mut next_id = 3
 
+  // Opt in to structured decode-error bodies (Effect answers an empty 400).
   let builder = @HttpApi.HttpApiBuilder::make(api)
+    .with_decode_error_handler(e => e.to_response())
     .group("users", fn(g) {
       g
       .handle(list_users, fn(req) {

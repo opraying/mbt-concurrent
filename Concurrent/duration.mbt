@@ -174,6 +174,7 @@ pub fn Duration::to_micros(self : Duration) -> Int64? {
 
 ///|
 /// Convert a finite `Duration` to whole milliseconds (truncating toward zero), returning `None` for infinite durations.
+/// Effect's fractional `Duration.toMillis` is `Duration::to_millis_f64`.
 pub fn Duration::to_millis(self : Duration) -> Int64? {
   match self {
     Finite(n) =>
@@ -196,10 +197,19 @@ pub fn Duration::to_seconds_f64(self : Duration) -> Double {
       if n == duration_neg_inf_nanos {
         -duration_pos_inf_f64
       } else {
-        n.to_double() / 1_000_000_000.0
+        self.to_unit_f64(duration_nanos_per_second)
       }
     Infinity => duration_pos_inf_f64
   }
+}
+
+///|
+/// Convert this `Duration` to fractional milliseconds (Effect `Duration.toMillis`):
+/// `+Infinity` / `-Infinity` for the infinities, the exact count for a whole-millisecond
+/// duration and the nanosecond count divided by `1e6` otherwise. See `Duration::to_millis`
+/// for the truncated whole-millisecond count.
+pub fn Duration::to_millis_f64(self : Duration) -> Double {
+  self.to_unit_f64(duration_nanos_per_milli)
 }
 
 ///|
@@ -247,29 +257,138 @@ pub fn Duration::add(self : Duration, other : Duration) -> Duration {
 }
 
 ///|
-/// Subtract `other` from `self`, clamping at `Duration::zero()` when the exact
-/// difference would be negative and saturating to `Infinity` on positive overflow
-/// (for example when subtracting a negative duration or `negative_infinity()`).
+/// Subtract `other` from `self` (Effect `Duration.subtract`). The result can be
+/// negative. Infinities follow signed-infinity arithmetic: an infinity minus itself is
+/// `Duration::zero()`, `Infinity` minus anything else is `Infinity`,
+/// `negative_infinity()` minus anything else is `negative_infinity()`, and a finite
+/// duration minus `Infinity` (resp. `negative_infinity()`) is `negative_infinity()`
+/// (resp. `Infinity`). A finite result outside the `Int64` nanosecond range saturates
+/// to the infinity of its sign.
 #alias(subtract)
 pub fn Duration::sub(self : Duration, other : Duration) -> Duration {
+  let self_neg_inf = self is Finite(n) && n == duration_neg_inf_nanos
+  let other_neg_inf = other is Finite(n) && n == duration_neg_inf_nanos
   match (self, other) {
     (Infinity, Infinity) => Finite(0L)
-    (Infinity, Finite(_)) => Infinity
-    (Finite(_), Infinity) => Finite(0L)
+    (Infinity, _) => Infinity
+    _ if self_neg_inf => if other_neg_inf { Finite(0L) } else { self }
+    (_, Infinity) => Finite(duration_neg_inf_nanos)
+    _ if other_neg_inf => Infinity
     (Finite(a), Finite(b)) =>
-      if a == duration_neg_inf_nanos {
-        Finite(0L)
-      } else if b == duration_neg_inf_nanos {
+      if b < 0L && a > duration_max_nanos + b {
         Infinity
-      } else if a <= b {
-        Finite(0L)
-      } else if b < 0L && a > duration_max_nanos + b {
-        Infinity
+      } else if b > 0L && a <= duration_neg_inf_nanos + b {
+        Finite(duration_neg_inf_nanos)
       } else {
         Finite(a - b)
       }
   }
 }
+
+///|
+/// `true` when Effect would hold this finite duration in its `Millis` representation
+/// (a whole number of milliseconds, what `Duration.millis`/`seconds`/... build) rather
+/// than as `Nanos`; Effect's `times` and `divide` behave differently for the two.
+fn duration_is_whole_millis(n : Int64) -> Bool {
+  n % duration_nanos_per_milli == 0L
+}
+
+///|
+/// JavaScript's `Math.sign(x) * Math.round(Math.abs(x))` for a finite `x`.
+fn duration_round_ties_away(x : Double) -> Double {
+  let a = x.abs()
+  let f = a.floor()
+  let r = if a - f >= 0.5 { f + 1.0 } else { f }
+  if x < 0.0 {
+    -r
+  } else {
+    r
+  }
+}
+
+///|
+/// A whole number of nanoseconds held in a `Double`, saturating to the infinity of its
+/// sign outside the `Int64` range.
+fn duration_from_whole_nanos_f64(x : Double) -> Duration {
+  if x >= duration_max_nanos_f64 {
+    Infinity
+  } else if x <= -duration_max_nanos_f64 {
+    Finite(duration_neg_inf_nanos)
+  } else {
+    Finite(x.to_int64())
+  }
+}
+
+///|
+/// Effect's `make(number)` for a millisecond count: `NaN` and zero are zero, infinities
+/// map to the matching infinity, a whole count is exact and a fractional count is rounded
+/// to the nearest nanosecond with ties away from zero (computed in `Double`, like Effect).
+fn duration_from_millis_f64(x : Double) -> Duration {
+  if x != x || x == 0.0 {
+    Finite(0L)
+  } else if x == duration_pos_inf_f64 {
+    Infinity
+  } else if x == -duration_pos_inf_f64 {
+    Finite(duration_neg_inf_nanos)
+  } else if x == x.floor() {
+    if x.abs() > (duration_max_nanos / duration_nanos_per_milli).to_double() {
+      if x > 0.0 {
+        Infinity
+      } else {
+        Finite(duration_neg_inf_nanos)
+      }
+    } else {
+      Finite(x.to_int64() * duration_nanos_per_milli)
+    }
+  } else {
+    duration_from_whole_nanos_f64(duration_round_ties_away(x * 1_000_000.0))
+  }
+}
+
+///|
+/// Effect's `fromNanosNumber`: `NaN` is zero, infinities map to the matching infinity and
+/// a finite value is rounded with ties away from zero.
+fn duration_from_nanos_f64(x : Double) -> Duration {
+  if x != x {
+    Finite(0L)
+  } else if x == duration_pos_inf_f64 {
+    Infinity
+  } else if x == -duration_pos_inf_f64 {
+    Finite(duration_neg_inf_nanos)
+  } else {
+    duration_from_whole_nanos_f64(duration_round_ties_away(x))
+  }
+}
+
+///|
+/// Exact `n * k` for finite nanoseconds and an integral `Double` factor, saturating
+/// to the infinity of the product's sign.
+fn duration_mul_exact(n : Int64, k : Double) -> Duration {
+  if n == 0L || k == 0.0 {
+    return Finite(0L)
+  }
+  let negative = (n < 0L) != (k < 0.0)
+  let saturated = if negative {
+    Finite(duration_neg_inf_nanos)
+  } else {
+    Infinity
+  }
+  if k.abs() >= duration_max_nanos_f64 {
+    return saturated
+  }
+  let f = k.to_int64()
+  let abs_n = if n < 0L { -n } else { n }
+  let abs_f = if f < 0L { -f } else { f }
+  if abs_n > duration_max_nanos / abs_f {
+    saturated
+  } else {
+    Finite(n * f)
+  }
+}
+
+///|
+/// Largest integer a `Double` holds exactly together with all smaller ones (2^53 - 1).
+let duration_max_safe_integer : Double = 9007199254740991.0
 
 ///|
 fn mul_u64_u64(a : UInt64, b : UInt64) -> (UInt64, UInt64) {
@@ -307,34 +426,17 @@ fn decompose_pos_finite_f64(x : Double) -> (UInt64, Int32) {
 }
 
 ///|
-fn div_u128_by_u64(hi : UInt64, lo : UInt64, d : UInt64) -> (UInt64, UInt64) {
-  let mut rem = hi
-  let mut q = 0UL
-  for i in 0..<64 {
-    let bit = (lo >> (63 - i)) & 1UL
-    rem = (rem << 1) | bit
-    q = q << 1
-    if rem >= d {
-      rem = rem - d
-      q = q | 1UL
-    }
-  }
-  (q, rem)
-}
-
-///|
-/// Scale this duration by `factor` using exact `Int64`-safe arithmetic and half-up
-/// rounding. Non-positive or `NaN` factors yield `Duration::zero()`.
-pub fn Duration::scale(self : Duration, factor : Double) -> Duration {
+/// Exact `|n| * factor` for a positive finite nanosecond count and a positive finite
+/// factor, rounded half up (ties away from zero) and saturating to `Infinity`.
+fn duration_scale_exact_pos(d : Duration, factor : Double) -> Duration {
   if factor != factor || factor <= 0.0 {
     return Finite(0L)
   }
-  match self {
+  match d {
     Infinity => Infinity
     Finite(0L) => Finite(0L)
-    Finite(n) if n == duration_neg_inf_nanos => Finite(duration_neg_inf_nanos)
-    // Negative durations scale symmetrically: |n| * factor, then negate.
-    Finite(n) if n < 0L => Finite(-n).scale(factor).negate()
+    Finite(n) if n == duration_neg_inf_nanos => Finite(0L)
+    Finite(n) if n < 0L => Finite(0L)
     Finite(n) =>
       if factor == duration_pos_inf_f64 {
         Infinity
@@ -402,65 +504,115 @@ pub fn Duration::scale(self : Duration, factor : Double) -> Duration {
 }
 
 ///|
-/// Divide this duration by `divisor` using exact `Int64`-safe arithmetic and half-up
-/// rounding, returning `None` for non-positive, `NaN` or infinite divisors (like Effect's
-/// `Duration.divide`, which rejects every non-finite divisor).
+/// Multiply this duration by a `Double` `factor` (Effect `Duration.times` with a
+/// fractional or signed factor). The result can be negative. Infinities keep (positive
+/// factor), flip (negative factor) or collapse to `Duration::zero()` (zero or `NaN`).
+/// Like Effect, a whole-millisecond duration is scaled as a `Double` millisecond count;
+/// any other duration is scaled exactly by an integral factor, in `Double` nanoseconds when
+/// both the count and the product are safe integers, and exactly otherwise; fractional
+/// nanoseconds round to the nearest with ties away from zero. Results beyond the `Int64`
+/// nanosecond range saturate to the infinity of their sign.
+pub fn Duration::scale(self : Duration, factor : Double) -> Duration {
+  match self {
+    Infinity =>
+      if factor > 0.0 {
+        Infinity
+      } else if factor < 0.0 {
+        Finite(duration_neg_inf_nanos)
+      } else {
+        Finite(0L)
+      }
+    Finite(n) if n == duration_neg_inf_nanos =>
+      if factor > 0.0 {
+        Finite(duration_neg_inf_nanos)
+      } else if factor < 0.0 {
+        Infinity
+      } else {
+        Finite(0L)
+      }
+    Finite(n) if duration_is_whole_millis(n) =>
+      duration_from_millis_f64(
+        (n / duration_nanos_per_milli).to_double() * factor,
+      )
+    Finite(n) => {
+      let finite = factor == factor && factor.abs() != duration_pos_inf_f64
+      if finite && factor == factor.floor() {
+        return duration_mul_exact(n, factor)
+      }
+      let nanos_number = n.to_double()
+      let scaled = nanos_number * factor
+      if !finite ||
+        (
+          nanos_number.abs() <= duration_max_safe_integer &&
+          scaled.abs() <= duration_max_safe_integer
+        ) {
+        return duration_from_nanos_f64(scaled)
+      }
+      let magnitude = duration_scale_exact_pos(
+        Finite(if n < 0L { -n } else { n }),
+        factor.abs(),
+      )
+      if (n < 0L) != (factor < 0.0) {
+        magnitude.negate()
+      } else {
+        magnitude
+      }
+    }
+  }
+}
+
+///|
+/// Divide this duration by `divisor` (Effect `Duration.divide`), returning `None` for a
+/// zero, `NaN` or infinite divisor. The result can be negative and infinities divide to
+/// the infinity of the quotient's sign. Like Effect, a whole-millisecond duration is
+/// divided as a `Double` millisecond count (fractional nanoseconds round to the nearest,
+/// ties away from zero); any other duration is divided exactly with truncation toward
+/// zero and only by an integral divisor (`None` otherwise, as Effect's `BigInt` division
+/// rejects it).
 #alias(divide)
 pub fn Duration::divided_by(self : Duration, divisor : Double) -> Duration? {
-  if divisor != divisor || divisor <= 0.0 || divisor == duration_pos_inf_f64 {
+  if divisor != divisor ||
+    divisor.abs() == duration_pos_inf_f64 ||
+    divisor == 0.0 {
     return None
   }
   match self {
-    Infinity => Some(Infinity)
-    Finite(0L) => Some(Finite(0L))
+    Infinity =>
+      Some(
+        if divisor > 0.0 {
+          Infinity
+        } else {
+          Finite(duration_neg_inf_nanos)
+        },
+      )
     Finite(n) if n == duration_neg_inf_nanos =>
-      Some(Finite(duration_neg_inf_nanos))
-    // Negative durations divide symmetrically: |n| / divisor, then negate.
-    Finite(n) if n < 0L => Finite(-n).divided_by(divisor).map(d => d.negate())
-    Finite(n) => {
-      let max_u = duration_max_nanos.reinterpret_as_uint64()
-      let n_u = n.reinterpret_as_uint64()
-      let (m, e) = decompose_pos_finite_f64(divisor)
-      if m == 0UL {
-        return None
-      }
-      if e >= 0 {
-        if e >= 64 || (e > 0 && m >> (64 - e) != 0UL) {
-          return Some(Finite(0L))
-        }
-        let d = m << e
-        let q = n_u / d
-        let rem = n_u % d
-        let half = rem >= d - rem
-        let res = q + (if half { 1UL } else { 0UL })
-        Some(Finite(res.reinterpret_as_int64()))
-      } else {
-        let shift = -e
-        if shift >= 128 {
-          return Some(Infinity)
-        }
-        let (hi, lo) = if shift >= 64 {
-          let s = shift - 64
-          if s > 0 && n_u >> (64 - s) != 0UL {
-            return Some(Infinity)
-          }
-          (n_u << s, 0UL)
+      Some(
+        if divisor > 0.0 {
+          Finite(duration_neg_inf_nanos)
         } else {
-          (n_u >> (64 - shift), n_u << shift)
-        }
-        if hi >= m {
-          return Some(Infinity)
-        }
-        let (q, rem) = div_u128_by_u64(hi, lo, m)
-        let half = rem >= m - rem
-        if q > max_u || (q == max_u && half) {
-          Some(Infinity)
-        } else {
-          let res = q + (if half { 1UL } else { 0UL })
-          Some(Finite(res.reinterpret_as_int64()))
-        }
-      }
-    }
+          Infinity
+        },
+      )
+    Finite(n) if duration_is_whole_millis(n) =>
+      Some(
+        duration_from_millis_f64(
+          (n / duration_nanos_per_milli).to_double() / divisor,
+        ),
+      )
+    Finite(n) => duration_div_trunc(n, divisor)
+  }
+}
+
+///|
+/// Effect's `nanos / BigInt(by)`: `None` for a fractional divisor, otherwise the
+/// quotient truncated toward zero.
+fn duration_div_trunc(n : Int64, divisor : Double) -> Duration? {
+  if divisor != divisor.floor() {
+    None
+  } else if divisor.abs() >= duration_max_nanos_f64 {
+    Some(Finite(0L))
+  } else {
+    Some(Finite(n / divisor.to_int64()))
   }
 }
 
@@ -543,26 +695,13 @@ pub fn Duration::abs_diff(self : Duration, other : Duration) -> Duration {
 }
 
 ///|
-/// Multiply a duration by a non-negative integer `factor`, saturating to `Infinity`.
-/// Non-positive factors return `Duration::zero()`.
+/// Multiply a duration by an integer `factor` (Effect `Duration.times`). The result can be
+/// negative; infinities keep (positive factor), flip (negative factor) or collapse to
+/// `Duration::zero()` (zero factor). A whole-millisecond duration is multiplied as a
+/// `Double` millisecond count like Effect; any other duration exactly. Results beyond the
+/// `Int64` nanosecond range saturate to the infinity of their sign.
 pub fn Duration::times(self : Duration, factor : Int64) -> Duration {
-  if factor <= 0L {
-    return Finite(0L)
-  }
-  match self {
-    Infinity => Infinity
-    Finite(0L) => Finite(0L)
-    Finite(n) =>
-      if n == duration_neg_inf_nanos {
-        Finite(duration_neg_inf_nanos)
-      } else if n > duration_max_nanos / factor {
-        Infinity
-      } else if n < 0L && n < -(duration_max_nanos / factor) {
-        Finite(duration_neg_inf_nanos)
-      } else {
-        Finite(n * factor)
-      }
-  }
+  self.scale(factor.to_double())
 }
 
 ///|
@@ -605,9 +744,9 @@ fn duration_ascii_digit(c : Char) -> Int64? {
 /// with units `"ns"`, `"us"`, `"ms"`, `"s"`, `"m"`, `"h"`, `"d"`, `"w"`, the Effect unit words
 /// (`"nano(s)"`, `"micro(s)"`, `"milli(s)"`, `"second(s)"`, `"minute(s)"`, `"hour(s)"`, `"day(s)"`,
 /// `"week(s)"`, optionally separated from the number by whitespace, e.g. `"10 seconds"`), as well as
-/// `"infinity"` / `"inf"`. Exposed as `from_input` for Effect parity (numeric inputs go through `ToDuration`).
-/// Returns `None` for empty, negative, or malformed inputs; see `Duration::from_input`
-/// for the signed variant.
+/// `"infinity"` / `"inf"`. This lenient grammar is a MoonBit extension; Effect's strict
+/// `Duration.fromInput` grammar is `Duration::from_input`.
+/// Returns `None` for empty, negative, or malformed inputs.
 pub fn Duration::parse(input : StringView) -> Duration? {
   let chars : Array[Char] = []
   for ch in input {
@@ -835,11 +974,16 @@ pub fn Duration::is_positive(self : Duration) -> Bool {
 }
 
 ///|
+/// Like Effect, a whole-millisecond duration divides its millisecond count and any other
+/// duration its nanosecond count, each as a `Double`.
 fn Duration::to_unit_f64(self : Duration, unit_nanos : Int64) -> Double {
   match self {
     Finite(n) =>
       if n == duration_neg_inf_nanos {
         -duration_pos_inf_f64
+      } else if duration_is_whole_millis(n) {
+        (n / duration_nanos_per_milli).to_double() /
+        (unit_nanos / duration_nanos_per_milli).to_double()
       } else {
         n.to_double() / unit_nanos.to_double()
       }
@@ -872,24 +1016,52 @@ pub fn Duration::to_weeks(self : Duration) -> Double {
 }
 
 ///|
-/// Divide this duration by `divisor` with fallback rules instead of an `Option`:
-/// `NaN`, negative and infinite divisors yield `Duration::zero()`; division of a non-zero
-/// finite duration by `0.0` yields `Infinity`; a zero or (positive or negative) infinite
-/// duration divided by `0.0` yields `Duration::zero()`.
+/// Divide this duration by `divisor` with Effect's `Duration.divideUnsafe` fallback rules
+/// instead of an `Option`: a `NaN` or infinite divisor yields `Duration::zero()`; a
+/// non-zero finite duration divided by `0.0` or `-0.0` yields the infinity of the
+/// quotient's sign (zero divided by zero is zero); an infinite duration divided by zero is
+/// zero. A whole-millisecond duration is divided as a `Double` millisecond count; any
+/// other duration is divided exactly with truncation toward zero, and a fractional divisor
+/// yields `Duration::zero()` (Effect's `BigInt` division rejects it).
 pub fn Duration::divide_unsafe(self : Duration, divisor : Double) -> Duration {
-  if divisor != divisor || divisor < 0.0 || divisor == duration_pos_inf_f64 {
+  if divisor != divisor || divisor.abs() == duration_pos_inf_f64 {
     return Finite(0L)
   }
-  if divisor == 0.0 {
-    return match self {
-      Finite(0L) | Infinity => Finite(0L)
-      Finite(n) if n == duration_neg_inf_nanos => Finite(0L)
-      Finite(_) => Infinity
-    }
-  }
-  match self.divided_by(divisor) {
-    Some(d) => d
-    None => Finite(0L)
+  match self {
+    Infinity =>
+      if divisor > 0.0 {
+        Infinity
+      } else if divisor < 0.0 {
+        Finite(duration_neg_inf_nanos)
+      } else {
+        Finite(0L)
+      }
+    Finite(n) if n == duration_neg_inf_nanos =>
+      if divisor > 0.0 {
+        Finite(duration_neg_inf_nanos)
+      } else if divisor < 0.0 {
+        Infinity
+      } else {
+        Finite(0L)
+      }
+    Finite(n) if duration_is_whole_millis(n) =>
+      duration_from_millis_f64(
+        (n / duration_nanos_per_milli).to_double() / divisor,
+      )
+    Finite(n) =>
+      if divisor == 0.0 {
+        // `1.0 / -0.0` is negative: the sign of the zero picks the infinity.
+        if (n > 0L) == (1.0 / divisor > 0.0) {
+          Infinity
+        } else {
+          Finite(duration_neg_inf_nanos)
+        }
+      } else {
+        match duration_div_trunc(n, divisor) {
+          Some(d) => d
+          None => Finite(0L)
+        }
+      }
   }
 }
 
@@ -1261,42 +1433,103 @@ pub fn Duration::equals(self : Duration, other : Duration) -> Bool {
 }
 
 ///|
-/// Parse a signed duration string (Effect `Duration.fromInput` for strings): everything
-/// `Duration::parse` accepts, optionally preceded by `-` to negate it (`"-5 seconds"`,
-/// `"-Infinity"`). Returns `None` for malformed inputs.
+/// JavaScript's `\s` (ECMAScript `WhiteSpace` and `LineTerminator`).
+fn duration_is_js_ws(c : Char) -> Bool {
+  match c {
+    ' ' | '\t' | '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{A0}' | '\u{1680}' =>
+      true
+    '\u{2028}'
+    | '\u{2029}'
+    | '\u{202F}'
+    | '\u{205F}'
+    | '\u{3000}'
+    | '\u{FEFF}' => true
+    _ => c >= '\u{2000}' && c <= '\u{200A}'
+  }
+}
+
+///|
+/// Parse a duration string exactly like Effect's `Duration.fromInput`: `"Infinity"`,
+/// `"-Infinity"`, or `^-?\d+(\.\d+)?\s+<unit>$` where `<unit>` is one of `nano(s)`,
+/// `micro(s)`, `milli(s)`, `second(s)`, `minute(s)`, `hour(s)`, `day(s)`, `week(s)`
+/// (case-sensitive; `\s` is JavaScript whitespace). There is no surrounding whitespace,
+/// `+` sign, short unit (`"10s"`) or exponent. The value is rounded to the nearest
+/// nanosecond with ties away from zero; a magnitude beyond the `Int64` nanosecond range
+/// saturates to the infinity of its sign. Returns `None` for anything else; see
+/// `Duration::parse` for a lenient human-oriented parser.
 pub fn Duration::from_input(input : StringView) -> Duration? {
   let chars : Array[Char] = []
   for ch in input {
     chars.push(ch)
   }
-  let mut start = 0
-  let mut end = chars.length()
-  while start < end && duration_is_ascii_ws(chars[start]) {
-    start = start + 1
+  let n = chars.length()
+  let text = input.to_owned()
+  if text == "Infinity" {
+    return Some(Infinity)
   }
-  while end > start && duration_is_ascii_ws(chars[end - 1]) {
-    end = end - 1
+  if text == "-Infinity" {
+    return Some(Finite(duration_neg_inf_nanos))
   }
-  if start < end && chars[start] == '-' {
-    let sb = StringBuilder()
-    for i in (start + 1)..<end {
-      sb.write_char(chars[i])
+  let mut i = 0
+  let negative = n > 0 && chars[0] == '-'
+  if negative {
+    i = 1
+  }
+  let mut int_val = 0L
+  let mut int_overflow = false
+  let int_start = i
+  while i < n && duration_ascii_digit(chars[i]) is Some(d) {
+    if int_val > (duration_max_nanos - d) / 10L {
+      int_overflow = true
+    } else {
+      int_val = int_val * 10L + d
     }
-    let rest = sb.to_string()
-    // A second sign or a gap after the sign is malformed ("--1 s", "- 1 s").
-    if rest.is_empty() ||
-      rest.has_prefix("-") ||
-      duration_is_ascii_ws(rest.get_char(0).unwrap_or(' ')) {
-      return None
-    }
-    return Duration::parse(rest).map(d => d.negate())
+    i = i + 1
   }
-  Duration::parse(input)
+  guard i > int_start else { return None }
+  let frac_digits : Array[Int64] = []
+  if i < n && chars[i] == '.' {
+    i = i + 1
+    while i < n && duration_ascii_digit(chars[i]) is Some(d) {
+      frac_digits.push(d)
+      i = i + 1
+    }
+    guard !frac_digits.is_empty() else { return None }
+  }
+  let ws_start = i
+  while i < n && duration_is_js_ws(chars[i]) {
+    i = i + 1
+  }
+  guard i > ws_start else { return None }
+  let unit = StringBuilder()
+  for j in i..<n {
+    unit.write_char(chars[j])
+  }
+  let unit_nanos : Int64 = match unit.to_string() {
+    "nano" | "nanos" => 1L
+    "micro" | "micros" => duration_nanos_per_micro
+    "milli" | "millis" => duration_nanos_per_milli
+    "second" | "seconds" => duration_nanos_per_second
+    "minute" | "minutes" => duration_nanos_per_minute
+    "hour" | "hours" => duration_nanos_per_hour
+    "day" | "days" => duration_nanos_per_day
+    "week" | "weeks" => duration_nanos_per_week
+    _ => return None
+  }
+  let magnitude = if int_overflow {
+    Infinity
+  } else {
+    saturating_mul_nanos(int_val, unit_nanos).add(
+      Finite(duration_fraction_nanos(frac_digits, unit_nanos)),
+    )
+  }
+  Some(if negative { magnitude.negate() } else { magnitude })
 }
 
 ///|
-/// Parse a duration string like `Duration::from_input` (signed), aborting if `input` is
-/// invalid. For fallible parsing use `Duration::from_input` or `Duration::parse`.
+/// Parse a duration string like `Duration::from_input` (Effect's strict grammar),
+/// aborting if `input` is invalid. For fallible parsing use `Duration::from_input` or the
+/// lenient `Duration::parse`.
 pub fn Duration::from_input_unsafe(input : StringView) -> Duration {
   match Duration::from_input(input) {
     Some(d) => d

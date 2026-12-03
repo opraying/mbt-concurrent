@@ -925,22 +925,15 @@ pub fn Summary::quantile(self : Summary, q : Double) -> Double? {
 }
 
 ///|
-/// Compute `(quantile, estimated_value)` pairs for all configured quantiles of this `Summary`.
-pub fn Summary::quantiles_snapshot(self : Summary) -> Array[(Double, Double)] {
+/// Compute a `(quantile, estimated_value)` pair for every configured quantile of
+/// this `Summary`, like Effect's `SummaryState.quantiles`: the value is `None`
+/// when the active window has no sample for it.
+pub fn Summary::quantiles_snapshot(self : Summary) -> Array[(Double, Double?)] {
   if self.quantiles_val.is_empty() {
     return []
   }
   let sorted = self.active_sorted_samples()
-  if sorted.is_empty() {
-    return []
-  }
-  let out : Array[(Double, Double)] = []
-  for q in self.quantiles_val {
-    if compute_sorted_quantile(sorted, q) is Some(v) {
-      out.push((q, v))
-    }
-  }
-  out
+  self.quantiles_val.map(q => (q, compute_sorted_quantile(sorted, q)))
 }
 
 ///|
@@ -1157,7 +1150,7 @@ pub(all) enum MetricSnapshot {
     name~ : String,
     description~ : String,
     labels~ : Array[(String, String)],
-    quantiles~ : Array[(Double, Double)],
+    quantiles~ : Array[(Double, Double?)],
     count~ : Int64,
     sum~ : Double,
     min~ : Double?,
@@ -1603,7 +1596,7 @@ fn dump_state(
     ) => {
       let shown = match quantiles {
         Some(all) => all.map(q => (q.0, q.1.unwrap_or(0.0)))
-        None => qs
+        None => qs.map(q => (q.0, q.1.unwrap_or(0.0)))
       }
       let rendered = dump_pairs(
         shown.map(q => (q.0.to_string(), q.1.to_string())),
@@ -2056,8 +2049,9 @@ pub fn MetricRegistry::to_prometheus_text(
               sb.write_char('\n')
             }
             SummarySnapshot(labels~, quantiles~, count~, sum~, ..) => {
+              // Like Effect, only quantiles with a value are written.
               for pair in quantiles {
-                let (q, v) = pair
+                guard pair is (q, Some(v)) else { continue }
                 sb.write_string(pname)
                 write_prom_labels(
                   sb,
@@ -2234,7 +2228,7 @@ pub fn MetricRegistry::to_otlp_json(
       ) => {
         let q_json : Array[@json.Json] = []
         for pair in quantiles {
-          let (q, v) = pair
+          guard pair is (q, Some(v)) else { continue }
           q_json.push(
             @json.Json::object(
               Map([

@@ -1641,7 +1641,4 @@ let oracle_cause_fixture : String =
 ///|
 /// Allowlisted (intentional) differences for suite `cause`.
 let oracle_cause_allowlist : String =
-  #|{
-  #| "tag:interrupt-label": "An interrupt is a CancelReason (UserRequested, SiblingFailed, TimedOut, ...), not a fiber id, so the InterruptError block names the reason (at fiber (UserRequested(\"#1\"))) where Effect prints the interrupting fiber id (#1) or unknown",
-  #| "tag:interrupt-without-fiber-id": "Effect's filterInterruptors only collects interrupts that carry a fiber id; every CancelReason is an interruptor here, so an Effect interrupt without a fiber id is still reported"
-  #|}
+  #|{}

@@ -23,10 +23,23 @@ test "DateTime: leap years, impossible dates, and day_of_year" {
   assert_eq(@Data.DateTime::make("1900-12-31").day_of_year(), 365)
   assert_eq(@Data.DateTime::make("2023-12-31").day_of_year(), 365)
 
-  // Impossible calendar dates must be rejected.
+  // Like V8's Date (Effect), a day up to 31 rolls over into the next month.
+  assert_eq(
+    @Data.DateTime::make("1900-02-29").format_iso_date_utc(),
+    "1900-03-01",
+  )
+  assert_eq(
+    @Data.DateTime::make("2023-02-30").format_iso_date_utc(),
+    "2023-03-02",
+  )
+  assert_eq(
+    @Data.DateTime::make("2024-04-31").format_iso_date_utc(),
+    "2024-05-01",
+  )
+  // Out-of-range fields are rejected.
   let bad_dates = [
-    "1900-02-29", "2023-02-29", "2023-02-30", "2024-04-31", "2024-13-01", "2024-00-10",
-    "2024-01-00", "2024-01-01T25:00:00Z", "not-a-date", "",
+    "2024-02-32", "2024-13-01", "2024-00-10", "2024-01-00", "2024-01-01T25:00:00Z",
+    "2024-01-01T12:00:00+01", "not-a-date", "",
   ]
   for bad in bad_dates {
     let rejected = try {
@@ -142,7 +155,8 @@ test "DateTime: DST transitions, TimeZoneDatabase, and disambiguation" {
   )
   assert_true(@Data.TimeZone::from_string("+05:30") is Some(_))
   assert_true(@Data.TimeZone::from_string("GMT-04:00") is Some(_))
-  assert_true(@Data.TimeZone::from_string("+25:00") is None)
+  assert_true(@Data.TimeZone::from_string("+25:00") is Some(_))
+  assert_true(@Data.TimeZone::from_string("+5") is None)
   assert_true(@Data.TimeZone::make_named("Unknown/Zone", database=db) is None)
 
   // Instant conversion across winter and summer.

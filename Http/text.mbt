@@ -97,6 +97,110 @@ fn percent_decode(s : String, plus_space~ : Bool = false) -> String? {
 }
 
 ///|
+/// WHATWG UTF-8 decode: every maximal invalid subsequence becomes one U+FFFD (what
+/// JavaScript's `TextDecoder` and `URLSearchParams` produce).
+fn utf8_decode_replacing(bytes : Array[Byte]) -> String {
+  let sb = StringBuilder()
+  let mut needed = 0
+  let mut seen = 0
+  let mut cp = 0
+  let mut lower = 0x80
+  let mut upper = 0xBF
+  let mut i = 0
+  while i < bytes.length() {
+    let b = bytes[i].to_int()
+    if needed == 0 {
+      if b <= 0x7F {
+        sb.write_char(b.unsafe_to_char())
+      } else if b >= 0xC2 && b <= 0xDF {
+        needed = 1
+        cp = b & 0x1F
+      } else if b >= 0xE0 && b <= 0xEF {
+        if b == 0xE0 {
+          lower = 0xA0
+        }
+        if b == 0xED {
+          upper = 0x9F
+        }
+        needed = 2
+        cp = b & 0xF
+      } else if b >= 0xF0 && b <= 0xF4 {
+        if b == 0xF0 {
+          lower = 0x90
+        }
+        if b == 0xF4 {
+          upper = 0x8F
+        }
+        needed = 3
+        cp = b & 0x7
+      } else {
+        sb.write_char('\u{FFFD}')
+      }
+      i = i + 1
+      continue
+    }
+    if b < lower || b > upper {
+      // Emit one replacement for the broken sequence and reprocess this byte.
+      needed = 0
+      seen = 0
+      cp = 0
+      lower = 0x80
+      upper = 0xBF
+      sb.write_char('\u{FFFD}')
+      continue
+    }
+    lower = 0x80
+    upper = 0xBF
+    cp = (cp << 6) | (b & 0x3F)
+    seen = seen + 1
+    if seen == needed {
+      sb.write_char(cp.unsafe_to_char())
+      needed = 0
+      seen = 0
+      cp = 0
+    }
+    i = i + 1
+  }
+  if needed != 0 {
+    sb.write_char('\u{FFFD}')
+  }
+  sb.to_string()
+}
+
+///|
+/// WHATWG `application/x-www-form-urlencoded` decoding of a name or value (what
+/// `URLSearchParams` does): `+` is a space, `%XX` with two hex digits is a byte, any
+/// other `%` is kept literally, and the bytes are UTF-8 decoded with U+FFFD replacement.
+fn form_urlencoded_decode(s : String) -> String {
+  if !s.contains_char('%') && !s.contains_char('+') {
+    return s
+  }
+  let chars = s.to_array()
+  let out : Array[Byte] = []
+  let mut i = 0
+  while i < chars.length() {
+    let c = chars[i]
+    if c == '%' &&
+      i + 2 < chars.length() &&
+      hex_value(chars[i + 1]) is Some(h) &&
+      hex_value(chars[i + 2]) is Some(l) {
+      out.push((h * 16 + l).to_byte())
+      i = i + 3
+      continue
+    }
+    if c == '+' {
+      out.push(b' ')
+    } else {
+      for b in @utf8.encode(c.to_string()) {
+        out.push(b)
+      }
+    }
+    i = i + 1
+  }
+  utf8_decode_replacing(out)
+}
+
+///|
 /// Lenient variant of `percent_decode`: returns the input unchanged when it is malformed.
 fn percent_decode_or_self(s : String, plus_space~ : Bool = false) -> String {
   match percent_decode(s, plus_space~) {

@@ -414,9 +414,9 @@ test "MetricRegistry Summary quantiles, multi-dimensional labels, Prometheus esc
   assert_eq(lat_sum.quantile(1.0), Some(50.0))
   // Nearest-rank quantiles (Effect): sorted[ceil(q * n) - 1].
   assert_eq(lat_sum.quantiles_snapshot(), [
-    (0.5, 30.0),
-    (0.9, 50.0),
-    (0.99, 50.0),
+    (0.5, Some(30.0)),
+    (0.9, Some(50.0)),
+    (0.99, Some(50.0)),
   ])
 
   // Bounded reservoir overwrites oldest samples while keeping exact count/sum/min/max

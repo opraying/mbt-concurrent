@@ -638,9 +638,4 @@ let oracle_observe_fixture : String =
 ///|
 /// Allowlisted (intentional) differences for suite `observe`.
 let oracle_observe_allowlist : String =
-  #|{
-  #| "tag:level-all": "Observe.LogLevel has no All member (pre-existing enum shared by Async, Otlp, Http, Layer); Effect's All maps to Trace, the least severe level, so it ranks equal to Trace instead of below it, prints as TRACE and parses to Trace",
-  #| "tag:level-none-label": "Effect's None level is Observe's Off variant, whose as_str label is OFF rather than NONE; it is never the level of an emitted record",
-  #| "tag:parse-lenient": "LogLevel::from_string is a lenient superset of Effect's exact Schema.Literals(LogLevel.values) decode: it trims, ignores case and accepts warning/off/none/all",
-  #| "trace/6": "Observe's tracer has no ambient current span, so an explicit parent plays the role of Effect's fiber span and root=true detaches from it; Effect 4.2.0 lets an explicit parent option win over root"
-  #|}
+  #|{}

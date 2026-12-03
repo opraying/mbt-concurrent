@@ -413,8 +413,9 @@ test "Config::record_of decodes typed JSON objects, env prefixes, and nested str
 test "Config::record_of decodes delimited key=value strings and accumulates errors" {
   let p = @Config.ConfigProvider::from_env_record({
     "OTEL_RESOURCE_ATTRIBUTES": "service.name=my-svc,service.version=1.0.0",
-    "WEIGHTS": "a=10, b=20, c=30",
-    "BAD_WEIGHTS": "a=bad1, b=bad2",
+    "WEIGHTS": "a=10,b=20,c=30",
+    "SPACED": " a = 1 ,b=,=3,novalue,c=x=y",
+    "BAD_WEIGHTS": "a=bad1,b=bad2",
   })
   let attrs = @Config.Config::record_of(
       "OTEL_RESOURCE_ATTRIBUTES",
@@ -431,6 +432,22 @@ test "Config::record_of decodes delimited key=value strings and accumulates erro
   assert_eq(weights.get("a"), Some(10))
   assert_eq(weights.get("b"), Some(20))
   assert_eq(weights.get("c"), Some(30))
+
+  // Effect's splitKeyValue: no trimming by default, entries without "=" or
+  // with an empty key/value are skipped, the value keeps later "=" signs.
+  let spaced = @Config.Config::record_of("SPACED", @Config.Config::string(""))
+    .load(p)
+    .unwrap()
+  assert_eq(spaced.to_array(), [(" a ", " 1 "), ("c", "x=y")])
+  let trimmed = @Config.Config::record_of(
+      "SPACED",
+      @Config.Config::string(""),
+      trim=true,
+      keep_empty_values=true,
+    )
+    .load(p)
+    .unwrap()
+  assert_eq(trimmed.to_array(), [("a", "1"), ("b", ""), ("c", "x=y")])
 
   match
     @Config.Config::record_of("BAD_WEIGHTS", @Config.Config::int("")).load(p) {

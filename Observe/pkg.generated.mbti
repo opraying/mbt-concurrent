@@ -146,6 +146,7 @@ pub impl Show for LogEntry
 
 #derive(Compare, Eq, @debug.Debug)
 pub(all) enum LogLevel {
+  All
   Trace
   Debug
   Info
@@ -157,6 +158,7 @@ pub(all) enum LogLevel {
 pub fn LogLevel::as_str(Self) -> String
 #alias(parse)
 pub fn LogLevel::from_string(StringView) -> Self?
+pub fn LogLevel::from_string_lenient(StringView) -> Self?
 pub fn LogLevel::is_enabled(Self, Self) -> Bool
 pub fn LogLevel::is_greater_than(Self, Self) -> Bool
 pub fn LogLevel::is_greater_than_or_equal_to(Self, Self) -> Bool
@@ -268,7 +270,7 @@ pub(all) enum MetricSnapshot {
   CounterSnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], value~ : Double)
   GaugeSnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], value~ : Double)
   HistogramSnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], buckets~ : Array[(Double, Int64)], count~ : Int64, sum~ : Double, min~ : Double?, max~ : Double?)
-  SummarySnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], quantiles~ : Array[(Double, Double)], count~ : Int64, sum~ : Double, min~ : Double?, max~ : Double?)
+  SummarySnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], quantiles~ : Array[(Double, Double?)], count~ : Int64, sum~ : Double, min~ : Double?, max~ : Double?)
   FrequencySnapshot(name~ : String, description~ : String, labels~ : Array[(String, String)], counts~ : Array[(String, Int64)], max_distinct_keys~ : Int32)
 }
 pub fn MetricSnapshot::output(Self, &@builtin.Logger) -> Unit
@@ -363,7 +365,7 @@ pub fn Summary::name(Self) -> String
 pub fn Summary::observe(Self, Double) -> Unit
 pub fn Summary::observe_at(Self, Double, Int64) -> Unit
 pub fn Summary::quantile(Self, Double) -> Double?
-pub fn Summary::quantiles_snapshot(Self) -> Array[(Double, Double)]
+pub fn Summary::quantiles_snapshot(Self) -> Array[(Double, Double?)]
 pub fn Summary::sum(Self) -> Double
 #alias(tagged_with_labels)
 #alias(with_attributes)
@@ -384,12 +386,12 @@ pub fn Tracer::native_tracer(clock? : @Concurrent.Clock, max_completed? : Int32)
 pub fn Tracer::new(rng? : @Concurrent.Random, clock? : @Concurrent.Clock, max_completed? : Int32) -> Self
 pub fn Tracer::on_span_end(Self, (SpanSnapshot) -> Unit) -> Unit
 pub fn Tracer::start_child_span(Self, Span, String, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
-pub fn Tracer::start_span(Self, String, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
-pub fn Tracer::start_span_with_external_parent(Self, String, ExternalSpan, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
+pub fn Tracer::start_span(Self, String, parent? : Span, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
+pub fn Tracer::start_span_with_external_parent(Self, String, ExternalSpan, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> Span
 pub fn Tracer::subscribe(Self, (SpanLifecycle) -> Unit) -> TracerSubscription
 pub fn Tracer::to_otlp_json(Self, service_name? : String) -> String
-pub async fn[A, E] Tracer::with_span_async(Self, String, async (Span) -> @Concurrent.Outcome[A, E], parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> @Concurrent.Outcome[A, E] noraise
-pub fn[A] Tracer::with_span_sync(Self, String, (Span) -> A raise?, parent? : Span, root? : Bool, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> A raise?
+pub async fn[A, E] Tracer::with_span_async(Self, String, async (Span) -> @Concurrent.Outcome[A, E], parent? : Span, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> @Concurrent.Outcome[A, E] noraise
+pub fn[A] Tracer::with_span_sync(Self, String, (Span) -> A raise?, parent? : Span, sampled? : Bool, attributes? : ArrayView[(String, String)], kind? : SpanKind, links? : ArrayView[SpanLink]) -> A raise?
 
 pub struct TracerSubscription {
   // private fields

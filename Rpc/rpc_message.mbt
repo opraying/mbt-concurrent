@@ -362,13 +362,14 @@ pub fn ExitEncoded::from_json(json : Json) -> Result[ExitEncoded, String] {
 }
 
 ///|
-/// Encode a `@Concurrent.Cause[Json]` into an `ExitEncoded::Failure`.
+/// Encode a `@Concurrent.Cause[Json]` into an `ExitEncoded::Failure`; defects
+/// encode as Effect encodes an `Error` defect: `{"name":"Error","message":...}`.
 pub fn ExitEncoded::from_cause(cause : @Concurrent.Cause[Json]) -> ExitEncoded {
   let entries : Array[CauseEntryEncoded] = []
   for r in cause.reasons {
     match r {
       Fail(e) => entries.push(Fail(e))
-      Die(d) => entries.push(Die(Json::string(d.to_string())))
+      Die(d) => entries.push(Die(default_defect_json(d)))
       Interrupt(_) => entries.push(Interrupt(None))
       Cleanup(cf) => entries.push(Die(Json::string(cf.to_string())))
     }
@@ -380,16 +381,25 @@ pub fn ExitEncoded::from_cause(cause : @Concurrent.Cause[Json]) -> ExitEncoded {
 }
 
 ///|
-/// Encode a `@Concurrent.Outcome[Json, Json]` into an `ExitEncoded`.
+/// Encode a `@Concurrent.Outcome[Json, Json]` into an `ExitEncoded`; a defect
+/// encodes as Effect encodes an `Error` defect: `{"name":"Error","message":...}`.
 pub fn ExitEncoded::from_outcome(
   outcome : @Concurrent.Outcome[Json, Json],
 ) -> ExitEncoded {
   match outcome {
     Success(v) => Success(v)
     Failure(e) | FailureWithCleanup(e, _) => Failure([Fail(e)])
-    Defect(d) => Failure([Die(Json::string(d.to_string()))])
+    Defect(d) => Failure([Die(default_defect_json(d))])
     Interrupted(_) | InterruptedWithCleanup(_, _) => Failure([Interrupt(None)])
   }
+}
+
+///|
+/// The wire form of a defect without a custom schema: Effect's `Schema.Defect`
+/// encoding of an `Error` (`{"name":"Error","message":...}`, the stack, here
+/// the location, omitted as Effect omits stacks by default).
+fn default_defect_json(d : @Concurrent.Defect) -> Json {
+  { "name": "Error", "message": Json::string(d.message) }
 }
 
 ///|
@@ -401,9 +411,9 @@ fn encode_defect_json(
     Some(ds) =>
       match ds.encode_result(d) {
         Ok(j) => j
-        Err(_) => Json::string(d.to_string())
+        Err(_) => default_defect_json(d)
       }
-    None => Json::string(d.to_string())
+    None => default_defect_json(d)
   }
 }
 
@@ -451,6 +461,12 @@ pub(all) enum FromClient {
   ClientEnd(request_id~ : RequestId)
   Eof
   Ping
+  /// A decoded message that is not a client message, kept as Effect's encoded
+  /// form (`{"_tag": ...}`): an unknown `@effect/rpc/*` control method, or a
+  /// response-shaped JSON-RPC object read by a server. Like Effect,
+  /// `RpcServer::write` answers it with the protocol defect
+  /// `Unknown request tag: <tag>`.
+  Unexpected(Json)
 }
 
 ///|
@@ -493,6 +509,7 @@ pub fn FromClient::to_json(self : FromClient) -> Json {
       obj["_tag"] = Json::string("Ping")
       Json::object(obj)
     }
+    Unexpected(json) => json
   }
 }
 
@@ -552,7 +569,8 @@ pub fn FromClient::from_json(json : Json) -> Result[FromClient, String] {
       }
     Some(String("Eof")) => Ok(Eof)
     Some(String("Ping")) => Ok(Ping)
-    _ => Err("Unknown FromClient '_tag'")
+    // Effect decodes any object and its server rejects an unknown tag.
+    _ => Ok(Unexpected(json))
   }
 }
 

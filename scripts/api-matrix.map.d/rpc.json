@@ -48,7 +48,6 @@
       ],
       "na": [
         "makeProtocolWithHttpEffectWebsocket",
-        "makeProtocolWebsocket",
         "layerProtocolWebsocket",
         "toHttpEffectWebsocket",
         "makeProtocolWorkerRunner",

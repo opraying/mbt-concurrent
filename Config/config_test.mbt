@@ -25,7 +25,7 @@ test "ConfigProvider from_entries, constant_case, kebab_case, within, and or_els
     ("DB_MAX_POOL", "32"),
     ("DB_HOST", "pg.internal"),
     ("DB_SSL", "yes"),
-    ("DB_TIMEOUT", "2.5s"),
+    ("DB_TIMEOUT", "2.5 seconds"),
     ("DB_CACHE_SIZE", "64 MiB"),
     ("DB_PASSWORD", "s3cr3t"),
   ]).constant_case()
@@ -152,10 +152,10 @@ test "Config zip/zip3/zip4 error accumulation, option, with_default, and load_ex
   )
   assert_true(@Config.Config::int("port").option().load(provider) is Err(_))
 
-  // CSV string_array + load_exit
+  // CSV string_array (items are not trimmed, as in Effect) + load_exit
   assert_eq(
     @Config.Config::string_array("tags").load(provider),
-    Ok(["alpha", "beta", "gamma"]),
+    Ok(["alpha", " beta ", " gamma"]),
   )
   let exit_ok = @Config.Config::int64("limit").load_exit(provider)
   assert_true(exit_ok.is_success())

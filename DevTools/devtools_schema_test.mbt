@@ -133,7 +133,7 @@ test "metric conversion follows Effect's snapshot shape" {
     "{\"id\":\"h_empty\",\"type\":\"Histogram\",\"description\":null,\"attributes\":null,\"state\":{\"buckets\":[[1,0]],\"count\":0,\"min\":1.7976931348623157e+308,\"max\":-1.7976931348623157e+308,\"sum\":0}}",
   )
   guard @DevTools.Metric::from_snapshot(s.value())
-    is Summary(count=0L, quantiles=[], ..) else {
+    is Summary(count=0L, quantiles=[(0.5, None)], ..) else {
     fail("empty summary")
   }
   assert_eq(

@@ -941,6 +941,21 @@ pub async fn RpcServer::write(
 ) -> Unit noraise {
   match message {
     Ping => (self.on_from_server)(client_id, Pong)
+    Unexpected(json) => {
+      let tag = match json {
+        Object(o) =>
+          match o.get("_tag") {
+            Some(String(t)) => t
+            Some(other) => other.stringify()
+            None => "undefined"
+          }
+        _ => "undefined"
+      }
+      (self.on_from_server)(
+        client_id,
+        Defect(Json::string("Unknown request tag: \{tag}")),
+      )
+    }
     Eof => {
       // Requests arriving while the client's in-flight calls drain are
       // rejected. The mark is dropped once this `Eof` is fully handled (or
@@ -1823,9 +1838,12 @@ fn encode_server_wire_frame(
   serialization : RpcSerialization,
   parser : RpcParser,
   msg : FromServer,
+  message_framed~ : Bool,
 ) -> Bytes? {
   if serialization.includes_framing {
     parser.encode_from_server_bytes(msg)
+  } else if message_framed {
+    parser.encode_from_server(msg).map(s => @utf8.encode(s))
   } else {
     parser.encode_from_server(msg).map(s => @utf8.encode(s + "\n"))
   }
@@ -1835,6 +1853,7 @@ fn encode_server_wire_frame(
 fn make_client_frame_decoder(
   serialization : RpcSerialization,
   parser : RpcParser,
+  message_framed~ : Bool,
 ) -> (Bytes) -> Array[FromClient] raise RpcSerializationError {
   // Unframed formats are newline-framed on sockets; the splitter keeps the
   // partial line between reads in linear time and bounds it (16 MiB).
@@ -1842,6 +1861,11 @@ fn make_client_frame_decoder(
   fn(chunk : Bytes) -> Array[FromClient] raise RpcSerializationError {
     if serialization.includes_framing {
       return parser.decode_from_client_bytes(chunk)
+    }
+    if message_framed {
+      // One transport message is one whole payload (Effect decodes each
+      // socket frame on its own).
+      return parser.decode_from_client(@utf8.decode_lossy(chunk[:]))
     }
     let text = parser.decode_utf8_incremental(chunk)
     if text.length() == 0 {
@@ -1874,29 +1898,24 @@ priv struct SocketClientConn {
 }
 
 ///|
-/// Build a server `RpcServerProtocol` backed by `@Net.SocketServer`, accepting
-/// incoming `@Net.Socket` connections in `tg` and routing framed `FromClient` /
-/// `FromServer` messages using `serialization` (defaults to
-/// `RpcSerialization::ndjson()`, also supporting `schema_binary`, `nd_json_rpc`,
-/// and newline-framed `json`/`json_rpc`) (Effect `RpcServer.makeProtocolSocketServer`).
-///
-/// Responses are written to each client in order; a client that stops reading
-/// holds back the handlers producing for it (backpressure). When a single
-/// frame cannot be written within `write_timeout` (default 30 s, `None` to
-/// wait forever) the client is disconnected and its requests interrupted.
-/// Incoming frames are bounded by the serialization's buffer limit (16 MiB by
-/// default, see `RpcSerialization::make_ndjson` / `schema_binary`).
-pub fn RpcServer::make_protocol_socket_server(
-  socket_server~ : @Net.SocketServer,
-  tg~ : @async.TaskGroup,
-  serialization~ : RpcSerialization = RpcSerialization::ndjson(),
-  scope? : @Async.AsyncScope,
-  supports_ack~ : Bool = true,
-  write_timeout~ : @Concurrent.Duration? = Some(
-    @Concurrent.Duration::seconds(30L),
-  ),
-) -> RpcServerProtocol {
-  let write_timeout_ms : Int32? = match write_timeout {
+/// The transport-independent half of the socket server protocols: one
+/// `on_socket` per accepted connection (raw TCP or WebSocket) sharing the
+/// client table and the handler registered by `RpcServer::make`
+/// (Effect's internal `makeSocketProtocol`).
+priv struct SocketProtocolCore {
+  protocol : RpcServerProtocol
+  /// Wait for the server to register its handler; `None` once shut down.
+  wait_ready : async () -> (async (Int32, FromClient) -> Unit noraise)?
+  /// Serve one connection until it ends; `headers` (the WebSocket upgrade
+  /// request's) are merged beneath each request's own headers.
+  on_socket : async (@Net.Socket, @Http.Headers?) -> Unit
+  /// Stop waiting for a handler and close every open connection.
+  shutdown : (String) -> Unit
+}
+
+///|
+fn write_timeout_millis(write_timeout : @Concurrent.Duration?) -> Int32? {
+  match write_timeout {
     None => None
     Some(d) =>
       match d.to_millis() {
@@ -1906,16 +1925,26 @@ pub fn RpcServer::make_protocol_socket_server(
         None => None
       }
   }
+}
+
+///|
+/// `message_framed`: every transport read is one whole message and every
+/// write is sent as one message (WebSocket), so unframed formats (`json`,
+/// `json_rpc`) are neither newline-split nor newline-terminated, exactly as
+/// Effect's socket protocol treats each socket frame.
+fn make_socket_protocol_core(
+  serialization : RpcSerialization,
+  supports_ack : Bool,
+  write_timeout : @Concurrent.Duration?,
+  message_framed : Bool,
+) -> SocketProtocolCore {
+  let write_timeout_ms = write_timeout_millis(write_timeout)
   let clients : Map[Int32, SocketClientConn] = Map([])
   let next_client_id : Ref[Int32] = { val: 1, }
   let handler_ready : @Async.Deferred[
     async (Int32, FromClient) -> Unit noraise,
     Unit,
   ] = @Async.Deferred::new()
-  let run_scope = match scope {
-    Some(sc) => sc
-    None => @Async.AsyncScope::new()
-  }
   // Frames are queued per client (bounded: a slow reader holds producers
   // back) and written by one writer task per connection, so a handler
   // cancelled while waiting for queue space never leaves half a frame on the
@@ -1931,7 +1960,13 @@ pub fn RpcServer::make_protocol_socket_server(
       @async.pause()
       return
     }
-    if encode_server_wire_frame(serialization, conn.parser, resp) is Some(bytes) {
+    if encode_server_wire_frame(
+        serialization,
+        conn.parser,
+        resp,
+        message_framed~,
+      )
+      is Some(bytes) {
       conn.out.put(Some(bytes)) catch {
         _ => ()
       }
@@ -1965,144 +2000,145 @@ pub fn RpcServer::make_protocol_socket_server(
     }
     false
   }
-  let accept_task = tg.spawn(no_wait=true, allow_failure=true, async fn() {
-    let write_request = match handler_ready.wait() {
-      ExitSuccess(h) => h
-      ExitFailure(_) => return
+  let wait_ready = async fn() -> (async (Int32, FromClient) -> Unit noraise)? {
+    match handler_ready.wait() {
+      ExitSuccess(h) => Some(h)
+      ExitFailure(_) => None
     }
-    ignore(
-      socket_server.run(
-        async fn(socket, _conn_scope) {
-          let client_id = next_client_id.val
-          next_client_id.val = client_id + 1
-          let decode_errors : Array[RpcSerializationError] = []
-          let parser = serialization.make_parser(on_decode_error=err => {
-            decode_errors.push(err)
-          })
-          let decode_chunk = make_client_frame_decoder(serialization, parser)
-          let conn : SocketClientConn = {
-            socket,
-            parser,
-            out: @async.Queue(kind=Blocking(SOCKET_WRITE_QUEUE_FRAMES)),
-            closed: false,
-            pending: Map([]),
-          }
-          clients[client_id] = conn
-          defer {
-            conn.closed = true
-            conn.out.close()
-            clients.remove(client_id)
-            socket.close()
-          }
-          // A dropped connection is a disconnect (Effect `Protocol.disconnects`):
-          // interrupt every request still running for it, then end the client.
-          let disconnected : Ref[Bool] = { val: false, }
-          let disconnect = async fn() noraise {
-            if disconnected.val {
+  }
+  let on_socket = async fn(socket : @Net.Socket, headers : @Http.Headers?) {
+    guard wait_ready() is Some(write_request) else {
+      socket.close()
+      return
+    }
+    let client_id = next_client_id.val
+    next_client_id.val = client_id + 1
+    let decode_errors : Array[RpcSerializationError] = []
+    let parser = serialization.make_parser(on_decode_error=err => {
+      decode_errors.push(err)
+    })
+    let decode_chunk = make_client_frame_decoder(
+      serialization,
+      parser,
+      message_framed~,
+    )
+    let conn : SocketClientConn = {
+      socket,
+      parser,
+      out: @async.Queue(kind=Blocking(SOCKET_WRITE_QUEUE_FRAMES)),
+      closed: false,
+      pending: Map([]),
+    }
+    clients[client_id] = conn
+    defer {
+      conn.closed = true
+      conn.out.close()
+      clients.remove(client_id)
+      socket.close()
+    }
+    // A dropped connection is a disconnect (Effect `Protocol.disconnects`):
+    // interrupt every request still running for it, then end the client.
+    let disconnected : Ref[Bool] = { val: false, }
+    let disconnect = async fn() noraise {
+      if disconnected.val {
+        return
+      }
+      disconnected.val = true
+      conn.closed = true
+      let ids : Array[RequestId] = []
+      for id, _ in conn.pending {
+        ids.push(id)
+      }
+      conn.pending.clear()
+      for id in ids {
+        write_request(client_id, Interrupt(request_id=id))
+      }
+      write_request(client_id, Eof)
+    }
+    @async.with_task_group(ctg => {
+      let reader = ctg.spawn(allow_failure=true, async fn() {
+        while true {
+          match socket.read() {
+            Success(None) => {
+              disconnect()
               return
             }
-            disconnected.val = true
-            conn.closed = true
-            let ids : Array[RequestId] = []
-            for id, _ in conn.pending {
-              ids.push(id)
-            }
-            conn.pending.clear()
-            for id in ids {
-              write_request(client_id, Interrupt(request_id=id))
-            }
-            write_request(client_id, Eof)
-          }
-          @async.with_task_group(ctg => {
-            let reader = ctg.spawn(allow_failure=true, async fn() {
-              while true {
-                match socket.read() {
-                  Success(None) => {
-                    disconnect()
-                    return
-                  }
-                  Success(Some(chunk)) => {
-                    if chunk.length() == 0 {
-                      continue
-                    }
-                    let decoded = decode_chunk(chunk) catch {
-                      err => {
-                        decode_errors.push(err)
-                        []
-                      }
-                    }
-                    if decode_errors.length() > 0 {
-                      let errs = decode_errors.copy()
-                      decode_errors.clear()
-                      for err in errs {
-                        write_to_socket(
-                          conn,
-                          RpcMessage::response_defect(
-                            Json::string(err.message()),
-                          ),
-                        )
-                      }
-                    }
-                    for msg in decoded {
-                      if msg is Request(env) && !env.is_notification {
-                        conn.pending[env.id] = true
-                      }
-                      write_request(client_id, msg)
-                    }
-                    if conn.closed {
-                      disconnect()
-                      return
-                    }
-                  }
-                  Failure(_)
-                  | FailureWithCleanup(_, _)
-                  | Defect(_)
-                  | Interrupted(_)
-                  | InterruptedWithCleanup(_, _) => {
-                    disconnect()
-                    return
-                  }
+            Success(Some(chunk)) => {
+              if chunk.length() == 0 {
+                continue
+              }
+              let decoded = decode_chunk(chunk) catch {
+                err => {
+                  decode_errors.push(err)
+                  []
                 }
               }
-            })
-            ctg.spawn_bg(no_wait=true, allow_failure=true, async fn() {
-              // Closing the socket does not wake a pending read, so an
-              // evicted client is disconnected here and its reader cancelled.
-              // Upstream issue: docs/UPSTREAM_ISSUES.md#u1.
-              if run_writer(conn) {
-                disconnect()
-                reader.cancel()
+              if decode_errors.length() > 0 {
+                let errs = decode_errors.copy()
+                decode_errors.clear()
+                for err in errs {
+                  write_to_socket(
+                    conn,
+                    RpcMessage::response_defect(Json::string(err.message())),
+                  )
+                }
               }
-            })
-          }) catch {
-            _ => ()
+              for msg in decoded {
+                let msg = match (msg, headers) {
+                  (Request(env), Some(upgrade_headers)) =>
+                    // Upgrade headers sit beneath the request's own headers.
+                    Request({
+                      ..env,
+                      headers: upgrade_headers
+                      .merge(@Http.Headers::from_input(env.headers))
+                      .to_array(),
+                    })
+                  _ => msg
+                }
+                if msg is Request(env) && !env.is_notification {
+                  conn.pending[env.id] = true
+                }
+                write_request(client_id, msg)
+              }
+              if conn.closed {
+                disconnect()
+                return
+              }
+            }
+            Failure(_)
+            | FailureWithCleanup(_, _)
+            | Defect(_)
+            | Interrupted(_)
+            | InterruptedWithCleanup(_, _) => {
+              disconnect()
+              return
+            }
           }
-        },
-        run_scope,
-      ),
-    )
-  })
-  if scope is Some(sc) {
-    ignore(
-      sc.add_finalizer("RpcServer::make_protocol_socket_server", _ => {
-        ignore(
-          handler_ready.interrupt(
-            UserRequested("RpcServer socket server scope closed"),
-          ),
-        )
-        accept_task.cancel()
-        socket_server.close()
-        for _, conn in clients {
-          conn.closed = true
-          conn.out.close()
-          conn.socket.close()
         }
-        clients.clear()
-        Ok(())
-      }),
-    )
+      })
+      ctg.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+        // Closing the socket does not wake a pending read, so an
+        // evicted client is disconnected here and its reader cancelled.
+        // Upstream issue: docs/UPSTREAM_ISSUES.md#u1.
+        if run_writer(conn) {
+          disconnect()
+          reader.cancel()
+        }
+      })
+    }) catch {
+      _ => ()
+    }
   }
-  RpcServerProtocol::make(
+  let shutdown = fn(reason : String) {
+    ignore(handler_ready.interrupt(UserRequested(reason)))
+    for _, conn in clients {
+      conn.closed = true
+      conn.out.close()
+      conn.socket.close()
+    }
+    clients.clear()
+  }
+  let protocol = RpcServerProtocol::make(
     supports_ack~,
     send=(client_id, resp) => {
       if clients.get(client_id) is Some(conn) {
@@ -2121,6 +2157,124 @@ pub fn RpcServer::make_protocol_socket_server(
     },
     register_handler=h => ignore(handler_ready.succeed(h)),
   )
+  { protocol, wait_ready, on_socket, shutdown, }
+}
+
+///|
+/// Build a server `RpcServerProtocol` backed by `@Net.SocketServer`, accepting
+/// incoming `@Net.Socket` connections in `tg` and routing framed `FromClient` /
+/// `FromServer` messages using `serialization` (defaults to
+/// `RpcSerialization::ndjson()`, also supporting `schema_binary`, `nd_json_rpc`,
+/// and newline-framed `json`/`json_rpc`) (Effect `RpcServer.makeProtocolSocketServer`).
+///
+/// Responses are written to each client in order; a client that stops reading
+/// holds back the handlers producing for it (backpressure). When a single
+/// frame cannot be written within `write_timeout` (default 30 s, `None` to
+/// wait forever) the client is disconnected and its requests interrupted.
+/// Incoming frames are bounded by the serialization's buffer limit (16 MiB by
+/// default, see `RpcSerialization::make_ndjson` / `schema_binary`).
+pub fn RpcServer::make_protocol_socket_server(
+  socket_server~ : @Net.SocketServer,
+  tg~ : @async.TaskGroup,
+  serialization~ : RpcSerialization = RpcSerialization::ndjson(),
+  scope? : @Async.AsyncScope,
+  supports_ack~ : Bool = true,
+  write_timeout~ : @Concurrent.Duration? = Some(
+    @Concurrent.Duration::seconds(30L),
+  ),
+) -> RpcServerProtocol {
+  let core = make_socket_protocol_core(
+    serialization, supports_ack, write_timeout, false,
+  )
+  let run_scope = match scope {
+    Some(sc) => sc
+    None => @Async.AsyncScope::new()
+  }
+  let accept_task = tg.spawn(no_wait=true, allow_failure=true, async fn() {
+    if (core.wait_ready)() is None {
+      return
+    }
+    ignore(
+      socket_server.run(
+        async fn(socket, _conn_scope) { (core.on_socket)(socket, None) },
+        run_scope,
+      ),
+    )
+  })
+  if scope is Some(sc) {
+    ignore(
+      sc.add_finalizer("RpcServer::make_protocol_socket_server", _ => {
+        (core.shutdown)("RpcServer socket server scope closed")
+        accept_task.cancel()
+        socket_server.close()
+        Ok(())
+      }),
+    )
+  }
+  core.protocol
+}
+
+///|
+/// Adapt a WebSocket connection to the `@Net.Socket` the socket protocols
+/// use: text serializations travel as text messages (what Effect's
+/// `Socket.fromWebSocket` writes for strings), binary ones as binary messages.
+fn websocket_rpc_socket(
+  conn : @Net.WebSocketConn,
+  serialization : RpcSerialization,
+) -> @Net.Socket {
+  let base = conn.to_socket()
+  if serialization.is_binary() {
+    return base
+  }
+  @Net.Socket::make(
+    read=() => base.read(),
+    write=chunk => conn.send_text(@utf8.decode_lossy(chunk[:])),
+    end=() => base.end(),
+    close=() => base.close(),
+    is_closed=() => base.is_closed(),
+  )
+}
+
+///|
+/// Mount a WebSocket RPC endpoint as a GET route at `path` on `router` and
+/// return the server `RpcServerProtocol` serving its connections together with
+/// the updated router (Effect `RpcServer.makeProtocolWebsocket`; pass the
+/// protocol to `RpcServer::make`).
+///
+/// Each WebSocket message carries whole messages: unframed formats (`json`,
+/// `json_rpc`) send one message per WebSocket message without a trailing
+/// newline, framed ones (`ndjson`, `nd_json_rpc`, `schema_binary`) frame as
+/// usual. Text formats use text messages. The upgrade request's headers are
+/// merged beneath every request's own headers, as in Effect. `write_timeout`
+/// and the backpressure rules are those of `make_protocol_socket_server`.
+pub fn RpcServer::make_protocol_websocket(
+  path~ : String = "/rpc",
+  router~ : @Http.HttpRouter = @Http.HttpRouter::empty(),
+  serialization~ : RpcSerialization = RpcSerialization::ndjson(),
+  scope? : @Async.AsyncScope,
+  supports_ack~ : Bool = true,
+  write_timeout~ : @Concurrent.Duration? = Some(
+    @Concurrent.Duration::seconds(30L),
+  ),
+) -> (RpcServerProtocol, @Http.HttpRouter) {
+  let core = make_socket_protocol_core(
+    serialization, supports_ack, write_timeout, true,
+  )
+  if scope is Some(sc) {
+    ignore(
+      sc.add_finalizer("RpcServer::make_protocol_websocket", _ => {
+        (core.shutdown)("RpcServer websocket protocol scope closed")
+        Ok(())
+      }),
+    )
+  }
+  let router = router.websocket(path, async fn(conn, request) {
+    (core.on_socket)(
+      websocket_rpc_socket(conn, serialization),
+      Some(request.headers),
+    )
+  })
+  (core.protocol, router)
 }
 
 ///|
@@ -2185,12 +2339,22 @@ pub fn RpcServer::make_protocol_stdio(
   let parser = serialization.make_parser(on_decode_error=err => {
     decode_errors.push(err)
   })
-  let decode_chunk = make_client_frame_decoder(serialization, parser)
+  let decode_chunk = make_client_frame_decoder(
+    serialization,
+    parser,
+    message_framed=false,
+  )
   let write_msg = fn(resp : FromServer) {
     if stdout_ended.val {
       return
     }
-    if encode_server_wire_frame(serialization, parser, resp) is Some(bytes) {
+    if encode_server_wire_frame(
+        serialization,
+        parser,
+        resp,
+        message_framed=false,
+      )
+      is Some(bytes) {
       ignore(out_q.try_put(Some(bytes)) catch { _ => false })
     }
   }

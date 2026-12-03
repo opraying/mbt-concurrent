@@ -21,6 +21,19 @@ pub impl Show for CancelReason with fn output(self, logger) {
 pub extend CancelReason with Show::{output, to_string}
 
 ///|
+/// The interruptor as `Cause::pretty` prints it in `at fiber (...)`, like
+/// Effect prints the interrupting fiber id: `UserRequested(id)` is `id`
+/// (`unknown` when empty, Effect's interrupt without a fiber id); any other
+/// reason is its debug form (`TimedOut(5000)`, `Shutdown("drain")`, ...).
+pub fn CancelReason::interruptor_label(self : CancelReason) -> String {
+  match self {
+    UserRequested("") => "unknown"
+    UserRequested(id) => id
+    other => @debug.to_string(other)
+  }
+}
+
+///|
 /// Unexpected defect / panic record captured without conflating it with typed domain errors.
 #derive(Eq, @debug.Debug)
 pub(all) struct Defect {
@@ -618,7 +631,7 @@ pub fn[E] Cause::pretty_with(
     )
     for c in interrupts {
       sb.write_string("\n      at fiber (")
-      sb.write_string(c.to_string())
+      sb.write_string(c.interruptor_label())
       sb.write_string(")")
     }
     sb.write_string("\n}")
@@ -1969,23 +1982,25 @@ pub fn[E] Cause::is_interrupt_reason(reason : Reason[E]) -> Bool {
 }
 
 ///|
-/// Extract the distinct interruption reasons of this `Cause[E]` (first occurrence order,
-/// like the set Effect returns) as `Ok(interrupts)` when at least one interruption is
-/// present, or `Err(self)` otherwise (Effect `Cause.filterInterruptors` parity).
+/// Extract the distinct interruptors of this `Cause[E]` (first occurrence order, like
+/// the set Effect returns) as `Ok(interrupts)` when the cause has an interruption, or
+/// `Err(self)` otherwise (Effect `Cause.filterInterruptors`). `UserRequested("")`
+/// (an interrupt with no known interruptor, Effect's interrupt without a fiber
+/// id) is left out of the list.
 pub fn[E] Cause::filter_interruptors(
   self : Cause[E],
 ) -> Result[Array[CancelReason], Cause[E]] {
+  let all = self.all_interrupts()
+  if all.is_empty() {
+    return Err(self)
+  }
   let interrupts : Array[CancelReason] = []
-  for c in self.all_interrupts() {
-    if !interrupts.contains(c) {
+  for c in all {
+    if c != UserRequested("") && !interrupts.contains(c) {
       interrupts.push(c)
     }
   }
-  if interrupts.is_empty() {
-    Err(self)
-  } else {
-    Ok(interrupts)
-  }
+  Ok(interrupts)
 }
 
 ///|

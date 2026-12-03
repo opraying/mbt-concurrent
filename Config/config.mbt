@@ -793,23 +793,15 @@ fn cfg_parse_int64(raw : String) -> Int64? {
       // Effect's Int decodes the number first, so "1e3" and "10.0" are the
       // integer 1000 and 10. Only exactly representable (safe) integers count.
       match cfg_parse_double(raw) {
-        Some(d) if d == d.floor() &&
-          d.abs() <= 9007199254740991.0 &&
-          !cfg_has_hex_prefix(raw) => Some(d.to_int64())
+        Some(d) if d == d.floor() && d.abs() <= 9007199254740991.0 =>
+          Some(d.to_int64())
         _ => None
       }
   }
 }
 
 ///|
-fn cfg_has_hex_prefix(raw : String) -> Bool {
-  let s = cfg_to_lower(cfg_trim(raw))
-  s.has_prefix("0x") || s.has_prefix("-0x") || s.has_prefix("+0x")
-}
-
-///|
-fn cfg_parse_int64_digits(raw : String) -> Int64? {
-  let s = cfg_trim(raw)
+fn cfg_parse_int64_digits(s : String) -> Int64? {
   if s.is_empty() {
     return None
   }
@@ -870,110 +862,81 @@ fn cfg_parse_int32(raw : String) -> Int32? {
 }
 
 ///|
-fn cfg_pow10(exp : Int32) -> Double {
-  let mut result = 1.0
-  let mut base = 10.0
-  let mut e = if exp < 0 { -exp } else { exp }
-  while e > 0 {
-    if e % 2 == 1 {
-      result = result * base
-    }
-    base = base * base
-    e = e / 2
-  }
-  if exp < 0 {
-    1.0 / result
-  } else {
-    result
-  }
-}
-
-///|
-fn cfg_parse_double(raw : String) -> Double? {
-  let s = cfg_trim(raw)
-  if s.is_empty() {
-    return None
-  }
+/// Whether `s` matches Effect's finite-number string pattern
+/// `^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[Ee][+-]?\d+)?$` (no surrounding
+/// whitespace, no hex, no trailing `.`).
+fn cfg_is_finite_number_string(s : String) -> Bool {
   let chars : Array[Char] = []
   for c in s {
     chars.push(c)
   }
   let n = chars.length()
+  let is_digit = (c : Char) => c >= '0' && c <= '9'
   let mut idx = 0
-  let mut sign = 1.0
-  if chars[idx] == '-' {
-    sign = -1.0
-    idx += 1
-  } else if chars[idx] == '+' {
+  if idx < n && (chars[idx] == '+' || chars[idx] == '-') {
     idx += 1
   }
-  let mut mantissa = 0.0
   let mut int_digits = 0
-  while idx < n && chars[idx] >= '0' && chars[idx] <= '9' {
-    mantissa = mantissa * 10.0 +
-      (chars[idx].to_int() - '0'.to_int()).to_double()
+  while idx < n && is_digit(chars[idx]) {
     int_digits += 1
     idx += 1
   }
-  let mut frac_digits = 0
   if idx < n && chars[idx] == '.' {
     idx += 1
-    while idx < n && chars[idx] >= '0' && chars[idx] <= '9' {
-      mantissa = mantissa * 10.0 +
-        (chars[idx].to_int() - '0'.to_int()).to_double()
+    let mut frac_digits = 0
+    while idx < n && is_digit(chars[idx]) {
       frac_digits += 1
       idx += 1
     }
+    if frac_digits == 0 {
+      return false
+    }
+  } else if int_digits == 0 {
+    return false
   }
-  if int_digits == 0 && frac_digits == 0 {
-    return None
-  }
-  let mut exp_val = 0
   if idx < n && (chars[idx] == 'e' || chars[idx] == 'E') {
     idx += 1
-    let mut exp_neg = false
-    if idx < n && chars[idx] == '-' {
-      exp_neg = true
-      idx += 1
-    } else if idx < n && chars[idx] == '+' {
+    if idx < n && (chars[idx] == '+' || chars[idx] == '-') {
       idx += 1
     }
     let mut exp_digits = 0
-    while idx < n && chars[idx] >= '0' && chars[idx] <= '9' {
-      if exp_val < 10000 {
-        exp_val = exp_val * 10 + (chars[idx].to_int() - '0'.to_int())
-      }
+    while idx < n && is_digit(chars[idx]) {
       exp_digits += 1
       idx += 1
     }
     if exp_digits == 0 {
-      return None
-    }
-    if exp_neg {
-      exp_val = -exp_val
+      return false
     }
   }
-  if idx != n {
-    return None
-  }
-  let total_exp = exp_val - frac_digits
-  let mag = if total_exp == 0 {
-    mantissa
-  } else if total_exp > 0 {
-    mantissa * cfg_pow10(total_exp)
-  } else {
-    mantissa / cfg_pow10(-total_exp)
-  }
-  let res = sign * mag
-  if res != res {
-    None
-  } else {
-    Some(res)
-  }
+  idx == n
 }
 
 ///|
-/// Read a required 32-bit signed integer at `name`.
+/// Decode a finite-number string exactly like Effect's `Schema.Number` string
+/// codec (`globalThis.Number` after the finite-number pattern check); the
+/// spellings `Infinity`, `-Infinity` and `NaN` are handled by the callers.
+fn cfg_parse_double(raw : String) -> Double? {
+  if !cfg_is_finite_number_string(raw) {
+    return None
+  }
+  // Normalise to a form every float parser accepts: no leading "+", and a
+  // leading "0" before a bare fraction (".5", "-.5").
+  let (neg, body) = if raw.has_prefix("-") {
+    (true, raw.clamped_view(start=1).to_owned())
+  } else if raw.has_prefix("+") {
+    (false, raw.clamped_view(start=1).to_owned())
+  } else {
+    (false, raw)
+  }
+  let body = if body.has_prefix(".") { "0" + body } else { body }
+  let mag = @string.parse_double(body) catch { _ => return None }
+  Some(if neg { -mag } else { mag })
+}
+
+///|
+/// Read a required 32-bit signed integer at `name` (Effect `Config.Int`): the string must
+/// be a number in Effect's form (`"42"`, `"1e3"`, `"10.0"`, no surrounding whitespace,
+/// no hex) whose value is an integer in the `Int32` range.
 pub fn Config::int(name : String) -> Config[Int32] {
   {
     run: (provider, path) => {
@@ -1007,8 +970,10 @@ pub fn Config::int64(name : String) -> Config[Int64] {
 }
 
 ///|
-/// Read a required floating-point `Double` at `name`; `Infinity`, `-Infinity` and `NaN` are
-/// accepted as in Effect `Config.Number` (use `finite` to reject them).
+/// Read a required floating-point `Double` at `name` (Effect `Config.Number`): a decimal
+/// number matching `[+-]?(\d+(\.\d+)?|\.\d+)([Ee][+-]?\d+)?` exactly (no surrounding
+/// whitespace, no hex, no trailing `.`), or `Infinity`, `-Infinity` or `NaN` (use `finite`
+/// to reject those).
 pub fn Config::double(name : String) -> Config[Double] {
   {
     run: (provider, path) => {
@@ -1032,16 +997,18 @@ pub fn Config::double(name : String) -> Config[Double] {
 }
 
 ///|
-/// Read a required boolean at `name` (`true`/`1`/`yes`/`on` vs `false`/`0`/`no`/`off`, case-insensitive).
+/// Read a required boolean at `name` (Effect `Config.Boolean`, `Schema.BooleanLiterals`):
+/// exactly `true`, `yes`, `on`, `1` or `y` for `true` and `false`, `no`, `off`, `0`
+/// or `n` for `false`. Matching is case-sensitive and surrounding whitespace is not trimmed.
 pub fn Config::bool(name : String) -> Config[Bool] {
   {
     run: (provider, path) => {
       match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
         Ok((raw, full)) =>
-          match cfg_to_lower(cfg_trim(raw)) {
-            "true" | "1" | "yes" | "on" => Ok((true, full))
-            "false" | "0" | "no" | "off" => Ok((false, full))
+          match raw {
+            "true" | "yes" | "on" | "1" | "y" => Ok((true, full))
+            "false" | "no" | "off" | "0" | "n" => Ok((false, full))
             _ => Err(InvalidData(full, "invalid Bool value '\{raw}'"))
           }
       }
@@ -1050,129 +1017,82 @@ pub fn Config::bool(name : String) -> Config[Bool] {
 }
 
 ///|
-fn cfg_parse_duration(raw : String) -> @Concurrent.Duration? {
-  // Effect's Config.Duration (Schema.DurationFromString): "3 seconds",
-  // "100 millis", "1.5 hours", "-1 seconds", "Infinity", "-Infinity", ...
-  let lower_raw = cfg_to_lower(cfg_trim(raw))
-  if lower_raw == "-infinity" || lower_raw == "-inf" {
-    return Some(@Concurrent.Duration::negative_infinity())
-  }
-  if @Concurrent.Duration::from_input(raw) is Some(d) {
-    return Some(d)
-  }
-  let trimmed = cfg_trim(raw)
-  if trimmed.is_empty() {
-    return None
-  }
-  let lower_full = cfg_to_lower(trimmed)
-  if lower_full == "infinity" || lower_full == "inf" {
-    return Some(@Concurrent.Duration::infinity())
-  }
-  let chars : Array[Char] = []
-  for c in trimmed {
-    chars.push(c)
-  }
-  let n = chars.length()
-  let mut idx = 0
-  let mut int_part = 0L
-  let mut int_overflow = false
-  let mut int_digits = 0
-  let max_i64 : Int64 = 9223372036854775807L
-  while idx < n && chars[idx] >= '0' && chars[idx] <= '9' {
-    let digit = (chars[idx].to_int() - '0'.to_int()).to_int64()
-    if !int_overflow {
-      if int_part > (max_i64 - digit) / 10L {
-        int_overflow = true
-        int_part = max_i64
-      } else {
-        int_part = int_part * 10L + digit
-      }
-    }
-    int_digits += 1
-    idx += 1
-  }
-  let mut has_dot = false
-  let mut frac_num = 0.0
-  let mut frac_den = 1.0
-  let mut frac_digits = 0
-  if idx < n && chars[idx] == '.' {
-    has_dot = true
-    idx += 1
-    while idx < n && chars[idx] >= '0' && chars[idx] <= '9' {
-      let digit = (chars[idx].to_int() - '0'.to_int()).to_double()
-      if frac_digits < 15 {
-        frac_num = frac_num * 10.0 + digit
-        frac_den = frac_den * 10.0
-      }
-      frac_digits += 1
-      idx += 1
-    }
-  }
-  if int_digits == 0 && frac_digits == 0 {
-    return None
-  }
-  if has_dot && frac_digits == 0 {
-    return None
-  }
-  while idx < n && cfg_is_ws(chars[idx]) {
-    idx += 1
-  }
-  let unit_sb = StringBuilder()
-  while idx < n {
-    unit_sb.write_char(chars[idx])
-    idx += 1
-  }
-  let unit = cfg_to_lower(unit_sb.to_string())
-  if !has_dot {
-    if int_overflow {
-      return Some(@Concurrent.Duration::infinity())
-    }
-    match unit {
-      "ns" => Some(@Concurrent.Duration::nanos(int_part))
-      "us" | "µs" => Some(@Concurrent.Duration::micros(int_part))
-      "" | "ms" => Some(@Concurrent.Duration::millis(int_part))
-      "s" | "sec" => Some(@Concurrent.Duration::seconds(int_part))
-      "m" | "min" => Some(@Concurrent.Duration::minutes(int_part))
-      "h" | "hr" => Some(@Concurrent.Duration::hours(int_part))
-      "d" | "day" => Some(@Concurrent.Duration::days(int_part))
-      _ => None
-    }
-  } else {
-    let unit_nanos_f : Double? = match unit {
-      "ns" => Some(1.0)
-      "us" | "µs" => Some(1_000.0)
-      "" | "ms" => Some(1_000_000.0)
-      "s" | "sec" => Some(1_000_000_000.0)
-      "m" | "min" => Some(60_000_000_000.0)
-      "h" | "hr" => Some(3_600_000_000_000.0)
-      "d" | "day" => Some(86_400_000_000_000.0)
-      _ => None
-    }
-    match unit_nanos_f {
-      None => None
-      Some(mult) =>
-        if int_overflow {
-          Some(@Concurrent.Duration::infinity())
-        } else {
-          let total_ns = int_part.to_double() * mult +
-            frac_num * mult / frac_den
-          if total_ns >= 9223372036854775807.0 {
-            Some(@Concurrent.Duration::infinity())
-          } else {
-            Some(@Concurrent.Duration::nanos((total_ns + 0.5).to_int64()))
-          }
-        }
-    }
+/// JavaScript's `\s` (WhiteSpace and LineTerminator code points).
+fn cfg_is_js_space(c : Char) -> Bool {
+  match c {
+    '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' =>
+      true
+    '\u{2028}'
+    | '\u{2029}'
+    | '\u{202F}'
+    | '\u{205F}'
+    | '\u{3000}'
+    | '\u{FEFF}' => true
+    _ => c >= '\u{2000}' && c <= '\u{200A}'
   }
 }
 
 ///|
-/// Read a required `@Concurrent.Duration` at `name` (Effect `Config.Duration`).
-/// Accepts every string `@Concurrent.Duration::from_input` parses, which covers
-/// Effect's `Duration.fromInput` strings (`"3 seconds"`, `"100 millis"`,
-/// `"1.5 hours"`, `"-1 seconds"`, `"Infinity"`) plus the short units (`"10s"`,
-/// `"250ms"`, `"2h"`); also, as before, `sec`/`min`/`hr`/`day` and a bare
-/// integer, read as milliseconds.
+/// Effect's `Duration.fromInput` for strings: exactly `"Infinity"`, `"-Infinity"` or
+/// a match of `^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$`.
+/// The accepted string is normalised to `"<quantity> <unit>"` and its value
+/// computed by `@Concurrent.Duration::from_input`.
+fn cfg_parse_duration(raw : String) -> @Concurrent.Duration? {
+  match raw {
+    "Infinity" => return Some(@Concurrent.Duration::infinity())
+    "-Infinity" => return Some(@Concurrent.Duration::negative_infinity())
+    _ => ()
+  }
+  let chars = cfg_chars(raw)
+  let n = chars.length()
+  let is_digit = (c : Char) => c >= '0' && c <= '9'
+  let mut idx = 0
+  if idx < n && chars[idx] == '-' {
+    idx += 1
+  }
+  let int_start = idx
+  while idx < n && is_digit(chars[idx]) {
+    idx += 1
+  }
+  if idx == int_start {
+    return None
+  }
+  if idx < n && chars[idx] == '.' {
+    idx += 1
+    let frac_start = idx
+    while idx < n && is_digit(chars[idx]) {
+      idx += 1
+    }
+    if idx == frac_start {
+      return None
+    }
+  }
+  let quantity = cfg_chars_to_string(chars[0:idx])
+  let ws_start = idx
+  while idx < n && cfg_is_js_space(chars[idx]) {
+    idx += 1
+  }
+  if idx == ws_start {
+    return None
+  }
+  let unit = cfg_chars_to_string(chars[idx:n])
+  match unit {
+    "nano" | "nanos" | "micro" | "micros" | "milli" | "millis" =>
+      @Concurrent.Duration::from_input(quantity + " " + unit)
+    "second" | "seconds" | "minute" | "minutes" | "hour" | "hours" =>
+      @Concurrent.Duration::from_input(quantity + " " + unit)
+    "day" | "days" | "week" | "weeks" =>
+      @Concurrent.Duration::from_input(quantity + " " + unit)
+    _ => None
+  }
+}
+
+///|
+/// Read a required `@Concurrent.Duration` at `name` (Effect `Config.Duration`,
+/// `Schema.DurationFromString`): accepts exactly the strings Effect's `Duration.fromInput`
+/// parses, `"<quantity> <unit>"` with a long unit name, such as
+/// `"3 seconds"`, `"100 millis"`, `"1.5 hours"`, `"-1 seconds"` and `"Infinity"`.
+/// A bare number, a compact unit (`"10s"`, `"250ms"`) or surrounding whitespace is invalid.
 pub fn Config::duration(name : String) -> Config[@Concurrent.Duration] {
   {
     run: (provider, path) => {
@@ -1189,17 +1109,25 @@ pub fn Config::duration(name : String) -> Config[@Concurrent.Duration] {
 }
 
 ///|
-/// Read a required `@Data.ByteSize` at `name` using `@Data.ByteSize::parse`.
+/// Read a required `@Data.ByteSize` at `name` (Effect `Config.ByteSize`,
+/// `ByteSize.fromString`) using the exact `@Data.ByteSize::from_string`: a non-negative
+/// decimal quantity, optional whitespace and a case-sensitive unit (`B`, `kB`, `MiB`,
+/// `gigabytes`, ...). A bare number without a unit, an unknown unit (`"1KB"`) or a
+/// quantity that is not a whole number of bytes is invalid.
 pub fn Config::byte_size(name : String) -> Config[@Data.ByteSize] {
   {
     run: (provider, path) => {
       match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
-        Ok((raw, full)) =>
-          match @Data.ByteSize::parse(raw) {
-            Some(bs) => Ok((bs, full))
-            None => Err(InvalidData(full, "invalid ByteSize value '\{raw}'"))
+        Ok((raw, full)) => {
+          let bs = @Data.ByteSize::from_string(raw) catch {
+            e =>
+              return Err(
+                InvalidData(full, "invalid ByteSize value '\{raw}': \{e}"),
+              )
           }
+          Ok((bs, full))
+        }
       }
     },
   }
@@ -1251,7 +1179,9 @@ fn cfg_single_value_provider(
 }
 
 ///|
-/// Read an array of strings at `name` from either a JSON array or a `delim`-separated string (defaults to `","`).
+/// Read an array of strings at `name` from either a JSON array or a `delim`-separated string
+/// (defaults to `","`). As in Effect's `Config.Array`, `""` is the empty array and the
+/// separated items are kept as-is (not trimmed).
 pub fn Config::string_array(
   name : String,
   delim~ : String = ",",
@@ -1311,15 +1241,16 @@ pub fn[A] Config::array_of(
               )
           }
         Some(raw) => {
-          let trimmed = cfg_trim(raw)
-          if trimmed.is_empty() {
+          // Effect's SchemaGetter.split: "" is the empty array, otherwise the
+          // string is split on the separator as-is (items are not trimmed).
+          if raw.is_empty() {
             return Ok(([], full))
           }
-          let parts = cfg_split_delim(trimmed, delim)
+          let parts = cfg_js_split(raw, delim)
           let values : Array[A] = []
           let mut combined_err : ConfigError? = None
           for i in 0..<parts.length() {
-            let piece = cfg_trim(parts[i])
+            let piece = parts[i]
             let elem_path = cfg_push_path(full[:], i.to_string())
             match
               (item.run)(
@@ -1404,14 +1335,72 @@ fn cfg_split_first(input : String, delim : String) -> (String, String)? {
 }
 
 ///|
-/// Read a typed key-value record at `name` whose values are parsed by `value`,
-/// supporting both structural provider records (JSON objects, env var prefixes) and
-/// delimited `key=value` strings (`separator` defaults to `","` and `key_value_separator` to `"="`).
+/// Split `input` on `delim` like JavaScript's `String.prototype.split`: an empty
+/// delimiter splits into single characters.
+fn cfg_js_split(input : String, delim : String) -> Array[String] {
+  if delim.is_empty() {
+    let out : Array[String] = []
+    for c in input {
+      out.push(c.to_string())
+    }
+    return out
+  }
+  cfg_split_delim(input, delim)
+}
+
+///|
+/// Effect's `SchemaGetter.splitKeyValue`: split `input` into entries on
+/// `separator`; entries without `key_value_separator` are skipped, keys and values
+/// are trimmed only when `trim` is set, entries with an empty key (or, unless
+/// `keep_empty_values`, an empty value) are skipped, and a later duplicate key
+/// overwrites an earlier one.
+fn cfg_split_key_value(
+  input : String,
+  separator : String,
+  key_value_separator : String,
+  trim : Bool,
+  keep_empty_values : Bool,
+) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  for pair in cfg_js_split(input, separator) {
+    let (raw_k, raw_v) = if key_value_separator.is_empty() {
+      // JavaScript: pair.slice(0, 1) and pair.slice(1, 2).
+      let chars = cfg_chars(pair)
+      let k = if chars.length() >= 1 { chars[0].to_string() } else { "" }
+      let v = if chars.length() >= 2 { chars[1].to_string() } else { "" }
+      (k, v)
+    } else {
+      match cfg_split_first(pair, key_value_separator) {
+        Some(kv) => kv
+        None => continue
+      }
+    }
+    let k = if trim { cfg_trim(raw_k) } else { raw_k }
+    let v = if trim { cfg_trim(raw_v) } else { raw_v }
+    if k.is_empty() || (v.is_empty() && !keep_empty_values) {
+      continue
+    }
+    out.push((k, v))
+  }
+  out
+}
+
+///|
+/// Read a typed key-value record at `name` whose values are parsed by `value`
+/// (Effect `Config.Record`), supporting both structural provider records (JSON
+/// objects, env var prefixes) and delimited `key=value` strings. For string input
+/// (Effect `SchemaGetter.splitKeyValue`) the string is split on `separator`
+/// (default `","`) and each entry on the first `key_value_separator` (default
+/// `"="`); entries without the key-value separator are skipped, keys and values
+/// are trimmed only with `trim=true`, and entries with an empty key, or with an
+/// empty value unless `keep_empty_values=true`, are skipped.
 pub fn[A] Config::record_of(
   name : String,
   value : Config[A],
   separator~ : String = ",",
   key_value_separator~ : String = "=",
+  trim~ : Bool = false,
+  keep_empty_values~ : Bool = false,
 ) -> Config[Map[String, A]] {
   {
     run: (provider, path) => {
@@ -1445,43 +1434,25 @@ pub fn[A] Config::record_of(
           match cfg_read_leaf(provider, full[:]) {
             Err(e) => Err(e)
             Ok(raw) => {
-              let trimmed = cfg_trim(raw)
-              if trimmed.is_empty() {
-                return Ok((Map([]), full))
-              }
-              let parts = cfg_split_delim(trimmed, separator)
+              let entries = cfg_split_key_value(
+                raw, separator, key_value_separator, trim, keep_empty_values,
+              )
               let out : Map[String, A] = Map([])
               let mut combined_err : ConfigError? = None
-              for part in parts {
-                let entry = cfg_trim(part)
-                match cfg_split_first(entry, key_value_separator) {
-                  None => {
-                    let e = InvalidData(
-                      full,
-                      "invalid record entry '\{entry}': expected '\{key_value_separator}'",
-                    )
+              for entry in entries {
+                let (k, v_str) = entry
+                let elem_path = cfg_push_path(full[:], k)
+                match
+                  (value.run)(
+                    cfg_single_value_provider(v_str, elem_path.length()),
+                    elem_path[:],
+                  ) {
+                  Ok((v, _)) => out[k] = v
+                  Err(e) =>
                     combined_err = match combined_err {
                       None => Some(e)
                       Some(prev) => Some(And(prev, e))
                     }
-                  }
-                  Some((raw_k, raw_v)) => {
-                    let k = cfg_trim(raw_k)
-                    let v_str = cfg_trim(raw_v)
-                    let elem_path = cfg_push_path(full[:], k)
-                    match
-                      (value.run)(
-                        cfg_single_value_provider(v_str, elem_path.length()),
-                        elem_path[:],
-                      ) {
-                      Ok((v, _)) => out[k] = v
-                      Err(e) =>
-                        combined_err = match combined_err {
-                          None => Some(e)
-                          Some(prev) => Some(And(prev, e))
-                        }
-                    }
-                  }
                 }
               }
               match combined_err {

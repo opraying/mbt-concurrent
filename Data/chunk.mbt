@@ -466,12 +466,11 @@ pub fn[A] Chunk::is_non_empty(self : Chunk[A]) -> Bool {
 }
 
 ///|
-/// Construct a `Chunk[A]` of length `n` whose element `i` is `f(i)`.
-/// Returns an empty chunk when `n <= 0`.
+/// Construct a non-empty `Chunk[A]` of length `n` whose element `i` is `f(i)`
+/// (Effect `Chunk.makeBy`). Like Effect, a length below `1` counts as `1`, so the
+/// result is always `[f(0), ...]`.
 pub fn[A] Chunk::make_by(n : Int32, f : (Int32) -> A) -> Chunk[A] {
-  if n <= 0 {
-    return Chunk::empty()
-  }
+  let n = if n < 1 { 1 } else { n }
   let out : Array[A] = Array(capacity=n)
   for i in 0..<n {
     out.push(f(i))
@@ -977,8 +976,15 @@ pub fn[A : Eq] Chunk::dedupe(self : Chunk[A]) -> Chunk[A] {
 
 ///|
 /// Return the distinct values of `self` followed by the distinct values of `that` not already
-/// present, in first-occurrence order.
+/// present, in first-occurrence order (Effect `Chunk.union`). Like Effect, when either side
+/// is empty the other is returned unchanged, duplicates included.
 pub fn[A : Eq] Chunk::union(self : Chunk[A], that : Chunk[A]) -> Chunk[A] {
+  if self.length == 0 {
+    return that
+  }
+  if that.length == 0 {
+    return self
+  }
   let out : Array[A] = []
   chunk_dedupe_into(out, self, (a, b) => a == b)
   chunk_dedupe_into(out, that, (a, b) => a == b)

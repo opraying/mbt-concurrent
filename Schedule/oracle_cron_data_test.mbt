@@ -7273,7 +7273,4 @@ let oracle_cron_fixture : String =
 ///|
 /// Allowlisted (intentional) differences for suite `cron`.
 let oracle_cron_allowlist : String =
-  #|{
-  #| "parse/\"* * * * sun-sat\"": "Cron keeps fields as bit masks, so an explicit full weekday range (sun-sat) is indistinguishable from * and formats as *; Effect keeps the explicit 0-6 set (same schedule)",
-  #| "format/\"* * * * sun-sat\"": "same as parse/\"* * * * sun-sat\": explicit full range formats as *"
-  #|}
+  #|{}

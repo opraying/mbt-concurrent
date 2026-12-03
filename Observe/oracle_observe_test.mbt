@@ -127,7 +127,8 @@ fn oobs_labels_json(labels : Array[(String, String)]) -> Json {
 ///|
 fn oobs_level(name : String) -> @Observe.LogLevel raise {
   match name {
-    "All" | "Trace" => Trace
+    "All" => All
+    "Trace" => Trace
     "Debug" => Debug
     "Info" => Info
     "Warn" => Warn
@@ -141,6 +142,7 @@ fn oobs_level(name : String) -> @Observe.LogLevel raise {
 ///|
 fn oobs_level_name(level : @Observe.LogLevel) -> String {
   match level {
+    All => "All"
     Trace => "Trace"
     Debug => "Debug"
     Info => "Info"
@@ -224,14 +226,18 @@ fn oobs_doubles(xs : Array[Double]) -> Json {
 ///|
 fn oobs_summary_quantiles(
   configured : Array[Double],
-  values : Array[(Double, Double)],
+  values : Array[(Double, Double?)],
 ) -> Json {
   let qs = configured.copy()
   qs.sort()
   Json::array(
     qs.map(q => {
       let v = match values.search_by(p => p.0 == q) {
-        Some(i) => Json::number(values[i].1)
+        Some(i) =>
+          match values[i].1 {
+            Some(v) => Json::number(v)
+            None => Json::null()
+          }
         None => Json::null()
       }
       Json::array([Json::number(q), v])
@@ -446,7 +452,8 @@ fn oobs_trace(input : Json) -> Json raise {
       "start" => {
         let id = oobs_str(s, "id")
         let name = oobs_str(s, "name")
-        let root = oobs_bool(s, "root")
+        // `root` only drops an ambient parent in Effect; an explicit parent wins.
+        ignore(oobs_bool(s, "root"))
         let sampled = match oobs_opt(s, "sampled") {
           Some(True) => Some(true)
           Some(False) => Some(false)
@@ -465,7 +472,6 @@ fn oobs_trace(input : Json) -> Json raise {
             tracer.start_span(
               name,
               parent=span_of(p),
-              root~,
               sampled?,
               attributes=attributes[:],
               kind~,
@@ -479,7 +485,6 @@ fn oobs_trace(input : Json) -> Json raise {
               } else {
                 external_unsampled
               },
-              root~,
               sampled?,
               attributes=attributes[:],
               kind~,
@@ -488,7 +493,6 @@ fn oobs_trace(input : Json) -> Json raise {
           _ =>
             tracer.start_span(
               name,
-              root~,
               sampled?,
               attributes=attributes[:],
               kind~,

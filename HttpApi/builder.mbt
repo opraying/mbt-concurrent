@@ -73,7 +73,8 @@ fn render_decode_error(
     None =>
       match ctx.get(HttpApiMiddleware::schema_error_transform_tag()) {
         Some(transform) => transform.apply(err)
-        None => err.to_response()
+        // Like Effect's HttpApiSchemaError: an empty response with the status.
+        None => @Http.HttpServerResponse::empty(status=err.status())
       }
   }
 }
@@ -96,7 +97,9 @@ async fn[Path, Query, Headers, Payload, Success, Err] decode_endpoint_request(
     normalize_router_params(config.resolved_path, req.params) {
     Some(p) => p
     None =>
-      return Respond(HttpApiError::not_found(message="Not Found").to_response())
+      return Respond(
+        HttpApiError::not_found(message="Not Found").to_empty_response(),
+      )
   }
   let effective_req = req.modify(params=norm_params)
   let path_val = match
@@ -147,7 +150,7 @@ async fn[Path, Query, Headers, Payload, Success, Err] decode_endpoint_request(
       // a chunked body past the server's max_body_size: 413, not a decode error
       Failure(RequestParseError(body_too_large=true, ..))
       | FailureWithCleanup(RequestParseError(body_too_large=true, ..), _) =>
-        return Respond(HttpApiError::payload_too_large().to_response())
+        return Respond(HttpApiError::payload_too_large().to_empty_response())
       Failure(http_err) | FailureWithCleanup(http_err, _) =>
         return Respond(
           render_decode_error(
@@ -480,7 +483,7 @@ fn[Path, Query, Headers, Payload, Success, Err] compile_payload_stream_handler(
       Some(p) => p
       None =>
         return Success(
-          HttpApiError::not_found(message="Not Found").to_response(),
+          HttpApiError::not_found(message="Not Found").to_empty_response(),
         )
     }
     let effective_req = req.modify(params=norm_params)
@@ -536,7 +539,7 @@ fn[Path, Query, Headers, Payload, Success, Err] compile_payload_stream_handler(
     // the handler made of the failed payload stream
     if too_large.val &&
       !(outcome is Interrupted(_) || outcome is InterruptedWithCleanup(_, _)) {
-      return Success(HttpApiError::payload_too_large().to_response())
+      return Success(HttpApiError::payload_too_large().to_empty_response())
     }
     match outcome {
       Success(val) =>
@@ -1171,7 +1174,9 @@ pub fn HttpApiBuilder::to_router(self : HttpApiBuilder) -> @Http.HttpRouter {
             return capp(req.modify(params~))
           }
         }
-        Success(HttpApiError::not_found(message="Not Found").to_response())
+        Success(
+          HttpApiError::not_found(message="Not Found").to_empty_response(),
+        )
       }
       router = router.add(meth, shape, dispatch_app)
     } else {

@@ -132,6 +132,8 @@ fn ohttp_schema(spec : Json) -> @Schema.Schema[Json] raise {
 
 ///|
 /// A struct schema over [[name, schema, optional?]] decoding to a JSON object.
+/// An optional field is Effect's `Schema.optional`, i.e. `Field::optional_or_null`
+/// under the JSON codec (`undefined` travels as `null`).
 fn ohttp_struct(fields : Array[Json]) -> @Schema.Schema[Json] raise {
   let mut acc : @Schema.Fields[Map[String, Json]]? = None
   let required : Array[String] = []
@@ -146,7 +148,7 @@ fn ohttp_struct(fields : Array[Json]) -> @Schema.Schema[Json] raise {
     }
     let next : @Schema.Fields[Map[String, Json]] = match (acc, optional) {
       (None, true) =>
-        @Schema.Fields::one(@Schema.Field::optional(name, sch)).map(
+        @Schema.Fields::one(@Schema.Field::optional_or_null(name, sch)).map(
           build=v => {
             let m : Map[String, Json] = Map([])
             if v is Some(x) {
@@ -163,7 +165,7 @@ fn ohttp_struct(fields : Array[Json]) -> @Schema.Schema[Json] raise {
         )
       (Some(a), true) =>
         a
-        .and_field(@Schema.Field::optional(name, sch))
+        .and_field(@Schema.Field::optional_or_null(name, sch))
         .map(
           build=pair => {
             let (m, v) = pair

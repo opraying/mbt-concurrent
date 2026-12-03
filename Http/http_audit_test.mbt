@@ -149,8 +149,10 @@ test "Http/Cookies parse_set_cookie attribute edge cases" {
   assert_eq(c.value, "")
   let o = c.options.unwrap()
   assert_eq(o.path, Some("/app"))
-  assert_eq(o.domain, Some("example.com"))
-  assert_eq(o.max_age, Some(@Concurrent.Duration::seconds(0L)))
+  // Like Effect: the leading dot is dropped but the case kept, and a negative
+  // Max-Age stays negative.
+  assert_eq(o.domain, Some("Example.COM"))
+  assert_eq(o.max_age, Some(@Concurrent.Duration::seconds(5L).negate()))
   assert_eq(o.same_site, Some(Strict))
   assert_true(o.http_only && o.secure)
   // a relative Path is ignored (default path applies)
@@ -648,4 +650,67 @@ async test "Http/HttpClient::follow_redirects method rewriting, credential strip
   let r5 = expect_ok(mock.get("http://a.example/loop"))
   assert_eq(r5.status, 302)
   assert_eq(seen.length(), 4)
+}
+
+///|
+test "Http matches Effect on header-name case, form decoding, HTTP dates and cookies" {
+  // Header names are lowercased like JavaScript's toLowerCase (Unicode, Final_Sigma).
+  let h = @Http.Headers::from_input([
+    ("ÄÖ-ΧΑΟΣ", "1"),
+    ("ΟΔΟΣ Σ", "2"),
+    ("İx", "3"),
+    ("ΣΑΣ.Σ", "4"),
+  ])
+  assert_eq(h.to_array().map(p => p.0), [
+    "äö-χαος", "οδος σ", "i\u{307}x", "σασ.ς",
+  ])
+  assert_eq(h.get("äÖ-χαοσ"), None)
+  assert_eq(h.get("ÄÖ-ΧΑΟΣ"), Some("1"))
+  // URLSearchParams decoding: malformed '%' kept, invalid UTF-8 becomes U+FFFD.
+  let p = @Http.UrlParams::from_string("%E0%A4%A=1&x=%F0%9F%98&ok=%C3%A9+b%")
+  assert_eq(p.to_array(), [
+    ("\u{FFFD}%A", "1"),
+    ("x", "\u{FFFD}"),
+    ("ok", "é b%"),
+  ])
+  // HTTP dates need the exact separators of the RFC 9110 layouts.
+  assert_eq(
+    @Http.Headers::parse_http_date("sun, 06 nov 1994 08:49:37 gmt"),
+    784111777000L,
+  )
+  assert_eq(
+    @Http.Headers::parse_http_date("Sun Nov  6 08:49:37 1994"),
+    784111777000L,
+  )
+  assert_eq(
+    @Http.Headers::parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT"),
+    784111777000L,
+  )
+  let double_space = try {
+    ignore(@Http.Headers::parse_http_date("Sun,  06 Nov 1994 08:49:37 GMT"))
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(double_space)
+  // Cookie domains may hold anything but control characters and ';'.
+  let c = @Http.Cookie::make_cookie("n", "v", options={
+    ..@Http.CookieOptions::new(),
+    domain: Some("bad domain"),
+  })
+  assert_eq(c.serialize(), "n=v; Domain=bad domain")
+  let semi = try {
+    ignore(
+      @Http.Cookie::make_cookie("n", "v", options={
+        ..@Http.CookieOptions::new(),
+        domain: Some("a;b"),
+      }),
+    )
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(semi)
+  let neg = @Http.Cookies::from_set_cookie(["m=1; Max-Age=-5"])
+  assert_eq(neg.to_set_cookie_headers(), ["m=1; Max-Age=-5"])
 }

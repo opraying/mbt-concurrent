@@ -839,7 +839,8 @@ async test "OtlpMetrics strips trailing +Infinity from explicitBounds and comput
   let txt = parsed.stringify()
   assert_true(txt.contains("\"explicitBounds\":[100,200]"))
   assert_false(txt.contains("\"Infinity\""))
-  assert_true(txt.contains("\"bucketCounts\":[\"1\",\"0\",\"1\"]"))
+  // counts are JSON numbers, as Effect writes them
+  assert_true(txt.contains("\"bucketCounts\":[1,0,1]"))
 }
 
 ///|

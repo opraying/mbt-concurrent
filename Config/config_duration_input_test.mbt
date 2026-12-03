@@ -35,11 +35,16 @@ test "Config::duration accepts Effect's Duration.fromInput strings" {
   }
   assert_eq(load("Infinity"), Ok(@Concurrent.Duration::infinity()))
   assert_eq(load("-1 seconds"), Ok(@Concurrent.Duration::seconds(1L).negate()))
-  // the short forms keep working
-  assert_eq(load("250ms"), Ok(@Concurrent.Duration::millis(250L)))
-  assert_eq(load("2.5s"), Ok(@Concurrent.Duration::millis(2500L)))
-  assert_eq(load("500"), Ok(@Concurrent.Duration::millis(500L)))
-  // still rejected
+  assert_eq(load("-Infinity"), Ok(@Concurrent.Duration::negative_infinity()))
+  assert_eq(load("1.5 seconds"), Ok(@Concurrent.Duration::millis(1500L)))
+  // rejected by Effect: compact units, bare numbers, whitespace, case
+  for
+    raw in [
+      "250ms", "2.5s", "500", " 1 second", "1 second ", "1second", "1 Second", "infinity",
+      "+1 second", "1. second",
+    ] {
+    assert_true(load(raw) is Err(_), msg=raw)
+  }
   assert_true(load("") is Err(_))
   assert_true(load("3 fortnights") is Err(_))
   assert_true(load("seconds") is Err(_))

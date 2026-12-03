@@ -588,15 +588,14 @@ async test "RpcClient does not fail new request started after connection defect 
   @async.with_task_group(tg => {
     let f1 = @Async.Fiber::fork_outcome(tg, async fn() { client.call(ping, 1) })
     ignore(req1_sent.wait())
-    // Deliver connection defect -> fails f1
+    // Deliver a server defect -> f1 dies with it (Effect
+    // `clearEntries(Exit.die(defect))`)
     write_from_server(
       @Rpc.RpcMessage::response_defect(Json::string("conn-lost")),
     )
     match f1.join() {
       ExitFailure(cause) =>
-        assert_true(
-          cause.find_fail() is Some(ClientError(Defect(cause="conn-lost", ..))),
-        )
+        assert_true(cause.reasons is [Die({ message: "conn-lost", .. })])
       other => fail("expected Defect, got \{@debug.to_string(other)}")
     }
     // Late reply for request 1 is ignored without error

@@ -342,9 +342,7 @@ async test "HttpApi/live loopback: path+query+headers+JSON+WithHeaders, typed er
         ),
       )
       assert_eq(err400.status(), Some(400))
-      assert_true(
-        err400 is ApiError(status=400, error=BadRequest("qty must be positive")),
-      )
+      assert_true(err400 is ApiError(status=400, error=BadRequest(_)))
 
       // D. Typed 404 NotFound error
       let err404 = expect_failure(
@@ -357,9 +355,7 @@ async test "HttpApi/live loopback: path+query+headers+JSON+WithHeaders, typed er
         ),
       )
       assert_eq(err404.status(), Some(404))
-      assert_true(
-        err404 is ApiError(status=404, error=NotFound("order 404 not found")),
-      )
+      assert_true(err404 is ApiError(status=404, error=NotFound(_)))
 
       // E. Typed 422 UnprocessableEntity error
       let err422 = expect_failure(
@@ -372,10 +368,7 @@ async test "HttpApi/live loopback: path+query+headers+JSON+WithHeaders, typed er
         ),
       )
       assert_eq(err422.status(), Some(422))
-      assert_true(
-        err422
-        is ApiError(status=422, error=UnprocessableEntity("qty exceeds limit")),
-      )
+      assert_true(err422 is ApiError(status=422, error=UnprocessableEntity(_)))
 
       // F. Server-side DecodeError on invalid JSON payload (400 DecodeError)
       let bad_json_resp = expect_success(

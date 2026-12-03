@@ -83,23 +83,10 @@ test "Base64/Base64Url/Hex reject malformed input without aborting" {
   for s in bad_hex {
     assert_true(enc_decode_fails(() => @Encoding.Hex::decode(s)), msg=s)
   }
-  // Invalid UTF-8 payloads surface as decode errors from *_string helpers.
-  let bad_utf8 = try {
-    let _ = @Encoding.Base64::decode_string("/w==")
-    false
-  } catch {
-    @Encoding.EncodingError(kind=Decode, ..) => true
-    _ => false
-  }
-  assert_true(bad_utf8)
-  let bad_hex_utf8 = try {
-    let _ = @Encoding.Hex::decode_string("c3")
-    false
-  } catch {
-    @Encoding.EncodingError(kind=Decode, ..) => true
-    _ => false
-  }
-  assert_true(bad_hex_utf8)
+  // Invalid UTF-8 payloads decode with U+FFFD in *_string helpers (Effect's
+  // lax TextDecoder).
+  assert_eq(@Encoding.Base64::decode_string("/w=="), "\u{FFFD}")
+  assert_eq(@Encoding.Hex::decode_string("c3"), "\u{FFFD}")
 }
 
 ///|

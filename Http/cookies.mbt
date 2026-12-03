@@ -99,8 +99,18 @@ fn is_cookie_value_char(c : Char) -> Bool {
 ///|
 fn validate_cookie_options(options : CookieOptions) -> Unit raise CookiesError {
   if options.domain is Some(domain) {
+    // Effect's cookieDomainRegExp: /^[\t\x20-\x3a\x3c-\x7e\x80-\xff]+$/ (anything but
+    // control characters and ';').
     let ok = domain != "" &&
-      domain.iter().all(c => is_alnum(c) || c == '.' || c == '-')
+      domain
+      .iter()
+      .all(c => {
+        let i = c.to_int()
+        i == 0x09 ||
+        (i >= 0x20 && i <= 0x3a) ||
+        (i >= 0x3c && i <= 0x7e) ||
+        (i >= 0x80 && i <= 0xff)
+      })
     if !ok {
       raise InvalidCookieDomain(domain)
     }
@@ -137,6 +147,8 @@ fn validate_cookie(
 ///|
 /// Build a cookie, percent-encoding the value. Raises when the name, domain
 /// or path contain characters that are not allowed, or max_age is infinite.
+/// The checks are Effect's: the name is an RFC 9110 token, and the domain and path
+/// may hold anything but control characters and `;` (so `"bad domain"` is accepted).
 pub fn Cookie::make(
   name : String,
   value : String,
@@ -372,9 +384,10 @@ pub fn Cookie::parse_set_cookie(header : String) -> Cookie? {
     }
     match key {
       "domain" => {
+        // Effect keeps the domain's case (it is compared case-insensitively).
         let stripped = match value.strip_prefix(".") {
-          Some(rest) => rest.to_owned().to_lower()
-          None => value.to_lower()
+          Some(rest) => rest.to_owned()
+          None => value
         }
         if stripped != "" {
           domain = Some(stripped)
@@ -392,9 +405,9 @@ pub fn Cookie::parse_set_cookie(header : String) -> Cookie? {
           None => (false, value)
         }
         if parse_digits(digits) is Some(seconds) {
-          max_age = Some(
-            @Concurrent.Duration::seconds(if negative { 0L } else { seconds }),
-          )
+          // Effect keeps a negative Max-Age as a negative duration.
+          let d = @Concurrent.Duration::seconds(seconds)
+          max_age = Some(if negative { d.negate() } else { d })
           has_option = true
         }
       }

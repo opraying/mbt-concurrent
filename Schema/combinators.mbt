@@ -180,7 +180,22 @@ pub fn[A] Schema::array(self : Schema[A]) -> Schema[Array[A]] {
 ///|
 /// Schema for a JSON array containing at least one element (Effect `Schema.NonEmptyArray`).
 pub fn[A] Schema::non_empty_array(self : Schema[A]) -> Schema[Array[A]] {
-  self.array().check(is_non_empty())
+  // Effect's NonEmptyArray is a tuple with a rest element: an empty array is
+  // missing its first element ("Missing key at [0]"), and JSON Schema has
+  // `prefixItems` plus `minItems: 1`.
+  let first_element : Check[Array[A]] = {
+    run: (xs, _) => {
+      if xs.is_empty() {
+        [Pointer(path=[Index(0)], issue=MissingKey)]
+      } else {
+        []
+      }
+    },
+    expected: "a non-empty array",
+    metas: [MinLength(1), NonEmptyRest],
+    aborts: true,
+  }
+  self.array().check(first_element)
 }
 
 ///|

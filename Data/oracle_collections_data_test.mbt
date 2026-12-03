@@ -657,8 +657,4 @@ let oracle_collections_fixture : String =
 ///|
 /// Allowlisted (intentional) differences for suite `collections`.
 let oracle_collections_allowlist : String =
-  #|{
-  #| "tag:union-empty-self": "Effect's Chunk.union returns `that` unchanged (duplicates kept) when `self` is empty; ours always deduplicates",
-  #| "tag:mst-directed": "Graph::minimum_spanning_forest treats a directed graph's edges as undirected; Effect raises for directed graphs",
-  #| "tag:makeby-nonempty": "Chunk::make_by(n) with n < 1 is empty; Effect's makeBy returns a non-empty chunk and treats n < 1 as 1"
-  #|}
+  #|{}

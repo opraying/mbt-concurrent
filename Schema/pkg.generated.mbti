@@ -566,6 +566,7 @@ pub fn[A : Eq] Schema::enum_of(ArrayView[(String, A)]) -> Self[A]
 pub fn[A] Schema::expected(Self[A]) -> String
 pub fn[A, B] Schema::extend_to(Self[A], (A) -> B) -> Self[(A, B)]
 pub fn[A] Schema::filter(Self[A], (A) -> Bool, expected? : String, message? : String) -> Self[A]
+pub fn Schema::finite_from_string() -> Self[Double]
 pub fn Schema::flip(Self[@json.Json]) -> Self[@json.Json]
 pub fn[A] Schema::format_value(Self[A], A) -> String
 pub fn[A] Schema::from_brand(Self[A], BrandConstructor[A]) -> Self[Brand[A]]
@@ -603,7 +604,6 @@ pub fn Schema::null() -> Self[Unit]
 #alias(option_from_nullish_or)
 pub fn[A] Schema::nullable(Self[A]) -> Self[A?]
 pub fn Schema::number() -> Self[Double]
-#alias(finite_from_string)
 pub fn Schema::number_from_string() -> Self[Double]
 pub fn[T] Schema::object(Fields[T]) -> Self[T]
 pub fn[A, B] Schema::override_to_codec_iso(Self[A], Self[B], Transformation[A, B]) -> Self[A]

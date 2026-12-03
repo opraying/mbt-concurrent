@@ -821,11 +821,6 @@ let oracle_rpc_fixture : String =
 /// Allowlisted (intentional) differences for suite `rpc`.
 let oracle_rpc_allowlist : String =
   #|{
-  #| "tag:null-id-error": "A JSON-RPC error response with a null id (a peer's -32700 Parse error / -32600 Invalid Request) cannot be attributed to a request, so it decodes to a protocol Defect that fails the in-flight calls; Effect decodes it as an Exit for request id \"\", which no call waits for, so the error is silently dropped",
-  #| "tag:ndjsonrpc-batch-array": "nd_json_rpc answers a JSON-RPC batch line with one array line (JSON-RPC 2.0 §6: the batch response is an Array); Effect's ndJsonRpc writes each response of the batch on its own line",
-  #| "tag:unknown-control": "An unknown @effect/rpc/* method decodes as an ordinary request (answered with an unknown-procedure Exit); Effect turns it into a message with an arbitrary _tag that its server rejects as a protocol defect",
-  #| "tag:undefined-result": "A JSON-RPC response without result decodes to Success(null): Json has no undefined, so the absent value is null (Effect keeps value undefined)",
-  #| "tag:lenient-object": "Without on_decode_error, an object that is neither a request nor a response (no method/result/error) raises JsonRpcDecodeError (Invalid Request); Effect decodes any object, here as an Exit for request id \"\" with an undefined value",
-  #| "tag:exact-int64-id": "RequestId keeps numeric ids past 2^53 exactly (Int64 with the source digits); JSON.parse rounds them to the nearest double",
-  #| "tag:schema-binary-envelope": "schema_binary frames each message as a fingerprinted SchemaBinary Json value; Effect encodes RpcMessage.EncodedSchema (a union of structs with Uint8Array payload holes) with its own fingerprint, so the binary wire format is not interoperable (open gap)"
+  #| "tag:undefined-result": "Forced by the language: a JSON-RPC response without result decodes to Success(null) because Json has no undefined (Effect keeps value undefined); both encode the same wire bytes",
+  #| "tag:schema-binary-envelope": "OPEN GAP (not language-forced): schema_binary frames each message as a self-describing tagged Json value; Effect's RpcSerialization.makeSchemaBinary encodes RpcMessage.EncodedSchema with its layout-compiled SchemaBinary format (0x21 envelope + 8-byte layout fingerprint + row runs). Porting Effect's layout compiler is still to do, so the binary wire format is not interoperable"
   #|}

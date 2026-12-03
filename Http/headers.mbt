@@ -19,7 +19,7 @@ pub fn Headers::empty() -> Headers {
 pub fn Headers::from_input(input : ArrayView[(String, String)]) -> Headers {
   let entries : Array[(String, String)] = []
   for pair in input {
-    let key = pair.0.to_lower()
+    let key = js_to_lower_case(pair.0)
     match find_entry(entries, key) {
       Some(i) => entries[i] = (key, "\{entries[i].1}, \{pair.1}")
       None => entries.push((key, pair.1))
@@ -41,13 +41,13 @@ fn find_entry(entries : Array[(String, String)], key : String) -> Int32? {
 ///|
 /// Whether a header named key (any case) is present.
 pub fn Headers::has(self : Headers, key : String) -> Bool {
-  find_entry(self.entries, key.to_lower()) is Some(_)
+  find_entry(self.entries, js_to_lower_case(key)) is Some(_)
 }
 
 ///|
 /// Value of the header named key (any case).
 pub fn Headers::get(self : Headers, key : String) -> String? {
-  match find_entry(self.entries, key.to_lower()) {
+  match find_entry(self.entries, js_to_lower_case(key)) {
     Some(i) => Some(self.entries[i].1)
     None => None
   }
@@ -56,7 +56,7 @@ pub fn Headers::get(self : Headers, key : String) -> String? {
 ///|
 /// Replace (or add) the header named key.
 pub fn Headers::set(self : Headers, key : String, value : String) -> Headers {
-  let key = key.to_lower()
+  let key = js_to_lower_case(key)
   let entries = self.entries.copy()
   match find_entry(entries, key) {
     Some(i) => entries[i] = (key, value)
@@ -72,7 +72,7 @@ pub fn Headers::append(self : Headers, key : String, value : String) -> Headers 
   if value == "" {
     return self
   }
-  let key = key.to_lower()
+  let key = js_to_lower_case(key)
   let entries = self.entries.copy()
   match find_entry(entries, key) {
     Some(i) => entries[i] = (key, "\{entries[i].1}, \{value}")
@@ -106,7 +106,7 @@ pub fn Headers::merge(self : Headers, other : Headers) -> Headers {
 ///|
 /// Remove the header named key (any case).
 pub fn Headers::remove(self : Headers, key : String) -> Headers {
-  let key = key.to_lower()
+  let key = js_to_lower_case(key)
   { entries: self.entries.filter(e => e.0 != key), }
 }
 
@@ -159,9 +159,9 @@ pub fn Headers::is_redacted_name(
   name : String,
   patterns : ArrayView[String],
 ) -> Bool {
-  let lower = name.to_lower()
+  let lower = js_to_lower_case(name)
   for p in patterns {
-    if p.to_lower() == lower {
+    if js_to_lower_case(p) == lower {
       return true
     }
   }
@@ -258,73 +258,117 @@ fn month_index(name : String) -> Int32? {
 }
 
 ///|
-fn small_int(s : String) -> Int32? {
-  match parse_digits(trim_str(s)) {
-    Some(n) => Some(n.to_int())
-    None => None
+/// `true` when `chars` has exactly the layout of `shape`: `D` is an ASCII digit, `A` an
+/// ASCII letter, `_` a space or digit, a lowercase letter matches either case and any
+/// other character matches itself (Effect's case-insensitive HTTP date regexes).
+fn http_date_shape(chars : ArrayView[Char], shape : String) -> Bool {
+  let pattern = shape.to_array()
+  guard chars.length() == pattern.length() else { return false }
+  for i, p in pattern {
+    let c = chars[i]
+    let ok = match p {
+      'D' => c >= '0' && c <= '9'
+      'A' => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      '_' => c == ' ' || (c >= '0' && c <= '9')
+      _ if p >= 'a' && p <= 'z' => c == p || c.to_int() == p.to_int() - 32
+      _ => c == p
+    }
+    guard ok else { return false }
   }
+  true
 }
 
 ///|
-fn parse_clock(s : String) -> (Int32, Int32, Int32)? {
-  let parts = split_str(s, ":")
-  if parts.length() != 3 {
-    return None
+/// The ASCII digits of `chars[from:to]` as a number (spaces are skipped).
+fn http_date_number(chars : ArrayView[Char], from : Int32, to : Int32) -> Int32 {
+  let mut n = 0
+  for i in from..<to {
+    let c = chars[i]
+    if c != ' ' {
+      n = n * 10 + (c.to_int() - '0'.to_int())
+    }
   }
-  match (small_int(parts[0]), small_int(parts[1]), small_int(parts[2])) {
-    (Some(h), Some(m), Some(sec)) =>
-      if parts[0].length() != 2 ||
-        parts[1].length() != 2 ||
-        parts[2].length() != 2 ||
-        h > 23 ||
-        m > 59 ||
-        sec > 60 {
-        None
+  n
+}
+
+///|
+/// `chars[from:to]` lowercased (ASCII).
+fn http_date_lower(chars : ArrayView[Char], from : Int32, to : Int32) -> String {
+  let sb = StringBuilder()
+  for i in from..<to {
+    let c = chars[i]
+    sb.write_char(
+      if c >= 'A' && c <= 'Z' {
+        (c.to_int() + 32).unsafe_to_char()
       } else {
-        Some((h, m, sec))
-      }
-    _ => None
+        c
+      },
+    )
   }
+  sb.to_string()
 }
 
 ///|
+let http_date_short_days : Array[String] = [
+  "mon", "tue", "wed", "thu", "fri", "sat", "sun",
+]
+
+///|
+let http_date_long_days : Array[String] = [
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+]
+
+///|
+/// Effect's `httpDateToMillis`: the IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`), RFC 850
+/// (`Sunday, 06-Nov-94 08:49:37 GMT`) and asctime (`Sun Nov  6 08:49:37 1994`) layouts with
+/// exactly the separators shown (case-insensitive names), hours up to 23, minutes up to 59,
+/// seconds up to 60 (a leap second reads as the next second), two-digit years pivoting at
+/// 70, and impossible days such as 31 Feb rejected.
 fn http_date_to_millis(input : String) -> Int64? {
-  let tokens = input
-    .replace_all(old=",", new=" ")
-    .split(" ")
-    .map(p => p.to_owned())
-    .filter(p => p != "")
-    .collect()
-  // (day, month, year, clock) extracted from the three RFC 9110 forms
-  let fields : (String, String, String, String) = if tokens.length() == 6 &&
-    tokens[5].to_lower() == "gmt" {
-    // Sun, 06 Nov 1994 08:49:37 GMT
-    if tokens[1].length() != 2 || tokens[3].length() != 4 {
-      return None
-    }
-    (tokens[1], tokens[2], tokens[3], tokens[4])
-  } else if tokens.length() == 4 && tokens[3].to_lower() == "gmt" {
-    // Sunday, 06-Nov-94 08:49:37 GMT
-    let dmy = tokens[1].split("-").map(p => p.to_owned()).collect()
-    if dmy.length() != 3 || dmy[0].length() != 2 || dmy[2].length() != 2 {
-      return None
-    }
-    (dmy[0], dmy[1], dmy[2], tokens[2])
-  } else if tokens.length() == 5 {
-    // Sun Nov  6 08:49:37 1994
-    if tokens[4].length() != 4 {
-      return None
-    }
-    (tokens[2], tokens[1], tokens[4], tokens[3])
+  let chars = input.to_array()[:]
+  let n = chars.length()
+  // (day, month, year, hour, minute, second) start offsets and the year width.
+  let layout : (Int32, Int32, Int32, Int32, Int32, Int32, Int32)? = if n >= 3 &&
+    http_date_short_days.contains(http_date_lower(chars, 0, 3)) &&
+    http_date_shape(chars[3:], ", DD AAA DDDD DD:DD:DD gmt") {
+    Some((5, 8, 12, 17, 20, 23, 4))
+  } else if n >= 3 &&
+    http_date_short_days.contains(http_date_lower(chars, 0, 3)) &&
+    http_date_shape(chars[3:], " AAA _D DD:DD:DD DDDD") {
+    Some((8, 4, 20, 11, 14, 17, 4))
   } else {
+    match chars.search(',') {
+      Some(comma) if http_date_long_days.contains(
+          http_date_lower(chars, 0, comma),
+        ) &&
+        http_date_shape(chars[comma:], ", DD-AAA-DD DD:DD:DD gmt") =>
+        Some(
+          (
+            comma + 2,
+            comma + 5,
+            comma + 9,
+            comma + 12,
+            comma + 15,
+            comma + 18,
+            2,
+          ),
+        )
+      _ => None
+    }
+  }
+  guard layout is Some((d_at, m_at, y_at, h_at, min_at, s_at, y_len)) else {
     return None
   }
-  let (day_s, month_s, year_s, clock_s) = fields
-  guard month_index(month_s) is Some(month) else { return None }
-  guard small_int(day_s) is Some(day) else { return None }
-  guard small_int(year_s) is Some(year0) else { return None }
-  guard parse_clock(clock_s) is Some((h, m, s)) else { return None }
-  let year = if year_s.length() == 2 {
+  guard month_index(http_date_lower(chars, m_at, m_at + 3)) is Some(month) else {
+    return None
+  }
+  let day = http_date_number(chars, d_at, d_at + 2)
+  let h = http_date_number(chars, h_at, h_at + 2)
+  let m = http_date_number(chars, min_at, min_at + 2)
+  let s = http_date_number(chars, s_at, s_at + 2)
+  guard h <= 23 && m <= 59 && s <= 60 else { return None }
+  let year0 = http_date_number(chars, y_at, y_at + y_len)
+  let year = if y_len == 2 {
     year0 + (if year0 < 70 { 2000 } else { 1900 })
   } else {
     year0

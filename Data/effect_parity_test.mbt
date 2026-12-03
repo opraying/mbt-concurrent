@@ -102,26 +102,26 @@ test "TimeZone preserves sub-minute seconds in offset rendering and formatting" 
 }
 
 ///|
-test "TimeZone rejects out-of-range offsets and parses sub-minute offsets" {
-  assert_eq(@Data.TimeZone::from_string("+01:99"), None)
-  assert_eq(@Data.TimeZone::from_string("-01:60"), None)
-  assert_eq(@Data.TimeZone::from_string("+24:00"), None)
-  assert_eq(@Data.TimeZone::from_string("-24:00"), None)
-  assert_eq(@Data.TimeZone::from_string("+25:00"), None)
+test "TimeZone::from_string reads offsets like Effect's zoneFromString" {
+  // Effect's /([+-])(\d{2}):?(\d{2})$/ does not range-check hours or minutes.
+  let off = (s : String) => {
+    @Data.TimeZone::from_string(s).map(z => z.to_string())
+  }
+  assert_eq(off("+01:99"), Some("+02:39"))
+  assert_eq(off("-01:60"), Some("-02:00"))
+  assert_eq(off("+24:00"), Some("+24:00"))
+  assert_eq(off("-24:00"), Some("-24:00"))
+  assert_eq(off("+25:00"), Some("+25:00"))
+  assert_eq(off("GMT+24:00"), Some("+24:00"))
+  assert_eq(off("+abc+05:30"), Some("+05:30"))
+  // Seconds and hour-only offsets have no `±HH[:]MM` suffix.
   assert_eq(@Data.TimeZone::from_string("+01:00:60"), None)
-  assert_eq(@Data.TimeZone::from_string("GMT+24:00"), None)
-
+  assert_eq(@Data.TimeZone::from_string("+01:00:30"), None)
+  assert_eq(@Data.TimeZone::from_string("-010045"), None)
+  assert_eq(@Data.TimeZone::from_string("-12"), None)
   assert_eq(
     @Data.TimeZone::from_string("+23:59"),
     Some(@Data.TimeZone::make_offset((23L * 60L + 59L) * 60_000L)),
-  )
-  assert_eq(
-    @Data.TimeZone::from_string("+01:00:30"),
-    Some(@Data.TimeZone::make_offset(3_630_000L)),
-  )
-  assert_eq(
-    @Data.TimeZone::from_string("-010045"),
-    Some(@Data.TimeZone::make_offset(-3_645_000L)),
   )
 
   // DateTime::make also rejects out-of-range offset suffixes.
@@ -140,12 +140,21 @@ test "TimeZone rejects out-of-range offsets and parses sub-minute offsets" {
   }
   assert_true(bad_hour)
 
-  // Round-trip sub-minute offset through make_zoned_from_string.
+  // Like Effect's parseOffset, make_zoned_from_string has no seconds offsets.
+  let sub_minute = try {
+    ignore(
+      @Data.DateTime::make_zoned_from_string("2024-06-01T13:00:30.000+01:00:30"),
+    )
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(sub_minute)
   let rt = @Data.DateTime::make_zoned_from_string(
-    "2024-06-01T13:00:30.000+01:00:30",
+    "2024-06-01T13:00:30.000+01:00",
   )
-  assert_eq(rt.zoned_offset(), 3_630_000L)
-  assert_eq(rt.format_iso(), "2024-06-01T12:00:00.000Z")
+  assert_eq(rt.zoned_offset(), 3_600_000L)
+  assert_eq(rt.format_iso(), "2024-06-01T12:00:30.000Z")
 }
 
 ///|

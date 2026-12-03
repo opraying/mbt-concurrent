@@ -111,7 +111,8 @@ pub fn HttpApiEndpoint::make(
   {
     name,
     http_method,
-    path: normalize_api_path(path),
+    // Kept as written, like Effect (routing normalizes it).
+    path,
     has_path: false,
     has_url_params: false,
     has_headers: false,

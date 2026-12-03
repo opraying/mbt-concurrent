@@ -123,6 +123,32 @@ priv enum CheckMeta {
   MaxCodePoints(Int32)
   /// A finite number (no `NaN` or infinity).
   Finite
+  /// A check group (Effect `FilterGroup`): the metas of each member check.
+  /// JSON Schema exports the members as an `allOf` (with `type: integer`
+  /// lifted out); every other consumer sees the members flattened.
+  Group(Array[Array[CheckMeta]])
+  /// Marks `Schema::non_empty_array`, which Effect models as a tuple with a
+  /// rest element: JSON Schema adds `prefixItems` with the element schema.
+  NonEmptyRest
+}
+
+///|
+/// `metas` with every `Group` replaced by its members, recursively.
+fn flatten_metas(metas : Array[CheckMeta]) -> Array[CheckMeta] {
+  if !metas.iter().any(m => m is Group(_)) {
+    return metas
+  }
+  let out : Array[CheckMeta] = []
+  for m in metas {
+    match m {
+      Group(members) =>
+        for g in members {
+          out.append(flatten_metas(g))
+        }
+      other => out.push(other)
+    }
+  }
+  out
 }
 
 ///|
@@ -176,6 +202,9 @@ priv struct Node {
   transformed : Bool
   ann : Annotations
   expected : String?
+  /// The schema of the JSON text a string holds (`Schema::from_json_string`),
+  /// exported as `contentMediaType` / `contentSchema`.
+  content_json : Node?
 }
 
 ///|
@@ -186,6 +215,7 @@ fn Node::make(ast : Ast) -> Node {
     transformed: false,
     ann: Annotations::empty(),
     expected: None,
+    content_json: None,
   }
 }
 
@@ -391,7 +421,7 @@ fn[A] Schema::arb(self : Schema[A], g : GenCtx) -> A raise SchemaError {
   }
   let hints : Array[CheckMeta] = []
   for c in self.checks {
-    hints.append(c.metas)
+    hints.append(flatten_metas(c.metas))
   }
   let g2 = { rng: g.rng, size: g.size, hints, }
   for _ in 0..<200 {

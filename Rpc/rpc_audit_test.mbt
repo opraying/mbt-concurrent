@@ -552,11 +552,14 @@ test "audit: JSON-RPC decodes Effect defects, unattributable errors, and plain e
     ),
     [Defect(Json::string("boom"))],
   )
-  // An error that cannot be attributed to a request is a protocol defect.
+  // An error that cannot be attributed to a request is, as in Effect, an
+  // Exit for request id "" (which no call waits for).
   let parse_err = p.decode_from_server(
     "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}",
   )
-  assert_true(parse_err is [Defect(Object(_))])
+  assert_true(
+    parse_err is [Exit(request_id=Text(""), exit=Failure([Fail(Object(_))]))],
+  )
   // Plain JSON-RPC peers: the whole error object (code included) is kept.
   let plain = p.decode_from_server(
     "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}",
@@ -664,7 +667,7 @@ test "audit: JSON-RPC responses follow Effect's error encoding" {
 }
 
 ///|
-test "audit: JSON-RPC batch responses are released together, in one array" {
+test "audit: JSON-RPC batch responses are released together (one array, or one line each)" {
   for
     ser in [
       @Rpc.RpcSerialization::json_rpc(),
@@ -701,14 +704,22 @@ test "audit: JSON-RPC batch responses are released together, in one array" {
         ),
       )
       .unwrap()
-    match audit_json(out) {
-      Array(items) => {
-        assert_eq(items.length(), 2)
-        assert_eq(audit_obj_field(items[0], "id"), Some(Json::string("two")))
-        assert_eq(audit_obj_field(items[1], "id"), Some(Json::number(1.0)))
+    // nd_json_rpc writes each response of the batch on its own line (Effect).
+    let items = if ser.includes_framing {
+      let parsed : Array[Json] = []
+      for line in out.trim_end(chars="\n").split("\n") {
+        parsed.push(audit_json(line.to_owned()))
       }
-      other => fail("expected batch array, got \{other.stringify()}")
+      parsed
+    } else {
+      match audit_json(out) {
+        Array(items) => items
+        other => fail("expected batch array, got \{other.stringify()}")
+      }
     }
+    assert_eq(items.length(), 2)
+    assert_eq(audit_obj_field(items[0], "id"), Some(Json::string("two")))
+    assert_eq(audit_obj_field(items[1], "id"), Some(Json::number(1.0)))
     // The client side splits batch arrays back into messages.
     let client = ser.make_parser()
     assert_eq(client.decode_from_server(out).length(), 2)
@@ -751,16 +762,17 @@ test "audit: JSON-RPC reports malformed batch members via on_decode_error" {
     errors.clear()
     assert_eq(p.decode_from_client("[]\n"), [])
     assert_eq(errors.length(), 1)
-    // Without a hook the lenient behaviour is kept (non-objects skipped,
-    // structurally invalid requests raise).
+    // Without a hook every object decodes (Effect): one without a method is
+    // read as a response, which a server rejects as an unknown request tag.
     let strict = ser.make_parser()
     assert_eq(strict.decode_from_client("[1, 2]\n"), [])
-    let raised : Result[Array[@Rpc.FromClient], Error] = Ok(
-      strict.decode_from_client("{\"jsonrpc\":\"2.0\",\"id\":1}\n"),
-    ) catch {
-      err => Err(err)
-    }
-    assert_true(raised is Err(_))
+    assert_eq(strict.decode_from_client("{\"jsonrpc\":\"2.0\",\"id\":1}\n"), [
+      Unexpected({
+        "_tag": "Exit",
+        "requestId": 1,
+        "exit": { "_tag": "Success" },
+      }),
+    ])
   }
 }
 

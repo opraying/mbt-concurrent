@@ -80,7 +80,7 @@ test "Wave4 Duration: match_, match_pair, and from_input_unsafe" {
   let s5 = @Concurrent.Duration::from_input_unsafe("5 seconds")
   assert_eq(s5, @Concurrent.Duration::seconds(5L))
   assert_eq(
-    @Concurrent.Duration::from_input_unsafe("-250ms"),
+    @Concurrent.Duration::from_input_unsafe("-250 millis"),
     @Concurrent.Duration::millis(250L).negate(),
   )
   assert_eq(

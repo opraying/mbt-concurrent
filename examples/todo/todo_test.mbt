@@ -79,7 +79,7 @@ test "config: environment overrides and validation" {
     ("TODO_LOG_LEVEL", "debug"),
     ("TODO_LOG_FORMAT", "logfmt"),
     ("TODO_MAX_BODY_SIZE", "1MiB"),
-    ("TODO_SHUTDOWN_TIMEOUT", "3s"),
+    ("TODO_SHUTDOWN_TIMEOUT", "3 seconds"),
     ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318"),
     ("TODO_AUTO_MIGRATE", "false"),
   ])

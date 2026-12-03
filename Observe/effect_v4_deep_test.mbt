@@ -136,11 +136,11 @@ test "Effect v4 Logger: nested combine with filter_min_level keeps sibling annot
 }
 
 ///|
-test "Effect v4 Tracer: root=true overrides parent span and starts fresh sampled root trace" {
+test "Effect v4 Tracer: a span without parent starts a fresh sampled root trace" {
   let tracer = @Observe.Tracer::new()
   let parent = tracer.start_span("B")
   let child = tracer.start_span("A-child", parent~)
-  let root_span = tracer.start_span("A-root", parent~, root=true)
+  let root_span = tracer.start_span("A-root")
 
   assert_eq(child.parent_span_id(), Some(parent.span_id()))
   assert_eq(child.trace_id(), parent.trace_id())
@@ -177,8 +177,8 @@ test "Effect v4 Tracer: honors external parent.sampled=false and propagates unsa
   assert_false(child.sampled())
   assert_true(child.to_traceparent().has_suffix("-00"))
 
-  // Explicit root=true breaks away from unsampled parent and starts sampled root
-  let detached_root = tracer.start_span("bg.job", parent=span, root=true)
+  // A span started without a parent is a sampled root of its own trace
+  let detached_root = tracer.start_span("bg.job")
   assert_true(detached_root.sampled())
   assert_eq(detached_root.parent_span_id(), None)
   assert_true(detached_root.trace_id() != span.trace_id())
@@ -196,27 +196,23 @@ test "Effect v4 Tracer: honors external parent.sampled=false and propagates unsa
 }
 
 ///|
-test "Effect v4 Tracer: start_span_with_external_parent honors root=true" {
+test "Effect v4 Tracer: start_span_with_external_parent always links the parent" {
   let tracer = @Observe.Tracer::new()
   let ext = @Observe.Tracer::external_span(
     trace_id="4bf92f3577b34da6a3ce929d0e0e4736",
     span_id="00f067aa0ba902b7",
     sampled=false,
   )
-  let root_span = tracer.start_span_with_external_parent(
-    "fresh-root",
-    ext,
-    root=true,
-  )
-  assert_eq(root_span.parent_span_id(), None)
-  assert_true(root_span.trace_id() != ext.trace_id)
-  assert_true(root_span.sampled())
-  root_span.end()
-  assert_eq(tracer.completed_spans().length(), 1)
+  let span = tracer.start_span_with_external_parent("linked", ext)
+  assert_eq(span.parent_span_id(), Some(ext.span_id))
+  assert_eq(span.trace_id(), ext.trace_id)
+  assert_false(span.sampled())
+  span.end()
+  assert_eq(tracer.completed_spans().length(), 0)
 }
 
 ///|
-async test "Effect v4 Tracer: with_span_async and with_span_sync honor root=true and sampled" {
+async test "Effect v4 Tracer: with_span_async and with_span_sync honor parent and sampled" {
   let tracer = @Observe.Tracer::new()
   let outer = tracer.start_span("outer", sampled=false)
   assert_false(outer.sampled())
@@ -227,7 +223,7 @@ async test "Effect v4 Tracer: with_span_async and with_span_sync honor root=true
   })
   assert_eq(sync_res, "ok")
 
-  let sync_root = tracer.with_span_sync("sync-root", parent=outer, root=true, s => {
+  let sync_root = tracer.with_span_sync("sync-root", s => {
     assert_true(s.sampled())
     assert_eq(s.parent_span_id(), None)
     99
@@ -236,8 +232,6 @@ async test "Effect v4 Tracer: with_span_async and with_span_sync honor root=true
 
   let async_out : @Concurrent.Outcome[Int32, String] = tracer.with_span_async(
     "async-root",
-    parent=outer,
-    root=true,
     s => {
       assert_true(s.sampled())
       assert_eq(s.parent_span_id(), None)
@@ -344,7 +338,7 @@ test "Effect v4 Metric: Summary expires quantile samples but keeps lifetime coun
     @Observe.MetricSnapshot::SummarySnapshot(count~, sum~, quantiles~, ..) => {
       assert_eq(count, 3L)
       assert_eq(sum, 90.0)
-      assert_eq(quantiles, [(0.5, 30.0), (0.9, 50.0)])
+      assert_eq(quantiles, [(0.5, Some(30.0)), (0.9, Some(50.0))])
     }
     _ => fail("expected SummarySnapshot")
   }
@@ -353,7 +347,7 @@ test "Effect v4 Metric: Summary expires quantile samples but keeps lifetime coun
   clock.advance_ms(140L)
   assert_eq(s.count(), 3L)
   assert_eq(s.quantile(0.5), None)
-  assert_eq(s.quantiles_snapshot(), [])
+  assert_eq(s.quantiles_snapshot(), [(0.5, None), (0.9, None)])
 }
 
 ///|

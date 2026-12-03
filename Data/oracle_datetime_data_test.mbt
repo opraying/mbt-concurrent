@@ -9491,9 +9491,5 @@ let oracle_datetime_fixture : String =
 /// Allowlisted (intentional) differences for suite `datetime`.
 let oracle_datetime_allowlist : String =
   #|{
-  #| "tag:js-date-lenient": "DateTime::make parses ISO-8601 / RFC 3339 only; Effect falls back to the JS Date parser, which also accepts engine-specific forms (\"March 7, 2024\", \"2024/01/01\", RFC 2822, unpadded fields, leading spaces)",
-  #| "tag:js-date-overflow": "DateTime::make rejects impossible calendar dates (2023-02-29, 2024-04-31, 24:00) instead of rolling them over like JS Date",
-  #| "make/\"2024-01-01T12:00:00+01\"": "DateTime::make also accepts an hour-only offset (+01), which RFC 3339 omits but ISO 8601 allows; the JS Date parser rejects it",
-  #| "zoneFromString/\"+24:00\"": "TimeZone::from_string rejects offsets of 24 hours or more (no real zone has one); Effect accepts any offset",
-  #| "zoneFromString/\"+25:00\"": "same as +24:00: offsets of 24 hours or more are rejected"
+  #| "tag:js-date-lenient": "Forced by the JS engine: these are not ISO-8601 strings, so Effect falls back to V8's engine-specific Date parser (RFC 2822, \"March 7, 2024\", \"2024/01/01\", unpadded fields, leading spaces; zone-less forms read in host local time); DateTime::make parses ISO-8601 / RFC 3339 only"
   #|}

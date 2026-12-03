@@ -398,7 +398,7 @@ test "Effect v4 deep: Duration::scale Int64-safe precision and half-up rounding 
 }
 
 ///|
-test "Effect v4 deep: Duration::divided_by Int64-safe precision and half-up rounding" {
+test "Effect v4 deep: Duration::divided_by follows Effect's Millis (Double) and Nanos (truncating) division" {
   assert_eq(
     @Concurrent.Duration::seconds(1L).divided_by(3.0),
     Some(@Concurrent.Duration::nanos(333_333_333L)),
@@ -413,11 +413,11 @@ test "Effect v4 deep: Duration::divided_by Int64-safe precision and half-up roun
   )
   assert_eq(
     @Concurrent.Duration::nanos(3L).divided_by(2.0),
-    Some(@Concurrent.Duration::nanos(2L)),
+    Some(@Concurrent.Duration::nanos(1L)),
   )
   assert_eq(
     @Concurrent.Duration::nanos(9_007_199_254_740_993L).divided_by(2.0),
-    Some(@Concurrent.Duration::nanos(4_503_599_627_370_497L)),
+    Some(@Concurrent.Duration::nanos(4_503_599_627_370_496L)),
   )
   assert_eq(
     @Concurrent.Duration::nanos(9_007_199_254_740_993L).divided_by(1.0),
@@ -425,11 +425,11 @@ test "Effect v4 deep: Duration::divided_by Int64-safe precision and half-up roun
   )
   assert_eq(
     @Concurrent.Duration::nanos(9_007_199_254_740_993L).divided_by(1.5),
-    Some(@Concurrent.Duration::nanos(6_004_799_503_160_662L)),
+    None,
   )
   assert_eq(
     @Concurrent.Duration::nanos(9_223_372_036_854_775_800L).divided_by(0.5),
-    Some(@Concurrent.Duration::infinity()),
+    None,
   )
 }
 

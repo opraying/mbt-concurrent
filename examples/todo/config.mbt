@@ -70,7 +70,7 @@ pub fn AppConfig::config() -> @Config.Config[AppConfig] {
     @Config.Config::string("TODO_LOG_LEVEL")
     .with_default("info")
     .map_or_fail(s => {
-      match @Observe.LogLevel::from_string(s) {
+      match @Observe.LogLevel::from_string_lenient(s) {
         Some(l) => Ok(l)
         None => Err("unknown log level \{s}")
       }

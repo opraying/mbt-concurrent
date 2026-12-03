@@ -66,15 +66,21 @@ fn normalize_api_path(path : String) -> String {
 }
 
 ///|
+/// Effect's `HttpRouter.prefixPath`: one trailing slash is removed from
+/// `prefix`; the path `/` becomes the prefix itself, `*` a wildcard under it,
+/// and any other path is appended as written.
 fn join_api_paths(prefix : String, path : String) -> String {
-  let norm_prefix = normalize_api_path(prefix)
-  let norm_path = normalize_api_path(path)
-  if norm_prefix == "/" {
-    norm_path
-  } else if norm_path == "/" {
-    norm_prefix
+  let p = if prefix.has_suffix("/") {
+    slice_str(prefix, 0, prefix.length() - 1)
   } else {
-    "\{norm_prefix}\{norm_path}"
+    prefix
+  }
+  if path == "*" {
+    "\{p}/*"
+  } else if path == "/" {
+    p
+  } else {
+    "\{p}\{path}"
   }
 }
 

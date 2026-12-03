@@ -483,7 +483,7 @@ async test "v0.3.0 12-package E2E: Task pipeline, Fiber::fork_in, Channel, Scope
 
   // 1. Config + Redacted + Data::HashRing
   let prov = @Config.ConfigProvider::from_entries(
-    [("APP_TIMEOUT", "250ms"), ("APP_TOKEN", "top-secret-xyz")][:],
+    [("APP_TIMEOUT", "250 millis"), ("APP_TOKEN", "top-secret-xyz")][:],
   )
   let app_cfg = @Config.Config::duration("APP_TIMEOUT").zip(
     @Config.Config::redacted("APP_TOKEN"),

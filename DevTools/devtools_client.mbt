@@ -713,22 +713,17 @@ pub fn Metric::from_snapshot(
       sum~,
       min~,
       max~,
-    ) => {
-      let qs : Array[(Double, Double?)] = []
-      for q in quantiles {
-        qs.push((q.0, Some(q.1)))
-      }
+    ) =>
       Summary(
         id=name,
         description=optional_description(description),
         attributes=optional_labels(labels),
-        quantiles=qs,
+        quantiles~,
         count~,
         min=min.unwrap_or(max_finite_double),
         max=max.unwrap_or(-max_finite_double),
         sum~,
       )
-    }
     FrequencySnapshot(name~, description~, labels~, counts~, ..) =>
       Frequency(
         id=name,

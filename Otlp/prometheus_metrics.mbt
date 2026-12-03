@@ -329,8 +329,9 @@ pub fn PrometheusMetrics::format_unsafe(
             sb.write_char('\n')
           }
           SummarySnapshot(labels~, quantiles~, count~, sum~, ..) => {
+            // Like Effect, only quantiles with a value are written.
             for pair in quantiles {
-              let (q, v) = pair
+              guard pair is (q, Some(v)) else { continue }
               sb.write_string(pname)
               prom_write_labels(
                 sb,

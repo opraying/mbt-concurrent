@@ -371,8 +371,4 @@ let oracle_encoding_fixture : String =
 ///|
 /// Allowlisted (intentional) differences for suite `encoding`.
 let oracle_encoding_allowlist : String =
-  #|{
-  #| "tag:utf8-replacement": "Base64/Hex decode_string reject invalid UTF-8; Effect substitutes U+FFFD",
-  #| "base64.decodeLenient/\" YQ==\"": "Documented: Base64::decode_lenient also skips embedded ASCII whitespace; Effect only strips CR/LF",
-  #| "base64.decodeLenient/\"Y Q = =\"": "Documented: Base64::decode_lenient also skips embedded ASCII whitespace; Effect only strips CR/LF"
-  #|}
+  #|{}

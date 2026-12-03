@@ -163,20 +163,29 @@ fn time_zone_parse_offset(chars : Array[Char], start : Int32) -> Int64? {
 }
 
 ///|
-/// Finds a trailing `[+-]HH:MM(:SS)?` / `[+-]HHMM(SS)?` offset (Effect's `parseOffset`).
-fn time_zone_parse_offset_suffix(chars : Array[Char]) -> Int64? {
+/// Effect's `parseOffset`: the leftmost match of `/([+-])(\d{2}):?(\d{2})$/` in `chars`,
+/// as milliseconds (hours and minutes are not range-checked).
+fn time_zone_effect_offset_suffix(chars : Array[Char]) -> Int64? {
   let n = chars.length()
-  if n >= 9 && time_zone_parse_offset(chars, n - 9) is Some(v) {
-    return Some(v)
-  }
-  if n >= 7 && time_zone_parse_offset(chars, n - 7) is Some(v) {
-    return Some(v)
-  }
-  if n >= 6 && time_zone_parse_offset(chars, n - 6) is Some(v) {
-    return Some(v)
-  }
-  if n >= 5 {
-    return time_zone_parse_offset(chars, n - 5)
+  for len in [6, 5] {
+    let at = n - len
+    if at < 0 || !(chars[at] == '+' || chars[at] == '-') {
+      continue
+    }
+    if len == 6 && chars[at + 3] != ':' {
+      continue
+    }
+    let m_at = if len == 6 { at + 4 } else { at + 3 }
+    guard time_zone_digit(chars[at + 1]) is Some(h1) &&
+      time_zone_digit(chars[at + 2]) is Some(h2) &&
+      time_zone_digit(chars[m_at]) is Some(m1) &&
+      time_zone_digit(chars[m_at + 1]) is Some(m2) else {
+      continue
+    }
+    let sign = if chars[at] == '-' { -1L } else { 1L }
+    return Some(
+      sign * ((h1 * 10L + h2) * 60L + m1 * 10L + m2) * date_time_ms_per_minute,
+    )
   }
   None
 }
@@ -293,8 +302,10 @@ pub fn TimeZone::make_named(
 }
 
 ///|
-/// Parses a zone (Effect `zoneFromString`): `+HH:MM`, `-HHMM` and `GMT+HH:MM`
-/// yield fixed offsets (`None` beyond `±24:00`), anything else is resolved with
+/// Parses a zone exactly like Effect's `zoneFromString`: a string starting with `+`, `-`,
+/// `GMT+` or `GMT-` is a fixed offset read from its trailing `±HH:MM` / `±HHMM` (two-digit
+/// fields without range checks, so `+24:00` and `+25:00` are accepted as Effect does;
+/// `None` when there is no such suffix, e.g. `-12`); anything else is resolved with
 /// `TimeZone::make_named`.
 pub fn TimeZone::from_string(
   zone : StringView,
@@ -310,11 +321,7 @@ pub fn TimeZone::from_string(
     0
   }
   if chars.length() > start && (chars[start] == '+' || chars[start] == '-') {
-    return match time_zone_parse_offset(chars, start) {
-      Some(offset) if offset >= -time_zone_max_offset &&
-        offset <= time_zone_max_offset => Some(TimeZone::Offset(offset))
-      _ => None
-    }
+    return time_zone_effect_offset_suffix(chars).map(o => TimeZone::Offset(o))
   }
   TimeZone::make_named(zone, database?)
 }

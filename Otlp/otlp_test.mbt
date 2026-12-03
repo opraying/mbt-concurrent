@@ -74,7 +74,8 @@ test "OtlpResource make, precedence, config parsing, and attribute encoding" {
   assert_true(json_str.contains("\"service.version\""))
   assert_true(json_str.contains("\"1.2.3\""))
   assert_true(json_str.contains("\"custom-sdk\""))
-  assert_true(json_str.contains("\"intValue\":\"3\""))
+  // a safe integer is a JSON number, as Effect writes a JS number
+  assert_true(json_str.contains("\"intValue\":3"))
   assert_true(json_str.contains("\"boolValue\":true"))
   assert_true(json_str.contains("\"bytesValue\":\"aGk=\""))
 

@@ -1,55 +1,18 @@
 {
   "duration": {
-    "tag:lenient-parse": "Duration::from_input also accepts the short units (10s, 5m, 2h, ...), surrounding whitespace and case-insensitive infinity/inf, which Effect's fromInput regex rejects",
-    "tag:int64-range": "MoonBit Duration is Int64 nanoseconds and saturates to Infinity past ~292 years; Effect uses an unbounded bigint",
-    "tag:int64-millis": "Duration::to_millis returns whole Int64 milliseconds (truncated); Effect's toMillis returns a fractional number",
-    "tag:non-negative-arith": "MoonBit sub/times/scale/divided_by saturate at zero (delays and timeouts never go negative); signed durations come only from negate()/negative_infinity(), while Effect's arithmetic is signed",
-    "tag:nanos-backed-division": "Effect divides a sub-millisecond (bigint Nanos) duration with truncating bigint division and rejects fractional divisors; MoonBit uses one exact nanosecond representation with half-up rounding"
+    "tag:int64-range": "Forced by the language: Duration is Int64 nanoseconds and saturates to Infinity past ~292 years (\"1000000 weeks\"); Effect keeps an unbounded bigint"
   },
-  "cron": {
-    "parse/\"* * * * sun-sat\"": "Cron keeps fields as bit masks, so an explicit full weekday range (sun-sat) is indistinguishable from * and formats as *; Effect keeps the explicit 0-6 set (same schedule)",
-    "format/\"* * * * sun-sat\"": "same as parse/\"* * * * sun-sat\": explicit full range formats as *"
-  },
+  "cron": {},
   "datetime": {
-    "tag:js-date-lenient": "DateTime::make parses ISO-8601 / RFC 3339 only; Effect falls back to the JS Date parser, which also accepts engine-specific forms (\"March 7, 2024\", \"2024/01/01\", RFC 2822, unpadded fields, leading spaces)",
-    "tag:js-date-overflow": "DateTime::make rejects impossible calendar dates (2023-02-29, 2024-04-31, 24:00) instead of rolling them over like JS Date",
-    "make/\"2024-01-01T12:00:00+01\"": "DateTime::make also accepts an hour-only offset (+01), which RFC 3339 omits but ISO 8601 allows; the JS Date parser rejects it",
-    "zoneFromString/\"+24:00\"": "TimeZone::from_string rejects offsets of 24 hours or more (no real zone has one); Effect accepts any offset",
-    "zoneFromString/\"+25:00\"": "same as +24:00: offsets of 24 hours or more are rejected"
+    "tag:js-date-lenient": "Forced by the JS engine: these are not ISO-8601 strings, so Effect falls back to V8's engine-specific Date parser (RFC 2822, \"March 7, 2024\", \"2024/01/01\", unpadded fields, leading spaces; zone-less forms read in host local time); DateTime::make parses ISO-8601 / RFC 3339 only"
   },
   "schema": {
-    "tag:non-finite-string": "Our number schemas decode with the JSON codec, which accepts \"Infinity\"/\"-Infinity\"/\"NaN\" strings; Effect's Schema.Number rejects them (only its toCodecJson accepts them)",
-    "tag:lenient-number-from-string": "Schema::number_from_string requires a finite numeric literal; Effect's NumberFromString is Number(s) (\"\" -> 0, \" 7 \" -> 7, junk -> NaN)",
-    "tag:utf8-replacement": "string_from_hex/base64 reject invalid UTF-8; Effect substitutes U+FFFD",
-    "first/nonEmptyArray/[]": "Effect models NonEmptyArray as a tuple with rest (\"Missing key at [0]\"); ours is an array with a length check",
-    "all/nonEmptyArray/[]": "Effect models NonEmptyArray as a tuple with rest (\"Missing key at [0]\"); ours is an array with a length check",
-    "jsonSchema/nonEmptyArray": "Ours is array().check(is_non_empty()) and exports minItems: 1 (what Effect emits for Array.check(isMinLength(1))); Effect's NonEmptyArray is a tuple with a rest element and adds prefixItems (equivalent)",
-    "jsonSchema/numberFromString": "Ours exports the encoded string's check format (format: number, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
-    "jsonSchema/stringFromHex": "Ours exports the encoded string's check format (format: hex, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
-    "jsonSchema/stringFromBase64": "Ours exports the encoded string's check format (format: base64, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
-    "jsonSchema/int32": "Same constraint: Effect's isInt32 group exports the safe-integer bounds of isInt and the int32 bounds as an allOf; ours exports the int32 bounds directly",
-    "jsonSchema/uint32": "Same constraint: Effect's isUint32 group exports the safe-integer bounds of isInt and the uint32 bounds as an allOf; ours exports the uint32 bounds directly",
-    "jsonSchema/fromJsonString": "Schema::from_json_string exports a plain string; Effect adds contentMediaType application/json and the inner contentSchema (open gap, docs/AUDIT_WAVE4.md)"
+    "tag:non-finite-string": "Forced by JSON: our Schema decodes through Effect's toCodecJson, where non-finite numbers travel as the strings \"Infinity\"/\"-Infinity\"/\"NaN\" (the same wire form Effect uses); the suite calls Effect's type-level decodeUnknown, which rejects those strings"
   },
   "numeric": {},
-  "collections": {
-    "tag:union-empty-self": "Effect's Chunk.union returns `that` unchanged (duplicates kept) when `self` is empty; ours always deduplicates",
-    "tag:mst-directed": "Graph::minimum_spanning_forest treats a directed graph's edges as undirected; Effect raises for directed graphs",
-    "tag:makeby-nonempty": "Chunk::make_by(n) with n < 1 is empty; Effect's makeBy returns a non-empty chunk and treats n < 1 as 1"
-  },
-  "http": {
-    "httpDate.parse/\"Sun,  06 Nov 1994 08:49:37 GMT\"": "Our HTTP-date parser tolerates repeated spaces between fields",
-    "headers.fromInput/[[\"ÄÖ\",\"1\"]]": "Header names are ASCII tokens; we lowercase ASCII only, Effect uses Unicode toLowerCase",
-    "urlParams.parse/\"%E0%A4%A=1\"": "Undecodable percent-escapes are kept verbatim; URLSearchParams substitutes U+FFFD",
-    "cookies.fromSetCookie/[\"m=1; Max-Age=-5\"]": "A negative Max-Age is clamped to 0 (both expire the cookie immediately)",
-    "cookies.fromSetCookie/[\"d=1; Domain=.Example.com; Path=/a\"]": "Cookie domains are lowercased (they are case-insensitive)",
-    "cookies.serialize/[\"n\",\"v\",{\"domain\":\"bad domain\"}]": "Cookie::make_cookie validates the domain; Effect accepts any string"
-  },
-  "encoding": {
-    "tag:utf8-replacement": "Base64/Hex decode_string reject invalid UTF-8; Effect substitutes U+FFFD",
-    "base64.decodeLenient/\" YQ==\"": "Documented: Base64::decode_lenient also skips embedded ASCII whitespace; Effect only strips CR/LF",
-    "base64.decodeLenient/\"Y Q = =\"": "Documented: Base64::decode_lenient also skips embedded ASCII whitespace; Effect only strips CR/LF"
-  },
+  "collections": {},
+  "http": {},
+  "encoding": {},
   "graphql": {
     "tag:async": "execution and introspection are async in MoonBit; the synchronous harness skips them and the async test \"oracle: GraphQL execution and introspection against graphql-js 16\" compares them exactly"
   },
@@ -57,48 +20,21 @@
     "tag:int32": "Flag/Argument/Primitive integer() parses into a 32-bit Int and rejects safe integers outside its range (\"Expected a 32-bit integer\"); Effect's Int is any safe JS integer"
   },
   "config": {
-    "tag:trim": "Config's scalar parsers trim surrounding whitespace (\" 7 \" reads as 7); Effect's StringTree codecs reject it",
-    "tag:bool-case": "Config::bool is case-insensitive (TRUE, On); Effect's BooleanLiterals are lowercase only",
-    "tag:bare-number": "Config::duration and Config::byte_size also accept a bare number (milliseconds / bytes); Effect requires a unit",
-    "tag:byte-size-compact": "Config::byte_size accepts a unit without a space (1KB, as @Data.ByteSize::parse does); Effect requires \"1 KB\"",
-    "tag:int32": "Config::int reads an Int32; Effect's Int is any safe integer (use Config::int64)",
-    "tag:split-trim": "Config::string_array / array_of / record_of trim each separated item; Effect keeps the surrounding spaces",
-    "tag:record-strict": "Config::record_of rejects a delimited entry without the key/value separator; Effect silently drops it"
+    "tag:int32": "Config::int reads an Int32; Effect's Int is any safe integer (use Config::int64)"
   },
-  "model": {
-    "jsonSchema/User.insert": "Schema::from_json_string exports a bare string (no contentMediaType/contentSchema), and our is_int() check exports type integer without Effect's safe-integer minimum/maximum (same accepted values)"
-  },
+  "model": {},
   "persisted_queue_sql": {
-    "mssql/effect_queue/1_create_table": "Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name",
-    "mssql/jobs_q/1_create_table": "Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name"
+    "mssql/effect_queue/1_create_table": "Kept on purpose (Effect bug, not wire format): Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name",
+    "mssql/jobs_q/1_create_table": "Kept on purpose (Effect bug, not wire format): Effect interpolates the table name into the N'idx_${tableName}_*' string literals of the SQL Server index checks, so they compile to a bind parameter inside a string literal (N'idx_@p1_id') and never match the index; ours checks the real index name"
   },
-  "cause": {
-    "tag:interrupt-label": "An interrupt is a CancelReason (UserRequested, SiblingFailed, TimedOut, ...), not a fiber id, so the InterruptError block names the reason (at fiber (UserRequested(\"#1\"))) where Effect prints the interrupting fiber id (#1) or unknown",
-    "tag:interrupt-without-fiber-id": "Effect's filterInterruptors only collects interrupts that carry a fiber id; every CancelReason is an interruptor here, so an Effect interrupt without a fiber id is still reported"
-  },
+  "cause": {},
   "rpc": {
-    "tag:null-id-error": "A JSON-RPC error response with a null id (a peer's -32700 Parse error / -32600 Invalid Request) cannot be attributed to a request, so it decodes to a protocol Defect that fails the in-flight calls; Effect decodes it as an Exit for request id \"\", which no call waits for, so the error is silently dropped",
-    "tag:ndjsonrpc-batch-array": "nd_json_rpc answers a JSON-RPC batch line with one array line (JSON-RPC 2.0 §6: the batch response is an Array); Effect's ndJsonRpc writes each response of the batch on its own line",
-    "tag:unknown-control": "An unknown @effect/rpc/* method decodes as an ordinary request (answered with an unknown-procedure Exit); Effect turns it into a message with an arbitrary _tag that its server rejects as a protocol defect",
-    "tag:undefined-result": "A JSON-RPC response without result decodes to Success(null): Json has no undefined, so the absent value is null (Effect keeps value undefined)",
-    "tag:lenient-object": "Without on_decode_error, an object that is neither a request nor a response (no method/result/error) raises JsonRpcDecodeError (Invalid Request); Effect decodes any object, here as an Exit for request id \"\" with an undefined value",
-    "tag:exact-int64-id": "RequestId keeps numeric ids past 2^53 exactly (Int64 with the source digits); JSON.parse rounds them to the nearest double",
-    "tag:schema-binary-envelope": "schema_binary frames each message as a fingerprinted SchemaBinary Json value; Effect encodes RpcMessage.EncodedSchema (a union of structs with Uint8Array payload holes) with its own fingerprint, so the binary wire format is not interoperable (open gap)"
+    "tag:undefined-result": "Forced by the language: a JSON-RPC response without result decodes to Success(null) because Json has no undefined (Effect keeps value undefined); both encode the same wire bytes",
+    "tag:schema-binary-envelope": "OPEN GAP (not language-forced): schema_binary frames each message as a self-describing tagged Json value; Effect's RpcSerialization.makeSchemaBinary encodes RpcMessage.EncodedSchema with its layout-compiled SchemaBinary format (0x21 envelope + 8-byte layout fingerprint + row runs). Porting Effect's layout compiler is still to do, so the binary wire format is not interoperable"
   },
-  "observe": {
-    "tag:level-all": "Observe.LogLevel has no All member (pre-existing enum shared by Async, Otlp, Http, Layer); Effect's All maps to Trace, the least severe level, so it ranks equal to Trace instead of below it, prints as TRACE and parses to Trace",
-    "tag:level-none-label": "Effect's None level is Observe's Off variant, whose as_str label is OFF rather than NONE; it is never the level of an emitted record",
-    "tag:parse-lenient": "LogLevel::from_string is a lenient superset of Effect's exact Schema.Literals(LogLevel.values) decode: it trims, ignores case and accepts warning/off/none/all",
-    "trace/6": "Observe's tracer has no ambient current span, so an explicit parent plays the role of Effect's fiber span and root=true detaches from it; Effect 4.2.0 lets an explicit parent option win over root"
-  },
+  "observe": {},
   "http_api": {
-    "tag:int-range": "MoonBit Int is 32-bit, so Schema::int() documents minimum/maximum as the Int32 range; Effect's Int is a JS safe integer (+-9007199254740991)",
-    "tag:optional-null": "An optional struct field is documented as the plain field schema: MoonBit has no undefined, while Effect's optional is optionalKey(UndefinedOr) and its JSON Schema widens to anyOf [T, null] (Schema package's JSON Schema)",
-    "tag:builtin-error": "HttpApiError builtins keep this port's {error, status, message} wire body inlined per response; Effect encodes them as {_tag} and emits effect_HttpApiError_<Tag>Encoded components",
-    "tag:schema-dedup": "An identified schema reused across endpoints is emitted once as components/schemas/<id>; Effect 4.2.0 emits a suffixed copy (Item_1, Item_2, ...) for each further reference",
-    "tag:number-from-string-format": "Schema::number_from_string() documents {type: string, format: number} (Schema package's JSON Schema); Effect's NumberFromString is a bare {type: string}",
-    "tag:int-path-param": "An Int path parameter is documented as an integer and decoded from its string form; Effect documents its string-tree codec (type string with a numeric pattern)",
-    "tag:path-normalize": "Endpoint paths and group prefixes are normalized: a leading / is added and a trailing / dropped (\"v1\" + \"/users\" is /v1/users, /trailing/ is /trailing); Effect keeps them as written",
-    "path/{\"path\":\"/users/:id/:name\",\"params\":[\"id\"]}": "A closed params schema missing a path parameter aborts when the endpoint is declared (assert_path_params), which the runner reports as {aborts: true}; Effect throws, which the oracle records as raised"
+    "tag:int-range": "Forced by the language: MoonBit Int is 32-bit, so Schema::int() documents minimum/maximum as the Int32 range; Effect's Int is a JS safe integer (+-9007199254740991). Everything else in these documents matches",
+    "path/{\"path\":\"/users/:id/:name\",\"params\":[\"id\"]}": "Forced by the language: a params schema missing a path parameter aborts when the endpoint is declared (a programmer error; MoonBit abort cannot be caught), reported as {aborts: true}; Effect throws, recorded as raised"
   }
 }

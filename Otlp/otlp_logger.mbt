@@ -28,11 +28,31 @@ fn log_level_to_otlp_severity(level : @Observe.LogLevel) -> Int32 {
     Warn => 13
     Error => 17
     Fatal => 21
-    Off => 0
+    All | Off => 0
   }
 }
 
 ///|
+
+///|
+/// Effect's `LogLevel` literal, written as the OTLP `severityText`.
+fn log_level_effect_name(level : @Observe.LogLevel) -> String {
+  match level {
+    All => "All"
+    Trace => "Trace"
+    Debug => "Debug"
+    Info => "Info"
+    Warn => "Warn"
+    Error => "Error"
+    Fatal => "Fatal"
+    Off => "None"
+  }
+}
+
+///|
+/// A log record as Effect's `OtlpLogger` writes it: annotations, then
+/// `effect.fiberId` (when the entry has one), the `effect.log_span.*`
+/// durations and the `exception.*` attributes of the cause, in that order.
 fn log_entry_to_otlp_json(
   entry : @Observe.LogEntry,
   observed_time_nanos : Int64,
@@ -40,24 +60,46 @@ fn log_entry_to_otlp_json(
 ) -> @json.Json {
   let time_unix_nano = (entry.timestamp_ms * 1_000_000L).to_string()
   let observed_unix_nano = observed_time_nanos.to_string()
-  let filtered_attrs : Array[(String, String)] = []
+  // Object semantics: a later key overwrites the value but keeps its place.
+  let attrs : Map[String, OtlpAttributeValue] = Map([])
   for pair in entry.annotations {
     let (k, v) = pair
     if exclude_log_spans && k.has_prefix("effect.log_span.") {
       continue
     }
-    filtered_attrs.push((k, v))
+    attrs[k] = StringValue(v)
+  }
+  if entry.fiber_id is Some(id) {
+    attrs["effect.fiberId"] = IntValue(id.to_int64())
+  }
+  if !exclude_log_spans {
+    // Innermost first, as in Effect, so outermost spans win duplicate labels.
+    for span in entry.log_spans {
+      let (label, start_ms) = span
+      attrs["effect.log_span.\{label}"] = IntValue(
+        entry.timestamp_ms - start_ms,
+      )
+    }
+  }
+  if entry.cause is Some(message) {
+    for kv in otlp_exception_attributes(message) {
+      attrs[kv.0] = StringValue(kv.1)
+    }
+  }
+  let attrs_json : Array[@json.Json] = []
+  for k, v in attrs {
+    attrs_json.push(({ key: k, value: v, } : OtlpKeyValue).to_json())
   }
   let obj : Map[String, @json.Json] = Map([
-    ("timeUnixNano", @json.Json::string(time_unix_nano)),
-    ("observedTimeUnixNano", @json.Json::string(observed_unix_nano)),
     (
       "severityNumber",
       @json.Json::number(log_level_to_otlp_severity(entry.level).to_double()),
     ),
-    ("severityText", @json.Json::string(entry.level.as_str())),
+    ("severityText", @json.Json::string(log_level_effect_name(entry.level))),
+    ("timeUnixNano", @json.Json::string(time_unix_nano)),
+    ("observedTimeUnixNano", @json.Json::string(observed_unix_nano)),
+    ("attributes", @json.Json::array(attrs_json)),
     ("body", OtlpAttributeValue::StringValue(entry.message).to_json()),
-    ("attributes", string_entries_to_otlp_json_array(filtered_attrs[:])),
     ("droppedAttributesCount", @json.Json::number(0.0)),
   ])
   if entry.trace_id is Some(tid) && !tid.is_empty() {
@@ -78,12 +120,7 @@ fn build_otlp_logs_payload(
   for rec in records {
     copied.push(rec)
   }
-  let scope_obj = @json.Json::object(
-    Map([
-      ("name", @json.Json::string("opraying/concurrent")),
-      ("version", @json.Json::string(@Concurrent.version())),
-    ]),
-  )
+  let scope_obj = otlp_instrumentation_scope()
   @json.Json::object(
     Map([
       (

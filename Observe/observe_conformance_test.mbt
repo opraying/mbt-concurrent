@@ -173,8 +173,9 @@ test "Logger: level filtering, Off, and level parsing" {
   assert_eq(sink.entries()[0].timestamp_ms, 5L)
   assert_false(@Observe.LogLevel::Off.is_enabled(@Observe.LogLevel::Trace))
   assert_false(@Observe.LogLevel::Fatal.is_enabled(@Observe.LogLevel::Off))
-  assert_eq(@Observe.LogLevel::from_string("  WARNING "), Some(Warn))
-  assert_eq(@Observe.LogLevel::from_string("All"), Some(Trace))
+  assert_eq(@Observe.LogLevel::from_string_lenient("  WARNING "), Some(Warn))
+  assert_eq(@Observe.LogLevel::from_string("  WARNING "), None)
+  assert_eq(@Observe.LogLevel::from_string("All"), Some(All))
   assert_eq(@Observe.LogLevel::from_string("verbose"), None)
 }
 
@@ -267,7 +268,7 @@ test "Tracer: parent/child linkage, status and sampling" {
   assert_eq(child.parent_span_id(), Some(root.span_id()))
   assert_true(child.span_id() != root.span_id())
   assert_true(child.sampled())
-  let fresh = t.start_span("fresh", parent=child, root=true)
+  let fresh = t.start_span("fresh")
   assert_true(fresh.trace_id() != root.trace_id())
   assert_eq(fresh.parent_span_id(), None)
   ignore(tc.adjust(25L))
