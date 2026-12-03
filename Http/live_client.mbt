@@ -216,14 +216,28 @@ async fn write_live_request_body(
 ///|
 /// Runs `f(clean)` at most once: `clean` is true when the exchange ended
 /// with the response fully read (the connection may then be reused).
+/// `detach` instead hands the connection over to the caller (after a
+/// `101 Switching Protocols`) and returns how to close it.
 priv struct LiveDone {
   f : (Bool) -> Unit
+  detach_f : () -> () -> Unit
   mut fired : Bool
 }
 
 ///|
-fn LiveDone::new(f : (Bool) -> Unit) -> LiveDone {
-  { f, fired: false, }
+fn LiveDone::new(f : (Bool) -> Unit, detach~ : () -> () -> Unit) -> LiveDone {
+  { f, detach_f: detach, fired: false, }
+}
+
+///|
+/// Hand the connection over to the caller: it is no longer released,
+/// closed or pooled by the exchange. `None` when the exchange already ended.
+fn LiveDone::detach(self : LiveDone) -> (() -> Unit)? {
+  if self.fired {
+    return None
+  }
+  self.fired = true
+  Some((self.detach_f)())
 }
 
 ///|
@@ -372,6 +386,11 @@ async fn execute_live_connection(
   on_head(resp_hdr)
   let resp_headers = from_core_headers(resp_hdr.headers)
   let resp_cookies = from_core_cookies(resp_hdr.cookies, resp_headers)
+  if resp_hdr.code == 101 {
+    return live_switched_response(
+      conn, request, full_url, scope, done, resp_headers, resp_cookies,
+    )
+  }
   let content_type = resp_headers
     .get("content-type")
     .unwrap_or("application/octet-stream")
@@ -459,6 +478,84 @@ async fn execute_live_connection(
       )
     }
   }
+}
+
+///|
+/// A `101 Switching Protocols` response: hand the connection over to the
+/// response (see `HttpClientResponse::upgrade`), detached from its pool.
+/// A `101` to a request that asked for no upgrade is a protocol error.
+async fn live_switched_response(
+  conn : @http.ClientConnection,
+  request : HttpClientRequest,
+  full_url : String,
+  scope : @Async.AsyncScope?,
+  done : LiveDone,
+  headers : Headers,
+  cookies : Cookies,
+) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError] noraise {
+  if request.headers.get("upgrade") is None {
+    done.fire(false)
+    return Failure(
+      TransportError(
+        method_=request.http_method,
+        url=full_url,
+        description="unexpected 101 Switching Protocols to a request without an Upgrade header",
+      ),
+    )
+  }
+  guard done.detach() is Some(close) else {
+    return Failure(
+      TransportError(
+        method_=request.http_method,
+        url=full_url,
+        description="the connection was released before the upgrade",
+      ),
+    )
+  }
+  let switched = @async.handle_cancellation(() => {
+    live_upgrade_socket(conn, close, live_remote_address(request))
+  }) catch {
+    err => {
+      close()
+      return Failure(live_transport_error(request, full_url, err))
+    }
+  }
+  guard switched is Some(socket) else {
+    close()
+    return Interrupted(UserRequested("HttpClient::live upgrade cancelled"))
+  }
+  if scope is Some(s) {
+    let _ = s.add_finalizer_or_run("HttpClient::live upgraded connection", _status => {
+      socket.close()
+      Ok(())
+    })
+  }
+  Success(
+    HttpClientResponse::make(request, 101, headers~, cookies~).with_upgraded(
+      socket,
+    ),
+  )
+}
+
+///|
+/// The peer address of a request's connection (its URL host and port).
+fn live_remote_address(request : HttpClientRequest) -> @Net.SocketAddress? {
+  let url = request.to_url() catch { _ => return None }
+  let port = match url.port {
+    "" => if url.protocol == "https:" { 443 } else { 80 }
+    p =>
+      match parse_digits(p) {
+        Some(n) if n <= 65535L => n.to_int()
+        _ => return None
+      }
+  }
+  let host = url.hostname
+  let host = if host.has_prefix("[") && host.has_suffix("]") {
+    host[1:host.length() - 1].to_owned()
+  } else {
+    host
+  }
+  Some(@Net.SocketAddress::make(host, port))
 }
 
 ///|
@@ -707,13 +804,20 @@ async fn live_pooled_attempt(
     0L,
   )
   let max_idle_ms = duration_ms_or(Some(options.max_idle_timeout), pool_never)
-  let done = LiveDone::new(clean => {
-    if clean && reusable.val {
-      pool.release(entry, true, idle_timeout_ms?=hint.val)
-    } else {
-      pool.release(entry, false)
-    }
-  })
+  let done = LiveDone::new(
+    clean => {
+      if clean && reusable.val {
+        pool.release(entry, true, idle_timeout_ms?=hint.val)
+      } else {
+        pool.release(entry, false)
+      }
+    },
+    detach=() => {
+      // an upgraded connection belongs to its response, never to the pool
+      pool.detach(entry)
+      () => entry.conn.close()
+    },
+  )
   let conn = entry.conn.conn
   let request = req.request
   let sent = @async.handle_cancellation(() => {
@@ -893,6 +997,11 @@ async fn live_pooled_execute(
 ///   it fails with `DecodeError` before its body is read; a buffered body that
 ///   grows past it fails the same way, and a streamed body fails its stream.
 ///
+/// A request with an `Upgrade` header (`HttpClientRequest::upgrade`) is sent
+/// with `Connection: Upgrade`; a `101 Switching Protocols` answer hands its
+/// connection over through `HttpClientResponse::upgrade` (detached from the
+/// pool). On js such requests fail with `TransportError` up front.
+///
 /// The URL fragment is never sent, and `user:password@` credentials in the
 /// URL are sent as `Authorization: Basic` (unless the request already has an
 /// `Authorization` header). Connection failures, malformed responses and body
@@ -966,15 +1075,32 @@ pub fn HttpClient::live(
         omit_content_length=omit_cl,
       ),
     )
+    // An upgrade request (`HttpClientRequest::upgrade`) announces it in
+    // `Connection` (the header map above drops the request's own).
+    let upgrading = request.headers.get("upgrade") is Some(_)
+    if upgrading {
+      if live_upgrade_unsupported() is Some(msg) {
+        return Failure(
+          TransportError(
+            method_=request.http_method,
+            url=full_url,
+            description=msg,
+          ),
+        )
+      }
+      extra_headers[@http.CaseInsensitiveString("Connection")] = "Upgrade"
+    }
     if pool is Some(pool) {
       let keep_alive = !live_header_has_token(
         request.headers.get("connection"),
         "close",
       )
-      extra_headers[@http.CaseInsensitiveString("Connection")] = if keep_alive {
-        "keep-alive"
-      } else {
-        "close"
+      if !upgrading {
+        extra_headers[@http.CaseInsensitiveString("Connection")] = if keep_alive {
+          "keep-alive"
+        } else {
+          "close"
+        }
       }
       return live_pooled_execute(
         pool,
@@ -1022,7 +1148,7 @@ pub fn HttpClient::live(
           full_url,
           scope,
           max_response_size,
-          LiveDone::new(_ => conn.close()),
+          LiveDone::new(_ => conn.close(), detach=() => () => conn.close()),
         )
     }
   })

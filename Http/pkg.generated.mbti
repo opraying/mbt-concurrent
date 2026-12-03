@@ -493,6 +493,7 @@ pub async fn[A] HttpClientResponse::schema_json(Self, @Schema.Schema[A], errors?
 pub fn[A] HttpClientResponse::schema_no_body(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> A raise HttpClientError
 pub fn HttpClientResponse::stream(Self) -> @Stream.Stream[Bytes, HttpClientError]
 pub async fn HttpClientResponse::text(Self) -> @Concurrent.Outcome[String, HttpClientError] noraise
+pub fn HttpClientResponse::upgrade(Self) -> @Concurrent.Outcome[@Net.Socket, HttpClientError]
 pub async fn HttpClientResponse::url_params_body(Self) -> @Concurrent.Outcome[UrlParams, HttpClientError] noraise
 pub impl Show for HttpClientResponse
 pub impl IncomingMessage for HttpClientResponse
@@ -672,6 +673,8 @@ pub fn HttpServerRequest::to_client_request(Self, origin? : String) -> HttpClien
 pub fn HttpServerRequest::to_url(Self) -> Url?
 pub async fn HttpServerRequest::upgrade(Self, protocols? : ArrayView[String], check_origin? : (String?) -> Bool, headers? : ArrayView[(String, String)], options? : @Net.WebSocketOptions) -> @Concurrent.Outcome[@Net.WebSocketConn, HttpServerError] noraise
 pub fn HttpServerRequest::upgrade_channel(Self) -> @Concurrent.Outcome[@Stream.Channel[Bytes, Bytes, HttpServerError, HttpServerError, Unit, Unit], HttpServerError]
+pub fn HttpServerRequest::upgrade_protocols(Self) -> Array[String]
+pub async fn HttpServerRequest::upgrade_socket(Self, protocol? : String, headers? : ArrayView[(String, String)]) -> @Concurrent.Outcome[@Net.Socket, HttpServerError] noraise
 #alias(search_params)
 pub fn HttpServerRequest::url_params(Self) -> UrlParams
 pub async fn HttpServerRequest::url_params_body(Self) -> @Concurrent.Outcome[UrlParams, HttpServerError] noraise

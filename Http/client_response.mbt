@@ -10,6 +10,18 @@ pub struct HttpClientResponse {
   headers : Headers
   cookies : Cookies
   priv body : BodyCell
+  priv upgraded : Ref[ClientUpgrade]
+}
+
+///|
+/// The connection a `101 Switching Protocols` response hands over.
+priv enum ClientUpgrade {
+  /// The transport handed over no connection.
+  NoConnection
+  /// The switched connection, not taken yet.
+  Pending(@Net.Socket)
+  /// `upgrade` already took the connection.
+  Taken
 }
 
 ///|
@@ -25,7 +37,78 @@ pub fn HttpClientResponse::make(
     (Some(ct), false) => headers.set("content-type", ct)
     _ => headers
   }
-  { request, status, headers, cookies, body: BodyCell::from_body(body), }
+  {
+    request,
+    status,
+    headers,
+    cookies,
+    body: BodyCell::from_body(body),
+    upgraded: { val: NoConnection, },
+  }
+}
+
+///|
+/// This response carrying the connection its `101` switched (live client).
+fn HttpClientResponse::with_upgraded(
+  self : HttpClientResponse,
+  socket : @Net.Socket,
+) -> HttpClientResponse {
+  { ..self, upgraded: { val: Pending(socket), }, }
+}
+
+///|
+/// Take over the connection of a `101 Switching Protocols` response as a raw
+/// byte `@Net.Socket` (Effect `HttpClientResponse.upgrade`). Ask for an
+/// upgrade with `HttpClientRequest::upgrade`; bytes the server sent after the
+/// response head come first on the socket.
+///
+/// The caller owns the socket and must close it; when the request was
+/// executed with a scope, closing the scope closes it too. An upgraded
+/// connection never returns to an `HttpClientPool` (nor is it closed with
+/// the pool). The connection can be taken once; later calls fail with
+/// `TransportError`.
+///
+/// Fails with `StatusCodeError` for any status other than 101, so a refusal
+/// can be read from the response body as usual, and with `TransportError`
+/// when the transport handed over no connection (a response built with
+/// `make`, or an in-process client). On js `HttpClient::live` refuses
+/// upgrade requests up front, since `fetch` cannot hand over a connection.
+pub fn HttpClientResponse::upgrade(
+  self : HttpClientResponse,
+) -> @Concurrent.Outcome[@Net.Socket, HttpClientError] {
+  if self.status != 101 {
+    return Failure(
+      StatusCodeError(
+        method_=self.request.http_method,
+        url=self.request.url_string(),
+        status=self.status,
+        headers=self.headers,
+        description="expected 101 Switching Protocols",
+      ),
+    )
+  }
+  match self.upgraded.val {
+    Pending(socket) => {
+      self.upgraded.val = Taken
+      Success(socket)
+    }
+    Taken =>
+      Failure(
+        TransportError(
+          method_=self.request.http_method,
+          url=self.request.url_string(),
+          description="the upgraded connection was already taken",
+        ),
+      )
+    NoConnection =>
+      Failure(
+        TransportError(
+          method_=self.request.http_method,
+          url=self.request.url_string(),
+          description="the transport did not hand over the connection of the upgrade",
+        ),
+      )
+  }
 }
 
 ///|

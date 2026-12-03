@@ -211,9 +211,12 @@ pub fn HttpServerOptions::new(
 ///   reset before it was accepted, ...) is retried with back-off (5 ms up to
 ///   1 s); only closing the server or cancelling `serve` stops it.
 /// - A handler may upgrade its request to a WebSocket
-///   (`HttpServerRequest::upgrade`, `HttpRouter::websocket`): the connection
-///   then leaves the keep-alive loop and keeps its `max_connections` slot
-///   until the handler returns and the WebSocket is closed.
+///   (`HttpServerRequest::upgrade`, `HttpRouter::websocket`) or switch it to
+///   any other protocol as a raw socket (`HttpServerRequest::upgrade_socket`):
+///   the connection then leaves the keep-alive loop and keeps its
+///   `max_connections` slot until the handler returns and the WebSocket or
+///   socket is closed (an upgraded raw connection counts as a request in
+///   flight during a graceful shutdown).
 /// - Shutdown starts when the server is closed (`close`, scope close) or the
 ///   fiber running `serve` is cancelled: the listener stops accepting,
 ///   connections idle between requests are closed, open WebSockets are sent

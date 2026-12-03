@@ -798,6 +798,11 @@ fn has_forbidden_domain_code_point(domain : String) -> Bool {
 }
 
 ///|
+/// Longest non-ASCII domain `domain_to_ascii` processes (UTF-16 code units),
+/// the same bound as `@Net.DomainName`.
+const MAX_IDNA_DOMAIN_LENGTH = 1024
+
+///|
 /// Convert a domain to its ASCII form as the WHATWG URL host parser does
 /// ("domain to ASCII", Node's \`url.domainToASCII\`): UTS #46 ToASCII with
 /// UseSTD3ASCIIRules, CheckHyphens and VerifyDnsLength off, CheckJoiners
@@ -816,7 +821,12 @@ fn has_forbidden_domain_code_point(domain : String) -> Bool {
 ///   ("xn--a" stays "xn--a"; Node/ada agree).
 /// - Otherwise the domain goes through `@Data.idna_to_ascii` (the full
 ///   UTS #46 mapping, NFC, label validity, CheckJoiners, the Bidi Rule and
-///   "xn--" label verification), shared with `@Net.DomainName`.
+///   "xn--" label verification), shared with `@Net.DomainName`. Such a
+///   domain longer than 1024 UTF-16 code units (`@Net.DomainName`'s limit)
+///   is rejected up front, before the quadratic Punycode encoder runs: a
+///   deliberate deviation from Node, which only differs for hosts made
+///   mostly of code points UTS #46 maps to nothing (no real DNS name is
+///   that long).
 pub fn domain_to_ascii(domain : String, check_bidi~ : Bool = false) -> String? {
   if domain.iter().all(c => c.to_int() < 0x80) {
     let lower = domain.to_lower()
@@ -825,6 +835,9 @@ pub fn domain_to_ascii(domain : String, check_bidi~ : Bool = false) -> String? {
     } else {
       Some(lower)
     }
+  }
+  if domain.length() > MAX_IDNA_DOMAIN_LENGTH {
+    return None
   }
   guard @Data.idna_to_ascii(domain, check_bidi~) is Some(result) else {
     return None

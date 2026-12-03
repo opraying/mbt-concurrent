@@ -351,3 +351,22 @@ test "Net DomainName and Url hosts share the UTS #46 processing" {
     )
   }
 }
+
+///|
+test "domain_to_ascii rejects over-long non-ASCII domains up front" {
+  // 1024 code units still go through UTS #46 ...
+  let at_limit = "ü" + "a".repeat(1019) + ".com"
+  assert_eq(at_limit.length(), 1024)
+  assert_true(@Http.domain_to_ascii(at_limit) is Some(_))
+  // ... one more is refused before Punycode runs
+  assert_eq(@Http.domain_to_ascii("ü" + "a".repeat(1020) + ".com"), None)
+  assert_eq(@Http.domain_to_ascii("ü".repeat(20000) + ".com"), None)
+  // even when most of it maps to nothing (soft hyphens)
+  assert_eq(@Http.domain_to_ascii("\u{AD}".repeat(2000) + "ü.com"), None)
+  assert_eq(
+    @Http.domain_to_ascii("\u{AD}".repeat(10) + "ü.com"),
+    Some("xn--tda.com"),
+  )
+  // ASCII domains are only lower-cased, whatever their length
+  assert_eq(@Http.domain_to_ascii("A".repeat(5000)), Some("a".repeat(5000)))
+}

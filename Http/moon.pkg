@@ -67,5 +67,7 @@ options(
     "http_pool_live_test.mbt": [ "native" ],
     "http_ws_live_test.mbt": [ "native" ],
     "http_ws_soak_test.mbt": [ "native" ],
+    "http_upgrade_live_test.mbt": [ "native" ],
+    "http_upgrade_js_test.mbt": [ "js" ],
   },
 )

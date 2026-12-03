@@ -118,3 +118,58 @@ fn live_stale_error(err : Error) -> Bool {
     _ => false
   }
 }
+
+///|
+/// HTTP/1.1 protocol upgrades are supported on native and wasm.
+fn live_upgrade_unsupported() -> String? {
+  None
+}
+
+///|
+/// Switch `conn` (after its `101` response head) to passthrough mode and
+/// expose it as a raw byte socket; `close` closes the whole connection.
+async fn live_upgrade_socket(
+  conn : @http.ClientConnection,
+  close : () -> Unit,
+  remote : @Net.SocketAddress?,
+) -> @Net.Socket {
+  conn.enter_passthrough_mode()
+  let closed : Ref[Bool] = { val: false, }
+  @Net.Socket::make(
+    read=() => {
+      let res = @async.handle_cancellation(() => conn.read()) catch {
+        err =>
+          return if closed.val {
+            Success(None)
+          } else {
+            Failure(ReadError(@debug.to_string(err)))
+          }
+      }
+      match res {
+        Some(chunk) => Success(chunk)
+        None => Interrupted(UserRequested("upgraded connection read cancelled"))
+      }
+    },
+    write=bytes => {
+      let res = @async.handle_cancellation(() => {
+        conn.write(bytes[:])
+        conn.flush_partial_data()
+      }) catch {
+        err => return Failure(WriteError(@debug.to_string(err)))
+      }
+      match res {
+        Some(_) => Success(())
+        None =>
+          Interrupted(UserRequested("upgraded connection write cancelled"))
+      }
+    },
+    close=() => {
+      if !closed.val {
+        closed.val = true
+        close()
+      }
+    },
+    is_closed=() => closed.val,
+    remote_address?=remote,
+  )
+}

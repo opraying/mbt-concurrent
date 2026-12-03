@@ -419,6 +419,16 @@ fn[C] ConnPool::drop_keep_slot(self : ConnPool[C], e : PoolEntry[C]) -> Unit {
 }
 
 ///|
+/// Hand `e` over to its user (a connection that switched protocols): the
+/// pool forgets it without closing it and frees its slot, so it is never
+/// reused, evicted or closed by the pool.
+fn[C] ConnPool::detach(self : ConnPool[C], e : PoolEntry[C]) -> Unit {
+  guard self.in_use.contains(e.id) else { return }
+  self.in_use.remove(e.id)
+  self.free_slot(e.key)
+}
+
+///|
 /// Return `e` after its exchange. A `reusable` connection goes to the
 /// first waiter or the idle stack (`idle_timeout_ms` overrides the
 /// configured idle timeout); anything else is closed and its slot freed.

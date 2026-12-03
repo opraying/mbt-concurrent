@@ -405,30 +405,46 @@ async fn handle_live_connection_request(
   let upgrade : Ref[LiveUpgrade] = { val: NotUpgraded, }
   let request = match ws_group {
     Some(group) =>
-      request.with_upgrader(async fn(
-        req : HttpServerRequest,
-        cfg : UpgradeRequest,
-      ) -> @Concurrent.Outcome[@Net.WebSocketConn, HttpServerError] noraise {
-        live_websocket_upgrade(
-          conn,
-          group,
-          upgrade,
-          draining,
-          on_websocket,
-          has_body=!(body is Empty),
-          req,
-          cfg,
-        )
+      request.with_upgrader({
+        available: () => upgrade.val is NotUpgraded,
+        draining,
+        http10,
+        has_body: !(body is Empty),
+        refuse: async fn(status, reason, extra) noraise {
+          upgrade.val = Rejected
+          reject_live_upgrade(conn, http_method, status, reason, extra)
+        },
+        switch_protocols: async fn(extra, drain_body) noraise {
+          live_switch_protocols(
+            conn,
+            upgrade,
+            request,
+            extra,
+            drain_body~,
+            body_pending=!(body is Empty) && !body_consumed.val,
+            send_continue=continue_pending.val && !response_started.val,
+            max_body_size~,
+          )
+        },
+        group,
+        adopt_websocket: ws => {
+          upgrade.val = Upgraded(ws)
+          on_websocket(ws)
+        },
       })
     None => request
   }
   let outcome = run_app(app, request)
   match upgrade.val {
     NotUpgraded => ()
-    // the handshake was refused and answered: the connection is done
+    // the upgrade was refused and answered: the connection is done
     Rejected => return false
     Upgraded(ws) => {
       finish_live_websocket(ws, outcome)
+      return false
+    }
+    Switched(socket) => {
+      socket.close()
       return false
     }
   }
@@ -484,11 +500,14 @@ async fn handle_live_connection_request(
 }
 
 ///|
-/// Whether the request on a connection was upgraded to a WebSocket.
+/// Whether the request on a connection switched protocols.
 priv enum LiveUpgrade {
   NotUpgraded
-  /// The handshake was refused (and answered) or failed part-way.
+  /// The upgrade was refused (and answered) or failed part-way.
   Rejected
+  /// The connection was switched and handed over as a raw socket.
+  Switched(@Net.Socket)
+  /// A WebSocket runs over the switched connection.
   Upgraded(@Net.WebSocketConn)
 }
 
@@ -531,7 +550,7 @@ fn live_passthrough_socket(conn : @http.ServerConnection) -> @Net.Socket {
       }
       match res {
         Some(chunk) => Success(chunk)
-        None => Interrupted(UserRequested("WebSocket read cancelled"))
+        None => Interrupted(UserRequested("upgraded connection read cancelled"))
       }
     },
     write=bytes => {
@@ -540,7 +559,8 @@ fn live_passthrough_socket(conn : @http.ServerConnection) -> @Net.Socket {
       }
       match res {
         Some(_) => Success(())
-        None => Interrupted(UserRequested("WebSocket write cancelled"))
+        None =>
+          Interrupted(UserRequested("upgraded connection write cancelled"))
       }
     },
     close=() => {
@@ -558,54 +578,92 @@ fn live_passthrough_socket(conn : @http.ServerConnection) -> @Net.Socket {
 }
 
 ///|
-/// The live server's `HttpServerRequest::upgrade`: validate the handshake,
-/// answer `101 Switching Protocols`, switch the connection to passthrough
-/// mode and run the WebSocket engine in the connection's task group.
-async fn live_websocket_upgrade(
+/// Raised when the unread body of an upgrade request exceeds the limit.
+priv suberror LiveUpgradeBodyTooLarge {
+  LiveUpgradeBodyTooLarge
+}
+
+///|
+/// Discard the unread body of an upgrade request (at most `limit` bytes),
+/// first sending `100 Continue` when the client waits for it.
+async fn drain_live_upgrade_body(
   conn : @http.ServerConnection,
-  group : @async.TaskGroup,
+  send_continue : Bool,
+  limit : Int64?,
+) -> Unit {
+  if send_continue {
+    conn.send_response(100, "Continue")
+    conn.end_response()
+  }
+  let mut drained = 0L
+  while conn.read() is Some(chunk) {
+    drained = drained + chunk.length().to_int64()
+    if limit is Some(max) && drained > max {
+      raise LiveUpgradeBodyTooLarge
+    }
+  }
+}
+
+///|
+/// The live server's protocol switch: discard an unread request body (when
+/// `drain_body`), answer `101 Switching Protocols` with `headers` (later
+/// entries win), put the connection in passthrough mode and hand it over.
+async fn live_switch_protocols(
+  conn : @http.ServerConnection,
   state : Ref[LiveUpgrade],
-  draining : () -> Bool,
-  on_websocket : (@Net.WebSocketConn) -> Unit,
-  has_body~ : Bool,
   request : HttpServerRequest,
-  cfg : UpgradeRequest,
-) -> @Concurrent.Outcome[@Net.WebSocketConn, HttpServerError] noraise {
+  headers : Array[(String, String)],
+  drain_body~ : Bool,
+  body_pending~ : Bool,
+  send_continue~ : Bool,
+  max_body_size~ : Int64?,
+) -> @Concurrent.Outcome[@Net.Socket, HttpServerError] noraise {
   guard state.val is NotUpgraded else {
     return Failure(
       request.upgrade_error("the connection was already upgraded or answered"),
     )
   }
-  let refuse = async fn(
-    status : Int32,
-    reason : String,
-    headers : Array[(String, String)],
-  ) -> @Concurrent.Outcome[@Net.WebSocketConn, HttpServerError] noraise {
-    state.val = Rejected
-    reject_live_upgrade(conn, request.http_method, status, reason, headers)
-    Failure(request.upgrade_error(reason))
+  let failed = (err : Error) => {
+    HttpServerError::InternalError(
+      method_=request.http_method,
+      url=request.url,
+      description="protocol upgrade failed: \{@debug.to_string(err)}",
+    )
   }
-  if draining() {
-    return refuse(503, "server is shutting down", [])
-  }
-  let handshake = @Net.WebSocketHandshake::validate(
-    request.http_method.to_string(),
-    request.headers.to_array(),
-    protocols=cfg.protocols,
-    check_origin?=cfg.check_origin,
-    permessage_deflate=cfg.options.permessage_deflate,
-  ) catch {
-    @Net.WebSocketHandshakeError(status~, reason~, headers~) =>
-      return refuse(status, reason, headers)
-  }
-  if has_body {
-    return refuse(400, "a WebSocket handshake request has no body", [])
+  if drain_body && body_pending {
+    let drained = @async.handle_cancellation(() => {
+      drain_live_upgrade_body(conn, send_continue, max_body_size)
+    }) catch {
+      LiveUpgradeBodyTooLarge => {
+        state.val = Rejected
+        reject_live_upgrade(
+          conn,
+          request.http_method,
+          413,
+          "request body too large",
+          [],
+        )
+        return Failure(
+          RequestParseError(
+            method_=request.http_method,
+            url=request.url,
+            description="request body too large",
+            body_too_large=true,
+          ),
+        )
+      }
+      err => {
+        state.val = Rejected
+        return Failure(failed(err))
+      }
+    }
+    guard drained is Some(_) else {
+      state.val = Rejected
+      return Interrupted(UserRequested("HttpServerRequest upgrade cancelled"))
+    }
   }
   let extra : Map[@http.CaseInsensitiveString, String] = Map([])
-  for pair in cfg.headers {
-    extra[@http.CaseInsensitiveString(pair.0)] = pair.1
-  }
-  for pair in handshake.response_headers() {
+  for pair in headers {
     extra[@http.CaseInsensitiveString(pair.0)] = pair.1
   }
   // From here on a failure leaves the connection in an unknown state.
@@ -615,29 +673,14 @@ async fn live_websocket_upgrade(
     conn.end_response()
     conn.enter_passthrough_mode()
   }) catch {
-    err =>
-      return Failure(
-        HttpServerError::InternalError(
-          method_=request.http_method,
-          url=request.url,
-          description="WebSocket upgrade failed: \{@debug.to_string(err)}",
-        ),
-      )
+    err => return Failure(failed(err))
   }
   guard sent is Some(_) else {
-    return Interrupted(UserRequested("HttpServerRequest::upgrade cancelled"))
+    return Interrupted(UserRequested("HttpServerRequest upgrade cancelled"))
   }
-  let ws = @Net.WebSocketConn::from_socket(
-    live_passthrough_socket(conn),
-    group,
-    role=Server,
-    options=cfg.options,
-    protocol?=handshake.protocol,
-    deflate?=handshake.deflate,
-  )
-  state.val = Upgraded(ws)
-  on_websocket(ws)
-  Success(ws)
+  let socket = live_passthrough_socket(conn)
+  state.val = Switched(socket)
+  Success(socket)
 }
 
 ///|
