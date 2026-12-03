@@ -355,7 +355,7 @@ async test "Sink::provide_context and Sink::provide_service supply services duri
   let sink_from_ch : @Stream.Sink[Int32, Int32, String] = @Stream.Channel::context_with(ctx => {
       let factor = ctx.get_or_else(factor_tag, () => 1)
       let offset = ctx.get_or_else(offset_tag, () => 0)
-      @Stream.Sink::fold(offset, (acc, x) => acc + x * factor).to_channel()
+      @Stream.Sink::reduce(() => offset, (acc, x) => acc + x * factor).to_channel()
     },
   ).to_sink()
 
@@ -587,7 +587,7 @@ async test "Stream and Sink context scopes isolate nested service bindings clean
   // Sink::provide_service does not leak into stream's own provide_service scope
   let sink : @Stream.Sink[String, String, String] = @Stream.Channel::context_with(ctx => {
       let sink_env = ctx.get_or_else(tag, () => "none")
-      @Stream.Sink::fold(sink_env, (acc, x) => acc + "|" + x).to_channel()
+      @Stream.Sink::reduce(() => sink_env, (acc, x) => acc + "|" + x).to_channel()
     },
   ).to_sink()
   let combined = @Stream.Stream::service(tag)

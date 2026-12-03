@@ -51,7 +51,9 @@ fn cfg_is_missing_only(err : ConfigError) -> Bool {
   match err {
     Missing(_, _) => true
     And(l, r) => cfg_is_missing_only(l) && cfg_is_missing_only(r)
-    Or(l, r) => cfg_is_missing_only(l) && cfg_is_missing_only(r)
+    // An Or keeps both attempts for diagnostics; the outcome is the
+    // fallback's, so it is absent exactly when the fallback is.
+    Or(_, r) => cfg_is_missing_only(r)
     InvalidData(_, _) | SourceUnavailable(_) => false
   }
 }
@@ -482,14 +484,9 @@ fn cfg_json_scalar_string(value : @json.Json) -> String? {
 pub fn ConfigProvider::from_json(json : @json.Json) -> ConfigProvider {
   let lookup_fn = (path : ArrayView[String]) => {
     match cfg_resolve_json(json, path) {
-      None | Some(Null) => Ok(None)
-      Some(Array(_)) | Some(Object(_)) =>
-        Err(
-          InvalidData(
-            cfg_copy_path(path),
-            "expected scalar JSON value, got container",
-          ),
-        )
+      // A container has no scalar value: scalar reads see it as absent
+      // (Effect fromUnknown: a Record/Array node without a value).
+      None | Some(Null) | Some(Array(_)) | Some(Object(_)) => Ok(None)
       Some(v) => Ok(cfg_json_scalar_string(v))
     }
   }
@@ -790,6 +787,28 @@ pub fn Config::string(name : String) -> Config[String] {
 
 ///|
 fn cfg_parse_int64(raw : String) -> Int64? {
+  match cfg_parse_int64_digits(raw) {
+    Some(v) => Some(v)
+    None =>
+      // Effect's Int decodes the number first, so "1e3" and "10.0" are the
+      // integer 1000 and 10. Only exactly representable (safe) integers count.
+      match cfg_parse_double(raw) {
+        Some(d) if d == d.floor() &&
+          d.abs() <= 9007199254740991.0 &&
+          !cfg_has_hex_prefix(raw) => Some(d.to_int64())
+        _ => None
+      }
+  }
+}
+
+///|
+fn cfg_has_hex_prefix(raw : String) -> Bool {
+  let s = cfg_to_lower(cfg_trim(raw))
+  s.has_prefix("0x") || s.has_prefix("-0x") || s.has_prefix("+0x")
+}
+
+///|
+fn cfg_parse_int64_digits(raw : String) -> Int64? {
   let s = cfg_trim(raw)
   if s.is_empty() {
     return None
@@ -988,16 +1007,24 @@ pub fn Config::int64(name : String) -> Config[Int64] {
 }
 
 ///|
-/// Read a required floating-point `Double` at `name`.
+/// Read a required floating-point `Double` at `name`; `Infinity`, `-Infinity` and `NaN` are
+/// accepted as in Effect `Config.Number` (use `finite` to reject them).
 pub fn Config::double(name : String) -> Config[Double] {
   {
     run: (provider, path) => {
       match cfg_read_named_leaf(provider, path, name) {
         Err(e) => Err(e)
         Ok((raw, full)) =>
-          match cfg_parse_double(raw) {
-            Some(v) => Ok((v, full))
-            None => Err(InvalidData(full, "invalid Double value '\{raw}'"))
+          match raw {
+            // Effect's Number also reads the non-finite spellings.
+            "Infinity" => Ok((1.0 / 0.0, full))
+            "-Infinity" => Ok((-1.0 / 0.0, full))
+            "NaN" => Ok((0.0 / 0.0, full))
+            _ =>
+              match cfg_parse_double(raw) {
+                Some(v) => Ok((v, full))
+                None => Err(InvalidData(full, "invalid Double value '\{raw}'"))
+              }
           }
       }
     },
@@ -1025,7 +1052,11 @@ pub fn Config::bool(name : String) -> Config[Bool] {
 ///|
 fn cfg_parse_duration(raw : String) -> @Concurrent.Duration? {
   // Effect's Config.Duration (Schema.DurationFromString): "3 seconds",
-  // "100 millis", "1.5 hours", "-1 seconds", "Infinity", ...
+  // "100 millis", "1.5 hours", "-1 seconds", "Infinity", "-Infinity", ...
+  let lower_raw = cfg_to_lower(cfg_trim(raw))
+  if lower_raw == "-infinity" || lower_raw == "-inf" {
+    return Some(@Concurrent.Duration::negative_infinity())
+  }
   if @Concurrent.Duration::from_input(raw) is Some(d) {
     return Some(d)
   }
@@ -1238,14 +1269,63 @@ pub fn[A] Config::array_of(
   {
     run: (provider, path) => {
       let full = cfg_append_path(path, name)
-      match (provider.list_len_fn)(full[:]) {
-        Err(e) => Err(e)
-        Ok(Some(len)) => {
+      // A value at the path wins over indexed children (Effect reads the
+      // separated string form first).
+      let leaf = match (provider.lookup_fn)(full[:]) {
+        Ok(v) => v
+        Err(e) if cfg_is_missing_only(e) => None
+        Err(e) => return Err(e)
+      }
+      match leaf {
+        None =>
+          match (provider.list_len_fn)(full[:]) {
+            Err(e) => Err(e)
+            Ok(Some(len)) => {
+              let values : Array[A] = []
+              let mut combined_err : ConfigError? = None
+              for i in 0..<len {
+                let elem_path = cfg_push_path(full[:], i.to_string())
+                match (item.run)(provider, elem_path[:]) {
+                  Ok((v, _)) => values.push(v)
+                  Err(e) => {
+                    // The array exists, so a missing element is invalid data.
+                    let e = cfg_missing_as_invalid(e)
+                    combined_err = match combined_err {
+                      None => Some(e)
+                      Some(prev) => Some(And(prev, e))
+                    }
+                  }
+                }
+              }
+              match combined_err {
+                Some(err) => Err(err)
+                None => Ok((values, full))
+              }
+            }
+            Ok(None) =>
+              Err(
+                Missing(
+                  full,
+                  "missing required key '\{cfg_format_path(full[:])}'",
+                ),
+              )
+          }
+        Some(raw) => {
+          let trimmed = cfg_trim(raw)
+          if trimmed.is_empty() {
+            return Ok(([], full))
+          }
+          let parts = cfg_split_delim(trimmed, delim)
           let values : Array[A] = []
           let mut combined_err : ConfigError? = None
-          for i in 0..<len {
+          for i in 0..<parts.length() {
+            let piece = cfg_trim(parts[i])
             let elem_path = cfg_push_path(full[:], i.to_string())
-            match (item.run)(provider, elem_path[:]) {
+            match
+              (item.run)(
+                cfg_single_value_provider(piece, elem_path.length()),
+                elem_path[:],
+              ) {
               Ok((v, _)) => values.push(v)
               Err(e) =>
                 combined_err = match combined_err {
@@ -1259,41 +1339,18 @@ pub fn[A] Config::array_of(
             None => Ok((values, full))
           }
         }
-        Ok(None) =>
-          match cfg_read_leaf(provider, full[:]) {
-            Err(e) => Err(e)
-            Ok(raw) => {
-              let trimmed = cfg_trim(raw)
-              if trimmed.is_empty() {
-                return Ok(([], full))
-              }
-              let parts = cfg_split_delim(trimmed, delim)
-              let values : Array[A] = []
-              let mut combined_err : ConfigError? = None
-              for i in 0..<parts.length() {
-                let piece = cfg_trim(parts[i])
-                let elem_path = cfg_push_path(full[:], i.to_string())
-                match
-                  (item.run)(
-                    cfg_single_value_provider(piece, elem_path.length()),
-                    elem_path[:],
-                  ) {
-                  Ok((v, _)) => values.push(v)
-                  Err(e) =>
-                    combined_err = match combined_err {
-                      None => Some(e)
-                      Some(prev) => Some(And(prev, e))
-                    }
-                }
-              }
-              match combined_err {
-                Some(err) => Err(err)
-                None => Ok((values, full))
-              }
-            }
-          }
       }
     },
+  }
+}
+
+///|
+fn cfg_missing_as_invalid(err : ConfigError) -> ConfigError {
+  match err {
+    Missing(path, msg) => InvalidData(path, msg)
+    And(l, r) => And(cfg_missing_as_invalid(l), cfg_missing_as_invalid(r))
+    Or(l, r) => Or(cfg_missing_as_invalid(l), cfg_missing_as_invalid(r))
+    InvalidData(_, _) | SourceUnavailable(_) => err
   }
 }
 
@@ -1368,11 +1425,15 @@ pub fn[A] Config::record_of(
             let elem_path = cfg_push_path(full[:], k)
             match (value.run)(provider, elem_path[:]) {
               Ok((v, _)) => out[k] = v
-              Err(e) =>
+              Err(e) => {
+                // The record exists, so an entry without a usable value is
+                // invalid data.
+                let e = cfg_missing_as_invalid(e)
                 combined_err = match combined_err {
                   None => Some(e)
                   Some(prev) => Some(And(prev, e))
                 }
+              }
             }
           }
           match combined_err {
@@ -1482,21 +1543,20 @@ pub fn[A] Config::with_default(
 }
 
 ///|
-/// Try `self`, falling back to `fallback` only when `self` fails with missing data (`Missing`).
-/// `SourceUnavailable` and `InvalidData` errors propagate without consulting `fallback`.
+/// Try `self`, falling back to `fallback` when `self` fails with any error: missing data,
+/// invalid data or an unavailable source (Effect `Config.orElse`; use `with_default` or
+/// `option` to recover from missing data only). When both fail the error is
+/// `Or(self_error, fallback_error)`, which counts as missing exactly when the fallback's
+/// error does.
 pub fn[A] Config::or_else(self : Config[A], fallback : Config[A]) -> Config[A] {
   {
     run: (provider, path) => {
       match (self.run)(provider, path) {
         Ok((v, leaf_path)) => Ok((v, leaf_path))
         Err(e1) =>
-          if cfg_is_missing_only(e1) {
-            match (fallback.run)(provider, path) {
-              Ok((v, leaf_path)) => Ok((v, leaf_path))
-              Err(e2) => Err(Or(e1, e2))
-            }
-          } else {
-            Err(e1)
+          match (fallback.run)(provider, path) {
+            Ok((v, leaf_path)) => Ok((v, leaf_path))
+            Err(e2) => Err(Or(e1, e2))
           }
       }
     },

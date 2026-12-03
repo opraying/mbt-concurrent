@@ -79,6 +79,43 @@ fn ocol_chunk_ops(xs : Array[Int32], k : Int32) -> Json {
 }
 
 ///|
+fn ocol_chunk_ops2(xs : Array[Int32], k : Int32) -> Json {
+  let c = @Data.Chunk::from_view(xs[:])
+  let other = @Data.Chunk::make([k, k + 1, 3, 1][:])
+  let (pass, rest) = c.partition(x => x < k)
+  {
+    "filter": ocol_chunk(c.filter(x => x % 2 == 0)),
+    "filterMapWhile": ocol_chunk(
+      c.filter_map_while(x => if x < k { Some(x * 2) } else { None }),
+    ),
+    "partition": Json::array([ocol_chunk(pass), ocol_chunk(rest)]),
+    "flatMap": ocol_chunk(
+      c.flat_map(x => {
+        if x % 3 == 0 {
+          @Data.Chunk::empty()
+        } else {
+          @Data.Chunk::make([x, -x][:])
+        }
+      }),
+    ),
+    "reduceRight": Json::string(
+      c.reduce_right("", (acc, x) => acc + x.to_string()),
+    ),
+    "findFirst": ocol_opt_int(c.find_first(x => x >= k)),
+    "findLast": ocol_opt_int(c.find_last(x => x >= k)),
+    "tail": ocol_opt_chunk(c.tail()),
+    "zipWith": ocol_chunk(c.zip_with(other, (a, b) => a * 10 + b)),
+    "sortWith": ocol_chunk(c.sort_with(x => -x)),
+    "differenceWith": ocol_chunk(
+      c.difference_with(other, (a, b) => a % 3 == b % 3),
+    ),
+    "prependAll": ocol_chunk(c.prepend_all(other)),
+    "appendAll": ocol_chunk(c.concat(other)),
+    "join": Json::string(c.map(x => x.to_string()).join("-")),
+  }
+}
+
+///|
 fn ocol_sorted(xs : Array[Int32]) -> Array[Int32] {
   let ys = xs.copy()
   ys.sort()
@@ -197,6 +234,10 @@ fn ocol_run(op : String, input : Json) -> Json raise {
   match (op, input) {
     ("chunk", Array([Array(xs), k])) =>
       ocol_chunk_ops(xs.map(ocol_int), ocol_int(k))
+    ("chunk2", Array([Array(xs), k])) =>
+      ocol_chunk_ops2(xs.map(ocol_int), ocol_int(k))
+    ("chunk.makeBy", n) =>
+      ocol_chunk(@Data.Chunk::make_by(ocol_int(n), i => i * i))
     ("chunk.range", Array([a, b])) =>
       ocol_chunk(@Data.Chunk::range(ocol_int(a), ocol_int(b)))
     ("chunk.union", Array([Array(xs), Array(ys)])) =>

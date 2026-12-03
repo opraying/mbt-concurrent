@@ -68,19 +68,16 @@ test "ConfigProvider::or_else falls back on empty string when not preserved" {
 }
 
 ///|
-test "Config::or_else recovers Missing but does not fall back on SourceUnavailable or InvalidData" {
+test "Config::or_else falls back on every error, as Effect Config.orElse does" {
   let src_err_provider = @Config.ConfigProvider::make(_path => {
     Err(@Config.ConfigError::SourceUnavailable("backend down"))
   })
   let cfg_with_fallback = @Config.Config::string("HOST").or_else(
     @Config.Config::succeed("localhost"),
   )
-  assert_eq(
-    cfg_with_fallback.load(src_err_provider),
-    Err(@Config.ConfigError::SourceUnavailable("backend down")),
-  )
+  assert_eq(cfg_with_fallback.load(src_err_provider), Ok("localhost"))
 
-  // InvalidData does not fall back to the secondary config either.
+  // Invalid data falls back too.
   let bad_int_provider = @Config.ConfigProvider::from_env_record({
     "PORT": "not-a-number",
     "BACKUP_PORT": "8080",
@@ -88,16 +85,95 @@ test "Config::or_else recovers Missing but does not fall back on SourceUnavailab
   let port_cfg = @Config.Config::int("PORT").or_else(
     @Config.Config::int("BACKUP_PORT"),
   )
-  assert_true(
-    port_cfg.load(bad_int_provider)
-    is Err(@Config.ConfigError::InvalidData(_, _)),
-  )
+  assert_eq(port_cfg.load(bad_int_provider), Ok(8080))
 
-  // Missing key DOES recover via fallback.
+  // Missing key recovers via fallback.
   let missing_provider = @Config.ConfigProvider::from_env_record({
     "BACKUP_PORT": "8080",
   })
   assert_eq(port_cfg.load(missing_provider), Ok(8080))
+
+  // When both fail, the error keeps both attempts and is absent exactly when
+  // the fallback is: with_default recovers it only then.
+  let only_bad = @Config.ConfigProvider::from_env_record({ "PORT": "x" })
+  assert_true(
+    port_cfg.load(only_bad)
+    is Err(@Config.ConfigError::Or(InvalidData(_, _), Missing(_, _))),
+  )
+  assert_eq(port_cfg.with_default(1).load(only_bad), Ok(1))
+  let both_bad = @Config.ConfigProvider::from_env_record({
+    "PORT": "x",
+    "BACKUP_PORT": "y",
+  })
+  assert_true(
+    port_cfg.with_default(1).load(both_bad)
+    is Err(@Config.ConfigError::Or(InvalidData(_, _), InvalidData(_, _))),
+  )
+}
+
+///|
+test "Config scalars treat a structured node as absent; containers report missing children as invalid" {
+  let p = @Config.ConfigProvider::from_unknown({
+    "obj": { "a": "1" },
+    "arr": ["x"],
+    "sparse": ["1", null],
+  })
+  assert_true(@Config.Config::string("obj").load(p) is Err(Missing(_, _)))
+  assert_eq(@Config.Config::int("arr").with_default(7).load(p), Ok(7))
+  assert_eq(@Config.Config::string("arr").option().load(p), Ok(None))
+  // A record is not an array (absent); an array element that is null is
+  // invalid because the array itself exists.
+  assert_true(@Config.Config::string_array("obj").load(p) is Err(Missing(_, _)))
+  assert_true(
+    @Config.Config::array_of("sparse", @Config.Config::int("")).load(p)
+    is Err(InvalidData(_, _)),
+  )
+  // Env: a gap in the indices is invalid, and a value at the key itself wins
+  // over indexed children.
+  let env = @Config.ConfigProvider::from_env(env={ "K_1": "b" })
+  assert_true(
+    @Config.Config::string_array("K").load(env) is Err(InvalidData(_, _)),
+  )
+  let both = @Config.ConfigProvider::from_env(env={ "K": "x,y", "K_0": "a" })
+  assert_eq(@Config.Config::string_array("K").load(both), Ok(["x", "y"]))
+  // A record entry that is itself a record is invalid for a string value.
+  let rec = @Config.ConfigProvider::from_env(env={ "K_a_b": "1" })
+  assert_true(
+    @Config.Config::record_of("K", @Config.Config::string("")).load(rec)
+    is Err(InvalidData(_, _)),
+  )
+}
+
+///|
+test "Config numeric edge cases follow Effect" {
+  let p = @Config.ConfigProvider::from_unknown({
+    "exp": "1e3",
+    "frac": "10.0",
+    "half": "1.5",
+    "hex": "0x10",
+    "inf": "Infinity",
+    "ninf": "-Infinity",
+    "nan": "NaN",
+    "zero": "0",
+    "max": "65535",
+    "dur": "-Infinity",
+  })
+  assert_eq(@Config.Config::int("exp").load(p), Ok(1000))
+  assert_eq(@Config.Config::int("frac").load(p), Ok(10))
+  assert_true(@Config.Config::int("half").load(p) is Err(InvalidData(_, _)))
+  assert_true(@Config.Config::int("hex").load(p) is Err(InvalidData(_, _)))
+  assert_eq(@Config.Config::int64("exp").load(p), Ok(1000L))
+  assert_eq(@Config.Config::port("exp").load(p), Ok(1000))
+  assert_true(@Config.Config::port("zero").load(p) is Err(InvalidData(_, _)))
+  assert_eq(@Config.Config::port("max").load(p), Ok(65535))
+  assert_eq(@Config.Config::double("inf").load(p), Ok(1.0 / 0.0))
+  assert_eq(@Config.Config::double("ninf").load(p), Ok(-1.0 / 0.0))
+  assert_true(@Config.Config::double("nan").load(p) is Ok(n) && n != n)
+  assert_true(@Config.Config::finite("inf").load(p) is Err(InvalidData(_, _)))
+  assert_true(
+    @Config.Config::duration("dur").load(p) is Ok(d) &&
+    d == @Concurrent.Duration::negative_infinity(),
+  )
 }
 
 ///|

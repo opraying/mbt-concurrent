@@ -164,12 +164,12 @@ pub fn Config::finite(name : String) -> Config[Double] {
 }
 
 ///|
-/// Read a network port at `name`: an integer between 0 and 65535 inclusive (Effect `Config.Port`).
+/// Read a network port at `name`: an integer between 1 and 65535 inclusive (Effect `Config.Port`).
 pub fn Config::port(name : String) -> Config[Int32] {
   cfg_parsed(name, raw => {
     match cfg_parse_int32(raw) {
-      Some(v) if v >= 0 && v <= 65535 => Ok(v)
-      _ => Err("invalid port '\{raw}': expected an integer between 0 and 65535")
+      Some(v) if v >= 1 && v <= 65535 => Ok(v)
+      _ => Err("invalid port '\{raw}': expected an integer between 1 and 65535")
     }
   })
 }

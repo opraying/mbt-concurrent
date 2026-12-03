@@ -127,8 +127,9 @@ pub fn[In, E] Sink::last() -> Sink[In?, In, E] {
 }
 
 ///|
-/// Fold all elements left-to-right starting from `initial`.
-pub fn[Out, In, E] Sink::fold(
+/// Fold every element left-to-right starting from `initial` (the body of
+/// `Sink::reduce` and the `sum` sinks).
+fn[Out, In, E] sink_fold_all(
   initial : Out,
   f : (Out, In) -> Out,
 ) -> Sink[Out, In, E] {
@@ -148,9 +149,9 @@ pub fn[Out, In, E] Sink::fold(
 }
 
 ///|
-/// Fold elements left-to-right while `cont(acc)` returns `true`, stopping
-/// immediately (even mid-chunk) as soon as `cont(acc)` becomes `false`.
-pub fn[Out, In, E] Sink::fold_until(
+/// Fold elements while `cont(acc)` holds, checking it on `initial` first
+/// (the body of `Sink::reduce_while`); the rest of the chunk is leftover.
+fn[Out, In, E] sink_fold_while(
   initial : Out,
   cont : (Out) -> Bool,
   f : (Out, In) -> Out,
@@ -166,6 +167,71 @@ pub fn[Out, In, E] Sink::fold_until(
           for i in 0..<chunk.length() {
             acc = f(acc, chunk[i])
             if !cont(acc) {
+              return @Concurrent.Outcome::Success(
+                (acc, slice_from(chunk, i + 1)),
+              )
+            }
+          }
+        End => return @Concurrent.Outcome::Success((acc, []))
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Fold elements left-to-right from `initial`, stopping (even mid-chunk) as soon
+/// as `cont(acc)` is `false` after an element; the rest of that chunk is
+/// leftover (Effect `Sink.fold`). `cont` is not checked on `initial`, so at
+/// least one element is consumed when there is one; use `reduce_while` to check
+/// the initial state too, or `reduce` to fold everything.
+pub fn[Out, In, E] Sink::fold(
+  initial : Out,
+  cont : (Out) -> Bool,
+  f : (Out, In) -> Out,
+) -> Sink[Out, In, E] {
+  sink_with_leftover((pull, _scope) => {
+    let mut acc = initial
+    for ;; {
+      match pull.next() {
+        Emit(chunk) =>
+          for i in 0..<chunk.length() {
+            acc = f(acc, chunk[i])
+            if !cont(acc) {
+              return @Concurrent.Outcome::Success(
+                (acc, slice_from(chunk, i + 1)),
+              )
+            }
+          }
+        End => return @Concurrent.Outcome::Success((acc, []))
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
+/// Fold at most `max` elements left-to-right from `initial`, stopping early when
+/// upstream ends; the rest of the last chunk is leftover (Effect `Sink.foldUntil`).
+/// A `max` of zero or less consumes nothing and returns `initial`.
+pub fn[Out, In, E] Sink::fold_until(
+  initial : Out,
+  max : Int32,
+  f : (Out, In) -> Out,
+) -> Sink[Out, In, E] {
+  sink_with_leftover((pull, _scope) => {
+    let mut acc = initial
+    if max <= 0 {
+      return @Concurrent.Outcome::Success((acc, []))
+    }
+    let mut consumed = 0
+    for ;; {
+      match pull.next() {
+        Emit(chunk) =>
+          for i in 0..<chunk.length() {
+            acc = f(acc, chunk[i])
+            consumed += 1
+            if consumed >= max {
               return @Concurrent.Outcome::Success(
                 (acc, slice_from(chunk, i + 1)),
               )
@@ -251,31 +317,31 @@ pub fn[In, E] Sink::take(n : Int32) -> Sink[Array[In], In, E] {
 ///|
 /// Sum all `Int32` elements emitted by the stream.
 pub fn[E] Sink::sum_int() -> Sink[Int32, Int32, E] {
-  Sink::fold(0, (acc, x) => acc + x)
+  sink_fold_all(0, (acc, x) => acc + x)
 }
 
 ///|
 /// Sum all `Int64` elements emitted by the stream.
 pub fn[E] Sink::sum_int64() -> Sink[Int64, Int64, E] {
-  Sink::fold(0L, (acc, x) => acc + x)
+  sink_fold_all(0L, (acc, x) => acc + x)
 }
 
 ///|
 /// Sum all `Double` elements emitted by the stream.
 pub fn[E] Sink::sum_double() -> Sink[Double, Double, E] {
-  Sink::fold(0.0, (acc, x) => acc + x)
+  sink_fold_all(0.0, (acc, x) => acc + x)
 }
 
 ///|
 /// Return `true` if every element satisfies `pred`, short-circuiting on the first `false`.
 pub fn[In, E] Sink::every(pred : (In) -> Bool) -> Sink[Bool, In, E] {
-  Sink::fold_until(true, ok => ok, (_acc, x) => pred(x))
+  Sink::fold(true, ok => ok, (_acc, x) => pred(x))
 }
 
 ///|
 /// Return `true` if at least one element satisfies `pred`, short-circuiting on the first `true`.
 pub fn[In, E] Sink::some(pred : (In) -> Bool) -> Sink[Bool, In, E] {
-  Sink::fold_until(false, found => !found, (_acc, x) => pred(x))
+  Sink::fold(false, found => !found, (_acc, x) => pred(x))
 }
 
 ///|
@@ -1136,10 +1202,38 @@ pub fn[In, E] Sink::collect_all_n(n : Int32) -> Sink[Array[In], In, E] {
 }
 
 ///|
+/// Collect the longest prefix of elements satisfying `predicate` (Effect
+/// `Sink.takeWhile`). The first element failing `predicate` is consumed and
+/// dropped; the rest of its chunk is leftover. Use `collect_all_while` to keep
+/// the boundary element as leftover instead.
+pub fn[In, E] Sink::take_while(
+  predicate : (In) -> Bool,
+) -> Sink[Array[In], In, E] {
+  sink_with_leftover((pull, _scope) => {
+    let out : Array[In] = []
+    for ;; {
+      match pull.next() {
+        Emit(chunk) =>
+          for i in 0..<chunk.length() {
+            let x = chunk[i]
+            if !predicate(x) {
+              return @Concurrent.Outcome::Success(
+                (out, slice_from(chunk, i + 1)),
+              )
+            }
+            out.push(x)
+          }
+        End => return @Concurrent.Outcome::Success((out, []))
+        Halt(cause) => return @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+}
+
+///|
 /// Collect elements into an `Array[In]` while `predicate(x)` returns `true`,
 /// stopping immediately upon encountering the first element where `predicate(x)` is `false`,
 /// and preserving that boundary element (plus any remaining chunk elements) as leftovers.
-#alias(take_while)
 pub fn[In, E] Sink::collect_all_while(
   predicate : (In) -> Bool,
 ) -> Sink[Array[In], In, E] {
@@ -1573,7 +1667,7 @@ pub async fn[A, E, Out] Stream::run_fold(
   initial : Out,
   f : (Out, A) -> Out,
 ) -> @Concurrent.Outcome[Out, E] noraise {
-  self.run(Sink::fold(initial, f))
+  self.run(sink_fold_all(initial, f))
 }
 
 ///|

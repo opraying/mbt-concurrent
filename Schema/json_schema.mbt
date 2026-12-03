@@ -248,7 +248,12 @@ fn apply_checks(
           add_json_schema_keyword(obj, "maxLength", count(n))
         }
       Finite => ()
-      Format(f) => add_json_schema_keyword(obj, "format", Json::string(f))
+      Format(f) => {
+        // "uuid:<version>" is an arbitrary-generation hint; JSON Schema only
+        // knows the "uuid" format (Effect isUUID(version) exports "uuid").
+        let f = if f.has_prefix("uuid:") { "uuid" } else { f }
+        add_json_schema_keyword(obj, "format", Json::string(f))
+      }
       Unique =>
         if ast is (AArray(_) | ATuple(_)) {
           add_json_schema_keyword(obj, "uniqueItems", Json::boolean(true))

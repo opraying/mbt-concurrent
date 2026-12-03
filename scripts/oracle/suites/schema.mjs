@@ -54,13 +54,32 @@ export const suite = {
       trim: S.Trim,
       stringFromHex: S.StringFromHex,
       stringFromBase64: S.StringFromBase64,
-      json: S.Json
+      json: S.Json,
+      // wave 4 audit additions
+      lessOrEqual: S.Number.check(S.isLessThanOrEqualTo(5)),
+      greaterOrEqual: S.Number.check(S.isGreaterThanOrEqualTo(2)),
+      uppercased: S.String.check(S.isUppercased()),
+      capitalized: S.String.check(S.isCapitalized()),
+      endsWith: S.String.check(S.isEndingWith("c")),
+      including: S.String.check(S.isIncluding("b")),
+      lengthBetween: S.String.check(S.isBetweenLength(2, 3)),
+      arrayMinLength: S.Array(S.Number).check(S.isMinLength(2)),
+      uuid: S.String.check(S.isUUID()),
+      int32: S.Number.check(S.isInt32()),
+      uint32: S.Number.check(S.isUint32()),
+      fromJsonString: S.fromJsonString(S.Struct({ a: S.Number })),
+      tuple3: S.Tuple([S.String, S.Number, S.Boolean]),
+      arrayNullable: S.Array(S.NullOr(S.String)),
+      recordNullable: S.Record(S.String, S.NullOr(S.Number))
     }
     const inputs = [
       null, true, false, 0, 1, -1, 1.5, 3, 9, 10, 12, 1e21, "", "a", "b", "aa", "ab", "abc", "abcd", " a ", "AbC", "1.5", "12",
       "-3", " 7 ", "abc1", "Infinity", "NaN", "6869", "aGk=", "zz", [], [1], [1, 2], [1, 1], ["a"], [1, "a"], ["a", 1], ["a", 1, 2],
       {}, { a: "x" }, { a: "x", c: [] }, { a: 1 }, { a: "x", b: -1, c: [1, 1.5, "q"] }, { a: "x", b: 2, c: [1, 2], d: true },
-      { k: 1, j: "x" }, { k: 1 }, [{ id: 1, tags: [] }, { id: 1.5, tags: ["a", "b", "c"] }], [{ id: 2 }, "x"]
+      { k: 1, j: "x" }, { k: 1 }, [{ id: 1, tags: [] }, { id: 1.5, tags: ["a", "b", "c"] }], [{ id: 2 }, "x"],
+      "ABC", "Abc", "aBC", "123e4567-e89b-12d3-a456-426614174000", "123E4567-E89B-12D3-A456-42661417400", "{\"a\":1}",
+      "{\"a\":\"x\"}", "{\"a\":1,\"b\":2}", "[1]", "{", 2147483647, 2147483648, 4294967295, 4294967296, -5, 5, 2,
+      [null, "a"], [null, 1], { k: null }, { k: "x" }, ["a", 1, true], ["a", 1, "t"]
     ]
     const out = []
     for (const [name, schema] of Object.entries(schemas)) {

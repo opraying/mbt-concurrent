@@ -532,6 +532,15 @@ pub fn is_uuid(version? : Int32) -> Check[String] {
       None => "a UUID"
     },
     [
+      // The pattern Effect exports (and checks) for isUUID.
+      Pattern(
+        match version {
+          Some(v) =>
+            "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-\{v}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+          None =>
+            "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+        },
+      ),
       Format(
         match version {
           Some(v) => "uuid:\{v}"
@@ -1072,11 +1081,14 @@ pub fn[A : Mod + Eq + Show + Default] is_multiple_of(divisor : A) -> Check[A] {
 }
 
 ///|
-/// Require a `Double` with no fractional part (Effect `isInt`).
+/// Require a safe integer: no fractional part and at most 2^53 - 1 in magnitude, so
+/// every value is exact (Effect `isInt`, `Number.isSafeInteger`).
 pub fn is_int() -> Check[Double] {
-  meta_check(d => is_finite_double(d) && d == d.floor(), "an integer", [
-    Integral,
-  ])
+  meta_check(
+    d => is_finite_double(d) && d == d.floor() && d.abs() <= 9007199254740991.0,
+    "an integer",
+    [Integral],
+  )
 }
 
 ///|
@@ -1086,22 +1098,22 @@ pub fn is_finite() -> Check[Double] {
 }
 
 ///|
-/// Require a `Double` holding a signed 32-bit integer (Effect `isInt32`).
+/// Require a `Double` holding a signed 32-bit integer (Effect `isInt32`): the group of
+/// `is_int` and the range check, each reporting its own issue.
 pub fn is_int32() -> Check[Double] {
-  meta_check(
-    d => d == d.floor() && d >= -2147483648.0 && d <= 2147483647.0,
-    "a 32-bit integer",
-    [Integral, Minimum(-2147483648.0, false), Maximum(2147483647.0, false)],
+  make_filter_group(
+    [is_int(), is_between(minimum=-2147483648.0, maximum=2147483647.0)],
+    expected="a 32-bit integer",
   )
 }
 
 ///|
-/// Require a `Double` holding an unsigned 32-bit integer (Effect `isUint32`).
+/// Require a `Double` holding an unsigned 32-bit integer (Effect `isUint32`): the group
+/// of `is_int` and the range check, each reporting its own issue.
 pub fn is_uint32() -> Check[Double] {
-  meta_check(
-    d => d == d.floor() && d >= 0.0 && d <= 4294967295.0,
-    "a 32-bit unsigned integer",
-    [Integral, Minimum(0.0, false), Maximum(4294967295.0, false)],
+  make_filter_group(
+    [is_int(), is_between(minimum=0.0, maximum=4294967295.0)],
+    expected="a 32-bit unsigned integer",
   )
 }
 

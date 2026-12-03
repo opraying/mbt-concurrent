@@ -97,7 +97,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `SemVer` | `Data.SemVer` `Data.SemVerReleaseType` | 38 | 36 | 0 | 0 | 2 | 0 | 8 | 100% |
 | `SemVerRange` | `Data.SemVerRange` | 18 | 17 | 0 | 0 | 1 | 0 | 0 | 100% |
 | `Semaphore` | `Async.MultiSemaphore` | 13 | 11 | 1 | 0 | 1 | 0 | 1 | 100% |
-| `Sink` | `Stream.Sink` | 74 | 70 | 2 | 0 | 2 | 0 | 15 | 100% |
+| `Sink` | `Stream.Sink` | 74 | 70 | 2 | 0 | 2 | 0 | 16 | 100% |
 | `Stdio` | `Platform.Stdio` | 2 | 2 | 0 | 0 | 0 | 0 | 18 | 100% |
 | `Stream` | `Stream.Stream` | 234 | 206 | 8 | 0 | 20 | 0 | 39 | 100% |
 | `SubscriptionRef` | `State.SubscriptionRef` | 24 | 23 | 0 | 0 | 1 | 0 | 2 | 100% |
@@ -140,7 +140,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `http/HttpClient` | `Http.HttpClient` | 40 | 36 | 1 | 0 | 3 | 0 | 7 | 100% |
 | `http/HttpClientError` | `Http.HttpClientError` | 3 | 2 | 0 | 0 | 1 | 0 | 5 | 100% |
 | `http/HttpClientRequest` | `Http.HttpClientRequest` | 51 | 47 | 0 | 0 | 4 | 0 | 1 | 100% |
-| `http/HttpClientResponse` | `Http.HttpClientResponse` | 13 | 11 | 0 | 0 | 2 | 0 | 5 | 100% |
+| `http/HttpClientResponse` | `Http.HttpClientResponse` | 13 | 11 | 0 | 0 | 2 | 0 | 6 | 100% |
 | `http/HttpEffect` | `Http.HttpEffect` | 11 | 6 | 0 | 0 | 5 | 0 | 0 | 100% |
 | `http/HttpIncomingMessage` | `Http.HttpIncomingMessage` | 5 | 4 | 0 | 0 | 1 | 0 | 0 | 100% |
 | `http/HttpMethod` | `Http.HttpMethod` | 4 | 3 | 0 | 0 | 1 | 0 | 3 | 100% |
@@ -149,7 +149,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `http/HttpRouter` | `Http.HttpRouter` | 20 | 17 | 2 | 0 | 1 | 0 | 17 | 100% |
 | `http/HttpServer` | `Http.HttpServer` `Http.ServerAddress` | 10 | 10 | 0 | 0 | 0 | 0 | 10 | 100% |
 | `http/HttpServerError` | `Http.HttpServerError` | 4 | 3 | 0 | 0 | 1 | 0 | 2 | 100% |
-| `http/HttpServerRequest` | `Http.HttpServerRequest` | 16 | 13 | 0 | 0 | 3 | 0 | 15 | 100% |
+| `http/HttpServerRequest` | `Http.HttpServerRequest` | 16 | 13 | 0 | 0 | 3 | 0 | 17 | 100% |
 | `http/HttpServerRespondable` | `Http.HttpServerRespondable` | 5 | 3 | 0 | 0 | 2 | 0 | 1 | 100% |
 | `http/HttpServerResponse` | `Http.HttpServerResponse` | 38 | 34 | 0 | 0 | 4 | 0 | 1 | 100% |
 | `http/HttpStaticServer` | `Http.HttpStaticServer` | 2 | 2 | 0 | 0 | 0 | 0 | 3 | 100% |
@@ -273,14 +273,14 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `devtools/DevToolsServer` | `DevTools.DevToolsServer` `DevTools.DevToolsServerClient` | 1 | 1 | 0 | 0 | 0 | 0 | 16 | 100% |
 | `sql/Migrator` | `Sql.Migrator` `Sql.*` | 4 | 2 | 0 | 0 | 2 | 0 | 1 | 100% |
 | `sql/MigratorFileSystem` | `Sql.*` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100% |
-| `sql/SqlClient` | `Sql.SqlClient` `Sql.*` | 4 | 1 | 1 | 0 | 2 | 0 | 15 | 100% |
+| `sql/SqlClient` | `Sql.SqlClient` `Sql.*` | 4 | 1 | 1 | 0 | 2 | 0 | 17 | 100% |
 | `sql/SqlConnection` | `Sql.SqlConnection` | 0 | 0 | 0 | 0 | 0 | 0 | 9 | - |
 | `sql/SqlError` | `Sql.SqlError` `Sql.SqlErrorReason` `Sql.*` | 3 | 1 | 0 | 0 | 2 | 0 | 10 | 100% |
 | `sql/SqlModel` | `Sql.*` `Sql.Repository` | 2 | 2 | 0 | 0 | 0 | 0 | 6 | 100% |
 | `sql/SqlResolver` | `Sql.*` | 5 | 4 | 1 | 0 | 0 | 0 | 0 | 100% |
 | `sql/SqlSchema` | `Sql.*` | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 100% |
 | `sql/SqlStream` | `Sql.*` | 1 | 0 | 0 | 0 | 1 | 0 | 0 | - |
-| `sql/Statement` | `Sql.*` `Sql.Statement` `Sql.Fragment` `Sql.Compiler` `Sql.SqlClient` `Sql.SqlConnection` `Sql.DefaultTransforms` | 25 | 20 | 3 | 0 | 2 | 0 | 42 | 100% |
+| `sql/Statement` | `Sql.*` `Sql.Statement` `Sql.Fragment` `Sql.Compiler` `Sql.SqlClient` `Sql.SqlConnection` `Sql.DefaultTransforms` | 25 | 20 | 3 | 0 | 2 | 0 | 44 | 100% |
 | `graphql/GraphQL` | `GraphQL.Operation` `GraphQL.DocumentTemplate` `GraphQL.*` | 6 | 5 | 0 | 0 | 1 | 0 | 7 | 100% |
 | `graphql/GraphQLClient` | `GraphQL.GraphQLClient` `GraphQL.TestHandlers` `GraphQL.*` | 6 | 6 | 0 | 0 | 0 | 0 | 11 | 100% |
 | `graphql/GraphQLClientError` | `GraphQL.GraphQLClientError` `GraphQL.GraphQLClientErrorReason` `GraphQL.*` | 2 | 1 | 0 | 0 | 1 | 0 | 10 | 100% |
@@ -3257,7 +3257,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 **n/a (2):** `isSink`, `fromWritableStream`
 
-**Ours only (15):** `@Stream.Sink::collect_all_n`, `@Stream.Sink::contains`, `@Stream.Sink::drop_while`, `@Stream.Sink::filter_input`, `@Stream.Sink::fold_async`, `@Stream.Sink::fold_weighted`, `@Stream.Sink::mk_string`, `@Stream.Sink::race`, `@Stream.Sink::split_lines`, `@Stream.Sink::sum_double`, `@Stream.Sink::sum_int`, `@Stream.Sink::sum_int64`, `@Stream.Sink::zip`, `@Stream.Sink::zip_concurrent`, `@Stream.Sink::zip_with`
+**Ours only (16):** `@Stream.Sink::collect_all_n`, `@Stream.Sink::collect_all_while`, `@Stream.Sink::contains`, `@Stream.Sink::drop_while`, `@Stream.Sink::filter_input`, `@Stream.Sink::fold_async`, `@Stream.Sink::fold_weighted`, `@Stream.Sink::mk_string`, `@Stream.Sink::race`, `@Stream.Sink::split_lines`, `@Stream.Sink::sum_double`, `@Stream.Sink::sum_int`, `@Stream.Sink::sum_int64`, `@Stream.Sink::zip`, `@Stream.Sink::zip_concurrent`, `@Stream.Sink::zip_with`
 
 <details><summary>Matched (72) with MoonBit signatures</summary>
 
@@ -3282,9 +3282,9 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `never` | `fn[Out, In, E] Sink::never() -> Self[Out, In, E]` |
 | `ignoreLeftover` | `fn[Out, In, E] Sink::ignore_leftover(Self[Out, In, E]) -> Self[Out, In, E]` |
 | `drain` | `fn[In, E] Sink::drain() -> Self[Unit, In, E]` |
-| `fold` | `fn[Out, In, E] Sink::fold(Out, (Out, In) -> Out) -> Self[Out, In, E]` |
+| `fold` | `fn[Out, In, E] Sink::fold(Out, (Out) -> Bool, (Out, In) -> Out) -> Self[Out, In, E]` |
 | `foldArray` | `fn[Out, In, E] Sink::fold_chunks(Out, (Out, ArrayView[In]) -> Out) -> Self[Out, In, E]` |
-| `foldUntil` | `fn[Out, In, E] Sink::fold_until(Out, (Out) -> Bool, (Out, In) -> Out) -> Self[Out, In, E]` |
+| `foldUntil` | `fn[Out, In, E] Sink::fold_until(Out, Int32, (Out, In) -> Out) -> Self[Out, In, E]` |
 | `every` | `fn[In, E] Sink::every((In) -> Bool) -> Self[Bool, In, E]` |
 | `some` | `fn[In, E] Sink::some((In) -> Bool) -> Self[Bool, In, E]` |
 | `map` | `fn[Out, Out2, In, E] Sink::map(Self[Out, In, E], (Out) -> Out2) -> Self[Out2, In, E]` |
@@ -3314,7 +3314,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `sum` | `fn[In : Add + Default, E] Sink::sum() -> Self[In, In, E]` |
 | `count` | `fn[In, E] Sink::count() -> Self[Int32, In, E]` |
 | `collect` | `fn[In, E] Sink::collect_all() -> Self[Array[In], In, E]` |
-| `takeWhile` | `fn[In, E] Sink::collect_all_while((In) -> Bool) -> Self[Array[In], In, E]` |
+| `takeWhile` | `fn[In, E] Sink::take_while((In) -> Bool) -> Self[Array[In], In, E]` |
 | `takeWhileFilter` | `fn[In, Out, E] Sink::take_while_filter((In) -> Out?) -> Self[Array[Out], In, E]` |
 | `takeWhileEffect` | `fn[In, E] Sink::take_while_async(async (In) -> @Concurrent.Outcome[Bool, E]) -> Self[Array[In], In, E]` |
 | `takeWhileFilterEffect` | `fn[In, Out, E] Sink::take_while_filter_async(async (In) -> @Concurrent.Outcome[Out?, E]) -> Self[Array[Out], In, E]` |
@@ -4544,7 +4544,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 **n/a (2):** `fromWeb`, `toWeb`
 
-**Ours only (5):** `@Http.HttpClientResponse::bytes`, `@Http.HttpClientResponse::json`, `@Http.HttpClientResponse::make`, `@Http.HttpClientResponse::text`, `@Http.HttpClientResponse::url_params_body`
+**Ours only (6):** `@Http.HttpClientResponse::bytes`, `@Http.HttpClientResponse::json`, `@Http.HttpClientResponse::make`, `@Http.HttpClientResponse::text`, `@Http.HttpClientResponse::upgrade`, `@Http.HttpClientResponse::url_params_body`
 
 <details><summary>Matched (11) with MoonBit signatures</summary>
 
@@ -4722,7 +4722,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 **n/a (3):** `fromWeb`, `toWebResult`, `toWeb`
 
-**Ours only (15):** `@Http.HttpServerRequest::bytes`, `@Http.HttpServerRequest::cookies`, `@Http.HttpServerRequest::is_websocket_upgrade`, `@Http.HttpServerRequest::json`, `@Http.HttpServerRequest::make`, `@Http.HttpServerRequest::modify`, `@Http.HttpServerRequest::multipart`, `@Http.HttpServerRequest::multipart_persisted`, `@Http.HttpServerRequest::param`, `@Http.HttpServerRequest::path`, `@Http.HttpServerRequest::stream`, `@Http.HttpServerRequest::text`, `@Http.HttpServerRequest::upgrade`, `@Http.HttpServerRequest::url_params`, `@Http.HttpServerRequest::url_params_body`
+**Ours only (17):** `@Http.HttpServerRequest::bytes`, `@Http.HttpServerRequest::cookies`, `@Http.HttpServerRequest::is_websocket_upgrade`, `@Http.HttpServerRequest::json`, `@Http.HttpServerRequest::make`, `@Http.HttpServerRequest::modify`, `@Http.HttpServerRequest::multipart`, `@Http.HttpServerRequest::multipart_persisted`, `@Http.HttpServerRequest::param`, `@Http.HttpServerRequest::path`, `@Http.HttpServerRequest::stream`, `@Http.HttpServerRequest::text`, `@Http.HttpServerRequest::upgrade`, `@Http.HttpServerRequest::upgrade_protocols`, `@Http.HttpServerRequest::upgrade_socket`, `@Http.HttpServerRequest::url_params`, `@Http.HttpServerRequest::url_params_body`
 
 <details><summary>Matched (13) with MoonBit signatures</summary>
 
@@ -6855,7 +6855,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 **n/a (2):** `makeSqliteAcquirers`, `activeTransactionConnection`
 
-**Ours only (15):** `@Sql.SqlClient::after_commit`, `@Sql.SqlClient::batch`, `@Sql.SqlClient::compiler`, `@Sql.SqlClient::dialect`, `@Sql.SqlClient::driver`, `@Sql.SqlClient::in_transaction`, `@Sql.SqlClient::on_dialect`, `@Sql.SqlClient::on_dialect_or_else`, `@Sql.SqlClient::reserve`, `@Sql.SqlClient::span_attributes`, `@Sql.SqlClient::sql`, `@Sql.SqlClient::statement`, `@Sql.SqlClient::unsafe_`, `@Sql.SqlClient::with_transaction_lift`, `@Sql.SqlClient::without_transforms`
+**Ours only (17):** `@Sql.SqlClient::after_commit`, `@Sql.SqlClient::batch`, `@Sql.SqlClient::compiler`, `@Sql.SqlClient::dialect`, `@Sql.SqlClient::driver`, `@Sql.SqlClient::in_transaction`, `@Sql.SqlClient::layer`, `@Sql.SqlClient::on_dialect`, `@Sql.SqlClient::on_dialect_or_else`, `@Sql.SqlClient::reserve`, `@Sql.SqlClient::span_attributes`, `@Sql.SqlClient::sql`, `@Sql.SqlClient::statement`, `@Sql.SqlClient::tag`, `@Sql.SqlClient::unsafe_`, `@Sql.SqlClient::with_transaction_lift`, `@Sql.SqlClient::without_transforms`
 
 <details><summary>Matched (2) with MoonBit signatures</summary>
 
@@ -6933,7 +6933,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 
 **n/a (2):** `isFragment`, `isCustom`
 
-**Ours only (42):** `@Sql.Compiler::compile`, `@Sql.Compiler::dialect`, `@Sql.Compiler::mysql`, `@Sql.Compiler::pg`, `@Sql.Compiler::without_transform`, `@Sql.DefaultTransforms::array`, `@Sql.DefaultTransforms::object`, `@Sql.DefaultTransforms::value`, `@Sql.Fragment::returning`, `@Sql.Fragment::returning_fragment`, `@Sql.SqlClient::after_commit`, `@Sql.SqlClient::batch`, `@Sql.SqlClient::compiler`, `@Sql.SqlClient::dialect`, `@Sql.SqlClient::driver`, `@Sql.SqlClient::in_transaction`, `@Sql.SqlClient::make`, `@Sql.SqlClient::on_dialect`, `@Sql.SqlClient::on_dialect_or_else`, `@Sql.SqlClient::reserve`, `@Sql.SqlClient::span_attributes`, `@Sql.SqlClient::unsafe_`, `@Sql.SqlClient::with_transaction`, `@Sql.SqlClient::with_transaction_lift`, `@Sql.SqlClient::without_transforms`, `@Sql.SqlConnection::execute`, `@Sql.SqlConnection::execute_raw`, `@Sql.SqlConnection::execute_stream`, `@Sql.SqlConnection::execute_unprepared`, `@Sql.SqlConnection::execute_values`, `@Sql.SqlConnection::execute_values_unprepared`, `@Sql.SqlConnection::is_open`, `@Sql.SqlConnection::make`, `@Sql.Statement::compile`, `@Sql.Statement::execute`, `@Sql.Statement::fragment`, `@Sql.Statement::raw`, `@Sql.Statement::stream`, `@Sql.Statement::unprepared`, `@Sql.Statement::values`, `@Sql.Statement::values_unprepared`, `@Sql.Statement::without_transform`
+**Ours only (44):** `@Sql.Compiler::compile`, `@Sql.Compiler::dialect`, `@Sql.Compiler::mysql`, `@Sql.Compiler::pg`, `@Sql.Compiler::without_transform`, `@Sql.DefaultTransforms::array`, `@Sql.DefaultTransforms::object`, `@Sql.DefaultTransforms::value`, `@Sql.Fragment::returning`, `@Sql.Fragment::returning_fragment`, `@Sql.SqlClient::after_commit`, `@Sql.SqlClient::batch`, `@Sql.SqlClient::compiler`, `@Sql.SqlClient::dialect`, `@Sql.SqlClient::driver`, `@Sql.SqlClient::in_transaction`, `@Sql.SqlClient::layer`, `@Sql.SqlClient::make`, `@Sql.SqlClient::on_dialect`, `@Sql.SqlClient::on_dialect_or_else`, `@Sql.SqlClient::reserve`, `@Sql.SqlClient::span_attributes`, `@Sql.SqlClient::tag`, `@Sql.SqlClient::unsafe_`, `@Sql.SqlClient::with_transaction`, `@Sql.SqlClient::with_transaction_lift`, `@Sql.SqlClient::without_transforms`, `@Sql.SqlConnection::execute`, `@Sql.SqlConnection::execute_raw`, `@Sql.SqlConnection::execute_stream`, `@Sql.SqlConnection::execute_unprepared`, `@Sql.SqlConnection::execute_values`, `@Sql.SqlConnection::execute_values_unprepared`, `@Sql.SqlConnection::is_open`, `@Sql.SqlConnection::make`, `@Sql.Statement::compile`, `@Sql.Statement::execute`, `@Sql.Statement::fragment`, `@Sql.Statement::raw`, `@Sql.Statement::stream`, `@Sql.Statement::unprepared`, `@Sql.Statement::values`, `@Sql.Statement::values_unprepared`, `@Sql.Statement::without_transform`
 
 <details><summary>Matched (23) with MoonBit signatures</summary>
 
@@ -7051,7 +7051,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | --- | --- |
 | `makeHttp` | `fn GraphQLProtocol::http(@Http.HttpClient, String, query_method? : QueryMethod, clock? : @Async.AsyncClock) -> Self` |
 | `layerHttp` | `fn[E] GraphQLProtocol::layer(Self) -> @Layer.Layer[E]` |
-| `makeWebSocket` | `fn GraphQLProtocol::websocket_url(String, headers? : ArrayView[(String, String)], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?) -> Self` |
+| `makeWebSocket` | `fn GraphQLProtocol::websocket_url(@async.TaskGroup, String, headers? : ArrayView[(String, String)], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?, idle_timeout_ms? : Int32, reconnect? : @Schedule.StepSchedule[Int64, TransportError], clock? : @Async.AsyncClock) -> Self` |
 | `layerWebSocket` | `fn[E] GraphQLProtocol::layer(Self) -> @Layer.Layer[E]` |
 
 </details>

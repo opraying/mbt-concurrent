@@ -299,7 +299,90 @@ fn ost_op(
         }
       })
     "retry" => stream.retry(@Schedule.StepSchedule::recurs(k("n")))
+    "transduce" => {
+      guard o.get("sink") is Some(sink_spec) else {
+        fail("stream oracle: missing sink")
+      }
+      stream.transduce(ost_sink(sink_spec))
+    }
+    "filterMap" => {
+      let m = kd("mod")
+      let r = kd("rem")
+      stream.filter_map(x => {
+        if ost_mod(ost_num(x), m) == r {
+          Some(Json::number(ost_num(x) * 2.0))
+        } else {
+          None
+        }
+      })
+    }
     _ => fail("stream oracle: unknown op \{t}")
+  }
+}
+
+///|
+fn ost_sink(spec : Json) -> @Stream.Sink[Json, Json, String] raise {
+  guard spec is Object(o) && o.get("t") is Some(String(t)) else {
+    fail("stream oracle: bad sink")
+  }
+  let kd = fn(key : String) raise { ost_int(o.get(key)).to_double() }
+  let num = (d : Double) => Json::number(d)
+  match t {
+    "take" => @Stream.Sink::take(ost_int(o.get("n"))).map(Json::array)
+    "head" => @Stream.Sink::head().map(ost_opt)
+    "last" => @Stream.Sink::last().map(ost_opt)
+    "count" => @Stream.Sink::count().map(n => num(n.to_double()))
+    "sum" => @Stream.Sink::reduce(() => 0.0, (s, x) => s + ost_num(x)).map(num)
+    "collect" => @Stream.Sink::collect_all().map(Json::array)
+    "fold" => {
+      let lim = kd("lim")
+      @Stream.Sink::fold(kd("init"), s => s < lim, (s, x) => s + ost_num(x)).map(
+        num,
+      )
+    }
+    "foldUntil" =>
+      @Stream.Sink::fold_until(kd("init"), ost_int(o.get("max")), (s, x) => {
+        s + ost_num(x)
+      }).map(num)
+    "reduceWhile" => {
+      let init = kd("init")
+      let lim = kd("lim")
+      @Stream.Sink::reduce_while(() => init, s => s < lim, (s, x) => {
+        s + ost_num(x)
+      }).map(num)
+    }
+    "takeWhile" => {
+      let k = kd("k")
+      @Stream.Sink::take_while(x => ost_num(x) < k).map(Json::array)
+    }
+    "takeWhileFilter" => {
+      let k = kd("k")
+      @Stream.Sink::take_while_filter(x => {
+        if ost_num(x) < k {
+          Some(num(ost_num(x) * 10.0))
+        } else {
+          None
+        }
+      }).map(Json::array)
+    }
+    "takeUntil" => {
+      let k = kd("k")
+      @Stream.Sink::take_until(x => ost_num(x) >= k).map(Json::array)
+    }
+    "every" => {
+      let k = kd("k")
+      @Stream.Sink::every(x => ost_num(x) < k).map(Json::boolean)
+    }
+    "some" => {
+      let k = kd("k")
+      @Stream.Sink::some(x => ost_num(x) >= k).map(Json::boolean)
+    }
+    "find" => {
+      let k = kd("k")
+      @Stream.Sink::find(x => ost_num(x) >= k).map(ost_opt)
+    }
+    "drain" => @Stream.Sink::drain().map(_ => Json::null())
+    _ => fail("stream oracle: unknown sink \{t}")
   }
 }
 
@@ -316,6 +399,14 @@ async fn ost_run(input : Json) -> Json {
   // description) and record the second run
   if spec.get("twice") is Some(True) {
     ignore(stream.run_drain())
+  }
+  if spec.get("sink") is Some(sink_spec) {
+    return match stream.run(ost_sink(sink_spec)) {
+      Success(v) => { "sink": v, "error": Json::null() }
+      Failure(e) | FailureWithCleanup(e, _) =>
+        { "sink": Json::null(), "error": Json::string(e) }
+      _ => fail("stream oracle: sink defect or interruption")
+    }
   }
   let values : Array[Json] = []
   let outcome = stream.run_for_each(x => {

@@ -294,7 +294,6 @@ pub fn[Out, In, E] Sink::catch_cause(Self[Out, In, E], (@Concurrent.Cause[E]) ->
 #alias(collect)
 pub fn[In, E] Sink::collect_all() -> Self[Array[In], In, E]
 pub fn[In, E] Sink::collect_all_n(Int32) -> Self[Array[In], In, E]
-#alias(take_while)
 pub fn[In, E] Sink::collect_all_while((In) -> Bool) -> Self[Array[In], In, E]
 pub fn[In : Eq, E] Sink::contains(In) -> Self[Bool, In, E]
 #alias(map_input)
@@ -315,11 +314,11 @@ pub fn[Out, In, E] Sink::filter_input(Self[Out, In, E], (In) -> Bool) -> Self[Ou
 pub fn[In, E] Sink::find((In) -> Bool) -> Self[In?, In, E]
 pub fn[In, E] Sink::find_async(async (In) -> @Concurrent.Outcome[Bool, E]) -> Self[In?, In, E]
 pub fn[Out, Out2, In, E] Sink::flat_map(Self[Out, In, E], (Out) -> Self[Out2, In, E]) -> Self[Out2, In, E]
-pub fn[Out, In, E] Sink::fold(Out, (Out, In) -> Out) -> Self[Out, In, E]
+pub fn[Out, In, E] Sink::fold(Out, (Out) -> Bool, (Out, In) -> Out) -> Self[Out, In, E]
 pub fn[Out, In, E] Sink::fold_async(Out, async (Out, In) -> @Concurrent.Outcome[Out, E]) -> Self[Out, In, E]
 #alias(fold_array)
 pub fn[Out, In, E] Sink::fold_chunks(Out, (Out, ArrayView[In]) -> Out) -> Self[Out, In, E]
-pub fn[Out, In, E] Sink::fold_until(Out, (Out) -> Bool, (Out, In) -> Out) -> Self[Out, In, E]
+pub fn[Out, In, E] Sink::fold_until(Out, Int32, (Out, In) -> Out) -> Self[Out, In, E]
 pub fn[Out, In, E] Sink::fold_weighted(Out, Int64, (In) -> Int64, (Out, In) -> Out) -> Self[Out, In, E]
 pub fn[In, E] Sink::for_each(async (In) -> @Concurrent.Outcome[Unit, E]) -> Self[Unit, In, E]
 #alias(for_each_array)
@@ -376,6 +375,7 @@ pub fn[Out, In, E] Sink::sync(() -> Out) -> Self[Out, In, E]
 pub fn[In, E] Sink::take(Int32) -> Self[Array[In], In, E]
 pub fn[In, E] Sink::take_until((In) -> Bool) -> Self[Array[In], In, E]
 pub fn[In, E] Sink::take_until_async(async (In) -> @Concurrent.Outcome[Bool, E]) -> Self[Array[In], In, E]
+pub fn[In, E] Sink::take_while((In) -> Bool) -> Self[Array[In], In, E]
 pub fn[In, E] Sink::take_while_async(async (In) -> @Concurrent.Outcome[Bool, E]) -> Self[Array[In], In, E]
 pub fn[In, Out, E] Sink::take_while_filter((In) -> Out?) -> Self[Array[Out], In, E]
 #alias(take_while_filter_effect)

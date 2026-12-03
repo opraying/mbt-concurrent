@@ -26,12 +26,16 @@
     "jsonSchema/nonEmptyArray": "Ours is array().check(is_non_empty()) and exports minItems: 1 (what Effect emits for Array.check(isMinLength(1))); Effect's NonEmptyArray is a tuple with a rest element and adds prefixItems (equivalent)",
     "jsonSchema/numberFromString": "Ours exports the encoded string's check format (format: number, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
     "jsonSchema/stringFromHex": "Ours exports the encoded string's check format (format: hex, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
-    "jsonSchema/stringFromBase64": "Ours exports the encoded string's check format (format: base64, also the arbitrary-generation hint); Effect's transformation encodes to a bare String"
+    "jsonSchema/stringFromBase64": "Ours exports the encoded string's check format (format: base64, also the arbitrary-generation hint); Effect's transformation encodes to a bare String",
+    "jsonSchema/int32": "Same constraint: Effect's isInt32 group exports the safe-integer bounds of isInt and the int32 bounds as an allOf; ours exports the int32 bounds directly",
+    "jsonSchema/uint32": "Same constraint: Effect's isUint32 group exports the safe-integer bounds of isInt and the uint32 bounds as an allOf; ours exports the uint32 bounds directly",
+    "jsonSchema/fromJsonString": "Schema::from_json_string exports a plain string; Effect adds contentMediaType application/json and the inner contentSchema (open gap, docs/AUDIT_WAVE4.md)"
   },
   "numeric": {},
   "collections": {
     "tag:union-empty-self": "Effect's Chunk.union returns `that` unchanged (duplicates kept) when `self` is empty; ours always deduplicates",
-    "tag:mst-directed": "Graph::minimum_spanning_forest treats a directed graph's edges as undirected; Effect raises for directed graphs"
+    "tag:mst-directed": "Graph::minimum_spanning_forest treats a directed graph's edges as undirected; Effect raises for directed graphs",
+    "tag:makeby-nonempty": "Chunk::make_by(n) with n < 1 is empty; Effect's makeBy returns a non-empty chunk and treats n < 1 as 1"
   },
   "http": {
     "httpDate.parse/\"Sun,  06 Nov 1994 08:49:37 GMT\"": "Our HTTP-date parser tolerates repeated spaces between fields",
@@ -48,5 +52,14 @@
   },
   "graphql": {
     "tag:async": "execution and introspection are async in MoonBit; the synchronous harness skips them and the async test \"oracle: GraphQL execution and introspection against graphql-js 16\" compares them exactly"
+  },
+  "config": {
+    "tag:trim": "Config's scalar parsers trim surrounding whitespace (\" 7 \" reads as 7); Effect's StringTree codecs reject it",
+    "tag:bool-case": "Config::bool is case-insensitive (TRUE, On); Effect's BooleanLiterals are lowercase only",
+    "tag:bare-number": "Config::duration and Config::byte_size also accept a bare number (milliseconds / bytes); Effect requires a unit",
+    "tag:byte-size-compact": "Config::byte_size accepts a unit without a space (1KB, as @Data.ByteSize::parse does); Effect requires \"1 KB\"",
+    "tag:int32": "Config::int reads an Int32; Effect's Int is any safe integer (use Config::int64)",
+    "tag:split-trim": "Config::string_array / array_of / record_of trim each separated item; Effect keeps the surrounding spaces",
+    "tag:record-strict": "Config::record_of rejects a delimited entry without the key/value separator; Effect silently drops it"
   }
 }

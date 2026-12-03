@@ -13,6 +13,7 @@ export const suite = {
     const G = await load("Graph")
     const O = await load("Option")
     const Ord = await load("Order")
+    const R = await load("Result")
     const r = rng(11)
     const int = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1))
     const out = []
@@ -51,6 +52,40 @@ export const suite = {
         id: `chunk.union/${i}`, op: "chunk.union", tags: [xs.length === 0 && "union-empty-self"], in: [xs, other],
         out: A(C.union(C.fromIterable(xs), C.fromIterable(other)))
       })
+    }
+    // More Chunk operations (wave 4 audit).
+    const chunkOps2 = (xs, k) => {
+      const c = C.fromIterable(xs)
+      const other = C.fromIterable([k, k + 1, 3, 1])
+      return {
+        filter: A(C.filter(c, (x) => x % 2 === 0)),
+        filterMapWhile: A(C.filterMapWhile(c, (x) => (x < k ? R.succeed(x * 2) : R.fail(x)))),
+        // [excluded, satisfying]
+        partition: C.partition(c, (x) => (x < k ? R.succeed(x) : R.fail(x))).map(A),
+        flatMap: A(C.flatMap(c, (x) => C.fromIterable(x % 3 === 0 ? [] : [x, -x]))),
+        reduceRight: C.reduceRight(c, "", (acc, x) => acc + String(x)),
+        findFirst: opt(C.findFirst(c, (x) => x >= k)),
+        findLast: opt(C.findLast(c, (x) => x >= k)),
+        tail: opt(C.tail(c), A),
+        zipWith: A(C.zipWith(c, other, (a, b) => a * 10 + b)),
+        sortWith: A(C.sortWith(c, (x) => -x, Ord.Number)),
+        differenceWith: A(C.differenceWith((a, b) => a % 3 === b % 3)(c, other)),
+        prependAll: A(C.prependAll(c, other)),
+        appendAll: A(C.appendAll(c, other)),
+        join: C.join(C.map(c, String), "-")
+      }
+    }
+    // A separate generator keeps the other cases' inputs unchanged.
+    const r2 = rng(13)
+    const int2 = (lo, hi) => lo + Math.floor(r2() * (hi - lo + 1))
+    for (let i = 0; i < 80; i++) {
+      const xs = Array.from({ length: int2(0, 9) }, () => int2(0, 9))
+      const k = int2(-1, 6)
+      out.push({ id: `chunk2/${i}`, op: "chunk2", in: [xs, k], out: chunkOps2(xs, k) })
+    }
+    for (const n of [0, 1, 4]) {
+      // Effect's makeBy builds a non-empty chunk: a length below 1 counts as 1.
+      out.push({ id: `chunk.makeBy/${n}`, op: "chunk.makeBy", tags: [n < 1 && "makeby-nonempty"], in: n, out: attempt(() => A(C.makeBy(n, (i) => i * i))) })
     }
     for (const [a, b] of [[1, 4], [3, 3], [5, 2], [-2, 1]]) {
       out.push({ id: `chunk.range/${a}/${b}`, op: "chunk.range", in: [a, b], out: A(C.range(a, b)) })

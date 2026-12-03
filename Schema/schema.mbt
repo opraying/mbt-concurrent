@@ -324,8 +324,15 @@ fn[A] Schema::run_checks(
   for c in self.checks {
     let found = (c.run)(a, actual)
     if found.length() > 0 {
-      issues.append(found)
-      if c.aborts || !ctx.all {
+      if ctx.all {
+        issues.append(found)
+      } else {
+        // "first" mode stops at the first issue, also inside a check group
+        // (Effect FilterGroup).
+        issues.push(found[0])
+        break
+      }
+      if c.aborts {
         break
       }
     }

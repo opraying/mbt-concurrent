@@ -60,6 +60,11 @@ priv struct OscItem {
 }
 
 ///|
+priv struct OscA {
+  a : Double
+}
+
+///|
 /// The schema named `name` (the names of schema.mjs).
 fn osc_schema(name : String) -> OscOps raise {
   match name {
@@ -174,6 +179,63 @@ fn osc_schema(name : String) -> OscOps raise {
     "stringFromHex" => osc_ops(@Schema.Schema::string_from_hex())
     "stringFromBase64" => osc_ops(@Schema.Schema::string_from_base64())
     "json" => osc_ops(@Schema.Schema::json())
+    "lessOrEqual" =>
+      osc_ops(
+        @Schema.Schema::number().check(@Schema.is_less_than_or_equal_to(5.0)),
+      )
+    "greaterOrEqual" =>
+      osc_ops(
+        @Schema.Schema::number().check(@Schema.is_greater_than_or_equal_to(2.0)),
+      )
+    "uppercased" =>
+      osc_ops(@Schema.Schema::string().check(@Schema.is_uppercased()))
+    "capitalized" =>
+      osc_ops(@Schema.Schema::string().check(@Schema.is_capitalized()))
+    "endsWith" =>
+      osc_ops(@Schema.Schema::string().check(@Schema.is_ending_with("c")))
+    "including" =>
+      osc_ops(@Schema.Schema::string().check(@Schema.is_including("b")))
+    "lengthBetween" =>
+      osc_ops(@Schema.Schema::string().check(@Schema.is_between_length(2, 3)))
+    "arrayMinLength" =>
+      osc_ops(
+        @Schema.Schema::array(@Schema.Schema::number()).check(
+          @Schema.is_min_length(2),
+        ),
+      )
+    "uuid" => osc_ops(@Schema.Schema::string().check(@Schema.is_uuid()))
+    "int32" => osc_ops(@Schema.Schema::number().check(@Schema.is_int32()))
+    "uint32" => osc_ops(@Schema.Schema::number().check(@Schema.is_uint32()))
+    "fromJsonString" =>
+      osc_ops(
+        @Schema.Schema::from_json_string(
+          @Schema.Schema::struct1(
+            @Schema.Field::required("a", @Schema.Schema::number()),
+            build=a => { a, },
+            deconstruct=s => s.a,
+          ),
+        ),
+      )
+    "tuple3" =>
+      osc_ops(
+        @Schema.Schema::tuple3(
+          @Schema.Schema::string(),
+          @Schema.Schema::number(),
+          @Schema.Schema::bool(),
+        ),
+      )
+    "arrayNullable" =>
+      osc_ops(
+        @Schema.Schema::array(
+          @Schema.Schema::nullable(@Schema.Schema::string()),
+        ),
+      )
+    "recordNullable" =>
+      osc_ops(
+        @Schema.Schema::record(
+          @Schema.Schema::nullable(@Schema.Schema::number()),
+        ),
+      )
     _ => fail("schema oracle: unknown schema \{name}")
   }
 }

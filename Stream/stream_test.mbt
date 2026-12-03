@@ -598,7 +598,7 @@ async test "Sink combinators and Stream runners: collect_all, drain, count, head
 
   // fold_until stops early mid-stream
   let fu : @Concurrent.Outcome[Int32, String] = s.run(
-    @Stream.Sink::fold_until(0, acc => acc < 6, (acc, x) => acc + x),
+    @Stream.Sink::fold(0, acc => acc < 6, (acc, x) => acc + x),
   )
   assert_eq(fu, @Concurrent.Outcome::Success(6))
 

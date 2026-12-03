@@ -44,6 +44,38 @@
   - Behaviour change: `HttpClient::live` sends `Connection: Upgrade` for requests with an `Upgrade` header (it used to drop the request's `Connection` header, or send `keep-alive` with a pool). A `101` answering a request without `Upgrade` now fails with `TransportError` and closes the connection. On js, where `fetch` cannot hand over a connection, upgrade requests fail up front with a `TransportError` saying so.
   - Behaviour change: `@Http.domain_to_ascii` returns `None` for non-ASCII domains longer than 1024 UTF-16 code units, before Punycode runs (the limit `@Net.DomainName` uses). ASCII domains are unaffected.
   - Tests: native loopback tests for a custom protocol (both directions, early bytes, large writes), refusals (426/400/413/HTTP/1.0, invalid headers), pooled reuse and detachment, unexpected 101, scope close, and a WebSocket running over a client upgrade. All-target tests for non-upgradeable responses and requests, and a js test for the up-front refusal.
+- **Core parity audit: Config, Stream/Sink, Schema, Data, Encoding against Effect 4.1.7** (several breaking; table in `docs/AUDIT_WAVE4.md`):
+  - New oracle suite `config` (948 cases): every `Config` constructor and combinator loaded from `ConfigProvider.fromUnknown` / `fromEnv`, compared as value, missing or invalid. The `stream` suite gains sinks run to a result and through `transduce` plus `filterMap` (1,008 cases), `collections` gains 14 more `Chunk` operations, and `schema` gains 15 schemas and 26 inputs (7,105 cases). A new test feeds the CSV and NDJSON fixture documents to the streaming decoders in 1, 2, 3 and 7 character chunks.
+  - Breaking (behaviour): `Config::or_else` falls back on every error, as Effect's `Config.orElse` does (missing data, invalid data and unavailable sources). It used to recover only missing data. When both sides fail the error is `Or(self_error, fallback_error)`, which counts as missing exactly when the fallback's error does. To recover only missing data, use `with_default` or `option`.
+  - Breaking (behaviour): `Config::port` accepts 1 to 65535 (Effect `Config.Port`). Port 0 is now invalid.
+  - Behaviour changes in Config:
+    - A scalar config that finds a JSON object or array reports the key as missing instead of invalid. `ConfigProvider::from_json` / `from_unknown` no longer raise `InvalidData` for a container read as a scalar, so `with_default` and `option` apply.
+    - `array_of` / `string_array` read a value at the key before indexed children (`K=a,b` wins over `K_0`).
+    - Inside an array or record that exists, a missing element (an index gap, an empty or structured entry) is `InvalidData`, not `Missing`.
+    - `Config::int` / `int64` / `port` accept an exactly integral number in exponent or decimal form (`1e3`, `10.0`). Hex is still rejected.
+    - `Config::double` accepts `Infinity`, `-Infinity` and `NaN`.
+    - `Config::duration` reads `-Infinity` as negative infinity (it gave positive infinity).
+  - Breaking (Sink API, names now mean what they mean in Effect):
+    - `Sink::fold(initial, cont, f)` is Effect's `Sink.fold`. It stops as soon as `cont(acc)` is false after an element (the rest of the chunk is leftover) and does not check `cont` on `initial`. The old two-argument `Sink::fold(initial, f)` is `Sink::reduce(() => initial, f)`.
+    - `Sink::fold_until(initial, max, f)` is Effect's `Sink.foldUntil`: it folds at most `max` elements. The old predicate form is the new `Sink::fold`, or `reduce_while` to also check the initial state.
+    - `Sink::take_while(pred)` is a new function with Effect's `Sink.takeWhile` semantics: the first failing element is consumed and dropped. It used to be an alias of `collect_all_while`, which still keeps the boundary element as leftover.
+  - Breaking (behaviour): `Sink::take_while_filter`, `take_while_async` and `take_while_filter_async` consume and drop the first rejected element, as Effect's `takeWhileFilter` / `takeWhileEffect` / `takeWhileFilterEffect` do. They used to keep it as leftover, so `transduce` stopped there.
+  - Breaking (behaviour): `Stream::transduce` follows Effect's `Stream.transduce`:
+    - The run that sees upstream end emits its result. An empty stream emits one result, and a sink that finishes exactly at the end of input is followed by one result for the empty remainder (`[1, 2, 3, 4]` with `take(2)` gives `[[1, 2], [3, 4], []]`).
+    - A typed upstream failure ends the current run like the end of input: its partial result is emitted before the stream fails. Leftovers are dropped.
+    - Sinks now receive whole chunks instead of one element at a time.
+    - A run that consumes nothing while upstream is still open still ends the stream; Effect would emit forever.
+  - Schema:
+    - `is_int` requires a safe integer (|x| ≤ 2^53 − 1, Effect `isInt`), so `1e21` is rejected.
+    - `is_int32` / `is_uint32` are the group of `is_int` and the range check. They report Effect's two messages ("Expected an integer" / "Expected a value between …") instead of one combined message.
+    - In `First` error mode, decoding stops at the first issue of a check group too.
+    - `from_json_string` reports "Expected a valid JSON string, got …" for unparsable input, instead of the parser's message.
+    - `is_uuid` exports Effect's `pattern`.
+    - A versioned `is_uuid(version=n)` exports the JSON Schema format `uuid`; it used to export `uuid:n`, which is not a JSON Schema format.
+  - Allowlisted differences, each with a reason in `scripts/oracle/allowlist.json`:
+    - Config: trimming, case-insensitive booleans, bare-number durations and byte sizes, Int32, trimmed list items, strict record entries.
+    - Chunk: `make_by(0)` is empty.
+    - Schema: equivalent int32/uint32 JSON Schemas, and the missing `contentSchema` of `from_json_string`.
 
 ### Wave 3: GraphQL, Sql and SqlPg, DevTools, our own WebSocket client, follow-ups
 

@@ -329,7 +329,8 @@ async test "deep audit transduce take" {
   )
   assert_eq(s1.run(@Stream.Sink::take(2)), da_ok([1, 2]))
   let e : @Stream.Stream[Int32, String] = @Stream.Stream::empty()
-  assert_eq(e.transduce(@Stream.Sink::take(2)).run_collect(), da_ok([]))
+  // Effect: the run that sees the end of an empty stream still emits.
+  assert_eq(e.transduce(@Stream.Sink::take(2)).run_collect(), da_ok([[]]))
 }
 
 ///|

@@ -564,8 +564,9 @@ pub fn[Out, In, E, E2] Sink::catch_all(
 }
 
 ///|
-/// Collect transformed elements while `filter(x)` returns `Some(out)`, stopping
-/// immediately on the first `None` and preserving that element as leftover.
+/// Collect transformed elements while `filter(x)` returns `Some(out)` (Effect
+/// `Sink.takeWhileFilter`). The first element mapped to `None` is consumed and
+/// dropped; the rest of its chunk is leftover.
 pub fn[In, Out, E] Sink::take_while_filter(
   filter : (In) -> Out?,
 ) -> Sink[Array[Out], In, E] {
@@ -578,7 +579,9 @@ pub fn[In, Out, E] Sink::take_while_filter(
             match filter(chunk[i]) {
               Some(v) => out.push(v)
               None =>
-                return @Concurrent.Outcome::Success((out, slice_from(chunk, i)))
+                return @Concurrent.Outcome::Success(
+                  (out, slice_from(chunk, i + 1)),
+                )
             }
           }
         End => return @Concurrent.Outcome::Success((out, []))
@@ -590,8 +593,9 @@ pub fn[In, Out, E] Sink::take_while_filter(
 
 ///|
 /// Effectfully collect transformed elements while `filter(x)` succeeds with
-/// `Some(out)`, stopping immediately on the first `None` (preserving it as
-/// leftover) or halting on failure.
+/// `Some(out)` (Effect `Sink.takeWhileFilterEffect`). The first element mapped to
+/// `None` is consumed and dropped (the rest of its chunk is leftover); a failure
+/// halts the sink.
 #alias(take_while_filter_effect)
 pub fn[In, Out, E] Sink::take_while_filter_async(
   filter : async (In) -> @Concurrent.Outcome[Out?, E],
@@ -608,7 +612,9 @@ pub fn[In, Out, E] Sink::take_while_filter_async(
               }) {
               Success(Some(v)) => out.push(v)
               Success(None) =>
-                return @Concurrent.Outcome::Success((out, slice_from(chunk, i)))
+                return @Concurrent.Outcome::Success(
+                  (out, slice_from(chunk, i + 1)),
+                )
               other => return @Concurrent.Outcome::from_cause(other.to_cause())
             }
           }

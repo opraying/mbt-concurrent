@@ -2032,8 +2032,16 @@ pub fn[A, E, E2] Stream::refine_or_die(
 }
 
 ///|
-/// Repeatedly feed elements of `self` into `sink` (losslessly preserving leftover
-/// elements across chunks) and emit each `B` produced by `sink` until upstream ends.
+/// Repeatedly run `sink` over the elements of `self`, emitting each result
+/// (Effect `Stream.transduce`). Each run starts with the previous run's leftover
+/// elements. The run that sees upstream end emits its result and the stream
+/// ends after it, so an empty stream emits one result and a sink that finishes
+/// exactly at the end of input is followed by one result for the empty
+/// remainder (`[1, 2, 3, 4]` with `Sink::take(2)` gives `[[1, 2], [3, 4], []]`).
+/// A typed upstream failure ends the current run like the end of input: its
+/// partial result is emitted, then the stream fails. Defects and interruptions
+/// propagate at once. Unlike Effect, a run that consumes no input while
+/// upstream is still open ends the stream instead of emitting forever.
 pub fn[A, B, E] Stream::transduce(
   self : Stream[A, E],
   sink : Sink[B, A, E],
@@ -2041,89 +2049,60 @@ pub fn[A, B, E] Stream::transduce(
   Stream::from_pull((scope, group) => {
     let up = self.to_pull(scope, group)
     let pending : @deque.Deque[A] = @deque.Deque([])
+    // Set once upstream has ended (None) or failed (Some(cause)).
+    let finished : Ref[@Concurrent.Cause[E]?] = { val: None, }
     let up_done : Ref[Bool] = { val: false, }
-    let pending_halt : Ref[@Concurrent.Cause[E]?] = { val: None, }
     let done : Ref[Bool] = { val: false, }
-    let ensure_buffered = async fn() -> PullStep[A, E] noraise {
-      for ;; {
-        if !pending.is_empty() {
-          return Emit([])
-        }
-        match pending_halt.val {
-          Some(c) => {
-            pending_halt.val = None
-            up_done.val = true
-            return Halt(c)
-          }
-          None => ()
-        }
-        if up_done.val {
-          return End
-        }
-        match up.next() {
-          Emit(chunk) =>
-            for x in chunk {
-              pending.push_back(x)
-            }
-          End => {
-            up_done.val = true
-            return End
-          }
-          Halt(cause) => {
-            up_done.val = true
-            return Halt(cause)
-          }
-        }
-      }
-    }
     Pull::new(() => {
       if done.val {
-        return End
-      }
-      match ensure_buffered() {
-        End => {
-          done.val = true
-          return End
-        }
-        Halt(cause) => {
-          if !is_cancelled_pull(cause) {
-            done.val = true
+        return match finished.val {
+          Some(cause) => {
+            finished.val = None
+            Halt(cause)
           }
-          return Halt(cause)
+          None => End
         }
-        Emit(_) => ()
       }
       let pulled_count : Ref[Int32] = { val: 0, }
+      let saw_end : Ref[Bool] = { val: false, }
       let step_pull : Pull[A, E] = Pull::new(() => {
+        if !pending.is_empty() {
+          let chunk : Array[A] = Array(capacity=pending.length())
+          while pending.pop_front() is Some(x) {
+            chunk.push(x)
+          }
+          pulled_count.val = pulled_count.val + chunk.length()
+          return Emit(chunk)
+        }
+        if up_done.val {
+          saw_end.val = true
+          return End
+        }
         for ;; {
-          if pending.pop_front() is Some(x) {
-            pulled_count.val = pulled_count.val + 1
-            return Emit([x])
-          }
-          match pending_halt.val {
-            Some(c) => {
-              pending_halt.val = None
-              up_done.val = true
-              return Halt(c)
-            }
-            None => ()
-          }
-          if up_done.val {
-            return End
-          }
           match up.next() {
             Emit(chunk) =>
-              for x in chunk {
-                pending.push_back(x)
+              if !chunk.is_empty() {
+                pulled_count.val = pulled_count.val + chunk.length()
+                return Emit(chunk)
               }
             End => {
               up_done.val = true
+              saw_end.val = true
               return End
             }
-            Halt(cause) => {
-              up_done.val = true
-              return Halt(cause)
-            }
+            Halt(cause) =>
+              if cause.has_fails() &&
+                !cause.has_dies() &&
+                !cause.has_interrupt() {
+                // A typed failure ends this run like the end of input; it is
+                // raised after the run's result is emitted.
+                up_done.val = true
+                finished.val = Some(cause)
+                saw_end.val = true
+                return End
+              } else {
+                return Halt(cause)
+              }
           }
         }
       })
@@ -2143,14 +2122,22 @@ pub fn[A, B, E] Stream::transduce(
             pending.push_front(leftover[i])
             i = i - 1
           }
-          if pulled_count.val <= leftover.length() {
+          if (saw_end.val && pending.is_empty()) || finished.val is Some(_) {
+            // Effect drops leftovers once upstream has failed.
+            done.val = true
+          } else if pulled_count.val <= leftover.length() {
+            // No progress: running the sink again would never end.
             done.val = true
           }
           Emit([b])
         }
         other => {
-          done.val = true
-          Halt(other.to_cause())
+          let cause = other.to_cause()
+          if !is_cancelled_pull(cause) {
+            done.val = true
+            finished.val = None
+          }
+          Halt(cause)
         }
       }
     })

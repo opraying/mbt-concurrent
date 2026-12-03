@@ -15528,7 +15528,7 @@
     "effect": "fold",
     "status": "same",
     "ours": "@Stream.Sink::fold",
-    "sig": "fn[Out, In, E] Sink::fold(Out, (Out, In) -> Out) -> Self[Out, In, E]"
+    "sig": "fn[Out, In, E] Sink::fold(Out, (Out) -> Bool, (Out, In) -> Out) -> Self[Out, In, E]"
    },
    {
     "effect": "foldArray",
@@ -15540,7 +15540,7 @@
     "effect": "foldUntil",
     "status": "same",
     "ours": "@Stream.Sink::fold_until",
-    "sig": "fn[Out, In, E] Sink::fold_until(Out, (Out) -> Bool, (Out, In) -> Out) -> Self[Out, In, E]"
+    "sig": "fn[Out, In, E] Sink::fold_until(Out, Int32, (Out, In) -> Out) -> Self[Out, In, E]"
    },
    {
     "effect": "every",
@@ -15719,8 +15719,8 @@
    {
     "effect": "takeWhile",
     "status": "same",
-    "ours": "@Stream.Sink::collect_all_while",
-    "sig": "fn[In, E] Sink::collect_all_while((In) -> Bool) -> Self[Array[In], In, E]"
+    "ours": "@Stream.Sink::take_while",
+    "sig": "fn[In, E] Sink::take_while((In) -> Bool) -> Self[Array[In], In, E]"
    },
    {
     "effect": "takeWhileFilter",
@@ -15845,6 +15845,7 @@
   ],
   "oursOnly": [
    "@Stream.Sink::collect_all_n",
+   "@Stream.Sink::collect_all_while",
    "@Stream.Sink::contains",
    "@Stream.Sink::drop_while",
    "@Stream.Sink::filter_input",
@@ -21875,6 +21876,7 @@
    "@Http.HttpClientResponse::json",
    "@Http.HttpClientResponse::make",
    "@Http.HttpClientResponse::text",
+   "@Http.HttpClientResponse::upgrade",
    "@Http.HttpClientResponse::url_params_body"
   ],
   "count": {
@@ -22559,6 +22561,8 @@
    "@Http.HttpServerRequest::stream",
    "@Http.HttpServerRequest::text",
    "@Http.HttpServerRequest::upgrade",
+   "@Http.HttpServerRequest::upgrade_protocols",
+   "@Http.HttpServerRequest::upgrade_socket",
    "@Http.HttpServerRequest::url_params",
    "@Http.HttpServerRequest::url_params_body"
   ],
@@ -31264,12 +31268,14 @@
    "@Sql.SqlClient::dialect",
    "@Sql.SqlClient::driver",
    "@Sql.SqlClient::in_transaction",
+   "@Sql.SqlClient::layer",
    "@Sql.SqlClient::on_dialect",
    "@Sql.SqlClient::on_dialect_or_else",
    "@Sql.SqlClient::reserve",
    "@Sql.SqlClient::span_attributes",
    "@Sql.SqlClient::sql",
    "@Sql.SqlClient::statement",
+   "@Sql.SqlClient::tag",
    "@Sql.SqlClient::unsafe_",
    "@Sql.SqlClient::with_transaction_lift",
    "@Sql.SqlClient::without_transforms"
@@ -31669,11 +31675,13 @@
    "@Sql.SqlClient::dialect",
    "@Sql.SqlClient::driver",
    "@Sql.SqlClient::in_transaction",
+   "@Sql.SqlClient::layer",
    "@Sql.SqlClient::make",
    "@Sql.SqlClient::on_dialect",
    "@Sql.SqlClient::on_dialect_or_else",
    "@Sql.SqlClient::reserve",
    "@Sql.SqlClient::span_attributes",
+   "@Sql.SqlClient::tag",
    "@Sql.SqlClient::unsafe_",
    "@Sql.SqlClient::with_transaction",
    "@Sql.SqlClient::with_transaction_lift",
@@ -31949,7 +31957,7 @@
     "effect": "makeWebSocket",
     "status": "alias",
     "ours": "@GraphQL.GraphQLProtocol::websocket_url",
-    "sig": "fn GraphQLProtocol::websocket_url(String, headers? : ArrayView[(String, String)], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?) -> Self"
+    "sig": "fn GraphQLProtocol::websocket_url(@async.TaskGroup, String, headers? : ArrayView[(String, String)], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?, idle_timeout_ms? : Int32, reconnect? : @Schedule.StepSchedule[Int64, TransportError], clock? : @Async.AsyncClock) -> Self"
    },
    {
     "effect": "layerWebSocket",

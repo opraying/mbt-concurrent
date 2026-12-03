@@ -101,7 +101,7 @@ fn p_concat_bytes(chunks : Array[Bytes]) -> Bytes {
 // ============================================================================
 
 ///|
-async test "effect parity: peel with collect_all_while/take_while preserves first failing element" {
+async test "effect parity: peel with take_while consumes and collect_all_while preserves the first failing element" {
   // Single chunk
   let scope1 = @Async.AsyncScope::new()
   @async.with_task_group(group => {
@@ -109,10 +109,11 @@ async test "effect parity: peel with collect_all_while/take_while preserves firs
       [1, 2, 3, 4, 5][:],
       chunk_size=5,
     )
+    // Effect Sink.takeWhile consumes the first failing element.
     match src.peel(@Stream.Sink::take_while(x => x < 3), scope1, group) {
       Success((peeled, rest)) => {
         assert_eq(peeled, [1, 2])
-        assert_eq(rest.run_collect(), p_ok([3, 4, 5]))
+        assert_eq(rest.run_collect(), p_ok([4, 5]))
       }
       _ => fail("expected peel success")
     }
@@ -159,7 +160,7 @@ async test "effect parity: peel with fold_until and fold_weighted preserves exac
       [1, 2, 3, 4, 5][:],
       chunk_size=5,
     )
-    let sink : @Stream.Sink[Int32, Int32, String] = @Stream.Sink::fold_until(
+    let sink : @Stream.Sink[Int32, Int32, String] = @Stream.Sink::fold(
       0,
       acc => acc < 3,
       (acc, x) => acc + x,
@@ -216,7 +217,7 @@ async test "effect parity: peel propagates upstream errors and finalizes scope" 
       )
       @Stream.Stream::fail("peel-boom").to_pull(s, g)
     })
-    let sink : @Stream.Sink[Array[Int32], Int32, String] = @Stream.Sink::fold_until(
+    let sink : @Stream.Sink[Array[Int32], Int32, String] = @Stream.Sink::fold(
       [],
       _ => true,
       (acc, n) => {
@@ -256,7 +257,7 @@ async test "effect parity: Sink::flat_map preserves first failing element from d
 }
 
 ///|
-async test "effect parity: Sink::flat_map preserves first failing element from collect_all_while and take_while_async" {
+async test "effect parity: Sink::flat_map keeps the failing element after collect_all_while and drops it after take_while_async" {
   let sink1 : @Stream.Sink[(Array[Int32], Array[Int32]), Int32, String] = @Stream.Sink::collect_all_while(x => {
       x < 4
     },
@@ -272,7 +273,7 @@ async test "effect parity: Sink::flat_map preserves first failing element from c
   ).flat_map(prefix => @Stream.Sink::collect_all().map(rest => (prefix, rest)))
   assert_eq(
     @Stream.Stream::from_view([1, 2, 3, 4][:], chunk_size=4).run(sink2),
-    p_ok(([1, 2], [3, 4])),
+    p_ok(([1, 2], [4])),
   )
 }
 
@@ -288,7 +289,7 @@ async test "effect parity: Sink::flat_map preserves leftovers across zero-consum
   )
 
   // Nested predicate sink -> zero-consuming sink -> collect_all
-  let sink2 : @Stream.Sink[Array[Int32], Int32, String] = @Stream.Sink::take_while(x => {
+  let sink2 : @Stream.Sink[Array[Int32], Int32, String] = @Stream.Sink::collect_all_while(x => {
         x < 3
       },
     )
@@ -319,7 +320,7 @@ async test "effect parity: Sink::flat_map with head, fold_until, and empty input
   )
   assert_eq(multi.run(head_and_count), p_ok((Some(1), 8)))
 
-  let fold_then_rest : @Stream.Sink[(Int32, Array[Int32]), Int32, String] = @Stream.Sink::fold_until(
+  let fold_then_rest : @Stream.Sink[(Int32, Array[Int32]), Int32, String] = @Stream.Sink::fold(
     0,
     acc => acc < 6,
     (acc, x) => acc + x,

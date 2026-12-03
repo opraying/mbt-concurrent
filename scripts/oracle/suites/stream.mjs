@@ -18,6 +18,30 @@ export const suite = {
     const Option = await load("Option")
     const Schedule = await load("Schedule")
     const Result = await load("Result")
+    const Sink = await load("Sink")
+    // Sinks map their result to JSON (Option as value or null).
+    const sinkOf = (k) => {
+      const opt = (s) => Sink.map(s, Option.getOrNull)
+      switch (k.t) {
+        case "take": return Sink.take(k.n)
+        case "head": return opt(Sink.head())
+        case "last": return opt(Sink.last())
+        case "count": return Sink.count
+        case "sum": return Sink.sum
+        case "collect": return Sink.collect()
+        case "fold": return Sink.fold(() => k.init, (s) => s < k.lim, (s, x) => Effect.succeed(s + x))
+        case "foldUntil": return Sink.foldUntil(() => k.init, k.max, (s, x) => Effect.succeed(s + x))
+        case "reduceWhile": return Sink.reduceWhile(() => k.init, (s) => s < k.lim, (s, x) => s + x)
+        case "takeWhile": return Sink.takeWhile((x) => x < k.k)
+        case "takeWhileFilter": return Sink.takeWhileFilter((x) => x < k.k ? Result.succeed(x * 10) : Result.fail(x))
+        case "takeUntil": return Sink.takeUntil((x) => x >= k.k)
+        case "every": return Sink.every((x) => x < k.k)
+        case "some": return Sink.some((x) => x >= k.k)
+        case "find": return opt(Sink.find((x) => x >= k.k))
+        case "drain": return Sink.map(Sink.drain, () => null)
+        default: throw new Error("unknown sink " + k.t)
+      }
+    }
     const src = (s) => {
       switch (s.t) {
         case "array": return S.fromIterable(s.xs).pipe(S.rechunk(s.chunk))
@@ -87,6 +111,8 @@ export const suite = {
         case "ignore": return S.ignore(stream)
         case "result": return S.map(S.result(stream), (r) => Result.isSuccess(r) ? r.success : "E:" + r.failure)
         case "retry": return S.retry(stream, Schedule.recurs(o.n))
+        case "transduce": return S.transduce(stream, sinkOf(o.sink))
+        case "filterMap": return S.filterMap(stream, (x) => ((x % o.mod) + o.mod) % o.mod === o.rem ? Result.succeed(x * 2) : Result.fail(x))
         default: throw new Error("unknown op " + o.t)
       }
     }
@@ -94,6 +120,13 @@ export const suite = {
       let s = src(spec.src)
       for (const o of spec.ops) s = op(s, o)
       const values = []
+      if (spec.sink) {
+        const exit = await Effect.runPromiseExit(S.run(s, sinkOf(spec.sink)))
+        if (Exit.isSuccess(exit)) return { sink: exit.value, error: null }
+        const failure = exit.cause.reasons.find(Cause.isFailReason)
+        if (!failure) throw new Error("defect in pipeline " + JSON.stringify(spec))
+        return { sink: null, error: failure.error }
+      }
       // twice: run the same stream value once first (a Stream is a
       // re-runnable description) and record the second run
       if (spec.twice) await Effect.runPromiseExit(S.runDrain(s))
@@ -201,6 +234,31 @@ export const suite = {
     for (const [a, b] of [[[1, 3, 5], [2, 4]], [[], [1]], [[1, 2, 3, 4, 5, 6], [10, 20, 30]]]) {
       await add(`merge|${a}|${b}`, { src: arr(a, 2), ops: [{ t: "merge", other: arr(b, 1) }], sorted: true })
     }
+    // Sinks: run to a single result, and transduce (repeated application with
+    // leftovers carried over). Sinks that may stop without consuming input
+    // are not transduced (that would never end).
+    const sinks = [
+      { t: "take", n: 0 }, { t: "take", n: 2 }, { t: "take", n: 5 }, { t: "take", n: 100 }, { t: "head" }, { t: "last" },
+      { t: "count" }, { t: "sum" }, { t: "collect" }, { t: "fold", init: 0, lim: 6 }, { t: "fold", init: 10, lim: 6 },
+      { t: "foldUntil", init: 0, max: 3 }, { t: "foldUntil", init: 0, max: 0 }, { t: "reduceWhile", init: 0, lim: 6 },
+      { t: "reduceWhile", init: 10, lim: 6 }, { t: "takeWhile", k: 4 }, { t: "takeWhileFilter", k: 4 }, { t: "takeUntil", k: 4 },
+      { t: "every", k: 4 }, { t: "every", k: 100 }, { t: "some", k: 4 }, { t: "some", k: 100 }, { t: "find", k: 4 },
+      { t: "find", k: 100 }, { t: "drain" }
+    ]
+    const progress = (k) => !((k.t === "take" && k.n === 0) || (k.t === "foldUntil" && k.max === 0) || (k.t === "reduceWhile" && k.init >= k.lim))
+    const sinkInputs = [["empty", arr([])], ["ten-c1", arr(base, 1)], ["ten-c3", arr(base, 3)], ["ten-c64", arr(base, 64)], ["dup-c2", arr(dup, 2)]]
+    for (const k of sinks) {
+      for (const [name, input] of sinkInputs) {
+        await add(`sink|${name}|${JSON.stringify(k)}`, { src: input, ops: [], sink: k })
+        if (progress(k)) await add(`transduce|${name}|${JSON.stringify(k)}`, { src: input, ops: [{ t: "transduce", sink: k }] })
+      }
+      await add(`sink|failAfter|${JSON.stringify(k)}`, { src: failing, ops: [], sink: k })
+      if (progress(k)) await add(`transduce|failAfter|${JSON.stringify(k)}`, { src: failing, ops: [{ t: "transduce", sink: k }] })
+    }
+    for (const [name, input] of inputs) {
+      await add(`${name}|filterMap`, { src: input, ops: [{ t: "filterMap", mod: 2, rem: 1 }] })
+    }
+
     // Random scalar pipelines (1-4 element-preserving ops) ending in an
     // optional structural op.
     const r = rng(7)

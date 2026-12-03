@@ -535,11 +535,14 @@ pub fn[A] Schema::from_json_string(inner : Schema[A]) -> Schema[A] {
             text,
             max_nesting_depth=SCHEMA_JSON_MAX_DEPTH,
           ) catch {
-            e =>
+            _ =>
               raise SchemaError(
                 Encoding(
                   actual=Some(j),
-                  issue=InvalidValue(actual=Some(j), message=e.to_string()),
+                  issue=InvalidValue(
+                    actual=Some(j),
+                    message="Expected a valid JSON string, got \{j.stringify()}",
+                  ),
                 ),
               )
           }

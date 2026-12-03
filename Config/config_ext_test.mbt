@@ -293,7 +293,8 @@ test "schema-free primitives validate their domain" {
     preserve_empty_strings=true,
   )
   assert_eq(@Config.Config::port("PORT").load(p), Ok(8080))
-  assert_eq(@Config.Config::port("ZERO").load(p), Ok(0))
+  // Effect Config.Port is 1..65535: port 0 is rejected.
+  assert_true(@Config.Config::port("ZERO").load(p) is Err(InvalidData(_, _)))
   assert_true(@Config.Config::port("BIG").load(p) is Err(InvalidData(_, _)))
   assert_true(@Config.Config::port("NEG").load(p) is Err(InvalidData(_, _)))
   assert_eq(@Config.Config::finite("F").load(p), Ok(1.5))

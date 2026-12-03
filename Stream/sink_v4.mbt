@@ -194,7 +194,7 @@ pub fn[Out, In, E] Sink::ensuring(
 ///|
 /// Sum all incoming elements starting from `Default::default()`.
 pub fn[In : Add + Default, E] Sink::sum() -> Sink[In, In, E] {
-  Sink::fold(Default::default(), (acc, x) => acc + x)
+  sink_fold_all(Default::default(), (acc, x) => acc + x)
 }
 
 ///|
@@ -303,8 +303,9 @@ pub fn[In, E] Sink::take_until_async(
 }
 
 ///|
-/// Collect elements while `pred(x)` succeeds with `true`, stopping on the first
-/// `false` and preserving that failing element (plus remaining chunk elements) as leftovers.
+/// Collect elements while `pred(x)` succeeds with `true` (Effect
+/// `Sink.takeWhileEffect`). The first element for which it is `false` is consumed
+/// and dropped; the rest of its chunk is leftover.
 pub fn[In, E] Sink::take_while_async(
   pred : async (In) -> @Concurrent.Outcome[Bool, E],
 ) -> Sink[Array[In], In, E] {
@@ -318,7 +319,9 @@ pub fn[In, E] Sink::take_while_async(
             match run_guarded("Sink::take_while_async", () => pred(x)) {
               Success(true) => out.push(x)
               Success(false) =>
-                return @Concurrent.Outcome::Success((out, slice_from(chunk, i)))
+                return @Concurrent.Outcome::Success(
+                  (out, slice_from(chunk, i + 1)),
+                )
               other => return @Concurrent.Outcome::from_cause(other.to_cause())
             }
           }
@@ -378,7 +381,7 @@ pub fn[Out, In, E] Sink::reduce(
   initial : () -> Out,
   f : (Out, In) -> Out,
 ) -> Sink[Out, In, E] {
-  Sink::suspend(() => Sink::fold(initial(), f))
+  Sink::suspend(() => sink_fold_all(initial(), f))
 }
 
 ///|
@@ -399,7 +402,7 @@ pub fn[Out, In, E] Sink::reduce_while(
   cont : (Out) -> Bool,
   f : (Out, In) -> Out,
 ) -> Sink[Out, In, E] {
-  Sink::suspend(() => Sink::fold_until(initial(), cont, f))
+  Sink::suspend(() => sink_fold_while(initial(), cont, f))
 }
 
 ///|
