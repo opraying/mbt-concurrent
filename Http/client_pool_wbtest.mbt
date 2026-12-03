@@ -340,3 +340,139 @@ test "live_pool_key separates transport settings" {
     ),
   )
 }
+
+///|
+/// A ConnPool over fake connections whose `now` is a TestClock.
+fn evictor_fixture(
+  options : HttpClientPoolOptions,
+) -> (ConnPool[Int32], @Concurrent.TestClock, Array[Int32]) {
+  let tc = @Concurrent.TestClock::new(start_ms=1000L)
+  let closed : Array[Int32] = []
+  let pool : ConnPool[Int32] = ConnPool::new(options, () => tc.now_ms(), c => {
+    closed.push(c)
+  })
+  (pool, tc, closed)
+}
+
+///|
+/// Yield until `cond` holds (the evictor runs between yields); fails after a
+/// generous bound instead of hanging.
+async fn wait_until(cond : () -> Bool) -> Unit {
+  for _ in 0..<10000 {
+    if cond() {
+      // let the evictor finish parking (registering its clock waiter), then
+      // check that the state it parked in still satisfies `cond`
+      yield_some()
+      if cond() {
+        return
+      }
+    }
+    @async.pause()
+  }
+  fail("condition not reached")
+}
+
+///|
+/// Give the evictor a chance to run (for checks that nothing happens).
+async fn yield_some() -> Unit {
+  for _ in 0..<64 {
+    @async.pause()
+  }
+}
+
+///|
+async test "ConnPool evictor closes idle connections at their deadline without pool calls" {
+  let (pool, tc, closed) = evictor_fixture(
+    HttpClientPoolOptions::new(idle_timeout=@Concurrent.Duration::millis(100L)),
+  )
+  let clock = @Async.AsyncClock::from_test_clock(tc)
+  @async.with_task_group(group => {
+    let fiber : @Async.Fiber[Unit, Unit] = @Async.Fiber::fork_daemon(group, () => {
+      pool.run_evictor(clock)
+      ExitSuccess(())
+    })
+    yield_some()
+    // nothing idle: the evictor waits for a release, not for the clock
+    assert_eq(tc.pending_count(), 0)
+    ignore(pool_take(pool, "a"))
+    let e1 = pool.register("a", 1)
+    pool.release(e1, true)
+    wait_until(() => pool.evictor_target == 1100L && tc.pending_count() == 1)
+    ignore(tc.adjust(99L))
+    yield_some()
+    assert_eq(closed, [])
+    ignore(tc.adjust(1L))
+    wait_until(() => closed.length() == 1)
+    // closed by the background fiber alone: no acquire, release or stats
+    assert_eq(closed, [1])
+    assert_eq(pool.idle_total, 0)
+    // a release with an earlier deadline wakes an evictor sleeping on a later one
+    ignore(pool_take(pool, "a"))
+    let e2 = pool.register("a", 2)
+    pool.release(e2, true)
+    wait_until(() => pool.evictor_target == 1200L && tc.pending_count() == 1)
+    ignore(pool_take(pool, "b"))
+    let e3 = pool.register("b", 3)
+    pool.release(e3, true, idle_timeout_ms=10L)
+    wait_until(() => pool.evictor_target == 1110L && tc.pending_count() == 1)
+    ignore(tc.adjust(10L))
+    wait_until(() => closed.length() == 2)
+    assert_eq(closed, [1, 3])
+    wait_until(() => pool.evictor_target == 1200L && tc.pending_count() == 1)
+    ignore(tc.adjust(90L))
+    wait_until(() => closed.length() == 3)
+    assert_eq(closed, [1, 3, 2])
+    // close ends the evictor
+    pool.close()
+    assert_eq(fiber.join(), ExitSuccess(()))
+    assert_eq(pool.evictor_target, pool_never)
+    assert_eq(tc.pending_count(), 0)
+  })
+}
+
+///|
+async test "ConnPool evictor stops when cancelled and leaves no clock waiter" {
+  let (pool, tc, _closed) = evictor_fixture(HttpClientPoolOptions::new())
+  let clock = @Async.AsyncClock::from_test_clock(tc)
+  @async.with_task_group(group => {
+    let fiber : @Async.Fiber[Unit, Unit] = @Async.Fiber::fork_daemon(group, () => {
+      pool.run_evictor(clock)
+      ExitSuccess(())
+    })
+    ignore(pool_take(pool, "a"))
+    let e1 = pool.register("a", 1)
+    pool.release(e1, true)
+    wait_until(() => tc.pending_count() == 1)
+    ignore(fiber.interrupt())
+    assert_eq(tc.pending_count(), 0)
+    assert_false(pool.closed)
+    // lazy eviction still works without the evictor
+    ignore(tc.adjust(4000L))
+    pool.sweep(tc.now_ms())
+    assert_eq(pool.idle_total, 0)
+  })
+}
+
+///|
+async test "HttpClientPool::scoped binds its evictor to the scope" {
+  @async.with_task_group(group => {
+    let scope = @Async.AsyncScope::new()
+    let pool = HttpClientPool::scoped(scope, group~)
+    guard pool.evictor is Some(fiber) else { fail("expected an evictor") }
+    ignore(scope.close_sequential(Succeeded, 1000))
+    assert_true(pool.is_closed())
+    // the evictor settled before the scope finished closing
+    assert_true(fiber.poll() is Some(_))
+    // without a group there is no evictor; a closed scope gives a closed pool
+    let plain = HttpClientPool::scoped(@Async.AsyncScope::new())
+    assert_true(plain.evictor is None)
+    let late = HttpClientPool::scoped(scope, group~)
+    assert_true(late.is_closed())
+    assert_true(late.evictor is None)
+    // new(group=...) runs an evictor that close ends
+    let owned = HttpClientPool::new(group~)
+    guard owned.evictor is Some(f2) else { fail("expected an evictor") }
+    owned.close()
+    assert_eq(f2.join(), ExitSuccess(()))
+  })
+}

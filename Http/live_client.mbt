@@ -1044,15 +1044,20 @@ fn duration_to_connect_ms(d : @Concurrent.Duration?) -> Int32? {
 /// keep-alive connection pool (`pool`, default
 /// `HttpClientPoolOptions::new()`) that is closed with the layer's scope
 /// (Effect `NodeHttpClient.layerUndici`). `pool=None` opens a connection
-/// per request.
+/// per request. With `group`, idle connections are also evicted in the
+/// background (see `HttpClientPool::scoped`).
 pub fn[E] HttpClient::layer_live(
   headers? : Headers,
   pool~ : HttpClientPoolOptions? = Some(HttpClientPoolOptions::new()),
+  group? : @async.TaskGroup,
 ) -> @Layer.Layer[E] {
   @Layer.Layer::from_context(fn(_input, scope) {
     let client = match pool {
       Some(options) =>
-        HttpClient::live(headers?, pool=HttpClientPool::scoped(scope, options~))
+        HttpClient::live(
+          headers?,
+          pool=HttpClientPool::scoped(scope, options~, group?),
+        )
       None => HttpClient::live(headers?)
     }
     Success(@Layer.Context::make(http_client_tag, client))
