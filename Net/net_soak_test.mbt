@@ -154,7 +154,7 @@ async test "Net/soak: 200 mixed WebSocket clients leave no connection behind" {
                 }
                 let out = @Net.WebSocketConn::with_connect(
                   url,
-                  keepalive_interval?,
+                  options=@Net.WebSocketOptions::new(keepalive_interval~),
                   ws => {
                     guard ws.send_text("m\{i}") is Success(_) else {
                       return Success(false)

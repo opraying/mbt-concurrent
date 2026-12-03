@@ -3,6 +3,7 @@
 
 import {
   "moonbitlang/core/async",
+  "moonbitlang/core/compress/flate",
   "moonbitlang/core/debug",
   "moonbitlang/core/encoding/base64",
   "moonbitlang/core/encoding/utf8",
@@ -17,15 +18,14 @@ import {
 
 #cfg(any(target="native", target="wasm"))
 import {
-  "moonbitlang/core/async/http",
   "moonbitlang/core/async/io",
   "moonbitlang/core/async/os_error",
   "moonbitlang/core/async/socket",
   "moonbitlang/core/async/tls",
-  "moonbitlang/core/async/websocket",
 }
 
 import {
+  "moonbitlang/core/compress/flate",
   "opraying/concurrent/Testing",
 } for "test"
 
@@ -41,6 +41,7 @@ supported_targets = "native+wasm+js"
 options(
   "allow-experimental-packages": [
     "moonbitlang/core/async",
+    "moonbitlang/core/compress/flate",
     "moonbitlang/core/async/http",
     "moonbitlang/core/async/io",
     "moonbitlang/core/async/os_error",

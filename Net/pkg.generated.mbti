@@ -7,6 +7,7 @@ import {
   "moonbitlang/core/debug",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Crypto",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Stream",
 }
@@ -932,14 +933,29 @@ pub(all) enum UrlTarget {
   Inet(InetAddress)
 }
 
+#derive(Eq, @debug.Debug)
+pub struct WebSocketClientHandshake {
+  key : String
+  protocols : Array[String]
+  deflate : WebSocketDeflate?
+}
+pub fn WebSocketClientHandshake::new(String, protocols? : ArrayView[String], deflate? : WebSocketDeflate) -> Self
+pub fn WebSocketClientHandshake::parse_response_head(BytesView) -> (Int32, Array[(String, String)], Int32)? raise SocketError
+pub fn WebSocketClientHandshake::random_key(@Crypto.SecureRandom) -> String?
+pub fn WebSocketClientHandshake::request(Self, WebSocketUrl, headers? : ArrayView[(String, String)]) -> Bytes raise SocketError
+pub fn WebSocketClientHandshake::validate_response(Self, Int32, ArrayView[(String, String)]) -> WebSocketHandshake raise SocketError
+
 pub struct WebSocketConn {
   // private fields
 }
+pub async fn WebSocketConn::accept(Socket, @async.TaskGroup, protocols? : ArrayView[String], check_origin? : (String?) -> Bool, headers? : ArrayView[(String, String)], options? : WebSocketOptions, timeout? : @Concurrent.Duration) -> @Concurrent.Outcome[Self, SocketError] noraise
 pub fn WebSocketConn::close(Self) -> Unit
-pub async fn WebSocketConn::connect(String, headers? : ArrayView[(String, String)], scope? : @Async.AsyncScope, max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Concurrent.Outcome[Self, SocketError] noraise
-pub fn WebSocketConn::from_socket(Socket, @async.TaskGroup, role? : WebSocketRole, options? : WebSocketOptions, protocol? : String) -> Self
+pub async fn WebSocketConn::connect(String, group? : @async.TaskGroup, protocols? : ArrayView[String], headers? : ArrayView[(String, String)], options? : WebSocketOptions, timeout? : @Concurrent.Duration, trust? : TlsTrust, proxy? : String, proxy_username? : String, proxy_password? : String, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise
+pub fn WebSocketConn::extensions(Self) -> String
+pub fn WebSocketConn::from_socket(Socket, @async.TaskGroup, role? : WebSocketRole, options? : WebSocketOptions, protocol? : String, deflate? : WebSocketDeflate) -> Self
+pub async fn WebSocketConn::handshake(Socket, String, group? : @async.TaskGroup, protocols? : ArrayView[String], headers? : ArrayView[(String, String)], options? : WebSocketOptions, timeout? : @Concurrent.Duration) -> @Concurrent.Outcome[Self, SocketError] noraise
 pub fn WebSocketConn::is_closed(Self) -> Bool
-pub fn WebSocketConn::make_channel(String, headers? : ArrayView[(String, String)], max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit]
+pub fn WebSocketConn::make_channel(String, protocols? : ArrayView[String], headers? : ArrayView[(String, String)], options? : WebSocketOptions, timeout? : @Concurrent.Duration, trust? : TlsTrust, proxy? : String, proxy_username? : String, proxy_password? : String) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit]
 pub fn WebSocketConn::pair(capacity? : Int32) -> (Self, Self)
 pub async fn WebSocketConn::ping(Self, payload? : BytesView) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub fn WebSocketConn::protocol(Self) -> String?
@@ -948,8 +964,8 @@ pub async fn WebSocketConn::send_bytes(Self, BytesView) -> @Concurrent.Outcome[U
 pub async fn WebSocketConn::send_close(Self, code? : Int32, reason? : String) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub async fn WebSocketConn::send_text(Self, StringView) -> @Concurrent.Outcome[Unit, SocketError] noraise
 pub fn WebSocketConn::to_socket(Self) -> Socket
-pub async fn[A] WebSocketConn::with_connect(String, async (Self) -> @Concurrent.Outcome[A, SocketError], headers? : ArrayView[(String, String)], max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust, close_timeout? : @Concurrent.Duration, keepalive_interval? : @Concurrent.Duration) -> @Concurrent.Outcome[A, SocketError] noraise
-pub async fn[A] WebSocketConn::with_socket(Socket, async (Self) -> @Concurrent.Outcome[A, SocketError], role? : WebSocketRole, options? : WebSocketOptions) -> @Concurrent.Outcome[A, SocketError] noraise
+pub async fn[A] WebSocketConn::with_connect(String, async (Self) -> @Concurrent.Outcome[A, SocketError], protocols? : ArrayView[String], headers? : ArrayView[(String, String)], options? : WebSocketOptions, timeout? : @Concurrent.Duration, trust? : TlsTrust, proxy? : String, proxy_username? : String, proxy_password? : String) -> @Concurrent.Outcome[A, SocketError] noraise
+pub async fn[A] WebSocketConn::with_socket(Socket, async (Self) -> @Concurrent.Outcome[A, SocketError], role? : WebSocketRole, options? : WebSocketOptions, deflate? : WebSocketDeflate) -> @Concurrent.Outcome[A, SocketError] noraise
 
 pub struct WebSocketDecoder {
   // private fields
@@ -958,8 +974,20 @@ pub fn WebSocketDecoder::buffered(Self) -> Int32
 pub fn WebSocketDecoder::feed(Self, BytesView) -> Unit
 pub fn WebSocketDecoder::is_closed(Self) -> Bool
 pub fn WebSocketDecoder::is_valid_utf8(BytesView) -> Bool
-pub fn WebSocketDecoder::new(role~ : WebSocketRole, max_frame_size? : Int32?, max_message_size? : Int32?) -> Self
+pub fn WebSocketDecoder::new(role~ : WebSocketRole, max_frame_size? : Int32?, max_message_size? : Int32?, permessage_deflate? : WebSocketDeflate) -> Self
 pub fn WebSocketDecoder::next(Self) -> WebSocketEvent? raise WebSocketProtocolError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WebSocketDeflate {
+  server_no_context_takeover : Bool
+  client_no_context_takeover : Bool
+  server_max_window_bits : Int32
+  client_max_window_bits : Int32
+}
+pub fn WebSocketDeflate::accept_response(Self?, String?) -> Result[Self?, String]
+pub fn WebSocketDeflate::negotiate(String) -> Self?
+pub fn WebSocketDeflate::new(server_no_context_takeover? : Bool, client_no_context_takeover? : Bool, server_max_window_bits? : Int32, client_max_window_bits? : Int32) -> Self
+pub fn WebSocketDeflate::to_header(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WebSocketEvent {
@@ -984,11 +1012,12 @@ pub fn WebSocketFrame::new(WebSocketOpcode, BytesView, fin? : Bool) -> Self
 pub(all) struct WebSocketHandshake {
   accept : String
   protocol : String?
+  deflate : WebSocketDeflate?
 }
 pub fn WebSocketHandshake::accept_key(StringView) -> String
 pub fn WebSocketHandshake::response_headers(Self) -> Array[(String, String)]
 pub fn WebSocketHandshake::same_origin(String?, String?) -> Bool
-pub fn WebSocketHandshake::validate(StringView, ArrayView[(String, String)], protocols? : ArrayView[String], check_origin? : (String?) -> Bool) -> Self raise WebSocketHandshakeError
+pub fn WebSocketHandshake::validate(StringView, ArrayView[(String, String)], protocols? : ArrayView[String], check_origin? : (String?) -> Bool, permessage_deflate? : Bool) -> Self raise WebSocketHandshakeError
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WebSocketMessage {
@@ -1018,14 +1047,26 @@ pub struct WebSocketOptions {
   idle_timeout : @Concurrent.Duration?
   close_timeout : @Concurrent.Duration
   clock : @Async.AsyncClock
+  permessage_deflate : Bool
+  random : @Crypto.SecureRandom?
 }
-pub fn WebSocketOptions::new(max_frame_size? : Int32?, max_message_size? : Int32?, keepalive_interval? : @Concurrent.Duration?, idle_timeout? : @Concurrent.Duration?, close_timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> Self
+pub fn WebSocketOptions::new(max_frame_size? : Int32?, max_message_size? : Int32?, keepalive_interval? : @Concurrent.Duration?, idle_timeout? : @Concurrent.Duration?, close_timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock, permessage_deflate? : Bool, random? : @Crypto.SecureRandom) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WebSocketRole {
   Client
   Server
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WebSocketUrl {
+  secure : Bool
+  host : String
+  port : Int32
+  authority : String
+  path : String
+}
+pub fn WebSocketUrl::parse(String) -> Self raise SocketError
 
 // Type aliases
 

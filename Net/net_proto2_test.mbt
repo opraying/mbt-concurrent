@@ -11,7 +11,7 @@ async test "proto2: WebSocketConn::connect with trust validates the URL and limi
     @Net.WebSocketConn::connect(
       "wss://example.test/",
       trust=CustomPemFile("/nonexistent/ca.pem"),
-      max_message_size=Some(-1),
+      options=@Net.WebSocketOptions::new(max_message_size=Some(-1)),
     )
     is Failure(OpenError(_)),
   )
