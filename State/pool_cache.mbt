@@ -220,6 +220,7 @@ pub fn[A, E] AsyncPool::new(
 /// Track whether `group` can still accept detached creation tasks: spawning into a task
 /// group that has terminated aborts the process. A `no_wait` sentinel parks in the group
 /// and flips the flag when the group cancels it on termination.
+/// Upstream issue: docs/UPSTREAM_ISSUES.md#u9.
 fn pool_group_liveness(group : @async.TaskGroup?) -> Ref[Bool] {
   let alive : Ref[Bool] = Ref::new(false)
   if group is Some(g) {

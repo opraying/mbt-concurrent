@@ -1939,6 +1939,7 @@ pub fn RpcServer::make_protocol_socket_server(
             ctg.spawn_bg(no_wait=true, allow_failure=true, async fn() {
               // Closing the socket does not wake a pending read, so an
               // evicted client is disconnected here and its reader cancelled.
+              // Upstream issue: docs/UPSTREAM_ISSUES.md#u1.
               if run_writer(conn) {
                 disconnect()
                 reader.cancel()

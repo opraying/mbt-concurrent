@@ -264,6 +264,8 @@ async fn http_request(
 
 ///|
 /// `403` for a request whose `Origin` header is not in `origins`.
+/// The HTTP handlers are top-level functions rather than closures in
+/// `http_router` to avoid a moonc release-mode crash (docs/UPSTREAM_ISSUES.md#u4).
 fn origin_rejection(
   origins : Array[String],
   req : @Http.HttpServerRequest,
