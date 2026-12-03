@@ -5,6 +5,7 @@
 /// Effect `GraphQLProtocol.ExecutionResult` on the client side). `data` is
 /// `None` when absent (request errors) and `Some(Json::null())` when null.
 /// `status` and `headers` describe the HTTP response a client received.
+#derive(Eq, @debug.Debug)
 pub(all) struct ExecutionResult {
   data : Json?
   errors : Array[GraphQLError]
@@ -391,6 +392,10 @@ pub(all) struct ExecutionOptions {
   /// Maximum number of resolver tasks run at once per selection set
   /// (`None`: unbounded).
   max_concurrency : Int32?
+  /// Report errors raised by resolvers that are not `GraphQLException`s as
+  /// "Unexpected error." instead of their message, so internal details do
+  /// not reach clients.
+  mask_errors : Bool
 }
 
 ///|
@@ -398,8 +403,9 @@ pub(all) struct ExecutionOptions {
 pub fn ExecutionOptions::make(
   hide_suggestions~ : Bool = false,
   max_concurrency? : Int32,
+  mask_errors~ : Bool = false,
 ) -> ExecutionOptions {
-  { hide_suggestions, max_concurrency, }
+  { hide_suggestions, max_concurrency, mask_errors, }
 }
 
 ///|
@@ -412,6 +418,7 @@ priv struct Exec {
   variables : Map[String, Json]
   source : String
   max_concurrency : Int32?
+  mask_errors : Bool
 }
 
 ///|
@@ -446,7 +453,11 @@ fn Exec::locate(
       }
     _ =>
       GraphQLError::make(
-        error_message(err),
+        if self.mask_errors {
+          "Unexpected error."
+        } else {
+          error_message(err)
+        },
         locations=field_nodes.map(f => {
           SourceLocation::of(self.source, f.loc.start)
         }),
@@ -643,7 +654,7 @@ async fn Exec::complete_value(
         inner, nodes, info, path, result, errors,
       )
       if completed is Null {
-        raise Failure(
+        raise gql_error(
           "Cannot return null for non-nullable field \{info.parent_type}.\{info.field_name}.",
         )
       }
@@ -677,7 +688,7 @@ async fn Exec::complete_value(
         Some(Scalar(_) | Enum(_) as t) => {
           let serialized = leaf_serialize(t, result)
           if serialized is Null {
-            raise Failure(
+            raise gql_error(
               "Expected `\{name}.serialize(\{js_inspect(result)})` to return non-nullable value, returned: null",
             )
           }
@@ -869,6 +880,7 @@ fn build_exec(
         variables: coerced,
         source: document.source,
         max_concurrency: options.max_concurrency,
+        mask_errors: options.mask_errors,
       })
   }
 }

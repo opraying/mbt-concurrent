@@ -9,6 +9,7 @@
 import {
   "moonbitlang/core/async",
   "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
@@ -19,7 +20,6 @@ import {
   "opraying/concurrent/Resilience",
   "opraying/concurrent/Schedule",
   "opraying/concurrent/Schema",
-  "opraying/concurrent/State",
   "opraying/concurrent/Stream",
 }
 

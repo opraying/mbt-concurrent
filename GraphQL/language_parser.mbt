@@ -2,7 +2,7 @@
 
 ///|
 /// Lexical token kinds (graphql-js `TokenKind`).
-#derive(Eq, @debug.Debug)
+#derive(Eq)
 priv enum TokenKind {
   SOF
   EOF

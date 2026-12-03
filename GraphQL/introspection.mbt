@@ -571,15 +571,6 @@ fn type_kind_type() -> NamedType {
 }
 
 ///|
-/// Valid directive locations (graphql-js `DirectiveLocation`).
-let directive_locations : Array[String] = [
-  "QUERY", "MUTATION", "SUBSCRIPTION", "FIELD", "FRAGMENT_DEFINITION", "FRAGMENT_SPREAD",
-  "INLINE_FRAGMENT", "VARIABLE_DEFINITION", "SCHEMA", "SCALAR", "OBJECT", "FIELD_DEFINITION",
-  "ARGUMENT_DEFINITION", "INTERFACE", "UNION", "ENUM", "ENUM_VALUE", "INPUT_OBJECT",
-  "INPUT_FIELD_DEFINITION", "DIRECTIVE_DEFINITION",
-]
-
-///|
 /// The introspection types, in graphql-js `introspectionTypes` order.
 pub fn introspection_types() -> Array[NamedType] {
   [
