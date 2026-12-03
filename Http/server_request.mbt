@@ -19,6 +19,9 @@ pub struct HttpServerRequest {
   /// W3C baggage installed by `HttpMiddleware::baggage` (Effect
   /// `HttpTraceContext.CurrentBaggage`).
   priv baggage_val : Map[String, BaggageEntry]
+  /// Pre-response handlers of this request, shared by its copies (Effect
+  /// `RequestState.preResponseHandler`).
+  priv pre_response : Array[PreResponseHandler]
 }
 
 ///|
@@ -56,6 +59,7 @@ pub fn HttpServerRequest::make(
     body: BodyCell::from_body(body),
     upgrader: None,
     baggage_val: Map([]),
+    pre_response: [],
   }
 }
 
@@ -85,7 +89,50 @@ pub fn HttpServerRequest::from_client_request(
     body: BodyCell::from_body(request.body),
     upgrader: None,
     baggage_val: Map([]),
+    pre_response: [],
   }
+}
+
+///|
+/// Register `handler` to transform the response sent for this request,
+/// whichever response that is: the app's, one rendered from its failure, or
+/// one a middleware returned without running the app (Effect
+/// `HttpEffect.appendPreResponseHandler`). Handlers run in registration
+/// order, once, when the live server, `HttpEffect::to_handled` or
+/// `HttpRouter::to_client` sends the response. Copies of the request share
+/// the handlers.
+pub fn HttpServerRequest::append_pre_response_handler(
+  self : HttpServerRequest,
+  handler : PreResponseHandler,
+) -> Unit {
+  self.pre_response.push(handler)
+}
+
+///|
+/// Run and remove the handlers registered with `append_pre_response_handler`
+/// on `response`. The first failing handler stops the chain and its outcome is
+/// returned; the handlers are removed before they run, so a recovery cannot
+/// run them twice. Server adapters call this right before sending.
+pub async fn HttpServerRequest::run_pre_response_handlers(
+  self : HttpServerRequest,
+  response : HttpServerResponse,
+) -> HttpServerOutcome noraise {
+  if self.pre_response.is_empty() {
+    return Success(response)
+  }
+  let handlers = self.pre_response.copy()
+  self.pre_response.clear()
+  let mut current = response
+  for handler in handlers {
+    match
+      guarded("HttpServerRequest::pre_response_handler", () => {
+        handler(self, current)
+      }) {
+      Success(next) => current = next
+      other => return other
+    }
+  }
+  Success(current)
 }
 
 ///|

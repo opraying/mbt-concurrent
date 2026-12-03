@@ -237,11 +237,20 @@ pub fn HttpApiEndpoint::query(
 }
 
 ///|
-/// Set the typed path-parameters schema for this endpoint.
+/// Set the typed path-parameters schema for this endpoint. Aborts when
+/// `schema` is a closed struct that lacks a `:param` of the path, which
+/// would otherwise never be decoded (Effect asserts this when the endpoint is
+/// declared); `prefix` checks again.
 pub fn[Path, Query, Headers, Payload, Success, Err, NewPath] HttpApiEndpoint::set_path(
   self : HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err],
   schema : @Schema.Schema[NewPath],
 ) -> HttpApiEndpoint[NewPath, Query, Headers, Payload, Success, Err] {
+  assert_path_params(
+    self.name,
+    self.http_method,
+    self.path,
+    schema.to_json_schema_document(on_excess_property=Reject),
+  )
   {
     name: self.name,
     http_method: self.http_method,
@@ -653,12 +662,22 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::annotate(
 }
 
 ///|
-/// Prepend a URL path prefix to this endpoint.
+/// Prepend a URL path prefix to this endpoint. Aborts when the prefix adds a
+/// `:param` the endpoint's closed path schema lacks (see `set_path`).
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::prefix(
   self : HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err],
   path_prefix : String,
 ) -> HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err] {
-  { ..self, path: join_api_paths(path_prefix, self.path), }
+  let path = join_api_paths(path_prefix, self.path)
+  if self.has_path {
+    assert_path_params(
+      self.name,
+      self.http_method,
+      path,
+      self.path_schema.to_json_schema_document(on_excess_property=Reject),
+    )
+  }
+  { ..self, path, }
 }
 
 ///|

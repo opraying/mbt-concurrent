@@ -858,12 +858,15 @@ pub struct RpcClient {
   tracer : @Observe.Tracer?
   parent_span : @Observe.Span?
   span_prefix : String
+  /// Extra attributes of every client span (Effect `spanAttributes`).
+  span_attributes : Array[(String, String)]
   disable_tracing : Bool
   priv next_id : Ref[Int64]
 }
 
 ///|
 /// Construct an `RpcClient` over `protocol` (Effect `RpcClient.make`).
+/// `span_attributes` are added to every client span (Effect `spanAttributes`).
 pub fn RpcClient::make(
   protocol : RpcClientProtocol,
   headers~ : @Http.Headers = @Http.Headers::empty(),
@@ -871,6 +874,7 @@ pub fn RpcClient::make(
   tracer? : @Observe.Tracer,
   parent_span? : @Observe.Span,
   span_prefix~ : String = "RpcClient",
+  span_attributes~ : ArrayView[(String, String)] = [],
   disable_tracing~ : Bool = false,
 ) -> RpcClient {
   let mws = match middlewares {
@@ -884,6 +888,7 @@ pub fn RpcClient::make(
     tracer,
     parent_span,
     span_prefix,
+    span_attributes: span_attributes.to_owned(),
     disable_tracing,
     next_id: { val: 1L, },
   }
@@ -901,6 +906,7 @@ pub fn RpcClient::make_no_serialization(
   tracer? : @Observe.Tracer,
   parent_span? : @Observe.Span,
   span_prefix~ : String = "RpcClient",
+  span_attributes~ : ArrayView[(String, String)] = [],
   disable_tracing~ : Bool = false,
 ) -> (RpcClient, (FromServer) -> Unit) {
   let protocol = RpcClientProtocol::make_duplex(on_from_client~, supports_ack~)
@@ -911,6 +917,7 @@ pub fn RpcClient::make_no_serialization(
     tracer?,
     parent_span?,
     span_prefix~,
+    span_attributes~,
     disable_tracing~,
   )
   (client, msg => protocol.write(msg))
@@ -993,6 +1000,7 @@ async fn RpcClient::prepare_envelope(
             ("rpc.system", "effect-rpc"),
             ("rpc.method", tag),
             ("rpc.request_id", id.to_string()),
+            ..self.span_attributes,
           ],
           kind=Client,
         )
@@ -1783,6 +1791,7 @@ pub fn[E] RpcClient::layer(
   headers~ : @Http.Headers = @Http.Headers::empty(),
   tracer? : @Observe.Tracer,
   span_prefix~ : String = "RpcClient",
+  span_attributes~ : ArrayView[(String, String)] = [],
   disable_tracing~ : Bool = false,
 ) -> @Layer.Layer[E] {
   @Layer.Layer::from_context((ctx, scope) => {
@@ -1804,6 +1813,7 @@ pub fn[E] RpcClient::layer(
       middlewares=mws,
       tracer?,
       span_prefix~,
+      span_attributes~,
       disable_tracing~,
     )
     ignore(

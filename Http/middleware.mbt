@@ -920,7 +920,8 @@ fn rate_limit_headers(
 /// `algorithm` (default fixed window) before the app runs.
 ///
 /// Responses carry `RateLimit-Limit`, `RateLimit-Remaining` and
-/// `RateLimit-Reset` (seconds, rounded up). Over quota, the app is skipped
+/// `RateLimit-Reset` (seconds until the fixed window resets, or until a token
+/// bucket is full again, rounded up). Over quota, the app is skipped
 /// and `exceeded_response` (default: an empty 429) is returned with
 /// `Retry-After` and `RateLimit-Reset` set to the wait until the request
 /// would be allowed (for a token bucket, the wait for enough tokens). With an
@@ -929,9 +930,9 @@ fn rate_limit_headers(
 /// the fewest remaining tokens win.
 ///
 /// `key` is the full store key: prefix it per rule (`"login:" + ip`), since
-/// rules sharing a key share a counter. Unlike Effect, which also decorates
-/// responses rendered from errors, a failed app outcome passes through
-/// unchanged.
+/// rules sharing a key share a counter. A failed app outcome passes through;
+/// the response rendered from it gets the headers through a pre-response
+/// handler (`HttpServerRequest::append_pre_response_handler`), as in Effect.
 pub fn[D : @Concurrent.ToDuration] HttpMiddleware::rate_limit(
   store : @Resilience.RateLimiterMemoryStore,
   limit~ : Int32,
@@ -985,7 +986,21 @@ pub fn[D : @Concurrent.ToDuration] HttpMiddleware::rate_limit(
                   false,
                 ),
               )
-            other => other
+            other => {
+              // The response rendered from the failure carries the quota too.
+              request.append_pre_response_handler(fn(_, response) {
+                Success(
+                  rate_limit_headers(
+                    response,
+                    result.limit,
+                    remaining,
+                    result.reset_after,
+                    false,
+                  ),
+                )
+              })
+              other
+            }
           }
         }
       }

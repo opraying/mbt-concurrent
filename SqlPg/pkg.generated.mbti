@@ -10,6 +10,7 @@ import {
   "opraying/concurrent/Crypto",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Net",
+  "opraying/concurrent/Schedule",
   "opraying/concurrent/Sql",
   "opraying/concurrent/State",
   "opraying/concurrent/Stream",
@@ -127,6 +128,13 @@ pub fn preferred_format(Int32) -> Int32
 pub fn saslprep(String) -> String
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror PgLayerError {
+  Config(@Config.ConfigError)
+  Sql(@Sql.SqlError)
+}
+pub fn PgLayerError::message(Self) -> String
+pub impl Show for PgLayerError
 
 // Types and methods
 #derive(Eq, @debug.Debug)
@@ -206,15 +214,16 @@ pub fn PgClient::copy_to(Self, String) -> @Stream.Stream[Bytes, @Sql.SqlError]
 pub fn PgClient::copy_to_rows(Self, String) -> @Stream.Stream[Array[String?], @Sql.SqlError]
 pub fn PgClient::in_transaction(Self) -> Bool
 pub fn PgClient::json(Self, @json.Json) -> @Sql.Fragment
-pub fn PgClient::layer(PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> @Layer.Layer[@Sql.SqlError]
-pub fn PgClient::layer_config(@Config.Config[PgConfig], config_provider? : @Config.ConfigProvider, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> @Layer.Layer[@Sql.SqlError]
-pub fn PgClient::layer_from(async (@Async.AsyncScope) -> @Concurrent.Outcome[Self, @Sql.SqlError]) -> @Layer.Layer[@Sql.SqlError]
-pub fn PgClient::listen(Self, String) -> @Stream.Stream[String, @Sql.SqlError]
-pub fn PgClient::make(PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> Self
+pub fn PgClient::layer(PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool, on_acquire? : async (@Async.AsyncScope) -> Unit noraise, connect_retry? : @Schedule.StepSchedule[Int64, @Sql.SqlError]) -> @Layer.Layer[@Sql.SqlError]
+pub fn PgClient::layer_config(@Config.Config[PgConfig], config_provider? : @Config.ConfigProvider, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool, on_acquire? : async (@Async.AsyncScope) -> Unit noraise, connect_retry? : @Schedule.StepSchedule[Int64, @Sql.SqlError]) -> @Layer.Layer[PgLayerError]
+pub fn[E] PgClient::layer_from(async (@Async.AsyncScope) -> @Concurrent.Outcome[Self, E]) -> @Layer.Layer[E]
+pub fn PgClient::listen(Self, String) -> @Stream.Stream[Notification, @Sql.SqlError]
+pub fn PgClient::make(PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool, on_acquire? : async (@Async.AsyncScope) -> Unit noraise, connect_retry? : @Schedule.StepSchedule[Int64, @Sql.SqlError]) -> Self
+pub async fn PgClient::make_client(@Async.AsyncScope, PgConfig, acquire_for_stream? : Bool, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool, on_acquire? : async (@Async.AsyncScope) -> Unit noraise) -> @Concurrent.Outcome[Self, @Sql.SqlError] noraise
 pub async fn PgClient::notify(Self, String, String) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise
 pub async fn PgClient::query_text_values(Self, String, params? : ArrayView[@Sql.SqlValue]) -> @Concurrent.Outcome[PgTextResult, @Sql.SqlError] noraise
 pub async fn PgClient::reserve(Self, @Async.AsyncScope) -> @Concurrent.Outcome[PgConnection, @Sql.SqlError] noraise
-pub async fn PgClient::scoped(@Async.AsyncScope, PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> @Concurrent.Outcome[Self, @Sql.SqlError] noraise
+pub async fn PgClient::scoped(@Async.AsyncScope, PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool, on_acquire? : async (@Async.AsyncScope) -> Unit noraise, connect_retry? : @Schedule.StepSchedule[Int64, @Sql.SqlError]) -> @Concurrent.Outcome[Self, @Sql.SqlError] noraise
 pub fn PgClient::sql(Self) -> @Sql.SqlClient
 pub fn PgClient::stats(Self) -> @State.PoolStats
 pub fn PgClient::tag() -> @Layer.ServiceTag[Self]
@@ -317,6 +326,8 @@ pub(all) enum SslMode {
 }
 
 // Type aliases
+pub type PgAcquireHook = async (@Async.AsyncScope) -> Unit noraise
+
 pub type PgTransport = async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise
 
 // Traits

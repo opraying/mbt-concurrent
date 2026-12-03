@@ -134,8 +134,8 @@ async test "HttpMiddleware::rate_limit sets quota headers and rejects over quota
   }
   assert_eq(calls.val, 2)
   assert_eq(statuses, [
-    // the memory store's fixed window refills per token, as in Effect
-    (200, Some("2"), Some("1"), Some("30"), None),
+    // the fixed window opens on the first request and resets after 60 s
+    (200, Some("2"), Some("1"), Some("60"), None),
     (200, Some("2"), Some("0"), Some("60"), None),
     (429, Some("2"), Some("0"), Some("60"), Some("60")),
   ])
@@ -201,4 +201,124 @@ test "HttpClient::retry_after_at_most compares the requested delay with max" {
     description="reset",
   )
   assert_true(predicate(transport, 0, meta))
+}
+
+///|
+async test "HttpMiddleware::rate_limit decorates a response rendered from a failure" {
+  let clock = @Concurrent.Clock::fake(start_ms=0L)
+  let store = @Resilience.RateLimiter::make_memory_store(clock~)
+  let router = @Http.HttpRouter::empty()
+    .get("/boom", _ => {
+      Failure(@Http.HttpServerError::RouteNotFound(method_=Get, url="/boom"))
+    })
+    .use_middleware(
+      @Http.HttpMiddleware::rate_limit(
+        store,
+        limit=2,
+        window=@Concurrent.Duration::seconds(60L),
+        key=_ => "boom",
+      ),
+    )
+  let client = router.to_client()
+  guard client.get("http://localhost/boom") is Success(first) else {
+    fail("first")
+  }
+  clock.advance_ms(10_000L)
+  guard client.get("http://localhost/boom") is Success(second) else {
+    fail("second")
+  }
+  assert_eq(
+    (
+      first.status,
+      first.headers.get("ratelimit-remaining"),
+      first.headers.get("ratelimit-reset"),
+    ),
+    (404, Some("1"), Some("60")),
+  )
+  assert_eq(
+    (
+      second.status,
+      second.headers.get("ratelimit-remaining"),
+      second.headers.get("ratelimit-reset"),
+    ),
+    (404, Some("0"), Some("50")),
+  )
+}
+
+///|
+async test "pre-response handlers run once on middleware and failure responses" {
+  let calls = Ref(0)
+  let short_circuit = @Http.HttpMiddleware::make(_app => {
+    fn(request) {
+      request.append_pre_response_handler(fn(_, response) {
+        calls.val += 1
+        Success(response.set_header("x-pre", "yes"))
+      })
+      Success(@Http.HttpServerResponse::text("from middleware", status=418))
+    }
+  })
+  let app = short_circuit.apply(_ => {
+    Success(@Http.HttpServerResponse::text("app"))
+  })
+  let request = @Http.HttpServerRequest::make(Get, "/")
+  let sent : Ref[@Http.HttpServerResponse?] = Ref(None)
+  let out = @Http.HttpEffect::to_handled(app, request, (_, response) => {
+    sent.val = Some(response)
+    Success(response)
+  })
+  guard out is Success(_) else { fail("to_handled") }
+  guard sent.val is Some(response) else { fail("not sent") }
+  assert_eq(
+    (response.status, response.headers.get("x-pre")),
+    (418, Some("yes")),
+  )
+  // the handlers were consumed: running them again is a no-op
+  guard request.run_pre_response_handlers(response) is Success(_) else {
+    fail("rerun")
+  }
+  assert_eq(calls.val, 1)
+}
+
+///|
+test "HttpClientRequest::url_template survives a base URL and drops on a rewrite" {
+  let request = @Http.HttpClientRequest::make(
+    Get,
+    "http://api.test/v1/users/7?x=1",
+  ).with_url_template("/users/:id", path="/users/7")
+  assert_eq(request.url_template(), Some("/users/:id"))
+  let rewritten = request.modify(url="http://api.test/v1/users/7/extra")
+  assert_eq(rewritten.url_template(), None)
+  assert_eq(request.without_url_template().url_template(), None)
+}
+
+///|
+async test "HttpClient::with_tracer_propagation names the span after the url template" {
+  let tracer = @Observe.Tracer::new()
+  let base = @Http.HttpClient::make((req, _scope) => {
+    Success(@Http.HttpClientResponse::make(req, 200))
+  })
+  let client = base.with_tracer_propagation(tracer)
+  ignore(
+    client.execute(
+      @Http.HttpClientRequest::make(Get, "http://api.test/users/7").with_url_template(
+        "/users/:id",
+        path="/users/7",
+      ),
+    ),
+  )
+  ignore(client.get("http://api.test/plain"))
+  let named = base.with_tracer_propagation(tracer, span_name=(r, _) => {
+    "custom \{r.http_method}"
+  })
+  ignore(named.get("http://api.test/plain"))
+  let spans = tracer.completed_spans()
+  assert_eq(spans.map(s => s.name), ["GET /users/:id", "GET", "custom GET"])
+  let template_of = (i : Int32) => {
+    spans[i].attributes
+    .iter()
+    .find_first(a => a.0 == "url.template")
+    .map(a => a.1)
+  }
+  assert_eq(template_of(0), Some("/users/:id"))
+  assert_eq(template_of(1), None)
 }

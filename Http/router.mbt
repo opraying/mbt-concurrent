@@ -606,18 +606,23 @@ pub fn HttpRouter::to_client(self : HttpRouter) -> HttpClient {
           ),
         )
     }
-    match run_app(app, server_req) {
-      Success(response) => Success(response.to_client_response(request))
-      Failure(err) | FailureWithCleanup(err, _) =>
-        Success(err.to_response().to_client_response(request))
-      Defect(_) =>
-        Success(
-          HttpServerResponse::empty(status=500).to_client_response(request),
-        )
-      Interrupted(reason) => Interrupted(reason)
+    let response = match run_app(app, server_req) {
+      Success(response) => response
+      Failure(err) | FailureWithCleanup(err, _) => err.to_response()
+      Defect(_) => HttpServerResponse::empty(status=500)
+      Interrupted(reason) => return Interrupted(reason)
       InterruptedWithCleanup(reason, cleanup) =>
-        InterruptedWithCleanup(reason, cleanup)
+        return InterruptedWithCleanup(reason, cleanup)
     }
+    let response = match server_req.run_pre_response_handlers(response) {
+      Success(resp) => resp
+      Failure(err) | FailureWithCleanup(err, _) => err.to_response()
+      Defect(_) => HttpServerResponse::empty(status=500)
+      Interrupted(reason) => return Interrupted(reason)
+      InterruptedWithCleanup(reason, cleanup) =>
+        return InterruptedWithCleanup(reason, cleanup)
+    }
+    Success(response.to_client_response(request))
   })
 }
 

@@ -458,3 +458,60 @@ async fn[A, E] guarded_async(
       @Concurrent.Outcome::Interrupted(UserRequested("\{location} cancelled"))
   }
 }
+
+///|
+/// The property names of a closed object schema (no index signatures), or
+/// `None` when the schema is not one (Effect's internal `getParamNames`).
+fn closed_object_property_names(
+  doc : @Schema.JsonSchemaDocument,
+) -> Map[String, Bool]? {
+  let schema = match doc.schema {
+    Object(obj) if obj.get("$ref") is Some(String(target)) => {
+      let name = match target.rev_find("/") {
+        Some(i) => target[i + 1:].to_owned()
+        None => return None
+      }
+      match doc.definitions.get(name) {
+        Some(def) => def
+        None => return None
+      }
+    }
+    other => other
+  }
+  guard schema is Object(obj) && obj.get("properties") is Some(Object(props)) else {
+    return None
+  }
+  // Index signatures (records) show up as a schema for extra properties.
+  if obj.get("patternProperties") is Some(_) ||
+    obj.get("additionalProperties") is Some(Object(_)) {
+    return None
+  }
+  let names : Map[String, Bool] = Map([])
+  for name, _ in props {
+    names[name] = true
+  }
+  Some(names)
+}
+
+///|
+/// Abort when the closed path schema `doc` of endpoint `name` lacks a
+/// `:param` of `path` (Effect's internal `assertPathParams`, run when an
+/// endpoint is declared or prefixed).
+fn assert_path_params(
+  name : String,
+  http_method : @Http.HttpMethod,
+  path : String,
+  doc : @Schema.JsonSchemaDocument,
+) -> Unit {
+  guard path.contains(":") else { return }
+  guard closed_object_property_names(doc) is Some(declared) else { return }
+  let missing = extract_path_param_names(path).filter(p => !declared.contains(p))
+  if missing.is_empty() {
+    return
+  }
+  let label = if missing.length() == 1 { "parameter" } else { "parameters" }
+  let names = missing.map(p => "\":\{p}\"").join(", ")
+  abort(
+    "HttpApiEndpoint \"\{name}\" (\{http_method} \{path}): missing path \{label} \{names} in params schema",
+  )
+}

@@ -373,7 +373,7 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::build_request
     headers=req_headers,
     url_params=url_params_val,
     body~,
-  )
+  ).with_url_template(normalize_api_path(resolved_path), path=concrete_path)
   for mw in mws {
     req = mw.apply_client(req)
   }
@@ -957,7 +957,7 @@ pub async fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::call_wi
     headers=req_headers,
     url_params=url_params_val,
     body~,
-  )
+  ).with_url_template(normalize_api_path(resolved_path), path=concrete_path)
   for mw in mws {
     req = mw.apply_client(req)
   }

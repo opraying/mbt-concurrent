@@ -107,7 +107,10 @@ fn McpServer::select_http_session(
     None => None
     Some(sid) =>
       match self.http_sessions.get(sid) {
-        Some(s) => Some(s)
+        Some(s) => {
+          s.last_used = self.touch()
+          Some(s)
+        }
         None =>
           raise HttpReject(
             404,
@@ -188,7 +191,12 @@ async fn http_request(
   }
   session.flush_backlog(out)
   let key = id_key(id)
+  session.active += 1
   let task = tg.spawn(allow_failure=true, async fn() {
+    defer {
+      session.active -= 1
+      session.last_used = session.server.touch()
+    }
     defer ignore(q.try_put(None) catch { _ => false })
     let resp = session.process_request(id, method_name, params, out)
     session.inflight.remove(key)
@@ -344,6 +352,13 @@ fn McpServer::http_delete(
 /// Requests with an `Origin` header not in `allowed_origins` get `403`.
 /// Handlers run in `tg`, so SSE responses outlive the route handler.
 /// `session_id_generator` defaults to `random_uuid_v4`.
+///
+/// `max_sessions` limits the HTTP sessions kept in memory (Effect
+/// `maxSessions`, default `Some(10_000)`; `None` keeps every session). At
+/// capacity, `initialize` closes the least recently used idle sessions to
+/// make room, and requests with an evicted id get `404`. Sessions with a
+/// running request are not evicted, so the count can exceed the limit until
+/// they become idle. Aborts when the limit is not positive.
 pub fn McpServer::http_router(
   self : McpServer,
   tg : @async.TaskGroup,
@@ -351,7 +366,11 @@ pub fn McpServer::http_router(
   allowed_origins? : ArrayView[String],
   allow_session_termination~ : Bool = false,
   session_id_generator? : () -> String,
+  max_sessions~ : Int32? = Some(10_000),
 ) -> @Http.HttpRouter {
+  if max_sessions is Some(n) && n <= 0 {
+    abort("McpServer::http_router: max_sessions must be positive, got \{n}")
+  }
   let origins = match allowed_origins {
     Some(o) => o.to_owned()
     None => []
@@ -390,7 +409,7 @@ pub fn McpServer::http_router(
       Success(t) => t
       _ => ""
     }
-    Success(self.http_post(tg, req.headers, text, new_session_id))
+    Success(self.http_post(tg, req.headers, text, new_session_id, max_sessions))
   }
   @Http.HttpRouter::empty()
   .post(path, post)
@@ -412,6 +431,7 @@ async fn McpServer::http_post(
   headers : @Http.Headers,
   text : String,
   new_session_id : () -> String,
+  max_sessions : Int32?,
 ) -> @Http.HttpServerResponse {
   let parsed = Some(@json.parse(text)) catch { _ => None }
   guard parsed is Some(input) else {
@@ -502,6 +522,9 @@ async fn McpServer::http_post(
   }
   match msg {
     Request(id~, method_name~, params~) if is_initialize => {
+      if max_sessions is Some(max) {
+        self.evict_http_sessions(max)
+      }
       let s = self.open_session(Some(new_session_id()), _ => ())
       let resp = s.process_request(id, method_name, params, _ => ())
       if resp is ErrorResponse(..) {

@@ -136,6 +136,31 @@ fn ws_tokens(value : String) -> Array[String] {
 }
 
 ///|
+/// Whether the comma-separated header `name` contains `token` (given in
+/// lower case; compared ASCII case-insensitively). Shared by the server's
+/// request validation and the client's response validation.
+fn ws_has_token(
+  headers : ArrayView[(String, String)],
+  name : String,
+  token : String,
+) -> Bool {
+  match ws_header(headers, name) {
+    Some(v) => ws_tokens(v).iter().any(t => t.to_lower() == token)
+    None => false
+  }
+}
+
+///|
+/// Whether `name`/`value` may be written as a header field: a non-empty
+/// RFC 9110 token name and a value without CR, LF or NUL. Shared by the
+/// client request builder and the server's 101 response headers.
+fn ws_header_field_valid(name : String, value : String) -> Bool {
+  !name.is_empty() &&
+  name.iter().all(ws_is_tchar) &&
+  !value.iter().any(c => c == '\r' || c == '\n' || c == '\u{0}')
+}
+
+///|
 /// Validate a client's opening handshake (RFC 6455 section 4.2.1) from the
 /// request `method` and `headers` (any case; repeated fields are joined).
 ///
@@ -169,20 +194,14 @@ pub fn WebSocketHandshake::validate(
       headers=[("Allow", "GET")],
     )
   }
-  let has_token = (name : String, token : String) => {
-    match ws_header(headers, name) {
-      Some(v) => ws_tokens(v).iter().any(t => t.to_lower() == token)
-      None => false
-    }
-  }
-  if !has_token("upgrade", "websocket") {
+  if !ws_has_token(headers, "upgrade", "websocket") {
     raise WebSocketHandshakeError(
       status=400,
       reason="missing 'websocket' token in the Upgrade header",
       headers=[],
     )
   }
-  if !has_token("connection", "upgrade") {
+  if !ws_has_token(headers, "connection", "upgrade") {
     raise WebSocketHandshakeError(
       status=400,
       reason="missing 'upgrade' token in the Connection header",
@@ -464,10 +483,10 @@ pub fn WebSocketClientHandshake::request(
   let extra : Array[(String, String)] = []
   for pair in headers {
     let (name, value) = pair
-    if name.is_empty() || !name.iter().all(ws_is_tchar) {
+    if !ws_header_field_valid(name, "") {
       raise OpenError("invalid header name \{repr(name)}")
     }
-    if value.iter().any(c => c == '\r' || c == '\n' || c == '\u{0}') {
+    if !ws_header_field_valid(name, value) {
       raise OpenError("invalid value for header \{name}")
     }
     if ws_reserved_request_header(name) {
@@ -600,16 +619,10 @@ pub fn WebSocketClientHandshake::validate_response(
       "server answered \{status} instead of 101 Switching Protocols",
     )
   }
-  let has_token = (name : String, token : String) => {
-    match ws_header(headers, name) {
-      Some(v) => ws_tokens(v).iter().any(t => t.to_lower() == token)
-      None => false
-    }
-  }
-  if !has_token("upgrade", "websocket") {
+  if !ws_has_token(headers, "upgrade", "websocket") {
     raise UpgradeError("handshake response lacks Upgrade: websocket")
   }
-  if !has_token("connection", "upgrade") {
+  if !ws_has_token(headers, "connection", "upgrade") {
     raise UpgradeError("handshake response lacks Connection: Upgrade")
   }
   let expected = WebSocketHandshake::accept_key(self.key)

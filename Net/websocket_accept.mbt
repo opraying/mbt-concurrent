@@ -55,9 +55,7 @@ async fn ws_accept_handshake(
   options : WebSocketOptions,
 ) -> @Concurrent.Outcome[WebSocketConn, SocketError] noraise {
   for pair in headers {
-    if pair.0.is_empty() ||
-      !pair.0.iter().all(ws_is_tchar) ||
-      pair.1.iter().any(c => c == '\r' || c == '\n' || c == '\u{0}') {
+    if !ws_header_field_valid(pair.0, pair.1) {
       socket.close()
       return Failure(OpenError("invalid response header \{repr(pair.0)}"))
     }

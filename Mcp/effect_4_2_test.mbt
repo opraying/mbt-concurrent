@@ -87,3 +87,43 @@ async test "a string success schema returns the raw text without structured cont
     client.close()
   })
 }
+
+///|
+async test "McpServer::http_router max_sessions evicts the least recently used idle session" {
+  @async.with_task_group(tg => {
+    let server = wire_server()
+    let next = Ref(0)
+    let client = server
+      .http_router(tg, max_sessions=Some(2), session_id_generator=() => {
+        next.val += 1
+        "s\{next.val}"
+      })
+      .to_client()
+    let headers = [
+      ("content-type", "application/json"),
+      ("accept", "application/json, text/event-stream"),
+    ]
+    let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"wire\",\"version\":\"1\"}}}"
+    let ping = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}"
+    let status_of = (body : String, sid : String?) => {
+      let h = headers.copy()
+      if sid is Some(_) {
+        h.push(("mcp-session-id", "$SID"))
+        h.push(("mcp-protocol-version", "2025-11-25"))
+      }
+      match client.execute(http_step_request("POST", h, Some(body), sid)) {
+        Success(resp) => resp.status
+        _ => -1
+      }
+    }
+    assert_eq(status_of(init, None), 200) // s1
+    assert_eq(status_of(init, None), 200) // s2
+    // s1 is used again, so s2 is now the least recently used session
+    assert_eq(status_of(ping, Some("s1")), 200)
+    assert_eq(status_of(init, None), 200) // s3 evicts s2
+    assert_eq(server.session_count(), 2)
+    assert_eq(status_of(ping, Some("s2")), 404)
+    assert_eq(status_of(ping, Some("s1")), 200)
+    assert_eq(status_of(ping, Some("s3")), 200)
+  })
+}

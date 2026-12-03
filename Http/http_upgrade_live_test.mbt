@@ -322,3 +322,152 @@ async test "Http/upgrade live: a WebSocket runs over a client upgrade" {
     })
   })
 }
+
+///|
+/// Wait (bounded) until `ready` holds; the server records its side of a
+/// test from the handler, which may still run when the client is done.
+async fn up_wait_until(ready : () -> Bool) -> Unit {
+  for _ in 0..<1000 {
+    if ready() {
+      return
+    }
+    @async.sleep(5)
+  }
+  fail("timed out waiting for the server side")
+}
+
+///|
+async test "Http/upgrade live: upgrade_channel switches other protocols to a raw byte channel" {
+  let received : Map[String, String] = Map([])
+  fn route(
+    name : String,
+    input : @Stream.Channel[
+      Bytes,
+      Unit,
+      @Http.HttpServerError,
+      Unit,
+      Unit,
+      Unit,
+    ],
+  ) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[
+    @Http.HttpServerResponse,
+    @Http.HttpServerError,
+  ] {
+    async fn(req) {
+      let channel = match req.upgrade_channel() {
+        Success(c) => c
+        Failure(e) => return Failure(e)
+        _ => return Success(@Http.HttpServerResponse::empty(status=500))
+      }
+      let out = input.pipe_to(channel).run_collect()
+      received[name] = match out {
+        Success((chunks, _)) =>
+          chunks.fold(init="", (acc, b) => acc + @utf8.decode_lossy(b))
+        _ => "failed"
+      }
+      Success(@Http.HttpServerResponse::empty())
+    }
+  }
+  let router = @Http.HttpRouter::empty()
+    .get(
+      "/send",
+      route("send", @Stream.Channel::from_array([b"hello", b" raw"][:])),
+    )
+    .get("/recv", route("recv", @Stream.Channel::never()))
+  ws_live(router, async fn(port) {
+    // a non-WebSocket protocol, with bytes pipelined behind the head; the
+    // written chunks arrive as raw bytes (no WebSocket framing), and the end
+    // of the channel's input closes the connection
+    let (sock, head, rest) = up_raw(
+      port, "GET /send HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: raw/1\r\nConnection: Upgrade\r\n\r\nearly",
+    )
+    defer sock.close()
+    assert_true(
+      head.has_prefix("HTTP/1.1 101 Switching Protocols\r\n"),
+      msg=head,
+    )
+    let lower = head.to_lower()
+    assert_true(lower.contains("upgrade: raw/1\r\n"), msg=head)
+    assert_true(lower.contains("connection: upgrade\r\n"), msg=head)
+    let got = @utf8.decode_lossy(rest) + up_read_n(sock, 9 - rest.length())
+    assert_eq(got, "hello raw")
+    assert_true(sock.read() is Success(None))
+    // the server's reads end with the connection: the channel completes
+    up_wait_until(() => received.contains("send"))
+    // bytes from the client flow out of the channel until it closes
+    let (sock2, head2, _) = up_raw(
+      port, "GET /recv HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: raw/1\r\nConnection: Upgrade\r\n\r\nearly ",
+    )
+    assert_true(head2.has_prefix("HTTP/1.1 101 "), msg=head2)
+    ignore(ws_ok(sock2.write_string("from client")))
+    sock2.close()
+    up_wait_until(() => received.contains("recv"))
+  })
+  assert_eq(received.get("send"), Some("early"))
+  assert_eq(received.get("recv"), Some("early from client"))
+}
+
+///|
+async test "Http/upgrade live: upgrade_socket is refused with 503 while the server shuts down" {
+  let entered : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let go : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+  let refused : Ref[String?] = { val: None, }
+  let router = @Http.HttpRouter::empty()
+    .get("/plain", _req => Success(@Http.HttpServerResponse::text("plain")))
+    .get("/late", async fn(req) {
+      ignore(entered.succeed(()))
+      ignore(go.wait())
+      refused.val = Some(
+        match req.upgrade_socket(protocol="echo/1") {
+          Failure(RequestParseError(description~, ..)) => description
+          other => "unexpected \{other.map(_ => ())}"
+        },
+      )
+      Success(@Http.HttpServerResponse::text("not sent"))
+    })
+  let server = ws_ok(@Http.HttpServer::live())
+  let port = server.address().port
+  let scope = @Async.AsyncScope::new()
+  @async.with_task_group(tg => {
+    tg.spawn_bg(() => ignore(server.serve_router(router, scope)))
+    // an idle keep-alive connection: the drain closes it, which tells the
+    // client that shutdown has started
+    let (idle, idle_head, _) = up_raw(
+      port, "GET /plain HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n",
+    )
+    defer idle.close()
+    assert_true(idle_head.has_prefix("HTTP/1.1 200 "), msg=idle_head)
+    let late = ws_ok(@Net.Socket::connect("127.0.0.1", port))
+    defer late.close()
+    ignore(
+      ws_ok(
+        late.write(
+          @utf8.encode(
+            "GET /late HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: echo/1\r\nConnection: Upgrade\r\n\r\n",
+          ),
+        ),
+      ),
+    )
+    ignore(entered.wait())
+    server.close()
+    // drain the idle connection's body bytes ("plain") until the server
+    // closes it
+    @async.with_timeout(10000, () => {
+      while idle.read() is Success(Some(_)) {
+
+      }
+    })
+    ignore(go.succeed(()))
+    let (head, _) = ws_read_head(late)
+    assert_true(head.has_prefix("HTTP/1.1 503 "), msg=head)
+    // the refusal closes the connection
+    @async.with_timeout(10000, () => {
+      while late.read() is Success(Some(_)) {
+
+      }
+    })
+    up_wait_until(() => refused.val is Some(_))
+    ignore(scope.close_sequential(Succeeded, 5000))
+  })
+  assert_eq(refused.val, Some("server is shutting down"))
+}

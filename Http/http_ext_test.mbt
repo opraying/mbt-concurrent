@@ -595,6 +595,24 @@ async test "Http/HttpClient Resilience circuit breaker and rate limiter" {
   assert_eq(expect_ok(rl_client.get("https://api.test/1")).status, 200)
   assert_eq(expect_ok(rl_client.get("https://api.test/2")).status, 200)
   match rl_client.get("https://api.test/3") {
+    Failure(@Http.HttpClientError::RateLimiterError(error~, ..)) =>
+      assert_eq(error.limit, 2)
+    _ => fail("expected RateLimiterError")
+  }
+  // fails_with=HttpClientError reports a TransportError (Effect failsWith)
+  let transport_client = @Http.HttpClient::make((req, _scope) => {
+    Success(@Http.HttpClientResponse::make(req, 200))
+  }).with_rate_limiter(
+    @Resilience.RateLimiter::fixed_window(
+      limit=1,
+      window=@Concurrent.Duration::seconds(10L),
+      clock~,
+    ),
+    on_exceeded=Fail,
+    fails_with=HttpClientError,
+  )
+  assert_eq(expect_ok(transport_client.get("https://api.test/1")).status, 200)
+  match transport_client.get("https://api.test/2") {
     Failure(@Http.HttpClientError::TransportError(description~, ..)) =>
       assert_true(description.contains("rate limit exceeded"))
     _ => fail("expected rate limit exceeded TransportError")

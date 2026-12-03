@@ -80,3 +80,81 @@ async test "HttpApiMiddleware::layer_client_security encodes a fresh credential 
   assert_eq(hook.apply(request).headers.get("x-api-key"), Some("key-1"))
   assert_eq(hook.apply(request).headers.get("x-api-key"), Some("key-2"))
 }
+
+///|
+fn w5_user_path() -> @Schema.Schema[String] {
+  @Schema.Schema::struct1(
+    @Schema.Field::required("id", @Schema.Schema::string()),
+    build=id => id,
+    deconstruct=id => id,
+  )
+}
+
+///|
+test "panic HttpApiEndpoint::set_path aborts on a path parameter the schema lacks" {
+  ignore(
+    @HttpApi.HttpApiEndpoint::get("getUser", "/users/:id/posts/:post").set_path(
+      w5_user_path(),
+    ),
+  )
+}
+
+///|
+test "panic HttpApiEndpoint::prefix aborts on a prefix parameter the schema lacks" {
+  ignore(
+    @HttpApi.HttpApiEndpoint::get("getUser", "/users/:id")
+    .set_path(w5_user_path())
+    .prefix("/tenants/:tenant"),
+  )
+}
+
+///|
+test "HttpApiEndpoint path checks accept declared, open and non-struct params" {
+  // every parameter declared
+  ignore(
+    @HttpApi.HttpApiEndpoint::get("getUser", "/v1/users/:id")
+    .set_path(w5_user_path())
+    .prefix("/api"),
+  )
+  // a schema that is not a closed struct is not checked (as in Effect)
+  ignore(
+    @HttpApi.HttpApiEndpoint::get("raw", "/raw/:a/:b").set_path(
+      @Schema.Schema::string(),
+    ),
+  )
+}
+
+///|
+async test "HttpApiClient requests carry the endpoint url template" {
+  let endpoint = @HttpApi.HttpApiEndpoint::get("getUser", "/users/:id")
+    .set_path(w5_user_path())
+    .add_success(@Schema.Schema::string())
+  let api = @HttpApi.HttpApi::make("Users").add(
+    @HttpApi.HttpApiGroup::make("users").add(endpoint).prefix("/v1"),
+  )
+  let templates : Array[String?] = []
+  let http = @Http.HttpClient::make((request, _) => {
+    templates.push(request.url_template())
+    Success(
+      @Http.HttpClientResponse::make(
+        request,
+        200,
+        body=@Http.HttpBody::json(Json::string("ann")),
+      ),
+    )
+  })
+  let client = @HttpApi.HttpApiClient::make(
+    api,
+    http,
+    base_url="http://api.test/base",
+  )
+  let got = client.call(
+    endpoint,
+    path="7",
+    url_params=(),
+    headers=(),
+    payload=(),
+  )
+  guard got is Success("ann") else { fail("call: \{got}") }
+  assert_eq(templates, [Some("/v1/users/:id")])
+}

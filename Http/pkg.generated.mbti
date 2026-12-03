@@ -61,6 +61,7 @@ pub(all) suberror HttpClientError {
   StatusCodeError(method_~ : HttpMethod, url~ : String, status~ : Int32, headers~ : Headers, description~ : String)
   DecodeError(method_~ : HttpMethod, url~ : String, status~ : Int32, description~ : String)
   EmptyBodyError(method_~ : HttpMethod, url~ : String, status~ : Int32)
+  RateLimiterError(method_~ : HttpMethod, url~ : String, error~ : @Resilience.RateLimitExceededError)
 }
 pub fn HttpClientError::add_failure_redacted_names(Self, ArrayView[String]) -> Self
 pub fn HttpClientError::add_response_redacted_names(HttpClientResponse, ArrayView[String]) -> HttpClientResponse
@@ -384,10 +385,10 @@ pub fn HttpClient::with_baggage(Self, Map[String, BaggageEntry]) -> Self
 pub fn HttpClient::with_circuit_breaker(Self, @Resilience.CircuitBreaker, classify? : (@Concurrent.Outcome[HttpClientResponse, HttpClientError], Int64) -> @Resilience.BreakerOutcome, clock? : @Concurrent.Clock) -> Self
 #alias(with_cookies)
 pub fn HttpClient::with_cookies_ref(Self, @State.Ref[Cookies]) -> Self
-pub fn HttpClient::with_rate_limiter(Self, @Resilience.RateLimiter, permits? : Int32, on_exceeded? : @Resilience.RateLimitOnExceeded, max_429_retries? : Int32, async_clock? : @Async.AsyncClock) -> Self
+pub fn HttpClient::with_rate_limiter(Self, @Resilience.RateLimiter, permits? : Int32, on_exceeded? : @Resilience.RateLimitOnExceeded, max_429_retries? : Int32, fails_with? : RateLimiterFailsWith, async_clock? : @Async.AsyncClock) -> Self
 pub fn HttpClient::with_scope(Self, @Async.AsyncScope) -> Self
 #alias(with_tracer)
-pub fn HttpClient::with_tracer_propagation(Self, @Observe.Tracer, parent? : @Observe.Span) -> Self
+pub fn HttpClient::with_tracer_propagation(Self, @Observe.Tracer, parent? : @Observe.Span, span_name? : (HttpClientRequest, String?) -> String) -> Self
 
 pub struct HttpClientPool {
   // private fields
@@ -426,6 +427,7 @@ pub struct HttpClientRequest {
   hash : String?
   headers : Headers
   body : HttpBody
+  // private fields
 }
 pub fn HttpClientRequest::accept(Self, String) -> Self
 pub fn HttpClientRequest::accept_json(Self) -> Self
@@ -477,6 +479,9 @@ pub fn HttpClientRequest::update_headers(Self, (Headers) -> Headers) -> Self
 pub fn HttpClientRequest::update_url(Self, (String) -> String) -> Self
 pub fn HttpClientRequest::upgrade(Self, protocol? : String) -> Self
 pub fn HttpClientRequest::url_string(Self) -> String
+pub fn HttpClientRequest::url_template(Self) -> String?
+pub fn HttpClientRequest::with_url_template(Self, String, path~ : String) -> Self
+pub fn HttpClientRequest::without_url_template(Self) -> Self
 pub impl Show for HttpClientRequest
 
 pub struct HttpClientResponse {
@@ -657,6 +662,7 @@ pub struct HttpServerRequest {
   params : Map[String, String]
   // private fields
 }
+pub fn HttpServerRequest::append_pre_response_handler(Self, async (Self, HttpServerResponse) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError]) -> Unit
 pub fn HttpServerRequest::baggage(Self) -> Map[String, BaggageEntry]
 #alias(array_buffer)
 pub async fn HttpServerRequest::bytes(Self) -> @Concurrent.Outcome[Bytes, HttpServerError] noraise
@@ -670,6 +676,7 @@ pub fn HttpServerRequest::multipart(Self, limits? : MultipartLimits) -> @Stream.
 pub async fn HttpServerRequest::multipart_persisted(Self, @Platform.FileSystem, @Async.AsyncScope, limits? : MultipartLimits, path_service? : @Platform.Path, directory? : String) -> @Concurrent.Outcome[Persisted, MultipartError] noraise
 pub fn HttpServerRequest::param(Self, String) -> String?
 pub fn HttpServerRequest::path(Self) -> String
+pub async fn HttpServerRequest::run_pre_response_handlers(Self, HttpServerResponse) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError] noraise
 pub async fn[A] HttpServerRequest::schema_body_form(Self, @Schema.Schema[A], fs? : @Platform.FileSystem, scope? : @Async.AsyncScope, limits? : MultipartLimits, path_service? : @Platform.Path, directory? : String, errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpServerError] noraise
 pub async fn[A] HttpServerRequest::schema_body_form_json(Self, @Schema.Schema[A], String, fs? : @Platform.FileSystem, scope? : @Async.AsyncScope, limits? : MultipartLimits, path_service? : @Platform.Path, directory? : String, errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpServerError] noraise
 pub async fn[A] HttpServerRequest::schema_body_json(Self, @Schema.Schema[A], errors? : @Schema.Errors, on_excess_property? : @Schema.OnExcessProperty) -> @Concurrent.Outcome[A, HttpServerError] noraise
@@ -916,6 +923,12 @@ pub fn ProblemDetails::to_json(Self) -> @json.Json
 pub fn ProblemDetails::to_response(Self) -> HttpServerResponse
 pub impl Show for ProblemDetails
 pub impl Respondable for ProblemDetails
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RateLimiterFailsWith {
+  RateLimiterError
+  HttpClientError
+}
 
 pub struct RequestScope {
   scope : @Async.AsyncScope

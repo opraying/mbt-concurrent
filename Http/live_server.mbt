@@ -459,6 +459,13 @@ async fn handle_live_connection_request(
     Interrupted(_) | InterruptedWithCleanup(_, _) =>
       HttpServerResponse::empty(status=503)
   }
+  let response = match request.run_pre_response_handlers(response) {
+    Success(resp) => resp
+    Failure(err) | FailureWithCleanup(err, _) => err.to_response()
+    Defect(_) => HttpServerResponse::empty(status=500)
+    Interrupted(_) | InterruptedWithCleanup(_, _) =>
+      HttpServerResponse::empty(status=503)
+  }
   let body_unread = !(body is Empty) && !body_consumed.val
   // When the client is still waiting for `100 Continue` it may never send
   // the body, so draining it could hang: close after the response instead.
@@ -537,10 +544,28 @@ async fn reject_live_upgrade(
 /// A byte Socket over a connection in passthrough mode (after 101).
 fn live_passthrough_socket(conn : @http.ServerConnection) -> @Net.Socket {
   let closed : Ref[Bool] = { val: false, }
+  // Completed by `close`: closing the connection does not wake a pending
+  // read, so every read races this signal and ends with EOF once the socket
+  // is closed (for example by `end()` from a channel whose input finished).
+  // Upstream issue: docs/UPSTREAM_ISSUES.md#u1.
+  let closed_signal : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let addr = conn.client_addr()
   @Net.Socket::make(
     read=() => {
-      let res = @async.handle_cancellation(() => conn.read()) catch {
+      if closed.val {
+        return Success(None)
+      }
+      let got : Ref[Bytes??] = { val: None, }
+      let res = @async.handle_cancellation(() => {
+        @async.with_task_group(group => {
+          group.spawn_bg(no_wait=true, () => {
+            ignore(closed_signal.wait())
+            group.return_immediately()
+          })
+          got.val = Some(conn.read())
+          group.return_immediately()
+        })
+      }) catch {
         err =>
           return if closed.val {
             Success(None)
@@ -548,9 +573,12 @@ fn live_passthrough_socket(conn : @http.ServerConnection) -> @Net.Socket {
             Failure(ReadError(@debug.to_string(err)))
           }
       }
-      match res {
-        Some(chunk) => Success(chunk)
-        None => Interrupted(UserRequested("upgraded connection read cancelled"))
+      match (res, got.val) {
+        (None, _) =>
+          Interrupted(UserRequested("upgraded connection read cancelled"))
+        (Some(_), Some(chunk)) => Success(chunk)
+        // woken by close
+        (Some(_), None) => Success(None)
       }
     },
     write=bytes => {
@@ -567,6 +595,7 @@ fn live_passthrough_socket(conn : @http.ServerConnection) -> @Net.Socket {
       if !closed.val {
         closed.val = true
         conn.close()
+        ignore(closed_signal.succeed(()))
       }
     },
     is_closed=() => closed.val,

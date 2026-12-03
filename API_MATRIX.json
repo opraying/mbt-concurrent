@@ -21416,7 +21416,7 @@
     "effect": "withRateLimiter",
     "status": "same",
     "ours": "@Http.HttpClient::with_rate_limiter",
-    "sig": "fn HttpClient::with_rate_limiter(Self, @Resilience.RateLimiter, permits? : Int32, on_exceeded? : @Resilience.RateLimitOnExceeded, max_429_retries? : Int32, async_clock? : @Async.AsyncClock) -> Self"
+    "sig": "fn HttpClient::with_rate_limiter(Self, @Resilience.RateLimiter, permits? : Int32, on_exceeded? : @Resilience.RateLimitOnExceeded, max_429_retries? : Int32, fails_with? : RateLimiterFailsWith, async_clock? : @Async.AsyncClock) -> Self"
    },
    {
     "effect": "withCircuitBreaker",
@@ -21865,7 +21865,10 @@
    }
   ],
   "oursOnly": [
-   "@Http.HttpClientRequest::url_string"
+   "@Http.HttpClientRequest::url_string",
+   "@Http.HttpClientRequest::url_template",
+   "@Http.HttpClientRequest::with_url_template",
+   "@Http.HttpClientRequest::without_url_template"
   ],
   "count": {
    "n/a": 4,
@@ -22645,6 +22648,7 @@
    }
   ],
   "oursOnly": [
+   "@Http.HttpServerRequest::append_pre_response_handler",
    "@Http.HttpServerRequest::baggage",
    "@Http.HttpServerRequest::bytes",
    "@Http.HttpServerRequest::cookies",
@@ -22656,6 +22660,7 @@
    "@Http.HttpServerRequest::multipart_persisted",
    "@Http.HttpServerRequest::param",
    "@Http.HttpServerRequest::path",
+   "@Http.HttpServerRequest::run_pre_response_handlers",
    "@Http.HttpServerRequest::stream",
    "@Http.HttpServerRequest::text",
    "@Http.HttpServerRequest::upgrade",
@@ -28518,13 +28523,13 @@
     "effect": "makeNoSerialization",
     "status": "same",
     "ours": "@Rpc.RpcClient::make_no_serialization",
-    "sig": "fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)"
+    "sig": "fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)"
    },
    {
     "effect": "make",
     "status": "same",
     "ours": "@Rpc.RpcClient::make",
-    "sig": "fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> Self"
+    "sig": "fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> Self"
    },
    {
     "effect": "withHeaders",
@@ -28862,25 +28867,25 @@
     "effect": "makeNoSerialization",
     "status": "same",
     "ours": "@Rpc.RpcServer::make_no_serialization",
-    "sig": "fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, supports_ack? : Bool, context? : @Layer.Context) -> Self"
+    "sig": "fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], supports_ack? : Bool, context? : @Layer.Context) -> Self"
    },
    {
     "effect": "make",
     "status": "same",
     "ours": "@Rpc.RpcServer::make",
-    "sig": "fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> Self"
+    "sig": "fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> Self"
    },
    {
     "effect": "layer",
     "status": "same",
     "ours": "@Rpc.RpcServer::layer",
-    "sig": "fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]"
+    "sig": "fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]"
    },
    {
     "effect": "layerHttp",
     "status": "same",
     "ours": "@Rpc.RpcServer::layer_http",
-    "sig": "fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]"
+    "sig": "fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]"
    },
    {
     "effect": "makeProtocolSocketServer",
@@ -28910,25 +28915,25 @@
     "effect": "makeProtocolWithHttpEffect",
     "status": "same",
     "ours": "@Rpc.RpcServer::make_protocol_with_http_effect",
-    "sig": "fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])"
+    "sig": "fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])"
    },
    {
     "effect": "makeProtocolHttp",
     "status": "same",
     "ours": "@Rpc.RpcServer::make_protocol_http",
-    "sig": "fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)"
+    "sig": "fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)"
    },
    {
     "effect": "layerProtocolHttp",
     "status": "same",
     "ours": "@Rpc.RpcServer::layer_protocol_http",
-    "sig": "fn[E] RpcServer::layer_protocol_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]"
+    "sig": "fn[E] RpcServer::layer_protocol_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]"
    },
    {
     "effect": "toHttpEffect",
     "status": "same",
     "ours": "@Rpc.RpcServer::to_http_app",
-    "sig": "fn RpcServer::to_http_app(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]"
+    "sig": "fn RpcServer::to_http_app(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]"
    },
    {
     "effect": "toHttpEffectWebsocket",
@@ -28981,7 +28986,7 @@
     "effect": "makeClient",
     "status": "same",
     "ours": "@Rpc.RpcTest::make_client",
-    "sig": "fn RpcTest::make_client(RpcGroup, RpcHandlers, @async.TaskGroup, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, supports_ack? : Bool, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> RpcClient"
+    "sig": "fn RpcTest::make_client(RpcGroup, RpcHandlers, @async.TaskGroup, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, supports_ack? : Bool, disable_tracing? : Bool, disable_fatal_defects? : Bool, span_prefix? : String, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> RpcClient"
    }
   ],
   "oursOnly": [
@@ -30895,7 +30900,7 @@
     "effect": "layerHttp",
     "status": "same",
     "ours": "@Mcp.McpServer::layer_http",
-    "sig": "fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool) -> @Layer.Layer[E]"
+    "sig": "fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, max_sessions? : Int32?) -> @Layer.Layer[E]"
    },
    {
     "effect": "layerHttpRequestScoped",

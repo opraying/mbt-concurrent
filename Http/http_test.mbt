@@ -220,7 +220,7 @@ async test "Http/HttpClient retry, timeout, redirects, cookies, and tracer via m
   let _ = traced_client.get("http://example.test/traced")
   assert_true(seen_tp.val is Some(_))
   assert_eq(tracer.completed_spans().length(), 1)
-  assert_eq(tracer.completed_spans()[0].name, "http.client GET")
+  assert_eq(tracer.completed_spans()[0].name, "GET")
 }
 
 ///|

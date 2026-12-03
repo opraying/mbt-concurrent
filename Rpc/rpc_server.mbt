@@ -9,15 +9,23 @@ priv enum ClientStreamFrame {
 
 ///|
 priv enum RegisteredHandler {
+  /// The handler decodes the payload first: `Err` carries the decoding failure
+  /// (the request is rejected before middleware runs), `Ok` the call to run.
   Unary(
-    async (Json, RpcServerContext) -> @Concurrent.Outcome[Json, Json] noraise,
+    (Json) -> Result[
+      async (RpcServerContext) -> @Concurrent.Outcome[Json, Json] noraise,
+      String,
+    ],
     Bool, // fork
     Bool, // uninterruptible
     Array[RpcMiddleware],
     @Schema.Schema[@Concurrent.Defect]?,
   )
   Streaming(
-    async (Json, RpcServerContext) -> @Stream.Stream[Json, Json],
+    (Json) -> Result[
+      async (RpcServerContext) -> @Stream.Stream[Json, Json],
+      String,
+    ],
     Bool, // uninterruptible
     Array[RpcMiddleware],
     @Schema.Schema[@Concurrent.Defect]?,
@@ -63,53 +71,51 @@ pub fn[Req, Res, Err] RpcHandlers::handle(
   let error_s = rpc.error_schema
   let rpc_tag = rpc.tag
   let rpc_mws = rpc.middlewares.copy()
-  let erased : async (Json, RpcServerContext) -> @Concurrent.Outcome[Json, Json] noraise = (
-    raw_payload,
-    ctx,
-  ) => {
+  let erased = (raw_payload : Json) => {
     let decoded = match payload_s.decode_result(raw_payload) {
       Ok(v) => v
       Err(issue) =>
-        return Defect({
-          message: "RPC '\{rpc_tag}' payload decode failed: \{issue.format()}",
-          location: "RpcHandlers::handle",
-        })
+        return Err("RPC '\{rpc_tag}' payload decode failed: \{issue.format()}")
     }
-    let out = run_guarded_outcome("RpcHandlers::handle(\{rpc_tag})", () => {
-      handler(decoded, ctx)
+    Ok(async fn(
+      ctx : RpcServerContext,
+    ) -> @Concurrent.Outcome[Json, Json] noraise {
+      let out = run_guarded_outcome("RpcHandlers::handle(\{rpc_tag})", () => {
+        handler(decoded, ctx)
+      })
+      match out {
+        Success(res) =>
+          match success_s.encode_result(res) {
+            Ok(j) => Success(j)
+            Err(issue) =>
+              Defect({
+                message: "RPC '\{rpc_tag}' success encode failed: \{issue.format()}",
+                location: "RpcHandlers::handle",
+              })
+          }
+        Failure(err) =>
+          match error_s.encode_result(err) {
+            Ok(j) => Failure(j)
+            Err(issue) =>
+              Defect({
+                message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
+                location: "RpcHandlers::handle",
+              })
+          }
+        FailureWithCleanup(err, cleanup) =>
+          match error_s.encode_result(err) {
+            Ok(j) => FailureWithCleanup(j, cleanup)
+            Err(issue) =>
+              Defect({
+                message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
+                location: "RpcHandlers::handle",
+              })
+          }
+        Defect(d) => Defect(d)
+        Interrupted(r) => Interrupted(r)
+        InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
+      }
     })
-    match out {
-      Success(res) =>
-        match success_s.encode_result(res) {
-          Ok(j) => Success(j)
-          Err(issue) =>
-            Defect({
-              message: "RPC '\{rpc_tag}' success encode failed: \{issue.format()}",
-              location: "RpcHandlers::handle",
-            })
-        }
-      Failure(err) =>
-        match error_s.encode_result(err) {
-          Ok(j) => Failure(j)
-          Err(issue) =>
-            Defect({
-              message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-              location: "RpcHandlers::handle",
-            })
-        }
-      FailureWithCleanup(err, cleanup) =>
-        match error_s.encode_result(err) {
-          Ok(j) => FailureWithCleanup(j, cleanup)
-          Err(issue) =>
-            Defect({
-              message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-              location: "RpcHandlers::handle",
-            })
-        }
-      Defect(d) => Defect(d)
-      Interrupted(r) => Interrupted(r)
-      InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
-    }
   }
   let handlers = self.handlers.copy()
   handlers[rpc_tag] = Unary(
@@ -137,66 +143,64 @@ pub fn[Req, Res, Err] RpcHandlers::handle_wrapped(
   let error_s = rpc.error_schema
   let rpc_tag = rpc.tag
   let rpc_mws = rpc.middlewares.copy()
-  let erased : async (Json, RpcServerContext) -> @Concurrent.Outcome[Json, Json] noraise = (
-    raw_payload,
-    ctx,
-  ) => {
+  let erased = (raw_payload : Json) => {
     let decoded = match payload_s.decode_result(raw_payload) {
       Ok(v) => v
       Err(issue) =>
-        return Defect({
-          message: "RPC '\{rpc_tag}' payload decode failed: \{issue.format()}",
-          location: "RpcHandlers::handle_wrapped",
-        })
+        return Err("RPC '\{rpc_tag}' payload decode failed: \{issue.format()}")
     }
-    let wrapped = handler(decoded, ctx)
-    let out = if wrapped.uninterruptible {
-      @async.protect_from_cancel(() => {
+    Ok(async fn(
+      ctx : RpcServerContext,
+    ) -> @Concurrent.Outcome[Json, Json] noraise {
+      let wrapped = handler(decoded, ctx)
+      let out = if wrapped.uninterruptible {
+        @async.protect_from_cancel(() => {
+          run_guarded_outcome(
+            "RpcHandlers::handle_wrapped(\{rpc_tag})",
+            wrapped.value,
+          )
+        }) catch {
+          _ => Interrupted(UserRequested("unreachable"))
+        }
+      } else {
         run_guarded_outcome(
           "RpcHandlers::handle_wrapped(\{rpc_tag})",
           wrapped.value,
         )
-      }) catch {
-        _ => Interrupted(UserRequested("unreachable"))
       }
-    } else {
-      run_guarded_outcome(
-        "RpcHandlers::handle_wrapped(\{rpc_tag})",
-        wrapped.value,
-      )
-    }
-    match out {
-      Success(res) =>
-        match success_s.encode_result(res) {
-          Ok(j) => Success(j)
-          Err(issue) =>
-            Defect({
-              message: "RPC '\{rpc_tag}' success encode failed: \{issue.format()}",
-              location: "RpcHandlers::handle_wrapped",
-            })
-        }
-      Failure(err) =>
-        match error_s.encode_result(err) {
-          Ok(j) => Failure(j)
-          Err(issue) =>
-            Defect({
-              message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-              location: "RpcHandlers::handle_wrapped",
-            })
-        }
-      FailureWithCleanup(err, cleanup) =>
-        match error_s.encode_result(err) {
-          Ok(j) => FailureWithCleanup(j, cleanup)
-          Err(issue) =>
-            Defect({
-              message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-              location: "RpcHandlers::handle_wrapped",
-            })
-        }
-      Defect(d) => Defect(d)
-      Interrupted(r) => Interrupted(r)
-      InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
-    }
+      match out {
+        Success(res) =>
+          match success_s.encode_result(res) {
+            Ok(j) => Success(j)
+            Err(issue) =>
+              Defect({
+                message: "RPC '\{rpc_tag}' success encode failed: \{issue.format()}",
+                location: "RpcHandlers::handle_wrapped",
+              })
+          }
+        Failure(err) =>
+          match error_s.encode_result(err) {
+            Ok(j) => Failure(j)
+            Err(issue) =>
+              Defect({
+                message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
+                location: "RpcHandlers::handle_wrapped",
+              })
+          }
+        FailureWithCleanup(err, cleanup) =>
+          match error_s.encode_result(err) {
+            Ok(j) => FailureWithCleanup(j, cleanup)
+            Err(issue) =>
+              Defect({
+                message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
+                location: "RpcHandlers::handle_wrapped",
+              })
+          }
+        Defect(d) => Defect(d)
+        Interrupted(r) => Interrupted(r)
+        InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
+      }
+    })
   }
   let handlers = self.handlers.copy()
   handlers[rpc_tag] = Unary(erased, true, false, rpc_mws, rpc.defect_schema)
@@ -218,63 +222,61 @@ pub fn[Req, Res, Err] RpcHandlers::handle_stream(
   let error_s = rpc.error_schema
   let rpc_tag = rpc.tag
   let rpc_mws = rpc.middlewares.copy()
-  let erased : async (Json, RpcServerContext) -> @Stream.Stream[Json, Json] = async fn(
-    raw_payload,
-    ctx,
-  ) {
+  let erased = (raw_payload : Json) => {
     let decoded = match payload_s.decode_result(raw_payload) {
       Ok(v) => v
       Err(issue) =>
-        return @Stream.Stream::die(
+        return Err(
           "RPC '\{rpc_tag}' stream payload decode failed: \{issue.format()}",
-          location="RpcHandlers::handle_stream",
         )
     }
-    let raw_stream = handler(decoded, ctx)
-    @Stream.Stream::from_pull(async fn(scope, tg) {
-      let pull = raw_stream.to_pull(scope, tg)
-      @Stream.Pull::new(async fn() {
-        match pull.next() {
-          Emit(items) => {
-            let encoded : Array[Json] = []
-            for item in items {
-              match success_s.encode_result(item) {
-                Ok(j) => encoded.push(j)
-                Err(issue) =>
-                  return Halt(
-                    @Concurrent.Cause::die({
-                      message: "RPC '\{rpc_tag}' stream item encode failed: \{issue.format()}",
-                      location: "RpcHandlers::handle_stream",
-                    }),
-                  )
+    Ok(async fn(ctx : RpcServerContext) -> @Stream.Stream[Json, Json] {
+      let raw_stream = handler(decoded, ctx)
+      @Stream.Stream::from_pull(async fn(scope, tg) {
+        let pull = raw_stream.to_pull(scope, tg)
+        @Stream.Pull::new(async fn() {
+          match pull.next() {
+            Emit(items) => {
+              let encoded : Array[Json] = []
+              for item in items {
+                match success_s.encode_result(item) {
+                  Ok(j) => encoded.push(j)
+                  Err(issue) =>
+                    return Halt(
+                      @Concurrent.Cause::die({
+                        message: "RPC '\{rpc_tag}' stream item encode failed: \{issue.format()}",
+                        location: "RpcHandlers::handle_stream",
+                      }),
+                    )
+                }
               }
+              Emit(encoded)
             }
-            Emit(encoded)
-          }
-          End => End
-          Halt(cause) => {
-            let reasons : Array[@Concurrent.Reason[Json]] = []
-            for r in cause.reasons {
-              match r {
-                Fail(e) =>
-                  match error_s.encode_result(e) {
-                    Ok(j) => reasons.push(Fail(j))
-                    Err(issue) =>
-                      reasons.push(
-                        Die({
-                          message: "RPC '\{rpc_tag}' stream error encode failed: \{issue.format()}",
-                          location: "RpcHandlers::handle_stream",
-                        }),
-                      )
-                  }
-                Die(d) => reasons.push(Die(d))
-                Interrupt(c) => reasons.push(Interrupt(c))
-                Cleanup(cf) => reasons.push(Cleanup(cf))
+            End => End
+            Halt(cause) => {
+              let reasons : Array[@Concurrent.Reason[Json]] = []
+              for r in cause.reasons {
+                match r {
+                  Fail(e) =>
+                    match error_s.encode_result(e) {
+                      Ok(j) => reasons.push(Fail(j))
+                      Err(issue) =>
+                        reasons.push(
+                          Die({
+                            message: "RPC '\{rpc_tag}' stream error encode failed: \{issue.format()}",
+                            location: "RpcHandlers::handle_stream",
+                          }),
+                        )
+                    }
+                  Die(d) => reasons.push(Die(d))
+                  Interrupt(c) => reasons.push(Interrupt(c))
+                  Cleanup(cf) => reasons.push(Cleanup(cf))
+                }
               }
+              Halt({ reasons, })
             }
-            Halt({ reasons, })
           }
-        }
+        })
       })
     })
   }
@@ -543,6 +545,34 @@ priv struct FlightEntry {
 }
 
 ///|
+/// Why `RpcServer` rejected a request before dispatching it (Effect
+/// `RpcServer.InvalidRequest["reason"]`).
+#derive(Eq, @debug.Debug)
+pub(all) enum RpcInvalidRequestReason {
+  /// No handler is registered for the request's tag.
+  UnknownTag
+  /// The payload does not decode with the procedure's payload schema.
+  InvalidPayload
+}
+
+///|
+/// A request rejected before dispatch, passed to the server's
+/// `on_invalid_request` hook (Effect `RpcServer.InvalidRequest`): the `reason`,
+/// the defect `message` sent to the client (or dropped for a notification), the
+/// `client_id` and the undecoded `request` envelope.
+///
+/// Effect also reports `InvalidHeaders` and `InvalidId`; here request ids and
+/// headers are validated by the protocol's decoder, which answers a malformed
+/// frame with a connection-level defect before it reaches the server.
+#derive(Eq, @debug.Debug)
+pub(all) struct RpcInvalidRequest {
+  reason : RpcInvalidRequestReason
+  message : String
+  client_id : Int32
+  request : RpcRequestEnvelope
+}
+
+///|
 /// Stateful RPC server managing handler dispatch, middleware pipelines,
 /// streaming chunk emission, and clean client-to-server `Interrupt` propagation
 /// (Effect `RpcServer`).
@@ -554,6 +584,9 @@ pub struct RpcServer {
   disable_tracing : Bool
   disable_fatal_defects : Bool
   supports_ack : Bool
+  priv on_invalid_request : (async (RpcInvalidRequest) -> Unit noraise)?
+  /// Extra attributes of every request span (Effect `spanAttributes`).
+  span_attributes : Array[(String, String)]
   base_context : @Layer.Context
   priv on_from_server : async (Int32, FromServer) -> Unit noraise
   priv on_client_end : async (Int32) -> Unit noraise
@@ -568,6 +601,8 @@ pub struct RpcServer {
 ///|
 /// Create an in-memory `RpcServer` communicating directly via `FromClient` and
 /// `FromServer` messages without wire serialization (Effect `RpcServer.makeNoSerialization`).
+/// `on_invalid_request` is as in `RpcServer::make`; `span_attributes` are added to
+/// every request span (Effect `spanAttributes`).
 pub fn RpcServer::make_no_serialization(
   group : RpcGroup,
   handlers : RpcHandlers,
@@ -577,6 +612,8 @@ pub fn RpcServer::make_no_serialization(
   span_prefix~ : String = "RpcServer",
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
   supports_ack~ : Bool = false,
   context~ : @Layer.Context = @Layer.Context::empty(),
 ) -> RpcServer {
@@ -592,6 +629,8 @@ pub fn RpcServer::make_no_serialization(
     disable_tracing,
     disable_fatal_defects,
     supports_ack,
+    on_invalid_request,
+    span_attributes: span_attributes.to_owned(),
     base_context: context,
     on_from_server,
     on_client_end: end_fn,
@@ -606,6 +645,11 @@ pub fn RpcServer::make_no_serialization(
 
 ///|
 /// Create an `RpcServer` wired to an `RpcServerProtocol` (Effect `RpcServer.make`).
+///
+/// `on_invalid_request` observes requests rejected before dispatch (an unknown
+/// tag or a payload that does not decode; see `RpcInvalidRequest`): they never
+/// reach middleware or handlers. It runs before the rejection is sent (or the
+/// notification dropped) and delays the following messages of that delivery.
 pub fn RpcServer::make(
   group : RpcGroup,
   handlers : RpcHandlers,
@@ -615,6 +659,8 @@ pub fn RpcServer::make(
   span_prefix~ : String = "RpcServer",
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
   context~ : @Layer.Context = @Layer.Context::empty(),
 ) -> RpcServer {
   let server = RpcServer::make_no_serialization(
@@ -626,6 +672,8 @@ pub fn RpcServer::make(
     span_prefix~,
     disable_tracing~,
     disable_fatal_defects~,
+    on_invalid_request?,
+    span_attributes~,
     supports_ack=protocol.supports_ack,
     context~,
   )
@@ -633,6 +681,28 @@ pub fn RpcServer::make(
     server.write(tg, client_id, msg)
   })
   server
+}
+
+///|
+/// Reject `env` before dispatch: run the `on_invalid_request` hook, then answer
+/// the request with a defect `Exit` (a notification is dropped). Neither the
+/// middleware nor the handler runs.
+async fn RpcServer::reject_request(
+  self : RpcServer,
+  client_id : Int32,
+  env : RpcRequestEnvelope,
+  reason : RpcInvalidRequestReason,
+  message : String,
+) -> Unit noraise {
+  if self.on_invalid_request is Some(hook) {
+    hook({ reason, message, client_id, request: env, })
+  }
+  if !env.is_notification {
+    (self.on_from_server)(
+      client_id,
+      RpcMessage::response_exit_die(env.id, Json::string(message)),
+    )
+  }
 }
 
 ///|
@@ -834,7 +904,13 @@ fn RpcServer::collect_middlewares(
   let all : Array[RpcMiddleware] = []
   if !self.disable_tracing {
     if self.tracer is Some(tr) {
-      all.push(RpcMiddleware::tracer(tr, span_prefix=self.span_prefix))
+      all.push(
+        RpcMiddleware::tracer(
+          tr,
+          span_prefix=self.span_prefix,
+          span_attributes=self.span_attributes,
+        ),
+      )
     }
   }
   for mw in self.group.middlewares {
@@ -988,18 +1064,23 @@ pub async fn RpcServer::write(
       let ctx = RpcServerContext::make(info, context=self.base_context)
       match self.handlers.handlers.get(env.tag) {
         None =>
-          if !env.is_notification {
-            (self.on_from_server)(
-              client_id,
-              RpcMessage::response_exit_die(
-                env.id,
-                Json::string("\{unknown_procedure_prefix}\{env.tag}"),
-              ),
-            )
+          self.reject_request(
+            client_id,
+            env,
+            UnknownTag,
+            "\{unknown_procedure_prefix}\{env.tag}",
+          )
+        Some(Unary(prepare, _fork, uninterruptible, handler_mws, defect_schema)) => {
+          let handler_fn = match prepare(env.payload) {
+            Ok(run) => run
+            Err(message) =>
+              return self.reject_request(
+                client_id,
+                env,
+                InvalidPayload,
+                message,
+              )
           }
-        Some(
-          Unary(handler_fn, _fork, uninterruptible, handler_mws, defect_schema),
-        ) => {
           if env.discard && !env.is_notification {
             (self.on_from_server)(
               client_id,
@@ -1010,7 +1091,7 @@ pub async fn RpcServer::write(
           let mut pipeline : async (RpcServerContext) -> @Concurrent.Outcome[
             Json,
             Json,
-          ] noraise = c => handler_fn(env.payload, c)
+          ] noraise = c => handler_fn(c)
           let mut i = mws.length() - 1
           while i >= 0 {
             let mw = mws[i]
@@ -1046,7 +1127,17 @@ pub async fn RpcServer::write(
           })
           self.register_flight(client_id, key, seq, env, fiber)
         }
-        Some(Streaming(handler_fn, uninterruptible, handler_mws, defect_schema)) => {
+        Some(Streaming(prepare, uninterruptible, handler_mws, defect_schema)) => {
+          let handler_fn = match prepare(env.payload) {
+            Ok(run) => run
+            Err(message) =>
+              return self.reject_request(
+                client_id,
+                env,
+                InvalidPayload,
+                message,
+              )
+          }
           if env.discard && !env.is_notification {
             (self.on_from_server)(
               client_id,
@@ -1057,7 +1148,7 @@ pub async fn RpcServer::write(
           let mut pipeline : async (RpcServerContext) -> @Stream.Stream[
             Json,
             Json,
-          ] = async fn(c) { handler_fn(env.payload, c) }
+          ] = async fn(c) { handler_fn(c) }
           let mut i = mws.length() - 1
           while i >= 0 {
             let mw = mws[i]
@@ -1270,6 +1361,8 @@ pub fn RpcServer::to_http_app(
   span_prefix~ : String = "RpcServer",
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
   context~ : @Layer.Context = @Layer.Context::empty(),
 ) -> @Http.HttpApp {
   let next_client_id : Ref[Int32] = { val: 1, }
@@ -1395,6 +1488,8 @@ pub fn RpcServer::to_http_app(
         span_prefix~,
         disable_tracing~,
         disable_fatal_defects~,
+        on_invalid_request?,
+        span_attributes~,
         supports_ack=false,
         context~,
       )
@@ -1448,6 +1543,8 @@ pub fn RpcServer::to_http_app(
           span_prefix~,
           disable_tracing~,
           disable_fatal_defects~,
+          on_invalid_request?,
+          span_attributes~,
           supports_ack=false,
           context~,
         )
@@ -1503,6 +1600,8 @@ pub fn RpcServer::to_http_router(
   span_prefix~ : String = "RpcServer",
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
   context~ : @Layer.Context = @Layer.Context::empty(),
 ) -> @Http.HttpRouter {
   let app = RpcServer::to_http_app(
@@ -1513,6 +1612,8 @@ pub fn RpcServer::to_http_router(
     span_prefix~,
     disable_tracing~,
     disable_fatal_defects~,
+    on_invalid_request?,
+    span_attributes~,
     context~,
   )
   router.post(path, app)
@@ -1529,6 +1630,8 @@ pub fn RpcServer::make_protocol_with_http_effect(
   span_prefix~ : String = "RpcServer",
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
   context~ : @Layer.Context = @Layer.Context::empty(),
 ) -> (RpcServerProtocol, @Http.HttpApp) {
   let http_app = RpcServer::to_http_app(
@@ -1539,6 +1642,8 @@ pub fn RpcServer::make_protocol_with_http_effect(
     span_prefix~,
     disable_tracing~,
     disable_fatal_defects~,
+    on_invalid_request?,
+    span_attributes~,
     context~,
   )
   let protocol = RpcServerProtocol::make(supports_ack=false, send=(_cid, _resp) => {
@@ -1560,6 +1665,8 @@ pub fn RpcServer::make_protocol_http(
   span_prefix~ : String = "RpcServer",
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
   context~ : @Layer.Context = @Layer.Context::empty(),
 ) -> (RpcServerProtocol, @Http.HttpRouter) {
   let (protocol, http_app) = RpcServer::make_protocol_with_http_effect(
@@ -1570,6 +1677,8 @@ pub fn RpcServer::make_protocol_http(
     span_prefix~,
     disable_tracing~,
     disable_fatal_defects~,
+    on_invalid_request?,
+    span_attributes~,
     context~,
   )
   (protocol, router.post(path, http_app))
@@ -1587,6 +1696,8 @@ pub fn[E] RpcServer::layer_protocol_http(
   span_prefix~ : String = "RpcServer",
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
 ) -> @Layer.Layer[E] {
   @Layer.Layer::from_context((ctx, _scope) => {
     let ser = match serialization {
@@ -1607,6 +1718,8 @@ pub fn[E] RpcServer::layer_protocol_http(
       span_prefix~,
       disable_tracing~,
       disable_fatal_defects~,
+      on_invalid_request?,
+      span_attributes~,
       context=ctx,
     )
     Success(
@@ -1639,6 +1752,8 @@ pub fn[E] RpcServer::layer(
   span_prefix~ : String = "RpcServer",
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
 ) -> @Layer.Layer[E] {
   @Layer.Layer::from_async(rpc_server_tag, ctx => {
     let protocol = match ctx.get(RpcServerProtocol::tag()) {
@@ -1658,6 +1773,8 @@ pub fn[E] RpcServer::layer(
       span_prefix~,
       disable_tracing~,
       disable_fatal_defects~,
+      on_invalid_request?,
+      span_attributes~,
       context=ctx,
     )
     Success(server)
@@ -1676,6 +1793,8 @@ pub fn[E] RpcServer::layer_http(
   span_prefix~ : String = "RpcServer",
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
 ) -> @Layer.Layer[E] {
   RpcServer::layer_protocol_http(
     group,
@@ -1686,6 +1805,8 @@ pub fn[E] RpcServer::layer_http(
     span_prefix~,
     disable_tracing~,
     disable_fatal_defects~,
+    on_invalid_request?,
+    span_attributes~,
   )
 }
 

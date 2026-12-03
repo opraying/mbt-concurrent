@@ -295,6 +295,7 @@ pub struct RpcClient {
   tracer : @Observe.Tracer?
   parent_span : @Observe.Span?
   span_prefix : String
+  span_attributes : Array[(String, String)]
   disable_tracing : Bool
   // private fields
 }
@@ -303,11 +304,11 @@ pub async fn[Req, Res, Err, StreamErr] RpcClient::call_client_stream(Self, Rpc[R
 pub fn[Req, Res, Err] RpcClient::call_stream(Self, Rpc[Req, Res, Err], Req, headers? : @Http.Headers) -> @Stream.Stream[Res, RpcCallError[Err]]
 pub async fn RpcClient::close(Self) -> Unit noraise
 pub fn RpcClient::is_closed(Self) -> Bool
-pub fn[E] RpcClient::layer(headers? : @Http.Headers, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool) -> @Layer.Layer[E]
+pub fn[E] RpcClient::layer(headers? : @Http.Headers, tracer? : @Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> @Layer.Layer[E]
 pub fn[E] RpcClient::layer_protocol_http(url~ : String, http_client? : @Http.HttpClient, serialization? : RpcSerialization, batch_window_ms? : Int32, batch_max_size? : Int32) -> @Layer.Layer[E]
 pub fn[E] RpcClient::layer_protocol_socket(@async.TaskGroup, socket? : @Net.Socket, serialization? : RpcSerialization, supports_ack? : Bool, supports_span_propagation? : Bool) -> @Layer.Layer[E]
-pub fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> Self
-pub fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)
+pub fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> Self
+pub fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)
 pub fn RpcClient::make_protocol_http(url~ : String, http_client~ : @Http.HttpClient, serialization? : RpcSerialization, batch_window_ms? : Int32, batch_max_size? : Int32) -> RpcClientProtocol
 pub fn RpcClient::make_protocol_socket(socket~ : @Net.Socket, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, supports_span_propagation? : Bool) -> RpcClientProtocol
 pub async fn RpcClient::ping(Self) -> @Concurrent.Outcome[Unit, RpcClientError] noraise
@@ -381,6 +382,20 @@ pub fn RpcHandlers::prefix(Self, String) -> Self
 pub fn RpcHandlers::size(Self) -> Int32
 pub fn RpcHandlers::tag() -> @Layer.ServiceTag[Self]
 
+#derive(Eq, @debug.Debug)
+pub(all) struct RpcInvalidRequest {
+  reason : RpcInvalidRequestReason
+  message : String
+  client_id : Int32
+  request : RpcRequestEnvelope
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RpcInvalidRequestReason {
+  UnknownTag
+  InvalidPayload
+}
+
 pub(all) struct RpcMessage {
 }
 pub fn RpcMessage::const_eof() -> FromClient
@@ -402,7 +417,7 @@ pub fn[E] RpcMiddleware::layer_client(RpcMiddlewareClient) -> @Layer.Layer[E]
 pub fn RpcMiddleware::make(name~ : String, wrap~ : async (RpcServerContext, async (RpcServerContext) -> @Concurrent.Outcome[@json.Json, @json.Json] noraise) -> @Concurrent.Outcome[@json.Json, @json.Json] noraise, wrap_stream? : async (RpcServerContext, async (RpcServerContext) -> @Stream.Stream[@json.Json, @json.Json]) -> @Stream.Stream[@json.Json, @json.Json], error_json_schema? : () -> @Schema.JsonSchemaDocument, error_decoder? : (@json.Json) -> Result[@json.Json, String]) -> Self
 pub fn[S, E] RpcMiddleware::provide_service(name~ : String, tag~ : @Layer.ServiceTag[S], error_schema~ : @Schema.Schema[E], extract~ : async (RpcServerContext) -> @Concurrent.Outcome[S, E]) -> Self
 pub fn[E] RpcMiddleware::require_header(name~ : String, header_name~ : String, error_schema~ : @Schema.Schema[E], on_missing~ : () -> E, validate? : (String) -> Result[Unit, E]) -> Self
-pub fn RpcMiddleware::tracer(@Observe.Tracer, span_prefix? : String) -> Self
+pub fn RpcMiddleware::tracer(@Observe.Tracer, span_prefix? : String, span_attributes? : ArrayView[(String, String)]) -> Self
 
 pub struct RpcMiddlewareClient {
   name : String
@@ -506,27 +521,28 @@ pub struct RpcServer {
   disable_tracing : Bool
   disable_fatal_defects : Bool
   supports_ack : Bool
+  span_attributes : Array[(String, String)]
   base_context : @Layer.Context
   // private fields
 }
 pub async fn RpcServer::await_idle(Self) -> Unit noraise
 pub async fn RpcServer::disconnect(Self, Int32) -> Unit noraise
 pub fn RpcServer::in_flight_count(Self) -> Int32
-pub fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]
-pub fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]
-pub fn[E] RpcServer::layer_protocol_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]
+pub fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]
+pub fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]
+pub fn[E] RpcServer::layer_protocol_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]
 pub fn[E] RpcServer::layer_protocol_socket_server(@async.TaskGroup, socket_server? : @Net.SocketServer, serialization? : RpcSerialization, supports_ack? : Bool) -> @Layer.Layer[E]
 pub fn[E] RpcServer::layer_protocol_stdio(@async.TaskGroup, stdio? : @Platform.Stdio, serialization? : RpcSerialization, supports_ack? : Bool) -> @Layer.Layer[E]
-pub fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> Self
-pub fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, supports_ack? : Bool, context? : @Layer.Context) -> Self
-pub fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)
+pub fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> Self
+pub fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], supports_ack? : Bool, context? : @Layer.Context) -> Self
+pub fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)
 pub fn RpcServer::make_protocol_socket_server(socket_server~ : @Net.SocketServer, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?) -> RpcServerProtocol
 pub fn RpcServer::make_protocol_stdio(stdio~ : @Platform.Stdio, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool) -> RpcServerProtocol
-pub fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])
+pub fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])
 pub fn RpcServer::tag() -> @Layer.ServiceTag[Self]
 #alias(to_http_effect)
-pub fn RpcServer::to_http_app(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]
-pub fn RpcServer::to_http_router(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> @Http.HttpRouter
+pub fn RpcServer::to_http_app(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]
+pub fn RpcServer::to_http_router(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> @Http.HttpRouter
 pub async fn RpcServer::write(Self, @async.TaskGroup, Int32, FromClient) -> Unit noraise
 
 pub struct RpcServerContext {
@@ -551,8 +567,8 @@ pub fn RpcServerProtocol::tag() -> @Layer.ServiceTag[Self]
 
 pub(all) struct RpcTest {
 }
-pub fn RpcTest::make_client(RpcGroup, RpcHandlers, @async.TaskGroup, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, supports_ack? : Bool, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> RpcClient
-pub fn RpcTest::make_http_client(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, batch_window_ms? : Int32, batch_max_size? : Int32, disable_tracing? : Bool, context? : @Layer.Context) -> RpcClient
+pub fn RpcTest::make_client(RpcGroup, RpcHandlers, @async.TaskGroup, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, supports_ack? : Bool, disable_tracing? : Bool, disable_fatal_defects? : Bool, span_prefix? : String, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> RpcClient
+pub fn RpcTest::make_http_client(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, batch_window_ms? : Int32, batch_max_size? : Int32, disable_tracing? : Bool, span_prefix? : String, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> RpcClient
 
 #derive(Eq, @debug.Debug)
 pub struct RpcWrapper[A] {

@@ -140,7 +140,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `http/HttpBody` | `Http.HttpBody` | 15 | 13 | 0 | 0 | 2 | 0 | 5 | 100% |
 | `http/HttpClient` | `Http.HttpClient` | 42 | 38 | 1 | 0 | 3 | 0 | 7 | 100% |
 | `http/HttpClientError` | `Http.HttpClientError` | 3 | 2 | 0 | 0 | 1 | 0 | 5 | 100% |
-| `http/HttpClientRequest` | `Http.HttpClientRequest` | 51 | 47 | 0 | 0 | 4 | 0 | 1 | 100% |
+| `http/HttpClientRequest` | `Http.HttpClientRequest` | 51 | 47 | 0 | 0 | 4 | 0 | 4 | 100% |
 | `http/HttpClientResponse` | `Http.HttpClientResponse` | 13 | 11 | 0 | 0 | 2 | 0 | 6 | 100% |
 | `http/HttpEffect` | `Http.HttpEffect` | 11 | 6 | 0 | 0 | 5 | 0 | 0 | 100% |
 | `http/HttpIncomingMessage` | `Http.HttpIncomingMessage` | 5 | 4 | 0 | 0 | 1 | 0 | 0 | 100% |
@@ -150,7 +150,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `http/HttpRouter` | `Http.HttpRouter` | 20 | 17 | 2 | 0 | 1 | 0 | 17 | 100% |
 | `http/HttpServer` | `Http.HttpServer` `Http.ServerAddress` | 10 | 10 | 0 | 0 | 0 | 0 | 10 | 100% |
 | `http/HttpServerError` | `Http.HttpServerError` | 4 | 3 | 0 | 0 | 1 | 0 | 2 | 100% |
-| `http/HttpServerRequest` | `Http.HttpServerRequest` | 16 | 13 | 0 | 0 | 3 | 0 | 19 | 100% |
+| `http/HttpServerRequest` | `Http.HttpServerRequest` | 16 | 13 | 0 | 0 | 3 | 0 | 21 | 100% |
 | `http/HttpServerRespondable` | `Http.HttpServerRespondable` | 5 | 3 | 0 | 0 | 2 | 0 | 1 | 100% |
 | `http/HttpServerResponse` | `Http.HttpServerResponse` | 38 | 34 | 0 | 0 | 4 | 0 | 1 | 100% |
 | `http/HttpStaticServer` | `Http.HttpStaticServer` | 2 | 2 | 0 | 0 | 0 | 0 | 3 | 100% |
@@ -4537,7 +4537,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `retry` | `fn[Out] HttpClient::retry(Self, @Schedule.StepSchedule[Out, HttpClientError], clock? : @Async.AsyncClock) -> Self` |
 | `retryTransient` | `fn[Out] HttpClient::retry_transient(Self, @Schedule.StepSchedule[Out, HttpClientError], times? : Int32, retry_on? : RetryOn, while_? : (HttpClientError) -> Bool, retry_non_idempotent? : Bool, clock? : @Async.AsyncClock) -> Self` |
 | `timeout` | `fn[D : @Concurrent.ToDuration] HttpClient::timeout(Self, D, clock? : @Async.AsyncClock) -> Self` |
-| `withRateLimiter` | `fn HttpClient::with_rate_limiter(Self, @Resilience.RateLimiter, permits? : Int32, on_exceeded? : @Resilience.RateLimitOnExceeded, max_429_retries? : Int32, async_clock? : @Async.AsyncClock) -> Self` |
+| `withRateLimiter` | `fn HttpClient::with_rate_limiter(Self, @Resilience.RateLimiter, permits? : Int32, on_exceeded? : @Resilience.RateLimitOnExceeded, max_429_retries? : Int32, fails_with? : RateLimiterFailsWith, async_clock? : @Async.AsyncClock) -> Self` |
 | `withCircuitBreaker` | `fn HttpClient::with_circuit_breaker(Self, @Resilience.CircuitBreaker, classify? : (@Concurrent.Outcome[HttpClientResponse, HttpClientError], Int64) -> @Resilience.BreakerOutcome, clock? : @Concurrent.Clock) -> Self` |
 | `circuitBreakerClassifier` | `fn HttpClient::circuit_breaker_classifier(@Concurrent.Outcome[HttpClientResponse, HttpClientError], now_ms? : Int64) -> @Resilience.BreakerOutcome` |
 | `tap` | `fn HttpClient::tap(Self, async (HttpClientResponse) -> Unit) -> Self` |
@@ -4574,7 +4574,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (4):** `isHttpClientRequest`, `fromWeb`, `toWebResult`, `toWeb`
 
-**Ours only (1):** `@Http.HttpClientRequest::url_string`
+**Ours only (4):** `@Http.HttpClientRequest::url_string`, `@Http.HttpClientRequest::url_template`, `@Http.HttpClientRequest::with_url_template`, `@Http.HttpClientRequest::without_url_template`
 
 <details><summary>Matched (47) with MoonBit signatures</summary>
 
@@ -4814,7 +4814,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (3):** `fromWeb`, `toWebResult`, `toWeb`
 
-**Ours only (19):** `@Http.HttpServerRequest::baggage`, `@Http.HttpServerRequest::bytes`, `@Http.HttpServerRequest::cookies`, `@Http.HttpServerRequest::is_websocket_upgrade`, `@Http.HttpServerRequest::json`, `@Http.HttpServerRequest::make`, `@Http.HttpServerRequest::modify`, `@Http.HttpServerRequest::multipart`, `@Http.HttpServerRequest::multipart_persisted`, `@Http.HttpServerRequest::param`, `@Http.HttpServerRequest::path`, `@Http.HttpServerRequest::stream`, `@Http.HttpServerRequest::text`, `@Http.HttpServerRequest::upgrade`, `@Http.HttpServerRequest::upgrade_protocols`, `@Http.HttpServerRequest::upgrade_socket`, `@Http.HttpServerRequest::url_params`, `@Http.HttpServerRequest::url_params_body`, `@Http.HttpServerRequest::with_baggage`
+**Ours only (21):** `@Http.HttpServerRequest::append_pre_response_handler`, `@Http.HttpServerRequest::baggage`, `@Http.HttpServerRequest::bytes`, `@Http.HttpServerRequest::cookies`, `@Http.HttpServerRequest::is_websocket_upgrade`, `@Http.HttpServerRequest::json`, `@Http.HttpServerRequest::make`, `@Http.HttpServerRequest::modify`, `@Http.HttpServerRequest::multipart`, `@Http.HttpServerRequest::multipart_persisted`, `@Http.HttpServerRequest::param`, `@Http.HttpServerRequest::path`, `@Http.HttpServerRequest::run_pre_response_handlers`, `@Http.HttpServerRequest::stream`, `@Http.HttpServerRequest::text`, `@Http.HttpServerRequest::upgrade`, `@Http.HttpServerRequest::upgrade_protocols`, `@Http.HttpServerRequest::upgrade_socket`, `@Http.HttpServerRequest::url_params`, `@Http.HttpServerRequest::url_params_body`, `@Http.HttpServerRequest::with_baggage`
 
 <details><summary>Matched (13) with MoonBit signatures</summary>
 
@@ -6317,8 +6317,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `makeNoSerialization` | `fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)` |
-| `make` | `fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, disable_tracing? : Bool) -> Self` |
+| `makeNoSerialization` | `fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)` |
+| `make` | `fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> Self` |
 | `withHeaders` | `fn RpcClient::with_headers(Self, @Http.Headers) -> Self` |
 | `makeProtocolHttp` | `fn RpcClient::make_protocol_http(url~ : String, http_client~ : @Http.HttpClient, serialization? : RpcSerialization, batch_window_ms? : Int32, batch_max_size? : Int32) -> RpcClientProtocol` |
 | `layerProtocolHttp` | `fn[E] RpcClient::layer_protocol_http(url~ : String, http_client? : @Http.HttpClient, serialization? : RpcSerialization, batch_window_ms? : Int32, batch_max_size? : Int32) -> @Layer.Layer[E]` |
@@ -6415,16 +6415,16 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `makeNoSerialization` | `fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, supports_ack? : Bool, context? : @Layer.Context) -> Self` |
-| `make` | `fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> Self` |
-| `layer` | `fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]` |
-| `layerHttp` | `fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]` |
+| `makeNoSerialization` | `fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], supports_ack? : Bool, context? : @Layer.Context) -> Self` |
+| `make` | `fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> Self` |
+| `layer` | `fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]` |
+| `layerHttp` | `fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]` |
 | `makeProtocolSocketServer` | `fn RpcServer::make_protocol_socket_server(socket_server~ : @Net.SocketServer, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?) -> RpcServerProtocol` |
 | `layerProtocolSocketServer` | `fn[E] RpcServer::layer_protocol_socket_server(@async.TaskGroup, socket_server? : @Net.SocketServer, serialization? : RpcSerialization, supports_ack? : Bool) -> @Layer.Layer[E]` |
-| `makeProtocolWithHttpEffect` | `fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])` |
-| `makeProtocolHttp` | `fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)` |
-| `layerProtocolHttp` | `fn[E] RpcServer::layer_protocol_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool) -> @Layer.Layer[E]` |
-| `toHttpEffect` | `fn RpcServer::to_http_app(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]` |
+| `makeProtocolWithHttpEffect` | `fn RpcServer::make_protocol_with_http_effect(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])` |
+| `makeProtocolHttp` | `fn RpcServer::make_protocol_http(RpcGroup, RpcHandlers, path? : String, router? : @Http.HttpRouter, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> (RpcServerProtocol, @Http.HttpRouter)` |
+| `layerProtocolHttp` | `fn[E] RpcServer::layer_protocol_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]` |
+| `toHttpEffect` | `fn RpcServer::to_http_app(RpcGroup, RpcHandlers, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]` |
 | `makeProtocolStdio` | `fn RpcServer::make_protocol_stdio(stdio~ : @Platform.Stdio, tg~ : @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool) -> RpcServerProtocol` |
 | `layerProtocolStdio` | `fn[E] RpcServer::layer_protocol_stdio(@async.TaskGroup, stdio? : @Platform.Stdio, serialization? : RpcSerialization, supports_ack? : Bool) -> @Layer.Layer[E]` |
 
@@ -6438,7 +6438,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `makeClient` | `fn RpcTest::make_client(RpcGroup, RpcHandlers, @async.TaskGroup, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, supports_ack? : Bool, disable_tracing? : Bool, disable_fatal_defects? : Bool, context? : @Layer.Context) -> RpcClient` |
+| `makeClient` | `fn RpcTest::make_client(RpcGroup, RpcHandlers, @async.TaskGroup, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, server_tracer? : @Observe.Tracer, parent_span? : @Observe.Span, supports_ack? : Bool, disable_tracing? : Bool, disable_fatal_defects? : Bool, span_prefix? : String, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> RpcClient` |
 
 </details>
 
@@ -6855,7 +6855,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `run` | `async fn[E, E2] McpServer::serve_ndjson(Self, @Stream.Stream[Bytes, E], @Stream.Sink[Unit, Bytes, E2], max_message_size? : Int32) -> Unit` |
 | `layer` | `fn[E] McpServer::layer(name~ : String, version~ : String, title? : String, description? : String, website_url? : String, icons? : ArrayView[Icon], instructions? : String, protocols? : ArrayView[ProtocolVersion], log_level? : LoggingLevel) -> @Layer.Layer[E]` |
 | `layerStdio` | `fn[E] McpServer::layer_stdio(@async.TaskGroup, stdio? : @Platform.Stdio) -> @Layer.Layer[E]` |
-| `layerHttp` | `fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool) -> @Layer.Layer[E]` |
+| `layerHttp` | `fn[E] McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, max_sessions? : Int32?) -> @Layer.Layer[E]` |
 | `registerToolkit` | `fn McpServer::register_toolkit(Self, McpToolkit) -> Unit` |
 | `toolkit` | `fn[E] McpServer::toolkit(McpToolkit) -> @Layer.Layer[E]` |
 | `registerResource` | `fn McpServer::register_resource(Self, Resource, content~ : async (McpServerContext) -> ResourceContent) -> Unit` |

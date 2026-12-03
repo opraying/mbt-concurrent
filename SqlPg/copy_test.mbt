@@ -667,11 +667,9 @@ async test "PgClient::layer_config fails with a config error before connecting" 
   match layer.build_scoped(scope) {
     ExitFailure(cause) =>
       match cause.find_error_option() {
-        Some(e) => {
-          inspect(e.reason().tag(), content="ConnectionError")
-          assert_eq(e.reason().info().operation, Some("config"))
-        }
-        None => fail("expected a typed failure")
+        Some(Config(InvalidData(_, message))) =>
+          assert_true(message.contains("postgres"), msg=message)
+        other => fail("expected a config error, got \{@debug.to_string(other)}")
       }
     ExitSuccess(_) => fail("expected the layer to fail")
   }

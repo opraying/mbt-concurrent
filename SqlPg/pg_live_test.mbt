@@ -327,7 +327,11 @@ async test "live: LISTEN/NOTIFY delivers payloads as a stream" {
     @async.with_task_group(group => {
       group.spawn_bg(() => {
         let rows = live_ok(client.listen("mbt_live_chan").take(2).run_collect())
-        got.push_iter(rows.iter())
+        for n in rows {
+          assert_eq(n.channel, "mbt_live_chan")
+          assert_true(n.process_id > 0)
+          got.push(n.payload)
+        }
       })
       // Notify until the listener has received both payloads.
       for i in 0..<100 {
@@ -780,4 +784,119 @@ async test "live: PgClient::layer_config provides PgClient and SqlClient" {
   ignore(scope.close_sequential(Succeeded, 5000))
   // The pool is shut down with the layer.
   assert_true(sql.unsafe_("SELECT 1").execute() is Failure(_))
+}
+
+///|
+async test "live: make_client runs on one session; notifications carry the notifier's process id" {
+  guard live_config() is Some(config) else { return }
+  let acquired : Ref[Int32] = { val: 0, }
+  let scope = @Async.AsyncScope::new()
+  let client = live_ok(
+    @SqlPg.PgClient::make_client(scope, config, on_acquire=_ => {
+      acquired.val += 1
+    }),
+  )
+  let sql = client.sql()
+  let pid_of = async fn() -> Int64 {
+    let rows = live_ok(
+      sql.unsafe_("SELECT pg_backend_pid()::int8 AS p").values(),
+    )
+    guard rows[0][0] is Int(p) else { fail("pid") }
+    p
+  }
+  let pid = pid_of()
+  assert_eq(pid_of(), pid)
+  assert_eq(acquired.val, 2)
+  assert_eq(client.stats().in_use, 1)
+  let got : Array[@SqlPg.Notification] = []
+  @async.with_task_group(group => {
+    group.spawn_bg(() => {
+      let rows = live_ok(client.listen("mbt_live_single").take(1).run_collect())
+      got.push_iter(rows.iter())
+    })
+    for _ in 0..<100 {
+      if got.length() == 1 {
+        break
+      }
+      ignore(live_ok(client.notify("mbt_live_single", "hello")))
+      @async.sleep(50)
+    }
+  })
+  assert_eq(got.length(), 1)
+  assert_eq(got[0].channel, "mbt_live_single")
+  assert_eq(got[0].payload, "hello")
+  // NOTIFY ran on the client's one session
+  assert_eq(got[0].process_id.to_int64(), pid)
+  ignore(scope.close_sequential(Succeeded, 5000))
+  assert_true(sql.unsafe_("SELECT 1").execute() is Failure(_))
+}
+
+///|
+async test "live: make_client(acquire_for_stream=true) streams on a separate session" {
+  guard live_config() is Some(config) else { return }
+  let scope = @Async.AsyncScope::new()
+  let shared = live_ok(@SqlPg.PgClient::make_client(scope, config))
+  let own = live_ok(
+    @SqlPg.PgClient::make_client(scope, config, acquire_for_stream=true),
+  )
+  let query = "SELECT pg_backend_pid()::int8 AS p"
+  let pid = async fn(
+    client : @SqlPg.PgClient,
+  ) -> (@Sql.SqlValue, @Sql.SqlValue) {
+    let direct = live_ok(client.sql().unsafe_(query).values())[0][0]
+    let streamed = live_ok(client.sql().unsafe_(query).stream().run_collect())
+    (direct, streamed[0].values()[0])
+  }
+  let (a, b) = pid(shared)
+  assert_eq(a, b)
+  let (c, d) = pid(own)
+  assert_true(c != d)
+  ignore(scope.close_sequential(Succeeded, 5000))
+}
+
+///|
+async test "live: on_acquire and connect_retry on a pooled client" {
+  guard live_config() is Some(config) else { return }
+  let acquired : Ref[Int32] = { val: 0, }
+  let released : Ref[Int32] = { val: 0, }
+  let attempts : Ref[Int32] = { val: 0, }
+  // the first connection attempt is refused by a dead port
+  let transport : @SqlPg.PgTransport = c => {
+    attempts.val += 1
+    if attempts.val == 1 {
+      @SqlPg.default_transport({ ..c, port: 1, })
+    } else {
+      @SqlPg.default_transport(c)
+    }
+  }
+  let scope = @Async.AsyncScope::new()
+  let client = live_ok(
+    @SqlPg.PgClient::scoped(
+      scope,
+      config,
+      transport~,
+      connect_retry=@Schedule.StepSchedule::recurs(3).as_value(0L),
+      on_acquire=s => {
+        acquired.val += 1
+        ignore(
+          s.add_finalizer("live", _ => {
+            released.val += 1
+            Ok(())
+          }),
+        )
+      },
+    ),
+  )
+  assert_eq(attempts.val, 2)
+  let before = acquired.val
+  let out = client.with_transaction(tx => {
+    ignore(live_ok(tx.sql().unsafe_("SELECT 1").execute()))
+    ignore(live_ok(tx.sql().unsafe_("SELECT 2").execute()))
+    Success(())
+  })
+  assert_true(out is Success(_))
+  // one checkout for the whole transaction
+  assert_eq(acquired.val, before + 1)
+  assert_eq(released.val, acquired.val)
+  ignore(scope.close_sequential(Succeeded, 5000))
 }

@@ -2,8 +2,10 @@
 
 ///|
 /// Failure of an HTTP client exchange (Effect HttpClientError). The first
-/// three variants are request errors (nothing was received), the last three
-/// are response errors.
+/// three variants are request errors (nothing was received), the next three
+/// are response errors. `RateLimiterError` is a request refused by
+/// `HttpClient::with_rate_limiter` (Effect `RateLimiterError`, a separate error
+/// type there).
 #derive(Eq, @debug.Debug)
 pub(all) suberror HttpClientError {
   /// The request could not be sent or the connection failed (also timeouts).
@@ -29,6 +31,13 @@ pub(all) suberror HttpClientError {
   )
   /// A body was required but the response had none.
   EmptyBodyError(method_~ : HttpMethod, url~ : String, status~ : Int32)
+  /// The request was refused by `HttpClient::with_rate_limiter` before it was
+  /// sent (Effect `RateLimiterError`); `error` says when to retry.
+  RateLimiterError(
+    method_~ : HttpMethod,
+    url~ : String,
+    error~ : @Resilience.RateLimitExceededError,
+  )
 }
 
 ///|
@@ -41,6 +50,7 @@ pub fn HttpClientError::http_method(self : HttpClientError) -> HttpMethod {
     StatusCodeError(method_~, ..) => method_
     DecodeError(method_~, ..) => method_
     EmptyBodyError(method_~, ..) => method_
+    RateLimiterError(method_~, ..) => method_
   }
 }
 
@@ -54,6 +64,7 @@ pub fn HttpClientError::url(self : HttpClientError) -> String {
     StatusCodeError(url~, ..) => url
     DecodeError(url~, ..) => url
     EmptyBodyError(url~, ..) => url
+    RateLimiterError(url~, ..) => url
   }
 }
 
@@ -91,6 +102,8 @@ pub fn HttpClientError::message(self : HttpClientError) -> String {
     DecodeError(status~, description~, ..) =>
       "DecodeError (\{status} \{m} \{url}): \{description}"
     EmptyBodyError(status~, ..) => "EmptyBodyError (\{status} \{m} \{url})"
+    RateLimiterError(error~, ..) =>
+      "RateLimiterError (\{m} \{url}): rate limit exceeded (retry after \{error.retry_after})"
   }
 }
 
@@ -165,6 +178,8 @@ pub fn HttpClientError::add_failure_redacted_names(
       )
     EmptyBodyError(method_~, url~, status~) =>
       EmptyBodyError(method_~, url=UrlParams::redact_url(url, names~), status~)
+    RateLimiterError(method_~, url~, error~) =>
+      RateLimiterError(method_~, url=UrlParams::redact_url(url, names~), error~)
   }
 }
 

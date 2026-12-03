@@ -19,6 +19,7 @@ import {
   "opraying/concurrent/Crypto",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Net",
+  "opraying/concurrent/Schedule",
   "opraying/concurrent/Sql",
   "opraying/concurrent/State",
   "opraying/concurrent/Stream",

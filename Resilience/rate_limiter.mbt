@@ -1196,13 +1196,9 @@ pub fn[D : @Concurrent.ToDuration] RateLimiterMemoryStore::consume(
               state.window_start_ms = now
             }
             state.count = state.count + tokens
-            let token_ms = tokens.to_int64() * win_ms / limit.to_int64()
-            let base = if state.reset_at_ms > now {
-              state.reset_at_ms
-            } else {
-              now
-            }
-            state.reset_at_ms = base + token_ms
+            // A capped window opens on its first admission and lasts the
+            // whole window; later admissions do not extend it (Effect 4.2.0).
+            state.reset_at_ms = state.window_start_ms + win_ms
             let reset_ms = state.reset_at_ms - now
             Ok({
               delay: @Concurrent.Duration::zero(),

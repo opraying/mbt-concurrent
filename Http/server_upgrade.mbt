@@ -309,7 +309,9 @@ pub async fn HttpServerRequest::upgrade(
 /// text and binary messages are emitted as bytes, written chunks are sent as
 /// binary messages, and ending the input closes the WebSocket with Close
 /// 1000. Any other protocol is switched with `upgrade_socket` and the raw
-/// connection bytes flow through the channel. The upgrade runs when the
+/// connection bytes flow through the channel; ending the input closes the
+/// connection (the live server's TCP transport has no write-side shutdown),
+/// which also ends the channel's output. The upgrade runs when the
 /// channel starts. Fails at once with `RequestParseError` when the request
 /// has no `Upgrade` header or did not come from the live server.
 pub fn HttpServerRequest::upgrade_channel(

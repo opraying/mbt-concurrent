@@ -91,6 +91,8 @@ pub struct McpServer {
   priv sessions : Map[Int32, Session]
   priv http_sessions : Map[String, Session]
   priv mut next_session : Int32
+  /// Logical clock ordering HTTP session use, for least-recently-used eviction.
+  priv mut use_clock : Int64
 }
 
 ///|
@@ -133,6 +135,7 @@ pub fn McpServer::make(
     sessions: Map([]),
     http_sessions: Map([]),
     next_session: 0,
+    use_clock: 0L,
   }
 }
 
@@ -682,6 +685,11 @@ priv struct Session {
   channel : (JsonRpcMessage) -> Unit
   backlog : Array[JsonRpcMessage]
   mut closed : Bool
+  /// When the session was last addressed (`McpServer.use_clock`).
+  mut last_used : Int64
+  /// HTTP requests of this session still running; an active session is not
+  /// evicted.
+  mut active : Int32
 }
 
 ///|
@@ -712,12 +720,41 @@ fn McpServer::open_session(
     channel,
     backlog: [],
     closed: false,
+    last_used: self.touch(),
+    active: 0,
   }
   self.sessions[key] = s
   if http_session_id is Some(id) {
     self.http_sessions[id] = s
   }
   s
+}
+
+///|
+/// Advance the session-use clock.
+fn McpServer::touch(self : McpServer) -> Int64 {
+  self.use_clock += 1L
+  self.use_clock
+}
+
+///|
+/// Close least recently used idle HTTP sessions until fewer than `max` remain
+/// (Effect `maxSessions`). Sessions with running requests are kept, so the
+/// count can stay above `max` until they become idle.
+fn McpServer::evict_http_sessions(self : McpServer, max : Int32) -> Unit {
+  while self.http_sessions.length() >= max {
+    let mut victim : Session? = None
+    for _, s in self.http_sessions {
+      if s.active == 0 {
+        match victim {
+          Some(v) if v.last_used <= s.last_used => ()
+          _ => victim = Some(s)
+        }
+      }
+    }
+    guard victim is Some(v) else { break }
+    self.close_session(v)
+  }
 }
 
 ///|

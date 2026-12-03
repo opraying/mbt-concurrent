@@ -9,6 +9,10 @@ pub(all) struct RpcTest {}
 /// Create an in-memory duplex `RpcClient` backed directly by `RpcServer`
 /// handlers using the no-serialization path, with full `Ack`, `Interrupt`,
 /// middleware, header, and trace context propagation (Effect `RpcTest.makeClient`).
+///
+/// `span_prefix`, when given, names the spans of both the client and the server
+/// (`<prefix>.<tag>`; by default `RpcClient` and `RpcServer`), and
+/// `span_attributes` are added to both (Effect `spanPrefix` / `spanAttributes`).
 pub fn RpcTest::make_client(
   group : RpcGroup,
   handlers : RpcHandlers,
@@ -21,6 +25,8 @@ pub fn RpcTest::make_client(
   supports_ack~ : Bool = true,
   disable_tracing~ : Bool = false,
   disable_fatal_defects~ : Bool = false,
+  span_prefix? : String,
+  span_attributes~ : ArrayView[(String, String)] = [],
   context~ : @Layer.Context = @Layer.Context::empty(),
 ) -> RpcClient {
   let deliver_ref : Ref[(FromServer) -> Unit] = { val: _ => (), }
@@ -29,6 +35,8 @@ pub fn RpcTest::make_client(
     handlers,
     on_from_server=(_cid, resp) => (deliver_ref.val)(resp),
     tracer?=server_tracer,
+    span_prefix=span_prefix.unwrap_or("RpcServer"),
+    span_attributes~,
     disable_tracing~,
     disable_fatal_defects~,
     supports_ack~,
@@ -41,6 +49,8 @@ pub fn RpcTest::make_client(
     middlewares?,
     tracer?,
     parent_span?,
+    span_prefix=span_prefix.unwrap_or("RpcClient"),
+    span_attributes~,
     disable_tracing~,
   )
   deliver_ref.val = write_from_server
@@ -50,7 +60,8 @@ pub fn RpcTest::make_client(
 ///|
 /// Create an in-process HTTP-backed `RpcClient` routed through `RpcServer::to_http_router`
 /// and `@Http.HttpRouter::to_client()`, exercising full wire serialization
-/// (JSON, NDJSON, or JSON-RPC) without opening a network socket.
+/// (JSON, NDJSON, or JSON-RPC) without opening a network socket. `span_prefix` and
+/// `span_attributes` are as in `RpcTest::make_client`.
 pub fn RpcTest::make_http_client(
   group : RpcGroup,
   handlers : RpcHandlers,
@@ -64,6 +75,8 @@ pub fn RpcTest::make_http_client(
   batch_window_ms~ : Int32 = 0,
   batch_max_size~ : Int32 = 32,
   disable_tracing~ : Bool = false,
+  span_prefix? : String,
+  span_attributes~ : ArrayView[(String, String)] = [],
   context~ : @Layer.Context = @Layer.Context::empty(),
 ) -> RpcClient {
   let router = RpcServer::to_http_router(
@@ -72,6 +85,8 @@ pub fn RpcTest::make_http_client(
     path~,
     serialization~,
     tracer?=server_tracer,
+    span_prefix=span_prefix.unwrap_or("RpcServer"),
+    span_attributes~,
     disable_tracing~,
     context~,
   )
@@ -89,6 +104,8 @@ pub fn RpcTest::make_http_client(
     middlewares?,
     tracer?,
     parent_span?,
+    span_prefix=span_prefix.unwrap_or("RpcClient"),
+    span_attributes~,
     disable_tracing~,
   )
 }

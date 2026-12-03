@@ -10,6 +10,9 @@ pub struct HttpClientRequest {
   hash : String?
   headers : Headers
   body : HttpBody
+  /// The declared path of an endpoint request and that path with its params
+  /// filled in (Effect's internal `ClientPath`), see `url_template`.
+  priv template : (String, String)?
 }
 
 ///|
@@ -22,6 +25,48 @@ pub fn HttpClientRequest::empty() -> HttpClientRequest {
     hash: None,
     headers: Headers::empty(),
     body: Empty,
+    template: None,
+  }
+}
+
+///|
+/// Mark this request as the request of an endpoint declared as `template`
+/// (e.g. `/users/:id`), whose filled-in path is `path` (e.g. `/users/1`).
+/// `HttpApiClient` sets it; `HttpClient::with_tracer_propagation` names the
+/// span after it and records it as `url.template`.
+pub fn HttpClientRequest::with_url_template(
+  self : HttpClientRequest,
+  template : String,
+  path~ : String,
+) -> HttpClientRequest {
+  { ..self, template: Some((template, path)), }
+}
+
+///|
+/// Drop the endpoint template (a redirect hop is a new request).
+pub fn HttpClientRequest::without_url_template(
+  self : HttpClientRequest,
+) -> HttpClientRequest {
+  { ..self, template: None, }
+}
+
+///|
+/// The declared endpoint path of this request, while its URL (without query
+/// and fragment) still ends with the path the endpoint built: a base URL
+/// prefix keeps it, a path rewrite drops it (Effect's internal `urlTemplate`).
+pub fn HttpClientRequest::url_template(self : HttpClientRequest) -> String? {
+  guard self.template is Some((template, path)) else { return None }
+  let mut head = self.url[:]
+  if head.find("#") is Some(i) {
+    head = head.exact_view(end=i)
+  }
+  if head.find("?") is Some(i) {
+    head = head.exact_view(end=i)
+  }
+  if head.has_suffix(path) {
+    Some(template)
+  } else {
+    None
   }
 }
 
@@ -237,6 +282,7 @@ pub fn HttpClientRequest::modify(
     hash: hash.unwrap_or(self.hash),
     headers: headers.unwrap_or(self.headers),
     body: body.unwrap_or(self.body),
+    template: self.template,
   }
 }
 

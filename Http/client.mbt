@@ -685,7 +685,7 @@ pub fn HttpClient::follow_redirects(
           .remove_header("baggage")
       }
       current = {
-        ..next_request,
+        ..next_request.without_url_template(),
         url: Url::to_string(target),
         url_params: UrlParams::empty(),
         hash: None,
@@ -748,26 +748,38 @@ pub fn HttpClient::with_scope(
 
 ///|
 /// Record a Client span per exchange on tracer and propagate it to the server
-/// through W3C traceparent and b3 request headers. The span is named
-/// "http.client METHOD", carries http.request.method, url.full (redacted)
-/// and http.response.status_code, and ends as Failed for 4xx/5xx responses
-/// and for failed exchanges.
+/// through W3C traceparent and b3 request headers. The span is named by
+/// `span_name(request, template)`, by default `"GET /users/:id"` for an
+/// endpoint request with a `url_template` and `"GET"` otherwise (Effect
+/// `HttpClient.SpanNameGenerator`). It carries http.request.method,
+/// url.template (when there is one), url.full (redacted) and
+/// http.response.status_code, and ends as Failed for 4xx/5xx responses and
+/// for failed exchanges.
 #alias(with_tracer)
 pub fn HttpClient::with_tracer_propagation(
   self : HttpClient,
   tracer : @Observe.Tracer,
   parent? : @Observe.Span,
+  span_name? : (HttpClientRequest, String?) -> String,
 ) -> HttpClient {
   self.transform((request, next) => {
-    let span = tracer.start_span(
-      "http.client \{request.http_method}",
-      parent?,
-      kind=Client,
-      attributes=[
-        ("http.request.method", HttpMethod::to_string(request.http_method)),
-        ("url.full", UrlParams::redact_url(request.url_string())),
-      ],
-    )
+    let template = request.url_template()
+    let name = match span_name {
+      Some(f) => f(request, template)
+      None =>
+        match template {
+          Some(t) => "\{request.http_method} \{t}"
+          None => request.http_method.to_string()
+        }
+    }
+    let attributes = [
+      ("http.request.method", HttpMethod::to_string(request.http_method)),
+    ]
+    if template is Some(t) {
+      attributes.push(("url.template", t))
+    }
+    attributes.push(("url.full", UrlParams::redact_url(request.url_string())))
+    let span = tracer.start_span(name, parent?, kind=Client, attributes~)
     let propagation = HttpTraceContext::from_span(span).to_headers(
       parent_span_id?=span.parent_span_id(),
     )
@@ -963,55 +975,67 @@ pub fn HttpClient::with_circuit_breaker(
 }
 
 ///|
+/// How `HttpClient::with_rate_limiter` reports a request the limiter refuses
+/// (Effect `WithRateLimiter.Options.failsWith`).
+#derive(Eq, @debug.Debug)
+pub(all) enum RateLimiterFailsWith {
+  /// `HttpClientError::RateLimiterError` carrying the limiter's error (the
+  /// default, like Effect's `"RateLimiterError"`): `retry_transient` does not
+  /// retry it and `circuit_breaker` does not count it.
+  RateLimiterError
+  /// A `TransportError` whose description carries the limiter's error (Effect
+  /// `"HttpClientError"`): an outer `retry_transient` retries it and
+  /// `circuit_breaker` counts it as a transport failure.
+  HttpClientError
+}
+
+///|
 /// Throttle outgoing HTTP client requests through a `@Resilience.RateLimiter`
 /// (Effect HttpClient.withRateLimiter). In `Delay` mode requests sleep until a
-/// permit is available; in `Fail` mode excess requests fail immediately with
-/// `TransportError`. Optional `max_429_retries` re-routes HTTP 429 responses
-/// back through the limiter.
+/// permit is available; in `Fail` mode excess requests fail immediately.
+/// `fails_with` decides how a refusal is reported: `RateLimiterError` (the
+/// default) or a `TransportError` (see `RateLimiterFailsWith`). Optional
+/// `max_429_retries` re-routes HTTP 429 responses back through the limiter.
 pub fn HttpClient::with_rate_limiter(
   self : HttpClient,
   limiter : @Resilience.RateLimiter,
   permits~ : Int32 = 1,
   on_exceeded~ : @Resilience.RateLimitOnExceeded = Delay,
   max_429_retries~ : Int32 = 0,
+  fails_with~ : RateLimiterFailsWith = RateLimiterError,
   async_clock? : @Async.AsyncClock,
 ) -> HttpClient {
   self.transform((request, next) => {
+    let refused = (err : @Resilience.RateLimitExceededError) => {
+      match fails_with {
+        RateLimiterError =>
+          HttpClientError::RateLimiterError(
+            method_=request.http_method,
+            url=request.url_string(),
+            error=err,
+          )
+        HttpClientError =>
+          TransportError(
+            method_=request.http_method,
+            url=request.url_string(),
+            description="rate limit exceeded (retry after \{err.retry_after})",
+          )
+      }
+    }
     let mut attempt = 0
     while true {
       match on_exceeded {
         Fail =>
           match limiter.consume(permits~, on_exceeded=Fail) {
             Ok(_) => ()
-            Err(err) =>
-              return Failure(
-                TransportError(
-                  method_=request.http_method,
-                  url=request.url_string(),
-                  description="rate limit exceeded (retry after \{err.retry_after})",
-                ),
-              )
+            Err(err) => return Failure(refused(err))
           }
         Delay =>
           match limiter.sleep(permits~, async_clock?) {
             Success(_) => ()
-            Failure(err) =>
-              return Failure(
-                TransportError(
-                  method_=request.http_method,
-                  url=request.url_string(),
-                  description="rate limit exceeded (retry after \{err.retry_after})",
-                ),
-              )
+            Failure(err) => return Failure(refused(err))
             FailureWithCleanup(err, c) =>
-              return FailureWithCleanup(
-                TransportError(
-                  method_=request.http_method,
-                  url=request.url_string(),
-                  description="rate limit exceeded (retry after \{err.retry_after})",
-                ),
-                c,
-              )
+              return FailureWithCleanup(refused(err), c)
             Interrupted(r) => return Interrupted(r)
             InterruptedWithCleanup(r, c) => return InterruptedWithCleanup(r, c)
             Defect(d) => return Defect(d)

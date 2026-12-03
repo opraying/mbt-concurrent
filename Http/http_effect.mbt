@@ -143,7 +143,8 @@ async fn apply_pre_response_handlers(
 
 ///|
 /// Run `app` on `request`, apply optional `middleware`, execute any registered
-/// pre-response handlers, convert failures into HTTP responses, deliver the
+/// pre-response handlers (those of `request_scope`, then those of the request,
+/// also on a response rendered from a failure or returned by middleware), convert failures into HTTP responses, deliver the
 /// final response via `handle_response`, and close `request_scope` unless
 /// auto-close was disabled or transferred to a stream
 /// (Effect HttpEffect.toHandled).
@@ -167,11 +168,15 @@ pub async fn HttpEffect::to_handled(
     Interrupted(_) | InterruptedWithCleanup(_, _) =>
       HttpServerResponse::empty(status=503)
   }
-  let pre_out = apply_pre_response_handlers(
-    req_scope.pre_response_handlers,
-    request,
-    response,
-  )
+  let pre_out = match
+    apply_pre_response_handlers(
+      req_scope.pre_response_handlers,
+      request,
+      response,
+    ) {
+    Success(resp) => request.run_pre_response_handlers(resp)
+    other => other
+  }
   let send_resp = match pre_out {
     Success(resp) => resp
     Failure(err) | FailureWithCleanup(err, _) => err.to_response()

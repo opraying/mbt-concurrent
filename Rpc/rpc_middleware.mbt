@@ -281,10 +281,13 @@ pub fn[E] RpcMiddleware::require_header(
 ///|
 /// Construct a tracing middleware that creates a `Server` span for each RPC
 /// request, linking to `remote_parent_span` when W3C `traceparent` was propagated.
+/// `span_attributes` are added to every span (Effect `spanAttributes`).
 pub fn RpcMiddleware::tracer(
   tracer : @Observe.Tracer,
   span_prefix~ : String = "RpcServer",
+  span_attributes~ : ArrayView[(String, String)] = [],
 ) -> RpcMiddleware {
+  let extra = span_attributes.to_owned()
   {
     name: "RpcMiddleware::tracer",
     error_json_schema: None,
@@ -296,6 +299,7 @@ pub fn RpcMiddleware::tracer(
         ("rpc.method", ctx.info.rpc_tag),
         ("rpc.request_id", ctx.info.request_id.to_string()),
       ]
+      attrs.append(extra)
       let span = match ctx.info.remote_parent_span {
         Some(ext) =>
           tracer.start_span_with_external_parent(
@@ -317,6 +321,7 @@ pub fn RpcMiddleware::tracer(
         ("rpc.method", ctx.info.rpc_tag),
         ("rpc.request_id", ctx.info.request_id.to_string()),
       ]
+      attrs.append(extra)
       let span = match ctx.info.remote_parent_span {
         Some(ext) =>
           tracer.start_span_with_external_parent(
