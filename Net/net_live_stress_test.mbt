@@ -601,11 +601,23 @@ async test "Net/live fault injection: abrupt disconnect, cancellation, closed po
   assert_true(abrupt_eofs.val >= 1)
 
   // 2. Connect to closed port -> Failure(OpenError(_))
-  let tmp_srv = expect_ok(@Net.SocketServer::listen(host="127.0.0.1", port=0))
-  let dead_addr = tmp_srv.address()
-  tmp_srv.close()
-  let closed_tcp = @Net.Socket::connect(dead_addr.host, dead_addr.port)
-  assert_true(closed_tcp is Failure(OpenError(_)))
+  // under parallel load another process can grab a just-released ephemeral
+  // port, so try a few fresh ones
+  let mut dead_addr = None
+  for _ in 0..<5 {
+    let tmp_srv = expect_ok(@Net.SocketServer::listen(host="127.0.0.1", port=0))
+    let addr = tmp_srv.address()
+    tmp_srv.close()
+    match @Net.Socket::connect(addr.host, addr.port) {
+      Failure(OpenError(_)) => {
+        dead_addr = Some(addr)
+        break
+      }
+      Success(sock) => sock.close()
+      _ => ()
+    }
+  }
+  guard dead_addr is Some(dead_addr) else { fail("no refused port found") }
   let closed_tls = @Net.Socket::with_connect_tls(
     dead_addr.host,
     dead_addr.port,
