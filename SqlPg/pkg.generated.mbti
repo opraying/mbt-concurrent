@@ -1,0 +1,279 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/SqlPg"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Crypto",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Sql",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+pub const OID_BOOL : Int32 = 16
+
+pub const OID_BPCHAR : Int32 = 1042
+
+pub const OID_BYTEA : Int32 = 17
+
+pub const OID_DATE : Int32 = 1082
+
+pub const OID_FLOAT4 : Int32 = 700
+
+pub const OID_FLOAT8 : Int32 = 701
+
+pub const OID_INT2 : Int32 = 21
+
+pub const OID_INT4 : Int32 = 23
+
+pub const OID_INT8 : Int32 = 20
+
+pub const OID_JSON : Int32 = 114
+
+pub const OID_JSONB : Int32 = 3802
+
+pub const OID_NAME : Int32 = 19
+
+pub const OID_NUMERIC : Int32 = 1700
+
+pub const OID_OID : Int32 = 26
+
+pub const OID_TEXT : Int32 = 25
+
+pub const OID_TIME : Int32 = 1083
+
+pub const OID_TIMESTAMP : Int32 = 1114
+
+pub const OID_TIMESTAMPTZ : Int32 = 1184
+
+pub const OID_UUID : Int32 = 2950
+
+pub const OID_VARCHAR : Int32 = 1043
+
+pub fn array_element_oid(Int32) -> Int32?
+
+pub fn decode_binary(Int32, BytesView) -> @Sql.SqlValue raise @Sql.SqlError
+
+pub fn decode_binary_array(BytesView) -> Array[@Sql.SqlValue] raise @Sql.SqlError
+
+pub fn decode_bytea_text(String) -> Bytes raise @Sql.SqlError
+
+pub fn decode_message(Byte, BytesView) -> BackendMessage raise @Sql.SqlError
+
+pub fn decode_numeric_binary(BytesView) -> String raise @Sql.SqlError
+
+pub fn decode_text(Int32, String) -> @Sql.SqlValue raise @Sql.SqlError
+
+pub async fn default_transport(PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise
+
+pub fn encode_bind(String, String, ArrayView[Bytes?], ArrayView[Int32]) -> Bytes raise @Sql.SqlError
+
+pub fn encode_cancel_request(Int32, BytesView) -> Bytes
+
+pub fn encode_close(Byte, String) -> Bytes raise @Sql.SqlError
+
+pub fn encode_copy_fail(String) -> Bytes raise @Sql.SqlError
+
+pub fn encode_describe(Byte, String) -> Bytes raise @Sql.SqlError
+
+pub fn encode_execute(String, Int32) -> Bytes raise @Sql.SqlError
+
+pub fn encode_flush() -> Bytes
+
+pub fn encode_param_text(@Sql.SqlValue) -> String?
+
+pub fn encode_parse(String, String, ArrayView[Int32]) -> Bytes raise @Sql.SqlError
+
+pub fn encode_password(String) -> Bytes raise @Sql.SqlError
+
+pub fn encode_query(String) -> Bytes raise @Sql.SqlError
+
+pub fn encode_sasl_initial(String, BytesView) -> Bytes raise @Sql.SqlError
+
+pub fn encode_sasl_response(BytesView) -> Bytes
+
+pub fn encode_ssl_request() -> Bytes
+
+pub fn encode_startup(ArrayView[(String, String)]) -> Bytes raise @Sql.SqlError
+
+pub fn encode_sync() -> Bytes
+
+pub fn encode_terminate() -> Bytes
+
+pub fn error_from_fields(ArrayView[(String, String)], operation? : String) -> @Sql.SqlError
+
+pub fn md5_password(String, String, BytesView) -> String
+
+pub fn parse_command_tag(String) -> (String, Int64)
+
+pub fn parse_text_array(Int32, String) -> Array[@Sql.SqlValue] raise @Sql.SqlError
+
+pub fn preferred_format(Int32) -> Int32
+
+pub fn saslprep(String) -> String
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum BackendMessage {
+  AuthenticationOk
+  AuthenticationCleartextPassword
+  AuthenticationMd5Password(salt~ : Bytes)
+  AuthenticationSasl(mechanisms~ : Array[String])
+  AuthenticationSaslContinue(Bytes)
+  AuthenticationSaslFinal(Bytes)
+  AuthenticationUnsupported(Int32)
+  BackendKeyData(process_id~ : Int32, secret_key~ : Bytes)
+  ParameterStatus(name~ : String, value~ : String)
+  ReadyForQuery(status~ : Byte)
+  RowDescription(Array[FieldDescription])
+  DataRow(Array[Bytes?])
+  CommandComplete(tag~ : String)
+  EmptyQueryResponse
+  ErrorResponse(Array[(String, String)])
+  NoticeResponse(Array[(String, String)])
+  ParseComplete
+  BindComplete
+  CloseComplete
+  NoData
+  PortalSuspended
+  ParameterDescription(Array[Int32])
+  NotificationResponse(process_id~ : Int32, channel~ : String, payload~ : String)
+  CopyInResponse
+  CopyOutResponse
+  CopyBothResponse
+  CopyData(Bytes)
+  CopyDone
+  NegotiateProtocolVersion(minor~ : Int32, unsupported~ : Array[String])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ChannelBindingMode {
+  NoChannelBinding
+  PreferChannelBinding
+  RequireChannelBinding
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FieldDescription {
+  name : String
+  table_oid : Int32
+  column : Int32
+  type_oid : Int32
+  type_size : Int32
+  type_modifier : Int32
+  format : Int32
+}
+
+pub struct MessageReader {
+  // private fields
+}
+pub fn MessageReader::buffered(Self) -> Int32
+pub fn MessageReader::feed(Self, BytesView) -> Unit
+pub fn MessageReader::new(max_message_size? : Int32) -> Self
+pub fn MessageReader::next(Self) -> BackendMessage? raise @Sql.SqlError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Notification {
+  process_id : Int32
+  channel : String
+  payload : String
+}
+
+pub struct PgClient {
+  // private fields
+}
+pub async fn PgClient::close(Self) -> Unit noraise
+pub fn PgClient::config(Self) -> PgConfig
+pub fn PgClient::json(Self, @json.Json) -> @Sql.Fragment
+pub fn PgClient::listen(Self, String) -> @Stream.Stream[String, @Sql.SqlError]
+pub fn PgClient::make(PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> Self
+pub async fn PgClient::notify(Self, String, String) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise
+pub async fn PgClient::scoped(@Async.AsyncScope, PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, transform_json? : Bool) -> @Concurrent.Outcome[Self, @Sql.SqlError] noraise
+pub fn PgClient::sql(Self) -> @Sql.SqlClient
+pub fn PgClient::stats(Self) -> @State.PoolStats
+
+pub(all) struct PgConfig {
+  host : String
+  port : Int32
+  database : String
+  user : String
+  password : String?
+  ssl_mode : SslMode
+  ssl_root_cert : String?
+  ssl_server_name : String?
+  channel_binding : ChannelBindingMode
+  application_name : String?
+  statement_timeout_ms : Int32?
+  connect_timeout_ms : Int32
+  cancel_timeout_ms : Int32
+  max_connections : Int32
+  max_message_size : Int32
+  max_result_rows : Int32
+  max_result_bytes : Int32
+  stream_batch_rows : Int32
+  prepared_cache_size : Int32
+  allow_cleartext_password : Bool
+  allow_md5_password : Bool
+  startup_params : Array[(String, String)]
+}
+pub fn PgConfig::from_url(String, base? : Self) -> Self raise @Sql.SqlError
+pub fn PgConfig::make(host? : String, port? : Int32, database? : String, user? : String, password? : String, ssl_mode? : SslMode, ssl_root_cert? : String, ssl_server_name? : String, channel_binding? : ChannelBindingMode, application_name? : String, statement_timeout_ms? : Int32, connect_timeout_ms? : Int32, cancel_timeout_ms? : Int32, max_connections? : Int32, max_message_size? : Int32, max_result_rows? : Int32, max_result_bytes? : Int32, stream_batch_rows? : Int32, prepared_cache_size? : Int32, allow_cleartext_password? : Bool, allow_md5_password? : Bool, startup_params? : ArrayView[(String, String)]) -> Self
+pub fn PgConfig::startup_parameters(Self) -> Array[(String, String)] raise @Sql.SqlError
+
+pub struct PgConnection {
+  // private fields
+}
+pub async fn PgConnection::cancel(Self) -> Unit noraise
+pub async fn PgConnection::close(Self) -> Unit noraise
+pub async fn PgConnection::connect(PgConfig, transport? : async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise, random? : @Crypto.SecureRandom) -> @Concurrent.Outcome[Self, @Sql.SqlError] noraise
+pub async fn PgConnection::execute(Self, String, ArrayView[@Sql.SqlValue], prepared? : Bool) -> @Concurrent.Outcome[@Sql.SqlResult, @Sql.SqlError] noraise
+pub fn PgConnection::is_open(Self) -> Bool
+pub fn PgConnection::is_tls(Self) -> Bool
+pub async fn PgConnection::next_notification(Self) -> @Concurrent.Outcome[Notification, @Sql.SqlError] noraise
+pub fn PgConnection::parameter(Self, String) -> String?
+pub fn PgConnection::process_id(Self) -> Int32
+pub fn PgConnection::stream(Self, String, ArrayView[@Sql.SqlValue]) -> @Stream.Stream[@Sql.Row, @Sql.SqlError]
+pub fn PgConnection::transaction_status(Self) -> Byte
+pub impl Eq for PgConnection
+
+pub(all) struct PgSocket {
+  socket : @Net.Socket
+  tls : Bool
+  channel_binding : Bytes?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScramBinding {
+  NoBinding
+  ClientSupports
+  TlsServerEndPoint(Bytes)
+}
+
+pub struct ScramClient {
+  // private fields
+}
+pub fn ScramClient::client_final(Self, String) -> String raise @Sql.SqlError
+pub fn ScramClient::client_first(Self) -> String
+pub fn ScramClient::mechanism(Self) -> String
+pub fn ScramClient::new(String, nonce~ : String, binding? : ScramBinding, user? : String, max_iterations? : Int32) -> Self
+pub fn ScramClient::verify_server_final(Self, String) -> Unit raise @Sql.SqlError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SslMode {
+  Disable
+  Prefer
+  Require
+  VerifyCa
+  VerifyFull
+}
+
+// Type aliases
+pub type PgTransport = async (PgConfig) -> @Concurrent.Outcome[PgSocket, @Sql.SqlError] noraise
+
+// Traits

@@ -311,7 +311,7 @@ pub struct SqlConnection {
 }
 pub async fn SqlConnection::execute(Self, String, ArrayView[SqlValue]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise
 pub async fn SqlConnection::execute_batch(Self, ArrayView[(String, Array[SqlValue])]) -> @Concurrent.Outcome[Array[SqlResult], SqlError] noraise
-pub async fn SqlConnection::execute_raw(Self, String, ArrayView[SqlValue]) -> @Concurrent.Outcome[SqlResult, SqlError] noraise
+pub async fn SqlConnection::execute_raw(Self, String, ArrayView[SqlValue], prepared? : Bool) -> @Concurrent.Outcome[SqlResult, SqlError] noraise
 pub fn SqlConnection::execute_stream(Self, String, ArrayView[SqlValue]) -> @Stream.Stream[Row, SqlError]
 pub async fn SqlConnection::execute_unprepared(Self, String, ArrayView[SqlValue]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise
 pub async fn SqlConnection::execute_values(Self, String, ArrayView[SqlValue]) -> @Concurrent.Outcome[Array[Array[SqlValue]], SqlError] noraise

@@ -1,0 +1,50 @@
+// Pure-MoonBit PostgreSQL protocol v3 driver for the Sql package: SCRAM-SHA-256
+// authentication, extended-query prepared statements, text and binary codecs,
+// LISTEN/NOTIFY streams, CancelRequest on interrupt, TLS and a connection pool.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/double",
+  "moonbitlang/core/int",
+  "moonbitlang/core/int64",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Crypto",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Sql",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+#cfg(any(target="native", target="wasm"))
+import {
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/async/tls",
+}
+
+#cfg(target="native")
+import {
+  "moonbitlang/core/env",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+    "moonbitlang/core/async/socket",
+    "moonbitlang/core/async/tls",
+  ],
+  targets: {
+    "tls_live.mbt": [ "native", "wasm" ],
+    "tls_js.mbt": [ "js" ],
+    "pg_live_test.mbt": [ "native" ],
+    "transcript_capture_test.mbt": [ "native" ],
+  },
+)

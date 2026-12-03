@@ -58,13 +58,15 @@ pub fn SqlConnection::is_open(self : SqlConnection) -> Bool {
 }
 
 ///|
-/// Runs a prepared statement and returns its full result (Effect `executeRaw`).
+/// Runs a statement (prepared unless `prepared` is false) and returns its full result
+/// (Effect `executeRaw`).
 pub async fn SqlConnection::execute_raw(
   self : SqlConnection,
   sql : String,
   params : ArrayView[SqlValue],
+  prepared~ : Bool = true,
 ) -> @Concurrent.Outcome[SqlResult, SqlError] noraise {
-  (self.execute_fn)(sql, params.to_owned(), true)
+  (self.execute_fn)(sql, params.to_owned(), prepared)
 }
 
 ///|
