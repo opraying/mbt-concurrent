@@ -37,6 +37,10 @@ priv struct Prepared {
 let connection_ids : Ref[Int32] = { val: 0, }
 
 ///|
+/// Notifications queued on a session while it answers queries.
+let max_queued_notifications : Int32 = 1024
+
+///|
 /// One PostgreSQL session. Operations are serialized by an internal lock; an
 /// interrupted operation sends a CancelRequest on a side connection and closes the
 /// session, which is then no longer `is_open`.
@@ -614,8 +618,13 @@ async fn PgConnection::receive(
 ) -> @Concurrent.Outcome[BackendMessage, @Sql.SqlError] noraise {
   while true {
     match self.next_message() {
-      Success(NotificationResponse(process_id~, channel~, payload~)) =>
+      Success(NotificationResponse(process_id~, channel~, payload~)) => {
+        // Bounded: a session that LISTENs but never drains keeps the newest ones.
+        if self.notifications.length() >= max_queued_notifications {
+          ignore(self.notifications.remove(0))
+        }
         self.notifications.push({ process_id, channel, payload, })
+      }
       Success(NoticeResponse(_)) => ()
       other => return other
     }

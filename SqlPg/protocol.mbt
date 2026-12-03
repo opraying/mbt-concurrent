@@ -531,46 +531,42 @@ pub fn decode_message(
 }
 
 ///|
-/// Incremental framing of the backend byte stream: `feed` received bytes, then take
-/// complete messages with `next`. A message whose declared length exceeds
-/// `max_message_size` is a protocol error (a hostile or confused server cannot make the
-/// client buffer without bound).
+/// Incremental framing of the backend byte stream: ¤feed¤ received bytes, then take
+/// complete messages with ¤next¤. Buffering is amortized linear (consumed bytes are
+/// compacted away lazily). A message whose declared length exceeds
+/// ¤max_message_size¤ is a protocol error, so a hostile or confused server cannot make
+/// the client buffer without bound.
 pub struct MessageReader {
-  priv buf : @buffer.Buffer
-  priv mut data : Bytes
+  priv mut buf : @buffer.Buffer
   priv mut pos : Int32
   priv max_message_size : Int32
 }
 
 ///|
-/// A reader accepting messages up to `max_message_size` bytes (default 16 MiB).
+/// A reader accepting messages up to ¤max_message_size¤ bytes (default 16 MiB).
 pub fn MessageReader::new(
   max_message_size~ : Int32 = 16 * 1024 * 1024,
 ) -> MessageReader {
-  { buf: @buffer.Buffer(), data: b"", pos: 0, max_message_size, }
+  { buf: @buffer.Buffer(), pos: 0, max_message_size, }
 }
 
 ///|
 /// Appends received bytes.
 pub fn MessageReader::feed(self : MessageReader, chunk : BytesView) -> Unit {
-  if self.pos > 0 {
-    // Compact: keep the unread tail.
-    let tail = self.data[self.pos:]
-    self.buf.reset()
-    self.buf.write_bytes(tail)
+  if self.pos > 0 && self.pos * 2 >= self.buf.length() {
+    let tail = Bytes::from_array(self.buf.view()[self.pos:])
+    let fresh = @buffer.Buffer(capacity=tail.length() + chunk.length())
+    fresh.write_bytes(tail)
+    self.buf = fresh
     self.pos = 0
-  } else if self.buf.length() != self.data.length() {
-    self.buf.reset()
-    self.buf.write_bytes(self.data)
   }
   self.buf.write_bytes(chunk)
-  self.data = self.buf.to_bytes()
 }
 
 ///|
 /// The number of buffered, unconsumed bytes.
 pub fn MessageReader::buffered(self : MessageReader) -> Int32 {
-  self.data.length() - self.pos
+  self.buf.length() - self.pos
 }
 
 ///|
@@ -578,12 +574,12 @@ pub fn MessageReader::buffered(self : MessageReader) -> Int32 {
 pub fn MessageReader::next(
   self : MessageReader,
 ) -> BackendMessage? raise @Sql.SqlError {
-  let avail = self.data.length() - self.pos
+  let d = self.buf.view()
+  let p = self.pos
+  let avail = d.length() - p
   if avail < 5 {
     return None
   }
-  let d = self.data
-  let p = self.pos
   let tag = d[p]
   let len = (d[p + 1].to_int() << 24) |
     (d[p + 2].to_int() << 16) |
@@ -601,7 +597,12 @@ pub fn MessageReader::next(
   if avail < len + 1 {
     return None
   }
-  let msg = decode_message(tag, d[p + 5:p + 1 + len])
+  let body = Bytes::from_array(d[p + 5:p + 1 + len])
+  let msg = decode_message(tag, body)
   self.pos = p + 1 + len
+  if self.pos == self.buf.length() {
+    self.buf.reset()
+    self.pos = 0
+  }
   Some(msg)
 }
