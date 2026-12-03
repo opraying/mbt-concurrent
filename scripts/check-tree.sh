@@ -43,7 +43,7 @@ def parse_moon_pkg_non_test_imports(pkg_file):
 
 pkg_files = sorted(
     p for p in glob.glob("**/moon.pkg", recursive=True)
-    if not any(seg in p.split(os.sep) for seg in ("_build", "_cache", "_release", ".mooncakes", "node_modules"))
+    if not any(seg in p.split(os.sep) for seg in ("_build", "_cache", "_release", ".mooncakes", "node_modules", "upstream-repros"))
 )
 
 pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema", "Protobuf", "Crypto"}
