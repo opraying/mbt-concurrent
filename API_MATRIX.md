@@ -53,7 +53,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `LayerMap` | `Layer.LayerMap` | 2 | 2 | 0 | 0 | 0 | 0 | 10 | 100% |
 | `LayerRef` | `Layer.LayerRef` | 1 | 1 | 0 | 0 | 0 | 0 | 9 | 100% |
 | `LogLevel` | `Observe.LogLevel` | 7 | 7 | 0 | 0 | 0 | 0 | 2 | 100% |
-| `Logger` | `Observe.Logger` `Layer.LoggerLayer` `Platform.*` | 21 | 19 | 0 | 0 | 2 | 0 | 18 | 100% |
+| `Logger` | `Observe.Logger` `Layer.LoggerLayer` `Platform.*` | 21 | 19 | 0 | 0 | 2 | 0 | 20 | 100% |
 | `ManagedRuntime` | `Layer.ManagedRuntime` | 2 | 1 | 0 | 0 | 1 | 0 | 9 | 100% |
 | `Match` | `Data.Match` `Data.Matcher` | 41 | 35 | 0 | 0 | 6 | 0 | 21 | 100% |
 | `Metric` | `Observe.MetricRegistry` `Observe.Counter` `Observe.Gauge` `Observe.Histogram` `Observe.Summary` `Observe.Frequency` `Layer.FiberRuntimeMetrics` | 27 | 25 | 1 | 0 | 1 | 0 | 81 | 100% |
@@ -128,9 +128,9 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `persistence/KeyValueStore` | `Persistence.KeyValueStore` `Persistence.TypedKeyValueStore` `Platform.*` | 8 | 7 | 0 | 0 | 1 | 0 | 41 | 100% |
 | `persistence/Persistable` | `Persistence.Persistable` | 4 | 3 | 0 | 0 | 1 | 0 | 3 | 100% |
 | `persistence/PersistedCache` | `Persistence.PersistedCache` | 1 | 1 | 0 | 0 | 0 | 0 | 9 | 100% |
-| `persistence/PersistedQueue` | `Persistence.PersistedQueue` `Sql.PersistedQueueSql` | 14 | 12 | 0 | 0 | 2 | 0 | 22 | 100% |
+| `persistence/PersistedQueue` | `Persistence.PersistedQueue` `Sql.PersistedQueueSql` | 14 | 12 | 0 | 0 | 2 | 0 | 24 | 100% |
 | `persistence/Persistence` | `Persistence.ResultPersistence` `Persistence.ResultPersistenceStore` | 12 | 6 | 0 | 0 | 6 | 0 | 11 | 100% |
-| `persistence/RateLimiter` | `Resilience.RateLimiter` `Resilience.KeyedRateLimiter` `Resilience.PersistedRateLimiter` `Resilience.RateLimiterMemoryStore` | 9 | 6 | 0 | 0 | 3 | 0 | 29 | 100% |
+| `persistence/RateLimiter` | `Resilience.RateLimiter` `Resilience.KeyedRateLimiter` `Resilience.PersistedRateLimiter` `Resilience.RateLimiterMemoryStore` | 9 | 6 | 0 | 0 | 3 | 0 | 32 | 100% |
 | `persistence/UserDirectories` | `Platform.UserDirectories` | 3 | 3 | 0 | 0 | 0 | 0 | 8 | 100% |
 | `http/Cookies` | `Http.Cookies` `Http.Cookie` | 29 | 25 | 1 | 0 | 3 | 0 | 4 | 100% |
 | `http/Etag` | `Http.Etag` | 3 | 3 | 0 | 0 | 0 | 0 | 4 | 100% |
@@ -219,7 +219,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `http-api/HttpApiBuilder` | `HttpApi.HttpApiBuilder` | 7 | 7 | 0 | 0 | 0 | 0 | 16 | 100% |
 | `http-api/HttpApiClient` | `HttpApi.HttpApiClient` | 10 | 9 | 0 | 0 | 1 | 0 | 17 | 100% |
 | `http-api/HttpApiEndpoint` | `HttpApi.HttpApiEndpoint` | 13 | 12 | 0 | 0 | 1 | 0 | 26 | 100% |
-| `http-api/HttpApiError` | `HttpApi.HttpApiError` `HttpApi.HttpApiDecodeError` `HttpApi.ProblemDetails` | 0 | 0 | 0 | 0 | 0 | 0 | 47 | - |
+| `http-api/HttpApiError` | `HttpApi.HttpApiError` `HttpApi.HttpApiDecodeError` `HttpApi.ProblemDetails` | 0 | 0 | 0 | 0 | 0 | 0 | 52 | - |
 | `http-api/HttpApiGroup` | `HttpApi.HttpApiGroup` | 2 | 1 | 0 | 0 | 1 | 0 | 20 | 100% |
 | `http-api/HttpApiMiddleware` | `HttpApi.HttpApiMiddleware` | 5 | 5 | 0 | 0 | 0 | 0 | 17 | 100% |
 | `http-api/HttpApiScalar` | `HttpApi.HttpApiScalar` | 2 | 2 | 0 | 0 | 0 | 0 | 2 | 100% |
@@ -2057,7 +2057,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (2):** `isLogger`, `consolePrettyBrowser`
 
-**Ours only (18):** `@Observe.Logger::combine`, `@Observe.Logger::console`, `@Observe.Logger::debug`, `@Observe.Logger::dynamic_min_level`, `@Observe.Logger::error`, `@Observe.Logger::fatal`, `@Observe.Logger::filter_min_level`, `@Observe.Logger::format_pretty`, `@Observe.Logger::from_sink`, `@Observe.Logger::in_memory`, `@Observe.Logger::info`, `@Observe.Logger::json_lines`, `@Observe.Logger::log`, `@Observe.Logger::logfmt`, `@Observe.Logger::map_input`, `@Observe.Logger::trace`, `@Observe.Logger::warn`, `@Observe.Logger::with_annotations`
+**Ours only (20):** `@Observe.Logger::combine`, `@Observe.Logger::console`, `@Observe.Logger::debug`, `@Observe.Logger::dynamic_min_level`, `@Observe.Logger::error`, `@Observe.Logger::fatal`, `@Observe.Logger::filter_min_level`, `@Observe.Logger::format_pretty`, `@Observe.Logger::from_sink`, `@Observe.Logger::in_memory`, `@Observe.Logger::info`, `@Observe.Logger::json_lines`, `@Observe.Logger::log`, `@Observe.Logger::logfmt`, `@Observe.Logger::map_input`, `@Observe.Logger::trace`, `@Observe.Logger::warn`, `@Observe.Logger::with_annotations`, `@Observe.Logger::with_fiber_id`, `@Observe.Logger::with_log_span`
 
 <details><summary>Matched (19) with MoonBit signatures</summary>
 
@@ -2159,7 +2159,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | --- | --- |
 | `counter` | `fn MetricRegistry::counter(Self, String, labels? : ArrayView[(String, String)], description? : String, incremental? : Bool) -> Counter` |
 | `gauge` | `fn MetricRegistry::gauge(Self, String, labels? : ArrayView[(String, String)], description? : String) -> Gauge` |
-| `frequency` | `fn MetricRegistry::frequency(Self, String, labels? : ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String) -> Frequency` |
+| `frequency` | `fn MetricRegistry::frequency(Self, String, labels? : ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String, preregistered_words? : ArrayView[String]) -> Frequency` |
 | `histogram` | `fn MetricRegistry::histogram(Self, String, ArrayView[Double], labels? : ArrayView[(String, String)], description? : String) -> Histogram` |
 | `summary` | `fn MetricRegistry::summary(Self, String, labels? : ArrayView[(String, String)], quantiles? : ArrayView[Double], max_samples? : Int32, max_age_ms? : Int64, clock? : @Concurrent.Clock, description? : String) -> Summary` |
 | `summaryWithTimestamp` | `fn MetricRegistry::summary(Self, String, labels? : ArrayView[(String, String)], quantiles? : ArrayView[Double], max_samples? : Int32, max_age_ms? : Int64, clock? : @Concurrent.Clock, description? : String) -> Summary` |
@@ -2174,7 +2174,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `withConstantInput` | `fn Counter::with_constant_input(Self, Double) -> () -> Unit` |
 | `withAttributes` | `fn Counter::tagged(Self, ArrayView[(String, String)]) -> Self` |
 | `snapshot` | `fn MetricRegistry::snapshot(Self) -> Array[MetricSnapshot]` |
-| `dump` | `fn MetricRegistry::dump(Self, prefix? : String) -> String` |
+| `dump` | `fn MetricRegistry::dump(Self) -> String` |
 | `snapshotUnsafe` | `fn MetricRegistry::snapshot(Self) -> Array[MetricSnapshot]` |
 | `boundariesFromIterable` | `fn MetricRegistry::boundaries_from_array(ArrayView[Double]) -> Array[Double]` |
 | `linearBoundaries` | `fn MetricRegistry::linear_boundaries(start~ : Double, width~ : Double, count~ : Int32) -> Array[Double]` |
@@ -4237,8 +4237,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `make` | `fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self` |
-| `layer` | `fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]` |
+| `make` | `fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self` |
+| `layer` | `fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]` |
 | `consecutive` | `fn CircuitBreaker::consecutive(Int32) -> BreakerTripPolicy` |
 | `rate` | `fn CircuitBreaker::rate(threshold? : Double, size? : Int32, minimum_calls? : Int32) -> BreakerTripPolicy` |
 | `success` | `fn CircuitBreaker::success() -> BreakerOutcome` |
@@ -4300,7 +4300,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (2):** `makeStoreRedis`, `layerStoreRedis`
 
-**Ours only (22):** `@Persistence.PersistedQueue::ack`, `@Persistence.PersistedQueue::cleanup`, `@Persistence.PersistedQueue::clear`, `@Persistence.PersistedQueue::dead_letter_cause`, `@Persistence.PersistedQueue::dead_letter_count`, `@Persistence.PersistedQueue::dead_letters`, `@Persistence.PersistedQueue::drain_batch`, `@Persistence.PersistedQueue::in_flight_count`, `@Persistence.PersistedQueue::is_empty`, `@Persistence.PersistedQueue::is_shutdown`, `@Persistence.PersistedQueue::memory`, `@Persistence.PersistedQueue::nack`, `@Persistence.PersistedQueue::offer`, `@Persistence.PersistedQueue::offer_all`, `@Persistence.PersistedQueue::peek`, `@Persistence.PersistedQueue::pending_count`, `@Persistence.PersistedQueue::requeue_unacked`, `@Persistence.PersistedQueue::shutdown`, `@Persistence.PersistedQueue::size`, `@Persistence.PersistedQueue::take`, `@Persistence.PersistedQueue::take_receipt`, `@Persistence.PersistedQueue::try_take`
+**Ours only (24):** `@Persistence.PersistedQueue::ack`, `@Persistence.PersistedQueue::cleanup`, `@Persistence.PersistedQueue::clear`, `@Persistence.PersistedQueue::dead_letter_cause`, `@Persistence.PersistedQueue::dead_letter_count`, `@Persistence.PersistedQueue::dead_letters`, `@Persistence.PersistedQueue::drain_batch`, `@Persistence.PersistedQueue::from_store`, `@Persistence.PersistedQueue::in_flight_count`, `@Persistence.PersistedQueue::is_empty`, `@Persistence.PersistedQueue::is_shutdown`, `@Persistence.PersistedQueue::make_factory_from_store`, `@Persistence.PersistedQueue::memory`, `@Persistence.PersistedQueue::nack`, `@Persistence.PersistedQueue::offer`, `@Persistence.PersistedQueue::offer_all`, `@Persistence.PersistedQueue::peek`, `@Persistence.PersistedQueue::pending_count`, `@Persistence.PersistedQueue::requeue_unacked`, `@Persistence.PersistedQueue::shutdown`, `@Persistence.PersistedQueue::size`, `@Persistence.PersistedQueue::take`, `@Persistence.PersistedQueue::take_receipt`, `@Persistence.PersistedQueue::try_take`
 
 <details><summary>Matched (12) with MoonBit signatures</summary>
 
@@ -4312,12 +4312,12 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `layerCleanup` | `fn[A] PersistedQueue::layer_cleanup(Self[A], interval? : @Concurrent.Duration, clock? : @Async.AsyncClock, group? : @async.TaskGroup, run_immediately? : Bool, time_to_live? : @Concurrent.Duration, failed_time_to_live? : @Concurrent.Duration) -> @Layer.Layer[StoreError]` |
 | `isDeadLetterCause` | `fn[E] PersistedQueue::is_dead_letter_cause(@Concurrent.Cause[E]) -> Bool` |
 | `layerStoreMemory` | `fn[E] PersistedQueue::layer_store_memory(tag? : @Layer.ServiceTag[PersistedQueueFactory]) -> @Layer.Layer[E]` |
-| `makeStoreSql` | `async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise` |
-| `makeStorageSql` | `fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String) -> @Persistence.PersistedQueueFactory` |
+| `makeStoreSql` | `async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise` |
+| `makeStorageSql` | `fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Persistence.PersistedQueueFactory` |
 | `migrationsSql` | `fn PersistedQueueSql::migrations_sql(SqlClient, table_name? : String) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise` |
 | `layerMigrationsSql` | `fn PersistedQueueSql::layer_migrations_sql(table_name? : String) -> @Layer.Layer[MigrationError]` |
-| `layerStorageSql` | `fn PersistedQueueSql::layer_storage_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[SqlError]` |
-| `layerStoreSql` | `fn PersistedQueueSql::layer_store_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[MigrationError]` |
+| `layerStorageSql` | `fn PersistedQueueSql::layer_storage_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory], poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Layer.Layer[SqlError]` |
+| `layerStoreSql` | `fn PersistedQueueSql::layer_store_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory], poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Layer.Layer[MigrationError]` |
 
 </details>
 
@@ -4344,7 +4344,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (3):** `makeStoreRedis`, `layerStoreRedis`, `layerStoreRedisConfig`
 
-**Ours only (29):** `@Resilience.KeyedRateLimiter::acquire_async`, `@Resilience.KeyedRateLimiter::consume`, `@Resilience.KeyedRateLimiter::evict_idle`, `@Resilience.KeyedRateLimiter::key_count`, `@Resilience.KeyedRateLimiter::protect_task`, `@Resilience.KeyedRateLimiter::remove`, `@Resilience.KeyedRateLimiter::try_acquire`, `@Resilience.KeyedRateLimiter::with_limit`, `@Resilience.PersistedRateLimiter::acquire_async`, `@Resilience.PersistedRateLimiter::make`, `@Resilience.PersistedRateLimiter::retry_after_ms`, `@Resilience.PersistedRateLimiter::try_acquire`, `@Resilience.PersistedRateLimiter::with_limit`, `@Resilience.RateLimiter::acquire_async`, `@Resilience.RateLimiter::consume`, `@Resilience.RateLimiter::fixed_window`, `@Resilience.RateLimiter::new`, `@Resilience.RateLimiter::on_rejected`, `@Resilience.RateLimiter::protect_task`, `@Resilience.RateLimiter::retry_after_ms`, `@Resilience.RateLimiter::sleep`, `@Resilience.RateLimiter::tag`, `@Resilience.RateLimiter::try_acquire`, `@Resilience.RateLimiter::with_limit`, `@Resilience.RateLimiterMemoryStore::clear`, `@Resilience.RateLimiterMemoryStore::consume`, `@Resilience.RateLimiterMemoryStore::key_count`, `@Resilience.RateLimiterMemoryStore::sleep`, `@Resilience.RateLimiterMemoryStore::tag`
+**Ours only (32):** `@Resilience.KeyedRateLimiter::acquire_async`, `@Resilience.KeyedRateLimiter::consume`, `@Resilience.KeyedRateLimiter::evict_idle`, `@Resilience.KeyedRateLimiter::key_count`, `@Resilience.KeyedRateLimiter::protect_task`, `@Resilience.KeyedRateLimiter::remove`, `@Resilience.KeyedRateLimiter::try_acquire`, `@Resilience.KeyedRateLimiter::with_limit`, `@Resilience.PersistedRateLimiter::acquire_async`, `@Resilience.PersistedRateLimiter::make`, `@Resilience.PersistedRateLimiter::retry_after_ms`, `@Resilience.PersistedRateLimiter::try_acquire`, `@Resilience.PersistedRateLimiter::with_limit`, `@Resilience.RateLimiter::acquire_async`, `@Resilience.RateLimiter::consume`, `@Resilience.RateLimiter::fixed_window`, `@Resilience.RateLimiter::new`, `@Resilience.RateLimiter::on_rejected`, `@Resilience.RateLimiter::protect_task`, `@Resilience.RateLimiter::retry_after_ms`, `@Resilience.RateLimiter::sleep`, `@Resilience.RateLimiter::tag`, `@Resilience.RateLimiter::try_acquire`, `@Resilience.RateLimiter::with_limit`, `@Resilience.RateLimiterMemoryStore::adaptive_consume`, `@Resilience.RateLimiterMemoryStore::adaptive_feedback`, `@Resilience.RateLimiterMemoryStore::clear`, `@Resilience.RateLimiterMemoryStore::consume`, `@Resilience.RateLimiterMemoryStore::key_count`, `@Resilience.RateLimiterMemoryStore::sleep`, `@Resilience.RateLimiterMemoryStore::sweep`, `@Resilience.RateLimiterMemoryStore::tag`
 
 <details><summary>Matched (6) with MoonBit signatures</summary>
 
@@ -6139,7 +6139,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http-api/HttpApiError` -> HttpApi.HttpApiError, HttpApi.HttpApiDecodeError, HttpApi.ProblemDetails  (-)
 
-**Ours only (47):** `@HttpApi.HttpApiError::bad_request`, `@HttpApi.HttpApiError::bad_request_schema`, `@HttpApi.HttpApiError::conflict`, `@HttpApi.HttpApiError::conflict_schema`, `@HttpApi.HttpApiError::decode_error`, `@HttpApi.HttpApiError::forbidden`, `@HttpApi.HttpApiError::forbidden_schema`, `@HttpApi.HttpApiError::from_json`, `@HttpApi.HttpApiError::from_status`, `@HttpApi.HttpApiError::gone`, `@HttpApi.HttpApiError::internal_server_error`, `@HttpApi.HttpApiError::internal_server_error_schema`, `@HttpApi.HttpApiError::message`, `@HttpApi.HttpApiError::method_not_allowed`, `@HttpApi.HttpApiError::not_acceptable`, `@HttpApi.HttpApiError::not_found`, `@HttpApi.HttpApiError::not_found_schema`, `@HttpApi.HttpApiError::not_implemented`, `@HttpApi.HttpApiError::payload_too_large`, `@HttpApi.HttpApiError::request_timeout`, `@HttpApi.HttpApiError::schema`, `@HttpApi.HttpApiError::service_unavailable`, `@HttpApi.HttpApiError::service_unavailable_schema`, `@HttpApi.HttpApiError::status`, `@HttpApi.HttpApiError::status_schema`, `@HttpApi.HttpApiError::tag`, `@HttpApi.HttpApiError::to_empty_response`, `@HttpApi.HttpApiError::to_json`, `@HttpApi.HttpApiError::to_response`, `@HttpApi.HttpApiError::too_many_requests`, `@HttpApi.HttpApiError::too_many_requests_schema`, `@HttpApi.HttpApiError::unauthorized`, `@HttpApi.HttpApiError::unauthorized_schema`, `@HttpApi.HttpApiError::unprocessable_entity`, `@HttpApi.HttpApiError::unprocessable_entity_schema`, `@HttpApi.HttpApiDecodeError::from_issue`, `@HttpApi.HttpApiDecodeError::from_json`, `@HttpApi.HttpApiDecodeError::new`, `@HttpApi.HttpApiDecodeError::schema`, `@HttpApi.HttpApiDecodeError::status`, `@HttpApi.HttpApiDecodeError::to_json`, `@HttpApi.HttpApiDecodeError::to_response`, `@HttpApi.ProblemDetails::from_decode_error`, `@HttpApi.ProblemDetails::new`, `@HttpApi.ProblemDetails::schema`, `@HttpApi.ProblemDetails::to_json`, `@HttpApi.ProblemDetails::to_response`
+**Ours only (52):** `@HttpApi.HttpApiError::bad_request`, `@HttpApi.HttpApiError::bad_request_schema`, `@HttpApi.HttpApiError::conflict`, `@HttpApi.HttpApiError::conflict_schema`, `@HttpApi.HttpApiError::decode_error`, `@HttpApi.HttpApiError::forbidden`, `@HttpApi.HttpApiError::forbidden_schema`, `@HttpApi.HttpApiError::from_json`, `@HttpApi.HttpApiError::from_status`, `@HttpApi.HttpApiError::gone`, `@HttpApi.HttpApiError::gone_schema`, `@HttpApi.HttpApiError::internal_server_error`, `@HttpApi.HttpApiError::internal_server_error_schema`, `@HttpApi.HttpApiError::message`, `@HttpApi.HttpApiError::method_not_allowed`, `@HttpApi.HttpApiError::method_not_allowed_schema`, `@HttpApi.HttpApiError::not_acceptable`, `@HttpApi.HttpApiError::not_acceptable_schema`, `@HttpApi.HttpApiError::not_found`, `@HttpApi.HttpApiError::not_found_schema`, `@HttpApi.HttpApiError::not_implemented`, `@HttpApi.HttpApiError::not_implemented_schema`, `@HttpApi.HttpApiError::payload_too_large`, `@HttpApi.HttpApiError::request_timeout`, `@HttpApi.HttpApiError::request_timeout_schema`, `@HttpApi.HttpApiError::schema`, `@HttpApi.HttpApiError::service_unavailable`, `@HttpApi.HttpApiError::service_unavailable_schema`, `@HttpApi.HttpApiError::status`, `@HttpApi.HttpApiError::status_schema`, `@HttpApi.HttpApiError::tag`, `@HttpApi.HttpApiError::to_empty_response`, `@HttpApi.HttpApiError::to_json`, `@HttpApi.HttpApiError::to_response`, `@HttpApi.HttpApiError::too_many_requests`, `@HttpApi.HttpApiError::too_many_requests_schema`, `@HttpApi.HttpApiError::unauthorized`, `@HttpApi.HttpApiError::unauthorized_schema`, `@HttpApi.HttpApiError::unprocessable_entity`, `@HttpApi.HttpApiError::unprocessable_entity_schema`, `@HttpApi.HttpApiDecodeError::from_issue`, `@HttpApi.HttpApiDecodeError::from_json`, `@HttpApi.HttpApiDecodeError::new`, `@HttpApi.HttpApiDecodeError::schema`, `@HttpApi.HttpApiDecodeError::status`, `@HttpApi.HttpApiDecodeError::to_json`, `@HttpApi.HttpApiDecodeError::to_response`, `@HttpApi.ProblemDetails::from_decode_error`, `@HttpApi.ProblemDetails::new`, `@HttpApi.ProblemDetails::schema`, `@HttpApi.ProblemDetails::to_json`, `@HttpApi.ProblemDetails::to_response`
 
 ## `http-api/HttpApiGroup` -> HttpApi.HttpApiGroup  (100%)
 

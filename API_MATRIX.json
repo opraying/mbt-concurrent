@@ -8898,7 +8898,9 @@
    "@Observe.Logger::map_input",
    "@Observe.Logger::trace",
    "@Observe.Logger::warn",
-   "@Observe.Logger::with_annotations"
+   "@Observe.Logger::with_annotations",
+   "@Observe.Logger::with_fiber_id",
+   "@Observe.Logger::with_log_span"
   ],
   "count": {
    "n/a": 2,
@@ -9249,7 +9251,7 @@
     "effect": "frequency",
     "status": "same",
     "ours": "@Observe.MetricRegistry::frequency",
-    "sig": "fn MetricRegistry::frequency(Self, String, labels? : ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String) -> Frequency"
+    "sig": "fn MetricRegistry::frequency(Self, String, labels? : ArrayView[(String, String)], max_distinct_keys? : Int32, description? : String, preregistered_words? : ArrayView[String]) -> Frequency"
    },
    {
     "effect": "histogram",
@@ -9339,7 +9341,7 @@
     "effect": "dump",
     "status": "same",
     "ours": "@Observe.MetricRegistry::dump",
-    "sig": "fn MetricRegistry::dump(Self, prefix? : String) -> String"
+    "sig": "fn MetricRegistry::dump(Self) -> String"
    },
    {
     "effect": "snapshotUnsafe",
@@ -20105,13 +20107,13 @@
     "effect": "make",
     "status": "same",
     "ours": "@Resilience.CircuitBreaker::make",
-    "sig": "fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock) -> Self"
+    "sig": "fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self"
    },
    {
     "effect": "layer",
     "status": "same",
     "ours": "@Resilience.CircuitBreaker::layer",
-    "sig": "fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]"
+    "sig": "fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]"
    },
    {
     "effect": "consecutive",
@@ -20421,13 +20423,13 @@
     "effect": "makeStoreSql",
     "status": "same",
     "ours": "@Sql.PersistedQueueSql::make_store_sql",
-    "sig": "async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise"
+    "sig": "async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise"
    },
    {
     "effect": "makeStorageSql",
     "status": "same",
     "ours": "@Sql.PersistedQueueSql::make_storage_sql",
-    "sig": "fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String) -> @Persistence.PersistedQueueFactory"
+    "sig": "fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Persistence.PersistedQueueFactory"
    },
    {
     "effect": "migrationsSql",
@@ -20445,13 +20447,13 @@
     "effect": "layerStorageSql",
     "status": "same",
     "ours": "@Sql.PersistedQueueSql::layer_storage_sql",
-    "sig": "fn PersistedQueueSql::layer_storage_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[SqlError]"
+    "sig": "fn PersistedQueueSql::layer_storage_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory], poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Layer.Layer[SqlError]"
    },
    {
     "effect": "layerStoreSql",
     "status": "same",
     "ours": "@Sql.PersistedQueueSql::layer_store_sql",
-    "sig": "fn PersistedQueueSql::layer_store_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[MigrationError]"
+    "sig": "fn PersistedQueueSql::layer_store_sql(table_name? : String, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory], poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Layer.Layer[MigrationError]"
    }
   ],
   "oursOnly": [
@@ -20462,9 +20464,11 @@
    "@Persistence.PersistedQueue::dead_letter_count",
    "@Persistence.PersistedQueue::dead_letters",
    "@Persistence.PersistedQueue::drain_batch",
+   "@Persistence.PersistedQueue::from_store",
    "@Persistence.PersistedQueue::in_flight_count",
    "@Persistence.PersistedQueue::is_empty",
    "@Persistence.PersistedQueue::is_shutdown",
+   "@Persistence.PersistedQueue::make_factory_from_store",
    "@Persistence.PersistedQueue::memory",
    "@Persistence.PersistedQueue::nack",
    "@Persistence.PersistedQueue::offer",
@@ -20658,10 +20662,13 @@
    "@Resilience.RateLimiter::tag",
    "@Resilience.RateLimiter::try_acquire",
    "@Resilience.RateLimiter::with_limit",
+   "@Resilience.RateLimiterMemoryStore::adaptive_consume",
+   "@Resilience.RateLimiterMemoryStore::adaptive_feedback",
    "@Resilience.RateLimiterMemoryStore::clear",
    "@Resilience.RateLimiterMemoryStore::consume",
    "@Resilience.RateLimiterMemoryStore::key_count",
    "@Resilience.RateLimiterMemoryStore::sleep",
+   "@Resilience.RateLimiterMemoryStore::sweep",
    "@Resilience.RateLimiterMemoryStore::tag"
   ],
   "count": {
@@ -27873,16 +27880,21 @@
    "@HttpApi.HttpApiError::from_json",
    "@HttpApi.HttpApiError::from_status",
    "@HttpApi.HttpApiError::gone",
+   "@HttpApi.HttpApiError::gone_schema",
    "@HttpApi.HttpApiError::internal_server_error",
    "@HttpApi.HttpApiError::internal_server_error_schema",
    "@HttpApi.HttpApiError::message",
    "@HttpApi.HttpApiError::method_not_allowed",
+   "@HttpApi.HttpApiError::method_not_allowed_schema",
    "@HttpApi.HttpApiError::not_acceptable",
+   "@HttpApi.HttpApiError::not_acceptable_schema",
    "@HttpApi.HttpApiError::not_found",
    "@HttpApi.HttpApiError::not_found_schema",
    "@HttpApi.HttpApiError::not_implemented",
+   "@HttpApi.HttpApiError::not_implemented_schema",
    "@HttpApi.HttpApiError::payload_too_large",
    "@HttpApi.HttpApiError::request_timeout",
+   "@HttpApi.HttpApiError::request_timeout_schema",
    "@HttpApi.HttpApiError::schema",
    "@HttpApi.HttpApiError::service_unavailable",
    "@HttpApi.HttpApiError::service_unavailable_schema",

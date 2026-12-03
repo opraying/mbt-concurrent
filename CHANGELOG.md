@@ -2,6 +2,80 @@
 
 ## 0.6.0 (unreleased)
 
+### Wave 7: oracle suites for Cause, Observe, Resilience, Cli, HttpApi and Rpc; real PersistedQueue SQL; child-process close wakes reads
+
+- **Concurrent** (breaking, output): `Cause::pretty` / `pretty_with` now produce Effect 4.2.0's `Cause.pretty` text:
+  - `Error: <message>` per failure, and `    at <location>` after a defect that has a location.
+  - Cleanup failures read `CleanupError: <resource>: <message>`.
+  - Interruptions are rendered only when nothing else failed, as Effect's `InterruptError: All fibers interrupted without error` block.
+  - An empty cause renders as `""`.
+- **Concurrent** (breaking, output): `Cause::pretty_errors` skips interruptions unless they are the only reasons. `squash` / `squash_with` of an interrupt-only cause gives "All fibers interrupted without error", and of an empty cause "Empty cause". `filter_interruptors` drops duplicates.
+- **Persistence**: new `PersistedQueueStore` (`new(offer~, poll~, cleanup~, poll_interval~)`, `offer`, `poll`, `cleanup`) with `PersistedQueueOffer`, `PersistedQueueClaim`, `PersistedQueueSettlement` and `PersistedQueueDeduplicate`; the shape of Effect's `PersistedQueue.PersistedQueueStore`. `PersistedQueue::from_store` and `PersistedQueue::make_factory_from_store` build queues on a store. They do not support `peek`, `dead_letters` or `clear` (each fails with `BackendError`), and `requeue_unacked` returns 0. A payload that does not decode is dead-lettered. Also new: `persisted_queue_default_retry_delay` (Effect's `min(2^(attempts-1) s, 300 s)`).
+- **Persistence**: `PersistedQueue::offer` takes `deduplicate~ : PersistedQueueDeduplicate = UntilRemoved`. With `UntilExecuted`, a completed or dead-lettered id can be offered again. `PersistedQueueFactory::open` takes `retry_delay?`.
+- **Sql** (breaking): `PersistedQueueSql` (`make_storage_sql`, `make_store_sql`, `layer_storage_sql`, `layer_store_sql`) no longer stores the queue as key–value rows. It now runs Effect 4.2.0's queue SQL per dialect (pg, mysql, mssql, sqlite) on the migrated table:
+  - offer with `ON CONFLICT` / `INSERT IGNORE` / an MSSQL `IF NOT EXISTS` insert that swallows duplicate-key errors, and replace-after-execution;
+  - claim with `FOR UPDATE SKIP LOCKED` / `UPDLOCK, READPAST`;
+  - complete, retry, fail, interrupt;
+  - lock refresh, expired-lock recovery and batched cleanup.
+
+  Rows written by older versions are not read. The functions take new `poll_interval?`, `lock_refresh_interval?` and `lock_expiration?` parameters.
+- **Sql**: new `PersistedQueueSqlStore` (`new(client, table_name~, poll_interval~, lock_refresh_interval~, lock_expiration~, clock?, lock_generator?)`, `offer`, `poll`, `refresh_locks`, `fail_expired`, `cleanup`, `to_store`).
+- **Platform** (fix): on native and wasm, killing a child process (once it is reaped) or closing its scope now wakes pending `stdout`/`stderr`/`all` reads (they end the stream) and blocked `stdin` writes (they fail with `BadResource`). This holds even when a grandchild still keeps the pipe open. Reads and writes go through `@Async.CloseGate` (upstream U1). Before this fix such a read waited until every holder of the pipe exited.
+- **Observe** (breaking): `LogEntry` gains `fiber_id : Int?`, `log_spans : Array[(String, Int64)]` and `cause : String?`. Struct literals need the new fields, or use the new `LogEntry::new(timestamp_ms~, level~, message~, ...)`.
+- **Observe** (breaking, output): the logfmt, simple, structured, JSON, pretty and console formats (`LogEntry::to_*_line`, `to_structured` and the `Logger::format_*` / `console_*` loggers) now produce Effect's output:
+  - ISO timestamps, `fiber=#id`, `cause=` and `label=Nms` span fields;
+  - the pretty output is multi-line;
+  - `trace_id`/`span_id` are appended when present.
+- **Observe** (breaking): `MetricRegistry::dump()` renders Effect's `Metric.dump` table and drops its `prefix` parameter. Use `to_prometheus_text(prefix~)` for the exposition format.
+- **Observe** (breaking, behaviour):
+  - `linear_boundaries`, `exponential_boundaries` and `boundaries_from_array` keep the original order and distinct values above 0, and end in `+Infinity`.
+  - `Summary` quantiles are nearest-rank, count/sum/min/max are lifetime values, and the age window excludes future-dated samples.
+  - The default `timer` boundaries are `exponential_boundaries(0.5, 2, 35)` plus `+Infinity`, and its `time_unit` label wins over user labels.
+- **Observe**: repeated annotation keys keep their first position and take the last value. Added `Logger::with_log_span`, `Logger::with_fiber_id`, `cause?` on `Logger::log` and the level shortcuts, and `preregistered_words?` on `MetricRegistry::frequency`.
+- **Resilience**: added `RateLimiterMemoryStore::adaptive_consume`, `adaptive_feedback` and `sweep`, plus `RateLimitAdaptivePhase` and `RateLimitAdaptiveResult` (Effect `adaptiveConsume` / `adaptiveFeedback`). `CircuitBreaker::make` / `layer` take `idle_time_to_live?` (default 1 hour). `PlanStep::from_schedule`, `from_schedule_with_layer` and `provider_with_schedule` take `max_attempts?`.
+- **Resilience** (breaking, behaviour): `RateLimiterMemoryStore::consume` matches Effect's in-memory store exactly:
+  - nanosecond rounding;
+  - `tokens = 0` reads the state without consuming;
+  - a key keeps its state across config changes;
+  - token-bucket refill.
+
+  `sleep` returns the delay it slept.
+- **Resilience** (breaking, behaviour): after a probe closes a `CircuitBreaker`, the opening count is kept until the circuit has stayed closed for as long as it was last open. Calls admitted in an older generation are no longer recorded.
+- **Resilience** (breaking, behaviour): `with_execution_plan`, `ExecutionPlan::run` and `run_with_report` follow Effect's step-selection rules:
+  - a later step is entered only if its `while_error` and schedule accept the previous error, after the schedule's first delay;
+  - a failed layer build is a retryable attempt;
+  - a defect ends the plan;
+  - skipped steps report 0 attempts.
+- **Cli** (breaking, behaviour):
+  - `Primitive::is_true_literal` / `is_false_literal` are case-sensitive.
+  - `Primitive::get_type_name` returns "number" for float, plus "choice", "path", "string" and "none".
+  - `Primitive::integer` / `float` accept only Effect's finite-number syntax (no trimming; `+`, exponents and `.5` are allowed) and return Effect's error messages.
+  - `Flag::key_value_pair` needs at least one occurrence, so an absent optional flag gives None.
+- **Cli** (breaking, output): help text uses Effect's layout. `Completions::generate` scripts match Effect's byte for byte. `Completions::from_command` drops custom global flags, adds an entry for each subcommand alias, and uses Effect's repeatable/required rules. Choice and key=value errors use Effect's wording. Unknown-flag suggestions come only from the current command's flags. Fixed double quoting in the bash flag list.
+- **HttpApi**: added `HttpApiError::method_not_allowed_schema`, `not_acceptable_schema`, `request_timeout_schema`, `gone_schema` and `not_implemented_schema`. The client URL builder supports optional `:id?` params and rejects "." and ".." values.
+- **HttpApi** (breaking): `HttpApiSchema::as_text` / `as_text_with` default to `text/plain`. Payloads of GET/HEAD/OPTIONS/TRACE endpoints are sent and decoded as URL parameters. `as_empty` no longer sets a reason-phrase description.
+- **HttpApi** (breaking, output): `OpenApi::from_api` changes:
+  - the title defaults to "Api", and `security: []` is always emitted;
+  - response descriptions follow Effect, and same-status responses are grouped with `anyOf`;
+  - there is no automatic 400 decode-error response and no automatic security-middleware 401;
+  - the scheme name keeps its casing;
+  - path templates follow Effect: only parameters the path schema declares become `{name}`, including `:a-:b`, `:id?` and regex forms.
+- **Rpc** (breaking, wire):
+  - `RpcSerialization::json()` batches are always a JSON array.
+  - Request envelopes write `traceId`/`spanId`/`sampled` before `headers`.
+  - NDJSON skips whitespace-only lines.
+- **Rpc** (breaking, wire): the JSON-RPC encoding changes:
+  - Failed exits encode `error` as `{_tag:"Cause", code, message, data}`; the -32601/-32603 codes are gone.
+  - Defects encode with `"id":-32603` and `code` 1; decode errors use `-32700`/`-32600` with a null id.
+  - Requests and chunks use Effect's key order.
+  - Client batches are empty for no messages, an object for one message, and one line per message for `nd_json_rpc`.
+- **Rpc** (breaking, wire): JSON-RPC decoding changes:
+  - An `"id": null` request is a request with id `""`, and notifications decode with id `""` (was 0).
+  - Control methods count only when the id is absent or null.
+  - Trace context needs a non-empty `spanId`.
+  - A response with no id decodes as an Exit for `""`.
+- **Oracle**: new suites `cause` (1631 cases), `observe` (628), `resilience` (299), `cli` (691), `http_api` (224) and `rpc` (810). `persisted_queue_sql` grows to 106 cases with 80 store cases: every statement of offer, claim, settlement, cleanup, lock refresh and expired-lock recovery, per dialect. Allowlisted differences, each with its reason, are in `scripts/oracle/allowlist.json`. See `docs/AUDIT_WAVE7.md`.
+
 ### Wave 6: close-wakes-read (U1), Mcp limits and void results, TestTerminal layer, new oracles
 
 - **Async**: new `CloseGate` (`new(release?)`, `race`, `close`, `is_closed`, `in_flight`). `race` runs a blocking call and returns `None` when the gate is closed while it is pending. The release callback runs once the gate is closed and no call is in flight, so a handle (for example a TLS session) is never freed under a pending read. This is the workaround for upstream U1: core/async does not wake a pending read when the socket is closed.
