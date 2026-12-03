@@ -1,7 +1,7 @@
-/// - **Overlay**: builder-values — Pure-MoonBit tri-target DomainName (RFC 1123 + RFC 3492 Punycode), Host, HostPort, and hosts file parser.
+/// - **Overlay**: builder-values — Pure-MoonBit tri-target DomainName (RFC 1123 over the shared UTS #46 / NFC processing of `@Data.idna_to_ascii`), Host, HostPort, and hosts file parser.
 
 // =============================================================================
-// Internal RFC 3492 Punycode & RFC 1123 domain validation
+// RFC 1123 domain validation over the shared UTS #46 processing (@Data.idna_to_ascii)
 // =============================================================================
 
 ///|
@@ -15,451 +15,12 @@ fn is_ascii_digit(cp : Int32) -> Bool {
 }
 
 ///|
-fn to_ascii_lower_cp(cp : Int32) -> Int32 {
-  if cp >= 65 && cp <= 90 {
-    cp + 32
-  } else {
-    cp
-  }
-}
-
-///|
 fn is_valid_ascii_label_char(cp : Int32) -> Bool {
   is_ascii_letter(cp) || is_ascii_digit(cp) || cp == 45 || cp == 95
 }
 
 ///|
-fn punycode_digit(d : Int32) -> Char {
-  if d < 26 {
-    (97 + d).unsafe_to_char()
-  } else {
-    (48 + (d - 26)).unsafe_to_char()
-  }
-}
-
-///|
-fn punycode_adapt(
-  delta : Int32,
-  num_points : Int32,
-  first_time : Bool,
-) -> Int32 {
-  let mut d = if first_time { delta / 700 } else { delta / 2 }
-  d = d + d / num_points
-  let mut k = 0
-  while d > 455 {
-    d = d / 35
-    k = k + 36
-  }
-  k + 36 * d / (d + 38)
-}
-
-///|
-fn is_idna_disallowed_cp(cp : Int32) -> Bool {
-  if cp < 0x20 || (cp >= 0x7F && cp <= 0x9F) || cp > 0x10FFFF {
-    return true
-  }
-  if cp >= 0xD800 && cp <= 0xDFFF {
-    return true
-  }
-  // Whitespace, invisible format controls, and non-characters
-  if cp == 0x00A0 ||
-    cp == 0x1680 ||
-    (cp >= 0x2000 && cp <= 0x200B) ||
-    cp == 0x2028 ||
-    cp == 0x2029 ||
-    cp == 0x202F ||
-    cp == 0x205F ||
-    cp == 0x3000 ||
-    cp == 0xFEFF ||
-    (cp >= 0xFDD0 && cp <= 0xFDEF) ||
-    (cp & 0xFFFF) == 0xFFFE ||
-    (cp & 0xFFFF) == 0xFFFF {
-    return true
-  }
-  false
-}
-
-///|
-/// Unicode case-folding for IDNA/UTS #46 non-transitional mapping across Latin,
-/// Greek, Cyrillic, Armenian, and fullwidth ASCII ranges.
-fn idna_fold_codepoint(cp : Int32, out : Array[Int32]) -> Bool {
-  if is_idna_disallowed_cp(cp) {
-    return false
-  }
-  if cp < 128 {
-    let low = to_ascii_lower_cp(cp)
-    if !is_valid_ascii_label_char(low) {
-      return false
-    }
-    out.push(low)
-    return true
-  }
-  // Fullwidth ASCII letters, digits, hyphen, underscore
-  if cp >= 0xFF21 && cp <= 0xFF3A {
-    out.push(cp - 0xFF21 + 97)
-    return true
-  }
-  if cp >= 0xFF41 && cp <= 0xFF5A {
-    out.push(cp - 0xFF41 + 97)
-    return true
-  }
-  if cp >= 0xFF10 && cp <= 0xFF19 {
-    out.push(cp - 0xFF10 + 48)
-    return true
-  }
-  if cp == 0xFF0D {
-    out.push(45)
-    return true
-  }
-  if cp == 0xFF3F {
-    out.push(95)
-    return true
-  }
-  // Latin-1 Supplement uppercase À..Þ (excluding × U+00D7)
-  if cp >= 0x00C0 && cp <= 0x00DE && cp != 0x00D7 {
-    out.push(cp + 32)
-    return true
-  }
-  // Latin Extended-A
-  if cp == 0x0130 {
-    // Turkish dotted capital I -> i + combining dot above (UTS #46)
-    out.push(0x0069)
-    out.push(0x0307)
-    return true
-  }
-  if cp == 0x0178 {
-    out.push(0x00FF)
-    return true
-  }
-  if (cp >= 0x0100 && cp <= 0x012E && cp % 2 == 0) ||
-    (cp >= 0x0132 && cp <= 0x0136 && cp % 2 == 0) ||
-    (cp >= 0x0139 && cp <= 0x0147 && cp % 2 == 1) ||
-    (cp >= 0x014A && cp <= 0x0176 && cp % 2 == 0) ||
-    (cp >= 0x0179 && cp <= 0x017D && cp % 2 == 1) {
-    out.push(cp + 1)
-    return true
-  }
-  // Latin Extended-B common pairs
-  if (cp >= 0x01CD && cp <= 0x01DB && cp % 2 == 1) ||
-    (cp >= 0x01DE && cp <= 0x01EE && cp % 2 == 0) ||
-    (cp >= 0x01F8 && cp <= 0x021E && cp % 2 == 0) ||
-    (cp >= 0x0222 && cp <= 0x0232 && cp % 2 == 0) {
-    out.push(cp + 1)
-    return true
-  }
-  // Greek & Coptic
-  if cp == 0x0386 {
-    out.push(0x03AC)
-    return true
-  }
-  if cp >= 0x0388 && cp <= 0x038A {
-    out.push(cp + 37)
-    return true
-  }
-  if cp == 0x038C {
-    out.push(0x03CC)
-    return true
-  }
-  if cp >= 0x038E && cp <= 0x038F {
-    out.push(cp + 63)
-    return true
-  }
-  if (cp >= 0x0391 && cp <= 0x03A1) || (cp >= 0x03A3 && cp <= 0x03AB) {
-    out.push(cp + 32)
-    return true
-  }
-  // Cyrillic
-  if cp >= 0x0400 && cp <= 0x040F {
-    out.push(cp + 80)
-    return true
-  }
-  if cp >= 0x0410 && cp <= 0x042F {
-    out.push(cp + 32)
-    return true
-  }
-  if (cp >= 0x0460 && cp <= 0x0480 && cp % 2 == 0) ||
-    (cp >= 0x048A && cp <= 0x04BE && cp % 2 == 0) ||
-    (cp >= 0x04C1 && cp <= 0x04CD && cp % 2 == 1) ||
-    (cp >= 0x04D0 && cp <= 0x052E && cp % 2 == 0) {
-    out.push(cp + 1)
-    return true
-  }
-  // Armenian
-  if cp >= 0x0531 && cp <= 0x0556 {
-    out.push(cp + 48)
-    return true
-  }
-  // Latin Extended Additional (including capital sharp S ẞ -> ß)
-  if cp == 0x1E9E {
-    out.push(0x00DF)
-    return true
-  }
-  if (cp >= 0x1E00 && cp <= 0x1E94 && cp % 2 == 0) ||
-    (cp >= 0x1EA0 && cp <= 0x1EFE && cp % 2 == 0) {
-    out.push(cp + 1)
-    return true
-  }
-  // Greek Extended uppercase precomposed ranges
-  if (cp >= 0x1F08 && cp <= 0x1F0F) ||
-    (cp >= 0x1F18 && cp <= 0x1F1D) ||
-    (cp >= 0x1F28 && cp <= 0x1F2F) ||
-    (cp >= 0x1F38 && cp <= 0x1F3F) ||
-    (cp >= 0x1F48 && cp <= 0x1F4D) ||
-    (cp >= 0x1F68 && cp <= 0x1F6F) {
-    out.push(cp - 8)
-    return true
-  }
-  out.push(cp)
-  true
-}
-
-///|
-fn punycode_decode_digit(cp : Int32) -> Int32 {
-  if cp >= 97 && cp <= 122 {
-    cp - 97
-  } else if cp >= 65 && cp <= 90 {
-    cp - 65
-  } else if cp >= 48 && cp <= 57 {
-    cp - 48 + 26
-  } else {
-    -1
-  }
-}
-
-///|
-/// Pure-MoonBit RFC 3492 Punycode encoder for a single folded Unicode codepoint array.
-fn punycode_encode_cps(cps : Array[Int32]) -> String? {
-  let out = StringBuilder()
-  out.write_string("xn--")
-  let mut basic_count = 0
-  for cp in cps {
-    if cp < 128 {
-      if !is_valid_ascii_label_char(cp) {
-        return None
-      }
-      out.write_char(cp.unsafe_to_char())
-      basic_count = basic_count + 1
-    }
-  }
-  if basic_count == cps.length() {
-    return None
-  }
-  if basic_count > 0 {
-    out.write_char('-')
-  }
-  let total = cps.length()
-  let mut handled = basic_count
-  let mut n = 128
-  let mut delta = 0
-  let mut bias = 72
-  while handled < total {
-    let mut m = 0x110000
-    for cp in cps {
-      if cp >= n && cp < m {
-        m = cp
-      }
-    }
-    if m == 0x110000 {
-      return None
-    }
-    let step = (m - n).to_int64() * (handled + 1).to_int64()
-    if step > 0x7fffffffL {
-      return None
-    }
-    delta = delta + step.to_int()
-    n = m
-    for cp in cps {
-      if cp < n {
-        delta = delta + 1
-        if delta < 0 {
-          return None
-        }
-      } else if cp == n {
-        let mut q = delta
-        let mut k = 36
-        while true {
-          let t = if k <= bias {
-            1
-          } else if k >= bias + 26 {
-            26
-          } else {
-            k - bias
-          }
-          if q < t {
-            break
-          }
-          let rem = q - t
-          let base_minus_t = 36 - t
-          out.write_char(punycode_digit(t + rem % base_minus_t))
-          q = rem / base_minus_t
-          k = k + 36
-        }
-        out.write_char(punycode_digit(q))
-        bias = punycode_adapt(delta, handled + 1, handled == basic_count)
-        delta = 0
-        handled = handled + 1
-      }
-    }
-    delta = delta + 1
-    n = n + 1
-  }
-  Some(out.to_string())
-}
-
-///|
-/// Pure-MoonBit RFC 3492 Punycode encoder for a single non-ASCII Unicode label.
-fn punycode_encode_label(label : StringView) -> String? {
-  // Every folded code point yields at least one output character, so a label of
-  // more than 63 characters can never fit; reject it before the quadratic encoder.
-  let mut raw_len = 0
-  for _ in label {
-    raw_len = raw_len + 1
-    if raw_len > 63 {
-      return None
-    }
-  }
-  let cps : Array[Int32] = []
-  for ch in label {
-    if !idna_fold_codepoint(ch.to_int(), cps) {
-      return None
-    }
-  }
-  if cps.is_empty() {
-    return None
-  }
-  if cps[0] == 45 || cps[cps.length() - 1] == 45 {
-    return None
-  }
-  let mut has_non_ascii = false
-  for cp in cps {
-    if cp >= 128 {
-      has_non_ascii = true
-      break
-    }
-  }
-  if !has_non_ascii {
-    // Fullwidth forms fold to plain ASCII; an `xn--` result must still be a valid
-    // A-label, exactly as if it had been written in ASCII.
-    let sb = StringBuilder()
-    for cp in cps {
-      sb.write_char(cp.unsafe_to_char())
-    }
-    let ascii = sb.to_string()
-    if ascii.has_prefix("xn--") && !validate_punycode_alabel(ascii) {
-      return None
-    }
-    return Some(ascii)
-  }
-  if cps.length() >= 4 && cps[2] == 45 && cps[3] == 45 {
-    return None
-  }
-  punycode_encode_cps(cps)
-}
-
-///|
-/// Pure-MoonBit RFC 3492 Punycode decoder & IDNA A-label validator for a lowercase `xn--` label.
-fn validate_punycode_alabel(alabel : String) -> Bool {
-  if !alabel.has_prefix("xn--") || alabel.length() <= 4 {
-    return false
-  }
-  let payload = alabel[4:]
-  let plen = payload.length()
-  let mut last_dash = -1
-  for i = 0; i < plen; i = i + 1 {
-    if payload.code_unit_at(i) == 45 {
-      last_dash = i
-    }
-  }
-  let output : Array[Int32] = []
-  let mut idx = 0
-  if last_dash >= 0 {
-    // There must be at least one extended character after the delimiter.
-    if last_dash == plen - 1 {
-      return false
-    }
-    for j = 0; j < last_dash; j = j + 1 {
-      let c = payload.code_unit_at(j).to_int()
-      if c >= 128 || !is_valid_ascii_label_char(c) {
-        return false
-      }
-      output.push(c)
-    }
-    idx = last_dash + 1
-  }
-  let mut n = 128
-  let mut i = 0
-  let mut bias = 72
-  let mut decoded_non_ascii = false
-  while idx < plen {
-    let oldi = i
-    let mut w = 1L
-    let mut k = 36
-    let mut finished = false
-    while idx < plen {
-      let digit = punycode_decode_digit(payload.code_unit_at(idx).to_int())
-      idx = idx + 1
-      if digit < 0 {
-        return false
-      }
-      let next_i = i.to_int64() + digit.to_int64() * w
-      if next_i > 0x7fffffffL {
-        return false
-      }
-      i = next_i.to_int()
-      let t = if k <= bias { 1 } else if k >= bias + 26 { 26 } else { k - bias }
-      if digit < t {
-        finished = true
-        break
-      }
-      let next_w = w * (36 - t).to_int64()
-      if next_w > 0x7fffffffL {
-        return false
-      }
-      w = next_w
-      k = k + 36
-    }
-    if !finished {
-      return false
-    }
-    let out_len = output.length() + 1
-    bias = punycode_adapt(i - oldi, out_len, oldi == 0)
-    let next_n = n.to_int64() + (i / out_len).to_int64()
-    if next_n > 0x10FFFFL {
-      return false
-    }
-    n = next_n.to_int()
-    if is_idna_disallowed_cp(n) {
-      return false
-    }
-    i = i % out_len
-    output.insert(i, n)
-    decoded_non_ascii = true
-    i = i + 1
-  }
-  if !decoded_non_ascii || output.is_empty() {
-    return false
-  }
-  if output[0] == 45 || output[output.length() - 1] == 45 {
-    return false
-  }
-  if output.length() >= 4 && output[2] == 45 && output[3] == 45 {
-    return false
-  }
-  // Verify canonical case-folded round-trip: re-folding & re-encoding must equal alabel.
-  let folded : Array[Int32] = []
-  for cp in output {
-    if !idna_fold_codepoint(cp, folded) {
-      return false
-    }
-  }
-  match punycode_encode_cps(folded) {
-    Some(reencoded) => reencoded == alabel
-    None => false
-  }
-}
-
-///|
-fn is_numeric_or_hex_label(label : String) -> Bool {
+fn is_numeric_or_hex_label(label : StringView) -> Bool {
   let len = label.length()
   if len == 0 {
     return false
@@ -487,108 +48,117 @@ fn is_numeric_or_hex_label(label : String) -> Bool {
 }
 
 ///|
-fn is_domain_dot_char(ch : Char) -> Bool {
-  let cp = ch.to_int()
-  cp == 46 || cp == 0x3002 || cp == 0xFF0E || cp == 0xFF61
+/// Longest input considered: a valid name has at most 253 ASCII characters,
+/// and every code point of a Unicode label yields at least one of them, so
+/// anything longer is rejected before the (quadratic) Punycode encoder runs.
+const MAX_DOMAIN_INPUT_LENGTH = 1024
+
+///|
+/// True when `input` needs UTS #46 processing: it holds a non-ASCII code
+/// point or a label starting with "xn--" (in any case) that must be verified.
+fn needs_idna(input : StringView) -> Bool {
+  let len = input.length()
+  for i = 0; i < len; i = i + 1 {
+    let c = input.code_unit_at(i).to_int()
+    if c >= 0x80 {
+      return true
+    }
+    if (i == 0 || input.code_unit_at(i - 1) == 46) &&
+      i + 4 <= len &&
+      (c == 120 || c == 88) &&
+      (input.code_unit_at(i + 1) == 110 || input.code_unit_at(i + 1) == 78) &&
+      input.code_unit_at(i + 2) == 45 &&
+      input.code_unit_at(i + 3) == 45 {
+      return true
+    }
+  }
+  false
 }
 
 ///|
+/// Normalize a DNS name: UTS #46 ToASCII (`@Data.idna_to_ascii`, the same
+/// mapping, NFC, label validity, CONTEXTJ and xn-- verification as Http Url
+/// hosts, with CheckBidi on) for names that hold non-ASCII code points or
+/// `xn--` labels, ASCII lower-casing otherwise; then RFC 1123 host rules
+/// (letters, digits, hyphens and service-label underscores; 1..63 octets per
+/// label, no leading or trailing hyphen, at most 253 octets, a non-numeric
+/// last label), plus UTS #46 CheckHyphens on the Unicode form of A-labels.
 fn normalize_domain_name(input : StringView) -> String raise NetAddressError {
-  if input == "." {
-    return "."
+  if input.length() > MAX_DOMAIN_INPUT_LENGTH {
+    raise net_err(
+      input.to_owned(),
+      "domain name must be at most 253 characters",
+    )
   }
-  // Normalize Unicode IDNA label separators (。, ．, ｡) to ASCII '.'
-  let sep_sb = StringBuilder()
-  let mut has_idna_sep = false
-  for ch in input {
-    if is_domain_dot_char(ch) {
-      if ch != '.' {
-        has_idna_sep = true
-      }
-      sep_sb.write_char('.')
-    } else {
-      sep_sb.write_char(ch)
+  let ascii = if needs_idna(input) {
+    match @Data.idna_to_ascii(input, check_bidi=true) {
+      Some(a) => a
+      None =>
+        raise net_err(
+          input.to_owned(),
+          if input.iter().all(c => c.to_int() < 0x80) {
+            "invalid pre-encoded Punycode (xn--) domain label"
+          } else {
+            "invalid internationalized domain name label"
+          },
+        )
     }
-  }
-  let normalized_dots : StringView = if has_idna_sep {
-    sep_sb.to_string()[:]
   } else {
-    input
+    input.to_lower().to_owned()
   }
-  if normalized_dots == "." {
+  if ascii == "." {
     return "."
   }
-  let has_trailing_dot = normalized_dots.length() > 0 &&
-    normalized_dots.code_unit_at(normalized_dots.length() - 1) == 46
+  let has_trailing_dot = ascii.has_suffix(".")
   let rel = if has_trailing_dot {
-    normalized_dots[0:normalized_dots.length() - 1]
+    ascii[0:ascii.length() - 1]
   } else {
-    normalized_dots
+    ascii[:]
   }
   if rel.length() == 0 {
     raise net_err(input.to_owned(), "domain name must not be empty")
   }
-  let labels : Array[String] = []
-  let len = rel.length()
-  let mut start = 0
-  for i = 0; i <= len; i = i + 1 {
-    if i == len || rel.code_unit_at(i) == 46 {
-      let raw_label = rel[start:i]
-      if raw_label.length() == 0 {
-        raise net_err(input.to_owned(), "domain name labels must not be empty")
-      }
-      let mut has_non_ascii = false
-      for ch in raw_label {
-        if ch.to_int() >= 128 {
-          has_non_ascii = true
-          break
-        }
-      }
-      let norm_label = if has_non_ascii {
-        match punycode_encode_label(raw_label) {
-          Some(encoded) => encoded
-          None =>
-            raise net_err(
-              input.to_owned(),
-              "invalid internationalized domain name label",
-            )
-        }
-      } else {
-        let sb = StringBuilder()
-        for ch in raw_label {
-          let low = to_ascii_lower_cp(ch.to_int())
-          if !is_valid_ascii_label_char(low) {
-            raise net_err(
-              input.to_owned(),
-              "domain name labels must contain only letters, digits, hyphens, or underscores",
-            )
-          }
-          sb.write_char(low.unsafe_to_char())
-        }
-        let ascii = sb.to_string()
-        if ascii.has_prefix("xn--") && !validate_punycode_alabel(ascii) {
-          raise net_err(
-            input.to_owned(),
-            "invalid pre-encoded Punycode (xn--) domain label",
-          )
-        }
-        ascii
-      }
-      if norm_label.length() > 63 {
-        raise net_err(
-          input.to_owned(),
-          "domain name labels must be at most 63 characters",
-        )
-      }
-      if norm_label.code_unit_at(0) == 45 ||
-        norm_label.code_unit_at(norm_label.length() - 1) == 45 {
-        raise net_err(
-          input.to_owned(),
-          "domain name labels must not start or end with a hyphen",
-        )
-      }
-      labels.push(norm_label)
-      start = i + 1
+  let labels = rel.split(".").to_array()
+  for label in labels {
+    if label.length() == 0 {
+      raise net_err(input.to_owned(), "domain name labels must not be empty")
+    }
+    if !label.iter().all(c => is_valid_ascii_label_char(c.to_int())) {
+      raise net_err(
+        input.to_owned(),
+        "domain name labels must contain only letters, digits, hyphens, or underscores",
+      )
+    }
+    if label.length() > 63 {
+      raise net_err(
+        input.to_owned(),
+        "domain name labels must be at most 63 characters",
+      )
+    }
+    // UTS #46 CheckHyphens for the Unicode form of an A-label (ASCII labels
+    // keep "--" in positions 3-4, as in "r3---sn-abc").
+    let unicode = if label.has_prefix("xn--") {
+      @Data.punycode_decode(label[4:].to_owned()).unwrap_or(label.to_owned())
+    } else {
+      label.to_owned()
+    }
+    if label.code_unit_at(0) == 45 ||
+      label.code_unit_at(label.length() - 1) == 45 ||
+      unicode.has_prefix("-") ||
+      unicode.has_suffix("-") {
+      raise net_err(
+        input.to_owned(),
+        "domain name labels must not start or end with a hyphen",
+      )
+    }
+    if unicode.length() >= 4 &&
+      unicode.code_unit_at(2) == 45 &&
+      unicode.code_unit_at(3) == 45 &&
+      label.has_prefix("xn--") {
+      raise net_err(
+        input.to_owned(),
+        "invalid internationalized domain name label",
+      )
     }
   }
   if is_numeric_or_hex_label(labels[labels.length() - 1]) {
@@ -597,25 +167,13 @@ fn normalize_domain_name(input : StringView) -> String raise NetAddressError {
       "the last domain name label must not be numeric",
     )
   }
-  let joined = StringBuilder()
-  for i = 0; i < labels.length(); i = i + 1 {
-    if i > 0 {
-      joined.write_char('.')
-    }
-    joined.write_string(labels[i])
-  }
-  let rel_str = joined.to_string()
-  if rel_str.length() > 253 {
+  if rel.length() > 253 {
     raise net_err(
       input.to_owned(),
       "domain name must be at most 253 characters",
     )
   }
-  if has_trailing_dot {
-    "\{rel_str}."
-  } else {
-    rel_str
-  }
+  ascii
 }
 
 // =============================================================================

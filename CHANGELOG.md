@@ -22,6 +22,19 @@
     - A closed `PgClient` fails new statements instead of reopening sessions.
     - `PgClient::scoped` preallocates `min_connections`.
   - Tests: hermetic fake-server transcripts for every COPY path, layers, batches and `prepare=false`. A second postgres:17 session (COPY, CopyFail, text values, batch) is captured and replayed byte for byte. New live tests are gated by `MBT_PG_URL`.
+- **GraphQL: graphql-transport-ws client multiplexes one shared connection** (breaking):
+  - `GraphQLProtocol::websocket` and `websocket_url` now open a single WebSocket per transport, lazily on the first operation, and multiplex every operation over it by id (Effect `GraphQLProtocol.makeWebSocket`, graphql-ws `createClient`). There is one `connection_init` / `connection_ack` per socket. Operations wait for the ack, then get their own `subscribe`. Stopping or interrupting an operation's stream sends `complete` for its id. Keep-alive pings are sent per connection.
+  - Breaking: both functions take a `@async.TaskGroup` as their first argument. The reader, timers and closes run as `no_wait` tasks of that group. Once the group ends, new operations fail with a fatal `TransportError`.
+  - New options: `idle_timeout_ms` (default 0) closes the socket with code 1000 when no operation is left, either at once or after the timeout. `clock` paces the ack timeout, keep-alive, idle close and reconnect delays.
+  - New `reconnect` option, a `@Schedule.StepSchedule[Int64, TransportError]`. By default there is no reconnect: a lost connection fails its operations and the next operation reconnects. With a schedule, a retryable loss reopens the socket and resubscribes subscriptions and unsent operations with their ids. Queries and mutations already sent are never replayed. Attempts reset after each ack. Fatal close codes are not retried. `default_websocket_reconnect()` gives graphql-ws's 5 jittered exponential attempts.
+  - Tests: concurrent operations on one connection, id routing, complete on stop and on interruption, idle close, lazy reconnect, schedule-driven resubscription, fatal codes, keep-alive and ack timeout. They use scripted loopback peers and a TestClock.
+- **IDNA is shared between Net and Http** (breaking):
+  - The UTS #46 + NFC implementation and its Unicode 17 tables move from `Http/url_idna*.mbt` to `Data` (`Data/idna.mbt`, `Data/idna_data.mbt`). `Data` is a pure package that both `Net` and `Http` now import, so core/async isolation is unchanged. New `@Data.idna_to_ascii(domain, check_bidi?)` runs the full UTS #46 ToASCII with no ASCII shortcut.
+  - Breaking: `@Http.punycode_encode` / `punycode_decode` move to `@Data.punycode_encode` / `punycode_decode`. `@Http.domain_to_ascii` keeps its WHATWG behaviour (ASCII fast path, forbidden code points) on top of the shared core.
+  - Behaviour change: `@Net.DomainName` (and so `Host` / `HostPort`) drops its own hand-written case folding and Punycode code. Names with non-ASCII code points or `xn--` labels go through `@Data.idna_to_ascii` with CheckBidi: the full UTS #46 mapping, NFC, CONTEXTJ, the Bidi Rule and A-label verification. The RFC 1123 rules (with underscores) and the hyphen rules on the Unicode form of A-labels are then applied on top.
+    - For example, `"cafe\u{301}.fr"` now equals `"café.fr"`, `"Ⅻ.com"` becomes `"xii.com"`, and stray ZWJ and disallowed code points are rejected.
+    - Inputs longer than 1024 code units are rejected up front.
+  - Parity tests: every name that `DomainName` accepts from the Http IDNA vectors and the Node oracle rows converts exactly as `@Http.domain_to_ascii(check_bidi=true)`.
 
 ### Wave 3: GraphQL, Sql and SqlPg, DevTools, our own WebSocket client, follow-ups
 

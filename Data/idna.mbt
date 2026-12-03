@@ -1,7 +1,7 @@
-/// - **Overlay**: pure-data — UTS #46 domain to ASCII for Url hosts: full Unicode 17 mapping, NFC normalisation, CheckJoiners and CheckBidi over the tables in url_idna_data.mbt.
+/// - **Overlay**: pure-data — UTS #46 processing shared by Net domain names and Http Url hosts: RFC 3492 Punycode, the full Unicode 17 IDNA mapping, NFC normalisation, CheckJoiners and CheckBidi over the tables in idna_data.mbt.
 
 ///|
-/// Reads the unsigned base-64 VLQ values of a url_idna_data.mbt table
+/// Reads the unsigned base-64 VLQ values of an idna_data.mbt table
 /// (newlines between digits are skipped).
 priv struct VlqReader {
   data : String
@@ -472,19 +472,6 @@ fn IdnaTables::valid_label(self : IdnaTables, label : ArrayView[Int32]) -> Bool 
 }
 
 ///|
-/// WHATWG forbidden domain code points: C0 controls, space, "#", "%", "/",
-/// ":", "<", ">", "?", "@", "[", "\\", "]", "^", "|" and U+007F (U+3000
-/// maps to a space, so it is rejected here).
-fn has_forbidden_domain_code_point(domain : String) -> Bool {
-  domain
-  .iter()
-  .any(c => {
-    let code = c.to_int()
-    code <= 0x20 || code == 0x7F || "#%/:<>?@[\\]^|".contains_char(c)
-  })
-}
-
-///|
 fn ints_to_string(cps : ArrayView[Int32]) -> String {
   let sb = StringBuilder()
   for cp in cps {
@@ -494,45 +481,33 @@ fn ints_to_string(cps : ArrayView[Int32]) -> String {
 }
 
 ///|
-/// Convert a domain to its ASCII form as the WHATWG URL host parser does
-/// ("domain to ASCII", Node's \`url.domainToASCII\`): UTS #46 ToASCII with
-/// UseSTD3ASCIIRules, CheckHyphens and VerifyDnsLength off, CheckJoiners
-/// on, non-transitional processing, over Unicode 17.0 data. CheckBidi is
-/// off by default like Node (ada) and the WPT url tests (which exclude the
-/// Bidi cases); `check_bidi=true` applies the RFC 5893 Bidi Rule as the
-/// URL Standard's text and UTS #46 IdnaTestV2 do.
-/// "例え.jp" becomes "xn--r8jz45g.jp", "Bücher.DE" becomes
-/// "xn--bcher-kva.de", "Ａｂｃ。ｃｏｍ" becomes "abc.com"; None when the
-/// domain is invalid (a disallowed code point, a label that fails the
-/// validity criteria, a bad "xn--" label, a forbidden domain code point
-/// such as a space or "%" in the result, or an empty result).
+/// UTS #46 ToASCII over Unicode 17.0 data, the processing shared by
+/// `@Http.domain_to_ascii` (Url hosts) and `@Net.DomainName`:
+/// non-transitional, CheckJoiners on, CheckHyphens, UseSTD3ASCIIRules and
+/// VerifyDnsLength off (callers add their own host-name rules).
 ///
-/// - An ASCII domain is just lower-cased, "xn--" labels included and not
-///   verified, as the current URL Standard and WPT url/toascii.json expect
-///   ("xn--a" stays "xn--a"; Node/ada agree).
-/// - Otherwise every code point is mapped by the full UTS #46 table
-///   (ignored ones are dropped; ß, ς, ZWJ and ZWNJ are kept), the result is
-///   normalised to NFC and split into labels at "." (the ideographic full
-///   stops map to "."). A label starting with "xn--" must be ASCII and
-///   decode (\`punycode_decode\`) to a non-ASCII label that is NFC and passes
-///   the criteria below; it is kept as is. Other non-ASCII labels pass the
-///   criteria and are encoded with \`punycode_encode\` behind "xn--".
+/// - Every code point is mapped by the full UTS #46 table (ignored ones are
+///   dropped; ß, ς, ZWJ and ZWNJ are kept; "。", "．" and "｡" map to "."),
+///   the result is normalised to NFC and split into labels at ".". Empty
+///   labels are kept ("a..b" stays "a..b", a trailing "." stays).
+/// - A label starting with "xn--" must be ASCII and decode
+///   (`punycode_decode`) to a non-ASCII label that is NFC and passes the
+///   criteria below; it is kept as is. Other non-ASCII labels pass the
+///   criteria and are encoded with `punycode_encode` behind "xn--".
 /// - Validity: a label must not start with "xn--" (after decoding) or a
-///   combining mark, every code point must be valid, ZWNJ/ZWJ must satisfy
-///   RFC 5892 CONTEXTJ, and (with `check_bidi`) when any label holds
-///   right-to-left characters every label must satisfy the RFC 5893 Bidi
-///   Rule.
-/// - In a domain with non-ASCII code points every "xn--" label is verified
-///   ("xn--a.ß" is rejected).
-pub fn domain_to_ascii(domain : String, check_bidi~ : Bool = false) -> String? {
-  if domain.iter().all(c => c.to_int() < 0x80) {
-    let lower = domain.to_lower()
-    return if lower == "" || has_forbidden_domain_code_point(lower) {
-      None
-    } else {
-      Some(lower)
-    }
-  }
+///   combining mark, every code point must be valid, and ZWNJ/ZWJ must
+///   satisfy RFC 5892 CONTEXTJ.
+/// - Bidi: a label holding R, AL or AN code points must satisfy the RFC
+///   5893 Bidi Rule (as Node/ada do); with `check_bidi=true`, every label
+///   of such a domain must (UTS #46 CheckBidi, as IdnaTestV2 expects).
+///
+/// None when a code point is disallowed or a label fails. There is no
+/// ASCII shortcut: "XN--ZCA.Example" is verified and becomes
+/// "xn--zca.example"; "Bücher.DE" becomes "xn--bcher-kva.de".
+pub fn idna_to_ascii(
+  domain : StringView,
+  check_bidi~ : Bool = false,
+) -> String? {
   let t = idna_tables.force()
   let mapped = []
   for c in domain {
@@ -566,7 +541,7 @@ pub fn domain_to_ascii(domain : String, check_bidi~ : Bool = false) -> String? {
       if label.iter().any(cp => cp >= 0x80) {
         return None
       }
-      guard punycode_decode(sub(text, 4, text.length())) is Some(decoded) else {
+      guard punycode_decode(text[4:].to_owned()) is Some(decoded) else {
         return None
       }
       let cps = decoded.iter().map(c => c.to_int()).to_array()
@@ -609,10 +584,215 @@ pub fn domain_to_ascii(domain : String, check_bidi~ : Bool = false) -> String? {
       return None
     }
   }
-  let result = out.join(".")
-  if result == "" || has_forbidden_domain_code_point(result) {
-    None
-  } else {
-    Some(result)
+  Some(out.join("."))
+}
+
+// ---------------------------------------------------------------------------
+// RFC 3492 Punycode.
+
+///|
+let punycode_base : Int64 = 36L
+
+///|
+let punycode_tmin : Int64 = 1L
+
+///|
+let punycode_tmax : Int64 = 26L
+
+///|
+let punycode_skew : Int64 = 38L
+
+///|
+let punycode_damp : Int64 = 700L
+
+///|
+/// RFC 3492 maxint: every intermediate value must fit in 31 bits.
+let punycode_maxint : Int64 = 0x7FFFFFFFL
+
+///|
+/// RFC 3492 section 6.1 bias adaptation.
+fn punycode_adapt(delta : Int64, numpoints : Int64, first : Bool) -> Int64 {
+  let mut delta = if first { delta / punycode_damp } else { delta / 2L }
+  delta = delta + delta / numpoints
+  let mut k = 0L
+  while delta > (punycode_base - punycode_tmin) * punycode_tmax / 2L {
+    delta = delta / (punycode_base - punycode_tmin)
+    k = k + punycode_base
   }
+  k + (punycode_base - punycode_tmin + 1L) * delta / (delta + punycode_skew)
+}
+
+///|
+/// Threshold t for digit position k (RFC 3492 section 6.2 / 6.3).
+fn punycode_threshold(k : Int64, bias : Int64) -> Int64 {
+  if k <= bias {
+    punycode_tmin
+  } else if k >= bias + punycode_tmax {
+    punycode_tmax
+  } else {
+    k - bias
+  }
+}
+
+///|
+/// Digit value 0..35 as a lower-case basic code point (a-z, 0-9).
+fn punycode_digit(d : Int64) -> Char {
+  let d = d.to_int()
+  if d < 26 {
+    (d + 'a'.to_int()).unsafe_to_char()
+  } else {
+    (d - 26 + '0'.to_int()).unsafe_to_char()
+  }
+}
+
+///|
+/// Value of a basic code point used as a digit (case-insensitive).
+fn punycode_digit_value(c : Char) -> Int64? {
+  if c >= 'a' && c <= 'z' {
+    Some((c.to_int() - 'a'.to_int()).to_int64())
+  } else if c >= 'A' && c <= 'Z' {
+    Some((c.to_int() - 'A'.to_int()).to_int64())
+  } else if c >= '0' && c <= '9' {
+    Some((c.to_int() - '0'.to_int() + 26).to_int64())
+  } else {
+    None
+  }
+}
+
+///|
+/// Encode a string with RFC 3492 Punycode (no "xn--" prefix): the basic
+/// (ASCII) code points are copied in order (case preserved), followed by "-"
+/// when there are any, then the deltas for the other code points as lower-case
+/// base-36 digits. For example "bücher" encodes to "bcher-kva" and
+/// "3年B組金八先生" to "3B-ww4c5e180e575a65lsy2b". None when the input is too
+/// long for 31-bit arithmetic (RFC 3492 overflow).
+pub fn punycode_encode(input : String) -> String? {
+  let cps : Array[Int64] = []
+  for c in input {
+    cps.push(c.to_int().to_int64())
+  }
+  let out = StringBuilder()
+  let mut b = 0L
+  for cp in cps {
+    if cp < 0x80L {
+      out.write_char(cp.to_int().unsafe_to_char())
+      b = b + 1L
+    }
+  }
+  let total = cps.length().to_int64()
+  let mut h = b
+  if b > 0L {
+    out.write_char('-')
+  }
+  let mut n = 0x80L
+  let mut delta = 0L
+  let mut bias = 72L
+  while h < total {
+    let mut m = punycode_maxint
+    for cp in cps {
+      if cp >= n && cp < m {
+        m = cp
+      }
+    }
+    if m - n > (punycode_maxint - delta) / (h + 1L) {
+      return None
+    }
+    delta = delta + (m - n) * (h + 1L)
+    n = m
+    for cp in cps {
+      if cp < n {
+        delta = delta + 1L
+        if delta > punycode_maxint {
+          return None
+        }
+      }
+      if cp == n {
+        let mut q = delta
+        let mut k = punycode_base
+        while true {
+          let t = punycode_threshold(k, bias)
+          if q < t {
+            break
+          }
+          out.write_char(punycode_digit(t + (q - t) % (punycode_base - t)))
+          q = (q - t) / (punycode_base - t)
+          k = k + punycode_base
+        }
+        out.write_char(punycode_digit(q))
+        bias = punycode_adapt(delta, h + 1L, h == b)
+        delta = 0L
+        h = h + 1L
+      }
+    }
+    delta = delta + 1L
+    n = n + 1L
+  }
+  Some(out.to_string())
+}
+
+///|
+/// Decode an RFC 3492 Punycode string (no "xn--" prefix): the code points
+/// before the last "-" are copied (they must be ASCII), the rest are
+/// case-insensitive base-36 digits. For example "bcher-kva" decodes to
+/// "bücher". None when the input is malformed: a non-ASCII basic code point,
+/// an invalid or truncated digit sequence, 31-bit overflow, or a decoded value
+/// that is a surrogate or above U+10FFFF.
+pub fn punycode_decode(input : String) -> String? {
+  let chars = input.to_array()
+  let mut basic = 0
+  for i = chars.length() - 1; i >= 0; i = i - 1 {
+    if chars[i] == '-' {
+      basic = i
+      break
+    }
+  }
+  let output : Array[Char] = []
+  for j = 0; j < basic; j = j + 1 {
+    if chars[j].to_int() >= 0x80 {
+      return None
+    }
+    output.push(chars[j])
+  }
+  let mut n = 0x80L
+  let mut i = 0L
+  let mut bias = 72L
+  let mut pos = if basic > 0 { basic + 1 } else { 0 }
+  while pos < chars.length() {
+    let oldi = i
+    let mut w = 1L
+    let mut k = punycode_base
+    while true {
+      if pos >= chars.length() {
+        return None
+      }
+      guard punycode_digit_value(chars[pos]) is Some(digit) else { return None }
+      pos = pos + 1
+      if digit > (punycode_maxint - i) / w {
+        return None
+      }
+      i = i + digit * w
+      let t = punycode_threshold(k, bias)
+      if digit < t {
+        break
+      }
+      if w > punycode_maxint / (punycode_base - t) {
+        return None
+      }
+      w = w * (punycode_base - t)
+      k = k + punycode_base
+    }
+    let len = output.length().to_int64() + 1L
+    bias = punycode_adapt(i - oldi, len, oldi == 0L)
+    if i / len > punycode_maxint - n {
+      return None
+    }
+    n = n + i / len
+    i = i % len
+    if n > 0x10FFFFL || (n >= 0xD800L && n <= 0xDFFFL) {
+      return None
+    }
+    output.insert(i.to_int(), n.to_int().unsafe_to_char())
+    i = i + 1L
+  }
+  Some(String::from_array(output[:]))
 }

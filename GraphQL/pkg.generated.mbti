@@ -2,6 +2,7 @@
 package "opraying/concurrent/GraphQL"
 
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
@@ -21,6 +22,8 @@ pub const GRAPHQL_RESPONSE_MEDIA_TYPE : String = "application/graphql-response+j
 pub const GRAPHQL_TRANSPORT_WS_PROTOCOL : String = "graphql-transport-ws"
 
 pub fn default_subscription_retry() -> @Schedule.StepSchedule[Int64, GraphQLClientError]
+
+pub fn default_websocket_reconnect() -> @Schedule.StepSchedule[Int64, TransportError]
 
 pub fn enum_literals(ArrayView[String]) -> @Schema.Schema[String]
 
@@ -340,8 +343,8 @@ pub fn[E] GraphQLProtocol::layer(Self) -> @Layer.Layer[E]
 pub fn GraphQLProtocol::make(execute~ : async (GraphQLRequest) -> @Concurrent.Outcome[ProtocolResponse, TransportError], subscribe~ : (GraphQLRequest) -> @Stream.Stream[ProtocolResponse, TransportError]) -> Self
 pub fn GraphQLProtocol::subscribe(Self, GraphQLRequest) -> @Stream.Stream[ProtocolResponse, TransportError]
 pub fn GraphQLProtocol::tag() -> @Layer.ServiceTag[Self]
-pub fn GraphQLProtocol::websocket(async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?) -> Self
-pub fn GraphQLProtocol::websocket_url(String, headers? : ArrayView[(String, String)], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?) -> Self
+pub fn GraphQLProtocol::websocket(@async.TaskGroup, async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?, idle_timeout_ms? : Int32, reconnect? : @Schedule.StepSchedule[Int64, TransportError], clock? : @Async.AsyncClock) -> Self
+pub fn GraphQLProtocol::websocket_url(@async.TaskGroup, String, headers? : ArrayView[(String, String)], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?, idle_timeout_ms? : Int32, reconnect? : @Schedule.StepSchedule[Int64, TransportError], clock? : @Async.AsyncClock) -> Self
 pub fn GraphQLProtocol::with_subscriptions(Self, Self) -> Self
 
 pub(all) struct GraphQLRequest {

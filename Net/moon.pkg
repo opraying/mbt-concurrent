@@ -11,6 +11,7 @@ import {
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Crypto",
+  "opraying/concurrent/Data",
   "opraying/concurrent/Layer",
   "opraying/concurrent/State",
   "opraying/concurrent/Stream",

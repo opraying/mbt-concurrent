@@ -17,7 +17,13 @@ pub fn bytes_order() -> Order[Bytes]
 
 pub fn[A : Redactable] get_redacted(A) -> String
 
+pub fn idna_to_ascii(StringView, check_bidi? : Bool) -> String?
+
 pub fn[A : PrimaryKey] primary_key_value(A) -> String
+
+pub fn punycode_decode(String) -> String?
+
+pub fn punycode_encode(String) -> String?
 
 pub fn[A : Redactable] redact_value(A) -> String
 

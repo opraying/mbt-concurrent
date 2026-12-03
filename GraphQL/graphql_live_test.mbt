@@ -41,29 +41,33 @@ async test "live: GraphQL over HTTP and graphql-transport-ws on a real socket" {
     assert_eq(client.execute(set_greeting_op(), "wire"), Success("wire"))
     assert_eq(client.subscribe(counter_op, 2).run_collect(), Success([1, 2]))
     // Subscriptions over WebSocket.
-    let ws = @GraphQL.GraphQLProtocol::websocket_url(
-      "ws://127.0.0.1:\{port}/graphql",
-      connection_params=() => Some({ "token": "live" }),
-    )
-    let ws_client = @GraphQL.GraphQLClient::make(http.with_subscriptions(ws))
-    assert_eq(
-      ws_client.subscribe(counter_op, 3).run_collect(),
-      Success([1, 2, 3]),
-    )
-    // A rejected connection_init closes with 4403, which is not retried.
-    let denied = @GraphQL.GraphQLClient::make(
-      @GraphQL.GraphQLProtocol::websocket_url(
+    @async.with_task_group(group => {
+      let ws = @GraphQL.GraphQLProtocol::websocket_url(
+        group,
         "ws://127.0.0.1:\{port}/graphql",
-        connection_params=() => Some({ "token": "nope" }),
-      ),
-    )
-    match denied.subscribe(counter_op, 1).run_collect() {
-      Failure(e) =>
-        match e.reason() {
-          TransportError(t) => assert_eq(t.close_code, Some(4403))
-          _ => fail("expected a TransportError")
-        }
-      _ => fail("expected failure")
-    }
+        connection_params=() => Some({ "token": "live" }),
+      )
+      let ws_client = @GraphQL.GraphQLClient::make(http.with_subscriptions(ws))
+      assert_eq(
+        ws_client.subscribe(counter_op, 3).run_collect(),
+        Success([1, 2, 3]),
+      )
+      // A rejected connection_init closes with 4403, which is not retried.
+      let denied = @GraphQL.GraphQLClient::make(
+        @GraphQL.GraphQLProtocol::websocket_url(
+          group,
+          "ws://127.0.0.1:\{port}/graphql",
+          connection_params=() => Some({ "token": "nope" }),
+        ),
+      )
+      match denied.subscribe(counter_op, 1).run_collect() {
+        Failure(e) =>
+          match e.reason() {
+            TransportError(t) => assert_eq(t.close_code, Some(4403))
+            _ => fail("expected a TransportError")
+          }
+        _ => fail("expected failure")
+      }
+    })
   })
 }

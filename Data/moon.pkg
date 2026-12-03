@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/deque",
   "moonbitlang/core/json",
+  "moonbitlang/core/lazy",
   "opraying/concurrent/Concurrent",
 }
 

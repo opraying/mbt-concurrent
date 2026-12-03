@@ -78,7 +78,7 @@ function lit(name, doc, s) {
   const lines=[]; for (let i=0;i<s.length;i+=76) lines.push('  #|'+s.slice(i,i+76));
   return '///|\n/// '+doc+'\nlet '+name+' : String =\n'+lines.join('\n')+'\n';
 }
-const header = String.raw`/// - **Overlay**: pure-data — Unicode 17.0 tables for Url IDNA: UTS #46 mapping, NFC (canonical decompositions, combining classes, composition exclusions), General_Category=Mark, Bidi_Class and Joining_Type.
+const header = String.raw`/// - **Overlay**: pure-data — Unicode 17.0 tables for IDNA (Net domain names and Http Url hosts): UTS #46 mapping, NFC (canonical decompositions, combining classes, composition exclusions), General_Category=Mark, Bidi_Class and Joining_Type.
 ///|
 // GENERATED from Unicode 17.0.0 data (the version Node 26 / ada 4.0 use):
 // idna/IdnaMappingTable.txt, ucd/UnicodeData.txt,
@@ -86,7 +86,7 @@ const header = String.raw`/// - **Overlay**: pure-data — Unicode 17.0 tables f
 // ucd/extracted/DerivedBidiClass.txt, ucd/extracted/DerivedJoiningType.txt.
 // Do not edit by hand. Encoding: every value is an unsigned base-64 VLQ
 // (alphabet A-Za-z0-9+/, 5 data bits per digit, bit 5 = continuation);
-// "signed" values are zigzag-encoded. See url_idna.mbt for the decoders.
+// "signed" values are zigzag-encoded. See idna.mbt for the decoders.
 `;
 const body = [header,
  lit('idna_mapping_data','UTS #46 mapping: contiguous ranges (length, status 0 valid/deviation, 1 ignored, 2 mapped, 3 disallowed); mapped ranges add (count, signed deltas: first from the range start, then from the previous code point).', idna),

@@ -1,106 +1,7 @@
 ///|
-// IDNA (domain to ASCII, RFC 3492 Punycode) and empty-but-present
-// query/fragment tests for Url. Expected values were generated with Node
-// v26 (`punycode.encode`, `url.domainToASCII`, `new URL(...).href`).
-
-///|
-/// RFC 3492 section 7.1 sample strings (A)-(S) with their encodings (the
-/// RFC's mixed-case annotations are lower-cased, as encoders emit them), plus
-/// a supplementary-plane code point and the empty string.
-let idna_rfc3492_samples : Array[(String, String, String)] = [
-  ("A", "ليهمابتكلموشعربي؟", "egbpdaj6bu4bxfgehfvwxn"),
-  ("B", "他们为什么不说中文", "ihqwcrb4cv8a8dqg056pqjye"),
-  ("C", "他們爲什麽不說中文", "ihqwctvzc91f659drss3x8bo0yb"),
-  ("D", "Pročprostěnemluvíčesky", "Proprostnemluvesky-uyb24dma41a"),
-  (
-    "E", "למההםפשוטלאמדבריםעברית", "4dbcagdahymbxekheh6e0a7fei0b",
-  ),
-  (
-    "F", "यहल\u{94B}गह\u{93F}न\u{94D}द\u{940}क\u{94D}य\u{94B}\u{902}नह\u{940}\u{902}ब\u{94B}लसकत\u{947}ह\u{948}\u{902}",
-    "i1baa7eci9glrd9b2ae1bj0hfcgg6iyaf8o0a1dig0cd",
-  ),
-  (
-    "G", "なぜみんな日本語を話してくれないのか", "n8jok5ay5dzabd5bym9f0cm5685rrjetr6pdxa",
-  ),
-  (
-    "H", "세계의모든사람들이한국어를이해한다면얼마나좋을까",
-    "989aomsvi5e83db1d2a355cv1e0vak1dwrv93d5xbh15a0dt30a5jpsd879ccm6fea98c",
-  ),
-  (
-    "I", "почемужеонинеговорятпорусски", "b1abfaaepdrnnbgefbadotcwatmq2g4l",
-  ),
-  (
-    "J", "PorquénopuedensimplementehablarenEspañol", "PorqunopuedensimplementehablarenEspaol-fmd56a",
-  ),
-  (
-    "K", "TạisaohọkhôngthểchỉnóitiếngViệt", "TisaohkhngthchnitingVit-kjcr8268qyxafd2f1b9g",
-  ),
-  ("L", "3年B組金八先生", "3B-ww4c5e180e575a65lsy2b"),
-  (
-    "M", "安室奈美恵-with-SUPER-MONKEYS", "-with-SUPER-MONKEYS-pc58ag80a8qai00g7n9n",
-  ),
-  (
-    "N", "Hello-Another-Way-それぞれの場所", "Hello-Another-Way--fc4qua05auwb3674vfr0b",
-  ),
-  ("O", "ひとつ屋根の下2", "2-u9tlzr9756bt3uc0v"),
-  ("P", "MajiでKoiする5秒前", "MajiKoi5-783gue6qz075azm5e"),
-  ("Q", "パフィーdeルンバ", "de-jg4avhby1noc0d"),
-  ("R", "そのスピードで", "d9juau41awczczp"),
-  ("S", "-> $1.00 <-", "-> $1.00 <--"),
-  ("emoji", "💩", "ls8h"),
-  ("empty", "", ""),
-]
-
-///|
-test "punycode_encode: RFC 3492 section 7.1 samples" {
-  for sample in idna_rfc3492_samples {
-    let (name, decoded, encoded) = sample
-    assert_eq(@Http.punycode_encode(decoded), Some(encoded), msg=name)
-  }
-}
-
-///|
-test "punycode_decode: RFC 3492 section 7.1 samples" {
-  for sample in idna_rfc3492_samples {
-    let (name, decoded, encoded) = sample
-    assert_eq(@Http.punycode_decode(encoded), Some(decoded), msg=name)
-  }
-}
-
-///|
-test "punycode_decode: digits are case-insensitive (RFC mixed-case annotation)" {
-  // (I) Russian as printed in RFC 3492, with its mixed-case annotation
-  assert_eq(
-    @Http.punycode_decode("b1abfaaepdrnnbgefbaDotcwatmq2g4l"),
-    @Http.punycode_decode("b1abfaaepdrnnbgefbadotcwatmq2g4l"),
-  )
-  assert_eq(@Http.punycode_decode("BCHER-KVA"), Some("BüCHER"))
-  assert_eq(@Http.punycode_decode("bcher-kva"), Some("bücher"))
-}
-
-///|
-test "punycode_decode: malformed input" {
-  // invalid digit, truncated sequence, overflow, non-ASCII basic code point
-  assert_eq(@Http.punycode_decode("a!"), None)
-  assert_eq(@Http.punycode_decode("-abc"), None)
-  assert_eq(@Http.punycode_decode("kva-"), Some("kva"))
-  assert_eq(@Http.punycode_decode("bcher-kv"), None)
-  assert_eq(@Http.punycode_decode("99999999999999"), None)
-  assert_eq(@Http.punycode_decode("ü-kva"), None)
-  // the first non-basic code point is U+0080
-  assert_eq(@Http.punycode_decode("a"), Some("\u{80}"))
-}
-
-///|
-test "punycode round trip" {
-  for
-    s in [
-      "bücher", "münchen", "例え", "ß", "ς", "😀😀x", "a-b-ü-c", "Ελλάδα",
-    ] {
-    let enc = @Http.punycode_encode(s).unwrap()
-    assert_eq(@Http.punycode_decode(enc), Some(s), msg=s)
-  }
-}
+// IDNA (domain to ASCII) and empty-but-present query/fragment tests for Url.
+// Expected values were generated with Node v26 (`url.domainToASCII`,
+// `new URL(...).href`). Punycode itself is tested in Data/idna_test.mbt.
 
 ///|
 /// (input, node url.domainToASCII output; "" there is None here).
@@ -223,7 +124,7 @@ test "domain_to_ascii verifies xn-- labels once the domain is non-ASCII" {
   assert_eq(@Http.domain_to_ascii("xn--zca.ß"), Some("xn--zca.xn--zca"))
   // decodes to an upper-case letter: not in mapped form
   assert_eq(
-    @Http.domain_to_ascii("xn--" + @Http.punycode_encode("Ü").unwrap() + ".ü"),
+    @Http.domain_to_ascii("xn--" + @Data.punycode_encode("Ü").unwrap() + ".ü"),
     None,
   )
   // decodes to an ASCII-only label; contains a non-ASCII code point
@@ -413,4 +314,40 @@ test "search/hash setters and url params with an empty query/fragment" {
     @Http.Url::make("https://a.b/x?", hash="").to_string(),
     "https://a.b/x?",
   )
+}
+
+///|
+/// Parity: `@Net.DomainName` runs the same `@Data.idna_to_ascii` processing
+/// (with CheckBidi) as Url hosts, so every name Net accepts converts to the
+/// same ASCII form here; Net only adds DNS host-name rules on top.
+test "Net DomainName and Url hosts share the UTS #46 processing" {
+  let inputs = idna_domain_vectors.map(v => v.0)
+  for row in idna_node_rows {
+    inputs.push(row.0)
+  }
+  let mut accepted = 0
+  for input in inputs {
+    let net = Some(@Net.DomainName::from_string(input)) catch { _ => None }
+    if net is Some(name) {
+      accepted += 1
+      assert_eq(
+        @Http.domain_to_ascii(input, check_bidi=true),
+        Some(name.as_string()),
+        msg=input,
+      )
+    }
+  }
+  assert_true(accepted > 100)
+  for
+    input in [
+      "例え.jp", "Bücher.DE", "münchen。de", "ＡＢＣ.com", "straße.de",
+      "ΣΊΣΥΦΟΣ.gr", "мама.рф", "cafe\u{301}.fr", "İstanbul.tr", "a\u{AD}b.com",
+      "xn--bcher-kva.de", "a\u{94D}\u{200D}b.in", "ǅ.com", "Ⅻ.com",
+    ] {
+    assert_eq(
+      Some(@Net.DomainName::from_string(input).as_string()),
+      @Http.domain_to_ascii(input, check_bidi=true),
+      msg=input,
+    )
+  }
 }

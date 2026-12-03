@@ -777,3 +777,34 @@ async test "Net/deep DatagramSocket backing socket is released when its scope is
   x.close()
   assert_true(y.receive() is Failure(DatagramClosedError(_)))
 }
+
+///|
+test "Net/deep IDNA: shared UTS #46 mapping, NFC, CONTEXTJ and Bidi" {
+  // NFC after mapping: a decomposed accent equals the precomposed one
+  assert_eq(domain_or_err("cafe\u{301}.fr"), "xn--caf-dma.fr")
+  assert_eq(domain_or_err("café.fr"), "xn--caf-dma.fr")
+  // full UTS #46 mapping (compatibility forms, ignored code points)
+  assert_eq(domain_or_err("Ⅻ.com"), "xii.com")
+  assert_eq(domain_or_err("a\u{AD}b.com"), "ab.com")
+  assert_eq(domain_or_err("ǅ.com"), "xn--d-toa.com")
+  // ZWJ after a virama is allowed (CONTEXTJ); elsewhere it is not
+  assert_eq(domain_or_err("a\u{94D}\u{200D}b.in"), "xn--ab-fsf014u.in")
+  assert_eq(domain_or_err("a\u{200D}b.com"), "<invalid>")
+  // disallowed code points and a leading combining mark
+  assert_eq(domain_or_err("\u{E000}.com"), "<invalid>")
+  assert_eq(domain_or_err("\u{301}a.com"), "<invalid>")
+  // CheckBidi: every label of a Bidi domain must satisfy the Bidi Rule
+  assert_eq(domain_or_err("עברית.il"), "xn--5dbqzzl.il")
+  assert_eq(domain_or_err("1a.\u{5D0}"), "<invalid>")
+  // a pre-encoded label that decodes to a non-NFC label is rejected
+  let not_nfc = @Data.punycode_encode("e\u{301}").unwrap()
+  assert_eq(domain_or_err("xn--\{not_nfc}.com"), "<invalid>")
+  // hyphen rules apply to the Unicode form of A-labels
+  assert_eq(domain_or_err("-ü.com"), "<invalid>")
+  assert_eq(domain_or_err("ü-.com"), "<invalid>")
+  assert_eq(domain_or_err("üü--x.com"), "<invalid>")
+  // ASCII labels keep "--" in positions 3-4
+  assert_eq(domain_or_err("r3---sn-abc.example"), "r3---sn-abc.example")
+  // oversized inputs are rejected before encoding
+  assert_eq(domain_or_err("ü".repeat(2000) + ".com"), "<invalid>")
+}

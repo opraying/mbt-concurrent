@@ -21,10 +21,6 @@ import {
 // Values
 pub fn domain_to_ascii(String, check_bidi? : Bool) -> String?
 
-pub fn punycode_decode(String) -> String?
-
-pub fn punycode_encode(String) -> String?
-
 pub async fn run_app(async (HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError], HttpServerRequest) -> @Concurrent.Outcome[HttpServerResponse, HttpServerError] noraise
 
 // Errors

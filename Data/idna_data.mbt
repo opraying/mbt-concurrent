@@ -1,4 +1,4 @@
-/// - **Overlay**: pure-data — Unicode 17.0 tables for Url IDNA: UTS #46 mapping, NFC (canonical decompositions, combining classes, composition exclusions), General_Category=Mark, Bidi_Class and Joining_Type.
+/// - **Overlay**: pure-data — Unicode 17.0 tables for IDNA (Net domain names and Http Url hosts): UTS #46 mapping, NFC (canonical decompositions, combining classes, composition exclusions), General_Category=Mark, Bidi_Class and Joining_Type.
 
 ///|
 // GENERATED from Unicode 17.0.0 data (the version Node 26 / ada 4.0 use):
@@ -7,7 +7,7 @@
 // ucd/extracted/DerivedBidiClass.txt, ucd/extracted/DerivedJoiningType.txt.
 // Do not edit by hand. Encoding: every value is an unsigned base-64 VLQ
 // (alphabet A-Za-z0-9+/, 5 data bits per digit, bit 5 = continuation);
-// "signed" values are zigzag-encoded. See url_idna.mbt for the decoders.
+// "signed" values are zigzag-encoded. See idna.mbt for the decoders.
 
 ///|
 /// UTS #46 mapping: contiguous ranges (length, status 0 valid/deviation, 1 ignored, 2 mapped, 3 disallowed); mapped ranges add (count, signed deltas: first from the range start, then from the previous code point).
