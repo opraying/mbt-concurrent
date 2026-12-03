@@ -131,3 +131,71 @@ async test "Channel::retry resets its schedule once an element passes again" {
     Success([1, 2, 1, 2, 1]),
   )
 }
+
+///|
+async test "Channel.from_iterable re-iterates its factory on every run" {
+  let opens : Ref[Int32] = { val: 0, }
+  let ch : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_iterable(
+    () => {
+      opens.val = opens.val + 1
+      [1, 2, 3].iter()
+    },
+    chunk_size=2,
+  )
+  assert_eq(ch.run_collect(), Success(([1, 2, 3], ())))
+  assert_eq(ch.run_collect(), Success(([1, 2, 3], ())))
+  assert_eq(
+    ch.repeat(@Schedule.StepSchedule::recurs(2)).run_collect(),
+    Success(([1, 2, 3, 1, 2, 3, 1, 2, 3], ())),
+  )
+  assert_eq(opens.val, 5)
+  let arr : @Stream.Channel[Array[Int32], Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_iterable_array(
+    () => [1, 2, 3].iter(),
+    chunk_size=2,
+  )
+  assert_eq(arr.run_collect(), Success(([[1, 2], [3]], ())))
+  assert_eq(arr.run_collect(), Success(([[1, 2], [3]], ())))
+}
+
+///|
+async test "Channel.from_iterable re-reads the factory under retry" {
+  let opens : Ref[Int32] = { val: 0, }
+  let src : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_iterable(() => {
+      opens.val = opens.val + 1
+      [opens.val * 10, opens.val * 10 + 1].iter()
+    },
+  )
+  // the first two runs fail after their elements; the third completes
+  let ch = src.concat(
+    @Stream.Channel::suspend(() => {
+      if opens.val < 3 {
+        @Stream.Channel::fail("e")
+      } else {
+        @Stream.Channel::from_array([][:])
+      }
+    }),
+  )
+  assert_eq(
+    ch.retry(@Schedule.StepSchedule::recurs(5)).run_collect(),
+    Success(([10, 11, 20, 21, 30, 31], ())),
+  )
+  assert_eq(opens.val, 3)
+}
+
+///|
+async test "Channel.from_iter replays a single-pass Iter like Stream.from_iter" {
+  let ch : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_iter(
+    [1, 2, 3].iter(),
+  )
+  assert_eq(ch.run_collect(), Success(([1, 2, 3], ())))
+  assert_eq(ch.run_collect(), Success(([1, 2, 3], ())))
+  let bounded : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_iter(
+    [1, 2, 3].iter(),
+    replay_limit=1,
+  )
+  assert_eq(bounded.run_collect(), Success(([1, 2, 3], ())))
+  match bounded.run_collect() {
+    Defect(d) => assert_true(d.message.contains("single-pass"))
+    other => fail("expected a defect, got \{other}")
+  }
+}

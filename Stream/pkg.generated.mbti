@@ -90,9 +90,9 @@ pub fn[OutElem, A, InElem, OutErr, InErr, InDone] Channel::from_async_drain(asyn
 #alias(from_effect_take)
 pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_async_take(async () -> @Concurrent.Outcome[Take[OutElem, OutErr], OutErr]) -> Self[OutElem, InElem, OutErr, InErr, Unit, InDone]
 pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_chunk(@Data.Chunk[OutElem]) -> Self[OutElem, InElem, OutErr, InErr, Unit, InDone]
-#alias(from_iter)
-pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iterable(Iter[OutElem], chunk_size? : Int32) -> Self[OutElem, InElem, OutErr, InErr, Unit, InDone]
-pub fn[A, InElem, OutErr, InErr, InDone] Channel::from_iterable_array(Iter[A], chunk_size? : Int32) -> Self[Array[A], InElem, OutErr, InErr, Unit, InDone]
+pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iter(Iter[OutElem], chunk_size? : Int32, replay_limit? : Int32) -> Self[OutElem, InElem, OutErr, InErr, Unit, InDone]
+pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iterable(() -> Iter[OutElem], chunk_size? : Int32) -> Self[OutElem, InElem, OutErr, InErr, Unit, InDone]
+pub fn[A, InElem, OutErr, InErr, InDone] Channel::from_iterable_array(() -> Iter[A], chunk_size? : Int32) -> Self[Array[A], InElem, OutErr, InErr, Unit, InDone]
 pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iterator(() -> Iter[OutElem], chunk_size? : Int32) -> Self[OutElem, InElem, OutErr, InErr, Unit, InDone]
 pub fn[A, InElem, OutErr, InErr, InDone] Channel::from_iterator_array(() -> Iter[A], chunk_size? : Int32) -> Self[Array[A], InElem, OutErr, InErr, Unit, InDone]
 pub fn[A, InElem, OutErr, InErr, InDone] Channel::from_pubsub(@State.BackpressurePubSub[A]) -> Self[A, InElem, OutErr, InErr, Unit, InDone]
