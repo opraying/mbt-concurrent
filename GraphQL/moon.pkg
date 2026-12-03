@@ -1,0 +1,30 @@
+// GraphQL for opraying/concurrent, following Effect v4's graphql modules:
+// GraphQL (typed operations, document templates), GraphQLGroup, GraphQLMiddleware,
+// GraphQLProtocol (HTTP, graphql-sse and graphql-transport-ws transports), GraphQLClient,
+// GraphQLClientError and GraphQLResolver (batched lookups); plus the server side Effect does
+// not ship: an October 2021 spec parser and printer, a type system built from SDL or from
+// Schema codecs, validation, execution with null propagation, introspection, query cost
+// limits, and GraphQL-over-HTTP / graphql-transport-ws / graphql-sse servers on HttpRouter.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Encoding",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)

@@ -1,0 +1,573 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/GraphQL"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+pub async fn execute(GraphQLSchema, DocumentNode, root_value? : @json.Json, context? : @Layer.Context, variables? : Map[String, @json.Json], operation_name? : String, options? : ExecutionOptions) -> ExecutionResult
+
+pub fn introspection_query() -> String
+
+pub fn introspection_types() -> Array[NamedType]
+
+pub fn is_introspection_type(String) -> Bool
+
+pub fn is_specified_directive(String) -> Bool
+
+pub fn is_specified_scalar(String) -> Bool
+
+pub fn parse(String, options? : ParseOptions) -> DocumentNode raise GraphQLException
+
+pub fn parse_const_value(String) -> ValueNode raise GraphQLException
+
+pub fn parse_type(String) -> TypeNode raise GraphQLException
+
+pub fn parse_value(String) -> ValueNode raise GraphQLException
+
+pub fn print(DocumentNode) -> String
+
+pub fn print_block_string(String, minimize? : Bool) -> String
+
+pub fn print_definition(DefinitionNode) -> String
+
+pub fn print_selection(SelectionNode) -> String
+
+pub fn print_string(String) -> String
+
+pub fn print_type(TypeNode) -> String
+
+pub fn print_value(ValueNode) -> String
+
+pub fn specified_directives() -> Array[DirectiveDef]
+
+pub fn specified_scalar_types() -> Array[ScalarType]
+
+pub async fn subscribe(GraphQLSchema, DocumentNode, root_value? : @json.Json, context? : @Layer.Context, variables? : Map[String, @json.Json], operation_name? : String, options? : ExecutionOptions) -> SubscriptionResult
+
+pub fn validate(GraphQLSchema, DocumentNode, options? : ValidationOptions) -> Array[GraphQLError]
+
+pub fn validate_sdl(DocumentNode) -> Array[GraphQLError]
+
+pub fn value_from_ast_untyped(ValueNode, Map[String, @json.Json]?) -> @json.Json raise
+
+// Errors
+pub(all) suberror GraphQLException {
+  GraphQLException(GraphQLError)
+}
+pub fn GraphQLException::error(Self) -> GraphQLError
+pub fn[A] GraphQLException::raise_(String, extensions? : Map[String, @json.Json]) -> A raise Self
+pub impl Show for GraphQLException
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct ArgumentNode {
+  name : NameNode
+  value : ValueNode
+  loc : Location
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DefinitionNode {
+  Operation(OperationDefinitionNode)
+  Fragment(FragmentDefinitionNode)
+  Schema(SchemaDefinitionNode)
+  Type(TypeDefinitionNode)
+  Directive(DirectiveDefinitionNode)
+}
+pub fn DefinitionNode::loc(Self) -> Location
+
+pub(all) struct DirectiveDef {
+  name : String
+  description : String?
+  locations : Array[String]
+  args : Array[InputValueDef]
+  is_repeatable : Bool
+  deprecation_reason : String?
+}
+pub fn DirectiveDef::make(String, locations~ : ArrayView[String], description? : String, args? : ArrayView[InputValueDef], is_repeatable? : Bool, deprecation_reason? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DirectiveDefinitionNode {
+  description : StringValueNode?
+  name : NameNode
+  arguments : Array[InputValueDefinitionNode]
+  repeatable : Bool
+  locations : Array[NameNode]
+  loc : Location
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DirectiveNode {
+  name : NameNode
+  arguments : Array[ArgumentNode]
+  loc : Location
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DocumentNode {
+  definitions : Array[DefinitionNode]
+  source : String
+  token_count : Int32
+}
+pub fn DocumentNode::fragments(Self) -> Array[FragmentDefinitionNode]
+pub fn DocumentNode::location_of(Self, Location) -> SourceLocation
+pub fn DocumentNode::operations(Self) -> Array[OperationDefinitionNode]
+
+pub(all) struct EnumType {
+  name : String
+  description : String?
+  values : Array[EnumValueDef]
+}
+pub fn EnumType::make(String, values~ : ArrayView[EnumValueDef], description? : String) -> Self
+pub fn EnumType::of_names(String, ArrayView[String], description? : String) -> Self
+
+pub(all) struct EnumValueDef {
+  name : String
+  description : String?
+  value : @json.Json
+  deprecation_reason : String?
+}
+pub fn EnumValueDef::make(String, description? : String, value? : @json.Json, deprecation_reason? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnumValueDefinitionNode {
+  description : StringValueNode?
+  name : NameNode
+  directives : Array[DirectiveNode]
+  loc : Location
+}
+
+pub(all) struct ExecutionOptions {
+  hide_suggestions : Bool
+  max_concurrency : Int32?
+}
+pub fn ExecutionOptions::make(hide_suggestions? : Bool, max_concurrency? : Int32) -> Self
+
+pub(all) struct ExecutionResult {
+  data : @json.Json?
+  errors : Array[GraphQLError]
+  extensions : Map[String, @json.Json]?
+  status : Int32?
+  headers : Array[(String, String)]
+}
+pub fn ExecutionResult::from_json(@json.Json) -> Self raise GraphQLException
+pub fn ExecutionResult::make(data? : @json.Json, errors? : ArrayView[GraphQLError], extensions? : Map[String, @json.Json], status? : Int32, headers? : ArrayView[(String, String)]) -> Self
+pub fn ExecutionResult::to_json(Self) -> @json.Json
+pub impl @json.ToJson for ExecutionResult
+
+pub(all) struct FieldDef {
+  name : String
+  description : String?
+  type_ : TypeRef
+  args : Array[InputValueDef]
+  resolve : (async (ResolveParams) -> @json.Json)?
+  subscribe : (async (ResolveParams) -> @Stream.Stream[@json.Json, GraphQLError])?
+  deprecation_reason : String?
+  complexity : Int32?
+}
+pub fn FieldDef::arg(Self, String) -> InputValueDef?
+pub fn FieldDef::make(String, TypeRef, description? : String, args? : ArrayView[InputValueDef], resolve? : async (ResolveParams) -> @json.Json, subscribe? : async (ResolveParams) -> @Stream.Stream[@json.Json, GraphQLError], deprecation_reason? : String, complexity? : Int32) -> Self
+pub fn FieldDef::with_resolver(Self, async (ResolveParams) -> @json.Json) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FieldDefinitionNode {
+  description : StringValueNode?
+  name : NameNode
+  arguments : Array[InputValueDefinitionNode]
+  type_ : TypeNode
+  directives : Array[DirectiveNode]
+  loc : Location
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FieldNode {
+  alias_ : NameNode?
+  name : NameNode
+  arguments : Array[ArgumentNode]
+  directives : Array[DirectiveNode]
+  selection_set : SelectionSetNode?
+  loc : Location
+}
+pub fn FieldNode::response_key(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FragmentDefinitionNode {
+  description : StringValueNode?
+  name : NameNode
+  type_condition : NameNode
+  directives : Array[DirectiveNode]
+  selection_set : SelectionSetNode
+  loc : Location
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FragmentSpreadNode {
+  name : NameNode
+  directives : Array[DirectiveNode]
+  loc : Location
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GraphQLError {
+  message : String
+  locations : Array[SourceLocation]
+  path : Array[PathSegment]?
+  extensions : Map[String, @json.Json]?
+  extra : Map[String, @json.Json]
+}
+pub fn GraphQLError::from_json(@json.Json) -> Self?
+pub fn GraphQLError::make(String, locations? : ArrayView[SourceLocation], path? : ArrayView[PathSegment], extensions? : Map[String, @json.Json]) -> Self
+pub fn GraphQLError::to_json(Self) -> @json.Json
+
+pub struct GraphQLSchema {
+  description : String?
+  query_type : String?
+  mutation_type : String?
+  subscription_type : String?
+  types : Map[String, NamedType]
+  directives : Array[DirectiveDef]
+  // private fields
+}
+pub fn GraphQLSchema::assert_valid(Self) -> Unit raise GraphQLException
+pub fn GraphQLSchema::ast_from_value(Self, @json.Json, TypeRef) -> ValueNode? raise
+pub fn GraphQLSchema::coerce_input_value(Self, @json.Json?, TypeRef, (Array[PathSegment], @json.Json, GraphQLError) -> Unit, hide_suggestions? : Bool) -> @json.Json?
+pub fn GraphQLSchema::do_types_overlap(Self, String, String) -> Bool
+pub fn GraphQLSchema::field_def(Self, String, String) -> FieldDef?
+pub fn GraphQLSchema::from_document(DocumentNode, resolvers? : Resolvers, assume_valid? : Bool) -> Self raise GraphQLException
+pub fn GraphQLSchema::from_sdl(String, resolvers? : Resolvers, assume_valid? : Bool, parse_options? : ParseOptions) -> Self raise GraphQLException
+pub fn GraphQLSchema::get_directive(Self, String) -> DirectiveDef?
+pub fn GraphQLSchema::get_type(Self, String) -> NamedType?
+pub fn GraphQLSchema::is_sub_type(Self, String, String) -> Bool
+pub fn GraphQLSchema::is_type_sub_type_of(Self, TypeRef, TypeRef) -> Bool
+pub fn GraphQLSchema::make(query~ : ObjectType, mutation? : ObjectType, subscription? : ObjectType, types? : ArrayView[NamedType], directives? : ArrayView[DirectiveDef], description? : String) -> Self raise GraphQLException
+pub fn GraphQLSchema::possible_types(Self, String) -> Array[String]
+pub fn GraphQLSchema::print_schema(Self) -> String
+pub fn GraphQLSchema::print_type(Self, NamedType) -> String
+pub fn GraphQLSchema::root_type(Self, OperationType) -> String?
+pub fn GraphQLSchema::validate(Self) -> Array[GraphQLError]
+pub fn GraphQLSchema::value_from_ast(Self, ValueNode, TypeRef, variables? : Map[String, @json.Json]) -> @json.Json?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InlineFragmentNode {
+  type_condition : NameNode?
+  directives : Array[DirectiveNode]
+  selection_set : SelectionSetNode
+  loc : Location
+}
+
+pub(all) struct InputObjectType {
+  name : String
+  description : String?
+  fields : Array[InputValueDef]
+  is_one_of : Bool
+}
+pub fn InputObjectType::make(String, fields~ : ArrayView[InputValueDef], description? : String, is_one_of? : Bool) -> Self
+
+pub(all) struct InputValueDef {
+  name : String
+  description : String?
+  type_ : TypeRef
+  default_value : @json.Json?
+  deprecation_reason : String?
+}
+pub fn InputValueDef::make(String, TypeRef, description? : String, default_value? : @json.Json, deprecation_reason? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InputValueDefinitionNode {
+  description : StringValueNode?
+  name : NameNode
+  type_ : TypeNode
+  default_value : ValueNode?
+  directives : Array[DirectiveNode]
+  loc : Location
+}
+
+pub(all) struct InterfaceType {
+  name : String
+  description : String?
+  fields : Array[FieldDef]
+  interfaces : Array[String]
+  resolve_type : ((@json.Json, ResolveInfo) -> String?)?
+}
+pub fn InterfaceType::make(String, fields~ : ArrayView[FieldDef], description? : String, interfaces? : ArrayView[String], resolve_type? : (@json.Json, ResolveInfo) -> String?) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Location {
+  start : Int32
+  end_ : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NameNode {
+  value : String
+  loc : Location
+}
+
+pub(all) enum NamedType {
+  Scalar(ScalarType)
+  Object(ObjectType)
+  Interface(InterfaceType)
+  Union(UnionType)
+  Enum(EnumType)
+  InputObject(InputObjectType)
+}
+pub fn NamedType::description(Self) -> String?
+pub fn NamedType::field(Self, String) -> FieldDef?
+pub fn NamedType::fields(Self) -> Array[FieldDef]
+pub fn NamedType::interfaces(Self) -> Array[String]
+pub fn NamedType::is_abstract(Self) -> Bool
+pub fn NamedType::is_composite(Self) -> Bool
+pub fn NamedType::is_input(Self) -> Bool
+pub fn NamedType::is_leaf(Self) -> Bool
+pub fn NamedType::is_output(Self) -> Bool
+pub fn NamedType::kind(Self) -> String
+pub fn NamedType::name(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ObjectFieldNode {
+  name : NameNode
+  value : ValueNode
+  loc : Location
+}
+
+pub(all) struct ObjectType {
+  name : String
+  description : String?
+  fields : Array[FieldDef]
+  interfaces : Array[String]
+  is_type_of : ((@json.Json, ResolveInfo) -> Bool)?
+}
+pub fn ObjectType::make(String, fields~ : ArrayView[FieldDef], description? : String, interfaces? : ArrayView[String], is_type_of? : (@json.Json, ResolveInfo) -> Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OperationDefinitionNode {
+  operation : OperationType
+  description : StringValueNode?
+  name : NameNode?
+  variable_definitions : Array[VariableDefinitionNode]
+  directives : Array[DirectiveNode]
+  selection_set : SelectionSetNode
+  loc : Location
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OperationType {
+  Query
+  Mutation
+  Subscription
+}
+pub fn OperationType::keyword(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OperationTypeDefinitionNode {
+  operation : OperationType
+  type_ : NameNode
+  loc : Location
+}
+
+pub(all) struct ParseOptions {
+  max_tokens : Int32?
+  max_source_length : Int32?
+}
+pub fn ParseOptions::make(max_tokens? : Int32, max_source_length? : Int32) -> Self
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum PathSegment {
+  Key(String)
+  Index(Int32)
+}
+pub fn PathSegment::to_json(Self) -> @json.Json
+
+pub(all) struct ResolveInfo {
+  field_name : String
+  field_nodes : Array[FieldNode]
+  return_type : TypeRef
+  parent_type : String
+  path : Array[PathSegment]
+  schema : GraphQLSchema
+  fragments : Map[String, FragmentDefinitionNode]
+  root_value : @json.Json
+  operation : OperationDefinitionNode
+  variable_values : Map[String, @json.Json]
+}
+
+pub(all) struct ResolveParams {
+  source : @json.Json
+  args : Map[String, @json.Json]
+  context : @Layer.Context
+  info : ResolveInfo
+}
+pub fn ResolveParams::arg(Self, String) -> @json.Json?
+
+pub struct Resolvers {
+  // private fields
+}
+pub fn Resolvers::complexity(Self, String, String, Int32) -> Self
+pub fn Resolvers::enum_value(Self, String, String, @json.Json) -> Self
+pub fn Resolvers::field(Self, String, String, async (ResolveParams) -> @json.Json) -> Self
+pub fn Resolvers::is_type_of(Self, String, (@json.Json, ResolveInfo) -> Bool) -> Self
+pub fn Resolvers::new() -> Self
+pub fn Resolvers::scalar(Self, ScalarType) -> Self
+pub fn Resolvers::subscription(Self, String, String, async (ResolveParams) -> @Stream.Stream[@json.Json, GraphQLError]) -> Self
+pub fn Resolvers::type_resolver(Self, String, (@json.Json, ResolveInfo) -> String?) -> Self
+
+pub(all) struct ScalarType {
+  name : String
+  description : String?
+  specified_by_url : String?
+  serialize : (@json.Json) -> @json.Json raise
+  parse_value : (@json.Json) -> @json.Json raise
+  parse_literal : (ValueNode, Map[String, @json.Json]?) -> @json.Json raise
+}
+pub fn ScalarType::make(String, description? : String, specified_by_url? : String, serialize? : (@json.Json) -> @json.Json raise, parse_value? : (@json.Json) -> @json.Json raise, parse_literal? : (ValueNode, Map[String, @json.Json]?) -> @json.Json raise) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SchemaDefinitionNode {
+  extension : Bool
+  description : StringValueNode?
+  directives : Array[DirectiveNode]
+  operation_types : Array[OperationTypeDefinitionNode]
+  loc : Location
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SelectionNode {
+  Field(FieldNode)
+  FragmentSpread(FragmentSpreadNode)
+  InlineFragment(InlineFragmentNode)
+}
+pub fn SelectionNode::loc(Self) -> Location
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SelectionSetNode {
+  selections : Array[SelectionNode]
+  loc : Location
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct SourceLocation {
+  line : Int32
+  column : Int32
+}
+pub fn SourceLocation::of(String, Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StringValueNode {
+  value : String
+  block : Bool
+  loc : Location
+}
+
+pub(all) enum SubscriptionResult {
+  Events(@Stream.Stream[ExecutionResult, GraphQLError])
+  Failed(ExecutionResult)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TypeDefinitionKind {
+  Scalar
+  Object
+  Interface
+  Union
+  Enum
+  InputObject
+}
+pub fn TypeDefinitionKind::keyword(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TypeDefinitionNode {
+  kind : TypeDefinitionKind
+  extension : Bool
+  description : StringValueNode?
+  name : NameNode
+  interfaces : Array[NameNode]
+  directives : Array[DirectiveNode]
+  fields : Array[FieldDefinitionNode]
+  types : Array[NameNode]
+  values : Array[EnumValueDefinitionNode]
+  input_fields : Array[InputValueDefinitionNode]
+  loc : Location
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TypeNode {
+  Named(NameNode, loc~ : Location)
+  List(TypeNode, loc~ : Location)
+  NonNull(TypeNode, loc~ : Location)
+}
+pub fn TypeNode::loc(Self) -> Location
+pub fn TypeNode::named(Self) -> NameNode
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum TypeRef {
+  Named(String)
+  List(TypeRef)
+  NonNull(TypeRef)
+}
+pub fn TypeRef::boolean() -> Self
+pub fn TypeRef::float() -> Self
+pub fn TypeRef::from_ast(TypeNode) -> Self
+pub fn TypeRef::id() -> Self
+pub fn TypeRef::int() -> Self
+pub fn TypeRef::is_non_null(Self) -> Bool
+pub fn TypeRef::list(Self) -> Self
+pub fn TypeRef::name(Self) -> String
+pub fn TypeRef::named(String) -> Self
+pub fn TypeRef::non_null(Self) -> Self
+pub fn TypeRef::nullable(Self) -> Self
+pub fn TypeRef::string() -> Self
+pub fn TypeRef::to_string(Self) -> String
+pub impl Show for TypeRef
+
+pub(all) struct UnionType {
+  name : String
+  description : String?
+  types : Array[String]
+  resolve_type : ((@json.Json, ResolveInfo) -> String?)?
+}
+pub fn UnionType::make(String, types~ : ArrayView[String], description? : String, resolve_type? : (@json.Json, ResolveInfo) -> String?) -> Self
+
+pub(all) struct ValidationOptions {
+  max_errors : Int32
+  hide_suggestions : Bool
+}
+pub fn ValidationOptions::make(max_errors? : Int32, hide_suggestions? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ValueNode {
+  Variable(NameNode, loc~ : Location)
+  Int(String, loc~ : Location)
+  Float(String, loc~ : Location)
+  String(String, block~ : Bool, loc~ : Location)
+  Boolean(Bool, loc~ : Location)
+  Null(loc~ : Location)
+  Enum(String, loc~ : Location)
+  List(Array[ValueNode], loc~ : Location)
+  Object(Array[ObjectFieldNode], loc~ : Location)
+}
+pub fn ValueNode::loc(Self) -> Location
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VariableDefinitionNode {
+  description : StringValueNode?
+  variable : NameNode
+  variable_loc : Location
+  type_ : TypeNode
+  default_value : ValueNode?
+  directives : Array[DirectiveNode]
+  loc : Location
+}
+
+// Type aliases
+pub type Resolver = async (ResolveParams) -> @json.Json
+
+pub type SubscribeFn = async (ResolveParams) -> @Stream.Stream[@json.Json, GraphQLError]
+
+pub type TypeResolver = (@json.Json, ResolveInfo) -> String?
+
+// Traits
