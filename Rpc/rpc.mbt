@@ -35,6 +35,9 @@ pub struct RpcDef {
   error_json_schema : () -> @Schema.JsonSchemaDocument
   middlewares : Array[RpcMiddleware]
   annotations : @Layer.Context
+  priv payload_layout : () -> @Encoding.BinaryLayout
+  priv success_layout : () -> @Encoding.BinaryLayout
+  priv defect_layout : () -> @Encoding.BinaryLayout
 }
 
 ///|
@@ -204,6 +207,7 @@ pub fn[Req, Res, Err] Rpc::to_def(self : Rpc[Req, Res, Err]) -> RpcDef {
   let payload_s = self.payload_schema
   let success_s = self.success_schema
   let error_s = self.error_schema
+  let defect_s = self.defect_schema
   {
     tag: self.tag,
     is_stream: self.is_stream,
@@ -212,6 +216,14 @@ pub fn[Req, Res, Err] Rpc::to_def(self : Rpc[Req, Res, Err]) -> RpcDef {
     error_json_schema: () => error_s.to_json_schema_document(),
     middlewares: self.middlewares.copy(),
     annotations: self.annotations,
+    payload_layout: () => @Encoding.BinaryLayout::from_schema(payload_s),
+    success_layout: () => @Encoding.BinaryLayout::from_schema(success_s),
+    defect_layout: () => {
+      match defect_s {
+        Some(ds) => @Encoding.BinaryLayout::from_schema(ds)
+        None => @Encoding.BinaryLayout::json()
+      }
+    },
   }
 }
 
@@ -229,6 +241,7 @@ pub fn[Req, Res, Err] Rpc::exit_schema(
     decode=fn(raw : Json) -> @Concurrent.Exit[Res, Err] raise {
       match ExitEncoded::from_json(raw) {
         Err(msg) => fail(msg)
+        Ok(Hole(_)) => fail("RpcExit: undecoded binary exit")
         Ok(Success(v)) => @Concurrent.Exit::succeed(success_s.decode(v))
         Ok(Failure(entries)) => {
           let reasons : Array[@Concurrent.Reason[Err]] = []

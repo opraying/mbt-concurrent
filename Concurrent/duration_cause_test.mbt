@@ -12,8 +12,8 @@ test "Duration constructors, conversions, clamping, and overflow saturation" {
   assert_false(@Concurrent.Duration::infinity().is_zero())
   assert_false(@Concurrent.Duration::infinity().is_finite())
 
-  assert_eq(@Concurrent.Duration::nanos(-5L), @Concurrent.Duration::zero())
-  assert_eq(@Concurrent.Duration::millis(-10L), @Concurrent.Duration::zero())
+  assert_eq(@Concurrent.Duration::nanos(-5L).to_nanos(), Some(-5L))
+  assert_eq(@Concurrent.Duration::millis(-10L).to_millis(), Some(-10L))
   assert_eq(@Concurrent.Duration::nanos(42L).to_nanos(), Some(42L))
   assert_eq(@Concurrent.Duration::micros(7L).to_nanos(), Some(7_000L))
   assert_eq(@Concurrent.Duration::micros(7L).to_micros(), Some(7L))

@@ -15,7 +15,7 @@ fn flow3_store(
           @Persistence.StoreError::BackendError("crash"),
         )
       } else {
-        base.set_bytes(k, v)
+        base.set(k, @utf8.decode_lossy(v))
       }
     },
     remove=k => base.remove(k),
@@ -57,7 +57,7 @@ async test "PersistedQueue: a racing offer of one custom id cannot re-enqueue a 
           ignore(gate.wait())
         }
       }
-      base.set_bytes(k, v)
+      base.set(k, @utf8.decode_lossy(v))
     },
     remove=k => base.remove(k),
     keys=() => base.keys(),

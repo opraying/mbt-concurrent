@@ -2,7 +2,7 @@
 test "Duration: weeks, unit conversions, is_positive and Effect-style aliases" {
   let week = @Concurrent.Duration::weeks(1L)
   assert_eq(week, @Concurrent.Duration::days(7L))
-  assert_eq(@Concurrent.Duration::weeks(-3L), @Concurrent.Duration::zero())
+  assert_eq(@Concurrent.Duration::weeks(-3L), @Concurrent.Duration::days(-21L))
   assert_eq(week.to_weeks(), 1.0)
   assert_eq(week.to_days(), 7.0)
   assert_eq(@Concurrent.Duration::minutes(90L).to_hours(), 1.5)

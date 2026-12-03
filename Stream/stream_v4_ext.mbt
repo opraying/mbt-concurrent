@@ -94,265 +94,79 @@ pub fn[A, E] Stream::from_iterator_succeed(
 }
 
 ///|
-/// Apply a `@Resilience.ExecutionPlan` fallback policy to `self`.
+/// Run `self` under `plan` (Effect `Stream.withExecutionPlan`).
 ///
-/// Runs `self` first inside a forked child scope. If `self` halts with a
-/// recoverable typed failure (and either `prevent_fallback_on_partial_stream`
-/// is `false` or no elements were emitted yet), closes the failed primary scope
-/// and executes `plan` to obtain a fallback `Stream[A, E]`.
-pub fn[A, E] Stream::with_execution_plan(
+/// Same as `Stream::from_execution_plan(plan, (_, _) => self)`: each attempt
+/// runs `self` again from the start, with the step's layer built for that
+/// attempt. Steps, retries and fallback follow `@Resilience.with_execution_plan`.
+pub fn[P, A, E] Stream::with_execution_plan(
   self : Stream[A, E],
-  plan : @Resilience.ExecutionPlan[Stream[A, E], E],
+  plan : @Resilience.ExecutionPlan[P, E],
   prevent_fallback_on_partial_stream~ : Bool = false,
-  on_event? : (@Resilience.PlanEvent[E]) -> Unit,
+  on_event? : async (@Resilience.PlanAttemptEvent[E]) -> Unit,
 ) -> Stream[A, E] {
-  Stream::from_pull((scope, group) => {
-    let primary : SubPull[A, E] = match SubPull::open(self, scope, group) {
-      Ok(s) => s
-      Err(cause) => return Pull::halt(cause)
-    }
-    let emitted_any : Ref[Bool] = { val: false, }
-    let fallback_sub : Ref[SubPull[A, E]?] = { val: None, }
-    latched_pull(() => {
-      for ;; {
-        match fallback_sub.val {
-          Some(fb) => return fb.next()
-          None =>
-            match primary.next() {
-              Emit(chunk) =>
-                if !chunk.is_empty() {
-                  emitted_any.val = true
-                  return Emit(chunk)
-                }
-              End => return End
-              Halt(cause) => {
-                if cause.has_interrupt() ||
-                  cause.has_dies() ||
-                  (prevent_fallback_on_partial_stream && emitted_any.val) ||
-                  plan.step_count() <= 0 {
-                  return Halt(cause)
-                }
-                let active_plan = match on_event {
-                  Some(listener) => plan.on_event(listener)
-                  None => plan
-                }
-                match active_plan.run() {
-                  ExitSuccess(next_stream) =>
-                    match SubPull::open(next_stream, scope, group) {
-                      Ok(sub) => fallback_sub.val = Some(sub)
-                      Err(open_cause) => return Halt(open_cause)
-                    }
-                  ExitFailure(plan_cause) =>
-                    return Halt(cause.combine(plan_cause))
-                }
-              }
-            }
-        }
-      }
-    })
-  })
+  Stream::from_execution_plan(
+    plan,
+    (_ctx, _meta) => self,
+    prevent_fallback_on_partial_stream~,
+    on_event?,
+  )
 }
 
 ///|
-/// Construct a `Stream[A, E]` driven by an ordered list of `@Resilience.PlanStep`s,
-/// retrying each step up to `max_attempts` (with `backoff_ms` and `while_error`
-/// filtering) and falling back to the next step even when a stream fails mid-pull
-/// (unless `prevent_fallback_on_partial_stream` is `true` and elements were emitted).
-pub fn[A, E] Stream::from_execution_plan(
-  steps : ArrayView[@Resilience.PlanStep[Stream[A, E], E]],
+/// A stream driven by `plan` (Effect `Stream.withExecutionPlan`): each attempt
+/// builds the current step's layer, runs `make(ctx, meta)` to the end and
+/// forwards its elements downstream with backpressure.
+///
+/// Steps are tried in order, with the step selection of
+/// `@Resilience.with_execution_plan`: the first step retries as its
+/// `max_attempts` / schedule / `while_error` allow, and a later step is entered
+/// only when its policy accepts the previous step's error. A retried attempt
+/// runs the stream again from the start (elements already emitted stay emitted),
+/// and the step's layer is rebuilt and released for every attempt. A defect or
+/// interruption ends the stream at once. With
+/// `prevent_fallback_on_partial_stream`, a step that has emitted an element
+/// still retries, but once exhausted the stream fails instead of falling back.
+/// When the plan gives up, the stream fails with the last attempt's cause.
+pub fn[P, A, E] Stream::from_execution_plan(
+  plan : @Resilience.ExecutionPlan[P, E],
+  make : (@Layer.Context, @Resilience.PlanMetadata) -> Stream[A, E],
   prevent_fallback_on_partial_stream~ : Bool = false,
-  on_event? : (@Resilience.PlanEvent[E]) -> Unit,
-  clock? : @Async.AsyncClock,
+  on_event? : async (@Resilience.PlanAttemptEvent[E]) -> Unit,
 ) -> Stream[A, E] {
-  let snapshot = steps.to_owned()
-  Stream::from_pull((scope, group) => {
-    if snapshot.is_empty() {
-      return Pull::halt(
-        @Concurrent.Cause::die({
-          message: "Stream::from_execution_plan requires at least one step",
-          location: "Stream::from_execution_plan",
-        }),
-      )
-    }
-    let step_idx : Ref[Int32] = { val: 0, }
-    let attempt : Ref[Int32] = { val: 0, }
-    let emitted_any : Ref[Bool] = { val: false, }
-    let active : Ref[SubPull[A, E]?] = { val: None, }
-    let combined_cause : Ref[@Concurrent.Cause[E]?] = { val: None, }
-    let record_cause = fn(c : @Concurrent.Cause[E]) {
-      match combined_cause.val {
-        None => combined_cause.val = Some(c)
-        Some(prev) => combined_cause.val = Some(prev.combine(c))
-      }
-    }
-    let emit_ev = fn(ev : @Resilience.PlanEvent[E]) {
-      match on_event {
-        Some(f) => f(ev)
-        None => ()
-      }
-    }
-    latched_pull(() => {
-      for ;; {
-        match active.val {
-          Some(sub) =>
-            match sub.next() {
-              Emit(chunk) =>
-                if !chunk.is_empty() {
-                  emitted_any.val = true
-                  return Emit(chunk)
-                }
-              End => {
-                let st = snapshot[step_idx.val]
-                emit_ev(
-                  AttemptSuccess(
-                    step=st.name,
-                    step_index=step_idx.val,
-                    attempt=attempt.val,
-                    duration_ms=0L,
-                  ),
-                )
-                return End
-              }
-              Halt(cause) => {
-                active.val = None
-                let st = snapshot[step_idx.val]
-                emit_ev(
-                  AttemptFailure(
-                    step=st.name,
-                    step_index=step_idx.val,
-                    attempt=attempt.val,
-                    duration_ms=0L,
-                    cause~,
-                  ),
-                )
-                record_cause(cause)
-                if cause.has_interrupt() ||
-                  cause.has_dies() ||
-                  (prevent_fallback_on_partial_stream && emitted_any.val) {
-                  return Halt(
-                    match combined_cause.val {
-                      Some(c) => c
-                      None => cause
-                    },
-                  )
-                }
-                let retryable = match cause.find_fail() {
-                  Some(e) => (st.while_error)(e)
-                  None => false
-                }
-                let max_att = if st.max_attempts < 1 {
-                  1
-                } else {
-                  st.max_attempts
-                }
-                if retryable && attempt.val < max_att {
-                  if st.backoff_ms > 0L {
-                    match clock {
-                      Some(clk) =>
-                        ignore(
-                          clk.sleep(@Concurrent.Duration::millis(st.backoff_ms)),
-                        )
-                      None =>
-                        ignore(
-                          @async.handle_cancellation(() => {
-                            @async.sleep(st.backoff_ms.to_int())
-                          }) catch {
-                            _ => None
-                          },
-                        )
-                    }
-                  }
-                } else {
-                  step_idx.val = step_idx.val + 1
-                  attempt.val = 0
-                }
-              }
-            }
-          None => {
-            if step_idx.val >= snapshot.length() {
-              return Halt(
-                match combined_cause.val {
-                  Some(c) => c
-                  None =>
-                    @Concurrent.Cause::die({
-                      message: "Stream::from_execution_plan exhausted",
-                      location: "Stream::from_execution_plan",
-                    })
-                },
-              )
-            }
-            let st = snapshot[step_idx.val]
-            attempt.val = attempt.val + 1
-            emit_ev(
-              AttemptStart(
-                step=st.name,
-                step_index=step_idx.val,
-                attempt=attempt.val,
-              ),
-            )
-            match
-              run_guarded("Stream::from_execution_plan(\{st.name})", st.action) {
-              Success(stream) =>
-                match SubPull::open(stream, scope, group) {
-                  Ok(sub) => active.val = Some(sub)
-                  Err(cause) => return Halt(cause)
-                }
-              other => {
-                let cause = other.to_cause()
-                emit_ev(
-                  AttemptFailure(
-                    step=st.name,
-                    step_index=step_idx.val,
-                    attempt=attempt.val,
-                    duration_ms=0L,
-                    cause~,
-                  ),
-                )
-                record_cause(cause)
-                if cause.has_interrupt() || cause.has_dies() {
-                  return Halt(
-                    match combined_cause.val {
-                      Some(c) => c
-                      None => cause
-                    },
-                  )
-                }
-                let retryable = match cause.find_fail() {
-                  Some(e) => (st.while_error)(e)
-                  None => false
-                }
-                let max_att = if st.max_attempts < 1 {
-                  1
-                } else {
-                  st.max_attempts
-                }
-                if retryable && attempt.val < max_att {
-                  if st.backoff_ms > 0L {
-                    match clock {
-                      Some(clk) =>
-                        ignore(
-                          clk.sleep(@Concurrent.Duration::millis(st.backoff_ms)),
-                        )
-                      None =>
-                        ignore(
-                          @async.handle_cancellation(() => {
-                            @async.sleep(st.backoff_ms.to_int())
-                          }) catch {
-                            _ => None
-                          },
-                        )
-                    }
-                  }
-                } else {
-                  step_idx.val = step_idx.val + 1
-                  attempt.val = 0
-                }
-              }
-            }
+  Stream::callback(buffer_size=1, emitter => {
+    // As in Effect, the stream ends with the last attempt's failure.
+    let last_cause : Ref[@Concurrent.Cause[E]?] = Ref(None)
+    let exit = @Resilience.with_execution_plan_stream(
+      plan,
+      async fn(ctx, meta, mark) {
+        make(ctx, meta).run_for_each_array(chunk => {
+          if chunk.is_empty() {
+            return Success(())
           }
+          mark(())
+          if emitter.emit_chunk(chunk) {
+            Success(())
+          } else {
+            Interrupted(UserRequested("Stream::from_execution_plan closed"))
+          }
+        })
+      },
+      _ => (),
+      prevent_fallback_on_partial_stream~,
+      on_event=ev => {
+        if ev is Failure(cause~, ..) {
+          last_cause.val = Some(cause)
         }
-      }
-    })
+        if on_event is Some(f) {
+          f(ev)
+        }
+      },
+    )
+    match exit {
+      ExitSuccess(_) => emitter.end()
+      ExitFailure(cause) => emitter.fail_cause(last_cause.val.unwrap_or(cause))
+    }
   })
 }
 

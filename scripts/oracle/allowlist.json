@@ -29,8 +29,7 @@
   },
   "cause": {},
   "rpc": {
-    "tag:undefined-result": "Forced by the language: a JSON-RPC response without result decodes to Success(null) because Json has no undefined (Effect keeps value undefined); both encode the same wire bytes",
-    "tag:schema-binary-envelope": "OPEN GAP (not language-forced): schema_binary frames each message as a self-describing tagged Json value; Effect's RpcSerialization.makeSchemaBinary encodes RpcMessage.EncodedSchema with its layout-compiled SchemaBinary format (0x21 envelope + 8-byte layout fingerprint + row runs). Porting Effect's layout compiler is still to do, so the binary wire format is not interoperable"
+    "tag:undefined-result": "Forced by the language: a JSON-RPC response without result decodes to Success(null) because Json has no undefined (Effect keeps value undefined); both encode the same wire bytes"
   },
   "observe": {},
   "http_api": {

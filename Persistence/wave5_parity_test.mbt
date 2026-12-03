@@ -141,8 +141,16 @@ test "Wave5 Persistable::exit_schema round-trips Success and all Cause variants 
     let int_exit : @Concurrent.Exit[Int32, String] = @Concurrent.Exit::interrupt(
       r,
     )
+    // Effect's Cause JSON carries no interrupt reason ("fiberId": null), so
+    // the reason does not survive the round trip, only the interruption.
     let encoded = schema.encode_json_string_result(int_exit).unwrap()
-    assert_eq(schema.decode_json_string_result(encoded), Ok(int_exit))
+    assert_eq(
+      encoded, "{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Interrupt\",\"fiberId\":null}]}",
+    )
+    guard schema.decode_json_string_result(encoded) is Ok(ExitFailure(cause)) else {
+      fail("interrupt did not decode")
+    }
+    assert_true(cause.has_interrupt())
   }
 
   // Empty Cause
@@ -167,7 +175,22 @@ test "Wave5 Persistable::exit_schema round-trips Success and all Cause variants 
     multi_cause,
   )
   let multi_str = schema.encode_json_string_result(multi_exit).unwrap()
-  assert_eq(schema.decode_json_string_result(multi_str), Ok(multi_exit))
+  // Effect's flat reason array; the interrupt keeps no reason (see above).
+  let expected_multi : @Concurrent.Exit[Int32, String] = @Concurrent.Exit::ExitFailure(
+    @Concurrent.Cause::fail("e1")
+    .combine(@Concurrent.Cause::die({ message: "d1", location: "loc", }))
+    .combine(
+      @Concurrent.Cause::interrupt(UserRequested("interrupted (persisted)")),
+    )
+    .combine(
+      @Concurrent.Cause::cleanup({
+        resource: "db",
+        message: "close failed",
+        timed_out: true,
+      }),
+    ),
+  )
+  assert_eq(schema.decode_json_string_result(multi_str), Ok(expected_multi))
 
   // Parallel Cause decoding compatibility
   let parallel_raw =

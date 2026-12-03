@@ -12,7 +12,7 @@ fn kvc_yielding(
   }
   let set = async fn(k : String, v : Bytes) {
     @async.pause()
-    base.set_bytes(k, v)
+    base.set(k, @utf8.decode_lossy(v))
   }
   let remove = async fn(k : String) {
     @async.pause()
@@ -198,7 +198,7 @@ async test "KeyValueStore::modify_atomic: Conflict after max_attempts, removal, 
   let base = @Persistence.KeyValueStore::memory()
   let never = @Persistence.KeyValueStore::custom(
     get=k => base.get_bytes(k),
-    set=(k, v) => base.set_bytes(k, v),
+    set=(k, v) => base.set(k, @utf8.decode_lossy(v)),
     remove=k => base.remove(k),
     keys=() => base.keys(),
     clear=() => base.clear(),

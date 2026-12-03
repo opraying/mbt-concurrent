@@ -425,6 +425,140 @@ async fn ost_run(input : Json) -> Json {
 }
 
 ///|
+/// One `Stream.withExecutionPlan` case: every step provides a service built
+/// and released per attempt (or a failing layer), the stream body follows the
+/// script, and the result records the elements, the layer log, the attempt
+/// events and the final error (Effect keeps only the last one).
+async fn ost_execution_plan(input : Json) -> Json {
+  guard input is Object(spec) else { fail("stream oracle: bad plan case") }
+  let svc : @Layer.ServiceTag[String] = @Layer.ServiceTag::make("oracle/EpSvc")
+  let log : Array[Json] = []
+  let steps : Array[@Resilience.PlanStep[Unit, String]] = []
+  for i, st in ost_list(spec.get("steps")) {
+    guard st is Object(o) else { fail("stream oracle: bad step") }
+    let layer : @Layer.Layer[String] = match o.get("layerFail") {
+      Some(String(e)) => @Layer.Layer::fail(e)
+      _ =>
+        @Layer.Layer::scoped(
+          svc,
+          _ => {
+            log.push(Json::string("acquire\{i}"))
+            Success("s\{i}")
+          },
+          (_, _) => {
+            log.push(Json::string("release\{i}"))
+            Ok(())
+          },
+        )
+    }
+    let allowed : Array[String] = match o.get("while") {
+      Some(Array(xs)) =>
+        xs.filter_map(x => if x is String(s) { Some(s) } else { None })
+      _ => []
+    }
+    let has_while = o.get("while") is Some(_)
+    let while_error = (e : String) => !has_while || allowed.contains(e)
+    let attempts : Int32? = match o.get("attempts") {
+      Some(Number(n, ..)) => Some(n.to_int())
+      _ => None
+    }
+    let name = "step\{i}"
+    steps.push(
+      match o.get("recurs") {
+        Some(Number(n, ..)) =>
+          @Resilience.PlanStep::provider_with_schedule(
+            name~,
+            schedule=@Schedule.StepSchedule::recurs(n.to_int()),
+            layer~,
+            max_attempts?=attempts,
+            while_error~,
+          )
+        _ =>
+          @Resilience.PlanStep::provider(
+            name~,
+            layer~,
+            max_attempts=attempts.unwrap_or(1),
+            while_error~,
+          )
+      },
+    )
+  }
+  let script = ost_list(spec.get("script"))
+  let next = Ref(0)
+  let events : Array[Json] = []
+  let event_json = (tag : String, meta : @Resilience.PlanMetadata) => {
+    Json::array([
+      Json::string(tag),
+      Json::number(meta.step_index.to_double()),
+      Json::number(meta.attempt.to_double()),
+      Json::number(meta.step_attempt.to_double()),
+    ])
+  }
+  let stream = @Stream.Stream::from_execution_plan(
+    @Resilience.ExecutionPlan::new(steps[:]),
+    (ctx, meta) => {
+      let r = script[if next.val < script.length() {
+          next.val
+        } else {
+          script.length() - 1
+        }]
+      next.val = next.val + 1
+      let value = ctx.get(svc).unwrap_or("?")
+      log.push(Json::string("use\{meta.step_index}:\{meta.attempt}:\{value}"))
+      guard r is Object(step) else { return @Stream.Stream::fail("bad script") }
+      let xs : Array[Json] = match step.get("xs") {
+        Some(Array(xs)) => xs
+        _ => []
+      }
+      let mut s : @Stream.Stream[Json, String] = @Stream.Stream::from_view(
+        xs[:],
+      )
+      if step.get("e") is Some(String(e)) {
+        s = s.concat(@Stream.Stream::fail(e))
+      }
+      if step.get("die") is Some(True) {
+        s = s.concat(@Stream.Stream::die("defect"))
+      }
+      s
+    },
+    prevent_fallback_on_partial_stream=spec.get("prevent") is Some(True),
+    on_event=ev => {
+      events.push(
+        match ev {
+          Start(meta~) => event_json("AttemptStart", meta)
+          Success(meta~, ..) => event_json("AttemptSuccess", meta)
+          Failure(meta~, ..) => event_json("AttemptFailure", meta)
+        },
+      )
+    },
+  )
+  let values : Array[Json] = []
+  let outcome = stream.run_for_each(x => {
+    values.push(x)
+    Success(())
+  })
+  let result : Json = match outcome {
+    Success(_) => { "ok": true }
+    _ => {
+      let cause = outcome.to_cause()
+      if cause.has_dies() {
+        { "die": true }
+      } else if cause.all_failures().last() is Some(e) {
+        { "err": Json::string(e) }
+      } else {
+        { "interrupted": true }
+      }
+    }
+  }
+  {
+    "values": Json::array(values),
+    "log": Json::array(log),
+    "events": Json::array(events),
+    "result": result,
+  }
+}
+
+///|
 async test "oracle: Stream pipelines match Effect" {
   // Run every pipeline up front (the comparison harness is synchronous),
   // keyed by its input.
@@ -439,7 +573,15 @@ async test "oracle: Stream pipelines match Effect" {
     }
     let key = input.stringify()
     if !results.contains(key) {
-      results[key] = ost_run(input) catch { _ => { "raised": true } }
+      results[key] = try {
+        if c.get("op") is Some(String("executionPlan")) {
+          ost_execution_plan(input)
+        } else {
+          ost_run(input)
+        }
+      } catch {
+        _ => { "raised": true }
+      }
     }
   }
   oracle_check("stream", oracle_stream_fixture, oracle_stream_allowlist, (

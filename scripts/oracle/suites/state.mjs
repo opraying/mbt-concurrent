@@ -1,0 +1,161 @@
+// State: Effect 4.2.0's Ref / SynchronizedRef / SubscriptionRef operation
+// scripts and Cache / ScopedCache behaviour (capacity eviction, TTL on the
+// TestClock, failure caching, invalidation, refresh, scoped resource
+// lifetimes). The MoonBit side replays the scripts in
+// State/oracle_state_test.mbt (SynchronizedRef lives in the Async package).
+
+export const suite = {
+  name: "state",
+  pkg: "State",
+  async cases({ load, rng }) {
+    const Effect = await load("Effect")
+    const Option = await load("Option")
+    const Exit = await load("Exit")
+    const Scope = await load("Scope")
+    const PubSub = await load("PubSub")
+    const Duration = await load("Duration")
+    const Ref = await load("Ref")
+    const SynchronizedRef = await load("SynchronizedRef")
+    const SubscriptionRef = await load("SubscriptionRef")
+    const Cache = await load("Cache")
+    const ScopedCache = await load("ScopedCache")
+    const TestClock = await load("testing/TestClock")
+    const out = []
+
+    // ---- refs -------------------------------------------------------------
+    const mods = { Ref, synchronized: SynchronizedRef, subscription: SubscriptionRef }
+    const even = (x) => x % 2 === 0
+    const refOp = (M, r, o) => {
+      const a = o.args ?? []
+      switch (o.o) {
+        case "get": return M.get(r)
+        case "set": return Effect.as(M.set(r, a[0]), null)
+        case "getAndSet": return M.getAndSet(r, a[0])
+        case "setAndGet": return M.setAndGet(r, a[0])
+        case "getAndUpdate": return M.getAndUpdate(r, (x) => x + a[0])
+        case "getAndUpdateSome": return M.getAndUpdateSome(r, (x) => (even(x) ? Option.some(x + a[0]) : Option.none()))
+        case "update": return Effect.as(M.update(r, (x) => x + a[0]), null)
+        case "updateAndGet": return M.updateAndGet(r, (x) => x * a[0])
+        case "updateSome": return Effect.as(M.updateSome(r, (x) => (even(x) ? Option.some(x + a[0]) : Option.none())), null)
+        case "updateSomeAndGet": return M.updateSomeAndGet(r, (x) => (even(x) ? Option.some(x + a[0]) : Option.none()))
+        case "modify": return M.modify(r, (x) => [x * 10, x + a[0]])
+        case "modifySome": return M.modifySome(r, (x) => [x * 10, even(x) ? Option.some(x + a[0]) : Option.none()])
+      }
+      throw new Error("unknown ref op " + o.o)
+    }
+    const runRef = (kind, init, ops, subscribeAt) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const M = mods[kind]
+      const r = yield* M.make(init)
+      const results = []
+      const subs = []
+      for (let i = 0; i <= ops.length; i++) {
+        if (kind === "subscription" && subscribeAt.includes(i)) subs.push(yield* PubSub.subscribe(r.pubsub))
+        if (i < ops.length) results.push(yield* refOp(M, r, ops[i]))
+      }
+      const res = { results, final: yield* M.get(r) }
+      if (kind === "subscription") {
+        res.seen = []
+        for (const s of subs) res.seen.push(Array.from(yield* PubSub.takeAll(s)))
+      }
+      return res
+    })))
+    const op = (o, ...args) => (args.length ? { o, args } : { o })
+    const allOps = [op("get"), op("set", 4), op("getAndSet", 6), op("setAndGet", 3), op("getAndUpdate", 2), op("getAndUpdateSome", 1), op("update", 5), op("updateAndGet", 2), op("updateSome", 1), op("updateSomeAndGet", 3), op("modify", 1), op("modifySome", 2), op("get")]
+    for (const kind of ["Ref", "synchronized", "subscription"]) {
+      const k = kind === "Ref" ? "ref" : kind
+      out.push({ id: k + "/all-ops", op: "ref", in: { kind: k, init: 1, ops: allOps, subscribeAt: [0, 5, 13] }, out: await runRef(kind, 1, allOps, [0, 5, 13]) })
+      const r = rng(k.length * 101)
+      for (let n = 0; n < 8; n++) {
+        const ops = Array.from({ length: 3 + Math.floor(r() * 6) }, () => {
+          const t = allOps[Math.floor(r() * allOps.length)]
+          return t.args ? op(t.o, Math.floor(r() * 7) - 2) : op(t.o)
+        })
+        const init = Math.floor(r() * 6)
+        const subscribeAt = [0, Math.floor(r() * (ops.length + 1))]
+        out.push({ id: k + "/sampled-" + n, op: "ref", in: { kind: k, init, ops, subscribeAt }, out: await runRef(kind, init, ops, subscribeAt) })
+      }
+    }
+
+    // ---- Cache / ScopedCache ---------------------------------------------
+    // Keys are strings; the lookup of key k (n-th call overall) succeeds with
+    // k + ":" + n, or fails with "E" + k when k starts with "e". ttl: a fixed
+    // milliseconds TTL, or {ok, err} for makeWith (per-exit TTLs).
+    const exitJson = (exit) => (Exit.isSuccess(exit) ? { ok: exit.value } : Exit.hasFails(exit) ? { err: exit.cause.reasons.find((r) => r._tag === "Fail").error } : { die: true })
+    // getOption fails with the cached error; getSuccess gives none for it.
+    const optExit = (exit) => (Exit.isSuccess(exit) ? Option.getOrNull(exit.value) : exitJson(exit))
+    const runCache = (spec) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const log = []
+      let calls = 0
+      const scoped = spec.scoped === true
+      const lookup = (key) => Effect.suspend(() => {
+        const n = ++calls
+        log.push("lookup:" + key)
+        if (key.startsWith("e")) return Effect.fail("E" + key)
+        const v = key + ":" + n
+        if (!scoped) return Effect.succeed(v)
+        return Effect.acquireRelease(Effect.sync(() => { log.push("acquire:" + v); return v }), () => Effect.sync(() => log.push("release:" + v)))
+      })
+      const M = scoped ? ScopedCache : Cache
+      const ttl = spec.ttl
+      const ttlOf = (exit) => Duration.millis(Exit.isSuccess(exit) ? ttl.ok : ttl.err)
+      const cache = typeof ttl === "object" && ttl !== null
+        ? yield* (scoped
+          ? ScopedCache.makeWith({ lookup, capacity: spec.capacity, timeToLive: ttlOf })
+          : Cache.makeWith(lookup, { capacity: spec.capacity, timeToLive: ttlOf }))
+        : yield* M.make({ lookup, capacity: spec.capacity, ...(ttl === undefined ? {} : { timeToLive: Duration.millis(ttl) }) })
+      const results = []
+      for (const o of spec.ops) {
+        const a = o.args ?? []
+        let r
+        switch (o.o) {
+          case "get": r = exitJson(yield* Effect.exit(M.get(cache, a[0]))); break
+          case "getOption": r = optExit(yield* Effect.exit(M.getOption(cache, a[0]))); break
+          case "getSuccess": r = optExit(yield* Effect.exit(M.getSuccess(cache, a[0]))); break
+          case "set": yield* M.set(cache, a[0], a[1]); r = null; break
+          case "has": r = yield* M.has(cache, a[0]); break
+          case "invalidate": yield* M.invalidate(cache, a[0]); r = null; break
+          case "invalidateWhen": r = yield* M.invalidateWhen(cache, a[0], (v) => v.endsWith(a[1])); break
+          case "refresh": r = exitJson(yield* Effect.exit(M.refresh(cache, a[0]))); break
+          case "invalidateAll": yield* M.invalidateAll(cache); r = null; break
+          case "size": r = yield* M.size(cache); break
+          case "keys": r = Array.from(yield* M.keys(cache)).sort(); break
+          case "values": r = Array.from(yield* M.values(cache)).sort(); break
+          case "entries": r = Array.from(yield* M.entries(cache)).sort(); break
+          case "sleep": yield* TestClock.adjust(Duration.millis(a[0])); r = null; break
+          default: throw new Error("unknown cache op " + o.o)
+        }
+        results.push(r)
+      }
+      return { results, log }
+    }).pipe(Effect.provide(TestClock.layer()))))
+    const addCache = async (id, spec) => {
+      let res
+      try { res = await runCache(spec) } catch (e) { res = { raised: String(e) } }
+      out.push({ id: (spec.scoped ? "scopedCache/" : "cache/") + id, op: "cache", in: spec, out: res })
+    }
+    for (const scoped of [false, true]) {
+      const s = scoped ? { scoped: true } : {}
+      await addCache("basic", { ...s, capacity: 10, ops: [op("get", "a"), op("get", "a"), op("getOption", "b"), op("has", "a"), op("has", "b"), op("get", "b"), op("size"), op("keys"), op("values"), op("entries")] })
+      await addCache("failures", { ...s, capacity: 10, ops: [op("get", "e1"), op("get", "e1"), op("has", "e1"), op("getOption", "e1"), op("getSuccess", "e1"), op("size"), op("invalidate", "e1"), op("get", "e1"), op("keys")] })
+      await addCache("capacity", { ...s, capacity: 2, ops: [op("get", "a"), op("get", "b"), op("get", "a"), op("get", "c"), op("has", "a"), op("has", "b"), op("has", "c"), op("size"), op("get", "b"), op("keys")] })
+      await addCache("capacity-set", { ...s, capacity: 2, ops: [op("set", "a", "A"), op("set", "b", "B"), op("set", "c", "C"), op("keys"), op("get", "a"), op("keys"), op("getOption", "c")] })
+      await addCache("ttl", { ...s, capacity: 10, ttl: 100, ops: [op("get", "a"), op("sleep", 50), op("get", "a"), op("has", "a"), op("sleep", 50), op("has", "a"), op("getOption", "a"), op("get", "a"), op("sleep", 99), op("getSuccess", "a"), op("size")] })
+      await addCache("ttl-set", { ...s, capacity: 10, ttl: 100, ops: [op("set", "a", "A"), op("sleep", 60), op("get", "a"), op("sleep", 60), op("get", "a"), op("keys"), op("size")] })
+      await addCache("ttl-zero", { ...s, capacity: 10, ttl: 0, ops: [op("get", "a"), op("get", "a"), op("has", "a"), op("size")] })
+      await addCache("ttl-exit", { ...s, capacity: 10, ttl: { ok: 1000, err: 10 }, ops: [op("get", "a"), op("get", "e1"), op("sleep", 20), op("has", "a"), op("has", "e1"), op("get", "e1"), op("sleep", 1000), op("has", "a"), op("size")] })
+      await addCache("invalidate", { ...s, capacity: 10, ops: [op("get", "a"), op("get", "b"), op("get", "c"), op("invalidate", "b"), op("invalidate", "zz"), op("keys"), op("invalidateWhen", "a", ":1"), op("invalidateWhen", "c", ":1"), op("keys"), op("invalidateAll"), op("size"), op("get", "a")] })
+      await addCache("refresh", { ...s, capacity: 10, ops: [op("get", "a"), op("refresh", "a"), op("get", "a"), op("refresh", "b"), op("getOption", "b"), op("refresh", "e1"), op("has", "e1"), op("keys")] })
+      await addCache("set-override", { ...s, capacity: 10, ops: [op("get", "a"), op("set", "a", "X"), op("get", "a"), op("getOption", "a"), op("set", "e1", "Y"), op("get", "e1"), op("values")] })
+      const r = rng(scoped ? 77 : 66)
+      const keys = ["a", "b", "c", "d", "e1"]
+      const gens = [() => op("get", keys[Math.floor(r() * keys.length)]), () => op("getOption", keys[Math.floor(r() * keys.length)]), () => op("has", keys[Math.floor(r() * keys.length)]), () => op("set", keys[Math.floor(r() * 4)], "S" + Math.floor(r() * 9)), () => op("invalidate", keys[Math.floor(r() * keys.length)]), () => op("refresh", keys[Math.floor(r() * 4)]), () => op("size"), () => op("keys"), () => op("sleep", 25 * Math.floor(r() * 5))]
+      for (let n = 0; n < 12; n++) {
+        const ops = Array.from({ length: 6 + Math.floor(r() * 10) }, () => gens[Math.floor(r() * gens.length)]())
+        const spec = { ...s, capacity: 1 + Math.floor(r() * 4), ops }
+        if (r() < 0.6) spec.ttl = 50 + 25 * Math.floor(r() * 4)
+        await addCache("sampled-" + n, spec)
+      }
+    }
+    return out
+  }
+}

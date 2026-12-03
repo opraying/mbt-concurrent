@@ -473,7 +473,7 @@ pub fn[A, E] Stream::from_async(async () -> @Concurrent.Outcome[A, E]) -> Self[A
 pub fn[A, B, E] Stream::from_async_drain(async () -> @Concurrent.Outcome[B, E]) -> Self[A, E]
 pub fn[A, E] Stream::from_backpressure_pubsub(@State.BackpressurePubSub[A]) -> Self[A, E]
 pub fn[A, E] Stream::from_channel(Channel[A, Unit, E, Unit, Unit, Unit]) -> Self[A, E]
-pub fn[A, E] Stream::from_execution_plan(ArrayView[@Resilience.PlanStep[Self[A, E], E]], prevent_fallback_on_partial_stream? : Bool, on_event? : (@Resilience.PlanEvent[E]) -> Unit, clock? : @Async.AsyncClock) -> Self[A, E]
+pub fn[P, A, E] Stream::from_execution_plan(@Resilience.ExecutionPlan[P, E], (@Layer.Context, @Resilience.PlanMetadata) -> Self[A, E], prevent_fallback_on_partial_stream? : Bool, on_event? : async (@Resilience.PlanAttemptEvent[E]) -> Unit) -> Self[A, E]
 pub fn[A, E] Stream::from_iter(Iter[A], chunk_size? : Int32, replay_limit? : Int32) -> Self[A, E]
 pub fn[A, E] Stream::from_iter_async(async () -> @Concurrent.Outcome[Iter[A], E], chunk_size? : Int32) -> Self[A, E]
 pub fn[A, E] Stream::from_iter_async_repeat(async () -> @Concurrent.Outcome[Iter[A], E]) -> Self[A, E]
@@ -637,7 +637,7 @@ pub fn[A, E] Stream::unwrap_scoped(async (@Async.AsyncScope) -> @Concurrent.Outc
 pub fn[A, E] Stream::update_context(Self[A, E], (@Layer.Context) -> @Layer.Context) -> Self[A, E]
 pub fn[S, A, E] Stream::update_service(Self[A, E], @Layer.ServiceTag[S], (S) -> S) -> Self[A, E]
 pub fn[A, E] Stream::when(Self[A, E], async () -> @Concurrent.Outcome[Bool, E]) -> Self[A, E]
-pub fn[A, E] Stream::with_execution_plan(Self[A, E], @Resilience.ExecutionPlan[Self[A, E], E], prevent_fallback_on_partial_stream? : Bool, on_event? : (@Resilience.PlanEvent[E]) -> Unit) -> Self[A, E]
+pub fn[P, A, E] Stream::with_execution_plan(Self[A, E], @Resilience.ExecutionPlan[P, E], prevent_fallback_on_partial_stream? : Bool, on_event? : async (@Resilience.PlanAttemptEvent[E]) -> Unit) -> Self[A, E]
 pub async fn[A, E, B] Stream::with_pull(Self[A, E], async (Pull[A, E]) -> @Concurrent.Outcome[B, E]) -> @Concurrent.Outcome[B, E] noraise
 pub fn[A, E] Stream::with_span(Self[A, E], @Observe.Tracer, String, kind? : @Observe.SpanKind, attributes? : ArrayView[(String, String)]) -> Self[A, E]
 pub fn[A, B, E] Stream::zip(Self[A, E], Self[B, E]) -> Self[(A, B), E]

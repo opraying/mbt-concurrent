@@ -533,8 +533,8 @@ pub async fn[A] SynchronizedRef::get_and_update_some(Self[A], (A) -> A?) -> A no
 pub async fn[A, E] SynchronizedRef::get_and_update_some_async(Self[A], async (A) -> @Concurrent.Outcome[A?, E]) -> @Concurrent.Outcome[A, E] noraise
 pub async fn[A, B] SynchronizedRef::modify(Self[A], (A) -> (B, A)) -> B noraise
 pub async fn[A, B, E] SynchronizedRef::modify_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A), E]) -> @Concurrent.Outcome[B, E] noraise
-pub async fn[A, B] SynchronizedRef::modify_some(Self[A], B, (A) -> (B, A)?) -> B noraise
-pub async fn[A, B, E] SynchronizedRef::modify_some_async(Self[A], B, async (A) -> @Concurrent.Outcome[(B, A)?, E]) -> @Concurrent.Outcome[B, E] noraise
+pub async fn[A, B] SynchronizedRef::modify_some(Self[A], (A) -> (B, A?)) -> B noraise
+pub async fn[A, B, E] SynchronizedRef::modify_some_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A?), E]) -> @Concurrent.Outcome[B, E] noraise
 #alias(make)
 pub fn[A] SynchronizedRef::new(A) -> Self[A]
 pub async fn[A] SynchronizedRef::set(Self[A], A) -> Unit noraise

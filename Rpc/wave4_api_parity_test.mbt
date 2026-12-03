@@ -174,18 +174,12 @@ test "wave4: RpcSerialization::schema_binary encodes and decodes client and serv
       @Rpc.RpcRequestEnvelope::make(
         id=@Rpc.RequestId::from_int64(7L),
         tag="W4Echo",
-        payload=Json::object(
-          Map([("message", Json::string("hi")), ("repeat", Json::number(2.0))]),
-        ),
+        // Holes are SchemaBinary frames, carried as base64 strings.
+        payload=Json::string("CCADAWhpBA=="),
         headers=[("x-trace-tag", "bin-1")],
       ),
     ),
     @Rpc.FromClient::Ack(request_id=@Rpc.RequestId::from_int64(7L)),
-    @Rpc.FromClient::ClientChunk(request_id=@Rpc.RequestId::from_int64(8L), values=[
-      Json::number(10.0),
-      Json::number(20.0),
-    ]),
-    @Rpc.FromClient::ClientEnd(request_id=@Rpc.RequestId::from_int64(8L)),
     @Rpc.FromClient::Interrupt(request_id=@Rpc.RequestId::from_int64(9L)),
     @Rpc.FromClient::Ping,
     @Rpc.FromClient::Eof,
@@ -207,18 +201,11 @@ test "wave4: RpcSerialization::schema_binary encodes and decodes client and serv
   let server_frames : Array[@Rpc.FromServer] = [
     @Rpc.FromServer::Pong,
     @Rpc.FromServer::Chunk(request_id=@Rpc.RequestId::from_int64(7L), values=[
-      Json::number(1.0),
-      Json::number(2.0),
+      Json::string("BiACAgQ="),
     ]),
     @Rpc.FromServer::Exit(
       request_id=@Rpc.RequestId::from_int64(7L),
-      exit=@Rpc.ExitEncoded::Success(Json::string("ok")),
-    ),
-    @Rpc.FromServer::Exit(
-      request_id=@Rpc.RequestId::from_int64(8L),
-      exit=@Rpc.ExitEncoded::Failure([
-        @Rpc.CauseEntryEncoded::Fail(Json::string("boom")),
-      ]),
+      exit=@Rpc.ExitEncoded::Hole(b"\x05\x20\x00\x02ok"),
     ),
     @Rpc.FromServer::Defect(Json::string("bad frame")),
   ]
@@ -232,15 +219,15 @@ test "wave4: RpcSerialization::schema_binary encodes and decodes client and serv
 }
 
 ///|
-// 2. RpcSerialization::schema_binary string Base64 fallback, dictionary compression, and max_frame_size
-test "wave4: RpcSerialization::schema_binary supports string fallback, dictionary compression, and max_frame_size" {
+// 2. RpcSerialization::schema_binary string Base64 fallback and max_frame_size
+test "wave4: RpcSerialization::schema_binary supports string fallback and max_frame_size" {
   let ser = @Rpc.RpcSerialization::schema_binary()
   let parser = ser.make_parser()
   let req = @Rpc.FromClient::Request(
     @Rpc.RpcRequestEnvelope::make(
       id=@Rpc.RequestId::from_string("req-b64"),
       tag="W4Echo",
-      payload=Json::string("hello"),
+      payload=Json::string("aGVsbG8="),
     ),
   )
   let wire_str = match parser.encode_from_client(req) {
@@ -249,54 +236,20 @@ test "wave4: RpcSerialization::schema_binary supports string fallback, dictionar
   }
   assert_eq(parser.decode_from_client(wire_str), [req])
 
-  // Dictionary mode compresses repeated keys/strings and round-trips losslessly.
-  let plain_ser = @Rpc.RpcSerialization::schema_binary(dictionary=false)
-  let dict_ser = @Rpc.RpcSerialization::schema_binary(dictionary=true)
-  let repeated : Array[@Rpc.FromClient] = []
-  for i in 1..<=6 {
-    repeated.push(
-      @Rpc.FromClient::Request(
-        @Rpc.RpcRequestEnvelope::make(
-          id=@Rpc.RequestId::from_int64(i.to_int64()),
-          tag="VeryLongRepeatedProcedureName",
-          payload=Json::object(
-            Map([
-              ("repeatedFieldNameAlpha", Json::string("repeatedValueContent")),
-              ("repeatedFieldNameBeta", Json::string("repeatedValueContent")),
-            ]),
-          ),
-        ),
-      ),
-    )
-  }
-  let plain_bytes = plain_ser
-    .make_parser()
-    .encode_from_client_batch_bytes(repeated[:])
-    .unwrap()
-  let dict_bytes = dict_ser
-    .make_parser()
-    .encode_from_client_batch_bytes(repeated[:])
-    .unwrap()
-  assert_true(dict_bytes.length() < plain_bytes.length())
-  assert_eq(
-    dict_ser.make_parser().decode_from_client_bytes(dict_bytes),
-    repeated,
-  )
-
-  // max_frame_size rejects oversized frames with MaxBufferSizeExceeded.
+  // max_frame_size rejects oversized frames (Effect: a SchemaError).
   let capped = @Rpc.RpcSerialization::schema_binary(max_frame_size=16)
   let capped_parser = capped.make_parser()
-  let oversized = plain_ser.make_parser().encode_from_client_bytes(req).unwrap()
+  let oversized = ser.make_parser().encode_from_client_bytes(req).unwrap()
   let got_err = try {
     ignore(capped_parser.decode_from_client_bytes(oversized))
     None
   } catch {
     err => Some(err)
   }
-  assert_eq(
-    got_err,
-    Some(@Rpc.RpcSerializationError::MaxBufferSizeExceeded(max_buffer_size=16)),
-  )
+  guard got_err is Some(JsonDecodeError(message~)) &&
+    message.contains("maxFrameSize") else {
+    fail("expected a maxFrameSize decode error")
+  }
 }
 
 ///|
@@ -458,9 +411,9 @@ async test "wave4: Socket::pair streaming RPC propagates Interrupt on early take
 }
 
 ///|
-// 6. Socket::pair() full round-trip over RpcSerialization::schema_binary() (unary + server stream + client stream)
-async test "wave4: Socket::pair unary, server-stream, and client-stream over SchemaBinary" {
-  let ser = @Rpc.RpcSerialization::schema_binary(dictionary=true)
+// 6. Socket::pair() full round-trip over RpcSerialization::schema_binary() (unary + server stream)
+async test "wave4: Socket::pair unary and server-stream over SchemaBinary" {
+  let ser = @Rpc.RpcSerialization::schema_binary()
   @async.with_task_group(tg => {
     let (client_sock, server_sock) = @Net.Socket::pair()
     let sock_server = w4_socket_server_from_single(server_sock)
@@ -492,14 +445,13 @@ async test "wave4: Socket::pair unary, server-stream, and client-stream over Sch
     )
     assert_eq(streamed, [1, 2, 3, 4, 5])
 
+    // Client streams are not part of Effect's binary envelope.
     let upload : @Stream.Stream[Int32, Unit] = @Stream.Stream::from_array([
       10, 20, 30, 40,
     ])
-    let sum = w4_expect_ok(
-      client.call_client_stream(w4_sum_upload_rpc(), upload),
-    )
-    assert_eq(sum, 100)
-
+    guard client.call_client_stream(w4_sum_upload_rpc(), upload) is Failure(_) else {
+      fail("client stream over schema_binary should fail to encode")
+    }
     client.close()
   })
 }
@@ -750,11 +702,12 @@ async test "wave4: RpcServer::make_protocol_stdio round-trips SchemaBinary frame
           @Rpc.RpcRequestEnvelope::make(
             id=@Rpc.RequestId::from_int64(42L),
             tag="W4Echo",
-            payload=Json::object(
-              Map([
-                ("message", Json::string("bin-stdio")),
-                ("repeat", Json::number(1.0)),
-              ]),
+            payload=Json::string(
+              @Encoding.Base64::encode(
+                @Encoding.BinaryLayout::from_schema(w4_echo_req_schema())
+                .codec()
+                .encode({ "message": "bin-stdio", "repeat": 1 })[:],
+              ),
             ),
           ),
         ),
@@ -788,12 +741,22 @@ async test "wave4: RpcServer::make_protocol_stdio round-trips SchemaBinary frame
   for msg in decoded {
     match msg {
       @Rpc.FromServer::Pong => saw_pong = true
-      @Rpc.FromServer::Exit(request_id~, exit=@Rpc.ExitEncoded::Success(j)) if request_id ==
-        @Rpc.RequestId::from_int64(42L) =>
+      @Rpc.FromServer::Exit(request_id~, exit=@Rpc.ExitEncoded::Hole(b)) if request_id ==
+        @Rpc.RequestId::from_int64(42L) => {
+        let exit_layout = @Encoding.BinaryLayout::exit(
+          success=@Encoding.BinaryLayout::from_schema(w4_echo_res_schema()),
+          failure=@Encoding.BinaryLayout::from_schema(w4_rpc_err_schema()),
+          defect=@Encoding.BinaryLayout::json(),
+        )
+        guard exit_layout.codec().decode(b[:])
+          is { "_tag": "Success", "value": j, .. } else {
+          fail("unexpected exit")
+        }
         if w4_echo_res_schema().decode_result(j) ==
           Ok({ output: "bin-stdio", header_val: "none", }) {
           saw_echo = true
         }
+      }
       _ => ()
     }
   }

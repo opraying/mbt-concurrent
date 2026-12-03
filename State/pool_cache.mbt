@@ -1482,21 +1482,26 @@ pub struct Cache[K, V, E] {
 }
 
 ///|
-/// Create a new `Cache[K, V, E]` bounded to `capacity` entries (`>= 1`) with optional
-/// `ttl_ms` (`<= 0` disables TTL expiration) and async miss loader `lookup`.
+/// Create a new `Cache[K, V, E]` bounded to `capacity` entries (`>= 1`) with async
+/// miss loader `lookup` (Effect `Cache.make`). Every lookup result, success or
+/// failure, is cached for `ttl_ms` milliseconds, or until evicted when `ttl_ms` is
+/// omitted; `ttl_ms <= 0` caches nothing (Effect's zero `timeToLive`).
 #alias(make)
 pub fn[K : Eq + Hash, V, E] Cache::new(
   capacity~ : Int32,
   lookup~ : async (K) -> @Concurrent.Outcome[V, E],
-  ttl_ms~ : Int64 = 0L,
+  ttl_ms? : Int64,
   clock~ : @Concurrent.Clock? = None,
 ) -> Cache[K, V, E] {
   let cap = if capacity < 1 { 1 } else { capacity }
-  let ttl = if ttl_ms < 0L { 0L } else { ttl_ms }
+  let ttl = match ttl_ms {
+    None => @Concurrent.Duration::infinity()
+    Some(ms) => @Concurrent.Duration::millis(ms)
+  }
   {
     capacity: cap,
-    ttl_ms: ttl,
-    time_to_live: None,
+    ttl_ms: 0L,
+    time_to_live: Some((_, _) => ttl),
     lookup,
     clock,
     index_by_key: Map([]),
@@ -1862,13 +1867,27 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_exit_option(
 }
 
 ///|
+/// Look up `key` without triggering a lookup (Effect `Cache.getOption`): respects
+/// TTL, updates LRU recency and awaits an in-flight lookup for `key`. A cached
+/// failure is returned as that failure (as Effect's `getOption` fails with it);
+/// a miss or expired entry gives `Success(None)`.
+pub async fn[K : Eq + Hash, V, E] Cache::get_option(
+  self : Cache[K, V, E],
+  key : K,
+) -> @Concurrent.Outcome[V?, E] noraise {
+  match self.get_exit_option(key) {
+    None => Success(None)
+    Some(exit) => exit.to_outcome().map(v => Some(v))
+  }
+}
+
+///|
 /// Cache hit check for `key` that respects TTL, updates LRU recency, and awaits any
 /// currently in-flight singleflight lookup for `key` without triggering a new lookup
-/// (Effect `Cache.getOption` / `Cache.getSuccess` parity).
+/// (Effect `Cache.getSuccess`).
 /// Returns `Some(value)` on a live positive hit or settled in-flight success, or `None`
 /// on miss, expiration, negative entry, or cancellation.
-#alias(get_success)
-pub async fn[K : Eq + Hash, V, E] Cache::get_option(
+pub async fn[K : Eq + Hash, V, E] Cache::get_success(
   self : Cache[K, V, E],
   key : K,
 ) -> V? noraise {
@@ -1993,9 +2012,10 @@ pub fn[K, V, E] Cache::entries(self : Cache[K, V, E]) -> Array[(K, V)] {
 }
 
 ///|
-/// Return the number of non-expired entries currently stored in this cache.
-pub fn[K : Eq + Hash, V, E] Cache::size(self : Cache[K, V, E]) -> Int32 {
-  self.prune_expired()
+/// Return the number of entries currently stored in this cache (Effect
+/// `Cache.size`): like Effect, an expired entry is counted until an access
+/// (`get`, `contains`, `keys`, ...) notices its expiry and removes it.
+pub fn[K, V, E] Cache::size(self : Cache[K, V, E]) -> Int32 {
   self.index_by_key.length()
 }
 
@@ -2026,10 +2046,35 @@ pub fn[K : Eq + Hash, V, E] Cache::invalidate(
 }
 
 ///|
+/// Remove the entry for `key` when it holds a successful value satisfying
+/// `predicate` (Effect `Cache.invalidateWhen`); an in-flight lookup is awaited
+/// first. Returns `true` when the entry was removed; a miss, an expired entry,
+/// a cached failure or a value failing `predicate` give `false`.
+pub async fn[K : Eq + Hash, V, E] Cache::invalidate_when(
+  self : Cache[K, V, E],
+  key : K,
+  predicate : (V) -> Bool,
+) -> Bool noraise {
+  if self.index_by_key.get(key) is None &&
+    self.in_flight.get(key) is Some(flight) {
+    ignore(flight.join())
+  }
+  guard self.index_by_key.get(key) is Some(idx) && self.slots[idx] is Some(node) else {
+    return false
+  }
+  if self.is_expired(node.expires_at, self.now_ms()) {
+    self.remove_slot(idx)
+    return false
+  }
+  guard node.exit is ExitSuccess(v) && predicate(v) else { return false }
+  self.invalidate(key)
+}
+
+///|
 /// Remove all cached entries whose key satisfies `predicate`, detaching any matching
 /// active in-flight lookups or refreshes so stale results are not written back.
 /// Returns the number of cached entries removed.
-pub fn[K : Eq + Hash, V, E] Cache::invalidate_when(
+pub fn[K : Eq + Hash, V, E] Cache::invalidate_keys_when(
   self : Cache[K, V, E],
   predicate : (K) -> Bool,
 ) -> Int32 {
@@ -2089,7 +2134,7 @@ pub fn[K, V, E] Cache::invalidate_all(self : Cache[K, V, E]) -> Unit {
 
 ///|
 /// Return a `CacheStats` snapshot of hits, misses, live size, in-flight lookups, and evictions.
-pub fn[K : Eq + Hash, V, E] Cache::stats(self : Cache[K, V, E]) -> CacheStats {
+pub fn[K, V, E] Cache::stats(self : Cache[K, V, E]) -> CacheStats {
   {
     hits: self.hits,
     misses: self.misses,

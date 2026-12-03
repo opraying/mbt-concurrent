@@ -455,10 +455,6 @@ async test "audit: socket transport round-trips every serialization under 1-byte
     ("json_rpc", @Rpc.RpcSerialization::json_rpc()),
     ("nd_json_rpc", @Rpc.RpcSerialization::nd_json_rpc()),
     ("schema_binary", @Rpc.RpcSerialization::schema_binary()),
-    (
-      "schema_binary+dict",
-      @Rpc.RpcSerialization::schema_binary(dictionary=true),
-    ),
   ]
   for entry in formats {
     let (name, ser) = entry
@@ -495,17 +491,20 @@ async test "audit: socket transport round-trips every serialization under 1-byte
           audit_ok(client.call_stream(audit_words_rpc(), 6).run_collect()),
           ["héllo", "→世界", "🎉 emoji", "plain", "héllo", "→世界"],
         )
-        assert_eq(
-          audit_ok(
-            client.call_client_stream(
-              audit_sum_rpc(),
-              (
-                @Stream.Stream::from_array([1, 2, 3, 4][:]) :
-                @Stream.Stream[Int32, String]),
+        // Client streams are not part of Effect's binary envelope.
+        if !ser.is_binary() {
+          assert_eq(
+            audit_ok(
+              client.call_client_stream(
+                audit_sum_rpc(),
+                (
+                  @Stream.Stream::from_array([1, 2, 3, 4][:]) :
+                  @Stream.Stream[Int32, String]),
+              ),
             ),
-          ),
-          10,
-        )
+            10,
+          )
+        }
         client.close()
       }) catch {
         err => fail("\{name}: raised \{err}")
@@ -645,7 +644,7 @@ test "audit: JSON-RPC responses follow Effect's error encoding" {
   let unknown = enc(
     @Rpc.RpcMessage::response_exit_die(
       @Rpc.RequestId::from_int64(2L),
-      Json::string("Unknown RPC procedure: Nope"),
+      Json::string("Unknown request tag: Nope"),
     ),
   )
   // Effect: code 0 when the cause has no typed failure with a code.
@@ -969,6 +968,43 @@ fn audit_client_frame_gen() -> @Testing.Gen[@Rpc.FromClient] {
 }
 
 ///|
+/// A binary serialization carries schema-dependent holes as SchemaBinary
+/// bytes (base64 strings, `ExitEncoded::Hole`); stand-in bytes are enough for
+/// the envelope round trips.
+fn audit_hole(text : String) -> Json {
+  Json::string(@Encoding.Base64::encode(@utf8.encode(text)[:]))
+}
+
+///|
+fn audit_server_holes(
+  ser : @Rpc.RpcSerialization,
+  msg : @Rpc.FromServer,
+) -> @Rpc.FromServer {
+  guard ser.is_binary() else { msg }
+  match msg {
+    Chunk(request_id~, values~) =>
+      Chunk(request_id~, values=[audit_hole(Json::array(values).stringify())])
+    Exit(request_id~, exit~) =>
+      Exit(request_id~, exit=Hole(@utf8.encode(exit.to_json().stringify())))
+    other => other
+  }
+}
+
+///|
+fn audit_client_holes(
+  ser : @Rpc.RpcSerialization,
+  msg : @Rpc.FromClient,
+) -> @Rpc.FromClient {
+  guard ser.is_binary() else { msg }
+  match msg {
+    Request(env) =>
+      Request({ ..env, payload: audit_hole(env.payload.stringify()), })
+    ClientChunk(..) | ClientEnd(..) => Ping
+    other => other
+  }
+}
+
+///|
 /// Split \`bytes\` at the given cut points (taken modulo the length).
 fn audit_split(bytes : Bytes, cuts : Array[Int32]) -> Array[Bytes] {
   let n = bytes.length()
@@ -995,10 +1031,6 @@ test "audit: framed parsers reassemble server frames across arbitrary split poin
     ("ndjson", @Rpc.RpcSerialization::ndjson()),
     ("nd_json_rpc", @Rpc.RpcSerialization::nd_json_rpc()),
     ("schema_binary", @Rpc.RpcSerialization::schema_binary()),
-    (
-      "schema_binary+dict",
-      @Rpc.RpcSerialization::schema_binary(dictionary=true),
-    ),
   ]
   let gen = @Testing.Gen::zip(
     @Testing.Gen::non_empty_array_of(audit_server_frame_gen(), max_len=6),
@@ -1007,7 +1039,8 @@ test "audit: framed parsers reassemble server frames across arbitrary split poin
   for entry in formats {
     let (name, ser) = entry
     let report = @Testing.check(gen, runs=120, seed=0xA0D1_7001UL, input => {
-      let (frames, cuts) = input
+      let (raw_frames, cuts) = input
+      let frames = raw_frames.map(m => audit_server_holes(ser, m))
       let wire = match
         ser.make_parser().encode_from_server_batch_bytes(frames) {
         Some(b) => b
@@ -1046,7 +1079,8 @@ test "audit: every serialization round-trips client and server frames" {
       audit_client_frame_gen(),
       runs=150,
       seed=0xA0D1_7002UL,
-      msg => {
+      raw => {
+        let msg = audit_client_holes(ser, raw)
         let enc = ser.make_parser()
         let dec = ser.make_parser()
         match enc.encode_from_client_bytes(msg) {
@@ -1063,7 +1097,8 @@ test "audit: every serialization round-trips client and server frames" {
       audit_server_frame_gen(),
       runs=150,
       seed=0xA0D1_7003UL,
-      msg => {
+      raw => {
+        let msg = audit_server_holes(ser, raw)
         let enc = ser.make_parser()
         let dec = ser.make_parser()
         match enc.encode_from_server(msg) {

@@ -14,7 +14,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `Brand` | `Schema.Brand` `Schema.BrandError` | 4 | 4 | 0 | 0 | 0 | 0 | 4 | 100% |
 | `ByteSize` | `Data.ByteSize` `Data.ByteSizeUnit` | 45 | 44 | 0 | 0 | 1 | 0 | 9 | 100% |
 | `Bytes` | `Data.*` | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 100% |
-| `Cache` | `State.Cache` | 15 | 15 | 0 | 0 | 0 | 0 | 4 | 100% |
+| `Cache` | `State.Cache` | 15 | 15 | 0 | 0 | 0 | 0 | 5 | 100% |
 | `Cause` | `Concurrent.Cause` | 41 | 32 | 1 | 0 | 8 | 0 | 25 | 100% |
 | `Channel` | `Stream.Channel` | 153 | 130 | 9 | 0 | 14 | 0 | 12 | 100% |
 | `ChannelSchema` | `Stream.ChannelSchema` | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 100% |
@@ -92,7 +92,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `SchemaParser` | `Schema.Schema` `Async.SchemaTask` | 32 | 25 | 2 | 0 | 5 | 0 | 138 | 100% |
 | `SchemaTransformation` | `Schema.Transformation` `Schema.Schema` `Async.SchemaTask` | 48 | 42 | 5 | 0 | 1 | 0 | 141 | 100% |
 | `Scope` | `Concurrent.Scope` `Async.AsyncScope` | 10 | 8 | 2 | 0 | 0 | 0 | 18 | 100% |
-| `ScopedCache` | `State.ScopedCache` | 15 | 15 | 0 | 0 | 0 | 0 | 2 | 100% |
+| `ScopedCache` | `State.ScopedCache` | 15 | 15 | 0 | 0 | 0 | 0 | 3 | 100% |
 | `ScopedRef` | `Async.ScopedRef` | 5 | 5 | 0 | 0 | 0 | 0 | 2 | 100% |
 | `SemVer` | `Data.SemVer` `Data.SemVerReleaseType` | 38 | 36 | 0 | 0 | 2 | 0 | 8 | 100% |
 | `SemVerRange` | `Data.SemVerRange` | 18 | 17 | 0 | 0 | 1 | 0 | 0 | 100% |
@@ -127,7 +127,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `persistence/CircuitBreaker` | `Resilience.CircuitBreaker` `Resilience.PersistedCircuitBreaker` | 10 | 8 | 0 | 0 | 2 | 0 | 19 | 100% |
 | `persistence/KeyValueStore` | `Persistence.KeyValueStore` `Persistence.TypedKeyValueStore` `Platform.*` | 8 | 7 | 0 | 0 | 1 | 0 | 41 | 100% |
 | `persistence/Persistable` | `Persistence.Persistable` | 4 | 3 | 0 | 0 | 1 | 0 | 3 | 100% |
-| `persistence/PersistedCache` | `Persistence.PersistedCache` | 1 | 1 | 0 | 0 | 0 | 0 | 9 | 100% |
+| `persistence/PersistedCache` | `Persistence.PersistedCache` | 1 | 1 | 0 | 0 | 0 | 0 | 10 | 100% |
 | `persistence/PersistedQueue` | `Persistence.PersistedQueue` `Sql.PersistedQueueSql` | 14 | 12 | 0 | 0 | 2 | 0 | 24 | 100% |
 | `persistence/Persistence` | `Persistence.ResultPersistence` `Persistence.ResultPersistenceStore` | 12 | 6 | 0 | 0 | 6 | 0 | 11 | 100% |
 | `persistence/RateLimiter` | `Resilience.RateLimiter` `Resilience.KeyedRateLimiter` `Resilience.PersistedRateLimiter` `Resilience.RateLimiterMemoryStore` | 9 | 6 | 0 | 0 | 3 | 0 | 32 | 100% |
@@ -194,7 +194,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `encoding/JsonArray` | `Encoding.JsonArray` | 9 | 8 | 0 | 0 | 1 | 0 | 2 | 100% |
 | `encoding/Jsonc` | `Encoding.Jsonc` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100% |
 | `encoding/Ndjson` | `Encoding.Ndjson` | 13 | 12 | 0 | 0 | 1 | 0 | 2 | 100% |
-| `encoding/SchemaBinary` | `Encoding.SchemaBinary` | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 100% |
+| `encoding/SchemaBinary` | `Encoding.SchemaBinary` | 15 | 15 | 0 | 0 | 0 | 0 | 1 | 100% |
 | `encoding/Sse` | `Encoding.Sse` | 8 | 8 | 0 | 0 | 0 | 0 | 1 | 100% |
 | `encoding/Tar` | `Encoding.Tar` | 8 | 7 | 0 | 0 | 1 | 0 | 3 | 100% |
 | `encoding/Toml` | `Encoding.Toml` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100% |
@@ -237,7 +237,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `rpc/RpcMiddleware` | `Rpc.RpcMiddleware` `Rpc.RpcMiddlewareClient` | 1 | 1 | 0 | 0 | 0 | 0 | 14 | 100% |
 | `rpc/RpcSchema` | `Rpc.RpcSchema` `Rpc.StreamSchema` | 2 | 2 | 0 | 0 | 0 | 0 | 7 | 100% |
 | `rpc/RpcSerialization` | `Rpc.RpcSerialization` | 11 | 11 | 0 | 0 | 0 | 0 | 4 | 100% |
-| `rpc/RpcServer` | `Rpc.RpcServer` | 18 | 13 | 0 | 0 | 5 | 0 | 6 | 100% |
+| `rpc/RpcServer` | `Rpc.RpcServer` | 18 | 13 | 0 | 0 | 5 | 0 | 9 | 100% |
 | `rpc/RpcTest` | `Rpc.RpcTest` | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 100% |
 | `protobuf/ProtobufDescriptor` | `Protobuf.ProtobufRegistry` | 2 | 2 | 0 | 0 | 0 | 0 | 6 | 100% |
 | `protobuf/ProtobufDescriptorProto` | `Protobuf.*` `Protobuf.FileDescriptorProto` `Protobuf.FileDescriptorSet` | 1 | 1 | 0 | 0 | 0 | 0 | 12 | 100% |
@@ -598,7 +598,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Cache` -> State.Cache  (100%)
 
-**Ours only (4):** `@State.Cache::get_either`, `@State.Cache::get_exit_option`, `@State.Cache::set_exit`, `@State.Cache::stats`
+**Ours only (5):** `@State.Cache::get_either`, `@State.Cache::get_exit_option`, `@State.Cache::invalidate_keys_when`, `@State.Cache::set_exit`, `@State.Cache::stats`
 
 <details><summary>Matched (15) with MoonBit signatures</summary>
 
@@ -607,15 +607,15 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `makeWith` | `fn[K : Eq + Hash, V, E] Cache::make_with(capacity~ : Int32, lookup~ : async (K) -> @Concurrent.Outcome[V, E], time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, clock? : @Concurrent.Clock?) -> Self[K, V, E]` |
 | `make` | `fn[K : Eq + Hash, V, E] Cache::new(capacity~ : Int32, lookup~ : async (K) -> @Concurrent.Outcome[V, E], ttl_ms? : Int64, clock? : @Concurrent.Clock?) -> Self[K, V, E]` |
 | `get` | `async fn[K : Eq + Hash, V, E] Cache::get(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise` |
-| `getOption` | `async fn[K : Eq + Hash, V, E] Cache::get_option(Self[K, V, E], K) -> V? noraise` |
-| `getSuccess` | `async fn[K : Eq + Hash, V, E] Cache::get_option(Self[K, V, E], K) -> V? noraise` |
+| `getOption` | `async fn[K : Eq + Hash, V, E] Cache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E] noraise` |
+| `getSuccess` | `async fn[K : Eq + Hash, V, E] Cache::get_success(Self[K, V, E], K) -> V? noraise` |
 | `set` | `fn[K : Eq + Hash, V, E] Cache::set(Self[K, V, E], K, V) -> Unit` |
 | `has` | `fn[K : Eq + Hash, V, E] Cache::contains(Self[K, V, E], K) -> Bool` |
 | `invalidate` | `fn[K : Eq + Hash, V, E] Cache::invalidate(Self[K, V, E], K) -> Bool` |
-| `invalidateWhen` | `fn[K : Eq + Hash, V, E] Cache::invalidate_when(Self[K, V, E], (K) -> Bool) -> Int32` |
+| `invalidateWhen` | `async fn[K : Eq + Hash, V, E] Cache::invalidate_when(Self[K, V, E], K, (V) -> Bool) -> Bool noraise` |
 | `refresh` | `async fn[K : Eq + Hash, V, E] Cache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise` |
 | `invalidateAll` | `fn[K, V, E] Cache::invalidate_all(Self[K, V, E]) -> Unit` |
-| `size` | `fn[K : Eq + Hash, V, E] Cache::size(Self[K, V, E]) -> Int32` |
+| `size` | `fn[K, V, E] Cache::size(Self[K, V, E]) -> Int32` |
 | `keys` | `fn[K, V, E] Cache::keys(Self[K, V, E]) -> Array[K]` |
 | `values` | `fn[K, V, E] Cache::values(Self[K, V, E]) -> Array[V]` |
 | `entries` | `fn[K, V, E] Cache::entries(Self[K, V, E]) -> Array[(K, V)]` |
@@ -3183,7 +3183,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `ScopedCache` -> State.ScopedCache  (100%)
 
-**Ours only (2):** `@State.ScopedCache::close`, `@State.ScopedCache::stats`
+**Ours only (3):** `@State.ScopedCache::close`, `@State.ScopedCache::invalidate_keys_when`, `@State.ScopedCache::stats`
 
 <details><summary>Matched (15) with MoonBit signatures</summary>
 
@@ -3192,15 +3192,15 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `makeWith` | `fn[K : Eq + Hash, V, E] ScopedCache::make_with(capacity~ : Int32, lookup~ : async (K, @Async.AsyncScope) -> @Concurrent.Outcome[V, E], time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, clock? : @Concurrent.Clock?, cleanup_timeout_ms? : Int32) -> Self[K, V, E]` |
 | `make` | `fn[K : Eq + Hash, V, E] ScopedCache::make(capacity~ : Int32, lookup~ : async (K, @Async.AsyncScope) -> @Concurrent.Outcome[V, E], ttl? : @Concurrent.Duration, clock? : @Concurrent.Clock?, cleanup_timeout_ms? : Int32) -> Self[K, V, E]` |
 | `get` | `async fn[K : Eq + Hash, V, E] ScopedCache::get(Self[K, V, E], K, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[V, E] noraise` |
-| `getOption` | `fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> V?` |
-| `getSuccess` | `fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> V?` |
+| `getOption` | `fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E]` |
+| `getSuccess` | `fn[K : Eq + Hash, V, E] ScopedCache::get_success(Self[K, V, E], K) -> V?` |
 | `set` | `async fn[K : Eq + Hash, V, E] ScopedCache::set(Self[K, V, E], K, V) -> Unit noraise` |
 | `has` | `fn[K : Eq + Hash, V, E] ScopedCache::contains(Self[K, V, E], K) -> Bool` |
 | `invalidate` | `async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(Self[K, V, E], K) -> Bool noraise` |
-| `invalidateWhen` | `async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(Self[K, V, E], (K) -> Bool) -> Int32 noraise` |
+| `invalidateWhen` | `async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(Self[K, V, E], K, (V) -> Bool) -> Bool noraise` |
 | `refresh` | `async fn[K : Eq + Hash, V, E] ScopedCache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise` |
 | `invalidateAll` | `async fn[K, V, E] ScopedCache::invalidate_all(Self[K, V, E]) -> Int32 noraise` |
-| `size` | `fn[K : Eq + Hash, V, E] ScopedCache::size(Self[K, V, E]) -> Int32` |
+| `size` | `fn[K, V, E] ScopedCache::size(Self[K, V, E]) -> Int32` |
 | `keys` | `fn[K, V, E] ScopedCache::keys(Self[K, V, E]) -> Array[K]` |
 | `values` | `fn[K, V, E] ScopedCache::values(Self[K, V, E]) -> Array[V]` |
 | `entries` | `fn[K, V, E] ScopedCache::entries(Self[K, V, E]) -> Array[(K, V)]` |
@@ -3552,7 +3552,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `ignore` | `fn[A, E, E2] Stream::ignore(Self[A, E]) -> Self[A, E2]` |
 | `ignoreCause` | `fn[A, E, E2] Stream::ignore_cause(Self[A, E]) -> Self[A, E2]` |
 | `retry` | `fn[A, E, Out] Stream::retry(Self[A, E], @Schedule.StepSchedule[Out, E], clock? : @Async.AsyncClock) -> Self[A, E]` |
-| `withExecutionPlan` | `fn[A, E] Stream::with_execution_plan(Self[A, E], @Resilience.ExecutionPlan[Self[A, E], E], prevent_fallback_on_partial_stream? : Bool, on_event? : (@Resilience.PlanEvent[E]) -> Unit) -> Self[A, E]` |
+| `withExecutionPlan` | `fn[P, A, E] Stream::with_execution_plan(Self[A, E], @Resilience.ExecutionPlan[P, E], prevent_fallback_on_partial_stream? : Bool, on_event? : async (@Resilience.PlanAttemptEvent[E]) -> Unit) -> Self[A, E]` |
 | `take` | `fn[A, E] Stream::take(Self[A, E], Int32) -> Self[A, E]` |
 | `limitBytes` | `fn[E] Stream::limit_bytes(Self[Bytes, E], Int64, () -> Self[Bytes, E]) -> Self[Bytes, E]` |
 | `takeRight` | `fn[A, E] Stream::take_right(Self[A, E], Int32) -> Self[A, E]` |
@@ -3672,7 +3672,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `modify` | `async fn[A, B] SubscriptionRef::modify(Self[A], (A) -> (B, A)) -> B` |
 | `modifyEffect` | `async fn[A, B, E] SubscriptionRef::modify_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A), E]) -> @Concurrent.Outcome[B, E] noraise` |
 | `modifySome` | `async fn[A, B] SubscriptionRef::modify_some(Self[A], (A) -> (B, A?)) -> B` |
-| `modifySomeEffect` | `async fn[A, B, E] SubscriptionRef::modify_some_async(Self[A], B, async (A) -> @Concurrent.Outcome[(B, A)?, E]) -> @Concurrent.Outcome[B, E] noraise` |
+| `modifySomeEffect` | `async fn[A, B, E] SubscriptionRef::modify_some_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A?), E]) -> @Concurrent.Outcome[B, E] noraise` |
 | `set` | `async fn[A] SubscriptionRef::set_async(Self[A], A) -> Bool noraise` |
 | `setAndGet` | `async fn[A] SubscriptionRef::set_and_get(Self[A], A) -> A` |
 | `update` | `async fn[A] SubscriptionRef::update(Self[A], (A) -> A) -> Unit` |
@@ -3716,8 +3716,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `getAndUpdateSomeEffect` | `async fn[A, E] SynchronizedRef::get_and_update_some_async(Self[A], async (A) -> @Concurrent.Outcome[A?, E]) -> @Concurrent.Outcome[A, E] noraise` |
 | `modify` | `async fn[A, B] SynchronizedRef::modify(Self[A], (A) -> (B, A)) -> B noraise` |
 | `modifyEffect` | `async fn[A, B, E] SynchronizedRef::modify_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A), E]) -> @Concurrent.Outcome[B, E] noraise` |
-| `modifySome` | `async fn[A, B] SynchronizedRef::modify_some(Self[A], B, (A) -> (B, A)?) -> B noraise` |
-| `modifySomeEffect` | `async fn[A, B, E] SynchronizedRef::modify_some_async(Self[A], B, async (A) -> @Concurrent.Outcome[(B, A)?, E]) -> @Concurrent.Outcome[B, E] noraise` |
+| `modifySome` | `async fn[A, B] SynchronizedRef::modify_some(Self[A], (A) -> (B, A?)) -> B noraise` |
+| `modifySomeEffect` | `async fn[A, B, E] SynchronizedRef::modify_some_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A?), E]) -> @Concurrent.Outcome[B, E] noraise` |
 | `set` | `async fn[A] SynchronizedRef::set(Self[A], A) -> Unit noraise` |
 | `setAndGet` | `async fn[A] SynchronizedRef::set_and_get(Self[A], A) -> A noraise` |
 | `update` | `async fn[A] SynchronizedRef::update(Self[A], (A) -> A) -> Unit noraise` |
@@ -3906,8 +3906,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `size` | `fn[K, V] TxHashMap::size(Self[K, V], TxJournal) -> Int32` |
 | `isEmpty` | `fn[K, V] TxHashMap::is_empty(Self[K, V], TxJournal) -> Bool` |
 | `isNonEmpty` | `fn[K, V] TxHashMap::is_non_empty(Self[K, V], TxJournal) -> Bool` |
-| `modify` | `fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V?) -> V?) -> V?` |
-| `modifyAt` | `fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V?) -> V?) -> V?` |
+| `modify` | `fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V) -> V) -> V?` |
+| `modifyAt` | `fn[K : Eq + Hash, V] TxHashMap::modify_at(Self[K, V], TxJournal, K, (V?) -> V?) -> Unit` |
 | `keys` | `fn[K, V] TxHashMap::keys(Self[K, V], TxJournal) -> Array[K]` |
 | `values` | `fn[K, V] TxHashMap::values(Self[K, V], TxJournal) -> Array[V]` |
 | `entries` | `fn[K, V] TxHashMap::to_array(Self[K, V], TxJournal) -> Array[(K, V)]` |
@@ -4040,7 +4040,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `dropping` | `fn[A] TxQueue::dropping(Int32) -> Self[A]` |
 | `sliding` | `fn[A] TxQueue::sliding(Int32) -> Self[A]` |
 | `offer` | `fn[A] TxQueue::offer(Self[A], TxJournal, A) -> Bool` |
-| `offerAll` | `fn[A] TxQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Bool` |
+| `offerAll` | `fn[A] TxQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Array[A]` |
 | `take` | `fn[A] TxQueue::take(Self[A], TxJournal) -> A?` |
 | `poll` | `fn[A] TxQueue::poll(Self[A], TxJournal) -> A?` |
 | `takeAll` | `fn[A] TxQueue::take_all(Self[A], TxJournal) -> Array[A]` |
@@ -4286,7 +4286,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `persistence/PersistedCache` -> Persistence.PersistedCache  (100%)
 
-**Ours only (9):** `@Persistence.PersistedCache::contains`, `@Persistence.PersistedCache::get`, `@Persistence.PersistedCache::invalidate`, `@Persistence.PersistedCache::invalidate_all`, `@Persistence.PersistedCache::refresh`, `@Persistence.PersistedCache::set`, `@Persistence.PersistedCache::set_exit`, `@Persistence.PersistedCache::size`, `@Persistence.PersistedCache::stats`
+**Ours only (10):** `@Persistence.PersistedCache::contains`, `@Persistence.PersistedCache::from_persistence`, `@Persistence.PersistedCache::get`, `@Persistence.PersistedCache::invalidate`, `@Persistence.PersistedCache::invalidate_all`, `@Persistence.PersistedCache::refresh`, `@Persistence.PersistedCache::set`, `@Persistence.PersistedCache::set_exit`, `@Persistence.PersistedCache::size`, `@Persistence.PersistedCache::stats`
 
 <details><summary>Matched (1) with MoonBit signatures</summary>
 
@@ -5667,12 +5667,14 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `encoding/SchemaBinary` -> Encoding.SchemaBinary  (100%)
 
+**Ours only (1):** `@Encoding.SchemaBinary::bytes`
+
 <details><summary>Matched (15) with MoonBit signatures</summary>
 
 | Effect | MoonBit signature |
 | --- | --- |
 | `toCodec` | `fn[A] SchemaBinary::to_codec(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]` |
-| `toCodecStrict` | `fn[A] SchemaBinary::to_codec_strict(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]` |
+| `toCodecStrict` | `fn[A] SchemaBinary::to_codec_strict(@Schema.Schema[A]) -> BinaryCodec[A]` |
 | `toCodecDirect` | `fn[A] SchemaBinary::to_codec_direct(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]` |
 | `encodeUnknownSync` | `fn[A] SchemaBinary::encode_unknown_sync(@Schema.Schema[A], A, fingerprint? : Bool) -> Bytes raise EncodingError` |
 | `encodeManyUnknownSync` | `fn[A] SchemaBinary::encode_many_unknown_sync(@Schema.Schema[A], ArrayView[A], fingerprint? : Bool) -> Bytes raise EncodingError` |
@@ -6324,7 +6326,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `makeNoSerialization` | `fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)` |
+| `makeNoSerialization` | `fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, serialization? : RpcSerialization) -> (Self, (FromServer) -> Unit)` |
 | `make` | `fn RpcClient::make(RpcClientProtocol, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> Self` |
 | `withHeaders` | `fn RpcClient::with_headers(Self, @Http.Headers) -> Self` |
 | `makeProtocolHttp` | `fn RpcClient::make_protocol_http(url~ : String, http_client~ : @Http.HttpClient, serialization? : RpcSerialization, batch_window_ms? : Int32, batch_max_size? : Int32) -> RpcClientProtocol` |
@@ -6408,7 +6410,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `layerNdjsonWith` | `fn[E] RpcSerialization::layer_ndjson_with(max_buffer_size? : Int32) -> @Layer.Layer[E]` |
 | `layerJsonRpc` | `fn[E] RpcSerialization::layer_json_rpc(content_type? : String, control_messages? : Bool) -> @Layer.Layer[E]` |
 | `layerNdJsonRpc` | `fn[E] RpcSerialization::layer_nd_json_rpc(content_type? : String, max_buffer_size? : Int32, control_messages? : Bool) -> @Layer.Layer[E]` |
-| `layerSchemaBinary` | `fn[E] RpcSerialization::layer_schema_binary(max_frame_size? : Int32, fingerprint_payloads? : Bool, dictionary? : Bool) -> @Layer.Layer[E]` |
+| `layerSchemaBinary` | `fn[E] RpcSerialization::layer_schema_binary(max_frame_size? : Int32, fingerprint_payloads? : Bool) -> @Layer.Layer[E]` |
 
 </details>
 
@@ -6416,13 +6418,13 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (5):** `makeProtocolWithHttpEffectWebsocket`, `layerProtocolWebsocket`, `toHttpEffectWebsocket`, `makeProtocolWorkerRunner`, `layerProtocolWorkerRunner`
 
-**Ours only (6):** `@Rpc.RpcServer::await_idle`, `@Rpc.RpcServer::disconnect`, `@Rpc.RpcServer::in_flight_count`, `@Rpc.RpcServer::tag`, `@Rpc.RpcServer::to_http_router`, `@Rpc.RpcServer::write`
+**Ours only (9):** `@Rpc.RpcServer::await_idle`, `@Rpc.RpcServer::disconnect`, `@Rpc.RpcServer::in_flight_count`, `@Rpc.RpcServer::layer_protocol_websocket`, `@Rpc.RpcServer::make_protocol_with_http_effect_websocket`, `@Rpc.RpcServer::tag`, `@Rpc.RpcServer::to_http_effect_websocket`, `@Rpc.RpcServer::to_http_router`, `@Rpc.RpcServer::write`
 
 <details><summary>Matched (13) with MoonBit signatures</summary>
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `makeNoSerialization` | `fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], supports_ack? : Bool, context? : @Layer.Context) -> Self` |
+| `makeNoSerialization` | `fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], supports_ack? : Bool, context? : @Layer.Context, serialization? : RpcSerialization) -> Self` |
 | `make` | `fn RpcServer::make(RpcGroup, RpcHandlers, RpcServerProtocol, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> Self` |
 | `layer` | `fn[E] RpcServer::layer(RpcGroup, RpcHandlers, @async.TaskGroup, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]` |
 | `layerHttp` | `fn[E] RpcServer::layer_http(RpcGroup, RpcHandlers, path? : String, serialization? : RpcSerialization, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[E]` |

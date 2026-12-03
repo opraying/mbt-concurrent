@@ -122,6 +122,22 @@ fn od_run(op : String, input : Json) -> Json raise {
         ),
       )
     }
+    "make" => {
+      let args = od_args(input)
+      guard args[0] is String(unit) else { fail("duration oracle: bad unit") }
+      let n = od_num(args[1]).to_int64()
+      let d = match unit {
+        "nanos" => @Concurrent.Duration::nanos(n)
+        "micros" => @Concurrent.Duration::micros(n)
+        "millis" => @Concurrent.Duration::millis(n)
+        "seconds" => @Concurrent.Duration::seconds(n)
+        "minutes" => @Concurrent.Duration::minutes(n)
+        "hours" => @Concurrent.Duration::hours(n)
+        "days" => @Concurrent.Duration::days(n)
+        _ => @Concurrent.Duration::weeks(n)
+      }
+      od_enc(d)
+    }
     "abs" => od_enc(od_dec(input).abs())
     "negate" => od_enc(od_dec(input).negate())
     "compare" => {

@@ -316,12 +316,14 @@ test "Hostile input: mutated Tar/Zip/SchemaBinary bytes never crash" {
     @Schema.Schema::nullable(@Schema.Schema::record(@Schema.Schema::double())),
   )
   let codec = @Encoding.SchemaBinary::to_codec(schema)
-  let strict = @Encoding.SchemaBinary::to_codec_strict(schema, fingerprint=true)
+  let strict = @Encoding.SchemaBinary::to_codec_strict(schema)
+  let positional = @Encoding.SchemaBinary::to_codec(schema, fingerprint=true)
   let sample = (["a", "bc", "🚀"], Some(Map([("k", 1.5), ("z", -2.0)])))
-  let wire = [codec.encode(sample), strict.encode(sample)]
+  let wire = [codec.encode(sample), positional.encode(sample)]
   for b in hostile_byte_cases(wire, 1003UL, 1500) {
     hostile_run(fn() raise { codec.decode(b) |> ignore })
     hostile_run(fn() raise { strict.decode(b) |> ignore })
+    hostile_run(fn() raise { positional.decode(b) |> ignore })
     let p = @Encoding.SchemaBinary::parser(schema, max_frame_size=4096)
     hostile_run(fn() raise {
       p.feed(b) |> ignore

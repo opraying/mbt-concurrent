@@ -516,6 +516,9 @@ async test "Cache LRU eviction, TTL expiration, refresh, 20-fiber singleflight, 
   // 3. TTL expiration via fake clock.
   clock.advance_ms(150L)
   assert_false(cache.contains("alpha"))
+  // Like Effect, an expired entry counts towards size until it is accessed.
+  assert_eq(cache.size(), 1)
+  assert_false(cache.contains("gamma"))
   assert_eq(cache.size(), 0)
 
   // 4. Refresh recomputes and caches a fresh value.

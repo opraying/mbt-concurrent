@@ -125,7 +125,7 @@ async test "deep audit cache refresh cancel interrupts lookup and keeps old valu
     }
   })
   assert_eq(log, ["refresh-cancelled"])
-  assert_eq(cache.get_option("a"), Some(1))
+  assert_eq(cache.get_success("a"), Some(1))
 }
 
 ///|

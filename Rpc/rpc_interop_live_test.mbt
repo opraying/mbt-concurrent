@@ -1,11 +1,10 @@
 // Native live interop with Effect itself: Effect's RpcServer and RpcClient
 // run in Node (the sibling mbt-effect checkout, or EFFECT_DIR pointing at its
 // node_modules/effect) and talk to ours over HTTP and WebSocket with the json,
-// ndjson, jsonRpc and ndJsonRpc serializations, in both directions. Real
-// sockets on 127.0.0.1 with ephemeral ports; every wait is bounded. When node
-// or Effect is not available the tests print a note and pass without running.
-// Effect 4.2's binary format (RpcSerialization.makeSchemaBinary) is not
-// covered: our schema_binary is not byte-compatible with it.
+// ndjson, jsonRpc, ndJsonRpc and schemaBinary (RpcSerialization.
+// layerSchemaBinary) serializations, in both directions. Real sockets on
+// 127.0.0.1 with ephemeral ports; every wait is bounded. When node or Effect
+// is not available the tests print a note and pass without running.
 
 ///|
 /// Effect RpcServer: one node process serving the Double / Count / Boom group
@@ -20,16 +19,16 @@ let effect_rpc_server_js : String =
   #|setTimeout(() => { out({ timeout: true }); process.exit(3) }, 60000).unref()
   #|process.stdin.on("end", () => process.exit(0)); process.stdin.on("error", () => process.exit(0)); process.stdin.resume()
   #|const Group = RpcGroup.make(
-  #|  Rpc.make("Double", { payload: Schema.Number, success: Schema.Number, error: Schema.String }),
-  #|  Rpc.make("Count", { payload: Schema.Number, success: Schema.Number, error: Schema.String, stream: true }),
-  #|  Rpc.make("Boom", { payload: Schema.Number, success: Schema.Number })
+  #|  Rpc.make("Double", { payload: Schema.Int, success: Schema.Int, error: Schema.String }),
+  #|  Rpc.make("Count", { payload: Schema.Int, success: Schema.Int, error: Schema.String, stream: true }),
+  #|  Rpc.make("Boom", { payload: Schema.Int, success: Schema.Int })
   #|)
   #|const Handlers = Group.toLayer({
   #|  Double: (n) => n < 0 ? Effect.fail("neg:" + n) : Effect.succeed(n * 2),
   #|  Count: (n) => n < 0 ? Stream.fail("bad-count:" + n) : Stream.range(1, n),
   #|  Boom: () => Effect.die(new Error("kaboom"))
   #|})
-  #|const serializations = { json: RpcSerialization.layerJson, ndjson: RpcSerialization.layerNdjson, jsonRpc: RpcSerialization.layerJsonRpc(), ndJsonRpc: RpcSerialization.layerNdJsonRpc() }
+  #|const serializations = { json: RpcSerialization.layerJson, ndjson: RpcSerialization.layerNdjson, jsonRpc: RpcSerialization.layerJsonRpc(), ndJsonRpc: RpcSerialization.layerNdJsonRpc(), schemaBinary: RpcSerialization.layerSchemaBinary() }
   #|const routes = []
   #|for (const protocol of ["http", "websocket"]) {
   #|  for (const [name, ser] of Object.entries(serializations)) {
@@ -58,11 +57,11 @@ let effect_rpc_client_js : String =
   #|setTimeout(() => { out({ timeout: true }); process.exit(3) }, 60000).unref()
   #|out({ started: true })
   #|const Group = RpcGroup.make(
-  #|  Rpc.make("Double", { payload: Schema.Number, success: Schema.Number, error: Schema.String }),
-  #|  Rpc.make("Count", { payload: Schema.Number, success: Schema.Number, error: Schema.String, stream: true }),
-  #|  Rpc.make("Boom", { payload: Schema.Number, success: Schema.Number })
+  #|  Rpc.make("Double", { payload: Schema.Int, success: Schema.Int, error: Schema.String }),
+  #|  Rpc.make("Count", { payload: Schema.Int, success: Schema.Int, error: Schema.String, stream: true }),
+  #|  Rpc.make("Boom", { payload: Schema.Int, success: Schema.Int })
   #|)
-  #|const serializations = { json: RpcSerialization.layerJson, ndjson: RpcSerialization.layerNdjson, jsonRpc: RpcSerialization.layerJsonRpc(), ndJsonRpc: RpcSerialization.layerNdJsonRpc() }
+  #|const serializations = { json: RpcSerialization.layerJson, ndjson: RpcSerialization.layerNdjson, jsonRpc: RpcSerialization.layerJsonRpc(), ndJsonRpc: RpcSerialization.layerNdJsonRpc(), schemaBinary: RpcSerialization.layerSchemaBinary() }
   #|const defect = (d) => d instanceof Error ? { name: d.name, message: d.message } : d
   #|const show = (exit) => {
   #|  if (Exit.isSuccess(exit)) return { ok: exit.value }
@@ -97,8 +96,9 @@ let effect_rpc_client_js : String =
   #|process.exit(0)
 
 ///|
+// Schema.Int mirrors our Schema::int() (SchemaBinary's int layout).
 let interop_serialization_names : Array[String] = [
-  "json", "ndjson", "jsonRpc", "ndJsonRpc",
+  "json", "ndjson", "jsonRpc", "ndJsonRpc", "schemaBinary",
 ]
 
 ///|
@@ -107,6 +107,7 @@ fn interop_serialization(name : String) -> @Rpc.RpcSerialization {
     "json" => @Rpc.RpcSerialization::json()
     "ndjson" => @Rpc.RpcSerialization::ndjson()
     "jsonRpc" => @Rpc.RpcSerialization::json_rpc()
+    "schemaBinary" => @Rpc.RpcSerialization::schema_binary()
     _ => @Rpc.RpcSerialization::nd_json_rpc()
   }
 }
@@ -353,7 +354,7 @@ async test "interop: Effect RpcClient (node) -> our RpcServer, HTTP and WebSocke
 }
 
 ///|
-async test "websocket loopback: our RpcClient <-> our RpcServer for every JSON serialization" {
+async test "websocket loopback: our RpcClient <-> our RpcServer for every serialization" {
   let group = interop_group()
   let handlers = interop_handlers()
   let results : Array[String] = []
@@ -419,4 +420,121 @@ async test "websocket loopback: our RpcClient <-> our RpcServer for every JSON s
     interop_expected("websocket/\{name}").stringify()
   })
   assert_eq(results, expected)
+}
+
+///|
+/// Our client over WebSocket against `router` served on an ephemeral port,
+/// for each serialization; the summaries per case.
+async fn interop_websocket_loopback(
+  router : @Http.HttpRouter,
+  names : Array[String],
+  path_of : (String) -> String,
+) -> Array[String] {
+  let results : Array[String] = []
+  let outcome = @Http.HttpServer::with_live(
+    router.to_http_app(),
+    host="127.0.0.1",
+    port=0,
+    async fn(addr) {
+      for name in names {
+        let case_name = "websocket/\{name}"
+        let summary : Ref[Json] = {
+          val: { "case": Json::string(case_name), "timeout": true },
+        }
+        @async.with_timeout(20000, () => {
+          @async.with_task_group(g => {
+            guard @Net.WebSocketConn::connect(
+                "ws://127.0.0.1:\{addr.port}\{path_of(name)}",
+                group=g,
+                timeout=@Concurrent.Duration::seconds(10L),
+              )
+              is Success(conn) else {
+              fail("\{case_name}: websocket connect failed")
+            }
+            let client = @Rpc.RpcClient::make(
+              @Rpc.RpcClient::make_protocol_websocket(
+                conn~,
+                tg=g,
+                serialization=interop_serialization(name),
+              ),
+            )
+            summary.val = interop_run_calls(client, case_name)
+            client.close()
+          })
+        }) catch {
+          e =>
+            summary.val = {
+              "case": Json::string(case_name),
+              "error": Json::string(e.to_string()),
+            }
+        }
+        results.push(summary.val.stringify())
+      }
+      Success(())
+    },
+  )
+  guard outcome is Success(_) else { fail("websocket loopback server failed") }
+  results
+}
+
+///|
+async test "websocket loopback: RpcServer::to_http_effect_websocket mounted as a GET route" {
+  let expected = interop_serialization_names.map(name => {
+    interop_expected("websocket/\{name}").stringify()
+  })
+  @async.with_task_group(tg => {
+    let mut router = @Http.HttpRouter::empty()
+    for name in interop_serialization_names {
+      router = router.get(
+        "/effect/\{name}",
+        @Rpc.RpcServer::to_http_effect_websocket(
+          interop_group(),
+          interop_handlers(),
+          tg,
+          serialization=interop_serialization(name),
+        ),
+      )
+    }
+    let got = interop_websocket_loopback(router, interop_serialization_names, name => {
+      "/effect/\{name}"
+    })
+    assert_eq(got, expected)
+  })
+}
+
+///|
+async test "websocket loopback: RpcServer::layer_protocol_websocket from Layer.Context" {
+  @async.with_task_group(tg => {
+    // The serialization comes from RpcSerialization::tag(), the base router
+    // from @Http.HttpRouter::tag() (here already holding another route).
+    let base_router = @Http.HttpRouter::empty().get("/health", _ => {
+      Success(@Http.HttpServerResponse::text("ok"))
+    })
+    let layer : @Layer.Layer[String] = @Rpc.RpcServer::layer_protocol_websocket(
+      path="/layer",
+    ).provide(
+      @Rpc.RpcSerialization::layer_schema_binary().merge(
+        @Layer.Layer::succeed(@Http.HttpRouter::tag(), base_router),
+      ),
+    )
+    let (out, _) = @Layer.with_layer(layer, async fn(ctx) {
+      guard ctx.get(@Rpc.RpcServerProtocol::tag()) is Some(protocol) else {
+        return Failure("missing RpcServerProtocol")
+      }
+      guard ctx.get(@Http.HttpRouter::tag()) is Some(router) else {
+        return Failure("missing HttpRouter")
+      }
+      ignore(
+        @Rpc.RpcServer::make(interop_group(), interop_handlers(), protocol, tg),
+      )
+      let got = interop_websocket_loopback(router, ["schemaBinary"], _ => {
+        "/layer"
+      }) catch {
+        e => return Failure(e.to_string())
+      }
+      Success(got)
+    })
+    guard out is Success(got) else { fail("layer failed: \{out}") }
+    assert_eq(got, [interop_expected("websocket/schemaBinary").stringify()])
+  })
 }

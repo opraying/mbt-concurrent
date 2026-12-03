@@ -71,7 +71,12 @@ test "TxHashMap: bulk ops, queries and derived maps" {
   assert_eq(commit(tx => m.remove_many(tx, ["b", "zz", "d"])), 2)
   assert_eq(commit(tx => m.remove_many(tx, ["nope"])), 0)
   assert_eq(commit(tx => m.keys(tx)), ["a", "c"])
-  assert_eq(commit(tx => m.modify_at(tx, "c", v => v.map(x => x + 1))), Some(4))
+  commit(tx => m.modify_at(tx, "c", v => v.map(x => x + 1)))
+  assert_eq(commit(tx => m.get(tx, "c")), Some(4))
+  assert_eq(commit(tx => m.modify(tx, "c", x => x * 10)), Some(4))
+  assert_eq(commit(tx => m.modify(tx, "zz", x => x * 10)), None)
+  assert_eq(commit(tx => m.get(tx, "c")), Some(40))
+  commit(tx => m.modify_at(tx, "c", _ => Some(4)))
   assert_eq(
     commit(tx => m.reduce(tx, 0, (acc, v, k) => acc + v + k.length())),
     16,

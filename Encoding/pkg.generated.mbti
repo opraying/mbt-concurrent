@@ -144,6 +144,46 @@ pub struct BinaryEncoder[A] {
 pub fn[A] BinaryEncoder::encode(Self[A], A) -> Bytes raise EncodingError
 pub fn[A] BinaryEncoder::encode_many(Self[A], ArrayView[A]) -> Bytes raise EncodingError
 
+pub struct BinaryField {
+  // private fields
+}
+pub fn BinaryField::optional(String, BinaryLayout, field_id? : Int64) -> Self
+pub fn BinaryField::required(String, BinaryLayout, field_id? : Int64) -> Self
+
+pub struct BinaryLayout {
+  // private fields
+}
+pub fn BinaryLayout::array(Self) -> Self
+pub fn BinaryLayout::bigint() -> Self
+pub fn BinaryLayout::boolean() -> Self
+pub fn BinaryLayout::bytes() -> Self
+pub fn BinaryLayout::codec(Self, fingerprint? : Bool, strict? : Bool) -> BinaryCodec[@json.Json]
+pub fn BinaryLayout::encoder(Self, fingerprint? : Bool, dictionary? : Bool) -> BinaryEncoder[@json.Json]
+pub fn BinaryLayout::exit(success~ : Self, failure~ : Self, defect? : Self) -> Self
+pub fn BinaryLayout::fingerprint(Self) -> Bytes raise EncodingError
+pub fn BinaryLayout::from_json_schema(@Schema.JsonSchemaDocument) -> Self
+pub fn[A] BinaryLayout::from_schema(@Schema.Schema[A]) -> Self
+pub fn BinaryLayout::int() -> Self
+pub fn BinaryLayout::int32() -> Self
+pub fn BinaryLayout::int64() -> Self
+pub fn BinaryLayout::json() -> Self
+pub fn BinaryLayout::literal(@json.Json) -> Self
+pub fn BinaryLayout::literals(ArrayView[@json.Json]) -> Self
+pub fn BinaryLayout::never() -> Self
+pub fn BinaryLayout::non_empty_array(Self) -> Self
+pub fn BinaryLayout::null() -> Self
+pub fn BinaryLayout::nullable(Self) -> Self
+pub fn BinaryLayout::number() -> Self
+pub fn BinaryLayout::parser(Self, fingerprint? : Bool, strict? : Bool, dictionary? : Bool, max_frame_size? : Int32) -> BinaryParser[@json.Json]
+pub fn BinaryLayout::record(Self) -> Self
+pub fn BinaryLayout::string() -> Self
+pub fn BinaryLayout::struct_(ArrayView[BinaryField], rest? : Self) -> Self
+pub fn BinaryLayout::tuple(ArrayView[Self], optional_from? : Int32, rest? : Self) -> Self
+pub fn BinaryLayout::uint32() -> Self
+pub fn BinaryLayout::uint64() -> Self
+pub fn BinaryLayout::undefined() -> Self
+pub fn BinaryLayout::union(ArrayView[Self]) -> Self
+
 pub struct BinaryParser[A] {
   // private fields
 }
@@ -268,6 +308,7 @@ pub impl Show for NdjsonErrorReason
 
 pub(all) struct SchemaBinary {
 }
+pub fn SchemaBinary::bytes() -> @Schema.Schema[Bytes]
 pub fn[A] SchemaBinary::decode(@Schema.Schema[A], fingerprint? : Bool, strict? : Bool, dictionary? : Bool, max_frame_size? : Int32) -> @Stream.Channel[A, Bytes, EncodingError, EncodingError, Unit, Unit]
 pub fn[In, Out] SchemaBinary::duplex(@Stream.Channel[Bytes, Bytes, EncodingError, EncodingError, Unit, Unit], input_schema~ : @Schema.Schema[In], output_schema~ : @Schema.Schema[Out], fingerprint? : Bool, strict? : Bool, dictionary? : Bool, max_frame_size? : Int32) -> @Stream.Channel[Out, In, EncodingError, EncodingError, Unit, Unit]
 pub fn[A] SchemaBinary::encode(@Schema.Schema[A], fingerprint? : Bool, dictionary? : Bool) -> @Stream.Channel[Bytes, A, EncodingError, EncodingError, Unit, Unit]
@@ -280,7 +321,7 @@ pub fn SchemaBinary::int64() -> @Schema.Schema[Int64]
 pub fn[A] SchemaBinary::parser(@Schema.Schema[A], fingerprint? : Bool, strict? : Bool, dictionary? : Bool, max_frame_size? : Int32) -> BinaryParser[A]
 pub fn[A] SchemaBinary::to_codec(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]
 pub fn[A] SchemaBinary::to_codec_direct(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]
-pub fn[A] SchemaBinary::to_codec_strict(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]
+pub fn[A] SchemaBinary::to_codec_strict(@Schema.Schema[A]) -> BinaryCodec[A]
 pub fn SchemaBinary::uint32() -> @Schema.Schema[Int64]
 pub fn SchemaBinary::uint64() -> @Schema.Schema[@bigint.BigInt]
 

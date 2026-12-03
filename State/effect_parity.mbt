@@ -183,9 +183,7 @@ pub async fn[A, E] SubscriptionRef::update_some_async(
   self : SubscriptionRef[A],
   f : async (A) -> @Concurrent.Outcome[A?, E],
 ) -> @Concurrent.Outcome[Unit, E] noraise {
-  self.modify_some_async((), cur => {
-    f(cur).map(next => next.map(value => ((), value)))
-  })
+  self.modify_some_async(cur => f(cur).map(next => ((), next)))
 }
 
 ///|
@@ -195,9 +193,9 @@ pub async fn[A, E] SubscriptionRef::get_and_update_some_async(
   f : async (A) -> @Concurrent.Outcome[A?, E],
 ) -> @Concurrent.Outcome[A, E] noraise {
   let seen : Array[A] = []
-  let out = self.modify_some_async((), cur => {
+  let out = self.modify_some_async(cur => {
     seen.push(cur)
-    f(cur).map(next => next.map(value => ((), value)))
+    f(cur).map(next => ((), next))
   })
   out.map(_unit => seen[0])
 }
@@ -209,18 +207,10 @@ pub async fn[A, E] SubscriptionRef::update_some_and_get_async(
   f : async (A) -> @Concurrent.Outcome[A?, E],
 ) -> @Concurrent.Outcome[A, E] noraise {
   let result : Array[A] = []
-  let out = self.modify_some_async((), cur => {
+  let out = self.modify_some_async(cur => {
     f(cur).map(next => {
-      match next {
-        Some(value) => {
-          result.push(value)
-          Some(((), value))
-        }
-        None => {
-          result.push(cur)
-          None
-        }
-      }
+      result.push(next.unwrap_or(cur))
+      ((), next)
     })
   })
   out.map(_unit => result[0])

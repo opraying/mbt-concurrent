@@ -154,7 +154,7 @@ test "Duration conversions and formatting of -Infinity and negative values" {
     .format_iso(),
     Some("-P1DT2H0.5S"),
   )
-  assert_eq(@Concurrent.Duration::minutes(-3L).to_hrtime(), Some((0L, 0L)))
+  assert_eq(@Concurrent.Duration::minutes(-3L).to_hrtime(), Some((-180L, 0L)))
   assert_eq(@Concurrent.Duration::seconds(90L).negate().to_minutes(), -1.5)
 }
 

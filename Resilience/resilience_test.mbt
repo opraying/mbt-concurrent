@@ -849,11 +849,12 @@ async test "ExecutionPlan from_schedule, with_layer, on_event, with_clock, merge
     task_exit,
     @Concurrent.Exit::succeed("wrapped:served-by:fallback-client"),
   )
-  // Primary layer built once, retried twice, released BEFORE fallback layer is acquired,
-  // and fallback layer released before to_task() settles!
+  // As in Effect, the primary layer is built and released for each of its two
+  // attempts, and the fallback layer is released before to_task() settles.
   assert_eq(log, [
-    "acquire-primary", "use:primary-client", "use:primary-client", "release-primary",
-    "acquire-fallback", "use:fallback-client", "release-fallback",
+    "acquire-primary", "use:primary-client", "release-primary", "acquire-primary",
+    "use:primary-client", "release-primary", "acquire-fallback", "use:fallback-client",
+    "release-fallback",
   ])
 }
 
@@ -1036,10 +1037,11 @@ async test "PlanStep::from_schedule_with_layer retries with schedule and tears d
   )
   let plan = @Resilience.ExecutionPlan::make([step][:])
   let out = plan.run()
-  assert_eq(out, @Concurrent.Exit::succeed(1))
+  // As in Effect, the layer is built and released for every attempt.
+  assert_eq(out, @Concurrent.Exit::succeed(2))
   assert_eq(calls, 2)
-  assert_eq(acquired, 1)
-  assert_eq(released, 1)
+  assert_eq(acquired, 2)
+  assert_eq(released, 2)
 }
 
 ///|

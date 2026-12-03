@@ -51,7 +51,9 @@ fn ores_num(n : Int32) -> Json {
 
 ///|
 /// Advance the TestClock 1ms at a time until `task` settles, so a virtual sleep
-/// of any length wakes exactly at its deadline.
+/// of any length wakes exactly at its deadline. Time only moves while a virtual
+/// sleep is pending, so work that merely yields (layer builds, scope closes)
+/// takes no virtual time.
 async fn[A] ores_drive(tc : @Concurrent.TestClock, task : async () -> A) -> A {
   let result : Ref[A?] = { val: None, }
   @async.with_task_group(group => {
@@ -61,7 +63,9 @@ async fn[A] ores_drive(tc : @Concurrent.TestClock, task : async () -> A) -> A {
       if result.val is Some(_) {
         break
       }
-      ignore(tc.adjust(1L))
+      if tc.pending_count() > 0 {
+        ignore(tc.adjust(1L))
+      }
     }
   })
   guard result.val is Some(v) else {
@@ -189,13 +193,7 @@ async fn ores_rate_limiter(input : Json) -> Json {
         }
         let retry_after = match ores_field(op, "retryAfter") {
           Some(Number(n, ..)) =>
-            Some(
-              if n < 0.0 {
-                @Concurrent.Duration::millis(n.to_int64()).negate()
-              } else {
-                @Concurrent.Duration::millis(n.to_int64())
-              },
-            )
+            Some(@Concurrent.Duration::millis(n.to_int64()))
           _ => None
         }
         store.adaptive_feedback(
@@ -401,11 +399,32 @@ async fn ores_circuit_breaker(input : Json) -> Json {
 fn ores_ep_step(
   index : Int32,
   spec : Json,
+  log : Array[Json],
 ) -> @Resilience.PlanStep[Unit, String] raise {
   let name = "step\{index}"
   let layer : @Layer.Layer[String]? = match ores_field(spec, "layerFail") {
     Some(String(e)) => Some(@Layer.Layer::fail(e))
-    _ => None
+    _ =>
+      if ores_field(spec, "counted") is Some(True) {
+        let tag : @Layer.ServiceTag[Unit] = @Layer.ServiceTag::make(
+          "oracle/counted\{index}",
+        )
+        Some(
+          @Layer.Layer::scoped(
+            tag,
+            _ => {
+              log.push(Json::string("acquire\{index}"))
+              Success(())
+            },
+            (_, _) => {
+              log.push(Json::string("release\{index}"))
+              Ok(())
+            },
+          ),
+        )
+      } else {
+        None
+      }
   }
   let allowed : Array[String] = match ores_field(spec, "while") {
     Some(Array(xs)) =>
@@ -480,8 +499,13 @@ fn ores_ep_step(
 async fn ores_execution_plan(input : Json) -> Json {
   let tc = @Concurrent.TestClock::new(start_ms=0L)
   let steps : Array[@Resilience.PlanStep[Unit, String]] = []
+  let log : Array[Json] = []
+  let mut counted = false
   for i, spec in ores_list(input, "steps") {
-    steps.push(ores_ep_step(i, spec))
+    steps.push(ores_ep_step(i, spec, log))
+    if ores_field(spec, "counted") is Some(True) {
+      counted = true
+    }
   }
   let script = ores_list(input, "script")
   let plan = @Resilience.ExecutionPlan::new(steps[:]).with_clock(
@@ -541,11 +565,15 @@ async fn ores_execution_plan(input : Json) -> Json {
         { "interrupted": true }
       }
   }
-  {
+  let out : Map[String, Json] = {
     "attempts": Json::array(attempts),
     "events": Json::array(events),
     "result": result,
   }
+  if counted {
+    out["log"] = Json::array(log)
+  }
+  Json::object(out)
 }
 
 ///|

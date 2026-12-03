@@ -501,7 +501,8 @@ pub fn Cookies::empty() -> Cookies {
 }
 
 ///|
-/// Cookies from a list; a later cookie replaces an earlier one of the same name.
+/// Cookies from a list; a later cookie replaces an earlier one with the same
+/// name, domain and path.
 #alias(from_iterable)
 pub fn Cookies::from_array(cookies : ArrayView[Cookie]) -> Cookies {
   let mut out = Cookies::empty()
@@ -551,14 +552,37 @@ pub fn Cookies::to_array(self : Cookies) -> Array[Cookie] {
 }
 
 ///|
-/// Cookie stored under name.
+/// The cookie set last under name (Effect `Cookies.get`; several cookies can
+/// share a name when their domain or path differ).
 pub fn Cookies::get(self : Cookies, name : String) -> Cookie? {
-  for c in self.cookies {
-    if c.name == name {
-      return Some(c)
+  for i = self.cookies.length() - 1; i >= 0; i = i - 1 {
+    if self.cookies[i].name == name {
+      return Some(self.cookies[i])
     }
   }
   None
+}
+
+///|
+/// Effect's `cookieDomain`: the Domain attribute without one leading dot,
+/// lower-cased; absent or empty is `None`.
+fn cookie_identity_domain(cookie : Cookie) -> String? {
+  guard cookie.options is Some({ domain: Some(d), .. }) else { return None }
+  let d = if d.has_prefix(".") { d[1:].to_owned() } else { d }
+  let lower = d.to_lower()
+  if lower == "" {
+    None
+  } else {
+    Some(lower)
+  }
+}
+
+///|
+fn cookie_identity_path(cookie : Cookie) -> String? {
+  match cookie.options {
+    Some(o) => o.path
+    None => None
+  }
 }
 
 ///|
@@ -571,21 +595,25 @@ pub fn Cookies::get_value(self : Cookies, name : String) -> String? {
 }
 
 ///|
-/// Add or replace a cookie.
+/// Add a cookie, replacing the one with the same name, domain and path (Effect
+/// `Cookies.setCookie`). The domain is compared without a leading dot and
+/// case-insensitively, a missing path only matches a missing path, and the new
+/// cookie moves to the end (the order of `to_set_cookie_headers`).
 pub fn Cookies::set_cookie(self : Cookies, cookie : Cookie) -> Cookies {
-  let cookies = self.cookies.copy()
-  for i = 0; i < cookies.length(); i = i + 1 {
-    if cookies[i].name == cookie.name {
-      cookies[i] = cookie
-      return { cookies, }
-    }
-  }
+  let domain = cookie_identity_domain(cookie)
+  let path = cookie_identity_path(cookie)
+  let cookies = self.cookies.filter(existing => {
+    !(existing.name == cookie.name &&
+    cookie_identity_path(existing) == path &&
+    cookie_identity_domain(existing) == domain)
+  })
   cookies.push(cookie)
   { cookies, }
 }
 
 ///|
-/// Add or replace several cookies.
+/// Add several cookies, each replacing the one with the same name, domain and
+/// path (see `set_cookie`).
 pub fn Cookies::set_all_cookie(
   self : Cookies,
   cookies : ArrayView[Cookie],
@@ -655,14 +683,20 @@ pub fn Cookies::expire_cookie(
 }
 
 ///|
-/// Cookie request header value ("a=1; b=2").
+/// Cookie request header value ("a=1; b=2"): one entry per name, in the order
+/// names first appear, with the value of the cookie set last (Effect
+/// `Cookies.toCookieHeader`).
 #alias(to_request_cookie_header)
 pub fn Cookies::to_cookie_header(self : Cookies) -> String {
-  self.cookies.map(c => "\{c.name}=\{c.value_encoded}").join("; ")
+  let latest : Map[String, String] = Map([])
+  for c in self.cookies {
+    latest[c.name] = c.value_encoded
+  }
+  latest.iter().map(kv => "\{kv.0}=\{kv.1}").collect().join("; ")
 }
 
 ///|
-/// Name to decoded value.
+/// Name to decoded value (the cookie set last wins).
 pub fn Cookies::to_record(self : Cookies) -> Map[String, String] {
   let out : Map[String, String] = Map([])
   for c in self.cookies {

@@ -4,7 +4,7 @@
 
 ### Wave 8: wire compatibility with Effect 4.2.0 (oracle allowlist burn-down, cross-runtime interop tests)
 
-Policy (new AGENTS.md invariant "Wire compatibility with Effect"): encodings, wire formats and standards produce exactly what Effect 4.2.0 produces. `scripts/oracle/allowlist.json` now keeps only differences forced by the language or the JS engine, plus the open SchemaBinary gap and one Effect SQL bug, each with its reason.
+Policy (new AGENTS.md invariant "Wire compatibility with Effect"): encodings, wire formats and standards produce exactly what Effect 4.2.0 produces. `scripts/oracle/allowlist.json` now keeps only differences forced by the language or the JS engine, plus one Effect SQL bug, each with its reason.
 
 - **Rpc** (breaking): `FromClient` gains `Unexpected(Json)`. `FromClient::from_json` returns it for an unknown or missing `_tag` (it used to fail), and `RpcServer` answers it with Effect's `Defect("Unknown request tag: <tag>")`.
 - **Rpc** (breaking, wire): JSON-RPC decoding follows Effect's `decodeJsonRpcMessage`:
@@ -84,7 +84,41 @@ Policy (new AGENTS.md invariant "Wire compatibility with Effect"): encodings, wi
   - `HttpApi/http_api_interop_*`: our client against an Effect server, plus the OpenAPI document.
 
   `scripts/interop/run.sh` runs them, and `ci.sh` step 4c runs it when node and an Effect checkout are available.
-- **Open gap**: Rpc `schema_binary` is not byte-compatible with Effect's `RpcSerialization.makeSchemaBinary` (allowlisted as `tag:schema-binary-envelope`).
+- **Resilience** (breaking): an `ExecutionPlan` step's layer is built for every attempt and released right after it, as in Effect (it used to be built once per step). `with_execution_plan_stream`'s `prevent_fallback_on_partial_stream` only stops the fallback to later steps once the stream has emitted; retries within the step continue, like Effect.
+- **Stream** (breaking): `Stream::with_execution_plan` and `Stream::from_execution_plan` take an `@Resilience.ExecutionPlan` and follow Effect's `Stream.withExecutionPlan`: the same step selection as `Resilience`, the stream rerun from the start on each attempt with that attempt's layer context, and failure with the last attempt's error. New signatures: `with_execution_plan(self, plan, prevent_fallback_on_partial_stream~, on_event?)` and `from_execution_plan(plan, make : (@Layer.Context, PlanMetadata) -> Stream[A, E], prevent_fallback_on_partial_stream~, on_event?)`.
+- **Concurrent** (breaking): `Duration` constructors (`nanos`, `micros`, `millis`, `seconds`, `minutes`, `hours`, `days`, `weeks`) keep negative values, as Effect does (they used to clamp to zero). Overflow saturates to `Infinity` / `-Infinity`.
+- **Http** (breaking): `Cookies::set_cookie` (and `set_all_cookie`, `from_array`) replaces the cookie with the same name, domain (a leading `.` stripped, case-insensitive) and path and appends the new one at the end, as Effect does. Cookies that differ only in domain or path coexist. `Cookies::get` returns the last match, and `to_cookie_header` writes one entry per name with its latest value.
+- **Stm** (breaking):
+  - `TxQueue::offer_all` returns the rejected items (`Array[A]`) like Effect's `TxQueue.offerAll` (it returned `Bool`).
+  - `TxHashMap::modify(tx, key, f : (V) -> V)` is Effect's `modify`: it updates a present key and returns the previous value.
+  - The old `(V?) -> V?` form is now `TxHashMap::modify_at`, which returns `Unit` like Effect's `modifyAt`.
+- **State** (breaking): `Cache` / `ScopedCache` follow Effect's `Cache` / `ScopedCache`:
+  - `Cache::new` (`ttl_ms?`) and `ScopedCache::make` (`ttl?`) cache failures as well as successes, for the TTL or until evicted. A zero TTL caches nothing. `Cache::new` used to cache only successes, and `ttl_ms=0` meant "no expiry"; omit `ttl_ms` for that now.
+  - `get_option` returns `Outcome[V?, E]` and fails with a cached error. The old `V?` form is `get_success` (Effect `getSuccess`).
+  - `invalidate_when(key, predicate on the value) -> Bool` is Effect's `invalidateWhen`. The old key-predicate form is `invalidate_keys_when`.
+  - `size` counts an expired entry until an access notices it, like Effect.
+  - `ScopedCache` evicts (and releases) the least recently used entry before running the lookup for a new key, and `close` / `invalidate_all` release entries least recently used first.
+- **Async / State** (breaking): `SynchronizedRef::modify_some` / `modify_some_async` and `SubscriptionRef::modify_some_async` take Effect's `(A) -> (B, A?)` function (the `default` argument is gone), like `Ref::modify_some`.
+- **Persistence** (breaking, wire): `ResultPersistenceStore` writes Effect's `layerBackingKvs` entries byte for byte. The key is `<storeId with % and : escaped>:<primaryKey>` and the value is `[encodedExit, expiresAtMillis | null]`. It used to write `"<expires>|<payload>"` under `"<storeId>:"`. `Persistable::exit_schema` encodes a `Cause` as Effect's flat reason array:
+  - `Interrupt` carries `"fiberId": null`, so the cancel reason no longer survives a round trip.
+  - A located defect is `{"message","location"}`.
+  - A cleanup failure is written as a `Die`. The old nested form still decodes.
+- **Persistence**: new `PersistedCache::from_persistence(persistence~, store_id~, persistable~, lookup~, time_to_live~, in_memory_capacity~, in_memory_ttl?)`. It is Effect's `PersistedCache.make` (an in-memory `Cache` in front of a `ResultPersistence` store) and stores Effect's bytes. `PersistedCache::make` keeps its stale-while-revalidate design and its own L2 format.
+- **Persistence** (breaking): `KeyValueStore::memory()` reads a value written with `set_bytes` back from `get` as Base64 text, like Effect's `layerMemory`. `import_json` restores text values as text.
+- **Oracle**: new suites `layer` (30 cases), `stm` (68), `state` (73), `persistence` (21) and `schema_binary` (530). `rpc` grows to 870 cases (67 of them schemaBinary). Stream `executionPlan` gains 22 cases, resilience 3, duration a `make` op, and http `cookies.setSequence`. See `docs/AUDIT_WAVE8.md`.
+- **Encoding** (breaking, wire): `SchemaBinary` is a port of Effect's `SchemaBinary` and writes Effect 4.2.0's bytes. It has Effect's layout compiler (fingerprint), default and fingerprint envelopes, field wire codes, row runs, number runs, string interning and the dictionary. New `BinaryLayout` (builders for every layout kind, `codec`, `encoder`, `parser`, `fingerprint`, `from_schema`, `from_json_schema`), `BinaryField::required` / `optional` and `SchemaBinary::bytes()`. Breaking:
+  - `SchemaBinary::to_codec_strict(schema, fingerprint?)` is now `to_codec_strict(schema)`.
+  - `SchemaBinary::parser` without `max_frame_size` is unbounded, as in Effect (it was 16 MiB).
+  - Layouts come from our JSON Schema documents. Effect classes and transformations beyond the encoded side have no layout here, and an unrecognised shape becomes a JSON leaf.
+- **Rpc** (breaking, wire): `RpcSerialization::schema_binary` is byte-compatible with Effect's `RpcSerialization.makeSchemaBinary`. Envelopes use `RpcMessage.EncodedSchema` in fingerprint mode. Payloads, chunks and exits travel as binary holes (Effect's `codecFor`), cached per procedure tag. Breaking:
+  - `schema_binary(max_frame_size~, fingerprint_payloads~, dictionary~)` and `layer_schema_binary` drop `dictionary~`.
+  - `ExitEncoded` gains `Hole(Bytes)`, and `RpcDef` gains private fields.
+  - Over `schema_binary`, malformed or oversized frames raise `JsonDecodeError` (it was `MaxBufferSizeExceeded`).
+  - Client streams (`ClientChunk` / `ClientEnd`), which Effect's binary envelope does not carry, fail to encode.
+  - The server's unknown-procedure defect is Effect's "Unknown request tag: X" everywhere.
+  - `RpcServer::make_no_serialization`, `RpcServerProtocol::make`, `RpcClient::make_no_serialization` and `RpcClientProtocol::make_duplex` take an optional `serialization?` to fill binary holes.
+  - The `tag:schema-binary-envelope` allowlist entry is gone; no encoding entry remains.
+- **Rpc**: new `RpcServer::layer_protocol_websocket`, `to_http_effect_websocket` and `make_protocol_with_http_effect_websocket` (Effect `layerProtocolWebsocket` / `toHttpEffectWebsocket`). `make_protocol_websocket` is built on them. `scripts/interop/run.sh` runs schemaBinary in both directions over HTTP and WebSocket.
 
 ### Wave 7: oracle suites for Cause, Observe, Resilience, Cli, HttpApi and Rpc; real PersistedQueue SQL; child-process close wakes reads
 

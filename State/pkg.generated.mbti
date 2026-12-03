@@ -75,11 +75,12 @@ pub fn[K, V, E] Cache::entries(Self[K, V, E]) -> Array[(K, V)]
 pub async fn[K : Eq + Hash, V, E] Cache::get(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise
 pub async fn[K : Eq + Hash, V, E] Cache::get_either(Self[K, V, E], K) -> @Concurrent.Outcome[CacheEither[V], E] noraise
 pub async fn[K : Eq + Hash, V, E] Cache::get_exit_option(Self[K, V, E], K) -> @Concurrent.Exit[V, E]? noraise
-#alias(get_success)
-pub async fn[K : Eq + Hash, V, E] Cache::get_option(Self[K, V, E], K) -> V? noraise
+pub async fn[K : Eq + Hash, V, E] Cache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E] noraise
+pub async fn[K : Eq + Hash, V, E] Cache::get_success(Self[K, V, E], K) -> V? noraise
 pub fn[K : Eq + Hash, V, E] Cache::invalidate(Self[K, V, E], K) -> Bool
 pub fn[K, V, E] Cache::invalidate_all(Self[K, V, E]) -> Unit
-pub fn[K : Eq + Hash, V, E] Cache::invalidate_when(Self[K, V, E], (K) -> Bool) -> Int32
+pub fn[K : Eq + Hash, V, E] Cache::invalidate_keys_when(Self[K, V, E], (K) -> Bool) -> Int32
+pub async fn[K : Eq + Hash, V, E] Cache::invalidate_when(Self[K, V, E], K, (V) -> Bool) -> Bool noraise
 pub fn[K, V, E] Cache::keys(Self[K, V, E]) -> Array[K]
 pub fn[K : Eq + Hash, V, E] Cache::make_with(capacity~ : Int32, lookup~ : async (K) -> @Concurrent.Outcome[V, E], time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, clock? : @Concurrent.Clock?) -> Self[K, V, E]
 #alias(make)
@@ -87,8 +88,8 @@ pub fn[K : Eq + Hash, V, E] Cache::new(capacity~ : Int32, lookup~ : async (K) ->
 pub async fn[K : Eq + Hash, V, E] Cache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise
 pub fn[K : Eq + Hash, V, E] Cache::set(Self[K, V, E], K, V) -> Unit
 pub fn[K : Eq + Hash, V, E] Cache::set_exit(Self[K, V, E], K, @Concurrent.Exit[V, E], cache_failures? : Bool) -> Unit
-pub fn[K : Eq + Hash, V, E] Cache::size(Self[K, V, E]) -> Int32
-pub fn[K : Eq + Hash, V, E] Cache::stats(Self[K, V, E]) -> CacheStats
+pub fn[K, V, E] Cache::size(Self[K, V, E]) -> Int32
+pub fn[K, V, E] Cache::stats(Self[K, V, E]) -> CacheStats
 pub fn[K, V, E] Cache::values(Self[K, V, E]) -> Array[V]
 
 #derive(Eq, @debug.Debug)
@@ -309,19 +310,20 @@ pub async fn[K, V, E] ScopedCache::close(Self[K, V, E]) -> Int32 noraise
 pub fn[K : Eq + Hash, V, E] ScopedCache::contains(Self[K, V, E], K) -> Bool
 pub fn[K, V, E] ScopedCache::entries(Self[K, V, E]) -> Array[(K, V)]
 pub async fn[K : Eq + Hash, V, E] ScopedCache::get(Self[K, V, E], K, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[V, E] noraise
-#alias(get_success)
-pub fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> V?
+pub fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E]
+pub fn[K : Eq + Hash, V, E] ScopedCache::get_success(Self[K, V, E], K) -> V?
 pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(Self[K, V, E], K) -> Bool noraise
 pub async fn[K, V, E] ScopedCache::invalidate_all(Self[K, V, E]) -> Int32 noraise
-pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(Self[K, V, E], (K) -> Bool) -> Int32 noraise
+pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_keys_when(Self[K, V, E], (K) -> Bool) -> Int32 noraise
+pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(Self[K, V, E], K, (V) -> Bool) -> Bool noraise
 pub fn[K, V, E] ScopedCache::keys(Self[K, V, E]) -> Array[K]
 #alias(new)
 pub fn[K : Eq + Hash, V, E] ScopedCache::make(capacity~ : Int32, lookup~ : async (K, @Async.AsyncScope) -> @Concurrent.Outcome[V, E], ttl? : @Concurrent.Duration, clock? : @Concurrent.Clock?, cleanup_timeout_ms? : Int32) -> Self[K, V, E]
 pub fn[K : Eq + Hash, V, E] ScopedCache::make_with(capacity~ : Int32, lookup~ : async (K, @Async.AsyncScope) -> @Concurrent.Outcome[V, E], time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, clock? : @Concurrent.Clock?, cleanup_timeout_ms? : Int32) -> Self[K, V, E]
 pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise
 pub async fn[K : Eq + Hash, V, E] ScopedCache::set(Self[K, V, E], K, V) -> Unit noraise
-pub fn[K : Eq + Hash, V, E] ScopedCache::size(Self[K, V, E]) -> Int32
-pub fn[K : Eq + Hash, V, E] ScopedCache::stats(Self[K, V, E]) -> CacheStats
+pub fn[K, V, E] ScopedCache::size(Self[K, V, E]) -> Int32
+pub fn[K, V, E] ScopedCache::stats(Self[K, V, E]) -> CacheStats
 pub fn[K, V, E] ScopedCache::values(Self[K, V, E]) -> Array[V]
 
 pub struct SubscriptionRef[A] {
@@ -336,7 +338,7 @@ pub async fn[A, E] SubscriptionRef::get_and_update_some_async(Self[A], async (A)
 pub async fn[A, B] SubscriptionRef::modify(Self[A], (A) -> (B, A)) -> B
 pub async fn[A, B, E] SubscriptionRef::modify_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A), E]) -> @Concurrent.Outcome[B, E] noraise
 pub async fn[A, B] SubscriptionRef::modify_some(Self[A], (A) -> (B, A?)) -> B
-pub async fn[A, B, E] SubscriptionRef::modify_some_async(Self[A], B, async (A) -> @Concurrent.Outcome[(B, A)?, E]) -> @Concurrent.Outcome[B, E] noraise
+pub async fn[A, B, E] SubscriptionRef::modify_some_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A?), E]) -> @Concurrent.Outcome[B, E] noraise
 #alias(make)
 pub fn[A] SubscriptionRef::new(A) -> Self[A]
 pub async fn[A] SubscriptionRef::set_and_get(Self[A], A) -> A

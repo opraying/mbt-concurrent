@@ -7,4 +7,8 @@ import {
   "opraying/concurrent/Concurrent",
 }
 
+import {
+  "moonbitlang/core/json",
+} for "test"
+
 supported_targets = "native+wasm+js"

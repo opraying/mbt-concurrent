@@ -787,10 +787,7 @@ fn fuzz_gen_binary_record() -> @Testing.Gen[FuzzBinaryRecord] {
 test "Fuzz SchemaBinary: nested struct/union/array/map/Int64/Double/Bool/Bytes/String/Option roundtrip + streaming dictionary" {
   let schema = fuzz_binary_record_schema()
   let codec = @Encoding.SchemaBinary::to_codec(schema)
-  let strict_fp = @Encoding.SchemaBinary::to_codec_strict(
-    schema,
-    fingerprint=true,
-  )
+  let strict_fp = @Encoding.SchemaBinary::to_codec(schema, fingerprint=true)
 
   let r_prop = @Testing.check(
     fuzz_gen_binary_record(),
@@ -833,7 +830,7 @@ test "Fuzz SchemaBinary: nested struct/union/array/map/Int64/Double/Bool/Bytes/S
 ///|
 test "Adversarial SchemaBinary: truncation at every byte offset, bit-flip mutations, varint bombs, and 300-level nesting" {
   let schema = fuzz_binary_record_schema()
-  let codec = @Encoding.SchemaBinary::to_codec_strict(schema, fingerprint=true)
+  let codec = @Encoding.SchemaBinary::to_codec(schema, fingerprint=true)
   let sample : FuzzBinaryRecord = {
     id: -1234567890123L,
     score: 42.5,

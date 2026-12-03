@@ -31,7 +31,8 @@ let duration_max_nanos_f64 : Double = 9223372036854775807.0
 let duration_pos_inf_f64 : Double = 1.0 / 0.0
 
 ///|
-/// Non-negative value-type duration with nanosecond `Int64` precision and `Infinity`.
+/// Signed value-type duration with nanosecond `Int64` precision, `Infinity` and
+/// `-Infinity` (the `Int64` minimum), like Effect's `Duration`.
 #derive(Eq, @debug.Debug)
 pub(all) enum Duration {
   Finite(Int64)
@@ -58,11 +59,14 @@ pub impl Compare for Duration with fn compare(self, other) {
 
 ///|
 fn saturating_mul_nanos(value : Int64, unit_nanos : Int64) -> Duration {
-  if value <= 0L {
-    return Finite(0L)
-  }
-  if value > duration_max_nanos / unit_nanos {
-    Infinity
+  if value >= 0L {
+    if value > duration_max_nanos / unit_nanos {
+      Infinity
+    } else {
+      Finite(value * unit_nanos)
+    }
+  } else if value < duration_neg_inf_nanos / unit_nanos {
+    Finite(duration_neg_inf_nanos)
   } else {
     Finite(value * unit_nanos)
   }
@@ -81,50 +85,50 @@ pub fn Duration::infinity() -> Duration {
 }
 
 ///|
-/// Construct a `Duration` from nanoseconds (clamping negative values to `zero`).
+/// Construct a `Duration` from nanoseconds. Negative values stay negative, as
+/// in Effect (`Int64` minimum is `-Infinity`).
 pub fn Duration::nanos(n : Int64) -> Duration {
-  Finite(if n <= 0L { 0L } else { n })
+  Finite(n)
 }
 
 ///|
-/// Construct a `Duration` from nanoseconds (clamping negative values to `zero`).
-/// Alias for `Duration::nanos`.
+/// Construct a `Duration` from nanoseconds. Alias for `Duration::nanos`.
 pub fn Duration::from_nanos(n : Int64) -> Duration {
   Duration::nanos(n)
 }
 
 ///|
-/// Construct a `Duration` from microseconds (clamping negatives to `zero`, saturating overflow to `Infinity`).
+/// Construct a `Duration` from microseconds (negative values stay negative as in Effect; overflow saturates to `Infinity` / `-Infinity`).
 pub fn Duration::micros(n : Int64) -> Duration {
   saturating_mul_nanos(n, duration_nanos_per_micro)
 }
 
 ///|
-/// Construct a `Duration` from milliseconds (clamping negatives to `zero`, saturating overflow to `Infinity`).
+/// Construct a `Duration` from milliseconds (negative values stay negative as in Effect; overflow saturates to `Infinity` / `-Infinity`).
 pub fn Duration::millis(n : Int64) -> Duration {
   saturating_mul_nanos(n, duration_nanos_per_milli)
 }
 
 ///|
-/// Construct a `Duration` from seconds (clamping negatives to `zero`, saturating overflow to `Infinity`).
+/// Construct a `Duration` from seconds (negative values stay negative as in Effect; overflow saturates to `Infinity` / `-Infinity`).
 pub fn Duration::seconds(n : Int64) -> Duration {
   saturating_mul_nanos(n, duration_nanos_per_second)
 }
 
 ///|
-/// Construct a `Duration` from minutes (clamping negatives to `zero`, saturating overflow to `Infinity`).
+/// Construct a `Duration` from minutes (negative values stay negative as in Effect; overflow saturates to `Infinity` / `-Infinity`).
 pub fn Duration::minutes(n : Int64) -> Duration {
   saturating_mul_nanos(n, duration_nanos_per_minute)
 }
 
 ///|
-/// Construct a `Duration` from hours (clamping negatives to `zero`, saturating overflow to `Infinity`).
+/// Construct a `Duration` from hours (negative values stay negative as in Effect; overflow saturates to `Infinity` / `-Infinity`).
 pub fn Duration::hours(n : Int64) -> Duration {
   saturating_mul_nanos(n, duration_nanos_per_hour)
 }
 
 ///|
-/// Construct a `Duration` from days (clamping negatives to `zero`, saturating overflow to `Infinity`).
+/// Construct a `Duration` from days (negative values stay negative as in Effect; overflow saturates to `Infinity` / `-Infinity`).
 pub fn Duration::days(n : Int64) -> Duration {
   saturating_mul_nanos(n, duration_nanos_per_day)
 }
@@ -959,7 +963,7 @@ pub impl ToDuration for Double with fn to_duration(self) {
 let duration_nanos_per_week : Int64 = 604_800_000_000_000L
 
 ///|
-/// Construct a `Duration` from weeks (clamping negatives to `zero`, saturating overflow to `Infinity`).
+/// Construct a `Duration` from weeks (negative values stay negative as in Effect; overflow saturates to `Infinity` / `-Infinity`).
 pub fn Duration::weeks(n : Int64) -> Duration {
   saturating_mul_nanos(n, duration_nanos_per_week)
 }

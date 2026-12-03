@@ -285,6 +285,82 @@ export const suite = {
       if (r() < 0.4) ops.push(structural())
       await add(`random/${i}`, { src: arr(xs, int(1, 4)), ops })
     }
+
+    // Stream.withExecutionPlan: step selection (attempts / while / recurs
+    // schedules), a rerun per attempt, the step layer built and released per
+    // attempt, preventFallbackOnPartialStream and the attempt events.
+    const EP = await load("ExecutionPlan")
+    const Layer = await load("Layer")
+    const Context = await load("Context")
+    class EpSvc extends Context.Service()("oracle/EpSvc") {}
+    const runEp = async (spec) => {
+      let n = 0
+      const log = []
+      const events = []
+      const layerOf = (st, i) => st.layerFail !== undefined
+        ? Layer.effectDiscard(Effect.fail(st.layerFail))
+        : Layer.effect(EpSvc, Effect.acquireRelease(
+          Effect.sync(() => { log.push("acquire" + i); return "s" + i }),
+          () => Effect.sync(() => { log.push("release" + i) })
+        ))
+      const plan = EP.make(...spec.steps.map((st, i) => ({
+        provide: layerOf(st, i),
+        attempts: st.attempts,
+        schedule: st.recurs === undefined ? undefined : Schedule.recurs(st.recurs),
+        while: st.while === undefined ? undefined : (e) => st.while.includes(e)
+      })))
+      const body = S.unwrap(Effect.gen(function*() {
+        const meta = yield* EP.CurrentMetadata
+        const svc = yield* EpSvc
+        const r = spec.script[Math.min(n, spec.script.length - 1)]
+        n++
+        log.push("use" + meta.stepIndex + ":" + meta.attempt + ":" + svc)
+        let s = S.fromIterable(r.xs ?? [])
+        if (r.e !== undefined) s = S.concat(s, S.fail(r.e))
+        if (r.die) s = S.concat(s, S.die("defect"))
+        return s
+      }))
+      const values = []
+      const exit = await Effect.runPromise(Effect.exit(S.runForEach(
+        S.withExecutionPlan(body, plan, {
+          preventFallbackOnPartialStream: spec.prevent,
+          onEvent: (ev) => Effect.sync(() => events.push([ev._tag, ev.stepIndex, ev.attempt, ev.stepAttempt]))
+        }),
+        (x) => Effect.sync(() => { values.push(x) })
+      )))
+      let result
+      if (Exit.isSuccess(exit)) result = { ok: true }
+      else {
+        const err = Cause.findErrorOption(exit.cause)
+        result = err._tag === "Some" ? { err: err.value } : Cause.hasDies(exit.cause) ? { die: true } : { interrupted: true }
+      }
+      return { values, log, events, result }
+    }
+    const addEp = async (id, spec) => out.push({ id: "ep/" + id, op: "executionPlan", in: spec, out: await runEp(spec) })
+    const ok = (...xs) => ({ xs })
+    const bad = (e, ...xs) => ({ xs, e })
+    await addEp("first-succeeds", { steps: [{}, {}], script: [ok(1, 2, 3)] })
+    await addEp("fallback", { steps: [{}, {}], script: [bad("a"), ok(7, 8)] })
+    await addEp("fallback-partial", { steps: [{}, {}], script: [bad("a", 1, 2), ok(7, 8)] })
+    await addEp("prevent-partial", { steps: [{}, {}], prevent: true, script: [bad("a", 1, 2), ok(7, 8)] })
+    await addEp("prevent-empty-falls-back", { steps: [{}, {}], prevent: true, script: [bad("a"), ok(7, 8)] })
+    await addEp("prevent-partial-retries-in-step", { steps: [{ attempts: 3 }, {}], prevent: true, script: [bad("a", 1), bad("b", 2), ok(3)] })
+    await addEp("prevent-partial-exhausted", { steps: [{ attempts: 2 }, {}], prevent: true, script: [bad("a", 1), bad("b", 2), ok(3)] })
+    await addEp("attempts-rerun", { steps: [{ attempts: 3 }], script: [bad("a", 1), bad("a", 1, 2), ok(1, 2, 3)] })
+    await addEp("attempts-exhausted", { steps: [{ attempts: 2 }, { attempts: 2 }], script: [bad("a"), bad("b"), bad("c"), bad("d"), ok(1)] })
+    await addEp("while-gates-next", { steps: [{}, { while: ["a"] }], script: [bad("b"), ok(1)] })
+    await addEp("while-admits-next", { steps: [{}, { while: ["a"] }], script: [bad("a"), ok(1)] })
+    await addEp("while-skips-to-third", { steps: [{}, { while: ["a"], attempts: 3 }, {}], script: [bad("b"), ok(5)] })
+    await addEp("while-stops-retrying", { steps: [{ attempts: 5, while: ["a"] }, {}], script: [bad("a"), bad("a"), bad("b"), ok(9)] })
+    await addEp("while-without-attempts-later", { steps: [{}, { while: ["a"] }], script: [bad("a"), bad("a"), bad("a"), bad("b"), ok(1)] })
+    await addEp("recurs-first", { steps: [{ recurs: 2 }, {}], script: [bad("a"), bad("a"), bad("a"), ok(4)] })
+    await addEp("recurs-later", { steps: [{}, { recurs: 2 }], script: [bad("a"), bad("b"), bad("c"), ok(4)] })
+    await addEp("recurs-zero-later", { steps: [{}, { recurs: 0 }, {}], script: [bad("a"), ok(1)] })
+    await addEp("die-stops", { steps: [{ attempts: 3 }, {}], script: [bad("a"), { xs: [1], die: true }, ok(2)] })
+    await addEp("layer-fails", { steps: [{ layerFail: "L" }, {}], script: [ok(1)] })
+    await addEp("layer-fails-attempts", { steps: [{ layerFail: "L", attempts: 3 }, {}], script: [ok(1)] })
+    await addEp("layer-fails-gate", { steps: [{}, { layerFail: "L" }, { while: ["L"] }], script: [bad("a"), ok(1)] })
+    await addEp("all-fail", { steps: [{}, { attempts: 2 }, {}], script: [bad("a", 1), bad("b"), bad("c", 2), bad("d")] })
     return out
   }
 }

@@ -186,14 +186,14 @@ pub async fn[A, E] SubscriptionRef::update_and_get_async(
 }
 
 ///|
-/// Serialized async conditional read-modify-write. Holds the internal mutex across `f`:
-/// when `f(cur)` yields `Success(Some((ret, next_val)))`, commits and broadcasts `next_val`
-/// and returns `Success(ret)`; when `f(cur)` yields `Success(None)`, leaves state unchanged
-/// without broadcasting and returns `Success(default)`.
+/// Serialized async conditional read-modify-write (Effect
+/// `SubscriptionRef.modifySomeEffect`). Holds the internal mutex across `f`:
+/// when `f(cur)` yields `Success((ret, Some(next_val)))`, commits and broadcasts
+/// `next_val`; `Success((ret, None))` leaves the state unchanged without
+/// broadcasting. Either way `Success(ret)` is returned.
 pub async fn[A, B, E] SubscriptionRef::modify_some_async(
   self : SubscriptionRef[A],
-  default : B,
-  f : async (A) -> @Concurrent.Outcome[(B, A)?, E],
+  f : async (A) -> @Concurrent.Outcome[(B, A?), E],
 ) -> @Concurrent.Outcome[B, E] noraise {
   let acquired = @async.handle_cancellation(() => self.mutex.acquire()) catch {
     _ => None
@@ -214,12 +214,12 @@ pub async fn[A, B, E] SubscriptionRef::modify_some_async(
           }),
         )
     }) {
-    Some(Success(Some((ret, next_val)))) => {
+    Some(Success((ret, Some(next_val)))) => {
       self.value = next_val
       ignore(self.pubsub.try_publish(next_val))
       @Concurrent.Outcome::Success(ret)
     }
-    Some(Success(None)) => @Concurrent.Outcome::Success(default)
+    Some(Success((ret, None))) => @Concurrent.Outcome::Success(ret)
     Some(Failure(e)) => @Concurrent.Outcome::Failure(e)
     Some(FailureWithCleanup(e, fs)) =>
       @Concurrent.Outcome::FailureWithCleanup(e, fs)

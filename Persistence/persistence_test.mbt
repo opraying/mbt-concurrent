@@ -10,15 +10,12 @@ async test "KeyValueStore memory, utf8, modify, prefix_view, and custom backend"
   assert_eq(kv.get("a"), @Concurrent.Outcome::Success(Some("hello 🌍")))
   assert_eq(kv.size(), @Concurrent.Outcome::Success(1))
 
-  // Raw bytes + invalid UTF-8 triggers CodecError
+  // Like Effect's layerMemory, a value written as bytes reads back as Base64
   assert_eq(
     kv.set_bytes("bad_utf8", b"\xff\xfe"),
     @Concurrent.Outcome::Success(()),
   )
-  match kv.get("bad_utf8") {
-    Failure(@Persistence.StoreError::CodecError(_)) => ()
-    other => fail("expected CodecError, got \{other}")
-  }
+  assert_eq(kv.get("bad_utf8"), @Concurrent.Outcome::Success(Some("//4=")))
   assert_eq(kv.remove("bad_utf8"), @Concurrent.Outcome::Success(true))
   assert_eq(kv.remove("bad_utf8"), @Concurrent.Outcome::Success(false))
 

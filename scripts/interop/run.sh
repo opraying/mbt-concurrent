@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Cross-runtime interop tests against Effect 4.2 running in Node:
 #   - Rpc: our RpcClient <-> Effect RpcServer and Effect RpcClient <-> our
-#     RpcServer, over HTTP and WebSocket, with json, ndjson, jsonRpc and
-#     ndJsonRpc (Rpc/rpc_interop_live_test.mbt).
+#     RpcServer, over HTTP and WebSocket, with json, ndjson, jsonRpc, ndJsonRpc
+#     and schemaBinary (RpcSerialization.layerSchemaBinary, byte-compatible
+#     frames and holes) (Rpc/rpc_interop_live_test.mbt).
 #   - Otlp: our OTLP/JSON trace, metric and log export bodies against Effect's
 #     OtlpTracer/OtlpMetrics/OtlpLogger for the same fixed inputs
 #     (Otlp/otlp_interop_live_test.mbt).

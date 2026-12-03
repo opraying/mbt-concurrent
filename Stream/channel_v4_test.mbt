@@ -936,55 +936,105 @@ async test "Stream v4: transform_pull_bracket, from_iterator_succeed, with_execu
   assert_true(forked_closed.val)
 
   let plan_events : Array[String] = []
-  let plan : @Resilience.ExecutionPlan[@Stream.Stream[Int32, String], String] = @Resilience.ExecutionPlan::new(
+  let svc : @Layer.ServiceTag[String] = @Layer.ServiceTag::make("ep-source")
+  let plan : @Resilience.ExecutionPlan[Unit, String] = @Resilience.ExecutionPlan::new(
     [
-      @Resilience.PlanStep::new(name="bad-fallback", action=() => {
-        @Concurrent.Outcome::Failure("fallback-1-down")
-      }),
-      @Resilience.PlanStep::new(name="good-fallback", action=() => {
-        @Concurrent.Outcome::Success(@Stream.Stream::from_view([7, 8, 9][:]))
-      }),
+      @Resilience.PlanStep::provider(
+        name="bad",
+        layer=@Layer.Layer::succeed(svc, "bad"),
+      ),
+      @Resilience.PlanStep::provider(
+        name="good",
+        layer=@Layer.Layer::succeed(svc, "good"),
+      ),
     ][:],
   )
-  let primary : @Stream.Stream[Int32, String] = @Stream.Stream::fail(
-    "primary-down",
-  )
-  let res = primary
-    .with_execution_plan(plan, on_event=ev => {
-      match ev {
-        AttemptStart(step~, ..) => plan_events.push("start:\{step}")
-        AttemptSuccess(step~, ..) => plan_events.push("ok:\{step}")
-        AttemptFailure(step~, ..) => plan_events.push("fail:\{step}")
+  let res = @Stream.Stream::from_execution_plan(
+    plan,
+    (ctx, _meta) => {
+      match ctx.get(svc) {
+        Some("good") => @Stream.Stream::from_view([7, 8, 9][:])
+        _ => @Stream.Stream::fail("down")
       }
-    })
-    .run_collect()
+    },
+    on_event=ev => {
+      match ev {
+        Start(meta~) => plan_events.push("start:\{meta.step_name}")
+        Success(meta~, ..) => plan_events.push("ok:\{meta.step_name}")
+        Failure(meta~, ..) => plan_events.push("fail:\{meta.step_name}")
+      }
+    },
+  ).run_collect()
   assert_eq(res, @Concurrent.Outcome::Success([7, 8, 9]))
-  assert_eq(plan_events, [
-    "start:bad-fallback", "fail:bad-fallback", "start:good-fallback", "ok:good-fallback",
-  ])
+  assert_eq(plan_events, ["start:bad", "fail:bad", "start:good", "ok:good"])
 
+  // A partial stream does not fall back with prevent_fallback_on_partial_stream.
+  let two_steps : @Resilience.ExecutionPlan[Unit, String] = @Resilience.ExecutionPlan::new(
+    [
+      @Resilience.PlanStep::provider(name="a"),
+      @Resilience.PlanStep::provider(name="b"),
+    ][:],
+  )
   let partial : @Stream.Stream[Int32, String] = @Stream.Stream::succeed(1).concat(
     @Stream.Stream::fail("mid-fail"),
   )
   let no_fb = partial
-    .with_execution_plan(plan, prevent_fallback_on_partial_stream=true)
+    .with_execution_plan(two_steps, prevent_fallback_on_partial_stream=true)
     .run_collect()
   assert_eq(no_fb, @Concurrent.Outcome::Failure("mid-fail"))
+  // Without it the second step reruns the stream from the start.
+  let fb : @Stream.Stream[Int32, String] = @Stream.Stream::from_execution_plan(
+    two_steps,
+    (_ctx, meta) => {
+      if meta.step_index == 0 {
+        partial
+      } else {
+        @Stream.Stream::from_view([1, 2][:])
+      }
+    },
+  )
+  assert_eq(fb.run_collect(), @Concurrent.Outcome::Success([1, 1, 2]))
 
+  // Retries rerun the stream and rebuild the step's layer for every attempt.
   let step1_tries : Ref[Int32] = { val: 0, }
-  let stream_plan = @Stream.Stream::from_execution_plan(
+  let builds : Ref[Int32] = { val: 0, }
+  let releases : Ref[Int32] = { val: 0, }
+  let counted : @Layer.Layer[String] = @Layer.Layer::scoped(
+    svc,
+    _ => {
+      builds.val = builds.val + 1
+      @Concurrent.Outcome::Success("svc\{builds.val}")
+    },
+    (_, _) => {
+      releases.val = releases.val + 1
+      Ok(())
+    },
+  )
+  let retry_plan : @Resilience.ExecutionPlan[Unit, String] = @Resilience.ExecutionPlan::new(
     [
-      @Resilience.PlanStep::new(name="step1", max_attempts=2, action=() => {
-        step1_tries.val = step1_tries.val + 1
-        @Concurrent.Outcome::Success(@Stream.Stream::fail("pull-err"))
-      }),
-      @Resilience.PlanStep::new(name="step2", action=() => {
-        @Concurrent.Outcome::Success(@Stream.Stream::from_view([100, 200][:]))
-      }),
+      @Resilience.PlanStep::provider(
+        name="step1",
+        layer=counted,
+        max_attempts=2,
+      ),
+      @Resilience.PlanStep::provider(name="step2"),
     ][:],
   )
+  let seen : Array[String] = []
+  let stream_plan = @Stream.Stream::from_execution_plan(retry_plan, (ctx, meta) => {
+    if meta.step_index == 0 {
+      step1_tries.val = step1_tries.val + 1
+      seen.push(ctx.get(svc).unwrap_or("?"))
+      @Stream.Stream::fail("pull-err")
+    } else {
+      @Stream.Stream::from_view([100, 200][:])
+    }
+  })
   assert_eq(stream_plan.run_collect(), @Concurrent.Outcome::Success([100, 200]))
   assert_eq(step1_tries.val, 2)
+  assert_eq(seen, ["svc1", "svc2"])
+  assert_eq(builds.val, 2)
+  assert_eq(releases.val, 2)
 }
 
 ///|

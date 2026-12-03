@@ -32,32 +32,27 @@ async test "Canonical aliases, ::make constructors, and SubscriptionRef extras" 
   assert_eq(sref.get(), 30)
 
   // modify_some_async returning None: NO state change and NO broadcast!
-  let no_change : @Concurrent.Outcome[String, String] = sref.modify_some_async(
-    "unchanged",
-    cur => {
-      if cur > 100 {
-        @Concurrent.Outcome::Success(Some(("big", cur + 1)))
-      } else {
-        @Concurrent.Outcome::Success(None)
-      }
-    },
-  )
+  let no_change : @Concurrent.Outcome[String, String] = sref.modify_some_async(cur => {
+    if cur > 100 {
+      @Concurrent.Outcome::Success(("big", Some(cur + 1)))
+    } else {
+      @Concurrent.Outcome::Success(("unchanged", None))
+    }
+  })
   assert_eq(no_change, @Concurrent.Outcome::Success("unchanged"))
   assert_eq(sref.get(), 30)
 
   // modify_some_async returning Some((b, next)): updates state AND broadcasts next!
-  let changed : @Concurrent.Outcome[String, String] = sref.modify_some_async(
-    "unchanged",
-    cur => @Concurrent.Outcome::Success(Some(("was-\{cur}", cur + 7))),
-  )
+  let changed : @Concurrent.Outcome[String, String] = sref.modify_some_async(cur => {
+    @Concurrent.Outcome::Success(("was-\{cur}", Some(cur + 7)))
+  })
   assert_eq(changed, @Concurrent.Outcome::Success("was-30"))
   assert_eq(sref.get(), 37)
 
   // modify_some_async returning Failure: NO state change and NO broadcast!
-  let failed : @Concurrent.Outcome[String, String] = sref.modify_some_async(
-    "unchanged",
-    _cur => @Concurrent.Outcome::Failure("boom"),
-  )
+  let failed : @Concurrent.Outcome[String, String] = sref.modify_some_async(_cur => {
+    @Concurrent.Outcome::Failure("boom")
+  })
   assert_eq(failed, @Concurrent.Outcome::Failure("boom"))
   assert_eq(sref.get(), 37)
 
@@ -254,9 +249,9 @@ async test "Cache::make_with positive & negative TTL caching, get_option, keys/v
 
   // 1. Positive caching (long TTL = 1000ms)
   assert_eq(cache.get("ok"), @Concurrent.Outcome::Success(100))
-  assert_eq(cache.get_option("ok"), Some(100))
+  assert_eq(cache.get_success("ok"), Some(100))
   clock.advance_ms(500L)
-  assert_eq(cache.get_option("ok"), Some(100))
+  assert_eq(cache.get_success("ok"), Some(100))
   assert_eq(calls.get("ok"), Some(1))
 
   // 2. Negative caching (short TTL = 50ms)
@@ -264,7 +259,7 @@ async test "Cache::make_with positive & negative TTL caching, get_option, keys/v
   assert_eq(calls.get("flaky"), Some(1))
   assert_true(cache.contains("flaky"))
   // get_option returns None for negatively cached failures
-  assert_eq(cache.get_option("flaky"), None)
+  assert_eq(cache.get_success("flaky"), None)
   // Within 50ms, get("flaky") serves the negatively cached failure WITHOUT invoking lookup again!
   clock.advance_ms(30L)
   assert_eq(cache.get("flaky"), @Concurrent.Outcome::Failure("temp-err-1"))
@@ -274,12 +269,12 @@ async test "Cache::make_with positive & negative TTL caching, get_option, keys/v
   clock.advance_ms(25L)
   assert_eq(cache.get("flaky"), @Concurrent.Outcome::Success(200))
   assert_eq(calls.get("flaky"), Some(2))
-  assert_eq(cache.get_option("flaky"), Some(200))
+  assert_eq(cache.get_success("flaky"), Some(200))
 
   // 3. Duration::zero() => do NOT cache!
   assert_eq(cache.get("nocache"), @Concurrent.Outcome::Success(100))
   assert_false(cache.contains("nocache"))
-  assert_eq(cache.get_option("nocache"), None)
+  assert_eq(cache.get_success("nocache"), None)
   assert_eq(cache.get("nocache"), @Concurrent.Outcome::Success(200))
   assert_eq(calls.get("nocache"), Some(2))
 
@@ -294,7 +289,7 @@ async test "Cache::make_with positive & negative TTL caching, get_option, keys/v
   assert_eq(cache.keys(), ["flaky"])
   assert_eq(cache.values(), [200])
   assert_eq(cache.entries(), [("flaky", 200)])
-  assert_eq(cache.get_option("ok"), None)
+  assert_eq(cache.get_success("ok"), None)
 }
 
 ///|
@@ -327,7 +322,7 @@ async test "ScopedCache finalizers on LRU eviction, TTL expiration, refresh, inv
   assert_eq(finalized, [])
 
   // Touch "a" via get_option so "b" is LRU, then load "c" (#3) -> "b#2" evicted & finalized!
-  assert_eq(sc.get_option("a"), Some("a#1"))
+  assert_eq(sc.get_success("a"), Some("a#1"))
   assert_eq(sc.get("c"), @Concurrent.Outcome::Success("c#3"))
   assert_false(sc.contains("b"))
   assert_true(sc.contains("a"))
@@ -337,7 +332,7 @@ async test "ScopedCache finalizers on LRU eviction, TTL expiration, refresh, inv
 
   // 2. Refresh "a": acquires "a#4" in fresh scope, swaps in, and finalizes "a#1"!
   assert_eq(sc.refresh("a"), @Concurrent.Outcome::Success("a#4"))
-  assert_eq(sc.get_option("a"), Some("a#4"))
+  assert_eq(sc.get_success("a"), Some("a#4"))
   assert_eq(finalized, ["b#2", "a#1"])
 
   // 3. TTL expiration: advance 150ms -> get("a") finalizes expired "a#4" and loads "a#5"!
@@ -774,13 +769,13 @@ async test "AsyncPool::make_duration and Cache::invalidate_when" {
   cache.set("session:1", 10)
   cache.set("session:2", 20)
   assert_eq(cache.size(), 4)
-  assert_eq(cache.invalidate_when(k => k.has_prefix("session:")), 2)
+  assert_eq(cache.invalidate_keys_when(k => k.has_prefix("session:")), 2)
   assert_eq(cache.size(), 2)
   assert_false(cache.contains("session:1"))
   assert_false(cache.contains("session:2"))
   assert_true(cache.contains("user:1"))
   assert_true(cache.contains("user:2"))
-  assert_eq(cache.invalidate_when(k => k.has_prefix("missing:")), 0)
+  assert_eq(cache.invalidate_keys_when(k => k.has_prefix("missing:")), 0)
 }
 
 ///|
@@ -824,7 +819,7 @@ async test "ScopedCache::make_with dynamic TTL, zero-TTL immediate close, keys, 
   // 1. Zero-TTL closes child scope IMMEDIATELY and does NOT cache!
   assert_eq(sc.get("ephemeral"), @Concurrent.Outcome::Success("ephemeral#1"))
   assert_false(sc.contains("ephemeral"))
-  assert_eq(sc.get_option("ephemeral"), None)
+  assert_eq(sc.get_success("ephemeral"), None)
   assert_eq(finalized, ["ephemeral#1"])
 
   // 2. Per-key dynamic positive TTLs + keys()
@@ -838,7 +833,7 @@ async test "ScopedCache::make_with dynamic TTL, zero-TTL immediate close, keys, 
   assert_eq(sc.get("flaky"), @Concurrent.Outcome::Failure("err-5"))
   assert_eq(finalized, ["ephemeral#1", "flaky#5"])
   assert_true(sc.contains("flaky"))
-  assert_eq(sc.get_option("flaky"), None)
+  assert_eq(sc.get_success("flaky"), None)
   clock.advance_ms(20L)
   // Still negatively cached (no new lookup!)
   assert_eq(sc.get("flaky"), @Concurrent.Outcome::Failure("err-5"))
@@ -847,14 +842,14 @@ async test "ScopedCache::make_with dynamic TTL, zero-TTL immediate close, keys, 
   fail_flaky.set(false)
   clock.advance_ms(25L)
   assert_eq(sc.get("flaky"), @Concurrent.Outcome::Success("flaky#6"))
-  assert_eq(sc.get_option("flaky"), Some("flaky#6"))
+  assert_eq(sc.get_success("flaky"), Some("flaky#6"))
 
   // 4. Advance past short:a's 50ms TTL (total elapsed = 65ms): keys() excludes expired "short:a"
   clock.advance_ms(20L)
   assert_eq(sc.keys(), ["flaky", "long:c", "long:b"])
 
   // 5. invalidate_when removes matching entries and closes their scopes under protect_from_cancel!
-  assert_eq(sc.invalidate_when(k => k.has_prefix("long:")), 2)
+  assert_eq(sc.invalidate_keys_when(k => k.has_prefix("long:")), 2)
   assert_false(sc.contains("long:b"))
   assert_false(sc.contains("long:c"))
   assert_true(sc.contains("flaky"))

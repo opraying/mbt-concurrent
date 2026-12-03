@@ -120,15 +120,15 @@ async test "ScopedCache: set seeds, overwrites, and closes replaced/evicted scop
   assert_eq(cache.get("a"), @Concurrent.Outcome::Success(100))
   assert_eq(closed, [])
   cache.set("a", 200)
-  assert_eq(cache.get_option("a"), Some(200))
+  assert_eq(cache.get_success("a"), Some(200))
   assert_eq(closed, ["a"])
 
   // Populate "b" via lookup, then seed "c" -> LRU capacity 2 evicts "a", then "d" evicts "b" (closing "b")
   assert_eq(cache.get("b"), @Concurrent.Outcome::Success(100))
   cache.set("c", 300)
   cache.set("d", 400)
-  assert_eq(cache.get_option("c"), Some(300))
-  assert_eq(cache.get_option("d"), Some(400))
+  assert_eq(cache.get_success("c"), Some(300))
+  assert_eq(cache.get_success("d"), Some(400))
   assert_eq(closed, ["a", "b"])
   ignore(cache.close())
 }

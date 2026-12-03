@@ -34,34 +34,6 @@ pub fn[K, V, E] Persistable::make(
 }
 
 ///|
-fn encode_cancel_reason_json(reason : @Concurrent.CancelReason) -> @json.Json {
-  let obj : Map[String, @json.Json] = Map([])
-  match reason {
-    UserRequested(msg) => {
-      obj["_tag"] = @json.Json::string("UserRequested")
-      obj["message"] = @json.Json::string(msg)
-    }
-    SiblingFailed(msg) => {
-      obj["_tag"] = @json.Json::string("SiblingFailed")
-      obj["message"] = @json.Json::string(msg)
-    }
-    TimedOut(ms) => {
-      obj["_tag"] = @json.Json::string("TimedOut")
-      obj["duration_ms"] = @json.Json::string(ms.to_string())
-    }
-    Superseded(msg) => {
-      obj["_tag"] = @json.Json::string("Superseded")
-      obj["message"] = @json.Json::string(msg)
-    }
-    Shutdown(msg) => {
-      obj["_tag"] = @json.Json::string("Shutdown")
-      obj["message"] = @json.Json::string(msg)
-    }
-  }
-  @json.Json::object(obj)
-}
-
-///|
 fn decode_cancel_reason_json(
   j : @json.Json,
 ) -> @Concurrent.CancelReason raise @Schema.SchemaError {
@@ -125,59 +97,52 @@ fn decode_cancel_reason_json(
 }
 
 ///|
-fn[E] encode_reason_json(
-  reason : @Concurrent.Reason[E],
-  failure : @Schema.Schema[E],
-) -> @json.Json raise @Schema.SchemaError {
-  let obj : Map[String, @json.Json] = Map([])
-  match reason {
-    Fail(e) => {
-      obj["_tag"] = @json.Json::string("Fail")
-      obj["error"] = failure.encode(e)
-    }
-    Die(defect) => {
-      obj["_tag"] = @json.Json::string("Die")
-      let dobj : Map[String, @json.Json] = Map([])
-      dobj["message"] = @json.Json::string(defect.message)
-      dobj["location"] = @json.Json::string(defect.location)
-      obj["defect"] = @json.Json::object(dobj)
-    }
-    Interrupt(cancel_reason) => {
-      obj["_tag"] = @json.Json::string("Interrupt")
-      obj["reason"] = encode_cancel_reason_json(cancel_reason)
-    }
-    Cleanup(cf) => {
-      obj["_tag"] = @json.Json::string("Cleanup")
-      obj["resource"] = @json.Json::string(cf.resource)
-      obj["message"] = @json.Json::string(cf.message)
-      obj["timed_out"] = @json.Json::boolean(cf.timed_out)
-    }
-  }
-  @json.Json::object(obj)
-}
-
-///|
+/// Effect's `Schema.Cause` JSON: the flat array of reasons. `Fail` carries the
+/// encoded error; `Die` carries the defect (its message as a JSON string, or
+/// `{"message","location"}` when a location is set, as our `Defect` is a
+/// struct); `Interrupt` carries `"fiberId": null` (there are no fiber ids
+/// here); a `Cleanup` failure, which Effect has no reason for, is written as a
+/// `Die` whose defect is `{"name":"CleanupFailure",...}` and read back as one.
 fn[E] encode_cause_json(
   cause : @Concurrent.Cause[E],
   failure : @Schema.Schema[E],
 ) -> @json.Json raise @Schema.SchemaError {
-  let len = cause.reasons.length()
-  if len == 0 {
+  let out : Array[@json.Json] = []
+  for reason in cause.reasons {
     let obj : Map[String, @json.Json] = Map([])
-    obj["_tag"] = @json.Json::string("Empty")
-    return @json.Json::object(obj)
+    match reason {
+      Fail(e) => {
+        obj["_tag"] = @json.Json::string("Fail")
+        obj["error"] = failure.encode(e)
+      }
+      Die(d) => {
+        obj["_tag"] = @json.Json::string("Die")
+        obj["defect"] = if d.location.is_empty() {
+          @json.Json::string(d.message)
+        } else {
+          {
+            "message": @json.Json::string(d.message),
+            "location": @json.Json::string(d.location),
+          }
+        }
+      }
+      Interrupt(_) => {
+        obj["_tag"] = @json.Json::string("Interrupt")
+        obj["fiberId"] = @json.Json::null()
+      }
+      Cleanup(cf) => {
+        obj["_tag"] = @json.Json::string("Die")
+        obj["defect"] = {
+          "name": @json.Json::string("CleanupFailure"),
+          "resource": @json.Json::string(cf.resource),
+          "message": @json.Json::string(cf.message),
+          "timed_out": @json.Json::boolean(cf.timed_out),
+        }
+      }
+    }
+    out.push(@json.Json::object(obj))
   }
-  let mut acc = encode_reason_json(cause.reasons[len - 1], failure)
-  let mut idx = len - 2
-  while idx >= 0 {
-    let seq_obj : Map[String, @json.Json] = Map([])
-    seq_obj["_tag"] = @json.Json::string("Sequential")
-    seq_obj["left"] = encode_reason_json(cause.reasons[idx], failure)
-    seq_obj["right"] = acc
-    acc = @json.Json::object(seq_obj)
-    idx = idx - 1
-  }
-  acc
+  @json.Json::array(out)
 }
 
 ///|
@@ -186,6 +151,13 @@ fn[E] decode_cause_json(
   failure : @Schema.Schema[E],
 ) -> @Concurrent.Cause[E] raise @Schema.SchemaError {
   let obj = match j {
+    Array(reasons) => {
+      let mut cause = @Concurrent.Cause::empty()
+      for r in reasons {
+        cause = cause.combine(decode_cause_json(r, failure))
+      }
+      return cause
+    }
     Object(m) => m
     _ =>
       raise @Schema.SchemaError::SchemaError(
@@ -207,6 +179,13 @@ fn[E] decode_cause_json(
       }
     Some("Die") =>
       match obj.get("defect") {
+        Some(Object(dobj)) if persistable_json_string(dobj, "name") ==
+          Some("CleanupFailure") =>
+          @Concurrent.Cause::cleanup({
+            resource: persistable_json_string(dobj, "resource").unwrap_or(""),
+            message: persistable_json_string(dobj, "message").unwrap_or(""),
+            timed_out: dobj.get("timed_out") is Some(True),
+          })
         Some(Object(dobj)) => {
           let message = persistable_json_string(dobj, "message").unwrap_or("")
           let location = persistable_json_string(dobj, "location").unwrap_or("")
@@ -227,12 +206,7 @@ fn[E] decode_cause_json(
         Some(r_json) =>
           @Concurrent.Cause::interrupt(decode_cancel_reason_json(r_json))
         None =>
-          raise @Schema.SchemaError::SchemaError(
-            @Schema.Issue::Pointer(
-              path=[@Schema.PathSegment::Key("reason")],
-              issue=@Schema.Issue::MissingKey,
-            ),
-          )
+          @Concurrent.Cause::interrupt(UserRequested("interrupted (persisted)"))
       }
     Some("Cleanup") => {
       let resource = persistable_json_string(obj, "resource").unwrap_or("")
@@ -667,7 +641,7 @@ pub fn[K, V, E] ResultPersistence::make_store(
     _key,
   ) => @Concurrent.Duration::Infinity,
 ) -> ResultPersistenceStore[K, V, E] {
-  let scoped = self.store.prefix_view(normalize_key_prefix(store_id))
+  let scoped = self.store.prefix_view(persistence_store_namespace(store_id))
   { store: scoped, persistable, time_to_live, clock: self.clock, }
 }
 
@@ -682,31 +656,55 @@ fn[K, V, E] ResultPersistenceStore::now_ms(
 }
 
 ///|
-fn encode_persisted_result_envelope(
-  expires_at_ms : Int64,
-  payload : String,
-) -> String {
-  "\{expires_at_ms}|\{payload}"
+/// Effect's `storeNamespace`: the store id with `%` and `:` percent-encoded,
+/// followed by `:`, so distinct store / key pairs never collide.
+fn persistence_store_namespace(store_id : String) -> String {
+  let sb = StringBuilder()
+  for c in store_id {
+    match c {
+      '%' => sb.write_string("%25")
+      ':' => sb.write_string("%3A")
+      _ => sb.write_char(c)
+    }
+  }
+  sb.write_char(':')
+  sb.to_string()
 }
 
 ///|
-fn decode_persisted_result_envelope(raw : String) -> (Int64, String)? {
-  let len = raw.length()
-  let mut sep = -1
-  let mut i = 0
-  while i < len {
-    if raw.code_unit_at(i) == '|' {
-      sep = i
-      break
+/// The stored form of Effect's `layerBackingKvs`: `JSON.stringify([encodedExit,
+/// expiresAtMillis | null])`.
+fn encode_persisted_result_envelope(
+  expires_at_ms : Int64?,
+  payload : String,
+) -> String {
+  let expires = match expires_at_ms {
+    Some(ms) => ms.to_string()
+    None => "null"
+  }
+  "[\{payload},\{expires}]"
+}
+
+///|
+/// Parse a stored `[encodedExit, expires]` pair (Effect `layerBackingKvs`). A value
+/// that is not a JSON array reads as absent, like Effect; `Err` means the text is
+/// not JSON at all.
+fn decode_persisted_result_envelope(
+  raw : String,
+) -> Result[(@json.Json, Int64?)?, String] {
+  let parsed = @json.parse(raw[:]) catch {
+    err => return Err(@debug.to_string(err))
+  }
+  match parsed {
+    Array(items) => {
+      let value = items.get(0).unwrap_or(@json.Json::null())
+      let expires = match items.get(1) {
+        Some(Number(n, ..)) => Some(n.to_int64())
+        _ => None
+      }
+      Ok(Some((value, expires)))
     }
-    i = i + 1
-  }
-  if sep <= 0 {
-    return None
-  }
-  match parse_int64_view(raw[0:sep]) {
-    Some(exp) => Some((exp, raw[sep + 1:len].to_owned()))
-    None => None
+    _ => Ok(None)
   }
 }
 
@@ -727,15 +725,16 @@ pub async fn[K, V, E] ResultPersistenceStore::get(
     Success(None) => @Concurrent.Outcome::Success(None)
     Success(Some(raw)) =>
       match decode_persisted_result_envelope(raw) {
-        None =>
+        Err(msg) =>
           @Concurrent.Outcome::Failure(
             StoreError::CodecError(
-              "corrupt ResultPersistenceStore envelope for key '\{pk}'",
+              "Failed to parse value for key \{pk} from backing store: \{msg}",
             ),
           )
-        Some((expires_at, payload)) => {
-          let now = self.now_ms()
-          if expires_at != INFINITE_DEADLINE_MS && now >= expires_at {
+        Ok(None) | Ok(Some((Null, _))) => @Concurrent.Outcome::Success(None)
+        Ok(Some((value, expires_at))) => {
+          let payload = value.stringify()
+          if expires_at is Some(exp) && exp <= self.now_ms() {
             ignore(
               @async.protect_from_cancel(() => self.store.remove(pk)) catch {
                 _ => @Concurrent.Outcome::Success(false)
@@ -796,13 +795,14 @@ pub async fn[K, V, E] ResultPersistenceStore::set(
     Some(d) => d
     None => (self.time_to_live)(exit, key)
   }
+  // Like Effect, a zero or negative TTL skips the write.
   let expires_at = match duration_to_ms_opt(effective_ttl) {
-    None => INFINITE_DEADLINE_MS
+    None => None
     Some(ms) =>
       if ms <= 0L {
         return @Concurrent.Outcome::Success(())
       } else {
-        self.now_ms() + ms
+        Some(self.now_ms() + ms)
       }
   }
   let serialized = match self.persistable.serialize_exit(exit) {

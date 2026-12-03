@@ -314,8 +314,19 @@ export const suite = {
         if (r === "die") return yield* Effect.die("defect")
         return yield* Effect.fail(r)
       })
-      const plan = EP.make(...spec.steps.map((st) => ({
-        provide: st.layerFail === undefined ? Context.empty() : Layer.effectDiscard(Effect.fail(st.layerFail)),
+      const log = []
+      const provideOf = (st, i) => {
+        if (st.layerFail !== undefined) return Layer.effectDiscard(Effect.fail(st.layerFail))
+        if (st.counted) {
+          return Layer.effectDiscard(Effect.acquireRelease(
+            Effect.sync(() => { log.push("acquire" + i) }),
+            () => Effect.sync(() => { log.push("release" + i) })
+          ))
+        }
+        return Context.empty()
+      }
+      const plan = EP.make(...spec.steps.map((st, i) => ({
+        provide: provideOf(st, i),
         attempts: st.attempts,
         schedule: epSchedule(st.schedule),
         while: st.while === undefined ? undefined : (e) => st.while.includes(e)
@@ -329,7 +340,7 @@ export const suite = {
         const err = Cause.findErrorOption(exit.cause)
         result = err._tag === "Some" ? { err: err.value } : Cause.hasDies(exit.cause) ? { die: true } : { interrupted: true }
       }
-      return { attempts, events, result }
+      return spec.steps.some((st) => st.counted) ? { attempts, events, result, log } : { attempts, events, result }
     }
     const addEp = async (id, spec, tags = []) => out.push({ id: "ep/" + id, op: "executionPlan", tags, in: spec, out: await runEp(spec) })
     await addEp("single-attempts", { steps: [{ attempts: 3 }], script: ["a", "a", "ok"] })
@@ -358,6 +369,9 @@ export const suite = {
     await addEp("attempts-one-later", { steps: [{ attempts: 1 }, { attempts: 1 }], script: ["a", "b"] })
     await addEp("die-stops-plan", { steps: [{ attempts: 3 }, {}], script: ["a", "die", "ok"] })
     await addEp("die-in-later-step", { steps: [{}, { attempts: 3 }, {}], script: ["a", "b", "die", "ok"] })
+    await addEp("layer-per-attempt", { steps: [{ counted: true, attempts: 3 }, { counted: true }], script: ["a", "b", "c", "ok"] })
+    await addEp("layer-per-attempt-schedule", { steps: [{ counted: true, schedule: { t: "spacedRecurs", ms: 100, n: 2 } }, { counted: true, attempts: 2 }], script: ["a", "a", "a", "b", "ok"] })
+    await addEp("layer-per-attempt-die", { steps: [{ counted: true, attempts: 3 }, { counted: true }], script: ["a", "die"] })
     await addEp("layer-fails", { steps: [{ layerFail: "L" }, {}], script: ["ok"] })
     await addEp("layer-fails-attempts", { steps: [{ layerFail: "L", attempts: 3 }, {}], script: ["ok"] })
     await addEp("layer-fails-gate", { steps: [{}, { layerFail: "L" }, { while: ["L"] }], script: ["a", "ok"] })

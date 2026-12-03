@@ -105,8 +105,8 @@ pub fn[K, V] TxHashMap::is_empty(Self[K, V], TxJournal) -> Bool
 pub fn[K, V] TxHashMap::is_non_empty(Self[K, V], TxJournal) -> Bool
 pub fn[K, V] TxHashMap::keys(Self[K, V], TxJournal) -> Array[K]
 pub fn[K : Eq + Hash, V, W] TxHashMap::map(Self[K, V], TxJournal, (V, K) -> W) -> Self[K, W]
-#alias(modify_at)
-pub fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V?) -> V?) -> V?
+pub fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V) -> V) -> V?
+pub fn[K : Eq + Hash, V] TxHashMap::modify_at(Self[K, V], TxJournal, K, (V?) -> V?) -> Unit
 #alias(empty)
 #alias(make)
 pub fn[K : Eq + Hash, V] TxHashMap::new() -> Self[K, V]
@@ -253,7 +253,7 @@ pub fn[A] TxQueue::len(Self[A], TxJournal) -> Int32
 #alias(make)
 pub fn[A] TxQueue::new(Int32) -> Self[A]
 pub fn[A] TxQueue::offer(Self[A], TxJournal, A) -> Bool
-pub fn[A] TxQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Bool
+pub fn[A] TxQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Array[A]
 pub fn[A] TxQueue::peek(Self[A], TxJournal) -> A?
 pub fn[A] TxQueue::poll(Self[A], TxJournal) -> A?
 pub fn[A] TxQueue::poll_exit(Self[A], TxJournal) -> @Concurrent.Exit[A, String]?

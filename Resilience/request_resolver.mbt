@@ -541,7 +541,6 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::as_cache(
       @State.Cache::new(
         capacity~,
         lookup=k => self.request(k).to_outcome(),
-        ttl_ms=0L,
         clock~,
       )
     Some(d) =>

@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/async",
   "moonbitlang/core/debug",
   "moonbitlang/core/deque",
+  "moonbitlang/core/encoding/base64",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
@@ -12,6 +13,7 @@ import {
   "opraying/concurrent/Crypto",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Schema",
+  "opraying/concurrent/State",
 }
 
 supported_targets = "native+wasm+js"

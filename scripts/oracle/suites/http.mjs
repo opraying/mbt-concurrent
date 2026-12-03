@@ -118,6 +118,28 @@ export const suite = {
         ok(C.makeCookie(name, value, options), (c) => C.serializeCookie(c)))
     }
 
+    // setCookie / setAllCookie replace by (name, domain, path) and move the
+    // new cookie to the end; get returns the cookie set last for a name.
+    const cookieSeqs = [
+      [["a", "1", {}], ["b", "2", {}], ["a", "3", {}]],
+      [["a", "1", { domain: "example.com" }], ["a", "2", { domain: ".Example.COM" }], ["a", "3", {}]],
+      [["a", "1", { path: "/" }], ["a", "2", {}], ["a", "3", { path: "/x" }], ["a", "4", { path: "/" }]],
+      [["s", "1", { domain: "a.com", path: "/p" }], ["t", "2", {}], ["s", "3", { domain: "b.com", path: "/p" }], ["s", "4", { domain: "A.com", path: "/p" }]],
+      [["a", "1", { domain: "x.org", path: "/" }], ["a", "2", {}], ["b", "x y", {}], ["a", "5", { domain: ".X.org", path: "/" }]]
+    ]
+    for (const seq of cookieSeqs) {
+      let cs = C.empty
+      for (const [name, value, o] of seq) cs = C.setCookie(cs, C.makeCookieUnsafe(name, value, o))
+      const names = [...new Set(seq.map((s) => s[0]))]
+      add("cookies.setSequence", JSON.stringify(seq), seq, {
+        setCookie: attempt(() => C.toSetCookieHeaders(cs)),
+        cookie: C.toCookieHeader(cs),
+        values: Object.entries(C.toRecord(cs)),
+        get: names.map((n) => { const c = C.get(cs, n); return c._tag === "Some" ? c.value.value : null }),
+        removed: C.toSetCookieHeaders(C.remove(cs, names[0]))
+      })
+    }
+
     // ---- Url
     const urls = [
       ["http://u:p@Example.COM:80/a/../b?x=1#h"], ["https://a.b/c/d"], ["/x?y=2", "https://a.b/c/d"], ["../z", "https://a.b/c/d/e"],

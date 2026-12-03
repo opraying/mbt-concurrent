@@ -11,6 +11,10 @@ import {
   "opraying/concurrent/Schedule",
 }
 
+import {
+  "moonbitlang/core/json",
+} for "test"
+
 supported_targets = "native+wasm+js"
 
 options(

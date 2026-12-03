@@ -4,10 +4,7 @@ test "Duration from_nanos, parse, format, and round-trip" {
     @Concurrent.Duration::from_nanos(1234L),
     @Concurrent.Duration::nanos(1234L),
   )
-  assert_eq(
-    @Concurrent.Duration::from_nanos(-10L),
-    @Concurrent.Duration::zero(),
-  )
+  assert_eq(@Concurrent.Duration::from_nanos(-10L).to_nanos(), Some(-10L))
 
   // Valid parses across all supported units and whitespace
   assert_eq(

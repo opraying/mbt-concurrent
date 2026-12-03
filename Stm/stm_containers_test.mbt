@@ -308,8 +308,10 @@ test "Stm TxHashMap and TxHashSet operations, rollback isolation, and conflict d
     m.set(tx, "c", 3)
     let u = m.update(tx, "a", v => v + 10)
     let u_miss = m.update(tx, "z", v => v + 1)
-    let mod_ins = m.modify(tx, "d", _ => Some(4))
-    let mod_del = m.modify(tx, "b", _ => None)
+    m.modify_at(tx, "d", _ => Some(4))
+    let mod_ins = m.get(tx, "d")
+    m.modify_at(tx, "b", _ => None)
+    let mod_del = m.get(tx, "b")
     let rem_ok = m.remove(tx, "c")
     let rem_miss = m.remove(tx, "c")
     (
@@ -935,7 +937,7 @@ test "Stm make aliases, TxQueue end/is_done/clear/take_n/poll, TxSemaphore, TxRe
   assert_eq(@Stm.run_tx(tx => q.poll(tx)), @Stm.TxStatus::Committed(None))
   assert_eq(
     @Stm.run_tx(tx => q.offer_all(tx, [1, 2][:])),
-    @Stm.TxStatus::Committed(true),
+    @Stm.TxStatus::Committed([]),
   )
   assert_eq(@Stm.run_tx(tx => q.take_n(tx, 3)), @Stm.TxStatus::Retry)
   assert_eq(@Stm.run_tx(tx => q.offer(tx, 3)), @Stm.TxStatus::Committed(true))
@@ -945,7 +947,7 @@ test "Stm make aliases, TxQueue end/is_done/clear/take_n/poll, TxSemaphore, TxRe
   )
   assert_eq(
     @Stm.run_tx(tx => q.offer_all(tx, [10, 20, 30][:])),
-    @Stm.TxStatus::Committed(true),
+    @Stm.TxStatus::Committed([]),
   )
   assert_eq(@Stm.run_tx(tx => q.poll(tx)), @Stm.TxStatus::Committed(Some(10)))
   assert_eq(@Stm.run_tx(tx => q.clear(tx)), @Stm.TxStatus::Committed([20, 30]))
@@ -954,7 +956,7 @@ test "Stm make aliases, TxQueue end/is_done/clear/take_n/poll, TxSemaphore, TxRe
   // Graceful end allows draining buffered items before is_done becomes true
   assert_eq(
     @Stm.run_tx(tx => q.offer_all(tx, [100, 200, 300][:])),
-    @Stm.TxStatus::Committed(true),
+    @Stm.TxStatus::Committed([]),
   )
   assert_eq(@Stm.run_tx(tx => q.end(tx)), @Stm.TxStatus::Committed(true))
   assert_eq(@Stm.run_tx(tx => q.end(tx)), @Stm.TxStatus::Committed(false))
@@ -972,7 +974,7 @@ test "Stm make aliases, TxQueue end/is_done/clear/take_n/poll, TxSemaphore, TxRe
   )
   assert_eq(
     @Stm.run_tx(tx => q.offer_all(tx, [400][:])),
-    @Stm.TxStatus::Committed(false),
+    @Stm.TxStatus::Committed([400]),
   )
   assert_eq(
     @Stm.run_tx(tx => q.take_n(tx, 2)),

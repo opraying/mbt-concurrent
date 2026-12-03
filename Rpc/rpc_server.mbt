@@ -464,16 +464,20 @@ pub struct RpcServerProtocol {
   send : async (Int32, FromServer) -> Unit noraise
   end_client : async (Int32) -> Unit noraise
   priv register_handler : (async (Int32, FromClient) -> Unit noraise) -> Unit
+  priv serialization : RpcSerialization?
 }
 
 ///|
 /// Construct a custom `RpcServerProtocol` with an explicit send callback and
-/// incoming frame hook.
+/// incoming frame hook. `serialization` is the wire format whose hole codec
+/// `RpcServer::make` applies to payloads, chunks and exits (Effect
+/// `Protocol.codecFor`); omit it for JSON holes.
 pub fn RpcServerProtocol::make(
   send~ : async (Int32, FromServer) -> Unit noraise,
   end_client? : async (Int32) -> Unit noraise,
   supports_ack~ : Bool = false,
   register_handler? : (async (Int32, FromClient) -> Unit noraise) -> Unit,
+  serialization? : RpcSerialization,
 ) -> RpcServerProtocol {
   let end_fn : async (Int32) -> Unit noraise = match end_client {
     Some(f) => f
@@ -483,7 +487,13 @@ pub fn RpcServerProtocol::make(
     Some(f) => f
     None => _ => ()
   }
-  { supports_ack, send, end_client: end_fn, register_handler: reg_fn, }
+  {
+    supports_ack,
+    send,
+    end_client: end_fn,
+    register_handler: reg_fn,
+    serialization,
+  }
 }
 
 ///|
@@ -596,13 +606,17 @@ pub struct RpcServer {
   priv ack_waiters : Map[String, @Async.Deferred[Unit, Unit]]
   priv ended_clients : Map[Int32, Int32]
   priv client_streams : Map[String, @async.Queue[ClientStreamFrame]]
+  priv holes : RpcServerHoles?
 }
 
 ///|
 /// Create an in-memory `RpcServer` communicating directly via `FromClient` and
 /// `FromServer` messages without wire serialization (Effect `RpcServer.makeNoSerialization`).
 /// `on_invalid_request` is as in `RpcServer::make`; `span_attributes` are added to
-/// every request span (Effect `spanAttributes`).
+/// every request span (Effect `spanAttributes`). `serialization`, when its
+/// holes are binary (`RpcSerialization::schema_binary`), makes the server
+/// decode request payloads and encode chunks and exits with it (Effect
+/// `codecFor`).
 pub fn RpcServer::make_no_serialization(
   group : RpcGroup,
   handlers : RpcHandlers,
@@ -616,10 +630,26 @@ pub fn RpcServer::make_no_serialization(
   span_attributes~ : ArrayView[(String, String)] = [],
   supports_ack~ : Bool = false,
   context~ : @Layer.Context = @Layer.Context::empty(),
+  serialization? : RpcSerialization,
 ) -> RpcServer {
   let end_fn : async (Int32) -> Unit noraise = match on_client_end {
     Some(f) => f
     None => _cid => ()
+  }
+  let holes : RpcServerHoles? = match serialization.bind(s => s.hole_codec()) {
+    Some(codec) => Some({ codec, routes: Map([]), })
+    None => None
+  }
+  let (on_from_server, end_fn) = match holes {
+    Some(h) =>
+      (
+        h.wrap_send(on_from_server),
+        async fn(cid : Int32) noraise {
+          h.forget_client(cid)
+          end_fn(cid)
+        },
+      )
+    None => (on_from_server, end_fn)
   }
   {
     group,
@@ -640,6 +670,7 @@ pub fn RpcServer::make_no_serialization(
     ack_waiters: Map([]),
     ended_clients: Map([]),
     client_streams: Map([]),
+    holes,
   }
 }
 
@@ -676,6 +707,7 @@ pub fn RpcServer::make(
     span_attributes~,
     supports_ack=protocol.supports_ack,
     context~,
+    serialization?=protocol.serialization,
   )
   (protocol.register_handler)((client_id, msg) => {
     server.write(tg, client_id, msg)
@@ -1045,7 +1077,35 @@ pub async fn RpcServer::write(
         )
       }
     }
-    Request(env) => {
+    Request(wire_env) => {
+      let env = match self.holes {
+        None => wire_env
+        Some(h) => {
+          let def = self.group.get(wire_env.tag)
+          if !wire_env.is_notification {
+            h.routes[flight_key(client_id, wire_env.id)] = h.codec.route(
+              def,
+              wire_env.discard,
+            )
+          }
+          match def {
+            None => wire_env
+            Some(def) =>
+              {
+                ..wire_env,
+                payload: h.codec.decode_payload(def, wire_env.payload),
+              } catch {
+                err =>
+                  return self.reject_request(
+                    client_id,
+                    wire_env,
+                    InvalidPayload,
+                    err.message(),
+                  )
+              }
+          }
+        }
+      }
       if self.ended_clients.contains(client_id) {
         if !env.is_notification {
           (self.on_from_server)(
@@ -1515,6 +1575,7 @@ pub fn RpcServer::to_http_app(
         span_attributes~,
         supports_ack=false,
         context~,
+        serialization~,
       )
       let res = @async.handle_cancellation(() => {
         @async.with_task_group(tg => {
@@ -1570,6 +1631,7 @@ pub fn RpcServer::to_http_app(
           span_attributes~,
           supports_ack=false,
           context~,
+          serialization~,
         )
         server_ref.val = Some(server)
         for frame in error_frames {
@@ -2156,6 +2218,7 @@ fn make_socket_protocol_core(
       }
     },
     register_handler=h => ignore(handler_ready.succeed(h)),
+    serialization~,
   )
   { protocol, wait_ready, on_socket, shutdown, }
 }
@@ -2236,27 +2299,36 @@ fn websocket_rpc_socket(
 }
 
 ///|
-/// Mount a WebSocket RPC endpoint as a GET route at `path` on `router` and
-/// return the server `RpcServerProtocol` serving its connections together with
-/// the updated router (Effect `RpcServer.makeProtocolWebsocket`; pass the
-/// protocol to `RpcServer::make`).
+/// Create a WebSocket server `RpcServerProtocol` paired with the HTTP handler
+/// that upgrades a request with `HttpServerRequest::upgrade` and serves the
+/// connection until it closes (Effect
+/// `RpcServer.makeProtocolWithHttpEffectWebsocket`). Mount the handler as a GET
+/// route (or call it from your own handler) and pass the protocol to
+/// `RpcServer::make`. A refused or failed upgrade is the handler's failure;
+/// after serving the connection it answers with an empty response, which the
+/// live server does not send once upgraded.
 ///
 /// Each WebSocket message carries whole messages: unframed formats (`json`,
 /// `json_rpc`) send one message per WebSocket message without a trailing
 /// newline, framed ones (`ndjson`, `nd_json_rpc`, `schema_binary`) frame as
 /// usual. Text formats use text messages. The upgrade request's headers are
 /// merged beneath every request's own headers, as in Effect. `write_timeout`
-/// and the backpressure rules are those of `make_protocol_socket_server`.
-pub fn RpcServer::make_protocol_websocket(
-  path~ : String = "/rpc",
-  router~ : @Http.HttpRouter = @Http.HttpRouter::empty(),
+/// and the backpressure rules are those of `make_protocol_socket_server`;
+/// closing `scope` closes every connection.
+pub fn RpcServer::make_protocol_with_http_effect_websocket(
   serialization~ : RpcSerialization = RpcSerialization::ndjson(),
   scope? : @Async.AsyncScope,
   supports_ack~ : Bool = true,
   write_timeout~ : @Concurrent.Duration? = Some(
     @Concurrent.Duration::seconds(30L),
   ),
-) -> (RpcServerProtocol, @Http.HttpRouter) {
+) -> (
+  RpcServerProtocol,
+  async (@Http.HttpServerRequest) -> @Concurrent.Outcome[
+    @Http.HttpServerResponse,
+    @Http.HttpServerError,
+  ],
+) {
   let core = make_socket_protocol_core(
     serialization, supports_ack, write_timeout, true,
   )
@@ -2268,13 +2340,150 @@ pub fn RpcServer::make_protocol_websocket(
       }),
     )
   }
-  let router = router.websocket(path, async fn(conn, request) {
-    (core.on_socket)(
-      websocket_rpc_socket(conn, serialization),
-      Some(request.headers),
+  let http_effect = async fn(
+    request : @Http.HttpServerRequest,
+  ) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] {
+    match request.upgrade() {
+      Success(conn) => {
+        (core.on_socket)(
+          websocket_rpc_socket(conn, serialization),
+          Some(request.headers),
+        ) catch {
+          err =>
+            return Failure(
+              InternalError(
+                method_=request.http_method,
+                url=request.url,
+                description=err.to_string(),
+              ),
+            )
+        }
+        Success(@Http.HttpServerResponse::empty())
+      }
+      Failure(e) => Failure(e)
+      FailureWithCleanup(e, c) => FailureWithCleanup(e, c)
+      Interrupted(r) => Interrupted(r)
+      InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
+      Defect(d) => Defect(d)
+    }
+  }
+  (core.protocol, http_effect)
+}
+
+///|
+/// Mount a WebSocket RPC endpoint as a GET route at `path` on `router` and
+/// return the server `RpcServerProtocol` serving its connections together with
+/// the updated router (Effect `RpcServer.makeProtocolWebsocket`; pass the
+/// protocol to `RpcServer::make`). Built on
+/// `make_protocol_with_http_effect_websocket`, whose notes on framing,
+/// headers, `write_timeout` and `scope` apply.
+pub fn RpcServer::make_protocol_websocket(
+  path~ : String = "/rpc",
+  router~ : @Http.HttpRouter = @Http.HttpRouter::empty(),
+  serialization~ : RpcSerialization = RpcSerialization::ndjson(),
+  scope? : @Async.AsyncScope,
+  supports_ack~ : Bool = true,
+  write_timeout~ : @Concurrent.Duration? = Some(
+    @Concurrent.Duration::seconds(30L),
+  ),
+) -> (RpcServerProtocol, @Http.HttpRouter) {
+  let (protocol, http_effect) = RpcServer::make_protocol_with_http_effect_websocket(
+    serialization~,
+    scope?,
+    supports_ack~,
+    write_timeout~,
+  )
+  (protocol, router.get(path, http_effect))
+}
+
+///|
+/// Layer providing a WebSocket `RpcServerProtocol` and updating
+/// `@Http.HttpRouter::tag()` (default: an empty router) with its GET route at
+/// `path`; the serialization comes from `serialization` or
+/// `RpcSerialization::tag()` (default NDJSON). Connections close with the
+/// layer's scope (Effect `RpcServer.layerProtocolWebsocket`).
+pub fn[E] RpcServer::layer_protocol_websocket(
+  path~ : String = "/rpc",
+  serialization? : RpcSerialization,
+  supports_ack~ : Bool = true,
+  write_timeout~ : @Concurrent.Duration? = Some(
+    @Concurrent.Duration::seconds(30L),
+  ),
+) -> @Layer.Layer[E] {
+  @Layer.Layer::from_context((ctx, scope) => {
+    let ser = match serialization {
+      Some(s) => s
+      None =>
+        ctx.get(RpcSerialization::tag()).unwrap_or(RpcSerialization::ndjson())
+    }
+    let base_router = ctx
+      .get(@Http.HttpRouter::tag())
+      .unwrap_or(@Http.HttpRouter::empty())
+    let (protocol, router) = RpcServer::make_protocol_websocket(
+      path~,
+      router=base_router,
+      serialization=ser,
+      scope~,
+      supports_ack~,
+      write_timeout~,
+    )
+    Success(
+      ctx
+      .add(RpcServerProtocol::tag(), protocol)
+      .add(@Http.HttpRouter::tag(), router),
     )
   })
-  (core.protocol, router)
+}
+
+///|
+/// Serve `group` with `handlers` over WebSocket and return the HTTP handler
+/// upgrading each request (Effect `RpcServer.toHttpEffectWebsocket`): an
+/// `RpcServer::make` runs in `tg` on the protocol of
+/// `make_protocol_with_http_effect_websocket`. Mount the handler as a GET
+/// route.
+pub fn RpcServer::to_http_effect_websocket(
+  group : RpcGroup,
+  handlers : RpcHandlers,
+  tg : @async.TaskGroup,
+  serialization~ : RpcSerialization = RpcSerialization::ndjson(),
+  scope? : @Async.AsyncScope,
+  supports_ack~ : Bool = true,
+  write_timeout~ : @Concurrent.Duration? = Some(
+    @Concurrent.Duration::seconds(30L),
+  ),
+  tracer? : @Observe.Tracer,
+  span_prefix~ : String = "RpcServer",
+  disable_tracing~ : Bool = false,
+  disable_fatal_defects~ : Bool = false,
+  on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise,
+  span_attributes~ : ArrayView[(String, String)] = [],
+  context~ : @Layer.Context = @Layer.Context::empty(),
+) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[
+  @Http.HttpServerResponse,
+  @Http.HttpServerError,
+] {
+  let (protocol, http_effect) = RpcServer::make_protocol_with_http_effect_websocket(
+    serialization~,
+    scope?,
+    supports_ack~,
+    write_timeout~,
+  )
+  ignore(
+    RpcServer::make(
+      group,
+      handlers,
+      protocol,
+      tg,
+      tracer?,
+      span_prefix~,
+      disable_tracing~,
+      disable_fatal_defects~,
+      on_invalid_request?,
+      span_attributes~,
+      context~,
+    ),
+  )
+  http_effect
 }
 
 ///|
@@ -2454,6 +2663,7 @@ pub fn RpcServer::make_protocol_stdio(
       }
     },
     register_handler=h => ignore(handler_ready.succeed(h)),
+    serialization~,
   )
 }
 

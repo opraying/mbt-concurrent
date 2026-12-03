@@ -1,6 +1,8 @@
 // Rpc wire formats: RpcSerialization json, ndjson (incl. partial and byte
 // chunks, buffer limits), jsonRpc / ndJsonRpc (control messages, batches,
-// notifications, error mapping) and the SchemaBinary envelope, plus
+// notifications, error mapping), SchemaBinary (envelopes byte for byte, decoding
+// Effect's bytes, framing limits and the payload / chunk / exit holes of an
+// in-memory RpcServer session), plus
 // RpcMessage.isTerminalResponse. Every case is a "session" on one stateful
 // parser: a list of steps (encode a message or a batch, decode a string or a
 // byte chunk) whose outputs are recorded in order. Messages are written in
@@ -326,12 +328,154 @@ export const suite = {
     add("ndJsonRpc/frames/batchThenExit", { fmt: "ndJsonRpc", steps: [C('[{"jsonrpc":"2.0","id":1,"method":"a"},{"jsonrpc":"2.0","id":2,"method":"b"}]\n'), exitOf(1, ok(1)), exitOf(2, ok(2))] }, ["ndjsonrpc-batch-array"])
     ndr("limit", [C('{"jsonrpc":"2.0","id":1,"method":"a"}\n')], { maxBufferSize: 16 })
 
-    // ---- SchemaBinary envelope ----------------------------------------------
-    for (const [name, m] of [["ping", cm["ping"]], ["eof", cm["eof"]], ["ack", cm["ack/id1"]], ["interrupt", cm["interrupt/id4"]], ["pong", sm["pong"]]]) {
-      add(`schemaBinary/encode/${name}`, { fmt: "schemaBinary", steps: [{ enc: m, side: name === "pong" ? "server" : "client" }] }, ["schema-binary-envelope"])
+    // ---- SchemaBinary -------------------------------------------------------
+    // Messages are written with their holes filled as SchemaBinary bytes
+    // (base64 strings; a Defect's hole is its JSON defect, encoded here with
+    // Schema.Json). Decoded holes are reported the same way.
+    const SB = await load("encoding/SchemaBinary")
+    const b64 = (u8) => Buffer.from(u8).toString("base64")
+    const unb64 = (s) => new Uint8Array(Buffer.from(s, "base64"))
+    const jsonHole = (v) => SB.encodeUnknownSync(Schema.Json)(v)
+    const toEffectBin = (m) => {
+      switch (m._tag) {
+        case "Request": return { ...m, payload: unb64(m.payload) }
+        case "Chunk": return { ...m, values: unb64(m.values[0]) }
+        case "Exit": return { ...m, exit: unb64(m.exit) }
+        case "Defect": return { ...m, defect: jsonHole(m.defect) }
+        default: return m
+      }
     }
-    add("schemaBinary/encode/batch", { fmt: "schemaBinary", steps: [{ encMany: [cm["ping"], cm["eof"]], side: "client" }] }, ["schema-binary-envelope"])
-    add("schemaBinary/encode/empty", { fmt: "schemaBinary", steps: [{ encMany: [], side: "client" }] })
+    const fromEffectBin = (m) => {
+      if (m === null || typeof m !== "object") return m
+      switch (m._tag) {
+        case "Request": return clean({ ...m, payload: b64(m.payload) })
+        case "Chunk": return clean({ ...m, values: [b64(m.values)] })
+        case "Exit": return clean({ ...m, exit: b64(m.exit) })
+        case "Defect": return clean({ ...m, defect: Schema.decodeUnknownSync(SB.toCodec(Schema.Json))(m.defect) })
+        default: return clean(m)
+      }
+    }
+    const runBin = (input) => {
+      const svc = Effect.runSync(Effect.provide(Effect.service(RS.RpcSerialization), RS.layerSchemaBinary(input.opts ?? {})))
+      const parser = svc.makeUnsafe()
+      const steps = []
+      for (const s of input.steps) {
+        try {
+          if ("enc" in s) {
+            const r = parser.encode(toEffectBin(s.enc))
+            steps.push(r === undefined ? null : { hex: hex(r) })
+          } else if ("encMany" in s) {
+            const r = parser.encode(s.encMany.map(toEffectBin))
+            steps.push(r === undefined ? null : { hex: hex(r) })
+          } else if ("decHex" in s) {
+            steps.push(parser.decode(new Uint8Array(Buffer.from(s.decHex, "hex"))).map(fromEffectBin))
+          } else throw new Error("bad step")
+        } catch (e) {
+          steps.push({ raised: e && e._tag === "SchemaError" || (e && e.name === "SchemaError") ? "JsonDecodeError" : errName(e) })
+        }
+      }
+      return { steps }
+    }
+    const bin = (id, input) => out.push({ id: "schemaBinary/" + id, op: "binarySession", tags: [], in: input, out: runBin(input) })
+    const hole = (v) => b64(jsonHole(v))
+    const binClient = [
+      ["request/basic", req(1, "Add", hole({ a: 1 }))],
+      ["request/stringId", req("abc", "Get", hole(null))],
+      ["request/bigId", req(9007199254740991, "Get", hole([1, 2]))],
+      ["request/headers", req(3, "Echo", hole("x"), { headers: [["authorization", "Bearer t"], ["x-trace", "1"]] })],
+      ["request/trace", req(4, "Echo", hole(null), { trace: ["0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331", true] })],
+      ["request/traceUnsampled", req(5, "Echo", hole(null), { trace: ["1", "2", false], headers: [["a", "b"]] })],
+      ["request/discard", req(6, "Fire", hole({ n: 1 }), { discard: true })],
+      ["request/all", req(7, "Fire", hole([1]), { discard: true, headers: [["h", "v"]], trace: ["t", "s", true] })],
+      ["request/emptyPayload", req(8, "Unit", "")],
+      ["request/unicode", req(9, "héllo ☃ 😀", hole("héllo ☃ 😀"), { headers: [["k", "v ☃"]] })],
+      ["ack", { _tag: "Ack", requestId: 1 }],
+      ["ack/string", { _tag: "Ack", requestId: "x" }],
+      ["interrupt", { _tag: "Interrupt", requestId: 42 }],
+      ["eof", { _tag: "Eof" }],
+      ["ping", { _tag: "Ping" }]
+    ]
+    const binServer = [
+      ["exit/success", { _tag: "Exit", requestId: 1, exit: hole({ _tag: "Success", value: 3 }) }],
+      ["exit/stringId", { _tag: "Exit", requestId: "s", exit: hole({ _tag: "Failure", cause: [] }) }],
+      ["chunk", { _tag: "Chunk", requestId: 2, values: [hole([1, 2, 3])] }],
+      ["defect/string", { _tag: "Defect", defect: "Unknown request tag: Nope" }],
+      ["defect/error", { _tag: "Defect", defect: { name: "Error", message: "oops" } }],
+      ["pong", { _tag: "Pong" }]
+    ]
+    for (const [name, m] of binClient) bin("encode/client/" + name, { steps: [{ enc: m, side: "client" }] })
+    for (const [name, m] of binServer) bin("encode/server/" + name, { steps: [{ enc: m, side: "server" }] })
+    bin("encode/batch/client", { steps: [{ encMany: binClient.map((x) => x[1]), side: "client" }] })
+    bin("encode/batch/server", { steps: [{ encMany: binServer.map((x) => x[1]), side: "server" }] })
+    bin("encode/batch/one", { steps: [{ encMany: [binClient[0][1]], side: "client" }] })
+    bin("encode/empty", { steps: [{ encMany: [], side: "client" }] })
+    // Decoding Effect's bytes: whole, byte by byte and split across reads.
+    const effectBytes = (msgs) => {
+      const p = Effect.runSync(Effect.provide(Effect.service(RS.RpcSerialization), RS.layerSchemaBinary())).makeUnsafe()
+      return hex(p.encode(msgs.map(toEffectBin)))
+    }
+    const clientHex = effectBytes(binClient.map((x) => x[1]))
+    const serverHex = effectBytes(binServer.map((x) => x[1]))
+    bin("decode/client", { steps: [{ decHex: clientHex, side: "client" }] })
+    bin("decode/server", { steps: [{ decHex: serverHex, side: "server" }] })
+    bin("decode/bytewise", { steps: serverHex.match(/../g).slice(0, 60).map((h) => ({ decHex: h, side: "server" })) })
+    for (const cut of [1, 5, 9, 17, 33]) {
+      bin("decode/split" + cut, { steps: [{ decHex: clientHex.slice(0, cut * 2), side: "client" }, { decHex: clientHex.slice(cut * 2), side: "client" }] })
+    }
+    bin("decode/garbage", { steps: [{ decHex: "0320ffff", side: "client" }] })
+    bin("decode/zeroLength", { steps: [{ decHex: "00", side: "client" }] })
+    bin("decode/defaultEnvelope", { steps: [{ decHex: hex(SB.encodeUnknownSync(Schema.String)("x")), side: "client" }] })
+    bin("decode/maxFrameSize", { opts: { maxFrameSize: 16 }, steps: [{ decHex: clientHex, side: "client" }] })
+    bin("decode/maxFrameSizeOk", { opts: { maxFrameSize: 4096 }, steps: [{ decHex: clientHex, side: "client" }] })
+    bin("encode/fingerprintPayloads", { opts: { fingerprintPayloads: true }, steps: [{ enc: binClient[0][1], side: "client" }] })
+
+    // ---- SchemaBinary holes: an in-memory RpcServer session -------------------
+    // The procedures below are mirrored in Rpc/oracle_rpc_test.mbt. Each case
+    // sends one request whose payload hole Effect encoded and records the
+    // holes the server answers with (stream chunks, then the exit), as Effect's
+    // RpcServer encodes them (codecFor = SchemaBinary.toCodecDirect).
+    const Rpc = await load("rpc/Rpc")
+    const GreetError = Schema.Struct({ _tag: Schema.tag("GreetError"), reason: Schema.String })
+    const Greet = Rpc.make("Greet", { payload: { name: Schema.String, times: Schema.optionalKey(Schema.Number) }, success: Schema.String, error: GreetError })
+    const Count = Rpc.make("Count", { payload: Schema.Number, success: Schema.Number, error: Schema.String, stream: true })
+    const Tags = Rpc.make("Tags", { payload: Schema.Array(Schema.Struct({ k: Schema.String, v: Schema.optionalKey(Schema.Number) })), success: Schema.Record(Schema.String, Schema.Number) })
+    for (const fingerprint of [false, true]) {
+      const codec = (s) => SB.toCodecDirect(s, { fingerprint })
+      const enc = (s, v) => hex(Schema.encodeSync(codec(s))(v))
+      const serve = (id, tag, payloadSchema, payload, holes, extra = {}) => {
+        const input = { tag, payloadHex: enc(payloadSchema, payload), fingerprint, ...extra }
+        out.push({ id: "schemaBinary/serve/" + (fingerprint ? "fp/" : "") + id, op: "serve", tags: [], in: input, out: holes })
+      }
+      const greetExit = (e) => enc(Rpc.exitSchema(Greet), e)
+      const countExit = (e) => enc(Rpc.exitSchema(Count), e)
+      serve("greet/success", "Greet", Greet.payloadSchema, { name: "ab", times: 2 }, [greetExit(Exit.succeed("abab"))])
+      serve("greet/defaultTimes", "Greet", Greet.payloadSchema, { name: "héllo" }, [greetExit(Exit.succeed("héllo"))])
+      serve("greet/fail", "Greet", Greet.payloadSchema, { name: "fail" }, [greetExit(Exit.fail({ _tag: "GreetError", reason: "no fail" }))])
+      serve("greet/die", "Greet", Greet.payloadSchema, { name: "die" }, [greetExit(Exit.die(new Error("boom")))])
+      serve("greet/discard", "Greet", Greet.payloadSchema, { name: "x" }, [enc(Schema.Exit(Schema.Void, Rpc.exitSchema(Greet).error, Rpc.exitSchema(Greet).defect), Exit.void)], { discard: true })
+      serve("count/three", "Count", Count.payloadSchema, 3, [enc(Schema.NonEmptyArray(Schema.Number), [1, 2, 3]), countExit(Exit.void)])
+      serve("count/fail", "Count", Count.payloadSchema, 0, [countExit(Exit.fail("empty"))])
+      serve("tags", "Tags", Tags.payloadSchema, [{ k: "a", v: 1 }, { k: "b" }, { k: "a", v: 2.5 }], [enc(Rpc.exitSchema(Tags), Exit.succeed({ a: 3.5, b: 0 }))])
+      serve("unknownTag", "Nope", Schema.Json, null, [enc(Schema.Exit(Schema.Never, Schema.Never, Schema.Defect()), Exit.die("Unknown request tag: Nope"))])
+    }
+    // Client side: the payload hole RpcClient sends and the result it decodes
+    // from the exit hole Effect's server would answer with.
+    for (const fingerprint of [false, true]) {
+      const codec = (s) => SB.toCodecDirect(s, { fingerprint })
+      const enc = (s, v) => hex(Schema.encodeSync(codec(s))(v))
+      const call = (id, payload, exit, result) => {
+        out.push({
+          id: "schemaBinary/call/" + (fingerprint ? "fp/" : "") + id, op: "call", tags: [],
+          in: { payload, exitHex: enc(Rpc.exitSchema(Greet), exit), fingerprint },
+          out: { payloadHex: enc(Greet.payloadSchema, payload), result }
+        })
+      }
+      call("success", { name: "ab", times: 2 }, Exit.succeed("abab"), { success: "abab" })
+      call("unicode", { name: "héllo ☃" }, Exit.succeed("héllo ☃"), { success: "héllo ☃" })
+      call("fail", { name: "fail" }, Exit.fail({ _tag: "GreetError", reason: "no" }), { failure: "no" })
+      call("die", { name: "die" }, Exit.die(new Error("boom")), { defect: true })
+      call("interrupt", { name: "x" }, Exit.interrupt(), { interrupted: true })
+    }
 
     // ---- RpcMessage.isTerminalResponse --------------------------------------
     for (const [name, m] of serverMsgs) {

@@ -17,18 +17,93 @@ priv enum PendingCall {
 priv struct ClientRouterState {
   pending : Map[RequestId, PendingCall]
   mut closed : Bool
+  /// The serialization's hole codec (`None`: JSON holes) and the hole
+  /// layouts of each pending request.
+  holes : RpcHoleCodec?
+  routes : Map[RequestId, RpcHoleRoute]
 }
 
 ///|
-fn ClientRouterState::new() -> ClientRouterState {
-  { pending: Map([]), closed: false, }
+fn ClientRouterState::new(
+  serialization? : RpcSerialization,
+) -> ClientRouterState {
+  {
+    pending: Map([]),
+    closed: false,
+    holes: serialization.bind(s => s.hole_codec()),
+    routes: Map([]),
+  }
+}
+
+///|
+/// Fill the payload hole of a request for `def` and remember the layouts its
+/// responses decode with.
+fn ClientRouterState::forget(self : ClientRouterState, id : RequestId) -> Unit {
+  self.pending.remove(id)
+  self.routes.remove(id)
+}
+
+///|
+fn ClientRouterState::prepare_request(
+  self : ClientRouterState,
+  id : RequestId,
+  def : RpcDef,
+  payload : Json,
+  discard : Bool,
+) -> Json raise RpcClientError {
+  guard self.holes is Some(h) else { payload }
+  let filled = h.encode_payload(def, payload) catch {
+    err =>
+      raise RpcClientError::encode(
+        "RPC payload encode failed: \{err.message()}",
+      )
+  }
+  self.routes[id] = h.route(Some(def), discard)
+  filled
+}
+
+///|
+/// Decode the holes of a response from the server (exits and chunks).
+fn ClientRouterState::resolve(
+  self : ClientRouterState,
+  msg : FromServer,
+) -> FromServer raise @Encoding.EncodingError {
+  guard self.holes is Some(h) else { msg }
+  match msg {
+    Exit(request_id~, exit~) =>
+      match self.routes.get(request_id) {
+        Some(route) => {
+          self.routes.remove(request_id)
+          Exit(request_id~, exit=h.decode_exit(route, exit))
+        }
+        None => msg
+      }
+    Chunk(request_id~, values~) =>
+      match self.routes.get(request_id) {
+        Some(route) => Chunk(request_id~, values=h.decode_chunk(route, values))
+        None => msg
+      }
+    _ => msg
+  }
 }
 
 ///|
 fn ClientRouterState::deliver(
   self : ClientRouterState,
-  msg : FromServer,
+  wire_msg : FromServer,
 ) -> Unit {
+  let msg = self.resolve(wire_msg) catch {
+    err => {
+      if wire_msg is (Exit(request_id~, ..) | Chunk(request_id~, ..)) {
+        self.routes.remove(request_id)
+        self.fail_one(
+          request_id,
+          RpcClientError::decode("RPC response decode failed: \{err.message()}"),
+        )
+      }
+      return
+    }
+  }
   match msg {
     Pong => ()
     Exit(request_id~, exit~) =>
@@ -64,6 +139,7 @@ fn ClientRouterState::fail_one(
   request_id : RequestId,
   err : RpcClientError,
 ) -> Unit {
+  self.routes.remove(request_id)
   if self.pending.get(request_id) is Some(entry) {
     self.pending.remove(request_id)
     match entry {
@@ -84,6 +160,7 @@ fn ClientRouterState::exit_all(
     entries.push(v)
   }
   self.pending.clear()
+  self.routes.clear()
   for entry in entries {
     match entry {
       PendingUnary(d) => ignore(d.succeed(exit))
@@ -103,6 +180,7 @@ fn ClientRouterState::fail_all(
     entries.push((k, v))
   }
   self.pending.clear()
+  self.routes.clear()
   for pair in entries {
     match pair.1 {
       PendingUnary(d) => ignore(d.fail(err))
@@ -180,13 +258,15 @@ pub fn RpcClientProtocol::tag() -> @Layer.ServiceTag[RpcClientProtocol] {
 
 ///|
 /// Build an in-memory duplex `RpcClientProtocol` backed by a direct `on_from_client`
-/// callback without wire serialization.
+/// callback without wire serialization. `serialization` (optional) supplies
+/// the hole codec of a binary serialization (Effect `Protocol.codecFor`).
 pub fn RpcClientProtocol::make_duplex(
   on_from_client~ : async (FromClient) -> Unit noraise,
   supports_ack~ : Bool = true,
   supports_span_propagation~ : Bool = true,
+  serialization? : RpcSerialization,
 ) -> RpcClientProtocol {
-  let state = ClientRouterState::new()
+  let state = ClientRouterState::new(serialization?)
   let send_any : async (FromClient) -> @Concurrent.Outcome[Unit, RpcClientError] noraise = msg => {
     on_from_client(msg)
     Success(())
@@ -502,7 +582,7 @@ pub fn RpcClient::make_protocol_http(
   batch_window_ms~ : Int32 = 0,
   batch_max_size~ : Int32 = 32,
 ) -> RpcClientProtocol {
-  let state = ClientRouterState::new()
+  let state = ClientRouterState::new(serialization~)
   let batch : HttpBatchState = { queued: [], flush_scheduled: false, }
   let send_unary : async (RpcRequestEnvelope) -> @Concurrent.Outcome[
     Unit,
@@ -713,7 +793,7 @@ fn make_socket_client_protocol(
   supports_span_propagation : Bool,
   message_framed : Bool,
 ) -> RpcClientProtocol {
-  let state = ClientRouterState::new()
+  let state = ClientRouterState::new(serialization~)
   let parser = serialization.make_parser()
   // Unframed formats are newline-framed on sockets; the splitter keeps the
   // partial line between reads in linear time and bounds it (16 MiB).
@@ -965,6 +1045,8 @@ pub fn RpcClient::make(
 /// Construct an `RpcClient` communicating directly via `FromClient` / `FromServer`
 /// callbacks without serialization (Effect `RpcClient.makeNoSerialization`).
 /// Returns both the client and a `write` callback for feeding `FromServer` frames.
+/// `serialization`, when its holes are binary (`RpcSerialization::schema_binary`),
+/// makes the client encode payloads and decode chunks and exits with it.
 pub fn RpcClient::make_no_serialization(
   on_from_client~ : async (FromClient) -> Unit noraise,
   supports_ack~ : Bool = true,
@@ -975,8 +1057,13 @@ pub fn RpcClient::make_no_serialization(
   span_prefix~ : String = "RpcClient",
   span_attributes~ : ArrayView[(String, String)] = [],
   disable_tracing~ : Bool = false,
+  serialization? : RpcSerialization,
 ) -> (RpcClient, (FromServer) -> Unit) {
-  let protocol = RpcClientProtocol::make_duplex(on_from_client~, supports_ack~)
+  let protocol = RpcClientProtocol::make_duplex(
+    on_from_client~,
+    supports_ack~,
+    serialization?,
+  )
   let client = RpcClient::make(
     protocol,
     headers~,
@@ -1160,6 +1247,8 @@ fn[Res, Err] decode_exit_outcome(
   defect_schema : @Schema.Schema[@Concurrent.Defect]?,
 ) -> @Concurrent.Outcome[Res, RpcCallError[Err]] {
   match exit {
+    Hole(_) =>
+      Failure(ClientError(RpcClientError::decode("Undecoded binary RPC exit")))
     Success(v) =>
       match success_schema.decode_result(v) {
         Ok(decoded) => Success(decoded)
@@ -1217,6 +1306,12 @@ fn[Err] decode_exit_cause(
 ) -> @Concurrent.Cause[RpcCallError[Err]]? {
   match exit {
     Success(_) => None
+    Hole(_) =>
+      Some(
+        @Concurrent.Cause::fail(
+          ClientError(RpcClientError::decode("Undecoded binary RPC exit")),
+        ),
+      )
     Failure(entries) => {
       let reasons : Array[@Concurrent.Reason[RpcCallError[Err]]] = []
       for entry in entries {
@@ -1292,6 +1387,14 @@ pub async fn[Req, Res, Err] RpcClient::call(
       )
   }
   let id = self.alloc_id()
+  let encoded_payload = self.protocol.state.prepare_request(
+    id,
+    rpc.to_def(),
+    encoded_payload,
+    discard,
+  ) catch {
+    err => return Failure(ClientError(err))
+  }
   let (env_out, span) = self.prepare_envelope(
     id,
     rpc.tag,
@@ -1318,7 +1421,7 @@ pub async fn[Req, Res, Err] RpcClient::call(
   self.protocol.state.pending[id] = PendingUnary(deferred)
   let completed : Ref[Bool] = { val: false, }
   defer {
-    self.protocol.state.pending.remove(id)
+    self.protocol.state.forget(id)
     if !completed.val {
       if span is Some(sp) {
         if !sp.is_ended() {
@@ -1467,6 +1570,15 @@ pub fn[Req, Res, Err] RpcClient::call_stream(
         )
     }
     let id = self.alloc_id()
+    let encoded_payload = self.protocol.state.prepare_request(
+      id,
+      rpc.to_def(),
+      encoded_payload,
+      false,
+    ) catch {
+      err =>
+        return @Stream.Pull::halt(@Concurrent.Cause::fail(ClientError(err)))
+    }
     let (env_out, span) = self.prepare_envelope(
       id,
       rpc.tag,
@@ -1515,7 +1627,7 @@ pub fn[Req, Res, Err] RpcClient::call_stream(
       scope.add_finalizer_or_run("RpcClient::call_stream", async fn(
         exit_status,
       ) {
-        self.protocol.state.pending.remove(id)
+        self.protocol.state.forget(id)
         if !finished.val {
           finished.val = true
           send_task.cancel()
@@ -1583,7 +1695,7 @@ pub fn[Req, Res, Err] RpcClient::call_stream(
         }
         Some(FrameExit(exit_enc)) => {
           finished.val = true
-          self.protocol.state.pending.remove(id)
+          self.protocol.state.forget(id)
           match
             decode_exit_cause(
               exit_enc,
@@ -1597,7 +1709,7 @@ pub fn[Req, Res, Err] RpcClient::call_stream(
         }
         Some(FrameError(err)) => {
           finished.val = true
-          self.protocol.state.pending.remove(id)
+          self.protocol.state.forget(id)
           Halt(@Concurrent.Cause::fail(ClientError(err)))
         }
       }
@@ -1691,7 +1803,7 @@ pub async fn[Req, Res, Err, StreamErr] RpcClient::call_client_stream(
   self.protocol.state.pending[id] = PendingUnary(deferred)
   let completed : Ref[Bool] = { val: false, }
   defer {
-    self.protocol.state.pending.remove(id)
+    self.protocol.state.forget(id)
     if !completed.val {
       if span is Some(sp) {
         if !sp.is_ended() {

@@ -263,6 +263,15 @@ pub struct PersistedCache[K, V, E] {
   priv mut misses : Int64
   priv mut background_refreshes : Int64
   priv mut l2_writes : Int64
+  priv effect_backend : PersistedEffectBackend[K, V, E]?
+}
+
+///|
+/// The Effect `PersistedCache.make` design: an in-memory `@State.Cache` in front of
+/// a `ResultPersistenceStore` (see `PersistedCache::from_persistence`).
+priv struct PersistedEffectBackend[K, V, E] {
+  store : ResultPersistenceStore[K, V, E]
+  memory : @State.Cache[K, V, E]
 }
 
 ///|
@@ -322,6 +331,7 @@ pub fn[K : Eq + Hash, V, E] PersistedCache::make(
     misses: 0L,
     background_refreshes: 0L,
     l2_writes: 0L,
+    effect_backend: None,
   }
 }
 
@@ -712,6 +722,9 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::get(
   key : K,
   refresh_group? : @async.TaskGroup,
 ) -> @Concurrent.Outcome[V, E] noraise {
+  if self.effect_backend is Some(b) {
+    return b.memory.get(key)
+  }
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("persisted cache get cancelled"),
@@ -836,6 +849,10 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::refresh(
   self : PersistedCache[K, V, E],
   key : K,
 ) -> @Concurrent.Outcome[V, E] noraise {
+  if self.effect_backend is Some(b) {
+    ignore(b.store.remove(key))
+    return b.memory.refresh(key)
+  }
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("persisted cache refresh cancelled"),
@@ -886,7 +903,7 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::set(
   key : K,
   value : V,
 ) -> Unit noraise {
-  self.write_exit_both_tiers(key, @Concurrent.Exit::succeed(value))
+  self.set_exit(key, @Concurrent.Exit::succeed(value))
 }
 
 ///|
@@ -897,6 +914,11 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::set_exit(
   key : K,
   exit : @Concurrent.Exit[V, E],
 ) -> Unit noraise {
+  if self.effect_backend is Some(b) {
+    ignore(b.store.set(key, exit))
+    b.memory.set_exit(key, exit, cache_failures=true)
+    return
+  }
   self.write_exit_both_tiers(key, exit)
 }
 
@@ -907,6 +929,10 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::invalidate(
   self : PersistedCache[K, V, E],
   key : K,
 ) -> Bool noraise {
+  if self.effect_backend is Some(b) {
+    let removed = b.store.remove(key) is Success(true)
+    return b.memory.invalidate(key) || removed
+  }
   if self.in_flight.get(key) is Some(flight) {
     flight.invalidated = true
     ignore(self.in_flight.remove(key))
@@ -940,6 +966,11 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::invalidate(
 pub async fn[K, V, E] PersistedCache::invalidate_all(
   self : PersistedCache[K, V, E],
 ) -> Unit noraise {
+  if self.effect_backend is Some(b) {
+    ignore(b.store.clear())
+    b.memory.invalidate_all()
+    return
+  }
   self.invalidation_epoch = self.invalidation_epoch + 1UL
   self.in_flight.each((_k, flight) => flight.invalidated = true)
   self.in_flight.clear()
@@ -979,7 +1010,10 @@ pub fn[K, V, E] PersistedCache::stats(
 ///|
 /// Return the current number of entries resident in the L1 in-memory LRU cache.
 pub fn[K, V, E] PersistedCache::size(self : PersistedCache[K, V, E]) -> Int32 {
-  self.index_by_key.length()
+  match self.effect_backend {
+    Some(b) => b.memory.size()
+    None => self.index_by_key.length()
+  }
 }
 
 ///|
@@ -988,6 +1022,9 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::contains(
   self : PersistedCache[K, V, E],
   key : K,
 ) -> Bool noraise {
+  if self.effect_backend is Some(b) {
+    return b.memory.contains(key) || b.store.get(key) is Success(Some(_))
+  }
   let now = self.now_ms()
   match self.index_by_key.get(key) {
     Some(idx) =>
@@ -1005,5 +1042,88 @@ pub async fn[K : Eq + Hash, V, E] PersistedCache::contains(
         None => false
       }
     _ => false
+  }
+}
+
+///|
+/// Create a `PersistedCache` with Effect's `PersistedCache.make` design and storage:
+/// an in-memory `@State.Cache` (`in_memory_capacity` entries, each kept for
+/// `in_memory_ttl`, 10 seconds by default) in front of the `ResultPersistence`
+/// store `store_id`. A miss reads the persisted exit for the key; when there is
+/// none (or it no longer decodes) `lookup` runs and its exit, success or failure,
+/// is persisted for `time_to_live(exit, key)`. The stored entries are byte for
+/// byte those of Effect (`"<storeId>:<primaryKey>"` holding
+/// `[encodedExit, expiresAt | null]`), so a store is shared with Effect programs.
+/// Stale-while-revalidate and the L2 counters of `stats` belong to `make` only.
+pub fn[K : Eq + Hash, V, E] PersistedCache::from_persistence(
+  persistence~ : ResultPersistence,
+  store_id~ : String,
+  persistable~ : Persistable[K, V, E],
+  lookup~ : async (K) -> @Concurrent.Outcome[V, E],
+  time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration,
+  in_memory_capacity~ : Int32 = 1024,
+  in_memory_ttl? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration,
+) -> PersistedCache[K, V, E] {
+  let store = persistence.make_store(store_id~, persistable~, time_to_live~)
+  let memory_ttl = match in_memory_ttl {
+    Some(f) => f
+    None => (_, _) => @Concurrent.Duration::seconds(10L)
+  }
+  let memory : @State.Cache[K, V, E] = @State.Cache::make_with(
+    capacity=in_memory_capacity,
+    lookup=key => {
+      match store.get(key) {
+        Success(Some(exit)) => return exit.to_outcome()
+        Success(None) | Failure(CodecError(_)) => ()
+        Failure(e) | FailureWithCleanup(e, _) =>
+          return Defect({
+            message: "PersistedCache: store read failed: \{@debug.to_string(e)}",
+            location: "PersistedCache::from_persistence",
+          })
+        Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+        Defect(d) => return Defect(d)
+      }
+      let res = lookup(key)
+      if !res.is_interrupted() {
+        ignore(store.set(key, @Concurrent.Exit::from_outcome(res)))
+      }
+      res
+    },
+    time_to_live=memory_ttl,
+    clock=persistence.clock,
+  )
+  {
+    store: persistence.store,
+    capacity: if in_memory_capacity < 1 {
+      1
+    } else {
+      in_memory_capacity
+    },
+    key_to_string: k => persistable.primary_key(k),
+    encode: _ => "",
+    decode: _ => Err("PersistedCache::from_persistence has no L2 codec"),
+    encode_error: None,
+    decode_error: None,
+    time_to_live: Some(time_to_live),
+    cache_failures: true,
+    lookup,
+    ttl: @Concurrent.Duration::infinity(),
+    stale_while_revalidate: None,
+    clock: persistence.clock,
+    index_by_key: Map([]),
+    slots: [],
+    free_slots: [],
+    head: -1,
+    tail: -1,
+    in_flight: Map([]),
+    active_refreshes: Map([]),
+    invalidation_epoch: 0UL,
+    l1_hits: 0L,
+    l2_hits: 0L,
+    stale_hits: 0L,
+    misses: 0L,
+    background_refreshes: 0L,
+    l2_writes: 0L,
+    effect_backend: Some({ store, memory, }),
   }
 }

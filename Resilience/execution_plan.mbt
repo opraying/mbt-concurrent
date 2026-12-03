@@ -496,6 +496,12 @@ async fn[A, E] plan_guard(
 }
 
 ///|
+priv struct PlanControl {
+  mut abort : Bool
+  mut no_fallback : Bool
+}
+
+///|
 priv struct PlanRun[A, E] {
   exit : @Concurrent.Exit[A, E]
   succeeded_step : String?
@@ -506,15 +512,17 @@ priv struct PlanRun[A, E] {
 /// Shared engine of `ExecutionPlan::run_with_report`, `with_execution_plan` and
 /// `with_execution_plan_stream` (Effect `Effect.withExecutionPlan`). Steps run in
 /// order until one succeeds; each step's retries follow `plan_step_policy`. A
-/// step's layer is built (in its own scope) before its first successful attempt
-/// and a failed build counts as a failed attempt. Typed failures are retried or
-/// fall back; a defect or interruption ends the plan. The final failure combines
-/// every attempt's cause in order. `attempt` may set its `abort` flag to end the
-/// plan on a failure without retrying (the failure's own cause is returned).
+/// step's layer is built for each attempt, in a scope closed when the attempt
+/// ends (Effect provides the step inside its retry), and a failed build counts as
+/// a failed attempt. Typed failures are retried or fall back; a defect or
+/// interruption ends the plan. The final failure combines every attempt's cause
+/// in order. `attempt` may set `control.abort` to end the plan on a failure
+/// without retrying (the failure's own cause is returned), or
+/// `control.no_fallback` to end it once the current step is exhausted.
 async fn[P, A, E] plan_run(
   plan : ExecutionPlan[P, E],
   location : String,
-  attempt : async (PlanStep[P, E], @Layer.Context, PlanMetadata, Ref[Bool]) -> @Concurrent.Outcome[
+  attempt : async (PlanStep[P, E], @Layer.Context, PlanMetadata, PlanControl) -> @Concurrent.Outcome[
     A,
     E,
   ],
@@ -563,14 +571,9 @@ async fn[P, A, E] plan_run(
           }
       }
     }
+    // The scope of the attempt in flight (a step's layer is built for each
+    // attempt, as Effect's `Effect.provide` inside the step's retry does).
     let scope : Ref[@Async.AsyncScope?] = Ref(None)
-    let ctx : Ref[@Layer.Context?] = Ref(
-      if step.layer is None {
-        Some(@Layer.Context::empty())
-      } else {
-        None
-      },
-    )
     let close_scope = async fn(
       status : @Concurrent.ExitStatus,
     ) -> Array[@Concurrent.CleanupFailure] noraise {
@@ -605,22 +608,14 @@ async fn[P, A, E] plan_run(
       }
       full
     }
+    let control : PlanControl = { abort: false, no_fallback: false, }
     let mut step_attempt = 0
-    let mut last_status : @Concurrent.ExitStatus = Failed(
-      "execution plan step exhausted",
-    )
     for ;; {
       if @async.is_being_cancelled() {
-        let cfs = close_scope(
-          Interrupted(UserRequested("execution plan cancelled")),
-        )
         attempts_by_step.push((step.name, step_attempt))
         return failed(
-          with_cleanups(
-            combined.append_reason(
-              Interrupt(UserRequested("execution plan cancelled")),
-            ),
-            cfs,
+          combined.append_reason(
+            Interrupt(UserRequested("execution plan cancelled")),
           ),
         )
       }
@@ -641,30 +636,45 @@ async fn[P, A, E] plan_run(
       )
       emit_observer_isolated(on_event, Start(meta~))
       let started_ms = clock.now_ms()
-      let abort : Ref[Bool] = Ref(false)
-      let result : PlanAttemptOutcome[A, E] = match (ctx.val, step.layer) {
-        (Some(c), _) =>
+      control.abort = false
+      let result : PlanAttemptOutcome[A, E] = match step.layer {
+        None =>
           plan_attempt_outcome(
-            plan_guard(location, step.name, () => attempt(step, c, meta, abort)),
+            plan_guard(location, step.name, () => {
+              attempt(step, @Layer.Context::empty(), meta, control)
+            }),
           )
-        (None, Some(layer)) => {
+        Some(layer) => {
           let sc = @Async.AsyncScope::new()
+          scope.val = Some(sc)
           match layer.build_scoped(sc) {
             ExitSuccess(c) => {
-              scope.val = Some(sc)
-              ctx.val = Some(c)
-              plan_attempt_outcome(
+              let out = plan_attempt_outcome(
                 plan_guard(location, step.name, () => {
-                  attempt(step, c, meta, abort)
+                  attempt(step, c, meta, control)
                 }),
               )
+              match out {
+                Done(_) => {
+                  let cfs = close_scope(Succeeded)
+                  if cfs.is_empty() {
+                    out
+                  } else {
+                    Fatal(
+                      with_cleanups(@Concurrent.Cause::empty(), cfs),
+                      Succeeded,
+                    )
+                  }
+                }
+                Failed(e, cause, status) =>
+                  Failed(e, with_cleanups(cause, close_scope(status)), status)
+                Fatal(cause, status) =>
+                  Fatal(with_cleanups(cause, close_scope(status)), status)
+              }
             }
             ExitFailure(layer_cause) => {
               let status = plan_cause_exit_status(layer_cause)
-              let full = with_cleanups(
-                layer_cause,
-                close_plan_scope(sc, status),
-              )
+              let full = with_cleanups(layer_cause, close_scope(status))
               match full.find_fail() {
                 Some(e) if !full.has_interrupt() && !full.has_dies() =>
                   Failed(e, full, status)
@@ -673,7 +683,6 @@ async fn[P, A, E] plan_run(
             }
           }
         }
-        (None, None) => Fatal(@Concurrent.Cause::empty(), Succeeded)
       }
       let raw_dur = clock.now_ms() - started_ms
       let duration_ms = if raw_dur < 0L { 0L } else { raw_dur }
@@ -691,42 +700,34 @@ async fn[P, A, E] plan_run(
       }
       match result {
         Done(v) => {
-          let cfs = close_scope(Succeeded)
           attempts_by_step.push((step.name, step_attempt))
-          if cfs.is_empty() {
-            plan.emit_event(
-              AttemptSuccess(
-                step=step.name,
-                step_index=step_idx,
-                attempt=global_attempt,
-                duration_ms~,
-              ),
-            )
-            emit_observer_isolated(on_event, Success(meta~, duration_ms~))
-            return {
-              exit: ExitSuccess(v),
-              succeeded_step: Some(step.name),
-              attempts_by_step,
-            }
+          plan.emit_event(
+            AttemptSuccess(
+              step=step.name,
+              step_index=step_idx,
+              attempt=global_attempt,
+              duration_ms~,
+            ),
+          )
+          emit_observer_isolated(on_event, Success(meta~, duration_ms~))
+          return {
+            exit: ExitSuccess(v),
+            succeeded_step: Some(step.name),
+            attempts_by_step,
           }
-          let cleanup_cause = with_cleanups(@Concurrent.Cause::empty(), cfs)
-          report_failure(cleanup_cause)
-          return failed(combined.combine(cleanup_cause))
         }
-        Fatal(cause, status) => {
-          let full = with_cleanups(cause, close_scope(status))
-          report_failure(full)
+        Fatal(cause, _) => {
+          report_failure(cause)
           attempts_by_step.push((step.name, step_attempt))
-          return failed(combined.combine(full))
+          return failed(combined.combine(cause))
         }
-        Failed(e, cause, status) => {
+        Failed(e, cause, _) => {
           report_failure(cause)
           combined = combined.combine(cause)
-          last_status = status
           last_error = Some(e)
-          if abort.val {
+          if control.abort {
             attempts_by_step.push((step.name, step_attempt))
-            return failed(with_cleanups(cause, close_scope(status)))
+            return failed(cause)
           }
           let next = match policy {
             Some(decide) => decide(clock.now_ms(), e)
@@ -736,18 +737,10 @@ async fn[P, A, E] plan_run(
             None => break
             Some(delay) =>
               if delay > 0L && !clock.sleep_ms(delay) {
-                let cfs = close_scope(
-                  Interrupted(UserRequested("execution plan backoff cancelled")),
-                )
                 attempts_by_step.push((step.name, step_attempt))
                 return failed(
-                  with_cleanups(
-                    combined.append_reason(
-                      Interrupt(
-                        UserRequested("execution plan backoff cancelled"),
-                      ),
-                    ),
-                    cfs,
+                  combined.append_reason(
+                    Interrupt(UserRequested("execution plan backoff cancelled")),
                   ),
                 )
               }
@@ -755,8 +748,10 @@ async fn[P, A, E] plan_run(
         }
       }
     }
-    combined = with_cleanups(combined, close_scope(last_status))
     attempts_by_step.push((step.name, step_attempt))
+    if control.no_fallback {
+      return failed(combined)
+    }
   }
   failed(combined)
 }
@@ -774,7 +769,7 @@ pub async fn[A, E] ExecutionPlan::run_with_report(
   let r = plan_run(
     self,
     "ExecutionPlan::run_with_report",
-    async fn(step, ctx, _meta, _abort) {
+    async fn(step, ctx, _meta, _control) {
       match step.ctx_action {
         Some(ca) if step.layer is Some(_) => ca(ctx)
         _ => (step.action)()
@@ -845,7 +840,7 @@ pub async fn[P, A, E] with_execution_plan(
   plan_run(
     plan,
     "Resilience::with_execution_plan",
-    async fn(_step, ctx, meta, _abort) { run(ctx, meta) },
+    async fn(_step, ctx, meta, _control) { run(ctx, meta) },
     on_event,
   ).exit
 }
@@ -889,9 +884,9 @@ pub fn[P, A, E] ExecutionPlan::with_task(
 /// Run a reusable streaming producer `run_stream(ctx, meta, emit)` under `plan`, forwarding
 /// emitted items to `emit` and tracking global `attempt` + per-step `step_attempt` with
 /// isolated observer defects.
-/// When `prevent_fallback_on_partial_stream` is `true`, a failure occurring after at least
-/// one item was emitted aborts immediately instead of retrying or falling back to later steps
-/// (Effect `Stream.withExecutionPlan` parity).
+/// When `prevent_fallback_on_partial_stream` is `true` and a step has emitted at least one
+/// item, the step still retries as its policy allows, but once it is exhausted the plan
+/// fails instead of falling back to later steps (Effect `Stream.withExecutionPlan`).
 pub async fn[P, A, E] with_execution_plan_stream(
   plan : ExecutionPlan[P, E],
   run_stream : async (@Layer.Context, PlanMetadata, (A) -> Unit) -> @Concurrent.Outcome[
@@ -905,16 +900,13 @@ pub async fn[P, A, E] with_execution_plan_stream(
   plan_run(
     plan,
     "Resilience::with_execution_plan_stream",
-    async fn(_step, ctx, meta, abort) {
-      let emitted_any : Ref[Bool] = Ref(false)
-      let out = run_stream(ctx, meta, item => {
-        emitted_any.val = true
+    async fn(_step, ctx, meta, control) {
+      run_stream(ctx, meta, item => {
+        if prevent_fallback_on_partial_stream {
+          control.no_fallback = true
+        }
         emit(item)
       })
-      if prevent_fallback_on_partial_stream && emitted_any.val {
-        abort.val = true
-      }
-      out
     },
     on_event,
   ).exit

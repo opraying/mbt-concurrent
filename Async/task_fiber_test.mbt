@@ -642,23 +642,19 @@ async test "Semaphore with_permit/take_scoped, Deferred::complete_with, Synchron
   assert_eq(next_v, @Concurrent.Outcome::Success(30))
   assert_eq(sref.get(), 30)
 
-  let mod_none : @Concurrent.Outcome[String, String] = sref.modify_some_async(
-    "unchanged",
-    x => {
-      if x > 100 {
-        @Concurrent.Outcome::Success(Some(("big", 0)))
-      } else {
-        @Concurrent.Outcome::Success(None)
-      }
-    },
-  )
+  let mod_none : @Concurrent.Outcome[String, String] = sref.modify_some_async(x => {
+    if x > 100 {
+      @Concurrent.Outcome::Success(("big", Some(0)))
+    } else {
+      @Concurrent.Outcome::Success(("unchanged", None))
+    }
+  })
   assert_eq(mod_none, @Concurrent.Outcome::Success("unchanged"))
   assert_eq(sref.get(), 30)
 
-  let mod_some : @Concurrent.Outcome[String, String] = sref.modify_some_async(
-    "unchanged",
-    x => @Concurrent.Outcome::Success(Some(("was-\{x}", x + 1))),
-  )
+  let mod_some : @Concurrent.Outcome[String, String] = sref.modify_some_async(x => {
+    @Concurrent.Outcome::Success(("was-\{x}", Some(x + 1)))
+  })
   assert_eq(mod_some, @Concurrent.Outcome::Success("was-30"))
   assert_eq(sref.get(), 31)
 

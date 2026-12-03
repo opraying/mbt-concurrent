@@ -100,7 +100,7 @@ async test "KeyValueStore prefix isolation, clear_prefix, is_empty, modify_bytes
   // KeyValueStore::make alias works identically to KeyValueStore::custom
   let via_make = @Persistence.KeyValueStore::make(
     get=k => root.get_bytes(k),
-    set=(k, v) => root.set_bytes(k, v),
+    set=(k, v) => root.set(k, @utf8.decode_lossy(v)),
     remove=k => root.remove(k),
     keys=() => root.keys(),
     clear=() => root.clear(),

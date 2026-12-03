@@ -722,18 +722,18 @@ pub async fn[A, E] SynchronizedRef::update_and_get_async(
 }
 
 ///|
-/// Atomically inspect and conditionally modify the state via `f`.
-/// When `f(cur)` yields `Success(Some((ret, next)))`, installs `next` and returns `Success(ret)`.
-/// When `f(cur)` yields `Success(None)`, leaves state unchanged and returns `Success(default)`.
+/// Atomically inspect and conditionally modify the state via `f` (Effect
+/// `SynchronizedRef.modifySomeEffect`): `f(cur)` yields `Success((ret, next))`;
+/// `Some(v)` installs `v`, `None` leaves the state unchanged, and `ret` is
+/// returned either way.
 pub async fn[A, B, E] SynchronizedRef::modify_some_async(
   self : SynchronizedRef[A],
-  default : B,
-  f : async (A) -> @Concurrent.Outcome[(B, A)?, E],
+  f : async (A) -> @Concurrent.Outcome[(B, A?), E],
 ) -> @Concurrent.Outcome[B, E] noraise {
   self.modify_async(cur => {
     match f(cur) {
-      Success(Some((ret, next))) => @Concurrent.Outcome::Success((ret, next))
-      Success(None) => @Concurrent.Outcome::Success((default, cur))
+      Success((ret, next)) =>
+        @Concurrent.Outcome::Success((ret, next.unwrap_or(cur)))
       other => recast_non_success(other, "SynchronizedRef::modify_some_async")
     }
   })
@@ -755,18 +755,16 @@ pub async fn[A, B] SynchronizedRef::modify(
 }
 
 ///|
-/// Like `SynchronizedRef::modify`, but `f` may return `None` to leave the state unchanged
-/// and yield `default`.
+/// Like `SynchronizedRef::modify`, but the new state is optional (Effect
+/// `SynchronizedRef.modifySome`): `f(cur)` returns `(ret, Some(next))` to install
+/// `next` or `(ret, None)` to leave the state unchanged; `ret` is returned.
 pub async fn[A, B] SynchronizedRef::modify_some(
   self : SynchronizedRef[A],
-  default : B,
-  f : (A) -> (B, A)?,
+  f : (A) -> (B, A?),
 ) -> B noraise {
   self.modify(cur => {
-    match f(cur) {
-      Some(pair) => pair
-      None => (default, cur)
-    }
+    let (ret, next) = f(cur)
+    (ret, next.unwrap_or(cur))
   })
 }
 

@@ -82,23 +82,6 @@ async fn close_scoped_entry_protected(
 }
 
 ///|
-fn parse_optional_ttl_ms(ttl : @Concurrent.Duration?) -> Int64? {
-  match ttl {
-    None => None
-    Some(d) =>
-      match d.to_nanos() {
-        None => None
-        Some(ns) =>
-          if ns <= 0L {
-            Some(0L)
-          } else {
-            Some((ns - 1L) / 1_000_000L + 1L)
-          }
-      }
-  }
-}
-
-///|
 /// Capacity-bounded O(1) LRU + TTL scoped resource cache with singleflight deduplication
 /// (Effect v4 `ScopedCache[K, V, E]`). Each cached entry owns a dedicated child
 /// `@Async.AsyncScope` that is automatically torn down under `@async.protect_from_cancel`
@@ -128,7 +111,9 @@ pub struct ScopedCache[K, V, E] {
 
 ///|
 /// Create a new `ScopedCache[K, V, E]` bounded to `capacity` entries (`>= 1`) with optional
-/// `ttl` expiration, injectable `clock`, `cleanup_timeout_ms`, and scoped resource loader `lookup`.
+/// `ttl` expiration, injectable `clock`, `cleanup_timeout_ms`, and scoped resource loader `lookup`
+/// (Effect `ScopedCache.make`). Every lookup result, success or failure, is cached for
+/// `ttl` (until evicted when omitted); a zero `ttl` caches nothing.
 #alias(new)
 pub fn[K : Eq + Hash, V, E] ScopedCache::make(
   capacity~ : Int32,
@@ -138,10 +123,11 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::make(
   cleanup_timeout_ms~ : Int32 = 5000,
 ) -> ScopedCache[K, V, E] {
   let cap = if capacity < 1 { 1 } else { capacity }
+  let ttl = ttl.unwrap_or(@Concurrent.Duration::infinity())
   {
     capacity: cap,
-    ttl_ms: parse_optional_ttl_ms(ttl),
-    time_to_live: None,
+    ttl_ms: None,
+    time_to_live: Some((_, _) => ttl),
     lookup,
     clock,
     cleanup_timeout_ms,
@@ -569,10 +555,37 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::set(
 }
 
 ///|
-/// Non-blocking cache hit check for `key` respecting TTL and updating LRU recency.
-/// Expired entry scopes are queued for cleanup on the next async cache operation.
-#alias(get_success)
+/// Non-blocking look-up of `key` without triggering a lookup (Effect
+/// `ScopedCache.getOption`): respects TTL and updates LRU recency. A cached
+/// failure is returned as that failure; a miss, an expired entry or a lookup
+/// still in flight give `Success(None)`.
 pub fn[K : Eq + Hash, V, E] ScopedCache::get_option(
+  self : ScopedCache[K, V, E],
+  key : K,
+) -> @Concurrent.Outcome[V?, E] {
+  if self.closed {
+    return Success(None)
+  }
+  guard self.index_by_key.get(key) is Some(idx) && self.slots[idx] is Some(node) else {
+    return Success(None)
+  }
+  if self.is_expired(node.expires_at, self.now_ms()) {
+    if self.remove_slot(idx) is Some(handle) {
+      handle.release_requested = true
+      self.pending_close.push(handle)
+    }
+    return Success(None)
+  }
+  self.move_to_head(idx)
+  self.hits = self.hits + 1L
+  node.exit.to_outcome().map(v => Some(v))
+}
+
+///|
+/// Non-blocking cache hit check for `key` respecting TTL and updating LRU recency
+/// (Effect `ScopedCache.getSuccess`); a cached failure gives `None`.
+/// Expired entry scopes are queued for cleanup on the next async cache operation.
+pub fn[K : Eq + Hash, V, E] ScopedCache::get_success(
   self : ScopedCache[K, V, E],
   key : K,
 ) -> V? {
@@ -658,19 +671,41 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::contains(
 }
 
 ///|
-/// Return the number of non-expired entries currently stored in this scoped cache.
-pub fn[K : Eq + Hash, V, E] ScopedCache::size(
+/// Like Effect, a pending entry for a `key` not yet cached takes its capacity
+/// slot before its lookup runs, so the least recently used entries are evicted
+/// (and released) first. `extra` counts pending lookups not in `in_flight`.
+async fn[K : Eq + Hash, V, E] ScopedCache::evict_for_pending(
   self : ScopedCache[K, V, E],
-) -> Int32 {
-  self.prune_expired_to_pending()
+  key : K,
+  extra : Int32,
+) -> Unit noraise {
+  if self.index_by_key.get(key) is Some(_) {
+    return
+  }
+  let evicted : Array[ScopedEntryHandle] = []
+  while self.index_by_key.length() + self.in_flight.length() + extra >
+        self.capacity &&
+        self.tail >= 0 {
+    if self.remove_slot(self.tail) is Some(old_handle) {
+      evicted.push(old_handle)
+    }
+    self.evictions = self.evictions + 1L
+  }
+  for old_handle in evicted {
+    ignore(self.release_handle(old_handle))
+  }
+}
+
+///|
+/// Return the number of entries currently stored in this scoped cache (Effect
+/// `ScopedCache.size`): an expired entry is counted until an access notices it.
+pub fn[K, V, E] ScopedCache::size(self : ScopedCache[K, V, E]) -> Int32 {
   self.index_by_key.length()
 }
 
 ///|
 /// Return a `CacheStats` snapshot of hits, misses, live size, in-flight lookups, and evictions.
-pub fn[K : Eq + Hash, V, E] ScopedCache::stats(
-  self : ScopedCache[K, V, E],
-) -> CacheStats {
+pub fn[K, V, E] ScopedCache::stats(self : ScopedCache[K, V, E]) -> CacheStats {
   {
     hits: self.hits,
     misses: self.misses,
@@ -859,6 +894,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
     wake: @cond_var.Cond(),
   }
   self.in_flight[key] = flight
+  self.evict_for_pending(key, 0)
   let mut settled = false
   let mut scope_owned = true
   defer (if !settled {
@@ -1103,6 +1139,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
     Some(tokens) => tokens.push(token)
     None => self.active_refreshes[key] = [token]
   }
+  self.evict_for_pending(key, 1)
   let new_scope = @Async.AsyncScope::new()
   let new_handle : ScopedEntryHandle = {
     scope: new_scope,
@@ -1267,10 +1304,24 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(
 }
 
 ///|
+/// Invalidate the entry for `key` when it holds a successful value satisfying
+/// `predicate` (Effect `ScopedCache.invalidateWhen`), releasing its scope.
+/// Returns `true` when the entry was removed; a miss, an expired entry, a
+/// cached failure or a value failing `predicate` give `false`.
+pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(
+  self : ScopedCache[K, V, E],
+  key : K,
+  predicate : (V) -> Bool,
+) -> Bool noraise {
+  guard self.get_success(key) is Some(v) && predicate(v) else { return false }
+  self.invalidate(key)
+}
+
+///|
 /// Remove all cached entries whose key satisfies `predicate`, detach any matching active
 /// in-flight lookups/refreshes, and release each removed entry's child handle.
 /// Returns the number of matching cached entries removed.
-pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(
+pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_keys_when(
   self : ScopedCache[K, V, E],
   predicate : (K) -> Bool,
 ) -> Int32 noraise {
@@ -1331,15 +1382,16 @@ pub async fn[K, V, E] ScopedCache::invalidate_all(
       t.invalidated = true
     }
   })
+  // Least recently used first, like Effect (its map keeps insertion order).
   let to_release : Array[ScopedEntryHandle] = []
-  let mut cur = self.head
+  let mut cur = self.tail
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
         if node.entry_handle is Some(handle) {
           to_release.push(handle)
         }
-        cur = node.next
+        cur = node.prev
       }
       None => break
     }

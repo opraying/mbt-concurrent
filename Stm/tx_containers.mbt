@@ -178,33 +178,47 @@ pub fn[K : Eq + Hash, V] TxHashMap::contains(
 }
 
 ///|
-/// Atomically transform the entry at `key` using `f`: returning `Some(v)` sets
-/// `key` to `v` and returning `None` removes `key`. Returns the resulting `V?`.
-#alias(modify_at)
+/// Replace the value at `key` with `f(value)` when `key` is present and return
+/// the previous value (Effect `TxHashMap.modify`); an absent key is left absent
+/// and gives `None`.
 pub fn[K : Eq + Hash, V] TxHashMap::modify(
   self : TxHashMap[K, V],
   tx : TxJournal,
   key : K,
-  f : (V?) -> V?,
+  f : (V) -> V,
 ) -> V? {
   let cur = tx.get(self.entries)
+  guard cur.get(key) is Some(prev) else { return None }
+  let next = cur.copy()
+  next[key] = f(prev)
+  tx.set(self.entries, next)
+  Some(prev)
+}
+
+///|
+/// Transform the entry at `key` with `f` (Effect `TxHashMap.modifyAt`):
+/// `f` receives the current value or `None`; returning `Some(v)` sets `key` to
+/// `v` and returning `None` removes it.
+pub fn[K : Eq + Hash, V] TxHashMap::modify_at(
+  self : TxHashMap[K, V],
+  tx : TxJournal,
+  key : K,
+  f : (V?) -> V?,
+) -> Unit {
+  let cur = tx.get(self.entries)
   let prev = cur.get(key)
-  let next_val = f(prev)
-  match next_val {
+  match f(prev) {
     Some(v) => {
       let next = cur.copy()
       next[key] = v
       tx.set(self.entries, next)
-      Some(v)
     }
-    None => {
+    None =>
       if prev is Some(_) {
         let next = cur.copy()
         ignore(next.remove(key))
         tx.set(self.entries, next)
       }
-      None
-    }
   }
 }
 

@@ -124,6 +124,17 @@ export const suite = {
         add(v + "/" + fs, "divideUnsafe", [v, fin], () => enc(D.divideUnsafe(d, f)), tag)
       }
     }
+    // Unit constructors keep negative values (Effect has no clamping).
+    // (Effect has no micros constructor.) Past the Int64 nanosecond range ours
+    // saturates to +-Infinity (tag int64-range).
+    const units = { nanos: 1n, millis: 1000000n, seconds: 1000000000n, minutes: 60000000000n, hours: 3600000000000n, days: 86400000000000n, weeks: 604800000000000n }
+    for (const [u, scale] of Object.entries(units)) {
+      for (const n of [0, 1, 5, -1, -5, 1000, -1000, 2147483647, -2147483648]) {
+        const ns = BigInt(n) * scale
+        const big = ns > 9223372036854775807n || ns < -9223372036854775807n
+        add(u + "(" + n + ")", "make", [u, n], () => enc(u === "nanos" ? D.nanos(BigInt(n)) : D[u](n)), () => [big && "int64-range"])
+      }
+    }
     return out
   }
 }

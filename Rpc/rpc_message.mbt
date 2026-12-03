@@ -311,6 +311,11 @@ pub fn CauseEntryEncoded::from_json(
 pub(all) enum ExitEncoded {
   Success(Json)
   Failure(Array[CauseEntryEncoded])
+  /// An exit still encoded by a binary serialization's hole codec (the
+  /// SchemaBinary frame of `RpcSerialization::schema_binary`'s `exit` bytes).
+  /// `RpcServer` produces it and `RpcClient` decodes it with the procedure's
+  /// exit schema; its JSON form is the base64 text of the bytes.
+  Hole(Bytes)
 }
 
 ///|
@@ -330,6 +335,7 @@ pub fn ExitEncoded::to_json(self : ExitEncoded) -> Json {
       }
       obj["cause"] = Json::array(arr)
     }
+    Hole(bytes) => return Json::string(@Encoding.Base64::encode(bytes[:]))
   }
   Json::object(obj)
 }

@@ -972,13 +972,13 @@
     "effect": "getOption",
     "status": "same",
     "ours": "@State.Cache::get_option",
-    "sig": "async fn[K : Eq + Hash, V, E] Cache::get_option(Self[K, V, E], K) -> V? noraise"
+    "sig": "async fn[K : Eq + Hash, V, E] Cache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E] noraise"
    },
    {
     "effect": "getSuccess",
     "status": "same",
-    "ours": "@State.Cache::get_option",
-    "sig": "async fn[K : Eq + Hash, V, E] Cache::get_option(Self[K, V, E], K) -> V? noraise"
+    "ours": "@State.Cache::get_success",
+    "sig": "async fn[K : Eq + Hash, V, E] Cache::get_success(Self[K, V, E], K) -> V? noraise"
    },
    {
     "effect": "set",
@@ -1002,7 +1002,7 @@
     "effect": "invalidateWhen",
     "status": "same",
     "ours": "@State.Cache::invalidate_when",
-    "sig": "fn[K : Eq + Hash, V, E] Cache::invalidate_when(Self[K, V, E], (K) -> Bool) -> Int32"
+    "sig": "async fn[K : Eq + Hash, V, E] Cache::invalidate_when(Self[K, V, E], K, (V) -> Bool) -> Bool noraise"
    },
    {
     "effect": "refresh",
@@ -1020,7 +1020,7 @@
     "effect": "size",
     "status": "same",
     "ours": "@State.Cache::size",
-    "sig": "fn[K : Eq + Hash, V, E] Cache::size(Self[K, V, E]) -> Int32"
+    "sig": "fn[K, V, E] Cache::size(Self[K, V, E]) -> Int32"
    },
    {
     "effect": "keys",
@@ -1044,6 +1044,7 @@
   "oursOnly": [
    "@State.Cache::get_either",
    "@State.Cache::get_exit_option",
+   "@State.Cache::invalidate_keys_when",
    "@State.Cache::set_exit",
    "@State.Cache::stats"
   ],
@@ -14829,13 +14830,13 @@
     "effect": "getOption",
     "status": "same",
     "ours": "@State.ScopedCache::get_option",
-    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> V?"
+    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E]"
    },
    {
     "effect": "getSuccess",
     "status": "same",
-    "ours": "@State.ScopedCache::get_option",
-    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> V?"
+    "ours": "@State.ScopedCache::get_success",
+    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::get_success(Self[K, V, E], K) -> V?"
    },
    {
     "effect": "set",
@@ -14859,7 +14860,7 @@
     "effect": "invalidateWhen",
     "status": "same",
     "ours": "@State.ScopedCache::invalidate_when",
-    "sig": "async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(Self[K, V, E], (K) -> Bool) -> Int32 noraise"
+    "sig": "async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(Self[K, V, E], K, (V) -> Bool) -> Bool noraise"
    },
    {
     "effect": "refresh",
@@ -14877,7 +14878,7 @@
     "effect": "size",
     "status": "same",
     "ours": "@State.ScopedCache::size",
-    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::size(Self[K, V, E]) -> Int32"
+    "sig": "fn[K, V, E] ScopedCache::size(Self[K, V, E]) -> Int32"
    },
    {
     "effect": "keys",
@@ -14900,6 +14901,7 @@
   ],
   "oursOnly": [
    "@State.ScopedCache::close",
+   "@State.ScopedCache::invalidate_keys_when",
    "@State.ScopedCache::stats"
   ],
   "count": {
@@ -16718,7 +16720,7 @@
     "effect": "withExecutionPlan",
     "status": "same",
     "ours": "@Stream.Stream::with_execution_plan",
-    "sig": "fn[A, E] Stream::with_execution_plan(Self[A, E], @Resilience.ExecutionPlan[Self[A, E], E], prevent_fallback_on_partial_stream? : Bool, on_event? : (@Resilience.PlanEvent[E]) -> Unit) -> Self[A, E]"
+    "sig": "fn[P, A, E] Stream::with_execution_plan(Self[A, E], @Resilience.ExecutionPlan[P, E], prevent_fallback_on_partial_stream? : Bool, on_event? : async (@Resilience.PlanAttemptEvent[E]) -> Unit) -> Self[A, E]"
    },
    {
     "effect": "take",
@@ -17481,7 +17483,7 @@
     "effect": "modifySomeEffect",
     "status": "same",
     "ours": "@State.SubscriptionRef::modify_some_async",
-    "sig": "async fn[A, B, E] SubscriptionRef::modify_some_async(Self[A], B, async (A) -> @Concurrent.Outcome[(B, A)?, E]) -> @Concurrent.Outcome[B, E] noraise"
+    "sig": "async fn[A, B, E] SubscriptionRef::modify_some_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A?), E]) -> @Concurrent.Outcome[B, E] noraise"
    },
    {
     "effect": "set",
@@ -17679,13 +17681,13 @@
     "effect": "modifySome",
     "status": "same",
     "ours": "@Async.SynchronizedRef::modify_some",
-    "sig": "async fn[A, B] SynchronizedRef::modify_some(Self[A], B, (A) -> (B, A)?) -> B noraise"
+    "sig": "async fn[A, B] SynchronizedRef::modify_some(Self[A], (A) -> (B, A?)) -> B noraise"
    },
    {
     "effect": "modifySomeEffect",
     "status": "same",
     "ours": "@Async.SynchronizedRef::modify_some_async",
-    "sig": "async fn[A, B, E] SynchronizedRef::modify_some_async(Self[A], B, async (A) -> @Concurrent.Outcome[(B, A)?, E]) -> @Concurrent.Outcome[B, E] noraise"
+    "sig": "async fn[A, B, E] SynchronizedRef::modify_some_async(Self[A], async (A) -> @Concurrent.Outcome[(B, A?), E]) -> @Concurrent.Outcome[B, E] noraise"
    },
    {
     "effect": "set",
@@ -18456,13 +18458,13 @@
     "effect": "modify",
     "status": "same",
     "ours": "@Stm.TxHashMap::modify",
-    "sig": "fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V?) -> V?) -> V?"
+    "sig": "fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V) -> V) -> V?"
    },
    {
     "effect": "modifyAt",
     "status": "same",
-    "ours": "@Stm.TxHashMap::modify",
-    "sig": "fn[K : Eq + Hash, V] TxHashMap::modify(Self[K, V], TxJournal, K, (V?) -> V?) -> V?"
+    "ours": "@Stm.TxHashMap::modify_at",
+    "sig": "fn[K : Eq + Hash, V] TxHashMap::modify_at(Self[K, V], TxJournal, K, (V?) -> V?) -> Unit"
    },
    {
     "effect": "keys",
@@ -19060,7 +19062,7 @@
     "effect": "offerAll",
     "status": "same",
     "ours": "@Stm.TxQueue::offer_all",
-    "sig": "fn[A] TxQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Bool"
+    "sig": "fn[A] TxQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Array[A]"
    },
    {
     "effect": "take",
@@ -20360,6 +20362,7 @@
   ],
   "oursOnly": [
    "@Persistence.PersistedCache::contains",
+   "@Persistence.PersistedCache::from_persistence",
    "@Persistence.PersistedCache::get",
    "@Persistence.PersistedCache::invalidate",
    "@Persistence.PersistedCache::invalidate_all",
@@ -26040,7 +26043,7 @@
     "effect": "toCodecStrict",
     "status": "same",
     "ours": "@Encoding.SchemaBinary::to_codec_strict",
-    "sig": "fn[A] SchemaBinary::to_codec_strict(@Schema.Schema[A], fingerprint? : Bool) -> BinaryCodec[A]"
+    "sig": "fn[A] SchemaBinary::to_codec_strict(@Schema.Schema[A]) -> BinaryCodec[A]"
    },
    {
     "effect": "toCodecDirect",
@@ -26121,7 +26124,9 @@
     "sig": "fn SchemaBinary::uint64() -> @Schema.Schema[@bigint.BigInt]"
    }
   ],
-  "oursOnly": [],
+  "oursOnly": [
+   "@Encoding.SchemaBinary::bytes"
+  ],
   "count": {
    "same": 15
   }
@@ -28574,7 +28579,7 @@
     "effect": "makeNoSerialization",
     "status": "same",
     "ours": "@Rpc.RpcClient::make_no_serialization",
-    "sig": "fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool) -> (Self, (FromServer) -> Unit)"
+    "sig": "fn RpcClient::make_no_serialization(on_from_client~ : async (FromClient) -> Unit noraise, supports_ack? : Bool, headers? : @Http.Headers, middlewares? : ArrayView[RpcMiddlewareClient], tracer? : @Observe.Tracer, parent_span? : @Observe.Span, span_prefix? : String, span_attributes? : ArrayView[(String, String)], disable_tracing? : Bool, serialization? : RpcSerialization) -> (Self, (FromServer) -> Unit)"
    },
    {
     "effect": "make",
@@ -28893,7 +28898,7 @@
     "effect": "layerSchemaBinary",
     "status": "same",
     "ours": "@Rpc.RpcSerialization::layer_schema_binary",
-    "sig": "fn[E] RpcSerialization::layer_schema_binary(max_frame_size? : Int32, fingerprint_payloads? : Bool, dictionary? : Bool) -> @Layer.Layer[E]"
+    "sig": "fn[E] RpcSerialization::layer_schema_binary(max_frame_size? : Int32, fingerprint_payloads? : Bool) -> @Layer.Layer[E]"
    }
   ],
   "oursOnly": [
@@ -28919,7 +28924,7 @@
     "effect": "makeNoSerialization",
     "status": "same",
     "ours": "@Rpc.RpcServer::make_no_serialization",
-    "sig": "fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], supports_ack? : Bool, context? : @Layer.Context) -> Self"
+    "sig": "fn RpcServer::make_no_serialization(RpcGroup, RpcHandlers, on_from_server~ : async (Int32, FromServer) -> Unit noraise, on_client_end? : async (Int32) -> Unit noraise, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], supports_ack? : Bool, context? : @Layer.Context, serialization? : RpcSerialization) -> Self"
    },
    {
     "effect": "make",
@@ -29018,7 +29023,10 @@
    "@Rpc.RpcServer::await_idle",
    "@Rpc.RpcServer::disconnect",
    "@Rpc.RpcServer::in_flight_count",
+   "@Rpc.RpcServer::layer_protocol_websocket",
+   "@Rpc.RpcServer::make_protocol_with_http_effect_websocket",
    "@Rpc.RpcServer::tag",
+   "@Rpc.RpcServer::to_http_effect_websocket",
    "@Rpc.RpcServer::to_http_router",
    "@Rpc.RpcServer::write"
   ],

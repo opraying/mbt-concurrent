@@ -1276,19 +1276,22 @@ pub fn[A] TxQueue::try_offer(
 }
 
 ///|
-/// Atomically offer all items from `items` into the queue.
-/// On a bounded queue, calls `tx.retry_tx()` and returns `false` if remaining
-/// capacity cannot fit the whole batch.
+/// Offer every item in order and return the items that were not accepted
+/// (Effect `TxQueue.offerAll`): a bounded queue retries the transaction while
+/// the items do not fit, a dropping queue rejects items once full, a sliding
+/// queue evicts the oldest items (so nothing is rejected), and an ended or
+/// shut-down queue rejects every item.
 pub fn[A] TxQueue::offer_all(
   self : TxQueue[A],
   tx : TxJournal,
   items : ArrayView[A],
-) -> Bool {
+) -> Array[A] {
   if tx.get(self.shutdown_ref) || tx.get(self.ended_ref) {
-    return false
+    return items.to_owned()
   }
+  let rejected : Array[A] = []
   if items.is_empty() {
-    return true
+    return rejected
   }
   let mut cur = tx.get(self.items)
   match self.strategy {
@@ -1297,30 +1300,26 @@ pub fn[A] TxQueue::offer_all(
         cur = cur.push_back(item)
       }
       tx.set(self.items, cur)
-      true
     }
     Bounded => {
       if cur.size + items.length() > self.capacity {
         tx.retry_tx()
-        return false
+        return items.to_owned()
       }
       for item in items {
         cur = cur.push_back(item)
       }
       tx.set(self.items, cur)
-      true
     }
     Dropping => {
-      let mut all_accepted = true
       for item in items {
         if cur.size < self.capacity {
           cur = cur.push_back(item)
         } else {
-          all_accepted = false
+          rejected.push(item)
         }
       }
       tx.set(self.items, cur)
-      all_accepted
     }
     Sliding => {
       for item in items {
@@ -1333,9 +1332,9 @@ pub fn[A] TxQueue::offer_all(
         cur = cur.push_back(item)
       }
       tx.set(self.items, cur)
-      true
     }
   }
+  rejected
 }
 
 ///|

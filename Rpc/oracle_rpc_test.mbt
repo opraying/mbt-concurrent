@@ -91,12 +91,17 @@ fn orpc_server(j : Json) -> @Rpc.FromServer raise {
 }
 
 ///|
-fn orpc_hex(b : Bytes) -> Json {
+fn orpc_hex_str(b : Bytes) -> String {
   let sb = StringBuilder()
   for x in b {
     sb.write_string(x.to_int().to_string(radix=16).pad_start(2, '0'))
   }
-  { "hex": Json::string(sb.to_string()) }
+  sb.to_string()
+}
+
+///|
+fn orpc_hex(b : Bytes) -> Json {
+  { "hex": Json::string(orpc_hex_str(b)) }
 }
 
 ///|
@@ -225,9 +230,227 @@ fn orpc_session(input : Json) -> Json raise {
 }
 
 ///|
+/// A message of the binary sessions: holes are base64 strings (an exit is
+/// \`ExitEncoded::Hole\`).
+fn orpc_server_binary(j : Json) -> @Rpc.FromServer raise {
+  match j {
+    { "_tag": "Exit", "requestId": id, "exit": String(h), .. } => {
+      guard @Rpc.RequestId::from_json(id) is Ok(request_id) else {
+        fail("rpc oracle: id")
+      }
+      Exit(request_id~, exit=Hole(@Encoding.Base64::decode(h[:])))
+    }
+    _ => orpc_server(j)
+  }
+}
+
+///|
+fn orpc_unhex(s : String) -> Bytes raise {
+  let digit = fn(c : UInt16) -> Int32 raise {
+    let c = c.to_int()
+    if c >= 48 && c <= 57 {
+      c - 48
+    } else if c >= 97 && c <= 102 {
+      c - 87
+    } else {
+      fail("rpc oracle: bad hex")
+    }
+  }
+  let out : Array[Byte] = []
+  for i = 0; i + 1 < s.length(); i = i + 2 {
+    out.push((digit(s.at(i)) * 16 + digit(s.at(i + 1))).to_byte())
+  }
+  Bytes::from_array(out)
+}
+
+///|
+fn orpc_binary_session(input : Json) -> Json raise {
+  let opts = orpc_opt(input, "opts").unwrap_or(Json::object(Map([])))
+  let serialization = @Rpc.RpcSerialization::schema_binary(
+    max_frame_size=match orpc_opt(opts, "maxFrameSize") {
+      Some(Number(n, ..)) => n.to_int()
+      _ => 16 * 1024 * 1024
+    },
+    fingerprint_payloads=orpc_opt(opts, "fingerprintPayloads") is Some(True),
+  )
+  let parser = serialization.make_parser()
+  guard orpc_field(input, "steps") is Array(steps) else {
+    fail("rpc oracle: steps")
+  }
+  let outs : Array[Json] = []
+  for step in steps {
+    let client = orpc_opt(step, "side") is Some(String("client"))
+    let hex = fn(b : Bytes?) -> Json {
+      match b {
+        Some(b) => orpc_hex(b)
+        None => Json::null()
+      }
+    }
+    let out : Json = try {
+      match (orpc_opt(step, "enc"), orpc_opt(step, "encMany")) {
+        (Some(m), _) =>
+          if client {
+            hex(parser.encode_from_client_bytes(orpc_client(m)))
+          } else {
+            hex(parser.encode_from_server_bytes(orpc_server_binary(m)))
+          }
+        (_, Some(Array(ms))) =>
+          if client {
+            hex(parser.encode_from_client_batch_bytes(ms.map(orpc_client)))
+          } else {
+            hex(
+              parser.encode_from_server_batch_bytes(ms.map(orpc_server_binary)),
+            )
+          }
+        _ => {
+          let bytes = orpc_unhex(orpc_str(step, "decHex"))
+          if client {
+            Json::array(
+              parser.decode_from_client_bytes(bytes).map(m => m.to_json()),
+            )
+          } else {
+            Json::array(
+              parser.decode_from_server_bytes(bytes).map(m => m.to_json()),
+            )
+          }
+        }
+      }
+    } catch {
+      @Rpc.RpcSerializationError::MaxBufferSizeExceeded(..) =>
+        { "raised": "MaxBufferSizeExceeded" }
+      @Rpc.RpcSerializationError::NdjsonDecodeError(..) =>
+        { "raised": "NdjsonDecodeError" }
+      @Rpc.RpcSerializationError::JsonDecodeError(..) =>
+        { "raised": "JsonDecodeError" }
+      e => raise e
+    }
+    outs.push(out)
+  }
+  { "steps": Json::array(outs) }
+}
+
+///|
+/// The procedures of the "serve" cases (mirroring scripts/oracle/suites/rpc.mjs).
+fn orpc_serve_group() -> (@Rpc.RpcGroup, @Rpc.RpcHandlers) {
+  let str = @Schema.Schema::string()
+  let greet_error = @Schema.Schema::tagged_struct(
+    "GreetError",
+    @Schema.Fields::one(@Schema.Field::required("reason", str)),
+  )
+  let greet = @Rpc.Rpc::make(
+    "Greet",
+    payload=@Schema.Schema::struct2(
+      @Schema.Field::required("name", str),
+      @Schema.Field::optional("times", @Schema.Schema::number()),
+      build=(n, t) => (n, t),
+      deconstruct=p => p,
+    ),
+    success=str,
+    error=greet_error,
+  )
+  let count = @Rpc.Rpc::make_stream(
+    "Count",
+    payload=@Schema.Schema::number(),
+    success=@Schema.Schema::number(),
+    error=str,
+  )
+  let tags = @Rpc.Rpc::make(
+    "Tags",
+    payload=@Schema.Schema::array(
+      @Schema.Schema::struct2(
+        @Schema.Field::required("k", str),
+        @Schema.Field::optional("v", @Schema.Schema::number()),
+        build=(k, v) => (k, v),
+        deconstruct=p => p,
+      ),
+    ),
+    success=@Schema.Schema::record(@Schema.Schema::number()),
+    error=(@Schema.Schema::never() : @Schema.Schema[String]),
+  )
+  let handlers = @Rpc.RpcHandlers::empty()
+    .handle(greet, (p, _ctx) => {
+      let (name, times) = p
+      match name {
+        "fail" => Failure("no fail")
+        "die" => Defect({ message: "boom", location: "oracle", })
+        _ => {
+          let sb = StringBuilder()
+          for _ in 0..<times.unwrap_or(1.0).to_int() {
+            sb.write_string(name)
+          }
+          Success(sb.to_string())
+        }
+      }
+    })
+    .handle_stream(count, (n, _ctx) => {
+      if n == 0.0 {
+        @Stream.Stream::fail("empty")
+      } else {
+        let xs : Array[Double] = []
+        for i in 1..<=n.to_int() {
+          xs.push(i.to_double())
+        }
+        @Stream.Stream::from_array(xs)
+      }
+    })
+    .handle(tags, (items, _ctx) => {
+      let m : Map[String, Double] = Map([])
+      for item in items {
+        let (k, v) = item
+        m[k] = m.get(k).unwrap_or(0.0) + v.unwrap_or(0.0)
+      }
+      Success(m)
+    })
+  (@Rpc.RpcGroup::empty().add(greet).add(count).add(tags), handlers)
+}
+
+///|
+/// Serve one request whose payload hole Effect encoded; the holes of the
+/// responses, as hex.
+async fn orpc_serve(input : Json) -> Json {
+  let (group, handlers) = orpc_serve_group()
+  let sent : Array[@Rpc.FromServer] = []
+  let server = @Rpc.RpcServer::make_no_serialization(
+    group,
+    handlers,
+    on_from_server=(_cid, m) => sent.push(m),
+    serialization=@Rpc.RpcSerialization::schema_binary(
+      fingerprint_payloads=orpc_opt(input, "fingerprint") is Some(True),
+    ),
+  )
+  let payload = orpc_unhex(orpc_str(input, "payloadHex"))
+  let env = @Rpc.RpcRequestEnvelope::make(
+    id=@Rpc.RequestId::from_int64(1L),
+    tag=orpc_str(input, "tag"),
+    payload=Json::string(@Encoding.Base64::encode(payload[:])),
+    discard=orpc_opt(input, "discard") is Some(True),
+  )
+  @async.with_task_group(tg => {
+    server.write(tg, 0, Request(env))
+    server.write(tg, 0, Eof)
+  })
+  let holes : Array[Json] = []
+  for m in sent {
+    match m {
+      Exit(exit=Hole(b), ..) => holes.push(Json::string(orpc_hex_str(b)))
+      Chunk(values=[String(h)], ..) =>
+        holes.push(Json::string(orpc_hex_str(@Encoding.Base64::decode(h[:]))))
+      other => holes.push(other.to_json())
+    }
+  }
+  Json::array(holes)
+}
+
+///|
 fn orpc_run(op : String, input : Json) -> Json raise {
   match op {
     "session" => orpc_session(input)
+    "binarySession" => orpc_binary_session(input)
+    "serve" | "call" =>
+      match orpc_served.get(input.stringify()) {
+        Some(out) => out
+        None => fail("rpc oracle: serve case not run")
+      }
     "isTerminal" => Json::boolean(orpc_server(input).is_terminal_response())
     "info" => {
       let s = orpc_serialization(orpc_str(input, "fmt"), Json::null())
@@ -241,6 +464,79 @@ fn orpc_run(op : String, input : Json) -> Json raise {
 }
 
 ///|
-test "oracle: Rpc wire formats against Effect" {
+/// Call Greet through an `RpcClient` over schema_binary holes: the payload
+/// hole it sends and the result it decodes from Effect's exit hole.
+async fn orpc_call(input : Json) -> Json {
+  let str = @Schema.Schema::string()
+  let greet = @Rpc.Rpc::make(
+    "Greet",
+    payload=@Schema.Schema::struct2(
+      @Schema.Field::required("name", str),
+      @Schema.Field::optional("times", @Schema.Schema::number()),
+      build=(n, t) => (n, t),
+      deconstruct=p => p,
+    ),
+    success=str,
+    error=@Schema.Schema::tagged_struct(
+      "GreetError",
+      @Schema.Fields::one(@Schema.Field::required("reason", str)),
+    ),
+  )
+  let exit = orpc_unhex(orpc_str(input, "exitHex"))
+  let sent : Ref[String] = { val: "", }
+  let writer : Ref[((@Rpc.FromServer) -> Unit)?] = { val: None, }
+  let (client, write) = @Rpc.RpcClient::make_no_serialization(
+    on_from_client=m => {
+      if m is Request(env) && env.payload is String(h) {
+        sent.val = orpc_hex_str(@Encoding.Base64::decode(h[:])) catch {
+          _ => "bad"
+        }
+        if writer.val is Some(w) {
+          w(Exit(request_id=env.id, exit=Hole(exit)))
+        }
+      }
+    },
+    supports_ack=false,
+    disable_tracing=true,
+    serialization=@Rpc.RpcSerialization::schema_binary(
+      fingerprint_payloads=orpc_opt(input, "fingerprint") is Some(True),
+    ),
+  )
+  writer.val = Some(write)
+  let payload = match orpc_field(input, "payload") {
+    { "name": String(n), "times": Number(t, ..), .. } => (n, Some(t))
+    { "name": String(n), .. } => (n, None)
+    _ => fail("rpc oracle: payload")
+  }
+  let result : Json = match client.call(greet, payload) {
+    Success(v) => { "success": Json::string(v) }
+    Failure(RpcError(e)) => { "failure": Json::string(e) }
+    Defect(_) => { "defect": true }
+    Interrupted(_) | InterruptedWithCleanup(_, _) => { "interrupted": true }
+    other => { "other": Json::string(@debug.to_string(other)) }
+  }
+  { "payloadHex": Json::string(sent.val), "result": result }
+}
+
+///|
+/// Results of the (async) "serve" cases, computed before `oracle_check`.
+let orpc_served : Map[String, Json] = Map([])
+
+///|
+async test "oracle: Rpc wire formats against Effect" {
+  guard @json.parse(oracle_rpc_fixture) is { "cases": Array(cases), .. } else {
+    fail("rpc oracle: fixture")
+  }
+  for c in cases {
+    if c is { "op": "serve", "in": input, .. } {
+      orpc_served[input.stringify()] = orpc_serve(input) catch {
+        _ => { "raised": true }
+      }
+    } else if c is { "op": "call", "in": input, .. } {
+      orpc_served[input.stringify()] = orpc_call(input) catch {
+        _ => { "raised": true }
+      }
+    }
+  }
   oracle_check("rpc", oracle_rpc_fixture, oracle_rpc_allowlist, orpc_run)
 }

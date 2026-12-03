@@ -491,9 +491,9 @@ async test "Deterministic TestClock TTL and capacity eviction in Cache, ScopedCa
 
   // Advance 49ms -> still valid; +1ms (50ms total) -> expired
   ignore(tc.adjust(49L))
-  assert_eq(cache.get_option("a"), Some(1))
+  assert_eq(cache.get_success("a"), Some(1))
   ignore(tc.adjust(1L))
-  assert_eq(cache.get_option("a"), None)
+  assert_eq(cache.get_success("a"), None)
   assert_eq(cache.entries().length(), 0)
   assert_eq(cache.get("a"), @Concurrent.Outcome::Success(4))
 

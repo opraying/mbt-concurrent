@@ -173,6 +173,46 @@ fn oht_run(op : String, input : Json) -> Json raise {
         "cookie": cs.to_cookie_header(),
       }
     }
+    ("cookies.setSequence", Array(steps)) => {
+      let mut cs = @Http.Cookies::empty()
+      let names : Array[String] = []
+      for step in steps {
+        guard step is Array([String(name), String(value), Object(o)]) else {
+          fail("http oracle: bad cookie step")
+        }
+        cs = cs.set_cookie(
+          @Http.Cookie::make_cookie_unsafe(
+            name,
+            value,
+            options=oht_cookie_options(o),
+          ),
+        )
+        if !names.contains(name) {
+          names.push(name)
+        }
+      }
+      let set_cookie : Json = Json::array(
+        cs.to_set_cookie_headers().map(Json::string),
+      ) catch {
+        _ => raised
+      }
+      {
+        "setCookie": set_cookie,
+        "cookie": cs.to_cookie_header(),
+        "values": oht_map_pairs(cs.to_record()),
+        "get": Json::array(
+          names.map(n => {
+            match cs.get(n) {
+              Some(c) => Json::string(c.value)
+              None => Json::null()
+            }
+          }),
+        ),
+        "removed": Json::array(
+          cs.remove(names[0]).to_set_cookie_headers().map(Json::string),
+        ),
+      }
+    }
     ("cookies.serialize", Array([String(name), String(value), Object(o)])) => {
       let options = oht_cookie_options(o)
       let c = @Http.Cookie::make_cookie(name, value, options~) catch {

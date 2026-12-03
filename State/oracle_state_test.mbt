@@ -1,0 +1,459 @@
+// Replays the Effect State oracle (scripts/oracle/suites/state.mjs): Ref /
+// SynchronizedRef / SubscriptionRef operation scripts and Cache / ScopedCache
+// scripts on a TestClock.
+
+///|
+fn ostate_int(j : Json) -> Int32 raise {
+  guard j is Number(n, ..) else { fail("state oracle: expected number") }
+  n.to_int()
+}
+
+///|
+fn ostate_num(n : Int32) -> Json {
+  Json::number(n.to_double())
+}
+
+///|
+fn ostate_even(x : Int32) -> Bool {
+  x % 2 == 0
+}
+
+///|
+/// One ref operation over a uniform async interface.
+priv struct OstateRef {
+  get : async () -> Int32
+  set : async (Int32) -> Unit
+  get_and_set : async (Int32) -> Int32
+  set_and_get : async (Int32) -> Int32
+  get_and_update : async ((Int32) -> Int32) -> Int32
+  get_and_update_some : async ((Int32) -> Int32?) -> Int32
+  update : async ((Int32) -> Int32) -> Unit
+  update_and_get : async ((Int32) -> Int32) -> Int32
+  update_some : async ((Int32) -> Int32?) -> Unit
+  update_some_and_get : async ((Int32) -> Int32?) -> Int32
+  modify : async ((Int32) -> (Int32, Int32)) -> Int32
+  modify_some : async ((Int32) -> (Int32, Int32?)) -> Int32
+}
+
+///|
+fn ostate_plain_ref(r : @State.Ref[Int32]) -> OstateRef {
+  {
+    get: () => r.get(),
+    set: v => r.set(v),
+    get_and_set: v => r.get_and_set(v),
+    set_and_get: v => r.set_and_get(v),
+    get_and_update: f => r.get_and_update(f),
+    get_and_update_some: f => r.get_and_update_some(f),
+    update: f => r.update(f),
+    update_and_get: f => r.update_and_get(f),
+    update_some: f => r.update_some(f),
+    update_some_and_get: f => r.update_some_and_get(f),
+    modify: f => r.modify(f),
+    modify_some: f => r.modify_some(f),
+  }
+}
+
+///|
+fn ostate_sync_ref(r : @Async.SynchronizedRef[Int32]) -> OstateRef {
+  {
+    get: () => r.get(),
+    set: v => r.set(v),
+    get_and_set: v => r.get_and_set(v),
+    set_and_get: v => r.set_and_get(v),
+    get_and_update: f => r.get_and_update(f),
+    get_and_update_some: f => r.get_and_update_some(f),
+    update: f => r.update(f),
+    update_and_get: f => r.update_and_get(f),
+    update_some: f => r.update_some(f),
+    update_some_and_get: f => r.update_some_and_get(f),
+    modify: f => r.modify(f),
+    modify_some: f => r.modify_some(f),
+  }
+}
+
+///|
+fn ostate_sub_ref(r : @State.SubscriptionRef[Int32]) -> OstateRef {
+  {
+    get: () => r.get(),
+    set: v => ignore(r.set(v)),
+    get_and_set: v => r.get_and_set(v),
+    set_and_get: v => r.set_and_get(v),
+    get_and_update: f => r.get_and_update(f),
+    get_and_update_some: f => r.get_and_update_some(f),
+    update: f => r.update(f),
+    update_and_get: f => r.update_and_get(f),
+    update_some: f => r.update_some(f),
+    update_some_and_get: f => r.update_some_and_get(f),
+    modify: f => r.modify(f),
+    modify_some: f => r.modify_some(f),
+  }
+}
+
+///|
+async fn ostate_ref_op(r : OstateRef, op : Map[String, Json]) -> Json {
+  guard op.get("o") is Some(String(name)) else { fail("state oracle: op") }
+  let a = match op.get("args") {
+    Some(Array([x, ..])) => ostate_int(x)
+    _ => 0
+  }
+  let some = fn(x : Int32) -> Int32? {
+    if ostate_even(x) {
+      Some(x + a)
+    } else {
+      None
+    }
+  }
+  match name {
+    "get" => ostate_num((r.get)())
+    "set" => {
+      (r.set)(a)
+      Json::null()
+    }
+    "getAndSet" => ostate_num((r.get_and_set)(a))
+    "setAndGet" => ostate_num((r.set_and_get)(a))
+    "getAndUpdate" => ostate_num((r.get_and_update)(x => x + a))
+    "getAndUpdateSome" => ostate_num((r.get_and_update_some)(some))
+    "update" => {
+      (r.update)(x => x + a)
+      Json::null()
+    }
+    "updateAndGet" => ostate_num((r.update_and_get)(x => x * a))
+    "updateSome" => {
+      (r.update_some)(some)
+      Json::null()
+    }
+    "updateSomeAndGet" => ostate_num((r.update_some_and_get)(some))
+    "modify" => ostate_num((r.modify)(x => (x * 10, x + a)))
+    "modifySome" => ostate_num((r.modify_some)(x => (x * 10, some(x))))
+    _ => fail("state oracle: unknown ref op \{name}")
+  }
+}
+
+///|
+async fn ostate_ref(input : Json) -> Json {
+  guard input is Object(spec) &&
+    spec.get("kind") is Some(String(kind)) &&
+    spec.get("ops") is Some(Array(ops)) &&
+    spec.get("subscribeAt") is Some(Array(sub_at_json)) else {
+    fail("state oracle: bad ref case")
+  }
+  let init = ostate_int(spec.get("init").unwrap())
+  let sub_at = sub_at_json.map(x => ostate_int(x))
+  let sub_ref = @State.SubscriptionRef::new(init)
+  let r = match kind {
+    "ref" => ostate_plain_ref(@State.Ref::new(init))
+    "synchronized" => ostate_sync_ref(@Async.SynchronizedRef::new(init))
+    _ => ostate_sub_ref(sub_ref)
+  }
+  let subs : Array[@State.PubSubSubscription[Int32]] = []
+  let results : Array[Json] = []
+  for i in 0..<=ops.length() {
+    if kind == "subscription" && sub_at.contains(i) {
+      subs.push(sub_ref.subscribe())
+    }
+    if i < ops.length() {
+      guard ops[i] is Object(o) else { fail("state oracle: op") }
+      results.push(ostate_ref_op(r, o))
+    }
+  }
+  let out : Map[String, Json] = {
+    "results": Json::array(results),
+    "final": ostate_num((r.get)()),
+  }
+  if kind == "subscription" {
+    out["seen"] = Json::array(
+      subs.map(s => Json::array(s.take_up_to(1000).map(ostate_num))),
+    )
+  }
+  Json::object(out)
+}
+
+///|
+fn ostate_exit(o : @Concurrent.Outcome[String, String]) -> Json {
+  match o {
+    Success(v) => { "ok": Json::string(v) }
+    Failure(e) | FailureWithCleanup(e, _) => { "err": Json::string(e) }
+    _ => { "die": true }
+  }
+}
+
+///|
+fn ostate_opt(o : @Concurrent.Outcome[String?, String]) -> Json {
+  match o {
+    Success(Some(v)) => Json::string(v)
+    Success(None) => Json::null()
+    Failure(e) | FailureWithCleanup(e, _) => { "err": Json::string(e) }
+    _ => { "die": true }
+  }
+}
+
+///|
+fn ostate_str_opt(o : String?) -> Json {
+  match o {
+    Some(v) => Json::string(v)
+    None => Json::null()
+  }
+}
+
+///|
+fn ostate_sorted(xs : Array[String]) -> Json {
+  let ys = xs.copy()
+  ys.sort()
+  Json::array(ys.map(s => Json::string(s)))
+}
+
+///|
+fn ostate_sorted_entries(xs : Array[(String, String)]) -> Json {
+  let ys = xs.copy()
+  ys.sort_by((a, b) => a.0.compare(b.0))
+  Json::array(ys.map(e => Json::array([Json::string(e.0), Json::string(e.1)])))
+}
+
+///|
+/// The TTL of a case: a fixed number of milliseconds, or per-exit `{ok, err}`.
+fn ostate_ttl(
+  spec : Map[String, Json],
+) -> ((@Concurrent.Exit[String, String], String) -> @Concurrent.Duration)? raise {
+  match spec.get("ttl") {
+    None => None
+    Some(Object(t)) => {
+      let ok = ostate_int(t.get("ok").unwrap())
+      let err = ostate_int(t.get("err").unwrap())
+      Some((exit, _) => {
+        match exit {
+          ExitSuccess(_) => @Concurrent.Duration::millis(ok.to_int64())
+          ExitFailure(_) => @Concurrent.Duration::millis(err.to_int64())
+        }
+      })
+    }
+    Some(ms) => {
+      let ms = ostate_int(ms)
+      Some((_, _) => @Concurrent.Duration::millis(ms.to_int64()))
+    }
+  }
+}
+
+///|
+async fn ostate_cache(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("ops") is Some(Array(ops)) else {
+    fail("state oracle: bad cache case")
+  }
+  let scoped = spec.get("scoped") is Some(True)
+  let capacity = ostate_int(spec.get("capacity").unwrap())
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = tc.as_clock()
+  let log : Array[Json] = []
+  let calls = Ref(0)
+  let next_value = fn(key : String) -> String? {
+    calls.val += 1
+    log.push(Json::string("lookup:" + key))
+    if key.has_prefix("e") {
+      None
+    } else {
+      Some(key + ":" + calls.val.to_string())
+    }
+  }
+  let lookup = async fn(key : String) -> @Concurrent.Outcome[String, String] {
+    @async.pause()
+    match next_value(key) {
+      Some(v) => Success(v)
+      None => Failure("E" + key)
+    }
+  }
+  let scoped_lookup = async fn(
+    key : String,
+    scope : @Async.AsyncScope,
+  ) -> @Concurrent.Outcome[String, String] {
+    @async.pause()
+    match next_value(key) {
+      Some(v) => {
+        log.push(Json::string("acquire:" + v))
+        ignore(
+          scope.add_finalizer("oracle", _ => {
+            log.push(Json::string("release:" + v))
+            Ok(())
+          }),
+        )
+        Success(v)
+      }
+      None => Failure("E" + key)
+    }
+  }
+  let ttl = ostate_ttl(spec)
+  let fixed_ttl = match spec.get("ttl") {
+    Some(Number(n, ..)) => Some(n.to_int64())
+    _ => None
+  }
+  let results : Array[Json] = []
+  if scoped {
+    let cache : @State.ScopedCache[String, String, String] = match
+      (fixed_ttl, ttl) {
+      (Some(ms), _) =>
+        @State.ScopedCache::make(
+          capacity~,
+          lookup=scoped_lookup,
+          ttl=@Concurrent.Duration::millis(ms),
+          clock=Some(clock),
+        )
+      (None, Some(f)) =>
+        @State.ScopedCache::make_with(
+          capacity~,
+          lookup=scoped_lookup,
+          time_to_live=f,
+          clock=Some(clock),
+        )
+      (None, None) =>
+        @State.ScopedCache::make(
+          capacity~,
+          lookup=scoped_lookup,
+          clock=Some(clock),
+        )
+    }
+    for op in ops {
+      guard op is Object(o) && o.get("o") is Some(String(name)) else {
+        fail("state oracle: op")
+      }
+      let args = match o.get("args") {
+        Some(Array(a)) => a
+        _ => []
+      }
+      let key = fn(i : Int32) -> String raise {
+        guard args[i] is String(s) else { fail("state oracle: key") }
+        s
+      }
+      results.push(
+        match name {
+          "get" => ostate_exit(cache.get(key(0)))
+          "getOption" => ostate_opt(cache.get_option(key(0)))
+          "getSuccess" => ostate_str_opt(cache.get_success(key(0)))
+          "set" => {
+            cache.set(key(0), key(1))
+            Json::null()
+          }
+          "has" => Json::boolean(cache.contains(key(0)))
+          "invalidate" => {
+            ignore(cache.invalidate(key(0)))
+            Json::null()
+          }
+          "invalidateWhen" => {
+            let suffix = key(1)
+            Json::boolean(
+              cache.invalidate_when(key(0), v => v.has_suffix(suffix)),
+            )
+          }
+          "refresh" => ostate_exit(cache.refresh(key(0)))
+          "invalidateAll" => {
+            ignore(cache.invalidate_all())
+            Json::null()
+          }
+          "size" => ostate_num(cache.size())
+          "keys" => ostate_sorted(cache.keys())
+          "values" => ostate_sorted(cache.values())
+          "entries" => ostate_sorted_entries(cache.entries())
+          "sleep" => {
+            ignore(tc.adjust(ostate_int(args[0]).to_int64()))
+            Json::null()
+          }
+          _ => fail("state oracle: unknown cache op \{name}")
+        },
+      )
+    }
+    ignore(cache.close())
+  } else {
+    let cache : @State.Cache[String, String, String] = match (fixed_ttl, ttl) {
+      (Some(ms), _) =>
+        @State.Cache::new(capacity~, lookup~, ttl_ms=ms, clock=Some(clock))
+      (None, Some(f)) =>
+        @State.Cache::make_with(
+          capacity~,
+          lookup~,
+          time_to_live=f,
+          clock=Some(clock),
+        )
+      (None, None) => @State.Cache::new(capacity~, lookup~, clock=Some(clock))
+    }
+    for op in ops {
+      guard op is Object(o) && o.get("o") is Some(String(name)) else {
+        fail("state oracle: op")
+      }
+      let args = match o.get("args") {
+        Some(Array(a)) => a
+        _ => []
+      }
+      let key = fn(i : Int32) -> String raise {
+        guard args[i] is String(s) else { fail("state oracle: key") }
+        s
+      }
+      results.push(
+        match name {
+          "get" => ostate_exit(cache.get(key(0)))
+          "getOption" => ostate_opt(cache.get_option(key(0)))
+          "getSuccess" => ostate_str_opt(cache.get_success(key(0)))
+          "set" => {
+            cache.set(key(0), key(1))
+            Json::null()
+          }
+          "has" => Json::boolean(cache.contains(key(0)))
+          "invalidate" => {
+            ignore(cache.invalidate(key(0)))
+            Json::null()
+          }
+          "invalidateWhen" => {
+            let suffix = key(1)
+            Json::boolean(
+              cache.invalidate_when(key(0), v => v.has_suffix(suffix)),
+            )
+          }
+          "refresh" => ostate_exit(cache.refresh(key(0)))
+          "invalidateAll" => {
+            cache.invalidate_all()
+            Json::null()
+          }
+          "size" => ostate_num(cache.size())
+          "keys" => ostate_sorted(cache.keys())
+          "values" => ostate_sorted(cache.values())
+          "entries" => ostate_sorted_entries(cache.entries())
+          "sleep" => {
+            ignore(tc.adjust(ostate_int(args[0]).to_int64()))
+            Json::null()
+          }
+          _ => fail("state oracle: unknown cache op \{name}")
+        },
+      )
+    }
+  }
+  { "results": Json::array(results), "log": Json::array(log) }
+}
+
+///|
+async test "oracle: State refs and caches match Effect" {
+  let fixture = @json.parse(oracle_state_fixture)
+  guard fixture is Object(f) && f.get("cases") is Some(Array(cases)) else {
+    fail("state oracle: bad fixture")
+  }
+  // The harness runner is synchronous, so the async cases are evaluated here
+  // first and the harness then compares the recorded results.
+  let outs : Map[String, Json] = Map([])
+  for c in cases {
+    guard c is Object(cc) &&
+      cc.get("id") is Some(String(id)) &&
+      cc.get("op") is Some(String(op)) else {
+      continue
+    }
+    let input = cc.get("in").unwrap()
+    let res = try {
+      if op == "ref" {
+        ostate_ref(input)
+      } else {
+        ostate_cache(input)
+      }
+    } catch {
+      e => { "raised": Json::string(e.to_string()) }
+    }
+    ignore(id)
+    outs[input.stringify()] = res
+  }
+  oracle_check("state", oracle_state_fixture, oracle_state_allowlist, (_, input) => {
+    outs.get(input.stringify()).unwrap_or(Json::null())
+  })
+}

@@ -56,6 +56,16 @@ pub struct KeyValueStore {
     Bytes?,
     StoreError,
   ])?
+  // string-level overrides (the memory store remembers which values were
+  // written as bytes and reads those back as Base64, like Effect's layerMemory)
+  priv get_string_fn : (async (String) -> @Concurrent.Outcome[
+    String?,
+    StoreError,
+  ])?
+  priv set_string_fn : (async (String, String) -> @Concurrent.Outcome[
+    Unit,
+    StoreError,
+  ])?
 }
 
 ///|
@@ -117,13 +127,17 @@ async fn[A] run_store_op(
 /// Construct a `KeyValueStore` backed by an in-memory hash map.
 pub fn KeyValueStore::memory() -> KeyValueStore {
   let data : Map[String, Bytes] = Map([])
+  // keys whose value was written as bytes: `get` reads them back as Base64
+  let binary : Map[String, Bool] = Map([])
   {
     get_fn: key => @Concurrent.Outcome::Success(data.get(key)),
     set_fn: (key, value) => {
       data[key] = value
+      binary[key] = true
       @Concurrent.Outcome::Success(())
     },
     remove_fn: key => {
+      ignore(binary.remove(key))
       match data.get(key) {
         Some(_) => {
           ignore(data.remove(key))
@@ -139,8 +153,25 @@ pub fn KeyValueStore::memory() -> KeyValueStore {
     },
     clear_fn: () => {
       data.clear()
+      binary.clear()
       @Concurrent.Outcome::Success(())
     },
+    get_string_fn: Some(key => {
+      match data.get(key) {
+        None => @Concurrent.Outcome::Success(None)
+        Some(bytes) =>
+          if binary.get(key) is Some(true) {
+            @Concurrent.Outcome::Success(Some(@base64.encode(bytes)))
+          } else {
+            kv_decode_utf8(key, bytes)
+          }
+      }
+    }),
+    set_string_fn: Some((key, value) => {
+      data[key] = @utf8.encode(value)
+      binary[key] = false
+      @Concurrent.Outcome::Success(())
+    }),
     // Synchronous: nothing can run between the comparison and the write.
     cas_fn: (key, expected, new_value) => {
       if data.get(key) != expected {
@@ -204,6 +235,8 @@ pub fn KeyValueStore::custom(
     cas_fn,
     atomic_cas,
     modify_fn: modify_atomic,
+    get_string_fn: None,
+    set_string_fn: None,
   }
 }
 
@@ -392,29 +425,41 @@ pub async fn KeyValueStore::set_bytes(
 
 ///|
 /// Retrieve the UTF-8 string value stored under `key`, or `None` if absent.
-/// Returns `StoreError::CodecError` if the stored bytes are not valid UTF-8.
+/// Returns `StoreError::CodecError` if the stored bytes are not valid UTF-8. Like
+/// Effect's `layerMemory`, the memory store returns a value written with
+/// `set_bytes` as its Base64 text.
 pub async fn KeyValueStore::get(
   self : KeyValueStore,
   key : String,
 ) -> @Concurrent.Outcome[String?, StoreError] noraise {
+  if self.get_string_fn is Some(f) {
+    return run_store_op("KeyValueStore::get", () => f(key))
+  }
   self
   .get_bytes(key)
   .flat_map(opt => {
     match opt {
       None => @Concurrent.Outcome::Success(None)
-      Some(bytes) =>
-        try @utf8.decode(bytes) catch {
-          err =>
-            @Concurrent.Outcome::Failure(
-              StoreError::CodecError(
-                "UTF-8 decode failed for key '\{key}': \{@debug.to_string(err)}",
-              ),
-            )
-        } noraise {
-          decoded => @Concurrent.Outcome::Success(Some(decoded))
-        }
+      Some(bytes) => kv_decode_utf8(key, bytes)
     }
   })
+}
+
+///|
+fn kv_decode_utf8(
+  key : String,
+  bytes : Bytes,
+) -> @Concurrent.Outcome[String?, StoreError] {
+  try @utf8.decode(bytes) catch {
+    err =>
+      @Concurrent.Outcome::Failure(
+        StoreError::CodecError(
+          "UTF-8 decode failed for key '\{key}': \{@debug.to_string(err)}",
+        ),
+      )
+  } noraise {
+    decoded => @Concurrent.Outcome::Success(Some(decoded))
+  }
 }
 
 ///|
@@ -424,6 +469,9 @@ pub async fn KeyValueStore::set(
   key : String,
   value : String,
 ) -> @Concurrent.Outcome[Unit, StoreError] noraise {
+  if self.set_string_fn is Some(f) {
+    return run_store_op("KeyValueStore::set", () => f(key, value))
+  }
   let encoded = @utf8.encode(value)
   self.set_bytes(key, encoded)
 }
@@ -609,6 +657,8 @@ pub fn KeyValueStore::prefix_view(
   {
     get_fn: async fn(key) { parent.get_bytes(prefix + key) },
     set_fn: async fn(key, value) { parent.set_bytes(prefix + key, value) },
+    get_string_fn: Some(async fn(key) { parent.get(prefix + key) }),
+    set_string_fn: Some(async fn(key, value) { parent.set(prefix + key, value) }),
     remove_fn: async fn(key) { parent.remove(prefix + key) },
     keys_fn: async fn() {
       parent
@@ -872,7 +922,13 @@ pub async fn KeyValueStore::import_json(
   let mut imported = 0
   for pair in decoded {
     let (k, bs) = pair
-    match self.set_bytes(k, bs) {
+    // Text values are restored as text so `get` reads them back unchanged.
+    let written = try @utf8.decode(bs) catch {
+      _ => self.set_bytes(k, bs)
+    } noraise {
+      text => self.set(k, text)
+    }
+    match written {
       Success(_) => imported = imported + 1
       Failure(e) => return Failure(e)
       FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)

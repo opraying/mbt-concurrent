@@ -336,6 +336,15 @@ pub struct RpcSerialization {
   priv is_binary_format : Bool
   priv is_json_rpc_format : Bool
   priv parser_factory : (((RpcSerializationError) -> Unit)?) -> RpcParser
+  /// `Some(fingerprint)` when the schema-dependent holes are SchemaBinary
+  /// frames (Effect `codecFor = SchemaBinary.toCodecDirect`).
+  priv binary_holes : Bool?
+}
+
+///|
+/// A fresh hole codec for this serialization (`None`: holes are JSON).
+fn RpcSerialization::hole_codec(self : RpcSerialization) -> RpcHoleCodec? {
+  self.binary_holes.map(RpcHoleCodec::new)
 }
 
 ///|
@@ -490,6 +499,7 @@ pub fn RpcSerialization::json() -> RpcSerialization {
     includes_framing: false,
     is_binary_format: false,
     is_json_rpc_format: false,
+    binary_holes: None,
     parser_factory: _on_err => {
       let decode_fn = fn(
         data : String,
@@ -549,6 +559,7 @@ pub fn RpcSerialization::make_ndjson(
     includes_framing: true,
     is_binary_format: false,
     is_json_rpc_format: false,
+    binary_holes: None,
     parser_factory: on_err => {
       let splitter = LineSplitter::new(max_buffer_size)
       let decode_fn = fn(
@@ -886,8 +897,9 @@ fn decode_json_rpc_client(
 }
 
 ///|
-/// Server-side message for an unknown procedure (see `RpcServer::write`).
-let unknown_procedure_prefix : String = "Unknown RPC procedure: "
+/// Server-side message for an unknown procedure (see `RpcServer::write`;
+/// Effect's `Unknown request tag: <tag>`).
+let unknown_procedure_prefix : String = "Unknown request tag: "
 
 ///|
 /// Effect's `Number(u)` for a JSON value, as used for the JSON-RPC
@@ -951,6 +963,7 @@ fn encode_json_rpc_server(msg : FromServer) -> Json? {
     Exit(request_id~, exit~) => {
       obj["id"] = request_id.to_json()
       match exit {
+        Hole(_) => return None
         Success(v) => obj["result"] = v
         Failure(entries) => {
           let (code, message) = json_rpc_failure_code(entries)
@@ -1417,6 +1430,7 @@ pub fn RpcSerialization::json_rpc(
     includes_framing: false,
     is_binary_format: false,
     is_json_rpc_format: true,
+    binary_holes: None,
     parser_factory: on_err => {
       make_json_rpc_parser(
         base.make_parser(on_decode_error?=on_err),
@@ -1444,6 +1458,7 @@ pub fn RpcSerialization::nd_json_rpc(
     includes_framing: true,
     is_binary_format: false,
     is_json_rpc_format: true,
+    binary_holes: None,
     parser_factory: on_err => {
       make_json_rpc_parser(
         base.make_parser(on_decode_error?=on_err),
@@ -1456,52 +1471,210 @@ pub fn RpcSerialization::nd_json_rpc(
 }
 
 ///|
+/// Effect raises a `SchemaError` for every malformed or oversized frame.
 fn map_schema_binary_error(
   err : @Encoding.EncodingError,
-  max_frame_size : Int32,
 ) -> RpcSerializationError {
-  if max_frame_size > 0 && err.message().contains("max_frame_size") {
-    MaxBufferSizeExceeded(max_buffer_size=max_frame_size)
-  } else {
-    JsonDecodeError(message=err.message())
+  JsonDecodeError(message=err.message())
+}
+
+///|
+/// Effect `RpcMessage.EncodedSchema`: every envelope with its holes filled
+/// as bytes.
+fn rpc_envelope_layout() -> @Encoding.BinaryLayout {
+  let s = @Encoding.BinaryLayout::string()
+  let id = @Encoding.BinaryLayout::union([s, @Encoding.BinaryLayout::number()])
+  let bytes = @Encoding.BinaryLayout::bytes()
+  let undefined = @Encoding.BinaryLayout::undefined()
+  let tag = fn(name : String) {
+    @Encoding.BinaryField::required(
+      "_tag",
+      @Encoding.BinaryLayout::literal(Json::string(name)),
+    )
+  }
+  let opt = fn(name : String, l : @Encoding.BinaryLayout) {
+    @Encoding.BinaryField::optional(
+      name,
+      @Encoding.BinaryLayout::union([l, undefined]),
+    )
+  }
+  let req = fn(name : String, l : @Encoding.BinaryLayout) {
+    @Encoding.BinaryField::required(name, l)
+  }
+  let lit_true = @Encoding.BinaryLayout::literal(Json::boolean(true))
+  @Encoding.BinaryLayout::union([
+    @Encoding.BinaryLayout::struct_([
+      tag("Request"),
+      req("id", id),
+      req("tag", s),
+      req("payload", bytes),
+      req(
+        "headers",
+        @Encoding.BinaryLayout::array(@Encoding.BinaryLayout::tuple([s, s])),
+      ),
+      opt("isNotification", lit_true),
+      opt("discard", lit_true),
+      opt("traceId", s),
+      opt("spanId", s),
+      opt("sampled", @Encoding.BinaryLayout::boolean()),
+    ]),
+    @Encoding.BinaryLayout::struct_([tag("Ack"), req("requestId", id)]),
+    @Encoding.BinaryLayout::struct_([tag("Interrupt"), req("requestId", id)]),
+    @Encoding.BinaryLayout::struct_([tag("Ping")]),
+    @Encoding.BinaryLayout::struct_([tag("Eof")]),
+    @Encoding.BinaryLayout::struct_([
+      tag("Chunk"),
+      req("requestId", id),
+      req("values", bytes),
+    ]),
+    @Encoding.BinaryLayout::struct_([
+      tag("Exit"),
+      req("requestId", id),
+      req("exit", bytes),
+    ]),
+    @Encoding.BinaryLayout::struct_([tag("Defect"), req("defect", bytes)]),
+    @Encoding.BinaryLayout::struct_([tag("Pong")]),
+  ])
+}
+
+///|
+let rpc_envelope : @Encoding.BinaryLayout = rpc_envelope_layout()
+
+///|
+/// The defect hole (Effect `codecFor(Schema.Defect())`: a JSON leaf).
+let rpc_defect_layout : @Encoding.BinaryLayout = @Encoding.BinaryLayout::json()
+
+///|
+fn binary_hole_string(bytes : Bytes) -> Json {
+  Json::string(@Encoding.Base64::encode(bytes[:]))
+}
+
+///|
+/// The envelope of a `FromServer` message whose payload holes are filled
+/// (`ExitEncoded::Hole`, one base64 chunk value); the defect hole is filled
+/// here. `None` for a message the envelope cannot carry.
+fn binary_server_envelope(m : FromServer, fingerprint : Bool) -> Json? {
+  match m {
+    Exit(request_id~, exit=Hole(bytes)) =>
+      Some({
+        "_tag": "Exit",
+        "requestId": request_id.to_json(),
+        "exit": binary_hole_string(bytes),
+      })
+    Chunk(request_id~, values=[String(_) as hole]) =>
+      Some({
+        "_tag": "Chunk",
+        "requestId": request_id.to_json(),
+        "values": hole,
+      })
+    Defect(defect) => {
+      let bytes = rpc_defect_layout.codec(fingerprint~).encode(defect) catch {
+          _ => return None
+        }
+      Some({ "_tag": "Defect", "defect": binary_hole_string(bytes) })
+    }
+    Pong => Some({ "_tag": "Pong" })
+    _ => None
   }
 }
 
 ///|
-/// Binary RPC serialization using `@Encoding.SchemaBinary` with fingerprinted
-/// self-delimiting frames (`application/vnd.effect.rpc+schema-binary`,
-/// Effect `RpcSerialization.layerSchemaBinary`). Frames default to a 16 MiB
-/// maximum size; pass `0` or negative for unbounded.
+/// The envelope of a `FromClient` message (its payload hole a base64 string).
+fn binary_client_envelope(m : FromClient) -> Json? {
+  match m {
+    Request(env) =>
+      if env.payload is String(_) {
+        Some(env.to_json())
+      } else {
+        None
+      }
+    Ack(..) | Interrupt(..) | Eof | Ping => Some(m.to_json())
+    ClientChunk(..) | ClientEnd(..) | Unexpected(_) => None
+  }
+}
+
+///|
+fn binary_decode_server(
+  j : Json,
+  fingerprint : Bool,
+) -> FromServer raise RpcSerializationError {
+  guard j is Object(o) else {
+    raise JsonDecodeError(message="FromServer message must be a JSON object")
+  }
+  let request_id = fn() raise RpcSerializationError {
+    match o.get("requestId").map(RequestId::from_json) {
+      Some(Ok(id)) => id
+      Some(Err(msg)) => raise JsonDecodeError(message=msg)
+      None => raise JsonDecodeError(message="missing 'requestId'")
+    }
+  }
+  let hole = fn(key : String) raise RpcSerializationError {
+    guard o.get(key) is Some(String(s)) else {
+      raise JsonDecodeError(message="missing '\{key}'")
+    }
+    @Encoding.Base64::decode(s[:]) catch {
+      err => raise JsonDecodeError(message=err.message())
+    }
+  }
+  match o.get("_tag") {
+    Some(String("Exit")) =>
+      Exit(request_id=request_id(), exit=Hole(hole("exit")))
+    Some(String("Chunk")) => {
+      let id = request_id()
+      ignore(hole("values"))
+      Chunk(request_id=id, values=[o.get("values").unwrap_or(Json::null())])
+    }
+    Some(String("Defect")) => {
+      let bytes = hole("defect")
+      Defect(
+        rpc_defect_layout.codec(fingerprint~).decode(bytes[:]) catch {
+          err => raise JsonDecodeError(message=err.message())
+        },
+      )
+    }
+    Some(String("Pong")) => Pong
+    _ => raise JsonDecodeError(message="Unknown FromServer '_tag'")
+  }
+}
+
+///|
+/// Binary RPC serialization using `@Encoding.SchemaBinary`
+/// (`application/vnd.effect.rpc+schema-binary`, Effect
+/// `RpcSerialization.layerSchemaBinary`), byte-compatible with Effect: each
+/// message is a self-delimiting fingerprinted frame of
+/// `RpcMessage.EncodedSchema`, whose payload, chunk, exit and defect holes
+/// are themselves SchemaBinary frames of the procedure's schemas (filled by
+/// `RpcServer` and `RpcClient`). `fingerprint_payloads` frames the holes
+/// in fingerprint mode as well. Frames default to a 16 MiB maximum size; pass
+/// `0` or a negative size for unbounded. `ClientChunk` / `ClientEnd`
+/// (client streams) are not part of Effect's envelope and fail to encode.
 pub fn RpcSerialization::schema_binary(
   max_frame_size~ : Int32 = default_max_buffer_size,
   fingerprint_payloads~ : Bool = false,
-  dictionary~ : Bool = false,
 ) -> RpcSerialization {
-  let envelope_schema = if fingerprint_payloads {
-    @Schema.Schema::json().annotate(
-      description="effect.rpc.schema_binary.fingerprint_payloads",
-    )
+  let effective_max = if max_frame_size > 0 {
+    Some(max_frame_size)
   } else {
-    @Schema.Schema::json()
+    None
   }
-  let effective_max = if max_frame_size > 0 { max_frame_size } else { 0 }
   {
     content_type: "application/vnd.effect.rpc+schema-binary",
     includes_framing: true,
     is_binary_format: true,
     is_json_rpc_format: false,
+    binary_holes: Some(fingerprint_payloads),
     parser_factory: on_err => {
-      let encoder = @Encoding.SchemaBinary::encoder(
-        envelope_schema,
+      let encoder = rpc_envelope.encoder(fingerprint=true)
+      let parser = rpc_envelope.parser(
         fingerprint=true,
-        dictionary~,
+        max_frame_size?=effective_max,
       )
-      let parser = @Encoding.SchemaBinary::parser(
-        envelope_schema,
-        fingerprint=true,
-        dictionary~,
-        max_frame_size=effective_max,
-      )
+      let report = fn(e : RpcSerializationError) -> RpcSerializationError {
+        if on_err is Some(f) {
+          f(e)
+        }
+        e
+      }
       let decode_bytes_fn = fn(
         bytes : Bytes,
       ) -> Array[Json] raise RpcSerializationError {
@@ -1509,31 +1682,14 @@ pub fn RpcSerialization::schema_binary(
           return []
         }
         parser.feed(bytes[:]) catch {
-          err => {
-            let mapped = map_schema_binary_error(err, effective_max)
-            if on_err is Some(f) {
-              f(mapped)
-            }
-            raise mapped
-          }
+          err => raise report(map_schema_binary_error(err))
         }
       }
+      // Effect UTF-8 encodes string input before parsing it.
       let decode_str_fn = fn(
         data : String,
       ) -> Array[Json] raise RpcSerializationError {
-        if data.length() == 0 {
-          return []
-        }
-        let raw = @Encoding.Base64::decode(data[:]) catch {
-          err => {
-            let mapped = JsonDecodeError(message=err.message())
-            if on_err is Some(f) {
-              f(mapped)
-            }
-            raise mapped
-          }
-        }
-        decode_bytes_fn(raw)
+        decode_bytes_fn(@utf8.encode(data))
       }
       let encode_one_bytes = fn(v : Json) -> Bytes? {
         Some(encoder.encode(v)) catch {
@@ -1549,54 +1705,62 @@ pub fn RpcSerialization::schema_binary(
         }
       }
       let encode_client_bytes = fn(m : FromClient) -> Bytes? {
-        encode_one_bytes(m.to_json())
+        binary_client_envelope(m).bind(encode_one_bytes)
       }
       let encode_client_batch_bytes = fn(ms : ArrayView[FromClient]) -> Bytes? {
-        if ms.length() == 0 {
-          return None
-        }
         let arr : Array[Json] = []
         for m in ms {
-          arr.push(m.to_json())
+          guard binary_client_envelope(m) is Some(j) else { return None }
+          arr.push(j)
         }
         encode_many_bytes(arr[:])
       }
       let encode_server_bytes = fn(m : FromServer) -> Bytes? {
-        encode_one_bytes(m.to_json())
+        binary_server_envelope(m, fingerprint_payloads).bind(encode_one_bytes)
       }
       let encode_server_batch_bytes = fn(ms : ArrayView[FromServer]) -> Bytes? {
-        if ms.length() == 0 {
-          return None
-        }
         let arr : Array[Json] = []
         for m in ms {
-          arr.push(m.to_json())
+          guard binary_server_envelope(m, fingerprint_payloads) is Some(j) else {
+            return None
+          }
+          arr.push(j)
         }
         encode_many_bytes(arr[:])
+      }
+      let decode_server_bytes = fn(
+        bytes : Bytes,
+      ) -> Array[FromServer] raise RpcSerializationError {
+        let out : Array[FromServer] = []
+        for j in decode_bytes_fn(bytes) {
+          out.push(
+            binary_decode_server(j, fingerprint_payloads) catch {
+              err => raise report(err)
+            },
+          )
+        }
+        out
+      }
+      // Binary frames are not text: the string forms carry base64.
+      let b64 = fn(b : Bytes?) { b.map(x => @Encoding.Base64::encode(x[:])) }
+      let unb64 = fn(data : String) -> Bytes raise RpcSerializationError {
+        @Encoding.Base64::decode(data[:]) catch {
+          err => raise report(JsonDecodeError(message=err.message()))
+        }
       }
       {
         utf8_tail: { val: [], },
         decode_fn: decode_str_fn,
-        encode_fn: v => {
-          encode_one_bytes(v).map(b => @Encoding.Base64::encode(b[:]))
+        encode_fn: v => b64(encode_one_bytes(v)),
+        encode_batch_fn: vs => b64(encode_many_bytes(vs)),
+        encode_client_fn: m => b64(encode_client_bytes(m)),
+        encode_client_batch_fn: ms => b64(encode_client_batch_bytes(ms)),
+        decode_client_fn: data => {
+          decode_client_frames(decode_bytes_fn(unb64(data)))
         },
-        encode_batch_fn: vs => {
-          encode_many_bytes(vs).map(b => @Encoding.Base64::encode(b[:]))
-        },
-        encode_client_fn: m => {
-          encode_client_bytes(m).map(b => @Encoding.Base64::encode(b[:]))
-        },
-        encode_client_batch_fn: ms => {
-          encode_client_batch_bytes(ms).map(b => @Encoding.Base64::encode(b[:]))
-        },
-        decode_client_fn: data => decode_client_frames(decode_str_fn(data)),
-        encode_server_fn: m => {
-          encode_server_bytes(m).map(b => @Encoding.Base64::encode(b[:]))
-        },
-        encode_server_batch_fn: ms => {
-          encode_server_batch_bytes(ms).map(b => @Encoding.Base64::encode(b[:]))
-        },
-        decode_server_fn: data => decode_server_frames(decode_str_fn(data)),
+        encode_server_fn: m => b64(encode_server_bytes(m)),
+        encode_server_batch_fn: ms => b64(encode_server_batch_bytes(ms)),
+        decode_server_fn: data => decode_server_bytes(unb64(data)),
         decode_bytes_override: Some(decode_bytes_fn),
         encode_bytes_override: Some(encode_one_bytes),
         encode_batch_bytes_override: Some(encode_many_bytes),
@@ -1607,9 +1771,7 @@ pub fn RpcSerialization::schema_binary(
         }),
         encode_server_bytes_override: Some(encode_server_bytes),
         encode_server_batch_bytes_override: Some(encode_server_batch_bytes),
-        decode_server_bytes_override: Some(bytes => {
-          decode_server_frames(decode_bytes_fn(bytes))
-        }),
+        decode_server_bytes_override: Some(decode_server_bytes),
       }
     },
   }
@@ -1684,14 +1846,9 @@ pub fn[E] RpcSerialization::layer_nd_json_rpc(
 pub fn[E] RpcSerialization::layer_schema_binary(
   max_frame_size~ : Int32 = default_max_buffer_size,
   fingerprint_payloads~ : Bool = false,
-  dictionary~ : Bool = false,
 ) -> @Layer.Layer[E] {
   @Layer.Layer::succeed(
     rpc_serialization_tag,
-    RpcSerialization::schema_binary(
-      max_frame_size~,
-      fingerprint_payloads~,
-      dictionary~,
-    ),
+    RpcSerialization::schema_binary(max_frame_size~, fingerprint_payloads~),
   )
 }
