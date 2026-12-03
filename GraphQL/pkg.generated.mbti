@@ -4,16 +4,35 @@ package "opraying/concurrent/GraphQL"
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Http",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/Schema",
   "opraying/concurrent/Stream",
 }
 
 // Values
+pub const GRAPHQL_RESPONSE_MEDIA_TYPE : String = "application/graphql-response+json"
+
+pub const GRAPHQL_TRANSPORT_WS_PROTOCOL : String = "graphql-transport-ws"
+
+pub fn default_subscription_retry() -> @Schedule.StepSchedule[Int64, GraphQLClientError]
+
+pub fn enum_literals(ArrayView[String]) -> @Schema.Schema[String]
+
 pub async fn execute(GraphQLSchema, DocumentNode, root_value? : @json.Json, context? : @Layer.Context, variables? : Map[String, @json.Json], operation_name? : String, options? : ExecutionOptions) -> ExecutionResult
+
+pub async fn graphql(GraphQLSchema, String, root_value? : @json.Json, context? : @Layer.Context, variables? : Map[String, @json.Json], operation_name? : String, options? : RequestOptions) -> ExecutionResult
 
 pub fn introspection_query() -> String
 
 pub fn introspection_types() -> Array[NamedType]
+
+pub fn is_fatal_close_code(Int32) -> Bool
 
 pub fn is_introspection_type(String) -> Bool
 
@@ -21,9 +40,15 @@ pub fn is_specified_directive(String) -> Bool
 
 pub fn is_specified_scalar(String) -> Bool
 
+pub fn no_variables() -> @Schema.Schema[Unit]
+
+pub fn other_typename(ArrayView[String]) -> @Schema.Schema[String]
+
 pub fn parse(String, options? : ParseOptions) -> DocumentNode raise GraphQLException
 
 pub fn parse_const_value(String) -> ValueNode raise GraphQLException
+
+pub fn parse_retry_after(String?, Int64) -> @Concurrent.Duration?
 
 pub fn parse_type(String) -> TypeNode raise GraphQLException
 
@@ -43,6 +68,8 @@ pub fn print_type(TypeNode) -> String
 
 pub fn print_value(ValueNode) -> String
 
+pub async fn[K : Eq + Hash, V] resolver_request(K, @Resilience.RequestResolver[K, V, GraphQLClientError]) -> @Concurrent.Outcome[V, GraphQLClientError] noraise
+
 pub fn specified_directives() -> Array[DirectiveDef]
 
 pub fn specified_scalar_types() -> Array[ScalarType]
@@ -56,6 +83,19 @@ pub fn validate_sdl(DocumentNode) -> Array[GraphQLError]
 pub fn value_from_ast_untyped(ValueNode, Map[String, @json.Json]?) -> @json.Json raise
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror GraphQLClientError {
+  GraphQLClientError(operation~ : String, reason~ : GraphQLClientErrorReason)
+}
+pub fn GraphQLClientError::headers(Self) -> Array[(String, String)]?
+pub fn GraphQLClientError::is_retryable(Self) -> Bool
+pub fn GraphQLClientError::message(Self) -> String
+pub fn GraphQLClientError::operation(Self) -> String
+pub fn GraphQLClientError::reason(Self) -> GraphQLClientErrorReason
+pub fn GraphQLClientError::retry_after(Self) -> @Concurrent.Duration?
+pub fn GraphQLClientError::status(Self) -> Int32?
+pub impl Show for GraphQLClientError
+
 pub(all) suberror GraphQLException {
   GraphQLException(GraphQLError)
 }
@@ -64,6 +104,14 @@ pub fn[A] GraphQLException::raise_(String, extensions? : Map[String, @json.Json]
 pub impl Show for GraphQLException
 
 // Types and methods
+pub(all) struct AnyOperation {
+  kind : OperationType
+  name : String
+  document : String
+  template : DocumentTemplate?
+  middlewares : Array[GraphQLMiddleware]
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct ArgumentNode {
   name : NameNode
@@ -118,6 +166,17 @@ pub fn DocumentNode::fragments(Self) -> Array[FragmentDefinitionNode]
 pub fn DocumentNode::location_of(Self, Location) -> SourceLocation
 pub fn DocumentNode::operations(Self) -> Array[OperationDefinitionNode]
 
+pub(all) struct DocumentTemplate {
+  variables : Array[TemplateVariable]
+  directives : Array[String]?
+  selections : Array[TemplateSelection]
+  fragments : Array[TemplateFragment]
+}
+pub fn DocumentTemplate::join(Self, OperationType, String) -> String
+pub fn DocumentTemplate::render_slices(Self, OperationType, String, ArrayView[String]) -> String raise Failure
+pub fn DocumentTemplate::split_result(Self, ExecutionResult, ArrayView[String]) -> Array[ExecutionResult]?
+pub fn DocumentTemplate::unsliceable_reason(Self) -> String?
+
 pub(all) struct EnumType {
   name : String
   description : String?
@@ -145,9 +204,11 @@ pub(all) struct EnumValueDefinitionNode {
 pub(all) struct ExecutionOptions {
   hide_suggestions : Bool
   max_concurrency : Int32?
+  mask_errors : Bool
 }
-pub fn ExecutionOptions::make(hide_suggestions? : Bool, max_concurrency? : Int32) -> Self
+pub fn ExecutionOptions::make(hide_suggestions? : Bool, max_concurrency? : Int32, mask_errors? : Bool) -> Self
 
+#derive(Eq, @debug.Debug)
 pub(all) struct ExecutionResult {
   data : @json.Json?
   errors : Array[GraphQLError]
@@ -212,6 +273,35 @@ pub(all) struct FragmentSpreadNode {
   loc : Location
 }
 
+pub struct GraphQLClient {
+  // private fields
+}
+pub fn[V : Eq + Hash, R] GraphQLClient::aliased_resolver(Self, Operation[V, R], batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[V, R, GraphQLClientError] raise Failure
+pub async fn[V, R] GraphQLClient::execute(Self, Operation[V, R], V, headers? : ArrayView[(String, String)], url_params? : ArrayView[(String, String)]) -> @Concurrent.Outcome[R, GraphQLClientError] noraise
+pub async fn[V, R] GraphQLClient::execute_partial(Self, Operation[V, R], V, headers? : ArrayView[(String, String)], url_params? : ArrayView[(String, String)]) -> @Concurrent.Outcome[PartialResult[R], GraphQLClientError] noraise
+pub fn[V, R, K : Eq + Hash, I] GraphQLClient::find_by_id_resolver(Self, Operation[V, R], variables~ : (ArrayView[K]) -> V, path~ : ArrayView[String], item~ : @Schema.Schema[I], key~ : (I) -> K, typename? : String, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[K, I?, GraphQLClientError]
+pub fn[V, R, N] GraphQLClient::items(Self, Operation[V, R], (String?) -> V, (R) -> NodesConnection[N]?, headers? : ArrayView[(String, String)], url_params? : ArrayView[(String, String)]) -> @Stream.Stream[N, GraphQLClientError]
+pub fn[E] GraphQLClient::layer(Self) -> @Layer.Layer[E]
+pub fn[E] GraphQLClient::layer_test(TestHandlers, group? : GraphQLGroup) -> @Layer.Layer[E]
+pub fn GraphQLClient::make(GraphQLProtocol, group? : GraphQLGroup, subscription_retry? : @Schedule.StepSchedule[Int64, GraphQLClientError], clock? : @Async.AsyncClock) -> Self
+pub fn GraphQLClient::make_test(TestHandlers, group? : GraphQLGroup) -> Self
+pub fn[V, R, K : Eq + Hash, I] GraphQLClient::ordered_resolver(Self, Operation[V, R], variables~ : (ArrayView[K]) -> V, path~ : ArrayView[String], item~ : @Schema.Schema[I], typename? : String, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[K, I?, GraphQLClientError]
+pub fn[V, R, C] GraphQLClient::pages(Self, Operation[V, R], (String?) -> V, (R) -> C?, (C) -> PageInfo, headers? : ArrayView[(String, String)], url_params? : ArrayView[(String, String)]) -> @Stream.Stream[C, GraphQLClientError]
+pub fn[V, R] GraphQLClient::subscribe(Self, Operation[V, R], V, headers? : ArrayView[(String, String)], url_params? : ArrayView[(String, String)]) -> @Stream.Stream[R, GraphQLClientError]
+pub fn GraphQLClient::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GraphQLClientErrorReason {
+  ResponseError(ResponseError)
+  TransportError(TransportError)
+  EncodeError(String)
+  DecodeError(String)
+  PaginationError(description~ : String, cursor~ : String?)
+}
+pub fn GraphQLClientErrorReason::is_retryable(Self) -> Bool
+pub fn GraphQLClientErrorReason::message(Self) -> String
+pub fn GraphQLClientErrorReason::tag(Self) -> String
+
 #derive(Eq, @debug.Debug)
 pub(all) struct GraphQLError {
   message : String
@@ -224,6 +314,55 @@ pub fn GraphQLError::from_json(@json.Json) -> Self?
 pub fn GraphQLError::make(String, locations? : ArrayView[SourceLocation], path? : ArrayView[PathSegment], extensions? : Map[String, @json.Json]) -> Self
 pub fn GraphQLError::to_json(Self) -> @json.Json
 
+pub struct GraphQLGroup {
+  operations : Array[AnyOperation]
+  middlewares : Array[GraphQLMiddleware]
+  // private fields
+}
+pub fn GraphQLGroup::contains(Self, String) -> Bool
+pub fn GraphQLGroup::make(ArrayView[AnyOperation]) -> Self raise Failure
+pub fn GraphQLGroup::merge(ArrayView[Self]) -> Self raise Failure
+pub fn GraphQLGroup::middleware(Self, GraphQLMiddleware) -> Self
+
+pub struct GraphQLMiddleware {
+  // private fields
+}
+pub fn GraphQLMiddleware::make(execute~ : async (AnyOperation, GraphQLRequest, async (GraphQLRequest) -> ExecutionResult) -> ExecutionResult, subscribe~ : (AnyOperation, GraphQLRequest, (GraphQLRequest) -> @Stream.Stream[ExecutionResult, GraphQLClientError]) -> @Stream.Stream[ExecutionResult, GraphQLClientError]) -> Self
+pub fn GraphQLMiddleware::map_request(async (GraphQLRequest, AnyOperation) -> GraphQLRequest) -> Self
+
+pub struct GraphQLProtocol {
+  // private fields
+}
+pub async fn GraphQLProtocol::execute(Self, GraphQLRequest) -> @Concurrent.Outcome[ProtocolResponse, TransportError] noraise
+pub fn GraphQLProtocol::from_schema(GraphQLSchema, options? : RequestOptions, root_value? : @json.Json, context? : @Layer.Context) -> Self
+pub fn GraphQLProtocol::http(@Http.HttpClient, String, query_method? : QueryMethod, clock? : @Async.AsyncClock) -> Self
+pub fn GraphQLProtocol::make(execute~ : async (GraphQLRequest) -> @Concurrent.Outcome[ProtocolResponse, TransportError], subscribe~ : (GraphQLRequest) -> @Stream.Stream[ProtocolResponse, TransportError]) -> Self
+pub fn GraphQLProtocol::subscribe(Self, GraphQLRequest) -> @Stream.Stream[ProtocolResponse, TransportError]
+pub fn GraphQLProtocol::websocket(async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?) -> Self
+pub fn GraphQLProtocol::websocket_url(String, headers? : ArrayView[(String, String)], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?) -> Self
+pub fn GraphQLProtocol::with_subscriptions(Self, Self) -> Self
+
+pub(all) struct GraphQLRequest {
+  kind : OperationType
+  query : String
+  operation_name : String
+  variables : @json.Json
+  extensions : Map[String, @json.Json]?
+  headers : @Http.Headers
+  url_params : @Http.UrlParams
+  force_post : Bool
+}
+pub fn GraphQLRequest::make(OperationType, String, String, variables? : @json.Json, extensions? : Map[String, @json.Json], headers? : @Http.Headers, url_params? : @Http.UrlParams, force_post? : Bool) -> Self
+pub fn GraphQLRequest::to_json(Self) -> @json.Json
+
+pub(all) struct GraphQLRequestBody {
+  query : String
+  operation_name : String?
+  variables : Map[String, @json.Json]
+  extensions : Map[String, @json.Json]
+}
+pub fn GraphQLRequestBody::from_json(@json.Json) -> Self raise GraphQLException
+
 pub struct GraphQLSchema {
   description : String?
   query_type : String?
@@ -235,7 +374,9 @@ pub struct GraphQLSchema {
 }
 pub fn GraphQLSchema::assert_valid(Self) -> Unit raise GraphQLException
 pub fn GraphQLSchema::ast_from_value(Self, @json.Json, TypeRef) -> ValueNode? raise
+pub fn GraphQLSchema::check_limits(Self, DocumentNode, QueryLimits, operation_name? : String, variables? : Map[String, @json.Json]) -> Array[GraphQLError]
 pub fn GraphQLSchema::coerce_input_value(Self, @json.Json?, TypeRef, (Array[PathSegment], @json.Json, GraphQLError) -> Unit, hide_suggestions? : Bool) -> @json.Json?
+pub fn GraphQLSchema::complexity(Self, DocumentNode, OperationDefinitionNode, variables? : Map[String, @json.Json]) -> (Int32, Int32)
 pub fn GraphQLSchema::do_types_overlap(Self, String, String) -> Bool
 pub fn GraphQLSchema::field_def(Self, String, String) -> FieldDef?
 pub fn GraphQLSchema::from_document(DocumentNode, resolvers? : Resolvers, assume_valid? : Bool) -> Self raise GraphQLException
@@ -246,11 +387,24 @@ pub fn GraphQLSchema::is_sub_type(Self, String, String) -> Bool
 pub fn GraphQLSchema::is_type_sub_type_of(Self, TypeRef, TypeRef) -> Bool
 pub fn GraphQLSchema::make(query~ : ObjectType, mutation? : ObjectType, subscription? : ObjectType, types? : ArrayView[NamedType], directives? : ArrayView[DirectiveDef], description? : String) -> Self raise GraphQLException
 pub fn GraphQLSchema::possible_types(Self, String) -> Array[String]
+pub fn GraphQLSchema::prepare(Self, String, operation_name? : String, variables? : Map[String, @json.Json], options? : RequestOptions) -> Result[DocumentNode, Array[GraphQLError]]
 pub fn GraphQLSchema::print_schema(Self) -> String
 pub fn GraphQLSchema::print_type(Self, NamedType) -> String
 pub fn GraphQLSchema::root_type(Self, OperationType) -> String?
 pub fn GraphQLSchema::validate(Self) -> Array[GraphQLError]
 pub fn GraphQLSchema::value_from_ast(Self, ValueNode, TypeRef, variables? : Map[String, @json.Json]) -> @json.Json?
+
+pub struct GraphQLServer {
+  schema : GraphQLSchema
+  options : RequestOptions
+  root_value : @json.Json
+  connection_init_timeout_ms : Int32
+  // private fields
+}
+pub async fn GraphQLServer::handle(Self, @Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] noraise
+pub fn GraphQLServer::make(GraphQLSchema, options? : RequestOptions, root_value? : @json.Json, context? : async (@Http.HttpServerRequest) -> @Layer.Context, on_connect? : async (@json.Json, @Http.HttpServerRequest) -> Bool, connection_init_timeout_ms? : Int32) -> Self
+pub fn GraphQLServer::mount(Self, @Http.HttpRouter, path? : String, check_origin? : (String?) -> Bool) -> @Http.HttpRouter
+pub async fn GraphQLServer::serve_websocket(Self, @Net.WebSocketConn, @Http.HttpServerRequest, require_protocol? : Bool) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct InlineFragmentNode {
@@ -328,6 +482,11 @@ pub fn NamedType::is_output(Self) -> Bool
 pub fn NamedType::kind(Self) -> String
 pub fn NamedType::name(Self) -> String
 
+pub(all) struct NodesConnection[N] {
+  page_info : PageInfo
+  nodes : Array[N]?
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct ObjectFieldNode {
   name : NameNode
@@ -344,6 +503,22 @@ pub(all) struct ObjectType {
 }
 pub fn ObjectType::make(String, fields~ : ArrayView[FieldDef], description? : String, interfaces? : ArrayView[String], is_type_of? : (@json.Json, ResolveInfo) -> Bool) -> Self
 
+pub struct Operation[V, R] {
+  kind : OperationType
+  name : String
+  document : String
+  template : DocumentTemplate?
+  variables : @Schema.Schema[V]
+  result : @Schema.Schema[R]
+  middlewares : Array[GraphQLMiddleware]
+}
+pub fn[V, R] Operation::erase(Self[V, R]) -> AnyOperation
+pub fn[V, R] Operation::make(OperationType, String, OperationDocument, variables~ : @Schema.Schema[V], result~ : @Schema.Schema[R]) -> Self[V, R]
+pub fn[V, R] Operation::middleware(Self[V, R], GraphQLMiddleware) -> Self[V, R]
+pub fn[V, R] Operation::mutation(String, OperationDocument, variables~ : @Schema.Schema[V], result~ : @Schema.Schema[R]) -> Self[V, R]
+pub fn[V, R] Operation::query(String, OperationDocument, variables~ : @Schema.Schema[V], result~ : @Schema.Schema[R]) -> Self[V, R]
+pub fn[V, R] Operation::subscription(String, OperationDocument, variables~ : @Schema.Schema[V], result~ : @Schema.Schema[R]) -> Self[V, R]
+
 #derive(Eq, @debug.Debug)
 pub(all) struct OperationDefinitionNode {
   operation : OperationType
@@ -353,6 +528,11 @@ pub(all) struct OperationDefinitionNode {
   directives : Array[DirectiveNode]
   selection_set : SelectionSetNode
   loc : Location
+}
+
+pub(all) enum OperationDocument {
+  Source(String)
+  Template(DocumentTemplate)
 }
 
 #derive(Eq, @debug.Debug)
@@ -370,11 +550,22 @@ pub(all) struct OperationTypeDefinitionNode {
   loc : Location
 }
 
+pub(all) struct PageInfo {
+  has_next_page : Bool
+  end_cursor : String?
+}
+
 pub(all) struct ParseOptions {
   max_tokens : Int32?
   max_source_length : Int32?
 }
 pub fn ParseOptions::make(max_tokens? : Int32, max_source_length? : Int32) -> Self
+
+pub(all) struct PartialResult[R] {
+  data : R
+  errors : Array[GraphQLError]
+  result : ExecutionResult
+}
 
 #derive(Eq, Hash, @debug.Debug)
 pub(all) enum PathSegment {
@@ -382,6 +573,38 @@ pub(all) enum PathSegment {
   Index(Int32)
 }
 pub fn PathSegment::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ProtocolResponse {
+  body : @json.Json
+  status : Int32?
+  headers : Array[(String, String)]
+}
+
+pub(all) struct QueryLimits {
+  max_document_length : Int32?
+  max_tokens : Int32?
+  max_depth : Int32?
+  max_complexity : Int32?
+  max_aliases : Int32?
+  introspection : Bool
+}
+pub fn QueryLimits::default() -> Self
+pub fn QueryLimits::make(max_document_length? : Int32?, max_tokens? : Int32?, max_depth? : Int32?, max_complexity? : Int32?, max_aliases? : Int32?, introspection? : Bool) -> Self
+pub fn QueryLimits::parse_options(Self) -> ParseOptions
+pub fn QueryLimits::unlimited() -> Self
+
+pub(all) enum QueryMethod {
+  Post
+  Get
+}
+
+pub(all) struct RequestOptions {
+  limits : QueryLimits
+  validation : ValidationOptions
+  execution : ExecutionOptions
+}
+pub fn RequestOptions::make(limits? : QueryLimits, hide_suggestions? : Bool, max_errors? : Int32, max_concurrency? : Int32, mask_errors? : Bool) -> Self
 
 pub(all) struct ResolveInfo {
   field_name : String
@@ -415,6 +638,17 @@ pub fn Resolvers::new() -> Self
 pub fn Resolvers::scalar(Self, ScalarType) -> Self
 pub fn Resolvers::subscription(Self, String, String, async (ResolveParams) -> @Stream.Stream[@json.Json, GraphQLError]) -> Self
 pub fn Resolvers::type_resolver(Self, String, (@json.Json, ResolveInfo) -> String?) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ResponseError {
+  errors : Array[GraphQLError]
+  data : @json.Json?
+  extensions : Map[String, @json.Json]?
+  status : Int32?
+  headers : Array[(String, String)]
+  retry_after : @Concurrent.Duration?
+}
+pub fn ResponseError::of_result(ExecutionResult, errors? : Array[GraphQLError], now_ms? : Int64) -> Self
 
 pub(all) struct ScalarType {
   name : String
@@ -467,6 +701,45 @@ pub(all) enum SubscriptionResult {
   Events(@Stream.Stream[ExecutionResult, GraphQLError])
   Failed(ExecutionResult)
 }
+
+pub(all) struct TemplateFragment {
+  name : String
+  body : Array[String]
+}
+
+pub(all) struct TemplateSelection {
+  alias_ : String?
+  name : String?
+  body : Array[String]
+}
+
+pub(all) struct TemplateVariable {
+  name : String
+  body : String
+}
+
+pub(all) struct TestCallOptions {
+  headers : Array[(String, String)]
+  url_params : Array[(String, String)]
+}
+
+pub struct TestHandlers {
+  // private fields
+}
+pub fn TestHandlers::new() -> Self
+pub fn[V, R] TestHandlers::on(Self, Operation[V, R], async (V, TestCallOptions) -> @Concurrent.Outcome[R, GraphQLClientError]) -> Self
+pub fn[V, R] TestHandlers::on_subscription(Self, Operation[V, R], (V, TestCallOptions) -> @Stream.Stream[R, GraphQLClientError]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TransportError {
+  description : String
+  status : Int32?
+  headers : Array[(String, String)]
+  retry_after : @Concurrent.Duration?
+  close_code : Int32?
+  fatal : Bool
+}
+pub fn TransportError::make(String, status? : Int32, headers? : ArrayView[(String, String)], retry_after? : @Concurrent.Duration, close_code? : Int32, fatal? : Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TypeDefinitionKind {
