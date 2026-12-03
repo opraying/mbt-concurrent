@@ -1,0 +1,202 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/DevTools"
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+pub let default_url : String
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror DevToolsSchemaError {
+  DevToolsSchemaError(path~ : String, message~ : String)
+}
+pub fn DevToolsSchemaError::output(Self, &Logger) -> Unit
+pub impl Show for DevToolsSchemaError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum CauseReason {
+  Fail(@json.Json)
+  Die(@json.Json)
+  Interrupt(fiber_id~ : Int64?)
+}
+
+pub(all) struct DevTools {
+}
+pub fn[E] DevTools::layer(@async.TaskGroup, url? : String, registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]
+pub fn[E] DevTools::layer_socket(@async.TaskGroup, async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]
+pub fn[E] DevTools::layer_web_socket(@async.TaskGroup, url? : String, registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]
+
+pub struct DevToolsClient {
+  // private fields
+}
+pub fn DevToolsClient::buffered(Self) -> Int32
+pub fn DevToolsClient::connection_count(Self) -> Int32
+pub fn DevToolsClient::dropped_count(Self) -> Int64
+pub fn DevToolsClient::is_connected(Self) -> Bool
+pub fn[E] DevToolsClient::layer(@async.TaskGroup, url? : String, connect? : async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]
+pub fn[E] DevToolsClient::layer_tracer(@async.TaskGroup, url? : String, connect? : async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]
+pub async fn DevToolsClient::make(@async.TaskGroup, url? : String, connect? : async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], registry? : @Observe.MetricRegistry, scope? : @Async.AsyncScope, options? : DevToolsClientOptions) -> Self noraise
+pub fn DevToolsClient::make_tracer(Self, tracer? : @Observe.Tracer) -> @Observe.Tracer
+pub fn DevToolsClient::metrics_snapshot(Self) -> Request
+pub fn DevToolsClient::send_unsafe(Self, Request) -> Unit
+pub fn DevToolsClient::sent_count(Self) -> Int64
+pub async fn DevToolsClient::shutdown(Self) -> Unit noraise
+pub fn DevToolsClient::tag() -> @Layer.ServiceTag[Self]
+
+pub struct DevToolsClientOptions {
+  reconnect : @Schedule.StepSchedule[Int32, @Net.SocketError]
+  ping_interval : @Concurrent.Duration
+  metrics_interval : @Concurrent.Duration?
+  startup_timeout : @Concurrent.Duration
+  open_timeout : @Concurrent.Duration
+  shutdown_timeout : @Concurrent.Duration
+  buffer_capacity : Int32
+  max_batch_size : Int32
+  max_line_size : Int32
+  max_active_spans : Int32
+  headers : Array[(String, String)]
+  trust : @Net.TlsTrust
+  clock : @Async.AsyncClock
+}
+pub fn DevToolsClientOptions::new(reconnect? : @Schedule.StepSchedule[Int32, @Net.SocketError], ping_interval? : @Concurrent.Duration, metrics_interval? : @Concurrent.Duration, startup_timeout? : @Concurrent.Duration, open_timeout? : @Concurrent.Duration, shutdown_timeout? : @Concurrent.Duration, buffer_capacity? : Int32, max_batch_size? : Int32, max_line_size? : Int32, max_active_spans? : Int32, headers? : ArrayView[(String, String)], trust? : @Net.TlsTrust, clock? : @Async.AsyncClock) -> Self
+
+pub struct DevToolsServer {
+  // private fields
+}
+pub async fn DevToolsServer::accept(Self) -> DevToolsServerClient? noraise
+pub fn DevToolsServer::clients(Self) -> @Stream.Stream[DevToolsServerClient, Unit]
+pub async fn DevToolsServer::handle_socket(@Net.WebSocketConn, async (DevToolsServerClient) -> Unit, request_capacity? : Int32, max_line_size? : Int32) -> Unit noraise
+pub fn DevToolsServer::make(max_pending_clients? : Int32, request_capacity? : Int32, max_line_size? : Int32) -> Self
+pub fn DevToolsServer::router(Self, path? : String) -> @Http.HttpRouter
+pub async fn DevToolsServer::run(async (DevToolsServerClient) -> Unit, host? : String, port? : Int32, path? : String, on_listen? : (@Http.ServerAddress) -> Unit) -> @Concurrent.Outcome[Unit, @Http.HttpServerError] noraise
+pub async fn DevToolsServer::serve(Self, @Net.WebSocketConn) -> Unit noraise
+pub fn DevToolsServer::shutdown(Self) -> Unit
+
+pub struct DevToolsServerClient {
+  // private fields
+}
+pub async fn DevToolsServerClient::await_disconnect(Self) -> Unit noraise
+pub fn DevToolsServerClient::close(Self) -> Unit
+pub fn DevToolsServerClient::id(Self) -> Int64
+pub fn DevToolsServerClient::is_connected(Self) -> Bool
+pub fn DevToolsServerClient::queue(Self) -> @State.Dequeue[Request, @Net.SocketError]
+pub async fn DevToolsServerClient::request_metrics(Self) -> Bool noraise
+pub fn DevToolsServerClient::requests(Self) -> @Stream.Stream[Request, @Net.SocketError]
+pub async fn DevToolsServerClient::send(Self, Response) -> Bool noraise
+pub async fn DevToolsServerClient::take(Self) -> Request? noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ExternalSpan {
+  span_id : String
+  trace_id : String
+  sampled : Bool
+}
+pub fn ExternalSpan::to_json(Self) -> @json.Json
+pub impl @json.ToJson for ExternalSpan
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Metric {
+  Counter(id~ : String, description~ : String?, attributes~ : Array[(String, String)]?, count~ : MetricNumber, incremental~ : Bool)
+  Frequency(id~ : String, description~ : String?, attributes~ : Array[(String, String)]?, occurrences~ : Array[(String, Int64)])
+  Gauge(id~ : String, description~ : String?, attributes~ : Array[(String, String)]?, value~ : MetricNumber)
+  Histogram(id~ : String, description~ : String?, attributes~ : Array[(String, String)]?, buckets~ : Array[(Double, Int64)], count~ : Int64, min~ : Double, max~ : Double, sum~ : Double)
+  Summary(id~ : String, description~ : String?, attributes~ : Array[(String, String)]?, quantiles~ : Array[(Double, Double?)], count~ : Int64, min~ : Double, max~ : Double, sum~ : Double)
+}
+pub fn Metric::from_snapshot(@Observe.MetricSnapshot, incremental? : Bool) -> Self
+pub fn Metric::id(Self) -> String
+pub fn Metric::to_json(Self) -> @json.Json
+pub impl @json.ToJson for Metric
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MetricNumber {
+  Number(Double)
+  BigInt(@bigint.BigInt)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ParentSpan {
+  Local(Span)
+  External(ExternalSpan)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Request {
+  Ping
+  Span(Span)
+  SpanEvent(SpanEvent)
+  MetricsSnapshot(Array[Metric])
+}
+pub fn Request::decode(StringView) -> Self raise DevToolsSchemaError
+pub fn Request::encode(Self) -> String
+pub fn Request::from_json(@json.Json) -> Self raise DevToolsSchemaError
+pub fn Request::to_json(Self) -> @json.Json
+pub impl @json.ToJson for Request
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Response {
+  Pong
+  MetricsRequest
+}
+pub fn Response::decode(StringView) -> Self raise DevToolsSchemaError
+pub fn Response::encode(Self) -> String
+pub fn Response::from_json(@json.Json) -> Self raise DevToolsSchemaError
+pub fn Response::to_json(Self) -> @json.Json
+pub impl @json.ToJson for Response
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Span {
+  span_id : String
+  trace_id : String
+  name : String
+  sampled : Bool
+  attributes : Array[(String, @json.Json)]
+  status : SpanStatus
+  parent : ParentSpan?
+}
+pub fn Span::to_json(Self) -> @json.Json
+pub impl @json.ToJson for Span
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SpanEvent {
+  trace_id : String
+  span_id : String
+  name : String
+  start_time : Int64
+  attributes : Array[(String, @json.Json)]?
+}
+pub fn SpanEvent::to_json(Self) -> @json.Json
+pub impl @json.ToJson for SpanEvent
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SpanExit {
+  ExitSuccess
+  ExitFailure(Array[CauseReason])
+}
+pub fn SpanExit::from_exit_status(@Concurrent.ExitStatus) -> Self
+pub fn SpanExit::to_exit_status(Self) -> @Concurrent.ExitStatus
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SpanStatus {
+  Started(start_time~ : Int64)
+  Ended(start_time~ : Int64, end_time~ : Int64, exit~ : SpanExit)
+}
+
+// Type aliases
+
+// Traits

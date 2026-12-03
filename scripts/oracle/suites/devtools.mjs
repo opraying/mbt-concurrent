@@ -1,0 +1,236 @@
+// DevTools: the devtools wire protocol (effect/devtools DevToolsSchema) through
+// Effect's own JSON codec, Schema.toCodecJson(Request / Response).
+//   request.roundtrip / response.roundtrip: "in" is a message as Effect encodes
+//     it (or a non-canonical form Effect's decoder accepts); "out" is Effect's
+//     re-encoding as the exact JSON text (JSON.stringify), so ours must decode
+//     it and re-encode it byte for byte. Inputs Effect rejects give
+//     {raised: true}.
+// The span and metric payloads come from Effect values (Exit, Cause, Option,
+// bigint, Map) and from a real traced program and Metric.snapshotUnsafe.
+
+export const suite = {
+  name: "devtools",
+  pkg: "DevTools",
+  async cases({ load }) {
+    const { Schema } = await load("index")
+    const S = await load("devtools/DevToolsSchema")
+    const Exit = await load("Exit")
+    const Cause = await load("Cause")
+    const Option = await load("Option")
+    const Effect = await load("Effect")
+    const Metric = await load("Metric")
+    const Req = Schema.toCodecJson(S.Request)
+    const Res = Schema.toCodecJson(S.Response)
+    const out = []
+    const encode = (codec, v) => Schema.encodeSync(codec)(v)
+    const roundtrip = (codec, json) => {
+      try {
+        return JSON.stringify(Schema.encodeSync(codec)(Schema.decodeUnknownSync(codec)(json)))
+      } catch {
+        return { raised: true }
+      }
+    }
+    const addReq = (id, value) => {
+      const json = encode(Req, value)
+      out.push({ id: "request.roundtrip/" + id, op: "request.roundtrip", in: json, out: roundtrip(Req, json) })
+    }
+    // Effect's decoder turns an Error-shaped defect without a stack into a
+    // fresh Error whose stack is the decoder's own call site; that artifact is
+    // not wire data, so such a case compares against Effect's encoding instead.
+    const addReqEncoded = (id, value) => {
+      const json = encode(Req, value)
+      out.push({ id: "request.roundtrip/" + id, op: "request.roundtrip", in: json, out: JSON.stringify(json) })
+    }
+    const addRaw = (id, json) => out.push({ id: "request.roundtrip/" + id, op: "request.roundtrip", in: json, out: roundtrip(Req, json) })
+    const addRes = (id, json) => out.push({ id: "response.roundtrip/" + id, op: "response.roundtrip", in: json, out: roundtrip(Res, json) })
+
+    // An Error with a fixed stack so the fixture is deterministic.
+    const err = (name, message, stack) => {
+      const e = new Error(message)
+      e.name = name
+      if (stack === undefined) delete e.stack
+      else e.stack = stack
+      return e
+    }
+    const span = (over = {}) => ({
+      _tag: "Span", spanId: "a1b2c3d4e5f60718", traceId: "0123456789abcdef0123456789abcdef", name: "root", sampled: true,
+      attributes: new Map(), status: { _tag: "Started", startTime: 1700000000000000000n }, parent: Option.none(), ...over
+    })
+    const ended = (exit, over = {}) => span({ status: { _tag: "Ended", startTime: 1700000000000000000n, endTime: 1700000000123456789n, exit }, ...over })
+
+    // ---- Ping / Pong / MetricsRequest
+    addReq("ping", { _tag: "Ping" })
+    addRes("pong", { _tag: "Pong" })
+    addRes("metrics-request", { _tag: "MetricsRequest" })
+    addRes("unknown-tag", { _tag: "Nope" })
+    addRes("not-object", "Pong")
+    addRes("extra-keys", { _tag: "Pong", extra: 1 })
+
+    // ---- spans: status and exits
+    addReq("span/started", span())
+    addReq("span/started-zero-time", span({ status: { _tag: "Started", startTime: 0n } }))
+    addReq("span/unsampled", span({ sampled: false, name: "" }))
+    addReq("span/ended-success", ended(Exit.succeed(42)))
+    addReq("span/ended-void", ended(Exit.void))
+    addReq("span/fail-string", ended(Exit.fail("boom")))
+    addReq("span/fail-number", ended(Exit.fail(404)))
+    addReq("span/fail-object", ended(Exit.fail({ code: "E1", detail: [1, 2] })))
+    addReq("span/fail-error", ended(Exit.fail(err("ValidationError", "bad input", "ValidationError: bad input\n    at f (x.ts:1:1)"))))
+    addReq("span/die-error", ended(Exit.die(err("Error", "dead", "Error: dead\n    at g (y.ts:2:3)"))))
+    addReqEncoded("span/die-error-no-stack", ended(Exit.die(err("TypeError", "x is undefined", undefined))))
+    addReq("span/die-string", ended(Exit.die("str")))
+    addReq("span/die-null", ended(Exit.die(null)))
+    addReq("span/interrupt-id", ended(Exit.interrupt(7)))
+    addReq("span/interrupt-none", ended(Exit.interrupt()))
+    addReq("span/cause-combined", ended(Exit.failCause(Cause.combine(Cause.combine(Cause.fail("a"), Cause.die(2)), Cause.interrupt(3)))))
+
+    // ---- spans: attributes
+    addReq("span/attributes", span({
+      attributes: new Map([
+        ["http.method", "GET"], ["http.status", 200], ["ratio", 0.25], ["big", 1e21], ["tiny", 5e-324], ["neg", -1.5],
+        ["flag", true], ["none", null], ["list", [1, "two", false, null]], ["nested", { a: { b: [{ c: "d" }] } }],
+        ["unicode", "héllo wörld ✓ 日本 😀"], ["escapes", "quote\" backslash\\ slash/ tab\t nl\n cr\r bell\u0007 nul\u0000 del\u007f"],
+        ["", "empty key"]
+      ])
+    }))
+    addReq("span/attributes-duplicate-order", span({ attributes: new Map([["z", 1], ["a", 2], ["m", 3]]) }))
+
+    // ---- spans: parents
+    const ext = { _tag: "ExternalSpan", spanId: "ffffffffffffffff", traceId: "0123456789abcdef0123456789abcdef", sampled: false }
+    addReq("span/parent-external", span({ parent: Option.some(ext) }))
+    const grand = span({ spanId: "0000000000000001", name: "grand", parent: Option.some(ext) })
+    const parent = span({ spanId: "0000000000000002", name: "parent", parent: Option.some(grand), attributes: new Map([["k", "v"]]) })
+    addReq("span/parent-chain", ended(Exit.fail("child failed"), { spanId: "0000000000000003", name: "child", parent: Option.some(parent) }))
+
+    // ---- span events
+    addReq("event/no-attributes", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "tick", startTime: 1700000000000000001n, attributes: undefined })
+    addReq("event/attributes", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "log", startTime: 5n, attributes: { level: "INFO", n: 2, ok: true, obj: { x: [1] } } })
+    addReq("event/empty-attributes", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "", startTime: 0n, attributes: {} })
+
+    // ---- metrics (hand-built: every kind and number encoding)
+    addReq("metrics/empty", { _tag: "MetricsSnapshot", metrics: [] })
+    addReq("metrics/kinds", {
+      _tag: "MetricsSnapshot", metrics: [
+        { id: "c", type: "Counter", description: undefined, attributes: undefined, state: { count: 3, incremental: false } },
+        { id: "c-big", type: "Counter", description: "requests", attributes: { route: "/a", method: "GET" }, state: { count: 12345678901234567890n, incremental: true } },
+        { id: "c-neg", type: "Counter", description: undefined, attributes: undefined, state: { count: -2.5, incremental: false } },
+        { id: "f", type: "Frequency", description: undefined, attributes: undefined, state: { occurrences: new Map([["a", 2], ["b", 0]]) } },
+        { id: "g", type: "Gauge", description: undefined, attributes: undefined, state: { value: 1.5 } },
+        { id: "g-big", type: "Gauge", description: undefined, attributes: undefined, state: { value: -7n } },
+        { id: "g-nan", type: "Gauge", description: undefined, attributes: undefined, state: { value: NaN } },
+        { id: "h", type: "Histogram", description: undefined, attributes: undefined, state: { buckets: [[1, 0], [2.5, 3], [Infinity, 4]], count: 4, min: 0.5, max: Infinity, sum: -Infinity } },
+        { id: "s", type: "Summary", description: undefined, attributes: undefined, state: { quantiles: [[0, 1], [0.5, undefined], [1, 3]], count: 2, min: Number.MAX_VALUE, max: -Number.MAX_VALUE, sum: 0 } }
+      ]
+    })
+
+    // ---- a real traced program (DevToolsClient.makeTracer over a capturing client)
+    {
+      const DevToolsClient = await load("devtools/DevToolsClient")
+      const Tracer = await load("Tracer")
+      const Layer = await load("Layer")
+      const TestClock = await load("testing/TestClock")
+      const sent = []
+      const capture = Layer.succeed(DevToolsClient.DevToolsClient)({ sendUnsafe: (r) => sent.push(r) })
+      const program = Effect.gen(function*() {
+        yield* Effect.annotateCurrentSpan("user", "u1")
+        yield* Effect.withSpan("child", { attributes: { n: 1 } })(Effect.gen(function*() {
+          yield* Effect.log("hello")
+          yield* Effect.fail("nope")
+        })).pipe(Effect.ignore)
+      }).pipe(Effect.withSpan("root"))
+      const tracerLayer = Layer.effect(Tracer.Tracer)(DevToolsClient.makeTracer).pipe(Layer.provide(capture))
+      await Effect.runPromise(program.pipe(Effect.provide(tracerLayer), Effect.provide(TestClock.layer())))
+      // span and trace ids are random: replace them with stable ones
+      const ids = new Map()
+      const stable = (id, width) => {
+        if (!ids.has(id)) ids.set(id, String(ids.size + 1).padStart(width, "0"))
+        return ids.get(id)
+      }
+      const normalize = (j) => {
+        if (Array.isArray(j)) return j.map(normalize)
+        if (j && typeof j === "object") {
+          const o = {}
+          for (const [k, v] of Object.entries(j)) {
+            o[k] = k === "spanId" ? stable(v, 16) : k === "traceId" ? stable(v, 32) : normalize(v)
+          }
+          return o
+        }
+        return j
+      }
+      sent.forEach((r, i) => addRaw("traced/" + i + "-" + r._tag + "-" + (r.name ?? ""), normalize(encode(Req, r))))
+    }
+
+    // ---- real Metric.snapshotUnsafe output
+    {
+      const program = Effect.gen(function*() {
+        yield* Metric.update(Metric.counter("req", { description: "requests", attributes: { route: "/a" } }), 2)
+        yield* Metric.update(Metric.counter("inc", { incremental: true, bigint: true }), 5n)
+        yield* Metric.update(Metric.gauge("g"), 3.5)
+        const h = Metric.histogram("h", { boundaries: [1, 2, 5] })
+        for (const v of [0.5, 1.5, 3, 10]) yield* Metric.update(h, v)
+        yield* Metric.value(Metric.histogram("hEmpty", { boundaries: [1] }))
+        const s = Metric.summary("s", { maxAge: "1 minute", maxSize: 10, quantiles: [0.5, 0.99] })
+        for (const v of [1, 2, 3]) yield* Metric.update(s, v)
+        yield* Metric.value(Metric.summary("sEmpty", { maxAge: "1 minute", maxSize: 10, quantiles: [0.5] }))
+        const f = Metric.frequency("f")
+        for (const v of ["a", "b", "a"]) yield* Metric.update(f, v)
+        return Metric.snapshotUnsafe(yield* Effect.context())
+      })
+      addReq("metrics/snapshot-unsafe", { _tag: "MetricsSnapshot", metrics: Effect.runSync(program) })
+    }
+
+    // ---- non-canonical inputs Effect's decoder accepts
+    addRaw("lenient/extra-keys", { _tag: "Ping", junk: [1, 2] })
+    addRaw("lenient/negative-bigint", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "e", startTime: "-5", attributes: null })
+    addRaw("lenient/success-value", { ...encode(Req, ended(Exit.void)), status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Success", value: null } } })
+    addRaw("lenient/number-as-string", { _tag: "MetricsSnapshot", metrics: [{ id: "g", type: "Gauge", description: null, attributes: null, state: { value: "Infinity" } }] })
+    addRaw("lenient/counter-bigint-string", { _tag: "MetricsSnapshot", metrics: [{ id: "c", type: "Counter", description: null, attributes: null, state: { count: "-42", incremental: false } }] })
+
+    // ---- inputs Effect's decoder rejects
+    const base = encode(Req, span())
+    const ev = { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "e", startTime: "5", attributes: null }
+    const metric = (m) => ({ _tag: "MetricsSnapshot", metrics: [m] })
+    const hist = (state) => metric({ id: "h", type: "Histogram", description: null, attributes: null, state: { buckets: [], count: 0, min: 0, max: 0, sum: 0, ...state } })
+    const invalid = {
+      "not-object": "Ping",
+      "null": null,
+      "array": [],
+      "unknown-tag": { _tag: "Pong" },
+      "missing-tag": { spanId: "x" },
+      "event/missing-attributes": { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "e", startTime: "5" },
+      "event/numeric-start": { ...ev, startTime: 5 },
+      "event/fraction-start": { ...ev, startTime: "1.5" },
+      "event/empty-start": { ...ev, startTime: "" },
+      "event/attributes-array": { ...ev, attributes: [] },
+      "span/missing-parent": (({ parent, ...rest }) => rest)(base),
+      "span/parent-some-no-value": { ...base, parent: { _tag: "Some" } },
+      "span/parent-bad-tag": { ...base, parent: { _tag: "Some", value: { _tag: "Ping" } } },
+      "span/attributes-object": { ...base, attributes: { a: 1 } },
+      "span/attributes-bad-pair": { ...base, attributes: [["a"]] },
+      "span/attributes-number-key": { ...base, attributes: [[1, "a"]] },
+      "span/sampled-string": { ...base, sampled: "true" },
+      "span/status-unknown": { ...base, status: { _tag: "Running", startTime: "1" } },
+      "span/exit-unknown": { ...base, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Maybe" } } },
+      "span/cause-not-array": { ...base, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Failure", cause: {} } } },
+      "span/cause-bad-reason": { ...base, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Failure", cause: [{ _tag: "Oops" }] } } },
+      "span/interrupt-string-id": { ...base, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: "7" }] } } },
+      "metrics/not-array": { _tag: "MetricsSnapshot", metrics: {} },
+      "metrics/unknown-type": metric({ id: "x", type: "Timer", description: null, attributes: null, state: {} }),
+      "metrics/missing-description": metric({ id: "g", type: "Gauge", attributes: null, state: { value: 1 } }),
+      "metrics/description-number": metric({ id: "g", type: "Gauge", description: 1, attributes: null, state: { value: 1 } }),
+      "metrics/attribute-number": metric({ id: "g", type: "Gauge", description: null, attributes: { a: 1 }, state: { value: 1 } }),
+      "metrics/counter-bool": metric({ id: "c", type: "Counter", description: null, attributes: null, state: { count: true, incremental: false } }),
+      "metrics/counter-no-incremental": metric({ id: "c", type: "Counter", description: null, attributes: null, state: { count: 1 } }),
+      "metrics/frequency-negative": metric({ id: "f", type: "Frequency", description: null, attributes: null, state: { occurrences: [["a", -1]] } }),
+      "metrics/frequency-fraction": metric({ id: "f", type: "Frequency", description: null, attributes: null, state: { occurrences: [["a", 1.5]] } }),
+      "metrics/histogram-fraction-count": hist({ count: 1.5 }),
+      "metrics/histogram-fraction-bucket": hist({ buckets: [[1, 0.5]] }),
+      "metrics/histogram-bucket-triple": hist({ buckets: [[1, 1, 1]] }),
+      "metrics/summary-quantile-above-one": metric({ id: "s", type: "Summary", description: null, attributes: null, state: { quantiles: [[1.5, 1]], count: 0, min: 0, max: 0, sum: 0 } }),
+      "metrics/summary-quantile-negative": metric({ id: "s", type: "Summary", description: null, attributes: null, state: { quantiles: [[-0.1, 1]], count: 0, min: 0, max: 0, sum: 0 } }),
+      "metrics/gauge-bad-string": metric({ id: "g", type: "Gauge", description: null, attributes: null, state: { value: "abc" } })
+    }
+    for (const [id, json] of Object.entries(invalid)) addRaw("invalid/" + id, json)
+    return out
+  }
+}
