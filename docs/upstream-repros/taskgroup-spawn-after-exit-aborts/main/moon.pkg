@@ -1,0 +1,9 @@
+import {
+  "moonbitlang/core/async",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  "allow-experimental-packages": true,
+)
