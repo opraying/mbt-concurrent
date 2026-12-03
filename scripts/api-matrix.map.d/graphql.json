@@ -1,0 +1,74 @@
+{
+  "modules": {
+    "graphql/GraphQL": {
+      "targets": [
+        "GraphQL.Operation",
+        "GraphQL.DocumentTemplate",
+        "GraphQL.*"
+      ],
+      "na": [
+        "isOperation"
+      ],
+      "naReasons": {
+        "isOperation": "static typing: Operation[V, R] is a nominal struct"
+      }
+    },
+    "graphql/GraphQLClient": {
+      "targets": [
+        "GraphQL.GraphQLClient",
+        "GraphQL.TestHandlers",
+        "GraphQL.*"
+      ]
+    },
+    "graphql/GraphQLClientError": {
+      "targets": [
+        "GraphQL.GraphQLClientError",
+        "GraphQL.GraphQLClientErrorReason",
+        "GraphQL.*"
+      ],
+      "na": [
+        "isGraphQLClientError"
+      ],
+      "naReasons": {
+        "isGraphQLClientError": "static typing: GraphQLClientError is a suberror matched by pattern"
+      }
+    },
+    "graphql/GraphQLGroup": {
+      "targets": [
+        "GraphQL.GraphQLGroup"
+      ],
+      "na": [
+        "isGraphQLGroup"
+      ],
+      "naReasons": {
+        "isGraphQLGroup": "static typing: GraphQLGroup is a nominal struct"
+      }
+    },
+    "graphql/GraphQLMiddleware": {
+      "targets": [
+        "GraphQL.GraphQLMiddleware"
+      ]
+    },
+    "graphql/GraphQLProtocol": {
+      "targets": [
+        "GraphQL.GraphQLProtocol"
+      ]
+    },
+    "graphql/GraphQLResolver": {
+      "targets": [
+        "GraphQL.GraphQLClient",
+        "GraphQL.*"
+      ]
+    }
+  },
+  "aliases": {
+    "graphql/GraphQLProtocol.makeHttp": "@GraphQL.GraphQLProtocol::http",
+    "graphql/GraphQLProtocol.layerHttp": "@GraphQL.GraphQLProtocol::layer",
+    "graphql/GraphQLProtocol.makeWebSocket": "@GraphQL.GraphQLProtocol::websocket_url",
+    "graphql/GraphQLProtocol.layerWebSocket": "@GraphQL.GraphQLProtocol::layer",
+    "graphql/GraphQLResolver.request": "@GraphQL.resolver_request",
+    "graphql/GraphQLResolver.ordered": "@GraphQL.GraphQLClient::ordered_resolver",
+    "graphql/GraphQLResolver.findById": "@GraphQL.GraphQLClient::find_by_id_resolver",
+    "graphql/GraphQLResolver.aliased": "@GraphQL.GraphQLClient::aliased_resolver"
+  }
+}

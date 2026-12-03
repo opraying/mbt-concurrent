@@ -1422,13 +1422,13 @@
     "effect": "fromIterable",
     "status": "same",
     "ours": "@Stream.Channel::from_iterable",
-    "sig": "fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iterable(Iter[OutElem], chunk_size? : Int32) -> Self[OutElem, InElem, OutErr, InErr, Unit, InDone]"
+    "sig": "fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iterable(() -> Iter[OutElem], chunk_size? : Int32) -> Self[OutElem, InElem, OutErr, InErr, Unit, InDone]"
    },
    {
     "effect": "fromIterableArray",
     "status": "same",
     "ours": "@Stream.Channel::from_iterable_array",
-    "sig": "fn[A, InElem, OutErr, InErr, InDone] Channel::from_iterable_array(Iter[A], chunk_size? : Int32) -> Self[Array[A], InElem, OutErr, InErr, Unit, InDone]"
+    "sig": "fn[A, InElem, OutErr, InErr, InDone] Channel::from_iterable_array(() -> Iter[A], chunk_size? : Int32) -> Self[Array[A], InElem, OutErr, InErr, Unit, InDone]"
    },
    {
     "effect": "succeed",
@@ -2223,6 +2223,7 @@
   ],
   "oursOnly": [
    "@Stream.Channel::concat_map",
+   "@Stream.Channel::from_iter",
    "@Stream.Channel::from_stream",
    "@Stream.Channel::map_out_chunks",
    "@Stream.Channel::or_else",
@@ -17935,6 +17936,7 @@
    "@Observe.Tracer::start_child_span",
    "@Observe.Tracer::start_span",
    "@Observe.Tracer::start_span_with_external_parent",
+   "@Observe.Tracer::subscribe",
    "@Observe.Tracer::to_otlp_json",
    "@Observe.Tracer::with_span_async",
    "@Observe.Tracer::with_span_sync"
@@ -23731,7 +23733,7 @@
     "effect": "makeWebSocket",
     "status": "alias",
     "ours": "@Net.WebSocketConn::connect",
-    "sig": "async fn WebSocketConn::connect(String, headers? : ArrayView[(String, String)], scope? : @Async.AsyncScope, max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Concurrent.Outcome[Self, SocketError] noraise"
+    "sig": "async fn WebSocketConn::connect(String, group? : @async.TaskGroup, protocols? : ArrayView[String], headers? : ArrayView[(String, String)], options? : WebSocketOptions, timeout? : @Concurrent.Duration, trust? : TlsTrust, proxy? : String, proxy_username? : String, proxy_password? : String, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[Self, SocketError] noraise"
    },
    {
     "effect": "fromWebSocket",
@@ -23743,7 +23745,7 @@
     "effect": "makeWebSocketChannel",
     "status": "alias",
     "ours": "@Net.WebSocketConn::make_channel",
-    "sig": "fn WebSocketConn::make_channel(String, headers? : ArrayView[(String, String)], max_message_size? : Int32?, timeout? : @Concurrent.Duration, trust? : TlsTrust) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit]"
+    "sig": "fn WebSocketConn::make_channel(String, protocols? : ArrayView[String], headers? : ArrayView[(String, String)], options? : WebSocketOptions, timeout? : @Concurrent.Duration, trust? : TlsTrust, proxy? : String, proxy_username? : String, proxy_password? : String) -> @Stream.Channel[Bytes, Bytes, SocketError, SocketError, Unit, Unit]"
    },
    {
     "effect": "layerWebSocket",
@@ -23772,8 +23774,11 @@
    "@Net.Socket::write",
    "@Net.Socket::write_string",
    "@Net.Socket::writer",
+   "@Net.WebSocketConn::accept",
    "@Net.WebSocketConn::close",
+   "@Net.WebSocketConn::extensions",
    "@Net.WebSocketConn::from_socket",
+   "@Net.WebSocketConn::handshake",
    "@Net.WebSocketConn::is_closed",
    "@Net.WebSocketConn::pair",
    "@Net.WebSocketConn::ping",
@@ -29675,6 +29680,7 @@
   "oursOnly": [
    "@Crypto.KeyWrap::generate_key",
    "@Crypto.KeyWrap::generate_key_pair",
+   "@Crypto.KeyWrap::public_key_of",
    "@Crypto.KeyWrap::unwrap",
    "@Crypto.KeyWrap::wrap",
    "@Crypto.KeyWrapAlgorithm::key_length",
@@ -30203,17 +30209,25 @@
    "@Jose.JweKey::kid",
    "@Jose.Jwk::alg",
    "@Jose.Jwk::crv",
+   "@Jose.Jwk::export_encryption_pkcs8",
+   "@Jose.Jwk::export_encryption_pkcs8_pem",
    "@Jose.Jwk::export_encryption_private",
    "@Jose.Jwk::export_encryption_public",
+   "@Jose.Jwk::export_encryption_spki",
+   "@Jose.Jwk::export_encryption_spki_pem",
    "@Jose.Jwk::export_pkcs8_pem",
    "@Jose.Jwk::export_spki_pem",
    "@Jose.Jwk::from_json",
    "@Jose.Jwk::generate_encryption_key_pair",
    "@Jose.Jwk::generate_encryption_secret",
    "@Jose.Jwk::get",
+   "@Jose.Jwk::import_encryption_pkcs8",
+   "@Jose.Jwk::import_encryption_pkcs8_pem",
    "@Jose.Jwk::import_encryption_private",
    "@Jose.Jwk::import_encryption_public",
    "@Jose.Jwk::import_encryption_secret",
+   "@Jose.Jwk::import_encryption_spki",
+   "@Jose.Jwk::import_encryption_spki_pem",
    "@Jose.Jwk::import_pkcs8_pem",
    "@Jose.Jwk::import_spki_pem",
    "@Jose.Jwk::is_private",
@@ -30995,5 +31009,1017 @@
   "items": [],
   "oursOnly": [],
   "count": {}
+ },
+ {
+  "module": "devtools/DevTools",
+  "effectExports": 3,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "DevTools.DevTools"
+  ],
+  "items": [
+   {
+    "effect": "layerSocket",
+    "status": "same",
+    "ours": "@DevTools.DevTools::layer_socket",
+    "sig": "fn[E] DevTools::layer_socket(@async.TaskGroup, async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "layerWebSocket",
+    "status": "same",
+    "ours": "@DevTools.DevTools::layer_web_socket",
+    "sig": "fn[E] DevTools::layer_web_socket(@async.TaskGroup, url? : String, registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "layer",
+    "status": "same",
+    "ours": "@DevTools.DevTools::layer",
+    "sig": "fn[E] DevTools::layer(@async.TaskGroup, url? : String, registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]"
+   }
+  ],
+  "oursOnly": [],
+  "count": {
+   "same": 3
+  }
+ },
+ {
+  "module": "devtools/DevToolsClient",
+  "effectExports": 4,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "DevTools.DevToolsClient"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@DevTools.DevToolsClient::make",
+    "sig": "async fn DevToolsClient::make(@async.TaskGroup, url? : String, connect? : async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], registry? : @Observe.MetricRegistry, scope? : @Async.AsyncScope, options? : DevToolsClientOptions) -> Self noraise"
+   },
+   {
+    "effect": "layer",
+    "status": "same",
+    "ours": "@DevTools.DevToolsClient::layer",
+    "sig": "fn[E] DevToolsClient::layer(@async.TaskGroup, url? : String, connect? : async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "makeTracer",
+    "status": "same",
+    "ours": "@DevTools.DevToolsClient::make_tracer",
+    "sig": "fn DevToolsClient::make_tracer(Self, tracer? : @Observe.Tracer) -> @Observe.Tracer"
+   },
+   {
+    "effect": "layerTracer",
+    "status": "same",
+    "ours": "@DevTools.DevToolsClient::layer_tracer",
+    "sig": "fn[E] DevToolsClient::layer_tracer(@async.TaskGroup, url? : String, connect? : async () -> @Concurrent.Outcome[@Net.WebSocketConn, @Net.SocketError], registry? : @Observe.MetricRegistry, options? : DevToolsClientOptions) -> @Layer.Layer[E]"
+   }
+  ],
+  "oursOnly": [
+   "@DevTools.DevToolsClient::buffered",
+   "@DevTools.DevToolsClient::connection_count",
+   "@DevTools.DevToolsClient::dropped_count",
+   "@DevTools.DevToolsClient::is_connected",
+   "@DevTools.DevToolsClient::metrics_snapshot",
+   "@DevTools.DevToolsClient::send_unsafe",
+   "@DevTools.DevToolsClient::sent_count",
+   "@DevTools.DevToolsClient::shutdown",
+   "@DevTools.DevToolsClient::tag"
+  ],
+  "count": {
+   "same": 4
+  }
+ },
+ {
+  "module": "devtools/DevToolsSchema",
+  "effectExports": 0,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "DevTools.Request",
+   "DevTools.Response",
+   "DevTools.Span",
+   "DevTools.SpanEvent",
+   "DevTools.ExternalSpan",
+   "DevTools.Metric",
+   "DevTools.SpanExit"
+  ],
+  "items": [],
+  "oursOnly": [
+   "@DevTools.ExternalSpan::to_json",
+   "@DevTools.Metric::from_snapshot",
+   "@DevTools.Metric::id",
+   "@DevTools.Metric::to_json",
+   "@DevTools.Request::decode",
+   "@DevTools.Request::encode",
+   "@DevTools.Request::from_json",
+   "@DevTools.Request::to_json",
+   "@DevTools.Response::decode",
+   "@DevTools.Response::encode",
+   "@DevTools.Response::from_json",
+   "@DevTools.Response::to_json",
+   "@DevTools.Span::to_json",
+   "@DevTools.SpanEvent::to_json",
+   "@DevTools.SpanExit::from_exit_status",
+   "@DevTools.SpanExit::to_exit_status"
+  ],
+  "count": {}
+ },
+ {
+  "module": "devtools/DevToolsServer",
+  "effectExports": 1,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "DevTools.DevToolsServer",
+   "DevTools.DevToolsServerClient"
+  ],
+  "items": [
+   {
+    "effect": "run",
+    "status": "same",
+    "ours": "@DevTools.DevToolsServer::run",
+    "sig": "async fn DevToolsServer::run(async (DevToolsServerClient) -> Unit, host? : String, port? : Int32, path? : String, on_listen? : (@Http.ServerAddress) -> Unit) -> @Concurrent.Outcome[Unit, @Http.HttpServerError] noraise"
+   }
+  ],
+  "oursOnly": [
+   "@DevTools.DevToolsServer::accept",
+   "@DevTools.DevToolsServer::clients",
+   "@DevTools.DevToolsServer::handle_socket",
+   "@DevTools.DevToolsServer::make",
+   "@DevTools.DevToolsServer::router",
+   "@DevTools.DevToolsServer::serve",
+   "@DevTools.DevToolsServer::shutdown",
+   "@DevTools.DevToolsServerClient::await_disconnect",
+   "@DevTools.DevToolsServerClient::close",
+   "@DevTools.DevToolsServerClient::id",
+   "@DevTools.DevToolsServerClient::is_connected",
+   "@DevTools.DevToolsServerClient::queue",
+   "@DevTools.DevToolsServerClient::request_metrics",
+   "@DevTools.DevToolsServerClient::requests",
+   "@DevTools.DevToolsServerClient::send",
+   "@DevTools.DevToolsServerClient::take"
+  ],
+  "count": {
+   "same": 1
+  }
+ },
+ {
+  "module": "sql/Migrator",
+  "effectExports": 4,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.Migrator",
+   "Sql.*"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Sql.Migrator::make",
+    "sig": "fn Migrator::make(dump_schema? : async (SqlClient, String, String) -> @Concurrent.Outcome[Unit, MigrationError] noraise) -> Self"
+   },
+   {
+    "effect": "fromGlob",
+    "status": "n/a"
+   },
+   {
+    "effect": "fromBabelGlob",
+    "status": "n/a"
+   },
+   {
+    "effect": "fromRecord",
+    "status": "same",
+    "ours": "@Sql.from_record",
+    "sig": "fn from_record(ArrayView[(String, async (SqlClient) -> @Concurrent.Outcome[Unit, SqlError] noraise)]) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise"
+   }
+  ],
+  "oursOnly": [
+   "@Sql.Migrator::run"
+  ],
+  "count": {
+   "same": 2,
+   "n/a": 2
+  }
+ },
+ {
+  "module": "sql/MigratorFileSystem",
+  "effectExports": 1,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.*"
+  ],
+  "items": [
+   {
+    "effect": "fromFileSystem",
+    "status": "same",
+    "ours": "@Sql.from_file_system",
+    "sig": "fn from_file_system(@Platform.FileSystem, String) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise"
+   }
+  ],
+  "oursOnly": [],
+  "count": {
+   "same": 1
+  }
+ },
+ {
+  "module": "sql/SqlClient",
+  "effectExports": 4,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.SqlClient",
+   "Sql.*"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Sql.SqlClient::make",
+    "sig": "fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, prepare_transaction_controls? : Bool) -> Self"
+   },
+   {
+    "effect": "makeSqliteAcquirers",
+    "status": "n/a"
+   },
+   {
+    "effect": "activeTransactionConnection",
+    "status": "n/a"
+   },
+   {
+    "effect": "makeWithTransaction",
+    "status": "alias",
+    "ours": "@Sql.SqlClient::with_transaction",
+    "sig": "async fn[A] SqlClient::with_transaction(Self, async (Self) -> @Concurrent.Outcome[A, SqlError], begin? : String) -> @Concurrent.Outcome[A, SqlError] noraise"
+   }
+  ],
+  "oursOnly": [
+   "@Sql.SqlClient::after_commit",
+   "@Sql.SqlClient::batch",
+   "@Sql.SqlClient::compiler",
+   "@Sql.SqlClient::dialect",
+   "@Sql.SqlClient::driver",
+   "@Sql.SqlClient::in_transaction",
+   "@Sql.SqlClient::on_dialect",
+   "@Sql.SqlClient::on_dialect_or_else",
+   "@Sql.SqlClient::reserve",
+   "@Sql.SqlClient::span_attributes",
+   "@Sql.SqlClient::sql",
+   "@Sql.SqlClient::statement",
+   "@Sql.SqlClient::unsafe_",
+   "@Sql.SqlClient::with_transaction_lift",
+   "@Sql.SqlClient::without_transforms"
+  ],
+  "count": {
+   "same": 1,
+   "n/a": 2,
+   "alias": 1
+  }
+ },
+ {
+  "module": "sql/SqlConnection",
+  "effectExports": 0,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.SqlConnection"
+  ],
+  "items": [],
+  "oursOnly": [
+   "@Sql.SqlConnection::execute",
+   "@Sql.SqlConnection::execute_batch",
+   "@Sql.SqlConnection::execute_raw",
+   "@Sql.SqlConnection::execute_stream",
+   "@Sql.SqlConnection::execute_unprepared",
+   "@Sql.SqlConnection::execute_values",
+   "@Sql.SqlConnection::execute_values_unprepared",
+   "@Sql.SqlConnection::is_open",
+   "@Sql.SqlConnection::make"
+  ],
+  "count": {}
+ },
+ {
+  "module": "sql/SqlError",
+  "effectExports": 3,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.SqlError",
+   "Sql.SqlErrorReason",
+   "Sql.*"
+  ],
+  "items": [
+   {
+    "effect": "isSqlError",
+    "status": "n/a"
+   },
+   {
+    "effect": "isSqlErrorReason",
+    "status": "n/a"
+   },
+   {
+    "effect": "classifySqliteError",
+    "status": "same",
+    "ours": "@Sql.classify_sqlite_error",
+    "sig": "fn classify_sqlite_error(code? : String, numeric_code? : Int32, message? : String, operation? : String, cause? : String, constraint? : String) -> SqlErrorReason"
+   }
+  ],
+  "oursOnly": [
+   "@Sql.SqlError::connection",
+   "@Sql.SqlError::is_retryable",
+   "@Sql.SqlError::make",
+   "@Sql.SqlError::message",
+   "@Sql.SqlError::reason",
+   "@Sql.SqlError::unknown",
+   "@Sql.SqlErrorReason::info",
+   "@Sql.SqlErrorReason::is_retryable",
+   "@Sql.SqlErrorReason::message",
+   "@Sql.SqlErrorReason::tag"
+  ],
+  "count": {
+   "n/a": 2,
+   "same": 1
+  }
+ },
+ {
+  "module": "sql/SqlModel",
+  "effectExports": 2,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.*",
+   "Sql.Repository"
+  ],
+  "items": [
+   {
+    "effect": "makeRepository",
+    "status": "same",
+    "ours": "@Sql.make_repository",
+    "sig": "fn[A, I, U, Id] make_repository(SqlClient, model~ : @Schema.Schema[A], insert_schema~ : @Schema.Schema[I], update_schema~ : @Schema.Schema[U], id_schema~ : @Schema.Schema[Id], table_name~ : String, id_column~ : String, soft_delete_column? : String) -> Repository[A, I, U, Id]"
+   },
+   {
+    "effect": "makeResolvers",
+    "status": "same",
+    "ours": "@Sql.make_resolvers",
+    "sig": "fn[A, I : Eq + Hash, Id : Eq + Hash] make_resolvers(SqlClient, model~ : @Schema.Schema[A], insert_schema~ : @Schema.Schema[I], id_schema~ : @Schema.Schema[Id], id_of~ : (A) -> Id, table_name~ : String, id_column~ : String, soft_delete_column? : String, batch_window_ms? : Int32) -> RepositoryResolvers[A, I, Id]"
+   }
+  ],
+  "oursOnly": [
+   "@Sql.Repository::delete",
+   "@Sql.Repository::find_by_id",
+   "@Sql.Repository::insert",
+   "@Sql.Repository::insert_void",
+   "@Sql.Repository::update",
+   "@Sql.Repository::update_void"
+  ],
+  "count": {
+   "same": 2
+  }
+ },
+ {
+  "module": "sql/SqlResolver",
+  "effectExports": 5,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.*"
+  ],
+  "items": [
+   {
+    "effect": "request",
+    "status": "same",
+    "ours": "@Sql.request",
+    "sig": "async fn[K : Eq + Hash, V] request(K, @Resilience.RequestResolver[K, V, SqlSchemaError]) -> @Concurrent.Outcome[V, SqlSchemaError] noraise"
+   },
+   {
+    "effect": "ordered",
+    "status": "same",
+    "ours": "@Sql.ordered",
+    "sig": "fn[Req : Eq + Hash, A] ordered(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (Array[@json.Json]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[Req, A, SqlSchemaError]"
+   },
+   {
+    "effect": "grouped",
+    "status": "same",
+    "ours": "@Sql.grouped",
+    "sig": "fn[Req : Eq + Hash, K : Eq + Hash, A] grouped(request~ : @Schema.Schema[Req], request_group_key~ : (Req) -> K, result~ : @Schema.Schema[A], result_group_key~ : (A, Row) -> K, execute~ : async (Array[@json.Json]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[Req, Array[A], SqlSchemaError]"
+   },
+   {
+    "effect": "findById",
+    "status": "same",
+    "ours": "@Sql.find_by_id",
+    "sig": "fn[Id : Eq + Hash, A] find_by_id(id~ : @Schema.Schema[Id], result~ : @Schema.Schema[A], result_id~ : (A, Row) -> Id, execute~ : async (Array[@json.Json]) -> @Concurrent.Outcome[Array[Row], SqlError] noraise, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[Id, A, SqlSchemaError]"
+   },
+   {
+    "effect": "void",
+    "status": "alias",
+    "ours": "@Sql.void_resolver",
+    "sig": "fn[Req : Eq + Hash, X] void_resolver(request~ : @Schema.Schema[Req], execute~ : async (Array[@json.Json]) -> @Concurrent.Outcome[X, SqlError] noraise, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[Req, Unit, SqlSchemaError]"
+   }
+  ],
+  "oursOnly": [],
+  "count": {
+   "same": 4,
+   "alias": 1
+  }
+ },
+ {
+  "module": "sql/SqlSchema",
+  "effectExports": 5,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.*"
+  ],
+  "items": [
+   {
+    "effect": "findAll",
+    "status": "same",
+    "ours": "@Sql.find_all",
+    "sig": "fn[Req, A] find_all(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (@json.Json) -> @Concurrent.Outcome[Array[Row], SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[Array[A], SqlSchemaError] noraise"
+   },
+   {
+    "effect": "findNonEmpty",
+    "status": "same",
+    "ours": "@Sql.find_non_empty",
+    "sig": "fn[Req, A] find_non_empty(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (@json.Json) -> @Concurrent.Outcome[Array[Row], SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[Array[A], SqlSchemaError] noraise"
+   },
+   {
+    "effect": "findOne",
+    "status": "same",
+    "ours": "@Sql.find_one",
+    "sig": "fn[Req, A] find_one(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (@json.Json) -> @Concurrent.Outcome[Array[Row], SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[A, SqlSchemaError] noraise"
+   },
+   {
+    "effect": "findOneOption",
+    "status": "same",
+    "ours": "@Sql.find_one_option",
+    "sig": "fn[Req, A] find_one_option(request~ : @Schema.Schema[Req], result~ : @Schema.Schema[A], execute~ : async (@json.Json) -> @Concurrent.Outcome[Array[Row], SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[A?, SqlSchemaError] noraise"
+   },
+   {
+    "effect": "void",
+    "status": "same",
+    "ours": "@Sql.void_",
+    "sig": "fn[Req, X] void_(request~ : @Schema.Schema[Req], execute~ : async (@json.Json) -> @Concurrent.Outcome[X, SqlError] noraise) -> async (Req) -> @Concurrent.Outcome[Unit, SqlSchemaError] noraise"
+   }
+  ],
+  "oursOnly": [],
+  "count": {
+   "same": 5
+  }
+ },
+ {
+  "module": "sql/SqlStream",
+  "effectExports": 1,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.*"
+  ],
+  "items": [
+   {
+    "effect": "asyncPauseResume",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [],
+  "count": {
+   "n/a": 1
+  }
+ },
+ {
+  "module": "sql/Statement",
+  "effectExports": 25,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Sql.*",
+   "Sql.Statement",
+   "Sql.Fragment",
+   "Sql.Compiler",
+   "Sql.SqlClient",
+   "Sql.SqlConnection",
+   "Sql.DefaultTransforms"
+  ],
+  "items": [
+   {
+    "effect": "fragment",
+    "status": "same",
+    "ours": "@Sql.fragment",
+    "sig": "fn fragment(ArrayView[Segment]) -> Fragment"
+   },
+   {
+    "effect": "isFragment",
+    "status": "n/a"
+   },
+   {
+    "effect": "isCustom",
+    "status": "n/a"
+   },
+   {
+    "effect": "literal",
+    "status": "same",
+    "ours": "@Sql.literal",
+    "sig": "fn literal(String, params? : ArrayView[SqlValue]) -> Fragment"
+   },
+   {
+    "effect": "identifier",
+    "status": "same",
+    "ours": "@Sql.identifier",
+    "sig": "fn identifier(String) -> Fragment"
+   },
+   {
+    "effect": "parameter",
+    "status": "same",
+    "ours": "@Sql.parameter",
+    "sig": "fn parameter(SqlValue) -> Fragment"
+   },
+   {
+    "effect": "arrayHelper",
+    "status": "same",
+    "ours": "@Sql.array_helper",
+    "sig": "fn array_helper(ArrayView[SqlValue]) -> Fragment"
+   },
+   {
+    "effect": "recordInsertHelper",
+    "status": "same",
+    "ours": "@Sql.record_insert_helper",
+    "sig": "fn record_insert_helper(ArrayView[Array[(String, SqlValue)]]) -> Fragment"
+   },
+   {
+    "effect": "recordUpdateHelper",
+    "status": "same",
+    "ours": "@Sql.record_update_helper",
+    "sig": "fn record_update_helper(ArrayView[Array[(String, SqlValue)]], String) -> Fragment"
+   },
+   {
+    "effect": "recordUpdateHelperSingle",
+    "status": "same",
+    "ours": "@Sql.record_update_helper_single",
+    "sig": "fn record_update_helper_single(ArrayView[(String, SqlValue)], omit? : ArrayView[String]) -> Fragment"
+   },
+   {
+    "effect": "custom",
+    "status": "same",
+    "ours": "@Sql.custom",
+    "sig": "fn custom(String, SqlValue) -> Fragment"
+   },
+   {
+    "effect": "make",
+    "status": "alias",
+    "ours": "@Sql.SqlClient::sql",
+    "sig": "fn SqlClient::sql(Self, ArrayView[String], ArrayView[&SqlArg]) -> Statement"
+   },
+   {
+    "effect": "statement",
+    "status": "same",
+    "ours": "@Sql.SqlClient::statement",
+    "sig": "fn SqlClient::statement(Self, Fragment) -> Statement"
+   },
+   {
+    "effect": "join",
+    "status": "same",
+    "ours": "@Sql.join",
+    "sig": "fn join(String, add_parens? : Bool, fallback? : String) -> (ArrayView[Fragment]) -> Fragment"
+   },
+   {
+    "effect": "and",
+    "status": "same",
+    "ours": "@Sql.and_",
+    "sig": "fn and_(ArrayView[Fragment]) -> Fragment"
+   },
+   {
+    "effect": "or",
+    "status": "same",
+    "ours": "@Sql.or_",
+    "sig": "fn or_(ArrayView[Fragment]) -> Fragment"
+   },
+   {
+    "effect": "csv",
+    "status": "same",
+    "ours": "@Sql.csv",
+    "sig": "fn csv(ArrayView[Fragment], prefix? : String) -> Fragment"
+   },
+   {
+    "effect": "makeCompiler",
+    "status": "alias",
+    "ours": "@Sql.Compiler::make",
+    "sig": "fn Compiler::make(dialect~ : Dialect, placeholder~ : (Int32) -> String, on_identifier~ : (String, Bool) -> String, on_record_update~ : (String, String, String, Array[Array[SqlValue]], (String, Array[SqlValue])?) -> (String, Array[SqlValue]), on_custom~ : (String, SqlValue, (SqlValue) -> String, Bool) -> (String, Array[SqlValue]), on_insert? : (Array[String], String, Array[Array[SqlValue]], (String, Array[SqlValue])?) -> (String, Array[SqlValue]), on_record_update_single? : (Array[String], Array[SqlValue], (String, Array[SqlValue])?) -> (String, Array[SqlValue])) -> Self"
+   },
+   {
+    "effect": "makeCompilerSqlite",
+    "status": "alias",
+    "ours": "@Sql.Compiler::sqlite",
+    "sig": "fn Compiler::sqlite(transform? : (String) -> String) -> Self"
+   },
+   {
+    "effect": "defaultEscape",
+    "status": "same",
+    "ours": "@Sql.default_escape",
+    "sig": "fn default_escape(String) -> (String) -> String"
+   },
+   {
+    "effect": "primitiveKind",
+    "status": "same",
+    "ours": "@Sql.primitive_kind",
+    "sig": "fn primitive_kind(SqlValue) -> String"
+   },
+   {
+    "effect": "defaultTransforms",
+    "status": "same",
+    "ours": "@Sql.default_transforms",
+    "sig": "fn default_transforms((String) -> String, nested? : Bool) -> DefaultTransforms"
+   },
+   {
+    "effect": "spanTarget",
+    "status": "same",
+    "ours": "@Sql.span_target",
+    "sig": "fn span_target(ArrayView[(String, String)]) -> String?"
+   },
+   {
+    "effect": "spanName",
+    "status": "same",
+    "ours": "@Sql.span_name",
+    "sig": "fn span_name(ArrayView[(String, String)]) -> String"
+   },
+   {
+    "effect": "executeBatch",
+    "status": "same",
+    "ours": "@Sql.SqlConnection::execute_batch",
+    "sig": "async fn SqlConnection::execute_batch(Self, ArrayView[(String, Array[SqlValue])]) -> @Concurrent.Outcome[Array[SqlResult], SqlError] noraise"
+   }
+  ],
+  "oursOnly": [
+   "@Sql.Compiler::compile",
+   "@Sql.Compiler::dialect",
+   "@Sql.Compiler::mysql",
+   "@Sql.Compiler::pg",
+   "@Sql.Compiler::without_transform",
+   "@Sql.DefaultTransforms::array",
+   "@Sql.DefaultTransforms::object",
+   "@Sql.DefaultTransforms::value",
+   "@Sql.Fragment::returning",
+   "@Sql.Fragment::returning_fragment",
+   "@Sql.SqlClient::after_commit",
+   "@Sql.SqlClient::batch",
+   "@Sql.SqlClient::compiler",
+   "@Sql.SqlClient::dialect",
+   "@Sql.SqlClient::driver",
+   "@Sql.SqlClient::in_transaction",
+   "@Sql.SqlClient::make",
+   "@Sql.SqlClient::on_dialect",
+   "@Sql.SqlClient::on_dialect_or_else",
+   "@Sql.SqlClient::reserve",
+   "@Sql.SqlClient::span_attributes",
+   "@Sql.SqlClient::unsafe_",
+   "@Sql.SqlClient::with_transaction",
+   "@Sql.SqlClient::with_transaction_lift",
+   "@Sql.SqlClient::without_transforms",
+   "@Sql.SqlConnection::execute",
+   "@Sql.SqlConnection::execute_raw",
+   "@Sql.SqlConnection::execute_stream",
+   "@Sql.SqlConnection::execute_unprepared",
+   "@Sql.SqlConnection::execute_values",
+   "@Sql.SqlConnection::execute_values_unprepared",
+   "@Sql.SqlConnection::is_open",
+   "@Sql.SqlConnection::make",
+   "@Sql.Statement::compile",
+   "@Sql.Statement::execute",
+   "@Sql.Statement::fragment",
+   "@Sql.Statement::raw",
+   "@Sql.Statement::stream",
+   "@Sql.Statement::unprepared",
+   "@Sql.Statement::values",
+   "@Sql.Statement::values_unprepared",
+   "@Sql.Statement::without_transform"
+  ],
+  "count": {
+   "same": 20,
+   "n/a": 2,
+   "alias": 3
+  }
+ },
+ {
+  "module": "graphql/GraphQL",
+  "effectExports": 6,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "GraphQL.Operation",
+   "GraphQL.DocumentTemplate",
+   "GraphQL.*"
+  ],
+  "items": [
+   {
+    "effect": "isOperation",
+    "status": "n/a"
+   },
+   {
+    "effect": "query",
+    "status": "same",
+    "ours": "@GraphQL.Operation::query",
+    "sig": "fn[V, R] Operation::query(String, OperationDocument, variables~ : @Schema.Schema[V], result~ : @Schema.Schema[R]) -> Self[V, R]"
+   },
+   {
+    "effect": "mutation",
+    "status": "same",
+    "ours": "@GraphQL.Operation::mutation",
+    "sig": "fn[V, R] Operation::mutation(String, OperationDocument, variables~ : @Schema.Schema[V], result~ : @Schema.Schema[R]) -> Self[V, R]"
+   },
+   {
+    "effect": "subscription",
+    "status": "same",
+    "ours": "@GraphQL.Operation::subscription",
+    "sig": "fn[V, R] Operation::subscription(String, OperationDocument, variables~ : @Schema.Schema[V], result~ : @Schema.Schema[R]) -> Self[V, R]"
+   },
+   {
+    "effect": "otherTypename",
+    "status": "same",
+    "ours": "@GraphQL.other_typename",
+    "sig": "fn other_typename(ArrayView[String]) -> @Schema.Schema[String]"
+   },
+   {
+    "effect": "enumLiterals",
+    "status": "same",
+    "ours": "@GraphQL.enum_literals",
+    "sig": "fn enum_literals(ArrayView[String]) -> @Schema.Schema[String]"
+   }
+  ],
+  "oursOnly": [
+   "@GraphQL.DocumentTemplate::join",
+   "@GraphQL.DocumentTemplate::render_slices",
+   "@GraphQL.DocumentTemplate::split_result",
+   "@GraphQL.DocumentTemplate::unsliceable_reason",
+   "@GraphQL.Operation::erase",
+   "@GraphQL.Operation::make",
+   "@GraphQL.Operation::middleware"
+  ],
+  "count": {
+   "n/a": 1,
+   "same": 5
+  }
+ },
+ {
+  "module": "graphql/GraphQLClient",
+  "effectExports": 6,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "GraphQL.GraphQLClient",
+   "GraphQL.TestHandlers",
+   "GraphQL.*"
+  ],
+  "items": [
+   {
+    "effect": "defaultSubscriptionRetry",
+    "status": "same",
+    "ours": "@GraphQL.default_subscription_retry",
+    "sig": "fn default_subscription_retry() -> @Schedule.StepSchedule[Int64, GraphQLClientError]"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@GraphQL.GraphQLClient::make",
+    "sig": "fn GraphQLClient::make(GraphQLProtocol, group? : GraphQLGroup, subscription_retry? : @Schedule.StepSchedule[Int64, GraphQLClientError], clock? : @Async.AsyncClock) -> Self"
+   },
+   {
+    "effect": "pages",
+    "status": "same",
+    "ours": "@GraphQL.GraphQLClient::pages",
+    "sig": "fn[V, R, C] GraphQLClient::pages(Self, Operation[V, R], (String?) -> V, (R) -> C?, (C) -> PageInfo, headers? : ArrayView[(String, String)], url_params? : ArrayView[(String, String)]) -> @Stream.Stream[C, GraphQLClientError]"
+   },
+   {
+    "effect": "items",
+    "status": "same",
+    "ours": "@GraphQL.GraphQLClient::items",
+    "sig": "fn[V, R, N] GraphQLClient::items(Self, Operation[V, R], (String?) -> V, (R) -> NodesConnection[N]?, headers? : ArrayView[(String, String)], url_params? : ArrayView[(String, String)]) -> @Stream.Stream[N, GraphQLClientError]"
+   },
+   {
+    "effect": "makeTest",
+    "status": "same",
+    "ours": "@GraphQL.GraphQLClient::make_test",
+    "sig": "fn GraphQLClient::make_test(TestHandlers, group? : GraphQLGroup) -> Self"
+   },
+   {
+    "effect": "layerTest",
+    "status": "same",
+    "ours": "@GraphQL.GraphQLClient::layer_test",
+    "sig": "fn[E] GraphQLClient::layer_test(TestHandlers, group? : GraphQLGroup) -> @Layer.Layer[E]"
+   }
+  ],
+  "oursOnly": [
+   "@GraphQL.GraphQLClient::aliased_resolver",
+   "@GraphQL.GraphQLClient::execute",
+   "@GraphQL.GraphQLClient::execute_partial",
+   "@GraphQL.GraphQLClient::find_by_id_resolver",
+   "@GraphQL.GraphQLClient::layer",
+   "@GraphQL.GraphQLClient::ordered_resolver",
+   "@GraphQL.GraphQLClient::subscribe",
+   "@GraphQL.GraphQLClient::tag",
+   "@GraphQL.TestHandlers::new",
+   "@GraphQL.TestHandlers::on",
+   "@GraphQL.TestHandlers::on_subscription"
+  ],
+  "count": {
+   "same": 6
+  }
+ },
+ {
+  "module": "graphql/GraphQLClientError",
+  "effectExports": 2,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "GraphQL.GraphQLClientError",
+   "GraphQL.GraphQLClientErrorReason",
+   "GraphQL.*"
+  ],
+  "items": [
+   {
+    "effect": "isFatalCloseCode",
+    "status": "same",
+    "ours": "@GraphQL.is_fatal_close_code",
+    "sig": "fn is_fatal_close_code(Int32) -> Bool"
+   },
+   {
+    "effect": "isGraphQLClientError",
+    "status": "n/a"
+   }
+  ],
+  "oursOnly": [
+   "@GraphQL.GraphQLClientError::headers",
+   "@GraphQL.GraphQLClientError::is_retryable",
+   "@GraphQL.GraphQLClientError::message",
+   "@GraphQL.GraphQLClientError::operation",
+   "@GraphQL.GraphQLClientError::reason",
+   "@GraphQL.GraphQLClientError::retry_after",
+   "@GraphQL.GraphQLClientError::status",
+   "@GraphQL.GraphQLClientErrorReason::is_retryable",
+   "@GraphQL.GraphQLClientErrorReason::message",
+   "@GraphQL.GraphQLClientErrorReason::tag"
+  ],
+  "count": {
+   "same": 1,
+   "n/a": 1
+  }
+ },
+ {
+  "module": "graphql/GraphQLGroup",
+  "effectExports": 3,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "GraphQL.GraphQLGroup"
+  ],
+  "items": [
+   {
+    "effect": "isGraphQLGroup",
+    "status": "n/a"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@GraphQL.GraphQLGroup::make",
+    "sig": "fn GraphQLGroup::make(ArrayView[AnyOperation]) -> Self raise Failure"
+   },
+   {
+    "effect": "merge",
+    "status": "same",
+    "ours": "@GraphQL.GraphQLGroup::merge",
+    "sig": "fn GraphQLGroup::merge(ArrayView[Self]) -> Self raise Failure"
+   }
+  ],
+  "oursOnly": [
+   "@GraphQL.GraphQLGroup::contains",
+   "@GraphQL.GraphQLGroup::middleware"
+  ],
+  "count": {
+   "n/a": 1,
+   "same": 2
+  }
+ },
+ {
+  "module": "graphql/GraphQLMiddleware",
+  "effectExports": 1,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "GraphQL.GraphQLMiddleware"
+  ],
+  "items": [
+   {
+    "effect": "mapRequest",
+    "status": "same",
+    "ours": "@GraphQL.GraphQLMiddleware::map_request",
+    "sig": "fn GraphQLMiddleware::map_request(async (GraphQLRequest, AnyOperation) -> GraphQLRequest) -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@GraphQL.GraphQLMiddleware::make"
+  ],
+  "count": {
+   "same": 1
+  }
+ },
+ {
+  "module": "graphql/GraphQLProtocol",
+  "effectExports": 4,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "GraphQL.GraphQLProtocol"
+  ],
+  "items": [
+   {
+    "effect": "makeHttp",
+    "status": "alias",
+    "ours": "@GraphQL.GraphQLProtocol::http",
+    "sig": "fn GraphQLProtocol::http(@Http.HttpClient, String, query_method? : QueryMethod, clock? : @Async.AsyncClock) -> Self"
+   },
+   {
+    "effect": "layerHttp",
+    "status": "alias",
+    "ours": "@GraphQL.GraphQLProtocol::layer",
+    "sig": "fn[E] GraphQLProtocol::layer(Self) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "makeWebSocket",
+    "status": "alias",
+    "ours": "@GraphQL.GraphQLProtocol::websocket_url",
+    "sig": "fn GraphQLProtocol::websocket_url(String, headers? : ArrayView[(String, String)], connection_params? : async () -> @json.Json?, ack_timeout_ms? : Int32, keep_alive_ms? : Int32?) -> Self"
+   },
+   {
+    "effect": "layerWebSocket",
+    "status": "alias",
+    "ours": "@GraphQL.GraphQLProtocol::layer",
+    "sig": "fn[E] GraphQLProtocol::layer(Self) -> @Layer.Layer[E]"
+   }
+  ],
+  "oursOnly": [
+   "@GraphQL.GraphQLProtocol::execute",
+   "@GraphQL.GraphQLProtocol::from_schema",
+   "@GraphQL.GraphQLProtocol::make",
+   "@GraphQL.GraphQLProtocol::subscribe",
+   "@GraphQL.GraphQLProtocol::tag",
+   "@GraphQL.GraphQLProtocol::websocket",
+   "@GraphQL.GraphQLProtocol::with_subscriptions"
+  ],
+  "count": {
+   "alias": 4
+  }
+ },
+ {
+  "module": "graphql/GraphQLResolver",
+  "effectExports": 4,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "GraphQL.GraphQLClient",
+   "GraphQL.*"
+  ],
+  "items": [
+   {
+    "effect": "request",
+    "status": "alias",
+    "ours": "@GraphQL.resolver_request",
+    "sig": "async fn[K : Eq + Hash, V] resolver_request(K, @Resilience.RequestResolver[K, V, GraphQLClientError]) -> @Concurrent.Outcome[V, GraphQLClientError] noraise"
+   },
+   {
+    "effect": "ordered",
+    "status": "alias",
+    "ours": "@GraphQL.GraphQLClient::ordered_resolver",
+    "sig": "fn[V, R, K : Eq + Hash, I] GraphQLClient::ordered_resolver(Self, Operation[V, R], variables~ : (ArrayView[K]) -> V, path~ : ArrayView[String], item~ : @Schema.Schema[I], typename? : String, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[K, I?, GraphQLClientError]"
+   },
+   {
+    "effect": "findById",
+    "status": "alias",
+    "ours": "@GraphQL.GraphQLClient::find_by_id_resolver",
+    "sig": "fn[V, R, K : Eq + Hash, I] GraphQLClient::find_by_id_resolver(Self, Operation[V, R], variables~ : (ArrayView[K]) -> V, path~ : ArrayView[String], item~ : @Schema.Schema[I], key~ : (I) -> K, typename? : String, batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[K, I?, GraphQLClientError]"
+   },
+   {
+    "effect": "aliased",
+    "status": "alias",
+    "ours": "@GraphQL.GraphQLClient::aliased_resolver",
+    "sig": "fn[V : Eq + Hash, R] GraphQLClient::aliased_resolver(Self, Operation[V, R], batch_window_ms? : Int32, max_batch_size? : Int32) -> @Resilience.RequestResolver[V, R, GraphQLClientError] raise Failure"
+   }
+  ],
+  "oursOnly": [
+   "@GraphQL.GraphQLClient::execute",
+   "@GraphQL.GraphQLClient::execute_partial",
+   "@GraphQL.GraphQLClient::items",
+   "@GraphQL.GraphQLClient::layer",
+   "@GraphQL.GraphQLClient::layer_test",
+   "@GraphQL.GraphQLClient::make",
+   "@GraphQL.GraphQLClient::make_test",
+   "@GraphQL.GraphQLClient::pages",
+   "@GraphQL.GraphQLClient::subscribe",
+   "@GraphQL.GraphQLClient::tag"
+  ],
+  "count": {
+   "alias": 4
+  }
  }
 ]

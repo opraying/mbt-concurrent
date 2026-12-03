@@ -89,6 +89,7 @@ import {
   "opraying/concurrent/DevTools",
   "opraying/concurrent/Sql",
   "opraying/concurrent/SqlPg",
+  "opraying/concurrent/GraphQL",
 }
 
 pkgtype(kind: "executable")
@@ -372,6 +373,20 @@ async fn main {
   let sql_ok = sql_text == "SELECT * FROM \"users\" WHERE id = $1" &&
     sql_params == [@Sql.SqlValue::Int(7L)] &&
     pg_cfg.port == 5433
+  // 15. GraphQL (SDL schema + graphql() request pipeline with safe limits)
+  let graphql_ok = match
+    (try {
+      Some(@GraphQL.GraphQLSchema::from_sdl("type Query { hello: String! }"))
+    } catch {
+      _ => None
+    }) {
+    Some(schema) =>
+      @GraphQL.graphql(schema, "{ hello }", root_value={ "hello": "sdk" })
+      .to_json()
+      .stringify() ==
+      "{\"data\":{\"hello\":\"sdk\"}}"
+    None => false
+  }
 
   println(
     "mbt-concurrent sdk consumer: ok (" +
@@ -409,7 +424,8 @@ async fn main {
       jose_ok &&
       devtools_ok &&
       sql_ok &&
-      mcp_ok {
+      mcp_ok &&
+      graphql_ok {
       "ok"
     } else {
       "fail"
@@ -442,4 +458,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-concurrent sdk consumer: ok (28 packages on native + wasm + js)"
+echo "mbt-concurrent sdk consumer: ok (30 packages on native + wasm + js)"

@@ -26,7 +26,8 @@
     "jose",
     "ai",
     "devtools",
-    "sql"
+    "sql",
+    "graphql"
   ],
   "nameRewrites": [
     [
