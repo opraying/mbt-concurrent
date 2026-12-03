@@ -1,0 +1,27 @@
+// Effect-v4-aligned SQL abstraction: Statement fragments with parameter binding and per-dialect
+// compilers (pg, sqlite, mysql), SqlClient with transactions (nested savepoints), connection
+// reservation and streaming, SqlError, SqlSchema, SqlResolver (batched via RequestResolver),
+// SqlModel repositories, Migrator with a FileSystem loader, and a recording test driver.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/string",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Platform",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/Stream",
+}
+
+import {
+  "moonbitlang/core/async",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)
