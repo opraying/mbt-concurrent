@@ -1,4 +1,4 @@
-{"suite":"stream","effect":"4.1.7","cases":[
+{"suite":"stream","effect":"4.2.0","cases":[
 {"id":"empty|{\"t\":\"map\",\"mul\":3,\"add\":-1}","op":"pipeline","in":{"src":{"t":"array","xs":[],"chunk":1},"ops":[{"t":"map","mul":3,"add":-1}]},"out":{"values":[],"error":null}},
 {"id":"empty|{\"t\":\"filter\",\"mod\":2,\"rem\":0}","op":"pipeline","in":{"src":{"t":"array","xs":[],"chunk":1},"ops":[{"t":"filter","mod":2,"rem":0}]},"out":{"values":[],"error":null}},
 {"id":"empty|{\"t\":\"filter\",\"mod\":3,\"rem\":1}","op":"pipeline","in":{"src":{"t":"array","xs":[],"chunk":1},"ops":[{"t":"filter","mod":3,"rem":1}]},"out":{"values":[],"error":null}},

@@ -131,6 +131,25 @@ export const suite = {
         port: u.port, pathname: u.pathname, search: u.search, hash: u.hash, origin: u.origin
       })))
     }
+
+    // ---- W3C baggage (HttpTraceContext, Effect 4.2.0)
+    const T = await load("http/HttpTraceContext")
+    const baggageJson = (b) => [...b].map(([k, e]) => [k, e.value, e.properties ?? null])
+    const baggageHeaders = [
+      "tenant=acme%20corp;ttl=30", "a=1,b=2", " a = 1 , b=2 ;  p ; q=1 ", "noeq,=v,bad key=1,ok=1", "k=%E2%82%AC", "s=%ZZ%25%",
+      "x=%FF%FE", "dup=1,dup=2,other=3,dup=4", "", ",,,", "k=v=w", "k=", "a=%e2%82", "emoji=%F0%9F%98%80;x;y",
+      "k!#$&'*+-.^_`|~=1", "k(=1", "k=v;"
+    ]
+    for (const h of baggageHeaders) add("baggage.fromHeader", JSON.stringify(h), h, baggageJson(T.baggageFromHeader(h)))
+    const baggageMaps = [
+      [["tenant", "acme corp", "ttl=30"]], [["a", "1", null], ["b", "x,y;z", null]], [["bad key", "1", null], ["ok", "é€😀", null]],
+      [["k", "v", "bad,prop"]], [["k", "v", "tab\there"]], [["k", "v", "é"]], [], [["k", "", ""]],
+      [["k", "-_.!~*'()", null]]
+    ]
+    for (const m of baggageMaps) {
+      const map = new Map(m.map(([k, v, p]) => [k, p === null ? { value: v } : { value: v, properties: p }]))
+      add("baggage.toHeader", JSON.stringify(m), m, T.baggageToHeader(map))
+    }
     return out
   }
 }

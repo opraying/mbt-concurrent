@@ -1602,14 +1602,13 @@ pub fn Tar::decode_bytes(bytes : BytesView) -> Array[TarEntry] raise TarError {
 
 ///|
 /// Create a streaming `Channel` that encodes `TarEntry` values (in-memory or streamed) into TAR archive bytes.
-pub fn Tar::encode() -> @Stream.Channel[
-  Bytes,
-  TarEntry,
-  TarError,
-  TarError,
-  Unit,
-  Unit,
-] {
+///
+/// With `omit_end_of_archive=true` the two zero blocks that close an archive
+/// are not written, so the output can be continued or concatenated with
+/// another archive (Effect `Tar.encode({ omitEndOfArchive })`).
+pub fn Tar::encode(
+  omit_end_of_archive~ : Bool = false,
+) -> @Stream.Channel[Bytes, TarEntry, TarError, TarError, Unit, Unit] {
   @Stream.Channel::from_pull(fn(_scope, _group, upstream) {
     let mut finished = false
     async fn() -> @Stream.ChannelStep[Bytes, TarError, Unit] noraise {
@@ -1670,6 +1669,9 @@ pub fn Tar::encode() -> @Stream.Channel[
         }
         Done(_) => {
           finished = true
+          if omit_end_of_archive {
+            return Done(())
+          }
           let eof = FixedArray::make(1024, b'\x00')
           Emit([Bytes::from_array(eof)])
         }

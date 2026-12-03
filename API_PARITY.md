@@ -2,7 +2,22 @@
 
 Pure-MoonBit (**`native + wasm + js`**, `preferred_target = "native"`, zero FFI, zero `%identity`, one external dependency: `moonbitlang/x`) Effect-v4-aligned direct-style concurrency, data, config, STM, schema, scheduling, deterministic/property testing, state, persistence, streaming/channel/codecs, encodings, resilience, platform IO, networking, HTTP, CLI, OTLP observability, declarative HttpApi/OpenAPI, RPC/OpenRPC, and dependency-injection SDK (`0.5.0`).
 
-> **Methodology**: Exact public function and type counts are extracted directly from each package's `pkg.generated.mbti` (`moon info --target native`, matching `^pub (?:async )?fn\b`). Automated function-by-function comparison against Effect v4.1.7 lives in [`API_MATRIX.md`](./API_MATRIX.md) (`node scripts/api-matrix.mjs`): **279 mapped modules | 3,368 same + 164 alias = 3,532 matched | 0 elsewhere | 409 n/a | 0 missing | 0 unmapped modules** (`EventLog` and `Workflow` were removed in `0.5.0`).
+> **Methodology**: Exact public function and type counts are extracted directly from each package's `pkg.generated.mbti` (`moon info --target native`, matching `^pub (?:async )?fn\b`). Automated function-by-function comparison against Effect 4.2.0 lives in [`API_MATRIX.md`](./API_MATRIX.md) (`node scripts/api-matrix.mjs`): **280 mapped modules | 3,382 same + 164 alias = 3,546 matched | 0 elsewhere | 414 n/a | 0 missing | 2 modules without counterpart (`schema/Model`, `schema/VariantSchema`) | 68 skipped modules | 8 excluded directories (277 modules)** (`EventLog` and `Workflow` were removed in `0.5.0`). The scope and the excluded directories are listed below.
+
+## Scope
+
+In scope: the root Effect modules and the `testing`, `persistence`, `http`, `http-api`, `process`, `socket`, `net`, `observability`, `encoding`, `cli`, `rpc`, `protobuf`, `crypto`, `jose`, `devtools`, `sql`, `graphql`, `schema` and `ai` (MCP only) directories of Effect 4.2.0. `node scripts/api-matrix.mjs` scans them; single modules that do not apply (the LLM provider layer in `ai/*`, the JS Schema code-generation compilers `schema/SchemaCompiler`, `SchemaJITCompiler` and `SchemaAOTCompiler`, ...) are listed as skipped with a reason. `schema/Model` and `schema/VariantSchema` are in scope but not implemented yet.
+
+Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one with its reason and modules, and the script fails on a directory that is neither scanned nor excluded.
+
+| Effect `src/` directory | Why it is not ported |
+| --- | --- |
+| `workflow/`, `cluster/`, `eventlog/` | Shelved (decided 2026-12-02) |
+| `workers/` | JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope |
+| `reactivity/` | Covered by `opraying/reactive` (mbt-reactive) |
+| `ui/` | Covered by `opraying/ui` (mbt-effect-ui) |
+| `chat/` | LLM chat layer: out of scope, see `opraying/agent` |
+| `internal/` | Private implementation modules, not exported by `effect` |
 
 ## Summary Table (30 Packages, 7,240 `pub fn`s, ~1,000 Public Types)
 

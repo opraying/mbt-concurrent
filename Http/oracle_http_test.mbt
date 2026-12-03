@@ -193,6 +193,40 @@ fn oht_run(op : String, input : Json) -> Json raise {
       }
       oht_url(url)
     }
+    ("baggage.fromHeader", String(h)) =>
+      Json::array(
+        @Http.HttpTraceContext::baggage_from_header(h)
+        .iter()
+        .map(kv => {
+          let (k, e) = kv
+          Json::array([
+            Json::string(k),
+            Json::string(e.value),
+            match e.properties {
+              Some(p) => Json::string(p)
+              None => Json::null()
+            },
+          ])
+        })
+        .to_array(),
+      )
+    ("baggage.toHeader", Array(entries)) => {
+      let baggage : Map[String, @Http.BaggageEntry] = Map([])
+      for entry in entries {
+        guard entry is Array([String(k), String(v), p]) else {
+          fail("http oracle: expected baggage entry")
+        }
+        baggage.set(k, {
+          value: v,
+          properties: if p is String(s) {
+            Some(s)
+          } else {
+            None
+          },
+        })
+      }
+      Json::string(@Http.HttpTraceContext::baggage_to_header(baggage))
+    }
     _ => fail("http oracle: unknown op \{op}")
   }
 }

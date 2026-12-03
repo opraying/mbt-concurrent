@@ -1,5 +1,5 @@
 // Effect parity: each transcript feeds the same NDJSON lines that were fed to
-// Effect v4.1.7 `McpServer.layerStdio` (Node, `Stdio.layerTest`), and the
+// Effect v4.2.0 `McpServer.layerStdio` (Node, `Stdio.layerTest`), and the
 // expected lines are Effect's output with these documented normalizations:
 // - Schema package differences: Effect's `Schema.Int` adds safe-integer
 //   `minimum`/`maximum`; this repo's `Schema::int` is 32-bit and emits the
@@ -100,7 +100,7 @@ async test "Effect parity: handshake, tools and JSON-RPC errors" {
       "{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}",
       "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}",
       "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"JSON-RPC batches are not supported\"}}",
-      "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{}}", "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid parameters for tool 'add': Expected number, got \\\"x\\\"\\n  at [\\\"a\\\"]\\nMissing key\\n  at [\\\"b\\\"]\"}],\"isError\":true}}",
+      "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{}}", "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"_meta\":{\"website.effect/toolError\":{\"kind\":\"invalidInput\"}},\"content\":[{\"type\":\"text\",\"text\":\"Invalid parameters for tool 'add': Expected number, got \\\"x\\\"\\n  at [\\\"a\\\"]\\nMissing key\\n  at [\\\"b\\\"]\"}],\"isError\":true}}",
       "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{}}",
     ],
   )
@@ -141,7 +141,7 @@ async test "Effect parity: malformed envelopes and feature errors" {
       "{\"jsonrpc\":\"2.0\",\"id\":21,\"result\":{\"resources\":[{\"uri\":\"file:///readme.md\",\"name\":\"readme\",\"mimeType\":\"text/markdown\"}]}}",
       "{\"jsonrpc\":\"2.0\",\"id\":22,\"result\":{\"prompts\":[{\"name\":\"greet\",\"description\":\"Greet someone\",\"arguments\":[{\"name\":\"name\",\"required\":true}]}]}}",
       "{\"jsonrpc\":\"2.0\",\"id\":23,\"result\":{}}", "{\"jsonrpc\":\"2.0\",\"id\":24,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}",
-      "{\"jsonrpc\":\"2.0\",\"id\":25,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid parameters for tool 'add': Missing key\\n  at [\\\"a\\\"]\\nMissing key\\n  at [\\\"b\\\"]\"}],\"isError\":true}}",
+      "{\"jsonrpc\":\"2.0\",\"id\":25,\"result\":{\"_meta\":{\"website.effect/toolError\":{\"kind\":\"invalidInput\"}},\"content\":[{\"type\":\"text\",\"text\":\"Invalid parameters for tool 'add': Missing key\\n  at [\\\"a\\\"]\\nMissing key\\n  at [\\\"b\\\"]\"}],\"isError\":true}}",
     ],
   )
 }

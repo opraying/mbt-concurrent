@@ -41,6 +41,21 @@ The guide snippets are compiled and tested by `moon test` (`docs/guides` package
 
 The sync core is `Concurrent`, `Data`, `Config`, `Stm`, and `Schema`; none of them import `moonbitlang/core/async`. `Async` is the package that waits, and `Schedule` drives retries and repeats on top of it. `Stream`, `State`, `Persistence`, `Layer`, and `Resilience` build on those. Platform IO, HTTP, CLI, and observability are separate packages so a native program does not import them by accident.
 
+## Scope
+
+The reference is Effect 4.2.0. In scope: the root Effect modules and the `testing`, `persistence`, `http`, `http-api`, `process`, `socket`, `net`, `observability`, `encoding`, `cli`, `rpc`, `protobuf`, `crypto`, `jose`, `devtools`, `sql`, `graphql`, `schema` and `ai` (MCP only) directories of Effect 4.2.0. `node scripts/api-matrix.mjs` scans them; single modules that do not apply (the LLM provider layer in `ai/*`, the JS Schema code-generation compilers `schema/SchemaCompiler`, `SchemaJITCompiler` and `SchemaAOTCompiler`, ...) are listed as skipped with a reason. `schema/Model` and `schema/VariantSchema` are in scope but not implemented yet.
+
+Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one with its reason and modules, and the script fails on a directory that is neither scanned nor excluded.
+
+| Effect `src/` directory | Why it is not ported |
+| --- | --- |
+| `workflow/`, `cluster/`, `eventlog/` | Shelved (decided 2026-12-02) |
+| `workers/` | JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope |
+| `reactivity/` | Covered by `opraying/reactive` (mbt-reactive) |
+| `ui/` | Covered by `opraying/ui` (mbt-effect-ui) |
+| `chat/` | LLM chat layer: out of scope, see `opraying/agent` |
+| `internal/` | Private implementation modules, not exported by `effect` |
+
 ## License
 
 Apache-2.0. Copyright the opraying contributors.

@@ -634,7 +634,8 @@ pub fn[D : @Concurrent.ToDuration] HttpClient::timeout(
 /// Follow 301, 302, 303, 307 and 308 responses that carry a Location header,
 /// at most max_redirects times (default 10). POST becomes GET on 301/302,
 /// every method but GET/HEAD becomes GET on 303 (the body is dropped);
-/// credentials headers are removed when the redirect changes origin. A
+/// the authorization, proxy-authorization, cookie and baggage headers are
+/// removed when the redirect changes origin. A
 /// redirect that would have to resend a streamed body (307/308) is not
 /// followed, because the stream was consumed by the first attempt: the 3xx
 /// response is returned instead (as fetch does).
@@ -681,6 +682,7 @@ pub fn HttpClient::follow_redirects(
           .remove_header("authorization")
           .remove_header("proxy-authorization")
           .remove_header("cookie")
+          .remove_header("baggage")
       }
       current = {
         ..next_request,
@@ -1030,4 +1032,53 @@ pub fn HttpClient::with_rate_limiter(
     }
     Interrupted(UserRequested("unreachable"))
   })
+}
+
+///|
+/// Send `baggage` as a W3C `baggage` header on outgoing requests (Effect
+/// `HttpClient.withBaggage`, which forwards `HttpTraceContext.CurrentBaggage`).
+/// Typically `client.with_baggage(request.baggage())` inside a handler behind
+/// `HttpMiddleware::baggage`. A request that already has a `baggage` header
+/// keeps it, and no header is added when the encoded baggage is empty.
+///
+/// Baggage can carry application data: apply this only within your trust
+/// boundary. `follow_redirects` strips it on cross-origin redirects.
+pub fn HttpClient::with_baggage(
+  self : HttpClient,
+  baggage : Map[String, BaggageEntry],
+) -> HttpClient {
+  let header = HttpTraceContext::baggage_to_header(baggage)
+  self.map_request(request => {
+    if header.is_empty() || request.headers.has("baggage") {
+      request
+    } else {
+      request.set_header("baggage", header)
+    }
+  })
+}
+
+///|
+/// A `StepSchedule::while_` predicate that stops retrying when the server asks
+/// (with `Retry-After`) to wait longer than `max` (Effect
+/// `HttpClient.retryAfterAtMost`): use
+/// `schedule.while_(HttpClient::retry_after_at_most(max))` with
+/// `retry_transient`.
+///
+/// The header is read from a `StatusCodeError` (including the transient
+/// responses `retry_transient` turns into one). Delays at or below `max`, and
+/// errors without a valid header, keep retrying; HTTP dates are compared with
+/// the schedule's `now_ms`. `max` bounds the server-requested delay, not the
+/// schedule's own delay or the total retry time.
+pub fn[D : @Concurrent.ToDuration, Out] HttpClient::retry_after_at_most(
+  max : D,
+) -> (HttpClientError, Out, @Schedule.StepMetadata) -> Bool {
+  let limit = max.to_duration()
+  (err, _out, meta) => {
+    guard err is StatusCodeError(headers~, ..) &&
+      headers.get("retry-after") is Some(value) else {
+      return true
+    }
+    let parsed = Headers::parse_retry_after(value) catch { _ => return true }
+    !Headers::retry_after_delay(parsed, meta.now_ms).is_greater_than(limit)
+  }
 }

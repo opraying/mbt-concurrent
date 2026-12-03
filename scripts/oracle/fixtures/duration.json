@@ -1,4 +1,4 @@
-{"suite":"duration","effect":"4.1.7","cases":[
+{"suite":"duration","effect":"4.2.0","cases":[
 {"id":"fromInput/\"0 nanos\"","op":"fromInput","in":"0 nanos","out":"0"},
 {"id":"fromInput/\"1 nano\"","op":"fromInput","in":"1 nano","out":"1"},
 {"id":"fromInput/\"10 nanos\"","op":"fromInput","in":"10 nanos","out":"10"},

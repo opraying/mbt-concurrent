@@ -346,7 +346,7 @@ pub(all) struct Tar {
 pub fn Tar::decode() -> @Stream.Channel[TarEntry, Bytes, TarError, TarError, Unit, Unit]
 pub fn Tar::decode_bytes(BytesView) -> Array[TarEntry] raise TarError
 pub fn Tar::directory(String, mode? : Int32, uid? : Int32, gid? : Int32, uname? : String, gname? : String, mtime_secs? : Int64, pax? : Map[String, String]) -> TarEntry
-pub fn Tar::encode() -> @Stream.Channel[Bytes, TarEntry, TarError, TarError, Unit, Unit]
+pub fn Tar::encode(omit_end_of_archive? : Bool) -> @Stream.Channel[Bytes, TarEntry, TarError, TarError, Unit, Unit]
 pub fn Tar::encode_bytes(ArrayView[TarEntry]) -> Bytes raise TarError
 pub fn Tar::file(String, BytesView, mode? : Int32, uid? : Int32, gid? : Int32, uname? : String, gname? : String, mtime_secs? : Int64, pax? : Map[String, String]) -> TarEntry
 pub fn Tar::file_stream(String, Int64, @Stream.Stream[Bytes, TarError], mode? : Int32, uid? : Int32, gid? : Int32, uname? : String, gname? : String, mtime_secs? : Int64, pax? : Map[String, String]) -> TarEntry

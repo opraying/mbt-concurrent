@@ -308,6 +308,7 @@ pub fn HttpApiClient::http_client(Self) -> @Http.HttpClient
 #alias(make_client)
 #alias(make_with)
 pub fn HttpApiClient::make(HttpApi, @Http.HttpClient, base_url? : String) -> Self
+pub fn HttpApiClient::security_encode(@Http.HttpClientRequest, HttpApiSecurity, SecurityCredential) -> @Http.HttpClientRequest
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::url_builder(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, group_id? : String) -> Result[String, HttpApiDecodeError]
 pub fn HttpApiClient::with_api_key(Self, HttpApiSecurity, String) -> Self
 pub fn HttpApiClient::with_basic_auth(Self, String, String) -> Self
@@ -449,6 +450,7 @@ pub fn HttpApiMiddleware::from_http(String, @Http.HttpMiddleware) -> Self
 pub fn HttpApiMiddleware::is_optional(Self) -> Bool
 pub fn HttpApiMiddleware::is_security(Self) -> Bool
 pub fn[E] HttpApiMiddleware::layer_client((@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> @Layer.Layer[E]
+pub fn[E] HttpApiMiddleware::layer_client_security(HttpApiSecurity, () -> SecurityCredential) -> @Layer.Layer[E]
 pub fn[E] HttpApiMiddleware::layer_problem_details() -> @Layer.Layer[E]
 pub fn[E] HttpApiMiddleware::layer_schema_error_transform((HttpApiDecodeError) -> @Http.HttpServerResponse) -> @Layer.Layer[E]
 pub fn HttpApiMiddleware::make(String, (async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]) -> async (@Http.HttpServerRequest, @Layer.Context) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError], client? : (@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> Self

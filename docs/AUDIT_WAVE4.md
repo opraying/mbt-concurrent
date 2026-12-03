@@ -1,6 +1,6 @@
 # Wave 4 parity audit: Config, Stream/Sink, Schema, Data, Encoding
 
-Compared against Effect 4.1.7 (`scripts/oracle`). Status: **fixed** (it was a real divergence and we changed it), **ok** (it matches, and an oracle or test now covers it), **allowlisted** (a deliberate difference, with the reason in `scripts/oracle/allowlist.json`), **open** (a known gap, not done in this pass).
+Compared against Effect 4.1.7 (`scripts/oracle`); the oracle fixtures were re-recorded from Effect 4.2.0 in wave 5 with no case differences (the Ini section-collision cases added then match too). Status: **fixed** (it was a real divergence and we changed it), **ok** (it matches, and an oracle or test now covers it), **allowlisted** (a deliberate difference, with the reason in `scripts/oracle/allowlist.json`), **open** (a known gap, not done in this pass).
 
 | Package | Item | Status |
 |---|---|---|

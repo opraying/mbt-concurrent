@@ -102,6 +102,23 @@ pub fn HttpApiClient::with_request_transform(
 }
 
 ///|
+/// Return `request` with `credential` encoded according to `security`
+/// (Effect `HttpApiClient.securityEncode`; see
+/// `HttpApiSecurity::encode_security` for the encoding rules).
+///
+/// Use it in a client middleware (`HttpApiMiddleware::layer_client`,
+/// `HttpClient::map_request`) to skip authentication or refresh a token
+/// before encoding it; `HttpApiMiddleware::layer_client_security` sets a
+/// credential on every request.
+pub fn HttpApiClient::security_encode(
+  request : @Http.HttpClientRequest,
+  security : HttpApiSecurity,
+  credential : SecurityCredential,
+) -> @Http.HttpClientRequest {
+  security.encode_security(request, credential)
+}
+
+///|
 /// Attach credentials for an `HttpApiSecurity` scheme to every outgoing request.
 pub fn HttpApiClient::with_security(
   self : HttpApiClient,

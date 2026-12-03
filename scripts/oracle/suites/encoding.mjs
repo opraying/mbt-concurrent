@@ -109,7 +109,9 @@ export const suite = {
     for (const doc of tomlDocs) add("toml.parse", JSON.stringify(doc), doc, res(Toml.parse(doc)))
 
     // ---- INI, JSON5, JSONC
-    const iniDocs = ["[s]\nk=v\n", "a=1\n[b]\nc = d e \n", "; comment\n# other\nk=v\n", "[x]\n[y]\nk=\n", "novalue\n", "k=v=w\n", "", "[s]\nk=1\n[s]\nj=2\n"]
+    const iniDocs = ["[s]\nk=v\n", "a=1\n[b]\nc = d e \n", "; comment\n# other\nk=v\n", "[x]\n[y]\nk=\n", "novalue\n", "k=v=w\n", "", "[s]\nk=1\n[s]\nj=2\n",
+      // Effect 4.2.0: a section replaces a scalar or array of the same name
+      "a=1\n[a]\nb=2\n", "a[]=1\n[a]\nb=2\n", "[x]\ny=1\n[x.y]\nz=2\n", "[p.q]\nr=1\n[p]\nq=2\n"]
     for (const doc of iniDocs) add("ini.parse", JSON.stringify(doc), doc, tryIt(() => Ini.parse(doc)))
     const json5Docs = [
       "{a:1,}", "[1,2,]", "{'s': 'single'}", "// c\n{a: /* b */ 1}", "0x1F", "+1", ".5", "5.", "Infinity", "NaN", "'\\x41'",

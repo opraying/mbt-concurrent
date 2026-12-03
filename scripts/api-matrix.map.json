@@ -27,8 +27,19 @@
     "ai",
     "devtools",
     "sql",
-    "graphql"
+    "graphql",
+    "schema"
   ],
+  "excludeDirs": {
+    "internal": "private implementation modules, not exported from the effect package",
+    "workflow": "durable workflows: shelved (decided 2026-12-02)",
+    "cluster": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+    "eventlog": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+    "workers": "JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope",
+    "reactivity": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
+    "ui": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+    "chat": "LLM chat layer: out of scope, see opraying/agent (like ai/*)"
+  },
   "nameRewrites": [
     [
       "for_each",

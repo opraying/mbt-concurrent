@@ -30,12 +30,51 @@ pub struct McpTool {
 }
 
 ///|
-fn tool_error_result(message : String) -> CallToolResult {
+/// Key of the error classification `McpServer` adds to the `_meta` of a
+/// failed tool result (Effect `McpSchema.TOOL_ERROR_META_KEY`). Its value is
+/// `{"kind": "failure" | "invalidInput" | "internal"}` (Effect
+/// `McpSchema.ToolErrorInfo`): a failure raised by the handler
+/// (`McpToolFailure`), parameters that did not decode, or an internal error.
+pub const TOOL_ERROR_META_KEY : String = "website.effect/toolError"
+
+///|
+fn tool_error_result(
+  message : String,
+  kind~ : String,
+  tag? : String,
+) -> CallToolResult {
+  let info : Map[String, Json] = { "kind": Json::string(kind) }
+  if tag is Some(t) {
+    info["tag"] = Json::string(t)
+  }
   {
     content: [ContentBlock::text(message)],
     structured_content: None,
     is_error: Some(true),
-    meta: None,
+    meta: Some(
+      Json::object(Map::from_array([(TOOL_ERROR_META_KEY, Json::object(info))])),
+    ),
+  }
+}
+
+///|
+/// The result of a declared `McpToolFailure`: its payload as JSON text (else
+/// the message), classified as `failure` with the payload's non-empty
+/// `_tag`, as Effect does.
+fn tool_failure_result(message : String, payload : Json?) -> CallToolResult {
+  match payload {
+    Some(p) => {
+      let tag = match p {
+        Object(m) =>
+          match m.get("_tag") {
+            Some(String(t)) if !t.is_empty() => Some(t)
+            _ => None
+          }
+        _ => None
+      }
+      tool_error_result(p.stringify(), kind="failure", tag?)
+    }
+    None => tool_error_result(message, kind="failure")
   }
 }
 
@@ -66,7 +105,9 @@ fn is_object_schema(schema : Json) -> Bool {
 /// Build a Schema-typed tool (Effect `Tool.make` registered via
 /// `McpServer.registerToolkit`). Parameters are decoded with `parameters`
 /// (failures become invalid-input results), the handler result is encoded with
-/// `success` into `structuredContent` plus a JSON text block. Handler errors map
+/// `success` into `structuredContent` plus a JSON text block (a string
+/// `success` schema sends the raw string as the only text block, without
+/// `outputSchema` or `structuredContent`, as Effect 4.2.0). Handler errors map
 /// as in Effect: `McpError::InvalidParams` is invalid input,
 /// `McpError::InternalError` an execution error, `McpToolFailure` a declared
 /// failure, any other `McpError` a JSON-RPC error, and anything else the
@@ -93,6 +134,9 @@ pub fn[P, S] McpTool::make(
     )
   }
   let output = tool_json_schema(success)
+  // Effect 4.2.0: a string success schema yields plain text results
+  let text_result = output is Object(o) &&
+    o.get("type") is Some(String("string"))
   let descriptor : Tool = {
     name,
     title,
@@ -124,24 +168,29 @@ pub fn[P, S] McpTool::make(
       McpError::InvalidParams(message~, ..) => raise InvalidToolInput(message)
       McpError::InternalError(message~, ..) => raise ToolExecutionError(message)
       McpToolFailure(message~, payload~) =>
-        return match payload {
-          Some(p) => tool_error_result(p.stringify())
-          None => tool_error_result(message)
-        }
+        return tool_failure_result(message, payload)
       e => {
         if as_mcp_error(e) is Some(m) {
           raise m
         }
-        return tool_error_result(INTERNAL_TOOL_ERROR_MESSAGE)
+        return tool_error_result(INTERNAL_TOOL_ERROR_MESSAGE, kind="internal")
       }
     }
     let encoded = success.encode(out) catch {
-      _ => return tool_error_result(INTERNAL_TOOL_ERROR_MESSAGE)
+      _ =>
+        return tool_error_result(INTERNAL_TOOL_ERROR_MESSAGE, kind="internal")
     }
     match encoded {
       Null =>
         {
           content: [],
+          structured_content: None,
+          is_error: Some(false),
+          meta: None,
+        }
+      String(text) if text_result =>
+        {
+          content: [ContentBlock::text(text)],
           structured_content: None,
           is_error: Some(false),
           meta: None,
@@ -175,15 +224,12 @@ pub fn McpTool::make_raw(
       McpError::InvalidParams(message~, ..) => raise InvalidToolInput(message)
       McpError::InternalError(message~, ..) => raise ToolExecutionError(message)
       McpToolFailure(message~, payload~) =>
-        match payload {
-          Some(p) => tool_error_result(p.stringify())
-          None => tool_error_result(message)
-        }
+        tool_failure_result(message, payload)
       e => {
         if as_mcp_error(e) is Some(m) {
           raise m
         }
-        tool_error_result(INTERNAL_TOOL_ERROR_MESSAGE)
+        tool_error_result(INTERNAL_TOOL_ERROR_MESSAGE, kind="internal")
       }
     }
   }

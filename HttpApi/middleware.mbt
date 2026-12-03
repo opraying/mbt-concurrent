@@ -549,3 +549,23 @@ pub fn[E] HttpApiMiddleware::layer_client(
 ) -> @Layer.Layer[E] {
   @Layer.Layer::succeed(client_middleware_service_tag, { transform, })
 }
+
+///|
+/// Layer providing a client middleware hook that reads `credential()` for each
+/// request and encodes it with `security` (Effect
+/// `HttpApiMiddleware.layerClientSecurity`), so the client does not repeat
+/// the scheme's encoding or the API key's name and location.
+///
+/// Effect selects the scheme by key from the middleware's declared security
+/// map; here the declared `HttpApiSecurity` value is passed directly. See
+/// `HttpApiSecurity::encode_security` for cookie handling. To send no
+/// credential, or to customise the request further, use `layer_client` with
+/// `HttpApiClient::security_encode`.
+pub fn[E] HttpApiMiddleware::layer_client_security(
+  security : HttpApiSecurity,
+  credential : () -> SecurityCredential,
+) -> @Layer.Layer[E] {
+  HttpApiMiddleware::layer_client(request => {
+    security.encode_security(request, credential())
+  })
+}

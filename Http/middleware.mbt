@@ -848,3 +848,147 @@ pub fn HttpMiddleware::decompression(
     }
   })
 }
+
+///|
+/// Middleware that installs the request's W3C `baggage` header as the request
+/// baggage (Effect `HttpMiddleware.baggage`), read with
+/// `HttpServerRequest::baggage`. Parsing follows
+/// `HttpTraceContext::baggage_from_header`; without the header the current
+/// baggage is kept. Forward it with `HttpClient::with_baggage`.
+///
+/// Baggage is untrusted caller input: validate it before using it for
+/// authorization.
+pub fn HttpMiddleware::baggage() -> HttpMiddleware {
+  HttpMiddleware::make(app => {
+    async fn(request) {
+      match request.headers.get("baggage") {
+        Some(header) =>
+          run_app(
+            app,
+            request.with_baggage(HttpTraceContext::baggage_from_header(header)),
+          )
+        None => run_app(app, request)
+      }
+    }
+  })
+}
+
+///|
+/// Whole seconds of `d`, rounded up (`None` when infinite).
+fn rate_limit_ceil_seconds(d : @Concurrent.Duration) -> Int64? {
+  guard d.is_finite() && d.to_nanos() is Some(n) else { return None }
+  let n = if n < 0L { 0L } else { n }
+  Some((n + 999_999_999L) / 1_000_000_000L)
+}
+
+///|
+/// Add quota headers to `response`, unless a rule applied earlier already
+/// reported fewer remaining tokens.
+fn rate_limit_headers(
+  response : HttpServerResponse,
+  limit : Int32,
+  remaining : Int32,
+  reset : @Concurrent.Duration,
+  exceeded : Bool,
+) -> HttpServerResponse {
+  if response.headers.get("ratelimit-remaining") is Some(current) &&
+    parse_digits(current) is Some(c) &&
+    c < remaining.to_int64() {
+    return response
+  }
+  let headers = [
+    ("ratelimit-limit", limit.to_string()),
+    ("ratelimit-remaining", remaining.to_string()),
+  ]
+  match rate_limit_ceil_seconds(reset) {
+    None =>
+      // Drop a previous rule's reset; keep the app's Retry-After.
+      response.remove_header("ratelimit-reset").set_headers(headers[:])
+    Some(seconds) => {
+      headers.push(("ratelimit-reset", seconds.to_string()))
+      if exceeded {
+        headers.push(("retry-after", seconds.to_string()))
+      }
+      response.set_headers(headers[:])
+    }
+  }
+}
+
+///|
+/// Rate-limiting middleware (Effect `HttpMiddleware.rateLimit`): each request
+/// consumes `tokens` (default 1) from `store` under `key(request)` with
+/// `algorithm` (default fixed window) before the app runs.
+///
+/// Responses carry `RateLimit-Limit`, `RateLimit-Remaining` and
+/// `RateLimit-Reset` (seconds, rounded up). Over quota, the app is skipped
+/// and `exceeded_response` (default: an empty 429) is returned with
+/// `Retry-After` and `RateLimit-Reset` set to the wait until the request
+/// would be allowed (for a token bucket, the wait for enough tokens). With an
+/// infinite reset the reset header is omitted and `Retry-After` left as is.
+/// When several `rate_limit` middlewares apply, the headers of the rule with
+/// the fewest remaining tokens win.
+///
+/// `key` is the full store key: prefix it per rule (`"login:" + ip`), since
+/// rules sharing a key share a counter. Unlike Effect, which also decorates
+/// responses rendered from errors, a failed app outcome passes through
+/// unchanged.
+pub fn[D : @Concurrent.ToDuration] HttpMiddleware::rate_limit(
+  store : @Resilience.RateLimiterMemoryStore,
+  limit~ : Int32,
+  window~ : D,
+  key~ : (HttpServerRequest) -> String,
+  algorithm~ : @Resilience.RateLimitAlgorithm = FixedWindow,
+  tokens~ : Int32 = 1,
+  exceeded_response? : (@Resilience.RateLimitExceededError, HttpServerRequest) -> HttpServerResponse,
+) -> HttpMiddleware {
+  let window = window.to_duration()
+  HttpMiddleware::make(app => {
+    async fn(request) {
+      match
+        store.consume(
+          key=key(request),
+          limit~,
+          window~,
+          tokens~,
+          algorithm~,
+          on_exceeded=Fail,
+        ) {
+        Err(exceeded) => {
+          let response = match exceeded_response {
+            Some(f) => f(exceeded, request)
+            None => HttpServerResponse::empty(status=429)
+          }
+          Success(
+            rate_limit_headers(
+              response,
+              exceeded.limit,
+              0,
+              exceeded.retry_after,
+              true,
+            ),
+          )
+        }
+        Ok(result) => {
+          let remaining = if result.remaining < 0 {
+            0
+          } else {
+            result.remaining
+          }
+          match run_app(app, request) {
+            Success(response) =>
+              Success(
+                rate_limit_headers(
+                  response,
+                  result.limit,
+                  remaining,
+                  result.reset_after,
+                  false,
+                ),
+              )
+            other => other
+          }
+        }
+      }
+    }
+  })
+}

@@ -1,4 +1,4 @@
-{"suite":"numeric","effect":"4.1.7","cases":[
+{"suite":"numeric","effect":"4.2.0","cases":[
 {"id":"bd.fromString/\"0\"","op":"bd.fromString","in":"0","out":"0"},
 {"id":"bd.fromString/\"1\"","op":"bd.fromString","in":"1","out":"1"},
 {"id":"bd.fromString/\"-1\"","op":"bd.fromString","in":"-1","out":"-1"},

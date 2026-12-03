@@ -23,8 +23,15 @@
         "makeStoreRedis",
         "layerStoreRedis",
         "makeStoreSql",
-        "layerStoreSql"
-      ]
+        "layerStoreSql",
+        "makeStorageSql",
+        "migrationsSql",
+        "layerMigrationsSql",
+        "layerStorageSql"
+      ],
+      "naReasons": {
+        "makeStorageSql|migrationsSql|layerMigrationsSql|layerStorageSql": "Effect 4.2.0 SQL-backed queue storage; like makeStoreSql, SQL stores are out of scope for Persistence (use PersistedQueue with a KeyValueStore or the in-memory store)"
+      }
     },
     "persistence/Persistable": {
       "targets": [

@@ -42,6 +42,8 @@ pub const PARSE_ERROR_CODE : Int32 = -32700
 
 pub const RESOURCE_NOT_FOUND_ERROR_CODE : Int32 = -32002
 
+pub const TOOL_ERROR_META_KEY : String = "website.effect/toolError"
+
 pub const UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE : Int32 = -32022
 
 pub fn random_uuid_v4() -> String

@@ -1031,13 +1031,13 @@ async fn Session::dispatch(
       let result = (tool.handle)(args, ctx) catch {
         InvalidToolInput(message) =>
           if v.tool_errors_as_results() {
-            tool_error_result(message)
+            tool_error_result(message, kind="invalidInput")
           } else {
             raise McpError::invalid_params(message)
           }
         ToolExecutionError(message) =>
           if v.tool_errors_as_results() {
-            tool_error_result(message)
+            tool_error_result(message, kind="internal")
           } else {
             raise McpError::internal_error(message)
           }

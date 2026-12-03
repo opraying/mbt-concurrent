@@ -3291,7 +3291,7 @@
  },
  {
   "module": "Context",
-  "effectExports": 22,
+  "effectExports": 23,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -3396,6 +3396,10 @@
     "sig": "fn[T] Context::get_reference_unsafe(@Async.Env, @Async.EnvRef[T]) -> T"
    },
    {
+    "effect": "isServiceNotFoundError",
+    "status": "n/a"
+   },
+   {
     "effect": "getOption",
     "status": "same",
     "ours": "@Layer.Context::get",
@@ -3440,7 +3444,7 @@
   ],
   "count": {
    "same": 19,
-   "n/a": 3
+   "n/a": 4
   }
  },
  {
@@ -20020,6 +20024,59 @@
   "count": {}
  },
  {
+  "module": "testing/TestTerminal",
+  "effectExports": 6,
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Platform.TestTerminal"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::make",
+    "sig": "fn TestTerminal::make(columns? : Int32, rows? : Int32, open? : Bool) -> Self"
+   },
+   {
+    "effect": "layer",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::layer",
+    "sig": "fn[E] TestTerminal::layer(Self) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "inputText",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::input_text",
+    "sig": "fn TestTerminal::input_text(Self, String) -> Unit"
+   },
+   {
+    "effect": "inputKey",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::input_key",
+    "sig": "fn TestTerminal::input_key(Self, String, ctrl? : Bool, meta? : Bool, shift? : Bool) -> Unit"
+   },
+   {
+    "effect": "endInput",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::end_input",
+    "sig": "fn TestTerminal::end_input(Self) -> Unit"
+   },
+   {
+    "effect": "output",
+    "status": "same",
+    "ours": "@Platform.TestTerminal::output",
+    "sig": "fn TestTerminal::output(Self) -> Array[String]"
+   }
+  ],
+  "oursOnly": [
+   "@Platform.TestTerminal::terminal"
+  ],
+  "count": {
+   "same": 6
+  }
+ },
+ {
   "module": "persistence/CircuitBreaker",
   "effectExports": 10,
   "status": "mapped",
@@ -20293,7 +20350,7 @@
  },
  {
   "module": "persistence/PersistedQueue",
-  "effectExports": 10,
+  "effectExports": 14,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -20349,6 +20406,22 @@
     "status": "n/a"
    },
    {
+    "effect": "makeStorageSql",
+    "status": "n/a"
+   },
+   {
+    "effect": "migrationsSql",
+    "status": "n/a"
+   },
+   {
+    "effect": "layerMigrationsSql",
+    "status": "n/a"
+   },
+   {
+    "effect": "layerStorageSql",
+    "status": "n/a"
+   },
+   {
     "effect": "layerStoreSql",
     "status": "n/a"
    }
@@ -20379,7 +20452,7 @@
   ],
   "count": {
    "same": 6,
-   "n/a": 4
+   "n/a": 8
   }
  },
  {
@@ -21176,7 +21249,7 @@
  },
  {
   "module": "http/HttpClient",
-  "effectExports": 40,
+  "effectExports": 42,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -21388,6 +21461,12 @@
     "sig": "fn HttpClient::with_scope(Self, @Async.AsyncScope) -> Self"
    },
    {
+    "effect": "withBaggage",
+    "status": "same",
+    "ours": "@Http.HttpClient::with_baggage",
+    "sig": "fn HttpClient::with_baggage(Self, Map[String, BaggageEntry]) -> Self"
+   },
+   {
     "effect": "followRedirects",
     "status": "same",
     "ours": "@Http.HttpClient::follow_redirects",
@@ -21404,6 +21483,12 @@
     "status": "same",
     "ours": "@Http.HttpClient::is_transient_error",
     "sig": "fn HttpClient::is_transient_error(HttpClientError) -> Bool"
+   },
+   {
+    "effect": "retryAfterAtMost",
+    "status": "same",
+    "ours": "@Http.HttpClient::retry_after_at_most",
+    "sig": "fn[D : @Concurrent.ToDuration, Out] HttpClient::retry_after_at_most(D) -> (HttpClientError, Out, @Schedule.StepMetadata) -> Bool"
    },
    {
     "effect": "isTransientResponse",
@@ -21429,7 +21514,7 @@
   ],
   "count": {
    "n/a": 3,
-   "same": 36,
+   "same": 38,
    "alias": 1
   }
  },
@@ -22044,7 +22129,7 @@
  },
  {
   "module": "http/HttpMiddleware",
-  "effectExports": 11,
+  "effectExports": 13,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -22088,6 +22173,12 @@
     "sig": "fn HttpMiddleware::tracer(@Observe.Tracer, span_name? : (HttpServerRequest) -> String, disabled_when? : (HttpServerRequest) -> Bool) -> Self"
    },
    {
+    "effect": "baggage",
+    "status": "same",
+    "ours": "@Http.HttpMiddleware::baggage",
+    "sig": "fn HttpMiddleware::baggage() -> Self"
+   },
+   {
     "effect": "xForwardedHeaders",
     "status": "same",
     "ours": "@Http.HttpMiddleware::x_forwarded_headers",
@@ -22104,6 +22195,12 @@
     "status": "same",
     "ours": "@Http.HttpMiddleware::cors",
     "sig": "fn HttpMiddleware::cors(options? : CorsOptions) -> Self"
+   },
+   {
+    "effect": "rateLimit",
+    "status": "same",
+    "ours": "@Http.HttpMiddleware::rate_limit",
+    "sig": "fn[D : @Concurrent.ToDuration] HttpMiddleware::rate_limit(@Resilience.RateLimiterMemoryStore, limit~ : Int32, window~ : D, key~ : (HttpServerRequest) -> String, algorithm? : @Resilience.RateLimitAlgorithm, tokens? : Int32, exceeded_response? : (@Resilience.RateLimitExceededError, HttpServerRequest) -> HttpServerResponse) -> Self"
    },
    {
     "effect": "compression",
@@ -22124,7 +22221,7 @@
    "@Http.HttpMiddleware::identity"
   ],
   "count": {
-   "same": 11
+   "same": 13
   }
  },
  {
@@ -22548,6 +22645,7 @@
    }
   ],
   "oursOnly": [
+   "@Http.HttpServerRequest::baggage",
    "@Http.HttpServerRequest::bytes",
    "@Http.HttpServerRequest::cookies",
    "@Http.HttpServerRequest::is_websocket_upgrade",
@@ -22564,7 +22662,8 @@
    "@Http.HttpServerRequest::upgrade_protocols",
    "@Http.HttpServerRequest::upgrade_socket",
    "@Http.HttpServerRequest::url_params",
-   "@Http.HttpServerRequest::url_params_body"
+   "@Http.HttpServerRequest::url_params_body",
+   "@Http.HttpServerRequest::with_baggage"
   ],
   "count": {
    "same": 13,
@@ -22912,7 +23011,7 @@
  },
  {
   "module": "http/HttpTraceContext",
-  "effectExports": 5,
+  "effectExports": 7,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -22948,13 +23047,25 @@
     "status": "same",
     "ours": "@Http.HttpTraceContext::w3c",
     "sig": "fn HttpTraceContext::w3c(Headers) -> Self?"
+   },
+   {
+    "effect": "baggageFromHeader",
+    "status": "same",
+    "ours": "@Http.HttpTraceContext::baggage_from_header",
+    "sig": "fn HttpTraceContext::baggage_from_header(String) -> Map[String, BaggageEntry]"
+   },
+   {
+    "effect": "baggageToHeader",
+    "status": "same",
+    "ours": "@Http.HttpTraceContext::baggage_to_header",
+    "sig": "fn HttpTraceContext::baggage_to_header(Map[String, BaggageEntry]) -> String"
    }
   ],
   "oursOnly": [
    "@Http.HttpTraceContext::from_span"
   ],
   "count": {
-   "same": 5
+   "same": 7
   }
  },
  {
@@ -26085,7 +26196,7 @@
     "effect": "encode",
     "status": "same",
     "ours": "@Encoding.Tar::encode",
-    "sig": "fn Tar::encode() -> @Stream.Channel[Bytes, TarEntry, TarError, TarError, Unit, Unit]"
+    "sig": "fn Tar::encode(omit_end_of_archive? : Bool) -> @Stream.Channel[Bytes, TarEntry, TarError, TarError, Unit, Unit]"
    }
   ],
   "oursOnly": [
@@ -27495,7 +27606,7 @@
  },
  {
   "module": "http-api/HttpApiClient",
-  "effectExports": 9,
+  "effectExports": 10,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -27553,6 +27664,12 @@
     "status": "same",
     "ours": "@HttpApi.HttpApiClient::url_builder",
     "sig": "fn[Path, Query, Headers, Payload, Success, Err] HttpApiClient::url_builder(Self, HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err], path~ : Path, url_params~ : Query, group_id? : String) -> Result[String, HttpApiDecodeError]"
+   },
+   {
+    "effect": "securityEncode",
+    "status": "same",
+    "ours": "@HttpApi.HttpApiClient::security_encode",
+    "sig": "fn HttpApiClient::security_encode(@Http.HttpClientRequest, HttpApiSecurity, SecurityCredential) -> @Http.HttpClientRequest"
    }
   ],
   "oursOnly": [
@@ -27576,7 +27693,7 @@
   ],
   "count": {
    "n/a": 1,
-   "same": 8
+   "same": 9
   }
  },
  {
@@ -27809,7 +27926,7 @@
  },
  {
   "module": "http-api/HttpApiMiddleware",
-  "effectExports": 4,
+  "effectExports": 5,
   "status": "mapped",
   "reason": "",
   "targets": [
@@ -27839,6 +27956,12 @@
     "status": "same",
     "ours": "@HttpApi.HttpApiMiddleware::layer_client",
     "sig": "fn[E] HttpApiMiddleware::layer_client((@Http.HttpClientRequest) -> @Http.HttpClientRequest) -> @Layer.Layer[E]"
+   },
+   {
+    "effect": "layerClientSecurity",
+    "status": "same",
+    "ours": "@HttpApi.HttpApiMiddleware::layer_client_security",
+    "sig": "fn[E] HttpApiMiddleware::layer_client_security(HttpApiSecurity, () -> SecurityCredential) -> @Layer.Layer[E]"
    }
   ],
   "oursOnly": [
@@ -27861,7 +27984,7 @@
    "@HttpApi.HttpApiMiddleware::with_error"
   ],
   "count": {
-   "same": 4
+   "same": 5
   }
  },
  {
@@ -31005,6 +31128,16 @@
   "count": {}
  },
  {
+  "module": "ai/TranscriptionModel",
+  "effectExports": 4,
+  "status": "skip",
+  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
   "module": "ai/WorkloadIdentity",
   "effectExports": 1,
   "status": "skip",
@@ -32029,5 +32162,2863 @@
   "count": {
    "alias": 4
   }
+ },
+ {
+  "module": "schema/Model",
+  "effectExports": 4,
+  "status": "module-missing",
+  "reason": "not implemented yet: Model (Class/Struct variants for select, insert, update, json, ...) is the next Schema task",
+  "targets": [],
+  "items": [
+   {
+    "effect": "fields",
+    "status": "missing"
+   },
+   {
+    "effect": "optionalOption",
+    "status": "missing"
+   },
+   {
+    "effect": "extract",
+    "status": "missing"
+   },
+   {
+    "effect": "fieldEvolve",
+    "status": "missing"
+   }
+  ],
+  "oursOnly": [],
+  "count": {
+   "missing": 4
+  }
+ },
+ {
+  "module": "schema/SchemaAOTCompiler",
+  "effectExports": 1,
+  "status": "skip",
+  "reason": "JS code-generation compilers for Schema; MoonBit Schema decodes directly",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "schema/SchemaCompiler",
+  "effectExports": 3,
+  "status": "skip",
+  "reason": "JS code-generation compilers for Schema; MoonBit Schema decodes directly",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "schema/SchemaJITCompiler",
+  "effectExports": 2,
+  "status": "skip",
+  "reason": "JS code-generation compilers for Schema; MoonBit Schema decodes directly",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "schema/VariantSchema",
+  "effectExports": 4,
+  "status": "module-missing",
+  "reason": "not implemented yet: VariantSchema (multi-variant struct schemas) is the next Schema task",
+  "targets": [],
+  "items": [
+   {
+    "effect": "isStruct",
+    "status": "missing"
+   },
+   {
+    "effect": "isField",
+    "status": "missing"
+   },
+   {
+    "effect": "fields",
+    "status": "missing"
+   },
+   {
+    "effect": "make",
+    "status": "missing"
+   }
+  ],
+  "oursOnly": [],
+  "count": {
+   "missing": 4
+  }
+ },
+ {
+  "module": "chat/Chat",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatAdapter",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatError",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatEvent",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatHandler",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatInteraction",
+  "effectExports": 18,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatMarkdown",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatMessage",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatTest",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatThread",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "chat/ChatUi",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/ClusterCron",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/ClusterError",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/ClusterMetrics",
+  "effectExports": 9,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/ClusterSchema",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/ClusterWorkflowEngine",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/DeliverAt",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/Entity",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/EntityAddress",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/EntityId",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/EntityProxy",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/EntityProxyServer",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/EntityResource",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/EntityType",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/Envelope",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/HttpRunner",
+  "effectExports": 13,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/K8sHttpClient",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/K8sTypes",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/MachineId",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/Message",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/MessageRetention",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/MessageStorage",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/Reply",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/Runner",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/RunnerAddress",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/RunnerHealth",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/Runners",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/RunnerServer",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/RunnerStorage",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/ShardId",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/Sharding",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/ShardingConfig",
+  "effectExports": 7,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/ShardingRegistrationEvent",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/SingleRunner",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/Singleton",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/SingletonAddress",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/Snowflake",
+  "effectExports": 9,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/SocketRunner",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/SqlMessageStorage",
+  "effectExports": 8,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/SqlRunnerStorage",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "cluster/TestRunner",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "sharded entity cluster runtime: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/Event",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventGroup",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventJournal",
+  "effectExports": 12,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventLog",
+  "effectExports": 14,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventLogEncryption",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventLogMessage",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventLogRemote",
+  "effectExports": 7,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventLogServer",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventLogServerEncrypted",
+  "effectExports": 7,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventLogServerUnencrypted",
+  "effectExports": 10,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventLogSessionAuth",
+  "effectExports": 9,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/EventRow",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/SqlEventJournal",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/SqlEventLogServerEncrypted",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "eventlog/SqlEventLogServerUnencrypted",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "event-sourced log and sync server: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/arbitrary/array",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/arbitrary/bigDecimal",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/arbitrary/bigInt",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/arbitrary/model",
+  "effectExports": 41,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/arbitrary/regexp",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/arbitrary/runner",
+  "effectExports": 11,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/arbitrary/schema",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/array",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/base64",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/codegen",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/core",
+  "effectExports": 34,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/count",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/dateTime",
+  "effectExports": 77,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/doNotation",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/effect",
+  "effectExports": 303,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/equal",
+  "effectExports": 8,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/errors",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/executionPlan",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/fiberCachedKeys",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/glob",
+  "effectExports": 9,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/graph",
+  "effectExports": 10,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/graphCsr",
+  "effectExports": 11,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/graphql",
+  "effectExports": 9,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/graphqlHeaders",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/hashMap",
+  "effectExports": 36,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/hashSet",
+  "effectExports": 19,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/hydration",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/inflate",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/jsonParser",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/jsonSchema",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/layer",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/matcher",
+  "effectExports": 31,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/option",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/pathFilter",
+  "effectExports": 7,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/persistence",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/predicate",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/random",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/rcRef",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/record",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/redacted",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/references",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/request",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/result",
+  "effectExports": 8,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schedule",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/annotations",
+  "effectExports": 9,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/cause",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/codeExpression",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/codegen",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/codeImports",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/codeTokens",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/compilerRegistry",
+  "effectExports": 9,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/content",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/fromJsonSchemaDocument",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/fromRepresentation",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/interpreter",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/make",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/parser",
+  "effectExports": 8,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/passthrough",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/schemaCodegen",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/schemaCodegenBuiltIns",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/standardSchema",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/toCodec",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/toDifferJsonPatch",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/toEncoderXml",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/toEquivalence",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/toFormatter",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/toIso",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/toJsonSchemaDocument",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schema/toRepresentation",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/schemaError",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/sql",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/stackTraceLimit",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/stream",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/tracer",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/trie",
+  "effectExports": 28,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/ulid",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/utf8",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/uuid",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "internal/version",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "private implementation modules, not exported from the effect package",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "reactivity/AsyncResult",
+  "effectExports": 32,
+  "status": "excluded",
+  "reason": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "reactivity/Atom",
+  "effectExports": 49,
+  "status": "excluded",
+  "reason": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "reactivity/AtomHttpApi",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "reactivity/AtomRef",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "reactivity/AtomRegistry",
+  "effectExports": 11,
+  "status": "excluded",
+  "reason": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "reactivity/AtomRpc",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "reactivity/Hydration",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "reactivity/Reactivity",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Command",
+  "effectExports": 14,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Component",
+  "effectExports": 13,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Feature",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Head",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/BrowserHost",
+  "effectExports": 10,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/BrowserRouter",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/Canvas",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/Html",
+  "effectExports": 10,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlCommand",
+  "effectExports": 9,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlFiles",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlHead",
+  "effectExports": 17,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlHydrate",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlImages",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlKeyboard",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlScheduler",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlServer",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlServerHttp",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlServerVite",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/HtmlSubscription",
+  "effectExports": 10,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/Markdown",
+  "effectExports": 8,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/MarkdownParser",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/MarkdownVite",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/BrowserCase",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/HtmlLocator",
+  "effectExports": 17,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/HtmlPlay",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/HtmlScene",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/Ssr",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/TestAnimationFrames",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/TestFiles",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/TestGlobalEvents",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/TestHtmlHost",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/TestImages",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/html/testing/TestMediaQueries",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Accordion",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/AlertDialog",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Autocomplete",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Avatar",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Button",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Calendar",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Checkbox",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/CheckboxGroup",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Collapsible",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Combobox",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/ContextMenu",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/DateField",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/DatePicker",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Dialog",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/DirectionProvider",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Dismissal",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Drawer",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Field",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Fieldset",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/FileDrop",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Form",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Input",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/ListNavigation",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Menu",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Menubar",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Meter",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/NavigationLinks",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/NavigationMenu",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/NumberField",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/OTPField",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Popover",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Positioning",
+  "effectExports": 8,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/PreviewCard",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Progress",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/RadioGroup",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/RangeCalendar",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/ScrollArea",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Select",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Separator",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Slider",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/SortableList",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Swipe",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Switch",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Tabs",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/TimeField",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Toast",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Toaster",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Toggle",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/ToggleGroup",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Toolbar",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Tooltip",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/Typeahead",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/VirtualGrid",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/VirtualKeyboard",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/kit/VirtualList",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/MessageLog",
+  "effectExports": 15,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Mount",
+  "effectExports": 6,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Query",
+  "effectExports": 16,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/QueryPersistence",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Renderer",
+  "effectExports": 7,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Route",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Router",
+  "effectExports": 15,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/RouterStack",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Subscription",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/testing/Case",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/testing/Locator",
+  "effectExports": 15,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/testing/Play",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/testing/Scene",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/testing/Steps",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/testing/Story",
+  "effectExports": 7,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/testing/TestHost",
+  "effectExports": 14,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/testing/TestQuery",
+  "effectExports": 7,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/UiAtom",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/UiSchema",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/UiStruct",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Validation",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/View",
+  "effectExports": 23,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "ui/Virtualizer",
+  "effectExports": 16,
+  "status": "excluded",
+  "reason": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workers/SharedMemory",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workers/Transferable",
+  "effectExports": 5,
+  "status": "excluded",
+  "reason": "JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workers/Worker",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workers/WorkerError",
+  "effectExports": 1,
+  "status": "excluded",
+  "reason": "JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workers/WorkerRunner",
+  "effectExports": 0,
+  "status": "excluded",
+  "reason": "JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workflow/Activity",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "durable workflows: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workflow/DurableClock",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "durable workflows: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workflow/DurableDeferred",
+  "effectExports": 11,
+  "status": "excluded",
+  "reason": "durable workflows: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workflow/DurableQueue",
+  "effectExports": 4,
+  "status": "excluded",
+  "reason": "durable workflows: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workflow/Workflow",
+  "effectExports": 9,
+  "status": "excluded",
+  "reason": "durable workflows: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workflow/WorkflowEngine",
+  "effectExports": 3,
+  "status": "excluded",
+  "reason": "durable workflows: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workflow/WorkflowProxy",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "durable workflows: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
+ },
+ {
+  "module": "workflow/WorkflowProxyServer",
+  "effectExports": 2,
+  "status": "excluded",
+  "reason": "durable workflows: shelved (decided 2026-12-02)",
+  "targets": [],
+  "items": [],
+  "oursOnly": [],
+  "count": {}
  }
 ]

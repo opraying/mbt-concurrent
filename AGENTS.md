@@ -14,6 +14,21 @@ Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurre
 | `scripts/` | `concurrent-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `check-mbt-idioms.mjs`, `api-matrix.mjs`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh` |
 | `BUILD.md`, `README.md` | Build cookbook and human introduction |
 
+## Scope
+
+Effect reference: 4.2.0. In scope: the root Effect modules and the `testing`, `persistence`, `http`, `http-api`, `process`, `socket`, `net`, `observability`, `encoding`, `cli`, `rpc`, `protobuf`, `crypto`, `jose`, `devtools`, `sql`, `graphql`, `schema` and `ai` (MCP only) directories of Effect 4.2.0. `node scripts/api-matrix.mjs` scans them; single modules that do not apply (the LLM provider layer in `ai/*`, the JS Schema code-generation compilers `schema/SchemaCompiler`, `SchemaJITCompiler` and `SchemaAOTCompiler`, ...) are listed as skipped with a reason. `schema/Model` and `schema/VariantSchema` are in scope but not implemented yet.
+
+Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one with its reason and modules, and the script fails on a directory that is neither scanned nor excluded. Keep this section, the README and `API_PARITY.md` in sync with `scripts/api-matrix.map.json` (`includeDirs`, `excludeDirs`).
+
+| Effect `src/` directory | Why it is not ported |
+| --- | --- |
+| `workflow/`, `cluster/`, `eventlog/` | Shelved (decided 2026-12-02) |
+| `workers/` | JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope |
+| `reactivity/` | Covered by `opraying/reactive` (mbt-reactive) |
+| `ui/` | Covered by `opraying/ui` (mbt-effect-ui) |
+| `chat/` | LLM chat layer: out of scope, see `opraying/agent` |
+| `internal/` | Private implementation modules, not exported by `effect` |
+
 ## Invariants
 
 - **Strict `core/async` isolation**: `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/`, `Protobuf/`, and `Crypto/` MUST NOT import `moonbitlang/core/async` (`scripts/check-tree.sh` enforces it).

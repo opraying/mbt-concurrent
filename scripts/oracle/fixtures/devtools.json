@@ -1,4 +1,4 @@
-{"suite":"devtools","effect":"4.1.7","cases":[
+{"suite":"devtools","effect":"4.2.0","cases":[
 {"id":"request.roundtrip/ping","op":"request.roundtrip","in":{"_tag":"Ping"},"out":"{\"_tag\":\"Ping\"}"},
 {"id":"response.roundtrip/pong","op":"response.roundtrip","in":{"_tag":"Pong"},"out":"{\"_tag\":\"Pong\"}"},
 {"id":"response.roundtrip/metrics-request","op":"response.roundtrip","in":{"_tag":"MetricsRequest"},"out":"{\"_tag\":\"MetricsRequest\"}"},

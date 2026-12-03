@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Wave 5: Effect 4.2.0, scope accounting in the API matrix
+
+Reference moved from Effect 4.1.7 (snapshot 4641c9c7) to 4.2.0. API matrix: 280 mapped Effect modules, 0 missing; 2 in-scope modules without a counterpart (`schema/Model`, `schema/VariantSchema`); 8 excluded directories. Oracle: 33,315 cases re-recorded from 4.2.0, no case differences.
+
+- **API matrix scope accounting** (`scripts/api-matrix.mjs`, `scripts/api-matrix.map.json`, new `scripts/api-matrix.map.d/scope.json`):
+  - Every top-level Effect `src/` directory is now either scanned (`includeDirs`) or excluded with a reason (`excludeDirs`). `API_MATRIX.md` gains an "Excluded directories" table with the modules of each one, `API_MATRIX.json` gains `excluded` rows, and an unclassified directory fails the script.
+  - Excluded: `workflow`, `cluster`, `eventlog` (shelved, 2026-12-02), `workers` (JS Web Worker runtime), `reactivity` (`opraying/reactive`), `ui` (`opraying/ui`), `chat` (`opraying/agent`), `internal`.
+  - `schema/` is now scanned. `SchemaCompiler`, `SchemaJITCompiler` and `SchemaAOTCompiler` are skipped (JS code-generation compilers; MoonBit Schema decodes directly). `schema/Model` and `schema/VariantSchema` are reported as not implemented yet.
+  - The Effect version in the matrix header is read from `effect/package.json`.
+- **New Effect 4.2.0 APIs:**
+  - Http, W3C baggage (Effect `HttpTraceContext.Baggage`): `BaggageEntry` (`BaggageEntry::new`), `HttpTraceContext::baggage_from_header` / `baggage_to_header`, `HttpServerRequest::baggage` / `with_baggage`, `HttpMiddleware::baggage()` and `HttpClient::with_baggage(baggage)`. There is no fiber-local `CurrentBaggage`: the server middleware puts the parsed baggage on the request and the client takes it explicitly. `HttpClient::follow_redirects` now also drops `baggage` on a cross-origin redirect.
+  - `HttpMiddleware::rate_limit(store, limit~, window~, key~, algorithm?, tokens?, exceeded_response?)` (Effect `HttpMiddleware.rateLimit`): sets `ratelimit-limit`, `ratelimit-remaining`, `ratelimit-reset` (keeping lower values set by an inner limiter) and answers 429 with `retry-after` over quota. A failed outcome passes through without headers.
+  - `HttpClient::retry_after_at_most(max)`: a `StepSchedule::while_` predicate that stops retrying when a `StatusCodeError`'s `retry-after` asks for more than `max`.
+  - HttpApi: `HttpApiClient::security_encode(request, security, credential)` and `HttpApiMiddleware::layer_client_security(security, credential)`.
+  - Platform: `TestTerminal` (Effect `testing/TestTerminal`): `make(columns?, rows?, open?)`, `terminal`, `layer`, `input_text`, `input_key`, `end_input`, `output`.
+  - Encoding: `Tar::encode(omit_end_of_archive?)` leaves out the two closing zero blocks, so archives can be concatenated.
+  - Mcp: `TOOL_ERROR_META_KEY` (`"website.effect/toolError"`, Effect `McpSchema.ToolErrorInfo`).
+  - n/a with reasons in the matrix: `Context.isServiceNotFoundError` (`Context::get` returns `Option`, nothing is thrown), PersistedQueue SQL storage (`makeStorageSql`, `migrationsSql`, `layerMigrationsSql`, `layerStorageSql`), `ai/TranscriptionModel` (LLM layer).
+- **Behaviour changes and breaks** (to match 4.2.0):
+  - Mcp: a failed tool result carries `_meta: {"website.effect/toolError": {"kind": ...}}` with `invalidInput`, `failure` (plus the payload's `_tag` as `tag`) or `internal`. `CallToolResult::to_json` and the wire projection now write `_meta` first, as Effect's schema does.
+  - Mcp: a tool whose `success` schema is a string returns the raw string as its only text block, with no `outputSchema` and no `structuredContent` (it used to send the JSON-quoted string plus `structuredContent`).
+  - HttpApi (breaking on the wire): `HttpApiSecurity` cookie credentials are URI-encoded and replace any cookie of the same name in an existing `cookie` header instead of being appended.
+  - Encoding (breaking, source compatible): `Tar::encode` takes the optional `omit_end_of_archive` argument.
+  - Cli: `Prompt::list(delimiter="")` splits the input into single characters (it used to return the whole line).
+- **Open (not done in this wave):** RpcServer `onInvalidRequest` / `InvalidRequest`, HttpApiEndpoint path-parameter assertions at construction, `withRateLimiter` `failsWith`, the `url.template` client span name and attribute, McpServer `maxSessions` for HTTP sessions, pre-response handlers on middleware responses, RpcTest `spanPrefix` / `spanAttributes`, `schema/Model` and `schema/VariantSchema`.
+- Docs: README, `API_PARITY.md` and `AGENTS.md` share one scope section (in scope, excluded directories with reasons). `API_PARITY.md` and `docs/AUDIT_WAVE4.md` name Effect 4.2.0.
+
 ### Wave 4: SqlPg layers and COPY, multiplexed GraphQL WebSocket client, generic HTTP upgrades, core parity audit
 
 30 packages. Native tests 2,549 → 2,604; wasm 2,368 → 2,409, js 2,368 → 2,410. Oracle (Effect differential) cases: 33,285. API matrix: 279 mapped Effect modules, 0 missing.

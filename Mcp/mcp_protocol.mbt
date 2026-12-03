@@ -364,6 +364,8 @@ fn project_call_tool_result(
   v : ProtocolVersion,
 ) -> Json raise McpError {
   let m : Map[String, Json] = Map([])
+  // Effect's dated CallToolResult schemas put `_meta` first
+  set_json(m, "_meta", r.meta)
   // Effect `unwrapStringStructuredContent`: a string result is mirrored as
   // its JSON text; since no revision carries non-object structuredContent,
   // the mirror is unquoted.
@@ -378,7 +380,6 @@ fn project_call_tool_result(
     m["structuredContent"] = s
   }
   set_bool(m, "isError", r.is_error)
-  set_json(m, "_meta", r.meta)
   Json::object(m)
 }
 

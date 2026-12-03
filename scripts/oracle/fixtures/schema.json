@@ -1,4 +1,4 @@
-{"suite":"schema","effect":"4.1.7","cases":[
+{"suite":"schema","effect":"4.2.0","cases":[
 {"id":"jsonSchema/string","op":"jsonSchema","in":"string","out":{"dialect":"draft-2020-12","schema":{"type":"string"},"definitions":{}}},
 {"id":"first/string/null","op":"decode","in":["string","first",null],"out":{"error":"Expected string, got null"}},
 {"id":"first/string/true","op":"decode","in":["string","first",true],"out":{"error":"Expected string, got true"}},

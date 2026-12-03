@@ -16,6 +16,9 @@ pub struct HttpServerRequest {
   priv body : BodyCell
   /// Set by the live server: upgrades the connection the request came on.
   priv upgrader : HttpUpgrader?
+  /// W3C baggage installed by `HttpMiddleware::baggage` (Effect
+  /// `HttpTraceContext.CurrentBaggage`).
+  priv baggage_val : Map[String, BaggageEntry]
 }
 
 ///|
@@ -52,6 +55,7 @@ pub fn HttpServerRequest::make(
     params: Map([]),
     body: BodyCell::from_body(body),
     upgrader: None,
+    baggage_val: Map([]),
   }
 }
 
@@ -80,6 +84,7 @@ pub fn HttpServerRequest::from_client_request(
     params: Map([]),
     body: BodyCell::from_body(request.body),
     upgrader: None,
+    baggage_val: Map([]),
   }
 }
 
@@ -121,6 +126,27 @@ pub fn HttpServerRequest::modify(
     },
     params: params.unwrap_or(self.params),
   }
+}
+
+///|
+/// The W3C baggage of this request (Effect `HttpTraceContext.CurrentBaggage`):
+/// empty unless `HttpMiddleware::baggage` (or `with_baggage`) installed it.
+/// Baggage is untrusted caller input; validate it before using it for
+/// authorization.
+pub fn HttpServerRequest::baggage(
+  self : HttpServerRequest,
+) -> Map[String, BaggageEntry] {
+  self.baggage_val
+}
+
+///|
+/// Copy of the request carrying `baggage` as its current baggage (the body is
+/// shared).
+pub fn HttpServerRequest::with_baggage(
+  self : HttpServerRequest,
+  baggage : Map[String, BaggageEntry],
+) -> HttpServerRequest {
+  { ..self, baggage_val: baggage, }
 }
 
 ///|

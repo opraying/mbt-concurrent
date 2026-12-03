@@ -992,12 +992,12 @@ pub fn CallToolResult::make(
 ///|
 /// Encode as an MCP `CallToolResult` object.
 pub fn CallToolResult::to_json(self : CallToolResult) -> Json {
-  let m : Map[String, Json] = {
-    "content": to_json_array(self.content, ContentBlock::to_json),
-  }
+  // Effect's dated CallToolResult schemas put `_meta` first
+  let m : Map[String, Json] = Map([])
+  set_json(m, "_meta", self.meta)
+  m["content"] = to_json_array(self.content, ContentBlock::to_json)
   set_json(m, "structuredContent", self.structured_content)
   set_bool(m, "isError", self.is_error)
-  set_json(m, "_meta", self.meta)
   Json::object(m)
 }
 

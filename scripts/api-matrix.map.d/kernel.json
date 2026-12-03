@@ -58,8 +58,12 @@
     "Context": {
       "na": [
         "isKey",
-        "isReference"
-      ]
+        "isReference",
+        "isServiceNotFoundError"
+      ],
+      "naReasons": {
+        "isServiceNotFoundError": "Context::get returns Option and Context::require returns Result; no missing-service defect is thrown, so there is nothing to recognise at runtime"
+      }
     },
     "Layer": {
       "na": [

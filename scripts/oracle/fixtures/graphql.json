@@ -1,4 +1,4 @@
-{"suite":"graphql","effect":"4.1.7","cases":[
+{"suite":"graphql","effect":"4.2.0","cases":[
 {"id":"parse/ccb448da","op":"parse","in":"chai","out":{"error":{"message":"Syntax Error: Unexpected Name \"chai\".","locations":[{"line":1,"column":1}]}}},
 {"id":"parse/61c4c55d","op":"parse","in":"mocha","out":{"error":{"message":"Syntax Error: Unexpected Name \"mocha\".","locations":[{"line":1,"column":1}]}}},
 {"id":"parse/45aa5c4b","op":"parse","in":"../../__testUtils__/dedent","out":{"error":{"message":"Syntax Error: Unexpected character: \".\".","locations":[{"line":1,"column":1}]}}},

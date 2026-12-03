@@ -1,0 +1,22 @@
+{
+  "modules": {
+    "schema/SchemaCompiler": {
+      "skip": "JS code-generation compilers for Schema; MoonBit Schema decodes directly"
+    },
+    "schema/SchemaJITCompiler": {
+      "skip": "JS code-generation compilers for Schema; MoonBit Schema decodes directly"
+    },
+    "schema/SchemaAOTCompiler": {
+      "skip": "JS code-generation compilers for Schema; MoonBit Schema decodes directly"
+    },
+    "schema/Model": {
+      "planned": "not implemented yet: Model (Class/Struct variants for select, insert, update, json, ...) is the next Schema task"
+    },
+    "schema/VariantSchema": {
+      "planned": "not implemented yet: VariantSchema (multi-variant struct schemas) is the next Schema task"
+    },
+    "ai/TranscriptionModel": {
+      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+    }
+  }
+}

@@ -173,7 +173,7 @@ async test "server wire: handshake, listing, calls and JSON-RPC error codes" {
     inspect(
       peer.recv(),
       content=(
-        #|{"jsonrpc":"2.0","id":10,"result":{"content":[{"type":"text","text":"Invalid parameters for tool 'add': Expected number, got \"x\"\n  at [\"a\"]\nMissing key\n  at [\"b\"]"}],"isError":true}}
+        #|{"jsonrpc":"2.0","id":10,"result":{"_meta":{"website.effect/toolError":{"kind":"invalidInput"}},"content":[{"type":"text","text":"Invalid parameters for tool 'add': Expected number, got \"x\"\n  at [\"a\"]\nMissing key\n  at [\"b\"]"}],"isError":true}}
       ),
     )
     peer.send("{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"ping\"}")

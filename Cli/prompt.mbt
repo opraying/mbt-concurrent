@@ -258,7 +258,8 @@ fn cli_split_char(s : String, sep : Char) -> Array[String] {
 ///|
 fn cli_split_string(s : String, delim : String) -> Array[String] {
   if delim.is_empty() {
-    return [s]
+    // JS `split("")`: one item per character
+    return s.iter().map(c => c.to_string()).to_array()
   }
   if delim.length() == 1 {
     for c in delim {

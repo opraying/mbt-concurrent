@@ -342,7 +342,14 @@ pub fn HttpApiSecurity::decode_security(
 
 ///|
 /// Inject credentials for this security scheme onto an outgoing
-/// `@Http.HttpClientRequest`.
+/// `@Http.HttpClientRequest` (Effect `HttpApiClient.securityEncode`, also
+/// available as `HttpApiClient::security_encode`).
+///
+/// Basic sets `Authorization: Basic ...`, Http/Bearer set
+/// `Authorization: <scheme> <token>`, ApiKey sets the declared header, query
+/// parameter or cookie. Cookie values are URI-encoded and replace any cookie
+/// of the same name, keeping the other cookies' order and encoded values. A
+/// credential of the wrong shape for the scheme leaves the request unchanged.
 pub fn HttpApiSecurity::encode_security(
   self : HttpApiSecurity,
   request : @Http.HttpClientRequest,
@@ -357,16 +364,39 @@ pub fn HttpApiSecurity::encode_security(
       request.set_header(key, tok.value())
     (ApiKey(key~, location=Query), Token(tok)) =>
       request.set_url_param(key, tok.value())
-    (ApiKey(key~, location=Cookie), Token(tok)) => {
-      let pair = "\{key}=\{tok.value()}"
-      match request.headers.get("cookie") {
-        Some(existing) if !existing.is_empty() =>
-          request.set_header("cookie", "\{existing}; \{pair}")
-        _ => request.set_header("cookie", pair)
-      }
-    }
+    (ApiKey(key~, location=Cookie), Token(tok)) =>
+      request.set_header(
+        "cookie",
+        replace_cookie(
+          request.headers.get("cookie"),
+          key,
+          encode_uri_segment(tok.value()),
+        ),
+      )
     _ => request
   }
+}
+
+///|
+/// `header` with the cookie `name` set to `value`: cookies of the same name
+/// are dropped, the others keep their order and encoded values.
+fn replace_cookie(header : String?, name : String, value : String) -> String {
+  let pairs : Array[String] = []
+  for part in header.unwrap_or("").split(";") {
+    let pair = part.trim(chars=" \t").to_owned()
+    if pair.is_empty() {
+      continue
+    }
+    let pair_name = match pair.find("=") {
+      Some(i) => pair.clamped_view(start=0, end=i).trim(chars=" \t").to_owned()
+      None => pair
+    }
+    if pair_name != name {
+      pairs.push(pair)
+    }
+  }
+  pairs.push("\{name}=\{value}")
+  pairs.join("; ")
 }
 
 ///|
