@@ -149,6 +149,40 @@ pub struct Span {
   priv mut ended : Bool
   priv clock : @Concurrent.Clock
   priv on_end : (SpanSnapshot) -> Unit
+  priv on_lifecycle : (SpanLifecycle) -> Unit
+}
+
+///|
+/// A span lifecycle notification delivered to `Tracer::subscribe` listeners,
+/// for every span of the tracer (sampled or not), synchronously and in order.
+pub(all) enum SpanLifecycle {
+  /// The span was started; it is active and carries its start attributes.
+  SpanStarted(Span)
+  /// An event was recorded on the active span.
+  SpanEventAdded(Span, SpanEvent)
+  /// The span ended; its end time and exit status are recorded.
+  SpanEnded(Span)
+}
+
+///|
+/// Handle returned by `Tracer::subscribe`; `unsubscribe` stops the deliveries.
+pub struct TracerSubscription {
+  priv tracer : Tracer
+  priv id : UInt64
+}
+
+///|
+/// Stop delivering span lifecycle notifications to this subscription's
+/// listener. Returns `false` when it was already unsubscribed.
+pub fn TracerSubscription::unsubscribe(self : TracerSubscription) -> Bool {
+  let subs = self.tracer.subscribers
+  for i in 0..<subs.length() {
+    if subs[i].0 == self.id {
+      ignore(subs.remove(i))
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -244,11 +278,13 @@ pub fn Span::add_event(
   for pair in attributes {
     attrs.push(pair)
   }
-  self.events.push({
+  let event : SpanEvent = {
     name,
     timestamp_ms: self.clock.now_ms(),
     attributes: attrs,
-  })
+  }
+  self.events.push(event)
+  (self.on_lifecycle)(SpanEventAdded(self, event))
 }
 
 ///|
@@ -326,6 +362,7 @@ pub fn Span::end(
   self.end_ms_val = Some(self.clock.now_ms())
   self.status_val = Some(status)
   (self.on_end)(self.snapshot())
+  (self.on_lifecycle)(SpanEnded(self))
 }
 
 ///|
@@ -339,6 +376,8 @@ pub struct Tracer {
   priv mut active_count : Int32
   priv listeners : Array[(SpanSnapshot) -> Unit]
   priv rng : @Concurrent.Random
+  priv subscribers : Array[(UInt64, (SpanLifecycle) -> Unit)]
+  priv mut next_subscriber : UInt64
 }
 
 ///|
@@ -494,6 +533,8 @@ pub fn Tracer::new(
     active_count: 0,
     listeners: [],
     rng: ids,
+    subscribers: [],
+    next_subscriber: 1UL,
   }
 }
 
@@ -526,6 +567,34 @@ pub fn Tracer::on_span_end(
   listener : (SpanSnapshot) -> Unit,
 ) -> Unit {
   self.listeners.push(listener)
+}
+
+///|
+/// Subscribe `listener` to the lifecycle of every span this tracer creates:
+/// `SpanStarted`, `SpanEventAdded` and `SpanEnded`, delivered synchronously
+/// on the thread of the span operation, for sampled and unsampled spans alike
+/// (unlike `on_span_end`, which sees sampled spans only). This is the hook
+/// span exporters such as DevTools use to mirror spans while they are active.
+/// The listener must not block; returns a handle to unsubscribe.
+pub fn Tracer::subscribe(
+  self : Tracer,
+  listener : (SpanLifecycle) -> Unit,
+) -> TracerSubscription {
+  let id = self.next_subscriber
+  self.next_subscriber = id + 1UL
+  self.subscribers.push((id, listener))
+  { tracer: self, id, }
+}
+
+///|
+fn Tracer::notify(self : Tracer, event : SpanLifecycle) -> Unit {
+  if self.subscribers.is_empty() {
+    return
+  }
+  let subs = self.subscribers.copy()
+  for sub in subs {
+    (sub.1)(event)
+  }
 }
 
 ///|
@@ -647,7 +716,7 @@ fn Tracer::allocate_span(
     })
   }
   self.active_count = self.active_count + 1
-  {
+  let span : Span = {
     trace_id_val: trace_id,
     span_id_val: span_id,
     parent_span_id_val: parent_span_id,
@@ -680,7 +749,10 @@ fn Tracer::allocate_span(
         l(snap)
       }
     },
+    on_lifecycle: event => self.notify(event),
   }
+  self.notify(SpanStarted(span))
+  span
 }
 
 ///|

@@ -1,0 +1,31 @@
+// Effect-v4-aligned devtools protocol and transports: DevToolsSchema (NDJSON wire codec, byte-compatible
+// with Effect), DevToolsClient (tracer + metrics exporter over a reconnecting WebSocket), DevToolsServer
+// (WebSocket server yielding clients and their requests) and the DevTools layers.
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/double",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Schedule",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+import {
+  "opraying/concurrent/Platform",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+  targets: { "devtools_live_test.mbt": [ "native" ] },
+)

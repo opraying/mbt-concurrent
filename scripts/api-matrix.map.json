@@ -24,7 +24,8 @@
     "protobuf",
     "crypto",
     "jose",
-    "ai"
+    "ai",
+    "devtools"
   ],
   "nameRewrites": [
     [

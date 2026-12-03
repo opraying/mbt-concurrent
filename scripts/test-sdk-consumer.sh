@@ -86,6 +86,7 @@ import {
   "opraying/concurrent/Crypto",
   "opraying/concurrent/Mcp",
   "opraying/concurrent/Jose",
+  "opraying/concurrent/DevTools",
 }
 
 pkgtype(kind: "executable")
@@ -352,6 +353,14 @@ async fn main {
     _ => false
   }
 
+  // 13. DevTools (Effect-compatible devtools wire codec)
+  let devtools_ok = (try
+    @DevTools.Request::decode(@DevTools.Request::Ping.encode())
+  catch {
+    _ => @DevTools.Request::MetricsSnapshot([])
+  }) is Ping &&
+    @DevTools.Response::MetricsRequest.encode() == "{\"_tag\":\"MetricsRequest\"}"
+
   println(
     "mbt-concurrent sdk consumer: ok (" +
     @Concurrent.version() +
@@ -386,6 +395,7 @@ async fn main {
       pb_ok &&
       crypto_ok &&
       jose_ok &&
+      devtools_ok &&
       mcp_ok {
       "ok"
     } else {
