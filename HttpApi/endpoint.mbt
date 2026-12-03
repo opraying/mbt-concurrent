@@ -1019,6 +1019,31 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::decode_payl
   request : @Http.HttpServerRequest,
   options~ : SlotParseOptions = SlotParseOptions::default(),
 ) -> @Stream.Stream[Payload, HttpApiDecodeError] {
+  self.decode_payload_stream_tracked(request, options, { val: false, })
+}
+
+///|
+/// Map a body read failure to a payload decode error, recording in `too_large`
+/// whether it came from the server's `max_body_size`.
+fn body_decode_error(
+  err : @Http.HttpServerError,
+  too_large : Ref[Bool],
+) -> HttpApiDecodeError {
+  if err is RequestParseError(body_too_large=true, ..) {
+    too_large.val = true
+  }
+  HttpApiDecodeError::new(Payload, err.message())
+}
+
+///|
+/// `decode_payload_stream`, setting `too_large` once the body fails because it
+/// grew past the server's `max_body_size` (so the route can answer 413).
+fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::decode_payload_stream_tracked(
+  self : HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err],
+  request : @Http.HttpServerRequest,
+  options : SlotParseOptions,
+  too_large : Ref[Bool],
+) -> @Stream.Stream[Payload, HttpApiDecodeError] {
   let pschema = self.payload_schema
   let ct = request.headers.get("content-type")
   match pschema.get_payload_encoding() {
@@ -1026,7 +1051,7 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::decode_payl
       let item_schema = pschema.schema()
       let json_stream = request
         .stream()
-        .map_error(e => HttpApiDecodeError::new(Payload, e.message()))
+        .map_error(e => body_decode_error(e, too_large))
         .decode_utf8(on_invalid=msg => HttpApiDecodeError::new(Payload, msg))
         .ndjson_decode(on_invalid=msg => HttpApiDecodeError::new(Payload, msg))
       @Stream.Stream::from_pull((scope, group) => {
@@ -1063,7 +1088,7 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::decode_payl
       @Stream.Stream::from_pull((scope, group) => {
         let up = request
           .stream()
-          .map_error(e => HttpApiDecodeError::new(Payload, e.message()))
+          .map_error(e => body_decode_error(e, too_large))
           .to_pull(scope, group)
         @Stream.Pull::new(() => {
           match up.next() {
@@ -1118,9 +1143,7 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::decode_payl
               }
             Failure(err) | FailureWithCleanup(err, _) =>
               @Stream.PullStep::Halt(
-                @Concurrent.Cause::fail(
-                  HttpApiDecodeError::new(Payload, err.message()),
-                ),
+                @Concurrent.Cause::fail(body_decode_error(err, too_large)),
               )
             Defect(d) => @Stream.PullStep::Halt(@Concurrent.Cause::die(d))
             Interrupted(r) | InterruptedWithCleanup(r, _) =>

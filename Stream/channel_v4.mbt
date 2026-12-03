@@ -333,48 +333,15 @@ pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_chunk(
 }
 
 ///|
-/// Construct a `Channel` lazily emitting elements from `iter` in batches of at
-/// most `chunk_size`.
-#alias(from_iter)
-pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iterable(
-  iter : Iter[OutElem],
-  chunk_size~ : Int32 = 64,
-) -> Channel[OutElem, InElem, OutErr, InErr, Unit, InDone] {
-  let step = clamp_positive(chunk_size)
+/// Shared multi-pass driver: every open calls `make()` for a fresh iterator
+/// and drains it in batches of at most `step` elements.
+fn[A, B, InElem, OutErr, InErr, InDone] iterable_channel(
+  make : () -> Iter[A],
+  step : Int32,
+  wrap : (Array[A]) -> Array[B],
+) -> Channel[B, InElem, OutErr, InErr, Unit, InDone] {
   Channel::from_pull((_scope, _group, _input) => {
-    let exhausted : Ref[Bool] = { val: false, }
-    () => {
-      if exhausted.val {
-        return Done(())
-      }
-      let batch : Array[OutElem] = Array(capacity=step)
-      for _ in 0..<step {
-        match iter.next() {
-          Some(v) => batch.push(v)
-          None => {
-            exhausted.val = true
-            break
-          }
-        }
-      }
-      if batch.is_empty() {
-        Done(())
-      } else {
-        Emit(batch)
-      }
-    }
-  })
-}
-
-///|
-/// Construct a `Channel` emitting batched `Array[A]` chunks drawn from `iter`
-/// (up to `chunk_size` elements per emitted array).
-pub fn[A, InElem, OutErr, InErr, InDone] Channel::from_iterable_array(
-  iter : Iter[A],
-  chunk_size~ : Int32 = 64,
-) -> Channel[Array[A], InElem, OutErr, InErr, Unit, InDone] {
-  let step = clamp_positive(chunk_size)
-  Channel::from_pull((_scope, _group, _input) => {
+    let iter = make()
     let exhausted : Ref[Bool] = { val: false, }
     () => {
       if exhausted.val {
@@ -393,30 +360,71 @@ pub fn[A, InElem, OutErr, InErr, InDone] Channel::from_iterable_array(
       if batch.is_empty() {
         Done(())
       } else {
-        Emit([batch])
+        Emit(wrap(batch))
       }
     }
   })
 }
 
 ///|
-/// Construct a `Channel` by invoking `make_iter()` on each open and emitting
-/// its elements lazily.
-pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iterator(
-  make_iter : () -> Iter[OutElem],
+/// Construct a re-runnable `Channel` from an iterator factory (Effect
+/// `Channel.fromIterable`): every run (`repeat`, `retry`, a second
+/// `run_collect`, ...) calls `make()` for a fresh `Iter[OutElem]` and emits
+/// its elements lazily in batches of at most `chunk_size`.
+pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iterable(
+  make : () -> Iter[OutElem],
   chunk_size~ : Int32 = 64,
 ) -> Channel[OutElem, InElem, OutErr, InErr, Unit, InDone] {
-  Channel::suspend(() => Channel::from_iterable(make_iter(), chunk_size~))
+  iterable_channel(make, clamp_positive(chunk_size), batch => batch)
+}
+
+///|
+/// Construct a re-runnable `Channel` emitting batched `Array[A]` chunks
+/// (Effect `Channel.fromIterableArray`): every run calls `make()` for a fresh
+/// iterator and emits arrays of up to `chunk_size` elements.
+pub fn[A, InElem, OutErr, InErr, InDone] Channel::from_iterable_array(
+  make : () -> Iter[A],
+  chunk_size~ : Int32 = 64,
+) -> Channel[Array[A], InElem, OutErr, InErr, Unit, InDone] {
+  iterable_channel(make, clamp_positive(chunk_size), batch => [batch])
+}
+
+///|
+/// Construct a `Channel` from a single-pass `Iter[OutElem]`, emitting batches
+/// of at most `chunk_size` elements.
+///
+/// Same replay semantics as `Stream::from_iter`: the first `replay_limit`
+/// elements are cached so later runs see them again; past that bound a second
+/// run halts with a defect instead of silently seeing nothing. Prefer
+/// `Channel::from_iterable(() => ...)` for channels that are run more than once.
+pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iter(
+  iter : Iter[OutElem],
+  chunk_size~ : Int32 = 64,
+  replay_limit~ : Int32 = 4096,
+) -> Channel[OutElem, InElem, OutErr, InErr, Unit, InDone] {
+  Channel::from_stream(Stream::from_iter(iter, chunk_size~, replay_limit~))
 }
 
 ///|
 /// Construct a `Channel` by invoking `make_iter()` on each open and emitting
-/// batched `Array[A]` chunks of up to `chunk_size` elements.
+/// its elements lazily (Effect `Channel.fromIterator`; same as
+/// `Channel::from_iterable`).
+pub fn[OutElem, InElem, OutErr, InErr, InDone] Channel::from_iterator(
+  make_iter : () -> Iter[OutElem],
+  chunk_size~ : Int32 = 64,
+) -> Channel[OutElem, InElem, OutErr, InErr, Unit, InDone] {
+  Channel::from_iterable(make_iter, chunk_size~)
+}
+
+///|
+/// Construct a `Channel` by invoking `make_iter()` on each open and emitting
+/// batched `Array[A]` chunks of up to `chunk_size` elements (Effect
+/// `Channel.fromIteratorArray`; same as `Channel::from_iterable_array`).
 pub fn[A, InElem, OutErr, InErr, InDone] Channel::from_iterator_array(
   make_iter : () -> Iter[A],
   chunk_size~ : Int32 = 64,
 ) -> Channel[Array[A], InElem, OutErr, InErr, Unit, InDone] {
-  Channel::suspend(() => Channel::from_iterable_array(make_iter(), chunk_size~))
+  Channel::from_iterable_array(make_iter, chunk_size~)
 }
 
 ///|

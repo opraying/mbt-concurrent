@@ -1,4 +1,4 @@
-/// - **Overlay**: builder-values — RSA (RFC 8017): key generation, CRT private operation in constant-time Montgomery arithmetic, RSASSA-PKCS1-v1_5, RSASSA-PSS and RSAES-OAEP.
+/// - **Overlay**: builder-values — RSA (RFC 8017): key generation, blinded CRT private operation in constant-time Montgomery arithmetic, RSASSA-PKCS1-v1_5, RSASSA-PSS and RSAES-OAEP.
 
 ///|
 /// An RSA public key: big-endian modulus and exponent without leading zeros.
@@ -175,17 +175,14 @@ fn rsa_private_unchecked(
 }
 
 ///|
-/// RSADP / RSASP1 with the CRT (RFC 8017 5.1.2, 2(b)). Both half exponentiations
-/// and the recombination run in constant-time Montgomery arithmetic; the result is
-/// checked against the public key, so a faulty computation never leaks a factor.
-/// None when `c` is not below n.
-fn RsaPrivate::apply(self : RsaPrivate, c : BytesView) -> Bytes? {
+/// RSADP / RSASP1 with the CRT (RFC 8017 5.1.2, 2(b)) on a `k`-limb value below n,
+/// without blinding. Both half exponentiations and the recombination run in
+/// constant-time Montgomery arithmetic. Returns the `k`-limb result.
+fn RsaPrivate::crt(
+  self : RsaPrivate,
+  cl : FixedArray[UInt32],
+) -> FixedArray[UInt32] {
   let pub_ = self.public
-  let nk = pub_.mont.k
-  let cl = limbs_from_be(c, nk)
-  if c.length() > 4 * nk || limbs_lt(cl, pub_.mont.n) == 0U {
-    return None
-  }
   let mp = self.mp
   let mq = self.mq
   let p_len = 4 * mp.k
@@ -198,8 +195,90 @@ fn RsaPrivate::apply(self : RsaPrivate, c : BytesView) -> Bytes? {
   let diff = mp.sub(m1, mp.reduce(m2))
   let h = mp.from_mont(mp.mul(diff, self.qinv_m))
   // m = m2 + q h < n.
-  let ql = mq.n
-  let m = limbs_add(limbs_mul(ql, h), m2)
+  let m = limbs_add(limbs_mul(mq.n, h), m2)
+  limbs_from_be(limbs_to_be(m, pub_.size()), pub_.mont.k)
+}
+
+///|
+/// A uniform value in [1, n) drawn from `drbg` by rejection sampling.
+fn rsa_random_unit(pub_ : RsaPublic, drbg : ChaChaDrbg) -> FixedArray[UInt32] {
+  let len = pub_.size()
+  let top_mask = (0xff >> (8 * len - pub_.bits)).to_byte()
+  let buf = FixedArray::make(len, b'\x00')
+  for ;; {
+    drbg.fill(buf)
+    buf[0] = buf[0] & top_mask
+    let v = limbs_from_be(fixed_to_bytes(buf), pub_.mont.k)
+    if limbs_lt(v, pub_.mont.n) == 1U && limbs_is_zero(v) == 0U {
+      buf.fill(b'\x00')
+      return v
+    }
+  }
+}
+
+///|
+/// A fresh blinding pair `(r^e, r^-1)` modulo n, both in Montgomery form.
+///
+/// `r` comes from a ChaCha20 DRBG keyed with HMAC-SHA256 under the private
+/// exponent over 32 bytes of `random` and the input, so it stays secret and
+/// differs per operation even when `random` is weak or deterministic. The
+/// inverse is computed as BoringSSL's `bn_mod_inverse_blinded` does: draw u and s,
+/// invert t = u s (uniform and independent of u, so the variable-time inversion
+/// leaks nothing about u), and set r = u^-1 = s t^-1; then r^-1 = u needs no
+/// inversion at all.
+fn RsaPrivate::blinding(
+  self : RsaPrivate,
+  input : BytesView,
+  random : SecureRandom,
+) -> (FixedArray[UInt32], FixedArray[UInt32]) {
+  let pub_ = self.public
+  let mont = pub_.mont
+  let seed = hmac_fixed(
+    Sha256,
+    self.d,
+    bytes_concat([b"RSA blinding", random.next_bytes(32), input]),
+  )
+  let drbg = ChaChaDrbg::new(seed)
+  seed.fill(b'\x00')
+  let n = big_of(pub_.n)
+  for ;; {
+    let u_m = mont.to_mont(rsa_random_unit(pub_, drbg))
+    let s_m = mont.to_mont(rsa_random_unit(pub_, drbg))
+    let t = mont.from_mont(mont.mul(u_m, s_m))
+    // None only when t shares a factor with n (probability ~2^-1000)
+    guard big_mod_inverse(big_of(limbs_to_be(t, pub_.size())), n) is Some(t_inv) else {
+      continue
+    }
+    let t_inv_m = mont.to_mont(
+      limbs_from_be(pad_be(big_bytes(t_inv), pub_.size()), mont.k),
+    )
+    let r_m = mont.mul(s_m, t_inv_m)
+    return (mont.pow_public(r_m, pub_.e), u_m)
+  }
+}
+
+///|
+/// RSADP / RSASP1 with base blinding against timing attacks: the CRT runs on
+/// `c r^e` for a fresh secret `r` (see `RsaPrivate::blinding`), and the result
+/// is multiplied by `r^-1`. The result is checked against the public key, so a
+/// faulty computation never leaks a factor. None when `c` is not below n.
+fn RsaPrivate::apply(
+  self : RsaPrivate,
+  c : BytesView,
+  random : SecureRandom,
+) -> Bytes? {
+  let pub_ = self.public
+  let mont = pub_.mont
+  let nk = mont.k
+  let cl = limbs_from_be(c, nk)
+  if c.length() > 4 * nk || limbs_lt(cl, mont.n) == 0U {
+    return None
+  }
+  let (blind_m, unblind_m) = self.blinding(c, random)
+  // mul(plain, montgomery) is the plain product: c r^e mod n
+  let blinded = mont.mul(cl, blind_m)
+  // (c r^e)^d = m r, so multiplying by r^-1 leaves m
+  let m = mont.mul(self.crt(blinded), unblind_m)
   let out = limbs_to_be(m, pub_.size())
   match pub_.apply(out) {
     Some(check) if ct_equal(check, limbs_to_be(cl, pub_.size())) => Some(out)
@@ -520,11 +599,12 @@ fn rsa_pkcs1_sign(
   key : RsaPrivate,
   hash : DigestAlgorithm,
   data : BytesView,
+  random : SecureRandom,
 ) -> Bytes? {
   guard emsa_pkcs1_v15(hash, data, key.public.size()) is Some(em) else {
     return None
   }
-  key.apply(em)
+  key.apply(em, random)
 }
 
 ///|
@@ -627,12 +707,13 @@ fn rsa_pss_sign(
   hash : DigestAlgorithm,
   salt : BytesView,
   data : BytesView,
+  random : SecureRandom,
 ) -> Bytes? {
   let em_bits = key.public.bits - 1
   guard emsa_pss_encode(hash, data, salt, em_bits) is Some(em) else {
     return None
   }
-  key.apply(em)
+  key.apply(em, random)
 }
 
 ///|
@@ -702,13 +783,14 @@ fn rsa_oaep_decrypt(
   key : RsaPrivate,
   hash : DigestAlgorithm,
   c : BytesView,
+  random : SecureRandom,
 ) -> Bytes? {
   let k = key.public.size()
   let hlen = hash.output_length()
   if c.length() != k || k < 2 * hlen + 2 {
     return None
   }
-  guard key.apply(c) is Some(em) else { return None }
+  guard key.apply(c, random) is Some(em) else { return None }
   let masked_seed = em[1:1 + hlen]
   let masked_db = em[1 + hlen:]
   let db_len = k - hlen - 1

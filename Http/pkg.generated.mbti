@@ -2,6 +2,7 @@
 package "opraying/concurrent/Http"
 
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
@@ -18,7 +19,7 @@ import {
 }
 
 // Values
-pub fn domain_to_ascii(String) -> String?
+pub fn domain_to_ascii(String, check_bidi? : Bool) -> String?
 
 pub fn punycode_decode(String) -> String?
 
@@ -351,7 +352,7 @@ pub fn HttpClient::is_transient_error(HttpClientError) -> Bool
 pub fn HttpClient::is_transient_response(HttpClientResponse) -> Bool
 pub fn HttpClient::is_transient_status(Int32) -> Bool
 pub fn[E] HttpClient::layer(Self) -> @Layer.Layer[E]
-pub fn[E] HttpClient::layer_live(headers? : Headers, pool? : HttpClientPoolOptions?) -> @Layer.Layer[E]
+pub fn[E] HttpClient::layer_live(headers? : Headers, pool? : HttpClientPoolOptions?, group? : @async.TaskGroup) -> @Layer.Layer[E]
 pub fn[E] HttpClient::layer_merged_context(async (@Layer.Context) -> @Concurrent.Outcome[Self, E]) -> @Layer.Layer[E]
 pub fn HttpClient::live(headers? : Headers, proxy_url? : String, proxy_username? : String, proxy_password? : String, verify_tls? : Bool, custom_ca_pem_path? : String, connect_timeout? : @Concurrent.Duration, max_response_size? : Int64, pool? : HttpClientPool) -> Self
 pub fn HttpClient::make(async (HttpClientRequest, @Async.AsyncScope?) -> @Concurrent.Outcome[HttpClientResponse, HttpClientError]) -> Self
@@ -388,8 +389,8 @@ pub struct HttpClientPool {
 }
 pub fn HttpClientPool::close(Self) -> Unit
 pub fn HttpClientPool::is_closed(Self) -> Bool
-pub fn HttpClientPool::new(options? : HttpClientPoolOptions, clock? : @Async.AsyncClock) -> Self
-pub fn HttpClientPool::scoped(@Async.AsyncScope, options? : HttpClientPoolOptions, clock? : @Async.AsyncClock) -> Self
+pub fn HttpClientPool::new(options? : HttpClientPoolOptions, clock? : @Async.AsyncClock, group? : @async.TaskGroup) -> Self
+pub fn HttpClientPool::scoped(@Async.AsyncScope, options? : HttpClientPoolOptions, clock? : @Async.AsyncClock, group? : @async.TaskGroup) -> Self
 pub fn HttpClientPool::stats(Self) -> HttpClientPoolStats
 
 pub struct HttpClientPoolOptions {

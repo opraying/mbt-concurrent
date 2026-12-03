@@ -206,9 +206,11 @@ pub trait WrapKey {
 
 ///|
 /// A key that unwraps (Effect `KeyWrap.UnwrapKey`): an AES-KW `KeyWrapKey` or an
-/// RSA-OAEP `KeyWrapPrivateKey`. Implemented only by those two types.
+/// RSA-OAEP `KeyWrapPrivateKey`. Implemented only by those two types. The
+/// `KeyWrap` service is passed in so RSA-OAEP can seed its blinding factor from
+/// the service's `SecureRandom`.
 pub trait UnwrapKey {
-  fn unwrap_secret(Self, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[
+  fn unwrap_secret(Self, KeyWrap, SecretAlgorithm, BytesView) -> @Concurrent.Outcome[
     SecretKey,
     CryptoError,
   ]
@@ -233,12 +235,12 @@ pub fn[K : WrapKey] KeyWrap::wrap(
 /// `InvalidArgument` for a malformed AES-KW length, and `InvalidKey` when the
 /// unwrapped bytes do not fit `algorithm`.
 pub fn[K : UnwrapKey] KeyWrap::unwrap(
-  _self : KeyWrap,
+  self : KeyWrap,
   unwrap_key : K,
   algorithm : SecretAlgorithm,
   wrapped : BytesView,
 ) -> @Concurrent.Outcome[SecretKey, CryptoError] {
-  unwrap_key.unwrap_secret(algorithm, wrapped)
+  unwrap_key.unwrap_secret(self, algorithm, wrapped)
 }
 
 ///|
@@ -268,6 +270,7 @@ pub impl WrapKey for KeyWrapKey with fn wrap_secret(self, _keywrap, key) {
 ///|
 pub impl UnwrapKey for KeyWrapKey with fn unwrap_secret(
   self,
+  _keywrap,
   algorithm,
   wrapped,
 ) {
@@ -408,6 +411,16 @@ fn KeyWrapPrivateKey::public(self : KeyWrapPrivateKey) -> KeyWrapPublicKey {
 }
 
 ///|
+/// The public key of an RSA-OAEP private key (like `KeyAgreement::public_key_of`
+/// and `Signature::public_key_of`; Effect's KeyWrap has no counterpart).
+pub fn KeyWrap::public_key_of(
+  _self : KeyWrap,
+  private_key : KeyWrapPrivateKey,
+) -> KeyWrapPublicKey {
+  private_key.public()
+}
+
+///|
 /// Generate an RSA-OAEP key pair with e = 65537 (Effect
 /// `KeyWrap.generateKeyPair`). `modulus_length` must be a multiple of 8 from 1024
 /// to 16384 bits (`InvalidArgument` otherwise).
@@ -463,13 +476,16 @@ pub impl WrapKey for KeyWrapPublicKey with fn wrap_secret(self, keywrap, key) {
 ///|
 pub impl UnwrapKey for KeyWrapPrivateKey with fn unwrap_secret(
   self,
+  keywrap,
   algorithm,
   wrapped,
 ) {
   if oaep_hash_problem("unwrap", self.algorithm.hash) is Some(e) {
     return Failure(e)
   }
-  match rsa_oaep_decrypt(self.key, self.algorithm.hash, wrapped) {
+  // keywrap.random seeds the RSA blinding factor
+  match
+    rsa_oaep_decrypt(self.key, self.algorithm.hash, wrapped, keywrap.random) {
     None => decryption_failed("KeyWrap", "unwrap")
     Some(bytes) => import_unwrapped(algorithm, bytes)
   }

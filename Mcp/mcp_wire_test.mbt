@@ -100,7 +100,7 @@ async test "server wire: handshake, listing, calls and JSON-RPC error codes" {
     inspect(
       peer.recv(),
       content=(
-        #|{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"add","description":"Add two integers","inputSchema":{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"required":["a","b"],"additionalProperties":true},"outputSchema":{"type":"object","properties":{"sum":{"type":"integer"}},"required":["sum"],"additionalProperties":true},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}}]}}
+        #|{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"add","description":"Add two integers","inputSchema":{"type":"object","properties":{"a":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"b":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["a","b"],"additionalProperties":true},"outputSchema":{"type":"object","properties":{"sum":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["sum"],"additionalProperties":true},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}}]}}
       ),
     )
     peer.send(
@@ -230,7 +230,7 @@ async test "server wire: 2025-03-26 accepts batches and 2024-11-05 projects lega
     inspect(
       peer.recv(),
       content=(
-        #|{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"add","description":"Add two integers","inputSchema":{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"required":["a","b"]}}]}}
+        #|{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"add","description":"Add two integers","inputSchema":{"type":"object","properties":{"a":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"b":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["a","b"]}}]}}
       ),
     )
   })

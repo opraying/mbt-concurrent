@@ -764,7 +764,9 @@ pub async fn[A, E, Out] repeat_async(
 ///|
 /// Pipeline helper (`task |> @Schedule.retry_task_async(schedule, clock=...)`) that retries
 /// typed failures of `task` according to async-effectful `schedule` on `clock`, preserving
-/// lossless `@Concurrent.Exit[A, E]` causes and never retrying defects or interruptions.
+/// lossless `@Concurrent.Exit[A, E]` causes. Like Effect's `retry`, a cause holding a
+/// defect is never retried and a pure interruption is not retried, while a typed failure
+/// next to an interruption is (cancellation of the retrying fiber still stops it).
 pub fn[A, E, Out] retry_task_async(
   task : @Async.Task[A, E],
   schedule : AsyncSchedule[Out, E],
@@ -784,7 +786,7 @@ pub fn[A, E, Out] retry_task_async(
       match ex {
         ExitSuccess(_) => return ex
         ExitFailure(cause) => {
-          if cause.find_die() is Some(_) || cause.has_interrupt() {
+          if cause.has_dies() {
             return ex
           }
           match cause.find_fail() {
@@ -955,7 +957,7 @@ pub fn[A, E, E2, Out] retry_task_or_else(
       match task.run() {
         ExitSuccess(v) => return @Concurrent.Exit::succeed(v)
         ExitFailure(cause) => {
-          if cause.find_die() is Some(_) || cause.has_interrupt() {
+          if cause.has_dies() {
             return ExitFailure(recast_cause_non_failures(cause))
           }
           match cause.find_fail() {
@@ -1069,7 +1071,7 @@ pub fn[A, E, E2, Out] repeat_task_or_else(
           }
         }
         ExitFailure(cause) => {
-          if cause.find_die() is Some(_) || cause.has_interrupt() {
+          if cause.has_dies() {
             return ExitFailure(recast_cause_non_failures(cause))
           }
           match cause.find_fail() {

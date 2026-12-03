@@ -427,7 +427,7 @@ fn unwrap_cek(
     }
     OaepPrivate(private, _) =>
       match
-        @Crypto.KeyWrap::make(no_random()).unwrap(
+        @Crypto.KeyWrap::make(blinding_random()).unwrap(
           private,
           Mac(HmacSha256),
           encrypted_key,

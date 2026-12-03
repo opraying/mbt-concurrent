@@ -200,23 +200,87 @@ test "domain_to_ascii matches Node url.domainToASCII" {
 }
 
 ///|
-test "domain_to_ascii verifies xn-- labels (WHATWG; stricter than Node/ada)" {
-  // Node 26 accepts these ASCII-only labels without verifying them.
-  assert_eq(@Http.domain_to_ascii("xn--"), None)
-  assert_eq(@Http.domain_to_ascii("xn--a.com"), None)
-  assert_eq(@Http.domain_to_ascii("xn--a-.com"), None)
-  assert_eq(@Http.domain_to_ascii("xn--99999999999999.com"), None)
+test "domain_to_ascii lower-cases ASCII domains without verifying xn-- labels" {
+  // URL Standard / WPT url/toascii.json and Node 26 agree: an ASCII domain
+  // is only lower-cased, so these unverifiable labels are kept.
+  assert_eq(@Http.domain_to_ascii("xn--"), Some("xn--"))
+  assert_eq(@Http.domain_to_ascii("xn--a.com"), Some("xn--a.com"))
+  assert_eq(@Http.domain_to_ascii("XN--A-.com"), Some("xn--a-.com"))
   assert_eq(@Http.domain_to_ascii("xn--bcher-kva.de"), Some("xn--bcher-kva.de"))
-  // decodes to an upper-case letter: not in mapped form
-  assert_eq(
-    @Http.domain_to_ascii("xn--" + @Http.punycode_encode("Ü").unwrap()),
-    None,
-  )
-  // decodes to an ASCII-only label
-  assert_eq(@Http.domain_to_ascii("xn--abc-.com"), None)
-  // plain ASCII is only lower-cased
   assert_eq(@Http.domain_to_ascii("WWW.Example.COM"), Some("www.example.com"))
   assert_eq(@Http.domain_to_ascii("1.2.3.4"), Some("1.2.3.4"))
+  // forbidden domain code points fail, as in Node's domainToASCII
+  assert_eq(@Http.domain_to_ascii("a b.com"), None)
+  assert_eq(@Http.domain_to_ascii("a%b.com"), None)
+  assert_eq(@Http.domain_to_ascii("a\u{1}b.com"), None)
+  assert_eq(@Http.domain_to_ascii("a_b.com"), Some("a_b.com"))
+}
+
+///|
+test "domain_to_ascii verifies xn-- labels once the domain is non-ASCII" {
+  assert_eq(@Http.domain_to_ascii("xn--a.ß"), None)
+  assert_eq(@Http.domain_to_ascii("xn--a.xn--zca"), Some("xn--a.xn--zca"))
+  assert_eq(@Http.domain_to_ascii("xn--zca.ß"), Some("xn--zca.xn--zca"))
+  // decodes to an upper-case letter: not in mapped form
+  assert_eq(
+    @Http.domain_to_ascii("xn--" + @Http.punycode_encode("Ü").unwrap() + ".ü"),
+    None,
+  )
+  // decodes to an ASCII-only label; contains a non-ASCII code point
+  assert_eq(@Http.domain_to_ascii("xn--abc-.ü"), None)
+  assert_eq(@Http.domain_to_ascii("xn--tešla"), None)
+}
+
+///|
+test "domain_to_ascii normalises to NFC after the UTS #46 mapping" {
+  // decomposed input composes before Punycode (Node 26 outputs)
+  assert_eq(@Http.domain_to_ascii("bu\u{308}cher.de"), Some("xn--bcher-kva.de"))
+  assert_eq(@Http.domain_to_ascii("BU\u{308}CHER.DE"), Some("xn--bcher-kva.de"))
+  assert_eq(@Http.domain_to_ascii("a\u{300}.com"), Some("xn--0ca.com"))
+  // canonical reordering of combining marks, then composition
+  assert_eq(
+    @Http.domain_to_ascii("a\u{323}\u{302}.com"),
+    @Http.domain_to_ascii("\u{1EAD}.com"),
+  )
+  assert_eq(@Http.domain_to_ascii("\u{1EAD}.com"), Some("xn--zkg.com"))
+  // conjoining Hangul jamo compose to a syllable
+  assert_eq(
+    @Http.domain_to_ascii("\u{1112}\u{1161}\u{11AB}.kr"),
+    Some("xn--6q8b.kr"),
+  )
+  // compatibility characters map through the full table
+  assert_eq(@Http.domain_to_ascii("\u{2474}.com"), Some("(1).com"))
+  assert_eq(@Http.domain_to_ascii("\u{3392}.com"), Some("mhz.com"))
+  assert_eq(@Http.domain_to_ascii("\u{1D400}\u{1D401}.com"), Some("ab.com"))
+  assert_eq(@Http.domain_to_ascii("\u{FB2A}.il"), Some("xn--pdb3f.il"))
+}
+
+///|
+test "domain_to_ascii applies CONTEXTJ and the Bidi Rule" {
+  // ZWNJ between joining letters (RFC 5892 A.1), after a virama, or neither
+  assert_eq(
+    @Http.domain_to_ascii("\u{628}\u{200C}\u{628}"),
+    Some("xn--ngba799q"),
+  )
+  assert_eq(
+    @Http.domain_to_ascii("\u{915}\u{94D}\u{200C}"),
+    Some("xn--11b6iv14e"),
+  )
+  assert_eq(@Http.domain_to_ascii("a\u{200C}b"), None)
+  // a label mixing LTR and RTL fails; an LTR label next to an RTL one only
+  // fails with check_bidi (UTS #46 whole-domain rule)
+  assert_eq(@Http.domain_to_ascii("a\u{5D0}"), None)
+  assert_eq(@Http.domain_to_ascii("0a.\u{5D0}"), Some("0a.xn--4db"))
+  assert_eq(@Http.domain_to_ascii("0a.\u{5D0}", check_bidi=true), None)
+  assert_eq(
+    @Http.domain_to_ascii("a.\u{5D0}", check_bidi=true),
+    Some("a.xn--4db"),
+  )
+  assert_eq(
+    @Http.domain_to_ascii("\u{5D0}1", check_bidi=true),
+    Some("xn--1-zhc"),
+  )
+  assert_eq(@Http.domain_to_ascii("\u{5D0}\u{661}1"), None)
 }
 
 ///|

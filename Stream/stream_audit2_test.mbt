@@ -184,7 +184,7 @@ async test "Channel.from_iterable chunks lazily and to_pull_scoped drives it" {
       x
     })
   let ch : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_iterable(
-    it,
+    () => it,
     chunk_size=2,
   )
   let chunks : Array[Array[Int32]] = []
@@ -211,8 +211,9 @@ async test "Channel.from_iterable chunks lazily and to_pull_scoped drives it" {
   })
   assert_true(done)
   assert_eq(chunks, [[1, 2], [3, 4], [5]])
-  let empty : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_iterable(
-    [].iter(),
+  let empty : @Stream.Channel[Int32, Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_iterable(() => {
+      [].iter()
+    },
   )
   assert_eq(empty.run_collect(), Success(([], ())))
 }

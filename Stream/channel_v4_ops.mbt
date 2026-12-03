@@ -306,6 +306,8 @@ pub fn[OutElem, InElem, OutErr, InErr, OutDone, InDone] Channel::forever(
 
 ///|
 /// Retry this `Channel` on typed failures `OutErr` according to `schedule`.
+/// Defects and pure interruptions never retry; a typed failure next to an
+/// interruption does (Effect's `findRecoverableError`).
 pub fn[OutElem, InElem, OutErr, InErr, OutDone, Out, InDone] Channel::retry(
   self : Channel[OutElem, InElem, OutErr, InErr, OutDone, InDone],
   schedule : @Schedule.StepSchedule[Out, OutErr],
@@ -369,7 +371,10 @@ pub fn[OutElem, InElem, OutErr, InErr, OutDone, Out, InDone] Channel::retry(
               }
               Halt(cause) => {
                 close_cur(cause_to_exit_status(cause))
-                if cause.has_interrupt() || cause.has_dies() {
+                // Effect's findRecoverableError: a defect is never retried; a
+                // typed failure is retried even next to an interruption,
+                // unless this fiber itself is being cancelled
+                if cause.has_dies() || @async.is_being_cancelled() {
                   return Halt(cause)
                 }
                 match cause.find_fail() {

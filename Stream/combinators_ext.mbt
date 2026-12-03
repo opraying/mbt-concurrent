@@ -1622,7 +1622,8 @@ pub fn[A, E, DVal, DErr] Stream::halt_when(
 
 ///|
 /// Retry this stream from the beginning on typed domain failures (`E`) according
-/// to `schedule` and `clock`. Defects and interruptions never retry.
+/// to `schedule` and `clock`. Defects and pure interruptions never retry; a typed
+/// failure next to an interruption does (Effect's `findRecoverableError`).
 pub fn[A, E, Out] Stream::retry(
   self : Stream[A, E],
   schedule : @Schedule.StepSchedule[Out, E],
@@ -1685,7 +1686,10 @@ pub fn[A, E, Out] Stream::retry(
               }
               None => ()
             }
-            if cause.has_interrupt() || !cause.all_defects().is_empty() {
+            // Effect's findRecoverableError: a defect is never retried; a
+            // typed failure is retried even next to an interruption, unless
+            // this fiber itself is being cancelled
+            if cause.has_dies() || @async.is_being_cancelled() {
               done.val = true
               return Halt(cause)
             }

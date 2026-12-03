@@ -501,3 +501,39 @@ async test "Http/pool live: 10k requests over 8 workers keep the connection coun
     assert_eq(stats.in_use, 0)
   })
 }
+
+///|
+async test "Http/pool live: the background evictor closes an idle connection without further requests" {
+  let clock = @Concurrent.TestClock::new(start_ms=0L)
+  @async.with_task_group(tg => {
+    let srv = pool_server(tg, pool_reply_ok)
+    let scope = @Async.AsyncScope::new()
+    let pool = @Http.HttpClientPool::scoped(
+      scope,
+      options=@Http.HttpClientPoolOptions::new(
+        idle_timeout=@Concurrent.Duration::seconds(4L),
+      ),
+      clock=@Async.AsyncClock::from_test_clock(clock),
+      group=tg,
+    )
+    let client = @Http.HttpClient::live(pool~)
+    assert_eq(pool_text(client.get(srv.url("/"))), "c0r0")
+    // the evictor parks on the clock until the idle deadline
+    while clock.pending_count() == 0 {
+      @async.pause()
+    }
+    ignore(clock.adjust(4000L))
+    // no request, no stats(): the evictor alone closes it and the server sees EOF
+    while srv.client_closed.val < 1 {
+      @async.pause()
+    }
+    assert_eq(srv.open.val, 0)
+    assert_eq(pool_text(client.get(srv.url("/"))), "c1r0")
+    ignore(scope.close_sequential(Succeeded, 1000))
+    assert_true(pool.is_closed())
+    while srv.client_closed.val < 2 {
+      @async.pause()
+    }
+    assert_eq(srv.accepted.val, 2)
+  })
+}

@@ -488,9 +488,12 @@ fn[Path, Query, Headers, Payload, Success, Err] compile_payload_stream_handler(
       Err(err) =>
         return Success(render_decode_error(ctx, config.on_decode_error, err))
     }
-    let payload_stream = endpoint.decode_payload_stream(
+    // set when the body outgrows the server's max_body_size mid-stream
+    let too_large : Ref[Bool] = { val: false, }
+    let payload_stream = endpoint.decode_payload_stream_tracked(
       effective_req,
-      options=config.parse_options,
+      config.parse_options,
+      too_large,
     )
     let ep_req : EndpointRequest[
       Path,
@@ -505,10 +508,17 @@ fn[Path, Query, Headers, Payload, Success, Err] compile_payload_stream_handler(
       request: effective_req,
       context: ctx,
     }
-    match
-      guarded_async("HttpApiBuilder::payload_stream(\{endpoint.name})", () => {
-        handler(ep_req)
-      }) {
+    let outcome = guarded_async(
+      "HttpApiBuilder::payload_stream(\{endpoint.name})",
+      () => handler(ep_req),
+    )
+    // like the buffered path: a body past max_body_size is a 413, whatever
+    // the handler made of the failed payload stream
+    if too_large.val &&
+      !(outcome is Interrupted(_) || outcome is InterruptedWithCleanup(_, _)) {
+      return Success(HttpApiError::payload_too_large().to_response())
+    }
+    match outcome {
       Success(val) =>
         match endpoint.encode_success_response(val) {
           Ok(resp) => Success(resp)

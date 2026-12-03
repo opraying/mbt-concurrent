@@ -1,4 +1,4 @@
-/// - **Overlay**: raii-async — Keep-alive connection pool of HttpClient::live: per-origin idle stacks, per-origin connection limits with FIFO queueing, idle/lifetime eviction and scoped shutdown.
+/// - **Overlay**: raii-async — Keep-alive connection pool of HttpClient::live: per-origin idle stacks, per-origin connection limits with FIFO queueing, idle/lifetime eviction (lazy and in a background evictor fiber) and scoped shutdown.
 
 ///|
 /// Limits of the keep-alive connection pool used by `HttpClient::live`
@@ -141,6 +141,11 @@ priv struct ConnPool[C] {
   mut next_expiry_ms : Int64
   mut opened : Int32
   mut reused : Int32
+  /// Wakes the background evictor (see `run_evictor`) when a release sets an
+  /// earlier deadline than the one it sleeps towards, or on close.
+  wake : @async.Cond
+  /// The deadline the background evictor sleeps towards (`pool_never`: none).
+  mut evictor_target : Int64
 }
 
 ///|
@@ -179,6 +184,8 @@ fn[C] ConnPool::new(
     next_expiry_ms: pool_never,
     opened: 0,
     reused: 0,
+    wake: @async.Cond(),
+    evictor_target: pool_never,
   }
 }
 
@@ -451,6 +458,9 @@ fn[C] ConnPool::release(
     self.next_expiry_ms,
     self.entry_deadline(e),
   )
+  if self.next_expiry_ms < self.evictor_target {
+    self.wake.signal()
+  }
   while h.idle.length() > self.max_idle_per_host {
     let old = h.idle.remove(0)
     self.idle_total -= 1
@@ -514,6 +524,47 @@ fn[C] ConnPool::close(self : ConnPool[C]) -> Unit {
   self.in_use.clear()
   self.hosts.clear()
   self.idle_total = 0
+  self.wake.broadcast()
+}
+
+///|
+/// Background eviction: close idle connections as soon as their idle timeout
+/// or lifetime passes, sleeping on `clock` until the earliest deadline (woken
+/// early when a release sets an earlier one). Returns when the pool closes or
+/// the calling fiber is cancelled.
+async fn[C] ConnPool::run_evictor(
+  self : ConnPool[C],
+  clock : @Async.AsyncClock,
+) -> Unit noraise {
+  defer {
+    self.evictor_target = pool_never
+  }
+  let wait_wake = async fn() -> @Concurrent.Outcome[Unit, Unit] noraise {
+    match
+      (@async.handle_cancellation(() => self.wake.wait()) catch { _ => None }) {
+      Some(_) => Success(())
+      None => Interrupted(UserRequested("HttpClientPool evictor cancelled"))
+    }
+  }
+  while !self.closed && !@async.is_being_cancelled() {
+    let now = (self.now)()
+    self.sweep(now)
+    let next = self.next_expiry_ms
+    self.evictor_target = next
+    let woke = if next == pool_never {
+      wait_wake().is_success()
+    } else {
+      let delay = if next - now < 1L { 1L } else { next - now }
+      @Async.timeout_option(
+        @Concurrent.Duration::millis(delay),
+        () => wait_wake(),
+        clock~,
+      ).is_success()
+    }
+    if !woke {
+      return
+    }
+  }
 }
 
 ///|
@@ -539,46 +590,94 @@ fn[C] ConnPool::stats(self : ConnPool[C]) -> HttpClientPoolStats {
 /// (scheme, host, port, proxy and TLS options), reused LIFO, and closed by
 /// `close` or, for `HttpClientPool::scoped`, when the scope closes.
 ///
+/// Idle connections past their idle timeout or lifetime are closed on the
+/// next pool operation; given a `group`, a background evictor fiber also
+/// closes them as soon as their deadline passes, so an unused pool does not
+/// hold sockets open. https connections are pooled like http ones (TLS runs
+/// over the pooled tunnel).
+///
 /// Native and wasm only: on js the platform `fetch` pools connections
-/// itself and `HttpClient::live` ignores the pool.
+/// itself (no socket access without FFI) and `HttpClient::live` ignores the
+/// pool.
 pub struct HttpClientPool {
   priv pool : ConnPool[LiveConn]
   priv options : HttpClientPoolOptions
+  priv mut evictor : @Async.Fiber[Unit, Unit]?
 }
 
 ///|
 /// A new pool with `options` (default `HttpClientPoolOptions::new()`).
-/// `clock` drives idle and lifetime expiry (default the live clock). The
+/// `clock` drives idle and lifetime expiry (default the live clock). With
+/// `group`, a background evictor daemon fiber in `group` closes expired
+/// idle connections (it ends with `close` or when `group` exits). The
 /// caller owns the pool and must `close` it; prefer
 /// `HttpClientPool::scoped` or `HttpClient::layer_live`.
 pub fn HttpClientPool::new(
   options? : HttpClientPoolOptions,
   clock? : @Async.AsyncClock,
+  group? : @async.TaskGroup,
 ) -> HttpClientPool {
   let options = options.unwrap_or(HttpClientPoolOptions::new())
   let clock = clock.unwrap_or(@Async.AsyncClock::live())
-  {
+  let pool : HttpClientPool = {
     pool: ConnPool::new(options, () => clock.now_ms(), c => c.close()),
     options,
+    evictor: None,
   }
+  if group is Some(g) {
+    pool.start_evictor(g, clock)
+  }
+  pool
+}
+
+///|
+fn HttpClientPool::start_evictor(
+  self : HttpClientPool,
+  group : @async.TaskGroup,
+  clock : @Async.AsyncClock,
+) -> Unit {
+  let pool = self.pool
+  self.evictor = Some(
+    @Async.Fiber::fork_daemon(group, () => {
+      pool.run_evictor(clock)
+      ExitSuccess(())
+    }),
+  )
 }
 
 ///|
 /// A pool closed when `scope` closes (Effect: the scoped undici dispatcher
 /// of `NodeHttpClient.layerUndici`). If `scope` is already closed the pool
-/// is returned closed.
+/// is returned closed. With `group`, the background evictor (see
+/// `HttpClientPool::new`) is bound to `scope` too: closing the scope stops
+/// it and waits for it before closing every connection.
 pub fn HttpClientPool::scoped(
   scope : @Async.AsyncScope,
   options? : HttpClientPoolOptions,
   clock? : @Async.AsyncClock,
+  group? : @async.TaskGroup,
 ) -> HttpClientPool {
-  let pool = HttpClientPool::new(options?, clock?)
+  let clock = clock.unwrap_or(@Async.AsyncClock::live())
+  let pool = HttpClientPool::new(options?, clock~)
   let registered = scope.add_finalizer("HttpClientPool", _status => {
     pool.close()
     Ok(())
   })
   if registered is Err(_) {
     pool.close()
+    return pool
+  }
+  if group is Some(g) {
+    pool.start_evictor(g, clock)
+    // finalizers run LIFO: the evictor stops before the pool closes
+    ignore(
+      scope.add_finalizer("HttpClientPool.evictor", _status => {
+        if pool.evictor is Some(fiber) {
+          ignore(fiber.interrupt())
+        }
+        Ok(())
+      }),
+    )
   }
   pool
 }
@@ -589,6 +688,10 @@ pub fn HttpClientPool::scoped(
 /// `TransportError`. Idempotent.
 pub fn HttpClientPool::close(self : HttpClientPool) -> Unit {
   self.pool.close()
+  if self.evictor is Some(fiber) {
+    // the evictor wakes and returns on its own; this only hurries it
+    fiber.interrupt_fork()
+  }
 }
 
 ///|

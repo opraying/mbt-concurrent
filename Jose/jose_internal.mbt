@@ -153,6 +153,17 @@ fn no_random() -> @Crypto.SecureRandom {
 }
 
 ///|
+/// The random source for RSA blinding on decryption: the system's, or
+/// `no_random` on a target without entropy (the blinding factor also mixes in
+/// the private key and the input, so it stays secret either way).
+fn blinding_random() -> @Crypto.SecureRandom {
+  match @Crypto.SecureRandom::system() {
+    Success(r) => r
+    _ => no_random()
+  }
+}
+
+///|
 /// Checks unpadded base64url, including the unused bits in the final character.
 fn is_canonical_segment(segment : StringView) -> Bool {
   for c in segment {
