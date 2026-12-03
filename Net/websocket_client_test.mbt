@@ -663,6 +663,7 @@ async test "WebSocket client: handshake timeout and negative limits" {
   )
   assert_true(neg is Failure(OpenError(_)))
 }
+
 ///|
 async test "WebSocket client: keepalive with a group answers late pongs and drops a silent server (TestClock)" {
   let tc = @Concurrent.TestClock::new(start_ms=0L)

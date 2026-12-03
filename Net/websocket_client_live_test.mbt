@@ -504,7 +504,7 @@ async test "WebSocket live interop: wss:// through a Node TLS server" {
       )
       assert_true(strict is Failure(UpgradeError(_) | OpenError(_)))
       // wss:// through an HTTP CONNECT proxy: TLS runs inside the tunnel
-      let seen : Ref[String] = { val: "" }
+      let seen : Ref[String] = { val: "", }
       wsl_server(sock => wsl_proxy(sock, seen), async fn(proxy_port) {
         let tunneled = wsc_ok(
           @Net.WebSocketConn::connect(
