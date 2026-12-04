@@ -1,0 +1,41 @@
+// Effect-v4-aligned host-engine SQLite driver for the Sql package. This package
+// is the documented FFI exception in an otherwise zero-raw-FFI SDK: native
+// vendors the SQLite 3.49.1 amalgamation, wasm uses moonrun `moonbitlang/sqlite`
+// host imports, and js uses Node.js `node:sqlite` (Node 22.5+).
+
+#cfg(any(target="native", target="wasm"))
+import {
+  "moonbitlang/core/encoding/utf8",
+}
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Sql",
+}
+
+import {
+  "moonbitlang/core/async",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+  "native-stub": [ "vendor/stub.c", "vendor/sqlite3.c" ],
+  link: {
+    "native": {
+      "stub-cc-flags": "-O2 -DNDEBUG -DSQLITE_THREADSAFE=1 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_DEPRECATED -DSQLITE_ENABLE_MATH_FUNCTIONS",
+    },
+  },
+  targets: {
+    "engine_native.mbt": [ "native" ],
+    "engine_wasm.mbt": [ "wasm" ],
+    "engine_js.mbt": [ "js" ],
+    "engine_paths.mbt": [ "native", "wasm" ],
+    "file_test.mbt": [ "native", "js" ],
+  },
+)

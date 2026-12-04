@@ -318,6 +318,7 @@ pub fn SqlClient::driver(Self) -> String
 pub fn SqlClient::in_transaction(Self) -> Bool
 pub fn[E] SqlClient::layer(Self) -> @Layer.Layer[E]
 pub fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, is_transaction? : (SqlConnection) -> Bool, prepare_transaction_controls? : Bool) -> Self
+pub fn SqlClient::make_sqlite_acquirers(connection~ : SqlConnection, is_transaction? : (SqlConnection) -> Bool) -> SqliteAcquirers
 pub fn[A] SqlClient::on_dialect(Self, sqlite~ : () -> A, pg~ : () -> A, mysql~ : () -> A, mssql~ : () -> A, clickhouse~ : () -> A) -> A
 pub fn[A] SqlClient::on_dialect_or_else(Self, or_else~ : () -> A, sqlite? : () -> A, pg? : () -> A, mysql? : () -> A, mssql? : () -> A, clickhouse? : () -> A) -> A
 pub async fn SqlClient::reserve(Self, @Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise
@@ -422,6 +423,13 @@ pub fn SqlValue::to_string(Self) -> String
 pub impl Show for SqlValue
 pub impl SqlArg for SqlValue
 pub impl ToSqlValue for SqlValue
+
+pub(all) struct SqliteAcquirers {
+  acquirer : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise
+  transaction_acquirer : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise
+  on_commit_failure : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise
+  is_transaction : ((SqlConnection) -> Bool)?
+}
 
 pub struct Statement {
   // private fields

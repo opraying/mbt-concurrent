@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Verify repository tree invariants for pure-MoonBit mbt-concurrent:
 #   (a) Every @Pkg. reference in non-test *.mbt has a matching moon.pkg import.
-#   (b) Zero raw `extern` declarations in zero-FFI native+wasm+js packages.
+#   (b) Zero raw `extern` declarations in zero-FFI native+wasm+js packages
+#       (SqlSqlite is the documented host-engine FFI exception).
 #   (c) Strict `moonbitlang/core/async` isolation: Concurrent/, Data/, Config/, Stm/, Schema/, Protobuf/, Crypto/ MUST NOT import it.
 #   (d) Zero stray .ts/.js/.mts/.cjs sources tracked/unignored in the repo.
 #   (e) moon.mod depends on nothing but moonbitlang/x (the only allowed external module).
@@ -47,6 +48,8 @@ pkg_files = sorted(
 )
 
 pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema", "Protobuf", "Crypto"}
+# SqlSqlite is the only package allowed to use host-engine FFI (extern "c" / "js" / wasm imports).
+ffi_allowed_pkgs = {"SqlSqlite"}
 mbt_count = 0
 for pkg_file in pkg_files:
     pkg_dir = os.path.dirname(pkg_file)
@@ -66,7 +69,7 @@ for pkg_file in pkg_files:
         src = open(mbt, encoding="utf-8").read()
         for raw_line in src.splitlines():
             line = raw_line.split("//", 1)[0]
-            if is_pure_multi and re.search(r'\bextern\s+"', line):
+            if is_pure_multi and pkg_dir not in ffi_allowed_pkgs and re.search(r'\bextern\s+"', line):
                 errors.append(f"{mbt}: raw extern declaration forbidden in pure native+wasm+js package")
             for m in re.finditer(r'(?<![A-Za-z0-9_])@([A-Za-z_][A-Za-z0-9_]*)\.', line):
                 alias = m.group(1)

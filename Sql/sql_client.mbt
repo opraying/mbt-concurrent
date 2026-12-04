@@ -703,3 +703,139 @@ pub fn Statement::stream(self : Statement) -> @Stream.Stream[Row, SqlError] {
     None => stream
   }
 }
+
+///|
+/// The shared-connection acquirers a SQLite driver uses (Effect
+/// `SqlClient.makeSqliteAcquirers`).
+///
+/// SQLite is one connection with serialized access: both ordinary statements and
+/// transactions take the same permit, and `on_commit_failure` rolls back after a
+/// failed `COMMIT`. If that rollback fails, the connection is poisoned until a later
+/// acquire can roll it back; if that also fails, acquires keep failing with a
+/// `ConnectionError`. When `is_transaction` is absent, a `ROLLBACK` that reports
+/// "no transaction is active" is treated as success.
+pub(all) struct SqliteAcquirers {
+  acquirer : SqlAcquirer
+  transaction_acquirer : SqlAcquirer
+  on_commit_failure : async (SqlConnection) -> @Concurrent.Outcome[
+    Unit,
+    SqlError,
+  ] noraise
+  is_transaction : ((SqlConnection) -> Bool)?
+}
+
+///|
+fn is_no_transaction_error(error : SqlError) -> Bool {
+  fn from_text(s : String) -> Bool {
+    s.to_lower().contains("no transaction is active")
+  }
+
+  let info = error.reason().info()
+  let from_info = match (info.message, info.cause) {
+    (Some(m), _) => from_text(m)
+    (None, Some(c)) => from_text(c)
+    (None, None) => false
+  }
+  from_text(error.message()) || from_info
+}
+
+///|
+async fn sqlite_rollback(
+  conn : SqlConnection,
+  is_transaction : ((SqlConnection) -> Bool)?,
+) -> @Concurrent.Outcome[Unit, SqlError] noraise {
+  match is_transaction {
+    Some(check) =>
+      if check(conn) {
+        conn.execute_unprepared("ROLLBACK", []).map(_ => ())
+      } else {
+        Success(())
+      }
+    None =>
+      match conn.execute_unprepared("ROLLBACK", []) {
+        Success(_) => Success(())
+        Failure(e) | FailureWithCleanup(e, _) =>
+          if is_no_transaction_error(e) {
+            Success(())
+          } else {
+            Failure(e)
+          }
+        other => relay(other)
+      }
+  }
+}
+
+///|
+/// Builds shared-connection acquirers for a SQLite driver (Effect
+/// `SqlClient.makeSqliteAcquirers`).
+///
+/// `connection` is the single session every statement and transaction leases.
+/// Access is serialized with an internal semaphore of one permit. Pass
+/// `is_transaction` when the driver can report whether a transaction is open.
+pub fn SqlClient::make_sqlite_acquirers(
+  connection~ : SqlConnection,
+  is_transaction? : (SqlConnection) -> Bool,
+) -> SqliteAcquirers {
+  let semaphore = @Async.MultiSemaphore::new(1)
+  let poisoned : Ref[SqlError?] = { val: None, }
+  let lease : SqlAcquirer = async fn(scope) noraise {
+    if @async.is_being_cancelled() {
+      return Interrupted(UserRequested("SQLite acquire cancelled"))
+    }
+    match semaphore.take_scoped(scope, 1) {
+      Ok(_) => ()
+      Err(msg) =>
+        if msg.contains("cancelled") {
+          return Interrupted(UserRequested(msg))
+        } else {
+          return Failure(SqlError::connection(msg, operation="acquire"))
+        }
+    }
+    match poisoned.val {
+      None => Success(connection)
+      Some(prev) =>
+        match sqlite_rollback(connection, is_transaction) {
+          Success(_) => {
+            poisoned.val = None
+            Success(connection)
+          }
+          Failure(e) | FailureWithCleanup(e, _) => {
+            let wrapped = SqlError::connection(
+              "SQLite connection cannot be reused after failed COMMIT cleanup",
+              operation="rollback",
+              cause=e.message(),
+            )
+            poisoned.val = Some(wrapped)
+            ignore(prev)
+            Failure(wrapped)
+          }
+          other => relay(other)
+        }
+    }
+  }
+  let on_commit_failure : async (SqlConnection) -> @Concurrent.Outcome[
+    Unit,
+    SqlError,
+  ] noraise = async fn(conn) noraise {
+    match sqlite_rollback(conn, is_transaction) {
+      Success(_) => Success(())
+      Failure(e) | FailureWithCleanup(e, _) => {
+        poisoned.val = Some(
+          SqlError::connection(
+            "SQLite connection cannot be reused after failed COMMIT cleanup",
+            operation="rollback",
+            cause=e.message(),
+          ),
+        )
+        Failure(e)
+      }
+      other => relay(other)
+    }
+  }
+  {
+    acquirer: lease,
+    transaction_acquirer: lease,
+    on_commit_failure,
+    is_transaction,
+  }
+}

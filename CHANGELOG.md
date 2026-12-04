@@ -2,6 +2,17 @@
 
 ## 0.6.0 (unreleased)
 
+### Wave 13 (SQLite): host-engine SqlSqlite driver and SqlClient.makeSqliteAcquirers (Effect 4.2.0)
+
+- **Sql**: `SqlClient::make_sqlite_acquirers` (Effect `SqlClient.makeSqliteAcquirers`) is a pure-MoonBit helper: a semaphore of one connection, poison after a failed `COMMIT` cleanup, and an inactive `ROLLBACK` swallow. Drivers pass the resulting acquirers into `SqlClient::make`.
+- **SqlSqlite** (new package; the only documented raw-FFI exception): Effect-style `SqliteClient` (`make` / `make_memory` / `scoped` / `layer` / `layer_config`) over a single serialized host-engine connection. Writable clients use `BEGIN IMMEDIATE` and enable WAL unless `disable_wal` is set; `busy_timeout` defaults to 5 seconds. `readonly` is spelled `read_only` (MoonBit reserved word).
+  - **native**: vendored official SQLite 3.49.1 amalgamation (`SqlSqlite/vendor/`, public domain).
+  - **wasm**: moonrun `moonbitlang/sqlite` host imports. The host has no `get_autocommit` / `last_insert_rowid`; transactions are tracked from SQL tags, and `last_insert_rowid` is `0`. Optional connect pragmas (`busy_timeout`, `journal_mode=WAL`) are skipped when the host returns `SQLITE_AUTH`.
+  - **js**: Node.js 22.5+ `node:sqlite` via `process.getBuiltinModule`.
+- Tests: in-memory CREATE / INSERT / SELECT / bind / transaction / savepoint / unique-constraint / layer tests on native, wasm, and js; file-backed persist and `VACUUM INTO` backup tests on native and js.
+- Matrix: `sql/SqlClient.makeSqliteAcquirers` is mapped to `@Sql.SqlClient::make_sqlite_acquirers` (no longer n/a).
+- Audit: `docs/AUDIT_WAVE13.md` (SQLite slice only).
+
 ### Wave 10 (partial): State cache concurrency and Http Url/Etag oracle holes (Effect 4.2.0)
 
 - **State** (breaking): `Cache::refresh` matches Effect 4.2.0:

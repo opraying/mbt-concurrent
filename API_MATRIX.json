@@ -31593,8 +31593,9 @@
    },
    {
     "effect": "makeSqliteAcquirers",
-    "status": "n/a",
-    "reason": "SQLite-specific shared-connection acquirer helper; this SDK ships no SQLite driver (drivers pass acquirer~ / transaction_acquirer~ to SqlClient::make)"
+    "status": "alias",
+    "ours": "@Sql.SqlClient::make_sqlite_acquirers",
+    "sig": "fn SqlClient::make_sqlite_acquirers(connection~ : SqlConnection, is_transaction? : (SqlConnection) -> Bool) -> SqliteAcquirers"
    },
    {
     "effect": "activeTransactionConnection",
@@ -31629,8 +31630,8 @@
   ],
   "count": {
    "same": 1,
-   "n/a": 2,
-   "alias": 1
+   "alias": 2,
+   "n/a": 1
   }
  },
  {
@@ -32028,6 +32029,7 @@
    "@Sql.SqlClient::in_transaction",
    "@Sql.SqlClient::layer",
    "@Sql.SqlClient::make",
+   "@Sql.SqlClient::make_sqlite_acquirers",
    "@Sql.SqlClient::on_dialect",
    "@Sql.SqlClient::on_dialect_or_else",
    "@Sql.SqlClient::reserve",

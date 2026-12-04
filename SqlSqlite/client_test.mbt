@@ -1,0 +1,241 @@
+///|
+fn[A, E : Show] ok(o : @Concurrent.Outcome[A, E]) -> A raise {
+  match o {
+    Success(a) => a
+    Failure(e) => fail("expected success, got failure: \{e}")
+    _ => fail("expected success, got a non-success outcome")
+  }
+}
+
+///|
+fn open_memory() -> @SqlSqlite.SqliteClient raise {
+  @SqlSqlite.SqliteClient::make_memory()
+}
+
+///|
+async test "memory: CREATE, INSERT, SELECT, and parameter binding" {
+  let client = open_memory()
+  let sql = client.sql()
+  assert_eq(sql.driver(), "sqlite")
+  assert_eq(sql.dialect().name(), "sqlite")
+  let _ = ok(
+    sql
+    .unsafe_(
+      "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, qty INTEGER, ok INTEGER, note TEXT, blob BLOB, real REAL)",
+    )
+    .raw(),
+  )
+  let _ = ok(
+    sql
+    .unsafe_(
+      "INSERT INTO items (id, name, qty, ok, note, blob, real) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      params=[
+        Int(1L),
+        Text("alpha"),
+        Int(3L),
+        Int(1L),
+        Null,
+        Bytes(Bytes::from_array([b'\x01', b'\x02'])),
+        Double(1.5),
+      ],
+    )
+    .raw(),
+  )
+  let rows = ok(
+    sql
+    .unsafe_(
+      "SELECT id, name, qty, ok, note, blob, real FROM items WHERE name = ?",
+      params=[Text("alpha")],
+    )
+    .execute(),
+  )
+  assert_eq(rows.length(), 1)
+  assert_eq(rows[0].get("id"), Some(Int(1L)))
+  assert_eq(rows[0].get("name"), Some(Text("alpha")))
+  assert_eq(rows[0].get("qty"), Some(Int(3L)))
+  assert_eq(rows[0].get("ok"), Some(Int(1L)))
+  assert_eq(rows[0].get("note"), Some(Null))
+  assert_eq(
+    rows[0].get("blob"),
+    Some(Bytes(Bytes::from_array([b'\x01', b'\x02']))),
+  )
+  assert_eq(rows[0].get("real"), Some(Double(1.5)))
+  client.close()
+}
+
+///|
+async test "memory: with_transaction commits and rolls back" {
+  let client = open_memory()
+  let sql = client.sql()
+  let _ = ok(
+    sql
+    .unsafe_("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+    .raw(),
+  )
+  let _ = ok(
+    sql.with_transaction(tx => {
+      tx
+      .unsafe_("INSERT INTO items (id, name) VALUES (?, ?)", params=[
+        Int(1L),
+        Text("alpha"),
+      ])
+      .raw()
+      .map(_ => 0)
+    }),
+  )
+  let rolled : @Concurrent.Outcome[Unit, @Sql.SqlError] = sql.with_transaction(tx => {
+    let _ = ok(
+      tx
+      .unsafe_("INSERT INTO items (id, name) VALUES (?, ?)", params=[
+        Int(2L),
+        Text("beta"),
+      ])
+      .raw(),
+    )
+    Failure(@Sql.SqlError::unknown("abort tx", operation="test"))
+  })
+  match rolled {
+    Failure(e) => assert_eq(e.message(), "abort tx")
+    _ => fail("expected rollback failure")
+  }
+  let rows = ok(sql.unsafe_("SELECT id, name FROM items ORDER BY id").execute())
+  assert_eq(rows.length(), 1)
+  assert_eq(rows[0].get("name"), Some(Text("alpha")))
+  assert_false(sql.in_transaction())
+  client.close()
+}
+
+///|
+async test "memory: nested savepoint rolls back only the inner work" {
+  let client = open_memory()
+  let sql = client.sql()
+  let _ = ok(
+    sql
+    .unsafe_("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+    .raw(),
+  )
+  let _ = ok(
+    sql.with_transaction(tx => {
+      let _ = ok(
+        tx
+        .unsafe_("INSERT INTO items (id, name) VALUES (?, ?)", params=[
+          Int(1L),
+          Text("keep"),
+        ])
+        .raw(),
+      )
+      let inner : @Concurrent.Outcome[Unit, @Sql.SqlError] = tx.with_transaction(sp => {
+          let _ = ok(
+            sp
+            .unsafe_("INSERT INTO items (id, name) VALUES (?, ?)", params=[
+              Int(2L),
+              Text("drop"),
+            ])
+            .raw(),
+          )
+          Failure(@Sql.SqlError::unknown("inner abort", operation="test"))
+        },
+      )
+      match inner {
+        Failure(_) => Success(0)
+        _ =>
+          Failure(
+            @Sql.SqlError::unknown("expected inner failure", operation="test"),
+          )
+      }
+    }),
+  )
+  let rows = ok(sql.unsafe_("SELECT name FROM items ORDER BY id").execute())
+  assert_eq(rows.length(), 1)
+  assert_eq(rows[0].get("name"), Some(Text("keep")))
+  client.close()
+}
+
+///|
+async test "memory: unique constraint is classified" {
+  let client = open_memory()
+  let sql = client.sql()
+  let _ = ok(
+    sql
+    .unsafe_("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT UNIQUE)")
+    .raw(),
+  )
+  let _ = ok(sql.unsafe_("INSERT INTO items (id, name) VALUES (1, 'a')").raw())
+  match sql.unsafe_("INSERT INTO items (id, name) VALUES (2, 'a')").raw() {
+    Failure(e) => assert_eq(e.reason().tag(), "UniqueViolation")
+    _ => fail("expected unique violation")
+  }
+  client.close()
+}
+
+///|
+async test "memory: layer_memory provides SqliteClient and SqlClient" {
+  let layer = @SqlSqlite.SqliteClient::layer_memory()
+  let scope = @Async.AsyncScope::new()
+  let ctx = match layer.build_scoped(scope) {
+    ExitSuccess(ctx) => ctx
+    ExitFailure(cause) => fail("layer: \{cause}")
+  }
+  guard ctx.get(@Sql.SqlClient::tag()) is Some(sql) &&
+    ctx.get(@SqlSqlite.SqliteClient::tag()) is Some(client) else {
+    fail("missing services")
+  }
+  assert_eq(client.config().filename, ":memory:")
+  let _ = ok(sql.unsafe_("CREATE TABLE t (id INTEGER PRIMARY KEY)").raw())
+  let _ = ok(sql.unsafe_("INSERT INTO t (id) VALUES (7)").raw())
+  let values = ok(sql.unsafe_("SELECT id FROM t").values())
+  assert_eq(values, [[Int(7L)]])
+  ignore(scope.close_sequential(Succeeded, 2000))
+  match sql.unsafe_("SELECT 1").execute() {
+    Failure(_) => ()
+    _ => fail("expected failure after close")
+  }
+}
+
+///|
+async test "memory: layer_config loads the filename and opens the client" {
+  let layer = @SqlSqlite.SqliteClient::layer_config(
+    @SqlSqlite.SqliteConfig::config(
+      filename=@Config.Config::string("SQLITE_FILENAME"),
+    ),
+    config_provider=@Config.ConfigProvider::from_map({
+      "SQLITE_FILENAME": ":memory:",
+    }),
+  )
+  let scope = @Async.AsyncScope::new()
+  let ctx = match layer.build_scoped(scope) {
+    ExitSuccess(ctx) => ctx
+    ExitFailure(cause) => fail("layer_config: \{cause}")
+  }
+  guard ctx.get(@Sql.SqlClient::tag()) is Some(sql) else {
+    fail("missing SqlClient")
+  }
+  let rows = ok(sql.unsafe_("SELECT 1 AS one").execute())
+  assert_eq(rows[0].get("one"), Some(Int(1L)))
+  ignore(scope.close_sequential(Succeeded, 2000))
+}
+
+///|
+async test "memory: compiled identifier uses the sqlite dialect" {
+  let client = open_memory()
+  let sql = client.sql()
+  let _ = ok(
+    sql.unsafe_("CREATE TABLE users (user_id INTEGER PRIMARY KEY)").raw(),
+  )
+  let _ = ok(sql.unsafe_("INSERT INTO users (user_id) VALUES (7)").raw())
+  let rows = ok(
+    sql.sql(["SELECT * FROM ", ""], [@Sql.identifier("users")]).execute(),
+  )
+  assert_eq(rows[0].get("user_id"), Some(Int(7L)))
+  client.close()
+}
+
+///|
+test "engine_name is one of the supported backends" {
+  let name = @SqlSqlite.engine_name()
+  assert_true(
+    name == "native" || name == "wasm" || name == "js",
+    msg="unexpected engine " + name,
+  )
+  assert_true(@SqlSqlite.engine_version_string().length() > 0)
+}

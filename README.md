@@ -1,6 +1,6 @@
 # opraying/concurrent
 
-Structured concurrency for MoonBit, on `native`, `wasm`, and `js`, with no FFI and one external dependency (`moonbitlang/x`, for cryptographic primitives). It covers fibers, STM, streams, schema, scheduling, state, persistence, encoding, protobuf, cryptography, JOSE/JWT, HTTP and WebSocket servers and clients, RPC, MCP, GraphQL, SQL with a PostgreSQL driver, Effect DevTools, CLI, and observability.
+Structured concurrency for MoonBit, on `native`, `wasm`, and `js`, with no FFI except the documented `SqlSqlite` host-engine driver, and one external dependency (`moonbitlang/x`, for cryptographic primitives). It covers fibers, STM, streams, schema, scheduling, state, persistence, encoding, protobuf, cryptography, JOSE/JWT, HTTP and WebSocket servers and clients, RPC, MCP, GraphQL, SQL with PostgreSQL and SQLite drivers, Effect DevTools, CLI, and observability.
 
 `opraying/effect` is the JavaScript binding of the TypeScript Effect library. This module is the pure-MoonBit runtime for native and Wasm. The same source also compiles to `js`.
 

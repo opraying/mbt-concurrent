@@ -1,0 +1,65 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/SqlSqlite"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Sql",
+}
+
+// Values
+pub fn engine_name() -> String
+
+pub fn engine_version_string() -> String
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror SqliteLayerError {
+  Config(@Config.ConfigError)
+  Sql(@Sql.SqlError)
+}
+pub fn SqliteLayerError::message(Self) -> String
+pub impl Show for SqliteLayerError
+
+// Types and methods
+pub(all) struct BackupMetadata {
+  total_pages : Int64
+  remaining_pages : Int64
+}
+
+pub struct SqliteClient {
+  // private fields
+}
+pub async fn SqliteClient::backup(Self, String) -> @Concurrent.Outcome[BackupMetadata, @Sql.SqlError] noraise
+pub fn SqliteClient::close(Self) -> Unit raise @Sql.SqlError
+pub fn SqliteClient::config(Self) -> SqliteConfig
+pub fn SqliteClient::in_transaction(Self) -> Bool
+pub fn SqliteClient::layer(SqliteConfig) -> @Layer.Layer[@Sql.SqlError]
+pub fn SqliteClient::layer_config(@Config.Config[SqliteConfig], config_provider? : @Config.ConfigProvider) -> @Layer.Layer[SqliteLayerError]
+pub fn SqliteClient::layer_memory(disable_wal? : Bool, prepare_cache_size? : Int32, busy_timeout? : @Concurrent.Duration, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, span_attributes? : ArrayView[(String, String)]) -> @Layer.Layer[@Sql.SqlError]
+pub fn SqliteClient::make(SqliteConfig) -> Self raise @Sql.SqlError
+pub fn SqliteClient::make_memory(disable_wal? : Bool, prepare_cache_size? : Int32, busy_timeout? : @Concurrent.Duration, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, span_attributes? : ArrayView[(String, String)]) -> Self raise @Sql.SqlError
+pub fn SqliteClient::scoped(@Async.AsyncScope, SqliteConfig) -> @Concurrent.Outcome[Self, @Sql.SqlError]
+pub fn SqliteClient::sql(Self) -> @Sql.SqlClient
+pub fn SqliteClient::tag() -> @Layer.ServiceTag[Self]
+
+pub(all) struct SqliteConfig {
+  filename : String
+  read_only : Bool
+  disable_wal : Bool
+  prepare_cache_size : Int32
+  busy_timeout : @Concurrent.Duration
+  transform_query_names : ((String) -> String)?
+  transform_result_names : ((String) -> String)?
+  span_attributes : Array[(String, String)]
+}
+pub fn SqliteConfig::config(filename? : @Config.Config[String], read_only? : @Config.Config[Bool], disable_wal? : @Config.Config[Bool], prepare_cache_size? : @Config.Config[Int32], busy_timeout? : @Config.Config[@Concurrent.Duration], base? : Self) -> @Config.Config[Self]
+pub fn SqliteConfig::make(String, read_only? : Bool, disable_wal? : Bool, prepare_cache_size? : Int32, busy_timeout? : @Concurrent.Duration, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, span_attributes? : ArrayView[(String, String)]) -> Self
+pub fn SqliteConfig::memory(disable_wal? : Bool, prepare_cache_size? : Int32, busy_timeout? : @Concurrent.Duration, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, span_attributes? : ArrayView[(String, String)]) -> Self
+
+// Type aliases
+
+// Traits
