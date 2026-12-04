@@ -6,8 +6,10 @@
 //
 // Malformed decode cases run with `reportInput: true` and record SchemaError
 // messages (`Expected …, got undefined` / `…, got <value>`). Encode-side
-// failures in codec/cross stay `{raised: true}`. Non-SchemaError throws
-// (e.g. Effect's exit-bad-tag TypeError) also stay `{raised: true}`.
+// codec failures record SchemaError messages without `reportInput` (Effect's
+// encodeUnknownSync default). Parser and cross-decode failures are recorded
+// with `reportInput: true`. Non-SchemaError throws (e.g. mixed-union layout
+// errors) stay `{raised: true}`.
 //
 // Schemas are written in a small JSON DSL that both sides build: a primitive
 // name ("string", "number", "int", "boolean", "null", "undefined", "bigint",
@@ -88,6 +90,7 @@ export const suite = {
       return false
     }
     const toEffect = (spec, v) => {
+      if (spec === undefined || spec === null) return v
       if (v !== null && typeof v === "object" && Array.isArray(v.codeUnits)) return String.fromCharCode(...v.codeUnits)
       if (v !== null && typeof v === "object" && v.negativeZero === true) return -0
       if (typeof spec === "string") {
@@ -159,7 +162,8 @@ export const suite = {
       }
       return v
     }
-    const attempt = (fn) => { try { return fn() } catch { return { raised: true } } }
+    const schemaErrorOut = (e) => e && e.issue !== undefined ? { error: String(e.message) } : { raised: true }
+    const attempt = (fn) => { try { return fn() } catch (e) { return schemaErrorOut(e) } }
 
     const out = []
     const codec = (id, spec, value, tags = []) => {
@@ -176,7 +180,7 @@ export const suite = {
     const cross = (id, encSpec, decSpec, value, fingerprint = false) => {
       const r = attempt(() => {
         const bytes = SB.encodeUnknownSync(build(encSpec), { fingerprint })(toEffect(encSpec, value))
-        return { hex: hex(bytes), decoded: fromEffect(S.decodeUnknownSync(SB.toCodec(build(decSpec), { fingerprint }))(bytes)) }
+        return { hex: hex(bytes), decoded: fromEffect(S.decodeUnknownSync(SB.toCodec(build(decSpec), { fingerprint }), { reportInput: true })(bytes)) }
       })
       out.push({ id: "cross/" + id, op: "cross", tags: [], in: { encSpec, decSpec, value, fingerprint }, out: r })
     }
@@ -512,39 +516,46 @@ export const suite = {
     decode("exit-unknown-reason", ex, "06200101020905")
     decode("literal-mismatch", { literal: "a" }, "032062")
 
+    const runParser = (id, chunks, opts = {}) => {
+      const { fingerprint = false, dictionary, maxFrameSize, spec } = opts
+      const p = SB.parser(build(spec), { fingerprint, reportInput: true, dictionary, maxFrameSize })
+      const steps = []
+      for (const c of chunks) {
+        try { steps.push(p.feedSync(unhex(c)).map(fromEffect)) } catch (e) { steps.push(schemaErrorOut(e)) }
+      }
+      try { p.endSync(); steps.push("end") } catch (e) { steps.push(schemaErrorOut(e)) }
+      const prefix = dictionary ? (fingerprint ? "dict-fp/" : "dict/") : (fingerprint ? "parser-fp/" : "parser/")
+      out.push({
+        id: prefix + id, op: "parser", tags: [],
+        in: {
+          spec, fingerprint, chunks,
+          ...(maxFrameSize !== undefined ? { maxFrameSize } : {}),
+          ...(dictionary ? { dictionary: true } : {})
+        },
+        out: steps
+      })
+    }
+
     // ---- streaming parser ---------------------------------------------------------
     const pspec = { struct: [["n", "int"], ["s", "string"]] }
     const frames = [{ n: 1, s: "a" }, { n: 2, s: "b".repeat(200) }, { n: 3, s: "" }]
     for (const fingerprint of [false, true]) {
       const all = SB.encodeManyUnknownSync(build(pspec), { fingerprint })(frames)
       const allHex = hex(all)
-      const runParser = (id, chunks, opts = {}) => {
-        const p = SB.parser(build(pspec), { fingerprint, ...opts })
-        const steps = []
-        for (const c of chunks) {
-          try { steps.push(p.feedSync(unhex(c)).map(fromEffect)) } catch { steps.push({ raised: true }) }
-        }
-        try { p.endSync(); steps.push("end") } catch { steps.push({ raised: true }) }
-        out.push({
-          id: (fingerprint ? "parser-fp/" : "parser/") + id, op: "parser", tags: [],
-          in: { spec: pspec, fingerprint, chunks, ...(opts.maxFrameSize !== undefined ? { maxFrameSize: opts.maxFrameSize } : {}) },
-          out: steps
-        })
-      }
       out.push({ id: (fingerprint ? "fp/" : "default/") + "encodeMany", op: "encodeMany", tags: [], in: { spec: pspec, values: frames, fingerprint }, out: allHex })
       out.push({ id: (fingerprint ? "fp/" : "default/") + "encodeMany-empty", op: "encodeMany", tags: [], in: { spec: pspec, values: [], fingerprint }, out: hex(SB.encodeManyUnknownSync(build(pspec), { fingerprint })([])) })
-      runParser("whole", [allHex])
-      runParser("bytewise", allHex.match(/../g))
-      for (const cut of [1, 2, 3, 10, 13, 50]) runParser("split-" + cut, [allHex.slice(0, cut * 2), allHex.slice(cut * 2)])
-      runParser("partial-end", [allHex.slice(0, 20)])
-      runParser("max-frame-ok", [allHex], { maxFrameSize: 300 })
-      runParser("max-frame-exceeded", [allHex], { maxFrameSize: 100 })
-      runParser("max-frame-header-only", [allHex.slice(0, 2 * 17)], { maxFrameSize: 100 })
-      runParser("zero-frame", ["00"])
-      runParser("good-then-zero", [allHex.slice(0, 2 * (1 + parseInt(allHex.slice(0, 2), 16))) + "00", "00"])
-      runParser("good-then-bad", [allHex.slice(0, 2 * (1 + parseInt(allHex.slice(0, 2), 16))) + "0120"])
-      runParser("varint-overflow", ["ffffffffffffffffffff01"])
-      runParser("empty-chunks", ["", allHex, ""])
+      runParser("whole", [allHex], { fingerprint, spec: pspec })
+      runParser("bytewise", allHex.match(/../g), { fingerprint, spec: pspec })
+      for (const cut of [1, 2, 3, 10, 13, 50]) runParser("split-" + cut, [allHex.slice(0, cut * 2), allHex.slice(cut * 2)], { fingerprint, spec: pspec })
+      runParser("partial-end", [allHex.slice(0, 20)], { fingerprint, spec: pspec })
+      runParser("max-frame-ok", [allHex], { fingerprint, spec: pspec, maxFrameSize: 300 })
+      runParser("max-frame-exceeded", [allHex], { fingerprint, spec: pspec, maxFrameSize: 100 })
+      runParser("max-frame-header-only", [allHex.slice(0, 2 * 17)], { fingerprint, spec: pspec, maxFrameSize: 100 })
+      runParser("zero-frame", ["00"], { fingerprint, spec: pspec })
+      runParser("good-then-zero", [allHex.slice(0, 2 * (1 + parseInt(allHex.slice(0, 2), 16))) + "00", "00"], { fingerprint, spec: pspec })
+      runParser("good-then-bad", [allHex.slice(0, 2 * (1 + parseInt(allHex.slice(0, 2), 16))) + "0120"], { fingerprint, spec: pspec })
+      runParser("varint-overflow", ["ffffffffffffffffffff01"], { fingerprint, spec: pspec })
+      runParser("empty-chunks", ["", allHex, ""], { fingerprint, spec: pspec })
     }
 
     // ---- connection dictionary ----------------------------------------------------
@@ -560,6 +571,13 @@ export const suite = {
       const p = SB.parser(build(dspec), { fingerprint, dictionary: true })
       const decoded = [...hexes, batch].map((h) => p.feedSync(unhex(h)).map(fromEffect))
       out.push({ id: (fingerprint ? "fp/" : "default/") + "dictionary", op: "dictionary", tags: [], in: { spec: dspec, values: dvalues, fingerprint }, out: { hexes, batch, decoded } })
+      const d0 = hexes[0]
+      runParser("dict-whole", [d0], { fingerprint, spec: dspec, dictionary: true })
+      runParser("dict-truncated", [d0.slice(0, 8)], { fingerprint, spec: dspec, dictionary: true })
+      runParser("dict-zero-frame", ["00"], { fingerprint, spec: dspec, dictionary: true })
+      runParser("dict-varint-overflow", ["ffffffffffffffffffff01"], { fingerprint, spec: dspec, dictionary: true })
+      runParser("dict-good-then-zero", [d0 + "00"], { fingerprint, spec: dspec, dictionary: true })
+      runParser("dict-good-then-bad", [d0 + "0120"], { fingerprint, spec: dspec, dictionary: true })
     }
     return out
   }

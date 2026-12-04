@@ -12279,7 +12279,8 @@
    },
    {
     "effect": "revealBottom",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript-only widening to Bottom; identity at runtime"
    },
    {
     "effect": "annotate",
@@ -12301,19 +12302,23 @@
    },
    {
     "effect": "revealCodec",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript inference helper; identity at runtime"
    },
    {
     "effect": "isSchemaError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "runtime type guard: SchemaError is a distinct static type"
    },
    {
     "effect": "toStandardSchemaV1",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Standard Schema v1 host interop (~standard.validate)"
    },
    {
     "effect": "toStandardJSONSchemaV1",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Standard JSON Schema V1 host interop"
    },
    {
     "effect": "is",
@@ -12377,11 +12382,13 @@
    },
    {
     "effect": "decodeUnknownPromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter"
    },
    {
     "effect": "decodePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter"
    },
    {
     "effect": "decodeUnknownSync",
@@ -12445,11 +12452,13 @@
    },
    {
     "effect": "encodeUnknownPromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter"
    },
    {
     "effect": "encodePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter"
    },
    {
     "effect": "encodeUnknownSync",
@@ -12471,7 +12480,8 @@
    },
    {
     "effect": "isSchema",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "runtime TypeId guard: Schema is a distinct static type"
    },
    {
     "effect": "optionalKey",
@@ -12499,11 +12509,13 @@
    },
    {
     "effect": "mutableKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript readonly property flag (AST.isMutable); JSON Schema, decode and encode are unchanged"
    },
    {
     "effect": "readonlyKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "reverses mutableKey; TypeScript-only mutability, no JSON Schema / decode / encode effect"
    },
    {
     "effect": "toType",
@@ -12549,7 +12561,8 @@
    },
    {
     "effect": "mutable",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript mutable array/tuple modifier; JSON Schema of Array vs mutable(Array) is identical"
    },
    {
     "effect": "suspend",
@@ -12697,7 +12710,8 @@
    },
    {
     "effect": "instanceOf",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript instanceof / constructor prototypes"
    },
    {
     "effect": "link",
@@ -12743,7 +12757,9 @@
    },
    {
     "effect": "isStringSymbol",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Schema.is_string_symbol",
+    "sig": "fn is_string_symbol() -> Check[String]"
    },
    {
     "effect": "isUUID",
@@ -13125,7 +13141,8 @@
    },
    {
     "effect": "makeClassTrusted",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "@internal JS class constructor bypass (~payload token); not a MoonBit class protocol"
    },
    {
     "effect": "overrideToFormatter",
@@ -13153,7 +13170,8 @@
    },
    {
     "effect": "toRepresentation",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "wraps SchemaRepresentation IR, skipped as out of scope for pure-sync Schema v1"
    },
    {
     "effect": "toJsonSchemaDocument",
@@ -13346,8 +13364,8 @@
    "@Schema.Schema::with_transformation"
   ],
   "count": {
-   "same": 146,
-   "n/a": 17,
+   "same": 147,
+   "n/a": 16,
    "alias": 5
   }
  },
@@ -23855,11 +23873,13 @@
    },
    {
     "effect": "isCloseEvent",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: close codes are SocketError::CloseError / WebSocketEvent::Close values"
    },
    {
     "effect": "isSocketError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: SocketError is a suberror type"
    },
    {
     "effect": "toChannel",
@@ -23893,7 +23913,8 @@
    },
    {
     "effect": "layerWebSocketConstructorGlobal",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no global WebSocket constructor service: WebSocketConn::connect opens the RFC 6455 client directly"
    },
    {
     "effect": "makeWebSocket",
@@ -23915,11 +23936,13 @@
    },
    {
     "effect": "layerWebSocket",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "layers are built from an opened socket: Socket::layer(conn.to_socket())"
    },
    {
     "effect": "fromTransformStream",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    }
   ],
   "oursOnly": [
@@ -29315,27 +29338,33 @@
   "items": [
    {
     "effect": "aes128Gcm",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `AeadAlgorithm::Aes128Gcm / Aes256Gcm / ChaCha20Poly1305 / XChaCha20Poly1305`"
    },
    {
     "effect": "aes256Gcm",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `AeadAlgorithm::Aes128Gcm / Aes256Gcm / ChaCha20Poly1305 / XChaCha20Poly1305`"
    },
    {
     "effect": "chacha20Poly1305",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `AeadAlgorithm::Aes128Gcm / Aes256Gcm / ChaCha20Poly1305 / XChaCha20Poly1305`"
    },
    {
     "effect": "xchacha20Poly1305",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `AeadAlgorithm::Aes128Gcm / Aes256Gcm / ChaCha20Poly1305 / XChaCha20Poly1305`"
    },
    {
     "effect": "isKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: AeadKey is a distinct type"
    },
    {
     "effect": "layerWebCryptoWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "hook to plug JS AEAD implementations into the Web Crypto layer; Aead::make implements every algorithm in pure MoonBit"
    },
    {
     "effect": "layerWebCrypto",
@@ -29351,7 +29380,8 @@
    },
    {
     "effect": "fromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: keys are imported from raw bytes with Aead::key"
    },
    {
     "effect": "toBytes",
@@ -29389,23 +29419,28 @@
   "items": [
    {
     "effect": "aes128Ctr",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `CipherAlgorithm::Aes128Ctr / Aes256Ctr / Aes128Cbc / Aes256Cbc`"
    },
    {
     "effect": "aes256Ctr",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `CipherAlgorithm::Aes128Ctr / Aes256Ctr / Aes128Cbc / Aes256Cbc`"
    },
    {
     "effect": "aes128Cbc",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `CipherAlgorithm::Aes128Ctr / Aes256Ctr / Aes128Cbc / Aes256Cbc`"
    },
    {
     "effect": "aes256Cbc",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `CipherAlgorithm::Aes128Ctr / Aes256Ctr / Aes128Cbc / Aes256Cbc`"
    },
    {
     "effect": "isKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: CipherKey is a distinct type"
    },
    {
     "effect": "layerWebCrypto",
@@ -29421,7 +29456,8 @@
    },
    {
     "effect": "fromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: keys are imported from raw bytes with Cipher::key"
    },
    {
     "effect": "toBytes",
@@ -29461,7 +29497,8 @@
    },
    {
     "effect": "isCryptoErrorReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: CryptoErrorReason is a closed enum"
    }
   ],
   "oursOnly": [
@@ -29489,23 +29526,28 @@
   "items": [
    {
     "effect": "md5",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `DigestAlgorithm::Md5 / Sha1 / Sha256 / Sha384 / Sha512`"
    },
    {
     "effect": "sha1",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `DigestAlgorithm::Md5 / Sha1 / Sha256 / Sha384 / Sha512`"
    },
    {
     "effect": "sha256",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `DigestAlgorithm::Md5 / Sha1 / Sha256 / Sha384 / Sha512`"
    },
    {
     "effect": "sha384",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `DigestAlgorithm::Md5 / Sha1 / Sha256 / Sha384 / Sha512`"
    },
    {
     "effect": "sha512",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `DigestAlgorithm::Md5 / Sha1 / Sha256 / Sha384 / Sha512`"
    },
    {
     "effect": "nameSuffix",
@@ -29545,27 +29587,33 @@
   "items": [
    {
     "effect": "hkdf",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `KdfAlgorithm::Hkdf(hash) / Pbkdf2(hash~, iterations~)`"
    },
    {
     "effect": "pbkdf2",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `KdfAlgorithm::Hkdf(hash) / Pbkdf2(hash~, iterations~)`"
    },
    {
     "effect": "hkdfSha1",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `KdfAlgorithm::Hkdf(Sha1 | Sha256 | Sha384 | Sha512)`"
    },
    {
     "effect": "hkdfSha256",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `KdfAlgorithm::Hkdf(Sha1 | Sha256 | Sha384 | Sha512)`"
    },
    {
     "effect": "hkdfSha384",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `KdfAlgorithm::Hkdf(Sha1 | Sha256 | Sha384 | Sha512)`"
    },
    {
     "effect": "hkdfSha512",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `KdfAlgorithm::Hkdf(Sha1 | Sha256 | Sha384 | Sha512)`"
    },
    {
     "effect": "pbkdf2Sha256",
@@ -29634,15 +29682,18 @@
    },
    {
     "effect": "isPrivateKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: KeyAgreementPrivateKey and KeyAgreementPublicKey are distinct types"
    },
    {
     "effect": "isPublicKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: KeyAgreementPrivateKey and KeyAgreementPublicKey are distinct types"
    },
    {
     "effect": "family",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "internal Web Crypto asymmetric-key plumbing"
    },
    {
     "effect": "layerWebCrypto",
@@ -29664,11 +29715,13 @@
    },
    {
     "effect": "privateKeyFromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: keys are imported from bytes with KeyAgreement::private_key / public_key or KeyFormat"
    },
    {
     "effect": "publicKeyFromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: keys are imported from bytes with KeyAgreement::private_key / public_key or KeyFormat"
    },
    {
     "effect": "toBytes",
@@ -29794,11 +29847,13 @@
   "items": [
    {
     "effect": "aes128Kw",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `KeyWrapAlgorithm::Aes128Kw / Aes256Kw`"
    },
    {
     "effect": "aes256Kw",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `KeyWrapAlgorithm::Aes128Kw / Aes256Kw`"
    },
    {
     "effect": "rsaOaep",
@@ -29820,19 +29875,23 @@
    },
    {
     "effect": "isKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: KeyWrapKey is a distinct type"
    },
    {
     "effect": "isPrivateKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: KeyWrapPrivateKey and KeyWrapPublicKey are distinct types"
    },
    {
     "effect": "isPublicKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: KeyWrapPrivateKey and KeyWrapPublicKey are distinct types"
    },
    {
     "effect": "family",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "internal Web Crypto asymmetric-key plumbing"
    },
    {
     "effect": "secretFamily",
@@ -29854,15 +29913,18 @@
    },
    {
     "effect": "fromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: keys are imported from raw bytes with KeyWrap::key"
    },
    {
     "effect": "privateKeyFromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: RSA-OAEP keys are imported with KeyFormat (SPKI, PKCS#8, PKCS#1, JWK)"
    },
    {
     "effect": "publicKeyFromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: RSA-OAEP keys are imported with KeyFormat (SPKI, PKCS#8, PKCS#1, JWK)"
    },
    {
     "effect": "toBytes",
@@ -29908,27 +29970,33 @@
   "items": [
    {
     "effect": "hmacSha1",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `MacAlgorithm::HmacSha1 / HmacSha256 / HmacSha384 / HmacSha512`"
    },
    {
     "effect": "hmacSha256",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `MacAlgorithm::HmacSha1 / HmacSha256 / HmacSha384 / HmacSha512`"
    },
    {
     "effect": "hmacSha384",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `MacAlgorithm::HmacSha1 / HmacSha256 / HmacSha384 / HmacSha512`"
    },
    {
     "effect": "hmacSha512",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "enum constructor `MacAlgorithm::HmacSha1 / HmacSha256 / HmacSha384 / HmacSha512`"
    },
    {
     "effect": "isKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: MacKey is a distinct type"
    },
    {
     "effect": "layerWebCryptoWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "hook to override Web Crypto with a JS HMAC; the pure-MoonBit Mac::make covers every algorithm on every target"
    },
    {
     "effect": "layerWebCrypto",
@@ -29944,7 +30012,8 @@
    },
    {
     "effect": "fromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: keys are imported from raw bytes with Mac::key"
    },
    {
     "effect": "toBytes",
@@ -30038,19 +30107,23 @@
    },
    {
     "effect": "randomBytesUnsafe",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no ambient global random source: take an explicit SecureRandom (SecureRandom::system() for platform entropy) and call random_bytes / uuid_v4 / uuid_v7 / ulid"
    },
    {
     "effect": "uuidV4Unsafe",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no ambient global random source: take an explicit SecureRandom (SecureRandom::system() for platform entropy) and call random_bytes / uuid_v4 / uuid_v7 / ulid"
    },
    {
     "effect": "uuidV7Unsafe",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no ambient global random source: take an explicit SecureRandom (SecureRandom::system() for platform entropy) and call random_bytes / uuid_v4 / uuid_v7 / ulid"
    },
    {
     "effect": "ulidUnsafe",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no ambient global random source: take an explicit SecureRandom (SecureRandom::system() for platform entropy) and call random_bytes / uuid_v4 / uuid_v7 / ulid"
    }
   ],
   "oursOnly": [
@@ -30109,15 +30182,18 @@
    },
    {
     "effect": "mlDsa44",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "ML-DSA (FIPS 204) is deferred: a lattice signature scheme is out of scope for this wave; Ed25519, ECDSA P-256/384/521, RSA-PSS and RSA-PKCS1v15 are implemented"
    },
    {
     "effect": "mlDsa65",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "ML-DSA (FIPS 204) is deferred: a lattice signature scheme is out of scope for this wave; Ed25519, ECDSA P-256/384/521, RSA-PSS and RSA-PKCS1v15 are implemented"
    },
    {
     "effect": "mlDsa87",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "ML-DSA (FIPS 204) is deferred: a lattice signature scheme is out of scope for this wave; Ed25519, ECDSA P-256/384/521, RSA-PSS and RSA-PKCS1v15 are implemented"
    },
    {
     "effect": "rsaPss",
@@ -30169,15 +30245,18 @@
    },
    {
     "effect": "isPrivateKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: SignaturePrivateKey and SignaturePublicKey are distinct types"
    },
    {
     "effect": "isPublicKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: SignaturePrivateKey and SignaturePublicKey are distinct types"
    },
    {
     "effect": "family",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "internal Web Crypto asymmetric-key plumbing"
    },
    {
     "effect": "layerWebCrypto",
@@ -30199,11 +30278,13 @@
    },
    {
     "effect": "privateKeyFromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: keys are imported from bytes with Signature::private_key / public_key or KeyFormat"
    },
    {
     "effect": "publicKeyFromCryptoKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no Web Crypto CryptoKey: keys are imported from bytes with Signature::private_key / public_key or KeyFormat"
    },
    {
     "effect": "toBytes",
@@ -30256,7 +30337,8 @@
    },
    {
     "effect": "isJoseErrorReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: JoseErrorReason is a closed enum"
    }
   ],
   "oursOnly": [
@@ -30513,7 +30595,8 @@
   "items": [
    {
     "effect": "parse",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "internal in Effect (not part of the public Jws surface); Jwt::decode_unverified reads an unverified token"
    },
    {
     "effect": "sign",
@@ -30735,7 +30818,8 @@
    },
    {
     "effect": "toolkit",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "LLM provider/chat layer: out of scope, see opraying/agent (converts server tools into a LanguageModel Toolkit)"
    },
    {
     "effect": "stdio",
@@ -30807,7 +30891,8 @@
    },
    {
     "effect": "isMcpClientErrorReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "runtime type guard; McpClientErrorReason is a closed enum matched statically"
    }
   ],
   "oursOnly": [
@@ -30831,23 +30916,28 @@
   "items": [
    {
     "effect": "v2026_07_28",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "draft stateless 2026-07-28 revision (input continuations, per-request profiles) is not implemented"
    },
    {
     "effect": "v2025_11_25",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "protocol adapters are the enum constructors @Mcp.ProtocolVersion::V2025_11_25 .. V2024_11_05 (constructors, not functions, so they cannot be aliased); per-revision projection is internal"
    },
    {
     "effect": "v2025_06_18",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "protocol adapters are the enum constructors @Mcp.ProtocolVersion::V2025_11_25 .. V2024_11_05 (constructors, not functions, so they cannot be aliased); per-revision projection is internal"
    },
    {
     "effect": "v2025_03_26",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "protocol adapters are the enum constructors @Mcp.ProtocolVersion::V2025_11_25 .. V2024_11_05 (constructors, not functions, so they cannot be aliased); per-revision projection is internal"
    },
    {
     "effect": "v2024_11_05",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "protocol adapters are the enum constructors @Mcp.ProtocolVersion::V2025_11_25 .. V2024_11_05 (constructors, not functions, so they cannot be aliased); per-revision projection is internal"
    }
   ],
   "oursOnly": [
@@ -30881,19 +30971,23 @@
   "items": [
    {
     "effect": "optionalWithDefault",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript Schema field helpers for MCP payload classes; Mcp payloads are MoonBit records with Option fields and explicit to_json/from_json"
    },
    {
     "effect": "optional",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript Schema field helpers for MCP payload classes; Mcp payloads are MoonBit records with Option fields and explicit to_json/from_json"
    },
    {
     "effect": "isParam",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "typed URI-template parameters; McpServer passes template variables to handlers as Map[String, String] (see register_resource_template)"
    },
    {
     "effect": "param",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "typed URI-template parameters; McpServer passes template variables to handlers as Map[String, String] (see register_resource_template)"
    }
   ],
   "oursOnly": [
@@ -30934,11 +31028,13 @@
   "items": [
    {
     "effect": "middleware",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "deferred: request middleware and per-request visibility filters are not implemented; wrap handlers or use HttpRouter middleware instead"
    },
    {
     "effect": "visibility",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "deferred: request middleware and per-request visibility filters are not implemented; wrap handlers or use HttpRouter middleware instead"
    },
    {
     "effect": "run",
@@ -30966,7 +31062,8 @@
    },
    {
     "effect": "layerHttpRequestScoped",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "deferred: serverless request-scoped HTTP mode depends on the stateless 2026-07-28 revision"
    },
    {
     "effect": "registerToolkit",
@@ -30982,11 +31079,13 @@
    },
    {
     "effect": "registerToolSource",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "deferred: dynamic tool sources; register_tool/remove_tool cover runtime changes and emit tools/list_changed"
    },
    {
     "effect": "toolSource",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "deferred: dynamic tool sources; register_tool/remove_tool cover runtime changes and emit tools/list_changed"
    },
    {
     "effect": "registerResource",
@@ -31002,11 +31101,13 @@
    },
    {
     "effect": "registerSkill",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "deferred: the skills extension is a 2026 draft not covered by revisions 2024-11-05 .. 2025-11-25"
    },
    {
     "effect": "skill",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "deferred: the skills extension is a 2026 draft not covered by revisions 2024-11-05 .. 2025-11-25"
    },
    {
     "effect": "registerPrompt",
@@ -31034,7 +31135,8 @@
    },
    {
     "effect": "decodeNameHeader",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "x-mcp-header tool annotations belong to the 2026-07-28 draft revision"
    }
   ],
   "oursOnly": [
@@ -31388,11 +31490,13 @@
    },
    {
     "effect": "fromGlob",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "bundler import.meta.glob / Babel module-glob loaders for JavaScript migration modules; use from_record or from_file_system (SQL files)"
    },
    {
     "effect": "fromBabelGlob",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "bundler import.meta.glob / Babel module-glob loaders for JavaScript migration modules; use from_record or from_file_system (SQL files)"
    },
    {
     "effect": "fromRecord",
@@ -31448,11 +31552,13 @@
    },
    {
     "effect": "makeSqliteAcquirers",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "SQLite-specific shared-connection acquirer helper; this SDK ships no SQLite driver (drivers pass acquirer~ / transaction_acquirer~ to SqlClient::make)"
    },
    {
     "effect": "activeTransactionConnection",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "no ambient fiber context: with_transaction passes a transaction-bound SqlClient to its callback explicitly (SqlClient::in_transaction reports it)"
    },
    {
     "effect": "makeWithTransaction",
@@ -31525,7 +31631,8 @@
    },
    {
     "effect": "isSqlErrorReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "runtime type guard; SqlErrorReason is a MoonBit enum (match on it, or SqlError::reason)"
    },
    {
     "effect": "classifySqliteError",
@@ -31688,7 +31795,8 @@
   "items": [
    {
     "effect": "asyncPauseResume",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "adapter for Node-style pause/resume driver callbacks; drivers expose rows through @Stream.Stream (paginate_async over suspended portals in SqlPg) with pull-based backpressure"
    }
   ],
   "oursOnly": [],
@@ -31719,11 +31827,13 @@
    },
    {
     "effect": "isFragment",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "runtime type guards over JS objects; Fragment and Segment are MoonBit types matched statically (pattern-match Segment::Custom)"
    },
    {
     "effect": "isCustom",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "runtime type guards over JS objects; Fragment and Segment are MoonBit types matched statically (pattern-match Segment::Custom)"
    },
    {
     "effect": "literal",
@@ -31923,7 +32033,8 @@
   "items": [
    {
     "effect": "isOperation",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: Operation[V, R] is a nominal struct"
    },
    {
     "effect": "query",
@@ -32054,7 +32165,8 @@
    },
    {
     "effect": "isGraphQLClientError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: GraphQLClientError is a suberror matched by pattern"
    }
   ],
   "oursOnly": [
@@ -32085,7 +32197,8 @@
   "items": [
    {
     "effect": "isGraphQLGroup",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "static typing: GraphQLGroup is a nominal struct"
    },
    {
     "effect": "make",
@@ -32372,11 +32485,13 @@
   "items": [
    {
     "effect": "isStruct",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "runtime type guards: VariantStruct and VariantField are distinct static types"
    },
    {
     "effect": "isField",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "runtime type guards: VariantStruct and VariantField are distinct static types"
    },
    {
     "effect": "fields",

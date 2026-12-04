@@ -305,32 +305,51 @@ fn osb_named(name : String) -> @Encoding.BinaryLayout raise {
 }
 
 ///|
+fn osb_error_or(run : () -> Json raise) -> Json {
+  run() catch {
+    @Encoding.EncodingError(message~, ..) =>
+      if message.has_prefix("Binary layout: ") {
+        { "raised": true }
+      } else {
+        { "error": Json::string(message) }
+      }
+    _ => { "raised": true }
+  }
+}
+
+///|
 fn osb_run(op : String, input : Json) -> Json raise {
   let fingerprint = osb_fingerprint(input)
   match op {
     "codec" =>
-      osb_codec_roundtrip(
-        osb_layout(osb_field(input, "spec")),
-        osb_value(osb_field(input, "value")),
-        fingerprint,
-      )
+      osb_error_or(() => {
+        osb_codec_roundtrip(
+          osb_layout(osb_field(input, "spec")),
+          osb_value(osb_field(input, "value")),
+          fingerprint,
+        )
+      })
     "schema" => {
       guard osb_field(input, "name") is String(name) else {
         fail("schema_binary oracle: bad name")
       }
-      osb_codec_roundtrip(
-        osb_named(name),
-        osb_value(osb_field(input, "value")),
-        fingerprint,
-      )
+      osb_error_or(() => {
+        osb_codec_roundtrip(
+          osb_named(name),
+          osb_value(osb_field(input, "value")),
+          fingerprint,
+        )
+      })
     }
     "cross" =>
-      osb_codec_roundtrip(
-        osb_layout(osb_field(input, "encSpec")),
-        osb_value(osb_field(input, "value")),
-        fingerprint,
-        decode_layout=osb_layout(osb_field(input, "decSpec")),
-      )
+      osb_error_or(() => {
+        osb_codec_roundtrip(
+          osb_layout(osb_field(input, "encSpec")),
+          osb_value(osb_field(input, "value")),
+          fingerprint,
+          decode_layout=osb_layout(osb_field(input, "decSpec")),
+        )
+      })
     "decode" => {
       guard osb_field(input, "hex") is String(h) else {
         fail("schema_binary oracle: bad input")
@@ -360,9 +379,18 @@ fn osb_run(op : String, input : Json) -> Json raise {
           }
         _ => None
       }
+      let dictionary = match input {
+        Object(m) =>
+          match m.get("dictionary") {
+            Some(True) => true
+            _ => false
+          }
+        _ => false
+      }
       let p = osb_layout(osb_field(input, "spec")).parser(
         fingerprint~,
         max_frame_size?,
+        dictionary~,
       )
       guard osb_field(input, "chunks") is Array(chunks) else {
         fail("schema_binary oracle: bad input")
@@ -371,6 +399,7 @@ fn osb_run(op : String, input : Json) -> Json raise {
       for c in chunks {
         guard c is String(h) else { fail("schema_binary oracle: bad chunk") }
         let step : Json = Json::array(p.feed(osb_unhex(h))) catch {
+          @Encoding.EncodingError(message~, ..) => { "error": Json::string(message) }
           _ => { "raised": true }
         }
         steps.push(step)
@@ -379,7 +408,7 @@ fn osb_run(op : String, input : Json) -> Json raise {
         p.end()
         Json::string("end")
       } catch {
-        _ => { "raised": true }
+        @Encoding.EncodingError(message~, ..) => { "error": Json::string(message) }
       }
       steps.push(last)
       Json::array(steps)
