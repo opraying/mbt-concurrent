@@ -18,6 +18,7 @@ import {
 }
 
 import {
+  "moonbitlang/core/double",
   "opraying/concurrent/Platform",
 } for "test"
 

@@ -10,6 +10,8 @@ import {
 import {
   "moonbitlang/core/bench",
   "moonbitlang/core/double",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
   "opraying/concurrent/Concurrent",
 } for "test"
 
