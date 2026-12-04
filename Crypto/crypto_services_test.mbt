@@ -98,16 +98,53 @@ test "algorithm identifiers carry Effect's names and sizes" {
   assert_eq(digests.map(d => d.name_suffix()), [
     "Md5", "Sha1", "Sha256", "Sha384", "Sha512",
   ])
-  assert_eq(@Crypto.KdfAlgorithm::Hkdf(Sha384).name(), "hkdfSha384")
+  assert_eq(@Crypto.KdfAlgorithm::hkdf_sha384().name(), "hkdfSha384")
   assert_eq(@Crypto.KdfAlgorithm::pbkdf2_sha256().name(), "pbkdf2Sha256")
   assert_eq(
     @Crypto.KdfAlgorithm::argon2id(),
     Argon2id(memory=65536, passes=3, parallelism=4),
   )
-  assert_eq(@Crypto.MacAlgorithm::HmacSha512.name(), "hmacSha512")
-  assert_eq(@Crypto.CipherAlgorithm::Aes256Ctr.mode(), "AES-CTR")
-  assert_eq(@Crypto.KeyWrapAlgorithm::Aes256Kw.name(), "aes256Kw")
-  assert_eq(@Crypto.SecretAlgorithm::Cipher(Aes128Cbc).name(), "aes128Cbc")
+  assert_eq(@Crypto.MacAlgorithm::hmac_sha512().name(), "hmacSha512")
+  assert_eq(@Crypto.CipherAlgorithm::aes256_ctr().mode(), "AES-CTR")
+  assert_eq(@Crypto.KeyWrapAlgorithm::aes256_kw().name(), "aes256Kw")
+  assert_eq(
+    @Crypto.SecretAlgorithm::Cipher(@Crypto.CipherAlgorithm::aes128_cbc()).name(),
+    "aes128Cbc",
+  )
+  // Effect-named constructors are aliases of the enum variants
+  assert_eq(@Crypto.DigestAlgorithm::md5(), Md5)
+  assert_eq(@Crypto.DigestAlgorithm::sha1(), Sha1)
+  assert_eq(@Crypto.DigestAlgorithm::sha256(), Sha256)
+  assert_eq(@Crypto.DigestAlgorithm::sha384(), Sha384)
+  assert_eq(@Crypto.DigestAlgorithm::sha512(), Sha512)
+  assert_eq(@Crypto.MacAlgorithm::hmac_sha1(), HmacSha1)
+  assert_eq(@Crypto.MacAlgorithm::hmac_sha256(), HmacSha256)
+  assert_eq(@Crypto.MacAlgorithm::hmac_sha384(), HmacSha384)
+  assert_eq(@Crypto.MacAlgorithm::hmac_sha512(), HmacSha512)
+  assert_eq(@Crypto.AeadAlgorithm::aes128_gcm(), Aes128Gcm)
+  assert_eq(@Crypto.AeadAlgorithm::aes256_gcm(), Aes256Gcm)
+  assert_eq(@Crypto.AeadAlgorithm::chacha20_poly1305(), ChaCha20Poly1305)
+  assert_eq(@Crypto.AeadAlgorithm::xchacha20_poly1305(), XChaCha20Poly1305)
+  assert_eq(@Crypto.CipherAlgorithm::aes128_ctr(), Aes128Ctr)
+  assert_eq(@Crypto.CipherAlgorithm::aes256_ctr(), Aes256Ctr)
+  assert_eq(@Crypto.CipherAlgorithm::aes128_cbc(), Aes128Cbc)
+  assert_eq(@Crypto.CipherAlgorithm::aes256_cbc(), Aes256Cbc)
+  assert_eq(@Crypto.KeyWrapAlgorithm::aes128_kw(), Aes128Kw)
+  assert_eq(@Crypto.KeyWrapAlgorithm::aes256_kw(), Aes256Kw)
+  assert_eq(
+    @Crypto.KdfAlgorithm::hkdf(@Crypto.DigestAlgorithm::sha256()),
+    Hkdf(Sha256),
+  )
+  assert_eq(@Crypto.KdfAlgorithm::hkdf_sha1(), Hkdf(Sha1))
+  assert_eq(@Crypto.KdfAlgorithm::hkdf_sha256(), Hkdf(Sha256))
+  assert_eq(@Crypto.KdfAlgorithm::hkdf_sha512(), Hkdf(Sha512))
+  assert_eq(
+    @Crypto.KdfAlgorithm::pbkdf2(
+      hash=@Crypto.DigestAlgorithm::sha256(),
+      iterations=600_000,
+    ),
+    @Crypto.KdfAlgorithm::pbkdf2_sha256(),
+  )
 }
 
 ///|

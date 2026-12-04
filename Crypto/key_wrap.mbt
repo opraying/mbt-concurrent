@@ -27,6 +27,18 @@ pub fn KeyWrapAlgorithm::key_length(self : KeyWrapAlgorithm) -> Int32 {
 }
 
 ///|
+/// AES-128 Key Wrap (RFC 3394), with a 16-byte key (Effect `KeyWrap.aes128Kw`).
+pub fn KeyWrapAlgorithm::aes128_kw() -> KeyWrapAlgorithm {
+  Aes128Kw
+}
+
+///|
+/// AES-256 Key Wrap (RFC 3394), with a 32-byte key (Effect `KeyWrap.aes256Kw`).
+pub fn KeyWrapAlgorithm::aes256_kw() -> KeyWrapAlgorithm {
+  Aes256Kw
+}
+
+///|
 pub impl Show for KeyWrapAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }

@@ -22,6 +22,47 @@ pub fn KdfAlgorithm::name(self : KdfAlgorithm) -> String {
 }
 
 ///|
+/// Builds the HKDF algorithm for a hash (Effect `Kdf.hkdf`).
+pub fn KdfAlgorithm::hkdf(hash : DigestAlgorithm) -> KdfAlgorithm {
+  Hkdf(hash)
+}
+
+///|
+/// Builds a PBKDF2 algorithm for a hash and an iteration count (Effect
+/// `Kdf.pbkdf2`). Deriving with an iteration count outside 1 to 2^31 - 1
+/// fails with `InvalidArgument`.
+pub fn KdfAlgorithm::pbkdf2(
+  hash~ : DigestAlgorithm,
+  iterations~ : Int32,
+) -> KdfAlgorithm {
+  Pbkdf2(hash~, iterations~)
+}
+
+///|
+/// HKDF with SHA-1 (Effect `Kdf.hkdfSha1`).
+pub fn KdfAlgorithm::hkdf_sha1() -> KdfAlgorithm {
+  Hkdf(Sha1)
+}
+
+///|
+/// HKDF with SHA-256 (Effect `Kdf.hkdfSha256`).
+pub fn KdfAlgorithm::hkdf_sha256() -> KdfAlgorithm {
+  Hkdf(Sha256)
+}
+
+///|
+/// HKDF with SHA-384 (Effect `Kdf.hkdfSha384`).
+pub fn KdfAlgorithm::hkdf_sha384() -> KdfAlgorithm {
+  Hkdf(Sha384)
+}
+
+///|
+/// HKDF with SHA-512 (Effect `Kdf.hkdfSha512`).
+pub fn KdfAlgorithm::hkdf_sha512() -> KdfAlgorithm {
+  Hkdf(Sha512)
+}
+
+///|
 /// PBKDF2-HMAC-SHA256 with 600,000 iterations, OWASP's 2023 recommendation
 /// (Effect `Kdf.pbkdf2Sha256`).
 pub fn KdfAlgorithm::pbkdf2_sha256() -> KdfAlgorithm {
