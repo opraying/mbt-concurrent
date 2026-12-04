@@ -721,9 +721,13 @@ pub fn Schema::double() -> Schema[Double] {
 ///|
 /// Schema for any `Double` (Effect `Schema.Number`): finite values are JSON numbers, and the
 /// non-finite ones use Effect's JSON codec strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
+/// The AST keeps the non-finite string literals for JSON Schema export, but `expected` is
+/// forced to `"number"` so `describe` / union / NullOr messages match Effect's type-level
+/// wording (`Expected number`, `Expected number | null`, `Expected number | string`) rather
+/// than listing the codec's `"Infinity" | "-Infinity" | "NaN"` alternatives.
 pub fn Schema::number() -> Schema[Double] {
   let non_finite : Array[Json] = ["Infinity", "-Infinity", "NaN"]
-  leaf(
+  let s = leaf(
     AUnion([Node::make(ANumber), Node::make(ALiteral(non_finite))], false),
     (j, _) => {
       match j {
@@ -737,6 +741,7 @@ pub fn Schema::number() -> Schema[Double] {
     (d, _) => double_to_json(d),
     g => gen_double(g),
   )
+  { ..s, node: { ..s.node, expected: Some("number"), }, }
 }
 
 ///|
