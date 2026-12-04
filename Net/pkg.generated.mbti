@@ -341,8 +341,10 @@ pub(all) enum DnsRecord {
   SRV(priority~ : Int32, weight~ : Int32, port~ : Int32, target~ : DomainName)
   NS(host~ : DomainName)
   PTR(host~ : String)
-  SOA(primary~ : DomainName, admin~ : DomainName, serial~ : UInt32, refresh~ : @Concurrent.Duration, retry~ : @Concurrent.Duration, expire~ : @Concurrent.Duration, minimum~ : @Concurrent.Duration)
+  SOA(primary~ : DomainName, admin~ : String, serial~ : UInt32, refresh~ : @Concurrent.Duration, retry~ : @Concurrent.Duration, expire~ : @Concurrent.Duration, minimum~ : @Concurrent.Duration)
   CAA(critical~ : Bool, tag~ : String, value~ : String)
+  NAPTR(order~ : Int32, preference~ : Int32, flags~ : String, service~ : String, regexp~ : String, replacement~ : DomainName)
+  TLSA(cert_usage~ : Int32, selector~ : Int32, matching_type~ : Int32, data~ : Bytes)
 }
 pub fn DnsRecord::format(Self) -> String
 pub fn DnsRecord::record_type(Self) -> DnsRecordType
@@ -361,6 +363,8 @@ pub(all) enum DnsRecordType {
   PTR
   SOA
   CAA
+  NAPTR
+  TLSA
 }
 pub fn DnsRecordType::all() -> Array[Self]
 pub fn DnsRecordType::from_string(StringView) -> Self?

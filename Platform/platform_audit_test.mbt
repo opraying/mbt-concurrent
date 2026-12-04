@@ -62,14 +62,12 @@ test "HostPlatform::from_name and UserDirectories::from_platform" {
     env=Map([("HOME", "/home/ada")]),
   )
   assert_eq(dirs.config("app"), "/home/ada/.config/app")
-  let bad = try {
-    ignore(@Platform.UserDirectories::from_platform("plan9"))
-    false
-  } catch {
-    BadArgument(..) => true
-    _ => false
-  }
-  assert_true(bad)
+  // Like Effect, any other platform name uses the XDG rules.
+  let plan9 = @Platform.UserDirectories::from_platform(
+    "plan9",
+    env=Map([("HOME", "/usr/glenda")]),
+  )
+  assert_eq(plan9.config("app"), "/usr/glenda/.config/app")
 }
 
 ///|

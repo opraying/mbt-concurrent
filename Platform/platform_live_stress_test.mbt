@@ -523,7 +523,7 @@ async test "Live stress: 20 concurrent fibers updating key_value_store_file_syst
   }
   assert_eq(raw_files.length(), 21)
   for f in raw_files {
-    assert_false(f.has_prefix(".kv-tmp-"))
+    assert_false(f.has_prefix("#kv-tmp-"))
     assert_false(f.contains(".tmp"))
   }
 }

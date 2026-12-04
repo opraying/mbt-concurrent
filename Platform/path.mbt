@@ -501,17 +501,24 @@ pub fn Path::parse(_self : Path, path : StringView) -> ParsedPath {
 }
 
 ///|
-/// Rebuild a path from its parts: `dir` (or `root`) followed by `base` (or `name + ext`).
+/// Rebuild a path from its parts: `dir` (or `root`) and `base` (or `name` plus
+/// `ext`, given a leading `.` when it has none) joined by `/`, unless `dir` is the
+/// root (Effect / Node `path.format`).
 pub fn Path::format(_self : Path, parsed : ParsedPath) -> String {
   let dir = if parsed.dir.is_empty() { parsed.root } else { parsed.dir }
   let base = if parsed.base.is_empty() {
-    parsed.name + parsed.ext
+    let ext = if parsed.ext.is_empty() || parsed.ext.has_prefix(".") {
+      parsed.ext
+    } else {
+      "." + parsed.ext
+    }
+    parsed.name + ext
   } else {
     parsed.base
   }
   if dir.is_empty() {
     base
-  } else if dir == parsed.root || dir.has_suffix("/") {
+  } else if dir == parsed.root {
     dir + base
   } else {
     dir + "/" + base
@@ -590,9 +597,39 @@ pub fn Path::to_file_url(self : Path, path : String) -> String {
 }
 
 ///|
-/// Convert a `file://` URL string to a path. Raises `BadArgument` when the scheme is not
-/// `file`, the host is neither empty nor `localhost`, a percent escape is malformed or
-/// encodes `/`, or the decoded bytes are not valid UTF-8.
+/// Removes "." and ".." path segments (also percent-encoded as "%2e") the way
+/// a WHATWG URL parser does, so a dot segment at the end leaves a trailing "/".
+fn path_url_remove_dot_segments(path : String) -> String {
+  let segments = path.split("/").map(s => s.to_owned()).to_array()
+  // `path` starts with "/", so the first segment is empty.
+  let out : Array[String] = []
+  let n = segments.length()
+  for i = 1; i < n; i = i + 1 {
+    let seg = segments[i].to_lower()
+    let last = i == n - 1
+    if seg == "." || seg == "%2e" {
+      if last {
+        out.push("")
+      }
+    } else if seg == ".." || seg == ".%2e" || seg == "%2e." || seg == "%2e%2e" {
+      ignore(out.pop())
+      if last {
+        out.push("")
+      }
+    } else {
+      out.push(segments[i])
+    }
+  }
+  "/" + out.join("/")
+}
+
+///|
+/// Convert a `file://` URL string to a path (Effect `Path.fromFileUrl`, after
+/// WHATWG URL parsing: backslashes read as "/", "localhost" as no host, dot
+/// segments removed, query and fragment dropped). Raises `BadArgument` with Effect's
+/// descriptions when the scheme is not `file`, the host is not empty, or the path
+/// holds an encoded "/", and with no description when the percent-decoding fails
+/// (a malformed escape or bytes that are not UTF-8).
 pub fn Path::from_file_url(
   _self : Path,
   url : StringView,
@@ -600,7 +637,7 @@ pub fn Path::from_file_url(
   let bad = (description : String) => {
     PlatformError::bad_argument(
       module_name="Path",
-      method_name="from_file_url",
+      method_name="fromFileUrl",
       description~,
     )
   }
@@ -608,7 +645,7 @@ pub fn Path::from_file_url(
   guard text.length() >= 5 && text[:5].to_owned().to_lower() == "file:" else {
     raise bad("URL must be of scheme file")
   }
-  let mut rest = path_chars(text[5:])
+  let mut rest = path_chars(text[5:]).map(c => if c == '\\' { '/' } else { c })
   if rest.length() >= 2 && rest[0] == '/' && rest[1] == '/' {
     let mut host_end = 2
     while host_end < rest.length() && rest[host_end] != '/' {
@@ -616,13 +653,34 @@ pub fn Path::from_file_url(
     }
     let host = path_str(rest[2:host_end]).to_lower()
     guard host.is_empty() || host == "localhost" else {
-      raise bad("file URL host must be \"localhost\" or empty")
+      raise bad("Invalid file URL host")
     }
     rest = rest[host_end:].to_owned()
   }
-  guard rest.length() > 0 && rest[0] == '/' else {
-    raise bad("file URL path must be absolute")
+  let mut end = 0
+  while end < rest.length() && rest[end] != '?' && rest[end] != '#' {
+    end += 1
   }
+  let raw = path_str(rest[0:end])
+  let pathname = path_url_remove_dot_segments(
+    if raw.has_prefix("/") {
+      raw
+    } else {
+      "/" + raw
+    },
+  )
+  let chars = path_chars(pathname)
+  for i = 0; i + 2 < chars.length(); i = i + 1 {
+    if chars[i] == '%' &&
+      chars[i + 1] == '2' &&
+      (chars[i + 2] == 'f' || chars[i + 2] == 'F') {
+      raise bad("must not include encoded / characters")
+    }
+  }
+  let decode_failed = PlatformError::bad_argument(
+    module_name="Path",
+    method_name="fromFileUrl",
+  )
   let bytes : Array[Byte] = []
   let plain = StringBuilder()
   let flush = () => {
@@ -632,29 +690,16 @@ pub fn Path::from_file_url(
     plain.reset()
   }
   let mut i = 0
-  while i < rest.length() {
-    let c = rest[i]
-    if c == '?' || c == '#' {
-      break
-    }
-    if c == '\u{0000}' {
-      raise bad("file URL path must not include NUL bytes")
-    }
+  while i < chars.length() {
+    let c = chars[i]
     if c == '%' {
-      guard i + 2 < rest.length() &&
-        path_hex_value(rest[i + 1]) is Some(hi) &&
-        path_hex_value(rest[i + 2]) is Some(lo) else {
-        raise bad("malformed percent escape in file URL")
-      }
-      let value = hi * 16 + lo
-      guard value != 0x00 else {
-        raise bad("file URL path must not include encoded NUL (%00) bytes")
-      }
-      guard value != 0x2F else {
-        raise bad("file URL path must not include encoded / characters")
+      guard i + 2 < chars.length() &&
+        path_hex_value(chars[i + 1]) is Some(hi) &&
+        path_hex_value(chars[i + 2]) is Some(lo) else {
+        raise decode_failed
       }
       flush()
-      bytes.push(value.to_byte())
+      bytes.push((hi * 16 + lo).to_byte())
       i += 3
     } else {
       plain.write_char(c)
@@ -663,7 +708,7 @@ pub fn Path::from_file_url(
   }
   flush()
   @utf8.decode(Bytes::from_array(bytes)) catch {
-    _ => raise bad("file URL path is not valid UTF-8")
+    _ => raise decode_failed
   }
 }
 

@@ -28,8 +28,8 @@ async test "fs_watch_bind_to_scope: an open scope releases the watcher once, whe
 test "kv_lock_name: fixed-length, case-folded hash of the encoded key" {
   let a = kv_lock_name("Key")
   assert_eq(a, kv_lock_name("key"))
-  assert_true(a.has_prefix(".kv-lock-"))
-  assert_eq(a.length(), ".kv-lock-".length() + 16)
+  assert_true(a.has_prefix("#kv-lock-"))
+  assert_eq(a.length(), "#kv-lock-".length() + 16)
   assert_true(kv_lock_name("other") != a)
   let long = StringBuilder()
   for _ in 0..<500 {
@@ -38,7 +38,7 @@ test "kv_lock_name: fixed-length, case-folded hash of the encoded key" {
   assert_eq(kv_lock_name(long.to_string()).length(), a.length())
   // lock, temp and stale files never decode as keys
   assert_eq(kv_decode_key(a), None)
-  assert_eq(kv_decode_key(".kv-tmp-1"), None)
-  assert_eq(kv_decode_key(".kv-stale-1"), None)
-  assert_eq(kv_decode_key("%2Ekv-lock-x"), Some(".kv-lock-x"))
+  assert_eq(kv_decode_key("#kv-tmp-1"), None)
+  assert_eq(kv_decode_key("#kv-stale-1"), None)
+  assert_eq(kv_decode_key("%23kv-lock-x"), Some("#kv-lock-x"))
 }

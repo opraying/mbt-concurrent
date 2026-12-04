@@ -24,12 +24,16 @@ pub(all) enum DnsRecordType {
   SOA
   /// Certification authority authorization record.
   CAA
+  /// Naming authority pointer record.
+  NAPTR
+  /// TLS certificate association record (DANE).
+  TLSA
 }
 
 ///|
-/// Return all supported DNS record types in canonical order.
+/// Return all supported DNS record types, in Effect's `Dns.recordTypes` order.
 pub fn DnsRecordType::all() -> Array[DnsRecordType] {
-  [A, AAAA, CNAME, MX, TXT, SRV, NS, PTR, SOA, CAA]
+  [A, AAAA, CAA, CNAME, MX, NAPTR, NS, PTR, SOA, SRV, TLSA, TXT]
 }
 
 ///|
@@ -46,6 +50,8 @@ pub fn DnsRecordType::from_string(s : StringView) -> DnsRecordType? {
     "PTR" => Some(PTR)
     "SOA" => Some(SOA)
     "CAA" => Some(CAA)
+    "NAPTR" => Some(NAPTR)
+    "TLSA" => Some(TLSA)
     _ => None
   }
 }
@@ -64,6 +70,8 @@ pub fn DnsRecordType::to_string(self : DnsRecordType) -> String {
     PTR => "PTR"
     SOA => "SOA"
     CAA => "CAA"
+    NAPTR => "NAPTR"
+    TLSA => "TLSA"
   }
 }
 
@@ -92,10 +100,11 @@ pub(all) enum DnsRecord {
   NS(host~ : DomainName)
   /// Reverse pointer record (may hold DNS-SD service names containing spaces).
   PTR(host~ : String)
-  /// Start of authority record.
+  /// Start of authority record. `admin` is the responsible mailbox in DNS
+  /// presentation text (it may hold `\.` escapes), as in Effect.
   SOA(
     primary~ : DomainName,
-    admin~ : DomainName,
+    admin~ : String,
     serial~ : UInt32,
     refresh~ : @Concurrent.Duration,
     retry~ : @Concurrent.Duration,
@@ -104,6 +113,22 @@ pub(all) enum DnsRecord {
   )
   /// Certification authority authorization record.
   CAA(critical~ : Bool, tag~ : String, value~ : String)
+  /// Naming authority pointer record (RFC 3403).
+  NAPTR(
+    order~ : Int32,
+    preference~ : Int32,
+    flags~ : String,
+    service~ : String,
+    regexp~ : String,
+    replacement~ : DomainName,
+  )
+  /// TLS certificate association record (RFC 6698).
+  TLSA(
+    cert_usage~ : Int32,
+    selector~ : Int32,
+    matching_type~ : Int32,
+    data~ : Bytes,
+  )
 }
 
 ///|
@@ -120,6 +145,8 @@ pub fn DnsRecord::record_type(self : DnsRecord) -> DnsRecordType {
     PTR(_) => PTR
     SOA(_) => SOA
     CAA(_) => CAA
+    NAPTR(_) => NAPTR
+    TLSA(_) => TLSA
   }
 }
 
@@ -198,11 +225,26 @@ fn duration_to_seconds(d : @Concurrent.Duration) -> Int64 {
 }
 
 ///|
+/// SOA timers are 32-bit unsigned counts of whole seconds on the wire.
 fn is_valid_soa_timer(d : @Concurrent.Duration) -> Bool {
-  match d.to_millis() {
-    Some(ms) => ms >= 0L
+  match d.to_nanos() {
+    Some(ns) =>
+      ns >= 0L &&
+      ns % 1_000_000_000L == 0L &&
+      ns / 1_000_000_000L <= 0xFFFFFFFFL
     None => false
   }
+}
+
+///|
+fn hex_upper(data : Bytes) -> String {
+  let digits = "0123456789ABCDEF"
+  let sb = StringBuilder()
+  for b in data {
+    sb.write_char(digits[b.to_int() >> 4].unsafe_to_char())
+    sb.write_char(digits[b.to_int() & 0xF].unsafe_to_char())
+  }
+  sb.to_string()
 }
 
 ///|
@@ -227,11 +269,15 @@ pub fn DnsRecord::format(self : DnsRecord) -> String {
     NS(host~) => "NS \{host.to_string()}"
     PTR(host~) => "PTR \{format_dns_name(host)}"
     SOA(primary~, admin~, serial~, refresh~, retry~, expire~, minimum~) =>
-      "SOA \{primary.to_string()} \{admin.to_string()} \{serial} \{duration_to_seconds(refresh)} \{duration_to_seconds(retry)} \{duration_to_seconds(expire)} \{duration_to_seconds(minimum)}"
+      "SOA \{primary.to_string()} \{format_dns_name(admin)} \{serial} \{duration_to_seconds(refresh)} \{duration_to_seconds(retry)} \{duration_to_seconds(expire)} \{duration_to_seconds(minimum)}"
     CAA(critical~, tag~, value~) => {
       let flag = if critical { 128 } else { 0 }
       "CAA \{flag} \{tag} \{quote_dns_txt(value)}"
     }
+    NAPTR(order~, preference~, flags~, service~, regexp~, replacement~) =>
+      "NAPTR \{order} \{preference} \{quote_dns_txt(flags)} \{quote_dns_txt(service)} \{quote_dns_txt(regexp)} \{replacement.to_string()}"
+    TLSA(cert_usage~, selector~, matching_type~, data~) =>
+      "TLSA \{cert_usage} \{selector} \{matching_type} \{hex_upper(data)}"
   }
 }
 
@@ -277,26 +323,20 @@ pub fn NameServer::from_inet(address : InetAddress) -> NameServer {
 pub fn NameServer::from_string(
   input : StringView,
 ) -> NameServer raise NetAddressError {
-  if input.length() == 0 {
-    raise net_err(input.to_owned(), "expected a name server IP address")
-  }
-  if input.code_unit_at(0) == 91 {
-    { address: InetAddress::parse(input), }
+  // Effect: input.startsWith("[") || /^[^:]*:\d+$/.test(input) ? input
+  //   : input.includes(":") ? "[input]:53" : "input:53"
+  let first_colon = index_of_char(input, 58, 0)
+  let host_port = first_colon >= 0 &&
+    first_colon == last_index_of_char(input, 58) &&
+    is_ascii_digits(input[first_colon + 1:])
+  let text = if (input.length() > 0 && input.code_unit_at(0) == 91) || host_port {
+    input.to_owned()
+  } else if first_colon >= 0 {
+    "[\{input}]:53"
   } else {
-    let first_colon = index_of_char(input, 58, 0)
-    let last_colon = last_index_of_char(input, 58)
-    if first_colon < 0 {
-      let v4 = Ipv4Address::parse(input)
-      { address: V4({ address: v4, port: 53, }), }
-    } else if first_colon == last_colon {
-      { address: InetAddress::parse(input), }
-    } else if index_of_char(input, 37, 0) >= 0 {
-      { address: InetAddress::from_host_string(input, 53), }
-    } else {
-      let v6 = Ipv6Address::parse(input)
-      { address: InetAddress::make(V6(v6), 53), }
-    }
+    "\{input}:53"
   }
+  { address: InetAddress::parse(text), }
 }
 
 ///|
@@ -321,75 +361,93 @@ pub fn record_types() -> Array[DnsRecordType] {
 }
 
 ///|
-/// Validate and normalize a DnsRecord (verifying uint16 ranges, CAA tag, non-empty TXT chunks, etc.).
+fn is_uint16(n : Int32) -> Bool {
+  n >= 0 && n <= 0xFFFF
+}
+
+///|
+fn is_uint8(n : Int32) -> Bool {
+  n >= 0 && n <= 0xFF
+}
+
+///|
+fn invalid_record(record : DnsRecord, field : String) -> NetAddressError {
+  let t = record.record_type().to_string()
+  net_err(record.format(), "invalid \{t} record \{field}")
+}
+
+///|
+/// Validate a DnsRecord as Effect's `Dns.makeRecord` does, checking the fields in
+/// Effect's order and failing with `invalid <TYPE> record <field>` (uint16 /
+/// uint8 ranges, a non-empty CAA tag of ASCII letters and digits, non-empty TXT
+/// chunks, PTR host and SOA admin, whole-second 32-bit SOA timers, non-empty TLSA
+/// data). An AAAA address must not carry an IPv6 zone.
 pub fn make_record(record : DnsRecord) -> DnsRecord raise NetAddressError {
   match record {
-    A(_) | CNAME(_) | NS(_) => record
-    PTR(host~) =>
-      if host.length() == 0 {
-        raise net_err("PTR", "PTR host must not be empty")
-      } else {
-        record
-      }
+    A(_) | CNAME(_) | NS(_) => ()
     AAAA(v6) =>
       if v6.zone_id() is Some(_) {
-        raise net_err(v6.to_string(), "AAAA record cannot include an IPv6 zone")
-      } else {
-        record
-      }
-    MX(priority~, ..) =>
-      if priority < 0 || priority > 65535 {
-        raise net_err(
-          "MX priority=\{priority}",
-          "MX priority must be between 0 and 65535",
-        )
-      } else {
-        record
-      }
-    SRV(priority~, weight~, port~, ..) =>
-      if priority < 0 ||
-        priority > 65535 ||
-        weight < 0 ||
-        weight > 65535 ||
-        port < 0 ||
-        port > 65535 {
-        raise net_err(
-          "SRV(\{priority},\{weight},\{port})",
-          "SRV priority, weight, and port must be between 0 and 65535",
-        )
-      } else {
-        record
-      }
-    TXT(chunks~) =>
-      if chunks.length() == 0 {
-        raise net_err("TXT", "TXT record must contain at least one chunk")
-      } else {
-        record
-      }
-    SOA(refresh~, retry~, expire~, minimum~, ..) =>
-      if !is_valid_soa_timer(refresh) ||
-        !is_valid_soa_timer(retry) ||
-        !is_valid_soa_timer(expire) ||
-        !is_valid_soa_timer(minimum) {
-        raise net_err("SOA", "SOA timers must be finite and non-negative")
-      } else {
-        record
+        raise invalid_record(record, "address")
       }
     CAA(tag~, ..) => {
-      if tag.length() == 0 {
-        raise net_err("CAA", "CAA tag must not be empty")
-      }
+      let mut ok = tag.length() > 0
       for i = 0; i < tag.length(); i = i + 1 {
         let ch = tag.code_unit_at(i).to_int()
         if !is_ascii_letter(ch) && !is_ascii_digit(ch) {
-          raise net_err(
-            tag, "CAA tag must contain only ASCII letters and digits",
-          )
+          ok = false
         }
       }
-      record
+      if !ok {
+        raise invalid_record(record, "tag")
+      }
     }
+    MX(priority~, ..) =>
+      if !is_uint16(priority) {
+        raise invalid_record(record, "priority")
+      }
+    NAPTR(order~, preference~, ..) =>
+      if !is_uint16(order) {
+        raise invalid_record(record, "order")
+      } else if !is_uint16(preference) {
+        raise invalid_record(record, "preference")
+      }
+    PTR(host~) => if host.length() == 0 { raise invalid_record(record, "host") }
+    SOA(admin~, refresh~, retry~, expire~, minimum~, ..) =>
+      if admin.length() == 0 {
+        raise invalid_record(record, "admin")
+      } else if !is_valid_soa_timer(refresh) {
+        raise invalid_record(record, "refresh")
+      } else if !is_valid_soa_timer(retry) {
+        raise invalid_record(record, "retry")
+      } else if !is_valid_soa_timer(expire) {
+        raise invalid_record(record, "expire")
+      } else if !is_valid_soa_timer(minimum) {
+        raise invalid_record(record, "minimum")
+      }
+    SRV(priority~, weight~, port~, ..) =>
+      if !is_uint16(port) {
+        raise invalid_record(record, "port")
+      } else if !is_uint16(priority) {
+        raise invalid_record(record, "priority")
+      } else if !is_uint16(weight) {
+        raise invalid_record(record, "weight")
+      }
+    TLSA(cert_usage~, selector~, matching_type~, data~) =>
+      if !is_uint8(cert_usage) {
+        raise invalid_record(record, "certUsage")
+      } else if !is_uint8(selector) {
+        raise invalid_record(record, "selector")
+      } else if !is_uint8(matching_type) {
+        raise invalid_record(record, "matchingType")
+      } else if data.length() == 0 {
+        raise invalid_record(record, "data")
+      }
+    TXT(chunks~) =>
+      if chunks.length() == 0 {
+        raise invalid_record(record, "chunks")
+      }
   }
+  record
 }
 
 ///|
@@ -527,19 +585,16 @@ pub(all) suberror DnsError {
 }
 
 ///|
-/// Human-readable error description for a DnsError.
+/// Effect's `DnsError` message: `<reason>: Dns.<method> (<hostname>[ <type>])`.
+/// The detail (Effect's `cause`) is not part of it; `Show` appends it.
 pub fn DnsError::message(self : DnsError) -> String {
   match self {
-    DnsError(reason~, method_name~, hostname~, record_type~, detail~) => {
+    DnsError(reason~, method_name~, hostname~, record_type~, ..) => {
       let rt = match record_type {
         Some(t) => " \{t.to_string()}"
         None => ""
       }
-      if detail.length() > 0 {
-        "\{reason.to_string()}: Dns.\{method_name} (\{hostname}\{rt}): \{detail}"
-      } else {
-        "\{reason.to_string()}: Dns.\{method_name} (\{hostname}\{rt})"
-      }
+      "\{reason.to_string()}: Dns.\{method_name} (\{hostname}\{rt})"
     }
   }
 }
@@ -556,6 +611,10 @@ pub fn DnsError::is_temporary(self : DnsError) -> Bool {
 ///|
 pub impl Show for DnsError with fn output(self, logger) {
   logger.write_string(self.message())
+  if self is DnsError(detail~, ..) && detail.length() > 0 {
+    logger.write_string(": ")
+    logger.write_string(detail)
+  }
 }
 
 ///|

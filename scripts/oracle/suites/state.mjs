@@ -18,6 +18,8 @@ export const suite = {
     const SynchronizedRef = await load("SynchronizedRef")
     const SubscriptionRef = await load("SubscriptionRef")
     const Cache = await load("Cache")
+    const Deferred = await load("Deferred")
+    const Fiber = await load("Fiber")
     const ScopedCache = await load("ScopedCache")
     const TestClock = await load("testing/TestClock")
     const out = []
@@ -155,6 +157,65 @@ export const suite = {
         if (r() < 0.6) spec.ttl = 50 + 25 * Math.floor(r() * 4)
         await addCache("sampled-" + n, spec)
       }
+    }
+
+    // ---- Cache / ScopedCache concurrency -----------------------------------
+    // Deterministic interleavings: the lookup of a "gated" key counts as started
+    // (calls + 1, value key + ":" + calls) and then waits until the script opens
+    // the key's gate. "fork" starts a get in a child fiber, "settle" lets every
+    // runnable fiber run until it blocks, "join" waits for a forked get.
+    const runConc = (spec) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      let calls = 0
+      const scoped = spec.scoped === true
+      const gates = new Map()
+      for (const k of spec.gated) gates.set(k, yield* Deferred.make())
+      const lookup = (key) => Effect.gen(function*() {
+        const n = ++calls
+        const gate = gates.get(key)
+        if (gate !== undefined) yield* Deferred.await(gate)
+        if (key.startsWith("e")) return yield* Effect.fail("E" + key)
+        return key + ":" + n
+      })
+      const M = scoped ? ScopedCache : Cache
+      const cache = yield* M.make({ lookup, capacity: spec.capacity, ...(spec.ttl === undefined ? {} : { timeToLive: Duration.millis(spec.ttl) }) })
+      const fibers = new Map()
+      const results = []
+      for (const s of spec.steps) {
+        let r = null
+        switch (s[0]) {
+          case "fork": fibers.set(s[1], yield* Effect.forkChild(M.get(cache, s[2]))); break
+          case "settle": for (let i = 0; i < 25; i++) yield* Effect.yieldNow; break
+          case "open": yield* Deferred.succeed(gates.get(s[1]), undefined); break
+          case "join": r = exitJson(yield* Effect.exit(Fiber.join(fibers.get(s[1])))); break
+          case "calls": r = calls; break
+          case "get": r = exitJson(yield* Effect.exit(M.get(cache, s[1]))); break
+          case "has": r = yield* M.has(cache, s[1]); break
+          case "set": yield* M.set(cache, s[1], s[2]); break
+          case "invalidate": yield* M.invalidate(cache, s[1]); break
+          case "invalidateAll": yield* M.invalidateAll(cache); break
+          case "size": r = yield* M.size(cache); break
+          case "keys": r = Array.from(yield* M.keys(cache)).sort(); break
+          case "sleep": yield* TestClock.adjust(Duration.millis(s[1])); break
+          default: throw new Error("unknown conc step " + s[0])
+        }
+        results.push(r)
+      }
+      return { results }
+    }).pipe(Effect.provide(TestClock.layer()))))
+    const addConc = async (id, spec) => {
+      let res
+      try { res = await runConc(spec) } catch (e) { res = { raised: String(e) } }
+      out.push({ id: (spec.scoped ? "scopedCacheConc/" : "cacheConc/") + id, op: "cacheConc", in: spec, out: res })
+    }
+    for (const scoped of [false, true]) {
+      const s = scoped ? { scoped: true } : {}
+      await addConc("dedup", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["fork", "f2", "a"], ["settle"], ["calls"], ["size"], ["has", "a"], ["keys"], ["open", "a"], ["join", "f1"], ["join", "f2"], ["calls"], ["get", "a"], ["calls"], ["size"]] })
+      await addConc("dedup-failure", { ...s, capacity: 10, gated: ["e1"], steps: [["fork", "f1", "e1"], ["fork", "f2", "e1"], ["settle"], ["calls"], ["open", "e1"], ["join", "f1"], ["join", "f2"], ["calls"], ["get", "e1"], ["calls"]] })
+      await addConc("invalidate-during-lookup", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["invalidate", "a"], ["size"], ["open", "a"], ["join", "f1"], ["size"], ["get", "a"], ["calls"]] })
+      await addConc("invalidate-all-during-lookup", { ...s, capacity: 10, gated: ["a", "b"], steps: [["fork", "fa", "a"], ["fork", "fb", "b"], ["settle"], ["invalidateAll"], ["size"], ["open", "a"], ["open", "b"], ["join", "fa"], ["join", "fb"], ["size"], ["calls"]] })
+      await addConc("ttl-from-completion", { ...s, capacity: 10, ttl: 100, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["sleep", 150], ["open", "a"], ["join", "f1"], ["sleep", 50], ["has", "a"], ["get", "a"], ["sleep", 60], ["has", "a"], ["get", "a"], ["calls"]] })
+      await addConc("distinct-keys", { ...s, capacity: 10, gated: ["a", "b"], steps: [["fork", "fa", "a"], ["fork", "fb", "b"], ["settle"], ["calls"], ["open", "b"], ["join", "fb"], ["open", "a"], ["join", "fa"], ["keys"], ["calls"]] })
+      await addConc("waiter-after-start", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["fork", "f2", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "f2"], ["join", "f1"], ["calls"]] })
     }
     return out
   }

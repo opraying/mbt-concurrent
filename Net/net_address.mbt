@@ -9,16 +9,20 @@ pub(all) suberror NetAddressError {
 }
 
 ///|
-/// Human-readable error message for a NetAddressError.
+/// The error message, exactly as Effect's `NetAddressError.message` (the input
+/// is not part of it; `Show` prefixes it as `NetAddressError(<input>): `).
 pub fn NetAddressError::message(self : NetAddressError) -> String {
   match self {
-    InvalidAddress(input~, message~) => "NetAddressError(\{input}): \{message}"
+    InvalidAddress(message~, ..) => message
   }
 }
 
 ///|
 pub impl Show for NetAddressError with fn output(self, logger) {
-  logger.write_string(self.message())
+  match self {
+    InvalidAddress(input~, message~) =>
+      logger.write_string("NetAddressError(\{input}): \{message}")
+  }
 }
 
 ///|
@@ -114,30 +118,6 @@ fn format_hex_byte(b : Byte) -> String {
 }
 
 ///|
-fn parse_unpadded_decimal(s : StringView, max_val : Int32) -> Int32? {
-  let len = s.length()
-  if len == 0 {
-    return None
-  }
-  if len > 1 && s.code_unit_at(0) == 48 {
-    return None
-  }
-  let mut acc : Int64 = 0L
-  let limit = max_val.to_int64()
-  for i = 0; i < len; i = i + 1 {
-    let ch = s.code_unit_at(i)
-    if ch < 48 || ch > 57 {
-      return None
-    }
-    acc = acc * 10L + (ch.to_int() - 48).to_int64()
-    if acc > limit {
-      return None
-    }
-  }
-  Some(acc.to_int())
-}
-
-///|
 fn parse_uint_decimal(s : StringView) -> UInt32? {
   let len = s.length()
   if len == 0 {
@@ -158,31 +138,83 @@ fn parse_uint_decimal(s : StringView) -> UInt32? {
 }
 
 ///|
-fn parse_ipv4_raw(s : StringView) -> UInt32? {
+/// Splits like JavaScript's String.prototype.split with a non-empty separator.
+fn net_split(s : StringView, sep : String) -> Array[StringView] {
+  let out : Array[StringView] = []
   let len = s.length()
-  if len < 7 || len > 15 {
-    return None
-  }
-  let mut part_start = 0
-  let mut octet_count = 0
-  let mut value : UInt32 = 0U
-  for i = 0; i <= len; i = i + 1 {
-    if i == len || s.code_unit_at(i) == 46 {
-      if octet_count >= 4 {
-        return None
+  let slen = sep.length()
+  let mut start = 0
+  let mut i = 0
+  while i + slen <= len {
+    let mut hit = true
+    for k = 0; k < slen; k = k + 1 {
+      if s.code_unit_at(i + k) != sep.code_unit_at(k) {
+        hit = false
+        break
       }
-      let seg = s[part_start:i]
-      guard parse_unpadded_decimal(seg, 255) is Some(oct) else { return None }
-      value = (value << 8) | oct.reinterpret_as_uint()
-      octet_count = octet_count + 1
-      part_start = i + 1
+    }
+    if hit {
+      out.push(s[start:i])
+      i = i + slen
+      start = i
+    } else {
+      i = i + 1
     }
   }
-  if octet_count == 4 {
-    Some(value)
-  } else {
-    None
+  out.push(s[start:len])
+  out
+}
+
+///|
+fn net_contains_char(s : StringView, code : UInt16) -> Bool {
+  for i = 0; i < s.length(); i = i + 1 {
+    if s.code_unit_at(i) == code {
+      return true
+    }
   }
+  false
+}
+
+///|
+/// Parses dotted-decimal IPv4 with Effect's checks and messages, in Effect's order.
+fn parse_ipv4_effect(input : StringView) -> UInt32 raise NetAddressError {
+  let parts = net_split(input, ".")
+  let mut shape_ok = parts.length() == 4
+  if shape_ok {
+    for part in parts {
+      if part.length() < 1 || part.length() > 3 {
+        shape_ok = false
+        break
+      }
+      for i = 0; i < part.length(); i = i + 1 {
+        let ch = part.code_unit_at(i)
+        if ch < 48 || ch > 57 {
+          shape_ok = false
+          break
+        }
+      }
+    }
+  }
+  if !shape_ok {
+    raise net_err(input.to_owned(), "expected exactly four decimal octets")
+  }
+  for part in parts {
+    if part.length() > 1 && part.code_unit_at(0) == 48 {
+      raise net_err(input.to_owned(), "leading zeroes are not allowed")
+    }
+  }
+  let mut value : UInt32 = 0U
+  for part in parts {
+    let mut n = 0
+    for i = 0; i < part.length(); i = i + 1 {
+      n = n * 10 + (part.code_unit_at(i).to_int() - 48)
+    }
+    if n > 255 {
+      raise net_err(input.to_owned(), "octets must be at most 255")
+    }
+    value = (value << 8) | n.reinterpret_as_uint()
+  }
+  value
 }
 
 ///|
@@ -203,52 +235,120 @@ fn parse_hex_segment(s : StringView) -> Int32? {
 }
 
 ///|
-fn parse_ipv6_groups(s : StringView, allow_ipv4_tail : Bool) -> Array[Int32]? {
-  if s.length() == 0 {
-    return Some([])
+/// Parses a bare IPv6 address into eight segments with Effect's checks and
+/// messages, in Effect's order (`parseIpv6Segments`).
+fn parse_ipv6_segments_effect(
+  input : StringView,
+) -> Array[Int32] raise NetAddressError {
+  if net_contains_char(input, 91) ||
+    net_contains_char(input, 93) ||
+    net_contains_char(input, 37) {
+    raise net_err(
+      input.to_owned(),
+      "brackets and zone identifiers are not valid in a bare IPv6 address",
+    )
   }
-  let out : Array[Int32] = []
-  let len = s.length()
-  let mut start = 0
-  for i = 0; i <= len; i = i + 1 {
-    if i == len || s.code_unit_at(i) == 58 {
-      let part = s[start:i]
-      if part.length() == 0 {
-        return None
-      }
-      let mut has_dot = false
-      for j = 0; j < part.length(); j = j + 1 {
-        if part.code_unit_at(j) == 46 {
-          has_dot = true
-          break
-        }
-      }
-      if has_dot {
-        if !allow_ipv4_tail || i != len {
-          return None
-        }
-        guard parse_ipv4_raw(part) is Some(v4) else { return None }
-        out.push(((v4 >> 16) & 0xffffU).reinterpret_as_int())
-        out.push((v4 & 0xffffU).reinterpret_as_int())
-      } else {
-        guard parse_hex_segment(part) is Some(seg) else { return None }
-        out.push(seg)
-      }
-      start = i + 1
+  let halves = net_split(input, "::")
+  if halves.length() > 2 {
+    raise net_err(input.to_owned(), "only one compression marker is allowed")
+  }
+  let compressed = halves.length() == 2
+  let head : Array[StringView] = if halves[0].length() == 0 {
+    []
+  } else {
+    net_split(halves[0], ":")
+  }
+  let tail : Array[StringView] = if compressed && halves[1].length() > 0 {
+    net_split(halves[1], ":")
+  } else {
+    []
+  }
+  if head.iter().any(p => p.length() == 0) ||
+    tail.iter().any(p => p.length() == 0) {
+    raise net_err(
+      input.to_owned(),
+      "empty segments are only valid in the compression marker",
+    )
+  }
+  let trailing : StringView = if tail.length() > 0 {
+    tail[tail.length() - 1]
+  } else if head.length() > 0 {
+    head[head.length() - 1]
+  } else {
+    ""
+  }
+  let embedded : Array[Int32] = []
+  if net_contains_char(trailing, 46) {
+    if compressed && tail.length() == 0 {
+      raise net_err(input.to_owned(), "embedded IPv4 syntax must be trailing")
+    }
+    let v4 = parse_ipv4_effect(trailing)
+    embedded.push(((v4 >> 16) & 0xffffU).reinterpret_as_int())
+    embedded.push((v4 & 0xffffU).reinterpret_as_int())
+    if tail.length() > 0 {
+      tail.pop() |> ignore
+    } else {
+      head.pop() |> ignore
     }
   }
-  Some(out)
+  let explicit = head.length() + tail.length() + embedded.length()
+  if compressed {
+    if explicit >= 8 {
+      raise net_err(
+        input.to_owned(),
+        "compression must replace at least one segment",
+      )
+    }
+  } else if explicit != 8 {
+    raise net_err(input.to_owned(), "expected eight segments")
+  }
+  let out : Array[Int32] = Array(capacity=8)
+  let tail_values : Array[Int32] = []
+  for part in head {
+    guard parse_hex_segment(part) is Some(v) else {
+      raise net_err(
+        input.to_owned(),
+        "segments must contain one through four hexadecimal digits",
+      )
+    }
+    out.push(v)
+  }
+  for part in tail {
+    guard parse_hex_segment(part) is Some(v) else {
+      raise net_err(
+        input.to_owned(),
+        "segments must contain one through four hexadecimal digits",
+      )
+    }
+    tail_values.push(v)
+  }
+  for _i = 0; _i < 8 - explicit; _i = _i + 1 {
+    out.push(0)
+  }
+  out.append(tail_values)
+  out.append(embedded)
+  out
 }
 
 ///|
-fn index_of_double_colon(s : StringView) -> Int32 {
-  let len = s.length()
-  for i = 0; i + 1 < len; i = i + 1 {
-    if s.code_unit_at(i) == 58 && s.code_unit_at(i + 1) == 58 {
-      return i
-    }
-  }
-  -1
+/// True for a code unit Effect's scope check rejects (`[%[\\]/\\s\\p{Cc}]`).
+fn invalid_zone_char(ch : UInt16) -> Bool {
+  let c = ch.to_int()
+  c == 37 ||
+  c == 91 ||
+  c == 93 ||
+  c == 47 ||
+  c <= 32 ||
+  (c >= 127 && c <= 159) ||
+  c == 0xa0 ||
+  c == 0x1680 ||
+  (c >= 0x2000 && c <= 0x200a) ||
+  c == 0x2028 ||
+  c == 0x2029 ||
+  c == 0x202f ||
+  c == 0x205f ||
+  c == 0x3000 ||
+  c == 0xfeff
 }
 
 ///|
@@ -272,21 +372,6 @@ fn last_index_of_char(s : StringView, code : UInt16) -> Int32 {
     i = i - 1
   }
   -1
-}
-
-///|
-fn valid_zone_string(zone : StringView) -> Bool {
-  let len = zone.length()
-  if len == 0 {
-    return false
-  }
-  for i = 0; i < len; i = i + 1 {
-    let ch = zone.code_unit_at(i)
-    if ch <= 32 || ch == 37 || ch == 47 || ch == 91 || ch == 93 || ch >= 127 {
-      return false
-    }
-  }
-  true
 }
 
 // =============================================================================
@@ -330,7 +415,7 @@ pub fn Ipv4Address::from_octets(
     d > 255 {
     raise net_err(
       "\{a}.\{b}.\{c}.\{d}",
-      "IPv4 octets must be integers from 0 to 255",
+      "octets must be integers from 0 through 255",
     )
   }
   let v = (a.reinterpret_as_uint() << 24) |
@@ -389,10 +474,7 @@ pub fn Ipv4Address::octets(self : Ipv4Address) -> (Byte, Byte, Byte, Byte) {
 pub fn Ipv4Address::parse(
   input : StringView,
 ) -> Ipv4Address raise NetAddressError {
-  match parse_ipv4_raw(input) {
-    Some(value) => { value, }
-    None => raise net_err(input.to_owned(), "invalid IPv4 address")
-  }
+  { value: parse_ipv4_effect(input), }
 }
 
 ///|
@@ -580,7 +662,7 @@ pub fn Ipv6Address::from_segments(
     if seg < 0 || seg > 0xffff {
       raise net_err(
         "segment=\{seg}",
-        "IPv6 segments must be integers from 0 to 65535",
+        "segments must be integers from 0 through 65535",
       )
     }
   }
@@ -669,72 +751,43 @@ fn parse_ipv6_raw(
   allow_zone : Bool,
 ) -> Ipv6Address raise NetAddressError {
   let pct = index_of_char(input, 37, 0)
-  let (addr_part, zone) = if pct >= 0 {
-    if !allow_zone {
-      raise net_err(
-        input.to_owned(),
-        "IPv6 address cannot include a '%zone' suffix",
-      )
+  let (addr_part, zone) = if allow_zone && pct >= 0 {
+    let mut z = input[pct + 1:].to_owned()
+    if z.length() == 0 ||
+      z.iter().any(c => invalid_zone_char(c.to_int().to_uint16())) {
+      raise net_err(input.to_owned(), "invalid IPv6 scope identifier")
     }
-    let z = input[pct + 1:]
-    if !valid_zone_string(z) {
-      raise net_err(input.to_owned(), "invalid IPv6 zone identifier")
+    let mut all_digits = true
+    for i = 0; i < z.length(); i = i + 1 {
+      let ch = z.code_unit_at(i)
+      if ch < 48 || ch > 57 {
+        all_digits = false
+        break
+      }
     }
-    (input[0:pct], Some(z.to_owned()))
+    if all_digits {
+      let mut n = 0UL
+      let mut big = false
+      for i = 0; i < z.length(); i = i + 1 {
+        n = n * 10UL + (z.code_unit_at(i).to_int() - 48).to_uint64()
+        if n > 0xffffffffUL {
+          big = true
+          break
+        }
+      }
+      if big {
+        raise net_err(
+          input.to_owned(),
+          "scope identifier must be an unsigned 32-bit integer",
+        )
+      }
+      z = n.to_string()
+    }
+    (input[0:pct], Some(z))
   } else {
     (input, None)
   }
-  if addr_part.length() < 2 {
-    raise net_err(input.to_owned(), "invalid IPv6 address")
-  }
-  let dc = index_of_double_colon(addr_part)
-  let segs : Array[Int32] = if dc >= 0 {
-    let head_str = addr_part[0:dc]
-    let tail_str = addr_part[dc + 2:]
-    if index_of_double_colon(tail_str) >= 0 {
-      raise net_err(
-        input.to_owned(),
-        "IPv6 address may contain at most one '::'",
-      )
-    }
-    if head_str.length() > 0 &&
-      head_str.code_unit_at(head_str.length() - 1) == 58 {
-      raise net_err(input.to_owned(), "invalid IPv6 address")
-    }
-    if tail_str.length() > 0 && tail_str.code_unit_at(0) == 58 {
-      raise net_err(input.to_owned(), "invalid IPv6 address")
-    }
-    guard parse_ipv6_groups(head_str, false) is Some(head) else {
-      raise net_err(input.to_owned(), "invalid IPv6 address")
-    }
-    guard parse_ipv6_groups(tail_str, true) is Some(tail) else {
-      raise net_err(input.to_owned(), "invalid IPv6 address")
-    }
-    let total = head.length() + tail.length()
-    if total >= 8 {
-      raise net_err(input.to_owned(), "too many segments in compressed IPv6")
-    }
-    let missing = 8 - total
-    let combined : Array[Int32] = Array(capacity=8)
-    for g in head {
-      combined.push(g)
-    }
-    for _i = 0; _i < missing; _i = _i + 1 {
-      combined.push(0)
-    }
-    for g in tail {
-      combined.push(g)
-    }
-    combined
-  } else {
-    guard parse_ipv6_groups(addr_part, true) is Some(all) else {
-      raise net_err(input.to_owned(), "invalid IPv6 address")
-    }
-    if all.length() != 8 {
-      raise net_err(input.to_owned(), "IPv6 address must have 8 segments")
-    }
-    all
-  }
+  let segs = parse_ipv6_segments_effect(addr_part)
   let hi = (segs[0].to_uint64() << 48) |
     (segs[1].to_uint64() << 32) |
     (segs[2].to_uint64() << 16) |
@@ -1162,10 +1215,7 @@ pub fn MacAddress::from_octets(
   let octs : Array[Int32] = [b0, b1, b2, b3, b4, b5]
   for o in octs {
     if o < 0 || o > 255 {
-      raise net_err(
-        "octet=\{o}",
-        "MAC address octets must be integers from 0 to 255",
-      )
+      raise net_err("octet=\{o}", "octets must be integers from 0 through 255")
     }
   }
   {
@@ -1225,23 +1275,27 @@ pub fn MacAddress::octets(self : MacAddress) -> Array[Byte] {
 pub fn MacAddress::parse(
   input : StringView,
 ) -> MacAddress raise NetAddressError {
-  if input.length() != 17 {
-    raise net_err(input.to_owned(), "MAC address must be 17 characters long")
+  let mut ok = input.length() == 17
+  if ok {
+    for i = 0; i < 17; i = i + 1 {
+      let ch = input.code_unit_at(i)
+      let good = if i % 3 == 2 { ch == 58 } else { hex_digit_value(ch) >= 0 }
+      if !good {
+        ok = false
+        break
+      }
+    }
+  }
+  if !ok {
+    raise net_err(
+      input.to_owned(),
+      "expected six two-digit hexadecimal octets separated by colons",
+    )
   }
   let octs : Array[Byte] = Array(capacity=6)
   for i = 0; i < 6; i = i + 1 {
-    let base = i * 3
-    if i > 0 && input.code_unit_at(base - 1) != 58 {
-      raise net_err(
-        input.to_owned(),
-        "MAC address octets must be separated by ':'",
-      )
-    }
-    let hi = hex_digit_value(input.code_unit_at(base))
-    let lo = hex_digit_value(input.code_unit_at(base + 1))
-    if hi < 0 || lo < 0 {
-      raise net_err(input.to_owned(), "invalid hex digit in MAC address")
-    }
+    let hi = hex_digit_value(input.code_unit_at(i * 3))
+    let lo = hex_digit_value(input.code_unit_at(i * 3 + 1))
     octs.push(((hi << 4) | lo).to_byte())
   }
   {
@@ -1436,101 +1490,122 @@ pub fn InetAddress::from_host_string(
   port : Int32,
   scope_ids? : Map[String, UInt32],
 ) -> InetAddress raise NetAddressError {
+  let mut text = host.to_owned()
   let pct = index_of_char(host, 37, 0)
   if pct >= 0 {
     let zone = host[pct + 1:]
     if zone.length() == 0 || index_of_char(zone, 37, 0) >= 0 {
       raise net_err(host.to_owned(), "invalid IPv6 scope identifier")
     }
-    let scope_id = match parse_uint_decimal(zone) {
-      Some(sid) => sid
-      None =>
-        match scope_ids {
-          Some(m) =>
-            match m.get(zone.to_owned()) {
-              Some(sid) => sid
-              None =>
-                raise net_err(
-                  host.to_owned(),
-                  "unknown IPv6 interface: \{zone.to_owned()}",
-                )
-            }
-          None =>
-            raise net_err(
-              host.to_owned(),
-              "unknown IPv6 interface: \{zone.to_owned()}",
-            )
-        }
+    if !is_ascii_digits(zone) {
+      let scope_id = match scope_ids {
+        Some(m) => m.get(zone.to_owned())
+        None => None
+      }
+      guard scope_id is Some(sid) else {
+        raise net_err(
+          host.to_owned(),
+          "unknown IPv6 interface: \{zone.to_owned()}",
+        )
+      }
+      text = "\{host[0:pct]}%\{sid}"
     }
-    let addr_part = host[0:pct]
-    V6(InetAddressV6::make(Ipv6Address::parse(addr_part), port, scope_id~))
+  }
+  if text.contains(":") {
+    InetAddress::parse("[\{text}]:\{port}")
   } else {
-    InetAddress::from_ip_string(host, port)
+    InetAddress::parse("\{text}:\{port}")
   }
 }
 
 ///|
-/// Parse `IPv4:port`, `[IPv6]:port`, or `[IPv6%scopeId]:port` without DNS resolution.
+fn is_ascii_digits(s : StringView) -> Bool {
+  s.length() > 0 && s.iter().all(c => c >= '0' && c <= '9')
+}
+
+///|
+/// Value of an all-digit string, saturating at 2^53 (JavaScript `Number` of
+/// the text for every value that matters to the range checks).
+fn ascii_digits_value(s : StringView) -> UInt64 {
+  let mut n = 0UL
+  for c in s {
+    n = n * 10UL + (c.to_int() - 48).to_uint64()
+    if n > 9007199254740992UL {
+      return 9007199254740992UL
+    }
+  }
+  n
+}
+
+///|
+/// Effect's port text check (`/^(0|[1-9]\d*)$/`), returning the value
+/// (saturated, so out-of-range ports fail the later range check).
+fn unpadded_port_text(
+  input : StringView,
+  text : StringView,
+) -> Int32 raise NetAddressError {
+  if !is_ascii_digits(text) || (text.length() > 1 && text.code_unit_at(0) == 48) {
+    raise net_err(input.to_owned(), "port must be an unpadded decimal integer")
+  }
+  let v = ascii_digits_value(text)
+  if v > 0x7fffffffUL {
+    0x7fffffff
+  } else {
+    v.to_int()
+  }
+}
+
+///|
+/// Parse `IPv4:port`, `[IPv6]:port`, or `[IPv6%scopeId]:port` without DNS
+/// resolution, with Effect's checks and messages in Effect's order.
 pub fn InetAddress::parse(
   input : StringView,
 ) -> InetAddress raise NetAddressError {
   let len = input.length()
-  if len == 0 {
-    raise net_err(input.to_owned(), "expected IPv4:port or [IPv6]:port")
-  }
-  if input.code_unit_at(0) == 91 {
-    let close = index_of_char(input, 93, 1)
+  let bracketed = len > 0 && input.code_unit_at(0) == 91
+  let mut scope_id = 0U
+  let (host, port_text) = if bracketed {
+    let close = index_of_char(input, 93, 0)
     if close < 0 ||
       close + 1 >= len ||
       input.code_unit_at(close + 1) != 58 ||
       index_of_char(input, 93, close + 1) >= 0 {
       raise net_err(input.to_owned(), "expected [IPv6]:port")
     }
-    let host_part = input[1:close]
-    let port_part = input[close + 2:]
-    guard parse_unpadded_decimal(port_part, 65535) is Some(port) else {
-      raise net_err(
-        input.to_owned(),
-        "port must be an unpadded integer 0..65535",
-      )
-    }
-    let pct = index_of_char(host_part, 37, 0)
-    let (ip_text, scope_id) = if pct >= 0 {
-      let scope_text = host_part[pct + 1:]
-      if index_of_char(scope_text, 37, 0) >= 0 {
+    let mut h = input[1:close]
+    let pct = index_of_char(h, 37, 0)
+    if pct >= 0 {
+      let scope_text = h[pct + 1:]
+      if index_of_char(scope_text, 37, 0) >= 0 || !is_ascii_digits(scope_text) {
         raise net_err(input.to_owned(), "scope identifier must be decimal")
       }
-      guard parse_uint_decimal(scope_text) is Some(sid) else {
+      let v = ascii_digits_value(scope_text)
+      if v > 0xffffffffUL {
         raise net_err(
           input.to_owned(),
-          "scope identifier must be an unsigned 32-bit decimal integer",
+          "scope identifier must be an unsigned 32-bit integer",
         )
       }
-      (host_part[0:pct], sid)
-    } else {
-      (host_part, 0U)
+      scope_id = v.to_uint()
+      h = h[0:pct]
     }
-    let v6 = Ipv6Address::parse(ip_text) catch {
-      _ => raise net_err(input.to_owned(), "only IPv6 addresses use brackets")
-    }
-    V6(InetAddressV6::make(v6, port, scope_id~))
+    (h, input[close + 2:])
   } else {
     let sep = last_index_of_char(input, 58)
     if sep < 0 {
-      raise net_err(input.to_owned(), "expected IPv4:port or [IPv6]:port")
+      raise net_err(input.to_owned(), "expected host:port or [IPv6]:port")
     }
     if index_of_char(input, 58, 0) != sep {
       raise net_err(input.to_owned(), "IPv6 addresses must be bracketed")
     }
-    let host_part = input[0:sep]
-    let port_part = input[sep + 1:]
-    guard parse_unpadded_decimal(port_part, 65535) is Some(port) else {
-      raise net_err(
-        input.to_owned(),
-        "port must be an unpadded integer 0..65535",
-      )
-    }
-    V4(InetAddressV4::make(Ipv4Address::parse(host_part), port))
+    (input[0:sep], input[sep + 1:])
+  }
+  let port = unpadded_port_text(input, port_text)
+  let ip = IpAddress::parse(host)
+  match (bracketed, ip) {
+    (true, V6(v6)) => V6(InetAddressV6::make(v6, port, scope_id~))
+    (false, V4(v4)) => V4(InetAddressV4::make(v4, port))
+    _ => raise net_err(input.to_owned(), "only IPv6 addresses use brackets")
   }
 }
 
@@ -1705,7 +1780,7 @@ pub fn NetSocketAddress::format_url(
     Inet(V6(i6)) if i6.scope_id != 0U =>
       raise net_err(
         i6.to_string(),
-        "scoped IPv6 addresses are not supported by URLs",
+        "scoped IPv6 addresses are not supported by WHATWG URLs",
       )
     Inet(inet) => {
       let omit_port = (scheme == "http" && inet.port() == 80) ||
@@ -1713,10 +1788,10 @@ pub fn NetSocketAddress::format_url(
         (scheme == "ws" && inet.port() == 80) ||
         (scheme == "wss" && inet.port() == 443)
       if omit_port {
-        let host = format_url_host(inet.address())
+        let host = whatwg_url_host(inet.address())
         "\{scheme}://\{host}"
       } else {
-        "\{scheme}://\{inet.to_string()}"
+        "\{scheme}://\{whatwg_url_host(inet.address())}:\{inet.port()}"
       }
     }
   }
@@ -1898,15 +1973,10 @@ pub fn ip_from_string(input : StringView) -> IpAddress raise NetAddressError {
 pub fn scoped_ipv6_literal_from_string(
   input : StringView,
 ) -> Ipv6Address raise NetAddressError {
-  let v6 = parse_ipv6_raw(input, true)
-  match v6.zone_id() {
-    Some(_) => v6
-    None =>
-      raise net_err(
-        input.to_owned(),
-        "expected an IPv6 literal with a '%zone' suffix",
-      )
+  if index_of_char(input, 37, 0) < 0 {
+    raise net_err(input.to_owned(), "expected an IPv6 zone")
   }
+  parse_ipv6_raw(input, true)
 }
 
 ///|
@@ -2350,6 +2420,51 @@ fn normalize_url_scheme(scheme : String) -> String raise NetAddressError {
 }
 
 ///|
+/// The host as the WHATWG URL serializer writes it: IPv6 in brackets as
+/// compressed hexadecimal, with no dotted IPv4 tail (`[::ffff:102:304]`).
+fn whatwg_url_host(ip : IpAddress) -> String {
+  match ip {
+    V4(v4) => v4.to_string()
+    V6(v6) => {
+      let segs = v6.to_segments()
+      let mut best_start = -1
+      let mut best_len = 0
+      let mut run_start = -1
+      for i = 0; i <= 8; i = i + 1 {
+        if i < 8 && segs[i] == 0 {
+          if run_start == -1 {
+            run_start = i
+          }
+        } else if run_start != -1 {
+          if i - run_start > best_len {
+            best_start = run_start
+            best_len = i - run_start
+          }
+          run_start = -1
+        }
+      }
+      let buf = StringBuilder()
+      buf.write_char('[')
+      let mut i = 0
+      while i < 8 {
+        if best_len >= 2 && i == best_start {
+          buf.write_string(if i == 0 { "::" } else { ":" })
+          i = i + best_len
+          continue
+        }
+        buf.write_string(format_hex_u16(segs[i]))
+        if i < 7 {
+          buf.write_char(':')
+        }
+        i = i + 1
+      }
+      buf.write_char(']')
+      buf.to_string()
+    }
+  }
+}
+
+///|
 /// Build a canonical URL string from an `IpAddress` or `InetAddress` and `scheme`
 /// (default `"http"`, Effect `NetAddress.toUrl`). Rejects scoped IPv6 addresses
 /// and invalid RFC 3986 schemes.
@@ -2362,13 +2477,13 @@ pub fn to_url(
     Ip(V6(v6)) if v6.zone_id() is Some(_) =>
       raise net_err(
         v6.to_string(),
-        "scoped IPv6 addresses are not supported by URLs",
+        "scoped IPv6 addresses are not supported by WHATWG URLs",
       )
-    Ip(ip) => "\{norm_scheme}://\{format_url_host(ip)}/"
+    Ip(ip) => "\{norm_scheme}://\{whatwg_url_host(ip)}/"
     Inet(V6(i6)) if i6.scope_id != 0U =>
       raise net_err(
         i6.to_string(),
-        "scoped IPv6 addresses are not supported by URLs",
+        "scoped IPv6 addresses are not supported by WHATWG URLs",
       )
     Inet(inet) => {
       let omit_port = (norm_scheme == "http" && inet.port() == 80) ||
@@ -2376,9 +2491,9 @@ pub fn to_url(
         (norm_scheme == "ws" && inet.port() == 80) ||
         (norm_scheme == "wss" && inet.port() == 443)
       if omit_port {
-        "\{norm_scheme}://\{format_url_host(inet.address())}/"
+        "\{norm_scheme}://\{whatwg_url_host(inet.address())}/"
       } else {
-        "\{norm_scheme}://\{inet.to_string()}/"
+        "\{norm_scheme}://\{whatwg_url_host(inet.address())}:\{inet.port()}/"
       }
     }
   }

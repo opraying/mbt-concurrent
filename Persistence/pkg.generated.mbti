@@ -85,7 +85,7 @@ pub fn[K : Eq + Hash, V, E] PersistedCache::make(persistence~ : ResultPersistenc
 pub async fn[K : Eq + Hash, V, E] PersistedCache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise
 pub async fn[K : Eq + Hash, V, E] PersistedCache::set(Self[K, V, E], K, V) -> Unit noraise
 pub async fn[K : Eq + Hash, V, E] PersistedCache::set_exit(Self[K, V, E], K, @Concurrent.Exit[V, E]) -> Unit noraise
-pub fn[K, V, E] PersistedCache::size(Self[K, V, E]) -> Int32
+pub fn[K : Eq + Hash, V, E] PersistedCache::size(Self[K, V, E]) -> Int32
 
 pub struct PersistedQueue[A] {
   // private fields

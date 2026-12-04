@@ -76,6 +76,16 @@ fn needs_idna(input : StringView) -> Bool {
 }
 
 ///|
+fn is_domain_input_char(c : Char) -> Bool {
+  (c >= 'a' && c <= 'z') ||
+  (c >= 'A' && c <= 'Z') ||
+  (c >= '0' && c <= '9') ||
+  c == '_' ||
+  c == '.' ||
+  c == '-'
+}
+
+///|
 /// Normalize a DNS name: UTS #46 ToASCII (`@Data.idna_to_ascii`, the same
 /// mapping, NFC, label validity, CONTEXTJ and xn-- verification as Http Url
 /// hosts, with CheckBidi on) for names that hold non-ASCII code points or
@@ -89,6 +99,11 @@ fn normalize_domain_name(input : StringView) -> String raise NetAddressError {
       input.to_owned(),
       "domain name must be at most 253 characters",
     )
+  }
+  // Effect accepts only [A-Za-z0-9_.-] around non-ASCII code points before
+  // URL host parsing; anything else is "invalid domain name".
+  if input.iter().any(c => c.to_int() < 0x80 && !is_domain_input_char(c)) {
+    raise net_err(input.to_owned(), "invalid domain name")
   }
   let ascii = if needs_idna(input) {
     match @Data.idna_to_ascii(input, check_bidi=true) {
@@ -118,16 +133,16 @@ fn normalize_domain_name(input : StringView) -> String raise NetAddressError {
   if rel.length() == 0 {
     raise net_err(input.to_owned(), "domain name must not be empty")
   }
+  if rel.length() > 253 {
+    raise net_err(
+      input.to_owned(),
+      "domain name must be at most 253 characters",
+    )
+  }
   let labels = rel.split(".").to_array()
   for label in labels {
     if label.length() == 0 {
       raise net_err(input.to_owned(), "domain name labels must not be empty")
-    }
-    if !label.iter().all(c => is_valid_ascii_label_char(c.to_int())) {
-      raise net_err(
-        input.to_owned(),
-        "domain name labels must contain only letters, digits, hyphens, or underscores",
-      )
     }
     if label.length() > 63 {
       raise net_err(
@@ -142,13 +157,14 @@ fn normalize_domain_name(input : StringView) -> String raise NetAddressError {
     } else {
       label.to_owned()
     }
-    if label.code_unit_at(0) == 45 ||
+    if !label.iter().all(c => is_valid_ascii_label_char(c.to_int())) ||
+      label.code_unit_at(0) == 45 ||
       label.code_unit_at(label.length() - 1) == 45 ||
       unicode.has_prefix("-") ||
       unicode.has_suffix("-") {
       raise net_err(
         input.to_owned(),
-        "domain name labels must not start or end with a hyphen",
+        "domain name labels must contain only letters, digits, hyphens, or underscores and must not start or end with a hyphen",
       )
     }
     if unicode.length() >= 4 &&
@@ -165,12 +181,6 @@ fn normalize_domain_name(input : StringView) -> String raise NetAddressError {
     raise net_err(
       input.to_owned(),
       "the last domain name label must not be numeric",
-    )
-  }
-  if rel.length() > 253 {
-    raise net_err(
-      input.to_owned(),
-      "domain name must be at most 253 characters",
     )
   }
   ascii
@@ -389,10 +399,11 @@ pub fn HostPort::from_string(
     }
     (input[0:sep], input[sep + 1:])
   }
-  guard parse_unpadded_decimal(port_text, 65535) is Some(port) else {
+  let port = unpadded_port_text(input, port_text)
+  if port > 65535 {
     raise net_err(
       input.to_owned(),
-      "port must be an unpadded integer from 0 through 65535",
+      "port must be an integer from 0 through 65535",
     )
   }
   { host: Host::from_string(host_text), port, }

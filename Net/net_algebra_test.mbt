@@ -303,7 +303,7 @@ test "Net/Host DomainName, Punycode, HostPort, and parse_hosts_file" {
 
 ///|
 async test "Net/Dns records, reverse PTR, NameServer, static DnsResolver, and AddressResolver" {
-  assert_eq(@Net.record_types().length(), 10)
+  assert_eq(@Net.record_types().length(), 12)
   assert_eq(
     @Net.reverse_name(@Net.ip_from_string("192.0.2.1")).to_string(),
     "1.2.0.192.in-addr.arpa",

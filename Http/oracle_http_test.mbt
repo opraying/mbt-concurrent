@@ -267,11 +267,135 @@ fn oht_run(op : String, input : Json) -> Json raise {
       }
       Json::string(@Http.HttpTraceContext::baggage_to_header(baggage))
     }
+    ("etag", Array([Number(size, ..), mtime, weak_j])) => {
+      let info : @Platform.FileInfo = {
+        file_type: File,
+        size: size.to_int64(),
+        mtime: match mtime {
+          Number(m, ..) => Some(m.to_int64())
+          _ => None
+        },
+        atime: None,
+        birthtime: None,
+        mode: None,
+        uid: None,
+        gid: None,
+      }
+      let gen = if weak_j is True {
+        @Http.Etag::weak_generator()
+      } else {
+        @Http.Etag::strong_generator()
+      }
+      let tag = gen.from_file_info(info)
+      let (kind, value) = match tag {
+        Weak(v) => ("Weak", v)
+        Strong(v) => ("Strong", v)
+      }
+      { "tag": kind, "value": value, "header": tag.to_string() }
+    }
     _ => fail("http oracle: unknown op \{op}")
   }
 }
 
 ///|
-test "oracle: Http headers, params, cookies and URLs match Effect" {
-  oracle_check("http", oracle_http_fixture, oracle_http_allowlist, oht_run)
+/// Template parts of a "template.*" case (see suites/http.mjs).
+fn oht_template_parts(j : Json) -> Array[@Http.TemplatePart[String]] raise {
+  guard j is Array(items) else { fail("http oracle: template parts") }
+  items.map(item => {
+    guard item is Array([String(kind), v]) else {
+      fail("http oracle: template part")
+    }
+    let s = fn() -> String raise {
+      guard v is String(x) else { fail("http oracle: template text") }
+      x
+    }
+    match kind {
+      "raw" => @Http.TemplatePart::Raw(s())
+      "text" => Text(s())
+      "opt" =>
+        Opt(
+          match v {
+            String(x) => Some(x)
+            _ => None
+          },
+        )
+      "async" => {
+        let x = s()
+        Async(async fn() {
+          @async.pause()
+          Success(x)
+        })
+      }
+      "fail" => {
+        let x = s()
+        Async(async fn() {
+          @async.pause()
+          Failure(x)
+        })
+      }
+      "stream" => {
+        guard v is Array(xs) else { fail("http oracle: template stream") }
+        let chunks = xs.map(x => if x is String(c) { c } else { "" })
+        Stream(@Stream.Stream::from_iter(chunks.iter(), chunk_size=1))
+      }
+      "streamFail" => {
+        guard v is Array([Array(xs), String(e)]) else {
+          fail("http oracle: template streamFail")
+        }
+        let chunks = xs.map(x => if x is String(c) { c } else { "" })
+        Stream(
+          @Stream.Stream::from_iter(chunks.iter(), chunk_size=1).concat(
+            @Stream.Stream::fail(e),
+          ),
+        )
+      }
+      other => fail("http oracle: template part kind \{other}")
+    }
+  })
+}
+
+///|
+fn[A] oht_outcome(o : @Concurrent.Outcome[A, String], f : (A) -> Json) -> Json {
+  match o {
+    Success(v) => { "ok": f(v) }
+    Failure(e) | FailureWithCleanup(e, _) => { "err": Json::string(e) }
+    _ => { "err": Json::null() }
+  }
+}
+
+///|
+async test "oracle: Http headers, params, cookies and URLs match Effect" {
+  // The harness runner is synchronous, so the async Template cases are
+  // evaluated here first.
+  let fixture = @json.parse(oracle_http_fixture)
+  guard fixture is Object(f) && f.get("cases") is Some(Array(cases)) else {
+    fail("http oracle: bad fixture")
+  }
+  let outs : Map[String, Json] = Map([])
+  for c in cases {
+    guard c is Object(cc) &&
+      cc.get("op") is Some(String(op)) &&
+      cc.get("in") is Some(input) else {
+      continue
+    }
+    match op {
+      "template.make" =>
+        outs[op + input.stringify()] = oht_outcome(
+          @Http.Template::make(oht_template_parts(input)),
+          Json::string,
+        )
+      "template.stream" =>
+        outs[op + input.stringify()] = oht_outcome(
+          @Http.Template::stream(oht_template_parts(input)).run_collect(),
+          xs => Json::array(xs.map(Json::string)),
+        )
+      _ => ()
+    }
+  }
+  oracle_check("http", oracle_http_fixture, oracle_http_allowlist, (op, input) => {
+    match outs.get(op + input.stringify()) {
+      Some(v) => v
+      None => oht_run(op, input)
+    }
+  })
 }

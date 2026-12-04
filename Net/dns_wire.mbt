@@ -66,6 +66,8 @@ fn dns_record_type_to_u16(rt : DnsRecordType) -> UInt16 {
     TXT => 16
     AAAA => 28
     SRV => 33
+    NAPTR => 35
+    TLSA => 52
     CAA => 257
   }
 }
@@ -82,6 +84,8 @@ fn dns_record_type_from_u16(code : UInt16) -> DnsRecordType? {
     16 => Some(TXT)
     28 => Some(AAAA)
     33 => Some(SRV)
+    35 => Some(NAPTR)
+    52 => Some(TLSA)
     257 => Some(CAA)
     _ => None
   }
@@ -415,7 +419,7 @@ fn dns_encode_rdata(record : DnsRecord) -> Array[Byte] raise DnsError {
     }
     SOA(primary~, admin~, serial~, refresh~, retry~, expire~, minimum~) => {
       dns_encode_wire_name(out, primary.as_string()[:], "encode_response")
-      dns_encode_wire_name(out, admin.as_string()[:], "encode_response")
+      dns_encode_wire_name(out, admin[:], "encode_response")
       dns_push_u32(out, serial)
       dns_push_u32(out, dns_duration_u32_secs(refresh, "refresh"))
       dns_push_u32(out, dns_duration_u32_secs(retry, "retry"))
@@ -438,6 +442,55 @@ fn dns_encode_rdata(record : DnsRecord) -> Array[Byte] raise DnsError {
         out.push(b)
       }
       for b in @utf8.encode(value[:]) {
+        out.push(b)
+      }
+    }
+    NAPTR(order~, preference~, flags~, service~, regexp~, replacement~) => {
+      if order < 0 || order > 65535 || preference < 0 || preference > 65535 {
+        raise dns_error(
+          InvalidResponse,
+          "encode_response",
+          "",
+          detail="NAPTR order and preference must be in 0..65535",
+        )
+      }
+      dns_push_u16(out, order.to_uint16())
+      dns_push_u16(out, preference.to_uint16())
+      for text in [flags, service, regexp] {
+        let bytes = @utf8.encode(text[:])
+        if bytes.length() > 255 {
+          raise dns_error(
+            InvalidResponse,
+            "encode_response",
+            "",
+            detail="NAPTR character-string exceeds 255 bytes",
+          )
+        }
+        out.push(bytes.length().to_byte())
+        for b in bytes {
+          out.push(b)
+        }
+      }
+      dns_encode_wire_name(out, replacement.as_string()[:], "encode_response")
+    }
+    TLSA(cert_usage~, selector~, matching_type~, data~) => {
+      if cert_usage < 0 ||
+        cert_usage > 255 ||
+        selector < 0 ||
+        selector > 255 ||
+        matching_type < 0 ||
+        matching_type > 255 {
+        raise dns_error(
+          InvalidResponse,
+          "encode_response",
+          "",
+          detail="TLSA usage, selector and matching type must be in 0..255",
+        )
+      }
+      out.push(cert_usage.to_byte())
+      out.push(selector.to_byte())
+      out.push(matching_type.to_byte())
+      for b in data {
         out.push(b)
       }
     }
@@ -478,7 +531,7 @@ pub fn DnsMessage::encode_query(
 
 ///|
 /// Encode this DnsMessage as an RFC 1035 DNS wire response packet supporting
-/// `A`, `AAAA`, `CNAME`, `TXT`, `MX`, `SRV`, `NS`, `PTR`, `SOA`, and `CAA` records.
+/// `A`, `AAAA`, `CNAME`, `TXT`, `MX`, `SRV`, `NS`, `PTR`, `SOA`, `CAA`, `NAPTR` and `TLSA` records.
 pub fn DnsMessage::encode_response(self : DnsMessage) -> Bytes raise DnsError {
   if self.questions.length() > 65535 || self.answers.length() > 65535 {
     raise dns_error(
@@ -758,7 +811,7 @@ fn dns_decode_record(
       Some(
         SOA(
           primary=dns_parse_domain(primary_str),
-          admin=dns_parse_domain(admin_str),
+          admin=admin_str,
           serial~,
           refresh~,
           retry~,
@@ -809,6 +862,89 @@ fn dns_decode_record(
           )
       }
       Some(CAA(critical=(flag & 0x80) != 0, tag~, value~))
+    }
+    Some(NAPTR) => {
+      if rdlen < 8 {
+        raise dns_error(
+          InvalidResponse,
+          "decode",
+          "",
+          record_type=NAPTR,
+          detail="NAPTR RDATA too short: \{rdlen}",
+        )
+      }
+      let order = dns_read_u16(packet, rdata_start).to_int()
+      let preference = dns_read_u16(packet, rdata_start + 2).to_int()
+      let texts : Array[String] = []
+      let mut pos = rdata_start + 4
+      for _ in 0..<3 {
+        if pos >= rdata_end || pos + 1 + packet[pos].to_int() > rdata_end {
+          raise dns_error(
+            InvalidResponse,
+            "decode",
+            "",
+            record_type=NAPTR,
+            detail="NAPTR character-string exceeds RDLENGTH",
+          )
+        }
+        let slen = packet[pos].to_int()
+        let s = @utf8.decode(packet[pos + 1:pos + 1 + slen]) catch {
+          _ =>
+            raise dns_error(
+              InvalidResponse,
+              "decode",
+              "",
+              record_type=NAPTR,
+              detail="invalid UTF-8 in NAPTR character-string",
+            )
+        }
+        texts.push(s)
+        pos = pos + 1 + slen
+      }
+      let (replacement, next_off) = dns_decode_wire_name(packet, pos)
+      if next_off != rdata_end {
+        raise dns_error(
+          InvalidResponse,
+          "decode",
+          replacement,
+          record_type=NAPTR,
+          detail="NAPTR RDATA trailing bytes",
+        )
+      }
+      let replacement = if replacement.length() == 0 {
+        "."
+      } else {
+        replacement
+      }
+      Some(
+        NAPTR(
+          order~,
+          preference~,
+          flags=texts[0],
+          service=texts[1],
+          regexp=texts[2],
+          replacement=dns_parse_domain(replacement),
+        ),
+      )
+    }
+    Some(TLSA) => {
+      if rdlen < 4 {
+        raise dns_error(
+          InvalidResponse,
+          "decode",
+          "",
+          record_type=TLSA,
+          detail="TLSA RDATA too short: \{rdlen}",
+        )
+      }
+      Some(
+        TLSA(
+          cert_usage=packet[rdata_start].to_int(),
+          selector=packet[rdata_start + 1].to_int(),
+          matching_type=packet[rdata_start + 2].to_int(),
+          data=packet[rdata_start + 3:rdata_end].to_owned(),
+        ),
+      )
     }
   }
 }

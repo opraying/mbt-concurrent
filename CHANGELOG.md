@@ -2,7 +2,7 @@
 
 ## 0.6.0 (unreleased)
 
-### Wave 9: Stm blocking semantics, cache in-flight lookups, PersistedCache storage and Rpc wire text (Effect 4.2.0)
+### Wave 9: Stm blocking semantics, cache in-flight lookups, PersistedCache and Persistable storage, Rpc wire text, Net and Platform parsers (Effect 4.2.0)
 
 - **Stm** (breaking): `TxQueue` follows Effect's lifecycle (`Open` / `Closing(cause)` / `Done(cause)`):
   - `end` closes with `Cause.Done`; `fail` / `fail_cause` / `interrupt` close with a cause; a closing queue drains and then is done.
@@ -34,6 +34,27 @@
 - **Rpc** (breaking): `RpcClient::call_client_stream` over `schema_binary` dies before sending anything, with the `SchemaError` text Effect's SchemaBinary parser throws for a message outside its envelope. Effect 4.2.0 has no client streams; it used to send the request and then fail to encode the first chunk.
 - **Rpc**: new oracle cases (`serveJson/*`) run Effect's `RpcServer.make` in memory over the json serialization and compare every message the server sends: payload decode failures, response encode failures, fatal defects and unknown tags.
 - **Interop**: `scripts/interop/run.sh` also runs Effect's `RpcClient` against `RpcServer::to_http_effect_websocket` for every serialization.
+- **Net** (breaking): new `NAPTR` and `TLSA` DNS records; the SOA `admin` field is a `String`; `record_types` follows Effect's order (12 types); `make_record` failures use Effect's messages.
+- **Net** (breaking): `DnsError`, `NetAddressError`, `SocketError`, `SocketServerError` and the datagram "unsupported" error carry Effect's messages (e.g. `SocketError::OpenError` reads "An error occurred during Open"; the detail stays in `Show`).
+- **Net** (breaking): the address parsers follow Effect's order of checks and messages:
+  - IPv4: "expected exactly four decimal octets", "leading zeroes are not allowed", "octets must be at most 255"; IPv6 is a port of `parseIpv6Segments`; scoped IPv6 validates the zone ("invalid IPv6 scope identifier", numeric zones above 2^32−1 fail) and `scoped_ipv6_literal_from_string` requires a `%`.
+  - `MacAddress::parse`: "expected six two-digit hexadecimal octets separated by colons"; `from_octets` / `from_segments` name the valid range.
+  - `InetAddress::parse` is a port of `inetAddressFromString` (bracket, scope and port order; "only IPv6 addresses use brackets"); ports must be unpadded decimals. `InetAddress::from_host_string` goes through it and resolves zone names through the interface scope ids.
+  - Host names: any character outside `[A-Za-z0-9_.-]` fails first with "invalid domain name"; labels then fail with Effect's combined message. `NameServer::from_string` uses Effect's `host:53` / `[host]:53` rule. `IpNetwork` prefixes must be unpadded digits ("prefix length must be an integer from 0 through 32/128").
+  - URLs (`to_url`, `format_url`) use WHATWG host serialisation: bracketed compressed IPv6 without a dotted IPv4 tail; scoped addresses fail with "scoped IPv6 addresses are not supported by WHATWG URLs".
+- **Net**: new oracle suite (346 cases) for addresses, hosts, name servers, networks, URLs, DNS records and error messages.
+- **Platform** (breaking): `CommandLine` quoting is a port of Effect's (reserved words, Windows argument and program rules, PowerShell `--%`, NUL and Windows double-quote errors with Effect's messages). `CommandLine::display` no longer raises: secrets print as unquoted `<redacted>` and control characters are escaped. `CommandLine::template` errors end with " in template part N", and blanks are space, tab and newline only.
+- **Platform** (breaking): `Path::format` follows Node (adds the dot to `ext`, no extra separator when `dir` is the root). `Path::from_file_url` uses Effect's method name and descriptions, reads backslashes as `/`, removes dot segments and accepts `%00`.
+- **Platform** (breaking): `UserDirectories::from_platform` no longer raises; an unknown platform uses the Linux (XDG) rules.
+- **Platform** (breaking): the noop `FileSystem` (`make_noop`) behaves like Effect's `makeNoop`: `copy` / reads / writes fail with `NotFound` naming Effect's method, and directory / temp-file creation die with "not implemented".
+- **Platform** (breaking): the file-system key-value store escapes keys with the `encodeURIComponent` set (`! * ' ( )` are kept, a leading dot is no longer escaped), names its internal files `#kv-tmp-` / `#kv-lock-` / `#kv-stale-`, and reports "Invalid key <key>". Stores written by earlier versions may hold keys under other file names.
+- **Platform**: new oracle suite (759 cases) for paths, command lines, child-process builders, user directories, terminals, the noop file system and the file KV store.
+- **State** (breaking): `Cache` and `ScopedCache` `size`, `contains` / `has` and `keys` count a key whose lookup is still running, as Effect stores the pending entry (`keys` lists those first). `size` and `keys` now require `K : Eq + Hash`. `stats().size` still counts stored entries only.
+- **State** (breaking): a `ScopedCache` lookup invalidated while it runs answers its leader and followers with the value, like Effect; the cache does not keep it and releases its entry scope at once. It used to interrupt them with `Superseded`.
+- **State**: new oracle cases (`cacheConc/*`, `scopedCacheConc/*`) for in-flight dedup, invalidation during a lookup and TTL on a TestClock.
+- **Persistence** (breaking, storage): `Persistable::make` with string codecs stores Effect's `exitSchema` format, each encoded value or error as a JSON string (`{"_tag":"Success","value":"..."}`, `{"_tag":"Failure","cause":[{"_tag":"Fail","error":"..."}]}`). The custom `{"tag":"success",...}` format is gone; entries written in it no longer decode (`CodecError`). `PersistedCache::size` requires `K : Eq + Hash`.
+- **Http**: new oracle cases for `Etag` file-info generators and `Template.make` / `Template.stream` (no divergence found).
+- Audit: `docs/AUDIT_WAVE9.md`.
 
 ### Wave 8: wire compatibility with Effect 4.2.0 (oracle allowlist burn-down, cross-runtime interop tests)
 

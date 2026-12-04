@@ -172,6 +172,69 @@ export const suite = {
       const map = new Map(m.map(([k, v, p]) => [k, p === null ? { value: v } : { value: v, properties: p }]))
       add("baggage.toHeader", JSON.stringify(m), m, T.baggageToHeader(map))
     }
+
+    // ---- Etag (Effect http/Etag): toString of the file-info generators
+    const Etag = await load("http/Etag")
+    const Eff = await load("Effect")
+    const Lay = await load("Layer")
+    const Opt = await load("Option")
+    const etagCases = [[0, null], [0, 0], [255, 1700000000123], [1024, -1], [4096, 86400000], [9007199254740991, 8640000000000000], [1, -8640000000000000]]
+    for (const weak of [false, true]) {
+      for (const [size, mtime] of etagCases) {
+        const info = { type: "File", size: BigInt(size), mtime: mtime === null ? Opt.none() : Opt.some(new Date(mtime)) }
+        const tag = await Eff.runPromise(Eff.gen(function*() {
+          const g = yield* Etag.Generator
+          return yield* g.fromFileInfo(info)
+        }).pipe(Eff.provide(weak ? Etag.layerWeak : Etag.layer)))
+        add("etag", JSON.stringify([size, mtime, weak]), [size, mtime, weak], { tag: tag._tag, value: tag.value, header: Etag.toString(tag) })
+      }
+    }
+    void Lay
+
+    // ---- Template (Effect http/Template): make / stream over string parts.
+    // A part is ["raw", s] (template text), ["text", s], ["opt", s | null],
+    // ["async", s], ["fail", e] or ["stream", [s...]] (stream only).
+    const Tpl = await load("http/Template")
+    const Str = await load("Stream")
+    const tplArgs = (parts) => {
+      const strings = [""]
+      const args = []
+      for (const [k, v] of parts) {
+        if (k === "raw") { strings[strings.length - 1] += v; continue }
+        args.push(k === "text" ? v
+          : k === "opt" ? (v === null ? Opt.none() : Opt.some(v))
+          : k === "async" ? Eff.suspend(() => Eff.succeed(v))
+          : k === "fail" ? Eff.suspend(() => Eff.fail(v))
+          : k === "stream" ? Str.fromIterable(v)
+          : k === "streamFail" ? Str.concat(Str.fromIterable(v[0]), Str.fail(v[1]))
+          : undefined)
+        strings.push("")
+      }
+      return [Object.assign(strings, { raw: strings }), args]
+    }
+    const tplExit = async (eff) => {
+      const ex = await Eff.runPromiseExit(eff)
+      return ex._tag === "Success" ? { ok: ex.value } : { err: ex.cause.reasons[0].error ?? null }
+    }
+    const tplCases = [
+      [], [["raw", "hello"]], [["raw", "<p>"], ["text", "a&b"], ["raw", "</p>"]], [["text", "x"], ["text", "y"]],
+      [["raw", "a"], ["opt", null], ["raw", "b"], ["opt", "c"]], [["raw", "n="], ["async", "1"], ["raw", ";"]],
+      [["async", "a"], ["async", ""], ["async", "c"]], [["raw", "x"], ["fail", "boom"], ["raw", "y"]],
+      [["text", ""], ["raw", ""], ["opt", ""]], [["raw", "é€"], ["text", "😀"], ["async", "'\""]]
+    ]
+    for (const parts of tplCases) {
+      const [s, a] = tplArgs(parts)
+      add("template.make", JSON.stringify(parts), parts, await tplExit(Tpl.make(s, ...a)))
+    }
+    const streamCases = [
+      ...tplCases,
+      [["raw", "a"], ["stream", ["b", "c"]], ["raw", "d"]], [["stream", []]], [["stream", ["", "x"]], ["text", "y"]],
+      [["raw", "<"], ["streamFail", [["1", "2"], "bad"]], ["raw", ">"]], [["async", "a"], ["stream", ["b"]], ["opt", "c"], ["raw", ""]]
+    ]
+    for (const parts of streamCases) {
+      const [s, a] = tplArgs(parts)
+      add("template.stream", JSON.stringify(parts), parts, await tplExit(Str.runCollect(Tpl.stream(s, ...a))))
+    }
     return out
   }
 }

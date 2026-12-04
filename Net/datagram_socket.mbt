@@ -17,20 +17,26 @@ pub(all) suberror DatagramSocketError {
 }
 
 ///|
-/// Human-readable error message for a DatagramSocketError.
+/// Human-readable error message for a DatagramSocketError. An unsupported
+/// capability returns its detail, as Effect's `<runtime> does not support
+/// <capability>` message.
 pub fn DatagramSocketError::message(self : DatagramSocketError) -> String {
   match self {
     DatagramOpenError(msg) => "DatagramSocketOpenError: \{msg}"
     DatagramReadError(msg) => "DatagramSocketReadError: \{msg}"
     DatagramWriteError(msg) => "DatagramSocketWriteError: \{msg}"
     DatagramClosedError(msg) => "DatagramSocketClosedError: \{msg}"
-    DatagramUnsupportedError(msg) => "DatagramSocketUnsupportedError: \{msg}"
+    DatagramUnsupportedError(msg) => msg
   }
 }
 
 ///|
 pub impl Show for DatagramSocketError with fn output(self, logger) {
-  logger.write_string(self.message())
+  match self {
+    DatagramUnsupportedError(msg) =>
+      logger.write_string("DatagramSocketUnsupportedError: \{msg}")
+    _ => logger.write_string(self.message())
+  }
 }
 
 ///|

@@ -15,9 +15,10 @@ fn[A, E : @debug.Debug] parity_ok_pf(
 ///|
 test "Platform/Effect Path::format edge cases (root empty + dir slash, name+ext, trailing slash)" {
   let p = @Platform.Path::posix()
+  // As Node / Effect path.format: "/" is added unless dir is the root itself.
   assert_eq(
     p.format({ root: "", dir: "/", base: "a", ext: "", name: "", }),
-    "/a",
+    "//a",
   )
   assert_eq(
     p.format({ root: "/", dir: "", base: "a", ext: "", name: "", }),
@@ -28,12 +29,16 @@ test "Platform/Effect Path::format edge cases (root empty + dir slash, name+ext,
     "/a",
   )
   assert_eq(
-    p.format({ root: "", dir: "/", base: "", ext: ".txt", name: "hello", }),
+    p.format({ root: "/", dir: "/", base: "", ext: ".txt", name: "hello", }),
     "/hello.txt",
   )
   assert_eq(
     p.format({ root: "", dir: "/a/b/", base: "c.md", ext: "", name: "", }),
-    "/a/b/c.md",
+    "/a/b//c.md",
+  )
+  assert_eq(
+    p.format({ root: "", dir: "", base: "", ext: "ts", name: "index", }),
+    "index.ts",
   )
   assert_eq(
     p.format({ root: "", dir: "", base: "", ext: ".ts", name: "index", }),
@@ -73,7 +78,7 @@ test "Platform/Effect Path::from_file_url uppercase LOCALHOST, percent decoding,
   for
     bad in [
       "http:///tmp/a", "file://otherhost/tmp/a", "file:///tmp/%", "file:///tmp/%ZZ",
-      "file:///tmp/a%2Fb", "file:///tmp/a%00b", "file:///tmp/a\u{0000}b",
+      "file:///tmp/a%2Fb",
     ] {
     let is_bad_arg = try {
       let _ = p.from_file_url(bad[:])
@@ -81,13 +86,16 @@ test "Platform/Effect Path::from_file_url uppercase LOCALHOST, percent decoding,
     } catch {
       @Platform.PlatformError::BadArgument(
         module_name="Path",
-        method_name="from_file_url",
+        method_name="fromFileUrl",
         ..
       ) => true
       _ => false
     }
     assert_true(is_bad_arg)
   }
+  // Like Effect (decodeURIComponent after URL parsing), an encoded NUL decodes.
+  assert_eq(p.from_file_url("file:///tmp/a%00b"), "/tmp/a\u{0000}b")
+  assert_eq(p.from_file_url("file:///a/./b/../c"), "/a/c")
 }
 
 ///|
@@ -557,18 +565,16 @@ test "Platform/Effect CommandLine::parse & template quote/escape parsing & Windo
     ["psql \"--password=", "\""][:],
     [@Platform.CommandLineWord::Secret(secret)][:],
   )
-  assert_eq(@Platform.CommandLine::display(templated[:]), "psql '<redacted>'")
+  assert_eq(@Platform.CommandLine::display(templated[:]), "psql <redacted>")
 
-  // Windows format quotes cmd.exe metacharacters & quote_cmd caret-escapes them
-  assert_eq(@Platform.CommandLine::quote("a&b", format=Windows), "\"a&b\"")
+  // Like Effect, the Windows format quotes only for the program's argument
+  // parser (blanks and quotes); quote_cmd also caret-escapes cmd.exe metacharacters.
+  assert_eq(@Platform.CommandLine::quote("a&b", format=Windows), "a&b")
   assert_eq(
     @Platform.CommandLine::quote("foo|bar>out", format=Windows),
-    "\"foo|bar>out\"",
+    "foo|bar>out",
   )
-  assert_eq(
-    @Platform.CommandLine::quote("%PATH%", format=Windows),
-    "\"%PATH%\"",
-  )
+  assert_eq(@Platform.CommandLine::quote("a b", format=Windows), "\"a b\"")
   assert_eq(@Platform.CommandLine::quote_cmd("a&b"), "^\"a^&b^\"")
   assert_eq(@Platform.CommandLine::quote_cmd("foo|bar"), "^\"foo^|bar^\"")
 }

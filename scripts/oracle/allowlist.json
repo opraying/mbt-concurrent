@@ -39,5 +39,11 @@
   },
   "stm": {
     "tag:die": "Forced by the language: TxSemaphore aborts on a non-positive permit count (and on negative initial permits) with Effect's message, where Effect dies with a defect; a MoonBit abort cannot be caught, so the harness reports {aborts: true} instead of running the operation (the aborts are covered by panic tests)"
-  }
+  },
+  "net": {
+    "tag:int-args": "Forced by the language: Ipv4Address::from_octets takes Int arguments, so a non-integer octet (1.5) cannot be passed; Effect rejects it at run time",
+    "tag:uint32-serial": "Forced by the language: the SOA serial is a UInt32, so 4294967296 cannot be constructed; Effect rejects it at run time (\"invalid SOA record serial\")",
+    "tag:open-kind": "SocketError::OpenError carries no Unknown/Timeout kind (a timeout is OpenError with a detail), so its message is always Effect's Unknown text \"An error occurred during Open\"; not a wire format (SocketError has no encoding here)"
+  },
+  "platform": {}
 }

@@ -209,6 +209,23 @@ async test "Persistable and ResultPersistence TTL expiration with TestClock and 
       )
     Err(_) => fail("serialize_exit die failed")
   }
+  // String codecs store Effect's exitSchema format, values as JSON strings.
+  assert_eq(
+    desc.serialize_exit(@Concurrent.Exit::ExitSuccess(42)),
+    Ok("{\"_tag\":\"Success\",\"value\":\"42\"}"),
+  )
+  assert_eq(
+    desc.serialize_exit(@Concurrent.Exit::fail("not_found")),
+    Ok(
+      "{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":\"not_found\"}]}",
+    ),
+  )
+  assert_true(
+    desc.deserialize_exit("{\"_tag\":\"Success\",\"value\":\"x\"}") is Err(_),
+  )
+  assert_true(
+    desc.deserialize_exit("{\"tag\":\"success\",\"value\":\"1\"}") is Err(_),
+  )
 
   // ttl_to_expires_ms helper (#alias(unsafe_ttl_to_expires))
   assert_eq(

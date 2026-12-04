@@ -366,7 +366,7 @@ test "CommandLine quoting, joining, and secret redaction" {
     @Platform.CommandLine::join_words(words[:]),
     "curl -H 'Bearer top-secret'",
   )
-  assert_eq(@Platform.CommandLine::display(words[:]), "curl -H '<redacted>'")
+  assert_eq(@Platform.CommandLine::display(words[:]), "curl -H <redacted>")
   let has_nul_err = try {
     let _ = @Platform.CommandLine::quote("bad\u{0000}arg")
     false

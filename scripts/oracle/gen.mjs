@@ -235,7 +235,8 @@ for (const f of suiteFiles) {
       : ids.has(key)
     if (!hit) throw new Error(`oracle ${suite.name}: allowlist entry ${key} matches no case`)
   }
-  const body = cases.map((c) => JSON.stringify(canon(c.tags?.length ? { id: c.id, op: c.op, tags: c.tags, in: c.in, out: c.out } : { id: c.id, op: c.op, in: c.in, out: c.out })))
+  // U+2028 / U+2029 end a line in a MoonBit `#|` string, so they are escaped (still valid JSON).
+  const body = cases.map((c) => JSON.stringify(canon(c.tags?.length ? { id: c.id, op: c.op, tags: c.tags, in: c.in, out: c.out } : { id: c.id, op: c.op, in: c.in, out: c.out })).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029"))
   const json = `{"suite":${JSON.stringify(suite.name)},"effect":${JSON.stringify(effectVersion)},"cases":[\n${body.join(",\n")}\n]}\n`
   emit(join(here, "fixtures", suite.name + ".json"), json)
   const ident = suite.name.replace(/[^A-Za-z0-9]/g, "_")

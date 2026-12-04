@@ -5,16 +5,45 @@
 /// result are keyed, serialized, and deserialized for durable persistence.
 pub struct Persistable[K, V, E] {
   priv primary_key_fn : (K) -> String
-  priv encode_success : (V) -> String
-  priv decode_success : (String) -> Result[V, String]
-  priv encode_error : (E) -> String
-  priv decode_error : (String) -> Result[E, String]
-  priv exit_schema_opt : @Schema.Schema[@Concurrent.Exit[V, E]]?
+  priv exit_schema : @Schema.Schema[@Concurrent.Exit[V, E]]
+}
+
+///|
+/// A JSON-string schema over explicit string codecs: the value is stored as the
+/// JSON string `encode(v)`, and `decode` failures are schema errors.
+fn[A] persistable_string_schema(
+  expected : String,
+  encode : (A) -> String,
+  decode : (String) -> Result[A, String],
+) -> @Schema.Schema[A] {
+  @Schema.Schema::declare_(
+    expected~,
+    encode=v => @json.Json::string(encode(v)),
+    decode=j => {
+      match j {
+        String(s) =>
+          match decode(s) {
+            Ok(v) => v
+            Err(message) =>
+              raise @Schema.SchemaError::SchemaError(
+                @Schema.Issue::InvalidValue(actual=Some(j), message~),
+              )
+          }
+        _ =>
+          raise @Schema.SchemaError::SchemaError(
+            @Schema.Issue::InvalidType(expected~, actual=Some(j)),
+          )
+      }
+    },
+  )
 }
 
 ///|
 /// Construct a `Persistable[K, V, E]` descriptor from a primary-key extractor and
 /// explicit string codecs for success values `V` and typed domain errors `E`.
+/// Exits are stored in Effect's `Persistable.exitSchema` format, with each
+/// encoded value or error as a JSON string: `{"_tag":"Success","value":"..."}`
+/// or `{"_tag":"Failure","cause":[{"_tag":"Fail","error":"..."}]}`.
 #alias(new)
 pub fn[K, V, E] Persistable::make(
   primary_key~ : (K) -> String,
@@ -25,11 +54,10 @@ pub fn[K, V, E] Persistable::make(
 ) -> Persistable[K, V, E] {
   {
     primary_key_fn: primary_key,
-    encode_success,
-    decode_success,
-    encode_error,
-    decode_error,
-    exit_schema_opt: None,
+    exit_schema: Persistable::exit_schema(
+      persistable_string_schema("success", encode_success, decode_success),
+      persistable_string_schema("error", encode_error, decode_error),
+    ),
   }
 }
 
@@ -337,11 +365,7 @@ pub fn[K : Show, V, E] Persistable::from_schema(
   }
   {
     primary_key_fn: pk_fn,
-    encode_success: _ => "",
-    decode_success: _ => Err("schema-backed Persistable"),
-    encode_error: _ => "",
-    decode_error: _ => Err("schema-backed Persistable"),
-    exit_schema_opt: Some(Persistable::exit_schema(success, failure)),
+    exit_schema: Persistable::exit_schema(success, failure),
   }
 }
 
@@ -361,42 +385,9 @@ pub fn[K, V, E] Persistable::serialize_exit(
   self : Persistable[K, V, E],
   exit : @Concurrent.Exit[V, E],
 ) -> Result[String, StoreError] {
-  if self.exit_schema_opt is Some(schema) {
-    return schema
-      .encode_json_string_result(exit)
-      .map_err(issue => StoreError::CodecError(issue.format()))
-  }
-  let obj : Map[String, @json.Json] = Map([])
-  match exit {
-    ExitSuccess(v) => {
-      obj["tag"] = @json.Json::string("success")
-      obj["value"] = @json.Json::string((self.encode_success)(v))
-    }
-    ExitFailure(cause) =>
-      match cause.find_fail() {
-        Some(e) => {
-          obj["tag"] = @json.Json::string("failure")
-          obj["error"] = @json.Json::string((self.encode_error)(e))
-        }
-        None =>
-          match cause.find_die() {
-            Some(d) => {
-              obj["tag"] = @json.Json::string("defect")
-              obj["message"] = @json.Json::string(d.message)
-              obj["location"] = @json.Json::string(d.location)
-            }
-            None =>
-              match cause.find_interrupt() {
-                Some(reason) => {
-                  obj["tag"] = @json.Json::string("interrupt")
-                  obj["reason"] = @json.Json::string(reason.to_string())
-                }
-                None => obj["tag"] = @json.Json::string("empty")
-              }
-          }
-      }
-  }
-  Ok(@json.Json::object(obj).stringify())
+  self.exit_schema
+  .encode_json_string_result(exit)
+  .map_err(issue => StoreError::CodecError(issue.format()))
 }
 
 ///|
@@ -417,89 +408,9 @@ pub fn[K, V, E] Persistable::deserialize_exit(
   self : Persistable[K, V, E],
   raw : String,
 ) -> Result[@Concurrent.Exit[V, E], StoreError] {
-  if self.exit_schema_opt is Some(schema) {
-    return schema
-      .decode_json_string_result(raw)
-      .map_err(issue => StoreError::CodecError(issue.format()))
-  }
-  let parsed = @json.parse(raw[:]) catch {
-    err =>
-      return Err(
-        StoreError::CodecError(
-          "Persistable::deserialize_exit invalid JSON: \{@debug.to_string(err)}",
-        ),
-      )
-  }
-  let obj = match parsed {
-    Object(m) => m
-    _ =>
-      return Err(
-        StoreError::CodecError(
-          "Persistable::deserialize_exit expected JSON object",
-        ),
-      )
-  }
-  match persistable_json_string(obj, "tag") {
-    Some("success") =>
-      match persistable_json_string(obj, "value") {
-        Some(encoded) =>
-          match (self.decode_success)(encoded) {
-            Ok(v) => Ok(@Concurrent.Exit::ExitSuccess(v))
-            Err(msg) =>
-              Err(
-                StoreError::CodecError(
-                  "Persistable::deserialize_exit success decode failed: \{msg}",
-                ),
-              )
-          }
-        None =>
-          Err(
-            StoreError::CodecError(
-              "Persistable::deserialize_exit missing 'value' field",
-            ),
-          )
-      }
-    Some("failure") =>
-      match persistable_json_string(obj, "error") {
-        Some(encoded) =>
-          match (self.decode_error)(encoded) {
-            Ok(e) => Ok(@Concurrent.Exit::fail(e))
-            Err(msg) =>
-              Err(
-                StoreError::CodecError(
-                  "Persistable::deserialize_exit error decode failed: \{msg}",
-                ),
-              )
-          }
-        None =>
-          Err(
-            StoreError::CodecError(
-              "Persistable::deserialize_exit missing 'error' field",
-            ),
-          )
-      }
-    Some("defect") => {
-      let message = persistable_json_string(obj, "message").unwrap_or("defect")
-      let location = persistable_json_string(obj, "location").unwrap_or(
-        "Persistable::deserialize_exit",
-      )
-      Ok(@Concurrent.Exit::die({ message, location, }))
-    }
-    Some("interrupt") => {
-      let reason = persistable_json_string(obj, "reason").unwrap_or(
-        "interrupted",
-      )
-      Ok(@Concurrent.Exit::interrupt(UserRequested(reason)))
-    }
-    Some("empty") =>
-      Ok(@Concurrent.Exit::ExitFailure(@Concurrent.Cause::empty()))
-    _ =>
-      Err(
-        StoreError::CodecError(
-          "Persistable::deserialize_exit unknown or missing 'tag' field",
-        ),
-      )
-  }
+  self.exit_schema
+  .decode_json_string_result(raw)
+  .map_err(issue => StoreError::CodecError(issue.format()))
 }
 
 ///|

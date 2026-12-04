@@ -117,7 +117,7 @@ async test "KeyValueStore file system: arbitrary keys round-trip through percent
   }
   let keys = [
     "plain", "with space", "a/b/c", "../escape", ".hidden", "..x", "%41", "100%",
-    "ünïcødé", "emoji 🎉", "tab\there", "new\nline", ".kv-tmp-looks-internal",
+    "ünïcødé", "emoji 🎉", "tab\there", "new\nline", "#kv-tmp-looks-internal",
     "~tilde",
   ]
   for k in keys {
@@ -139,7 +139,7 @@ async test "KeyValueStore file system: arbitrary keys round-trip through percent
   assert_eq(files.length(), keys.length())
   for f in files {
     assert_true(!f.contains("/"))
-    assert_true(!f.has_prefix("."))
+    assert_true(!f.has_prefix("#kv-") && f != "." && f != "..")
   }
   // Keys that cannot be encoded are rejected without touching the directory
   for bad in ["", ".", ".."] {

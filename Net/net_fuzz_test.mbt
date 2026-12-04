@@ -118,7 +118,7 @@ fn gen_dns_record() -> @Testing.Gen[@Net.DnsRecord] {
       let ((primary, admin), ser) = p
       @Net.DnsRecord::SOA(
         primary=@Net.domain_name_from_input_unsafe(Text(primary)),
-        admin=@Net.domain_name_from_input_unsafe(Text(admin)),
+        admin~,
         serial=ser.reinterpret_as_uint(),
         refresh=@Concurrent.Duration::seconds(3600L),
         retry=@Concurrent.Duration::seconds(600L),

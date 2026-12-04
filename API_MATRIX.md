@@ -615,8 +615,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `invalidateWhen` | `async fn[K : Eq + Hash, V, E] Cache::invalidate_when(Self[K, V, E], K, (V) -> Bool) -> Bool noraise` |
 | `refresh` | `async fn[K : Eq + Hash, V, E] Cache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise` |
 | `invalidateAll` | `fn[K, V, E] Cache::invalidate_all(Self[K, V, E]) -> Unit` |
-| `size` | `fn[K, V, E] Cache::size(Self[K, V, E]) -> Int32` |
-| `keys` | `fn[K, V, E] Cache::keys(Self[K, V, E]) -> Array[K]` |
+| `size` | `fn[K : Eq + Hash, V, E] Cache::size(Self[K, V, E]) -> Int32` |
+| `keys` | `fn[K : Eq + Hash, V, E] Cache::keys(Self[K, V, E]) -> Array[K]` |
 | `values` | `fn[K, V, E] Cache::values(Self[K, V, E]) -> Array[V]` |
 | `entries` | `fn[K, V, E] Cache::entries(Self[K, V, E]) -> Array[(K, V)]` |
 
@@ -3200,8 +3200,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `invalidateWhen` | `async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(Self[K, V, E], K, (V) -> Bool) -> Bool noraise` |
 | `refresh` | `async fn[K : Eq + Hash, V, E] ScopedCache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise` |
 | `invalidateAll` | `async fn[K, V, E] ScopedCache::invalidate_all(Self[K, V, E]) -> Int32 noraise` |
-| `size` | `fn[K, V, E] ScopedCache::size(Self[K, V, E]) -> Int32` |
-| `keys` | `fn[K, V, E] ScopedCache::keys(Self[K, V, E]) -> Array[K]` |
+| `size` | `fn[K : Eq + Hash, V, E] ScopedCache::size(Self[K, V, E]) -> Int32` |
+| `keys` | `fn[K : Eq + Hash, V, E] ScopedCache::keys(Self[K, V, E]) -> Array[K]` |
 | `values` | `fn[K, V, E] ScopedCache::values(Self[K, V, E]) -> Array[V]` |
 | `entries` | `fn[K, V, E] ScopedCache::entries(Self[K, V, E]) -> Array[(K, V)]` |
 
@@ -5127,7 +5127,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | --- | --- |
 | `quote` | `fn CommandLine::quote(StringView, format? : CommandLineFormat) -> String raise CommandLineError` |
 | `join` | `fn CommandLine::join(ArrayView[String], format? : CommandLineFormat) -> String raise CommandLineError` |
-| `display` | `fn CommandLine::display(ArrayView[CommandLineWord], format? : CommandLineFormat) -> String raise CommandLineError` |
+| `display` | `fn CommandLine::display(ArrayView[CommandLineWord], format? : CommandLineFormat) -> String` |
 | `template` | `fn CommandLine::template(ArrayView[String], ArrayView[CommandLineWord]) -> Array[CommandLineWord] raise CommandLineError` |
 
 </details>

@@ -6,6 +6,8 @@ let kv_hex_chars : FixedArray[Char] = [
 ]
 
 ///|
+/// The bytes JavaScript's `encodeURIComponent` leaves as they are:
+/// `A-Z a-z 0-9 - _ . ! ~ * ' ( )`.
 fn kv_is_unreserved_byte(b : Byte) -> Bool {
   let v = b.to_int()
   (v >= 0x30 && v <= 0x39) ||
@@ -13,22 +15,26 @@ fn kv_is_unreserved_byte(b : Byte) -> Bool {
   (v >= 0x61 && v <= 0x7A) ||
   v == 0x2D || // -
   v == 0x5F || // _
+  v == 0x2E || // .
+  v == 0x21 || // !
   v == 0x7E || // ~
-  v == 0x2E // .
+  v == 0x2A || // *
+  v == 0x27 || // '
+  v == 0x28 || // (
+  v == 0x29 // )
 }
 
 ///|
 fn kv_encode_key(key : String) -> Result[String, @Persistence.StoreError] {
   if key.is_empty() || key == "." || key == ".." {
-    return Err(@Persistence.StoreError::CodecError("Invalid key: \{key}"))
+    return Err(@Persistence.StoreError::CodecError("Invalid key \{key}"))
   }
   let bytes = @utf8.encode(key[:])
   let sb = StringBuilder()
   for idx = 0; idx < bytes.length(); idx = idx + 1 {
     let b = bytes[idx]
     let v = b.to_int()
-    // Encode a leading '.' so valid keys can never collide with internal `.kv-tmp-*` files.
-    if kv_is_unreserved_byte(b) && !(idx == 0 && v == 0x2E) {
+    if kv_is_unreserved_byte(b) {
       sb.write_char(Int32::unsafe_to_char(v))
     } else {
       sb.write_char('%')
@@ -54,9 +60,9 @@ fn kv_hex_nibble(c : Char) -> Int32? {
 
 ///|
 fn kv_decode_key(filename : String) -> String? {
-  // `.kv-*` names are the store's own temporary, lock and stale-lock files; a key
-  // starting with '.' is always stored with its '.' percent-encoded.
-  if filename.has_prefix(".kv-") {
+  // `#kv-*` names are the store's own temporary, lock and stale-lock files; a key
+  // never maps to one, because `encodeURIComponent` writes '#' as "%23".
+  if filename.has_prefix("#kv-") {
     return None
   }
   let chars : Array[Char] = []
@@ -150,7 +156,7 @@ fn kv_lock_name(encoded : String) -> String {
   }
   let hex = hash.to_string(radix=16)
   let sb = StringBuilder()
-  sb.write_string(".kv-lock-")
+  sb.write_string("#kv-lock-")
   for _ in hex.length()..<16 {
     sb.write_char('0')
   }
@@ -164,7 +170,7 @@ fn kv_is_already_exists(err : PlatformError) -> Bool {
 }
 
 ///|
-/// Create a uniquely named `.kv-tmp-*` file holding `value` with an exclusive create
+/// Create a uniquely named `#kv-tmp-*` file holding `value` with an exclusive create
 /// (`O_CREAT|O_EXCL`), retrying on a name clash. Exclusive creation makes the name
 /// unique among all live writers, so it doubles as the lock token.
 async fn kv_create_temp(
@@ -172,7 +178,7 @@ async fn kv_create_temp(
   value : Bytes,
 ) -> @Concurrent.Outcome[String, @Persistence.StoreError] noraise {
   for _ in 0..<16 {
-    let path = fs_join(ctx.directory, ".kv-tmp-\{fs_unique_name()}")
+    let path = fs_join(ctx.directory, "#kv-tmp-\{fs_unique_name()}")
     match ctx.fs.write_file(path, value[:], flag=WX) {
       Success(_) => return Success(path)
       Failure(err) if kv_is_already_exists(err) => continue
@@ -198,7 +204,7 @@ async fn kv_create_temp(
 /// and the rename, a live lock is removed; its holder notices when it re-checks
 /// ownership before committing and fails its operation instead of writing.
 async fn kv_lock_break(ctx : KvFsCtx, lock_path : String) -> Unit noraise {
-  let stale = fs_join(ctx.directory, ".kv-stale-\{fs_unique_name()}")
+  let stale = fs_join(ctx.directory, "#kv-stale-\{fs_unique_name()}")
   if ctx.fs.rename(lock_path, stale) is Success(_) {
     ignore(ctx.fs.remove(stale, force=true))
   }
@@ -359,7 +365,7 @@ async fn[A] kv_with_key_lock(
     other => return other.map(_ => panic())
   }
   // Until the rename commits, any exit (a failed or partial write, a failed rename,
-  // or cancellation) removes the temporary file so no `.kv-tmp-*` debris is left.
+  // or cancellation) removes the temporary file so no `#kv-tmp-*` debris is left.
   let committed = Ref(false)
   defer (@async.protect_from_cancel(() => {
     kv_discard_uncommitted(ctx.fs, tmp, committed)
@@ -478,8 +484,12 @@ async fn kv_locked_modify(
 
 ///|
 /// Build a crash-safe, file-system backed `@Persistence.KeyValueStore` storing each key
-/// as a percent-encoded file inside `directory`. Works identically over
-/// `FileSystem::live()` and `FileSystem::memory()`.
+/// as a file inside `directory` named like Effect `KeyValueStore.layerFileSystem`
+/// (`encodeURIComponent(key)`; the keys `""`, `.` and `..` fail with
+/// `CodecError("Invalid key <key>")`) and holding the raw value bytes, so the two
+/// read each other's directories. The store's own temporary and lock files start with
+/// `#kv-`, a name no key maps to. Works identically over `FileSystem::live()` and
+/// `FileSystem::memory()`.
 ///
 /// ## Guarantees
 ///
@@ -487,7 +497,7 @@ async fn kv_locked_modify(
 ///   file, so readers (in any process) see either the old or the new value, never a
 ///   torn one, and a crash leaves the previous value intact.
 /// - **Cross-process atomicity**: `set`, `remove` and `compare_and_set` serialize per
-///   key through a lock file (`.kv-lock-<hash>`) created with `O_CREAT|O_EXCL`, so
+///   key through a lock file (`#kv-lock-<hash>`) created with `O_CREAT|O_EXCL`, so
 ///   `compare_and_set` (and everything built on it: `modify_atomic`,
 ///   `@Resilience.PersistedRateLimiter`, `@Resilience.PersistedCircuitBreaker`) is
 ///   atomic across fibers, store instances and processes sharing `directory`.
@@ -509,7 +519,7 @@ async fn kv_locked_modify(
 /// - **Lock timeout**: an operation that cannot take the lock within `lock_timeout`
 ///   (default 60 s) fails with `BackendError`. Keep it above `stale_lock_timeout`.
 /// - `clear` removes the keys one at a time (each under its lock); it is not atomic as
-///   a whole. Files of other writers (`.kv-tmp-*`, `.kv-lock-*`) are left alone.
+///   a whole. Files of other writers (`#kv-tmp-*`, `#kv-lock-*`) are left alone.
 /// - The protocol needs a local file system with atomic rename and exclusive create;
 ///   NFS before v3 is not supported. On `js` the live file system is unsupported.
 ///
@@ -873,21 +883,17 @@ pub fn UserDirectories::make(
 }
 
 ///|
-/// Construct a `UserDirectories` resolver from a platform name string (`"linux"`,
-/// `"darwin"`, `"win32"`).
+/// Construct a `UserDirectories` resolver from a platform name string, as Effect
+/// `UserDirectories.make({ platform })`: `"win32"` uses the Windows rules, `"darwin"`
+/// the macOS ones, and every other name (`"linux"`, `"freebsd"`, ...) the XDG ones.
 pub fn UserDirectories::from_platform(
   platform : StringView,
   env? : Map[String, String],
-) -> UserDirectories raise PlatformError {
-  match HostPlatform::from_name(platform) {
-    Some(p) => UserDirectories::make(platform=p, env?)
-    None =>
-      raise PlatformError::bad_argument(
-        module_name="UserDirectories",
-        method_name="from_platform",
-        description="unsupported platform name: \{platform}",
-      )
-  }
+) -> UserDirectories {
+  UserDirectories::make(
+    platform=HostPlatform::from_name(platform).unwrap_or(Linux),
+    env?,
+  )
 }
 
 ///|

@@ -410,7 +410,8 @@ async test "graphql-transport-ws client: reconnect gives up on fatal codes and w
       )
       match protocol.execute(query_request) {
         Failure(e) =>
-          assert_true(e.description.contains("no more test connections"))
+          // Effect's SocketError message for an open failure.
+          assert_true(e.description.contains("An error occurred during Open"))
         _ => fail("expected a failure")
       }
       assert_eq(connects.val, 3)

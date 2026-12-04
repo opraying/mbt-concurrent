@@ -55,14 +55,15 @@ fn split_cidr_text(
   }
   let addr_part = input[0:slash]
   let prefix_part = input[slash + 1:]
-  match parse_unpadded_decimal(prefix_part, 128) {
-    Some(p) => (addr_part, Some(p))
-    None =>
-      raise net_err(
-        input.to_owned(),
-        "prefix length must be an unpadded ASCII decimal integer",
-      )
+  if !is_ascii_digits(prefix_part) ||
+    (prefix_part.length() > 1 && prefix_part.code_unit_at(0) == 48) {
+    raise net_err(
+      input.to_owned(),
+      "prefix length must be an unpadded ASCII decimal integer",
+    )
   }
+  let v = ascii_digits_value(prefix_part)
+  (addr_part, Some(if v > 1000UL { 1000 } else { v.to_int() }))
 }
 
 ///|
@@ -98,7 +99,7 @@ pub fn Ipv4Network::make(
   if prefix_length < 0 || prefix_length > 32 {
     raise net_err(
       "\{address}/\{prefix_length}",
-      "IPv4 prefix length must be an integer from 0 through 32",
+      "prefix length must be an integer from 0 through 32",
     )
   }
   let mask = ipv4_netmask_u32(prefix_length)
@@ -120,7 +121,7 @@ pub fn Ipv4Network::from_address(
   if prefix_length < 0 || prefix_length > 32 {
     raise net_err(
       "\{address}/\{prefix_length}",
-      "IPv4 prefix length must be an integer from 0 through 32",
+      "prefix length must be an integer from 0 through 32",
     )
   }
   let mask = ipv4_netmask_u32(prefix_length)
@@ -328,7 +329,7 @@ pub fn Ipv6Network::make(
   if prefix_length < 0 || prefix_length > 128 {
     raise net_err(
       "\{address}/\{prefix_length}",
-      "IPv6 prefix length must be an integer from 0 through 128",
+      "prefix length must be an integer from 0 through 128",
     )
   }
   let (mhi, mlo) = ipv6_netmask_u64(prefix_length)
@@ -351,7 +352,7 @@ pub fn Ipv6Network::from_address(
   if prefix_length < 0 || prefix_length > 128 {
     raise net_err(
       "\{address}/\{prefix_length}",
-      "IPv6 prefix length must be an integer from 0 through 128",
+      "prefix length must be an integer from 0 through 128",
     )
   }
   let (mhi, mlo) = ipv6_netmask_u64(prefix_length)

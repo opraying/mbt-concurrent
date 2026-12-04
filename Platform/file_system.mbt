@@ -528,13 +528,16 @@ pub(all) struct FileSystemImpl {
 /// `FileSystem::make_noop()` or `FileSystem::make(impl)`.
 pub struct FileSystem {
   priv ops : FileSystemImpl
+  // True for `FileSystem::make_noop()`: the derived operations then fail like
+  // Effect's `makeNoop` (named after themselves) instead of deriving from `ops`.
+  priv noop : Bool
 }
 
 ///|
 /// Build a `FileSystem` from backend primitives (Effect `FileSystem.make`); `exists`,
 /// `copy`, the string and temp-file helpers, `stream` and `sink` are derived from them.
 pub fn FileSystem::make(ops : FileSystemImpl) -> FileSystem {
-  { ops, }
+  { ops, noop: false, }
 }
 
 ///|
@@ -565,7 +568,7 @@ pub fn FileSystem::noop_impl() -> FileSystemImpl {
     access: (path, _, _) => raise fs_not_found("access", path),
     chmod: (path, _) => raise fs_not_found("chmod", path),
     chown: (path, _, _) => raise fs_not_found("chown", path),
-    copy_file: (path, _) => raise fs_not_found("copy_file", path),
+    copy_file: (path, _) => raise fs_not_found("copyFile", path),
     link: (path, _) => raise fs_not_found("link", path),
     lstat: path => raise fs_not_found("lstat", path),
     make_directory: (path, _, _) => raise unsupported("make_directory", path),
@@ -574,11 +577,11 @@ pub fn FileSystem::noop_impl() -> FileSystemImpl {
     },
     open: (path, _, _) => raise fs_not_found("open", path),
     read_directory_entries: path => {
-      raise fs_not_found("read_directory_entries", path)
+      raise fs_not_found("readDirectoryEntries", path)
     },
-    read_file: path => raise fs_not_found("read_file", path),
-    read_link: path => raise fs_not_found("read_link", path),
-    real_path: path => raise fs_not_found("real_path", path),
+    read_file: path => raise fs_not_found("readFile", path),
+    read_link: path => raise fs_not_found("readLink", path),
+    real_path: path => raise fs_not_found("realPath", path),
     remove: (_, _, _) => (),
     rename: (path, _) => raise fs_not_found("rename", path),
     stat: path => raise fs_not_found("stat", path),
@@ -586,15 +589,24 @@ pub fn FileSystem::noop_impl() -> FileSystemImpl {
     truncate: (path, _) => raise fs_not_found("truncate", path),
     utimes: (path, _, _) => raise fs_not_found("utimes", path),
     watch: (path, _) => @Stream.Stream::fail(fs_not_found("watch", path)),
-    write_file: (path, _, _, _) => raise fs_not_found("write_file", path),
+    write_file: (path, _, _, _) => raise fs_not_found("writeFile", path),
   }
 }
 
 ///|
-/// A file system on which nothing exists (Effect `FileSystem.makeNoop`); see
-/// `FileSystem::noop_impl` for the behaviour of each operation and for overriding some.
+/// A file system on which nothing exists (Effect `FileSystem.makeNoop`): every
+/// operation fails with `NotFound` named after itself (`readFileString`, `copy`, ...),
+/// `exists` is `false`, `remove` succeeds, and `make_directory` and the temp-file
+/// operations die with "not implemented". `FileSystem::noop_impl` gives the primitives
+/// for building a stub with some operations overridden.
 pub fn FileSystem::make_noop() -> FileSystem {
-  FileSystem::make(FileSystem::noop_impl())
+  { ops: FileSystem::noop_impl(), noop: true, }
+}
+
+///|
+/// Effect `makeNoop` dies with "not implemented" for the creating operations.
+fn fs_noop_die() -> @Concurrent.Defect {
+  { message: "not implemented", location: "FileSystem.makeNoop", }
 }
 
 ///|
@@ -730,6 +742,9 @@ pub async fn FileSystem::copy(
   overwrite~ : Bool = false,
   preserve_timestamps~ : Bool = false,
 ) -> @Concurrent.Outcome[Unit, PlatformError] noraise {
+  if self.noop {
+    return Failure(fs_not_found("copy", from_path))
+  }
   let info = match self.stat(from_path) {
     Success(i) => i
     other => return other.map(_ => ())
@@ -859,6 +874,9 @@ pub async fn FileSystem::make_directory(
   recursive~ : Bool = false,
   mode? : Int32,
 ) -> @Concurrent.Outcome[Unit, PlatformError] noraise {
+  if self.noop {
+    return Defect(fs_noop_die())
+  }
   self.call("make_directory", path, () => {
     (self.ops.make_directory)(path, recursive, mode)
   })
@@ -872,6 +890,9 @@ pub async fn FileSystem::make_temp_directory(
   directory? : String,
   prefix~ : String = "tmp",
 ) -> @Concurrent.Outcome[String, PlatformError] noraise {
+  if self.noop {
+    return Defect(fs_noop_die())
+  }
   self.call("make_temp_directory", directory.unwrap_or(prefix), () => {
     (self.ops.make_temp_directory)(directory, prefix)
   })
@@ -930,6 +951,9 @@ pub async fn FileSystem::make_temp_file(
   prefix~ : String = "tmp",
   suffix~ : String = "",
 ) -> @Concurrent.Outcome[String, PlatformError] noraise {
+  if self.noop {
+    return Defect(fs_noop_die())
+  }
   let dir = match self.make_temp_directory(directory?, prefix~) {
     Success(d) => d
     other => return other
@@ -1032,6 +1056,9 @@ pub async fn FileSystem::read_directory(
   path : String,
   recursive~ : Bool = false,
 ) -> @Concurrent.Outcome[Array[String], PlatformError] noraise {
+  if self.noop {
+    return Failure(fs_not_found("readDirectory", path))
+  }
   let out : Array[String] = []
   let pending : Array[(String, String)] = [(path, "")]
   while pending.pop() is Some((dir, rel)) {
@@ -1077,6 +1104,9 @@ pub async fn FileSystem::read_file_string(
   self : FileSystem,
   path : String,
 ) -> @Concurrent.Outcome[String, PlatformError] noraise {
+  if self.noop {
+    return Failure(fs_not_found("readFileString", path))
+  }
   match self.read_file(path) {
     Success(bytes) =>
       Success(@utf8.decode(bytes)) catch {
@@ -1183,6 +1213,9 @@ pub async fn FileSystem::write_file_string(
   flag~ : OpenFlag = W,
   mode? : Int32,
 ) -> @Concurrent.Outcome[Unit, PlatformError] noraise {
+  if self.noop {
+    return Failure(fs_not_found("writeFileString", path))
+  }
   self.write_file(path, @utf8.encode(data), flag~, mode?)
 }
 

@@ -19,9 +19,36 @@ pub(all) suberror SocketError {
 }
 
 ///|
-/// Human readable error message for a SocketError.
+/// Effect's `SocketError` message for the reason: `An error occurred during
+/// Open` / `Read` / `Write`, `An error occurred during TLS upgrade` (or `Socket
+/// does not support TLS upgrade` for an `UpgradeError` without detail), and
+/// `<code>` or `<code>: <reason>` for a close. The detail string (Effect's
+/// `cause`) is not part of it; `Show` includes it. `UnsupportedError`, which
+/// Effect has no reason for, returns its detail.
 pub fn SocketError::message(self : SocketError) -> String {
   match self {
+    OpenError(_) => "An error occurred during Open"
+    ReadError(_) => "An error occurred during Read"
+    WriteError(_) => "An error occurred during Write"
+    CloseError(code~, reason~) =>
+      if reason.is_empty() {
+        code.to_string()
+      } else {
+        "\{code}: \{reason}"
+      }
+    UpgradeError(msg) =>
+      if msg.is_empty() {
+        "Socket does not support TLS upgrade"
+      } else {
+        "An error occurred during TLS upgrade"
+      }
+    UnsupportedError(msg) => msg
+  }
+}
+
+///|
+pub impl Show for SocketError with fn output(self, logger) {
+  let text = match self {
     OpenError(msg) => "SocketOpenError: \{msg}"
     ReadError(msg) => "SocketReadError: \{msg}"
     WriteError(msg) => "SocketWriteError: \{msg}"
@@ -29,11 +56,7 @@ pub fn SocketError::message(self : SocketError) -> String {
     UpgradeError(msg) => "SocketUpgradeError: \{msg}"
     UnsupportedError(msg) => "SocketUnsupportedError: \{msg}"
   }
-}
-
-///|
-pub impl Show for SocketError with fn output(self, logger) {
-  logger.write_string(self.message())
+  logger.write_string(text)
 }
 
 ///|
@@ -47,17 +70,22 @@ pub(all) suberror SocketServerError {
 }
 
 ///|
-/// Human readable error message for a SocketServerError.
+/// Effect's `SocketServerError` message: `Open` or `Unknown`. The detail
+/// (Effect's `cause`) is not part of it; `Show` includes it.
 pub fn SocketServerError::message(self : SocketServerError) -> String {
   match self {
-    ServerOpenError(msg) => "SocketServerOpenError: \{msg}"
-    ServerUnknownError(msg) => "SocketServerUnknownError: \{msg}"
+    ServerOpenError(_) => "Open"
+    ServerUnknownError(_) => "Unknown"
   }
 }
 
 ///|
 pub impl Show for SocketServerError with fn output(self, logger) {
-  logger.write_string(self.message())
+  let text = match self {
+    ServerOpenError(msg) => "SocketServerOpenError: \{msg}"
+    ServerUnknownError(msg) => "SocketServerUnknownError: \{msg}"
+  }
+  logger.write_string(text)
 }
 
 ///|

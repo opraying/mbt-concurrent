@@ -1909,14 +1909,15 @@ pub fn[K : Eq + Hash, V, E] Cache::get_success(
 }
 
 ///|
-/// Return `true` if `key` is currently cached and has not expired.
+/// Return `true` if `key` is cached and not expired, or its lookup is still
+/// running (Effect `Cache.has` counts pending entries).
 #alias(has)
 pub fn[K : Eq + Hash, V, E] Cache::contains(
   self : Cache[K, V, E],
   key : K,
 ) -> Bool {
   match self.index_by_key.get(key) {
-    None => false
+    None => self.in_flight.get(key) is Some(_)
     Some(idx) =>
       match self.slots[idx] {
         None => false
@@ -1932,10 +1933,16 @@ pub fn[K : Eq + Hash, V, E] Cache::contains(
 }
 
 ///|
-/// Return all non-expired keys currently in this cache (in MRU-to-LRU order).
-pub fn[K, V, E] Cache::keys(self : Cache[K, V, E]) -> Array[K] {
+/// Return all non-expired keys currently in this cache: like Effect, keys whose
+/// lookup is still running come first, then cached keys in MRU-to-LRU order.
+pub fn[K : Eq + Hash, V, E] Cache::keys(self : Cache[K, V, E]) -> Array[K] {
   let now = self.now_ms()
   let out : Array[K] = []
+  self.in_flight.each((k, _) => {
+    if self.index_by_key.get(k) is None {
+      out.push(k)
+    }
+  })
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
@@ -1997,10 +2004,13 @@ pub fn[K, V, E] Cache::entries(self : Cache[K, V, E]) -> Array[(K, V)] {
 
 ///|
 /// Return the number of entries currently stored in this cache (Effect
-/// `Cache.size`): like Effect, an expired entry is counted until an access
-/// (`get`, `contains`, `keys`, ...) notices its expiry and removes it.
-pub fn[K, V, E] Cache::size(self : Cache[K, V, E]) -> Int32 {
-  self.index_by_key.length()
+/// `Cache.size`): like Effect, a key whose lookup is still running counts, and
+/// an expired entry is counted until an access (`get`, `contains`, `keys`,
+/// ...) notices its expiry and removes it.
+pub fn[K : Eq + Hash, V, E] Cache::size(self : Cache[K, V, E]) -> Int32 {
+  let mut n = self.index_by_key.length()
+  self.in_flight.each((k, _) => if self.index_by_key.get(k) is None { n += 1 })
+  n
 }
 
 ///|
@@ -2122,7 +2132,7 @@ pub fn[K, V, E] Cache::stats(self : Cache[K, V, E]) -> CacheStats {
   {
     hits: self.hits,
     misses: self.misses,
-    size: self.size(),
+    size: self.index_by_key.length(),
     in_flight: self.in_flight.length(),
     evictions: self.evictions,
   }

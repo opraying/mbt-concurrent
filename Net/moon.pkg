@@ -26,6 +26,7 @@ import {
 
 import {
   "moonbitlang/core/compress/flate",
+  "moonbitlang/core/json",
   "opraying/concurrent/Testing",
 } for "test"
 
@@ -35,7 +36,6 @@ import {
   "moonbitlang/core/async/process",
   "moonbitlang/core/async/socket",
   "moonbitlang/core/async/websocket",
-  "moonbitlang/core/json",
 } for "test"
 
 supported_targets = "native+wasm+js"

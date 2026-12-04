@@ -29,6 +29,7 @@ import {
 }
 
 import {
+  "moonbitlang/core/json",
   "opraying/concurrent/Resilience",
   "opraying/concurrent/Testing",
 } for "test"

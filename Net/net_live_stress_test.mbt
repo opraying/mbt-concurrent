@@ -260,7 +260,7 @@ async test "Net/live native UDP DNS server end-to-end with DnsResolver::udp" {
                   answers: [
                     @Net.DnsRecord::SOA(
                       primary=ns_host,
-                      admin=soa_admin,
+                      admin=soa_admin.as_string(),
                       serial=2026120101U,
                       refresh=@Concurrent.Duration::seconds(3600L),
                       retry=@Concurrent.Duration::seconds(600L),

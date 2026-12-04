@@ -635,13 +635,21 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::get_success(
 }
 
 ///|
-/// Return all non-expired keys currently in this scoped cache (in MRU-to-LRU order).
-pub fn[K, V, E] ScopedCache::keys(self : ScopedCache[K, V, E]) -> Array[K] {
+/// Return all non-expired keys currently in this scoped cache: like Effect, keys
+/// whose lookup is still running come first, then cached keys in MRU-to-LRU order.
+pub fn[K : Eq + Hash, V, E] ScopedCache::keys(
+  self : ScopedCache[K, V, E],
+) -> Array[K] {
   if self.closed {
     return []
   }
   let now = self.now_ms()
   let out : Array[K] = []
+  self.in_flight.each((k, _) => {
+    if self.index_by_key.get(k) is None {
+      out.push(k)
+    }
+  })
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
@@ -658,7 +666,8 @@ pub fn[K, V, E] ScopedCache::keys(self : ScopedCache[K, V, E]) -> Array[K] {
 }
 
 ///|
-/// Return `true` if `key` is currently cached, live, and not expired.
+/// Return `true` if `key` is cached and not expired, or its lookup is still
+/// running (Effect `ScopedCache.has` counts pending entries).
 #alias(has)
 pub fn[K : Eq + Hash, V, E] ScopedCache::contains(
   self : ScopedCache[K, V, E],
@@ -668,7 +677,7 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::contains(
     return false
   }
   match self.index_by_key.get(key) {
-    None => false
+    None => self.in_flight.get(key) is Some(_)
     Some(idx) =>
       match self.slots[idx] {
         None => false
@@ -714,9 +723,14 @@ async fn[K : Eq + Hash, V, E] ScopedCache::evict_for_pending(
 
 ///|
 /// Return the number of entries currently stored in this scoped cache (Effect
-/// `ScopedCache.size`): an expired entry is counted until an access notices it.
-pub fn[K, V, E] ScopedCache::size(self : ScopedCache[K, V, E]) -> Int32 {
-  self.index_by_key.length()
+/// `ScopedCache.size`): a key whose lookup is still running counts, and an
+/// expired entry is counted until an access notices it.
+pub fn[K : Eq + Hash, V, E] ScopedCache::size(
+  self : ScopedCache[K, V, E],
+) -> Int32 {
+  let mut n = self.index_by_key.length()
+  self.in_flight.each((k, _) => if self.index_by_key.get(k) is None { n += 1 })
+  n
 }
 
 ///|
@@ -725,7 +739,7 @@ pub fn[K, V, E] ScopedCache::stats(self : ScopedCache[K, V, E]) -> CacheStats {
   {
     hits: self.hits,
     misses: self.misses,
-    size: self.size(),
+    size: self.index_by_key.length(),
     in_flight: self.in_flight.length(),
     evictions: self.evictions,
   }
@@ -1064,12 +1078,23 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
             handle.active_leases = handle.active_leases - 1
           }
         }
+        if !self.closed && !@async.is_being_cancelled() {
+          // Like Effect, a lookup whose entry was invalidated while it ran still
+          // hands its value to the callers already waiting on it; only the cache
+          // forgets it, and the entry scope is released at once.
+          let cfs = self.release_handle(handle)
+          let out = @Concurrent.Outcome::Success(v).attach_cleanup_failures(
+            cfs[:],
+            location="ScopedCache::get",
+          )
+          settled = true
+          ignore(flight.deferred.complete(@Concurrent.Exit::from_outcome(out)))
+          return out
+        }
         let reason : @Concurrent.CancelReason = if self.closed {
           Shutdown("scoped cache closed during lookup")
-        } else if @async.is_being_cancelled() {
-          UserRequested("scoped cache lookup cancelled")
         } else {
-          Superseded("scoped cache entry invalidated during lookup")
+          UserRequested("scoped cache lookup cancelled")
         }
         let cfs = self.release_handle(
           handle,
@@ -1078,7 +1103,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
         let out : @Concurrent.Outcome[V, E] = @Concurrent.Outcome::Interrupted(
           reason,
         ).attach_cleanup_failures(cfs[:], location="ScopedCache::get")
-        // Followers retry a superseded flight instead of observing its interruption.
+        // Followers of a cancelled leader retry instead of observing its interruption.
         flight.aborted = !self.closed
         settled = true
         ignore(flight.deferred.complete(@Concurrent.Exit::from_outcome(out)))

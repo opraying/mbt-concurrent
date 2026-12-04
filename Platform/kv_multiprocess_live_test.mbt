@@ -183,7 +183,7 @@ async test "KeyValueStore file system: two processes share counters, a rate limi
     Success(names) => {
       assert_eq(names.length(), 3, msg=@debug.to_string(names))
       for n in names {
-        assert_false(n.has_prefix(".kv-"), msg=n)
+        assert_false(n.has_prefix("#kv-"), msg=n)
       }
     }
     other => fail("listing: \{other.map(_ => ())}")

@@ -426,6 +426,181 @@ async fn ostate_cache(input : Json) -> Json {
 }
 
 ///|
+/// Replays a "cacheConc" script: gated lookups (counted when they start, then
+/// waiting for the script to open the key's gate), gets forked into background
+/// tasks, "settle" (let every runnable task run until it blocks) and "join".
+async fn ostate_cache_conc(input : Json) -> Json {
+  guard input is Object(spec) &&
+    spec.get("steps") is Some(Array(steps)) &&
+    spec.get("gated") is Some(Array(gated)) else {
+    fail("state oracle: bad cacheConc case")
+  }
+  let scoped = spec.get("scoped") is Some(True)
+  let capacity = ostate_int(spec.get("capacity").unwrap())
+  let fixed_ttl = match spec.get("ttl") {
+    Some(Number(n, ..)) => Some(n.to_int64())
+    _ => None
+  }
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = tc.as_clock()
+  let calls = Ref(0)
+  let gates : Map[String, @Async.Deferred[Unit, Unit]] = Map([])
+  for g in gated {
+    if g is String(k) {
+      gates[k] = @Async.Deferred::new()
+    }
+  }
+  let run_lookup = async fn(
+    key : String,
+  ) -> @Concurrent.Outcome[String, String] {
+    calls.val += 1
+    let n = calls.val
+    if gates.get(key) is Some(gate) {
+      ignore(gate.wait())
+    }
+    if key.has_prefix("e") {
+      Failure("E" + key)
+    } else {
+      Success(key + ":" + n.to_string())
+    }
+  }
+  let ttl = fixed_ttl.map(ms => @Concurrent.Duration::millis(ms))
+  let plain : @State.Cache[String, String, String]? = if scoped {
+    None
+  } else {
+    Some(
+      @State.Cache::new(
+        capacity~,
+        lookup=run_lookup,
+        ttl_ms?=fixed_ttl,
+        clock=Some(clock),
+      ),
+    )
+  }
+  let scoped_cache : @State.ScopedCache[String, String, String]? = if scoped {
+    Some(
+      @State.ScopedCache::make(
+        capacity~,
+        lookup=(key, _) => run_lookup(key),
+        ttl?,
+        clock=Some(clock),
+      ),
+    )
+  } else {
+    None
+  }
+  let get = async fn(key : String) -> @Concurrent.Outcome[String, String] {
+    match (plain, scoped_cache) {
+      (Some(c), _) => c.get(key)
+      (_, Some(c)) => c.get(key)
+      _ => Failure("no cache")
+    }
+  }
+  let joined : Map[String, Json] = Map([])
+  let results : Array[Json] = []
+  @async.with_task_group(tg => {
+    for step in steps {
+      guard step is Array(s) && s[0] is String(name) else {
+        fail("state oracle: conc step")
+      }
+      let arg = (i : Int32) => {
+        if s.length() > i && s[i] is String(v) {
+          v
+        } else {
+          ""
+        }
+      }
+      results.push(
+        match name {
+          "fork" => {
+            let id = arg(1)
+            let key = arg(2)
+            tg.spawn_bg(() => joined[id] = ostate_exit(get(key)))
+            Json::null()
+          }
+          "settle" => {
+            for _ in 0..<25 {
+              @async.pause()
+            }
+            Json::null()
+          }
+          "open" => {
+            ignore(gates[arg(1)].succeed(()))
+            Json::null()
+          }
+          "join" => {
+            let id = arg(1)
+            while joined.get(id) is None {
+              @async.pause()
+            }
+            joined[id]
+          }
+          "calls" => ostate_num(calls.val)
+          "get" => ostate_exit(get(arg(1)))
+          "has" =>
+            Json::boolean(
+              match (plain, scoped_cache) {
+                (Some(c), _) => c.contains(arg(1))
+                (_, Some(c)) => c.contains(arg(1))
+                _ => false
+              },
+            )
+          "set" => {
+            match (plain, scoped_cache) {
+              (Some(c), _) => c.set(arg(1), arg(2))
+              (_, Some(c)) => c.set(arg(1), arg(2))
+              _ => ()
+            }
+            Json::null()
+          }
+          "invalidate" => {
+            match (plain, scoped_cache) {
+              (Some(c), _) => ignore(c.invalidate(arg(1)))
+              (_, Some(c)) => ignore(c.invalidate(arg(1)))
+              _ => ()
+            }
+            Json::null()
+          }
+          "invalidateAll" => {
+            match (plain, scoped_cache) {
+              (Some(c), _) => c.invalidate_all()
+              (_, Some(c)) => ignore(c.invalidate_all())
+              _ => ()
+            }
+            Json::null()
+          }
+          "size" =>
+            ostate_num(
+              match (plain, scoped_cache) {
+                (Some(c), _) => c.size()
+                (_, Some(c)) => c.size()
+                _ => 0
+              },
+            )
+          "keys" =>
+            ostate_sorted(
+              match (plain, scoped_cache) {
+                (Some(c), _) => c.keys()
+                (_, Some(c)) => c.keys()
+                _ => []
+              },
+            )
+          "sleep" => {
+            ignore(tc.adjust(ostate_int(s[1]).to_int64()))
+            Json::null()
+          }
+          other => fail("state oracle: unknown conc step \{other}")
+        },
+      )
+    }
+  })
+  if scoped_cache is Some(c) {
+    ignore(c.close())
+  }
+  { "results": Json::array(results) }
+}
+
+///|
 async test "oracle: State refs and caches match Effect" {
   let fixture = @json.parse(oracle_state_fixture)
   guard fixture is Object(f) && f.get("cases") is Some(Array(cases)) else {
@@ -442,10 +617,10 @@ async test "oracle: State refs and caches match Effect" {
     }
     let input = cc.get("in").unwrap()
     let res = try {
-      if op == "ref" {
-        ostate_ref(input)
-      } else {
-        ostate_cache(input)
+      match op {
+        "ref" => ostate_ref(input)
+        "cacheConc" => ostate_cache_conc(input)
+        _ => ostate_cache(input)
       }
     } catch {
       e => { "raised": Json::string(e.to_string()) }

@@ -1020,13 +1020,13 @@
     "effect": "size",
     "status": "same",
     "ours": "@State.Cache::size",
-    "sig": "fn[K, V, E] Cache::size(Self[K, V, E]) -> Int32"
+    "sig": "fn[K : Eq + Hash, V, E] Cache::size(Self[K, V, E]) -> Int32"
    },
    {
     "effect": "keys",
     "status": "same",
     "ours": "@State.Cache::keys",
-    "sig": "fn[K, V, E] Cache::keys(Self[K, V, E]) -> Array[K]"
+    "sig": "fn[K : Eq + Hash, V, E] Cache::keys(Self[K, V, E]) -> Array[K]"
    },
    {
     "effect": "values",
@@ -14878,13 +14878,13 @@
     "effect": "size",
     "status": "same",
     "ours": "@State.ScopedCache::size",
-    "sig": "fn[K, V, E] ScopedCache::size(Self[K, V, E]) -> Int32"
+    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::size(Self[K, V, E]) -> Int32"
    },
    {
     "effect": "keys",
     "status": "same",
     "ours": "@State.ScopedCache::keys",
-    "sig": "fn[K, V, E] ScopedCache::keys(Self[K, V, E]) -> Array[K]"
+    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::keys(Self[K, V, E]) -> Array[K]"
    },
    {
     "effect": "values",
@@ -23756,7 +23756,7 @@
     "effect": "display",
     "status": "same",
     "ours": "@Platform.CommandLine::display",
-    "sig": "fn CommandLine::display(ArrayView[CommandLineWord], format? : CommandLineFormat) -> String raise CommandLineError"
+    "sig": "fn CommandLine::display(ArrayView[CommandLineWord], format? : CommandLineFormat) -> String"
    },
    {
     "effect": "template",

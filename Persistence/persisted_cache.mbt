@@ -131,7 +131,9 @@ pub async fn[K, V, E] PersistedCache::invalidate_all(
 
 ///|
 /// Number of entries currently held in memory.
-pub fn[K, V, E] PersistedCache::size(self : PersistedCache[K, V, E]) -> Int32 {
+pub fn[K : Eq + Hash, V, E] PersistedCache::size(
+  self : PersistedCache[K, V, E],
+) -> Int32 {
   self.memory.size()
 }
 

@@ -10,7 +10,7 @@ fn kvh_counting_fs(contended : Ref[Int32]) -> FileSystem {
     write_file: async fn(path, bytes, flag, mode) {
       @async.pause()
       let mut ok = false
-      defer (if !ok && path.contains(".kv-lock-") {
+      defer (if !ok && path.contains("#kv-lock-") {
         contended.val = contended.val + 1
       })
       (ops.write_file)(path, bytes, flag, mode)

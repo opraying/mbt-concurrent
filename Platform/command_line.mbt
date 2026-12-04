@@ -84,70 +84,62 @@ fn cmdline_is_posix_safe(s : String) -> Bool {
 }
 
 ///|
+/// Words that sh, bash, zsh or fish read as syntax in the program position
+/// (Effect's `reservedWords`).
 fn cmdline_is_posix_reserved_program(s : String) -> Bool {
   match s {
     "!"
     | "{"
     | "}"
+    | "and"
+    | "begin"
     | "case"
+    | "coproc"
     | "do"
     | "done"
     | "elif"
     | "else"
+    | "end"
     | "esac"
     | "fi"
     | "for"
+    | "foreach"
+    | "function"
     | "if"
     | "in"
-    | "then"
-    | "until"
-    | "while"
-    | "time"
-    | "function"
+    | "nocorrect"
+    | "not"
+    | "or"
+    | "repeat"
     | "select"
-    | "coproc"
-    | "begin"
-    | "end"
-    | "switch" => true
+    | "switch"
+    | "then"
+    | "time"
+    | "until"
+    | "while" => true
     _ => false
   }
 }
 
 ///|
-fn cmdline_quote_posix(value : String, is_program : Bool) -> String {
-  if cmdline_is_posix_safe(value) &&
-    !(is_program && cmdline_is_posix_reserved_program(value)) {
+/// Single quotes keep every character literal; `'` and `\\` are written
+/// outside the quotes as `'\\'` and `'\\\\'` (fish reads them as escapes inside).
+fn cmdline_quote_posix(value : String) -> String {
+  if cmdline_is_posix_safe(value) {
     return value
   }
-  if value.is_empty() {
-    return "''"
-  }
   let sb = StringBuilder()
-  let mut in_single = false
+  sb.write_char('\'')
   for c in value {
-    if c == '\'' {
-      if in_single {
-        sb.write_char('\'')
-        in_single = false
-      }
-      sb.write_string("\\'")
-    } else if c == '\\' {
-      if in_single {
-        sb.write_char('\'')
-        in_single = false
-      }
-      sb.write_string("\\\\")
+    if c == '\'' || c == '\\' {
+      sb.write_string("'\\")
+      sb.write_char(c)
+      sb.write_char('\'')
     } else {
-      if !in_single {
-        sb.write_char('\'')
-        in_single = true
-      }
       sb.write_char(c)
     }
   }
-  if in_single {
-    sb.write_char('\'')
-  }
+  sb.write_char('\'')
   sb.to_string()
 }
 
@@ -185,23 +177,20 @@ fn cmdline_is_windows_cmd_meta(c : Char) -> Bool {
 }
 
 ///|
+/// Windows argument quoting: 2n backslashes before a quote mean n backslashes,
+/// 2n+1 mean n backslashes and a literal quote; other backslashes are literal.
 fn cmdline_quote_windows_arg(value : String) -> String {
-  if value.is_empty() {
-    return "\"\""
-  }
-  let mut needs_quotes = false
-  for c in value {
-    if c == ' ' ||
-      c == '\t' ||
-      c == '\n' ||
-      c == '\r' ||
-      c == '\u{000B}' ||
-      c == '"' ||
-      cmdline_is_windows_cmd_meta(c) {
-      needs_quotes = true
-      break
-    }
-  }
+  cmdline_quote_windows_arg_with(value, false)
+}
+
+///|
+/// Windows argument quoting, also quoting when `force` is set.
+fn cmdline_quote_windows_arg_with(value : String, force : Bool) -> String {
+  let needs_quotes = force ||
+    value.is_empty() ||
+    value
+    .iter()
+    .any(c => c == ' ' || c == '\t' || c == '\n' || c == '\u{000B}' || c == '"')
   if !needs_quotes {
     return value
   }
@@ -233,34 +222,12 @@ fn cmdline_quote_windows_arg(value : String) -> String {
 }
 
 ///|
-fn cmdline_quote_windows_program(
-  value : String,
-) -> String raise CommandLineError {
-  if value.contains("\"") {
-    raise CommandLineError(
-      reason=InvalidArgument,
-      message="Windows program name cannot contain a double quote",
-    )
-  }
-  if value.is_empty() {
-    return "\"\""
-  }
-  let mut needs_quotes = false
-  for c in value {
-    if c == ' ' ||
-      c == '\t' ||
-      c == '\n' ||
-      c == '\r' ||
-      c == '\u{000B}' ||
-      cmdline_is_windows_cmd_meta(c) {
-      needs_quotes = true
-      break
-    }
-  }
-  if needs_quotes {
-    "\"\{value}\""
-  } else {
+/// Program names allow quotes for grouping but no backslash escapes.
+fn cmdline_quote_windows_program(value : String) -> String {
+  if !value.is_empty() && !value.iter().any(c => c == ' ' || c == '\t') {
     value
+  } else {
+    "\"\{value}\""
   }
 }
 
@@ -275,30 +242,24 @@ fn cmdline_has_nul(s : String) -> Bool {
 }
 
 ///|
-fn cmdline_quote_single(
-  value : String,
+/// Quotes one word for `format`; the program (first word) follows different
+/// rules from the arguments in POSIX shells and Windows programs (Effect
+/// `quoteWord`).
+fn cmdline_quote_word(
   format : CommandLineFormat,
+  value : String,
   is_program : Bool,
-) -> String raise CommandLineError {
-  if cmdline_has_nul(value) {
-    raise CommandLineError(
-      reason=NulCharacter,
-      message="The argument contains a NUL character",
-    )
-  }
+) -> String {
   match format {
-    Posix => cmdline_quote_posix(value, is_program)
-    PowerShell => {
-      if !is_program && value == "--%" {
-        raise CommandLineError(
-          reason=InvalidArgument,
-          message="PowerShell does not pass --% to native programs",
-        )
+    Posix =>
+      if is_program && cmdline_is_posix_reserved_program(value) {
+        "'\{value}'"
+      } else {
+        cmdline_quote_posix(value)
       }
-      cmdline_quote_powershell(value)
-    }
+    PowerShell => cmdline_quote_powershell(value)
     Windows =>
-      if is_program {
+      if is_program && !value.contains("\"") {
         cmdline_quote_windows_program(value)
       } else {
         cmdline_quote_windows_arg(value)
@@ -307,16 +268,69 @@ fn cmdline_quote_single(
 }
 
 ///|
-/// Quote a single plain argument for `format` (default `Posix`; Effect `CommandLine.quote`).
+fn cmdline_join_quoted(
+  format : CommandLineFormat,
+  quoted : Array[String],
+) -> String {
+  let joined = quoted.join(" ")
+  if format is PowerShell {
+    "& \{joined}"
+  } else {
+    joined
+  }
+}
+
+///|
+/// Escapes C0 / C1 control characters and U+2028 / U+2029 for display
+/// (`\\n`, `\\r`, `\\t`, otherwise `\\uXXXX`).
+fn cmdline_escape_control(value : String) -> String {
+  let sb = StringBuilder()
+  for c in value {
+    let code = c.to_int()
+    if code <= 0x1f ||
+      (code >= 0x7f && code <= 0x9f) ||
+      code == 0x2028 ||
+      code == 0x2029 {
+      match c {
+        '\n' => sb.write_string("\\n")
+        '\r' => sb.write_string("\\r")
+        '\t' => sb.write_string("\\t")
+        _ => {
+          let hex = code.to_string(radix=16)
+          sb.write_string("\\u")
+          for _ in hex.length()..<4 {
+            sb.write_char('0')
+          }
+          sb.write_string(hex)
+        }
+      }
+    } else {
+      sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Quote a single plain argument for `format` (default `Posix`; Effect
+/// `CommandLine.quote`). Raises `NulCharacter` for a NUL.
 pub fn CommandLine::quote(
   word : StringView,
   format~ : CommandLineFormat = Posix,
 ) -> String raise CommandLineError {
-  cmdline_quote_single(word.to_owned(), format, false)
+  let value = word.to_owned()
+  if cmdline_has_nul(value) {
+    raise CommandLineError(
+      reason=NulCharacter,
+      message="The argument contains a NUL character",
+    )
+  }
+  cmdline_quote_word(format, value, false)
 }
 
 ///|
-/// Quote a `CommandLineWord` (unwrapping `Secret` values for execution).
+/// Quote a `CommandLineWord` as an argument (unwrapping `Secret` values for
+/// execution), like `CommandLine::quote`.
 pub fn CommandLine::quote_word(
   word : CommandLineWord,
   format~ : CommandLineFormat = Posix,
@@ -325,7 +339,7 @@ pub fn CommandLine::quote_word(
     Plain(s) => s
     Secret(r) => r.value()
   }
-  cmdline_quote_single(raw, format, false)
+  CommandLine::quote(raw, format~)
 }
 
 ///|
@@ -344,46 +358,77 @@ pub fn CommandLine::join(
 
 ///|
 /// Join `CommandLineWord` values into a single runnable command line, unwrapping any
-/// `Secret` arguments. Use `CommandLine::display` for log-safe output.
+/// `Secret` arguments, with Effect `CommandLine.join`'s checks: a NUL in argument
+/// i, PowerShell's `--%` after the program, and a double quote in a Windows program
+/// name. Use `CommandLine::display` for log-safe output.
 pub fn CommandLine::join_words(
   words : ArrayView[CommandLineWord],
   format~ : CommandLineFormat = Posix,
 ) -> String raise CommandLineError {
-  if words.is_empty() {
-    return ""
-  }
-  let sb = StringBuilder()
-  if format is PowerShell {
-    sb.write_string("& ")
-  }
-  for idx = 0; idx < words.length(); idx = idx + 1 {
-    if idx > 0 {
-      sb.write_char(' ')
-    }
-    let raw = match words[idx] {
+  let values : Array[String] = []
+  for i, w in words {
+    let value = match w {
       Plain(s) => s
       Secret(r) => r.value()
     }
-    sb.write_string(cmdline_quote_single(raw, format, idx == 0))
+    if cmdline_has_nul(value) {
+      raise CommandLineError(
+        reason=NulCharacter,
+        message="Argument \{i} contains a NUL character",
+      )
+    }
+    values.push(value)
   }
-  sb.to_string()
+  if values.is_empty() {
+    return ""
+  }
+  match format {
+    PowerShell =>
+      for i = 1; i < values.length(); i = i + 1 {
+        if values[i] == "--%" {
+          raise CommandLineError(
+            reason=InvalidArgument,
+            message="Argument \{i} is \"--%\", which PowerShell drops when it calls a program",
+          )
+        }
+      }
+    Windows =>
+      if values[0].contains("\"") {
+        raise CommandLineError(
+          reason=InvalidArgument,
+          message="A Windows program name cannot contain a double quote",
+        )
+      }
+    Posix => ()
+  }
+  cmdline_join_quoted(
+    format,
+    values.mapi((i, v) => cmdline_quote_word(format, v, i == 0)),
+  )
 }
 
 ///|
-/// Format a command line for logging and diagnostics, replacing `Secret` words with
-/// `<redacted>` (Effect `CommandLine.display`).
+/// Format a command line for logging and diagnostics (Effect `CommandLine.display`):
+/// `Secret` words become `<redacted>`, and control characters in the quoted words are
+/// escaped. Never fails.
 pub fn CommandLine::display(
   words : ArrayView[CommandLineWord],
   format~ : CommandLineFormat = Posix,
-) -> String raise CommandLineError {
-  let safe : Array[CommandLineWord] = Array(capacity=words.length())
-  for w in words {
-    match w {
-      Plain(s) => safe.push(Plain(s))
-      Secret(_) => safe.push(Plain("<redacted>"))
-    }
+) -> String {
+  if words.is_empty() {
+    return ""
   }
-  CommandLine::join_words(safe[:], format~)
+  let quoted : Array[String] = []
+  for i, w in words {
+    quoted.push(
+      match w {
+        Secret(_) => "<redacted>"
+        Plain(s) =>
+          cmdline_escape_control(cmdline_quote_word(format, s, i == 0))
+      },
+    )
+  }
+  cmdline_join_quoted(format, quoted)
 }
 
 ///|
@@ -408,7 +453,10 @@ pub fn CommandLine::quote_cmd(
       )
     }
   }
-  let crt = cmdline_quote_windows_arg(raw)
+  let crt = cmdline_quote_windows_arg_with(
+    raw,
+    raw.iter().any(cmdline_is_windows_cmd_meta),
+  )
   let sb = StringBuilder()
   for c in crt {
     if cmdline_is_windows_cmd_meta(c) || c == '"' {
@@ -423,7 +471,7 @@ pub fn CommandLine::quote_cmd(
 
 ///|
 fn cmdline_is_blank(c : Char) -> Bool {
-  c == ' ' || c == '\t' || c == '\n' || c == '\r'
+  c == ' ' || c == '\t' || c == '\n'
 }
 
 ///|
@@ -518,6 +566,15 @@ fn cmdline_unsupported_unquoted(
 }
 
 ///|
+fn cmdline_template_error(
+  reason : CommandLineErrorReason,
+  message : String,
+  at : Int32,
+) -> CommandLineError {
+  CommandLineError(reason~, message="\{message} in template part \{at}")
+}
+
+///|
 /// Parse a POSIX-style command line string into individual argument words with quote
 /// and backslash-escape removal. Raises `InvalidEscape` on a trailing unquoted
 /// backslash, `UnterminatedQuote` on an unclosed single or double quote, and
@@ -551,6 +608,8 @@ pub fn CommandLine::template(
   let mut brace_depth = 0
   // 0 = none, 1 = single quote, 2 = double quote
   let mut quote_mode = 0
+  let mut quote_part = 0
+  let mut part = 0
 
   let end_word = () => {
     if cur_parts.is_empty() {
@@ -593,7 +652,7 @@ pub fn CommandLine::template(
     sb.to_string()
   }
 
-  for part = 0; part < texts.length(); part = part + 1 {
+  while part < texts.length() {
     let chars : Array[Char] = []
     for c in texts[part] {
       chars.push(c)
@@ -617,11 +676,6 @@ pub fn CommandLine::template(
           quote_mode = 0
         } else if c == '\\' {
           match next {
-            None =>
-              raise CommandLineError(
-                reason=InvalidEscape,
-                message="A trailing backslash escapes nothing",
-              )
             Some(nc) if nc == '$' ||
               nc == '`' ||
               nc == '"' ||
@@ -632,19 +686,21 @@ pub fn CommandLine::template(
               }
               i += 1
             }
-            Some(_) => cur_parts.push(Plain("\\"))
+            _ => cur_parts.push(Plain("\\"))
           }
         } else if c == '`' {
-          raise CommandLineError(
-            reason=UnsupportedSyntax,
-            message="Command substitution needs a shell",
+          raise cmdline_template_error(
+            UnsupportedSyntax,
+            "Command substitution needs a shell",
+            part,
           )
         } else if c == '$' &&
           next is Some(nc) &&
           cmdline_is_expansion_start(nc, true) {
-          raise CommandLineError(
-            reason=UnsupportedSyntax,
-            message="The expansion \"$\{nc}\" needs a shell",
+          raise cmdline_template_error(
+            UnsupportedSyntax,
+            "The expansion \"$\{nc}\" needs a shell",
+            part,
           )
         } else {
           cur_parts.push(Plain(c.to_string()))
@@ -654,9 +710,10 @@ pub fn CommandLine::template(
       } else if c == '\\' {
         match next {
           None =>
-            raise CommandLineError(
-              reason=InvalidEscape,
-              message="A trailing backslash escapes nothing",
+            raise cmdline_template_error(
+              InvalidEscape,
+              "A trailing backslash escapes nothing",
+              part,
             )
           Some(nc) => {
             if nc != '\n' {
@@ -668,16 +725,18 @@ pub fn CommandLine::template(
         }
       } else if c == '\'' {
         quote_mode = 1
+        quote_part = part
         cur_parts.push(Plain(""))
         plain = false
       } else if c == '"' {
         quote_mode = 2
+        quote_part = part
         cur_parts.push(Plain(""))
         plain = false
       } else {
         if cmdline_unsupported_unquoted(c, next, cur_parts.is_empty())
           is Some(msg) {
-          raise CommandLineError(reason=UnsupportedSyntax, message=msg)
+          raise cmdline_template_error(UnsupportedSyntax, msg, part)
         }
         if c == '{' {
           brace_depth += 1
@@ -687,32 +746,37 @@ pub fn CommandLine::template(
           }
         } else if brace_depth > 0 &&
           (c == ',' || (c == '.' && next is Some('.'))) {
-          raise CommandLineError(
-            reason=UnsupportedSyntax,
-            message="Brace expansion needs a shell",
+          raise cmdline_template_error(
+            UnsupportedSyntax,
+            "Brace expansion needs a shell",
+            part,
           )
         } else if c == '=' &&
           words.is_empty() &&
           plain &&
           cmdline_is_assignment_name(cur_plain_text()) {
-          raise CommandLineError(
-            reason=UnsupportedSyntax,
-            message="A variable assignment needs a shell",
+          raise cmdline_template_error(
+            UnsupportedSyntax,
+            "A variable assignment needs a shell",
+            part,
           )
         }
         cur_parts.push(Plain(c.to_string()))
       }
       i += 1
     }
-    if part < values.length() {
-      cur_parts.push(values[part])
-      plain = false
+    if part == values.length() {
+      break
     }
+    cur_parts.push(values[part])
+    plain = false
+    part = part + 1
   }
   if quote_mode != 0 {
-    raise CommandLineError(
-      reason=UnterminatedQuote,
-      message="The quote is not closed",
+    raise cmdline_template_error(
+      UnterminatedQuote,
+      "The quote is not closed",
+      quote_part,
     )
   }
   end_word()

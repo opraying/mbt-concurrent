@@ -141,7 +141,7 @@ pub(all) enum CommandInput {
 pub struct CommandLine {
   format : CommandLineFormat
 }
-pub fn CommandLine::display(ArrayView[CommandLineWord], format? : CommandLineFormat) -> String raise CommandLineError
+pub fn CommandLine::display(ArrayView[CommandLineWord], format? : CommandLineFormat) -> String
 pub fn CommandLine::join(ArrayView[String], format? : CommandLineFormat) -> String raise CommandLineError
 pub fn CommandLine::join_words(ArrayView[CommandLineWord], format? : CommandLineFormat) -> String raise CommandLineError
 pub fn CommandLine::make(format? : CommandLineFormat) -> Self
@@ -583,7 +583,7 @@ pub struct UserDirectories {
 pub fn UserDirectories::cache(Self, StringView) -> String raise PlatformError
 pub fn UserDirectories::config(Self, StringView) -> String raise PlatformError
 pub fn UserDirectories::data(Self, StringView) -> String raise PlatformError
-pub fn UserDirectories::from_platform(StringView, env? : Map[String, String]) -> Self raise PlatformError
+pub fn UserDirectories::from_platform(StringView, env? : Map[String, String]) -> Self
 pub fn UserDirectories::home(Self) -> String raise PlatformError
 pub fn[E] UserDirectories::layer(Self) -> @Layer.Layer[E]
 pub fn[E] UserDirectories::layer_live() -> @Layer.Layer[E]

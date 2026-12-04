@@ -34,7 +34,7 @@ fn kvl_fs(
     },
     read_file: p => {
       @async.pause()
-      if steal.val && p.contains(".kv-lock-") {
+      if steal.val && p.contains("#kv-lock-") {
         kvl_ok(base.write_file(p, b"intruder"))
       }
       kvl_ok(base.read_file(p))
@@ -53,7 +53,7 @@ fn kvl_fs(
     },
     write_file: (p, data, flag, m) => {
       @async.pause()
-      if p.contains(".kv-lock-") && !lock_paths.contains(p) {
+      if p.contains("#kv-lock-") && !lock_paths.contains(p) {
         lock_paths.push(p)
       }
       kvl_ok(base.write_file(p, data[:], flag~, mode?=m))
@@ -246,7 +246,7 @@ async test "KeyValueStore file system: a writer whose lock was taken over does n
   let names = kvl_listing(base, dir)
   assert_eq(names.length(), 2)
   assert_true(names.contains("key"))
-  assert_true(names.iter().any(n => n.has_prefix(".kv-lock-")))
+  assert_true(names.iter().any(n => n.has_prefix("#kv-lock-")))
 }
 
 ///|
@@ -256,9 +256,9 @@ async test "KeyValueStore file system: keys and clear ignore lock, stale and tem
   let kv = kvl_store(fs, dir)
   assert_eq(kv.set("a", "1"), Success(()))
   assert_eq(kv.set(".hidden", "2"), Success(()))
-  kvl_ok(fs.write_file(dir + "/.kv-tmp-other-writer", b"partial"))
-  kvl_ok(fs.write_file(dir + "/.kv-lock-0123456789abcdef", b"other"))
-  kvl_ok(fs.write_file(dir + "/.kv-stale-1", b"x"))
+  kvl_ok(fs.write_file(dir + "/#kv-tmp-other-writer", b"partial"))
+  kvl_ok(fs.write_file(dir + "/#kv-lock-0123456789abcdef", b"other"))
+  kvl_ok(fs.write_file(dir + "/#kv-stale-1", b"x"))
   match kv.keys() {
     Success(ks) => {
       assert_eq(ks.length(), 2)
@@ -269,7 +269,7 @@ async test "KeyValueStore file system: keys and clear ignore lock, stale and tem
   assert_eq(kv.clear(), Success(()))
   assert_eq(kv.keys(), Success([]))
   let expected = [
-    ".kv-lock-0123456789abcdef", ".kv-stale-1", ".kv-tmp-other-writer",
+    "#kv-lock-0123456789abcdef", "#kv-stale-1", "#kv-tmp-other-writer",
   ]
   expected.sort()
   assert_eq(kvl_listing(fs, dir), expected)

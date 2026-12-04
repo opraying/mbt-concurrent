@@ -456,7 +456,7 @@ async test "ScopedCache leader cancel without followers finalizes the partial en
 }
 
 ///|
-async test "ScopedCache follower retries a flight superseded by invalidate" {
+async test "ScopedCache lookup invalidated mid-flight still answers its callers" {
   let finalized : Array[String] = []
   let started : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
@@ -494,10 +494,10 @@ async test "ScopedCache follower retries a flight superseded by invalidate" {
     ignore(csc.invalidate("k"))
     ignore(gate.succeed(()))
   })
-  // The superseded leader reports the invalidation; its follower does not inherit
-  // it but retries and acquires a fresh entry.
-  assert_true(leader_out.get().is_interrupted())
-  assert_eq(follower_out.get(), @Concurrent.Outcome::Success("k#2"))
+  // Like Effect, the invalidated lookup still answers the leader and its
+  // follower, but the cache forgets the value and releases its entry scope.
+  assert_eq(leader_out.get(), @Concurrent.Outcome::Success("k#1"))
+  assert_eq(follower_out.get(), @Concurrent.Outcome::Success("k#1"))
   assert_eq(finalized, ["k#1"])
   assert_eq(csc.get("k"), @Concurrent.Outcome::Success("k#2"))
   assert_eq(csc.close(), 1)
