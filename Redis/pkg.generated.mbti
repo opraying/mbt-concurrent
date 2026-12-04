@@ -2,6 +2,7 @@
 package "opraying/concurrent/Redis"
 
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/debug",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
@@ -98,9 +99,9 @@ pub async fn Connection::send(Self, String, args? : Array[String]) -> @Concurren
 
 pub(all) struct PersistedQueueRedis {
 }
-pub fn PersistedQueueRedis::layer_store_redis(prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[RedisError]
-pub fn PersistedQueueRedis::make_factory_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope) -> @Persistence.PersistedQueueFactory
-pub fn PersistedQueueRedis::make_store_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope) -> @Persistence.PersistedQueueStore
+pub fn PersistedQueueRedis::layer_store_redis(prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, group? : @async.TaskGroup, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[RedisError]
+pub fn PersistedQueueRedis::make_factory_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope, group? : @async.TaskGroup) -> @Persistence.PersistedQueueFactory
+pub fn PersistedQueueRedis::make_store_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope, group? : @async.TaskGroup) -> @Persistence.PersistedQueueStore
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PoolOptions {

@@ -24,9 +24,25 @@ pub struct Connection {
 }
 
 ///|
+/// Mutable state of a `RedisSubscription`. The connection may be replaced after
+/// a disconnect; `take` then reconnects and re-subscribes (Effect Node/Deno).
+priv struct RedisSubscriptionState {
+  mut conn : RedisConn
+  mut closed : Bool
+  mut retries : Int32
+  channel : String
+  config : RedisConfig
+  transport : RedisTransport
+  lock : @async.Mutex
+}
+
+///|
 /// A pub/sub subscription for the lifetime of a scope (Effect `Redis.subscribe`).
+/// After the initial `SUBSCRIBE` succeeds, a dropped connection is reconnected
+/// and the channel is re-subscribed. Messages published during recovery are
+/// dropped (delivery gaps). Closing the scope stops reconnect attempts.
 pub struct RedisSubscription {
-  priv conn : RedisConn
+  priv state : Ref[RedisSubscriptionState]
   channel : String
 }
 
@@ -440,8 +456,43 @@ fn parse_pubsub_message(value : RedisValue) -> RedisMessage? {
 }
 
 ///|
+/// Backoff for a subscribe reconnect attempt, matching node-redis' default
+/// strategy: `min(2^retries * 50, 2000)` milliseconds plus 0–200 ms of jitter.
+fn subscribe_reconnect_delay_ms(retries : Int32) -> Int32 {
+  let mut delay = 50
+  let mut i = 0
+  while i < retries {
+    if delay >= 1000 {
+      delay = 2000
+      break
+    }
+    delay = delay * 2
+    i = i + 1
+  }
+  if delay > 2000 {
+    delay = 2000
+  }
+  delay + @Concurrent.Random::make().next_int(201)
+}
+
+///|
+fn subscription_closed_error() -> RedisError {
+  Connection("Redis subscription closed")
+}
+
+///|
+fn should_reconnect_subscribe(error : RedisError) -> Bool {
+  match error {
+    Connection(_) | Protocol(_) | Timeout(_) => true
+    Command(_) | Config(_) => false
+  }
+}
+
+///|
 /// Subscribe to `channel` on a dedicated connection. Closing `scope` closes the
-/// subscription. `take` waits for the next published message.
+/// subscription and stops reconnects. After the first `SUBSCRIBE` succeeds,
+/// `take` reconnects and re-subscribes if the session drops (Effect Node/Deno
+/// `Redis.subscribe`). The initial connect or `SUBSCRIBE` is not retried.
 pub async fn Redis::subscribe(
   self : Redis,
   channel : String,
@@ -462,36 +513,177 @@ pub async fn Redis::subscribe(
       return relay_failure(other)
     }
   }
-  let sub : RedisSubscription = { conn, channel, }
+  let sub : RedisSubscription = {
+    state: {
+      val: {
+        conn,
+        closed: false,
+        retries: 0,
+        channel,
+        config: self.state.val.config,
+        transport: self.state.val.transport,
+        lock: @async.Mutex(),
+      },
+    },
+    channel,
+  }
   match
     scope.add_finalizer("Redis.subscribe", _ => {
-      sub.conn.close()
+      sub.state.val.lock.acquire()
+      sub.state.val.closed = true
+      sub.state.val.conn.close()
+      sub.state.val.lock.release()
       Ok(())
     }) {
     Ok(_) => Success(sub)
     Err(msg) => {
-      sub.conn.close()
+      sub.state.val.closed = true
+      sub.state.val.conn.close()
       Defect({ message: msg, location: "Redis::subscribe", })
     }
   }
 }
 
 ///|
-/// Wait for the next published message on this subscription.
+/// Reconnect and re-`SUBSCRIBE` when the current session is dead. Concurrent
+/// `take` calls share this lock so only one attempt runs. Closing the
+/// subscription cancels the attempt.
+async fn RedisSubscription::reconnect(
+  self : RedisSubscription,
+  failed : RedisConn,
+) -> @Concurrent.Outcome[Unit, RedisError] noraise {
+  self.state.val.lock.acquire()
+  if self.state.val.closed {
+    self.state.val.lock.release()
+    return Failure(subscription_closed_error())
+  }
+  let current = self.state.val.conn
+  if !(current == failed) && current.is_open() {
+    self.state.val.lock.release()
+    return Success(())
+  }
+  current.close()
+  while true {
+    if self.state.val.closed {
+      self.state.val.lock.release()
+      return Failure(subscription_closed_error())
+    }
+    let delay = subscribe_reconnect_delay_ms(self.state.val.retries)
+    self.state.val.retries = self.state.val.retries + 1
+    self.state.val.lock.release()
+    let slept = @async.handle_cancellation(() => @async.sleep(delay)) catch {
+      _ => None
+    }
+    self.state.val.lock.acquire()
+    if self.state.val.closed || slept is None {
+      self.state.val.lock.release()
+      if slept is None && @async.is_being_cancelled() {
+        return Interrupted(UserRequested("Redis subscribe reconnect cancelled"))
+      }
+      return Failure(subscription_closed_error())
+    }
+    let current = self.state.val.conn
+    if !(current == failed) && current.is_open() {
+      self.state.val.lock.release()
+      return Success(())
+    }
+    let config = self.state.val.config
+    let transport = self.state.val.transport
+    let channel = self.state.val.channel
+    self.state.val.lock.release()
+    let opened = RedisConn::connect(config, transport=transport)
+    self.state.val.lock.acquire()
+    match opened {
+      Success(conn) =>
+        match conn.send(["SUBSCRIBE", channel]) {
+          Success(_) => {
+            if self.state.val.closed {
+              conn.close()
+              self.state.val.lock.release()
+              return Failure(subscription_closed_error())
+            }
+            self.state.val.conn.close()
+            self.state.val.conn = conn
+            self.state.val.retries = 0
+            self.state.val.lock.release()
+            return Success(())
+          }
+          other => {
+            conn.close()
+            if self.state.val.closed {
+              self.state.val.lock.release()
+              return Failure(subscription_closed_error())
+            }
+            self.state.val.lock.release()
+            match other {
+              Interrupted(r) | InterruptedWithCleanup(r, _) =>
+                return Interrupted(r)
+              Defect(d) => return Defect(d)
+              _ => ()
+            }
+            self.state.val.lock.acquire()
+          }
+        }
+      Interrupted(r) | InterruptedWithCleanup(r, _) => {
+        self.state.val.lock.release()
+        return Interrupted(r)
+      }
+      Defect(d) => {
+        self.state.val.lock.release()
+        return Defect(d)
+      }
+      Failure(_) | FailureWithCleanup(_) =>
+        if self.state.val.closed {
+          self.state.val.lock.release()
+          return Failure(subscription_closed_error())
+        } else {
+          ()
+        }
+    }
+  }
+  self.state.val.lock.release()
+  Failure(subscription_closed_error())
+}
+
+///|
+/// Wait for the next published message on this subscription. After a disconnect,
+/// this reconnects and re-subscribes rather than failing the subscription.
 pub async fn RedisSubscription::take(
   self : RedisSubscription,
 ) -> @Concurrent.Outcome[RedisMessage, RedisError] noraise {
   while true {
-    match self.conn.read_reply() {
+    if self.state.val.closed {
+      return Failure(subscription_closed_error())
+    }
+    let conn = self.state.val.conn
+    match conn.read_reply() {
       Success(value) =>
         match parse_pubsub_message(value) {
           Some(msg) => return Success(msg)
           None => ()
         }
-      other => return relay_failure(other)
+      Interrupted(r) | InterruptedWithCleanup(r, _) =>
+        if self.state.val.closed {
+          return Failure(subscription_closed_error())
+        } else {
+          return Interrupted(r)
+        }
+      Defect(d) => return Defect(d)
+      Failure(e) | FailureWithCleanup(e, _) => {
+        if self.state.val.closed {
+          return Failure(subscription_closed_error())
+        }
+        if !should_reconnect_subscribe(e) && conn.is_open() {
+          return Failure(e)
+        }
+        match self.reconnect(conn) {
+          Success(_) => ()
+          other => return relay_failure(other)
+        }
+      }
     }
   }
-  Failure(Connection("Redis subscription closed"))
+  Failure(subscription_closed_error())
 }
 
 ///|

@@ -276,3 +276,27 @@ Totals are unchanged: **306** mapped modules, **same 3530** + **alias 168** = **
 
 Repo-wide `./scripts/concurrent-build.sh fmt-check` still fails on pre-existing unformatted files from earlier Wave 13 packages (Ai, Redis, Encoding, and others). This slice's MoonBit sources were formatted with `moonfmt -w`; `Testing/oracle_testing_test.mbt` and `Async/oracle_async_test.mbt` are included in this follow-up.
 
+## Wave 13 Redis follow-up: subscribe reconnect and scoped lock refresh
+
+This slice keeps Redis a pure-MoonBit RESP2 client over `@Net` (no new FFI) and does not port Effect `internal/` as a public module.
+
+### Subscribe reconnect
+
+`Redis.subscribe` / `RedisSubscription::take` now match Effect 4.2.0 Node/Deno subscribers: after the first `SUBSCRIBE` succeeds, a dropped session is reconnected and the channel is re-subscribed. Messages published during recovery are dropped (delivery gaps). The initial connect or `SUBSCRIBE` is not retried. `take` interrupted mid-read does not reconnect in that call. Closing the subscription scope sets `closed`, closes the session, and stops reconnect attempts. Concurrent `take` calls share a subscription lock so only one reconnect runs. Backoff matches node-redis / `NodeRedis`: `min(2^retries * 50, 2000)` ms plus 0–200 ms of jitter.
+
+### Scoped lock-refresh daemon
+
+`PersistedQueueRedis::make_store_redis` / `make_factory_redis` / `layer_store_redis` take an optional `group? : @async.TaskGroup`. When **both** `scope` and `group` are provided, a fiber is started with `@Async.Fiber::fork_in(group, scope, …)` that sleeps `lock_refresh_interval` (default 30s) and then runs `expireAll` on the store's active locks, ignoring errors, until the scope closes. If only `scope` is set, behavior is unchanged: locks are refreshed on `poll` / `settle`, and a finalizer clears the lock set. There is no unscope / detached daemon.
+
+### Deliberately left as-is
+
+- **js `rediss://` TLS**: `@Net.Socket::connect` and `connect_tls` both return `UnsupportedError` on js. A working `rediss://` client would need a js TCP stack in `@Net` first; Redis stays on `@Net` and does not add a target-specific TLS path. `rediss://` URL parsing (tls flag and trust) already works on all targets.
+- **Queue `poll`**: `PersistedQueueStore.poll` stays non-blocking. The queue waits on `poll_interval`. Making store `poll` block would break that contract.
+- **ResultPersistence TTL**: values stay in MoonBit's `[value, expires]` envelope via `ResultPersistence::from_kv`. Effect's `layerBackingRedis` uses Redis `SET … PX`; switching would break stored data. An additive PX constructor was not added in this slice.
+- **`Redis.make` from raw ops**: Effect's generic `{ send, subscribe, connect }` constructor is not added. Transport injection already covers test and host hooks.
+- Periodic per-queue `resetQueue` (Effect runs it on a scoped fiber) is still only invoked from `poll`.
+
+### Tests
+
+Unit tests over in-memory `@Net.Socket::pair()` (no live Redis): subscribe reconnect after a disconnect; scope close during reconnect backoff returns promptly; lock-refresh `expireAll` runs after `poll` without another poll when `scope` and `group` are set, and stops when the scope closes. Live tests remain gated on `MBT_REDIS_URL`.
+

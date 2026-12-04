@@ -190,10 +190,63 @@ async fn expire_active_locks(
 }
 
 ///|
+fn sleep_ms_i32(ms : Int64) -> Int32 {
+  if ms <= 1L {
+    1
+  } else if ms > 2147483647L {
+    2147483647
+  } else {
+    ms.to_int()
+  }
+}
+
+///|
+/// Periodic lock refresh (Effect's scoped `expireAll` fiber). Sleeps
+/// `lock_refresh_ms`, then refreshes active claim locks. Errors are ignored.
+/// The fiber is interrupted when `scope` closes.
+async fn lock_refresh_loop(
+  state : Ref[QueueStoreState],
+  scope : @Async.AsyncScope,
+) -> Unit noraise {
+  let ms = sleep_ms_i32(state.val.lock_refresh_ms)
+  while !scope.is_closed() {
+    let slept = @async.handle_cancellation(() => @async.sleep(ms)) catch {
+      _ => None
+    }
+    if slept is None || scope.is_closed() {
+      break
+    }
+    ignore(expire_active_locks(state))
+  }
+}
+
+///|
+/// Start a lock-refresh fiber bound to `scope` in `group`. No-ops if `scope` is
+/// already closed. There is no unscope / detached daemon.
+fn start_lock_refresh_daemon(
+  state : Ref[QueueStoreState],
+  scope : @Async.AsyncScope,
+  group : @async.TaskGroup,
+) -> Unit {
+  ignore(
+    @Async.Fiber::fork_in(
+      group,
+      scope,
+      async fn() -> @Concurrent.Exit[Unit, RedisError] {
+        lock_refresh_loop(state, scope)
+        @Concurrent.Exit::succeed(())
+      },
+    ),
+  )
+}
+
+///|
 /// Create a Redis-backed `PersistedQueueStore` (Effect `makeStoreRedis`).
 /// `poll` is non-blocking: it runs `takeRedis` once and returns `None` when the
 /// queue is empty. Expired claims are recovered and active locks refreshed on
 /// each `poll`. When `scope` is given, a finalizer drops the store's lock set.
+/// When both `scope` and `group` are given, a scoped fiber also refreshes
+/// active locks every `lock_refresh_interval` (Effect's lock-refresh daemon).
 pub fn PersistedQueueRedis::make_store_redis(
   redis : Redis,
   prefix~ : String = "effectq:",
@@ -202,6 +255,7 @@ pub fn PersistedQueueRedis::make_store_redis(
   lock_expiration? : @Concurrent.Duration,
   clock~ : @Concurrent.Clock? = None,
   scope? : @Async.AsyncScope,
+  group? : @async.TaskGroup,
 ) -> @Persistence.PersistedQueueStore {
   let interval = poll_interval.unwrap_or(@Concurrent.Duration::seconds(1L))
   let refresh = duration_ms_positive(
@@ -231,6 +285,9 @@ pub fn PersistedQueueRedis::make_store_redis(
         Ok(())
       }),
     )
+    if group is Some(g) {
+      start_lock_refresh_daemon(state, s, g)
+    }
   }
   @Persistence.PersistedQueueStore::new(
     offer=offer => queue_offer(state, offer),
@@ -288,7 +345,6 @@ async fn queue_poll(
   retry_delay : (Int32) -> @Concurrent.Duration,
 ) -> @Concurrent.Outcome[@Persistence.PersistedQueueClaim?, @Persistence.StoreError] noraise {
   let keys = queue_keys(state.val.prefix, name)
-  ignore(state.val.lock_refresh_ms)
   ignore(state.val.poll_interval)
   ignore(expire_active_locks(state))
   let now = state.val.clock.now_ms()
@@ -572,6 +628,7 @@ pub fn PersistedQueueRedis::make_factory_redis(
   lock_expiration? : @Concurrent.Duration,
   clock~ : @Concurrent.Clock? = None,
   scope? : @Async.AsyncScope,
+  group? : @async.TaskGroup,
 ) -> @Persistence.PersistedQueueFactory {
   @Persistence.PersistedQueue::make_factory_from_store(
     PersistedQueueRedis::make_store_redis(
@@ -582,6 +639,7 @@ pub fn PersistedQueueRedis::make_factory_redis(
       lock_expiration?,
       clock~,
       scope?,
+      group?,
     ),
   )
 }
@@ -594,6 +652,7 @@ pub fn PersistedQueueRedis::layer_store_redis(
   lock_refresh_interval? : @Concurrent.Duration,
   lock_expiration? : @Concurrent.Duration,
   clock~ : @Concurrent.Clock? = None,
+  group? : @async.TaskGroup,
   tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory],
 ) -> @Layer.Layer[RedisError] {
   let resolved = tag.unwrap_or(@Persistence.PersistedQueueFactory::tag())
@@ -611,6 +670,7 @@ pub fn PersistedQueueRedis::layer_store_redis(
               lock_expiration?,
               clock~,
               scope=scope,
+              group?,
             ),
           ),
         )

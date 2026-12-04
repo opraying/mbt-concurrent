@@ -40,6 +40,15 @@
 - **API matrix**: all 283 previously empty n/a reasons filled (373/373 reasoned). New entries for Deferred, Latch, PathFilter, and Redacted. Totals unchanged (306 mapped, same 3530, alias 168, n/a 373, missing 0, skipped 44). Tests: Testing 43/43 native and 37/37 wasm/js; Async 95/95 and Concurrent 94/94 on native/wasm/js; oracles 1/1 on all three targets. Audit: `docs/AUDIT_WAVE13.md`.
 
 
+
+### Wave 13: Redis follow-up — subscribe reconnect and scoped lock refresh (Effect 4.2.0)
+
+- **Redis.subscribe**: after the first `SUBSCRIBE` succeeds, `take` reconnects and re-subscribes on a dropped session (Connection / Protocol / Timeout, or a dead socket). Backoff is `min(2^retries * 50, 2000)` ms plus 0–200 ms of jitter, matching node-redis / Effect Node and Deno. The initial connect is not retried; a cancelled `take` does not reconnect in that call; closing the scope stops reconnects. Messages published during recovery may be dropped.
+- **PersistedQueueRedis**: `make_store_redis` / `make_factory_redis` / `layer_store_redis` take optional `group? : @async.TaskGroup`. When both `scope` and `group` are provided, a scoped fiber refreshes active locks every `lock_refresh_interval`. Scope-only stores still refresh on `poll` and clear locks on close. There is no unscope daemon.
+- Left as-is: js `rediss://` still depends on `@Net` TLS (unsupported on js, same as `Socket::connect`); queue `poll` stays non-blocking; ResultPersistence keeps the `[value, expires]` envelope rather than Redis `PX`; no Effect-style raw-ops `Redis.make`.
+- Tests: fake-socket coverage on native, wasm, and js. Live tests remain gated on `MBT_REDIS_URL`. Audit: `docs/AUDIT_WAVE13.md`.
+
+
 ### Wave 10 (partial): State cache concurrency and Http Url/Etag oracle holes (Effect 4.2.0)
 
 - **State** (breaking): `Cache::refresh` matches Effect 4.2.0:
