@@ -225,6 +225,7 @@ priv struct BReader {
   reject_unknown : Bool
   mut intern : Array[Json]?
   dict : Map[Int32, DictSlot]?
+  path : Array[@Schema.PathSegment]
 }
 
 ///|
@@ -241,6 +242,55 @@ fn sb_invalid(expected : String, got~ : String = "undefined") -> EncodingError {
 ///|
 fn sb_encode_fail(expected : String) -> EncodingError {
   EncodingError::encode(module_name="SchemaBinary", "Expected " + expected)
+}
+
+///|
+fn sb_decode_issue(issue : @Schema.Issue) -> EncodingError {
+  EncodingError::decode(module_name="SchemaBinary", issue.format())
+}
+
+///|
+fn BReader::issue_at(
+  self : BReader,
+  issue : @Schema.Issue,
+  seg : @Schema.PathSegment,
+) -> EncodingError {
+  let path = self.path.copy()
+  path.push(seg)
+  sb_decode_issue(@Schema.Issue::Pointer(path~, issue~))
+}
+
+///|
+fn BReader::missing_key(self : BReader, name : String) -> EncodingError {
+  self.issue_at(@Schema.Issue::MissingKey, @Schema.PathSegment::Key(name))
+}
+
+///|
+fn BReader::missing_index(self : BReader, index : Int32) -> EncodingError {
+  self.issue_at(@Schema.Issue::MissingKey, @Schema.PathSegment::Index(index))
+}
+
+///|
+fn BReader::push_path(self : BReader, seg : @Schema.PathSegment) -> Unit {
+  self.path.push(seg)
+}
+
+///|
+fn BReader::pop_path(self : BReader) -> Unit {
+  if self.path.length() > 0 {
+    ignore(self.path.pop())
+  }
+}
+
+///|
+fn BReader::missing(self : BReader) -> EncodingError {
+  if self.path.length() == 0 {
+    sb_decode_issue(@Schema.Issue::MissingKey)
+  } else {
+    sb_decode_issue(
+      @Schema.Issue::Pointer(path=self.path.copy(), issue=@Schema.Issue::MissingKey),
+    )
+  }
 }
 
 ///|
@@ -743,6 +793,7 @@ priv struct EncCtx {
   positional : Bool
   mut intern : InternWrite?
   dict : DictWrite?
+  path : Array[@Schema.PathSegment]
 }
 
 ///|
@@ -771,6 +822,36 @@ fn literal_expected(values : Array[BLit]) -> String {
     }
   })
   .join(" | ")
+}
+
+///|
+fn sb_encode_issue(issue : @Schema.Issue) -> EncodingError {
+  EncodingError::encode(module_name="SchemaBinary", issue.format())
+}
+
+///|
+fn encode_issue_at(
+  ctx : EncCtx,
+  issue : @Schema.Issue,
+  seg : @Schema.PathSegment,
+) -> EncodingError {
+  let path = ctx.path.copy()
+  path.push(seg)
+  sb_encode_issue(@Schema.Issue::Pointer(path~, issue~))
+}
+
+///|
+fn sb_format_u8(buf : BytesView) -> String {
+  let sb = StringBuilder()
+  sb.write_string("Uint8Array([")
+  for i in 0..<buf.length() {
+    if i > 0 {
+      sb.write_string(",")
+    }
+    sb.write_string(buf[i].to_int().to_string())
+  }
+  sb.write_string("])")
+  sb.to_string()
 }
 
 ///|
@@ -926,8 +1007,34 @@ fn encode_extra_pairs(
 }
 
 ///|
-fn missing_key(name : String) -> EncodingError {
-  sb_encode_fail("key \"\{name}\" to be present")
+fn missing_key(ctx : EncCtx, name : String) -> EncodingError {
+  encode_issue_at(ctx, @Schema.Issue::MissingKey, @Schema.PathSegment::Key(name))
+}
+
+///|
+fn missing_index(ctx : EncCtx, index : Int32) -> EncodingError {
+  encode_issue_at(ctx, @Schema.Issue::MissingKey, @Schema.PathSegment::Index(index))
+}
+
+///|
+fn excess_index(ctx : EncCtx, index : Int32) -> EncodingError {
+  encode_issue_at(
+    ctx,
+    @Schema.Issue::InvalidValue(actual=None, message="Expected no excess property"),
+    @Schema.PathSegment::Index(index),
+  )
+}
+
+///|
+fn push_path(ctx : EncCtx, seg : @Schema.PathSegment) -> Unit {
+  ctx.path.push(seg)
+}
+
+///|
+fn pop_path(ctx : EncCtx) -> Unit {
+  if ctx.path.length() > 0 {
+    ignore(ctx.path.pop())
+  }
 }
 
 ///|
@@ -954,7 +1061,7 @@ fn encode_struct_fields(
         if field.optional {
           continue
         } else {
-          raise missing_key(field.name)
+          raise missing_key(ctx, field.name)
         }
       Some(v) => encode_struct_field(ctx, field, v, w)
     }
@@ -988,7 +1095,7 @@ fn encode_struct_positional(
         continue
       }
     } else if present is None {
-      raise missing_key(field.name)
+      raise missing_key(ctx, field.name)
     }
     let v = present.unwrap_or(Json::null())
     if field.inline {
@@ -1129,10 +1236,13 @@ fn encode_struct_run(
 ) -> Unit raise EncodingError {
   let shapes : Array[Int32] = []
   let tables : Array[InternWrite?] = Array::make(plan.sl.fields.length(), None)
-  for row in arr {
+  for i, row in arr {
+    push_path(ctx, @Schema.PathSegment::Index(i))
+    errdefer pop_path(ctx)
     let mark = w.begin_sized()
     encode_run_row(ctx, plan, shapes, tables, row, w)
     w.end_sized(mark)
+    pop_path(ctx)
   }
 }
 
@@ -1170,7 +1280,7 @@ fn encode_run_row(
       }
       for i, f in fields {
         if !f.optional && (mask & (1 << i)) == 0 {
-          raise missing_key(f.name)
+          raise missing_key(ctx, f.name)
         }
       }
     }
@@ -1181,7 +1291,7 @@ fn encode_run_row(
             mask = mask | (1 << i)
           }
         } else if !f.optional {
-          raise missing_key(f.name)
+          raise missing_key(ctx, f.name)
         }
       }
   }
@@ -1269,10 +1379,10 @@ fn encode_array(
 ) -> Unit raise EncodingError {
   let count = arr.length()
   if al.rest.length() == 0 && count > al.elements.length() {
-    raise sb_encode_fail("at most \{al.elements.length()} elements")
+    raise excess_index(ctx, al.elements.length())
   }
   if count < al.min_count {
-    raise sb_encode_fail("at least \{al.min_count} elements")
+    raise missing_index(ctx, count)
   }
   if al.has_count {
     w.uvarint(count)
@@ -1476,7 +1586,7 @@ fn encode_union(
       return
     }
   }
-  raise sb_encode_fail("a value matching one of the union members")
+  raise sb_encode_fail(ul.expected)
 }
 
 ///|
@@ -1694,7 +1804,7 @@ fn encode_frames(
   positional : Bool,
   dict : DictWrite?,
 ) -> Bytes raise EncodingError {
-  let ctx : EncCtx = { positional, intern: None, dict, }
+  let ctx : EncCtx = { positional, intern: None, dict, path: [], }
   let w = BWriter::new()
   errdefer (if dict is Some(d) { d.rollback() })
   for v in values {
@@ -1903,11 +2013,12 @@ fn decode_extra_pairs(
 ///|
 fn check_required_fields(
   sl : SL,
+  r : BReader,
   out : Map[String, Json],
 ) -> Unit raise EncodingError {
   for f in sl.fields {
     if !f.optional && !out.contains(f.name) {
-      raise sb_invalid("key \"\{f.name}\" to be present")
+      raise r.missing_key(f.name)
     }
   }
 }
@@ -1963,7 +2074,7 @@ fn decode_struct(sl : SL, r : BReader) -> Json raise EncodingError {
       }
     }
   }
-  check_required_fields(sl, out)
+  check_required_fields(sl, r, out)
   Json::object(out)
 }
 
@@ -2004,7 +2115,7 @@ fn decode_struct_positional(sl : SL, r : BReader) -> Json raise EncodingError {
       Some(v) => out[field.name] = v
       None =>
         if !field.optional {
-          raise sb_invalid("key \"\{field.name}\" to be present")
+          raise r.missing_key(field.name)
         }
     }
   }
@@ -2065,10 +2176,14 @@ fn decode_struct_run(
   let out : Array[Json] = []
   let shapes : Array[Array[RunSlot]] = []
   let tables : Array[Array[Json]?] = Array::make(plan.sl.fields.length(), None)
-  for _ in 0..<count {
+  for i in 0..<count {
+    r.push_path(@Schema.PathSegment::Index(i))
+    errdefer r.pop_path()
     let saved = r.enter(r.uvarint())
-    out.push(decode_run_row(plan, shapes, tables, r))
+    let row = decode_run_row(plan, shapes, tables, r)
     r.exit(saved)
+    r.pop_path()
+    out.push(row)
   }
   Json::array(out)
 }
@@ -2167,7 +2282,7 @@ fn decode_run_row(
       }
     }
   }
-  check_required_fields(sl, out)
+  check_required_fields(sl, r, out)
   Json::object(out)
 }
 
@@ -2276,19 +2391,19 @@ fn decode_array(al : AL, r : BReader) -> Json raise EncodingError {
     let table = r.intern
     r.intern = None
     if table is Some(t) {
-      for _ in 0..<count {
+      for i in 0..<count {
         match decode_interned(t, uniform, r) {
           Some(v) => out.push(v)
-          None => raise sb_invalid("present element")
+          None => raise r.missing_index(i)
         }
       }
       return Json::array(out)
     }
     if is_self_delimiting(uniform) {
-      for _ in 0..<count {
+      for i in 0..<count {
         match decode_value(uniform, r) {
           Some(v) => out.push(v)
-          None => raise sb_invalid("present element")
+          None => raise r.missing_index(i)
         }
       }
       return Json::array(out)
@@ -2301,14 +2416,14 @@ fn decode_array(al : AL, r : BReader) -> Json raise EncodingError {
     }
     let packed = packed_size(uniform)
     let inline = is_inline_slot(uniform)
-    for _ in 0..<count {
+    for i in 0..<count {
       let size = if inline { packed.unwrap_or(0) } else { r.uvarint() }
       let saved = r.enter(size)
       let value = decode_checked(uniform, r)
       r.exit(saved)
       match value {
         Some(v) => out.push(v)
-        None => raise sb_invalid("present element")
+        None => raise r.missing_index(i)
       }
     }
     return Json::array(out)
@@ -2320,7 +2435,7 @@ fn decode_array(al : AL, r : BReader) -> Json raise EncodingError {
       r.remaining() == 0 &&
       !optional &&
       !is_zero_width_leaf(slot) {
-      raise sb_invalid("element \{i} to be present")
+      raise r.missing_index(i)
     }
     match decode_slot(slot, r) {
       Some(v) => out.push(v)
@@ -2328,7 +2443,7 @@ fn decode_array(al : AL, r : BReader) -> Json raise EncodingError {
         if optional {
           raise sb_invalid("known union mem")
         } else {
-          raise sb_invalid("element \{i} to be present")
+          raise r.missing_index(i)
         }
     }
   }
@@ -2632,7 +2747,7 @@ fn decode_frame_body(
   }
   match decode_checked(c.root, r) {
     Some(v) => v
-    None => raise sb_invalid("present value")
+    None => raise r.missing()
   }
 }
 
@@ -2652,6 +2767,7 @@ fn decode_one_shot(
     reject_unknown: strict,
     intern: None,
     dict: None,
+    path: [],
   }
   let n = r.uvarint()
   if n == 0 {

@@ -30,7 +30,12 @@ if (fs.existsSync(overlayDir)) for (const f of fs.readdirSync(overlayDir).filter
   Object.assign(map.aliases, o.aliases ?? {});
   for (const [id, cfg] of Object.entries(o.modules ?? {})) {
     const base = map.modules[id] ?? {};
-    map.modules[id] = { ...base, ...cfg, na: [...(base.na ?? []), ...(cfg.na ?? [])] };
+    map.modules[id] = {
+      ...base,
+      ...cfg,
+      na: [...(base.na ?? []), ...(cfg.na ?? [])],
+      naReasons: { ...(base.naReasons ?? {}), ...(cfg.naReasons ?? {}) }
+    };
     if (cfg.targets) delete map.modules[id].skip;
   }
 }
@@ -108,6 +113,11 @@ for (const e of fs.readdirSync(effectSrc, { withFileTypes: true }).filter((e) =>
 const globalNa = map.globalNa.map((r) => new RegExp(r));
 
 const report = [];
+function naReasonRe(k) {
+  // naReasons keys are regex-like: "|" alternates, "*" is a glob (hmacSha*, *Unsafe).
+  const src = k.replace(/[.+?^${}()[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp("^(?:" + src + ")$");
+}
 for (const m of modules) {
   const cfg = map.modules[m.id] ?? {};
   const base = m.id.split("/").pop();
@@ -126,7 +136,11 @@ for (const m of modules) {
     if (alias) {
       const hit = ours.find((o) => label(o) === alias);
       item.status = hit ? "alias" : "missing"; item.ours = alias; if (hit) { item.sig = hit.sig; used.add(hit); } else item.note = "alias target not found";
-    } else if (na.some((r) => r.test(n))) item.status = "n/a";
+    } else if (na.some((r) => r.test(n))) {
+      item.status = "n/a";
+      const reason = Object.entries(cfg.naReasons ?? {}).find(([k]) => naReasonRe(k).test(n))?.[1];
+      if (reason) item.reason = reason;
+    }
     else {
       let hit, where;
       for (const c of candidates(n)) { const hs = byName.get(c) ?? []; hit = hs.find((o) => targets.some((t) => inTarget(o, t))); if (hit) break; where ??= hs.find((o) => targets.some((t) => t.split(".")[0] === o.pkg)); }
@@ -160,7 +174,7 @@ function detail(r) {
   const names = (s) => r.items.filter((i) => i.status === s);
   if (names("missing").length) L.push("**Missing (" + names("missing").length + "):** " + names("missing").map((i) => "\x60" + i.effect + "\x60").join(", "), "");
   if (names("elsewhere").length) L.push("**Elsewhere (" + names("elsewhere").length + "):** " + names("elsewhere").map((i) => "\x60" + i.effect + "\x60 -> \x60" + i.ours + "\x60").join(", "), "");
-  if (names("n/a").length) L.push("**n/a (" + names("n/a").length + "):** " + names("n/a").map((i) => "\x60" + i.effect + "\x60").join(", "), "");
+  if (names("n/a").length) L.push("**n/a (" + names("n/a").length + "):** " + names("n/a").map((i) => "\x60" + i.effect + "\x60" + (i.reason ? " (" + i.reason + ")" : "")).join(", "), "");
   if (r.oursOnly.length) L.push("**Ours only (" + r.oursOnly.length + "):** " + r.oursOnly.map((n) => "\x60" + n + "\x60").join(", "), "");
   const m = r.items.filter((i) => i.sig && i.status !== "elsewhere");
   if (m.length) { L.push("<details><summary>Matched (" + m.length + ") with MoonBit signatures</summary>", "", "| Effect | MoonBit signature |", "| --- | --- |"); for (const i of m) L.push("| \x60" + i.effect + "\x60 | \x60" + i.sig.replace(/\|/g, "\\|") + "\x60 |"); L.push("", "</details>", ""); }

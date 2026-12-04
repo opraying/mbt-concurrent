@@ -671,6 +671,7 @@ priv struct UL {
   others : Array[UMember]
   by_kind : Map[Int32, Layout]
   by_pos : Array[(Variant?, Layout)]
+  expected : String
 }
 
 ///|
@@ -1061,6 +1062,84 @@ fn blit_text(v : BLit) -> String {
 }
 
 ///|
+fn blit_expected(v : BLit) -> String {
+  match v {
+    LStr(s) => Json::string(s).stringify()
+    other => blit_text(other)
+  }
+}
+
+///|
+/// Effect Union.getExpected / leaf getExpected, in AST declaration order.
+fn ast_expected(ast : BinaryLayout) -> String {
+  match resolve_suspend(ast).kind {
+    AString => "string"
+    ANumber | AInt | AFixed(0) | AFixed(1) => "number"
+    ABool => "boolean"
+    ANull => "null"
+    AUndefined => "undefined"
+    ABigInt | AFixed(_) => "bigint"
+    ABytes => "Uint8Array"
+    AJson => "unknown"
+    ANever => "never"
+    ALiteral(v) => blit_expected(v)
+    AStruct(props, _) => {
+      let lits : Array[String] = []
+      for p in props {
+        if p.ty.kind is ALiteral(v) {
+          let opt = if p.optional { "?" } else { "" }
+          lits.push(
+            "readonly " +
+            Json::string(p.name).stringify() +
+            opt +
+            ": " +
+            blit_expected(v),
+          )
+        }
+      }
+      if lits.length() > 0 {
+        "{ " + lits.join(", ") + ", ... }"
+      } else {
+        "object"
+      }
+    }
+    AArray(elements, _) => {
+      let lits : Array[String] = []
+      for e in elements {
+        if e.0.kind is ALiteral(v) {
+          let opt = if e.1 { "?" } else { "" }
+          lits.push(blit_expected(v) + opt)
+        }
+      }
+      if lits.length() > 0 {
+        "readonly [ " + lits.join(", ") + ", ... ]"
+      } else {
+        "array"
+      }
+    }
+    AUnion(ms) => union_ast_expected(ms)
+    AExit(_, _, _) => "Exit"
+    ASuspend(_) => "unknown"
+  }
+}
+
+///|
+fn union_ast_expected(members : Array[BinaryLayout]) -> String {
+  let parts : Array[String] = []
+  for m in members {
+    let text = ast_expected(m)
+    if !parts.contains(text) {
+      parts.push(text)
+    }
+  }
+  if parts.length() == 0 {
+    "never"
+  } else {
+    parts.join(" | ")
+  }
+}
+
+///|
 fn push_u32(out : Array[Byte], n : UInt32) -> Unit {
   out.push((n & 0xFFU).to_byte())
   out.push(((n >> 8) & 0xFFU).to_byte())
@@ -1265,6 +1344,7 @@ fn Compiler::compile_union(
     others: [],
     by_kind: Map([]),
     by_pos: [],
+    expected: union_ast_expected(members),
   }
   let layout = self.new_layout(Union(ul))
   self.memo[ast.id] = layout

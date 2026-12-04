@@ -294,7 +294,7 @@ pub fn BinaryLayout::parser(
 priv enum FrameHeader {
   NeedMore
   Header(Int32, Int32)
-  BadHeader(String)
+  BadHeader(String, String)
 }
 
 ///|
@@ -309,15 +309,15 @@ fn peek_frame_header(buf : BytesView, pos : Int32) -> FrameHeader {
     value = value | ((b.to_uint64() & 0x7FUL) << (i * 7))
     if (b.to_int() & 0x80) == 0 {
       if value > MAX_SAFE_INTEGER {
-        return BadHeader("safe integer length")
+        return BadHeader("safe integer length", value.to_string() + "n")
       }
       if value > 0x7FFFFFFFUL {
-        return BadHeader("frame within maxFrameSize")
+        return BadHeader("frame within maxFrameSize", value.to_string())
       }
       return Header(i + 1, value.to_int())
     }
   }
-  BadHeader("uvarint")
+  BadHeader("uvarint", sb_format_u8(buf[pos:pos + 10]))
 }
 
 ///|
@@ -381,13 +381,17 @@ pub fn[A] BinaryParser::feed(
   while true {
     match peek_frame_header(buf, pos) {
       NeedMore => break
-      BadHeader(expected) => return self.fail_with(sb_invalid(expected), out)
+      BadHeader(expected, got) =>
+        return self.fail_with(sb_invalid(expected, got~), out)
       Header(header_len, frame_len) => {
         if frame_len == 0 {
-          return self.fail_with(sb_invalid("nonzero frame length"), out)
+          return self.fail_with(sb_invalid("nonzero frame length", got="0"), out)
         }
         if self.max_frame_size is Some(m) && frame_len > m {
-          return self.fail_with(sb_invalid("frame within maxFrameSize"), out)
+          return self.fail_with(
+            sb_invalid("frame within maxFrameSize", got=frame_len.to_string()),
+            out,
+          )
         }
         if header_len + frame_len > buf.length() - pos {
           break
@@ -402,6 +406,7 @@ pub fn[A] BinaryParser::feed(
           reject_unknown: self.strict,
           intern: None,
           dict: self.dict,
+          path: [],
         }
         let value = (fn() raise EncodingError {
           from_json_value(self.schema, decode_frame_body(c, r))
@@ -433,10 +438,10 @@ pub fn[A] BinaryParser::end(self : BinaryParser[A]) -> Unit raise EncodingError 
     raise sb_invalid("parser is spent")
   }
   self.spent = true
-  let leftover = !self.pending.is_empty()
+  let leftover = self.pending
   self.pending = []
-  if leftover {
-    raise sb_invalid("complete value")
+  if leftover.length() > 0 {
+    raise sb_invalid("complete value", got=sb_format_u8(Bytes::from_array(leftover)[:]))
   }
 }
 

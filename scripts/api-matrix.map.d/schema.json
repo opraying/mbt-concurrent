@@ -22,7 +22,6 @@
         "encodeUnknownPromise",
         "instanceOf",
         "isSchemaError",
-        "isStringSymbol",
         "makeClassTrusted",
         "mutable",
         "mutableKey",
@@ -32,7 +31,22 @@
         "toRepresentation",
         "toStandardJSONSchemaV1",
         "toStandardSchemaV1"
-      ]
+      ],
+      "naReasons": {
+        "revealBottom": "TypeScript-only widening to Bottom; identity at runtime",
+        "revealCodec": "TypeScript inference helper; identity at runtime",
+        "isSchemaError": "runtime type guard: SchemaError is a distinct static type",
+        "toStandardSchemaV1": "Standard Schema v1 host interop (~standard.validate)",
+        "toStandardJSONSchemaV1": "Standard JSON Schema V1 host interop",
+        "decodeUnknownPromise|decodePromise|encodeUnknownPromise|encodePromise": "JavaScript Promise adapter",
+        "isSchema": "runtime TypeId guard: Schema is a distinct static type",
+        "mutableKey": "TypeScript readonly property flag (AST.isMutable); JSON Schema, decode and encode are unchanged",
+        "readonlyKey": "reverses mutableKey; TypeScript-only mutability, no JSON Schema / decode / encode effect",
+        "mutable": "TypeScript mutable array/tuple modifier; JSON Schema of Array vs mutable(Array) is identical",
+        "instanceOf": "JavaScript instanceof / constructor prototypes",
+        "makeClassTrusted": "@internal JS class constructor bypass (~payload token); not a MoonBit class protocol",
+        "toRepresentation": "wraps SchemaRepresentation IR, skipped as out of scope for pure-sync Schema v1"
+      }
     },
     "SchemaIssue": {
       "targets": [

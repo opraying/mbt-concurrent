@@ -130,6 +130,8 @@ pub fn is_string_big_int() -> Check[String]
 
 pub fn is_string_finite() -> Check[String]
 
+pub fn is_string_symbol() -> Check[String]
+
 pub fn is_time() -> Check[String]
 
 pub fn is_trimmed() -> Check[String]

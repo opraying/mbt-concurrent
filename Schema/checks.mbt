@@ -718,6 +718,20 @@ pub fn is_string_big_int() -> Check[String] {
 }
 
 ///|
+fn is_symbol_text(s : String) -> Bool {
+  s.has_prefix("Symbol(") && s.has_suffix(")") && s.length() >= "Symbol()".length()
+}
+
+///|
+/// Require the `Symbol(description)` form used by Effect's symbol string
+/// encoding (Effect `isStringSymbol`). The check is `^Symbol\(([\s\S]*)\)$`.
+pub fn is_string_symbol() -> Check[String] {
+  meta_check(is_symbol_text, "a string representing a symbol", [
+    Pattern("^Symbol\\(([\\s\\S]*)\\)$"),
+  ])
+}
+
+///|
 fn digits_value(chars : ArrayView[Char]) -> Int32? {
   if chars.length() == 0 || !all_digits(chars) {
     return None
