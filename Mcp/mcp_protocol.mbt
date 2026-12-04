@@ -2,23 +2,65 @@
 
 ///|
 /// A dated MCP protocol revision supported by this SDK (Effect
-/// `McpProtocol.v2024_11_05` .. `v2025_11_25`). The ordering is chronological.
+/// `McpProtocol.v2024_11_05` .. `v2026_07_28`). The ordering is chronological.
+/// `V2026_07_28` is the stateless revision; `all()` / `latest()` stay on the
+/// latest stateful revision so default servers do not opt into it.
 #derive(Eq, Compare, Hash, @debug.Debug)
 pub(all) enum ProtocolVersion {
   V2024_11_05
   V2025_03_26
   V2025_06_18
   V2025_11_25
+  V2026_07_28
 }
 
 ///|
-/// The latest stateful revision (`2025-11-25`, Effect `McpSchema.protocolVersion`).
+/// The latest stateful revision (`2025-11-25`). The stateless
+/// `2026-07-28` draft is opt-in via `v2026_07_28()`.
 pub fn ProtocolVersion::latest() -> ProtocolVersion {
   V2025_11_25
 }
 
 ///|
-/// Every supported revision, newest first (the server preference order).
+/// Effect `McpProtocol.v2024_11_05`.
+pub fn ProtocolVersion::v2024_11_05() -> ProtocolVersion {
+  V2024_11_05
+}
+
+///|
+/// Effect `McpProtocol.v2025_03_26`.
+pub fn ProtocolVersion::v2025_03_26() -> ProtocolVersion {
+  V2025_03_26
+}
+
+///|
+/// Effect `McpProtocol.v2025_06_18`.
+pub fn ProtocolVersion::v2025_06_18() -> ProtocolVersion {
+  V2025_06_18
+}
+
+///|
+/// Effect `McpProtocol.v2025_11_25`.
+pub fn ProtocolVersion::v2025_11_25() -> ProtocolVersion {
+  V2025_11_25
+}
+
+///|
+/// Effect `McpProtocol.v2026_07_28` (stateless, request-scoped).
+pub fn ProtocolVersion::v2026_07_28() -> ProtocolVersion {
+  V2026_07_28
+}
+
+///|
+/// Whether this revision uses request-scoped metadata instead of
+/// initialization and server-managed sessions (Effect `StatelessRuntimeDescriptor`).
+pub fn ProtocolVersion::is_stateless(self : ProtocolVersion) -> Bool {
+  self is V2026_07_28
+}
+
+///|
+/// Every supported stateful revision, newest first (the default server
+/// preference order). Does not include the opt-in stateless `2026-07-28`.
 pub fn ProtocolVersion::all() -> Array[ProtocolVersion] {
   [V2025_11_25, V2025_06_18, V2025_03_26, V2024_11_05]
 }
@@ -31,6 +73,7 @@ pub fn ProtocolVersion::to_string(self : ProtocolVersion) -> String {
     V2025_03_26 => "2025-03-26"
     V2025_06_18 => "2025-06-18"
     V2025_11_25 => "2025-11-25"
+    V2026_07_28 => "2026-07-28"
   }
 }
 
@@ -48,6 +91,7 @@ pub fn ProtocolVersion::parse(s : StringView) -> ProtocolVersion? {
     "2025-03-26" => Some(V2025_03_26)
     "2025-06-18" => Some(V2025_06_18)
     "2025-11-25" => Some(V2025_11_25)
+    "2026-07-28" => Some(V2026_07_28)
     _ => None
   }
 }
@@ -71,6 +115,23 @@ pub fn ProtocolVersion::negotiate(
 }
 
 ///|
+/// `initialize` negotiation: only stateful revisions participate, matching
+/// Effect `selectStatefulProtocol`.
+pub fn ProtocolVersion::negotiate_stateful(
+  requested : StringView,
+  supported : ArrayView[ProtocolVersion],
+) -> ProtocolVersion? {
+  let stateful = []
+  for v in supported {
+    if !v.is_stateless() {
+      stateful.push(v)
+    }
+  }
+  guard stateful.length() > 0 else { return None }
+  Some(ProtocolVersion::negotiate(requested, stateful[:]))
+}
+
+///|
 /// Whether JSON-RPC batches are accepted (only `2025-03-26`).
 pub fn ProtocolVersion::accepts_batches(self : ProtocolVersion) -> Bool {
   self is V2025_03_26
@@ -80,7 +141,8 @@ pub fn ProtocolVersion::accepts_batches(self : ProtocolVersion) -> Bool {
 /// Whether streamable HTTP requires the `MCP-Protocol-Version` header
 /// (`2025-06-18` and later).
 pub fn ProtocolVersion::requires_version_header(self : ProtocolVersion) -> Bool {
-  self >= V2025_06_18
+  // Effect's 2026-07-28 transport does not set `requiresVersionHeader`.
+  self >= V2025_06_18 && !(self is V2026_07_28)
 }
 
 ///|
@@ -226,7 +288,7 @@ fn without(json : Json, keys : ArrayView[String]) -> Json {
 ///|
 fn project_implementation(info : Implementation, v : ProtocolVersion) -> Json {
   match v {
-    V2025_11_25 => info.to_json()
+    V2025_11_25 | V2026_07_28 => info.to_json()
     V2025_06_18 =>
       without(info.to_json(), ["description", "websiteUrl", "icons"])
     _ =>
@@ -305,7 +367,7 @@ fn project_tool(tool : Tool, v : ProtocolVersion) -> Json {
         without(json, ["outputSchema"])
       }
     }
-    V2025_11_25 => tool.to_json()
+    V2025_11_25 | V2026_07_28 => tool.to_json()
   }
 }
 
@@ -401,7 +463,7 @@ fn[A] map_array_view(
 ///|
 fn project_resource(r : Resource, v : ProtocolVersion) -> Json {
   match v {
-    V2025_11_25 => r.to_json()
+    V2025_11_25 | V2026_07_28 => r.to_json()
     V2025_06_18 => without(r.to_json(), ["icons"])
     _ => without(r.to_json(), ["title", "icons", "_meta"])
   }
@@ -410,7 +472,7 @@ fn project_resource(r : Resource, v : ProtocolVersion) -> Json {
 ///|
 fn project_resource_template(t : ResourceTemplate, v : ProtocolVersion) -> Json {
   match v {
-    V2025_11_25 => t.to_json()
+    V2025_11_25 | V2026_07_28 => t.to_json()
     V2025_06_18 => without(t.to_json(), ["icons"])
     _ => without(t.to_json(), ["title", "icons", "_meta"])
   }
@@ -419,7 +481,7 @@ fn project_resource_template(t : ResourceTemplate, v : ProtocolVersion) -> Json 
 ///|
 fn project_prompt(p : Prompt, v : ProtocolVersion) -> Json {
   match v {
-    V2025_11_25 => p.to_json()
+    V2025_11_25 | V2026_07_28 => p.to_json()
     V2025_06_18 => without(p.to_json(), ["icons"])
     _ => {
       let m : Map[String, Json] = { "name": Json::string(p.name) }
@@ -478,4 +540,22 @@ fn project_notification(
     ElicitationComplete(..) if v < V2025_11_25 => None
     other => Some(other)
   }
+}
+
+
+///|
+/// Stamp a 2026-07-28 result with `resultType: "complete"` and
+/// `io.modelcontextprotocol/serverInfo` in `_meta`.
+fn stamp_stateless_result(json : Json, info : Implementation, v : ProtocolVersion) -> Json {
+  guard v is V2026_07_28 else { return json }
+  guard json is Object(m) else { return json }
+  let out = m.copy()
+  out["resultType"] = Json::string("complete")
+  let meta : Map[String, Json] = match out.get("_meta") {
+    Some(Object(mm)) => mm.copy()
+    _ => Map([])
+  }
+  meta["io.modelcontextprotocol/serverInfo"] = project_implementation(info, v)
+  out["_meta"] = Json::object(meta)
+  Json::object(out)
 }

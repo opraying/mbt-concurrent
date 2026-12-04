@@ -49,6 +49,7 @@ pub(all) suberror ElicitationError {
 priv struct ResourceEntry {
   descriptor : Resource
   content : async (McpServerContext) -> ResourceContent
+  middleware : Array[McpMiddleware]
 }
 
 ///|
@@ -62,12 +63,14 @@ priv struct TemplateEntry {
   descriptor : ResourceTemplate
   parts : Array[TemplatePart]
   content : async (String, Map[String, String], McpServerContext) -> ResourceContent
+  middleware : Array[McpMiddleware]
 }
 
 ///|
 priv struct PromptEntry {
   descriptor : Prompt
   content : async (Map[String, String], McpServerContext) -> PromptContent
+  middleware : Array[McpMiddleware]
 }
 
 ///|
@@ -90,6 +93,10 @@ pub struct McpServer {
   ]
   priv sessions : Map[Int32, Session]
   priv http_sessions : Map[String, Session]
+  priv tool_sources : Array[McpToolSource]
+  priv tool_middleware : Map[String, Array[McpMiddleware]]
+  priv global_middleware : Array[McpMiddleware]
+  priv skills : Array[SkillRecord]
   priv mut next_session : Int32
   /// Logical clock ordering HTTP session use, for least-recently-used eviction.
   priv mut use_clock : Int64
@@ -134,6 +141,10 @@ pub fn McpServer::make(
     completions: Map([]),
     sessions: Map([]),
     http_sessions: Map([]),
+    tool_sources: [],
+    tool_middleware: Map([]),
+    global_middleware: [],
+    skills: [],
     next_session: 0,
     use_clock: 0L,
   }
@@ -158,26 +169,42 @@ pub fn McpServer::protocols(self : McpServer) -> Array[ProtocolVersion] {
 pub fn McpServer::capabilities(
   self : McpServer,
   http~ : Bool = false,
+  request_scoped~ : Bool = false,
 ) -> ServerCapabilities {
-  let has_resources = !self.resources.is_empty() || !self.templates.is_empty()
+  let has_resources = !self.resources.is_empty() ||
+    !self.templates.is_empty() ||
+    !self.skills.is_empty()
+  let has_tools = !self.tools.is_empty() || !self.tool_sources.is_empty()
+  let list_changed = !request_scoped
   {
     logging: true,
     completions: true,
     prompts: !self.prompts.is_empty(),
-    prompts_list_changed: !self.prompts.is_empty(),
+    prompts_list_changed: !self.prompts.is_empty() && list_changed,
     resources: has_resources,
-    resources_subscribe: has_resources && !http,
-    resources_list_changed: has_resources,
-    tools: !self.tools.is_empty(),
-    tools_list_changed: !self.tools.is_empty(),
-    experimental: None,
+    resources_subscribe: has_resources && !http && !request_scoped,
+    resources_list_changed: has_resources && list_changed,
+    tools: has_tools,
+    tools_list_changed: has_tools && list_changed,
+    experimental: if self.skills.is_empty() {
+      None
+    } else {
+      Some(skills_experimental())
+    },
   }
 }
 
 ///|
 /// Register (or replace) a tool (Effect `McpServer.registerToolkit` for one tool).
-pub fn McpServer::register_tool(self : McpServer, tool : McpTool) -> Unit {
+pub fn McpServer::register_tool(
+  self : McpServer,
+  tool : McpTool,
+  middleware? : ArrayView[McpMiddleware],
+) -> Unit {
   self.tools[tool.name()] = tool
+  if middleware is Some(m) && m.length() > 0 {
+    self.tool_middleware[tool.name()] = m.to_owned()
+  }
   self.notify(ToolListChanged)
 }
 
@@ -186,9 +213,13 @@ pub fn McpServer::register_tool(self : McpServer, tool : McpTool) -> Unit {
 pub fn McpServer::register_toolkit(
   self : McpServer,
   toolkit : McpToolkit,
+  middleware? : ArrayView[McpMiddleware],
 ) -> Unit {
   for t in toolkit.tools {
     self.tools[t.name()] = t
+    if middleware is Some(m) && m.length() > 0 {
+      self.tool_middleware[t.name()] = m.to_owned()
+    }
   }
   self.notify(ToolListChanged)
 }
@@ -198,9 +229,29 @@ pub fn McpServer::register_toolkit(
 pub fn McpServer::remove_tool(self : McpServer, name : String) -> Bool {
   guard self.tools.contains(name) else { return false }
   self.tools.remove(name)
+  self.tool_middleware.remove(name)
   self.notify(ToolListChanged)
   true
 }
+
+///|
+/// Install middleware for every request on this server (Effect
+/// `McpServer.middleware(...).layerGlobal`).
+pub fn McpServer::register_middleware(
+  self : McpServer,
+  middleware : McpMiddleware,
+) -> Unit {
+  self.global_middleware.push(middleware)
+}
+
+///|
+fn McpServer::tool_stack(self : McpServer, name : String) -> Array[McpMiddleware] {
+  middleware_for(
+    self.global_middleware[:],
+    self.tool_middleware.get(name).unwrap_or([]),
+  )
+}
+
 
 ///|
 /// Register (or replace) a static resource (Effect `McpServer.registerResource`).
@@ -209,8 +260,16 @@ pub fn McpServer::register_resource(
   self : McpServer,
   resource : Resource,
   content~ : async (McpServerContext) -> ResourceContent,
+  middleware? : ArrayView[McpMiddleware],
 ) -> Unit {
-  self.resources[resource.uri] = { descriptor: resource, content, }
+  self.resources[resource.uri] = {
+    descriptor: resource,
+    content,
+    middleware: match middleware {
+      Some(m) => m.to_owned()
+      None => []
+    },
+  }
   self.notify(ResourceListChanged)
 }
 
@@ -226,11 +285,16 @@ pub fn McpServer::register_resource_template(
   completions? : ArrayView[
     (String, async (String, Map[String, String]) -> Array[String]),
   ],
+  middleware? : ArrayView[McpMiddleware],
 ) -> Unit {
   self.templates[template.uri_template] = {
     descriptor: template,
     parts: parse_uri_template(template.uri_template),
     content,
+    middleware: match middleware {
+      Some(m) => m.to_owned()
+      None => []
+    },
   }
   if completions is Some(cs) {
     for c in cs {
@@ -250,8 +314,16 @@ pub fn McpServer::register_prompt(
   completions? : ArrayView[
     (String, async (String, Map[String, String]) -> Array[String]),
   ],
+  middleware? : ArrayView[McpMiddleware],
 ) -> Unit {
-  self.prompts[prompt.name] = { descriptor: prompt, content, }
+  self.prompts[prompt.name] = {
+    descriptor: prompt,
+    content,
+    middleware: match middleware {
+      Some(m) => m.to_owned()
+      None => []
+    },
+  }
   if completions is Some(cs) {
     for c in cs {
       self.completions["prompt/\{prompt.name}/\{c.0}"] = c.1
@@ -442,6 +514,7 @@ pub struct McpServerContext {
   priv request_id : @Rpc.RequestId?
   priv meta : Json?
   priv out : (JsonRpcMessage) -> Unit
+  priv headers : @Http.Headers
 }
 
 ///|
@@ -472,6 +545,12 @@ pub fn McpServerContext::client_info(
 /// The streamable-HTTP session id, if any.
 pub fn McpServerContext::session_id(self : McpServerContext) -> String? {
   self.session.http_session_id
+}
+
+///|
+/// HTTP headers of the current request (empty on stdio and in-memory transports).
+pub fn McpServerContext::headers(self : McpServerContext) -> @Http.Headers {
+  self.headers
 }
 
 ///|
@@ -677,6 +756,7 @@ priv struct Session {
   mut client_capabilities : ClientCapabilities
   mut client_info : Implementation?
   mut ready : Bool
+  request_scoped : Bool
   mut log_level : LoggingLevel
   subscriptions : Map[String, Bool]
   inflight : Map[String, () -> Unit]
@@ -700,6 +780,7 @@ fn McpServer::open_session(
   self : McpServer,
   http_session_id : String?,
   channel : (JsonRpcMessage) -> Unit,
+  request_scoped~ : Bool = false,
 ) -> Session {
   let key = self.next_session
   self.next_session += 1
@@ -707,11 +788,12 @@ fn McpServer::open_session(
     server: self,
     key,
     http_session_id,
-    is_http: http_session_id is Some(_),
+    is_http: http_session_id is Some(_) || request_scoped,
     version: self.protocols[0],
     client_capabilities: ClientCapabilities::make(),
     client_info: None,
-    ready: false,
+    ready: request_scoped,
+    request_scoped,
     log_level: self.log_level,
     subscriptions: Map([]),
     inflight: Map([]),
@@ -917,6 +999,7 @@ async fn Session::process_request(
   method_name : String,
   params : Json?,
   out : (JsonRpcMessage) -> Unit,
+  headers~ : @Http.Headers = @Http.Headers::empty(),
 ) -> JsonRpcMessage {
   let meta = match params {
     Some(Object(m)) =>
@@ -933,11 +1016,15 @@ async fn Session::process_request(
       }
     _ => None
   }
+  if self.request_scoped || self.version.is_stateless() {
+    self.apply_stateless_profile(meta)
+  }
   let ctx : McpServerContext = {
     session: self,
     request_id: Some(id),
     meta,
     out,
+    headers,
   }
   let result = self.dispatch(method_name, params, ctx) catch {
     e =>
@@ -948,7 +1035,10 @@ async fn Session::process_request(
         ),
       )
   }
-  Response(id~, result~)
+  Response(
+    id~,
+    result=stamp_stateless_result(result, self.server.info, self.version),
+  )
 }
 
 ///|
@@ -989,17 +1079,25 @@ fn Session::initialize(self : Session, params : Json?) -> Json raise McpError {
   let req = InitializeRequest::from_json(params.unwrap_or(empty_object())) catch {
     _ => raise invalid_method_params()
   }
-  self.version = ProtocolVersion::negotiate(
+  guard ProtocolVersion::negotiate_stateful(
     req.protocol_version,
     server.protocols,
-  )
+  ) is Some(version) else {
+    raise McpError::invalid_request(
+      "initialize is not supported by the configured MCP protocols (requested '\{req.protocol_version}')",
+    )
+  }
+  self.version = version
   self.client_capabilities = req.capabilities
   self.client_info = Some(req.client_info)
   let v = self.version
   let m : Map[String, Json] = {
     "protocolVersion": Json::string(v.to_string()),
     "capabilities": project_capabilities(
-      server.capabilities(http=self.is_http),
+      server.capabilities(
+        http=self.is_http,
+        request_scoped=self.request_scoped,
+      ),
       v,
     ),
     "serverInfo": project_implementation(server.info, v),
@@ -1042,10 +1140,9 @@ async fn Session::dispatch(
       reject_cursor(decode_params(params))
       Json::object({
         "tools": Json::array(
-          server.tools
-          .values()
-          .map(t => project_tool(t.descriptor, v))
-          .to_array(),
+          server
+          .merged_listed_tools(ctx, server.global_middleware[:])
+          .map(t => project_tool(t, v)),
         ),
       })
     }
@@ -1062,10 +1159,7 @@ async fn Session::dispatch(
         }
         (name, args)
       }
-      guard server.tools.get(name) is Some(tool) else {
-        raise McpError::invalid_params("Tool '\{name}' not found")
-      }
-      let result = (tool.handle)(args, ctx) catch {
+      let result = server.invoke_tool(name, args, ctx) catch {
         InvalidToolInput(message) =>
           if v.tool_errors_as_results() {
             tool_error_result(message, kind="invalidInput")
@@ -1086,10 +1180,7 @@ async fn Session::dispatch(
       reject_cursor(decode_params(params))
       Json::object({
         "resources": Json::array(
-          server.resources
-          .values()
-          .map(r => project_resource(r.descriptor, v))
-          .to_array(),
+          server.listed_resources(ctx).map(r => project_resource(r, v)),
         ),
       })
     }
@@ -1097,10 +1188,9 @@ async fn Session::dispatch(
       reject_cursor(decode_params(params))
       Json::object({
         "resourceTemplates": Json::array(
-          server.templates
-          .values()
-          .map(t => project_resource_template(t.descriptor, v))
-          .to_array(),
+          server
+          .listed_templates(ctx)
+          .map(t => project_resource_template(t, v)),
         ),
       })
     }
@@ -1109,6 +1199,18 @@ async fn Session::dispatch(
         _ => raise invalid_method_params()
       }
       let (content, mime_type) = if server.resources.get(uri) is Some(entry) {
+        let rstack = middleware_for(
+          server.global_middleware[:],
+          entry.middleware[:],
+        )
+        let ropts = call_options(ctx, "resources/read", uri, params)
+        guard is_visible(rstack[:], ropts) else {
+          raise McpErrorBase(
+            code=RESOURCE_NOT_FOUND_ERROR_CODE,
+            message="Resource '\{uri}' not found",
+            data=None,
+          )
+        }
         (
           (entry.content)(ctx) catch {
             e => raise feature_error(e)
@@ -1124,6 +1226,18 @@ async fn Session::dispatch(
           }
         }
         guard found is Some((t, ps)) else {
+          raise McpErrorBase(
+            code=RESOURCE_NOT_FOUND_ERROR_CODE,
+            message="Resource '\{uri}' not found",
+            data=None,
+          )
+        }
+        let tstack = middleware_for(
+          server.global_middleware[:],
+          t.middleware[:],
+        )
+        let topts = call_options(ctx, "resources/read", uri, params)
+        guard is_visible(tstack[:], topts) else {
           raise McpErrorBase(
             code=RESOURCE_NOT_FOUND_ERROR_CODE,
             message="Resource '\{uri}' not found",
@@ -1172,10 +1286,7 @@ async fn Session::dispatch(
       reject_cursor(decode_params(params))
       Json::object({
         "prompts": Json::array(
-          server.prompts
-          .values()
-          .map(p => project_prompt(p.descriptor, v))
-          .to_array(),
+          server.listed_prompts(ctx).map(p => project_prompt(p, v)),
         ),
       })
     }
@@ -1191,6 +1302,11 @@ async fn Session::dispatch(
         (name, args.unwrap_or(Map([])))
       }
       guard server.prompts.get(name) is Some(entry) else {
+        raise McpError::invalid_params("Prompt '\{name}' not found")
+      }
+      let pstack = middleware_for(server.global_middleware[:], entry.middleware[:])
+      let popts = call_options(ctx, "prompts/get", name, params)
+      guard is_visible(pstack[:], popts) else {
         raise McpError::invalid_params("Prompt '\{name}' not found")
       }
       // Same issue text as Effect's Schema decode of the prompt parameters.
@@ -1262,6 +1378,62 @@ async fn Session::dispatch(
       self.log_level = level
       empty_object()
     }
+    "skills/list" => {
+      guard !server.skills.is_empty() else {
+        raise McpError::method_not_found("Method not found: skills/list")
+      }
+      reject_cursor(decode_params(params))
+      let skills = []
+      for rec in server.skills {
+        let options = list_options(ctx, "skills/list", rec.skill.entry.uri)
+        let stack = middleware_for(server.global_middleware[:], rec.middleware[:])
+        if is_visible(stack, options) {
+          skills.push(rec.skill.entry.to_json())
+        }
+      }
+      Json::object({ "skills": Json::array(skills) })
+    }
+    "skills/get" => {
+      guard !server.skills.is_empty() else {
+        raise McpError::method_not_found("Method not found: skills/get")
+      }
+      let uri = req_string(decode_params(params), "uri", "skills/get") catch {
+        _ => raise invalid_method_params()
+      }
+      let rec = server.find_skill(uri)
+      guard rec is Some(r) else {
+        raise McpError::invalid_params("Skill '\{uri}' not found")
+      }
+      let stack = middleware_for(server.global_middleware[:], r.middleware[:])
+      let options = call_options(ctx, "skills/get", uri, params)
+      try {
+        ignore(
+          run_middleware_stack(stack[:], options, fn() { empty_object() }),
+        )
+      } catch {
+        Hidden => raise McpError::invalid_params("Skill '\{uri}' not found")
+        e => raise feature_error(e)
+      }
+      Json::object({ "skill": r.skill.entry.to_json() })
+    }
+    "resources/directory/read" => {
+      guard !server.skills.is_empty() else {
+        raise McpError::method_not_found(
+          "Method not found: resources/directory/read",
+        )
+      }
+      let p = decode_params(params)
+      reject_cursor(p)
+      let uri = req_string(p, "uri", "resources/directory/read") catch {
+        _ => raise invalid_method_params()
+      }
+      let children = server.read_skill_directory(uri, ctx)
+      Json::object({
+        "resources": Json::array(children.map(c => c.to_json())),
+      })
+    }
+    "subscriptions/listen" if self.request_scoped || self.version.is_stateless() =>
+      raise McpError::method_not_found("Method not found: subscriptions/listen")
     _ => raise McpError::method_not_found("Method not found: \{method_name}")
   }
 }
@@ -1288,7 +1460,9 @@ fn Session::receive(
     // Effect answers feature requests that arrive before `initialize` with
     // -32603; `ping` and unknown methods are answered normally.
     Request(id~, method_name~, ..) if self.client_info is None &&
-      is_feature_method(method_name) =>
+      is_feature_method(method_name) &&
+      !self.request_scoped &&
+      !self.server.protocols.iter().all(v => v.is_stateless()) =>
       out(
         ErrorResponse(
           id=Some(id),
@@ -1578,4 +1752,104 @@ pub async fn McpServer::run_stdio(
 ) -> Unit {
   let io = stdio.unwrap_or(@Platform.Stdio::live())
   self.serve_ndjson(io.stdin(), io.stdout(), max_message_size~)
+}
+
+
+///|
+fn Session::apply_stateless_profile(self : Session, meta : Json?) -> Unit {
+  guard meta is Some(Object(m)) else { return }
+  if m.get("io.modelcontextprotocol/clientCapabilities") is Some(j) {
+    self.client_capabilities = ClientCapabilities::from_json(j) catch {
+      _ => self.client_capabilities
+    }
+  }
+  if m.get("io.modelcontextprotocol/clientInfo") is Some(j) {
+    self.client_info = Some(
+      Implementation::from_json(j) catch { _ => return },
+    )
+  }
+}
+
+///|
+async fn McpServer::listed_resources(
+  self : McpServer,
+  ctx : McpServerContext,
+) -> Array[Resource] raise McpError {
+  let out : Array[Resource] = []
+  for entry in self.resources.values() {
+    let stack = middleware_for(self.global_middleware[:], entry.middleware[:])
+    let options = list_options(ctx, "resources/list", entry.descriptor.uri)
+    if is_visible(stack[:], options) {
+      out.push(entry.descriptor)
+    }
+  }
+  out
+}
+
+///|
+async fn McpServer::listed_templates(
+  self : McpServer,
+  ctx : McpServerContext,
+) -> Array[ResourceTemplate] raise McpError {
+  let out : Array[ResourceTemplate] = []
+  for entry in self.templates.values() {
+    let stack = middleware_for(self.global_middleware[:], entry.middleware[:])
+    let options = list_options(
+      ctx,
+      "resources/templates/list",
+      entry.descriptor.uri_template,
+    )
+    if is_visible(stack[:], options) {
+      out.push(entry.descriptor)
+    }
+  }
+  out
+}
+
+///|
+async fn McpServer::listed_prompts(
+  self : McpServer,
+  ctx : McpServerContext,
+) -> Array[Prompt] raise McpError {
+  let out : Array[Prompt] = []
+  for entry in self.prompts.values() {
+    let stack = middleware_for(self.global_middleware[:], entry.middleware[:])
+    let options = list_options(ctx, "prompts/list", entry.descriptor.name)
+    if is_visible(stack[:], options) {
+      out.push(entry.descriptor)
+    }
+  }
+  out
+}
+
+///|
+fn McpServer::find_skill(self : McpServer, uri : String) -> SkillRecord? {
+  for rec in self.skills {
+    if rec.skill.entry.uri == uri {
+      return Some(rec)
+    }
+  }
+  None
+}
+
+///|
+async fn McpServer::read_skill_directory(
+  self : McpServer,
+  uri : String,
+  ctx : McpServerContext,
+) -> Array[SkillDirectoryChild] raise McpError {
+  for rec in self.skills {
+    if rec.skill.directories.get(uri) is Some(children) {
+      let stack = middleware_for(self.global_middleware[:], rec.middleware[:])
+      let options = list_options(
+        ctx,
+        "resources/directory/read",
+        rec.skill.entry.uri,
+      )
+      if is_visible(stack[:], options) {
+        return children
+      }
+    }
+  }
+  raise McpError::invalid_params("Directory '\{uri}' not found")
 }

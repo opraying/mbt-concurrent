@@ -10,7 +10,45 @@ test "ProtocolVersion: parsing, negotiation and per-revision features" {
   for v in @Mcp.ProtocolVersion::all() {
     assert_eq(@Mcp.ProtocolVersion::parse(v.to_string()), Some(v))
   }
-  assert_eq(@Mcp.ProtocolVersion::parse("2026-07-28"), None)
+  assert_eq(
+    @Mcp.ProtocolVersion::parse("2026-07-28"),
+    Some(@Mcp.ProtocolVersion::V2026_07_28),
+  )
+  assert_eq(
+    @Mcp.ProtocolVersion::v2024_11_05(),
+    @Mcp.ProtocolVersion::V2024_11_05,
+  )
+  assert_eq(
+    @Mcp.ProtocolVersion::v2025_03_26(),
+    @Mcp.ProtocolVersion::V2025_03_26,
+  )
+  assert_eq(
+    @Mcp.ProtocolVersion::v2025_06_18(),
+    @Mcp.ProtocolVersion::V2025_06_18,
+  )
+  assert_eq(
+    @Mcp.ProtocolVersion::v2025_11_25(),
+    @Mcp.ProtocolVersion::V2025_11_25,
+  )
+  assert_eq(
+    @Mcp.ProtocolVersion::v2026_07_28(),
+    @Mcp.ProtocolVersion::V2026_07_28,
+  )
+  assert_true(@Mcp.ProtocolVersion::V2026_07_28.is_stateless())
+  assert_false(@Mcp.ProtocolVersion::V2025_11_25.is_stateless())
+  // 2026 is parseable and constructible, but is not a default stateful revision.
+  assert_false(
+    @Mcp.ProtocolVersion::all().contains(@Mcp.ProtocolVersion::V2026_07_28),
+  )
+  assert_false(@Mcp.ProtocolVersion::V2026_07_28.requires_version_header())
+  assert_true(@Mcp.ProtocolVersion::V2025_06_18.requires_version_header())
+  assert_eq(
+    @Mcp.ProtocolVersion::negotiate_stateful("2026-07-28", [
+      @Mcp.ProtocolVersion::V2026_07_28,
+      @Mcp.ProtocolVersion::V2025_11_25,
+    ]),
+    Some(@Mcp.ProtocolVersion::V2025_11_25),
+  )
   let supported : Array[@Mcp.ProtocolVersion] = [V2025_06_18, V2024_11_05]
   assert_eq(
     @Mcp.ProtocolVersion::negotiate("2024-11-05", supported),

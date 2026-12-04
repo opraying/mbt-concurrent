@@ -43,6 +43,8 @@ pub const PARSE_ERROR_CODE : Int32 = -32700
 
 pub const RESOURCE_NOT_FOUND_ERROR_CODE : Int32 = -32002
 
+pub const SKILLS_EXTENSION_ID : String = "io.modelcontextprotocol/skills"
+
 pub const TOOL_ERROR_META_KEY : String = "website.effect/toolError"
 
 pub const UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE : Int32 = -32022
@@ -356,6 +358,22 @@ pub(all) struct McpClientHandlers {
 }
 pub fn McpClientHandlers::make(sampling? : async (CreateMessageRequest) -> CreateMessageResult, roots? : async () -> Array[Root], elicitation? : async (ElicitRequest) -> ElicitResult, on_notification? : (McpNotification) -> Unit) -> Self
 
+pub struct McpMiddleware {
+  // private fields
+}
+pub fn McpMiddleware::combine(Self, Self) -> Self
+pub fn[E] McpMiddleware::layer(Self) -> @Layer.Layer[E]
+pub fn[E] McpMiddleware::layer_global(Self) -> @Layer.Layer[E]
+
+pub(all) struct McpMiddlewareOptions {
+  method_name : String
+  target : String
+  payload : @json.Json?
+  request_context : McpServerContext
+  headers : @Http.Headers
+  session_id : String?
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum McpNotification {
   Initialized
@@ -377,22 +395,28 @@ pub fn McpNotification::params(Self) -> @json.Json?
 pub struct McpServer {
   // private fields
 }
-pub fn McpServer::capabilities(Self, http? : Bool) -> ServerCapabilities
-pub fn McpServer::http_router(Self, @async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, session_id_generator? : () -> String, max_sessions? : Int32?) -> @Http.HttpRouter raise McpIllegalArgumentError
+pub fn McpServer::capabilities(Self, http? : Bool, request_scoped? : Bool) -> ServerCapabilities
+pub fn McpServer::decode_name_header(String) -> String?
+pub fn McpServer::http_router(Self, @async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, session_id_generator? : () -> String, max_sessions? : Int32?, request_scoped? : Bool) -> @Http.HttpRouter raise McpIllegalArgumentError
 pub fn[E] McpServer::layer(name~ : String, version~ : String, title? : String, description? : String, website_url? : String, icons? : ArrayView[Icon], instructions? : String, protocols? : ArrayView[ProtocolVersion], log_level? : LoggingLevel) -> @Layer.Layer[E]
 pub fn McpServer::layer_http(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String], allow_session_termination? : Bool, max_sessions? : Int32?) -> @Layer.Layer[@Concurrent.IllegalArgumentError]
+pub fn McpServer::layer_http_request_scoped(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String]) -> @Layer.Layer[@Concurrent.IllegalArgumentError]
 pub fn[E] McpServer::layer_stdio(@async.TaskGroup, stdio? : @Platform.Stdio) -> @Layer.Layer[E]
 pub fn McpServer::log(Self, LoggingLevel, @json.Json, logger? : String) -> Unit
 pub fn McpServer::make(name~ : String, version~ : String, title? : String, description? : String, website_url? : String, icons? : ArrayView[Icon], instructions? : String, protocols? : ArrayView[ProtocolVersion], log_level? : LoggingLevel) -> Self
+pub fn McpServer::middleware(async (async () -> @json.Json, McpMiddlewareOptions) -> @json.Json, global? : Bool) -> McpMiddleware
 pub fn McpServer::notify(Self, McpNotification) -> Unit
 pub fn McpServer::notify_resource_updated(Self, String) -> Unit
 pub fn[E] McpServer::prompt(Prompt, content~ : async (Map[String, String], McpServerContext) -> PromptContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> @Layer.Layer[E]
 pub fn McpServer::protocols(Self) -> Array[ProtocolVersion]
-pub fn McpServer::register_prompt(Self, Prompt, content~ : async (Map[String, String], McpServerContext) -> PromptContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> Unit
-pub fn McpServer::register_resource(Self, Resource, content~ : async (McpServerContext) -> ResourceContent) -> Unit
-pub fn McpServer::register_resource_template(Self, ResourceTemplate, content~ : async (String, Map[String, String], McpServerContext) -> ResourceContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> Unit
-pub fn McpServer::register_tool(Self, McpTool) -> Unit
-pub fn McpServer::register_toolkit(Self, McpToolkit) -> Unit
+pub fn McpServer::register_middleware(Self, McpMiddleware) -> Unit
+pub fn McpServer::register_prompt(Self, Prompt, content~ : async (Map[String, String], McpServerContext) -> PromptContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])], middleware? : ArrayView[McpMiddleware]) -> Unit
+pub fn McpServer::register_resource(Self, Resource, content~ : async (McpServerContext) -> ResourceContent, middleware? : ArrayView[McpMiddleware]) -> Unit
+pub fn McpServer::register_resource_template(Self, ResourceTemplate, content~ : async (String, Map[String, String], McpServerContext) -> ResourceContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])], middleware? : ArrayView[McpMiddleware]) -> Unit
+pub fn McpServer::register_skill(Self, String, ArrayView[SkillFile], middleware? : ArrayView[McpMiddleware]) -> Unit raise McpIllegalArgumentError
+pub fn McpServer::register_tool(Self, McpTool, middleware? : ArrayView[McpMiddleware]) -> Unit
+pub fn McpServer::register_tool_source(Self, McpToolSource, middleware? : ArrayView[McpMiddleware]) -> Unit
+pub fn McpServer::register_toolkit(Self, McpToolkit, middleware? : ArrayView[McpMiddleware]) -> Unit
 pub fn McpServer::remove_tool(Self, String) -> Bool
 pub fn[E] McpServer::resource(Resource, content~ : async (McpServerContext) -> ResourceContent) -> @Layer.Layer[E]
 pub fn[E] McpServer::resource_template(ResourceTemplate, content~ : async (String, Map[String, String], McpServerContext) -> ResourceContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> @Layer.Layer[E]
@@ -400,8 +424,11 @@ pub async fn McpServer::run_stdio(Self, stdio? : @Platform.Stdio, max_message_si
 pub async fn[E, E2] McpServer::serve_ndjson(Self, @Stream.Stream[Bytes, E], @Stream.Sink[Unit, Bytes, E2], max_message_size? : Int32) -> Unit
 pub fn McpServer::server_info(Self) -> Implementation
 pub fn McpServer::session_count(Self) -> Int32
+pub fn McpServer::skill(String, ArrayView[SkillFile]) -> @Layer.Layer[@Concurrent.IllegalArgumentError]
 pub fn McpServer::tag() -> @Layer.ServiceTag[Self]
+pub fn[E] McpServer::tool_source(McpToolSource) -> @Layer.Layer[E]
 pub fn[E] McpServer::toolkit(McpToolkit) -> @Layer.Layer[E]
+pub fn McpServer::visibility(async (McpMiddlewareOptions) -> Bool, global? : Bool) -> McpMiddleware
 
 pub struct McpServerContext {
   // private fields
@@ -411,6 +438,7 @@ pub fn McpServerContext::client_info(Self) -> Implementation?
 pub async fn McpServerContext::create_message(Self, CreateMessageRequest) -> CreateMessageResult
 pub async fn[A] McpServerContext::elicit(Self, String, @Schema.Schema[A]) -> A
 pub async fn McpServerContext::elicit_request(Self, ElicitRequest) -> ElicitResult
+pub fn McpServerContext::headers(Self) -> @Http.Headers
 pub async fn McpServerContext::list_roots(Self) -> Array[Root]
 pub fn McpServerContext::log(Self, LoggingLevel, @json.Json, logger? : String) -> Unit
 pub async fn McpServerContext::ping(Self) -> Unit
@@ -432,6 +460,14 @@ pub fn McpTool::descriptor(Self) -> Tool
 pub fn[P, S] McpTool::make(String, parameters~ : @Schema.Schema[P], success~ : @Schema.Schema[S], handler~ : async (P, McpServerContext) -> S, title? : String, description? : String, read_only? : Bool, destructive? : Bool, idempotent? : Bool, open_world? : Bool, icons? : ArrayView[Icon], meta? : @json.Json) -> Self raise McpError
 pub fn McpTool::make_raw(Tool, handler~ : async (@json.Json, McpServerContext) -> CallToolResult) -> Self raise McpError
 pub fn McpTool::name(Self) -> String
+
+pub(all) struct McpToolSource {
+  list : async (McpServerContext) -> Array[Tool]
+  call : async (String, @json.Json, McpServerContext) -> CallToolResult
+  owns : ((String) -> Bool)?
+  middleware : Array[McpMiddleware]
+}
+pub fn McpToolSource::make(list~ : async (McpServerContext) -> Array[Tool], call~ : async (String, @json.Json, McpServerContext) -> CallToolResult, owns? : (String) -> Bool, middleware? : ArrayView[McpMiddleware]) -> Self
 
 pub struct McpToolkit {
   // private fields
@@ -495,17 +531,25 @@ pub(all) enum ProtocolVersion {
   V2025_03_26
   V2025_06_18
   V2025_11_25
+  V2026_07_28
 }
 pub fn ProtocolVersion::accepts_batches(Self) -> Bool
 pub fn ProtocolVersion::all() -> Array[Self]
+pub fn ProtocolVersion::is_stateless(Self) -> Bool
 pub fn ProtocolVersion::latest() -> Self
 pub fn ProtocolVersion::negotiate(StringView, ArrayView[Self]) -> Self
+pub fn ProtocolVersion::negotiate_stateful(StringView, ArrayView[Self]) -> Self?
 pub fn ProtocolVersion::parse(StringView) -> Self?
 pub fn ProtocolVersion::requires_version_header(Self) -> Bool
 pub fn ProtocolVersion::supports_elicitation(Self) -> Bool
 pub fn ProtocolVersion::supports_progress_message(Self) -> Bool
 pub fn ProtocolVersion::to_string(Self) -> String
 pub fn ProtocolVersion::tool_errors_as_results(Self) -> Bool
+pub fn ProtocolVersion::v2024_11_05() -> Self
+pub fn ProtocolVersion::v2025_03_26() -> Self
+pub fn ProtocolVersion::v2025_06_18() -> Self
+pub fn ProtocolVersion::v2025_11_25() -> Self
+pub fn ProtocolVersion::v2026_07_28() -> Self
 pub impl Show for ProtocolVersion
 
 #derive(Eq, @debug.Debug)
@@ -612,6 +656,36 @@ pub(all) struct ServerCapabilities {
 pub fn ServerCapabilities::from_json(@json.Json) -> Self raise McpError
 pub fn ServerCapabilities::make(logging? : Bool, completions? : Bool, prompts? : Bool, prompts_list_changed? : Bool, resources? : Bool, resources_subscribe? : Bool, resources_list_changed? : Bool, tools? : Bool, tools_list_changed? : Bool, experimental? : @json.Json) -> Self
 pub fn ServerCapabilities::to_json(Self) -> @json.Json
+
+pub(all) struct Skill {
+  uri : String
+  frontmatter : @json.Json
+  resources : Array[SkillResource]
+}
+pub fn Skill::to_json(Self) -> @json.Json
+
+pub(all) struct SkillDirectoryChild {
+  uri : String
+  name : String
+  mime_type : String
+  size : Int32?
+  description : String?
+}
+
+pub(all) struct SkillFile {
+  path : String
+  content : Bytes
+  mime_type : String?
+}
+pub fn SkillFile::bytes(String, Bytes, mime_type? : String) -> Self
+pub fn SkillFile::text(String, String, mime_type? : String) -> Self
+
+pub(all) struct SkillResource {
+  uri : String
+  digest : String
+  size : Int32
+}
+pub fn SkillResource::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Tool {

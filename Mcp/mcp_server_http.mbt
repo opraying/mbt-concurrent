@@ -184,6 +184,7 @@ async fn http_request(
   method_name : String,
   params : Json?,
   headers : @Http.Headers,
+  request_headers~ : @Http.Headers = @Http.Headers::empty(),
 ) -> @Http.HttpServerResponse {
   let q : @async.Queue[JsonRpcMessage?] = @async.Queue(kind=Unbounded)
   let out = (m : JsonRpcMessage) => {
@@ -198,7 +199,13 @@ async fn http_request(
       session.last_used = session.server.touch()
     }
     defer ignore(q.try_put(None) catch { _ => false })
-    let resp = session.process_request(id, method_name, params, out)
+    let resp = session.process_request(
+      id,
+      method_name,
+      params,
+      out,
+      headers=request_headers,
+    )
     session.inflight.remove(key)
     out(resp)
   })
@@ -368,6 +375,7 @@ pub fn McpServer::http_router(
   allow_session_termination~ : Bool = false,
   session_id_generator? : () -> String,
   max_sessions~ : Int32? = Some(10_000),
+  request_scoped~ : Bool = false,
 ) -> @Http.HttpRouter raise McpIllegalArgumentError {
   if invalid_max_sessions(max_sessions) is Some(e) {
     raise McpIllegalArgumentError(e)
@@ -379,6 +387,7 @@ pub fn McpServer::http_router(
     allow_session_termination~,
     session_id_generator?,
     max_sessions~,
+    request_scoped~,
   )
 }
 
@@ -408,6 +417,7 @@ fn McpServer::http_router_checked(
   allow_session_termination~ : Bool,
   session_id_generator? : () -> String,
   max_sessions~ : Int32?,
+  request_scoped~ : Bool = false,
 ) -> @Http.HttpRouter {
   let origins = match allowed_origins {
     Some(o) => o.to_owned()
@@ -447,7 +457,16 @@ fn McpServer::http_router_checked(
       Success(t) => t
       _ => ""
     }
-    Success(self.http_post(tg, req.headers, text, new_session_id, max_sessions))
+    Success(
+      self.http_post(
+        tg,
+        req.headers,
+        text,
+        new_session_id,
+        max_sessions,
+        request_scoped~,
+      ),
+    )
   }
   @Http.HttpRouter::empty()
   .post(path, post)
@@ -470,7 +489,12 @@ async fn McpServer::http_post(
   text : String,
   new_session_id : () -> String,
   max_sessions : Int32?,
+  request_scoped~ : Bool = false,
 ) -> @Http.HttpServerResponse {
+  if request_scoped {
+    return self.http_post_request_scoped(tg, headers, text)
+  }
+
   let parsed = Some(@json.parse(text)) catch { _ => None }
   guard parsed is Some(input) else {
     if headers.get(MCP_PROTOCOL_VERSION_HEADER) is Some(v) &&
@@ -564,7 +588,13 @@ async fn McpServer::http_post(
         self.evict_http_sessions(max)
       }
       let s = self.open_session(Some(new_session_id()), _ => ())
-      let resp = s.process_request(id, method_name, params, _ => ())
+      let resp = s.process_request(
+        id,
+        method_name,
+        params,
+        _ => (),
+        headers~,
+      )
       if resp is ErrorResponse(..) {
         self.close_session(s)
         return @Http.HttpServerResponse::json(resp.to_json())
@@ -578,7 +608,15 @@ async fn McpServer::http_post(
       guard session is Some(s) else {
         return @Http.HttpServerResponse::empty(status=404)
       }
-      http_request(tg, s, id, method_name, params, session_headers(s, false))
+      http_request(
+        tg,
+        s,
+        id,
+        method_name,
+        params,
+        session_headers(s, false),
+        request_headers=headers,
+      )
     }
     Notification(method_name~, params~) => {
       guard session is Some(s) else {
@@ -600,5 +638,86 @@ async fn McpServer::http_post(
         headers=session_headers(s, false),
       )
     }
+  }
+}
+
+
+///|
+/// Request-scoped streamable HTTP POST: no session id, no `initialize`, one
+/// ephemeral session per request (Effect `layerHttpRequestScoped`).
+async fn McpServer::http_post_request_scoped(
+  self : McpServer,
+  tg : @async.TaskGroup,
+  headers : @Http.Headers,
+  text : String,
+) -> @Http.HttpServerResponse {
+  let parsed = Some(@json.parse(text)) catch { _ => None }
+  guard parsed is Some(input) else {
+    return json_rpc_error_response(200, McpError::parse_error(), None)
+  }
+  if input is Array(_) {
+    return json_rpc_error_response(
+      400,
+      McpError::invalid_request(
+        "JSON-RPC batches are not supported; send each message in its own POST request",
+      ),
+      None,
+    )
+  }
+  let raw_id = raw_request_id(input)
+  let msg = JsonRpcMessage::from_json(input) catch {
+    _ =>
+      return json_rpc_error_response(
+        200,
+        McpError::invalid_request("Invalid Request"),
+        raw_id,
+      )
+  }
+  let resp_headers = {
+    let h = @Http.Headers::empty()
+    match self.protocols() {
+      [v, ..] => h.set(MCP_PROTOCOL_VERSION_HEADER, v.to_string())
+      [] => h
+    }
+  }
+  match msg {
+    Request(id~, method_name="initialize", params~) => {
+      let requested = match params {
+        Some(Object(m)) =>
+          match m.get("protocolVersion") {
+            Some(String(v)) => v
+            _ => ""
+          }
+        _ => ""
+      }
+      json_rpc_error_response(
+        200,
+        McpError::invalid_request(
+          "initialize is not supported by the configured MCP protocols (requested '\{requested}')",
+        ),
+        Some(id),
+      )
+    }
+    Request(id~, method_name~, params~) => {
+      let s = self.open_session(None, _ => (), request_scoped=true)
+      defer self.close_session(s)
+      http_request(
+        tg,
+        s,
+        id,
+        method_name,
+        params,
+        resp_headers,
+        request_headers=headers,
+      )
+    }
+    Notification(method_name~, params~) => {
+      let s = self.open_session(None, _ => (), request_scoped=true)
+      defer self.close_session(s)
+      s.handle_notification(method_name, params)
+      @Http.HttpServerResponse::empty(status=202, headers=resp_headers)
+    }
+    Response(..) | ErrorResponse(..) =>
+      @Http.HttpServerResponse::empty(status=202, headers=resp_headers)
   }
 }

@@ -303,3 +303,14 @@ fn as_mcp_error(e : Error) -> McpError? {
     _ => None
   }
 }
+
+
+///|
+/// Run the type-erased handler (package-internal).
+async fn McpTool::run(
+  self : McpTool,
+  args : Json,
+  ctx : McpServerContext,
+) -> CallToolResult raise Error {
+  (self.handle)(args, ctx)
+}

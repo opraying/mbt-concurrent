@@ -30831,30 +30831,42 @@
   "items": [
    {
     "effect": "v2026_07_28",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.ProtocolVersion::v2026_07_28",
+    "sig": "fn ProtocolVersion::v2026_07_28() -> Self"
    },
    {
     "effect": "v2025_11_25",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.ProtocolVersion::v2025_11_25",
+    "sig": "fn ProtocolVersion::v2025_11_25() -> Self"
    },
    {
     "effect": "v2025_06_18",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.ProtocolVersion::v2025_06_18",
+    "sig": "fn ProtocolVersion::v2025_06_18() -> Self"
    },
    {
     "effect": "v2025_03_26",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.ProtocolVersion::v2025_03_26",
+    "sig": "fn ProtocolVersion::v2025_03_26() -> Self"
    },
    {
     "effect": "v2024_11_05",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.ProtocolVersion::v2024_11_05",
+    "sig": "fn ProtocolVersion::v2024_11_05() -> Self"
    }
   ],
   "oursOnly": [
    "@Mcp.ProtocolVersion::accepts_batches",
    "@Mcp.ProtocolVersion::all",
+   "@Mcp.ProtocolVersion::is_stateless",
    "@Mcp.ProtocolVersion::latest",
    "@Mcp.ProtocolVersion::negotiate",
+   "@Mcp.ProtocolVersion::negotiate_stateful",
    "@Mcp.ProtocolVersion::parse",
    "@Mcp.ProtocolVersion::requires_version_header",
    "@Mcp.ProtocolVersion::supports_elicitation",
@@ -30862,7 +30874,7 @@
    "@Mcp.ProtocolVersion::tool_errors_as_results"
   ],
   "count": {
-   "n/a": 5
+   "same": 5
   }
  },
  {
@@ -30934,11 +30946,15 @@
   "items": [
    {
     "effect": "middleware",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.McpServer::middleware",
+    "sig": "fn McpServer::middleware(async (async () -> @json.Json, McpMiddlewareOptions) -> @json.Json, global? : Bool) -> McpMiddleware"
    },
    {
     "effect": "visibility",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.McpServer::visibility",
+    "sig": "fn McpServer::visibility(async (McpMiddlewareOptions) -> Bool, global? : Bool) -> McpMiddleware"
    },
    {
     "effect": "run",
@@ -30966,13 +30982,15 @@
    },
    {
     "effect": "layerHttpRequestScoped",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.McpServer::layer_http_request_scoped",
+    "sig": "fn McpServer::layer_http_request_scoped(@async.TaskGroup, path? : String, allowed_origins? : ArrayView[String]) -> @Layer.Layer[@Concurrent.IllegalArgumentError]"
    },
    {
     "effect": "registerToolkit",
     "status": "same",
     "ours": "@Mcp.McpServer::register_toolkit",
-    "sig": "fn McpServer::register_toolkit(Self, McpToolkit) -> Unit"
+    "sig": "fn McpServer::register_toolkit(Self, McpToolkit, middleware? : ArrayView[McpMiddleware]) -> Unit"
    },
    {
     "effect": "toolkit",
@@ -30982,17 +31000,21 @@
    },
    {
     "effect": "registerToolSource",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.McpServer::register_tool_source",
+    "sig": "fn McpServer::register_tool_source(Self, McpToolSource, middleware? : ArrayView[McpMiddleware]) -> Unit"
    },
    {
     "effect": "toolSource",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.McpServer::tool_source",
+    "sig": "fn[E] McpServer::tool_source(McpToolSource) -> @Layer.Layer[E]"
    },
    {
     "effect": "registerResource",
     "status": "same",
     "ours": "@Mcp.McpServer::register_resource",
-    "sig": "fn McpServer::register_resource(Self, Resource, content~ : async (McpServerContext) -> ResourceContent) -> Unit"
+    "sig": "fn McpServer::register_resource(Self, Resource, content~ : async (McpServerContext) -> ResourceContent, middleware? : ArrayView[McpMiddleware]) -> Unit"
    },
    {
     "effect": "resource",
@@ -31002,17 +31024,21 @@
    },
    {
     "effect": "registerSkill",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.McpServer::register_skill",
+    "sig": "fn McpServer::register_skill(Self, String, ArrayView[SkillFile], middleware? : ArrayView[McpMiddleware]) -> Unit raise McpIllegalArgumentError"
    },
    {
     "effect": "skill",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.McpServer::skill",
+    "sig": "fn McpServer::skill(String, ArrayView[SkillFile]) -> @Layer.Layer[@Concurrent.IllegalArgumentError]"
    },
    {
     "effect": "registerPrompt",
     "status": "same",
     "ours": "@Mcp.McpServer::register_prompt",
-    "sig": "fn McpServer::register_prompt(Self, Prompt, content~ : async (Map[String, String], McpServerContext) -> PromptContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])]) -> Unit"
+    "sig": "fn McpServer::register_prompt(Self, Prompt, content~ : async (Map[String, String], McpServerContext) -> PromptContent, completions? : ArrayView[(String, async (String, Map[String, String]) -> Array[String])], middleware? : ArrayView[McpMiddleware]) -> Unit"
    },
    {
     "effect": "prompt",
@@ -31034,7 +31060,9 @@
    },
    {
     "effect": "decodeNameHeader",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Mcp.McpServer::decode_name_header",
+    "sig": "fn McpServer::decode_name_header(String) -> String?"
    }
   ],
   "oursOnly": [
@@ -31045,6 +31073,7 @@
    "@Mcp.McpServer::notify",
    "@Mcp.McpServer::notify_resource_updated",
    "@Mcp.McpServer::protocols",
+   "@Mcp.McpServer::register_middleware",
    "@Mcp.McpServer::register_resource_template",
    "@Mcp.McpServer::register_tool",
    "@Mcp.McpServer::remove_tool",
@@ -31056,6 +31085,7 @@
    "@Mcp.McpServerContext::client_info",
    "@Mcp.McpServerContext::create_message",
    "@Mcp.McpServerContext::elicit_request",
+   "@Mcp.McpServerContext::headers",
    "@Mcp.McpServerContext::list_roots",
    "@Mcp.McpServerContext::log",
    "@Mcp.McpServerContext::ping",
@@ -31066,9 +31096,8 @@
    "@Mcp.McpServerContext::session_id"
   ],
   "count": {
-   "n/a": 8,
-   "alias": 3,
-   "same": 9
+   "same": 17,
+   "alias": 3
   }
  },
  {
