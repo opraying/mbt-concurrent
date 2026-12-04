@@ -11,6 +11,11 @@ let mcp_client_tag : @Layer.ServiceTag[McpClient] = @Layer.ServiceTag::new(
 )
 
 ///|
+let mcp_local_mw_tag : @Layer.ServiceTag[Array[McpMiddleware]] = @Layer.ServiceTag::new(
+  "opraying/concurrent/Mcp/LocalMiddleware",
+)
+
+///|
 /// Service tag of the `McpServer` in a `@Layer.Context`.
 pub fn McpServer::tag() -> @Layer.ServiceTag[McpServer] {
   mcp_server_tag
@@ -73,10 +78,37 @@ fn[E] with_server(
 }
 
 ///|
+fn local_middleware(ctx : @Layer.Context) -> Array[McpMiddleware] {
+  ctx.get(mcp_local_mw_tag).unwrap_or([])
+}
+
+///|
+fn[E] with_server_mw(
+  location : String,
+  f : (McpServer, Array[McpMiddleware]) -> Unit,
+) -> @Layer.Layer[E] {
+  @Layer.Layer::from_context(fn(ctx, _scope) {
+    match ctx.get(mcp_server_tag) {
+      Some(server) => {
+        f(server, local_middleware(ctx))
+        Success(ctx)
+      }
+      None =>
+        Defect({
+          message: "\{location} requires McpServer in Layer.Context",
+          location,
+        })
+    }
+  })
+}
+
+///|
 /// Layer registering a toolkit on the `McpServer` from the context (Effect
 /// `McpServer.toolkit`).
 pub fn[E] McpServer::toolkit(toolkit : McpToolkit) -> @Layer.Layer[E] {
-  with_server("McpServer::toolkit", s => s.register_toolkit(toolkit))
+  with_server_mw("McpServer::toolkit", (s, mw) => {
+    s.register_toolkit(toolkit, middleware?=if mw.is_empty() { None } else { Some(mw[:]) })
+  })
 }
 
 ///|
@@ -85,8 +117,12 @@ pub fn[E] McpServer::resource(
   resource : Resource,
   content~ : async (McpServerContext) -> ResourceContent,
 ) -> @Layer.Layer[E] {
-  with_server("McpServer::resource", s => {
-    s.register_resource(resource, content~)
+  with_server_mw("McpServer::resource", (s, mw) => {
+    s.register_resource(
+      resource,
+      content~,
+      middleware?=if mw.is_empty() { None } else { Some(mw[:]) },
+    )
   })
 }
 
@@ -101,11 +137,12 @@ pub fn[E] McpServer::resource_template(
   ],
 ) -> @Layer.Layer[E] {
   let completions = completions.map(c => c.to_owned())
-  with_server("McpServer::resource_template", s => {
+  with_server_mw("McpServer::resource_template", (s, mw) => {
     s.register_resource_template(
       template,
       content~,
       completions?=completions.map(c => c[:]),
+      middleware?=if mw.is_empty() { None } else { Some(mw[:]) },
     )
   })
 }
@@ -120,8 +157,13 @@ pub fn[E] McpServer::prompt(
   ],
 ) -> @Layer.Layer[E] {
   let completions = completions.map(c => c.to_owned())
-  with_server("McpServer::prompt", s => {
-    s.register_prompt(prompt, content~, completions?=completions.map(c => c[:]))
+  with_server_mw("McpServer::prompt", (s, mw) => {
+    s.register_prompt(
+      prompt,
+      content~,
+      completions?=completions.map(c => c[:]),
+      middleware?=if mw.is_empty() { None } else { Some(mw[:]) },
+    )
   })
 }
 
@@ -259,5 +301,115 @@ pub fn McpClient::layer_http(
       }),
     )
     ExitSuccess(@Layer.Context::make(mcp_client_tag, client))
+  })
+}
+
+
+///|
+/// Layer that attaches this middleware to subsequent registration layers
+/// (Effect `Middleware.layer`). When `global` was set at construction, it
+/// installs on the server like `layer_global`.
+pub fn[E] McpMiddleware::layer(self : McpMiddleware) -> @Layer.Layer[E] {
+  if self.global {
+    return self.layer_global()
+  }
+  @Layer.Layer::from_context(fn(ctx, _scope) {
+    let bag = local_middleware(ctx)
+    let next = bag.copy()
+    next.push(self)
+    Success(ctx.add(mcp_local_mw_tag, next))
+  })
+}
+
+///|
+/// Layer that installs this middleware for every request on the context
+/// `McpServer` (Effect `Middleware.layerGlobal`).
+pub fn[E] McpMiddleware::layer_global(self : McpMiddleware) -> @Layer.Layer[E] {
+  with_server("McpMiddleware::layer_global", s => s.register_middleware(self))
+}
+
+///|
+/// Layer registering a per-request tool source (Effect `McpServer.toolSource`).
+pub fn[E] McpServer::tool_source(source : McpToolSource) -> @Layer.Layer[E] {
+  with_server_mw("McpServer::tool_source", (s, mw) => {
+    s.register_tool_source(
+      source,
+      middleware?=if mw.is_empty() { None } else { Some(mw[:]) },
+    )
+  })
+}
+
+///|
+/// Layer registering an Agent Skill (Effect `McpServer.skill`).
+pub fn McpServer::skill(
+  uri : String,
+  files : ArrayView[SkillFile],
+) -> @Layer.Layer[@Concurrent.IllegalArgumentError] {
+  let files = files.to_owned()
+  @Layer.Layer::from_context(fn(ctx, _scope) {
+    guard ctx.get(mcp_server_tag) is Some(server) else {
+      return Defect({
+        message: "McpServer::skill requires McpServer in Layer.Context",
+        location: "McpServer::skill",
+      })
+    }
+    try {
+      server.register_skill(
+        uri,
+        files[:],
+        middleware?=if local_middleware(ctx).is_empty() {
+          None
+        } else {
+          Some(local_middleware(ctx)[:])
+        },
+      )
+    } catch {
+      McpIllegalArgumentError(e) => return Failure(e)
+    }
+    Success(ctx)
+  })
+}
+
+///|
+/// Layer adding request-scoped streamable-HTTP routes (Effect
+/// `McpServer.layerHttpRequestScoped`). Fails with `IllegalArgumentError` if
+/// the context server lists any sessionful protocol. Only the stateless
+/// `2026-07-28` revision is accepted. Sessions, `initialize` and DELETE
+/// termination are disabled; `listChanged` is advertised as false.
+pub fn McpServer::layer_http_request_scoped(
+  tg : @async.TaskGroup,
+  path~ : String = "/mcp",
+  allowed_origins? : ArrayView[String],
+) -> @Layer.Layer[@Concurrent.IllegalArgumentError] {
+  let origins = allowed_origins.map(o => o.to_owned())
+  @Layer.Layer::from_context(fn(ctx, _scope) {
+    guard ctx.get(mcp_server_tag) is Some(server) else {
+      return Defect({
+        message: "McpServer::layer_http_request_scoped requires McpServer in Layer.Context",
+        location: "McpServer::layer_http_request_scoped",
+      })
+    }
+    for v in server.protocols() {
+      if !v.is_stateless() {
+        return Failure(
+          @Concurrent.IllegalArgumentError::make(
+            "McpServer.layerHttpRequestScoped does not support the sessionful MCP protocol \{v}",
+          ),
+        )
+      }
+    }
+    let routes = server.http_router_checked(
+      tg,
+      path~,
+      allowed_origins?=origins.map(o => o[:]),
+      allow_session_termination=false,
+      max_sessions=None,
+      request_scoped=true,
+    )
+    let router = match ctx.get(@Http.HttpRouter::tag()) {
+      Some(existing) => existing.concat(routes)
+      None => routes
+    }
+    Success(ctx.add(@Http.HttpRouter::tag(), router))
   })
 }

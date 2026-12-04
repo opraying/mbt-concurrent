@@ -23,51 +23,25 @@
     "ai/McpProtocol": {
       "targets": [
         "Mcp.ProtocolVersion"
-      ],
-      "na": [
-        "v2026_07_28",
-        "v2025_11_25",
-        "v2025_06_18",
-        "v2025_03_26",
-        "v2024_11_05"
-      ],
-      "naReasons": {
-        "v2025_11_25|v2025_06_18|v2025_03_26|v2024_11_05": "protocol adapters are the enum constructors @Mcp.ProtocolVersion::V2025_11_25 .. V2024_11_05 (constructors, not functions, so they cannot be aliased); per-revision projection is internal",
-        "v2026_07_28": "draft stateless 2026-07-28 revision (input continuations, per-request profiles) is not implemented"
-      }
+      ]
     },
     "ai/McpServer": {
       "targets": [
         "Mcp.McpServer",
         "Mcp.McpServerContext"
-      ],
-      "na": [
-        "middleware",
-        "visibility",
-        "layerHttpRequestScoped",
-        "registerToolSource",
-        "toolSource",
-        "registerSkill",
-        "skill",
-        "decodeNameHeader"
-      ],
-      "naReasons": {
-        "middleware|visibility": "deferred: request middleware and per-request visibility filters are not implemented; wrap handlers or use HttpRouter middleware instead",
-        "layerHttpRequestScoped": "deferred: serverless request-scoped HTTP mode depends on the stateless 2026-07-28 revision",
-        "registerToolSource|toolSource": "deferred: dynamic tool sources; register_tool/remove_tool cover runtime changes and emit tools/list_changed",
-        "registerSkill|skill": "deferred: the skills extension is a 2026 draft not covered by revisions 2024-11-05 .. 2025-11-25",
-        "decodeNameHeader": "x-mcp-header tool annotations belong to the 2026-07-28 draft revision"
-      }
+      ]
     },
     "ai/McpClient": {
       "targets": [
         "Mcp.McpClient"
       ],
       "na": [
-        "toolkit"
+        "toolkit",
+        "isMcpClient"
       ],
       "naReasons": {
-        "toolkit": "LLM provider/chat layer: out of scope, see opraying/agent (converts server tools into a LanguageModel Toolkit)"
+        "toolkit": "LLM provider/chat layer: out of scope, see opraying/agent (converts server tools into a LanguageModel Toolkit)",
+        "isMcpClient": "TypeScript runtime type guard; MoonBit uses the McpClient type statically"
       }
     },
     "ai/McpClientError": {
@@ -76,10 +50,12 @@
         "Mcp.McpClientErrorReason"
       ],
       "na": [
-        "isMcpClientErrorReason"
+        "isMcpClientErrorReason",
+        "isMcpClientError"
       ],
       "naReasons": {
-        "isMcpClientErrorReason": "runtime type guard; McpClientErrorReason is a closed enum matched statically"
+        "isMcpClientErrorReason": "runtime type guard; McpClientErrorReason is a closed enum matched statically",
+        "isMcpClientError": "TypeScript runtime type guard; McpClientError is a closed MoonBit error type matched statically"
       }
     },
     "ai/McpTest": {

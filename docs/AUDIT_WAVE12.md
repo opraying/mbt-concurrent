@@ -1,10 +1,10 @@
-# Wave 12 parity audit: Schema API / SchemaBinary wording and Crypto named constructors
+# Wave 12 parity audit: Schema API / SchemaBinary wording, Crypto named constructors, and Mcp API gaps
 
 Every case is recorded from Effect 4.2.0 (`scripts/oracle/suites/*.mjs`) and replayed by the package's `oracle_*_test.mbt`. Wire-format or codec differences are bugs; only language-forced differences stay allowlisted.
 
 **Status words:** fixed / allowlisted / noted / open / verified — same as Wave 10 / 11.
 
-This document combines the Schema / Encoding slice and the Wire / Crypto slice. It does not replace `docs/AUDIT_WAVE11.md`. Runtime Wave 12 work, if any, should be merged into this audit rather than overwritten.
+This document combines the Schema / Encoding slice, the Wire / Crypto slice, and the Runtime / Mcp slice. It does not replace `docs/AUDIT_WAVE11.md`.
 
 ## Schema API matrix (`isStringSymbol` fixed; 16 remaining n/a)
 
@@ -81,9 +81,30 @@ Wave 11 recorded digest / password / mac / aead / Ed25519 / X25519 (2200 cases).
 
 Allowlist: no new entries for `crypto` (empty object unchanged).
 
+
+## Mcp API gaps vs Effect 4.2.0 `ai/Mcp*`
+
+The Effect 4.2.0 counterparts live under `ai/McpServer`, `ai/McpProtocol`, `ai/McpClient`, `ai/McpSchema`, and `ai/McpTest`. This wave fills the remaining in-scope server and protocol n/a items. Allowlist unchanged. No Testing oracle was added in this wave.
+
+| Effect | Outcome |
+|---|---|
+| `McpServer.middleware` / `visibility` | **fixed:** request middleware and per-request visibility filters. |
+| `McpServer.layerHttpRequestScoped` | **fixed:** request-scoped HTTP layer. Construction with a sessionful protocol raises `IllegalArgumentError`. |
+| `McpServer.registerToolSource` / `toolSource` | **fixed:** dynamic tool sources. |
+| `McpServer.registerSkill` / `skill` | **fixed:** SEP-2640 skills. |
+| `McpServer.decodeNameHeader` | **fixed:** `x-mcp-header` name decoding. |
+| `McpProtocol.v2024_11_05` … `v2026_07_28` | **fixed:** all version constants are `same`. `v2026_07_28` can be constructed and parsed, but is kept out of default `all()` / `latest()` (those still return the latest stateful revision, `2025-11-25`). |
+| `McpClient.isMcpClient` / `toolkit` | **noted:** `isMcpClient` is a TypeScript runtime type guard; `toolkit` belongs to the LLM layer (`opraying/agent`). |
+| `McpClientError.isMcpClientError` / `isMcpClientErrorReason` | **noted:** TypeScript runtime type guards; the MoonBit error types are matched statically. |
+| `McpSchema.optional` / `optionalWithDefault` / `param` / `isParam` | **noted:** TypeScript Schema / URI-template helpers. Payloads are MoonBit records with `Option` fields and explicit `to_json` / `from_json`; template variables are `Map[String, String]`. |
+
+Matrix after this slice (combined with Schema and Crypto): `ai/McpServer` 17 same / 0 n/a, `ai/McpProtocol` 5 same / 0 n/a, `ai/McpClient` 4 same / 2 n/a, `ai/McpClientError` 0 same / 2 n/a, `ai/McpSchema` 0 same / 4 n/a, `ai/McpTest` 1 same / 0 n/a.
+
 ## Not covered (open)
 
 - SchemaBinary error type remains `EncodingError` (not Effect `SchemaError`). Message text matches. Not allowlisted.
 - `Signature.mlDsa*` remains unimplemented.
 - Host WebCrypto APIs (`fromCryptoKey`, `isKey`, `layerWebCryptoWith`, `family`, `*FromCryptoKey`) stay n/a.
 - Jose algorithms beyond Effect 4.2.0's public `Jwe` (`dir` / `A256GCM`) still have no Effect surface to record against (Wave 11).
+- Remaining Mcp n/a items above (`is*`, `toolkit`, Schema field/URI-template helpers) stay n/a with reasons.
+- Testing / Async oracle suites were not started in this wave.
