@@ -42,7 +42,7 @@ extern "js" fn js_open(filename : String, read_only : Bool) -> Int64 =
   #|     const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   #|     const db = new DatabaseSync(filename, { readOnly: !!read_only, allowExtension: true });
   #|     const id = BigInt(S.next++);
-  #|     S.dbs.set(id, db);
+  #|     S.dbs.set(id, { db, lastChanges: 0n, lastInsertRowid: 0n });
   #|     S.lastMessage = "";
   #|     S.lastCode = 0;
   #|     S.lastExtended = 0;
@@ -58,15 +58,15 @@ extern "js" fn js_close(handle : Int64) -> Int32 =
   #|   const S = globalThis.__mbtSqlSqlite;
   #|   if (!S) return 0;
   #|   try {
-  #|     const db = S.dbs.get(handle);
-  #|     if (db) {
+  #|     const entry = S.dbs.get(handle);
+  #|     if (entry && entry.db) {
   #|       for (const [id, st] of S.stmts) {
   #|         if (st.db === handle) {
   #|           try { st.stmt.finalize?.(); } catch (_) {}
   #|           S.stmts.delete(id);
   #|         }
   #|       }
-  #|       db.close();
+  #|       entry.db.close();
   #|       S.dbs.delete(handle);
   #|     }
   #|     S.lastMessage = "";
@@ -85,7 +85,8 @@ extern "js" fn js_close(handle : Int64) -> Int32 =
 extern "js" fn js_is_transaction(handle : Int64) -> Bool =
   #| (handle) => {
   #|   const S = globalThis.__mbtSqlSqlite;
-  #|   const db = S && S.dbs.get(handle);
+  #|   const entry = S && S.dbs.get(handle);
+  #|   const db = entry && entry.db;
   #|   return !!(db && db.isTransaction);
   #| }
 
@@ -93,7 +94,7 @@ extern "js" fn js_is_transaction(handle : Int64) -> Bool =
 extern "js" fn js_changes(handle : Int64) -> Int64 =
   #| (handle) => {
   #|   const S = globalThis.__mbtSqlSqlite;
-  #|   const st = S && S.lastChanges;
+  #|   const st = S && S.dbs.get(handle) && S.dbs.get(handle).lastChanges;
   #|   if (typeof st === "bigint") return st;
   #|   if (typeof st === "number") return BigInt(st);
   #|   return 0n;
@@ -103,7 +104,7 @@ extern "js" fn js_changes(handle : Int64) -> Int64 =
 extern "js" fn js_last_insert_rowid(handle : Int64) -> Int64 =
   #| (handle) => {
   #|   const S = globalThis.__mbtSqlSqlite;
-  #|   const st = S && S.lastInsertRowid;
+  #|   const st = S && S.dbs.get(handle) && S.dbs.get(handle).lastInsertRowid;
   #|   if (typeof st === "bigint") return st;
   #|   if (typeof st === "number") return BigInt(st);
   #|   return 0n;
@@ -120,7 +121,8 @@ extern "js" fn js_prepare(handle : Int64, sql : String) -> Int64 =
   #|     return 0n;
   #|   };
   #|   try {
-  #|     const db = S.dbs.get(handle);
+  #|     const entry = S.dbs.get(handle);
+  #|     const db = entry && entry.db;
   #|     if (!db) return fail(new Error("database is closed"));
   #|     const stmt = db.prepare(sql);
   #|     try { stmt.setReadBigInts(true); } catch (_) {}
@@ -255,16 +257,38 @@ extern "js" fn js_step(handle : Int64) -> Int32 =
   #|       try { names = st.stmt.columns(); } catch (_) { names = null; }
   #|       st.names = Array.isArray(names) ? names.map((c) => (typeof c === "string" ? c : (c && c.name) || "")) : null;
   #|       const hasCols = st.names && st.names.length > 0;
+  #|       const entry = S.dbs.get(st.db);
+  #|       const readCount = (info) => {
+  #|         if (info == null) return null;
+  #|         if (typeof info === "bigint" || typeof info === "number") return info;
+  #|         if (Array.isArray(info)) return info[0];
+  #|         return info.c ?? info.changes ?? info["changes()"] ?? null;
+  #|       };
+  #|       const readRowid = (info) => {
+  #|         if (info == null) return null;
+  #|         if (Array.isArray(info)) return info[1];
+  #|         return info.r ?? info.lastInsertRowid ?? info["last_insert_rowid()"] ?? null;
+  #|       };
   #|       if (hasCols) {
   #|         const rows = st.stmt.all(...params);
   #|         st.rows = Array.isArray(rows) ? rows : [];
-  #|         S.lastChanges = 0;
-  #|         S.lastInsertRowid = 0;
+  #|         try {
+  #|           const db = entry && entry.db;
+  #|           const info = db ? db.prepare("SELECT changes() AS c, last_insert_rowid() AS r").get() : null;
+  #|           if (entry) {
+  #|             const c = readCount(info);
+  #|             const r = readRowid(info);
+  #|             if (c != null) entry.lastChanges = c;
+  #|             if (r != null) entry.lastInsertRowid = r;
+  #|           }
+  #|         } catch (_) {}
   #|       } else {
   #|         const runInfo = st.stmt.run(...params);
   #|         st.rows = [];
-  #|         S.lastChanges = runInfo && runInfo.changes != null ? runInfo.changes : 0;
-  #|         S.lastInsertRowid = runInfo && runInfo.lastInsertRowid != null ? runInfo.lastInsertRowid : 0;
+  #|         if (entry) {
+  #|           entry.lastChanges = runInfo && runInfo.changes != null ? runInfo.changes : 0;
+  #|           entry.lastInsertRowid = runInfo && runInfo.lastInsertRowid != null ? runInfo.lastInsertRowid : 0;
+  #|         }
   #|       }
   #|       st.iter = true;
   #|       st.rowIndex = 0;
@@ -437,7 +461,9 @@ fn engine_is_transaction(db : EngineDb) -> Bool {
 ///|
 fn engine_note_sql(db : EngineDb, sql : String) -> Unit {
   ignore(db)
-  ignore(sql)
+  // isTransaction is authoritative on this backend; still classify the
+  // statement so the shared ROLLBACK TO helper stays in the js build.
+  ignore(sql_closes_transaction(sql))
 }
 
 ///|

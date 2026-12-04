@@ -172,3 +172,57 @@ Results (package `opraying/concurrent/Ai`): **11/11 passed** on `native`, `wasm`
 - `LanguageModel` multi-round `maxSteps` auto-loop (Effect `Chat.streamText` + `agent`)
 - `McpClient.toolkit` glue
 - `chat/*` remains out of scope
+
+## Wave 13 hardening review
+
+Recorded 2026-12-04 (Asia/Hong_Kong) on branch `wave13/harden` (worktree `~/.cursor/worktrees/mbt-concurrent/wave13-harden`), off local main `7904968`. This section appends review findings and fixes; it does not replace the landed SQLite, Redis, or AI sections above.
+
+Three review passes covered correctness vs Effect 4.2.0, edge cases / cross-backend behavior, and tests. Changes stay on this feature branch and are not squash-merged to main here.
+
+### Fixed
+
+| Area | Issue | Fix |
+|---|---|---|
+| SqlSqlite (wasm) | `engine_note_sql` treated `ROLLBACK TO SAVEPOINT` as a full `ROLLBACK`, clearing the SQL-tag transaction flag while the outer transaction was still open. A later `on_commit_failure` rollback could then be skipped. | Shared `sql_closes_transaction` / `is_rollback_to_savepoint` helpers. Only a plain `ROLLBACK` / `ROLLBACK TRANSACTION`, `COMMIT`, or `END` clears the flag. |
+| SqlSqlite (js) | `changes()` / `last_insert_rowid` were process-global, and `js_step` zeroed them after any statement with columns (`SELECT`, `INSERT … RETURNING`). `rows_affected` then disagreed with native/wasm. | Store counters on the per-database handle. After `all()`, read `SELECT changes(), last_insert_rowid()`. |
+| SqlSqlite file tests | Paths were `/tmp/mbt-sql-sqlite-wave13-<engine>-<seq>.sqlite` with no cleanup, so leftover files accumulated and `VACUUM INTO` could fail on rerun when the destination already existed. | Unique paths (`engine` + timestamp + seq). Native tests `defer` `FileSystem::live().remove` of the db and `-wal`/`-shm`/`-journal` sidecars. js cannot use `FileSystem::live()` (it is `Unsupported`); `file_js_test.mbt` deletes with `node:fs` and asserts the files are gone. |
+| Redis URL | `percent_decode` turned `+` into a space in userinfo, so `redis://:p@ss+word@host` lost a literal `+` in the password. | `+` is a space only in the query string. Userinfo, host, and path keep `+`. |
+| Redis RESP | Bulk/array lengths less than `-1` (for example `$-2`) were accepted as null. | Only `-1` is null; any other negative length is a protocol error. |
+| Redis subscribe | `RedisSubscription::take` called `read_value` without the session lock, so concurrent `take`s could interleave RESP reads. | `RedisConn::read_reply` holds the session lock. (`send` already locked around `read_value`; the mutex is not re-entrant.) |
+
+### Tests added
+
+- `SqlSqlite/engine_error_wbtest.mbt`: `ROLLBACK TO` vs full `ROLLBACK` / `COMMIT` / `END`.
+- `SqlSqlite/client_test.mbt`: `INSERT … RETURNING` `rows_affected`, and `SELECT` keeping the last DML change count; nested savepoint then outer commit.
+- `SqlSqlite/file_test.mbt` (native) and `SqlSqlite/file_js_test.mbt` (js): unique paths + cleanup; js uses `node:fs` because `FileSystem::live()` is unsupported there.
+- `Redis/config_test.mbt`: literal `+` in a userinfo password; query `password=p@ss+word` still decodes `+` as space.
+- `Redis/resp_test.mbt`: `$-2` / `*-2` rejected.
+
+### Checks and tests run on this branch
+
+`PATH` included `~/.moon/bin` (`moon` 0.1.20261119).
+
+| Command | Result |
+|---|---|
+| `moon check --deny-warn -p SqlSqlite` (`native`, `wasm`, `js`) | ok |
+| `moon check --deny-warn -p Redis` (`native`, `wasm`, `js`) | ok |
+| `moon test --target native --deny-warn -p SqlSqlite` | **13 passed, 0 failed** |
+| `moon test --target wasm --deny-warn -p SqlSqlite` | **11 passed, 0 failed** (no file-backed tests) |
+| `moon test --target js --deny-warn -p SqlSqlite` | **13 passed, 0 failed** |
+| `moon test --target native --deny-warn -p Redis` | **67 passed, 0 failed** (`MBT_REDIS_URL` unset; live tests no-op). Was 65 plus 2 new URL/RESP tests. |
+| `moon test --target wasm --deny-warn -p Redis` | **62 passed, 0 failed**. Was 60 plus 2 new tests. |
+| `moon test --target js --deny-warn -p Redis` | **62 passed, 0 failed**. Was 60 plus 2 new tests. |
+| `./scripts/concurrent-build.sh check SqlSqlite Redis` | ok (`native`, `wasm`, `js`, `--deny-warn`) |
+
+A first js test run on this branch still left timestamped `/tmp` databases because `@Platform.FileSystem::live()` is unsupported on js and `remove` failures were ignored. Cleanup for js now uses `node:fs` in `SqlSqlite/file_js_test.mbt`; native still uses `FileSystem::live()` in `file_test.mbt`. Tests assert the files are gone. A later `moon test --target js --deny-warn -p SqlSqlite` left no new temp DBs. Pre-existing leftovers from earlier Wave 13 runs (`/tmp/mbt-sql-sqlite-wave13-{,js-,native-}{1,2,3}.sqlite` from 18:23–18:25 HKT) were not deleted.
+
+### Reviewed, left as-is (known leftovers or false alarms)
+
+- wasm: no `get_autocommit` / `last_insert_rowid` (rowid 0; tx from SQL tags, now with the `ROLLBACK TO` fix). Connect pragmas skipped on `SQLITE_AUTH`. File tests remain native+js only.
+- js `allowExtension: true` matches Effect 4.2.0 `@effect/sql-sqlite-node` (`SqliteClient.ts`). Not changed.
+- Redis: no make-from-raw-ops; ResultPersistence uses `[value, expires]` rather than `PX`; queue `poll` is non-blocking; no lock-refresh daemon without a scope; no subscribe reconnect; js `rediss://` TLS is `@Net` `UnsupportedError`. Live tests still gated on `MBT_REDIS_URL` (unset in this run).
+- AI: reviewed Prompt / Chat / Toolkit / LanguageModel / secure JSON parse. No additional correctness fix in this pass. Still n/a: type guards, `Chat.makePersisted`, live HTTP providers, `McpClient.toolkit`, AgUiServer HttpApi/SSE mounting, multi-round `maxSteps`, `chat/*`.
+- `Chat.stream_text` still materializes via `generate_text` then re-emits parts (known leftover vs a true incremental stream).
+- Did not start the Testing/Async oracles slice (`wave13/oracles` was left alone). No `Sql` / Persistence / AI source edits, so conflict risk with that work is low (docs only append to `docs/AUDIT_WAVE13.md`).
+- API matrix was not regenerated (no mapped API or map-file changes).
+- Did not push, open a PR, or squash onto main. The primary checkout was not modified.

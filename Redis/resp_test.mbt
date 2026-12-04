@@ -101,3 +101,19 @@ test "RedisValue helpers read strings, integers, arrays, and null" {
     1,
   )
 }
+
+///|
+test "RESP rejects a negative bulk or array length other than -1" {
+  try {
+    ignore(@Redis.decode_value(utf("$-2\r\n")))
+    fail("expected invalid bulk length to fail")
+  } catch {
+    _ => ()
+  }
+  try {
+    ignore(@Redis.decode_value(utf("*-2\r\n")))
+    fail("expected invalid array length to fail")
+  } catch {
+    _ => ()
+  }
+}

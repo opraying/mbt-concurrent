@@ -239,3 +239,79 @@ test "engine_name is one of the supported backends" {
   )
   assert_true(@SqlSqlite.engine_version_string().length() > 0)
 }
+
+///|
+async test "memory: INSERT RETURNING reports rows_affected, and SELECT keeps the last DML count" {
+  let client = open_memory()
+  let sql = client.sql()
+  let _ = ok(
+    sql
+    .unsafe_("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+    .raw(),
+  )
+  let inserted = ok(
+    sql
+    .unsafe_("INSERT INTO items (id, name) VALUES (1, 'alpha') RETURNING id")
+    .raw(),
+  )
+  assert_eq(inserted.rows.length(), 1)
+  assert_eq(inserted.rows[0].get("id"), Some(Int(1L)))
+  assert_eq(inserted.rows_affected, 1L)
+  let selected = ok(sql.unsafe_("SELECT name FROM items").raw())
+  assert_eq(selected.rows.length(), 1)
+  assert_eq(selected.rows_affected, 1L)
+  let updated = ok(
+    sql.unsafe_("UPDATE items SET name = 'beta' WHERE id = 1").raw(),
+  )
+  assert_eq(updated.rows_affected, 1L)
+  client.close()
+}
+
+///|
+async test "memory: engine stays in a transaction after ROLLBACK TO SAVEPOINT" {
+  let client = open_memory()
+  let sql = client.sql()
+  let _ = ok(
+    sql
+    .unsafe_("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+    .raw(),
+  )
+  let _ = ok(
+    sql.with_transaction(tx => {
+      let _ = ok(
+        tx
+        .unsafe_("INSERT INTO items (id, name) VALUES (1, 'keep')")
+        .raw(),
+      )
+      let inner : @Concurrent.Outcome[Unit, @Sql.SqlError] = tx.with_transaction(
+        sp => {
+          let _ = ok(
+            sp
+            .unsafe_("INSERT INTO items (id, name) VALUES (2, 'drop')")
+            .raw(),
+          )
+          Failure(@Sql.SqlError::unknown("inner abort", operation="test"))
+        },
+      )
+      match inner {
+        Failure(_) => ()
+        _ => fail("expected inner failure")
+      }
+      // After ROLLBACK TO SAVEPOINT the outer transaction must still be open
+      // so this INSERT is rolled back if the outer callback fails.
+      let _ = ok(
+        tx
+        .unsafe_("INSERT INTO items (id, name) VALUES (3, 'also-keep')")
+        .raw(),
+      )
+      Success(0)
+    }),
+  )
+  let rows = ok(sql.unsafe_("SELECT name FROM items ORDER BY id").execute())
+  assert_eq(rows.length(), 2)
+  assert_eq(rows[0].get("name"), Some(Text("keep")))
+  assert_eq(rows[1].get("name"), Some(Text("also-keep")))
+  assert_false(sql.in_transaction())
+  client.close()
+}
+

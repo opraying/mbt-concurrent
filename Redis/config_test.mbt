@@ -77,3 +77,13 @@ test "is_noscript detects a NOSCRIPT command error" {
   )
   assert_eq(@Redis.RedisError::Connection("down").is_noscript(), false)
 }
+
+///|
+test "from_url keeps a literal plus in the userinfo password" {
+  let cfg = must_from_url("redis://:p@ss+word@127.0.0.1:6379/0")
+  assert_eq(cfg.password, Some("p@ss+word"))
+  assert_eq(cfg.username, None)
+  let query = must_from_url("redis://127.0.0.1/0?password=p@ss+word")
+  assert_eq(query.password, Some("p@ss word"))
+}
+

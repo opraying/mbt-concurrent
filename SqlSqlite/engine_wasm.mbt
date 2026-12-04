@@ -285,7 +285,7 @@ fn engine_note_sql(db : EngineDb, sql : String) -> Unit {
   let tag = command_tag(sql)
   if tag == "BEGIN" {
     db.in_tx.val = true
-  } else if tag == "COMMIT" || tag == "ROLLBACK" || tag == "END" {
+  } else if sql_closes_transaction(sql) {
     db.in_tx.val = false
   }
 }

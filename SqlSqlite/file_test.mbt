@@ -16,13 +16,34 @@ fn temp_db_path() -> String {
   "/tmp/mbt-sql-sqlite-wave13-" +
   @SqlSqlite.engine_name() +
   "-" +
+  @async.now().to_string() +
+  "-" +
   file_seq.val.to_string() +
   ".sqlite"
 }
 
 ///|
+async fn remove_temp_db(path : String) -> Unit noraise {
+  let fs = @Platform.FileSystem::live()
+  ignore(fs.remove(path, force=true))
+  ignore(fs.remove(path + "-wal", force=true))
+  ignore(fs.remove(path + "-shm", force=true))
+  ignore(fs.remove(path + "-journal", force=true))
+}
+
+///|
+async fn temp_db_exists(path : String) -> Bool noraise {
+  let fs = @Platform.FileSystem::live()
+  match fs.exists(path) {
+    Success(b) => b
+    _ => false
+  }
+}
+
+///|
 async test "file: persist across close and reopen" {
   let path = temp_db_path()
+  defer @async.protect_from_cancel(() => { remove_temp_db(path) })
   let first = @SqlSqlite.SqliteClient::make(@SqlSqlite.SqliteConfig::make(path))
   let sql = first.sql()
   let _ = file_ok(sql.unsafe_("DROP TABLE IF EXISTS items").raw())
@@ -47,12 +68,16 @@ async test "file: persist across close and reopen" {
   assert_eq(rows.length(), 1)
   assert_eq(rows[0].get("name"), Some(Text("persisted")))
   second.close()
+  remove_temp_db(path)
+  assert_false(temp_db_exists(path), msg="temp db was not removed: " + path)
 }
 
 ///|
 async test "file: backup copies the database" {
   let src = temp_db_path()
   let dest = temp_db_path()
+  defer @async.protect_from_cancel(() => { remove_temp_db(src) })
+  defer @async.protect_from_cancel(() => { remove_temp_db(dest) })
   let client = @SqlSqlite.SqliteClient::make(
     @SqlSqlite.SqliteConfig::make(src, disable_wal=true),
   )
@@ -78,4 +103,8 @@ async test "file: backup copies the database" {
   let rows = file_ok(copy.sql().unsafe_("SELECT name FROM items").execute())
   assert_eq(rows[0].get("name"), Some(Text("copied")))
   copy.close()
+  remove_temp_db(src)
+  remove_temp_db(dest)
+  assert_false(temp_db_exists(src), msg="src temp db was not removed: " + src)
+  assert_false(temp_db_exists(dest), msg="dest temp db was not removed: " + dest)
 }

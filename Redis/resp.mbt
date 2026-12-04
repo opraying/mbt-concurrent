@@ -252,7 +252,10 @@ fn parse_bulk(
   guard parse_line(data, pos) is Some((len_text, body)) else { return None }
   let len = parse_resp_int(len_text)
   if len < 0L {
-    return Some((Null, body))
+    if len == -1L {
+      return Some((Null, body))
+    }
+    raise redis_protocol_error("invalid RESP bulk length \{len}")
   }
   if len > max_size.to_int64() {
     raise redis_protocol_error("RESP bulk string exceeds max size \{max_size}")
@@ -276,7 +279,10 @@ fn parse_array(
   guard parse_line(data, pos) is Some((len_text, next)) else { return None }
   let len = parse_resp_int(len_text)
   if len < 0L {
-    return Some((Null, next))
+    if len == -1L {
+      return Some((Null, next))
+    }
+    raise redis_protocol_error("invalid RESP array length \{len}")
   }
   if len > max_size.to_int64() {
     raise redis_protocol_error("RESP array exceeds max size \{max_size}")

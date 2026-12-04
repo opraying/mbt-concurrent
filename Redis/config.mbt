@@ -86,7 +86,10 @@ pub fn RedisConfig::make(
 }
 
 ///|
-fn percent_decode(s : StringView) -> String raise RedisError {
+fn percent_decode(
+  s : StringView,
+  plus_as_space~ : Bool = false,
+) -> String raise RedisError {
   let bytes = @buffer.Buffer()
   let src = @utf8.encode(s)
   let mut i = 0
@@ -103,7 +106,7 @@ fn percent_decode(s : StringView) -> String raise RedisError {
       }
       bytes.write_byte((hi * 16 + lo).to_byte())
       i = i + 3
-    } else if b == b'+' {
+    } else if plus_as_space && b == b'+' {
       bytes.write_byte(b' ')
       i = i + 1
     } else {
@@ -247,10 +250,10 @@ pub fn RedisConfig::from_url(
       let (k, v) = match pair.find("=") {
         Some(i) =>
           (
-            percent_decode(pair.clamped_view(end=i)),
-            percent_decode(pair.clamped_view(start=i + 1)),
+            percent_decode(pair.clamped_view(end=i), plus_as_space=true),
+            percent_decode(pair.clamped_view(start=i + 1), plus_as_space=true),
           )
-        None => (percent_decode(pair), "")
+        None => (percent_decode(pair, plus_as_space=true), "")
       }
       match k {
         "db" | "database" =>

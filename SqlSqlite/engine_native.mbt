@@ -256,7 +256,9 @@ fn engine_is_transaction(db : EngineDb) -> Bool {
 ///|
 fn engine_note_sql(db : EngineDb, sql : String) -> Unit {
   ignore(db)
-  ignore(sql)
+  // Autocommit is authoritative on this backend; still classify the
+  // statement so the shared ROLLBACK TO helper stays in the native build.
+  ignore(sql_closes_transaction(sql))
 }
 
 ///|

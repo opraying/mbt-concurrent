@@ -254,6 +254,20 @@ async fn RedisConn::read_value(
 }
 
 ///|
+/// Read the next RESP value while holding the session lock. Used by
+/// subscriptions so concurrent `take` calls cannot interleave reads.
+async fn RedisConn::read_reply(
+  self : RedisConn,
+) -> @Concurrent.Outcome[RedisValue, RedisError] noraise {
+  self.lock.acquire()
+  defer self.lock.release()
+  if self.broken {
+    return Failure(closed_conn_error())
+  }
+  self.read_value()
+}
+
+///|
 /// Send a command (array of RESP bulk strings) and read one reply. Redis error
 /// replies become `RedisError::Command`.
 pub async fn RedisConn::send(

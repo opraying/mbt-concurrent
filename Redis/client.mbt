@@ -482,7 +482,7 @@ pub async fn RedisSubscription::take(
   self : RedisSubscription,
 ) -> @Concurrent.Outcome[RedisMessage, RedisError] noraise {
   while true {
-    match self.conn.read_value() {
+    match self.conn.read_reply() {
       Success(value) =>
         match parse_pubsub_message(value) {
           Some(msg) => return Success(msg)

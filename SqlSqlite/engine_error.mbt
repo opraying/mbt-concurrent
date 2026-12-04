@@ -145,3 +145,71 @@ fn command_tag(sql : String) -> String {
   }
   sql.clamped_view(start~, end=i).to_owned().to_upper()
 }
+
+///|
+fn skip_sql_space(sql : String, start : Int32) -> Int32 {
+  let mut i = start
+  let n = sql.length()
+  while i < n {
+    let c = sql.code_unit_at(i).to_int()
+    if c == 32 || c == 9 || c == 10 || c == 13 || c == 40 {
+      i += 1
+    } else {
+      break
+    }
+  }
+  i
+}
+
+///|
+fn sql_word_at(sql : String, start : Int32) -> (String, Int32) {
+  let i0 = skip_sql_space(sql, start)
+  let mut i = i0
+  let n = sql.length()
+  while i < n {
+    let c = sql.code_unit_at(i).to_int()
+    if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+      i += 1
+    } else {
+      break
+    }
+  }
+  if i <= i0 {
+    ("", i0)
+  } else {
+    (sql.clamped_view(start=i0, end=i).to_owned().to_upper(), i)
+  }
+}
+
+///|
+/// `ROLLBACK TO [SAVEPOINT] name` (and `ROLLBACK TRANSACTION TO ...`) leaves the
+/// surrounding transaction open. A plain `ROLLBACK` / `ROLLBACK TRANSACTION`
+/// ends it.
+fn is_rollback_to_savepoint(sql : String) -> Bool {
+  let (word, after) = sql_word_at(sql, 0)
+  if word != "ROLLBACK" {
+    return false
+  }
+  let (second, after2) = sql_word_at(sql, after)
+  let next = if second == "TRANSACTION" {
+    sql_word_at(sql, after2).0
+  } else {
+    second
+  }
+  next == "TO"
+}
+
+///|
+/// Whether this statement ends an open transaction (COMMIT, END, or a full
+/// ROLLBACK — not `ROLLBACK TO SAVEPOINT`).
+fn sql_closes_transaction(sql : String) -> Bool {
+  let tag = command_tag(sql)
+  if tag == "COMMIT" || tag == "END" {
+    true
+  } else if tag == "ROLLBACK" {
+    !is_rollback_to_savepoint(sql)
+  } else {
+    false
+  }
+}
+

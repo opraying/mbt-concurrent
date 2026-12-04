@@ -21,6 +21,11 @@ import {
   "moonbitlang/core/async",
 } for "test"
 
+#cfg(target="native")
+import {
+  "opraying/concurrent/Platform",
+} for "test"
+
 supported_targets = "native+wasm+js"
 
 options(
@@ -36,6 +41,7 @@ options(
     "engine_wasm.mbt": [ "wasm" ],
     "engine_js.mbt": [ "js" ],
     "engine_paths.mbt": [ "native", "wasm" ],
-    "file_test.mbt": [ "native", "js" ],
+    "file_test.mbt": [ "native" ],
+    "file_js_test.mbt": [ "js" ],
   },
 )
