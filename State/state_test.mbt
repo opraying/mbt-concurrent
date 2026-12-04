@@ -704,8 +704,9 @@ async test "AsyncPool cancellation during pop_fresh_idle returns fresh item to i
 }
 
 ///|
-async test "Cache refresh invalidated concurrently does not write stale value back" {
-  // Each refresh lookup parks on the current gate until the invalidation is done.
+async test "Cache refresh invalidated concurrently still writes back like Effect" {
+  // Effect Cache.refresh remembers `existing` at start and still `set`s the
+  // completed entry after invalidate / invalidateAll of an existing key.
   let lookups_started = @State.Ref::new(0)
   let lookup_gate : @State.Ref[@Async.Deferred[Unit, Unit]] = @State.Ref::new(
     @Async.Deferred::new(),
@@ -721,7 +722,7 @@ async test "Cache refresh invalidated concurrently does not write stale value ba
   cache.set("k1", "old1")
   cache.set("k2", "old2")
 
-  // 1. invalidate(key) during in-flight refresh(key) suppresses stale write-back.
+  // 1. invalidate(key) during in-flight refresh(key) still writes the new value.
   let r1 : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::new(
     @Concurrent.Outcome::Failure("unset"),
   )
@@ -734,9 +735,10 @@ async test "Cache refresh invalidated concurrently does not write stale value ba
     ignore(lookup_gate.get().succeed(()))
   })
   assert_eq(r1.get(), @Concurrent.Outcome::Success("refreshed:k1"))
-  assert_false(cache.contains("k1"))
+  assert_true(cache.contains("k1"))
+  assert_eq(cache.get("k1"), @Concurrent.Outcome::Success("refreshed:k1"))
 
-  // 2. invalidate_all() during in-flight refresh(key) also suppresses stale write-back.
+  // 2. invalidate_all() during in-flight refresh(key) also writes back.
   let r2 : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::new(
     @Concurrent.Outcome::Failure("unset"),
   )
@@ -750,8 +752,8 @@ async test "Cache refresh invalidated concurrently does not write stale value ba
     ignore(lookup_gate.get().succeed(()))
   })
   assert_eq(r2.get(), @Concurrent.Outcome::Success("refreshed:k2"))
-  assert_false(cache.contains("k2"))
-  assert_eq(cache.size(), 0)
+  assert_true(cache.contains("k2"))
+  assert_eq(cache.size(), 1)
 }
 
 ///|

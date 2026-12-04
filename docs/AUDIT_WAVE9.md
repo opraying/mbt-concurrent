@@ -40,6 +40,11 @@ Every case is recorded from Effect 4.2.0 (`scripts/oracle/suites/*.mjs`) and rep
 ## Not covered (open)
 
 - Packages without an oracle suite: `Async` (covered through Stream/State/Resilience suites and unit tests), `Crypto`, `Jose`, `Protobuf`, `Otlp`, `Mcp` (no Effect 4.2.0 counterpart to record from), `SqlPg` (live tests against a throwaway Postgres), `Testing`.
-- **State:** cancellation of a singleflight leader and `refresh` racing a `get` are still unit-tested only; the oracle covers dedup, invalidation and TTL.
-- **Http:** `Url` setters (`set_host`, `set_port`, ...) and `Etag::from_bytes` (ours only; Effect has `fromFileWeb`) are not in the suite.
 - **Platform:** the real (non-memory) `FileSystem` and `Terminal` are covered by live tests, not by the oracle; Windows paths (`path.win32`) are not ported.
+
+## Wave 10 (State / Http oracle holes) — local branch `effect-runtime/wave10-state-http`
+
+| Suite | Package | Cases | Covers | Found |
+|---|---|---|---|---|
+| state (+9) | State | 96 | `cacheConc` leader-cancel / all-cancel; Cache-only refresh/get races (`refresh-get-existing`, `refresh-get-missing`, `get-then-refresh`, `invalidate-during-refresh`, `invalidate-all-during-refresh`) | fixed: `Cache::refresh` of a missing key is `get` (so a concurrent `get` joins); refresh of an existing key always writes back on success even after `invalidate` / `invalidate_all` (Effect keeps the start-of-refresh `existing` flag). |
+| http (+204) | Http | 406 | `url.setter` (`setHost`/`setPort`/…, `setUrlParams`, `modifyUrlParams`, `mutate`); `etag.fromFileWeb`; ours-only `etag.fromBytes` (FNV-1a content tag) | fixed: `Url::set_host` / `set_port` no longer raise on invalid values (WHATWG no-op); `set_username` / `set_password` percent-encode like WHATWG. Added `Etag::from_file_web` / `EtagGenerator::from_file_web` matching Effect `fromFileWeb`. |

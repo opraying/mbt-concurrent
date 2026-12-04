@@ -154,6 +154,54 @@ export const suite = {
       })))
     }
 
+    // ---- Url setters (Effect setHost / setPort / ... via WHATWG assignment)
+    const urlFields = (u) => ({
+      href: u.href, protocol: u.protocol, username: u.username, password: u.password, host: u.host, hostname: u.hostname,
+      port: u.port, pathname: u.pathname, search: u.search, hash: u.hash, origin: u.origin
+    })
+    const urlBases = [
+      "https://user:pass@example.com:8443/a/b?x=1&y=2#frag",
+      "http://example.com/test",
+      "https://a.b/x?",
+      "https://a.b/x#",
+      "https://[::1]:8080/p"
+    ]
+    const setterOps = [
+      ["setHost", "other.com:9"], ["setHost", "other.com:443"], ["setHost", "a b"], ["setHost", "ü.com:81"],
+      ["setHostname", "Other.COM"], ["setHostname", "a b"], ["setHostname", "c.d:81"], ["setHostname", ""],
+      ["setPort", "8080"], ["setPort", ""], ["setPort", "443"], ["setPort", "99999"], ["setPort", "abc"],
+      ["setProtocol", "http"], ["setProtocol", "http:"], ["setProtocol", "HTTPS"],
+      ["setPathname", "/x y"], ["setPathname", "z"], ["setPathname", "/a\tb"],
+      ["setSearch", "a=b c"], ["setSearch", "?a=1"], ["setSearch", "?"], ["setSearch", ""],
+      ["setHash", "x y"], ["setHash", "#z"], ["setHash", "#"], ["setHash", ""],
+      ["setUsername", "u:ser"], ["setUsername", ""],
+      ["setPassword", "p@ss"], ["setPassword", ""],
+      ["setHref", "http://a.b/c"], ["setHref", "not a url"]
+    ]
+    const UrlParams = await load("http/UrlParams")
+    for (const base of urlBases) {
+      const parsed = Url.fromString(base)
+      if (!R.isSuccess(parsed)) continue
+      const u0 = parsed.success
+      for (const [op, value] of setterOps) {
+        const fn = Url[op]
+        let out
+        try {
+          out = urlFields(fn(u0, value))
+        } catch (e) {
+          out = { raised: true }
+        }
+        add("url.setter", JSON.stringify([base, op, value]), [base, op, value], out)
+      }
+      // setUrlParams / modifyUrlParams / mutate chain
+      add("url.setter", JSON.stringify([base, "setUrlParams", [["k", "v"]]]), [base, "setUrlParams", [["k", "v"]]],
+        urlFields(Url.setUrlParams(u0, UrlParams.fromInput([["k", "v"]]))))
+      add("url.setter", JSON.stringify([base, "modifyUrlParams", ["z", "9"]]), [base, "modifyUrlParams", ["z", "9"]],
+        urlFields(Url.modifyUrlParams(u0, (p) => UrlParams.append(p, "z", "9"))))
+      add("url.setter", JSON.stringify([base, "mutate", ["user", "99", "/z"]]), [base, "mutate", ["user", "99", "/z"]],
+        urlFields(Url.mutate(u0, (url) => { url.username = "user"; url.port = "99"; url.pathname = "/z" })))
+    }
+
     // ---- W3C baggage (HttpTraceContext, Effect 4.2.0)
     const T = await load("http/HttpTraceContext")
     const baggageJson = (b) => [...b].map(([k, e]) => [k, e.value, e.properties ?? null])
@@ -187,6 +235,41 @@ export const suite = {
           return yield* g.fromFileInfo(info)
         }).pipe(Eff.provide(weak ? Etag.layerWeak : Etag.layer)))
         add("etag", JSON.stringify([size, mtime, weak]), [size, mtime, weak], { tag: tag._tag, value: tag.value, header: Etag.toString(tag) })
+      }
+    }
+    // Effect Generator.fromFileWeb (size + lastModified hex). MoonBit mirrors it as from_file_web.
+    const fileWebCases = [[0, 0], [255, 1700000000123], [1024, -1], [4096, 86400000], [1, -8640000000000000], [9007199254740991, 8640000000000000]]
+    for (const weak of [false, true]) {
+      for (const [size, lastModified] of fileWebCases) {
+        const tag = await Eff.runPromise(Eff.gen(function*() {
+          const g = yield* Etag.Generator
+          return yield* g.fromFileWeb({ size, lastModified })
+        }).pipe(Eff.provide(weak ? Etag.layerWeak : Etag.layer)))
+        add("etag.fromFileWeb", JSON.stringify([size, lastModified, weak]), [size, lastModified, weak], { tag: tag._tag, value: tag.value, header: Etag.toString(tag) })
+      }
+    }
+    // Ours-only Etag.from_bytes: content FNV-1a 64, recorded here with the same algorithm MoonBit uses.
+    const fnv1a64 = (bytes) => {
+      let hash = 14695981039346656037n
+      for (const b of bytes) {
+        hash ^= BigInt(b)
+        hash = BigInt.asUintN(64, hash * 1099511628211n)
+      }
+      return hash
+    }
+    const toHex = (n) => {
+      if (typeof n === "bigint") return n.toString(16)
+      if (n < 0) return "-" + (-n).toString(16)
+      return n.toString(16)
+    }
+    const fromBytesCases = ["", "hello world", "hello world!", "a", "\u0000\u0001\u00ff", "é€😀"]
+    for (const weak of [false, true]) {
+      for (const s of fromBytesCases) {
+        const bytes = Array.from(Buffer.from(s, "utf8"))
+        const value = `${toHex(bytes.length)}-${toHex(fnv1a64(bytes))}`
+        const tag = weak ? "Weak" : "Strong"
+        const header = weak ? `W/"${value}"` : `"${value}"`
+        add("etag.fromBytes", JSON.stringify([s, weak]), [s, weak], { tag, value, header }, ["ours-only"])
       }
     }
     void Lay

@@ -267,6 +267,44 @@ fn oht_run(op : String, input : Json) -> Json raise {
       }
       Json::string(@Http.HttpTraceContext::baggage_to_header(baggage))
     }
+    ("url.setter", Array([String(base), String(op_name), value_j])) => {
+      let url = try @Http.Url::from_string(base) catch {
+        _ => return raised
+      }
+      let applied = try {
+        match (op_name, value_j) {
+          ("setHost", String(v)) => url.set_host(v)
+          ("setHostname", String(v)) => url.set_hostname(v)
+          ("setPort", String(v)) => url.set_port(v)
+          ("setProtocol", String(v)) => url.set_protocol(v)
+          ("setPathname", String(v)) => url.set_pathname(v)
+          ("setSearch", String(v)) => url.set_search(v)
+          ("setHash", String(v)) => url.set_hash(v)
+          ("setUsername", String(v)) => url.set_username(v)
+          ("setPassword", String(v)) => url.set_password(v)
+          ("setHref", String(v)) => url.set_href(v)
+          ("setUrlParams", Array(pairs)) => {
+            let params = @Http.UrlParams::empty()
+            let mut p = params
+            for pair in pairs {
+              guard pair is Array([String(k), String(v)]) else {
+                fail("http oracle: url params pair")
+              }
+              p = p.set(k, v)
+            }
+            url.set_url_params(p)
+          }
+          ("modifyUrlParams", Array([String(k), String(v)])) =>
+            url.modify_url_params(p => p.append(k, v))
+          ("mutate", Array([String(user), String(port), String(path)])) =>
+            url.mutate(u => u.set_username(user).set_port(port).set_pathname(path))
+          _ => fail("http oracle: unknown url.setter \{op_name}")
+        }
+      } catch {
+        _ => return raised
+      }
+      oht_url(applied)
+    }
     ("etag", Array([Number(size, ..), mtime, weak_j])) => {
       let info : @Platform.FileInfo = {
         file_type: File,
@@ -287,6 +325,35 @@ fn oht_run(op : String, input : Json) -> Json raise {
         @Http.Etag::strong_generator()
       }
       let tag = gen.from_file_info(info)
+      let (kind, value) = match tag {
+        Weak(v) => ("Weak", v)
+        Strong(v) => ("Strong", v)
+      }
+      { "tag": kind, "value": value, "header": tag.to_string() }
+    }
+    ("etag.fromFileWeb", Array([Number(size, ..), Number(last_modified, ..), weak_j])) => {
+      let gen = if weak_j is True {
+        @Http.Etag::weak_generator()
+      } else {
+        @Http.Etag::strong_generator()
+      }
+      let tag = gen.from_file_web(
+        size=size.to_int64(),
+        last_modified=last_modified.to_int64(),
+      )
+      let (kind, value) = match tag {
+        Weak(v) => ("Weak", v)
+        Strong(v) => ("Strong", v)
+      }
+      { "tag": kind, "value": value, "header": tag.to_string() }
+    }
+    ("etag.fromBytes", Array([String(s), weak_j])) => {
+      let bytes = @utf8.encode(s)
+      let tag = if weak_j is True {
+        @Http.Etag::from_bytes(bytes[:], weak=true)
+      } else {
+        @Http.Etag::from_bytes(bytes[:], weak=false)
+      }
       let (kind, value) = match tag {
         Weak(v) => ("Weak", v)
         Strong(v) => ("Strong", v)

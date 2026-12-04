@@ -1,7 +1,7 @@
 // State: Effect 4.2.0's Ref / SynchronizedRef / SubscriptionRef operation
 // scripts and Cache / ScopedCache behaviour (capacity eviction, TTL on the
-// TestClock, failure caching, invalidation, refresh, scoped resource
-// lifetimes). The MoonBit side replays the scripts in
+// TestClock, failure caching, invalidation, refresh, singleflight leader
+// cancel, refresh/get races, scoped resource lifetimes). The MoonBit side replays the scripts in
 // State/oracle_state_test.mbt (SynchronizedRef lives in the Async package).
 
 export const suite = {
@@ -184,11 +184,14 @@ export const suite = {
         let r = null
         switch (s[0]) {
           case "fork": fibers.set(s[1], yield* Effect.forkChild(M.get(cache, s[2]))); break
+          case "forkRefresh": fibers.set(s[1], yield* Effect.forkChild(M.refresh(cache, s[2]))); break
+          case "cancel": yield* Fiber.interrupt(fibers.get(s[1])); break
           case "settle": for (let i = 0; i < 25; i++) yield* Effect.yieldNow; break
           case "open": yield* Deferred.succeed(gates.get(s[1]), undefined); break
           case "join": r = exitJson(yield* Effect.exit(Fiber.join(fibers.get(s[1])))); break
           case "calls": r = calls; break
           case "get": r = exitJson(yield* Effect.exit(M.get(cache, s[1]))); break
+          case "refresh": r = exitJson(yield* Effect.exit(M.refresh(cache, s[1]))); break
           case "has": r = yield* M.has(cache, s[1]); break
           case "set": yield* M.set(cache, s[1], s[2]); break
           case "invalidate": yield* M.invalidate(cache, s[1]); break
@@ -216,7 +219,17 @@ export const suite = {
       await addConc("ttl-from-completion", { ...s, capacity: 10, ttl: 100, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["sleep", 150], ["open", "a"], ["join", "f1"], ["sleep", 50], ["has", "a"], ["get", "a"], ["sleep", 60], ["has", "a"], ["get", "a"], ["calls"]] })
       await addConc("distinct-keys", { ...s, capacity: 10, gated: ["a", "b"], steps: [["fork", "fa", "a"], ["fork", "fb", "b"], ["settle"], ["calls"], ["open", "b"], ["join", "fb"], ["open", "a"], ["join", "fa"], ["keys"], ["calls"]] })
       await addConc("waiter-after-start", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["fork", "f2", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "f2"], ["join", "f1"], ["calls"]] })
+      // Leader cancel: interrupt the first waiter; followers keep the shared lookup.
+      await addConc("leader-cancel", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["fork", "f2", "a"], ["fork", "f3", "a"], ["settle"], ["calls"], ["size"], ["has", "a"], ["cancel", "f1"], ["settle"], ["calls"], ["size"], ["open", "a"], ["join", "f1"], ["join", "f2"], ["join", "f3"], ["calls"], ["get", "a"], ["calls"], ["size"]] })
+      // Last waiter cancel: interrupting every awaiter abandons the lookup.
+      await addConc("all-cancel", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["fork", "f2", "a"], ["settle"], ["calls"], ["cancel", "f1"], ["cancel", "f2"], ["settle"], ["calls"], ["size"], ["has", "a"], ["open", "a"], ["join", "f1"], ["join", "f2"], ["settle"], ["calls"], ["size"], ["has", "a"]] })
     }
+    // refresh racing get (Cache only: ScopedCache.refresh is a different Effect path).
+    await addConc("refresh-get-existing", { capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["get", "a"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["get", "a"], ["calls"], ["keys"]] })
+    await addConc("refresh-get-missing", { capacity: 10, gated: ["a"], steps: [["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["has", "a"], ["size"], ["fork", "f1", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "r1"], ["join", "f1"], ["calls"], ["size"]] })
+    await addConc("get-then-refresh", { capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["calls"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "f1"], ["join", "r1"], ["get", "a"], ["calls"], ["keys"]] })
+    await addConc("invalidate-during-refresh", { capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["invalidate", "a"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["has", "a"], ["get", "a"], ["calls"], ["size"]] })
+    await addConc("invalidate-all-during-refresh", { capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["invalidateAll"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["has", "a"], ["get", "a"], ["calls"], ["size"]] })
     return out
   }
 }

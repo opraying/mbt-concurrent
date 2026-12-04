@@ -497,7 +497,15 @@ async fn ostate_cache_conc(input : Json) -> Json {
     }
   }
   let joined : Map[String, Json] = Map([])
+  let tasks : Map[String, @async.Task[Unit]] = Map([])
   let results : Array[Json] = []
+  let refresh = async fn(key : String) -> @Concurrent.Outcome[String, String] {
+    match (plain, scoped_cache) {
+      (Some(c), _) => c.refresh(key)
+      (_, Some(c)) => c.refresh(key)
+      _ => Failure("no cache")
+    }
+  }
   @async.with_task_group(tg => {
     for step in steps {
       guard step is Array(s) && s[0] is String(name) else {
@@ -515,7 +523,24 @@ async fn ostate_cache_conc(input : Json) -> Json {
           "fork" => {
             let id = arg(1)
             let key = arg(2)
-            tg.spawn_bg(() => joined[id] = ostate_exit(get(key)))
+            tasks[id] = tg.spawn(allow_failure=true, () => {
+              joined[id] = ostate_exit(get(key))
+            })
+            Json::null()
+          }
+          "forkRefresh" => {
+            let id = arg(1)
+            let key = arg(2)
+            tasks[id] = tg.spawn(allow_failure=true, () => {
+              joined[id] = ostate_exit(refresh(key))
+            })
+            Json::null()
+          }
+          "cancel" => {
+            match tasks.get(arg(1)) {
+              Some(t) => t.cancel()
+              None => fail("state oracle: cancel missing fiber \{arg(1)}")
+            }
             Json::null()
           }
           "settle" => {
@@ -537,6 +562,7 @@ async fn ostate_cache_conc(input : Json) -> Json {
           }
           "calls" => ostate_num(calls.val)
           "get" => ostate_exit(get(arg(1)))
+          "refresh" => ostate_exit(refresh(arg(1)))
           "has" =>
             Json::boolean(
               match (plain, scoped_cache) {
