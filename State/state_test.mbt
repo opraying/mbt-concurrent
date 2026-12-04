@@ -757,6 +757,60 @@ async test "Cache refresh invalidated concurrently still writes back like Effect
 }
 
 ///|
+async test "ScopedCache refresh invalidated concurrently still writes back like Effect" {
+  // Effect ScopedCache.refresh of an existing key always `set`s on a
+  // non-interrupted completion, even after invalidate / invalidateAll.
+  let lookups_started = @State.Ref::new(0)
+  let lookup_gate : @State.Ref[@Async.Deferred[Unit, Unit]] = @State.Ref::new(
+    @Async.Deferred::new(),
+  )
+  let cache : @State.ScopedCache[String, String, String] = @State.ScopedCache::make(
+    capacity=4,
+    lookup=(k, _scope) => {
+      lookups_started.update(x => x + 1)
+      ignore(lookup_gate.get().wait())
+      @Concurrent.Outcome::Success("refreshed:\{k}")
+    },
+  )
+  cache.set("k1", "old1")
+  cache.set("k2", "old2")
+
+  // 1. invalidate(key) during in-flight refresh(key) still writes the new value.
+  let r1 : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::new(
+    @Concurrent.Outcome::Failure("unset"),
+  )
+  @async.with_task_group(group => {
+    group.spawn_bg(() => r1.set(cache.refresh("k1")))
+    state_wait_until("scoped refresh(k1) lookup in flight", () => {
+      lookups_started.get() == 1
+    })
+    assert_true(cache.invalidate("k1"))
+    ignore(lookup_gate.get().succeed(()))
+  })
+  assert_eq(r1.get(), @Concurrent.Outcome::Success("refreshed:k1"))
+  assert_true(cache.contains("k1"))
+  assert_eq(cache.get("k1"), @Concurrent.Outcome::Success("refreshed:k1"))
+
+  // 2. invalidate_all() during in-flight refresh(key) also writes back.
+  let r2 : @State.Ref[@Concurrent.Outcome[String, String]] = @State.Ref::new(
+    @Concurrent.Outcome::Failure("unset"),
+  )
+  lookup_gate.set(@Async.Deferred::new())
+  @async.with_task_group(group => {
+    group.spawn_bg(() => r2.set(cache.refresh("k2")))
+    state_wait_until("scoped refresh(k2) lookup in flight", () => {
+      lookups_started.get() == 2
+    })
+    ignore(cache.invalidate_all())
+    ignore(lookup_gate.get().succeed(()))
+  })
+  assert_eq(r2.get(), @Concurrent.Outcome::Success("refreshed:k2"))
+  assert_true(cache.contains("k2"))
+  assert_eq(cache.size(), 1)
+  ignore(cache.close())
+}
+
+///|
 /// Poll `cond` until it holds instead of sleeping a fixed time and hoping it
 /// does; `deadline_ms` (wall clock) is only a hang guard.
 async fn state_wait_until(
