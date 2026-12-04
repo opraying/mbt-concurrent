@@ -100,7 +100,15 @@ fn BWriter::u64le(self : BWriter, n : UInt64) -> Unit {
 
 ///|
 fn BWriter::f64(self : BWriter, n : Double) -> Unit {
-  self.u64le(n.reinterpret_as_uint64())
+  // Effect / JS write the canonical quiet NaN 0x7ff8_0000_0000_0000. MoonBit's
+  // 0.0/0.0 and @double.not_a_number are the sign-bit NaN 0xfff8_..., which
+  // would diverge on the wire.
+  let bits = if n.is_nan() {
+    0x7FF8000000000000UL
+  } else {
+    n.reinterpret_as_uint64()
+  }
+  self.u64le(bits)
 }
 
 ///|
@@ -434,7 +442,7 @@ fn decimal_scale(value : Double) -> Int32 {
 fn json_number_value(j : Json) -> Double? {
   match j {
     Number(n, ..) => Some(n)
-    String("NaN") => Some(0.0 / 0.0)
+    String("NaN") => Some(0x7FF8000000000000UL.reinterpret_as_double())
     String("Infinity") => Some(1.0 / 0.0)
     String("-Infinity") => Some(-1.0 / 0.0)
     _ => None
