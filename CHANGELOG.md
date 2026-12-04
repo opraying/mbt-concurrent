@@ -2,6 +2,16 @@
 
 ## 0.6.0 (unreleased)
 
+### Wave 10 (partial): State cache concurrency and Http Url/Etag oracle holes (Effect 4.2.0)
+
+- **State** (breaking): `Cache::refresh` matches Effect 4.2.0:
+  - A missing key refreshes through `get`, so a concurrent `get` joins the singleflight.
+  - An existing key (cached or in-flight) runs an independent lookup and always writes back on a non-interrupted completion, even if `invalidate` / `invalidate_all` ran during the refresh.
+- **State**: oracle `cacheConc` gains leader-cancel / all-cancel and Cache refresh/get races (96 cases total).
+- **Http** (breaking): `Url::set_host` and `Url::set_port` no longer raise on invalid values (WHATWG / Effect leave the URL unchanged). `set_username` / `set_password` percent-encode with the WHATWG userinfo set.
+- **Http**: `Etag::from_file_web` / `EtagGenerator::from_file_web` match Effect `Generator.fromFileWeb`; oracle covers `url.setter`, `etag.fromFileWeb`, and ours-only `etag.fromBytes` (406 cases total).
+- Audit: `docs/AUDIT_WAVE9.md` (Wave 10 State/Http section).
+
 ### Wave 9: Stm blocking semantics, cache in-flight lookups, PersistedCache and Persistable storage, Rpc wire text, Net and Platform parsers (Effect 4.2.0)
 
 - **Stm** (breaking): `TxQueue` follows Effect's lifecycle (`Open` / `Closing(cause)` / `Done(cause)`):

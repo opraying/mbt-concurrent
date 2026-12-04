@@ -93,9 +93,27 @@ pub fn Etag::from_bytes(bytes : BytesView, weak~ : Bool = false) -> Etag {
 }
 
 ///|
-/// Service that generates ETags from file metadata or bytes (Effect Etag.Generator).
+/// Derive an ETag from Web `File`-like metadata (`size` and `lastModified`
+/// milliseconds), matching Effect `Etag.Generator.fromFileWeb`.
+pub fn Etag::from_file_web(
+  size~ : Int64,
+  last_modified~ : Int64,
+  weak~ : Bool = false,
+) -> Etag {
+  let value = "\{int64_to_hex(size)}-\{int64_to_hex(last_modified)}"
+  if weak {
+    Weak(value)
+  } else {
+    Strong(value)
+  }
+}
+
+///|
+/// Service that generates ETags from file metadata, Web File metadata, or bytes
+/// (Effect Etag.Generator).
 pub struct EtagGenerator {
   priv from_file_info_fn : (@Platform.FileInfo) -> Etag
+  priv from_file_web_fn : (Int64, Int64) -> Etag
   priv from_bytes_fn : (BytesView) -> Etag
 }
 
@@ -103,9 +121,17 @@ pub struct EtagGenerator {
 /// Construct a custom EtagGenerator service.
 pub fn EtagGenerator::make(
   from_file_info~ : (@Platform.FileInfo) -> Etag,
+  from_file_web~ : (Int64, Int64) -> Etag = (
+    size,
+    last_modified,
+  ) => Etag::from_file_web(size~, last_modified~),
   from_bytes~ : (BytesView) -> Etag = bytes => Etag::from_bytes(bytes),
 ) -> EtagGenerator {
-  { from_file_info_fn: from_file_info, from_bytes_fn: from_bytes, }
+  {
+    from_file_info_fn: from_file_info,
+    from_file_web_fn: from_file_web,
+    from_bytes_fn: from_bytes,
+  }
 }
 
 ///|
@@ -115,6 +141,16 @@ pub fn EtagGenerator::from_file_info(
   info : @Platform.FileInfo,
 ) -> Etag {
   (self.from_file_info_fn)(info)
+}
+
+///|
+/// Generate an ETag from Web `File`-like metadata (Effect `Generator.fromFileWeb`).
+pub fn EtagGenerator::from_file_web(
+  self : EtagGenerator,
+  size~ : Int64,
+  last_modified~ : Int64,
+) -> Etag {
+  (self.from_file_web_fn)(size, last_modified)
 }
 
 ///|
@@ -142,6 +178,8 @@ pub fn EtagGenerator::tag() -> @Layer.ServiceTag[EtagGenerator] {
 pub fn Etag::strong_generator() -> EtagGenerator {
   EtagGenerator::make(
     from_file_info=info => Etag::from_file_info(info, weak=false),
+    from_file_web=(size, last_modified) =>
+      Etag::from_file_web(size~, last_modified~, weak=false),
     from_bytes=bytes => Etag::from_bytes(bytes, weak=false),
   )
 }
@@ -151,6 +189,8 @@ pub fn Etag::strong_generator() -> EtagGenerator {
 pub fn Etag::weak_generator() -> EtagGenerator {
   EtagGenerator::make(
     from_file_info=info => Etag::from_file_info(info, weak=true),
+    from_file_web=(size, last_modified) =>
+      Etag::from_file_web(size~, last_modified~, weak=true),
     from_bytes=bytes => Etag::from_bytes(bytes, weak=true),
   )
 }

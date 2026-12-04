@@ -20960,6 +20960,7 @@
   "oursOnly": [
    "@Http.Etag::from_bytes",
    "@Http.Etag::from_file_info",
+   "@Http.Etag::from_file_web",
    "@Http.Etag::strong_generator",
    "@Http.Etag::weak_generator"
   ],
@@ -23387,7 +23388,7 @@
     "effect": "setHost",
     "status": "same",
     "ours": "@Http.Url::set_host",
-    "sig": "fn Url::set_host(Self, String) -> Self raise UrlError"
+    "sig": "fn Url::set_host(Self, String) -> Self"
    },
    {
     "effect": "setHostname",
@@ -23417,7 +23418,7 @@
     "effect": "setPort",
     "status": "same",
     "ours": "@Http.Url::set_port",
-    "sig": "fn Url::set_port(Self, String) -> Self raise UrlError"
+    "sig": "fn Url::set_port(Self, String) -> Self"
    },
    {
     "effect": "setProtocol",

@@ -208,6 +208,7 @@ pub(all) enum Etag {
 }
 pub fn Etag::from_bytes(BytesView, weak? : Bool) -> Self
 pub fn Etag::from_file_info(@Platform.FileInfo, weak? : Bool) -> Self
+pub fn Etag::from_file_web(size~ : Int64, last_modified~ : Int64, weak? : Bool) -> Self
 pub fn[E] Etag::layer() -> @Layer.Layer[E]
 pub fn[E] Etag::layer_weak() -> @Layer.Layer[E]
 pub fn Etag::strong_generator() -> EtagGenerator
@@ -220,7 +221,8 @@ pub struct EtagGenerator {
 }
 pub fn EtagGenerator::from_bytes(Self, BytesView) -> Etag
 pub fn EtagGenerator::from_file_info(Self, @Platform.FileInfo) -> Etag
-pub fn EtagGenerator::make(from_file_info~ : (@Platform.FileInfo) -> Etag, from_bytes? : (BytesView) -> Etag) -> Self
+pub fn EtagGenerator::from_file_web(Self, size~ : Int64, last_modified~ : Int64) -> Etag
+pub fn EtagGenerator::make(from_file_info~ : (@Platform.FileInfo) -> Etag, from_file_web? : (Int64, Int64) -> Etag, from_bytes? : (BytesView) -> Etag) -> Self
 pub fn EtagGenerator::tag() -> @Layer.ServiceTag[Self]
 
 pub(all) struct FetchHttpClient {
@@ -1018,12 +1020,12 @@ pub fn Url::mutate(Self, (Self) -> Self) -> Self
 pub fn Url::origin(Self) -> String
 pub fn Url::query(Self) -> String?
 pub fn Url::set_hash(Self, String) -> Self
-pub fn Url::set_host(Self, String) -> Self raise UrlError
+pub fn Url::set_host(Self, String) -> Self
 pub fn Url::set_hostname(Self, String) -> Self
 pub fn Url::set_href(Self, String) -> Self raise UrlError
 pub fn Url::set_password(Self, String) -> Self
 pub fn Url::set_pathname(Self, String) -> Self
-pub fn Url::set_port(Self, String) -> Self raise UrlError
+pub fn Url::set_port(Self, String) -> Self
 pub fn Url::set_protocol(Self, String) -> Self
 pub fn Url::set_search(Self, String) -> Self
 pub fn Url::set_url_params(Self, UrlParams) -> Self

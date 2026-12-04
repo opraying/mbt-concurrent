@@ -657,9 +657,14 @@ pub fn Url::set_hash(self : Url, hash : String) -> Url {
 }
 
 ///|
-/// Replace hostname and port from "host" or "host:port".
-pub fn Url::set_host(self : Url, host : String) -> Url raise UrlError {
-  let (_, _, hostname, port) = parse_authority(host, self.protocol, host)
+/// Replace hostname and port from "host" or "host:port". Like the WHATWG
+/// `host` setter (Effect `Url.setHost`), an invalid value leaves the URL
+/// unchanged rather than raising.
+pub fn Url::set_host(self : Url, host : String) -> Url {
+  let parsed = parse_authority(host, self.protocol, host) catch {
+    _ => return self
+  }
+  let (_, _, hostname, port) = parsed
   { ..self, hostname, port, }
 }
 
@@ -692,9 +697,9 @@ pub fn Url::set_href(self : Url, href : String) -> Url raise UrlError {
 }
 
 ///|
-/// Replace the password.
+/// Replace the password (WHATWG userinfo percent-encoding, Effect `Url.setPassword`).
 pub fn Url::set_password(self : Url, password : String) -> Url {
-  { ..self, password, }
+  { ..self, password: encode_userinfo(password), }
 }
 
 ///|
@@ -710,14 +715,16 @@ pub fn Url::set_pathname(self : Url, pathname : String) -> Url {
 }
 
 ///|
-/// Replace the port; "" or the scheme default clears it.
-pub fn Url::set_port(self : Url, port : String) -> Url raise UrlError {
+/// Replace the port; "" or the scheme default clears it. Like the WHATWG
+/// `port` setter (Effect `Url.setPort`), an invalid value leaves the URL
+/// unchanged rather than raising.
+pub fn Url::set_port(self : Url, port : String) -> Url {
   if port == "" || port == default_port(self.protocol) {
     return { ..self, port: "", }
   }
   match parse_digits(port) {
     Some(n) if n <= 65535L => { ..self, port: n.to_string(), }
-    _ => raise InvalidUrl("port \{port}")
+    _ => self
   }
 }
 
@@ -757,9 +764,9 @@ pub fn Url::set_search(self : Url, search : String) -> Url {
 }
 
 ///|
-/// Replace the username.
+/// Replace the username (WHATWG userinfo percent-encoding, Effect `Url.setUsername`).
 pub fn Url::set_username(self : Url, username : String) -> Url {
-  { ..self, username, }
+  { ..self, username: encode_userinfo(username), }
 }
 
 ///|

@@ -133,7 +133,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `persistence/RateLimiter` | `Resilience.RateLimiter` `Resilience.KeyedRateLimiter` `Resilience.PersistedRateLimiter` `Resilience.RateLimiterMemoryStore` | 9 | 6 | 0 | 0 | 3 | 0 | 32 | 100% |
 | `persistence/UserDirectories` | `Platform.UserDirectories` | 3 | 3 | 0 | 0 | 0 | 0 | 8 | 100% |
 | `http/Cookies` | `Http.Cookies` `Http.Cookie` | 29 | 25 | 1 | 0 | 3 | 0 | 4 | 100% |
-| `http/Etag` | `Http.Etag` | 3 | 3 | 0 | 0 | 0 | 0 | 4 | 100% |
+| `http/Etag` | `Http.Etag` | 3 | 3 | 0 | 0 | 0 | 0 | 5 | 100% |
 | `http/FetchHttpClient` | `Http.FetchHttpClient` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100% |
 | `http/FindMyWay` | `Http.FindMyWay` | 2 | 2 | 0 | 0 | 0 | 0 | 5 | 100% |
 | `http/Headers` | `Http.Headers` | 24 | 21 | 1 | 0 | 2 | 0 | 5 | 100% |
@@ -4414,7 +4414,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/Etag` -> Http.Etag  (100%)
 
-**Ours only (4):** `@Http.Etag::from_bytes`, `@Http.Etag::from_file_info`, `@Http.Etag::strong_generator`, `@Http.Etag::weak_generator`
+**Ours only (5):** `@Http.Etag::from_bytes`, `@Http.Etag::from_file_info`, `@Http.Etag::from_file_web`, `@Http.Etag::strong_generator`, `@Http.Etag::weak_generator`
 
 <details><summary>Matched (3) with MoonBit signatures</summary>
 
@@ -5036,12 +5036,12 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `fromString` | `fn Url::from_string(String, base? : Self) -> Self raise UrlError` |
 | `mutate` | `fn Url::mutate(Self, (Self) -> Self) -> Self` |
 | `setHash` | `fn Url::set_hash(Self, String) -> Self` |
-| `setHost` | `fn Url::set_host(Self, String) -> Self raise UrlError` |
+| `setHost` | `fn Url::set_host(Self, String) -> Self` |
 | `setHostname` | `fn Url::set_hostname(Self, String) -> Self` |
 | `setHref` | `fn Url::set_href(Self, String) -> Self raise UrlError` |
 | `setPassword` | `fn Url::set_password(Self, String) -> Self` |
 | `setPathname` | `fn Url::set_pathname(Self, String) -> Self` |
-| `setPort` | `fn Url::set_port(Self, String) -> Self raise UrlError` |
+| `setPort` | `fn Url::set_port(Self, String) -> Self` |
 | `setProtocol` | `fn Url::set_protocol(Self, String) -> Self` |
 | `setSearch` | `fn Url::set_search(Self, String) -> Self` |
 | `setUsername` | `fn Url::set_username(Self, String) -> Self` |
