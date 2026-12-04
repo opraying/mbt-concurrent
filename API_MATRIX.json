@@ -20128,7 +20128,8 @@
   "reason": "",
   "targets": [
    "Resilience.CircuitBreaker",
-   "Resilience.PersistedCircuitBreaker"
+   "Resilience.PersistedCircuitBreaker",
+   "Redis.CircuitBreakerRedis"
   ],
   "items": [
    {
@@ -20181,14 +20182,19 @@
    },
    {
     "effect": "layerStoreRedis",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Redis.CircuitBreakerRedis::layer_store_redis",
+    "sig": "fn CircuitBreakerRedis::layer_store_redis(prefix? : String, probe_lease? : @Concurrent.Duration, idle_time_to_live? : @Concurrent.Duration, tag? : @Layer.ServiceTag[CircuitBreakerRedisStore]) -> @Layer.Layer[RedisError]"
    },
    {
     "effect": "layerStoreRedisConfig",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Redis.CircuitBreakerRedis::layer_store_redis_config",
+    "sig": "fn CircuitBreakerRedis::layer_store_redis_config(@Config.Config[String], config_provider? : @Config.ConfigProvider, probe_lease? : @Concurrent.Duration, idle_time_to_live? : @Concurrent.Duration, tag? : @Layer.ServiceTag[CircuitBreakerRedisStore]) -> @Layer.Layer[RedisError]"
    }
   ],
   "oursOnly": [
+   "@Redis.CircuitBreakerRedis::make_store_redis",
    "@Resilience.CircuitBreaker::execute",
    "@Resilience.CircuitBreaker::is_closed",
    "@Resilience.CircuitBreaker::is_half_open",
@@ -20210,8 +20216,7 @@
    "@Resilience.PersistedCircuitBreaker::trip"
   ],
   "count": {
-   "same": 8,
-   "n/a": 2
+   "same": 10
   }
  },
  {
@@ -20400,7 +20405,8 @@
   "reason": "",
   "targets": [
    "Persistence.PersistedQueue",
-   "Sql.PersistedQueueSql"
+   "Sql.PersistedQueueSql",
+   "Redis.PersistedQueueRedis"
   ],
   "items": [
    {
@@ -20441,11 +20447,15 @@
    },
    {
     "effect": "makeStoreRedis",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Redis.PersistedQueueRedis::make_store_redis",
+    "sig": "fn PersistedQueueRedis::make_store_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope) -> @Persistence.PersistedQueueStore"
    },
    {
     "effect": "layerStoreRedis",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Redis.PersistedQueueRedis::layer_store_redis",
+    "sig": "fn PersistedQueueRedis::layer_store_redis(prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[RedisError]"
    },
    {
     "effect": "makeStoreSql",
@@ -20508,11 +20518,11 @@
    "@Persistence.PersistedQueue::size",
    "@Persistence.PersistedQueue::take",
    "@Persistence.PersistedQueue::take_receipt",
-   "@Persistence.PersistedQueue::try_take"
+   "@Persistence.PersistedQueue::try_take",
+   "@Redis.PersistedQueueRedis::make_factory_redis"
   ],
   "count": {
-   "same": 12,
-   "n/a": 2
+   "same": 14
   }
  },
  {
@@ -20522,7 +20532,8 @@
   "reason": "",
   "targets": [
    "Persistence.ResultPersistence",
-   "Persistence.ResultPersistenceStore"
+   "Persistence.ResultPersistenceStore",
+   "Redis.ResultPersistenceRedis"
   ],
   "items": [
    {
@@ -20547,7 +20558,9 @@
    },
    {
     "effect": "layerBackingRedis",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Redis.ResultPersistenceRedis::layer_backing_redis",
+    "sig": "fn ResultPersistenceRedis::layer_backing_redis(prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[RedisError]"
    },
    {
     "effect": "layerBackingKvs",
@@ -20569,7 +20582,9 @@
    },
    {
     "effect": "layerRedis",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Redis.ResultPersistenceRedis::layer_redis",
+    "sig": "fn ResultPersistenceRedis::layer_redis(prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[RedisError]"
    },
    {
     "effect": "layerSqlMultiTable",
@@ -20597,11 +20612,12 @@
    "@Persistence.ResultPersistenceStore::get_or_compute",
    "@Persistence.ResultPersistenceStore::remove",
    "@Persistence.ResultPersistenceStore::set",
-   "@Persistence.ResultPersistenceStore::set_many"
+   "@Persistence.ResultPersistenceStore::set_many",
+   "@Redis.ResultPersistenceRedis::from_redis"
   ],
   "count": {
-   "same": 6,
-   "n/a": 6
+   "same": 8,
+   "n/a": 4
   }
  },
  {
@@ -20613,7 +20629,8 @@
    "Resilience.RateLimiter",
    "Resilience.KeyedRateLimiter",
    "Resilience.PersistedRateLimiter",
-   "Resilience.RateLimiterMemoryStore"
+   "Resilience.RateLimiterMemoryStore",
+   "Redis.RateLimiterRedis"
   ],
   "items": [
    {
@@ -20654,15 +20671,21 @@
    },
    {
     "effect": "makeStoreRedis",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Redis.RateLimiterRedis::make_store_redis",
+    "sig": "fn RateLimiterRedis::make_store_redis(Redis, prefix? : String, clock? : @Concurrent.Clock?) -> RateLimiterRedisStore"
    },
    {
     "effect": "layerStoreRedis",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Redis.RateLimiterRedis::layer_store_redis",
+    "sig": "fn RateLimiterRedis::layer_store_redis(prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[RateLimiterRedisStore]) -> @Layer.Layer[RedisError]"
    },
    {
     "effect": "layerStoreRedisConfig",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Redis.RateLimiterRedis::layer_store_redis_config",
+    "sig": "fn RateLimiterRedis::layer_store_redis_config(@Config.Config[String], config_provider? : @Config.ConfigProvider, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[RateLimiterRedisStore]) -> @Layer.Layer[RedisError]"
    }
   ],
   "oursOnly": [
@@ -20700,19 +20723,54 @@
    "@Resilience.RateLimiterMemoryStore::tag"
   ],
   "count": {
-   "same": 6,
-   "n/a": 3
+   "same": 9
   }
  },
  {
   "module": "persistence/Redis",
   "effectExports": 2,
-  "status": "skip",
-  "reason": "out of scope (decided 2026-12-01)",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Redis.Redis",
+   "Redis.RedisScript",
+   "Redis.*"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Redis.Redis::make",
+    "sig": "fn Redis::make(RedisConfig, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> Self"
+   },
+   {
+    "effect": "script",
+    "status": "same",
+    "ours": "@Redis.Redis::script",
+    "sig": "fn Redis::script(String, number_of_keys~ : Int32) -> RedisScript"
+   }
+  ],
+  "oursOnly": [
+   "@Redis.Redis::close",
+   "@Redis.Redis::config",
+   "@Redis.Redis::eval",
+   "@Redis.Redis::from_url",
+   "@Redis.Redis::key_value_store",
+   "@Redis.Redis::layer",
+   "@Redis.Redis::layer_config",
+   "@Redis.Redis::layer_value",
+   "@Redis.Redis::reserve",
+   "@Redis.Redis::scoped",
+   "@Redis.Redis::script_with",
+   "@Redis.Redis::send",
+   "@Redis.Redis::send_bytes",
+   "@Redis.Redis::stats",
+   "@Redis.Redis::subscribe",
+   "@Redis.Redis::tag"
+  ],
+  "count": {
+   "same": 2
+  }
  },
  {
   "module": "persistence/UserDirectories",

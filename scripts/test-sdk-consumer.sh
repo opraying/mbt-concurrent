@@ -89,6 +89,7 @@ import {
   "opraying/concurrent/DevTools",
   "opraying/concurrent/Sql",
   "opraying/concurrent/SqlPg",
+  "opraying/concurrent/Redis",
   "opraying/concurrent/GraphQL",
 }
 
@@ -387,6 +388,16 @@ async fn main {
       "{\"data\":{\"hello\":\"sdk\"}}"
     None => false
   }
+  // 16. Redis (RESP encode + URL config, no live server)
+  let redis_cfg = @Redis.RedisConfig::from_url("redis://:s3cret@127.0.0.1:6380/2") catch {
+    _ => @Redis.RedisConfig::make()
+  }
+  let redis_ok = redis_cfg.port == 6380 &&
+    redis_cfg.database == 2 &&
+    redis_cfg.password == Some("s3cret") &&
+    @Redis.escape_key_segment("a:b") == "a%3Ab" &&
+    @Redis.lua_sha1(@Redis.lua_cas()).length() == 40 &&
+    @Redis.encode_command(["PING"][:]).length() == 14
 
   println(
     "mbt-concurrent sdk consumer: ok (" +
@@ -425,7 +436,8 @@ async fn main {
       devtools_ok &&
       sql_ok &&
       mcp_ok &&
-      graphql_ok {
+      graphql_ok &&
+      redis_ok {
       "ok"
     } else {
       "fail"
@@ -458,4 +470,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-concurrent sdk consumer: ok (30 packages on native + wasm + js)"
+echo "mbt-concurrent sdk consumer: ok (31 packages on native + wasm + js)"

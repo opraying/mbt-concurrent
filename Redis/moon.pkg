@@ -1,0 +1,36 @@
+// Pure-MoonBit Redis client: RESP2 over @Net, connection pool, Lua scripts,
+// and Persistence Redis stores (native+wasm+js, zero FFI).
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Crypto",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/State",
+}
+
+#cfg(target="native")
+import {
+  "moonbitlang/core/env",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+  ],
+  targets: {
+    "redis_live_test.mbt": [ "native" ],
+  },
+)

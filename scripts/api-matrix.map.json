@@ -326,7 +326,11 @@
       ]
     },
     "persistence/Redis": {
-      "skip": "out of scope (decided 2026-12-01)"
+      "targets": [
+        "Redis.Redis",
+        "Redis.RedisScript",
+        "Redis.*"
+      ]
     },
     "observability/OtlpProxy": {
       "skip": "out of scope (decided 2026-12-01)"

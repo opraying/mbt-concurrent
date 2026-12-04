@@ -2,6 +2,18 @@
 
 ## 0.6.0 (unreleased)
 
+### Wave 13: Redis client and Persistence Redis stores (Effect 4.2.0)
+
+31 packages (`Redis` is new). API matrix: 283 mapped Effect modules, 0 missing (`persistence/Redis` un-skipped; Redis store constructors filled). Audit: `docs/AUDIT_WAVE13.md`.
+
+- **New `Redis`**: a pure-MoonBit RESP2 client over `@Net` (no FFI). Command and reserve pools (`@State.AsyncPool`), AUTH/SELECT, `send` / `eval` (`SCRIPT LOAD` + `EVALSHA`), `reserve`, `subscribe`, `from_url` / `scoped`, `layer` / `layer_config`. `rediss://` uses `@Net.Socket::connect_tls`.
+- **Persistence stores** live in `Redis` (same pattern as `Sql.PersistedQueueSql`):
+  - `ResultPersistenceRedis::layer_backing_redis` / `layer_redis` and `Redis::key_value_store` (Lua compare-and-set). TTL uses MoonBit's `[value, expires]` envelope, not Redis `PX`.
+  - `RateLimiterRedis::make_store_redis` / `layer_store_redis` / `layer_store_redis_config`.
+  - `CircuitBreakerRedis::layer_store_redis` / `layer_store_redis_config`.
+  - `PersistedQueueRedis::make_store_redis` / `layer_store_redis`. Queue `poll` is non-blocking; lock refresh is scoped.
+- Tests: unit and fake-socket coverage on native, wasm, and js. Live tests are native-only and gated on `MBT_REDIS_URL`.
+
 ### Wave 10 (partial): State cache concurrency and Http Url/Etag oracle holes (Effect 4.2.0)
 
 - **State** (breaking): `Cache::refresh` matches Effect 4.2.0:
