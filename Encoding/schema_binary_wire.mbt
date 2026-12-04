@@ -228,8 +228,14 @@ priv struct BReader {
 }
 
 ///|
-fn sb_invalid(expected : String) -> EncodingError {
-  EncodingError::decode(module_name="SchemaBinary", "Expected " + expected)
+/// SchemaBinary decode failure text in Effect's `reportInput: true` form
+/// (`Expected <expected>, got <input>`). Truncated / wrong-kind reads pass
+/// JS `undefined`; envelope and count checks pass the offending value.
+fn sb_invalid(expected : String, got~ : String = "undefined") -> EncodingError {
+  EncodingError::decode(
+    module_name="SchemaBinary",
+    "Expected " + expected + ", got " + got,
+  )
 }
 
 ///|
@@ -716,12 +722,12 @@ fn decode_dict_string(
   if (marker & 1) == 1 {
     let idx = (marker - 1) / 2
     if idx >= slot.values.length() {
-      raise sb_invalid("a dictionary reference")
+      raise sb_invalid("a dictionary reference", got=marker.to_string())
     }
     return slot.values[idx]
   }
   if marker != 0 {
-    raise sb_invalid("a dictionary marker")
+    raise sb_invalid("a dictionary marker", got=marker.to_string())
   }
   let value = r.read_utf8(r.end - r.pos)
   slot.add(value)
@@ -2224,11 +2230,23 @@ fn run_table(tables : Array[Array[Json]?], index : Int32) -> Array[Json] {
 ///|
 fn decode_array(al : AL, r : BReader) -> Json raise EncodingError {
   let element_len = al.elements.length()
-  let count = if al.has_count { r.uvarint() } else { element_len }
-  if al.rest.length() == 0 && count > element_len {
+  // Effect's uvarint is a JS safe integer (up to 2^53-1). Read the count
+  // widely so allocation-limit bombs like 0xffffffff surface as
+  // `Expected array count within allocation limit, got …` instead of an
+  // Int32 overflow `complete value`.
+  let count_u = if al.has_count {
+    let v = r.uvarint64()
+    if v > MAX_SAFE_INTEGER {
+      raise sb_invalid("safe integer length")
+    }
+    v
+  } else {
+    element_len.to_uint64()
+  }
+  if al.rest.length() == 0 && count_u > element_len.to_uint64() {
     raise sb_invalid("at most \{element_len} elements")
   }
-  if count < al.min_count {
+  if count_u < al.min_count.to_uint64() {
     raise sb_invalid("at least \{al.min_count} elements")
   }
   if al.has_count {
@@ -2237,10 +2255,14 @@ fn decode_array(al : AL, r : BReader) -> Json raise EncodingError {
     } else {
       r.remaining() + 1048576
     }
-    if count > limit {
-      raise sb_invalid("array count within allocation limit")
+    if count_u > limit.to_uint64() {
+      raise sb_invalid(
+        "array count within allocation limit",
+        got=count_u.to_string(),
+      )
     }
   }
+  let count = count_u.to_int()
   if count > 0 {
     if run_plan(al) is Some(plan) {
       return decode_struct_run(plan, count, r)
@@ -2588,7 +2610,10 @@ fn decode_frame_body(
   let envelope = r.byte()
   if r.positional {
     if envelope != b'\x21' {
-      raise sb_invalid("version 2 envelope, flags 1")
+      raise sb_invalid(
+        "version 2 envelope, flags 1",
+        got=envelope.to_int().to_string(),
+      )
     }
     if r.remaining() < 8 {
       raise sb_invalid("complete value")
@@ -2600,7 +2625,10 @@ fn decode_frame_body(
     }
     r.pos += 8
   } else if envelope != b'\x20' {
-    raise sb_invalid("version 2 envelope, flags 0")
+    raise sb_invalid(
+      "version 2 envelope, flags 0",
+      got=envelope.to_int().to_string(),
+    )
   }
   match decode_checked(c.root, r) {
     Some(v) => v

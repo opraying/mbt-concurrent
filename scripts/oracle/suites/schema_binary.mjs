@@ -4,6 +4,11 @@
 // members), the streaming parser (framing, maxFrameSize, errors) and the
 // connection string dictionary.
 //
+// Malformed decode cases run with `reportInput: true` and record SchemaError
+// messages (`Expected …, got undefined` / `…, got <value>`). Encode-side
+// failures in codec/cross stay `{raised: true}`. Non-SchemaError throws
+// (e.g. Effect's exit-bad-tag TypeError) also stay `{raised: true}`.
+//
 // Schemas are written in a small JSON DSL that both sides build: a primitive
 // name ("string", "number", "int", "boolean", "null", "undefined", "bigint",
 // "bytes", "json", "never", "int32", "uint32", "int64", "uint64") or
@@ -176,7 +181,16 @@ export const suite = {
       out.push({ id: "cross/" + id, op: "cross", tags: [], in: { encSpec, decSpec, value, fingerprint }, out: r })
     }
     const decode = (id, spec, h, fingerprint = false) => {
-      const r = attempt(() => fromEffect(S.decodeUnknownSync(SB.toCodec(build(spec), { fingerprint }))(unhex(h))))
+      let r
+      try {
+        r = fromEffect(S.decodeUnknownSync(SB.toCodec(build(spec), { fingerprint }), { reportInput: true })(unhex(h)))
+      } catch (e) {
+        // SchemaBinary surfaces SchemaError / SchemaIssue; keep non-schema
+        // throws (Effect bugs such as exit-bad-tag) as {raised: true}.
+        r = e && e.issue !== undefined
+          ? { error: String(e.message) }
+          : { raised: true }
+      }
       out.push({ id: "decode/" + id, op: "decode", tags: [], in: { spec, hex: h, fingerprint }, out: r })
     }
 
