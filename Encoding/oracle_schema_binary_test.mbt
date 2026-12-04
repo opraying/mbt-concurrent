@@ -335,9 +335,14 @@ fn osb_run(op : String, input : Json) -> Json raise {
       guard osb_field(input, "hex") is String(h) else {
         fail("schema_binary oracle: bad input")
       }
-      osb_layout(osb_field(input, "spec"))
-      .codec(fingerprint~)
-      .decode(osb_unhex(h))
+      try {
+        osb_layout(osb_field(input, "spec"))
+        .codec(fingerprint~)
+        .decode(osb_unhex(h))
+      } catch {
+        @Encoding.EncodingError(message~, ..) => { "error": Json::string(message) }
+        _ => { "raised": true }
+      }
     }
     "encodeMany" => {
       guard osb_field(input, "values") is Array(values) else {
