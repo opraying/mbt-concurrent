@@ -718,13 +718,18 @@ pub fn ProtobufWriter::sfixed64(self : ProtobufWriter, n : Int64) -> Unit {
 ///|
 /// Writes a little-endian 32-bit `float`.
 pub fn ProtobufWriter::float(self : ProtobufWriter, n : Float) -> Unit {
-  self.fixed32(n.reinterpret_as_uint())
+  // Effect / JS write the canonical quiet NaN 0x7fc0_0000. MoonBit NaNs may
+  // differ in payload or sign bit.
+  let bits = if n.to_double().is_nan() { 0x7FC00000U } else { n.reinterpret_as_uint() }
+  self.fixed32(bits)
 }
 
 ///|
 /// Writes a little-endian 64-bit `double`.
 pub fn ProtobufWriter::double(self : ProtobufWriter, n : Double) -> Unit {
-  self.fixed64(n.reinterpret_as_uint64())
+  // Effect / JS write the canonical quiet NaN 0x7ff8_0000_0000_0000.
+  let bits = if n.is_nan() { 0x7FF8000000000000UL } else { n.reinterpret_as_uint64() }
+  self.fixed64(bits)
 }
 
 ///|
