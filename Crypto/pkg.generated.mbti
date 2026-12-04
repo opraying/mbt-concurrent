@@ -41,12 +41,16 @@ pub(all) enum AeadAlgorithm {
   ChaCha20Poly1305
   XChaCha20Poly1305
 }
+pub fn AeadAlgorithm::aes128_gcm() -> Self
+pub fn AeadAlgorithm::aes256_gcm() -> Self
+pub fn AeadAlgorithm::chacha20_poly1305() -> Self
 pub fn AeadAlgorithm::key_length(Self) -> Int32
 pub fn AeadAlgorithm::name(Self) -> String
 pub fn AeadAlgorithm::nonce_length(Self) -> Int32
 pub fn AeadAlgorithm::output(Self, &Logger) -> Unit
 pub fn AeadAlgorithm::tag_length(Self) -> Int32
 pub fn AeadAlgorithm::to_string(Self) -> String
+pub fn AeadAlgorithm::xchacha20_poly1305() -> Self
 pub impl Show for AeadAlgorithm
 
 pub struct AeadKey {
@@ -87,6 +91,10 @@ pub(all) enum CipherAlgorithm {
   Aes128Cbc
   Aes256Cbc
 }
+pub fn CipherAlgorithm::aes128_cbc() -> Self
+pub fn CipherAlgorithm::aes128_ctr() -> Self
+pub fn CipherAlgorithm::aes256_cbc() -> Self
+pub fn CipherAlgorithm::aes256_ctr() -> Self
 pub fn CipherAlgorithm::key_length(Self) -> Int32
 pub fn CipherAlgorithm::mode(Self) -> String
 pub fn CipherAlgorithm::name(Self) -> String
@@ -135,10 +143,15 @@ pub(all) enum DigestAlgorithm {
   Sha512
 }
 pub fn DigestAlgorithm::block_size(Self) -> Int32
+pub fn DigestAlgorithm::md5() -> Self
 pub fn DigestAlgorithm::name(Self) -> String
 pub fn DigestAlgorithm::name_suffix(Self) -> String
 pub fn DigestAlgorithm::output(Self, &Logger) -> Unit
 pub fn DigestAlgorithm::output_length(Self) -> Int32
+pub fn DigestAlgorithm::sha1() -> Self
+pub fn DigestAlgorithm::sha256() -> Self
+pub fn DigestAlgorithm::sha384() -> Self
+pub fn DigestAlgorithm::sha512() -> Self
 pub fn DigestAlgorithm::to_string(Self) -> String
 pub impl Show for DigestAlgorithm
 
@@ -191,8 +204,14 @@ pub(all) enum KdfAlgorithm {
   Argon2id(memory~ : Int32, passes~ : Int32, parallelism~ : Int32)
 }
 pub fn KdfAlgorithm::argon2id(memory? : Int32, passes? : Int32, parallelism? : Int32) -> Self
+pub fn KdfAlgorithm::hkdf(DigestAlgorithm) -> Self
+pub fn KdfAlgorithm::hkdf_sha1() -> Self
+pub fn KdfAlgorithm::hkdf_sha256() -> Self
+pub fn KdfAlgorithm::hkdf_sha384() -> Self
+pub fn KdfAlgorithm::hkdf_sha512() -> Self
 pub fn KdfAlgorithm::name(Self) -> String
 pub fn KdfAlgorithm::output(Self, &Logger) -> Unit
+pub fn KdfAlgorithm::pbkdf2(hash~ : DigestAlgorithm, iterations~ : Int32) -> Self
 pub fn KdfAlgorithm::pbkdf2_sha256() -> Self
 pub fn KdfAlgorithm::to_string(Self) -> String
 pub impl Show for KdfAlgorithm
@@ -287,6 +306,8 @@ pub(all) enum KeyWrapAlgorithm {
   Aes128Kw
   Aes256Kw
 }
+pub fn KeyWrapAlgorithm::aes128_kw() -> Self
+pub fn KeyWrapAlgorithm::aes256_kw() -> Self
 pub fn KeyWrapAlgorithm::key_length(Self) -> Int32
 pub fn KeyWrapAlgorithm::name(Self) -> String
 pub fn KeyWrapAlgorithm::output(Self, &Logger) -> Unit
@@ -353,6 +374,10 @@ pub(all) enum MacAlgorithm {
   HmacSha512
 }
 pub fn MacAlgorithm::hash(Self) -> DigestAlgorithm
+pub fn MacAlgorithm::hmac_sha1() -> Self
+pub fn MacAlgorithm::hmac_sha256() -> Self
+pub fn MacAlgorithm::hmac_sha384() -> Self
+pub fn MacAlgorithm::hmac_sha512() -> Self
 pub fn MacAlgorithm::name(Self) -> String
 pub fn MacAlgorithm::output(Self, &Logger) -> Unit
 pub fn MacAlgorithm::tag_length(Self) -> Int32

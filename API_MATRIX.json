@@ -29315,19 +29315,27 @@
   "items": [
    {
     "effect": "aes128Gcm",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.AeadAlgorithm::aes128_gcm",
+    "sig": "fn AeadAlgorithm::aes128_gcm() -> Self"
    },
    {
     "effect": "aes256Gcm",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.AeadAlgorithm::aes256_gcm",
+    "sig": "fn AeadAlgorithm::aes256_gcm() -> Self"
    },
    {
     "effect": "chacha20Poly1305",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.AeadAlgorithm::chacha20_poly1305",
+    "sig": "fn AeadAlgorithm::chacha20_poly1305() -> Self"
    },
    {
     "effect": "xchacha20Poly1305",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.AeadAlgorithm::xchacha20_poly1305",
+    "sig": "fn AeadAlgorithm::xchacha20_poly1305() -> Self"
    },
    {
     "effect": "isKey",
@@ -29371,9 +29379,9 @@
    "@Crypto.AeadKey::algorithm"
   ],
   "count": {
-   "n/a": 7,
-   "alias": 1,
-   "same": 2
+   "same": 6,
+   "n/a": 3,
+   "alias": 1
   }
  },
  {
@@ -29389,19 +29397,27 @@
   "items": [
    {
     "effect": "aes128Ctr",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.CipherAlgorithm::aes128_ctr",
+    "sig": "fn CipherAlgorithm::aes128_ctr() -> Self"
    },
    {
     "effect": "aes256Ctr",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.CipherAlgorithm::aes256_ctr",
+    "sig": "fn CipherAlgorithm::aes256_ctr() -> Self"
    },
    {
     "effect": "aes128Cbc",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.CipherAlgorithm::aes128_cbc",
+    "sig": "fn CipherAlgorithm::aes128_cbc() -> Self"
    },
    {
     "effect": "aes256Cbc",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.CipherAlgorithm::aes256_cbc",
+    "sig": "fn CipherAlgorithm::aes256_cbc() -> Self"
    },
    {
     "effect": "isKey",
@@ -29440,9 +29456,9 @@
    "@Crypto.CipherKey::algorithm"
   ],
   "count": {
-   "n/a": 6,
-   "alias": 1,
-   "same": 2
+   "same": 6,
+   "n/a": 2,
+   "alias": 1
   }
  },
  {
@@ -29489,23 +29505,33 @@
   "items": [
    {
     "effect": "md5",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.DigestAlgorithm::md5",
+    "sig": "fn DigestAlgorithm::md5() -> Self"
    },
    {
     "effect": "sha1",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.DigestAlgorithm::sha1",
+    "sig": "fn DigestAlgorithm::sha1() -> Self"
    },
    {
     "effect": "sha256",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.DigestAlgorithm::sha256",
+    "sig": "fn DigestAlgorithm::sha256() -> Self"
    },
    {
     "effect": "sha384",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.DigestAlgorithm::sha384",
+    "sig": "fn DigestAlgorithm::sha384() -> Self"
    },
    {
     "effect": "sha512",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.DigestAlgorithm::sha512",
+    "sig": "fn DigestAlgorithm::sha512() -> Self"
    },
    {
     "effect": "nameSuffix",
@@ -29528,8 +29554,7 @@
    "@Crypto.DigestAlgorithm::output_length"
   ],
   "count": {
-   "n/a": 5,
-   "same": 1,
+   "same": 6,
    "alias": 1
   }
  },
@@ -29545,27 +29570,39 @@
   "items": [
    {
     "effect": "hkdf",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KdfAlgorithm::hkdf",
+    "sig": "fn KdfAlgorithm::hkdf(DigestAlgorithm) -> Self"
    },
    {
     "effect": "pbkdf2",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KdfAlgorithm::pbkdf2",
+    "sig": "fn KdfAlgorithm::pbkdf2(hash~ : DigestAlgorithm, iterations~ : Int32) -> Self"
    },
    {
     "effect": "hkdfSha1",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KdfAlgorithm::hkdf_sha1",
+    "sig": "fn KdfAlgorithm::hkdf_sha1() -> Self"
    },
    {
     "effect": "hkdfSha256",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KdfAlgorithm::hkdf_sha256",
+    "sig": "fn KdfAlgorithm::hkdf_sha256() -> Self"
    },
    {
     "effect": "hkdfSha384",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KdfAlgorithm::hkdf_sha384",
+    "sig": "fn KdfAlgorithm::hkdf_sha384() -> Self"
    },
    {
     "effect": "hkdfSha512",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KdfAlgorithm::hkdf_sha512",
+    "sig": "fn KdfAlgorithm::hkdf_sha512() -> Self"
    },
    {
     "effect": "pbkdf2Sha256",
@@ -29591,8 +29628,7 @@
    "@Crypto.KdfAlgorithm::name"
   ],
   "count": {
-   "n/a": 6,
-   "same": 2,
+   "same": 8,
    "alias": 1
   }
  },
@@ -29794,11 +29830,15 @@
   "items": [
    {
     "effect": "aes128Kw",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyWrapAlgorithm::aes128_kw",
+    "sig": "fn KeyWrapAlgorithm::aes128_kw() -> Self"
    },
    {
     "effect": "aes256Kw",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.KeyWrapAlgorithm::aes256_kw",
+    "sig": "fn KeyWrapAlgorithm::aes256_kw() -> Self"
    },
    {
     "effect": "rsaOaep",
@@ -29890,9 +29930,9 @@
    "@Crypto.SecretKey::to_bytes"
   ],
   "count": {
-   "n/a": 9,
+   "same": 4,
    "alias": 5,
-   "same": 2
+   "n/a": 7
   }
  },
  {
@@ -29908,19 +29948,27 @@
   "items": [
    {
     "effect": "hmacSha1",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.MacAlgorithm::hmac_sha1",
+    "sig": "fn MacAlgorithm::hmac_sha1() -> Self"
    },
    {
     "effect": "hmacSha256",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.MacAlgorithm::hmac_sha256",
+    "sig": "fn MacAlgorithm::hmac_sha256() -> Self"
    },
    {
     "effect": "hmacSha384",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.MacAlgorithm::hmac_sha384",
+    "sig": "fn MacAlgorithm::hmac_sha384() -> Self"
    },
    {
     "effect": "hmacSha512",
-    "status": "n/a"
+    "status": "same",
+    "ours": "@Crypto.MacAlgorithm::hmac_sha512",
+    "sig": "fn MacAlgorithm::hmac_sha512() -> Self"
    },
    {
     "effect": "isKey",
@@ -29969,9 +30017,9 @@
    "@Crypto.MacKey::algorithm"
   ],
   "count": {
-   "n/a": 7,
-   "alias": 1,
-   "same": 3
+   "same": 7,
+   "n/a": 3,
+   "alias": 1
   }
  },
  {

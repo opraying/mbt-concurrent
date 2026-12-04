@@ -41,6 +41,34 @@ pub fn CipherAlgorithm::key_length(self : CipherAlgorithm) -> Int32 {
 }
 
 ///|
+/// AES-128-CTR, with a 16-byte key (Effect `Cipher.aes128Ctr`). The 16-byte
+/// `iv` is the initial counter block (the whole 128-bit block is the counter).
+pub fn CipherAlgorithm::aes128_ctr() -> CipherAlgorithm {
+  Aes128Ctr
+}
+
+///|
+/// AES-256-CTR, with a 32-byte key (Effect `Cipher.aes256Ctr`). The 16-byte
+/// `iv` is the initial counter block (the whole 128-bit block is the counter).
+pub fn CipherAlgorithm::aes256_ctr() -> CipherAlgorithm {
+  Aes256Ctr
+}
+
+///|
+/// AES-128-CBC, with a 16-byte key and PKCS#7 padding (Effect
+/// `Cipher.aes128Cbc`).
+pub fn CipherAlgorithm::aes128_cbc() -> CipherAlgorithm {
+  Aes128Cbc
+}
+
+///|
+/// AES-256-CBC, with a 32-byte key and PKCS#7 padding (Effect
+/// `Cipher.aes256Cbc`).
+pub fn CipherAlgorithm::aes256_cbc() -> CipherAlgorithm {
+  Aes256Cbc
+}
+
+///|
 pub impl Show for CipherAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }

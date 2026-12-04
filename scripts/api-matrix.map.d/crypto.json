@@ -16,17 +16,7 @@
       "targets": [
         "Crypto.Digest",
         "Crypto.DigestAlgorithm"
-      ],
-      "na": [
-        "md5",
-        "sha1",
-        "sha256",
-        "sha384",
-        "sha512"
-      ],
-      "naReasons": {
-        "md5|sha1|sha256|sha384|sha512": "enum constructor `DigestAlgorithm::Md5 / Sha1 / Sha256 / Sha384 / Sha512`"
-      }
+      ]
     },
     "crypto/Mac": {
       "targets": [
@@ -35,16 +25,11 @@
         "Crypto.MacAlgorithm"
       ],
       "na": [
-        "hmacSha1",
-        "hmacSha256",
-        "hmacSha384",
-        "hmacSha512",
         "isKey",
         "fromCryptoKey",
         "layerWebCryptoWith"
       ],
       "naReasons": {
-        "hmacSha*": "enum constructor `MacAlgorithm::HmacSha1 / HmacSha256 / HmacSha384 / HmacSha512`",
         "isKey": "static typing: MacKey is a distinct type",
         "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with Mac::key",
         "layerWebCryptoWith": "hook to override Web Crypto with a JS HMAC; the pure-MoonBit Mac::make covers every algorithm on every target"
@@ -54,19 +39,7 @@
       "targets": [
         "Crypto.Kdf",
         "Crypto.KdfAlgorithm"
-      ],
-      "na": [
-        "hkdf",
-        "pbkdf2",
-        "hkdfSha1",
-        "hkdfSha256",
-        "hkdfSha384",
-        "hkdfSha512"
-      ],
-      "naReasons": {
-        "hkdf|pbkdf2": "enum constructor `KdfAlgorithm::Hkdf(hash) / Pbkdf2(hash~, iterations~)`",
-        "hkdfSha*": "enum constructor `KdfAlgorithm::Hkdf(Sha1 | Sha256 | Sha384 | Sha512)`"
-      }
+      ]
     },
     "crypto/Aead": {
       "targets": [
@@ -75,16 +48,11 @@
         "Crypto.AeadAlgorithm"
       ],
       "na": [
-        "aes128Gcm",
-        "aes256Gcm",
-        "chacha20Poly1305",
-        "xchacha20Poly1305",
         "isKey",
         "fromCryptoKey",
         "layerWebCryptoWith"
       ],
       "naReasons": {
-        "aes128Gcm|aes256Gcm|chacha20Poly1305|xchacha20Poly1305": "enum constructor `AeadAlgorithm::Aes128Gcm / Aes256Gcm / ChaCha20Poly1305 / XChaCha20Poly1305`",
         "isKey": "static typing: AeadKey is a distinct type",
         "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with Aead::key",
         "layerWebCryptoWith": "hook to plug JS AEAD implementations into the Web Crypto layer; Aead::make implements every algorithm in pure MoonBit"
@@ -97,15 +65,10 @@
         "Crypto.CipherAlgorithm"
       ],
       "na": [
-        "aes128Ctr",
-        "aes256Ctr",
-        "aes128Cbc",
-        "aes256Cbc",
         "isKey",
         "fromCryptoKey"
       ],
       "naReasons": {
-        "aes128Ctr|aes256Ctr|aes128Cbc|aes256Cbc": "enum constructor `CipherAlgorithm::Aes128Ctr / Aes256Ctr / Aes128Cbc / Aes256Cbc`",
         "isKey": "static typing: CipherKey is a distinct type",
         "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with Cipher::key"
       }
@@ -122,8 +85,6 @@
         "Crypto.SecretAlgorithm"
       ],
       "na": [
-        "aes128Kw",
-        "aes256Kw",
         "isKey",
         "fromCryptoKey",
         "isPrivateKey",
@@ -133,7 +94,6 @@
         "publicKeyFromCryptoKey"
       ],
       "naReasons": {
-        "aes128Kw|aes256Kw": "enum constructor `KeyWrapAlgorithm::Aes128Kw / Aes256Kw`",
         "isKey": "static typing: KeyWrapKey is a distinct type",
         "fromCryptoKey": "no Web Crypto CryptoKey: keys are imported from raw bytes with KeyWrap::key",
         "isPrivateKey|isPublicKey": "static typing: KeyWrapPrivateKey and KeyWrapPublicKey are distinct types",

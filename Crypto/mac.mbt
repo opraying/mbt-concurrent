@@ -35,6 +35,32 @@ pub fn MacAlgorithm::tag_length(self : MacAlgorithm) -> Int32 {
 }
 
 ///|
+/// HMAC with SHA-1, with a 20-byte tag (Effect `Mac.hmacSha1`). HMAC-SHA-1 is
+/// still secure as a MAC, but use it only for interoperability with existing
+/// protocols.
+pub fn MacAlgorithm::hmac_sha1() -> MacAlgorithm {
+  HmacSha1
+}
+
+///|
+/// HMAC with SHA-256, with a 32-byte tag (Effect `Mac.hmacSha256`).
+pub fn MacAlgorithm::hmac_sha256() -> MacAlgorithm {
+  HmacSha256
+}
+
+///|
+/// HMAC with SHA-384, with a 48-byte tag (Effect `Mac.hmacSha384`).
+pub fn MacAlgorithm::hmac_sha384() -> MacAlgorithm {
+  HmacSha384
+}
+
+///|
+/// HMAC with SHA-512, with a 64-byte tag (Effect `Mac.hmacSha512`).
+pub fn MacAlgorithm::hmac_sha512() -> MacAlgorithm {
+  HmacSha512
+}
+
+///|
 pub impl Show for MacAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }

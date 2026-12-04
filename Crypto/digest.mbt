@@ -60,6 +60,40 @@ pub fn DigestAlgorithm::name_suffix(self : DigestAlgorithm) -> String {
 }
 
 ///|
+/// MD5 (RFC 1321), with a 16-byte output (Effect `Digest.md5`). MD5 is broken
+/// for collision resistance; use it only for interoperability with existing
+/// protocols and checksums.
+pub fn DigestAlgorithm::md5() -> DigestAlgorithm {
+  Md5
+}
+
+///|
+/// SHA-1, with a 20-byte output (Effect `Digest.sha1`). SHA-1 is broken for
+/// collision resistance; use it only for interoperability with existing
+/// protocols.
+pub fn DigestAlgorithm::sha1() -> DigestAlgorithm {
+  Sha1
+}
+
+///|
+/// SHA-256, with a 32-byte output (Effect `Digest.sha256`).
+pub fn DigestAlgorithm::sha256() -> DigestAlgorithm {
+  Sha256
+}
+
+///|
+/// SHA-384, with a 48-byte output (Effect `Digest.sha384`).
+pub fn DigestAlgorithm::sha384() -> DigestAlgorithm {
+  Sha384
+}
+
+///|
+/// SHA-512, with a 64-byte output (Effect `Digest.sha512`).
+pub fn DigestAlgorithm::sha512() -> DigestAlgorithm {
+  Sha512
+}
+
+///|
 pub impl Show for DigestAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }

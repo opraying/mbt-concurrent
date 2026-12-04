@@ -1,9 +1,13 @@
 // Crypto: Digest.digestHex, Password.decode/encode PHC strings, Mac.sign with
-// fixed keys, Aead.encrypt/decrypt with fixed nonces, Ed25519 sign/verify, and
-// X25519 deriveSharedSecret. Recorded from Effect 4.2.0; errors compare as
-// {raised: true}. Bcrypt PHC strings stay excluded (Effect Password.decode
-// rejects them). ECDSA/RSA/ML-DSA signatures and ECDH keygen use WebCrypto
-// CSPRNG and cannot be seeded — see docs/AUDIT_WAVE11.md.
+// fixed keys, Aead.encrypt/decrypt with fixed nonces, Ed25519 sign/verify,
+// X25519 deriveSharedSecret, Cipher AES-CTR/CBC with fixed IVs, HKDF/PBKDF2
+// derive, and AES-KW wrap/unwrap. Also records named-constructor metadata
+// (Digest.sha256, Mac.hmacSha256, Aead.aes256Gcm, Cipher.aes128Ctr,
+// Kdf.hkdfSha256, KeyWrap.aes256Kw, ...). Recorded from Effect 4.2.0; errors
+// compare as {raised: true}. Bcrypt PHC strings stay excluded (Effect
+// Password.decode rejects them). ECDSA/RSA/ML-DSA signatures, ECDH keygen,
+// and RSA-OAEP wrap use WebCrypto CSPRNG and cannot be seeded — see
+// docs/AUDIT_WAVE11.md and docs/AUDIT_WAVE12.md.
 
 export const suite = {
   name: "crypto",
@@ -398,6 +402,356 @@ export const suite = {
         bytes(secret)
       )
     }
+
+
+    // ---- Named-constructor metadata (Effect Digest.sha256, Mac.hmacSha256, ...)
+    for (const [name, alg] of digAlgs) {
+      add("digest.alg", name, { alg: name }, { name: alg.name, outputLength: alg.outputLength })
+    }
+    for (const [name, alg] of macAlgs) {
+      add("mac.alg", name, { alg: name }, { name: alg.name, hash: alg.hash.name })
+    }
+    for (const [name, alg] of aeadAlgs) {
+      add("aead.alg", name, { alg: name }, {
+        name: alg.name,
+        keyLength: alg.keyLength,
+        nonceLength: alg.nonceLength
+      })
+    }
+
+    // ---- Cipher AES-CTR / AES-CBC with an explicit 16-byte IV (deterministic)
+    const Cipher = await load("crypto/Cipher")
+    const cipherLayer = Cipher.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+    const cipherAlgs = [
+      ["aes128Ctr", Cipher.aes128Ctr],
+      ["aes256Ctr", Cipher.aes256Ctr],
+      ["aes128Cbc", Cipher.aes128Cbc],
+      ["aes256Cbc", Cipher.aes256Cbc]
+    ]
+    for (const [name, alg] of cipherAlgs) {
+      add("cipher.alg", name, { alg: name }, {
+        name: alg.name,
+        mode: alg.mode,
+        keyLength: alg.keyLength
+      })
+    }
+    const cipherPlaintexts = [
+      "", "a", "hi", "message", "\u0000\u0001",
+      "x".repeat(15), "x".repeat(16), "x".repeat(17), "y".repeat(40)
+    ]
+    for (const [name, alg] of cipherAlgs) {
+      const keySets = [
+        Array.from({ length: alg.keyLength }, () => 0),
+        Array.from({ length: alg.keyLength }, (_, i) => (i * 17 + 5) & 255)
+      ]
+      const ivSets = [
+        Array.from({ length: 16 }, () => 0),
+        Array.from({ length: 16 }, (_, i) => (i * 11 + 3) & 255)
+      ]
+      for (let ki = 0; ki < keySets.length; ki++) {
+        const kb = keySets[ki]
+        const key = await Effect.runPromise(Cipher.key(alg, new Uint8Array(kb)))
+        for (let vi = 0; vi < ivSets.length; vi++) {
+          const iv = ivSets[vi]
+          for (const pt of cipherPlaintexts) {
+            if (ki > 0 && vi > 0 && pt.length > 2 && pt !== "message") continue
+            const input = {
+              alg: name,
+              key: kb,
+              iv,
+              plaintext: bytes(enc.encode(pt))
+            }
+            const sealed = await Effect.runPromise(
+              Effect.gen(function* () {
+                const cipher = yield* Cipher.Cipher
+                return yield* cipher.encrypt(key, enc.encode(pt), { iv: new Uint8Array(iv) })
+              }).pipe(Effect.provide(cipherLayer))
+            )
+            add("cipher.encrypt", `${name}:k${ki}:iv${vi}:${JSON.stringify(pt)}`, input, bytes(sealed))
+            const opened = await Effect.runPromise(
+              Effect.gen(function* () {
+                const cipher = yield* Cipher.Cipher
+                return yield* cipher.decrypt(key, sealed, { iv: new Uint8Array(iv) })
+              }).pipe(Effect.provide(cipherLayer))
+            )
+            add(
+              "cipher.decrypt",
+              `${name}:k${ki}:iv${vi}:${JSON.stringify(pt)}`,
+              { alg: name, key: kb, iv, ciphertext: bytes(sealed) },
+              bytes(opened)
+            )
+          }
+        }
+      }
+      const badKey = runExit(Cipher.key(alg, new Uint8Array(alg.keyLength === 16 ? 15 : 16)))
+      add(
+        "cipher.key",
+        `${name}:bad-len`,
+        { alg: name, key: Array.from({ length: alg.keyLength === 16 ? 15 : 16 }, () => 1) },
+        badKey.raised ? { raised: true } : { ok: true }
+      )
+      const goodKey = await Effect.runPromise(Cipher.key(alg, new Uint8Array(alg.keyLength).fill(3)))
+      const badIv = await Effect.runPromise(
+        Effect.exit(
+          Effect.gen(function* () {
+            const cipher = yield* Cipher.Cipher
+            return yield* cipher.encrypt(goodKey, enc.encode("x"), { iv: new Uint8Array(15) })
+          }).pipe(Effect.provide(cipherLayer))
+        )
+      )
+      add(
+        "cipher.encrypt",
+        `${name}:bad-iv`,
+        {
+          alg: name,
+          key: Array.from({ length: alg.keyLength }, () => 3),
+          iv: Array.from({ length: 15 }, () => 0),
+          plaintext: bytes(enc.encode("x"))
+        },
+        badIv._tag === "Failure" ? { raised: true } : bytes(badIv.value)
+      )
+      if (alg.mode === "AES-CBC") {
+        const badCt = await Effect.runPromise(
+          Effect.exit(
+            Effect.gen(function* () {
+              const cipher = yield* Cipher.Cipher
+              return yield* cipher.decrypt(goodKey, new Uint8Array(15), { iv: new Uint8Array(16) })
+            }).pipe(Effect.provide(cipherLayer))
+          )
+        )
+        add(
+          "cipher.decrypt",
+          `${name}:bad-len`,
+          {
+            alg: name,
+            key: Array.from({ length: alg.keyLength }, () => 3),
+            iv: Array.from({ length: 16 }, () => 0),
+            ciphertext: Array.from({ length: 15 }, () => 1)
+          },
+          badCt._tag === "Failure" ? { raised: true } : bytes(badCt.value)
+        )
+      }
+    }
+
+    // ---- Kdf.derive: HKDF / PBKDF2 are deterministic for a fixed secret/salt/info
+    const Kdf = await load("crypto/Kdf")
+    const kdfNamed = [
+      ["hkdfSha1", Kdf.hkdfSha1],
+      ["hkdfSha256", Kdf.hkdfSha256],
+      ["hkdfSha384", Kdf.hkdfSha384],
+      ["hkdfSha512", Kdf.hkdfSha512],
+      ["pbkdf2Sha256", Kdf.pbkdf2Sha256]
+    ]
+    for (const [name, alg] of kdfNamed) {
+      const outMeta = { name: alg.name, hash: alg.hash.name }
+      if (alg.iterations !== undefined) outMeta.iterations = alg.iterations
+      add("kdf.alg", name, { alg: name }, outMeta)
+    }
+    const kdfLayer = Kdf.layerWebCrypto
+    const hkdfAlgs = [
+      ["hkdfSha1", Kdf.hkdfSha1],
+      ["hkdfSha256", Kdf.hkdfSha256],
+      ["hkdfSha384", Kdf.hkdfSha384],
+      ["hkdfSha512", Kdf.hkdfSha512]
+    ]
+    const kdfSecrets = [
+      Array.from({ length: 16 }, () => 1),
+      Array.from({ length: 32 }, (_, i) => (i * 13 + 7) & 255)
+    ]
+    const kdfSalts = [
+      [],
+      Array.from({ length: 16 }, () => 2)
+    ]
+    const kdfInfos = [undefined, Array.from(enc.encode("encryption"))]
+    for (const [name, alg] of hkdfAlgs) {
+      for (let si = 0; si < kdfSecrets.length; si++) {
+        for (let ti = 0; ti < kdfSalts.length; ti++) {
+          for (let ii = 0; ii < kdfInfos.length; ii++) {
+            const secret = kdfSecrets[si]
+            const salt = kdfSalts[ti]
+            const info = kdfInfos[ii]
+            for (const length of [...new Set([16, 32, alg.hash.outputLength])]) {
+              if (si > 0 && ti > 0 && ii > 0 && length !== 32) continue
+              const options = { salt: new Uint8Array(salt), length }
+              if (info) options.info = new Uint8Array(info)
+              const derived = await Effect.runPromise(
+                Effect.gen(function* () {
+                  const kdf = yield* Kdf.Kdf
+                  return yield* kdf.derive(alg, new Uint8Array(secret), options)
+                }).pipe(Effect.provide(kdfLayer))
+              )
+              const input = { alg: name, secret, salt, length }
+              if (info) input.info = info
+              add("kdf.derive", `${name}:s${si}:salt${ti}:info${ii}:l${length}`, input, bytes(derived))
+            }
+          }
+        }
+      }
+    }
+    // PBKDF2: use the generic constructor with a small iteration count (the
+    // named pbkdf2Sha256 is 600,000 iterations; only its metadata is recorded).
+    const pbkdf2Algs = [
+      ["pbkdf2Sha1", Kdf.pbkdf2({ hash: Digest.sha1, iterations: 10 })],
+      ["pbkdf2Sha256", Kdf.pbkdf2({ hash: Digest.sha256, iterations: 10 })],
+      ["pbkdf2Sha384", Kdf.pbkdf2({ hash: Digest.sha384, iterations: 10 })],
+      ["pbkdf2Sha512", Kdf.pbkdf2({ hash: Digest.sha512, iterations: 10 })]
+    ]
+    for (const [name, alg] of pbkdf2Algs) {
+      for (const [si, secret] of kdfSecrets.entries()) {
+        for (const [ti, salt] of kdfSalts.entries()) {
+          if (salt.length === 0) continue
+          const length = 32
+          const derived = await Effect.runPromise(
+            Effect.gen(function* () {
+              const kdf = yield* Kdf.Kdf
+              return yield* kdf.derive(alg, new Uint8Array(secret), { salt: new Uint8Array(salt), length })
+            }).pipe(Effect.provide(kdfLayer))
+          )
+          add(
+            "kdf.derive",
+            `${name}:i${alg.iterations}:s${si}:salt${ti}:l${length}`,
+            { alg: name, iterations: alg.iterations, secret, salt, length },
+            bytes(derived)
+          )
+        }
+      }
+    }
+    const kdfErrs = [
+      [
+        "hkdfSha256",
+        Kdf.hkdfSha256,
+        { salt: new Uint8Array(16), length: 0 },
+        { alg: "hkdfSha256", secret: kdfSecrets[0], salt: Array.from({ length: 16 }, () => 2), length: 0 }
+      ],
+      [
+        "hkdfMd5",
+        Kdf.hkdf(Digest.md5),
+        { salt: new Uint8Array(16), length: 16 },
+        { alg: "hkdfMd5", secret: kdfSecrets[0], salt: Array.from({ length: 16 }, () => 2), length: 16 }
+      ],
+      [
+        "pbkdf2Md5",
+        Kdf.pbkdf2({ hash: Digest.md5, iterations: 10 }),
+        { salt: new Uint8Array(16), length: 16 },
+        { alg: "pbkdf2Md5", iterations: 10, secret: kdfSecrets[0], salt: Array.from({ length: 16 }, () => 2), length: 16 }
+      ],
+      [
+        "pbkdf2Sha256",
+        Kdf.pbkdf2({ hash: Digest.sha256, iterations: 10 }),
+        { salt: new Uint8Array(16), length: 16, info: new Uint8Array([1]) },
+        { alg: "pbkdf2Sha256", iterations: 10, secret: kdfSecrets[0], salt: Array.from({ length: 16 }, () => 2), length: 16, info: [1] }
+      ],
+      [
+        "pbkdf2Sha256",
+        Kdf.pbkdf2({ hash: Digest.sha256, iterations: 0 }),
+        { salt: new Uint8Array(16), length: 16 },
+        { alg: "pbkdf2Sha256", iterations: 0, secret: kdfSecrets[0], salt: Array.from({ length: 16 }, () => 2), length: 16 }
+      ]
+    ]
+    for (let i = 0; i < kdfErrs.length; i++) {
+      const [name, alg, options, input] = kdfErrs[i]
+      const ex = await Effect.runPromise(
+        Effect.exit(
+          Effect.gen(function* () {
+            const kdf = yield* Kdf.Kdf
+            return yield* kdf.derive(alg, new Uint8Array(kdfSecrets[0]), options)
+          }).pipe(Effect.provide(kdfLayer))
+        )
+      )
+      add("kdf.derive", `${name}:err${i}`, input, ex._tag === "Failure" ? { raised: true } : bytes(ex.value))
+    }
+
+    // ---- AES-KW wrap/unwrap (RFC 3394) is deterministic; RSA-OAEP wrap is not
+    const KeyWrap = await load("crypto/KeyWrap")
+    const kwLayer = KeyWrap.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+    const kwAlgs = [
+      ["aes128Kw", KeyWrap.aes128Kw],
+      ["aes256Kw", KeyWrap.aes256Kw]
+    ]
+    for (const [name, alg] of kwAlgs) {
+      add("keywrap.alg", name, { alg: name }, { name: alg.name, keyLength: alg.keyLength })
+    }
+    const aes128KeyBytes = Array.from({ length: 16 }, () => 9)
+    const aes256KeyBytes = Array.from({ length: 32 }, () => 8)
+    const macKeyBytes = Array.from({ length: 32 }, () => 7)
+    const targets = [
+      ["aes128Gcm", await Effect.runPromise(Aead.key(Aead.aes128Gcm, new Uint8Array(aes128KeyBytes))), aes128KeyBytes, Aead.aes128Gcm],
+      ["aes256Gcm", await Effect.runPromise(Aead.key(Aead.aes256Gcm, new Uint8Array(aes256KeyBytes))), aes256KeyBytes, Aead.aes256Gcm],
+      ["hmacSha256", await Effect.runPromise(Mac.key(Mac.hmacSha256, new Uint8Array(macKeyBytes))), macKeyBytes, Mac.hmacSha256]
+    ]
+    for (const [name, alg] of kwAlgs) {
+      const kekBytes = Array.from({ length: alg.keyLength }, (_, i) => (i * 19 + 1) & 255)
+      const kek = await Effect.runPromise(KeyWrap.key(alg, new Uint8Array(kekBytes)))
+      const badKek = runExit(KeyWrap.key(alg, new Uint8Array(alg.keyLength === 16 ? 15 : 16)))
+      add(
+        "keywrap.key",
+        `${name}:bad-len`,
+        { alg: name, key: Array.from({ length: alg.keyLength === 16 ? 15 : 16 }, () => 1) },
+        badKek.raised ? { raised: true } : { ok: true }
+      )
+      for (const [tName, tKey, tBytes, tAlg] of targets) {
+        const wrapped = await Effect.runPromise(
+          Effect.gen(function* () {
+            const kw = yield* KeyWrap.KeyWrap
+            return yield* kw.wrap(kek, tKey)
+          }).pipe(Effect.provide(kwLayer))
+        )
+        add(
+          "keywrap.wrap",
+          `${name}:${tName}`,
+          { alg: name, kek: kekBytes, targetAlg: tName, targetKey: tBytes },
+          bytes(wrapped)
+        )
+        const unwrapped = await Effect.runPromise(
+          Effect.gen(function* () {
+            const kw = yield* KeyWrap.KeyWrap
+            return yield* kw.unwrap(kek, tAlg, wrapped)
+          }).pipe(Effect.provide(kwLayer))
+        )
+        const unwrappedBytes = tName.startsWith("hmac")
+          ? await Effect.runPromise(Mac.toBytes(unwrapped))
+          : await Effect.runPromise(Aead.toBytes(unwrapped))
+        add(
+          "keywrap.unwrap",
+          `${name}:${tName}`,
+          { alg: name, kek: kekBytes, targetAlg: tName, wrapped: bytes(wrapped) },
+          { algorithm: tName, key: bytes(unwrappedBytes) }
+        )
+        const tampered = new Uint8Array(wrapped)
+        tampered[tampered.length - 1] ^= 0xff
+        const decBad = await Effect.runPromise(
+          Effect.exit(
+            Effect.gen(function* () {
+              const kw = yield* KeyWrap.KeyWrap
+              return yield* kw.unwrap(kek, tAlg, tampered)
+            }).pipe(Effect.provide(kwLayer))
+          )
+        )
+        add(
+          "keywrap.unwrap",
+          `${name}:${tName}:tampered`,
+          { alg: name, kek: kekBytes, targetAlg: tName, wrapped: bytes(tampered) },
+          decBad._tag === "Failure" ? { raised: true } : { algorithm: tName, key: [] }
+        )
+      }
+      // AES-KW rejects a key that is not a multiple of 8 bytes or shorter than 16
+      const shortMac = await Effect.runPromise(Mac.key(Mac.hmacSha256, new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])))
+      const shortWrap = await Effect.runPromise(
+        Effect.exit(
+          Effect.gen(function* () {
+            const kw = yield* KeyWrap.KeyWrap
+            return yield* kw.wrap(kek, shortMac)
+          }).pipe(Effect.provide(kwLayer))
+        )
+      )
+      add(
+        "keywrap.wrap",
+        `${name}:short-mac`,
+        { alg: name, kek: kekBytes, targetAlg: "hmacSha256", targetKey: [1, 2, 3, 4, 5, 6, 7, 8] },
+        shortWrap._tag === "Failure" ? { raised: true } : bytes(shortWrap.value)
+      )
+    }
+
 
     return out
   }

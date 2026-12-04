@@ -48,6 +48,32 @@ pub fn AeadAlgorithm::tag_length(_self : AeadAlgorithm) -> Int32 {
 }
 
 ///|
+/// AES-128-GCM, with a 16-byte key and a 12-byte nonce (Effect `Aead.aes128Gcm`).
+pub fn AeadAlgorithm::aes128_gcm() -> AeadAlgorithm {
+  Aes128Gcm
+}
+
+///|
+/// AES-256-GCM, with a 32-byte key and a 12-byte nonce (Effect `Aead.aes256Gcm`).
+pub fn AeadAlgorithm::aes256_gcm() -> AeadAlgorithm {
+  Aes256Gcm
+}
+
+///|
+/// ChaCha20-Poly1305 (RFC 8439), with a 32-byte key and a 12-byte nonce
+/// (Effect `Aead.chacha20Poly1305`).
+pub fn AeadAlgorithm::chacha20_poly1305() -> AeadAlgorithm {
+  ChaCha20Poly1305
+}
+
+///|
+/// XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha-03), with a 32-byte key and a
+/// 24-byte nonce (Effect `Aead.xchacha20Poly1305`).
+pub fn AeadAlgorithm::xchacha20_poly1305() -> AeadAlgorithm {
+  XChaCha20Poly1305
+}
+
+///|
 pub impl Show for AeadAlgorithm with fn output(self, logger) {
   logger.write_string(self.name())
 }
