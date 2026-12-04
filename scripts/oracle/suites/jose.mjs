@@ -1,5 +1,6 @@
-// Jose: JWK parse/stringify/thumbprint, JWS HMAC sign, JWT HMAC sign.
-// Recorded from Effect 4.2.0; errors compare as {raised: true}.
+// Jose: JWK parse/stringify/thumbprint, JWS HMAC sign, JWT HMAC sign, and
+// JWE dir/A256GCM encrypt/decrypt with a seeded SecureRandom (fixed IV
+// stream). Recorded from Effect 4.2.0; errors compare as {raised: true}.
 
 export const suite = {
   name: "jose",
@@ -152,6 +153,99 @@ export const suite = {
           `${alg}:${JSON.stringify(claims)}`,
           { alg, key: Array.from(keyBytes), kid: `jwt-${alg}`, claims },
           token
+        )
+      }
+    }
+
+
+    // ---- JWE dir/A256GCM with seeded SecureRandom (deterministic IV)
+    // Effect 4.2.0's jose/Jwe only exposes dir + A256GCM. encrypt draws a
+    // 12-byte IV from SecureRandom; SecureRandom.make pins that stream.
+    // Other key-management algs (AES-KW, PBES2, ECDH-ES, RSA-OAEP) exist in
+    // our MoonBit port but have no Effect 4.2.0 oracle surface here.
+    const Jwe = await load("jose/Jwe")
+    const Aead = await load("crypto/Aead")
+    const makeSeeded = (start = 0) => {
+      let seq = start
+      return SecureRandom.make((size) => {
+        const u8 = new Uint8Array(size)
+        for (let i = 0; i < size; i++) u8[i] = (seq + i) & 255
+        seq += size
+        return u8
+      })
+    }
+    const jweLayer = (seeded) =>
+      Aead.layerWebCrypto.pipe(Layer.provideMerge(Layer.succeed(SecureRandom.SecureRandom, seeded)))
+    const jweRun = async (eff, layer) => {
+      try {
+        return { ok: true, value: await Effect.runPromise(eff.pipe(Effect.provide(layer))) }
+      } catch {
+        return { raised: true }
+      }
+    }
+    const jwePlaintexts = ["", "hi", "private message", '{"a":1}', "x".repeat(50), "😀"]
+    const jweKeys = [
+      Array.from({ length: 32 }, () => 7),
+      Array.from({ length: 32 }, () => 0),
+      Array.from({ length: 32 }, (_, i) => (i * 3 + 1) & 255)
+    ]
+    for (let ki = 0; ki < jweKeys.length; ki++) {
+      const keyBytes = new Uint8Array(jweKeys[ki])
+      const kid = `jwe-${ki}`
+      // import once under a throwaway layer (dir import does not draw random)
+      const key = await Effect.runPromise(
+        Jwk.importSecret(
+          Redacted.make({ kty: "oct", k: b64url(keyBytes), kid, alg: "dir" }),
+          "dir"
+        ).pipe(Effect.provide(jweLayer(makeSeeded(0))))
+      )
+      for (const p of jwePlaintexts) {
+        for (const seedStart of [0, 16, 200]) {
+          const layer = jweLayer(makeSeeded(seedStart))
+          const token = Redacted.value(
+            await Effect.runPromise(
+              Jwe.encrypt(enc.encode(p), key, { kid, typ: "JWE" }).pipe(Effect.provide(layer))
+            )
+          )
+          add(
+            "jwe.encrypt",
+            `dir:k${ki}:s${seedStart}:${JSON.stringify(p)}`,
+            { alg: "dir", enc: "A256GCM", key: Array.from(keyBytes), kid, plaintext: p, seedStart },
+            token
+          )
+          const decLayer = jweLayer(makeSeeded(0))
+          const dec = await jweRun(Jwe.decrypt(token, key), decLayer)
+          add(
+            "jwe.decrypt",
+            `dir:k${ki}:s${seedStart}:${JSON.stringify(p)}`,
+            { token, key: Array.from(keyBytes), kid },
+            dec.raised
+              ? { raised: true }
+              : {
+                  plaintext: new TextDecoder().decode(dec.value.plaintext),
+                  alg: dec.value.protectedHeader.alg,
+                  enc: dec.value.protectedHeader.enc,
+                  kid: dec.value.protectedHeader.kid ?? null,
+                  typ: dec.value.protectedHeader.typ ?? null
+                }
+          )
+        }
+      }
+      const good = Redacted.value(
+        await Effect.runPromise(Jwe.encrypt(enc.encode("ok"), key).pipe(Effect.provide(jweLayer(makeSeeded(1)))))
+      )
+      const parts = good.split(".")
+      const flipped = parts.slice()
+      flipped[4] = flipped[4].slice(0, -1) + (flipped[4].slice(-1) === "A" ? "B" : "A")
+      const badTokens = [good.slice(0, 10), good + "x", "a.b.c.d.e", "", "...", flipped.join(".")]
+      for (let bi = 0; bi < badTokens.length; bi++) {
+        const tok = badTokens[bi]
+        const v = await jweRun(Jwe.decrypt(tok, key), jweLayer(makeSeeded(0)))
+        add(
+          "jwe.decrypt",
+          `dir:k${ki}:bad:${bi}`,
+          { token: tok, key: Array.from(keyBytes), kid },
+          v.raised ? { raised: true } : { ok: true }
         )
       }
     }

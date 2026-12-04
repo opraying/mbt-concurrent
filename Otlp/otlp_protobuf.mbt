@@ -204,6 +204,14 @@ fn pb_json_i32(v : @json.Json) -> Int32 {
 }
 
 ///|
+/// Unsigned 32-bit JSON numbers (OTLP fixed32 / uint32 flags). Values above
+/// Int32::max must not saturate through `to_int()` — Effect writes the full
+/// uint32 bit pattern (e.g. span flags 0xffffffff).
+fn pb_json_u32(v : @json.Json) -> UInt32 {
+  (pb_json_u64(v) & 0xFFFFFFFFUL).to_uint()
+}
+
+///|
 fn pb_json_double(v : @json.Json) -> Double {
   match v {
     Number(n, ..) => n
@@ -399,7 +407,7 @@ fn pb_write_link(w : PbWriter, j : @json.Json) -> Unit {
   }
   if obj.get("flags") is Some(v) && !(v is Null) {
     w.write_tag(6, 5)
-    w.write_fixed32(pb_json_i32(v).reinterpret_as_uint())
+    w.write_fixed32(pb_json_u32(v))
   }
 }
 
@@ -483,7 +491,7 @@ fn pb_write_span(w : PbWriter, j : @json.Json) -> Unit {
   }
   if obj.get("flags") is Some(v) && !(v is Null) {
     w.write_tag(16, 5)
-    w.write_fixed32(pb_json_i32(v).reinterpret_as_uint())
+    w.write_fixed32(pb_json_u32(v))
   }
 }
 
@@ -550,7 +558,7 @@ fn pb_write_number_data_point(w : PbWriter, j : @json.Json) -> Unit {
   pb_write_attributes(w, 7, obj.get("attributes"))
   if obj.get("flags") is Some(v) && !(v is Null) {
     w.write_tag(8, 0)
-    w.write_varint_u32(pb_json_i32(v))
+    w.write_varint_u32(pb_json_u32(v).reinterpret_as_int())
   }
 }
 
@@ -594,7 +602,7 @@ fn pb_write_histogram_data_point(w : PbWriter, j : @json.Json) -> Unit {
   pb_write_attributes(w, 9, obj.get("attributes"))
   if obj.get("flags") is Some(v) && !(v is Null) {
     w.write_tag(10, 0)
-    w.write_varint_u32(pb_json_i32(v))
+    w.write_varint_u32(pb_json_u32(v).reinterpret_as_int())
   }
   if obj.get("min") is Some(v) && !(v is Null) {
     w.write_tag(11, 1)
@@ -658,7 +666,7 @@ fn pb_write_summary_data_point(w : PbWriter, j : @json.Json) -> Unit {
   pb_write_attributes(w, 7, obj.get("attributes"))
   if obj.get("flags") is Some(v) && !(v is Null) {
     w.write_tag(8, 0)
-    w.write_varint_u32(pb_json_i32(v))
+    w.write_varint_u32(pb_json_u32(v).reinterpret_as_int())
   }
 }
 
@@ -801,7 +809,7 @@ fn pb_write_log_record(w : PbWriter, j : @json.Json) -> Unit {
   }
   if obj.get("flags") is Some(v) && !(v is Null) {
     w.write_tag(8, 5)
-    w.write_fixed32(pb_json_i32(v).reinterpret_as_uint())
+    w.write_fixed32(pb_json_u32(v))
   }
   if obj.get("traceId") is Some(String(tid)) && !tid.is_empty() {
     w.write_bytes_field(9, pb_hex_bytes(tid))
