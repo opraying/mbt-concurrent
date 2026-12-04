@@ -18,11 +18,8 @@
     "persistence/PersistedQueue": {
       "targets": [
         "Persistence.PersistedQueue",
-        "Sql.PersistedQueueSql"
-      ],
-      "na": [
-        "makeStoreRedis",
-        "layerStoreRedis"
+        "Sql.PersistedQueueSql",
+        "Redis.PersistedQueueRedis"
       ]
     },
     "persistence/Persistable": {
@@ -36,13 +33,12 @@
     "persistence/Persistence": {
       "targets": [
         "Persistence.ResultPersistence",
-        "Persistence.ResultPersistenceStore"
+        "Persistence.ResultPersistenceStore",
+        "Redis.ResultPersistenceRedis"
       ],
       "na": [
         "layerBackingSqlMultiTable",
         "layerBackingSql",
-        "layerBackingRedis",
-        "layerRedis",
         "layerSqlMultiTable",
         "layerSql"
       ]
@@ -52,22 +48,15 @@
         "Resilience.RateLimiter",
         "Resilience.KeyedRateLimiter",
         "Resilience.PersistedRateLimiter",
-        "Resilience.RateLimiterMemoryStore"
-      ],
-      "na": [
-        "makeStoreRedis",
-        "layerStoreRedis",
-        "layerStoreRedisConfig"
+        "Resilience.RateLimiterMemoryStore",
+        "Redis.RateLimiterRedis"
       ]
     },
     "persistence/CircuitBreaker": {
       "targets": [
         "Resilience.CircuitBreaker",
-        "Resilience.PersistedCircuitBreaker"
-      ],
-      "na": [
-        "layerStoreRedis",
-        "layerStoreRedisConfig"
+        "Resilience.PersistedCircuitBreaker",
+        "Redis.CircuitBreakerRedis"
       ]
     },
     "Request": {
@@ -85,6 +74,13 @@
       "targets": [
         "Resilience.ExecutionPlan",
         "Resilience.PlanStep"
+      ]
+    },
+    "persistence/Redis": {
+      "targets": [
+        "Redis.Redis",
+        "Redis.RedisScript",
+        "Redis.*"
       ]
     }
   },

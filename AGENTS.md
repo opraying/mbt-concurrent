@@ -1,6 +1,6 @@
 # concurrent (`mbt-concurrent`)
 
-Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): zero-FFI pure-sync foundation (`Concurrent`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`) plus 23 isolated `moonbitlang/core/async` packages.
+Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): zero-FFI pure-sync foundation (`Concurrent`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`) plus 25 isolated `moonbitlang/core/async` packages.
 
 ## Layout
 
@@ -10,7 +10,7 @@ Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurre
 | `Async/`, `Schedule/`, `Layer/`, `State/`, `Persistence/`, `Resilience/`, `Stream/` | Structured concurrency (`Task`, `Fiber`, `Scheduler`, `Layer`, `Channel`, `Stream`, `Sink`, `CircuitBreaker`, `RateLimiter`) |
 | `Observe/`, `Otlp/`, `Testing/`, `Encoding/` | Observability (`Logger`, `Tracer`, `MetricRegistry`, OTLP/Prometheus), shrinking property tests, wire/text encodings |
 | `Platform/`, `Net/`, `Http/`, `Cli/`, `HttpApi/`, `Rpc/` | Tri-target platform services, TCP/TLS/WebSocket/DNS, HTTP client/server, CLI, typed HttpApi & RPC |
-| `Sql/`, `SqlPg/`, `SqlSqlite/` | Effect-style SQL abstraction, PostgreSQL driver, and SQLite host-engine driver (FFI isolated in `SqlSqlite` only) |
+| `Sql/`, `SqlPg/`, `SqlSqlite/`, `Redis/` | Effect-style SQL abstraction, PostgreSQL driver, SQLite host-engine driver (FFI isolated in `SqlSqlite` only), and a pure-MoonBit Redis RESP client with Persistence stores |
 | `examples/`, `tests/` | `examples/{hello,workbench}`, `tests/production_stress` |
 | `scripts/` | `concurrent-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `check-mbt-idioms.mjs`, `api-matrix.mjs`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh` |
 | `BUILD.md`, `README.md` | Build cookbook and human introduction |

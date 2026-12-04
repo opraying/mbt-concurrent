@@ -1,0 +1,237 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Redis"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Net",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/Resilience",
+  "opraying/concurrent/State",
+}
+
+// Values
+pub fn decode_value(Bytes) -> RedisValue raise RedisError
+
+pub async fn default_redis_transport(RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise
+
+pub fn encode_command(ArrayView[String]) -> Bytes
+
+pub fn encode_command_bytes(ArrayView[Bytes]) -> Bytes
+
+pub fn escape_key_segment(String) -> String
+
+pub fn escape_redis_glob(String) -> String
+
+pub fn lua_cas() -> String
+
+pub fn lua_sha1(String) -> String
+
+pub fn redis_script(String, number_of_keys~ : Int32) -> RedisScript
+
+pub fn redis_script_with(String, (Array[String], Array[String]) -> Int32) -> RedisScript
+
+pub fn store_namespace(String) -> String
+
+// Errors
+#derive(Eq)
+pub(all) suberror RedisError {
+  Protocol(String)
+  Connection(String)
+  Command(String)
+  Timeout(String)
+  Config(String)
+}
+pub fn RedisError::is_noscript(Self) -> Bool
+pub fn RedisError::message(Self) -> String
+pub fn RedisError::output(Self, &Logger) -> Unit
+pub fn RedisError::to_string(Self) -> String
+pub impl Show for RedisError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct CircuitBreakerAdmission {
+  generation : String
+  probe : Bool
+  consecutive_openings : Int32
+  moved_to_half_open : Bool
+}
+
+pub(all) struct CircuitBreakerRedis {
+}
+pub fn CircuitBreakerRedis::layer_store_redis(prefix? : String, probe_lease? : @Concurrent.Duration, idle_time_to_live? : @Concurrent.Duration, tag? : @Layer.ServiceTag[CircuitBreakerRedisStore]) -> @Layer.Layer[RedisError]
+pub fn CircuitBreakerRedis::layer_store_redis_config(@Config.Config[String], config_provider? : @Config.ConfigProvider, probe_lease? : @Concurrent.Duration, idle_time_to_live? : @Concurrent.Duration, tag? : @Layer.ServiceTag[CircuitBreakerRedisStore]) -> @Layer.Layer[RedisError]
+pub fn CircuitBreakerRedis::make_store_redis(Redis, prefix? : String, probe_lease? : @Concurrent.Duration, idle_time_to_live? : @Concurrent.Duration) -> CircuitBreakerRedisStore
+
+pub struct CircuitBreakerRedisStore {
+  // private fields
+}
+pub async fn CircuitBreakerRedisStore::admit(Self, String) -> @Concurrent.Outcome[CircuitBreakerAdmission, RedisError] noraise
+pub async fn CircuitBreakerRedisStore::record(Self, key~ : String, generation~ : String, outcome~ : @Resilience.BreakerOutcome, trip_policy~ : @Resilience.BreakerTripPolicy, open_for~ : @Concurrent.Duration) -> @Concurrent.Outcome[CircuitBreakerStoreTransition, RedisError] noraise
+pub async fn CircuitBreakerRedisStore::renew(Self, key~ : String, generation~ : String) -> @Concurrent.Outcome[Bool, RedisError] noraise
+pub async fn CircuitBreakerRedisStore::state(Self, String) -> @Concurrent.Outcome[CircuitBreakerStoreState, RedisError] noraise
+pub fn CircuitBreakerRedisStore::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CircuitBreakerStoreState {
+  Closed
+  Open(retry_after_ms~ : Int64, consecutive_openings~ : Int32)
+  HalfOpen(probing~ : Bool, consecutive_openings~ : Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CircuitBreakerStoreTransition {
+  None
+  ClosedToOpen(consecutive_openings~ : Int32)
+  HalfOpenToOpen(consecutive_openings~ : Int32)
+  HalfOpenToClosed
+}
+
+pub struct Connection {
+  // private fields
+}
+pub async fn Connection::eval(Self, RedisScript, keys? : Array[String], args? : Array[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub async fn Connection::send(Self, String, args? : Array[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+
+pub(all) struct PersistedQueueRedis {
+}
+pub fn PersistedQueueRedis::layer_store_redis(prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[RedisError]
+pub fn PersistedQueueRedis::make_factory_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope) -> @Persistence.PersistedQueueFactory
+pub fn PersistedQueueRedis::make_store_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope) -> @Persistence.PersistedQueueStore
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PoolOptions {
+  max_connections : Int32
+  min_connections : Int32
+  idle_timeout_ms : Int64
+  acquire_timeout_ms : Int32?
+}
+pub fn PoolOptions::default() -> Self
+
+pub(all) struct RateLimiterRedis {
+}
+pub fn RateLimiterRedis::layer_store_redis(prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[RateLimiterRedisStore]) -> @Layer.Layer[RedisError]
+pub fn RateLimiterRedis::layer_store_redis_config(@Config.Config[String], config_provider? : @Config.ConfigProvider, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[RateLimiterRedisStore]) -> @Layer.Layer[RedisError]
+pub fn RateLimiterRedis::make_store_redis(Redis, prefix? : String, clock? : @Concurrent.Clock?) -> RateLimiterRedisStore
+
+pub struct RateLimiterRedisStore {
+  // private fields
+}
+pub async fn RateLimiterRedisStore::adaptive_consume(Self, key~ : String, tokens~ : Double, fallback_window~ : @Concurrent.Duration) -> @Concurrent.Outcome[@Resilience.RateLimitAdaptiveResult, RedisError] noraise
+pub async fn RateLimiterRedisStore::adaptive_feedback(Self, key~ : String, epoch~ : Int32, tokens~ : Double, status~ : Int32, retry_after? : @Concurrent.Duration) -> @Concurrent.Outcome[Unit, RedisError] noraise
+pub async fn RateLimiterRedisStore::fixed_window(Self, key~ : String, tokens~ : Double, refill_rate~ : @Concurrent.Duration, limit? : Double) -> @Concurrent.Outcome[(Double, Int64), RedisError] noraise
+pub fn RateLimiterRedisStore::tag() -> @Layer.ServiceTag[Self]
+pub async fn RateLimiterRedisStore::token_bucket(Self, key~ : String, tokens~ : Double, limit~ : Double, refill_rate~ : @Concurrent.Duration, allow_overflow~ : Bool) -> @Concurrent.Outcome[(Double, Double), RedisError] noraise
+
+pub struct Redis {
+  // private fields
+}
+pub async fn Redis::close(Self) -> Unit noraise
+pub fn Redis::config(Self) -> RedisConfig
+pub async fn Redis::eval(Self, RedisScript, keys? : Array[String], args? : Array[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub fn Redis::from_url(String, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> Self raise RedisError
+pub fn Redis::key_value_store(Self, prefix? : String) -> @Persistence.KeyValueStore
+pub fn Redis::layer(RedisConfig, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> @Layer.Layer[RedisError]
+pub fn Redis::layer_config(@Config.Config[RedisConfig], config_provider? : @Config.ConfigProvider, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> @Layer.Layer[RedisError]
+pub fn[E] Redis::layer_value(Self) -> @Layer.Layer[E]
+pub fn Redis::make(RedisConfig, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> Self
+pub async fn Redis::reserve(Self, @Async.AsyncScope) -> @Concurrent.Outcome[Connection, RedisError] noraise
+pub async fn Redis::scoped(@Async.AsyncScope, RedisConfig, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> @Concurrent.Outcome[Self, RedisError] noraise
+pub fn Redis::script(String, number_of_keys~ : Int32) -> RedisScript
+pub fn Redis::script_with(String, (Array[String], Array[String]) -> Int32) -> RedisScript
+pub async fn Redis::send(Self, String, args? : Array[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub async fn Redis::send_bytes(Self, ArrayView[Bytes]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub fn Redis::stats(Self) -> @State.PoolStats
+pub async fn Redis::subscribe(Self, String, @Async.AsyncScope) -> @Concurrent.Outcome[RedisSubscription, RedisError] noraise
+pub fn Redis::tag() -> @Layer.ServiceTag[Self]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RedisConfig {
+  host : String
+  port : Int32
+  username : String?
+  password : String?
+  database : Int32
+  tls : Bool
+  tls_trust : @Net.TlsTrust
+  connect_timeout_ms : Int32
+  max_connections : Int32
+  min_connections : Int32
+  idle_timeout_ms : Int64
+  acquire_timeout_ms : Int32?
+  pool : PoolOptions
+}
+pub fn RedisConfig::config(base? : Self, url? : @Config.Config[String], host? : @Config.Config[String], port? : @Config.Config[Int32], username? : @Config.Config[String], password? : @Config.Config[String], database? : @Config.Config[Int32]) -> @Config.Config[Self]
+pub fn RedisConfig::from_url(String, base? : Self) -> Self raise RedisError
+pub fn RedisConfig::make(host? : String, port? : Int32, username? : String, password? : String, database? : Int32, tls? : Bool, tls_trust? : @Net.TlsTrust, connect_timeout_ms? : Int32, max_connections? : Int32, min_connections? : Int32, idle_timeout_ms? : Int64, acquire_timeout_ms? : Int32, pool? : PoolOptions) -> Self
+
+pub struct RedisConn {
+  // private fields
+}
+pub fn RedisConn::close(Self) -> Unit
+pub async fn RedisConn::connect(RedisConfig, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> @Concurrent.Outcome[Self, RedisError] noraise
+pub fn RedisConn::created_at(Self) -> Int64
+pub fn RedisConn::is_open(Self) -> Bool
+pub async fn RedisConn::send(Self, ArrayView[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub async fn RedisConn::send_bytes(Self, ArrayView[Bytes]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub impl Eq for RedisConn
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RedisMessage {
+  channel : String
+  message : String
+}
+
+pub struct RedisScript {
+  lua : String
+  keys : RedisScriptKeys
+}
+
+pub(all) enum RedisScriptKeys {
+  Fixed(Int32)
+  Dynamic((Array[String], Array[String]) -> Int32)
+}
+
+pub struct RedisSubscription {
+  channel : String
+  // private fields
+}
+pub async fn RedisSubscription::take(Self) -> @Concurrent.Outcome[RedisMessage, RedisError] noraise
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RedisValue {
+  Null
+  Simple(String)
+  Error(String)
+  Integer(Int64)
+  Bulk(Bytes)
+  Array(Array[RedisValue])
+}
+pub fn RedisValue::as_array(Self) -> Array[Self]?
+pub fn RedisValue::as_integer(Self) -> Int64?
+pub fn RedisValue::as_string(Self) -> String?
+pub fn RedisValue::is_null(Self) -> Bool
+pub fn RedisValue::output(Self, &Logger) -> Unit
+pub fn RedisValue::to_string(Self) -> String
+pub impl Show for RedisValue
+
+pub struct RespReader {
+  // private fields
+}
+pub fn RespReader::feed(Self, Bytes) -> Unit
+pub fn RespReader::new(max_size? : Int32) -> Self
+pub fn RespReader::next(Self) -> RedisValue? raise RedisError
+
+pub(all) struct ResultPersistenceRedis {
+}
+pub fn ResultPersistenceRedis::from_redis(Redis, prefix? : String, clock? : @Concurrent.Clock?) -> @Persistence.ResultPersistence
+pub fn ResultPersistenceRedis::layer_backing_redis(prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[RedisError]
+pub fn ResultPersistenceRedis::layer_redis(prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[RedisError]
+
+// Type aliases
+pub type RedisTransport = async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise
+
+// Traits

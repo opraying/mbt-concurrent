@@ -1,8 +1,8 @@
-# `opraying/concurrent` — Effect v4 Full Core, Protocol & Platform Parity Matrix (30 Packages)
+# `opraying/concurrent` — Effect v4 Full Core, Protocol & Platform Parity Matrix (32 Packages)
 
-Pure-MoonBit (**`native + wasm + js`**, `preferred_target = "native"`, zero FFI, zero `%identity`, one external dependency: `moonbitlang/x`) Effect-v4-aligned direct-style concurrency, data, config, STM, schema, scheduling, deterministic/property testing, state, persistence, streaming/channel/codecs, encodings, resilience, platform IO, networking, HTTP, CLI, OTLP observability, declarative HttpApi/OpenAPI, RPC/OpenRPC, and dependency-injection SDK (`0.6.0`).
+Pure-MoonBit (**`native + wasm + js`**, `preferred_target = "native"`, zero FFI except the documented `SqlSqlite` host-engine driver, zero `%identity`, one external dependency: `moonbitlang/x`) Effect-v4-aligned direct-style concurrency, data, config, STM, schema, scheduling, deterministic/property testing, state, persistence, streaming/channel/codecs, encodings, resilience, platform IO, networking, HTTP, CLI, OTLP observability, declarative HttpApi/OpenAPI, RPC/OpenRPC, and dependency-injection SDK (`0.6.0`).
 
-> **Methodology**: Exact public function and type counts are extracted directly from each package's `pkg.generated.mbti` (`moon info --target native`, matching `^pub (?:async )?fn\b`). Automated function-by-function comparison against Effect 4.2.0 lives in [`API_MATRIX.md`](./API_MATRIX.md) (`node scripts/api-matrix.mjs`): **282 mapped modules | 3,394 same + 165 alias = 3,559 matched | 0 elsewhere | 409 n/a | 0 missing | 0 modules without counterpart | 68 skipped modules | 8 excluded directories (277 modules)** (`EventLog` and `Workflow` were removed in `0.5.0`). The scope and the excluded directories are listed below.
+> **Methodology**: Exact public function and type counts are extracted directly from each package's `pkg.generated.mbti` (`moon info --target native`, matching `^pub (?:async )?fn\b`). Automated function-by-function comparison against Effect 4.2.0 lives in [`API_MATRIX.md`](./API_MATRIX.md) (`node scripts/api-matrix.mjs`): **283 mapped modules | 3,445 same + 166 alias = 3,611 matched | 0 elsewhere | 359 n/a | 0 missing | 0 modules without counterpart | 67 skipped modules | 8 excluded directories (277 modules)** (`EventLog` and `Workflow` were removed in `0.5.0`). The scope and the excluded directories are listed below.
 
 ## Scope
 
@@ -19,7 +19,7 @@ Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one 
 | `chat/` | LLM chat layer: out of scope, see `opraying/agent` |
 | `internal/` | Private implementation modules, not exported by `effect` |
 
-## Summary Table (30 Packages, 7,240 `pub fn`s, ~1,000 Public Types)
+## Summary Table (32 Packages, 7,335 `pub fn`s, ~1,026 Public Types)
 
 | Package | Target | `core/async`? | `pub fn` (`.mbti`) | Pub Types | Effect v4 Reference Modules | Parity Scope |
 | --- | --- | --- | ---: | ---: | --- | --- |
@@ -53,7 +53,9 @@ Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one 
 | `GraphQL` | `native+wasm+js` | Yes | **188** | 60 | `graphql/*` (`GraphQL`, `GraphQLClient`, `GraphQLClientError`, `GraphQLGroup`, `GraphQLMiddleware`, `GraphQLProtocol`, `GraphQLResolver`) | Typed client with HTTP, SSE, graphql-transport-ws and in-process transports, plus a spec server (parser, printer, 27 validation rules, execution, introspection, query limits, GraphQL-over-HTTP and graphql-transport-ws endpoints); 2,590 graphql-js and Effect oracle cases |
 | `Sql` | `native+wasm+js` | Yes | **159** | 40 | `sql/*` (`Statement`, `SqlClient`, `SqlConnection`, `SqlError`, `SqlResolver`, `SqlSchema`, `SqlModel`, `SqlStream`, `Migrator`) | Parameter-bound statement builder with pg/sqlite/mysql compilers, transactions with nested savepoints, batched resolvers, Schema-decoded queries, CRUD repositories over `@Schema.Model` variants, file-system migrator; 140 Effect compiler oracle cases |
 | `SqlPg` | `native+wasm+js` | Yes | **63** | 20 | `@effect/sql-pg` | Pure-MoonBit PostgreSQL protocol v3 driver: SCRAM-SHA-256(-PLUS), TLS, prepared-statement cache, binary decoding, streaming, LISTEN/NOTIFY, COPY FROM STDIN / TO STDOUT as Streams, pipelined batches, raw text values, `layer` / `layer_config` providing `PgClient` and `SqlClient`, CancelRequest on interrupt, pool and limits; live tests against postgres:17 (gated by `MBT_PG_URL`) |
-| **Total** | **`native+wasm+js`** | **7 sync / 23 async** | **7,240** | **~1,000** | **279 Mapped Effect v4 Modules (`API_MATRIX.md`: 3,532 matched, 0 missing, 0 elsewhere, 0 unmapped)** | **Zero FFI, zero `%identity`, only `moonbitlang/x` as external dep, 0 warnings, 0 idiom violations, full Effect v4 parity** |
+| `SqlSqlite` | `native+wasm+js` | Yes | **18** | 4 | `@effect/sql-sqlite-node` (host engine) | Effect-style `SqliteClient` over a host SQLite engine: vendored official 3.49.1 amalgamation on native, moonrun `moonbitlang/sqlite` imports on wasm, and Node.js 22.5+ `node:sqlite` on js. FFI is isolated to this package. `SqlClient::make_sqlite_acquirers` lives in `Sql`. Live in-memory tests on all three targets; file-backed tests on native and js |
+| `Redis` | `native+wasm+js` | Yes | **77** | 22 | `persistence/Redis` plus Redis-backed stores in `persistence/Persistence`, `RateLimiter`, `CircuitBreaker`, and `PersistedQueue` | Pure-MoonBit RESP2 client over `@Net` (command and reserve pools, AUTH/SELECT, `eval`/`SCRIPT LOAD`/`EVALSHA`, `subscribe`, TLS via `connect_tls` for `rediss://`). Persistence stores (`layer_backing_redis` / `layer_redis`, rate limiter, circuit breaker, persisted queue) live in `Redis`. ResultPersistence TTL uses MoonBit's `[value, expires]` envelope, not Redis `PX`. Live tests are native-only and gated on `MBT_REDIS_URL` |
+| **Total** | **`native+wasm+js`** | **7 sync / 25 async** | **7,335** | **~1,026** | **283 Mapped Effect v4 Modules (`API_MATRIX.md`: 3,611 matched, 0 missing, 0 elsewhere, 0 unmapped)** | **Zero FFI except `SqlSqlite`, zero `%identity`, only `moonbitlang/x` as external dep, 0 warnings, 0 idiom violations, full Effect v4 parity** |
 
 ## Intentional Direct-Style Design vs TypeScript Effect v4
 
