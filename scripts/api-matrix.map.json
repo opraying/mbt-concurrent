@@ -38,7 +38,7 @@
     "workers": "JS Web Worker runtime (Worker, SharedMemory, Transferable): out of scope",
     "reactivity": "Atom/AsyncResult reactive state: covered by opraying/reactive (mbt-reactive)",
     "ui": "UI components, router, renderer and HTML host: covered by opraying/ui (mbt-effect-ui)",
-    "chat": "LLM chat layer: out of scope, see opraying/agent (like ai/*)"
+    "chat": "LLM chat layer: out of scope, see opraying/agent"
   },
   "nameRewrites": [
     [

@@ -30771,112 +30771,477 @@
  {
   "module": "ai/AgUi",
   "effectExports": 3,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "toPrompt",
+    "status": "same",
+    "ours": "@Ai.to_prompt",
+    "sig": "fn to_prompt(RunAgentInput, trust_client_instructions? : Bool) -> Prompt"
+   },
+   {
+    "effect": "fromStreamParts",
+    "status": "same",
+    "ours": "@Ai.from_stream_parts",
+    "sig": "fn[E] from_stream_parts(@Stream.Stream[ResponsePart, E], id_generator? : IdGenerator) -> @Stream.Stream[AgUiEvent, E]"
+   },
+   {
+    "effect": "withRunLifecycle",
+    "status": "same",
+    "ours": "@Ai.with_run_lifecycle",
+    "sig": "fn[E] with_run_lifecycle(@Stream.Stream[AgUiEvent, E], thread_id~ : String, run_id~ : String) -> @Stream.Stream[AgUiEvent, E]"
+   }
+  ],
   "oursOnly": [],
-  "count": {}
+  "count": {
+   "same": 3
+  }
  },
  {
   "module": "ai/AgUiSchema",
   "effectExports": 1,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.*",
+   "Ai.RunAgentInput",
+   "Ai.AgUiEvent",
+   "Ai.AgUiMessage"
+  ],
+  "items": [
+   {
+    "effect": "protocolVersion",
+    "status": "alias",
+    "ours": "@Ai.agui_protocol_version",
+    "sig": "fn agui_protocol_version() -> String"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.AgUiEvent::event_type",
+   "@Ai.AgUiEvent::from_json",
+   "@Ai.AgUiEvent::subagent_run_id",
+   "@Ai.AgUiEvent::to_json",
+   "@Ai.AgUiEvent::with_subagent_run_id",
+   "@Ai.AgUiMessage::from_json",
+   "@Ai.AgUiMessage::role",
+   "@Ai.AgUiMessage::to_json",
+   "@Ai.RunAgentInput::from_json",
+   "@Ai.RunAgentInput::make",
+   "@Ai.RunAgentInput::to_json"
+  ],
+  "count": {
+   "alias": 1
+  }
  },
  {
   "module": "ai/AgUiServer",
   "effectExports": 5,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.*",
+   "Ai.AgUiEndpoint",
+   "Ai.AgUiHttpLayer",
+   "Ai.AgUiAgent",
+   "Ai.RunInput"
+  ],
+  "items": [
+   {
+    "effect": "endpoint",
+    "status": "same",
+    "ours": "@Ai.endpoint",
+    "sig": "fn endpoint(String, String) -> AgUiEndpoint"
+   },
+   {
+    "effect": "handler",
+    "status": "same",
+    "ours": "@Ai.handler",
+    "sig": "fn[E] handler((RunAgentInput) -> @Stream.Stream[AgUiEvent, E], RunAgentInput) -> @Stream.Stream[AgUiEvent, E]"
+   },
+   {
+    "effect": "layerHttp",
+    "status": "same",
+    "ours": "@Ai.layer_http",
+    "sig": "fn layer_http(String, name? : String) -> AgUiHttpLayer"
+   },
+   {
+    "effect": "agentHandler",
+    "status": "same",
+    "ours": "@Ai.agent_handler",
+    "sig": "fn agent_handler(AgUiAgent, RunAgentInput, LanguageModel) -> @Stream.Stream[AgUiEvent, AiError] raise AiError"
+   },
+   {
+    "effect": "agent",
+    "status": "same",
+    "ours": "@Ai.agent",
+    "sig": "fn agent(Toolkit, system? : String) -> AgUiAgent"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.RunInput::make",
+   "@Ai.RunInput::value"
+  ],
+  "count": {
+   "same": 5
+  }
  },
  {
   "module": "ai/AiError",
   "effectExports": 5,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.*",
+   "Ai.AiError",
+   "Ai.AiErrorReason"
+  ],
+  "items": [
+   {
+    "effect": "buildErrorDescription",
+    "status": "same",
+    "ours": "@Ai.build_error_description",
+    "sig": "fn build_error_description(Int32, message? : String, operation~ : String, url~ : String, error_code? : String, error_type? : String, request_id? : String, body? : String) -> String"
+   },
+   {
+    "effect": "isAiError",
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+   },
+   {
+    "effect": "isAiErrorReason",
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.AiError::make",
+    "sig": "fn AiError::make(source~ : String, operation~ : String, reason~ : AiErrorReason) -> Self"
+   },
+   {
+    "effect": "reasonFromHttpStatus",
+    "status": "same",
+    "ours": "@Ai.reason_from_http_status",
+    "sig": "fn reason_from_http_status(Int32, body? : @json.Json, http? : HttpContext, metadata? : Map[String, @json.Json], description? : String) -> AiErrorReason"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.AiError::operation",
+   "@Ai.AiError::reason",
+   "@Ai.AiError::source",
+   "@Ai.AiErrorReason::description",
+   "@Ai.AiErrorReason::tag"
+  ],
+  "count": {
+   "same": 3,
+   "n/a": 2
+  }
  },
  {
   "module": "ai/AnthropicStructuredOutput",
   "effectExports": 1,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "toCodecAnthropic",
+    "status": "same",
+    "ours": "@Ai.to_codec_anthropic",
+    "sig": "fn to_codec_anthropic(@json.Json) -> @json.Json"
+   }
+  ],
   "oursOnly": [],
-  "count": {}
+  "count": {
+   "same": 1
+  }
  },
  {
   "module": "ai/Chat",
   "effectExports": 6,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.Chat",
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "empty",
+    "status": "same",
+    "ours": "@Ai.Chat::empty",
+    "sig": "fn Chat::empty() -> Self"
+   },
+   {
+    "effect": "fromPrompt",
+    "status": "same",
+    "ours": "@Ai.Chat::from_prompt",
+    "sig": "fn Chat::from_prompt(Prompt) -> Self"
+   },
+   {
+    "effect": "fromExport",
+    "status": "same",
+    "ours": "@Ai.Chat::from_export",
+    "sig": "fn Chat::from_export(@json.Json) -> Self raise AiError"
+   },
+   {
+    "effect": "fromJson",
+    "status": "same",
+    "ours": "@Ai.Chat::from_json",
+    "sig": "fn Chat::from_json(String) -> Self raise AiError"
+   },
+   {
+    "effect": "makePersisted",
+    "status": "n/a",
+    "reason": "Chat persistence layers (makePersisted/layerPersisted) are not in this slice; Chat is an in-memory Ref of Prompt"
+   },
+   {
+    "effect": "layerPersisted",
+    "status": "n/a",
+    "reason": "Chat persistence layers (makePersisted/layerPersisted) are not in this slice; Chat is an in-memory Ref of Prompt"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.Chat::export_history",
+   "@Ai.Chat::generate_object",
+   "@Ai.Chat::generate_text",
+   "@Ai.Chat::generate_text_from",
+   "@Ai.Chat::history",
+   "@Ai.Chat::set_history",
+   "@Ai.Chat::stream_text",
+   "@Ai.Chat::to_json"
+  ],
+  "count": {
+   "same": 4,
+   "n/a": 2
+  }
  },
  {
   "module": "ai/Decision",
   "effectExports": 5,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.Decision",
+   "Ai.DecisionDefinition",
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "classify",
+    "status": "same",
+    "ours": "@Ai.Decision::classify",
+    "sig": "fn Decision::classify(DecisionDescription, Map[String, DecisionDescription?]) -> Self"
+   },
+   {
+    "effect": "rate",
+    "status": "same",
+    "ours": "@Ai.Decision::rate",
+    "sig": "fn Decision::rate(DecisionDescription, ArrayView[RateLevel]) -> Self"
+   },
+   {
+    "effect": "probability",
+    "status": "same",
+    "ours": "@Ai.Decision::probability",
+    "sig": "fn Decision::probability(DecisionDescription, criteria_false? : DecisionDescription, criteria_true? : DecisionDescription) -> Self"
+   },
+   {
+    "effect": "locate",
+    "status": "same",
+    "ours": "@Ai.Decision::locate",
+    "sig": "fn Decision::locate(image~ : String, instructions~ : String) -> Self"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.DecisionDefinition::make",
+    "sig": "fn DecisionDefinition::make(Map[String, Decision]) -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.Decision::rate_labels",
+   "@Ai.Decision::tag"
+  ],
+  "count": {
+   "same": 5
+  }
  },
  {
   "module": "ai/DecisionModel",
   "effectExports": 3,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.DecisionModel"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.DecisionModel::make",
+    "sig": "fn DecisionModel::make(LanguageModel) -> Self"
+   },
+   {
+    "effect": "decide",
+    "status": "same",
+    "ours": "@Ai.DecisionModel::decide",
+    "sig": "fn DecisionModel::decide(Self, DecisionDefinition, @json.Json) -> @json.Json raise AiError"
+   },
+   {
+    "effect": "decideSettled",
+    "status": "same",
+    "ours": "@Ai.DecisionModel::decide_settled",
+    "sig": "fn DecisionModel::decide_settled(Self, DecisionDefinition, @json.Json) -> @json.Json raise AiError"
+   }
+  ],
   "oursOnly": [],
-  "count": {}
+  "count": {
+   "same": 3
+  }
  },
  {
   "module": "ai/EmbeddingModel",
   "effectExports": 1,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.EmbeddingModel",
+   "Ai.EmbeddingRequest",
+   "Ai.EmbeddingUsage"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.EmbeddingModel::make",
+    "sig": "fn EmbeddingModel::make((Array[String]) -> EmbedManyResponse raise AiError, dimensions? : Int32) -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.EmbeddingModel::dimensions",
+   "@Ai.EmbeddingModel::embed",
+   "@Ai.EmbeddingModel::embed_many",
+   "@Ai.EmbeddingRequest::make",
+   "@Ai.EmbeddingUsage::make"
+  ],
+  "count": {
+   "same": 1
+  }
  },
  {
   "module": "ai/IdGenerator",
   "effectExports": 3,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.IdGenerator",
+   "Ai.IdGeneratorOptions",
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "defaultIdGenerator",
+    "status": "same",
+    "ours": "@Ai.default_id_generator",
+    "sig": "fn default_id_generator(random? : @Concurrent.Random) -> IdGenerator"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.IdGenerator::make",
+    "sig": "fn IdGenerator::make(IdGeneratorOptions, random? : @Concurrent.Random) -> Self raise AiIllegalArgumentError"
+   },
+   {
+    "effect": "layer",
+    "status": "same",
+    "ours": "@Ai.IdGenerator::layer",
+    "sig": "fn IdGenerator::layer(IdGeneratorOptions, random? : @Concurrent.Random) -> Self raise AiIllegalArgumentError"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.IdGenerator::generate_id",
+   "@Ai.IdGeneratorOptions::make"
+  ],
+  "count": {
+   "same": 3
+  }
  },
  {
   "module": "ai/LanguageModel",
   "effectExports": 6,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.LanguageModel",
+   "Ai.GenerateOptions",
+   "Ai.GenerateTextResponse",
+   "Ai.GenerateObjectResponse",
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "defaultCodecTransformer",
+    "status": "n/a",
+    "reason": "Provider codec transformer hook; no live HTTP provider is wired in this slice"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.GenerateObjectResponse::make",
+    "sig": "fn GenerateObjectResponse::make(ArrayView[ResponsePart], value? : @json.Json) -> Self"
+   },
+   {
+    "effect": "generateText",
+    "status": "same",
+    "ours": "@Ai.LanguageModel::generate_text",
+    "sig": "fn LanguageModel::generate_text(Self, GenerateOptions) -> GenerateTextResponse raise AiError"
+   },
+   {
+    "effect": "generateObject",
+    "status": "same",
+    "ours": "@Ai.LanguageModel::generate_object",
+    "sig": "fn LanguageModel::generate_object(Self, GenerateOptions) -> GenerateObjectResponse raise AiError"
+   },
+   {
+    "effect": "streamText",
+    "status": "same",
+    "ours": "@Ai.LanguageModel::stream_text",
+    "sig": "fn LanguageModel::stream_text(Self, GenerateOptions) -> @Stream.Stream[ResponsePart, AiError]"
+   },
+   {
+    "effect": "getObjectName",
+    "status": "same",
+    "ours": "@Ai.get_object_name",
+    "sig": "fn get_object_name(@json.Json, fallback? : String) -> String"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.GenerateObjectResponse::finish_reason",
+   "@Ai.GenerateObjectResponse::text",
+   "@Ai.GenerateObjectResponse::usage",
+   "@Ai.GenerateOptions::make",
+   "@Ai.GenerateTextResponse::finish_reason",
+   "@Ai.GenerateTextResponse::make",
+   "@Ai.GenerateTextResponse::reasoning",
+   "@Ai.GenerateTextResponse::reasoning_text",
+   "@Ai.GenerateTextResponse::text",
+   "@Ai.GenerateTextResponse::tool_calls",
+   "@Ai.GenerateTextResponse::tool_results",
+   "@Ai.GenerateTextResponse::usage",
+   "@Ai.LanguageModel::generate_text_from",
+   "@Ai.LanguageModel::make",
+   "@Ai.LanguageModel::scripted"
+  ],
+  "count": {
+   "n/a": 1,
+   "same": 5
+  }
  },
  {
   "module": "ai/McpClient",
@@ -30901,7 +31266,7 @@
    {
     "effect": "toolkit",
     "status": "n/a",
-    "reason": "LLM provider/chat layer: out of scope, see opraying/agent (converts server tools into a LanguageModel Toolkit)"
+    "reason": "McpClient.toolkit glue (convert server tools into an Ai.Toolkit) was left as follow-up so Mcp does not take a new Ai dependency in this wave"
    },
    {
     "effect": "stdio",
@@ -31298,122 +31663,613 @@
  {
   "module": "ai/Model",
   "effectExports": 1,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.Model"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.Model::make",
+    "sig": "fn Model::make(String, String, layer? : @Layer.Layer[AiError]) -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.Model::context"
+  ],
+  "count": {
+   "same": 1
+  }
  },
  {
   "module": "ai/OpenAiStructuredOutput",
   "effectExports": 1,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "toCodecOpenAI",
+    "status": "alias",
+    "ours": "@Ai.to_codec_openai",
+    "sig": "fn to_codec_openai(@json.Json) -> @json.Json"
+   }
+  ],
   "oursOnly": [],
-  "count": {}
+  "count": {
+   "alias": 1
+  }
  },
  {
   "module": "ai/Prompt",
   "effectExports": 25,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.Prompt",
+   "Ai.Message",
+   "Ai.PromptPart",
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "isPart",
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+   },
+   {
+    "effect": "makePart",
+    "status": "n/a",
+    "reason": "MoonBit uses typed constructors (text_part, tool_call_part, ...) instead of a string-tagged makePart/makeMessage"
+   },
+   {
+    "effect": "textPart",
+    "status": "same",
+    "ours": "@Ai.text_part",
+    "sig": "fn text_part(text~ : String, options? : ProviderOptions) -> PromptPart"
+   },
+   {
+    "effect": "reasoningPart",
+    "status": "same",
+    "ours": "@Ai.reasoning_part",
+    "sig": "fn reasoning_part(text~ : String, options? : ProviderOptions) -> PromptPart"
+   },
+   {
+    "effect": "filePart",
+    "status": "same",
+    "ours": "@Ai.file_part",
+    "sig": "fn file_part(media_type~ : String, data~ : FileData, file_name? : String, options? : ProviderOptions) -> PromptPart"
+   },
+   {
+    "effect": "toolCallPart",
+    "status": "same",
+    "ours": "@Ai.tool_call_part",
+    "sig": "fn tool_call_part(id~ : String, name~ : String, params~ : @json.Json, provider_executed? : Bool, options? : ProviderOptions) -> PromptPart"
+   },
+   {
+    "effect": "toolModelOutputToText",
+    "status": "same",
+    "ours": "@Ai.tool_model_output_to_text",
+    "sig": "fn tool_model_output_to_text(ArrayView[PromptPart]) -> String"
+   },
+   {
+    "effect": "toolResultPart",
+    "status": "same",
+    "ours": "@Ai.tool_result_part",
+    "sig": "fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart"
+   },
+   {
+    "effect": "toolApprovalResponsePart",
+    "status": "same",
+    "ours": "@Ai.tool_approval_response_part",
+    "sig": "fn tool_approval_response_part(approval_id~ : String, approved~ : Bool, reason? : String, options? : ProviderOptions) -> PromptPart"
+   },
+   {
+    "effect": "toolApprovalRequestPart",
+    "status": "same",
+    "ours": "@Ai.tool_approval_request_part",
+    "sig": "fn tool_approval_request_part(approval_id~ : String, tool_call_id~ : String, options? : ProviderOptions) -> PromptPart"
+   },
+   {
+    "effect": "isMessage",
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+   },
+   {
+    "effect": "makeMessage",
+    "status": "n/a",
+    "reason": "MoonBit uses typed constructors (text_part, tool_call_part, ...) instead of a string-tagged makePart/makeMessage"
+   },
+   {
+    "effect": "systemMessage",
+    "status": "same",
+    "ours": "@Ai.system_message",
+    "sig": "fn system_message(content~ : String, options? : ProviderOptions) -> Message"
+   },
+   {
+    "effect": "userMessage",
+    "status": "same",
+    "ours": "@Ai.user_message",
+    "sig": "fn user_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message"
+   },
+   {
+    "effect": "assistantMessage",
+    "status": "same",
+    "ours": "@Ai.assistant_message",
+    "sig": "fn assistant_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message"
+   },
+   {
+    "effect": "toolMessage",
+    "status": "same",
+    "ours": "@Ai.tool_message",
+    "sig": "fn tool_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message"
+   },
+   {
+    "effect": "isPrompt",
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+   },
+   {
+    "effect": "empty",
+    "status": "same",
+    "ours": "@Ai.Prompt::empty",
+    "sig": "fn Prompt::empty() -> Self"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.Prompt::make",
+    "sig": "fn Prompt::make(String) -> Self"
+   },
+   {
+    "effect": "fromMessages",
+    "status": "same",
+    "ours": "@Ai.Prompt::from_messages",
+    "sig": "fn Prompt::from_messages(ArrayView[Message]) -> Self"
+   },
+   {
+    "effect": "fromResponseParts",
+    "status": "same",
+    "ours": "@Ai.Prompt::from_response_parts",
+    "sig": "fn Prompt::from_response_parts(ArrayView[ResponsePart]) -> Self"
+   },
+   {
+    "effect": "concat",
+    "status": "same",
+    "ours": "@Ai.Prompt::concat",
+    "sig": "fn Prompt::concat(Self, Self) -> Self"
+   },
+   {
+    "effect": "setSystem",
+    "status": "same",
+    "ours": "@Ai.Prompt::set_system",
+    "sig": "fn Prompt::set_system(Self, String) -> Self"
+   },
+   {
+    "effect": "prependSystem",
+    "status": "same",
+    "ours": "@Ai.Prompt::prepend_system",
+    "sig": "fn Prompt::prepend_system(Self, String) -> Self"
+   },
+   {
+    "effect": "appendSystem",
+    "status": "same",
+    "ours": "@Ai.Prompt::append_system",
+    "sig": "fn Prompt::append_system(Self, String) -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.Message::from_json",
+   "@Ai.Message::identity",
+   "@Ai.Message::options",
+   "@Ai.Message::role",
+   "@Ai.Message::to_json",
+   "@Ai.Prompt::concat_text",
+   "@Ai.Prompt::from_encoded_messages",
+   "@Ai.Prompt::from_json",
+   "@Ai.Prompt::plain_text",
+   "@Ai.Prompt::system_text",
+   "@Ai.Prompt::to_json",
+   "@Ai.PromptPart::from_json",
+   "@Ai.PromptPart::options",
+   "@Ai.PromptPart::part_type",
+   "@Ai.PromptPart::to_json"
+  ],
+  "count": {
+   "n/a": 5,
+   "same": 20
+  }
  },
  {
   "module": "ai/Response",
   "effectExports": 5,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.ResponsePart",
+   "Ai.Usage",
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "isPart",
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+   },
+   {
+    "effect": "makePart",
+    "status": "n/a",
+    "reason": "MoonBit uses typed constructors (text_part, tool_call_part, ...) instead of a string-tagged makePart/makeMessage"
+   },
+   {
+    "effect": "toolCallPart",
+    "status": "same",
+    "ours": "@Ai.tool_call_part",
+    "sig": "fn tool_call_part(id~ : String, name~ : String, params~ : @json.Json, provider_executed? : Bool, options? : ProviderOptions) -> PromptPart"
+   },
+   {
+    "effect": "toolResultPart",
+    "status": "same",
+    "ours": "@Ai.tool_result_part",
+    "sig": "fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart"
+   },
+   {
+    "effect": "toolApprovalRequestPart",
+    "status": "same",
+    "ours": "@Ai.tool_approval_request_part",
+    "sig": "fn tool_approval_request_part(approval_id~ : String, tool_call_id~ : String, options? : ProviderOptions) -> PromptPart"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.ResponsePart::from_json",
+   "@Ai.ResponsePart::part_type",
+   "@Ai.ResponsePart::to_json",
+   "@Ai.Usage::empty",
+   "@Ai.Usage::from_json",
+   "@Ai.Usage::make",
+   "@Ai.Usage::to_json"
+  ],
+  "count": {
+   "n/a": 2,
+   "same": 3
+  }
  },
  {
   "module": "ai/ResponseIdTracker",
   "effectExports": 1,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.ResponseIdTracker"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.ResponseIdTracker::make",
+    "sig": "fn ResponseIdTracker::make() -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.ResponseIdTracker::clear_unsafe",
+   "@Ai.ResponseIdTracker::mark_parts",
+   "@Ai.ResponseIdTracker::mark_prompt",
+   "@Ai.ResponseIdTracker::prepare_unsafe"
+  ],
+  "count": {
+   "same": 1
+  }
  },
  {
   "module": "ai/Skill",
   "effectExports": 3,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.Skill",
+   "Ai.SkillFrontmatter"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.Skill::make",
+    "sig": "fn Skill::make(frontmatter~ : SkillFrontmatter, instructions~ : String, files? : Map[String, SkillFileContent]) -> Self raise AiIllegalArgumentError"
+   },
+   {
+    "effect": "toFiles",
+    "status": "same",
+    "ours": "@Ai.Skill::to_files",
+    "sig": "fn Skill::to_files(Self) -> Map[String, SkillFileContent]"
+   },
+   {
+    "effect": "fromFiles",
+    "status": "same",
+    "ours": "@Ai.Skill::from_files",
+    "sig": "fn Skill::from_files(Map[String, SkillFileContent]) -> Self raise AiIllegalArgumentError"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.SkillFrontmatter::make"
+  ],
+  "count": {
+   "same": 3
+  }
  },
  {
   "module": "ai/Telemetry",
   "effectExports": 2,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "addSpanAttributes",
+    "status": "same",
+    "ours": "@Ai.add_span_attributes",
+    "sig": "fn add_span_attributes(Map[String, String], Map[String, String]) -> Map[String, String]"
+   },
+   {
+    "effect": "addGenAIAnnotations",
+    "status": "same",
+    "ours": "@Ai.add_gen_ai_annotations",
+    "sig": "fn add_gen_ai_annotations(Map[String, String], system? : String, model? : String, operation? : String, input_tokens? : Int32, output_tokens? : Int32, finish_reason? : String) -> Map[String, String]"
+   }
+  ],
   "oursOnly": [],
-  "count": {}
+  "count": {
+   "same": 2
+  }
  },
  {
   "module": "ai/Tokenizer",
   "effectExports": 1,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.Tokenizer"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.Tokenizer::make",
+    "sig": "fn Tokenizer::make((Prompt) -> Array[Int32] raise AiError) -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.Tokenizer::tokenize",
+   "@Ai.Tokenizer::tokenize_text",
+   "@Ai.Tokenizer::truncate",
+   "@Ai.Tokenizer::words"
+  ],
+  "count": {
+   "same": 1
+  }
  },
  {
   "module": "ai/Tool",
   "effectExports": 14,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.Tool",
+   "Ai.ToolAnnotations",
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "isUserDefined",
+    "status": "same",
+    "ours": "@Ai.Tool::is_user_defined",
+    "sig": "fn Tool::is_user_defined(Self) -> Bool"
+   },
+   {
+    "effect": "isProviderDefined",
+    "status": "same",
+    "ours": "@Ai.Tool::is_provider_defined",
+    "sig": "fn Tool::is_provider_defined(Self) -> Bool"
+   },
+   {
+    "effect": "isDynamic",
+    "status": "same",
+    "ours": "@Ai.Tool::is_dynamic",
+    "sig": "fn Tool::is_dynamic(Self) -> Bool"
+   },
+   {
+    "effect": "isClientExecuted",
+    "status": "same",
+    "ours": "@Ai.Tool::is_client_executed",
+    "sig": "fn Tool::is_client_executed(Self) -> Bool"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.Tool::make",
+    "sig": "fn Tool::make(String, description? : String, json_schema? : @json.Json, execution? : ToolExecution, failure_mode? : FailureMode, annotations? : ToolAnnotations) -> Self"
+   },
+   {
+    "effect": "dynamic",
+    "status": "same",
+    "ours": "@Ai.Tool::dynamic",
+    "sig": "fn Tool::dynamic(String, description? : String, json_schema? : @json.Json, execution? : ToolExecution, failure_mode? : FailureMode, annotations? : ToolAnnotations) -> Self"
+   },
+   {
+    "effect": "providerDefined",
+    "status": "same",
+    "ours": "@Ai.Tool::provider_defined",
+    "sig": "fn Tool::provider_defined(id~ : String, name~ : String, provider_name~ : String, description? : String, json_schema? : @json.Json, requires_handler? : Bool, args? : @json.Json, failure_mode? : FailureMode, annotations? : ToolAnnotations) -> Self"
+   },
+   {
+    "effect": "getDescription",
+    "status": "same",
+    "ours": "@Ai.Tool::get_description",
+    "sig": "fn Tool::get_description(Self) -> String?"
+   },
+   {
+    "effect": "getJsonSchema",
+    "status": "same",
+    "ours": "@Ai.Tool::get_json_schema",
+    "sig": "fn Tool::get_json_schema(Self) -> @json.Json"
+   },
+   {
+    "effect": "getJsonSchemaFromSchema",
+    "status": "same",
+    "ours": "@Ai.get_json_schema_from_schema",
+    "sig": "fn[A] get_json_schema_from_schema(@Schema.Schema[A]) -> @json.Json"
+   },
+   {
+    "effect": "getStrictMode",
+    "status": "same",
+    "ours": "@Ai.Tool::get_strict_mode",
+    "sig": "fn Tool::get_strict_mode(Self) -> Bool?"
+   },
+   {
+    "effect": "unsafeSecureJsonParse",
+    "status": "same",
+    "ours": "@Ai.unsafe_secure_json_parse",
+    "sig": "fn unsafe_secure_json_parse(String) -> Result[@json.Json, String]"
+   },
+   {
+    "effect": "failureResultSchema",
+    "status": "n/a",
+    "reason": "TypeScript Schema helper with no MoonBit Schema-class equivalent; JSON Schema is passed as Json"
+   },
+   {
+    "effect": "isEmptyParamsRecord",
+    "status": "n/a",
+    "reason": "TypeScript record-empty check; MoonBit tools use a JSON Schema object and Option fields"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.Tool::title",
+   "@Ai.ToolAnnotations::default",
+   "@Ai.ToolAnnotations::make"
+  ],
+  "count": {
+   "same": 12,
+   "n/a": 2
+  }
  },
  {
   "module": "ai/Toolkit",
   "effectExports": 4,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.Toolkit",
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "stringifyToolArguments",
+    "status": "same",
+    "ours": "@Ai.stringify_tool_arguments",
+    "sig": "fn stringify_tool_arguments(@json.Json) -> String"
+   },
+   {
+    "effect": "empty",
+    "status": "same",
+    "ours": "@Ai.Toolkit::empty",
+    "sig": "fn Toolkit::empty() -> Self"
+   },
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.Toolkit::make",
+    "sig": "fn Toolkit::make(ArrayView[Tool]) -> Self"
+   },
+   {
+    "effect": "merge",
+    "status": "same",
+    "ours": "@Ai.Toolkit::merge",
+    "sig": "fn Toolkit::merge(Self, Self) -> Self"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.Toolkit::get",
+   "@Ai.Toolkit::handle",
+   "@Ai.Toolkit::tool_list",
+   "@Ai.Toolkit::with_handler",
+   "@Ai.Toolkit::with_handler_context"
+  ],
+  "count": {
+   "same": 4
+  }
  },
  {
   "module": "ai/TranscriptionModel",
   "effectExports": 4,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.TranscriptionModel",
+   "Ai.Transcription",
+   "Ai.TranscriptionUsage"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.Transcription::make",
+    "sig": "fn Transcription::make(text~ : String, language? : String, usage? : TranscriptionUsage) -> Self"
+   },
+   {
+    "effect": "transcribe",
+    "status": "same",
+    "ours": "@Ai.TranscriptionModel::transcribe",
+    "sig": "fn TranscriptionModel::transcribe(Self, Bytes, media_type? : String) -> Transcription raise AiError"
+   },
+   {
+    "effect": "transcribeLive",
+    "status": "same",
+    "ours": "@Ai.TranscriptionModel::transcribe_live",
+    "sig": "fn TranscriptionModel::transcribe_live(Self, Bytes, media_type? : String) -> @Stream.Stream[String, AiError]"
+   },
+   {
+    "effect": "transcribeLiveBuffered",
+    "status": "same",
+    "ours": "@Ai.TranscriptionModel::transcribe_live_buffered",
+    "sig": "fn TranscriptionModel::transcribe_live_buffered(Self, Bytes, media_type? : String) -> Transcription raise AiError"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.TranscriptionModel::make",
+   "@Ai.TranscriptionUsage::make"
+  ],
+  "count": {
+   "same": 4
+  }
  },
  {
   "module": "ai/WorkloadIdentity",
   "effectExports": 1,
-  "status": "skip",
-  "reason": "LLM provider/chat layer: out of scope, see opraying/agent",
-  "targets": [],
-  "items": [],
-  "oursOnly": [],
-  "count": {}
+  "status": "mapped",
+  "reason": "",
+  "targets": [
+   "Ai.WorkloadIdentity",
+   "Ai.*"
+  ],
+  "items": [
+   {
+    "effect": "make",
+    "status": "same",
+    "ours": "@Ai.WorkloadIdentity::make",
+    "sig": "fn WorkloadIdentity::make(token_url~ : String, default_expires_in? : @Concurrent.Duration) -> Self raise AiError"
+   }
+  ],
+  "oursOnly": [
+   "@Ai.WorkloadIdentity::exchange_body"
+  ],
+  "count": {
+   "same": 1
+  }
  },
  {
   "module": "devtools/DevTools",
@@ -32666,7 +33522,7 @@
   "module": "chat/Chat",
   "effectExports": 2,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32676,7 +33532,7 @@
   "module": "chat/ChatAdapter",
   "effectExports": 3,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32686,7 +33542,7 @@
   "module": "chat/ChatError",
   "effectExports": 3,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32696,7 +33552,7 @@
   "module": "chat/ChatEvent",
   "effectExports": 1,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32706,7 +33562,7 @@
   "module": "chat/ChatHandler",
   "effectExports": 1,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32716,7 +33572,7 @@
   "module": "chat/ChatInteraction",
   "effectExports": 18,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32726,7 +33582,7 @@
   "module": "chat/ChatMarkdown",
   "effectExports": 2,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32736,7 +33592,7 @@
   "module": "chat/ChatMessage",
   "effectExports": 2,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32746,7 +33602,7 @@
   "module": "chat/ChatTest",
   "effectExports": 6,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32756,7 +33612,7 @@
   "module": "chat/ChatThread",
   "effectExports": 4,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],
@@ -32766,7 +33622,7 @@
   "module": "chat/ChatUi",
   "effectExports": 1,
   "status": "excluded",
-  "reason": "LLM chat layer: out of scope, see opraying/agent (like ai/*)",
+  "reason": "LLM chat layer: out of scope, see opraying/agent",
   "targets": [],
   "items": [],
   "oursOnly": [],

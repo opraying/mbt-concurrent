@@ -1,0 +1,24 @@
+// Effect-v4-aligned language-model SDK (pure MoonBit, native+wasm+js, zero FFI):
+// Prompt, Response, AiError, Tool, Toolkit, LanguageModel, Chat, and related
+// services (IdGenerator, Model, Skill, Tokenizer, Telemetry, Decision,
+// Embedding, Transcription, structured-output helpers, and Ag-UI).
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Encoding",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+)

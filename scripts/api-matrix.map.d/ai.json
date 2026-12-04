@@ -40,7 +40,7 @@
         "isMcpClient"
       ],
       "naReasons": {
-        "toolkit": "LLM provider/chat layer: out of scope, see opraying/agent (converts server tools into a LanguageModel Toolkit)",
+        "toolkit": "McpClient.toolkit glue (convert server tools into an Ai.Toolkit) was left as follow-up so Mcp does not take a new Ai dependency in this wave",
         "isMcpClient": "TypeScript runtime type guard; MoonBit uses the McpClient type statically"
       }
     },
@@ -64,76 +64,208 @@
       ]
     },
     "ai/AgUi": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.*"
+      ],
+      "na": []
     },
     "ai/AgUiSchema": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.*",
+        "Ai.RunAgentInput",
+        "Ai.AgUiEvent",
+        "Ai.AgUiMessage"
+      ]
     },
     "ai/AgUiServer": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.*",
+        "Ai.AgUiEndpoint",
+        "Ai.AgUiHttpLayer",
+        "Ai.AgUiAgent",
+        "Ai.RunInput"
+      ],
+      "naReasons": {}
     },
     "ai/AiError": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.*",
+        "Ai.AiError",
+        "Ai.AiErrorReason"
+      ],
+      "na": [
+        "isAiError",
+        "isAiErrorReason"
+      ],
+      "naReasons": {
+        "isAiError|isAiErrorReason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "ai/AnthropicStructuredOutput": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.*"
+      ]
     },
     "ai/Chat": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.Chat",
+        "Ai.*"
+      ],
+      "na": [
+        "layerPersisted",
+        "makePersisted"
+      ],
+      "naReasons": {
+        "layerPersisted|makePersisted": "Chat persistence layers (makePersisted/layerPersisted) are not in this slice; Chat is an in-memory Ref of Prompt"
+      }
     },
     "ai/Decision": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.Decision",
+        "Ai.DecisionDefinition",
+        "Ai.*"
+      ]
     },
     "ai/DecisionModel": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.DecisionModel"
+      ]
     },
     "ai/EmbeddingModel": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.EmbeddingModel",
+        "Ai.EmbeddingRequest",
+        "Ai.EmbeddingUsage"
+      ]
     },
     "ai/IdGenerator": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.IdGenerator",
+        "Ai.IdGeneratorOptions",
+        "Ai.*"
+      ]
     },
     "ai/LanguageModel": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.LanguageModel",
+        "Ai.GenerateOptions",
+        "Ai.GenerateTextResponse",
+        "Ai.GenerateObjectResponse",
+        "Ai.*"
+      ],
+      "na": [
+        "defaultCodecTransformer"
+      ],
+      "naReasons": {
+        "defaultCodecTransformer": "Provider codec transformer hook; no live HTTP provider is wired in this slice"
+      }
     },
     "ai/Model": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.Model"
+      ]
     },
     "ai/OpenAiStructuredOutput": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.*"
+      ]
     },
     "ai/Prompt": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.Prompt",
+        "Ai.Message",
+        "Ai.PromptPart",
+        "Ai.*"
+      ],
+      "na": [
+        "isMessage",
+        "isPart",
+        "isPrompt",
+        "makeMessage",
+        "makePart"
+      ],
+      "naReasons": {
+        "isMessage|isPart|isPrompt": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "makeMessage|makePart": "MoonBit uses typed constructors (text_part, tool_call_part, ...) instead of a string-tagged makePart/makeMessage"
+      }
     },
     "ai/Response": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.ResponsePart",
+        "Ai.Usage",
+        "Ai.*"
+      ],
+      "na": [
+        "isPart",
+        "makePart"
+      ],
+      "naReasons": {
+        "isPart": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "makePart": "MoonBit uses typed constructors (text_part, tool_call_part, ...) instead of a string-tagged makePart/makeMessage"
+      }
     },
     "ai/ResponseIdTracker": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.ResponseIdTracker"
+      ]
     },
     "ai/Skill": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.Skill",
+        "Ai.SkillFrontmatter"
+      ]
     },
     "ai/Telemetry": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.*"
+      ]
     },
     "ai/Tokenizer": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.Tokenizer"
+      ]
     },
     "ai/Tool": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.Tool",
+        "Ai.ToolAnnotations",
+        "Ai.*"
+      ],
+      "na": [
+        "failureResultSchema",
+        "isEmptyParamsRecord"
+      ],
+      "naReasons": {
+        "failureResultSchema": "TypeScript Schema helper with no MoonBit Schema-class equivalent; JSON Schema is passed as Json",
+        "isEmptyParamsRecord": "TypeScript record-empty check; MoonBit tools use a JSON Schema object and Option fields"
+      }
     },
     "ai/Toolkit": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.Toolkit",
+        "Ai.*"
+      ]
     },
     "ai/WorkloadIdentity": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
+      "targets": [
+        "Ai.WorkloadIdentity",
+        "Ai.*"
+      ]
+    },
+    "ai/TranscriptionModel": {
+      "targets": [
+        "Ai.TranscriptionModel",
+        "Ai.Transcription",
+        "Ai.TranscriptionUsage"
+      ]
     }
   },
   "aliases": {
     "ai/McpServer.elicit": "@Mcp.McpServerContext::elicit",
     "ai/McpServer.clientCapabilities": "@Mcp.McpServerContext::client_capabilities",
     "ai/McpServer.run": "@Mcp.McpServer::serve_ndjson",
-    "ai/McpClient.make": "@Mcp.McpClient::ndjson"
+    "ai/McpClient.make": "@Mcp.McpClient::ndjson",
+    "ai/AgUiSchema.protocolVersion": "@Ai.agui_protocol_version",
+    "ai/OpenAiStructuredOutput.toCodecOpenAI": "@Ai.to_codec_openai"
   }
 }

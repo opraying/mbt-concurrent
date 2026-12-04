@@ -1,6 +1,6 @@
 # opraying/concurrent
 
-Structured concurrency for MoonBit, on `native`, `wasm`, and `js`, with no FFI except the documented `SqlSqlite` host-engine driver, and one external dependency (`moonbitlang/x`, for cryptographic primitives). It covers fibers, STM, streams, schema, scheduling, state, persistence, encoding, protobuf, cryptography, JOSE/JWT, HTTP and WebSocket servers and clients, RPC, MCP, GraphQL, SQL with PostgreSQL and SQLite drivers, a Redis client, Effect DevTools, CLI, and observability.
+Structured concurrency for MoonBit, on `native`, `wasm`, and `js`, with no FFI except the documented `SqlSqlite` host-engine driver, and one external dependency (`moonbitlang/x`, for cryptographic primitives). It covers fibers, STM, streams, schema, scheduling, state, persistence, encoding, protobuf, cryptography, JOSE/JWT, HTTP and WebSocket servers and clients, RPC, MCP, GraphQL, SQL with PostgreSQL and SQLite drivers, a Redis client, an Effect AI language-model SDK, Effect DevTools, CLI, and observability.
 
 `opraying/effect` is the JavaScript binding of the TypeScript Effect library. This module is the pure-MoonBit runtime for native and Wasm. The same source also compiles to `js`.
 
@@ -46,7 +46,7 @@ The sync core is `Concurrent`, `Data`, `Config`, `Stm`, and `Schema`; none of th
 
 ## Scope
 
-The reference is Effect 4.2.0. In scope: the root Effect modules and the `testing`, `persistence`, `http`, `http-api`, `process`, `socket`, `net`, `observability`, `encoding`, `cli`, `rpc`, `protobuf`, `crypto`, `jose`, `devtools`, `sql`, `graphql`, `schema` and `ai` (MCP only) directories of Effect 4.2.0. `node scripts/api-matrix.mjs` scans them; single modules that do not apply (the LLM provider layer in `ai/*`, the JS Schema code-generation compilers `schema/SchemaCompiler`, `SchemaJITCompiler` and `SchemaAOTCompiler`, ...) are listed as skipped with a reason. `schema/Model` and `schema/VariantSchema` are implemented in `Schema` (`Model`, `VariantSchema`, `VariantStruct`, `VariantField`, `Record`).
+The reference is Effect 4.2.0. In scope: the root Effect modules and the `testing`, `persistence`, `http`, `http-api`, `process`, `socket`, `net`, `observability`, `encoding`, `cli`, `rpc`, `protobuf`, `crypto`, `jose`, `devtools`, `sql`, `graphql`, `schema` and `ai` directories of Effect 4.2.0. `node scripts/api-matrix.mjs` scans them; single modules that do not apply (the JS Schema code-generation compilers `schema/SchemaCompiler`, `SchemaJITCompiler` and `SchemaAOTCompiler`, ...) are listed as skipped with a reason. `schema/Model` and `schema/VariantSchema` are implemented in `Schema` (`Model`, `VariantSchema`, `VariantStruct`, `VariantField`, `Record`).
 
 Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one with its reason and modules, and the script fails on a directory that is neither scanned nor excluded.
 

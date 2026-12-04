@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unpack a packed SDK tarball into a temporary workspace and verify a standalone
-# consumer app exercising all 28 packages via moon.work on native, wasm, and js.
+# consumer app exercising all 33 packages via moon.work on native, wasm, and js.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -92,6 +92,7 @@ import {
   "opraying/concurrent/SqlSqlite",
   "opraying/concurrent/Redis",
   "opraying/concurrent/GraphQL",
+  "opraying/concurrent/Ai",
 }
 
 pkgtype(kind: "executable")
@@ -404,6 +405,15 @@ async fn main {
   let sqlite_ok = @SqlSqlite.engine_name().length() > 0 &&
     @SqlSqlite.engine_version_string().length() > 0
 
+  // 18. Ai (prompt + scripted language model)
+  let ai_ok = @Ai.Prompt::make("sdk").plain_text() == "sdk" &&
+    (try {
+      @Ai.LanguageModel::scripted([[@Ai.text_response(text="ok")]])
+        .generate_text_from("hi")
+        .text() == "ok"
+    } catch {
+      _ => false
+    })
   println(
     "mbt-concurrent sdk consumer: ok (" +
     @Concurrent.version() +
@@ -443,7 +453,8 @@ async fn main {
       mcp_ok &&
       graphql_ok &&
       redis_ok &&
-      sqlite_ok {
+      sqlite_ok &&
+      ai_ok {
       "ok"
     } else {
       "fail"
@@ -476,4 +487,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-concurrent sdk consumer: ok (32 packages on native + wasm + js)"
+echo "mbt-concurrent sdk consumer: ok (33 packages on native + wasm + js)"

@@ -25,6 +25,13 @@
   - `PersistedQueueRedis::make_store_redis` / `layer_store_redis`. Queue `poll` is non-blocking; lock refresh is scoped.
 - Tests: unit and fake-socket coverage on native, wasm, and js. Live tests are native-only and gated on `MBT_REDIS_URL`.
 
+### Wave 13: Effect 4.2.0 AI language-model SDK (pure MoonBit)
+
+33 packages. `Ai` is new alongside `SqlSqlite` and `Redis` (the 23 previously skipped Effect `ai/*` LLM modules: Prompt, Response, Tool, Toolkit, LanguageModel with a scripted model, Chat, AgUi / AgUiSchema / AgUiServer, and related services). `Mcp` is unchanged except that `McpClient.toolkit` stays n/a. `chat/*` is still out of scope. Native / wasm / js: `Ai` 11/11 unit tests. API matrix: 306 mapped Effect modules, 3,698 matched, 0 missing (combined with the SQLite and Redis slices).
+
+- **Ai**: Effect-aligned prompt/response model, toolkit tool loop, in-memory Chat, Skill files, structured-output schema filters, Decision/Embedding/Transcription/WorkloadIdentity helpers, and AG-UI `toPrompt` / `fromStreamParts` / `withRunLifecycle` (`protocolVersion = "1.0"`). No live HTTP provider in this slice.
+- Audit: `docs/AUDIT_WAVE13.md`.
+
 ### Wave 10 (partial): State cache concurrency and Http Url/Etag oracle holes (Effect 4.2.0)
 
 - **State** (breaking): `Cache::refresh` matches Effect 4.2.0:

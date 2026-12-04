@@ -1,6 +1,6 @@
 # concurrent (`mbt-concurrent`)
 
-Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): zero-FFI pure-sync foundation (`Concurrent`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`) plus 25 isolated `moonbitlang/core/async` packages.
+Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): zero-FFI pure-sync foundation (`Concurrent`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`) plus 26 isolated `moonbitlang/core/async` packages.
 
 ## Layout
 
@@ -10,14 +10,14 @@ Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurre
 | `Async/`, `Schedule/`, `Layer/`, `State/`, `Persistence/`, `Resilience/`, `Stream/` | Structured concurrency (`Task`, `Fiber`, `Scheduler`, `Layer`, `Channel`, `Stream`, `Sink`, `CircuitBreaker`, `RateLimiter`) |
 | `Observe/`, `Otlp/`, `Testing/`, `Encoding/` | Observability (`Logger`, `Tracer`, `MetricRegistry`, OTLP/Prometheus), shrinking property tests, wire/text encodings |
 | `Platform/`, `Net/`, `Http/`, `Cli/`, `HttpApi/`, `Rpc/` | Tri-target platform services, TCP/TLS/WebSocket/DNS, HTTP client/server, CLI, typed HttpApi & RPC |
-| `Sql/`, `SqlPg/`, `SqlSqlite/`, `Redis/` | Effect-style SQL abstraction, PostgreSQL driver, SQLite host-engine driver (FFI isolated in `SqlSqlite` only), and a pure-MoonBit Redis RESP client with Persistence stores |
+| `Sql/`, `SqlPg/`, `SqlSqlite/`, `Redis/`, `Ai/` | Effect-style SQL abstraction, PostgreSQL and SQLite drivers (FFI isolated in `SqlSqlite` only), a pure-MoonBit Redis RESP client with Persistence stores, and the Effect AI language-model SDK |
 | `examples/`, `tests/` | `examples/{hello,workbench}`, `tests/production_stress` |
 | `scripts/` | `concurrent-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `check-mbt-idioms.mjs`, `api-matrix.mjs`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh` |
 | `BUILD.md`, `README.md` | Build cookbook and human introduction |
 
 ## Scope
 
-Effect reference: 4.2.0. In scope: the root Effect modules and the `testing`, `persistence`, `http`, `http-api`, `process`, `socket`, `net`, `observability`, `encoding`, `cli`, `rpc`, `protobuf`, `crypto`, `jose`, `devtools`, `sql`, `graphql`, `schema` and `ai` (MCP only) directories of Effect 4.2.0. `node scripts/api-matrix.mjs` scans them; single modules that do not apply (the LLM provider layer in `ai/*`, the JS Schema code-generation compilers `schema/SchemaCompiler`, `SchemaJITCompiler` and `SchemaAOTCompiler`, ...) are listed as skipped with a reason. `schema/Model` and `schema/VariantSchema` are implemented in `Schema` (`Model`, `VariantSchema`, `VariantStruct`, `VariantField`, `Record`).
+Effect reference: 4.2.0. In scope: the root Effect modules and the `testing`, `persistence`, `http`, `http-api`, `process`, `socket`, `net`, `observability`, `encoding`, `cli`, `rpc`, `protobuf`, `crypto`, `jose`, `devtools`, `sql`, `graphql`, `schema` and `ai` directories of Effect 4.2.0. `node scripts/api-matrix.mjs` scans them; single modules that do not apply (the JS Schema code-generation compilers `schema/SchemaCompiler`, `SchemaJITCompiler` and `SchemaAOTCompiler`, ...) are listed as skipped with a reason. `schema/Model` and `schema/VariantSchema` are implemented in `Schema` (`Model`, `VariantSchema`, `VariantStruct`, `VariantField`, `Record`).
 
 Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one with its reason and modules, and the script fails on a directory that is neither scanned nor excluded. Keep this section, the README and `API_PARITY.md` in sync with `scripts/api-matrix.map.json` (`includeDirs`, `excludeDirs`).
 

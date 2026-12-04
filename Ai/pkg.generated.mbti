@@ -1,0 +1,956 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Ai"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Observe",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/State",
+  "opraying/concurrent/Stream",
+}
+
+// Values
+pub fn add_gen_ai_annotations(Map[String, String], system? : String, model? : String, operation? : String, input_tokens? : Int32, output_tokens? : Int32, finish_reason? : String) -> Map[String, String]
+
+pub fn add_span_attributes(Map[String, String], Map[String, String]) -> Map[String, String]
+
+pub fn agent(Toolkit, system? : String) -> AgUiAgent
+
+#alias(agentHandler)
+pub fn agent_handler(AgUiAgent, RunAgentInput, LanguageModel) -> @Stream.Stream[AgUiEvent, AiError] raise AiError
+
+#alias(protocolVersion)
+pub fn agui_protocol_version() -> String
+
+pub fn ai_illegal(String) -> AiIllegalArgumentError
+
+pub fn apply_span_attributes(@Observe.Span, Map[String, String]) -> Unit
+
+pub fn assistant_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message
+
+pub fn build_error_description(Int32, message? : String, operation~ : String, url~ : String, error_code? : String, error_type? : String, request_id? : String, body? : String) -> String
+
+pub fn check_token_url(String) -> Unit raise AiError
+
+pub let current_span_transformer_tag : @Layer.ServiceTag[(Array[ResponsePart], ProviderRequest) -> Map[String, String]]
+
+pub fn default_id_generator(random? : @Concurrent.Random) -> IdGenerator
+
+pub fn empty_params_schema() -> @json.Json
+
+pub fn encode_sse(AgUiEvent) -> String
+
+pub fn endpoint(String, String) -> AgUiEndpoint
+
+pub fn events_from_parts(ArrayView[ResponsePart], id_generator? : IdGenerator) -> Array[AgUiEvent]
+
+pub fn file_part(media_type~ : String, data~ : FileData, file_name? : String, options? : ProviderOptions) -> PromptPart
+
+pub fn finish_response(reason? : FinishReason, usage? : Usage, response? : HttpResponseDetails, metadata? : ProviderOptions) -> ResponsePart
+
+#alias(fromStreamParts)
+pub fn[E] from_stream_parts(@Stream.Stream[ResponsePart, E], id_generator? : IdGenerator) -> @Stream.Stream[AgUiEvent, E]
+
+pub fn[A] get_json_schema_from_schema(@Schema.Schema[A]) -> @json.Json
+
+pub fn get_object_name(@json.Json, fallback? : String) -> String
+
+pub fn[E] handler((RunAgentInput) -> @Stream.Stream[AgUiEvent, E], RunAgentInput) -> @Stream.Stream[AgUiEvent, E]
+
+#alias(layerHttp)
+pub fn layer_http(String, name? : String) -> AgUiHttpLayer
+
+pub let model_name_tag : @Layer.ServiceTag[String]
+
+pub let protocol_version : String
+
+pub let provider_name_tag : @Layer.ServiceTag[String]
+
+pub fn reason_from_http_status(Int32, body? : @json.Json, http? : HttpContext, metadata? : Map[String, @json.Json], description? : String) -> AiErrorReason
+
+pub fn reasoning_delta_response(id~ : String, delta~ : String, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn reasoning_end_response(id~ : String, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn reasoning_part(text~ : String, options? : ProviderOptions) -> PromptPart
+
+pub fn reasoning_response(text~ : String, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn reasoning_start_response(id~ : String, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn response_finish_reason(ArrayView[ResponsePart]) -> FinishReason
+
+pub fn response_reasoning(ArrayView[ResponsePart]) -> Array[ResponsePart]
+
+pub fn response_reasoning_text(ArrayView[ResponsePart]) -> String?
+
+pub fn response_text(ArrayView[ResponsePart]) -> String
+
+pub fn response_tool_calls(ArrayView[ResponsePart]) -> Array[ResponsePart]
+
+pub fn response_tool_results(ArrayView[ResponsePart]) -> Array[ResponsePart]
+
+pub fn response_usage(ArrayView[ResponsePart]) -> Usage
+
+pub fn stringify_tool_arguments(@json.Json) -> String
+
+pub fn system_message(content~ : String, options? : ProviderOptions) -> Message
+
+pub fn text_delta_response(id~ : String, delta~ : String, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn text_end_response(id~ : String, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn text_part(text~ : String, options? : ProviderOptions) -> PromptPart
+
+pub fn text_response(text~ : String, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn text_start_response(id~ : String, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn to_codec_anthropic(@json.Json) -> @json.Json
+
+#alias(to_codec_open_ai)
+pub fn to_codec_openai(@json.Json) -> @json.Json
+
+#alias(toPrompt)
+pub fn to_prompt(RunAgentInput, trust_client_instructions? : Bool) -> Prompt
+
+pub fn tool_approval_request_part(approval_id~ : String, tool_call_id~ : String, options? : ProviderOptions) -> PromptPart
+
+pub fn tool_approval_request_response(approval_id~ : String, tool_call_id~ : String, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn tool_approval_response_part(approval_id~ : String, approved~ : Bool, reason? : String, options? : ProviderOptions) -> PromptPart
+
+pub fn tool_call_part(id~ : String, name~ : String, params~ : @json.Json, provider_executed? : Bool, options? : ProviderOptions) -> PromptPart
+
+pub fn tool_call_response(id~ : String, name~ : String, params~ : @json.Json, provider_executed? : Bool, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn tool_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message
+
+pub fn tool_model_output_to_text(ArrayView[PromptPart]) -> String
+
+pub fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart
+
+pub fn tool_result_response(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, encoded_result? : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, preliminary? : Bool, metadata? : ProviderOptions) -> ResponsePart
+
+pub fn unsafe_secure_json_parse(String) -> Result[@json.Json, String]
+
+pub fn user_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message
+
+pub fn user_message_text(String, options? : ProviderOptions) -> Message
+
+#alias(withRunLifecycle)
+pub fn[E] with_run_lifecycle(@Stream.Stream[AgUiEvent, E], thread_id~ : String, run_id~ : String) -> @Stream.Stream[AgUiEvent, E]
+
+pub fn[E] with_run_lifecycle_input(@Stream.Stream[AgUiEvent, E], RunAgentInput) -> @Stream.Stream[AgUiEvent, E]
+
+pub fn with_run_lifecycle_parts(ArrayView[AgUiEvent], thread_id~ : String, run_id~ : String) -> Array[AgUiEvent]
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror AiError {
+  Failed(source~ : String, operation~ : String, reason~ : AiErrorReason)
+}
+pub fn AiError::make(source~ : String, operation~ : String, reason~ : AiErrorReason) -> Self
+pub fn AiError::operation(Self) -> String
+pub fn AiError::output(Self, &Logger) -> Unit
+pub fn AiError::reason(Self) -> AiErrorReason
+pub fn AiError::source(Self) -> String
+pub fn AiError::to_string(Self) -> String
+pub impl Show for AiError
+
+pub(all) suberror AiIllegalArgumentError {
+  AiIllegalArgumentError(@Concurrent.IllegalArgumentError)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror ChatNotFoundError {
+  ChatNotFound(chat_id~ : String)
+}
+pub fn ChatNotFoundError::chat_id(Self) -> String
+pub fn ChatNotFoundError::make(String) -> Self
+
+// Types and methods
+pub(all) struct AgUiAgent {
+  toolkit : Toolkit
+  system : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AgUiContent {
+  Text(String)
+  Parts(Array[AgUiContentPart])
+}
+pub fn AgUiContent::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AgUiContentPart {
+  Text(text~ : String)
+  Image(source~ : AgUiPartSource)
+  Audio(source~ : AgUiPartSource)
+  Video(source~ : AgUiPartSource)
+  Document(source~ : AgUiPartSource)
+}
+pub fn AgUiContentPart::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AgUiContext {
+  description : String
+  value : String
+}
+pub fn AgUiContext::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AgUiEndpoint {
+  name : String
+  path : String
+  http_method : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AgUiEvent {
+  TextMessageStart(message_id~ : String, role~ : String, subagent_run_id~ : String?)
+  TextMessageContent(message_id~ : String, delta~ : String, subagent_run_id~ : String?)
+  TextMessageEnd(message_id~ : String, subagent_run_id~ : String?)
+  ToolCallStart(tool_call_id~ : String, tool_call_name~ : String, parent_message_id~ : String?, subagent_run_id~ : String?)
+  ToolCallArgs(tool_call_id~ : String, delta~ : String, subagent_run_id~ : String?)
+  ToolCallEnd(tool_call_id~ : String, subagent_run_id~ : String?)
+  ToolCallResult(message_id~ : String, tool_call_id~ : String, content~ : String, metadata~ : Map[String, @json.Json]?, subagent_run_id~ : String?)
+  ReasoningStart(message_id~ : String, subagent_run_id~ : String?)
+  ReasoningMessageStart(message_id~ : String, role~ : String, subagent_run_id~ : String?)
+  ReasoningMessageContent(message_id~ : String, delta~ : String, subagent_run_id~ : String?)
+  ReasoningMessageEnd(message_id~ : String, subagent_run_id~ : String?)
+  ReasoningEnd(message_id~ : String, subagent_run_id~ : String?)
+  StepStarted(step_name~ : String, subagent_run_id~ : String?)
+  StepFinished(step_name~ : String, subagent_run_id~ : String?)
+  RunStarted(thread_id~ : String, run_id~ : String, protocol_version~ : String?)
+  RunFinished(thread_id~ : String, run_id~ : String, outcome~ : @json.Json?, usage~ : @json.Json?)
+  RunError(message~ : String, code~ : String?, subagent_run_id~ : String?)
+  SubagentStarted(subagent_run_id~ : String)
+  SubagentFinished(subagent_run_id~ : String)
+  SubagentError(subagent_run_id~ : String, message~ : String)
+  Other(event_type~ : String, fields~ : Map[String, @json.Json])
+}
+pub fn AgUiEvent::event_type(Self) -> String
+pub fn AgUiEvent::from_json(@json.Json) -> Self?
+pub fn AgUiEvent::subagent_run_id(Self) -> String?
+pub fn AgUiEvent::to_json(Self) -> @json.Json
+pub fn AgUiEvent::with_subagent_run_id(Self, String?) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AgUiHttpLayer {
+  name : String
+  path : String
+  cache_control : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AgUiMessage {
+  Developer(id~ : String, content~ : String, metadata~ : Map[String, @json.Json]?)
+  System(id~ : String, content~ : String, metadata~ : Map[String, @json.Json]?)
+  User(id~ : String, content~ : AgUiContent, metadata~ : Map[String, @json.Json]?)
+  Assistant(id~ : String, content~ : String?, tool_calls~ : Array[AgUiToolCall], metadata~ : Map[String, @json.Json]?)
+  Tool(id~ : String, tool_call_id~ : String, content~ : AgUiContent, error~ : String?, metadata~ : Map[String, @json.Json]?)
+  Activity(id~ : String, activity_type~ : String, metadata~ : Map[String, @json.Json]?)
+  Reasoning(id~ : String, content~ : String, metadata~ : Map[String, @json.Json]?)
+}
+pub fn AgUiMessage::from_json(@json.Json) -> Self?
+pub fn AgUiMessage::role(Self) -> String
+pub fn AgUiMessage::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AgUiPartSource {
+  Data(mime_type~ : String, value~ : String)
+  Url(mime_type~ : String?, value~ : String)
+  FileHandle(mime_type~ : String?, value~ : String)
+}
+pub fn AgUiPartSource::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AgUiResumeEntry {
+  interrupt_id : String
+  status : String
+  payload : @json.Json?
+  metadata : Map[String, @json.Json]?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AgUiTool {
+  name : String
+  description : String
+  parameters : @json.Json?
+  metadata : Map[String, @json.Json]?
+}
+pub fn AgUiTool::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AgUiToolCall {
+  id : String
+  name : String
+  arguments : String
+}
+pub fn AgUiToolCall::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AiErrorReason {
+  NetworkError(reason~ : NetworkErrorKind, operation~ : String, url~ : String, description~ : String?, cause~ : String?)
+  RateLimitError(retry_after~ : @Concurrent.Duration?, metadata~ : Map[String, @json.Json], http~ : HttpContext?)
+  QuotaExhaustedError(reset_at~ : String?, metadata~ : Map[String, @json.Json], http~ : HttpContext?)
+  AuthenticationError(kind~ : AuthenticationKind, description~ : String?, metadata~ : Map[String, @json.Json], http~ : HttpContext?)
+  ContentPolicyError(description~ : String, metadata~ : Map[String, @json.Json], http~ : HttpContext?)
+  InvalidRequestError(parameter~ : String?, constraint~ : String?, description~ : String?, metadata~ : Map[String, @json.Json], http~ : HttpContext?)
+  InternalProviderError(description~ : String, metadata~ : Map[String, @json.Json], http~ : HttpContext?)
+  InvalidResponseError(description~ : String, metadata~ : Map[String, @json.Json], http~ : HttpContext?)
+  InvalidOutputError(description~ : String, metadata~ : Map[String, @json.Json], usage~ : UsageInfo?)
+  StructuredOutputError(description~ : String, response_text~ : String, metadata~ : Map[String, @json.Json], usage~ : UsageInfo?)
+  UnsupportedSchemaError(description~ : String, metadata~ : Map[String, @json.Json])
+  UnknownError(description~ : String?, metadata~ : Map[String, @json.Json], http~ : HttpContext?)
+  ToolNotFoundError(tool_name~ : String, available_tools~ : Array[String])
+  ToolParameterValidationError(tool_name~ : String, description~ : String)
+  InvalidToolResultError(tool_name~ : String, description~ : String)
+  ToolResultEncodingError(tool_name~ : String, tool_result~ : @json.Json, description~ : String)
+  ToolConfigurationError(tool_name~ : String, description~ : String)
+  ToolkitRequiredError(pending_approvals~ : Array[String], description~ : String?)
+  InvalidUserInputError(description~ : String)
+}
+pub fn AiErrorReason::description(Self) -> String?
+pub fn AiErrorReason::tag(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AuthenticationKind {
+  InvalidKey
+  ExpiredKey
+  MissingKey
+  InsufficientPermissions
+  Unknown
+}
+pub fn AuthenticationKind::tag(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BoundingBox {
+  left : Double
+  top : Double
+  right : Double
+  bottom : Double
+}
+
+pub(all) struct Chat {
+  history : @State.Ref[Prompt]
+}
+pub fn Chat::empty() -> Self
+pub fn Chat::export_history(Self) -> @json.Json
+pub fn Chat::from_export(@json.Json) -> Self raise AiError
+pub fn Chat::from_json(String) -> Self raise AiError
+pub fn Chat::from_prompt(Prompt) -> Self
+pub fn Chat::generate_object(Self, LanguageModel, GenerateOptions) -> GenerateObjectResponse raise AiError
+pub fn Chat::generate_text(Self, LanguageModel, GenerateOptions) -> GenerateTextResponse raise AiError
+pub fn Chat::generate_text_from(Self, LanguageModel, String, toolkit? : Toolkit) -> GenerateTextResponse raise AiError
+pub fn Chat::history(Self) -> Prompt
+pub fn Chat::set_history(Self, Prompt) -> Unit
+pub fn Chat::stream_text(Self, LanguageModel, GenerateOptions) -> @Stream.Stream[ResponsePart, AiError] raise AiError
+pub fn Chat::to_json(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ClassifyAnswer {
+  label : String
+  probabilities : Map[String, Double]
+  confidence : Double?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Decision {
+  Classify(instructions~ : DecisionDescription, criteria~ : Map[String, DecisionDescription?])
+  Rate(instructions~ : DecisionDescription, criteria~ : Array[RateLevel])
+  Probability(instructions~ : DecisionDescription, criteria_false~ : DecisionDescription?, criteria_true~ : DecisionDescription?)
+  Locate(image~ : String, instructions~ : String)
+}
+pub fn Decision::classify(DecisionDescription, Map[String, DecisionDescription?]) -> Self
+pub fn Decision::locate(image~ : String, instructions~ : String) -> Self
+pub fn Decision::probability(DecisionDescription, criteria_false? : DecisionDescription, criteria_true? : DecisionDescription) -> Self
+pub fn Decision::rate(DecisionDescription, ArrayView[RateLevel]) -> Self
+pub fn Decision::rate_labels(DecisionDescription, ArrayView[String]) -> Self
+pub fn Decision::tag(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecisionDefinition {
+  decisions : Map[String, Decision]
+}
+pub fn DecisionDefinition::make(Map[String, Decision]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DecisionDescription {
+  Text(String)
+  Json(@json.Json)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecisionImage {
+  media_type : String
+  data : FileData
+}
+pub fn DecisionImage::to_json(Self) -> @json.Json
+
+pub(all) struct DecisionModel {
+  language_model : LanguageModel
+}
+pub fn DecisionModel::decide(Self, DecisionDefinition, @json.Json) -> @json.Json raise AiError
+pub fn DecisionModel::decide_settled(Self, DecisionDefinition, @json.Json) -> @json.Json raise AiError
+pub fn DecisionModel::make(LanguageModel) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EmbedManyResponse {
+  embeddings : Array[Array[Double]]
+  usage : EmbeddingUsage
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EmbedResponse {
+  embedding : Array[Double]
+  usage : EmbeddingUsage
+}
+
+pub(all) struct EmbeddingModel {
+  dimensions : Int32?
+  embed_fn : (Array[String]) -> EmbedManyResponse raise AiError
+}
+pub fn EmbeddingModel::dimensions(Self) -> Int32?
+pub fn EmbeddingModel::embed(Self, String) -> EmbedResponse raise AiError
+pub fn EmbeddingModel::embed_many(Self, ArrayView[String]) -> EmbedManyResponse raise AiError
+pub fn EmbeddingModel::make((Array[String]) -> EmbedManyResponse raise AiError, dimensions? : Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EmbeddingRequest {
+  input : Array[String]
+}
+pub fn EmbeddingRequest::make(ArrayView[String]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EmbeddingUsage {
+  tokens : Int32?
+}
+pub fn EmbeddingUsage::make(tokens? : Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ExecutionFailure {
+  ExecutionDenied(reason~ : String)
+  ExecutionInterrupted(reason~ : String)
+}
+pub fn ExecutionFailure::failure_type(Self) -> String
+pub fn ExecutionFailure::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FailureMode {
+  Error
+  Result
+}
+pub fn FailureMode::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FailureOrigin {
+  Parameters
+  Handler
+  Result
+}
+pub fn FailureOrigin::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FileData {
+  Base64(String)
+  Bytes(Bytes)
+  Url(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FinishReason {
+  Stop
+  Length
+  ContentFilter
+  ToolCalls
+  Error
+  Pause
+  Other
+  Unknown
+}
+pub fn FinishReason::from_string(StringView) -> Self
+pub fn FinishReason::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GenerateObjectResponse {
+  content : Array[ResponsePart]
+  value : @json.Json?
+}
+pub fn GenerateObjectResponse::finish_reason(Self) -> FinishReason
+pub fn GenerateObjectResponse::make(ArrayView[ResponsePart], value? : @json.Json) -> Self
+pub fn GenerateObjectResponse::text(Self) -> String
+pub fn GenerateObjectResponse::usage(Self) -> Usage
+
+pub(all) struct GenerateOptions {
+  prompt : Prompt
+  toolkit : Toolkit?
+  tool_choice : ToolChoice
+  disable_tool_call_resolution : Bool
+  allow_empty : Bool
+  object_name : String?
+  schema : @json.Json?
+  tracker : ResponseIdTracker?
+}
+pub fn GenerateOptions::make(prompt~ : Prompt, toolkit? : Toolkit, tool_choice? : ToolChoice, disable_tool_call_resolution? : Bool, allow_empty? : Bool, object_name? : String, schema? : @json.Json, tracker? : ResponseIdTracker) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GenerateTextResponse {
+  content : Array[ResponsePart]
+}
+pub fn GenerateTextResponse::finish_reason(Self) -> FinishReason
+pub fn GenerateTextResponse::make(ArrayView[ResponsePart]) -> Self
+pub fn GenerateTextResponse::reasoning(Self) -> Array[ResponsePart]
+pub fn GenerateTextResponse::reasoning_text(Self) -> String?
+pub fn GenerateTextResponse::text(Self) -> String
+pub fn GenerateTextResponse::tool_calls(Self) -> Array[ResponsePart]
+pub fn GenerateTextResponse::tool_results(Self) -> Array[ResponsePart]
+pub fn GenerateTextResponse::usage(Self) -> Usage
+
+pub(all) struct HandlerContext {
+  tool_call_id : String?
+}
+pub fn HandlerContext::make(tool_call_id? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HandlerResult {
+  result : @json.Json
+  is_failure : Bool
+  failure_origin : FailureOrigin?
+  preliminary : Bool
+  encoded_result : @json.Json
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HttpContext {
+  response : HttpResponseDetails?
+  body : String?
+}
+pub fn HttpContext::make(response? : HttpResponseDetails, body? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HttpResponseDetails {
+  status : Int32
+  headers : Map[String, String]
+}
+pub fn HttpResponseDetails::make(Int32, headers? : Map[String, String]) -> Self
+
+pub(all) struct IdGenerator {
+  alphabet : String
+  prefix : String?
+  separator : String
+  size : Int32
+  random : @Concurrent.Random
+}
+#alias(generateId)
+pub fn IdGenerator::generate_id(Self) -> String
+pub fn IdGenerator::layer(IdGeneratorOptions, random? : @Concurrent.Random) -> Self raise AiIllegalArgumentError
+pub fn IdGenerator::make(IdGeneratorOptions, random? : @Concurrent.Random) -> Self raise AiIllegalArgumentError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct IdGeneratorOptions {
+  alphabet : String
+  prefix : String?
+  separator : String
+  size : Int32
+}
+pub fn IdGeneratorOptions::make(alphabet? : String, prefix? : String, separator? : String, size? : Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InputTokenUsage {
+  uncached : Int32?
+  total : Int32?
+  cache_read : Int32?
+  cache_write : Int32?
+}
+pub fn InputTokenUsage::empty() -> Self
+pub fn InputTokenUsage::make(uncached? : Int32, total? : Int32, cache_read? : Int32, cache_write? : Int32) -> Self
+pub fn InputTokenUsage::to_json(Self) -> @json.Json
+
+pub(all) struct LanguageModel {
+  generate_text_fn : (ProviderRequest) -> Array[ResponsePart] raise AiError
+  stream_text_fn : ((ProviderRequest) -> Array[ResponsePart] raise AiError)?
+  supports_system_messages_in_history : Bool
+}
+pub fn LanguageModel::generate_object(Self, GenerateOptions) -> GenerateObjectResponse raise AiError
+pub fn LanguageModel::generate_text(Self, GenerateOptions) -> GenerateTextResponse raise AiError
+pub fn LanguageModel::generate_text_from(Self, String, toolkit? : Toolkit) -> GenerateTextResponse raise AiError
+pub fn LanguageModel::make((ProviderRequest) -> Array[ResponsePart] raise AiError, stream_text? : (ProviderRequest) -> Array[ResponsePart] raise AiError, supports_system_messages_in_history? : Bool) -> Self
+pub fn LanguageModel::scripted(ArrayView[Array[ResponsePart]]) -> Self
+pub fn LanguageModel::stream_text(Self, GenerateOptions) -> @Stream.Stream[ResponsePart, AiError]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LocateAnswer {
+  boxes : Array[BoundingBox]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Message {
+  System(content~ : String, options~ : ProviderOptions, identity~ : UInt64)
+  User(content~ : Array[PromptPart], options~ : ProviderOptions, identity~ : UInt64)
+  Assistant(content~ : Array[PromptPart], options~ : ProviderOptions, identity~ : UInt64)
+  Tool(content~ : Array[PromptPart], options~ : ProviderOptions, identity~ : UInt64)
+}
+pub fn Message::from_json(@json.Json) -> Self?
+pub fn Message::identity(Self) -> UInt64
+pub fn Message::options(Self) -> ProviderOptions
+pub fn Message::role(Self) -> String
+pub fn Message::to_json(Self) -> @json.Json
+
+pub(all) struct Model {
+  provider : String
+  model_name : String
+  layer : @Layer.Layer[AiError]
+}
+pub fn Model::context(Self) -> @Layer.Context
+pub fn Model::make(String, String, layer? : @Layer.Layer[AiError]) -> Self
+
+pub(all) struct NameMapper {
+  custom_to_provider : Map[String, String]
+  provider_to_custom : Map[String, String]
+}
+pub fn NameMapper::custom_names(Self) -> Array[String]
+pub fn NameMapper::get_custom_name(Self, String) -> String
+pub fn NameMapper::get_provider_name(Self, String) -> String
+pub fn NameMapper::new(ArrayView[Tool]) -> Self
+pub fn NameMapper::provider_names(Self) -> Array[String]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum NetworkErrorKind {
+  TransportError
+  EncodeError
+  InvalidUrlError
+}
+pub fn NetworkErrorKind::tag(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OutputTokenUsage {
+  total : Int32?
+  text : Int32?
+  reasoning : Int32?
+}
+pub fn OutputTokenUsage::empty() -> Self
+pub fn OutputTokenUsage::make(total? : Int32, text? : Int32, reasoning? : Int32) -> Self
+pub fn OutputTokenUsage::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PrepareResult {
+  previous_response_id : String
+  prompt : Prompt
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ProbabilityAnswer {
+  probability : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Prompt {
+  content : Array[Message]
+}
+pub fn Prompt::append_system(Self, String) -> Self
+pub fn Prompt::concat(Self, Self) -> Self
+pub fn Prompt::concat_text(Self, String) -> Self
+pub fn Prompt::empty() -> Self
+pub fn Prompt::from_encoded_messages(ArrayView[@json.Json]) -> Self
+pub fn Prompt::from_json(@json.Json) -> Self?
+pub fn Prompt::from_messages(ArrayView[Message]) -> Self
+pub fn Prompt::from_response_parts(ArrayView[ResponsePart]) -> Self
+pub fn Prompt::make(String) -> Self
+pub fn Prompt::plain_text(Self) -> String
+pub fn Prompt::prepend_system(Self, String) -> Self
+pub fn Prompt::set_system(Self, String) -> Self
+pub fn Prompt::system_text(Self) -> String?
+pub fn Prompt::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PromptPart {
+  Text(text~ : String, options~ : ProviderOptions)
+  Reasoning(text~ : String, options~ : ProviderOptions)
+  File(media_type~ : String, file_name~ : String?, data~ : FileData, options~ : ProviderOptions)
+  ToolCall(id~ : String, name~ : String, params~ : @json.Json, provider_executed~ : Bool, options~ : ProviderOptions)
+  ToolResult(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output~ : Array[PromptPart]?, provider_executed~ : Bool, options~ : ProviderOptions)
+  ToolApprovalResponse(approval_id~ : String, approved~ : Bool, reason~ : String?, options~ : ProviderOptions)
+  ToolApprovalRequest(approval_id~ : String, tool_call_id~ : String, options~ : ProviderOptions)
+}
+pub fn PromptPart::from_json(@json.Json) -> Self?
+pub fn PromptPart::options(Self) -> ProviderOptions
+pub fn PromptPart::part_type(Self) -> String
+pub fn PromptPart::to_json(Self) -> @json.Json
+
+#alias(ResponseMetadata)
+#derive(Eq, @debug.Debug)
+pub(all) struct ProviderOptions {
+  entries : Map[String, @json.Json]
+}
+pub fn ProviderOptions::empty() -> Self
+pub fn ProviderOptions::is_empty(Self) -> Bool
+pub fn ProviderOptions::make(Map[String, @json.Json]) -> Self
+pub fn ProviderOptions::merge(Self, Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ProviderRequest {
+  prompt : Prompt
+  tools : Array[Tool]
+  response_format : ResponseFormat
+  tool_choice : ToolChoice
+  previous_response_id : String?
+  incremental_prompt : Prompt?
+  incremental_fallback : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RateAnswer {
+  rating : Double
+  label : String
+  probabilities : Map[String, Double]
+  confidence : Double?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RateLevel {
+  label : String
+  description : DecisionDescription
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ResponseFormat {
+  Text
+  Json(object_name~ : String, schema~ : @json.Json)
+}
+
+pub(all) struct ResponseIdTracker {
+  sent : Map[UInt64, String]
+}
+pub fn ResponseIdTracker::clear_unsafe(Self) -> Unit
+pub fn ResponseIdTracker::make() -> Self
+pub fn ResponseIdTracker::mark_parts(Self, ArrayView[Message], String) -> Unit
+pub fn ResponseIdTracker::mark_prompt(Self, Prompt, String) -> Unit
+pub fn ResponseIdTracker::prepare_unsafe(Self, Prompt) -> PrepareResult?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ResponsePart {
+  Text(text~ : String, metadata~ : ProviderOptions)
+  TextStart(id~ : String, metadata~ : ProviderOptions)
+  TextDelta(id~ : String, delta~ : String, metadata~ : ProviderOptions)
+  TextEnd(id~ : String, metadata~ : ProviderOptions)
+  Reasoning(text~ : String, metadata~ : ProviderOptions)
+  ReasoningStart(id~ : String, metadata~ : ProviderOptions)
+  ReasoningDelta(id~ : String, delta~ : String, metadata~ : ProviderOptions)
+  ReasoningEnd(id~ : String, metadata~ : ProviderOptions)
+  ToolParamsStart(id~ : String, name~ : String, provider_executed~ : Bool, metadata~ : ProviderOptions)
+  ToolParamsDelta(id~ : String, delta~ : String, metadata~ : ProviderOptions)
+  ToolParamsEnd(id~ : String, metadata~ : ProviderOptions)
+  ToolCall(id~ : String, name~ : String, params~ : @json.Json, provider_executed~ : Bool, metadata~ : ProviderOptions)
+  ToolResult(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, encoded_result~ : @json.Json, model_output~ : Array[PromptPart]?, provider_executed~ : Bool, preliminary~ : Bool, metadata~ : ProviderOptions)
+  ToolApprovalRequest(approval_id~ : String, tool_call_id~ : String, metadata~ : ProviderOptions)
+  File(media_type~ : String, data~ : Bytes, metadata~ : ProviderOptions)
+  Source(source~ : SourcePart)
+  ResponseMetadata(id~ : String?, model_id~ : String?, timestamp~ : String?, metadata~ : ProviderOptions)
+  Finish(reason~ : FinishReason, usage~ : Usage, response~ : HttpResponseDetails?, metadata~ : ProviderOptions)
+  Error(error~ : @json.Json, metadata~ : ProviderOptions)
+}
+pub fn ResponsePart::from_json(@json.Json) -> Self?
+pub fn ResponsePart::part_type(Self) -> String
+pub fn ResponsePart::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RunAgentInput {
+  thread_id : String
+  run_id : String
+  protocol_version : String?
+  parent_run_id : String?
+  state : @json.Json?
+  messages : Array[AgUiMessage]
+  tools : Array[AgUiTool]
+  context : Array[AgUiContext]
+  forwarded_props : @json.Json?
+  resume_entry : AgUiResumeEntry?
+}
+pub fn RunAgentInput::from_json(@json.Json) -> Self?
+pub fn RunAgentInput::make(thread_id~ : String, run_id~ : String, messages? : Array[AgUiMessage], tools? : Array[AgUiTool], context? : Array[AgUiContext], protocol_version? : String, parent_run_id? : String, state? : @json.Json, forwarded_props? : @json.Json, resume_entry? : AgUiResumeEntry) -> Self
+pub fn RunAgentInput::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RunInput {
+  input : RunAgentInput
+}
+pub fn RunInput::make(RunAgentInput) -> Self
+pub fn RunInput::value(Self) -> RunAgentInput
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Skill {
+  frontmatter : SkillFrontmatter
+  instructions : String
+  files : Map[String, SkillFileContent]
+}
+pub fn Skill::from_files(Map[String, SkillFileContent]) -> Self raise AiIllegalArgumentError
+pub fn Skill::make(frontmatter~ : SkillFrontmatter, instructions~ : String, files? : Map[String, SkillFileContent]) -> Self raise AiIllegalArgumentError
+pub fn Skill::to_files(Self) -> Map[String, SkillFileContent]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SkillFileContent {
+  Text(String)
+  Binary(Bytes)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SkillFrontmatter {
+  name : String
+  description : String
+  license : String?
+  compatibility : String?
+  metadata : Map[String, String]?
+  allowed_tools : String?
+  rest : Map[String, @json.Json]
+}
+pub fn SkillFrontmatter::make(name~ : String, description~ : String, license? : String, compatibility? : String, metadata? : Map[String, String], allowed_tools? : String, rest? : Map[String, @json.Json]) -> Self raise AiIllegalArgumentError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SourcePart {
+  Document(id~ : String, media_type~ : String, title~ : String, file_name~ : String?, metadata~ : ProviderOptions)
+  Url(id~ : String, url~ : String, title~ : String, metadata~ : ProviderOptions)
+}
+
+pub(all) struct Tokenizer {
+  tokenize_prompt : (Prompt) -> Array[Int32] raise AiError
+}
+pub fn Tokenizer::make((Prompt) -> Array[Int32] raise AiError) -> Self
+pub fn Tokenizer::tokenize(Self, Prompt) -> Array[Int32] raise AiError
+pub fn Tokenizer::tokenize_text(Self, String) -> Array[Int32] raise AiError
+pub fn Tokenizer::truncate(Self, Prompt, Int32) -> Prompt raise AiError
+pub fn Tokenizer::words() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Tool {
+  name : String
+  description : String?
+  json_schema : @json.Json
+  execution : ToolExecution
+  failure_mode : FailureMode
+  annotations : ToolAnnotations
+  kind : ToolKind
+}
+pub fn Tool::dynamic(String, description? : String, json_schema? : @json.Json, execution? : ToolExecution, failure_mode? : FailureMode, annotations? : ToolAnnotations) -> Self
+pub fn Tool::get_description(Self) -> String?
+pub fn Tool::get_json_schema(Self) -> @json.Json
+pub fn Tool::get_strict_mode(Self) -> Bool?
+pub fn Tool::is_client_executed(Self) -> Bool
+pub fn Tool::is_dynamic(Self) -> Bool
+pub fn Tool::is_provider_defined(Self) -> Bool
+pub fn Tool::is_user_defined(Self) -> Bool
+pub fn Tool::make(String, description? : String, json_schema? : @json.Json, execution? : ToolExecution, failure_mode? : FailureMode, annotations? : ToolAnnotations) -> Self
+pub fn Tool::provider_defined(id~ : String, name~ : String, provider_name~ : String, description? : String, json_schema? : @json.Json, requires_handler? : Bool, args? : @json.Json, failure_mode? : FailureMode, annotations? : ToolAnnotations) -> Self
+pub fn Tool::title(Self) -> String?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ToolAnnotations {
+  title : String?
+  meta : Map[String, @json.Json]
+  readonly_ : Bool
+  destructive : Bool
+  idempotent : Bool
+  open_world : Bool
+  strict : Bool?
+}
+pub fn ToolAnnotations::default() -> Self
+pub fn ToolAnnotations::make(title? : String, meta? : Map[String, @json.Json], readonly_? : Bool, destructive? : Bool, idempotent? : Bool, open_world? : Bool, strict? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ToolChoice {
+  Auto
+  None_
+  Required
+  Named(name~ : String)
+}
+pub fn ToolChoice::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ToolExecution {
+  Client
+  Server
+}
+pub fn ToolExecution::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ToolKind {
+  UserDefined
+  ProviderDefined(id~ : String, provider_name~ : String, requires_handler~ : Bool, args~ : @json.Json)
+  Dynamic(json_schema~ : @json.Json?)
+}
+
+pub(all) struct Toolkit {
+  tools : Map[String, Tool]
+  handlers : Map[String, (@json.Json, HandlerContext) -> HandlerResult raise AiError]
+}
+pub fn Toolkit::empty() -> Self
+pub fn Toolkit::get(Self, StringView) -> Tool?
+pub fn Toolkit::handle(Self, String, @json.Json, tool_call_id? : String) -> HandlerResult raise AiError
+pub fn Toolkit::make(ArrayView[Tool]) -> Self
+pub fn Toolkit::merge(Self, Self) -> Self
+pub fn Toolkit::tool_list(Self) -> Array[Tool]
+pub fn Toolkit::with_handler(Self, String, (@json.Json) -> @json.Json raise AiError) -> Self
+pub fn Toolkit::with_handler_context(Self, String, (@json.Json, HandlerContext) -> HandlerResult raise AiError) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Transcription {
+  text : String
+  language : String?
+  usage : TranscriptionUsage
+}
+pub fn Transcription::make(text~ : String, language? : String, usage? : TranscriptionUsage) -> Self
+
+pub(all) struct TranscriptionModel {
+  transcribe_fn : (Bytes, String) -> Transcription raise AiError
+}
+pub fn TranscriptionModel::make((Bytes, String) -> Transcription raise AiError) -> Self
+pub fn TranscriptionModel::transcribe(Self, Bytes, media_type? : String) -> Transcription raise AiError
+pub fn TranscriptionModel::transcribe_live(Self, Bytes, media_type? : String) -> @Stream.Stream[String, AiError]
+pub fn TranscriptionModel::transcribe_live_buffered(Self, Bytes, media_type? : String) -> Transcription raise AiError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TranscriptionUsage {
+  duration_seconds : Double?
+  tokens : Int32?
+}
+pub fn TranscriptionUsage::make(duration_seconds? : Double, tokens? : Int32) -> Self
+
+#alias(DecisionUsage)
+#derive(Eq, @debug.Debug)
+pub(all) struct Usage {
+  input_tokens : InputTokenUsage
+  output_tokens : OutputTokenUsage
+}
+pub fn Usage::empty() -> Self
+pub fn Usage::from_json(@json.Json) -> Self
+pub fn Usage::make(input_tokens? : InputTokenUsage, output_tokens? : OutputTokenUsage) -> Self
+pub fn Usage::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UsageInfo {
+  prompt_tokens : Int32?
+  completion_tokens : Int32?
+  total_tokens : Int32?
+}
+pub fn UsageInfo::make(prompt_tokens? : Int32, completion_tokens? : Int32, total_tokens? : Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WorkloadIdentity {
+  token_url : String
+  default_expires_in : @Concurrent.Duration?
+}
+pub fn WorkloadIdentity::exchange_body(Self, String) -> @json.Json
+pub fn WorkloadIdentity::make(token_url~ : String, default_expires_in? : @Concurrent.Duration) -> Self raise AiError
+
+// Type aliases
+pub type AgUiMetadata = Map[String, @json.Json]
+
+pub type ProviderMetadata = Map[String, @json.Json]
+
+pub type ToolHandler = (@json.Json, HandlerContext) -> HandlerResult raise AiError
+
+// Traits

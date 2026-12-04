@@ -8,9 +8,6 @@
     },
     "schema/SchemaAOTCompiler": {
       "skip": "JS code-generation compilers for Schema; MoonBit Schema decodes directly"
-    },
-    "ai/TranscriptionModel": {
-      "skip": "LLM provider/chat layer: out of scope, see opraying/agent"
     }
   }
 }

@@ -1,6 +1,6 @@
-# Wave 13 parity audit: SQLite host-engine driver and Redis client
+# Wave 13 parity audit: SQLite, Redis, and Effect AI
 
-This file records the Wave 13 SQLite and Redis slices against Effect 4.2.0. It does not cover AI, and it does not replace earlier wave audits.
+This file records the Wave 13 SQLite, Redis, and AI slices against Effect 4.2.0. It does not replace earlier wave audits.
 
 ## SQLite host-engine driver
 
@@ -107,3 +107,68 @@ Commands run on this branch:
 - `moon test -p Redis --target native` — 65 passed, 0 failed (5 live tests skipped without `MBT_REDIS_URL`).
 - `moon test -p Redis --target wasm` — 60 passed, 0 failed.
 - `moon test -p Redis --target js` — 60 passed, 0 failed.
+
+## Effect 4.2.0 AI language-model SDK
+
+Every case is recorded from Effect 4.2.0 (`effect/src/ai/`) and exercised by `Ai/ai_test.mbt` on `native`, `wasm`, and `js`. This document covers only the AI slice. It does not replace `docs/AUDIT_WAVE12.md`.
+
+**Status words:** fixed / allowlisted / noted / open / verified — same as earlier waves.
+
+## Scope
+
+The 23 previously skipped Effect `ai/*` LLM modules are now implemented in the new `@Ai` package (pure MoonBit, `native+wasm+js`, zero FFI). `Mcp*` is unchanged in this wave except that `McpClient.toolkit` remains n/a (converting MCP server tools into an `Ai.Toolkit` would add an `Ai` dependency to `Mcp` and was left as follow-up). `chat/*` is still out of scope.
+
+HTTP providers are not called in unit tests. `LanguageModel::scripted` is the in-repo stand-in for `LanguageModel.make`. `AgUiServer` lands the Effect API surface (`endpoint`, `handler`, `layerHttp`, `agent`, `agentHandler`, `RunInput`) without mounting a live `HttpApi` router.
+
+## Modules implemented
+
+| Effect module | MoonBit | Notes |
+|---|---|---|
+| `AiError` | `AiError`, `AiErrorReason`, `ai_illegal` | `module`/`method` are reserved; fields are `source` / `operation`. `IllegalArgumentError` is wrapped as `AiIllegalArgumentError` because the Concurrent struct is not a raise-able error type. |
+| `Prompt` | `Prompt`, `Message`, `PromptPart` | `concat`, `set_system`, `prepend_system`, `append_system`, `from_response_parts` follow Effect (prepend/append keep the original system message and insert a combined leading one). |
+| `Response` | `ResponsePart`, usage / finish helpers | Streaming and complete part constructors. |
+| `Tool` / `Toolkit` | `Tool`, `Toolkit` | Default execution is `Server`. Client-executed tools have no handler. |
+| `LanguageModel` | `LanguageModel`, `GenerateOptions` | `generate_text` / `generate_object` / `stream_text`; tool resolution is one-shot per call. |
+| `Chat` | `Chat` | In-memory history `Ref`. `export` is `export_history`. |
+| `IdGenerator` | `IdGenerator` | Default `id_` + 16 alphanumeric characters. |
+| `Tokenizer` | `Tokenizer` | `truncate` keeps the newest messages that fit. |
+| `ResponseIdTracker` | `ResponseIdTracker` | Tracks by per-message `identity` (MoonBit has no JS object identity). |
+| `Model` | `Model` | Layer-style provider/model name tags. |
+| `Skill` | `Skill`, `SkillFrontmatter` | SKILL.md YAML frontmatter, `to_files` / `from_files`. |
+| `Telemetry` | `add_span_attributes`, `add_gen_ai_annotations` | Observe attributes are `String`/`String`. |
+| `Decision` / `DecisionModel` | `Decision`, `DecisionModel` | `classify` / `rate` / `probability` / `locate` / `make`; `decide` via `generate_object`. |
+| `EmbeddingModel` / `TranscriptionModel` | same names | Hooks plus scripted-friendly constructors; no live provider. |
+| `WorkloadIdentity` | `WorkloadIdentity` | URL checks and exchange body only; HTTP is left to the caller. |
+| `OpenAiStructuredOutput` / `AnthropicStructuredOutput` | `to_codec_openai`, `to_codec_anthropic` | JSON Schema keyword/format filters. |
+| `AgUi` / `AgUiSchema` / `AgUiServer` | same names | `protocolVersion = "1.0"`, `to_prompt`, `from_stream_parts`, `with_run_lifecycle`. Server is API surface without full HttpApi wiring. |
+
+## API matrix (23 modules un-skipped; 0 missing)
+
+`EFFECT_SRC` pointed at Effect 4.2.0. After this wave: **305** mapped modules, **0 missing**, **45** skipped (was 68). The 29 `ai/*` modules (MCP + the new LLM surface, including `TranscriptionModel`) are all mapped.
+
+AI lowercase-export coverage: **112 same**, **6 alias**, **22 n/a**, **0 missing**.
+
+### Still n/a (with reasons in `scripts/api-matrix.map.d/ai.json`)
+
+| Effect export | Reason |
+|---|---|
+| `isAiError` / `isAiErrorReason` / `isPrompt` / `isMessage` / `isPart` / `isMcpClient*` | Runtime type guards; MoonBit types are matched statically |
+| `Prompt.makePart` / `makeMessage` / `Response.makePart` | Typed constructors (`text_part`, `system_message`, `tool_call_response`, ...) instead of a string-tagged factory |
+| `Chat.makePersisted` / `layerPersisted` | Persistence layers are not in this slice; `Chat` is an in-memory `Ref` of `Prompt` |
+| `LanguageModel.defaultCodecTransformer` | Provider codec hook; no live HTTP provider is wired |
+| `Tool.failureResultSchema` / `isEmptyParamsRecord` | TypeScript Schema / record helpers; tools take JSON Schema as `Json` |
+| `McpClient.toolkit` | Follow-up: would convert MCP server tools into an `Ai.Toolkit` and add an `Ai` dependency to `Mcp` |
+
+## Tests
+
+`Ai/ai_test.mbt`: Prompt / Response / scripted `LanguageModel` / toolkit tool loop / client-executed tools skipped by the loop / Chat history / `AgUi.to_prompt` (trusted and untrusted, tool-result naming) / event lifecycle and JSON codecs.
+
+Results (package `opraying/concurrent/Ai`): **11/11 passed** on `native`, `wasm`, and `js`. `moon check --deny-warn` and `./scripts/concurrent-build.sh check Ai` are clean on all three targets.
+
+## Leftovers
+
+- Live HTTP providers (OpenAI, Anthropic, …) and `AgUiServer` HttpApi/SSE router mounting
+- `Chat.makePersisted` / `layerPersisted`
+- `LanguageModel` multi-round `maxSteps` auto-loop (Effect `Chat.streamText` + `agent`)
+- `McpClient.toolkit` glue
+- `chat/*` remains out of scope
