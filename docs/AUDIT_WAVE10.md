@@ -57,9 +57,7 @@ Phase 1 did not change the matrix (signature-only wording / wire bits). Phase 3 
 ## Not covered (open)
 
 - **SchemaBinary:** `, got undefined` wording when `reportInput` is on, if a future suite compares SchemaIssue text.
-- **Otlp:** the new suite is still thin (11 cases).
-- **Crypto:** no deterministic oracle yet for AEAD / asymmetric algorithms.
-- **Jose:** JWE is not covered (needs a fixed RNG).
+- **Otlp / Crypto AEAD+asymmetric / Jose JWE:** addressed in Wave 11 — see `docs/AUDIT_WAVE11.md` (Otlp 11→87; AEAD/Ed25519/X25519 and JWE dir/A256GCM recorded; ECDSA/RSA/ML-DSA signatures still cannot be seeded).
 - **State:** `ScopedCache.refresh` is still a separate path; this pass only added Cache refresh/get races.
 - **Platform:** real FileSystem / Terminal; Windows paths.
 - **Testing**, full **Async**.
