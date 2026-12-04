@@ -48,6 +48,13 @@
 - Left as-is: js `rediss://` still depends on `@Net` TLS (unsupported on js, same as `Socket::connect`); queue `poll` stays non-blocking; ResultPersistence keeps the `[value, expires]` envelope rather than Redis `PX`; no Effect-style raw-ops `Redis.make`.
 - Tests: fake-socket coverage on native, wasm, and js. Live tests remain gated on `MBT_REDIS_URL`. Audit: `docs/AUDIT_WAVE13.md`.
 
+### Wave 13 AI follow-up: Chat persistence, maxSteps, and AgUi SSE (Effect 4.2.0)
+
+- **AgUi:** evaluated as yes — mount a live HttpApi POST + SSE transport on the already-landed AG-UI protocol, using existing `@HttpApi` `StreamSse` / `encode_sse_stream`. `AgUiHttpLayer::mount` / `mount_agent` serve `text/event-stream` with `Cache-Control: no-cache`. Invalid `RunAgentInput` (missing `threadId` / `runId`) and frontend/server tool-name conflicts return HTTP 400 before the stream opens. `agent` / `agent_stream` use `Chat.stream_text` with `max_steps` and a summary `RUN_FINISHED`. SSE keepalive comments every 15 seconds are still a leftover (`as_stream_sse` has no `keepAlive` interval).
+- **Chat persistence:** `Chat::make_persisted` / `layer_persisted` over `@Persistence.KeyValueStore`, with a percent-encoded `storeId:` prefix and a `[prompt, expires|null]` envelope. `get` / `get_or_create` treat missing or expired ids as `ChatPersistenceError::NotFound`. New messages share a `messageId` under `effect/ai/Chat/Persisted`.
+- **Streaming:** `Chat.stream_text` is incremental and auto-loops on `max_steps` when a round ends in fully resolved tool calls. `LanguageModel.stream_text` can take a `stream_parts` hook and resolves server tools as calls appear. `Chat.generate_text` remains a single round.
+- Still not started: live HTTP providers and `McpClient.toolkit`. `chat/*` and Effect `internal/` stay out of scope.
+- Tests: `@Ai` **21/21** on native, wasm, and js. Audit: `docs/AUDIT_WAVE13.md`.
 
 ### Wave 10 (partial): State cache concurrency and Http Url/Etag oracle holes (Effect 4.2.0)
 

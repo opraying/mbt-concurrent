@@ -2,16 +2,22 @@
 // Prompt, Response, AiError, Tool, Toolkit, LanguageModel, Chat, and related
 // services (IdGenerator, Model, Skill, Tokenizer, Telemetry, Decision,
 // Embedding, Transcription, structured-output helpers, and Ag-UI).
+// Chat persistence is backed by @Persistence.KeyValueStore. AgUiServer can
+// mount a live HttpApi POST + SSE transport.
 
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/debug",
   "moonbitlang/core/encoding/base64",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Encoding",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/HttpApi",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
+  "opraying/concurrent/Persistence",
   "opraying/concurrent/Schema",
   "opraying/concurrent/State",
   "opraying/concurrent/Stream",

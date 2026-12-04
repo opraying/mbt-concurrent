@@ -164,13 +164,116 @@ pub fn Chat::generate_object(
 }
 
 ///|
-/// Stream text, appending the completed turn to history when the stream
-/// finishes successfully (Effect `Chat.streamText`).
+/// A copy of `options` whose prompt is `prompt` (other fields unchanged).
+fn generate_options_with_prompt(options : GenerateOptions, prompt : Prompt) -> GenerateOptions {
+  GenerateOptions::make(
+    prompt~,
+    toolkit?=options.toolkit,
+    tool_choice=options.tool_choice,
+    disable_tool_call_resolution=options.disable_tool_call_resolution,
+    allow_empty=options.allow_empty,
+    object_name?=options.object_name,
+    schema?=options.schema,
+    tracker?=options.tracker,
+    max_steps=options.max_steps,
+  )
+}
+
+///|
+/// A round continues the `max_steps` loop when it ended in tool calls that
+/// all have a final (non-preliminary) result (Effect `Chat.streamText`
+/// `shouldContinue`). A client-executed tool call or an approval request
+/// has none, and an incomplete finish ends the loop.
+pub fn should_continue_round(round : ArrayView[ResponsePart]) -> Bool {
+  let mut finish_is_tool_calls = false
+  for part in round {
+    match part {
+      Finish(reason~, ..) =>
+        if reason is ToolCalls {
+          finish_is_tool_calls = true
+        }
+      _ => ()
+    }
+  }
+  if !finish_is_tool_calls {
+    return false
+  }
+  let pending : Array[String] = []
+  fn add_pending(id : String) -> Unit {
+    if !pending.contains(id) {
+      pending.push(id)
+    }
+  }
+  fn remove_pending(id : String) -> Unit {
+    let mut i = 0
+    while i < pending.length() {
+      if pending[i] == id {
+        pending.remove(i) |> ignore
+        break
+      }
+      i = i + 1
+    }
+  }
+  let mut saw_tool_call = false
+  for part in round {
+    match part {
+      ToolCall(id~, ..) => {
+        saw_tool_call = true
+        add_pending(id)
+      }
+      ToolResult(id~, preliminary~, ..) =>
+        if !preliminary {
+          remove_pending(id)
+        }
+      _ => ()
+    }
+  }
+  pending.is_empty() && saw_tool_call
+}
+
+///|
+/// Stream text incrementally, appending completed and in-progress parts to
+/// history when the stream ends, fails, or is interrupted (Effect
+/// `Chat.streamText`). With `max_steps`, the chat calls the model again when
+/// a round ended in tool calls that were all resolved, for at most
+/// `max_steps` rounds.
 pub fn Chat::stream_text(
   self : Chat,
   model : LanguageModel,
   options : GenerateOptions,
-) -> @Stream.Stream[ResponsePart, AiError] raise AiError {
-  let response = self.generate_text(model, options)
-  @Stream.Stream::from_iter(response.content.iter())
+) -> @Stream.Stream[ResponsePart, AiError] {
+  @Stream.Stream::suspend(() => {
+    let max_steps = options.max_steps
+    let completed : @State.Ref[Prompt] = @State.Ref::new(
+      self.history().concat(options.prompt),
+    )
+    let parts : @State.Ref[Array[ResponsePart]] = @State.Ref::new([])
+    fn complete_round() -> Array[ResponsePart] {
+      let round = parts.get()
+      completed.set(completed.get().concat(Prompt::from_response_parts(round[:])))
+      parts.set([])
+      round
+    }
+    fn run_round(step : Int) -> @Stream.Stream[ResponsePart, AiError] {
+      let round_options = generate_options_with_prompt(options, completed.get())
+      model
+      .stream_text(round_options)
+      .tap(fn(part) { parts.get().push(part) })
+      .concat(
+        @Stream.Stream::suspend(() => {
+          let round = complete_round()
+          if step < max_steps && should_continue_round(round[:]) {
+            run_round(step + 1)
+          } else {
+            @Stream.Stream::empty()
+          }
+        }),
+      )
+    }
+    run_round(1).ensuring(() => {
+      self.set_history(
+        completed.get().concat(Prompt::from_response_parts(parts.get()[:])),
+      )
+    })
+  })
 }

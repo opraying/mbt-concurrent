@@ -110,14 +110,7 @@
       "targets": [
         "Ai.Chat",
         "Ai.*"
-      ],
-      "na": [
-        "layerPersisted",
-        "makePersisted"
-      ],
-      "naReasons": {
-        "layerPersisted|makePersisted": "Chat persistence layers (makePersisted/layerPersisted) are not in this slice; Chat is an in-memory Ref of Prompt"
-      }
+      ]
     },
     "ai/Decision": {
       "targets": [

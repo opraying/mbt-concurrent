@@ -72,6 +72,27 @@ pub fn ProviderOptions::merge(
 }
 
 ///|
+/// Read the metadata stored under `key`, if any.
+pub fn ProviderOptions::get(self : ProviderOptions, key : String) -> Json? {
+  self.entries.get(key)
+}
+
+///|
+/// Return a copy with `key` set to `value`.
+pub fn ProviderOptions::set(
+  self : ProviderOptions,
+  key : String,
+  value : Json,
+) -> ProviderOptions {
+  let entries : Map[String, Json] = Map([])
+  for kv in self.entries {
+    entries[kv.0] = kv.1
+  }
+  entries[key] = value
+  { entries, }
+}
+
+///|
 fn ProviderOptions::to_json(self : ProviderOptions) -> Json {
   Json::object(self.entries)
 }
@@ -517,6 +538,17 @@ pub fn Message::options(self : Message) -> ProviderOptions {
     | User(options~, ..)
     | Assistant(options~, ..)
     | Tool(options~, ..) => options
+  }
+}
+
+///|
+/// A copy of this message with `options`, keeping the original identity.
+pub fn Message::with_options(self : Message, options : ProviderOptions) -> Message {
+  match self {
+    System(content~, identity~, ..) => System(content~, options~, identity~)
+    User(content~, identity~, ..) => User(content~, options~, identity~)
+    Assistant(content~, identity~, ..) => Assistant(content~, options~, identity~)
+    Tool(content~, identity~, ..) => Tool(content~, options~, identity~)
   }
 }
 

@@ -300,3 +300,32 @@ This slice keeps Redis a pure-MoonBit RESP2 client over `@Net` (no new FFI) and 
 
 Unit tests over in-memory `@Net.Socket::pair()` (no live Redis): subscribe reconnect after a disconnect; scope close during reconnect backoff returns promptly; lock-refresh `expireAll` runs after `poll` without another poll when `scope` and `group` are set, and stops when the scope closes. Live tests remain gated on `MBT_REDIS_URL`.
 
+## Wave 13 AI follow-up: Chat persistence, maxSteps, and AgUi SSE
+
+This section is additive. It does not replace the SQLite, Redis, AI, hardening, or oracle sections above.
+
+### AgUi recommendation: yes
+
+Ray asked to evaluate AgUi before expanding it. The remaining work is mounting a live HttpApi/SSE transport on a protocol that already landed in `@Ai` (`AgUi` / `AgUiSchema` / `AgUiServer`, `protocolVersion = "1.0"`, `to_prompt`, `from_stream_parts`, `with_run_lifecycle`). This repo already has `HttpApiSchema::as_stream_sse` / `encode_sse_stream`, `HttpApiBuilder::handle_raw`, and an in-process `HttpApiTest` client. The mount is pure MoonBit, uses existing packages, and is useful for production `@Ai`. It does not need the excluded Effect `chat/` or `ui/` directories, and a stub router would not have been worth adding.
+
+**Implemented:** `AgUiEndpoint::http_api_endpoint`, `AgUiHttpLayer::mount` / `router` / `mount_agent` / `agent_router`. POST JSON `RunAgentInput` (requires `threadId` and `runId`) returns a `text/event-stream` of AG-UI events with `Cache-Control: no-cache`. An invalid body or a frontend/server tool-name conflict is answered with HTTP 400 before the stream opens. `agent` / `agent_stream` use `Chat.stream_text` with `max_steps` and append a summary `RUN_FINISHED` (usage and `pendingToolCallIds`).
+
+**Leftover:** SSE keepalive comments every 15 seconds are not implemented. `@HttpApi.HttpApiSchema::as_stream_sse` has no `keepAlive` interval yet; this is a gap, not a reason to skip the mount.
+
+### Chat persistence and streaming
+
+- `Chat::make_persisted` / `layer_persisted` (Effect `makePersisted` / `layerPersisted`) are backed by `@Persistence.KeyValueStore`. History is stored as `JSON.stringify([prompt, expiresAtMillis | null])` under a percent-encoded `storeId:` prefix, matching this repo's other persistence envelopes. `get` / `get_or_create` raise `ChatPersistenceError::NotFound` for a missing or expired id. New messages are stamped with a shared `messageId` under the provider-options key `effect/ai/Chat/Persisted`.
+- `Chat.stream_text` no longer materializes via `generate_text`. It pulls `LanguageModel.stream_text` incrementally, loops on `max_steps` when `should_continue_round` is true (finish reason `tool-calls` and every tool call has a final result), and writes history in `ensuring` so an interrupted or failed round keeps partial output. `Chat.generate_text` stays single-round, as in Effect 4.2.0.
+- `LanguageModel.stream_text` accepts an optional `stream_parts` hook. Otherwise the array hook (or `generate_text`) is emitted one part at a time, and server tools are resolved as `tool-call` parts appear.
+
+### Still leftovers (not started in this slice)
+
+- Live HTTP providers (OpenAI, Anthropic, …)
+- `McpClient.toolkit` glue
+- `chat/*` remains out of scope; Effect `internal/` is reference-only and is not a public module
+
+### Tests (verified)
+
+- `moon check --deny-warn --target native|wasm|js Ai` — clean
+- `moon test --target native|wasm|js -p opraying/concurrent/Ai` — **21/21** on each target (the original 11 plus follow-up coverage for persistence, `max_steps`, and AgUi SSE)
+- API matrix (regenerated with `EFFECT_SRC` set): **306** mapped modules, **same 3532** + **alias 168** = **3700** matched, **n/a 371** (was 373; `Chat.makePersisted` / `layerPersisted` are now same), **missing 0**, **skipped 44**

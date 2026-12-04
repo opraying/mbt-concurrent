@@ -54,6 +54,9 @@ pub(all) struct GenerateOptions {
   object_name : String?
   schema : Json?
   tracker : ResponseIdTracker?
+  /// The most model rounds `Chat.stream_text` may run (Effect `maxSteps`).
+  /// Defaults to `1`. `LanguageModel` ignores this field.
+  max_steps : Int
 }
 
 ///|
@@ -68,6 +71,7 @@ pub fn GenerateOptions::make(
   object_name? : String,
   schema? : Json,
   tracker? : ResponseIdTracker,
+  max_steps~ : Int = 1,
 ) -> GenerateOptions {
   {
     prompt,
@@ -78,6 +82,7 @@ pub fn GenerateOptions::make(
     object_name,
     schema,
     tracker,
+    max_steps: if max_steps < 1 { 1 } else { max_steps },
   }
 }
 
@@ -177,6 +182,7 @@ pub fn GenerateObjectResponse::usage(self : GenerateObjectResponse) -> Usage {
 pub(all) struct LanguageModel {
   generate_text_fn : (ProviderRequest) -> Array[ResponsePart] raise AiError
   stream_text_fn : ((ProviderRequest) -> Array[ResponsePart] raise AiError)?
+  stream_parts_fn : ((ProviderRequest) -> @Stream.Stream[ResponsePart, AiError])?
   supports_system_messages_in_history : Bool
 }
 
@@ -308,11 +314,13 @@ fn maybe_mark_tracker(options : GenerateOptions, request : ProviderRequest, part
 pub fn LanguageModel::make(
   generate_text : (ProviderRequest) -> Array[ResponsePart] raise AiError,
   stream_text? : (ProviderRequest) -> Array[ResponsePart] raise AiError,
+  stream_parts? : (ProviderRequest) -> @Stream.Stream[ResponsePart, AiError],
   supports_system_messages_in_history~ : Bool = true,
 ) -> LanguageModel {
   {
     generate_text_fn: generate_text,
     stream_text_fn: stream_text,
+    stream_parts_fn: stream_parts,
     supports_system_messages_in_history,
   }
 }
@@ -451,31 +459,82 @@ pub fn LanguageModel::generate_object(
 }
 
 ///|
-/// Stream text parts (Effect `LanguageModel.streamText`). Tool resolution is
-/// applied after the provider stream is collected, then the resolved parts
-/// are re-emitted. Use `generate_text` when only the final array is needed.
+/// Stream one raw part, then a resolved tool result when the toolkit can
+/// handle that call on the server.
+fn resolve_stream_part(
+  part : ResponsePart,
+  toolkit : Toolkit,
+) -> @Stream.Stream[ResponsePart, AiError] {
+  match part {
+    ToolCall(id~, name~, params~, provider_executed~, metadata~) => {
+      ignore(metadata)
+      if provider_executed {
+        return @Stream.Stream::succeed(part)
+      }
+      match toolkit.get(name) {
+        None => @Stream.Stream::succeed(part)
+        Some(tool) =>
+          if tool.is_client_executed() {
+            @Stream.Stream::succeed(part)
+          } else {
+            let result = toolkit.handle(name, params, tool_call_id=id) catch {
+              e => return @Stream.Stream::fail(e)
+            }
+            @Stream.Stream::from_array(
+              [
+                part,
+                tool_result_response(
+                  id~,
+                  name~,
+                  is_failure=result.is_failure,
+                  result=result.result,
+                  encoded_result=result.encoded_result,
+                  provider_executed=false,
+                  preliminary=result.preliminary,
+                ),
+              ],
+            )
+          }
+      }
+    }
+    _ => @Stream.Stream::succeed(part)
+  }
+}
+
+///|
+/// Stream text parts (Effect `LanguageModel.streamText`). When a `stream_parts`
+/// hook is provided, parts are pulled incrementally; otherwise the array hook
+/// (or `generate_text`) is collected and then emitted one part at a time.
+/// Server tool calls are resolved as they appear, so a `tool-result` follows
+/// its `tool-call` before later parts.
 pub fn LanguageModel::stream_text(
   self : LanguageModel,
   options : GenerateOptions,
 ) -> @Stream.Stream[ResponsePart, AiError] {
   let request = prepare_request(options, Text)
-  let hook = match self.stream_text_fn {
-    Some(h) => h
-    None => self.generate_text_fn
-  }
-  let raw = hook(request) catch {
-    e => return @Stream.Stream::fail(e)
+  let raw = match self.stream_parts_fn {
+    Some(h) => h(request)
+    None => {
+      let hook = match self.stream_text_fn {
+        Some(h) => h
+        None => self.generate_text_fn
+      }
+      let parts = hook(request) catch {
+        e => return @Stream.Stream::fail(e)
+      }
+      @Stream.Stream::from_iter(parts.iter())
+    }
   }
   let resolved = if options.disable_tool_call_resolution {
     raw
   } else {
     match options.toolkit {
-      Some(tk) => resolve_tools(raw, tk) catch {
-        e => return @Stream.Stream::fail(e)
-      }
+      Some(tk) => raw.flat_map(fn(part) { resolve_stream_part(part, tk) })
       None => raw
     }
   }
-  maybe_mark_tracker(options, request, resolved[:])
-  @Stream.Stream::from_iter(resolved.iter())
+  let acc : @State.Ref[Array[ResponsePart]] = @State.Ref::new([])
+  resolved
+  .tap(fn(part) { acc.get().push(part) })
+  .ensuring(() => { maybe_mark_tracker(options, request, acc.get()[:]) })
 }

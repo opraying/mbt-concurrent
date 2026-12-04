@@ -5,8 +5,11 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/HttpApi",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
+  "opraying/concurrent/Persistence",
   "opraying/concurrent/Schema",
   "opraying/concurrent/State",
   "opraying/concurrent/Stream",
@@ -17,10 +20,16 @@ pub fn add_gen_ai_annotations(Map[String, String], system? : String, model? : St
 
 pub fn add_span_attributes(Map[String, String], Map[String, String]) -> Map[String, String]
 
-pub fn agent(Toolkit, system? : String) -> AgUiAgent
+pub fn agent(Toolkit, system? : String, max_steps? : Int32) -> AgUiAgent
 
 #alias(agentHandler)
 pub fn agent_handler(AgUiAgent, RunAgentInput, LanguageModel) -> @Stream.Stream[AgUiEvent, AiError] raise AiError
+
+pub fn agent_has_tool_conflict(AgUiAgent, RunAgentInput) -> Bool
+
+pub fn agent_stream(AgUiAgent, RunAgentInput, LanguageModel) -> @Stream.Stream[AgUiEvent, AiError]
+
+pub fn agui_event_schema() -> @Schema.Schema[AgUiEvent]
 
 #alias(protocolVersion)
 pub fn agui_protocol_version() -> String
@@ -65,6 +74,8 @@ pub fn layer_http(String, name? : String) -> AgUiHttpLayer
 
 pub let model_name_tag : @Layer.ServiceTag[String]
 
+pub let persisted_chat_options_key : String
+
 pub let protocol_version : String
 
 pub let provider_name_tag : @Layer.ServiceTag[String]
@@ -94,6 +105,10 @@ pub fn response_tool_calls(ArrayView[ResponsePart]) -> Array[ResponsePart]
 pub fn response_tool_results(ArrayView[ResponsePart]) -> Array[ResponsePart]
 
 pub fn response_usage(ArrayView[ResponsePart]) -> Usage
+
+pub fn run_agent_input_schema() -> @Schema.Schema[RunAgentInput]
+
+pub fn should_continue_round(ArrayView[ResponsePart]) -> Bool
 
 pub fn stringify_tool_arguments(@json.Json) -> String
 
@@ -172,10 +187,19 @@ pub(all) suberror ChatNotFoundError {
 pub fn ChatNotFoundError::chat_id(Self) -> String
 pub fn ChatNotFoundError::make(String) -> Self
 
+#derive(Eq, @debug.Debug)
+pub(all) suberror ChatPersistenceError {
+  PersistenceFailed(message~ : String)
+  NotFound(chat_id~ : String)
+}
+pub fn ChatPersistenceError::make(String) -> Self
+pub fn ChatPersistenceError::message(Self) -> String
+
 // Types and methods
 pub(all) struct AgUiAgent {
   toolkit : Toolkit
   system : String?
+  max_steps : Int32
 }
 
 #derive(Eq, @debug.Debug)
@@ -208,6 +232,7 @@ pub(all) struct AgUiEndpoint {
   path : String
   http_method : String
 }
+pub fn AgUiEndpoint::http_api_endpoint(Self) -> @HttpApi.HttpApiEndpoint[Unit, Unit, Unit, RunAgentInput, AgUiEvent, @HttpApi.HttpApiError]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AgUiEvent {
@@ -245,6 +270,12 @@ pub(all) struct AgUiHttpLayer {
   path : String
   cache_control : String
 }
+pub fn AgUiHttpLayer::agent_router(Self, AgUiAgent, LanguageModel) -> @Http.HttpRouter
+pub fn AgUiHttpLayer::api(Self) -> @HttpApi.HttpApi
+pub fn[E] AgUiHttpLayer::mount(Self, (RunAgentInput) -> @Stream.Stream[AgUiEvent, E]) -> @HttpApi.HttpApiBuilder
+pub fn AgUiHttpLayer::mount_agent(Self, AgUiAgent, LanguageModel) -> @HttpApi.HttpApiBuilder
+pub fn[E] AgUiHttpLayer::router(Self, (RunAgentInput) -> @Stream.Stream[AgUiEvent, E]) -> @Http.HttpRouter
+pub fn AgUiHttpLayer::run_endpoint(Self) -> @HttpApi.HttpApiEndpoint[Unit, Unit, Unit, RunAgentInput, AgUiEvent, @HttpApi.HttpApiError]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AgUiMessage {
@@ -348,9 +379,25 @@ pub fn Chat::generate_object(Self, LanguageModel, GenerateOptions) -> GenerateOb
 pub fn Chat::generate_text(Self, LanguageModel, GenerateOptions) -> GenerateTextResponse raise AiError
 pub fn Chat::generate_text_from(Self, LanguageModel, String, toolkit? : Toolkit) -> GenerateTextResponse raise AiError
 pub fn Chat::history(Self) -> Prompt
+#alias(layerPersisted)
+pub fn[E] Chat::layer_persisted(String, store? : @Persistence.KeyValueStore, clock? : @Concurrent.Clock, id_generator? : IdGenerator, tag? : @Layer.ServiceTag[ChatPersistence]) -> @Layer.Layer[E]
+#alias(makePersisted)
+pub fn Chat::make_persisted(String, store? : @Persistence.KeyValueStore, clock? : @Concurrent.Clock, id_generator? : IdGenerator) -> ChatPersistence
 pub fn Chat::set_history(Self, Prompt) -> Unit
-pub fn Chat::stream_text(Self, LanguageModel, GenerateOptions) -> @Stream.Stream[ResponsePart, AiError] raise AiError
+pub fn Chat::stream_text(Self, LanguageModel, GenerateOptions) -> @Stream.Stream[ResponsePart, AiError]
 pub fn Chat::to_json(Self) -> String
+
+#alias(Persistence)
+pub(all) struct ChatPersistence {
+  store_id : String
+  store : @Persistence.KeyValueStore
+  clock : @Concurrent.Clock?
+  id_generator : IdGenerator
+}
+pub async fn ChatPersistence::get(Self, String, time_to_live? : @Concurrent.Duration) -> PersistedChat raise ChatPersistenceError
+pub async fn ChatPersistence::get_or_create(Self, String, time_to_live? : @Concurrent.Duration) -> PersistedChat raise ChatPersistenceError
+pub fn ChatPersistence::store_id(Self) -> String
+pub fn ChatPersistence::tag() -> @Layer.ServiceTag[Self]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ClassifyAnswer {
@@ -495,8 +542,9 @@ pub(all) struct GenerateOptions {
   object_name : String?
   schema : @json.Json?
   tracker : ResponseIdTracker?
+  max_steps : Int32
 }
-pub fn GenerateOptions::make(prompt~ : Prompt, toolkit? : Toolkit, tool_choice? : ToolChoice, disable_tool_call_resolution? : Bool, allow_empty? : Bool, object_name? : String, schema? : @json.Json, tracker? : ResponseIdTracker) -> Self
+pub fn GenerateOptions::make(prompt~ : Prompt, toolkit? : Toolkit, tool_choice? : ToolChoice, disable_tool_call_resolution? : Bool, allow_empty? : Bool, object_name? : String, schema? : @json.Json, tracker? : ResponseIdTracker, max_steps? : Int32) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct GenerateTextResponse {
@@ -574,12 +622,13 @@ pub fn InputTokenUsage::to_json(Self) -> @json.Json
 pub(all) struct LanguageModel {
   generate_text_fn : (ProviderRequest) -> Array[ResponsePart] raise AiError
   stream_text_fn : ((ProviderRequest) -> Array[ResponsePart] raise AiError)?
+  stream_parts_fn : ((ProviderRequest) -> @Stream.Stream[ResponsePart, AiError])?
   supports_system_messages_in_history : Bool
 }
 pub fn LanguageModel::generate_object(Self, GenerateOptions) -> GenerateObjectResponse raise AiError
 pub fn LanguageModel::generate_text(Self, GenerateOptions) -> GenerateTextResponse raise AiError
 pub fn LanguageModel::generate_text_from(Self, String, toolkit? : Toolkit) -> GenerateTextResponse raise AiError
-pub fn LanguageModel::make((ProviderRequest) -> Array[ResponsePart] raise AiError, stream_text? : (ProviderRequest) -> Array[ResponsePart] raise AiError, supports_system_messages_in_history? : Bool) -> Self
+pub fn LanguageModel::make((ProviderRequest) -> Array[ResponsePart] raise AiError, stream_text? : (ProviderRequest) -> Array[ResponsePart] raise AiError, stream_parts? : (ProviderRequest) -> @Stream.Stream[ResponsePart, AiError], supports_system_messages_in_history? : Bool) -> Self
 pub fn LanguageModel::scripted(ArrayView[Array[ResponsePart]]) -> Self
 pub fn LanguageModel::stream_text(Self, GenerateOptions) -> @Stream.Stream[ResponsePart, AiError]
 
@@ -600,6 +649,7 @@ pub fn Message::identity(Self) -> UInt64
 pub fn Message::options(Self) -> ProviderOptions
 pub fn Message::role(Self) -> String
 pub fn Message::to_json(Self) -> @json.Json
+pub fn Message::with_options(Self, ProviderOptions) -> Self
 
 pub(all) struct Model {
   provider : String
@@ -636,6 +686,25 @@ pub(all) struct OutputTokenUsage {
 pub fn OutputTokenUsage::empty() -> Self
 pub fn OutputTokenUsage::make(total? : Int32, text? : Int32, reasoning? : Int32) -> Self
 pub fn OutputTokenUsage::to_json(Self) -> @json.Json
+
+#alias(Persisted)
+pub(all) struct PersistedChat {
+  chat : Chat
+  id : String
+  store : @Persistence.KeyValueStore
+  ttl : @Concurrent.Duration?
+  clock : @Concurrent.Clock?
+  id_generator : IdGenerator
+}
+pub fn PersistedChat::chat(Self) -> Chat
+pub async fn PersistedChat::generate_object(Self, LanguageModel, GenerateOptions) -> GenerateObjectResponse raise AiError
+pub async fn PersistedChat::generate_text(Self, LanguageModel, GenerateOptions) -> GenerateTextResponse raise AiError
+pub async fn PersistedChat::generate_text_from(Self, LanguageModel, String, toolkit? : Toolkit) -> GenerateTextResponse raise AiError
+pub fn PersistedChat::history(Self) -> Prompt
+pub fn PersistedChat::id(Self) -> String
+pub async fn PersistedChat::save(Self) -> Unit raise ChatPersistenceError
+pub async fn PersistedChat::save_from(Self, Prompt) -> Unit raise ChatPersistenceError
+pub fn PersistedChat::stream_text(Self, LanguageModel, GenerateOptions) -> @Stream.Stream[ResponsePart, AiError]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PrepareResult {
@@ -688,9 +757,11 @@ pub(all) struct ProviderOptions {
   entries : Map[String, @json.Json]
 }
 pub fn ProviderOptions::empty() -> Self
+pub fn ProviderOptions::get(Self, String) -> @json.Json?
 pub fn ProviderOptions::is_empty(Self) -> Bool
 pub fn ProviderOptions::make(Map[String, @json.Json]) -> Self
 pub fn ProviderOptions::merge(Self, Self) -> Self
+pub fn ProviderOptions::set(Self, String, @json.Json) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ProviderRequest {

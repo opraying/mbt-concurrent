@@ -31161,10 +31161,17 @@
     "effect": "agent",
     "status": "same",
     "ours": "@Ai.agent",
-    "sig": "fn agent(Toolkit, system? : String) -> AgUiAgent"
+    "sig": "fn agent(Toolkit, system? : String, max_steps? : Int32) -> AgUiAgent"
    }
   ],
   "oursOnly": [
+   "@Ai.AgUiEndpoint::http_api_endpoint",
+   "@Ai.AgUiHttpLayer::agent_router",
+   "@Ai.AgUiHttpLayer::api",
+   "@Ai.AgUiHttpLayer::mount",
+   "@Ai.AgUiHttpLayer::mount_agent",
+   "@Ai.AgUiHttpLayer::router",
+   "@Ai.AgUiHttpLayer::run_endpoint",
    "@Ai.RunInput::make",
    "@Ai.RunInput::value"
   ],
@@ -31281,13 +31288,15 @@
    },
    {
     "effect": "makePersisted",
-    "status": "n/a",
-    "reason": "Chat persistence layers (makePersisted/layerPersisted) are not in this slice; Chat is an in-memory Ref of Prompt"
+    "status": "same",
+    "ours": "@Ai.Chat::make_persisted",
+    "sig": "fn Chat::make_persisted(String, store? : @Persistence.KeyValueStore, clock? : @Concurrent.Clock, id_generator? : IdGenerator) -> ChatPersistence"
    },
    {
     "effect": "layerPersisted",
-    "status": "n/a",
-    "reason": "Chat persistence layers (makePersisted/layerPersisted) are not in this slice; Chat is an in-memory Ref of Prompt"
+    "status": "same",
+    "ours": "@Ai.Chat::layer_persisted",
+    "sig": "fn[E] Chat::layer_persisted(String, store? : @Persistence.KeyValueStore, clock? : @Concurrent.Clock, id_generator? : IdGenerator, tag? : @Layer.ServiceTag[ChatPersistence]) -> @Layer.Layer[E]"
    }
   ],
   "oursOnly": [
@@ -31301,8 +31310,7 @@
    "@Ai.Chat::to_json"
   ],
   "count": {
-   "same": 4,
-   "n/a": 2
+   "same": 6
   }
  },
  {
@@ -32151,6 +32159,7 @@
    "@Ai.Message::options",
    "@Ai.Message::role",
    "@Ai.Message::to_json",
+   "@Ai.Message::with_options",
    "@Ai.Prompt::concat_text",
    "@Ai.Prompt::from_encoded_messages",
    "@Ai.Prompt::from_json",
