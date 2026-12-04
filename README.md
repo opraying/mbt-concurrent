@@ -14,15 +14,18 @@ The concurrency, scope, STM, and schedule ideas were studied in [selune](https:/
 
 ## Example
 
-`examples/hello` is the smallest program. `examples/workbench` walks the larger surface. A program starts from the concurrent core:
+`examples/hello` is the module smoke test. The characteristic use is structured concurrency: two lookups run together and do not leak fibers. This fragment is the shape of [Getting started](docs/guides/getting-started.mbt.md):
 
 ```moonbit
-fn main {
-  println("hello from opraying/concurrent")
+async fn fetch_user(id : Int32) -> @Concurrent.Outcome[String, String] {
+  ignore(@Async.sleep(@Concurrent.Duration::millis(5L)))
+  @Concurrent.Outcome::Success("user-\{id}")
 }
+
+let both = @Async.all2(() => fetch_user(1), () => fetch_user(2))
 ```
 
-Run it with `moon run examples/hello`. The workbench is the place to read fibers, streams, and the HTTP and CLI packages together.
+`examples/workbench` walks fibers, streams, and the HTTP and CLI packages together. The guide snippets are compiled and tested by `moon test`.
 
 ## Guides
 
