@@ -45,5 +45,9 @@
     "tag:uint32-serial": "Forced by the language: the SOA serial is a UInt32, so 4294967296 cannot be constructed; Effect rejects it at run time (\"invalid SOA record serial\")",
     "tag:open-kind": "SocketError::OpenError carries no Unknown/Timeout kind (a timeout is OpenError with a detail), so its message is always Effect's Unknown text \"An error occurred during Open\"; not a wire format (SocketError has no encoding here)"
   },
-  "platform": {}
+  "platform": {},
+  "crypto": {},
+  "jose": {},
+  "protobuf": {},
+  "otlp": {}
 }

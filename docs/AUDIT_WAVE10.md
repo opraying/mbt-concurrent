@@ -33,8 +33,21 @@ Unchanged by this phase (signature-only wording / wire bits). Re-run `node scrip
 
 ## Not covered (open) — deferred to parallel Wave 10 slices
 
-- New oracle suites: `Crypto`, `Jose`, `Protobuf`, `Otlp` (export bodies already checked byte-for-byte in unit/parity tests), `Testing`, full `Async`.
+- New oracle suites: `Testing`, full `Async`.
+- ~~`Crypto`, `Jose`, `Protobuf`, `Otlp` oracle suites~~ — done in Phase 2 below.
 - **State:** cancellation of a singleflight leader and `refresh` racing a `get` (unit-tested only).
 - **Http:** `Url` setters and `Etag::from_bytes`.
 - **Platform:** real FileSystem / Terminal; Windows paths.
 - **Mcp:** no Effect 4.2.0 counterpart. **SqlPg:** live Postgres tests.
+
+## Phase 2 — Crypto / Jose / Protobuf / Otlp oracle suites (Effect Wire)
+
+| Suite | Package | Cases | Covers | Found |
+|---|---|---|---|---|
+| crypto | Crypto | 415 | `Digest.digest`/`digestHex`, `Password.decode`/`encode` PHC, `Mac.sign`/`key` | **verified:** digests, PHC encode/decode, and HMAC tags match Effect 4.2.0. Bcrypt PHC strings are accepted by MoonBit but rejected by Effect `Password.decode` — excluded from the suite (not allowlisted). |
+| jose | Jose | 99 | JWK thumbprint/URI, JWS HMAC sign/verify, JWT HMAC sign | **verified:** thumbprints and compact JWS/JWT match Effect 4.2.0. |
+| protobuf | Protobuf | 221 | `ProtobufWriter`/`ProtobufReader` scalars, nested/packed/random messages, malformed tags | **fixed:** `ProtobufWriter::float`/`double` now write Effect/JS canonical quiet NaNs (`0x7fc0_0000` / `0x7ff8_0000_0000_0000`). |
+| otlp | Otlp | 11 | traces/metrics/logs protobuf export bodies beyond the existing unit/parity checks | **fixed:** Otlp `PbWriter::write_double` uses the same canonical quiet NaN. Extended coverage for attributes, spans, histograms, summaries, and log bodies. |
+
+Allowlist: no new language-forced entries for these suites (`crypto`/`jose`/`protobuf`/`otlp` keys are empty).
+
