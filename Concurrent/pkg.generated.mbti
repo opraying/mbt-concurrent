@@ -179,6 +179,7 @@ pub fn Console::group_end(Self) -> Unit
 pub fn Console::info(Self, String) -> Unit
 pub fn Console::live() -> Self
 pub fn Console::log(Self, ConsoleLevel, String) -> Unit
+pub fn Console::log_line(Self, String) -> Unit
 pub fn Console::make((ConsoleLevel, String) -> Unit) -> Self
 pub fn Console::silent() -> Self
 pub fn Console::table(Self, ArrayView[Array[(String, String)]], columns? : ArrayView[String]) -> Unit
@@ -197,6 +198,7 @@ pub(all) enum ConsoleLevel {
   Info
   Warn
   Error
+  Log
 }
 pub fn ConsoleLevel::output(Self, &Logger) -> Unit
 pub impl Show for ConsoleLevel

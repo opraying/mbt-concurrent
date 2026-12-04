@@ -10,7 +10,8 @@
         "isJoseErrorReason"
       ],
       "naReasons": {
-        "isJoseErrorReason": "static typing: JoseErrorReason is a closed enum"
+        "isJoseErrorReason": "static typing: JoseErrorReason is a closed enum",
+        "isJoseError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
       }
     },
     "jose/Jws": {

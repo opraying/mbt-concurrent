@@ -26,12 +26,24 @@
         "catchReason",
         "catchReasons",
         "unwrapReason"
-      ]
+      ],
+      "naReasons": {
+        "isStream": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "fromReadableStream|toReadableStreamWith|toReadableStream|toReadableStreamEffect": "Web Streams API (browser/Deno) has no MoonBit counterpart",
+        "fromAsyncIterable|toAsyncIterableWith|toAsyncIterableEffect|toAsyncIterable": "JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel",
+        "fromEventListener": "DOM EventTarget listener adapter; not applicable outside a JS host",
+        "tapErrorTag|catchTag|catchTags|catchReason|catchReasons|unwrapReason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically",
+        "bind|bindEffect|bindTo|let": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
+      }
     },
     "Sink": {
       "na": [
         "fromWritableStream"
-      ]
+      ],
+      "naReasons": {
+        "isSink": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "fromWritableStream": "Web Streams API (browser/Deno) has no MoonBit counterpart"
+      }
     },
     "Channel": {
       "na": [
@@ -48,7 +60,14 @@
         "catchReason",
         "catchReasons",
         "unwrapReason"
-      ]
+      ],
+      "naReasons": {
+        "isChannel": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "fromReadableStream|pullIntoWritableStream|fromWritableStream|fromTransformStream": "Web Streams API (browser/Deno) has no MoonBit counterpart",
+        "fromAsyncIterable|fromAsyncIterableArray": "JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel",
+        "catchTag|catchReason|catchReasons|unwrapReason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically",
+        "bind|bindTo|let": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
+      }
     },
     "Pull": {
       "na": []

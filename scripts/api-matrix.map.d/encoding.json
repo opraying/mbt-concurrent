@@ -3,7 +3,10 @@
     "encoding/EncodingError": {
       "targets": [
         "Encoding.EncodingError"
-      ]
+      ],
+      "naReasons": {
+        "isEncodingError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "encoding/Base64": {
       "targets": [
@@ -26,7 +29,10 @@
       ],
       "na": [
         "isCsvError"
-      ]
+      ],
+      "naReasons": {
+        "isCsvError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "encoding/Ndjson": {
       "targets": [
@@ -34,7 +40,10 @@
       ],
       "na": [
         "isNdjsonError"
-      ]
+      ],
+      "naReasons": {
+        "isNdjsonError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "encoding/JsonArray": {
       "targets": [
@@ -42,7 +51,10 @@
       ],
       "na": [
         "isJsonArrayError"
-      ]
+      ],
+      "naReasons": {
+        "isJsonArrayError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "encoding/Sse": {
       "targets": [
@@ -85,7 +97,10 @@
       ],
       "na": [
         "isXmlError"
-      ]
+      ],
+      "naReasons": {
+        "isXmlError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "encoding/Tar": {
       "targets": [
@@ -93,7 +108,10 @@
       ],
       "na": [
         "isTarError"
-      ]
+      ],
+      "naReasons": {
+        "isTarError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "encoding/Zip": {
       "targets": [
@@ -101,7 +119,10 @@
       ],
       "na": [
         "isZipError"
-      ]
+      ],
+      "naReasons": {
+        "isZipError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     }
   },
   "aliases": {}

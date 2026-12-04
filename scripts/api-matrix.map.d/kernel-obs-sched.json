@@ -8,7 +8,11 @@
       ],
       "na": [
         "consolePrettyBrowser"
-      ]
+      ],
+      "naReasons": {
+        "isLogger": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "consolePrettyBrowser": "browser-specific pretty logger; Console / Logger pretty text is host-agnostic"
+      }
     },
     "Metric": {
       "targets": [
@@ -20,17 +24,28 @@
         "Observe.Frequency",
         "Layer.FiberRuntimeMetrics"
       ],
-      "na": []
+      "na": [],
+      "naReasons": {
+        "isMetric": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Schedule": {
       "na": [
         "setInputType"
-      ]
+      ],
+      "naReasons": {
+        "isSchedule": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "setInputType": "TypeScript-only Schedule input narrowing; MoonBit schedules are ordinary typed values"
+      }
     },
     "Cron": {
       "na": [
         "isCronParseError"
-      ]
+      ],
+      "naReasons": {
+        "isCron": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "isCronParseError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     }
   },
   "aliases": {

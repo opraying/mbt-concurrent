@@ -32,6 +32,14 @@
 - **Ai**: Effect-aligned prompt/response model, toolkit tool loop, in-memory Chat, Skill files, structured-output schema filters, Decision/Embedding/Transcription/WorkloadIdentity helpers, and AG-UI `toPrompt` / `fromStreamParts` / `withRunLifecycle` (`protocolVersion = "1.0"`). No live HTTP provider in this slice.
 - Audit: `docs/AUDIT_WAVE13.md`.
 
+### Wave 13: Testing and Async Effect oracles, and remaining n/a reasons (Effect 4.2.0)
+
+- **Testing oracle** (31 cases): TestClock scripts and TestConsole `*Lines`, generated from Effect 4.2.0. Runner precomputes under TestHarness and checks with sync `oracle_check`. Allowlisted: `clock/zero-sleep` (MoonBit 0ms sleep completes immediately; Effect drains only on `adjust` / `setTime`).
+- **Async oracle** (61 cases): Task, Deferred, Latch, Semaphore, Fiber, and TestClock sleep / `timeoutOption` / race. Runner uses `@Concurrent.TestClock` and `@Async.Env::test_env`. Allowlisted: `sem/zero` (`MultiSemaphore::release` clamps to `max_permits`) and `clock/race-ready-wins` (an already-succeeded `Task::race` completes without a scheduler turn).
+- **Console**: additive `ConsoleLevel::Log` and `Console::log_line` so TestConsole `logLines` can be compared without changing `lines()`.
+- **API matrix**: all 283 previously empty n/a reasons filled (373/373 reasoned). New entries for Deferred, Latch, PathFilter, and Redacted. Totals unchanged (306 mapped, same 3530, alias 168, n/a 373, missing 0, skipped 44). Tests: Testing 43/43 native and 37/37 wasm/js; Async 95/95 and Concurrent 94/94 on native/wasm/js; oracles 1/1 on all three targets. Audit: `docs/AUDIT_WAVE13.md`.
+
+
 ### Wave 10 (partial): State cache concurrency and Http Url/Etag oracle holes (Effect 4.2.0)
 
 - **State** (breaking): `Cache::refresh` matches Effect 4.2.0:

@@ -25,7 +25,11 @@
         "isSocketAddress",
         "isScopedIpv6Literal",
         "inetAddressFromNativeUnsafe"
-      ]
+      ],
+      "naReasons": {
+        "isIpv4Address|isIpv6Address|isIpAddress|isMacAddress|isInetAddressV4|isInetAddressV6|isInetAddress|isUnixPathAddress|isSocketAddress|isScopedIpv6Literal": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "inetAddressFromNativeUnsafe": "Node.js / host native address object constructor; MoonBit parses addresses from text or octets"
+      }
     },
     "net/IpNetwork": {
       "targets": [
@@ -36,7 +40,10 @@
       "na": [
         "isIpv4Network",
         "isIpv6Network"
-      ]
+      ],
+      "naReasons": {
+        "isIpv4Network|isIpv6Network|isIpNetwork": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "net/IpInterface": {
       "targets": [
@@ -47,7 +54,10 @@
       "na": [
         "isIpv4Interface",
         "isIpv6Interface"
-      ]
+      ],
+      "naReasons": {
+        "isIpv4Interface|isIpv6Interface|isIpInterface": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "net/Host": {
       "targets": [
@@ -59,7 +69,10 @@
       "na": [
         "isDomainName",
         "isHostPort"
-      ]
+      ],
+      "naReasons": {
+        "isDomainName|isHost|isHostPort": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "net/Dns": {
       "targets": [
@@ -71,7 +84,10 @@
       "na": [
         "isRecordType",
         "isDnsRecord"
-      ]
+      ],
+      "naReasons": {
+        "isRecordType|isDnsRecord": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "net/AddressResolver": {
       "targets": [
@@ -95,7 +111,8 @@
         "isSocketError": "static typing: SocketError is a suberror type",
         "fromTransformStream": "Web Streams API (browser/Deno) has no MoonBit counterpart",
         "layerWebSocketConstructorGlobal": "no global WebSocket constructor service: WebSocketConn::connect opens the RFC 6455 client directly",
-        "layerWebSocket": "layers are built from an opened socket: Socket::layer(conn.to_socket())"
+        "layerWebSocket": "layers are built from an opened socket: Socket::layer(conn.to_socket())",
+        "isSocket": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
       }
     },
     "socket/SocketServer": {
@@ -109,7 +126,10 @@
       ],
       "na": [
         "isDatagramSocketError"
-      ]
+      ],
+      "naReasons": {
+        "isDatagramSocketError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     }
   },
   "aliases": {

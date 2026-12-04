@@ -226,3 +226,53 @@ A first js test run on this branch still left timestamped `/tmp` databases becau
 - Did not start the Testing/Async oracles slice (`wave13/oracles` was left alone). No `Sql` / Persistence / AI source edits, so conflict risk with that work is low (docs only append to `docs/AUDIT_WAVE13.md`).
 - API matrix was not regenerated (no mapped API or map-file changes).
 - Did not push, open a PR, or squash onto main. The primary checkout was not modified.
+
+## Testing and Async Effect oracles, and remaining n/a reasons
+
+This section covers the leftover Testing/Async Effect oracles and the remaining empty n/a reasons. It does not replace the SQLite, Redis, or AI slices above.
+
+### Oracles
+
+Generated from Effect 4.2.0 with `EFFECT_DIR` pointing at `mbt-effect/node_modules/effect`:
+
+`node scripts/oracle/gen.mjs testing async`
+
+- **Testing** (31 cases): TestClock scripts and TestConsole single-string `*Lines`. Runner `Testing/oracle_testing_test.mbt` uses TestHarness, precomputes results, then looks them up with sync `oracle_check` (same pattern as `Layer/oracle_layer_test.mbt`). It waits for TestClock waiters (`pending_count` / `@async.pause`, stable for three pauses) before `adjust`, and interrupts leftover fibers before leaving `@async.with_task_group`. The fixture `log` field is filtered to `ConsoleLevel::Log` so `lines()` (all levels, aliased `log_lines`) is unchanged.
+- **Async** (61 cases): Task combinators, Deferred, Latch, Semaphore, Fiber, and TestClock sleep / `timeoutOption` / race. Runner `Async/oracle_async_test.mbt` uses `@Concurrent.TestClock` and `@Async.Env::test_env` (no Testing import), with the same precompute, settle, and interrupt pattern. Timeout cases wait for two clock waiters before adjust.
+
+Allowlisted language / scheduler / API differences in `scripts/oracle/allowlist.json`:
+
+| Suite | Case | Reason |
+|---|---|---|
+| testing | `clock/zero-sleep` | A 0ms `AsyncClock` sleep is already due when registered (`wake_at` equals now) and completes immediately; Effect's TestClock only drains waiters on `adjust` / `setTime`, so a 0ms sleep stays pending until `adjust(0)`. |
+| async | `sem/zero` | `MultiSemaphore::release` clamps availability to `max_permits`, so releasing on a 0-permit semaphore stays at 0; Effect `Semaphore.release` can raise availability above the constructed permit count. |
+| async | `clock/race-ready-wins` | `Task::race` of an already-succeeded task against a sleep completes as soon as it is forked; Effect's forked race stays pending until a TestClock / scheduler turn (`adjust(0)`). |
+
+`ConsoleLevel::Log` and `Console::log_line` were added so TestConsole `logLines` can be compared without changing `lines()`. `Latch.release` wakes waiters without opening the latch on both sides (the case id `latch/release-opens` is poorly named; the fixtures match).
+
+Effect 4.2.0 suite notes used while generating: no `Effect.orElse` (use `Effect.catch`); Fiber `pollUnsafe` rather than `poll`; Deferred.poll is `Option<Effect>`; Latch.isOpen is sync; Semaphore uses `takeIfAvailable` / `release` / `releaseAll` / `resize`; `Effect.all` mode is `"default"` / `"result"`. Fixture `releaseAll` logs `{ t, available }` only, because Effect returns the resulting availability and MoonBit `release_all` returns the taken count.
+
+### API matrix n/a reasons
+
+All **283** previously empty n/a reasons are now filled (**373 / 373** n/a have reasons). New map entries were added for modules that had no entry yet: Deferred, Latch, PathFilter, and Redacted (type-guard n/a only). Existing methodology was left alone: no silent remaps, un-skips, or unshelving of cluster / eventlog / workflow or `chat/*`.
+
+Regenerated with:
+
+`EFFECT_SRC=.../effect/src node scripts/api-matrix.mjs`
+
+Totals are unchanged: **306** mapped modules, **same 3530** + **alias 168** = **3698** matched, **n/a 373**, **missing 0**, **skipped 44**, excluded **8** directories (**277** modules). After `Console::log_line`, Console "ours only" is 7 (was 6). `moon info --target native` refreshed `Concurrent/pkg.generated.mbti` for `ConsoleLevel::Log` and `log_line`.
+
+### Tests (verified)
+
+- `./scripts/concurrent-build.sh check Concurrent Testing Async` — clean on native, wasm, and js (`moon check --deny-warn` per target).
+- `./scripts/concurrent-build.sh test --package opraying/concurrent/Testing` — native **43/43**, wasm **37/37**, js **37/37** (6 fewer on wasm/js because `bench_native_test.mbt` is native-only).
+- `./scripts/concurrent-build.sh test --package opraying/concurrent/Async` — **95/95** on native, wasm, and js.
+- `./scripts/concurrent-build.sh test --package opraying/concurrent/Concurrent` — **94/94** on native, wasm, and js (covers the additive `ConsoleLevel::Log` / `Console::log_line`).
+- Oracles: native already passed on the previous commit (Testing 31 cases, Async 61 cases, 1/1 each). Re-run on wasm and js:
+  - `moon test --target wasm --package opraying/concurrent/Testing -f "oracle: Testing*"` — **1/1**
+  - `moon test --target js --package opraying/concurrent/Testing -f "oracle: Testing*"` — **1/1**
+  - `moon test --target wasm --package opraying/concurrent/Async -f "oracle: Async*"` — **1/1**
+  - `moon test --target js --package opraying/concurrent/Async -f "oracle: Async*"` — **1/1**
+
+Repo-wide `./scripts/concurrent-build.sh fmt-check` still fails on pre-existing unformatted files from earlier Wave 13 packages (Ai, Redis, Encoding, and others). This slice's MoonBit sources were formatted with `moonfmt -w`; `Testing/oracle_testing_test.mbt` and `Async/oracle_async_test.mbt` are included in this follow-up.
+

@@ -175,6 +175,7 @@ pub(all) enum ConsoleLevel {
   Info
   Warn
   Error
+  Log
 }
 
 ///|
@@ -193,6 +194,7 @@ fn console_level_tag(level : ConsoleLevel) -> String {
     Info => "INFO"
     Warn => "WARN"
     Error => "ERROR"
+    Log => "LOG"
   }
 }
 
@@ -376,6 +378,12 @@ pub fn Console::debug(self : Console, message : String) -> Unit {
 /// Write a `Trace`-level message to this console.
 pub fn Console::trace(self : Console, message : String) -> Unit {
   self.log(Trace, message)
+}
+
+///|
+/// Write a default `Log`-level message to this console (Effect `Console.log`).
+pub fn Console::log_line(self : Console, message : String) -> Unit {
+  self.log(Log, message)
 }
 
 ///|

@@ -56,7 +56,10 @@
       ],
       "na": [
         "isIssue"
-      ]
+      ],
+      "naReasons": {
+        "isIssue": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "SchemaParser": {
       "targets": [
@@ -69,7 +72,11 @@
         "encodePromise",
         "encodeUnknownPromise",
         "makeClassSync"
-      ]
+      ],
+      "naReasons": {
+        "decodeUnknownPromise|decodePromise|encodeUnknownPromise|encodePromise": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync",
+        "makeClassSync": "JavaScript class constructor helper; MoonBit has no Schema class protocol"
+      }
     },
     "SchemaTransformation": {
       "targets": [
@@ -79,7 +86,10 @@
       ],
       "na": [
         "isTransformation"
-      ]
+      ],
+      "naReasons": {
+        "isTransformation": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "SchemaGetter": {
       "targets": [
@@ -111,7 +121,10 @@
         "checkEffect",
         "formatCheckFailure",
         "isArbitrary"
-      ]
+      ],
+      "naReasons": {
+        "isArbitrary": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "SchemaAST": {
       "skip": "internal AST; opraying/concurrent/Schema keeps AST private and exports Draft 2020-12 JSON Schema directly"

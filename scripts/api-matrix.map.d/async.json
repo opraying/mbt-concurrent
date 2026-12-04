@@ -28,28 +28,55 @@
         "satisfiesErrorType",
         "satisfiesServicesType",
         "requestUnsafe"
-      ]
+      ],
+      "naReasons": {
+        "isEffect": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "promise|tryPromise|runPromise|runPromiseWith|runPromiseExit|runPromiseExitWith": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync",
+        "bindTo|bind|gen|fnUntraced|fn|fnUntracedEager|let": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks",
+        "catchTag|catchTags|catchReason|catchReasons|unwrapReason|tapErrorTag": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically",
+        "abortSignal": "JavaScript AbortSignal adapter; cancellation is CancelReason / Fiber::interrupt",
+        "requestUnsafe": "untraced unsafe request helper; use RequestResolver::request",
+        "runForkWith|runCallbackWith|runCallback|runSync|runSyncWith|runSyncExit|runSyncExitWith": "JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*",
+        "effectify": "JavaScript callback-to-Effect adapter (effectify); MoonBit uses Task::try_sync / from_outcome",
+        "satisfiesSuccessType|satisfiesErrorType|satisfiesServicesType": "TypeScript type-level assertion with no runtime effect",
+        "undefined": "JavaScript undefined; MoonBit uses Option"
+      }
     },
     "Fiber": {
-      "na": []
+      "na": [],
+      "naReasons": {
+        "isFiber": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "FiberHandle": {
       "na": [
         "makeRuntimePromise",
         "runtimePromise"
-      ]
+      ],
+      "naReasons": {
+        "isFiberHandle": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "makeRuntimePromise|runtimePromise": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
+      }
     },
     "FiberMap": {
       "na": [
         "makeRuntimePromise",
         "runtimePromise"
-      ]
+      ],
+      "naReasons": {
+        "isFiberMap": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "makeRuntimePromise|runtimePromise": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
+      }
     },
     "FiberSet": {
       "na": [
         "makeRuntimePromise",
         "runtimePromise"
-      ]
+      ],
+      "naReasons": {
+        "isFiberSet": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "makeRuntimePromise|runtimePromise": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
+      }
     },
     "References": {
       "targets": [
@@ -63,6 +90,16 @@
         "Async.*"
       ],
       "na": []
+    },
+    "Deferred": {
+      "naReasons": {
+        "isDeferred": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
+    "Latch": {
+      "naReasons": {
+        "isLatch": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     }
   },
   "aliases": {

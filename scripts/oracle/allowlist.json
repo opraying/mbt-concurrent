@@ -49,5 +49,12 @@
   "crypto": {},
   "jose": {},
   "protobuf": {},
-  "otlp": {}
+  "otlp": {},
+  "testing": {
+    "clock/zero-sleep": "Forced by the runtime: a 0ms AsyncClock sleep is already due when it is registered (wake_at equals now) and completes immediately, while Effect's TestClock only drains waiters on adjust/setTime, so a 0ms sleep stays pending until adjust(0)"
+  },
+  "async": {
+    "sem/zero": "Forced by the API: MultiSemaphore::release clamps availability to max_permits, so releasing a permit on a 0-permit semaphore stays at 0; Effect Semaphore.release can raise availability above the constructed permit count",
+    "clock/race-ready-wins": "Forced by the scheduler: Task::race of an already-succeeded task against a sleep completes as soon as it is forked, while Effect's forked race stays pending until a TestClock/scheduler turn (adjust(0) in this case)"
+  }
 }

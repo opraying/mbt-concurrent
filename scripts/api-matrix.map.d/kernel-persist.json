@@ -8,7 +8,10 @@
       ],
       "na": [
         "layerSql"
-      ]
+      ],
+      "naReasons": {
+        "layerSql": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
+      }
     },
     "persistence/PersistedCache": {
       "targets": [
@@ -28,7 +31,10 @@
       ],
       "na": [
         "symbol"
-      ]
+      ],
+      "naReasons": {
+        "symbol": "JavaScript unique symbol; MoonBit uses a distinct static type or method"
+      }
     },
     "persistence/Persistence": {
       "targets": [
@@ -41,7 +47,10 @@
         "layerBackingSql",
         "layerSqlMultiTable",
         "layerSql"
-      ]
+      ],
+      "naReasons": {
+        "layerBackingSqlMultiTable|layerBackingSql|layerSqlMultiTable|layerSql": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
+      }
     },
     "persistence/RateLimiter": {
       "targets": [
@@ -62,19 +71,28 @@
     "Request": {
       "targets": [
         "Resilience.RequestEntry"
-      ]
+      ],
+      "naReasons": {
+        "isRequest": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "RequestResolver": {
       "targets": [
         "Resilience.RequestResolver",
         "Resilience.*"
-      ]
+      ],
+      "naReasons": {
+        "isRequestResolver": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "ExecutionPlan": {
       "targets": [
         "Resilience.ExecutionPlan",
         "Resilience.PlanStep"
-      ]
+      ],
+      "naReasons": {
+        "isExecutionPlan": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "persistence/Redis": {
       "targets": [

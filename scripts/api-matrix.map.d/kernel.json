@@ -9,10 +9,22 @@
       "na": [
         "isReason",
         "is(NoSuchElement|Timeout|IllegalArgument|ExceededCapacity|AsyncFiber|Unknown)Error"
-      ]
+      ],
+      "naReasons": {
+        "isCause|isReason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "isNoSuchElementError|isTimeoutError|isIllegalArgumentError|isExceededCapacityError|isAsyncFiberError|isUnknownError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
-    "Exit": {},
-    "Duration": {},
+    "Exit": {
+      "naReasons": {
+        "isExit": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
+    "Duration": {
+      "naReasons": {
+        "isDuration": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
     "Scope": {
       "na": [
         "provide"
@@ -27,7 +39,10 @@
     "Console": {
       "na": [
         "dirxml"
-      ]
+      ],
+      "naReasons": {
+        "dirxml": "Browser DOM console.dirxml; not applicable on native/wasm"
+      }
     },
     "ErrorReporter": {
       "targets": [
@@ -36,40 +51,74 @@
       ],
       "na": []
     },
-    "Pool": {},
+    "Pool": {
+      "naReasons": {
+        "isPool": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
     "RcMap": {},
     "Queue": {
       "na": [
         "isEnqueue",
         "isDequeue"
-      ]
+      ],
+      "naReasons": {
+        "isQueue|isEnqueue|isDequeue": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "PubSub": {
       "na": [
         "isSubscription"
-      ]
+      ],
+      "naReasons": {
+        "isPubSub|isSubscription": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Ref": {},
-    "SubscriptionRef": {},
-    "PartitionedSemaphore": {},
+    "SubscriptionRef": {
+      "naReasons": {
+        "isSubscriptionRef": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
+    "PartitionedSemaphore": {
+      "naReasons": {
+        "isPartitionedSemaphore": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
     "Cache": {},
     "ScopedCache": {},
-    "Resource": {},
+    "Resource": {
+      "naReasons": {
+        "isResource": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
     "Context": {
       "na": [
         "isKey",
         "isReference"
-      ]
+      ],
+      "naReasons": {
+        "isContext|isKey|isReference": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Layer": {
       "na": [
         "catchTag",
         "satisfies(Success|Error|Services)Type"
-      ]
+      ],
+      "naReasons": {
+        "isLayer": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "catchTag": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically",
+        "satisfiesSuccessType|satisfiesErrorType|satisfiesServicesType": "TypeScript type-level assertion with no runtime effect"
+      }
     },
     "LayerMap": {},
     "LayerRef": {},
-    "ManagedRuntime": {},
+    "ManagedRuntime": {
+      "naReasons": {
+        "isManagedRuntime": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
     "Arbitrary": {
       "na": [
         "schema"
@@ -85,33 +134,74 @@
       ],
       "na": []
     },
-    "TxChunk": {},
-    "TxDeferred": {},
-    "TxHashMap": {},
-    "TxHashSet": {},
-    "TxPriorityQueue": {},
-    "TxPubSub": {},
+    "TxChunk": {
+      "naReasons": {
+        "isTxChunk": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
+    "TxDeferred": {
+      "naReasons": {
+        "isTxDeferred": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
+    "TxHashMap": {
+      "naReasons": {
+        "isTxHashMap": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
+    "TxHashSet": {
+      "naReasons": {
+        "isTxHashSet": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
+    "TxPriorityQueue": {
+      "naReasons": {
+        "isTxPriorityQueue": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
+    "TxPubSub": {
+      "naReasons": {
+        "isTxPubSub": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
     "TxQueue": {
       "na": [
         "isTxEnqueue",
         "isTxDequeue"
-      ]
+      ],
+      "naReasons": {
+        "isTxEnqueue|isTxDequeue|isTxQueue": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
-    "TxRef": {},
-    "TxReentrantLock": {},
+    "TxRef": {
+      "naReasons": {
+        "isTxRef": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
+    "TxReentrantLock": {
+      "naReasons": {
+        "isTxReentrantLock": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
+    },
     "TxSemaphore": {
       "targets": [
         "Stm.TxSemaphore",
         "Async.*"
       ],
-      "na": []
+      "na": [],
+      "naReasons": {
+        "isTxSemaphore": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "TxSubscriptionRef": {
       "targets": [
         "Stm.TxSubscriptionRef",
         "Stream.Stream"
       ],
-      "na": []
+      "na": [],
+      "naReasons": {
+        "isTxSubscriptionRef": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     }
   },
   "aliases": {

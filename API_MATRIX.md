@@ -23,7 +23,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `Combiner` | `Data.Combiner` | 8 | 8 | 0 | 0 | 0 | 0 | 9 | 100% |
 | `Config` | `Config.Config` `Schema.*` | 13 | 12 | 0 | 0 | 1 | 0 | 26 | 100% |
 | `ConfigProvider` | `Config.ConfigProvider` `Layer.ConfigProviderLayer` | 16 | 14 | 2 | 0 | 0 | 0 | 9 | 100% |
-| `Console` | `Concurrent.Console` | 19 | 18 | 0 | 0 | 1 | 0 | 6 | 100% |
+| `Console` | `Concurrent.Console` | 19 | 18 | 0 | 0 | 1 | 0 | 7 | 100% |
 | `Context` | `Layer.Context` `Layer.ServiceTag` | 23 | 20 | 0 | 0 | 3 | 0 | 10 | 100% |
 | `Cron` | `Schedule.Cron` | 11 | 9 | 0 | 0 | 2 | 0 | 6 | 100% |
 | `DateTime` | `Data.DateTime` `Data.TimeZone` `Data.TimeZoneDatabase` `Layer.CurrentTimeZone` | 86 | 72 | 7 | 0 | 7 | 0 | 19 | 100% |
@@ -436,7 +436,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Arbitrary` -> Testing.Gen, Schema.Schema  (100%)
 
-**n/a (1):** `isArbitrary`
+**n/a (1):** `isArbitrary` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (171):** `@Schema.Schema::annotate`, `@Schema.Schema::annotate_encoded`, `@Schema.Schema::annotations`, `@Schema.Schema::array`, `@Schema.Schema::asserts`, `@Schema.Schema::bigint`, `@Schema.Schema::bigint_from_string`, `@Schema.Schema::bool`, `@Schema.Schema::bool_from_string`, `@Schema.Schema::brand`, `@Schema.Schema::byte_size`, `@Schema.Schema::byte_size_from_int64`, `@Schema.Schema::bytes_from_base64`, `@Schema.Schema::bytes_from_base64_url`, `@Schema.Schema::bytes_from_hex`, `@Schema.Schema::capitalize`, `@Schema.Schema::catch_decoding`, `@Schema.Schema::catch_decoding_with_context`, `@Schema.Schema::catch_encoding`, `@Schema.Schema::catch_encoding_with_context`, `@Schema.Schema::check`, `@Schema.Schema::chunk`, `@Schema.Schema::declare_`, `@Schema.Schema::declare_constructor`, `@Schema.Schema::decode`, `@Schema.Schema::decode_exit`, `@Schema.Schema::decode_json_string`, `@Schema.Schema::decode_json_string_result`, `@Schema.Schema::decode_option`, `@Schema.Schema::decode_result`, `@Schema.Schema::decode_to`, `@Schema.Schema::decode_to_with`, `@Schema.Schema::decode_unknown`, `@Schema.Schema::decode_unknown_exit`, `@Schema.Schema::decode_unknown_option`, `@Schema.Schema::decode_unknown_result`, `@Schema.Schema::double`, `@Schema.Schema::duration`, `@Schema.Schema::duration_from_millis`, `@Schema.Schema::duration_from_nanos`, `@Schema.Schema::encode`, `@Schema.Schema::encode_exit`, `@Schema.Schema::encode_json_string`, `@Schema.Schema::encode_json_string_result`, `@Schema.Schema::encode_keys`, `@Schema.Schema::encode_option`, `@Schema.Schema::encode_result`, `@Schema.Schema::encode_to`, `@Schema.Schema::enum_of`, `@Schema.Schema::expected`, `@Schema.Schema::extend_to`, `@Schema.Schema::finite_from_string`, `@Schema.Schema::flip`, `@Schema.Schema::format_value`, `@Schema.Schema::from_brand`, `@Schema.Schema::from_form_data`, `@Schema.Schema::from_json_schema_document`, `@Schema.Schema::from_json_string`, `@Schema.Schema::from_json_traits`, `@Schema.Schema::from_url_search_params`, `@Schema.Schema::int`, `@Schema.Schema::int64`, `@Schema.Schema::int64_from_string`, `@Schema.Schema::int_from_string`, `@Schema.Schema::is_`, `@Schema.Schema::is_valid`, `@Schema.Schema::is_void`, `@Schema.Schema::json`, `@Schema.Schema::link`, `@Schema.Schema::link_decoding`, `@Schema.Schema::literal`, `@Schema.Schema::literals`, `@Schema.Schema::make`, `@Schema.Schema::make_option`, `@Schema.Schema::map_entries`, `@Schema.Schema::middleware_decoding`, `@Schema.Schema::middleware_encoding`, `@Schema.Schema::natural`, `@Schema.Schema::never`, `@Schema.Schema::non_empty_array`, `@Schema.Schema::non_empty_string`, `@Schema.Schema::null`, `@Schema.Schema::nullable`, `@Schema.Schema::number`, `@Schema.Schema::number_from_string`, `@Schema.Schema::object`, `@Schema.Schema::override_to_codec_iso`, `@Schema.Schema::override_to_equivalence`, `@Schema.Schema::override_to_formatter`, `@Schema.Schema::port`, `@Schema.Schema::record`, `@Schema.Schema::redacted`, `@Schema.Schema::redacted_from_value`, `@Schema.Schema::refine`, `@Schema.Schema::sem_ver`, `@Schema.Schema::string`, `@Schema.Schema::string_from_base64`, `@Schema.Schema::string_from_base64_url`, `@Schema.Schema::string_from_hex`, `@Schema.Schema::string_from_uri_component`, `@Schema.Schema::struct1`, `@Schema.Schema::struct2`, `@Schema.Schema::struct3`, `@Schema.Schema::struct4`, `@Schema.Schema::struct5`, `@Schema.Schema::struct6`, `@Schema.Schema::struct7`, `@Schema.Schema::struct8`, `@Schema.Schema::suspend`, `@Schema.Schema::tagged_struct`, `@Schema.Schema::tagged_union`, `@Schema.Schema::to_codec_array_from_single`, `@Schema.Schema::to_codec_go_json`, `@Schema.Schema::to_codec_iso`, `@Schema.Schema::to_codec_json`, `@Schema.Schema::to_codec_string_tree`, `@Schema.Schema::to_differ_json_patch`, `@Schema.Schema::to_encoded`, `@Schema.Schema::to_encoder_xml`, `@Schema.Schema::to_equivalence`, `@Schema.Schema::to_iso`, `@Schema.Schema::to_iso_focus`, `@Schema.Schema::to_iso_source`, `@Schema.Schema::to_json_schema`, `@Schema.Schema::to_json_schema_document`, `@Schema.Schema::to_lower_case`, `@Schema.Schema::to_type`, `@Schema.Schema::to_upper_case`, `@Schema.Schema::transform`, `@Schema.Schema::transform_or_fail`, `@Schema.Schema::trim`, `@Schema.Schema::trimmed`, `@Schema.Schema::tuple2`, `@Schema.Schema::tuple3`, `@Schema.Schema::tuple4`, `@Schema.Schema::tuple5`, `@Schema.Schema::uncapitalize`, `@Schema.Schema::union`, `@Schema.Schema::unique_array`, `@Schema.Schema::validate`, `@Schema.Schema::validate_result`, `@Schema.Schema::variant`, `@Schema.Schema::void_`, `@Schema.Schema::with_arbitrary`, `@Schema.Schema::with_array_length_constraints`, `@Schema.Schema::with_decoding_default_type`, `@Schema.Schema::with_default`, `@Schema.Schema::with_transformation`, `@Testing.Gen::all`, `@Testing.Gen::ascii_string`, `@Testing.Gen::bool`, `@Testing.Gen::cause`, `@Testing.Gen::char_range`, `@Testing.Gen::choice_gen`, `@Testing.Gen::constant`, `@Testing.Gen::double_unit`, `@Testing.Gen::filter`, `@Testing.Gen::frequency`, `@Testing.Gen::generate`, `@Testing.Gen::int64_between`, `@Testing.Gen::int_between`, `@Testing.Gen::make`, `@Testing.Gen::non_empty_array_of`, `@Testing.Gen::one_of`, `@Testing.Gen::option_of`, `@Testing.Gen::reset_global_config`, `@Testing.Gen::result_of`, `@Testing.Gen::sample`, `@Testing.Gen::sized`, `@Testing.Gen::string_of`, `@Testing.Gen::zip3`
 
@@ -460,7 +460,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `BigDecimal` -> Data.BigDecimal, Data.BigDecimalRoundingMode  (100%)
 
-**n/a (1):** `isBigDecimal`
+**n/a (1):** `isBigDecimal` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (11):** `@Data.BigDecimal::compare`, `@Data.BigDecimal::divide_option`, `@Data.BigDecimal::from_int`, `@Data.BigDecimal::from_int64`, `@Data.BigDecimal::hash`, `@Data.BigDecimal::one`, `@Data.BigDecimal::remainder_option`, `@Data.BigDecimal::to_big_int`, `@Data.BigDecimal::to_int64`, `@Data.BigDecimal::to_json`, `@Data.BigDecimal::zero`
 
@@ -531,7 +531,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `ByteSize` -> Data.ByteSize, Data.ByteSizeUnit  (100%)
 
-**n/a (1):** `isByteSize`
+**n/a (1):** `isByteSize` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (9):** `@Data.ByteSize::format_with`, `@Data.ByteSize::parse`, `@Data.ByteSize::scale`, `@Data.ByteSize::sub`, `@Data.ByteSize::to_bytes`, `@Data.ByteSizeUnit::from_string`, `@Data.ByteSizeUnit::is_binary`, `@Data.ByteSizeUnit::name`, `@Data.ByteSizeUnit::symbol`
 
@@ -624,7 +624,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Cause` -> Concurrent.Cause  (100%)
 
-**n/a (8):** `isCause`, `isReason`, `isNoSuchElementError`, `isTimeoutError`, `isIllegalArgumentError`, `isExceededCapacityError`, `isAsyncFiberError`, `isUnknownError`
+**n/a (8):** `isCause` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isReason` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isNoSuchElementError` (TypeScript runtime type guard; the MoonBit error type is matched statically), `isTimeoutError` (TypeScript runtime type guard; the MoonBit error type is matched statically), `isIllegalArgumentError` (TypeScript runtime type guard; the MoonBit error type is matched statically), `isExceededCapacityError` (TypeScript runtime type guard; the MoonBit error type is matched statically), `isAsyncFiberError` (TypeScript runtime type guard; the MoonBit error type is matched statically), `isUnknownError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (25):** `@Concurrent.Cause::all_cleanup_failures`, `@Concurrent.Cause::all_defects`, `@Concurrent.Cause::all_failures`, `@Concurrent.Cause::append_reason`, `@Concurrent.Cause::cleanup`, `@Concurrent.Cause::combine_dedupe`, `@Concurrent.Cause::contains`, `@Concurrent.Cause::die_message`, `@Concurrent.Cause::filter_reasons`, `@Concurrent.Cause::first_failure`, `@Concurrent.Cause::flat_map`, `@Concurrent.Cause::flip_option`, `@Concurrent.Cause::is_die_only`, `@Concurrent.Cause::is_empty`, `@Concurrent.Cause::is_fail_only`, `@Concurrent.Cause::iter`, `@Concurrent.Cause::keep_defects`, `@Concurrent.Cause::map_error`, `@Concurrent.Cause::pretty_errors_with`, `@Concurrent.Cause::pretty_with`, `@Concurrent.Cause::size`, `@Concurrent.Cause::squash_option`, `@Concurrent.Cause::squash_with`, `@Concurrent.Cause::strip_failures`, `@Concurrent.Cause::strip_interrupts`
 
@@ -670,7 +670,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Channel` -> Stream.Channel  (100%)
 
-**n/a (14):** `isChannel`, `fromReadableStream`, `pullIntoWritableStream`, `fromWritableStream`, `fromTransformStream`, `fromAsyncIterable`, `fromAsyncIterableArray`, `catchTag`, `catchReason`, `catchReasons`, `unwrapReason`, `bind`, `bindTo`, `let`
+**n/a (14):** `isChannel` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `fromReadableStream` (Web Streams API (browser/Deno) has no MoonBit counterpart), `pullIntoWritableStream` (Web Streams API (browser/Deno) has no MoonBit counterpart), `fromWritableStream` (Web Streams API (browser/Deno) has no MoonBit counterpart), `fromTransformStream` (Web Streams API (browser/Deno) has no MoonBit counterpart), `fromAsyncIterable` (JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel), `fromAsyncIterableArray` (JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel), `catchTag` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchReason` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchReasons` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `unwrapReason` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `bind` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `bindTo` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `let` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks)
 
 **Ours only (12):** `@Stream.Channel::concat_map`, `@Stream.Channel::from_iter`, `@Stream.Channel::from_stream`, `@Stream.Channel::map_out_chunks`, `@Stream.Channel::or_else`, `@Stream.Channel::read_or_fail`, `@Stream.Channel::to_pubsub`, `@Stream.Channel::to_pubsub_array`, `@Stream.Channel::to_sink`, `@Stream.Channel::to_stream`, `@Stream.Channel::write`, `@Stream.Channel::write_chunk`
 
@@ -837,7 +837,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Chunk` -> Data.Chunk  (100%)
 
-**n/a (1):** `isChunk`
+**n/a (1):** `isChunk` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (5):** `@Data.Chunk::eachi`, `@Data.Chunk::from_view`, `@Data.Chunk::iter`, `@Data.Chunk::slice`, `@Data.Chunk::sort_by`
 
@@ -960,7 +960,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Config` -> Config.Config, Schema.*  (100%)
 
-**n/a (1):** `isConfig`
+**n/a (1):** `isConfig` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (26):** `@Config.Config::array_of`, `@Config.Config::bool`, `@Config.Config::byte_size`, `@Config.Config::date`, `@Config.Config::double`, `@Config.Config::duration`, `@Config.Config::finite`, `@Config.Config::int`, `@Config.Config::int64`, `@Config.Config::literal`, `@Config.Config::load`, `@Config.Config::load_exit`, `@Config.Config::log_level`, `@Config.Config::map_of`, `@Config.Config::map_or_fail`, `@Config.Config::non_empty_string`, `@Config.Config::port`, `@Config.Config::record_of`, `@Config.Config::redacted`, `@Config.Config::string`, `@Config.Config::string_array`, `@Config.Config::url`, `@Config.Config::validate`, `@Config.Config::zip`, `@Config.Config::zip3`, `@Config.Config::zip4`
 
@@ -1012,9 +1012,9 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Console` -> Concurrent.Console  (100%)
 
-**n/a (1):** `dirxml`
+**n/a (1):** `dirxml` (Browser DOM console.dirxml; not applicable on native/wasm)
 
-**Ours only (6):** `@Concurrent.Console::from_test`, `@Concurrent.Console::group_end`, `@Concurrent.Console::live`, `@Concurrent.Console::make`, `@Concurrent.Console::silent`, `@Concurrent.Console::time_end`
+**Ours only (7):** `@Concurrent.Console::from_test`, `@Concurrent.Console::group_end`, `@Concurrent.Console::live`, `@Concurrent.Console::log_line`, `@Concurrent.Console::make`, `@Concurrent.Console::silent`, `@Concurrent.Console::time_end`
 
 <details><summary>Matched (18) with MoonBit signatures</summary>
 
@@ -1043,7 +1043,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Context` -> Layer.Context, Layer.ServiceTag  (100%)
 
-**n/a (3):** `isContext`, `isKey`, `isReference`
+**n/a (3):** `isContext` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isKey` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isReference` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (10):** `@Layer.Context::has`, `@Layer.Context::remove`, `@Layer.Context::require`, `@Layer.Context::service_names`, `@Layer.Context::size`, `@Layer.Context::update`, `@Layer.ServiceTag::id`, `@Layer.ServiceTag::is_slot_empty`, `@Layer.ServiceTag::name`, `@Layer.ServiceTag::new`
 
@@ -1076,7 +1076,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Cron` -> Schedule.Cron  (100%)
 
-**n/a (2):** `isCron`, `isCronParseError`
+**n/a (2):** `isCron` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isCronParseError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (6):** `@Schedule.Cron::has_seconds`, `@Schedule.Cron::match_date`, `@Schedule.Cron::matches_utc_minutes`, `@Schedule.Cron::next_delay_ms`, `@Schedule.Cron::time_zone`, `@Schedule.Cron::tz_offset_minutes`
 
@@ -1098,7 +1098,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `DateTime` -> Data.DateTime, Data.TimeZone, Data.TimeZoneDatabase, Layer.CurrentTimeZone  (100%)
 
-**n/a (7):** `isDateTime`, `isTimeZone`, `isTimeZoneOffset`, `isTimeZoneNamed`, `fromDateUnsafe`, `nowAsDate`, `formatIntl`
+**n/a (7):** `isDateTime` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isTimeZone` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isTimeZoneOffset` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isTimeZoneNamed` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `fromDateUnsafe` (JavaScript Date object; MoonBit DateTime uses instants and zone types), `nowAsDate` (JavaScript Date object; MoonBit DateTime uses instants and zone types), `formatIntl` (JavaScript Intl.DateTimeFormat; MoonBit DateTime formatting is zone/pattern based)
 
 **Ours only (19):** `@Data.DateTime::day_of_year`, `@Data.DateTime::distance_millis`, `@Data.DateTime::from_epoch_millis`, `@Data.DateTime::from_parts`, `@Data.DateTime::iso_week`, `@Data.DateTime::iso_week_utc`, `@Data.DateTime::iso_week_year`, `@Data.DateTime::iso_week_year_utc`, `@Data.DateTime::set_zone_adjusted`, `@Data.DateTime::zone`, `@Data.TimeZone::custom`, `@Data.TimeZone::from_transitions`, `@Data.TimeZone::offset_at`, `@Data.TimeZone::utc`, `@Data.TimeZoneDatabase::from_array`, `@Data.TimeZoneDatabase::get`, `@Data.TimeZoneDatabase::ids`, `@Data.TimeZoneDatabase::new`, `@Data.TimeZoneDatabase::register`
 
@@ -1190,7 +1190,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Deferred` -> Async.Deferred  (100%)
 
-**n/a (1):** `isDeferred`
+**n/a (1):** `isDeferred` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 <details><summary>Matched (21) with MoonBit signatures</summary>
 
@@ -1226,7 +1226,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Duration` -> Concurrent.Duration  (100%)
 
-**n/a (1):** `isDuration`
+**n/a (1):** `isDuration` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (7):** `@Concurrent.Duration::abs_diff`, `@Concurrent.Duration::format_parts`, `@Concurrent.Duration::from_nanos`, `@Concurrent.Duration::from_parts`, `@Concurrent.Duration::parse`, `@Concurrent.Duration::scale`, `@Concurrent.Duration::to_millis_f64`
 
@@ -1288,7 +1288,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Effect` -> Async.Task, Async.*, Async.Env, Async.Fiber, Async.AsyncScope, Schedule.*  (100%)
 
-**n/a (34):** `isEffect`, `promise`, `tryPromise`, `bindTo`, `bind`, `gen`, `catchTag`, `catchTags`, `catchReason`, `catchReasons`, `unwrapReason`, `tapErrorTag`, `abortSignal`, `requestUnsafe`, `runForkWith`, `runCallbackWith`, `runCallback`, `runPromise`, `runPromiseWith`, `runPromiseExit`, `runPromiseExitWith`, `runSync`, `runSyncWith`, `runSyncExit`, `runSyncExitWith`, `fnUntraced`, `fn`, `effectify`, `satisfiesSuccessType`, `satisfiesErrorType`, `satisfiesServicesType`, `fnUntracedEager`, `undefined`, `let`
+**n/a (34):** `isEffect` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `promise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `tryPromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `bindTo` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `bind` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `gen` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `catchTag` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchTags` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchReason` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchReasons` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `unwrapReason` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `tapErrorTag` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `abortSignal` (JavaScript AbortSignal adapter; cancellation is CancelReason / Fiber::interrupt), `requestUnsafe` (untraced unsafe request helper; use RequestResolver::request), `runForkWith` (JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*), `runCallbackWith` (JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*), `runCallback` (JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*), `runPromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `runPromiseWith` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `runPromiseExit` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `runPromiseExitWith` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `runSync` (JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*), `runSyncWith` (JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*), `runSyncExit` (JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*), `runSyncExitWith` (JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*), `fnUntraced` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `fn` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `effectify` (JavaScript callback-to-Effect adapter (effectify); MoonBit uses Task::try_sync / from_outcome), `satisfiesSuccessType` (TypeScript type-level assertion with no runtime effect), `satisfiesErrorType` (TypeScript type-level assertion with no runtime effect), `satisfiesServicesType` (TypeScript type-level assertion with no runtime effect), `fnUntracedEager` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `undefined` (JavaScript undefined; MoonBit uses Option), `let` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks)
 
 **Ours only (75):** `@Async.AsyncScope::add_finalizer_or_run`, `@Async.AsyncScope::close_parallel`, `@Async.AsyncScope::close_sequential`, `@Async.AsyncScope::fork`, `@Async.AsyncScope::is_closed`, `@Async.AsyncScope::late_cleanup_failures`, `@Async.AsyncScope::new`, `@Async.AsyncScope::use_`, `@Async.Env::concurrency`, `@Async.Env::console`, `@Async.Env::error_reporter`, `@Async.Env::in_span_exit`, `@Async.Env::live`, `@Async.Env::logger`, `@Async.Env::make`, `@Async.Env::now_ms`, `@Async.Env::random`, `@Async.Env::sleep`, `@Async.Env::test_env`, `@Async.Env::tracer_timing_enabled`, `@Async.Env::with_clock`, `@Async.Env::with_concurrency`, `@Async.Env::with_console`, `@Async.Env::with_error_reporter`, `@Async.Env::with_random`, `@Async.Env::without_span`, `@Async.Fiber::await_all`, `@Async.Fiber::fork`, `@Async.Fiber::fork_daemon`, `@Async.Fiber::fork_outcome`, `@Async.Fiber::fork_task`, `@Async.Fiber::get_current`, `@Async.Fiber::interrupt_all`, `@Async.Fiber::interrupt_all_as`, `@Async.Fiber::interrupt_as`, `@Async.Fiber::interrupt_fork`, `@Async.Fiber::is_done`, `@Async.Fiber::join`, `@Async.Fiber::join_all`, `@Async.Fiber::poll`, `@Async.Fiber::run_in`, `@Async.Fiber::wait`, `@Async.Task::all2`, `@Async.Task::all3`, `@Async.Task::all4`, `@Async.Task::all_discard`, `@Async.Task::all_result`, `@Async.Task::all_validate`, `@Async.Task::disconnect`, `@Async.Task::for_each_discard`, `@Async.Task::forever`, `@Async.Task::from_outcome`, `@Async.Task::interrupt`, `@Async.Task::interruptible_mask`, `@Async.Task::make`, `@Async.Task::map`, `@Async.Task::once`, `@Async.Task::or_die_with`, `@Async.Task::or_else`, `@Async.Task::race`, `@Async.Task::race_all`, `@Async.Task::race_first`, `@Async.Task::replicate`, `@Async.Task::run`, `@Async.Task::run_outcome`, `@Async.Task::sleep`, `@Async.Task::timeout`, `@Async.Task::timeout_option`, `@Async.Task::timeout_to`, `@Async.Task::uninterruptible_mask`, `@Async.Task::unsandbox`, `@Async.Task::with_span`, `@Async.Task::with_tracer_timing`, `@Async.Task::zip`, `@Async.Task::zip_concurrent`
 
@@ -1531,7 +1531,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `ExecutionPlan` -> Resilience.ExecutionPlan, Resilience.PlanStep  (100%)
 
-**n/a (1):** `isExecutionPlan`
+**n/a (1):** `isExecutionPlan` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (14):** `@Resilience.ExecutionPlan::add_step`, `@Resilience.ExecutionPlan::on_event`, `@Resilience.ExecutionPlan::run`, `@Resilience.ExecutionPlan::run_with_report`, `@Resilience.ExecutionPlan::step_count`, `@Resilience.ExecutionPlan::to_task`, `@Resilience.ExecutionPlan::with_clock`, `@Resilience.ExecutionPlan::with_task`, `@Resilience.PlanStep::from_schedule`, `@Resilience.PlanStep::from_schedule_with_layer`, `@Resilience.PlanStep::new`, `@Resilience.PlanStep::provider`, `@Resilience.PlanStep::provider_with_schedule`, `@Resilience.PlanStep::with_layer`
 
@@ -1546,7 +1546,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Exit` -> Concurrent.Exit, Concurrent.Outcome  (100%)
 
-**n/a (1):** `isExit`
+**n/a (1):** `isExit` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (48):** `@Concurrent.Exit::catch_all`, `@Concurrent.Exit::catch_some`, `@Concurrent.Exit::exists`, `@Concurrent.Exit::flat_map`, `@Concurrent.Exit::flatten`, `@Concurrent.Exit::for_each`, `@Concurrent.Exit::from_outcome`, `@Concurrent.Exit::get_or_else`, `@Concurrent.Exit::or_else`, `@Concurrent.Exit::tap`, `@Concurrent.Exit::tap_error`, `@Concurrent.Exit::to_outcome`, `@Concurrent.Exit::zip`, `@Concurrent.Exit::zip_with`, `@Concurrent.Outcome::attach_cleanup_failures`, `@Concurrent.Outcome::cancel_reason`, `@Concurrent.Outcome::catch_all`, `@Concurrent.Outcome::catch_some`, `@Concurrent.Outcome::cleanup_failures`, `@Concurrent.Outcome::die`, `@Concurrent.Outcome::exists`, `@Concurrent.Outcome::exit_status`, `@Concurrent.Outcome::exit_status_with`, `@Concurrent.Outcome::fail`, `@Concurrent.Outcome::fail_cause`, `@Concurrent.Outcome::flat_map`, `@Concurrent.Outcome::flatten`, `@Concurrent.Outcome::for_each`, `@Concurrent.Outcome::from_cause`, `@Concurrent.Outcome::get_or_else`, `@Concurrent.Outcome::has_cleanup_failures`, `@Concurrent.Outcome::interrupt`, `@Concurrent.Outcome::is_defect`, `@Concurrent.Outcome::is_failure`, `@Concurrent.Outcome::is_interrupted`, `@Concurrent.Outcome::is_success`, `@Concurrent.Outcome::map`, `@Concurrent.Outcome::map_error`, `@Concurrent.Outcome::match_outcome`, `@Concurrent.Outcome::or_else`, `@Concurrent.Outcome::primary_error`, `@Concurrent.Outcome::succeed`, `@Concurrent.Outcome::tap`, `@Concurrent.Outcome::tap_error`, `@Concurrent.Outcome::to_cause`, `@Concurrent.Outcome::value_option`, `@Concurrent.Outcome::zip`, `@Concurrent.Outcome::zip_with`
 
@@ -1585,7 +1585,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Fiber` -> Async.Fiber  (100%)
 
-**n/a (1):** `isFiber`
+**n/a (1):** `isFiber` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (11):** `@Async.Fiber::fork`, `@Async.Fiber::fork_daemon`, `@Async.Fiber::fork_in`, `@Async.Fiber::fork_outcome`, `@Async.Fiber::fork_task`, `@Async.Fiber::id`, `@Async.Fiber::interrupt_fork`, `@Async.Fiber::is_done`, `@Async.Fiber::map`, `@Async.Fiber::poll`, `@Async.Fiber::zip`
 
@@ -1608,7 +1608,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `FiberHandle` -> Async.FiberHandle  (100%)
 
-**n/a (3):** `isFiberHandle`, `makeRuntimePromise`, `runtimePromise`
+**n/a (3):** `isFiberHandle` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `makeRuntimePromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `runtimePromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync)
 
 **Ours only (5):** `@Async.FiberHandle::attach_to_scope`, `@Async.FiberHandle::cancel_and_wait`, `@Async.FiberHandle::in_flight_count`, `@Async.FiberHandle::is_active`, `@Async.FiberHandle::run_task`
 
@@ -1632,7 +1632,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `FiberMap` -> Async.FiberMap  (100%)
 
-**n/a (3):** `isFiberMap`, `makeRuntimePromise`, `runtimePromise`
+**n/a (3):** `isFiberMap` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `makeRuntimePromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `runtimePromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync)
 
 **Ours only (5):** `@Async.FiberMap::attach_to_scope`, `@Async.FiberMap::in_flight_count`, `@Async.FiberMap::keys`, `@Async.FiberMap::remove_and_wait`, `@Async.FiberMap::run_task`
 
@@ -1660,7 +1660,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `FiberSet` -> Async.FiberSet  (100%)
 
-**n/a (3):** `isFiberSet`, `makeRuntimePromise`, `runtimePromise`
+**n/a (3):** `isFiberSet` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `makeRuntimePromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `runtimePromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync)
 
 **Ours only (3):** `@Async.FiberSet::attach_to_scope`, `@Async.FiberSet::in_flight_count`, `@Async.FiberSet::run_task`
 
@@ -1683,7 +1683,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `FileSystem` -> Platform.FileSystem, Platform.File  (100%)
 
-**n/a (1):** `isFile`
+**n/a (1):** `isFile` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (55):** `@Platform.File::lock`, `@Platform.File::make`, `@Platform.File::read`, `@Platform.File::read_alloc`, `@Platform.File::seek`, `@Platform.File::stat`, `@Platform.File::sync`, `@Platform.File::truncate`, `@Platform.File::try_lock`, `@Platform.File::unlock`, `@Platform.File::with_lock`, `@Platform.File::with_lock_ops`, `@Platform.File::write`, `@Platform.File::write_all`, `@Platform.FileSystem::access`, `@Platform.FileSystem::append`, `@Platform.FileSystem::chmod`, `@Platform.FileSystem::chown`, `@Platform.FileSystem::copy`, `@Platform.FileSystem::copy_file`, `@Platform.FileSystem::exists`, `@Platform.FileSystem::glob`, `@Platform.FileSystem::glob_patterns`, `@Platform.FileSystem::layer`, `@Platform.FileSystem::layer_live`, `@Platform.FileSystem::layer_memory`, `@Platform.FileSystem::link`, `@Platform.FileSystem::live`, `@Platform.FileSystem::lstat`, `@Platform.FileSystem::make_directory`, `@Platform.FileSystem::make_temp_directory`, `@Platform.FileSystem::make_temp_directory_scoped`, `@Platform.FileSystem::make_temp_file`, `@Platform.FileSystem::make_temp_file_scoped`, `@Platform.FileSystem::memory`, `@Platform.FileSystem::noop_impl`, `@Platform.FileSystem::open`, `@Platform.FileSystem::read_directory`, `@Platform.FileSystem::read_directory_entries`, `@Platform.FileSystem::read_file`, `@Platform.FileSystem::read_file_string`, `@Platform.FileSystem::read_link`, `@Platform.FileSystem::real_path`, `@Platform.FileSystem::remove`, `@Platform.FileSystem::rename`, `@Platform.FileSystem::sink`, `@Platform.FileSystem::stat`, `@Platform.FileSystem::stream`, `@Platform.FileSystem::symlink`, `@Platform.FileSystem::tag`, `@Platform.FileSystem::truncate`, `@Platform.FileSystem::utimes`, `@Platform.FileSystem::watch`, `@Platform.FileSystem::write_file`, `@Platform.FileSystem::write_file_string`
 
@@ -1699,7 +1699,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Filter` -> Data.Filter  (100%)
 
-**n/a (4):** `instanceOf`, `bigint`, `symbol`, `date`
+**n/a (4):** `instanceOf` (JavaScript instanceof / constructor prototypes), `bigint` (JavaScript bigint; MoonBit uses BigInt / Int64 types), `symbol` (JavaScript unique symbol; MoonBit uses a distinct static type or method), `date` (JavaScript Date object; MoonBit DateTime uses instants and zone types)
 
 **Ours only (2):** `@Data.Filter::filter_map`, `@Data.Filter::partition`
 
@@ -1751,7 +1751,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Graph` -> Data.Graph, Data.GraphAllPairs  (100%)
 
-**n/a (1):** `isGraph`
+**n/a (1):** `isGraph` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (9):** `@Data.Graph::bfs_with`, `@Data.Graph::copy`, `@Data.Graph::dfs_with`, `@Data.Graph::has_cycle`, `@Data.Graph::is_directed`, `@Data.Graph::topo_sort_with`, `@Data.GraphAllPairs::distance`, `@Data.GraphAllPairs::nodes`, `@Data.GraphAllPairs::path`
 
@@ -1854,7 +1854,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `HashRing` -> Data.HashRing  (100%)
 
-**n/a (1):** `isHashRing`
+**n/a (1):** `isHashRing` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (6):** `@Data.HashRing::add_weighted`, `@Data.HashRing::get_n`, `@Data.HashRing::is_empty`, `@Data.HashRing::node_count`, `@Data.HashRing::nodes`, `@Data.HashRing::ring_size`
 
@@ -1940,7 +1940,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Latch` -> Async.Latch  (100%)
 
-**n/a (1):** `isLatch`
+**n/a (1):** `isLatch` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 <details><summary>Matched (10) with MoonBit signatures</summary>
 
@@ -1961,7 +1961,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Layer` -> Layer.Layer  (100%)
 
-**n/a (5):** `isLayer`, `catchTag`, `satisfiesSuccessType`, `satisfiesErrorType`, `satisfiesServicesType`
+**n/a (5):** `isLayer` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `catchTag` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `satisfiesSuccessType` (TypeScript type-level assertion with no runtime effect), `satisfiesErrorType` (TypeScript type-level assertion with no runtime effect), `satisfiesServicesType` (TypeScript type-level assertion with no runtime effect)
 
 **Ours only (12):** `@Layer.Layer::fail`, `@Layer.Layer::fail_cause`, `@Layer.Layer::from_config`, `@Layer.Layer::id`, `@Layer.Layer::is_memo_slot_empty`, `@Layer.Layer::map_error`, `@Layer.Layer::memoize`, `@Layer.Layer::or_die_with`, `@Layer.Layer::or_else`, `@Layer.Layer::retry`, `@Layer.Layer::scoped`, `@Layer.Layer::sync_outcome`
 
@@ -2055,7 +2055,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Logger` -> Observe.Logger, Layer.LoggerLayer, Platform.*  (100%)
 
-**n/a (2):** `isLogger`, `consolePrettyBrowser`
+**n/a (2):** `isLogger` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `consolePrettyBrowser` (browser-specific pretty logger; Console / Logger pretty text is host-agnostic)
 
 **Ours only (20):** `@Observe.Logger::combine`, `@Observe.Logger::console`, `@Observe.Logger::debug`, `@Observe.Logger::dynamic_min_level`, `@Observe.Logger::error`, `@Observe.Logger::fatal`, `@Observe.Logger::filter_min_level`, `@Observe.Logger::format_pretty`, `@Observe.Logger::from_sink`, `@Observe.Logger::in_memory`, `@Observe.Logger::info`, `@Observe.Logger::json_lines`, `@Observe.Logger::log`, `@Observe.Logger::logfmt`, `@Observe.Logger::map_input`, `@Observe.Logger::trace`, `@Observe.Logger::warn`, `@Observe.Logger::with_annotations`, `@Observe.Logger::with_fiber_id`, `@Observe.Logger::with_log_span`
 
@@ -2087,7 +2087,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `ManagedRuntime` -> Layer.ManagedRuntime  (100%)
 
-**n/a (1):** `isManagedRuntime`
+**n/a (1):** `isManagedRuntime` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (9):** `@Layer.ManagedRuntime::context`, `@Layer.ManagedRuntime::dispose`, `@Layer.ManagedRuntime::env`, `@Layer.ManagedRuntime::fork_task`, `@Layer.ManagedRuntime::is_disposed`, `@Layer.ManagedRuntime::require_service`, `@Layer.ManagedRuntime::run`, `@Layer.ManagedRuntime::run_task`, `@Layer.ManagedRuntime::service`
 
@@ -2101,7 +2101,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Match` -> Data.Match, Data.Matcher  (100%)
 
-**n/a (6):** `bigint`, `symbol`, `date`, `instanceOf`, `instanceOfUnsafe`, `undefined`
+**n/a (6):** `bigint` (JavaScript bigint; MoonBit uses BigInt / Int64 types), `symbol` (JavaScript unique symbol; MoonBit uses a distinct static type or method), `date` (JavaScript Date object; MoonBit DateTime uses instants and zone types), `instanceOf` (JavaScript instanceof / constructor prototypes), `instanceOfUnsafe` (JavaScript instanceof / constructor prototypes), `undefined` (JavaScript undefined; MoonBit uses Option)
 
 **Ours only (21):** `@Data.Matcher::discriminator`, `@Data.Matcher::discriminator_starts_with`, `@Data.Matcher::discriminators`, `@Data.Matcher::discriminators_exhaustive`, `@Data.Matcher::exhaustive`, `@Data.Matcher::literals`, `@Data.Matcher::literals_exhaustive`, `@Data.Matcher::not`, `@Data.Matcher::option`, `@Data.Matcher::or_else`, `@Data.Matcher::or_else_absurd`, `@Data.Matcher::result`, `@Data.Matcher::tag`, `@Data.Matcher::tag_starts_with`, `@Data.Matcher::tags`, `@Data.Matcher::tags_exhaustive`, `@Data.Matcher::when`, `@Data.Matcher::when_and`, `@Data.Matcher::when_filter`, `@Data.Matcher::when_or`, `@Data.Matcher::with_return_type`
 
@@ -2149,7 +2149,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Metric` -> Observe.MetricRegistry, Observe.Counter, Observe.Gauge, Observe.Histogram, Observe.Summary, Observe.Frequency, Layer.FiberRuntimeMetrics  (100%)
 
-**n/a (1):** `isMetric`
+**n/a (1):** `isMetric` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (81):** `@Layer.FiberRuntimeMetrics::fibers_active`, `@Layer.FiberRuntimeMetrics::fibers_errored`, `@Layer.FiberRuntimeMetrics::fibers_interrupted`, `@Layer.FiberRuntimeMetrics::fibers_started`, `@Layer.FiberRuntimeMetrics::fibers_succeeded`, `@Layer.FiberRuntimeMetrics::make`, `@Layer.FiberRuntimeMetrics::record_fiber_end`, `@Layer.FiberRuntimeMetrics::record_fiber_start`, `@Layer.FiberRuntimeMetrics::registry`, `@Observe.Counter::description`, `@Observe.Counter::inc`, `@Observe.Counter::is_incremental`, `@Observe.Counter::labels`, `@Observe.Counter::name`, `@Observe.Frequency::count_of`, `@Observe.Frequency::description`, `@Observe.Frequency::distinct_count`, `@Observe.Frequency::entries`, `@Observe.Frequency::labels`, `@Observe.Frequency::map_input`, `@Observe.Frequency::max_distinct_keys`, `@Observe.Frequency::modify`, `@Observe.Frequency::name`, `@Observe.Frequency::other_count`, `@Observe.Frequency::record`, `@Observe.Frequency::tagged`, `@Observe.Frequency::update`, `@Observe.Frequency::value`, `@Observe.Frequency::with_constant_input`, `@Observe.Gauge::dec`, `@Observe.Gauge::description`, `@Observe.Gauge::inc`, `@Observe.Gauge::labels`, `@Observe.Gauge::map_input`, `@Observe.Gauge::modify`, `@Observe.Gauge::name`, `@Observe.Gauge::set`, `@Observe.Gauge::tagged`, `@Observe.Gauge::update`, `@Observe.Gauge::value`, `@Observe.Gauge::with_constant_input`, `@Observe.Histogram::boundaries`, `@Observe.Histogram::count`, `@Observe.Histogram::cumulative_buckets`, `@Observe.Histogram::description`, `@Observe.Histogram::labels`, `@Observe.Histogram::map_input`, `@Observe.Histogram::max`, `@Observe.Histogram::min`, `@Observe.Histogram::modify`, `@Observe.Histogram::name`, `@Observe.Histogram::observe`, `@Observe.Histogram::observe_duration`, `@Observe.Histogram::sum`, `@Observe.Histogram::tagged`, `@Observe.Histogram::time_async`, `@Observe.Histogram::time_sync`, `@Observe.Histogram::update`, `@Observe.Histogram::value`, `@Observe.Histogram::with_constant_input`, `@Observe.MetricRegistry::counter_is_incremental`, `@Observe.MetricRegistry::new`, `@Observe.MetricRegistry::to_otlp_json`, `@Observe.MetricRegistry::to_prometheus_text`, `@Observe.Summary::count`, `@Observe.Summary::description`, `@Observe.Summary::labels`, `@Observe.Summary::map_input`, `@Observe.Summary::max`, `@Observe.Summary::min`, `@Observe.Summary::modify`, `@Observe.Summary::name`, `@Observe.Summary::observe`, `@Observe.Summary::observe_at`, `@Observe.Summary::quantile`, `@Observe.Summary::quantiles_snapshot`, `@Observe.Summary::sum`, `@Observe.Summary::tagged`, `@Observe.Summary::update`, `@Observe.Summary::value`, `@Observe.Summary::with_constant_input`
 
@@ -2274,7 +2274,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `PartitionedSemaphore` -> State.PartitionedSemaphore  (100%)
 
-**n/a (1):** `isPartitionedSemaphore`
+**n/a (1):** `isPartitionedSemaphore` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (2):** `@State.PartitionedSemaphore::active_keys`, `@State.PartitionedSemaphore::try_acquire`
 
@@ -2309,7 +2309,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `PathFilter` -> Data.PathFilter  (100%)
 
-**n/a (1):** `isPathFilter`
+**n/a (1):** `isPathFilter` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (10):** `@Data.PathFilter::cursor`, `@Data.PathFilter::default_excludes`, `@Data.PathFilter::dockerignore`, `@Data.PathFilter::from_pattern`, `@Data.PathFilter::from_patterns`, `@Data.PathFilter::gitignore`, `@Data.PathFilter::restrictions`, `@Data.PathFilter::rules`, `@Data.PathFilter::select_patterns`, `@Data.PathFilter::to_json`
 
@@ -2332,7 +2332,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `PlatformError` -> Platform.PlatformError  (100%)
 
-**n/a (1):** `isPlatformError`
+**n/a (1):** `isPlatformError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (6):** `@Platform.PlatformError::from_error`, `@Platform.PlatformError::is_not_found`, `@Platform.PlatformError::is_unsupported`, `@Platform.PlatformError::kind`, `@Platform.PlatformError::message`, `@Platform.PlatformError::unsupported`
 
@@ -2347,7 +2347,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Pool` -> State.AsyncPool, Concurrent.Pool  (100%)
 
-**n/a (1):** `isPool`
+**n/a (1):** `isPool` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (15):** `@Concurrent.Pool::acquire`, `@Concurrent.Pool::close`, `@Concurrent.Pool::drain_idle`, `@Concurrent.Pool::release`, `@Concurrent.Pool::try_acquire`, `@Concurrent.Pool::with_resource`, `@State.AsyncPool::is_shutdown`, `@State.AsyncPool::make`, `@State.AsyncPool::new`, `@State.AsyncPool::preallocate`, `@State.AsyncPool::reap_idle`, `@State.AsyncPool::reap_idle_now`, `@State.AsyncPool::reserve_scoped`, `@State.AsyncPool::shutdown`, `@State.AsyncPool::stats`
 
@@ -2368,7 +2368,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `PrimaryKey` -> Data.PrimaryKey  (100%)
 
-**n/a (2):** `symbol`, `isPrimaryKey`
+**n/a (2):** `symbol` (JavaScript unique symbol; MoonBit uses a distinct static type or method), `isPrimaryKey` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 <details><summary>Matched (1) with MoonBit signatures</summary>
 
@@ -2380,7 +2380,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `PubSub` -> State.BackpressurePubSub, State.PubSubSubscription, Async.PubSub, Async.Subscription  (100%)
 
-**n/a (2):** `isPubSub`, `isSubscription`
+**n/a (2):** `isPubSub` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isSubscription` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (18):** `@Async.PubSub::close`, `@Async.PubSub::subscriber_count`, `@Async.Subscription::recv`, `@Async.Subscription::try_recv`, `@Async.Subscription::unsubscribe`, `@State.BackpressurePubSub::is_open`, `@State.BackpressurePubSub::pending_publishers`, `@State.BackpressurePubSub::publish`, `@State.BackpressurePubSub::publish_all`, `@State.BackpressurePubSub::subscribe`, `@State.BackpressurePubSub::subscribe_scoped`, `@State.BackpressurePubSub::subscriber_count`, `@State.BackpressurePubSub::with_replay`, `@State.PubSubSubscription::is_active`, `@State.PubSubSubscription::is_empty`, `@State.PubSubSubscription::pending_takers`, `@State.PubSubSubscription::poll`, `@State.PubSubSubscription::unsubscribe`
 
@@ -2441,7 +2441,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Queue` -> State.Queue, State.Enqueue, State.Dequeue  (100%)
 
-**n/a (3):** `isQueue`, `isEnqueue`, `isDequeue`
+**n/a (3):** `isQueue` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isEnqueue` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isDequeue` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (45):** `@State.Dequeue::await_completion`, `@State.Dequeue::await_shutdown`, `@State.Dequeue::capacity`, `@State.Dequeue::is_done`, `@State.Dequeue::is_empty`, `@State.Dequeue::is_shutdown`, `@State.Dequeue::map`, `@State.Dequeue::take_up_to`, `@State.Enqueue::await_shutdown`, `@State.Enqueue::capacity`, `@State.Enqueue::contramap`, `@State.Enqueue::is_empty`, `@State.Enqueue::is_full`, `@State.Enqueue::is_open`, `@State.Enqueue::is_shutdown`, `@State.Enqueue::shutdown`, `@State.Enqueue::size`, `@State.Queue::await_completion`, `@State.Queue::await_shutdown`, `@State.Queue::capacity`, `@State.Queue::clear`, `@State.Queue::collect`, `@State.Queue::end`, `@State.Queue::fail`, `@State.Queue::fail_cause`, `@State.Queue::interrupt`, `@State.Queue::is_done`, `@State.Queue::is_empty`, `@State.Queue::is_full`, `@State.Queue::is_open`, `@State.Queue::is_shutdown`, `@State.Queue::offer`, `@State.Queue::offer_all`, `@State.Queue::peek`, `@State.Queue::pending_offerers`, `@State.Queue::pending_takers`, `@State.Queue::poll`, `@State.Queue::shutdown`, `@State.Queue::size`, `@State.Queue::take`, `@State.Queue::take_all`, `@State.Queue::take_between`, `@State.Queue::take_n`, `@State.Queue::take_up_to`, `@State.Queue::try_offer`
 
@@ -2509,7 +2509,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Rational` -> Data.Rational  (100%)
 
-**n/a (1):** `isRational`
+**n/a (1):** `isRational` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (10):** `@Data.Rational::compare`, `@Data.Rational::divide_option`, `@Data.Rational::from_int`, `@Data.Rational::from_int64`, `@Data.Rational::make_option`, `@Data.Rational::nth_root_option`, `@Data.Rational::one`, `@Data.Rational::pow_option`, `@Data.Rational::to_json`, `@Data.Rational::zero`
 
@@ -2592,7 +2592,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Redactable` -> Data.Redactable  (100%)
 
-**n/a (3):** `symbolRedactable`, `isRedactable`, `currentFiberTypeId`
+**n/a (3):** `symbolRedactable` (JavaScript unique symbol; MoonBit uses a distinct static type or method), `isRedactable` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `currentFiberTypeId` (TypeScript TypeId brand; MoonBit types are nominal and need no runtime brand)
 
 <details><summary>Matched (2) with MoonBit signatures</summary>
 
@@ -2605,7 +2605,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Redacted` -> Config.Redacted  (100%)
 
-**n/a (1):** `isRedacted`
+**n/a (1):** `isRedacted` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (4):** `@Config.Redacted::equals`, `@Config.Redacted::label`, `@Config.Redacted::map`, `@Config.Redacted::to_json`
 
@@ -2663,7 +2663,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `RegExp` -> Data.RegExp  (100%)
 
-**n/a (1):** `isRegExp`
+**n/a (1):** `isRegExp` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (7):** `@Data.RegExp::compile`, `@Data.RegExp::find`, `@Data.RegExp::find_all`, `@Data.RegExp::flags`, `@Data.RegExp::new`, `@Data.RegExp::source`, `@Data.RegExp::test_`
 
@@ -2677,7 +2677,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Request` -> Resilience.RequestEntry  (100%)
 
-**n/a (1):** `isRequest`
+**n/a (1):** `isRequest` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (2):** `@Resilience.RequestEntry::is_done`, `@Resilience.RequestEntry::key`
 
@@ -2698,7 +2698,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `RequestResolver` -> Resilience.RequestResolver, Resilience.*  (100%)
 
-**n/a (1):** `isRequestResolver`
+**n/a (1):** `isRequestResolver` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (6):** `@Resilience.RequestResolver::batch_count`, `@Resilience.RequestResolver::from_entries`, `@Resilience.RequestResolver::in_flight_count`, `@Resilience.RequestResolver::request`, `@Resilience.RequestResolver::request_all`, `@Resilience.RequestResolver::with_clock`
 
@@ -2729,7 +2729,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Resource` -> Mcp.Resource, State.Resource  (100%)
 
-**n/a (1):** `isResource`
+**n/a (1):** `isResource` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (5):** `@Mcp.Resource::from_json`, `@Mcp.Resource::make`, `@Mcp.Resource::to_json`, `@State.Resource::close`, `@State.Resource::refresh_count`
 
@@ -2763,7 +2763,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Schedule` -> Schedule.StepSchedule, Schedule.AsyncSchedule, Schedule.*  (100%)
 
-**n/a (2):** `isSchedule`, `setInputType`
+**n/a (2):** `isSchedule` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `setInputType` (TypeScript-only Schedule input narrowing; MoonBit schedules are ordinary typed values)
 
 **Ours only (49):** `@Schedule.AsyncSchedule::from_schedule`, `@Schedule.AsyncSchedule::modify_delay_async`, `@Schedule.AsyncSchedule::tap_input_async`, `@Schedule.AsyncSchedule::tap_output_async`, `@Schedule.AsyncSchedule::to_driver`, `@Schedule.AsyncSchedule::while_input_async`, `@Schedule.AsyncSchedule::while_output_async`, `@Schedule.StepSchedule::add_duration`, `@Schedule.StepSchedule::as_value`, `@Schedule.StepSchedule::both`, `@Schedule.StepSchedule::collect_all`, `@Schedule.StepSchedule::collect_until`, `@Schedule.StepSchedule::collect_while`, `@Schedule.StepSchedule::count`, `@Schedule.StepSchedule::cron_expr`, `@Schedule.StepSchedule::delays`, `@Schedule.StepSchedule::delays_preview`, `@Schedule.StepSchedule::either`, `@Schedule.StepSchedule::elapsed`, `@Schedule.StepSchedule::fold`, `@Schedule.StepSchedule::from_delays`, `@Schedule.StepSchedule::from_durations`, `@Schedule.StepSchedule::from_step`, `@Schedule.StepSchedule::intersect_with`, `@Schedule.StepSchedule::linear`, `@Schedule.StepSchedule::max_delay`, `@Schedule.StepSchedule::modify_delay_async`, `@Schedule.StepSchedule::modify_delay_with_metadata`, `@Schedule.StepSchedule::passthrough_of`, `@Schedule.StepSchedule::recur_until`, `@Schedule.StepSchedule::recur_while`, `@Schedule.StepSchedule::reset_after`, `@Schedule.StepSchedule::stop`, `@Schedule.StepSchedule::succeed`, `@Schedule.StepSchedule::tap_input`, `@Schedule.StepSchedule::tap_input_async`, `@Schedule.StepSchedule::tap_output`, `@Schedule.StepSchedule::tap_output_async`, `@Schedule.StepSchedule::to_async`, `@Schedule.StepSchedule::to_driver`, `@Schedule.StepSchedule::to_step`, `@Schedule.StepSchedule::unfold`, `@Schedule.StepSchedule::union_with`, `@Schedule.StepSchedule::until_input`, `@Schedule.StepSchedule::until_output`, `@Schedule.StepSchedule::while_input`, `@Schedule.StepSchedule::while_input_async`, `@Schedule.StepSchedule::while_output`, `@Schedule.StepSchedule::while_output_async`
 
@@ -3041,7 +3041,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `SchemaIssue` -> Schema.Issue, Schema.SchemaError, Schema.PathSegment  (100%)
 
-**n/a (1):** `isIssue`
+**n/a (1):** `isIssue` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (9):** `@Schema.SchemaError::issue`, `@Schema.Issue::actual`, `@Schema.Issue::at`, `@Schema.Issue::format`, `@Schema.Issue::format_flat`, `@Schema.Issue::format_tree`, `@Schema.Issue::format_with_hooks`, `@Schema.PathSegment::format_dotted`, `@Schema.PathSegment::format_path`
 
@@ -3063,7 +3063,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `SchemaParser` -> Schema.Schema, Async.SchemaTask  (100%)
 
-**n/a (5):** `decodeUnknownPromise`, `decodePromise`, `encodeUnknownPromise`, `encodePromise`, `makeClassSync`
+**n/a (5):** `decodeUnknownPromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `decodePromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `encodeUnknownPromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `encodePromise` (JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync), `makeClassSync` (JavaScript class constructor helper; MoonBit has no Schema class protocol)
 
 **Ours only (138):** `@Async.SchemaTask::check_effect`, `@Async.SchemaTask::transform_effect`, `@Async.SchemaTask::transform_optional_effect`, `@Schema.Schema::annotate`, `@Schema.Schema::annotate_encoded`, `@Schema.Schema::annotations`, `@Schema.Schema::array`, `@Schema.Schema::bigint`, `@Schema.Schema::bigint_from_string`, `@Schema.Schema::bool`, `@Schema.Schema::bool_from_string`, `@Schema.Schema::brand`, `@Schema.Schema::byte_size`, `@Schema.Schema::byte_size_from_int64`, `@Schema.Schema::bytes_from_base64`, `@Schema.Schema::bytes_from_base64_url`, `@Schema.Schema::bytes_from_hex`, `@Schema.Schema::capitalize`, `@Schema.Schema::catch_decoding`, `@Schema.Schema::catch_decoding_with_context`, `@Schema.Schema::catch_encoding`, `@Schema.Schema::catch_encoding_with_context`, `@Schema.Schema::check`, `@Schema.Schema::chunk`, `@Schema.Schema::declare_`, `@Schema.Schema::declare_constructor`, `@Schema.Schema::decode_json_string`, `@Schema.Schema::decode_json_string_result`, `@Schema.Schema::decode_to`, `@Schema.Schema::decode_to_with`, `@Schema.Schema::double`, `@Schema.Schema::duration`, `@Schema.Schema::duration_from_millis`, `@Schema.Schema::duration_from_nanos`, `@Schema.Schema::encode_json_string`, `@Schema.Schema::encode_json_string_result`, `@Schema.Schema::encode_keys`, `@Schema.Schema::encode_to`, `@Schema.Schema::enum_of`, `@Schema.Schema::expected`, `@Schema.Schema::extend_to`, `@Schema.Schema::filter`, `@Schema.Schema::finite_from_string`, `@Schema.Schema::flip`, `@Schema.Schema::format_value`, `@Schema.Schema::from_brand`, `@Schema.Schema::from_form_data`, `@Schema.Schema::from_json_schema_document`, `@Schema.Schema::from_json_string`, `@Schema.Schema::from_json_traits`, `@Schema.Schema::from_url_search_params`, `@Schema.Schema::generate`, `@Schema.Schema::int`, `@Schema.Schema::int64`, `@Schema.Schema::int64_from_string`, `@Schema.Schema::int_from_string`, `@Schema.Schema::is_valid`, `@Schema.Schema::is_void`, `@Schema.Schema::json`, `@Schema.Schema::link`, `@Schema.Schema::link_decoding`, `@Schema.Schema::literal`, `@Schema.Schema::literals`, `@Schema.Schema::map_entries`, `@Schema.Schema::middleware_decoding`, `@Schema.Schema::middleware_encoding`, `@Schema.Schema::natural`, `@Schema.Schema::never`, `@Schema.Schema::non_empty_array`, `@Schema.Schema::non_empty_string`, `@Schema.Schema::null`, `@Schema.Schema::nullable`, `@Schema.Schema::number`, `@Schema.Schema::number_from_string`, `@Schema.Schema::object`, `@Schema.Schema::override_to_codec_iso`, `@Schema.Schema::override_to_equivalence`, `@Schema.Schema::override_to_formatter`, `@Schema.Schema::port`, `@Schema.Schema::record`, `@Schema.Schema::redacted`, `@Schema.Schema::redacted_from_value`, `@Schema.Schema::refine`, `@Schema.Schema::sample`, `@Schema.Schema::sem_ver`, `@Schema.Schema::string`, `@Schema.Schema::string_from_base64`, `@Schema.Schema::string_from_base64_url`, `@Schema.Schema::string_from_hex`, `@Schema.Schema::string_from_uri_component`, `@Schema.Schema::struct1`, `@Schema.Schema::struct2`, `@Schema.Schema::struct3`, `@Schema.Schema::struct4`, `@Schema.Schema::struct5`, `@Schema.Schema::struct6`, `@Schema.Schema::struct7`, `@Schema.Schema::struct8`, `@Schema.Schema::suspend`, `@Schema.Schema::tagged_struct`, `@Schema.Schema::tagged_union`, `@Schema.Schema::to_codec_array_from_single`, `@Schema.Schema::to_codec_go_json`, `@Schema.Schema::to_codec_iso`, `@Schema.Schema::to_codec_json`, `@Schema.Schema::to_codec_string_tree`, `@Schema.Schema::to_differ_json_patch`, `@Schema.Schema::to_encoded`, `@Schema.Schema::to_encoder_xml`, `@Schema.Schema::to_equivalence`, `@Schema.Schema::to_iso`, `@Schema.Schema::to_iso_focus`, `@Schema.Schema::to_iso_source`, `@Schema.Schema::to_json_schema`, `@Schema.Schema::to_json_schema_document`, `@Schema.Schema::to_lower_case`, `@Schema.Schema::to_type`, `@Schema.Schema::to_upper_case`, `@Schema.Schema::transform`, `@Schema.Schema::transform_or_fail`, `@Schema.Schema::trim`, `@Schema.Schema::trimmed`, `@Schema.Schema::tuple2`, `@Schema.Schema::tuple3`, `@Schema.Schema::tuple4`, `@Schema.Schema::tuple5`, `@Schema.Schema::uncapitalize`, `@Schema.Schema::union`, `@Schema.Schema::unique_array`, `@Schema.Schema::validate`, `@Schema.Schema::validate_result`, `@Schema.Schema::variant`, `@Schema.Schema::void_`, `@Schema.Schema::with_arbitrary`, `@Schema.Schema::with_array_length_constraints`, `@Schema.Schema::with_decoding_default_type`, `@Schema.Schema::with_default`, `@Schema.Schema::with_transformation`
 
@@ -3103,7 +3103,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `SchemaTransformation` -> Schema.Transformation, Schema.Schema, Async.SchemaTask  (100%)
 
-**n/a (1):** `isTransformation`
+**n/a (1):** `isTransformation` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (141):** `@Async.SchemaTask::check_effect`, `@Async.SchemaTask::decode_effect`, `@Async.SchemaTask::decode_unknown_effect`, `@Async.SchemaTask::encode_effect`, `@Async.SchemaTask::encode_unknown_effect`, `@Async.SchemaTask::make_effect`, `@Async.SchemaTask::transform_optional_effect`, `@Schema.Schema::annotate`, `@Schema.Schema::annotate_encoded`, `@Schema.Schema::annotations`, `@Schema.Schema::array`, `@Schema.Schema::asserts`, `@Schema.Schema::bigint`, `@Schema.Schema::bool`, `@Schema.Schema::bool_from_string`, `@Schema.Schema::brand`, `@Schema.Schema::byte_size_from_int64`, `@Schema.Schema::bytes_from_base64_url`, `@Schema.Schema::bytes_from_hex`, `@Schema.Schema::catch_decoding`, `@Schema.Schema::catch_decoding_with_context`, `@Schema.Schema::catch_encoding`, `@Schema.Schema::catch_encoding_with_context`, `@Schema.Schema::check`, `@Schema.Schema::chunk`, `@Schema.Schema::declare_`, `@Schema.Schema::declare_constructor`, `@Schema.Schema::decode`, `@Schema.Schema::decode_exit`, `@Schema.Schema::decode_json_string`, `@Schema.Schema::decode_json_string_result`, `@Schema.Schema::decode_option`, `@Schema.Schema::decode_result`, `@Schema.Schema::decode_to`, `@Schema.Schema::decode_to_with`, `@Schema.Schema::decode_unknown`, `@Schema.Schema::decode_unknown_exit`, `@Schema.Schema::decode_unknown_option`, `@Schema.Schema::decode_unknown_result`, `@Schema.Schema::double`, `@Schema.Schema::encode`, `@Schema.Schema::encode_exit`, `@Schema.Schema::encode_json_string`, `@Schema.Schema::encode_json_string_result`, `@Schema.Schema::encode_keys`, `@Schema.Schema::encode_option`, `@Schema.Schema::encode_result`, `@Schema.Schema::encode_to`, `@Schema.Schema::enum_of`, `@Schema.Schema::expected`, `@Schema.Schema::extend_to`, `@Schema.Schema::filter`, `@Schema.Schema::finite_from_string`, `@Schema.Schema::flip`, `@Schema.Schema::format_value`, `@Schema.Schema::from_brand`, `@Schema.Schema::from_json_schema_document`, `@Schema.Schema::from_json_traits`, `@Schema.Schema::generate`, `@Schema.Schema::int`, `@Schema.Schema::int64`, `@Schema.Schema::int64_from_string`, `@Schema.Schema::int_from_string`, `@Schema.Schema::is_`, `@Schema.Schema::is_valid`, `@Schema.Schema::is_void`, `@Schema.Schema::json`, `@Schema.Schema::link`, `@Schema.Schema::link_decoding`, `@Schema.Schema::literal`, `@Schema.Schema::literals`, `@Schema.Schema::make`, `@Schema.Schema::make_option`, `@Schema.Schema::map_entries`, `@Schema.Schema::middleware_decoding`, `@Schema.Schema::middleware_encoding`, `@Schema.Schema::natural`, `@Schema.Schema::never`, `@Schema.Schema::non_empty_array`, `@Schema.Schema::non_empty_string`, `@Schema.Schema::null`, `@Schema.Schema::number`, `@Schema.Schema::object`, `@Schema.Schema::override_to_codec_iso`, `@Schema.Schema::override_to_equivalence`, `@Schema.Schema::override_to_formatter`, `@Schema.Schema::port`, `@Schema.Schema::record`, `@Schema.Schema::redacted`, `@Schema.Schema::redacted_from_value`, `@Schema.Schema::refine`, `@Schema.Schema::sample`, `@Schema.Schema::sem_ver`, `@Schema.Schema::string`, `@Schema.Schema::struct1`, `@Schema.Schema::struct2`, `@Schema.Schema::struct3`, `@Schema.Schema::struct4`, `@Schema.Schema::struct5`, `@Schema.Schema::struct6`, `@Schema.Schema::struct7`, `@Schema.Schema::struct8`, `@Schema.Schema::suspend`, `@Schema.Schema::tagged_struct`, `@Schema.Schema::tagged_union`, `@Schema.Schema::to_codec_array_from_single`, `@Schema.Schema::to_codec_go_json`, `@Schema.Schema::to_codec_iso`, `@Schema.Schema::to_codec_json`, `@Schema.Schema::to_codec_string_tree`, `@Schema.Schema::to_differ_json_patch`, `@Schema.Schema::to_encoded`, `@Schema.Schema::to_encoder_xml`, `@Schema.Schema::to_equivalence`, `@Schema.Schema::to_iso`, `@Schema.Schema::to_iso_focus`, `@Schema.Schema::to_iso_source`, `@Schema.Schema::to_json_schema`, `@Schema.Schema::to_json_schema_document`, `@Schema.Schema::to_type`, `@Schema.Schema::transform_or_fail`, `@Schema.Schema::trimmed`, `@Schema.Schema::tuple2`, `@Schema.Schema::tuple3`, `@Schema.Schema::tuple4`, `@Schema.Schema::tuple5`, `@Schema.Schema::union`, `@Schema.Schema::unique_array`, `@Schema.Schema::validate`, `@Schema.Schema::validate_result`, `@Schema.Schema::variant`, `@Schema.Schema::void_`, `@Schema.Schema::with_arbitrary`, `@Schema.Schema::with_array_length_constraints`, `@Schema.Schema::with_decoding_default_type`, `@Schema.Schema::with_default`, `@Schema.Schema::with_transformation`, `@Schema.Transformation::flip`, `@Schema.Transformation::from_form_data`, `@Schema.Transformation::from_url_search_params`, `@Schema.Transformation::transform`
 
@@ -3226,7 +3226,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `SemVer` -> Data.SemVer, Data.SemVerReleaseType  (100%)
 
-**n/a (2):** `isSemVerError`, `isSemVer`
+**n/a (2):** `isSemVerError` (TypeScript runtime type guard; the MoonBit error type is matched statically), `isSemVer` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (8):** `@Data.SemVer::build_meta`, `@Data.SemVer::compare`, `@Data.SemVer::from_string`, `@Data.SemVer::major`, `@Data.SemVer::minor`, `@Data.SemVer::patch`, `@Data.SemVer::prerelease`, `@Data.SemVerReleaseType::from_string`
 
@@ -3275,7 +3275,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `SemVerRange` -> Data.SemVerRange  (100%)
 
-**n/a (1):** `isSemVerRange`
+**n/a (1):** `isSemVerRange` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 <details><summary>Matched (17) with MoonBit signatures</summary>
 
@@ -3303,7 +3303,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Semaphore` -> Async.MultiSemaphore  (100%)
 
-**n/a (1):** `isSemaphore`
+**n/a (1):** `isSemaphore` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (1):** `@Async.MultiSemaphore::available_permits`
 
@@ -3328,7 +3328,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Sink` -> Stream.Sink  (100%)
 
-**n/a (2):** `isSink`, `fromWritableStream`
+**n/a (2):** `isSink` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `fromWritableStream` (Web Streams API (browser/Deno) has no MoonBit counterpart)
 
 **Ours only (16):** `@Stream.Sink::collect_all_n`, `@Stream.Sink::collect_all_while`, `@Stream.Sink::contains`, `@Stream.Sink::drop_while`, `@Stream.Sink::filter_input`, `@Stream.Sink::fold_async`, `@Stream.Sink::fold_weighted`, `@Stream.Sink::mk_string`, `@Stream.Sink::race`, `@Stream.Sink::split_lines`, `@Stream.Sink::sum_double`, `@Stream.Sink::sum_int`, `@Stream.Sink::sum_int64`, `@Stream.Sink::zip`, `@Stream.Sink::zip_concurrent`, `@Stream.Sink::zip_with`
 
@@ -3426,7 +3426,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Stream` -> Stream.Stream  (100%)
 
-**n/a (20):** `isStream`, `fromReadableStream`, `fromAsyncIterable`, `fromEventListener`, `tapErrorTag`, `catchTag`, `catchTags`, `catchReason`, `catchReasons`, `unwrapReason`, `bind`, `bindEffect`, `bindTo`, `toReadableStreamWith`, `toReadableStream`, `toReadableStreamEffect`, `toAsyncIterableWith`, `toAsyncIterableEffect`, `toAsyncIterable`, `let`
+**n/a (20):** `isStream` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `fromReadableStream` (Web Streams API (browser/Deno) has no MoonBit counterpart), `fromAsyncIterable` (JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel), `fromEventListener` (DOM EventTarget listener adapter; not applicable outside a JS host), `tapErrorTag` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchTag` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchTags` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchReason` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchReasons` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `unwrapReason` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `bind` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `bindEffect` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `bindTo` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks), `toReadableStreamWith` (Web Streams API (browser/Deno) has no MoonBit counterpart), `toReadableStream` (Web Streams API (browser/Deno) has no MoonBit counterpart), `toReadableStreamEffect` (Web Streams API (browser/Deno) has no MoonBit counterpart), `toAsyncIterableWith` (JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel), `toAsyncIterableEffect` (JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel), `toAsyncIterable` (JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel), `let` (TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks)
 
 **Ours only (39):** `@Stream.Stream::append`, `@Stream.Stream::changes_by`, `@Stream.Stream::changes_stream`, `@Stream.Stream::compress_deflate`, `@Stream.Stream::compress_gzip`, `@Stream.Stream::compress_zlib`, `@Stream.Stream::concat_all`, `@Stream.Stream::decode_schema`, `@Stream.Stream::decompress_deflate`, `@Stream.Stream::decompress_gzip`, `@Stream.Stream::decompress_zlib`, `@Stream.Stream::dedupe`, `@Stream.Stream::distributed_with`, `@Stream.Stream::encode_schema`, `@Stream.Stream::flat_map_concurrent`, `@Stream.Stream::from_backpressure_pubsub`, `@Stream.Stream::from_execution_plan`, `@Stream.Stream::from_iter`, `@Stream.Stream::from_subscription_ref`, `@Stream.Stream::from_task`, `@Stream.Stream::halt_after`, `@Stream.Stream::interrupt_after`, `@Stream.Stream::merge_halt`, `@Stream.Stream::merge_with`, `@Stream.Stream::ndjson_decode`, `@Stream.Stream::ndjson_encode`, `@Stream.Stream::or_else`, `@Stream.Stream::paginate_async`, `@Stream.Stream::partition_either`, `@Stream.Stream::refine_or_die`, `@Stream.Stream::repeat_value`, `@Stream.Stream::run_with_cause`, `@Stream.Stream::scoped_acquire_release`, `@Stream.Stream::tap_async`, `@Stream.Stream::timeout_fail`, `@Stream.Stream::to_pubsub`, `@Stream.Stream::unfold_async`, `@Stream.Stream::unwrap_scoped`, `@Stream.Stream::with_pull`
 
@@ -3653,7 +3653,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `SubscriptionRef` -> State.SubscriptionRef  (100%)
 
-**n/a (1):** `isSubscriptionRef`
+**n/a (1):** `isSubscriptionRef` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (2):** `@State.SubscriptionRef::subscribe_scoped`, `@State.SubscriptionRef::subscriber_count`
 
@@ -3746,7 +3746,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Terminal` -> Platform.Terminal  (100%)
 
-**n/a (1):** `isQuitError`
+**n/a (1):** `isQuitError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (12):** `@Platform.Terminal::columns`, `@Platform.Terminal::display`, `@Platform.Terminal::from_stdio`, `@Platform.Terminal::layer`, `@Platform.Terminal::layer_live`, `@Platform.Terminal::live`, `@Platform.Terminal::memory`, `@Platform.Terminal::read_input`, `@Platform.Terminal::read_line`, `@Platform.Terminal::rows`, `@Platform.Terminal::size`, `@Platform.Terminal::tag`
 
@@ -3760,7 +3760,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TextDiff` -> Data.TextDiff, Data.TextDiffEdit, Data.TextDiffTag, Data.TextDiffError  (100%)
 
-**n/a (1):** `isTextDiffError`
+**n/a (1):** `isTextDiffError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (6):** `@Data.TextDiffError::message`, `@Data.TextDiff::edits`, `@Data.TextDiff::from_edits`, `@Data.TextDiff::has_changes`, `@Data.TextDiffEdit::items`, `@Data.TextDiffEdit::tag`
 
@@ -3835,7 +3835,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxChunk` -> Stm.TxChunk  (100%)
 
-**n/a (1):** `isTxChunk`
+**n/a (1):** `isTxChunk` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (2):** `@Stm.TxChunk::fold`, `@Stm.TxChunk::to_array`
 
@@ -3869,7 +3869,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxDeferred` -> Stm.TxDeferred  (100%)
 
-**n/a (1):** `isTxDeferred`
+**n/a (1):** `isTxDeferred` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (1):** `@Stm.TxDeferred::is_done`
 
@@ -3888,7 +3888,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxHashMap` -> Stm.TxHashMap  (100%)
 
-**n/a (1):** `isTxHashMap`
+**n/a (1):** `isTxHashMap` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (1):** `@Stm.TxHashMap::update`
 
@@ -3936,7 +3936,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxHashSet` -> Stm.TxHashSet  (100%)
 
-**n/a (1):** `isTxHashSet`
+**n/a (1):** `isTxHashSet` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (1):** `@Stm.TxHashSet::to_array`
 
@@ -3970,7 +3970,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxPriorityQueue` -> Stm.TxPriorityQueue  (100%)
 
-**n/a (1):** `isTxPriorityQueue`
+**n/a (1):** `isTxPriorityQueue` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 <details><summary>Matched (17) with MoonBit signatures</summary>
 
@@ -3998,7 +3998,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxPubSub` -> Stm.TxPubSub  (100%)
 
-**n/a (1):** `isTxPubSub`
+**n/a (1):** `isTxPubSub` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (2):** `@Stm.TxPubSub::new`, `@Stm.TxPubSub::subscriber_count`
 
@@ -4028,7 +4028,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxQueue` -> Stm.TxQueue  (100%)
 
-**n/a (3):** `isTxEnqueue`, `isTxDequeue`, `isTxQueue`
+**n/a (3):** `isTxEnqueue` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isTxDequeue` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isTxQueue` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (5):** `@Stm.TxQueue::failure_cause`, `@Stm.TxQueue::poll_exit`, `@Stm.TxQueue::take_exit`, `@Stm.TxQueue::take_up_to`, `@Stm.TxQueue::try_offer`
 
@@ -4068,7 +4068,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxReentrantLock` -> Stm.TxReentrantLock  (100%)
 
-**n/a (1):** `isTxReentrantLock`
+**n/a (1):** `isTxReentrantLock` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (4):** `@Stm.TxReentrantLock::read_locks_for`, `@Stm.TxReentrantLock::try_acquire_read`, `@Stm.TxReentrantLock::try_acquire_write`, `@Stm.TxReentrantLock::write_locks_for`
 
@@ -4096,7 +4096,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxRef` -> Stm.TxRef  (100%)
 
-**n/a (1):** `isTxRef`
+**n/a (1):** `isTxRef` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (6):** `@Stm.TxRef::get_and_set`, `@Stm.TxRef::get_and_update`, `@Stm.TxRef::unsafe_get`, `@Stm.TxRef::update_and_get`, `@Stm.TxRef::version`, `@Stm.TxRef::waiter_count`
 
@@ -4115,7 +4115,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxSemaphore` -> Stm.TxSemaphore, Async.*  (100%)
 
-**n/a (1):** `isTxSemaphore`
+**n/a (1):** `isTxSemaphore` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 <details><summary>Matched (12) with MoonBit signatures</summary>
 
@@ -4138,7 +4138,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `TxSubscriptionRef` -> Stm.TxSubscriptionRef, Stream.Stream  (100%)
 
-**n/a (1):** `isTxSubscriptionRef`
+**n/a (1):** `isTxSubscriptionRef` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (243):** `@Stream.Stream::accumulate`, `@Stream.Stream::aggregate`, `@Stream.Stream::aggregate_within`, `@Stream.Stream::append`, `@Stream.Stream::as_value`, `@Stream.Stream::broadcast`, `@Stream.Stream::buffer`, `@Stream.Stream::buffer_array`, `@Stream.Stream::callback`, `@Stream.Stream::catch_all`, `@Stream.Stream::catch_cause`, `@Stream.Stream::catch_cause_filter`, `@Stream.Stream::catch_cause_if`, `@Stream.Stream::catch_defect`, `@Stream.Stream::catch_if`, `@Stream.Stream::catch_some`, `@Stream.Stream::changes`, `@Stream.Stream::changes_by`, `@Stream.Stream::changes_with`, `@Stream.Stream::changes_with_async`, `@Stream.Stream::chunks`, `@Stream.Stream::collect`, `@Stream.Stream::combine`, `@Stream.Stream::combine_array`, `@Stream.Stream::compress_deflate`, `@Stream.Stream::compress_gzip`, `@Stream.Stream::compress_zlib`, `@Stream.Stream::concat`, `@Stream.Stream::concat_all`, `@Stream.Stream::cross`, `@Stream.Stream::cross_with`, `@Stream.Stream::debounce`, `@Stream.Stream::decode_schema`, `@Stream.Stream::decode_utf8`, `@Stream.Stream::decompress_deflate`, `@Stream.Stream::decompress_gzip`, `@Stream.Stream::decompress_zlib`, `@Stream.Stream::dedupe`, `@Stream.Stream::die`, `@Stream.Stream::distributed_with`, `@Stream.Stream::drain`, `@Stream.Stream::drop`, `@Stream.Stream::drop_right`, `@Stream.Stream::drop_until`, `@Stream.Stream::drop_until_async`, `@Stream.Stream::drop_while`, `@Stream.Stream::drop_while_async`, `@Stream.Stream::drop_while_filter`, `@Stream.Stream::empty`, `@Stream.Stream::encode_schema`, `@Stream.Stream::encode_utf8`, `@Stream.Stream::ensuring`, `@Stream.Stream::fail`, `@Stream.Stream::fail_cause`, `@Stream.Stream::fail_cause_sync`, `@Stream.Stream::fail_sync`, `@Stream.Stream::filter`, `@Stream.Stream::filter_async`, `@Stream.Stream::filter_map`, `@Stream.Stream::filter_map_async`, `@Stream.Stream::flat_map`, `@Stream.Stream::flat_map_concurrent`, `@Stream.Stream::flatten`, `@Stream.Stream::flatten_async`, `@Stream.Stream::flatten_chunks`, `@Stream.Stream::flatten_iter`, `@Stream.Stream::flatten_take`, `@Stream.Stream::forever`, `@Stream.Stream::from_array_async`, `@Stream.Stream::from_arrays`, `@Stream.Stream::from_async`, `@Stream.Stream::from_async_drain`, `@Stream.Stream::from_backpressure_pubsub`, `@Stream.Stream::from_channel`, `@Stream.Stream::from_execution_plan`, `@Stream.Stream::from_iter`, `@Stream.Stream::from_iter_async`, `@Stream.Stream::from_iter_async_repeat`, `@Stream.Stream::from_iterable`, `@Stream.Stream::from_iterator_succeed`, `@Stream.Stream::from_pubsub`, `@Stream.Stream::from_pubsub_take`, `@Stream.Stream::from_pull`, `@Stream.Stream::from_queue`, `@Stream.Stream::from_schedule`, `@Stream.Stream::from_subscription`, `@Stream.Stream::from_subscription_ref`, `@Stream.Stream::from_task`, `@Stream.Stream::from_view`, `@Stream.Stream::group_adjacent_by`, `@Stream.Stream::group_by`, `@Stream.Stream::group_by_key`, `@Stream.Stream::grouped`, `@Stream.Stream::grouped_within`, `@Stream.Stream::halt_after`, `@Stream.Stream::halt_when`, `@Stream.Stream::ignore`, `@Stream.Stream::ignore_cause`, `@Stream.Stream::interleave`, `@Stream.Stream::interleave_with`, `@Stream.Stream::interrupt_after`, `@Stream.Stream::interrupt_when`, `@Stream.Stream::intersperse`, `@Stream.Stream::intersperse_affixes`, `@Stream.Stream::iterate`, `@Stream.Stream::limit_bytes`, `@Stream.Stream::map`, `@Stream.Stream::map_accum`, `@Stream.Stream::map_accum_array`, `@Stream.Stream::map_accum_array_async`, `@Stream.Stream::map_accum_async`, `@Stream.Stream::map_array_async`, `@Stream.Stream::map_async`, `@Stream.Stream::map_both`, `@Stream.Stream::map_chunks`, `@Stream.Stream::map_error`, `@Stream.Stream::merge`, `@Stream.Stream::merge_all`, `@Stream.Stream::merge_async`, `@Stream.Stream::merge_halt`, `@Stream.Stream::merge_left`, `@Stream.Stream::merge_result`, `@Stream.Stream::merge_right`, `@Stream.Stream::merge_with`, `@Stream.Stream::mk_array_buffer`, `@Stream.Stream::mk_bytes`, `@Stream.Stream::mk_string`, `@Stream.Stream::ndjson_decode`, `@Stream.Stream::ndjson_encode`, `@Stream.Stream::never`, `@Stream.Stream::on_end`, `@Stream.Stream::on_error`, `@Stream.Stream::on_exit`, `@Stream.Stream::on_first`, `@Stream.Stream::on_start`, `@Stream.Stream::or_die`, `@Stream.Stream::or_else`, `@Stream.Stream::or_else_if_empty`, `@Stream.Stream::or_else_succeed`, `@Stream.Stream::paginate`, `@Stream.Stream::paginate_async`, `@Stream.Stream::partition`, `@Stream.Stream::partition_either`, `@Stream.Stream::partition_queue`, `@Stream.Stream::peel`, `@Stream.Stream::pipe_through`, `@Stream.Stream::pipe_through_channel`, `@Stream.Stream::prepend`, `@Stream.Stream::provide`, `@Stream.Stream::provide_context`, `@Stream.Stream::provide_service`, `@Stream.Stream::provide_service_effect`, `@Stream.Stream::race`, `@Stream.Stream::race_all`, `@Stream.Stream::range`, `@Stream.Stream::rechunk`, `@Stream.Stream::refine_or_die`, `@Stream.Stream::repeat_effect`, `@Stream.Stream::repeat_elements`, `@Stream.Stream::repeat_schedule`, `@Stream.Stream::repeat_value`, `@Stream.Stream::result`, `@Stream.Stream::retry`, `@Stream.Stream::run`, `@Stream.Stream::run_collect`, `@Stream.Stream::run_count`, `@Stream.Stream::run_drain`, `@Stream.Stream::run_fold`, `@Stream.Stream::run_fold_async`, `@Stream.Stream::run_for_each`, `@Stream.Stream::run_for_each_array`, `@Stream.Stream::run_for_each_while`, `@Stream.Stream::run_head`, `@Stream.Stream::run_into_pub_sub`, `@Stream.Stream::run_last`, `@Stream.Stream::run_sum`, `@Stream.Stream::run_with_cause`, `@Stream.Stream::scan`, `@Stream.Stream::scan_async`, `@Stream.Stream::schedule`, `@Stream.Stream::scoped`, `@Stream.Stream::scoped_acquire_release`, `@Stream.Stream::service`, `@Stream.Stream::service_option`, `@Stream.Stream::share`, `@Stream.Stream::sliding`, `@Stream.Stream::split`, `@Stream.Stream::split_lines`, `@Stream.Stream::succeed`, `@Stream.Stream::suspend`, `@Stream.Stream::switch_map`, `@Stream.Stream::sync`, `@Stream.Stream::take`, `@Stream.Stream::take_right`, `@Stream.Stream::take_until`, `@Stream.Stream::take_until_async`, `@Stream.Stream::take_while`, `@Stream.Stream::take_while_async`, `@Stream.Stream::take_while_filter`, `@Stream.Stream::tap`, `@Stream.Stream::tap_async`, `@Stream.Stream::tap_both`, `@Stream.Stream::tap_cause`, `@Stream.Stream::tap_defect`, `@Stream.Stream::tap_error`, `@Stream.Stream::tap_sink`, `@Stream.Stream::throttle`, `@Stream.Stream::tick`, `@Stream.Stream::timeout`, `@Stream.Stream::timeout_fail`, `@Stream.Stream::timeout_to`, `@Stream.Stream::to_channel`, `@Stream.Stream::to_pub_sub_scoped`, `@Stream.Stream::to_pubsub`, `@Stream.Stream::to_pubsub_take`, `@Stream.Stream::to_pull`, `@Stream.Stream::to_queue`, `@Stream.Stream::transduce`, `@Stream.Stream::transform_pull`, `@Stream.Stream::transform_pull_bracket`, `@Stream.Stream::unfold`, `@Stream.Stream::unfold_async`, `@Stream.Stream::unwrap`, `@Stream.Stream::unwrap_scoped`, `@Stream.Stream::update_context`, `@Stream.Stream::update_service`, `@Stream.Stream::when`, `@Stream.Stream::with_execution_plan`, `@Stream.Stream::with_pull`, `@Stream.Stream::with_span`, `@Stream.Stream::zip`, `@Stream.Stream::zip_flatten`, `@Stream.Stream::zip_latest`, `@Stream.Stream::zip_latest_all`, `@Stream.Stream::zip_latest_with`, `@Stream.Stream::zip_left`, `@Stream.Stream::zip_right`, `@Stream.Stream::zip_with`, `@Stream.Stream::zip_with_array`, `@Stream.Stream::zip_with_index`, `@Stream.Stream::zip_with_next`, `@Stream.Stream::zip_with_previous`, `@Stream.Stream::zip_with_previous_and_next`
 
@@ -4251,7 +4251,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `persistence/KeyValueStore` -> Persistence.KeyValueStore, Persistence.TypedKeyValueStore, Platform.*  (100%)
 
-**n/a (1):** `layerSql`
+**n/a (1):** `layerSql` (SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores)
 
 **Ours only (41):** `@Persistence.KeyValueStore::clear`, `@Persistence.KeyValueStore::clear_prefix`, `@Persistence.KeyValueStore::compare_and_set`, `@Persistence.KeyValueStore::compare_and_set_bytes`, `@Persistence.KeyValueStore::export_json`, `@Persistence.KeyValueStore::for_codec`, `@Persistence.KeyValueStore::get`, `@Persistence.KeyValueStore::get_bytes`, `@Persistence.KeyValueStore::get_many`, `@Persistence.KeyValueStore::has`, `@Persistence.KeyValueStore::import_json`, `@Persistence.KeyValueStore::is_empty`, `@Persistence.KeyValueStore::keys`, `@Persistence.KeyValueStore::layer`, `@Persistence.KeyValueStore::memory`, `@Persistence.KeyValueStore::modify`, `@Persistence.KeyValueStore::modify_atomic`, `@Persistence.KeyValueStore::modify_bytes`, `@Persistence.KeyValueStore::modify_bytes_atomic`, `@Persistence.KeyValueStore::modify_bytes_if_present`, `@Persistence.KeyValueStore::modify_if_present`, `@Persistence.KeyValueStore::remove`, `@Persistence.KeyValueStore::remove_many`, `@Persistence.KeyValueStore::set`, `@Persistence.KeyValueStore::set_bytes`, `@Persistence.KeyValueStore::set_many`, `@Persistence.KeyValueStore::size`, `@Persistence.KeyValueStore::supports_atomic_compare_and_set`, `@Persistence.KeyValueStore::tag`, `@Persistence.TypedKeyValueStore::clear`, `@Persistence.TypedKeyValueStore::get`, `@Persistence.TypedKeyValueStore::has`, `@Persistence.TypedKeyValueStore::is_empty`, `@Persistence.TypedKeyValueStore::keys`, `@Persistence.TypedKeyValueStore::modify`, `@Persistence.TypedKeyValueStore::modify_atomic`, `@Persistence.TypedKeyValueStore::modify_if_present`, `@Persistence.TypedKeyValueStore::prefix_view`, `@Persistence.TypedKeyValueStore::remove`, `@Persistence.TypedKeyValueStore::set`, `@Persistence.TypedKeyValueStore::size`
 
@@ -4271,7 +4271,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `persistence/Persistable` -> Persistence.Persistable  (100%)
 
-**n/a (1):** `symbol`
+**n/a (1):** `symbol` (JavaScript unique symbol; MoonBit uses a distinct static type or method)
 
 **Ours only (3):** `@Persistence.Persistable::from_schema`, `@Persistence.Persistable::make`, `@Persistence.Persistable::primary_key`
 
@@ -4324,7 +4324,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `persistence/Persistence` -> Persistence.ResultPersistence, Persistence.ResultPersistenceStore, Redis.ResultPersistenceRedis  (100%)
 
-**n/a (4):** `layerBackingSqlMultiTable`, `layerBackingSql`, `layerSqlMultiTable`, `layerSql`
+**n/a (4):** `layerBackingSqlMultiTable` (SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores), `layerBackingSql` (SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores), `layerSqlMultiTable` (SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores), `layerSql` (SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores)
 
 **Ours only (12):** `@Persistence.ResultPersistence::from_kv`, `@Persistence.ResultPersistence::make_store`, `@Persistence.ResultPersistence::memory`, `@Persistence.ResultPersistence::tag`, `@Persistence.ResultPersistenceStore::clear`, `@Persistence.ResultPersistenceStore::get`, `@Persistence.ResultPersistenceStore::get_many`, `@Persistence.ResultPersistenceStore::get_or_compute`, `@Persistence.ResultPersistenceStore::remove`, `@Persistence.ResultPersistenceStore::set`, `@Persistence.ResultPersistenceStore::set_many`, `@Redis.ResultPersistenceRedis::from_redis`
 
@@ -4392,7 +4392,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/Cookies` -> Http.Cookies, Http.Cookie  (100%)
 
-**n/a (3):** `isCookies`, `isCookie`, `isCookiesError`
+**n/a (3):** `isCookies` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isCookie` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isCookiesError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (4):** `@Http.Cookie::make`, `@Http.Cookie::parse_set_cookie`, `@Http.Cookies::size`, `@Http.Cookies::to_array`
 
@@ -4468,7 +4468,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/Headers` -> Http.Headers  (100%)
 
-**n/a (2):** `isHeaders`, `isHeaderParseError`
+**n/a (2):** `isHeaders` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isHeaderParseError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (5):** `@Http.Headers::default_redacted_names`, `@Http.Headers::is_empty`, `@Http.Headers::iter`, `@Http.Headers::size`, `@Http.Headers::to_array`
 
@@ -4503,7 +4503,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpBody` -> Http.HttpBody  (100%)
 
-**n/a (2):** `isHttpBody`, `isHttpBodyError`
+**n/a (2):** `isHttpBody` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isHttpBodyError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (5):** `@Http.HttpBody::content_length`, `@Http.HttpBody::content_type`, `@Http.HttpBody::is_empty`, `@Http.HttpBody::to_bytes`, `@Http.HttpBody::to_stream`
 
@@ -4529,7 +4529,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpClient` -> Http.HttpClient  (100%)
 
-**n/a (3):** `isHttpClient`, `catchTag`, `catchTags`
+**n/a (3):** `isHttpClient` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `catchTag` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically), `catchTags` (TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically)
 
 **Ours only (7):** `@Http.HttpClient::catch_reason`, `@Http.HttpClient::is_transient_status`, `@Http.HttpClient::layer`, `@Http.HttpClient::layer_live`, `@Http.HttpClient::live`, `@Http.HttpClient::tag`, `@Http.HttpClient::with_tracer_propagation`
 
@@ -4581,7 +4581,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpClientError` -> Http.HttpClientError  (100%)
 
-**n/a (1):** `isHttpClientError`
+**n/a (1):** `isHttpClientError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (5):** `@Http.HttpClientError::http_method`, `@Http.HttpClientError::is_request_error`, `@Http.HttpClientError::message`, `@Http.HttpClientError::status`, `@Http.HttpClientError::url`
 
@@ -4596,7 +4596,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpClientRequest` -> Http.HttpClientRequest  (100%)
 
-**n/a (4):** `isHttpClientRequest`, `fromWeb`, `toWebResult`, `toWeb`
+**n/a (4):** `isHttpClientRequest` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `fromWeb` (Web Fetch / Request / Response API; MoonBit uses Http request and response types), `toWebResult` (Web Fetch / Request / Response API; MoonBit uses Http request and response types), `toWeb` (Web Fetch / Request / Response API; MoonBit uses Http request and response types)
 
 **Ours only (4):** `@Http.HttpClientRequest::url_string`, `@Http.HttpClientRequest::url_template`, `@Http.HttpClientRequest::with_url_template`, `@Http.HttpClientRequest::without_url_template`
 
@@ -4656,7 +4656,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpClientResponse` -> Http.HttpClientResponse  (100%)
 
-**n/a (2):** `fromWeb`, `toWeb`
+**n/a (2):** `fromWeb` (Web Fetch / Request / Response API; MoonBit uses Http request and response types), `toWeb` (Web Fetch / Request / Response API; MoonBit uses Http request and response types)
 
 **Ours only (6):** `@Http.HttpClientResponse::bytes`, `@Http.HttpClientResponse::json`, `@Http.HttpClientResponse::make`, `@Http.HttpClientResponse::text`, `@Http.HttpClientResponse::upgrade`, `@Http.HttpClientResponse::url_params_body`
 
@@ -4680,7 +4680,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpEffect` -> Http.HttpEffect  (100%)
 
-**n/a (5):** `toWebHandlerWith`, `toWebHandler`, `toWebHandlerLayerWith`, `toWebHandlerLayer`, `fromWebHandler`
+**n/a (5):** `toWebHandlerWith` (Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter), `toWebHandler` (Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter), `toWebHandlerLayerWith` (Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter), `toWebHandlerLayer` (Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter), `fromWebHandler` (Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter)
 
 <details><summary>Matched (6) with MoonBit signatures</summary>
 
@@ -4697,7 +4697,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpIncomingMessage` -> Http.HttpIncomingMessage  (100%)
 
-**n/a (1):** `isHttpIncomingMessage`
+**n/a (1):** `isHttpIncomingMessage` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 <details><summary>Matched (4) with MoonBit signatures</summary>
 
@@ -4712,7 +4712,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpMethod` -> Http.HttpMethod  (100%)
 
-**n/a (1):** `isHttpMethod`
+**n/a (1):** `isHttpMethod` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (3):** `@Http.HttpMethod::is_http_method`, `@Http.HttpMethod::is_idempotent`, `@Http.HttpMethod::parse`
 
@@ -4752,7 +4752,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpPlatform` -> Http.HttpPlatform  (100%)
 
-**n/a (2):** `compressionTransformWeb`, `makeCompressionWeb`
+**n/a (2):** `compressionTransformWeb` (Web Streams API (browser/Deno) has no MoonBit counterpart), `makeCompressionWeb` (Web Streams API (browser/Deno) has no MoonBit counterpart)
 
 **Ours only (2):** `@Http.HttpPlatform::file_response`, `@Http.HttpPlatform::tag`
 
@@ -4767,7 +4767,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpRouter` -> Http.HttpRouter  (100%)
 
-**n/a (1):** `toWebHandler`
+**n/a (1):** `toWebHandler` (Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter)
 
 **Ours only (17):** `@Http.HttpRouter::all`, `@Http.HttpRouter::del`, `@Http.HttpRouter::get`, `@Http.HttpRouter::handle`, `@Http.HttpRouter::head`, `@Http.HttpRouter::mount`, `@Http.HttpRouter::mount_app`, `@Http.HttpRouter::options`, `@Http.HttpRouter::patch`, `@Http.HttpRouter::post`, `@Http.HttpRouter::put`, `@Http.HttpRouter::query`, `@Http.HttpRouter::route_count`, `@Http.HttpRouter::tag`, `@Http.HttpRouter::to_client`, `@Http.HttpRouter::trace`, `@Http.HttpRouter::websocket`
 
@@ -4820,7 +4820,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpServerError` -> Http.HttpServerError  (100%)
 
-**n/a (1):** `isHttpServerError`
+**n/a (1):** `isHttpServerError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (2):** `@Http.HttpServerError::message`, `@Http.HttpServerError::to_response`
 
@@ -4836,7 +4836,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpServerRequest` -> Http.HttpServerRequest  (100%)
 
-**n/a (3):** `fromWeb`, `toWebResult`, `toWeb`
+**n/a (3):** `fromWeb` (Web Fetch / Request / Response API; MoonBit uses Http request and response types), `toWebResult` (Web Fetch / Request / Response API; MoonBit uses Http request and response types), `toWeb` (Web Fetch / Request / Response API; MoonBit uses Http request and response types)
 
 **Ours only (21):** `@Http.HttpServerRequest::append_pre_response_handler`, `@Http.HttpServerRequest::baggage`, `@Http.HttpServerRequest::bytes`, `@Http.HttpServerRequest::cookies`, `@Http.HttpServerRequest::is_websocket_upgrade`, `@Http.HttpServerRequest::json`, `@Http.HttpServerRequest::make`, `@Http.HttpServerRequest::modify`, `@Http.HttpServerRequest::multipart`, `@Http.HttpServerRequest::multipart_persisted`, `@Http.HttpServerRequest::param`, `@Http.HttpServerRequest::path`, `@Http.HttpServerRequest::run_pre_response_handlers`, `@Http.HttpServerRequest::stream`, `@Http.HttpServerRequest::text`, `@Http.HttpServerRequest::upgrade`, `@Http.HttpServerRequest::upgrade_protocols`, `@Http.HttpServerRequest::upgrade_socket`, `@Http.HttpServerRequest::url_params`, `@Http.HttpServerRequest::url_params_body`, `@Http.HttpServerRequest::with_baggage`
 
@@ -4862,7 +4862,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpServerRespondable` -> Http.HttpServerRespondable  (100%)
 
-**n/a (2):** `symbol`, `isRespondable`
+**n/a (2):** `symbol` (JavaScript unique symbol; MoonBit uses a distinct static type or method), `isRespondable` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (1):** `@Http.HttpServerRespondable::error_to_response`
 
@@ -4878,7 +4878,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/HttpServerResponse` -> Http.HttpServerResponse  (100%)
 
-**n/a (4):** `isHttpServerResponse`, `fileWeb`, `toWeb`, `fromWeb`
+**n/a (4):** `isHttpServerResponse` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `fileWeb` (Web Fetch / Request / Response API; MoonBit uses Http request and response types), `toWeb` (Web Fetch / Request / Response API; MoonBit uses Http request and response types), `fromWeb` (Web Fetch / Request / Response API; MoonBit uses Http request and response types)
 
 **Ours only (1):** `@Http.HttpServerResponse::wire_headers`
 
@@ -4980,7 +4980,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/Multipart` -> Http.Multipart  (100%)
 
-**n/a (6):** `isPart`, `isStreamPart`, `isField`, `isFile`, `isPersistedFile`, `isMultipartError`
+**n/a (6):** `isPart` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isStreamPart` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isField` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isFile` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isPersistedFile` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isMultipartError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (2):** `@Http.Multipart::persisted_file_schema`, `@Http.Multipart::stream`
 
@@ -5070,7 +5070,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http/UrlParams` -> Http.UrlParams  (100%)
 
-**n/a (1):** `isUrlParams`
+**n/a (1):** `isUrlParams` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (4):** `@Http.UrlParams::default_redacted_names`, `@Http.UrlParams::from_string`, `@Http.UrlParams::is_empty`, `@Http.UrlParams::to_array`
 
@@ -5101,7 +5101,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `process/ChildProcess` -> Platform.ChildProcess  (100%)
 
-**n/a (1):** `isCommand`
+**n/a (1):** `isCommand` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (7):** `@Platform.ChildProcess::arg`, `@Platform.ChildProcess::args`, `@Platform.ChildProcess::env`, `@Platform.ChildProcess::shell`, `@Platform.ChildProcess::stderr`, `@Platform.ChildProcess::stdin`, `@Platform.ChildProcess::stdout`
 
@@ -5151,7 +5151,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `socket/DatagramSocket` -> Net.DatagramSocket  (100%)
 
-**n/a (1):** `isDatagramSocketError`
+**n/a (1):** `isDatagramSocketError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (11):** `@Net.DatagramSocket::bind`, `@Net.DatagramSocket::close`, `@Net.DatagramSocket::connect`, `@Net.DatagramSocket::is_closed`, `@Net.DatagramSocket::layer`, `@Net.DatagramSocket::local_address`, `@Net.DatagramSocket::pair`, `@Net.DatagramSocket::receive`, `@Net.DatagramSocket::send`, `@Net.DatagramSocket::send_string`, `@Net.DatagramSocket::tag`
 
@@ -5166,7 +5166,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `socket/Socket` -> Net.Socket, Net.WebSocketConn  (100%)
 
-**n/a (6):** `isSocket`, `isCloseEvent` (static typing: close codes are SocketError::CloseError / WebSocketEvent::Close values), `isSocketError` (static typing: SocketError is a suberror type), `layerWebSocketConstructorGlobal` (no global WebSocket constructor service: WebSocketConn::connect opens the RFC 6455 client directly), `layerWebSocket` (layers are built from an opened socket: Socket::layer(conn.to_socket())), `fromTransformStream` (Web Streams API (browser/Deno) has no MoonBit counterpart)
+**n/a (6):** `isSocket` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isCloseEvent` (static typing: close codes are SocketError::CloseError / WebSocketEvent::Close values), `isSocketError` (static typing: SocketError is a suberror type), `layerWebSocketConstructorGlobal` (no global WebSocket constructor service: WebSocketConn::connect opens the RFC 6455 client directly), `layerWebSocket` (layers are built from an opened socket: Socket::layer(conn.to_socket())), `fromTransformStream` (Web Streams API (browser/Deno) has no MoonBit counterpart)
 
 **Ours only (32):** `@Net.Socket::close`, `@Net.Socket::connect`, `@Net.Socket::connect_tls`, `@Net.Socket::end`, `@Net.Socket::is_closed`, `@Net.Socket::layer`, `@Net.Socket::pair`, `@Net.Socket::remote_address`, `@Net.Socket::run`, `@Net.Socket::run_string`, `@Net.Socket::tag`, `@Net.Socket::to_sink`, `@Net.Socket::with_connect`, `@Net.Socket::with_connect_tls`, `@Net.Socket::write`, `@Net.Socket::write_string`, `@Net.Socket::writer`, `@Net.WebSocketConn::accept`, `@Net.WebSocketConn::close`, `@Net.WebSocketConn::extensions`, `@Net.WebSocketConn::from_socket`, `@Net.WebSocketConn::handshake`, `@Net.WebSocketConn::is_closed`, `@Net.WebSocketConn::pair`, `@Net.WebSocketConn::ping`, `@Net.WebSocketConn::protocol`, `@Net.WebSocketConn::recv`, `@Net.WebSocketConn::send_bytes`, `@Net.WebSocketConn::send_close`, `@Net.WebSocketConn::send_text`, `@Net.WebSocketConn::with_connect`, `@Net.WebSocketConn::with_socket`
 
@@ -5207,7 +5207,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `net/Dns` -> Net.DnsResolver, Net.DnsRecord, Net.NameServer, Net.*  (100%)
 
-**n/a (2):** `isRecordType`, `isDnsRecord`
+**n/a (2):** `isRecordType` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isDnsRecord` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (13):** `@Net.DnsRecord::format`, `@Net.DnsRecord::record_type`, `@Net.DnsResolver::layer`, `@Net.DnsResolver::lookup`, `@Net.DnsResolver::resolve`, `@Net.DnsResolver::resolve_a`, `@Net.DnsResolver::resolve_aaaa`, `@Net.DnsResolver::reverse`, `@Net.DnsResolver::tag`, `@Net.DnsResolver::udp`, `@Net.NameServer::from_inet`, `@Net.NameServer::from_ip`, `@Net.NameServer::from_string`
 
@@ -5230,7 +5230,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `net/Host` -> Net.Host, Net.DomainName, Net.HostPort, Net.*  (100%)
 
-**n/a (3):** `isDomainName`, `isHost`, `isHostPort`
+**n/a (3):** `isDomainName` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isHost` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isHostPort` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (10):** `@Net.DomainName::as_string`, `@Net.DomainName::from_string`, `@Net.DomainName::labels`, `@Net.Host::format`, `@Net.Host::from_string`, `@Net.Host::is_domain`, `@Net.Host::is_ip`, `@Net.HostPort::format`, `@Net.HostPort::from_string`, `@Net.HostPort::make`
 
@@ -5263,7 +5263,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `net/IpInterface` -> Net.IpInterface, Net.Ipv4Interface, Net.Ipv6Interface  (100%)
 
-**n/a (3):** `isIpv4Interface`, `isIpv6Interface`, `isIpInterface`
+**n/a (3):** `isIpv4Interface` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isIpv6Interface` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isIpInterface` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (15):** `@Net.IpInterface::address`, `@Net.IpInterface::network`, `@Net.IpInterface::prefix_length`, `@Net.Ipv4Interface::address`, `@Net.Ipv4Interface::format`, `@Net.Ipv4Interface::from_string`, `@Net.Ipv4Interface::make`, `@Net.Ipv4Interface::network`, `@Net.Ipv4Interface::prefix_length`, `@Net.Ipv6Interface::address`, `@Net.Ipv6Interface::format`, `@Net.Ipv6Interface::from_string`, `@Net.Ipv6Interface::make`, `@Net.Ipv6Interface::network`, `@Net.Ipv6Interface::prefix_length`
 
@@ -5287,7 +5287,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `net/IpNetwork` -> Net.IpNetwork, Net.Ipv4Network, Net.Ipv6Network  (100%)
 
-**n/a (3):** `isIpv4Network`, `isIpv6Network`, `isIpNetwork`
+**n/a (3):** `isIpv4Network` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isIpv6Network` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isIpNetwork` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (41):** `@Net.IpNetwork::hostmask`, `@Net.IpNetwork::is_subnet_of`, `@Net.IpNetwork::is_supernet_of`, `@Net.IpNetwork::netmask`, `@Net.IpNetwork::prefix_length`, `@Net.IpNetwork::subnets`, `@Net.IpNetwork::supernet`, `@Net.Ipv4Network::broadcast_address`, `@Net.Ipv4Network::contains`, `@Net.Ipv4Network::contains_network`, `@Net.Ipv4Network::from_address`, `@Net.Ipv4Network::from_interface`, `@Net.Ipv4Network::hostmask`, `@Net.Ipv4Network::is_subnet_of`, `@Net.Ipv4Network::is_supernet_of`, `@Net.Ipv4Network::make`, `@Net.Ipv4Network::netmask`, `@Net.Ipv4Network::network_address`, `@Net.Ipv4Network::overlaps`, `@Net.Ipv4Network::parse`, `@Net.Ipv4Network::prefix_length`, `@Net.Ipv4Network::size`, `@Net.Ipv4Network::subnets`, `@Net.Ipv4Network::supernet`, `@Net.Ipv6Network::broadcast_address`, `@Net.Ipv6Network::contains`, `@Net.Ipv6Network::contains_network`, `@Net.Ipv6Network::from_address`, `@Net.Ipv6Network::from_interface`, `@Net.Ipv6Network::hostmask`, `@Net.Ipv6Network::is_subnet_of`, `@Net.Ipv6Network::is_supernet_of`, `@Net.Ipv6Network::make`, `@Net.Ipv6Network::netmask`, `@Net.Ipv6Network::network_address`, `@Net.Ipv6Network::overlaps`, `@Net.Ipv6Network::parse`, `@Net.Ipv6Network::prefix_length`, `@Net.Ipv6Network::size`, `@Net.Ipv6Network::subnets`, `@Net.Ipv6Network::supernet`
 
@@ -5320,7 +5320,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `net/NetAddress` -> Net.*, Net.IpAddress, Net.Ipv4Address, Net.Ipv6Address, Net.MacAddress, Net.InetAddress, Net.InetAddressV4, Net.InetAddressV6, Net.UnixPathAddress, Net.NetSocketAddress  (100%)
 
-**n/a (11):** `isIpv4Address`, `isIpv6Address`, `isIpAddress`, `isMacAddress`, `isInetAddressV4`, `isInetAddressV6`, `isInetAddress`, `isUnixPathAddress`, `isSocketAddress`, `isScopedIpv6Literal`, `inetAddressFromNativeUnsafe`
+**n/a (11):** `isIpv4Address` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isIpv6Address` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isIpAddress` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isMacAddress` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isInetAddressV4` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isInetAddressV6` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isInetAddress` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isUnixPathAddress` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isSocketAddress` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isScopedIpv6Literal` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `inetAddressFromNativeUnsafe` (Node.js / host native address object constructor; MoonBit parses addresses from text or octets)
 
 **Ours only (77):** `@Net.InetAddress::address`, `@Net.InetAddress::family`, `@Net.InetAddress::from_host_string`, `@Net.InetAddress::from_ip_string`, `@Net.InetAddress::make`, `@Net.InetAddress::parse`, `@Net.InetAddress::port`, `@Net.InetAddress::to_socket_address`, `@Net.InetAddressV4::make`, `@Net.InetAddressV6::format_host`, `@Net.InetAddressV6::make`, `@Net.IpAddress::compare_addr`, `@Net.IpAddress::equals`, `@Net.IpAddress::family`, `@Net.IpAddress::from_bytes`, `@Net.IpAddress::is_family`, `@Net.IpAddress::is_global`, `@Net.IpAddress::is_v4`, `@Net.IpAddress::is_v6`, `@Net.IpAddress::parse`, `@Net.IpAddress::to_bytes`, `@Net.IpAddress::to_canonical`, `@Net.IpAddress::width`, `@Net.Ipv4Address::broadcast`, `@Net.Ipv4Address::from_bytes`, `@Net.Ipv4Address::from_bytes_unsafe`, `@Net.Ipv4Address::from_octets`, `@Net.Ipv4Address::from_u32`, `@Net.Ipv4Address::is_broadcast`, `@Net.Ipv4Address::is_cgnat`, `@Net.Ipv4Address::is_documentation`, `@Net.Ipv4Address::is_global`, `@Net.Ipv4Address::is_link_local`, `@Net.Ipv4Address::is_loopback`, `@Net.Ipv4Address::is_multicast`, `@Net.Ipv4Address::is_private`, `@Net.Ipv4Address::is_unicast`, `@Net.Ipv4Address::is_unspecified`, `@Net.Ipv4Address::loopback`, `@Net.Ipv4Address::octets`, `@Net.Ipv4Address::parse`, `@Net.Ipv4Address::to_bytes`, `@Net.Ipv4Address::to_u32`, `@Net.Ipv4Address::unspecified`, `@Net.Ipv6Address::from_bytes`, `@Net.Ipv6Address::from_bytes_unsafe`, `@Net.Ipv6Address::from_segments`, `@Net.Ipv6Address::from_u64`, `@Net.Ipv6Address::hi`, `@Net.Ipv6Address::is_documentation`, `@Net.Ipv6Address::is_global`, `@Net.Ipv6Address::is_ipv4_mapped`, `@Net.Ipv6Address::is_link_local`, `@Net.Ipv6Address::is_loopback`, `@Net.Ipv6Address::is_multicast`, `@Net.Ipv6Address::is_unicast`, `@Net.Ipv6Address::is_unique_local`, `@Net.Ipv6Address::is_unspecified`, `@Net.Ipv6Address::lo`, `@Net.Ipv6Address::loopback`, `@Net.Ipv6Address::parse`, `@Net.Ipv6Address::to_bytes`, `@Net.Ipv6Address::to_octets`, `@Net.Ipv6Address::to_segments`, `@Net.Ipv6Address::unspecified`, `@Net.Ipv6Address::with_zone`, `@Net.Ipv6Address::without_zone`, `@Net.Ipv6Address::zone_id`, `@Net.MacAddress::from_bytes`, `@Net.MacAddress::from_octets`, `@Net.MacAddress::octets`, `@Net.MacAddress::parse`, `@Net.MacAddress::to_bytes`, `@Net.NetSocketAddress::format_url`, `@Net.NetSocketAddress::from_string`, `@Net.UnixPathAddress::format_unix_path`, `@Net.UnixPathAddress::make`
 
@@ -5566,7 +5566,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `encoding/Csv` -> Encoding.Csv  (100%)
 
-**n/a (1):** `isCsvError`
+**n/a (1):** `isCsvError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (6):** `@Encoding.Csv::decode_stream`, `@Encoding.Csv::decode_stream_string`, `@Encoding.Csv::format_objects`, `@Encoding.Csv::format_rows`, `@Encoding.Csv::parse_objects`, `@Encoding.Csv::parse_rows`
 
@@ -5587,7 +5587,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `encoding/EncodingError` -> Encoding.EncodingError  (-)
 
-**n/a (1):** `isEncodingError`
+**n/a (1):** `isEncodingError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (6):** `@Encoding.EncodingError::decode`, `@Encoding.EncodingError::encode`, `@Encoding.EncodingError::kind`, `@Encoding.EncodingError::message`, `@Encoding.EncodingError::module_name`, `@Encoding.EncodingError::offset`
 
@@ -5628,7 +5628,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `encoding/JsonArray` -> Encoding.JsonArray  (100%)
 
-**n/a (1):** `isJsonArrayError`
+**n/a (1):** `isJsonArrayError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (2):** `@Encoding.JsonArray::parse_string`, `@Encoding.JsonArray::stringify`
 
@@ -5659,7 +5659,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `encoding/Ndjson` -> Encoding.Ndjson  (100%)
 
-**n/a (1):** `isNdjsonError`
+**n/a (1):** `isNdjsonError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (2):** `@Encoding.Ndjson::parse_all`, `@Encoding.Ndjson::stringify_all`
 
@@ -5729,7 +5729,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `encoding/Tar` -> Encoding.Tar  (100%)
 
-**n/a (1):** `isTarError`
+**n/a (1):** `isTarError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (3):** `@Encoding.Tar::decode_bytes`, `@Encoding.Tar::encode_bytes`, `@Encoding.Tar::file_string`
 
@@ -5759,7 +5759,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `encoding/Xml` -> Encoding.Xml  (100%)
 
-**n/a (1):** `isXmlError`
+**n/a (1):** `isXmlError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (7):** `@Encoding.Xml::attribute`, `@Encoding.Xml::elements_ns`, `@Encoding.Xml::parse_document`, `@Encoding.Xml::parse_events`, `@Encoding.Xml::resolve_qname`, `@Encoding.Xml::stringify_events`, `@Encoding.Xml::stringify_node`
 
@@ -5791,7 +5791,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `encoding/Zip` -> Encoding.Zip  (100%)
 
-**n/a (1):** `isZipError`
+**n/a (1):** `isZipError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (3):** `@Encoding.Zip::decode_bytes`, `@Encoding.Zip::encode_bytes`, `@Encoding.Zip::file_string`
 
@@ -5853,7 +5853,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `cli/CliError` -> Cli.CliError  (100%)
 
-**n/a (1):** `isCliError`
+**n/a (1):** `isCliError` (TypeScript runtime type guard; the MoonBit error type is matched statically)
 
 **Ours only (13):** `@Cli.CliError::duplicate_option`, `@Cli.CliError::exit_code`, `@Cli.CliError::invalid_value`, `@Cli.CliError::message`, `@Cli.CliError::missing_argument`, `@Cli.CliError::missing_option`, `@Cli.CliError::show_help`, `@Cli.CliError::tag`, `@Cli.CliError::unexpected_argument`, `@Cli.CliError::unknown_subcommand`, `@Cli.CliError::unrecognized_option`, `@Cli.CliError::user_error`, `@Cli.CliError::validation_error`
 
@@ -5884,7 +5884,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `cli/Command` -> Cli.Command  (100%)
 
-**n/a (1):** `isCommand`
+**n/a (1):** `isCommand` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (9):** `@Cli.Command::alias_name`, `@Cli.Command::description`, `@Cli.Command::empty`, `@Cli.Command::erase`, `@Cli.Command::help_doc`, `@Cli.Command::is_unlisted`, `@Cli.Command::name`, `@Cli.Command::short_description`, `@Cli.Command::wizard_result`
 
@@ -5982,7 +5982,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `cli/Param` -> Cli.Param  (100%)
 
-**n/a (1):** `isParam`
+**n/a (1):** `isParam` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (6):** `@Cli.Param::all`, `@Cli.Param::parse`, `@Cli.Param::succeed`, `@Cli.Param::zip`, `@Cli.Param::zip3`, `@Cli.Param::zip4`
 
@@ -6044,7 +6044,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `cli/Prompt` -> Cli.Prompt  (100%)
 
-**n/a (1):** `isPrompt`
+**n/a (1):** `isPrompt` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (14):** `@Cli.Prompt::confirm`, `@Cli.Prompt::custom`, `@Cli.Prompt::date`, `@Cli.Prompt::file`, `@Cli.Prompt::float`, `@Cli.Prompt::hidden`, `@Cli.Prompt::integer`, `@Cli.Prompt::list`, `@Cli.Prompt::multi_select`, `@Cli.Prompt::password`, `@Cli.Prompt::select`, `@Cli.Prompt::text`, `@Cli.Prompt::toggle`, `@Cli.Prompt::zip`
 
@@ -6075,7 +6075,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http-api/HttpApi` -> HttpApi.HttpApi  (100%)
 
-**n/a (1):** `isHttpApi`
+**n/a (1):** `isHttpApi` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (21):** `@HttpApi.HttpApi::add`, `@HttpApi.HttpApi::add_error`, `@HttpApi.HttpApi::add_error_schema`, `@HttpApi.HttpApi::add_error_status`, `@HttpApi.HttpApi::add_http_api`, `@HttpApi.HttpApi::add_schema`, `@HttpApi.HttpApi::annotate`, `@HttpApi.HttpApi::annotate_all`, `@HttpApi.HttpApi::annotations`, `@HttpApi.HttpApi::error_codecs`, `@HttpApi.HttpApi::error_specs`, `@HttpApi.HttpApi::find_group`, `@HttpApi.HttpApi::groups`, `@HttpApi.HttpApi::identifier`, `@HttpApi.HttpApi::middleware`, `@HttpApi.HttpApi::middlewares`, `@HttpApi.HttpApi::prefix`, `@HttpApi.HttpApi::security`, `@HttpApi.HttpApi::security_schemes`, `@HttpApi.HttpApi::tag`, `@HttpApi.HttpApi::with_parse_options`
 
@@ -6111,7 +6111,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http-api/HttpApiClient` -> HttpApi.HttpApiClient  (100%)
 
-**n/a (1):** `isUpgraded`
+**n/a (1):** `isUpgraded` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (17):** `@HttpApi.HttpApiClient::base_url`, `@HttpApi.HttpApiClient::build_request`, `@HttpApi.HttpApiClient::call`, `@HttpApi.HttpApiClient::call_empty`, `@HttpApi.HttpApiClient::call_stream`, `@HttpApi.HttpApiClient::call_stream_empty`, `@HttpApi.HttpApiClient::call_with_path`, `@HttpApi.HttpApiClient::call_with_payload`, `@HttpApi.HttpApiClient::call_with_payload_stream`, `@HttpApi.HttpApiClient::decode_response_headers`, `@HttpApi.HttpApiClient::decode_stream_response`, `@HttpApi.HttpApiClient::http_client`, `@HttpApi.HttpApiClient::with_api_key`, `@HttpApi.HttpApiClient::with_basic_auth`, `@HttpApi.HttpApiClient::with_bearer_token`, `@HttpApi.HttpApiClient::with_request_transform`, `@HttpApi.HttpApiClient::with_security`
 
@@ -6133,7 +6133,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http-api/HttpApiEndpoint` -> HttpApi.HttpApiEndpoint  (100%)
 
-**n/a (1):** `isHttpApiEndpoint`
+**n/a (1):** `isHttpApiEndpoint` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (26):** `@HttpApi.HttpApiEndpoint::add_error`, `@HttpApi.HttpApiEndpoint::add_error_for_status`, `@HttpApi.HttpApiEndpoint::add_error_schema`, `@HttpApi.HttpApiEndpoint::add_error_schema_for_status`, `@HttpApi.HttpApiEndpoint::add_error_status`, `@HttpApi.HttpApiEndpoint::add_success`, `@HttpApi.HttpApiEndpoint::add_success_schema`, `@HttpApi.HttpApiEndpoint::annotate`, `@HttpApi.HttpApiEndpoint::annotations`, `@HttpApi.HttpApiEndpoint::decode_payload_stream`, `@HttpApi.HttpApiEndpoint::get_parse_options`, `@HttpApi.HttpApiEndpoint::http_method`, `@HttpApi.HttpApiEndpoint::middleware`, `@HttpApi.HttpApiEndpoint::middlewares`, `@HttpApi.HttpApiEndpoint::name`, `@HttpApi.HttpApiEndpoint::path`, `@HttpApi.HttpApiEndpoint::prefix`, `@HttpApi.HttpApiEndpoint::security`, `@HttpApi.HttpApiEndpoint::security_schemes`, `@HttpApi.HttpApiEndpoint::set_headers`, `@HttpApi.HttpApiEndpoint::set_path`, `@HttpApi.HttpApiEndpoint::set_payload`, `@HttpApi.HttpApiEndpoint::set_payload_schema`, `@HttpApi.HttpApiEndpoint::set_url_params`, `@HttpApi.HttpApiEndpoint::to_spec`, `@HttpApi.HttpApiEndpoint::with_parse_options`
 
@@ -6162,7 +6162,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `http-api/HttpApiGroup` -> HttpApi.HttpApiGroup  (100%)
 
-**n/a (1):** `isHttpApiGroup`
+**n/a (1):** `isHttpApiGroup` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (20):** `@HttpApi.HttpApiGroup::add`, `@HttpApi.HttpApiGroup::add_error`, `@HttpApi.HttpApiGroup::add_error_schema`, `@HttpApi.HttpApiGroup::add_error_status`, `@HttpApi.HttpApiGroup::add_spec`, `@HttpApi.HttpApiGroup::annotate`, `@HttpApi.HttpApiGroup::annotations`, `@HttpApi.HttpApiGroup::endpoints`, `@HttpApi.HttpApiGroup::error_codecs`, `@HttpApi.HttpApiGroup::error_specs`, `@HttpApi.HttpApiGroup::find_endpoint`, `@HttpApi.HttpApiGroup::get_parse_options`, `@HttpApi.HttpApiGroup::identifier`, `@HttpApi.HttpApiGroup::is_top_level`, `@HttpApi.HttpApiGroup::middleware`, `@HttpApi.HttpApiGroup::middlewares`, `@HttpApi.HttpApiGroup::prefix`, `@HttpApi.HttpApiGroup::security`, `@HttpApi.HttpApiGroup::security_schemes`, `@HttpApi.HttpApiGroup::with_parse_options`
 
@@ -6313,7 +6313,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `rpc/Rpc` -> Rpc.Rpc  (100%)
 
-**n/a (1):** `isRpc`
+**n/a (1):** `isRpc` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
 **Ours only (9):** `@Rpc.Rpc::annotate`, `@Rpc.Rpc::annotate_merge`, `@Rpc.Rpc::from_stream_schema`, `@Rpc.Rpc::is_streaming`, `@Rpc.Rpc::make_stream`, `@Rpc.Rpc::middleware`, `@Rpc.Rpc::prefix`, `@Rpc.Rpc::to_def`, `@Rpc.Rpc::with_defect_schema`
 
@@ -6335,7 +6335,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `rpc/RpcClient` -> Rpc.RpcClient  (100%)
 
-**n/a (2):** `makeProtocolWorker`, `layerProtocolWorker`
+**n/a (2):** `makeProtocolWorker` (JavaScript Worker-thread protocol; MoonBit has no Worker host), `layerProtocolWorker` (JavaScript Worker-thread protocol; MoonBit has no Worker host)
 
 **Ours only (11):** `@Rpc.RpcClient::call`, `@Rpc.RpcClient::call_client_stream`, `@Rpc.RpcClient::call_stream`, `@Rpc.RpcClient::close`, `@Rpc.RpcClient::is_closed`, `@Rpc.RpcClient::layer`, `@Rpc.RpcClient::make_protocol_websocket`, `@Rpc.RpcClient::ping`, `@Rpc.RpcClient::tag`, `@Rpc.RpcClient::with_middleware`, `@Rpc.RpcClient::with_tracer`
 
@@ -6433,7 +6433,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `rpc/RpcServer` -> Rpc.RpcServer  (100%)
 
-**n/a (5):** `makeProtocolWithHttpEffectWebsocket`, `layerProtocolWebsocket`, `toHttpEffectWebsocket`, `makeProtocolWorkerRunner`, `layerProtocolWorkerRunner`
+**n/a (5):** `makeProtocolWithHttpEffectWebsocket` (HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn), `layerProtocolWebsocket` (HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn), `toHttpEffectWebsocket` (HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn), `makeProtocolWorkerRunner` (JavaScript Worker-thread protocol; MoonBit has no Worker host), `layerProtocolWorkerRunner` (JavaScript Worker-thread protocol; MoonBit has no Worker host)
 
 **Ours only (9):** `@Rpc.RpcServer::await_idle`, `@Rpc.RpcServer::disconnect`, `@Rpc.RpcServer::in_flight_count`, `@Rpc.RpcServer::layer_protocol_websocket`, `@Rpc.RpcServer::make_protocol_with_http_effect_websocket`, `@Rpc.RpcServer::tag`, `@Rpc.RpcServer::to_http_effect_websocket`, `@Rpc.RpcServer::to_http_router`, `@Rpc.RpcServer::write`
 
@@ -6578,7 +6578,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `crypto/CryptoError` -> Crypto.CryptoError, Crypto.CryptoErrorReason  (-)
 
-**n/a (2):** `isCryptoError`, `isCryptoErrorReason` (static typing: CryptoErrorReason is a closed enum)
+**n/a (2):** `isCryptoError` (TypeScript runtime type guard; the MoonBit error type is matched statically), `isCryptoErrorReason` (static typing: CryptoErrorReason is a closed enum)
 
 **Ours only (7):** `@Crypto.CryptoError::make`, `@Crypto.CryptoError::message`, `@Crypto.CryptoError::method_name`, `@Crypto.CryptoError::module_name`, `@Crypto.CryptoError::reason`, `@Crypto.CryptoErrorReason::message`, `@Crypto.CryptoErrorReason::tag`
 
@@ -6765,7 +6765,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `jose/JoseError` -> Jose.JoseError, Jose.JoseErrorReason, Jose.JwtError  (-)
 
-**n/a (2):** `isJoseError`, `isJoseErrorReason` (static typing: JoseErrorReason is a closed enum)
+**n/a (2):** `isJoseError` (TypeScript runtime type guard; the MoonBit error type is matched statically), `isJoseErrorReason` (static typing: JoseErrorReason is a closed enum)
 
 **Ours only (7):** `@Jose.JoseError::make`, `@Jose.JoseError::message`, `@Jose.JoseError::reason`, `@Jose.JwtError::jose_reason`, `@Jose.JwtError::message`, `@Jose.JoseErrorReason::message`, `@Jose.JoseErrorReason::tag`
 
@@ -7375,7 +7375,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `sql/SqlError` -> Sql.SqlError, Sql.SqlErrorReason, Sql.*  (100%)
 
-**n/a (2):** `isSqlError`, `isSqlErrorReason` (runtime type guard; SqlErrorReason is a MoonBit enum (match on it, or SqlError::reason))
+**n/a (2):** `isSqlError` (TypeScript runtime type guard; the MoonBit error type is matched statically), `isSqlErrorReason` (runtime type guard; SqlErrorReason is a MoonBit enum (match on it, or SqlError::reason))
 
 **Ours only (10):** `@Sql.SqlError::connection`, `@Sql.SqlError::is_retryable`, `@Sql.SqlError::make`, `@Sql.SqlError::message`, `@Sql.SqlError::reason`, `@Sql.SqlError::unknown`, `@Sql.SqlErrorReason::info`, `@Sql.SqlErrorReason::is_retryable`, `@Sql.SqlErrorReason::message`, `@Sql.SqlErrorReason::tag`
 

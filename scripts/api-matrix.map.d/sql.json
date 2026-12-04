@@ -28,7 +28,8 @@
         "isSqlErrorReason"
       ],
       "naReasons": {
-        "isSqlErrorReason": "runtime type guard; SqlErrorReason is a MoonBit enum (match on it, or SqlError::reason)"
+        "isSqlErrorReason": "runtime type guard; SqlErrorReason is a MoonBit enum (match on it, or SqlError::reason)",
+        "isSqlError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
       }
     },
     "sql/SqlClient": {

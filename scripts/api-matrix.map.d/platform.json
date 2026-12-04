@@ -7,7 +7,10 @@
       ],
       "na": [
         "isFile"
-      ]
+      ],
+      "naReasons": {
+        "isFile": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Path": {
       "targets": [
@@ -17,7 +20,10 @@
     "PlatformError": {
       "targets": [
         "Platform.PlatformError"
-      ]
+      ],
+      "naReasons": {
+        "isPlatformError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "Stdio": {
       "targets": [
@@ -30,7 +36,10 @@
       ],
       "na": [
         "isQuitError"
-      ]
+      ],
+      "naReasons": {
+        "isQuitError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "Runtime": {
       "targets": [
@@ -43,7 +52,10 @@
       ],
       "na": [
         "isCommand"
-      ]
+      ],
+      "naReasons": {
+        "isCommand": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "process/ChildProcessSpawner": {
       "targets": [
@@ -66,7 +78,10 @@
         "Config.Config",
         "Schema.*"
       ],
-      "na": []
+      "na": [],
+      "naReasons": {
+        "isConfig": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "ConfigProvider": {
       "targets": [
@@ -74,6 +89,11 @@
         "Layer.ConfigProviderLayer"
       ],
       "na": []
+    },
+    "Redacted": {
+      "naReasons": {
+        "isRedacted": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     }
   },
   "aliases": {

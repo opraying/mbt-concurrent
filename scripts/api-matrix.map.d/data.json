@@ -9,12 +9,18 @@
       "targets": [
         "Data.ByteSize",
         "Data.ByteSizeUnit"
-      ]
+      ],
+      "naReasons": {
+        "isByteSize": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Chunk": {
       "targets": [
         "Data.Chunk"
-      ]
+      ],
+      "naReasons": {
+        "isChunk": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Combiner": {
       "targets": [
@@ -38,12 +44,18 @@
       "targets": [
         "Data.Graph",
         "Data.GraphAllPairs"
-      ]
+      ],
+      "naReasons": {
+        "isGraph": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "HashRing": {
       "targets": [
         "Data.HashRing"
-      ]
+      ],
+      "naReasons": {
+        "isHashRing": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "SemVer": {
       "targets": [
@@ -52,12 +64,19 @@
       ],
       "na": [
         "isSemVerError"
-      ]
+      ],
+      "naReasons": {
+        "isSemVerError": "TypeScript runtime type guard; the MoonBit error type is matched statically",
+        "isSemVer": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "SemVerRange": {
       "targets": [
         "Data.SemVerRange"
-      ]
+      ],
+      "naReasons": {
+        "isSemVerRange": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Trie": {
       "targets": [
@@ -78,18 +97,29 @@
         "fromDateUnsafe",
         "nowAsDate",
         "formatIntl"
-      ]
+      ],
+      "naReasons": {
+        "isDateTime|isTimeZone|isTimeZoneOffset|isTimeZoneNamed": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "fromDateUnsafe|nowAsDate": "JavaScript Date object; MoonBit DateTime uses instants and zone types",
+        "formatIntl": "JavaScript Intl.DateTimeFormat; MoonBit DateTime formatting is zone/pattern based"
+      }
     },
     "BigDecimal": {
       "targets": [
         "Data.BigDecimal",
         "Data.BigDecimalRoundingMode"
-      ]
+      ],
+      "naReasons": {
+        "isBigDecimal": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Rational": {
       "targets": [
         "Data.Rational"
-      ]
+      ],
+      "naReasons": {
+        "isRational": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Order": {
       "targets": [
@@ -131,7 +161,10 @@
       ],
       "na": [
         "isTextDiffError"
-      ]
+      ],
+      "naReasons": {
+        "isTextDiffError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "PrimaryKey": {
       "targets": [
@@ -139,7 +172,11 @@
       ],
       "na": [
         "symbol"
-      ]
+      ],
+      "naReasons": {
+        "symbol": "JavaScript unique symbol; MoonBit uses a distinct static type or method",
+        "isPrimaryKey": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Redactable": {
       "targets": [
@@ -147,7 +184,12 @@
       ],
       "na": [
         "symbolRedactable"
-      ]
+      ],
+      "naReasons": {
+        "symbolRedactable": "JavaScript unique symbol; MoonBit uses a distinct static type or method",
+        "isRedactable": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "currentFiberTypeId": "TypeScript TypeId brand; MoonBit types are nominal and need no runtime brand"
+      }
     },
     "Filter": {
       "targets": [
@@ -158,7 +200,13 @@
         "bigint",
         "symbol",
         "date"
-      ]
+      ],
+      "naReasons": {
+        "instanceOf": "JavaScript instanceof / constructor prototypes",
+        "bigint": "JavaScript bigint; MoonBit uses BigInt / Int64 types",
+        "symbol": "JavaScript unique symbol; MoonBit uses a distinct static type or method",
+        "date": "JavaScript Date object; MoonBit DateTime uses instants and zone types"
+      }
     },
     "Match": {
       "targets": [
@@ -172,7 +220,14 @@
         "instanceOfUnsafe",
         "symbol",
         "undefined"
-      ]
+      ],
+      "naReasons": {
+        "bigint": "JavaScript bigint; MoonBit uses BigInt / Int64 types",
+        "symbol": "JavaScript unique symbol; MoonBit uses a distinct static type or method",
+        "date": "JavaScript Date object; MoonBit DateTime uses instants and zone types",
+        "instanceOf|instanceOfUnsafe": "JavaScript instanceof / constructor prototypes",
+        "undefined": "JavaScript undefined; MoonBit uses Option"
+      }
     },
     "Newtype": {
       "targets": [
@@ -182,7 +237,10 @@
     "RegExp": {
       "targets": [
         "Data.RegExp"
-      ]
+      ],
+      "naReasons": {
+        "isRegExp": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "Formatter": {
       "skip": "JS runtime value reflection (WeakSet cycles, Symbol, non-enumerable keys); covered by Show, @debug.Debug, and ToJson in MoonBit"
@@ -201,6 +259,11 @@
         "Data.PathFilter",
         "Data.IgnoreFileParseError"
       ]
+    },
+    "PathFilter": {
+      "naReasons": {
+        "isPathFilter": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     }
   },
   "aliases": {

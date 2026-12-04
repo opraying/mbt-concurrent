@@ -210,7 +210,10 @@
     "Semaphore": {
       "targets": [
         "Async.MultiSemaphore"
-      ]
+      ],
+      "naReasons": {
+        "isSemaphore": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "PubSub": {
       "targets": [

@@ -9,7 +9,8 @@
         "isCryptoErrorReason"
       ],
       "naReasons": {
-        "isCryptoErrorReason": "static typing: CryptoErrorReason is a closed enum"
+        "isCryptoErrorReason": "static typing: CryptoErrorReason is a closed enum",
+        "isCryptoError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
       }
     },
     "crypto/Digest": {

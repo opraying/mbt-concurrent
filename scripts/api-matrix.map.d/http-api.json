@@ -3,7 +3,10 @@
     "http-api/HttpApi": {
       "targets": [
         "HttpApi.HttpApi"
-      ]
+      ],
+      "naReasons": {
+        "isHttpApi": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "http-api/HttpApiBuilder": {
       "targets": [
@@ -16,12 +19,18 @@
       ],
       "na": [
         "isUpgraded"
-      ]
+      ],
+      "naReasons": {
+        "isUpgraded": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "http-api/HttpApiEndpoint": {
       "targets": [
         "HttpApi.HttpApiEndpoint"
-      ]
+      ],
+      "naReasons": {
+        "isHttpApiEndpoint": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "http-api/HttpApiError": {
       "targets": [
@@ -33,7 +42,10 @@
     "http-api/HttpApiGroup": {
       "targets": [
         "HttpApi.HttpApiGroup"
-      ]
+      ],
+      "naReasons": {
+        "isHttpApiGroup": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "http-api/HttpApiMiddleware": {
       "targets": [

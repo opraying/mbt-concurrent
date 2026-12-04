@@ -11,7 +11,8 @@
   "items": [
    {
     "effect": "isArbitrary",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "configureGlobal",
@@ -281,7 +282,8 @@
   "items": [
    {
     "effect": "isBigDecimal",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -781,7 +783,8 @@
    },
    {
     "effect": "isByteSize",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isZero",
@@ -1063,11 +1066,13 @@
   "items": [
    {
     "effect": "isCause",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isFailReason",
@@ -1239,7 +1244,8 @@
    },
    {
     "effect": "isNoSuchElementError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "isDone",
@@ -1255,23 +1261,28 @@
    },
    {
     "effect": "isTimeoutError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "isIllegalArgumentError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "isExceededCapacityError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "isAsyncFiberError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "isUnknownError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "annotate",
@@ -1336,7 +1347,8 @@
   "items": [
    {
     "effect": "isChannel",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "fromTransform",
@@ -1580,27 +1592,33 @@
    },
    {
     "effect": "fromReadableStream",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "pullIntoWritableStream",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "fromWritableStream",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "fromTransformStream",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "fromAsyncIterable",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel"
    },
    {
     "effect": "fromAsyncIterableArray",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel"
    },
    {
     "effect": "map",
@@ -1832,19 +1850,23 @@
    },
    {
     "effect": "catchTag",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchReasons",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "unwrapReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "mapError",
@@ -2082,11 +2104,13 @@
    },
    {
     "effect": "bind",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "bindTo",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "runCount",
@@ -2222,7 +2246,8 @@
    },
    {
     "effect": "let",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    }
   ],
   "oursOnly": [
@@ -2313,7 +2338,8 @@
    },
    {
     "effect": "isChunk",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "empty",
@@ -2927,7 +2953,8 @@
   "items": [
    {
     "effect": "isConfig",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "map",
@@ -3211,7 +3238,8 @@
    },
    {
     "effect": "dirxml",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Browser DOM console.dirxml; not applicable on native/wasm"
    },
    {
     "effect": "error",
@@ -3284,6 +3312,7 @@
    "@Concurrent.Console::from_test",
    "@Concurrent.Console::group_end",
    "@Concurrent.Console::live",
+   "@Concurrent.Console::log_line",
    "@Concurrent.Console::make",
    "@Concurrent.Console::silent",
    "@Concurrent.Console::time_end"
@@ -3317,15 +3346,18 @@
    },
    {
     "effect": "isContext",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isReference",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "empty",
@@ -3464,7 +3496,8 @@
   "items": [
    {
     "effect": "isCron",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -3474,7 +3507,8 @@
    },
    {
     "effect": "isCronParseError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "parse",
@@ -3562,19 +3596,23 @@
   "items": [
    {
     "effect": "isDateTime",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isTimeZone",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isTimeZoneOffset",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isTimeZoneNamed",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isUtc",
@@ -3596,7 +3634,8 @@
    },
    {
     "effect": "fromDateUnsafe",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Date object; MoonBit DateTime uses instants and zone types"
    },
    {
     "effect": "makeUnsafe",
@@ -3642,7 +3681,8 @@
    },
    {
     "effect": "nowAsDate",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Date object; MoonBit DateTime uses instants and zone types"
    },
    {
     "effect": "nowUnsafe",
@@ -4006,7 +4046,8 @@
    },
    {
     "effect": "formatIntl",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Intl.DateTimeFormat; MoonBit DateTime formatting is zone/pattern based"
    },
    {
     "effect": "formatIso",
@@ -4101,7 +4142,8 @@
   "items": [
    {
     "effect": "isDeferred",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "makeUnsafe",
@@ -4286,7 +4328,8 @@
    },
    {
     "effect": "isDuration",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isFinite",
@@ -4601,7 +4644,8 @@
   "items": [
    {
     "effect": "isEffect",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "all",
@@ -4659,11 +4703,13 @@
    },
    {
     "effect": "promise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "tryPromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "succeed",
@@ -4709,15 +4755,18 @@
    },
    {
     "effect": "bindTo",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "bind",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "gen",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "fail",
@@ -4883,23 +4932,28 @@
    },
    {
     "effect": "catchTag",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchTags",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchReasons",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "unwrapReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchCause",
@@ -4969,7 +5023,8 @@
    },
    {
     "effect": "tapErrorTag",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "tapCause",
@@ -5435,7 +5490,8 @@
    },
    {
     "effect": "abortSignal",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript AbortSignal adapter; cancellation is CancelReason / Fiber::interrupt"
    },
    {
     "effect": "forever",
@@ -5589,7 +5645,8 @@
    },
    {
     "effect": "requestUnsafe",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "untraced unsafe request helper; use RequestResolver::request"
    },
    {
     "effect": "forkChild",
@@ -5641,55 +5698,68 @@
    },
    {
     "effect": "runForkWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*"
    },
    {
     "effect": "runCallbackWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*"
    },
    {
     "effect": "runCallback",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*"
    },
    {
     "effect": "runPromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "runPromiseWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "runPromiseExit",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "runPromiseExitWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "runSync",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*"
    },
    {
     "effect": "runSyncWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*"
    },
    {
     "effect": "runSyncExit",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*"
    },
    {
     "effect": "runSyncExitWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript/Node runtime runner; MoonBit uses Task::run and Fiber::fork_*"
    },
    {
     "effect": "fnUntraced",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "fn",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "clockWith",
@@ -5819,19 +5889,23 @@
    },
    {
     "effect": "effectify",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript callback-to-Effect adapter (effectify); MoonBit uses Task::try_sync / from_outcome"
    },
    {
     "effect": "satisfiesSuccessType",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript type-level assertion with no runtime effect"
    },
    {
     "effect": "satisfiesErrorType",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript type-level assertion with no runtime effect"
    },
    {
     "effect": "satisfiesServicesType",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript type-level assertion with no runtime effect"
    },
    {
     "effect": "mapEager",
@@ -5865,7 +5939,8 @@
    },
    {
     "effect": "fnUntracedEager",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "void",
@@ -5875,11 +5950,13 @@
    },
    {
     "effect": "undefined",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript undefined; MoonBit uses Option"
    },
    {
     "effect": "let",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "try",
@@ -6149,7 +6226,8 @@
   "items": [
    {
     "effect": "isExecutionPlan",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -6197,7 +6275,8 @@
   "items": [
    {
     "effect": "isExit",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "succeed",
@@ -6465,7 +6544,8 @@
    },
    {
     "effect": "isFiber",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "getCurrent",
@@ -6516,7 +6596,8 @@
   "items": [
    {
     "effect": "isFiberHandle",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -6532,7 +6613,8 @@
    },
    {
     "effect": "makeRuntimePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "setUnsafe",
@@ -6578,7 +6660,8 @@
    },
    {
     "effect": "runtimePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "join",
@@ -6616,7 +6699,8 @@
   "items": [
    {
     "effect": "isFiberMap",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -6632,7 +6716,8 @@
    },
    {
     "effect": "makeRuntimePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "setUnsafe",
@@ -6696,7 +6781,8 @@
    },
    {
     "effect": "runtimePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "size",
@@ -6740,7 +6826,8 @@
   "items": [
    {
     "effect": "isFiberSet",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -6756,7 +6843,8 @@
    },
    {
     "effect": "makeRuntimePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "addUnsafe",
@@ -6790,7 +6878,8 @@
    },
    {
     "effect": "runtimePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "size",
@@ -6851,7 +6940,8 @@
    },
    {
     "effect": "isFile",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    }
   ],
   "oursOnly": [
@@ -6988,7 +7078,8 @@
    },
    {
     "effect": "instanceOf",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript instanceof / constructor prototypes"
    },
    {
     "effect": "number",
@@ -7004,15 +7095,18 @@
    },
    {
     "effect": "bigint",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript bigint; MoonBit uses BigInt / Int64 types"
    },
    {
     "effect": "symbol",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript unique symbol; MoonBit uses a distinct static type or method"
    },
    {
     "effect": "date",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Date object; MoonBit DateTime uses instants and zone types"
    },
    {
     "effect": "tagged",
@@ -7174,7 +7268,8 @@
   "items": [
    {
     "effect": "isGraph",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "fromSnapshot",
@@ -7774,7 +7869,8 @@
   "items": [
    {
     "effect": "isHashRing",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -8279,7 +8375,8 @@
    },
    {
     "effect": "isLatch",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -8354,7 +8451,8 @@
   "items": [
    {
     "effect": "isLayer",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "fromBuild",
@@ -8526,7 +8624,8 @@
    },
    {
     "effect": "catchTag",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchCause",
@@ -8560,15 +8659,18 @@
    },
    {
     "effect": "satisfiesSuccessType",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript type-level assertion with no runtime effect"
    },
    {
     "effect": "satisfiesErrorType",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript type-level assertion with no runtime effect"
    },
    {
     "effect": "satisfiesServicesType",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript type-level assertion with no runtime effect"
    },
    {
     "effect": "span",
@@ -8764,7 +8866,8 @@
   "items": [
    {
     "effect": "isLogger",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "map",
@@ -8840,7 +8943,8 @@
    },
    {
     "effect": "consolePrettyBrowser",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "browser-specific pretty logger; Console / Logger pretty text is host-agnostic"
    },
    {
     "effect": "consolePrettyTty",
@@ -8923,7 +9027,8 @@
   "items": [
    {
     "effect": "isManagedRuntime",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -9128,15 +9233,18 @@
    },
    {
     "effect": "bigint",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript bigint; MoonBit uses BigInt / Int64 types"
    },
    {
     "effect": "symbol",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript unique symbol; MoonBit uses a distinct static type or method"
    },
    {
     "effect": "date",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Date object; MoonBit DateTime uses instants and zone types"
    },
    {
     "effect": "record",
@@ -9146,11 +9254,13 @@
    },
    {
     "effect": "instanceOf",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript instanceof / constructor prototypes"
    },
    {
     "effect": "instanceOfUnsafe",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript instanceof / constructor prototypes"
    },
    {
     "effect": "orElse",
@@ -9184,7 +9294,8 @@
    },
    {
     "effect": "undefined",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript undefined; MoonBit uses Option"
    },
    {
     "effect": "null",
@@ -9238,7 +9349,8 @@
   "items": [
    {
     "effect": "isMetric",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "counter",
@@ -9950,7 +10062,8 @@
   "items": [
    {
     "effect": "isPartitionedSemaphore",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "makeUnsafe",
@@ -10073,7 +10186,8 @@
   "items": [
    {
     "effect": "isPathFilter",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -10175,7 +10289,8 @@
   "items": [
    {
     "effect": "isPlatformError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "systemError",
@@ -10215,7 +10330,8 @@
   "items": [
    {
     "effect": "isPool",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -10310,11 +10426,13 @@
   "items": [
    {
     "effect": "symbol",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript unique symbol; MoonBit uses a distinct static type or method"
    },
    {
     "effect": "isPrimaryKey",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "value",
@@ -10343,11 +10461,13 @@
   "items": [
    {
     "effect": "isPubSub",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isSubscription",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -10630,15 +10750,18 @@
   "items": [
    {
     "effect": "isQueue",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isEnqueue",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isDequeue",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "asEnqueue",
@@ -10992,7 +11115,8 @@
   "items": [
    {
     "effect": "isRational",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -11375,11 +11499,13 @@
   "items": [
    {
     "effect": "symbolRedactable",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript unique symbol; MoonBit uses a distinct static type or method"
    },
    {
     "effect": "isRedactable",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "redact",
@@ -11395,7 +11521,8 @@
    },
    {
     "effect": "currentFiberTypeId",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript TypeId brand; MoonBit types are nominal and need no runtime brand"
    }
   ],
   "oursOnly": [],
@@ -11415,7 +11542,8 @@
   "items": [
    {
     "effect": "isRedacted",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -11622,7 +11750,8 @@
   "items": [
    {
     "effect": "isRegExp",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "escape",
@@ -11656,7 +11785,8 @@
   "items": [
    {
     "effect": "isRequest",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "of",
@@ -11728,7 +11858,8 @@
   "items": [
    {
     "effect": "isRequestResolver",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "makeWith",
@@ -11864,7 +11995,8 @@
   "items": [
    {
     "effect": "isResource",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "manual",
@@ -11984,7 +12116,8 @@
   "items": [
    {
     "effect": "isSchedule",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "fromStep",
@@ -12150,7 +12283,8 @@
    },
    {
     "effect": "setInputType",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript-only Schedule input narrowing; MoonBit schedules are ordinary typed values"
    },
    {
     "effect": "while",
@@ -13851,7 +13985,8 @@
   "items": [
    {
     "effect": "isIssue",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "hasInput",
@@ -13979,11 +14114,13 @@
    },
    {
     "effect": "decodeUnknownPromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "decodePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "decodeUnknownExit",
@@ -14047,11 +14184,13 @@
    },
    {
     "effect": "encodeUnknownPromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "encodePromise",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Promise adapter; MoonBit uses Task::run / Task::try_sync"
    },
    {
     "effect": "encodeUnknownExit",
@@ -14115,7 +14254,8 @@
    },
    {
     "effect": "makeClassSync",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript class constructor helper; MoonBit has no Schema class protocol"
    }
   ],
   "oursOnly": [
@@ -14293,7 +14433,8 @@
    },
    {
     "effect": "isTransformation",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "makeTransformation",
@@ -14986,7 +15127,8 @@
   "items": [
    {
     "effect": "isSemVerError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "invalid",
@@ -15026,7 +15168,8 @@
    },
    {
     "effect": "isSemVer",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -15235,7 +15378,8 @@
   "items": [
    {
     "effect": "isSemVerRange",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "parse",
@@ -15363,7 +15507,8 @@
    },
    {
     "effect": "isSemaphore",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -15452,7 +15597,8 @@
   "items": [
    {
     "effect": "isSink",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "fromChannel",
@@ -15462,7 +15608,8 @@
    },
    {
     "effect": "fromWritableStream",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "fromTransform",
@@ -15982,7 +16129,8 @@
   "items": [
    {
     "effect": "isStream",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "fromChannel",
@@ -16184,11 +16332,13 @@
    },
    {
     "effect": "fromReadableStream",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "fromAsyncIterable",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel"
    },
    {
     "effect": "fromSchedule",
@@ -16204,7 +16354,8 @@
    },
    {
     "effect": "fromEventListener",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "DOM EventTarget listener adapter; not applicable outside a JS host"
    },
    {
     "effect": "unfold",
@@ -16640,7 +16791,8 @@
    },
    {
     "effect": "tapErrorTag",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "tapDefect",
@@ -16662,23 +16814,28 @@
    },
    {
     "effect": "catchTag",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchTags",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchReasons",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "unwrapReason",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "mapError",
@@ -17174,15 +17331,18 @@
    },
    {
     "effect": "bind",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "bindEffect",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "bindTo",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    },
    {
     "effect": "run",
@@ -17282,27 +17442,33 @@
    },
    {
     "effect": "toReadableStreamWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "toReadableStream",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "toReadableStreamEffect",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "toAsyncIterableWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel"
    },
    {
     "effect": "toAsyncIterableEffect",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel"
    },
    {
     "effect": "toAsyncIterable",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript AsyncIterable adapter; MoonBit uses Stream / Channel"
    },
    {
     "effect": "runIntoPubSub",
@@ -17342,7 +17508,8 @@
    },
    {
     "effect": "let",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript do-notation / generator helpers; MoonBit uses ordinary functions and async blocks"
    }
   ],
   "oursOnly": [
@@ -17423,7 +17590,8 @@
   "items": [
    {
     "effect": "isSubscriptionRef",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -17819,7 +17987,8 @@
   "items": [
    {
     "effect": "isQuitError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "make",
@@ -17861,7 +18030,8 @@
   "items": [
    {
     "effect": "isTextDiffError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "diffWith",
@@ -18224,7 +18394,8 @@
    },
    {
     "effect": "isTxChunk",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "modify",
@@ -18379,7 +18550,8 @@
    },
    {
     "effect": "isTxDeferred",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "await",
@@ -18528,7 +18700,8 @@
    },
    {
     "effect": "isTxHashMap",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "getHash",
@@ -18664,7 +18837,8 @@
    },
    {
     "effect": "isTxHashSet",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "add",
@@ -18890,7 +19064,8 @@
    },
    {
     "effect": "isTxPriorityQueue",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    }
   ],
   "oursOnly": [],
@@ -19012,7 +19187,8 @@
    },
    {
     "effect": "isTxPubSub",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    }
   ],
   "oursOnly": [
@@ -19036,15 +19212,18 @@
   "items": [
    {
     "effect": "isTxEnqueue",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isTxDequeue",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isTxQueue",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "bounded",
@@ -19322,7 +19501,8 @@
    },
    {
     "effect": "isTxReentrantLock",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    }
   ],
   "oursOnly": [
@@ -19348,7 +19528,8 @@
   "items": [
    {
     "effect": "isTxRef",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -19484,7 +19665,8 @@
    },
    {
     "effect": "isTxSemaphore",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    }
   ],
   "oursOnly": [],
@@ -19565,7 +19747,8 @@
    },
    {
     "effect": "isTxSubscriptionRef",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    }
   ],
   "oursOnly": [
@@ -20262,7 +20445,8 @@
    },
    {
     "effect": "layerSql",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
    },
    {
     "effect": "toSchemaStore",
@@ -20336,7 +20520,8 @@
   "items": [
    {
     "effect": "symbol",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript unique symbol; MoonBit uses a distinct static type or method"
    },
    {
     "effect": "exitSchema",
@@ -20550,11 +20735,13 @@
    },
    {
     "effect": "layerBackingSqlMultiTable",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
    },
    {
     "effect": "layerBackingSql",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
    },
    {
     "effect": "layerBackingRedis",
@@ -20588,11 +20775,13 @@
    },
    {
     "effect": "layerSqlMultiTable",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
    },
    {
     "effect": "layerSql",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
    },
    {
     "effect": "unsafeTtlToExpires",
@@ -20826,15 +21015,18 @@
   "items": [
    {
     "effect": "isCookies",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isCookie",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isCookiesError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "fromReadonlyRecord",
@@ -21109,7 +21301,8 @@
   "items": [
    {
     "effect": "isHeaders",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "empty",
@@ -21191,7 +21384,8 @@
    },
    {
     "effect": "isHeaderParseError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "parseHttpDate",
@@ -21272,11 +21466,13 @@
   "items": [
    {
     "effect": "isHttpBody",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isHttpBodyError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "empty",
@@ -21380,7 +21576,8 @@
   "items": [
    {
     "effect": "isHttpClient",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "execute",
@@ -21450,11 +21647,13 @@
    },
    {
     "effect": "catchTag",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "catchTags",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
    },
    {
     "effect": "filterOrElse",
@@ -21651,7 +21850,8 @@
   "items": [
    {
     "effect": "isHttpClientError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "addResponseRedactedNames",
@@ -21689,7 +21889,8 @@
   "items": [
    {
     "effect": "isHttpClientRequest",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "makeWith",
@@ -21969,15 +22170,18 @@
    },
    {
     "effect": "fromWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    },
    {
     "effect": "toWebResult",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    },
    {
     "effect": "toWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    },
    {
     "effect": "delete",
@@ -22008,11 +22212,13 @@
   "items": [
    {
     "effect": "fromWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    },
    {
     "effect": "toWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    },
    {
     "effect": "schemaJson",
@@ -22141,23 +22347,28 @@
    },
    {
     "effect": "toWebHandlerWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter"
    },
    {
     "effect": "toWebHandler",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter"
    },
    {
     "effect": "toWebHandlerLayerWith",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter"
    },
    {
     "effect": "toWebHandlerLayer",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter"
    },
    {
     "effect": "fromWebHandler",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter"
    }
   ],
   "oursOnly": [],
@@ -22177,7 +22388,8 @@
   "items": [
    {
     "effect": "isHttpIncomingMessage",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "schemaBodyJson",
@@ -22239,7 +22451,8 @@
    },
    {
     "effect": "isHttpMethod",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    }
   ],
   "oursOnly": [
@@ -22372,11 +22585,13 @@
    },
    {
     "effect": "compressionTransformWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    },
    {
     "effect": "makeCompressionWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Streams API (browser/Deno) has no MoonBit counterpart"
    }
   ],
   "oursOnly": [
@@ -22513,7 +22728,8 @@
    },
    {
     "effect": "toWebHandler",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter"
    }
   ],
   "oursOnly": [
@@ -22639,7 +22855,8 @@
   "items": [
    {
     "effect": "isHttpServerError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "causeResponse",
@@ -22746,7 +22963,8 @@
    },
    {
     "effect": "fromWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    },
    {
     "effect": "toClientRequest",
@@ -22762,11 +22980,13 @@
    },
    {
     "effect": "toWebResult",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    },
    {
     "effect": "toWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    }
   ],
   "oursOnly": [
@@ -22808,11 +23028,13 @@
   "items": [
    {
     "effect": "symbol",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript unique symbol; MoonBit uses a distinct static type or method"
    },
    {
     "effect": "isRespondable",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "toResponse",
@@ -22852,7 +23074,8 @@
   "items": [
    {
     "effect": "isHttpServerResponse",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "empty",
@@ -22940,7 +23163,8 @@
    },
    {
     "effect": "fileWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    },
    {
     "effect": "setHeader",
@@ -23052,7 +23276,8 @@
    },
    {
     "effect": "toWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    },
    {
     "effect": "toClientResponse",
@@ -23068,7 +23293,8 @@
    },
    {
     "effect": "fromWeb",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
    }
   ],
   "oursOnly": [
@@ -23239,27 +23465,33 @@
   "items": [
    {
     "effect": "isPart",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isStreamPart",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isField",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isFile",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isPersistedFile",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isMultipartError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "schemaPersisted",
@@ -23554,7 +23786,8 @@
   "items": [
    {
     "effect": "isUrlParams",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -23687,7 +23920,8 @@
   "items": [
    {
     "effect": "isCommand",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "isStandardCommand",
@@ -23870,7 +24104,8 @@
    },
    {
     "effect": "isDatagramSocketError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "makeFromBackingSocket",
@@ -23909,7 +24144,8 @@
   "items": [
    {
     "effect": "isSocket",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -24123,11 +24359,13 @@
    },
    {
     "effect": "isRecordType",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isDnsRecord",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "makeRecord",
@@ -24218,15 +24456,18 @@
   "items": [
    {
     "effect": "isDomainName",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isHost",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isHostPort",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "domainNameFromString",
@@ -24379,15 +24620,18 @@
   "items": [
    {
     "effect": "isIpv4Interface",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isIpv6Interface",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isIpInterface",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -24491,15 +24735,18 @@
   "items": [
    {
     "effect": "isIpv4Network",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isIpv6Network",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isIpNetwork",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -24690,15 +24937,18 @@
   "items": [
    {
     "effect": "isIpv4Address",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isIpv6Address",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isIpAddress",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "width",
@@ -24720,27 +24970,33 @@
    },
    {
     "effect": "isMacAddress",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isInetAddressV4",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isInetAddressV6",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isInetAddress",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isUnixPathAddress",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isSocketAddress",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "ipv4FromBytesUnsafe",
@@ -24882,7 +25138,8 @@
    },
    {
     "effect": "isScopedIpv6Literal",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "scopedIpv6LiteralFromString",
@@ -25078,7 +25335,8 @@
    },
    {
     "effect": "inetAddressFromNativeUnsafe",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "Node.js / host native address object constructor; MoonBit parses addresses from text or octets"
    },
    {
     "effect": "inetAddressFromHostString",
@@ -25745,7 +26003,8 @@
   "items": [
    {
     "effect": "isCsvError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "decodeString",
@@ -25820,7 +26079,8 @@
   "items": [
    {
     "effect": "isEncodingError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    }
   ],
   "oursOnly": [
@@ -25929,7 +26189,8 @@
   "items": [
    {
     "effect": "isJsonArrayError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "decodeString",
@@ -26021,7 +26282,8 @@
   "items": [
    {
     "effect": "isNdjsonError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "encodeString",
@@ -26288,7 +26550,8 @@
   "items": [
    {
     "effect": "isTarError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "file",
@@ -26375,7 +26638,8 @@
   "items": [
    {
     "effect": "isXmlError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "decodeString",
@@ -26478,7 +26742,8 @@
   "items": [
    {
     "effect": "isZipError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "file",
@@ -26712,7 +26977,8 @@
   "items": [
    {
     "effect": "isCliError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "userMessage",
@@ -26807,7 +27073,8 @@
   "items": [
    {
     "effect": "isCommand",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -27231,7 +27498,8 @@
    },
    {
     "effect": "isParam",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "isSingle",
@@ -27508,7 +27776,8 @@
   "items": [
    {
     "effect": "isPrompt",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "makeTheme",
@@ -27606,7 +27875,8 @@
   "items": [
    {
     "effect": "isHttpApi",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -27752,7 +28022,8 @@
   "items": [
    {
     "effect": "isUpgraded",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "makeClient",
@@ -27844,7 +28115,8 @@
   "items": [
    {
     "effect": "isHttpApiEndpoint",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "getPayloadSchemas",
@@ -28030,7 +28302,8 @@
   "items": [
    {
     "effect": "isHttpApiGroup",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -28574,7 +28847,8 @@
   "items": [
    {
     "effect": "isRpc",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
    },
    {
     "effect": "make",
@@ -28700,11 +28974,13 @@
    },
    {
     "effect": "makeProtocolWorker",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Worker-thread protocol; MoonBit has no Worker host"
    },
    {
     "effect": "layerProtocolWorker",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Worker-thread protocol; MoonBit has no Worker host"
    }
   ],
   "oursOnly": [
@@ -29039,7 +29315,8 @@
    },
    {
     "effect": "makeProtocolWithHttpEffectWebsocket",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn"
    },
    {
     "effect": "makeProtocolWebsocket",
@@ -29049,7 +29326,8 @@
    },
    {
     "effect": "layerProtocolWebsocket",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn"
    },
    {
     "effect": "makeProtocolWithHttpEffect",
@@ -29077,7 +29355,8 @@
    },
    {
     "effect": "toHttpEffectWebsocket",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn"
    },
    {
     "effect": "makeProtocolStdio",
@@ -29093,11 +29372,13 @@
    },
    {
     "effect": "makeProtocolWorkerRunner",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Worker-thread protocol; MoonBit has no Worker host"
    },
    {
     "effect": "layerProtocolWorkerRunner",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "JavaScript Worker-thread protocol; MoonBit has no Worker host"
    }
   ],
   "oursOnly": [
@@ -29559,7 +29840,8 @@
   "items": [
    {
     "effect": "isCryptoError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "isCryptoErrorReason",
@@ -30414,7 +30696,8 @@
   "items": [
    {
     "effect": "isJoseError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "isJoseErrorReason",
@@ -32583,7 +32866,8 @@
   "items": [
    {
     "effect": "isSqlError",
-    "status": "n/a"
+    "status": "n/a",
+    "reason": "TypeScript runtime type guard; the MoonBit error type is matched statically"
    },
    {
     "effect": "isSqlErrorReason",

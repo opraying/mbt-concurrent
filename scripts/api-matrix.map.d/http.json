@@ -6,12 +6,19 @@
       ],
       "na": [
         "isHeaderParseError"
-      ]
+      ],
+      "naReasons": {
+        "isHeaders": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "isHeaderParseError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "http/UrlParams": {
       "targets": [
         "Http.UrlParams"
-      ]
+      ],
+      "naReasons": {
+        "isUrlParams": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "http/Url": {
       "targets": [
@@ -26,12 +33,19 @@
       "na": [
         "isCookie",
         "isCookiesError"
-      ]
+      ],
+      "naReasons": {
+        "isCookies|isCookie": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "isCookiesError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "http/HttpMethod": {
       "targets": [
         "Http.HttpMethod"
-      ]
+      ],
+      "naReasons": {
+        "isHttpMethod": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "http/HttpStatus": {
       "targets": [
@@ -44,7 +58,11 @@
       ],
       "na": [
         "isHttpBodyError"
-      ]
+      ],
+      "naReasons": {
+        "isHttpBody": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "isHttpBodyError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "http/HttpClient": {
       "targets": [
@@ -53,7 +71,11 @@
       "na": [
         "catchTag",
         "catchTags"
-      ]
+      ],
+      "naReasons": {
+        "isHttpClient": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "catchTag|catchTags": "TypeScript tagged-error / Reason narrowing; MoonBit matches error types statically"
+      }
     },
     "http/HttpClientRequest": {
       "targets": [
@@ -63,7 +85,11 @@
         "fromWeb",
         "toWebResult",
         "toWeb"
-      ]
+      ],
+      "naReasons": {
+        "isHttpClientRequest": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "fromWeb|toWebResult|toWeb": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
+      }
     },
     "http/HttpClientResponse": {
       "targets": [
@@ -72,12 +98,18 @@
       "na": [
         "fromWeb",
         "toWeb"
-      ]
+      ],
+      "naReasons": {
+        "fromWeb|toWeb": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
+      }
     },
     "http/HttpClientError": {
       "targets": [
         "Http.HttpClientError"
-      ]
+      ],
+      "naReasons": {
+        "isHttpClientError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "http/HttpServer": {
       "targets": [
@@ -93,7 +125,10 @@
         "fromWeb",
         "toWebResult",
         "toWeb"
-      ]
+      ],
+      "naReasons": {
+        "fromWeb|toWebResult|toWeb": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
+      }
     },
     "http/HttpServerResponse": {
       "targets": [
@@ -103,12 +138,19 @@
         "toWeb",
         "fromWeb",
         "fileWeb"
-      ]
+      ],
+      "naReasons": {
+        "isHttpServerResponse": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "fileWeb|toWeb|fromWeb": "Web Fetch / Request / Response API; MoonBit uses Http request and response types"
+      }
     },
     "http/HttpServerError": {
       "targets": [
         "Http.HttpServerError"
-      ]
+      ],
+      "naReasons": {
+        "isHttpServerError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "http/HttpRouter": {
       "targets": [
@@ -116,7 +158,10 @@
       ],
       "na": [
         "toWebHandler"
-      ]
+      ],
+      "naReasons": {
+        "toWebHandler": "Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter"
+      }
     },
     "http/HttpMiddleware": {
       "targets": [
@@ -150,12 +195,19 @@
       "na": [
         "symbol",
         "isRespondable"
-      ]
+      ],
+      "naReasons": {
+        "symbol": "JavaScript unique symbol; MoonBit uses a distinct static type or method",
+        "isRespondable": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "http/HttpIncomingMessage": {
       "targets": [
         "Http.HttpIncomingMessage"
-      ]
+      ],
+      "naReasons": {
+        "isHttpIncomingMessage": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "http/HttpPlatform": {
       "targets": [
@@ -164,7 +216,10 @@
       "na": [
         "compressionTransformWeb",
         "makeCompressionWeb"
-      ]
+      ],
+      "naReasons": {
+        "compressionTransformWeb|makeCompressionWeb": "Web Streams API (browser/Deno) has no MoonBit counterpart"
+      }
     },
     "http/HttpStaticServer": {
       "targets": [
@@ -182,7 +237,11 @@
         "isFile",
         "isPersistedFile",
         "isMultipartError"
-      ]
+      ],
+      "naReasons": {
+        "isPart|isStreamPart|isField|isFile|isPersistedFile": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases",
+        "isMultipartError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "http/MultipartParser": {
       "targets": [
@@ -204,7 +263,10 @@
         "toWebHandlerLayerWith",
         "toWebHandlerLayer",
         "fromWebHandler"
-      ]
+      ],
+      "naReasons": {
+        "toWebHandlerWith|toWebHandler|toWebHandlerLayerWith|toWebHandlerLayer|fromWebHandler": "Web Request / Response handler adapter; MoonBit serves through HttpApp / HttpRouter"
+      }
     },
     "http/FetchHttpClient": {
       "targets": [

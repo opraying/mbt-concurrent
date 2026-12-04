@@ -3,7 +3,10 @@
     "cli/CliError": {
       "targets": [
         "Cli.CliError"
-      ]
+      ],
+      "naReasons": {
+        "isCliError": "TypeScript runtime type guard; the MoonBit error type is matched statically"
+      }
     },
     "cli/CliConfig": {
       "targets": [
@@ -33,7 +36,10 @@
     "cli/Param": {
       "targets": [
         "Cli.Param"
-      ]
+      ],
+      "naReasons": {
+        "isParam": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "cli/Flag": {
       "targets": [
@@ -58,7 +64,10 @@
     "cli/Command": {
       "targets": [
         "Cli.Command"
-      ]
+      ],
+      "naReasons": {
+        "isCommand": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "cli/Completions": {
       "targets": [
@@ -68,7 +77,10 @@
     "cli/Prompt": {
       "targets": [
         "Cli.Prompt"
-      ]
+      ],
+      "naReasons": {
+        "isPrompt": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     }
   },
   "aliases": {}

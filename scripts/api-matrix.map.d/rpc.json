@@ -3,7 +3,10 @@
     "rpc/Rpc": {
       "targets": [
         "Rpc.Rpc"
-      ]
+      ],
+      "naReasons": {
+        "isRpc": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
+      }
     },
     "rpc/RpcGroup": {
       "targets": [
@@ -35,7 +38,10 @@
       "na": [
         "makeProtocolWorker",
         "layerProtocolWorker"
-      ]
+      ],
+      "naReasons": {
+        "makeProtocolWorker|layerProtocolWorker": "JavaScript Worker-thread protocol; MoonBit has no Worker host"
+      }
     },
     "rpc/RpcClientError": {
       "targets": [
@@ -52,7 +58,11 @@
         "toHttpEffectWebsocket",
         "makeProtocolWorkerRunner",
         "layerProtocolWorkerRunner"
-      ]
+      ],
+      "naReasons": {
+        "makeProtocolWithHttpEffectWebsocket|layerProtocolWebsocket|toHttpEffectWebsocket": "HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn",
+        "makeProtocolWorkerRunner|layerProtocolWorkerRunner": "JavaScript Worker-thread protocol; MoonBit has no Worker host"
+      }
     },
     "rpc/RpcSchema": {
       "targets": [
