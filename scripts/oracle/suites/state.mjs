@@ -224,12 +224,17 @@ export const suite = {
       // Last waiter cancel: interrupting every awaiter abandons the lookup.
       await addConc("all-cancel", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["fork", "f2", "a"], ["settle"], ["calls"], ["cancel", "f1"], ["cancel", "f2"], ["settle"], ["calls"], ["size"], ["has", "a"], ["open", "a"], ["join", "f1"], ["join", "f2"], ["settle"], ["calls"], ["size"], ["has", "a"]] })
     }
-    // refresh racing get (Cache only: ScopedCache.refresh is a different Effect path).
-    await addConc("refresh-get-existing", { capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["get", "a"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["get", "a"], ["calls"], ["keys"]] })
-    await addConc("refresh-get-missing", { capacity: 10, gated: ["a"], steps: [["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["has", "a"], ["size"], ["fork", "f1", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "r1"], ["join", "f1"], ["calls"], ["size"]] })
-    await addConc("get-then-refresh", { capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["calls"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "f1"], ["join", "r1"], ["get", "a"], ["calls"], ["keys"]] })
-    await addConc("invalidate-during-refresh", { capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["invalidate", "a"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["has", "a"], ["get", "a"], ["calls"], ["size"]] })
-    await addConc("invalidate-all-during-refresh", { capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["invalidateAll"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["has", "a"], ["get", "a"], ["calls"], ["size"]] })
+    // refresh racing get / invalidate. Cache and ScopedCache both keep Effect's
+    // start-of-refresh existing check: missing → get/singleflight; existing →
+    // independent lookup that still writes back after invalidate.
+    for (const scoped of [false, true]) {
+      const s = scoped ? { scoped: true } : {}
+      await addConc("refresh-get-existing", { ...s, capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["get", "a"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["get", "a"], ["calls"], ["keys"]] })
+      await addConc("refresh-get-missing", { ...s, capacity: 10, gated: ["a"], steps: [["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["has", "a"], ["size"], ["fork", "f1", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "r1"], ["join", "f1"], ["calls"], ["size"]] })
+      await addConc("get-then-refresh", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["calls"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "f1"], ["join", "r1"], ["get", "a"], ["calls"], ["keys"]] })
+      await addConc("invalidate-during-refresh", { ...s, capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["invalidate", "a"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["has", "a"], ["get", "a"], ["calls"], ["size"]] })
+      await addConc("invalidate-all-during-refresh", { ...s, capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["invalidateAll"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["has", "a"], ["get", "a"], ["calls"], ["size"]] })
+    }
     return out
   }
 }

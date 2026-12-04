@@ -58,7 +58,6 @@ async fn[V, E] ScopedInFlightEntry::join(
 ///|
 priv struct ScopedRefreshToken {
   id : UInt64
-  mut invalidated : Bool
 }
 
 ///|
@@ -984,7 +983,13 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
   self.remove_in_flight_if_match(key, flight_id)
   match res {
     Success(v) =>
-      if !flight.invalidated && !self.closed {
+      // Effect keeps the pending get entry in the map from start; refresh/set
+      // replace that entry, and get completion only mutates its own entry if it
+      // is still mapped. Here pending lives in `in_flight`, so skip publishing
+      // when the slot is already filled (e.g. concurrent refresh wrote first).
+      if !flight.invalidated &&
+        !self.closed &&
+        self.index_by_key.get(key) is None {
         // A leader cancelled after the shared lookup completed still publishes
         // the value for its followers and the cache, but takes no lease itself.
         let leader_cancelled = @async.is_being_cancelled()
@@ -1079,9 +1084,9 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
           }
         }
         if !self.closed && !@async.is_being_cancelled() {
-          // Like Effect, a lookup whose entry was invalidated while it ran still
-          // hands its value to the callers already waiting on it; only the cache
-          // forgets it, and the entry scope is released at once.
+          // Like Effect: invalidated while running, or superseded by refresh/set
+          // that already filled the slot — still hand the value to waiters; only
+          // the cache forgets this lookup's entry, and its scope is released.
           let cfs = self.release_handle(handle)
           let out = @Concurrent.Outcome::Success(v).attach_cleanup_failures(
             cfs[:],
@@ -1126,6 +1131,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
       if self.time_to_live is Some(_) &&
         !flight.invalidated &&
         !self.closed &&
+        self.index_by_key.get(key) is None &&
         !@async.is_being_cancelled() &&
         !other.is_interrupted() {
         match self.compute_ttl_decision(exit, key) {
@@ -1157,10 +1163,17 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
 }
 
 ///|
-/// Acquire a fresh value for `key` inside a new child `@Async.AsyncScope`, atomically swap
-/// it into the cache on success, and release the previous entry's child handle (plus any
-/// LRU-evicted handle) inside `@async.protect_from_cancel`. Any active borrower leases on
-/// replaced/evicted handles delay finalization until those borrower scopes close.
+/// Force a fresh lookup for `key` (Effect `ScopedCache.refresh`).
+///
+/// - Missing key (not cached and not in-flight): same as `get` — joins
+///   singleflight so a concurrent `get` shares the pending entry (Effect
+///   falls through to `get` when the map has no key).
+/// - Existing key (cached or in-flight): runs an independent lookup in a new
+///   child `@Async.AsyncScope` and, on a non-interrupted completion, always
+///   writes the result back — even when `invalidate` / `invalidate_all` ran
+///   during the refresh (Effect does not re-check the map before `set`).
+///   Replaced/LRU-evicted handles are released under cancellation protection;
+///   active borrower leases delay finalization until those borrower scopes close.
 pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
   self : ScopedCache[K, V, E],
   key : K,
@@ -1174,8 +1187,14 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
     )
   }
   ignore(self.drain_pending_closes())
-  let start_epoch = self.invalidation_epoch
-  let token : ScopedRefreshToken = { id: next_flight_id(), invalidated: false, }
+  // Effect: `if (!MutableHashMap.has(map, key)) return get(...)`. Pending gets
+  // live in `in_flight` here the way Effect stores them in the map.
+  let existing = self.index_by_key.get(key) is Some(_) ||
+    self.in_flight.get(key) is Some(_)
+  if !existing {
+    return self.get(key)
+  }
+  let token : ScopedRefreshToken = { id: next_flight_id(), }
   match self.active_refreshes.get(key) {
     Some(tokens) => tokens.push(token)
     None => self.active_refreshes[key] = [token]
@@ -1215,10 +1234,22 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
   }
   match res {
     Success(v) =>
-      if !token.invalidated &&
-        self.invalidation_epoch == start_epoch &&
-        !self.closed &&
-        !@async.is_being_cancelled() {
+      // Effect only skips the write when the lookup was interrupted or the
+      // cache closed; invalidate during refresh must not drop a successful set.
+      if self.closed {
+        scope_owned = false
+        let reason : @Concurrent.CancelReason = Shutdown(
+          "scoped cache closed during refresh",
+        )
+        let cfs = self.release_handle(
+          new_handle,
+          exit=@Concurrent.ExitStatus::Interrupted(reason),
+        )
+        @Concurrent.Outcome::Interrupted(reason).attach_cleanup_failures(
+          cfs[:],
+          location="ScopedCache::refresh",
+        )
+      } else {
         let exit = @Concurrent.Exit::succeed(v)
         match self.compute_ttl_decision(exit, key) {
           DoNotCache => {
@@ -1256,23 +1287,6 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
             )
           }
         }
-      } else {
-        scope_owned = false
-        let reason : @Concurrent.CancelReason = if self.closed {
-          Shutdown("scoped cache closed during refresh")
-        } else if @async.is_being_cancelled() {
-          UserRequested("scoped cache refresh cancelled")
-        } else {
-          Superseded("scoped cache entry invalidated during refresh")
-        }
-        let cfs = self.release_handle(
-          new_handle,
-          exit=@Concurrent.ExitStatus::Interrupted(reason),
-        )
-        @Concurrent.Outcome::Interrupted(reason).attach_cleanup_failures(
-          cfs[:],
-          location="ScopedCache::refresh",
-        )
       }
     other => {
       scope_owned = false
@@ -1281,11 +1295,10 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
         cfs[:],
         location="ScopedCache::refresh",
       )
+      // Effect always `set`s a non-interrupted refresh exit, including after
+      // invalidate; failure caching still respects TTL / DoNotCache.
       if self.time_to_live is Some(_) &&
-        !token.invalidated &&
-        self.invalidation_epoch == start_epoch &&
         !self.closed &&
-        !@async.is_being_cancelled() &&
         !other.is_interrupted() {
         let exit = @Concurrent.Exit::from_outcome(out)
         match self.compute_ttl_decision(exit, key) {
@@ -1325,11 +1338,6 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(
   if self.in_flight.get(key) is Some(flight) {
     flight.invalidated = true
     ignore(self.in_flight.remove(key))
-  }
-  if self.active_refreshes.get(key) is Some(tokens) {
-    for t in tokens {
-      t.invalidated = true
-    }
   }
   let removed = match self.index_by_key.get(key) {
     Some(idx) => {
@@ -1374,13 +1382,6 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_keys_when(
       ignore(self.in_flight.remove(k))
     }
   }
-  self.active_refreshes.each((k, tokens) => {
-    if predicate(k) {
-      for t in tokens {
-        t.invalidated = true
-      }
-    }
-  })
   let to_remove : Array[Int32] = []
   let mut cur = self.head
   while cur >= 0 {
@@ -1418,11 +1419,6 @@ pub async fn[K, V, E] ScopedCache::invalidate_all(
   self.invalidation_epoch = self.invalidation_epoch + 1UL
   self.in_flight.each((_k, flight) => flight.invalidated = true)
   self.in_flight.clear()
-  self.active_refreshes.each((_k, tokens) => {
-    for t in tokens {
-      t.invalidated = true
-    }
-  })
   // Least recently used first, like Effect (its map keeps insertion order).
   let to_release : Array[ScopedEntryHandle] = []
   let mut cur = self.tail
