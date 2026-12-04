@@ -405,6 +405,9 @@ pub fn ExitEncoded::from_outcome(
 /// encoding of an `Error` (`{"name":"Error","message":...}`, the stack, here
 /// the location, omitted as Effect omits stacks by default).
 fn default_defect_json(d : @Concurrent.Defect) -> Json {
+  if d.location == wire_string_defect_location {
+    return Json::string(d.message)
+  }
   { "name": "Error", "message": Json::string(d.message) }
 }
 
@@ -414,6 +417,8 @@ fn encode_defect_json(
   defect_schema : @Schema.Schema[@Concurrent.Defect]?,
 ) -> Json {
   match defect_schema {
+    Some(_) if d.location == wire_string_defect_location =>
+      Json::string(d.message)
     Some(ds) =>
       match ds.encode_result(d) {
         Ok(j) => j

@@ -29,11 +29,15 @@
   },
   "cause": {},
   "rpc": {
-    "tag:undefined-result": "Forced by the language: a JSON-RPC response without result decodes to Success(null) because Json has no undefined (Effect keeps value undefined); both encode the same wire bytes"
+    "tag:undefined-result": "Forced by the language: a JSON-RPC response without result decodes to Success(null) because Json has no undefined (Effect keeps value undefined); both encode the same wire bytes",
+    "serveJson/greet/dieString": "Forced by the language: a MoonBit handler dies with a Defect record, which encodes as Effect encodes an Error ({name, message}); an Effect handler can die with any value, here a bare string"
   },
   "observe": {},
   "http_api": {
     "tag:int-range": "Forced by the language: MoonBit Int is 32-bit, so Schema::int() documents minimum/maximum as the Int32 range; Effect's Int is a JS safe integer (+-9007199254740991). Everything else in these documents matches",
     "path/{\"path\":\"/users/:id/:name\",\"params\":[\"id\"]}": "Forced by the language: a params schema missing a path parameter aborts when the endpoint is declared (a programmer error; MoonBit abort cannot be caught), reported as {aborts: true}; Effect throws, recorded as raised"
+  },
+  "stm": {
+    "tag:die": "Forced by the language: TxSemaphore aborts on a non-positive permit count (and on negative initial permits) with Effect's message, where Effect dies with a defect; a MoonBit abort cannot be caught, so the harness reports {aborts: true} instead of running the operation (the aborts are covered by panic tests)"
   }
 }

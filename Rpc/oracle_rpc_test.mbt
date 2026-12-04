@@ -405,6 +405,116 @@ fn orpc_serve_group() -> (@Rpc.RpcGroup, @Rpc.RpcHandlers) {
 }
 
 ///|
+/// The procedures of the "serveJson" cases (mirroring scripts/oracle/suites/rpc.mjs).
+fn orpc_serve_json_group() -> (@Rpc.RpcGroup, @Rpc.RpcHandlers) {
+  let (group, handlers) = orpc_serve_group()
+  let str = @Schema.Schema::string()
+  let positive = @Schema.Schema::number().check(@Schema.is_greater_than(0.0))
+  let greet_error = @Schema.Schema::tagged_struct(
+    "GreetError",
+    @Schema.Fields::one(@Schema.Field::required("reason", str)),
+  )
+  // Greet again, with a string defect for "dieStr".
+  let greet = @Rpc.Rpc::make(
+    "Greet",
+    payload=@Schema.Schema::struct2(
+      @Schema.Field::required("name", str),
+      @Schema.Field::optional("times", @Schema.Schema::number()),
+      build=(n, t) => (n, t),
+      deconstruct=p => p,
+    ),
+    success=str,
+    error=greet_error,
+  )
+  let pos = @Rpc.Rpc::make(
+    "Pos",
+    payload=@Schema.Schema::number(),
+    success=positive,
+    error=(@Schema.Schema::never() : @Schema.Schema[String]),
+  )
+  let nums = @Rpc.Rpc::make_stream(
+    "Nums",
+    payload=@Schema.Schema::number(),
+    success=positive,
+    error=str.check(@Schema.is_min_length(1)),
+  )
+  let bad = @Rpc.Rpc::make(
+    "Bad",
+    payload=@Schema.Schema::number(),
+    success=str,
+    error=positive,
+  )
+  let pair = @Rpc.Rpc::make(
+    "Pair",
+    payload=@Schema.Schema::tuple2(
+      str,
+      @Schema.Schema::array(@Schema.Schema::number()),
+    ),
+    success=@Schema.Schema::number(),
+    error=(@Schema.Schema::never() : @Schema.Schema[String]),
+  )
+  ignore(group)
+  let handlers = handlers
+    .handle(greet, (p, _ctx) => {
+      let (name, times) = p
+      match name {
+        "fail" => Failure("no fail")
+        "die" => Defect({ message: "boom", location: "oracle", })
+        "dieStr" => Defect({ message: "plain", location: "", })
+        _ => {
+          let sb = StringBuilder()
+          for _ in 0..<times.unwrap_or(1.0).to_int() {
+            sb.write_string(name)
+          }
+          Success(sb.to_string())
+        }
+      }
+    })
+    .handle(pos, (n, _ctx) => Success(n))
+    .handle_stream(nums, (n, _ctx) => {
+      if n == 0.0 {
+        @Stream.Stream::fail("")
+      } else if n == 100.0 {
+        @Stream.Stream::fail("bad")
+      } else {
+        @Stream.Stream::from_array([1.0, n, 3.0])
+      }
+    })
+    .handle(bad, (n, _ctx) => Failure(n))
+    .handle(pair, (p, _ctx) => {
+      let (s, xs) = p
+      Success((s.length() + xs.length()).to_double())
+    })
+  (
+    @Rpc.RpcGroup::empty().add(greet).add(pos).add(nums).add(pair).add(bad),
+    handlers,
+  )
+}
+
+///|
+/// Send the requests of a "serveJson" case through an in-memory server; every
+/// message it sends, as JSON.
+async fn orpc_serve_json(input : Json) -> Json {
+  let (group, handlers) = orpc_serve_json_group()
+  let sent : Array[Json] = []
+  let server = @Rpc.RpcServer::make_no_serialization(group, handlers, on_from_server=(
+    _cid,
+    m,
+  ) => sent.push(m.to_json()))
+  guard input is { "requests": Array(requests), .. } else {
+    fail("rpc oracle: serveJson input")
+  }
+  for r in requests {
+    let msg = match @Rpc.FromClient::from_json(r) {
+      Ok(m) => m
+      Err(e) => fail("rpc oracle: bad request \{e}")
+    }
+    @async.with_task_group(tg => server.write(tg, 0, msg))
+  }
+  Json::array(sent)
+}
+
+///|
 /// Serve one request whose payload hole Effect encoded; the holes of the
 /// responses, as hex.
 async fn orpc_serve(input : Json) -> Json {
@@ -446,7 +556,7 @@ fn orpc_run(op : String, input : Json) -> Json raise {
   match op {
     "session" => orpc_session(input)
     "binarySession" => orpc_binary_session(input)
-    "serve" | "call" =>
+    "serve" | "call" | "serveJson" =>
       match orpc_served.get(input.stringify()) {
         Some(out) => out
         None => fail("rpc oracle: serve case not run")
@@ -530,6 +640,10 @@ async test "oracle: Rpc wire formats against Effect" {
   for c in cases {
     if c is { "op": "serve", "in": input, .. } {
       orpc_served[input.stringify()] = orpc_serve(input) catch {
+        _ => { "raised": true }
+      }
+    } else if c is { "op": "serveJson", "in": input, .. } {
+      orpc_served[input.stringify()] = orpc_serve_json(input) catch {
         _ => { "raised": true }
       }
     } else if c is { "op": "call", "in": input, .. } {

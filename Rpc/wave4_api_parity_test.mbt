@@ -445,13 +445,23 @@ async test "wave4: Socket::pair unary and server-stream over SchemaBinary" {
     )
     assert_eq(streamed, [1, 2, 3, 4, 5])
 
-    // Client streams are not part of Effect's binary envelope.
+    // Effect 4.2.0 has no client streams: its SchemaBinary envelope throws a
+    // SchemaError, which kills the call with that defect.
     let upload : @Stream.Stream[Int32, Unit] = @Stream.Stream::from_array([
       10, 20, 30, 40,
     ])
-    guard client.call_client_stream(w4_sum_upload_rpc(), upload) is Failure(_) else {
-      fail("client stream over schema_binary should fail to encode")
+    guard client.call_client_stream(w4_sum_upload_rpc(), upload)
+      is Defect({ message, .. }) else {
+      fail("client stream over schema_binary should die")
     }
+    assert_true(
+      message.has_prefix("Expected { readonly \"_tag\": \"Request\", ... }"),
+    )
+    // The connection is still usable.
+    assert_eq(
+      w4_expect_ok(client.call(w4_echo_rpc(), { message: "y", repeat: 2, })).output,
+      "yy",
+    )
     client.close()
   })
 }

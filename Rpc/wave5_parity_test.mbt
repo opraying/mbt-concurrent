@@ -61,7 +61,12 @@ async test "RpcServer on_invalid_request sees unknown tags and invalid payloads 
     (InvalidPayload, 7, "Get"),
     (InvalidPayload, 7, "Get"),
   ])
-  assert_true(invalid[1].message.contains("payload decode failed"))
+  inspect(
+    invalid[1].message,
+    content=(
+      #|Expected string
+    ),
+  )
   // each hook ran before its rejection was sent
   assert_eq(order, [0, 1, 2])
   assert_true(invalid[2].request.is_notification)

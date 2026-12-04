@@ -243,15 +243,24 @@ async test "Effect v4 Cache: get_option awaits in-flight lookup and cancel keeps
     @async.pause()
     // Cancelled get_option waiter does not abort the shared lookup.
     let cancelled_waiter = group.spawn(allow_failure=true, () => {
-      cache.get_success("k")
+      cache.get_option("k")
     })
     @async.pause()
     cancelled_waiter.cancel()
-    let _ = cancelled_waiter.wait() catch { _ => None }
+    let _ = cancelled_waiter.wait() catch { _ => Success(None) }
     // Another get_option waiter joins the same in-flight lookup and receives Some(42).
-    group.spawn_bg(() => opt_res.set(cache.get_success("k")))
+    group.spawn_bg(() => {
+      opt_res.set(
+        match cache.get_option("k") {
+          Success(v) => v
+          _ => None
+        },
+      )
+    })
     @async.pause()
     assert_eq(cache.stats().in_flight, 1)
+    // get_success polls (Effect Cache.getSuccess): None while the lookup runs.
+    assert_eq(cache.get_success("k"), None)
     ignore(gate.succeed(()))
   })
   assert_eq(calls.get(), 1)

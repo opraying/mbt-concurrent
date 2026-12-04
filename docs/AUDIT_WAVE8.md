@@ -43,12 +43,12 @@ The SqlPg live suite ran against a throwaway `postgres:17` container (unique nam
 ## Noted differences (kept, documented)
 
 - **Stm:** Effect's `TxSemaphore.tryAcquireN(0)` dies with "Number of permits must be positive", while ours returns `true`. The case was left out of the suite.
-- **State:** `ScopedCache::get_option` is synchronous and returns `Success(None)` for a lookup still in flight; Effect's `getOption` waits for it. `Cache::get_option` does wait. `Cache::get_success` awaits an in-flight lookup, while Effect's `getSuccess` polls it (`None` while running).
+- **State** (resolved in wave 9)**:** `ScopedCache::get_option` is synchronous and returns `Success(None)` for a lookup still in flight; Effect's `getOption` waits for it. `Cache::get_option` does wait. `Cache::get_success` awaits an in-flight lookup, while Effect's `getSuccess` polls it (`None` while running).
 - **Persistence:**
   - Our `Defect` is a struct, so a defect with a location is written as `{"message","location"}`; one without a location is written as Effect's plain string.
   - Interrupts are written with `"fiberId": null`, as there are no fiber ids, so the cancel reason does not survive a round trip.
   - A `Cleanup` failure, which Effect has no reason for, is written as a `Die` with a `{"name":"CleanupFailure",...}` defect.
-  - `PersistedCache::make` keeps its stale-while-revalidate design and its own L2 format. Use `from_persistence` for Effect-compatible storage.
+  - `PersistedCache::make` keeps its stale-while-revalidate design and its own L2 format. Use `from_persistence` for Effect-compatible storage. (Resolved in wave 9: `make` is Effect's design and `from_persistence` its alias.)
 - **Persistence:** test helpers that wrap `KeyValueStore::memory()` with `KeyValueStore::custom` now write text through `set`. Like Effect's `layerMemory`, the memory store returns a value written as bytes from `get` as Base64.
 
 ## Not covered

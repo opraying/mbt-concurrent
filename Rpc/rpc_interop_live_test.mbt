@@ -72,12 +72,15 @@ let effect_rpc_client_js : String =
   #|  return { interrupted: true }
   #|}
   #|const base = process.env.RPC_BASE
-  #|for (const protocol of ["http", "websocket"]) {
+  #|const protocols = (process.env.RPC_PROTOCOLS ?? "http,websocket").split(",")
+  #|for (const protocol of protocols) {
   #|  for (const [name, ser] of Object.entries(serializations)) {
+  #|    // effectWebsocket: RpcServer::to_http_effect_websocket mounted on GET /effect/<s>
+  #|    const wsPath = protocol === "effectWebsocket" ? "/effect/" : "/websocket/"
   #|    const proto = protocol === "http"
   #|      ? RpcClient.layerProtocolHttp({ url: "http://" + base + "/http/" + name }).pipe(Layer.provide(FetchHttpClient.layer))
   #|      : RpcClient.layerProtocolSocket({ retryTransientErrors: false }).pipe(
-  #|          Layer.provide(Socket.layerWebSocket("ws://" + base + "/websocket/" + name)),
+  #|          Layer.provide(Socket.layerWebSocket("ws://" + base + wsPath + name)),
   #|          Layer.provide(Socket.layerWebSocketConstructorGlobal))
   #|    const program = Effect.gen(function*() {
   #|      const client = yield* RpcClient.make(Group)
@@ -280,7 +283,7 @@ async test "interop: our RpcClient -> Effect RpcServer (node), HTTP and WebSocke
 }
 
 ///|
-async test "interop: Effect RpcClient (node) -> our RpcServer, HTTP and WebSocket" {
+async test "interop: Effect RpcClient (node) -> our RpcServer, HTTP, WebSocket and to_http_effect_websocket" {
   let group = interop_group()
   let handlers = interop_handlers()
   let failure : Ref[String?] = { val: None, }
@@ -302,6 +305,15 @@ async test "interop: Effect RpcClient (node) -> our RpcServer, HTTP and WebSocke
       )
       router = ws_router
       ignore(@Rpc.RpcServer::make(group, handlers, protocol, tg))
+      router = router.get(
+        "/effect/\{name}",
+        @Rpc.RpcServer::to_http_effect_websocket(
+          group,
+          handlers,
+          tg,
+          serialization~,
+        ),
+      )
     }
     let outcome = @Http.HttpServer::with_live(
       router.to_http_app(),
@@ -312,6 +324,7 @@ async test "interop: Effect RpcClient (node) -> our RpcServer, HTTP and WebSocke
           @async.with_task_group(g => {
             let lines = interop_spawn_node(g, effect_rpc_client_js, env=[
               ("RPC_BASE", "127.0.0.1:\{addr.port}"),
+              ("RPC_PROTOCOLS", "http,websocket,effectWebsocket"),
             ])
             guard interop_next_json(lines) is Some(first) else {
               fail("node produced no output")
@@ -332,7 +345,7 @@ async test "interop: Effect RpcClient (node) -> our RpcServer, HTTP and WebSocke
               }
             }
             let expected : Array[String] = []
-            for protocol in ["http", "websocket"] {
+            for protocol in ["http", "websocket", "effectWebsocket"] {
               for name in interop_serialization_names {
                 expected.push(
                   interop_expected("\{protocol}/\{name}").stringify(),

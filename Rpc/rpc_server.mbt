@@ -74,8 +74,7 @@ pub fn[Req, Res, Err] RpcHandlers::handle(
   let erased = (raw_payload : Json) => {
     let decoded = match payload_s.decode_result(raw_payload) {
       Ok(v) => v
-      Err(issue) =>
-        return Err("RPC '\{rpc_tag}' payload decode failed: \{issue.format()}")
+      Err(issue) => return Err(wire_issue_message(issue, []))
     }
     Ok(async fn(
       ctx : RpcServerContext,
@@ -88,28 +87,19 @@ pub fn[Req, Res, Err] RpcHandlers::handle(
           match success_s.encode_result(res) {
             Ok(j) => Success(j)
             Err(issue) =>
-              Defect({
-                message: "RPC '\{rpc_tag}' success encode failed: \{issue.format()}",
-                location: "RpcHandlers::handle",
-              })
+              Defect(wire_encode_defect(rpc_tag, issue, wire_success_path))
           }
         Failure(err) =>
           match error_s.encode_result(err) {
             Ok(j) => Failure(j)
             Err(issue) =>
-              Defect({
-                message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-                location: "RpcHandlers::handle",
-              })
+              Defect(wire_encode_defect(rpc_tag, issue, wire_failure_path))
           }
         FailureWithCleanup(err, cleanup) =>
           match error_s.encode_result(err) {
             Ok(j) => FailureWithCleanup(j, cleanup)
             Err(issue) =>
-              Defect({
-                message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-                location: "RpcHandlers::handle",
-              })
+              Defect(wire_encode_defect(rpc_tag, issue, wire_failure_path))
           }
         Defect(d) => Defect(d)
         Interrupted(r) => Interrupted(r)
@@ -146,8 +136,7 @@ pub fn[Req, Res, Err] RpcHandlers::handle_wrapped(
   let erased = (raw_payload : Json) => {
     let decoded = match payload_s.decode_result(raw_payload) {
       Ok(v) => v
-      Err(issue) =>
-        return Err("RPC '\{rpc_tag}' payload decode failed: \{issue.format()}")
+      Err(issue) => return Err(wire_issue_message(issue, []))
     }
     Ok(async fn(
       ctx : RpcServerContext,
@@ -173,28 +162,19 @@ pub fn[Req, Res, Err] RpcHandlers::handle_wrapped(
           match success_s.encode_result(res) {
             Ok(j) => Success(j)
             Err(issue) =>
-              Defect({
-                message: "RPC '\{rpc_tag}' success encode failed: \{issue.format()}",
-                location: "RpcHandlers::handle_wrapped",
-              })
+              Defect(wire_encode_defect(rpc_tag, issue, wire_success_path))
           }
         Failure(err) =>
           match error_s.encode_result(err) {
             Ok(j) => Failure(j)
             Err(issue) =>
-              Defect({
-                message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-                location: "RpcHandlers::handle_wrapped",
-              })
+              Defect(wire_encode_defect(rpc_tag, issue, wire_failure_path))
           }
         FailureWithCleanup(err, cleanup) =>
           match error_s.encode_result(err) {
             Ok(j) => FailureWithCleanup(j, cleanup)
             Err(issue) =>
-              Defect({
-                message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-                location: "RpcHandlers::handle_wrapped",
-              })
+              Defect(wire_encode_defect(rpc_tag, issue, wire_failure_path))
           }
         Defect(d) => Defect(d)
         Interrupted(r) => Interrupted(r)
@@ -225,10 +205,7 @@ pub fn[Req, Res, Err] RpcHandlers::handle_stream(
   let erased = (raw_payload : Json) => {
     let decoded = match payload_s.decode_result(raw_payload) {
       Ok(v) => v
-      Err(issue) =>
-        return Err(
-          "RPC '\{rpc_tag}' stream payload decode failed: \{issue.format()}",
-        )
+      Err(issue) => return Err(wire_issue_message(issue, []))
     }
     Ok(async fn(ctx : RpcServerContext) -> @Stream.Stream[Json, Json] {
       let raw_stream = handler(decoded, ctx)
@@ -238,15 +215,14 @@ pub fn[Req, Res, Err] RpcHandlers::handle_stream(
           match pull.next() {
             Emit(items) => {
               let encoded : Array[Json] = []
-              for item in items {
+              for i, item in items {
                 match success_s.encode_result(item) {
                   Ok(j) => encoded.push(j)
                   Err(issue) =>
                     return Halt(
-                      @Concurrent.Cause::die({
-                        message: "RPC '\{rpc_tag}' stream item encode failed: \{issue.format()}",
-                        location: "RpcHandlers::handle_stream",
-                      }),
+                      @Concurrent.Cause::die(
+                        wire_encode_defect(rpc_tag, issue, [Index(i)]),
+                      ),
                     )
                 }
               }
@@ -262,10 +238,11 @@ pub fn[Req, Res, Err] RpcHandlers::handle_stream(
                       Ok(j) => reasons.push(Fail(j))
                       Err(issue) =>
                         reasons.push(
-                          Die({
-                            message: "RPC '\{rpc_tag}' stream error encode failed: \{issue.format()}",
-                            location: "RpcHandlers::handle_stream",
-                          }),
+                          Die(
+                            wire_encode_defect(
+                              rpc_tag, issue, wire_failure_path,
+                            ),
+                          ),
                         )
                     }
                   Die(d) => reasons.push(Die(d))
@@ -327,9 +304,7 @@ pub fn[Req, Res, Err] RpcHandlers::handle_client_stream(
                   Err(issue) =>
                     return Halt(
                       @Concurrent.Cause::fail(
-                        RpcClientError::decode(
-                          "RPC '\{rpc_tag}' client stream chunk decode failed: \{issue.format()}",
-                        ),
+                        RpcClientError::decode(wire_issue_message(issue, [])),
                       ),
                     )
                 }
@@ -351,28 +326,19 @@ pub fn[Req, Res, Err] RpcHandlers::handle_client_stream(
         match success_s.encode_result(res) {
           Ok(j) => Success(j)
           Err(issue) =>
-            Defect({
-              message: "RPC '\{rpc_tag}' success encode failed: \{issue.format()}",
-              location: "RpcHandlers::handle_client_stream",
-            })
+            Defect(wire_encode_defect(rpc_tag, issue, wire_success_path))
         }
       Failure(err) =>
         match error_s.encode_result(err) {
           Ok(j) => Failure(j)
           Err(issue) =>
-            Defect({
-              message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-              location: "RpcHandlers::handle_client_stream",
-            })
+            Defect(wire_encode_defect(rpc_tag, issue, wire_failure_path))
         }
       FailureWithCleanup(err, cleanup) =>
         match error_s.encode_result(err) {
           Ok(j) => FailureWithCleanup(j, cleanup)
           Err(issue) =>
-            Defect({
-              message: "RPC '\{rpc_tag}' error encode failed: \{issue.format()}",
-              location: "RpcHandlers::handle_client_stream",
-            })
+            Defect(wire_encode_defect(rpc_tag, issue, wire_failure_path))
         }
       Defect(d) => Defect(d)
       Interrupted(r) => Interrupted(r)
@@ -1190,14 +1156,19 @@ pub async fn RpcServer::write(
               })
             }
             if !env.is_notification && !env.discard {
-              let exit_enc = exit_encoded_from_outcome_with_defect(
-                out, defect_schema,
-              )
+              let msg : FromServer = match
+                self.fatal_defect(out.to_cause(), defect_schema) {
+                Some(defect) => Defect(defect)
+                None =>
+                  Exit(
+                    request_id=env.id,
+                    exit=exit_encoded_from_outcome_with_defect(
+                      out, defect_schema,
+                    ),
+                  )
+              }
               @async.protect_from_cancel(() => {
-                (self.on_from_server)(
-                  client_id,
-                  Exit(request_id=env.id, exit=exit_enc),
-                )
+                (self.on_from_server)(client_id, msg)
               }) catch {
                 _ => ()
               }
@@ -1309,11 +1280,16 @@ pub async fn RpcServer::write(
                       ExitEncoded::Failure([Interrupt(None)])
                   }
               }
+              let fatal = match halt_cause.val {
+                Some(cause) => self.fatal_defect(cause, defect_schema)
+                None => self.fatal_defect(out.to_cause(), defect_schema)
+              }
+              let msg : FromServer = match fatal {
+                Some(defect) => Defect(defect)
+                None => Exit(request_id=env.id, exit=exit_enc)
+              }
               @async.protect_from_cancel(() => {
-                (self.on_from_server)(
-                  client_id,
-                  Exit(request_id=env.id, exit=exit_enc),
-                )
+                (self.on_from_server)(client_id, msg)
               }) catch {
                 _ => ()
               }
@@ -1410,14 +1386,19 @@ pub async fn RpcServer::write(
               })
             }
             if !env.is_notification && !env.discard {
-              let exit_enc = exit_encoded_from_outcome_with_defect(
-                out, defect_schema,
-              )
+              let msg : FromServer = match
+                self.fatal_defect(out.to_cause(), defect_schema) {
+                Some(defect) => Defect(defect)
+                None =>
+                  Exit(
+                    request_id=env.id,
+                    exit=exit_encoded_from_outcome_with_defect(
+                      out, defect_schema,
+                    ),
+                  )
+              }
               @async.protect_from_cancel(() => {
-                (self.on_from_server)(
-                  client_id,
-                  Exit(request_id=env.id, exit=exit_enc),
-                )
+                (self.on_from_server)(client_id, msg)
               }) catch {
                 _ => ()
               }

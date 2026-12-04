@@ -482,36 +482,3 @@ async test "PersistedQueue transactional take, dead-letter, crash requeue, cance
     None => fail("queue not captured")
   }
 }
-
-///|
-async test "PersistedCache TestClock TTL expiration, size, and contains without invoking lookup" {
-  let tc = @Concurrent.TestClock::new(start_ms=5_000L)
-  let kv = @Persistence.KeyValueStore::memory()
-  let mut calls = 0
-  let cache : @Persistence.PersistedCache[String, String, String] = @Persistence.PersistedCache::make(
-    store=kv,
-    capacity=4,
-    key_to_string=k => k,
-    encode=v => v,
-    decode=s => Ok(s),
-    lookup=k => {
-      calls = calls + 1
-      @Concurrent.Outcome::Success("val:\{k}:\{calls}")
-    },
-    ttl=@Concurrent.Duration::millis(500L),
-    clock=Some(tc.as_clock()),
-  )
-  assert_eq(cache.size(), 0)
-  assert_false(cache.contains("a"))
-  assert_eq(cache.get("a"), @Concurrent.Outcome::Success("val:a:1"))
-  assert_eq(cache.size(), 1)
-  assert_true(cache.contains("a"))
-  assert_eq(calls, 1)
-
-  // Advance past TTL -> contains returns false without calling lookup
-  ignore(tc.adjust(600L))
-  assert_false(cache.contains("a"))
-  assert_eq(calls, 1)
-  assert_eq(cache.get("a"), @Concurrent.Outcome::Success("val:a:2"))
-  assert_eq(calls, 2)
-}

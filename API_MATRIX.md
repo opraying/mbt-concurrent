@@ -127,7 +127,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `persistence/CircuitBreaker` | `Resilience.CircuitBreaker` `Resilience.PersistedCircuitBreaker` | 10 | 8 | 0 | 0 | 2 | 0 | 19 | 100% |
 | `persistence/KeyValueStore` | `Persistence.KeyValueStore` `Persistence.TypedKeyValueStore` `Platform.*` | 8 | 7 | 0 | 0 | 1 | 0 | 41 | 100% |
 | `persistence/Persistable` | `Persistence.Persistable` | 4 | 3 | 0 | 0 | 1 | 0 | 3 | 100% |
-| `persistence/PersistedCache` | `Persistence.PersistedCache` | 1 | 1 | 0 | 0 | 0 | 0 | 10 | 100% |
+| `persistence/PersistedCache` | `Persistence.PersistedCache` | 1 | 1 | 0 | 0 | 0 | 0 | 9 | 100% |
 | `persistence/PersistedQueue` | `Persistence.PersistedQueue` `Sql.PersistedQueueSql` | 14 | 12 | 0 | 0 | 2 | 0 | 24 | 100% |
 | `persistence/Persistence` | `Persistence.ResultPersistence` `Persistence.ResultPersistenceStore` | 12 | 6 | 0 | 0 | 6 | 0 | 11 | 100% |
 | `persistence/RateLimiter` | `Resilience.RateLimiter` `Resilience.KeyedRateLimiter` `Resilience.PersistedRateLimiter` `Resilience.RateLimiterMemoryStore` | 9 | 6 | 0 | 0 | 3 | 0 | 32 | 100% |
@@ -608,7 +608,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `make` | `fn[K : Eq + Hash, V, E] Cache::new(capacity~ : Int32, lookup~ : async (K) -> @Concurrent.Outcome[V, E], ttl_ms? : Int64, clock? : @Concurrent.Clock?) -> Self[K, V, E]` |
 | `get` | `async fn[K : Eq + Hash, V, E] Cache::get(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise` |
 | `getOption` | `async fn[K : Eq + Hash, V, E] Cache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E] noraise` |
-| `getSuccess` | `async fn[K : Eq + Hash, V, E] Cache::get_success(Self[K, V, E], K) -> V? noraise` |
+| `getSuccess` | `fn[K : Eq + Hash, V, E] Cache::get_success(Self[K, V, E], K) -> V?` |
 | `set` | `fn[K : Eq + Hash, V, E] Cache::set(Self[K, V, E], K, V) -> Unit` |
 | `has` | `fn[K : Eq + Hash, V, E] Cache::contains(Self[K, V, E], K) -> Bool` |
 | `invalidate` | `fn[K : Eq + Hash, V, E] Cache::invalidate(Self[K, V, E], K) -> Bool` |
@@ -3192,7 +3192,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `makeWith` | `fn[K : Eq + Hash, V, E] ScopedCache::make_with(capacity~ : Int32, lookup~ : async (K, @Async.AsyncScope) -> @Concurrent.Outcome[V, E], time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, clock? : @Concurrent.Clock?, cleanup_timeout_ms? : Int32) -> Self[K, V, E]` |
 | `make` | `fn[K : Eq + Hash, V, E] ScopedCache::make(capacity~ : Int32, lookup~ : async (K, @Async.AsyncScope) -> @Concurrent.Outcome[V, E], ttl? : @Concurrent.Duration, clock? : @Concurrent.Clock?, cleanup_timeout_ms? : Int32) -> Self[K, V, E]` |
 | `get` | `async fn[K : Eq + Hash, V, E] ScopedCache::get(Self[K, V, E], K, scope? : @Async.AsyncScope) -> @Concurrent.Outcome[V, E] noraise` |
-| `getOption` | `fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E]` |
+| `getOption` | `async fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E] noraise` |
 | `getSuccess` | `fn[K : Eq + Hash, V, E] ScopedCache::get_success(Self[K, V, E], K) -> V?` |
 | `set` | `async fn[K : Eq + Hash, V, E] ScopedCache::set(Self[K, V, E], K, V) -> Unit noraise` |
 | `has` | `fn[K : Eq + Hash, V, E] ScopedCache::contains(Self[K, V, E], K) -> Bool` |
@@ -4056,7 +4056,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `failCause` | `fn[A] TxQueue::fail_cause(Self[A], TxJournal, @Concurrent.Cause[String]) -> Bool` |
 | `end` | `fn[A] TxQueue::end(Self[A], TxJournal) -> Bool` |
 | `clear` | `fn[A] TxQueue::clear(Self[A], TxJournal) -> Array[A]` |
-| `shutdown` | `fn[A] TxQueue::shutdown(Self[A], TxJournal) -> Unit` |
+| `shutdown` | `fn[A] TxQueue::shutdown(Self[A], TxJournal) -> Bool` |
 | `isOpen` | `fn[A] TxQueue::is_open(Self[A], TxJournal) -> Bool` |
 | `isClosing` | `fn[A] TxQueue::is_closing(Self[A], TxJournal) -> Bool` |
 | `isDone` | `fn[A] TxQueue::is_done(Self[A], TxJournal) -> Bool` |
@@ -4076,12 +4076,12 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | Effect | MoonBit signature |
 | --- | --- |
 | `make` | `fn TxReentrantLock::new() -> Self` |
-| `acquireRead` | `fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Bool` |
-| `acquireWrite` | `fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bool` |
-| `releaseRead` | `fn TxReentrantLock::release_read(Self, TxJournal, owner_id? : UInt64) -> Unit` |
-| `releaseWrite` | `fn TxReentrantLock::release_write(Self, TxJournal, owner_id? : UInt64) -> Unit` |
-| `readLock` | `fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Bool` |
-| `writeLock` | `fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bool` |
+| `acquireRead` | `fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Int32` |
+| `acquireWrite` | `fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Int32` |
+| `releaseRead` | `fn TxReentrantLock::release_read(Self, TxJournal, owner_id? : UInt64) -> Int32` |
+| `releaseWrite` | `fn TxReentrantLock::release_write(Self, TxJournal, owner_id? : UInt64) -> Int32` |
+| `readLock` | `fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Int32` |
+| `writeLock` | `fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Int32` |
 | `withReadLock` | `fn[A] TxReentrantLock::with_read_lock(Self, TxJournal, () -> A raise?, owner_id? : UInt64) -> A? raise?` |
 | `withWriteLock` | `fn[A] TxReentrantLock::with_write_lock(Self, TxJournal, () -> A raise?, owner_id? : UInt64) -> A? raise?` |
 | `withLock` | `fn[A] TxReentrantLock::with_write_lock(Self, TxJournal, () -> A raise?, owner_id? : UInt64) -> A? raise?` |
@@ -4149,10 +4149,10 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `get` | `fn[A] TxSubscriptionRef::get(Self[A], TxJournal) -> A` |
 | `modify` | `fn[A, B] TxSubscriptionRef::modify(Self[A], TxJournal, (A) -> (B, A)) -> B` |
 | `set` | `fn[A] TxSubscriptionRef::set(Self[A], TxJournal, A) -> Unit` |
-| `update` | `fn[A] TxSubscriptionRef::update(Self[A], TxJournal, (A) -> A) -> A` |
+| `update` | `fn[A] TxSubscriptionRef::update(Self[A], TxJournal, (A) -> A) -> Unit` |
 | `getAndSet` | `fn[A] TxSubscriptionRef::get_and_set(Self[A], TxJournal, A) -> A` |
 | `getAndUpdate` | `fn[A] TxSubscriptionRef::get_and_update(Self[A], TxJournal, (A) -> A) -> A` |
-| `updateAndGet` | `fn[A] TxSubscriptionRef::update(Self[A], TxJournal, (A) -> A) -> A` |
+| `updateAndGet` | `fn[A] TxSubscriptionRef::update_and_get(Self[A], TxJournal, (A) -> A) -> A` |
 | `changes` | `fn[A] TxSubscriptionRef::subscribe(Self[A], TxJournal) -> TxSubscription[A]` |
 | `changesStream` | `fn[A, E] Stream::changes_stream(@Stm.TxSubscriptionRef[A], poll_interval? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> Self[A, E]` |
 
@@ -4286,13 +4286,13 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `persistence/PersistedCache` -> Persistence.PersistedCache  (100%)
 
-**Ours only (10):** `@Persistence.PersistedCache::contains`, `@Persistence.PersistedCache::from_persistence`, `@Persistence.PersistedCache::get`, `@Persistence.PersistedCache::invalidate`, `@Persistence.PersistedCache::invalidate_all`, `@Persistence.PersistedCache::refresh`, `@Persistence.PersistedCache::set`, `@Persistence.PersistedCache::set_exit`, `@Persistence.PersistedCache::size`, `@Persistence.PersistedCache::stats`
+**Ours only (9):** `@Persistence.PersistedCache::contains`, `@Persistence.PersistedCache::get`, `@Persistence.PersistedCache::in_memory`, `@Persistence.PersistedCache::invalidate`, `@Persistence.PersistedCache::invalidate_all`, `@Persistence.PersistedCache::refresh`, `@Persistence.PersistedCache::set`, `@Persistence.PersistedCache::set_exit`, `@Persistence.PersistedCache::size`
 
 <details><summary>Matched (1) with MoonBit signatures</summary>
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `make` | `fn[K : Eq + Hash, V, E] PersistedCache::make(store~ : KeyValueStore, capacity~ : Int32, key_to_string~ : (K) -> String, encode~ : (V) -> String, decode~ : (String) -> Result[V, String], lookup~ : async (K) -> @Concurrent.Outcome[V, E], ttl~ : @Concurrent.Duration, stale_while_revalidate? : @Concurrent.Duration, clock? : @Concurrent.Clock?, prefix? : String, encode_error? : (E) -> String, decode_error? : (String) -> Result[E, String], time_to_live? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, cache_failures? : Bool) -> Self[K, V, E]` |
+| `make` | `fn[K : Eq + Hash, V, E] PersistedCache::make(persistence~ : ResultPersistence, store_id~ : String, persistable~ : Persistable[K, V, E], lookup~ : async (K) -> @Concurrent.Outcome[V, E], time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, in_memory_capacity? : Int32, in_memory_ttl? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration) -> Self[K, V, E]` |
 
 </details>
 

@@ -865,10 +865,9 @@ pub struct TxSubscription[A] {
 }
 
 ///|
-/// Create a new `TxPubSub[A]`. When `capacity` is omitted (`None`), subscribers
-/// receive unbounded queues; when `Some(cap)` is supplied, subscribers receive
-/// bounded queues of size `cap >= 1` and `publish` retries atomically if any
-/// subscriber queue is full.
+/// Create a new `TxPubSub[A]`: unbounded without `capacity`, otherwise the same as
+/// `TxPubSub::bounded(capacity)` (subscribers get bounded queues and `publish`
+/// retries atomically while any subscriber queue is full).
 #alias(make)
 pub fn[A] TxPubSub::new(capacity? : Int32) -> TxPubSub[A] {
   match capacity {
@@ -879,28 +878,22 @@ pub fn[A] TxPubSub::new(capacity? : Int32) -> TxPubSub[A] {
         subscribers: TxRef::new(Map([])),
         shutdown_ref: TxRef::new(false),
       }
-    Some(cap) => {
-      let normalized = if cap <= 0 { 1 } else { cap }
-      {
-        capacity: Some(normalized),
-        strategy: Bounded,
-        subscribers: TxRef::new(Map([])),
-        shutdown_ref: TxRef::new(false),
-      }
-    }
+    Some(cap) => TxPubSub::bounded(cap)
   }
 }
 
 ///|
-/// Transactionally shut down `self`, shutting down all active subscriber queues
-/// and preventing further publishes or subscriptions.
+/// Shut `self` down transactionally (Effect `TxPubSub.shutdown`): every current
+/// subscriber queue is shut down (their takes then return `None`) and later
+/// publishes return `false`. Subscribers stay registered, and a subscriber added
+/// afterwards gets an open queue that receives nothing, as in Effect. A no-op when
+/// already shut down.
 pub fn[A] TxPubSub::shutdown(self : TxPubSub[A], tx : TxJournal) -> Unit {
-  tx.set(self.shutdown_ref, true)
-  let subs = tx.get(self.subscribers)
-  subs.each((_id, q) => q.shutdown(tx))
-  if !subs.is_empty() {
-    tx.set(self.subscribers, Map([]))
+  if tx.get(self.shutdown_ref) {
+    return
   }
+  tx.set(self.shutdown_ref, true)
+  tx.get(self.subscribers).each((_id, q) => ignore(q.shutdown(tx)))
 }
 
 ///|
@@ -910,8 +903,10 @@ pub fn[A] TxPubSub::is_shutdown(self : TxPubSub[A], tx : TxJournal) -> Bool {
 }
 
 ///|
-/// Register a new subscriber transactionally; if the enclosing transaction aborts
-/// or retries, the subscription is cleanly rolled back.
+/// Register a new subscriber transactionally (Effect `TxPubSub.acquireSubscriber`)
+/// with a queue of the hub's strategy and capacity; if the enclosing transaction
+/// aborts or retries, the subscription is rolled back. Release it with
+/// `TxSubscription::unsubscribe` (Effect `releaseSubscriber`).
 #alias(acquire_subscriber)
 pub fn[A] TxPubSub::subscribe(
   self : TxPubSub[A],
@@ -919,16 +914,12 @@ pub fn[A] TxPubSub::subscribe(
 ) -> TxSubscription[A] {
   let sub_id = next_tx_sub_id.val
   next_tx_sub_id.val = sub_id + 1UL
-  if tx.get(self.shutdown_ref) {
-    let q : TxQueue[A] = TxQueue::unbounded()
-    q.shutdown(tx)
-    return { id: sub_id, pubsub: self, queue: q, }
-  }
+  let cap = self.capacity.unwrap_or(2147483647)
   let q : TxQueue[A] = match self.strategy {
     Unbounded => TxQueue::unbounded()
-    Bounded => TxQueue::new(self.capacity.unwrap_or(1))
-    Dropping => TxQueue::dropping(self.capacity.unwrap_or(1))
-    Sliding => TxQueue::sliding(self.capacity.unwrap_or(1))
+    Bounded => TxQueue::new(cap)
+    Dropping => TxQueue::dropping(cap)
+    Sliding => TxQueue::sliding(cap)
   }
   let next = tx.get(self.subscribers).copy()
   next[sub_id] = q
@@ -998,9 +989,10 @@ pub fn[A] TxPubSub::subscriber_count(
 }
 
 ///|
-/// Receive the next published item from `self`; triggers `tx.retry_tx()` and
-/// returns `None` while empty and subscribed, or returns `None` without retrying
-/// after `unsubscribe`.
+/// Receive the next published item from `self` (Effect `TxQueue.take` on the
+/// subscriber queue); triggers `tx.retry_tx()` and returns `None` while empty, or
+/// returns `None` without retrying once the queue is shut down (`unsubscribe` or
+/// `TxPubSub::shutdown`).
 pub fn[A] TxSubscription::recv(self : TxSubscription[A], tx : TxJournal) -> A? {
   self.queue.take(tx)
 }
@@ -1020,8 +1012,17 @@ pub fn[A] TxSubscription::try_recv(
 }
 
 ///|
-/// Unsubscribe `self` from its `TxPubSub[A]` and shut down its queue so buffered
-/// items are released and future `recv` calls do not retry.
+/// The subscriber's own queue, for the rest of the `TxQueue` API (`len`,
+/// `take_all`, `take_exit`, ...); Effect's `acquireSubscriber` returns this queue.
+pub fn[A] TxSubscription::queue(self : TxSubscription[A]) -> TxQueue[A] {
+  self.queue
+}
+
+///|
+/// Unsubscribe `self` from its `TxPubSub[A]` (Effect `releaseSubscriber`) and shut
+/// down its queue so buffered items are released and future `recv` calls do not
+/// retry.
+#alias(release)
 pub fn[A] TxSubscription::unsubscribe(
   self : TxSubscription[A],
   tx : TxJournal,
@@ -1032,7 +1033,7 @@ pub fn[A] TxSubscription::unsubscribe(
     ignore(next.remove(self.id))
     tx.set(self.pubsub.subscribers, next)
   }
-  self.queue.shutdown(tx)
+  ignore(self.queue.shutdown(tx))
 }
 
 // =============================================================================
@@ -1040,6 +1041,9 @@ pub fn[A] TxSubscription::unsubscribe(
 // =============================================================================
 
 ///|
+/// Holders of a `TxReentrantLock` (Effect's `LockState`): read counts per owner and the
+/// writer with its count. Anonymous holders (no `owner_id`) are counted apart and
+/// are never reentrant.
 priv struct LockState {
   anon_readers : Int32
   readers : Map[UInt64, Int32]
@@ -1065,148 +1069,135 @@ fn LockState::is_write_locked(self : LockState) -> Bool {
 }
 
 ///|
-fn LockState::has_other_readers(self : LockState, owner : UInt64) -> Bool {
+/// Whether a writer other than `owner` (`None`: anonymous) holds the lock.
+fn LockState::other_writer(self : LockState, owner : UInt64?) -> Bool {
+  if self.anon_writer > 0 {
+    return true
+  }
+  match (self.writer, owner) {
+    (Some((wid, _)), Some(id)) => wid != id
+    (Some(_), None) => true
+    (None, _) => false
+  }
+}
+
+///|
+/// Whether a reader other than `owner` (`None`: anonymous) holds the lock.
+fn LockState::other_readers(self : LockState, owner : UInt64?) -> Bool {
   if self.anon_readers > 0 {
     return true
   }
   let mut other = false
-  self.readers.each((id, count) => if id != owner && count > 0 { other = true })
+  self.readers.each((id, count) => {
+    if count > 0 && owner != Some(id) {
+      other = true
+    }
+  })
   other
 }
 
 ///|
-/// Transactional reader/writer lock supporting multiple concurrent readers,
-/// exclusive writers, optional owner-scoped reentrancy (`owner_id`), and
-/// leak-free writer-starvation avoidance via a dedicated writer-waiter gate.
+/// Transactional reentrant read/write lock (Effect `TxReentrantLock`): any number of
+/// readers, or one writer. Effect keys holders by fiber; here the holder is the
+/// `owner_id` argument. The same owner may re-enter read and write locks, take a
+/// read lock while it writes, and upgrade to a write lock when it is the only
+/// reader. A waiting writer does not hold back new readers (as in Effect). Calls
+/// without `owner_id` are anonymous: they share no identity, so they never re-enter.
 pub struct TxReentrantLock {
   priv state : TxRef[LockState]
-  priv write_gate : TxRef[UInt64]
-  priv read_gate : TxRef[UInt64]
 }
 
 ///|
 /// Create a new unlocked `TxReentrantLock`.
 #alias(make)
 pub fn TxReentrantLock::new() -> TxReentrantLock {
-  let write_gate = TxRef::new(0UL)
-  let read_gate = TxRef::new(0UL)
-  write_gate.set_on_waiters_empty(() => read_gate.bump_and_notify())
-  { state: TxRef::new(LockState::empty()), write_gate, read_gate, }
+  { state: TxRef::new(LockState::empty()), }
 }
 
 ///|
-fn TxReentrantLock::try_acquire_read_inner(
+/// Grant a read lock, returning the owner's new read count, or `0` if another owner
+/// holds the write lock.
+fn TxReentrantLock::grant_read(
   self : TxReentrantLock,
   tx : TxJournal,
   owner_id : UInt64?,
-) -> Bool {
+) -> Int32 {
   let cur = tx.get(self.state)
-  let waiting_writer = self.write_gate.waiter_count() > 0
+  if cur.other_writer(owner_id) {
+    return 0
+  }
   match owner_id {
     None => {
-      if cur.is_write_locked() || waiting_writer {
-        return false
-      }
       tx.set(self.state, { ..cur, anon_readers: cur.anon_readers + 1, })
-      true
+      cur.anon_readers + 1
     }
     Some(id) => {
-      let holds_write = match cur.writer {
-        Some((wid, _)) => wid == id
-        None => false
-      }
-      let other_writer = cur.anon_writer > 0 ||
-        (cur.writer is Some(_) && !holds_write)
-      if other_writer {
-        return false
-      }
-      let cur_count = cur.readers.get(id).unwrap_or(0)
-      let already_holds = holds_write || cur_count > 0
-      if waiting_writer && !already_holds {
-        return false
-      }
-      let next_readers = cur.readers.copy()
-      next_readers[id] = cur_count + 1
-      tx.set(self.state, { ..cur, readers: next_readers, })
-      true
+      let count = cur.readers.get(id).unwrap_or(0) + 1
+      let readers = cur.readers.copy()
+      readers[id] = count
+      tx.set(self.state, { ..cur, readers, })
+      count
     }
   }
 }
 
 ///|
-fn TxReentrantLock::try_acquire_write_inner(
+/// Grant the write lock, returning the owner's new write count, or `0` if another
+/// owner holds a read or write lock.
+fn TxReentrantLock::grant_write(
   self : TxReentrantLock,
   tx : TxJournal,
   owner_id : UInt64?,
-) -> Bool {
+) -> Int32 {
   let cur = tx.get(self.state)
+  if cur.other_writer(owner_id) || cur.other_readers(owner_id) {
+    return 0
+  }
   match owner_id {
     None => {
-      if cur.is_write_locked() || cur.total_readers() > 0 {
-        return false
-      }
       tx.set(self.state, { ..cur, anon_writer: 1, })
-      true
+      1
     }
     Some(id) => {
-      if cur.anon_writer > 0 {
-        return false
+      let count = match cur.writer {
+        Some((_, n)) => n + 1
+        None => 1
       }
-      match cur.writer {
-        Some((wid, count)) => {
-          if wid != id {
-            return false
-          }
-          tx.set(self.state, { ..cur, writer: Some((id, count + 1)), })
-          true
-        }
-        None => {
-          if cur.has_other_readers(id) {
-            return false
-          }
-          tx.set(self.state, { ..cur, writer: Some((id, 1)), })
-          true
-        }
-      }
+      tx.set(self.state, { ..cur, writer: Some((id, count)), })
+      count
     }
   }
 }
 
 ///|
-/// Acquire a shared read lock transactionally. Triggers `tx.retry_tx()` and
-/// returns `false` if another owner holds the write lock or a writer is waiting
-/// (preventing writer starvation; existing lock holders may still re-enter).
+/// Acquire a read lock (Effect `acquireRead`) and return the owner's read count.
+/// Calls `tx.retry_tx()` and returns `0` while another owner holds the write lock.
 pub fn TxReentrantLock::acquire_read(
   self : TxReentrantLock,
   tx : TxJournal,
   owner_id? : UInt64,
-) -> Bool {
-  if self.try_acquire_read_inner(tx, owner_id) {
-    true
-  } else {
-    if self.write_gate.waiter_count() > 0 {
-      ignore(tx.get(self.read_gate))
-    }
+) -> Int32 {
+  let count = self.grant_read(tx, owner_id)
+  if count == 0 {
     tx.retry_tx()
-    false
   }
+  count
 }
 
 ///|
-/// Acquire the exclusive write lock transactionally. Triggers `tx.retry_tx()`
-/// and returns `false` if another owner holds any read or write lock.
+/// Acquire the write lock (Effect `acquireWrite`) and return the owner's write count.
+/// Calls `tx.retry_tx()` and returns `0` while another owner holds a read or write
+/// lock.
 pub fn TxReentrantLock::acquire_write(
   self : TxReentrantLock,
   tx : TxJournal,
   owner_id? : UInt64,
-) -> Bool {
-  if self.try_acquire_write_inner(tx, owner_id) {
-    true
-  } else {
-    ignore(tx.get(self.write_gate))
+) -> Int32 {
+  let count = self.grant_write(tx, owner_id)
+  if count == 0 {
     tx.retry_tx()
-    false
   }
+  count
 }
 
 ///|
@@ -1217,7 +1208,7 @@ pub fn TxReentrantLock::try_acquire_read(
   tx : TxJournal,
   owner_id? : UInt64,
 ) -> Bool {
-  self.try_acquire_read_inner(tx, owner_id)
+  self.grant_read(tx, owner_id) > 0
 }
 
 ///|
@@ -1228,85 +1219,69 @@ pub fn TxReentrantLock::try_acquire_write(
   tx : TxJournal,
   owner_id? : UInt64,
 ) -> Bool {
-  self.try_acquire_write_inner(tx, owner_id)
+  self.grant_write(tx, owner_id) > 0
 }
 
 ///|
-/// Release one shared read lock transactionally (safe no-op if not held).
+/// Release one read lock of the owner (Effect `releaseRead`) and return its
+/// remaining read count; `0` (and no change) when it holds none.
 pub fn TxReentrantLock::release_read(
   self : TxReentrantLock,
   tx : TxJournal,
   owner_id? : UInt64,
-) -> Unit {
+) -> Int32 {
   let cur = tx.get(self.state)
-  let next_state : LockState? = match owner_id {
-    None =>
+  match owner_id {
+    None => {
       if cur.anon_readers <= 0 {
-        None
-      } else {
-        Some({ ..cur, anon_readers: cur.anon_readers - 1, })
+        return 0
       }
-    Some(id) =>
-      match cur.readers.get(id) {
-        None => None
-        Some(count) => {
-          let next_readers = cur.readers.copy()
-          if count <= 1 {
-            ignore(next_readers.remove(id))
-          } else {
-            next_readers[id] = count - 1
-          }
-          Some({ ..cur, readers: next_readers, })
-        }
-      }
-  }
-  match next_state {
-    Some(ns) => {
-      tx.set(self.state, ns)
-      if ns.total_readers() == 0 && !ns.is_write_locked() {
-        ignore(tx.update(self.write_gate, v => v + 1UL))
-      }
+      tx.set(self.state, { ..cur, anon_readers: cur.anon_readers - 1, })
+      cur.anon_readers - 1
     }
-    None => ()
+    Some(id) => {
+      let count = cur.readers.get(id).unwrap_or(0)
+      if count <= 0 {
+        return 0
+      }
+      let readers = cur.readers.copy()
+      if count == 1 {
+        readers.remove(id)
+      } else {
+        readers[id] = count - 1
+      }
+      tx.set(self.state, { ..cur, readers, })
+      count - 1
+    }
   }
 }
 
 ///|
-/// Release one exclusive write lock transactionally (safe no-op if not held).
+/// Release one write lock of the owner (Effect `releaseWrite`) and return its
+/// remaining write count; `0` (and no change) when it is not the writer.
 pub fn TxReentrantLock::release_write(
   self : TxReentrantLock,
   tx : TxJournal,
   owner_id? : UInt64,
-) -> Unit {
+) -> Int32 {
   let cur = tx.get(self.state)
-  let next_state : LockState? = match owner_id {
-    None =>
+  match owner_id {
+    None => {
       if cur.anon_writer <= 0 {
-        None
-      } else {
-        Some({ ..cur, anon_writer: cur.anon_writer - 1, })
+        return 0
       }
+      tx.set(self.state, { ..cur, anon_writer: 0, })
+      0
+    }
     Some(id) =>
       match cur.writer {
-        Some((wid, count)) =>
-          if wid != id {
-            None
-          } else if count <= 1 {
-            Some({ ..cur, writer: None, })
-          } else {
-            Some({ ..cur, writer: Some((id, count - 1)), })
-          }
-        None => None
+        Some((wid, count)) if wid == id => {
+          let writer = if count <= 1 { None } else { Some((id, count - 1)) }
+          tx.set(self.state, { ..cur, writer, })
+          count - 1
+        }
+        _ => 0
       }
-  }
-  match next_state {
-    Some(ns) => {
-      tx.set(self.state, ns)
-      if !ns.is_write_locked() && ns.total_readers() == 0 {
-        ignore(tx.update(self.write_gate, v => v + 1UL))
-      }
-    }
-    None => ()
   }
 }
 
@@ -1334,7 +1309,7 @@ pub fn TxReentrantLock::write_locks_for(
 }
 
 ///|
-/// Return the total number of active read locks currently held in `tx`.
+/// Return the total number of read locks held, over all owners (Effect `readLocks`).
 pub fn TxReentrantLock::read_locks(
   self : TxReentrantLock,
   tx : TxJournal,
@@ -1343,7 +1318,7 @@ pub fn TxReentrantLock::read_locks(
 }
 
 ///|
-/// Return `true` when an exclusive write lock is currently held in `tx`.
+/// Return `true` when a write lock is held (Effect `writeLocked`).
 pub fn TxReentrantLock::write_locked(
   self : TxReentrantLock,
   tx : TxJournal,
@@ -1352,33 +1327,32 @@ pub fn TxReentrantLock::write_locked(
 }
 
 ///|
-/// Return `true` when any read or write lock is currently held in `tx`.
+/// Return `true` when any read or write lock is held (Effect `locked`).
 pub fn TxReentrantLock::locked(self : TxReentrantLock, tx : TxJournal) -> Bool {
   let cur = tx.get(self.state)
   cur.is_write_locked() || cur.total_readers() > 0
 }
 
 ///|
-/// Acquire a shared read lock within `tx`, execute `body`, and guarantee release
-/// via `defer` even if `body` raises. Returns `None` (after calling `tx.retry_tx()`)
-/// if the read lock cannot be acquired.
+/// Acquire a read lock within `tx`, run `body` and release the lock even if `body`
+/// raises. Returns `None` (after `tx.retry_tx()`) if the lock is not available.
 pub fn[A] TxReentrantLock::with_read_lock(
   self : TxReentrantLock,
   tx : TxJournal,
   body : () -> A raise?,
   owner_id? : UInt64,
 ) -> A? raise? {
-  if !self.acquire_read(tx, owner_id?) {
+  if self.acquire_read(tx, owner_id?) == 0 {
     return None
   }
-  defer self.release_read(tx, owner_id?)
+  defer ignore(self.release_read(tx, owner_id?))
   Some(body())
 }
 
 ///|
-/// Acquire the exclusive write lock within `tx`, execute `body`, and guarantee
-/// release via `defer` even if `body` raises. Returns `None` (after calling
-/// `tx.retry_tx()`) if the write lock cannot be acquired.
+/// Acquire the write lock within `tx`, run `body` and release the lock even if
+/// `body` raises. Returns `None` (after `tx.retry_tx()`) if the lock is not
+/// available.
 #alias(with_lock)
 pub fn[A] TxReentrantLock::with_write_lock(
   self : TxReentrantLock,
@@ -1386,10 +1360,10 @@ pub fn[A] TxReentrantLock::with_write_lock(
   body : () -> A raise?,
   owner_id? : UInt64,
 ) -> A? raise? {
-  if !self.acquire_write(tx, owner_id?) {
+  if self.acquire_write(tx, owner_id?) == 0 {
     return None
   }
-  defer self.release_write(tx, owner_id?)
+  defer ignore(self.release_write(tx, owner_id?))
   Some(body())
 }
 
@@ -1435,10 +1409,19 @@ pub fn[A] TxSubscriptionRef::set(
 }
 
 ///|
-/// Atomically transform the stored value with `f`, publish the new value to all
-/// active subscribers, and return the new value.
-#alias(update_and_get)
+/// Atomically transform the stored value with `f` and publish the new value to all
+/// active subscribers (Effect `TxSubscriptionRef.update`).
 pub fn[A] TxSubscriptionRef::update(
+  self : TxSubscriptionRef[A],
+  tx : TxJournal,
+  f : (A) -> A,
+) -> Unit {
+  self.set(tx, f(tx.get(self.ref_)))
+}
+
+///|
+/// Like `update`, returning the new value (Effect `TxSubscriptionRef.updateAndGet`).
+pub fn[A] TxSubscriptionRef::update_and_get(
   self : TxSubscriptionRef[A],
   tx : TxJournal,
   f : (A) -> A,

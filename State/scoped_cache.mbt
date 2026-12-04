@@ -555,30 +555,46 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::set(
 }
 
 ///|
-/// Non-blocking look-up of `key` without triggering a lookup (Effect
-/// `ScopedCache.getOption`): respects TTL and updates LRU recency. A cached
-/// failure is returned as that failure; a miss, an expired entry or a lookup
-/// still in flight give `Success(None)`.
-pub fn[K : Eq + Hash, V, E] ScopedCache::get_option(
+/// Look up `key` without triggering a lookup (Effect `ScopedCache.getOption`):
+/// respects TTL and updates LRU recency. A lookup still in flight for `key` is
+/// awaited, as in Effect (this caller then counts as one of its waiters), and its
+/// result returned. A cached failure is returned as that failure; a miss or an
+/// expired entry gives `Success(None)`, and a closed cache `Interrupted`.
+pub async fn[K : Eq + Hash, V, E] ScopedCache::get_option(
   self : ScopedCache[K, V, E],
   key : K,
-) -> @Concurrent.Outcome[V?, E] {
+) -> @Concurrent.Outcome[V?, E] noraise {
   if self.closed {
-    return Success(None)
+    return Interrupted(Shutdown("scoped cache closed"))
   }
-  guard self.index_by_key.get(key) is Some(idx) && self.slots[idx] is Some(node) else {
-    return Success(None)
-  }
-  if self.is_expired(node.expires_at, self.now_ms()) {
-    if self.remove_slot(idx) is Some(handle) {
-      handle.release_requested = true
-      self.pending_close.push(handle)
+  match self.index_by_key.get(key) {
+    Some(idx) if self.slots[idx] is Some(node) => {
+      if !self.is_expired(node.expires_at, self.now_ms()) {
+        self.move_to_head(idx)
+        self.hits = self.hits + 1L
+        return node.exit.to_outcome().map(v => Some(v))
+      }
+      if self.remove_slot(idx) is Some(handle) {
+        handle.release_requested = true
+        self.pending_close.push(handle)
+      }
+      ignore(self.drain_pending_closes())
+      return Success(None)
     }
-    return Success(None)
+    _ => ()
   }
-  self.move_to_head(idx)
-  self.hits = self.hits + 1L
-  node.exit.to_outcome().map(v => Some(v))
+  match self.in_flight.get(key) {
+    Some(flight) => {
+      let exit = flight.join()
+      if flight.aborted && !exit.is_success() {
+        // Superseded by an invalidation or abandoned by its leader: no entry.
+        Success(None)
+      } else {
+        exit.to_outcome().map(v => Some(v))
+      }
+    }
+    None => Success(None)
+  }
 }
 
 ///|

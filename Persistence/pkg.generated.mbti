@@ -8,6 +8,7 @@ import {
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Schema",
+  "opraying/concurrent/State",
 }
 
 // Values
@@ -75,29 +76,16 @@ pub struct PersistedCache[K, V, E] {
   // private fields
 }
 pub async fn[K : Eq + Hash, V, E] PersistedCache::contains(Self[K, V, E], K) -> Bool noraise
-pub fn[K : Eq + Hash, V, E] PersistedCache::from_persistence(persistence~ : ResultPersistence, store_id~ : String, persistable~ : Persistable[K, V, E], lookup~ : async (K) -> @Concurrent.Outcome[V, E], time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, in_memory_capacity? : Int32, in_memory_ttl? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration) -> Self[K, V, E]
-pub async fn[K : Eq + Hash, V, E] PersistedCache::get(Self[K, V, E], K, refresh_group? : @async.TaskGroup) -> @Concurrent.Outcome[V, E] noraise
+pub async fn[K : Eq + Hash, V, E] PersistedCache::get(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise
+pub fn[K, V, E] PersistedCache::in_memory(Self[K, V, E]) -> @State.Cache[K, V, E]
 pub async fn[K : Eq + Hash, V, E] PersistedCache::invalidate(Self[K, V, E], K) -> Bool noraise
 pub async fn[K, V, E] PersistedCache::invalidate_all(Self[K, V, E]) -> Unit noraise
-#alias(new)
-pub fn[K : Eq + Hash, V, E] PersistedCache::make(store~ : KeyValueStore, capacity~ : Int32, key_to_string~ : (K) -> String, encode~ : (V) -> String, decode~ : (String) -> Result[V, String], lookup~ : async (K) -> @Concurrent.Outcome[V, E], ttl~ : @Concurrent.Duration, stale_while_revalidate? : @Concurrent.Duration, clock? : @Concurrent.Clock?, prefix? : String, encode_error? : (E) -> String, decode_error? : (String) -> Result[E, String], time_to_live? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, cache_failures? : Bool) -> Self[K, V, E]
+#alias(from_persistence)
+pub fn[K : Eq + Hash, V, E] PersistedCache::make(persistence~ : ResultPersistence, store_id~ : String, persistable~ : Persistable[K, V, E], lookup~ : async (K) -> @Concurrent.Outcome[V, E], time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, in_memory_capacity? : Int32, in_memory_ttl? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration) -> Self[K, V, E]
 pub async fn[K : Eq + Hash, V, E] PersistedCache::refresh(Self[K, V, E], K) -> @Concurrent.Outcome[V, E] noraise
 pub async fn[K : Eq + Hash, V, E] PersistedCache::set(Self[K, V, E], K, V) -> Unit noraise
 pub async fn[K : Eq + Hash, V, E] PersistedCache::set_exit(Self[K, V, E], K, @Concurrent.Exit[V, E]) -> Unit noraise
 pub fn[K, V, E] PersistedCache::size(Self[K, V, E]) -> Int32
-pub fn[K, V, E] PersistedCache::stats(Self[K, V, E]) -> PersistedCacheStats
-
-#derive(Eq, @debug.Debug)
-pub(all) struct PersistedCacheStats {
-  l1_hits : Int64
-  l2_hits : Int64
-  stale_hits : Int64
-  misses : Int64
-  background_refreshes : Int64
-  l2_writes : Int64
-}
-pub fn PersistedCacheStats::output(Self, &Logger) -> Unit
-pub impl Show for PersistedCacheStats
 
 pub struct PersistedQueue[A] {
   // private fields

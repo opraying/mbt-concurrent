@@ -451,12 +451,86 @@ export const suite = {
       serve("greet/success", "Greet", Greet.payloadSchema, { name: "ab", times: 2 }, [greetExit(Exit.succeed("abab"))])
       serve("greet/defaultTimes", "Greet", Greet.payloadSchema, { name: "héllo" }, [greetExit(Exit.succeed("héllo"))])
       serve("greet/fail", "Greet", Greet.payloadSchema, { name: "fail" }, [greetExit(Exit.fail({ _tag: "GreetError", reason: "no fail" }))])
-      serve("greet/die", "Greet", Greet.payloadSchema, { name: "die" }, [greetExit(Exit.die(new Error("boom")))])
+      // A handler defect is fatal: Effect's RpcServer answers with a connection-level
+      // Defect (see serveJson/greet/dieError), whose hole the serialization fills.
+      serve("greet/die", "Greet", Greet.payloadSchema, { name: "die" }, [{ _tag: "Defect", defect: { name: "Error", message: "boom" } }])
       serve("greet/discard", "Greet", Greet.payloadSchema, { name: "x" }, [enc(Schema.Exit(Schema.Void, Rpc.exitSchema(Greet).error, Rpc.exitSchema(Greet).defect), Exit.void)], { discard: true })
       serve("count/three", "Count", Count.payloadSchema, 3, [enc(Schema.NonEmptyArray(Schema.Number), [1, 2, 3]), countExit(Exit.void)])
       serve("count/fail", "Count", Count.payloadSchema, 0, [countExit(Exit.fail("empty"))])
       serve("tags", "Tags", Tags.payloadSchema, [{ k: "a", v: 1 }, { k: "b" }, { k: "a", v: 2.5 }], [enc(Rpc.exitSchema(Tags), Exit.succeed({ a: 3.5, b: 0 }))])
       serve("unknownTag", "Nope", Schema.Json, null, [enc(Schema.Exit(Schema.Never, Schema.Never, Schema.Defect()), Exit.die("Unknown request tag: Nope"))])
+    }
+
+    // ---- Payload decode and response encode failures: an in-memory RpcServer
+    // over the json serialization. Each case sends requests through Effect's
+    // RpcServer.make (a Protocol in memory) and records every message the
+    // server sends, as JSON. The procedures are mirrored in
+    // Rpc/oracle_rpc_test.mbt.
+    {
+      const Layer = await load("Layer")
+      const Queue = await load("Queue")
+      const Option = await load("Option")
+      const Stream = await load("Stream")
+      const RpcGroup = await load("rpc/RpcGroup")
+      const RpcServer = await load("rpc/RpcServer")
+      const Pos = Rpc.make("Pos", { payload: Schema.Number, success: Schema.Number.check(Schema.isGreaterThan(0)) })
+      const Nums = Rpc.make("Nums", { payload: Schema.Number, success: Schema.Number.check(Schema.isGreaterThan(0)), error: Schema.String.check(Schema.isMinLength(1)), stream: true })
+      const Bad = Rpc.make("Bad", { payload: Schema.Number, success: Schema.String, error: Schema.Number.check(Schema.isGreaterThan(0)) })
+      const Pair = Rpc.make("Pair", { payload: Schema.Tuple([Schema.String, Schema.Array(Schema.Number)]), success: Schema.Number })
+      const G = RpcGroup.make(Greet, Pos, Nums, Pair, Bad)
+      void Layer
+      const handlers = G.toLayer(Effect.succeed({
+        Greet: ({ name, times }) => name === "die" ? Effect.die(new Error("boom")) : name === "dieStr" ? Effect.die("plain") : name === "fail" ? Effect.fail({ _tag: "GreetError", reason: "no fail" }) : Effect.succeed(name.repeat(times ?? 1)),
+        Pos: (n) => Effect.succeed(n),
+        Nums: (n) => n === 0 ? Stream.fail("") : n === 100 ? Stream.fail("bad") : Stream.make(1, n, 3),
+        Bad: (n) => Effect.fail(n),
+        Pair: ([s, xs]) => Effect.succeed(s.length + xs.length)
+      }))
+      const serveJson = (requests) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+        const sent = []
+        let write
+        const disconnects = yield* Queue.unbounded()
+        const protocol = yield* RpcServer.Protocol.make((writeRequest) => {
+          write = writeRequest
+          return Effect.succeed({
+            disconnects,
+            send: (_cid, r) => Effect.sync(() => { sent.push(clean(r)) }),
+            end: () => Effect.void,
+            clientIds: Effect.succeed(new Set([0])),
+            initialMessage: Effect.succeed(Option.none()),
+            supportsAck: false,
+            supportsTransferables: false,
+            supportsSpanPropagation: true,
+            supportsNotifications: true,
+            codecFor: RS.json.codecFor
+          })
+        })
+        yield* Effect.forkScoped(RpcServer.make(G).pipe(Effect.provideService(RpcServer.Protocol, protocol), Effect.provide(handlers)))
+        for (let k = 0; k < 20; k++) yield* Effect.yieldNow
+        for (const r of requests) {
+          yield* write(0, r)
+          for (let k = 0; k < 50; k++) yield* Effect.yieldNow
+        }
+        return sent
+      })))
+      const jreq = (id, tag, payload) => ({ _tag: "Request", id: String(id), tag, payload, headers: [] })
+      const sj = async (id, requests) => out.push({ id: "serveJson/" + id, op: "serveJson", tags: [], in: { requests }, out: await serveJson(structuredClone(requests)) })
+      await sj("greet/ok", [jreq(1, "Greet", { name: "ab", times: 2 }), jreq(2, "Greet", { name: "x", times: 1, extra: true })])
+      await sj("greet/wrongType", [jreq(1, "Greet", { name: 5 })])
+      await sj("greet/missingKey", [jreq(1, "Greet", {})])
+      await sj("greet/notObject", [jreq(1, "Greet", "x"), jreq(2, "Greet", null), jreq(3, "Greet", [1])])
+      await sj("greet/optionalWrong", [jreq(1, "Greet", { name: "a", times: "2" }), jreq(2, "Greet", { name: "a", times: null })])
+      await sj("greet/twoIssues", [jreq(1, "Greet", { name: 1, times: "x" })])
+      await sj("greet/fail", [jreq(1, "Greet", { name: "fail" })])
+      await sj("greet/dieError", [jreq(1, "Greet", { name: "die" })])
+      await sj("greet/dieString", [jreq(1, "Greet", { name: "dieStr" })])
+      await sj("pos/payload", [jreq(1, "Pos", "x"), jreq(2, "Pos", true), jreq(3, "Pos", "NaN")])
+      await sj("pos/encode", [jreq(1, "Pos", 2), jreq(2, "Pos", -1)])
+      await sj("nums/encode", [jreq(1, "Nums", 2), jreq(2, "Nums", -2)])
+      await sj("nums/errorEncode", [jreq(1, "Nums", 0), jreq(2, "Nums", 100)])
+      await sj("bad/errorEncode", [jreq(1, "Bad", 1), jreq(2, "Bad", -1)])
+      await sj("pair/payload", [jreq(1, "Pair", ["a", [1, 2]]), jreq(2, "Pair", ["a"]), jreq(3, "Pair", ["a", [1, "b"]]), jreq(4, "Pair", { 0: "a" })])
+      await sj("unknownTag", [jreq(1, "Nope", null)])
     }
     // Client side: the payload hole RpcClient sends and the result it decodes
     // from the exit hole Effect's server would answer with.

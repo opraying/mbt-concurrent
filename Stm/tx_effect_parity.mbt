@@ -516,7 +516,7 @@ fn[A] TxPubSub::with_strategy(
   strategy : TxQueueStrategy,
 ) -> TxPubSub[A] {
   {
-    capacity: Some(if capacity <= 0 { 1 } else { capacity }),
+    capacity: Some(capacity),
     strategy,
     subscribers: TxRef::new(Map([])),
     shutdown_ref: TxRef::new(false),
@@ -551,7 +551,8 @@ pub fn[A] TxPubSub::unbounded() -> TxPubSub[A] {
 }
 
 ///|
-/// Per-subscriber backlog capacity (`2147483647` for unbounded hubs).
+/// Per-subscriber backlog capacity (`2147483647` for unbounded hubs, Effect's
+/// `Infinity`).
 pub fn[A] TxPubSub::capacity(self : TxPubSub[A]) -> Int32 {
   self.capacity.unwrap_or(2147483647)
 }
@@ -608,100 +609,6 @@ pub fn[A] TxPubSub::await_shutdown(self : TxPubSub[A], tx : TxJournal) -> Bool {
 }
 
 // =============================================================================
-// TxQueue
-// =============================================================================
-
-///|
-/// Return `true` when `self` holds at least one item inside `tx`.
-pub fn[A] TxQueue::is_non_empty(self : TxQueue[A], tx : TxJournal) -> Bool {
-  tx.get(self.items).size > 0
-}
-
-///|
-/// Return `true` while the queue still accepts offers (neither ended nor shut down).
-pub fn[A] TxQueue::is_open(self : TxQueue[A], tx : TxJournal) -> Bool {
-  !tx.get(self.ended_ref) && !tx.get(self.shutdown_ref)
-}
-
-///|
-/// Return `true` when the queue was ended gracefully but still holds items to drain.
-pub fn[A] TxQueue::is_closing(self : TxQueue[A], tx : TxJournal) -> Bool {
-  !tx.get(self.shutdown_ref) &&
-  tx.get(self.ended_ref) &&
-  tx.get(self.items).size > 0
-}
-
-///|
-/// Wait transactionally for the queue to complete (shut down, or ended and fully drained):
-/// returns `true` once done, otherwise calls `tx.retry_tx()` and returns `false`.
-pub fn[A] TxQueue::await_completion(self : TxQueue[A], tx : TxJournal) -> Bool {
-  if self.is_done(tx) {
-    true
-  } else {
-    tx.retry_tx()
-    false
-  }
-}
-
-///|
-/// Immediately fail `self` with `error`, discarding buffered items and transitioning
-/// directly to done (`Cause::fail(error)`). Returns `false` if already closing or done.
-pub fn[A] TxQueue::fail(
-  self : TxQueue[A],
-  tx : TxJournal,
-  error : StringView,
-) -> Bool {
-  if tx.get(self.ended_ref) || tx.get(self.shutdown_ref) {
-    return false
-  }
-  tx.set(self.cause_ref, Some(@Concurrent.Cause::fail(error.to_owned())))
-  tx.set(self.shutdown_ref, true)
-  tx.set(self.ended_ref, true)
-  tx.set(self.items, QueueBuf::empty())
-  true
-}
-
-///|
-/// Complete `self` with `cause`. If the queue is empty, transitions directly to done;
-/// if items remain buffered, enters the closing state so buffered items can drain
-/// before completion. Returns `false` if already closing or done.
-pub fn[A] TxQueue::fail_cause(
-  self : TxQueue[A],
-  tx : TxJournal,
-  cause : @Concurrent.Cause[String],
-) -> Bool {
-  if tx.get(self.ended_ref) || tx.get(self.shutdown_ref) {
-    return false
-  }
-  tx.set(self.cause_ref, Some(cause))
-  tx.set(self.ended_ref, true)
-  if tx.get(self.items).size == 0 {
-    tx.set(self.shutdown_ref, true)
-  }
-  true
-}
-
-///|
-/// Interrupt `self` by completing it with `@Concurrent.Cause::interrupt(reason)`.
-/// Returns `false` if already closing or done.
-pub fn[A] TxQueue::interrupt(
-  self : TxQueue[A],
-  tx : TxJournal,
-  reason~ : @Concurrent.CancelReason = UserRequested("TxQueue::interrupt"),
-) -> Bool {
-  self.fail_cause(tx, @Concurrent.Cause::interrupt(reason))
-}
-
-///|
-/// Return the failure or interrupt cause recorded on `self` within `tx`, if any.
-pub fn[A] TxQueue::failure_cause(
-  self : TxQueue[A],
-  tx : TxJournal,
-) -> @Concurrent.Cause[String]? {
-  tx.get(self.cause_ref)
-}
-
-// =============================================================================
 // TxReentrantLock
 // =============================================================================
 
@@ -742,6 +649,8 @@ pub fn[A] TxSemaphore::with_permits(
   n : Int32,
   body : () -> A raise?,
 ) -> A? raise? {
+  // Checked before the transaction starts, so the abort leaves no journal open.
+  check_permits(n)
   guard run_tx(tx => self.try_acquire(tx, n)) is Committed(true) else {
     return None
   }

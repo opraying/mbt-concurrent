@@ -165,25 +165,22 @@ test "Effect v4 deep: TxReentrantLock owner-scoped reentrant read and write dept
     let r2 = lock.acquire_read(tx, owner_id=10UL)
     let d1 = lock.read_locks_for(tx, 10UL)
     let d_other = lock.read_locks_for(tx, 20UL)
-    lock.release_read(tx, owner_id=10UL)
+    ignore(lock.release_read(tx, owner_id=10UL))
     let d2 = lock.read_locks_for(tx, 10UL)
-    lock.release_read(tx, owner_id=10UL)
+    ignore(lock.release_read(tx, owner_id=10UL))
     let d3 = lock.read_locks_for(tx, 10UL)
 
     let w1 = lock.acquire_write(tx, owner_id=10UL)
     let w2 = lock.acquire_write(tx, owner_id=10UL)
     let wd1 = lock.write_locks_for(tx, 10UL)
     let wd_other = lock.write_locks_for(tx, 20UL)
-    lock.release_write(tx, owner_id=10UL)
+    ignore(lock.release_write(tx, owner_id=10UL))
     let wd2 = lock.write_locks_for(tx, 10UL)
-    lock.release_write(tx, owner_id=10UL)
+    ignore(lock.release_write(tx, owner_id=10UL))
     let wd3 = lock.write_locks_for(tx, 10UL)
     (r1, r2, d1, d_other, d2, d3, w1, w2, wd1, wd_other, wd2, wd3)
   })
-  assert_eq(
-    st,
-    @Stm.TxStatus::Committed((true, true, 2, 0, 1, 0, true, true, 2, 0, 1, 0)),
-  )
+  assert_eq(st, @Stm.TxStatus::Committed((1, 2, 2, 0, 1, 0, 1, 2, 2, 0, 1, 0)))
 }
 
 ///|
@@ -194,7 +191,7 @@ test "Effect v4 deep: TxReentrantLock reader-to-writer upgrade succeeds for sole
     @Stm.run_tx(tx => {
       (lock.acquire_read(tx, owner_id=1UL), lock.acquire_read(tx, owner_id=2UL))
     }),
-    @Stm.TxStatus::Committed((true, true)),
+    @Stm.TxStatus::Committed((1, 1)),
   )
 
   // Owner 1 cannot upgrade while Owner 2 holds a read lock
@@ -220,14 +217,14 @@ test "Effect v4 deep: TxReentrantLock reader-to-writer upgrade succeeds for sole
       let other_r = lock.try_acquire_read(tx, owner_id=2UL)
       (ok, other_r, lock.write_locks_for(tx, 1UL), lock.read_locks_for(tx, 1UL))
     }),
-    @Stm.TxStatus::Committed((true, false, 1, 1)),
+    @Stm.TxStatus::Committed((1, false, 1, 1)),
   )
 
   // Clean release of both write and read locks unlocks completely
   ignore(
     @Stm.run_tx(tx => {
-      lock.release_write(tx, owner_id=1UL)
-      lock.release_read(tx, owner_id=1UL)
+      ignore(lock.release_write(tx, owner_id=1UL))
+      ignore(lock.release_read(tx, owner_id=1UL))
     }),
   )
   assert_eq(@Stm.run_tx(tx => lock.locked(tx)), @Stm.TxStatus::Committed(false))
@@ -243,7 +240,7 @@ test "Effect v4 deep: TxReentrantLock writer-to-reader downgrade holds read lock
       let r = lock.acquire_read(tx, owner_id=1UL)
       (w, r, lock.write_locks(tx), lock.read_locks(tx))
     }),
-    @Stm.TxStatus::Committed((true, true, 1, 1)),
+    @Stm.TxStatus::Committed((1, 1, 1, 1)),
   )
 
   // Release write lock -> still read-locked by Owner 1; another writer CANNOT acquire!
@@ -274,7 +271,7 @@ test "Effect v4 deep: TxReentrantLock writer-to-reader downgrade holds read lock
   ignore(@Stm.run_tx(tx => lock.release_read(tx, owner_id=3UL)))
   assert_eq(
     @Stm.run_tx(tx => lock.acquire_write(tx, owner_id=2UL)),
-    @Stm.TxStatus::Committed(true),
+    @Stm.TxStatus::Committed(1),
   )
   ignore(@Stm.run_tx(tx => lock.release_write(tx, owner_id=2UL)))
   assert_eq(@Stm.run_tx(tx => lock.locked(tx)), @Stm.TxStatus::Committed(false))
@@ -293,12 +290,12 @@ test "Effect v4 deep: TxReentrantLock concurrent readers block writers until all
         lock.try_acquire_write(tx, owner_id=4UL),
       )
     }),
-    @Stm.TxStatus::Committed((true, true, true, 3, false)),
+    @Stm.TxStatus::Committed((1, 1, 1, 3, false)),
   )
   ignore(
     @Stm.run_tx(tx => {
-      lock.release_read(tx, owner_id=1UL)
-      lock.release_read(tx, owner_id=2UL)
+      ignore(lock.release_read(tx, owner_id=1UL))
+      ignore(lock.release_read(tx, owner_id=2UL))
     }),
   )
   assert_eq(

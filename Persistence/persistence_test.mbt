@@ -91,92 +91,6 @@ async test "KeyValueStore memory, utf8, modify, prefix_view, and custom backend"
 }
 
 ///|
-async test "PersistedCache L1 hit, L2 restart recovery, TTL expiration, and stale-while-revalidate" {
-  let kv = @Persistence.KeyValueStore::memory()
-  let clock = @Concurrent.Clock::fake(start_ms=1000L)
-  let lookups = Ref(0)
-
-  let cache1 : @Persistence.PersistedCache[String, String, String] = @Persistence.PersistedCache::make(
-    store=kv,
-    capacity=2,
-    key_to_string=k => k,
-    encode=v => v,
-    decode=s => Ok(s),
-    lookup=k => {
-      lookups.val = lookups.val + 1
-      @Concurrent.Outcome::Success("\{k}|v\{lookups.val}")
-    },
-    ttl=@Concurrent.Duration::millis(100L),
-    stale_while_revalidate=@Concurrent.Duration::millis(200L),
-    clock=Some(clock),
-    prefix="users",
-  )
-
-  // 1. Cold miss -> calls lookup, writes L1 & L2 (payload includes '|' to test envelope parsing!)
-  assert_eq(cache1.get("u1"), @Concurrent.Outcome::Success("u1|v1"))
-  assert_eq(lookups.val, 1)
-  assert_eq(cache1.stats().misses, 1L)
-  assert_eq(cache1.stats().l2_writes, 1L)
-
-  // 2. Warm L1 hit
-  assert_eq(cache1.get("u1"), @Concurrent.Outcome::Success("u1|v1"))
-  assert_eq(lookups.val, 1)
-  assert_eq(cache1.stats().l1_hits, 1L)
-
-  // 3. Simulated process restart: brand new PersistedCache over the same KeyValueStore hits L2!
-  let cache2 : @Persistence.PersistedCache[String, String, String] = @Persistence.PersistedCache::make(
-    store=kv,
-    capacity=2,
-    key_to_string=k => k,
-    encode=v => v,
-    decode=s => Ok(s),
-    lookup=async fn(k) {
-      lookups.val = lookups.val + 1
-      @async.sleep(5)
-      @Concurrent.Outcome::Success("\{k}|v\{lookups.val}")
-    },
-    ttl=@Concurrent.Duration::millis(100L),
-    stale_while_revalidate=@Concurrent.Duration::millis(200L),
-    clock=Some(clock),
-    prefix="users",
-  )
-  assert_eq(cache2.get("u1"), @Concurrent.Outcome::Success("u1|v1"))
-  assert_eq(lookups.val, 1)
-  assert_eq(cache2.stats().l2_hits, 1L)
-
-  // 4. Advance into stale-while-revalidate window [1100, 1300): returns stale immediately + singleflight bg refresh
-  clock.advance_ms(150L) // now = 1150L
-  @async.with_task_group(tg => {
-    // Two concurrent stale gets trigger only ONE background refresh!
-    let s1 = cache2.get("u1", refresh_group=tg)
-    let s2 = cache2.get("u1", refresh_group=tg)
-    assert_eq(s1, @Concurrent.Outcome::Success("u1|v1"))
-    assert_eq(s2, @Concurrent.Outcome::Success("u1|v1"))
-    assert_eq(cache2.stats().stale_hits, 2L)
-    assert_eq(cache2.stats().background_refreshes, 1L)
-  })
-  // After task group exits, background refresh has updated L1 + L2 to u1|v2!
-  assert_eq(lookups.val, 2)
-  assert_eq(cache2.get("u1"), @Concurrent.Outcome::Success("u1|v2"))
-  assert_eq(cache2.stats().l1_hits, 1L)
-
-  // 5. Advance past both TTL and stale window -> full expiration triggers fresh lookup
-  clock.advance_ms(500L) // now = 1650L > 1450L
-  assert_eq(cache2.get("u1"), @Concurrent.Outcome::Success("u1|v3"))
-  assert_eq(lookups.val, 3)
-
-  // 6. Explicit set, refresh, invalidate, and invalidate_all
-  cache2.set("u2", "manual")
-  assert_eq(cache2.get("u2"), @Concurrent.Outcome::Success("manual"))
-  assert_eq(cache2.refresh("u2"), @Concurrent.Outcome::Success("u2|v4"))
-  assert_eq(cache2.get("u2"), @Concurrent.Outcome::Success("u2|v4"))
-  assert_true(cache2.invalidate("u2"))
-  assert_false(cache2.invalidate("u2"))
-  cache2.invalidate_all()
-  assert_eq(cache2.get("u1"), @Concurrent.Outcome::Success("u1|v5"))
-}
-
-///|
 async test "PersistedQueue offer, take_receipt, ack, nack to dead_letter, cancellation, and crash recovery" {
   let kv = @Persistence.KeyValueStore::memory()
   let q1 : @Persistence.PersistedQueue[String] = match
@@ -326,46 +240,6 @@ async test "PersistedQueue offer, take_receipt, ack, nack to dead_letter, cancel
     q2.offer("after-close"),
     @Concurrent.Outcome::Failure(@Persistence.StoreError::Closed),
   )
-}
-
-///|
-async test "PersistedCache singleflight miss deduplication and L1 LRU eviction to L2" {
-  let kv = @Persistence.KeyValueStore::memory()
-  let clock = @Concurrent.Clock::fake(start_ms=5000L)
-  let lookups = Ref(0)
-
-  let cache : @Persistence.PersistedCache[String, String, String] = @Persistence.PersistedCache::make(
-    store=kv,
-    capacity=2,
-    key_to_string=k => k,
-    encode=v => v,
-    decode=s => Ok(s),
-    lookup=k => {
-      lookups.val = lookups.val + 1
-      @async.sleep(5)
-      @Concurrent.Outcome::Success("val-\{k}-\{lookups.val}")
-    },
-    ttl=@Concurrent.Duration::seconds(60L),
-    clock=Some(clock),
-    prefix="sf:",
-  )
-
-  // 4 concurrent misses on same key must deduplicate into 1 lookup
-  let results : Array[String] = []
-  @async.with_task_group(tg => {
-    for _ in 0..<4 {
-      tg.spawn_bg(() => if cache.get("hot") is Success(v) { results.push(v) })
-    }
-  })
-  assert_eq(lookups.val, 1)
-  assert_eq(results, ["val-hot-1", "val-hot-1", "val-hot-1", "val-hot-1"])
-
-  // Fill L1 capacity=2 with two more keys so "hot" is evicted from L1, then read "hot" from L2!
-  cache.set("k2", "v2")
-  cache.set("k3", "v3")
-  assert_eq(cache.get("hot"), @Concurrent.Outcome::Success("val-hot-1"))
-  assert_eq(lookups.val, 1)
-  assert_eq(cache.stats().l2_hits, 1L)
 }
 
 ///|

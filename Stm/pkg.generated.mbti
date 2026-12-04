@@ -257,7 +257,7 @@ pub fn[A] TxQueue::offer_all(Self[A], TxJournal, ArrayView[A]) -> Array[A]
 pub fn[A] TxQueue::peek(Self[A], TxJournal) -> A?
 pub fn[A] TxQueue::poll(Self[A], TxJournal) -> A?
 pub fn[A] TxQueue::poll_exit(Self[A], TxJournal) -> @Concurrent.Exit[A, String]?
-pub fn[A] TxQueue::shutdown(Self[A], TxJournal) -> Unit
+pub fn[A] TxQueue::shutdown(Self[A], TxJournal) -> Bool
 pub fn[A] TxQueue::sliding(Int32) -> Self[A]
 pub fn[A] TxQueue::take(Self[A], TxJournal) -> A?
 pub fn[A] TxQueue::take_all(Self[A], TxJournal) -> Array[A]
@@ -271,16 +271,16 @@ pub fn[A] TxQueue::unbounded() -> Self[A]
 pub struct TxReentrantLock {
   // private fields
 }
-pub fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Bool
-pub fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bool
+pub fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Int32
+pub fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Int32
 pub fn TxReentrantLock::locked(Self, TxJournal) -> Bool
 #alias(make)
 pub fn TxReentrantLock::new() -> Self
 pub fn TxReentrantLock::read_locked(Self, TxJournal) -> Bool
 pub fn TxReentrantLock::read_locks(Self, TxJournal) -> Int32
 pub fn TxReentrantLock::read_locks_for(Self, TxJournal, UInt64) -> Int32
-pub fn TxReentrantLock::release_read(Self, TxJournal, owner_id? : UInt64) -> Unit
-pub fn TxReentrantLock::release_write(Self, TxJournal, owner_id? : UInt64) -> Unit
+pub fn TxReentrantLock::release_read(Self, TxJournal, owner_id? : UInt64) -> Int32
+pub fn TxReentrantLock::release_write(Self, TxJournal, owner_id? : UInt64) -> Int32
 pub fn TxReentrantLock::try_acquire_read(Self, TxJournal, owner_id? : UInt64) -> Bool
 pub fn TxReentrantLock::try_acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bool
 pub fn[A] TxReentrantLock::with_read_lock(Self, TxJournal, () -> A raise?, owner_id? : UInt64) -> A? raise?
@@ -338,8 +338,10 @@ pub struct TxSubscription[A] {
   id : UInt64
   // private fields
 }
+pub fn[A] TxSubscription::queue(Self[A]) -> TxQueue[A]
 pub fn[A] TxSubscription::recv(Self[A], TxJournal) -> A?
 pub fn[A] TxSubscription::try_recv(Self[A], TxJournal) -> A?
+#alias(release)
 pub fn[A] TxSubscription::unsubscribe(Self[A], TxJournal) -> Unit
 
 pub struct TxSubscriptionRef[A] {
@@ -354,8 +356,8 @@ pub fn[A] TxSubscriptionRef::new(A) -> Self[A]
 pub fn[A] TxSubscriptionRef::set(Self[A], TxJournal, A) -> Unit
 #alias(changes)
 pub fn[A] TxSubscriptionRef::subscribe(Self[A], TxJournal) -> TxSubscription[A]
-#alias(update_and_get)
-pub fn[A] TxSubscriptionRef::update(Self[A], TxJournal, (A) -> A) -> A
+pub fn[A] TxSubscriptionRef::update(Self[A], TxJournal, (A) -> A) -> Unit
+pub fn[A] TxSubscriptionRef::update_and_get(Self[A], TxJournal, (A) -> A) -> A
 
 // Type aliases
 

@@ -978,7 +978,7 @@
     "effect": "getSuccess",
     "status": "same",
     "ours": "@State.Cache::get_success",
-    "sig": "async fn[K : Eq + Hash, V, E] Cache::get_success(Self[K, V, E], K) -> V? noraise"
+    "sig": "fn[K : Eq + Hash, V, E] Cache::get_success(Self[K, V, E], K) -> V?"
    },
    {
     "effect": "set",
@@ -14830,7 +14830,7 @@
     "effect": "getOption",
     "status": "same",
     "ours": "@State.ScopedCache::get_option",
-    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E]"
+    "sig": "async fn[K : Eq + Hash, V, E] ScopedCache::get_option(Self[K, V, E], K) -> @Concurrent.Outcome[V?, E] noraise"
    },
    {
     "effect": "getSuccess",
@@ -19158,7 +19158,7 @@
     "effect": "shutdown",
     "status": "same",
     "ours": "@Stm.TxQueue::shutdown",
-    "sig": "fn[A] TxQueue::shutdown(Self[A], TxJournal) -> Unit"
+    "sig": "fn[A] TxQueue::shutdown(Self[A], TxJournal) -> Bool"
    },
    {
     "effect": "isOpen",
@@ -19222,37 +19222,37 @@
     "effect": "acquireRead",
     "status": "same",
     "ours": "@Stm.TxReentrantLock::acquire_read",
-    "sig": "fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Bool"
+    "sig": "fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Int32"
    },
    {
     "effect": "acquireWrite",
     "status": "same",
     "ours": "@Stm.TxReentrantLock::acquire_write",
-    "sig": "fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bool"
+    "sig": "fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Int32"
    },
    {
     "effect": "releaseRead",
     "status": "same",
     "ours": "@Stm.TxReentrantLock::release_read",
-    "sig": "fn TxReentrantLock::release_read(Self, TxJournal, owner_id? : UInt64) -> Unit"
+    "sig": "fn TxReentrantLock::release_read(Self, TxJournal, owner_id? : UInt64) -> Int32"
    },
    {
     "effect": "releaseWrite",
     "status": "same",
     "ours": "@Stm.TxReentrantLock::release_write",
-    "sig": "fn TxReentrantLock::release_write(Self, TxJournal, owner_id? : UInt64) -> Unit"
+    "sig": "fn TxReentrantLock::release_write(Self, TxJournal, owner_id? : UInt64) -> Int32"
    },
    {
     "effect": "readLock",
     "status": "alias",
     "ours": "@Stm.TxReentrantLock::acquire_read",
-    "sig": "fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Bool"
+    "sig": "fn TxReentrantLock::acquire_read(Self, TxJournal, owner_id? : UInt64) -> Int32"
    },
    {
     "effect": "writeLock",
     "status": "alias",
     "ours": "@Stm.TxReentrantLock::acquire_write",
-    "sig": "fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Bool"
+    "sig": "fn TxReentrantLock::acquire_write(Self, TxJournal, owner_id? : UInt64) -> Int32"
    },
    {
     "effect": "withReadLock",
@@ -19513,7 +19513,7 @@
     "effect": "update",
     "status": "same",
     "ours": "@Stm.TxSubscriptionRef::update",
-    "sig": "fn[A] TxSubscriptionRef::update(Self[A], TxJournal, (A) -> A) -> A"
+    "sig": "fn[A] TxSubscriptionRef::update(Self[A], TxJournal, (A) -> A) -> Unit"
    },
    {
     "effect": "getAndSet",
@@ -19530,8 +19530,8 @@
    {
     "effect": "updateAndGet",
     "status": "same",
-    "ours": "@Stm.TxSubscriptionRef::update",
-    "sig": "fn[A] TxSubscriptionRef::update(Self[A], TxJournal, (A) -> A) -> A"
+    "ours": "@Stm.TxSubscriptionRef::update_and_get",
+    "sig": "fn[A] TxSubscriptionRef::update_and_get(Self[A], TxJournal, (A) -> A) -> A"
    },
    {
     "effect": "changes",
@@ -20357,20 +20357,19 @@
     "effect": "make",
     "status": "same",
     "ours": "@Persistence.PersistedCache::make",
-    "sig": "fn[K : Eq + Hash, V, E] PersistedCache::make(store~ : KeyValueStore, capacity~ : Int32, key_to_string~ : (K) -> String, encode~ : (V) -> String, decode~ : (String) -> Result[V, String], lookup~ : async (K) -> @Concurrent.Outcome[V, E], ttl~ : @Concurrent.Duration, stale_while_revalidate? : @Concurrent.Duration, clock? : @Concurrent.Clock?, prefix? : String, encode_error? : (E) -> String, decode_error? : (String) -> Result[E, String], time_to_live? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, cache_failures? : Bool) -> Self[K, V, E]"
+    "sig": "fn[K : Eq + Hash, V, E] PersistedCache::make(persistence~ : ResultPersistence, store_id~ : String, persistable~ : Persistable[K, V, E], lookup~ : async (K) -> @Concurrent.Outcome[V, E], time_to_live~ : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration, in_memory_capacity? : Int32, in_memory_ttl? : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration) -> Self[K, V, E]"
    }
   ],
   "oursOnly": [
    "@Persistence.PersistedCache::contains",
-   "@Persistence.PersistedCache::from_persistence",
    "@Persistence.PersistedCache::get",
+   "@Persistence.PersistedCache::in_memory",
    "@Persistence.PersistedCache::invalidate",
    "@Persistence.PersistedCache::invalidate_all",
    "@Persistence.PersistedCache::refresh",
    "@Persistence.PersistedCache::set",
    "@Persistence.PersistedCache::set_exit",
-   "@Persistence.PersistedCache::size",
-   "@Persistence.PersistedCache::stats"
+   "@Persistence.PersistedCache::size"
   ],
   "count": {
    "same": 1

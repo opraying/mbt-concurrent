@@ -2,6 +2,39 @@
 
 ## 0.6.0 (unreleased)
 
+### Wave 9: Stm blocking semantics, cache in-flight lookups, PersistedCache storage and Rpc wire text (Effect 4.2.0)
+
+- **Stm** (breaking): `TxQueue` follows Effect's lifecycle (`Open` / `Closing(cause)` / `Done(cause)`):
+  - `end` closes with `Cause.Done`; `fail` / `fail_cause` / `interrupt` close with a cause; a closing queue drains and then is done.
+  - `take`, `peek`, `take_all`, `take_n` and `take_between` retry while the queue is empty (`take_all` and `peek` used to return at once).
+  - `take_n` takes at most the capacity; `take_between` with `min <= 0` returns `[]`; `clear` on a closing queue makes it done.
+  - `shutdown` returns `Bool` (clear + interrupt); `is_shutdown` is `is_done`.
+  - Capacities are no longer normalized (`bounded(0)` is a zero-capacity queue, as in Effect); `unbounded` has capacity `2147483647` (Effect's `Infinity`).
+- **Stm** (breaking): `TxSemaphore` aborts where Effect dies: `new` with negative permits ("Permits must be non-negative"), and `acquire` / `try_acquire` / `release` / `with_permits` with a non-positive count ("Number of permits must be positive"). A zero-permit semaphore is allowed. They used to clamp or return early.
+- **Stm** (breaking): `TxReentrantLock` follows Effect:
+  - `acquire_read` / `acquire_write` / `release_read` / `release_write` return the lock count (`Int32`); releasing a lock that is not held returns `0`.
+  - The sole reader may upgrade to a writer, and a waiting writer no longer blocks new readers (the writer gate is gone).
+  - Locks are keyed by `owner_id`; anonymous calls are not reentrant.
+- **Stm** (breaking): `TxPubSub`:
+  - `shutdown` keeps the subscribers (`subscriber_count` is unchanged) and is a no-op when already shut down.
+  - `subscribe` does not check for shutdown.
+  - Capacities are not normalized; unbounded is `2147483647`.
+  - New `TxSubscription::queue`; `unsubscribe` gains the alias `release` and shuts the subscription's queue down.
+- **Stm** (breaking): `TxSubscriptionRef::update` returns `Unit`; the new `update_and_get` returns the new value.
+- **Stm**: the oracle suite covers blocking transactions (retry and wake order, rollback, abort after wake) for `TxQueue`, `TxSemaphore`, `TxDeferred`, `TxRef`, `TxReentrantLock`, `TxPubSub` and `TxSubscriptionRef` (118 cases). Effect's dies are allowlisted as language-forced (a MoonBit abort cannot be caught) and covered by panic tests.
+- **State** (breaking): `ScopedCache::get_option` is `async` and waits for an in-flight lookup, like Effect's `getOption`. On a closed cache it is `Interrupted`.
+- **State** (breaking): `Cache::get_success` is synchronous and polls: `None` while a lookup is in flight, like Effect's `getSuccess`.
+- **Persistence** (breaking): `PersistedCache::make` is Effect's `PersistedCache.make`: an in-memory `Cache` (`in_memory_capacity`, default 1024, and `in_memory_ttl`) over a `ResultPersistence` store, with entries stored as `"<store_id>:<primary key>"` → `[encodedExit, expiresAt | null]`. `from_persistence` is now an alias of `make`.
+  - Removed: the stale-while-revalidate design, its own L2 envelope, the `prefix` / `encode` / `decode` parameters, `stats` and `PersistedCacheStats`.
+  - Entries written by the old `make` do not decode; they count as misses and are recomputed.
+  - `invalidate` returns `Bool`; new `set_exit`, `contains`, `size` and `in_memory`.
+- **Rpc** (breaking, wire): payload decode failures answer with Effect's text: `SchemaIssue.defaultFormatter` of the first issue, without the input, with the JSON codec's number messages (`Expected string\n  at ["name"]`, `Expected number | "Infinity" | "-Infinity" | "NaN"`). The `RPC '<tag>' payload decode failed:` prefix is gone, also from `RpcInvalidRequest.message`.
+- **Rpc** (breaking, wire): a response that does not encode ends the request with Effect's string defect `Failed to encode response for RPC "<tag>": <issue>`, with the issue path inside the encoded exit (`["value"]`, `["cause"]["reasons"][0]["error"]`, or the index in the stream chunk). It used to be an `Error` defect with our own text.
+- **Rpc** (breaking, wire): a handler defect is fatal, as in Effect: unless `disable_fatal_defects` is set (it used to be ignored), the server answers a request or stream that dies (without an interruption) with a connection-level `Defect` message instead of an `Exit`. Notifications and discarded calls still only fail themselves. Clients end every pending call with that defect.
+- **Rpc** (breaking): `RpcClient::call_client_stream` over `schema_binary` dies before sending anything, with the `SchemaError` text Effect's SchemaBinary parser throws for a message outside its envelope. Effect 4.2.0 has no client streams; it used to send the request and then fail to encode the first chunk.
+- **Rpc**: new oracle cases (`serveJson/*`) run Effect's `RpcServer.make` in memory over the json serialization and compare every message the server sends: payload decode failures, response encode failures, fatal defects and unknown tags.
+- **Interop**: `scripts/interop/run.sh` also runs Effect's `RpcClient` against `RpcServer::to_http_effect_websocket` for every serialization.
+
 ### Wave 8: wire compatibility with Effect 4.2.0 (oracle allowlist burn-down, cross-runtime interop tests)
 
 Policy (new AGENTS.md invariant "Wire compatibility with Effect"): encodings, wire formats and standards produce exactly what Effect 4.2.0 produces. `scripts/oracle/allowlist.json` now keeps only differences forced by the language or the JS engine, plus one Effect SQL bug, each with its reason.

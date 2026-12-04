@@ -1732,6 +1732,16 @@ pub async fn[Req, Res, Err, StreamErr] RpcClient::call_client_stream(
       ClientError(RpcClientError::disconnected("RpcClient closed")),
     )
   }
+  // Effect 4.2.0 has no client streams, and its SchemaBinary parser throws a
+  // SchemaError on a message outside its envelope union, which kills the call
+  // with that defect. Over schema_binary the call dies the same way, before
+  // anything is sent.
+  if self.protocol.state.holes is Some(_) {
+    return Defect({
+      message: schema_binary_envelope_error,
+      location: "RpcClient::call_client_stream",
+    })
+  }
   let id = self.alloc_id()
   let (env_out, span) = self.prepare_envelope(
     id,
@@ -2014,3 +2024,9 @@ pub fn[E] RpcClient::layer(
     Success(ctx.add(rpc_client_tag, client))
   })
 }
+
+///|
+/// The message of the `SchemaError` Effect's SchemaBinary parser throws when
+/// asked to encode a message outside its envelope union.
+let schema_binary_envelope_error : String =
+  #|Expected { readonly "_tag": "Request", ... } | { readonly "_tag": "Ack", ... } | { readonly "_tag": "Interrupt", ... } | { readonly "_tag": "Ping", ... } | { readonly "_tag": "Eof", ... } | { readonly "_tag": "Chunk", ... } | { readonly "_tag": "Exit", ... } | { readonly "_tag": "Defect", ... } | { readonly "_tag": "Pong", ... }

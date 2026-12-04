@@ -1882,45 +1882,29 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_option(
 }
 
 ///|
-/// Cache hit check for `key` that respects TTL, updates LRU recency, and awaits any
-/// currently in-flight singleflight lookup for `key` without triggering a new lookup
-/// (Effect `Cache.getSuccess`).
-/// Returns `Some(value)` on a live positive hit or settled in-flight success, or `None`
-/// on miss, expiration, negative entry, or cancellation.
-pub async fn[K : Eq + Hash, V, E] Cache::get_success(
+/// Cache hit check for `key` (Effect `Cache.getSuccess`): respects TTL and updates
+/// LRU recency without triggering or awaiting a lookup. Returns `Some(value)` for a
+/// live successful entry and `None` for a miss, an expired entry, a cached failure
+/// or a lookup still in flight (Effect polls the lookup and gets `None` while it
+/// runs).
+pub fn[K : Eq + Hash, V, E] Cache::get_success(
   self : Cache[K, V, E],
   key : K,
-) -> V? noraise {
-  if @async.is_being_cancelled() {
+) -> V? {
+  guard self.index_by_key.get(key) is Some(idx) && self.slots[idx] is Some(node) else {
     return None
   }
-  match self.index_by_key.get(key) {
-    None => ()
-    Some(idx) =>
-      match self.slots[idx] {
-        None => ()
-        Some(node) =>
-          if self.is_expired(node.expires_at, self.now_ms()) {
-            self.remove_slot(idx)
-          } else {
-            return match node.exit {
-              ExitSuccess(v) => {
-                self.move_to_head(idx)
-                self.hits = self.hits + 1L
-                Some(v)
-              }
-              ExitFailure(_) => None
-            }
-          }
-      }
+  if self.is_expired(node.expires_at, self.now_ms()) {
+    self.remove_slot(idx)
+    return None
   }
-  match self.in_flight.get(key) {
-    Some(flight) =>
-      match flight.join() {
-        ExitSuccess(v) => Some(v)
-        ExitFailure(_) => None
-      }
-    None => None
+  match node.exit {
+    ExitSuccess(v) => {
+      self.move_to_head(idx)
+      self.hits = self.hits + 1L
+      Some(v)
+    }
+    ExitFailure(_) => None
   }
 }
 

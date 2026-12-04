@@ -430,7 +430,7 @@ async test "e2e: 9-package production pipeline (Layer diamond DI + Cache + Pool 
           let ok5 = tx_ps.publish(tx, "evt")
           let got_evt = sub.try_recv(tx) == Some("evt")
           let ok6 = tx_lock.try_acquire_write(tx, owner_id=1UL)
-          tx_lock.release_write(tx, owner_id=1UL)
+          ignore(tx_lock.release_write(tx, owner_id=1UL))
           tx_subref.set(tx, 2)
           let min_pq = tx_pq.take(tx).unwrap_or(-1)
           let all_ok = ok1 && ok2 && ok3 && ok4 && ok5 && got_evt && ok6
@@ -547,7 +547,7 @@ async test "v0.3.0 12-package E2E: Task pipeline, Fiber::fork_in, Channel, Scope
   })
   assert_true(fiber_cleaned.val)
 
-  // 4. ScopedCache eviction cleanup + PersistedCache L2 recovery + SWR
+  // 4. ScopedCache eviction cleanup + PersistedCache restart recovery
   let closed_handles : Array[String] = []
   let scache : @State.ScopedCache[String, String, String] = @State.ScopedCache::make(
     capacity=2,
@@ -571,36 +571,34 @@ async test "v0.3.0 12-package E2E: Task pipeline, Fiber::fork_in, Channel, Scope
 
   let kv = @Persistence.KeyValueStore::memory()
   let lookup_calls : Ref[Int32] = { val: 0, }
-  let pcache : @Persistence.PersistedCache[String, String, String] = @Persistence.PersistedCache::make(
-    store=kv,
-    capacity=8,
-    key_to_string=k => k,
-    encode=v => v,
-    decode=s => Ok(s),
-    lookup=k => {
-      lookup_calls.val = lookup_calls.val + 1
-      @Concurrent.Outcome::Success("\{k}#\{lookup_calls.val}")
-    },
-    ttl=@Concurrent.Duration::millis(50L),
-    stale_while_revalidate=@Concurrent.Duration::millis(100L),
+  let persistence = @Persistence.ResultPersistence::from_kv(
+    kv,
     clock=Some(tc.as_clock()),
   )
+  let persistable : @Persistence.Persistable[String, String, String] = @Persistence.Persistable::make(
+    primary_key=k => k,
+    encode_success=v => v,
+    decode_success=s => Ok(s),
+    encode_error=e => e,
+    decode_error=s => Ok(s),
+  )
+  let make_pcache = fn() -> @Persistence.PersistedCache[String, String, String] {
+    @Persistence.PersistedCache::make(
+      persistence~,
+      store_id="items",
+      persistable~,
+      lookup=k => {
+        lookup_calls.val = lookup_calls.val + 1
+        @Concurrent.Outcome::Success("\{k}#\{lookup_calls.val}")
+      },
+      time_to_live=(_, _) => @Concurrent.Duration::minutes(1L),
+      in_memory_capacity=8,
+    )
+  }
+  let pcache = make_pcache()
   assert_eq(pcache.get("item"), @Concurrent.Outcome::Success("item#1"))
-  // Simulated restart: fresh PersistedCache hits L2 without calling lookup!
-  let pcache2 : @Persistence.PersistedCache[String, String, String] = @Persistence.PersistedCache::make(
-    store=kv,
-    capacity=8,
-    key_to_string=k => k,
-    encode=v => v,
-    decode=s => Ok(s),
-    lookup=k => {
-      lookup_calls.val = lookup_calls.val + 1
-      @Concurrent.Outcome::Success("\{k}#\{lookup_calls.val}")
-    },
-    ttl=@Concurrent.Duration::millis(50L),
-    stale_while_revalidate=@Concurrent.Duration::millis(100L),
-    clock=Some(tc.as_clock()),
-  )
+  // Simulated restart: a fresh PersistedCache reads the persisted exit without calling lookup
+  let pcache2 = make_pcache()
   assert_eq(pcache2.get("item"), @Concurrent.Outcome::Success("item#1"))
   assert_eq(lookup_calls.val, 1)
 
