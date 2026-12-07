@@ -141,7 +141,7 @@ pub fn Redis::key_value_store(
             for k in ks {
               args.push(k)
             }
-            other_unit(map_store(redis.send("DEL", args=args)))
+            other_unit(map_store(redis.send("DEL", args=args[:])))
           }
         other => other_unit(other)
       }

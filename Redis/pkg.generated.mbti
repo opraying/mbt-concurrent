@@ -94,8 +94,8 @@ pub(all) enum CircuitBreakerStoreTransition {
 pub struct Connection {
   // private fields
 }
-pub async fn Connection::eval(Self, RedisScript, keys? : Array[String], args? : Array[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
-pub async fn Connection::send(Self, String, args? : Array[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub async fn Connection::eval(Self, RedisScript, keys? : ArrayView[String], args? : ArrayView[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub async fn Connection::send(Self, String, args? : ArrayView[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
 
 pub(all) struct PersistedQueueRedis {
 }
@@ -132,7 +132,7 @@ pub struct Redis {
 }
 pub async fn Redis::close(Self) -> Unit noraise
 pub fn Redis::config(Self) -> RedisConfig
-pub async fn Redis::eval(Self, RedisScript, keys? : Array[String], args? : Array[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub async fn Redis::eval(Self, RedisScript, keys? : ArrayView[String], args? : ArrayView[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
 pub fn Redis::from_url(String, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> Self raise RedisError
 pub fn Redis::key_value_store(Self, prefix? : String) -> @Persistence.KeyValueStore
 pub fn Redis::layer(RedisConfig, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> @Layer.Layer[RedisError]
@@ -143,7 +143,7 @@ pub async fn Redis::reserve(Self, @Async.AsyncScope) -> @Concurrent.Outcome[Conn
 pub async fn Redis::scoped(@Async.AsyncScope, RedisConfig, transport? : async (RedisConfig) -> @Concurrent.Outcome[@Net.Socket, RedisError] noraise) -> @Concurrent.Outcome[Self, RedisError] noraise
 pub fn Redis::script(String, number_of_keys~ : Int32) -> RedisScript
 pub fn Redis::script_with(String, (Array[String], Array[String]) -> Int32) -> RedisScript
-pub async fn Redis::send(Self, String, args? : Array[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
+pub async fn Redis::send(Self, String, args? : ArrayView[String]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
 pub async fn Redis::send_bytes(Self, ArrayView[Bytes]) -> @Concurrent.Outcome[RedisValue, RedisError] noraise
 pub fn Redis::stats(Self) -> @State.PoolStats
 pub async fn Redis::subscribe(Self, String, @Async.AsyncScope) -> @Concurrent.Outcome[RedisSubscription, RedisError] noraise

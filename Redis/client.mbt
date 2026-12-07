@@ -197,7 +197,7 @@ async fn acquire_with_timeout(
 pub async fn Redis::send(
   self : Redis,
   command : String,
-  args~ : Array[String] = [],
+  args~ : ArrayView[String] = [],
 ) -> @Concurrent.Outcome[RedisValue, RedisError] noraise {
   let all : Array[String] = [command]
   for a in args {
@@ -274,8 +274,8 @@ async fn Redis::script_sha(
 pub async fn Redis::eval(
   self : Redis,
   script : RedisScript,
-  keys~ : Array[String] = [],
-  args~ : Array[String] = [],
+  keys~ : ArrayView[String] = [],
+  args~ : ArrayView[String] = [],
 ) -> @Concurrent.Outcome[RedisValue, RedisError] noraise {
   let nkeys = script.number_of_keys(keys, args).to_string()
   let sha = match self.script_sha(script) {
@@ -289,7 +289,7 @@ pub async fn Redis::eval(
   for a in args {
     ev_args.push(a)
   }
-  match self.send("EVALSHA", args=ev_args) {
+  match self.send("EVALSHA", args=ev_args[:]) {
     Failure(e) =>
       if e.is_noscript() {
         self.state.val.script_lock.acquire()
@@ -306,7 +306,7 @@ pub async fn Redis::eval(
         for a in args {
           ev2.push(a)
         }
-        self.send("EVALSHA", args=ev2)
+        self.send("EVALSHA", args=ev2[:])
       } else {
         Failure(e)
       }
@@ -365,7 +365,7 @@ pub async fn Redis::reserve(
 pub async fn Connection::send(
   self : Connection,
   command : String,
-  args~ : Array[String] = [],
+  args~ : ArrayView[String] = [],
 ) -> @Concurrent.Outcome[RedisValue, RedisError] noraise {
   if !self.healthy {
     return Failure(closed_conn_error())
@@ -390,8 +390,8 @@ pub async fn Connection::send(
 pub async fn Connection::eval(
   self : Connection,
   script : RedisScript,
-  keys~ : Array[String] = [],
-  args~ : Array[String] = [],
+  keys~ : ArrayView[String] = [],
+  args~ : ArrayView[String] = [],
 ) -> @Concurrent.Outcome[RedisValue, RedisError] noraise {
   if !self.healthy {
     return Failure(closed_conn_error())
@@ -408,7 +408,7 @@ pub async fn Connection::eval(
   for a in args {
     ev_args.push(a)
   }
-  match self.send("EVALSHA", args=ev_args) {
+  match self.send("EVALSHA", args=ev_args[:]) {
     Failure(e) =>
       if e.is_noscript() {
         self.state.val.script_lock.acquire()
@@ -425,7 +425,7 @@ pub async fn Connection::eval(
         for a in args {
           ev2.push(a)
         }
-        self.send("EVALSHA", args=ev2)
+        self.send("EVALSHA", args=ev2[:])
       } else {
         Failure(e)
       }

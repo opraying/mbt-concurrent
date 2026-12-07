@@ -133,7 +133,7 @@ pub fn to_prompt(
       User(content~, ..) =>
         match content {
           Text(text) => messages.push(user_message_text(text))
-          Parts(parts) => messages.push(user_message(content=user_parts(parts)))
+          Parts(parts) => messages.push(user_message(content=user_parts(parts)[:]))
         }
       Assistant(content~, tool_calls~, ..) => {
         let parts : Array[PromptPart] = []
@@ -153,7 +153,7 @@ pub fn to_prompt(
           )
         }
         if parts.length() > 0 {
-          messages.push(assistant_message(content=parts))
+          messages.push(assistant_message(content=parts[:]))
         }
       }
       Tool(tool_call_id~, content~, error~, metadata~, ..) =>

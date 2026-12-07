@@ -185,7 +185,7 @@ async fn expire_active_locks(
     args.push(id)
   }
   other_unit(
-    state.val.redis.eval(pq_expire_all_script, keys=keys, args=args),
+    state.val.redis.eval(pq_expire_all_script, keys=keys[:], args=args[:]),
   )
 }
 

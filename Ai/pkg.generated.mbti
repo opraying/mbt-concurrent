@@ -38,7 +38,7 @@ pub fn ai_illegal(String) -> AiIllegalArgumentError
 
 pub fn apply_span_attributes(@Observe.Span, Map[String, String]) -> Unit
 
-pub fn assistant_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message
+pub fn assistant_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message
 
 pub fn build_error_description(Int32, message? : String, operation~ : String, url~ : String, error_code? : String, error_type? : String, request_id? : String, body? : String) -> String
 
@@ -142,17 +142,17 @@ pub fn tool_call_part(id~ : String, name~ : String, params~ : @json.Json, provid
 
 pub fn tool_call_response(id~ : String, name~ : String, params~ : @json.Json, provider_executed? : Bool, metadata? : ProviderOptions) -> ResponsePart
 
-pub fn tool_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message
+pub fn tool_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message
 
 pub fn tool_model_output_to_text(ArrayView[PromptPart]) -> String
 
-pub fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart
+pub fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : ArrayView[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart
 
-pub fn tool_result_response(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, encoded_result? : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, preliminary? : Bool, metadata? : ProviderOptions) -> ResponsePart
+pub fn tool_result_response(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, encoded_result? : @json.Json, model_output? : ArrayView[PromptPart], provider_executed? : Bool, preliminary? : Bool, metadata? : ProviderOptions) -> ResponsePart
 
 pub fn unsafe_secure_json_parse(String) -> Result[@json.Json, String]
 
-pub fn user_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message
+pub fn user_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message
 
 pub fn user_message_text(String, options? : ProviderOptions) -> Message
 
@@ -843,7 +843,7 @@ pub(all) struct RunAgentInput {
   resume_entry : AgUiResumeEntry?
 }
 pub fn RunAgentInput::from_json(@json.Json) -> Self?
-pub fn RunAgentInput::make(thread_id~ : String, run_id~ : String, messages? : Array[AgUiMessage], tools? : Array[AgUiTool], context? : Array[AgUiContext], protocol_version? : String, parent_run_id? : String, state? : @json.Json, forwarded_props? : @json.Json, resume_entry? : AgUiResumeEntry) -> Self
+pub fn RunAgentInput::make(thread_id~ : String, run_id~ : String, messages? : ArrayView[AgUiMessage], tools? : ArrayView[AgUiTool], context? : ArrayView[AgUiContext], protocol_version? : String, parent_run_id? : String, state? : @json.Json, forwarded_props? : @json.Json, resume_entry? : AgUiResumeEntry) -> Self
 pub fn RunAgentInput::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)

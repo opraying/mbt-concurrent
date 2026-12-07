@@ -231,7 +231,7 @@ pub fn tool_result_part(
   name~ : String,
   is_failure~ : Bool,
   result~ : Json,
-  model_output? : Array[PromptPart],
+  model_output? : ArrayView[PromptPart],
   provider_executed~ : Bool = false,
   options~ : ProviderOptions = ProviderOptions::empty(),
 ) -> PromptPart {
@@ -240,7 +240,7 @@ pub fn tool_result_part(
     name~,
     is_failure~,
     result~,
-    model_output~,
+    model_output=model_output.map(fn(v) { v.to_owned() }),
     provider_executed~,
     options~,
   )
@@ -564,10 +564,10 @@ pub fn system_message(
 ///|
 /// A user message (Effect `Prompt.userMessage`).
 pub fn user_message(
-  content~ : Array[PromptPart],
+  content~ : ArrayView[PromptPart],
   options~ : ProviderOptions = ProviderOptions::empty(),
 ) -> Message {
-  User(content~, options~, identity=alloc_message_id())
+  User(content=content.to_owned(), options~, identity=alloc_message_id())
 }
 
 ///|
@@ -582,19 +582,19 @@ pub fn user_message_text(
 ///|
 /// An assistant message (Effect `Prompt.assistantMessage`).
 pub fn assistant_message(
-  content~ : Array[PromptPart],
+  content~ : ArrayView[PromptPart],
   options~ : ProviderOptions = ProviderOptions::empty(),
 ) -> Message {
-  Assistant(content~, options~, identity=alloc_message_id())
+  Assistant(content=content.to_owned(), options~, identity=alloc_message_id())
 }
 
 ///|
 /// A tool message (Effect `Prompt.toolMessage`).
 pub fn tool_message(
-  content~ : Array[PromptPart],
+  content~ : ArrayView[PromptPart],
   options~ : ProviderOptions = ProviderOptions::empty(),
 ) -> Message {
-  Tool(content~, options~, identity=alloc_message_id())
+  Tool(content=content.to_owned(), options~, identity=alloc_message_id())
 }
 
 ///|
@@ -662,21 +662,21 @@ pub fn Message::from_json(j : Json) -> Message? {
         "user" =>
           Some(
             user_message(
-              content=parts_from_content_json(m.get("content").unwrap_or(Json::array([]))),
+              content=parts_from_content_json(m.get("content").unwrap_or(Json::array([])))[:],
               options~,
             ),
           )
         "assistant" =>
           Some(
             assistant_message(
-              content=parts_from_content_json(m.get("content").unwrap_or(Json::array([]))),
+              content=parts_from_content_json(m.get("content").unwrap_or(Json::array([])))[:],
               options~,
             ),
           )
         "tool" =>
           Some(
             tool_message(
-              content=parts_from_content_json(m.get("content").unwrap_or(Json::array([]))),
+              content=parts_from_content_json(m.get("content").unwrap_or(Json::array([])))[:],
               options~,
             ),
           )

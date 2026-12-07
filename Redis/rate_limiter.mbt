@@ -118,7 +118,7 @@ pub async fn RateLimiterRedisStore::fixed_window(
     Some(n) => args.push(n.to_string())
     None => args.push("")
   }
-  match self.redis.eval(rate_fixed_script, keys=[rkey], args=args) {
+  match self.redis.eval(rate_fixed_script, keys=[rkey], args=args[:]) {
     Success(v) =>
       (try {
         let (count, ttl) = parse_pair(v)

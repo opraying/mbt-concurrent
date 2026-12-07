@@ -36,12 +36,12 @@ pub fn redis_script_with(
 ///|
 fn RedisScript::number_of_keys(
   self : RedisScript,
-  keys : Array[String],
-  args : Array[String],
+  keys : ArrayView[String],
+  args : ArrayView[String],
 ) -> Int32 {
   match self.keys {
     Fixed(n) => n
-    Dynamic(f) => f(keys, args)
+    Dynamic(f) => f(keys.to_owned(), args.to_owned())
   }
 }
 

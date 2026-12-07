@@ -203,7 +203,7 @@ pub async fn CircuitBreakerRedisStore::record(
   }
   args.push(duration_ms_positive(open_for).to_string())
   args.push(self.idle_ms.to_string())
-  match self.redis.eval(cb_record_script, keys=[rkey], args=args) {
+  match self.redis.eval(cb_record_script, keys=[rkey], args=args[:]) {
     Success(v) => {
       let items = redis_array(v)
       if items.is_empty() {

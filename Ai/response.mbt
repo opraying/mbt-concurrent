@@ -370,7 +370,7 @@ pub fn tool_result_response(
   is_failure~ : Bool,
   result~ : Json,
   encoded_result? : Json,
-  model_output? : Array[PromptPart],
+  model_output? : ArrayView[PromptPart],
   provider_executed~ : Bool = false,
   preliminary~ : Bool = false,
   metadata~ : ResponseMetadata = ProviderOptions::empty(),
@@ -381,7 +381,7 @@ pub fn tool_result_response(
     is_failure~,
     result~,
     encoded_result=encoded_result.unwrap_or(result),
-    model_output~,
+    model_output=model_output.map(fn(v) { v.to_owned() }),
     provider_executed~,
     preliminary~,
     metadata~,
@@ -1002,7 +1002,7 @@ pub fn Prompt::from_response_parts(parts : ArrayView[ResponsePart]) -> Prompt {
             name~,
             is_failure~,
             result=encoded_result,
-            model_output?=model_output,
+            model_output?=model_output.map(fn(v) { v[:] }),
             provider_executed~,
             options=metadata,
           )
@@ -1038,13 +1038,13 @@ pub fn Prompt::from_response_parts(parts : ArrayView[ResponsePart]) -> Prompt {
   }
   let messages : Array[Message] = []
   if !prior_tool_parts.is_empty() {
-    messages.push(tool_message(content=prior_tool_parts))
+    messages.push(tool_message(content=prior_tool_parts[:]))
   }
   if !assistant_content.is_empty() {
-    messages.push(assistant_message(content=assistant_content))
+    messages.push(assistant_message(content=assistant_content[:]))
   }
   if !tool_parts.is_empty() {
-    messages.push(tool_message(content=tool_parts))
+    messages.push(tool_message(content=tool_parts[:]))
   }
   Prompt::from_messages(messages[:])
 }
