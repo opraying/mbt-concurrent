@@ -1,7 +1,7 @@
 /// - **Overlay**: builder-values — Version metadata for pure-MoonBit `opraying/concurrent`.
 
 ///|
-let current_version : Ref[String] = { val: "0.6.0", }
+let current_version : Ref[String] = { val: version(), }
 
 ///|
 /// Return the current `opraying/concurrent` SDK version string.
