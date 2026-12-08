@@ -4,7 +4,7 @@
 
 name = "opraying/concurrent"
 
-version = "0.6.0"
+version = "0.7.0"
 
 repository = "https://github.com/opraying/mbt-concurrent"
 

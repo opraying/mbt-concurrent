@@ -6,7 +6,7 @@ let current_version : Ref[String] = { val: version(), }
 ///|
 /// Return the current `opraying/concurrent` SDK version string.
 pub fn version() -> String {
-  "0.6.0"
+  "0.7.0"
 }
 
 ///|

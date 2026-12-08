@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.7.0
+
+- **Ai / Redis**: parameters that took `Array[T]` now take `ArrayView[T]`. Callers passing an `Array` still compile; code that stores these functions as `(Array[T]) -> …` values must update the type.
+- CI: `version()` is checked against moon.mod; the shared `check-fmt.sh` covers moon.pkg / moon.mod / .mbtx; the 0.6.0 API baseline was re-taken from the released archive.
+
+## 0.6.0
 
 ### Wave 13 (SQLite): host-engine SqlSqlite driver and SqlClient.makeSqliteAcquirers (Effect 4.2.0)
 
