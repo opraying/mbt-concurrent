@@ -35,7 +35,10 @@ priv struct QueueStoreState {
 }
 
 ///|
-let pq_offer_script : RedisScript = redis_script(lua_pq_offer(), number_of_keys=2)
+let pq_offer_script : RedisScript = redis_script(
+  lua_pq_offer(),
+  number_of_keys=2,
+)
 
 ///|
 let pq_offer_delayed_script : RedisScript = redis_script(
@@ -44,19 +47,34 @@ let pq_offer_delayed_script : RedisScript = redis_script(
 )
 
 ///|
-let pq_reset_script : RedisScript = redis_script(lua_pq_reset(), number_of_keys=6)
+let pq_reset_script : RedisScript = redis_script(
+  lua_pq_reset(),
+  number_of_keys=6,
+)
 
 ///|
-let pq_requeue_script : RedisScript = redis_script(lua_pq_requeue(), number_of_keys=5)
+let pq_requeue_script : RedisScript = redis_script(
+  lua_pq_requeue(),
+  number_of_keys=5,
+)
 
 ///|
-let pq_complete_script : RedisScript = redis_script(lua_pq_complete(), number_of_keys=5)
+let pq_complete_script : RedisScript = redis_script(
+  lua_pq_complete(),
+  number_of_keys=5,
+)
 
 ///|
-let pq_retry_script : RedisScript = redis_script(lua_pq_retry(), number_of_keys=4)
+let pq_retry_script : RedisScript = redis_script(
+  lua_pq_retry(),
+  number_of_keys=4,
+)
 
 ///|
-let pq_failed_script : RedisScript = redis_script(lua_pq_failed(), number_of_keys=6)
+let pq_failed_script : RedisScript = redis_script(
+  lua_pq_failed(),
+  number_of_keys=6,
+)
 
 ///|
 let pq_take_script : RedisScript = redis_script(lua_pq_take(), number_of_keys=5)
@@ -229,14 +247,13 @@ fn start_lock_refresh_daemon(
   group : @async.TaskGroup,
 ) -> Unit {
   ignore(
-    @Async.Fiber::fork_in(
-      group,
-      scope,
-      async fn() -> @Concurrent.Exit[Unit, RedisError] {
-        lock_refresh_loop(state, scope)
-        @Concurrent.Exit::succeed(())
-      },
-    ),
+    @Async.Fiber::fork_in(group, scope, async fn() -> @Concurrent.Exit[
+      Unit,
+      RedisError,
+    ] {
+      lock_refresh_loop(state, scope)
+      @Concurrent.Exit::succeed(())
+    }),
   )
 }
 
@@ -291,8 +308,9 @@ pub fn PersistedQueueRedis::make_store_redis(
   }
   @Persistence.PersistedQueueStore::new(
     offer=offer => queue_offer(state, offer),
-    poll=(name, max_attempts, retry_delay) =>
-      queue_poll(state, name, max_attempts, retry_delay),
+    poll=(name, max_attempts, retry_delay) => {
+      queue_poll(state, name, max_attempts, retry_delay)
+    },
     cleanup=(ttl, failed_ttl) => queue_cleanup(state, ttl, failed_ttl),
     poll_interval=interval,
   )
@@ -310,20 +328,20 @@ async fn queue_offer(
     UntilRemoved => "0"
   }
   let sent = match (offer.delay, offer.is_custom_id) {
-    (None, false) =>
-      state.val.redis.send("RPUSH", args=[keys.queue, payload])
+    (None, false) => state.val.redis.send("RPUSH", args=[keys.queue, payload])
     (None, true) =>
-      state.val.redis.eval(
-        pq_offer_script,
-        keys=[keys.queue, keys.ids],
-        args=[offer.id, payload, until],
-      )
+      state.val.redis.eval(pq_offer_script, keys=[keys.queue, keys.ids], args=[
+        offer.id,
+        payload,
+        until,
+      ])
     (Some(d), false) => {
       let visible = state.val.clock.now_ms() + duration_ms_positive(d)
-      state.val.redis.send(
-        "ZADD",
-        args=[keys.delayed, visible.to_string(), payload],
-      )
+      state.val.redis.send("ZADD", args=[
+        keys.delayed,
+        visible.to_string(),
+        payload,
+      ])
     }
     (Some(d), true) => {
       let visible = state.val.clock.now_ms() + duration_ms_positive(d)
@@ -343,7 +361,10 @@ async fn queue_poll(
   name : String,
   max_attempts : Int32,
   retry_delay : (Int32) -> @Concurrent.Duration,
-) -> @Concurrent.Outcome[@Persistence.PersistedQueueClaim?, @Persistence.StoreError] noraise {
+) -> @Concurrent.Outcome[
+  @Persistence.PersistedQueueClaim?,
+  @Persistence.StoreError,
+] noraise {
   let keys = queue_keys(state.val.prefix, name)
   ignore(state.val.poll_interval)
   ignore(expire_active_locks(state))
@@ -370,13 +391,7 @@ async fn queue_poll(
   let taken = match
     state.val.redis.eval(
       pq_take_script,
-      keys=[
-        keys.queue,
-        keys.pending,
-        keys.delayed,
-        keys.attempts,
-        keys.owners,
-      ],
+      keys=[keys.queue, keys.pending, keys.delayed, keys.attempts, keys.owners],
       args=[
         new_lock_token(state.val.prefix),
         "1",
@@ -385,7 +400,8 @@ async fn queue_poll(
       ],
     ) {
     Success(v) => v
-    other => return map_pq(other, "Failed to take from persisted queue").map(_ => None)
+    other =>
+      return map_pq(other, "Failed to take from persisted queue").map(_ => None)
   }
   let items = redis_array(taken)
   if items.is_empty() {
@@ -409,19 +425,17 @@ async fn queue_poll(
   state.val.lock_mu.acquire()
   state.val.locks[lock] = { owners: keys.owners, id, }
   state.val.lock_mu.release()
-  let claim = @Persistence.PersistedQueueClaim::new(
-    id~,
-    attempts~,
-    element~,
-    settle=settlement =>
-      queue_settle(state, keys, lock, id, element, attempts, retry_delay, settlement),
-  )
+  let claim = @Persistence.PersistedQueueClaim::new(id~, attempts~, element~, settle=settlement => {
+    queue_settle(
+      state, keys, lock, id, element, attempts, retry_delay, settlement,
+    )
+  })
   Success(Some(claim))
 }
 
 ///|
 fn parse_queue_payload(payload : String) -> (String, String)? {
-  let parsed = try @json.parse(payload) catch { _ => return None }
+  let parsed = @json.parse(payload) catch { _ => return None }
   match parsed {
     Object(obj) => {
       let id = match obj.get("id") {
@@ -531,7 +545,9 @@ async fn redis_scan(
       Success(value) => {
         let items = redis_array(value)
         if items.length() < 2 {
-          return Failure(redis_protocol_error("SCAN returned an unexpected reply"))
+          return Failure(
+            redis_protocol_error("SCAN returned an unexpected reply"),
+          )
         }
         cursor = redis_value_text(items[0]).unwrap_or("0")
         for k in redis_array(items[1]) {
@@ -564,20 +580,24 @@ async fn queue_cleanup(
       Success(ids_keys) =>
         for key in ids_keys {
           match
-            state.val.redis.send(
-              "ZREMRANGEBYSCORE",
-              args=[key, "-inf", "(" + cutoff.to_string()],
-            ) {
+            state.val.redis.send("ZREMRANGEBYSCORE", args=[
+              key,
+              "-inf",
+              "(" + cutoff.to_string(),
+            ]) {
             Success(v) =>
               match redis_value_int(v) {
                 Some(n) => removed = removed + n
                 None => ()
               }
             other =>
-              return map_pq(other, "Failed to clean up persisted queue").map(_ => 0)
+              return map_pq(other, "Failed to clean up persisted queue").map(_ => {
+                0
+              })
           }
         }
-      other => return map_pq(other, "Failed to clean up persisted queue").map(_ => 0)
+      other =>
+        return map_pq(other, "Failed to clean up persisted queue").map(_ => 0)
     }
   }
   if failed_time_to_live is Some(ttl) {
@@ -592,11 +612,9 @@ async fn queue_cleanup(
           }
           while true {
             match
-              state.val.redis.eval(
-                pq_trim_failed_script,
-                keys=[key, ids_key],
-                args=[cutoff.to_string()],
-              ) {
+              state.val.redis.eval(pq_trim_failed_script, keys=[key, ids_key], args=[
+                cutoff.to_string(),
+              ]) {
               Success(v) => {
                 let n = redis_value_int(v).unwrap_or(0L)
                 removed = removed + n
@@ -605,13 +623,14 @@ async fn queue_cleanup(
                 }
               }
               other =>
-                return map_pq(other, "Failed to clean up persisted queue").map(
-                  _ => 0,
-                )
+                return map_pq(other, "Failed to clean up persisted queue").map(_ => {
+                  0
+                })
             }
           }
         }
-      other => return map_pq(other, "Failed to clean up persisted queue").map(_ => 0)
+      other =>
+        return map_pq(other, "Failed to clean up persisted queue").map(_ => 0)
     }
   }
   Success(removed.to_int())
@@ -669,7 +688,7 @@ pub fn PersistedQueueRedis::layer_store_redis(
               lock_refresh_interval?,
               lock_expiration?,
               clock~,
-              scope=scope,
+              scope~,
               group?,
             ),
           ),

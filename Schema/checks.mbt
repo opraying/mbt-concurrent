@@ -719,7 +719,9 @@ pub fn is_string_big_int() -> Check[String] {
 
 ///|
 fn is_symbol_text(s : String) -> Bool {
-  s.has_prefix("Symbol(") && s.has_suffix(")") && s.length() >= "Symbol()".length()
+  s.has_prefix("Symbol(") &&
+  s.has_suffix(")") &&
+  s.length() >= "Symbol()".length()
 }
 
 ///|

@@ -21,7 +21,9 @@ fn[A] map_store(
 
 ///|
 fn bytes_to_utf8(bytes : Bytes) -> String? {
-  try Some(@utf8.decode(bytes)) catch { _ => None }
+  Some(@utf8.decode(bytes)) catch {
+    _ => None
+  }
 }
 
 ///|
@@ -38,9 +40,8 @@ fn redis_value_bytes(value : RedisValue) -> Bytes? {
 fn redis_value_int(value : RedisValue) -> Int64? {
   match value {
     Integer(n) => Some(n)
-    Simple(s) | Error(s) => try Some(@string.parse_int64(s)) catch { _ => None }
-    Bulk(b) =>
-      try Some(@string.parse_int64(@utf8.decode(b))) catch { _ => None }
+    Simple(s) | Error(s) => Some(@string.parse_int64(s)) catch { _ => None }
+    Bulk(b) => Some(@string.parse_int64(@utf8.decode(b))) catch { _ => None }
     _ => None
   }
 }
@@ -60,7 +61,7 @@ fn redis_value_text(value : RedisValue) -> String? {
 ///|
 fn redis_value_float(value : RedisValue) -> Double? {
   match redis_value_text(value) {
-    Some(s) => try Some(@string.parse_double(s)) catch { _ => None }
+    Some(s) => Some(@string.parse_double(s)) catch { _ => None }
     None =>
       match value {
         Integer(n) => Some(n.to_double())
@@ -99,7 +100,8 @@ pub fn Redis::key_value_store(
     },
     set=(key, value) => {
       let full = prefix + key
-      match redis.send_bytes([@utf8.encode("SET"), @utf8.encode(full), value][:]) {
+      match
+        redis.send_bytes([@utf8.encode("SET"), @utf8.encode(full), value][:]) {
         Success(_) => Success(())
         other => other_unit(map_store(other))
       }
@@ -108,29 +110,33 @@ pub fn Redis::key_value_store(
       let full = prefix + key
       match redis.send("DEL", args=[full]) {
         Success(v) =>
-          Success(match redis_value_int(v) {
-            Some(n) => n > 0L
-            None => false
-          })
+          Success(
+            match redis_value_int(v) {
+              Some(n) => n > 0L
+              None => false
+            },
+          )
         other => map_store(other).map(_ => false)
       }
     },
-    keys=() => redis_scan_keys(redis, prefix).map(ks => {
-      if prefix == "" {
-        ks
-      } else {
-        let plen = prefix.length()
-        let out : Array[String] = []
-        for k in ks {
-          if k.has_prefix(prefix) {
-            out.push(k[plen:].to_owned())
-          } else {
-            out.push(k)
+    keys=() => {
+      redis_scan_keys(redis, prefix).map(ks => {
+        if prefix == "" {
+          ks
+        } else {
+          let plen = prefix.length()
+          let out : Array[String] = []
+          for k in ks {
+            if k.has_prefix(prefix) {
+              out.push(k[plen:].to_owned())
+            } else {
+              out.push(k)
+            }
           }
+          out
         }
-        out
-      }
-    }),
+      })
+    },
     clear=() => {
       match redis_scan_keys(redis, prefix) {
         Success(ks) =>
@@ -188,10 +194,12 @@ async fn redis_cas(
   ]
   match redis.send_bytes(ev[:]) {
     Success(v) =>
-      Success(match redis_value_int(v) {
-        Some(n) => n == 1L
-        None => false
-      })
+      Success(
+        match redis_value_int(v) {
+          Some(n) => n == 1L
+          None => false
+        },
+      )
     other => map_store(other).map(_ => false)
   }
 }
@@ -210,7 +218,9 @@ async fn redis_scan_keys(
         let items = redis_array(value)
         if items.length() < 2 {
           return Failure(
-            @Persistence.StoreError::BackendError("SCAN returned an unexpected reply"),
+            @Persistence.StoreError::BackendError(
+              "SCAN returned an unexpected reply",
+            ),
           )
         }
         cursor = redis_value_text(items[0]).unwrap_or("0")
@@ -231,7 +241,9 @@ async fn redis_scan_keys(
 }
 
 ///|
-fn[A, E] other_unit(o : @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[Unit, E] {
+fn[A, E] other_unit(
+  o : @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[Unit, E] {
   match o {
     Success(_) => Success(())
     Failure(e) => Failure(e)

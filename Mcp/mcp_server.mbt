@@ -245,13 +245,15 @@ pub fn McpServer::register_middleware(
 }
 
 ///|
-fn McpServer::tool_stack(self : McpServer, name : String) -> Array[McpMiddleware] {
+fn McpServer::tool_stack(
+  self : McpServer,
+  name : String,
+) -> Array[McpMiddleware] {
   middleware_for(
     self.global_middleware[:],
     self.tool_middleware.get(name).unwrap_or([]),
   )
 }
-
 
 ///|
 /// Register (or replace) a static resource (Effect `McpServer.registerResource`).
@@ -1080,9 +1082,10 @@ fn Session::initialize(self : Session, params : Json?) -> Json raise McpError {
     _ => raise invalid_method_params()
   }
   guard ProtocolVersion::negotiate_stateful(
-    req.protocol_version,
-    server.protocols,
-  ) is Some(version) else {
+      req.protocol_version,
+      server.protocols,
+    )
+    is Some(version) else {
     raise McpError::invalid_request(
       "initialize is not supported by the configured MCP protocols (requested '\{req.protocol_version}')",
     )
@@ -1094,10 +1097,7 @@ fn Session::initialize(self : Session, params : Json?) -> Json raise McpError {
   let m : Map[String, Json] = {
     "protocolVersion": Json::string(v.to_string()),
     "capabilities": project_capabilities(
-      server.capabilities(
-        http=self.is_http,
-        request_scoped=self.request_scoped,
-      ),
+      server.capabilities(http=self.is_http, request_scoped=self.request_scoped),
       v,
     ),
     "serverInfo": project_implementation(server.info, v),
@@ -1188,9 +1188,7 @@ async fn Session::dispatch(
       reject_cursor(decode_params(params))
       Json::object({
         "resourceTemplates": Json::array(
-          server
-          .listed_templates(ctx)
-          .map(t => project_resource_template(t, v)),
+          server.listed_templates(ctx).map(t => project_resource_template(t, v)),
         ),
       })
     }
@@ -1304,7 +1302,10 @@ async fn Session::dispatch(
       guard server.prompts.get(name) is Some(entry) else {
         raise McpError::invalid_params("Prompt '\{name}' not found")
       }
-      let pstack = middleware_for(server.global_middleware[:], entry.middleware[:])
+      let pstack = middleware_for(
+        server.global_middleware[:],
+        entry.middleware[:],
+      )
       let popts = call_options(ctx, "prompts/get", name, params)
       guard is_visible(pstack[:], popts) else {
         raise McpError::invalid_params("Prompt '\{name}' not found")
@@ -1386,7 +1387,10 @@ async fn Session::dispatch(
       let skills = []
       for rec in server.skills {
         let options = list_options(ctx, "skills/list", rec.skill.entry.uri)
-        let stack = middleware_for(server.global_middleware[:], rec.middleware[:])
+        let stack = middleware_for(
+          server.global_middleware[:],
+          rec.middleware[:],
+        )
         if is_visible(stack, options) {
           skills.push(rec.skill.entry.to_json())
         }
@@ -1406,11 +1410,7 @@ async fn Session::dispatch(
       }
       let stack = middleware_for(server.global_middleware[:], r.middleware[:])
       let options = call_options(ctx, "skills/get", uri, params)
-      try {
-        ignore(
-          run_middleware_stack(stack[:], options, fn() { empty_object() }),
-        )
-      } catch {
+      ignore(run_middleware_stack(stack[:], options, fn() { empty_object() })) catch {
         Hidden => raise McpError::invalid_params("Skill '\{uri}' not found")
         e => raise feature_error(e)
       }
@@ -1428,9 +1428,7 @@ async fn Session::dispatch(
         _ => raise invalid_method_params()
       }
       let children = server.read_skill_directory(uri, ctx)
-      Json::object({
-        "resources": Json::array(children.map(c => c.to_json())),
-      })
+      Json::object({ "resources": Json::array(children.map(c => c.to_json())) })
     }
     "subscriptions/listen" if self.request_scoped || self.version.is_stateless() =>
       raise McpError::method_not_found("Method not found: subscriptions/listen")
@@ -1754,7 +1752,6 @@ pub async fn McpServer::run_stdio(
   self.serve_ndjson(io.stdin(), io.stdout(), max_message_size~)
 }
 
-
 ///|
 fn Session::apply_stateless_profile(self : Session, meta : Json?) -> Unit {
   guard meta is Some(Object(m)) else { return }
@@ -1764,9 +1761,7 @@ fn Session::apply_stateless_profile(self : Session, meta : Json?) -> Unit {
     }
   }
   if m.get("io.modelcontextprotocol/clientInfo") is Some(j) {
-    self.client_info = Some(
-      Implementation::from_json(j) catch { _ => return },
-    )
+    self.client_info = Some(Implementation::from_json(j) catch { _ => return })
   }
 }
 

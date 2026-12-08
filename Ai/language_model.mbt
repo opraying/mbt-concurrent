@@ -25,7 +25,8 @@ pub fn ToolChoice::to_json(self : ToolChoice) -> Json {
     Auto => Json::string("auto")
     None_ => Json::string("none")
     Required => Json::string("required")
-    Named(name~) => Json::object({ "type": Json::string("tool"), "name": Json::string(name) })
+    Named(name~) =>
+      Json::object({ "type": Json::string("tool"), "name": Json::string(name) })
   }
 }
 
@@ -56,7 +57,7 @@ pub(all) struct GenerateOptions {
   tracker : ResponseIdTracker?
   /// The most model rounds `Chat.stream_text` may run (Effect `maxSteps`).
   /// Defaults to `1`. `LanguageModel` ignores this field.
-  max_steps : Int
+  max_steps : Int32
 }
 
 ///|
@@ -71,7 +72,7 @@ pub fn GenerateOptions::make(
   object_name? : String,
   schema? : Json,
   tracker? : ResponseIdTracker,
-  max_steps~ : Int = 1,
+  max_steps~ : Int32 = 1,
 ) -> GenerateOptions {
   {
     prompt,
@@ -82,7 +83,11 @@ pub fn GenerateOptions::make(
     object_name,
     schema,
     tracker,
-    max_steps: if max_steps < 1 { 1 } else { max_steps },
+    max_steps: if max_steps < 1 {
+      1
+    } else {
+      max_steps
+    },
   }
 }
 
@@ -95,7 +100,9 @@ pub(all) struct GenerateTextResponse {
 
 ///|
 /// Builds a text response from parts.
-pub fn GenerateTextResponse::make(content : ArrayView[ResponsePart]) -> GenerateTextResponse {
+pub fn GenerateTextResponse::make(
+  content : ArrayView[ResponsePart],
+) -> GenerateTextResponse {
   { content: content.to_owned(), }
 }
 
@@ -107,31 +114,41 @@ pub fn GenerateTextResponse::text(self : GenerateTextResponse) -> String {
 
 ///|
 /// Complete reasoning parts.
-pub fn GenerateTextResponse::reasoning(self : GenerateTextResponse) -> Array[ResponsePart] {
+pub fn GenerateTextResponse::reasoning(
+  self : GenerateTextResponse,
+) -> Array[ResponsePart] {
   response_reasoning(self.content[:])
 }
 
 ///|
 /// Concatenated reasoning text, if any.
-pub fn GenerateTextResponse::reasoning_text(self : GenerateTextResponse) -> String? {
+pub fn GenerateTextResponse::reasoning_text(
+  self : GenerateTextResponse,
+) -> String? {
   response_reasoning_text(self.content[:])
 }
 
 ///|
 /// Complete tool-call parts.
-pub fn GenerateTextResponse::tool_calls(self : GenerateTextResponse) -> Array[ResponsePart] {
+pub fn GenerateTextResponse::tool_calls(
+  self : GenerateTextResponse,
+) -> Array[ResponsePart] {
   response_tool_calls(self.content[:])
 }
 
 ///|
 /// Complete tool-result parts.
-pub fn GenerateTextResponse::tool_results(self : GenerateTextResponse) -> Array[ResponsePart] {
+pub fn GenerateTextResponse::tool_results(
+  self : GenerateTextResponse,
+) -> Array[ResponsePart] {
   response_tool_results(self.content[:])
 }
 
 ///|
 /// Finish reason, or `Unknown` when no finish part is present.
-pub fn GenerateTextResponse::finish_reason(self : GenerateTextResponse) -> FinishReason {
+pub fn GenerateTextResponse::finish_reason(
+  self : GenerateTextResponse,
+) -> FinishReason {
   response_finish_reason(self.content[:])
 }
 
@@ -166,7 +183,9 @@ pub fn GenerateObjectResponse::text(self : GenerateObjectResponse) -> String {
 
 ///|
 /// Finish reason, or `Unknown`.
-pub fn GenerateObjectResponse::finish_reason(self : GenerateObjectResponse) -> FinishReason {
+pub fn GenerateObjectResponse::finish_reason(
+  self : GenerateObjectResponse,
+) -> FinishReason {
   response_finish_reason(self.content[:])
 }
 
@@ -282,7 +301,11 @@ fn prepare_request(
 }
 
 ///|
-fn maybe_mark_tracker(options : GenerateOptions, request : ProviderRequest, parts : ArrayView[ResponsePart]) -> Unit {
+fn maybe_mark_tracker(
+  options : GenerateOptions,
+  request : ProviderRequest,
+  parts : ArrayView[ResponsePart],
+) -> Unit {
   match options.tracker {
     None => ()
     Some(tracker) => {
@@ -329,7 +352,9 @@ pub fn LanguageModel::make(
 /// A scripted model that returns the next prepared turn on each call.
 /// Turns are consumed in order; a call past the last turn fails with
 /// `InvalidResponseError`.
-pub fn LanguageModel::scripted(turns : ArrayView[Array[ResponsePart]]) -> LanguageModel {
+pub fn LanguageModel::scripted(
+  turns : ArrayView[Array[ResponsePart]],
+) -> LanguageModel {
   let remaining : @State.Ref[Array[Array[ResponsePart]]] = @State.Ref::new(
     turns.iter().map(t => t).to_array(),
   )
@@ -397,7 +422,9 @@ pub fn LanguageModel::generate_text_from(
   prompt : String,
   toolkit? : Toolkit,
 ) -> GenerateTextResponse raise AiError {
-  self.generate_text(GenerateOptions::make(prompt=Prompt::make(prompt), toolkit?=toolkit))
+  self.generate_text(
+    GenerateOptions::make(prompt=Prompt::make(prompt), toolkit?),
+  )
 }
 
 ///|
@@ -405,18 +432,16 @@ fn parse_object_value(text : String, allow_empty : Bool) -> Json? raise AiError 
   let trimmed = text.trim().to_owned()
   if trimmed.length() == 0 {
     if allow_empty {
-      return (None)
+      return None
     }
-    raise (
-      AiError::make(
-        source="LanguageModel",
-        operation="generateObject",
-        reason=StructuredOutputError(
-          description="model returned empty output",
-          response_text=text,
-          metadata=Map([]),
-          usage=None,
-        ),
+    raise AiError::make(
+      source="LanguageModel",
+      operation="generateObject",
+      reason=StructuredOutputError(
+        description="model returned empty output",
+        response_text=text,
+        metadata=Map([]),
+        usage=None,
       ),
     )
   }
@@ -453,9 +478,13 @@ pub fn LanguageModel::generate_object(
       }
   }
   let schema = options.schema.unwrap_or(Json::object(Map([])))
-  let parts = self.run_generate(options, Json(object_name~, schema~), operation="generateObject")
+  let parts = self.run_generate(
+    options,
+    Json(object_name~, schema~),
+    operation="generateObject",
+  )
   let value = parse_object_value(response_text(parts[:]), options.allow_empty)
-  GenerateObjectResponse::make(parts[:], value?=value)
+  GenerateObjectResponse::make(parts[:], value?)
 }
 
 ///|
@@ -480,20 +509,18 @@ fn resolve_stream_part(
             let result = toolkit.handle(name, params, tool_call_id=id) catch {
               e => return @Stream.Stream::fail(e)
             }
-            @Stream.Stream::from_array(
-              [
-                part,
-                tool_result_response(
-                  id~,
-                  name~,
-                  is_failure=result.is_failure,
-                  result=result.result,
-                  encoded_result=result.encoded_result,
-                  provider_executed=false,
-                  preliminary=result.preliminary,
-                ),
-              ],
-            )
+            @Stream.Stream::from_array([
+              part,
+              tool_result_response(
+                id~,
+                name~,
+                is_failure=result.is_failure,
+                result=result.result,
+                encoded_result=result.encoded_result,
+                provider_executed=false,
+                preliminary=result.preliminary,
+              ),
+            ])
           }
       }
     }
@@ -519,9 +546,7 @@ pub fn LanguageModel::stream_text(
         Some(h) => h
         None => self.generate_text_fn
       }
-      let parts = hook(request) catch {
-        e => return @Stream.Stream::fail(e)
-      }
+      let parts = hook(request) catch { e => return @Stream.Stream::fail(e) }
       @Stream.Stream::from_iter(parts.iter())
     }
   }
@@ -536,5 +561,5 @@ pub fn LanguageModel::stream_text(
   let acc : @State.Ref[Array[ResponsePart]] = @State.Ref::new([])
   resolved
   .tap(fn(part) { acc.get().push(part) })
-  .ensuring(() => { maybe_mark_tracker(options, request, acc.get()[:]) })
+  .ensuring(() => maybe_mark_tracker(options, request, acc.get()[:]))
 }

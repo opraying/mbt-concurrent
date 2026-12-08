@@ -354,12 +354,11 @@ fn osb_run(op : String, input : Json) -> Json raise {
       guard osb_field(input, "hex") is String(h) else {
         fail("schema_binary oracle: bad input")
       }
-      try {
-        osb_layout(osb_field(input, "spec"))
-        .codec(fingerprint~)
-        .decode(osb_unhex(h))
-      } catch {
-        @Encoding.EncodingError(message~, ..) => { "error": Json::string(message) }
+      osb_layout(osb_field(input, "spec"))
+      .codec(fingerprint~)
+      .decode(osb_unhex(h)) catch {
+        @Encoding.EncodingError(message~, ..) =>
+          { "error": Json::string(message) }
         _ => { "raised": true }
       }
     }
@@ -399,7 +398,8 @@ fn osb_run(op : String, input : Json) -> Json raise {
       for c in chunks {
         guard c is String(h) else { fail("schema_binary oracle: bad chunk") }
         let step : Json = Json::array(p.feed(osb_unhex(h))) catch {
-          @Encoding.EncodingError(message~, ..) => { "error": Json::string(message) }
+          @Encoding.EncodingError(message~, ..) =>
+            { "error": Json::string(message) }
           _ => { "raised": true }
         }
         steps.push(step)
@@ -408,7 +408,8 @@ fn osb_run(op : String, input : Json) -> Json raise {
         p.end()
         Json::string("end")
       } catch {
-        @Encoding.EncodingError(message~, ..) => { "error": Json::string(message) }
+        @Encoding.EncodingError(message~, ..) =>
+          { "error": Json::string(message) }
       }
       steps.push(last)
       Json::array(steps)

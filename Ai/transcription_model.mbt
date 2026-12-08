@@ -6,14 +6,14 @@
 #derive(Eq, @debug.Debug)
 pub(all) struct TranscriptionUsage {
   duration_seconds : Double?
-  tokens : Int?
+  tokens : Int32?
 }
 
 ///|
 /// Builds transcription usage.
 pub fn TranscriptionUsage::make(
   duration_seconds? : Double,
-  tokens? : Int,
+  tokens? : Int32,
 ) -> TranscriptionUsage {
   { duration_seconds, tokens, }
 }

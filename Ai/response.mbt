@@ -48,19 +48,19 @@ pub fn FinishReason::from_string(s : StringView) -> FinishReason {
 /// Input (prompt) token utilization (Effect `Response.Usage.inputTokens`).
 #derive(Eq, @debug.Debug)
 pub(all) struct InputTokenUsage {
-  uncached : Int?
-  total : Int?
-  cache_read : Int?
-  cache_write : Int?
+  uncached : Int32?
+  total : Int32?
+  cache_read : Int32?
+  cache_write : Int32?
 }
 
 ///|
 /// Builds `InputTokenUsage`.
 pub fn InputTokenUsage::make(
-  uncached? : Int,
-  total? : Int,
-  cache_read? : Int,
-  cache_write? : Int,
+  uncached? : Int32,
+  total? : Int32,
+  cache_read? : Int32,
+  cache_write? : Int32,
 ) -> InputTokenUsage {
   { uncached, total, cache_read, cache_write, }
 }
@@ -75,17 +75,17 @@ pub fn InputTokenUsage::empty() -> InputTokenUsage {
 /// Output (response) token utilization (Effect `Response.Usage.outputTokens`).
 #derive(Eq, @debug.Debug)
 pub(all) struct OutputTokenUsage {
-  total : Int?
-  text : Int?
-  reasoning : Int?
+  total : Int32?
+  text : Int32?
+  reasoning : Int32?
 }
 
 ///|
 /// Builds `OutputTokenUsage`.
 pub fn OutputTokenUsage::make(
-  total? : Int,
-  text? : Int,
-  reasoning? : Int,
+  total? : Int32,
+  text? : Int32,
+  reasoning? : Int32,
 ) -> OutputTokenUsage {
   { total, text, reasoning, }
 }
@@ -120,7 +120,7 @@ pub fn Usage::empty() -> Usage {
 }
 
 ///|
-fn opt_int_field(m : Map[String, Json], key : String) -> Int? {
+fn opt_int_field(m : Map[String, Json], key : String) -> Int32? {
   match m.get(key) {
     Some(Number(n, ..)) => Some(n.to_int())
     _ => None
@@ -155,7 +155,7 @@ fn output_token_usage_from_json(j : Json) -> OutputTokenUsage {
 }
 
 ///|
-fn opt_int_json(n : Int?) -> Json? {
+fn opt_int_json(n : Int32?) -> Json? {
   match n {
     Some(v) => Some(Json::number(v.to_double()))
     None => None
@@ -483,12 +483,18 @@ pub fn response_reasoning_text(parts : ArrayView[ResponsePart]) -> String? {
       _ => ()
     }
   }
-  if texts.is_empty() { None } else { Some(texts.join("")) }
+  if texts.is_empty() {
+    None
+  } else {
+    Some(texts.join(""))
+  }
 }
 
 ///|
 /// Complete reasoning parts, in order.
-pub fn response_reasoning(parts : ArrayView[ResponsePart]) -> Array[ResponsePart] {
+pub fn response_reasoning(
+  parts : ArrayView[ResponsePart],
+) -> Array[ResponsePart] {
   let out : Array[ResponsePart] = []
   for part in parts {
     match part {
@@ -501,7 +507,9 @@ pub fn response_reasoning(parts : ArrayView[ResponsePart]) -> Array[ResponsePart
 
 ///|
 /// Complete tool-call parts, in order.
-pub fn response_tool_calls(parts : ArrayView[ResponsePart]) -> Array[ResponsePart] {
+pub fn response_tool_calls(
+  parts : ArrayView[ResponsePart],
+) -> Array[ResponsePart] {
   let out : Array[ResponsePart] = []
   for part in parts {
     match part {
@@ -514,7 +522,9 @@ pub fn response_tool_calls(parts : ArrayView[ResponsePart]) -> Array[ResponsePar
 
 ///|
 /// Complete tool-result parts, in order.
-pub fn response_tool_results(parts : ArrayView[ResponsePart]) -> Array[ResponsePart] {
+pub fn response_tool_results(
+  parts : ArrayView[ResponsePart],
+) -> Array[ResponsePart] {
   let out : Array[ResponsePart] = []
   for part in parts {
     match part {
@@ -550,7 +560,10 @@ pub fn response_usage(parts : ArrayView[ResponsePart]) -> Usage {
 }
 
 ///|
-fn response_metadata_json(metadata : ResponseMetadata, dest : Map[String, Json]) -> Unit {
+fn response_metadata_json(
+  metadata : ResponseMetadata,
+  dest : Map[String, Json],
+) -> Unit {
   if !metadata.is_empty() {
     dest["metadata"] = ProviderOptions::to_json(metadata)
   }
@@ -573,14 +586,16 @@ pub fn ResponsePart::to_json(self : ResponsePart) -> Json {
       m["text"] = Json::string(text)
       response_metadata_json(metadata, m)
     }
-    TextStart(id~, metadata~) | TextEnd(id~, metadata~) | ReasoningStart(
-      id~,
-      metadata~,
-    ) | ReasoningEnd(id~, metadata~) | ToolParamsEnd(id~, metadata~) => {
+    TextStart(id~, metadata~)
+    | TextEnd(id~, metadata~)
+    | ReasoningStart(id~, metadata~)
+    | ReasoningEnd(id~, metadata~)
+    | ToolParamsEnd(id~, metadata~) => {
       m["id"] = Json::string(id)
       response_metadata_json(metadata, m)
     }
-    TextDelta(id~, delta~, metadata~) | ReasoningDelta(id~, delta~, metadata~)
+    TextDelta(id~, delta~, metadata~)
+    | ReasoningDelta(id~, delta~, metadata~)
     | ToolParamsDelta(id~, delta~, metadata~) => {
       m["id"] = Json::string(id)
       m["delta"] = Json::string(delta)
@@ -636,7 +651,7 @@ pub fn ResponsePart::to_json(self : ResponsePart) -> Json {
       m["data"] = Json::string(@base64.encode(data[:]))
       response_metadata_json(metadata, m)
     }
-    Source(source~) => {
+    Source(source~) =>
       match source {
         Document(id~, media_type~, title~, file_name~, metadata~) => {
           m["sourceType"] = Json::string("document")
@@ -656,7 +671,6 @@ pub fn ResponsePart::to_json(self : ResponsePart) -> Json {
           response_metadata_json(metadata, m)
         }
       }
-    }
     ResponseMetadata(id~, model_id~, timestamp~, metadata~) => {
       if id is Some(v) {
         m["id"] = Json::string(v)
@@ -719,7 +733,9 @@ pub fn ResponsePart::from_json(j : Json) -> ResponsePart? {
         "text" =>
           Some(Text(text=json_string_field(m, "text").unwrap_or(""), metadata~))
         "text-start" =>
-          Some(TextStart(id=json_string_field(m, "id").unwrap_or(""), metadata~))
+          Some(
+            TextStart(id=json_string_field(m, "id").unwrap_or(""), metadata~),
+          )
         "text-delta" =>
           Some(
             TextDelta(
@@ -732,11 +748,17 @@ pub fn ResponsePart::from_json(j : Json) -> ResponsePart? {
           Some(TextEnd(id=json_string_field(m, "id").unwrap_or(""), metadata~))
         "reasoning" =>
           Some(
-            Reasoning(text=json_string_field(m, "text").unwrap_or(""), metadata~),
+            Reasoning(
+              text=json_string_field(m, "text").unwrap_or(""),
+              metadata~,
+            ),
           )
         "reasoning-start" =>
           Some(
-            ReasoningStart(id=json_string_field(m, "id").unwrap_or(""), metadata~),
+            ReasoningStart(
+              id=json_string_field(m, "id").unwrap_or(""),
+              metadata~,
+            ),
           )
         "reasoning-delta" =>
           Some(
@@ -769,7 +791,10 @@ pub fn ResponsePart::from_json(j : Json) -> ResponsePart? {
           )
         "tool-params-end" =>
           Some(
-            ToolParamsEnd(id=json_string_field(m, "id").unwrap_or(""), metadata~),
+            ToolParamsEnd(
+              id=json_string_field(m, "id").unwrap_or(""),
+              metadata~,
+            ),
           )
         "tool-call" =>
           Some(
@@ -807,10 +832,7 @@ pub fn ResponsePart::from_json(j : Json) -> ResponsePart? {
           )
         "file" => {
           let data = match json_string_field(m, "data") {
-            Some(s) =>
-              @base64.decode(s) catch {
-                _ => Bytes::make(0, b'\x00')
-              }
+            Some(s) => @base64.decode(s) catch { _ => Bytes::make(0, b'\x00') }
             None => Bytes::make(0, b'\x00')
           }
           Some(
@@ -909,13 +931,13 @@ pub fn Prompt::from_response_parts(parts : ArrayView[ResponsePart]) -> Prompt {
       _ => ()
     }
   }
-  let active_text : Map[String, (Int, String, ProviderOptions)] = Map([])
-  let active_reasoning : Map[String, (Int, String, ProviderOptions)] = Map([])
+  let active_text : Map[String, (Int32, String, ProviderOptions)] = Map([])
+  let active_reasoning : Map[String, (Int32, String, ProviderOptions)] = Map([])
   fn push_assistant(part : PromptPart) -> Unit {
     assistant_parts.push(Some(part))
   }
 
-  fn reserve_assistant() -> Int {
+  fn reserve_assistant() -> Int32 {
     let index = assistant_parts.length()
     assistant_parts.push(None)
     index
@@ -954,7 +976,9 @@ pub fn Prompt::from_response_parts(parts : ArrayView[ResponsePart]) -> Prompt {
         match active_reasoning.get(id) {
           Some((index, text, options)) =>
             active_reasoning[id] = (
-              index, text + delta, options.merge(metadata),
+              index,
+              text + delta,
+              options.merge(metadata),
             )
           None => ()
         }

@@ -27,10 +27,6 @@ import {
 supported_targets = "native+wasm+js"
 
 options(
-  "allow-experimental-packages": [
-    "moonbitlang/core/async",
-  ],
-  targets: {
-    "redis_live_test.mbt": [ "native" ],
-  },
+  "allow-experimental-packages": [ "moonbitlang/core/async" ],
+  targets: { "redis_live_test.mbt": [ "native" ] },
 )

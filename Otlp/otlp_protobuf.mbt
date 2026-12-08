@@ -63,7 +63,11 @@ fn PbWriter::write_fixed64_u64(self : PbWriter, value : UInt64) -> Unit {
 ///|
 fn PbWriter::write_double(self : PbWriter, value : Double) -> Unit {
   // Match Effect / JS canonical quiet NaN 0x7ff8_0000_0000_0000.
-  let bits = if value.is_nan() { 0x7FF8000000000000UL } else { value.reinterpret_as_uint64() }
+  let bits = if value.is_nan() {
+    0x7FF8000000000000UL
+  } else {
+    value.reinterpret_as_uint64()
+  }
   self.write_fixed64_u64(bits)
 }
 

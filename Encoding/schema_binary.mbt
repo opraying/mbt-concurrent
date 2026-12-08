@@ -385,7 +385,10 @@ pub fn[A] BinaryParser::feed(
         return self.fail_with(sb_invalid(expected, got~), out)
       Header(header_len, frame_len) => {
         if frame_len == 0 {
-          return self.fail_with(sb_invalid("nonzero frame length", got="0"), out)
+          return self.fail_with(
+            sb_invalid("nonzero frame length", got="0"),
+            out,
+          )
         }
         if self.max_frame_size is Some(m) && frame_len > m {
           return self.fail_with(
@@ -441,7 +444,10 @@ pub fn[A] BinaryParser::end(self : BinaryParser[A]) -> Unit raise EncodingError 
   let leftover = self.pending
   self.pending = []
   if leftover.length() > 0 {
-    raise sb_invalid("complete value", got=sb_format_u8(Bytes::from_array(leftover)[:]))
+    raise sb_invalid(
+      "complete value",
+      got=sb_format_u8(Bytes::from_array(leftover)[:]),
+    )
   }
 }
 

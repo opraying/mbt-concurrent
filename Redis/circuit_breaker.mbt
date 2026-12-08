@@ -57,16 +57,28 @@ pub fn CircuitBreakerRedisStore::tag() -> @Layer.ServiceTag[
 }
 
 ///|
-let cb_admit_script : RedisScript = redis_script(lua_cb_admit(), number_of_keys=1)
+let cb_admit_script : RedisScript = redis_script(
+  lua_cb_admit(),
+  number_of_keys=1,
+)
 
 ///|
-let cb_record_script : RedisScript = redis_script(lua_cb_record(), number_of_keys=1)
+let cb_record_script : RedisScript = redis_script(
+  lua_cb_record(),
+  number_of_keys=1,
+)
 
 ///|
-let cb_state_script : RedisScript = redis_script(lua_cb_state(), number_of_keys=1)
+let cb_state_script : RedisScript = redis_script(
+  lua_cb_state(),
+  number_of_keys=1,
+)
 
 ///|
-let cb_renew_script : RedisScript = redis_script(lua_cb_renew(), number_of_keys=1)
+let cb_renew_script : RedisScript = redis_script(
+  lua_cb_renew(),
+  number_of_keys=1,
+)
 
 ///|
 fn[D : @Concurrent.ToDuration] duration_ms_positive(d : D) -> Int64 {
@@ -121,7 +133,12 @@ fn trip_policy_args(policy : @Resilience.BreakerTripPolicy) -> Array[String] {
   match policy {
     Consecutive(n) => ["Consecutive", n.to_string(), "0", "0"]
     FailureRate(threshold~, size~, minimum_calls~) =>
-      ["Rate", threshold.to_string(), minimum_calls.to_string(), size.to_string()]
+      [
+        "Rate",
+        threshold.to_string(),
+        minimum_calls.to_string(),
+        size.to_string(),
+      ]
   }
 }
 
@@ -134,11 +151,10 @@ pub async fn CircuitBreakerRedisStore::admit(
 ) -> @Concurrent.Outcome[CircuitBreakerAdmission, RedisError] noraise {
   let rkey = self.redis_key(key)
   match
-    self.redis.eval(
-      cb_admit_script,
-      keys=[rkey],
-      args=[self.lease_ms.to_string(), self.idle_ms.to_string()],
-    ) {
+    self.redis.eval(cb_admit_script, keys=[rkey], args=[
+      self.lease_ms.to_string(),
+      self.idle_ms.to_string(),
+    ]) {
     Success(v) => {
       let items = redis_array(v)
       if items.is_empty() {
@@ -151,9 +167,7 @@ pub async fn CircuitBreakerRedisStore::admit(
           } else {
             0L
           }
-          Failure(
-            redis_command_error("CircuitOpen retry_after_ms=\{remain}"),
-          )
+          Failure(redis_command_error("CircuitOpen retry_after_ms=\{remain}"))
         }
         "halfopen" => Failure(redis_command_error("CircuitHalfOpen"))
         "ok" => {
@@ -164,25 +178,26 @@ pub async fn CircuitBreakerRedisStore::admit(
           let probe = redis_value_int(items[2]).unwrap_or(0L) == 1L
           let openings = redis_value_int(items[3]).unwrap_or(0L).to_int()
           let moved = redis_value_int(items[4]).unwrap_or(0L) == 1L
-          Success(
-            {
-              generation,
-              probe,
-              consecutive_openings: openings,
-              moved_to_half_open: moved,
-            },
-          )
+          Success({
+            generation,
+            probe,
+            consecutive_openings: openings,
+            moved_to_half_open: moved,
+          })
         }
         other =>
-          Failure(redis_protocol_error("admit returned unexpected tag \{other}"))
+          Failure(
+            redis_protocol_error("admit returned unexpected tag \{other}"),
+          )
       }
     }
-    other => other.map(_ => {
-      generation: "0",
-      probe: false,
-      consecutive_openings: 0,
-      moved_to_half_open: false,
-    })
+    other =>
+      other.map(_ => {
+        generation: "0",
+        probe: false,
+        consecutive_openings: 0,
+        moved_to_half_open: false,
+      })
   }
 }
 
@@ -261,8 +276,7 @@ pub async fn CircuitBreakerRedisStore::state(
               retry_after_ms=if remaining < 0L { 0L } else { remaining },
               consecutive_openings=openings,
             )
-          "HalfOpen" =>
-            HalfOpen(probing~, consecutive_openings=openings)
+          "HalfOpen" => HalfOpen(probing~, consecutive_openings=openings)
           _ => Closed
         },
       )
@@ -280,15 +294,11 @@ pub async fn CircuitBreakerRedisStore::renew(
   generation~ : String,
 ) -> @Concurrent.Outcome[Bool, RedisError] noraise {
   match
-    self.redis.eval(
-      cb_renew_script,
-      keys=[self.redis_key(key)],
-      args=[
-        generation,
-        self.lease_ms.to_string(),
-        self.idle_ms.to_string(),
-      ],
-    ) {
+    self.redis.eval(cb_renew_script, keys=[self.redis_key(key)], args=[
+      generation,
+      self.lease_ms.to_string(),
+      self.idle_ms.to_string(),
+    ]) {
     Success(v) => Success(redis_value_int(v).unwrap_or(0L) == 1L)
     other => other.map(_ => false)
   }

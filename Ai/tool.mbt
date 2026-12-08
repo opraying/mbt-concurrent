@@ -318,13 +318,19 @@ pub fn NameMapper::provider_names(self : NameMapper) -> Array[String] {
 
 ///|
 /// Look up the custom name for a provider name, or return the input.
-pub fn NameMapper::get_custom_name(self : NameMapper, provider_name : String) -> String {
+pub fn NameMapper::get_custom_name(
+  self : NameMapper,
+  provider_name : String,
+) -> String {
   self.provider_to_custom.get(provider_name).unwrap_or(provider_name)
 }
 
 ///|
 /// Look up the provider name for a custom name, or return the input.
-pub fn NameMapper::get_provider_name(self : NameMapper, custom_name : String) -> String {
+pub fn NameMapper::get_provider_name(
+  self : NameMapper,
+  custom_name : String,
+) -> String {
   self.custom_to_provider.get(custom_name).unwrap_or(custom_name)
 }
 
@@ -391,9 +397,7 @@ fn collect_objects(root : Json) -> Array[Map[String, Json]] {
 /// Parse JSON while rejecting `__proto__` and constructor-prototype pollution
 /// (Effect `Tool.unsafeSecureJsonParse`, adapted from secure-json-parse).
 pub fn unsafe_secure_json_parse(text : String) -> Result[Json, String] {
-  let parsed = @json.parse(text) catch {
-    e => return Err(e.to_string())
-  }
+  let parsed = @json.parse(text) catch { e => return Err(e.to_string()) }
   match parsed {
     Object(_) | Array(_) => {
       let suspect = text.contains("\"__proto__\"") ||

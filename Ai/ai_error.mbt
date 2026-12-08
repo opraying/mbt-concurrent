@@ -5,14 +5,14 @@
 /// `AiError.HttpResponseDetails`).
 #derive(Eq, @debug.Debug)
 pub(all) struct HttpResponseDetails {
-  status : Int
+  status : Int32
   headers : Map[String, String]
 }
 
 ///|
 /// Builds `HttpResponseDetails`.
 pub fn HttpResponseDetails::make(
-  status : Int,
+  status : Int32,
   headers~ : Map[String, String] = Map([]),
 ) -> HttpResponseDetails {
   { status, headers, }
@@ -22,17 +22,17 @@ pub fn HttpResponseDetails::make(
 /// Token usage attached to some output errors (Effect `AiError.UsageInfo`).
 #derive(Eq, @debug.Debug)
 pub(all) struct UsageInfo {
-  prompt_tokens : Int?
-  completion_tokens : Int?
-  total_tokens : Int?
+  prompt_tokens : Int32?
+  completion_tokens : Int32?
+  total_tokens : Int32?
 }
 
 ///|
 /// Builds `UsageInfo`.
 pub fn UsageInfo::make(
-  prompt_tokens? : Int,
-  completion_tokens? : Int,
-  total_tokens? : Int,
+  prompt_tokens? : Int32,
+  completion_tokens? : Int32,
+  total_tokens? : Int32,
 ) -> UsageInfo {
   { prompt_tokens, completion_tokens, total_tokens, }
 }
@@ -236,7 +236,7 @@ pub fn AiErrorReason::description(self : AiErrorReason) -> String? {
 /// Map an HTTP status code to an `AiErrorReason` (Effect
 /// `AiError.reasonFromHttpStatus`).
 pub fn reason_from_http_status(
-  status : Int,
+  status : Int32,
   body? : Json,
   http? : HttpContext,
   metadata~ : ProviderMetadata = Map([]),
@@ -252,13 +252,7 @@ pub fn reason_from_http_status(
         metadata~,
         http~,
       )
-    401 =>
-      AuthenticationError(
-        kind=InvalidKey,
-        description~,
-        metadata~,
-        http~,
-      )
+    401 => AuthenticationError(kind=InvalidKey, description~, metadata~, http~)
     403 =>
       AuthenticationError(
         kind=InsufficientPermissions,
@@ -283,7 +277,7 @@ pub fn reason_from_http_status(
 ///|
 /// Format an HTTP error description (Effect `AiError.buildErrorDescription`).
 pub fn build_error_description(
-  status : Int,
+  status : Int32,
   message? : String,
   operation~ : String,
   url~ : String,
@@ -311,7 +305,11 @@ pub fn build_error_description(
   }
   if message is None {
     if body is Some(b) {
-      let truncated = if b.length() > 200 { b[:200].to_owned() + "..." } else { b }
+      let truncated = if b.length() > 200 {
+        b[:200].to_owned() + "..."
+      } else {
+        b
+      }
       parts.push("Response: \{truncated}")
     }
   }
@@ -373,7 +371,6 @@ pub impl Show for AiError with fn output(self, logger) {
 
 ///|
 pub extend AiError with Show::{output, to_string}
-
 
 ///|
 /// Invalid constructor argument for Skill or IdGenerator (Effect

@@ -47,7 +47,10 @@ fn json_accept() -> Array[(String, String)] {
 
 ///|
 test "decodeNameHeader: printable, base64 wrap, BOM kept, fatal UTF-8" {
-  assert_eq(@Mcp.McpServer::decode_name_header("tools/list"), Some("tools/list"))
+  assert_eq(
+    @Mcp.McpServer::decode_name_header("tools/list"),
+    Some("tools/list"),
+  )
   assert_eq(@Mcp.McpServer::decode_name_header("ok\tname"), Some("ok\tname"))
   assert_eq(@Mcp.McpServer::decode_name_header("bad\nname"), None)
   let hello = @Encoding.Base64::encode(@utf8.encode("café"))
@@ -72,9 +75,8 @@ test "registerSkill: validates URI, frontmatter and overlap" {
   server.register_skill("skill://demo/SKILL.md", files[:])
   let mut bad_uri = false
   ignore(server.register_skill("not-a-uri", files[:])) catch {
-    @Mcp.McpIllegalArgumentError(e) => {
+    @Mcp.McpIllegalArgumentError(e) =>
       bad_uri = e.message.contains("<scheme>://")
-    }
   }
   assert_true(bad_uri)
   let mut bad_name = false
@@ -84,9 +86,8 @@ test "registerSkill: validates URI, frontmatter and overlap" {
       [@Mcp.SkillFile::text("SKILL.md", skill_md("demo"))][:],
     ),
   ) catch {
-    @Mcp.McpIllegalArgumentError(e) => {
+    @Mcp.McpIllegalArgumentError(e) =>
       bad_name = e.message.contains("must equal")
-    }
   }
   assert_true(bad_name)
   let mut overlap = false
@@ -96,9 +97,8 @@ test "registerSkill: validates URI, frontmatter and overlap" {
       [@Mcp.SkillFile::text("SKILL.md", skill_md("nested"))][:],
     ),
   ) catch {
-    @Mcp.McpIllegalArgumentError(e) => {
+    @Mcp.McpIllegalArgumentError(e) =>
       overlap = e.message.contains("contains or lies inside")
-    }
   }
   assert_true(overlap)
 }
@@ -116,7 +116,9 @@ async test "skills/list and skills/get work on a sessionful server" {
     )
     let caps = server.capabilities().to_json()
     assert_true(caps.stringify().contains("io.modelcontextprotocol/skills"))
-    let client = server.http_router(tg, allow_session_termination=true).to_client()
+    let client = server
+      .http_router(tg, allow_session_termination=true)
+      .to_client()
     let headers = json_accept()
     let init = exec_http(
       client,
@@ -231,11 +233,11 @@ async test "layerHttpRequestScoped rejects sessionful protocols with Effect's wo
       @Mcp.McpServer::layer(name="stateful", version="1.0"),
     )
     let scope = @Async.AsyncScope::new()
-    defer (
-      @async.protect_from_cancel(() => {
-        ignore(scope.close_sequential(Succeeded, 5000))
-      }) catch { _ => () }
-    )
+    defer (@async.protect_from_cancel(() => {
+      ignore(scope.close_sequential(Succeeded, 5000))
+    }) catch {
+      _ => ()
+    })
     match app.build_scoped(scope) {
       ExitSuccess(_) => fail("expected IllegalArgumentError")
       ExitFailure(cause) => {
@@ -254,11 +256,9 @@ async test "layerHttpRequestScoped rejects sessionful protocols with Effect's wo
 ///|
 async test "request-scoped HTTP: no session, no initialize, DELETE 405, listChanged false" {
   @async.with_task_group(tg => {
-    let server = @Mcp.McpServer::make(
-      name="stateless",
-      version="1.0",
-      protocols=[@Mcp.ProtocolVersion::v2026_07_28()],
-    )
+    let server = @Mcp.McpServer::make(name="stateless", version="1.0", protocols=[
+      @Mcp.ProtocolVersion::v2026_07_28(),
+    ])
     server.register_tool(
       @Mcp.McpTool::make_raw(object_tool("ping"), handler=(_args, _ctx) => {
         @Mcp.CallToolResult::make([@Mcp.ContentBlock::text("pong")])

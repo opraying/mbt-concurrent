@@ -2,7 +2,7 @@
 
 ///|
 fn must_from_url(url : String) -> @Redis.RedisConfig raise {
-  try @Redis.RedisConfig::from_url(url) catch {
+  @Redis.RedisConfig::from_url(url) catch {
     e => fail(e.message())
   }
 }
@@ -86,4 +86,3 @@ test "from_url keeps a literal plus in the userinfo password" {
   let query = must_from_url("redis://127.0.0.1/0?password=p@ss+word")
   assert_eq(query.password, Some("p@ss word"))
 }
-

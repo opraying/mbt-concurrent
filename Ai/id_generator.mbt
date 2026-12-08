@@ -7,7 +7,7 @@ let default_id_alphabet : String = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh
 let default_id_separator : String = "_"
 
 ///|
-let default_id_size : Int = 16
+let default_id_size : Int32 = 16
 
 ///|
 /// Configuration for a custom ID generator (Effect `IdGenerator.MakeOptions`).
@@ -16,7 +16,7 @@ pub(all) struct IdGeneratorOptions {
   alphabet : String
   prefix : String?
   separator : String
-  size : Int
+  size : Int32
 }
 
 ///|
@@ -26,7 +26,7 @@ pub fn IdGeneratorOptions::make(
   alphabet~ : String = default_id_alphabet,
   prefix? : String,
   separator~ : String = default_id_separator,
-  size~ : Int = default_id_size,
+  size~ : Int32 = default_id_size,
 ) -> IdGeneratorOptions {
   { alphabet, prefix, separator, size, }
 }
@@ -37,7 +37,7 @@ pub(all) struct IdGenerator {
   alphabet : String
   prefix : String?
   separator : String
-  size : Int
+  size : Int32
   random : @Concurrent.Random
 }
 
@@ -48,7 +48,13 @@ fn IdGenerator::generate_with(self : IdGenerator) -> String {
   let mut i = 0
   while i < self.size {
     let index = (self.random.next_double() * len.to_double()).to_int()
-    let clamped = if index >= len { len - 1 } else if index < 0 { 0 } else { index }
+    let clamped = if index >= len {
+      len - 1
+    } else if index < 0 {
+      0
+    } else {
+      index
+    }
     chars.write_char(self.alphabet.get_char(clamped).unwrap())
     i = i + 1
   }
@@ -90,8 +96,8 @@ pub fn IdGenerator::make(
 ) -> IdGenerator raise AiIllegalArgumentError {
   if options.alphabet.contains(options.separator) {
     raise ai_illegal(
-        "The separator \"\{options.separator}\" must not be part of the alphabet \"\{options.alphabet}\".",
-      )
+      "The separator \"\{options.separator}\" must not be part of the alphabet \"\{options.alphabet}\".",
+    )
   }
   {
     alphabet: options.alphabet,

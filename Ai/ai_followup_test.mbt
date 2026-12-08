@@ -38,33 +38,35 @@ fn server_echo_tool() -> @Ai.Toolkit {
 ///|
 async test "@Ai.Chat.stream_text loops resolved tool rounds up to max_steps" {
   let toolkit = server_echo_tool()
-  let model = @Ai.LanguageModel::scripted(
+  let model = @Ai.LanguageModel::scripted([
     [
-      [
-        @Ai.tool_call_response(
-          id="c1",
-          name="echo",
-          params=Json::object({ "msg": Json::string("one") }),
-        ),
-        @Ai.finish_response(reason=@Ai.ToolCalls),
-      ],
-      [
-        @Ai.tool_call_response(
-          id="c2",
-          name="echo",
-          params=Json::object({ "msg": Json::string("two") }),
-        ),
-        @Ai.finish_response(reason=@Ai.ToolCalls),
-      ],
-      [@Ai.text_response(text="done"), @Ai.finish_response()],
+      @Ai.tool_call_response(
+        id="c1",
+        name="echo",
+        params=Json::object({ "msg": Json::string("one") }),
+      ),
+      @Ai.finish_response(reason=@Ai.ToolCalls),
     ],
-  )
+    [
+      @Ai.tool_call_response(
+        id="c2",
+        name="echo",
+        params=Json::object({ "msg": Json::string("two") }),
+      ),
+      @Ai.finish_response(reason=@Ai.ToolCalls),
+    ],
+    [@Ai.text_response(text="done"), @Ai.finish_response()],
+  ])
   let chat = @Ai.Chat::empty()
   let parts = expect_success(
     chat
     .stream_text(
       model,
-      @Ai.GenerateOptions::make(prompt=@Ai.Prompt::make("go"), toolkit=toolkit, max_steps=3),
+      @Ai.GenerateOptions::make(
+        prompt=@Ai.Prompt::make("go"),
+        toolkit~,
+        max_steps=3,
+      ),
     )
     .run_collect(),
   )
@@ -89,33 +91,35 @@ async test "@Ai.Chat.stream_text loops resolved tool rounds up to max_steps" {
 ///|
 async test "@Ai.Chat.stream_text stops after max_steps even if tools remain" {
   let toolkit = server_echo_tool()
-  let model = @Ai.LanguageModel::scripted(
+  let model = @Ai.LanguageModel::scripted([
     [
-      [
-        @Ai.tool_call_response(
-          id="c1",
-          name="echo",
-          params=Json::object({ "msg": Json::string("one") }),
-        ),
-        @Ai.finish_response(reason=@Ai.ToolCalls),
-      ],
-      [
-        @Ai.tool_call_response(
-          id="c2",
-          name="echo",
-          params=Json::object({ "msg": Json::string("two") }),
-        ),
-        @Ai.finish_response(reason=@Ai.ToolCalls),
-      ],
-      [@Ai.text_response(text="done"), @Ai.finish_response()],
+      @Ai.tool_call_response(
+        id="c1",
+        name="echo",
+        params=Json::object({ "msg": Json::string("one") }),
+      ),
+      @Ai.finish_response(reason=@Ai.ToolCalls),
     ],
-  )
+    [
+      @Ai.tool_call_response(
+        id="c2",
+        name="echo",
+        params=Json::object({ "msg": Json::string("two") }),
+      ),
+      @Ai.finish_response(reason=@Ai.ToolCalls),
+    ],
+    [@Ai.text_response(text="done"), @Ai.finish_response()],
+  ])
   let chat = @Ai.Chat::empty()
   let parts = expect_success(
     chat
     .stream_text(
       model,
-      @Ai.GenerateOptions::make(prompt=@Ai.Prompt::make("go"), toolkit=toolkit, max_steps=1),
+      @Ai.GenerateOptions::make(
+        prompt=@Ai.Prompt::make("go"),
+        toolkit~,
+        max_steps=1,
+      ),
     )
     .run_collect(),
   )
@@ -137,11 +141,7 @@ async test "@Ai.Chat.stream_text stops after max_steps even if tools remain" {
 ///|
 test "@Ai.should_continue_round is false for client-executed tool calls" {
   let parts = [
-    @Ai.tool_call_response(
-      id="c1",
-      name="frontend",
-      params=Json::object({}),
-    ),
+    @Ai.tool_call_response(id="c1", name="frontend", params=Json::object({})),
     @Ai.finish_response(reason=@Ai.ToolCalls),
   ]
   assert_false(@Ai.should_continue_round(parts[:]))
@@ -162,13 +162,11 @@ test "@Ai.should_continue_round is false for client-executed tool calls" {
 async test "@Ai.Chat.make_persisted get / get_or_create / generate_text" {
   let clock = @Concurrent.Clock::fake(start_ms=1000L)
   let store = @Persistence.KeyValueStore::memory()
-  let ids = @Ai.default_id_generator(
-    random=@Concurrent.Random::seeded(1UL),
-  )
+  let ids = @Ai.default_id_generator(random=@Concurrent.Random::seeded(1UL))
   let persistence = @Ai.Chat::make_persisted(
     "chats",
     store~,
-    clock=clock,
+    clock~,
     id_generator=ids,
   )
   try {
@@ -190,7 +188,8 @@ async test "@Ai.Chat.make_persisted get / get_or_create / generate_text" {
   assert_eq(loaded.history().content.length(), 2)
   assert_eq(loaded.history().plain_text().contains("pong"), true)
   let assistant = loaded.history().content[1]
-  let message_id = match assistant.options().get(@Ai.persisted_chat_options_key) {
+  let message_id = match
+    assistant.options().get(@Ai.persisted_chat_options_key) {
     Some(Object(m)) =>
       match m.get("messageId") {
         Some(String(id)) => id
@@ -207,7 +206,7 @@ async test "@Ai.Chat.make_persisted honors TTL expiry" {
   let persistence = @Ai.Chat::make_persisted(
     "ttl",
     store=@Persistence.KeyValueStore::memory(),
-    clock=clock,
+    clock~,
   )
   let chat = persistence.get_or_create(
     "short",
@@ -249,18 +248,18 @@ fn reusable_echo(text : String) -> @Ai.LanguageModel {
 async test "AgUiServer HttpApi/SSE mount streams RUN_STARTED and RUN_FINISHED" {
   let model = reusable_echo("hello")
   let layer = @Ai.layer_http("/agent")
-  let builder = layer.mount(fn(input) -> @Stream.Stream[@Ai.AgUiEvent, @Ai.AiError] {
+  let builder = layer.mount(fn(
+    input,
+  ) -> @Stream.Stream[@Ai.AgUiEvent, @Ai.AiError] {
     @Ai.from_stream_parts(
       model.stream_text(@Ai.GenerateOptions::make(prompt=@Ai.to_prompt(input))),
     )
   })
   assert_eq(layer.cache_control, "no-cache")
   let raw = builder.to_router().to_client()
-  let input = @Ai.RunAgentInput::make(
-    thread_id="t1",
-    run_id="r1",
-    messages=[@Ai.User(id="u", content=@Ai.Text("hi"), metadata=None)],
-  )
+  let input = @Ai.RunAgentInput::make(thread_id="t1", run_id="r1", messages=[
+    @Ai.User(id="u", content=@Ai.Text("hi"), metadata=None),
+  ])
   let resp = expect_success(
     raw.post(
       "http://localhost:3000/agent",
@@ -291,11 +290,11 @@ async test "AgUiServer HttpApi/SSE mount streams RUN_STARTED and RUN_FINISHED" {
 
 ///|
 async test "AgUiServer HttpApi rejects an invalid body with 400" {
-  let builder = @Ai.layer_http("/agent").mount(
-    fn(_input) -> @Stream.Stream[@Ai.AgUiEvent, Unit] {
-      @Stream.Stream::empty()
-    },
-  )
+  let builder = @Ai.layer_http("/agent").mount(fn(
+    _input,
+  ) -> @Stream.Stream[@Ai.AgUiEvent, Unit] {
+    @Stream.Stream::empty()
+  })
   let raw = builder.to_router().to_client()
   let resp = expect_success(
     raw.post(
@@ -317,7 +316,12 @@ async test "AgUiServer mount_agent rejects conflicting frontend tools with 400" 
     run_id="r",
     messages=[@Ai.User(id="u", content=@Ai.Text("hi"), metadata=None)],
     tools=[
-      { name: "echo", description: "frontend", parameters: None, metadata: None },
+      {
+        name: "echo",
+        description: "frontend",
+        parameters: None,
+        metadata: None,
+      },
     ],
   )
   let raw = builder.to_router().to_client()
@@ -332,28 +336,28 @@ async test "AgUiServer mount_agent rejects conflicting frontend tools with 400" 
 
 ///|
 async test "AgUiServer agent_stream reports pending client tool calls on RUN_FINISHED" {
-  let model = @Ai.LanguageModel::scripted(
+  let model = @Ai.LanguageModel::scripted([
     [
-      [
-        @Ai.tool_call_response(
-          id="pending-1",
-          name="frontend",
-          params=Json::object({}),
-        ),
-        @Ai.finish_response(reason=@Ai.ToolCalls),
-      ],
+      @Ai.tool_call_response(
+        id="pending-1",
+        name="frontend",
+        params=Json::object({}),
+      ),
+      @Ai.finish_response(reason=@Ai.ToolCalls),
     ],
-  )
+  ])
   let agent = @Ai.agent(@Ai.Toolkit::make([]), max_steps=2)
   let input = @Ai.RunAgentInput::make(
     thread_id="t",
     run_id="r",
     messages=[@Ai.User(id="u", content=@Ai.Text("hi"), metadata=None)],
     tools=[
-      { name: "frontend", description: "ui", parameters: None, metadata: None },
+      { name: "frontend", description: "ui", parameters: None, metadata: None, },
     ],
   )
-  let events = expect_success(@Ai.agent_stream(agent, input, model).run_collect())
+  let events = expect_success(
+    @Ai.agent_stream(agent, input, model).run_collect(),
+  )
   let last = events[events.length() - 1]
   match last {
     @Ai.RunFinished(outcome~, ..) => {

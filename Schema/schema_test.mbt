@@ -933,7 +933,10 @@ test "additional checks, filter groups, annotations, validate, 9-field Fields, d
 test "is_string_symbol matches Effect isStringSymbol" {
   let s = @Schema.Schema::string().check(@Schema.is_string_symbol())
   assert_eq(s.decode(Json::string("Symbol()")), "Symbol()")
-  assert_eq(s.decode(Json::string("Symbol(description)")), "Symbol(description)")
+  assert_eq(
+    s.decode(Json::string("Symbol(description)")),
+    "Symbol(description)",
+  )
   assert_eq(s.decode(Json::string("Symbol(a)(b)")), "Symbol(a)(b)")
   assert_true(s.decode_result(Json::string("Symbol(")) is Err(_))
   assert_true(s.decode_result(Json::string("symbol(x)")) is Err(_))

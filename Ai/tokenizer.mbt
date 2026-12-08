@@ -3,14 +3,14 @@
 ///|
 /// A tokenizer built from a prompt-to-token-ids function (Effect `Tokenizer`).
 pub(all) struct Tokenizer {
-  tokenize_prompt : (Prompt) -> Array[Int] raise AiError
+  tokenize_prompt : (Prompt) -> Array[Int32] raise AiError
 }
 
 ///|
 /// Build a tokenizer from a function that maps a `Prompt` to token ids
 /// (Effect `Tokenizer.make`). `truncate` keeps the newest messages that fit.
 pub fn Tokenizer::make(
-  tokenize : (Prompt) -> Array[Int] raise AiError,
+  tokenize : (Prompt) -> Array[Int32] raise AiError,
 ) -> Tokenizer {
   { tokenize_prompt: tokenize, }
 }
@@ -19,7 +19,7 @@ pub fn Tokenizer::make(
 /// A word tokenizer that splits text parts (and system text) on spaces.
 pub fn Tokenizer::words() -> Tokenizer {
   Tokenizer::make(fn(prompt) {
-    let tokens : Array[Int] = []
+    let tokens : Array[Int32] = []
     let mut index = 0
     fn add_words(text : String) -> Unit {
       if text.length() == 0 {
@@ -55,7 +55,7 @@ pub fn Tokenizer::words() -> Tokenizer {
 pub fn Tokenizer::tokenize(
   self : Tokenizer,
   prompt : Prompt,
-) -> Array[Int] raise AiError {
+) -> Array[Int32] raise AiError {
   (self.tokenize_prompt)(prompt)
 }
 
@@ -64,7 +64,7 @@ pub fn Tokenizer::tokenize(
 pub fn Tokenizer::tokenize_text(
   self : Tokenizer,
   text : String,
-) -> Array[Int] raise AiError {
+) -> Array[Int32] raise AiError {
   self.tokenize(Prompt::make(text))
 }
 
@@ -75,7 +75,7 @@ pub fn Tokenizer::tokenize_text(
 pub fn Tokenizer::truncate(
   self : Tokenizer,
   prompt : Prompt,
-  max_tokens : Int,
+  max_tokens : Int32,
 ) -> Prompt raise AiError {
   let input = prompt.content
   let mut output : Array[Message] = []

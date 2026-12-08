@@ -33,10 +33,7 @@ fn redis_value_show(value : RedisValue) -> String {
     Simple(s) => s
     Error(s) => "ERR \{s}"
     Integer(n) => n.to_string()
-    Bulk(b) =>
-      try @utf8.decode(b) catch {
-        _ => "<\{b.length()} bytes>"
-      }
+    Bulk(b) => @utf8.decode(b) catch { _ => "<\{b.length()} bytes>" }
     Array(items) => {
       let sb = StringBuilder()
       sb.write_char('[')
@@ -57,10 +54,7 @@ fn redis_value_show(value : RedisValue) -> String {
 pub fn RedisValue::as_string(self : RedisValue) -> String? {
   match self {
     Simple(s) => Some(s)
-    Bulk(b) =>
-      try Some(@utf8.decode(b)) catch {
-        _ => None
-      }
+    Bulk(b) => Some(@utf8.decode(b)) catch { _ => None }
     _ => None
   }
 }
@@ -225,9 +219,7 @@ fn parse_value(
     b'$' => parse_bulk(data, pos + 1, max_size)
     b'*' => parse_array(data, pos + 1, max_size)
     other =>
-      raise redis_protocol_error(
-        "unexpected RESP type byte \{other.to_int()}",
-      )
+      raise redis_protocol_error("unexpected RESP type byte \{other.to_int()}")
   }
 }
 
@@ -306,14 +298,14 @@ fn parse_array(
 
 ///|
 fn parse_resp_int(text : String) -> Int64 raise RedisError {
-  try @string.parse_int64(text) catch {
+  @string.parse_int64(text) catch {
     _ => raise redis_protocol_error("invalid RESP integer: \{text}")
   }
 }
 
 ///|
 fn bytes_to_ascii(data : Bytes) -> String raise RedisError {
-  try @utf8.decode(data) catch {
+  @utf8.decode(data) catch {
     _ => raise redis_protocol_error("RESP line is not valid UTF-8")
   }
 }

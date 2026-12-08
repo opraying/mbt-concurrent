@@ -22,7 +22,9 @@ fn has_failure_marker(metadata : AgUiMetadata?) -> Bool {
 
 ///|
 fn parse_json_value(text : String) -> Json {
-  @json.parse(text) catch { _ => Json::string(text) }
+  @json.parse(text) catch {
+    _ => Json::string(text)
+  }
 }
 
 ///|
@@ -31,11 +33,11 @@ fn parse_json_value(text : String) -> Json {
 fn can_parse_url(s : String) -> Bool {
   let mut i = 0
   while i + 2 < s.length() {
-    if s[i : i + 3].to_owned() == "://" {
+    if s[i:i + 3].to_owned() == "://" {
       if i == 0 {
         return false
       }
-      let rest = s[i + 3 :].to_owned()
+      let rest = s[i + 3:].to_owned()
       return rest.length() > 0 &&
         !rest.has_prefix("/") &&
         !rest.has_prefix("?") &&
@@ -46,6 +48,7 @@ fn can_parse_url(s : String) -> Bool {
   false
 }
 
+///|
 fn default_media_type(part : AgUiContentPart) -> String {
   match part {
     Image(..) => "image/*"
@@ -56,6 +59,7 @@ fn default_media_type(part : AgUiContentPart) -> String {
   }
 }
 
+///|
 fn user_parts(parts : Array[AgUiContentPart]) -> Array[PromptPart] {
   let out : Array[PromptPart] = []
   for part in parts {
@@ -63,8 +67,10 @@ fn user_parts(parts : Array[AgUiContentPart]) -> Array[PromptPart] {
       Text(text~) => out.push(text_part(text~))
       media => {
         let source = match media {
-          Image(source~) | Audio(source~) | Video(source~) | Document(source~) =>
-            Some(source)
+          Image(source~)
+          | Audio(source~)
+          | Video(source~)
+          | Document(source~) => Some(source)
           Text(..) => None
         }
         match source {
@@ -88,6 +94,7 @@ fn user_parts(parts : Array[AgUiContentPart]) -> Array[PromptPart] {
   out
 }
 
+///|
 fn content_as_json(content : AgUiContent) -> Json {
   match content {
     Text(s) => parse_json_value(s)
@@ -133,7 +140,8 @@ pub fn to_prompt(
       User(content~, ..) =>
         match content {
           Text(text) => messages.push(user_message_text(text))
-          Parts(parts) => messages.push(user_message(content=user_parts(parts)[:]))
+          Parts(parts) =>
+            messages.push(user_message(content=user_parts(parts)[:]))
         }
       Assistant(content~, tool_calls~, ..) => {
         let parts : Array[PromptPart] = []
@@ -166,16 +174,9 @@ pub fn to_prompt(
               None => content_as_json(content)
             }
             messages.push(
-              tool_message(
-                content=[
-                  tool_result_part(
-                    id=tool_call_id,
-                    name~,
-                    is_failure~,
-                    result~,
-                  ),
-                ],
-              ),
+              tool_message(content=[
+                tool_result_part(id=tool_call_id, name~, is_failure~, result~),
+              ]),
             )
           }
         }
@@ -185,12 +186,16 @@ pub fn to_prompt(
   Prompt::from_messages(messages[:])
 }
 
+///|
 let model_error_message : String = "The model reported an error."
 
+///|
 let run_error_message : String = "The agent run failed."
 
+///|
 let subagent_unfinished_message : String = "The subagent did not finish."
 
+///|
 fn failure_metadata() -> AgUiMetadata {
   let inner : Map[String, Json] = { "isFailure": Json::boolean(true) }
   let meta : AgUiMetadata = Map([])
@@ -198,6 +203,7 @@ fn failure_metadata() -> AgUiMetadata {
   meta
 }
 
+///|
 fn encode_result_content(encoded : Json) -> String {
   match encoded {
     String(s) => s
@@ -205,6 +211,7 @@ fn encode_result_content(encoded : Json) -> String {
   }
 }
 
+///|
 fn tool_call_start_event(
   id : String,
   name : String,
@@ -227,27 +234,38 @@ fn events_for_part(
   parent_message_id : @State.Ref[String?],
   streamed_tool_calls : @State.Ref[Map[String, Unit]],
   in_step : @State.Ref[Bool],
-  step : @State.Ref[Int],
+  step : @State.Ref[Int32],
 ) -> Array[AgUiEvent] {
   let prefix : Array[AgUiEvent] = []
   if !in_step.get() {
     in_step.set(true)
     step.set(step.get() + 1)
-    prefix.push(StepStarted(step_name="step-\{step.get()}", subagent_run_id=None))
+    prefix.push(
+      StepStarted(step_name="step-\{step.get()}", subagent_run_id=None),
+    )
   }
   let events : Array[AgUiEvent] = []
   match part {
     TextStart(id~, ..) => {
       parent_message_id.set(Some(id))
-      events.push(TextMessageStart(message_id=id, role="assistant", subagent_run_id=None))
+      events.push(
+        TextMessageStart(message_id=id, role="assistant", subagent_run_id=None),
+      )
     }
     TextDelta(id~, delta~, ..) =>
-      events.push(TextMessageContent(message_id=id, delta~, subagent_run_id=None))
-    TextEnd(id~, ..) => events.push(TextMessageEnd(message_id=id, subagent_run_id=None))
+      events.push(
+        TextMessageContent(message_id=id, delta~, subagent_run_id=None),
+      )
+    TextEnd(id~, ..) =>
+      events.push(TextMessageEnd(message_id=id, subagent_run_id=None))
     ReasoningStart(id~, ..) => {
       events.push(ReasoningStart(message_id=id, subagent_run_id=None))
       events.push(
-        ReasoningMessageStart(message_id=id, role="reasoning", subagent_run_id=None),
+        ReasoningMessageStart(
+          message_id=id,
+          role="reasoning",
+          subagent_run_id=None,
+        ),
       )
     }
     ReasoningDelta(id~, delta~, ..) =>
@@ -311,10 +329,19 @@ fn events_for_part(
     Finish(..) => {
       in_step.set(false)
       parent_message_id.set(None)
-      events.push(StepFinished(step_name="step-\{step.get()}", subagent_run_id=None))
+      events.push(
+        StepFinished(step_name="step-\{step.get()}", subagent_run_id=None),
+      )
     }
-    Error(..) => events.push(RunError(message=model_error_message, code=None, subagent_run_id=None))
-    Text(..) | Reasoning(..) | ToolApprovalRequest(..) | File(..) | Source(..)
+    Error(..) =>
+      events.push(
+        RunError(message=model_error_message, code=None, subagent_run_id=None),
+      )
+    Text(..)
+    | Reasoning(..)
+    | ToolApprovalRequest(..)
+    | File(..)
+    | Source(..)
     | ResponseMetadata(..) => ()
   }
   let out : Array[AgUiEvent] = []
@@ -337,17 +364,13 @@ pub fn events_from_parts(
   let parent_message_id : @State.Ref[String?] = @State.Ref::new(None)
   let streamed : @State.Ref[Map[String, Unit]] = @State.Ref::new(Map([]))
   let in_step : @State.Ref[Bool] = @State.Ref::new(false)
-  let step : @State.Ref[Int] = @State.Ref::new(0)
+  let step : @State.Ref[Int32] = @State.Ref::new(0)
   let out : Array[AgUiEvent] = []
   for part in parts {
-    for ev in events_for_part(
-      part,
-      id_generator,
-      parent_message_id,
-      streamed,
-      in_step,
-      step,
-    ) {
+    for
+      ev in events_for_part(
+        part, id_generator, parent_message_id, streamed, in_step, step,
+      ) {
       out.push(ev)
     }
   }
@@ -372,20 +395,16 @@ pub fn[E] from_stream_parts(
   let parent_message_id : @State.Ref[String?] = @State.Ref::new(None)
   let streamed : @State.Ref[Map[String, Unit]] = @State.Ref::new(Map([]))
   let in_step : @State.Ref[Bool] = @State.Ref::new(false)
-  let step : @State.Ref[Int] = @State.Ref::new(0)
+  let step : @State.Ref[Int32] = @State.Ref::new(0)
   parts.flat_map(fn(part) {
     let evs = events_for_part(
-      part,
-      id_generator,
-      parent_message_id,
-      streamed,
-      in_step,
-      step,
+      part, id_generator, parent_message_id, streamed, in_step, step,
     )
     @Stream.Stream::from_iter(evs.iter())
   })
 }
 
+///|
 fn open_set(
   open : @State.Ref[Array[(String, AgUiEvent)]],
   key : String,
@@ -408,7 +427,11 @@ fn open_set(
   open.set(next)
 }
 
-fn open_delete(open : @State.Ref[Array[(String, AgUiEvent)]], key : String) -> Unit {
+///|
+fn open_delete(
+  open : @State.Ref[Array[(String, AgUiEvent)]],
+  key : String,
+) -> Unit {
   let next : Array[(String, AgUiEvent)] = []
   for kv in open.get() {
     if kv.0 != key {
@@ -418,7 +441,10 @@ fn open_delete(open : @State.Ref[Array[(String, AgUiEvent)]], key : String) -> U
   open.set(next)
 }
 
-fn close_open(open : @State.Ref[Array[(String, AgUiEvent)]]) -> Array[AgUiEvent] {
+///|
+fn close_open(
+  open : @State.Ref[Array[(String, AgUiEvent)]],
+) -> Array[AgUiEvent] {
   let items = open.get()
   let events : Array[AgUiEvent] = []
   let mut i = items.length()
@@ -430,6 +456,7 @@ fn close_open(open : @State.Ref[Array[(String, AgUiEvent)]]) -> Array[AgUiEvent]
   events
 }
 
+///|
 fn step_key(step_name : String, subagent_run_id : String?) -> String {
   let owner = match subagent_run_id {
     Some(id) => id
@@ -438,10 +465,12 @@ fn step_key(step_name : String, subagent_run_id : String?) -> String {
   "step:\{owner}:\{step_name}"
 }
 
+///|
 fn attributed(event : AgUiEvent, subagent_run_id : String?) -> AgUiEvent {
   event.with_subagent_run_id(subagent_run_id)
 }
 
+///|
 fn track_event(
   event : AgUiEvent,
   open : @State.Ref[Array[(String, AgUiEvent)]],
@@ -466,23 +495,33 @@ fn track_event(
       open_set(
         open,
         "text:\{message_id}",
-        attributed(TextMessageEnd(message_id~, subagent_run_id=None), subagent_run_id),
+        attributed(
+          TextMessageEnd(message_id~, subagent_run_id=None),
+          subagent_run_id,
+        ),
       )
     TextMessageEnd(message_id~, ..) => open_delete(open, "text:\{message_id}")
     ToolCallStart(tool_call_id~, subagent_run_id~, ..) =>
       open_set(
         open,
         "tool:\{tool_call_id}",
-        attributed(ToolCallEnd(tool_call_id~, subagent_run_id=None), subagent_run_id),
+        attributed(
+          ToolCallEnd(tool_call_id~, subagent_run_id=None),
+          subagent_run_id,
+        ),
       )
     ToolCallEnd(tool_call_id~, ..) => open_delete(open, "tool:\{tool_call_id}")
     ReasoningStart(message_id~, subagent_run_id~) =>
       open_set(
         open,
         "reasoning:\{message_id}",
-        attributed(ReasoningEnd(message_id~, subagent_run_id=None), subagent_run_id),
+        attributed(
+          ReasoningEnd(message_id~, subagent_run_id=None),
+          subagent_run_id,
+        ),
       )
-    ReasoningEnd(message_id~, ..) => open_delete(open, "reasoning:\{message_id}")
+    ReasoningEnd(message_id~, ..) =>
+      open_delete(open, "reasoning:\{message_id}")
     ReasoningMessageStart(message_id~, subagent_run_id~, ..) =>
       open_set(
         open,
@@ -498,7 +537,10 @@ fn track_event(
       open_set(
         open,
         step_key(step_name, subagent_run_id),
-        attributed(StepFinished(step_name~, subagent_run_id=None), subagent_run_id),
+        attributed(
+          StepFinished(step_name~, subagent_run_id=None),
+          subagent_run_id,
+        ),
       )
     StepFinished(step_name~, subagent_run_id~) =>
       open_delete(open, step_key(step_name, subagent_run_id))
@@ -510,8 +552,11 @@ fn track_event(
       )
     SubagentFinished(subagent_run_id~) | SubagentError(subagent_run_id~, ..) =>
       open_delete(open, "subagent:\{subagent_run_id}")
-    TextMessageContent(..) | ToolCallArgs(..) | ToolCallResult(..)
-    | ReasoningMessageContent(..) | Other(..) => ()
+    TextMessageContent(..)
+    | ToolCallArgs(..)
+    | ToolCallResult(..)
+    | ReasoningMessageContent(..)
+    | Other(..) => ()
   }
   [event]
 }

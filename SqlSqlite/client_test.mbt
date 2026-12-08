@@ -279,16 +279,11 @@ async test "memory: engine stays in a transaction after ROLLBACK TO SAVEPOINT" {
   let _ = ok(
     sql.with_transaction(tx => {
       let _ = ok(
-        tx
-        .unsafe_("INSERT INTO items (id, name) VALUES (1, 'keep')")
-        .raw(),
+        tx.unsafe_("INSERT INTO items (id, name) VALUES (1, 'keep')").raw(),
       )
-      let inner : @Concurrent.Outcome[Unit, @Sql.SqlError] = tx.with_transaction(
-        sp => {
+      let inner : @Concurrent.Outcome[Unit, @Sql.SqlError] = tx.with_transaction(sp => {
           let _ = ok(
-            sp
-            .unsafe_("INSERT INTO items (id, name) VALUES (2, 'drop')")
-            .raw(),
+            sp.unsafe_("INSERT INTO items (id, name) VALUES (2, 'drop')").raw(),
           )
           Failure(@Sql.SqlError::unknown("inner abort", operation="test"))
         },
@@ -300,9 +295,7 @@ async test "memory: engine stays in a transaction after ROLLBACK TO SAVEPOINT" {
       // After ROLLBACK TO SAVEPOINT the outer transaction must still be open
       // so this INSERT is rolled back if the outer callback fails.
       let _ = ok(
-        tx
-        .unsafe_("INSERT INTO items (id, name) VALUES (3, 'also-keep')")
-        .raw(),
+        tx.unsafe_("INSERT INTO items (id, name) VALUES (3, 'also-keep')").raw(),
       )
       Success(0)
     }),
@@ -314,4 +307,3 @@ async test "memory: engine stays in a transaction after ROLLBACK TO SAVEPOINT" {
   assert_false(sql.in_transaction())
   client.close()
 }
-

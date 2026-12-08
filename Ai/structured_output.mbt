@@ -41,10 +41,7 @@ fn append_description(obj : Map[String, Json], extra : String) -> Unit {
 }
 
 ///|
-fn transform_object(
-  schema : Json,
-  transform : (Json) -> Json,
-) -> Json {
+fn transform_object(schema : Json, transform : (Json) -> Json) -> Json {
   match schema {
     Object(m) => {
       let out : Map[String, Json] = Map([])
@@ -64,8 +61,7 @@ fn transform_object(
           out[kv.0] = transform(kv.1)
         } else if kv.0 == "anyOf" || kv.0 == "allOf" || kv.0 == "oneOf" {
           match kv.1 {
-            Array(arr) =>
-              out[kv.0] = Json::array(arr.map(v => transform(v)))
+            Array(arr) => out[kv.0] = Json::array(arr.map(v => transform(v)))
             other => out[kv.0] = transform(other)
           }
         } else if kv.0 == "$defs" || kv.0 == "definitions" {
@@ -122,10 +118,7 @@ fn hoist_all_of_descriptions(schema : Json) -> Json {
                       if !out.contains("format") {
                         out["format"] = kv.1
                       }
-                    "title" =>
-                      if !out.contains("title") {
-                        out["title"] = kv.1
-                      }
+                    "title" => if !out.contains("title") { out["title"] = kv.1 }
                     "pattern" =>
                       if schema_type is Some(t) && t != "string" {
                         ()

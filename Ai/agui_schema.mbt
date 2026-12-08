@@ -203,12 +203,13 @@ pub(all) enum AgUiEvent {
   ReasoningEnd(message_id~ : String, subagent_run_id~ : String?)
   StepStarted(step_name~ : String, subagent_run_id~ : String?)
   StepFinished(step_name~ : String, subagent_run_id~ : String?)
-  RunStarted(
+  RunStarted(thread_id~ : String, run_id~ : String, protocol_version~ : String?)
+  RunFinished(
     thread_id~ : String,
     run_id~ : String,
-    protocol_version~ : String?,
+    outcome~ : Json?,
+    usage~ : Json?,
   )
-  RunFinished(thread_id~ : String, run_id~ : String, outcome~ : Json?, usage~ : Json?)
   RunError(message~ : String, code~ : String?, subagent_run_id~ : String?)
   SubagentStarted(subagent_run_id~ : String)
   SubagentFinished(subagent_run_id~ : String)
@@ -316,8 +317,7 @@ pub fn AgUiEvent::with_subagent_run_id(
           ReasoningMessageEnd(message_id~, subagent_run_id~)
         ReasoningEnd(message_id~, ..) =>
           ReasoningEnd(message_id~, subagent_run_id~)
-        StepStarted(step_name~, ..) =>
-          StepStarted(step_name~, subagent_run_id~)
+        StepStarted(step_name~, ..) => StepStarted(step_name~, subagent_run_id~)
         StepFinished(step_name~, ..) =>
           StepFinished(step_name~, subagent_run_id~)
         RunError(message~, code~, ..) =>
@@ -327,12 +327,14 @@ pub fn AgUiEvent::with_subagent_run_id(
   }
 }
 
+///|
 fn opt_put(m : Map[String, Json], key : String, value : String?) -> Unit {
   if value is Some(v) {
     m[key] = Json::string(v)
   }
 }
 
+///|
 fn str_field(m : Map[String, Json], key : String) -> String? {
   match m.get(key) {
     Some(String(s)) => Some(s)
@@ -340,6 +342,7 @@ fn str_field(m : Map[String, Json], key : String) -> String? {
   }
 }
 
+///|
 fn req_str(m : Map[String, Json], key : String) -> String {
   str_field(m, key).unwrap_or("")
 }
@@ -363,7 +366,12 @@ pub fn AgUiEvent::to_json(self : AgUiEvent) -> Json {
       m["messageId"] = Json::string(message_id)
       opt_put(m, "subagentRunId", subagent_run_id)
     }
-    ToolCallStart(tool_call_id~, tool_call_name~, parent_message_id~, subagent_run_id~) => {
+    ToolCallStart(
+      tool_call_id~,
+      tool_call_name~,
+      parent_message_id~,
+      subagent_run_id~,
+    ) => {
       m["toolCallId"] = Json::string(tool_call_id)
       m["toolCallName"] = Json::string(tool_call_name)
       opt_put(m, "parentMessageId", parent_message_id)
@@ -378,7 +386,13 @@ pub fn AgUiEvent::to_json(self : AgUiEvent) -> Json {
       m["toolCallId"] = Json::string(tool_call_id)
       opt_put(m, "subagentRunId", subagent_run_id)
     }
-    ToolCallResult(message_id~, tool_call_id~, content~, metadata~, subagent_run_id~) => {
+    ToolCallResult(
+      message_id~,
+      tool_call_id~,
+      content~,
+      metadata~,
+      subagent_run_id~,
+    ) => {
       m["messageId"] = Json::string(message_id)
       m["toolCallId"] = Json::string(tool_call_id)
       m["content"] = Json::string(content)
@@ -403,7 +417,8 @@ pub fn AgUiEvent::to_json(self : AgUiEvent) -> Json {
       m["delta"] = Json::string(delta)
       opt_put(m, "subagentRunId", subagent_run_id)
     }
-    StepStarted(step_name~, subagent_run_id~) | StepFinished(step_name~, subagent_run_id~) => {
+    StepStarted(step_name~, subagent_run_id~)
+    | StepFinished(step_name~, subagent_run_id~) => {
       m["stepName"] = Json::string(step_name)
       opt_put(m, "subagentRunId", subagent_run_id)
     }
@@ -427,20 +442,18 @@ pub fn AgUiEvent::to_json(self : AgUiEvent) -> Json {
       opt_put(m, "code", code)
       opt_put(m, "subagentRunId", subagent_run_id)
     }
-    SubagentStarted(subagent_run_id~) | SubagentFinished(subagent_run_id~) => {
+    SubagentStarted(subagent_run_id~) | SubagentFinished(subagent_run_id~) =>
       m["subagentRunId"] = Json::string(subagent_run_id)
-    }
     SubagentError(subagent_run_id~, message~) => {
       m["subagentRunId"] = Json::string(subagent_run_id)
       m["message"] = Json::string(message)
     }
-    Other(fields~, ..) => {
+    Other(fields~, ..) =>
       for kv in fields {
         if kv.0 != "type" {
           m[kv.0] = kv.1
         }
       }
-    }
   }
   Json::object(m)
 }
@@ -470,7 +483,12 @@ pub fn AgUiEvent::from_json(j : Json) -> AgUiEvent? {
             ),
           )
         "TEXT_MESSAGE_END" =>
-          Some(TextMessageEnd(message_id=req_str(m, "messageId"), subagent_run_id=sid))
+          Some(
+            TextMessageEnd(
+              message_id=req_str(m, "messageId"),
+              subagent_run_id=sid,
+            ),
+          )
         "TOOL_CALL_START" =>
           Some(
             ToolCallStart(
@@ -489,7 +507,12 @@ pub fn AgUiEvent::from_json(j : Json) -> AgUiEvent? {
             ),
           )
         "TOOL_CALL_END" =>
-          Some(ToolCallEnd(tool_call_id=req_str(m, "toolCallId"), subagent_run_id=sid))
+          Some(
+            ToolCallEnd(
+              tool_call_id=req_str(m, "toolCallId"),
+              subagent_run_id=sid,
+            ),
+          )
         "TOOL_CALL_RESULT" => {
           let content = match m.get("content") {
             Some(String(s)) => s
@@ -511,7 +534,12 @@ pub fn AgUiEvent::from_json(j : Json) -> AgUiEvent? {
           )
         }
         "REASONING_START" =>
-          Some(ReasoningStart(message_id=req_str(m, "messageId"), subagent_run_id=sid))
+          Some(
+            ReasoningStart(
+              message_id=req_str(m, "messageId"),
+              subagent_run_id=sid,
+            ),
+          )
         "REASONING_MESSAGE_START" =>
           Some(
             ReasoningMessageStart(
@@ -530,14 +558,26 @@ pub fn AgUiEvent::from_json(j : Json) -> AgUiEvent? {
           )
         "REASONING_MESSAGE_END" =>
           Some(
-            ReasoningMessageEnd(message_id=req_str(m, "messageId"), subagent_run_id=sid),
+            ReasoningMessageEnd(
+              message_id=req_str(m, "messageId"),
+              subagent_run_id=sid,
+            ),
           )
         "REASONING_END" =>
-          Some(ReasoningEnd(message_id=req_str(m, "messageId"), subagent_run_id=sid))
+          Some(
+            ReasoningEnd(
+              message_id=req_str(m, "messageId"),
+              subagent_run_id=sid,
+            ),
+          )
         "STEP_STARTED" =>
-          Some(StepStarted(step_name=req_str(m, "stepName"), subagent_run_id=sid))
+          Some(
+            StepStarted(step_name=req_str(m, "stepName"), subagent_run_id=sid),
+          )
         "STEP_FINISHED" =>
-          Some(StepFinished(step_name=req_str(m, "stepName"), subagent_run_id=sid))
+          Some(
+            StepFinished(step_name=req_str(m, "stepName"), subagent_run_id=sid),
+          )
         "RUN_STARTED" =>
           Some(
             RunStarted(
@@ -703,7 +743,8 @@ pub fn AgUiContent::to_json(self : AgUiContent) -> Json {
 ///|
 pub fn AgUiContentPart::to_json(self : AgUiContentPart) -> Json {
   match self {
-    Text(text~) => Json::object({ "type": Json::string("text"), "text": Json::string(text) })
+    Text(text~) =>
+      Json::object({ "type": Json::string("text"), "text": Json::string(text) })
     Image(source~) => source_part_json("image", source)
     Audio(source~) => source_part_json("audio", source)
     Video(source~) => source_part_json("video", source)
@@ -711,11 +752,9 @@ pub fn AgUiContentPart::to_json(self : AgUiContentPart) -> Json {
   }
 }
 
+///|
 fn source_part_json(typ : String, source : AgUiPartSource) -> Json {
-  Json::object({
-    "type": Json::string(typ),
-    "source": source.to_json(),
-  })
+  Json::object({ "type": Json::string(typ), "source": source.to_json() })
 }
 
 ///|
@@ -758,6 +797,7 @@ pub fn AgUiToolCall::to_json(self : AgUiToolCall) -> Json {
   })
 }
 
+///|
 fn source_from_json(j : Json) -> AgUiPartSource? {
   match j {
     Object(m) => {
@@ -765,7 +805,10 @@ fn source_from_json(j : Json) -> AgUiPartSource? {
       let value = req_str(m, "value")
       let mime = str_field(m, "mimeType")
       match typ {
-        "data" => Some(Data(mime_type=mime.unwrap_or("application/octet-stream"), value~))
+        "data" =>
+          Some(
+            Data(mime_type=mime.unwrap_or("application/octet-stream"), value~),
+          )
         "url" => Some(Url(mime_type=mime, value~))
         "file" => Some(FileHandle(mime_type=mime, value~))
         _ => None
@@ -775,6 +818,7 @@ fn source_from_json(j : Json) -> AgUiPartSource? {
   }
 }
 
+///|
 fn content_part_from_json(j : Json) -> AgUiContentPart? {
   match j {
     Object(m) => {
@@ -824,6 +868,7 @@ fn content_part_from_json(j : Json) -> AgUiContentPart? {
   }
 }
 
+///|
 fn content_from_json(j : Json) -> AgUiContent {
   match j {
     String(s) => Text(s)
@@ -840,6 +885,7 @@ fn content_from_json(j : Json) -> AgUiContent {
   }
 }
 
+///|
 fn tool_call_from_json(j : Json) -> AgUiToolCall? {
   match j {
     Object(m) => {
@@ -854,6 +900,7 @@ fn tool_call_from_json(j : Json) -> AgUiToolCall? {
   }
 }
 
+///|
 fn metadata_from_json(j : Json?) -> AgUiMetadata? {
   match j {
     Some(Object(m)) => Some(m)
@@ -869,13 +916,16 @@ pub fn AgUiMessage::from_json(j : Json) -> AgUiMessage? {
       let id = req_str(m, "id")
       let metadata = metadata_from_json(m.get("metadata"))
       match req_str(m, "role") {
-        "developer" => Some(Developer(id~, content=req_str(m, "content"), metadata~))
+        "developer" =>
+          Some(Developer(id~, content=req_str(m, "content"), metadata~))
         "system" => Some(System(id~, content=req_str(m, "content"), metadata~))
         "user" =>
           Some(
             User(
               id~,
-              content=content_from_json(m.get("content").unwrap_or(Json::string(""))),
+              content=content_from_json(
+                m.get("content").unwrap_or(Json::string("")),
+              ),
               metadata~,
             ),
           )
@@ -890,21 +940,33 @@ pub fn AgUiMessage::from_json(j : Json) -> AgUiMessage? {
               }
             _ => ()
           }
-          Some(Assistant(id~, content=str_field(m, "content"), tool_calls~, metadata~))
+          Some(
+            Assistant(
+              id~,
+              content=str_field(m, "content"),
+              tool_calls~,
+              metadata~,
+            ),
+          )
         }
         "tool" =>
           Some(
             Tool(
               id~,
               tool_call_id=req_str(m, "toolCallId"),
-              content=content_from_json(m.get("content").unwrap_or(Json::string(""))),
+              content=content_from_json(
+                m.get("content").unwrap_or(Json::string("")),
+              ),
               error=str_field(m, "error"),
               metadata~,
             ),
           )
         "activity" =>
-          Some(Activity(id~, activity_type=req_str(m, "activityType"), metadata~))
-        "reasoning" => Some(Reasoning(id~, content=req_str(m, "content"), metadata~))
+          Some(
+            Activity(id~, activity_type=req_str(m, "activityType"), metadata~),
+          )
+        "reasoning" =>
+          Some(Reasoning(id~, content=req_str(m, "content"), metadata~))
         _ => None
       }
     }

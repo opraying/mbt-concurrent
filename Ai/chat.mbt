@@ -60,12 +60,10 @@ pub fn Chat::from_export(data : Json) -> Chat raise AiError {
 pub fn Chat::from_json(data : String) -> Chat raise AiError {
   let parsed = @json.parse(data) catch {
     e =>
-      raise (
-        AiError::make(
-          source="Chat",
-          operation="fromJson",
-          reason=InvalidUserInputError(description=e.to_string()),
-        ),
+      raise AiError::make(
+        source="Chat",
+        operation="fromJson",
+        reason=InvalidUserInputError(description=e.to_string()),
       )
   }
   Chat::from_export(parsed)
@@ -132,7 +130,7 @@ pub fn Chat::generate_text_from(
 ) -> GenerateTextResponse raise AiError {
   self.generate_text(
     model,
-    GenerateOptions::make(prompt=Prompt::make(text), toolkit?=toolkit),
+    GenerateOptions::make(prompt=Prompt::make(text), toolkit?),
   )
 }
 
@@ -165,7 +163,10 @@ pub fn Chat::generate_object(
 
 ///|
 /// A copy of `options` whose prompt is `prompt` (other fields unchanged).
-fn generate_options_with_prompt(options : GenerateOptions, prompt : Prompt) -> GenerateOptions {
+fn generate_options_with_prompt(
+  options : GenerateOptions,
+  prompt : Prompt,
+) -> GenerateOptions {
   GenerateOptions::make(
     prompt~,
     toolkit?=options.toolkit,
@@ -250,11 +251,13 @@ pub fn Chat::stream_text(
     let parts : @State.Ref[Array[ResponsePart]] = @State.Ref::new([])
     fn complete_round() -> Array[ResponsePart] {
       let round = parts.get()
-      completed.set(completed.get().concat(Prompt::from_response_parts(round[:])))
+      completed.set(
+        completed.get().concat(Prompt::from_response_parts(round[:])),
+      )
       parts.set([])
       round
     }
-    fn run_round(step : Int) -> @Stream.Stream[ResponsePart, AiError] {
+    fn run_round(step : Int32) -> @Stream.Stream[ResponsePart, AiError] {
       let round_options = generate_options_with_prompt(options, completed.get())
       model
       .stream_text(round_options)

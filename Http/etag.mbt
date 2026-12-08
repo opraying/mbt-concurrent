@@ -121,10 +121,9 @@ pub struct EtagGenerator {
 /// Construct a custom EtagGenerator service.
 pub fn EtagGenerator::make(
   from_file_info~ : (@Platform.FileInfo) -> Etag,
-  from_file_web~ : (Int64, Int64) -> Etag = (
-    size,
-    last_modified,
-  ) => Etag::from_file_web(size~, last_modified~),
+  from_file_web~ : (Int64, Int64) -> Etag = (size, last_modified) => {
+    Etag::from_file_web(size~, last_modified~)
+  },
   from_bytes~ : (BytesView) -> Etag = bytes => Etag::from_bytes(bytes),
 ) -> EtagGenerator {
   {
@@ -178,8 +177,9 @@ pub fn EtagGenerator::tag() -> @Layer.ServiceTag[EtagGenerator] {
 pub fn Etag::strong_generator() -> EtagGenerator {
   EtagGenerator::make(
     from_file_info=info => Etag::from_file_info(info, weak=false),
-    from_file_web=(size, last_modified) =>
-      Etag::from_file_web(size~, last_modified~, weak=false),
+    from_file_web=(size, last_modified) => {
+      Etag::from_file_web(size~, last_modified~, weak=false)
+    },
     from_bytes=bytes => Etag::from_bytes(bytes, weak=false),
   )
 }
@@ -189,8 +189,9 @@ pub fn Etag::strong_generator() -> EtagGenerator {
 pub fn Etag::weak_generator() -> EtagGenerator {
   EtagGenerator::make(
     from_file_info=info => Etag::from_file_info(info, weak=true),
-    from_file_web=(size, last_modified) =>
-      Etag::from_file_web(size~, last_modified~, weak=true),
+    from_file_web=(size, last_modified) => {
+      Etag::from_file_web(size~, last_modified~, weak=true)
+    },
     from_bytes=bytes => Etag::from_bytes(bytes, weak=true),
   )
 }

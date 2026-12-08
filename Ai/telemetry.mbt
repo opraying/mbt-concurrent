@@ -5,9 +5,9 @@
 /// `Telemetry.CurrentSpanTransformer`). The transformer receives the response
 /// parts and the provider request and returns attributes to merge onto the
 /// current span.
-pub let current_span_transformer_tag : @Layer.ServiceTag[(Array[ResponsePart], ProviderRequest) -> Map[String, String]] = @Layer.ServiceTag::new(
-  "effect/ai/Telemetry/CurrentSpanTransformer",
-)
+pub let current_span_transformer_tag : @Layer.ServiceTag[
+  (Array[ResponsePart], ProviderRequest) -> Map[String, String],
+] = @Layer.ServiceTag::new("effect/ai/Telemetry/CurrentSpanTransformer")
 
 ///|
 /// Merge `attributes` into `into` (Effect `Telemetry.addSpanAttributes`).
@@ -27,7 +27,10 @@ pub fn add_span_attributes(
 
 ///|
 /// Apply string attributes to a span (companion to `add_span_attributes`).
-pub fn apply_span_attributes(span : @Observe.Span, attributes : Map[String, String]) -> Unit {
+pub fn apply_span_attributes(
+  span : @Observe.Span,
+  attributes : Map[String, String],
+) -> Unit {
   for kv in attributes {
     span.set_attribute(kv.0, kv.1)
   }
@@ -42,8 +45,8 @@ pub fn add_gen_ai_annotations(
   system? : String,
   model? : String,
   operation? : String,
-  input_tokens? : Int,
-  output_tokens? : Int,
+  input_tokens? : Int32,
+  output_tokens? : Int32,
   finish_reason? : String,
 ) -> Map[String, String] {
   let extra : Map[String, String] = Map([])

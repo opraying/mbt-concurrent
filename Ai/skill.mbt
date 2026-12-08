@@ -160,7 +160,9 @@ fn json_escape_yaml_scalar(value : Json) -> String {
 pub fn Skill::to_files(self : Skill) -> Map[String, SkillFileContent] {
   let lines : Array[String] = []
   fn pair(key : String, value : Json) -> Unit {
-    lines.push("\{json_escape_yaml_scalar(Json::string(key))}: \{json_escape_yaml_scalar(value)}")
+    lines.push(
+      "\{json_escape_yaml_scalar(Json::string(key))}: \{json_escape_yaml_scalar(value)}",
+    )
   }
 
   let fm = self.frontmatter
@@ -256,10 +258,12 @@ fn parse_skill_markdown(markdown : String) -> (Json, String)? {
     after = after + 1
   }
   // Effect joins instructions with a leading blank line in toFiles (`---\n\n`)
-  let instructions = if after <= body.length() { body[after:].to_owned() } else { "" }
-  let parsed = @Encoding.Yaml::parse(yaml) catch {
-    _ => return None
+  let instructions = if after <= body.length() {
+    body[after:].to_owned()
+  } else {
+    ""
   }
+  let parsed = @Encoding.Yaml::parse(yaml) catch { _ => return None }
   Some((parsed, instructions))
 }
 
@@ -281,22 +285,18 @@ fn string_map_from_json(j : Json) -> Map[String, String]? {
 }
 
 ///|
-fn frontmatter_from_yaml(j : Json) -> SkillFrontmatter raise AiIllegalArgumentError {
+fn frontmatter_from_yaml(
+  j : Json,
+) -> SkillFrontmatter raise AiIllegalArgumentError {
   match j {
     Object(m) => {
       let name = match m.get("name") {
         Some(String(s)) => s
-        _ =>
-          raise ai_illegal(
-              "Skill frontmatter is missing a name",
-            )
+        _ => raise ai_illegal("Skill frontmatter is missing a name")
       }
       let description = match m.get("description") {
         Some(String(s)) => s
-        _ =>
-          raise ai_illegal(
-              "Skill frontmatter is missing a description",
-            )
+        _ => raise ai_illegal("Skill frontmatter is missing a description")
       }
       let license = match m.get("license") {
         Some(String(s)) => Some(s)
@@ -328,17 +328,14 @@ fn frontmatter_from_yaml(j : Json) -> SkillFrontmatter raise AiIllegalArgumentEr
       SkillFrontmatter::make(
         name~,
         description~,
-        license?=license,
-        compatibility?=compatibility,
-        metadata?=metadata,
-        allowed_tools?=allowed_tools,
+        license?,
+        compatibility?,
+        metadata?,
+        allowed_tools?,
         rest~,
       )
     }
-    _ =>
-      raise ai_illegal(
-        "SKILL.md is missing valid YAML frontmatter",
-      )
+    _ => raise ai_illegal("SKILL.md is missing valid YAML frontmatter")
   }
 }
 
@@ -349,18 +346,14 @@ pub fn Skill::from_files(
   files : Map[String, SkillFileContent],
 ) -> Skill raise AiIllegalArgumentError {
   match files.get("SKILL.md") {
-    None =>
-      raise ai_illegal("Skill is missing SKILL.md")
+    None => raise ai_illegal("Skill is missing SKILL.md")
     Some(content) =>
       match decode_utf8_file(content) {
-        None =>
-          raise ai_illegal("SKILL.md is not valid UTF-8")
+        None => raise ai_illegal("SKILL.md is not valid UTF-8")
         Some(markdown) =>
           match parse_skill_markdown(markdown) {
             None =>
-              raise ai_illegal(
-                "SKILL.md is missing valid YAML frontmatter",
-              )
+              raise ai_illegal("SKILL.md is missing valid YAML frontmatter")
             Some((yaml, instructions)) => {
               let frontmatter = frontmatter_from_yaml(yaml)
               let supporting : Map[String, SkillFileContent] = Map([])

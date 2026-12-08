@@ -19,7 +19,7 @@ fn opb_to_bytes(j : Json) -> Bytes raise {
 }
 
 ///|
-fn opb_i32(j : Json) -> Int raise {
+fn opb_i32(j : Json) -> Int32 raise {
   guard j is Number(n, ..) else { fail("protobuf oracle: expected i32") }
   n.to_int()
 }
@@ -69,7 +69,10 @@ fn opb_f64(j : Json) -> Double raise {
     String("NaN") => @double.not_a_number
     String("Infinity") => @double.infinity
     String("-Infinity") => @double.neg_infinity
-    String(s) => @string.parse_double(s) catch { _ => fail("protobuf oracle: bad f64") }
+    String(s) =>
+      @string.parse_double(s) catch {
+        _ => fail("protobuf oracle: bad f64")
+      }
     _ => fail("protobuf oracle: expected f64")
   }
 }
@@ -80,7 +83,7 @@ fn opb_f32(j : Json) -> Float raise {
 }
 
 ///|
-fn opb_field(o : Map[String, Json]) -> Int raise {
+fn opb_field(o : Map[String, Json]) -> Int32 raise {
   guard o.get("field") is Some(Number(n, ..)) else {
     fail("protobuf oracle: field")
   }
@@ -174,7 +177,9 @@ fn opb_run(op : String, input : Json) -> Json raise {
       opb_bytes(w.finish())
     }
     ("write.string", Object(o)) => {
-      guard o.get("s") is Some(String(s)) else { fail("protobuf oracle: string") }
+      guard o.get("s") is Some(String(s)) else {
+        fail("protobuf oracle: string")
+      }
       let w = @Protobuf.ProtobufWriter::make()
       w.tag(opb_field(o), Len)
       w.string(s)
@@ -187,7 +192,7 @@ fn opb_run(op : String, input : Json) -> Json raise {
       w.bytes(opb_to_bytes(data)[:])
       opb_bytes(w.finish())
     }
-    ("write.nested", Object(o)) => {
+    ("write.nested", Object(o)) =>
       // Two fixed shapes from the suite
       if o.get("a") is Some(_) {
         let w = @Protobuf.ProtobufWriter::make()
@@ -222,7 +227,6 @@ fn opb_run(op : String, input : Json) -> Json raise {
         w.join()
         opb_bytes(w.finish())
       }
-    }
     ("write.packed", Array(xs)) => {
       let w = @Protobuf.ProtobufWriter::make()
       w.tag(1, Len)
@@ -319,9 +323,6 @@ fn opb_run(op : String, input : Json) -> Json raise {
 ///|
 test "oracle: Protobuf wire writer/reader match Effect" {
   oracle_check(
-    "protobuf",
-    oracle_protobuf_fixture,
-    oracle_protobuf_allowlist,
-    opb_run,
+    "protobuf", oracle_protobuf_fixture, oracle_protobuf_allowlist, opb_run,
   )
 }

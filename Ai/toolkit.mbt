@@ -100,7 +100,10 @@ pub fn Toolkit::with_handler(
   name : String,
   handler : (Json) -> Json raise AiError,
 ) -> Toolkit {
-  self.with_handler_context(name, fn(params, _ctx) -> HandlerResult raise AiError {
+  self.with_handler_context(name, fn(
+    params,
+    _ctx,
+  ) -> HandlerResult raise AiError {
     let result = handler(params)
     {
       result,
@@ -181,14 +184,12 @@ pub fn Toolkit::handle(
     }
     Some(tool) => {
       if tool.is_client_executed() {
-        raise (
-          AiError::make(
-            source="Toolkit",
-            operation="\{name}.handle",
-            reason=ToolConfigurationError(
-              tool_name=name,
-              description="Tool \"\{name}\" is executed by the client and has no handler",
-            ),
+        raise AiError::make(
+          source="Toolkit",
+          operation="\{name}.handle",
+          reason=ToolConfigurationError(
+            tool_name=name,
+            description="Tool \"\{name}\" is executed by the client and has no handler",
           ),
         )
       }
@@ -203,7 +204,7 @@ pub fn Toolkit::handle(
             ),
           )
         Some(handler) => {
-          let result = handler(params, HandlerContext::make(tool_call_id?=tool_call_id)) catch {
+          let result = handler(params, HandlerContext::make(tool_call_id?)) catch {
             error =>
               match tool.failure_mode {
                 Error => raise error

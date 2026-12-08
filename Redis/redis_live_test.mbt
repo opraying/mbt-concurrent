@@ -20,7 +20,9 @@ fn[A] live_ok(o : @Concurrent.Outcome[A, @Redis.RedisError]) -> A raise {
 }
 
 ///|
-fn[A] live_store(o : @Concurrent.Outcome[A, @Persistence.StoreError]) -> A raise {
+fn[A] live_store(
+  o : @Concurrent.Outcome[A, @Persistence.StoreError],
+) -> A raise {
   match o {
     Success(v) => v
     Failure(e) => fail(@debug.to_string(e))
@@ -37,9 +39,9 @@ fn live_prefix() -> String {
 }
 
 ///|
-async fn live_client(scope : @Async.AsyncScope) -> @Redis.Redis? raise {
+async fn live_client(scope : @Async.AsyncScope) -> @Redis.Redis? {
   guard live_url() is Some(url) else { return None }
-  let config = try @Redis.RedisConfig::from_url(url) catch {
+  let config = @Redis.RedisConfig::from_url(url) catch {
     e => fail(e.message())
   }
   Some(live_ok(@Redis.Redis::scoped(scope, config)))
@@ -52,12 +54,18 @@ async test "live: PING, SET, GET, DEL, and EVAL" {
   guard live_client(scope) is Some(redis) else { return }
   assert_eq(live_ok(redis.send("PING")), @Redis.RedisValue::Simple("PONG"))
   let key = live_prefix() + "k"
-  assert_eq(live_ok(redis.send("SET", args=[key, "hello"])), @Redis.RedisValue::Simple("OK"))
+  assert_eq(
+    live_ok(redis.send("SET", args=[key, "hello"])),
+    @Redis.RedisValue::Simple("OK"),
+  )
   assert_eq(
     live_ok(redis.send("GET", args=[key])),
     @Redis.RedisValue::Bulk(@utf8.encode("hello")),
   )
-  assert_eq(live_ok(redis.send("DEL", args=[key])), @Redis.RedisValue::Integer(1L))
+  assert_eq(
+    live_ok(redis.send("DEL", args=[key])),
+    @Redis.RedisValue::Integer(1L),
+  )
   let script = @Redis.Redis::script("return ARGV[1]", number_of_keys=0)
   let got = live_ok(redis.eval(script, args=["xyz"]))
   assert_eq(got.as_string(), Some("xyz"))
@@ -155,16 +163,14 @@ async test "live: persisted queue offer, poll, complete, and cleanup" {
   )
   let name = "jobs"
   live_store(
-    store.offer(
-      {
-        name,
-        id: "e1",
-        element: "payload",
-        is_custom_id: true,
-        delay: None,
-        deduplicate: @Persistence.PersistedQueueDeduplicate::UntilRemoved,
-      },
-    ),
+    store.offer({
+      name,
+      id: "e1",
+      element: "payload",
+      is_custom_id: true,
+      delay: None,
+      deduplicate: @Persistence.PersistedQueueDeduplicate::UntilRemoved,
+    }),
   )
   match live_store(store.poll(name, max_attempts=3)) {
     Some(claim) => {

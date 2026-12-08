@@ -37,11 +37,7 @@ pub fn DecisionModel::decide(
     "title": Json::string("DecisionOutput"),
   })
   let response = self.language_model.generate_object(
-    GenerateOptions::make(
-      prompt~,
-      object_name="DecisionOutput",
-      schema=schema,
-    ),
+    GenerateOptions::make(prompt~, object_name="DecisionOutput", schema~),
   )
   match response.value {
     Some(v) => v

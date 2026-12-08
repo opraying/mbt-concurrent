@@ -10,7 +10,9 @@ priv struct FakeRedis {
 
 ///|
 fn FakeRedis::new(password? : String) -> Ref[FakeRedis] {
-  { val: { kv: Map([]), scripts: Map([]), authed: password is None, password, }, }
+  {
+    val: { kv: Map([]), scripts: Map([]), authed: password is None, password, },
+  }
 }
 
 ///|
@@ -43,11 +45,16 @@ fn arg_text(args : Array[Bytes], i : Int32) -> String {
   if i < 0 || i >= args.length() {
     return ""
   }
-  try @utf8.decode(args[i]) catch { _ => "" }
+  @utf8.decode(args[i]) catch {
+    _ => ""
+  }
 }
 
 ///|
-fn fake_handle(store : Ref[FakeRedis], args : Array[Bytes]) -> @Redis.RedisValue {
+fn fake_handle(
+  store : Ref[FakeRedis],
+  args : Array[Bytes],
+) -> @Redis.RedisValue {
   if args.is_empty() {
     return @Redis.RedisValue::Error("ERR empty command")
   }
@@ -94,14 +101,13 @@ fn fake_handle(store : Ref[FakeRedis], args : Array[Bytes]) -> @Redis.RedisValue
         Some(b) => @Redis.RedisValue::Bulk(b)
         None => @Redis.RedisValue::Null
       }
-    "SET" => {
+    "SET" =>
       if args.length() >= 3 {
         store.val.kv[arg_text(args, 1)] = args[2]
         @Redis.RedisValue::Simple("OK")
       } else {
         @Redis.RedisValue::Error("ERR wrong number of arguments")
       }
-    }
     "DEL" => {
       let mut n = 0L
       for i in 1..<args.length() {
@@ -143,7 +149,10 @@ fn fake_handle(store : Ref[FakeRedis], args : Array[Bytes]) -> @Redis.RedisValue
     "EVALSHA" => {
       let sha = arg_text(args, 1)
       match store.val.scripts.get(sha) {
-        None => @Redis.RedisValue::Error("NOSCRIPT No matching script. Please use EVAL.")
+        None =>
+          @Redis.RedisValue::Error(
+            "NOSCRIPT No matching script. Please use EVAL.",
+          )
         Some(lua) => fake_eval(store, lua, args)
       }
     }
@@ -184,7 +193,9 @@ fn fake_eval(
 }
 
 ///|
-fn parse_command(reader : @Redis.RespReader) -> Array[Bytes]? raise @Redis.RedisError {
+fn parse_command(
+  reader : @Redis.RespReader,
+) -> Array[Bytes]? raise @Redis.RedisError {
   match reader.next() {
     None => None
     Some(@Redis.RedisValue::Array(items)) => {
@@ -204,7 +215,10 @@ fn parse_command(reader : @Redis.RespReader) -> Array[Bytes]? raise @Redis.Redis
 }
 
 ///|
-async fn fake_serve(socket : @Net.Socket, store : Ref[FakeRedis]) -> Unit noraise {
+async fn fake_serve(
+  socket : @Net.Socket,
+  store : Ref[FakeRedis],
+) -> Unit noraise {
   let reader = @Redis.RespReader::new()
   while !socket.is_closed() {
     match socket.read() {
@@ -243,7 +257,9 @@ fn expect_val(
 }
 
 ///|
-fn[A] expect_store(o : @Concurrent.Outcome[A, @Persistence.StoreError]) -> A raise {
+fn[A] expect_store(
+  o : @Concurrent.Outcome[A, @Persistence.StoreError],
+) -> A raise {
   match o {
     Success(v) => v
     Failure(e) => fail(@debug.to_string(e))
@@ -268,13 +284,22 @@ async test "client PING, SET, GET, and DEL over a fake socket" {
       transport~,
     )
     assert_eq(expect_val(redis.send("PING")), @Redis.RedisValue::Simple("PONG"))
-    assert_eq(expect_val(redis.send("SET", args=["k", "v"])), @Redis.RedisValue::Simple("OK"))
+    assert_eq(
+      expect_val(redis.send("SET", args=["k", "v"])),
+      @Redis.RedisValue::Simple("OK"),
+    )
     assert_eq(
       expect_val(redis.send("GET", args=["k"])),
       @Redis.RedisValue::Bulk(@utf8.encode("v")),
     )
-    assert_eq(expect_val(redis.send("DEL", args=["k"])), @Redis.RedisValue::Integer(1L))
-    assert_eq(expect_val(redis.send("GET", args=["k"])), @Redis.RedisValue::Null)
+    assert_eq(
+      expect_val(redis.send("DEL", args=["k"])),
+      @Redis.RedisValue::Integer(1L),
+    )
+    assert_eq(
+      expect_val(redis.send("GET", args=["k"])),
+      @Redis.RedisValue::Null,
+    )
     redis.close()
   })
 }
@@ -297,12 +322,16 @@ async test "client AUTH handshake and SCRIPT LOAD / EVALSHA CAS" {
     expect_store(kv.set("a", "1"))
     assert_eq(expect_store(kv.get("a")), Some("1"))
     assert_eq(
-      expect_store(kv.compare_and_set("a", expected=Some("1"), new_value=Some("2"))),
+      expect_store(
+        kv.compare_and_set("a", expected=Some("1"), new_value=Some("2")),
+      ),
       true,
     )
     assert_eq(expect_store(kv.get("a")), Some("2"))
     assert_eq(
-      expect_store(kv.compare_and_set("a", expected=Some("nope"), new_value=Some("3"))),
+      expect_store(
+        kv.compare_and_set("a", expected=Some("nope"), new_value=Some("3")),
+      ),
       false,
     )
     assert_eq(expect_store(kv.get("a")), Some("2"))
@@ -323,7 +352,10 @@ async test "client reserve sends on a dedicated connection" {
     let scope = @Async.AsyncScope::new()
     match redis.reserve(scope) {
       Success(conn) => {
-        assert_eq(expect_val(conn.send("PING")), @Redis.RedisValue::Simple("PONG"))
+        assert_eq(
+          expect_val(conn.send("PING")),
+          @Redis.RedisValue::Simple("PONG"),
+        )
         ignore(expect_val(conn.send("SET", args=["r", "1"])))
       }
       Failure(e) => fail(e.message())

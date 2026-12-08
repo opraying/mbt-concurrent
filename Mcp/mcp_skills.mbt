@@ -158,6 +158,7 @@ fn split_path(s : String) -> Array[String] {
   s.split("/").map(p => p.to_owned()).to_array()
 }
 
+///|
 fn is_skill_name(name : String) -> Bool {
   if name.length() == 0 || name.length() > 64 {
     return false
@@ -212,7 +213,9 @@ fn is_textual_mime(mime : String) -> Bool {
 ///|
 fn decode_skill_text(mime : String, content : Bytes) -> String? {
   guard is_textual_mime(mime) else { return None }
-  Some(@utf8.decode(content, ignore_bom=true)) catch { _ => None }
+  Some(@utf8.decode(content, ignore_bom=true)) catch {
+    _ => None
+  }
 }
 
 ///|
@@ -258,7 +261,9 @@ fn parse_frontmatter(markdown : String) -> Json? {
   let parsed = @Encoding.Yaml::parse(yaml) catch { _ => return None }
   guard parsed is Object(_) else { return None }
   // Keep only what JSON carries (Effect: `.inf` / `.nan` become `null`).
-  Some(@json.parse(parsed.stringify())) catch { _ => None }
+  Some(@json.parse(parsed.stringify())) catch {
+    _ => None
+  }
 }
 
 ///|
@@ -271,14 +276,9 @@ fn frontmatter_string(front : Json, key : String) -> String? {
 }
 
 ///|
-fn validate_frontmatter(
-  front : Json,
-  expected_name : String,
-) -> String? {
+fn validate_frontmatter(front : Json, expected_name : String) -> String? {
   guard front is Object(_) else {
-    return Some(
-      "SKILL.md must begin with YAML frontmatter holding a mapping",
-    )
+    return Some("SKILL.md must begin with YAML frontmatter holding a mapping")
   }
   let name = frontmatter_string(front, "name")
   guard name is Some(n) else {
@@ -326,10 +326,11 @@ fn make_static_skill(
 ) -> StaticSkill raise McpIllegalArgumentError {
   let scheme_end = str_index_of(uri, "://")
   guard scheme_end is Some(se) && se > 0 && uri.has_suffix("/SKILL.md") else {
-    raise McpIllegalArgumentError(skill_fail(
-      uri,
-      "the URI must have the form <scheme>://<skill-path>/SKILL.md",
-    ))
+    raise McpIllegalArgumentError(
+      skill_fail(
+        uri, "the URI must have the form <scheme>://<skill-path>/SKILL.md",
+      ),
+    )
   }
   let scheme = str_slice(uri, 0, scheme_end.unwrap() + 3)
   let skill_path = str_slice(
@@ -338,47 +339,60 @@ fn make_static_skill(
     uri.length() - "/SKILL.md".length(),
   )
   guard is_safe_relative_path(skill_path) else {
-    raise McpIllegalArgumentError(skill_fail(uri, "the skill path must have no empty, '.' or '..' segment"))
+    raise McpIllegalArgumentError(
+      skill_fail(uri, "the skill path must have no empty, '.' or '..' segment"),
+    )
   }
   let segs = split_path(skill_path)
   let name = segs[segs.length() - 1]
   if files.length() > max_files_per_skill {
-    raise McpIllegalArgumentError(skill_fail(
-      uri,
-      "it has \{files.length()} files; the limit is \{max_files_per_skill}",
-    ))
+    raise McpIllegalArgumentError(
+      skill_fail(
+        uri,
+        "it has \{files.length()} files; the limit is \{max_files_per_skill}",
+      ),
+    )
   }
   let mut total = 0
   for f in files {
     total = total + f.content.length()
   }
   if total > max_bytes_per_skill {
-    raise McpIllegalArgumentError(skill_fail(
-      uri,
-      "it has \{total} bytes; the limit is \{max_bytes_per_skill}",
-    ))
+    raise McpIllegalArgumentError(
+      skill_fail(
+        uri,
+        "it has \{total} bytes; the limit is \{max_bytes_per_skill}",
+      ),
+    )
   }
   let paths : Map[String, Bool] = Map([])
   let mut skill_md : SkillFile? = None
   for f in files {
     if !is_safe_relative_path(f.path) {
-      raise McpIllegalArgumentError(skill_fail(uri, "the file path \"\{f.path}\" escapes the skill"))
+      raise McpIllegalArgumentError(
+        skill_fail(uri, "the file path \"\{f.path}\" escapes the skill"),
+      )
     }
     if paths.contains(f.path) {
-      raise McpIllegalArgumentError(skill_fail(uri, "the file \"\{f.path}\" is given twice"))
+      raise McpIllegalArgumentError(
+        skill_fail(uri, "the file \"\{f.path}\" is given twice"),
+      )
     }
     paths[f.path] = true
     if f.path == "SKILL.md" {
       skill_md = Some(f)
     }
   }
-  guard skill_md is Some(md) else { raise McpIllegalArgumentError(skill_fail(uri, "SKILL.md is missing")) }
+  guard skill_md is Some(md) else {
+    raise McpIllegalArgumentError(skill_fail(uri, "SKILL.md is missing"))
+  }
   let markdown = decode_skill_text("text/markdown", md.content).unwrap_or("")
   guard parse_frontmatter(markdown) is Some(front) else {
-    raise McpIllegalArgumentError(skill_fail(
-      uri,
-      "SKILL.md must begin with YAML frontmatter holding a mapping",
-    ))
+    raise McpIllegalArgumentError(
+      skill_fail(
+        uri, "SKILL.md must begin with YAML frontmatter holding a mapping",
+      ),
+    )
   }
   if validate_frontmatter(front, name) is Some(reason) {
     raise McpIllegalArgumentError(skill_fail(uri, reason))
@@ -413,13 +427,11 @@ fn make_static_skill(
         description: None,
       }
     }
-    served.push(
-      {
-        resource,
-        content: file.content,
-        text: decode_skill_text(mime, file.content),
-      },
-    )
+    served.push({
+      resource,
+      content: file.content,
+      text: decode_skill_text(mime, file.content),
+    })
     resources.push({ uri: file_uri, digest: file_digest, size, })
     let segments = split_path("\{skill_path}/\{file.path}")
     for depth = 1; depth < segments.length(); depth = depth + 1 {
@@ -478,18 +490,21 @@ pub fn McpServer::register_skill(
   let skill = make_static_skill(uri, files)
   for existing in self.skills {
     if skills_overlap(existing.skill.entry.uri, uri) {
-      raise McpIllegalArgumentError(skill_fail(
-        uri,
-        "its directory contains or lies inside another skill's directory",
-      ))
+      raise McpIllegalArgumentError(
+        skill_fail(
+          uri, "its directory contains or lies inside another skill's directory",
+        ),
+      )
     }
   }
   for f in skill.files {
     if self.resources.contains(f.resource.uri) {
-      raise McpIllegalArgumentError(skill_fail(
-        uri,
-        "the file \{f.resource.uri} is already registered as a resource",
-      ))
+      raise McpIllegalArgumentError(
+        skill_fail(
+          uri,
+          "the file \{f.resource.uri} is already registered as a resource",
+        ),
+      )
     }
   }
   let mw = match middleware {
@@ -525,15 +540,11 @@ pub fn McpServer::register_skill(
 ///|
 fn skills_experimental() -> Json {
   Json::object(
-    Map::from_array(
-      [
-        (
-          SKILLS_EXTENSION_ID,
-          Json::object(
-            Map::from_array([("directoryRead", Json::boolean(true))]),
-          ),
-        ),
-      ],
-    ),
+    Map::from_array([
+      (
+        SKILLS_EXTENSION_ID,
+        Json::object(Map::from_array([("directoryRead", Json::boolean(true))])),
+      ),
+    ]),
   )
 }

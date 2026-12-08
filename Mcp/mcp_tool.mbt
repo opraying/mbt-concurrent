@@ -304,7 +304,6 @@ fn as_mcp_error(e : Error) -> McpError? {
   }
 }
 
-
 ///|
 /// Run the type-erased handler (package-internal).
 async fn McpTool::run(

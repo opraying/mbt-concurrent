@@ -18,21 +18,49 @@ fn ootlp_revive(j : Json) -> Json {
       for k, v in m {
         let revived = match (k, v) {
           (
-            "doubleValue" | "asDouble" | "sum" | "min" | "max" | "quantile" | "value" | "ratio",
+            "doubleValue"
+            | "asDouble"
+            | "sum"
+            | "min"
+            | "max"
+            | "quantile"
+            | "value"
+            | "ratio",
             String("NaN"),
           ) => Json::number(@double.not_a_number)
           (
-            "doubleValue" | "asDouble" | "sum" | "min" | "max" | "quantile" | "value" | "ratio",
+            "doubleValue"
+            | "asDouble"
+            | "sum"
+            | "min"
+            | "max"
+            | "quantile"
+            | "value"
+            | "ratio",
             String("Infinity"),
           ) => Json::number(@double.infinity)
           (
-            "doubleValue" | "asDouble" | "sum" | "min" | "max" | "quantile" | "value" | "ratio",
+            "doubleValue"
+            | "asDouble"
+            | "sum"
+            | "min"
+            | "max"
+            | "quantile"
+            | "value"
+            | "ratio",
             String("-Infinity"),
           ) => Json::number(@double.neg_infinity)
           (
-            "doubleValue" | "asDouble" | "sum" | "min" | "max" | "quantile" | "value" | "ratio",
+            "doubleValue"
+            | "asDouble"
+            | "sum"
+            | "min"
+            | "max"
+            | "quantile"
+            | "value"
+            | "ratio",
             String("-0"),
-          ) => Json::number((-0.0))
+          ) => Json::number(-0.0)
           _ => ootlp_revive(v)
         }
         out[k] = revived

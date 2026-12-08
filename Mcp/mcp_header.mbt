@@ -38,5 +38,7 @@ pub fn McpServer::decode_name_header(value : String) -> String? {
   let bytes = @Encoding.Base64::decode(inner) catch { _ => return None }
   // Effect uses TextDecoder(..., { fatal: true, ignoreBOM: true }), which
   // keeps a leading U+FEFF. MoonBit `ignore_bom=true` would strip it.
-  Some(@utf8.decode(bytes, ignore_bom=false)) catch { _ => None }
+  Some(@utf8.decode(bytes, ignore_bom=false)) catch {
+    _ => None
+  }
 }

@@ -43,7 +43,7 @@ async fn temp_db_exists(path : String) -> Bool noraise {
 ///|
 async test "file: persist across close and reopen" {
   let path = temp_db_path()
-  defer @async.protect_from_cancel(() => { remove_temp_db(path) })
+  defer @async.protect_from_cancel(() => remove_temp_db(path))
   let first = @SqlSqlite.SqliteClient::make(@SqlSqlite.SqliteConfig::make(path))
   let sql = first.sql()
   let _ = file_ok(sql.unsafe_("DROP TABLE IF EXISTS items").raw())
@@ -76,8 +76,8 @@ async test "file: persist across close and reopen" {
 async test "file: backup copies the database" {
   let src = temp_db_path()
   let dest = temp_db_path()
-  defer @async.protect_from_cancel(() => { remove_temp_db(src) })
-  defer @async.protect_from_cancel(() => { remove_temp_db(dest) })
+  defer @async.protect_from_cancel(() => remove_temp_db(src))
+  defer @async.protect_from_cancel(() => remove_temp_db(dest))
   let client = @SqlSqlite.SqliteClient::make(
     @SqlSqlite.SqliteConfig::make(src, disable_wal=true),
   )
@@ -106,5 +106,8 @@ async test "file: backup copies the database" {
   remove_temp_db(src)
   remove_temp_db(dest)
   assert_false(temp_db_exists(src), msg="src temp db was not removed: " + src)
-  assert_false(temp_db_exists(dest), msg="dest temp db was not removed: " + dest)
+  assert_false(
+    temp_db_exists(dest),
+    msg="dest temp db was not removed: " + dest,
+  )
 }

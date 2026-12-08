@@ -348,14 +348,12 @@ pub async fn Redis::reserve(
   }
   match leased {
     Success(conn) =>
-      Success(
-        {
-          conn,
-          state: self.state,
-          healthy: true,
-          pool: self.state.val.reserve_pool,
-        },
-      )
+      Success({
+        conn,
+        state: self.state,
+        healthy: true,
+        pool: self.state.val.reserve_pool,
+      })
     other => relay_failure(other)
   }
 }
@@ -397,7 +395,7 @@ pub async fn Connection::eval(
     return Failure(closed_conn_error())
   }
   let nkeys = script.number_of_keys(keys, args).to_string()
-  let sha = match Redis::{ state: self.state }.script_sha(script) {
+  let sha = match Redis::{ state: self.state, }.script_sha(script) {
     Success(s) => s
     other => return relay_failure(other)
   }
@@ -414,7 +412,7 @@ pub async fn Connection::eval(
         self.state.val.script_lock.acquire()
         ignore(self.state.val.scripts.remove(script.lua))
         self.state.val.script_lock.release()
-        let sha2 = match Redis::{ state: self.state }.script_sha(script) {
+        let sha2 = match Redis::{ state: self.state, }.script_sha(script) {
           Success(s) => s
           other => return relay_failure(other)
         }
@@ -441,7 +439,8 @@ fn parse_pubsub_message(value : RedisValue) -> RedisMessage? {
   }
   match items[0].as_string() {
     Some("message") | Some("pmessage") => {
-      let (ch, msg) = if items.length() >= 4 && items[0].as_string() is Some("pmessage") {
+      let (ch, msg) = if items.length() >= 4 &&
+        items[0].as_string() is Some("pmessage") {
         (items[2].as_string(), items[3].as_string())
       } else {
         (items[1].as_string(), items[2].as_string())
@@ -591,7 +590,7 @@ async fn RedisSubscription::reconnect(
     let transport = self.state.val.transport
     let channel = self.state.val.channel
     self.state.val.lock.release()
-    let opened = RedisConn::connect(config, transport=transport)
+    let opened = RedisConn::connect(config, transport~)
     self.state.val.lock.acquire()
     match opened {
       Success(conn) =>
@@ -753,7 +752,9 @@ pub fn Redis::layer_config(
       Ok(c) => c
       Err(e) => return Failure(redis_config_error(@debug.to_string(e)))
     }
-    Redis::scoped(scope, resolved, transport~).map(client => redis_context(client))
+    Redis::scoped(scope, resolved, transport~).map(client => {
+      redis_context(client)
+    })
   })
 }
 

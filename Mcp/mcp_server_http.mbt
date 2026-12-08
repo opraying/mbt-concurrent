@@ -588,13 +588,7 @@ async fn McpServer::http_post(
         self.evict_http_sessions(max)
       }
       let s = self.open_session(Some(new_session_id()), _ => ())
-      let resp = s.process_request(
-        id,
-        method_name,
-        params,
-        _ => (),
-        headers~,
-      )
+      let resp = s.process_request(id, method_name, params, _ => (), headers~)
       if resp is ErrorResponse(..) {
         self.close_session(s)
         return @Http.HttpServerResponse::json(resp.to_json())
@@ -640,7 +634,6 @@ async fn McpServer::http_post(
     }
   }
 }
-
 
 ///|
 /// Request-scoped streamable HTTP POST: no session id, no `initialize`, one

@@ -46,7 +46,10 @@ fn socket_error_detail(error : @Net.SocketError) -> String {
 }
 
 ///|
-fn map_socket_error(error : @Net.SocketError, operation~ : String) -> RedisError {
+fn map_socket_error(
+  error : @Net.SocketError,
+  operation~ : String,
+) -> RedisError {
   redis_connection_error("\{operation}: \{socket_error_detail(error)}")
 }
 
@@ -137,18 +140,16 @@ async fn RedisConn::handshake(
   config : RedisConfig,
 ) -> @Concurrent.Outcome[Unit, RedisError] noraise {
   match (config.username, config.password) {
-    (Some(user), Some(pass)) => {
+    (Some(user), Some(pass)) =>
       match self.send(["AUTH", user, pass]) {
         Success(_) => ()
         other => return relay_failure(other)
       }
-    }
-    (_, Some(pass)) => {
+    (_, Some(pass)) =>
       match self.send(["AUTH", pass]) {
         Success(_) => ()
         other => return relay_failure(other)
       }
-    }
     _ => ()
   }
   if config.database != 0 {

@@ -79,15 +79,14 @@ pub fn RateLimiterRedis::make_store_redis(
   prefix~ : String = "ratelimiter:",
   clock~ : @Concurrent.Clock? = None,
 ) -> RateLimiterRedisStore {
-  {
-    redis,
-    prefix,
-    clock: clock.unwrap_or(default_store_clock()),
-  }
+  { redis, prefix, clock: clock.unwrap_or(default_store_clock()), }
 }
 
 ///|
-fn RateLimiterRedisStore::redis_key(self : RateLimiterRedisStore, key : String) -> String {
+fn RateLimiterRedisStore::redis_key(
+  self : RateLimiterRedisStore,
+  key : String,
+) -> String {
   self.prefix + escape_key_segment(key)
 }
 
@@ -95,7 +94,9 @@ fn RateLimiterRedisStore::redis_key(self : RateLimiterRedisStore, key : String) 
 fn parse_pair(value : RedisValue) -> (Double, Double) raise RedisError {
   let items = redis_array(value)
   if items.length() < 2 {
-    raise redis_protocol_error("rate limiter script returned an unexpected reply")
+    raise redis_protocol_error(
+      "rate limiter script returned an unexpected reply",
+    )
   }
   let a = redis_value_float(items[0]).unwrap_or(0.0)
   let b = redis_value_float(items[1]).unwrap_or(0.0)
@@ -120,12 +121,12 @@ pub async fn RateLimiterRedisStore::fixed_window(
   }
   match self.redis.eval(rate_fixed_script, keys=[rkey], args=args[:]) {
     Success(v) =>
-      (try {
+      try {
         let (count, ttl) = parse_pair(v)
         Success((count, ttl.to_int64()))
       } catch {
         e => Failure(e)
-      })
+      }
     other => other.map(_ => (0.0, 0L))
   }
 }
@@ -145,23 +146,14 @@ pub async fn RateLimiterRedisStore::token_bucket(
   let now = self.clock.now_ms().to_double()
   let overflow = if allow_overflow { "1" } else { "0" }
   match
-    self.redis.eval(
-      rate_token_script,
-      keys=[rkey, rkey + ":refill"],
-      args=[
-        tokens.to_string(),
-        refill.to_string(),
-        limit.to_string(),
-        now.to_string(),
-        overflow,
-      ],
-    ) {
-    Success(v) =>
-      (try {
-        Success(parse_pair(v))
-      } catch {
-        e => Failure(e)
-      })
+    self.redis.eval(rate_token_script, keys=[rkey, rkey + ":refill"], args=[
+      tokens.to_string(),
+      refill.to_string(),
+      limit.to_string(),
+      now.to_string(),
+      overflow,
+    ]) {
+    Success(v) => Success(parse_pair(v)) catch { e => Failure(e) }
     other => other.map(_ => (0.0, 0.0))
   }
 }
@@ -186,15 +178,11 @@ pub async fn RateLimiterRedisStore::adaptive_consume(
 ) -> @Concurrent.Outcome[@Resilience.RateLimitAdaptiveResult, RedisError] noraise {
   let rkey = self.redis_key(key) + ":adaptive"
   match
-    self.redis.eval(
-      rate_adaptive_consume_script,
-      keys=[rkey],
-      args=[
-        tokens.to_string(),
-        duration_to_ms_ceil(fallback_window).to_string(),
-        ADAPTIVE_TTL_GRACE_MS.to_string(),
-      ],
-    ) {
+    self.redis.eval(rate_adaptive_consume_script, keys=[rkey], args=[
+      tokens.to_string(),
+      duration_to_ms_ceil(fallback_window).to_string(),
+      ADAPTIVE_TTL_GRACE_MS.to_string(),
+    ]) {
     Success(v) => {
       let items = redis_array(v)
       if items.length() < 3 {
@@ -212,7 +200,12 @@ pub async fn RateLimiterRedisStore::adaptive_consume(
       }
       Success({ delay, epoch, phase, })
     }
-    other => other.map(_ => { delay: @Concurrent.Duration::zero(), epoch: 0, phase: Inactive, })
+    other =>
+      other.map(_ => {
+        delay: @Concurrent.Duration::zero(),
+        epoch: 0,
+        phase: Inactive,
+      })
   }
 }
 
@@ -242,17 +235,13 @@ pub async fn RateLimiterRedisStore::adaptive_feedback(
   let retry_ms = clamp_adaptive_window(duration_to_ms_ceil(after))
   let rkey = self.redis_key(key) + ":adaptive"
   other_unit(
-    self.redis.eval(
-      rate_adaptive_feedback_script,
-      keys=[rkey],
-      args=[
-        epoch.to_string(),
-        tokens.to_string(),
-        retry_ms.to_string(),
-        ADAPTIVE_TTL_GRACE_MS.to_string(),
-        ADAPTIVE_MAX_WINDOW_MS.to_string(),
-      ],
-    ),
+    self.redis.eval(rate_adaptive_feedback_script, keys=[rkey], args=[
+      epoch.to_string(),
+      tokens.to_string(),
+      retry_ms.to_string(),
+      ADAPTIVE_TTL_GRACE_MS.to_string(),
+      ADAPTIVE_MAX_WINDOW_MS.to_string(),
+    ]),
   )
 }
 

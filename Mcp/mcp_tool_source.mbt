@@ -59,7 +59,7 @@ pub fn McpServer::register_tool_source(
       for x in m {
         mw.push(x)
       }
-      { ..source, middleware: mw }
+      { ..source, middleware: mw, }
     }
     _ => source
   }
@@ -142,16 +142,14 @@ async fn run_source_list(
   guard non_gates.length() > 0 else {
     return (source.list)(ctx) catch { e => raise feature_error(e) }
   }
-  let slot : Ref[Array[Tool]?] = { val: None }
-  try {
-    ignore(
-      run_middleware_stack(non_gates[:], options, async fn() {
-        let tools = (source.list)(ctx) catch { e => raise feature_error(e) }
-        slot.val = Some(tools)
-        empty_object()
-      }),
-    )
-  } catch {
+  let slot : Ref[Array[Tool]?] = { val: None, }
+  ignore(
+    run_middleware_stack(non_gates[:], options, async fn() {
+      let tools = (source.list)(ctx) catch { e => raise feature_error(e) }
+      slot.val = Some(tools)
+      empty_object()
+    }),
+  ) catch {
     Hidden => return []
     e => raise feature_error(e)
   }
@@ -172,16 +170,14 @@ async fn McpServer::call_sourced_tool(
     }
     let stack = middleware_for(global_mw, source.middleware[:])
     let options = call_options(ctx, "tools/call", name, Some(args))
-    let slot : Ref[CallToolResult?] = { val: None }
-    try {
-      ignore(
-        run_middleware_stack(stack[:], options, async fn() {
-          let result = (source.call)(name, args, ctx)
-          slot.val = Some(result)
-          empty_object()
-        }),
-      )
-    } catch {
+    let slot : Ref[CallToolResult?] = { val: None, }
+    ignore(
+      run_middleware_stack(stack[:], options, async fn() {
+        let result = (source.call)(name, args, ctx)
+        slot.val = Some(result)
+        empty_object()
+      }),
+    ) catch {
       Hidden => raise Hidden
       e => raise e
     }
@@ -201,16 +197,14 @@ async fn McpServer::invoke_tool(
   if self.tools.get(name) is Some(tool) {
     let stack = self.tool_stack(name)
     let options = call_options(ctx, "tools/call", name, Some(args))
-    let slot : Ref[CallToolResult?] = { val: None }
-    try {
-      ignore(
-        run_middleware_stack(stack[:], options, async fn() {
-          let result = tool.run(args, ctx)
-          slot.val = Some(result)
-          empty_object()
-        }),
-      )
-    } catch {
+    let slot : Ref[CallToolResult?] = { val: None, }
+    ignore(
+      run_middleware_stack(stack[:], options, async fn() {
+        let result = tool.run(args, ctx)
+        slot.val = Some(result)
+        empty_object()
+      }),
+    ) catch {
       Hidden => raise McpError::invalid_params("Tool '\{name}' not found")
       e => raise e
     }
@@ -219,9 +213,7 @@ async fn McpServer::invoke_tool(
     }
     return r
   }
-  try {
-    self.call_sourced_tool(name, args, ctx, self.global_middleware[:])
-  } catch {
+  self.call_sourced_tool(name, args, ctx, self.global_middleware[:]) catch {
     Hidden => raise McpError::invalid_params("Tool '\{name}' not found")
     e => raise e
   }

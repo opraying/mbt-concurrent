@@ -301,7 +301,8 @@ fn file_data_to_json(data : FileData) -> Json {
 fn file_data_from_json(j : Json) -> FileData {
   match j {
     String(s) =>
-      if s.has_prefix("http://") || s.has_prefix("https://") ||
+      if s.has_prefix("http://") ||
+        s.has_prefix("https://") ||
         s.has_prefix("file:") {
         Url(s)
       } else {
@@ -312,7 +313,10 @@ fn file_data_from_json(j : Json) -> FileData {
 }
 
 ///|
-fn optional_options_json(options : ProviderOptions, dest : Map[String, Json]) -> Unit {
+fn optional_options_json(
+  options : ProviderOptions,
+  dest : Map[String, Json],
+) -> Unit {
   if !options.is_empty() {
     dest["options"] = ProviderOptions::to_json(options)
   }
@@ -416,9 +420,12 @@ pub fn PromptPart::from_json(j : Json) -> PromptPart? {
       let typ = json_string_field(m, "type").unwrap_or("")
       let options = options_field(m)
       match typ {
-        "text" => Some(Text(text=json_string_field(m, "text").unwrap_or(""), options~))
+        "text" =>
+          Some(Text(text=json_string_field(m, "text").unwrap_or(""), options~))
         "reasoning" =>
-          Some(Reasoning(text=json_string_field(m, "text").unwrap_or(""), options~))
+          Some(
+            Reasoning(text=json_string_field(m, "text").unwrap_or(""), options~),
+          )
         "file" =>
           Some(
             File(
@@ -498,13 +505,21 @@ pub fn PromptPart::from_json(j : Json) -> PromptPart? {
 #derive(Eq, @debug.Debug)
 pub(all) enum Message {
   System(content~ : String, options~ : ProviderOptions, identity~ : UInt64)
-  User(content~ : Array[PromptPart], options~ : ProviderOptions, identity~ : UInt64)
+  User(
+    content~ : Array[PromptPart],
+    options~ : ProviderOptions,
+    identity~ : UInt64,
+  )
   Assistant(
     content~ : Array[PromptPart],
     options~ : ProviderOptions,
     identity~ : UInt64,
   )
-  Tool(content~ : Array[PromptPart], options~ : ProviderOptions, identity~ : UInt64)
+  Tool(
+    content~ : Array[PromptPart],
+    options~ : ProviderOptions,
+    identity~ : UInt64,
+  )
 }
 
 ///|
@@ -543,11 +558,15 @@ pub fn Message::options(self : Message) -> ProviderOptions {
 
 ///|
 /// A copy of this message with `options`, keeping the original identity.
-pub fn Message::with_options(self : Message, options : ProviderOptions) -> Message {
+pub fn Message::with_options(
+  self : Message,
+  options : ProviderOptions,
+) -> Message {
   match self {
     System(content~, identity~, ..) => System(content~, options~, identity~)
     User(content~, identity~, ..) => User(content~, options~, identity~)
-    Assistant(content~, identity~, ..) => Assistant(content~, options~, identity~)
+    Assistant(content~, identity~, ..) =>
+      Assistant(content~, options~, identity~)
     Tool(content~, identity~, ..) => Tool(content~, options~, identity~)
   }
 }
@@ -617,9 +636,7 @@ fn parts_from_content_json(j : Json) -> Array[PromptPart] {
 ///|
 /// JSON encoding of this message (Effect `Prompt.Message` encoded form).
 pub fn Message::to_json(self : Message) -> Json {
-  let m : Map[String, Json] = {
-    "role": Json::string(self.role()),
-  }
+  let m : Map[String, Json] = { "role": Json::string(self.role()) }
   match self {
     System(content~, options~, ..) => {
       m["content"] = Json::string(content)
@@ -662,21 +679,27 @@ pub fn Message::from_json(j : Json) -> Message? {
         "user" =>
           Some(
             user_message(
-              content=parts_from_content_json(m.get("content").unwrap_or(Json::array([])))[:],
+              content=parts_from_content_json(
+                  m.get("content").unwrap_or(Json::array([])),
+                )[:],
               options~,
             ),
           )
         "assistant" =>
           Some(
             assistant_message(
-              content=parts_from_content_json(m.get("content").unwrap_or(Json::array([])))[:],
+              content=parts_from_content_json(
+                  m.get("content").unwrap_or(Json::array([])),
+                )[:],
               options~,
             ),
           )
         "tool" =>
           Some(
             tool_message(
-              content=parts_from_content_json(m.get("content").unwrap_or(Json::array([])))[:],
+              content=parts_from_content_json(
+                  m.get("content").unwrap_or(Json::array([])),
+                )[:],
               options~,
             ),
           )

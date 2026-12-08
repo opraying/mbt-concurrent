@@ -42,5 +42,8 @@ pub fn ResultPersistenceRedis::from_redis(
   prefix~ : String = "",
   clock~ : @Concurrent.Clock? = None,
 ) -> @Persistence.ResultPersistence {
-  @Persistence.ResultPersistence::from_kv(redis.key_value_store(prefix~), clock~)
+  @Persistence.ResultPersistence::from_kv(
+    redis.key_value_store(prefix~),
+    clock~,
+  )
 }

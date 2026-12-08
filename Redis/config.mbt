@@ -21,7 +21,12 @@ pub(all) struct PoolOptions {
 /// Default reserve-pool options: at most 10 connections, none kept idle, 60 s
 /// idle timeout, no acquire timeout.
 pub fn PoolOptions::default() -> PoolOptions {
-  { max_connections: 10, min_connections: 0, idle_timeout_ms: 60000L, acquire_timeout_ms: None, }
+  {
+    max_connections: 10,
+    min_connections: 0,
+    idle_timeout_ms: 60000L,
+    acquire_timeout_ms: None,
+  }
 }
 
 ///|
@@ -114,13 +119,13 @@ fn percent_decode(
       i = i + 1
     }
   }
-  try @utf8.decode(bytes.to_bytes()) catch {
+  @utf8.decode(bytes.to_bytes()) catch {
     _ => raise redis_config_error("connection URL is not valid UTF-8")
   }
 }
 
 ///|
-fn hex_digit(n : Int) -> Int {
+fn hex_digit(n : Int32) -> Int32 {
   if n >= 48 && n <= 57 {
     n - 48
   } else if n >= 65 && n <= 70 {
@@ -134,7 +139,7 @@ fn hex_digit(n : Int) -> Int {
 
 ///|
 fn parse_positive(name : String, text : String) -> Int32 raise RedisError {
-  let n = try @string.parse_int(text) catch {
+  let n = @string.parse_int(text) catch {
     _ => raise redis_config_error("invalid \{name}: \{text}")
   }
   if n < 1 {
@@ -144,8 +149,11 @@ fn parse_positive(name : String, text : String) -> Int32 raise RedisError {
 }
 
 ///|
-fn parse_non_negative_i64(name : String, text : String) -> Int64 raise RedisError {
-  let n = try @string.parse_int64(text) catch {
+fn parse_non_negative_i64(
+  name : String,
+  text : String,
+) -> Int64 raise RedisError {
+  let n = @string.parse_int64(text) catch {
     _ => raise redis_config_error("invalid \{name}: \{text}")
   }
   if n < 0L {
@@ -170,7 +178,9 @@ pub fn RedisConfig::from_url(
   } else if url.has_prefix("redis://") {
     (false, url.clamped_view(start=8))
   } else {
-    raise redis_config_error("connection URL must start with redis:// or rediss://")
+    raise redis_config_error(
+      "connection URL must start with redis:// or rediss://",
+    )
   }
   let (main, query) = match rest.find("?") {
     Some(i) => (rest.clamped_view(end=i), rest.clamped_view(start=i + 1))
@@ -194,7 +204,11 @@ pub fn RedisConfig::from_url(
           let pass = percent_decode(ui.clamped_view(start=i + 1))
           cfg = {
             ..cfg,
-            username: if user == "" { None } else { Some(user) },
+            username: if user == "" {
+              None
+            } else {
+              Some(user)
+            },
             password: Some(pass),
           }
         }
@@ -266,7 +280,10 @@ pub fn RedisConfig::from_url(
         "max_connections" =>
           cfg = { ..cfg, max_connections: parse_positive(k, v), }
         "min_connections" =>
-          cfg = { ..cfg, min_connections: parse_non_negative_i64(k, v).to_int(), }
+          cfg = {
+            ..cfg,
+            min_connections: parse_non_negative_i64(k, v).to_int(),
+          }
         "idle_timeout" =>
           cfg = { ..cfg, idle_timeout_ms: parse_non_negative_i64(k, v), }
         "acquire_timeout" =>
@@ -360,11 +377,11 @@ pub fn RedisConfig::config(
         }
       })
   }
-  c = redis_config_field(c, host, (cfg, v) => { ..cfg, host: v })
-  c = redis_config_field(c, port, (cfg, v) => { ..cfg, port: v })
-  c = redis_config_field(c, username, (cfg, v) => { ..cfg, username: Some(v) })
-  c = redis_config_field(c, password, (cfg, v) => { ..cfg, password: Some(v) })
-  c = redis_config_field(c, database, (cfg, v) => { ..cfg, database: v })
+  c = redis_config_field(c, host, (cfg, v) => { ..cfg, host: v, })
+  c = redis_config_field(c, port, (cfg, v) => { ..cfg, port: v, })
+  c = redis_config_field(c, username, (cfg, v) => { ..cfg, username: Some(v), })
+  c = redis_config_field(c, password, (cfg, v) => { ..cfg, password: Some(v), })
+  c = redis_config_field(c, database, (cfg, v) => { ..cfg, database: v, })
   c
 }
 

@@ -288,7 +288,10 @@ fn BReader::missing(self : BReader) -> EncodingError {
     sb_decode_issue(@Schema.Issue::MissingKey)
   } else {
     sb_decode_issue(
-      @Schema.Issue::Pointer(path=self.path.copy(), issue=@Schema.Issue::MissingKey),
+      @Schema.Issue::Pointer(
+        path=self.path.copy(),
+        issue=@Schema.Issue::MissingKey,
+      ),
     )
   }
 }
@@ -1008,19 +1011,30 @@ fn encode_extra_pairs(
 
 ///|
 fn missing_key(ctx : EncCtx, name : String) -> EncodingError {
-  encode_issue_at(ctx, @Schema.Issue::MissingKey, @Schema.PathSegment::Key(name))
+  encode_issue_at(
+    ctx,
+    @Schema.Issue::MissingKey,
+    @Schema.PathSegment::Key(name),
+  )
 }
 
 ///|
 fn missing_index(ctx : EncCtx, index : Int32) -> EncodingError {
-  encode_issue_at(ctx, @Schema.Issue::MissingKey, @Schema.PathSegment::Index(index))
+  encode_issue_at(
+    ctx,
+    @Schema.Issue::MissingKey,
+    @Schema.PathSegment::Index(index),
+  )
 }
 
 ///|
 fn excess_index(ctx : EncCtx, index : Int32) -> EncodingError {
   encode_issue_at(
     ctx,
-    @Schema.Issue::InvalidValue(actual=None, message="Expected no excess property"),
+    @Schema.Issue::InvalidValue(
+      actual=None,
+      message="Expected no excess property",
+    ),
     @Schema.PathSegment::Index(index),
   )
 }
@@ -2113,10 +2127,7 @@ fn decode_struct_positional(sl : SL, r : BReader) -> Json raise EncodingError {
     }
     match value {
       Some(v) => out[field.name] = v
-      None =>
-        if !field.optional {
-          raise r.missing_key(field.name)
-        }
+      None => if !field.optional { raise r.missing_key(field.name) }
     }
   }
   if sl.extra is Some(_) {

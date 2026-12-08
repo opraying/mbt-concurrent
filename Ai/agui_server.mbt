@@ -19,7 +19,7 @@ pub(all) struct AgUiEndpoint {
 /// Create the `POST` endpoint declaration for AG-UI runs (Effect
 /// `AgUiServer.endpoint`).
 pub fn endpoint(name : String, path : String) -> AgUiEndpoint {
-  { name, path, http_method: "POST" }
+  { name, path, http_method: "POST", }
 }
 
 ///|
@@ -71,10 +71,19 @@ pub fn agui_event_schema() -> @Schema.Schema[AgUiEvent] {
 /// `RunAgentInput`, success `text/event-stream` of `AgUiEvent`.
 pub fn AgUiEndpoint::http_api_endpoint(
   self : AgUiEndpoint,
-) -> @HttpApi.HttpApiEndpoint[Unit, Unit, Unit, RunAgentInput, AgUiEvent, @HttpApi.HttpApiError] {
+) -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  RunAgentInput,
+  AgUiEvent,
+  @HttpApi.HttpApiError,
+] {
   @HttpApi.HttpApiEndpoint::post(self.name, self.path)
   .set_payload(run_agent_input_schema())
-  .add_success_schema(@HttpApi.HttpApiSchema::as_stream_sse(agui_event_schema()))
+  .add_success_schema(
+    @HttpApi.HttpApiSchema::as_stream_sse(agui_event_schema()),
+  )
 }
 
 ///|
@@ -116,7 +125,7 @@ pub(all) struct AgUiHttpLayer {
 /// `AgUiServer.layerHttp`).
 #alias(layerHttp)
 pub fn layer_http(path : String, name~ : String = "agui") -> AgUiHttpLayer {
-  { name, path, cache_control: "no-cache" }
+  { name, path, cache_control: "no-cache", }
 }
 
 ///|
@@ -124,7 +133,7 @@ pub fn layer_http(path : String, name~ : String = "agui") -> AgUiHttpLayer {
 pub(all) struct AgUiAgent {
   toolkit : Toolkit
   system : String?
-  max_steps : Int
+  max_steps : Int32
 }
 
 ///|
@@ -136,7 +145,7 @@ pub(all) struct AgUiAgent {
 pub fn agent(
   toolkit : Toolkit,
   system? : String,
-  max_steps~ : Int = 1,
+  max_steps~ : Int32 = 1,
 ) -> AgUiAgent {
   { toolkit, system, max_steps: if max_steps < 1 { 1 } else { max_steps }, }
 }
@@ -148,9 +157,13 @@ pub fn agent(
 /// converted with `to_prompt` (client instructions dropped by default) and
 /// optionally prepended with the agent's system prompt. The resulting event
 /// stream does not itself wrap `with_run_lifecycle`; `handler` does that.
+
 ///|
 /// `true` when a frontend tool reuses a server tool name.
-pub fn agent_has_tool_conflict(agent : AgUiAgent, input : RunAgentInput) -> Bool {
+pub fn agent_has_tool_conflict(
+  agent : AgUiAgent,
+  input : RunAgentInput,
+) -> Bool {
   for tool in input.tools {
     if agent.toolkit.get(tool.name) is Some(_) {
       return true
@@ -171,7 +184,11 @@ fn agent_conflict_name(agent : AgUiAgent, input : RunAgentInput) -> String? {
 }
 
 ///|
-fn add_usage_token(usage : Map[String, Json], key : String, value : Int?) -> Unit {
+fn add_usage_token(
+  usage : Map[String, Json],
+  key : String,
+  value : Int32?,
+) -> Unit {
   match value {
     None => ()
     Some(n) => {
@@ -212,9 +229,21 @@ fn observe_run_part(
     Finish(usage=part_usage, ..) => {
       add_usage_token(usage, "inputTokens", part_usage.input_tokens.total)
       add_usage_token(usage, "outputTokens", part_usage.output_tokens.total)
-      add_usage_token(usage, "reasoningTokens", part_usage.output_tokens.reasoning)
-      add_usage_token(usage, "cachedInputTokens", part_usage.input_tokens.cache_read)
-      add_usage_token(usage, "cacheWriteInputTokens", part_usage.input_tokens.cache_write)
+      add_usage_token(
+        usage,
+        "reasoningTokens",
+        part_usage.output_tokens.reasoning,
+      )
+      add_usage_token(
+        usage,
+        "cachedInputTokens",
+        part_usage.input_tokens.cache_read,
+      )
+      add_usage_token(
+        usage,
+        "cacheWriteInputTokens",
+        part_usage.input_tokens.cache_write,
+      )
       if part_usage.input_tokens.total is Some(_) ||
         part_usage.output_tokens.total is Some(_) {
         let input = part_usage.input_tokens.total.unwrap_or(0)
@@ -236,12 +265,10 @@ fn run_finished_event(
     None
   } else {
     Some(
-      Json::object(
-        {
-          "type": Json::string("success"),
-          "pendingToolCallIds": Json::array(pending.map(id => Json::string(id))),
-        },
-      ),
+      Json::object({
+        "type": Json::string("success"),
+        "pendingToolCallIds": Json::array(pending.map(id => Json::string(id))),
+      }),
     )
   }
   let usage_json = if usage.is_empty() {
@@ -294,7 +321,7 @@ pub fn agent_stream(
   let chat = Chat::empty()
   let parts = chat.stream_text(
     model,
-    GenerateOptions::make(prompt~, toolkit=toolkit, max_steps=agent.max_steps),
+    GenerateOptions::make(prompt~, toolkit~, max_steps=agent.max_steps),
   )
   let observed = parts.tap(fn(part) {
     observe_run_part(part, client_tools, pending, usage)
@@ -345,7 +372,6 @@ pub fn RunInput::value(self : RunInput) -> RunAgentInput {
   self.input
 }
 
-
 ///|
 fn[E] sse_response(
   events : @Stream.Stream[AgUiEvent, E],
@@ -358,7 +384,7 @@ fn[E] sse_response(
     .set("cache-control", cache_control)
   @Http.HttpServerResponse::stream(
     body,
-    headers=headers,
+    headers~,
     content_type="text/event-stream",
   )
 }
@@ -376,7 +402,14 @@ pub fn AgUiHttpLayer::api(self : AgUiHttpLayer) -> @HttpApi.HttpApi {
 /// The `run` endpoint declaration used by `mount` / `mount_agent`.
 pub fn AgUiHttpLayer::run_endpoint(
   self : AgUiHttpLayer,
-) -> @HttpApi.HttpApiEndpoint[Unit, Unit, Unit, RunAgentInput, AgUiEvent, @HttpApi.HttpApiError] {
+) -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  RunAgentInput,
+  AgUiEvent,
+  @HttpApi.HttpApiError,
+] {
   endpoint("run", self.path).http_api_endpoint()
 }
 
@@ -390,10 +423,14 @@ pub fn[E] AgUiHttpLayer::mount(
 ) -> @HttpApi.HttpApiBuilder {
   let ep = self.run_endpoint()
   let cache_control = self.cache_control
-  @HttpApi.HttpApiBuilder::make(self.api()).handle_raw(ep, fn(req) {
-    let events = handler(run, req.payload)
-    @Concurrent.Outcome::Success(sse_response(events, cache_control))
-  }, group_id="agUi")
+  @HttpApi.HttpApiBuilder::make(self.api()).handle_raw(
+    ep,
+    fn(req) {
+      let events = handler(run, req.payload)
+      @Concurrent.Outcome::Success(sse_response(events, cache_control))
+    },
+    group_id="agUi",
+  )
 }
 
 ///|
@@ -416,20 +453,24 @@ pub fn AgUiHttpLayer::mount_agent(
 ) -> @HttpApi.HttpApiBuilder {
   let ep = self.run_endpoint()
   let cache_control = self.cache_control
-  @HttpApi.HttpApiBuilder::make(self.api()).handle_raw(ep, fn(req) {
-    if agent_conflict_name(agent, req.payload) is Some(name) {
-      return @Concurrent.Outcome::Failure(
-        @HttpApi.HttpApiError::bad_request(
-          message="frontend tool \"\{name}\" conflicts with a server tool of the same name",
-        ),
+  @HttpApi.HttpApiBuilder::make(self.api()).handle_raw(
+    ep,
+    fn(req) {
+      if agent_conflict_name(agent, req.payload) is Some(name) {
+        return @Concurrent.Outcome::Failure(
+          @HttpApi.HttpApiError::bad_request(
+            message="frontend tool \"\{name}\" conflicts with a server tool of the same name",
+          ),
+        )
+      }
+      let events = handler(
+        fn(input) { agent_stream(agent, input, model) },
+        req.payload,
       )
-    }
-    let events = handler(
-      fn(input) { agent_stream(agent, input, model) },
-      req.payload,
-    )
-    @Concurrent.Outcome::Success(sse_response(events, cache_control))
-  }, group_id="agUi")
+      @Concurrent.Outcome::Success(sse_response(events, cache_control))
+    },
+    group_id="agUi",
+  )
 }
 
 ///|

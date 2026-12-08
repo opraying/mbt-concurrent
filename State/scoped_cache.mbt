@@ -1297,9 +1297,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::refresh(
       )
       // Effect always `set`s a non-interrupted refresh exit, including after
       // invalidate; failure caching still respects TTL / DoNotCache.
-      if self.time_to_live is Some(_) &&
-        !self.closed &&
-        !other.is_interrupted() {
+      if self.time_to_live is Some(_) && !self.closed && !other.is_interrupted() {
         let exit = @Concurrent.Exit::from_outcome(out)
         match self.compute_ttl_decision(exit, key) {
           DoNotCache => ()

@@ -268,9 +268,7 @@ fn oht_run(op : String, input : Json) -> Json raise {
       Json::string(@Http.HttpTraceContext::baggage_to_header(baggage))
     }
     ("url.setter", Array([String(base), String(op_name), value_j])) => {
-      let url = try @Http.Url::from_string(base) catch {
-        _ => return raised
-      }
+      let url = @Http.Url::from_string(base) catch { _ => return raised }
       let applied = try {
         match (op_name, value_j) {
           ("setHost", String(v)) => url.set_host(v)
@@ -297,7 +295,9 @@ fn oht_run(op : String, input : Json) -> Json raise {
           ("modifyUrlParams", Array([String(k), String(v)])) =>
             url.modify_url_params(p => p.append(k, v))
           ("mutate", Array([String(user), String(port), String(path)])) =>
-            url.mutate(u => u.set_username(user).set_port(port).set_pathname(path))
+            url.mutate(u => {
+              u.set_username(user).set_port(port).set_pathname(path)
+            })
           _ => fail("http oracle: unknown url.setter \{op_name}")
         }
       } catch {
@@ -331,7 +331,10 @@ fn oht_run(op : String, input : Json) -> Json raise {
       }
       { "tag": kind, "value": value, "header": tag.to_string() }
     }
-    ("etag.fromFileWeb", Array([Number(size, ..), Number(last_modified, ..), weak_j])) => {
+    (
+      "etag.fromFileWeb",
+      Array([Number(size, ..), Number(last_modified, ..), weak_j]),
+    ) => {
       let gen = if weak_j is True {
         @Http.Etag::weak_generator()
       } else {

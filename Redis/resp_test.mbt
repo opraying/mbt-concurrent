@@ -7,14 +7,14 @@ fn utf(s : String) -> Bytes {
 
 ///|
 fn must_decode(data : Bytes) -> @Redis.RedisValue raise {
-  try @Redis.decode_value(data) catch {
+  @Redis.decode_value(data) catch {
     e => fail(e.message())
   }
 }
 
 ///|
 fn must_next(r : @Redis.RespReader) -> @Redis.RedisValue? raise {
-  try r.next() catch {
+  r.next() catch {
     e => fail(e.message())
   }
 }
@@ -40,15 +40,24 @@ test "RESP encodes an empty bulk argument" {
 ///|
 test "RESP decodes simple, error, integer, bulk, null, and array values" {
   assert_eq(must_decode(utf("+OK\r\n")), @Redis.RedisValue::Simple("OK"))
-  assert_eq(must_decode(utf("-ERR nope\r\n")), @Redis.RedisValue::Error("ERR nope"))
+  assert_eq(
+    must_decode(utf("-ERR nope\r\n")),
+    @Redis.RedisValue::Error("ERR nope"),
+  )
   assert_eq(must_decode(utf(":42\r\n")), @Redis.RedisValue::Integer(42L))
-  assert_eq(must_decode(utf("$6\r\nfoobar\r\n")), @Redis.RedisValue::Bulk(utf("foobar")))
+  assert_eq(
+    must_decode(utf("$6\r\nfoobar\r\n")),
+    @Redis.RedisValue::Bulk(utf("foobar")),
+  )
   assert_eq(must_decode(utf("$-1\r\n")), @Redis.RedisValue::Null)
   assert_eq(must_decode(utf("*-1\r\n")), @Redis.RedisValue::Null)
   assert_eq(must_decode(utf("*0\r\n")), @Redis.RedisValue::Array([]))
   assert_eq(
     must_decode(utf("*2\r\n$3\r\nfoo\r\n:7\r\n")),
-    @Redis.RedisValue::Array([@Redis.RedisValue::Bulk(utf("foo")), @Redis.RedisValue::Integer(7L)]),
+    @Redis.RedisValue::Array([
+      @Redis.RedisValue::Bulk(utf("foo")),
+      @Redis.RedisValue::Integer(7L),
+    ]),
   )
 }
 

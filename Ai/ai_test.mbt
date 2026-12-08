@@ -86,7 +86,7 @@ test "LanguageModel tool loop resolves a server tool through the toolkit" {
     ],
   ])
   let response = model.generate_text(
-    @Ai.GenerateOptions::make(prompt=@Ai.Prompt::make("use echo"), toolkit=toolkit),
+    @Ai.GenerateOptions::make(prompt=@Ai.Prompt::make("use echo"), toolkit~),
   )
   let results = @Ai.response_tool_results(response.content[:])
   assert_eq(results.length(), 1)
@@ -104,13 +104,17 @@ test "LanguageModel tool loop resolves a server tool through the toolkit" {
 
 ///|
 test "client-executed tools are not handled by the toolkit" {
-  let client = @Ai.Tool::make("pick", description="client side", execution=@Ai.Client)
+  let client = @Ai.Tool::make(
+    "pick",
+    description="client side",
+    execution=@Ai.Client,
+  )
   let toolkit = @Ai.Toolkit::make([client])
   let model = @Ai.LanguageModel::scripted([
     [@Ai.tool_call_response(id="c", name="pick", params=Json::object(Map([])))],
   ])
   let response = model.generate_text(
-    @Ai.GenerateOptions::make(prompt=@Ai.Prompt::make("pick"), toolkit=toolkit),
+    @Ai.GenerateOptions::make(prompt=@Ai.Prompt::make("pick"), toolkit~),
   )
   assert_eq(@Ai.response_tool_results(response.content[:]).length(), 0)
   assert_eq(@Ai.response_tool_calls(response.content[:]).length(), 1)
@@ -145,14 +149,9 @@ test "AgUi.@Ai.to_prompt drops untrusted instructions and keeps user text" {
     messages=[
       @Ai.System(id="s", content="secret", metadata=None),
       @Ai.User(id="u", content=@Ai.Text("hello"), metadata=None),
-      @Ai.Assistant(
-        id="a",
-        content=Some("hi"),
-        tool_calls=[],
-        metadata=None,
-      ),
+      @Ai.Assistant(id="a", content=Some("hi"), tool_calls=[], metadata=None),
     ],
-    context=[{ description: "env", value: "prod" }],
+    context=[{ description: "env", value: "prod", }],
   )
   let dropped = @Ai.to_prompt(input)
   assert_eq(dropped.system_text(), None)
@@ -167,25 +166,21 @@ test "AgUi.@Ai.to_prompt drops untrusted instructions and keeps user text" {
 
 ///|
 test "AgUi.@Ai.to_prompt names tool results after the latest preceding call id" {
-  let input = @Ai.RunAgentInput::make(
-    thread_id="t",
-    run_id="r",
-    messages=[
-      @Ai.Assistant(
-        id="a",
-        content=None,
-        tool_calls=[{ id: "c1", name: "echo", arguments: "{\"n\":1}" }],
-        metadata=None,
-      ),
-      @Ai.Tool(
-        id="m",
-        tool_call_id="c1",
-        content=@Ai.Text("{\"ok\":true}"),
-        error=None,
-        metadata=None,
-      ),
-    ],
-  )
+  let input = @Ai.RunAgentInput::make(thread_id="t", run_id="r", messages=[
+    @Ai.Assistant(
+      id="a",
+      content=None,
+      tool_calls=[{ id: "c1", name: "echo", arguments: "{\"n\":1}", }],
+      metadata=None,
+    ),
+    @Ai.Tool(
+      id="m",
+      tool_call_id="c1",
+      content=@Ai.Text("{\"ok\":true}"),
+      error=None,
+      metadata=None,
+    ),
+  ])
   let prompt = @Ai.to_prompt(input)
   assert_eq(prompt.content.length(), 2)
   match prompt.content[1] {
@@ -214,7 +209,11 @@ test "AgUi @Ai.events_from_parts and @Ai.with_run_lifecycle_parts" {
   assert_eq(events.length() > 0, true)
   assert_eq(events[0].event_type(), "STEP_STARTED")
   assert_eq(events[1].event_type(), "TEXT_MESSAGE_START")
-  let wrapped = @Ai.with_run_lifecycle_parts(events[:], thread_id="thread", run_id="run")
+  let wrapped = @Ai.with_run_lifecycle_parts(
+    events[:],
+    thread_id="thread",
+    run_id="run",
+  )
   assert_eq(wrapped[0].event_type(), "RUN_STARTED")
   match wrapped[0] {
     @Ai.RunStarted(protocol_version~, thread_id~, run_id~) => {
@@ -233,7 +232,11 @@ test "@Ai.with_run_lifecycle_parts closes an open text message" {
     @Ai.TextMessageStart(message_id="m", role="assistant", subagent_run_id=None),
     @Ai.TextMessageContent(message_id="m", delta="hi", subagent_run_id=None),
   ]
-  let wrapped = @Ai.with_run_lifecycle_parts(events[:], thread_id="t", run_id="r")
+  let wrapped = @Ai.with_run_lifecycle_parts(
+    events[:],
+    thread_id="t",
+    run_id="r",
+  )
   let types : Array[String] = []
   for ev in wrapped {
     types.push(ev.event_type())
@@ -246,14 +249,16 @@ test "@Ai.with_run_lifecycle_parts closes an open text message" {
 ///|
 test "AgUiSchema @Ai.protocol_version and event JSON round-trip" {
   assert_eq(@Ai.protocol_version, "1.0")
-  let ev = @Ai.TextMessageStart(message_id="m", role="assistant", subagent_run_id=None)
+  let ev = @Ai.TextMessageStart(
+    message_id="m",
+    role="assistant",
+    subagent_run_id=None,
+  )
   let decoded = @Ai.AgUiEvent::from_json(ev.to_json()).unwrap()
   assert_eq(decoded, ev)
-  let input = @Ai.RunAgentInput::make(
-    thread_id="t",
-    run_id="r",
-    messages=[@Ai.User(id="u", content=@Ai.Text("hi"), metadata=None)],
-  )
+  let input = @Ai.RunAgentInput::make(thread_id="t", run_id="r", messages=[
+    @Ai.User(id="u", content=@Ai.Text("hi"), metadata=None),
+  ])
   let again = @Ai.RunAgentInput::from_json(input.to_json()).unwrap()
   assert_eq(again.thread_id, "t")
   assert_eq(again.messages.length(), 1)

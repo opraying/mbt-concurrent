@@ -123,5 +123,8 @@ async test "file: backup copies the database" {
   remove_temp_db(src)
   remove_temp_db(dest)
   assert_false(temp_db_exists(src), msg="src temp db was not removed: " + src)
-  assert_false(temp_db_exists(dest), msg="dest temp db was not removed: " + dest)
+  assert_false(
+    temp_db_exists(dest),
+    msg="dest temp db was not removed: " + dest,
+  )
 }

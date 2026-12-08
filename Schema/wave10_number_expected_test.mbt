@@ -1,3 +1,4 @@
+///|
 test "wave10: Schema::number expected/describe matches Effect type-level wording" {
   let n = @Schema.Schema::number()
   assert_eq(n.expected(), "number")

@@ -108,7 +108,10 @@ pub fn ResponseIdTracker::prepare_unsafe(
       if suffix.is_empty() {
         return none()
       }
-      Some({ previous_response_id: id, prompt: Prompt::from_messages(suffix[:]) })
+      Some({
+        previous_response_id: id,
+        prompt: Prompt::from_messages(suffix[:]),
+      })
     }
   }
 }

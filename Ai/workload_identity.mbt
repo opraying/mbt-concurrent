@@ -15,13 +15,11 @@ pub(all) struct WorkloadIdentity {
 pub fn check_token_url(token_url : String) -> Unit raise AiError {
   let ok = token_url.has_prefix("https://") || token_url.has_prefix("http://")
   if !ok {
-    raise (
-      AiError::make(
-        source="WorkloadIdentity",
-        operation="make",
-        reason=InvalidUserInputError(
-          description="tokenUrl must be an http or https URL",
-        ),
+    raise AiError::make(
+      source="WorkloadIdentity",
+      operation="make",
+      reason=InvalidUserInputError(
+        description="tokenUrl must be an http or https URL",
       ),
     )
   }
@@ -30,14 +28,14 @@ pub fn check_token_url(token_url : String) -> Unit raise AiError {
   } else {
     token_url[7:].to_owned()
   }
-  if rest.length() == 0 || rest.has_prefix("/") || rest.has_prefix("?") ||
+  if rest.length() == 0 ||
+    rest.has_prefix("/") ||
+    rest.has_prefix("?") ||
     rest.has_prefix("#") {
-    raise (
-      AiError::make(
-        source="WorkloadIdentity",
-        operation="make",
-        reason=InvalidUserInputError(description="tokenUrl must include a host"),
-      ),
+    raise AiError::make(
+      source="WorkloadIdentity",
+      operation="make",
+      reason=InvalidUserInputError(description="tokenUrl must include a host"),
     )
   }
 }
@@ -74,8 +72,6 @@ pub fn WorkloadIdentity::exchange_body(
       "urn:ietf:params:oauth:grant-type:token-exchange",
     ),
     "subject_token": Json::string(identity_token),
-    "subject_token_type": Json::string(
-      "urn:ietf:params:oauth:token-type:jwt",
-    ),
+    "subject_token_type": Json::string("urn:ietf:params:oauth:token-type:jwt"),
   })
 }

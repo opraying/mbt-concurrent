@@ -212,4 +212,3 @@ fn sql_closes_transaction(sql : String) -> Bool {
     false
   }
 }
-

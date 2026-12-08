@@ -4,12 +4,12 @@
 /// Token usage for an embedding call (Effect `EmbeddingModel.EmbeddingUsage`).
 #derive(Eq, @debug.Debug)
 pub(all) struct EmbeddingUsage {
-  tokens : Int?
+  tokens : Int32?
 }
 
 ///|
 /// Builds embedding usage.
-pub fn EmbeddingUsage::make(tokens? : Int) -> EmbeddingUsage {
+pub fn EmbeddingUsage::make(tokens? : Int32) -> EmbeddingUsage {
   { tokens, }
 }
 
@@ -45,7 +45,7 @@ pub(all) struct EmbedManyResponse {
 ///|
 /// An embedding model (Effect `EmbeddingModel`).
 pub(all) struct EmbeddingModel {
-  dimensions : Int?
+  dimensions : Int32?
   embed_fn : (Array[String]) -> EmbedManyResponse raise AiError
 }
 
@@ -54,14 +54,14 @@ pub(all) struct EmbeddingModel {
 /// `EmbeddingModel.make`).
 pub fn EmbeddingModel::make(
   embed : (Array[String]) -> EmbedManyResponse raise AiError,
-  dimensions? : Int,
+  dimensions? : Int32,
 ) -> EmbeddingModel {
   { dimensions, embed_fn: embed, }
 }
 
 ///|
 /// Declared vector dimensions, if known (Effect `EmbeddingModel.Dimensions`).
-pub fn EmbeddingModel::dimensions(self : EmbeddingModel) -> Int? {
+pub fn EmbeddingModel::dimensions(self : EmbeddingModel) -> Int32? {
   self.dimensions
 }
 

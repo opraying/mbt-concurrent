@@ -542,11 +542,14 @@ fn project_notification(
   }
 }
 
-
 ///|
 /// Stamp a 2026-07-28 result with `resultType: "complete"` and
 /// `io.modelcontextprotocol/serverInfo` in `_meta`.
-fn stamp_stateless_result(json : Json, info : Implementation, v : ProtocolVersion) -> Json {
+fn stamp_stateless_result(
+  json : Json,
+  info : Implementation,
+  v : ProtocolVersion,
+) -> Json {
   guard v is V2026_07_28 else { return json }
   guard json is Object(m) else { return json }
   let out = m.copy()

@@ -107,7 +107,10 @@ fn[E] with_server_mw(
 /// `McpServer.toolkit`).
 pub fn[E] McpServer::toolkit(toolkit : McpToolkit) -> @Layer.Layer[E] {
   with_server_mw("McpServer::toolkit", (s, mw) => {
-    s.register_toolkit(toolkit, middleware?=if mw.is_empty() { None } else { Some(mw[:]) })
+    s.register_toolkit(
+      toolkit,
+      middleware?=if mw.is_empty() { None } else { Some(mw[:]) },
+    )
   })
 }
 
@@ -304,7 +307,6 @@ pub fn McpClient::layer_http(
   })
 }
 
-
 ///|
 /// Layer that attaches this middleware to subsequent registration layers
 /// (Effect `Middleware.layer`). When `global` was set at construction, it
@@ -353,17 +355,15 @@ pub fn McpServer::skill(
         location: "McpServer::skill",
       })
     }
-    try {
-      server.register_skill(
-        uri,
-        files[:],
-        middleware?=if local_middleware(ctx).is_empty() {
-          None
-        } else {
-          Some(local_middleware(ctx)[:])
-        },
-      )
-    } catch {
+    server.register_skill(
+      uri,
+      files[:],
+      middleware?=if local_middleware(ctx).is_empty() {
+        None
+      } else {
+        Some(local_middleware(ctx)[:])
+      },
+    ) catch {
       McpIllegalArgumentError(e) => return Failure(e)
     }
     Success(ctx)

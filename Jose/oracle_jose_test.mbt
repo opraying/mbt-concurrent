@@ -60,7 +60,7 @@ fn ojose_import_hmac(
 ///|
 /// SecureRandom that matches Effect `SecureRandom.make` used by the jose suite:
 /// successive bytes are `(seq + i) & 255` starting at `seed_start`.
-fn ojose_seq_random(seed_start : Int) -> @Crypto.SecureRandom {
+fn ojose_seq_random(seed_start : Int32) -> @Crypto.SecureRandom {
   let seq = Ref(seed_start)
   @Crypto.SecureRandom::make(
     out => {
@@ -94,7 +94,6 @@ fn ojose_import_dir(key : Bytes, kid : String) -> @Jose.JweKey raise {
     _ => fail("jose oracle: jwe import")
   }
 }
-
 
 ///|
 fn ojose_run(op : String, input : Json) -> Json raise {
@@ -178,12 +177,13 @@ fn ojose_run(op : String, input : Json) -> Json raise {
         fail("jose oracle: bad jwt.sign")
       }
       let key = ojose_import_hmac(alg, ojose_to_bytes(key_j), kid)
-      match @Jose.Jwt::sign(
-        @Schema.Schema::json(),
-        claims,
-        key,
-        header=@Jose.JoseHeader::make(typ="JWT"),
-      ) {
+      match
+        @Jose.Jwt::sign(
+          @Schema.Schema::json(),
+          claims,
+          key,
+          header=@Jose.JoseHeader::make(typ="JWT"),
+        ) {
         Success(tok) => Json::string(tok.value())
         Failure(_) => raised
         _ => raised
