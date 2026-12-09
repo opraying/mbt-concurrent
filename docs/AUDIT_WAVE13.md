@@ -62,7 +62,7 @@ In-memory coverage (all three targets): `CREATE` / `INSERT` / `SELECT`, paramete
 
 This file records the Redis slice only. It does not cover SQLite or AI work, and it does not replace `docs/AUDIT_WAVE12.md`.
 
-Effect reference: 4.2.0 (`/Users/kee/Workspace/github/mbt-effect/node_modules/effect/src`, especially `persistence/Redis.ts` and the Redis store constructors in `Persistence.ts`, `RateLimiter.ts`, `CircuitBreaker.ts`, and `PersistedQueue.ts`). Matrix: `EFFECT_SRC` set to that tree, `node scripts/api-matrix.mjs`.
+Effect reference: 4.2.0 (`mbt-effect` `node_modules/effect/src`, especially `persistence/Redis.ts` and the Redis store constructors in `Persistence.ts`, `RateLimiter.ts`, `CircuitBreaker.ts`, and `PersistedQueue.ts`). Matrix: `EFFECT_SRC` set to that tree, `node scripts/api-matrix.mjs`.
 
 **Status words:** fixed / allowlisted / noted / open / verified — same as Wave 10 / 11 / 12.
 
