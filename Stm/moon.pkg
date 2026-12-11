@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/deque",
   "moonbitlang/core/hashset",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/ConcurrentKernel",
 }
 
 import {

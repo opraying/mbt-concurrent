@@ -30,6 +30,9 @@ echo "==> 4c. cross-runtime interop with Effect (optional: needs node and an Eff
 echo "==> 5. package tests (release: native + wasm + js)"
 ./scripts/concurrent-build.sh test --release
 
+echo "==> 5c. formal verification (moon prove: ConcurrentKernel)"
+./scripts/verify-prove.sh ConcurrentKernel
+
 echo "==> 6. .moonignore packaging check"
 ./scripts/concurrent-build.sh publish-check
 

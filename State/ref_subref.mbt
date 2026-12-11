@@ -460,12 +460,12 @@ pub fn[K : Eq + Hash] PartitionedSemaphore::release(
   }
   match self.entries.get(key) {
     Some(entry) => {
-      // Saturating: `available + permits` must not wrap negative for huge `permits`.
-      entry.available = if permits >= self.permits_per_key - entry.available {
-        self.permits_per_key
-      } else {
-        entry.available + permits
-      }
+      // Saturating via the verified kernel: must not wrap for huge `permits`.
+      entry.available = @ConcurrentKernel.sem_release(
+        entry.available,
+        self.permits_per_key,
+        permits,
+      )
       wake_eligible_part_waiters(entry)
       self.maybe_evict(key)
     }

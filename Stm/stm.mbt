@@ -966,7 +966,11 @@ fn[A] QueueBuf::push_back(self : QueueBuf[A], item : A) -> QueueBuf[A] {
   match self.front {
     Nil => { front: Cons(item, Nil), back: Nil, size: 1, }
     _ =>
-      { front: self.front, back: Cons(item, self.back), size: self.size + 1, }
+      {
+        front: self.front,
+        back: Cons(item, self.back),
+        size: @ConcurrentKernel.queue_push_len(self.size),
+      }
   }
 }
 
@@ -984,10 +988,28 @@ fn[A] QueueBuf::pop_front(self : QueueBuf[A]) -> (A, QueueBuf[A])? {
     Nil => None
     Cons(h, Nil) => {
       let next_front = plist_rev(self.back)
-      Some((h, { front: next_front, back: Nil, size: self.size - 1, }))
+      Some(
+        (
+          h,
+          {
+            front: next_front,
+            back: Nil,
+            size: @ConcurrentKernel.queue_pop_len(self.size),
+          },
+        ),
+      )
     }
     Cons(h, tail) =>
-      Some((h, { front: tail, back: self.back, size: self.size - 1, }))
+      Some(
+        (
+          h,
+          {
+            front: tail,
+            back: self.back,
+            size: @ConcurrentKernel.queue_pop_len(self.size),
+          },
+        ),
+      )
   }
 }
 
@@ -1641,7 +1663,8 @@ pub fn TxSemaphore::release(
 ) -> Unit {
   check_permits(n)
   let avail = tx.get(self.available_ref)
-  let next = avail + n
-  let clamped = if next > self.max_permits { self.max_permits } else { next }
+  // Saturating release via the verified kernel: `avail + n` must not wrap
+  // negative for huge `n` (the naive clamp missed the overflow entirely).
+  let clamped = @ConcurrentKernel.sem_release(avail, self.max_permits, n)
   tx.set(self.available_ref, clamped)
 }

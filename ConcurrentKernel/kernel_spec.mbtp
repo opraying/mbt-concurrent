@@ -1,0 +1,83 @@
+predicate sem_bounds(avail : Int, max_permits : Int) {
+  0 <= avail && avail <= max_permits
+}
+
+fn sem_release_logic(avail : Int, max_permits : Int, n : Int) -> Int {
+  if n <= 0 {
+    avail
+  } else {
+    if n >= max_permits - avail {
+      max_permits
+    } else {
+      avail + n
+    }
+  }
+}
+
+lemma sem_release_logic_bounds(avail : Int, max_permits : Int, n : Int) where {
+  proof_require: sem_bounds(avail, max_permits),
+  proof_ensure: sem_bounds(sem_release_logic(avail, max_permits, n), max_permits),
+} {
+  ()
+}
+
+fn ring_next_logic(idx : Int, cap : Int) -> Int {
+  if idx + 1 >= cap { 0 } else { idx + 1 }
+}
+
+lemma ring_next_logic_bounds(idx : Int, cap : Int) where {
+  proof_require: cap >= 1,
+  proof_require: 0 <= idx,
+  proof_require: idx < cap,
+  proof_ensure: 0 <= ring_next_logic(idx, cap),
+  proof_ensure: ring_next_logic(idx, cap) < cap,
+} {
+  ()
+}
+
+lemma ring_next_logic_twice_from_zero(cap : Int) where {
+  proof_require: cap > 2,
+  proof_ensure: ring_next_logic(ring_next_logic(0, cap), cap) == 2,
+} {
+  ()
+}
+
+fn bucket_refill_logic(tokens : Int, capacity : Int, added : Int) -> Int {
+  if added <= 0 {
+    tokens
+  } else {
+    if added >= capacity - tokens {
+      capacity
+    } else {
+      tokens + added
+    }
+  }
+}
+
+lemma bucket_refill_logic_bounds(tokens : Int, capacity : Int, added : Int) where {
+  proof_require: 0 <= tokens,
+  proof_require: tokens <= capacity,
+  proof_ensure: 0 <= bucket_refill_logic(tokens, capacity, added),
+  proof_ensure: bucket_refill_logic(tokens, capacity, added) <= capacity,
+} {
+  ()
+}
+
+fn lifecycle_cancel_logic(code : Int) -> Int {
+  if code == 0 { 1 } else { code }
+}
+
+lemma lifecycle_cancel_logic_absorbing(code : Int) where {
+  proof_require: 0 <= code,
+  proof_require: code <= 2,
+  proof_ensure: lifecycle_cancel_logic(lifecycle_cancel_logic(code)) == lifecycle_cancel_logic(code),
+} {
+  ()
+}
+
+lemma lifecycle_cancel_logic_zero(code : Int) where {
+  proof_require: code == 0,
+  proof_ensure: lifecycle_cancel_logic(code) == 1,
+} {
+  ()
+}

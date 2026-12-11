@@ -423,15 +423,18 @@ fn CircuitBreaker::record_closed_call(
     return
   }
   match self.trip_policy {
-    Consecutive(max_f) =>
-      if is_failure {
-        self.consecutive_failures = self.consecutive_failures + 1
-        if self.consecutive_failures >= max_f {
-          self.trip_internal_with_hint(retry_after_hint_ms)
-        }
-      } else {
-        self.consecutive_failures = 0
+    Consecutive(max_f) => {
+      // Verified accounting step: increment/reset and the trip threshold.
+      let step = @ConcurrentKernel.breaker_step(
+        self.consecutive_failures,
+        max_f,
+        is_failure,
+      )
+      self.consecutive_failures = step.failures
+      if step.should_open {
+        self.trip_internal_with_hint(retry_after_hint_ms)
       }
+    }
     FailureRate(threshold~, size~, minimum_calls~) => {
       if is_failure {
         self.consecutive_failures = self.consecutive_failures + 1

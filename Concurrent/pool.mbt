@@ -38,7 +38,7 @@ pub fn[A] Pool::new(
   create : () -> Result[A, String],
   destroy : (A) -> Unit,
 ) -> Pool[A] {
-  let cap = if capacity <= 0 { 1 } else { capacity }
+  let cap = @ConcurrentKernel.pool_capacity(capacity)
   {
     capacity: cap,
     idle: [],

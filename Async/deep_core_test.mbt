@@ -82,6 +82,27 @@ async test "MultiSemaphore: release saturates and cancelled waiters leak no perm
 }
 
 ///|
+test "MultiSemaphore resize below in-use count never goes negative" {
+  // Regression: resize only clamped the upper bound, so shrinking below the
+  // in-use count drove `available` negative (e.g. avail 2, delta -5 -> -3),
+  // breaking 0 <= available <= max and losing permits on later releases.
+  let sem = @Async.MultiSemaphore::new(10)
+  assert_true(sem.try_acquire(8))
+  assert_eq(sem.available_permits(), 2)
+  sem.resize(5)
+  assert_eq(sem.available_permits(), 0)
+  assert_false(sem.try_acquire(1))
+  sem.release(3)
+  assert_eq(sem.available_permits(), 3)
+  sem.release(2147483647)
+  assert_eq(sem.available_permits(), 5)
+  sem.resize(0)
+  assert_eq(sem.available_permits(), 0)
+  sem.resize(4)
+  assert_eq(sem.available_permits(), 4)
+}
+
+///|
 async test "FiberHandle::run(wait_previous) replaces a task installed during its wait" {
   let handle : @Async.FiberHandle[Int32, String] = @Async.FiberHandle::new()
   let gate : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()

@@ -1,0 +1,91 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/ConcurrentKernel"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn breaker_step(Int32, Int32, Bool) -> BreakerStep
+
+pub fn bucket_refill(Int32, Int32, Int32) -> Int32
+
+pub fn bucket_try_take(Int32, Int32, Int32) -> BucketResult
+
+pub fn lifecycle_absorbing_check(Int32) -> Bool
+
+pub fn lifecycle_cancel(Int32) -> Int32
+
+pub fn lifecycle_complete(Int32) -> Int32
+
+pub fn lifecycle_is_terminal(Int32) -> Bool
+
+pub fn pool_capacity(Int32) -> Int32
+
+pub fn queue_pop_len(Int32) -> Int32
+
+pub fn queue_push_len(Int32) -> Int32
+
+pub fn retry_step(Int32, Int32) -> RetryStep
+
+pub fn ring_next(Int32, Int32) -> Int32
+
+pub fn ring_pop_state(RingState) -> RingState
+
+pub fn ring_push_state(RingState) -> RingState
+
+pub fn ring_tail(Int32, Int32, Int32) -> Int32
+
+pub fn sem_clamp_max(Int32) -> Int32
+
+pub fn sem_release(Int32, Int32, Int32) -> Int32
+
+pub fn sem_resize(Int32, Int32, Int32) -> SemState
+
+pub fn sem_try_acquire(Int32, Int32, Int32) -> SemAcquireResult
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct BreakerStep {
+  failures : Int32
+  should_open : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BucketResult {
+  granted : Bool
+  tokens : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RetryStep {
+  attempt : Int32
+  can_retry : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RingState {
+  head : Int32
+  tail : Int32
+  len : Int32
+  cap : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SemAcquireResult {
+  granted : Bool
+  available : Int32
+  max_permits : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SemState {
+  available : Int32
+  max_permits : Int32
+}
+
+// Type aliases
+
+// Traits

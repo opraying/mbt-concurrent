@@ -9,6 +9,7 @@ import {
   "moonbitlang/core/json",
   "opraying/concurrent/Async",
   "opraying/concurrent/Concurrent",
+  "opraying/concurrent/ConcurrentKernel",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Observe",
   "opraying/concurrent/Persistence",

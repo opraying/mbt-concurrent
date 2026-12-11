@@ -290,7 +290,7 @@ pub type Semaphore = MultiSemaphore
 /// Create a new `MultiSemaphore` with `permits >= 0`.
 #alias(make)
 pub fn MultiSemaphore::new(permits : Int32) -> MultiSemaphore {
-  let p = if permits < 0 { 0 } else { permits }
+  let p = @ConcurrentKernel.sem_clamp_max(permits)
   { max_permits: p, available: p, waiters: @deque.Deque([]), }
 }
 
@@ -382,13 +382,15 @@ fn MultiSemaphore::wake_eligible_waiters(self : MultiSemaphore) -> Unit {
 ///|
 /// Dynamically resize semaphore capacity, waking eligible waiters if capacity grows.
 pub fn MultiSemaphore::resize(self : MultiSemaphore, new_max : Int32) -> Unit {
-  let clamped = if new_max < 0 { 0 } else { new_max }
-  let delta = clamped - self.max_permits
-  self.max_permits = clamped
-  self.available = self.available + delta
-  if self.available > self.max_permits {
-    self.available = self.max_permits
-  }
+  // Verified resize: available shifts by the capacity delta clamped into
+  // [0, new_max], so shrinking below the in-use count yields 0, never negative.
+  let next = @ConcurrentKernel.sem_resize(
+    self.available,
+    self.max_permits,
+    new_max,
+  )
+  self.max_permits = next.max_permits
+  self.available = next.available
   if self.available > 0 {
     self.wake_eligible_waiters()
   }
@@ -431,12 +433,12 @@ pub fn MultiSemaphore::release(self : MultiSemaphore, n : Int32) -> Unit {
   if n <= 0 {
     return
   }
-  // Saturating add: `available + n` must not wrap negative for huge `n`.
-  self.available = if n >= self.max_permits - self.available {
-    self.max_permits
-  } else {
-    self.available + n
-  }
+  // Saturating add via the verified kernel: must not wrap for huge `n`.
+  self.available = @ConcurrentKernel.sem_release(
+    self.available,
+    self.max_permits,
+    n,
+  )
   self.wake_eligible_waiters()
 }
 

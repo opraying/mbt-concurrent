@@ -105,6 +105,25 @@ test "Stm RetryWatch notifies on commit and unsubscribes cleanly" {
 }
 
 ///|
+test "TxSemaphore release saturates instead of overflowing negative" {
+  // Regression: `avail + n` wrapped negative for huge n, and the
+  // `next > max` clamp then missed, leaving available negative.
+  let sem = @Stm.TxSemaphore::new(2)
+  ignore(
+    @Stm.run_tx(tx => {
+      sem.release(tx, 2147483647)
+      sem.available(tx)
+    }),
+  )
+  let avail = @Stm.run_tx(tx => sem.available(tx))
+  assert_eq(avail, @Stm.TxStatus::Committed(2))
+  let acquired = @Stm.run_tx(tx => sem.try_acquire(tx, 2))
+  assert_eq(acquired, @Stm.TxStatus::Committed(true))
+  ignore(@Stm.run_tx(tx => sem.release(tx, 2147483647)))
+  assert_eq(@Stm.run_tx(tx => sem.available(tx)), @Stm.TxStatus::Committed(2))
+}
+
+///|
 test "Stm TxRef receiver methods, make alias, and typed TxOutcome rollback & or_else_typed" {
   let r = @Stm.TxRef::make(10)
   let st = @Stm.run_tx(tx => {

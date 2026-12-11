@@ -1,0 +1,8 @@
+// Ring-0 formally verified concurrency integer kernels (`moon prove`, native+wasm+js, zero imports, zero FFI).
+
+import {
+}
+
+supported_targets = "native+wasm+js"
+
+proof_enabled = true
