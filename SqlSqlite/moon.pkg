@@ -26,6 +26,8 @@ import {
   "opraying/concurrent/Platform",
 } for "test"
 
+pkgtype(kind: "library")
+
 supported_targets = "native+wasm+js"
 
 options(
