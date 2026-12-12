@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1] - 2026-12-12
+
+_Changes since `dd601b6e4a579352d331a187ddc86db8ab564c83`_
+
+### Bug Fixes
+
+- fix(package): ship only packages and standard docs (#3) (`5dcb148`)
+
 ## [0.7.0] - 2026-12-12
 
 _Changes since `690250384aaa436f0200b1b68132b7aaeb3d54d6`_
@@ -1030,4 +1038,5 @@ Production-grade 9-package pure-MoonBit (`native + js`, zero FFI, zero npm depen
 - **`Concurrent`**: Lossless flat `Cause[E]`, `Exit[A, E]`, `Outcome[A, E]`, `CancelToken` (`raise?`-safe `protect_from_cancel`), exit-aware LIFO `Scope` with child `Scope::fork`, deterministic `Clock`/`TestClock`, composable `Schedule`, SplitMix64 `SimRng`, `Pool[A]` (`raise?` `with_resource`), `RcMap[K, A]`, and Effect-v4 concurrency DST test suite.
 - **`Stm`**: Exception-safe (`defer` + `raise?`) optimistic STM (`TxRef`, nested-savepoint `TxJournal`, `RetryWatch`, `TxQueue`, `TxSemaphore`).
 - **`Async`**: Isolated `moonbitlang/core/async` layer (`AsyncScope` sequential/parallel + `fork`, cancellation-gap-free `bracket_protected*`, `run_fail_fast_outcomes`, `run_speculative_wave`, `race_outcomes`, `Deferred`, epoch-counted `Latch`, waiter-queued `MultiSemaphore`, `SynchronizedRef`, `PubSub`, suspending `atomically` STM, and back-pressured `FiberHandle`/`FiberMap[K, A, E]`/`FiberSet`).
+
 
