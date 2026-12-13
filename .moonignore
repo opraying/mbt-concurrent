@@ -29,6 +29,7 @@
 # AGENTS / LICENSE / NOTICE and packages. Dev scripts, generator configs and
 # env files never ship.
 /BUILD.md
+/AGENTS.public.md
 /flake.nix
 /flake.lock
 /moon.work*
