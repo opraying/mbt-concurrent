@@ -36,20 +36,20 @@ pub impl Show for CfError
 // Types and methods
 pub(all) struct CfAccess {
 }
-pub async fn CfAccess::verify_jwt(String, String, expected_issuer? : String, expected_audience? : String, clock? : @Concurrent.Clock) -> @Concurrent.Outcome[CfAccessPrincipal, CfError] noraise
+pub async fn CfAccess::verify_jwt(String, String, expected_issuer~ : String, expected_audience~ : String, clock? : @Concurrent.Clock) -> @Concurrent.Outcome[CfAccessPrincipal, CfError] noraise
 pub async fn CfAccess::verify_request(@Http.Headers, CfAccessConfig, http_client? : @Http.HttpClient, clock? : @Concurrent.Clock) -> @Concurrent.Outcome[CfAccessPrincipal, CfError] noraise
 
 pub struct CfAccessConfig {
   jwks_json : String?
   jwks_url : String?
-  expected_issuer : String?
-  expected_audience : String?
+  expected_issuer : String
+  expected_audience : String
   cache_kv : KvNamespace?
   cache_key : String
   cache_ttl_sec : Int32
 }
 pub fn CfAccessConfig::from_env(CfEnv, cache_kv? : KvNamespace, cache_key? : String, cache_ttl_sec? : Int32) -> Self
-pub fn CfAccessConfig::make(jwks_json? : String, jwks_url? : String, expected_issuer? : String, expected_audience? : String, cache_kv? : KvNamespace, cache_key? : String, cache_ttl_sec? : Int32) -> Self
+pub fn CfAccessConfig::make(expected_issuer~ : String, expected_audience~ : String, jwks_json? : String, jwks_url? : String, cache_kv? : KvNamespace, cache_key? : String, cache_ttl_sec? : Int32) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct CfAccessPrincipal {
@@ -65,7 +65,7 @@ pub struct CfCache {
 }
 pub fn CfCache::default() -> Self raise CfError
 pub async fn CfCache::delete(Self, String) -> @Concurrent.Outcome[Bool, CfError] noraise
-pub async fn CfCache::match_url(Self, String) -> @Concurrent.Outcome[@Http.HttpServerResponse?, CfError] noraise
+pub async fn CfCache::match_url(Self, String, ignore_method? : Bool) -> @Concurrent.Outcome[@Http.HttpServerResponse?, CfError] noraise
 pub async fn CfCache::open(String) -> @Concurrent.Outcome[Self, CfError] noraise
 pub async fn CfCache::put(Self, String, @Http.HttpServerResponse) -> @Concurrent.Outcome[Unit, CfError] noraise
 
@@ -140,11 +140,11 @@ pub fn[E] CfFetcher::http_client_layer(Self) -> @Layer.Layer[E]
 pub struct CfHibernatedWebSocket {
   // private fields
 }
-pub fn CfHibernatedWebSocket::close(Self, code? : Int32, reason? : String) -> Unit
+pub fn CfHibernatedWebSocket::close(Self, code? : Int32, reason? : String) -> @Concurrent.Outcome[Unit, CfError]
 pub fn CfHibernatedWebSocket::deserialize_attachment(Self) -> @json.Json?
 pub fn CfHibernatedWebSocket::from_handle_id(Int32) -> Self
-pub fn CfHibernatedWebSocket::send_bytes(Self, Bytes) -> Unit
-pub fn CfHibernatedWebSocket::send_text(Self, String) -> Unit
+pub fn CfHibernatedWebSocket::send_bytes(Self, Bytes) -> @Concurrent.Outcome[Unit, CfError]
+pub fn CfHibernatedWebSocket::send_text(Self, String) -> @Concurrent.Outcome[Unit, CfError]
 pub fn CfHibernatedWebSocket::serialize_attachment(Self, @json.Json) -> Unit raise CfError
 
 pub struct CfMemoryCache {
@@ -178,8 +178,8 @@ pub fn CfMemoryKv::get_text(Self, String) -> String?
 pub fn CfMemoryKv::get_with_metadata(Self, String) -> KvValueWithMetadata[String]
 pub fn CfMemoryKv::list(Self, options? : KvListOptions) -> KvListResult
 pub fn CfMemoryKv::new(clock? : @Concurrent.Clock) -> Self
-pub fn CfMemoryKv::put_bytes(Self, String, Bytes, options? : KvPutOptions) -> Unit
-pub fn CfMemoryKv::put_text(Self, String, String, options? : KvPutOptions) -> Unit
+pub fn CfMemoryKv::put_bytes(Self, String, Bytes, options? : KvPutOptions) -> Unit raise CfError
+pub fn CfMemoryKv::put_text(Self, String, String, options? : KvPutOptions) -> Unit raise CfError
 
 pub struct CfMemoryQueue {
   name : String
@@ -196,7 +196,7 @@ pub fn CfMemoryR2::abort_multipart(Self, String) -> Unit raise CfError
 pub fn CfMemoryR2::complete_multipart(Self, String, ArrayView[R2UploadedPart]) -> R2ObjectMeta raise CfError
 pub fn CfMemoryR2::create_multipart(Self, String, options? : R2PutOptions) -> String
 pub fn CfMemoryR2::delete(Self, String) -> Bool
-pub fn CfMemoryR2::get(Self, String, options? : R2GetOptions) -> R2ObjectBody?
+pub fn CfMemoryR2::get(Self, String, options? : R2GetOptions) -> R2GetResult
 pub fn CfMemoryR2::head(Self, String) -> R2ObjectMeta?
 pub fn CfMemoryR2::list(Self, options? : R2ListOptions) -> R2ListResult
 pub fn CfMemoryR2::new() -> Self
@@ -218,11 +218,13 @@ pub struct CfQueue {
 }
 pub async fn CfQueue::send(Self, @json.Json, content_type? : String, delay_seconds? : Int32) -> @Concurrent.Outcome[Unit, CfError] noraise
 pub async fn CfQueue::send_batch(Self, ArrayView[CfQueueSendItem]) -> @Concurrent.Outcome[Unit, CfError] noraise
+pub async fn CfQueue::send_bytes(Self, Bytes, delay_seconds? : Int32) -> @Concurrent.Outcome[Unit, CfError] noraise
 
 pub struct CfQueueMessage {
   id : String
   timestamp_ms : Int64
   body_json : @json.Json
+  body_bytes : Bytes?
   attempts : Int32
   // private fields
 }
@@ -250,17 +252,17 @@ pub(all) struct CfRequestMeta {
 }
 pub fn CfRequestMeta::empty() -> Self
 
-#derive(Eq, @debug.Debug)
-pub(all) struct CfScheduledEvent {
+pub struct CfScheduledEvent {
   cron : String
   scheduled_time_ms : Int64
-  no_retry : Bool
+  // private fields
 }
+pub fn CfScheduledEvent::no_retry(Self) -> Unit
 
 pub(all) struct CfWorker {
 }
 pub fn CfWorker::clock() -> @Concurrent.Clock
-pub fn CfWorker::serve_fetch(global_name? : String, async (@Http.HttpServerRequest, CfEnv, CfExecutionContext, CfRequestMeta) -> @Http.HttpServerResponse noraise) -> Unit
+pub fn CfWorker::serve_fetch(global_name? : String, max_body_bytes? : Int64, async (@Http.HttpServerRequest, CfEnv, CfExecutionContext, CfRequestMeta) -> @Http.HttpServerResponse noraise) -> Unit
 pub fn CfWorker::serve_queue(global_name? : String, async (CfMessageBatch, CfEnv, CfExecutionContext) -> Unit noraise) -> Unit
 pub fn CfWorker::serve_scheduled(global_name? : String, async (CfScheduledEvent, CfEnv, CfExecutionContext) -> Unit noraise) -> Unit
 
@@ -321,8 +323,8 @@ pub struct R2Bucket {
 pub async fn R2Bucket::create_multipart_upload(Self, String, options? : R2PutOptions) -> @Concurrent.Outcome[R2MultipartUpload, CfError] noraise
 pub async fn R2Bucket::delete(Self, String) -> @Concurrent.Outcome[Unit, CfError] noraise
 pub async fn R2Bucket::delete_many(Self, ArrayView[String]) -> @Concurrent.Outcome[Unit, CfError] noraise
-pub async fn R2Bucket::get(Self, String, options? : R2GetOptions) -> @Concurrent.Outcome[R2ObjectBody?, CfError] noraise
-pub async fn R2Bucket::get_stream(Self, String, options? : R2GetOptions) -> @Concurrent.Outcome[(R2ObjectMeta, @Stream.Stream[Bytes, CfError])?, CfError] noraise
+pub async fn R2Bucket::get(Self, String, options? : R2GetOptions) -> @Concurrent.Outcome[R2GetResult, CfError] noraise
+pub async fn R2Bucket::get_stream(Self, String, options? : R2GetOptions) -> @Concurrent.Outcome[R2StreamResult, CfError] noraise
 pub async fn R2Bucket::get_text(Self, String, options? : R2GetOptions) -> @Concurrent.Outcome[(R2ObjectMeta, String)?, CfError] noraise
 pub async fn R2Bucket::head(Self, String) -> @Concurrent.Outcome[R2ObjectMeta?, CfError] noraise
 pub async fn R2Bucket::list(Self, options? : R2ListOptions) -> @Concurrent.Outcome[R2ListResult, CfError] noraise
@@ -345,6 +347,13 @@ pub(all) struct R2GetOptions {
   only_if : R2Conditional?
 }
 pub fn R2GetOptions::make(range? : R2Range, only_if? : R2Conditional) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum R2GetResult {
+  NotFound
+  PreconditionFailed(R2ObjectMeta)
+  Found(R2ObjectBody)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct R2ListOptions {
@@ -387,6 +396,10 @@ pub(all) struct R2ObjectMeta {
   size : Int64
   etag : String
   content_type : String
+  cache_control : String?
+  content_disposition : String?
+  content_encoding : String?
+  content_language : String?
   uploaded : String
   custom_metadata : Array[(String, String)]
 }
@@ -394,9 +407,13 @@ pub(all) struct R2ObjectMeta {
 #derive(Eq, @debug.Debug)
 pub(all) struct R2PutOptions {
   content_type : String?
+  cache_control : String?
+  content_disposition : String?
+  content_encoding : String?
+  content_language : String?
   custom_metadata : Array[(String, String)]
 }
-pub fn R2PutOptions::make(content_type? : String, custom_metadata? : ArrayView[(String, String)]) -> Self
+pub fn R2PutOptions::make(content_type? : String, cache_control? : String, content_disposition? : String, content_encoding? : String, content_language? : String, custom_metadata? : ArrayView[(String, String)]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct R2Range {
@@ -405,6 +422,12 @@ pub(all) struct R2Range {
   suffix : Int64?
 }
 pub fn R2Range::make(offset? : Int64, length? : Int64, suffix? : Int64) -> Self
+
+pub(all) enum R2StreamResult {
+  NotFound
+  PreconditionFailed(R2ObjectMeta)
+  Stream(R2ObjectMeta, @Stream.Stream[Bytes, CfError])
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct R2UploadedPart {

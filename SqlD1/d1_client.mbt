@@ -11,12 +11,6 @@ pub fn D1Handle::from_handle_id(id : Int32) -> D1Handle {
 }
 
 ///|
-/// Looks up a D1 database binding by name on `globalThis.__mbtCfEnv` or `globalThis`.
-pub fn D1Handle::from_global(binding_name : String) -> D1Handle? {
-  raw_d1_from_global(binding_name).map(raw => { raw, })
-}
-
-///|
 /// Cloudflare D1 SQL client backed by `@Sql.SqlClient` (SQLite dialect).
 pub struct D1Client {
   priv sql : @Sql.SqlClient
@@ -69,7 +63,7 @@ pub fn D1Client::make(
     config.transform_query_names,
     config.transform_result_names,
     config.span_attributes,
-    false,
+    "Cloudflare D1 forbids SQL BEGIN/COMMIT transactions; use sql.batch([...]) for atomic execution",
   )
   { sql, config, conn, }
 }
@@ -115,33 +109,5 @@ pub fn D1Client::layer(
         client.sql,
       ),
     )
-  })
-}
-
-///|
-/// Builds a `D1Client` layer by looking up `binding_name` from `globalThis.__mbtCfEnv` or `globalThis`.
-pub fn D1Client::layer_from_global(
-  binding_name~ : String = "DB",
-  config~ : D1Config = D1Config::make(database_name=binding_name),
-) -> @Layer.Layer[@Sql.SqlError] {
-  @Layer.Layer::from_context((_input, _scope) => {
-    match D1Handle::from_global(binding_name) {
-      Some(handle) => {
-        let client = D1Client::make(handle, config~)
-        Success(
-          @Layer.Context::make(d1_client_tag, client).add(
-            @Sql.SqlClient::tag(),
-            client.sql,
-          ),
-        )
-      }
-      None =>
-        Failure(
-          @Sql.SqlError::connection(
-            "D1 binding '" + binding_name + "' not found",
-            operation="connect",
-          ),
-        )
-    }
   })
 }

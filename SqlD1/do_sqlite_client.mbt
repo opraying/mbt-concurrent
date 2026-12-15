@@ -13,6 +13,7 @@ pub fn DoSqliteHandle::from_handle_id(id : Int32) -> DoSqliteHandle {
 ///|
 /// `@Sql.SqlClient` adapter for Cloudflare Durable Object embedded SQLite (`ctx.storage.sql`).
 pub struct DoSqliteClient {
+  priv raw : RawDoSqlite
   priv sql : @Sql.SqlClient
   priv config : DoSqliteConfig
   priv conn : @Sql.SqlConnection
@@ -59,9 +60,28 @@ pub fn DoSqliteClient::make(
     config.transform_query_names,
     config.transform_result_names,
     config.span_attributes,
-    true,
+    "Cloudflare Durable Object SQLite forbids SQL BEGIN/COMMIT via exec(); use DoSqliteClient::transaction_sync(...) instead",
   )
-  { sql, config, conn, }
+  { raw: handle.raw, sql, config, conn, }
+}
+
+///|
+/// Synchronously executes a statement against Durable Object `ctx.storage.sql` (usable inside `transaction_sync`).
+pub fn DoSqliteClient::exec_sync(
+  self : DoSqliteClient,
+  sql : String,
+  params~ : Array[@Sql.SqlValue] = [],
+) -> @Sql.SqlResult raise @Sql.SqlError {
+  raw_do_sqlite_exec_sync(self.raw, sql, params)
+}
+
+///|
+/// Runs `f` inside `ctx.storage.transactionSync(...)`, committing on return and rolling back automatically on error.
+pub fn[A] DoSqliteClient::transaction_sync(
+  self : DoSqliteClient,
+  f : () -> A raise @Sql.SqlError,
+) -> A raise @Sql.SqlError {
+  raw_do_sqlite_transaction_sync(self.raw, f)
 }
 
 ///|

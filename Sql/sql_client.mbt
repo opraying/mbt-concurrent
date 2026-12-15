@@ -422,6 +422,17 @@ async fn[A, E] SqlClient::top_level_transaction(
   begin : String?,
 ) -> @Concurrent.Outcome[A, E] noraise {
   let controls = self.controls
+  if controls.begin.is_empty() {
+    return Failure(
+      lift(
+        SqlError::unknown(
+          self.driver +
+          " does not support SQL BEGIN/COMMIT transactions; use batch() or transaction_sync()",
+          operation="begin",
+        ),
+      ),
+    )
+  }
   let committed : Ref[Bool] = { val: false, }
   let callbacks : Ref[Array[async () -> Unit]] = { val: [], }
   let result : @Concurrent.Outcome[A, E] = @Async.AsyncScope::new().use_(scope => {

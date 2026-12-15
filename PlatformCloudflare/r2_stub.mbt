@@ -21,7 +21,7 @@ async fn raw_r2_get(
   _bucket : RawR2Bucket,
   _key : String,
   _options : R2GetOptions,
-) -> @Concurrent.Outcome[R2ObjectBody?, CfError] noraise {
+) -> @Concurrent.Outcome[R2GetResult, CfError] noraise {
   Failure(cf_unsupported("R2Bucket::get"))
 }
 
@@ -31,10 +31,7 @@ async fn raw_r2_get_stream(
   _bucket : RawR2Bucket,
   _key : String,
   _options : R2GetOptions,
-) -> @Concurrent.Outcome[
-  (R2ObjectMeta, @Stream.Stream[Bytes, CfError])?,
-  CfError,
-] noraise {
+) -> @Concurrent.Outcome[R2StreamResult, CfError] noraise {
   Failure(cf_unsupported("R2Bucket::get_stream"))
 }
 

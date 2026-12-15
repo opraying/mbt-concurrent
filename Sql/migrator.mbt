@@ -296,7 +296,9 @@ pub async fn Migrator::run(
     Success(_) => ()
     other => return relay(other).map_error(lift)
   }
-  let transactional = sql.dialect() != Clickhouse
+  let transactional = sql.dialect() != Clickhouse &&
+    sql.driver() != "cloudflare-d1" &&
+    sql.driver() != "cloudflare-do-sqlite"
   let insert_rows = async fn(
     client : SqlClient,
     rows : Array[(Int32, String)],

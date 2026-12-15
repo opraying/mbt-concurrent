@@ -141,7 +141,7 @@ extern "js" fn ffi_kv_list(
 
 ///|
 fn raw_env_get_kv(env : RawEnv, name : String) -> RawKv raise CfError {
-  let b = ffi_env_get_binding_with_method(env, name, "get")
+  let b = ffi_env_get_binding_with_method(env, name, "getWithMetadata")
   if ffi_js_is_nullish(b) {
     raise BindingNotFound(name~)
   }

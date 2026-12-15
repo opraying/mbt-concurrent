@@ -30,8 +30,43 @@ extern "js" fn ffi_fetcher_fetch(
   #|     const resp = await fetcher.fetch(req);
   #|     const outKeys = [];
   #|     const outVals = [];
-  #|     resp.headers.forEach((v, k) => { outKeys.push(String(k)); outVals.push(String(v)); });
-  #|     const ab = await resp.arrayBuffer();
+  #|     const hasGetSetCookie = resp.headers && typeof resp.headers.getSetCookie === "function";
+  #|     if (resp.headers && typeof resp.headers.forEach === "function") {
+  #|       resp.headers.forEach((v, k) => {
+  #|         if (hasGetSetCookie && String(k).toLowerCase() === "set-cookie") return;
+  #|         outKeys.push(String(k));
+  #|         outVals.push(String(v));
+  #|       });
+  #|     }
+  #|     if (hasGetSetCookie) {
+  #|       for (const sc of resp.headers.getSetCookie()) {
+  #|         outKeys.push("set-cookie");
+  #|         outVals.push(String(sc));
+  #|       }
+  #|     }
+  #|     const status = resp.status | 0;
+  #|     if (status === 101) {
+  #|       if (resp.webSocket) {
+  #|         if (!(globalThis.__mbtCfBridge instanceof Map)) {
+  #|           globalThis.__mbtCfBridge = new Map();
+  #|           globalThis.__mbtCfBridgeSeq = 0;
+  #|         }
+  #|         let wsId = ((globalThis.__mbtCfBridgeSeq || 0) + 1) & 0x7fffffff;
+  #|         if (wsId === 0) wsId = 1;
+  #|         globalThis.__mbtCfBridgeSeq = wsId;
+  #|         globalThis.__mbtCfBridge.set(wsId, resp.webSocket);
+  #|         outKeys.push("x-mbt-cf-ws-bridge-id");
+  #|         outVals.push(String(wsId));
+  #|       }
+  #|       return {
+  #|         ok: true,
+  #|         status,
+  #|         hKeys: outKeys,
+  #|         hVals: outVals,
+  #|         body: new Uint8Array(0),
+  #|       };
+  #|     }
+  #|     const ab = (status === 204 || status === 205 || status === 304) ? new ArrayBuffer(0) : await resp.arrayBuffer();
   #|     return {
   #|       ok: true,
   #|       status: resp.status | 0,
@@ -75,11 +110,26 @@ fn encode_headers_pairs(
 }
 
 ///|
+fn has_http_or_ws_scheme(u : String) -> Bool {
+  u.has_prefix("http://") ||
+  u.has_prefix("https://") ||
+  u.has_prefix("ws://") ||
+  u.has_prefix("wss://")
+}
+
+///|
 async fn raw_fetcher_http_request(
   fetcher : RawFetcher,
   req : @Http.HttpClientRequest,
 ) -> @Concurrent.Outcome[@Http.HttpClientResponse, @Http.HttpClientError] noraise {
-  let target_url = req.to_url().to_string() catch { _ => req.url_string() }
+  let raw_target = req.to_url().to_string() catch { _ => req.url_string() }
+  let target_url = if has_http_or_ws_scheme(raw_target) {
+    raw_target
+  } else if raw_target.has_prefix("/") {
+    "http://service.local" + raw_target
+  } else {
+    "http://service.local/" + raw_target
+  }
   let body_bytes = match req.body.to_bytes() {
     Success(b) => b
     Failure(err) | FailureWithCleanup(err, _) =>
@@ -185,7 +235,7 @@ async fn raw_fetcher_forward_server_req(
     req.headers,
     req.headers.get("content-type"),
   )
-  let target_url = if req.url.contains("://") {
+  let target_url = if has_http_or_ws_scheme(req.url) {
     req.url
   } else if req.url.has_prefix("/") {
     "http://assets.local" + req.url

@@ -60,6 +60,10 @@ pub fn R2GetOptions::make(
 #derive(Eq, @debug.Debug)
 pub(all) struct R2PutOptions {
   content_type : String?
+  cache_control : String?
+  content_disposition : String?
+  content_encoding : String?
+  content_language : String?
   custom_metadata : Array[(String, String)]
 }
 
@@ -67,9 +71,20 @@ pub(all) struct R2PutOptions {
 /// Creates `R2PutOptions`.
 pub fn R2PutOptions::make(
   content_type? : String,
+  cache_control? : String,
+  content_disposition? : String,
+  content_encoding? : String,
+  content_language? : String,
   custom_metadata~ : ArrayView[(String, String)] = [],
 ) -> R2PutOptions {
-  { content_type, custom_metadata: custom_metadata.to_owned(), }
+  {
+    content_type,
+    cache_control,
+    content_disposition,
+    content_encoding,
+    content_language,
+    custom_metadata: custom_metadata.to_owned(),
+  }
 }
 
 ///|
@@ -101,8 +116,29 @@ pub(all) struct R2ObjectMeta {
   size : Int64
   etag : String
   content_type : String
+  cache_control : String?
+  content_disposition : String?
+  content_encoding : String?
+  content_language : String?
   uploaded : String
   custom_metadata : Array[(String, String)]
+}
+
+///|
+/// Result of `R2Bucket::get` distinguishing missing objects from HTTP precondition mismatches (`412`/`304`).
+#derive(Eq, @debug.Debug)
+pub(all) enum R2GetResult {
+  NotFound
+  PreconditionFailed(R2ObjectMeta)
+  Found(R2ObjectBody)
+}
+
+///|
+/// Result of `R2Bucket::get_stream` distinguishing missing objects from HTTP precondition mismatches (`412`/`304`).
+pub(all) enum R2StreamResult {
+  NotFound
+  PreconditionFailed(R2ObjectMeta)
+  Stream(R2ObjectMeta, @Stream.Stream[Bytes, CfError])
 }
 
 ///|
@@ -155,25 +191,25 @@ pub struct R2MultipartUpload {
 }
 
 ///|
-/// Fetches object bytes + metadata (`None` when not found or preconditions fail).
+/// Fetches object bytes + metadata (`NotFound` when absent, `PreconditionFailed(meta)` when `only_if` fails).
 pub async fn R2Bucket::get(
   self : R2Bucket,
   key : String,
   options~ : R2GetOptions = R2GetOptions::make(),
-) -> @Concurrent.Outcome[R2ObjectBody?, CfError] noraise {
+) -> @Concurrent.Outcome[R2GetResult, CfError] noraise {
   raw_r2_get(self.raw, key, options)
 }
 
 ///|
-/// Convenience helper fetching an R2 object and decoding it as UTF-8 text.
+/// Convenience helper fetching an R2 object and decoding it as UTF-8 text (`None` on missing or failed preconditions).
 pub async fn R2Bucket::get_text(
   self : R2Bucket,
   key : String,
   options~ : R2GetOptions = R2GetOptions::make(),
 ) -> @Concurrent.Outcome[(R2ObjectMeta, String)?, CfError] noraise {
   match raw_r2_get(self.raw, key, options) {
-    Success(Some(obj)) => Success(Some((obj.meta, obj.text())))
-    Success(None) => Success(None)
+    Success(Found(obj)) => Success(Some((obj.meta, obj.text())))
+    Success(NotFound) | Success(PreconditionFailed(_)) => Success(None)
     Failure(e) => Failure(e)
     FailureWithCleanup(e, c) => FailureWithCleanup(e, c)
     Interrupted(i) => Interrupted(i)
@@ -188,10 +224,7 @@ pub async fn R2Bucket::get_stream(
   self : R2Bucket,
   key : String,
   options~ : R2GetOptions = R2GetOptions::make(),
-) -> @Concurrent.Outcome[
-  (R2ObjectMeta, @Stream.Stream[Bytes, CfError])?,
-  CfError,
-] noraise {
+) -> @Concurrent.Outcome[R2StreamResult, CfError] noraise {
   raw_r2_get_stream(self.raw, key, options)
 }
 

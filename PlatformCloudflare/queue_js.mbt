@@ -16,10 +16,28 @@ extern "js" fn ffi_queue_send(
 ) -> @js_async.Promise[JsVal] =
   #| async (q, bodyJson, contentType, hasDelay, delaySec) => {
   #|   try {
-  #|     const body = contentType === "text" ? JSON.parse(bodyJson) : JSON.parse(bodyJson);
+  #|     const body = JSON.parse(bodyJson);
   #|     const opts = { contentType };
   #|     if (hasDelay) opts.delaySeconds = delaySec;
   #|     await q.send(body, opts);
+  #|     return { ok: true };
+  #|   } catch (err) {
+  #|     return { ok: false, error: String((err && err.message) || err) };
+  #|   }
+  #| }
+
+///|
+extern "js" fn ffi_queue_send_bytes(
+  q : RawQueue,
+  bytes : Bytes,
+  has_delay : Bool,
+  delay_sec : Int32,
+) -> @js_async.Promise[JsVal] =
+  #| async (q, bytes, hasDelay, delaySec) => {
+  #|   try {
+  #|     const opts = { contentType: "bytes" };
+  #|     if (hasDelay) opts.delaySeconds = delaySec;
+  #|     await q.send(new Uint8Array(bytes), opts);
   #|     return { ok: true };
   #|   } catch (err) {
   #|     return { ok: false, error: String((err && err.message) || err) };
@@ -88,6 +106,23 @@ extern "js" fn ffi_queue_msg_timestamp_ms(msg : JsVal) -> Double =
   #| (m) => (m && m.timestamp && typeof m.timestamp.getTime === "function") ? m.timestamp.getTime() : Number((m && m.timestamp) || 0)
 
 ///|
+extern "js" fn ffi_queue_msg_has_bytes(msg : JsVal) -> Bool =
+  #| (m) => {
+  #|   const b = m && m.body;
+  #|   return b instanceof Uint8Array || b instanceof ArrayBuffer || ArrayBuffer.isView(b);
+  #| }
+
+///|
+extern "js" fn ffi_queue_msg_bytes(msg : JsVal) -> Bytes =
+  #| (m) => {
+  #|   const b = m && m.body;
+  #|   if (b instanceof Uint8Array) return b;
+  #|   if (b instanceof ArrayBuffer) return new Uint8Array(b);
+  #|   if (ArrayBuffer.isView(b)) return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+  #|   return new Uint8Array(0);
+  #| }
+
+///|
 fn raw_env_get_queue(env : RawEnv, name : String) -> RawQueue raise CfError {
   let b = ffi_env_get_binding_with_method(env, name, "send")
   if ffi_js_is_nullish(b) {
@@ -123,24 +158,64 @@ async fn raw_queue_send(
 }
 
 ///|
-async fn raw_queue_send_batch(
+async fn raw_queue_send_bytes(
   q : RawQueue,
-  items : ArrayView[CfQueueSendItem],
+  data : Bytes,
+  delay_seconds : Int32?,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  let n = items.length()
-  let bodies = FixedArray::makei(n, i => items[i].body.stringify())
-  let cts = FixedArray::makei(n, i => items[i].content_type)
-  let has_d = FixedArray::makei(n, i => items[i].delay_seconds is Some(_))
-  let ds = FixedArray::makei(n, i => items[i].delay_seconds.unwrap_or(0))
-  let res = ffi_queue_send_batch(q, bodies, cts, has_d, ds).wait() catch {
+  let res = ffi_queue_send_bytes(
+    q,
+    data,
+    delay_seconds is Some(_),
+    delay_seconds.unwrap_or(0),
+  ).wait() catch {
     err => return Failure(QueueError(message=err.to_string()))
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
       QueueError(
-        message=ffi_js_str(ffi_js_prop(res, "error"), "Queue sendBatch failed"),
+        message=ffi_js_str(ffi_js_prop(res, "error"), "Queue send bytes failed"),
       ),
     )
+  }
+  Success(())
+}
+
+///|
+async fn raw_queue_send_batch(
+  q : RawQueue,
+  items : ArrayView[CfQueueSendItem],
+) -> @Concurrent.Outcome[Unit, CfError] noraise {
+  let total = items.length()
+  if total == 0 {
+    return Success(())
+  }
+  let mut offset = 0
+  while offset < total {
+    let end = if offset + 100 < total { offset + 100 } else { total }
+    let n = end - offset
+    let bodies = FixedArray::makei(n, i => items[offset + i].body.stringify())
+    let cts = FixedArray::makei(n, i => items[offset + i].content_type)
+    let has_d = FixedArray::makei(n, i => {
+      items[offset + i].delay_seconds is Some(_)
+    })
+    let ds = FixedArray::makei(n, i => {
+      items[offset + i].delay_seconds.unwrap_or(0)
+    })
+    let res = ffi_queue_send_batch(q, bodies, cts, has_d, ds).wait() catch {
+      err => return Failure(QueueError(message=err.to_string()))
+    }
+    if !ffi_js_bool(ffi_js_prop(res, "ok")) {
+      return Failure(
+        QueueError(
+          message=ffi_js_str(
+            ffi_js_prop(res, "error"),
+            "Queue sendBatch failed",
+          ),
+        ),
+      )
+    }
+    offset = end
   }
   Success(())
 }
@@ -153,11 +228,18 @@ fn decode_message_batch(raw_batch : JsVal) -> CfMessageBatch {
   let msgs : Array[CfQueueMessage] = Array(capacity=n)
   for i = 0; i < n; i = i + 1 {
     let m = ffi_js_array_get(raw_msgs, i)
-    let body_json = js_json_opt(ffi_js_prop(m, "body")).unwrap_or(@json.null)
+    let has_bin = ffi_queue_msg_has_bytes(m)
+    let body_bytes = if has_bin { Some(ffi_queue_msg_bytes(m)) } else { None }
+    let body_json = if has_bin {
+      @json.null
+    } else {
+      js_json_opt(ffi_js_prop(m, "body")).unwrap_or(@json.null)
+    }
     msgs.push({
       id: ffi_js_str(ffi_js_prop(m, "id"), ""),
       timestamp_ms: ffi_queue_msg_timestamp_ms(m).to_int64(),
       body_json,
+      body_bytes,
       attempts: ffi_js_int(ffi_js_prop(m, "attempts"), 1),
       ack_fn: () => ffi_queue_msg_ack(m),
       retry_fn: delay => {

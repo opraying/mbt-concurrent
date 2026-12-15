@@ -106,7 +106,7 @@ extern "js" fn ffi_do_state_id(state : RawDoState) -> JsVal =
 
 ///|
 extern "js" fn ffi_do_state_sql(state : RawDoState) -> JsVal =
-  #| (state) => (state && state.storage && state.storage.sql) ? state.storage.sql : null
+  #| (state) => (state && state.storage && state.storage.sql) ? state.storage : null
 
 ///|
 extern "js" fn ffi_do_get_alarm(state : RawDoState) -> @js_async.Promise[JsVal] =
@@ -181,16 +181,46 @@ extern "js" fn ffi_jsval_to_ws(v : JsVal) -> RawWs =
   #| (v) => v
 
 ///|
-extern "js" fn ffi_ws_send_text(ws : RawWs, text : String) -> Unit =
-  #| (ws, text) => { if (ws && typeof ws.send === "function") ws.send(text); }
+extern "js" fn ffi_ws_send_text(ws : RawWs, text : String) -> JsVal =
+  #| (ws, text) => {
+  #|   try {
+  #|     if (!ws || typeof ws.send !== "function") {
+  #|       return { ok: false, error: "WebSocket send unavailable" };
+  #|     }
+  #|     ws.send(text);
+  #|     return { ok: true };
+  #|   } catch (err) {
+  #|     return { ok: false, error: String((err && err.message) || err) };
+  #|   }
+  #| }
 
 ///|
-extern "js" fn ffi_ws_send_bytes(ws : RawWs, data : Bytes) -> Unit =
-  #| (ws, data) => { if (ws && typeof ws.send === "function") ws.send(data); }
+extern "js" fn ffi_ws_send_bytes(ws : RawWs, data : Bytes) -> JsVal =
+  #| (ws, data) => {
+  #|   try {
+  #|     if (!ws || typeof ws.send !== "function") {
+  #|       return { ok: false, error: "WebSocket send unavailable" };
+  #|     }
+  #|     ws.send(data);
+  #|     return { ok: true };
+  #|   } catch (err) {
+  #|     return { ok: false, error: String((err && err.message) || err) };
+  #|   }
+  #| }
 
 ///|
-extern "js" fn ffi_ws_close(ws : RawWs, code : Int32, reason : String) -> Unit =
-  #| (ws, code, reason) => { if (ws && typeof ws.close === "function") ws.close(code, reason); }
+extern "js" fn ffi_ws_close(ws : RawWs, code : Int32, reason : String) -> JsVal =
+  #| (ws, code, reason) => {
+  #|   try {
+  #|     if (!ws || typeof ws.close !== "function") {
+  #|       return { ok: false, error: "WebSocket close unavailable" };
+  #|     }
+  #|     ws.close(code, reason);
+  #|     return { ok: true };
+  #|   } catch (err) {
+  #|     return { ok: false, error: String((err && err.message) || err) };
+  #|   }
+  #| }
 
 ///|
 extern "js" fn ffi_ws_serialize_attachment(
@@ -399,18 +429,55 @@ fn raw_ws_take_bridge(id : Int32) -> RawWs {
 }
 
 ///|
-fn raw_ws_send_text(ws : RawWs, text : String) -> Unit {
-  ffi_ws_send_text(ws, text)
+fn raw_ws_send_text(
+  ws : RawWs,
+  text : String,
+) -> @Concurrent.Outcome[Unit, CfError] {
+  let res = ffi_ws_send_text(ws, text)
+  if !ffi_js_bool(ffi_js_prop(res, "ok")) {
+    Failure(
+      DurableObjectError(
+        message=ffi_js_str(ffi_js_prop(res, "error"), "WebSocket send failed"),
+      ),
+    )
+  } else {
+    Success(())
+  }
 }
 
 ///|
-fn raw_ws_send_bytes(ws : RawWs, data : Bytes) -> Unit {
-  ffi_ws_send_bytes(ws, data)
+fn raw_ws_send_bytes(
+  ws : RawWs,
+  data : Bytes,
+) -> @Concurrent.Outcome[Unit, CfError] {
+  let res = ffi_ws_send_bytes(ws, data)
+  if !ffi_js_bool(ffi_js_prop(res, "ok")) {
+    Failure(
+      DurableObjectError(
+        message=ffi_js_str(ffi_js_prop(res, "error"), "WebSocket send failed"),
+      ),
+    )
+  } else {
+    Success(())
+  }
 }
 
 ///|
-fn raw_ws_close(ws : RawWs, code : Int32, reason : String) -> Unit {
-  ffi_ws_close(ws, code, reason)
+fn raw_ws_close(
+  ws : RawWs,
+  code : Int32,
+  reason : String,
+) -> @Concurrent.Outcome[Unit, CfError] {
+  let res = ffi_ws_close(ws, code, reason)
+  if !ffi_js_bool(ffi_js_prop(res, "ok")) {
+    Failure(
+      DurableObjectError(
+        message=ffi_js_str(ffi_js_prop(res, "error"), "WebSocket close failed"),
+      ),
+    )
+  } else {
+    Success(())
+  }
 }
 
 ///|

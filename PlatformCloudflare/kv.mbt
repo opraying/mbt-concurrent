@@ -98,6 +98,20 @@ pub async fn KvNamespace::get_with_metadata(
 }
 
 ///|
+fn validate_kv_put_options(options : KvPutOptions) -> CfError? {
+  match options.expiration_ttl {
+    Some(ttl) if ttl < 60 =>
+      Some(
+        KvError(
+          message="KV expiration_ttl must be at least 60 seconds, got " +
+            ttl.to_string(),
+        ),
+      )
+    _ => None
+  }
+}
+
+///|
 /// Writes a UTF-8 string value into KV with optional TTL / expiration / metadata.
 pub async fn KvNamespace::put_text(
   self : KvNamespace,
@@ -105,7 +119,10 @@ pub async fn KvNamespace::put_text(
   value : String,
   options~ : KvPutOptions = KvPutOptions::make(),
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  raw_kv_put_text(self.raw, key, value, options)
+  match validate_kv_put_options(options) {
+    Some(err) => Failure(err)
+    None => raw_kv_put_text(self.raw, key, value, options)
+  }
 }
 
 ///|
@@ -116,7 +133,10 @@ pub async fn KvNamespace::put_bytes(
   value : Bytes,
   options~ : KvPutOptions = KvPutOptions::make(),
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  raw_kv_put_bytes(self.raw, key, value, options)
+  match validate_kv_put_options(options) {
+    Some(err) => Failure(err)
+    None => raw_kv_put_bytes(self.raw, key, value, options)
+  }
 }
 
 ///|
@@ -154,9 +174,9 @@ pub fn KvNamespace::as_key_value_store(
       kv.put_bytes(key, bytes).map_error(kv_to_store_err)
     },
     remove=async fn(key) {
-      let existed = match kv.get_bytes(key) {
-        Success(Some(_)) => true
-        Success(None) => false
+      let existed = match
+        kv.list(options=KvListOptions::make(prefix=key, limit=1)) {
+        Success(page) => page.keys.length() > 0 && page.keys[0].name == key
         Failure(e) | FailureWithCleanup(e, _) =>
           return Failure(kv_to_store_err(e))
         Interrupted(i) => return Interrupted(i)

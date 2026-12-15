@@ -75,19 +75,23 @@ extern "js" fn ffi_bridge_stash(val : JsVal) -> Int32 =
   #| (val) => {
   #|   if (!(globalThis.__mbtCfBridge instanceof Map)) {
   #|     globalThis.__mbtCfBridge = new Map();
-  #|     globalThis.__mbtCfBridgeSeq = 1;
+  #|     globalThis.__mbtCfBridgeSeq = 0;
   #|   }
-  #|   const id = (globalThis.__mbtCfBridgeSeq = (globalThis.__mbtCfBridgeSeq || 0) + 1);
-  #|   globalThis.__mbtCfBridge.set(id, val);
-  #|   return id | 0;
+  #|   let next = ((globalThis.__mbtCfBridgeSeq || 0) + 1) & 0x7fffffff;
+  #|   if (next === 0) next = 1;
+  #|   globalThis.__mbtCfBridgeSeq = next;
+  #|   globalThis.__mbtCfBridge.set(next, val);
+  #|   return next;
   #| }
 
 ///|
 extern "js" fn ffi_env_get_var(env : RawEnv, name : String) -> String? =
   #| (env, name) => {
-  #|   if (!env || typeof env !== "object") return undefined;
+  #|   if (!env || typeof env !== "object" || !Object.prototype.hasOwnProperty.call(env, name)) return undefined;
   #|   const v = env[name];
-  #|   return (typeof v === "string") ? v : undefined;
+  #|   if (typeof v === "string") return v;
+  #|   if (typeof v === "number" || typeof v === "boolean") return String(v);
+  #|   return undefined;
   #| }
 
 ///|
@@ -96,8 +100,8 @@ extern "js" fn ffi_env_var_pairs(env : RawEnv) -> FixedArray[String] =
   #|   if (!env || typeof env !== "object") return [];
   #|   const out = [];
   #|   for (const [k, v] of Object.entries(env)) {
-  #|     if (typeof v === "string") {
-  #|       out.push(k, v);
+  #|     if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+  #|       out.push(k, String(v));
   #|     }
   #|   }
   #|   return out;

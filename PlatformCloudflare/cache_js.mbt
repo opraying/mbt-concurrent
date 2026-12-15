@@ -28,10 +28,11 @@ extern "js" fn ffi_cache_open(name : String) -> @js_async.Promise[JsVal] =
 extern "js" fn ffi_cache_match(
   cache : RawCache,
   url : String,
+  ignore_method : Bool,
 ) -> @js_async.Promise[JsVal] =
-  #| async (cache, url) => {
+  #| async (cache, url, ignoreMethod) => {
   #|   try {
-  #|     const resp = await cache.match(url);
+  #|     const resp = await cache.match(url, ignoreMethod ? { ignoreMethod: true } : undefined);
   #|     if (!resp) return { ok: true, found: false };
   #|     const hKeys = [];
   #|     const hVals = [];
@@ -99,11 +100,25 @@ async fn raw_cache_open(
 }
 
 ///|
+fn check_cache_url(url : String) -> CfError? {
+  if url.has_prefix("http://") || url.has_prefix("https://") {
+    None
+  } else {
+    Some(CacheError(message="CfCache requires absolute http(s):// URL: " + url))
+  }
+}
+
+///|
 async fn raw_cache_match(
   cache : RawCache,
   url : String,
+  ignore_method : Bool,
 ) -> @Concurrent.Outcome[@Http.HttpServerResponse?, CfError] noraise {
-  let res = ffi_cache_match(cache, url).wait() catch {
+  match check_cache_url(url) {
+    Some(e) => return Failure(e)
+    None => ()
+  }
+  let res = ffi_cache_match(cache, url, ignore_method).wait() catch {
     err => return Failure(CacheError(message=err.to_string()))
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
@@ -137,6 +152,10 @@ async fn raw_cache_put(
   url : String,
   response : @Http.HttpServerResponse,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
+  match check_cache_url(url) {
+    Some(e) => return Failure(e)
+    None => ()
+  }
   let web_resp = response_to_web_js(response)
   let res = ffi_cache_put(cache, url, web_resp).wait() catch {
     err => return Failure(CacheError(message=err.to_string()))
@@ -156,6 +175,10 @@ async fn raw_cache_delete(
   cache : RawCache,
   url : String,
 ) -> @Concurrent.Outcome[Bool, CfError] noraise {
+  match check_cache_url(url) {
+    Some(e) => return Failure(e)
+    None => ()
+  }
   let res = ffi_cache_delete(cache, url).wait() catch {
     err => return Failure(CacheError(message=err.to_string()))
   }

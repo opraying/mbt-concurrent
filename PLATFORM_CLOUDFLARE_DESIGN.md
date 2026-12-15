@@ -158,7 +158,18 @@ PlatformCloudflare/
 | 键值缓存 / `PersistedCache` | `@Persistence.KeyValueStore` | `CfKv::layer_kv_store_from_env(env, "KV")` | `@Persistence.KeyValueStore::layer_memory()` |
 | 调下游微服务 API | `@HttpApi.HttpApiClient` | `CfServiceBinding::layer_http_client(env, "BACKEND")` | `CfMemory::service_binding_layer(mock_router)` |
 | 验 Cloudflare Access JWT | `@PlatformCloudflare.CfAccess` | `@Jose` + `CfCache`/`CfKv` 自动缓存 JWKS（TTL 1h） | 本地测试密钥对 JWK（零网络请求） |
-| 可观测性日志与链路 | `@Observe.Logger` / `@Otlp` | JSON 结构化日志输出到 Workers Logpush + `wait_until` flush OTLP | `@Observe.Logger::layer_memory()` |
+- **可观测性日志与链路** | `@Observe.Logger` / `@Otlp` | JSON 结构化日志输出到 Workers Logpush + `wait_until` flush OTLP | `@Observe.Logger::layer_memory()` |
+
+#### 3.1 Wave 7 生产契约加固要点
+- **D1 / DO SQLite 事务语义**：
+  - 针对 D1 REST/Workerd 与 DO SQLite（禁止手工 SQL `BEGIN` / `COMMIT` / `SAVEPOINT`），自定义拒绝事务获取器：调用 `with_transaction` / `savepoint` 直接返回 `Failure(@Sql.SqlError::unknown(..., operation="begin"))`，**绝不**向底层发送无效 `BEGIN` 语句；
+  - 新增 `DoSqliteClient::exec_sync` / `transaction_sync` 对接 `ctx.storage.transactionSync`，并在 `ffi_do_state_sql` 传入 `state.storage` 以同时支持 `storage.sql` 与 `storage.transactionSync`。
+- **Worker / R2 / KV / Access / Queue 生产契约**：
+  - `CfWorker::serve_fetch(max_body_bytes~)`：请求体流式限流（超限返回 HTTP `413`），未知 HTTP Method 返回 `405`，`101`/`204`/`205`/`304` 强制返回空体（含 `StreamBody`），`ReadableStream({ pull, cancel })` 背压与取消清理；在 Cloudflare `workerd` 环境下自动将 `setTimeout(fn, <=0)` 桥接至 `queueMicrotask`，避免并发请求的 MoonBit 协程调度定时器绑定到先结束请求的 `IoContext` 而被取消（彻底消除并发冷启动/SSR `Promise will never complete.`）；
+  - `R2Bucket::get` / `get_stream` 返回 `R2GetResult` / `R2StreamResult` 显式区分 `NotFound`、`PreconditionFailed(meta)` 与 `Found`/`Stream`，`get_stream` 挂载 `.ensuring` 幂等执行 `reader.cancel()` + `releaseLock()`；`put` / `create_multipart_upload` 完整传递 `httpMetadata`（`cacheControl`/`contentDisposition`/`contentEncoding`/`contentLanguage`），`delete_many` 按 1000 键自动分片；
+  - `KvNamespace::put_*` 与 `CfMemoryKv` 强制校验 `expiration_ttl >= 60`，`as_key_value_store().remove` 使用 `list(prefix=key, limit=1)` 检查存在性以避免下载最高 25 MB 值；
+  - `CfAccess` 默认 Fail-Closed：强制非空 `expected_issuer` 与 `expected_audience`，远端 JWKS 须经 `@Jose.KeySet::parse` 校验通过后才写入 KV（防投毒），遇到 `KeyNotFound` 自动触发一次 KV 缓存失效与远端重拉，支持 `Cf-Access-Jwt-Assertion`、`Bearer`（大小写无关）与 `CF_Authorization` Cookie，Service Token 回退 `common_name`；
+  - `CfQueue::send_bytes` / `send_batch` 按 100 条自动分片并解析二进制队列体；`CfHibernatedWebSocket` 返回 `@Concurrent.Outcome[Unit, CfError]`。
 
 #### 4. 与 `opraying/ui-native`（`UiNativeSsr`）的协作边界
 - **`mbt-concurrent` 绝不反向依赖 `opraying/ui*`**（保持依赖图严格单向：上层应用 / `worker/` 同时依赖 `opraying/concurrent/{PlatformCloudflare, SqlD1}` 与 `opraying/ui-native/UiNativeSsr`）。

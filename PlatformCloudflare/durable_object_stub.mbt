@@ -152,18 +152,28 @@ fn raw_ws_take_bridge(_id : Int32) -> RawWs {
 }
 
 ///|
-fn raw_ws_send_text(_ws : RawWs, _text : String) -> Unit {
-  ()
+fn raw_ws_send_text(
+  _ws : RawWs,
+  _text : String,
+) -> @Concurrent.Outcome[Unit, CfError] {
+  Failure(cf_unsupported("CfHibernatedWebSocket::send_text"))
 }
 
 ///|
-fn raw_ws_send_bytes(_ws : RawWs, _data : Bytes) -> Unit {
-  ()
+fn raw_ws_send_bytes(
+  _ws : RawWs,
+  _data : Bytes,
+) -> @Concurrent.Outcome[Unit, CfError] {
+  Failure(cf_unsupported("CfHibernatedWebSocket::send_bytes"))
 }
 
 ///|
-fn raw_ws_close(_ws : RawWs, _code : Int32, _reason : String) -> Unit {
-  ()
+fn raw_ws_close(
+  _ws : RawWs,
+  _code : Int32,
+  _reason : String,
+) -> @Concurrent.Outcome[Unit, CfError] {
+  Failure(cf_unsupported("CfHibernatedWebSocket::close"))
 }
 
 ///|

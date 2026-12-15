@@ -9,11 +9,6 @@ fn raw_d1_take_bridge(id : Int32) -> RawD1 {
 }
 
 ///|
-fn raw_d1_from_global(_binding_name : String) -> RawD1? {
-  None
-}
-
-///|
 fn raw_d1_is_valid(_db : RawD1) -> Bool {
   false
 }

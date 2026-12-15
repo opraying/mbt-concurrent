@@ -202,7 +202,7 @@ pub fn CfHibernatedWebSocket::from_handle_id(
 pub fn CfHibernatedWebSocket::send_text(
   self : CfHibernatedWebSocket,
   text : String,
-) -> Unit {
+) -> @Concurrent.Outcome[Unit, CfError] {
   raw_ws_send_text(self.raw, text)
 }
 
@@ -211,7 +211,7 @@ pub fn CfHibernatedWebSocket::send_text(
 pub fn CfHibernatedWebSocket::send_bytes(
   self : CfHibernatedWebSocket,
   data : Bytes,
-) -> Unit {
+) -> @Concurrent.Outcome[Unit, CfError] {
   raw_ws_send_bytes(self.raw, data)
 }
 
@@ -221,7 +221,7 @@ pub fn CfHibernatedWebSocket::close(
   self : CfHibernatedWebSocket,
   code~ : Int32 = 1000,
   reason~ : String = "",
-) -> Unit {
+) -> @Concurrent.Outcome[Unit, CfError] {
   raw_ws_close(self.raw, code, reason)
 }
 

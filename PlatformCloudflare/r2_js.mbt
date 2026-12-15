@@ -51,10 +51,12 @@ extern "js" fn ffi_r2_get(
   #|     }
   #|     const obj = await bucket.get(key, opts);
   #|     if (!obj) return { ok: true, found: false };
-  #|     const ab = obj.body ? await obj.arrayBuffer() : new ArrayBuffer(0);
+  #|     if (!obj.body) return { ok: true, found: true, hasBody: false, obj };
+  #|     const ab = await obj.arrayBuffer();
   #|     return {
   #|       ok: true,
   #|       found: true,
+  #|       hasBody: true,
   #|       obj,
   #|       bytes: new Uint8Array(ab),
   #|     };
@@ -74,8 +76,17 @@ extern "js" fn ffi_r2_get_stream(
   length : Double,
   has_suffix : Bool,
   suffix : Double,
+  etag_matches : String?,
+  etag_not_matches : String?,
+  has_before : Bool,
+  before_ms : Double,
+  has_after : Bool,
+  after_ms : Double,
 ) -> @js_async.Promise[JsVal] =
-  #| async (bucket, key, hasRange, hasOffset, offset, hasLength, length, hasSuffix, suffix) => {
+  #| async (
+  #|   bucket, key, hasRange, hasOffset, offset, hasLength, length, hasSuffix, suffix,
+  #|   etagMatches, etagNotMatches, hasBefore, beforeMs, hasAfter, afterMs
+  #| ) => {
   #|   try {
   #|     const opts = {};
   #|     if (hasRange) {
@@ -85,13 +96,36 @@ extern "js" fn ffi_r2_get_stream(
   #|       if (hasSuffix) r.suffix = suffix;
   #|       opts.range = r;
   #|     }
+  #|     if (etagMatches != null || etagNotMatches != null || hasBefore || hasAfter) {
+  #|       const cond = {};
+  #|       if (etagMatches != null) cond.etagMatches = etagMatches;
+  #|       if (etagNotMatches != null) cond.etagDoesNotMatch = etagNotMatches;
+  #|       if (hasBefore) cond.uploadedBefore = new Date(beforeMs);
+  #|       if (hasAfter) cond.uploadedAfter = new Date(afterMs);
+  #|       opts.onlyIf = cond;
+  #|     }
   #|     const obj = await bucket.get(key, opts);
   #|     if (!obj) return { ok: true, found: false };
-  #|     const reader = obj.body && typeof obj.body.getReader === "function" ? obj.body.getReader() : null;
-  #|     return { ok: true, found: true, obj, reader };
+  #|     if (!obj.body) return { ok: true, found: true, hasBody: false, obj };
+  #|     const reader = typeof obj.body.getReader === "function" ? obj.body.getReader() : null;
+  #|     return { ok: true, found: true, hasBody: true, obj, reader };
   #|   } catch (err) {
   #|     return { ok: false, error: String((err && err.message) || err) };
   #|   }
+  #| }
+
+///|
+extern "js" fn ffi_stream_reader_close(
+  reader : JsVal,
+) -> @js_async.Promise[Unit] =
+  #| async (reader) => {
+  #|   if (!reader) return;
+  #|   try {
+  #|     if (typeof reader.cancel === "function") await reader.cancel();
+  #|   } catch (_) {}
+  #|   try {
+  #|     if (typeof reader.releaseLock === "function") reader.releaseLock();
+  #|   } catch (_) {}
   #| }
 
 ///|
@@ -131,15 +165,28 @@ extern "js" fn ffi_r2_put(
   key : String,
   bytes : Bytes,
   content_type : String?,
+  cache_control : String?,
+  content_disposition : String?,
+  content_encoding : String?,
+  content_language : String?,
   meta_keys : FixedArray[String],
   meta_vals : FixedArray[String],
 ) -> @js_async.Promise[JsVal] =
-  #| async (bucket, key, bytes, contentType, metaKeys, metaVals) => {
+  #| async (
+  #|   bucket, key, bytes,
+  #|   contentType, cacheControl, contentDisposition, contentEncoding, contentLanguage,
+  #|   metaKeys, metaVals
+  #| ) => {
   #|   try {
   #|     const opts = {};
-  #|     if (contentType != null && contentType !== "") {
-  #|       opts.httpMetadata = { contentType };
-  #|     }
+  #|     const httpMetadata = {};
+  #|     let hasHttp = false;
+  #|     if (contentType != null && contentType !== "") { httpMetadata.contentType = contentType; hasHttp = true; }
+  #|     if (cacheControl != null && cacheControl !== "") { httpMetadata.cacheControl = cacheControl; hasHttp = true; }
+  #|     if (contentDisposition != null && contentDisposition !== "") { httpMetadata.contentDisposition = contentDisposition; hasHttp = true; }
+  #|     if (contentEncoding != null && contentEncoding !== "") { httpMetadata.contentEncoding = contentEncoding; hasHttp = true; }
+  #|     if (contentLanguage != null && contentLanguage !== "") { httpMetadata.contentLanguage = contentLanguage; hasHttp = true; }
+  #|     if (hasHttp) opts.httpMetadata = httpMetadata;
   #|     if (metaKeys.length > 0) {
   #|       const customMetadata = {};
   #|       for (let i = 0; i < metaKeys.length; i++) {
@@ -203,13 +250,28 @@ extern "js" fn ffi_r2_create_multipart(
   bucket : RawR2Bucket,
   key : String,
   content_type : String?,
+  cache_control : String?,
+  content_disposition : String?,
+  content_encoding : String?,
+  content_language : String?,
   meta_keys : FixedArray[String],
   meta_vals : FixedArray[String],
 ) -> @js_async.Promise[JsVal] =
-  #| async (bucket, key, contentType, metaKeys, metaVals) => {
+  #| async (
+  #|   bucket, key,
+  #|   contentType, cacheControl, contentDisposition, contentEncoding, contentLanguage,
+  #|   metaKeys, metaVals
+  #| ) => {
   #|   try {
   #|     const opts = {};
-  #|     if (contentType != null && contentType !== "") opts.httpMetadata = { contentType };
+  #|     const httpMetadata = {};
+  #|     let hasHttp = false;
+  #|     if (contentType != null && contentType !== "") { httpMetadata.contentType = contentType; hasHttp = true; }
+  #|     if (cacheControl != null && cacheControl !== "") { httpMetadata.cacheControl = cacheControl; hasHttp = true; }
+  #|     if (contentDisposition != null && contentDisposition !== "") { httpMetadata.contentDisposition = contentDisposition; hasHttp = true; }
+  #|     if (contentEncoding != null && contentEncoding !== "") { httpMetadata.contentEncoding = contentEncoding; hasHttp = true; }
+  #|     if (contentLanguage != null && contentLanguage !== "") { httpMetadata.contentLanguage = contentLanguage; hasHttp = true; }
+  #|     if (hasHttp) opts.httpMetadata = httpMetadata;
   #|     if (metaKeys.length > 0) {
   #|       const customMetadata = {};
   #|       for (let i = 0; i < metaKeys.length; i++) customMetadata[metaKeys[i]] = metaVals[i];
@@ -299,11 +361,24 @@ extern "js" fn ffi_r2_uploaded_iso(obj : JsVal) -> String =
 
 ///|
 fn raw_env_get_r2(env : RawEnv, name : String) -> RawR2Bucket raise CfError {
-  let b = ffi_env_get_binding_with_method(env, name, "put")
+  let b = ffi_env_get_binding_with_method(env, name, "createMultipartUpload")
   if ffi_js_is_nullish(b) {
     raise BindingNotFound(name~)
   }
   ffi_jsval_to_r2(b)
+}
+
+///|
+fn normalize_r2_etag(obj : JsVal) -> String {
+  match ffi_js_opt_str(ffi_js_prop(obj, "etag")) {
+    Some(e) if !e.is_empty() => e
+    _ => {
+      let he = ffi_js_str(ffi_js_prop(obj, "httpEtag"), "")
+      let s0 = he.strip_prefix("W/\"").unwrap_or(he).to_owned()
+      let s1 = s0.strip_prefix("\"").unwrap_or(s0).to_owned()
+      s1.strip_suffix("\"").unwrap_or(s1).to_owned()
+    }
+  }
 }
 
 ///|
@@ -313,9 +388,7 @@ fn decode_r2_meta(obj : JsVal, fallback_key : String) -> R2ObjectMeta {
     ffi_js_prop(http_meta, "contentType"),
     "application/octet-stream",
   )
-  let etag_raw = ffi_js_opt_str(ffi_js_prop(obj, "httpEtag")).unwrap_or(
-    ffi_js_str(ffi_js_prop(obj, "etag"), ""),
-  )
+  let etag_raw = normalize_r2_etag(obj)
   let pairs = ffi_r2_meta_pairs(obj)
   let custom_metadata : Array[(String, String)] = []
   let mut i = 0
@@ -328,6 +401,12 @@ fn decode_r2_meta(obj : JsVal, fallback_key : String) -> R2ObjectMeta {
     size: ffi_js_double(ffi_js_prop(obj, "size"), 0.0).to_int64(),
     etag: etag_raw,
     content_type: ct,
+    cache_control: ffi_js_opt_str(ffi_js_prop(http_meta, "cacheControl")),
+    content_disposition: ffi_js_opt_str(
+      ffi_js_prop(http_meta, "contentDisposition"),
+    ),
+    content_encoding: ffi_js_opt_str(ffi_js_prop(http_meta, "contentEncoding")),
+    content_language: ffi_js_opt_str(ffi_js_prop(http_meta, "contentLanguage")),
     uploaded: ffi_r2_uploaded_iso(obj),
     custom_metadata,
   }
@@ -357,7 +436,7 @@ async fn raw_r2_get(
   bucket : RawR2Bucket,
   key : String,
   options : R2GetOptions,
-) -> @Concurrent.Outcome[R2ObjectBody?, CfError] noraise {
+) -> @Concurrent.Outcome[R2GetResult, CfError] noraise {
   let (hr, ho, o, hl, l, hs, s) = range_parts(options.range)
   let (em, enm, hb, bm, ha, am) = match options.only_if {
     None => (None, None, false, 0.0, false, 0.0)
@@ -382,11 +461,14 @@ async fn raw_r2_get(
     )
   }
   if !ffi_js_bool(ffi_js_prop(res, "found")) {
-    return Success(None)
+    return Success(NotFound)
   }
   let meta = decode_r2_meta(ffi_js_prop(res, "obj"), key)
+  if !ffi_js_bool(ffi_js_prop(res, "hasBody")) {
+    return Success(PreconditionFailed(meta))
+  }
   let body = ffi_js_to_bytes(ffi_js_prop(res, "bytes"))
-  Success(Some({ meta, body, }))
+  Success(Found({ meta, body, }))
 }
 
 ///|
@@ -394,12 +476,23 @@ async fn raw_r2_get_stream(
   bucket : RawR2Bucket,
   key : String,
   options : R2GetOptions,
-) -> @Concurrent.Outcome[
-  (R2ObjectMeta, @Stream.Stream[Bytes, CfError])?,
-  CfError,
-] noraise {
+) -> @Concurrent.Outcome[R2StreamResult, CfError] noraise {
   let (hr, ho, o, hl, l, hs, s) = range_parts(options.range)
-  let res = ffi_r2_get_stream(bucket, key, hr, ho, o, hl, l, hs, s).wait() catch {
+  let (em, enm, hb, bm, ha, am) = match options.only_if {
+    None => (None, None, false, 0.0, false, 0.0)
+    Some(c) =>
+      (
+        c.etag_matches,
+        c.etag_does_not_match,
+        c.uploaded_before_ms is Some(_),
+        c.uploaded_before_ms.map(x => x.to_double()).unwrap_or(0.0),
+        c.uploaded_after_ms is Some(_),
+        c.uploaded_after_ms.map(x => x.to_double()).unwrap_or(0.0),
+      )
+  }
+  let res = ffi_r2_get_stream(
+    bucket, key, hr, ho, o, hl, l, hs, s, em, enm, hb, bm, ha, am,
+  ).wait() catch {
     err => return Failure(R2Error(message=err.to_string()))
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
@@ -410,11 +503,25 @@ async fn raw_r2_get_stream(
     )
   }
   if !ffi_js_bool(ffi_js_prop(res, "found")) {
-    return Success(None)
+    return Success(NotFound)
   }
   let meta = decode_r2_meta(ffi_js_prop(res, "obj"), key)
+  if !ffi_js_bool(ffi_js_prop(res, "hasBody")) {
+    return Success(PreconditionFailed(meta))
+  }
   let reader = ffi_js_prop(res, "reader")
-  let stream : @Stream.Stream[Bytes, CfError] = @Stream.Stream::unfold_async(
+  let closed : Ref[Bool] = { val: false, }
+  let close_reader : async () -> Unit = async fn() {
+    if !closed.val {
+      closed.val = true
+      if !ffi_js_is_nullish(reader) {
+        ffi_stream_reader_close(reader).wait() catch {
+          _ => ()
+        }
+      }
+    }
+  }
+  let base_stream : @Stream.Stream[Bytes, CfError] = @Stream.Stream::unfold_async(
     false,
     async fn(finished) noraise {
       if finished || ffi_js_is_nullish(reader) {
@@ -441,7 +548,7 @@ async fn raw_r2_get_stream(
       }
     },
   )
-  Success(Some((meta, stream)))
+  Success(Stream(meta, base_stream.ensuring(close_reader)))
 }
 
 ///|
@@ -484,7 +591,18 @@ async fn raw_r2_put(
   options : R2PutOptions,
 ) -> @Concurrent.Outcome[R2ObjectMeta, CfError] noraise {
   let (mk, mv) = split_meta_pairs(options.custom_metadata)
-  let res = ffi_r2_put(bucket, key, data, options.content_type, mk, mv).wait() catch {
+  let res = ffi_r2_put(
+    bucket,
+    key,
+    data,
+    options.content_type,
+    options.cache_control,
+    options.content_disposition,
+    options.content_encoding,
+    options.content_language,
+    mk,
+    mv,
+  ).wait() catch {
     err => return Failure(R2Error(message=err.to_string()))
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
@@ -500,14 +618,25 @@ async fn raw_r2_delete_many(
   bucket : RawR2Bucket,
   keys : ArrayView[String],
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  let arr = FixedArray::from_iter(keys.iter())
-  let res = ffi_r2_delete(bucket, arr).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let total = keys.length()
+  if total == 0 {
+    return Success(())
   }
-  if !ffi_js_bool(ffi_js_prop(res, "ok")) {
-    return Failure(
-      R2Error(message=ffi_js_str(ffi_js_prop(res, "error"), "R2 delete failed")),
-    )
+  let mut offset = 0
+  while offset < total {
+    let end = if offset + 1000 < total { offset + 1000 } else { total }
+    let chunk = FixedArray::makei(end - offset, j => keys[offset + j])
+    let res = ffi_r2_delete(bucket, chunk).wait() catch {
+      err => return Failure(R2Error(message=err.to_string()))
+    }
+    if !ffi_js_bool(ffi_js_prop(res, "ok")) {
+      return Failure(
+        R2Error(
+          message=ffi_js_str(ffi_js_prop(res, "error"), "R2 delete failed"),
+        ),
+      )
+    }
+    offset = end
   }
   Success(())
 }
@@ -555,7 +684,17 @@ async fn raw_r2_create_multipart(
   options : R2PutOptions,
 ) -> @Concurrent.Outcome[R2MultipartUpload, CfError] noraise {
   let (mk, mv) = split_meta_pairs(options.custom_metadata)
-  let res = ffi_r2_create_multipart(bucket, key, options.content_type, mk, mv).wait() catch {
+  let res = ffi_r2_create_multipart(
+    bucket,
+    key,
+    options.content_type,
+    options.cache_control,
+    options.content_disposition,
+    options.content_encoding,
+    options.content_language,
+    mk,
+    mv,
+  ).wait() catch {
     err => return Failure(R2Error(message=err.to_string()))
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {

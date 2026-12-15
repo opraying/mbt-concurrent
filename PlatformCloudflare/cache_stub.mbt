@@ -22,6 +22,7 @@ async fn raw_cache_open(
 async fn raw_cache_match(
   _cache : RawCache,
   _url : String,
+  _ignore_method : Bool,
 ) -> @Concurrent.Outcome[@Http.HttpServerResponse?, CfError] noraise {
   Failure(cf_unsupported("CfCache::match_url"))
 }

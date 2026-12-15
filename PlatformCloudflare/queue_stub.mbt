@@ -22,6 +22,16 @@ async fn raw_queue_send(
 
 ///|
 #warnings("-unused_async")
+async fn raw_queue_send_bytes(
+  _q : RawQueue,
+  _data : Bytes,
+  _delay_seconds : Int32?,
+) -> @Concurrent.Outcome[Unit, CfError] noraise {
+  Failure(cf_unsupported("CfQueue::send_bytes"))
+}
+
+///|
+#warnings("-unused_async")
 async fn raw_queue_send_batch(
   _q : RawQueue,
   _items : ArrayView[CfQueueSendItem],

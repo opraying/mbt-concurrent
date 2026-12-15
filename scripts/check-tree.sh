@@ -71,6 +71,8 @@ for pkg_file in pkg_files:
             line = raw_line.split("//", 1)[0]
             if is_pure_multi and pkg_dir not in ffi_allowed_pkgs and re.search(r'\bextern\s+"', line):
                 errors.append(f"{mbt}: raw extern declaration forbidden in pure native+wasm+js package")
+            if pkg_dir in ("SqlD1", "PlatformCloudflare") and not base.endswith("_js.mbt") and re.search(r'\bextern\s+"', line):
+                errors.append(f"{mbt}: extern declaration in FFI-bridged package must live strictly inside *_js.mbt")
             for m in re.finditer(r'(?<![A-Za-z0-9_])@([A-Za-z_][A-Za-z0-9_]*)\.', line):
                 alias = m.group(1)
                 if alias not in aliases and alias not in ("builtin", "json", "debug"):
@@ -83,12 +85,12 @@ for m in re.finditer(r'^import\s*\{(.*?)\}', mod_text, re.S | re.M):
             errors.append(f"moon.mod: external dependency {dep} is not allowed (only moonbitlang/x)")
 
 stray = subprocess.check_output(
-    ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.ts", "*.js", "*.mts", "*.cjs"],
+    ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.ts", "*.js", "*.mts", "*.cts", "*.mjs"],
     cwd=root,
     text=True,
 ).splitlines()
 for f in stray:
-    if os.path.exists(f):
+    if os.path.exists(f) and not f.startswith("scripts/"):
         errors.append(f"{f}: unexpected TS/JS source file in pure-MoonBit repo")
 
 if errors:

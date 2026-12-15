@@ -1,6 +1,7 @@
 ///|
 fn raw_serve_fetch(
   _global_name : String,
+  _max_body_bytes : Int64,
   _handler : async (
     @Http.HttpServerRequest,
     CfEnv,

@@ -21,12 +21,13 @@ pub async fn CfCache::open(
 }
 
 ///|
-/// Looks up a cached HTTP response by request URL (`cache.match(url)`).
+/// Looks up a cached HTTP response by absolute URL (`cache.match(url)`), optionally ignoring HTTP method.
 pub async fn CfCache::match_url(
   self : CfCache,
   url : String,
+  ignore_method~ : Bool = false,
 ) -> @Concurrent.Outcome[@Http.HttpServerResponse?, CfError] noraise {
-  raw_cache_match(self.raw, url)
+  raw_cache_match(self.raw, url, ignore_method)
 }
 
 ///|

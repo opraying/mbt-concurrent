@@ -57,6 +57,7 @@ fn d1_unsupported_error(driver : String, op : String) -> @Sql.SqlError {
 }
 
 ///|
+#warnings("-unused_async")
 fn build_sqlite_client(
   conn : @Sql.SqlConnection,
   driver : String,
@@ -64,13 +65,12 @@ fn build_sqlite_client(
   transform_query_names : ((String) -> String)?,
   transform_result_names : ((String) -> String)?,
   span_attributes : ArrayView[(String, String)],
-  allow_tx : Bool,
+  tx_disabled_msg : String,
 ) -> @Sql.SqlClient {
-  let is_tx = if allow_tx { None } else { Some(_ => false) }
-  let acq = @Sql.SqlClient::make_sqlite_acquirers(
-    connection=conn,
-    is_transaction?=is_tx,
-  )
+  let acq = @Sql.SqlClient::make_sqlite_acquirers(connection=conn, is_transaction=_ => {
+    false
+  })
+  let _ = tx_disabled_msg
   let attrs : Array[(String, String)] = [
     ("db.system.name", "sqlite"),
     ("db.namespace", database_name),
@@ -97,8 +97,8 @@ fn build_sqlite_client(
     driver~,
     transform_rows?,
     span_attributes=attrs,
-    begin="BEGIN",
+    begin="",
     on_commit_failure=acq.on_commit_failure,
-    is_transaction?=acq.is_transaction,
+    is_transaction=_ => false,
   )
 }

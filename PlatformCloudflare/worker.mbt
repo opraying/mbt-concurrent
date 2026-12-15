@@ -1,11 +1,16 @@
 ///|
 /// Cloudflare Cron Trigger event payload passed to `scheduled(event, env, ctx)`.
-#derive(Eq, @debug.Debug)
 #warnings("-struct_never_constructed")
-pub(all) struct CfScheduledEvent {
+pub struct CfScheduledEvent {
   cron : String
   scheduled_time_ms : Int64
-  no_retry : Bool
+  priv no_retry_fn : () -> Unit
+}
+
+///|
+/// Marks this Cron trigger execution so Cloudflare will not retry on failure (`event.noRetry()`).
+pub fn CfScheduledEvent::no_retry(self : CfScheduledEvent) -> Unit {
+  (self.no_retry_fn)()
 }
 
 ///|
@@ -14,10 +19,11 @@ pub(all) struct CfWorker {}
 
 ///|
 /// Registers the Worker `fetch(request, env, ctx)` handler under `global_name` (default `"__mbt_cf_fetch"`).
-/// Converts incoming Web `Request` + `request.cf` metadata into `@Http.HttpServerRequest` and streams
-/// `@Http.HttpBody::StreamBody` responses cleanly as Web `ReadableStream`s.
+/// Enforces `max_body_bytes` (default 10 MiB, returning HTTP 413), rejects unrecognized HTTP methods with 405,
+/// handles null-body statuses (101/204/205/304), and streams `StreamBody` via backpressured `ReadableStream`.
 pub fn CfWorker::serve_fetch(
   global_name~ : String = "__mbt_cf_fetch",
+  max_body_bytes~ : Int64 = 10_485_760L,
   handler : async (
     @Http.HttpServerRequest,
     CfEnv,
@@ -25,7 +31,7 @@ pub fn CfWorker::serve_fetch(
     CfRequestMeta,
   ) -> @Http.HttpServerResponse noraise,
 ) -> Unit {
-  raw_serve_fetch(global_name, handler)
+  raw_serve_fetch(global_name, max_body_bytes, handler)
 }
 
 ///|

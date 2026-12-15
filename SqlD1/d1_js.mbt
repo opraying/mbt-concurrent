@@ -17,18 +17,6 @@ extern "js" fn ffi_take_bridge(id : Int32) -> RawD1 =
   #| }
 
 ///|
-extern "js" fn ffi_from_global_d1(name : String) -> JsVal =
-  #| (name) => {
-  #|   const env = globalThis.__mbtCfEnv;
-  #|   const candidate = (env && typeof env === "object" ? env[name] : undefined) ?? globalThis[name];
-  #|   return (candidate && typeof candidate.prepare === "function") ? candidate : null;
-  #| }
-
-///|
-extern "js" fn ffi_jsval_to_raw_d1(v : JsVal) -> RawD1 =
-  #| (v) => v
-
-///|
 extern "js" fn ffi_is_truthy(v : RawD1) -> Bool =
   #| (v) => Boolean(v && typeof v.prepare === "function")
 
@@ -54,7 +42,7 @@ extern "js" fn ffi_js_bytes(v : Bytes) -> JsVal =
 
 ///|
 extern "js" fn ffi_js_prop(obj : JsVal, key : String) -> JsVal =
-  #| (obj, key) => (obj != null && obj[key] !== undefined) ? obj[key] : null
+  #| (obj, key) => (obj != null && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key) && obj[key] !== undefined) ? obj[key] : null
 
 ///|
 extern "js" fn ffi_js_bool(val : JsVal) -> Bool =
@@ -97,7 +85,7 @@ extern "js" fn ffi_classify_js_value(val : JsVal) -> Int32 =
   #|   if (typeof val === "number") return Number.isInteger(val) && Number.isSafeInteger(val) ? 2 : 3;
   #|   if (typeof val === "bigint") return 4;
   #|   if (typeof val === "string") return 5;
-  #|   if (val instanceof ArrayBuffer || ArrayBuffer.isView(val)) return 6;
+  #|   if (val instanceof ArrayBuffer || ArrayBuffer.isView(val) || Array.isArray(val)) return 6;
   #|   return 7;
   #| }
 
@@ -111,6 +99,7 @@ extern "js" fn ffi_val_to_bytes(val : JsVal) -> Bytes =
   #|   if (val instanceof Uint8Array) return new Uint8Array(val);
   #|   if (val instanceof ArrayBuffer) return new Uint8Array(val);
   #|   if (ArrayBuffer.isView(val)) return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+  #|   if (Array.isArray(val)) return new Uint8Array(val);
   #|   return new Uint8Array();
   #| }
 
@@ -211,7 +200,12 @@ fn js_to_sql_value(val : JsVal) -> @Sql.SqlValue {
   match ffi_classify_js_value(val) {
     0 => Null
     1 => Bool(ffi_js_bool(val))
-    2 | 4 => Int(ffi_val_to_double(val).to_int64())
+    2 => Int(ffi_val_to_double(val).to_int64())
+    4 => {
+      let s = ffi_js_str(val, "0")
+      let parsed = @string.parse_int64(s) catch { _ => return Text(s) }
+      Int(parsed)
+    }
     3 => Double(ffi_val_to_double(val))
     5 => Text(ffi_js_str(val, ""))
     6 => Bytes(ffi_val_to_bytes(val))
@@ -227,18 +221,42 @@ fn classify_sql_error(
   code : String?,
   op : String,
 ) -> @Sql.SqlError {
+  let effective_code = if msg.contains("UNIQUE constraint failed:") {
+    Some("SQLITE_CONSTRAINT_UNIQUE")
+  } else if msg.contains("FOREIGN KEY constraint failed") {
+    Some("SQLITE_CONSTRAINT_FOREIGNKEY")
+  } else if msg.contains("NOT NULL constraint failed:") {
+    Some("SQLITE_CONSTRAINT_NOTNULL")
+  } else if msg.contains("SQLITE_CONSTRAINT") && code is None {
+    Some("SQLITE_CONSTRAINT")
+  } else if msg.contains("SQLITE_BUSY") && code is None {
+    Some("SQLITE_BUSY")
+  } else {
+    code
+  }
   @Sql.SqlError::make(
-    @Sql.classify_sqlite_error(code?, message=msg, operation=op),
+    @Sql.classify_sqlite_error(
+      code?=effective_code,
+      message=msg,
+      cause=msg,
+      operation=op,
+    ),
   )
 }
 
 ///|
 fn extract_command_verb(sql : String) -> String {
-  let trimmed = sql.trim().to_owned()
-  match trimmed.find(" ") {
-    Some(idx) => trimmed[:idx].to_owned()
-    None => trimmed
+  let trimmed = sql.trim()
+  let mut idx = 0
+  let chars = trimmed.to_array()
+  while idx < chars.length() {
+    let ch = chars[idx]
+    if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+      break
+    }
+    idx = idx + 1
   }
+  trimmed[:idx].to_owned().to_upper()
 }
 
 ///|
@@ -289,17 +307,6 @@ fn raw_d1_take_bridge(id : Int32) -> RawD1 {
 }
 
 ///|
-fn raw_d1_from_global(binding_name : String) -> RawD1? {
-  let v = ffi_from_global_d1(binding_name)
-  let raw = ffi_jsval_to_raw_d1(v)
-  if ffi_is_truthy(raw) {
-    Some(raw)
-  } else {
-    None
-  }
-}
-
-///|
 fn raw_d1_is_valid(db : RawD1) -> Bool {
   ffi_is_truthy(db)
 }
@@ -330,6 +337,9 @@ async fn raw_d1_execute_batch(
   db : RawD1,
   stmts : Array[(String, Array[@Sql.SqlValue])],
 ) -> @Concurrent.Outcome[Array[@Sql.SqlResult], @Sql.SqlError] noraise {
+  if stmts.is_empty() {
+    return Success([])
+  }
   let sqls_arr : Array[String] = Array(capacity=stmts.length())
   let param_lists : Array[FixedArray[JsVal]] = Array(capacity=stmts.length())
   for pair in stmts {

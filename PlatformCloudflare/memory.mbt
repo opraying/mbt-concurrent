@@ -12,6 +12,10 @@ priv struct MemoryR2Entry {
 priv struct MemoryR2Upload {
   key : String
   content_type : String
+  cache_control : String?
+  content_disposition : String?
+  content_encoding : String?
+  content_language : String?
   custom_metadata : Array[(String, String)]
   parts : Map[Int32, (String, Bytes)]
   mut aborted : Bool
@@ -50,6 +54,10 @@ pub fn CfMemoryR2::put(
     size: data.length().to_int64(),
     etag: next_mem_etag(self.seq, data.length()),
     content_type: options.content_type.unwrap_or("application/octet-stream"),
+    cache_control: options.cache_control,
+    content_disposition: options.content_disposition,
+    content_encoding: options.content_encoding,
+    content_language: options.content_language,
     uploaded: "2026-01-01T00:00:00.000Z",
     custom_metadata: options.custom_metadata.copy(),
   }
@@ -116,24 +124,26 @@ pub fn CfMemoryR2::get(
   self : CfMemoryR2,
   key : String,
   options~ : R2GetOptions = R2GetOptions::make(),
-) -> R2ObjectBody? {
+) -> R2GetResult {
   match self.entries.get(key) {
-    None => None
+    None => NotFound
     Some(entry) => {
       match options.only_if {
         Some(cond) => {
           match cond.etag_matches {
-            Some(want) if entry.meta.etag != want => return None
+            Some(want) if entry.meta.etag != want =>
+              return PreconditionFailed(entry.meta)
             _ => ()
           }
           match cond.etag_does_not_match {
-            Some(avoid) if entry.meta.etag == avoid => return None
+            Some(avoid) if entry.meta.etag == avoid =>
+              return PreconditionFailed(entry.meta)
             _ => ()
           }
         }
         None => ()
       }
-      Some({
+      Found({
         meta: entry.meta,
         body: apply_memory_range(entry.data, options.range),
       })
@@ -195,6 +205,10 @@ pub fn CfMemoryR2::create_multipart(
   self.uploads[upload_id] = {
     key,
     content_type: options.content_type.unwrap_or("application/octet-stream"),
+    cache_control: options.cache_control,
+    content_disposition: options.content_disposition,
+    content_encoding: options.content_encoding,
+    content_language: options.content_language,
     custom_metadata: options.custom_metadata.copy(),
     parts: Map([]),
     aborted: false,
@@ -270,6 +284,10 @@ pub fn CfMemoryR2::complete_multipart(
         Bytes::from_array(buf[:]),
         options=R2PutOptions::make(
           content_type=up.content_type,
+          cache_control?=up.cache_control,
+          content_disposition?=up.content_disposition,
+          content_encoding?=up.content_encoding,
+          content_language?=up.content_language,
           custom_metadata=up.custom_metadata[:],
         ),
       )
@@ -324,13 +342,17 @@ fn CfMemoryKv::purge_if_expired(
 }
 
 ///|
-/// Puts bytes + optional expiration / TTL / JSON metadata.
+/// Puts bytes + optional expiration / TTL (`>= 60s`) / JSON metadata.
 pub fn CfMemoryKv::put_bytes(
   self : CfMemoryKv,
   key : String,
   value : Bytes,
   options~ : KvPutOptions = KvPutOptions::make(),
-) -> Unit {
+) -> Unit raise CfError {
+  match validate_kv_put_options(options) {
+    Some(err) => raise err
+    None => ()
+  }
   let exp = match options.expiration {
     Some(e) => Some(e)
     None => options.expiration_ttl.map(ttl => self.now_sec() + ttl.to_int64())
@@ -343,13 +365,13 @@ pub fn CfMemoryKv::put_bytes(
 }
 
 ///|
-/// Puts UTF-8 text + optional expiration / TTL / JSON metadata.
+/// Puts UTF-8 text + optional expiration / TTL (`>= 60s`) / JSON metadata.
 pub fn CfMemoryKv::put_text(
   self : CfMemoryKv,
   key : String,
   value : String,
   options~ : KvPutOptions = KvPutOptions::make(),
-) -> Unit {
+) -> Unit raise CfError {
   self.put_bytes(key, @utf8.encode(value), options~)
 }
 

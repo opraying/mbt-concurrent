@@ -35,27 +35,53 @@ async test "CfMemoryEnv ConfigProvider, CfMemoryR2 range/multipart, CfMemoryCach
     content_type="text/plain",
   )
   assert_eq(put_meta.size, 10L)
+  let cached_meta = r2.put(
+    "cached.txt",
+    b"hi",
+    options=@PlatformCloudflare.R2PutOptions::make(
+      content_type="text/plain",
+      cache_control="max-age=3600",
+      content_disposition="inline",
+    ),
+  )
+  assert_eq(cached_meta.cache_control, Some("max-age=3600"))
+  assert_eq(cached_meta.content_disposition, Some("inline"))
   let ranged = r2.get(
     "hello.txt",
     options=@PlatformCloudflare.R2GetOptions::make(
       range=@PlatformCloudflare.R2Range::make(offset=2L, length=4L),
     ),
   )
-  assert_eq(ranged.map(x => x.text()), Some("2345"))
+  assert_eq(
+    match ranged {
+      @PlatformCloudflare.R2GetResult::Found(x) => Some(x.text())
+      _ => None
+    },
+    Some("2345"),
+  )
   let missed_etag = r2.get(
     "hello.txt",
     options=@PlatformCloudflare.R2GetOptions::make(
       only_if=@PlatformCloudflare.R2Conditional::make(etag_matches="wrong-etag"),
     ),
   )
-  assert_eq(missed_etag, None)
+  assert_true(
+    missed_etag is @PlatformCloudflare.R2GetResult::PreconditionFailed(_),
+  )
+  assert_eq(r2.get("missing.txt"), @PlatformCloudflare.R2GetResult::NotFound)
 
   let uid = r2.create_multipart("big.bin")
   let p1 = r2.upload_part(uid, 1, b"abc")
   let p2 = r2.upload_part(uid, 2, b"def")
   let final_meta = r2.complete_multipart(uid, [p1, p2])
   assert_eq(final_meta.size, 6L)
-  assert_eq(r2.get("big.bin").map(x => x.text()), Some("abcdef"))
+  assert_eq(
+    match r2.get("big.bin") {
+      @PlatformCloudflare.R2GetResult::Found(x) => Some(x.text())
+      _ => None
+    },
+    Some("abcdef"),
+  )
   let uid2 = r2.create_multipart("aborted.bin")
   r2.abort_multipart(uid2)
 
@@ -85,6 +111,18 @@ async test "CfMemoryEnv ConfigProvider, CfMemoryR2 range/multipart, CfMemoryCach
 async test "CfMemoryKv TTL expiration and @Persistence.KeyValueStore adapter" {
   let clk = @Concurrent.Clock::fake(start_ms=100_000L)
   let kv = @PlatformCloudflare.CfMemoryKv::new(clock=clk)
+  let short_ttl_failed = try {
+    kv.put_text(
+      "bad-ttl",
+      "v",
+      options=@PlatformCloudflare.KvPutOptions::make(expiration_ttl=30),
+    )
+    false
+  } catch {
+    @PlatformCloudflare.KvError(_) => true
+    _ => false
+  }
+  assert_true(short_ttl_failed)
   kv.put_text(
     "session:1",
     "alice",
@@ -122,10 +160,27 @@ async test "CfAccess::verify_jwt validates valid JWK tokens and rejects tampered
   // ES256/RS256 only policy rejects symmetric HS256 / invalid tokens safely
   match
     @PlatformCloudflare.CfAccess::verify_jwt(
-      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1In0.bad", hs_jwk_json,
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1In0.bad",
+      hs_jwk_json,
+      expected_issuer="https://team.cloudflareaccess.com",
+      expected_audience="app-aud",
     ) {
     Failure(@PlatformCloudflare.JwtError(message~)) =>
       assert_true(message.length() > 0)
     other => fail("expected JwtError, got: " + Show::to_string(other))
+  }
+  match
+    @PlatformCloudflare.CfAccess::verify_jwt(
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1In0.bad",
+      hs_jwk_json,
+      expected_issuer="",
+      expected_audience="app-aud",
+    ) {
+    Failure(@PlatformCloudflare.JwtError(message~)) =>
+      assert_true(message.contains("expected_issuer"))
+    other =>
+      fail(
+        "expected fail-closed issuer JwtError, got: " + Show::to_string(other),
+      )
   }
 }

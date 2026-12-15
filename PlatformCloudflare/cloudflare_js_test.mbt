@@ -6,6 +6,14 @@ extern "js" fn test_install_mock_workerd_globals() -> Unit =
   #|   const cacheMap = new Map();
   #|   const queueSent = [];
   #|   const waitUntilList = [];
+  #|   const metrics = {
+  #|     kvGetCount: 0,
+  #|     r2ReaderCancelled: false,
+  #|     r2ReaderReleased: false,
+  #|     r2PullCount: 0,
+  #|     scheduledNoRetryCalled: false,
+  #|     jwksFetches: 0,
+  #|   };
   #|   const mockD1 = {
   #|     prepare(sql) {
   #|       let args = [];
@@ -25,6 +33,7 @@ extern "js" fn test_install_mock_workerd_globals() -> Unit =
   #|   };
   #|   const mockKv = {
   #|     async get(key, type) {
+  #|       metrics.kvGetCount += 1;
   #|       const rec = kvMap.get(key);
   #|       if (!rec) return null;
   #|       if (type === "arrayBuffer") return rec.bytes.buffer.slice(rec.bytes.byteOffset, rec.bytes.byteOffset + rec.bytes.byteLength);
@@ -41,9 +50,12 @@ extern "js" fn test_install_mock_workerd_globals() -> Unit =
   #|       kvMap.set(key, { bytes, metadata: (opts && opts.metadata) ?? null });
   #|     },
   #|     async delete(key) { kvMap.delete(key); },
-  #|     async list() {
+  #|     async list(opts) {
+  #|       const prefix = opts && opts.prefix ? opts.prefix : "";
+  #|       const matched = Array.from(kvMap.keys()).filter((n) => n.startsWith(prefix)).sort();
+  #|       const limit = (opts && typeof opts.limit === "number") ? opts.limit : matched.length;
   #|       return {
-  #|         keys: Array.from(kvMap.keys()).map((name) => ({ name })),
+  #|         keys: matched.slice(0, limit).map((name) => ({ name })),
   #|         list_complete: true,
   #|       };
   #|     },
@@ -54,7 +66,8 @@ extern "js" fn test_install_mock_workerd_globals() -> Unit =
   #|       const meta = {
   #|         key,
   #|         size: bytes.byteLength,
-  #|         httpEtag: "etag-" + key,
+  #|         etag: "etag-" + key,
+  #|         httpEtag: "\"etag-" + key + "\"",
   #|         httpMetadata: opts && opts.httpMetadata ? opts.httpMetadata : { contentType: "application/octet-stream" },
   #|         customMetadata: (opts && opts.customMetadata) || {},
   #|         uploaded: new Date("2026-01-01T00:00:00Z"),
@@ -62,19 +75,39 @@ extern "js" fn test_install_mock_workerd_globals() -> Unit =
   #|       r2Map.set(key, { meta, bytes });
   #|       return meta;
   #|     },
-  #|     async get(key) {
+  #|     async get(key, opts) {
   #|       const rec = r2Map.get(key);
   #|       if (!rec) return null;
+  #|       if (opts && opts.onlyIf && opts.onlyIf.etagMatches && opts.onlyIf.etagMatches !== rec.meta.etag) {
+  #|         return { ...rec.meta };
+  #|       }
   #|       const bytes = rec.bytes;
+  #|       const chunks = [bytes.slice(0, 3), bytes.slice(3)];
+  #|       let idx = 0;
+  #|       const rs = new ReadableStream({
+  #|         pull(ctrl) {
+  #|           if (idx < chunks.length) {
+  #|             ctrl.enqueue(chunks[idx++]);
+  #|           } else {
+  #|             ctrl.close();
+  #|           }
+  #|         },
+  #|         cancel() {
+  #|           metrics.r2ReaderCancelled = true;
+  #|         },
+  #|       });
+  #|       const origGetReader = rs.getReader.bind(rs);
+  #|       rs.getReader = () => {
+  #|         const r = origGetReader();
+  #|         const origRelease = r.releaseLock.bind(r);
+  #|         const origCancel = r.cancel.bind(r);
+  #|         r.cancel = (...args) => { metrics.r2ReaderCancelled = true; return origCancel(...args); };
+  #|         r.releaseLock = () => { metrics.r2ReaderReleased = true; return origRelease(); };
+  #|         return r;
+  #|       };
   #|       return {
   #|         ...rec.meta,
-  #|         body: new ReadableStream({
-  #|           start(ctrl) {
-  #|             ctrl.enqueue(bytes.slice(0, 3));
-  #|             ctrl.enqueue(bytes.slice(3));
-  #|             ctrl.close();
-  #|           },
-  #|         }),
+  #|         body: rs,
   #|         async arrayBuffer() { return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); },
   #|       };
   #|     },
@@ -114,9 +147,12 @@ extern "js" fn test_install_mock_workerd_globals() -> Unit =
   #|   };
   #|   const mockBackend = {
   #|     async fetch(req) {
+  #|       const headers = new Headers({ "content-type": "application/json" });
+  #|       headers.append("set-cookie", "a=1; Path=/");
+  #|       headers.append("set-cookie", "b=2; Path=/");
   #|       return new Response(JSON.stringify({ service: "backend", url: req.url, method: req.method }), {
   #|         status: 200,
-  #|         headers: { "content-type": "application/json" },
+  #|         headers,
   #|       });
   #|     },
   #|   };
@@ -133,6 +169,7 @@ extern "js" fn test_install_mock_workerd_globals() -> Unit =
   #|   globalThis.__mockWorkerd = {
   #|     env: {
   #|       ENV_NAME: "prod-edge",
+  #|       ENV_PORT: 8787,
   #|       DB: mockD1,
   #|       CACHE: mockKv,
   #|       ARTIFACTS: mockR2,
@@ -145,7 +182,123 @@ extern "js" fn test_install_mock_workerd_globals() -> Unit =
   #|     },
   #|     queueSent,
   #|     waitUntilList,
+  #|     metrics,
   #|   };
+  #| }
+
+///|
+extern "js" fn ffi_test_metrics_json() -> String =
+  #| () => JSON.stringify(globalThis.__mockWorkerd.metrics)
+
+///|
+extern "js" fn ffi_test_worker_edge_cases(
+  fetch_name : String,
+  sched_name : String,
+) -> @js_async.Promise[String] =
+  #| async (fetchName, schedName) => {
+  #|   const env = globalThis.__mockWorkerd.env;
+  #|   const ctx = globalThis.__mockWorkerd.ctx;
+  #|   const r413 = await globalThis[fetchName](
+  #|     new Request("https://edge.example.test/upload", { method: "POST", body: new Uint8Array(64) }),
+  #|     env,
+  #|     ctx,
+  #|   );
+  #|   const r405 = await globalThis[fetchName](
+  #|     new Request("https://edge.example.test/weird", { method: "CUSTOMVERB" }),
+  #|     env,
+  #|     ctx,
+  #|   );
+  #|   const r204 = await globalThis[fetchName](
+  #|     new Request("https://edge.example.test/nocontent", { method: "GET" }),
+  #|     env,
+  #|     ctx,
+  #|   );
+  #|   await globalThis[schedName]({
+  #|     cron: "*/5 * * * *",
+  #|     scheduledTime: 1700000000000,
+  #|     noRetry() { globalThis.__mockWorkerd.metrics.scheduledNoRetryCalled = true; },
+  #|   }, env, ctx);
+  #|   return r413.status + "|" + r405.status + "|" + r204.status + "|" + (r204.body === null);
+  #| }
+
+///|
+extern "js" fn ffi_test_access_rotation_setup() -> @js_async.Promise[String] =
+  #| async () => {
+  #|   const b64u = (u8) => Buffer.from(u8).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  #|   const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  #|   const pub = await crypto.subtle.exportKey("jwk", kp.publicKey);
+  #|   pub.kid = "kid-rot-2";
+  #|   pub.alg = "ES256";
+  #|   pub.use = "sig";
+  #|   const now = Math.floor(Date.now() / 1000);
+  #|   const signJwt = async (claims) => {
+  #|     const h = b64u(new TextEncoder().encode(JSON.stringify({ alg: "ES256", kid: "kid-rot-2", typ: "JWT" })));
+  #|     const p = b64u(new TextEncoder().encode(JSON.stringify(claims)));
+  #|     const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, kp.privateKey, new TextEncoder().encode(h + "." + p));
+  #|     return h + "." + p + "." + b64u(new Uint8Array(sig));
+  #|   };
+  #|   const userJwt = await signJwt({ iss: "https://team.cloudflareaccess.com", aud: ["app-aud"], email: "alice@example.test", sub: "u1", exp: now + 3600 });
+  #|   const svcJwt = await signJwt({ iss: "https://team.cloudflareaccess.com", aud: ["app-aud"], common_name: "svc-token-01", sub: "svc-sub", exp: now + 3600 });
+  #|   const kvMap = new Map();
+  #|   const mockKv = {
+  #|     async get(key, type) {
+  #|       const rec = kvMap.get(key);
+  #|       if (!rec) return null;
+  #|       if (type === "arrayBuffer") return rec.bytes.buffer.slice(rec.bytes.byteOffset, rec.bytes.byteOffset + rec.bytes.byteLength);
+  #|       return new TextDecoder().decode(rec.bytes);
+  #|     },
+  #|     async getWithMetadata(key, type) {
+  #|       const rec = kvMap.get(key);
+  #|       if (!rec) return { value: null, metadata: null };
+  #|       const v = type === "text" ? new TextDecoder().decode(rec.bytes) : rec.bytes;
+  #|       return { value: v, metadata: rec.metadata ?? null };
+  #|     },
+  #|     async put(key, val, opts) {
+  #|       const bytes = typeof val === "string" ? new TextEncoder().encode(val) : new Uint8Array(val);
+  #|       kvMap.set(key, { bytes, metadata: (opts && opts.metadata) ?? null });
+  #|     },
+  #|     async delete(key) { kvMap.delete(key); },
+  #|     async list() { return { keys: Array.from(kvMap.keys()).map((name) => ({ name })), list_complete: true }; },
+  #|   };
+  #|   let call = 0;
+  #|   globalThis.__mockWorkerdAccess = {
+  #|     env: {
+  #|       CACHE: mockKv,
+  #|       JWKS_SVC: {
+  #|         async fetch() {
+  #|           call += 1;
+  #|           if (call === 1) {
+  #|             return new Response("{not-valid-jwks", { status: 200 });
+  #|           }
+  #|           return new Response(JSON.stringify({ keys: [pub] }), { status: 200, headers: { "content-type": "application/json" } });
+  #|         },
+  #|       },
+  #|     },
+  #|     ctx: { waitUntil() {}, passThroughOnException() {} },
+  #|   };
+  #|   return userJwt + "|" + svcJwt;
+  #| }
+
+///|
+extern "js" fn ffi_test_invoke_access_worker(
+  global_name : String,
+) -> @js_async.Promise[String] =
+  #| async (globalName) => {
+  #|   const req = new Request("https://edge.example.test/access-init", { method: "GET" });
+  #|   const resp = await globalThis[globalName](req, globalThis.__mockWorkerdAccess.env, globalThis.__mockWorkerdAccess.ctx);
+  #|   return String(resp.status);
+  #| }
+
+///|
+extern "js" fn ffi_test_closed_ws() -> @PlatformCloudflare.CfHibernatedWebSocket =
+  #| () => {
+  #|   const b = (globalThis.__mbtCfBridge = globalThis.__mbtCfBridge || new Map());
+  #|   const id = 999999;
+  #|   b.set(id, {
+  #|     send() { throw new Error("ws closed"); },
+  #|     close() { throw new Error("ws already closed"); },
+  #|   });
+  #|   return id;
   #| }
 
 ///|
@@ -184,6 +337,7 @@ async fn run_js_workerd_checks(
     background_done.val = true
   })
   assert_eq(env.get_var("ENV_NAME"), Some("prod-edge"))
+  assert_eq(env.get_var("ENV_PORT"), Some("8787"))
   let cp = env.config_provider()
   assert_eq(@Config.Config::string("ENV_NAME").load(cp), Ok("prod-edge"))
 
@@ -195,13 +349,38 @@ async fn run_js_workerd_checks(
   }
 
   let r2 = env.r2("ARTIFACTS")
-  ignore(r2.put("demo.bin", b"abcdef"))
+  let put_res = r2.put(
+    "demo.bin",
+    b"abcdef",
+    options=@PlatformCloudflare.R2PutOptions::make(
+      content_type="application/octet-stream",
+      cache_control="max-age=60",
+    ),
+  )
+  match put_res {
+    Success(m) => {
+      assert_eq(m.etag, "etag-demo.bin")
+      assert_eq(m.cache_control, Some("max-age=60"))
+    }
+    _ => fail("r2 put failed")
+  }
+  match
+    r2.get(
+      "demo.bin",
+      options=@PlatformCloudflare.R2GetOptions::make(
+        only_if=@PlatformCloudflare.R2Conditional::make(etag_matches="stale"),
+      ),
+    ) {
+    Success(@PlatformCloudflare.R2GetResult::PreconditionFailed(meta)) =>
+      assert_eq(meta.key, "demo.bin")
+    other => fail("expected PreconditionFailed, got: " + Show::to_string(other))
+  }
   match r2.get_stream("demo.bin") {
-    Success(Some((m, stream))) => {
+    Success(@PlatformCloudflare.R2StreamResult::Stream(m, stream)) => {
       assert_eq(m.key, "demo.bin")
-      match stream.run_collect() {
-        Success(chunks) => assert_eq(chunks.length(), 2)
-        _ => fail("r2 stream collect failed")
+      match stream.take(1).run_collect() {
+        Success(chunks) => assert_eq(chunks.length(), 1)
+        _ => fail("r2 stream take(1) failed")
       }
     }
     _ => fail("r2 get_stream failed")
@@ -225,21 +404,49 @@ async fn run_js_workerd_checks(
   assert_eq(mp_meta.size, 11L)
 
   let kv = env.kv("CACHE")
+  match
+    kv.put_text(
+      "short-ttl",
+      "x",
+      options=@PlatformCloudflare.KvPutOptions::make(expiration_ttl=10),
+    ) {
+    Failure(@PlatformCloudflare.KvError(_)) => ()
+    other =>
+      fail("expected KvError for TTL < 60, got: " + Show::to_string(other))
+  }
   let store = kv.as_key_value_store()
   ignore(store.set_bytes("key1", b"val1"))
   match store.get_bytes("key1") {
     Success(Some(v)) => assert_eq(v, b"val1")
     _ => fail("kv store get failed")
   }
+  let pre_remove_metrics = ffi_test_metrics_json()
+  if !pre_remove_metrics.contains("\"kvGetCount\":1") {
+    fail("unexpected pre_remove_metrics: " + pre_remove_metrics)
+  }
+  match store.remove("key1") {
+    Success(true) => ()
+    _ => fail("kv store remove failed")
+  }
+  let post_remove_metrics = ffi_test_metrics_json()
+  if !post_remove_metrics.contains("\"kvGetCount\":1") {
+    fail("unexpected post_remove_metrics: " + post_remove_metrics)
+  }
 
   let backend = env.service("BACKEND")
-  match backend.http_client().get("https://backend.internal/health") {
-    Success(resp) => assert_eq(resp.status, 200)
-    _ => fail("service binding http_client failed")
+  match backend.http_client().get("/health?x=1") {
+    Success(resp) => {
+      assert_eq(resp.status, 200)
+      let sc = resp.headers.get("set-cookie").unwrap_or("")
+      assert_true(sc.contains("a=1"))
+      assert_true(sc.contains("b=2"))
+    }
+    _ => fail("service binding relative http_client failed")
   }
 
   let q = env.queue("JOBS")
   ignore(q.send(@json.Json::object(Map([("id", @json.Json::number(1.0))]))))
+  ignore(q.send_bytes(b"bin-job"))
 
   let cache = @PlatformCloudflare.CfCache::default()
   ignore(
@@ -270,22 +477,136 @@ async fn run_js_workerd_checks(
 async test "PlatformCloudflare workerd fetch streaming, D1, R2 get_stream/multipart, KV Persistence, ServiceBinding, Cache, and Queue" {
   test_install_mock_workerd_globals()
   let background_done : Ref[Bool] = { val: false, }
-  @PlatformCloudflare.CfWorker::serve_fetch(global_name="__test_cf_fetch", async fn(
-    req,
-    env,
-    ctx,
-    meta,
+  @PlatformCloudflare.CfWorker::serve_fetch(
+    global_name="__test_cf_fetch",
+    max_body_bytes=32L,
+    async fn(req, env, ctx, meta) noraise {
+      if req.url.contains("/nocontent") {
+        let empty_stream : @Stream.Stream[Bytes, @Http.HttpBodyError] = @Stream.Stream::from_array([],
+        )
+        return @Http.HttpServerResponse::stream(empty_stream, status=204)
+      }
+      run_js_workerd_checks(req, env, ctx, meta, background_done) catch {
+        err => @Http.HttpServerResponse::text(err.to_string(), status=500)
+      }
+    },
+  )
+  let scheduled_cron : Ref[String] = { val: "", }
+  @PlatformCloudflare.CfWorker::serve_scheduled(global_name="__test_cf_sched", async fn(
+    ev,
+    _env,
+    _ctx,
   ) noraise {
-    run_js_workerd_checks(req, env, ctx, meta, background_done) catch {
-      err => @Http.HttpServerResponse::text(err.to_string(), status=500)
-    }
+    @async.sleep(0)
+    scheduled_cron.val = ev.cron
+    ev.no_retry()
   })
   let out = ffi_test_invoke_worker_fetch("__test_cf_fetch").wait() catch {
     err => fail(err.to_string())
   }
   assert_eq(out, "200|SJC|chunk1:chunk2")
-  assert_eq(ffi_test_kv_put_get_store_count(), 1)
+  assert_eq(ffi_test_kv_put_get_store_count(), 2)
   let wu = ffi_test_flush_wait_until().wait() catch { _ => 0 }
   assert_eq(wu, 1)
   assert_true(background_done.val)
+  let edge = ffi_test_worker_edge_cases("__test_cf_fetch", "__test_cf_sched").wait() catch {
+    err => fail(err.to_string())
+  }
+  assert_eq(edge, "413|405|204|true")
+  assert_eq(scheduled_cron.val, "*/5 * * * *")
+  let metrics_after = ffi_test_metrics_json()
+  assert_true(metrics_after.contains("\"r2ReaderCancelled\":true"))
+  assert_true(metrics_after.contains("\"r2ReaderReleased\":true"))
+  assert_true(metrics_after.contains("\"scheduledNoRetryCalled\":true"))
+}
+
+///|
+async test "PlatformCloudflare CfAccess JWKS refresh, poison defense, cookie/service-token auth, and closed WS outcome" {
+  let tokens_joined = ffi_test_access_rotation_setup().wait() catch {
+    err => fail(err.to_string())
+  }
+  let parts : Array[String] = []
+  for s in tokens_joined.split("|") {
+    parts.push(s.to_owned())
+  }
+  let user_jwt = parts[0]
+  let svc_jwt = parts[1]
+  // Install stale JWKS in KV with wrong kid so KeyNotFound refresh triggers
+  let env_holder : Ref[@PlatformCloudflare.CfEnv?] = { val: None, }
+  @PlatformCloudflare.CfWorker::serve_fetch(
+    global_name="__test_cf_access_env",
+    async fn(_req, env, _ctx, _meta) noraise {
+      @async.sleep(0)
+      env_holder.val = Some(env)
+      @Http.HttpServerResponse::text("ok")
+    },
+  )
+  ignore(ffi_test_invoke_access_worker("__test_cf_access_env").wait())
+  let env = env_holder.val.unwrap()
+  let kv = env.kv("CACHE")
+  let jwks_client = env.service("JWKS_SVC").http_client()
+  let stale_jwks =
+    #|{"keys":[{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0","kid":"old-kid"}]}
+  ignore(kv.put_text("jwks-rot", stale_jwks))
+  let cfg = @PlatformCloudflare.CfAccessConfig::make(
+    expected_issuer="https://team.cloudflareaccess.com",
+    expected_audience="app-aud",
+    jwks_url="https://jwks.local/certs",
+    cache_kv=kv,
+    cache_key="jwks-rot",
+  )
+  let cookie_headers = @Http.Headers::from_input([
+    ("cookie", "CF_Authorization=" + user_jwt),
+  ])
+  // 1st attempt fetches invalid JSON -> must fail WITHOUT overwriting stale_jwks
+  match
+    @PlatformCloudflare.CfAccess::verify_request(
+      cookie_headers,
+      cfg,
+      http_client=jwks_client,
+    ) {
+    Failure(@PlatformCloudflare.JwtError(_)) => ()
+    other =>
+      fail("expected poison JWKS rejection, got: " + Show::to_string(other))
+  }
+  assert_eq(
+    match kv.get_text("jwks-rot") {
+      Success(v) => v
+      _ => None
+    },
+    Some(stale_jwks),
+  )
+  // 2nd attempt fetches valid rotated JWKS and succeeds via CF_Authorization cookie
+  match
+    @PlatformCloudflare.CfAccess::verify_request(
+      cookie_headers,
+      cfg,
+      http_client=jwks_client,
+    ) {
+    Success(principal) => assert_eq(principal.email, "alice@example.test")
+    other =>
+      fail("expected rotated JWKS auth success, got: " + Show::to_string(other))
+  }
+  // Service token claim falls back to common_name when email is absent
+  let svc_headers = @Http.Headers::from_input([
+    ("cf-access-jwt-assertion", svc_jwt),
+  ])
+  match
+    @PlatformCloudflare.CfAccess::verify_request(
+      svc_headers,
+      cfg,
+      http_client=jwks_client,
+    ) {
+    Success(principal) => assert_eq(principal.email, "svc-token-01")
+    other =>
+      fail("expected service token common_name, got: " + Show::to_string(other))
+  }
+  let closed_ws = ffi_test_closed_ws()
+  assert_true(
+    closed_ws.send_text("hi")
+    is Failure(@PlatformCloudflare.DurableObjectError(_)),
+  )
+  assert_true(
+    closed_ws.close() is Failure(@PlatformCloudflare.DurableObjectError(_)),
+  )
 }

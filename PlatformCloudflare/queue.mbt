@@ -32,6 +32,7 @@ pub struct CfQueueMessage {
   id : String
   timestamp_ms : Int64
   body_json : @json.Json
+  body_bytes : Bytes?
   attempts : Int32
   priv ack_fn : () -> Unit
   priv retry_fn : (Int32?) -> Unit
@@ -86,6 +87,16 @@ pub async fn CfQueue::send(
   delay_seconds? : Int32,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
   raw_queue_send(self.raw, body, content_type, delay_seconds)
+}
+
+///|
+/// Enqueues raw binary `Bytes` (`contentType = "bytes"`) into this Cloudflare Queue.
+pub async fn CfQueue::send_bytes(
+  self : CfQueue,
+  data : Bytes,
+  delay_seconds? : Int32,
+) -> @Concurrent.Outcome[Unit, CfError] noraise {
+  raw_queue_send_bytes(self.raw, data, delay_seconds)
 }
 
 ///|

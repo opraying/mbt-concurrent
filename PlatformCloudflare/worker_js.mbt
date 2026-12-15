@@ -1,6 +1,9 @@
 ///|
-extern "js" fn ffi_extract_fetch_req(req : JsVal) -> @js_async.Promise[JsVal] =
-  #| async (req) => {
+extern "js" fn ffi_extract_fetch_req(
+  req : JsVal,
+  max_bytes : Double,
+) -> @js_async.Promise[JsVal] =
+  #| async (req, maxBytes) => {
   #|   const method = String((req && req.method) || "GET").toUpperCase();
   #|   const url = String((req && req.url) || "/");
   #|   const hKeys = [];
@@ -12,11 +15,49 @@ extern "js" fn ffi_extract_fetch_req(req : JsVal) -> @js_async.Promise[JsVal] =
   #|     });
   #|   }
   #|   let body = new Uint8Array(0);
-  #|   if (method !== "GET" && method !== "HEAD" && req && typeof req.arrayBuffer === "function") {
+  #|   const wantsBody = method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE";
+  #|   if (wantsBody && req && req.headers && typeof req.headers.get === "function") {
+  #|     const clRaw = req.headers.get("content-length");
+  #|     if (clRaw != null) {
+  #|       const clNum = Number(clRaw);
+  #|       if (Number.isFinite(clNum) && clNum > maxBytes) {
+  #|         return { ok: false, tooLarge: true };
+  #|       }
+  #|     }
+  #|   }
+  #|   if (wantsBody && req && req.body && typeof req.body.getReader === "function") {
+  #|     const reader = req.body.getReader();
+  #|     const chunks = [];
+  #|     let total = 0;
+  #|     try {
+  #|       while (true) {
+  #|         const { done, value } = await reader.read();
+  #|         if (done) break;
+  #|         const u8 = value instanceof Uint8Array ? value : new Uint8Array(value || 0);
+  #|         total += u8.byteLength;
+  #|         if (total > maxBytes) {
+  #|           try { await reader.cancel(); } catch (_) {}
+  #|           return { ok: false, tooLarge: true };
+  #|         }
+  #|         chunks.push(u8);
+  #|       }
+  #|       body = new Uint8Array(total);
+  #|       let off = 0;
+  #|       for (const c of chunks) {
+  #|         body.set(c, off);
+  #|         off += c.byteLength;
+  #|       }
+  #|     } finally {
+  #|       try { reader.releaseLock(); } catch (_) {}
+  #|     }
+  #|   } else if (wantsBody && req && typeof req.arrayBuffer === "function") {
   #|     const ab = await req.arrayBuffer();
+  #|     if (ab.byteLength > maxBytes) {
+  #|       return { ok: false, tooLarge: true };
+  #|     }
   #|     body = new Uint8Array(ab);
   #|   }
-  #|   return { method, url, hKeys, hVals, body, cf: (req && req.cf) || null };
+  #|   return { ok: true, method, url, hKeys, hVals, body, cf: (req && req.cf) || null };
   #| }
 
 ///|
@@ -29,8 +70,21 @@ extern "js" fn ffi_build_bytes_response(
 ) -> JsVal =
   #| (status, hKeys, hVals, hasBody, body) => {
   #|   const headers = new Headers();
+  #|   let ws = undefined;
   #|   for (let i = 0; i < hKeys.length; i++) {
-  #|     headers.append(hKeys[i], hVals[i]);
+  #|     const k = hKeys[i];
+  #|     if (status === 101 && String(k).toLowerCase() === "x-mbt-cf-ws-bridge-id") {
+  #|       const id = Number(hVals[i]) | 0;
+  #|       if (globalThis.__mbtCfBridge instanceof Map && globalThis.__mbtCfBridge.has(id)) {
+  #|         ws = globalThis.__mbtCfBridge.get(id);
+  #|         globalThis.__mbtCfBridge.delete(id);
+  #|       }
+  #|       continue;
+  #|     }
+  #|     headers.append(k, hVals[i]);
+  #|   }
+  #|   if (status === 101 && ws !== undefined) {
+  #|     return new Response(null, { status: 101, headers, webSocket: ws });
   #|   }
   #|   return new Response(hasBody ? body : null, { status, headers });
   #| }
@@ -40,20 +94,68 @@ extern "js" fn ffi_build_stream_response(
   status : Int32,
   h_keys : FixedArray[String],
   h_vals : FixedArray[String],
-  start_pump : ((Bytes) -> Unit, () -> Unit, (String) -> Unit) -> Unit,
+  start_pump : (
+    () -> @js_async.Promise[Bool],
+    (Bytes) -> Bool,
+    () -> Unit,
+    (String) -> Unit,
+  ) -> Unit,
 ) -> JsVal =
   #| (status, hKeys, hVals, startPump) => {
   #|   const headers = new Headers();
   #|   for (let i = 0; i < hKeys.length; i++) {
   #|     headers.append(hKeys[i], hVals[i]);
   #|   }
+  #|   const state = { cancelled: false, closed: false, controller: null, pullResolve: null };
+  #|   const waitPull = () => new Promise((resolve) => {
+  #|     if (state.cancelled || state.closed) { resolve(false); return; }
+  #|     if (state.controller && (state.controller.desiredSize ?? 0) > 0) { resolve(true); return; }
+  #|     state.pullResolve = resolve;
+  #|   });
+  #|   const enqueue = (chunk) => {
+  #|     if (state.cancelled || state.closed || !state.controller) return false;
+  #|     try {
+  #|       state.controller.enqueue(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk));
+  #|       return true;
+  #|     } catch (_) {
+  #|       state.closed = true;
+  #|       return false;
+  #|     }
+  #|   };
+  #|   const close = () => {
+  #|     if (!state.cancelled && !state.closed && state.controller) {
+  #|       try { state.controller.close(); } catch (_) {}
+  #|     }
+  #|     state.closed = true;
+  #|     if (state.pullResolve) { const r = state.pullResolve; state.pullResolve = null; r(false); }
+  #|   };
+  #|   const fail = (errMsg) => {
+  #|     if (!state.cancelled && !state.closed && state.controller) {
+  #|       try { state.controller.error(new Error(String(errMsg || "stream error"))); } catch (_) {}
+  #|     }
+  #|     state.closed = true;
+  #|     if (state.pullResolve) { const r = state.pullResolve; state.pullResolve = null; r(false); }
+  #|   };
   #|   const stream = new ReadableStream({
   #|     start(controller) {
-  #|       startPump(
-  #|         (chunk) => controller.enqueue(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)),
-  #|         () => controller.close(),
-  #|         (errMsg) => controller.error(new Error(String(errMsg || "stream error"))),
-  #|       );
+  #|       state.controller = controller;
+  #|       startPump(waitPull, enqueue, close, fail);
+  #|     },
+  #|     pull() {
+  #|       if (state.pullResolve) {
+  #|         const r = state.pullResolve;
+  #|         state.pullResolve = null;
+  #|         r(!state.cancelled && !state.closed);
+  #|       }
+  #|     },
+  #|     cancel() {
+  #|       state.cancelled = true;
+  #|       state.closed = true;
+  #|       if (state.pullResolve) {
+  #|         const r = state.pullResolve;
+  #|         state.pullResolve = null;
+  #|         r(false);
+  #|       }
   #|     },
   #|   });
   #|   return new Response(stream, { status, headers });
@@ -73,14 +175,12 @@ extern "js" fn ffi_install_fetch(
 ) -> Unit =
   #| (globalName, handler) => {
   #|   globalThis[globalName] = (rawReq, rawEnv, rawCtx) => {
-  #|     try {
-  #|       return handler(rawReq, rawEnv, rawCtx);
-  #|     } catch (err) {
-  #|       return Promise.resolve(new Response(JSON.stringify({ ok: false, error: String((err && err.message) || err) }), {
+  #|     return Promise.resolve()
+  #|       .then(() => handler(rawReq, rawEnv, rawCtx))
+  #|       .catch((err) => new Response(JSON.stringify({ ok: false, error: String((err && err.message) || err) }), {
   #|         status: 500,
   #|         headers: { "content-type": "application/json; charset=utf-8" },
   #|       }));
-  #|     }
   #|   };
   #| }
 
@@ -149,19 +249,38 @@ fn http_body_error_msg(err : @Http.HttpBodyError) -> String {
 }
 
 ///|
+extern "js" fn ffi_scheduled_no_retry(raw_event : JsVal) -> Unit =
+  #| (ev) => {
+  #|   try {
+  #|     if (ev && typeof ev.noRetry === "function") ev.noRetry();
+  #|   } catch (_) {}
+  #| }
+
+///|
+fn is_null_body_status(status : Int32) -> Bool {
+  status == 101 || status == 204 || status == 205 || status == 304
+}
+
+///|
 #warnings("-unused_async")
 fn response_to_web_js(resp : @Http.HttpServerResponse) -> JsVal {
   let (h_keys, h_vals) = split_wire_headers(resp.wire_headers())
+  if is_null_body_status(resp.status) {
+    return ffi_build_bytes_response(resp.status, h_keys, h_vals, false, b"")
+  }
   match resp.body {
     Empty => ffi_build_bytes_response(resp.status, h_keys, h_vals, false, b"")
-    BytesBody(bytes, ..) => {
-      let has_body = bytes.length() > 0 &&
-        resp.status != 204 &&
-        resp.status != 304
-      ffi_build_bytes_response(resp.status, h_keys, h_vals, has_body, bytes)
-    }
+    BytesBody(bytes, ..) =>
+      ffi_build_bytes_response(
+        resp.status,
+        h_keys,
+        h_vals,
+        bytes.length() > 0,
+        bytes,
+      )
     StreamBody(stream, ..) =>
       ffi_build_stream_response(resp.status, h_keys, h_vals, fn(
+        wait_pull,
         on_chunk,
         on_close,
         on_error,
@@ -170,8 +289,11 @@ fn response_to_web_js(resp : @Http.HttpServerResponse) -> JsVal {
           @js_async.Promise::from_async(async fn() {
             match
               stream.run_for_each_while(async fn(chunk) noraise {
-                on_chunk(chunk)
-                Success(true)
+                let can_push = wait_pull().wait() catch { _ => false }
+                if !can_push {
+                  return Success(false)
+                }
+                Success(on_chunk(chunk))
               }) {
               Success(_) => on_close()
               Failure(err) | FailureWithCleanup(err, _) =>
@@ -187,8 +309,36 @@ fn response_to_web_js(resp : @Http.HttpServerResponse) -> JsVal {
 }
 
 ///|
+extern "js" fn ffi_install_workerd_microtask_bridge() -> Unit =
+  #| () => {
+  #|   const isWorkerd =
+  #|     typeof WebSocketPair !== "undefined" ||
+  #|     (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers");
+  #|   if (!isWorkerd || globalThis.__mbtCfTimerShimInstalled) return;
+  #|   globalThis.__mbtCfTimerShimInstalled = true;
+  #|   const origSetTimeout = globalThis.setTimeout.bind(globalThis);
+  #|   const origClearTimeout = globalThis.clearTimeout.bind(globalThis);
+  #|   globalThis.setTimeout = (fn, ms, ...args) => {
+  #|     if ((ms ?? 0) <= 0 && typeof fn === "function") {
+  #|       const tok = { __mbtMicro: true, cancelled: false };
+  #|       queueMicrotask(() => { if (!tok.cancelled) fn(...args); });
+  #|       return tok;
+  #|     }
+  #|     return origSetTimeout(fn, ms, ...args);
+  #|   };
+  #|   globalThis.clearTimeout = (tok) => {
+  #|     if (tok && tok.__mbtMicro) {
+  #|       tok.cancelled = true;
+  #|       return;
+  #|     }
+  #|     return origClearTimeout(tok);
+  #|   };
+  #| }
+
+///|
 fn raw_serve_fetch(
   global_name : String,
+  max_body_bytes : Int64,
   handler : async (
     @Http.HttpServerRequest,
     CfEnv,
@@ -196,15 +346,25 @@ fn raw_serve_fetch(
     CfRequestMeta,
   ) -> @Http.HttpServerResponse noraise,
 ) -> Unit {
+  ffi_install_workerd_microtask_bridge()
+  let limit_f64 = max_body_bytes.to_double()
   ffi_install_fetch(global_name, fn(raw_req, raw_env, raw_ctx) {
     @js_async.Promise::from_async(async fn() {
-      let parsed = ffi_extract_fetch_req(raw_req).wait() catch {
+      let parsed = ffi_extract_fetch_req(raw_req, limit_f64).wait() catch {
         err => return ffi_build_error_response(500, err.to_string())
       }
+      if !ffi_js_bool(ffi_js_prop(parsed, "ok")) {
+        if ffi_js_bool(ffi_js_prop(parsed, "tooLarge")) {
+          return ffi_build_error_response(413, "Payload Too Large")
+        }
+        return ffi_build_error_response(400, "Bad Request")
+      }
       let m_str = ffi_js_str(ffi_js_prop(parsed, "method"), "GET")
-      let http_method = @Http.HttpMethod::parse(m_str).unwrap_or(
-        @Http.HttpMethod::Get,
-      )
+      let http_method = match @Http.HttpMethod::parse(m_str) {
+        Some(m) => m
+        None =>
+          return ffi_build_error_response(405, "Method Not Allowed: " + m_str)
+      }
       let url = ffi_js_str(ffi_js_prop(parsed, "url"), "/")
       let h_keys = ffi_js_str_array(ffi_js_prop(parsed, "hKeys"))
       let h_vals = ffi_js_str_array(ffi_js_prop(parsed, "hVals"))
@@ -236,6 +396,7 @@ fn raw_serve_scheduled(
   global_name : String,
   handler : async (CfScheduledEvent, CfEnv, CfExecutionContext) -> Unit noraise,
 ) -> Unit {
+  ffi_install_workerd_microtask_bridge()
   ffi_install_void_handler(global_name, fn(raw_event, raw_env, raw_ctx) {
     @js_async.Promise::from_async(async fn() {
       let event : CfScheduledEvent = {
@@ -244,7 +405,7 @@ fn raw_serve_scheduled(
           ffi_js_prop(raw_event, "scheduledTime"),
           0.0,
         ).to_int64(),
-        no_retry: ffi_js_bool(ffi_js_prop(raw_event, "noRetry")),
+        no_retry_fn: () => ffi_scheduled_no_retry(raw_event),
       }
       let env : CfEnv = { raw: ffi_raw_env_from_js(raw_env), }
       let ctx : CfExecutionContext = { raw: ffi_raw_ctx_from_js(raw_ctx), }
@@ -258,6 +419,7 @@ fn raw_serve_queue(
   global_name : String,
   handler : async (CfMessageBatch, CfEnv, CfExecutionContext) -> Unit noraise,
 ) -> Unit {
+  ffi_install_workerd_microtask_bridge()
   ffi_install_void_handler(global_name, fn(raw_batch, raw_env, raw_ctx) {
     @js_async.Promise::from_async(async fn() {
       let batch = decode_message_batch(raw_batch)
