@@ -48,8 +48,8 @@ pkg_files = sorted(
 )
 
 pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema", "Protobuf", "Crypto"}
-# SqlSqlite is the only package allowed to use host-engine FFI (extern "c" / "js" / wasm imports).
-ffi_allowed_pkgs = {"SqlSqlite"}
+# SqlSqlite, SqlD1, and PlatformCloudflare are the only packages allowed to use host-engine FFI (extern "c" / "js" / wasm imports).
+ffi_allowed_pkgs = {"SqlSqlite", "SqlD1", "PlatformCloudflare"}
 mbt_count = 0
 for pkg_file in pkg_files:
     pkg_dir = os.path.dirname(pkg_file)

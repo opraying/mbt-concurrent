@@ -1,0 +1,33 @@
+// Cloudflare D1 & Durable Object SQLite drivers for `@Sql.SqlClient` (native+wasm+js; JS FFI isolated in `*_js.mbt`).
+
+import {
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Sql",
+}
+
+#cfg(target="js")
+import {
+  "moonbitlang/core/async/js_async",
+  "moonbitlang/core/json",
+}
+
+import {
+  "moonbitlang/core/async",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+    "moonbitlang/core/async/js_async",
+  ],
+  targets: {
+    "d1_js.mbt": [ "js" ],
+    "d1_stub.mbt": [ "native", "wasm" ],
+    "do_sqlite_js.mbt": [ "js" ],
+    "do_sqlite_stub.mbt": [ "native", "wasm" ],
+    "d1_js_test.mbt": [ "js" ],
+  },
+)

@@ -1,0 +1,364 @@
+///|
+#external
+priv type JsVal
+
+///|
+#external
+priv type RawD1
+
+///|
+extern "js" fn ffi_take_bridge(id : Int32) -> RawD1 =
+  #| (id) => {
+  #|   const b = globalThis.__mbtCfBridge;
+  #|   if (!(b instanceof Map)) return null;
+  #|   const v = b.get(id) ?? null;
+  #|   b.delete(id);
+  #|   return v;
+  #| }
+
+///|
+extern "js" fn ffi_from_global_d1(name : String) -> JsVal =
+  #| (name) => {
+  #|   const env = globalThis.__mbtCfEnv;
+  #|   const candidate = (env && typeof env === "object" ? env[name] : undefined) ?? globalThis[name];
+  #|   return (candidate && typeof candidate.prepare === "function") ? candidate : null;
+  #| }
+
+///|
+extern "js" fn ffi_jsval_to_raw_d1(v : JsVal) -> RawD1 =
+  #| (v) => v
+
+///|
+extern "js" fn ffi_is_truthy(v : RawD1) -> Bool =
+  #| (v) => Boolean(v && typeof v.prepare === "function")
+
+///|
+extern "js" fn ffi_js_null() -> JsVal =
+  #| () => null
+
+///|
+extern "js" fn ffi_js_number(v : Double) -> JsVal =
+  #| (v) => Number.isFinite(v) ? v : null
+
+///|
+extern "js" fn ffi_js_int(v : Int32) -> JsVal =
+  #| (v) => v
+
+///|
+extern "js" fn ffi_js_string(v : String) -> JsVal =
+  #| (v) => v
+
+///|
+extern "js" fn ffi_js_bytes(v : Bytes) -> JsVal =
+  #| (v) => v instanceof Uint8Array ? v : new Uint8Array(v)
+
+///|
+extern "js" fn ffi_js_prop(obj : JsVal, key : String) -> JsVal =
+  #| (obj, key) => (obj != null && obj[key] !== undefined) ? obj[key] : null
+
+///|
+extern "js" fn ffi_js_bool(val : JsVal) -> Bool =
+  #| (val) => Boolean(val)
+
+///|
+extern "js" fn ffi_js_str(val : JsVal, fallback : String) -> String =
+  #| (val, fb) => (val === null || val === undefined) ? fb : String(val)
+
+///|
+extern "js" fn ffi_js_opt_str(val : JsVal) -> String? =
+  #| (val) => (val === null || val === undefined) ? undefined : String(val)
+
+///|
+extern "js" fn ffi_js_array_len(arr : JsVal) -> Int32 =
+  #| (arr) => Array.isArray(arr) ? arr.length : 0
+
+///|
+extern "js" fn ffi_js_array_get(arr : JsVal, idx : Int32) -> JsVal =
+  #| (arr, idx) => (Array.isArray(arr) && idx >= 0 && idx < arr.length) ? arr[idx] : null
+
+///|
+extern "js" fn ffi_js_object_keys(obj : JsVal) -> FixedArray[String] =
+  #| (obj) => (obj && typeof obj === "object") ? Object.keys(obj) : []
+
+///|
+extern "js" fn ffi_js_changes(meta : JsVal) -> Double =
+  #| (meta) => {
+  #|   if (!meta || typeof meta !== "object") return 0;
+  #|   if (typeof meta.changes === "number") return meta.changes;
+  #|   if (typeof meta.rows_written === "number") return meta.rows_written;
+  #|   return 0;
+  #| }
+
+///|
+extern "js" fn ffi_classify_js_value(val : JsVal) -> Int32 =
+  #| (val) => {
+  #|   if (val === null || val === undefined) return 0;
+  #|   if (typeof val === "boolean") return 1;
+  #|   if (typeof val === "number") return Number.isInteger(val) && Number.isSafeInteger(val) ? 2 : 3;
+  #|   if (typeof val === "bigint") return 4;
+  #|   if (typeof val === "string") return 5;
+  #|   if (val instanceof ArrayBuffer || ArrayBuffer.isView(val)) return 6;
+  #|   return 7;
+  #| }
+
+///|
+extern "js" fn ffi_val_to_double(val : JsVal) -> Double =
+  #| (val) => Number(val)
+
+///|
+extern "js" fn ffi_val_to_bytes(val : JsVal) -> Bytes =
+  #| (val) => {
+  #|   if (val instanceof Uint8Array) return new Uint8Array(val);
+  #|   if (val instanceof ArrayBuffer) return new Uint8Array(val);
+  #|   if (ArrayBuffer.isView(val)) return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+  #|   return new Uint8Array();
+  #| }
+
+///|
+extern "js" fn ffi_json_stringify(val : JsVal) -> String =
+  #| (val) => { try { return JSON.stringify(val); } catch { return String(val); } }
+
+///|
+extern "js" fn ffi_d1_execute_promise(
+  db : RawD1,
+  sql : String,
+  params : FixedArray[JsVal],
+) -> @js_async.Promise[JsVal] =
+  #| async (db, sql, params) => {
+  #|   try {
+  #|     if (!db || typeof db.prepare !== "function") {
+  #|       return { ok: false, error: "Invalid Cloudflare D1 binding" };
+  #|     }
+  #|     let stmt = db.prepare(sql);
+  #|     if (params && params.length > 0) {
+  #|       stmt = stmt.bind(...params);
+  #|     }
+  #|     const res = await stmt.all();
+  #|     return {
+  #|       ok: true,
+  #|       results: Array.isArray(res && res.results) ? res.results : [],
+  #|       meta: (res && res.meta) || {},
+  #|     };
+  #|   } catch (err) {
+  #|     const cause = err && err.cause ? err.cause : err;
+  #|     return {
+  #|       ok: false,
+  #|       error: String((cause && cause.message) || err || "D1 execute failed"),
+  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|     };
+  #|   }
+  #| }
+
+///|
+extern "js" fn ffi_d1_batch_promise(
+  db : RawD1,
+  sqls : FixedArray[String],
+  param_lists : FixedArray[FixedArray[JsVal]],
+) -> @js_async.Promise[JsVal] =
+  #| async (db, sqls, paramLists) => {
+  #|   try {
+  #|     if (!db || typeof db.prepare !== "function") {
+  #|       return { ok: false, error: "Invalid Cloudflare D1 binding" };
+  #|     }
+  #|     const stmts = sqls.map((sql, idx) => {
+  #|       let stmt = db.prepare(sql);
+  #|       const p = paramLists[idx];
+  #|       if (p && p.length > 0) {
+  #|         stmt = stmt.bind(...p);
+  #|       }
+  #|       return stmt;
+  #|     });
+  #|     const out = await db.batch(stmts);
+  #|     return { ok: true, items: Array.isArray(out) ? out : [] };
+  #|   } catch (err) {
+  #|     const cause = err && err.cause ? err.cause : err;
+  #|     return {
+  #|       ok: false,
+  #|       error: String((cause && cause.message) || err || "D1 batch failed"),
+  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|     };
+  #|   }
+  #| }
+
+///|
+fn js_int64_to_val(i : Int64) -> JsVal {
+  if i >= -9007199254740991L && i <= 9007199254740991L {
+    ffi_js_number(i.to_double())
+  } else {
+    ffi_js_string(i.to_string())
+  }
+}
+
+///|
+fn js_sql_value_to_js(v : @Sql.SqlValue) -> JsVal {
+  match v {
+    Null => ffi_js_null()
+    Bool(b) => ffi_js_int(if b { 1 } else { 0 })
+    Int(i) => js_int64_to_val(i)
+    Double(d) => ffi_js_number(d)
+    Numeric(s) | Text(s) | Uuid(s) => ffi_js_string(s)
+    Date(d) => ffi_js_int(d)
+    Bytes(b) => ffi_js_bytes(b)
+    Json(j) => ffi_js_string(j.stringify())
+    Time(t) | Timestamp(t) | Timestamptz(t) => js_int64_to_val(t)
+    Array(items) =>
+      ffi_js_string(@json.Json::array(items.map(x => x.to_json())).stringify())
+  }
+}
+
+///|
+fn js_to_sql_value(val : JsVal) -> @Sql.SqlValue {
+  match ffi_classify_js_value(val) {
+    0 => Null
+    1 => Bool(ffi_js_bool(val))
+    2 | 4 => Int(ffi_val_to_double(val).to_int64())
+    3 => Double(ffi_val_to_double(val))
+    5 => Text(ffi_js_str(val, ""))
+    6 => Bytes(ffi_val_to_bytes(val))
+    _ => Text(ffi_json_stringify(val))
+  }
+}
+
+///|
+
+///|
+fn classify_sql_error(
+  msg : String,
+  code : String?,
+  op : String,
+) -> @Sql.SqlError {
+  @Sql.SqlError::make(
+    @Sql.classify_sqlite_error(code?, message=msg, operation=op),
+  )
+}
+
+///|
+fn extract_command_verb(sql : String) -> String {
+  let trimmed = sql.trim().to_owned()
+  match trimmed.find(" ") {
+    Some(idx) => trimmed[:idx].to_owned()
+    None => trimmed
+  }
+}
+
+///|
+fn decode_rows_result(
+  sql : String,
+  results : JsVal,
+  changes : Int64,
+  explicit_cols : FixedArray[String]?,
+) -> @Sql.SqlResult {
+  let n = ffi_js_array_len(results)
+  let cols : Array[@Sql.Column] = []
+  let rows : Array[@Sql.Row] = Array(capacity=n)
+  let mut col_names : Array[String] = match explicit_cols {
+    Some(names) => {
+      let arr = Array::from_iter(names.iter())
+      for idx, name in arr {
+        cols.push({ name, type_id: idx, })
+      }
+      arr
+    }
+    None => []
+  }
+  for i = 0; i < n; i = i + 1 {
+    let row_obj = ffi_js_array_get(results, i)
+    if i == 0 && col_names.length() == 0 {
+      col_names = Array::from_iter(ffi_js_object_keys(row_obj).iter())
+      for idx, name in col_names {
+        cols.push({ name, type_id: idx, })
+      }
+    }
+    let vals : Array[@Sql.SqlValue] = Array(capacity=col_names.length())
+    for name in col_names {
+      vals.push(js_to_sql_value(ffi_js_prop(row_obj, name)))
+    }
+    rows.push(@Sql.Row::make(col_names[:], vals[:]))
+  }
+  {
+    command: extract_command_verb(sql),
+    rows_affected: changes,
+    columns: cols,
+    rows,
+  }
+}
+
+///|
+fn raw_d1_take_bridge(id : Int32) -> RawD1 {
+  ffi_take_bridge(id)
+}
+
+///|
+fn raw_d1_from_global(binding_name : String) -> RawD1? {
+  let v = ffi_from_global_d1(binding_name)
+  let raw = ffi_jsval_to_raw_d1(v)
+  if ffi_is_truthy(raw) {
+    Some(raw)
+  } else {
+    None
+  }
+}
+
+///|
+fn raw_d1_is_valid(db : RawD1) -> Bool {
+  ffi_is_truthy(db)
+}
+
+///|
+async fn raw_d1_execute(
+  db : RawD1,
+  sql : String,
+  params : Array[@Sql.SqlValue],
+) -> @Concurrent.Outcome[@Sql.SqlResult, @Sql.SqlError] noraise {
+  let js_params = FixedArray::from_array(params.map(js_sql_value_to_js))
+  let raw_res = ffi_d1_execute_promise(db, sql, js_params).wait() catch {
+    err => return Failure(classify_sql_error(err.to_string(), None, "execute"))
+  }
+  if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
+    let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "D1 execute failed")
+    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
+    return Failure(classify_sql_error(msg, code, "execute"))
+  }
+  let results = ffi_js_prop(raw_res, "results")
+  let meta = ffi_js_prop(raw_res, "meta")
+  let changes = ffi_js_changes(meta).to_int64()
+  Success(decode_rows_result(sql, results, changes, None))
+}
+
+///|
+async fn raw_d1_execute_batch(
+  db : RawD1,
+  stmts : Array[(String, Array[@Sql.SqlValue])],
+) -> @Concurrent.Outcome[Array[@Sql.SqlResult], @Sql.SqlError] noraise {
+  let sqls_arr : Array[String] = Array(capacity=stmts.length())
+  let param_lists : Array[FixedArray[JsVal]] = Array(capacity=stmts.length())
+  for pair in stmts {
+    sqls_arr.push(pair.0)
+    param_lists.push(FixedArray::from_array(pair.1.map(js_sql_value_to_js)))
+  }
+  let raw_res = ffi_d1_batch_promise(
+    db,
+    FixedArray::from_array(sqls_arr),
+    FixedArray::from_array(param_lists),
+  ).wait() catch {
+    err =>
+      return Failure(classify_sql_error(err.to_string(), None, "execute_batch"))
+  }
+  if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
+    let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "D1 batch failed")
+    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
+    return Failure(classify_sql_error(msg, code, "execute_batch"))
+  }
+  let items = ffi_js_prop(raw_res, "items")
+  let count = ffi_js_array_len(items)
+  let decoded : Array[@Sql.SqlResult] = Array(capacity=count)
+  for i = 0; i < count; i = i + 1 {
+    let item = ffi_js_array_get(items, i)
+    let sql_txt = if i < sqls_arr.length() { sqls_arr[i] } else { "" }
+    let results = ffi_js_prop(item, "results")
+    let meta = ffi_js_prop(item, "meta")
+    let changes = ffi_js_changes(meta).to_int64()
+    decoded.push(decode_rows_result(sql_txt, results, changes, None))
+  }
+  Success(decoded)
+}

@@ -1,0 +1,60 @@
+// Cloudflare Workers platform bindings (`CfEnv`, `CfWorker`, `CfFetcher`, `R2Bucket`, `KvNamespace`,
+// `CfCache`, `CfAccess`, Durable Objects, Queues) and tri-target memory test doubles (`native+wasm+js`).
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "opraying/concurrent/Async",
+  "opraying/concurrent/Concurrent",
+  "opraying/concurrent/Config",
+  "opraying/concurrent/Http",
+  "opraying/concurrent/Jose",
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Persistence",
+  "opraying/concurrent/Schema",
+  "opraying/concurrent/SqlD1",
+  "opraying/concurrent/Stream",
+}
+
+#cfg(target="js")
+import {
+  "moonbitlang/core/async/js_async",
+}
+
+#cfg(target="js")
+import {
+  "opraying/concurrent/Sql",
+} for "test"
+
+import {
+  "moonbitlang/core/async",
+} for "test"
+
+supported_targets = "native+wasm+js"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/async",
+    "moonbitlang/core/async/js_async",
+  ],
+  targets: {
+    "env_js.mbt": [ "js" ],
+    "env_stub.mbt": [ "native", "wasm" ],
+    "worker_js.mbt": [ "js" ],
+    "worker_stub.mbt": [ "native", "wasm" ],
+    "service_binding_js.mbt": [ "js" ],
+    "service_binding_stub.mbt": [ "native", "wasm" ],
+    "r2_js.mbt": [ "js" ],
+    "r2_stub.mbt": [ "native", "wasm" ],
+    "kv_js.mbt": [ "js" ],
+    "kv_stub.mbt": [ "native", "wasm" ],
+    "cache_js.mbt": [ "js" ],
+    "cache_stub.mbt": [ "native", "wasm" ],
+    "durable_object_js.mbt": [ "js" ],
+    "durable_object_stub.mbt": [ "native", "wasm" ],
+    "queue_js.mbt": [ "js" ],
+    "queue_stub.mbt": [ "native", "wasm" ],
+    "cloudflare_js_test.mbt": [ "js" ],
+  },
+)

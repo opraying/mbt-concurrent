@@ -1,6 +1,6 @@
 # concurrent (`mbt-concurrent`)
 
-Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): zero-FFI pure-sync foundation (`Concurrent`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`) plus 26 isolated `moonbitlang/core/async` packages.
+Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): zero-FFI pure-sync foundation (`Concurrent`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`) plus 28 isolated `moonbitlang/core/async` and host-platform packages.
 
 ## Layout
 
@@ -9,8 +9,8 @@ Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurre
 | `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/`, `Protobuf/`, `Crypto/` | Pure synchronous zero-FFI foundation (`native+wasm+js`, zero `core/async`) |
 | `Async/`, `Schedule/`, `Layer/`, `State/`, `Persistence/`, `Resilience/`, `Stream/` | Structured concurrency (`Task`, `Fiber`, `Scheduler`, `Layer`, `Channel`, `Stream`, `Sink`, `CircuitBreaker`, `RateLimiter`) |
 | `Observe/`, `Otlp/`, `Testing/`, `Encoding/` | Observability (`Logger`, `Tracer`, `MetricRegistry`, OTLP/Prometheus), shrinking property tests, wire/text encodings |
-| `Platform/`, `Net/`, `Http/`, `Cli/`, `HttpApi/`, `Rpc/` | Tri-target platform services, TCP/TLS/WebSocket/DNS, HTTP client/server, CLI, typed HttpApi & RPC |
-| `Sql/`, `SqlPg/`, `SqlSqlite/`, `Redis/`, `Ai/` | Effect-style SQL abstraction, PostgreSQL and SQLite drivers (FFI isolated in `SqlSqlite` only), a pure-MoonBit Redis RESP client with Persistence stores, and the Effect AI language-model SDK |
+| `Platform/`, `PlatformCloudflare/`, `Net/`, `Http/`, `Cli/`, `HttpApi/`, `Rpc/` | Tri-target platform services, Cloudflare Workers runtime/bindings (`fetch`, `R2`, `KV`, `ServiceBinding`, `Cache`, `Access`, `DO`, `Queues`, `CfMemory`), TCP/TLS/WebSocket/DNS, HTTP client/server, CLI, typed HttpApi & RPC |
+| `Sql/`, `SqlPg/`, `SqlSqlite/`, `SqlD1/`, `Redis/`, `Ai/` | Effect-style SQL abstraction, PostgreSQL, SQLite, and Cloudflare D1/DO-SQLite drivers (FFI isolated in `SqlSqlite`, `SqlD1`, and `PlatformCloudflare` only), a pure-MoonBit Redis RESP client with Persistence stores, and the Effect AI language-model SDK |
 | `examples/`, `tests/` | `examples/{hello,workbench}`, `tests/production_stress` |
 | `scripts/` | `concurrent-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `check-mbt-idioms.mjs`, `api-matrix.mjs`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh` |
 | `BUILD.md`, `README.md` | Build cookbook and human introduction |
@@ -33,7 +33,7 @@ Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one 
 ## Invariants
 
 - **Strict `core/async` isolation**: `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/`, `Protobuf/`, and `Crypto/` MUST NOT import `moonbitlang/core/async` (`scripts/check-tree.sh` enforces it).
-- **Zero raw FFI / zero `%identity`**: All packages declare `supported_targets = "native+wasm+js"`. The SDK has zero `extern` declarations and zero unsafe type-punning, except the documented `SqlSqlite` host-engine driver, which isolates FFI (`extern "c"`, `extern "js"`, and moonrun `moonbitlang/sqlite` imports) in that package only (`scripts/check-tree.sh` enforces the exception).
+- **Zero raw FFI / zero `%identity`**: All packages declare `supported_targets = "native+wasm+js"`. The SDK has zero `extern` declarations and zero unsafe type-punning, except the documented `SqlSqlite`, `SqlD1`, and `PlatformCloudflare` host-engine drivers, which isolate FFI (`extern "c"`, `extern "js"`, and moonrun `moonbitlang/sqlite` imports) in those packages only (`scripts/check-tree.sh` enforces the exception).
 - **Cancellation hygiene**: Async callbacks catching `Defect` must distinguish `Cancelled` via `@async.handle_cancellation`; teardown under cancellation uses `@async.protect_from_cancel`; waiter registrations clean up in `defer`.
 - **Idiom & tree hygiene**: Zero tracked `.ts`/`.js`/`.mts`/`.cjs` (`check-tree.sh`); every `pub fn` has `///` docs, `snake_case`, `ArrayView[T]` inputs, and 0 regressions in `node scripts/check-mbt-idioms.mjs`.
 - **Single-process checking & loop bans**: `./scripts/concurrent-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `wasm`, `js`). Never loop `for p in ...; moon check`, never `rm -rf _build` first, and never run `ci.sh` per save.

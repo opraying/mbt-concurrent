@@ -1,6 +1,6 @@
 # opraying/concurrent
 
-Structured concurrency, typed outcomes, STM, streams, schema validation, networking, HTTP/RPC, SQL, and observability for MoonBit (`native`, `wasm`, and `js`). Zero FFI across all packages except the `SqlSqlite` host-engine driver, with `moonbitlang/x` as the sole external dependency.
+Structured concurrency, typed outcomes, STM, streams, schema validation, networking, HTTP/RPC, SQL, Cloudflare Workers platform bindings, and observability for MoonBit (`native`, `wasm`, and `js`). Zero FFI across all packages except the `SqlSqlite`, `SqlD1`, and `PlatformCloudflare` host-engine drivers, with `moonbitlang/x` as the sole external dependency.
 
 ## Packages
 
@@ -8,9 +8,9 @@ Structured concurrency, typed outcomes, STM, streams, schema validation, network
 | --- | --- |
 | Pure Sync Core (zero `core/async`, zero FFI) | `Concurrent`, `ConcurrentKernel`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto` |
 | Structured Concurrency & Streams | `Async`, `Schedule`, `Layer`, `State`, `Persistence`, `Resilience`, `Stream` |
-| Platform, Net, HTTP & RPC | `Platform`, `Net`, `Http`, `HttpApi`, `Rpc`, `Cli`, `Encoding`, `GraphQL`, `Jose`, `Mcp` |
+| Platform, Net, HTTP & RPC | `Platform`, `PlatformCloudflare`, `Net`, `Http`, `HttpApi`, `Rpc`, `Cli`, `Encoding`, `GraphQL`, `Jose`, `Mcp` |
 | Observability & Testing | `Observe`, `Otlp`, `DevTools`, `Testing` |
-| Data Stores & AI | `Sql`, `SqlPg`, `SqlSqlite`, `Redis`, `Ai` |
+| Data Stores & AI | `Sql`, `SqlPg`, `SqlSqlite`, `SqlD1`, `Redis`, `Ai` |
 
 ## Usage
 
@@ -40,7 +40,7 @@ async fn main {
 
 - **Sync vs Async split**: `Concurrent`, `ConcurrentKernel`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, and `Crypto` never import `moonbitlang/core/async`, keeping pure domain and validation packages lightweight and target-independent.
 - **Structured supervision**: `Async` combinators (`all2`, `all_concurrent`, `race`, `timeout`) and `Stream` / `Channel` guarantee child fibers complete or are interrupted before returning, surfacing results as typed `@Concurrent.Outcome[A, E]` and `@Concurrent.Cause[E]` values.
-- **SQLite FFI isolation**: All packages except `SqlSqlite` contain zero raw FFI. `SqlSqlite` adapts to each target (`native` C amalgamation, `wasm` `moonbitlang/sqlite` host imports, and `js` `node:sqlite` on Node 22.5+).
+- **Host-engine FFI isolation**: All packages except `SqlSqlite`, `SqlD1`, and `PlatformCloudflare` contain zero raw FFI. `SqlSqlite` adapts to each target (`native` C amalgamation, `wasm` `moonbitlang/sqlite` host imports, and `js` `node:sqlite` on Node 22.5+). `SqlD1` and `PlatformCloudflare` isolate Cloudflare Workers / D1 / R2 / KV / Service Binding / Cache / Durable Object / Queue JS FFI inside `*_js.mbt` while providing tri-target types, `@Config.ConfigProvider`, `@Persistence.KeyValueStore`, `@Sql.SqlClient`, and `CfMemory*` test doubles on `native+wasm+js`.
 - **Experimental `core/async` opt-in**: Consumer packages that directly invoke `moonbitlang/core/async` APIs must declare `"allow-experimental-packages": [ "moonbitlang/core/async" ]` in `moon.pkg`.
 
 ## Changelog & License

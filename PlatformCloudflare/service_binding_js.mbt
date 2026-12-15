@@ -1,0 +1,237 @@
+///|
+#external
+priv type RawFetcher
+
+///|
+extern "js" fn ffi_jsval_to_fetcher(v : JsVal) -> RawFetcher =
+  #| (v) => v
+
+///|
+extern "js" fn ffi_fetcher_fetch(
+  fetcher : RawFetcher,
+  url : String,
+  http_method : String,
+  header_keys : FixedArray[String],
+  header_vals : FixedArray[String],
+  has_body : Bool,
+  body : Bytes,
+) -> @js_async.Promise[JsVal] =
+  #| async (fetcher, url, method, hKeys, hVals, hasBody, body) => {
+  #|   try {
+  #|     const headers = new Headers();
+  #|     for (let i = 0; i < hKeys.length; i++) {
+  #|       headers.append(hKeys[i], hVals[i]);
+  #|     }
+  #|     const init = { method, headers };
+  #|     if (hasBody && method !== "GET" && method !== "HEAD") {
+  #|       init.body = body;
+  #|     }
+  #|     const req = new Request(url, init);
+  #|     const resp = await fetcher.fetch(req);
+  #|     const outKeys = [];
+  #|     const outVals = [];
+  #|     resp.headers.forEach((v, k) => { outKeys.push(String(k)); outVals.push(String(v)); });
+  #|     const ab = await resp.arrayBuffer();
+  #|     return {
+  #|       ok: true,
+  #|       status: resp.status | 0,
+  #|       hKeys: outKeys,
+  #|       hVals: outVals,
+  #|       body: new Uint8Array(ab),
+  #|     };
+  #|   } catch (err) {
+  #|     return { ok: false, error: String((err && err.message) || err) };
+  #|   }
+  #| }
+
+///|
+fn raw_env_get_fetcher(env : RawEnv, name : String) -> RawFetcher raise CfError {
+  let b = ffi_env_get_binding_with_method(env, name, "fetch")
+  if ffi_js_is_nullish(b) {
+    raise BindingNotFound(name~)
+  }
+  ffi_jsval_to_fetcher(b)
+}
+
+///|
+fn encode_headers_pairs(
+  headers : @Http.Headers,
+  content_type : String?,
+) -> (FixedArray[String], FixedArray[String]) {
+  let keys : Array[String] = []
+  let vals : Array[String] = []
+  for pair in headers.iter() {
+    keys.push(pair.0)
+    vals.push(pair.1)
+  }
+  match content_type {
+    Some(ct) if !headers.has("content-type") => {
+      keys.push("content-type")
+      vals.push(ct)
+    }
+    _ => ()
+  }
+  (FixedArray::from_array(keys), FixedArray::from_array(vals))
+}
+
+///|
+async fn raw_fetcher_http_request(
+  fetcher : RawFetcher,
+  req : @Http.HttpClientRequest,
+) -> @Concurrent.Outcome[@Http.HttpClientResponse, @Http.HttpClientError] noraise {
+  let target_url = req.to_url().to_string() catch { _ => req.url_string() }
+  let body_bytes = match req.body.to_bytes() {
+    Success(b) => b
+    Failure(err) | FailureWithCleanup(err, _) =>
+      return Failure(
+        @Http.HttpClientError::EncodeError(
+          method_=req.http_method,
+          url=target_url,
+          description=http_body_error_msg(err),
+        ),
+      )
+    Interrupted(_) | InterruptedWithCleanup(_, _) =>
+      return Failure(
+        @Http.HttpClientError::TransportError(
+          method_=req.http_method,
+          url=target_url,
+          description="interrupted reading request body",
+        ),
+      )
+    Defect(d) =>
+      return Failure(
+        @Http.HttpClientError::TransportError(
+          method_=req.http_method,
+          url=target_url,
+          description=d.to_string(),
+        ),
+      )
+  }
+  let (h_keys, h_vals) = encode_headers_pairs(
+    req.headers,
+    req.body.content_type(),
+  )
+  let has_body = req.http_method.has_body() && body_bytes.length() > 0
+  let res = ffi_fetcher_fetch(
+    fetcher,
+    target_url,
+    req.http_method.to_string(),
+    h_keys,
+    h_vals,
+    has_body,
+    body_bytes,
+  ).wait() catch {
+    err =>
+      return Failure(
+        @Http.HttpClientError::TransportError(
+          method_=req.http_method,
+          url=target_url,
+          description=err.to_string(),
+        ),
+      )
+  }
+  if !ffi_js_bool(ffi_js_prop(res, "ok")) {
+    let msg = ffi_js_str(
+      ffi_js_prop(res, "error"),
+      "Service binding fetch failed",
+    )
+    return Failure(
+      @Http.HttpClientError::TransportError(
+        method_=req.http_method,
+        url=target_url,
+        description=msg,
+      ),
+    )
+  }
+  let status = ffi_js_int(ffi_js_prop(res, "status"), 200)
+  let out_headers = build_headers_from_kv_arrays(
+    ffi_js_str_array(ffi_js_prop(res, "hKeys")),
+    ffi_js_str_array(ffi_js_prop(res, "hVals")),
+  )
+  let out_bytes = ffi_js_to_bytes(ffi_js_prop(res, "body"))
+  let out_ct = out_headers
+    .get("content-type")
+    .unwrap_or("application/octet-stream")
+  let resp_body = if out_bytes.length() == 0 {
+    @Http.HttpBody::empty()
+  } else {
+    @Http.HttpBody::raw(out_bytes, content_type=out_ct)
+  }
+  Success(
+    @Http.HttpClientResponse::make(
+      req,
+      status,
+      headers=out_headers,
+      body=resp_body,
+    ),
+  )
+}
+
+///|
+async fn raw_fetcher_forward_server_req(
+  fetcher : RawFetcher,
+  binding_name : String,
+  req : @Http.HttpServerRequest,
+) -> @Concurrent.Outcome[@Http.HttpServerResponse, CfError] noraise {
+  let body_bytes = match req.bytes() {
+    Success(b) => b
+    Failure(err) | FailureWithCleanup(err, _) =>
+      return Failure(HttpError(message=Show::to_string(err)))
+    Interrupted(_) | InterruptedWithCleanup(_, _) =>
+      return Failure(HttpError(message="interrupted reading forward body"))
+    Defect(d) => return Failure(HttpError(message=d.to_string()))
+  }
+  let (h_keys, h_vals) = encode_headers_pairs(
+    req.headers,
+    req.headers.get("content-type"),
+  )
+  let target_url = if req.url.contains("://") {
+    req.url
+  } else if req.url.has_prefix("/") {
+    "http://assets.local" + req.url
+  } else {
+    "http://assets.local/" + req.url
+  }
+  let has_body = req.http_method.has_body() && body_bytes.length() > 0
+  let res = ffi_fetcher_fetch(
+    fetcher,
+    target_url,
+    req.http_method.to_string(),
+    h_keys,
+    h_vals,
+    has_body,
+    body_bytes,
+  ).wait() catch {
+    err =>
+      return Failure(
+        BindingError(binding=binding_name, message=err.to_string()),
+      )
+  }
+  if !ffi_js_bool(ffi_js_prop(res, "ok")) {
+    return Failure(
+      BindingError(
+        binding=binding_name,
+        message=ffi_js_str(ffi_js_prop(res, "error"), "fetcher forward failed"),
+      ),
+    )
+  }
+  let status = ffi_js_int(ffi_js_prop(res, "status"), 200)
+  let out_headers = build_headers_from_kv_arrays(
+    ffi_js_str_array(ffi_js_prop(res, "hKeys")),
+    ffi_js_str_array(ffi_js_prop(res, "hVals")),
+  )
+  let out_bytes = ffi_js_to_bytes(ffi_js_prop(res, "body"))
+  let ct = out_headers.get("content-type").unwrap_or("application/octet-stream")
+  if out_bytes.length() == 0 {
+    Success(@Http.HttpServerResponse::empty(status~, headers=out_headers))
+  } else {
+    Success(
+      @Http.HttpServerResponse::raw(
+        out_bytes,
+        status~,
+        headers=out_headers,
+        content_type=ct,
+      ),
+    )
+  }
+}

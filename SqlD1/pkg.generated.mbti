@@ -1,0 +1,68 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/SqlD1"
+
+import {
+  "opraying/concurrent/Layer",
+  "opraying/concurrent/Sql",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct D1Client {
+  // private fields
+}
+pub fn D1Client::config(Self) -> D1Config
+pub fn D1Client::connection(Self) -> @Sql.SqlConnection
+pub fn D1Client::in_transaction(Self) -> Bool
+pub fn D1Client::layer(D1Handle, config? : D1Config) -> @Layer.Layer[@Sql.SqlError]
+pub fn D1Client::layer_from_global(binding_name? : String, config? : D1Config) -> @Layer.Layer[@Sql.SqlError]
+pub fn D1Client::make(D1Handle, config? : D1Config) -> Self
+pub fn D1Client::make_connection(D1Handle) -> @Sql.SqlConnection
+pub fn D1Client::sql(Self) -> @Sql.SqlClient
+pub fn D1Client::tag() -> @Layer.ServiceTag[Self]
+
+pub struct D1Config {
+  database_name : String
+  transform_query_names : ((String) -> String)?
+  transform_result_names : ((String) -> String)?
+  span_attributes : Array[(String, String)]
+}
+pub fn D1Config::make(database_name? : String, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, span_attributes? : ArrayView[(String, String)]) -> Self
+
+pub struct D1Handle {
+  // private fields
+}
+pub fn D1Handle::from_global(String) -> Self?
+pub fn D1Handle::from_handle_id(Int32) -> Self
+
+pub struct DoSqliteClient {
+  // private fields
+}
+pub fn DoSqliteClient::config(Self) -> DoSqliteConfig
+pub fn DoSqliteClient::connection(Self) -> @Sql.SqlConnection
+pub fn DoSqliteClient::in_transaction(Self) -> Bool
+pub fn DoSqliteClient::layer(DoSqliteHandle, config? : DoSqliteConfig) -> @Layer.Layer[@Sql.SqlError]
+pub fn DoSqliteClient::make(DoSqliteHandle, config? : DoSqliteConfig) -> Self
+pub fn DoSqliteClient::make_connection(DoSqliteHandle) -> @Sql.SqlConnection
+pub fn DoSqliteClient::sql(Self) -> @Sql.SqlClient
+pub fn DoSqliteClient::tag() -> @Layer.ServiceTag[Self]
+
+pub struct DoSqliteConfig {
+  database_name : String
+  transform_query_names : ((String) -> String)?
+  transform_result_names : ((String) -> String)?
+  span_attributes : Array[(String, String)]
+}
+pub fn DoSqliteConfig::make(database_name? : String, transform_query_names? : (String) -> String, transform_result_names? : (String) -> String, span_attributes? : ArrayView[(String, String)]) -> Self
+
+pub struct DoSqliteHandle {
+  // private fields
+}
+pub fn DoSqliteHandle::from_handle_id(Int32) -> Self
+
+// Type aliases
+
+// Traits
