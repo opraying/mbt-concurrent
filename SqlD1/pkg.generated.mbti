@@ -41,7 +41,7 @@ pub struct DoSqliteClient {
 }
 pub fn DoSqliteClient::config(Self) -> DoSqliteConfig
 pub fn DoSqliteClient::connection(Self) -> @Sql.SqlConnection
-pub fn DoSqliteClient::exec_sync(Self, String, params? : Array[@Sql.SqlValue]) -> @Sql.SqlResult raise @Sql.SqlError
+pub fn DoSqliteClient::exec_sync(Self, String, params? : ArrayView[@Sql.SqlValue]) -> @Sql.SqlResult raise @Sql.SqlError
 pub fn DoSqliteClient::in_transaction(Self) -> Bool
 pub fn DoSqliteClient::layer(DoSqliteHandle, config? : DoSqliteConfig) -> @Layer.Layer[@Sql.SqlError]
 pub fn DoSqliteClient::make(DoSqliteHandle, config? : DoSqliteConfig) -> Self

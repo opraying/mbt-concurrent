@@ -70,9 +70,9 @@ pub fn DoSqliteClient::make(
 pub fn DoSqliteClient::exec_sync(
   self : DoSqliteClient,
   sql : String,
-  params~ : Array[@Sql.SqlValue] = [],
+  params~ : ArrayView[@Sql.SqlValue] = [],
 ) -> @Sql.SqlResult raise @Sql.SqlError {
-  raw_do_sqlite_exec_sync(self.raw, sql, params)
+  raw_do_sqlite_exec_sync(self.raw, sql, params.to_owned())
 }
 
 ///|
