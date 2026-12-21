@@ -1000,9 +1000,11 @@ pub async fn[D : @Concurrent.ToDuration] AsyncClock::sleep(
         if @async.is_being_cancelled() {
           return false
         }
-        let w = @async.handle_cancellation(() => never_cond.wait()) catch {
-          _ => None
-        }
+        let w = suspend_preserving_fiber_noraise(() => {
+          @async.handle_cancellation(() => never_cond.wait()) catch {
+            _ => None
+          }
+        })
         if w is None {
           return false
         }
@@ -1023,7 +1025,7 @@ pub async fn[D : @Concurrent.ToDuration] AsyncClock::sleep(
               remaining
             }
             let w = @async.handle_cancellation(() => {
-              @async.sleep(chunk.to_int())
+              suspend_preserving_fiber(() => @async.sleep(chunk.to_int()))
             }) catch {
               _ => None
             }
@@ -1049,9 +1051,11 @@ pub async fn[D : @Concurrent.ToDuration] AsyncClock::sleep(
             if @async.is_being_cancelled() {
               return false
             }
-            let w = @async.handle_cancellation(() => cond.wait()) catch {
-              _ => None
-            }
+            let w = suspend_preserving_fiber_noraise(() => {
+              @async.handle_cancellation(() => cond.wait()) catch {
+                _ => None
+              }
+            })
             if w is None {
               return false
             }
@@ -2012,6 +2016,11 @@ pub async fn[S, E] iterate(
   pred : (S) -> Bool,
   step : async (S) -> @Concurrent.Outcome[S, E],
 ) -> @Concurrent.Outcome[S, E] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("iterate cancelled before start"),
+    )
+  }
   let mut state = initial
   while pred(state) {
     if @async.is_being_cancelled() {
@@ -2031,7 +2040,14 @@ pub async fn[S, E] iterate(
         )
     }
     match res {
-      Some(Success(next)) => state = next
+      Some(Success(next)) => {
+        state = next
+        if !yield_now() {
+          return @Concurrent.Outcome::Interrupted(
+            UserRequested("iterate cancelled"),
+          )
+        }
+      }
       Some(other) => return other
       None =>
         return @Concurrent.Outcome::Interrupted(
@@ -2165,7 +2181,14 @@ pub async fn[A, E] while_loop(
         )
     }
     match step {
-      Some(Success(a)) => on_step(a)
+      Some(Success(a)) => {
+        on_step(a)
+        if !yield_now() {
+          return @Concurrent.Outcome::Interrupted(
+            UserRequested("while_loop cancelled"),
+          )
+        }
+      }
       Some(other) => return recast_non_success(other, "Async::while_loop")
       None =>
         return @Concurrent.Outcome::Interrupted(

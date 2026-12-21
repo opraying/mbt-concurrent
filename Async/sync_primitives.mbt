@@ -138,9 +138,11 @@ pub async fn[A, E] Deferred::wait(
     match self.state {
       Some(exit) => return exit
       None => {
-        let w = @async.handle_cancellation(() => self.cond.wait()) catch {
-          _ => None
-        }
+        let w = suspend_preserving_fiber_noraise(() => {
+          @async.handle_cancellation(() => self.cond.wait()) catch {
+            _ => None
+          }
+        })
         if w is None {
           return ExitFailure(
             @Concurrent.Cause::interrupt(
@@ -244,9 +246,11 @@ pub async fn Latch::when_open(self : Latch) -> Bool noraise {
     if self.opened || self.release_epoch != start_epoch {
       return true
     }
-    let w = @async.handle_cancellation(() => self.cond.wait()) catch {
-      _ => None
-    }
+    let w = suspend_preserving_fiber_noraise(() => {
+      @async.handle_cancellation(() => self.cond.wait()) catch {
+        _ => None
+      }
+    })
     if w is None {
       return false
     }
@@ -476,9 +480,11 @@ pub async fn MultiSemaphore::acquire(
       self.available = self.available - n
       return true
     }
-    let w = @async.handle_cancellation(() => waiter.cond.wait()) catch {
-      _ => None
-    }
+    let w = suspend_preserving_fiber_noraise(() => {
+      @async.handle_cancellation(() => waiter.cond.wait()) catch {
+        _ => None
+      }
+    })
     if w is None {
       return false
     }
@@ -1064,9 +1070,11 @@ pub async fn[A] atomically(
             "stm exceeded max_conflicts (\{max_conflicts})",
           )
         }
-        let paused = @async.handle_cancellation(() => @async.pause()) catch {
-          _ => None
-        }
+        let paused = suspend_preserving_fiber_noraise(() => {
+          @async.handle_cancellation(() => @async.pause()) catch {
+            _ => None
+          }
+        })
         if paused is None {
           return @Concurrent.Outcome::Interrupted(
             UserRequested("stm conflict retry cancelled"),
@@ -1090,9 +1098,11 @@ pub async fn[A] atomically(
           if woken.val {
             true
           } else {
-            let w = @async.handle_cancellation(() => cond.wait()) catch {
-              _ => None
-            }
+            let w = suspend_preserving_fiber_noraise(() => {
+              @async.handle_cancellation(() => cond.wait()) catch {
+                _ => None
+              }
+            })
             w is Some(_)
           }
         }
@@ -1139,9 +1149,11 @@ pub async fn[A, E] atomically_typed(
             location: "Async::atomically_typed",
           })
         }
-        let paused = @async.handle_cancellation(() => @async.pause()) catch {
-          _ => None
-        }
+        let paused = suspend_preserving_fiber_noraise(() => {
+          @async.handle_cancellation(() => @async.pause()) catch {
+            _ => None
+          }
+        })
         if paused is None {
           return @Concurrent.Exit::interrupt(
             UserRequested("stm conflict retry cancelled"),
@@ -1166,9 +1178,11 @@ pub async fn[A, E] atomically_typed(
           if woken.val {
             true
           } else {
-            let w = @async.handle_cancellation(() => cond.wait()) catch {
-              _ => None
-            }
+            let w = suspend_preserving_fiber_noraise(() => {
+              @async.handle_cancellation(() => cond.wait()) catch {
+                _ => None
+              }
+            })
             w is Some(_)
           }
         }
@@ -1238,8 +1252,36 @@ pub async fn[A, E] with_permit_scoped(
         UserRequested("with_permit_scoped body cancelled"),
       )
   }
-  @async.protect_from_cancel(() => ignore(atomically(tx => sem.release(tx, 1)))) catch {
-    _ => ignore(@Stm.run_tx(tx => sem.release(tx, 1), max_attempts=1024))
+  let release_out : @Concurrent.Outcome[Unit, String] = @async.protect_from_cancel(() => {
+      atomically(tx => sem.release(tx, 1))
+    },
+  ) catch {
+    _ =>
+      match @Stm.run_tx(tx => sem.release(tx, 1), max_attempts=1024) {
+        Committed(_) => @Concurrent.Outcome::Success(())
+        Conflict =>
+          @Concurrent.Outcome::Failure(
+            "TxSemaphore::release conflicted after 1024 STM retries",
+          )
+        Aborted => @Concurrent.Outcome::Failure("TxSemaphore::release aborted")
+        Retry =>
+          @Concurrent.Outcome::Failure("TxSemaphore::release requested retry")
+      }
   }
-  res
+  let release_err : String? = match release_out {
+    Success(_) => None
+    Failure(msg) | FailureWithCleanup(msg, _) => Some(msg)
+    Defect(d) => Some(d.message)
+    Interrupted(r) | InterruptedWithCleanup(r, _) =>
+      Some("TxSemaphore::release interrupted: \{@debug.to_string(r)}")
+  }
+  match release_err {
+    None => res
+    Some(msg) => {
+      let cfs : Array[@Concurrent.CleanupFailure] = [
+        { resource: "TxSemaphore::release", message: msg, timed_out: false, },
+      ]
+      res.attach_cleanup_failures(cfs[:], location="Async::with_permit_scoped")
+    }
+  }
 }

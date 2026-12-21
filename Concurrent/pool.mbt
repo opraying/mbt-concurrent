@@ -23,6 +23,7 @@ pub extend PoolError with Show::{output}
 pub struct Pool[A] {
   priv capacity : Int32
   priv idle : Array[A]
+  priv active : Array[A]
   priv mut total_created : Int32
   priv mut in_use : Int32
   priv mut closed : Bool
@@ -42,6 +43,7 @@ pub fn[A] Pool::new(
   {
     capacity: cap,
     idle: [],
+    active: [],
     total_created: 0,
     in_use: 0,
     closed: false,
@@ -58,6 +60,7 @@ pub fn[A] Pool::acquire(self : Pool[A]) -> A raise PoolError {
   }
   match self.idle.pop() {
     Some(item) => {
+      self.active.push(item)
       self.in_use = self.in_use + 1
       item
     }
@@ -68,6 +71,7 @@ pub fn[A] Pool::acquire(self : Pool[A]) -> A raise PoolError {
       match (self.create)() {
         Ok(item) => {
           self.total_created = self.total_created + 1
+          self.active.push(item)
           self.in_use = self.in_use + 1
           item
         }
@@ -96,11 +100,17 @@ pub fn[A] Pool::release(
   item : A,
   healthy~ : Bool = true,
 ) -> Unit {
-  for idle in self.idle {
-    if physical_equal(idle, item) {
-      return
+  let mut active_idx = -1
+  for i in 0..<self.active.length() {
+    if physical_equal(self.active[i], item) {
+      active_idx = i
+      break
     }
   }
+  if active_idx < 0 {
+    return
+  }
+  ignore(self.active.remove(active_idx))
   if self.in_use > 0 {
     self.in_use = self.in_use - 1
   }

@@ -5,7 +5,7 @@ async fn close_scope_protected(
   scope : AsyncScope,
   exit : @Concurrent.ExitStatus,
   cleanup_timeout_ms : Int32,
-) -> Array[@Concurrent.CleanupFailure] noraise {
+) -> Array[@Concurrent.CleanupFailure] noraise + nocancel {
   @async.protect_from_cancel(() => {
     scope.close_sequential(exit, cleanup_timeout_ms)
   }) catch {
@@ -17,6 +17,24 @@ async fn close_scope_protected(
           timed_out: false,
         },
       ]
+  }
+}
+
+///|
+fn cleanup_failures_to_result(
+  cfs : Array[@Concurrent.CleanupFailure],
+) -> Result[Unit, String] {
+  if cfs.is_empty() {
+    Ok(())
+  } else {
+    let sb = StringBuilder()
+    for i in 0..<cfs.length() {
+      if i > 0 {
+        sb.write_string("; ")
+      }
+      sb.write_string(cfs[i].message)
+    }
+    Err(sb.to_string())
   }
 }
 
@@ -155,7 +173,7 @@ pub fn[A, E] AsyncRcRef::from_scoped(
               r.slot = None
               if !s.closed {
                 s.closed = true
-                ignore(
+                return cleanup_failures_to_result(
                   close_scope_protected(
                     s.owner_scope,
                     Succeeded,
@@ -246,7 +264,7 @@ fn[A, E] AsyncRcRef::schedule_idle_eviction(
 async fn[A, E] AsyncRcRef::release_slot(
   self : AsyncRcRef[A, E],
   slot : RcSlot[A, E],
-) -> Unit noraise {
+) -> Array[@Concurrent.CleanupFailure] noraise {
   if slot.ref_count > 0 {
     slot.ref_count = slot.ref_count - 1
   }
@@ -259,22 +277,18 @@ async fn[A, E] AsyncRcRef::release_slot(
           None => ()
         }
         slot.closed = true
-        @async.protect_from_cancel(() => {
-          ignore(
-            slot.owner_scope.close_sequential(
-              Succeeded,
-              self.cleanup_timeout_ms,
-            ),
-          )
-        }) catch {
-          _ => ()
-        }
+        return close_scope_protected(
+          slot.owner_scope,
+          Succeeded,
+          self.cleanup_timeout_ms,
+        )
       } else {
         slot.idle_since_ms = Some(self.clock.now_ms())
         self.schedule_idle_eviction(slot)
       }
     }
   }
+  []
 }
 
 ///|
@@ -374,12 +388,11 @@ pub async fn[A, E] AsyncRcRef::get_option(
             slot.idle_since_ms = None
             match
               scope.add_finalizer("AsyncRcRef::release", _exit => {
-                self.release_slot(slot)
-                Ok(())
+                cleanup_failures_to_result(self.release_slot(slot))
               }) {
               Ok(_) => @Concurrent.Outcome::Success(Some(v))
               Err(msg) => {
-                self.release_slot(slot)
+                ignore(self.release_slot(slot))
                 @Concurrent.Outcome::Defect({
                   message: msg,
                   location: "AsyncRcRef::get_option",
@@ -391,7 +404,7 @@ pub async fn[A, E] AsyncRcRef::get_option(
             slot.ref_count = slot.ref_count + 1
             let exit = slot.deferred.wait()
             if !slot.deferred.is_done() || @async.is_being_cancelled() {
-              self.release_slot(slot)
+              ignore(self.release_slot(slot))
               return @Concurrent.Outcome::Interrupted(
                 UserRequested("AsyncRcRef::get_option cancelled while waiting"),
               )
@@ -401,12 +414,11 @@ pub async fn[A, E] AsyncRcRef::get_option(
                 slot.idle_since_ms = None
                 match
                   scope.add_finalizer("AsyncRcRef::release", _exit => {
-                    self.release_slot(slot)
-                    Ok(())
+                    cleanup_failures_to_result(self.release_slot(slot))
                   }) {
                   Ok(_) => @Concurrent.Outcome::Success(Some(v))
                   Err(msg) => {
-                    self.release_slot(slot)
+                    ignore(self.release_slot(slot))
                     @Concurrent.Outcome::Defect({
                       message: msg,
                       location: "AsyncRcRef::get_option",
@@ -415,7 +427,7 @@ pub async fn[A, E] AsyncRcRef::get_option(
                 }
               }
               ExitFailure(cause) => {
-                self.release_slot(slot)
+                ignore(self.release_slot(slot))
                 @Concurrent.Outcome::from_cause(
                   cause,
                   location="AsyncRcRef::get_option",
@@ -484,12 +496,11 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
             slot.idle_since_ms = None
             match
               scope.add_finalizer("AsyncRcRef::release", _exit => {
-                self.release_slot(slot)
-                Ok(())
+                cleanup_failures_to_result(self.release_slot(slot))
               }) {
               Ok(_) => return @Concurrent.Outcome::Success(v)
               Err(msg) => {
-                self.release_slot(slot)
+                ignore(self.release_slot(slot))
                 return @Concurrent.Outcome::Defect({
                   message: msg,
                   location: "AsyncRcRef::get_scoped",
@@ -503,7 +514,7 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
             slot.ref_count = slot.ref_count + 1
             let exit = slot.deferred.wait()
             if !slot.deferred.is_done() || @async.is_being_cancelled() {
-              self.release_slot(slot)
+              ignore(self.release_slot(slot))
               return @Concurrent.Outcome::Interrupted(
                 UserRequested("AsyncRcRef::get_scoped cancelled while waiting"),
               )
@@ -513,12 +524,11 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
                 slot.idle_since_ms = None
                 match
                   scope.add_finalizer("AsyncRcRef::release", _exit => {
-                    self.release_slot(slot)
-                    Ok(())
+                    cleanup_failures_to_result(self.release_slot(slot))
                   }) {
                   Ok(_) => return @Concurrent.Outcome::Success(v)
                   Err(msg) => {
-                    self.release_slot(slot)
+                    ignore(self.release_slot(slot))
                     return @Concurrent.Outcome::Defect({
                       message: msg,
                       location: "AsyncRcRef::get_scoped",
@@ -527,7 +537,7 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
                 }
               }
               ExitFailure(cause) => {
-                self.release_slot(slot)
+                ignore(self.release_slot(slot))
                 return @Concurrent.Outcome::from_cause(
                   cause,
                   location="AsyncRcRef::get_scoped",
@@ -564,6 +574,13 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
       None => ()
     }
     ignore(
+      close_scope_protected(
+        slot.owner_scope,
+        Interrupted(UserRequested("AsyncRcRef leader aborted abnormally")),
+        self.cleanup_timeout_ms,
+      ),
+    )
+    ignore(
       slot.deferred.interrupt(
         UserRequested("AsyncRcRef leader aborted abnormally"),
       ),
@@ -589,12 +606,10 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
           Some(cur) => if cur.generation == slot.generation { self.slot = None }
           None => ()
         }
-        ignore(
-          close_scope_protected(
-            slot.owner_scope,
-            Interrupted(UserRequested("AsyncRcRef closed during acquire")),
-            self.cleanup_timeout_ms,
-          ),
+        let cfs = close_scope_protected(
+          slot.owner_scope,
+          Interrupted(UserRequested("AsyncRcRef closed during acquire")),
+          self.cleanup_timeout_ms,
         )
         settled = true
         ignore(
@@ -607,25 +622,24 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
         }
         return @Concurrent.Outcome::Interrupted(
           UserRequested("AsyncRcRef closed during acquire"),
-        )
+        ).attach_cleanup_failures(cfs[:], location="AsyncRcRef::get_scoped")
       }
       slot.ready_value = Some(v)
       settled = true
       ignore(slot.deferred.succeed(v))
       if @async.is_being_cancelled() {
-        self.release_slot(slot)
+        ignore(self.release_slot(slot))
         return @Concurrent.Outcome::Interrupted(
           UserRequested("AsyncRcRef::get_scoped cancelled during acquire"),
         )
       }
       match
         scope.add_finalizer("AsyncRcRef::release", _exit => {
-          self.release_slot(slot)
-          Ok(())
+          cleanup_failures_to_result(self.release_slot(slot))
         }) {
         Ok(_) => @Concurrent.Outcome::Success(v)
         Err(msg) => {
-          self.release_slot(slot)
+          ignore(self.release_slot(slot))
           @Concurrent.Outcome::Defect({
             message: msg,
             location: "AsyncRcRef::get_scoped",
@@ -639,19 +653,17 @@ pub async fn[A, E] AsyncRcRef::get_scoped(
         Some(cur) => if cur.generation == slot.generation { self.slot = None }
         None => ()
       }
-      ignore(
-        close_scope_protected(
-          slot.owner_scope,
-          other.exit_status(),
-          self.cleanup_timeout_ms,
-        ),
+      let cfs = close_scope_protected(
+        slot.owner_scope,
+        other.exit_status(),
+        self.cleanup_timeout_ms,
       )
       settled = true
       ignore(slot.deferred.complete(@Concurrent.Exit::from_outcome(other)))
       if slot.ref_count > 0 {
         slot.ref_count = slot.ref_count - 1
       }
-      other
+      other.attach_cleanup_failures(cfs[:], location="AsyncRcRef::get_scoped")
     }
   }
 }
@@ -986,7 +998,7 @@ async fn[K : Eq + Hash, A, E] AsyncRcMap::release_entry(
   self : AsyncRcMap[K, A, E],
   key : K,
   slot : RcSlot[A, E],
-) -> Unit noraise {
+) -> Array[@Concurrent.CleanupFailure] noraise {
   if slot.ref_count > 0 {
     slot.ref_count = slot.ref_count - 1
   }
@@ -1003,16 +1015,11 @@ async fn[K : Eq + Hash, A, E] AsyncRcMap::release_entry(
           None => ()
         }
         slot.closed = true
-        @async.protect_from_cancel(() => {
-          ignore(
-            slot.owner_scope.close_sequential(
-              Succeeded,
-              self.cleanup_timeout_ms,
-            ),
-          )
-        }) catch {
-          _ => ()
-        }
+        return close_scope_protected(
+          slot.owner_scope,
+          Succeeded,
+          self.cleanup_timeout_ms,
+        )
       } else {
         slot.idle_since_ms = Some(self.clock.now_ms())
         let seq = self.next_idle_seq
@@ -1025,6 +1032,7 @@ async fn[K : Eq + Hash, A, E] AsyncRcMap::release_entry(
       }
     }
   }
+  []
 }
 
 ///|
@@ -1164,12 +1172,11 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_option(
             slot.idle_since_ms = None
             match
               scope.add_finalizer("AsyncRcMap::release", _exit => {
-                self.release_entry(key, slot)
-                Ok(())
+                cleanup_failures_to_result(self.release_entry(key, slot))
               }) {
               Ok(_) => @Concurrent.Outcome::Success(Some(v))
               Err(msg) => {
-                self.release_entry(key, slot)
+                ignore(self.release_entry(key, slot))
                 @Concurrent.Outcome::Defect({
                   message: msg,
                   location: "AsyncRcMap::get_option",
@@ -1181,7 +1188,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_option(
             slot.ref_count = slot.ref_count + 1
             let exit = slot.deferred.wait()
             if !slot.deferred.is_done() || @async.is_being_cancelled() {
-              self.release_entry(key, slot)
+              ignore(self.release_entry(key, slot))
               return @Concurrent.Outcome::Interrupted(
                 UserRequested("AsyncRcMap::get_option cancelled while waiting"),
               )
@@ -1191,12 +1198,11 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_option(
                 slot.idle_since_ms = None
                 match
                   scope.add_finalizer("AsyncRcMap::release", _exit => {
-                    self.release_entry(key, slot)
-                    Ok(())
+                    cleanup_failures_to_result(self.release_entry(key, slot))
                   }) {
                   Ok(_) => @Concurrent.Outcome::Success(Some(v))
                   Err(msg) => {
-                    self.release_entry(key, slot)
+                    ignore(self.release_entry(key, slot))
                     @Concurrent.Outcome::Defect({
                       message: msg,
                       location: "AsyncRcMap::get_option",
@@ -1205,7 +1211,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_option(
                 }
               }
               ExitFailure(cause) => {
-                self.release_entry(key, slot)
+                ignore(self.release_entry(key, slot))
                 @Concurrent.Outcome::from_cause(
                   cause,
                   location="AsyncRcMap::get_option",
@@ -1275,12 +1281,11 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
             slot.idle_since_ms = None
             match
               scope.add_finalizer("AsyncRcMap::release", _exit => {
-                self.release_entry(key, slot)
-                Ok(())
+                cleanup_failures_to_result(self.release_entry(key, slot))
               }) {
               Ok(_) => return @Concurrent.Outcome::Success(v)
               Err(msg) => {
-                self.release_entry(key, slot)
+                ignore(self.release_entry(key, slot))
                 return @Concurrent.Outcome::Defect({
                   message: msg,
                   location: "AsyncRcMap::get_scoped",
@@ -1292,7 +1297,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
             slot.ref_count = slot.ref_count + 1
             let exit = slot.deferred.wait()
             if !slot.deferred.is_done() || @async.is_being_cancelled() {
-              self.release_entry(key, slot)
+              ignore(self.release_entry(key, slot))
               return @Concurrent.Outcome::Interrupted(
                 UserRequested("AsyncRcMap::get_scoped cancelled while waiting"),
               )
@@ -1302,12 +1307,11 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
                 slot.idle_since_ms = None
                 match
                   scope.add_finalizer("AsyncRcMap::release", _exit => {
-                    self.release_entry(key, slot)
-                    Ok(())
+                    cleanup_failures_to_result(self.release_entry(key, slot))
                   }) {
                   Ok(_) => return @Concurrent.Outcome::Success(v)
                   Err(msg) => {
-                    self.release_entry(key, slot)
+                    ignore(self.release_entry(key, slot))
                     return @Concurrent.Outcome::Defect({
                       message: msg,
                       location: "AsyncRcMap::get_scoped",
@@ -1316,7 +1320,7 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
                 }
               }
               ExitFailure(cause) => {
-                self.release_entry(key, slot)
+                ignore(self.release_entry(key, slot))
                 return @Concurrent.Outcome::from_cause(
                   cause,
                   location="AsyncRcMap::get_scoped",
@@ -1385,6 +1389,13 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
       None => ()
     }
     ignore(
+      close_scope_protected(
+        slot.owner_scope,
+        Interrupted(UserRequested("AsyncRcMap leader aborted abnormally")),
+        self.cleanup_timeout_ms,
+      ),
+    )
+    ignore(
       slot.deferred.interrupt(
         UserRequested("AsyncRcMap leader aborted abnormally"),
       ),
@@ -1413,12 +1424,10 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
             }
           None => ()
         }
-        ignore(
-          close_scope_protected(
-            slot.owner_scope,
-            Interrupted(UserRequested("AsyncRcMap closed during acquire")),
-            self.cleanup_timeout_ms,
-          ),
+        let cfs = close_scope_protected(
+          slot.owner_scope,
+          Interrupted(UserRequested("AsyncRcMap closed during acquire")),
+          self.cleanup_timeout_ms,
         )
         settled = true
         ignore(
@@ -1431,26 +1440,25 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
         }
         return @Concurrent.Outcome::Interrupted(
           UserRequested("AsyncRcMap closed during acquire"),
-        )
+        ).attach_cleanup_failures(cfs[:], location="AsyncRcMap::get_scoped")
       }
       slot.ready_value = Some(v)
       settled = true
       ignore(slot.deferred.succeed(v))
       ignore(self.evict_over_capacity())
       if @async.is_being_cancelled() {
-        self.release_entry(key, slot)
+        ignore(self.release_entry(key, slot))
         return @Concurrent.Outcome::Interrupted(
           UserRequested("AsyncRcMap::get_scoped cancelled during acquire"),
         )
       }
       match
         scope.add_finalizer("AsyncRcMap::release", _exit => {
-          self.release_entry(key, slot)
-          Ok(())
+          cleanup_failures_to_result(self.release_entry(key, slot))
         }) {
         Ok(_) => @Concurrent.Outcome::Success(v)
         Err(msg) => {
-          self.release_entry(key, slot)
+          ignore(self.release_entry(key, slot))
           @Concurrent.Outcome::Defect({
             message: msg,
             location: "AsyncRcMap::get_scoped",
@@ -1467,19 +1475,17 @@ pub async fn[K : Eq + Hash, A, E] AsyncRcMap::get_scoped(
           }
         None => ()
       }
-      ignore(
-        close_scope_protected(
-          slot.owner_scope,
-          other.exit_status(),
-          self.cleanup_timeout_ms,
-        ),
+      let cfs = close_scope_protected(
+        slot.owner_scope,
+        other.exit_status(),
+        self.cleanup_timeout_ms,
       )
       settled = true
       ignore(slot.deferred.complete(@Concurrent.Exit::from_outcome(other)))
       if slot.ref_count > 0 {
         slot.ref_count = slot.ref_count - 1
       }
-      other
+      other.attach_cleanup_failures(cfs[:], location="AsyncRcMap::get_scoped")
     }
   }
 }
@@ -1567,16 +1573,14 @@ pub async fn[A, E] ScopedRef::from_acquire(
   match acquired {
     Success(v) =>
       if ref_scope.is_closed() {
-        ignore(
-          close_scope_protected(
-            gen_scope,
-            Interrupted(UserRequested("owner scope closed during acquire")),
-            cleanup_timeout_ms,
-          ),
+        let cfs = close_scope_protected(
+          gen_scope,
+          Interrupted(UserRequested("owner scope closed during acquire")),
+          cleanup_timeout_ms,
         )
         @Concurrent.Outcome::Interrupted(
           UserRequested("ScopedRef owner scope closed during acquire"),
-        )
+        ).attach_cleanup_failures(cfs[:], location="ScopedRef::from_acquire")
       } else {
         @Concurrent.Outcome::Success({
           ref_scope,

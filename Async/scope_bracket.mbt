@@ -748,6 +748,14 @@ pub async fn[A, E] run_speculative_wave(
     n,
     @Concurrent.Outcome::Interrupted(UserRequested("not started")),
   )
+  if @async.is_being_cancelled() {
+    for i in 0..<n {
+      results[i] = @Concurrent.Outcome::Interrupted(
+        UserRequested("wave cancelled"),
+      )
+    }
+    return results
+  }
   let status = @async.handle_cancellation(() => {
     @async.with_task_group(group => {
       for i in 0..<n {
@@ -756,17 +764,27 @@ pub async fn[A, E] run_speculative_wave(
         group.spawn_bg(() => {
           let out = task_fn() catch {
             err =>
-              @Concurrent.Outcome::Defect({
-                message: "speculative task raised: \{@debug.to_string(err)}",
-                location: "Async::run_speculative_wave",
-              })
+              if @async.is_being_cancelled() {
+                raise err
+              } else {
+                @Concurrent.Outcome::Defect({
+                  message: "speculative task raised: \{@debug.to_string(err)}",
+                  location: "Async::run_speculative_wave",
+                })
+              }
           }
-          results[idx] = out
+          if @async.is_being_cancelled() {
+            results[idx] = @Concurrent.Outcome::Interrupted(
+              UserRequested("wave cancelled"),
+            )
+          } else {
+            results[idx] = out
+          }
         })
       }
     })
   }) catch {
-    _ => Some(())
+    _ => if @async.is_being_cancelled() { None } else { Some(()) }
   }
   if status is None {
     for i in 0..<n {
@@ -796,21 +814,34 @@ pub async fn[A, E] race_outcomes(
       }),
     )
   }
+  if @async.is_being_cancelled() {
+    return (
+      "",
+      @Concurrent.Outcome::Interrupted(UserRequested("race_outcomes cancelled")),
+    )
+  }
   let winner : Ref[(String, @Concurrent.Outcome[A, E])?] = { val: None, }
   let status = @async.handle_cancellation(() => {
     @async.with_task_group(group => {
       for i in 0..<tasks.length() {
         let (name, task_fn) = tasks[i]
         group.spawn_bg(() => {
-          if winner.val is Some(_) {
+          if winner.val is Some(_) || @async.is_being_cancelled() {
             return
           }
           let out = task_fn() catch {
             err =>
-              @Concurrent.Outcome::Defect({
-                message: "raced task raised: \{@debug.to_string(err)}",
-                location: "Async::race_outcomes",
-              })
+              if @async.is_being_cancelled() {
+                raise err
+              } else {
+                @Concurrent.Outcome::Defect({
+                  message: "raced task raised: \{@debug.to_string(err)}",
+                  location: "Async::race_outcomes",
+                })
+              }
+          }
+          if @async.is_being_cancelled() {
+            return
           }
           if winner.val is None {
             winner.val = Some((name, out))
@@ -821,20 +852,23 @@ pub async fn[A, E] race_outcomes(
     })
   }) catch {
     RaceSettled => Some(())
-    err => {
-      if winner.val is None {
-        winner.val = Some(
-          (
-            "",
-            @Concurrent.Outcome::Defect({
-              message: "race group raised: \{@debug.to_string(err)}",
-              location: "Async::race_outcomes",
-            }),
-          ),
-        )
+    err =>
+      if @async.is_being_cancelled() {
+        None
+      } else {
+        if winner.val is None {
+          winner.val = Some(
+            (
+              "",
+              @Concurrent.Outcome::Defect({
+                message: "race group raised: \{@debug.to_string(err)}",
+                location: "Async::race_outcomes",
+              }),
+            ),
+          )
+        }
+        Some(())
       }
-      Some(())
-    }
   }
   match winner.val {
     Some(w) => w

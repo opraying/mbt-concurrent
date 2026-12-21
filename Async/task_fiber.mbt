@@ -120,6 +120,10 @@ pub async fn[A, E] Task::run(
       UserRequested("Task::run cancelled before start"),
     )
   }
+  let saved = current_fiber_id.val
+  defer {
+    current_fiber_id.val = saved
+  }
   match
     (@async.handle_cancellation(() => (self.0)()) catch {
       err =>
@@ -958,49 +962,35 @@ pub struct Fiber[A, E] {
 let next_fiber_id : Ref[UInt64] = { val: 1UL, }
 
 ///|
-let active_fiber_ids : Array[UInt64] = []
+let current_fiber_id : Ref[UInt64?] = { val: None, }
 
 ///|
-fn push_active_fiber_id(id_val : UInt64) -> Unit {
-  active_fiber_ids.push(id_val)
+async fn[X] suspend_preserving_fiber(f : async () -> X) -> X {
+  let saved = current_fiber_id.val
+  current_fiber_id.val = None
+  defer {
+    current_fiber_id.val = saved
+  }
+  f()
 }
 
 ///|
-fn pop_active_fiber_id(id_val : UInt64) -> Unit {
-  let mut idx = active_fiber_ids.length()
-  while idx > 0 {
-    idx = idx - 1
-    if active_fiber_ids[idx] == id_val {
-      ignore(active_fiber_ids.remove(idx))
-      return
-    }
+async fn[X] suspend_preserving_fiber_noraise(
+  f : async () -> X noraise,
+) -> X noraise {
+  let saved = current_fiber_id.val
+  current_fiber_id.val = None
+  defer {
+    current_fiber_id.val = saved
   }
-}
-
-///|
-fn promote_active_fiber_id(id_val : UInt64) -> Unit {
-  let mut idx = active_fiber_ids.length()
-  while idx > 0 {
-    idx = idx - 1
-    if active_fiber_ids[idx] == id_val {
-      if idx != active_fiber_ids.length() - 1 {
-        ignore(active_fiber_ids.remove(idx))
-        active_fiber_ids.push(id_val)
-      }
-      return
-    }
-  }
+  f()
 }
 
 ///|
 /// Return the currently executing fiber's id, or `None` when called outside a
 /// forked `Fiber` (and outside `Task::with_fiber`) (Effect `Fiber.getCurrent` parity).
 pub fn Fiber::get_current() -> UInt64? {
-  if active_fiber_ids.is_empty() {
-    None
-  } else {
-    Some(active_fiber_ids[active_fiber_ids.length() - 1])
-  }
+  current_fiber_id.val
 }
 
 ///|
@@ -1028,8 +1018,10 @@ fn[A, E] spawn_fiber_internal(
   next_fiber_id.val = id_val + 1UL
   let on_settle : Array[() -> Unit] = []
   let task = group.spawn(allow_failure=true, no_wait~, () => {
-    push_active_fiber_id(id_val)
-    defer pop_active_fiber_id(id_val)
+    current_fiber_id.val = Some(id_val)
+    defer {
+      current_fiber_id.val = None
+    }
     let exit_ref : Ref[@Concurrent.Exit[A, E]?] = { val: None, }
     defer {
       let final_exit : @Concurrent.Exit[A, E] = match exit_ref.val {

@@ -179,7 +179,13 @@ pub fn[A, B, E, F] Task::match_cause(
   on_success~ : (A) -> B,
 ) -> Task[B, F] {
   Task(async fn() -> @Concurrent.Exit[B, F] noraise {
-    match self.run() {
+    let exit = self.run()
+    if @async.is_being_cancelled() {
+      return @Concurrent.Exit::interrupt(
+        UserRequested("Task::match_cause cancelled"),
+      )
+    }
+    match exit {
       ExitSuccess(a) => ExitSuccess(on_success(a))
       ExitFailure(cause) => ExitSuccess(on_failure(cause))
     }
@@ -270,6 +276,11 @@ pub fn[A, E, F] Task::ignore(self : Task[A, E]) -> Task[Unit, F] {
 pub fn[A, E, F] Task::ignore_cause(self : Task[A, E]) -> Task[Unit, F] {
   Task(async fn() -> @Concurrent.Exit[Unit, F] noraise {
     ignore(self.run())
+    if @async.is_being_cancelled() {
+      return @Concurrent.Exit::interrupt(
+        UserRequested("Task::ignore_cause cancelled"),
+      )
+    }
     ExitSuccess(())
   })
 }
@@ -524,15 +535,10 @@ pub fn[E] Task::yield_now(priority? : Int32) -> Task[Unit, E] {
 /// Cooperatively yield to the scheduler so other ready fibers can run.
 /// Returns `true` after resuming, or `false` if cancelled while yielding.
 pub async fn yield_now() -> Bool noraise {
-  let saved = Fiber::get_current()
-  let r = @async.handle_cancellation(() => @async.pause()) catch { _ => None }
-  if r is Some(_) {
-    match saved {
-      Some(fid) => promote_active_fiber_id(fid)
-      None => ()
-    }
-  }
-  r is Some(_)
+  suspend_preserving_fiber_noraise(() => {
+    let r = @async.handle_cancellation(() => @async.pause()) catch { _ => None }
+    r is Some(_)
+  })
 }
 
 ///|
@@ -1359,15 +1365,16 @@ pub fn Task::annotate_logs_scoped(
       )
     }
     let prev = env_ref.val
+    let prior = prev.snapshot_log_annotations(copied[:])
     env_ref.val = prev.annotate_logs(copied[:])
     match
       scope.add_finalizer("annotate_logs_scoped", _status => {
-        env_ref.val = prev
+        env_ref.val = env_ref.val.restore_log_annotations(prior[:])
         Ok(())
       }) {
       Ok(_) => @Concurrent.Exit::succeed(())
       Err(msg) => {
-        env_ref.val = prev
+        env_ref.val = env_ref.val.restore_log_annotations(prior[:])
         @Concurrent.Exit::fail(msg)
       }
     }
@@ -1396,8 +1403,11 @@ pub fn[A, E] Task::with_fiber(f : (UInt64) -> Task[A, E]) -> Task[A, E] {
     match Fiber::get_current() {
       Some(fid) => f(fid).run()
       None => {
-        push_active_fiber_id(0UL)
-        defer pop_active_fiber_id(0UL)
+        let prev = current_fiber_id.val
+        current_fiber_id.val = Some(0UL)
+        defer {
+          current_fiber_id.val = prev
+        }
         f(0UL).run()
       }
     }

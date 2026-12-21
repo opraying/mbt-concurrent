@@ -692,6 +692,64 @@ pub fn Env::annotate_logs(
 }
 
 ///|
+fn Env::snapshot_log_annotations(
+  self : Env,
+  annotations : ArrayView[(String, String)],
+) -> Array[(String, String?)] {
+  let keys : Array[String] = []
+  for pair in annotations {
+    let mut seen = false
+    for k in keys {
+      if k == pair.0 {
+        seen = true
+        break
+      }
+    }
+    if !seen {
+      keys.push(pair.0)
+    }
+  }
+  let prior : Array[(String, String?)] = []
+  for k in keys {
+    let mut found : String? = None
+    for existing in self.log_annotations_val {
+      if existing.0 == k {
+        found = Some(existing.1)
+      }
+    }
+    prior.push((k, found))
+  }
+  prior
+}
+
+///|
+fn Env::restore_log_annotations(
+  self : Env,
+  prior : ArrayView[(String, String?)],
+) -> Env {
+  let next : Array[(String, String)] = []
+  for existing in self.log_annotations_val {
+    let mut matched = false
+    for p in prior {
+      if p.0 == existing.0 {
+        matched = true
+        break
+      }
+    }
+    if !matched {
+      next.push(existing)
+    }
+  }
+  for p in prior {
+    match p.1 {
+      Some(old_val) => next.push((p.0, old_val))
+      None => ()
+    }
+  }
+  { ..self, log_annotations_val: next, }
+}
+
+///|
 /// Return a new `Env` with a log span named `label` started now on this `Env`'s clock.
 /// Every entry logged through the returned `Env` carries a `label=<elapsed>ms` annotation.
 pub fn Env::with_log_span(self : Env, label : String) -> Env {

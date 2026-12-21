@@ -113,7 +113,11 @@ pub fn[D : @Concurrent.ToDuration] TestHarness::advance(
   self : TestHarness,
   duration : D,
 ) -> Int32 {
-  let ms = duration.to_duration().to_millis().unwrap_or(0L)
+  let dur = duration.to_duration()
+  let ms = match dur {
+    Infinity => 9_223_372_036_854_775_807L
+    Finite(_) => dur.to_millis().unwrap_or(0L)
+  }
   self.test_clock_.adjust(ms)
 }
 
@@ -133,7 +137,11 @@ pub async fn[D : @Concurrent.ToDuration] TestHarness::advance_until_idle(
   step : D,
   max_steps~ : Int32 = 256,
 ) -> Int32 noraise {
-  let step_ms = step.to_duration().to_millis().unwrap_or(1L)
+  let dur = step.to_duration()
+  let step_ms = match dur {
+    Infinity => 9_223_372_036_854_775_807L
+    Finite(_) => dur.to_millis().unwrap_or(1L)
+  }
   let delta = if step_ms <= 0L { 1L } else { step_ms }
   let limit = if max_steps <= 0 { 1 } else { max_steps }
   let mut total_fired = 0
