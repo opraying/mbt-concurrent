@@ -4,14 +4,9 @@
       "targets": [
         "Persistence.KeyValueStore",
         "Persistence.TypedKeyValueStore",
-        "Platform.*"
-      ],
-      "na": [
-        "layerSql"
-      ],
-      "naReasons": {
-        "layerSql": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
-      }
+        "Platform.*",
+        "Sql.KeyValueStoreSql"
+      ]
     },
     "persistence/PersistedCache": {
       "targets": [
@@ -40,17 +35,9 @@
       "targets": [
         "Persistence.ResultPersistence",
         "Persistence.ResultPersistenceStore",
-        "Redis.ResultPersistenceRedis"
-      ],
-      "na": [
-        "layerBackingSqlMultiTable",
-        "layerBackingSql",
-        "layerSqlMultiTable",
-        "layerSql"
-      ],
-      "naReasons": {
-        "layerBackingSqlMultiTable|layerBackingSql|layerSqlMultiTable|layerSql": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
-      }
+        "Redis.ResultPersistenceRedis",
+        "Sql.ResultPersistenceSql"
+      ]
     },
     "persistence/RateLimiter": {
       "targets": [

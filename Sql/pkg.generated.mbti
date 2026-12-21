@@ -188,6 +188,11 @@ pub fn Fragment::returning_fragment(Self, Self) -> Self
 pub impl Add for Fragment
 pub impl SqlArg for Fragment
 
+pub(all) struct KeyValueStoreSql {
+}
+pub fn KeyValueStoreSql::layer_sql(table? : String, tag? : @Layer.ServiceTag[@Persistence.KeyValueStore]) -> @Layer.Layer[SqlError]
+pub async fn KeyValueStoreSql::make_sql(SqlClient, table? : String) -> @Concurrent.Outcome[@Persistence.KeyValueStore, SqlError] noraise
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Migration {
   id : Int32
@@ -275,6 +280,15 @@ pub(all) struct ResolvedMigration {
   name : String
   load : async () -> @Concurrent.Outcome[async (SqlClient) -> @Concurrent.Outcome[Unit, SqlError] noraise, MigrationError] noraise
 }
+
+pub(all) struct ResultPersistenceSql {
+}
+pub fn ResultPersistenceSql::layer_backing_sql(table? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[SqlError]
+pub fn ResultPersistenceSql::layer_backing_sql_multi_table(table_prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[SqlError]
+pub fn ResultPersistenceSql::layer_sql(table? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[SqlError]
+pub fn ResultPersistenceSql::layer_sql_multi_table(table_prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[SqlError]
+pub async fn ResultPersistenceSql::make_sql(SqlClient, table? : String, clock? : @Concurrent.Clock?) -> @Concurrent.Outcome[@Persistence.ResultPersistence, SqlError] noraise
+pub fn ResultPersistenceSql::make_sql_multi_table(SqlClient, table_prefix? : String, clock? : @Concurrent.Clock?) -> @Persistence.ResultPersistence
 
 pub struct Row {
   // private fields

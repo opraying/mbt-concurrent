@@ -85,6 +85,23 @@ export const suite = {
     await add("fail-in-merge", { layer: { t: "mergeAll", xs: [L("A"), L("B", [], { fail: true }), L("C")] } })
     await add("nested-merge", { layer: { t: "merge", a: { t: "merge", a: L("A"), b: L("B") }, b: { t: "merge", a: L("C"), b: L("D") } } })
     await add("provide-merge-overrides", { layer: { t: "provideMerge", self: L("A", ["B"]), that: { t: "merge", a: L("A"), b: L("B") } } })
+    await add("mergeAll-empty", { layer: { t: "mergeAll", xs: [] } })
+    await add("mergeAll-single", { layer: { t: "mergeAll", xs: [L("A")] } })
+    await add("mergeAll-four", { layer: { t: "mergeAll", xs: [L("A"), L("B"), L("C"), L("D")] } })
+    await add("provide-chain-4", { layer: { t: "provide", self: L("D", ["C"]), that: { t: "provide", self: L("C", ["B"]), that: { t: "provide", self: L("B", ["A"]), that: L("A") } } } })
+    await add("provideMerge-chain-4", { layer: { t: "provideMerge", self: L("D", ["C", "B", "A"]), that: { t: "provideMerge", self: L("C", ["B", "A"]), that: { t: "provideMerge", self: L("B", ["A"]), that: L("A") } } } })
+    await add("deep-diamond", { shared: { a: L("A"), b: { t: "provide", self: L("B", ["A"]), that: ref("a") }, c: { t: "provide", self: L("C", ["A"]), that: ref("a") } }, layer: { t: "provideMerge", self: L("E", ["B", "C", "D"]), that: { t: "mergeAll", xs: [ref("b"), ref("c"), { t: "provide", self: L("D", ["B", "C"]), that: { t: "merge", a: ref("b"), b: ref("c") } }] } } })
+    await add("shared-three-consumers", { shared: { a: L("A") }, layer: { t: "mergeAll", xs: [{ t: "provide", self: L("B", ["A"]), that: ref("a") }, { t: "provide", self: L("C", ["A"]), that: ref("a") }, { t: "provide", self: L("D", ["A"]), that: ref("a") }] } })
+    await add("fresh-in-provideMerge", { shared: { a: L("A") }, layer: { t: "merge", a: { t: "provideMerge", self: L("B", ["A"]), that: ref("a") }, b: { t: "provideMerge", self: L("C", ["A"]), that: { t: "fresh", l: ref("a") } } } })
+    await add("fresh-nested", { shared: { a: L("A") }, layer: { t: "merge", a: { t: "fresh", l: { t: "fresh", l: ref("a") } }, b: ref("a") } })
+    await add("fail-deep-chain-end", { layer: { t: "provide", self: L("C", ["B"], { fail: true }), that: { t: "provide", self: L("B", ["A"]), that: L("A") } } })
+    await add("fail-deep-chain-mid", { layer: { t: "provide", self: L("C", ["B"]), that: { t: "provide", self: L("B", ["A"], { fail: true }), that: L("A") } } })
+    await add("fail-provideMerge-self", { layer: { t: "provideMerge", self: L("B", ["A"], { fail: true }), that: L("A") } })
+    await add("fail-provideMerge-that", { layer: { t: "provideMerge", self: L("B", ["A"]), that: L("A", [], { fail: true }) } })
+    await add("fail-diamond-right", { shared: { a: L("A") }, layer: { t: "merge", a: { t: "provide", self: L("B", ["A"]), that: ref("a") }, b: { t: "provide", self: L("C", ["A"], { fail: true }), that: ref("a") } } })
+    await add("fail-shared-once", { shared: { a: L("A", [], { fail: true }) }, layer: { t: "merge", a: ref("a"), b: ref("a") } })
+    await add("fail-fresh-twice", { shared: { a: L("A", [], { fail: true }) }, layer: { t: "merge", a: { t: "fresh", l: ref("a") }, b: { t: "fresh", l: ref("a") } } })
+    await add("merge-override-provide", { layer: { t: "provide", self: L("C", ["A"]), that: { t: "merge", a: L("A"), b: L("A") } } })
 
     // ---- Context operations
     const runCtx = (spec) => {
@@ -114,6 +131,16 @@ export const suite = {
     addCtx("omit", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "omit", keys: ["B", "Z"] }], get: ["A", "B", "C"] })
     addCtx("pick-then-add", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "pick", keys: ["B"] }, { t: "add", k: "A", v: 7 }], get: ["A", "B"] })
     addCtx("omit-all", { base: [["A", 1], ["B", 2]], ops: [{ t: "omit", keys: ["A", "B"] }, { t: "add", k: "C", v: 0 }], get: ["A", "C"] })
+    addCtx("empty", { base: [], ops: [], get: ["A"] })
+    addCtx("mergeAll-3", { base: [["A", 1]], ops: [{ t: "mergeAll", with: [[["B", 2]], [["C", 3], ["A", 9]]] }], get: ["A", "B", "C"] })
+    addCtx("pick-empty", { base: [["A", 1], ["B", 2]], ops: [{ t: "pick", keys: [] }], get: ["A", "B"] })
+    addCtx("pick-missing", { base: [["A", 1], ["B", 2]], ops: [{ t: "pick", keys: ["B", "Z"] }], get: ["A", "B", "Z"] })
+    addCtx("omit-all-check", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "omit", keys: ["A", "B", "C"] }], get: ["A", "B", "C"] })
+    addCtx("omit-missing", { base: [["A", 1], ["B", 2]], ops: [{ t: "omit", keys: ["Z"] }], get: ["A", "B"] })
+    addCtx("add-omit-add", { base: [["A", 1], ["B", 2]], ops: [{ t: "omit", keys: ["A"] }, { t: "add", k: "A", v: 99 }, { t: "add", k: "C", v: 3 }], get: ["A", "B", "C"] })
+    addCtx("pick-then-merge", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "pick", keys: ["A", "C"] }, { t: "merge", with: [["B", 20], ["C", 30]] }], get: ["A", "B", "C"] })
+    addCtx("omit-then-pick", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "omit", keys: ["B"] }, { t: "pick", keys: ["B", "C"] }], get: ["A", "B", "C"] })
+    addCtx("mergeLeft-override", { base: [["A", 1], ["B", 2]], ops: [{ t: "mergeLeft", with: [["A", 99], ["C", 3]] }], get: ["A", "B", "C"] })
     return out
   }
 }

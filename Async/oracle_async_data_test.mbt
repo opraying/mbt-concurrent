@@ -73,5 +73,5 @@ let oracle_async_fixture : String =
 let oracle_async_allowlist : String =
   #|{
   #| "sem/zero": "Forced by the API: MultiSemaphore::release clamps availability to max_permits, so releasing a permit on a 0-permit semaphore stays at 0; Effect Semaphore.release can raise availability above the constructed permit count",
-  #| "clock/race-ready-wins": "Forced by the scheduler: Task::race of a already-succeeded task against a sleep completes as soon as it is forked, while Effect's forked race stays pending until a TestClock/scheduler turn (adjust(0) in this case)"
+  #| "clock/race-ready-wins": "Forced by the scheduler: Task::race of an already-succeeded task against a sleep completes as soon as it is forked, while Effect's forked race stays pending until a TestClock/scheduler turn (adjust(0) in this case)"
   #|}

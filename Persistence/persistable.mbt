@@ -414,20 +414,180 @@ pub fn[K, V, E] Persistable::deserialize_exit(
 }
 
 ///|
-/// Durable exit-result persistence service backed by a `KeyValueStore` with
-/// injectable `@Concurrent.Clock` support for deterministic TTL expiration.
+/// Raw backing store for a single `store_id` namespace inside `ResultPersistence`
+/// (Effect `BackingPersistenceStore` parity). Operates on JSON-serialized exit
+/// payloads and optional absolute expiration timestamps in epoch milliseconds.
+pub struct BackingPersistenceStore {
+  priv get_fn : async (String, Int64) -> @Concurrent.Outcome[
+    String?,
+    StoreError,
+  ] noraise
+  priv get_many_fn : async (ArrayView[String], Int64) -> @Concurrent.Outcome[
+    Array[String?],
+    StoreError,
+  ] noraise
+  priv set_fn : async (String, String, Int64?) -> @Concurrent.Outcome[
+    Unit,
+    StoreError,
+  ] noraise
+  priv set_many_fn : async (ArrayView[(String, String, Int64?)]) -> @Concurrent.Outcome[
+    Unit,
+    StoreError,
+  ] noraise
+  priv remove_fn : async (String) -> @Concurrent.Outcome[Bool, StoreError] noraise
+  priv clear_fn : async () -> @Concurrent.Outcome[Unit, StoreError] noraise
+}
+
+///|
+/// Construct a `BackingPersistenceStore` from raw async storage operations.
+pub fn BackingPersistenceStore::make(
+  get~ : async (String, Int64) -> @Concurrent.Outcome[String?, StoreError] noraise,
+  get_many~ : async (ArrayView[String], Int64) -> @Concurrent.Outcome[
+    Array[String?],
+    StoreError,
+  ] noraise,
+  set~ : async (String, String, Int64?) -> @Concurrent.Outcome[Unit, StoreError] noraise,
+  set_many~ : async (ArrayView[(String, String, Int64?)]) -> @Concurrent.Outcome[
+    Unit,
+    StoreError,
+  ] noraise,
+  remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError] noraise,
+  clear~ : async () -> @Concurrent.Outcome[Unit, StoreError] noraise,
+) -> BackingPersistenceStore {
+  {
+    get_fn: get,
+    get_many_fn: get_many,
+    set_fn: set,
+    set_many_fn: set_many,
+    remove_fn: remove,
+    clear_fn: clear,
+  }
+}
+
+///|
+fn kv_backing_store(store : KeyValueStore) -> BackingPersistenceStore {
+  let get_one = async fn(
+    pk : String,
+    now_ms : Int64,
+  ) -> @Concurrent.Outcome[String?, StoreError] noraise {
+    match store.get(pk) {
+      Success(None) => @Concurrent.Outcome::Success(None)
+      Success(Some(raw)) =>
+        match decode_persisted_result_envelope(raw) {
+          Err(msg) =>
+            @Concurrent.Outcome::Failure(
+              StoreError::CodecError(
+                "Failed to parse value for key \{pk} from backing store: \{msg}",
+              ),
+            )
+          Ok(None) | Ok(Some((Null, _))) => @Concurrent.Outcome::Success(None)
+          Ok(Some((value, expires_at))) =>
+            if expires_at is Some(exp) && exp <= now_ms {
+              ignore(
+                @async.protect_from_cancel(() => store.remove(pk)) catch {
+                  _ => @Concurrent.Outcome::Success(false)
+                },
+              )
+              @Concurrent.Outcome::Success(None)
+            } else {
+              @Concurrent.Outcome::Success(Some(value.stringify()))
+            }
+        }
+      Failure(e) => Failure(e)
+      FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+      Interrupted(r) => Interrupted(r)
+      InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+      Defect(d) => Defect(d)
+    }
+  }
+  let get_many = async fn(
+    keys : ArrayView[String],
+    now_ms : Int64,
+  ) -> @Concurrent.Outcome[Array[String?], StoreError] noraise {
+    let out : Array[String?] = Array(capacity=keys.length())
+    for k in keys {
+      match get_one(k, now_ms) {
+        Success(v) => out.push(v)
+        Failure(e) => return Failure(e)
+        FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+        Interrupted(r) => return Interrupted(r)
+        InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+        Defect(d) => return Defect(d)
+      }
+    }
+    @Concurrent.Outcome::Success(out)
+  }
+  let set_one = async fn(
+    pk : String,
+    payload : String,
+    expires_at : Int64?,
+  ) -> @Concurrent.Outcome[Unit, StoreError] noraise {
+    store.set(pk, encode_persisted_result_envelope(expires_at, payload))
+  }
+  let set_many = async fn(
+    entries : ArrayView[(String, String, Int64?)],
+  ) -> @Concurrent.Outcome[Unit, StoreError] noraise {
+    for entry in entries {
+      let (pk, payload, expires_at) = entry
+      let res = store.set(
+        pk,
+        encode_persisted_result_envelope(expires_at, payload),
+      )
+      match res {
+        Success(_) => ()
+        Failure(e) => return Failure(e)
+        FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
+        Interrupted(r) => return Interrupted(r)
+        InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
+        Defect(d) => return Defect(d)
+      }
+    }
+    @Concurrent.Outcome::Success(())
+  }
+  let remove_one = async fn(
+    pk : String,
+  ) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+    store.remove(pk)
+  }
+  let clear_all = async fn() -> @Concurrent.Outcome[Unit, StoreError] noraise {
+    store.clear()
+  }
+  BackingPersistenceStore::make(
+    get=get_one,
+    get_many~,
+    set=set_one,
+    set_many~,
+    remove=remove_one,
+    clear=clear_all,
+  )
+}
+
+///|
+/// Durable exit-result persistence service backed by a `KeyValueStore` or custom
+/// `BackingPersistenceStore` factory, with injectable `@Concurrent.Clock` support
+/// for deterministic TTL expiration.
 pub struct ResultPersistence {
-  priv store : KeyValueStore
+  priv make_backing : (String) -> BackingPersistenceStore
   priv clock : @Concurrent.Clock?
 }
 
 ///|
 /// Typed, store-ID-namespaced exit store created from a `ResultPersistence`.
 pub struct ResultPersistenceStore[K, V, E] {
-  priv store : KeyValueStore
+  priv backing : BackingPersistenceStore
   priv persistable : Persistable[K, V, E]
   priv time_to_live : (@Concurrent.Exit[V, E], K) -> @Concurrent.Duration
   priv clock : @Concurrent.Clock?
+}
+
+///|
+/// Construct a `ResultPersistence` from a custom per-`store_id` backing store
+/// factory (used by SQL single-table and multi-table persistence layers).
+pub fn ResultPersistence::from_backing(
+  make_store~ : (String) -> BackingPersistenceStore,
+  clock~ : @Concurrent.Clock? = None,
+) -> ResultPersistence {
+  { make_backing: make_store, clock, }
 }
 
 ///|
@@ -438,7 +598,12 @@ pub fn ResultPersistence::from_kv(
   store : KeyValueStore,
   clock~ : @Concurrent.Clock? = None,
 ) -> ResultPersistence {
-  { store, clock, }
+  {
+    make_backing: store_id => {
+      kv_backing_store(store.prefix_view(persistence_store_namespace(store_id)))
+    },
+    clock,
+  }
 }
 
 ///|
@@ -446,7 +611,7 @@ pub fn ResultPersistence::from_kv(
 pub fn ResultPersistence::memory(
   clock~ : @Concurrent.Clock? = None,
 ) -> ResultPersistence {
-  { store: KeyValueStore::memory(), clock, }
+  ResultPersistence::from_kv(KeyValueStore::memory(), clock~)
 }
 
 ///|
@@ -552,8 +717,8 @@ pub fn[K, V, E] ResultPersistence::make_store(
     _key,
   ) => @Concurrent.Duration::Infinity,
 ) -> ResultPersistenceStore[K, V, E] {
-  let scoped = self.store.prefix_view(persistence_store_namespace(store_id))
-  { store: scoped, persistable, time_to_live, clock: self.clock, }
+  let backing = (self.make_backing)(store_id)
+  { backing, persistable, time_to_live, clock: self.clock, }
 }
 
 ///|
@@ -632,33 +797,12 @@ pub async fn[K, V, E] ResultPersistenceStore::get(
     )
   }
   let pk = self.persistable.primary_key(key)
-  match self.store.get(pk) {
+  match (self.backing.get_fn)(pk, self.now_ms()) {
     Success(None) => @Concurrent.Outcome::Success(None)
-    Success(Some(raw)) =>
-      match decode_persisted_result_envelope(raw) {
-        Err(msg) =>
-          @Concurrent.Outcome::Failure(
-            StoreError::CodecError(
-              "Failed to parse value for key \{pk} from backing store: \{msg}",
-            ),
-          )
-        Ok(None) | Ok(Some((Null, _))) => @Concurrent.Outcome::Success(None)
-        Ok(Some((value, expires_at))) => {
-          let payload = value.stringify()
-          if expires_at is Some(exp) && exp <= self.now_ms() {
-            ignore(
-              @async.protect_from_cancel(() => self.store.remove(pk)) catch {
-                _ => @Concurrent.Outcome::Success(false)
-              },
-            )
-            @Concurrent.Outcome::Success(None)
-          } else {
-            match self.persistable.deserialize_exit(payload) {
-              Ok(exit) => @Concurrent.Outcome::Success(Some(exit))
-              Err(e) => @Concurrent.Outcome::Failure(e)
-            }
-          }
-        }
+    Success(Some(payload)) =>
+      match self.persistable.deserialize_exit(payload) {
+        Ok(exit) => @Concurrent.Outcome::Success(Some(exit))
+        Err(e) => @Concurrent.Outcome::Failure(e)
       }
     Failure(e) => Failure(e)
     FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
@@ -674,18 +818,39 @@ pub async fn[K, V, E] ResultPersistenceStore::get_many(
   self : ResultPersistenceStore[K, V, E],
   keys : ArrayView[K],
 ) -> @Concurrent.Outcome[Array[@Concurrent.Exit[V, E]?], StoreError] noraise {
-  let out : Array[@Concurrent.Exit[V, E]?] = Array(capacity=keys.length())
-  for k in keys {
-    match self.get(k) {
-      Success(v) => out.push(v)
-      Failure(e) => return Failure(e)
-      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
-      Interrupted(r) => return Interrupted(r)
-      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
-      Defect(d) => return Defect(d)
-    }
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("ResultPersistenceStore::get_many cancelled"),
+    )
   }
-  @Concurrent.Outcome::Success(out)
+  if keys.is_empty() {
+    return @Concurrent.Outcome::Success([])
+  }
+  let pks : Array[String] = Array(capacity=keys.length())
+  for k in keys {
+    pks.push(self.persistable.primary_key(k))
+  }
+  match (self.backing.get_many_fn)(pks[:], self.now_ms()) {
+    Success(raws) => {
+      let out : Array[@Concurrent.Exit[V, E]?] = Array(capacity=raws.length())
+      for raw in raws {
+        match raw {
+          None => out.push(None)
+          Some(payload) =>
+            match self.persistable.deserialize_exit(payload) {
+              Ok(exit) => out.push(Some(exit))
+              Err(e) => return @Concurrent.Outcome::Failure(e)
+            }
+        }
+      }
+      @Concurrent.Outcome::Success(out)
+    }
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+    Defect(d) => Defect(d)
+  }
 }
 
 ///|
@@ -721,27 +886,41 @@ pub async fn[K, V, E] ResultPersistenceStore::set(
     Err(e) => return @Concurrent.Outcome::Failure(e)
   }
   let pk = self.persistable.primary_key(key)
-  self.store.set(pk, encode_persisted_result_envelope(expires_at, serialized))
+  (self.backing.set_fn)(pk, serialized, expires_at)
 }
 
 ///|
-/// Persist multiple `(key, exit)` entries sequentially.
+/// Persist multiple `(key, exit)` entries.
 pub async fn[K, V, E] ResultPersistenceStore::set_many(
   self : ResultPersistenceStore[K, V, E],
   entries : ArrayView[(K, @Concurrent.Exit[V, E])],
 ) -> @Concurrent.Outcome[Unit, StoreError] noraise {
+  if @async.is_being_cancelled() {
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("ResultPersistenceStore::set_many cancelled"),
+    )
+  }
+  let encoded : Array[(String, String, Int64?)] = Array(
+    capacity=entries.length(),
+  )
+  let now = self.now_ms()
   for pair in entries {
     let (k, ex) = pair
-    match self.set(k, ex) {
-      Success(_) => ()
-      Failure(e) => return Failure(e)
-      FailureWithCleanup(e, cfs) => return FailureWithCleanup(e, cfs)
-      Interrupted(r) => return Interrupted(r)
-      InterruptedWithCleanup(r, cfs) => return InterruptedWithCleanup(r, cfs)
-      Defect(d) => return Defect(d)
+    let effective_ttl = (self.time_to_live)(ex, k)
+    let expires_at = match duration_to_ms_opt(effective_ttl) {
+      None => None
+      Some(ms) => if ms <= 0L { continue } else { Some(now + ms) }
     }
+    let serialized = match self.persistable.serialize_exit(ex) {
+      Ok(s) => s
+      Err(e) => return @Concurrent.Outcome::Failure(e)
+    }
+    encoded.push((self.persistable.primary_key(k), serialized, expires_at))
   }
-  @Concurrent.Outcome::Success(())
+  if encoded.is_empty() {
+    return @Concurrent.Outcome::Success(())
+  }
+  (self.backing.set_many_fn)(encoded[:])
 }
 
 ///|
@@ -751,7 +930,7 @@ pub async fn[K, V, E] ResultPersistenceStore::remove(
   key : K,
 ) -> @Concurrent.Outcome[Bool, StoreError] noraise {
   let pk = self.persistable.primary_key(key)
-  self.store.remove(pk)
+  (self.backing.remove_fn)(pk)
 }
 
 ///|
@@ -759,7 +938,7 @@ pub async fn[K, V, E] ResultPersistenceStore::remove(
 pub async fn[K, V, E] ResultPersistenceStore::clear(
   self : ResultPersistenceStore[K, V, E],
 ) -> @Concurrent.Outcome[Unit, StoreError] noraise {
-  self.store.clear()
+  (self.backing.clear_fn)()
 }
 
 ///|

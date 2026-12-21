@@ -66,6 +66,10 @@ pub struct KeyValueStore {
     Unit,
     StoreError,
   ])?
+  priv clear_prefix_fn : (async (String) -> @Concurrent.Outcome[
+    Unit,
+    StoreError,
+  ])?
 }
 
 ///|
@@ -191,6 +195,7 @@ pub fn KeyValueStore::memory() -> KeyValueStore {
     },
     atomic_cas: true,
     modify_fn: None,
+    clear_prefix_fn: None,
   }
 }
 
@@ -227,6 +232,9 @@ pub fn KeyValueStore::custom(
     Bytes?,
     StoreError,
   ],
+  get_string? : async (String) -> @Concurrent.Outcome[String?, StoreError],
+  set_string? : async (String, String) -> @Concurrent.Outcome[Unit, StoreError],
+  clear_prefix? : async (String) -> @Concurrent.Outcome[Unit, StoreError],
 ) -> KeyValueStore {
   let (cas_fn, atomic_cas) = match compare_and_set {
     Some(f) => (f, true)
@@ -241,8 +249,9 @@ pub fn KeyValueStore::custom(
     cas_fn,
     atomic_cas,
     modify_fn: modify_atomic,
-    get_string_fn: None,
-    set_string_fn: None,
+    get_string_fn: get_string,
+    set_string_fn: set_string,
+    clear_prefix_fn: clear_prefix,
   }
 }
 
@@ -541,6 +550,8 @@ pub async fn KeyValueStore::clear_prefix(
 ) -> @Concurrent.Outcome[Unit, StoreError] noraise {
   if prefix.is_empty() {
     self.clear()
+  } else if self.clear_prefix_fn is Some(f) {
+    run_store_op("KeyValueStore::clear_prefix", () => f(prefix))
   } else {
     self.prefix_view(prefix).clear()
   }
@@ -710,6 +721,10 @@ pub fn KeyValueStore::prefix_view(
     atomic_cas: parent.atomic_cas,
     modify_fn: match parent.modify_fn {
       Some(m) => Some(async fn(key, f) { m(prefix + key, f) })
+      None => None
+    },
+    clear_prefix_fn: match parent.clear_prefix_fn {
+      Some(f) => Some(async fn(sub) { f(prefix + sub) })
       None => None
     },
   }

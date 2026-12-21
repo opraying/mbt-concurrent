@@ -53,14 +53,10 @@
         "Rpc.RpcServer"
       ],
       "na": [
-        "makeProtocolWithHttpEffectWebsocket",
-        "layerProtocolWebsocket",
-        "toHttpEffectWebsocket",
         "makeProtocolWorkerRunner",
         "layerProtocolWorkerRunner"
       ],
       "naReasons": {
-        "makeProtocolWithHttpEffectWebsocket|layerProtocolWebsocket|toHttpEffectWebsocket": "HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn",
         "makeProtocolWorkerRunner|layerProtocolWorkerRunner": "JavaScript Worker-thread protocol; MoonBit has no Worker host"
       }
     },
