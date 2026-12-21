@@ -180,3 +180,20 @@ test "Yaml.parse: duplicate keys, colons in plain scalars and bad merges fail" {
   }
   assert_true(msg.contains("merge keys copy more than 100000"), msg~)
 }
+
+///|
+test "wave16: Yaml handles escaped doubled single quotes with # and : inside scalars and keys" {
+  let v1 = @Encoding.Yaml::parse("msg: 'it''s # x'\n")
+  assert_eq(jget(v1, "msg"), @json.Json::string("it's # x"))
+
+  let v2 = @Encoding.Yaml::parse("'a''b: c': v\n")
+  assert_eq(jget(v2, "a'b: c"), @json.Json::string("v"))
+
+  let v3 = @Encoding.Yaml::parse(
+    "'k''1: # not a comment': 'v''2: # also literal' # real comment\n",
+  )
+  assert_eq(
+    jget(v3, "k'1: # not a comment"),
+    @json.Json::string("v'2: # also literal"),
+  )
+}

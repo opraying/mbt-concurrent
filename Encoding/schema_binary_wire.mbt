@@ -313,7 +313,7 @@ fn BReader::byte(self : BReader) -> Byte raise EncodingError {
 
 ///|
 fn BReader::take(self : BReader, n : Int32) -> BytesView raise EncodingError {
-  if n < 0 || self.pos + n > self.end {
+  if n < 0 || n > self.end - self.pos {
     raise sb_invalid("complete value")
   }
   let out = self.buf[self.pos:self.pos + n]
@@ -323,7 +323,7 @@ fn BReader::take(self : BReader, n : Int32) -> BytesView raise EncodingError {
 
 ///|
 fn BReader::enter(self : BReader, len : Int32) -> Int32 raise EncodingError {
-  if len < 0 || self.pos + len > self.end {
+  if len < 0 || len > self.end - self.pos {
     raise sb_invalid("complete value")
   }
   let saved = self.end
@@ -2105,7 +2105,7 @@ fn decode_struct_positional(sl : SL, r : BReader) -> Json raise EncodingError {
   let bitmap_bytes = (sl.optional_count + 7) >> 3
   let bitmap = r.pos
   if bitmap_bytes > 0 {
-    if r.pos + bitmap_bytes > r.end {
+    if bitmap_bytes > r.end - r.pos {
       raise sb_invalid("complete value")
     }
     r.pos += bitmap_bytes

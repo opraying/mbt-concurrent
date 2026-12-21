@@ -1664,6 +1664,13 @@ pub fn[A, E] HttpApiSchema::encode_sse_stream(
         }
         Halt(cause) => {
           done.val = true
+          if cause.is_interrupted_only() {
+            return @Stream.PullStep::Halt(
+              cause.map_error(_ => {
+                @Http.HttpBodyError::StreamError("SSE stream interrupted")
+              }),
+            )
+          }
           let data_str = match (cause.first_failure(), error_schema) {
             (Some(err), Some(es)) =>
               match es.encode_result(err) {
@@ -1995,12 +2002,20 @@ pub fn[A, E] HttpApiSchema::encode_ndjson_stream(
           @Stream.PullStep::Emit(out)
         }
         End => @Stream.PullStep::End
-        Halt(_cause) =>
-          @Stream.PullStep::Halt(
-            @Concurrent.Cause::fail(
-              @Http.HttpBodyError::StreamError("NDJSON stream failed"),
-            ),
-          )
+        Halt(cause) =>
+          if cause.is_interrupted_only() {
+            @Stream.PullStep::Halt(
+              cause.map_error(_ => {
+                @Http.HttpBodyError::StreamError("NDJSON stream interrupted")
+              }),
+            )
+          } else {
+            @Stream.PullStep::Halt(
+              @Concurrent.Cause::fail(
+                @Http.HttpBodyError::StreamError("NDJSON stream failed"),
+              ),
+            )
+          }
       }
     })
   })

@@ -79,7 +79,8 @@ fn yaml_find_mapping_colon(s : String) -> Int32 {
   let mut quote : Char? = None
   let mut escaped = false
   let mut flow_depth = 0
-  for i in 0..<chars.length() {
+  let mut i = 0
+  while i < chars.length() {
     let ch = chars[i]
     match quote {
       Some('"') =>
@@ -90,7 +91,14 @@ fn yaml_find_mapping_colon(s : String) -> Int32 {
         } else if ch == '"' {
           quote = None
         }
-      Some('\'') => if ch == '\'' { quote = None }
+      Some('\'') =>
+        if ch == '\'' {
+          if i + 1 < chars.length() && chars[i + 1] == '\'' {
+            i += 2
+            continue
+          }
+          quote = None
+        }
       Some(_) => ()
       None =>
         if (ch == '"' || ch == '\'') && yaml_quote_opens(chars, i) {
@@ -109,6 +117,7 @@ fn yaml_find_mapping_colon(s : String) -> Int32 {
           }
         }
     }
+    i += 1
   }
   -1
 }

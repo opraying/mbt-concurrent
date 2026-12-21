@@ -340,6 +340,10 @@ fn[A, E] encode_generic_item_stream(
                     for c in chunks {
                       out.push(c)
                     }
+                  Interrupted(reason) | InterruptedWithCleanup(reason, _) =>
+                    return @Stream.PullStep::Halt(
+                      @Concurrent.Cause::interrupt(reason),
+                    )
                   _ =>
                     return @Stream.PullStep::Halt(
                       @Concurrent.Cause::fail(
@@ -360,12 +364,20 @@ fn[A, E] encode_generic_item_stream(
           @Stream.PullStep::Emit(out)
         }
         End => @Stream.PullStep::End
-        Halt(_) =>
-          @Stream.PullStep::Halt(
-            @Concurrent.Cause::fail(
-              @Http.HttpBodyError::StreamError("response stream failed"),
-            ),
-          )
+        Halt(cause) =>
+          if cause.is_interrupted_only() {
+            @Stream.PullStep::Halt(
+              cause.map_error(_ => {
+                @Http.HttpBodyError::StreamError("response stream interrupted")
+              }),
+            )
+          } else {
+            @Stream.PullStep::Halt(
+              @Concurrent.Cause::fail(
+                @Http.HttpBodyError::StreamError("response stream failed"),
+              ),
+            )
+          }
       }
     })
   })
@@ -987,7 +999,9 @@ fn match_colon_suffix_path(
   let params : Map[String, String] = Map([])
   for i = 0; i < r_segs.length(); i = i + 1 {
     let rp = r_segs[i]
-    let ap = a_segs[i]
+    guard percent_decode_path_segment(a_segs[i]) is Some(ap) else {
+      return None
+    }
     match split_param_segment(rp) {
       Some((name, suffix)) =>
         if suffix.is_empty() {
@@ -1165,6 +1179,25 @@ pub fn HttpApiBuilder::to_router(self : HttpApiBuilder) -> @Http.HttpRouter {
         if om == meth && route_router_shape(opath) == shape {
           candidates.push((opath, oapp))
         }
+      }
+      // Prioritize more specific colon-suffix routes ahead of plain :param
+      // routes (preserving registration order on ties).
+      for i = 1; i < candidates.length(); i = i + 1 {
+        let cur = candidates[i]
+        let (cur_cnt, cur_len) = colon_suffix_specificity(cur.0)
+        let mut j = i
+        while j > 0 {
+          let (prev_cnt, prev_len) = colon_suffix_specificity(
+            candidates[j - 1].0,
+          )
+          if cur_cnt > prev_cnt || (cur_cnt == prev_cnt && cur_len > prev_len) {
+            candidates[j] = candidates[j - 1]
+            j -= 1
+          } else {
+            break
+          }
+        }
+        candidates[j] = cur
       }
       let dispatch_app : @Http.HttpApp = async fn(req) {
         let actual_path = req.path()

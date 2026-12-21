@@ -239,32 +239,50 @@ fn extract_parameters_from_doc(
   location : String,
   components_schemas : Map[String, @json.Json],
   out : Array[@json.Json],
+  path_param_names~ : Array[String] = [],
 ) -> Unit {
   register_container_definitions(doc, components_schemas)
   let schema = openapi_resolve_root(doc)
-  guard schema is Object(obj) && obj.get("properties") is Some(Object(props)) else {
-    return
-  }
-  let required = openapi_required_names(schema)
-  for name, prop_schema in props {
-    let is_required = location == "path" || required.contains(name)
-    // An optional parameter is absent rather than null in Effect's string
-    // codec, so its `null` alternative is not documented.
-    let prop_schema = if is_required {
-      prop_schema
-    } else {
-      drop_null_member(prop_schema)
+  match schema {
+    Object(obj) if obj.get("properties") is Some(Object(props)) => {
+      let required = openapi_required_names(schema)
+      for name, prop_schema in props {
+        let is_required = location == "path" || required.contains(name)
+        // An optional parameter is absent rather than null in Effect's string
+        // codec, so its `null` alternative is not documented.
+        let prop_schema = if is_required {
+          prop_schema
+        } else {
+          drop_null_member(prop_schema)
+        }
+        out.push(
+          @json.Json::object(
+            Map([
+              ("name", @json.Json::string(name)),
+              ("in", @json.Json::string(location)),
+              (
+                "schema",
+                string_tree_json_schema(rewrite_openapi_refs(prop_schema)),
+              ),
+              ("required", @json.Json::boolean(is_required)),
+            ]),
+          ),
+        )
+      }
     }
-    out.push(
-      @json.Json::object(
-        Map([
-          ("name", @json.Json::string(name)),
-          ("in", @json.Json::string(location)),
-          ("schema", string_tree_json_schema(rewrite_openapi_refs(prop_schema))),
-          ("required", @json.Json::boolean(is_required)),
-        ]),
-      ),
-    )
+    _ =>
+      if location == "path" && path_param_names.length() == 1 {
+        out.push(
+          @json.Json::object(
+            Map([
+              ("name", @json.Json::string(path_param_names[0])),
+              ("in", @json.Json::string("path")),
+              ("schema", string_tree_json_schema(rewrite_openapi_refs(schema))),
+              ("required", @json.Json::boolean(true)),
+            ]),
+          ),
+        )
+      }
   }
 }
 
@@ -645,7 +663,13 @@ pub fn OpenApi::from_api(
       let has_body = ep.http_method.has_body()
       let parameters : Array[@json.Json] = []
       if ep.path_schema is Some(doc) {
-        extract_parameters_from_doc(doc, "path", components_schemas, parameters)
+        extract_parameters_from_doc(
+          doc,
+          "path",
+          components_schemas,
+          parameters,
+          path_param_names=extract_path_param_names(ep.path),
+        )
       }
       if !has_body && ep.has_payload && ep.payload_specs.length() == 1 {
         extract_parameters_from_doc(

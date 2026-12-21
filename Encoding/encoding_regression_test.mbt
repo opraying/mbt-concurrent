@@ -175,3 +175,45 @@ test "regression: SchemaBinary parser stays linear on large frames fed byte by b
   }
   assert_true(rejected)
 }
+
+///|
+test "wave16: SchemaBinary rejects hostile 0x7FFFFFFF uvarint length without Int32 overflow panic" {
+  // Envelope 0x20 (v2, flags=0) + uvarint 0x7FFFFFFF (FF FF FF FF 07)
+  // triggers BReader::take with pos >= 1 and n = 0x7FFFFFFF.
+  let hostile_str : Bytes = b"\x20\xFF\xFF\xFF\xFF\x07"
+  let str_codec = @Encoding.BinaryLayout::string().codec()
+  let mut str_err = false
+  try {
+    let _ = str_codec.decode(hostile_str[:])
+  } catch {
+    @Encoding.EncodingError(kind=Decode, ..) => str_err = true
+    _ => ()
+  }
+  assert_true(str_err)
+
+  let bytes_codec = @Encoding.BinaryLayout::bytes().codec()
+  let mut bytes_err = false
+  try {
+    let _ = bytes_codec.decode(hostile_str[:])
+  } catch {
+    @Encoding.EncodingError(kind=Decode, ..) => bytes_err = true
+    _ => ()
+  }
+  assert_true(bytes_err)
+
+  // Length-prefixed struct/record/union frame also exercises BReader::enter with hostile 0x7FFFFFFF.
+  let union_codec = @Encoding.BinaryLayout::union([
+    @Encoding.BinaryLayout::string(),
+    @Encoding.BinaryLayout::int(),
+  ]).codec()
+  // Envelope 0x20 + union tag 0 + hostile uvarint 0x7FFFFFFF
+  let hostile_union : Bytes = b"\x20\x00\xFF\xFF\xFF\xFF\x07"
+  let mut union_err = false
+  try {
+    let _ = union_codec.decode(hostile_union[:])
+  } catch {
+    @Encoding.EncodingError(kind=Decode, ..) => union_err = true
+    _ => ()
+  }
+  assert_true(union_err)
+}

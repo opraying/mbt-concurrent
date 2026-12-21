@@ -571,3 +571,182 @@ async test "wave14: decode_sse_stream flushes preceding valid events before Deco
     other => fail("expected DecodeError after flushing 42, got: \{other}")
   }
 }
+
+///|
+async test "wave16: grouped colon-suffix routes percent-decode path params and encoded colons" {
+  let wait_ep = @HttpApi.HttpApiEndpoint::post("wait", "/operations/:id:wait")
+    .set_path(@Schema.Schema::string())
+    .add_success(@Schema.Schema::string())
+  let cancel_ep = @HttpApi.HttpApiEndpoint::post(
+      "cancel", "/operations/:id:cancel",
+    )
+    .set_path(@Schema.Schema::string())
+    .add_success(@Schema.Schema::string())
+  let api = @HttpApi.HttpApi::make("ops").add(
+    @HttpApi.HttpApiGroup::make("ops").add(wait_ep).add(cancel_ep),
+  )
+  let raw = @HttpApi.HttpApiBuilder::make(api)
+    .handle(wait_ep, req => Success("wait:\{req.path}"))
+    .handle(cancel_ep, req => Success("cancel:\{req.path}"))
+    .to_router()
+    .to_client()
+
+  let r1 = haudit_ok(raw.post("http://localhost/operations/a%20b:wait"))
+  assert_eq(r1.status, 200)
+  assert_eq(haudit_ok(r1.text()), "\"wait:a b\"")
+
+  let r2 = haudit_ok(raw.post("http://localhost/operations/op-42%3Await"))
+  assert_eq(r2.status, 200)
+  assert_eq(haudit_ok(r2.text()), "\"wait:op-42\"")
+}
+
+///|
+async test "wave16: colon-suffix route takes precedence over plain :id registered earlier" {
+  let get_ep = @HttpApi.HttpApiEndpoint::get("get", "/items/:id")
+    .set_path(@Schema.Schema::string())
+    .add_success(@Schema.Schema::string())
+  let archive_ep = @HttpApi.HttpApiEndpoint::get(
+      "archive", "/items/:id:archive",
+    )
+    .set_path(@Schema.Schema::string())
+    .add_success(@Schema.Schema::string())
+  let api = @HttpApi.HttpApi::make("items").add(
+    @HttpApi.HttpApiGroup::make("items").add(get_ep).add(archive_ep),
+  )
+  // Register plain :id BEFORE :id:archive
+  let raw = @HttpApi.HttpApiBuilder::make(api)
+    .handle(get_ep, req => Success("get:\{req.path}"))
+    .handle(archive_ep, req => Success("archive:\{req.path}"))
+    .to_router()
+    .to_client()
+
+  let r_arch = haudit_ok(raw.get("http://localhost/items/5:archive"))
+  assert_eq(r_arch.status, 200)
+  assert_eq(haudit_ok(r_arch.text()), "\"archive:5\"")
+
+  let r_get = haudit_ok(raw.get("http://localhost/items/5"))
+  assert_eq(r_get.status, 200)
+  assert_eq(haudit_ok(r_get.text()), "\"get:5\"")
+}
+
+///|
+async test "wave16: stream encoders preserve interrupt-only causes instead of converting to StreamError/Defect" {
+  let int_cause : @Concurrent.Cause[String] = @Concurrent.Cause::interrupt(
+    @Concurrent.CancelReason::UserRequested("test interrupt"),
+  )
+  let interrupted_stream : @Stream.Stream[Int32, String] = @Stream.Stream::fail_cause(
+    int_cause,
+  )
+
+  // 1. encode_sse_stream preserves interrupt
+  let sse_schema = @HttpApi.HttpApiSchema::as_stream_sse(@Schema.Schema::int())
+  let sse_encoded = sse_schema.encode_sse_stream(interrupted_stream)
+  match sse_encoded.run_collect() {
+    Interrupted(_) => ()
+    _ => fail("expected SSE Interrupted")
+  }
+
+  // 2. encode_ndjson_stream preserves interrupt
+  let ndjson_schema = @HttpApi.HttpApiSchema::as_stream_ndjson(
+    @Schema.Schema::int(),
+  )
+  let ndjson_encoded = ndjson_schema.encode_ndjson_stream(interrupted_stream)
+  match ndjson_encoded.run_collect() {
+    Interrupted(_) => ()
+    _ => fail("expected NDJSON Interrupted")
+  }
+
+  // 3. encode_generic_item_stream (via handle_stream with non-SSE/non-NDJSON schema) preserves interrupt
+  let ep = @HttpApi.HttpApiEndpoint::get("stream", "/stream").add_success_schema(
+    @HttpApi.HttpApiSchema::as_text(),
+  )
+  let api = @HttpApi.HttpApi::make("stream_int").add(
+    @HttpApi.HttpApiGroup::make("g").add(ep),
+  )
+  let router = @HttpApi.HttpApiBuilder::make(api)
+    .handle_stream(ep, fn(_req) {
+      let s : @Stream.Stream[String, @HttpApi.HttpApiError] = @Stream.Stream::fail_cause(
+        @Concurrent.Cause::interrupt(
+          @Concurrent.CancelReason::UserRequested("test interrupt"),
+        ),
+      )
+      Success(s)
+    })
+    .to_router()
+  let app = router.to_http_app()
+  let req = @Http.HttpServerRequest::make(@Http.HttpMethod::Get, "/stream")
+  match app(req) {
+    Success(resp) =>
+      match resp.body {
+        @Http.HttpBody::StreamBody(body_stream, ..) =>
+          match body_stream.run_collect() {
+            Interrupted(_) => ()
+            _ => fail("expected generic stream Interrupted")
+          }
+        _ => fail("expected StreamBody response body")
+      }
+    Interrupted(_) => ()
+    _ => fail("expected response or Interrupted")
+  }
+}
+
+///|
+test "wave16: OpenAPI emits path parameter for scalar path schema" {
+  let get_user = @HttpApi.HttpApiEndpoint::get("getUser", "/users/:id")
+    .set_path(@Schema.Schema::string())
+    .add_success(@Schema.Schema::string())
+  let api = @HttpApi.HttpApi::make("users").add(
+    @HttpApi.HttpApiGroup::make("users").add(get_user),
+  )
+  let spec = @HttpApi.OpenApi::from_api_json(api)
+  match spec {
+    Object(root) =>
+      match root.get("paths") {
+        Some(Object(paths)) =>
+          match paths.get("/users/{id}") {
+            Some(Object(item)) =>
+              match item.get("get") {
+                Some(Object(op)) =>
+                  match op.get("parameters") {
+                    Some(Array(params)) => {
+                      assert_eq(params.length(), 1)
+                      match params[0] {
+                        Object(p) => {
+                          assert_eq(
+                            p.get("name"),
+                            Some(@json.Json::string("id")),
+                          )
+                          assert_eq(
+                            p.get("in"),
+                            Some(@json.Json::string("path")),
+                          )
+                          assert_eq(
+                            p.get("required"),
+                            Some(@json.Json::boolean(true)),
+                          )
+                          assert_eq(
+                            p.get("schema"),
+                            Some(
+                              @json.Json::object(
+                                Map([("type", @json.Json::string("string"))]),
+                              ),
+                            ),
+                          )
+                        }
+                        other =>
+                          fail(
+                            "expected parameter object, got \{other.stringify()}",
+                          )
+                      }
+                    }
+                    _ => fail("expected parameters array")
+                  }
+                _ => fail("expected get op")
+              }
+            _ => fail("expected /users/{id} path item")
+          }
+        _ => fail("expected paths object")
+      }
+    other => fail("expected OpenAPI root object, got \{other.stringify()}")
+  }
+}

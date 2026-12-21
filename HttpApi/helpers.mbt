@@ -106,6 +106,66 @@ fn encode_uri_segment(s : String) -> String {
 }
 
 ///|
+fn hex_nibble(c : Char) -> Int32? {
+  if c >= '0' && c <= '9' {
+    Some(c.to_int() - '0'.to_int())
+  } else if c >= 'a' && c <= 'f' {
+    Some(c.to_int() - 'a'.to_int() + 10)
+  } else if c >= 'A' && c <= 'F' {
+    Some(c.to_int() - 'A'.to_int() + 10)
+  } else {
+    None
+  }
+}
+
+///|
+fn percent_decode_path_segment(s : String) -> String? {
+  if !s.contains_char('%') {
+    return Some(s)
+  }
+  let chars = s.to_array()
+  let out : Array[Byte] = []
+  let mut i = 0
+  while i < chars.length() {
+    let c = chars[i]
+    if c == '%' {
+      if i + 2 >= chars.length() {
+        return None
+      }
+      match (hex_nibble(chars[i + 1]), hex_nibble(chars[i + 2])) {
+        (Some(h), Some(l)) => out.push((h * 16 + l).to_byte())
+        _ => return None
+      }
+      i += 3
+    } else {
+      for b in @utf8.encode(c.to_string()) {
+        out.push(b)
+      }
+      i += 1
+    }
+  }
+  Some(@utf8.decode(Bytes::from_array(out[:])) catch { _ => return None })
+}
+
+///|
+fn colon_suffix_specificity(path : String) -> (Int32, Int32) {
+  let norm = normalize_api_path(path)
+  if norm == "/" {
+    return (0, 0)
+  }
+  let mut count = 0
+  let mut total_len = 0
+  for part in norm.split("/") {
+    let seg = part.to_owned()
+    if split_param_segment(seg) is Some((_name, suffix)) && !suffix.is_empty() {
+      count += 1
+      total_len += suffix.length()
+    }
+  }
+  (count, total_len)
+}
+
+///|
 fn is_param_ident_char(c : Char) -> Bool {
   (c >= 'a' && c <= 'z') ||
   (c >= 'A' && c <= 'Z') ||
