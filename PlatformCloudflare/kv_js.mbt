@@ -153,8 +153,14 @@ async fn raw_kv_get_text(
   kv : RawKv,
   key : String,
 ) -> @Concurrent.Outcome[String?, CfError] noraise {
-  let res = ffi_kv_get_text(kv, key).wait() catch {
-    err => return Failure(KvError(message=err.to_string()))
+  let res = match
+    await_js_outcome(ffi_kv_get_text(kv, key), "CfKv::get_text cancelled", err => {
+      KvError(message=err.to_string())
+    }) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -173,8 +179,14 @@ async fn raw_kv_get_bytes(
   kv : RawKv,
   key : String,
 ) -> @Concurrent.Outcome[Bytes?, CfError] noraise {
-  let res = ffi_kv_get_bytes(kv, key).wait() catch {
-    err => return Failure(KvError(message=err.to_string()))
+  let res = match
+    await_js_outcome(ffi_kv_get_bytes(kv, key), "CfKv::get_bytes cancelled", err => {
+      KvError(message=err.to_string())
+    }) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -193,8 +205,16 @@ async fn raw_kv_get_with_metadata(
   kv : RawKv,
   key : String,
 ) -> @Concurrent.Outcome[KvValueWithMetadata[String], CfError] noraise {
-  let res = ffi_kv_get_with_metadata(kv, key).wait() catch {
-    err => return Failure(KvError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_kv_get_with_metadata(kv, key),
+      "CfKv::get_with_metadata cancelled",
+      err => KvError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -223,17 +243,25 @@ async fn raw_kv_put_text(
   options : KvPutOptions,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
   let meta_json = options.metadata.map(j => j.stringify())
-  let res = ffi_kv_put_text(
-    kv,
-    key,
-    value,
-    options.expiration is Some(_),
-    options.expiration.map(x => x.to_double()).unwrap_or(0.0),
-    options.expiration_ttl is Some(_),
-    options.expiration_ttl.unwrap_or(0),
-    meta_json,
-  ).wait() catch {
-    err => return Failure(KvError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_kv_put_text(
+        kv,
+        key,
+        value,
+        options.expiration is Some(_),
+        options.expiration.map(x => x.to_double()).unwrap_or(0.0),
+        options.expiration_ttl is Some(_),
+        options.expiration_ttl.unwrap_or(0),
+        meta_json,
+      ),
+      "CfKv::put_text cancelled",
+      err => KvError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -251,17 +279,25 @@ async fn raw_kv_put_bytes(
   options : KvPutOptions,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
   let meta_json = options.metadata.map(j => j.stringify())
-  let res = ffi_kv_put_bytes(
-    kv,
-    key,
-    value,
-    options.expiration is Some(_),
-    options.expiration.map(x => x.to_double()).unwrap_or(0.0),
-    options.expiration_ttl is Some(_),
-    options.expiration_ttl.unwrap_or(0),
-    meta_json,
-  ).wait() catch {
-    err => return Failure(KvError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_kv_put_bytes(
+        kv,
+        key,
+        value,
+        options.expiration is Some(_),
+        options.expiration.map(x => x.to_double()).unwrap_or(0.0),
+        options.expiration_ttl is Some(_),
+        options.expiration_ttl.unwrap_or(0),
+        meta_json,
+      ),
+      "CfKv::put_bytes cancelled",
+      err => KvError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -276,8 +312,14 @@ async fn raw_kv_delete(
   kv : RawKv,
   key : String,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  let res = ffi_kv_delete(kv, key).wait() catch {
-    err => return Failure(KvError(message=err.to_string()))
+  let res = match
+    await_js_outcome(ffi_kv_delete(kv, key), "CfKv::delete cancelled", err => {
+      KvError(message=err.to_string())
+    }) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -292,14 +334,22 @@ async fn raw_kv_list(
   kv : RawKv,
   options : KvListOptions,
 ) -> @Concurrent.Outcome[KvListResult, CfError] noraise {
-  let res = ffi_kv_list(
-    kv,
-    options.prefix,
-    options.limit is Some(_),
-    options.limit.unwrap_or(1000),
-    options.cursor,
-  ).wait() catch {
-    err => return Failure(KvError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_kv_list(
+        kv,
+        options.prefix,
+        options.limit is Some(_),
+        options.limit.unwrap_or(1000),
+        options.cursor,
+      ),
+      "CfKv::list cancelled",
+      err => KvError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(

@@ -1096,19 +1096,33 @@ pub fn[Out, In, E] Sink::race(
             _ => None
           }
         })
-        let first_opt : @Concurrent.Outcome[Out, E]? = Some(done_q.get()) catch {
+        let first_opt : @Concurrent.Outcome[Out, E]? = @async.handle_cancellation(() => {
+            done_q.get()
+          },
+        ) catch {
           _ => None
         }
         match first_opt {
           Some(Success(v)) => result_ref.val = @Concurrent.Outcome::Success(v)
           Some(first_fail) => {
-            let second_opt : @Concurrent.Outcome[Out, E]? = Some(done_q.get()) catch {
+            let second_opt : @Concurrent.Outcome[Out, E]? = @async.handle_cancellation(() => {
+                done_q.get()
+              },
+            ) catch {
               _ => None
             }
             match second_opt {
               Some(Success(v)) =>
                 result_ref.val = @Concurrent.Outcome::Success(v)
-              _ => result_ref.val = first_fail
+              Some(_) => result_ref.val = first_fail
+              None =>
+                if @async.is_being_cancelled() {
+                  result_ref.val = @Concurrent.Outcome::Interrupted(
+                    UserRequested("Sink::race cancelled"),
+                  )
+                } else {
+                  result_ref.val = first_fail
+                }
             }
           }
           None => ()
@@ -1123,9 +1137,15 @@ pub fn[Out, In, E] Sink::race(
         t2.cancel()
         pump.cancel()
         @async.protect_from_cancel(() => {
-          ignore(t1.wait())
-          ignore(t2.wait())
-          ignore(pump.wait())
+          ignore(t1.wait()) catch {
+            _ => ()
+          }
+          ignore(t2.wait()) catch {
+            _ => ()
+          }
+          ignore(pump.wait()) catch {
+            _ => ()
+          }
         }) catch {
           _ => ()
         }

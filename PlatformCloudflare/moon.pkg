@@ -19,6 +19,7 @@ import {
 
 #cfg(target="js")
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/async/js_async",
 }
 
@@ -56,5 +57,6 @@ options(
     "queue_js.mbt": [ "js" ],
     "queue_stub.mbt": [ "native", "wasm" ],
     "cloudflare_js_test.mbt": [ "js" ],
+    "wave14_runtime_js_wbtest.mbt": [ "js" ],
   },
 )

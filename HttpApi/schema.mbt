@@ -1809,6 +1809,11 @@ pub fn[A, E] HttpApiSchema::decode_sse_stream(
         match decode_sse_event_data(item_schema, ev.data, options) {
           Ok(val) => decoded.push(val)
           Err(issue) => {
+            if !decoded.is_empty() {
+              // Re-insert failing event so caller receives preceding items first
+              pending.insert(0, ev)
+              return Some(@Stream.PullStep::Emit(decoded))
+            }
             done.val = true
             return Some(
               @Stream.PullStep::Halt(

@@ -138,14 +138,22 @@ async fn raw_queue_send(
   content_type : String,
   delay_seconds : Int32?,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  let res = ffi_queue_send(
-    q,
-    body.stringify(),
-    content_type,
-    delay_seconds is Some(_),
-    delay_seconds.unwrap_or(0),
-  ).wait() catch {
-    err => return Failure(QueueError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_queue_send(
+        q,
+        body.stringify(),
+        content_type,
+        delay_seconds is Some(_),
+        delay_seconds.unwrap_or(0),
+      ),
+      "CfQueue::send cancelled",
+      err => QueueError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -163,13 +171,21 @@ async fn raw_queue_send_bytes(
   data : Bytes,
   delay_seconds : Int32?,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  let res = ffi_queue_send_bytes(
-    q,
-    data,
-    delay_seconds is Some(_),
-    delay_seconds.unwrap_or(0),
-  ).wait() catch {
-    err => return Failure(QueueError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_queue_send_bytes(
+        q,
+        data,
+        delay_seconds is Some(_),
+        delay_seconds.unwrap_or(0),
+      ),
+      "CfQueue::send_bytes cancelled",
+      err => QueueError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -202,8 +218,16 @@ async fn raw_queue_send_batch(
     let ds = FixedArray::makei(n, i => {
       items[offset + i].delay_seconds.unwrap_or(0)
     })
-    let res = ffi_queue_send_batch(q, bodies, cts, has_d, ds).wait() catch {
-      err => return Failure(QueueError(message=err.to_string()))
+    let res = match
+      await_js_outcome(
+        ffi_queue_send_batch(q, bodies, cts, has_d, ds),
+        "CfQueue::send_batch cancelled",
+        err => QueueError(message=err.to_string()),
+      ) {
+      Success(v) => v
+      Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+      Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+      Defect(d) => return Defect(d)
     }
     if !ffi_js_bool(ffi_js_prop(res, "ok")) {
       return Failure(

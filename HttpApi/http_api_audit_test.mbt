@@ -548,3 +548,26 @@ async test "audit: by default a decode failure is an empty 400 and a router miss
   assert_eq(bad.status, 400)
   assert_eq(haudit_ok(bad.text()), "")
 }
+
+///|
+async test "wave14: decode_sse_stream flushes preceding valid events before DecodeError" {
+  let payload : Bytes = b"data: 42\n\ndata: not-a-number\n\n"
+  let raw_stream : @Stream.Stream[Bytes, @Http.HttpClientError] = @Stream.Stream::from_array([
+      payload,
+    ],
+  )
+  let sse_schema = @HttpApi.HttpApiSchema::as_stream_sse(@Schema.Schema::int())
+  let decoded : @Stream.Stream[Int32, @HttpApi.HttpApiClientError[Unit]] = sse_schema.decode_sse_stream(
+    raw_stream,
+  )
+  let seen : Array[Int32] = []
+  let out = decoded.run_for_each(v => {
+    seen.push(v)
+    @Concurrent.Outcome::Success(())
+  })
+  assert_eq(seen, [42])
+  match out {
+    Failure(@HttpApi.HttpApiClientError::DecodeError(status=200, ..)) => ()
+    other => fail("expected DecodeError after flushing 42, got: \{other}")
+  }
+}

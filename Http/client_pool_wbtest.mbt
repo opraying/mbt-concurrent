@@ -476,3 +476,26 @@ async test "HttpClientPool::scoped binds its evictor to the scope" {
     assert_eq(f2.join(), ExitSuccess(()))
   })
 }
+
+///|
+async test "wave14: ConnPool removes cancelled waiters from host deque immediately" {
+  let (pool, _tc, _closed) = evictor_fixture(
+    HttpClientPoolOptions::new(max_connections_per_host=Some(1)),
+  )
+  ignore(pool_take(pool, "busy"))
+  @async.with_task_group(group => {
+    for _ in 0..<25 {
+      let t = group.spawn(no_wait=true, allow_failure=true, () => {
+        pool.acquire("busy", fresh=false)
+      })
+      @async.pause()
+      t.cancel()
+      let res = t.wait() catch { _ => None }
+      assert_true(res is None)
+    }
+    let h = pool.host("busy")
+    assert_eq(h.waiting, 0)
+    assert_eq(h.waiters.length(), 0)
+    pool.free_slot("busy")
+  })
+}

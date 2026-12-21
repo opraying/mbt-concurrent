@@ -33,7 +33,9 @@ extern "js" fn ffi_fetcher_fetch(
   #|     const hasGetSetCookie = resp.headers && typeof resp.headers.getSetCookie === "function";
   #|     if (resp.headers && typeof resp.headers.forEach === "function") {
   #|       resp.headers.forEach((v, k) => {
-  #|         if (hasGetSetCookie && String(k).toLowerCase() === "set-cookie") return;
+  #|         const lk = String(k).toLowerCase();
+  #|         if (lk === "x-mbt-cf-ws-bridge-id") return;
+  #|         if (hasGetSetCookie && lk === "set-cookie") return;
   #|         outKeys.push(String(k));
   #|         outVals.push(String(v));
   #|       });
@@ -47,16 +49,40 @@ extern "js" fn ffi_fetcher_fetch(
   #|     const status = resp.status | 0;
   #|     if (status === 101) {
   #|       if (resp.webSocket) {
-  #|         if (!(globalThis.__mbtCfBridge instanceof Map)) {
-  #|           globalThis.__mbtCfBridge = new Map();
-  #|           globalThis.__mbtCfBridgeSeq = 0;
+  #|         if (!(globalThis.__mbtCfWs101Bridge instanceof Map)) {
+  #|           globalThis.__mbtCfWs101Bridge = new Map();
   #|         }
-  #|         let wsId = ((globalThis.__mbtCfBridgeSeq || 0) + 1) & 0x7fffffff;
-  #|         if (wsId === 0) wsId = 1;
-  #|         globalThis.__mbtCfBridgeSeq = wsId;
-  #|         globalThis.__mbtCfBridge.set(wsId, resp.webSocket);
+  #|         const bridge = globalThis.__mbtCfWs101Bridge;
+  #|         const now = Date.now();
+  #|         const maxAgeMs = 30000;
+  #|         const maxEntries = 256;
+  #|         for (const [k, entry] of bridge) {
+  #|           if (!entry || (now - entry.ts) > maxAgeMs) {
+  #|             bridge.delete(k);
+  #|             try { if (entry && entry.ws && typeof entry.ws.close === "function") entry.ws.close(1001, "abandoned"); } catch (_) {}
+  #|           }
+  #|         }
+  #|         while (bridge.size >= maxEntries) {
+  #|           const oldestKey = bridge.keys().next().value;
+  #|           const oldest = bridge.get(oldestKey);
+  #|           bridge.delete(oldestKey);
+  #|           try { if (oldest && oldest.ws && typeof oldest.ws.close === "function") oldest.ws.close(1001, "abandoned"); } catch (_) {}
+  #|         }
+  #|         let token = "";
+  #|         if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+  #|           const rnd = new Uint8Array(16);
+  #|           crypto.getRandomValues(rnd);
+  #|           for (let i = 0; i < rnd.length; i++) {
+  #|             token += rnd[i].toString(16).padStart(2, "0");
+  #|           }
+  #|         } else if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  #|           token = crypto.randomUUID();
+  #|         } else {
+  #|           token = String(now) + "-" + Math.random().toString(36).slice(2) + "-" + Math.random().toString(36).slice(2);
+  #|         }
+  #|         bridge.set(token, { ws: resp.webSocket, ts: now });
   #|         outKeys.push("x-mbt-cf-ws-bridge-id");
-  #|         outVals.push(String(wsId));
+  #|         outVals.push(token);
   #|       }
   #|       return {
   #|         ok: true,
@@ -140,14 +166,7 @@ async fn raw_fetcher_http_request(
           description=http_body_error_msg(err),
         ),
       )
-    Interrupted(_) | InterruptedWithCleanup(_, _) =>
-      return Failure(
-        @Http.HttpClientError::TransportError(
-          method_=req.http_method,
-          url=target_url,
-          description="interrupted reading request body",
-        ),
-      )
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
     Defect(d) =>
       return Failure(
         @Http.HttpClientError::TransportError(
@@ -162,23 +181,30 @@ async fn raw_fetcher_http_request(
     req.body.content_type(),
   )
   let has_body = req.http_method.has_body() && body_bytes.length() > 0
-  let res = ffi_fetcher_fetch(
-    fetcher,
-    target_url,
-    req.http_method.to_string(),
-    h_keys,
-    h_vals,
-    has_body,
-    body_bytes,
-  ).wait() catch {
-    err =>
-      return Failure(
+  let res = match
+    await_js_outcome(
+      ffi_fetcher_fetch(
+        fetcher,
+        target_url,
+        req.http_method.to_string(),
+        h_keys,
+        h_vals,
+        has_body,
+        body_bytes,
+      ),
+      "CfFetcher::fetch cancelled",
+      err => {
         @Http.HttpClientError::TransportError(
           method_=req.http_method,
           url=target_url,
           description=err.to_string(),
-        ),
-      )
+        )
+      },
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     let msg = ffi_js_str(
@@ -227,8 +253,7 @@ async fn raw_fetcher_forward_server_req(
     Success(b) => b
     Failure(err) | FailureWithCleanup(err, _) =>
       return Failure(HttpError(message=Show::to_string(err)))
-    Interrupted(_) | InterruptedWithCleanup(_, _) =>
-      return Failure(HttpError(message="interrupted reading forward body"))
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
     Defect(d) => return Failure(HttpError(message=d.to_string()))
   }
   let (h_keys, h_vals) = encode_headers_pairs(
@@ -243,19 +268,24 @@ async fn raw_fetcher_forward_server_req(
     "http://assets.local/" + req.url
   }
   let has_body = req.http_method.has_body() && body_bytes.length() > 0
-  let res = ffi_fetcher_fetch(
-    fetcher,
-    target_url,
-    req.http_method.to_string(),
-    h_keys,
-    h_vals,
-    has_body,
-    body_bytes,
-  ).wait() catch {
-    err =>
-      return Failure(
-        BindingError(binding=binding_name, message=err.to_string()),
-      )
+  let res = match
+    await_js_outcome(
+      ffi_fetcher_fetch(
+        fetcher,
+        target_url,
+        req.http_method.to_string(),
+        h_keys,
+        h_vals,
+        has_body,
+        body_bytes,
+      ),
+      "CfFetcher::forward cancelled",
+      err => BindingError(binding=binding_name, message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
