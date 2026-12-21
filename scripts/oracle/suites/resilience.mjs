@@ -152,6 +152,26 @@ export const suite = {
     await addRl("adaptive-relearn", { ops: [af("k", 429, 100, { epoch: 0 }), ac("k", 2, { at: 100 }), ac("k", 2, { at: 10 }), ac("k", 2, { at: 10 }), af("k", 429, 300, { tokens: 2 }), ac("k", 1), ac("k", 1), ac("k", 1), af("k", 429, 250, { tokens: 1 }), ac("k"), ac("k", 1, { at: 250 }), ac("k", 1, { at: 400 })] })
     await addRl("adaptive-expiry", { ops: [af("k", 429, 100, { epoch: 0 }), ac("k", 1, { at: 61000 })] })
     await addRl("adaptive-learned-expiry", { ops: [af("k", 429, 100, { epoch: 0 }), ac("k", 1, { at: 100 }), ac("k"), af("k", 429, 100), ac("k"), ac("k", 1, { at: 59000 }), ac("k", 1, { at: 2000 })] })
+    await addRl("fixed-window-exact-boundary", { ops: [c("k", 2, 1000, { algorithm: "fixed-window" }), c("k", 2, 1000, { algorithm: "fixed-window" }), c("k", 2, 1000, { algorithm: "fixed-window", at: 999 }), c("k", 2, 1000, { algorithm: "fixed-window", at: 1 })] })
+    await addRl("token-bucket-gradual-refill", { ops: [c("k", 4, 1000, { algorithm: "token-bucket", tokens: 4 }), c("k", 4, 1000, { algorithm: "token-bucket", at: 249 }), c("k", 4, 1000, { algorithm: "token-bucket", at: 1 }), c("k", 4, 1000, { algorithm: "token-bucket", at: 500, tokens: 2 })] })
+    await addRl("token-bucket-zero-tokens", { ops: [c("k", 2, 1000, { algorithm: "token-bucket", tokens: 2 }), c("k", 2, 1000, { algorithm: "token-bucket", tokens: 0 }), c("k", 2, 1000, { algorithm: "token-bucket", tokens: 1 })] })
+    await addRl("fixed-window-zero-tokens", { ops: [c("k", 1, 1000, { algorithm: "fixed-window", tokens: 1 }), c("k", 1, 1000, { algorithm: "fixed-window", tokens: 0 }), c("k", 1, 1000, { algorithm: "fixed-window", tokens: 1 })] })
+    await addRl("tokens-exceed-limit-fixed", { ops: [c("k", 3, 1000, { algorithm: "fixed-window", tokens: 4 }), c("k", 3, 1000, { algorithm: "fixed-window", tokens: 3 }), c("k", 3, 1000, { algorithm: "fixed-window", tokens: 1 })] })
+    await addRl("tokens-exceed-limit-bucket", { ops: [c("k", 3, 1000, { algorithm: "token-bucket", tokens: 4 }), c("k", 3, 1000, { algorithm: "token-bucket", tokens: 3 })] })
+    await addRl("delay-mode-fixed-window", { ops: [c("k", 1, 500, { algorithm: "fixed-window", onExceeded: "delay" }), c("k", 1, 500, { algorithm: "fixed-window", onExceeded: "delay" }), c("k", 1, 500, { algorithm: "fixed-window", onExceeded: "delay" })] })
+    await addRl("delay-mode-token-bucket", { ops: [c("k", 2, 1000, { algorithm: "token-bucket", onExceeded: "delay", tokens: 2 }), c("k", 2, 1000, { algorithm: "token-bucket", onExceeded: "delay", tokens: 1 }), c("k", 2, 1000, { algorithm: "token-bucket", onExceeded: "delay", tokens: 1 })] })
+    await addRl("multi-key-fixed-isolation", { ops: [c("a", 1, 1000, { algorithm: "fixed-window" }), c("b", 1, 1000, { algorithm: "fixed-window" }), c("a", 1, 1000, { algorithm: "fixed-window" }), c("b", 1, 1000, { algorithm: "fixed-window" }), c("c", 1, 1000, { algorithm: "fixed-window" })] })
+    await addRl("multi-key-bucket-isolation", { ops: [c("a", 2, 1000, { algorithm: "token-bucket", tokens: 2 }), c("b", 2, 1000, { algorithm: "token-bucket", tokens: 1 }), c("a", 2, 1000, { algorithm: "token-bucket", tokens: 1 }), c("b", 2, 1000, { algorithm: "token-bucket", tokens: 1 })] })
+    await addRl("fixed-window-skip-multiple-windows", { ops: [c("k", 1, 100, { algorithm: "fixed-window" }), c("k", 1, 100, { algorithm: "fixed-window", at: 550 }), c("k", 1, 100, { algorithm: "fixed-window" })] })
+    await addRl("token-bucket-cap-at-limit", { ops: [c("k", 3, 1000, { algorithm: "token-bucket", tokens: 1 }), c("k", 3, 1000, { algorithm: "token-bucket", at: 10000, tokens: 3 }), c("k", 3, 1000, { algorithm: "token-bucket", tokens: 1 })] })
+    await addRl("fixed-window-cost-2-of-3", { ops: [c("k", 3, 1000, { algorithm: "fixed-window", tokens: 2 }), c("k", 3, 1000, { algorithm: "fixed-window", tokens: 2 }), c("k", 3, 1000, { algorithm: "fixed-window", tokens: 1 })] })
+    await addRl("token-bucket-cost-2-of-3", { ops: [c("k", 3, 1000, { algorithm: "token-bucket", tokens: 2 }), c("k", 3, 1000, { algorithm: "token-bucket", tokens: 2 }), c("k", 3, 1000, { algorithm: "token-bucket", tokens: 1 })] })
+    await addRl("delay-mode-multi-key", { ops: [c("a", 1, 400, { algorithm: "fixed-window", onExceeded: "delay" }), c("b", 1, 400, { algorithm: "fixed-window", onExceeded: "delay" }), c("a", 1, 400, { algorithm: "fixed-window", onExceeded: "delay" }), c("b", 1, 400, { algorithm: "fixed-window", onExceeded: "delay" })] })
+    await addRl("adaptive-multi-key-isolation", { ops: [af("a", 429, 500, { epoch: 0 }), ac("a"), ac("b"), af("b", 429, 100, { epoch: 0 }), ac("b", 1, { at: 100 }), ac("a")] })
+    await addRl("adaptive-200-after-429", { ops: [af("k", 429, 200, { epoch: 0 }), ac("k", 1, { at: 200 }), af("k", 200, undefined), ac("k"), ac("k")] })
+    await addRl("adaptive-503-ignored", { ops: [af("k", 503, 500, { epoch: 0 }), ac("k"), ac("k", 2)] })
+    await addRl("adaptive-zero-tokens-in-cooldown", { ops: [af("k", 429, 500, { epoch: 0 }), ac("k", 0), ac("k", 1)] })
+    await addRl("adaptive-large-tokens-consume", { ops: [af("k", 429, 200, { epoch: 0 }), ac("k", 5, { at: 200 }), ac("k", 5), af("k", 429, 200, { tokens: 5 }), ac("k", 3, { at: 200 }), ac("k", 3)] })
 
     // ------------------------------------------------------------- CircuitBreaker
     const CB = await load("persistence/CircuitBreaker")
@@ -267,6 +287,26 @@ export const suite = {
     await addCb("idle-expiry-closed", { policy: cons(2), openDuration: 500, ops: [call(F), call(F, { at: 3600000 }), call(F), { t: "state" }] })
     await addCb("idle-expiry-open", { policy: cons(1), openDuration: { base: 1000, factor: 2 }, ops: [call(F), call(S, { at: 1000 }), call(F), { t: "state", at: 3600000 }, { t: "state", at: 2000 }, call(F), { t: "state" }] })
     await addCb("idle-just-before-expiry", { policy: cons(2), openDuration: 500, ops: [call(F), call(F, { at: 3599999 }), { t: "state" }] })
+    await addCb("consecutive-3-reset-by-success", { policy: cons(3), openDuration: 500, ops: [call(F), call(F), call(S), call(F), call(F), call(F), call(S), { t: "state" }] })
+    await addCb("half-open-probe-fails-reopens-exp", { policy: cons(1), openDuration: { base: 100, factor: 2 }, ops: [call(F), call(F, { at: 100 }), call(S, { at: 199 }), call(S, { at: 1 }), { t: "state" }] })
+    await addCb("half-open-probe-dies-reopens", { policy: cons(1), openDuration: 500, ops: [call(F), call("die", { at: 500 }), call(S), { t: "state" }] })
+    await addCb("half-open-probe-interrupted-stays-half-open", { policy: cons(1), openDuration: 500, ops: [call(F), call("interrupt", { at: 500 }), { t: "state" }, call(S), { t: "state" }] })
+    await addCb("classify-fail-as-success", { policy: cons(1), openDuration: 500, ops: [call(F, { classify: "success" }), { t: "state" }, call(F, { classify: "success" }), { t: "state" }] })
+    await addCb("classify-success-as-failure", { policy: cons(2), openDuration: 500, ops: [call(S, { classify: "failure" }), call(S, { classify: "failure" }), call(S), { t: "state" }] })
+    await addCb("classify-die-as-ignored", { policy: cons(1), openDuration: 500, ops: [call("die", { classify: "ignored" }), { t: "state" }, call(S), { t: "state" }] })
+    await addCb("classify-failure-hint-overrides-open-duration", { policy: cons(1), openDuration: 500, ops: [call(F, { classify: { failure: 250 } }), call(S, { at: 249 }), call(S, { at: 1 }), { t: "state" }] })
+    await addCb("open-rejects-before-deadline-exact", { policy: cons(1), openDuration: 300, ops: [call(F), call(S, { at: 0 }), call(S, { at: 299 }), { t: "state" }, call(S, { at: 1 }), { t: "state" }] })
+    await addCb("rate-min-calls-1", { policy: { t: "rate", threshold: 0.5, size: 4, minimumCalls: 1 }, openDuration: 300, ops: [call(F), call(S), call(S, { at: 300 }), call(S), { t: "state" }] })
+    await addCb("rate-size-1", { policy: { t: "rate", threshold: 0.5, size: 1, minimumCalls: 1 }, openDuration: 200, ops: [call(S), call(F), call(S), call(S, { at: 200 }), { t: "state" }] })
+    await addCb("rate-all-success-stays-closed", { policy: { t: "rate", threshold: 0.1, size: 5, minimumCalls: 2 }, openDuration: 300, ops: [call(S), call(S), call(S), call(S), call(S), { t: "state" }] })
+    await addCb("rate-interrupt-does-not-count", { policy: { t: "rate", threshold: 0.5, size: 2, minimumCalls: 2 }, openDuration: 300, ops: [call(F), call("interrupt"), call("interrupt"), { t: "state" }, call(F), { t: "state" }] })
+    await addCb("rate-ignored-does-not-count", { policy: { t: "rate", threshold: 0.5, size: 2, minimumCalls: 2 }, openDuration: 300, ops: [call(F), call(F, { classify: "ignored" }), { t: "state" }, call(S), { t: "state" }] })
+    await addCb("half-open-probe-fails-concurrent-rejected", { policy: cons(1), openDuration: 500, ops: [call(F), { t: "start", id: 1, result: F, at: 500 }, call(S), { t: "finish", id: 1 }, call(S), { t: "state" }] })
+    await addCb("closed-concurrent-mixed-outcomes", { policy: cons(2), openDuration: 500, ops: [{ t: "start", id: 1, result: F }, { t: "start", id: 2, result: S }, { t: "start", id: 3, result: F }, { t: "finish", id: 1 }, { t: "finish", id: 2 }, { t: "finish", id: 3 }, { t: "state" }] })
+    await addCb("multiple-open-close-cycles", { policy: cons(1), openDuration: 200, ops: [call(F), call(S, { at: 200 }), call(F), call(S, { at: 200 }), call(F), call(S, { at: 200 }), { t: "state" }] })
+    await addCb("exp-backoff-resets-after-success", { policy: cons(1), openDuration: { base: 100, factor: 2 }, ops: [call(F), call(F, { at: 100 }), call(S, { at: 200 }), call(F), call(S, { at: 99 }), call(S, { at: 1 }), { t: "state" }] })
+    await addCb("die-counts-as-failure-consecutive", { policy: cons(2), openDuration: 400, ops: [call("die"), call("die"), call(S), { t: "state" }] })
+    await addCb("interrupt-ignored-in-closed", { policy: cons(1), openDuration: 400, ops: [call("interrupt"), call("interrupt"), { t: "state" }, call(S), { t: "state" }] })
 
     // Sampled sequences.
     const rc = rng(0xc1c1)
@@ -376,6 +416,24 @@ export const suite = {
     await addEp("layer-fails-attempts", { steps: [{ layerFail: "L", attempts: 3 }, {}], script: ["ok"] })
     await addEp("layer-fails-gate", { steps: [{}, { layerFail: "L" }, { while: ["L"] }], script: ["a", "ok"] })
     await addEp("layer-fails-last", { steps: [{}, { layerFail: "L", attempts: 2 }], script: ["a", "ok"] })
+    await addEp("four-step-fallback", { steps: [{}, {}, {}, {}], script: ["a", "b", "c", "ok"] })
+    await addEp("four-step-all-fail", { steps: [{}, {}, {}, {}], script: ["a", "b", "c", "d"] })
+    await addEp("while-multiple-errors", { steps: [{ attempts: 4, while: ["a", "b"] }, {}], script: ["a", "b", "a", "c", "ok"] })
+    await addEp("while-mismatch-on-final-step", { steps: [{}, { while: ["a"], attempts: 3 }], script: ["b", "ok"] })
+    await addEp("spaced-with-attempts-1", { steps: [{ schedule: { t: "spaced", ms: 100 }, attempts: 1 }, {}], script: ["a", "ok"] })
+    await addEp("exponential-factor-3", { steps: [{ schedule: { t: "exponential", base: 20, factor: 3 }, attempts: 4 }], script: ["a", "a", "a", "ok"] })
+    await addEp("recurs-0-first-step", { steps: [{ schedule: { t: "recurs", n: 0 } }, {}], script: ["a", "ok"] })
+    await addEp("spacedRecurs-0-first-step", { steps: [{ schedule: { t: "spacedRecurs", ms: 50, n: 0 } }, {}], script: ["a", "ok"] })
+    await addEp("counted-three-steps", { steps: [{ counted: true, attempts: 2 }, { counted: true, attempts: 2 }, { counted: true }], script: ["a", "a", "b", "b", "ok"] })
+    await addEp("layer-fails-all-steps", { steps: [{ layerFail: "L1" }, { layerFail: "L2" }], script: ["ok"] })
+    await addEp("layer-fails-recovered-step3", { steps: [{ layerFail: "L1" }, { layerFail: "L2" }, { while: ["L2"] }], script: ["ok"] })
+    await addEp("die-first-attempt", { steps: [{ attempts: 3 }, {}], script: ["die", "ok"] })
+    await addEp("immediate-ok-multi-step", { steps: [{ attempts: 3 }, { attempts: 3 }, {}], script: ["ok"] })
+    await addEp("while-on-all-steps", { steps: [{ while: ["a"], attempts: 2 }, { while: ["a", "b"], attempts: 2 }, {}], script: ["a", "a", "b", "c", "ok"] })
+    await addEp("schedule-on-all-three-steps", { steps: [{ schedule: { t: "recurs", n: 1 } }, { schedule: { t: "spaced", ms: 50 }, attempts: 2 }, { schedule: { t: "exponential", base: 10, factor: 2 }, attempts: 2 }], script: ["a", "a", "b", "b", "c", "ok"] })
+    await addEp("layer-fails-counted-fallback", { steps: [{ layerFail: "L" }, { counted: true, attempts: 2 }], script: ["a", "ok"] })
+    await addEp("attempts-3-succeeds-on-3rd", { steps: [{ attempts: 3 }, {}], script: ["a", "b", "ok"] })
+    await addEp("while-allows-retry-exhausted-falls-through", { steps: [{ attempts: 2, while: ["a"] }, {}], script: ["a", "a", "ok"] })
 
     const re = rng(0xe9e9)
     const pe = (xs) => xs[Math.floor(re() * xs.length)]
@@ -521,7 +579,25 @@ export const suite = {
       { id: "rr/cache", cache: 8, steps: [["seq", 1], ["seq", 1], ["seq", 9], ["seq", 9], ["fork", "a", 2], ["fork", "b", 2], ["seq", 2], ["seq", 8], ["seq", 8]] },
       { id: "rr/race-left-wins", race: "value", steps: [["seq", 1], ["seq", 2], ["fork", "a", 3], ["fork", "b", 9]] },
       { id: "rr/race-right-wins", mode: "failAll", race: "value", steps: [["seq", 1], ["seq", 9]] },
-      { id: "rr/race-both-fail", mode: "failAll", race: "failAll", steps: [["seq", 1]] }
+      { id: "rr/race-both-fail", mode: "failAll", race: "failAll", steps: [["seq", 1]] },
+      { id: "rr/batch-n-exact-multiple", batchN: 2, steps: [["fork", "a", 1], ["fork", "b", 2], ["fork", "c", 3], ["fork", "d", 4]] },
+      { id: "rr/batch-n-1", batchN: 1, steps: [["fork", "a", 1], ["fork", "b", 2], ["fork", "c", 3]] },
+      { id: "rr/batch-n-with-duplicates", batchN: 2, mode: "index", steps: [["fork", "a", 1], ["fork", "b", 1], ["fork", "c", 2], ["fork", "d", 3]] },
+      { id: "rr/delay-all-within-window", delay: 100, clock: true, steps: [["fork", "a", 1], ["adjust", 30], ["fork", "b", 2], ["adjust", 30], ["fork", "c", 3], ["adjust", 40]] },
+      { id: "rr/delay-multiple-windows", delay: 50, clock: true, steps: [["fork", "a", 1], ["adjust", 50], ["fork", "b", 2], ["adjust", 50], ["fork", "c", 3], ["adjust", 50]] },
+      { id: "rr/delay-zero", delay: 0, clock: true, steps: [["fork", "a", 1], ["fork", "b", 2], ["adjust", 0]] },
+      { id: "rr/cache-eviction-cap-2", cache: 2, steps: [["seq", 1], ["seq", 2], ["seq", 3], ["seq", 1], ["seq", 2]] },
+      { id: "rr/cache-hits-and-errors", cache: 4, steps: [["seq", 1], ["seq", 9], ["seq", 1], ["seq", 9], ["seq", 2], ["seq", 2]] },
+      { id: "rr/cache-concurrent-dedup", cache: 8, steps: [["fork", "a", 1], ["fork", "b", 1], ["fork", "c", 2], ["settle"], ["seq", 1], ["seq", 2]] },
+      { id: "rr/race-both-succeed", race: "value", steps: [["fork", "a", 1], ["fork", "b", 2], ["seq", 3]] },
+      { id: "rr/race-left-dies-right-wins", mode: "dieAll", race: "value", steps: [["seq", 1], ["seq", 2]] },
+      { id: "rr/gate-interrupt-all-waiters", mode: "gate", steps: [["fork", "a", 1], ["fork", "b", 2], ["interrupt", "a"], ["interrupt", "b"], ["open"]] },
+      { id: "rr/gate-three-waves", mode: "gate", steps: [["fork", "a", 1], ["open"], ["fork", "b", 2], ["open"], ["fork", "c", 3], ["open"]] },
+      { id: "rr/sequential-errors-and-ok", steps: [["seq", 1], ["seq", 9], ["seq", 2], ["seq", 8], ["seq", 3]] },
+      { id: "rr/duplicate-keys-with-errors", steps: [["fork", "a", 9], ["fork", "b", 9], ["fork", "c", 1], ["fork", "d", 1]] },
+      { id: "rr/interrupt-middle-of-three", mode: "gate", steps: [["fork", "a", 1], ["fork", "b", 2], ["fork", "c", 3], ["interrupt", "b"], ["open"]] },
+      { id: "rr/mixed-seq-and-fork", steps: [["seq", 1], ["fork", "a", 2], ["fork", "b", 3], ["settle"], ["seq", 4]] },
+      { id: "rr/batch-n-3-with-errors", batchN: 3, steps: [["fork", "a", 1], ["fork", "b", 9], ["fork", "c", 2], ["fork", "d", 8]] }
     ]
     for (const spec of rrScripts) {
       out.push({ id: spec.id, op: "requestResolver", in: spec, out: await runRR(spec) })

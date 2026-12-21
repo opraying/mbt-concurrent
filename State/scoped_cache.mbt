@@ -1360,7 +1360,25 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(
   key : K,
   predicate : (V) -> Bool,
 ) -> Bool noraise {
-  guard self.get_success(key) is Some(v) && predicate(v) else { return false }
+  if self.closed {
+    return false
+  }
+  if self.index_by_key.get(key) is None &&
+    self.in_flight.get(key) is Some(flight) {
+    ignore(flight.join())
+  }
+  guard self.index_by_key.get(key) is Some(idx) && self.slots[idx] is Some(node) else {
+    return false
+  }
+  if self.is_expired(node.expires_at, self.now_ms()) {
+    if self.remove_slot(idx) is Some(handle) {
+      handle.release_requested = true
+      self.pending_close.push(handle)
+    }
+    ignore(self.drain_pending_closes())
+    return false
+  }
+  guard node.exit is ExitSuccess(v) && predicate(v) else { return false }
   self.invalidate(key)
 }
 

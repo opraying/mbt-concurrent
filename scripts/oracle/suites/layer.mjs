@@ -207,6 +207,100 @@ export const suite = {
       layer: { t: "merge", a: ref("a"), b: { t: "fresh", l: { t: "fresh", l: ref("a") } } }
     })
     await add("mergeAll-single", { layer: { t: "mergeAll", xs: [L("A")] } })
+    await add("memo-diamond-4-level", {
+      shared: { a: L("A"), b: { t: "provide", self: L("B", ["A"]), that: ref("a") }, c: { t: "provide", self: L("C", ["A"]), that: ref("a") } },
+      layer: { t: "provide", self: L("D", ["B", "C"]), that: { t: "merge", a: ref("b"), b: ref("c") } }
+    })
+    await add("memo-shared-in-provideMerge-and-provide", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: { t: "provideMerge", self: L("B", ["A"]), that: ref("a") }, b: { t: "provide", self: L("C", ["A"]), that: ref("a") } }
+    })
+    await add("fresh-inside-provide-that", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: { t: "provide", self: L("B", ["A"]), that: { t: "fresh", l: ref("a") } }, b: { t: "provide", self: L("C", ["A"]), that: ref("a") } }
+    })
+    await add("fresh-wrapping-provide-chain", {
+      shared: { a: L("A"), p: { t: "provide", self: L("B", ["A"]), that: ref("a") } },
+      layer: { t: "merge", a: ref("p"), b: { t: "fresh", l: ref("p") } }
+    })
+    await add("fresh-inside-orElse-fallback", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: ref("a"), b: { t: "orElse", self: L("X", [], { fail: true }), fallback: { t: "fresh", l: ref("a") } } }
+    })
+    await add("fresh-inside-catchAll-fallback", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: ref("a"), b: { t: "catchAll", self: L("X", [], { fail: true }), fallback: { t: "fresh", l: ref("a") } } }
+    })
+    await add("provideMerge-deep-4", {
+      layer: { t: "provideMerge", self: L("D", ["A", "B", "C"]), that: { t: "provideMerge", self: L("C", ["A", "B"]), that: { t: "provideMerge", self: L("B", ["A"]), that: L("A") } } }
+    })
+    await add("provideMerge-overrides-earlier-service", {
+      layer: { t: "provideMerge", self: L("A", ["A"]), that: L("A") }
+    })
+    await add("catchAll-recovers-provide-dep-fail", {
+      layer: { t: "catchAll", self: { t: "provide", self: L("B", ["A"]), that: L("A", [], { fail: true }) }, fallback: L("C") }
+    })
+    await add("catchAll-recovers-provide-self-fail-releases-dep", {
+      layer: { t: "catchAll", self: { t: "provide", self: L("B", ["A"], { fail: true }), that: L("A") }, fallback: L("C") }
+    })
+    await add("catchAll-recovers-merge-right-fail", {
+      layer: { t: "catchAll", self: { t: "merge", a: L("A"), b: L("B", [], { fail: true }) }, fallback: L("C") }
+    })
+    await add("catchAll-recovers-mergeAll-mid-fail", {
+      layer: { t: "catchAll", self: { t: "mergeAll", xs: [L("A"), L("B", [], { fail: true }), L("C")] }, fallback: L("D") }
+    })
+    await add("orElse-with-provideMerge-fallback", {
+      layer: { t: "orElse", self: L("A", [], { fail: true }), fallback: { t: "provideMerge", self: L("C", ["B"]), that: L("B") } }
+    })
+    await add("retry-inside-merge-right", {
+      layer: { t: "merge", a: L("A"), b: { t: "retry", l: L("B", [], { failTimes: 2 }), times: 3 } }
+    })
+    await add("retry-inside-provideMerge", {
+      layer: { t: "provideMerge", self: { t: "retry", l: L("B", ["A"], { failTimes: 1 }), times: 2 }, that: L("A") }
+    })
+    await add("retry-exhausted-releases-dep", {
+      layer: { t: "provide", self: { t: "retry", l: L("B", ["A"], { failTimes: 3 }), times: 1 }, that: L("A") }
+    })
+    await add("retry-then-catchAll", {
+      layer: { t: "catchAll", self: { t: "retry", l: L("A", [], { failTimes: 4 }), times: 2 }, fallback: L("B") }
+    })
+    await add("updateService-on-diamond-dep", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: { t: "provide", self: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: ":b" }, that: ref("a") }, b: { t: "provide", self: L("C", ["A"]), that: ref("a") } }
+    })
+    await add("updateService-triple-chain", {
+      layer: { t: "provide", self: { t: "updateService", l: { t: "updateService", l: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: ":1" }, name: "A", suffix: ":2" }, name: "A", suffix: ":3" }, that: L("A") }
+    })
+    await add("updateService-after-orElse", {
+      layer: { t: "provide", self: { t: "updateService", l: { t: "orElse", self: L("B", ["A"], { fail: true }), fallback: L("C", ["A"]) }, name: "A", suffix: ":fb" }, that: L("A") }
+    })
+    await add("mergeAll-fail-first", { layer: { t: "mergeAll", xs: [L("A", [], { fail: true }), L("B"), L("C")] } })
+    await add("mergeAll-fail-last", { layer: { t: "mergeAll", xs: [L("A"), L("B"), L("C", [], { fail: true })] } })
+    await add("mergeAll-5-layers", { layer: { t: "mergeAll", xs: [L("A"), L("B"), L("C"), L("D"), L("E")] } })
+    await add("mergeAll-shared-and-fresh-mix", {
+      shared: { a: L("A") },
+      layer: { t: "mergeAll", xs: [ref("a"), { t: "fresh", l: ref("a") }, ref("a")] }
+    })
+    await add("provide-merge-deps-both-used", {
+      layer: { t: "provide", self: L("D", ["A", "B", "C"]), that: { t: "mergeAll", xs: [L("A"), L("B"), L("C")] } }
+    })
+    await add("provide-chain-4-levels", {
+      layer: { t: "provide", self: L("D", ["C"]), that: { t: "provide", self: L("C", ["B"]), that: { t: "provide", self: L("B", ["A"]), that: L("A") } } }
+    })
+    await add("fail-provide-chain-4-at-3", {
+      layer: { t: "provide", self: L("D", ["C"]), that: { t: "provide", self: L("C", ["B"], { fail: true }), that: { t: "provide", self: L("B", ["A"]), that: L("A") } } }
+    })
+    await add("orElse-with-shared-failing-dep", {
+      shared: { a: L("A", [], { fail: true }) },
+      layer: { t: "orElse", self: { t: "provide", self: L("B", ["A"]), that: ref("a") }, fallback: L("C") }
+    })
+    await add("catchAll-inside-provide-that", {
+      layer: { t: "provide", self: L("C", ["A"]), that: { t: "catchAll", self: L("A", [], { fail: true }), fallback: L("A") } }
+    })
+    await add("retry-shared-ref-succeeds", {
+      shared: { a: L("A", [], { failTimes: 1 }) },
+      layer: { t: "retry", l: ref("a"), times: 2 }
+    })
 
     // ---- Context operations
     const runCtx = (spec) => {
@@ -246,6 +340,18 @@ export const suite = {
     addCtx("pick-then-merge", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "pick", keys: ["A", "C"] }, { t: "merge", with: [["B", 20], ["C", 30]] }], get: ["A", "B", "C"] })
     addCtx("omit-then-pick", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "omit", keys: ["B"] }, { t: "pick", keys: ["B", "C"] }], get: ["A", "B", "C"] })
     addCtx("mergeLeft-override", { base: [["A", 1], ["B", 2]], ops: [{ t: "mergeLeft", with: [["A", 99], ["C", 3]] }], get: ["A", "B", "C"] })
+    addCtx("mergeAll-empty-list", { base: [["A", 1]], ops: [{ t: "mergeAll", with: [] }], get: ["A"] })
+    addCtx("mergeAll-all-empty-ctxs", { base: [], ops: [{ t: "mergeAll", with: [[], [], []] }], get: ["A"] })
+    addCtx("mergeLeft-chained", { base: [["A", 1]], ops: [{ t: "mergeLeft", with: [["A", 2], ["B", 20]] }, { t: "mergeLeft", with: [["B", 30], ["C", 300]] }], get: ["A", "B", "C"] })
+    addCtx("merge-then-mergeLeft", { base: [["A", 1]], ops: [{ t: "merge", with: [["A", 2], ["B", 3]] }, { t: "mergeLeft", with: [["A", 9], ["C", 4]] }], get: ["A", "B", "C"] })
+    addCtx("pick-duplicates", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "pick", keys: ["A", "A", "C", "A"] }], get: ["A", "B", "C"] })
+    addCtx("omit-duplicates", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "omit", keys: ["B", "B", "Z"] }], get: ["A", "B", "C"] })
+    addCtx("add-multiple-overwrites", { base: [], ops: [{ t: "add", k: "A", v: 1 }, { t: "add", k: "A", v: 2 }, { t: "add", k: "A", v: 3 }], get: ["A"] })
+    addCtx("merge-omit-pick", { base: [["A", 1]], ops: [{ t: "merge", with: [["B", 2], ["C", 3], ["D", 4]] }, { t: "omit", keys: ["B"] }, { t: "pick", keys: ["C", "D"] }], get: ["A", "B", "C", "D"] })
+    addCtx("omit-empty-keys", { base: [["A", 1], ["B", 2]], ops: [{ t: "omit", keys: [] }], get: ["A", "B"] })
+    addCtx("pick-from-empty", { base: [], ops: [{ t: "pick", keys: ["A", "B"] }], get: ["A", "B"] })
+    addCtx("omit-from-empty", { base: [], ops: [{ t: "omit", keys: ["A"] }], get: ["A"] })
+    addCtx("mergeLeft-empty-base", { base: [], ops: [{ t: "mergeLeft", with: [["A", 10], ["B", 20]] }], get: ["A", "B"] })
     // ---- LayerMap / ManagedRuntime (live Effect 4.2.0)
     const TC = await load("testing/TestClock")
     const LayerMap = await load("LayerMap")
@@ -329,6 +435,22 @@ export const suite = {
     await addLM("from-record", { record: ["x", "y"], ttl: 1000, steps: [get("s1", "x"), get("s2", "y"), get("s3", "x"), close("s1"), close("s2"), close("s3"), get("s4", "zz")] })
     await addLM("shared-dep-memo", { dep: true, steps: [get("s1", "k1"), get("s2", "k2"), close("s1"), close("s2")] })
     await addLM("held-across-ttl", { ttl: 1000, steps: [get("s1", "a"), adjust(5000), get("s2", "a"), close("s1"), close("s2"), adjust(1000)] })
+    await addLM("per-key-ttl-interleaved-expiry", { ttlFn: { fast: 100, mid: 300, "*": 1000 }, steps: [get("s1", "fast"), get("s2", "mid"), get("s3", "slow"), close("s1"), close("s2"), close("s3"), adjust(100), adjust(200), adjust(700)] })
+    await addLM("invalidate-twice-idempotent", { ttl: 5000, steps: [get("s1", "a"), close("s1"), invalidate("a"), invalidate("a"), get("s2", "a"), close("s2")] })
+    await addLM("invalidate-then-adjust", { ttl: 1000, steps: [get("s1", "a"), close("s1"), invalidate("a"), adjust(1000), get("s2", "a"), close("s2")] })
+    await addLM("from-record-getOption-missing", { record: ["x"], ttl: 1000, steps: [getOption("o1", "missing"), get("s1", "x"), getOption("o2", "x"), close("s1"), close("o2")] })
+    await addLM("from-record-invalidate", { record: ["x", "y"], ttl: 5000, steps: [get("s1", "x"), close("s1"), invalidate("x"), get("s2", "x"), close("s2")] })
+    await addLM("dep-with-ttl-and-invalidate", { dep: true, ttl: 1000, steps: [get("s1", "k1"), get("s2", "k2"), close("s1"), invalidate("k1"), adjust(1000), close("s2"), adjust(1000)] })
+    await addLM("reborrow-resets-idle-ttl", { ttl: 1000, steps: [get("s1", "a"), close("s1"), adjust(600), get("s2", "a"), close("s2"), adjust(600), get("s3", "a"), close("s3"), adjust(1000)] })
+    await addLM("close-reverse-order", { ttl: 1000, steps: [get("s1", "a"), get("s2", "a"), get("s3", "a"), close("s3"), close("s2"), close("s1"), adjust(999), adjust(1)] })
+    await addLM("fail-then-invalidate-then-getOption", { ttl: 5000, steps: [get("s1", "fail1"), close("s1"), invalidate("fail1"), getOption("o1", "fail1"), close("o1")] })
+    await addLM("die-invalidate-retry", { ttl: 5000, steps: [get("s1", "die1"), close("s1"), invalidate("die1"), get("s2", "die1"), close("s2")] })
+    await addLM("multi-keys-independent-invalidation", { ttl: 5000, steps: [get("s1", "a"), get("s2", "b"), close("s1"), close("s2"), invalidate("a"), get("s3", "a"), get("s4", "b"), close("s3"), close("s4")] })
+    await addLM("zero-ttl-multiple-borrows", { ttl: 0, steps: [get("s1", "a"), get("s2", "a"), close("s1"), get("s3", "a"), close("s2"), close("s3")] })
+    await addLM("getOption-before-any-get", { ttl: 1000, steps: [getOption("o1", "a"), getOption("o2", "b"), close("o1"), close("o2")] })
+    await addLM("invalidate-held-then-reborrow", { ttl: 5000, steps: [get("s1", "a"), invalidate("a"), get("s2", "a"), get("s3", "a"), close("s1"), close("s2"), close("s3")] })
+    await addLM("ttl-exact-minus-1", { ttl: 1000, steps: [get("s1", "a"), close("s1"), adjust(999), get("s2", "a"), close("s2"), adjust(1000)] })
+    await addLM("no-ttl-multiple-keys", { steps: [get("s1", "a"), get("s2", "b"), close("s1"), get("s3", "a"), close("s2"), close("s3")] })
 
     // ---- LayerRef (live Effect 4.2.0): one layer-built service shared through an
     // RcRef, lazily built, kept while idle for idleTimeToLive, invalidated /
@@ -436,6 +558,21 @@ export const suite = {
     await addLR("owner-close-idle", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rcloseOwner, rget("s2")] })
     await addLR("owner-close-held", { ttl: 5000, steps: [rget("s1"), rcloseOwner, rget("s2"), rctx("o1"), rclose("s1")] })
     await addLR("owner-close-unbuilt", { ttl: 5000, steps: [rcloseOwner, rget("s2")] })
+    await addLR("failOnce-refresh-recovers", { kind: "failOnce", ttl: 1000, steps: [rget("s1"), rclose("s1"), rrefresh, rget("s2"), rclose("s2")] })
+    await addLR("failOnce-preload-fails", { kind: "failOnce", ttl: 1000, preload: true, steps: [rget("s1")] })
+    await addLR("invalidate-twice-idle", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rinval, rinval, rget("s2"), rclose("s2")] })
+    await addLR("refresh-twice-idle", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rrefresh, rrefresh, rget("s2"), rclose("s2")] })
+    await addLR("refresh-then-invalidate", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rrefresh, rinval, rget("s2"), rclose("s2")] })
+    await addLR("invalidate-then-refresh", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rinval, rrefresh, rget("s2"), rclose("s2")] })
+    await addLR("preload-invalidate-before-get", { ttl: 5000, preload: true, steps: [rinval, rget("s1"), rclose("s1")] })
+    await addLR("preload-refresh-before-get", { ttl: 5000, preload: true, steps: [rrefresh, rget("s1"), rclose("s1")] })
+    await addLR("die-refresh-still-dies", { kind: "die", ttl: 1000, steps: [rget("s1"), rclose("s1"), rrefresh] })
+    await addLR("context-multiple-borrows-ttl", { ttl: 1000, steps: [rctx("c1"), rctx("c2"), rclose("c1"), radj(5000), rclose("c2"), radj(999), rctx("c3"), rclose("c3"), radj(1000)] })
+    await addLR("owner-close-after-preload", { ttl: 5000, preload: true, steps: [rcloseOwner, rget("s1")] })
+    await addLR("owner-close-then-invalidate-refresh", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rcloseOwner, rinval, rrefresh] })
+    await addLR("zero-ttl-refresh", { ttl: 0, steps: [rget("s1"), rclose("s1"), rrefresh, rget("s2"), rclose("s2")] })
+    await addLR("zero-ttl-invalidate-held", { ttl: 0, steps: [rget("s1"), rinval, rget("s2"), rclose("s1"), rclose("s2")] })
+    await addLR("no-ttl-context-borrow", { steps: [rctx("c1"), rget("s1"), rclose("c1"), rclose("s1"), rctx("c2"), rclose("c2")] })
 
     const runRuntime = async (spec) => {
       const log = []
@@ -487,6 +624,18 @@ export const suite = {
     await addMR("memo-not-shared", { steps: [make("r1", "a"), make("r2", "a2"), run("r1"), run("r2"), dispose("r1"), dispose("r2")] })
     await addMR("finalizer-order", { steps: [make("r1", "merged"), run("r1", "b"), dispose("r1")] })
     await addMR("finalizer-failure", { steps: [make("r1", "finfail"), run("r1"), dispose("r1"), dispose("r1")] })
+    await addMR("memo-shared-three-runtimes", { steps: [make("r1", "a", true), make("r2", "a", true), make("r3", "a", true), run("r1"), run("r2"), run("r3"), dispose("r1"), run("r2"), dispose("r2"), run("r3"), dispose("r3")] })
+    await addMR("memo-shared-dispose-first-before-second-runs", { steps: [make("r1", "a", true), make("r2", "a", true), run("r1"), dispose("r1"), run("r2"), dispose("r2")] })
+    await addMR("runSync-after-run", { steps: [make("r1", "a"), run("r1"), runSync("r1"), runSync("r1", "fail"), dispose("r1")] })
+    await addMR("runSync-on-failed-layer", { steps: [make("r1", "bad"), runSync("r1"), run("r1"), dispose("r1")] })
+    await addMR("runSync-on-defect-layer", { steps: [make("r1", "die"), runSync("r1"), run("r1"), dispose("r1")] })
+    await addMR("dispose-before-runSync", { steps: [make("r1", "a"), dispose("r1"), runSync("r1")] })
+    await addMR("merged-run-both-services", { steps: [make("r1", "merged"), run("r1"), run("r1", "b"), runSync("r1"), dispose("r1")] })
+    await addMR("effect-fail-then-die-then-ok", { steps: [make("r1", "a"), run("r1", "fail"), run("r1", "die"), run("r1"), runSync("r1"), dispose("r1")] })
+    await addMR("dispose-unbuilt-failed-layer", { steps: [make("r1", "bad"), dispose("r1"), run("r1")] })
+    await addMR("dispose-unbuilt-finfail", { steps: [make("r1", "finfail"), dispose("r1"), run("r1")] })
+    await addMR("two-independent-runtimes-interleaved", { steps: [make("r1", "a"), make("r2", "a2"), run("r1"), dispose("r1"), run("r2"), dispose("r2")] })
+    await addMR("merged-run-after-dispose", { steps: [make("r1", "merged"), run("r1", "b"), dispose("r1"), run("r1", "b"), run("r1")] })
     return out
   }
 }

@@ -719,10 +719,20 @@ async fn ostate_queue(input : Json) -> Json {
       "takeBetween" =>
         ostate_qitem_ints(q.take_between(ostate_int(s[1]), ostate_int(s[2])))
       "takeN" => ostate_qitem_ints(q.take_n(ostate_int(s[1])))
-      "await" => {
-        let ok = q.await_completion()
-        { "ok": Json::boolean(ok) }
-      }
+      "await" =>
+        match q.await_exit() {
+          ExitSuccess(_) => { "ok": Json::boolean(true) }
+          ExitFailure(c) =>
+            match c.first_failure() {
+              Some(e) => { "err": Json::string(e) }
+              None =>
+                if c.is_interrupted_only() {
+                  { "interrupted": Json::boolean(true) }
+                } else {
+                  { "die": Json::boolean(true) }
+                }
+            }
+        }
       other => fail("state oracle: unknown queue fork op \{other}")
     }
   }

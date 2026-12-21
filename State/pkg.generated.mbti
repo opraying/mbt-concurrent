@@ -212,6 +212,7 @@ pub struct Queue[A, E] {
 pub fn[A, E] Queue::as_dequeue(Self[A, E]) -> Dequeue[A, E]
 pub fn[A, E] Queue::as_enqueue(Self[A, E]) -> Enqueue[A, E]
 pub async fn[A, E] Queue::await_completion(Self[A, E]) -> Bool noraise
+pub async fn[A, E] Queue::await_exit(Self[A, E]) -> @Concurrent.Exit[Unit, E] noraise
 pub async fn[A, E] Queue::await_shutdown(Self[A, E]) -> Bool noraise
 pub fn[A, E] Queue::bounded(Int32) -> Self[A, E]
 pub fn[A, E] Queue::capacity(Self[A, E]) -> Int32?

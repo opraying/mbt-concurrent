@@ -543,15 +543,16 @@ pub async fn KeyValueStore::clear(
 
 ///|
 /// Remove all entries whose keys start with `prefix`.
-/// Delegates to `clear()` when `prefix` is empty.
+/// Invokes a custom `clear_prefix` handler when provided (matching Effect `KeyValueStore.make`
+/// option override semantics); otherwise delegates to `clear()` when `prefix` is empty.
 pub async fn KeyValueStore::clear_prefix(
   self : KeyValueStore,
   prefix : String,
 ) -> @Concurrent.Outcome[Unit, StoreError] noraise {
-  if prefix.is_empty() {
-    self.clear()
-  } else if self.clear_prefix_fn is Some(f) {
+  if self.clear_prefix_fn is Some(f) {
     run_store_op("KeyValueStore::clear_prefix", () => f(prefix))
+  } else if prefix.is_empty() {
+    self.clear()
   } else {
     self.prefix_view(prefix).clear()
   }

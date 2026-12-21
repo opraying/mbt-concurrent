@@ -1093,6 +1093,24 @@ pub async fn[A, E] Queue::wait(self : Queue[A, E]) -> Bool noraise {
   self.await_completion()
 }
 
+///|
+/// Suspend cancellably until this queue reaches its done state (ended/failed and drained,
+/// or shut down), surfacing the terminal failure cause when failed (Effect Queue.await parity).
+pub async fn[A, E] Queue::await_exit(
+  self : Queue[A, E],
+) -> @Concurrent.Exit[Unit, E] noraise {
+  let ok = self.await_completion()
+  if !ok {
+    return @Concurrent.Exit::interrupt(
+      UserRequested("Queue::await_exit cancelled"),
+    )
+  }
+  match self.state {
+    Closed(TerminalFailed(cause)) => @Concurrent.Exit::ExitFailure(cause)
+    _ => @Concurrent.Exit::succeed(())
+  }
+}
+
 // --- Enqueue[A, E] capability methods ---
 
 ///|

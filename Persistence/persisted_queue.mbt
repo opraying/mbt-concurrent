@@ -1553,7 +1553,13 @@ pub async fn[A, B, E] PersistedQueue::take(
           _ => @Concurrent.Outcome::Success(true)
         },
       )
-      @Concurrent.Outcome::Failure(e)
+      if @async.is_being_cancelled() {
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("PersistedQueue::take interrupted"),
+        )
+      } else {
+        @Concurrent.Outcome::Failure(e)
+      }
     }
     FailureWithCleanup(e, cfs) => {
       ignore(
@@ -1563,7 +1569,13 @@ pub async fn[A, B, E] PersistedQueue::take(
           _ => @Concurrent.Outcome::Success(true)
         },
       )
-      @Concurrent.Outcome::FailureWithCleanup(e, cfs)
+      if @async.is_being_cancelled() {
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("PersistedQueue::take interrupted"),
+        )
+      } else {
+        @Concurrent.Outcome::FailureWithCleanup(e, cfs)
+      }
     }
     Interrupted(r) => {
       ignore(
@@ -1591,7 +1603,13 @@ pub async fn[A, B, E] PersistedQueue::take(
           _ => @Concurrent.Outcome::Success(true)
         },
       )
-      @Concurrent.Outcome::Defect(d)
+      if @async.is_being_cancelled() {
+        @Concurrent.Outcome::Interrupted(
+          UserRequested("PersistedQueue::take interrupted"),
+        )
+      } else {
+        @Concurrent.Outcome::Defect(d)
+      }
     }
   }
 }

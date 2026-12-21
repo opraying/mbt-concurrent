@@ -76,6 +76,15 @@ export const suite = {
         const subscribeAt = [0, Math.floor(r() * (ops.length + 1))]
         out.push({ id: k + "/sampled-" + n, op: "ref", in: { kind: k, init, ops, subscribeAt }, out: await runRef(kind, init, ops, subscribeAt) })
       }
+      const extraRefs = [
+        ["set-get-modify-chain", 0, [op("set", 10), op("modify", 5), op("get"), op("modify", -3), op("get")], [0, 2]],
+        ["updateSome-hits-and-misses", 2, [op("updateSome", 1), op("get"), op("updateSome", 4), op("get"), op("updateSomeAndGet", 2), op("set", 8), op("updateSomeAndGet", 1)], [0, 3]],
+        ["modifySome-branches", 3, [op("modifySome", 2), op("get"), op("set", 4), op("modifySome", 3), op("get"), op("modifySome", 5)], [0, 2, 5]],
+        ["getAndSet-getAndUpdate-interleaved", 5, [op("getAndSet", 10), op("getAndUpdate", -4), op("getAndUpdateSome", 3), op("getAndUpdateSome", 2), op("setAndGet", 0), op("updateAndGet", 7)], [0, 1, 4]]
+      ]
+      for (const [eid, einit, eops, esub] of extraRefs) {
+        out.push({ id: k + "/" + eid, op: "ref", in: { kind: k, init: einit, ops: eops, subscribeAt: esub }, out: await runRef(kind, einit, eops, esub) })
+      }
     }
 
     // ---- Cache / ScopedCache ---------------------------------------------
@@ -148,6 +157,16 @@ export const suite = {
       await addCache("invalidate", { ...s, capacity: 10, ops: [op("get", "a"), op("get", "b"), op("get", "c"), op("invalidate", "b"), op("invalidate", "zz"), op("keys"), op("invalidateWhen", "a", ":1"), op("invalidateWhen", "c", ":1"), op("keys"), op("invalidateAll"), op("size"), op("get", "a")] })
       await addCache("refresh", { ...s, capacity: 10, ops: [op("get", "a"), op("refresh", "a"), op("get", "a"), op("refresh", "b"), op("getOption", "b"), op("refresh", "e1"), op("has", "e1"), op("keys")] })
       await addCache("set-override", { ...s, capacity: 10, ops: [op("get", "a"), op("set", "a", "X"), op("get", "a"), op("getOption", "a"), op("set", "e1", "Y"), op("get", "e1"), op("values")] })
+      await addCache("ttl-exact-boundary-ok", { ...s, capacity: 10, ttl: 100, ops: [op("get", "a"), op("sleep", 99), op("has", "a"), op("get", "a"), op("sleep", 1), op("has", "a"), op("get", "a")] })
+      await addCache("ttl-exact-boundary-err", { ...s, capacity: 10, ttl: { ok: 500, err: 50 }, ops: [op("get", "e1"), op("sleep", 49), op("has", "e1"), op("get", "e1"), op("sleep", 1), op("has", "e1"), op("get", "e1")] })
+      await addCache("invalidateWhen-no-match", { ...s, capacity: 10, ops: [op("get", "a"), op("get", "b"), op("invalidateWhen", "a", "nope"), op("invalidateWhen", "missing", ":1"), op("keys"), op("size")] })
+      await addCache("refresh-error-then-invalidate", { ...s, capacity: 10, ops: [op("get", "e1"), op("refresh", "e1"), op("getOption", "e1"), op("invalidate", "e1"), op("has", "e1"), op("get", "e1")] })
+      await addCache("capacity-1-eviction", { ...s, capacity: 1, ops: [op("get", "a"), op("get", "b"), op("has", "a"), op("has", "b"), op("size"), op("get", "a"), op("keys")] })
+      await addCache("set-then-invalidateAll", { ...s, capacity: 5, ops: [op("set", "a", "1"), op("set", "b", "2"), op("size"), op("invalidateAll"), op("size"), op("has", "a"), op("get", "a")] })
+      await addCache("getOption-after-ttl-expiry", { ...s, capacity: 5, ttl: 50, ops: [op("get", "a"), op("getOption", "a"), op("sleep", 50), op("getOption", "a"), op("size")] })
+      await addCache("getSuccess-on-ok-and-missing", { ...s, capacity: 5, ops: [op("getSuccess", "a"), op("get", "a"), op("getSuccess", "a"), op("get", "e1"), op("getSuccess", "e1"), op("entries")] })
+      await addCache("ttl-zero-set-and-has", { ...s, capacity: 5, ttl: 0, ops: [op("set", "a", "X"), op("has", "a"), op("getOption", "a"), op("size")] })
+      await addCache("invalidate-multiple-and-reuse", { ...s, capacity: 5, ops: [op("get", "a"), op("get", "b"), op("get", "c"), op("invalidate", "a"), op("invalidate", "c"), op("keys"), op("get", "a"), op("get", "b"), op("keys")] })
       const r = rng(scoped ? 77 : 66)
       const keys = ["a", "b", "c", "d", "e1"]
       const gens = [() => op("get", keys[Math.floor(r() * keys.length)]), () => op("getOption", keys[Math.floor(r() * keys.length)]), () => op("has", keys[Math.floor(r() * keys.length)]), () => op("set", keys[Math.floor(r() * 4)], "S" + Math.floor(r() * 9)), () => op("invalidate", keys[Math.floor(r() * keys.length)]), () => op("refresh", keys[Math.floor(r() * 4)]), () => op("size"), () => op("keys"), () => op("sleep", 25 * Math.floor(r() * 5))]
@@ -313,6 +332,21 @@ export const suite = {
     await addQ("shutdown/clears-and-unblocks", { strategy: "bounded", cap: 2, steps: [["offerAll", [1, 2]], ["fork", "fo", "offer", 3], ["settle"], ["shutdown"], ["settle"], ["join", "fo"], ["size"], ["take"]] })
     await addQ("clear/drains-and-unblocks", { strategy: "bounded", cap: 2, steps: [["offerAll", [1, 2]], ["fork", "fo", "offer", 3], ["settle"], ["clear"], ["settle"], ["join", "fo"], ["takeAll"]] })
     await addQ("await/completion", { strategy: "bounded", cap: 2, steps: [["fork", "aw", "await"], ["settle"], ["offer", 1], ["end"], ["settle"], ["take"], ["settle"], ["join", "aw"]] })
+    await addQ("bounded/cap-1-ping-pong", { strategy: "bounded", cap: 1, steps: [["offer", 1], ["isFull"], ["take"], ["isFull"], ["offer", 2], ["take"], ["size"]] })
+    await addQ("unbounded/takeAll-waits-until-offer", { strategy: "unbounded", steps: [["size"], ["fork", "ta", "takeAll"], ["settle"], ["offer", 1], ["settle"], ["join", "ta"], ["size"]] })
+    await addQ("dropping/offerAll-partial", { strategy: "dropping", cap: 3, steps: [["offer", 1], ["offerAll", [2, 3, 4, 5]], ["size"], ["isFull"], ["takeAll"]] })
+    await addQ("sliding/cap-1-latest-wins", { strategy: "sliding", cap: 1, steps: [["offer", 1], ["offer", 2], ["offer", 3], ["size"], ["take"], ["size"]] })
+    await addQ("takeBetween/exact-min", { strategy: "bounded", cap: 5, steps: [["offerAll", [1, 2, 3]], ["takeBetween", 2, 2], ["size"], ["takeAll"]] })
+    await addQ("takeBetween/max-cap", { strategy: "bounded", cap: 5, steps: [["offerAll", [1, 2, 3, 4, 5]], ["takeBetween", 1, 3], ["size"], ["takeAll"]] })
+    await addQ("takeN/zero", { strategy: "bounded", cap: 4, steps: [["offerAll", [1, 2]], ["takeN", 0], ["size"], ["takeAll"]] })
+    await addQ("end/twice-idempotent", { strategy: "bounded", cap: 4, steps: [["offer", 1], ["end"], ["end"], ["take"], ["take"]] })
+    await addQ("fail/after-end-ignored", { strategy: "bounded", cap: 4, steps: [["offer", 1], ["end"], ["fail", "boom"], ["take"], ["take"]] })
+    await addQ("end/after-fail-ignored", { strategy: "bounded", cap: 4, steps: [["offer", 1], ["fail", "boom"], ["end"], ["take"], ["take"]] })
+    await addQ("clear/empty-queue", { strategy: "bounded", cap: 3, steps: [["clear"], ["size"], ["offer", 1], ["clear"], ["size"]] })
+    await addQ("shutdown/twice-idempotent", { strategy: "bounded", cap: 3, steps: [["offer", 1], ["shutdown"], ["shutdown"], ["offer", 2], ["take"]] })
+    await addQ("bounded/multiple-waiters-fifo", { strategy: "bounded", cap: 1, steps: [["fork", "t1", "take"], ["fork", "t2", "take"], ["fork", "t3", "take"], ["settle"], ["offer", 10], ["settle"], ["offer", 20], ["settle"], ["offer", 30], ["settle"], ["join", "t1"], ["join", "t2"], ["join", "t3"]] })
+    await addQ("unbounded/offer-after-shutdown", { strategy: "unbounded", steps: [["offer", 1], ["shutdown"], ["offer", 2], ["size"], ["take"]] })
+    await addQ("await/after-fail", { strategy: "bounded", cap: 2, steps: [["fork", "aw", "await"], ["settle"], ["fail", "err1"], ["settle"], ["join", "aw"]] })
 
     // ---- PubSub -------------------------------------------------------------
     const runPubSub = (spec) => Effect.runPromise(Effect.gen(function*() {
@@ -385,6 +419,18 @@ export const suite = {
     await addPS("zero-subs", { strategy: "bounded", cap: 2, steps: [["publish", 1], ["publishAll", [2, 3]], ["size"], ["isEmpty"], ["isFull"]] })
     await addPS("shutdown/basic", { strategy: "bounded", cap: 2, steps: [["subscribe"], ["fork", "aw", "awaitShutdown"], ["publish", 1], ["settle"], ["shutdown"], ["settle"], ["isShutdown"], ["join", "aw"], ["publish", 3], ["size"]] })
     await addPS("end/drains-and-unblocks", { strategy: "bounded", cap: 1, steps: [["subscribe"], ["publish", 1], ["fork", "fp", "publish", 2], ["settle"], ["end", 99], ["settle"], ["join", "fp"], ["publish", 3], ["take", 0], ["take", 0], ["take", 0]] })
+    await addPS("bounded/cap-1-backpressure", { strategy: "bounded", cap: 1, steps: [["subscribe"], ["publish", 1], ["fork", "fp", "publish", 2], ["settle"], ["take", 0], ["settle"], ["join", "fp"], ["take", 0]] })
+    await addPS("unbounded/unsubscribe-middle", { strategy: "unbounded", steps: [["subscribe"], ["subscribe"], ["subscribe"], ["publish", 1], ["unsubscribe", 1], ["publish", 2], ["takeAll", 0], ["takeAll", 2]] })
+    await addPS("dropping/cap-1-overflow", { strategy: "dropping", cap: 1, steps: [["subscribe"], ["publish", 1], ["publish", 2], ["publish", 3], ["takeAll", 0]] })
+    await addPS("sliding/cap-1-overflow", { strategy: "sliding", cap: 1, steps: [["subscribe"], ["publish", 1], ["publish", 2], ["publish", 3], ["takeAll", 0]] })
+    await addPS("takeUpTo/more-than-available", { strategy: "unbounded", steps: [["subscribe"], ["publishAll", [1, 2]], ["takeUpTo", 0, 10], ["size"]] })
+    await addPS("takeBetween/exact", { strategy: "unbounded", steps: [["subscribe"], ["publishAll", [1, 2, 3, 4]], ["takeBetween", 0, 2, 2], ["takeAll", 0]] })
+    await addPS("late-subscriber-after-drain", { strategy: "unbounded", steps: [["subscribe"], ["publishAll", [1, 2]], ["takeAll", 0], ["subscribe"], ["publish", 3], ["takeAll", 0], ["takeAll", 1]] })
+    await addPS("multi-subs-independent-rates", { strategy: "unbounded", steps: [["subscribe"], ["subscribe"], ["publishAll", [1, 2, 3]], ["take", 0], ["publish", 4], ["take", 0], ["takeAll", 1], ["takeAll", 0]] })
+    await addPS("shutdown/twice-and-publish", { strategy: "unbounded", steps: [["subscribe"], ["publish", 1], ["shutdown"], ["shutdown"], ["isShutdown"], ["publish", 2], ["publishAll", [3, 4]], ["size"]] })
+    await addPS("end/multiple-subs-drain", { strategy: "unbounded", steps: [["subscribe"], ["subscribe"], ["publishAll", [1, 2]], ["end", 42], ["take", 0], ["take", 0], ["take", 0], ["take", 1], ["take", 1], ["take", 1]] })
+    await addPS("zero-subs-unbounded", { strategy: "unbounded", steps: [["publish", 1], ["publishAll", [2, 3]], ["size"], ["isEmpty"]] })
+    await addPS("unsubscribe-twice", { strategy: "unbounded", steps: [["subscribe"], ["publish", 1], ["unsubscribe", 0], ["unsubscribe", 0], ["publish", 2], ["size"]] })
     const O = Option
     const encExit = (exit) => {
       if (Exit.isSuccess(exit)) return { ok: exit.value === undefined ? null : exit.value }
@@ -598,6 +644,22 @@ export const suite = {
     await addPool("shutdown-waits-for-in-use", { size: 2, steps: [["get", "a"], ["forkUse", "f"], ["shutdown"], ["poll", "shutdown"], ["use"], ["close", "a"], ["poll", "shutdown"], ["join", "shutdown"]] })
     await addPool("shutdown-idle", { size: 2, steps: [["use"], ["shutdown"], ["poll", "shutdown"], ["use"]] })
     await addPool("shutdown-interrupts-waiter", { size: 1, steps: [["get", "a"], ["forkUse", "f"], ["shutdown"], ["poll", "f"], ["poll", "shutdown"], ["close", "a"], ["poll", "shutdown"]] })
+    await addPool("min-0-max-1-reuse", { min: 0, max: 1, ttl: 100000, steps: [["use"], ["use"], ["get", "a"], ["close", "a"], ["use"]] })
+    await addPool("min-1-max-3-grow-and-reap", { min: 1, max: 3, ttl: 500, steps: [["get", "a"], ["get", "b"], ["get", "c"], ["close", "a"], ["close", "b"], ["close", "c"], ["adjust", 500], ["use"]] })
+    await addPool("invalidate-all-in-use-size3", { size: 3, steps: [["get", "a"], ["get", "b"], ["get", "c"], ["invalidate", "i1"], ["invalidate", "i2"], ["invalidate", "i3"], ["close", "a"], ["close", "b"], ["close", "c"], ["use"]] })
+    await addPool("concurrency-3-shared-item", { size: 1, concurrency: 3, steps: [["get", "a"], ["get", "b"], ["get", "c"], ["forkGet", "f", "d"], ["poll", "f"], ["close", "b"], ["join", "f"], ["close", "a"], ["close", "c"], ["close", "d"]] })
+    await addPool("cancel-middle-waiter-fifo", { size: 1, steps: [["get", "a"], ["forkUse", "f1"], ["forkUse", "f2"], ["forkUse", "f3"], ["interrupt", "f2"], ["poll", "f2"], ["close", "a"], ["join", "f1"], ["join", "f3"]] })
+    await addPool("failed-acquire-recovers", { min: 0, max: 2, ttl: 100000, failOn: [1], steps: [["use"], ["use"], ["get", "a"], ["close", "a"]] })
+    await addPool("body-failure-with-waiter", { size: 1, steps: [["get", "a"], ["forkUse", "f"], ["close", "a"], ["join", "f"], ["useFail"], ["use"]] })
+    await addPool("ttl-reap-resets-on-use", { min: 0, max: 2, ttl: 1000, steps: [["get", "a"], ["close", "a"], ["adjust", 600], ["use"], ["adjust", 600], ["use"], ["adjust", 1000], ["use"]] })
+    await addPool("shutdown-twice-idempotent", { size: 1, steps: [["use"], ["shutdown"], ["shutdown"], ["use"]] })
+    await addPool("preallocate-size-1", { size: 1, steps: [["get", "a"], ["close", "a"], ["use"]] })
+    await addPool("get-close-interleaved-3", { size: 3, steps: [["get", "a"], ["get", "b"], ["close", "a"], ["get", "c"], ["close", "b"], ["close", "c"], ["use"]] })
+    await addPool("invalidate-idle-twice", { size: 1, steps: [["use"], ["invalidate", "i1"], ["invalidate", "i1"], ["use"]] })
+    await addPool("failed-acquire-multiple-in-a-row", { min: 0, max: 1, ttl: 100000, failOn: [1, 2, 3], steps: [["use"], ["use"], ["use"], ["use"]] })
+    await addPool("min-0-max-3-ttl-reap-all", { min: 0, max: 3, ttl: 200, steps: [["get", "a"], ["get", "b"], ["close", "a"], ["close", "b"], ["adjust", 200], ["use"]] })
+    await addPool("useFail-then-invalidate", { size: 1, steps: [["useFail"], ["invalidate", "i1"], ["use"], ["use"]] })
+    await addPool("concurrent-gets-all-close-reverse", { size: 3, steps: [["get", "a"], ["get", "b"], ["get", "c"], ["close", "c"], ["close", "b"], ["close", "a"], ["use"], ["use"], ["use"]] })
 
     // Resource scenarios. acquire logs "acq<n>" / "rel:<v>"; mode switches between
     // ok, fail and die through "mode" steps.
@@ -655,6 +717,16 @@ export const suite = {
     await addRes("auto-failed-refresh-keeps-old", { auto: 100, steps: [["mode", "fail"], ["adjust", 100], ["get"], ["adjust", 100], ["get"], ["mode", "ok"], ["adjust", 100], ["get"]] })
     await addRes("auto-close-stops-refresh", { auto: 100, steps: [["adjust", 100], ["get"], ["closeScope"], ["adjust", 500], ["get"]] })
     await addRes("auto-manual-refresh-between", { auto: 100, steps: [["refresh"], ["get"], ["adjust", 100], ["get"], ["closeScope"]] })
+    await addRes("manual-multiple-refreshes", { steps: [["get"], ["refresh"], ["refresh"], ["refresh"], ["get"]] })
+    await addRes("manual-fail-fail-ok", { steps: [["mode", "fail"], ["refresh"], ["refresh"], ["get"], ["mode", "ok"], ["refresh"], ["get"]] })
+    await addRes("manual-die-then-ok", { steps: [["mode", "die"], ["refresh"], ["get"], ["mode", "ok"], ["refresh"], ["get"]] })
+    await addRes("manual-get-after-closeScope", { steps: [["get"], ["closeScope"], ["get"]] })
+    await addRes("auto-multiple-cycles", { auto: 50, steps: [["get"], ["adjust", 50], ["get"], ["adjust", 50], ["get"], ["adjust", 50], ["get"]] })
+    await addRes("auto-die-keeps-old", { auto: 100, steps: [["mode", "die"], ["adjust", 100], ["get"], ["mode", "ok"], ["adjust", 100], ["get"]] })
+    await addRes("auto-fail-die-ok-recovery", { auto: 100, steps: [["mode", "fail"], ["adjust", 100], ["mode", "die"], ["adjust", 100], ["get"], ["mode", "ok"], ["adjust", 100], ["get"]] })
+    await addRes("auto-zero-adjust-no-refresh", { auto: 100, steps: [["get"], ["adjust", 0], ["get"], ["adjust", 50], ["get"]] })
+    await addRes("auto-manual-refresh-fails-keeps-old", { auto: 100, steps: [["mode", "fail"], ["refresh"], ["get"], ["mode", "ok"], ["adjust", 100], ["get"]] })
+    await addRes("auto-close-immediately", { auto: 100, steps: [["closeScope"], ["adjust", 300], ["get"]] })
     return out
   }
 }
