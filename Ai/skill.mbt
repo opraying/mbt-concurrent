@@ -216,31 +216,57 @@ fn decode_utf8_file(content : SkillFileContent) -> String? {
 }
 
 ///|
-fn parse_skill_markdown(markdown : String) -> (Json, String)? {
+fn parse_skill_markdown(markdown0 : String) -> (Json, String)? {
+  // Effect: FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/
+  let markdown = if markdown0.has_prefix("\uFEFF") {
+    markdown0[1:].to_owned()
+  } else {
+    markdown0
+  }
   if !markdown.has_prefix("---") {
     return None
   }
-  let rest = markdown[3:].to_owned()
-  // skip a single leading newline after the opening fence
-  let body = if rest.has_prefix("\n") {
-    rest[1:].to_owned()
-  } else if rest.has_prefix("\r\n") {
-    rest[2:].to_owned()
+  let mut pos = 3
+  if markdown[pos:].has_prefix("\r\n") {
+    pos = pos + 2
+  } else if markdown[pos:].has_prefix("\n") {
+    pos = pos + 1
   } else {
-    rest
+    return None
   }
+  let body = markdown
+  let n = body.length()
   let mut close = -1
-  let mut i = 0
-  while i < body.length() {
-    let at_line = i == 0 || body.get_char(i - 1).unwrap() == '\n'
-    if at_line && body[i:].has_prefix("---") {
-      let after = i + 3
-      if after == body.length() ||
+  let mut yaml_end = -1
+  let mut i = pos
+  while i < n {
+    // The closing fence must be preceded by \r?\n (the opening line break
+    // counts when the frontmatter is empty).
+    let before_lf = body.get_char(i).unwrap() == '\n'
+    if before_lf && body[i + 1:].has_prefix("---") {
+      let fence = i + 1
+      let mut after = fence + 3
+      while after < n &&
+            (
+              body.get_char(after).unwrap() == ' ' ||
+              body.get_char(after).unwrap() == '\t'
+            ) {
+        after = after + 1
+      }
+      let ends = after == n ||
         body.get_char(after).unwrap() == '\n' ||
-        body.get_char(after).unwrap() == '\r' ||
-        body.get_char(after).unwrap() == ' ' ||
-        body.get_char(after).unwrap() == '\t' {
-        close = i
+        (
+          body.get_char(after).unwrap() == '\r' &&
+          after + 1 < n &&
+          body.get_char(after + 1).unwrap() == '\n'
+        )
+      if ends {
+        close = after
+        yaml_end = if i > 0 && body.get_char(i - 1).unwrap() == '\r' {
+          i - 1
+        } else {
+          i
+        }
         break
       }
     }
@@ -249,22 +275,42 @@ fn parse_skill_markdown(markdown : String) -> (Json, String)? {
   if close < 0 {
     return None
   }
-  let yaml = body[:close].to_owned()
-  let mut after = close + 3
-  if after < body.length() && body.get_char(after).unwrap() == '\r' {
+  let yaml = if yaml_end > pos { body[pos:yaml_end].to_owned() } else { "" }
+  // Consume the line break after the closing fence, if any.
+  let mut after = close
+  if after < n && body.get_char(after).unwrap() == '\r' {
     after = after + 1
   }
-  if after < body.length() && body.get_char(after).unwrap() == '\n' {
+  if after < n && body.get_char(after).unwrap() == '\n' {
     after = after + 1
   }
-  // Effect joins instructions with a leading blank line in toFiles (`---\n\n`)
-  let instructions = if after <= body.length() {
-    body[after:].to_owned()
-  } else {
-    ""
+  // Effect strips exactly one more leading line break from the instructions.
+  if after < n && body.get_char(after).unwrap() == '\r' {
+    after = after + 1
   }
+  if after < n && body.get_char(after).unwrap() == '\n' {
+    after = after + 1
+  }
+  let instructions = if after < n { body[after:].to_owned() } else { "" }
   let parsed = @Encoding.Yaml::parse(yaml) catch { _ => return None }
-  Some((parsed, instructions))
+  // Effect keeps only JSON values, so .inf and .nan normalize to null.
+  Some((json_normalize_non_finite(parsed), instructions))
+}
+
+///|
+fn json_normalize_non_finite(j : Json) -> Json {
+  match j {
+    Number(d, ..) => if d.is_nan() || d.is_inf() { Json::null() } else { j }
+    Array(items) => Json::array(items.map(json_normalize_non_finite))
+    Object(m) => {
+      let out : Map[String, Json] = Map([])
+      for k, v in m {
+        out[k] = json_normalize_non_finite(v)
+      }
+      Json::object(out)
+    }
+    _ => j
+  }
 }
 
 ///|
@@ -300,19 +346,32 @@ fn frontmatter_from_yaml(
       }
       let license = match m.get("license") {
         Some(String(s)) => Some(s)
-        _ => None
+        None => None
+        Some(_) =>
+          raise ai_illegal("Skill frontmatter license must be a string")
       }
       let compatibility = match m.get("compatibility") {
         Some(String(s)) => Some(s)
-        _ => None
+        None => None
+        Some(_) =>
+          raise ai_illegal("Skill frontmatter compatibility must be a string")
       }
       let metadata = match m.get("metadata") {
-        Some(v) => string_map_from_json(v)
-        _ => None
+        Some(v) =>
+          match string_map_from_json(v) {
+            Some(mm) => Some(mm)
+            None =>
+              raise ai_illegal(
+                "Skill frontmatter metadata must be a record of strings",
+              )
+          }
+        None => None
       }
       let allowed_tools = match m.get("allowed-tools") {
         Some(String(s)) => Some(s)
-        _ => None
+        None => None
+        Some(_) =>
+          raise ai_illegal("Skill frontmatter allowed-tools must be a string")
       }
       let rest : Map[String, Json] = Map([])
       for kv in m {

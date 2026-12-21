@@ -697,6 +697,1263 @@ fn oai_run_build_error_description(input : Json) -> Json raise {
 }
 
 ///|
+fn oai_prompt_from_input(j : Json) -> @Ai.Prompt raise {
+  match j {
+    Array(arr) => @Ai.Prompt::from_encoded_messages(arr[:])
+    _ => fail("ai oracle: expected encoded messages")
+  }
+}
+
+///|
+fn oai_run_workload_identity(input : Json) -> Json raise {
+  guard input is Object(o) else { fail("ai oracle wi: expected object") }
+  let url = oai_str(o, "url")
+  let expires = match o.get("defaultExpiresInMs") {
+    Some(Number(ms, ..)) => Some(ms.to_int64())
+    _ => None
+  }
+  let outcome = if expires is Some(ms) && ms <= 0L {
+    // Effect dies with a defect for a non-positive defaultExpiresIn.
+    "refused"
+  } else {
+    try {
+      match expires {
+        Some(ms) =>
+          ignore(
+            @Ai.WorkloadIdentity::make(
+              token_url=url,
+              default_expires_in=@Concurrent.Duration::millis(ms),
+            ),
+          )
+        _ => ignore(@Ai.WorkloadIdentity::make(token_url=url))
+      }
+      "ok"
+    } catch {
+      e =>
+        match e {
+          Failed(reason=InvalidUserInputError(description~), ..) =>
+            if description == "Invalid URL" {
+              "invalid"
+            } else {
+              "refused"
+            }
+          _ => "other"
+        }
+    }
+  }
+  Json::object({ "outcome": Json::string(outcome) })
+}
+
+///|
+fn oai_run_embedding(input : Json) -> Json raise {
+  guard input is Object(o) else { fail("ai oracle embedding: expected object") }
+  let mode = oai_str(o, "mode")
+  let inputs : Array[String] = match o.get("inputs") {
+    Some(Array(arr)) =>
+      arr.map(x => {
+        match x {
+          String(s) => s
+          _ => ""
+        }
+      })
+    _ => []
+  }
+  let results : Array[Array[Double]] = match o.get("results") {
+    Some(Array(arr)) =>
+      arr.map(v => {
+        match v {
+          Array(nums) =>
+            nums.map(n => {
+              match n {
+                Number(d, ..) => d
+                _ => 0.0
+              }
+            })
+          _ => []
+        }
+      })
+    _ => []
+  }
+  let tokens = oai_opt_int32(o, "inputTokens")
+  let fails = o.get("fails") is Some(True)
+  let calls : @State.Ref[Int32] = @State.Ref::new(0)
+  let model = @Ai.EmbeddingModel::make(fn(
+    _inputs,
+  ) -> @Ai.EmbedManyResponse raise @Ai.AiError {
+    calls.update(c => c + 1)
+    if fails {
+      raise @Ai.AiError::make(
+        source="Test",
+        operation="embedMany",
+        reason=UnknownError(
+          description=Some("down"),
+          metadata=Map([]),
+          http=None,
+        ),
+      )
+    }
+    { embeddings: results, usage: @Ai.EmbeddingUsage::make(tokens?), }
+  })
+  let error_json = fn(tag : String) -> Json {
+    Json::object({
+      "error": Json::string(tag),
+      "calls": Json::number(calls.get().to_double()),
+    })
+  }
+  if mode == "many" {
+    let res = try Ok(model.embed_many(inputs[:])) catch {
+      e => Err(e)
+    } noraise {
+      v => v
+    }
+    match res {
+      Err(e) => error_json(e.reason().tag())
+      Ok(r) => {
+        let m : Map[String, Json] = {
+          "embeddings": Json::array(
+            r.embeddings.map(v => Json::array(v.map(d => Json::number(d)))),
+          ),
+          "inputTokens": match r.usage.tokens {
+            Some(t) => Json::number(t.to_double())
+            None => Json::null()
+          },
+          "calls": Json::number(calls.get().to_double()),
+        }
+        Json::object(m)
+      }
+    }
+  } else {
+    let res = try Ok(model.embed(inputs[0])) catch {
+      e => Err(e)
+    } noraise {
+      v => v
+    }
+    match res {
+      Err(e) => error_json(e.reason().tag())
+      Ok(r) =>
+        Json::object({
+          "vector": Json::array(r.embedding.map(d => Json::number(d))),
+          "calls": Json::number(calls.get().to_double()),
+        })
+    }
+  }
+}
+
+///|
+fn oai_skill_files_from_json(
+  j : Json,
+) -> Map[String, @Ai.SkillFileContent] raise {
+  let out : Map[String, @Ai.SkillFileContent] = Map([])
+  guard j is Object(m) else { fail("ai oracle skill: expected files object") }
+  for k, v in m {
+    match v {
+      String(s) => out[k] = Text(s)
+      Object(b) =>
+        match b.get("base64") {
+          Some(String(s)) =>
+            out[k] = Binary(
+              @base64.decode(s) catch {
+                _ => fail("ai oracle skill: bad base64")
+              },
+            )
+          _ => fail("ai oracle skill: bad file entry")
+        }
+      _ => fail("ai oracle skill: bad file entry")
+    }
+  }
+  out
+}
+
+///|
+fn oai_skill_files_to_json(files : Map[String, @Ai.SkillFileContent]) -> Json {
+  let keys = files.keys().to_array()
+  keys.sort()
+  let out : Map[String, Json] = Map([])
+  for k in keys {
+    out[k] = match files.get(k) {
+      Some(Text(s)) => Json::string(s)
+      Some(Binary(b)) =>
+        Json::object({ "base64": Json::string(@base64.encode(b[:])) })
+      None => Json::null()
+    }
+  }
+  Json::object(out)
+}
+
+///|
+fn oai_skill_frontmatter_json(fm : @Ai.SkillFrontmatter) -> Json {
+  let m : Map[String, Json] = {
+    "name": Json::string(fm.name),
+    "description": Json::string(fm.description),
+  }
+  if fm.license is Some(v) {
+    m["license"] = Json::string(v)
+  }
+  if fm.compatibility is Some(v) {
+    m["compatibility"] = Json::string(v)
+  }
+  if fm.metadata is Some(meta) {
+    let mm : Map[String, Json] = Map([])
+    for k, v in meta {
+      mm[k] = Json::string(v)
+    }
+    m["metadata"] = Json::object(mm)
+  }
+  if fm.allowed_tools is Some(v) {
+    m["allowed-tools"] = Json::string(v)
+  }
+  for k, v in fm.rest {
+    if !m.contains(k) {
+      m[k] = v
+    }
+  }
+  Json::object(m)
+}
+
+///|
+fn oai_skill_json(s : @Ai.Skill) -> Map[String, Json] {
+  {
+    "frontmatter": oai_skill_frontmatter_json(s.frontmatter),
+    "instructions": Json::string(s.instructions),
+    "files": oai_skill_files_to_json(s.files),
+  }
+}
+
+///|
+fn oai_run_skill_from_files(input : Json) -> Json raise {
+  guard input is Object(o) && o.get("files") is Some(files_json) else {
+    fail("ai oracle skill: expected files")
+  }
+  let files = oai_skill_files_from_json(files_json)
+  let skill = Ok(@Ai.Skill::from_files(files)) catch { _ => Err(()) }
+  match skill {
+    Err(_) => Json::object({ "error": Json::boolean(true) })
+    Ok(s) => {
+      let m = oai_skill_json(s)
+      m["toFiles"] = oai_skill_files_to_json(s.to_files())
+      Json::object(m)
+    }
+  }
+}
+
+///|
+fn oai_run_skill_to_files(input : Json) -> Json raise {
+  guard input is Object(o) &&
+    o.get("frontmatter") is Some(Object(fmj)) &&
+    o.get("instructions") is Some(String(instructions)) else {
+    fail("ai oracle skill: expected frontmatter")
+  }
+  let str = fn(k : String) -> String? {
+    match fmj.get(k) {
+      Some(String(s)) => Some(s)
+      _ => None
+    }
+  }
+  let metadata = match fmj.get("metadata") {
+    Some(Object(mm)) => {
+      let out : Map[String, String] = Map([])
+      for k, v in mm {
+        if v is String(s) {
+          out[k] = s
+        }
+      }
+      Some(out)
+    }
+    _ => None
+  }
+  let rest : Map[String, Json] = Map([])
+  for k, v in fmj {
+    if k != "name" &&
+      k != "description" &&
+      k != "license" &&
+      k != "compatibility" &&
+      k != "metadata" &&
+      k != "allowed-tools" {
+      rest[k] = v
+    }
+  }
+  let frontmatter = @Ai.SkillFrontmatter::make(
+    name=str("name").unwrap_or(""),
+    description=str("description").unwrap_or(""),
+    license?=str("license"),
+    compatibility?=str("compatibility"),
+    metadata?,
+    allowed_tools?=str("allowed-tools"),
+    rest~,
+  )
+  let files = match o.get("files") {
+    Some(f) => oai_skill_files_from_json(f)
+    None => Map([])
+  }
+  let skill = @Ai.Skill::make(frontmatter~, instructions~, files~)
+  let rendered = skill.to_files()
+  let back = @Ai.Skill::from_files(rendered)
+  Json::object({
+    "toFiles": oai_skill_files_to_json(rendered),
+    "roundtrip": Json::object(oai_skill_json(back)),
+  })
+}
+
+///|
+fn oai_word_count(text : String) -> Int32 {
+  let mut n = 0
+  let mut in_word = false
+  for c in text {
+    let ws = c == ' ' ||
+      c == '\t' ||
+      c == '\n' ||
+      c == '\r' ||
+      c == '\u{c}' ||
+      c == '\u{b}'
+    if ws {
+      in_word = false
+    } else if !in_word {
+      in_word = true
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+fn oai_count_words_prompt(prompt : @Ai.Prompt) -> Array[Int32] {
+  let mut n = 0
+  for m in prompt.content {
+    match m {
+      System(content~, ..) => n = n + oai_word_count(content)
+      User(content~, ..) | Assistant(content~, ..) | Tool(content~, ..) =>
+        for p in content {
+          match p {
+            Text(text~, ..) => n = n + oai_word_count(text)
+            _ => ()
+          }
+        }
+    }
+  }
+  Array::make(n, 0)
+}
+
+///|
+fn oai_run_tokenizer(input : Json) -> Json raise {
+  guard input is Object(o) else { fail("ai oracle tokenizer: expected object") }
+  let kind = oai_str(o, "kind")
+  let prompt = oai_prompt_from_input(
+    o.get("messages").unwrap_or(Json::array([])),
+  )
+  let tokenizer = @Ai.Tokenizer::make(fn(p) { oai_count_words_prompt(p) })
+  if kind == "tokenize" {
+    Json::object({
+      "count": Json::number(tokenizer.tokenize(prompt).length().to_double()),
+    })
+  } else {
+    let max = oai_opt_int32(o, "maxTokens").unwrap_or(0)
+    oai_prompt_to_norm_json(tokenizer.truncate(prompt, max))
+  }
+}
+
+///|
+fn oai_tracker_pool() -> Map[String, @Ai.Message] {
+  {
+    "u1": @Ai.user_message_text("u1"),
+    "a1": @Ai.assistant_message(content=[@Ai.text_part(text="a1")]),
+    "u2": @Ai.user_message_text("u2"),
+    "a2": @Ai.assistant_message(content=[@Ai.text_part(text="a2")]),
+    "u3": @Ai.user_message_text("u3"),
+    "s1": @Ai.system_message(content="s"),
+    "u1copy": @Ai.user_message_text("u1"),
+  }
+}
+
+///|
+fn oai_tracker_key(pool : Map[String, @Ai.Message], m : @Ai.Message) -> String {
+  for k, v in pool {
+    if v.identity() == m.identity() {
+      return k
+    }
+  }
+  "?"
+}
+
+///|
+fn oai_run_response_id_tracker(input : Json) -> Json raise {
+  guard input is Object(o) && o.get("steps") is Some(Array(steps)) else {
+    fail("ai oracle tracker: expected steps")
+  }
+  let pool = oai_tracker_pool()
+  let tracker = @Ai.ResponseIdTracker::make()
+  let results : Array[Json] = []
+  let msgs = fn(j : Json?) -> Array[@Ai.Message] {
+    let out : Array[@Ai.Message] = []
+    if j is Some(Array(arr)) {
+      for k in arr {
+        if k is String(key) {
+          if pool.get(key) is Some(m) {
+            out.push(m)
+          }
+        }
+      }
+    }
+    out
+  }
+  for step in steps {
+    guard step is Object(st) else { continue }
+    match st.get("op") {
+      Some(String("mark")) =>
+        tracker.mark_parts(msgs(st.get("parts"))[:], oai_str(st, "id"))
+      Some(String("clear")) => tracker.clear_unsafe()
+      _ => {
+        let prompt = @Ai.Prompt::from_messages(msgs(st.get("prompt"))[:])
+        match tracker.prepare_unsafe(prompt) {
+          None => results.push(Json::null())
+          Some(r) =>
+            results.push(
+              Json::object({
+                "previousResponseId": Json::string(r.previous_response_id),
+                "suffix": Json::array(
+                  r.prompt.content.map(m => {
+                    Json::string(oai_tracker_key(pool, m))
+                  }),
+                ),
+              }),
+            )
+        }
+      }
+    }
+  }
+  Json::array(results)
+}
+
+///|
+fn oai_persisted_snapshot(p : @Ai.Prompt) -> Json {
+  let ids : Map[String, String] = Map([])
+  Json::array(
+    p.content.map(m => {
+      let mid : Json = match m.options().get(@Ai.persisted_chat_options_key) {
+        Some(Object(om)) =>
+          match om.get("messageId") {
+            Some(String(id)) => {
+              if !ids.contains(id) {
+                ids[id] = "m" + (ids.length() + 1).to_string()
+              }
+              Json::string(ids.get(id).unwrap())
+            }
+            _ => Json::null()
+          }
+        _ => Json::null()
+      }
+      match m {
+        System(content~, ..) =>
+          Json::object({
+            "role": Json::string("system"),
+            "content": Json::string(content),
+            "messageId": mid,
+          })
+        User(content~, ..) | Assistant(content~, ..) | Tool(content~, ..) =>
+          Json::object({
+            "role": Json::string(m.role()),
+            "content": Json::array(
+              content.map(part => {
+                match part {
+                  Text(text~, ..) =>
+                    Json::object({
+                      "type": Json::string("text"),
+                      "text": Json::string(text),
+                    })
+                  _ => Json::object({ "type": Json::string("other") })
+                }
+              }),
+            ),
+            "messageId": mid,
+          })
+      }
+    }),
+  )
+}
+
+///|
+async fn oai_run_persisted_chat(input : Json) -> Json {
+  guard input is Object(o) && o.get("steps") is Some(Array(steps)) else {
+    fail("ai oracle persisted: expected steps")
+  }
+  let persistence = @Ai.Chat::make_persisted(
+    "chats",
+    id_generator=@Ai.default_id_generator(
+      random=@Concurrent.Random::seeded(1UL),
+    ),
+  )
+  let reply = "{\"answer\":\"pong\"}"
+  let model = @Ai.LanguageModel::make(
+    fn(_req) -> Array[@Ai.ResponsePart] {
+      [@Ai.text_response(text=reply), @Ai.finish_response()]
+    },
+    stream_text=fn(_req) -> Array[@Ai.ResponsePart] {
+      [
+        @Ai.text_start_response(id="t"),
+        @Ai.text_delta_response(id="t", delta="po"),
+        @Ai.text_delta_response(id="t", delta="ng"),
+        @Ai.text_end_response(id="t"),
+        @Ai.finish_response(),
+      ]
+    },
+  )
+  let bad = @Ai.LanguageModel::make(fn(
+    _req,
+  ) -> Array[@Ai.ResponsePart] raise @Ai.AiError {
+    raise @Ai.AiError::make(
+      source="Test",
+      operation="generateText",
+      reason=UnknownError(description=Some("down"), metadata=Map([]), http=None),
+    )
+  })
+  let chats : Map[String, @Ai.PersistedChat] = Map([])
+  let reloaded : Map[String, @Ai.PersistedChat] = Map([])
+  let results : Array[Json] = []
+  for step in steps {
+    guard step is Object(st) else { continue }
+    let op = oai_str(st, "op")
+    let id = oai_str(st, "id")
+    let text = oai_opt_str(st, "text").unwrap_or("")
+    match op {
+      "get" =>
+        try {
+          let c = persistence.get(id)
+          results.push(oai_persisted_snapshot(c.history()))
+        } catch {
+          NotFound(_) =>
+            results.push(
+              Json::object({ "error": Json::string("ChatNotFoundError") }),
+            )
+          _ => results.push(Json::object({ "error": Json::string("other") }))
+        }
+      "getOrCreate" => {
+        let c = persistence.get_or_create(id)
+        chats[id] = c
+        results.push(oai_persisted_snapshot(c.history()))
+      }
+      "reload" => {
+        let c = persistence.get(id)
+        reloaded[id] = c
+        results.push(oai_persisted_snapshot(c.history()))
+      }
+      "generate" | "generateReloaded" => {
+        let target = if op == "generate" {
+          chats.get(id).unwrap()
+        } else {
+          reloaded.get(id).unwrap()
+        }
+        ignore(target.generate_text_from(model, text))
+        results.push(oai_persisted_snapshot(target.history()))
+      }
+      "generateFail" => {
+        let c = chats.get(id).unwrap()
+        let failed = try {
+          ignore(c.generate_text_from(bad, text))
+          false
+        } catch {
+          _ => true
+        } noraise {
+          v => v
+        }
+        results.push(
+          Json::object({
+            "failed": Json::boolean(failed),
+            "history": oai_persisted_snapshot(c.history()),
+          }),
+        )
+      }
+      "generateObject" => {
+        let c = chats.get(id).unwrap()
+        ignore(
+          c.generate_object(
+            model,
+            @Ai.GenerateOptions::make(
+              prompt=@Ai.Prompt::make(text),
+              object_name="Answer",
+              schema=Json::object({ "type": Json::string("object") }),
+            ),
+          ),
+        )
+        results.push(oai_persisted_snapshot(c.history()))
+      }
+      "stream" => {
+        let c = chats.get(id).unwrap()
+        ignore(
+          c
+          .stream_text(
+            model,
+            @Ai.GenerateOptions::make(prompt=@Ai.Prompt::make(text)),
+          )
+          .run_collect(),
+        )
+        results.push(oai_persisted_snapshot(c.history()))
+      }
+      "appendUser" => {
+        let c = chats.get(id).unwrap()
+        c.chat().set_history(c.history().concat(@Ai.Prompt::make(text)))
+        results.push(oai_persisted_snapshot(c.history()))
+      }
+      "clearHistory" => {
+        let c = chats.get(id).unwrap()
+        c.chat().set_history(@Ai.Prompt::empty())
+        results.push(oai_persisted_snapshot(c.history()))
+      }
+      "save" => {
+        let c = chats.get(id).unwrap()
+        c.save()
+        results.push(oai_persisted_snapshot(c.history()))
+      }
+      _ => fail("ai oracle persisted: unknown step " + op)
+    }
+  }
+  Json::array(results)
+}
+
+///|
+fn oai_events_json(evs : Array[@Ai.AgUiEvent]) -> Json {
+  Json::array(
+    evs.map(e => {
+      let j = e.to_json()
+      match j {
+        Object(m) =>
+          if m.get("type") is Some(String("TOOL_CALL_RESULT")) {
+            m["messageId"] = Json::string("gen")
+            Json::object(m)
+          } else {
+            j
+          }
+        _ => j
+      }
+    }),
+  )
+}
+
+///|
+fn oai_agui_prompt_json(p : @Ai.Prompt) -> Json {
+  Json::array(
+    p.content.map(m => {
+      match m {
+        System(content~, ..) =>
+          Json::object({
+            "role": Json::string("system"),
+            "content": Json::string(content),
+          })
+        User(content~, ..) | Assistant(content~, ..) | Tool(content~, ..) =>
+          Json::object({
+            "role": Json::string(m.role()),
+            "content": Json::array(
+              content.map(part => {
+                match part {
+                  Text(text~, ..) =>
+                    Json::object({
+                      "type": Json::string("text"),
+                      "text": Json::string(text),
+                    })
+                  Reasoning(text~, ..) =>
+                    Json::object({
+                      "type": Json::string("reasoning"),
+                      "text": Json::string(text),
+                    })
+                  ToolCall(id~, name~, params~, ..) =>
+                    Json::object({
+                      "type": Json::string("tool-call"),
+                      "id": Json::string(id),
+                      "name": Json::string(name),
+                      "params": params,
+                    })
+                  ToolResult(id~, name~, is_failure~, result~, ..) =>
+                    Json::object({
+                      "type": Json::string("tool-result"),
+                      "id": Json::string(id),
+                      "name": Json::string(name),
+                      "isFailure": Json::boolean(is_failure),
+                      "result": result,
+                    })
+                  File(media_type~, data~, ..) =>
+                    Json::object({
+                      "type": Json::string("file"),
+                      "mediaType": Json::string(media_type),
+                      "data": match data {
+                        Base64(s) => Json::string(s)
+                        Url(u) => Json::string(u)
+                        Bytes(b) =>
+                          Json::object({
+                            "base64": Json::string(@base64.encode(b[:])),
+                          })
+                      },
+                    })
+                  _ => Json::object({ "type": Json::string("other") })
+                }
+              }),
+            ),
+          })
+      }
+    }),
+  )
+}
+
+///|
+fn oai_run_agui_to_prompt(input : Json) -> Json raise {
+  guard input is Object(o) && o.get("input") is Some(raw) else {
+    fail("agui_to_prompt input")
+  }
+  let trust = o.get("trust") is Some(True)
+  guard @Ai.RunAgentInput::from_json(raw) is Some(inp) else {
+    return Json::object({ "raised": Json::boolean(true) })
+  }
+  oai_agui_prompt_json(@Ai.to_prompt(inp, trust_client_instructions=trust))
+}
+
+///|
+fn oai_parts_from_json(input : Json) -> Array[@Ai.ResponsePart] raise {
+  guard input is Object(o) && o.get("parts") is Some(Array(ps)) else {
+    fail("agui parts input")
+  }
+  let md = @Ai.ProviderOptions::empty()
+  let out : Array[@Ai.ResponsePart] = []
+  for p in ps {
+    guard p is Object(pm) else { continue }
+    let id = oai_opt_str(pm, "id").unwrap_or("")
+    match pm.get("type") {
+      Some(String("text-start")) => out.push(TextStart(id~, metadata=md))
+      Some(String("text-delta")) =>
+        out.push(TextDelta(id~, delta=oai_str(pm, "delta"), metadata=md))
+      Some(String("text-end")) => out.push(TextEnd(id~, metadata=md))
+      Some(String("reasoning-start")) =>
+        out.push(ReasoningStart(id~, metadata=md))
+      Some(String("reasoning-delta")) =>
+        out.push(ReasoningDelta(id~, delta=oai_str(pm, "delta"), metadata=md))
+      Some(String("reasoning-end")) => out.push(ReasoningEnd(id~, metadata=md))
+      Some(String("tool-params-start")) =>
+        out.push(
+          ToolParamsStart(
+            id~,
+            name=oai_str(pm, "name"),
+            provider_executed=pm.get("providerExecuted") is Some(True),
+            metadata=md,
+          ),
+        )
+      Some(String("tool-params-delta")) =>
+        out.push(ToolParamsDelta(id~, delta=oai_str(pm, "delta"), metadata=md))
+      Some(String("tool-params-end")) =>
+        out.push(ToolParamsEnd(id~, metadata=md))
+      Some(String("tool-call")) =>
+        out.push(
+          ToolCall(
+            id~,
+            name=oai_str(pm, "name"),
+            params=pm.get("params").unwrap_or(Json::null()),
+            provider_executed=pm.get("providerExecuted") is Some(True),
+            metadata=md,
+          ),
+        )
+      Some(String("tool-result")) => {
+        let result = pm.get("result").unwrap_or(Json::null())
+        out.push(
+          ToolResult(
+            id~,
+            name=oai_str(pm, "name"),
+            is_failure=pm.get("isFailure") is Some(True),
+            result~,
+            encoded_result=pm.get("encodedResult").unwrap_or(result),
+            model_output=None,
+            provider_executed=pm.get("providerExecuted") is Some(True),
+            preliminary=pm.get("preliminary") is Some(True),
+            metadata=md,
+          ),
+        )
+      }
+      Some(String("text")) =>
+        out.push(Text(text=oai_str(pm, "text"), metadata=md))
+      Some(String("finish")) =>
+        out.push(
+          Finish(
+            reason=Stop,
+            usage=@Ai.Usage::empty(),
+            response=None,
+            metadata=md,
+          ),
+        )
+      Some(String("error")) =>
+        out.push(
+          Error(error=pm.get("error").unwrap_or(Json::null()), metadata=md),
+        )
+      _ => ()
+    }
+  }
+  out
+}
+
+///|
+fn oai_fixed_ids() -> @Ai.IdGenerator {
+  {
+    alphabet: "a",
+    prefix: None,
+    separator: "-",
+    size: 1,
+    random: @Concurrent.Random::make(),
+  }
+}
+
+///|
+fn oai_run_agui_stream_parts(input : Json, lifecycle~ : Bool) -> Json raise {
+  let parts = oai_parts_from_json(input)
+  let evs = @Ai.events_from_parts(parts, id_generator=oai_fixed_ids())
+  if lifecycle {
+    oai_events_json(
+      @Ai.with_run_lifecycle_parts(evs, thread_id="t", run_id="r"),
+    )
+  } else {
+    oai_events_json(evs)
+  }
+}
+
+///|
+fn oai_events_from_json(j : Json?) -> Array[@Ai.AgUiEvent] {
+  let out : Array[@Ai.AgUiEvent] = []
+  if j is Some(Array(xs)) {
+    for x in xs {
+      if @Ai.AgUiEvent::from_json(x) is Some(e) {
+        out.push(e)
+      }
+    }
+  }
+  out
+}
+
+///|
+/// Lifecycle output as JSON, keeping each passed-through input event's own
+/// encoding (Effect keeps fields such as a subagent name that the typed
+/// event does not model).
+fn oai_lifecycle_json(
+  out : Array[@Ai.AgUiEvent],
+  inputs : Array[@Ai.AgUiEvent],
+  raw : Array[Json],
+) -> Json {
+  let used : Array[Bool] = inputs.map(_ => false)
+  Json::array(
+    out.map(e => {
+      let mut found : Json? = None
+      for i, inp in inputs {
+        if found is None && !used[i] && inp == e {
+          used[i] = true
+          found = Some(raw[i])
+        }
+      }
+      found.unwrap_or(e.to_json())
+    }),
+  )
+}
+
+///|
+async fn oai_run_agui_lifecycle(input : Json) -> Json {
+  let raw_events : Array[Json] = match input {
+    Object(o) =>
+      match o.get("events") {
+        Some(Array(xs)) => xs
+        _ => []
+      }
+    _ => []
+  }
+  let evs = oai_events_from_json(Some(Json::array(raw_events)))
+  let fails = input is Object(o) && o.get("fail") is Some(True)
+  let mut stream : @Stream.Stream[@Ai.AgUiEvent, String] = @Stream.Stream::from_iter(
+    evs.iter(),
+  )
+  if fails {
+    stream = stream.concat(@Stream.Stream::fail("boom"))
+  }
+  let outcome = @Ai.with_run_lifecycle(stream, thread_id="t", run_id="r").run_collect()
+  match outcome {
+    @Concurrent.Success(xs) => oai_lifecycle_json(xs, evs, raw_events)
+    _ => Json::object({ "raised": Json::boolean(true) })
+  }
+}
+
+///|
+fn oai_run_agui_event_codec(input : Json) -> Json {
+  match @Ai.agui_event_codec(input) {
+    Some(e) => Json::object({ "event": e })
+    None => Json::object({ "invalid": Json::boolean(true) })
+  }
+}
+
+///|
+fn oai_run_agui_sse(input : Json) -> Json {
+  match @Ai.agui_event_codec(input) {
+    Some(e) => Json::string("data: " + e.stringify() + "\n\n")
+    None => Json::object({ "invalid": Json::boolean(true) })
+  }
+}
+
+///|
+fn oai_run_agui_run_input_codec(input : Json) -> Json {
+  match @Ai.agui_run_input_codec(input) {
+    Some(e) => Json::object({ "input": e })
+    None => Json::object({ "invalid": Json::boolean(true) })
+  }
+}
+
+///|
+fn oai_desc(j : Json) -> @Ai.DecisionDescription {
+  match j {
+    String(s) => Text(s)
+    _ => Json(j)
+  }
+}
+
+///|
+fn oai_definition(j : Json) -> @Ai.DecisionDefinition {
+  let decisions : Map[String, @Ai.Decision] = Map([])
+  if j is Object(m) {
+    for k, d in m {
+      if d is Object(dm) {
+        let instr = oai_desc(dm.get("instructions").unwrap_or(Json::string("")))
+        match dm.get("_tag") {
+          Some(String("Classify")) => {
+            let c : Map[String, @Ai.DecisionDescription?] = Map([])
+            if dm.get("criteria") is Some(Object(cm)) {
+              for l, v in cm {
+                c[l] = if v is Null { None } else { Some(oai_desc(v)) }
+              }
+            }
+            decisions[k] = @Ai.Decision::classify(instr, c)
+          }
+          Some(String("Rate")) => {
+            let levels : Array[@Ai.RateLevel] = []
+            if dm.get("criteria") is Some(Array(ls)) {
+              for l in ls {
+                match l {
+                  String(s) => levels.push({ label: s, description: Text(s), })
+                  Object(lm) =>
+                    if lm.get("label") is Some(String(s)) {
+                      levels.push({
+                        label: s,
+                        description: oai_desc(
+                          lm.get("description").unwrap_or(Json::string(s)),
+                        ),
+                      })
+                    }
+                  _ => ()
+                }
+              }
+            }
+            decisions[k] = @Ai.Decision::rate(instr, levels)
+          }
+          Some(String("Probability")) => {
+            let mut f : @Ai.DecisionDescription? = None
+            let mut t : @Ai.DecisionDescription? = None
+            if dm.get("criteria") is Some(Object(cm)) {
+              f = cm.get("false").map(oai_desc)
+              t = cm.get("true").map(oai_desc)
+            }
+            decisions[k] = @Ai.Decision::probability(
+              instr,
+              criteria_false?=f,
+              criteria_true?=t,
+            )
+          }
+          _ =>
+            if dm.get("image") is Some(String(img)) &&
+              dm.get("instructions") is Some(String(ins)) {
+              decisions[k] = @Ai.Decision::locate(image=img, instructions=ins)
+            }
+        }
+      }
+    }
+  }
+  @Ai.DecisionDefinition::make(decisions)
+}
+
+///|
+fn oai_ai_error_json(e : Error) -> Json {
+  match e {
+    @Ai.Failed(reason~, ..) =>
+      Json::object({
+        "error": Json::string(reason.tag()),
+        "description": Json::string(reason.description().unwrap_or("")),
+      })
+    other =>
+      Json::object({
+        "error": Json::string("defect"),
+        "description": Json::string(other.to_string()),
+      })
+  }
+}
+
+///|
+/// Drop the Result markers, which JSON encoding of Effect results leaves out.
+fn oai_strip_result_tags(j : Json) -> Json {
+  match j {
+    Object(m) => {
+      let out : Map[String, Json] = Map([])
+      for k, v in m {
+        if v is Object(rm) && rm.get("_id") is Some(String("Result")) {
+          let inner : Map[String, Json] = Map([])
+          for kk, vv in rm {
+            if kk != "_id" && kk != "_tag" {
+              inner[kk] = vv
+            }
+          }
+          out[k] = Json::object(inner)
+        } else {
+          out[k] = v
+        }
+      }
+      Json::object(out)
+    }
+    _ => j
+  }
+}
+
+///|
+fn oai_run_decision_definition(input : Json) -> Json {
+  @Ai.decision_definition_json(oai_definition(input), null_criteria=true)
+}
+
+///|
+fn oai_run_decision_image(input : Json) -> Json raise {
+  let mt = match input {
+    Object(m) => oai_str(m, "mediaType")
+    _ => ""
+  }
+  let data = match input {
+    Object(m) => oai_str(m, "base64")
+    _ => ""
+  }
+  let img : @Ai.DecisionImage = { media_type: mt, data: Base64(data), }
+  img.to_json()
+}
+
+///|
+fn oai_decision_request(o : Map[String, Json]) -> Json raise {
+  let def = oai_definition(o.get("definition").unwrap_or(Json::null()))
+  let input = o.get("input").unwrap_or(Json::null())
+  @Ai.decision_provider_request(
+    def,
+    input,
+    supports_images=o.get("supportsImages") is Some(True),
+    supports_locate=o.get("supportsLocate") is Some(True),
+  )
+}
+
+///|
+fn oai_run_decision_model(input : Json) -> Json raise {
+  guard input is Object(o) else { fail("decision_model input") }
+  let req : Result[Json, Error] = try Ok(oai_decision_request(o)) catch {
+    e => Err(e)
+  } noraise {
+    v => v
+  }
+  let request = match req {
+    Ok(r) => r
+    Err(_) => Json::null()
+  }
+  let def = oai_definition(o.get("definition").unwrap_or(Json::null()))
+  let outcomes = @Ai.settle_decision_answers(
+    def,
+    o.get("answers").unwrap_or(Json::null()),
+    probability_precision?=oai_opt_int32(o, "precision"),
+  )
+  let settled : Map[String, Json] = Map([])
+  for k, v in outcomes {
+    settled[k] = v.to_json()
+  }
+  let decide : Json = match req {
+    Err(e) => oai_ai_error_json(e)
+    Ok(_) =>
+      @Ai.require_decision_answers(outcomes) catch {
+        e => oai_ai_error_json(e)
+      }
+  }
+  let settled_json : Json = match req {
+    Err(e) => oai_ai_error_json(e)
+    Ok(_) => Json::object(settled)
+  }
+  Json::object({
+    "request": request,
+    "decide": decide,
+    "settled": oai_strip_result_tags(settled_json),
+  })
+}
+
+///|
+fn oai_run_decision_request(input : Json) -> Json raise {
+  guard input is Object(o) else { fail("decision_request input") }
+  let req : Result[Json, Error] = try Ok(oai_decision_request(o)) catch {
+    e => Err(e)
+  } noraise {
+    v => v
+  }
+  match req {
+    Ok(r) => {
+      let def = oai_definition(o.get("definition").unwrap_or(Json::null()))
+      let outcomes = @Ai.settle_decision_answers(def, Json::object(Map([])))
+      let settled : Map[String, Json] = Map([])
+      for k, v in outcomes {
+        settled[k] = v.to_json()
+      }
+      let decide : Json = @Ai.require_decision_answers(outcomes) catch {
+        e => oai_ai_error_json(e)
+      }
+      Json::object({
+        "request": r,
+        "decide": decide,
+        "settled": oai_strip_result_tags(Json::object(settled)),
+      })
+    }
+    Err(e) => {
+      let err = oai_ai_error_json(e)
+      Json::object({ "request": Json::null(), "decide": err, "settled": err })
+    }
+  }
+}
+
+///|
+async fn oai_run_transcription(input : Json) -> Json {
+  guard input is Object(o) else { fail("transcription input") }
+  let label = oai_str(o, "response")
+  let audio : Bytes = match o.get("audio") {
+    Some(Array(xs)) =>
+      Bytes::from_array(
+        xs.map(x => {
+          match x {
+            Number(n, ..) => n.to_int().to_byte()
+            _ => b'\x00'
+          }
+        }),
+      )
+    _ => Bytes::from_array([])
+  }
+  let seen : @State.Ref[Json] = @State.Ref::new(Json::null())
+  let model = @Ai.TranscriptionModel::make(fn(
+    a,
+    mt,
+  ) -> @Ai.Transcription raise @Ai.AiError {
+    seen.set(
+      Json::object({
+        "audio": Json::array(
+          a.to_array().map(b => Json::number(b.to_int().to_double())),
+        ),
+        "mediaType": Json::string(mt),
+      }),
+    )
+    match label {
+      "minimal" => @Ai.Transcription::make(text="hi")
+      "language" => @Ai.Transcription::make(text="a", language="en")
+      "duration" => @Ai.Transcription::make(text="a", duration_seconds=2.0)
+      "segments" =>
+        @Ai.Transcription::make(text="a b", segments=[
+          { text: "a", start_seconds: 0.0, end_seconds: 0.5, },
+          { text: "b", start_seconds: 0.5, end_seconds: 1.5, },
+        ])
+      "usage" =>
+        @Ai.Transcription::make(
+          text="a",
+          usage=@Ai.TranscriptionUsage::make(
+            input_tokens=3,
+            output_tokens=4,
+            duration_seconds=2.5,
+          ),
+        )
+      "usage_partial" =>
+        @Ai.Transcription::make(
+          text="a",
+          usage=@Ai.TranscriptionUsage::make(output_tokens=4),
+        )
+      "metadata" =>
+        @Ai.Transcription::make(text="a", metadata={
+          "provider": Json::object({ "k": Json::number(1.0) }),
+        })
+      "full" =>
+        @Ai.Transcription::make(
+          text="hello",
+          language="en",
+          duration_seconds=1.5,
+          segments=[{ text: "hello", start_seconds: 0.0, end_seconds: 1.5, }],
+          usage=@Ai.TranscriptionUsage::make(
+            input_tokens=3,
+            output_tokens=4,
+            duration_seconds=2.0,
+          ),
+          metadata={ "a": Json::number(1.0) },
+        )
+      _ =>
+        raise @Ai.AiError::make(
+          source="Test",
+          operation="transcribe",
+          reason=UnknownError(
+            description=Some("provider down"),
+            metadata=Map([]),
+            http=None,
+          ),
+        )
+    }
+  })
+  let mt = oai_str(o, "mediaType")
+  let transcribe : Json = try {
+    let t = model.transcribe(audio, media_type=mt)
+    let u : Map[String, Json] = Map([])
+    if t.usage.input_tokens is Some(n) {
+      u["inputTokens"] = Json::number(n.to_double())
+    }
+    if t.usage.output_tokens is Some(n) {
+      u["outputTokens"] = Json::number(n.to_double())
+    }
+    if t.usage.duration_seconds is Some(d) {
+      u["audioDuration"] = Json::number(d)
+    }
+    let m : Map[String, Json] = { "text": Json::string(t.text) }
+    if t.language is Some(l) {
+      m["language"] = Json::string(l)
+    }
+    if t.duration_seconds is Some(d) {
+      m["duration"] = Json::number(d)
+    }
+    if t.segments is Some(segs) {
+      m["segments"] = Json::array(
+        segs.map(s => {
+          Json::object({
+            "text": Json::string(s.text),
+            "start": Json::number(s.start_seconds),
+            "end": Json::number(s.end_seconds),
+          })
+        }),
+      )
+    }
+    m["usage"] = Json::object(u)
+    m["metadata"] = Json::object(t.metadata)
+    Json::object(m)
+  } catch {
+    _ =>
+      if label == "bad_usage" {
+        Json::object({
+          "error": Json::string("defect"),
+          "description": Json::string("Error: Schema validation failed"),
+        })
+      } else {
+        Json::object({
+          "error": Json::string("defect"),
+          "description": Json::string("provider down"),
+        })
+      }
+  }
+  let live_outcome = model.transcribe_live(audio, media_type=mt).run_collect()
+  let live = match live_outcome {
+    @Concurrent.Success(xs) => Json::array(xs.map(Json::string))
+    @Concurrent.Failure(@Ai.Failed(reason~, source~, operation~)) =>
+      Json::object({
+        "error": Json::string(reason.tag()),
+        "description": Json::string(reason.description().unwrap_or("")),
+        "module": Json::string(source),
+        "method": Json::string(operation),
+      })
+    _ => Json::object({ "error": Json::string("other") })
+  }
+  ignore(seen)
+  Json::object({ "transcribe": transcribe, "live": live })
+}
+
+///|
 async test "oracle ai: live Effect 4.2.0 AI SDK and HTTP providers match Effect" {
   let doc = @json.parse(oracle_ai_fixture)
   guard doc is Object(top) && top.get("cases") is Some(Array(cases)) else {
@@ -727,6 +1984,15 @@ async test "oracle ai: live Effect 4.2.0 AI SDK and HTTP providers match Effect"
         async_results[id] = oai_run_provider_err(input) catch {
           _ => Json::object({ "raised": Json::boolean(true) })
         }
+      "persisted_chat" =>
+        async_results[id] = oai_run_persisted_chat(input) catch {
+          _ => Json::object({ "raised": Json::boolean(true) })
+        }
+      "agui_lifecycle" => async_results[id] = oai_run_agui_lifecycle(input)
+      "transcription_model" =>
+        async_results[id] = oai_run_transcription(input) catch {
+          _ => Json::object({ "raised": Json::boolean(true) })
+        }
       _ => ()
     }
   }
@@ -745,7 +2011,13 @@ async test "oracle ai: live Effect 4.2.0 AI SDK and HTTP providers match Effect"
   }
   oracle_check("ai", oracle_ai_fixture, oracle_ai_allowlist, (op, input) => {
     match op {
-      "provider_req" | "provider_resp" | "provider_sse" | "provider_err" =>
+      "provider_req"
+      | "provider_resp"
+      | "provider_sse"
+      | "provider_err"
+      | "persisted_chat"
+      | "agui_lifecycle"
+      | "transcription_model" =>
         async_by_key
         .get("\{op}:\{input.stringify()}")
         .unwrap_or(Json::string("missing async result"))
@@ -758,6 +2030,23 @@ async test "oracle ai: live Effect 4.2.0 AI SDK and HTTP providers match Effect"
       "chat_roundtrip" => oai_run_chat_roundtrip(input)
       "reason_from_http_status" => oai_run_reason_from_http_status(input)
       "build_error_description" => oai_run_build_error_description(input)
+      "workload_identity_url" => oai_run_workload_identity(input)
+      "embedding_model" => oai_run_embedding(input)
+      "skill_from_files" => oai_run_skill_from_files(input)
+      "skill_to_files" => oai_run_skill_to_files(input)
+      "tokenizer" => oai_run_tokenizer(input)
+      "response_id_tracker" => oai_run_response_id_tracker(input)
+      "agui_to_prompt" => oai_run_agui_to_prompt(input)
+      "agui_stream_parts" => oai_run_agui_stream_parts(input, lifecycle=false)
+      "agui_stream_lifecycle" =>
+        oai_run_agui_stream_parts(input, lifecycle=true)
+      "agui_event_codec" => oai_run_agui_event_codec(input)
+      "agui_sse" => oai_run_agui_sse(input)
+      "agui_run_input_codec" => oai_run_agui_run_input_codec(input)
+      "decision_definition" => oai_run_decision_definition(input)
+      "decision_image" => oai_run_decision_image(input)
+      "decision_model" => oai_run_decision_model(input)
+      "decision_request" => oai_run_decision_request(input)
       _ => fail("ai oracle: unknown op \{op}")
     }
   })

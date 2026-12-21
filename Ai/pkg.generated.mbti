@@ -32,10 +32,14 @@ pub fn agent_stream(AgUiAgent, RunAgentInput, LanguageModel) -> @Stream.Stream[A
 
 pub fn agui_default_keep_alive() -> @Concurrent.Duration
 
+pub fn agui_event_codec(@json.Json) -> @json.Json?
+
 pub fn agui_event_schema() -> @Schema.Schema[AgUiEvent]
 
 #alias(protocolVersion)
 pub fn agui_protocol_version() -> String
+
+pub fn agui_run_input_codec(@json.Json) -> @json.Json?
 
 pub fn ai_illegal(String) -> AiIllegalArgumentError
 
@@ -48,6 +52,12 @@ pub fn build_error_description(Int32, message? : String, operation~ : String, ur
 pub fn check_token_url(String) -> Unit raise AiError
 
 pub let current_span_transformer_tag : @Layer.ServiceTag[(Array[ResponsePart], ProviderRequest) -> Map[String, String]]
+
+pub fn decision_definition_json(DecisionDefinition, null_criteria? : Bool) -> @json.Json
+
+pub fn decision_extract_images(@json.Json) -> (@json.Json, Array[DecisionImageRef], Array[String])
+
+pub fn decision_provider_request(DecisionDefinition, @json.Json, supports_images? : Bool, supports_locate? : Bool, operation? : String) -> @json.Json raise AiError
 
 pub fn default_codec_transformer(@json.Json) -> @json.Json
 
@@ -105,6 +115,8 @@ pub fn reasoning_response(text~ : String, metadata? : ProviderOptions) -> Respon
 
 pub fn reasoning_start_response(id~ : String, metadata? : ProviderOptions) -> ResponsePart
 
+pub fn require_decision_answers(Map[String, DecisionOutcome]) -> @json.Json raise AiError
+
 pub fn response_finish_reason(ArrayView[ResponsePart]) -> FinishReason
 
 pub fn response_reasoning(ArrayView[ResponsePart]) -> Array[ResponsePart]
@@ -120,6 +132,8 @@ pub fn response_tool_results(ArrayView[ResponsePart]) -> Array[ResponsePart]
 pub fn response_usage(ArrayView[ResponsePart]) -> Usage
 
 pub fn run_agent_input_schema() -> @Schema.Schema[RunAgentInput]
+
+pub fn settle_decision_answers(DecisionDefinition, @json.Json, probability_precision? : Int32) -> Map[String, DecisionOutcome]
 
 pub fn should_continue_round(ArrayView[ResponsePart]) -> Bool
 
@@ -168,6 +182,8 @@ pub fn unsafe_secure_json_parse(String) -> Result[@json.Json, String]
 pub fn user_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message
 
 pub fn user_message_text(String, options? : ProviderOptions) -> Message
+
+pub fn validate_decision_answer(String, Decision, @json.Json?, probability_precision? : Int32) -> DecisionOutcome
 
 #alias(withRunLifecycle)
 pub fn[E] with_run_lifecycle(@Stream.Stream[AgUiEvent, E], thread_id~ : String, run_id~ : String) -> @Stream.Stream[AgUiEvent, E]
@@ -465,12 +481,26 @@ pub(all) struct DecisionImage {
 }
 pub fn DecisionImage::to_json(Self) -> @json.Json
 
+pub(all) struct DecisionImageRef {
+  reference : String
+  path : Array[@json.Json]
+  media_type : String
+  data : @json.Json
+}
+
 pub(all) struct DecisionModel {
   language_model : LanguageModel
 }
 pub fn DecisionModel::decide(Self, DecisionDefinition, @json.Json) -> @json.Json raise AiError
 pub fn DecisionModel::decide_settled(Self, DecisionDefinition, @json.Json) -> @json.Json raise AiError
 pub fn DecisionModel::make(LanguageModel) -> Self
+
+pub(all) struct DecisionOutcome {
+  answer : @json.Json?
+  reason : String?
+  description : String?
+}
+pub fn DecisionOutcome::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
 pub(all) struct EmbedManyResponse {
@@ -1088,8 +1118,11 @@ pub(all) struct Transcription {
   text : String
   language : String?
   usage : TranscriptionUsage
+  duration_seconds : Double?
+  segments : Array[TranscriptionSegment]?
+  metadata : Map[String, @json.Json]
 }
-pub fn Transcription::make(text~ : String, language? : String, usage? : TranscriptionUsage) -> Self
+pub fn Transcription::make(text~ : String, language? : String, usage? : TranscriptionUsage, duration_seconds? : Double, segments? : ArrayView[TranscriptionSegment], metadata? : Map[String, @json.Json]) -> Self
 
 pub(all) struct TranscriptionModel {
   transcribe_fn : (Bytes, String) -> Transcription raise AiError
@@ -1100,11 +1133,20 @@ pub fn TranscriptionModel::transcribe_live(Self, Bytes, media_type? : String) ->
 pub fn TranscriptionModel::transcribe_live_buffered(Self, Bytes, media_type? : String) -> Transcription raise AiError
 
 #derive(Eq, @debug.Debug)
+pub(all) struct TranscriptionSegment {
+  text : String
+  start_seconds : Double
+  end_seconds : Double
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct TranscriptionUsage {
   duration_seconds : Double?
   tokens : Int32?
+  input_tokens : Int32?
+  output_tokens : Int32?
 }
-pub fn TranscriptionUsage::make(duration_seconds? : Double, tokens? : Int32) -> Self
+pub fn TranscriptionUsage::make(duration_seconds? : Double, tokens? : Int32, input_tokens? : Int32, output_tokens? : Int32) -> Self
 
 #alias(DecisionUsage)
 #derive(Eq, @debug.Debug)

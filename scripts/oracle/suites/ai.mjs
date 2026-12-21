@@ -1039,6 +1039,985 @@ export const suite = {
       add("ai_error/desc_" + label, "build_error_description", args, desc)
     }
 
+
+    // =========================================================================
+    // 8. WorkloadIdentity token URL checks
+    // =========================================================================
+    {
+      const WorkloadIdentity = await load("ai/WorkloadIdentity")
+      const wiUrls = [
+        "https://example.com/token", "http://localhost:8080/t", "http://127.0.0.1/t",
+        "http://[::1]/t", "http://example.com/t", "https://", "http://", "ftp://example.com",
+        "not a url", "https://example.com", "HTTP://LOCALHOST/x", "http://localhost.",
+        "https:///path", "http://LOCALHOST/t", "https://user@host/x", "http://127.0.0.1.",
+        "http://[0:0:0:0:0:0:0:1]/", " https://example.com", "https://example.com ",
+        "https:\\\\example.com", "http:localhost/x", "https://EXAMPLE.com:443",
+        "https://example.com:abc", "https://example.com:", "https://example.com:65536",
+        "https://[::1", "https://[::1]x", "https://[::1]:80", "http://[::0:1]",
+        "http://2130706433", "http://0x7f000001", "http://0177.0.0.1", "http://127.1",
+        "http://127.0.0.01", "http://user:pw@localhost", "http://@localhost",
+        "https://ex ample.com", "http://%6cocalhost", "https://.", "https://..",
+        "http://[::ffff:127.0.0.1]", "https://user@", "https:/", "https:", "http://localhost..",
+        "http://LOCALHOST:0", "https://example.com:0443", "https://exa\nmple.com",
+        "ws://localhost", "http://[::1", "http://0x7f.1", "http://127.0.0.256",
+        "http://[1:2:3:4:5:6:7:8]", "http://[1:2:3:4:5:6:7]", "http://[1::2::3]",
+        "file:///tmp/x", "mailto:a@b", "http://[::1]:80/x", "HTTPS://LOCALHOST",
+        "http://127.0.0.2", "http://[::2]", "http://localhost.localdomain",
+      ]
+      const client = HttpClient.make(() => {
+        throw new Error("no network")
+      })
+      let wiIndex = 0
+      for (const url of wiUrls) {
+        const exit = await Effect.runPromiseExit(
+          WorkloadIdentity.make({
+            tokenUrl: url,
+            identityToken: Effect.succeed(Redacted.make("id")),
+            exchangeRequest: (r) => r,
+          }).pipe(Effect.provideService(HttpClient.HttpClient, client)),
+        )
+        let outcome = "ok"
+        if (Exit.isFailure(exit)) {
+          outcome = Cause.pretty(exit.cause).includes("Invalid URL") ? "invalid" : "refused"
+        }
+        add("workload_identity/url_" + wiIndex, "workload_identity_url", { url }, { outcome })
+        wiIndex++
+      }
+      for (const [label, ms] of [["positive", 60000], ["zero", 0], ["negative", -5]]) {
+        const exit = await Effect.runPromiseExit(
+          WorkloadIdentity.make({
+            tokenUrl: "https://example.com/token",
+            defaultExpiresIn: ms,
+            identityToken: Effect.succeed(Redacted.make("id")),
+            exchangeRequest: (r) => r,
+          }).pipe(Effect.provideService(HttpClient.HttpClient, client)),
+        )
+        add("workload_identity/expires_" + label, "workload_identity_url", { url: "https://example.com/token", defaultExpiresInMs: ms }, { outcome: Exit.isFailure(exit) ? "refused" : "ok" })
+      }
+    }
+
+    // =========================================================================
+    // 9. EmbeddingModel
+    // =========================================================================
+    {
+      const EmbeddingModel = await load("ai/EmbeddingModel")
+      const embedCases = [
+        ["many_two", "many", ["a", "b"], [[1, 0.5], [0, -1]], 7, false],
+        ["many_empty", "many", [], [], null, false],
+        ["many_empty_provider_fails", "many", [], [], null, true],
+        ["many_one", "many", ["solo"], [[0.25]], null, false],
+        ["many_too_few", "many", ["a", "b"], [[1, 2]], 3, false],
+        ["many_too_many", "many", ["a"], [[1], [2]], null, false],
+        ["many_none_returned", "many", ["a"], [], null, false],
+        ["one", "one", ["x"], [[0.1, 0.2, 0.3]], 2, false],
+        ["one_mismatch", "one", ["x"], [[0.1], [0.2]], null, false],
+        ["one_empty_vector", "one", [""], [[]], 0, false],
+      ]
+      for (const [label, mode, inputs, results, inputTokens, fails] of embedCases) {
+        let calls = 0
+        const model = await Effect.runPromise(
+          EmbeddingModel.make({
+            embedMany: () => {
+              calls++
+              return fails
+                ? Effect.fail(AiError.make({ module: "Test", method: "embedMany", reason: new AiError.UnknownError({ description: "down" }) }))
+                : Effect.succeed({ results, usage: { inputTokens: inputTokens === null ? undefined : inputTokens } })
+            },
+          }),
+        )
+        let out
+        if (mode === "many") {
+          const exit = await Effect.runPromiseExit(model.embedMany(inputs))
+          out = Exit.isFailure(exit)
+            ? { error: Cause.squash(exit.cause)?.reason?._tag ?? "error", calls }
+            : { embeddings: exit.value.embeddings.map((e) => [...e.vector]), inputTokens: exit.value.usage.inputTokens ?? null, calls }
+        } else {
+          const exit = await Effect.runPromiseExit(model.embed(inputs[0]))
+          out = Exit.isFailure(exit)
+            ? { error: Cause.squash(exit.cause)?.reason?._tag ?? "error", calls }
+            : { vector: [...exit.value.vector], calls }
+        }
+        add("embedding/" + label, "embedding_model", { mode, inputs, results, inputTokens, fails }, out)
+      }
+    }
+
+    // =========================================================================
+    // 10. Skill
+    // =========================================================================
+    {
+      const Skill = await load("ai/Skill")
+      const md = (s) => ({ "SKILL.md": s })
+      const ok = "---\nname: ok\ndescription: d\n---\n"
+      const skillCases = {
+        basic: md("---\nname: my-skill\ndescription: Does things\n---\n\nDo the thing."),
+        bom: md("\uFEFF---\nname: my-skill\ndescription: Does things\n---\nBody"),
+        crlf: md("---\r\nname: my-skill\r\ndescription: Does things\r\n---\r\n\r\nBody\r\n"),
+        trailingspace: md("---\nname: my-skill\ndescription: Does things\n---  \n\nBody"),
+        nofence: md("name: x"),
+        missing: { "a.md": "x" },
+        badname: md("---\nname: Bad_Name\ndescription: d\n---\n"),
+        extra: { "SKILL.md": "---\nname: ok\ndescription: d\ncustom: {a: 1}\nlist: [1,2]\nnum: 3\nflag: true\nn: .inf\nnan: .nan\nneg: -.Inf\n---\n\nx", "ref/a.md": "hi", bin: { base64: "AQI=" } },
+        badpath: { ...md(ok), "../x": "y" },
+        badutf8: { "SKILL.md": { base64: "//4=" } },
+        compat: md('---\nname: ok\ndescription: d\ncompatibility: ""\n---\n'),
+        license: md("---\nname: ok\ndescription: d\nlicense: MIT\nallowed-tools: Bash Read\nmetadata: {a: b}\n---\nEOF"),
+        yamlbad: md("---\nname: [\n---\n"),
+        seq: md("---\n- a\n---\n"),
+        oneblank: md("---\nname: ok\ndescription: d\n---\nBody"),
+        eofclose: md("---\nname: ok\ndescription: d\n---"),
+        twoblank: md("---\nname: ok\ndescription: d\n---\n\n\nBody"),
+        emptyfm: md("---\n---\nBody"),
+        emptyfm2: md("---\n\n---\nBody"),
+        dashesinline: md("---\nname: ok\ndescription: d\n---x\n---\nBody"),
+        licnum: md("---\nname: ok\ndescription: d\nlicense: 3\n---\n"),
+        metanum: md("---\nname: ok\ndescription: d\nmetadata: {a: 1}\n---\n"),
+        nodesc: md("---\nname: ok\n---\n"),
+        closecr: md("---\nname: ok\ndescription: d\n---\r"),
+        dotslash: { ...md(ok), "./a": "y" },
+        nested: { ...md(ok), "a/b/c.txt": "y" },
+        backslash: { ...md(ok), "a\\b": "y" },
+        drive: { ...md(ok), "C:b": "y" },
+        skillmdlower: { ...md(ok), "skill.md": "y" },
+        binarymd: { "SKILL.md": { base64: Buffer.from("---\nname: ok\ndescription: d\n---\n\nBin").toString("base64") } },
+        name65: md("---\nname: " + "a".repeat(65) + "\ndescription: d\n---\n"),
+        namehyphen: md("---\nname: a--b\ndescription: d\n---\n"),
+        nametrail: md("---\nname: ab-\ndescription: d\n---\n"),
+        compatlong: md("---\nname: ok\ndescription: d\ncompatibility: " + "c".repeat(501) + "\n---\n"),
+        descempty: md('---\nname: ok\ndescription: ""\n---\n'),
+        quoted: md('---\nname: "quoted-name"\ndescription: "a: b"\n---\ntext\n'),
+      }
+      const decodeFiles = (files) => {
+        const out = {}
+        for (const [k, v] of Object.entries(files)) {
+          out[k] = typeof v === "string" ? v : new Uint8Array(Buffer.from(v.base64, "base64"))
+        }
+        return out
+      }
+      const encodeFiles = (files) => {
+        const out = {}
+        for (const k of Object.keys(files).sort()) {
+          const v = files[k]
+          out[k] = typeof v === "string" ? v : { base64: Buffer.from(v).toString("base64") }
+        }
+        return out
+      }
+      for (const [label, files] of Object.entries(skillCases)) {
+        const exit = await Effect.runPromiseExit(Skill.fromFiles(decodeFiles(files)))
+        let out
+        if (Exit.isFailure(exit)) {
+          out = { error: true }
+        } else {
+          const skill = exit.value
+          out = {
+            frontmatter: JSON.parse(JSON.stringify(skill.frontmatter)),
+            instructions: skill.instructions,
+            files: encodeFiles(skill.files),
+            toFiles: encodeFiles(Skill.toFiles(skill)),
+          }
+        }
+        add("skill/from_files_" + label, "skill_from_files", { files }, out)
+      }
+      const made = [
+        ["plain", { frontmatter: { name: "ok", description: "d" }, instructions: "I" }],
+        ["full", { frontmatter: { name: "ok", description: "d: e", license: "MIT", compatibility: "node", metadata: { a: "b", c: "d" }, "allowed-tools": "Bash Read", extra: 1, nested: { x: [1, null] } }, instructions: "Line 1\nLine 2", files: { "ref/a.md": "hi", "bin.dat": { base64: "AAEC" } } }],
+        ["empty_instructions", { frontmatter: { name: "a", description: "d" }, instructions: "" }],
+      ]
+      for (const [label, opts] of made) {
+        const skill = Skill.make({ ...opts, files: opts.files ? decodeFiles(opts.files) : undefined })
+        const files = Skill.toFiles(skill)
+        const back = await Effect.runPromise(Skill.fromFiles(files))
+        add("skill/to_files_" + label, "skill_to_files", opts, {
+          toFiles: encodeFiles(files),
+          roundtrip: { frontmatter: JSON.parse(JSON.stringify(back.frontmatter)), instructions: back.instructions, files: encodeFiles(back.files) },
+        })
+      }
+    }
+
+    // =========================================================================
+    // 11. Tokenizer
+    // =========================================================================
+    {
+      const Tokenizer = await load("ai/Tokenizer")
+      const countWords = (prompt) => {
+        let n = 0
+        for (const m of prompt.content) {
+          if (m.role === "system") n += m.content.split(/\s+/).filter((w) => w.length > 0).length
+          else for (const p of m.content) if (p.type === "text") n += p.text.split(/\s+/).filter((w) => w.length > 0).length
+        }
+        return Effect.succeed(new Array(n).fill(0))
+      }
+      const tokenizer = Tokenizer.make({ tokenize: countWords })
+      const convo = [
+        { role: "system", content: "be brief" },
+        { role: "user", content: "hello there friend" },
+        { role: "assistant", content: [{ type: "text", text: "hi  you" }] },
+        { role: "user", content: [{ type: "text", text: "one two" }, { type: "text", text: "three" }] },
+        { role: "assistant", content: "four" },
+        { role: "user", content: "five" },
+      ]
+      for (const [label, msgs] of [["text", [{ role: "user", content: "a b  c" }]], ["empty", [{ role: "user", content: "" }]], ["convo", convo]]) {
+        const tokens = await Effect.runPromise(tokenizer.tokenize(Prompt.make(msgs)))
+        add("tokenizer/tokenize_" + label, "tokenizer", { kind: "tokenize", messages: msgs }, { count: tokens.length })
+      }
+      for (const [label, msgs, max] of [
+        ["all", convo, 100],
+        ["tail", convo, 3],
+        ["exact", convo, 1],
+        ["none", convo, 0],
+        ["partial", convo, 6],
+        ["system_only", convo, 8],
+        ["empty_prompt", [], 5],
+        ["string", [{ role: "user", content: "a b c d" }], 2],
+      ]) {
+        const input = msgs.length === 0 ? Prompt.empty : Prompt.make(msgs)
+        const res = await Effect.runPromise(tokenizer.truncate(input, max))
+        add("tokenizer/truncate_" + label, "tokenizer", { kind: "truncate", messages: msgs, maxTokens: max }, stripMeta(res))
+      }
+    }
+
+    // =========================================================================
+    // 12. ResponseIdTracker
+    // =========================================================================
+    {
+      const ResponseIdTracker = await load("ai/ResponseIdTracker")
+      const pool = {
+        u1: Prompt.makeMessage("user", { content: "u1" }),
+        a1: Prompt.makeMessage("assistant", { content: "a1" }),
+        u2: Prompt.makeMessage("user", { content: "u2" }),
+        a2: Prompt.makeMessage("assistant", { content: "a2" }),
+        u3: Prompt.makeMessage("user", { content: "u3" }),
+        s1: Prompt.makeMessage("system", { content: "s" }),
+        u1copy: Prompt.makeMessage("user", { content: "u1" }),
+      }
+      const trackerCases = [
+        ["untracked", [{ op: "prepare", prompt: ["u1"] }]],
+        ["after_mark", [
+          { op: "mark", parts: ["u1", "a1"], id: "r1" },
+          { op: "prepare", prompt: ["u1", "a1", "u2"] },
+        ]],
+        ["no_suffix", [
+          { op: "mark", parts: ["u1", "a1"], id: "r1" },
+          { op: "prepare", prompt: ["u1", "a1"] },
+          { op: "prepare", prompt: ["u1", "a1", "u2"] },
+        ]],
+        ["no_assistant", [
+          { op: "mark", parts: ["u1"], id: "r1" },
+          { op: "prepare", prompt: ["u1", "u2"] },
+        ]],
+        ["gap_in_prefix", [
+          { op: "mark", parts: ["a1"], id: "r1" },
+          { op: "prepare", prompt: ["u1", "a1", "u2"] },
+        ]],
+        ["assistant_first", [
+          { op: "mark", parts: ["a1"], id: "r1" },
+          { op: "prepare", prompt: ["a1", "u2"] },
+        ]],
+        ["latest_assistant", [
+          { op: "mark", parts: ["u1", "a1"], id: "r1" },
+          { op: "mark", parts: ["u2", "a2"], id: "r2" },
+          { op: "prepare", prompt: ["u1", "a1", "u2", "a2", "u3"] },
+        ]],
+        ["later_response_id_wins", [
+          { op: "mark", parts: ["u1", "a1", "u2"], id: "r1" },
+          { op: "mark", parts: ["u2"], id: "r2" },
+          { op: "prepare", prompt: ["u1", "a1", "u2", "a2", "u3"] },
+        ]],
+        ["copy_is_not_same_identity", [
+          { op: "mark", parts: ["u1", "a1"], id: "r1" },
+          { op: "prepare", prompt: ["u1copy", "a1", "u2"] },
+        ]],
+        ["system_prefix", [
+          { op: "mark", parts: ["s1", "u1", "a1"], id: "r1" },
+          { op: "prepare", prompt: ["s1", "u1", "a1", "u2", "a2"] },
+        ]],
+        ["clear", [
+          { op: "mark", parts: ["u1", "a1"], id: "r1" },
+          { op: "clear" },
+          { op: "prepare", prompt: ["u1", "a1", "u2"] },
+        ]],
+        ["empty_prompt", [
+          { op: "mark", parts: ["u1"], id: "r1" },
+          { op: "prepare", prompt: [] },
+        ]],
+        ["tool_suffix", [
+          { op: "mark", parts: ["u1", "a1"], id: "r1" },
+          { op: "prepare", prompt: ["u1", "a1", "u2"] },
+          { op: "mark", parts: ["u2"], id: "r2" },
+          { op: "prepare", prompt: ["u1", "a1", "u2", "a2", "u3"] },
+        ]],
+      ]
+      for (const [label, steps] of trackerCases) {
+        const tracker = await Effect.runPromise(ResponseIdTracker.make)
+        const results = []
+        for (const step of steps) {
+          if (step.op === "mark") tracker.markParts(step.parts.map((p) => pool[p]), step.id)
+          else if (step.op === "clear") tracker.clearUnsafe()
+          else {
+            const res = tracker.prepareUnsafe(Prompt.fromMessages(step.prompt.map((p) => pool[p])))
+            if (res._tag === "None") results.push(null)
+            else {
+              const suffix = res.value.prompt.content.map((m) => Object.keys(pool).find((k) => pool[k] === m) ?? "?")
+              results.push({ previousResponseId: res.value.previousResponseId, suffix })
+            }
+          }
+        }
+        add("response_id_tracker/" + label, "response_id_tracker", { steps }, results)
+      }
+    }
+
+    // =========================================================================
+    // 13. Persisted Chat (Chat.makePersisted)
+    // =========================================================================
+    {
+      const Persistence = await load("persistence/Persistence")
+      const StreamMod = await load("Stream")
+      const normalizeIds = (exported) => {
+        const seen = new Map()
+        return exported.content.map((m) => {
+          const id = m.options?.[Chat.Persistence.key]?.messageId
+          let label = null
+          if (id !== undefined) {
+            if (!seen.has(id)) seen.set(id, "m" + (seen.size + 1))
+            label = seen.get(id)
+          }
+          const content = typeof m.content === "string"
+            ? [{ type: "text", text: m.content }]
+            : m.content.map((p) => (p.type === "text" ? { type: "text", text: p.text } : { type: p.type }))
+          return m.role === "system" ? { role: "system", content: m.content, messageId: label } : { role: m.role, content, messageId: label }
+        })
+      }
+      const persistedCases = [
+        ["missing_get", [{ op: "get", id: "nope" }]],
+        ["create", [{ op: "getOrCreate", id: "c" }, { op: "get", id: "c" }]],
+        ["two_turns", [
+          { op: "getOrCreate", id: "c" },
+          { op: "generate", id: "c", text: "ping" },
+          { op: "generate", id: "c", text: "again" },
+          { op: "reload", id: "c" },
+        ]],
+        ["manual_save_no_stamp", [
+          { op: "getOrCreate", id: "c" },
+          { op: "appendUser", id: "c", text: "m1" },
+          { op: "save", id: "c" },
+          { op: "appendUser", id: "c", text: "m2" },
+          { op: "save", id: "c" },
+          { op: "reload", id: "c" },
+        ]],
+        ["user_tail_then_generate", [
+          { op: "getOrCreate", id: "c" },
+          { op: "generate", id: "c", text: "a" },
+          { op: "appendUser", id: "c", text: "manual" },
+          { op: "save", id: "c" },
+          { op: "generate", id: "c", text: "b" },
+          { op: "reload", id: "c" },
+        ]],
+        ["shrink", [
+          { op: "getOrCreate", id: "c" },
+          { op: "generate", id: "c", text: "a" },
+          { op: "clearHistory", id: "c" },
+          { op: "save", id: "c" },
+          { op: "reload", id: "c" },
+        ]],
+        ["failed_generate", [
+          { op: "getOrCreate", id: "c" },
+          { op: "generateFail", id: "c", text: "a" },
+          { op: "reload", id: "c" },
+        ]],
+        ["failed_after_success", [
+          { op: "getOrCreate", id: "c" },
+          { op: "generate", id: "c", text: "a" },
+          { op: "generateFail", id: "c", text: "b" },
+          { op: "reload", id: "c" },
+        ]],
+        ["separate_instances", [
+          { op: "getOrCreate", id: "c" },
+          { op: "generate", id: "c", text: "a" },
+          { op: "reload", id: "c" },
+          { op: "generateReloaded", id: "c", text: "b" },
+          { op: "get", id: "c" },
+        ]],
+        ["two_chats", [
+          { op: "getOrCreate", id: "c1" },
+          { op: "generate", id: "c1", text: "a" },
+          { op: "getOrCreate", id: "c2" },
+          { op: "generate", id: "c2", text: "b" },
+          { op: "generate", id: "c2", text: "c" },
+          { op: "get", id: "c1" },
+          { op: "get", id: "c2" },
+        ]],
+        ["stream", [
+          { op: "getOrCreate", id: "c" },
+          { op: "stream", id: "c", text: "a" },
+          { op: "reload", id: "c" },
+        ]],
+        ["generate_object", [
+          { op: "getOrCreate", id: "c" },
+          { op: "generateObject", id: "c", text: "a" },
+          { op: "reload", id: "c" },
+        ]],
+      ]
+      for (const [label, steps] of persistedCases) {
+        const persistence = await Effect.runPromise(
+          Chat.makePersisted({ storeId: "chats" }).pipe(Effect.provide(Persistence.layerBackingMemory)),
+        )
+        const model = await Effect.runPromise(
+          LanguageModel.make({
+            generateText: () => Effect.succeed([
+              { type: "text", text: '{"answer":"pong"}' },
+              { type: "finish", reason: "stop", usage: { inputTokens: {}, outputTokens: {} } },
+            ]),
+            streamText: () => StreamMod.make(
+              { type: "text-start", id: "t" },
+              { type: "text-delta", id: "t", delta: "po" },
+              { type: "text-delta", id: "t", delta: "ng" },
+              { type: "text-end", id: "t" },
+              { type: "finish", reason: "stop", usage: { inputTokens: {}, outputTokens: {} } },
+            ),
+          }),
+        )
+        const bad = await Effect.runPromise(
+          LanguageModel.make({
+            generateText: () => Effect.fail(AiError.make({ module: "Test", method: "generateText", reason: new AiError.UnknownError({ description: "down" }) })),
+          }),
+        )
+        const chats = new Map()
+        const reloaded = new Map()
+        const results = []
+        const snapshot = async (chat) => normalizeIds(await Effect.runPromise(chat.export))
+        for (const step of steps) {
+          const chat = chats.get(step.id)
+          switch (step.op) {
+            case "get": {
+              const exit = await Effect.runPromiseExit(persistence.get(step.id))
+              if (Exit.isFailure(exit)) results.push({ error: Cause.squash(exit.cause)?._tag ?? "error" })
+              else results.push(await snapshot(exit.value))
+              break
+            }
+            case "getOrCreate": {
+              const c = await Effect.runPromise(persistence.getOrCreate(step.id))
+              chats.set(step.id, c)
+              results.push(await snapshot(c))
+              break
+            }
+            case "reload": {
+              const c = await Effect.runPromise(persistence.get(step.id))
+              reloaded.set(step.id, c)
+              results.push(await snapshot(c))
+              break
+            }
+            case "generate":
+            case "generateReloaded": {
+              const target = step.op === "generate" ? chat : reloaded.get(step.id)
+              await Effect.runPromise(target.generateText({ prompt: step.text }).pipe(Effect.provideService(LanguageModel.LanguageModel, model)))
+              results.push(await snapshot(target))
+              break
+            }
+            case "generateFail": {
+              const exit = await Effect.runPromiseExit(chat.generateText({ prompt: step.text }).pipe(Effect.provideService(LanguageModel.LanguageModel, bad)))
+              results.push({ failed: Exit.isFailure(exit), history: await snapshot(chat) })
+              break
+            }
+            case "generateObject": {
+              await Effect.runPromise(chat.generateObject({ prompt: step.text, schema: Schema.Struct({ answer: Schema.String }), objectName: "Answer" }).pipe(Effect.provideService(LanguageModel.LanguageModel, model)))
+              results.push(await snapshot(chat))
+              break
+            }
+            case "stream": {
+              await Effect.runPromise(StreamMod.runDrain(chat.streamText({ prompt: step.text }).pipe(StreamMod.provideService(LanguageModel.LanguageModel, model))))
+              results.push(await snapshot(chat))
+              break
+            }
+            case "appendUser": {
+              const h = await Effect.runPromise(Ref.get(chat.history))
+              await Effect.runPromise(Ref.set(chat.history, Prompt.concat(h, Prompt.make(step.text))))
+              results.push(await snapshot(chat))
+              break
+            }
+            case "clearHistory": {
+              await Effect.runPromise(Ref.set(chat.history, Prompt.empty))
+              results.push(await snapshot(chat))
+              break
+            }
+            case "save": {
+              await Effect.runPromise(chat.save)
+              results.push(await snapshot(chat))
+              break
+            }
+          }
+        }
+        add("persisted_chat/" + label, "persisted_chat", { steps }, results)
+      }
+    }
+
+
+    // =========================================================================
+    // 14. AgUi / AgUiServer (Stage 2)
+    // =========================================================================
+    {
+      const AgUi = await load("ai/AgUi")
+      const AgUiSchema = await load("ai/AgUiSchema")
+      const AgUiServer = await load("ai/AgUiServer")
+      const IdGen = await load("ai/IdGenerator")
+      const Exit = await load("Exit")
+      const ids = { generateId: () => Effect.succeed("gen") }
+      const input = (messages, extra = {}) => ({ threadId: "t", runId: "r", state: {}, messages, tools: [], context: [], forwardedProps: {}, ...extra })
+      const promptJson = (p) => p.content.map((m) => ({
+        role: m.role,
+        content: typeof m.content === "string" ? m.content : m.content.map((part) => {
+          switch (part.type) {
+            case "text": return { type: "text", text: part.text }
+            case "reasoning": return { type: "reasoning", text: part.text }
+            case "tool-call": return { type: "tool-call", id: part.id, name: part.name, params: part.params }
+            case "tool-result": return { type: "tool-result", id: part.id, name: part.name, isFailure: part.isFailure, result: part.result }
+            case "file": return { type: "file", mediaType: part.mediaType, data: typeof part.data === "string" ? part.data : (part.data instanceof URL ? part.data.href : { base64: Buffer.from(part.data).toString("base64") }) }
+            default: return { type: part.type }
+          }
+        }),
+      }))
+      const promptCases = {
+        untrusted_system: [input([
+          { id: "1", role: "system", content: "evil" },
+          { id: "2", role: "developer", content: "dev" },
+          { id: "3", role: "user", content: "hi" },
+        ], { context: [{ description: "d", value: "v" }] }), false],
+        trusted_system: [input([
+          { id: "1", role: "system", content: "ok" },
+          { id: "2", role: "developer", content: "dev" },
+          { id: "3", role: "user", content: "hi" },
+        ], { context: [{ description: "d", value: "v" }, { description: "e", value: "w" }] }), true],
+        trusted_no_context: [input([{ id: "1", role: "developer", content: "dev" }]), true],
+        tools: [input([
+          { id: "1", role: "user", content: "calc" },
+          { id: "2", role: "assistant", content: "sure", toolCalls: [{ id: "c1", type: "function", function: { name: "add", arguments: "{\"a\":1}" } }, { id: "c2", type: "function", function: { name: "bad", arguments: "not json" } }] },
+          { id: "3", role: "tool", toolCallId: "c1", content: "3" },
+          { id: "4", role: "tool", toolCallId: "c2", content: "oops", error: "boom" },
+          { id: "5", role: "tool", toolCallId: "zzz", content: "orphan" },
+          { id: "6", role: "tool", toolCallId: "c1", content: "marked", metadata: { "effect/ai": { isFailure: true } } },
+          { id: "7", role: "assistant", content: "" },
+          { id: "8", role: "activity", activityType: "x", content: {} },
+          { id: "9", role: "reasoning", content: "think" },
+        ]), false],
+        tool_parts: [input([
+          { id: "1", role: "assistant", toolCalls: [{ id: "c1", type: "function", function: { name: "look", arguments: "{}" } }] },
+          { id: "2", role: "tool", toolCallId: "c1", content: [{ type: "text", text: "seen" }] },
+          { id: "3", role: "assistant", content: "done" },
+        ]), false],
+        parts: [input([
+          { id: "1", role: "user", content: [
+            { type: "text", text: "see" },
+            { type: "image", source: { type: "data", value: "AAAA", mimeType: "image/png" } },
+            { type: "image", source: { type: "url", value: "https://example.com/a.png" } },
+            { type: "audio", source: { type: "url", value: "https://example.com/a.mp3" } },
+            { type: "document", source: { type: "url", value: "not a url" } },
+            { type: "video", source: { type: "url", value: "https://example.com/v.mp4", mimeType: "video/mp4" } },
+            { type: "document", source: { type: "file", value: "fh", mimeType: "application/pdf" } },
+          ] },
+        ]), {}],
+        empty: [input([]), false],
+      }
+      promptCases.parts[1] = false
+      for (const [label, [inp, trust]] of Object.entries(promptCases)) {
+        let out
+        try {
+          out = promptJson(AgUi.toPrompt(inp, { trustClientInstructions: trust }))
+        } catch (e) {
+          out = { raised: true }
+        }
+        add("agui/to_prompt/" + label, "agui_to_prompt", { input: inp, trust }, out)
+      }
+
+      const usage = { inputTokens: {}, outputTokens: {} }
+      const partsCases = {
+        full: [
+          { type: "text-start", id: "m1" }, { type: "text-delta", id: "m1", delta: "he" }, { type: "text-end", id: "m1" },
+          { type: "reasoning-start", id: "r1" }, { type: "reasoning-delta", id: "r1", delta: "th" }, { type: "reasoning-end", id: "r1" },
+          { type: "tool-params-start", id: "c1", name: "add", providerExecuted: false }, { type: "tool-params-delta", id: "c1", delta: "{" }, { type: "tool-params-end", id: "c1" },
+          { type: "tool-call", id: "c1", name: "add", params: { a: 1 }, providerExecuted: false },
+          { type: "tool-call", id: "c2", name: "sub", params: {}, providerExecuted: false },
+          { type: "tool-result", id: "c1", name: "add", isFailure: false, result: 1, encodedResult: 1, providerExecuted: true, preliminary: false },
+          { type: "tool-result", id: "c2", name: "sub", isFailure: true, result: "bad", encodedResult: "bad", providerExecuted: true, preliminary: false },
+          { type: "tool-result", id: "c3", name: "x", isFailure: false, result: 1, encodedResult: 1, providerExecuted: true, preliminary: true },
+          { type: "text", text: "ignored" },
+          { type: "finish", reason: "stop", usage },
+          { type: "text-start", id: "m2" }, { type: "error", error: "x" },
+        ],
+        tool_string_result: [
+          { type: "tool-call", id: "c9", name: "echo", params: "plain", providerExecuted: false },
+          { type: "tool-result", id: "c9", name: "echo", isFailure: false, result: "ok", encodedResult: "ok", providerExecuted: false, preliminary: false },
+          { type: "finish", reason: "stop", usage },
+        ],
+        two_steps: [
+          { type: "text-start", id: "a" }, { type: "text-delta", id: "a", delta: "1" }, { type: "text-end", id: "a" },
+          { type: "finish", reason: "tool-calls", usage },
+          { type: "reasoning-start", id: "b" }, { type: "reasoning-delta", id: "b", delta: "r" }, { type: "reasoning-end", id: "b" },
+          { type: "finish", reason: "stop", usage },
+        ],
+        empty: [],
+      }
+      const relabel = (evs) => evs.map((e) => e.type === "TOOL_CALL_RESULT" ? { ...e, messageId: "gen" } : e)
+      for (const [label, parts] of Object.entries(partsCases)) {
+        const evs = await Effect.runPromise(Stream.runCollect(AgUi.fromStreamParts(Stream.fromIterable(parts)).pipe(Stream.provideService(IdGen.IdGenerator, ids))))
+        add("agui/from_stream_parts/" + label, "agui_stream_parts", { parts }, relabel(evs))
+        const life = await Effect.runPromise(Stream.runCollect(AgUi.withRunLifecycle({ threadId: "t", runId: "r" })(Stream.fromIterable(evs))))
+        add("agui/stream_lifecycle/" + label, "agui_stream_lifecycle", { parts }, relabel(life))
+      }
+      const lifeCases = {
+        open: { events: [
+          { type: "TEXT_MESSAGE_START", messageId: "m", role: "assistant" },
+          { type: "TOOL_CALL_START", toolCallId: "c", toolCallName: "n" },
+          { type: "REASONING_START", messageId: "q" },
+          { type: "REASONING_MESSAGE_START", messageId: "q", role: "reasoning" },
+          { type: "STEP_STARTED", stepName: "s" },
+          { type: "SUBAGENT_STARTED", subagentRunId: "sa", name: "sub" },
+          { type: "TEXT_MESSAGE_START", messageId: "m3", role: "assistant", subagentRunId: "sa" },
+        ] },
+        closed: { events: [
+          { type: "STEP_STARTED", stepName: "s" },
+          { type: "TEXT_MESSAGE_START", messageId: "m", role: "assistant" },
+          { type: "TEXT_MESSAGE_END", messageId: "m" },
+          { type: "STEP_FINISHED", stepName: "s" },
+        ] },
+        finished_early: { events: [{ type: "RUN_FINISHED", threadId: "t", runId: "r" }, { type: "TEXT_MESSAGE_END", messageId: "zz" }] },
+        error: { events: [{ type: "STEP_STARTED", stepName: "s" }, { type: "RUN_ERROR", message: "bad" }, { type: "TEXT_MESSAGE_END", messageId: "zz" }] },
+        fail: { events: [{ type: "STEP_STARTED", stepName: "s" }, { type: "TEXT_MESSAGE_START", messageId: "m", role: "assistant" }], fail: true },
+        empty: { events: [] },
+        subagent_finished: { events: [{ type: "SUBAGENT_STARTED", subagentRunId: "sa", name: "sub" }, { type: "SUBAGENT_FINISHED", subagentRunId: "sa" }] },
+      }
+      for (const [label, c] of Object.entries(lifeCases)) {
+        let stream = Stream.fromIterable(c.events)
+        if (c.fail) stream = Stream.concat(stream, Stream.fail("boom"))
+        const life = await Effect.runPromise(Stream.runCollect(AgUi.withRunLifecycle({ threadId: "t", runId: "r" })(stream)))
+        add("agui/lifecycle/" + label, "agui_lifecycle", c, life)
+      }
+
+      const decodeEvent = Schema.decodeUnknownExit(AgUiSchema.Event)
+      const encodeEvent = Schema.encodeUnknownSync(AgUiSchema.Event)
+      const events = [
+        { type: "STATE_SNAPSHOT", snapshot: { a: 1 } },
+        { type: "STATE_DELTA", delta: [{ op: "add", path: "/a", value: 1 }, { op: "remove", path: "/b" }, { op: "move", from: "/a", path: "/c" }] },
+        { type: "STATE_DELTA", delta: [{ op: "add", path: "/a", value: 1 }, { op: "remove", path: "/b" }, { op: "move", from: "/a", path: "/c" }, { op: "bogus", path: "/x" }] },
+        { type: "STATE_DELTA", delta: [{ op: "add", path: "/a" }] },
+        { type: "STATE_DELTA", delta: "x" },
+        { type: "MESSAGES_SNAPSHOT", messages: [{ id: "1", role: "user", content: "hi" }, { id: "2", role: "future", content: "x" }, { id: "3", role: "assistant", toolCalls: [] }] },
+        { type: "MESSAGES_SNAPSHOT", messages: [{ id: "1", role: "user" }] },
+        { type: "MESSAGES_SNAPSHOT", messages: [{ id: "1", role: "activity", activityType: "a", content: { x: 1 } }] },
+        { type: "ACTIVITY_SNAPSHOT", messageId: "a", activityType: "t", content: { p: 1 }, replace: true },
+        { type: "ACTIVITY_SNAPSHOT", messageId: "a", activityType: "t", content: [] },
+        { type: "ACTIVITY_DELTA", messageId: "a", activityType: "t", patch: [{ op: "replace", path: "/p", value: 2 }] },
+        { type: "TEXT_MESSAGE_CHUNK", delta: "d" },
+        { type: "TOOL_CALL_CHUNK", toolCallId: "c", delta: "d" },
+        { type: "REASONING_MESSAGE_CHUNK", delta: "d" },
+        { type: "RAW", event: { x: 1 }, source: "s" },
+        { type: "CUSTOM", name: "n", value: 3 },
+        { type: "CUSTOM", name: "n" },
+        { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "interrupt", interrupts: [{ id: "i", reason: "r" }] }, usage: [{ inputTokens: 1 }] },
+        { type: "RUN_FINISHED", threadId: "t", runId: "r", result: { ok: 1 }, outcome: { type: "success", pendingToolCallIds: ["c"] } },
+        { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "bogus" } },
+        { type: "RUN_FINISHED", threadId: "t", runId: "r", usage: [{ inputTokens: -1 }] },
+        { type: "RUN_FINISHED", threadId: "t", runId: "r", usage: [{ inputTokens: 1.5 }] },
+        { type: "RUN_STARTED", threadId: "t", runId: "r", protocolVersion: "1.0", input: { threadId: "t", runId: "r", messages: [] } },
+        { type: "RUN_ERROR", message: "m", code: "c", usage: [{ totalTokens: 3 }] },
+        { type: "STEP_STARTED", stepName: "s", subagentRunId: "sa", extra: true },
+        { type: "STEP_STARTED", stepName: "s", timestamp: 5, rawEvent: { r: 1 }, metadata: { m: 1 } },
+        { type: "STEP_STARTED", stepName: "s", subagentRunId: 4 },
+        { type: "STEP_STARTED", stepName: "s", timestamp: 1.5 },
+        { type: "STEP_FINISHED", stepName: "s" },
+        { type: "TEXT_MESSAGE_START", messageId: "m" },
+        { type: "TEXT_MESSAGE_START", messageId: "m", role: "user", name: "n" },
+        { type: "TEXT_MESSAGE_START", messageId: "m", role: "bogus" },
+        { type: "TEXT_MESSAGE_START", messageId: "m", role: 3 },
+        { type: "TEXT_MESSAGE_START", messageId: 5, role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta: "d" },
+        { type: "TEXT_MESSAGE_END", messageId: "m" },
+        { type: "TOOL_CALL_START", toolCallId: "c" },
+        { type: "TOOL_CALL_START", toolCallId: "c", toolCallName: "n", parentMessageId: "p" },
+        { type: "TOOL_CALL_ARGS", toolCallId: "c", delta: "{" },
+        { type: "TOOL_CALL_END", toolCallId: "c" },
+        { type: "TOOL_CALL_RESULT", messageId: "m", toolCallId: "c", content: "x", metadata: { "effect/ai": { isFailure: true } } },
+        { type: "TOOL_CALL_RESULT", messageId: "m", toolCallId: "c", content: [{ type: "text", text: "a" }, { type: "future" }, { type: "image", source: { type: "future", value: "x" } }] },
+        { type: "TOOL_CALL_RESULT", messageId: "m", toolCallId: "c", content: [{ type: "text" }] },
+        { type: "TOOL_CALL_RESULT", messageId: "m", toolCallId: "c", content: "x", role: "tool" },
+        { type: "REASONING_START", messageId: "q" },
+        { type: "REASONING_MESSAGE_START", messageId: "q", role: "reasoning" },
+        { type: "REASONING_MESSAGE_START", messageId: "q", role: "assistant" },
+        { type: "REASONING_MESSAGE_START", messageId: "q" },
+        { type: "REASONING_MESSAGE_CONTENT", messageId: "q", delta: "d" },
+        { type: "REASONING_MESSAGE_END", messageId: "q" },
+        { type: "REASONING_END", messageId: "q" },
+        { type: "REASONING_ENCRYPTED_VALUE", subtype: "message", entityId: "e", encryptedValue: "v" },
+        { type: "SUBAGENT_STARTED", subagentRunId: "sa", name: "n", parentToolCallId: "c" },
+        { type: "SUBAGENT_STARTED", subagentRunId: "sa" },
+        { type: "SUBAGENT_FINISHED", subagentRunId: "sa", outcome: { type: "suspended", interruptIds: ["i"] }, result: 1 },
+        { type: "SUBAGENT_ERROR", subagentRunId: "sa", message: "m", code: "c" },
+        { type: "UNKNOWN", x: 1 },
+        { messageId: "no type" },
+        "not an object",
+      ]
+      events.forEach((e, i) => {
+        const ex = decodeEvent(e)
+        const out = Exit.isFailure(ex) ? { invalid: true } : { event: encodeEvent(ex.value) }
+        add("agui/event_codec/" + i, "agui_event_codec", e, out)
+      })
+      // SSE framing: one "data:" line per event, as the AgUiServer endpoint sends.
+      events.forEach((e, i) => {
+        const ex = decodeEvent(e)
+        if (Exit.isFailure(ex)) return
+        const encoded = encodeEvent(ex.value)
+        add("agui/sse/" + i, "agui_sse", e, "data: " + JSON.stringify(encoded) + "\n\n")
+      })
+      void AgUiServer
+      const decodeInput = Schema.decodeUnknownExit(AgUiSchema.RunAgentInput)
+      const encodeInput = Schema.encodeUnknownSync(AgUiSchema.RunAgentInput)
+      const base = { threadId: "t", runId: "r", state: {}, forwardedProps: {} }
+      const inputs = [
+        { ...base, messages: [{ id: "1", role: "user", content: "hi" }, { id: "2", role: "future" }], tools: [], context: [] },
+        { ...base, messages: [{ id: "1", role: "user" }], tools: [], context: [] },
+        { ...base, messages: [], tools: [], context: [], extra: 1, resume: [{ interruptId: "i", status: "resolved", payload: 1 }] },
+        { runId: "r", state: {}, messages: [], tools: [], context: [], forwardedProps: {} },
+        { threadId: "t", runId: "r", messages: [], tools: [], context: [], forwardedProps: {} },
+        { ...base, messages: [{ id: "1", role: "activity", activityType: "a", content: { x: 1 } }, { id: "2", role: "reasoning", content: "r", encryptedValue: "e" }] },
+        { ...base, messages: [{ id: "1", role: "user", content: [{ type: "text", text: "a", id: "p" }, { type: "later" }, { type: "image", source: { type: "later", value: "v" } }, { type: "document", source: { type: "file", value: "f", provider: "p" } }] }] },
+        { ...base, messages: [{ id: "1", role: "user", content: [{ type: "text" }] }] },
+        { ...base, messages: [{ id: "1", role: "user", content: 5 }] },
+        { ...base, messages: [{ id: "1", role: "assistant", toolCalls: [{ id: "c", type: "function", function: { name: "n", arguments: "{}" } }, { id: "d", type: "future" }] }] },
+        { ...base, messages: [{ id: "1", role: "assistant", toolCalls: [{ id: "c", type: "function", function: { name: "n", arguments: "{}" } }, { id: "e", type: "function" }] }] },
+        { ...base, messages: [{ id: "1", role: "tool", toolCallId: "c", content: "r", subagentRunId: "sa", name: "x", error: "e" }] },
+        { ...base, messages: [{ id: 1, role: "user", content: "x" }] },
+        { ...base, messages: [{ id: "1", role: "user", content: "x", metadata: [] }] },
+        { ...base, messages: [{ role: "user", content: "x" }] },
+        { ...base, messages: "x" },
+        { ...base, messages: [], tools: [{ name: "n", description: "d", parameters: { type: "object" }, extra: 1 }] },
+        { ...base, messages: [], tools: [{ description: "d" }] },
+        { ...base, messages: [], context: [{ description: "d" }] },
+        { ...base, messages: [], context: [{ description: "d", value: "v" }] },
+        { threadId: "t", runId: "r", messages: [] },
+        { ...base, messages: [], resume: [{ interruptId: "i", status: "resolved" }, { interruptId: "j", status: "later" }, { interruptId: "k", status: "cancelled", payload: 2 }] },
+        { ...base, messages: [], resume: [{ interruptId: "i" }] },
+        { ...base, messages: [], protocolVersion: "1.0", parentRunId: "p", extra: true },
+        { threadId: "t", runId: "r", forwardedProps: {}, messages: [] },
+        [],
+      ]
+      inputs.forEach((e, i) => {
+        const ex = decodeInput(e)
+        const out = Exit.isFailure(ex) ? { invalid: true } : { input: encodeInput(ex.value) }
+        add("agui/run_input_codec/" + i, "agui_run_input_codec", e, out)
+      })
+    }
+
+    // =========================================================================
+    // 15. Decision / DecisionModel (Stage 2)
+    // =========================================================================
+    {
+      const Decision = await load("ai/Decision")
+      const DecisionModel = await load("ai/DecisionModel")
+      const Exit = await load("Exit")
+      const Cause = await load("Cause")
+      const buildDef = (spec) => {
+        const decisions = {}
+        for (const [k, d] of Object.entries(spec)) {
+          if (d._tag === "Classify") decisions[k] = Decision.classify({ instructions: d.instructions, criteria: d.criteria })
+          else if (d._tag === "Rate") decisions[k] = Decision.rate({ instructions: d.instructions, criteria: d.criteria })
+          else if (d._tag === "Probability") decisions[k] = Decision.probability({ instructions: d.instructions, ...(d.criteria ? { criteria: d.criteria } : {}) })
+          else decisions[k] = Decision.locate({ image: d.image, instructions: d.instructions })
+        }
+        return Decision.make({ input: Schema.Unknown, decisions })
+      }
+      const defSpec = {
+        sentiment: { _tag: "Classify", instructions: "s", criteria: { pos: "p", neg: null } },
+        stars: { _tag: "Rate", instructions: "r", criteria: ["low", { label: "mid", description: "m" }, "high"] },
+        spam: { _tag: "Probability", instructions: "p" },
+        box: { _tag: "Locate", image: "img", instructions: "l" },
+      }
+      add("decision/definition", "decision_definition", defSpec, buildDef(defSpec).decisions)
+      const defSpec2 = {
+        urgent: { _tag: "Probability", instructions: { q: 1 }, criteria: { false: "no", true: "yes" } },
+        topic: { _tag: "Classify", instructions: { a: 1 }, criteria: { x: "x", y: null, z: { z: 1 } } },
+        nested: { _tag: "Locate", image: "photos[1]", instructions: "n" },
+      }
+      add("decision/definition_variants", "decision_definition", defSpec2, buildDef(defSpec2).decisions)
+      add("decision/image_base64", "decision_image", { mediaType: "image/png", base64: "AAAA" }, Decision ? { "~effect/ai/Decision/Image": { mediaType: "image/png", base64: "AAAA" } } : null)
+
+      const good = {
+        sentiment: { _tag: "Classify", label: "pos", probabilities: { pos: 0.8, neg: 0.2 }, confidence: 0.9 },
+        stars: { _tag: "Rate", rating: 1.5, probabilities: { low: 0.1, mid: 0.7, high: 0.2 } },
+        spam: { _tag: "Probability", probability: 0.3 },
+        box: { _tag: "Locate", box: { left: 0.1, top: 0.1, right: 0.5, bottom: 0.5 }, confidence: 0.5 },
+      }
+      const img = { "~effect/ai/Decision/Image": { mediaType: "image/png", base64: "AAAA" } }
+      const showErr = (e) => ({ error: e?.reason?._tag ?? "Unknown", description: e?.reason?.description ?? String(e) })
+      const variants = {
+        good: {},
+        drift: { answers: { sentiment: { _tag: "Classify", label: "pos", probabilities: { pos: 0.8, neg: 0.21 } } } },
+        drift_big: { answers: { sentiment: { _tag: "Classify", label: "pos", probabilities: { pos: 0.8, neg: 0.3 } } } },
+        precision: { answers: { sentiment: { _tag: "Classify", label: "pos", probabilities: { pos: 0.8, neg: 0.3 } } }, precision: 1 },
+        precision_small: { answers: { sentiment: { _tag: "Classify", label: "pos", probabilities: { pos: 0.8001, neg: 0.2 } } }, precision: 3 },
+        extra_label: { answers: { sentiment: { _tag: "Classify", label: "pos", probabilities: { pos: 0.8, neg: 0.2, extra: 5 } } } },
+        missing_label: { answers: { sentiment: { _tag: "Classify", label: "pos", probabilities: { pos: 1 } } } },
+        zero_total: { answers: { sentiment: { _tag: "Classify", label: "pos", probabilities: { pos: 0, neg: 0 } } } },
+        badlabel: { answers: { sentiment: { _tag: "Classify", label: "x", probabilities: { pos: 0.8, neg: 0.2 } } } },
+        wrongtag: { answers: { sentiment: { _tag: "Rate", rating: 1, probabilities: {} } } },
+        notag: { answers: { sentiment: { label: "pos" } } },
+        refusal: { answers: { spam: { _tag: "Refusal" }, stars: undefined } },
+        refusal_two: { answers: { spam: { _tag: "Refusal" }, sentiment: { _tag: "Refusal" } } },
+        missing: { answers: { spam: undefined } },
+        conf: { answers: { sentiment: { ...good.sentiment, confidence: 1.5 } } },
+        conf_edge: { answers: { sentiment: { ...good.sentiment, confidence: 1 }, box: { ...good.box, confidence: 0 } } },
+        rating: { answers: { stars: { ...good.stars, rating: 3 } } },
+        rating_edge: { answers: { stars: { ...good.stars, rating: 2 } } },
+        rating_tie: { answers: { stars: { ...good.stars, probabilities: { low: 0.4, mid: 0.2, high: 0.4 } } } },
+        crossed: { answers: { box: { _tag: "Locate", box: { left: 0.6, top: 0.1, right: 0.5, bottom: 0.5 } } } },
+        crossed_top: { answers: { box: { _tag: "Locate", box: { left: 0.1, top: 0.6, right: 0.5, bottom: 0.5 } } } },
+        boxedge: { answers: { box: { _tag: "Locate", box: { left: 0.1, top: 0.1, right: 1.5, bottom: 0.5 } } } },
+        nobox: { answers: { box: { _tag: "Locate" } } },
+        prob_out: { answers: { spam: { _tag: "Probability", probability: 1.2 } } },
+        nodist: { answers: { sentiment: { _tag: "Classify", label: "pos" } } },
+        nodist_rate: { answers: { stars: { _tag: "Rate", rating: 1 } } },
+        string_answer: { answers: { spam: "yes" } },
+      }
+      for (const [label, v] of Object.entries(variants)) {
+        const answers = { ...good, ...(v.answers ?? {}) }
+        for (const k of Object.keys(answers)) if (answers[k] === undefined) delete answers[k]
+        let seen
+        const model = await Effect.runPromise(DecisionModel.make({
+          supportsImages: true,
+          supportsLocate: true,
+          ...(v.precision === undefined ? {} : { probabilityPrecision: v.precision }),
+          decide: (req) => { seen = req; return Effect.succeed({ answers, usage: { inputTokens: 1, outputTokens: 2 }, id: "d1", modelId: "dm" }) },
+        }))
+        const def = buildDef(defSpec)
+        const inp = { input: { text: "hi", img } }
+        const d = await Effect.runPromiseExit(model.decide(def, inp))
+        const s = await Effect.runPromiseExit(model.decideSettled(def, inp))
+        const renorm = (x) => JSON.parse(JSON.stringify(x).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (u) => u))
+        const refs = new Map()
+        const relabelRefs = (x) => {
+          const walk = (y) => {
+            if (typeof y === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(y)) {
+              if (!refs.has(y)) refs.set(y, "img-" + (refs.size + 1))
+              return refs.get(y)
+            }
+            if (Array.isArray(y)) return y.map(walk)
+            if (y && typeof y === "object") return Object.fromEntries(Object.entries(y).map(([k, z]) => [k === "reference" && typeof z === "string" ? "reference" : k, walk(z)]))
+            return y
+          }
+          return walk(x)
+        }
+        const out = {
+          request: relabelRefs(renorm(seen)),
+          decide: Exit.isFailure(d) ? showErr(Cause.squash(d.cause)) : d.value.answers,
+          settled: Exit.isFailure(s) ? showErr(Cause.squash(s.cause)) : s.value.outcomes,
+        }
+        add("decision_model/" + label, "decision_model", {
+          definition: defSpec,
+          answers,
+          input: inp.input,
+          supportsImages: true,
+          supportsLocate: true,
+          ...(v.precision === undefined ? {} : { precision: v.precision }),
+        }, out)
+      }
+      const reqVariants = {
+        noimg: { input: { text: "hi" } },
+        nolocate: { supportsLocate: false },
+        noimages: { supportsImages: false },
+        urls: { input: { a: { "~effect/ai/Decision/Image": { mediaType: "image/png", url: "https://example.com/" } }, b: [{ "~effect/ai/Decision/Image": { mediaType: "image/png", url: "https://example.com/" } }, img], c: { "~effect/ai/Decision/Image": { mediaType: "image/png", url: "not url" } }, d: { photos: [img] } } },
+        nested_locate: { input: { photos: [img, img] }, definition: { p: { _tag: "Probability", instructions: "p" }, n: { _tag: "Locate", image: "photos[1]", instructions: "n" } } },
+        nested_missing: { input: { photos: [img] }, definition: { n: { _tag: "Locate", image: "photos[1]", instructions: "n" } } },
+      }
+      for (const [label, v] of Object.entries(reqVariants)) {
+        const spec = v.definition ?? defSpec
+        let seen = null
+        const model = await Effect.runPromise(DecisionModel.make({
+          supportsImages: v.supportsImages ?? true,
+          supportsLocate: v.supportsLocate ?? true,
+          decide: (req) => { seen = req; return Effect.succeed({ answers: {}, usage: {} }) },
+        }))
+        const inp = v.input ?? { text: "hi", img }
+        const d = await Effect.runPromiseExit(model.decide(buildDef(spec), { input: inp }))
+        const s = await Effect.runPromiseExit(model.decideSettled(buildDef(spec), { input: inp }))
+        const refs = new Map()
+        const walk = (y) => {
+          if (typeof y === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(y)) {
+            if (!refs.has(y)) refs.set(y, "img-" + (refs.size + 1))
+            return refs.get(y)
+          }
+          if (Array.isArray(y)) return y.map(walk)
+          if (y && typeof y === "object") return Object.fromEntries(Object.entries(y).map(([k, z]) => [k, walk(z)]))
+          return y
+        }
+        add("decision_model/request_" + label, "decision_request", {
+          definition: spec,
+          input: inp,
+          supportsImages: v.supportsImages ?? true,
+          supportsLocate: v.supportsLocate ?? true,
+        }, {
+          request: seen === null ? null : walk(JSON.parse(JSON.stringify(seen))),
+          decide: Exit.isFailure(d) ? showErr(Cause.squash(d.cause)) : null,
+          settled: Exit.isFailure(s) ? showErr(Cause.squash(s.cause)) : Object.fromEntries(Object.entries(s.value.outcomes).map(([k, v]) => [k, v._tag === "Success" ? { success: v.success } : { failure: v.failure }])),
+        })
+      }
+    }
+
+    // =========================================================================
+    // 16. TranscriptionModel (Stage 2)
+    // =========================================================================
+    {
+      const TranscriptionModel = await load("ai/TranscriptionModel")
+      const Exit = await load("Exit")
+      const Cause = await load("Cause")
+      const Duration = await load("Duration")
+      const secs = (d) => d === undefined ? undefined : Duration.toMillis(d) / 1000
+      const showT = (t) => ({
+        text: t.text,
+        ...(t.language === undefined ? {} : { language: t.language }),
+        ...(t.duration === undefined ? {} : { duration: secs(t.duration) }),
+        ...(t.segments === undefined ? {} : { segments: t.segments.map((s) => ({ text: s.text, start: secs(s.start), end: secs(s.end) })) }),
+        usage: {
+          ...(t.usage.inputTokens === undefined ? {} : { inputTokens: t.usage.inputTokens }),
+          ...(t.usage.outputTokens === undefined ? {} : { outputTokens: t.usage.outputTokens }),
+          ...(t.usage.audioDuration === undefined ? {} : { audioDuration: secs(t.usage.audioDuration) }),
+        },
+        metadata: t.metadata,
+      })
+      const tcases = {
+        minimal: { text: "hi" },
+        language: { text: "a", language: "en" },
+        duration: { text: "a", duration: Duration.seconds(2) },
+        segments: { text: "a b", segments: [{ text: "a", start: Duration.millis(0), end: Duration.millis(500) }, { text: "b", start: Duration.millis(500), end: Duration.seconds(1.5) }] },
+        usage: { text: "a", usage: { inputTokens: 3, outputTokens: 4, audioDuration: Duration.millis(2500) } },
+        usage_partial: { text: "a", usage: { outputTokens: 4 } },
+        metadata: { text: "a", metadata: { provider: { k: 1 } } },
+        full: { text: "hello", language: "en", duration: Duration.seconds(1.5), segments: [{ text: "hello", start: Duration.seconds(0), end: Duration.seconds(1.5) }], usage: { inputTokens: 3, outputTokens: 4, audioDuration: Duration.seconds(2) }, metadata: { a: 1 } },
+        fail: { fail: "provider down" },
+      }
+      for (const [label, resp] of Object.entries(tcases)) {
+        let seen = null
+        const model = await Effect.runPromise(TranscriptionModel.make({
+          transcribe: (o) => {
+            seen = { audio: Array.from(o.audio.data ?? o.audio), mediaType: o.audio.mediaType ?? o.mediaType }
+            return resp.fail ? Effect.fail(resp.fail) : Effect.succeed(Object.fromEntries(Object.entries(resp).filter(([k]) => k !== "fail")))
+          },
+        }))
+        const audio = [1, 2, 3]
+        const opts = { audio: { data: new Uint8Array(audio), mediaType: "audio/wav" } }
+        const run = async (eff) => {
+          const ex = await Effect.runPromiseExit(eff)
+          if (!Exit.isFailure(ex)) return showT(ex.value)
+          const e = Cause.squash(ex.cause)
+          return { error: e?.reason?._tag ?? "defect", description: e?.reason?.description ?? String(e) }
+        }
+        void seen
+        const out = { transcribe: await run(model.transcribe(opts)) }
+        const live = await Effect.runPromiseExit(Stream.runCollect(model.transcribeLive({ audio: Stream.empty })))
+        if (Exit.isFailure(live)) {
+          const e = Cause.squash(live.cause)
+          out.live = { error: e?.reason?._tag ?? "defect", description: e?.reason?.description ?? String(e), module: e?.module, method: e?.method }
+        } else out.live = live.value
+        add("transcription/" + label, "transcription_model", { response: label, audio, mediaType: "audio/wav" }, out)
+      }
+    }
+
     return cases
+
   },
 }

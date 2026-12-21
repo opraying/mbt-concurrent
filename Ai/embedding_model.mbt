@@ -71,7 +71,25 @@ pub fn EmbeddingModel::embed_many(
   self : EmbeddingModel,
   input : ArrayView[String],
 ) -> EmbedManyResponse raise AiError {
-  (self.embed_fn)(input.to_owned())
+  // Effect embedMany([]) resolves without calling the provider.
+  if input.length() == 0 {
+    return { embeddings: [], usage: EmbeddingUsage::make(), }
+  }
+  let response = (self.embed_fn)(input.to_owned())
+  // Effect mapProviderResults: the provider must return one embedding per
+  // input, otherwise the call fails with InvalidOutputError.
+  if response.embeddings.length() != input.length() {
+    raise AiError::make(
+      source="EmbeddingModel",
+      operation="embedMany",
+      reason=InvalidOutputError(
+        description="Provider returned \{response.embeddings.length()} embeddings but expected \{input.length()}",
+        metadata=Map([]),
+        usage=None,
+      ),
+    )
+  }
+  response
 }
 
 ///|
