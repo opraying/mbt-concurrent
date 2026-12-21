@@ -54,6 +54,7 @@ export const suite = {
         case "iterFailAfter": return S.concat(S.fromIterable(s.xs), S.fail(s.e))
         case "empty": return S.empty
         case "succeed": return S.succeed(s.v)
+        case "chunkList": return s.chunks.length ? S.fromArrays(...s.chunks.map((c) => c.slice())) : S.empty
         default: throw new Error("unknown source " + s.t)
       }
     }
@@ -909,6 +910,114 @@ export const suite = {
     await addW21("fromPubSub/take", { kind: "fromPubSub", xs: [1, 2, 3] })
     await addW21("fromPubSub/empty-take0", { kind: "fromPubSub", xs: [] })
 
+
+    // ---- Wave 25: deeper pipelines (existing interpreter) ------------------
+    // Source given as explicit chunks (S.fromArrays), so operators are checked
+    // against uneven chunk boundaries, single-element chunks and empty chunks.
+    const chunkListOps = [
+      { t: "take", n: 1 }, { t: "take", n: 3 }, { t: "take", n: 4 }, { t: "take", n: 7 },
+      { t: "drop", n: 1 }, { t: "drop", n: 3 }, { t: "drop", n: 4 }, { t: "drop", n: 11 },
+      { t: "takeWhile", k: 6 }, { t: "dropWhile", k: 6 }, { t: "takeUntil", k: 7 }, { t: "dropUntil", k: 7 },
+      { t: "takeRight", n: 2 }, { t: "dropRight", n: 2 }, { t: "takeRight", n: 5 },
+      { t: "grouped", n: 2 }, { t: "grouped", n: 3 }, { t: "grouped", n: 5 },
+      { t: "sliding", n: 3, step: 1 }, { t: "sliding", n: 2, step: 3 }, { t: "sliding", n: 4, step: 2 },
+      { t: "scan", init: 0 }, { t: "mapAccum", init: 1 }, { t: "intersperse", sep: 0 },
+      { t: "changes" }, { t: "rechunk", n: 3 }, { t: "zipWithIndex" }, { t: "zipWithNext" },
+      { t: "zipWithPrevious" }, { t: "flatMap", k: 2 }, { t: "split", k: 3 }, { t: "groupAdjacentBy", k: 2 },
+      { t: "filter", mod: 2, rem: 0 }, { t: "intersperseAffixes", start: -1, middle: 0, end: -2 }
+    ]
+    const chunkLists = [
+      ["chunked", [[1, 2, 3], [4], [5, 6, 7, 8], [], [9, 10]]],
+      ["chunkedDup", [[1, 1], [1, 2, 2], [2], [3, 3, 3]]],
+      ["chunkedEmpty", [[], []]]
+    ]
+    for (const [name, chunks] of chunkLists) {
+      for (const o of chunkListOps) {
+        await add("w25|" + name + "|" + JSON.stringify(o), { src: { t: "chunkList", chunks }, ops: [o] })
+      }
+    }
+    // Failures in the other operand of binary operators, and failures followed
+    // by structural operators or recovery.
+    const failRight = { t: "failAfter", xs: [7, 8], chunk: 1, e: "right" }
+    const failRightEmpty = { t: "fail", e: "right" }
+    for (const other of [failRight, failRightEmpty]) {
+      for (const t of ["zip", "zipWith", "zipLeft", "zipRight", "concat", "interleave", "cross"]) {
+        for (const [name, input] of [["ten-c3", arr(base, 3)], ["empty", arr([])], ["one", arr([7])]]) {
+          await add("w25|failRight|" + t + "|" + name + "|" + JSON.stringify(other), { src: input, ops: [{ t, other }] })
+        }
+      }
+      await add("w25|failRight|merge|" + JSON.stringify(other), { src: arr([1, 2, 3], 2), ops: [{ t: "merge", other }], sorted: true })
+    }
+    const failingChunked = { t: "failAfter", xs: [1, 2, 3, 4, 5, 6], chunk: 64, e: "boom" }
+    for (const ops of [
+      [{ t: "grouped", n: 4 }], [{ t: "sliding", n: 2, step: 1 }], [{ t: "mapAccum", init: 0 }],
+      [{ t: "drop", n: 2 }, { t: "catchAll", xs: [-1] }], [{ t: "drop", n: 6 }, { t: "catchAll", xs: [-1] }],
+      [{ t: "drop", n: 7 }, { t: "catchAll", xs: [-1] }], [{ t: "filter", mod: 2, rem: 1 }, { t: "result" }],
+      [{ t: "take", n: 6 }, { t: "catchAll", xs: [-1] }], [{ t: "takeRight", n: 6 }, { t: "orElseSucceed", v: -1 }],
+      [{ t: "dropRight", n: 1 }, { t: "catchAll", xs: [-1] }], [{ t: "changes" }, { t: "ignore" }],
+      [{ t: "flatMap", k: 2 }, { t: "catchAll", xs: [-1] }], [{ t: "scan", init: 0 }, { t: "result" }],
+      [{ t: "intersperse", sep: 0 }, { t: "catchIf", e: "boom", xs: [-2] }],
+      [{ t: "zipWithIndex" }, { t: "catchAll", xs: [[-1, -1]] }],
+      [{ t: "rechunk", n: 2 }, { t: "grouped", n: 3 }, { t: "catchAll", xs: [[-1]] }],
+      [{ t: "repeat", n: 1 }, { t: "catchAll", xs: [-1] }], [{ t: "retry", n: 2 }, { t: "take", n: 20 }],
+      [{ t: "mapEffectFail", k: 3 }, { t: "grouped", n: 2 }, { t: "catchAll", xs: [[-1]] }],
+      [{ t: "mapEffectFail", k: 3 }, { t: "sliding", n: 2, step: 1 }, { t: "result" }],
+      [{ t: "scanEffectFail", init: 0, k: 2 }, { t: "drop", n: 1 }, { t: "orElseSucceed", v: -1 }],
+      [{ t: "mapAccumEffectFail", k: 5 }, { t: "takeRight", n: 3 }, { t: "ignore" }]
+    ]) {
+      await add("w25|failChunked|" + JSON.stringify(ops), { src: failingChunked, ops })
+    }
+    // Composed structural operators.
+    for (const [name, input] of inputs) {
+      for (const ops of [
+        [{ t: "grouped", n: 2 }, { t: "sliding", n: 2, step: 1 }],
+        [{ t: "grouped", n: 3 }, { t: "zipWithIndex" }],
+        [{ t: "sliding", n: 2, step: 1 }, { t: "changes" }],
+        [{ t: "scan", init: 0 }, { t: "grouped", n: 2 }],
+        [{ t: "mapAccum", init: 0 }, { t: "sliding", n: 2, step: 2 }],
+        [{ t: "zipWithPreviousAndNext" }, { t: "take", n: 3 }],
+        [{ t: "split", k: 2 }, { t: "grouped", n: 2 }],
+        [{ t: "intersperse", sep: 0 }, { t: "split", k: 1 }],
+        [{ t: "rechunk", n: 3 }, { t: "sliding", n: 3, step: 3 }],
+        [{ t: "drop", n: 2 }, { t: "takeRight", n: 3 }, { t: "dropRight", n: 1 }],
+        [{ t: "prepend", v: 5 }, { t: "changes" }, { t: "zipWithPrevious" }],
+        [{ t: "groupAdjacentBy", k: 2 }, { t: "zipWithNext" }]
+      ]) {
+        await add("w25|composed|" + name + "|" + JSON.stringify(ops), { src: input, ops })
+      }
+    }
+    // Second random batch, with occasional failing sources and sinks.
+    const r25 = rng(25)
+    const pick25 = (xs) => xs[Math.floor(r25() * xs.length)]
+    const int25 = (lo, hi) => lo + Math.floor(r25() * (hi - lo + 1))
+    const scalar25 = () => pick25([
+      () => ({ t: "map", mul: int25(-2, 3), add: int25(-3, 3) }), () => ({ t: "filter", mod: int25(2, 4), rem: int25(0, 1) }),
+      () => ({ t: "take", n: int25(0, 8) }), () => ({ t: "drop", n: int25(0, 5) }), () => ({ t: "takeRight", n: int25(0, 6) }),
+      () => ({ t: "dropRight", n: int25(0, 4) }), () => ({ t: "takeWhile", k: int25(-2, 8) }), () => ({ t: "dropWhile", k: int25(-2, 8) }),
+      () => ({ t: "takeUntil", k: int25(-2, 8) }), () => ({ t: "dropUntil", k: int25(-2, 8) }), () => ({ t: "scan", init: int25(0, 3) }),
+      () => ({ t: "intersperse", sep: 0 }), () => ({ t: "concat", other: arr([int25(0, 9), int25(0, 9)], int25(1, 2)) }),
+      () => ({ t: "prepend", v: int25(0, 9) }), () => ({ t: "flatMap", k: int25(0, 3) }), () => ({ t: "changes" }),
+      () => ({ t: "changesWith", k: int25(2, 3) }), () => ({ t: "rechunk", n: int25(1, 4) }),
+      () => ({ t: "interleave", other: arr([50, 60, 70], int25(1, 3)) }),
+      () => ({ t: "zipWith", other: arr([1, 2, 3, 4, 5, 6], int25(1, 4)) }), () => ({ t: "repeat", n: int25(0, 2) }),
+      () => ({ t: "zipLeft", other: arr([9, 9, 9], int25(1, 3)) }), () => ({ t: "zipRight", other: arr([4, 5, 6, 7], int25(1, 2)) }),
+      () => ({ t: "filterMap", mod: int25(2, 3), rem: 0 })
+    ])()
+    const structural25 = () => pick25([
+      () => ({ t: "grouped", n: int25(1, 4) }), () => ({ t: "sliding", n: int25(1, 4), step: int25(1, 3) }),
+      () => ({ t: "zipWithIndex" }), () => ({ t: "zipWithPreviousAndNext" }), () => ({ t: "zipWithPrevious" }),
+      () => ({ t: "split", k: int25(2, 4) }), () => ({ t: "groupAdjacentBy", k: int25(1, 3) }),
+      () => ({ t: "mapAccum", init: 0 }), () => ({ t: "cross", other: arr([1, 2], 1) })
+    ])()
+    for (let i = 0; i < 90; i++) {
+      const xs = Array.from({ length: int25(0, 10) }, () => int25(-3, 9))
+      const ops = Array.from({ length: int25(1, 4) }, scalar25)
+      if (r25() < 0.5) ops.push(structural25())
+      const failing = r25() < 0.25
+      const srcSpec = failing ? { t: "failAfter", xs, chunk: int25(1, 4), e: "boom" } : arr(xs, int25(1, 4))
+      if (failing && r25() < 0.6) ops.push(pick25([() => ({ t: "catchAll", xs: [-1] }), () => ({ t: "result" }), () => ({ t: "orElseSucceed", v: -1 })])())
+      await add("w25|random/" + i, { src: srcSpec, ops })
+    }
     return out
   }
 }

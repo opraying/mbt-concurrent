@@ -15,7 +15,12 @@ fn[A, B, E] Stream::transform_chunks(
       Err(cause) => return Pull::halt(cause)
     }
     let finished : Ref[Bool] = { val: false, }
+    let pending_halt : Ref[@Concurrent.Cause[E]?] = { val: None, }
     latched_pull(() => {
+      if pending_halt.val is Some(cause) {
+        pending_halt.val = None
+        return Halt(cause)
+      }
       for ;; {
         if finished.val {
           return End
@@ -52,6 +57,18 @@ fn[A, B, E] Stream::transform_chunks(
           }
           Halt(cause) => {
             finished.val = true
+            match on_end {
+              Some(flush) if !is_cancelled_pull(cause) =>
+                match flush() {
+                  Ok(out) =>
+                    if !out.is_empty() {
+                      pending_halt.val = Some(cause)
+                      return Emit(out)
+                    }
+                  Err(flush_cause) => return Halt(flush_cause)
+                }
+              _ => ()
+            }
             return Halt(cause)
           }
         }
@@ -99,7 +116,7 @@ pub fn[A, B, E] Stream::map_array_async(
 ///|
 /// Thread state `S` through the stream one chunk at a time: `f(state, chunk)`
 /// returns the next state and the elements to emit. `on_halt`, when given, is
-/// called with the final state once upstream ends cleanly and may emit a tail.
+/// called with the final state once upstream ends or halts (unless cancelled) and may emit a tail before propagating the halt cause.
 pub fn[A, S, B, E] Stream::map_accum_array(
   self : Stream[A, E],
   initial : S,

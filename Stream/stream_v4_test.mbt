@@ -297,7 +297,7 @@ async test "v4 map_accum_array(_async) / accumulate / split / collect / drain" {
   assert_eq(running.run_collect(), ok([3, 10, 15, -15]))
   // state is per run
   assert_eq(running.run_collect(), ok([3, 10, 15, -15]))
-  // on_halt is not called on failure
+  // Effect Channel.mapAccum parity: on_halt flushes its tail on upstream failure before re-raising
   let failing = ints([1, 2])
     .concat(@Stream.Stream::fail("x"))
     .map_accum_array(0, (s, chunk) => (s + chunk.length(), [s]), on_halt=_ => {
@@ -308,7 +308,7 @@ async test "v4 map_accum_array(_async) / accumulate / split / collect / drain" {
     failing.tap(x => seen.push(x)).run_drain(),
     @Concurrent.Outcome::Failure("x"),
   )
-  assert_eq(seen, [0])
+  assert_eq(seen, [0, 99])
   let eff = ints([1, 2, 3, 4, 5]).map_accum_array_async(0, (n, chunk) => {
     if n == 2 {
       @Concurrent.Outcome::Failure("third chunk")

@@ -54,6 +54,35 @@ fn ocause_encode(cause : @Concurrent.Cause[String]) -> Json {
 }
 
 ///|
+
+///|
+fn ocause_encode_exit_int(ex : @Concurrent.Exit[Int32, String]) -> Json {
+  match ex {
+    ExitSuccess(v) => { "ok": Json::number(v.to_double()) }
+    ExitFailure(c) => { "fail": ocause_encode(c) }
+  }
+}
+
+///|
+fn ocause_encode_exit_unit(ex : @Concurrent.Exit[Unit, String]) -> Json {
+  match ex {
+    ExitSuccess(_) => { "ok": Json::null() }
+    ExitFailure(c) => { "fail": ocause_encode(c) }
+  }
+}
+
+///|
+fn[A] ocause_encode_result_exit(
+  res : Result[A, @Concurrent.Exit[Int32, String]],
+  on_ok : (A) -> Json,
+) -> Json {
+  match res {
+    Ok(v) => { "ok": on_ok(v) }
+    Err(ex) => { "err": ocause_encode_exit_int(ex) }
+  }
+}
+
+///|
 fn ocause_run(op : String, input : Json) -> Json raise {
   guard input is Object(m) else { fail("cause oracle: bad input") }
   let cause = () => ocause_build(m.get("cause").unwrap_or(Json::array([])))
@@ -141,6 +170,111 @@ fn ocause_run(op : String, input : Json) -> Json raise {
         ExitSuccess(_) => Json::string("success")
         ExitFailure(c) => ocause_encode(c)
       }
+    }
+    "interruptors" =>
+      match cause().filter_interruptors() {
+        Ok(rs) => Json::array(rs.map(ocause_fiber))
+        Err(_) => Json::array([])
+      }
+    "stripAndCollect" => {
+      let c = cause()
+      {
+        "allFailures": Json::array(c.all_failures().map(e => Json::string(e))),
+        "allDefects": Json::array(
+          c.all_defects().map(d => Json::string(d.message)),
+        ),
+        "stripFailures": ocause_encode(c.strip_failures()),
+        "stripInterrupts": ocause_encode(c.strip_interrupts()),
+        "keepDefects": ocause_encode(c.keep_defects()),
+        "findFail": match c.find_fail() {
+          Some(e) => { "some": Json::string(e) }
+          None => Json::null()
+        },
+        "findDie": match c.find_die() {
+          Some(d) => { "some": Json::string(d.message) }
+          None => Json::null()
+        },
+        "size": Json::number(c.size().to_double()),
+      }
+    }
+    "flatMap" => {
+      let c = cause().flat_map(e => {
+        if e == "a" {
+          @Concurrent.Cause::from_reasons([
+            Fail("a1"),
+            Die({ message: "d_a", location: "", }),
+          ])
+        } else if e == "b" {
+          @Concurrent.Cause::interrupt(UserRequested("#9"))
+        } else if e == "" {
+          @Concurrent.Cause::empty()
+        } else {
+          @Concurrent.Cause::fail(e + "*")
+        }
+      })
+      ocause_encode(c)
+    }
+    "exitCombinators" => {
+      let ex : @Concurrent.Exit[Int32, String] = match m.get("kind") {
+        Some(String("succeed")) => {
+          let v = match m.get("value") {
+            Some(Number(n, ..)) => n.to_int()
+            _ => 0
+          }
+          @Concurrent.Exit::succeed(v)
+        }
+        _ => @Concurrent.Exit::fail_cause(cause())
+      }
+      {
+        "filterValue": ocause_encode_result_exit(ex.filter_value(), v => {
+          Json::number(v.to_double())
+        }),
+        "filterCause": ocause_encode_result_exit(
+          ex.filter_cause(),
+          ocause_encode,
+        ),
+        "filterSuccess": ocause_encode_result_exit(
+          ex.filter_success(),
+          ocause_encode_exit_int,
+        ),
+        "filterFailure": ocause_encode_result_exit(
+          ex.filter_failure(),
+          ocause_encode_exit_int,
+        ),
+        "findError": ocause_encode_result_exit(ex.find_error(), e => {
+          Json::string(e)
+        }),
+        "findDefect": ocause_encode_result_exit(ex.find_defect(), d => {
+          Json::string(d.message)
+        }),
+        "match": Json::string(
+          ex.match_exit(on_success=v => "ok:\{v}", on_failure=cc => {
+            "fail:\{cc.size()}"
+          }),
+        ),
+        "asVoid": ocause_encode_exit_unit(ex.as_void()),
+        "map": ocause_encode_exit_int(ex.map(v => v + 10)),
+        "mapError": ocause_encode_exit_int(ex.map_error(e => "err:" + e)),
+        "getSuccess": match ex.value_option() {
+          Some(v) => { "some": Json::number(v.to_double()) }
+          None => Json::null()
+        },
+        "getCause": match ex.cause_option() {
+          Some(cc) => { "some": ocause_encode(cc) }
+          None => Json::null()
+        },
+      }
+    }
+    "equals" => {
+      let left = ocause_build(m.get("left").unwrap_or(Json::array([])))
+      let right = ocause_build(m.get("right").unwrap_or(Json::array([])))
+      Json::boolean(left == right)
+    }
+    "combine3" => {
+      let a = ocause_build(m.get("a").unwrap_or(Json::array([])))
+      let b = ocause_build(m.get("b").unwrap_or(Json::array([])))
+      let c = ocause_build(m.get("c").unwrap_or(Json::array([])))
+      ocause_encode(a.combine_dedupe(b).combine_dedupe(c))
     }
     _ => fail("cause oracle: unknown op \{op}")
   }

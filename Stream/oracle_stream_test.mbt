@@ -111,6 +111,18 @@ fn ost_source(s : Json) -> @Stream.Stream[Json, String] raise {
     }
     "empty" => @Stream.Stream::empty()
     "succeed" => @Stream.Stream::succeed(o.get("v").unwrap_or(Json::null()))
+    "chunkList" => {
+      let chunks : Array[Array[Json]] = []
+      for c in ost_list(o.get("chunks")) {
+        guard c is Array(xs) else { fail("stream oracle: chunkList chunk") }
+        chunks.push(xs)
+      }
+      if chunks.is_empty() {
+        @Stream.Stream::empty()
+      } else {
+        @Stream.Stream::from_arrays(chunks[:])
+      }
+    }
     _ => fail("stream oracle: unknown source \{t}")
   }
 }

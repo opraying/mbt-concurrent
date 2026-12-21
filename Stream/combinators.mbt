@@ -1411,6 +1411,9 @@ pub fn[A, E] Stream::merge_all(
     return Stream::empty()
   }
   let sources = streams.to_owned()
+  if buffer_size <= 0 {
+    return merge_all_rendezvous(sources)
+  }
   let cap = clamp_positive(buffer_size)
   Stream::from_pull((scope, group) => {
     let queue : @aqueue.Queue[MergeMsg[A, E]] = @aqueue.Queue(
@@ -1586,11 +1589,186 @@ pub fn[A, E] Stream::merge_all(
 }
 
 ///|
+/// Capacity-0 rendezvous fan-in matching Effect's `Channel.merge` (`Queue.bounded(0)`):
+/// each producer suspends on its offered chunk until the consumer takes it, and a
+/// sibling failure switches the rendezvous to closing so already-offered chunks are
+/// delivered before the failure halts the merged stream.
+fn[A, E] merge_all_rendezvous(sources : Array[Stream[A, E]]) -> Stream[A, E] {
+  Stream::from_pull((scope, group) => {
+    let pending_chunks : @deque.Deque[(Array[A], Ref[Bool], @cond_var.Cond)] = @deque.Deque([],
+    )
+    let tasks : Array[@async.Task[Unit]] = []
+    let stopped : Ref[Bool] = { val: false, }
+    let halt_cause : Ref[@Concurrent.Cause[E]?] = { val: None, }
+    let active_producers : Ref[Int32] = { val: sources.length(), }
+    let consumer_cond = @cond_var.Cond()
+    for src in sources {
+      let s = src
+      let t = group.spawn(no_wait=true, allow_failure=true, () => {
+        let prod_scope = @Async.AsyncScope::new()
+        let prod_exit : Ref[@Concurrent.ExitStatus] = { val: Succeeded, }
+        let _ = @async.handle_cancellation(() => {
+          @async.with_task_group(up_group => {
+            let inner = @async.handle_cancellation(() => {
+              let up_pull = s.to_pull(prod_scope, up_group)
+              for ;; {
+                if stopped.val || @async.is_being_cancelled() {
+                  prod_exit.val = Interrupted(
+                    UserRequested("merge producer cancelled"),
+                  )
+                  break
+                }
+                match up_pull.next() {
+                  Emit(chunk) =>
+                    if !chunk.is_empty() {
+                      if stopped.val || @async.is_being_cancelled() {
+                        prod_exit.val = Interrupted(
+                          UserRequested("merge producer cancelled"),
+                        )
+                        break
+                      }
+                      let taken : Ref[Bool] = { val: false, }
+                      let ack = @cond_var.Cond()
+                      pending_chunks.push_back((chunk, taken, ack))
+                      consumer_cond.signal()
+                      let wait_ok = @async.handle_cancellation(() => {
+                        while !taken.val && !stopped.val {
+                          ack.wait()
+                        }
+                        true
+                      }) catch {
+                        _ => Some(false)
+                      }
+                      match wait_ok {
+                        Some(true) =>
+                          if stopped.val {
+                            prod_exit.val = Interrupted(
+                              UserRequested("merge queue closed"),
+                            )
+                            break
+                          }
+                        _ => {
+                          prod_exit.val = Interrupted(
+                            UserRequested("merge producer cancelled"),
+                          )
+                          break
+                        }
+                      }
+                    }
+                  End => break
+                  Halt(cause) => {
+                    prod_exit.val = cause_to_exit_status(cause)
+                    if halt_cause.val is None {
+                      halt_cause.val = Some(cause)
+                    }
+                    stopped.val = true
+                    break
+                  }
+                }
+              }
+            }) catch {
+              err => {
+                let defect : @Concurrent.Defect = {
+                  message: "merge producer raised: \{@debug.to_string(err)}",
+                  location: "Stream::merge_all",
+                }
+                prod_exit.val = Defected(defect)
+                if halt_cause.val is None {
+                  halt_cause.val = Some(@Concurrent.Cause::die(defect))
+                }
+                stopped.val = true
+                Some(())
+              }
+            }
+            if inner is None {
+              prod_exit.val = Interrupted(
+                UserRequested("merge producer cancelled"),
+              )
+            }
+            ignore(prod_scope.close_sequential(prod_exit.val, 5000))
+          })
+        }) catch {
+          _ => None
+        }
+        if !prod_scope.is_closed() {
+          ignore(prod_scope.close_sequential(prod_exit.val, 5000))
+        }
+        active_producers.val = active_producers.val - 1
+        consumer_cond.signal()
+      })
+      tasks.push(t)
+    }
+    let cancel_all : async (@Concurrent.ExitStatus) -> Result[Unit, String] = _exit => {
+      stopped.val = true
+      while pending_chunks.pop_front() is Some((_, taken, ack)) {
+        taken.val = true
+        ack.signal()
+      }
+      consumer_cond.signal()
+      for t in tasks {
+        t.cancel()
+      }
+      for t in tasks {
+        @async.protect_from_cancel(() => ignore(t.wait())) catch {
+          _ => ()
+        }
+      }
+      Ok(())
+    }
+    ignore(scope.add_finalizer_or_run("Stream::merge_all", cancel_all))
+    let done : Ref[Bool] = { val: false, }
+    Pull::new(() => {
+      if done.val {
+        return End
+      }
+      for ;; {
+        match pending_chunks.pop_front() {
+          Some((chunk, taken, ack)) => {
+            taken.val = true
+            ack.signal()
+            return Emit(chunk)
+          }
+          None => ()
+        }
+        if halt_cause.val is Some(cause) {
+          done.val = true
+          stopped.val = true
+          for t in tasks {
+            t.cancel()
+          }
+          for t in tasks {
+            @async.protect_from_cancel(() => ignore(t.wait())) catch {
+              _ => ()
+            }
+          }
+          return Halt(cause)
+        }
+        if active_producers.val <= 0 {
+          done.val = true
+          return End
+        }
+        let status = @async.handle_cancellation(() => consumer_cond.wait()) catch {
+          _ => None
+        }
+        if status is None {
+          done.val = true
+          return Halt(
+            @Concurrent.Cause::interrupt(
+              UserRequested("merge consumer cancelled"),
+            ),
+          )
+        }
+      }
+    })
+  })
+}
+
+///|
 /// Concurrently merge `self` and `other` via `Stream::merge_all`.
 pub fn[A, E] Stream::merge(
   self : Stream[A, E],
   other : Stream[A, E],
-  buffer_size~ : Int32 = 16,
+  buffer_size~ : Int32 = 0,
 ) -> Stream[A, E] {
   Stream::merge_all([self, other][:], buffer_size~)
 }

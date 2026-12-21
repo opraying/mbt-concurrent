@@ -1585,7 +1585,12 @@ pub fn[A, K : Eq, E] Stream::group_adjacent_by(
     let cur_key : Ref[K?] = { val: None, }
     let cur_items : Ref[Array[A]] = { val: [], }
     let done : Ref[Bool] = { val: false, }
+    let pending_halt : Ref[@Concurrent.Cause[E]?] = { val: None, }
     Pull::new(() => {
+      if pending_halt.val is Some(cause) {
+        pending_halt.val = None
+        return Halt(cause)
+      }
       if done.val {
         return End
       }
@@ -1628,9 +1633,20 @@ pub fn[A, K : Eq, E] Stream::group_adjacent_by(
           }
           Halt(cause) => {
             done.val = true
-            cur_key.val = None
-            cur_items.val = []
-            return Halt(cause)
+            match cur_key.val {
+              Some(ck) if !is_cancelled_pull(cause) => {
+                let items = cur_items.val
+                cur_key.val = None
+                cur_items.val = []
+                pending_halt.val = Some(cause)
+                return Emit([(ck, items)])
+              }
+              _ => {
+                cur_key.val = None
+                cur_items.val = []
+                return Halt(cause)
+              }
+            }
           }
         }
       }
