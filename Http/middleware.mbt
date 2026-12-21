@@ -501,6 +501,9 @@ pub fn HttpMiddleware::search_params_parser() -> HttpMiddleware {
 ///|
 fn default_compressible(content_type : String) -> Bool {
   let norm = normalize_media_type(content_type)
+  if norm == "text/event-stream" {
+    return false
+  }
   norm.has_prefix("text/") ||
   norm == "application/json" ||
   norm == "application/javascript" ||

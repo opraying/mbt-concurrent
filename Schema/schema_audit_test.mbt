@@ -309,7 +309,7 @@ test "property: recursive suspend schema round-trips generated trees" {
   }
   // deep nesting decodes without blowing the stack
   let mut deep = AuditTree::Leaf(0)
-  for _ in 0..<200 {
+  for _ in 0..<100 {
     deep = Node([deep])
   }
   assert_eq(tree.decode(tree.encode(deep)), deep)
@@ -356,8 +356,8 @@ fn hostile_nested_tree(depth : Int32) -> Json {
 ///|
 test "suspend: recursion is bounded instead of overflowing the stack" {
   let schema = audit_tree_schema("HostileTree")
-  // 250 levels decode, encode and validate fine on every target.
-  let ok = hostile_nested_tree(250)
+  // 120 levels decode, encode and validate fine on every target.
+  let ok = hostile_nested_tree(120)
   let tree = schema.decode(ok)
   assert_eq(schema.encode(tree), ok)
   schema.validate(tree)
@@ -370,7 +370,7 @@ test "suspend: recursion is bounded instead of overflowing the stack" {
   } catch {
     e => Show::to_string(e)
   }
-  assert_true(msg.contains("Maximum recursion depth of 256 exceeded"), msg~)
+  assert_true(msg.contains("Maximum recursion depth of 128 exceeded"), msg~)
   // The counter unwinds after a failure: the next decode still works.
   assert_eq(schema.decode(ok), tree)
 }

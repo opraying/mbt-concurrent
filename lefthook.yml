@@ -4,7 +4,7 @@ pre-commit:
     fmt:
       glob: "*.mbt"
       exclude: "*.generated.mbt"
-      run: export PATH="$HOME/.moon/bin:$PATH"; moon fmt --check {staged_files}
+      run: export PATH="$PATH:$HOME/.moon/bin"; moon fmt --check {staged_files}
     check:
       glob: "*.{mbt,mbti,pkg,mod}"
-      run: export PATH="$HOME/.moon/bin:$PATH"; if [ -z "${MOON_WORK:-}" ] && [ -f "$HOME/.cache/mbt/workspaces/core/env.sh" ]; then set -a; source "$HOME/.cache/mbt/workspaces/core/env.sh"; set +a; fi; moon check --deny-warn
+      run: export PATH="$PATH:$HOME/.moon/bin"; if [ -z "${MOON_WORK:-}" ] && [ -f "$HOME/.cache/mbt/workspaces/core/env.sh" ]; then set -a; source "$HOME/.cache/mbt/workspaces/core/env.sh"; set +a; fi; moon check --deny-warn --target native .

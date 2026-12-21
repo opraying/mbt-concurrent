@@ -50,6 +50,8 @@ pkg_files = sorted(
 pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema", "Protobuf", "Crypto"}
 # SqlSqlite, SqlD1, and PlatformCloudflare are the only packages allowed to use host-engine FFI (extern "c" / "js" / wasm imports).
 ffi_allowed_pkgs = {"SqlSqlite", "SqlD1", "PlatformCloudflare"}
+# Platform/child_process_live.mbt uses #cfg(target="native") libc kill(2) after MoonBit 1.0 RC made CancellationHandler opaque.
+ffi_allowed_files = {"Platform/child_process_live.mbt"}
 mbt_count = 0
 for pkg_file in pkg_files:
     pkg_dir = os.path.dirname(pkg_file)
@@ -69,7 +71,7 @@ for pkg_file in pkg_files:
         src = open(mbt, encoding="utf-8").read()
         for raw_line in src.splitlines():
             line = raw_line.split("//", 1)[0]
-            if is_pure_multi and pkg_dir not in ffi_allowed_pkgs and re.search(r'\bextern\s+"', line):
+            if is_pure_multi and pkg_dir not in ffi_allowed_pkgs and mbt not in ffi_allowed_files and re.search(r'\bextern\s+"', line):
                 errors.append(f"{mbt}: raw extern declaration forbidden in pure native+wasm+js package")
             if pkg_dir in ("SqlD1", "PlatformCloudflare") and not base.endswith("_js.mbt") and re.search(r'\bextern\s+"', line):
                 errors.append(f"{mbt}: extern declaration in FFI-bridged package must live strictly inside *_js.mbt")

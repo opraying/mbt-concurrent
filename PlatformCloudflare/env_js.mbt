@@ -204,7 +204,10 @@ async fn[A, E] await_js_outcome(
   cancel_msg : String,
   on_err : (Error) -> E,
 ) -> @Concurrent.Outcome[A, E] noraise {
-  let res : Result[A, E]? = @async.handle_cancellation(() => Ok(p.wait())) catch {
+  let ac = @js_async.AbortController()
+  let res : Result[A, E]? = @async.handle_cancellation(() => {
+    Ok(p.wait(abort_controller=ac))
+  }) catch {
     err => Some(Err(on_err(err)))
   }
   match res {

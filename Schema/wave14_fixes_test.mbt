@@ -19,7 +19,7 @@ test "Schema::suspend cycle and depth guard in string_tree and null check" {
   // to_codec_string_tree must terminate cleanly on cyclic schema
   let codec = rec.to_codec_string_tree()
   assert_eq(codec.decode(Json::string("hello")), Json::string("hello"))
-  // Recursive tree schema decodes normal nesting and rejects >256 depth cleanly
+  // Recursive tree schema decodes normal nesting and rejects >128 depth cleanly
   let tree_slot : Ref[@Schema.Schema[Int32]?] = Ref(None)
   let tree = @Schema.Schema::suspend(() => {
     match tree_slot.val {

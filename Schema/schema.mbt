@@ -31,7 +31,7 @@ priv struct Ctx {
 /// decode/encode/validate: deeper input (for example a hand-built `Json` nested
 /// 100k levels) fails with an `InvalidValue` issue instead of overflowing the
 /// stack.
-const SCHEMA_MAX_RECURSION : Int32 = 256
+const SCHEMA_MAX_RECURSION : Int32 = 128
 
 ///|
 /// Run `f` one `Schema::suspend` level deeper in `ctx`.

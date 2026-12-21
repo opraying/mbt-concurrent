@@ -462,7 +462,7 @@ fn McpServer::http_router_checked(
           too_large = true
           return Success(false)
         }
-        buf.write_bytes(chunk)
+        buf.write_bytesview(chunk)
         Success(true)
       })
     match read_res {
