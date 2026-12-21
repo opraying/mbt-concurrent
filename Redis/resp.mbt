@@ -118,7 +118,7 @@ fn encode_bulk_into(buf : @buffer.Buffer, data : Bytes) -> Unit {
   buf.write_byte(b'$')
   write_decimal(buf, data.length().to_int64())
   write_crlf(buf)
-  buf.write_bytes(data)
+  buf.write_bytesview(data)
   write_crlf(buf)
 }
 
@@ -151,7 +151,7 @@ pub fn RespReader::new(max_size~ : Int32 = 33554432) -> RespReader {
 /// Append a socket chunk to the unread buffer.
 pub fn RespReader::feed(self : RespReader, chunk : Bytes) -> Unit {
   self.compact()
-  self.buf.write_bytes(chunk)
+  self.buf.write_bytesview(chunk)
 }
 
 ///|
@@ -171,7 +171,7 @@ fn RespReader::compact(self : RespReader) -> Unit {
     all[self.start:all.length()].to_owned()
   }
   self.buf.reset()
-  self.buf.write_bytes(rest)
+  self.buf.write_bytesview(rest)
   self.start = 0
 }
 

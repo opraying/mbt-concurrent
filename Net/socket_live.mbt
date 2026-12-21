@@ -95,7 +95,7 @@ async fn tcp_connect(
   guard connected is Some(tcp) else {
     return Interrupted(UserRequested("Socket::connect cancelled"))
   }
-  let sock = wrap_tcp_socket(tcp, from_core_addr(tcp.addr()))
+  let sock = wrap_tcp_socket(tcp, from_core_addr(tcp.remote_addr()))
   if scope is Some(s) {
     let _ = s.add_finalizer_or_run("Net.Socket(\{addr_str})", _status => {
       sock.close()
@@ -138,7 +138,7 @@ async fn tcp_listen(
   guard opened is Some(raw_server) else {
     return Interrupted(UserRequested("SocketServer::listen cancelled"))
   }
-  let bound = from_core_addr(raw_server.addr)
+  let bound = from_core_addr(raw_server.local_addr())
   let closed : Ref[Bool] = { val: false, }
   // Completed by `close_fn`. Closing the listener does not wake a pending
   // `accept`, so the acceptor task is cancelled explicitly on this signal.
@@ -212,9 +212,7 @@ async fn tcp_listen(
             if limit is Some(l) {
               l.acquire()
             }
-            let accepted : (@socket.Tcp, @socket.Addr)? = Some(
-              raw_server.accept(),
-            ) catch {
+            let accepted : @socket.Tcp? = Some(raw_server.accept()) catch {
               err => {
                 if limit is Some(l) {
                   l.release()
@@ -231,7 +229,7 @@ async fn tcp_listen(
                 None
               }
             }
-            guard accepted is Some((tcp, peer_addr)) else { continue }
+            guard accepted is Some(tcp) else { continue }
             backoff = 0
             group.spawn_bg(allow_failure=true, async fn() {
               defer {
@@ -240,7 +238,7 @@ async fn tcp_listen(
                   l.release()
                 }
               }
-              serve_connection(handler, tcp, peer_addr)
+              serve_connection(handler, tcp, tcp.remote_addr())
             })
           }
         })

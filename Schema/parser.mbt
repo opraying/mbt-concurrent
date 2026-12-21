@@ -68,7 +68,6 @@ pub fn[A] Schema::asserts(
 /// Nesting bound for JSON text parsed by `decode_json_string`, `Getter::parse_json`
 /// and `Schema::from_json_string`: untrusted text nested deeper fails with a
 /// syntax error instead of exhausting the (wasm) stack in the recursive parser.
-const SCHEMA_JSON_MAX_DEPTH : Int32 = 256
 
 ///|
 /// Parse a JSON text string and decode it with this schema, raising `SchemaError` on either
@@ -81,7 +80,7 @@ pub fn[A] Schema::decode_json_string(
   on_excess_property~ : OnExcessProperty = Ignore,
   disable_checks~ : Bool = false,
 ) -> A raise SchemaError {
-  let parsed = @json.parse(text, max_nesting_depth=SCHEMA_JSON_MAX_DEPTH) catch {
+  let parsed = @json.parse(text) catch {
     e =>
       raise SchemaError(
         Encoding(

@@ -365,8 +365,8 @@ test "Ini parity: non-BMP emoji UTF-16 safety in keys, values, and quoted sectio
 ///|
 async test "Ndjson parity: decode handles leading BOM, chunk-split CRLF, and bare CR" {
   let bom_first = Buffer()
-  bom_first.write_bytes(b"\xef\xbb\xbf")
-  bom_first.write_bytes(@utf8.encode("1\r"))
+  bom_first.write_bytesview(b"\xef\xbb\xbf")
+  bom_first.write_bytesview(@utf8.encode("1\r"))
   let chunks = [
     bom_first.to_bytes(),
     @utf8.encode("\n2\r"),
@@ -955,7 +955,7 @@ async test "Tar parity: incremental decode emits entry and body bytes before arc
               Emit(first_chunks) => {
                 let first_buf = Buffer()
                 for c in first_chunks {
-                  first_buf.write_bytes(c)
+                  first_buf.write_bytesview(c)
                 }
                 let first_bytes = first_buf.to_bytes()
                 assert_eq(first_bytes.length(), 100)
@@ -1061,24 +1061,24 @@ async test "Tar parity: BOM preservation, PAX byte rec_len with newline/size ove
 
   // PAX record with embedded newline + explicit size override (ustar size = 0, PAX size = 5)
   let pax_data = Buffer()
-  pax_data.write_bytes(make_pax_record_bytes("comment", "line1\nline2"))
-  pax_data.write_bytes(make_pax_record_bytes("size", "5"))
+  pax_data.write_bytesview(make_pax_record_bytes("comment", "line1\nline2"))
+  pax_data.write_bytesview(make_pax_record_bytes("size", "5"))
   let pax_bytes = pax_data.to_bytes()
   let hand_arc = Buffer()
-  hand_arc.write_bytes(
+  hand_arc.write_bytesview(
     make_ustar_block_with_checksum(
       "PaxHeaders.0/f",
       b'x',
       pax_bytes.length().to_int64(),
     ),
   )
-  hand_arc.write_bytes(pax_bytes)
+  hand_arc.write_bytesview(pax_bytes)
   let pax_pad = (512 - pax_bytes.length() % 512) % 512
   for _ in 0..<pax_pad {
     hand_arc.write_byte(b'\x00')
   }
-  hand_arc.write_bytes(make_ustar_block_with_checksum("f.txt", b'0', 0L))
-  hand_arc.write_bytes(b"hello")
+  hand_arc.write_bytesview(make_ustar_block_with_checksum("f.txt", b'0', 0L))
+  hand_arc.write_bytesview(b"hello")
   for _ in 0..<507 {
     hand_arc.write_byte(b'\x00')
   }
@@ -1114,7 +1114,9 @@ async test "Tar parity: BOM preservation, PAX byte rec_len with newline/size ove
 async test "Tar parity: rejects GNU sparse typeflag 'S' and PAX GNU.sparse.* with Unsupported" {
   // 1. GNU sparse typeflag 'S'
   let sparse_gnu = Buffer()
-  sparse_gnu.write_bytes(make_ustar_block_with_checksum("sparse.bin", b'S', 0L))
+  sparse_gnu.write_bytesview(
+    make_ustar_block_with_checksum("sparse.bin", b'S', 0L),
+  )
   for _ in 0..<1024 {
     sparse_gnu.write_byte(b'\x00')
   }
@@ -1129,19 +1131,21 @@ async test "Tar parity: rejects GNU sparse typeflag 'S' and PAX GNU.sparse.* wit
   // 2. PAX GNU.sparse.major
   let pax_sparse = make_pax_record_bytes("GNU.sparse.major", "1")
   let sparse_pax = Buffer()
-  sparse_pax.write_bytes(
+  sparse_pax.write_bytesview(
     make_ustar_block_with_checksum(
       "PaxHeaders.0/sparse",
       b'x',
       pax_sparse.length().to_int64(),
     ),
   )
-  sparse_pax.write_bytes(pax_sparse)
+  sparse_pax.write_bytesview(pax_sparse)
   let pad = (512 - pax_sparse.length() % 512) % 512
   for _ in 0..<pad {
     sparse_pax.write_byte(b'\x00')
   }
-  sparse_pax.write_bytes(make_ustar_block_with_checksum("sparse.bin", b'0', 0L))
+  sparse_pax.write_bytesview(
+    make_ustar_block_with_checksum("sparse.bin", b'0', 0L),
+  )
   for _ in 0..<1024 {
     sparse_pax.write_byte(b'\x00')
   }

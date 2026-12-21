@@ -35,7 +35,7 @@ async fn udp_bind(
   guard opened is Some(raw) else {
     return Interrupted(UserRequested("DatagramSocket::bind cancelled"))
   }
-  let local_address = inet_from_core_addr(raw.addr)
+  let local_address = inet_from_core_addr(raw.local_addr())
   // Closing the core socket does not wake a pending receive or send
   // (docs/UPSTREAM_ISSUES.md#u1): both race the gate, which closes the fd
   // once neither is in flight.
@@ -138,7 +138,7 @@ async fn udp_connect(
   guard opened is Some(raw) else {
     return Interrupted(UserRequested("DatagramSocket::connect cancelled"))
   }
-  let local_address = inet_from_core_addr(raw.addr)
+  let local_address = inet_from_core_addr(raw.local_addr())
   // Closing the core socket does not wake a pending receive or send
   // (docs/UPSTREAM_ISSUES.md#u1): both race the gate, which closes the fd
   // once neither is in flight.

@@ -688,15 +688,14 @@ fn live_header_has_token(value : String?, token : String) -> Bool {
 /// connection is kept and the idle probe discards it if it was closed.
 fn live_response_reusable(
   method_ : HttpMethod,
-  head : @http.ResponseHeader,
+  code : Int32,
+  headers : Map[@http.CaseInsensitiveString, String],
 ) -> Bool {
-  let get = (name : String) => {
-    head.headers.get(@http.CaseInsensitiveString(name))
-  }
-  if head.code == 101 || live_header_has_token(get("connection"), "close") {
+  let get = (name : String) => headers.get(@http.CaseInsensitiveString(name))
+  if code == 101 || live_header_has_token(get("connection"), "close") {
     return false
   }
-  if method_ is Head || HttpStatus::omits_body(head.code) {
+  if method_ is Head || HttpStatus::omits_body(code) {
     return true
   }
   get("content-length") is Some(_) ||
@@ -708,11 +707,11 @@ fn live_response_reusable(
 /// Idle timeout from a `Keep-Alive: timeout=N` response header, minus
 /// `threshold_ms` and capped at `max_ms` (undici semantics).
 fn live_keep_alive_hint_ms(
-  head : @http.ResponseHeader,
+  headers : Map[@http.CaseInsensitiveString, String],
   threshold_ms : Int64,
   max_ms : Int64,
 ) -> Int64? {
-  guard head.headers.get(@http.CaseInsensitiveString("keep-alive")) is Some(v) else {
+  guard headers.get(@http.CaseInsensitiveString("keep-alive")) is Some(v) else {
     return None
   }
   for part in v.split(",") {
@@ -870,8 +869,12 @@ async fn live_pooled_attempt(
     done,
     on_head=head => {
       reusable.val = req.keep_alive &&
-        live_response_reusable(request.http_method, head)
-      hint.val = live_keep_alive_hint_ms(head, threshold_ms, max_idle_ms)
+        live_response_reusable(request.http_method, head.code, head.headers)
+      hint.val = live_keep_alive_hint_ms(
+        head.headers,
+        threshold_ms,
+        max_idle_ms,
+      )
     },
     stale~,
   )

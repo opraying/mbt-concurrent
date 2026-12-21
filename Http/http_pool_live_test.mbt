@@ -31,7 +31,7 @@ async fn pool_server(
 ) -> PoolServer {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   let s : PoolServer = {
-    port: server.addr.port.to_int(),
+    port: server.local_addr().port.to_int(),
     accepted: { val: 0, },
     client_closed: { val: 0, },
     requests: { val: 0, },
@@ -41,7 +41,7 @@ async fn pool_server(
   tg.spawn_bg(no_wait=true, () => {
     defer server.close()
     for ;; {
-      let (conn, _) = server.accept()
+      let conn = server.accept()
       let idx = s.accepted.val
       s.accepted.val += 1
       s.open.val += 1

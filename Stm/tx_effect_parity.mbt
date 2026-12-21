@@ -334,7 +334,7 @@ pub fn[V : Eq + Hash] TxHashSet::to_hash_set(
   tx : TxJournal,
 ) -> @hashset.HashSet[V] {
   let out : @hashset.HashSet[V] = @hashset.HashSet([])
-  tx.get(self.entries).each((k, _v) => out.add(k))
+  tx.get(self.entries).each((k, _v) => out.insert(k))
   out
 }
 

@@ -480,7 +480,7 @@ pub fn Jsonc::parse(
   max_depth~ : Int32 = ENCODING_DEFAULT_MAX_DEPTH,
 ) -> @json.Json raise EncodingError {
   let clean = jsonc_strip(input, allow_trailing_commas, max_depth)
-  @json.parse(clean, max_nesting_depth=max_depth) catch {
+  @json.parse(clean) catch {
     err =>
       raise EncodingError::decode(
         module_name="Jsonc",

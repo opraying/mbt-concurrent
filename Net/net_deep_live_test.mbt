@@ -86,10 +86,10 @@ async fn deep_with_raw_ws_server(
   @async.with_timeout(20000, () => {
     @async.with_task_group(tg => {
       let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
-      let port = server.addr.port
+      let port = server.local_addr().port
       tg.spawn_bg(() => {
         defer server.close()
-        let (conn, _) = server.accept()
+        let conn = server.accept()
         defer conn.close()
         let request = conn.read_request()
         // The upgraded connection is in passthrough mode: frames are crafted and
@@ -403,7 +403,7 @@ async test "Net/deep live open timeouts and refused connections map to OpenError
   let mut refused = false
   for _ in 0..<5 {
     let probe = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
-    closed_port = probe.addr.port.to_int()
+    closed_port = probe.local_addr().port.to_int()
     probe.close()
     match @Net.Socket::connect("127.0.0.1", closed_port) {
       Failure(OpenError(_)) => {
@@ -422,11 +422,11 @@ async test "Net/deep live open timeouts and refused connections map to OpenError
   @async.with_timeout(20000, () => {
     let silent = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
     defer silent.close()
-    let port = silent.addr.port
+    let port = silent.local_addr().port
     let held : Ref[@http.ServerConnection?] = { val: None, }
     @async.with_task_group(tg => {
       tg.spawn_bg(no_wait=true, () => {
-        let (c, _) = silent.accept()
+        let c = silent.accept()
         held.val = Some(c)
       })
       let out = @Net.WebSocketConn::connect(
@@ -445,7 +445,7 @@ async test "Net/deep live open timeouts and refused connections map to OpenError
   let sock = deep_ok(
     @Net.Socket::connect(
       "127.0.0.1",
-      ok.addr.port.to_int(),
+      ok.local_addr().port.to_int(),
       timeout=@Concurrent.Duration::seconds(10L),
     ),
   )
@@ -569,7 +569,7 @@ async test "Net/deep live DNS UDP: a truncated (TC=1) answer is retried over TCP
         deep_ok(udp.send(truncated, pkt.address))
       })
       tg.spawn_bg(no_wait=true, () => {
-        let (conn, _) = tcp.accept()
+        let conn = tcp.accept()
         defer conn.close()
         let len_bytes = conn.read_exactly(2)
         let len = (len_bytes[0].to_int() << 8) | len_bytes[1].to_int()

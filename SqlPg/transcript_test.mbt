@@ -75,7 +75,7 @@ fn backend(tag : Char, body : Bytes) -> Bytes {
   let buf = @buffer.Buffer()
   buf.write_byte(tag.to_int().to_byte())
   buf.write_int_be(body.length() + 4)
-  buf.write_bytes(body)
+  buf.write_bytesview(body)
   buf.to_bytes()
 }
 
@@ -83,7 +83,7 @@ fn backend(tag : Char, body : Bytes) -> Bytes {
 fn auth_msg(code : Int32, extra~ : Bytes = b"") -> Bytes {
   let body = @buffer.Buffer()
   body.write_int_be(code)
-  body.write_bytes(extra)
+  body.write_bytesview(extra)
   backend('R', body.to_bytes())
 }
 
@@ -93,8 +93,8 @@ fn ready_msgs() -> Bytes {
   k.write_int_be(4242)
   k.write_int_be(77)
   let buf = @buffer.Buffer()
-  buf.write_bytes(backend('K', k.to_bytes()))
-  buf.write_bytes(backend('Z', b"I"))
+  buf.write_bytesview(backend('K', k.to_bytes()))
+  buf.write_bytesview(backend('Z', b"I"))
   buf.to_bytes()
 }
 

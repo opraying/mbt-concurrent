@@ -326,8 +326,8 @@ fn Utf8Chunks::feed(self : Utf8Chunks, chunk : Bytes) -> String {
     chunk
   } else {
     let b = Buffer()
-    b.write_bytes(self.pending)
-    b.write_bytes(chunk)
+    b.write_bytesview(self.pending)
+    b.write_bytesview(chunk)
     b.to_bytes()
   }
   // Find the end of the last complete character.

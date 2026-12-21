@@ -67,7 +67,7 @@ fn frame(tag : Byte, body : @buffer.Buffer) -> Bytes {
   let out = @buffer.Buffer(capacity=body.length() + 5)
   out.write_byte(tag)
   out.write_int_be(body.length() + 4)
-  out.write_bytes(body.to_bytes())
+  out.write_bytesview(body.to_bytes())
   out.to_bytes()
 }
 
@@ -76,7 +76,7 @@ fn frame(tag : Byte, body : @buffer.Buffer) -> Bytes {
 fn frame_untyped(body : @buffer.Buffer) -> Bytes {
   let out = @buffer.Buffer(capacity=body.length() + 4)
   out.write_int_be(body.length() + 4)
-  out.write_bytes(body.to_bytes())
+  out.write_bytesview(body.to_bytes())
   out.to_bytes()
 }
 
@@ -112,7 +112,7 @@ pub fn encode_cancel_request(
   let body = @buffer.Buffer()
   body.write_int_be(cancel_request_code)
   body.write_int_be(process_id)
-  body.write_bytes(secret_key)
+  body.write_bytesview(secret_key)
   frame_untyped(body)
 }
 
@@ -133,7 +133,7 @@ pub fn encode_sasl_initial(
   let body = @buffer.Buffer()
   write_cstring(body, mechanism)
   body.write_int_be(data.length())
-  body.write_bytes(data)
+  body.write_bytesview(data)
   frame(b'p', body)
 }
 
@@ -141,7 +141,7 @@ pub fn encode_sasl_initial(
 /// A SASLResponse with the client-final message.
 pub fn encode_sasl_response(data : BytesView) -> Bytes {
   let body = @buffer.Buffer()
-  body.write_bytes(data)
+  body.write_bytesview(data)
   frame(b'p', body)
 }
 
@@ -190,7 +190,7 @@ pub fn encode_bind(
       None => body.write_int_be(-1)
       Some(b) => {
         body.write_int_be(b.length())
-        body.write_bytes(b)
+        body.write_bytesview(b)
       }
     }
   }
@@ -246,7 +246,7 @@ pub fn encode_copy_data(data : BytesView) -> Bytes {
   let out = @buffer.Buffer(capacity=data.length() + 5)
   out.write_byte(b'd')
   out.write_int_be(data.length() + 4)
-  out.write_bytes(data)
+  out.write_bytesview(data)
   out.to_bytes()
 }
 
@@ -590,11 +590,11 @@ pub fn MessageReader::feed(self : MessageReader, chunk : BytesView) -> Unit {
   if self.pos > 0 && self.pos * 2 >= self.buf.length() {
     let tail = Bytes::from_array(self.buf.view()[self.pos:])
     let fresh = @buffer.Buffer(capacity=tail.length() + chunk.length())
-    fresh.write_bytes(tail)
+    fresh.write_bytesview(tail)
     self.buf = fresh
     self.pos = 0
   }
-  self.buf.write_bytes(chunk)
+  self.buf.write_bytesview(chunk)
 }
 
 ///|

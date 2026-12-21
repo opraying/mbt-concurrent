@@ -267,7 +267,7 @@ pub fn Zip::encode_bytes(
             }
           None => ()
         }
-        archive.add(
+        archive.insert(
           entry.header.path,
           bytes,
           compression=to_core_compression(entry.header.zip_method),
@@ -394,7 +394,11 @@ pub fn Zip::encode(
                     }
                   None => ()
                 }
-                let _ = writer.add(entry.header.path, bytes, compression=comp) catch {
+                let _ = writer.insert(
+                  entry.header.path,
+                  bytes,
+                  compression=comp,
+                ) catch {
                   err => {
                     finished = true
                     return Halt(@Concurrent.Cause::fail(zip_writer_error(err)))
@@ -419,7 +423,7 @@ pub fn Zip::encode(
                         }
                       None => ()
                     }
-                    let _ = writer.add(
+                    let _ = writer.insert(
                       entry.header.path,
                       bytes,
                       compression=comp,
@@ -494,7 +498,7 @@ pub fn Zip::decode(
         match upstream.next() {
           Emit(chunks) =>
             for b in chunks {
-              acc.write_bytes(b)
+              acc.write_bytesview(b)
               if acc.length() > max_archive_size {
                 done = true
                 return Halt(

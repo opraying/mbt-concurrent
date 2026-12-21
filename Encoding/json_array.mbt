@@ -188,7 +188,7 @@ fn RootArrayScanner::flush_elem(
   let raw = self.elem_buf.to_string()
   self.elem_buf.reset()
   self.elem_len = 0
-  let v = @json.parse(raw, max_nesting_depth=self.max_depth) catch {
+  let v = @json.parse(raw) catch {
     err =>
       raise JsonArrayError(
         kind=Syntax,
@@ -589,7 +589,7 @@ fn JsonPointerScanner::complete(
   self.buffer_len = 0
   let mode = self.capture
   self.capture = NoCapture
-  let value = @json.parse(source, max_nesting_depth=self.max_depth) catch {
+  let value = @json.parse(source) catch {
     err =>
       raise JsonArrayError(
         kind=Syntax,

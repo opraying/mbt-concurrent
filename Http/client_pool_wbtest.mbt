@@ -247,11 +247,8 @@ async test "ConnPool close closes idle and in-use connections and fails waiters"
 
 ///|
 test "live_keep_alive_hint_ms applies the threshold and the cap" {
-  let head = (v : String) => @http.ResponseHeader::{
-    code: 200,
-    reason: "OK",
-    headers: { "Keep-Alive": v },
-    cookies: [],
+  let head = (v : String) => {
+    ({ "Keep-Alive": v } : Map[@http.CaseInsensitiveString, String])
   }
   assert_eq(
     live_keep_alive_hint_ms(head("timeout=5, max=100"), 2000L, 600000L),
@@ -270,28 +267,22 @@ test "live_keep_alive_hint_ms applies the threshold and the cap" {
 
 ///|
 test "live_response_reusable follows framing and Connection" {
-  let head = (code : Int32, headers : Map[@http.CaseInsensitiveString, String]) => @http.ResponseHeader::{
-    code,
-    reason: "",
-    headers,
-    cookies: [],
-  }
-  assert_true(live_response_reusable(Get, head(200, { "Content-Length": "2" })))
+  assert_true(live_response_reusable(Get, 200, { "Content-Length": "2" }))
   assert_true(
-    live_response_reusable(Get, head(200, { "Transfer-Encoding": "chunked" })),
+    live_response_reusable(Get, 200, { "Transfer-Encoding": "chunked" }),
   )
   assert_false(
-    live_response_reusable(
-      Get,
-      head(200, { "Content-Length": "2", "Connection": "Keep-Alive, Close" }),
-    ),
+    live_response_reusable(Get, 200, {
+      "Content-Length": "2",
+      "Connection": "Keep-Alive, Close",
+    }),
   )
   // close-delimited body
-  assert_false(live_response_reusable(Get, head(200, {})))
-  assert_true(live_response_reusable(Head, head(200, {})))
-  assert_true(live_response_reusable(Get, head(204, {})))
-  assert_true(live_response_reusable(Get, head(304, {})))
-  assert_false(live_response_reusable(Get, head(101, {})))
+  assert_false(live_response_reusable(Get, 200, {}))
+  assert_true(live_response_reusable(Head, 200, {}))
+  assert_true(live_response_reusable(Get, 204, {}))
+  assert_true(live_response_reusable(Get, 304, {}))
+  assert_false(live_response_reusable(Get, 101, {}))
 }
 
 ///|

@@ -628,7 +628,7 @@ fn tar_encode_header_blocks(buf : Buffer, h : TarHeader) -> Unit raise TarError 
     pax_keys.sort()
     for k in pax_keys {
       match pax_records.get(k) {
-        Some(v) => pax_buf.write_bytes(tar_format_pax_record(k, v))
+        Some(v) => pax_buf.write_bytesview(tar_format_pax_record(k, v))
         None => ()
       }
     }
@@ -646,8 +646,8 @@ fn tar_encode_header_blocks(buf : Buffer, h : TarHeader) -> Unit raise TarError 
       0L,
       "",
     )
-    buf.write_bytes(pax_hdr)
-    buf.write_bytes(pax_bytes)
+    buf.write_bytesview(pax_hdr)
+    buf.write_bytesview(pax_bytes)
     tar_write_padding(buf, pax_bytes.length().to_int64())
   }
   let (ustar_prefix, ustar_name) = match split {
@@ -683,7 +683,7 @@ fn tar_encode_header_blocks(buf : Buffer, h : TarHeader) -> Unit raise TarError 
     ustar_mtime,
     ustar_link,
   )
-  buf.write_bytes(hdr_block)
+  buf.write_bytesview(hdr_block)
 }
 
 ///|
@@ -1115,11 +1115,11 @@ fn TarByteQueue::take(self : TarByteQueue, n : Int32) -> Bytes {
     return first
   }
   let buf = Buffer(capacity=n)
-  buf.write_bytes(first)
+  buf.write_bytesview(first)
   let mut filled = first.length()
   while filled < n {
     let part = self.take_some(n - filled)
-    buf.write_bytes(part)
+    buf.write_bytesview(part)
     filled += part.length()
   }
   buf.to_bytes()
@@ -1145,7 +1145,7 @@ fn TarByteQueue::peek(self : TarByteQueue, n : Int32) -> Bytes {
       buf.write_bytesview(c[:rem])
       rem = 0
     } else {
-      buf.write_bytes(c)
+      buf.write_bytesview(c)
       rem -= c.length()
     }
     idx += 1
@@ -1522,7 +1522,7 @@ pub fn Tar::encode_bytes(entries : ArrayView[TarEntry]) -> Bytes raise TarError 
             message="TAR entry '\{entry.header.path}' size mismatch: header \{entry.header.size}, body \{bytes.length()}",
           )
         }
-        buf.write_bytes(bytes)
+        buf.write_bytesview(bytes)
         tar_write_padding(buf, entry.header.size)
       }
       None =>
@@ -1574,7 +1574,7 @@ pub fn Tar::decode_bytes(bytes : BytesView) -> Array[TarEntry] raise TarError {
           match decoder.read_body(gen) {
             Item(chunks) =>
               for chunk in chunks {
-                body_buf.write_bytes(chunk)
+                body_buf.write_bytesview(chunk)
               }
             Eof => break
             NeedInput =>
@@ -1638,7 +1638,7 @@ pub fn Tar::encode(
                     ),
                   )
                 }
-                buf.write_bytes(bytes)
+                buf.write_bytesview(bytes)
                 tar_write_padding(buf, entry.header.size)
               }
               None =>
@@ -1655,7 +1655,7 @@ pub fn Tar::encode(
                         ),
                       )
                     }
-                    buf.write_bytes(bytes)
+                    buf.write_bytesview(bytes)
                     tar_write_padding(buf, entry.header.size)
                   }
                   other => {

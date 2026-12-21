@@ -160,7 +160,7 @@ pub async fn PgConnection::copy_from(
         while off < data.length() {
           let rest = data.length() - off
           let n = if rest < chunk_size { rest } else { chunk_size }
-          buf.write_bytes(encode_copy_data(data[off:off + n]))
+          buf.write_bytesview(encode_copy_data(data[off:off + n]))
           off += n
           if buf.length() >= chunk_size {
             match flush(buf) {
@@ -379,10 +379,10 @@ pub fn PgConnection::copy_to(
 fn write_copy_text(buf : @buffer.Buffer, s : String) -> Unit {
   for c in s {
     match c {
-      '\\' => buf.write_bytes(b"\\\\")
-      '\t' => buf.write_bytes(b"\\t")
-      '\n' => buf.write_bytes(b"\\n")
-      '\r' => buf.write_bytes(b"\\r")
+      '\\' => buf.write_bytesview(b"\\\\")
+      '\t' => buf.write_bytesview(b"\\t")
+      '\n' => buf.write_bytesview(b"\\n")
+      '\r' => buf.write_bytesview(b"\\r")
       _ => buf.write_char_utf8(c)
     }
   }
@@ -399,7 +399,7 @@ pub fn encode_copy_text_row(values : ArrayView[@Sql.SqlValue]) -> Bytes {
       buf.write_byte(b'\t')
     }
     match encode_param_text(v) {
-      None => buf.write_bytes(b"\\N")
+      None => buf.write_bytesview(b"\\N")
       Some(s) => write_copy_text(buf, s)
     }
   }

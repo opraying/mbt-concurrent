@@ -587,7 +587,7 @@ async test "WebSocket client: frames are masked with fresh keys from the random 
       // three "hi" text frames: 2-byte header, 4-byte key, 2-byte payload
       while got.length() < 24 {
         guard raw.read() is Success(Some(c)) else { fail("read") }
-        got.write_bytes(c)
+        got.write_bytesview(c)
       }
       let wire = got.to_bytes()
       for f in 0..<3 {

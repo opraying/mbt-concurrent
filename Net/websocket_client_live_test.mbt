@@ -86,10 +86,10 @@ async test "WebSocket live: our client against the moonbitlang/core/async websoc
   @async.with_timeout(20000, () => {
     @async.with_task_group(tg => {
       let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
-      let port = server.addr.port
+      let port = server.local_addr().port
       tg.spawn_bg(() => {
         defer server.close()
-        let (conn, _) = server.accept()
+        let conn = server.accept()
         defer conn.close()
         let ws = @websocket.from_http_server(conn.read_request(), conn)
         for ;; {
@@ -122,7 +122,7 @@ async fn wsl_proxy(
   let buf = Buffer()
   while !@utf8.decode_lossy(buf.to_bytes()).contains("\r\n\r\n") {
     guard sock.read() is Success(Some(c)) else { return }
-    buf.write_bytes(c)
+    buf.write_bytesview(c)
   }
   let head = @utf8.decode_lossy(buf.to_bytes())
   seen.val = head
@@ -257,7 +257,7 @@ async fn wsl_read_line(p : @process.Process) -> String {
       return s[:i].to_owned()
     }
     match p.stdout.read() {
-      Some(c) => buf.write_bytes(c)
+      Some(c) => buf.write_bytesview(c)
       None => return s
     }
   }

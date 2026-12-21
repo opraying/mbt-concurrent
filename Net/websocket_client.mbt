@@ -37,7 +37,7 @@ async fn[T] ws_read_head(
   let buf = Buffer(capacity=512)
   for ;; {
     match socket.read() {
-      Success(Some(chunk)) => buf.write_bytes(chunk)
+      Success(Some(chunk)) => buf.write_bytesview(chunk)
       Success(None) =>
         raise UpgradeError("connection closed during the WebSocket handshake")
       Failure(e) | FailureWithCleanup(e, _) => raise e
