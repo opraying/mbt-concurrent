@@ -3592,7 +3592,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `groupAdjacentBy` | `fn[A, K : Eq, E] Stream::group_adjacent_by(Self[A, E], (A) -> K) -> Self[(K, Array[A]), E]` |
 | `transduce` | `fn[A, B, E] Stream::transduce(Self[A, E], Sink[B, A, E]) -> Self[B, E]` |
 | `aggregate` | `fn[A, B, E] Stream::aggregate(Self[A, E], Sink[B, A, E]) -> Self[B, E]` |
-| `aggregateWithin` | `fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(Self[A, E], Sink[B, A, E], D) -> Self[B, E]` |
+| `aggregateWithin` | `fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(Self[A, E], Sink[B, A, E], D, clock? : @Async.AsyncClock) -> Self[B, E]` |
 | `broadcastN` | `async fn[A, E] Stream::broadcast(Self[A, E], Int32, @Async.AsyncScope, @async.TaskGroup, buffer_size? : Int32) -> Array[Self[A, E]] noraise` |
 | `broadcast` | `async fn[A, E] Stream::broadcast(Self[A, E], Int32, @Async.AsyncScope, @async.TaskGroup, buffer_size? : Int32) -> Array[Self[A, E]] noraise` |
 | `share` | `async fn[A, E] Stream::share(Self[A, E], @Async.AsyncScope, @async.TaskGroup, buffer_size? : Int32, replay? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> Self[A, E] noraise` |

@@ -17129,7 +17129,7 @@
     "effect": "aggregateWithin",
     "status": "same",
     "ours": "@Stream.Stream::aggregate_within",
-    "sig": "fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(Self[A, E], Sink[B, A, E], D) -> Self[B, E]"
+    "sig": "fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(Self[A, E], Sink[B, A, E], D, clock? : @Async.AsyncClock) -> Self[B, E]"
    },
    {
     "effect": "broadcastN",
