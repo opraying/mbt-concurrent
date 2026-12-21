@@ -242,37 +242,30 @@ fn[A] optional_option_slot(schema : Schema[A]) -> VariantSlot[A?] {
   {
     schema: base,
     to_field: (key, evolved) => {
-      if physical_equal(evolved, base) {
-        Field::optional_or_null(key, schema)
-      } else {
-        {
-          prop: { key, node: evolved.node, required: false, default: None, },
-          dec: (obj, ctx, acc) => {
-            match obj.get(key) {
-              None => Some(None)
-              Some(v) => acc.attempt(Key(key), () => evolved.dec(v, ctx))
-            }
-          },
-          enc: (opt, out, ctx, acc) => {
-            match opt {
-              None => ()
-              Some(_) =>
-                match acc.attempt(Key(key), () => evolved.enc(opt, ctx)) {
-                  Some(v) => out[key] = v
-                  None => ()
-                }
-            }
-          },
-          val: (opt, ctx, acc) => {
-            match opt {
-              None => ()
-              Some(_) =>
-                ignore(acc.attempt(Key(key), () => evolved.val(opt, ctx)))
-            }
-          },
-          arb: g => if g.rng.next_int(3) == 0 { None } else { evolved.arb(g) },
+      prop: { key, node: evolved.node, required: false, default: None, },
+      dec: (obj, ctx, acc) => {
+        match obj.get(key) {
+          None => Some(None)
+          Some(v) => acc.attempt(Key(key), () => evolved.dec(v, ctx))
         }
-      }
+      },
+      enc: (opt, out, ctx, acc) => {
+        match opt {
+          None => ()
+          Some(_) =>
+            match acc.attempt(Key(key), () => evolved.enc(opt, ctx)) {
+              Some(v) => out[key] = v
+              None => ()
+            }
+        }
+      },
+      val: (opt, ctx, acc) => {
+        match opt {
+          None => ()
+          Some(_) => ignore(acc.attempt(Key(key), () => evolved.val(opt, ctx)))
+        }
+      },
+      arb: g => if g.rng.next_int(3) == 0 { None } else { evolved.arb(g) },
     },
     default: None,
   }

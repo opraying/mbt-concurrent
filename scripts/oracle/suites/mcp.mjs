@@ -224,6 +224,48 @@ export const suite = {
           headers: { "origin": "http://allowed.test", "mcp-session-id": "no-such-session" },
           body: null,
         },
+        {
+          id: "http.admission.delete_missing_session",
+          method: "DELETE",
+          headers: { "origin": "http://allowed.test" },
+          body: null,
+        },
+        {
+          id: "http.admission.get_missing_session",
+          method: "GET",
+          headers: { "accept": "text/event-stream", "origin": "http://allowed.test" },
+          body: null,
+        },
+        {
+          id: "http.admission.content_type_with_charset",
+          method: "POST",
+          headers: { "content-type": "application/json; charset=utf-8", "accept": "application/json, text/event-stream", "origin": "http://allowed.test" },
+          body: initBody("2025-11-25"),
+        },
+        {
+          id: "http.admission.accept_wildcard",
+          method: "POST",
+          headers: { "content-type": "application/json", "accept": "*/*", "origin": "http://allowed.test" },
+          body: initBody("2025-11-25"),
+        },
+        {
+          id: "http.admission.accept_json_only",
+          method: "POST",
+          headers: { "content-type": "application/json", "accept": "application/json", "origin": "http://allowed.test" },
+          body: initBody("2025-11-25"),
+        },
+        {
+          id: "http.admission.accept_sse_only",
+          method: "POST",
+          headers: { "content-type": "application/json", "accept": "text/event-stream", "origin": "http://allowed.test" },
+          body: initBody("2025-11-25"),
+        },
+        {
+          id: "http.admission.no_origin_header",
+          method: "POST",
+          headers: { "content-type": "application/json", "accept": "application/json, text/event-stream" },
+          body: initBody("2025-11-25"),
+        },
       ]
 
       for (const s of admissionSteps) {
@@ -244,7 +286,7 @@ export const suite = {
       }
 
       // Protocol version negotiation on initialize
-      for (const ver of ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "1999-01-01"]) {
+      for (const ver of ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "1999-01-01", "2099-01-01", "", "latest"]) {
         const headers = { "content-type": "application/json", "accept": "application/json, text/event-stream", "origin": "http://allowed.test" }
         const body = initBody(ver)
         const res = await send("POST", headers, body)
@@ -292,6 +334,33 @@ export const suite = {
         allow: mismatchRes.allow,
         errorCode: mismatchRes.body?.error?.code ?? null,
       })
+
+      for (const [cid, extraHeaders] of [
+        ["http.session.protocol_version_valid", { "mcp-protocol-version": "2025-11-25" }],
+        ["http.session.protocol_version_missing", {}],
+        ["http.session.protocol_version_unknown", { "mcp-protocol-version": "2099-01-01" }],
+      ]) {
+        const h = {
+          "content-type": "application/json",
+          "accept": "application/json, text/event-stream",
+          "origin": "http://allowed.test",
+          ...extraHeaders,
+        }
+        const r = await send("POST", { ...h, "mcp-session-id": sid }, JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping", params: {} }))
+        add(cid, "http_step", {
+          allowSessionTermination: true,
+          method: "POST",
+          headers: h,
+          body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping", params: {} }),
+          useSession: true,
+        }, {
+          status: r.status,
+          contentType: r.contentType,
+          hasSessionId: r.hasSessionId,
+          allow: r.allow,
+          errorCode: r.body?.error?.code ?? null,
+        })
+      }
 
       // Session termination via DELETE + post-delete 404
       const delRes = await send("DELETE", {
@@ -407,7 +476,49 @@ export const suite = {
         { id: "rpc.completion.prompt", method: "completion/complete", params: { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: "A" } } },
         { id: "rpc.completion.resource", method: "completion/complete", params: { ref: { type: "ref/resource", uri: "memo://items/{id}" }, argument: { name: "id", value: "1" } } },
         { id: "rpc.logging.set_level", method: "logging/setLevel", params: { level: "debug" } },
+        { id: "rpc.logging.set_level_warning", method: "logging/setLevel", params: { level: "warning" } },
+        { id: "rpc.logging.set_level_emergency", method: "logging/setLevel", params: { level: "emergency" } },
+        { id: "rpc.logging.set_level_invalid", method: "logging/setLevel", params: { level: "verbose" } },
+        { id: "rpc.logging.set_level_missing", method: "logging/setLevel", params: {} },
         { id: "rpc.method_not_found", method: "no/suchMethod", params: {} },
+        // tools/list & tools/call edges
+        { id: "rpc.tools.list.with_cursor", method: "tools/list", params: { cursor: "abc" }, summarize: "tools_list" },
+        { id: "rpc.tools.call.missing_name", method: "tools/call", params: { arguments: {} } },
+        { id: "rpc.tools.call.non_string_name", method: "tools/call", params: { name: 123, arguments: {} } },
+        { id: "rpc.tools.call.missing_arguments", method: "tools/call", params: { name: "add" }, summarize: "tool_error" },
+        { id: "rpc.tools.call.arguments_null", method: "tools/call", params: { name: "add", arguments: null } },
+        { id: "rpc.tools.call.arguments_array", method: "tools/call", params: { name: "add", arguments: [1, 2] } },
+        { id: "rpc.tools.call.wrong_arg_type", method: "tools/call", params: { name: "add", arguments: { a: "1", b: 2 } }, summarize: "tool_error" },
+        { id: "rpc.tools.call.extra_args", method: "tools/call", params: { name: "add", arguments: { a: 3, b: 4, extra: "ignored" } } },
+        { id: "rpc.tools.call.negative_and_float", method: "tools/call", params: { name: "add", arguments: { a: -1.5, b: 2.25 } } },
+        { id: "rpc.tools.call.echo_empty", method: "tools/call", params: { name: "echo", arguments: { text: "" } } },
+        { id: "rpc.tools.call.echo_unicode", method: "tools/call", params: { name: "echo", arguments: { text: "你好 🚀 \n\t\"quote\"" } } },
+        { id: "rpc.tools.call.empty_params", method: "tools/call", params: {} },
+        // resources & templates edges
+        { id: "rpc.resources.read.missing_uri", method: "resources/read", params: {} },
+        { id: "rpc.resources.read.non_string_uri", method: "resources/read", params: { uri: 42 } },
+        { id: "rpc.resources.read.empty_uri", method: "resources/read", params: { uri: "" } },
+        { id: "rpc.resources.read.template_empty_param", method: "resources/read", params: { uri: "memo://items/" } },
+        { id: "rpc.resources.read.template_special_chars", method: "resources/read", params: { uri: "memo://items/a%20b" } },
+        { id: "rpc.resources.read.template_extra_slash", method: "resources/read", params: { uri: "memo://items/1/2" } },
+        { id: "rpc.resources.subscribe", method: "resources/subscribe", params: { uri: "memo://greeting" } },
+        { id: "rpc.resources.unsubscribe", method: "resources/unsubscribe", params: { uri: "memo://greeting" } },
+        // prompts edges
+        { id: "rpc.prompts.get.missing_name", method: "prompts/get", params: {} },
+        { id: "rpc.prompts.get.no_arguments_field", method: "prompts/get", params: { name: "greet" } },
+        { id: "rpc.prompts.get.empty_arg_value", method: "prompts/get", params: { name: "greet", arguments: { name: "" } } },
+        { id: "rpc.prompts.get.extra_arg", method: "prompts/get", params: { name: "greet", arguments: { name: "Ada", extra: "x" } } },
+        { id: "rpc.prompts.get.non_string_arg", method: "prompts/get", params: { name: "greet", arguments: { name: 123 } } },
+        // completions edges
+        { id: "rpc.completion.prompt_empty_prefix", method: "completion/complete", params: { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: "" } } },
+        { id: "rpc.completion.prompt_no_match", method: "completion/complete", params: { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: "Z" } } },
+        { id: "rpc.completion.prompt_unknown_name", method: "completion/complete", params: { ref: { type: "ref/prompt", name: "nope" }, argument: { name: "name", value: "A" } } },
+        { id: "rpc.completion.prompt_unknown_arg", method: "completion/complete", params: { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "other", value: "A" } } },
+        { id: "rpc.completion.resource_empty_prefix", method: "completion/complete", params: { ref: { type: "ref/resource", uri: "memo://items/{id}" }, argument: { name: "id", value: "" } } },
+        { id: "rpc.completion.resource_no_match", method: "completion/complete", params: { ref: { type: "ref/resource", uri: "memo://items/{id}" }, argument: { name: "id", value: "9" } } },
+        { id: "rpc.completion.resource_unknown_uri", method: "completion/complete", params: { ref: { type: "ref/resource", uri: "memo://unknown/{id}" }, argument: { name: "id", value: "1" } } },
+        { id: "rpc.completion.invalid_ref_type", method: "completion/complete", params: { ref: { type: "ref/other", name: "x" }, argument: { name: "a", value: "" } } },
+        { id: "rpc.completion.empty_params", method: "completion/complete", params: {} },
       ]
 
       let nextId = 100
@@ -858,6 +969,11 @@ export const suite = {
         ["stdio.prompts.get", [...init, L(REQ(2, "prompts/get", { name: "greet", arguments: { name: "Ray" } })), L(REQ(3, "prompts/get", { name: "no_such_prompt", arguments: {} }))]],
         ["stdio.completion.prompt_and_resource", [...init, L(REQ(2, "completion/complete", { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: "A" } })), L(REQ(3, "completion/complete", { ref: { type: "ref/resource", uri: "memo://items/{id}" }, argument: { name: "id", value: "1" } }))]],
         ["stdio.method_not_found", [...init, L(REQ(2, "no/suchMethod", { params: {} }))]],
+        ["stdio.framing.empty_object", [...init, L("{}"), L(REQ(2, "ping"))]],
+        ["stdio.framing.zero_and_neg_id", [...init, L(REQ(0, "ping")), L(REQ(-1, "ping"))]],
+        ["stdio.lifecycle.notifications_before_initialize", [L(INITED), L(J({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } })), L(INIT()), L(REQ(2, "ping"))]],
+        ["stdio.prompts.get_missing_arg", [...init, L(REQ(2, "prompts/get", { name: "greet", arguments: {} }))]],
+        ["stdio.completion.unknown_targets", [...init, L(REQ(2, "completion/complete", { ref: { type: "ref/prompt", name: "nope" }, argument: { name: "name", value: "A" } })), L(REQ(3, "completion/complete", { ref: { type: "ref/resource", uri: "memo://nope/{id}" }, argument: { name: "id", value: "1" } }))]],
       ]
       for (const [id, steps, summarize] of stdioCases) {
         let messages = await runStdio(steps)
@@ -1039,6 +1155,43 @@ export const suite = {
         ["http.features.directory_missing", "features", "2025-11-25", "active", P(16, "resources/directory/read", { uri: "skill://nope/" })],
         ["http.features.skills_list_default_server", "default", "2025-11-25", "active", P(17, "skills/list", {})],
         ["http.features.directory_default_server", "default", "2025-11-25", "active", P(18, "resources/directory/read", { uri: "skill://x/" })],
+        // JSON-RPC 2.0 envelope, id, notification, batch & capabilities negotiation edges
+        ["http.raw.empty_body", "default", "2025-11-25", "active", ""],
+        ["http.raw.whitespace_body", "default", "2025-11-25", "active", "   \n\t  "],
+        ["http.raw.scalar_number", "default", "2025-11-25", "active", "42"],
+        ["http.raw.scalar_string", "default", "2025-11-25", "active", "\"hello\""],
+        ["http.raw.scalar_bool", "default", "2025-11-25", "active", "true"],
+        ["http.raw.scalar_null", "default", "2025-11-25", "active", "null"],
+        ["http.raw.empty_object", "default", "2025-11-25", "active", "{}"],
+        ["http.raw.missing_method", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: 2 })],
+        ["http.raw.empty_method", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: 2, method: "" })],
+        ["http.raw.jsonrpc_missing", "default", "2025-11-25", "active", J({ id: 2, method: "ping" })],
+        ["http.raw.jsonrpc_wrong_version", "default", "2025-11-25", "active", J({ jsonrpc: "1.0", id: 2, method: "ping" })],
+        ["http.raw.jsonrpc_number", "default", "2025-11-25", "active", J({ jsonrpc: 2, id: 2, method: "ping" })],
+        ["http.raw.zero_id", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: 0, method: "ping" })],
+        ["http.raw.negative_int_id", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: -1, method: "ping" })],
+        ["http.raw.empty_string_id", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: "", method: "ping" })],
+        ["http.raw.notification_unknown", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", method: "notifications/custom" })],
+        ["http.raw.notification_cancelled", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 999, reason: "user" } })],
+        ["http.raw.notification_roots_list_changed", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", method: "notifications/roots/list_changed" })],
+        ["http.raw.notification_ping_no_id", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", method: "ping" })],
+        ["http.raw.notification_tools_list_no_id", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", method: "tools/list" })],
+        ["http.raw.params_null", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: 2, method: "ping", params: null })],
+        ["http.raw.tools_list_params_null", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: 2, method: "tools/list", params: null })],
+        ["http.raw.tools_call_params_null", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: 2, method: "tools/call", params: null })],
+        ["http.raw.params_array", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: 2, method: "ping", params: [] })],
+        ["http.raw.params_empty_object", "default", "2025-11-25", "active", J({ jsonrpc: "2.0", id: 2, method: "ping", params: {} })],
+        ["http.raw.batch_string_and_int_ids", "default", "2025-03-26", "active", J([P("s1", "ping"), P(0, "ping"), P(-5, "ping")])],
+        ["http.raw.batch_with_errors_and_ok", "default", "2025-03-26", "active", J([P(1, "ping"), P(2, "no/such"), P(3, "tools/call", { name: "nope", arguments: {} })])],
+        ["http.raw.batch_responses_and_notif", "default", "2025-03-26", "active", J([{ jsonrpc: "2.0", id: 9, result: {} }, { jsonrpc: "2.0", method: "notifications/initialized" }])],
+        ["http.raw.batch_prompts_and_resources", "default", "2025-03-26", "active", J([P(1, "prompts/list"), P(2, "resources/list"), P(3, "completion/complete", { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: "A" } })])],
+        ["http.raw.reinitialize_over_http", "default", "2025-11-25", "active", P(2, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "c", version: "1" } })],
+        ["http.raw.reinitialize_older_version", "default", "2025-11-25", "active", P(2, "initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "c", version: "1" } })],
+        ["http.raw.init_capabilities_default", "default", "2025-11-25", "none", P(1, "initialize", { protocolVersion: "2025-11-25", capabilities: { roots: { listChanged: true }, sampling: {}, elicitation: {} }, clientInfo: { name: "c", version: "1" } })],
+        ["http.raw.init_missing_client_info", "default", "2025-11-25", "none", P(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {} })],
+        ["http.raw.init_missing_capabilities", "default", "2025-11-25", "none", P(1, "initialize", { protocolVersion: "2025-11-25", clientInfo: { name: "c", version: "1" } })],
+        ["http.raw.init_missing_protocol_version", "default", "2025-11-25", "none", P(1, "initialize", { capabilities: {}, clientInfo: { name: "c", version: "1" } })],
+        ["http.raw.init_non_string_protocol_version", "default", "2025-11-25", "none", P(1, "initialize", { protocolVersion: 123, capabilities: {}, clientInfo: { name: "c", version: "1" } })],
       ]
       for (const [id, profile, version, session, body, initialized] of rawCases) {
         const init = initialized ?? true
@@ -1116,6 +1269,17 @@ export const suite = {
         malformed_then_response: (id, result) => "data: {not json\n\ndata: " + R(id, result) + "\n\n",
         invalid_message: () => "data: " + JSON.stringify({ jsonrpc: "2.0", foo: 1 }) + "\n\n",
         data_after_response: (id, result) => "data: " + R(id, result) + "\n\ndata: " + R(id, { tools: [] }) + "\n\n",
+        multiple_leading_spaces: (id, result) => "data:  " + R(id, result) + "\n\n",
+        colon_in_comment: (id, result) => ":comment:with:colons\n\ndata: " + R(id, result) + "\n\n",
+        multiple_blank_lines: (id, result) => "\n\n\ndata: " + R(id, result) + "\n\n\n",
+        field_without_colon: (id, result) => "event\ndata: " + R(id, result) + "\n\n",
+        utf8_comment_and_data: (id, result) => ": 你好 🚀\n\ndata: " + R(id, result) + "\n\n",
+        two_notifications_before: (id, result) =>
+          "data: " + JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }) +
+          "\n\ndata: " + JSON.stringify({ jsonrpc: "2.0", method: "notifications/resources/list_changed" }) +
+          "\n\ndata: " + R(id, result) + "\n\n",
+        retry_non_numeric: (id, result) => "retry: abc\ndata: " + R(id, result) + "\n\n",
+        event_message_explicit: (id, result) => "event: message\ndata: " + R(id, result) + "\n\n",
       }
       for (const [mode, make] of Object.entries(modes)) {
         const out = await Effect.runPromise(

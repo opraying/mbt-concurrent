@@ -1052,7 +1052,9 @@ async fn Session::process_request(
   }
   // Like Effect, a known method rejects scalar/array `params` with -32602;
   // unknown methods still answer "Method not found".
-  if params is Some(p) && !(p is Object(_)) && self.is_known_method(method_name) {
+  if params is Some(p) &&
+    !(p is Object(_) || p is Null) &&
+    self.is_known_method(method_name) {
     return ErrorResponse(id=Some(id), error=invalid_method_params())
   }
   let result = self.dispatch(method_name, params, ctx) catch {
@@ -1082,7 +1084,7 @@ fn invalid_method_params() -> McpError {
 ///|
 fn decode_params(params : Json?) -> Map[String, Json] raise McpError {
   match params {
-    None => Map([])
+    None | Some(Null) => Map([])
     Some(Object(m)) => m
     Some(_) => raise invalid_method_params()
   }
@@ -1202,7 +1204,7 @@ async fn Session::dispatch(
           _ => raise invalid_method_params()
         }
         let args = match p.get("arguments") {
-          None | Some(Null) => empty_object()
+          None => empty_object()
           Some(Object(_) as a) => a
           Some(_) => raise invalid_method_params()
         }

@@ -78,7 +78,7 @@ fn pg_jbool(m : Map[String, Json], k : String) -> Bool raise {
 fn pg_long_field_name(code : String) -> String {
   match code {
     "S" => "severity"
-    "V" => "severityNonLocalized"
+    "V" => "severityUnlocalized"
     "C" => "code"
     "M" => "message"
     "D" => "detail"
@@ -290,6 +290,11 @@ fn pg_norm_sql_value(oid : Int32, v : @Sql.SqlValue) -> Json {
           Text(s) => Json::string(s)
           Uuid(s) => Json::string(s)
           Numeric(s) => Json::string(s)
+          Bytes(b) => Json::string(pg_to_hex(b))
+          Json(j) => j
+          Date(days) => Json::string(@Sql.format_date(days))
+          Timestamp(us) | Timestamptz(us) =>
+            Json::number((us / 1000L).to_double())
           _ => Json::null()
         }
       })

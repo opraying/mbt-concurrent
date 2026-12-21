@@ -69,6 +69,60 @@ fn oracle_model_admin() -> @Schema.Model {
 }
 
 ///|
+
+///|
+fn oracle_model_order() -> @Schema.Model {
+  let meta = @Schema.Schema::struct2(
+    @Schema.Field::required(
+      "tags",
+      @Schema.Schema::array(@Schema.Schema::string()),
+    ),
+    @Schema.Field::required("priority", @Schema.Schema::int()),
+    build=(t, p) => (t, p),
+    deconstruct=v => v,
+  )
+  @Schema.Model::class_("Order")
+  .add(@Schema.Model::generated_by_db("id", @Schema.Schema::int()))
+  .add(
+    @Schema.Model::generated_by_app(
+      "code",
+      @Schema.Schema::string().check(@Schema.is_min_length(3)),
+    ),
+  )
+  .add(@Schema.Model::boolean_sqlite("isPaid"))
+  .add(
+    @Schema.Model::field_option(
+      @Schema.VariantField::new("discount", @Schema.Schema::int()),
+    ),
+  )
+  .add(@Schema.Model::json_from_string("meta", meta))
+  .add(@Schema.VariantField::new("shipDate", @Schema.Model::date()))
+  .add(@Schema.Model::date_time_insert("createdAt", clock=oracle_model_clock))
+  .add(@Schema.Model::date_time_update("updatedAt", clock=oracle_model_clock))
+  .add(
+    @Schema.Model::date_time_update_from_number(
+      "updatedNum",
+      clock=oracle_model_clock,
+    ),
+  )
+  .add(
+    @Schema.Model::field_only(
+      "auditTag",
+      ["select", "update"],
+      @Schema.Schema::string(),
+    ),
+  )
+  .add(
+    @Schema.Model::field_except(
+      "internalFlag",
+      ["json", "jsonCreate", "jsonUpdate"],
+      @Schema.Schema::bool(),
+    ),
+  )
+  .add(@Schema.Model::sensitive("secretCode", @Schema.Schema::string()))
+}
+
+///|
 fn oracle_model_generic() -> @Schema.VariantStruct {
   let v = @Schema.VariantSchema::make(["a", "b", "c"], default_variant="a")
   @Schema.VariantStruct::new()
@@ -101,6 +155,10 @@ fn oracle_model_schema(
     }
     "Admin" => {
       let m = oracle_model_admin()
+      (m.as_struct(), variant, m.variant(variant))
+    }
+    "Order" => {
+      let m = oracle_model_order()
       (m.as_struct(), variant, m.variant(variant))
     }
     "Generic" => {

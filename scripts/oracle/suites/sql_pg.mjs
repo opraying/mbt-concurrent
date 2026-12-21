@@ -161,6 +161,7 @@ function normBackendMsg(m) {
 }
 
 function normDecodedValue(oid, val, OID) {
+  if (oid === OID.json || oid === OID.jsonb) return { kind: "json", v: val }
   if (val === null) return { kind: "null" }
   if (oid === OID.bool) return { kind: "bool", v: val }
   if (oid === OID.int2 || oid === OID.int4 || oid === OID.oid) return { kind: "int", v: Number(val) }
@@ -180,7 +181,7 @@ function normDecodedValue(oid, val, OID) {
     return { kind: oid === OID.timestamp ? "timestamp" : "timestamptz", v: ms }
   }
   if (Array.isArray(val)) {
-    return { kind: "array", v: val.map((x) => (x === null ? null : typeof x === "bigint" ? x.toString() : x)) }
+    return { kind: "array", v: val.map((x) => (x === null ? null : typeof x === "bigint" ? x.toString() : x instanceof Uint8Array ? toHex(x) : x instanceof Date ? x.getTime() : x)) }
   }
   return { kind: "other", v: String(val) }
 }
@@ -362,6 +363,51 @@ export const suite = {
           new Uint8Array([0]),
         ])),
       ],
+      [
+        "error_response_all_fields",
+        frameBackend("E", concatBytes([
+          enc.encode("S"), cstr("ERROR"),
+          enc.encode("V"), cstr("ERROR"),
+          enc.encode("C"), cstr("23503"),
+          enc.encode("M"), cstr("insert or update violates foreign key"),
+          enc.encode("D"), cstr("Key (user_id)=(99) is not present in table users."),
+          enc.encode("H"), cstr("Insert user first."),
+          enc.encode("P"), cstr("42"),
+          enc.encode("W"), cstr("PL/pgSQL function foo() line 3"),
+          enc.encode("s"), cstr("public"),
+          enc.encode("t"), cstr("orders"),
+          enc.encode("c"), cstr("user_id"),
+          enc.encode("d"), cstr("int4"),
+          enc.encode("n"), cstr("orders_user_id_fkey"),
+          enc.encode("F"), cstr("ri_triggers.c"),
+          enc.encode("L"), cstr("2528"),
+          enc.encode("R"), cstr("ri_ReportViolation"),
+          new Uint8Array([0]),
+        ])),
+      ],
+      [
+        "notice_response_rich",
+        frameBackend("N", concatBytes([
+          enc.encode("S"), cstr("WARNING"),
+          enc.encode("V"), cstr("WARNING"),
+          enc.encode("C"), cstr("01000"),
+          enc.encode("M"), cstr("deprecated syntax"),
+          enc.encode("D"), cstr("use new form"),
+          enc.encode("H"), cstr("see docs"),
+          new Uint8Array([0]),
+        ])),
+      ],
+      ["command_complete_insert", frameBackend("C", cstr("INSERT 0 1"))],
+      ["command_complete_update", frameBackend("C", cstr("UPDATE 5"))],
+      ["command_complete_delete", frameBackend("C", cstr("DELETE 3"))],
+      ["command_complete_copy", frameBackend("C", cstr("COPY 10"))],
+      ["command_complete_ddl", frameBackend("C", cstr("CREATE TABLE"))],
+      ["negotiate_zero_unsupported", frameBackend("v", concatBytes([i32(0), i32(0)]))],
+      ["negotiate_multi_unsupported", frameBackend("v", concatBytes([i32(0), i32(2), cstr("opt_a"), cstr("opt_b")]))],
+      ["row_description_empty", frameBackend("T", i16(0))],
+      ["data_row_all_nulls", frameBackend("D", concatBytes([i16(2), i32(-1), i32(-1)]))],
+      ["data_row_zero_cols", frameBackend("D", i16(0))],
+      ["notification_empty_payload", frameBackend("A", concatBytes([i32(1), cstr("ping"), cstr("")]))],
     ]
 
     for (const [name, frame] of sampleFrames) {
@@ -485,6 +531,56 @@ export const suite = {
       ["timestamp.modern", OID.timestamp, new Date("2026-12-21T12:34:56.789Z")],
       ["timestamptz.unix_epoch", OID.timestamptz, new Date("1970-01-01T00:00:00.000Z")],
       ["timestamptz.modern", OID.timestamptz, new Date("2026-12-21T12:34:56.789Z")],
+      ["int2.neg_one", OID.int2, -1],
+      ["int2.pos_one", OID.int2, 1],
+      ["int2.256", OID.int2, 256],
+      ["int2.neg_256", OID.int2, -256],
+      ["int4.neg_one", OID.int4, -1],
+      ["int4.pos_one", OID.int4, 1],
+      ["int4.65536", OID.int4, 65536],
+      ["int4.neg_65536", OID.int4, -65536],
+      ["int8.neg_one", OID.int8, -1n],
+      ["int8.pos_one", OID.int8, 1n],
+      ["int8.above_int4", OID.int8, 2147483648n],
+      ["int8.below_int4", OID.int8, -2147483649n],
+      ["float4.inf", OID.float4, Infinity],
+      ["float4.ninf", OID.float4, -Infinity],
+      ["float4.nan", OID.float4, Number.NaN],
+      ["float4.eighth", OID.float4, 0.125],
+      ["float4.neg_100_5", OID.float4, -100.5],
+      ["float8.large", OID.float8, 1e100],
+      ["float8.tiny_neg", OID.float8, -1e-100],
+      ["numeric.0_0", OID.numeric, "0.0"],
+      ["numeric.1_0000", OID.numeric, "1.0000"],
+      ["numeric.trillion", OID.numeric, "1000000000000"],
+      ["numeric.tiny", OID.numeric, "0.00000001"],
+      ["numeric.neg_9999_9999", OID.numeric, "-9999.9999"],
+      ["numeric.half", OID.numeric, "0.5"],
+      ["numeric.12345_67890", OID.numeric, "12345.67890"],
+      ["uuid.upper", OID.uuid, "550E8400-E29B-41D4-A716-446655440000"],
+      ["uuid.max", OID.uuid, "ffffffff-ffff-ffff-ffff-ffffffffffff"],
+      ["bytea.single_zero", OID.bytea, new Uint8Array([0x00])],
+      ["bytea.single_ff", OID.bytea, new Uint8Array([0xff])],
+      ["json.null", OID.json, null],
+      ["json.bool", OID.json, true],
+      ["json.num", OID.json, 42],
+      ["json.str", OID.json, "hello"],
+      ["json.empty_obj", OID.json, {}],
+      ["json.empty_arr", OID.json, []],
+      ["jsonb.null", OID.jsonb, null],
+      ["jsonb.bool_false", OID.jsonb, false],
+      ["jsonb.str_unicode", OID.jsonb, { k: "世界🌍" }],
+      ["jsonb.empty_obj", OID.jsonb, {}],
+      ["jsonb.empty_arr", OID.jsonb, []],
+      ["date.1900", OID.date, "1900-01-01"],
+      ["date.2100", OID.date, "2100-01-01"],
+      ["date.1999_02_28", OID.date, "1999-02-28"],
+      ["time.end_of_day", OID.time, 86399999999n],
+      ["time.one_hour", OID.time, 3600000000n],
+      ["timestamp.pre_pg", OID.timestamp, new Date("1999-12-31T23:59:59.000Z")],
+      ["timestamp.leap", OID.timestamp, new Date("2024-02-29T12:00:00.500Z")],
+      ["timestamptz.pre_pg", OID.timestamptz, new Date("1999-12-31T23:59:59.000Z")],
+      ["timestamptz.leap", OID.timestamptz, new Date("2024-02-29T12:00:00.500Z")],
     ]
 
     for (const [name, oid, val] of binaryVectors) {
@@ -503,6 +599,18 @@ export const suite = {
       ["text.mixed", OID.text, ["alpha", "", null, "hello, world"]],
       ["float8.mixed", OID.float8, [0.5, -2.25, null]],
       ["uuid.mixed", OID.uuid, ["550e8400-e29b-41d4-a716-446655440000", null]],
+      ["int2.mixed", OID.int2, [-32768, 0, null, 32767]],
+      ["float4.mixed", OID.float4, [1.5, null, -0.25]],
+      ["numeric.mixed", OID.numeric, ["1.23", null, "-45.67"]],
+      ["bytea.mixed", OID.bytea, [new Uint8Array([1, 2]), null, new Uint8Array(0)]],
+      ["jsonb.mixed", OID.jsonb, [{ a: 1 }, null, [2, 3]]],
+      ["date.mixed", OID.date, ["2000-01-01", null, "2026-12-21"]],
+      ["timestamp.mixed", OID.timestamp, [new Date("2000-01-01T00:00:00.000Z"), null, new Date("2026-12-21T12:34:56.789Z")]],
+      ["timestamptz.mixed", OID.timestamptz, [new Date("1970-01-01T00:00:00.000Z"), null]],
+      ["varchar.mixed", OID.varchar, ["x", "", null]],
+      ["oid.mixed", OID.oid, [0, 16384, null]],
+      ["text.empty", OID.text, []],
+      ["uuid.empty", OID.uuid, []],
     ]
     for (const [name, elemOid, vals] of binaryArrays) {
       const paramRes = PgTypes.array(vals, elemOid)
@@ -526,6 +634,13 @@ export const suite = {
       ["40P01", undefined], ["40001", undefined],
       ["55P03", undefined], ["57014", undefined],
       ["XX000", undefined], ["00000", undefined], [undefined, undefined],
+      ["08001", undefined], ["08004", undefined], ["08007", undefined], ["08P01", undefined],
+      ["42703", undefined], ["42883", undefined], ["42P07", undefined], ["42602", undefined],
+      ["23000", undefined], ["23001", undefined], ["23P01", undefined],
+      ["40000", undefined], ["40002", undefined],
+      ["53300", undefined], ["55000", undefined],
+      ["57000", undefined], ["57P01", undefined], ["57P02", undefined], ["57P03", undefined],
+      ["22000", undefined], ["22P02", undefined], ["25P02", undefined],
     ]
     for (let i = 0; i < sqlStates.length; i++) {
       const [code, constraint] = sqlStates[i]

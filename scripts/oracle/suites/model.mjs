@@ -1,7 +1,7 @@
 // Model / VariantSchema: which fields each variant of a model has, the
 // decoding messages and re-encoded values of each variant, and the JSON Schema
-// document of each variant. Schema/oracle_model_test.mbt builds the same model
-// (`OracleUser`) and generic variant struct with Model / VariantSchema.
+// document of each variant. Schema/oracle_model_test.mbt builds the same models
+// (User, Admin, Order) and generic variant struct with Model / VariantSchema.
 
 export const suite = {
   name: "model",
@@ -33,6 +33,20 @@ export const suite = {
       level: int32,
       secret: Model.Sensitive(S.String)
     }) {}
+    class Order extends Model.Class("Order")({
+      id: Model.GeneratedByDb(int32),
+      code: Model.GeneratedByApp(S.String.check(S.isMinLength(3))),
+      isPaid: Model.BooleanSqlite,
+      discount: Model.FieldOption(int32),
+      meta: Model.JsonFromString(S.Struct({ tags: S.Array(S.String), priority: int32 })),
+      shipDate: Model.Date,
+      createdAt: Model.DateTimeInsert,
+      updatedAt: Model.DateTimeUpdate,
+      updatedNum: Model.DateTimeUpdateFromNumber,
+      auditTag: Model.FieldOnly(["select", "update"])(S.String),
+      internalFlag: Model.FieldExcept(["json", "jsonCreate", "jsonUpdate"])(S.Boolean),
+      secretCode: Model.Sensitive(S.String),
+    }) {}
     const V = VS.make({ variants: ["a", "b", "c"], defaultVariant: "a" })
     const Generic = V.Struct({
       x: S.String,
@@ -44,6 +58,7 @@ export const suite = {
     for (const v of ["select", "insert", "update", "json", "jsonCreate", "jsonUpdate"]) {
       schemas["User." + v] = User[v]
       schemas["Admin." + v] = Admin[v]
+      schemas["Order." + v] = Order[v]
     }
     for (const v of ["a", "b", "c"]) schemas["Generic." + v] = V.extract(Generic, v)
     const out = []
@@ -52,7 +67,7 @@ export const suite = {
     }
     const full = {
       id: 1, externalId: "e-1", name: "ann", passwordHash: "h", bio: "hi", nickname: "an", active: 1,
-      settings: "{\"theme\":\"dark\"}", birthday: "2024-02-03", createdAt: "2024-01-01T00:00:00.000Z",
+      settings: '{"theme":"dark"}', birthday: "2024-02-03", createdAt: "2024-01-01T00:00:00.000Z",
       updatedAt: "2024-01-02T03:04:05.006Z", seenAt: 1700000000000, note: "n", tag: "t"
     }
     const json = {
@@ -67,10 +82,48 @@ export const suite = {
       missingOptional: (({ bio, nickname, ...rest }) => rest)(json),
       badBit: { ...full, active: 2 },
       badJsonText: { ...full, settings: "{" },
+      badNestedJson: { ...full, settings: '{"theme":123}' },
       badDate: { ...full, createdAt: "nope" },
+      badBirthday: { ...full, birthday: "not-a-date" },
+      badSeenAt: { ...full, seenAt: "nope" },
       longTag: { ...json, tag: "abcd" },
       empty: {},
       notObject: "x"
+    }
+    const adminInputs = {
+      ...inputs,
+      validAdmin: { ...full, level: 5, secret: "s3cr3t" },
+      validAdminJson: { ...json, level: 5 },
+      badAdminLevel: { ...full, level: 1.5, secret: "s" },
+    }
+    const orderFull = {
+      id: 10, code: "ORD-1", isPaid: 1, discount: 5,
+      meta: '{"tags":["vip","rush"],"priority":1}',
+      shipDate: "2024-02-29",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-02T00:00:00.000Z",
+      updatedNum: 1700000000000,
+      auditTag: "v1",
+      internalFlag: true,
+      secretCode: "xyz",
+    }
+    const orderJson = {
+      id: 10, code: "ORD-1", isPaid: true, discount: 5,
+      meta: { tags: ["vip", "rush"], priority: 1 },
+      shipDate: "2024-02-29",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-02T00:00:00.000Z",
+      updatedNum: 1700000000000,
+    }
+    const orderInputs = {
+      full: orderFull,
+      json: orderJson,
+      nullDiscount: { ...orderFull, discount: null, isPaid: 0 },
+      badCodeShort: { ...orderFull, code: "ab" },
+      badDiscountType: { ...orderFull, discount: "five" },
+      badMetaTag: { ...orderFull, meta: '{"tags":["ok",42],"priority":1}' },
+      badMetaPriority: { ...orderJson, meta: { tags: ["ok"], priority: 1.5 } },
+      badShipDate: { ...orderFull, shipDate: "2024-13-40" },
     }
     const genericInputs = {
       a: { x: "s", y: 1, w: "w" },
@@ -81,7 +134,10 @@ export const suite = {
       wrong: { x: 1, y: true, z: "no" }
     }
     for (const [name, schema] of Object.entries(schemas)) {
-      const ins = name.startsWith("Generic.") ? genericInputs : inputs
+      const ins = name.startsWith("Generic.") ? genericInputs
+        : name.startsWith("Order.") ? orderInputs
+        : name.startsWith("Admin.") ? adminInputs
+        : inputs
       for (const errors of ["first", "all"]) {
         for (const [inName, input] of Object.entries(ins)) {
           const exit = S.decodeUnknownExit(schema)(input, { errors, reportInput: true })
@@ -95,7 +151,12 @@ export const suite = {
         }
       }
     }
-    for (const name of ["User.insert", "User.jsonCreate", "Generic.b"]) {
+    for (const name of [
+      "User.select", "User.insert", "User.update", "User.json", "User.jsonCreate", "User.jsonUpdate",
+      "Admin.select", "Admin.json",
+      "Order.select", "Order.insert", "Order.json",
+      "Generic.a", "Generic.b", "Generic.c",
+    ]) {
       out.push({ id: "jsonSchema/" + name, op: "jsonSchema", in: name, out: S.toJsonSchemaDocument(schemas[name]) })
     }
     return out

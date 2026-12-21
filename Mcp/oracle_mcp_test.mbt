@@ -51,8 +51,8 @@ fn omcp_make_server() -> @Mcp.McpServer raise {
       "add",
       description="Add two numbers",
       parameters=add_params,
-      success=@Schema.Schema::int(),
-      handler=(pair, _) => (pair.0 + pair.1).to_int(),
+      success=@Schema.Schema::number(),
+      handler=(pair, _) => pair.0 + pair.1,
     ),
   )
   let echo_params = @Schema.Schema::struct1(
@@ -94,6 +94,7 @@ fn omcp_make_server() -> @Mcp.McpServer raise {
       "greeting",
       description="A greeting memo",
       mime_type="text/plain",
+      annotations=@Mcp.Annotations::make(),
     ),
     content=_ => ResourceText("hello from resource"),
   )
@@ -103,6 +104,7 @@ fn omcp_make_server() -> @Mcp.McpServer raise {
       "blob",
       description="A binary memo",
       mime_type="application/octet-stream",
+      annotations=@Mcp.Annotations::make(),
     ),
     content=_ => ResourceBytes(b"\x01\x02\x03\x04"),
   )
@@ -1379,6 +1381,17 @@ fn omcp_sse_mode_body(mode : String, id : Json, result : Json) -> String raise {
         "result": Json::object({ "tools": Json::array([]) }),
       }).stringify() +
       "\n\n"
+    "multiple_leading_spaces" => "data:  " + r + "\n\n"
+    "colon_in_comment" => ":comment:with:colons\n\n" + resp
+    "multiple_blank_lines" => "\n\n\n" + resp + "\n"
+    "field_without_colon" => "event\n" + resp
+    "utf8_comment_and_data" => ": 你好 🚀\n\n" + resp
+    "two_notifications_before" =>
+      "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n" +
+      "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/resources/list_changed\"}\n\n" +
+      resp
+    "retry_non_numeric" => "retry: abc\n" + resp
+    "event_message_explicit" => "event: message\n" + resp
     _ => fail("mcp oracle: unknown client_sse mode \{mode}")
   }
 }

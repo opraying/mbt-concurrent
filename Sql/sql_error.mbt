@@ -118,11 +118,11 @@ pub fn SqlErrorReason::is_retryable(self : SqlErrorReason) -> Bool {
 }
 
 ///|
-/// The reason's message, or its tag when it has none.
+/// The reason's message, or `""` when none was set (Effect `SqlErrorReason.message`).
 pub fn SqlErrorReason::message(self : SqlErrorReason) -> String {
   match self.info().message {
-    Some(m) if m != "" => m
-    _ => self.tag()
+    Some(m) => m
+    None => ""
   }
 }
 
@@ -152,9 +152,14 @@ pub fn SqlError::reason(self : SqlError) -> SqlErrorReason {
 }
 
 ///|
-/// The reason's message, or its tag (Effect `SqlError.message`).
+/// The reason's message, or its tag when empty (Effect `SqlError.message`).
 pub fn SqlError::message(self : SqlError) -> String {
-  self.reason().message()
+  let m = self.reason().message()
+  if m != "" {
+    m
+  } else {
+    self.reason().tag()
+  }
 }
 
 ///|
@@ -229,14 +234,31 @@ pub fn classify_sqlite_error(
 ) -> SqlErrorReason {
   let info = SqlErrorInfo::make(message?, operation?, cause?, code?)
   if code == Some("SQLITE_CONSTRAINT_UNIQUE") || numeric_code == Some(2067) {
-    let named = match (constraint, cause) {
-      (Some(_), _) => constraint
-      (None, Some(text)) =>
-        match text.find("UNIQUE constraint failed:") {
-          Some(i) => Some(text.clamped_view(start=i + 25).to_owned())
-          None => None
+    let extract = (text : String) => {
+      match text.find("UNIQUE constraint failed:") {
+        Some(i) => Some(text.clamped_view(start=i + 25).to_owned())
+        None => None
+      }
+    }
+    let named = match constraint {
+      Some(_) => constraint
+      None =>
+        match cause {
+          Some(text) =>
+            match extract(text) {
+              Some(c) => Some(c)
+              None =>
+                match message {
+                  Some(m) => extract(m)
+                  None => None
+                }
+            }
+          None =>
+            match message {
+              Some(m) => extract(m)
+              None => None
+            }
         }
-      (None, None) => None
     }
     return UniqueViolation(info, constraint=normalize_constraint(named))
   }
