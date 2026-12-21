@@ -114,6 +114,8 @@
    "@Schema.Schema::decode_result",
    "@Schema.Schema::decode_to",
    "@Schema.Schema::decode_to_with",
+   "@Schema.Schema::decode_type",
+   "@Schema.Schema::decode_type_result",
    "@Schema.Schema::decode_unknown",
    "@Schema.Schema::decode_unknown_exit",
    "@Schema.Schema::decode_unknown_option",
@@ -8234,6 +8236,8 @@
    "@Schema.Schema::decode_result",
    "@Schema.Schema::decode_to",
    "@Schema.Schema::decode_to_with",
+   "@Schema.Schema::decode_type",
+   "@Schema.Schema::decode_type_result",
    "@Schema.Schema::decode_unknown",
    "@Schema.Schema::decode_unknown_exit",
    "@Schema.Schema::decode_unknown_option",
@@ -13292,7 +13296,7 @@
     "effect": "toFormatter",
     "status": "alias",
     "ours": "@Schema.Issue::format",
-    "sig": "fn Issue::format(Self) -> String"
+    "sig": "fn Issue::format(Self, report_input? : Bool) -> String"
    },
    {
     "effect": "overrideToEquivalence",
@@ -13426,6 +13430,8 @@
    "@Schema.Schema::decode_json_string",
    "@Schema.Schema::decode_json_string_result",
    "@Schema.Schema::decode_to_with",
+   "@Schema.Schema::decode_type",
+   "@Schema.Schema::decode_type_result",
    "@Schema.Schema::double",
    "@Schema.Schema::duration",
    "@Schema.Schema::duration_from_millis",
@@ -13856,6 +13862,8 @@
    "@Schema.Schema::decode_result",
    "@Schema.Schema::decode_to",
    "@Schema.Schema::decode_to_with",
+   "@Schema.Schema::decode_type",
+   "@Schema.Schema::decode_type_result",
    "@Schema.Schema::decode_unknown",
    "@Schema.Schema::decode_unknown_exit",
    "@Schema.Schema::decode_unknown_option",
@@ -14293,6 +14301,8 @@
    "@Schema.Schema::decode_json_string_result",
    "@Schema.Schema::decode_to",
    "@Schema.Schema::decode_to_with",
+   "@Schema.Schema::decode_type",
+   "@Schema.Schema::decode_type_result",
    "@Schema.Schema::double",
    "@Schema.Schema::duration",
    "@Schema.Schema::duration_from_millis",
@@ -14753,6 +14763,8 @@
    "@Schema.Schema::decode_result",
    "@Schema.Schema::decode_to",
    "@Schema.Schema::decode_to_with",
+   "@Schema.Schema::decode_type",
+   "@Schema.Schema::decode_type_result",
    "@Schema.Schema::decode_unknown",
    "@Schema.Schema::decode_unknown_exit",
    "@Schema.Schema::decode_unknown_option",
@@ -28834,7 +28846,7 @@
     "effect": "fromRpcGroup",
     "status": "same",
     "ours": "@Rpc.OpenRpc::from_group",
-    "sig": "fn OpenRpc::from_group(RpcGroup, info~ : OpenRpcInfo, servers? : ArrayView[OpenRpcServer]) -> OpenRpcSpec"
+    "sig": "fn OpenRpc::from_group(RpcGroup, info~ : OpenRpcInfo, servers? : ArrayView[OpenRpcServer]) -> OpenRpcSpec raise"
    }
   ],
   "oursOnly": [
