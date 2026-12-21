@@ -596,6 +596,7 @@ fn build_openai_chat_body(
       let fn_obj : Map[String, Json] = {
         "name": Json::string(tool.name),
         "parameters": tool.json_schema,
+        "strict": Json::boolean(true),
       }
       if tool.description is Some(d) {
         fn_obj["description"] = Json::string(d)
@@ -664,9 +665,33 @@ fn openai_usage_from_json(u : Map[String, Json]) -> Usage {
     Some(d) => json_int32(d, "reasoning_tokens")
     None => None
   }
+  let uncached = match prompt_total {
+    Some(t) => Some(t - cached.unwrap_or(0))
+    None => None
+  }
+  let text = match completion_total {
+    Some(t) => Some(t - reasoning.unwrap_or(0))
+    None => None
+  }
+  let cache_read = match prompt_total {
+    Some(_) => Some(cached.unwrap_or(0))
+    None => cached
+  }
+  let out_reasoning = match completion_total {
+    Some(_) => Some(reasoning.unwrap_or(0))
+    None => reasoning
+  }
   Usage::make(
-    input_tokens=InputTokenUsage::make(total?=prompt_total, cache_read?=cached),
-    output_tokens=OutputTokenUsage::make(total?=completion_total, reasoning?),
+    input_tokens=InputTokenUsage::make(
+      uncached?,
+      total?=prompt_total,
+      cache_read?,
+    ),
+    output_tokens=OutputTokenUsage::make(
+      total?=completion_total,
+      text?,
+      reasoning?=out_reasoning,
+    ),
   )
 }
 
@@ -682,12 +707,10 @@ fn parse_openai_chat_response(
       raise AiError::make(
         source~,
         operation~,
-        reason=InvalidResponseError(
+        reason=InvalidOutputError(
           description="Failed to parse OpenAI response JSON: \{@debug.to_string(err)}",
           metadata=Map([]),
-          http=Some(
-            HttpContext::make(response=response_details, body=body_text),
-          ),
+          usage=None,
         ),
       )
   }
@@ -695,10 +718,10 @@ fn parse_openai_chat_response(
     raise AiError::make(
       source~,
       operation~,
-      reason=InvalidResponseError(
+      reason=InvalidOutputError(
         description="OpenAI response is not a JSON object",
         metadata=Map([]),
-        http=Some(HttpContext::make(response=response_details, body=body_text)),
+        usage=None,
       ),
     )
   }
@@ -780,16 +803,31 @@ fn build_openai_responses_body(
 ) -> Json {
   let body : Map[String, Json] = { "model": Json::string(model) }
   let active_prompt = request.incremental_prompt.unwrap_or(request.prompt)
-  let instructions : Array[String] = []
   let input_items : Array[Json] = []
   for msg in active_prompt.content {
     match msg {
-      System(content~, ..) => instructions.push(content)
+      System(content~, ..) =>
+        input_items.push(
+          Json::object({
+            "role": Json::string("system"),
+            "content": Json::array([
+              Json::object({
+                "type": Json::string("input_text"),
+                "text": Json::string(content),
+              }),
+            ]),
+          }),
+        )
       User(content~, ..) =>
         input_items.push(
           Json::object({
             "role": Json::string("user"),
-            "content": Json::string(prompt_part_text_content(content)),
+            "content": Json::array([
+              Json::object({
+                "type": Json::string("input_text"),
+                "text": Json::string(prompt_part_text_content(content)),
+              }),
+            ]),
           }),
         )
       Assistant(content~, ..) => {
@@ -838,9 +876,6 @@ fn build_openai_responses_body(
         }
     }
   }
-  if !instructions.is_empty() {
-    body["instructions"] = Json::string(instructions.join("\n"))
-  }
   body["input"] = Json::array(input_items)
   if request.previous_response_id is Some(prev) {
     body["previous_response_id"] = Json::string(prev)
@@ -858,6 +893,7 @@ fn build_openai_responses_body(
         "type": Json::string("function"),
         "name": Json::string(tool.name),
         "parameters": tool.json_schema,
+        "strict": Json::boolean(true),
       }
       if tool.description is Some(d) {
         t["description"] = Json::string(d)
@@ -906,9 +942,33 @@ fn openai_responses_usage(u : Map[String, Json]) -> Usage {
     Some(d) => json_int32(d, "reasoning_tokens")
     None => None
   }
+  let uncached = match input_total {
+    Some(t) => Some(t - cached.unwrap_or(0))
+    None => None
+  }
+  let text = match output_total {
+    Some(t) => Some(t - reasoning.unwrap_or(0))
+    None => None
+  }
+  let cache_read = match input_total {
+    Some(_) => Some(cached.unwrap_or(0))
+    None => cached
+  }
+  let out_reasoning = match output_total {
+    Some(_) => Some(reasoning.unwrap_or(0))
+    None => reasoning
+  }
   Usage::make(
-    input_tokens=InputTokenUsage::make(total?=input_total, cache_read?=cached),
-    output_tokens=OutputTokenUsage::make(total?=output_total, reasoning?),
+    input_tokens=InputTokenUsage::make(
+      uncached?,
+      total?=input_total,
+      cache_read?,
+    ),
+    output_tokens=OutputTokenUsage::make(
+      total?=output_total,
+      text?,
+      reasoning?=out_reasoning,
+    ),
   )
 }
 
@@ -924,12 +984,10 @@ fn parse_openai_responses_body(
       raise AiError::make(
         source~,
         operation~,
-        reason=InvalidResponseError(
+        reason=InvalidOutputError(
           description="Failed to parse OpenAI Responses JSON: \{@debug.to_string(err)}",
           metadata=Map([]),
-          http=Some(
-            HttpContext::make(response=response_details, body=body_text),
-          ),
+          usage=None,
         ),
       )
   }
@@ -937,10 +995,10 @@ fn parse_openai_responses_body(
     raise AiError::make(
       source~,
       operation~,
-      reason=InvalidResponseError(
+      reason=InvalidOutputError(
         description="OpenAI Responses payload is not a JSON object",
         metadata=Map([]),
-        http=Some(HttpContext::make(response=response_details, body=body_text)),
+        usage=None,
       ),
     )
   }
@@ -1115,15 +1173,23 @@ fn build_anthropic_body(
     }
   }
   if !system_parts.is_empty() {
-    body["system"] = Json::string(system_parts.join("\n"))
+    body["system"] = Json::array(
+      system_parts.map(text => {
+        Json::object({
+          "type": Json::string("text"),
+          "text": Json::string(text),
+        })
+      }),
+    )
   }
   body["messages"] = Json::array(messages)
-  if !request.tools.is_empty() {
+  if !request.tools.is_empty() && !(request.tool_choice is None_) {
     let tools_json : Array[Json] = []
     for tool in request.tools {
       let t : Map[String, Json] = {
         "name": Json::string(tool.name),
         "input_schema": tool.json_schema,
+        "strict": Json::boolean(true),
       }
       if tool.description is Some(d) {
         t["description"] = Json::string(d)
@@ -1173,11 +1239,27 @@ fn anthropic_finish_reason(raw : String?) -> FinishReason {
 
 ///|
 fn anthropic_usage_from_json(u : Map[String, Json]) -> Usage {
+  let uncached = json_int32(u, "input_tokens")
+  let cache_read = json_int32(u, "cache_read_input_tokens")
+  let cache_write = json_int32(u, "cache_creation_input_tokens")
+  let total = match uncached {
+    Some(v) => Some(v + cache_read.unwrap_or(0) + cache_write.unwrap_or(0))
+    None => None
+  }
+  let eff_cache_read = match uncached {
+    Some(_) => Some(cache_read.unwrap_or(0))
+    None => cache_read
+  }
+  let eff_cache_write = match uncached {
+    Some(_) => Some(cache_write.unwrap_or(0))
+    None => cache_write
+  }
   Usage::make(
     input_tokens=InputTokenUsage::make(
-      total?=json_int32(u, "input_tokens"),
-      cache_read?=json_int32(u, "cache_read_input_tokens"),
-      cache_write?=json_int32(u, "cache_creation_input_tokens"),
+      uncached?,
+      total?,
+      cache_read?=eff_cache_read,
+      cache_write?=eff_cache_write,
     ),
     output_tokens=OutputTokenUsage::make(total?=json_int32(u, "output_tokens")),
   )
@@ -1195,12 +1277,10 @@ fn parse_anthropic_response(
       raise AiError::make(
         source~,
         operation~,
-        reason=InvalidResponseError(
+        reason=InvalidOutputError(
           description="Failed to parse Anthropic response JSON: \{@debug.to_string(err)}",
           metadata=Map([]),
-          http=Some(
-            HttpContext::make(response=response_details, body=body_text),
-          ),
+          usage=None,
         ),
       )
   }
@@ -1208,10 +1288,10 @@ fn parse_anthropic_response(
     raise AiError::make(
       source~,
       operation~,
-      reason=InvalidResponseError(
+      reason=InvalidOutputError(
         description="Anthropic response is not a JSON object",
         metadata=Map([]),
-        http=Some(HttpContext::make(response=response_details, body=body_text)),
+        usage=None,
       ),
     )
   }
