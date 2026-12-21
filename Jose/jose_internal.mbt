@@ -222,6 +222,7 @@ fn utf8_text(bytes : BytesView) -> String? {
 }
 
 ///|
+
 ///|
 /// Nesting bound for JOSE headers/claims/key documents.
 let max_json_depth : Int32 = 32
@@ -257,6 +258,7 @@ fn json_nesting_exceeds(text : String, max_depth : Int32) -> Bool {
   false
 }
 
+///|
 /// Parses a JSON object, rejecting duplicate member names (RFC 7515 section 4,
 /// RFC 7519 section 4) and nesting deeper than `max_json_depth`.
 fn parse_json_object_text(text : StringView) -> Map[String, Json]? {
