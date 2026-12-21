@@ -57,7 +57,7 @@ fn ai_error_from_persist(
 }
 
 ///|
-fn[A] persist_error_from_outcome(
+async fn[A] persist_error_from_outcome(
   outcome : @Concurrent.Outcome[A, @Persistence.StoreError],
   context~ : String,
 ) -> A raise ChatPersistenceError {
@@ -65,8 +65,10 @@ fn[A] persist_error_from_outcome(
     Success(value) => value
     Failure(err) | FailureWithCleanup(err, _) =>
       raise persist_error_from_store(err)
-    Interrupted(_) | InterruptedWithCleanup(_, _) =>
+    Interrupted(_) | InterruptedWithCleanup(_, _) => {
+      @async.pause()
       raise ChatPersistenceError::make("\{context} was interrupted")
+    }
     Defect(d) => raise ChatPersistenceError::make("\{context} failed: \{d}")
   }
 }
@@ -338,7 +340,17 @@ pub fn PersistedChat::stream_text(
   let prev = self.chat.history()
   self.chat
   .stream_text(model, options)
-  .ensuring(async fn() { self.save_from(prev) catch { _ => () } })
+  .on_exit(
+    async fn(_) {
+      try {
+        self.save_from(prev)
+        Ok(())
+      } catch {
+        e => Err(e.message())
+      }
+    },
+    resource="PersistedChat.save",
+  )
 }
 
 ///|

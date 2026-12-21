@@ -123,6 +123,9 @@ extern "js" fn ffi_d1_execute_promise(
   #|       stmt = stmt.bind(...params);
   #|     }
   #|     const res = await stmt.all();
+  #|     if (res && (res.success === false || res.error)) {
+  #|       throw new Error(String(res.error || "D1 query failed"));
+  #|     }
   #|     return {
   #|       ok: true,
   #|       results: Array.isArray(res && res.results) ? res.results : [],
@@ -158,7 +161,14 @@ extern "js" fn ffi_d1_batch_promise(
   #|       return stmt;
   #|     });
   #|     const out = await db.batch(stmts);
-  #|     return { ok: true, items: Array.isArray(out) ? out : [] };
+  #|     const items = Array.isArray(out) ? out : [];
+  #|     for (let i = 0; i < items.length; i++) {
+  #|       const item = items[i];
+  #|       if (item && (item.success === false || item.error)) {
+  #|         throw new Error(String(item.error || "D1 batch query failed"));
+  #|       }
+  #|     }
+  #|     return { ok: true, items };
   #|   } catch (err) {
   #|     const cause = err && err.cause ? err.cause : err;
   #|     return {
@@ -319,7 +329,15 @@ async fn raw_d1_execute(
 ) -> @Concurrent.Outcome[@Sql.SqlResult, @Sql.SqlError] noraise {
   let js_params = FixedArray::from_array(params.map(js_sql_value_to_js))
   let raw_res = ffi_d1_execute_promise(db, sql, js_params).wait() catch {
-    err => return Failure(classify_sql_error(err.to_string(), None, "execute"))
+    err => {
+      if @async.is_being_cancelled() {
+        return Interrupted(UserRequested("D1 execute cancelled"))
+      }
+      return Failure(classify_sql_error(err.to_string(), None, "execute"))
+    }
+  }
+  if @async.is_being_cancelled() {
+    return Interrupted(UserRequested("D1 execute cancelled"))
   }
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
     let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "D1 execute failed")
@@ -351,8 +369,15 @@ async fn raw_d1_execute_batch(
     FixedArray::from_array(sqls_arr),
     FixedArray::from_array(param_lists),
   ).wait() catch {
-    err =>
+    err => {
+      if @async.is_being_cancelled() {
+        return Interrupted(UserRequested("D1 execute_batch cancelled"))
+      }
       return Failure(classify_sql_error(err.to_string(), None, "execute_batch"))
+    }
+  }
+  if @async.is_being_cancelled() {
+    return Interrupted(UserRequested("D1 execute_batch cancelled"))
   }
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
     let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "D1 batch failed")

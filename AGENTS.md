@@ -1,6 +1,6 @@
 # concurrent (`mbt-concurrent`)
 
-Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): zero-FFI pure-sync foundation (`Concurrent`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`) plus 28 isolated `moonbitlang/core/async` and host-platform packages.
+Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): 36 packages total — 8 pure-sync zero-FFI packages (`Concurrent`, `ConcurrentKernel`, `Config`, `Crypto`, `Data`, `Protobuf`, `Schema`, `Stm`) plus 28 `moonbitlang/core/async` and host-platform packages (FFI isolated in `SqlSqlite`, `SqlD1`, and `PlatformCloudflare` only).
 
 ## Layout
 

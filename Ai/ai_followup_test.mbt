@@ -368,3 +368,72 @@ async test "AgUiServer agent_stream reports pending client tool calls on RUN_FIN
     _ => fail("expected RUN_FINISHED, got \{last.event_type()}")
   }
 }
+
+///|
+async test "PersistedChat stream_text surfaces save failure as Defect" {
+  let set_calls : Ref[Int32] = { val: 0, }
+  let failing_store = @Persistence.KeyValueStore::make_string_only(
+    get=_ => Success(None),
+    set=(_, _) => {
+      set_calls.val = set_calls.val + 1
+      if set_calls.val == 1 {
+        Success(())
+      } else {
+        Failure(@Persistence.StoreError::BackendError("kv write boom"))
+      }
+    },
+    remove=_ => Success(false),
+    keys=() => Success([]),
+    clear=() => Success(()),
+  )
+  let persistence = @Ai.Chat::make_persisted("fail-store", store=failing_store)
+  let persisted = persistence.get_or_create("chat-fail-save")
+  let model = scripted_echo("hello")
+  let outcome = persisted
+    .stream_text(
+      model,
+      @Ai.GenerateOptions::make(prompt=@Ai.Prompt::make("hi")),
+    )
+    .run_collect()
+  match outcome {
+    Defect(d) => assert_true(d.to_string().contains("kv write boom"))
+    Success(_) => fail("expected Defect when save fails, got Success")
+    Failure(e) | FailureWithCleanup(e, _) =>
+      fail("expected Defect when save fails, got Failure: \{e}")
+    Interrupted(_) | InterruptedWithCleanup(_, _) =>
+      fail("expected Defect when save fails, got Interrupted")
+  }
+}
+
+///|
+async test "ChatPersistence propagates cancellation instead of ChatPersistenceError on Interrupted" {
+  let started : @async.Queue[Unit] = @async.Queue(kind=Unbounded)
+  let blocking_store = @Persistence.KeyValueStore::make_string_only(
+    get=async fn(_) {
+      started.put(())
+      @async.protect_from_cancel(() => @async.sleep(30))
+      Interrupted(UserRequested("kv get cancelled"))
+    },
+    set=(_, _) => Success(()),
+    remove=_ => Success(false),
+    keys=() => Success([]),
+    clear=() => Success(()),
+  )
+  let persistence = @Ai.Chat::make_persisted("test-store", store=blocking_store)
+  let caught_persist_err : Ref[Bool] = { val: false, }
+  let completed : Ref[Bool] = { val: false, }
+  @async.with_task_group(group => {
+    let task = group.spawn(() => {
+      try {
+        ignore(persistence.get("c1"))
+        completed.val = true
+      } catch {
+        _ => caught_persist_err.val = true
+      }
+    })
+    started.get()
+    task.cancel()
+  })
+  assert_false(caught_persist_err.val)
+  assert_false(completed.val)
+}

@@ -70,7 +70,6 @@ fn build_sqlite_client(
   let acq = @Sql.SqlClient::make_sqlite_acquirers(connection=conn, is_transaction=_ => {
     false
   })
-  let _ = tx_disabled_msg
   let attrs : Array[(String, String)] = [
     ("db.system.name", "sqlite"),
     ("db.namespace", database_name),
@@ -100,5 +99,6 @@ fn build_sqlite_client(
     begin="",
     on_commit_failure=acq.on_commit_failure,
     is_transaction=_ => false,
+    tx_disabled_msg~,
   )
 }

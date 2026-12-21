@@ -4,7 +4,7 @@ test "Wave4 Version: get_current_version, set_current_version, and version" {
   assert_eq(initial, @Concurrent.version())
   @Concurrent.set_current_version("0.6.0-wave4")
   assert_eq(@Concurrent.get_current_version(), "0.6.0-wave4")
-  assert_eq(@Concurrent.version(), "0.7.0")
+  assert_eq(@Concurrent.version(), "0.7.1")
   @Concurrent.set_current_version(initial)
   assert_eq(@Concurrent.get_current_version(), initial)
 }

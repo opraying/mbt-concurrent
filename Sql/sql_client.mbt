@@ -16,6 +16,7 @@ priv struct TxControls {
   rollback_savepoint : (String) -> String
   is_transaction : ((SqlConnection) -> Bool)?
   prepare_controls : Bool
+  tx_disabled_msg : String?
 }
 
 ///|
@@ -100,6 +101,7 @@ pub fn SqlClient::make(
   },
   is_transaction? : (SqlConnection) -> Bool,
   prepare_transaction_controls~ : Bool = false,
+  tx_disabled_msg? : String,
 ) -> SqlClient {
   {
     compiler,
@@ -119,6 +121,7 @@ pub fn SqlClient::make(
       rollback_savepoint,
       is_transaction,
       prepare_controls: prepare_transaction_controls,
+      tx_disabled_msg,
     },
     tx: None,
   }
@@ -423,15 +426,11 @@ async fn[A, E] SqlClient::top_level_transaction(
 ) -> @Concurrent.Outcome[A, E] noraise {
   let controls = self.controls
   if controls.begin.is_empty() {
-    return Failure(
-      lift(
-        SqlError::unknown(
-          self.driver +
-          " does not support SQL BEGIN/COMMIT transactions; use batch() or transaction_sync()",
-          operation="begin",
-        ),
-      ),
+    let msg = controls.tx_disabled_msg.unwrap_or(
+      self.driver +
+      " does not support SQL BEGIN/COMMIT transactions; use batch() or transaction_sync()",
     )
+    return Failure(lift(SqlError::unknown(msg, operation="begin")))
   }
   let committed : Ref[Bool] = { val: false, }
   let callbacks : Ref[Array[async () -> Unit]] = { val: [], }

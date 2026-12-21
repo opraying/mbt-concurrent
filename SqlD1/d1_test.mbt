@@ -31,3 +31,33 @@ async test "SqlD1 invalid handle returns explicit SqlError" {
       assert_true(false)
   }
 }
+
+///|
+async test "SqlD1 with_transaction surfaces custom tx_disabled_msg" {
+  let d1_client = @SqlD1.D1Client::make(@SqlD1.D1Handle::from_handle_id(999996))
+  let d1_out : @Concurrent.Outcome[Int32, @Sql.SqlError] = d1_client
+    .sql()
+    .with_transaction(_ => Success(1))
+  match d1_out {
+    Failure(e) | FailureWithCleanup(e, _) =>
+      assert_true(
+        e.message().contains("Cloudflare D1 forbids SQL BEGIN/COMMIT"),
+      )
+    _ => fail("expected Failure with D1 tx_disabled_msg")
+  }
+  let do_client = @SqlD1.DoSqliteClient::make(
+    @SqlD1.DoSqliteHandle::from_handle_id(999995),
+  )
+  let do_out : @Concurrent.Outcome[Int32, @Sql.SqlError] = do_client
+    .sql()
+    .with_transaction(_ => Success(1))
+  match do_out {
+    Failure(e) | FailureWithCleanup(e, _) =>
+      assert_true(
+        e
+        .message()
+        .contains("Cloudflare Durable Object SQLite forbids SQL BEGIN/COMMIT"),
+      )
+    _ => fail("expected Failure with DO SQLite tx_disabled_msg")
+  }
+}

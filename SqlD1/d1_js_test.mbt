@@ -218,3 +218,78 @@ async test "SqlD1 executes queries, real Array<number> BLOB, lossless BigInt, em
   }
   assert_true(test_d1_flags_ok())
 }
+
+///|
+extern "js" fn test_install_d1_error_and_slow_mock(id : Int32) -> Unit =
+  #| (id) => {
+  #|   const mockD1 = {
+  #|     prepare(sql) {
+  #|       const stmt = {
+  #|         bind() { return stmt; },
+  #|         async all() {
+  #|           if (sql.includes("SOFT_ERR")) {
+  #|             return { success: false, error: "D1 soft error from response", results: [] };
+  #|           }
+  #|           if (sql.includes("SLOW_QUERY")) {
+  #|             return await new Promise((resolve) => setTimeout(() => resolve({ success: true, results: [], meta: {} }), 500));
+  #|           }
+  #|           return { success: true, results: [], meta: { changes: 0 } };
+  #|         },
+  #|       };
+  #|       return stmt;
+  #|     },
+  #|     async batch(stmts) {
+  #|       const out = [];
+  #|       for (const s of stmts) out.push(await s.all());
+  #|       return out;
+  #|     },
+  #|   };
+  #|   if (!(globalThis.__mbtCfBridge instanceof Map)) {
+  #|     globalThis.__mbtCfBridge = new Map();
+  #|   }
+  #|   globalThis.__mbtCfBridge.set(id, mockD1);
+  #| }
+
+///|
+async test "SqlD1 surfaces response.error / success=false in execute and batch and propagates cancellation" {
+  test_install_d1_error_and_slow_mock(503)
+  let client = @SqlD1.D1Client::make(@SqlD1.D1Handle::from_handle_id(503))
+
+  // Single query returning { success: false, error: ... } must surface Failure
+  match client.sql().unsafe_("SELECT SOFT_ERR").raw() {
+    Failure(e) | FailureWithCleanup(e, _) =>
+      assert_true(e.message().contains("D1 soft error from response"))
+    _ => fail("expected Failure on D1 success=false response")
+  }
+
+  // Batch containing a { success: false, error: ... } element must surface Failure
+  match
+    client
+    .sql()
+    .batch([
+      client.sql().unsafe_("SELECT 1"),
+      client.sql().unsafe_("SELECT SOFT_ERR"),
+    ]) {
+    Failure(e) | FailureWithCleanup(e, _) =>
+      assert_true(e.message().contains("D1 soft error from response"))
+    _ => fail("expected Failure on D1 batch item success=false")
+  }
+
+  // Cancelling a pending D1 query must yield Interrupted, not Failure(SqlError)
+  let observed : Ref[String] = { val: "", }
+  @async.with_task_group(group => {
+    let task = group.spawn(() => {
+      match client.sql().unsafe_("SELECT SLOW_QUERY").raw() {
+        Interrupted(_) | InterruptedWithCleanup(_, _) =>
+          observed.val = "interrupted"
+        Failure(e) | FailureWithCleanup(e, _) =>
+          observed.val = "failure:" + e.message()
+        Success(_) => observed.val = "success"
+        Defect(d) => observed.val = "defect:" + d.to_string()
+      }
+    })
+    @async.sleep(20)
+    task.cancel()
+  })
+  assert_eq(observed.val, "interrupted")
+}

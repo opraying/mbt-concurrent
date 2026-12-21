@@ -8,6 +8,7 @@ import {
 
 #cfg(target="js")
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/async/js_async",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
