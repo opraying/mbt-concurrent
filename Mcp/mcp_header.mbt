@@ -27,7 +27,9 @@ fn is_printable_ascii_header(value : String) -> Bool {
 /// `2026-07-28` request. Earlier protocols carry the name only in the JSON-RPC
 /// body.
 pub fn McpServer::decode_name_header(value : String) -> String? {
-  let wrapped = value.has_prefix(base64_sentinel_prefix) &&
+  let wrapped = value.length() >=
+    base64_sentinel_prefix.length() + base64_sentinel_suffix.length() &&
+    value.has_prefix(base64_sentinel_prefix) &&
     value.has_suffix(base64_sentinel_suffix)
   guard wrapped else {
     return if is_printable_ascii_header(value) { Some(value) } else { None }

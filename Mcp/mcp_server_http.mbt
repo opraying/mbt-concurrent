@@ -453,9 +453,48 @@ fn McpServer::http_router_checked(
         ),
       )
     }
-    let text = match req.text() {
-      Success(t) => t
-      _ => ""
+    let buf = Buffer()
+    let mut too_large = false
+    let read_res = req
+      .stream()
+      .run_for_each_while(fn(chunk) {
+        if buf.length() + chunk.length() > DEFAULT_MAX_MESSAGE_SIZE {
+          too_large = true
+          return Success(false)
+        }
+        buf.write_bytes(chunk)
+        Success(true)
+      })
+    match read_res {
+      Success(_) => ()
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
+      Defect(d) => return Defect(d)
+      Failure(_) | FailureWithCleanup(_, _) =>
+        return Success(
+          json_rpc_error_response(
+            400,
+            McpError::invalid_request("Failed to read request body"),
+            None,
+          ),
+        )
+    }
+    if too_large {
+      return Success(
+        json_rpc_error_response(
+          413,
+          McpError::invalid_request(
+            "Message exceeds the maximum size of \{DEFAULT_MAX_MESSAGE_SIZE} bytes",
+          ),
+          None,
+        ),
+      )
+    }
+    let text = @utf8.decode(buf.to_bytes()) catch {
+      _ =>
+        return Success(
+          json_rpc_error_response(400, McpError::parse_error(), None),
+        )
     }
     Success(
       self.http_post(

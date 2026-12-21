@@ -279,6 +279,33 @@ pub fn[A] Command::with_examples(
 }
 
 ///|
+/// Scopes opened by `Command::provide` layers, stored in the handler context
+/// until the leaf command finishes executing.
+let cli_provider_scopes_tag : @Layer.ServiceTag[Array[@Async.AsyncScope]] = @Layer.ServiceTag::new(
+  "Cli.Command.providerScopes",
+)
+
+///|
+/// Close every scope recorded by `Command::provide`, most recent first.
+async fn cli_close_provider_scopes(
+  ctx : @Layer.Context,
+  outcome : @Concurrent.Outcome[Unit, CliError],
+) -> Unit noraise {
+  guard ctx.get(cli_provider_scopes_tag) is Some(scopes) else { return }
+  let status : @Concurrent.ExitStatus = match outcome {
+    Success(_) => Succeeded
+    Failure(e) | FailureWithCleanup(e, _) => Failed(e.message())
+    Interrupted(r) | InterruptedWithCleanup(r, _) => Interrupted(r)
+    Defect(d) => Defected(d)
+  }
+  let mut i = scopes.length()
+  while i > 0 {
+    i = i - 1
+    ignore(scopes[i].close(status, 1000))
+  }
+}
+
+///|
 /// Build and merge a `@Layer.Layer[CliError]` into the handler context before execution (Effect `Command.provide`).
 pub fn[A] Command::provide(
   self : Command[A],
@@ -288,27 +315,67 @@ pub fn[A] Command::provide(
   next.push({
     apply: (_, ctx) => {
       let scope = @Async.AsyncScope::new()
-      match layer.build_scoped(scope, input=ctx) {
-        @Concurrent.Exit::ExitSuccess(built) => {
-          ignore(scope.close(@Concurrent.ExitStatus::Succeeded, 1000))
-          Success(ctx.merge(built))
-        }
-        @Concurrent.Exit::ExitFailure(cause) => {
+      let mut scope_handled = false
+      defer (if !scope_handled {
+        @async.protect_from_cancel(() => {
           ignore(
             scope.close(
-              @Concurrent.ExitStatus::Failed("layer build failed"),
+              @Concurrent.ExitStatus::Defected({
+                message: "Command.provide aborted",
+                location: "Command.provide",
+              }),
               1000,
             ),
           )
+        }) catch {
+          _ => ()
+        }
+      })
+      // Keep the layer's scoped resources alive until the leaf command
+      // finishes; `execute_fn` closes the recorded scopes afterwards.
+      let built = match
+        @async.handle_cancellation(() => layer.build_scoped(scope, input=ctx)) {
+        Some(exit) => exit
+        None => {
+          scope_handled = true
+          ignore(
+            scope.close(
+              @Concurrent.ExitStatus::Interrupted(
+                UserRequested("Command.provide cancelled"),
+              ),
+              1000,
+            ),
+          )
+          return Interrupted(UserRequested("Command.provide cancelled"))
+        }
+      }
+      match built {
+        @Concurrent.Exit::ExitSuccess(built_ctx) => {
+          scope_handled = true
+          let scopes = ctx.get(cli_provider_scopes_tag).unwrap_or([]).copy()
+          scopes.push(scope)
+          Success(ctx.merge(built_ctx).add(cli_provider_scopes_tag, scopes))
+        }
+        @Concurrent.Exit::ExitFailure(cause) => {
+          scope_handled = true
+          let status = match cause.find_interrupt() {
+            Some(reason) => @Concurrent.ExitStatus::Interrupted(reason)
+            None => @Concurrent.ExitStatus::Failed("layer build failed")
+          }
+          ignore(scope.close(status, 1000))
           match cause.find_fail() {
             Some(err) => Failure(err)
             None =>
-              Failure(
-                CliError::user_error(
-                  "Layer build failed",
-                  user_message=cause.pretty(),
-                ),
-              )
+              match cause.find_interrupt() {
+                Some(reason) => Interrupted(reason)
+                None =>
+                  Failure(
+                    CliError::user_error(
+                      "Layer build failed",
+                      user_message=cause.pretty(),
+                    ),
+                  )
+              }
           }
         }
       }
@@ -426,101 +493,122 @@ pub fn[A] Command::erase(self : Command[A]) -> AnyCommand {
       Success(acc)
     },
     execute_fn: (parsed, ctx, env) => {
-      let cursor = Ref(0)
-      let parsed_res : @Concurrent.Outcome[A, CliError] = match
-        (@async.handle_cancellation(() => (params.parse_fn)(parsed, cursor, env)) catch {
+      let outcome = cli_execute_body(
+        params, validators, providers, handler, parsed, ctx, env,
+      )
+      // Release resources acquired by `Command::provide` only after the
+      // handler (or a failing/cancelled provider) finished, LIFO.
+      cli_close_provider_scopes(outcome.1, outcome.0)
+      outcome.0
+    },
+  }
+}
+
+///|
+async fn[A] cli_execute_body(
+  params : Param[A],
+  validators : Array[
+    async (A, @Layer.Context) -> @Concurrent.Outcome[Unit, CliError],
+  ],
+  providers : Array[ContextProviderHook[A]],
+  handler : (async (A, @Layer.Context) -> @Concurrent.Outcome[Unit, CliError])?,
+  parsed : ParsedArgs,
+  ctx : @Layer.Context,
+  env : CliEnv,
+) -> (@Concurrent.Outcome[Unit, CliError], @Layer.Context) noraise {
+  let cursor = Ref(0)
+  let parsed_res : @Concurrent.Outcome[A, CliError] = match
+    (@async.handle_cancellation(() => (params.parse_fn)(parsed, cursor, env)) catch {
+      err =>
+        Some(
+          Defect({ message: @debug.to_string(err), location: "Command.parse", }),
+        )
+    }) {
+    Some(outcome) => outcome
+    None => Interrupted(UserRequested("Command.parse cancelled"))
+  }
+  let value = match parsed_res {
+    Success(v) => v
+    Failure(e) => return (Failure(e), ctx)
+    FailureWithCleanup(e, cs) => return (FailureWithCleanup(e, cs), ctx)
+    Interrupted(r) => return (Interrupted(r), ctx)
+    InterruptedWithCleanup(r, cs) => return (InterruptedWithCleanup(r, cs), ctx)
+    Defect(d) => return (Defect(d), ctx)
+  }
+  if cursor.val < parsed.arguments.length() {
+    let extra : Array[String] = []
+    for idx in cursor.val..<parsed.arguments.length() {
+      extra.push(parsed.arguments[idx])
+    }
+    return (Failure(CliError::unexpected_argument(extra[:])), ctx)
+  }
+  for v in validators {
+    let v_res : @Concurrent.Outcome[Unit, CliError] = match
+      (@async.handle_cancellation(() => v(value, ctx)) catch {
+        err =>
+          Some(
+            Defect({
+              message: @debug.to_string(err),
+              location: "Command.validate",
+            }),
+          )
+      }) {
+      Some(outcome) => outcome
+      None => Interrupted(UserRequested("Command.validate cancelled"))
+    }
+    match v_res {
+      Success(_) => ()
+      Failure(e) => return (Failure(e), ctx)
+      FailureWithCleanup(e, cs) => return (FailureWithCleanup(e, cs), ctx)
+      Interrupted(r) => return (Interrupted(r), ctx)
+      InterruptedWithCleanup(r, cs) =>
+        return (InterruptedWithCleanup(r, cs), ctx)
+      Defect(d) => return (Defect(d), ctx)
+    }
+  }
+  let mut run_ctx = ctx
+  for p in providers {
+    let p_res : @Concurrent.Outcome[@Layer.Context, CliError] = match
+      (@async.handle_cancellation(() => (p.apply)(value, run_ctx)) catch {
+        err =>
+          Some(
+            Defect({
+              message: @debug.to_string(err),
+              location: "Command.provide",
+            }),
+          )
+      }) {
+      Some(outcome) => outcome
+      None => Interrupted(UserRequested("Command.provide cancelled"))
+    }
+    match p_res {
+      Success(next_ctx) => run_ctx = next_ctx
+      Failure(e) => return (Failure(e), run_ctx)
+      FailureWithCleanup(e, cs) => return (FailureWithCleanup(e, cs), run_ctx)
+      Interrupted(r) => return (Interrupted(r), run_ctx)
+      InterruptedWithCleanup(r, cs) =>
+        return (InterruptedWithCleanup(r, cs), run_ctx)
+      Defect(d) => return (Defect(d), run_ctx)
+    }
+  }
+  let result = match handler {
+    Some(h) =>
+      match
+        (@async.handle_cancellation(() => h(value, run_ctx)) catch {
           err =>
             Some(
               Defect({
                 message: @debug.to_string(err),
-                location: "Command.parse",
+                location: "Command.handler",
               }),
             )
         }) {
         Some(outcome) => outcome
-        None => Interrupted(UserRequested("Command.parse cancelled"))
+        None => Interrupted(UserRequested("Command.handler cancelled"))
       }
-      let value = match parsed_res {
-        Success(v) => v
-        Failure(e) => return Failure(e)
-        FailureWithCleanup(e, cs) => return FailureWithCleanup(e, cs)
-        Interrupted(r) => return Interrupted(r)
-        InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
-        Defect(d) => return Defect(d)
-      }
-      if cursor.val < parsed.arguments.length() {
-        let extra : Array[String] = []
-        for idx in cursor.val..<parsed.arguments.length() {
-          extra.push(parsed.arguments[idx])
-        }
-        return Failure(CliError::unexpected_argument(extra[:]))
-      }
-      for v in validators {
-        let v_res : @Concurrent.Outcome[Unit, CliError] = match
-          (@async.handle_cancellation(() => v(value, ctx)) catch {
-            err =>
-              Some(
-                Defect({
-                  message: @debug.to_string(err),
-                  location: "Command.validate",
-                }),
-              )
-          }) {
-          Some(outcome) => outcome
-          None => Interrupted(UserRequested("Command.validate cancelled"))
-        }
-        match v_res {
-          Success(_) => ()
-          Failure(e) => return Failure(e)
-          FailureWithCleanup(e, cs) => return FailureWithCleanup(e, cs)
-          Interrupted(r) => return Interrupted(r)
-          InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
-          Defect(d) => return Defect(d)
-        }
-      }
-      let mut run_ctx = ctx
-      for p in providers {
-        let p_res : @Concurrent.Outcome[@Layer.Context, CliError] = match
-          (@async.handle_cancellation(() => (p.apply)(value, run_ctx)) catch {
-            err =>
-              Some(
-                Defect({
-                  message: @debug.to_string(err),
-                  location: "Command.provide",
-                }),
-              )
-          }) {
-          Some(outcome) => outcome
-          None => Interrupted(UserRequested("Command.provide cancelled"))
-        }
-        match p_res {
-          Success(next_ctx) => run_ctx = next_ctx
-          Failure(e) => return Failure(e)
-          FailureWithCleanup(e, cs) => return FailureWithCleanup(e, cs)
-          Interrupted(r) => return Interrupted(r)
-          InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
-          Defect(d) => return Defect(d)
-        }
-      }
-      match handler {
-        Some(h) =>
-          match
-            (@async.handle_cancellation(() => h(value, run_ctx)) catch {
-              err =>
-                Some(
-                  Defect({
-                    message: @debug.to_string(err),
-                    location: "Command.handler",
-                  }),
-                )
-            }) {
-            Some(outcome) => outcome
-            None => Interrupted(UserRequested("Command.handler cancelled"))
-          }
-        None => Success(())
-      }
-    },
+    None => Success(())
   }
+  (result, run_ctx)
 }
 
 ///|

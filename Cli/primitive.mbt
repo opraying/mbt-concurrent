@@ -495,8 +495,12 @@ pub fn Primitive::file_text() -> Primitive[String] {
           match fs.read_file_string(raw) {
             Success(text) => Ok(text)
             Failure(err) | FailureWithCleanup(err, _) => Err(err.message())
-            Interrupted(_) | InterruptedWithCleanup(_, _) =>
+            Interrupted(_) | InterruptedWithCleanup(_, _) => {
+              // Re-raise cancellation so the outer `handle_cancellation`
+              // reports `Interrupted` instead of a parse error.
+              @async.pause()
               Err("Interrupted while reading file: \{raw}")
+            }
             Defect(d) => Err(d.message)
           }
         None => Err("FileSystem service is required to read file: \{raw}")
@@ -524,8 +528,12 @@ pub fn Primitive::file_parse() -> Primitive[@json.Json] {
               parsed
             }
             Failure(err) | FailureWithCleanup(err, _) => Err(err.message())
-            Interrupted(_) | InterruptedWithCleanup(_, _) =>
+            Interrupted(_) | InterruptedWithCleanup(_, _) => {
+              // Re-raise cancellation so the outer `handle_cancellation`
+              // reports `Interrupted` instead of a parse error.
+              @async.pause()
               Err("Interrupted while reading file: \{raw}")
+            }
             Defect(d) => Err(d.message)
           }
         None => Err("FileSystem service is required to parse file: \{raw}")

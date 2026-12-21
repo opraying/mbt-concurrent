@@ -266,6 +266,9 @@ async fn McpClient::request(
       raise McpClientError(reason~)
     }
     e => {
+      if @async.is_being_cancelled() {
+        @async.pause()
+      }
       settled = true
       raise client_transport_error("MCP request failed: \{e}")
     }
@@ -1068,6 +1071,10 @@ async fn http_error(resp : @Http.HttpClientResponse) -> McpClientError noraise {
           ErrorResponse(error~, ..) => Some(error)
           _ => None
         }
+      Interrupted(_) | InterruptedWithCleanup(_, _) => {
+        @async.pause()
+        None
+      }
       _ => None
     }
   } else {
@@ -1150,6 +1157,12 @@ pub async fn McpClient::http(
             body=@Http.HttpBody::text(text, content_type="application/json"),
           ) {
           Success(r) => r
+          Interrupted(_) | InterruptedWithCleanup(_, _) => {
+            @async.pause()
+            raise McpClientError(
+              reason=TransportError(description=Some("MCP HTTP request failed")),
+            )
+          }
           _ =>
             raise McpClientError(
               reason=TransportError(description=Some("MCP HTTP request failed")),
@@ -1200,6 +1213,14 @@ pub async fn McpClient::http(
           Some("application/json") => {
             let text = match resp.text() {
               Success(t) => t
+              Interrupted(_) | InterruptedWithCleanup(_, _) => {
+                @async.pause()
+                raise McpClientError(
+                  reason=TransportError(
+                    description=Some("Cannot read MCP response"),
+                  ),
+                )
+              }
               _ =>
                 raise McpClientError(
                   reason=TransportError(
@@ -1259,6 +1280,9 @@ pub async fn McpClient::http(
             }
             if error.val is Some(e) {
               raise e
+            }
+            if r is (Interrupted(_) | InterruptedWithCleanup(_, _)) {
+              @async.pause()
             }
             if !found.val && !(r is Success(_)) {
               raise McpClientError(

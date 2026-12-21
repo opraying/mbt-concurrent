@@ -23,10 +23,15 @@ pub(all) struct McpMiddlewareOptions {
 }
 
 ///|
+priv struct McpMiddlewarePart {
+  handle : async (async () -> Json, McpMiddlewareOptions) -> Json
+  is_gate : Bool
+}
+
+///|
 /// Composable MCP middleware (Effect `McpServer.Middleware`).
 pub struct McpMiddleware {
-  priv handle : async (async () -> Json, McpMiddlewareOptions) -> Json
-  priv is_gate : Bool
+  priv parts : Array[McpMiddlewarePart]
   priv has_gate : Bool
   priv global : Bool
 }
@@ -44,7 +49,7 @@ pub fn McpServer::middleware(
   handle : async (async () -> Json, McpMiddlewareOptions) -> Json,
   global~ : Bool = false,
 ) -> McpMiddleware {
-  { handle, is_gate: false, has_gate: false, global, }
+  { parts: [{ handle, is_gate: false, }], has_gate: false, global, }
 }
 
 ///|
@@ -57,14 +62,18 @@ pub fn McpServer::visibility(
   global~ : Bool = false,
 ) -> McpMiddleware {
   {
-    handle: async fn(inner, options) {
-      if check(options) {
-        inner()
-      } else {
-        raise Hidden
-      }
-    },
-    is_gate: true,
+    parts: [
+      {
+        handle: async fn(inner, options) {
+          if check(options) {
+            inner()
+          } else {
+            raise Hidden
+          }
+        },
+        is_gate: true,
+      },
+    ],
     has_gate: true,
     global,
   }
@@ -77,11 +86,12 @@ pub fn McpMiddleware::combine(
   self : McpMiddleware,
   other : McpMiddleware,
 ) -> McpMiddleware {
+  let parts = self.parts.copy()
+  for part in other.parts {
+    parts.push(part)
+  }
   {
-    handle: async fn(inner, options) {
-      (other.handle)(async fn() { (self.handle)(inner, options) }, options)
-    },
-    is_gate: false,
+    parts,
     has_gate: self.has_gate || other.has_gate,
     global: self.global || other.global,
   }
@@ -135,20 +145,34 @@ fn call_options(
 }
 
 ///|
-async fn run_middleware_stack(
-  stack : ArrayView[McpMiddleware],
+async fn run_middleware_parts(
+  parts : ArrayView[McpMiddlewarePart],
   options : McpMiddlewareOptions,
   inner : async () -> Json,
 ) -> Json {
   let mut current = inner
   // Innermost first in the array; wrap from the inside out so the first
   // element runs closest to the handler, matching Effect.
-  for i = stack.length() - 1; i >= 0; i = i - 1 {
-    let mw = stack[i]
+  for part in parts {
     let next = current
-    current = async fn() { (mw.handle)(next, options) }
+    current = async fn() { (part.handle)(next, options) }
   }
   current()
+}
+
+///|
+async fn run_middleware_stack(
+  stack : ArrayView[McpMiddleware],
+  options : McpMiddlewareOptions,
+  inner : async () -> Json,
+) -> Json {
+  let parts : Array[McpMiddlewarePart] = []
+  for mw in stack {
+    for part in mw.parts {
+      parts.push(part)
+    }
+  }
+  run_middleware_parts(parts[:], options, inner)
 }
 
 ///|
@@ -169,18 +193,20 @@ async fn is_visible(
   options : McpMiddlewareOptions,
 ) -> Bool raise McpError {
   guard stack_has_gate(stack) else { return true }
-  let run = []
+  let run : Array[McpMiddlewarePart] = []
   let mut started = false
   for mw in stack {
-    if mw.is_gate {
-      started = true
-    }
-    if started {
-      run.push(mw)
+    for part in mw.parts {
+      if part.is_gate {
+        started = true
+      }
+      if started {
+        run.push(part)
+      }
     }
   }
   try {
-    ignore(run_middleware_stack(run[:], options, fn() { empty_object() }))
+    ignore(run_middleware_parts(run[:], options, fn() { empty_object() }))
     true
   } catch {
     Hidden => false

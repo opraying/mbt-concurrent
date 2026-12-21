@@ -133,10 +133,12 @@ async fn run_source_list(
   stack : ArrayView[McpMiddleware],
   options : McpMiddlewareOptions,
 ) -> Array[Tool] raise McpError {
-  let non_gates = []
+  let non_gates : Array[McpMiddlewarePart] = []
   for mw in stack {
-    if !mw.is_gate {
-      non_gates.push(mw)
+    for part in mw.parts {
+      if !part.is_gate {
+        non_gates.push(part)
+      }
     }
   }
   guard non_gates.length() > 0 else {
@@ -144,7 +146,7 @@ async fn run_source_list(
   }
   let slot : Ref[Array[Tool]?] = { val: None, }
   ignore(
-    run_middleware_stack(non_gates[:], options, async fn() {
+    run_middleware_parts(non_gates[:], options, async fn() {
       let tools = (source.list)(ctx) catch { e => raise feature_error(e) }
       slot.val = Some(tools)
       empty_object()

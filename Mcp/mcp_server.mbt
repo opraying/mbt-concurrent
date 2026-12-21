@@ -729,7 +729,12 @@ pub async fn[A] McpServerContext::elicit(
     requested_schema=tool_json_schema(schema),
   )
   let result = self.elicit_request(request) catch {
-    e => raise ElicitationDeclined(cause=Some(e.to_string()))
+    e => {
+      if @async.is_being_cancelled() {
+        raise e
+      }
+      raise ElicitationDeclined(cause=Some(e.to_string()))
+    }
   }
   match result {
     ElicitAccept(content) => schema.decode(content.unwrap_or(empty_object()))
@@ -914,7 +919,7 @@ async fn Session::client_request(
   method_name : String,
   params : Json?,
   out : (JsonRpcMessage) -> Unit,
-) -> Json raise McpError {
+) -> Json {
   guard !self.closed else {
     raise McpError::internal_error("MCP session closed")
   }
@@ -936,7 +941,10 @@ async fn Session::client_request(
   }
   out(Request(id=Numeric(id), method_name~, params~))
   let r = q.get() catch {
-    _ => {
+    e => {
+      if @async.is_being_cancelled() {
+        raise e
+      }
       answered = true
       raise McpError::internal_error("MCP session closed")
     }
@@ -1029,13 +1037,17 @@ async fn Session::process_request(
     headers,
   }
   let result = self.dispatch(method_name, params, ctx) catch {
-    e =>
+    e => {
+      if @async.is_being_cancelled() {
+        raise e
+      }
       return ErrorResponse(
         id=Some(id),
         error=as_mcp_error(e).unwrap_or(
           McpError::internal_error("Internal error"),
         ),
       )
+    }
   }
   Response(
     id~,
@@ -1582,7 +1594,7 @@ async fn Session::run_batch(
       }
     }
   }) catch {
-    _ => ()
+    e => if @async.is_being_cancelled() { raise e }
   }
   slots.filter_map(x => x)
 }
@@ -1697,7 +1709,7 @@ pub async fn[E, E2] McpServer::serve_ndjson(
 ) -> Unit {
   let out_q : @async.Queue[Bytes?] = @async.Queue(kind=Unbounded)
   let in_q : @async.Queue[Result[String, McpError]?] = @async.Queue(
-    kind=Unbounded,
+    kind=Blocking(64),
   )
   let write = (text : String) => {
     ignore(out_q.try_put(Some(@utf8.encode(text + "\n"))) catch { _ => false })
@@ -1718,7 +1730,8 @@ pub async fn[E, E2] McpServer::serve_ndjson(
       ignore(out_stream.run(output))
     })
     tg.spawn_bg(allow_failure=true, async fn() {
-      defer ignore(in_q.try_put(None) catch { _ => false })
+      let mut eof_sent = false
+      defer (if !eof_sent { ignore(in_q.try_put(None) catch { _ => false }) })
       let splitter = LineSplitter::new(max_message_size)
       ignore(
         input.run_for_each(async fn(chunk) {
@@ -1731,6 +1744,8 @@ pub async fn[E, E2] McpServer::serve_ndjson(
       if splitter.take() is Some(frame) {
         in_q.put(Some(frame))
       }
+      in_q.put(None)
+      eof_sent = true
     })
     self.serve_frames(async fn() { in_q.get() }, write)
     ignore(out_q.try_put(None) catch { _ => false })

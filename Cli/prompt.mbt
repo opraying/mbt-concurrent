@@ -1050,7 +1050,11 @@ pub fn Prompt::file(
                       )
                       continue
                     }
-                    _ => {
+                    Interrupted(r) => return Interrupted(r)
+                    InterruptedWithCleanup(r, cs) =>
+                      return InterruptedWithCleanup(r, cs)
+                    Defect(d) => return Defect(d)
+                    Failure(_) | FailureWithCleanup(_, _) => {
                       cli_prompt_display(
                         env,
                         "Error: failed to inspect path: \{trimmed}\n",

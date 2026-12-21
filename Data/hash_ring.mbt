@@ -367,21 +367,33 @@ fn[N] HashRing::nearest_index(
       }
     }
     Some(excluded) => {
-      if !excluded[ring[a].1] {
-        return (a, dist_a)
-      }
-      let range = if lo > len - lo { lo } else { len - lo }
-      for i in 1..<(range + 1) {
-        let below = lo - i
-        if below >= 0 && below < len && !excluded[ring[below].1] {
-          return (below, hash_ring_distance(ring[below].0, hash))
-        }
-        let above = lo + i
-        if above >= 0 && above < len && !excluded[ring[above].1] {
-          return (above, hash_ring_distance(ring[above].0, hash))
+      let mut best_above : (Int32, UInt64)? = None
+      for j = lo; j < len; j = j + 1 {
+        if !excluded[ring[j].1] {
+          best_above = Some((j, hash_ring_distance(ring[j].0, hash)))
+          break
         }
       }
-      (a, dist_a)
+      let mut best_below : (Int32, UInt64)? = None
+      let mut k = lo - 1
+      while k >= 0 {
+        if !excluded[ring[k].1] {
+          best_below = Some((k, hash_ring_distance(ring[k].0, hash)))
+          break
+        }
+        k = k - 1
+      }
+      match (best_above, best_below) {
+        (Some((idx_a, d_a)), Some((idx_b, d_b))) =>
+          if d_a <= d_b {
+            (idx_a, d_a)
+          } else {
+            (idx_b, d_b)
+          }
+        (Some(res), None) => res
+        (None, Some(res)) => res
+        (None, None) => (a, dist_a)
+      }
     }
   }
 }
