@@ -266,7 +266,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `ai/AgUi` | `Ai.*` | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 100% |
 | `ai/AgUiSchema` | `Ai.*` `Ai.RunAgentInput` `Ai.AgUiEvent` `Ai.AgUiMessage` | 1 | 0 | 1 | 0 | 0 | 0 | 11 | 100% |
 | `ai/AgUiServer` | `Ai.*` `Ai.AgUiEndpoint` `Ai.AgUiHttpLayer` `Ai.AgUiAgent` `Ai.RunInput` | 5 | 5 | 0 | 0 | 0 | 0 | 9 | 100% |
-| `ai/AiError` | `Ai.*` `Ai.AiError` `Ai.AiErrorReason` | 5 | 3 | 0 | 0 | 2 | 0 | 5 | 100% |
+| `ai/AiError` | `Ai.*` `Ai.AiError` `Ai.AiErrorReason` | 5 | 3 | 0 | 0 | 2 | 0 | 10 | 100% |
 | `ai/AnthropicStructuredOutput` | `Ai.*` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100% |
 | `ai/Chat` | `Ai.Chat` `Ai.*` | 6 | 6 | 0 | 0 | 0 | 0 | 8 | 100% |
 | `ai/Decision` | `Ai.Decision` `Ai.DecisionDefinition` `Ai.*` | 5 | 5 | 0 | 0 | 0 | 0 | 2 | 100% |
@@ -6902,7 +6902,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (2):** `isAiError` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases), `isAiErrorReason` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
-**Ours only (5):** `@Ai.AiError::operation`, `@Ai.AiError::reason`, `@Ai.AiError::source`, `@Ai.AiErrorReason::description`, `@Ai.AiErrorReason::tag`
+**Ours only (10):** `@Ai.AiError::is_retryable`, `@Ai.AiError::message`, `@Ai.AiError::operation`, `@Ai.AiError::reason`, `@Ai.AiError::retry_after`, `@Ai.AiError::source`, `@Ai.AiErrorReason::description`, `@Ai.AiErrorReason::is_retryable`, `@Ai.AiErrorReason::message`, `@Ai.AiErrorReason::tag`
 
 <details><summary>Matched (3) with MoonBit signatures</summary>
 

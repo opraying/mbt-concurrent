@@ -31254,10 +31254,15 @@
    }
   ],
   "oursOnly": [
+   "@Ai.AiError::is_retryable",
+   "@Ai.AiError::message",
    "@Ai.AiError::operation",
    "@Ai.AiError::reason",
+   "@Ai.AiError::retry_after",
    "@Ai.AiError::source",
    "@Ai.AiErrorReason::description",
+   "@Ai.AiErrorReason::is_retryable",
+   "@Ai.AiErrorReason::message",
    "@Ai.AiErrorReason::tag"
   ],
   "count": {
