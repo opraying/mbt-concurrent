@@ -20410,14 +20410,15 @@
   "targets": [
    "Persistence.KeyValueStore",
    "Persistence.TypedKeyValueStore",
-   "Platform.*"
+   "Platform.*",
+   "Sql.KeyValueStoreSql"
   ],
   "items": [
    {
     "effect": "make",
     "status": "same",
     "ours": "@Persistence.KeyValueStore::custom",
-    "sig": "fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[Bool, StoreError], modify_atomic? : async (String, (Bytes?) -> Bytes?) -> @Concurrent.Outcome[Bytes?, StoreError]) -> Self"
+    "sig": "fn KeyValueStore::custom(get~ : async (String) -> @Concurrent.Outcome[Bytes?, StoreError], set~ : async (String, Bytes) -> @Concurrent.Outcome[Unit, StoreError], remove~ : async (String) -> @Concurrent.Outcome[Bool, StoreError], keys~ : async () -> @Concurrent.Outcome[Array[String], StoreError], clear~ : async () -> @Concurrent.Outcome[Unit, StoreError], compare_and_set? : async (String, Bytes?, Bytes?) -> @Concurrent.Outcome[Bool, StoreError], modify_atomic? : async (String, (Bytes?) -> Bytes?) -> @Concurrent.Outcome[Bytes?, StoreError], get_string? : async (String) -> @Concurrent.Outcome[String?, StoreError], set_string? : async (String, String) -> @Concurrent.Outcome[Unit, StoreError], clear_prefix? : async (String) -> @Concurrent.Outcome[Unit, StoreError]) -> Self"
    },
    {
     "effect": "makeStringOnly",
@@ -20445,8 +20446,9 @@
    },
    {
     "effect": "layerSql",
-    "status": "n/a",
-    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
+    "status": "same",
+    "ours": "@Sql.KeyValueStoreSql::layer_sql",
+    "sig": "fn KeyValueStoreSql::layer_sql(table? : String, tag? : @Layer.ServiceTag[@Persistence.KeyValueStore]) -> @Layer.Layer[SqlError]"
    },
    {
     "effect": "toSchemaStore",
@@ -20502,11 +20504,11 @@
    "@Persistence.TypedKeyValueStore::prefix_view",
    "@Persistence.TypedKeyValueStore::remove",
    "@Persistence.TypedKeyValueStore::set",
-   "@Persistence.TypedKeyValueStore::size"
+   "@Persistence.TypedKeyValueStore::size",
+   "@Sql.KeyValueStoreSql::make_sql"
   ],
   "count": {
-   "same": 7,
-   "n/a": 1
+   "same": 8
   }
  },
  {
@@ -20718,7 +20720,8 @@
   "targets": [
    "Persistence.ResultPersistence",
    "Persistence.ResultPersistenceStore",
-   "Redis.ResultPersistenceRedis"
+   "Redis.ResultPersistenceRedis",
+   "Sql.ResultPersistenceSql"
   ],
   "items": [
    {
@@ -20735,13 +20738,15 @@
    },
    {
     "effect": "layerBackingSqlMultiTable",
-    "status": "n/a",
-    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
+    "status": "same",
+    "ours": "@Sql.ResultPersistenceSql::layer_backing_sql_multi_table",
+    "sig": "fn ResultPersistenceSql::layer_backing_sql_multi_table(table_prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[SqlError]"
    },
    {
     "effect": "layerBackingSql",
-    "status": "n/a",
-    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
+    "status": "same",
+    "ours": "@Sql.ResultPersistenceSql::layer_backing_sql",
+    "sig": "fn ResultPersistenceSql::layer_backing_sql(table? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[SqlError]"
    },
    {
     "effect": "layerBackingRedis",
@@ -20775,13 +20780,15 @@
    },
    {
     "effect": "layerSqlMultiTable",
-    "status": "n/a",
-    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
+    "status": "same",
+    "ours": "@Sql.ResultPersistenceSql::layer_sql_multi_table",
+    "sig": "fn ResultPersistenceSql::layer_sql_multi_table(table_prefix? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[SqlError]"
    },
    {
     "effect": "layerSql",
-    "status": "n/a",
-    "reason": "SQL backing store is not in this slice (Persistence layerSql stays a follow-up); use the in-memory or Redis stores"
+    "status": "same",
+    "ours": "@Sql.ResultPersistenceSql::layer_sql",
+    "sig": "fn ResultPersistenceSql::layer_sql(table? : String, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.ResultPersistence]) -> @Layer.Layer[SqlError]"
    },
    {
     "effect": "unsafeTtlToExpires",
@@ -20791,6 +20798,7 @@
    }
   ],
   "oursOnly": [
+   "@Persistence.ResultPersistence::from_backing",
    "@Persistence.ResultPersistence::from_kv",
    "@Persistence.ResultPersistence::make_store",
    "@Persistence.ResultPersistence::memory",
@@ -20802,11 +20810,12 @@
    "@Persistence.ResultPersistenceStore::remove",
    "@Persistence.ResultPersistenceStore::set",
    "@Persistence.ResultPersistenceStore::set_many",
-   "@Redis.ResultPersistenceRedis::from_redis"
+   "@Redis.ResultPersistenceRedis::from_redis",
+   "@Sql.ResultPersistenceSql::make_sql",
+   "@Sql.ResultPersistenceSql::make_sql_multi_table"
   ],
   "count": {
-   "same": 8,
-   "n/a": 4
+   "same": 12
   }
  },
  {
@@ -28216,6 +28225,7 @@
    "@HttpApi.HttpApiEndpoint::set_payload",
    "@HttpApi.HttpApiEndpoint::set_payload_schema",
    "@HttpApi.HttpApiEndpoint::set_url_params",
+   "@HttpApi.HttpApiEndpoint::success_sse_keep_alive",
    "@HttpApi.HttpApiEndpoint::to_spec",
    "@HttpApi.HttpApiEndpoint::with_parse_options"
   ],
@@ -28649,6 +28659,7 @@
    "@HttpApi.HttpApiSchema::no_content",
    "@HttpApi.HttpApiSchema::param",
    "@HttpApi.HttpApiSchema::schema",
+   "@HttpApi.HttpApiSchema::sse_keep_alive",
    "@HttpApi.HttpApiSchema::status_schema",
    "@HttpApi.HttpApiSchema::stream_failure_event",
    "@HttpApi.HttpApiSchema::to_json_schema_document",
@@ -29315,8 +29326,9 @@
    },
    {
     "effect": "makeProtocolWithHttpEffectWebsocket",
-    "status": "n/a",
-    "reason": "HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn"
+    "status": "same",
+    "ours": "@Rpc.RpcServer::make_protocol_with_http_effect_websocket",
+    "sig": "fn RpcServer::make_protocol_with_http_effect_websocket(serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?) -> (RpcServerProtocol, async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError])"
    },
    {
     "effect": "makeProtocolWebsocket",
@@ -29326,8 +29338,9 @@
    },
    {
     "effect": "layerProtocolWebsocket",
-    "status": "n/a",
-    "reason": "HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn"
+    "status": "same",
+    "ours": "@Rpc.RpcServer::layer_protocol_websocket",
+    "sig": "fn[E] RpcServer::layer_protocol_websocket(path? : String, serialization? : RpcSerialization, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?) -> @Layer.Layer[E]"
    },
    {
     "effect": "makeProtocolWithHttpEffect",
@@ -29355,8 +29368,9 @@
    },
    {
     "effect": "toHttpEffectWebsocket",
-    "status": "n/a",
-    "reason": "HTTP WebSocket protocol adapter on Effect's HttpEffect; use Socket / WebSocketConn"
+    "status": "same",
+    "ours": "@Rpc.RpcServer::to_http_effect_websocket",
+    "sig": "fn RpcServer::to_http_effect_websocket(RpcGroup, RpcHandlers, @async.TaskGroup, serialization? : RpcSerialization, scope? : @Async.AsyncScope, supports_ack? : Bool, write_timeout? : @Concurrent.Duration?, tracer? : @Observe.Tracer, span_prefix? : String, disable_tracing? : Bool, disable_fatal_defects? : Bool, on_invalid_request? : async (RpcInvalidRequest) -> Unit noraise, span_attributes? : ArrayView[(String, String)], context? : @Layer.Context) -> async (@Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError]"
    },
    {
     "effect": "makeProtocolStdio",
@@ -29385,16 +29399,13 @@
    "@Rpc.RpcServer::await_idle",
    "@Rpc.RpcServer::disconnect",
    "@Rpc.RpcServer::in_flight_count",
-   "@Rpc.RpcServer::layer_protocol_websocket",
-   "@Rpc.RpcServer::make_protocol_with_http_effect_websocket",
    "@Rpc.RpcServer::tag",
-   "@Rpc.RpcServer::to_http_effect_websocket",
    "@Rpc.RpcServer::to_http_router",
    "@Rpc.RpcServer::write"
   ],
   "count": {
-   "same": 13,
-   "n/a": 5
+   "same": 16,
+   "n/a": 2
   }
  },
  {
@@ -31478,8 +31489,9 @@
   "items": [
    {
     "effect": "defaultCodecTransformer",
-    "status": "n/a",
-    "reason": "Provider codec transformer hook; no live HTTP provider is wired in this slice"
+    "status": "alias",
+    "ours": "@Ai.LanguageModel::default_codec_transformer",
+    "sig": "fn LanguageModel::default_codec_transformer(@json.Json) -> @json.Json"
    },
    {
     "effect": "make",
@@ -31530,7 +31542,7 @@
    "@Ai.LanguageModel::scripted"
   ],
   "count": {
-   "n/a": 1,
+   "alias": 1,
    "same": 5
   }
  },
@@ -31556,8 +31568,9 @@
    },
    {
     "effect": "toolkit",
-    "status": "n/a",
-    "reason": "McpClient.toolkit glue (convert server tools into an Ai.Toolkit) was left as follow-up so Mcp does not take a new Ai dependency in this wave"
+    "status": "alias",
+    "ours": "@Ai.mcp_client_toolkit",
+    "sig": "async fn mcp_client_toolkit(@Mcp.McpClient, prefix? : String, options? : McpToolkitOptions) -> McpToolkit raise @Mcp.McpClientError"
    },
    {
     "effect": "stdio",
@@ -31608,8 +31621,8 @@
    "@Mcp.McpClient::unsubscribe"
   ],
   "count": {
-   "n/a": 2,
-   "alias": 1,
+   "n/a": 1,
+   "alias": 2,
    "same": 4
   }
  },

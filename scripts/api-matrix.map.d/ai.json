@@ -36,11 +36,9 @@
         "Mcp.McpClient"
       ],
       "na": [
-        "toolkit",
         "isMcpClient"
       ],
       "naReasons": {
-        "toolkit": "McpClient.toolkit glue (convert server tools into an Ai.Toolkit) was left as follow-up so Mcp does not take a new Ai dependency in this wave",
         "isMcpClient": "TypeScript runtime type guard; MoonBit uses the McpClient type statically"
       }
     },
@@ -145,13 +143,7 @@
         "Ai.GenerateTextResponse",
         "Ai.GenerateObjectResponse",
         "Ai.*"
-      ],
-      "na": [
-        "defaultCodecTransformer"
-      ],
-      "naReasons": {
-        "defaultCodecTransformer": "Provider codec transformer hook; no live HTTP provider is wired in this slice"
-      }
+      ]
     },
     "ai/Model": {
       "targets": [
@@ -259,6 +251,8 @@
     "ai/McpServer.run": "@Mcp.McpServer::serve_ndjson",
     "ai/McpClient.make": "@Mcp.McpClient::ndjson",
     "ai/AgUiSchema.protocolVersion": "@Ai.agui_protocol_version",
-    "ai/OpenAiStructuredOutput.toCodecOpenAI": "@Ai.to_codec_openai"
+    "ai/OpenAiStructuredOutput.toCodecOpenAI": "@Ai.to_codec_openai",
+    "ai/McpClient.toolkit": "@Ai.mcp_client_toolkit",
+    "ai/LanguageModel.defaultCodecTransformer": "@Ai.LanguageModel::default_codec_transformer"
   }
 }
