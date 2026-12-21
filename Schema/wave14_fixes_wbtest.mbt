@@ -1,0 +1,21 @@
+///|
+test "is_meta_schema_uri handles non-BMP trailing # without out-of-bounds panic" {
+  assert_true(
+    is_meta_schema_uri(
+      Json::string("https://example.com/😀"),
+      "https://example.com/😀#",
+    ),
+  )
+  assert_true(
+    is_meta_schema_uri(
+      Json::string("https://example.com/😀#"),
+      "https://example.com/😀#",
+    ),
+  )
+  assert_false(
+    is_meta_schema_uri(
+      Json::string("https://example.com/other"),
+      "https://example.com/😀#",
+    ),
+  )
+}

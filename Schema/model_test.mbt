@@ -234,7 +234,7 @@ test "Model helper fields: boolean_sqlite, json_from_string, date and generated 
   let seen = @Schema.Model::date_time_from_number_with_now("seen", clock~)
   let at = @Schema.Model::date_time_with_now("at", clock~)
   let key = @Schema.Model::uuid_v4_bytes_insert("key", generate=() => {
-    b"\x01\x02"
+    b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f"
   })
   let v7 = @Schema.Model::uuid_v7_insert("v7", generate=() => "x")
   let gen = @Schema.Model::generated_by_app("gen", @Schema.Schema::int())
@@ -253,13 +253,13 @@ test "Model helper fields: boolean_sqlite, json_from_string, date and generated 
   inspect(
     s.extract("insert").encode(made).stringify(),
     content=(
-      #|{"active":1,"tags":"[\"a\"]","day":"2024-06-01","seen":1717243200000,"at":"2024-06-01T12:00:00.000Z","key":"AQI=","gen":1}
+      #|{"active":1,"tags":"[\"a\"]","day":"2024-06-01","seen":1717243200000,"at":"2024-06-01T12:00:00.000Z","key":"AAECAwQFBgcICQoLDA0ODw==","gen":1}
     ),
   )
   inspect(
     s.extract("json").encode(made).stringify(),
     content=(
-      #|{"active":true,"tags":["a"],"day":"2024-06-01","seen":1717243200000,"at":"2024-06-01T12:00:00.000Z","key":"AQI=","gen":1}
+      #|{"active":true,"tags":["a"],"day":"2024-06-01","seen":1717243200000,"at":"2024-06-01T12:00:00.000Z","key":"AAECAwQFBgcICQoLDA0ODw==","gen":1}
     ),
   )
   assert_eq(s.variant_keys("jsonCreate"), [
