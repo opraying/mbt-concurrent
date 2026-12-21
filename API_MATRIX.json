@@ -11007,6 +11007,7 @@
    "@State.Enqueue::shutdown",
    "@State.Enqueue::size",
    "@State.Queue::await_completion",
+   "@State.Queue::await_exit",
    "@State.Queue::await_shutdown",
    "@State.Queue::capacity",
    "@State.Queue::clear",
