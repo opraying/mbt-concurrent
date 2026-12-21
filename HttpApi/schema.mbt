@@ -125,6 +125,7 @@ pub struct HttpApiSchema[A] {
     HttpApiDecodeError,
   ])?
   priv upgrade_protocol : String?
+  priv sse_keep_alive : @Concurrent.Duration?
   priv with_headers_parts : EncodeToWithHeadersParts?
 }
 
@@ -168,6 +169,7 @@ pub fn[A] HttpApiSchema::as_json(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -213,6 +215,7 @@ pub fn HttpApiSchema::as_text(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -251,6 +254,7 @@ pub fn[A] HttpApiSchema::as_text_with(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -291,6 +295,7 @@ pub fn HttpApiSchema::as_bytes(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -365,6 +370,7 @@ pub fn[A] HttpApiSchema::as_form_url_encoded(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -387,6 +393,7 @@ pub fn HttpApiSchema::as_empty(status~ : Int32 = 204) -> HttpApiSchema[Unit] {
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -430,6 +437,7 @@ pub fn[A] HttpApiSchema::as_no_content(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -475,6 +483,7 @@ pub fn[A] HttpApiSchema::as_problem(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -621,6 +630,7 @@ pub fn[A, H] HttpApiSchema::with_typed_headers(
       Ok({ body, headers: hdrs, })
     }),
     upgrade_protocol: self.upgrade_protocol,
+    sse_keep_alive: self.sse_keep_alive,
     with_headers_parts: None,
   }
 }
@@ -773,6 +783,7 @@ pub fn[A, B, H] HttpApiSchema::encode_to_with_headers(
       Ok(decode({ body: b_val, headers: h_val, }))
     }),
     upgrade_protocol: None,
+    sse_keep_alive: body.sse_keep_alive,
     with_headers_parts: Some(parts),
   }
 }
@@ -810,6 +821,7 @@ pub fn HttpApiSchema::rebuild_upgrade(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: Some(protocol),
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -1373,6 +1385,7 @@ fn[A] make_multipart_schema_impl(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -1452,6 +1465,7 @@ pub fn HttpApiSchema::as_multipart_form_data(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -1536,6 +1550,7 @@ pub fn[A] HttpApiSchema::as_stream_sse(
   schema : @Schema.Schema[A],
   content_type~ : String = "text/event-stream",
   status? : Int32,
+  keep_alive? : @Concurrent.Duration,
 ) -> HttpApiSchema[A] {
   {
     schema,
@@ -1604,6 +1619,7 @@ pub fn[A] HttpApiSchema::as_stream_sse(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: keep_alive,
     with_headers_parts: None,
   }
 }
@@ -1619,99 +1635,115 @@ pub fn[A, E] HttpApiSchema::encode_sse_stream(
   let item_schema = self.schema
   let enc = @Encoding.Sse::encoder()
   let failure_event_name = HttpApiSchema::stream_failure_event()
-  @Stream.Stream::from_pull((scope, group) => {
-    let up = stream.to_pull(scope, group)
-    let done : Ref[Bool] = { val: false, }
-    @Stream.Pull::new(() => {
-      if done.val {
-        return @Stream.PullStep::End
-      }
-      match up.next() {
-        Emit(items) => {
-          let out : Array[Bytes] = []
-          for item in items {
-            match item_schema.encode_result(item) {
-              Ok(j) => {
-                let frame = enc.write(
-                  @Encoding.SseAnyEvent::Event({
-                    event: "message",
-                    id: None,
-                    data: j.stringify(),
-                  }),
-                )
-                out.push(@utf8.encode(frame))
-              }
-              Err(issue) => {
-                done.val = true
-                let err_json = HttpApiDecodeError::from_issue(Body, issue).to_json()
-                let frame = enc.write(
-                  @Encoding.SseAnyEvent::Event({
-                    event: failure_event_name,
-                    id: None,
-                    data: err_json.stringify(),
-                  }),
-                )
-                out.push(@utf8.encode(frame))
-                return @Stream.PullStep::Emit(out)
+  let encoded : @Stream.Stream[Bytes, @Http.HttpBodyError] = @Stream.Stream::from_pull((
+      scope,
+      group,
+    ) => {
+      let up = stream.to_pull(scope, group)
+      let done : Ref[Bool] = { val: false, }
+      @Stream.Pull::new(() => {
+        if done.val {
+          return @Stream.PullStep::End
+        }
+        match up.next() {
+          Emit(items) => {
+            let out : Array[Bytes] = []
+            for item in items {
+              match item_schema.encode_result(item) {
+                Ok(j) => {
+                  let frame = enc.write(
+                    @Encoding.SseAnyEvent::Event({
+                      event: "message",
+                      id: None,
+                      data: j.stringify(),
+                    }),
+                  )
+                  out.push(@utf8.encode(frame))
+                }
+                Err(issue) => {
+                  done.val = true
+                  let err_json = HttpApiDecodeError::from_issue(Body, issue).to_json()
+                  let frame = enc.write(
+                    @Encoding.SseAnyEvent::Event({
+                      event: failure_event_name,
+                      id: None,
+                      data: err_json.stringify(),
+                    }),
+                  )
+                  out.push(@utf8.encode(frame))
+                  return @Stream.PullStep::Emit(out)
+                }
               }
             }
+            @Stream.PullStep::Emit(out)
           }
-          @Stream.PullStep::Emit(out)
-        }
-        End => {
-          done.val = true
-          @Stream.PullStep::End
-        }
-        Halt(cause) => {
-          done.val = true
-          if cause.is_interrupted_only() {
-            return @Stream.PullStep::Halt(
-              cause.map_error(_ => {
-                @Http.HttpBodyError::StreamError("SSE stream interrupted")
+          End => {
+            done.val = true
+            @Stream.PullStep::End
+          }
+          Halt(cause) => {
+            done.val = true
+            if cause.is_interrupted_only() {
+              return @Stream.PullStep::Halt(
+                cause.map_error(_ => {
+                  @Http.HttpBodyError::StreamError("SSE stream interrupted")
+                }),
+              )
+            }
+            let data_str = match (cause.first_failure(), error_schema) {
+              (Some(err), Some(es)) =>
+                match es.encode_result(err) {
+                  Ok(j) => j.stringify()
+                  Err(issue) =>
+                    HttpApiDecodeError::from_issue(Body, issue)
+                    .to_json()
+                    .stringify()
+                }
+              (Some(_), None) =>
+                @json.Json::object(
+                  Map([
+                    ("_tag", @json.Json::string("StreamFailure")),
+                    ("message", @json.Json::string("stream failed")),
+                  ]),
+                ).stringify()
+              (None, _) => {
+                let msg = match cause.find_die() {
+                  Some(d) => d.message
+                  None => "stream halted"
+                }
+                @json.Json::object(
+                  Map([
+                    ("_tag", @json.Json::string("Defect")),
+                    ("message", @json.Json::string(msg)),
+                  ]),
+                ).stringify()
+              }
+            }
+            let frame = enc.write(
+              @Encoding.SseAnyEvent::Event({
+                event: failure_event_name,
+                id: None,
+                data: data_str,
               }),
             )
+            @Stream.PullStep::Emit([@utf8.encode(frame)])
           }
-          let data_str = match (cause.first_failure(), error_schema) {
-            (Some(err), Some(es)) =>
-              match es.encode_result(err) {
-                Ok(j) => j.stringify()
-                Err(issue) =>
-                  HttpApiDecodeError::from_issue(Body, issue)
-                  .to_json()
-                  .stringify()
-              }
-            (Some(_), None) =>
-              @json.Json::object(
-                Map([
-                  ("_tag", @json.Json::string("StreamFailure")),
-                  ("message", @json.Json::string("stream failed")),
-                ]),
-              ).stringify()
-            (None, _) => {
-              let msg = match cause.find_die() {
-                Some(d) => d.message
-                None => "stream halted"
-              }
-              @json.Json::object(
-                Map([
-                  ("_tag", @json.Json::string("Defect")),
-                  ("message", @json.Json::string(msg)),
-                ]),
-              ).stringify()
-            }
-          }
-          let frame = enc.write(
-            @Encoding.SseAnyEvent::Event({
-              event: failure_event_name,
-              id: None,
-              data: data_str,
-            }),
-          )
-          @Stream.PullStep::Emit([@utf8.encode(frame)])
         }
-      }
-    })
-  })
+      })
+    },
+  )
+  match self.sse_keep_alive {
+    Some(interval) if interval.to_millis() is Some(ms) && ms > 0L => {
+      let keep_alive_bytes = @utf8.encode(": keepalive\n\n")
+      let keep_alive_stream : @Stream.Stream[Bytes, @Http.HttpBodyError] = @Stream.Stream::tick(
+          interval,
+        )
+        .drop(1)
+        .map(_ => keep_alive_bytes)
+      encoded.merge_halt(keep_alive_stream, halt_strategy=Left)
+    }
+    _ => encoded
+  }
 }
 
 ///|
@@ -1971,6 +2003,7 @@ pub fn[A] HttpApiSchema::as_stream_ndjson(
     encode_headers_raw: None,
     decode_response_raw: None,
     upgrade_protocol: None,
+    sse_keep_alive: None,
     with_headers_parts: None,
   }
 }
@@ -2094,6 +2127,15 @@ pub fn[A] HttpApiSchema::is_stream_schema(self : HttpApiSchema[A]) -> Bool {
 /// (Effect `HttpApiSchema.isStreamSse`).
 pub fn[A] HttpApiSchema::is_stream_sse(self : HttpApiSchema[A]) -> Bool {
   self.encoding is StreamSse(_)
+}
+
+///|
+/// Configured SSE keep-alive comment interval, when set on as_stream_sse
+/// (Effect HttpApiSchema.StreamSse keepAlive).
+pub fn[A] HttpApiSchema::sse_keep_alive(
+  self : HttpApiSchema[A],
+) -> @Concurrent.Duration? {
+  self.sse_keep_alive
 }
 
 ///|

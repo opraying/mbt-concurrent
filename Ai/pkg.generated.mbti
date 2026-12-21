@@ -8,6 +8,7 @@ import {
   "opraying/concurrent/Http",
   "opraying/concurrent/HttpApi",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Mcp",
   "opraying/concurrent/Observe",
   "opraying/concurrent/Persistence",
   "opraying/concurrent/Schema",
@@ -29,6 +30,8 @@ pub fn agent_has_tool_conflict(AgUiAgent, RunAgentInput) -> Bool
 
 pub fn agent_stream(AgUiAgent, RunAgentInput, LanguageModel) -> @Stream.Stream[AgUiEvent, AiError]
 
+pub fn agui_default_keep_alive() -> @Concurrent.Duration
+
 pub fn agui_event_schema() -> @Schema.Schema[AgUiEvent]
 
 #alias(protocolVersion)
@@ -45,6 +48,10 @@ pub fn build_error_description(Int32, message? : String, operation~ : String, ur
 pub fn check_token_url(String) -> Unit raise AiError
 
 pub let current_span_transformer_tag : @Layer.ServiceTag[(Array[ResponsePart], ProviderRequest) -> Map[String, String]]
+
+pub fn default_codec_transformer(@json.Json) -> @json.Json
+
+pub fn[A] default_codec_transformer_schema(@Schema.Schema[A]) -> (@Schema.Schema[A], @json.Json)
 
 pub fn default_id_generator(random? : @Concurrent.Random) -> IdGenerator
 
@@ -71,6 +78,12 @@ pub fn[E] handler((RunAgentInput) -> @Stream.Stream[AgUiEvent, E], RunAgentInput
 
 #alias(layerHttp)
 pub fn layer_http(String, name? : String) -> AgUiHttpLayer
+
+pub async fn mcp_client_toolkit(@Mcp.McpClient, prefix? : String, options? : McpToolkitOptions) -> McpToolkit raise @Mcp.McpClientError
+
+pub fn mcp_result_to_model_output(@Mcp.CallToolResult) -> Array[PromptPart]
+
+pub fn mcp_result_to_text(@Mcp.CallToolResult) -> String raise @Mcp.McpClientError
 
 pub let model_name_tag : @Layer.ServiceTag[String]
 
@@ -232,7 +245,7 @@ pub(all) struct AgUiEndpoint {
   path : String
   http_method : String
 }
-pub fn AgUiEndpoint::http_api_endpoint(Self) -> @HttpApi.HttpApiEndpoint[Unit, Unit, Unit, RunAgentInput, AgUiEvent, @HttpApi.HttpApiError]
+pub fn AgUiEndpoint::http_api_endpoint(Self, keep_alive? : @Concurrent.Duration?) -> @HttpApi.HttpApiEndpoint[Unit, Unit, Unit, RunAgentInput, AgUiEvent, @HttpApi.HttpApiError]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AgUiEvent {
@@ -348,6 +361,19 @@ pub(all) enum AiErrorReason {
 }
 pub fn AiErrorReason::description(Self) -> String?
 pub fn AiErrorReason::tag(Self) -> String
+
+pub(all) struct AnthropicConfig {
+  client : @Http.HttpClient
+  api_key : String
+  model : String
+  base_url : String
+  anthropic_version : String
+  max_tokens : Int32
+  temperature : Double?
+  headers : Map[String, String]
+  codec_transformer : (@json.Json) -> @json.Json
+}
+pub fn AnthropicConfig::make(client~ : @Http.HttpClient, api_key~ : String, model~ : String, base_url? : String, anthropic_version? : String, max_tokens? : Int32, temperature? : Double, headers? : Map[String, String], codec_transformer? : (@json.Json) -> @json.Json) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AuthenticationKind {
@@ -559,6 +585,18 @@ pub fn GenerateTextResponse::tool_calls(Self) -> Array[ResponsePart]
 pub fn GenerateTextResponse::tool_results(Self) -> Array[ResponsePart]
 pub fn GenerateTextResponse::usage(Self) -> Usage
 
+pub(all) struct GoogleConfig {
+  client : @Http.HttpClient
+  api_key : String
+  model : String
+  base_url : String
+  temperature : Double?
+  max_output_tokens : Int32?
+  headers : Map[String, String]
+  codec_transformer : (@json.Json) -> @json.Json
+}
+pub fn GoogleConfig::make(client~ : @Http.HttpClient, api_key~ : String, model~ : String, base_url? : String, temperature? : Double, max_output_tokens? : Int32, headers? : Map[String, String], codec_transformer? : (@json.Json) -> @json.Json) -> Self
+
 pub(all) struct HandlerContext {
   tool_call_id : String?
 }
@@ -579,6 +617,20 @@ pub(all) struct HttpContext {
   body : String?
 }
 pub fn HttpContext::make(response? : HttpResponseDetails, body? : String) -> Self
+
+pub struct HttpLanguageModel {
+  // private fields
+}
+pub fn HttpLanguageModel::anthropic(AnthropicConfig) -> Self
+pub fn HttpLanguageModel::codec_transformer(Self) -> (@json.Json) -> @json.Json
+pub async fn HttpLanguageModel::generate_object(Self, GenerateOptions, mcp_toolkit? : McpToolkit) -> GenerateObjectResponse raise AiError
+pub async fn HttpLanguageModel::generate_text(Self, GenerateOptions, mcp_toolkit? : McpToolkit) -> GenerateTextResponse raise AiError
+pub fn HttpLanguageModel::google(GoogleConfig) -> Self
+pub fn HttpLanguageModel::model_id(Self) -> String
+pub fn HttpLanguageModel::openai(OpenAiConfig) -> Self
+pub fn HttpLanguageModel::openai_compatible(OpenAiCompatibleConfig) -> Self
+pub fn HttpLanguageModel::provider_name(Self) -> String
+pub fn HttpLanguageModel::stream_text(Self, GenerateOptions, mcp_toolkit? : McpToolkit) -> @Stream.Stream[ResponsePart, AiError]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct HttpResponseDetails {
@@ -624,17 +676,47 @@ pub(all) struct LanguageModel {
   stream_text_fn : ((ProviderRequest) -> Array[ResponsePart] raise AiError)?
   stream_parts_fn : ((ProviderRequest) -> @Stream.Stream[ResponsePart, AiError])?
   supports_system_messages_in_history : Bool
+  codec_transformer : (@json.Json) -> @json.Json
 }
+pub fn LanguageModel::default_codec_transformer(@json.Json) -> @json.Json
 pub fn LanguageModel::generate_object(Self, GenerateOptions) -> GenerateObjectResponse raise AiError
 pub fn LanguageModel::generate_text(Self, GenerateOptions) -> GenerateTextResponse raise AiError
 pub fn LanguageModel::generate_text_from(Self, String, toolkit? : Toolkit) -> GenerateTextResponse raise AiError
-pub fn LanguageModel::make((ProviderRequest) -> Array[ResponsePart] raise AiError, stream_text? : (ProviderRequest) -> Array[ResponsePart] raise AiError, stream_parts? : (ProviderRequest) -> @Stream.Stream[ResponsePart, AiError], supports_system_messages_in_history? : Bool) -> Self
+pub fn LanguageModel::make((ProviderRequest) -> Array[ResponsePart] raise AiError, stream_text? : (ProviderRequest) -> Array[ResponsePart] raise AiError, stream_parts? : (ProviderRequest) -> @Stream.Stream[ResponsePart, AiError], supports_system_messages_in_history? : Bool, codec_transformer? : (@json.Json) -> @json.Json) -> Self
 pub fn LanguageModel::scripted(ArrayView[Array[ResponsePart]]) -> Self
 pub fn LanguageModel::stream_text(Self, GenerateOptions) -> @Stream.Stream[ResponsePart, AiError]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct LocateAnswer {
   boxes : Array[BoundingBox]
+}
+
+pub struct McpToolkit {
+  // private fields
+}
+pub fn McpToolkit::descriptor(Self, StringView) -> @Mcp.Tool?
+pub async fn McpToolkit::from_client(@Mcp.McpClient, options? : McpToolkitOptions) -> Self raise @Mcp.McpClientError
+pub fn McpToolkit::get(Self, StringView) -> Tool?
+pub async fn McpToolkit::handle(Self, String, @json.Json, tool_call_id? : String) -> HandlerResult raise AiError
+pub fn McpToolkit::to_toolkit(Self) -> Toolkit
+pub fn McpToolkit::tool_list(Self) -> Array[Tool]
+
+pub(all) struct McpToolkitOptions {
+  prefix : String
+  tools : Array[@Mcp.Tool]?
+  result_mode : McpToolkitResultMode
+  failure_mode : FailureMode
+  timeout : @Concurrent.Duration?
+  trust_annotations : Bool
+  transform_tool : ((Tool, @Mcp.Tool) -> Tool)?
+}
+pub fn McpToolkitOptions::default() -> Self
+pub fn McpToolkitOptions::make(prefix? : String, tools? : ArrayView[@Mcp.Tool], result_mode? : McpToolkitResultMode, failure_mode? : FailureMode, timeout? : @Concurrent.Duration, trust_annotations? : Bool, transform_tool? : (Tool, @Mcp.Tool) -> Tool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum McpToolkitResultMode {
+  Text
+  Complete
 }
 
 #derive(Eq, @debug.Debug)
@@ -676,6 +758,40 @@ pub(all) enum NetworkErrorKind {
   InvalidUrlError
 }
 pub fn NetworkErrorKind::tag(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OpenAiApiMode {
+  ChatCompletions
+  Responses
+}
+
+pub(all) struct OpenAiCompatibleConfig {
+  client : @Http.HttpClient
+  provider_name : String
+  base_url : String
+  api_key : String?
+  model : String
+  headers : Map[String, String]
+  temperature : Double?
+  max_tokens : Int32?
+  codec_transformer : (@json.Json) -> @json.Json
+}
+pub fn OpenAiCompatibleConfig::make(client~ : @Http.HttpClient, base_url~ : String, model~ : String, provider_name? : String, api_key? : String, headers? : Map[String, String], temperature? : Double, max_tokens? : Int32, codec_transformer? : (@json.Json) -> @json.Json) -> Self
+
+pub(all) struct OpenAiConfig {
+  client : @Http.HttpClient
+  api_key : String
+  model : String
+  base_url : String
+  api_mode : OpenAiApiMode
+  organization : String?
+  project : String?
+  headers : Map[String, String]
+  temperature : Double?
+  max_tokens : Int32?
+  codec_transformer : (@json.Json) -> @json.Json
+}
+pub fn OpenAiConfig::make(client~ : @Http.HttpClient, api_key~ : String, model~ : String, base_url? : String, api_mode? : OpenAiApiMode, organization? : String, project? : String, headers? : Map[String, String], temperature? : Double, max_tokens? : Int32, codec_transformer? : (@json.Json) -> @json.Json) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct OutputTokenUsage {
@@ -1019,6 +1135,8 @@ pub fn WorkloadIdentity::make(token_url~ : String, default_expires_in? : @Concur
 
 // Type aliases
 pub type AgUiMetadata = Map[String, @json.Json]
+
+pub type CodecTransformer = (@json.Json) -> @json.Json
 
 pub type ProviderMetadata = Map[String, @json.Json]
 

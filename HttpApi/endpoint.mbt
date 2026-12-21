@@ -802,6 +802,14 @@ pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::get_success
 }
 
 ///|
+/// Configured SSE keep-alive interval on this endpoint's success schema, if any.
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::success_sse_keep_alive(
+  self : HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err],
+) -> @Concurrent.Duration? {
+  self.success_schema.sse_keep_alive()
+}
+
+///|
 /// Error response schema descriptors declared on this endpoint (Effect `getErrorSchemas`).
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::get_error_schemas(
   self : HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err],

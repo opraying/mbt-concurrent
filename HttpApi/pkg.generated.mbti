@@ -402,6 +402,7 @@ pub fn[Path, Query, Headers, Payload, Success, Err, NewPayload] HttpApiEndpoint:
 pub fn[Path, Query, Headers, Payload, Success, Err, NewPayload] HttpApiEndpoint::set_payload_schema(Self[Path, Query, Headers, Payload, Success, Err], HttpApiSchema[NewPayload]) -> Self[Path, Query, Headers, NewPayload, Success, Err]
 #alias(set_query)
 pub fn[Path, Query, Headers, Payload, Success, Err, NewQuery] HttpApiEndpoint::set_url_params(Self[Path, Query, Headers, Payload, Success, Err], @Schema.Schema[NewQuery]) -> Self[Path, NewQuery, Headers, Payload, Success, Err]
+pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::success_sse_keep_alive(Self[Path, Query, Headers, Payload, Success, Err]) -> @Concurrent.Duration?
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::to_spec(Self[Path, Query, Headers, Payload, Success, Err]) -> EndpointSpec
 pub fn[Path, Query, Headers, Payload, Success, Err] HttpApiEndpoint::with_parse_options(Self[Path, Query, Headers, Payload, Success, Err], SlotParseOptions) -> Self[Path, Query, Headers, Payload, Success, Err]
 
@@ -500,7 +501,7 @@ pub fn[A] HttpApiSchema::as_multipart_stream(@Schema.Schema[A], content_type? : 
 pub fn[A] HttpApiSchema::as_no_content(@Schema.Schema[A], decode~ : () -> A, status? : Int32) -> Self[A]
 pub fn[A] HttpApiSchema::as_problem(@Schema.Schema[A], status? : Int32, content_type? : String) -> Self[A]
 pub fn[A] HttpApiSchema::as_stream_ndjson(@Schema.Schema[A], content_type? : String, status? : Int32) -> Self[A]
-pub fn[A] HttpApiSchema::as_stream_sse(@Schema.Schema[A], content_type? : String, status? : Int32) -> Self[A]
+pub fn[A] HttpApiSchema::as_stream_sse(@Schema.Schema[A], content_type? : String, status? : Int32, keep_alive? : @Concurrent.Duration) -> Self[A]
 pub fn HttpApiSchema::as_stream_uint8_array(content_type? : String, status? : Int32) -> Self[Bytes]
 pub fn HttpApiSchema::as_text(schema? : @Schema.Schema[String], content_type? : String, status? : Int32) -> Self[String]
 pub fn[A] HttpApiSchema::as_text_with(@Schema.Schema[A], encode~ : (A) -> String, decode~ : (String) -> Result[A, @Schema.Issue], content_type? : String, status? : Int32) -> Self[A]
@@ -543,6 +544,7 @@ pub fn[A] HttpApiSchema::param(String, @Schema.Schema[A], description? : String)
 pub fn HttpApiSchema::rebuild_upgrade(String, headers? : @Schema.Schema[Map[String, String]]) -> Self[Unit]
 pub fn[A, B, H] HttpApiSchema::rebuild_with_headers(Self[A], Self[B], @Schema.Schema[H]) -> Self[WithHeaders[B, H]]
 pub fn[A] HttpApiSchema::schema(Self[A]) -> @Schema.Schema[A]
+pub fn[A] HttpApiSchema::sse_keep_alive(Self[A]) -> @Concurrent.Duration?
 pub fn[A] HttpApiSchema::status(Self[A], Int32) -> Self[A]
 pub fn[A] HttpApiSchema::status_schema(@Schema.Schema[A], Int32) -> Self[A]
 pub fn HttpApiSchema::stream_failure_event() -> String

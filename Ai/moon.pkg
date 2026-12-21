@@ -16,6 +16,7 @@ import {
   "opraying/concurrent/Http",
   "opraying/concurrent/HttpApi",
   "opraying/concurrent/Layer",
+  "opraying/concurrent/Mcp",
   "opraying/concurrent/Observe",
   "opraying/concurrent/Persistence",
   "opraying/concurrent/Schema",

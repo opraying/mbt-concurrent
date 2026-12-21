@@ -67,10 +67,19 @@ pub fn agui_event_schema() -> @Schema.Schema[AgUiEvent] {
 }
 
 ///|
-/// The live `HttpApiEndpoint` for this AG-UI route: POST JSON
-/// `RunAgentInput`, success `text/event-stream` of `AgUiEvent`.
+/// Default SSE keep-alive interval for AG-UI endpoints (15 seconds, matching
+/// Effect 4.2.0 AgUiServer.endpoint).
+pub fn agui_default_keep_alive() -> @Concurrent.Duration {
+  @Concurrent.Duration::seconds(15L)
+}
+
+///|
+/// The live HttpApiEndpoint for this AG-UI route: POST JSON
+/// RunAgentInput, success text/event-stream of AgUiEvent with a 15-second
+/// SSE keep-alive comment interval by default (Effect AgUiServer.endpoint).
 pub fn AgUiEndpoint::http_api_endpoint(
   self : AgUiEndpoint,
+  keep_alive~ : @Concurrent.Duration? = Some(agui_default_keep_alive()),
 ) -> @HttpApi.HttpApiEndpoint[
   Unit,
   Unit,
@@ -79,11 +88,17 @@ pub fn AgUiEndpoint::http_api_endpoint(
   AgUiEvent,
   @HttpApi.HttpApiError,
 ] {
+  let sse_schema = match keep_alive {
+    Some(interval) =>
+      @HttpApi.HttpApiSchema::as_stream_sse(
+        agui_event_schema(),
+        keep_alive=interval,
+      )
+    None => @HttpApi.HttpApiSchema::as_stream_sse(agui_event_schema())
+  }
   @HttpApi.HttpApiEndpoint::post(self.name, self.path)
   .set_payload(run_agent_input_schema())
-  .add_success_schema(
-    @HttpApi.HttpApiSchema::as_stream_sse(agui_event_schema()),
-  )
+  .add_success_schema(sse_schema)
 }
 
 ///|
@@ -377,7 +392,10 @@ fn[E] sse_response(
   events : @Stream.Stream[AgUiEvent, E],
   cache_control : String,
 ) -> @Http.HttpServerResponse {
-  let sse = @HttpApi.HttpApiSchema::as_stream_sse(agui_event_schema())
+  let sse = @HttpApi.HttpApiSchema::as_stream_sse(
+    agui_event_schema(),
+    keep_alive=agui_default_keep_alive(),
+  )
   let body = sse.encode_sse_stream(events)
   let headers = @Http.Headers::empty()
     .set("content-type", "text/event-stream")

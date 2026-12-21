@@ -203,6 +203,14 @@ pub(all) struct LanguageModel {
   stream_text_fn : ((ProviderRequest) -> Array[ResponsePart] raise AiError)?
   stream_parts_fn : ((ProviderRequest) -> @Stream.Stream[ResponsePart, AiError])?
   supports_system_messages_in_history : Bool
+  codec_transformer : CodecTransformer
+}
+
+///|
+/// Default structured-output schema codec transformer (Effect
+/// `LanguageModel.defaultCodecTransformer`).
+pub fn LanguageModel::default_codec_transformer(schema : Json) -> Json {
+  default_codec_transformer(schema)
 }
 
 ///|
@@ -339,12 +347,14 @@ pub fn LanguageModel::make(
   stream_text? : (ProviderRequest) -> Array[ResponsePart] raise AiError,
   stream_parts? : (ProviderRequest) -> @Stream.Stream[ResponsePart, AiError],
   supports_system_messages_in_history~ : Bool = true,
+  codec_transformer~ : CodecTransformer = default_codec_transformer,
 ) -> LanguageModel {
   {
     generate_text_fn: generate_text,
     stream_text_fn: stream_text,
     stream_parts_fn: stream_parts,
     supports_system_messages_in_history,
+    codec_transformer,
   }
 }
 
@@ -477,7 +487,9 @@ pub fn LanguageModel::generate_object(
         None => "schema"
       }
   }
-  let schema = options.schema.unwrap_or(Json::object(Map([])))
+  let schema = (self.codec_transformer)(
+    options.schema.unwrap_or(Json::object(Map([]))),
+  )
   let parts = self.run_generate(
     options,
     Json(object_name~, schema~),

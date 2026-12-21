@@ -205,3 +205,97 @@ pub fn to_codec_openai(schema : Json) -> Json {
 pub fn to_codec_anthropic(schema : Json) -> Json {
   to_codec_openai(schema)
 }
+
+///|
+/// Structured-output JSON Schema transformer function (Effect
+/// `LanguageModel.CodecTransformer`).
+pub type CodecTransformer = (Json) -> Json
+
+///|
+fn resolve_ref_key(ref_str : String) -> String? {
+  let defs_prefix = "#/$defs/"
+  if ref_str.has_prefix(defs_prefix) {
+    return Some(ref_str[defs_prefix.length():].to_owned())
+  }
+  let legacy_prefix = "#/definitions/"
+  if ref_str.has_prefix(legacy_prefix) {
+    return Some(ref_str[legacy_prefix.length():].to_owned())
+  }
+  None
+}
+
+///|
+/// The default structured-output codec transformer (Effect
+/// `LanguageModel.defaultCodecTransformer`): passes the schema through
+/// without provider-specific rewrites, resolves a top-level `$ref` against
+/// `$defs` / `definitions`, and copies non-empty definitions into `$defs`.
+pub fn default_codec_transformer(schema : Json) -> Json {
+  match schema {
+    Object(m) => {
+      let defs : Map[String, Json] = Map([])
+      match m.get("definitions") {
+        Some(Object(d)) =>
+          for kv in d {
+            defs[kv.0] = kv.1
+          }
+        _ => ()
+      }
+      match m.get("$defs") {
+        Some(Object(d)) =>
+          for kv in d {
+            defs[kv.0] = kv.1
+          }
+        _ => ()
+      }
+      let out : Map[String, Json] = Map([])
+      let mut resolved = false
+      match m.get("$ref") {
+        Some(String(ref_str)) =>
+          match resolve_ref_key(ref_str) {
+            Some(key) =>
+              match defs.get(key) {
+                Some(Object(target)) => {
+                  resolved = true
+                  for kv in target {
+                    out[kv.0] = kv.1
+                  }
+                  for kv in m {
+                    if kv.0 != "$ref" &&
+                      kv.0 != "$defs" &&
+                      kv.0 != "definitions" &&
+                      !out.contains(kv.0) {
+                      out[kv.0] = kv.1
+                    }
+                  }
+                }
+                _ => ()
+              }
+            None => ()
+          }
+        _ => ()
+      }
+      if !resolved {
+        for kv in m {
+          if kv.0 != "$defs" && kv.0 != "definitions" {
+            out[kv.0] = kv.1
+          }
+        }
+      }
+      if !defs.is_empty() {
+        out["$defs"] = Json::object(defs)
+      }
+      Json::object(out)
+    }
+    other => other
+  }
+}
+
+///|
+/// Default codec transformer for a typed `@Schema.Schema[A]` (Effect
+/// `LanguageModel.defaultCodecTransformer`): returns the original codec
+/// alongside its transformed JSON Schema.
+pub fn[A] default_codec_transformer_schema(
+  schema : @Schema.Schema[A],
+) -> (@Schema.Schema[A], Json) {
+  (schema, default_codec_transformer(schema.to_json_schema()))
+}
