@@ -1037,13 +1037,13 @@
     "effect": "values",
     "status": "same",
     "ours": "@State.Cache::values",
-    "sig": "fn[K, V, E] Cache::values(Self[K, V, E]) -> Array[V]"
+    "sig": "fn[K : Eq + Hash, V, E] Cache::values(Self[K, V, E]) -> Array[V]"
    },
    {
     "effect": "entries",
     "status": "same",
     "ours": "@State.Cache::entries",
-    "sig": "fn[K, V, E] Cache::entries(Self[K, V, E]) -> Array[(K, V)]"
+    "sig": "fn[K : Eq + Hash, V, E] Cache::entries(Self[K, V, E]) -> Array[(K, V)]"
    }
   ],
   "oursOnly": [
@@ -15068,13 +15068,13 @@
     "effect": "values",
     "status": "same",
     "ours": "@State.ScopedCache::values",
-    "sig": "fn[K, V, E] ScopedCache::values(Self[K, V, E]) -> Array[V]"
+    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::values(Self[K, V, E]) -> Array[V]"
    },
    {
     "effect": "entries",
     "status": "same",
     "ours": "@State.ScopedCache::entries",
-    "sig": "fn[K, V, E] ScopedCache::entries(Self[K, V, E]) -> Array[(K, V)]"
+    "sig": "fn[K : Eq + Hash, V, E] ScopedCache::entries(Self[K, V, E]) -> Array[(K, V)]"
    }
   ],
   "oursOnly": [
@@ -20342,13 +20342,13 @@
     "effect": "make",
     "status": "same",
     "ours": "@Resilience.CircuitBreaker::make",
-    "sig": "fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self"
+    "sig": "fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, max_open_duration? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self"
    },
    {
     "effect": "layer",
     "status": "same",
     "ours": "@Resilience.CircuitBreaker::layer",
-    "sig": "fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]"
+    "sig": "fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, max_open_duration? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]"
    },
    {
     "effect": "consecutive",
@@ -21207,8 +21207,8 @@
    {
     "effect": "toRequestCookieHeader",
     "status": "same",
-    "ours": "@Http.Cookies::to_cookie_header",
-    "sig": "fn Cookies::to_cookie_header(Self) -> String"
+    "ours": "@Http.Cookies::to_request_cookie_header",
+    "sig": "fn Cookies::to_request_cookie_header(ArrayView[Cookie], String, Int64) -> String?"
    },
    {
     "effect": "parseHeader",

@@ -617,8 +617,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `invalidateAll` | `fn[K, V, E] Cache::invalidate_all(Self[K, V, E]) -> Unit` |
 | `size` | `fn[K : Eq + Hash, V, E] Cache::size(Self[K, V, E]) -> Int32` |
 | `keys` | `fn[K : Eq + Hash, V, E] Cache::keys(Self[K, V, E]) -> Array[K]` |
-| `values` | `fn[K, V, E] Cache::values(Self[K, V, E]) -> Array[V]` |
-| `entries` | `fn[K, V, E] Cache::entries(Self[K, V, E]) -> Array[(K, V)]` |
+| `values` | `fn[K : Eq + Hash, V, E] Cache::values(Self[K, V, E]) -> Array[V]` |
+| `entries` | `fn[K : Eq + Hash, V, E] Cache::entries(Self[K, V, E]) -> Array[(K, V)]` |
 
 </details>
 
@@ -3203,8 +3203,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `invalidateAll` | `async fn[K, V, E] ScopedCache::invalidate_all(Self[K, V, E]) -> Int32 noraise` |
 | `size` | `fn[K : Eq + Hash, V, E] ScopedCache::size(Self[K, V, E]) -> Int32` |
 | `keys` | `fn[K : Eq + Hash, V, E] ScopedCache::keys(Self[K, V, E]) -> Array[K]` |
-| `values` | `fn[K, V, E] ScopedCache::values(Self[K, V, E]) -> Array[V]` |
-| `entries` | `fn[K, V, E] ScopedCache::entries(Self[K, V, E]) -> Array[(K, V)]` |
+| `values` | `fn[K : Eq + Hash, V, E] ScopedCache::values(Self[K, V, E]) -> Array[V]` |
+| `entries` | `fn[K : Eq + Hash, V, E] ScopedCache::entries(Self[K, V, E]) -> Array[(K, V)]` |
 
 </details>
 
@@ -4236,8 +4236,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `make` | `fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self` |
-| `layer` | `fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]` |
+| `make` | `fn[D : @Concurrent.ToDuration] CircuitBreaker::make(max_failures? : Int32, trip_policy? : BreakerTripPolicy, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, max_open_duration? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock) -> Self` |
+| `layer` | `fn[E, D : @Concurrent.ToDuration] CircuitBreaker::layer(max_failures~ : Int32, reset_timeout~ : D, backoff_factor? : Double, max_reset_timeout? : @Concurrent.Duration, max_open_duration? : @Concurrent.Duration, half_open_max_calls? : Int32, idle_time_to_live? : @Concurrent.Duration, clock? : @Concurrent.Clock, tag? : @Layer.ServiceTag[Self]) -> @Layer.Layer[E]` |
 | `consecutive` | `fn CircuitBreaker::consecutive(Int32) -> BreakerTripPolicy` |
 | `rate` | `fn CircuitBreaker::rate(threshold? : Double, size? : Int32, minimum_calls? : Int32) -> BreakerTripPolicy` |
 | `success` | `fn CircuitBreaker::success() -> BreakerOutcome` |
@@ -4425,7 +4425,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `toRecord` | `fn Cookies::to_record(Self) -> Map[String, String]` |
 | `toSetCookieHeaders` | `fn Cookies::to_set_cookie_headers(Self) -> Array[String] raise CookiesError` |
 | `mergeIntoArray` | `fn Cookies::merge_into_array(ArrayView[Cookie], String, Self, Int64) -> Array[Cookie]` |
-| `toRequestCookieHeader` | `fn Cookies::to_cookie_header(Self) -> String` |
+| `toRequestCookieHeader` | `fn Cookies::to_request_cookie_header(ArrayView[Cookie], String, Int64) -> String?` |
 | `parseHeader` | `fn Cookies::parse_header(String) -> Map[String, String]` |
 
 </details>
