@@ -179,99 +179,88 @@ fn resolve_cors_origin(
   request_origin : String?,
 ) -> (String?, Bool) {
   if options.allowed_origins.is_empty() {
-    return (None, false)
+    return (Some("*"), false)
   }
-  let has_wildcard = options.allowed_origins.iter().any(o => o == "*")
-  if has_wildcard {
-    if options.credentials {
-      match request_origin {
-        Some(origin) => (Some(origin), true)
-        None => (None, false)
+  if options.allowed_origins.length() == 1 {
+    let only = options.allowed_origins[0]
+    if only == "*" {
+      return (Some("*"), false)
+    }
+    return (Some(only), true)
+  }
+  match request_origin {
+    Some(origin) =>
+      if options.allowed_origins.iter().any(o => o == origin) {
+        (Some(origin), true)
+      } else {
+        (None, true)
       }
-    } else {
-      (Some("*"), false)
-    }
-  } else {
-    match request_origin {
-      Some(origin) =>
-        if options.allowed_origins.iter().any(o => o == origin) {
-          (Some(origin), true)
-        } else {
-          (None, true)
-        }
-      None => (None, true)
-    }
+    None => (None, true)
   }
 }
 
 ///|
 /// Cross-Origin Resource Sharing middleware (Effect HttpMiddleware.cors).
-/// Responds directly to CORS preflight OPTIONS requests and attaches CORS
-/// headers (and Vary: Origin when appropriate) to normal responses.
+/// Responds directly to OPTIONS requests and attaches CORS headers (and
+/// Vary: Origin when appropriate) via a pre-response handler so both normal
+/// and error responses receive them.
 pub fn HttpMiddleware::cors(options? : CorsOptions) -> HttpMiddleware {
   let opts = options.unwrap_or(CorsOptions::new())
   let methods_header = opts.allowed_methods
     .map(m => HttpMethod::to_string(m))
     .join(", ")
-  let allowed_headers_str = opts.allowed_headers.join(", ")
-  let exposed_headers_str = opts.exposed_headers.join(", ")
+  let allowed_headers_str = opts.allowed_headers.join(",")
+  let exposed_headers_str = opts.exposed_headers.join(",")
+  let apply_cors_headers = (request : HttpServerRequest, base : Headers) => {
+    let origin = request.headers.get("origin")
+    let (allow_origin, vary_origin) = resolve_cors_origin(opts, origin)
+    let mut headers = base
+    if allow_origin is Some(o) {
+      headers = headers.set("access-control-allow-origin", o)
+    }
+    if vary_origin {
+      headers = append_vary(headers, "Origin")
+    }
+    if opts.credentials {
+      headers = headers.set("access-control-allow-credentials", "true")
+    }
+    if exposed_headers_str != "" {
+      headers = headers.set(
+        "access-control-expose-headers", exposed_headers_str,
+      )
+    }
+    headers
+  }
   HttpMiddleware::make(app => {
     async fn(request) {
-      let origin = request.headers.get("origin")
-      let (allow_origin, vary_origin) = resolve_cors_origin(opts, origin)
-      let is_preflight = request.http_method is Options &&
-        origin is Some(_) &&
-        request.headers.has("access-control-request-method")
-      if is_preflight {
-        let mut headers = Headers::empty()
-        if allow_origin is Some(o) {
-          headers = headers.set("access-control-allow-origin", o)
-        }
-        if vary_origin {
-          headers = append_vary(headers, "Origin")
-        }
-        if opts.credentials && allow_origin is Some(_) {
-          headers = headers.set("access-control-allow-credentials", "true")
-        }
+      if request.http_method is Options {
+        let mut headers = apply_cors_headers(request, Headers::empty())
         if methods_header != "" {
           headers = headers.set("access-control-allow-methods", methods_header)
-        }
-        if allowed_headers_str != "" {
-          headers = headers.set(
-            "access-control-allow-headers", allowed_headers_str,
-          )
-        } else if request.headers.get("access-control-request-headers")
-          is Some(req_hdrs) {
-          headers = headers.set("access-control-allow-headers", req_hdrs)
-          headers = append_vary(headers, "Access-Control-Request-Headers")
         }
         if opts.max_age is Some(secs) {
           headers = headers.set("access-control-max-age", secs.to_string())
         }
+        if opts.allowed_headers.is_empty() {
+          match request.headers.get("access-control-request-headers") {
+            Some(req_hdrs) => {
+              headers = headers.set("access-control-allow-headers", req_hdrs)
+              headers = append_vary(headers, "Access-Control-Request-Headers")
+            }
+            None => headers = headers.set("access-control-allow-headers", "")
+          }
+        } else {
+          headers = headers.set(
+            "access-control-allow-headers", allowed_headers_str,
+          )
+        }
         return Success(HttpServerResponse::empty(status=204, headers~))
       }
-      let out = run_app(app, request)
-      match out {
-        Success(response) => {
-          let mut headers = response.headers
-          if allow_origin is Some(o) {
-            headers = headers.set("access-control-allow-origin", o)
-          }
-          if vary_origin {
-            headers = append_vary(headers, "Origin")
-          }
-          if opts.credentials && allow_origin is Some(_) {
-            headers = headers.set("access-control-allow-credentials", "true")
-          }
-          if exposed_headers_str != "" && allow_origin is Some(_) {
-            headers = headers.set(
-              "access-control-expose-headers", exposed_headers_str,
-            )
-          }
-          Success({ ..response, headers, })
-        }
-        other => other
-      }
+      request.append_pre_response_handler((req, response) => {
+        let headers = apply_cors_headers(req, response.headers)
+        Success({ ..response, headers, })
+      })
+      run_app(app, request)
     }
   })
 }

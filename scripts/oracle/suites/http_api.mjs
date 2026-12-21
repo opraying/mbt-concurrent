@@ -17,8 +17,8 @@ export const suite = {
     const HG = await load("http-api/HttpApiGroup")
     const HE = await load("http-api/HttpApiEndpoint")
     const HS = await load("http-api/HttpApiSchema")
-    const HErr = await load("http-api/HttpApiError")
     const HM = await load("http-api/HttpApiMiddleware")
+    const HErr = await load("http-api/HttpApiError")
     const Sec = await load("http-api/HttpApiSecurity")
     const OA = await load("http-api/OpenApi")
     const HC = await load("http-api/HttpApiClient")
@@ -504,6 +504,175 @@ export const suite = {
     statusOf("error", { s: { ann: { identifier: "Oops" }, of: { struct: [["e", "String"]] } } })
     statusOf("error", { empty: 404 })
     for (const b of allBuiltins) statusOf("error", { builtin: b })
+
+
+    // ---- HttpApiBuilder end-to-end request/response round-trips (live Effect 4.2.0)
+    const Eff = await load("Effect")
+    const Lay = await load("Layer")
+    const Str = await load("Stream")
+    const Log = await load("Logger")
+    const Redacted = await load("Redacted")
+    const Context = await load("Context")
+    const HR = await load("http/HttpRouter")
+    const HB = await load("http-api/HttpApiBuilder")
+    const HSec = await load("http-api/HttpApiSecurity")
+
+    const NotFoundErr = S.Struct({ error: S.Literal("not_found"), id: S.String }).pipe(HS.status(404))
+    const CurrentUser = Context.Service("OracleCurrentUser")
+
+    class OracleAuthMiddleware extends HM.Service()("OracleAuthMiddleware", {
+      security: {
+        bearer: HSec.bearer,
+        apiKeyHeader: HSec.apiKey({ key: "x-api-key", in: "header" }),
+        apiKeyQuery: HSec.apiKey({ key: "api_key", in: "query" }),
+        basic: HSec.basic,
+      },
+      provides: CurrentUser,
+      error: HErr.Unauthorized,
+    }) {}
+
+    const rtGetUser = HE.get("getUser", "/users/:id", {
+      params: { id: S.FiniteFromString },
+      query: { limit: S.optional(S.FiniteFromString) },
+      headers: { "x-req-id": S.optional(S.String) },
+      success: S.Struct({ id: S.Number, limit: S.Number, reqId: S.String }),
+      error: [NotFoundErr],
+    })
+    const rtCreateItem = HE.post("createItem", "/items", {
+      payload: S.Struct({ name: S.String, count: S.Int }),
+      success: S.Struct({ ok: S.Boolean, name: S.String, count: S.Int }).pipe(HS.status(201)),
+    })
+    const rtDeleteItem = HE.delete("deleteItem", "/items/:id", {
+      params: { id: S.String },
+      success: HS.NoContent,
+    })
+    const rtSecret = HE.get("secret", "/secret", {
+      success: S.Struct({ user: S.String }),
+    }).middleware(OracleAuthMiddleware)
+    const rtSse = HE.get("events", "/events", {
+      success: HS.StreamSse({ data: S.Struct({ n: S.Int }) }),
+    })
+    const rtSseKa = HE.get("eventsKa", "/events-ka", {
+      success: HS.StreamSse({ data: S.Struct({ n: S.Int }), keepAlive: "15 millis" }),
+    })
+
+    const rtApi = HA.make("rtDemo").add(
+      HG.make("api").add(rtGetUser, rtCreateItem, rtDeleteItem, rtSecret, rtSse, rtSseKa)
+    )
+
+    const rtAuthLayer = Lay.succeed(OracleAuthMiddleware, {
+      bearer: (httpEffect, { credential }) => {
+        const t = Redacted.value(credential)
+        if (t === "good-token") return Eff.provideService(httpEffect, CurrentUser, "bearer:" + t)
+        return Eff.fail(new HErr.Unauthorized())
+      },
+      apiKeyHeader: (httpEffect, { credential }) => {
+        const k = Redacted.value(credential)
+        if (k === "k-123") return Eff.provideService(httpEffect, CurrentUser, "apikey-hdr:" + k)
+        return Eff.fail(new HErr.Unauthorized())
+      },
+      apiKeyQuery: (httpEffect, { credential }) => {
+        const k = Redacted.value(credential)
+        if (k === "q-999") return Eff.provideService(httpEffect, CurrentUser, "apikey-qry:" + k)
+        return Eff.fail(new HErr.Unauthorized())
+      },
+      basic: (httpEffect, { credential }) => {
+        const pw = Redacted.value(credential.password)
+        if (credential.username === "alice" && pw === "secret") {
+          return Eff.provideService(httpEffect, CurrentUser, "basic:" + credential.username)
+        }
+        return Eff.fail(new HErr.Unauthorized())
+      },
+    })
+
+    const rtGroupLive = HB.group(rtApi, "api", (handlers) =>
+      handlers
+        .handle("getUser", ({ params, query, headers }) => {
+          if (params.id === 404) return Eff.fail({ error: "not_found", id: "404" })
+          return Eff.succeed({
+            id: params.id,
+            limit: query.limit ?? 10,
+            reqId: headers["x-req-id"] ?? "none",
+          })
+        })
+        .handle("createItem", ({ payload }) =>
+          Eff.succeed({ ok: true, name: payload.name, count: payload.count })
+        )
+        .handle("deleteItem", () => Eff.void)
+        .handle("secret", () =>
+          Eff.gen(function* () {
+            const user = yield* CurrentUser
+            return { user }
+          })
+        )
+        .handle("events", () => Eff.succeed(Str.fromIterable([{ n: 1 }, { n: 2 }])))
+        .handle("eventsKa", () =>
+          Eff.succeed(Str.concat(
+            Str.make({ n: 1 }),
+            Str.fromEffect(Eff.sleep("45 millis").pipe(Eff.as({ n: 2 }))),
+          ))
+        )
+    )
+
+    const rtLayer = HB.layer(rtApi).pipe(
+      Lay.provide(rtGroupLive),
+      Lay.provide(rtAuthLayer),
+      Lay.merge(Log.layer([])),
+    )
+
+    const { handler: rtHandler, dispose: rtDispose } = HR.toWebHandler(rtLayer)
+    try {
+      const rtCases = [
+        ["getUser_ok", "GET", "/users/42?limit=5", [["x-req-id", "r1"]], null],
+        ["getUser_defaults", "GET", "/users/7", [], null],
+        ["getUser_bad_param", "GET", "/users/notanumber", [], null],
+        ["getUser_bad_query", "GET", "/users/7?limit=abc", [], null],
+        ["getUser_not_found", "GET", "/users/404", [], null],
+        ["createItem_ok", "POST", "/items", [["content-type", "application/json"]], JSON.stringify({ name: "pen", count: 3 })],
+        ["createItem_bad_payload", "POST", "/items", [["content-type", "application/json"]], JSON.stringify({ name: "pen", count: "three" })],
+        ["createItem_bad_json", "POST", "/items", [["content-type", "application/json"]], "{bad"],
+        ["deleteItem_204", "DELETE", "/items/abc", [], null],
+        ["missing_route_404", "GET", "/no-such-route", [], null],
+        ["secret_no_auth", "GET", "/secret", [], null],
+        ["secret_bearer_ok", "GET", "/secret", [["authorization", "Bearer good-token"]], null],
+        ["secret_bearer_bad", "GET", "/secret", [["authorization", "Bearer wrong"]], null],
+        ["secret_apikey_hdr_ok", "GET", "/secret", [["x-api-key", "k-123"]], null],
+        ["secret_apikey_hdr_bad", "GET", "/secret", [["x-api-key", "nope"]], null],
+        ["secret_apikey_qry_ok", "GET", "/secret?api_key=q-999", [], null],
+        ["secret_apikey_qry_bad", "GET", "/secret?api_key=bad", [], null],
+        ["secret_basic_ok", "GET", "/secret", [["authorization", "Basic " + Buffer.from("alice:secret").toString("base64")]], null],
+        ["secret_basic_bad", "GET", "/secret", [["authorization", "Basic " + Buffer.from("alice:wrong").toString("base64")]], null],
+        ["events_sse", "GET", "/events", [], null],
+        ["events_sse_ka", "GET", "/events-ka", [], null],
+      ]
+      for (const [id, method, path, headers, body] of rtCases) {
+        const resp = await rtHandler(new Request("http://localhost" + path, {
+          method,
+          headers: Object.fromEntries(headers),
+          body: body === null ? undefined : body,
+        }))
+        const text = await resp.text()
+        const ct = resp.headers.get("content-type")
+        if (id === "events_sse_ka") {
+          const dataFrames = text.split("\n\n").filter((f) => f.startsWith("data:"))
+          add("builder.sseKeepAlive", id, { method, path, headers, body }, {
+            status: resp.status,
+            contentType: ct,
+            hasKeepalive: text.includes(": keepalive\n\n"),
+            dataFrames,
+          })
+        } else {
+          const isJson = ct !== null && ct.startsWith("application/json")
+          add("builder.roundtrip", id, { method, path, headers, body }, {
+            status: resp.status,
+            contentType: ct,
+            body: isJson && text !== "" ? JSON.parse(text) : text,
+          })
+        }
+      }
+    } finally {
+      await rtDispose()
+    }
 
     return out
   }

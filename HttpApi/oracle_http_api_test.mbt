@@ -81,7 +81,7 @@ fn ohttp_schema(spec : Json) -> @Schema.Schema[Json] raise {
         j is True
       })
     String("NumberFromString") =>
-      ohttp_json_double(@Schema.Schema::number_from_string())
+      ohttp_json_double(@Schema.Schema::finite_from_string())
     String(other) => fail("http_api oracle: unknown schema \{other}")
     Object(m) =>
       if m.get("lit") is Some(Array(values)) {
@@ -860,11 +860,275 @@ fn ohttp_runner() -> (String, Json) -> Json raise {
 }
 
 ///|
-test "oracle: http_api" {
-  oracle_check(
-    "http_api",
-    oracle_http_api_fixture,
-    oracle_http_api_allowlist,
-    ohttp_runner(),
+
+///|
+priv struct OhttpNotFound {
+  error : String
+  id : String
+}
+
+///|
+fn ohttp_rt_router() -> @Http.HttpRouter {
+  let user_tag : @Layer.ServiceTag[String] = @Layer.ServiceTag::new(
+    "oracle/CurrentUser",
   )
+  let bearer = @HttpApi.HttpApiSecurity::bearer()
+  let api_key_hdr = @HttpApi.HttpApiSecurity::api_key(
+    key="x-api-key",
+    location=Header,
+  )
+  let api_key_qry = @HttpApi.HttpApiSecurity::api_key(
+    key="api_key",
+    location=Query,
+  )
+  let basic = @HttpApi.HttpApiSecurity::basic()
+  let auth_mw = @HttpApi.HttpApiMiddleware::security(
+    "OracleAuthMiddleware",
+    [bearer, api_key_hdr, api_key_qry, basic],
+    (cred, req) => {
+      match cred {
+        Token(t) => {
+          let v = t.value()
+          if req.headers.has("authorization") {
+            if v == "good-token" {
+              Success(@Layer.Context::make(user_tag, "bearer:" + v))
+            } else {
+              Failure(@HttpApi.HttpApiError::unauthorized())
+            }
+          } else if req.headers.has("x-api-key") {
+            if v == "k-123" {
+              Success(@Layer.Context::make(user_tag, "apikey-hdr:" + v))
+            } else {
+              Failure(@HttpApi.HttpApiError::unauthorized())
+            }
+          } else if v == "q-999" {
+            Success(@Layer.Context::make(user_tag, "apikey-qry:" + v))
+          } else {
+            Failure(@HttpApi.HttpApiError::unauthorized())
+          }
+        }
+        Basic(c) =>
+          if c.username == "alice" && c.password.value() == "secret" {
+            Success(@Layer.Context::make(user_tag, "basic:" + c.username))
+          } else {
+            Failure(@HttpApi.HttpApiError::unauthorized())
+          }
+      }
+    },
+  )
+  let not_found_schema : @Schema.Schema[OhttpNotFound] = @Schema.Schema::struct2(
+    @Schema.Field::required("error", @Schema.Schema::literal("not_found")),
+    @Schema.Field::required("id", @Schema.Schema::string()),
+    build=(error, id) => { error, id, },
+    deconstruct=e => (e.error, e.id),
+  )
+  let user_path_schema = @Schema.Schema::struct1(
+    @Schema.Field::required("id", @Schema.Schema::finite_from_string()),
+    build=id => id,
+    deconstruct=id => id,
+  )
+  let user_query_schema = @Schema.Schema::struct1(
+    @Schema.Field::optional("limit", @Schema.Schema::finite_from_string()),
+    build=limit => limit,
+    deconstruct=limit => limit,
+  )
+  let user_headers_schema = @Schema.Schema::struct1(
+    @Schema.Field::optional("x-req-id", @Schema.Schema::string()),
+    build=req_id => req_id,
+    deconstruct=req_id => req_id,
+  )
+  let user_success_schema = @Schema.Schema::struct3(
+    @Schema.Field::required("id", @Schema.Schema::number()),
+    @Schema.Field::required("limit", @Schema.Schema::number()),
+    @Schema.Field::required("reqId", @Schema.Schema::string()),
+    build=(id, limit, req_id) => (id, limit, req_id),
+    deconstruct=u => u,
+  )
+  let get_user = @HttpApi.HttpApiEndpoint::get("getUser", "/users/:id")
+    .set_path(user_path_schema)
+    .set_url_params(user_query_schema)
+    .set_headers(user_headers_schema)
+    .add_success(user_success_schema)
+    .add_error(not_found_schema, status=404)
+  let item_payload_schema = @Schema.Schema::struct2(
+    @Schema.Field::required("name", @Schema.Schema::string()),
+    @Schema.Field::required("count", @Schema.Schema::int()),
+    build=(name, count) => (name, count),
+    deconstruct=p => p,
+  )
+  let item_success_schema = @Schema.Schema::struct3(
+    @Schema.Field::required("ok", @Schema.Schema::bool()),
+    @Schema.Field::required("name", @Schema.Schema::string()),
+    @Schema.Field::required("count", @Schema.Schema::int()),
+    build=(ok, name, count) => (ok, name, count),
+    deconstruct=s => s,
+  )
+  let create_item = @HttpApi.HttpApiEndpoint::post("createItem", "/items")
+    .set_payload(item_payload_schema)
+    .add_success(item_success_schema, status=201)
+  let delete_path_schema = @Schema.Schema::struct1(
+    @Schema.Field::required("id", @Schema.Schema::string()),
+    build=id => id,
+    deconstruct=id => id,
+  )
+  let delete_item = @HttpApi.HttpApiEndpoint::delete("deleteItem", "/items/:id")
+    .set_path(delete_path_schema)
+    .add_success_schema(@HttpApi.HttpApiSchema::no_content())
+  let secret_success_schema = @Schema.Schema::struct1(
+    @Schema.Field::required("user", @Schema.Schema::string()),
+    build=u => u,
+    deconstruct=u => u,
+  )
+  let secret_ep = @HttpApi.HttpApiEndpoint::get("secret", "/secret")
+    .add_success(secret_success_schema)
+    .middleware(auth_mw)
+  let event_schema = @Schema.Schema::struct1(
+    @Schema.Field::required("n", @Schema.Schema::int()),
+    build=n => n,
+    deconstruct=n => n,
+  )
+  let sse_ep = @HttpApi.HttpApiEndpoint::get("events", "/events").add_success_schema(
+    @HttpApi.HttpApiSchema::as_stream_sse(event_schema),
+  )
+  let sse_ka_ep = @HttpApi.HttpApiEndpoint::get("eventsKa", "/events-ka").add_success_schema(
+    @HttpApi.HttpApiSchema::as_stream_sse(
+      event_schema,
+      keep_alive=@Concurrent.Duration::millis(15L),
+    ),
+  )
+  let api = @HttpApi.HttpApi::make("rtDemo").add(
+    @HttpApi.HttpApiGroup::make("api")
+    .add(get_user)
+    .add(create_item)
+    .add(delete_item)
+    .add(secret_ep)
+    .add(sse_ep)
+    .add(sse_ka_ep),
+  )
+  @HttpApi.HttpApiBuilder::make(api)
+  .handle(get_user, req => {
+    if req.path == 404.0 {
+      Failure({ error: "not_found", id: "404", })
+    } else {
+      Success(
+        (
+          req.path,
+          req.url_params.unwrap_or(10.0),
+          req.headers.unwrap_or("none"),
+        ),
+      )
+    }
+  })
+  .handle(create_item, req => Success((true, req.payload.0, req.payload.1)))
+  .handle(delete_item, _req => Success(()))
+  .handle(secret_ep, req => {
+    let u = req.context.get(user_tag).unwrap_or("")
+    Success(u)
+  })
+  .handle_stream(sse_ep, _req => {
+    Success(@Stream.Stream::from_iter([1, 2].iter()))
+  })
+  .handle_stream(sse_ka_ep, _req => {
+    Success(
+      @Stream.Stream::from_iter([1].iter()).concat(
+        @Stream.Stream::from_async(async fn() {
+          @async.sleep(45)
+          Success(2)
+        }),
+      ),
+    )
+  })
+  .to_router()
+}
+
+///|
+async fn ohttp_builder_case(
+  client : @Http.HttpClient,
+  op : String,
+  input : Json,
+) -> Json {
+  let meth = ohttp_method(ohttp_str(input, "method").unwrap_or("GET"))
+  let path = ohttp_str(input, "path").unwrap_or("/")
+  let mut req = @Http.HttpClientRequest::make(meth, "http://localhost" + path)
+  for h in ohttp_arr(input, "headers") {
+    if h is Array([String(k), String(v)]) {
+      req = req.set_header(k, v)
+    }
+  }
+  if ohttp_field(input, "body") is Some(String(b)) {
+    req = req.set_body(
+      @Http.HttpBody::raw(@utf8.encode(b), content_type="application/json"),
+    )
+  }
+  match client.execute(req) {
+    Success(resp) => {
+      let text = match resp.text() {
+        Success(s) => s
+        _ => ""
+      }
+      let ct : Json = match resp.headers.get("content-type") {
+        Some(v) => Json::string(v)
+        None => Json::null()
+      }
+      if op == "builder.sseKeepAlive" {
+        let frames : Array[Json] = []
+        for part in text.split("\n\n") {
+          let s = part.to_owned()
+          if s.has_prefix("data:") {
+            frames.push(Json::string(s))
+          }
+        }
+        {
+          "status": resp.status.to_double(),
+          "contentType": ct,
+          "hasKeepalive": text.contains(": keepalive\n\n"),
+          "dataFrames": Json::array(frames),
+        }
+      } else {
+        let is_json = match resp.headers.get("content-type") {
+          Some(v) => v.has_prefix("application/json")
+          None => false
+        }
+        let body_j : Json = if is_json && text != "" {
+          @json.parse(text) catch {
+            _ => Json::string(text)
+          }
+        } else {
+          Json::string(text)
+        }
+        { "status": resp.status.to_double(), "contentType": ct, "body": body_j }
+      }
+    }
+    _ => fail("http_api oracle: client execute failed")
+  }
+}
+
+///|
+async test "oracle: http_api" {
+  let fixture = @json.parse(oracle_http_api_fixture)
+  guard fixture is Object(f) && f.get("cases") is Some(Array(cases)) else {
+    fail("http_api oracle: bad fixture")
+  }
+  let client = ohttp_rt_router().to_client()
+  let outs : Map[String, Json] = Map([])
+  for c in cases {
+    guard c is Object(cc) &&
+      cc.get("op") is Some(String(op)) &&
+      cc.get("in") is Some(input) else {
+      continue
+    }
+    if op == "builder.roundtrip" || op == "builder.sseKeepAlive" {
+      outs[op + input.stringify()] = ohttp_builder_case(client, op, input)
+    }
+  }
+  let sync_runner = ohttp_runner()
+  oracle_check("http_api", oracle_http_api_fixture, oracle_http_api_allowlist, (
+    op,
+    input,
+  ) => {
+    match outs.get(op + input.stringify()) {
+      Some(v) => v
+      None => sync_runner(op, input)
+    }
+  })
 }

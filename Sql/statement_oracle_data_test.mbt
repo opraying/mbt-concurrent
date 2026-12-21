@@ -1,5 +1,5 @@
 ///|
-/// Expected compiler output generated from Effect v4.1.7 (effect/sql Statement,
+/// Expected compiler output generated from Effect v4.2.0 (effect/sql Statement,
 /// @effect/sql-pg and @effect/sql-mysql2 compilers): key -> (sql, params JSON, sql without transform).
 fn compile_oracle() -> Map[String, (String, String, String)] {
   Map::from_array([

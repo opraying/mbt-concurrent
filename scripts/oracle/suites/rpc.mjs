@@ -560,6 +560,150 @@ export const suite = {
       const s = service(fmt)
       out.push({ id: `info/${fmt}`, op: "info", tags: [], in: { fmt }, out: { contentType: s.contentType, includesFraming: s.includesFraming } })
     }
+
+    // ---- End-to-end HTTP (JSON & NDJSON) and Client/Server Duplex Protocol (live Effect 4.2.0)
+    {
+      const Eff = await load("Effect")
+      const Lay = await load("Layer")
+      const Str = await load("Stream")
+      const Log = await load("Logger")
+      const Ctx = await load("Context")
+      const HR = await load("http/HttpRouter")
+      const RpcGroup = await load("rpc/RpcGroup")
+      const RpcServer = await load("rpc/RpcServer")
+      const RpcMw = await load("rpc/RpcMiddleware")
+
+      const CurrentAuth = Ctx.Service("RpcOracleProtocolAuth")
+      class ProtoAuthMw extends RpcMw.Service()("ProtoAuthMw", {
+        provides: CurrentAuth,
+        failure: Schema.String,
+      }) {}
+
+      const Add = Rpc.make("Add", {
+        payload: Schema.Struct({ a: Schema.Int, b: Schema.Int }),
+        success: Schema.Int,
+      })
+      const Divide = Rpc.make("Divide", {
+        payload: Schema.Struct({ a: Schema.Int, b: Schema.Int }),
+        success: Schema.Int,
+        error: Schema.String,
+      })
+      const Range = Rpc.make("Range", {
+        payload: Schema.Struct({ n: Schema.Int }),
+        success: Schema.Int,
+        error: Schema.String,
+        stream: true,
+      })
+      const Secret = Rpc.make("Secret", {
+        payload: Schema.Struct({}),
+        success: Schema.String,
+        error: Schema.String,
+      }).middleware(ProtoAuthMw)
+
+      const ProtoGroup = RpcGroup.make(Add, Divide, Range, Secret)
+      const ProtoHandlers = ProtoGroup.toLayer({
+        Add: ({ a, b }) => Eff.succeed(a + b),
+        Divide: ({ a, b }) => (b === 0 ? Eff.fail("div_by_zero") : Eff.succeed(Math.trunc(a / b))),
+        Range: ({ n }) => {
+          if (n < 0) return Str.concat(Str.fromIterable([1, 2]), Str.fail("neg_range"))
+          const xs = []
+          for (let i = 1; i <= n; i++) xs.push(i)
+          return Str.fromIterable(xs)
+        },
+        Secret: () => Eff.gen(function* () {
+          const auth = yield* CurrentAuth
+          return "ok:" + auth
+        }),
+      })
+      const ProtoAuthLive = Lay.succeed(ProtoAuthMw, (effect, { headers }) => {
+        const key = headers["x-api-key"]
+        if (key === "s3cr3t") return Eff.provideService(effect, CurrentAuth, key)
+        const auth = headers["authorization"]
+        if (auth === "Bearer tok-1") return Eff.provideService(effect, CurrentAuth, "bearer")
+        return Eff.fail("unauthorized")
+      })
+
+      const httpCases = [
+        ["add", [{ _tag: "Request", id: "1", tag: "Add", payload: { a: 2, b: 3 }, headers: [] }], []],
+        ["div_ok", [{ _tag: "Request", id: "2", tag: "Divide", payload: { a: 10, b: 2 }, headers: [] }], []],
+        ["div_err", [{ _tag: "Request", id: "3", tag: "Divide", payload: { a: 10, b: 0 }, headers: [] }], []],
+        ["range_3", [{ _tag: "Request", id: "4", tag: "Range", payload: { n: 3 }, headers: [] }], []],
+        ["range_0", [{ _tag: "Request", id: "5", tag: "Range", payload: { n: 0 }, headers: [] }], []],
+        ["range_err", [{ _tag: "Request", id: "6", tag: "Range", payload: { n: -1 }, headers: [] }], []],
+        ["secret_no_hdr", [{ _tag: "Request", id: "7", tag: "Secret", payload: {}, headers: [] }], []],
+        ["secret_http_hdr", [{ _tag: "Request", id: "8", tag: "Secret", payload: {}, headers: [] }], [["x-api-key", "s3cr3t"]]],
+        ["secret_env_hdr", [{ _tag: "Request", id: "9", tag: "Secret", payload: {}, headers: [["authorization", "Bearer tok-1"]] }], []],
+        ["secret_bad_hdr", [{ _tag: "Request", id: "10", tag: "Secret", payload: {}, headers: [["x-api-key", "wrong"]] }], []],
+        ["batch_two", [
+          { _tag: "Request", id: "11", tag: "Add", payload: { a: 4, b: 5 }, headers: [] },
+          { _tag: "Request", id: "12", tag: "Divide", payload: { a: 8, b: 0 }, headers: [] },
+        ], []],
+      ]
+
+      for (const [fmt, serLayer, ct] of [
+        ["json", RS.layerJson, "application/json"],
+        ["ndjson", RS.layerNdjson, "application/x-ndjson"],
+      ]) {
+        const appLayer = RpcServer.layer(ProtoGroup).pipe(
+          Lay.provide(ProtoHandlers),
+          Lay.provide(ProtoAuthLive),
+          Lay.provide(RpcServer.layerProtocolHttp({ path: "/rpc" })),
+          Lay.provide(serLayer),
+          Lay.merge(Log.layer([])),
+        )
+        const { handler, dispose } = HR.toWebHandler(appLayer)
+        try {
+          for (const [name, msgs, hdrs] of httpCases) {
+            const body = fmt === "json"
+              ? JSON.stringify(msgs)
+              : msgs.map((m) => JSON.stringify(m)).join("\n") + "\n"
+            const resp = await handler(new Request("http://localhost/rpc", {
+              method: "POST",
+              headers: { "content-type": ct, ...Object.fromEntries(hdrs) },
+              body,
+            }))
+            const text = await resp.text()
+            const parsed = fmt === "json"
+              ? JSON.parse(text)
+              : text.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+            out.push({
+              id: `protocol/http/${fmt}/${name}`,
+              op: "protocolHttp",
+              tags: [],
+              in: { fmt, msgs, headers: hdrs },
+              out: { status: resp.status, contentType: resp.headers.get("content-type"), responses: parsed },
+            })
+          }
+        } finally {
+          await dispose()
+        }
+      }
+
+      // Client/Server round-trip outcomes (tested in MoonBit over BOTH HTTP-NDJSON and Socket-NDJSON duplex)
+      const clientOutcomes = [
+        ["unary_add", "Add", { a: 7, b: 8 }, [], { ok: 15 }],
+        ["unary_div_ok", "Divide", { a: 20, b: 4 }, [], { ok: 5 }],
+        ["unary_div_err", "Divide", { a: 20, b: 0 }, [], { err: "div_by_zero" }],
+        ["stream_range_3", "Range", { n: 3 }, [], { ok: [1, 2, 3] }],
+        ["stream_range_0", "Range", { n: 0 }, [], { ok: [] }],
+        ["stream_range_err", "Range", { n: -1 }, [], { chunks: [1, 2], err: "neg_range" }],
+        ["mw_secret_missing", "Secret", {}, [], { err: "unauthorized" }],
+        ["mw_secret_apikey", "Secret", {}, [["x-api-key", "s3cr3t"]], { ok: "ok:s3cr3t" }],
+        ["mw_secret_bearer", "Secret", {}, [["authorization", "Bearer tok-1"]], { ok: "ok:bearer" }],
+      ]
+      for (const transport of ["http_ndjson", "socket_ndjson"]) {
+        for (const [name, tag, payload, headers, expected] of clientOutcomes) {
+          out.push({
+            id: `protocol/client/${transport}/${name}`,
+            op: "protocolClient",
+            tags: [],
+            in: { transport, tag, payload, headers },
+            out: expected,
+          })
+        }
+      }
+    }
+
     return out
   }
 }

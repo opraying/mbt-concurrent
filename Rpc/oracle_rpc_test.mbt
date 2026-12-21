@@ -561,6 +561,11 @@ fn orpc_run(op : String, input : Json) -> Json raise {
         Some(out) => out
         None => fail("rpc oracle: serve case not run")
       }
+    "protocolHttp" | "protocolClient" =>
+      match orpc_served.get(op + input.stringify()) {
+        Some(out) => out
+        None => fail("rpc oracle: protocol case not run")
+      }
     "isTerminal" => Json::boolean(orpc_server(input).is_terminal_response())
     "info" => {
       let s = orpc_serialization(orpc_str(input, "fmt"), Json::null())
@@ -629,6 +634,298 @@ async fn orpc_call(input : Json) -> Json {
 }
 
 ///|
+fn orpc_proto_defs() -> (
+  @Rpc.Rpc[(Int32, Int32), Int32, String],
+  @Rpc.Rpc[(Int32, Int32), Int32, String],
+  @Rpc.Rpc[Int32, Int32, String],
+  @Rpc.Rpc[Json, String, String],
+  @Rpc.RpcGroup,
+  @Rpc.RpcHandlers,
+) {
+  let pair_schema = @Schema.Schema::struct2(
+    @Schema.Field::required("a", @Schema.Schema::int()),
+    @Schema.Field::required("b", @Schema.Schema::int()),
+    build=(a, b) => (a, b),
+    deconstruct=p => p,
+  )
+  let n_schema = @Schema.Schema::struct1(
+    @Schema.Field::required("n", @Schema.Schema::int()),
+    build=n => n,
+    deconstruct=n => n,
+  )
+  let empty_obj_schema = @Schema.Schema::json()
+  let add_rpc = @Rpc.Rpc::make(
+    "Add",
+    payload=pair_schema,
+    success=@Schema.Schema::int(),
+    error=@Schema.Schema::string(),
+  )
+  let div_rpc = @Rpc.Rpc::make(
+    "Divide",
+    payload=pair_schema,
+    success=@Schema.Schema::int(),
+    error=@Schema.Schema::string(),
+  )
+  let range_rpc = @Rpc.Rpc::make_stream(
+    "Range",
+    payload=n_schema,
+    success=@Schema.Schema::int(),
+    error=@Schema.Schema::string(),
+  )
+  let auth_tag : @Layer.ServiceTag[String] = @Layer.ServiceTag::new(
+    "rpc-oracle/ProtoAuth",
+  )
+  let auth_mw = @Rpc.RpcMiddleware::before(name="ProtoAuthMw", on_request=ctx => {
+    match ctx.header("x-api-key") {
+      Some("s3cr3t") =>
+        Success(ctx.with_context(@Layer.Context::make(auth_tag, "s3cr3t")))
+      _ =>
+        match ctx.header("authorization") {
+          Some("Bearer tok-1") =>
+            Success(ctx.with_context(@Layer.Context::make(auth_tag, "bearer")))
+          _ => Failure(Json::string("unauthorized"))
+        }
+    }
+  })
+  let secret_rpc = @Rpc.Rpc::make(
+    "Secret",
+    payload=empty_obj_schema,
+    success=@Schema.Schema::string(),
+    error=@Schema.Schema::string(),
+  ).middleware(auth_mw)
+  let group = @Rpc.RpcGroup::empty()
+    .add(add_rpc)
+    .add(div_rpc)
+    .add(range_rpc)
+    .add(secret_rpc)
+  let handlers = @Rpc.RpcHandlers::empty()
+    .handle(add_rpc, (p, _ctx) => Success(p.0 + p.1))
+    .handle(div_rpc, (p, _ctx) => {
+      if p.1 == 0 {
+        Failure("div_by_zero")
+      } else {
+        Success(p.0 / p.1)
+      }
+    })
+    .handle_stream(range_rpc, (n, _ctx) => {
+      if n < 0 {
+        @Stream.Stream::from_iter([1, 2].iter()).concat(
+          @Stream.Stream::fail("neg_range"),
+        )
+      } else {
+        let xs : Array[Int32] = []
+        for i = 1; i <= n; i = i + 1 {
+          xs.push(i)
+        }
+        @Stream.Stream::from_iter(xs.iter())
+      }
+    })
+    .handle(secret_rpc, (_u, ctx) => {
+      let auth = ctx.context.get(auth_tag).unwrap_or("")
+      Success("ok:" + auth)
+    })
+  (add_rpc, div_rpc, range_rpc, secret_rpc, group, handlers)
+}
+
+///|
+async fn orpc_protocol_http(input : Json) -> Json {
+  let (_, _, _, _, group, handlers) = orpc_proto_defs()
+  let fmt = orpc_str(input, "fmt")
+  let (ser, ct) = match fmt {
+    "json" => (@Rpc.RpcSerialization::json(), "application/json")
+    "ndjson" => (@Rpc.RpcSerialization::ndjson(), "application/x-ndjson")
+    other => fail("rpc oracle: unknown http fmt " + other)
+  }
+  let router = @Rpc.RpcServer::to_http_router(
+    group,
+    handlers,
+    path="/rpc",
+    serialization=ser,
+    disable_tracing=true,
+  )
+  let http = router.to_client()
+  let msgs = match orpc_field(input, "msgs") {
+    Array(xs) => xs
+    _ => fail("rpc oracle: msgs")
+  }
+  let body_str = if fmt == "json" {
+    Json::array(msgs).stringify()
+  } else {
+    let lines = msgs.map(m => m.stringify())
+    lines.join("\n") + "\n"
+  }
+  let mut req = @Http.HttpClientRequest::post(
+    "http://localhost/rpc",
+    body=@Http.HttpBody::raw(@utf8.encode(body_str), content_type=ct),
+  )
+  if orpc_field(input, "headers") is Array(hdrs) {
+    for h in hdrs {
+      if h is Array([String(k), String(v)]) {
+        req = req.set_header(k, v)
+      }
+    }
+  }
+  match http.execute(req) {
+    Success(resp) => {
+      let text = match resp.text() {
+        Success(s) => s
+        _ => ""
+      }
+      let resp_ct : Json = match resp.headers.get("content-type") {
+        Some(v) => Json::string(v)
+        None => Json::null()
+      }
+      let responses : Json = if fmt == "json" {
+        @json.parse(text)
+      } else {
+        let arr : Array[Json] = []
+        for line in text.split("\n") {
+          let s = line.to_owned().trim().to_owned()
+          if s != "" {
+            arr.push(@json.parse(s))
+          }
+        }
+        Json::array(arr)
+      }
+      {
+        "status": resp.status.to_double(),
+        "contentType": resp_ct,
+        "responses": responses,
+      }
+    }
+    _ => fail("rpc oracle: http execute failed")
+  }
+}
+
+///|
+async fn orpc_protocol_client(input : Json) -> Json {
+  let (add_rpc, div_rpc, range_rpc, secret_rpc, group, handlers) = orpc_proto_defs()
+  let transport = orpc_str(input, "transport")
+  let tag = orpc_str(input, "tag")
+  let payload = orpc_field(input, "payload")
+  let hdr_pairs : Array[(String, String)] = []
+  if orpc_field(input, "headers") is Array(hdrs) {
+    for h in hdrs {
+      if h is Array([String(k), String(v)]) {
+        hdr_pairs.push((k, v))
+      }
+    }
+  }
+  let mws : Array[@Rpc.RpcMiddlewareClient] = if hdr_pairs.is_empty() {
+    []
+  } else {
+    [
+      @Rpc.RpcMiddlewareClient::with_headers(
+        @Http.Headers::from_input(hdr_pairs[:]),
+      ),
+    ]
+  }
+  let out_ref : Ref[Json] = { val: Json::null(), }
+  @async.with_task_group(tg => {
+    let client : @Rpc.RpcClient = match transport {
+      "http_ndjson" =>
+        @Rpc.RpcTest::make_http_client(
+          group,
+          handlers,
+          path="/rpc",
+          serialization=@Rpc.RpcSerialization::ndjson(),
+          middlewares=mws[:],
+          disable_tracing=true,
+        )
+      "socket_ndjson" => {
+        let ser = @Rpc.RpcSerialization::ndjson()
+        let server_parser = ser.make_parser()
+        let client_parser = ser.make_parser()
+        let deliver_to_client : Ref[(@Rpc.FromServer) -> Unit] = {
+          val: _ => (),
+        }
+        let server = @Rpc.RpcServer::make_no_serialization(
+          group,
+          handlers,
+          on_from_server=(_cid, resp) => {
+            if server_parser.encode(resp.to_json()) is Some(wire) {
+              let frames = client_parser.decode(wire) catch { _ => [] }
+              for f in frames {
+                if @Rpc.FromServer::from_json(f) is Ok(m) {
+                  (deliver_to_client.val)(m)
+                }
+              }
+            }
+          },
+          disable_tracing=true,
+          supports_ack=true,
+        )
+        let (c, write_from_server) = @Rpc.RpcClient::make_no_serialization(
+          on_from_client=msg => {
+            if client_parser.encode(msg.to_json()) is Some(wire) {
+              let frames = server_parser.decode(wire) catch { _ => [] }
+              for f in frames {
+                if @Rpc.FromClient::from_json(f) is Ok(m) {
+                  server.write(tg, 0, m)
+                }
+              }
+            }
+          },
+          supports_ack=true,
+          middlewares=mws[:],
+          disable_tracing=true,
+        )
+        deliver_to_client.val = write_from_server
+        c
+      }
+      other => fail("rpc oracle: unknown transport " + other)
+    }
+    let res : Json = match tag {
+      "Add" => {
+        guard payload is { "a": Number(a, ..), "b": Number(b, ..), .. } else {
+          fail("rpc oracle: Add payload")
+        }
+        match client.call(add_rpc, (a.to_int(), b.to_int())) {
+          Success(v) => { "ok": v.to_double() }
+          Failure(RpcError(e)) => { "err": Json::string(e) }
+          other => { "other": Json::string(@debug.to_string(other)) }
+        }
+      }
+      "Divide" => {
+        guard payload is { "a": Number(a, ..), "b": Number(b, ..), .. } else {
+          fail("rpc oracle: Divide payload")
+        }
+        match client.call(div_rpc, (a.to_int(), b.to_int())) {
+          Success(v) => { "ok": v.to_double() }
+          Failure(RpcError(e)) => { "err": Json::string(e) }
+          other => { "other": Json::string(@debug.to_string(other)) }
+        }
+      }
+      "Range" => {
+        guard payload is { "n": Number(n, ..), .. } else {
+          fail("rpc oracle: Range payload")
+        }
+        let collected : Array[Json] = []
+        let st = client
+          .call_stream(range_rpc, n.to_int())
+          .tap(v => collected.push(Json::number(v.to_double())))
+        match st.run_drain() {
+          Success(_) => { "ok": Json::array(collected) }
+          Failure(RpcError(e)) =>
+            { "chunks": Json::array(collected), "err": Json::string(e) }
+          other => { "other": Json::string(@debug.to_string(other)) }
+        }
+      }
+      "Secret" =>
+        match client.call(secret_rpc, Json::object(Map([]))) {
+          Success(v) => { "ok": Json::string(v) }
+          Failure(RpcError(e)) => { "err": Json::string(e) }
+          other => { "other": Json::string(@debug.to_string(other)) }
+        }
+      other => fail("rpc oracle: unknown tag " + other)
+    }
+    client.close()
+    out_ref.val = res
+  })
+  out_ref.val
+}
+
+///|
 /// Results of the (async) "serve" cases, computed before `oracle_check`.
 let orpc_served : Map[String, Json] = Map([])
 
@@ -648,6 +945,18 @@ async test "oracle: Rpc wire formats against Effect" {
       }
     } else if c is { "op": "call", "in": input, .. } {
       orpc_served[input.stringify()] = orpc_call(input) catch {
+        _ => { "raised": true }
+      }
+    } else if c is { "op": "protocolHttp", "in": input, .. } {
+      orpc_served["protocolHttp" + input.stringify()] = orpc_protocol_http(
+        input,
+      ) catch {
+        _ => { "raised": true }
+      }
+    } else if c is { "op": "protocolClient", "in": input, .. } {
+      orpc_served["protocolClient" + input.stringify()] = orpc_protocol_client(
+        input,
+      ) catch {
         _ => { "raised": true }
       }
     }

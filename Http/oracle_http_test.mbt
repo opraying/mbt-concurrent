@@ -434,6 +434,233 @@ fn[A] oht_outcome(o : @Concurrent.Outcome[A, String], f : (A) -> Json) -> Json {
 }
 
 ///|
+fn oht_method(s : String) -> @Http.HttpMethod raise {
+  match s {
+    "GET" => Get
+    "HEAD" => Head
+    "POST" => Post
+    "PUT" => Put
+    "PATCH" => Patch
+    "DELETE" => Delete
+    "OPTIONS" => Options
+    other => fail("http oracle: unknown method " + other)
+  }
+}
+
+///|
+fn oht_base_router() -> @Http.HttpRouter {
+  let sub = @Http.HttpRouter::empty().get("/ping", _req => {
+    Success(@Http.HttpServerResponse::text("pong"))
+  })
+  @Http.HttpRouter::empty()
+  .get("/hello", _req => Success(@Http.HttpServerResponse::text("hi")))
+  .get("/users/me", _req => Success(@Http.HttpServerResponse::text("static-me")))
+  .get("/users/:id", req => {
+    let obj : Map[String, Json] = Map([])
+    for k, v in req.params {
+      obj[k] = Json::string(v)
+    }
+    Success(@Http.HttpServerResponse::json(Json::object(obj)))
+  })
+  .get("/orgs/:org/repos/:repo", req => {
+    let obj : Map[String, Json] = Map([])
+    for k, v in req.params {
+      obj[k] = Json::string(v)
+    }
+    Success(@Http.HttpServerResponse::json(Json::object(obj)))
+  })
+  .get("/files/*", req => {
+    let obj : Map[String, Json] = Map([])
+    for k, v in req.params {
+      if k == "*" {
+        obj["*"] = Json::string(v)
+      }
+    }
+    Success(@Http.HttpServerResponse::json(Json::object(obj)))
+  })
+  .post("/items", _req => {
+    Success(@Http.HttpServerResponse::text("created", status=201))
+  })
+  .mount("/api/v1", sub)
+}
+
+///|
+fn oht_filter_headers(h : @Http.Headers) -> Json {
+  let pairs : Array[(String, String)] = []
+  for pair in h.to_array() {
+    let (k, v) = pair
+    if k.has_prefix("access-control-") || k == "vary" || k.has_prefix("x-") {
+      pairs.push((k, v))
+    }
+  }
+  pairs.sort_by((a, b) => a.0.lexical_compare(b.0))
+  oht_pairs(pairs)
+}
+
+///|
+async fn oht_run_router_req(
+  router : @Http.HttpRouter,
+  method_s : String,
+  path : String,
+  headers : Array[(String, String)],
+) -> (Int32, String, @Http.Headers) {
+  let client = router.to_client()
+  let mut req = @Http.HttpClientRequest::make(
+    oht_method(method_s),
+    "http://localhost" + path,
+  )
+  for pair in headers {
+    req = req.set_header(pair.0, pair.1)
+  }
+  match client.execute(req) {
+    Success(resp) => {
+      let body = match resp.text() {
+        Success(s) => s
+        _ => ""
+      }
+      (resp.status, body, resp.headers)
+    }
+    _ => fail("http oracle: router client failed")
+  }
+}
+
+///|
+async fn oht_router_dispatch(input : Json) -> Json {
+  guard input is Object(o) &&
+    o.get("method") is Some(String(m)) &&
+    o.get("path") is Some(String(p)) else {
+    fail("http oracle: bad router.dispatch input")
+  }
+  let (status, body, _hdrs) = oht_run_router_req(oht_base_router(), m, p, [])
+  { "status": status.to_double(), "body": body }
+}
+
+///|
+async fn oht_router_cors(input : Json) -> Json {
+  guard input is Object(o) &&
+    o.get("config") is Some(String(cfg)) &&
+    o.get("method") is Some(String(m)) &&
+    o.get("path") is Some(String(p)) &&
+    o.get("headers") is Some(hdrs_j) else {
+    fail("http oracle: bad router.cors input")
+  }
+  let opts = match cfg {
+    "default" => @Http.CorsOptions::new()
+    "single_origin" =>
+      @Http.CorsOptions::new(
+        allowed_origins=["https://app.example.com"],
+        allowed_methods=[Get, Post],
+        allowed_headers=["Content-Type", "Authorization"],
+        exposed_headers=["X-Request-Id", "X-Total"],
+        credentials=true,
+        max_age=600,
+      )
+    "multi_origin" =>
+      @Http.CorsOptions::new(
+        allowed_origins=["https://a.example.com", "https://b.example.com"],
+        allowed_methods=[Get, Post],
+        allowed_headers=["Authorization"],
+        exposed_headers=["X-Trace"],
+        credentials=true,
+        max_age=300,
+      )
+    other => fail("http oracle: unknown cors config " + other)
+  }
+  let router = oht_base_router().cors(options=opts)
+  let (status, _body, hdrs) = oht_run_router_req(
+    router,
+    m,
+    p,
+    oht_str_pairs(hdrs_j),
+  )
+  { "status": status.to_double(), "headers": oht_filter_headers(hdrs) }
+}
+
+///|
+async fn oht_router_middleware(input : Json) -> Json {
+  guard input is Object(o) &&
+    o.get("kind") is Some(String(kind)) &&
+    o.get("method") is Some(String(m)) &&
+    o.get("path") is Some(String(p)) &&
+    o.get("headers") is Some(hdrs_j) else {
+    fail("http oracle: bad router.middleware input")
+  }
+  let base = @Http.HttpRouter::empty()
+    .get("/trace", req => {
+      let trace = req.headers.get("x-trace").unwrap_or("")
+      Success(
+        @Http.HttpServerResponse::text(
+          trace,
+          headers=@Http.Headers::from_input([("x-order", "handler")]),
+        ),
+      )
+    })
+    .get("/host", req => {
+      Success(
+        @Http.HttpServerResponse::text(req.headers.get("host").unwrap_or("")),
+      )
+    })
+  let mw_outer = @Http.HttpMiddleware::make(app => {
+    req => {
+      let prev = req.headers.get("x-trace").unwrap_or("")
+      let next_val = if prev == "" { "outer" } else { prev + ">outer" }
+      let next_req = req.modify(headers=req.headers.set("x-trace", next_val))
+      match @Http.run_app(app, next_req) {
+        Success(resp) => {
+          let rprev = resp.headers.get("x-order").unwrap_or("")
+          let rnext = if rprev == "" { "outer" } else { rprev + ">outer" }
+          Success(resp.set_header("x-order", rnext))
+        }
+        other => other
+      }
+    }
+  })
+  let mw_inner = @Http.HttpMiddleware::make(app => {
+    req => {
+      let prev = req.headers.get("x-trace").unwrap_or("")
+      let next_val = if prev == "" { "inner" } else { prev + ">inner" }
+      let next_req = req.modify(headers=req.headers.set("x-trace", next_val))
+      match @Http.run_app(app, next_req) {
+        Success(resp) => {
+          let rprev = resp.headers.get("x-order").unwrap_or("")
+          let rnext = if rprev == "" { "inner" } else { rprev + ">inner" }
+          Success(resp.set_header("x-order", rnext))
+        }
+        other => other
+      }
+    }
+  })
+  let mw_guard = @Http.HttpMiddleware::make(app => {
+    req => {
+      if req.headers.get("x-auth") != Some("ok") {
+        return Success(
+          @Http.HttpServerResponse::text("unauthorized", status=401),
+        )
+      }
+      @Http.run_app(app, req)
+    }
+  })
+  let router = match kind {
+    "compose" => base.use_middleware(mw_outer.compose(mw_inner))
+    "guard" => base.use_middleware(mw_guard)
+    "x_forwarded" =>
+      base.use_middleware(@Http.HttpMiddleware::x_forwarded_headers())
+    other => fail("http oracle: unknown middleware kind " + other)
+  }
+  let (status, body, hdrs) = oht_run_router_req(
+    router,
+    m,
+    p,
+    oht_str_pairs(hdrs_j),
+  )
+  {
+    "status": status.to_double(),
+    "body": body,
+    "headers": oht_filter_headers(hdrs),
+  }
+}
+
+///|
 async test "oracle: Http headers, params, cookies and URLs match Effect" {
   // The harness runner is synchronous, so the async Template cases are
   // evaluated here first.
@@ -459,6 +686,11 @@ async test "oracle: Http headers, params, cookies and URLs match Effect" {
           @Http.Template::stream(oht_template_parts(input)).run_collect(),
           xs => Json::array(xs.map(Json::string)),
         )
+      "router.dispatch" =>
+        outs[op + input.stringify()] = oht_router_dispatch(input)
+      "router.cors" => outs[op + input.stringify()] = oht_router_cors(input)
+      "router.middleware" =>
+        outs[op + input.stringify()] = oht_router_middleware(input)
       _ => ()
     }
   }

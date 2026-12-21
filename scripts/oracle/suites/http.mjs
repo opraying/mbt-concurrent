@@ -318,6 +318,235 @@ export const suite = {
       const [s, a] = tplArgs(parts)
       add("template.stream", JSON.stringify(parts), parts, await tplExit(Str.runCollect(Tpl.stream(s, ...a))))
     }
+
+    // ---- HttpRouter dispatch, CORS, and middleware composition (live Effect 4.2.0)
+    const HR = await load("http/HttpRouter")
+    const HM = await load("http/HttpMiddleware")
+    const HSR = await load("http/HttpServerRequest")
+    const HSP = await load("http/HttpServerResponse")
+    const Log = await load("Logger")
+
+    const quietLayer = Log.layer([])
+    const runWeb = async (layer, reqs) => {
+      const { handler, dispose } = HR.toWebHandler(Lay.mergeAll(layer, quietLayer))
+      try {
+        const res = []
+        for (const r of reqs) {
+          const resp = await handler(new Request("http://localhost" + r.path, { method: r.method, headers: r.headers ?? {} }))
+          const hdrs = Object.fromEntries(
+            [...resp.headers.entries()]
+              .filter(([k]) => k.startsWith("access-control-") || k === "vary" || k.startsWith("x-"))
+              .sort(([a], [b]) => a.localeCompare(b))
+          )
+          res.push({ status: resp.status, body: await resp.text(), headers: hdrs })
+        }
+        return res
+      } finally {
+        await dispose()
+      }
+    }
+
+    const baseRoutes = Lay.mergeAll(
+      HR.add("GET", "/hello", Eff.succeed(HSP.text("hi"))),
+      HR.add("GET", "/users/me", Eff.succeed(HSP.text("static-me"))),
+      HR.add("GET", "/users/:id", Eff.gen(function* () {
+        const params = yield* HR.params
+        return HSP.jsonUnsafe(params)
+      })),
+      HR.add("GET", "/orgs/:org/repos/:repo", Eff.gen(function* () {
+        const params = yield* HR.params
+        return HSP.jsonUnsafe(params)
+      })),
+      HR.add("GET", "/files/*", Eff.gen(function* () {
+        const params = yield* HR.params
+        return HSP.jsonUnsafe(params)
+      })),
+      HR.add("POST", "/items", Eff.succeed(HSP.text("created", { status: 201 }))),
+      HR.add("GET", "/api/v1/ping", Eff.succeed(HSP.text("pong"))),
+    )
+
+    const dispatchReqs = [
+      { id: "get_static", method: "GET", path: "/hello" },
+      { id: "head_fallback", method: "HEAD", path: "/hello" },
+      { id: "static_beats_param", method: "GET", path: "/users/me" },
+      { id: "param_single", method: "GET", path: "/users/42" },
+      { id: "param_trailing_slash", method: "GET", path: "/users/42/" },
+      { id: "param_percent_decoded", method: "GET", path: "/users/alice%20smith" },
+      { id: "param_multi", method: "GET", path: "/orgs/acme/repos/mbt" },
+      { id: "wildcard", method: "GET", path: "/files/a/b/c" },
+      { id: "post_201", method: "POST", path: "/items" },
+      { id: "method_mismatch_404", method: "POST", path: "/hello" },
+      { id: "not_found_404", method: "GET", path: "/missing" },
+      { id: "mounted_prefix", method: "GET", path: "/api/v1/ping" },
+    ]
+    const dispatchRes = await runWeb(baseRoutes, dispatchReqs)
+    for (let k = 0; k < dispatchReqs.length; k++) {
+      const r = dispatchReqs[k]
+      add("router.dispatch", r.id, { method: r.method, path: r.path }, {
+        status: dispatchRes[k].status,
+        body: dispatchRes[k].body,
+      })
+    }
+
+    // ---- router.cors
+    const corsConfigs = [
+      {
+        name: "default",
+        opts: {},
+        reqs: [
+          { id: "preflight_req_hdrs", method: "OPTIONS", path: "/items", headers: { origin: "https://any.example.com", "access-control-request-method": "POST", "access-control-request-headers": "x-custom" } },
+          { id: "preflight_no_req_hdrs", method: "OPTIONS", path: "/items", headers: { origin: "https://any.example.com", "access-control-request-method": "POST" } },
+          { id: "simple_origin", method: "GET", path: "/hello", headers: { origin: "https://any.example.com" } },
+          { id: "simple_no_origin", method: "GET", path: "/hello", headers: {} },
+          { id: "not_found_with_origin", method: "GET", path: "/missing", headers: { origin: "https://any.example.com" } },
+        ],
+      },
+      {
+        name: "single_origin",
+        opts: {
+          allowedOrigins: ["https://app.example.com"],
+          allowedMethods: ["GET", "POST"],
+          allowedHeaders: ["Content-Type", "Authorization"],
+          exposedHeaders: ["X-Request-Id", "X-Total"],
+          credentials: true,
+          maxAge: 600,
+        },
+        reqs: [
+          { id: "preflight_allowed", method: "OPTIONS", path: "/items", headers: { origin: "https://app.example.com", "access-control-request-method": "POST" } },
+          { id: "preflight_other", method: "OPTIONS", path: "/items", headers: { origin: "https://evil.example.com", "access-control-request-method": "POST" } },
+          { id: "simple_allowed", method: "GET", path: "/hello", headers: { origin: "https://app.example.com" } },
+          { id: "simple_no_origin", method: "GET", path: "/hello", headers: {} },
+        ],
+      },
+      {
+        name: "multi_origin",
+        opts: {
+          allowedOrigins: ["https://a.example.com", "https://b.example.com"],
+          allowedMethods: ["GET", "POST"],
+          allowedHeaders: ["Authorization"],
+          exposedHeaders: ["X-Trace"],
+          credentials: true,
+          maxAge: 300,
+        },
+        reqs: [
+          { id: "preflight_a", method: "OPTIONS", path: "/items", headers: { origin: "https://a.example.com", "access-control-request-method": "POST" } },
+          { id: "preflight_b", method: "OPTIONS", path: "/items", headers: { origin: "https://b.example.com", "access-control-request-method": "POST" } },
+          { id: "preflight_denied", method: "OPTIONS", path: "/items", headers: { origin: "https://evil.example.com", "access-control-request-method": "POST" } },
+          { id: "simple_a", method: "GET", path: "/hello", headers: { origin: "https://a.example.com" } },
+          { id: "simple_denied", method: "GET", path: "/hello", headers: { origin: "https://evil.example.com" } },
+          { id: "simple_no_origin", method: "GET", path: "/hello", headers: {} },
+        ],
+      },
+    ]
+    for (const cfg of corsConfigs) {
+      const layer = Lay.mergeAll(baseRoutes, HR.cors(cfg.opts))
+      const res = await runWeb(layer, cfg.reqs)
+      for (let k = 0; k < cfg.reqs.length; k++) {
+        const r = cfg.reqs[k]
+        add("router.cors", cfg.name + "/" + r.id, {
+          config: cfg.name,
+          method: r.method,
+          path: r.path,
+          headers: Object.entries(r.headers),
+        }, {
+          status: res[k].status,
+          headers: Object.entries(res[k].headers),
+        })
+      }
+    }
+
+    // ---- router.middleware (composition order, short-circuit, xForwardedHeaders)
+    const mwOuter = HM.make((app) =>
+      Eff.gen(function* () {
+        const req = yield* HSR.HttpServerRequest
+        const prev = req.headers["x-trace"] ?? ""
+        const nextReq = req.modify({ headers: H.set(req.headers, "x-trace", prev ? prev + ">outer" : "outer") })
+        const resp = yield* Eff.provideService(app, HSR.HttpServerRequest, nextReq)
+        const rprev = resp.headers["x-order"] ?? ""
+        return HSP.setHeader(resp, "x-order", rprev ? rprev + ">outer" : "outer")
+      })
+    )
+    const mwInner = HM.make((app) =>
+      Eff.gen(function* () {
+        const req = yield* HSR.HttpServerRequest
+        const prev = req.headers["x-trace"] ?? ""
+        const nextReq = req.modify({ headers: H.set(req.headers, "x-trace", prev ? prev + ">inner" : "inner") })
+        const resp = yield* Eff.provideService(app, HSR.HttpServerRequest, nextReq)
+        const rprev = resp.headers["x-order"] ?? ""
+        return HSP.setHeader(resp, "x-order", rprev ? rprev + ">inner" : "inner")
+      })
+    )
+    const mwGuard = HM.make((app) =>
+      Eff.gen(function* () {
+        const req = yield* HSR.HttpServerRequest
+        if (req.headers["x-auth"] !== "ok") {
+          return HSP.text("unauthorized", { status: 401 })
+        }
+        return yield* app
+      })
+    )
+    const mwRoutes = Lay.mergeAll(
+      HR.add("GET", "/trace", Eff.gen(function* () {
+        const req = yield* HSR.HttpServerRequest
+        return HSP.text(req.headers["x-trace"] ?? "", { headers: { "x-order": "handler" } })
+      })),
+      HR.add("GET", "/host", Eff.gen(function* () {
+        const req = yield* HSR.HttpServerRequest
+        return HSP.text(req.headers["host"] ?? "")
+      })),
+    )
+
+    {
+      const layer = Lay.mergeAll(mwRoutes, HR.middleware(HM.make((app) => mwOuter(mwInner(app))), { global: true }))
+      const [res] = await runWeb(layer, [{ method: "GET", path: "/trace", headers: {} }])
+      add("router.middleware", "compose_order", { kind: "compose", method: "GET", path: "/trace", headers: [] }, {
+        status: res.status,
+        body: res.body,
+        headers: Object.entries(res.headers),
+      })
+    }
+    {
+      const layer = Lay.mergeAll(mwRoutes, HR.middleware(mwGuard, { global: true }))
+      const [deny, allow] = await runWeb(layer, [
+        { method: "GET", path: "/trace", headers: {} },
+        { method: "GET", path: "/trace", headers: { "x-auth": "ok" } },
+      ])
+      add("router.middleware", "guard_deny", { kind: "guard", method: "GET", path: "/trace", headers: [] }, {
+        status: deny.status,
+        body: deny.body,
+        headers: Object.entries(deny.headers),
+      })
+      add("router.middleware", "guard_allow", { kind: "guard", method: "GET", path: "/trace", headers: [["x-auth", "ok"]] }, {
+        status: allow.status,
+        body: allow.body,
+        headers: Object.entries(allow.headers),
+      })
+    }
+    {
+      const mwHeader = HM.make((app) =>
+        Eff.gen(function* () {
+          const req = yield* HSR.HttpServerRequest
+          const xfh = req.headers["x-forwarded-host"]
+          const nextReq = xfh ? req.modify({ headers: H.set(req.headers, "host", xfh.split(",")[0].trim()) }) : req
+          return yield* Eff.provideService(app, HSR.HttpServerRequest, nextReq)
+        })
+      )
+      const layer = Lay.mergeAll(mwRoutes, HR.middleware(mwHeader, { global: true }))
+      const [xf1, xf2] = await runWeb(layer, [
+        { method: "GET", path: "/host", headers: { "x-forwarded-host": "public.example.com" } },
+        { method: "GET", path: "/host", headers: { "x-forwarded-host": "first.example.com, second.example.com" } },
+      ])
+      add("router.middleware", "x_forwarded_single", { kind: "x_forwarded", method: "GET", path: "/host", headers: [["x-forwarded-host", "public.example.com"]] }, {
+        status: xf1.status,
+        body: xf1.body,
+        headers: Object.entries(xf1.headers),
+      })
+      add("router.middleware", "x_forwarded_multi", { kind: "x_forwarded", method: "GET", path: "/host", headers: [["x-forwarded-host", "first.example.com, second.example.com"]] }, {
+        status: xf2.status,
+        body: xf2.body,
+        headers: Object.entries(xf2.headers),
+      })
+    }
     return out
   }
 }
