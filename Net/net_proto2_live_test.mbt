@@ -129,10 +129,10 @@ async test "proto2 live WebSocket: connect with trust over wss:// to a non-TLS p
   @async.with_timeout(20000, () => {
     @async.with_task_group(tg => {
       let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
-      let port = server.addr.port
+      let port = server.local_addr().port
       tg.spawn_bg(no_wait=true, () => {
         defer server.close()
-        let (conn, _) = server.accept()
+        let conn = server.accept()
         defer conn.close()
         // Not a TLS ServerHello: the client handshake must fail, not hang.
         conn.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
@@ -239,12 +239,12 @@ async fn p2n_read_after_close(sock : @Net.Socket) -> Unit {
 ///|
 async test "proto2 live Socket: close wakes a pending read on a client socket" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
-  let port = server.addr.port.to_int()
+  let port = server.local_addr().port.to_int()
   @async.with_timeout(20000, () => {
     @async.with_task_group(tg => {
       tg.spawn_bg(no_wait=true, () => {
         defer server.close()
-        let (conn, _) = server.accept()
+        let conn = server.accept()
         defer conn.close()
         // never writes: the client's read can only end through close
         while conn.read() is Some(_) {

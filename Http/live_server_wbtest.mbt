@@ -16,7 +16,7 @@ async test "live accept loop: transient accept errors are retried and close stop
     @socket.Addr::parse("127.0.0.1:0"),
     reuse_addr=true,
   )
-  let port = raw.addr.port.to_int()
+  let port = raw.local_addr().port.to_int()
   let closed : Ref[Bool] = { val: false, }
   let state = LiveServerState::new(closed)
   let signal : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
@@ -27,7 +27,7 @@ async test "live accept loop: transient accept errors are retried and close stop
       // EMFILE: out of file descriptors
       raise @os_error.OsError::from_errno(24, context="test accept")
     }
-    let (tcp, _) = raw.accept()
+    let tcp = raw.accept()
     tcp
   }
   let app = HttpRouter::empty()

@@ -467,10 +467,10 @@ async test "Http/live wire: HttpClient::live never sends the fragment, encodes t
 /// and closes it. Returns its port; \`serve\` must run in a task group.
 async fn wire_fake_server(tg : @async.TaskGroup, reply : String) -> Int32 {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
-  let port = server.addr.port.to_int()
+  let port = server.local_addr().port.to_int()
   tg.spawn_bg(no_wait=true, () => {
     defer server.close()
-    let (conn, _) = server.accept()
+    let conn = server.accept()
     defer conn.close()
     let _ = conn.read_until(b"\r\n\r\n"[:])
     conn.write(@utf8.encode(reply)[:])
@@ -487,7 +487,7 @@ async test "Http/live wire: HttpClient::live maps transport failures to HttpClie
   assert_true(client.get("http://[::1/") is Failure(InvalidUrlError(..)))
   // connection refused: bind then close to obtain a dead port
   let dead = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
-  let dead_port = dead.addr.port.to_int()
+  let dead_port = dead.local_addr().port.to_int()
   dead.close()
   assert_true(
     client.get("http://127.0.0.1:\{dead_port}/") is Failure(TransportError(..)),

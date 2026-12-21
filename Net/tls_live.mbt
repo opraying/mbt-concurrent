@@ -123,7 +123,7 @@ async fn tcp_connect_tls(
     tcp.close()
     return Interrupted(UserRequested("Socket::connect_tls cancelled"))
   }
-  let sock = wrap_tls_socket(tls, tcp, from_core_addr(tcp.addr()))
+  let sock = wrap_tls_socket(tls, tcp, from_core_addr(tcp.remote_addr()))
   if scope is Some(s) {
     let _ = s.add_finalizer_or_run("Net.TlsSocket(\{addr_str})", _status => {
       sock.close()

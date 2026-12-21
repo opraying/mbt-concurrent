@@ -67,7 +67,7 @@ async fn ws_proxy_transport(
       guard tcp.read() is Some(chunk) else {
         raise OpenError("proxy closed the connection during CONNECT")
       }
-      buf.write_bytes(chunk)
+      buf.write_bytesview(chunk)
       let bytes = buf.to_bytes()
       match WebSocketClientHandshake::parse_response_head(bytes[:]) {
         None => continue
@@ -93,7 +93,7 @@ async fn ws_proxy_transport(
     tcp.close()
     return Interrupted(UserRequested("WebSocketConn::connect cancelled"))
   }
-  let remote = from_core_addr(tcp.addr())
+  let remote = from_core_addr(tcp.remote_addr())
   if !url.secure {
     return Success(wrap_tcp_socket(tcp, remote))
   }

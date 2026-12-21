@@ -689,11 +689,11 @@ async test "Net/live native WebSocketConn::with_connect RFC 6455 echo and upgrad
   // 1. Real RFC 6455 localhost WebSocket handshake, Text, Binary, Ping, and clean close
   @async.with_task_group(tg => {
     let http_srv = @http.Server::Server(@socket.Addr::parse("127.0.0.1:0"))
-    let port = http_srv.addr.port.to_int()
+    let port = http_srv.local_addr().port.to_int()
     let seen_header : Ref[String?] = { val: None, }
     tg.spawn_bg(() => {
       defer http_srv.close()
-      let (conn, _) = http_srv.accept()
+      let conn = http_srv.accept()
       defer conn.close()
       let req = conn.read_request()
       seen_header.val = req.headers.get(@http.CaseInsensitiveString("X-Wave"))

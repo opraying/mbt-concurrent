@@ -25,7 +25,7 @@ fn recode(value : @Redis.RedisValue) -> Bytes {
     @Redis.RedisValue::Bulk(b) => {
       let buf = @buffer.Buffer()
       buf.write_string_utf8("$" + b.length().to_string() + "\r\n")
-      buf.write_bytes(b)
+      buf.write_bytesview(b)
       buf.write_string_utf8("\r\n")
       buf.to_bytes()
     }
@@ -33,7 +33,7 @@ fn recode(value : @Redis.RedisValue) -> Bytes {
       let buf = @buffer.Buffer()
       buf.write_string_utf8("*" + items.length().to_string() + "\r\n")
       for item in items {
-        buf.write_bytes(recode(item))
+        buf.write_bytesview(recode(item))
       }
       buf.to_bytes()
     }

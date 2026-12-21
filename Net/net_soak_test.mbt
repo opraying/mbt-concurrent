@@ -111,11 +111,11 @@ async test "Net/soak: 200 mixed WebSocket clients leave no connection behind" {
     @async.with_task_group(tg => {
       let http_srv = @http.Server::Server(@socket.Addr::parse("127.0.0.1:0"))
       defer http_srv.close()
-      let url = "ws://127.0.0.1:\{http_srv.addr.port}/"
+      let url = "ws://127.0.0.1:\{http_srv.local_addr().port}/"
       let acceptor = tg.spawn(allow_failure=true, () => {
         @async.with_task_group(conns => {
           while true {
-            let (conn, _) = http_srv.accept()
+            let conn = http_srv.accept()
             active.val = active.val + 1
             conns.spawn_bg(allow_failure=true, () => {
               defer {

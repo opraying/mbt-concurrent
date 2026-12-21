@@ -394,7 +394,7 @@ async fn handle_live_connection_request(
     conn, headers, http_method, body_consumed, continue_pending, response_started,
     body_failed, max_body_size, body_too_large,
   )
-  let remote_address = conn.client_addr().to_string()
+  let remote_address = conn.remote_addr().to_string()
   let request = HttpServerRequest::make(
     http_method,
     req_hdr.path,
@@ -549,7 +549,7 @@ async fn reject_live_upgrade(
 /// closed once no call is in flight.
 fn live_passthrough_socket(conn : @http.ServerConnection) -> @Net.Socket {
   let gate = @Async.CloseGate::new(release=() => conn.close())
-  let addr = conn.client_addr()
+  let addr = conn.remote_addr()
   @Net.Socket::make(
     read=() => {
       if gate.is_closed() {
@@ -945,11 +945,11 @@ async fn read_live_request_head(
   // The whole head is buffered: parsing it does not wait on the network.
   Some((conn.read_request(), http10)) catch {
     @io.ReaderError::_ => None
-    @http.HttpProtocolError::HttpVersionNotSupported(_) => {
+    @http.ProtocolError::HttpVersionNotSupported(_) => {
       reject_live_request(conn, 505)
       None
     }
-    @http.HttpProtocolError::NotImplemented => {
+    @http.ProtocolError::NotImplemented => {
       reject_live_request(conn, 501)
       None
     }
@@ -1227,8 +1227,8 @@ async fn open_live_server(
     return Interrupted(UserRequested("HttpServer::live cancelled"))
   }
   let bound : ServerAddress = {
-    host: raw_server.addr.ip.to_string(),
-    port: raw_server.addr.port.to_int(),
+    host: raw_server.local_addr().ip.to_string(),
+    port: raw_server.local_addr().port.to_int(),
   }
   let closed : Ref[Bool] = { val: false, }
   // Completed by `close_fn`; wakes the accept loop's shutdown watcher.
@@ -1251,7 +1251,7 @@ async fn open_live_server(
     defer close_fn()
     let state = LiveServerState::new(closed)
     let accept = async fn() -> @socket.Tcp {
-      let (tcp, _) = raw_server.accept()
+      let tcp = raw_server.accept()
       tcp
     }
     let res = @async.handle_cancellation(() => {

@@ -401,7 +401,7 @@ async fn RemoteKeySet::fetch(self : RemoteKeySet) -> Snapshot raise JoseError {
         too_large = true
         return Success(false)
       }
-      body.write_bytes(chunk)
+      body.write_bytesview(chunk)
       Success(true)
     })
   if too_large {

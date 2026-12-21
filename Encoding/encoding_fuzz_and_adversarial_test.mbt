@@ -932,7 +932,7 @@ test "Adversarial SchemaBinary: truncation at every byte offset, bit-flip mutati
     plen = plen >> 7
   }
   frame.write_byte(plen.to_byte())
-  frame.write_bytes(dp_bytes)
+  frame.write_bytesview(dp_bytes)
   let deep_rejected = try {
     let _ = any_codec.decode(frame.to_bytes())
     false
@@ -1056,19 +1056,19 @@ async test "Fuzz & Adversarial Tar: multi-file roundtrip (1-byte & 7-byte chunks
   ]
   for pax_body in bad_pax_payloads {
     let arc = Buffer()
-    arc.write_bytes(
+    arc.write_bytesview(
       make_ustar_block_with_checksum(
         "PaxHeaders.0/bad",
         b'x',
         pax_body.length().to_int64(),
       ),
     )
-    arc.write_bytes(pax_body)
+    arc.write_bytesview(pax_body)
     let pad = (512 - pax_body.length() % 512) % 512
     for _ in 0..<pad {
       arc.write_byte(b'\x00')
     }
-    arc.write_bytes(make_ustar_block_with_checksum("f.txt", b'0', 0L))
+    arc.write_bytesview(make_ustar_block_with_checksum("f.txt", b'0', 0L))
     for _ in 0..<1024 {
       arc.write_byte(b'\x00')
     }

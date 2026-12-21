@@ -8,7 +8,7 @@ fn msg_row_description(fields : Array[(String, Int32)]) -> Bytes {
   b.write_byte(0x00)
   b.write_byte(fields.length().to_byte())
   for f in fields {
-    b.write_bytes(@utf8.encode(f.0))
+    b.write_bytesview(@utf8.encode(f.0))
     b.write_byte(0x00)
     b.write_int_be(0)
     b.write_byte(0x00)
@@ -38,7 +38,7 @@ fn msg_data_row_bytes(values : Array[Bytes?]) -> Bytes {
       None => b.write_int_be(-1)
       Some(bytes) => {
         b.write_int_be(bytes.length())
-        b.write_bytes(bytes)
+        b.write_bytesview(bytes)
       }
     }
   }

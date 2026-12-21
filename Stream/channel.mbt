@@ -1472,6 +1472,6 @@ pub async fn[OutErr, OutDone] Channel::mk_uint8_array(
 ) -> @Concurrent.Outcome[Bytes, OutErr] noraise {
   let buf = Buffer()
   self
-  .run_fold((), (_acc, chunk) => buf.write_bytes(chunk))
+  .run_fold((), (_acc, chunk) => buf.write_bytesview(chunk))
   .map(_ => buf.to_bytes())
 }

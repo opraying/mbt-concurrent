@@ -6,10 +6,6 @@
 pub let default_max_token_length : Int32 = 262_144
 
 ///|
-/// JSON nesting allowed in headers, claims and key documents.
-let max_json_depth : Int32 = 32
-
-///|
 fn[A] jose_fail(reason : JoseErrorReason) -> @Concurrent.Outcome[A, JoseError] {
   Failure(JoseError(reason~))
 }
@@ -227,13 +223,9 @@ fn utf8_text(bytes : BytesView) -> String? {
 
 ///|
 /// Parses a JSON object, rejecting duplicate member names (RFC 7515 section 4,
-/// RFC 7519 section 4) and nesting deeper than `max_json_depth`.
+/// RFC 7519 section 4).
 fn parse_json_object_text(text : StringView) -> Map[String, Json]? {
-  let json = @json.parse(
-    text,
-    max_nesting_depth=max_json_depth,
-    reject_duplicate_keys=true,
-  ) catch {
+  let json = @json.parse(text, reject_duplicate_keys=true) catch {
     _ => return None
   }
   match json {

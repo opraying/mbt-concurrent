@@ -41,8 +41,8 @@ pub fn md5_password(
   let d = @Crypto.Digest::make()
   let inner = d.digest_hex(Md5, @utf8.encode(password + user))
   let buf = @buffer.Buffer()
-  buf.write_bytes(@utf8.encode(inner))
-  buf.write_bytes(salt)
+  buf.write_bytesview(@utf8.encode(inner))
+  buf.write_bytesview(salt)
   "md5" + d.digest_hex(Md5, buf.to_bytes())
 }
 
@@ -211,9 +211,9 @@ pub fn ScramClient::client_final(
   let client_key = hmac_sha256(salted, @utf8.encode("Client Key"))
   let stored_key = sha256(client_key)
   let cbind = @buffer.Buffer()
-  cbind.write_bytes(@utf8.encode(self.gs2_header()))
+  cbind.write_bytesview(@utf8.encode(self.gs2_header()))
   if self.binding is TlsServerEndPoint(data) {
-    cbind.write_bytes(data)
+    cbind.write_bytesview(data)
   }
   let without_proof = "c=" +
     @base64.encode(cbind.to_bytes()) +

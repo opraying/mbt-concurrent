@@ -844,7 +844,7 @@ fn concat_kdf(
   let out = Buffer()
   let mut counter = 1
   while out.length() < keydatalen {
-    out.write_bytes(
+    out.write_bytesview(
       digest.digest(Sha256, bytes_concat([be32(counter)[:], z, other[:]])),
     )
     counter += 1

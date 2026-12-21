@@ -3,9 +3,9 @@
 fn msg_notification(pid : Int32, channel : String, payload : String) -> Bytes {
   let body = @buffer.Buffer()
   body.write_int_be(pid)
-  body.write_bytes(@utf8.encode(channel))
+  body.write_bytesview(@utf8.encode(channel))
   body.write_byte(b'\x00')
-  body.write_bytes(@utf8.encode(payload))
+  body.write_bytesview(@utf8.encode(payload))
   body.write_byte(b'\x00')
   backend('A', body.to_bytes())
 }

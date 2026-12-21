@@ -135,7 +135,7 @@ pub fn error_from_fields(
 fn concat(parts : ArrayView[Bytes]) -> Bytes {
   let buf = @buffer.Buffer()
   for p in parts {
-    buf.write_bytes(p)
+    buf.write_bytesview(p)
   }
   buf.to_bytes()
 }

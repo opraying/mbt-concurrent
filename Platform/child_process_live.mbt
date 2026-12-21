@@ -13,17 +13,52 @@ fn live_kill_signal(sig : KillSignal) -> @signal.Signal {
 }
 
 ///|
-/// Deliver exactly `signal` to `pid`. `moonbitlang/core/async/process` only exposes
-/// signalling through `graceful_cancel`, which sends `signal` synchronously when its
-/// task starts and only then sleeps before a `SIGKILL`; the task is cancelled during that
-/// sleep, so the `SIGKILL` is never sent.
-async fn live_send_signal(pid : Int32, signal : @signal.Signal) -> Unit {
-  @async.with_task_group(group => {
-    group.spawn_bg(allow_failure=true, () => {
-      (@process.graceful_cancel(timeout=0x7fffffff, signal~).0)(pid)
-    })
-    group.return_immediately()
-  })
+/// Direct `kill(2)` on native. RC sealed `CancellationHandler` (its inner
+/// function is no longer reachable from other packages), so the previous
+/// `(@process.graceful_cancel(...).0)(pid)` / `hard_cancel().0` invocations
+/// no longer compile; signal delivery to orphan processes goes through libc
+/// `kill` instead, preserving the exact-signal semantics.
+#cfg(target="native")
+extern "C" fn live_libc_kill(pid : Int32, sig : Int32) -> Int32 = "kill"
+
+///|
+#cfg(target="native")
+fn live_kill_pid(pid : Int32, signal : @signal.Signal) -> Unit {
+  ignore(live_libc_kill(pid, signal.to_int()))
+}
+
+///|
+#cfg(all(target="native", not(platform="windows")))
+fn live_kill_hard(pid : Int32) -> Unit {
+  ignore(live_libc_kill(pid, 9)) // SIGKILL
+}
+
+///|
+#cfg(all(target="native", platform="windows"))
+fn live_kill_hard(pid : Int32) -> Unit {
+  // Windows has no SIGKILL; SIGTERM is the closest supported signal.
+  ignore(live_libc_kill(pid, 15))
+}
+
+///|
+#cfg(target="wasm")
+fn live_kill_pid(pid : Int32, signal : @signal.Signal) -> Unit {
+  // RC core exposes no signal delivery for orphan processes on wasm;
+  // callers close the process handles instead.
+  ignore(pid)
+  ignore(signal)
+}
+
+///|
+#cfg(target="wasm")
+fn live_kill_hard(pid : Int32) -> Unit {
+  ignore(pid)
+}
+
+///|
+/// Deliver exactly `signal` to `pid`.
+fn live_send_signal(pid : Int32, signal : @signal.Signal) -> Unit {
+  live_kill_pid(pid, signal)
 }
 
 ///|
@@ -316,9 +351,7 @@ async fn live_spawn_standard(
   let fin_result = scope.add_finalizer("ChildProcess.kill", _ => {
     @async.protect_from_cancel(() => {
       if exit_cache.val is None {
-        (@process.hard_cancel().0)(proc.pid) catch {
-          _ => ()
-        }
+        live_kill_hard(proc.pid)
         ignore(wait_for_exit() catch { _ => -9 })
       }
       close_handles()
@@ -327,9 +360,7 @@ async fn live_spawn_standard(
   })
   if fin_result is Err(msg) {
     @async.protect_from_cancel(() => {
-      (@process.hard_cancel().0)(proc.pid) catch {
-        _ => ()
-      }
+      live_kill_hard(proc.pid)
       ignore(wait_for_exit() catch { _ => -9 })
       close_handles()
     })
@@ -401,7 +432,7 @@ async fn live_spawn_standard(
         return ()
       }
       match sig {
-        SigKill => (@process.hard_cancel().0)(proc.pid)
+        SigKill => live_kill_hard(proc.pid)
         _ => live_send_signal(proc.pid, live_kill_signal(sig))
       }
     },
