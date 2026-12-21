@@ -88,7 +88,8 @@ fn is_meta_schema_uri(value : Json, uri : String) -> Bool {
   match value {
     String(s) => {
       let alt = if uri.has_suffix("#") {
-        uri.to_array()[:uri.length() - 1] |> String::from_array
+        let chars = uri.to_array()
+        chars[:chars.length() - 1] |> String::from_array
       } else {
         "\{uri}#"
       }
@@ -636,10 +637,42 @@ fn convert_openapi30_node(node : Json) -> Json {
           _ => ()
         }
       }
-      // `nullable: true` with explicit string `type` -> `type: [T, "null"]`.
-      if is_nullable {
+      // `nullable: true` conversion into Draft 2020-12.
+      if is_nullable && !nullable_single_all_of {
+        let null_schema : Map[String, Json] = Map([])
+        null_schema["type"] = Json::string("null")
+        let null_json = Json::object(null_schema)
         if m.get("type") is Some(String(t)) {
           out["type"] = Json::array([Json::string(t), Json::string("null")])
+          if out.get("enum") is Some(Array(vals)) &&
+            !vals.contains(Json::null()) {
+            let next = vals.copy()
+            next.push(Json::null())
+            out["enum"] = Json::array(next)
+          }
+        } else if out.get("enum") is Some(Array(vals)) {
+          if !vals.contains(Json::null()) {
+            let next = vals.copy()
+            next.push(Json::null())
+            out["enum"] = Json::array(next)
+          }
+        } else if out.get("anyOf") is Some(Array(xs)) {
+          if !xs.contains(null_json) {
+            let next = xs.copy()
+            next.push(null_json)
+            out["anyOf"] = Json::array(next)
+          }
+        } else if out.get("oneOf") is Some(Array(xs)) {
+          if !xs.contains(null_json) {
+            let next = xs.copy()
+            next.push(null_json)
+            out["oneOf"] = Json::array(next)
+          }
+        } else if out.get("allOf") is Some(all_of_val) {
+          let inner : Map[String, Json] = Map([])
+          inner["allOf"] = all_of_val
+          out.remove("allOf")
+          out["anyOf"] = Json::array([Json::object(inner), null_json])
         }
       }
       Json::object(out)
@@ -674,6 +707,39 @@ fn rewrite_defs_ref_to_path(
       format_uri_fragment(next)
     }
     _ => ref_str
+  }
+}
+
+///|
+
+///|
+fn draft_dep_as_schema(dep : Json) -> Json {
+  match dep {
+    Array(req) => {
+      let obj : Map[String, Json] = Map([])
+      obj["required"] = Json::array(req)
+      Json::object(obj)
+    }
+    other => other
+  }
+}
+
+///|
+fn merge_draft_dependency(
+  deps : Map[String, Json],
+  dk : String,
+  incoming : Json,
+) -> Unit {
+  match deps.get(dk) {
+    None => deps[dk] = incoming
+    Some(existing) => {
+      let combined : Map[String, Json] = Map([])
+      combined["allOf"] = Json::array([
+        draft_dep_as_schema(existing),
+        draft_dep_as_schema(incoming),
+      ])
+      deps[dk] = Json::object(combined)
+    }
   }
 }
 
@@ -738,13 +804,17 @@ fn convert_to_draft07_node(
           "dependentRequired" =>
             if v is Object(entries) {
               for dk, dv in entries {
-                deps[dk] = dv
+                merge_draft_dependency(deps, dk, dv)
               }
             }
           "dependentSchemas" =>
             if v is Object(entries) {
               for dk, dv in entries {
-                deps[dk] = convert_to_draft07_node(dv, defs_path, false)
+                merge_draft_dependency(
+                  deps,
+                  dk,
+                  convert_to_draft07_node(dv, defs_path, false),
+                )
               }
             }
           _ =>
@@ -906,13 +976,17 @@ fn convert_to_draft04_node(node : Json, is_root : Bool) -> Json {
           "dependentRequired" =>
             if v is Object(entries) {
               for dk, dv in entries {
-                deps[dk] = dv
+                merge_draft_dependency(deps, dk, dv)
               }
             }
           "dependentSchemas" =>
             if v is Object(entries) {
               for dk, dv in entries {
-                deps[dk] = convert_to_draft04_node(dv, false)
+                merge_draft_dependency(
+                  deps,
+                  dk,
+                  convert_to_draft04_node(dv, false),
+                )
               }
             }
           "const" => const_val = Some(v)

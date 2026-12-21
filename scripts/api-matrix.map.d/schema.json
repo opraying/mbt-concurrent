@@ -123,6 +123,8 @@
         "isArbitrary"
       ],
       "naReasons": {
+        "checkEffect": "Effect runtime helper for effectful property checks; MoonBit Testing.Gen checks are pure/sync or run via Async tests",
+        "formatCheckFailure": "Effect fast-check failure formatter; MoonBit Testing.Gen formats counterexamples directly in property assertions",
         "isArbitrary": "TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases"
       }
     },

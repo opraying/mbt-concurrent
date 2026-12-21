@@ -1061,30 +1061,64 @@ pub fn[A] Schema::to_codec_array_from_single(
 }
 
 ///|
-fn node_accepts_null(node : Node) -> Bool {
+fn has_suspend_cell(cells : Array[SuspendCell], cell : SuspendCell) -> Bool {
+  for c in cells {
+    if physical_equal(c, cell) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn node_accepts_null_inner(node : Node, seen : Array[SuspendCell]) -> Bool {
   match node.ast {
     ANull | AUnknown | ADeclare(_) => true
     ALiteral(values) => values.contains(Json::null())
     AUnion(members, _) => {
       for m in members {
-        if node_accepts_null(m) {
+        if node_accepts_null_inner(m, seen) {
           return true
         }
       }
       false
     }
-    ASuspend(cell) => node_accepts_null(cell.force())
+    ASuspend(cell) => {
+      if has_suspend_cell(seen, cell) {
+        return false
+      }
+      seen.push(cell)
+      let res = node_accepts_null_inner(cell.force(), seen)
+      ignore(seen.pop())
+      res
+    }
     _ => false
   }
 }
 
 ///|
-fn normalize_go_json(node : Node, j : Json) -> Json {
+fn node_accepts_null(node : Node) -> Bool {
+  node_accepts_null_inner(node, [])
+}
+
+///|
+fn normalize_go_json_inner(
+  node : Node,
+  j : Json,
+  depth : Int32,
+  active : Array[SuspendCell],
+) -> Json {
+  if depth >= SCHEMA_MAX_RECURSION {
+    return j
+  }
   match node.ast {
     AArray(elem) =>
       match j {
         Null => Json::array([])
-        Array(xs) => Json::array(xs.map(x => normalize_go_json(elem, x)))
+        Array(xs) =>
+          Json::array(
+            xs.map(x => normalize_go_json_inner(elem, x, depth + 1, [])),
+          )
         other => other
       }
     ATuple(elems) =>
@@ -1093,7 +1127,7 @@ fn normalize_go_json(node : Node, j : Json) -> Json {
           let out : Array[Json] = []
           for i, x in xs {
             if i < elems.length() {
-              out.push(normalize_go_json(elems[i], x))
+              out.push(normalize_go_json_inner(elems[i], x, depth + 1, []))
             } else {
               out.push(x)
             }
@@ -1108,7 +1142,7 @@ fn normalize_go_json(node : Node, j : Json) -> Json {
         Object(m) => {
           let out : Map[String, Json] = Map([])
           for k, v in m {
-            out[k] = normalize_go_json(val_node, v)
+            out[k] = normalize_go_json_inner(val_node, v, depth + 1, [])
           }
           Json::object(out)
         }
@@ -1128,7 +1162,7 @@ fn normalize_go_json(node : Node, j : Json) -> Json {
                 if !p.required && v is Null && !node_accepts_null(p.node) {
                   ()
                 } else {
-                  out[k] = normalize_go_json(p.node, v)
+                  out[k] = normalize_go_json_inner(p.node, v, depth + 1, [])
                 }
               None => out[k] = v
             }
@@ -1143,7 +1177,7 @@ fn normalize_go_json(node : Node, j : Json) -> Json {
           return j
         }
         for m in members {
-          let norm = normalize_go_json(m, j)
+          let norm = normalize_go_json_inner(m, j, depth + 1, active)
           if norm != j && m.accepts(norm) {
             return norm
           }
@@ -1152,7 +1186,7 @@ fn normalize_go_json(node : Node, j : Json) -> Json {
       }
       for m in members {
         if m.accepts(j) {
-          let norm = normalize_go_json(m, j)
+          let norm = normalize_go_json_inner(m, j, depth + 1, active)
           if norm != j {
             return norm
           }
@@ -1160,9 +1194,22 @@ fn normalize_go_json(node : Node, j : Json) -> Json {
       }
       j
     }
-    ASuspend(cell) => normalize_go_json(cell.force(), j)
+    ASuspend(cell) => {
+      if has_suspend_cell(active, cell) {
+        return j
+      }
+      active.push(cell)
+      let res = normalize_go_json_inner(cell.force(), j, depth + 1, active)
+      ignore(active.pop())
+      res
+    }
     _ => j
   }
+}
+
+///|
+fn normalize_go_json(node : Node, j : Json) -> Json {
+  normalize_go_json_inner(node, j, 0, [])
 }
 
 ///|
@@ -1177,7 +1224,15 @@ pub fn[A] Schema::to_codec_go_json(self : Schema[A]) -> Schema[A] {
 }
 
 ///|
-fn coerce_from_string_tree(node : Node, j : Json) -> Json {
+fn coerce_from_string_tree_inner(
+  node : Node,
+  j : Json,
+  depth : Int32,
+  active : Array[SuspendCell],
+) -> Json {
+  if depth >= SCHEMA_MAX_RECURSION {
+    return j
+  }
   match node.ast {
     ANumber | AInteger =>
       match j {
@@ -1225,7 +1280,10 @@ fn coerce_from_string_tree(node : Node, j : Json) -> Json {
       }
     AArray(elem) =>
       match j {
-        Array(xs) => Json::array(xs.map(x => coerce_from_string_tree(elem, x)))
+        Array(xs) =>
+          Json::array(
+            xs.map(x => coerce_from_string_tree_inner(elem, x, depth + 1, [])),
+          )
         other => other
       }
     ATuple(elems) =>
@@ -1234,7 +1292,9 @@ fn coerce_from_string_tree(node : Node, j : Json) -> Json {
           let out : Array[Json] = []
           for i, x in xs {
             if i < elems.length() {
-              out.push(coerce_from_string_tree(elems[i], x))
+              out.push(
+                coerce_from_string_tree_inner(elems[i], x, depth + 1, []),
+              )
             } else {
               out.push(x)
             }
@@ -1248,7 +1308,7 @@ fn coerce_from_string_tree(node : Node, j : Json) -> Json {
         Object(m) => {
           let out : Map[String, Json] = Map([])
           for k, v in m {
-            out[k] = coerce_from_string_tree(val_node, v)
+            out[k] = coerce_from_string_tree_inner(val_node, v, depth + 1, [])
           }
           Json::object(out)
         }
@@ -1264,7 +1324,8 @@ fn coerce_from_string_tree(node : Node, j : Json) -> Json {
           let out : Map[String, Json] = Map([])
           for k, v in m {
             match prop_map.get(k) {
-              Some(p) => out[k] = coerce_from_string_tree(p.node, v)
+              Some(p) =>
+                out[k] = coerce_from_string_tree_inner(p.node, v, depth + 1, [])
               None => out[k] = v
             }
           }
@@ -1279,7 +1340,12 @@ fn coerce_from_string_tree(node : Node, j : Json) -> Json {
           for m in members {
             if m.accepts(j) {
               any_accepted = true
-              let coerced = coerce_from_string_tree(m, j)
+              let coerced = coerce_from_string_tree_inner(
+                m,
+                j,
+                depth + 1,
+                active,
+              )
               if coerced != j {
                 return coerced
               }
@@ -1287,7 +1353,12 @@ fn coerce_from_string_tree(node : Node, j : Json) -> Json {
           }
           if !any_accepted {
             for m in members {
-              let coerced = coerce_from_string_tree(m, j)
+              let coerced = coerce_from_string_tree_inner(
+                m,
+                j,
+                depth + 1,
+                active,
+              )
               if coerced != j && m.accepts(coerced) {
                 return coerced
               }
@@ -1302,7 +1373,7 @@ fn coerce_from_string_tree(node : Node, j : Json) -> Json {
             }
           }
           for m in members {
-            let coerced = coerce_from_string_tree(m, j)
+            let coerced = coerce_from_string_tree_inner(m, j, depth + 1, active)
             if coerced != j && m.accepts(coerced) {
               return coerced
             }
@@ -1310,9 +1381,27 @@ fn coerce_from_string_tree(node : Node, j : Json) -> Json {
           j
         }
       }
-    ASuspend(cell) => coerce_from_string_tree(cell.force(), j)
+    ASuspend(cell) => {
+      if has_suspend_cell(active, cell) {
+        return j
+      }
+      active.push(cell)
+      let res = coerce_from_string_tree_inner(
+        cell.force(),
+        j,
+        depth + 1,
+        active,
+      )
+      ignore(active.pop())
+      res
+    }
     _ => j
   }
+}
+
+///|
+fn coerce_from_string_tree(node : Node, j : Json) -> Json {
+  coerce_from_string_tree_inner(node, j, 0, [])
 }
 
 ///|

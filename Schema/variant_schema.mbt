@@ -17,13 +17,13 @@ fn next_variant_field_id() -> Int32 {
 /// `withConstructorDefault`).
 priv struct VariantSlot[A] {
   schema : Schema[A]
-  to_field : (String) -> Field[A]
+  to_field : (String, Schema[A]) -> Field[A]
   default : (() -> A)?
 }
 
 ///|
 fn[A] VariantSlot::required(schema : Schema[A]) -> VariantSlot[A] {
-  { schema, to_field: key => Field::required(key, schema), default: None, }
+  { schema, to_field: (key, s) => Field::required(key, s), default: None, }
 }
 
 ///|
@@ -221,7 +221,7 @@ fn[A] VariantField::read(self : VariantField[A], e : RecordEntry) -> A? {
 /// The property operations of this field in `variant`, over type-erased records.
 fn[A] VariantField::ops(self : VariantField[A], variant : String) -> FieldOps? {
   guard (self.slot)(variant) is Some(s) else { return None }
-  let field = (s.to_field)(self.key)
+  let field = (s.to_field)(self.key, s.schema)
   let key = self.key
   Some({
     key,
@@ -237,14 +237,20 @@ fn[A] VariantField::ops(self : VariantField[A], variant : String) -> FieldOps? {
         None =>
           match s.default {
             Some(d) => (field.enc)(d(), out, ctx, acc)
-            None => acc.add(MissingKey.at([Key(key)]))
+            None =>
+              if field.prop.required {
+                acc.add(MissingKey.at([Key(key)]))
+              }
           }
       }
     },
     val: (rec, ctx, acc) => {
       match rec.get(self) {
         Some(a) => (field.val)(a, ctx, acc)
-        None => if s.default is None { acc.add(MissingKey.at([Key(key)])) }
+        None =>
+          if s.default is None && field.prop.required {
+            acc.add(MissingKey.at([Key(key)]))
+          }
       }
     },
     arb: (g, entries) => entries.push(self.entry((field.arb)(g))),
@@ -737,7 +743,7 @@ pub fn[A] VariantSchema::field_evolve(
     match (orig(v), fns.get(v)) {
       (Some(s), Some(f)) => {
         let schema = f(s.schema)
-        Some({ ..VariantSlot::required(schema), default: s.default, })
+        Some({ ..s, schema, })
       }
       (other, _) => other
     }

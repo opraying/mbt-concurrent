@@ -238,9 +238,42 @@ pub fn[A] Model::optional_option(
 
 ///|
 fn[A] optional_option_slot(schema : Schema[A]) -> VariantSlot[A?] {
+  let base = schema.nullable()
   {
-    schema: schema.nullable(),
-    to_field: key => Field::optional_or_null(key, schema),
+    schema: base,
+    to_field: (key, evolved) => {
+      if physical_equal(evolved, base) {
+        Field::optional_or_null(key, schema)
+      } else {
+        {
+          prop: { key, node: evolved.node, required: false, default: None, },
+          dec: (obj, ctx, acc) => {
+            match obj.get(key) {
+              None => Some(None)
+              Some(v) => acc.attempt(Key(key), () => evolved.dec(v, ctx))
+            }
+          },
+          enc: (opt, out, ctx, acc) => {
+            match opt {
+              None => ()
+              Some(_) =>
+                match acc.attempt(Key(key), () => evolved.enc(opt, ctx)) {
+                  Some(v) => out[key] = v
+                  None => ()
+                }
+            }
+          },
+          val: (opt, ctx, acc) => {
+            match opt {
+              None => ()
+              Some(_) =>
+                ignore(acc.attempt(Key(key), () => evolved.val(opt, ctx)))
+            }
+          },
+          arb: g => if g.rng.next_int(3) == 0 { None } else { evolved.arb(g) },
+        }
+      }
+    },
     default: None,
   }
 }
@@ -360,12 +393,26 @@ fn date_time_utc_from_string() -> Schema[@Data.DateTime] {
 ///|
 /// A UTC date-time as integral epoch milliseconds (Effect
 /// `Schema.DateTimeUtcFromMillis`).
+const MAX_EPOCH_MILLIS : Double = 8_640_000_000_000_000.0
+
+///|
 fn date_time_utc_from_millis() -> Schema[@Data.DateTime] {
   Schema::number()
   .check(is_int())
-  .transform(decode=ms => @Data.DateTime::from_epoch_millis(ms.to_int64()), encode=dt => {
-    dt.to_epoch_millis().to_double()
-  })
+  .transform_or_fail(
+    decode=ms => {
+      if ms < -MAX_EPOCH_MILLIS || ms > MAX_EPOCH_MILLIS {
+        raise SchemaError(
+          InvalidType(
+            expected="a valid epoch timestamp in milliseconds",
+            actual=Some(Json::number(ms)),
+          ),
+        )
+      }
+      @Data.DateTime::from_epoch_millis(ms.to_int64())
+    },
+    encode=dt => dt.to_epoch_millis().to_double(),
+  )
 }
 
 ///|
@@ -531,7 +578,11 @@ pub fn Model::uuid_v7_insert(
 pub fn Model::uuid_v4_bytes_insert(
   key : String,
   generate~ : () -> Bytes,
-  schema~ : Schema[Bytes] = Schema::bytes_from_base64(),
+  schema~ : Schema[Bytes] = Schema::bytes_from_base64()
+    .check(make_filter(b => b.length() == 16, expected="a 16-byte UUID"))
+    .with_arbitrary((rng, _) => {
+      Bytes::makei(16, _ => rng.next_int(256).to_byte())
+    }),
 ) -> VariantField[Bytes] {
   generated_insert(key, schema, generate)
 }

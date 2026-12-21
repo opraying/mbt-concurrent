@@ -20,6 +20,8 @@ pub(all) struct JsonSchemaDocument {
 ///|
 priv struct JsBuilder {
   defs : Map[String, Json]
+  def_bases : Map[String, Json]
+  def_names : Map[String, Array[String]]
   active : Array[(SuspendCell, String)]
   mut next_id : Int32
   /// `additionalProperties` of struct objects: `true` unless excess
@@ -31,6 +33,8 @@ priv struct JsBuilder {
 fn JsBuilder::make(on_excess_property : OnExcessProperty) -> JsBuilder {
   {
     defs: Map([]),
+    def_bases: Map([]),
+    def_names: Map([]),
     active: [],
     next_id: 1,
     open_objects: on_excess_property == Ignore,
@@ -500,16 +504,83 @@ fn JsBuilder::emit_node(self : JsBuilder, node : Node, is_root : Bool) -> Json {
   if !is_root && node.ann.identifier is Some(id) && id.length() > 0 {
     if !self.defs.contains(id) {
       self.defs[id] = Json::empty_object()
-      self.defs[id] = self.emit_node_body(node)
+      let base = self.emit_node_base(node)
+      self.def_bases[id] = base
+      self.defs[id] = apply_node_extras(base, node)
+      self.def_names[id] = [id]
       return ref_json(id)
     }
-    return ref_json_with_site_diff(id, node, self.defs.get(id))
+    let base = self.emit_node_base(node)
+    let full = apply_node_extras(base, node)
+    let candidates = self.def_names.get(id).unwrap_or([id])
+    for cand in candidates {
+      if self.defs.get(cand) == Some(full) {
+        return ref_json(cand)
+      }
+      if self.def_bases.get(cand) == Some(base) &&
+        def_compatible_with_site(self.defs.get(cand), base, full) {
+        return ref_json_with_site_diff(cand, node, self.defs.get(cand))
+      }
+    }
+    let name = self.alloc_name(Some(id))
+    self.def_bases[name] = base
+    self.defs[name] = full
+    match self.def_names.get(id) {
+      Some(names) => names.push(name)
+      None => self.def_names[id] = [id, name]
+    }
+    return ref_json(name)
   }
   self.emit_node_body(node)
 }
 
 ///|
+fn is_site_annotation_key(key : String) -> Bool {
+  key is ("title" | "description" | "default" | "examples")
+}
+
+///|
+fn def_compatible_with_site(def_json : Json?, base : Json, full : Json) -> Bool {
+  match (def_json, base, full) {
+    (Some(Object(def_map)), Object(base_map), Object(full_map)) => {
+      for k, v in def_map {
+        if !is_site_annotation_key(k) &&
+          base_map.get(k) != Some(v) &&
+          full_map.get(k) != Some(v) {
+          return false
+        }
+      }
+      true
+    }
+    (Some(d), _, f) => d == f
+    _ => false
+  }
+}
+
+///|
+fn apply_node_extras(base : Json, node : Node) -> Json {
+  match base {
+    Object(m) => {
+      let obj : Map[String, Json] = Map([])
+      for k, v in m {
+        obj[k] = v
+      }
+      apply_checks(obj, node.ast, node.checks)
+      apply_annotations(obj, node.ann)
+      Json::object(obj)
+    }
+    other => other
+  }
+}
+
+///|
 fn JsBuilder::emit_node_body(self : JsBuilder, node : Node) -> Json {
+  let node = json_schema_view(node)
+  apply_node_extras(self.emit_node_base(node), node)
+}
+
+///|
+fn JsBuilder::emit_node_base(self : JsBuilder, node : Node) -> Json {
   let node = json_schema_view(node)
   let obj : Map[String, Json] = Map([])
   match node.ast {
@@ -652,8 +723,6 @@ fn JsBuilder::emit_node_body(self : JsBuilder, node : Node) -> Json {
       self.emit_node(inner, false),
     )
   }
-  apply_checks(obj, node.ast, node.checks)
-  apply_annotations(obj, node.ann)
   Json::object(obj)
 }
 
