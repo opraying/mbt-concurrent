@@ -20634,13 +20634,13 @@
     "effect": "makeStoreRedis",
     "status": "same",
     "ours": "@Redis.PersistedQueueRedis::make_store_redis",
-    "sig": "fn PersistedQueueRedis::make_store_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope) -> @Persistence.PersistedQueueStore"
+    "sig": "fn PersistedQueueRedis::make_store_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope, group? : @async.TaskGroup) -> @Persistence.PersistedQueueStore"
    },
    {
     "effect": "layerStoreRedis",
     "status": "same",
     "ours": "@Redis.PersistedQueueRedis::layer_store_redis",
-    "sig": "fn PersistedQueueRedis::layer_store_redis(prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[RedisError]"
+    "sig": "fn PersistedQueueRedis::layer_store_redis(prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, group? : @async.TaskGroup, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[RedisError]"
    },
    {
     "effect": "makeStoreSql",
@@ -25722,19 +25722,19 @@
     "effect": "make",
     "status": "same",
     "ours": "@Otlp.OtlpProxy::make",
-    "sig": "fn OtlpProxy::make(@Http.HttpClient, url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Http.HttpRouter"
+    "sig": "fn OtlpProxy::make(@Http.HttpClient, url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, max_response_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Http.HttpRouter"
    },
    {
     "effect": "layer",
     "status": "same",
     "ours": "@Otlp.OtlpProxy::layer",
-    "sig": "fn OtlpProxy::layer(router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Layer.Layer[@Http.HttpClientError]"
+    "sig": "fn OtlpProxy::layer(router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, max_response_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Layer.Layer[@Http.HttpClientError]"
    },
    {
     "effect": "layerFromConfig",
     "status": "same",
     "ours": "@Otlp.OtlpProxy::layer_from_config",
-    "sig": "fn OtlpProxy::layer_from_config(@Config.ConfigProvider, router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], prefix? : String, max_body_size? : Int64, clock? : @Async.AsyncClock) -> @Layer.Layer[@Config.ConfigError]"
+    "sig": "fn OtlpProxy::layer_from_config(@Config.ConfigProvider, router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], prefix? : String, max_body_size? : Int64, max_response_body_size? : Int64, clock? : @Async.AsyncClock) -> @Layer.Layer[@Config.ConfigError]"
    }
   ],
   "oursOnly": [],
@@ -32051,7 +32051,7 @@
     "effect": "toolResultPart",
     "status": "same",
     "ours": "@Ai.tool_result_part",
-    "sig": "fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart"
+    "sig": "fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : ArrayView[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart"
    },
    {
     "effect": "toolApprovalResponsePart",
@@ -32085,19 +32085,19 @@
     "effect": "userMessage",
     "status": "same",
     "ours": "@Ai.user_message",
-    "sig": "fn user_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message"
+    "sig": "fn user_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message"
    },
    {
     "effect": "assistantMessage",
     "status": "same",
     "ours": "@Ai.assistant_message",
-    "sig": "fn assistant_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message"
+    "sig": "fn assistant_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message"
    },
    {
     "effect": "toolMessage",
     "status": "same",
     "ours": "@Ai.tool_message",
-    "sig": "fn tool_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message"
+    "sig": "fn tool_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message"
    },
    {
     "effect": "isPrompt",
@@ -32207,7 +32207,7 @@
     "effect": "toolResultPart",
     "status": "same",
     "ours": "@Ai.tool_result_part",
-    "sig": "fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart"
+    "sig": "fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : ArrayView[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart"
    },
    {
     "effect": "toolApprovalRequestPart",
@@ -32795,7 +32795,7 @@
     "effect": "make",
     "status": "same",
     "ours": "@Sql.SqlClient::make",
-    "sig": "fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, is_transaction? : (SqlConnection) -> Bool, prepare_transaction_controls? : Bool) -> Self"
+    "sig": "fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, is_transaction? : (SqlConnection) -> Bool, prepare_transaction_controls? : Bool, tx_disabled_msg? : String) -> Self"
    },
    {
     "effect": "makeSqliteAcquirers",

@@ -4311,8 +4311,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `layerCleanup` | `fn[A] PersistedQueue::layer_cleanup(Self[A], interval? : @Concurrent.Duration, clock? : @Async.AsyncClock, group? : @async.TaskGroup, run_immediately? : Bool, time_to_live? : @Concurrent.Duration, failed_time_to_live? : @Concurrent.Duration) -> @Layer.Layer[StoreError]` |
 | `isDeadLetterCause` | `fn[E] PersistedQueue::is_dead_letter_cause(@Concurrent.Cause[E]) -> Bool` |
 | `layerStoreMemory` | `fn[E] PersistedQueue::layer_store_memory(tag? : @Layer.ServiceTag[PersistedQueueFactory]) -> @Layer.Layer[E]` |
-| `makeStoreRedis` | `fn PersistedQueueRedis::make_store_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope) -> @Persistence.PersistedQueueStore` |
-| `layerStoreRedis` | `fn PersistedQueueRedis::layer_store_redis(prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[RedisError]` |
+| `makeStoreRedis` | `fn PersistedQueueRedis::make_store_redis(Redis, prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, scope? : @Async.AsyncScope, group? : @async.TaskGroup) -> @Persistence.PersistedQueueStore` |
+| `layerStoreRedis` | `fn PersistedQueueRedis::layer_store_redis(prefix? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration, clock? : @Concurrent.Clock?, group? : @async.TaskGroup, tag? : @Layer.ServiceTag[@Persistence.PersistedQueueFactory]) -> @Layer.Layer[RedisError]` |
 | `makeStoreSql` | `async fn PersistedQueueSql::make_store_sql(SqlClient, table_name? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Concurrent.Outcome[@Persistence.PersistedQueueFactory, MigrationError] noraise` |
 | `makeStorageSql` | `fn PersistedQueueSql::make_storage_sql(SqlClient, table_name? : String, poll_interval? : @Concurrent.Duration, lock_refresh_interval? : @Concurrent.Duration, lock_expiration? : @Concurrent.Duration) -> @Persistence.PersistedQueueFactory` |
 | `migrationsSql` | `fn PersistedQueueSql::migrations_sql(SqlClient, table_name? : String) -> async () -> @Concurrent.Outcome[Array[ResolvedMigration], MigrationError] noraise` |
@@ -5470,9 +5470,9 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `make` | `fn OtlpProxy::make(@Http.HttpClient, url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Http.HttpRouter` |
-| `layer` | `fn OtlpProxy::layer(router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Layer.Layer[@Http.HttpClientError]` |
-| `layerFromConfig` | `fn OtlpProxy::layer_from_config(@Config.ConfigProvider, router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], prefix? : String, max_body_size? : Int64, clock? : @Async.AsyncClock) -> @Layer.Layer[@Config.ConfigError]` |
+| `make` | `fn OtlpProxy::make(@Http.HttpClient, url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, max_response_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Http.HttpRouter` |
+| `layer` | `fn OtlpProxy::layer(router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, max_response_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Layer.Layer[@Http.HttpClientError]` |
+| `layerFromConfig` | `fn OtlpProxy::layer_from_config(@Config.ConfigProvider, router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], prefix? : String, max_body_size? : Int64, max_response_body_size? : Int64, clock? : @Async.AsyncClock) -> @Layer.Layer[@Config.ConfigError]` |
 
 </details>
 
@@ -7135,13 +7135,13 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | `filePart` | `fn file_part(media_type~ : String, data~ : FileData, file_name? : String, options? : ProviderOptions) -> PromptPart` |
 | `toolCallPart` | `fn tool_call_part(id~ : String, name~ : String, params~ : @json.Json, provider_executed? : Bool, options? : ProviderOptions) -> PromptPart` |
 | `toolModelOutputToText` | `fn tool_model_output_to_text(ArrayView[PromptPart]) -> String` |
-| `toolResultPart` | `fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart` |
+| `toolResultPart` | `fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : ArrayView[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart` |
 | `toolApprovalResponsePart` | `fn tool_approval_response_part(approval_id~ : String, approved~ : Bool, reason? : String, options? : ProviderOptions) -> PromptPart` |
 | `toolApprovalRequestPart` | `fn tool_approval_request_part(approval_id~ : String, tool_call_id~ : String, options? : ProviderOptions) -> PromptPart` |
 | `systemMessage` | `fn system_message(content~ : String, options? : ProviderOptions) -> Message` |
-| `userMessage` | `fn user_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message` |
-| `assistantMessage` | `fn assistant_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message` |
-| `toolMessage` | `fn tool_message(content~ : Array[PromptPart], options? : ProviderOptions) -> Message` |
+| `userMessage` | `fn user_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message` |
+| `assistantMessage` | `fn assistant_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message` |
+| `toolMessage` | `fn tool_message(content~ : ArrayView[PromptPart], options? : ProviderOptions) -> Message` |
 | `empty` | `fn Prompt::empty() -> Self` |
 | `make` | `fn Prompt::make(String) -> Self` |
 | `fromMessages` | `fn Prompt::from_messages(ArrayView[Message]) -> Self` |
@@ -7164,7 +7164,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 | Effect | MoonBit signature |
 | --- | --- |
 | `toolCallPart` | `fn tool_call_part(id~ : String, name~ : String, params~ : @json.Json, provider_executed? : Bool, options? : ProviderOptions) -> PromptPart` |
-| `toolResultPart` | `fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : Array[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart` |
+| `toolResultPart` | `fn tool_result_part(id~ : String, name~ : String, is_failure~ : Bool, result~ : @json.Json, model_output? : ArrayView[PromptPart], provider_executed? : Bool, options? : ProviderOptions) -> PromptPart` |
 | `toolApprovalRequestPart` | `fn tool_approval_request_part(approval_id~ : String, tool_call_id~ : String, options? : ProviderOptions) -> PromptPart` |
 
 </details>
@@ -7363,7 +7363,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `make` | `fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, is_transaction? : (SqlConnection) -> Bool, prepare_transaction_controls? : Bool) -> Self` |
+| `make` | `fn SqlClient::make(acquirer~ : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, compiler~ : Compiler, driver? : String, transaction_acquirer? : async (@Async.AsyncScope) -> @Concurrent.Outcome[SqlConnection, SqlError] noraise, transform_rows? : (ArrayView[Row]) -> Array[Row], span_attributes? : ArrayView[(String, String)], begin? : String, commit? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, on_commit_failure? : async (SqlConnection) -> @Concurrent.Outcome[Unit, SqlError] noraise, rollback? : String, savepoint? : (String) -> String, release_savepoint? : (String) -> String, rollback_savepoint? : (String) -> String, is_transaction? : (SqlConnection) -> Bool, prepare_transaction_controls? : Bool, tx_disabled_msg? : String) -> Self` |
 | `makeSqliteAcquirers` | `fn SqlClient::make_sqlite_acquirers(connection~ : SqlConnection, is_transaction? : (SqlConnection) -> Bool) -> SqliteAcquirers` |
 | `makeWithTransaction` | `async fn[A] SqlClient::with_transaction(Self, async (Self) -> @Concurrent.Outcome[A, SqlError], begin? : String) -> @Concurrent.Outcome[A, SqlError] noraise` |
 
