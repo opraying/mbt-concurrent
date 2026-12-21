@@ -364,7 +364,7 @@ pub fn[A] BackpressurePubSub::is_full(self : BackpressurePubSub[A]) -> Bool {
 
 ///|
 /// Return all non-expired successfully cached `(key, value)` pairs (MRU-to-LRU order).
-pub fn[K, V, E] ScopedCache::entries(
+pub fn[K : Eq + Hash, V, E] ScopedCache::entries(
   self : ScopedCache[K, V, E],
 ) -> Array[(K, V)] {
   let out : Array[(K, V)] = []
@@ -372,16 +372,30 @@ pub fn[K, V, E] ScopedCache::entries(
     return out
   }
   let now = self.now_ms()
+  let expired : Array[Int32] = []
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
-        if !self.is_expired(node.expires_at, now) && node.exit is ExitSuccess(v) {
-          out.push((node.key, v))
+        let next = node.next
+        match node.state {
+          Pending(_) => ()
+          Ready(exit) =>
+            if self.is_expired(node.expires_at, now) {
+              expired.push(cur)
+            } else if exit is ExitSuccess(v) {
+              out.push((node.key, v))
+            }
         }
-        cur = node.next
+        cur = next
       }
       None => break
+    }
+  }
+  for i = expired.length() - 1; i >= 0; i = i - 1 {
+    if self.remove_slot(expired[i]) is Some(handle) {
+      handle.release_requested = true
+      self.pending_close.push(handle)
     }
   }
   out
@@ -389,7 +403,9 @@ pub fn[K, V, E] ScopedCache::entries(
 
 ///|
 /// Return all non-expired successfully cached values (MRU-to-LRU order).
-pub fn[K, V, E] ScopedCache::values(self : ScopedCache[K, V, E]) -> Array[V] {
+pub fn[K : Eq + Hash, V, E] ScopedCache::values(
+  self : ScopedCache[K, V, E],
+) -> Array[V] {
   self.entries().map(entry => entry.1)
 }
 

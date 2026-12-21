@@ -727,6 +727,111 @@ export const suite = {
     await addRes("auto-zero-adjust-no-refresh", { auto: 100, steps: [["get"], ["adjust", 0], ["get"], ["adjust", 50], ["get"]] })
     await addRes("auto-manual-refresh-fails-keeps-old", { auto: 100, steps: [["mode", "fail"], ["refresh"], ["get"], ["mode", "ok"], ["adjust", 100], ["get"]] })
     await addRes("auto-close-immediately", { auto: 100, steps: [["closeScope"], ["adjust", 300], ["get"]] })
+
+    // ---- Wave 26 Track C: state deepening -----------------------------------
+    {
+      for (const kind of ["Ref", "synchronized", "subscription"]) {
+        const k = kind === "Ref" ? "ref" : kind
+        const w26 = [
+          ["negative-and-zero", -3, [op("getAndUpdateSome", 5), op("updateSome", 2), op("modifySome", 1), op("get"), op("set", 0), op("updateSomeAndGet", 7), op("getAndUpdateSome", 1), op("modifySome", 4), op("get")], [0, 4, 9]],
+          ["modify-returns-product", 7, [op("modify", 3), op("modify", 0), op("modify", -1), op("get"), op("updateAndGet", 0), op("updateAndGet", -2), op("get")], [1, 6]],
+          ["set-same-value-twice", 5, [op("set", 5), op("set", 5), op("setAndGet", 5), op("getAndSet", 5), op("get")], [0, 3, 5]],
+          ["update-chain-large", 1, [op("update", 100), op("update", -50), op("updateAndGet", 3), op("getAndUpdate", 10), op("getAndUpdate", -10), op("updateSome", 3), op("updateSomeAndGet", 2), op("get")], [0, 2, 8]],
+          ["some-ops-on-odd-then-even", 1, [op("updateSome", 5), op("getAndUpdateSome", 5), op("modifySome", 5), op("updateSomeAndGet", 5), op("set", 2), op("modifySome", 5), op("getAndUpdateSome", 5), op("updateSomeAndGet", 5), op("get")], [0, 4, 8]],
+          ["late-subscriber-only", 4, [op("set", 1), op("set", 2), op("getAndSet", 3), op("update", 4), op("modify", 2), op("get")], [3, 6]],
+          ["subscribe-every-step", 2, [op("set", 9), op("get"), op("getAndUpdate", 1), op("setAndGet", 8), op("modifySome", 1)], [0, 1, 2, 3, 4, 5]],
+          ["empty-ops", 11, [], [0]]
+        ]
+        for (const [eid, einit, eops, esub] of w26) {
+          out.push({ id: k + "/w26-" + eid, op: "ref", in: { kind: k, init: einit, ops: eops, subscribeAt: esub }, out: await runRef(kind, einit, eops, esub) })
+        }
+      }
+      for (const scoped of [false, true]) {
+        const s = scoped ? { scoped: true } : {}
+        await addCache("w26-capacity-lru-touch", { ...s, capacity: 2, ops: [op("get", "a"), op("get", "b"), op("get", "a"), op("get", "c"), op("keys"), op("has", "b"), op("has", "a"), op("getOption", "c")] })
+        await addCache("w26-capacity-has-no-touch", { ...s, capacity: 2, ops: [op("get", "a"), op("get", "b"), op("has", "a"), op("get", "c"), op("keys"), op("size")] })
+        await addCache("w26-capacity-getOption-touch", { ...s, capacity: 2, ops: [op("get", "a"), op("get", "b"), op("getOption", "a"), op("get", "c"), op("keys")] })
+        await addCache("w26-capacity-getSuccess-touch", { ...s, capacity: 2, ops: [op("get", "a"), op("get", "b"), op("getSuccess", "a"), op("get", "c"), op("keys")] })
+        await addCache("w26-set-existing-capacity", { ...s, capacity: 2, ops: [op("set", "a", "A"), op("set", "b", "B"), op("set", "a", "A2"), op("set", "c", "C"), op("keys"), op("getOption", "a"), op("getOption", "b")] })
+        await addCache("w26-refresh-missing-then-get", { ...s, capacity: 3, ops: [op("refresh", "a"), op("get", "a"), op("has", "a"), op("refresh", "e1"), op("get", "e1"), op("keys")] })
+        await addCache("w26-refresh-replaces-failure-with-success", { ...s, capacity: 3, ops: [op("get", "e1"), op("set", "e1", "fixed"), op("refresh", "e1"), op("get", "e1"), op("entries")] })
+        await addCache("w26-ttl-refresh-resets", { ...s, capacity: 3, ttl: 100, ops: [op("get", "a"), op("sleep", 80), op("refresh", "a"), op("sleep", 80), op("has", "a"), op("get", "a"), op("sleep", 100), op("has", "a")] })
+        await addCache("w26-ttl-set-resets", { ...s, capacity: 3, ttl: 100, ops: [op("get", "a"), op("sleep", 80), op("set", "a", "S"), op("sleep", 80), op("get", "a"), op("sleep", 100), op("has", "a")] })
+        await addCache("w26-ttl-exit-success-expires", { ...s, capacity: 3, ttl: { ok: 30, err: 300 }, ops: [op("get", "a"), op("get", "e1"), op("sleep", 30), op("has", "a"), op("has", "e1"), op("sleep", 270), op("has", "e1"), op("size")] })
+        await addCache("w26-ttl-exit-zero-err", { ...s, capacity: 3, ttl: { ok: 100, err: 0 }, ops: [op("get", "e1"), op("has", "e1"), op("get", "e1"), op("get", "a"), op("has", "a"), op("size")] })
+        await addCache("w26-invalidateWhen-failure", { ...s, capacity: 3, ops: [op("get", "e1"), op("get", "a"), op("invalidateWhen", "e1", ":1"), op("invalidateWhen", "e1", "zz"), op("has", "e1"), op("keys")] })
+        await addCache("w26-values-entries-after-eviction", { ...s, capacity: 2, ops: [op("set", "a", "1"), op("set", "b", "2"), op("set", "c", "3"), op("values"), op("entries"), op("invalidate", "c"), op("values"), op("entries"), op("size")] })
+        await addCache("w26-getOption-missing-no-lookup", { ...s, capacity: 3, ops: [op("getOption", "a"), op("getSuccess", "b"), op("has", "a"), op("size"), op("keys")] })
+        await addCache("w26-capacity-one-alternating", { ...s, capacity: 1, ops: [op("get", "a"), op("get", "b"), op("get", "a"), op("get", "b"), op("set", "c", "C"), op("get", "a"), op("keys"), op("size")] })
+        await addCache("w26-invalidate-then-set", { ...s, capacity: 3, ops: [op("get", "a"), op("invalidate", "a"), op("set", "a", "Z"), op("get", "a"), op("invalidateAll"), op("set", "b", "Y"), op("keys"), op("entries")] })
+        await addCache("w26-ttl-sleep-past-many", { ...s, capacity: 4, ttl: 50, ops: [op("get", "a"), op("sleep", 20), op("get", "b"), op("sleep", 30), op("keys"), op("has", "a"), op("has", "b"), op("sleep", 20), op("keys"), op("size")] })
+        await addCache("w26-failure-cached-then-invalidateAll", { ...s, capacity: 3, ops: [op("get", "e1"), op("get", "e2"), op("invalidateAll"), op("get", "e1"), op("getSuccess", "e2"), op("size")] })
+      }
+      for (const scoped of [false, true]) {
+        const s = scoped ? { scoped: true } : {}
+        await addConc("w26-cancel-follower-keeps-leader", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["fork", "f2", "a"], ["settle"], ["cancel", "f2"], ["settle"], ["calls"], ["open", "a"], ["join", "f1"], ["join", "f2"], ["get", "a"], ["calls"]] })
+        await addConc("w26-cancel-leader-then-new-get", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["cancel", "f1"], ["settle"], ["calls"], ["size"], ["fork", "f2", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "f2"], ["calls"], ["get", "a"]] })
+        await addConc("w26-set-during-lookup", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["set", "a", "S"], ["get", "a"], ["open", "a"], ["join", "f1"], ["get", "a"], ["calls"]] })
+        await addConc("w26-invalidate-then-get-during-lookup", { ...s, capacity: 10, gated: ["a"], steps: [["fork", "f1", "a"], ["settle"], ["invalidate", "a"], ["fork", "f2", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "f1"], ["join", "f2"], ["calls"], ["size"]] })
+        await addConc("w26-refresh-invalidate-during", { ...s, capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["invalidate", "a"], ["size"], ["open", "a"], ["join", "r1"], ["size"], ["get", "a"], ["calls"]] })
+        await addConc("w26-concurrent-refresh-same-key", { ...s, capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["forkRefresh", "r2", "a"], ["settle"], ["calls"], ["open", "a"], ["join", "r1"], ["join", "r2"], ["get", "a"], ["calls"]] })
+        await addConc("w26-gated-failure-then-retry", { ...s, capacity: 10, gated: ["e1"], steps: [["fork", "f1", "e1"], ["settle"], ["open", "e1"], ["join", "f1"], ["get", "e1"], ["calls"], ["invalidate", "e1"], ["get", "e1"], ["calls"]] })
+        await addConc("w26-distinct-keys-cancel-one", { ...s, capacity: 10, gated: ["a", "b"], steps: [["fork", "fa", "a"], ["fork", "fb", "b"], ["settle"], ["cancel", "fa"], ["settle"], ["calls"], ["open", "a"], ["open", "b"], ["join", "fb"], ["keys"], ["calls"], ["size"]] })
+        await addConc("w26-capacity-evict-pending", { ...s, capacity: 1, gated: ["a"], steps: [["fork", "fa", "a"], ["settle"], ["set", "b", "B"], ["size"], ["open", "a"], ["join", "fa"], ["size"], ["keys"]] })
+      }
+      await addQ("w26/bounded/offerAll-overflow-backpressure", { strategy: "bounded", cap: 2, steps: [["offer", 1], ["fork", "fo", "offerAll", [2, 3]], ["settle"], ["size"], ["take"], ["settle"], ["join", "fo"], ["takeAll"]] })
+      await addQ("w26/bounded/takeN-waits-for-n", { strategy: "bounded", cap: 4, steps: [["offer", 1], ["fork", "tn", "takeN", 3], ["settle"], ["offer", 2], ["settle"], ["offer", 3], ["settle"], ["join", "tn"], ["size"]] })
+      await addQ("w26/bounded/takeN-partial-on-end", { strategy: "bounded", cap: 4, steps: [["offerAll", [1, 2]], ["fork", "tn", "takeN", 3], ["settle"], ["end"], ["settle"], ["join", "tn"], ["take"]] })
+      await addQ("w26/bounded/takeBetween-zero-min", { strategy: "bounded", cap: 4, steps: [["takeBetween", 0, 2], ["offerAll", [1, 2, 3]], ["takeBetween", 0, 2], ["takeAll"]] })
+      await addQ("w26/dropping/offer-to-waiting-taker", { strategy: "dropping", cap: 1, steps: [["fork", "t1", "take"], ["settle"], ["offer", 5], ["settle"], ["join", "t1"], ["offer", 6], ["offer", 7], ["takeAll"]] })
+      await addQ("w26/sliding/offerAll-more-than-cap", { strategy: "sliding", cap: 3, steps: [["offerAll", [1, 2, 3, 4, 5]], ["size"], ["takeAll"], ["offerAll", [6, 7]], ["offer", 8], ["offer", 9], ["takeAll"]] })
+      await addQ("w26/bounded/interrupt-queue-with-items", { strategy: "bounded", cap: 3, steps: [["offerAll", [1, 2]], ["interrupt"], ["take"], ["offer", 3], ["size"]] })
+      await addQ("w26/bounded/shutdown-then-take", { strategy: "bounded", cap: 3, steps: [["offer", 1], ["shutdown"], ["take"], ["offer", 2], ["size"], ["isFull"]] })
+      await addQ("w26/bounded/clear-with-takers", { strategy: "bounded", cap: 2, steps: [["fork", "t1", "take"], ["settle"], ["clear"], ["settle"], ["offer", 9], ["settle"], ["join", "t1"]] })
+      await addQ("w26/bounded/offerAll-empty", { strategy: "bounded", cap: 2, steps: [["offerAll", []], ["size"], ["takeBetween", 0, 1], ["offer", 5], ["takeAll"]] })
+      await addQ("w26/unbounded/takeN-more-than-size", { strategy: "unbounded", steps: [["offerAll", [1, 2]], ["fork", "tn", "takeN", 3], ["settle"], ["offer", 3], ["settle"], ["join", "tn"]] })
+      await addQ("w26/bounded/multiple-offerers-fifo", { strategy: "bounded", cap: 1, steps: [["offer", 0], ["fork", "o1", "offer", 1], ["fork", "o2", "offer", 2], ["fork", "o3", "offer", 3], ["settle"], ["take"], ["settle"], ["take"], ["settle"], ["take"], ["settle"], ["join", "o1"], ["join", "o2"], ["join", "o3"], ["take"]] })
+      await addQ("w26/bounded/fail-then-offerAll", { strategy: "bounded", cap: 3, steps: [["fail", "bad"], ["offerAll", [1, 2]], ["offer", 3], ["take"], ["size"]] })
+      await addQ("w26/bounded/end-with-pending-taker-empty", { strategy: "bounded", cap: 3, steps: [["fork", "t1", "take"], ["fork", "t2", "takeAll"], ["settle"], ["end"], ["settle"], ["join", "t1"], ["join", "t2"]] })
+      await addPS("w26/bounded/slow-subscriber-blocks", { strategy: "bounded", cap: 1, steps: [["subscribe"], ["subscribe"], ["publish", 1], ["take", 0], ["fork", "fp", "publish", 2], ["settle"], ["take", 1], ["settle"], ["join", "fp"], ["takeAll", 0], ["takeAll", 1]] })
+      await addPS("w26/sliding/late-subscriber", { strategy: "sliding", cap: 2, steps: [["subscribe"], ["publishAll", [1, 2, 3]], ["subscribe"], ["publish", 4], ["takeAll", 0], ["takeAll", 1]] })
+      await addPS("w26/dropping/publish-returns", { strategy: "dropping", cap: 1, steps: [["subscribe"], ["publish", 1], ["publish", 2], ["publishAll", [3, 4]], ["takeAll", 0], ["size"], ["isFull"]] })
+      await addPS("w26/unbounded/takeBetween-waiting", { strategy: "unbounded", steps: [["subscribe"], ["publish", 1], ["fork", "tb", "takeBetween", 0, 2, 3], ["settle"], ["publish", 2], ["settle"], ["join", "tb"], ["publish", 9], ["takeAll", 0]] })
+      await addPS("w26/unbounded/shutdown-unblocks-taker", { strategy: "unbounded", steps: [["subscribe"], ["fork", "t0", "take", 0], ["settle"], ["shutdown"], ["settle"], ["isShutdown"], ["size"]] })
+      await addPS("w26/bounded/all-unsubscribe-then-publish", { strategy: "bounded", cap: 1, steps: [["subscribe"], ["unsubscribe", 0], ["publish", 1], ["publish", 2], ["size"], ["isEmpty"], ["subscribe"], ["publish", 3], ["takeAll", 1]] })
+      await addPS("w26/unbounded/end-then-shutdown", { strategy: "unbounded", steps: [["subscribe"], ["publish", 1], ["end", 7], ["shutdown"], ["isShutdown"], ["publish", 2]] })
+      await addPS("w26/bounded/takeUpTo-zero", { strategy: "bounded", cap: 2, steps: [["subscribe"], ["publishAll", [1, 2]], ["takeUpTo", 0, 0], ["takeUpTo", 0, 1], ["takeAll", 0]] })
+      await addPS("w26/bounded/publishAll-empty", { strategy: "bounded", cap: 2, steps: [["subscribe"], ["publishAll", []], ["size"], ["isEmpty"], ["publish", 1], ["takeAll", 0]] })
+      await addPS("w26/sliding/diverging-three", { strategy: "sliding", cap: 2, steps: [["subscribe"], ["subscribe"], ["publishAll", [1, 2]], ["take", 1], ["take", 1], ["publishAll", [3, 4, 5]], ["takeAll", 0], ["takeAll", 1], ["size"]] })
+      for (const spec of [
+        { id: "psem/w26-release-to-other-partition", permits: 2, steps: [["take", "a", "k1", 2], ["take", "b", "k2", 2], ["take", "c", "k3", 1], ["status"], ["release", 1], ["status"], ["release", 1], ["status"], ["available"]] },
+        { id: "psem/w26-cancel-first-of-two-partitions", permits: 1, steps: [["take", "h", "a", 1], ["take", "b1", "b", 1], ["take", "a1", "a", 1], ["settle"], ["interrupt", "b1"], ["release", 1], ["status"], ["available"]] },
+        { id: "psem/w26-take-more-than-capacity-then-release-all", permits: 2, steps: [["take", "big", "k", 5], ["status"], ["release", 2], ["status"], ["available"]] },
+        { id: "psem/w26-with-permits-now-chain", permits: 3, steps: [["with", "a", "k", 1, "now"], ["with", "b", "k", 2, "now"], ["with", "c", "j", 3, "now"], ["status"], ["available"]] },
+        { id: "psem/w26-ifAvail-zero-capacity", permits: 0, steps: [["ifAvail", 0, "z"], ["ifAvail", 1, "o"], ["available"]] },
+        { id: "psem/w26-negative-take", permits: 2, steps: [["take", "n", "k", -1], ["status"], ["available"], ["release", 1]] },
+        { id: "psem/w26-round-robin-after-cancel", permits: 1, steps: [["take", "h", "a", 1], ["take", "a1", "a", 1], ["take", "b1", "b", 1], ["take", "c1", "c", 1], ["settle"], ["interrupt", "a1"], ["release", 1], ["status"], ["release", 1], ["status"], ["release", 1], ["status"]] },
+        { id: "psem/w26-with-permits-gate-chain", permits: 2, steps: [["with", "a", "k", 1, "gate"], ["with", "b", "k", 1, "gate"], ["with", "c", "k", 1, "now"], ["status"], ["open", "b"], ["status"], ["open", "a"], ["status"], ["available"]] }
+      ]) {
+        out.push({ id: spec.id, op: "psem", in: { permits: spec.permits, steps: spec.steps }, out: await runPS(spec) })
+      }
+      await addPool("w26-size-2-waiters-release-order", { size: 2, steps: [["get", "a"], ["get", "b"], ["forkUse", "f1"], ["forkUse", "f2"], ["close", "b"], ["join", "f1"], ["close", "a"], ["join", "f2"]] })
+      await addPool("w26-invalidate-waiter-pending", { size: 1, steps: [["get", "a"], ["forkUse", "f"], ["invalidate", "i1"], ["poll", "f"], ["close", "a"], ["join", "f"], ["use"]] })
+      await addPool("w26-ttl-before-expiry-reuse", { min: 0, max: 2, ttl: 1000, steps: [["use"], ["adjust", 999], ["use"], ["adjust", 1000], ["use"]] })
+      await addPool("w26-min-2-max-4-prealloc-use", { min: 2, max: 4, ttl: 100000, steps: [["use"], ["use"], ["use"], ["get", "a"], ["get", "b"], ["close", "a"], ["close", "b"]] })
+      await addPool("w26-shutdown-with-waiters-and-idle", { size: 2, steps: [["get", "a"], ["get", "b"], ["forkUse", "f1"], ["forkGet", "f2", "c"], ["shutdown"], ["poll", "f1"], ["poll", "f2"], ["close", "a"], ["close", "b"], ["poll", "shutdown"]] })
+      await addPool("w26-concurrency-2-invalidate-shared", { size: 1, concurrency: 2, steps: [["get", "a"], ["get", "b"], ["invalidate", "i1"], ["close", "a"], ["close", "b"], ["use"], ["use"]] })
+      await addPool("w26-failed-acquire-then-success-waiter", { size: 1, failOn: [2], steps: [["get", "a"], ["invalidate", "i1"], ["forkUse", "f"], ["close", "a"], ["join", "f"], ["use"]] })
+      await addPool("w26-cancel-waiter-then-release", { size: 1, steps: [["get", "a"], ["forkGet", "f", "b"], ["forkUse", "g"], ["interrupt", "f"], ["poll", "f"], ["close", "a"], ["join", "g"], ["use"]] })
+      await addPool("w26-useFail-releases-to-waiter", { size: 1, steps: [["forkUse", "f"], ["useFail"], ["use"]] })
+      await addPool("w26-ttl-min-1-max-2-reap-one", { min: 1, max: 2, ttl: 300, steps: [["get", "a"], ["get", "b"], ["close", "a"], ["close", "b"], ["adjust", 300], ["adjust", 300], ["get", "c"], ["close", "c"]] })
+      await addRes("w26-manual-refresh-before-get", { steps: [["refresh"], ["get"], ["refresh"], ["refresh"], ["get"]] })
+      await addRes("w26-manual-mode-die-get-unaffected", { steps: [["get"], ["mode", "die"], ["get"], ["mode", "fail"], ["get"], ["refresh"], ["get"]] })
+      await addRes("w26-auto-partial-adjusts", { auto: 100, steps: [["get"], ["adjust", 30], ["adjust", 30], ["adjust", 40], ["get"], ["adjust", 99], ["get"], ["adjust", 1], ["get"]] })
+      await addRes("w26-auto-refresh-failure-then-manual-ok", { auto: 100, steps: [["mode", "fail"], ["adjust", 100], ["get"], ["mode", "ok"], ["refresh"], ["get"]] })
+      await addRes("w26-auto-close-then-refresh", { auto: 50, steps: [["get"], ["closeScope"], ["refresh"], ["adjust", 200]] })
+      await addRes("w26-manual-refresh-die-fail-recover", { steps: [["mode", "die"], ["refresh"], ["mode", "fail"], ["refresh"], ["get"], ["mode", "ok"], ["refresh"], ["get"], ["closeScope"], ["get"]] })
+    }
     return out
   }
 }

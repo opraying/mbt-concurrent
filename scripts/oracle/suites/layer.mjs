@@ -636,6 +636,238 @@ export const suite = {
     await addMR("dispose-unbuilt-finfail", { steps: [make("r1", "finfail"), dispose("r1"), run("r1")] })
     await addMR("two-independent-runtimes-interleaved", { steps: [make("r1", "a"), make("r2", "a2"), run("r1"), dispose("r1"), run("r2"), dispose("r2")] })
     await addMR("merged-run-after-dispose", { steps: [make("r1", "merged"), run("r1", "b"), dispose("r1"), run("r1", "b"), run("r1")] })
+
+    // ---- Wave 26: deeper Layer graph parity cases (+35)
+    await add("w26/retry-exhausted-then-catchAll", {
+      layer: { t: "catchAll", self: { t: "retry", l: L("A", [], { failTimes: 5 }), times: 2 }, fallback: L("B") }
+    })
+    await add("w26/retry-exhausted-then-orElse", {
+      layer: { t: "orElse", self: { t: "retry", l: L("A", [], { failTimes: 3 }), times: 1 }, fallback: L("B") }
+    })
+    await add("w26/retry-zero-times-fails", {
+      layer: { t: "retry", l: L("A", [], { failTimes: 1 }), times: 0 }
+    })
+    await add("w26/retry-exact-times-succeeds", {
+      layer: { t: "retry", l: L("A", [], { failTimes: 3 }), times: 3 }
+    })
+    await add("w26/retry-inside-provide-self", {
+      layer: { t: "provide", self: { t: "retry", l: L("B", ["A"], { failTimes: 2 }), times: 2 }, that: L("A") }
+    })
+    await add("w26/retry-inside-provide-that", {
+      layer: { t: "provide", self: L("B", ["A"]), that: { t: "retry", l: L("A", [], { failTimes: 2 }), times: 2 } }
+    })
+    await add("w26/retry-inside-provideMerge-self", {
+      layer: { t: "provideMerge", self: { t: "retry", l: L("B", ["A"], { failTimes: 1 }), times: 2 }, that: L("A") }
+    })
+    await add("w26/retry-of-merge-releases-left-each-attempt", {
+      layer: { t: "retry", l: { t: "merge", a: L("A"), b: L("B", [], { failTimes: 2 }) }, times: 2 }
+    })
+    await add("w26/retry-of-fresh-shared", {
+      shared: { a: L("A", [], { failTimes: 1 }) },
+      layer: { t: "merge", a: { t: "retry", l: { t: "fresh", l: ref("a") }, times: 2 }, b: { t: "retry", l: ref("a"), times: 2 } }
+    })
+    await add("w26/updateService-chained-3", {
+      layer: { t: "provide", self: { t: "updateService", l: { t: "updateService", l: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: ":1" }, name: "A", suffix: ":2" }, name: "A", suffix: ":3" }, that: L("A") }
+    })
+    await add("w26/updateService-on-merged-consumers", {
+      layer: { t: "provide", self: { t: "updateService", l: { t: "merge", a: L("B", ["A"]), b: L("C", ["A"]) }, name: "A", suffix: "!" }, that: L("A") }
+    })
+    await add("w26/updateService-on-provideMerge-input", {
+      layer: { t: "provideMerge", self: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: "#a" }, that: L("A") }
+    })
+    await add("w26/updateService-two-distinct-inputs", {
+      layer: { t: "provide", self: { t: "updateService", l: { t: "updateService", l: L("C", ["A", "B"]), name: "A", suffix: "+a" }, name: "B", suffix: "+b" }, that: { t: "merge", a: L("A"), b: L("B") } }
+    })
+    await add("w26/updateService-with-catchAll-consumer", {
+      layer: { t: "provide", self: { t: "updateService", l: { t: "catchAll", self: L("B", ["A"], { fail: true }), fallback: L("C", ["A"]) }, name: "A", suffix: ":rec" }, that: L("A") }
+    })
+    await add("w26/updateService-with-orElse-primary-ok", {
+      layer: { t: "provide", self: { t: "updateService", l: { t: "orElse", self: L("B", ["A"]), fallback: L("C", ["A"]) }, name: "A", suffix: ":ok" }, that: L("A") }
+    })
+    await add("w26/updateService-shared-dep-memo", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: { t: "provide", self: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: ":1" }, that: ref("a") }, b: { t: "provide", self: { t: "updateService", l: L("C", ["A"]), name: "A", suffix: ":2" }, that: ref("a") } }
+    })
+    await add("w26/updateService-fresh-vs-shared-dep", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: { t: "provide", self: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: ":1" }, that: ref("a") }, b: { t: "provide", self: { t: "updateService", l: L("C", ["A"]), name: "A", suffix: ":2" }, that: { t: "fresh", l: ref("a") } } }
+    })
+    await add("w26/catchAll-fallback-fails-caught-by-orElse", {
+      layer: { t: "orElse", self: { t: "catchAll", self: L("A", [], { fail: true }), fallback: L("B", [], { fail: true }) }, fallback: L("C") }
+    })
+    await add("w26/orElse-nested-3-levels", {
+      layer: { t: "orElse", self: { t: "orElse", self: L("A", [], { fail: true }), fallback: L("B", [], { fail: true }) }, fallback: L("C") }
+    })
+    await add("w26/catchAll-nested-both-fail", {
+      layer: { t: "catchAll", self: { t: "catchAll", self: L("A", [], { fail: true }), fallback: L("B", [], { fail: true }) }, fallback: L("C", [], { fail: true }) }
+    })
+    await add("w26/orElse-inside-merge-left-fallback-fails", {
+      layer: { t: "merge", a: { t: "orElse", self: L("A", [], { fail: true }), fallback: L("B", [], { fail: true }) }, b: L("C") }
+    })
+    await add("w26/orElse-inside-merge-right-fallback-fails", {
+      layer: { t: "merge", a: L("A"), b: { t: "orElse", self: L("B", [], { fail: true }), fallback: L("C", [], { fail: true }) } }
+    })
+    await add("w26/provide-orElse-on-self-succeeds", {
+      layer: { t: "provide", self: { t: "orElse", self: L("B", ["A"], { fail: true }), fallback: L("C", ["A"]) }, that: L("A") }
+    })
+    await add("w26/provideMerge-catchAll-on-self", {
+      layer: { t: "provideMerge", self: { t: "catchAll", self: L("B", ["A"], { fail: true }), fallback: L("C", ["A"]) }, that: L("A") }
+    })
+    await add("w26/provideMerge-catchAll-on-that", {
+      layer: { t: "provideMerge", self: L("B", ["A"]), that: { t: "catchAll", self: L("A", [], { fail: true }), fallback: L("A") } }
+    })
+    await add("w26/mergeAll-5-layers-fail-4th", {
+      layer: { t: "mergeAll", xs: [L("A"), L("B"), L("C"), L("D", [], { fail: true }), L("E")] }
+    })
+    await add("w26/mergeAll-5-layers-fail-1st", {
+      layer: { t: "mergeAll", xs: [L("A", [], { fail: true }), L("B"), L("C"), L("D"), L("E")] }
+    })
+    await add("w26/mergeAll-5-layers-all-ok", {
+      layer: { t: "mergeAll", xs: [L("A"), L("B"), L("C"), L("D"), L("E")] }
+    })
+    await add("w26/mergeAll-shared-ref-3-times", {
+      shared: { a: L("A") },
+      layer: { t: "mergeAll", xs: [ref("a"), ref("a"), ref("a")] }
+    })
+    await add("w26/mergeAll-mixed-shared-and-fresh", {
+      shared: { a: L("A") },
+      layer: { t: "mergeAll", xs: [ref("a"), { t: "fresh", l: ref("a") }, ref("a")] }
+    })
+    await add("w26/deep-chain-5-provide", {
+      layer: {
+        t: "provide",
+        self: L("E", ["D"]),
+        that: {
+          t: "provide",
+          self: L("D", ["C"]),
+          that: {
+            t: "provide",
+            self: L("C", ["B"]),
+            that: { t: "provide", self: L("B", ["A"]), that: L("A") }
+          }
+        }
+      }
+    })
+    await add("w26/deep-chain-5-provideMerge", {
+      layer: {
+        t: "provideMerge",
+        self: L("E", ["D"]),
+        that: {
+          t: "provideMerge",
+          self: L("D", ["C"]),
+          that: {
+            t: "provideMerge",
+            self: L("C", ["B"]),
+            that: { t: "provideMerge", self: L("B", ["A"]), that: L("A") }
+          }
+        }
+      }
+    })
+    await add("w26/diamond-with-fresh-branch", {
+      shared: { a: L("A") },
+      layer: {
+        t: "provide",
+        self: L("D", ["B", "C"]),
+        that: {
+          t: "merge",
+          a: { t: "provide", self: L("B", ["A"]), that: ref("a") },
+          b: { t: "provide", self: L("C", ["A"]), that: { t: "fresh", l: ref("a") } }
+        }
+      }
+    })
+    await add("w26/diamond-fail-in-top-releases-shared-once", {
+      shared: { a: L("A") },
+      layer: {
+        t: "provide",
+        self: L("D", ["B", "C"], { fail: true }),
+        that: {
+          t: "merge",
+          a: { t: "provide", self: L("B", ["A"]), that: ref("a") },
+          b: { t: "provide", self: L("C", ["A"]), that: ref("a") }
+        }
+      }
+    })
+    await add("w26/shared-fail-memoized-across-merge", {
+      shared: { a: L("A", [], { fail: true }) },
+      layer: { t: "merge", a: { t: "orElse", self: ref("a"), fallback: L("B") }, b: { t: "orElse", self: ref("a"), fallback: L("C") } }
+    })
+
+    // ---- Wave 26: deeper Context parity cases (+18)
+    addCtx("w26/add-multiple-overwrite-order", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "add", k: "B", v: 20 }, { t: "add", k: "D", v: 4 }, { t: "add", k: "A", v: 10 }], get: ["A", "B", "C", "D"] })
+    addCtx("w26/merge-right-wins-preserves-order", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "merge", with: [["B", 20], ["D", 4], ["A", 10]] }], get: ["A", "B", "C", "D"] })
+    addCtx("w26/mergeLeft-self-wins", { base: [["A", 1], ["B", 2]], ops: [{ t: "mergeLeft", with: [["A", 99], ["C", 3], ["B", 88]] }], get: ["A", "B", "C"] })
+    addCtx("w26/mergeLeft-into-empty", { base: [], ops: [{ t: "mergeLeft", with: [["X", 1], ["Y", 2]] }], get: ["X", "Y"] })
+    addCtx("w26/mergeLeft-with-empty", { base: [["X", 1]], ops: [{ t: "mergeLeft", with: [] }], get: ["X"] })
+    addCtx("w26/mergeAll-empty-list", { base: [["A", 1]], ops: [{ t: "mergeAll", with: [] }], get: ["A"] })
+    addCtx("w26/mergeAll-5-maps-overwrite-chain", { base: [["A", 1]], ops: [{ t: "mergeAll", with: [[["A", 2], ["B", 1]], [["B", 2], ["C", 1]], [["C", 2], ["D", 1]], [["D", 2], ["A", 99]]] }], get: ["A", "B", "C", "D"] })
+    addCtx("w26/pick-duplicate-keys", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "pick", keys: ["C", "A", "C", "A"] }], get: ["A", "B", "C"] })
+    addCtx("w26/pick-on-empty", { base: [], ops: [{ t: "pick", keys: ["A", "B"] }], get: ["A", "B"] })
+    addCtx("w26/omit-on-empty", { base: [], ops: [{ t: "omit", keys: ["A", "B"] }], get: ["A", "B"] })
+    addCtx("w26/omit-duplicate-keys", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "omit", keys: ["B", "B", "Z"] }], get: ["A", "B", "C"] })
+    addCtx("w26/omit-empty-keys", { base: [["A", 1], ["B", 2]], ops: [{ t: "omit", keys: [] }], get: ["A", "B"] })
+    addCtx("w26/pick-omit-roundtrip", { base: [["A", 1], ["B", 2], ["C", 3], ["D", 4]], ops: [{ t: "pick", keys: ["A", "B", "C"] }, { t: "omit", keys: ["B"] }, { t: "add", k: "E", v: 5 }], get: ["A", "B", "C", "D", "E"] })
+    addCtx("w26/omit-then-mergeLeft", { base: [["A", 1], ["B", 2]], ops: [{ t: "omit", keys: ["A"] }, { t: "mergeLeft", with: [["A", 10], ["B", 20]] }], get: ["A", "B"] })
+    addCtx("w26/merge-then-omit-then-merge", { base: [["A", 1]], ops: [{ t: "merge", with: [["B", 2], ["C", 3]] }, { t: "omit", keys: ["B"] }, { t: "merge", with: [["B", 22]] }], get: ["A", "B", "C"] })
+    addCtx("w26/pick-single-from-many", { base: [["A", 1], ["B", 2], ["C", 3], ["D", 4], ["E", 5]], ops: [{ t: "pick", keys: ["D"] }], get: ["A", "D", "E"] })
+    addCtx("w26/add-same-key-4-times", { base: [], ops: [{ t: "add", k: "K", v: 1 }, { t: "add", k: "K", v: 2 }, { t: "add", k: "K", v: 3 }, { t: "add", k: "K", v: 4 }], get: ["K"] })
+    addCtx("w26/mergeAll-with-empty-gaps", { base: [], ops: [{ t: "mergeAll", with: [[], [["A", 1]], [], [["B", 2], ["A", 3]], []] }], get: ["A", "B"] })
+
+    // ---- Wave 26: deeper LayerMap parity cases (+20)
+    await addLM("w26/ttlFn-zero-and-positive", { ttlFn: { z: 0, "*": 1000 }, steps: [get("s1", "z"), get("s2", "p"), close("s1"), close("s2"), get("s3", "z"), get("s4", "p"), close("s3"), close("s4"), adjust(1000)] })
+    await addLM("w26/ttlFn-reborrow-short-vs-long", { ttlFn: { s: 200, "*": 1000 }, steps: [get("s1", "s"), get("s2", "l"), close("s1"), close("s2"), adjust(150), get("s3", "s"), close("s3"), adjust(150), get("s4", "s"), close("s4"), adjust(700)] })
+    await addLM("w26/getOption-while-held-after-invalidate", { ttl: 5000, steps: [get("s1", "a"), invalidate("a"), getOption("o1", "a"), get("s2", "a"), getOption("o2", "a"), close("s1"), close("o1"), close("o2"), close("s2")] })
+    await addLM("w26/getOption-extends-idle-ttl", { ttl: 1000, steps: [get("s1", "a"), close("s1"), adjust(600), getOption("o1", "a"), close("o1"), adjust(600), getOption("o2", "a"), close("o2"), adjust(1000)] })
+    await addLM("w26/getOption-zero-ttl-while-held", { ttl: 0, steps: [get("s1", "a"), getOption("o1", "a"), close("s1"), getOption("o2", "a"), close("o1"), close("o2")] })
+    await addLM("w26/fail-zero-ttl-not-retained", { ttl: 0, steps: [get("s1", "fail1"), close("s1"), get("s2", "fail1"), close("s2")] })
+    await addLM("w26/die-no-ttl-retries-each-time", { steps: [get("s1", "die1"), close("s1"), get("s2", "die1"), close("s2")] })
+    await addLM("w26/die-with-ttl-expires", { ttl: 500, steps: [get("s1", "die1"), close("s1"), adjust(499), get("s2", "die1"), close("s2"), adjust(500), get("s3", "die1"), close("s3")] })
+    await addLM("w26/fail-getOption-after-expiry", { ttl: 500, steps: [get("s1", "fail1"), close("s1"), adjust(500), getOption("o1", "fail1"), close("o1")] })
+    await addLM("w26/from-record-3-keys-interleaved", { record: ["a", "b", "c"], ttl: 1000, steps: [get("s1", "a"), get("s2", "b"), get("s3", "c"), close("s1"), adjust(500), close("s2"), adjust(500), close("s3"), adjust(1000)] })
+    await addLM("w26/from-record-zero-ttl", { record: ["x", "y"], ttl: 0, steps: [get("s1", "x"), close("s1"), get("s2", "x"), close("s2")] })
+    await addLM("w26/from-record-invalidate-held", { record: ["x", "y"], ttl: 5000, steps: [get("s1", "x"), invalidate("x"), get("s2", "x"), close("s1"), close("s2")] })
+    await addLM("w26/dep-shared-across-3-keys-no-ttl", { dep: true, steps: [get("s1", "k1"), get("s2", "k2"), get("s3", "k3"), close("s1"), close("s2"), close("s3")] })
+    await addLM("w26/dep-with-fail-and-ok", { dep: true, ttl: 1000, steps: [get("s1", "fail1"), get("s2", "k1"), close("s1"), close("s2"), adjust(1000)] })
+    await addLM("w26/dep-invalidate-and-rebuild", { dep: true, ttl: 5000, steps: [get("s1", "k1"), close("s1"), invalidate("k1"), get("s2", "k1"), close("s2")] })
+    await addLM("w26/multiple-invalidations-while-held", { ttl: 5000, steps: [get("s1", "a"), invalidate("a"), get("s2", "a"), invalidate("a"), get("s3", "a"), close("s1"), close("s2"), close("s3")] })
+    await addLM("w26/stepped-adjust-across-expiry", { ttl: 1000, steps: [get("s1", "a"), close("s1"), adjust(300), adjust(300), adjust(399), get("s2", "a"), close("s2"), adjust(1000)] })
+    await addLM("w26/three-borrows-staggered-close", { ttl: 1000, steps: [get("s1", "a"), adjust(500), get("s2", "a"), close("s1"), adjust(700), get("s3", "a"), close("s2"), adjust(700), close("s3"), adjust(1000)] })
+    await addLM("w26/invalidate-missing-then-getOption", { ttl: 1000, steps: [invalidate("a"), getOption("o1", "a"), close("o1"), get("s1", "a"), close("s1")] })
+    await addLM("w26/no-ttl-invalidate-held", { steps: [get("s1", "a"), invalidate("a"), get("s2", "a"), close("s1"), close("s2")] })
+
+    // ---- Wave 26: deeper LayerRef parity cases (+15)
+    await addLR("w26/zero-ttl-basic", { ttl: 0, steps: [rget("s1"), rclose("s1"), rget("s2"), rclose("s2")] })
+    await addLR("w26/zero-ttl-shared-while-held", { ttl: 0, steps: [rget("s1"), rget("s2"), rclose("s1"), rget("s3"), rclose("s2"), rclose("s3")] })
+    await addLR("w26/zero-ttl-refresh-and-invalidate", { ttl: 0, steps: [rget("s1"), rrefresh, rget("s2"), rinval, rclose("s1"), rclose("s2")] })
+    await addLR("w26/preload-with-context-borrow", { ttl: 1000, preload: true, steps: [rctx("c1"), radj(2000), rget("s1"), rclose("c1"), rclose("s1"), radj(1000)] })
+    await addLR("w26/preload-owner-close-before-get", { ttl: 5000, preload: true, steps: [rcloseOwner, rget("s1")] })
+    await addLR("w26/invalidate-while-two-held", { ttl: 5000, steps: [rget("s1"), rget("s2"), rinval, rget("s3"), rclose("s1"), rclose("s2"), rclose("s3")] })
+    await addLR("w26/refresh-while-two-held", { ttl: 5000, steps: [rget("s1"), rget("s2"), rrefresh, rget("s3"), rclose("s1"), rclose("s2"), rclose("s3")] })
+    await addLR("w26/refresh-twice-while-held", { ttl: 5000, steps: [rget("s1"), rrefresh, rget("s2"), rrefresh, rget("s3"), rclose("s1"), rclose("s2"), rclose("s3")] })
+    await addLR("w26/failOnce-with-context-borrow", { kind: "failOnce", ttl: 1000, steps: [rctx("c1"), rclose("c1"), rctx("c2"), rget("s1"), rclose("c2"), rclose("s1")] })
+    await addLR("w26/failOnce-invalidate-then-get", { kind: "failOnce", ttl: 1000, steps: [rget("s1"), rclose("s1"), rinval, rget("s2"), rclose("s2")] })
+    await addLR("w26/owner-close-after-expiry", { ttl: 500, steps: [rget("s1"), rclose("s1"), radj(500), rcloseOwner, rget("s2")] })
+    await addLR("w26/owner-close-twice-idempotent", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rcloseOwner, rcloseOwner, rget("s2")] })
+    await addLR("w26/no-ttl-invalidate-held", { steps: [rget("s1"), rinval, rget("s2"), rclose("s1"), rclose("s2")] })
+    await addLR("w26/no-ttl-context-borrow", { steps: [rctx("c1"), rget("s1"), rclose("c1"), rclose("s1"), rctx("c2"), rclose("c2")] })
+    await addLR("w26/stepped-ttl-reborrow-then-refresh", { ttl: 1000, steps: [rget("s1"), rclose("s1"), radj(800), rrefresh, radj(800), rget("s2"), rclose("s2"), radj(1000)] })
+
+    // ---- Wave 26: deeper ManagedRuntime parity cases (+15)
+    await addMR("w26/memo-shared-merged-and-a", { steps: [make("r1", "merged", true), make("r2", "a", true), run("r1", "b"), run("r2"), dispose("r1"), run("r2"), dispose("r2")] })
+    await addMR("w26/memo-shared-bad-layer", { steps: [make("r1", "bad", true), make("r2", "bad", true), run("r1"), run("r2"), dispose("r1"), dispose("r2")] })
+    await addMR("w26/memo-shared-die-layer", { steps: [make("r1", "die", true), make("r2", "die", true), run("r1"), run("r2"), dispose("r1"), dispose("r2")] })
+    await addMR("w26/memo-shared-finfail", { steps: [make("r1", "finfail", true), make("r2", "finfail", true), run("r1"), run("r2"), dispose("r1"), dispose("r2")] })
+    await addMR("w26/memo-mixed-shared-and-unshared", { steps: [make("r1", "a", true), make("r2", "a", true), make("r3", "a"), run("r1"), run("r2"), run("r3"), dispose("r1"), dispose("r3"), run("r2"), dispose("r2")] })
+    await addMR("w26/runSync-builds-merged", { steps: [make("r1", "merged"), runSync("r1"), run("r1", "b"), dispose("r1")] })
+    await addMR("w26/runSync-builds-finfail", { steps: [make("r1", "finfail"), runSync("r1"), dispose("r1")] })
+    await addMR("w26/dispose-twice-on-bad", { steps: [make("r1", "bad"), run("r1"), dispose("r1"), dispose("r1")] })
+    await addMR("w26/dispose-twice-on-die", { steps: [make("r1", "die"), run("r1"), dispose("r1"), dispose("r1")] })
+    await addMR("w26/dispose-unbuilt-merged", { steps: [make("r1", "merged"), dispose("r1"), run("r1", "b"), runSync("r1")] })
+    await addMR("w26/dispose-unbuilt-die", { steps: [make("r1", "die"), dispose("r1"), run("r1")] })
+    await addMR("w26/memo-shared-dispose-all-unbuilt", { steps: [make("r1", "a", true), make("r2", "a", true), dispose("r1"), dispose("r2"), run("r1"), run("r2")] })
+    await addMR("w26/run-fail-then-runSync-ok", { steps: [make("r1", "a"), run("r1", "fail"), runSync("r1"), dispose("r1")] })
+    await addMR("w26/run-die-then-runSync-fail", { steps: [make("r1", "a"), run("r1", "die"), runSync("r1", "fail"), run("r1"), dispose("r1")] })
+    await addMR("w26/three-unshared-runtimes-reverse-dispose", { steps: [make("r1", "a"), make("r2", "a2"), make("r3", "merged"), run("r1"), run("r2"), run("r3", "b"), dispose("r3"), dispose("r2"), dispose("r1")] })
+
     return out
   }
 }

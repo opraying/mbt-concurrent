@@ -413,7 +413,7 @@ fn[A, E] AsyncPool::available_checkout_slots(self : AsyncPool[A, E]) -> Int32 {
       }
     }
   }
-  let can_create = self.max_size - self.total_live()
+  let can_create = self.max_size - self.active_live()
   if can_create > 0 {
     slots = slots + can_create * self.concurrency
   }
@@ -861,7 +861,7 @@ async fn[A, E] AsyncPool::acquire_lease(
       return @Concurrent.Outcome::Interrupted(Shutdown("async pool shutdown"))
     }
     if self.waiters.is_empty() &&
-      self.total_live() < self.max_size &&
+      self.active_live() < self.max_size &&
       self.creation_group() is None {
       self.creating = self.creating + 1
       return self.create_and_checkout()
@@ -937,7 +937,7 @@ async fn[A, E] AsyncPool::acquire_lease(
             @Concurrent.Outcome::Interrupted(Shutdown("async pool shutdown")),
           )
         }
-        if self.total_live() < self.max_size {
+        if self.active_live() < self.max_size {
           self.creating = self.creating + 1
           match self.creation_group() {
             Some(g) => self.spawn_creation(g, waiter, creation_failure)
@@ -1399,9 +1399,15 @@ pub impl[V : @debug.Debug] Show for CacheEither[V] with fn output(self, logger) 
 pub extend CacheEither with Show::{output}
 
 ///|
+priv enum CacheSlotState[V, E] {
+  Pending(UInt64)
+  Ready(@Concurrent.Exit[V, E])
+}
+
+///|
 priv struct CacheLruNode[K, V, E] {
   key : K
-  mut exit : @Concurrent.Exit[V, E]
+  mut state : CacheSlotState[V, E]
   mut expires_at : Int64?
   mut prev : Int32
   mut next : Int32
@@ -1746,15 +1752,55 @@ fn[K : Eq + Hash, V, E] Cache::remove_slot(
   self : Cache[K, V, E],
   idx : Int32,
 ) -> Unit {
-  match self.slots[idx] {
-    None => ()
-    Some(node) => {
-      let key = node.key
-      self.unlink_slot(idx)
-      ignore(self.index_by_key.remove(key))
-      self.slots[idx] = None
-      self.free_slots.push(idx)
+  guard self.slots[idx] is Some(node) else { return }
+  if node.state is Pending(fid) {
+    if self.in_flight.get(node.key) is Some(flight) && flight.id == fid {
+      flight.invalidated = true
+      ignore(self.in_flight.remove(node.key))
     }
+  }
+  self.unlink_slot(idx)
+  ignore(self.index_by_key.remove(node.key))
+  self.slots[idx] = None
+  self.free_slots.push(idx)
+}
+
+///|
+fn[K : Eq + Hash, V, E] Cache::put_pending_slot(
+  self : Cache[K, V, E],
+  key : K,
+  flight_id : UInt64,
+) -> Unit {
+  if self.index_by_key.length() >= self.capacity {
+    self.prune_expired()
+  }
+  while self.index_by_key.length() >= self.capacity && self.tail >= 0 {
+    self.remove_slot(self.tail)
+    self.evictions = self.evictions + 1L
+  }
+  let node : CacheLruNode[K, V, E] = {
+    key,
+    state: Pending(flight_id),
+    expires_at: None,
+    prev: -1,
+    next: -1,
+  }
+  let idx = self.alloc_slot(node)
+  self.index_by_key[key] = idx
+  self.push_head_slot(idx)
+}
+
+///|
+fn[K : Eq + Hash, V, E] Cache::remove_pending_slot_if_match(
+  self : Cache[K, V, E],
+  key : K,
+  flight_id : UInt64,
+) -> Unit {
+  if self.index_by_key.get(key) is Some(idx) &&
+    self.slots[idx] is Some(node) &&
+    node.state is Pending(fid) &&
+    fid == flight_id {
+    self.remove_slot(idx)
   }
 }
 
@@ -1813,13 +1859,17 @@ fn[K : Eq + Hash, V, E] Cache::put_exit_lru(
     CacheUntil(ts) => Some(ts)
   }
   match self.index_by_key.get(key) {
-    Some(idx) => {
+    Some(idx) =>
       if self.slots[idx] is Some(node) {
-        node.exit = exit
+        if node.state is Pending(fid) {
+          if self.in_flight.get(key) is Some(flight) && flight.id == fid {
+            flight.invalidated = true
+            ignore(self.in_flight.remove(key))
+          }
+        }
+        node.state = Ready(exit)
         node.expires_at = exp
       }
-      self.move_to_head(idx)
-    }
     None => {
       if self.index_by_key.length() >= self.capacity {
         self.prune_expired()
@@ -1830,7 +1880,7 @@ fn[K : Eq + Hash, V, E] Cache::put_exit_lru(
       }
       let node : CacheLruNode[K, V, E] = {
         key,
-        exit,
+        state: Ready(exit),
         expires_at: exp,
         prev: -1,
         next: -1,
@@ -1887,13 +1937,17 @@ pub fn[K : Eq + Hash, V, E] Cache::set_exit(
     Some(self.now_ms() + self.ttl_ms)
   }
   match self.index_by_key.get(key) {
-    Some(idx) => {
+    Some(idx) =>
       if self.slots[idx] is Some(node) {
-        node.exit = exit
+        if node.state is Pending(fid) {
+          if self.in_flight.get(key) is Some(flight) && flight.id == fid {
+            flight.invalidated = true
+            ignore(self.in_flight.remove(key))
+          }
+        }
+        node.state = Ready(exit)
         node.expires_at = exp
       }
-      self.move_to_head(idx)
-    }
     None => {
       if self.index_by_key.length() >= self.capacity {
         self.prune_expired()
@@ -1904,7 +1958,7 @@ pub fn[K : Eq + Hash, V, E] Cache::set_exit(
       }
       let node : CacheLruNode[K, V, E] = {
         key,
-        exit,
+        state: Ready(exit),
         expires_at: exp,
         prev: -1,
         next: -1,
@@ -1932,12 +1986,16 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_exit_option(
       match self.slots[idx] {
         None => ()
         Some(node) =>
-          if self.is_expired(node.expires_at, self.now_ms()) {
-            self.remove_slot(idx)
-          } else {
-            self.move_to_head(idx)
-            self.hits = self.hits + 1L
-            return Some(node.exit)
+          match node.state {
+            Pending(_) => ()
+            Ready(exit) =>
+              if self.is_expired(node.expires_at, self.now_ms()) {
+                self.remove_slot(idx)
+              } else {
+                self.move_to_head(idx)
+                self.hits = self.hits + 1L
+                return Some(exit)
+              }
           }
       }
   }
@@ -1975,17 +2033,22 @@ pub fn[K : Eq + Hash, V, E] Cache::get_success(
   guard self.index_by_key.get(key) is Some(idx) && self.slots[idx] is Some(node) else {
     return None
   }
-  if self.is_expired(node.expires_at, self.now_ms()) {
-    self.remove_slot(idx)
-    return None
-  }
-  match node.exit {
-    ExitSuccess(v) => {
-      self.move_to_head(idx)
-      self.hits = self.hits + 1L
-      Some(v)
+  match node.state {
+    Pending(_) => None
+    Ready(exit) => {
+      if self.is_expired(node.expires_at, self.now_ms()) {
+        self.remove_slot(idx)
+        return None
+      }
+      match exit {
+        ExitSuccess(v) => {
+          self.move_to_head(idx)
+          self.hits = self.hits + 1L
+          Some(v)
+        }
+        ExitFailure(_) => None
+      }
     }
-    ExitFailure(_) => None
   }
 }
 
@@ -2003,11 +2066,15 @@ pub fn[K : Eq + Hash, V, E] Cache::contains(
       match self.slots[idx] {
         None => false
         Some(node) =>
-          if self.is_expired(node.expires_at, self.now_ms()) {
-            self.remove_slot(idx)
-            false
-          } else {
-            true
+          match node.state {
+            Pending(_) => true
+            Ready(_) =>
+              if self.is_expired(node.expires_at, self.now_ms()) {
+                self.remove_slot(idx)
+                false
+              } else {
+                true
+              }
           }
       }
   }
@@ -2019,66 +2086,92 @@ pub fn[K : Eq + Hash, V, E] Cache::contains(
 pub fn[K : Eq + Hash, V, E] Cache::keys(self : Cache[K, V, E]) -> Array[K] {
   let now = self.now_ms()
   let out : Array[K] = []
-  self.in_flight.each((k, _) => {
-    if self.index_by_key.get(k) is None {
-      out.push(k)
-    }
-  })
+  let expired : Array[Int32] = []
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
-        if !self.is_expired(node.expires_at, now) {
-          out.push(node.key)
+        let next = node.next
+        match node.state {
+          Pending(_) => out.push(node.key)
+          Ready(_) =>
+            if self.is_expired(node.expires_at, now) {
+              expired.push(cur)
+            } else {
+              out.push(node.key)
+            }
         }
-        cur = node.next
+        cur = next
       }
       None => break
     }
+  }
+  for idx in expired {
+    self.remove_slot(idx)
   }
   out
 }
 
 ///|
 /// Return all non-expired succeeded values currently in this cache (in MRU-to-LRU order).
-pub fn[K, V, E] Cache::values(self : Cache[K, V, E]) -> Array[V] {
+pub fn[K : Eq + Hash, V, E] Cache::values(self : Cache[K, V, E]) -> Array[V] {
   let now = self.now_ms()
   let out : Array[V] = []
+  let expired : Array[Int32] = []
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
-        if !self.is_expired(node.expires_at, now) {
-          if node.exit is ExitSuccess(v) {
-            out.push(v)
-          }
+        let next = node.next
+        match node.state {
+          Pending(_) => ()
+          Ready(exit) =>
+            if self.is_expired(node.expires_at, now) {
+              expired.push(cur)
+            } else if exit is ExitSuccess(v) {
+              out.push(v)
+            }
         }
-        cur = node.next
+        cur = next
       }
       None => break
     }
+  }
+  for idx in expired {
+    self.remove_slot(idx)
   }
   out
 }
 
 ///|
 /// Return all non-expired `(key, value)` pairs currently in this cache (in MRU-to-LRU order).
-pub fn[K, V, E] Cache::entries(self : Cache[K, V, E]) -> Array[(K, V)] {
+pub fn[K : Eq + Hash, V, E] Cache::entries(
+  self : Cache[K, V, E],
+) -> Array[(K, V)] {
   let now = self.now_ms()
   let out : Array[(K, V)] = []
+  let expired : Array[Int32] = []
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
-        if !self.is_expired(node.expires_at, now) {
-          if node.exit is ExitSuccess(v) {
-            out.push((node.key, v))
-          }
+        let next = node.next
+        match node.state {
+          Pending(_) => ()
+          Ready(exit) =>
+            if self.is_expired(node.expires_at, now) {
+              expired.push(cur)
+            } else if exit is ExitSuccess(v) {
+              out.push((node.key, v))
+            }
         }
-        cur = node.next
+        cur = next
       }
       None => break
     }
+  }
+  for idx in expired {
+    self.remove_slot(idx)
   }
   out
 }
@@ -2108,8 +2201,12 @@ pub fn[K : Eq + Hash, V, E] Cache::invalidate(
   }
   match self.index_by_key.get(key) {
     Some(idx) => {
+      let was_ready = match self.slots[idx] {
+        Some(node) => node.state is Ready(_)
+        None => false
+      }
       self.remove_slot(idx)
-      true
+      was_ready
     }
     None => false
   }
@@ -2125,18 +2222,18 @@ pub async fn[K : Eq + Hash, V, E] Cache::invalidate_when(
   key : K,
   predicate : (V) -> Bool,
 ) -> Bool noraise {
-  if self.index_by_key.get(key) is None &&
-    self.in_flight.get(key) is Some(flight) {
+  if self.in_flight.get(key) is Some(flight) {
     ignore(flight.join())
   }
   guard self.index_by_key.get(key) is Some(idx) && self.slots[idx] is Some(node) else {
     return false
   }
+  guard node.state is Ready(exit) else { return false }
   if self.is_expired(node.expires_at, self.now_ms()) {
     self.remove_slot(idx)
     return false
   }
-  guard node.exit is ExitSuccess(v) && predicate(v) else { return false }
+  guard exit is ExitSuccess(v) && predicate(v) else { return false }
   self.invalidate(key)
 }
 
@@ -2157,12 +2254,16 @@ pub fn[K : Eq + Hash, V, E] Cache::invalidate_keys_when(
     }
   }
   let to_remove : Array[Int32] = []
+  let mut ready_removed = 0
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
         let next = node.next
         if predicate(node.key) {
+          if node.state is Ready(_) {
+            ready_removed = ready_removed + 1
+          }
           to_remove.push(cur)
         }
         cur = next
@@ -2173,7 +2274,7 @@ pub fn[K : Eq + Hash, V, E] Cache::invalidate_keys_when(
   for idx in to_remove {
     self.remove_slot(idx)
   }
-  to_remove.length()
+  ready_removed
 }
 
 ///|
@@ -2192,10 +2293,16 @@ pub fn[K, V, E] Cache::invalidate_all(self : Cache[K, V, E]) -> Unit {
 ///|
 /// Return a `CacheStats` snapshot of hits, misses, live size, in-flight lookups, and evictions.
 pub fn[K, V, E] Cache::stats(self : Cache[K, V, E]) -> CacheStats {
+  let mut ready = 0
+  for slot in self.slots {
+    if slot is Some(node) && node.state is Ready(_) {
+      ready = ready + 1
+    }
+  }
   {
     hits: self.hits,
     misses: self.misses,
-    size: self.index_by_key.length(),
+    size: ready,
     in_flight: self.in_flight.length(),
     evictions: self.evictions,
   }
@@ -2221,12 +2328,16 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
     Some(idx) =>
       match self.slots[idx] {
         Some(node) =>
-          if self.is_expired(node.expires_at, self.now_ms()) {
-            self.remove_slot(idx)
-          } else {
-            self.move_to_head(idx)
-            self.hits = self.hits + 1L
-            return node.exit.to_outcome().map(v => CacheEither::Hit(v))
+          match node.state {
+            Pending(_) => ()
+            Ready(exit) =>
+              if self.is_expired(node.expires_at, self.now_ms()) {
+                self.remove_slot(idx)
+              } else {
+                self.move_to_head(idx)
+                self.hits = self.hits + 1L
+                return exit.to_outcome().map(v => CacheEither::Hit(v))
+              }
           }
         None => ()
       }
@@ -2246,10 +2357,12 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
   let flight_id = next_flight_id()
   let flight : InFlightEntry[V, E] = InFlightEntry::new(flight_id)
   self.in_flight[key] = flight
+  self.put_pending_slot(key, flight_id)
   let mut settled = false
   defer (if !settled {
     settled = true
     self.remove_in_flight_if_match(key, flight_id)
+    self.remove_pending_slot_if_match(key, flight_id)
     ignore(
       flight.deferred.complete(
         ExitFailure(
@@ -2272,6 +2385,7 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
       () => {
         settled = true
         self.remove_in_flight_if_match(key, flight_id)
+        self.remove_pending_slot_if_match(key, flight_id)
         ignore(
           flight.deferred.complete(
             ExitFailure(
@@ -2292,7 +2406,24 @@ pub async fn[K : Eq + Hash, V, E] Cache::get_either(
   self.remove_in_flight_if_match(key, flight_id)
   let exit = @Concurrent.Exit::from_outcome(res)
   if !flight.invalidated {
-    self.put_exit_lru(key, exit)
+    if self.index_by_key.get(key) is Some(idx) &&
+      self.slots[idx] is Some(node) &&
+      node.state is Pending(fid) &&
+      fid == flight_id {
+      match self.compute_ttl_decision(exit, key) {
+        DoNotCache => self.remove_slot(idx)
+        CacheForever => {
+          node.state = Ready(exit)
+          node.expires_at = None
+        }
+        CacheUntil(ts) => {
+          node.state = Ready(exit)
+          node.expires_at = Some(ts)
+        }
+      }
+    }
+  } else {
+    self.remove_pending_slot_if_match(key, flight_id)
   }
   settled = true
   ignore(flight.deferred.complete(exit))

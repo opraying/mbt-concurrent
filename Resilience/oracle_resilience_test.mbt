@@ -327,10 +327,11 @@ async fn ores_circuit_breaker(input : Json) -> Json {
     }
     None => fail("resilience oracle: missing openDuration")
   }
-  let max_reset_timeout = match (cap, ores_field(input, "maxOpenDuration")) {
-    (Some(c), _) => Some(c)
-    (None, Some(Number(m, ..))) =>
-      Some(@Concurrent.Duration::millis(m.to_int64()))
+  // `openDuration.max` is the MoonBit backoff cap; Effect's `maxOpenDuration`
+  // only caps a `Retry-After` hint.
+  let max_reset_timeout = cap
+  let max_open_duration = match ores_field(input, "maxOpenDuration") {
+    Some(Number(m, ..)) => Some(@Concurrent.Duration::millis(m.to_int64()))
     _ => None
   }
   let cb = @Resilience.CircuitBreaker::make(
@@ -338,6 +339,7 @@ async fn ores_circuit_breaker(input : Json) -> Json {
     reset_timeout=base,
     backoff_factor=factor,
     max_reset_timeout?,
+    max_open_duration?,
     clock=tc.as_clock(),
   )
   let out : Array[Json] = []

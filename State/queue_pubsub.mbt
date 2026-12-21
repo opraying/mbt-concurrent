@@ -818,16 +818,7 @@ pub async fn[A, E] Queue::take_between(
   min : Int32,
   max : Int32,
 ) -> QueueItem[Array[A], E] noraise {
-  if max <= 0 || min > max {
-    if self.state is Closed(term) {
-      return terminal_to_item(term)
-    }
-    return QueueItem::Value([])
-  }
-  if min <= 0 {
-    if !self.messages.is_empty() {
-      return QueueItem::Value(self.take_up_to(max))
-    }
+  if max <= 0 || min > max || min <= 0 {
     if self.state is Closed(term) {
       return terminal_to_item(term)
     }

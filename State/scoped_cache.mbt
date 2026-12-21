@@ -9,9 +9,15 @@ priv struct ScopedEntryHandle {
 }
 
 ///|
+priv enum ScopedSlotState[V, E] {
+  Pending(UInt64)
+  Ready(@Concurrent.Exit[V, E])
+}
+
+///|
 priv struct ScopedCacheNode[K, V, E] {
   key : K
-  mut exit : @Concurrent.Exit[V, E]
+  mut state : ScopedSlotState[V, E]
   mut entry_handle : ScopedEntryHandle?
   mut expires_at : Int64?
   mut prev : Int32
@@ -206,7 +212,7 @@ fn[K, V, E] ScopedCache::compute_ttl_decision(
         None => CacheForever
         Some(ns) =>
           if ns <= 0L {
-            DoNotCache
+            CacheUntil(self.now_ms())
           } else {
             let ms = (ns - 1L) / 1_000_000L + 1L
             CacheUntil(self.now_ms() + ms)
@@ -312,17 +318,74 @@ fn[K : Eq + Hash, V, E] ScopedCache::remove_slot(
   self : ScopedCache[K, V, E],
   idx : Int32,
 ) -> ScopedEntryHandle? {
-  match self.slots[idx] {
-    None => None
-    Some(node) => {
-      let key = node.key
-      let handle = node.entry_handle
-      self.unlink_slot(idx)
-      ignore(self.index_by_key.remove(key))
-      self.slots[idx] = None
-      self.free_slots.push(idx)
-      handle
+  guard self.slots[idx] is Some(node) else { return None }
+  if node.state is Pending(fid) {
+    if self.in_flight.get(node.key) is Some(flight) && flight.id == fid {
+      flight.invalidated = true
+      ignore(self.in_flight.remove(node.key))
     }
+  }
+  let handle = node.entry_handle
+  self.unlink_slot(idx)
+  ignore(self.index_by_key.remove(node.key))
+  self.slots[idx] = None
+  self.free_slots.push(idx)
+  handle
+}
+
+///|
+fn[K : Eq + Hash, V, E] ScopedCache::put_pending_slot_collect_evicted(
+  self : ScopedCache[K, V, E],
+  key : K,
+  flight_id : UInt64,
+) -> Array[ScopedEntryHandle] {
+  let evicted : Array[ScopedEntryHandle] = []
+  if self.index_by_key.length() >= self.capacity {
+    self.prune_expired_to_pending()
+  }
+  while self.index_by_key.length() >= self.capacity && self.tail >= 0 {
+    if self.remove_slot(self.tail) is Some(old_handle) {
+      evicted.push(old_handle)
+    }
+    self.evictions = self.evictions + 1L
+  }
+  let node : ScopedCacheNode[K, V, E] = {
+    key,
+    state: Pending(flight_id),
+    entry_handle: None,
+    expires_at: None,
+    prev: -1,
+    next: -1,
+  }
+  let idx = self.alloc_slot(node)
+  self.index_by_key[key] = idx
+  self.push_head_slot(idx)
+  evicted
+}
+
+///|
+fn[K : Eq + Hash, V, E] ScopedCache::has_pending_slot(
+  self : ScopedCache[K, V, E],
+  key : K,
+  flight_id : UInt64,
+) -> Bool {
+  self.index_by_key.get(key) is Some(idx) &&
+  self.slots[idx] is Some(node) &&
+  node.state is Pending(fid) &&
+  fid == flight_id
+}
+
+///|
+fn[K : Eq + Hash, V, E] ScopedCache::remove_pending_slot_if_match(
+  self : ScopedCache[K, V, E],
+  key : K,
+  flight_id : UInt64,
+) -> Unit {
+  if self.index_by_key.get(key) is Some(idx) &&
+    self.slots[idx] is Some(node) &&
+    node.state is Pending(fid) &&
+    fid == flight_id {
+    ignore(self.remove_slot(idx))
   }
 }
 
@@ -446,17 +509,21 @@ fn[K : Eq + Hash, V, E] ScopedCache::put_lru_collect_evicted(
 ) -> Array[ScopedEntryHandle] {
   let evicted : Array[ScopedEntryHandle] = []
   match self.index_by_key.get(key) {
-    Some(idx) => {
+    Some(idx) =>
       if self.slots[idx] is Some(node) {
+        if node.state is Pending(fid) {
+          if self.in_flight.get(key) is Some(flight) && flight.id == fid {
+            flight.invalidated = true
+            ignore(self.in_flight.remove(key))
+          }
+        }
         if node.entry_handle is Some(old_handle) {
           evicted.push(old_handle)
         }
-        node.exit = exit
+        node.state = Ready(exit)
         node.entry_handle = entry_handle
         node.expires_at = expires_at
       }
-      self.move_to_head(idx)
-    }
     None => {
       if self.index_by_key.length() >= self.capacity {
         self.prune_expired_to_pending()
@@ -469,7 +536,7 @@ fn[K : Eq + Hash, V, E] ScopedCache::put_lru_collect_evicted(
       }
       let node : ScopedCacheNode[K, V, E] = {
         key,
-        exit,
+        state: Ready(exit),
         entry_handle,
         expires_at,
         prev: -1,
@@ -567,19 +634,23 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get_option(
     return Interrupted(Shutdown("scoped cache closed"))
   }
   match self.index_by_key.get(key) {
-    Some(idx) if self.slots[idx] is Some(node) => {
-      if !self.is_expired(node.expires_at, self.now_ms()) {
-        self.move_to_head(idx)
-        self.hits = self.hits + 1L
-        return node.exit.to_outcome().map(v => Some(v))
+    Some(idx) if self.slots[idx] is Some(node) =>
+      match node.state {
+        Pending(_) => ()
+        Ready(exit) => {
+          if !self.is_expired(node.expires_at, self.now_ms()) {
+            self.move_to_head(idx)
+            self.hits = self.hits + 1L
+            return exit.to_outcome().map(v => Some(v))
+          }
+          if self.remove_slot(idx) is Some(handle) {
+            handle.release_requested = true
+            self.pending_close.push(handle)
+          }
+          ignore(self.drain_pending_closes())
+          return Success(None)
+        }
       }
-      if self.remove_slot(idx) is Some(handle) {
-        handle.release_requested = true
-        self.pending_close.push(handle)
-      }
-      ignore(self.drain_pending_closes())
-      return Success(None)
-    }
     _ => ()
   }
   match self.in_flight.get(key) {
@@ -613,21 +684,25 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::get_success(
       match self.slots[idx] {
         None => None
         Some(node) =>
-          if self.is_expired(node.expires_at, self.now_ms()) {
-            if self.remove_slot(idx) is Some(handle) {
-              handle.release_requested = true
-              self.pending_close.push(handle)
-            }
-            None
-          } else {
-            match node.exit {
-              ExitSuccess(v) => {
-                self.move_to_head(idx)
-                self.hits = self.hits + 1L
-                Some(v)
+          match node.state {
+            Pending(_) => None
+            Ready(exit) =>
+              if self.is_expired(node.expires_at, self.now_ms()) {
+                if self.remove_slot(idx) is Some(handle) {
+                  handle.release_requested = true
+                  self.pending_close.push(handle)
+                }
+                None
+              } else {
+                match exit {
+                  ExitSuccess(v) => {
+                    self.move_to_head(idx)
+                    self.hits = self.hits + 1L
+                    Some(v)
+                  }
+                  ExitFailure(_) => None
+                }
               }
-              ExitFailure(_) => None
-            }
           }
       }
   }
@@ -644,21 +719,31 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::keys(
   }
   let now = self.now_ms()
   let out : Array[K] = []
-  self.in_flight.each((k, _) => {
-    if self.index_by_key.get(k) is None {
-      out.push(k)
-    }
-  })
+  let expired : Array[Int32] = []
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
-        if !self.is_expired(node.expires_at, now) {
-          out.push(node.key)
+        let next = node.next
+        match node.state {
+          Pending(_) => out.push(node.key)
+          Ready(_) =>
+            if self.is_expired(node.expires_at, now) {
+              expired.push(cur)
+            } else {
+              out.push(node.key)
+            }
         }
-        cur = node.next
+        cur = next
       }
       None => break
+    }
+  }
+  // Release expired scopes oldest-first (tail -> head).
+  for i = expired.length() - 1; i >= 0; i = i - 1 {
+    if self.remove_slot(expired[i]) is Some(handle) {
+      handle.release_requested = true
+      self.pending_close.push(handle)
     }
   }
   out
@@ -681,14 +766,18 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::contains(
       match self.slots[idx] {
         None => false
         Some(node) =>
-          if self.is_expired(node.expires_at, self.now_ms()) {
-            if self.remove_slot(idx) is Some(handle) {
-              handle.release_requested = true
-              self.pending_close.push(handle)
-            }
-            false
-          } else {
-            true
+          match node.state {
+            Pending(_) => true
+            Ready(_) =>
+              if self.is_expired(node.expires_at, self.now_ms()) {
+                if self.remove_slot(idx) is Some(handle) {
+                  handle.release_requested = true
+                  self.pending_close.push(handle)
+                }
+                false
+              } else {
+                true
+              }
           }
       }
   }
@@ -707,9 +796,7 @@ async fn[K : Eq + Hash, V, E] ScopedCache::evict_for_pending(
     return
   }
   let evicted : Array[ScopedEntryHandle] = []
-  while self.index_by_key.length() + self.in_flight.length() + extra >
-        self.capacity &&
-        self.tail >= 0 {
+  while self.index_by_key.length() + extra > self.capacity && self.tail >= 0 {
     if self.remove_slot(self.tail) is Some(old_handle) {
       evicted.push(old_handle)
     }
@@ -735,10 +822,16 @@ pub fn[K : Eq + Hash, V, E] ScopedCache::size(
 ///|
 /// Return a `CacheStats` snapshot of hits, misses, live size, in-flight lookups, and evictions.
 pub fn[K, V, E] ScopedCache::stats(self : ScopedCache[K, V, E]) -> CacheStats {
+  let mut ready = 0
+  for slot in self.slots {
+    if slot is Some(node) && node.state is Ready(_) {
+      ready = ready + 1
+    }
+  }
   {
     hits: self.hits,
     misses: self.misses,
-    size: self.index_by_key.length(),
+    size: ready,
     in_flight: self.in_flight.length(),
     evictions: self.evictions,
   }
@@ -774,37 +867,41 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
     Some(idx) =>
       match self.slots[idx] {
         Some(node) =>
-          if self.is_expired(node.expires_at, self.now_ms()) {
-            if self.remove_slot(idx) is Some(expired_handle) {
-              ignore(self.release_handle(expired_handle))
-            }
-          } else {
-            self.move_to_head(idx)
-            self.hits = self.hits + 1L
-            if scope is Some(cs) &&
-              node.exit.is_success() &&
-              node.entry_handle is Some(handle) {
-              handle.active_leases = handle.active_leases + 1
-              match self.bind_preheld_lease(handle, cs) {
-                Ok(_) => ()
-                Err(msg) => {
-                  if handle.active_leases > 0 {
-                    handle.active_leases = handle.active_leases - 1
-                  }
-                  if handle.active_leases <= 0 &&
-                    handle.release_requested &&
-                    !handle.closed {
-                    ignore(self.release_handle(handle))
-                  }
-                  return @Concurrent.Outcome::Defect({
-                    message: msg,
-                    location: "ScopedCache::get",
-                  })
+          match node.state {
+            Pending(_) => ()
+            Ready(exit) =>
+              if self.is_expired(node.expires_at, self.now_ms()) {
+                if self.remove_slot(idx) is Some(expired_handle) {
+                  ignore(self.release_handle(expired_handle))
                 }
+              } else {
+                self.move_to_head(idx)
+                self.hits = self.hits + 1L
+                if scope is Some(cs) &&
+                  exit.is_success() &&
+                  node.entry_handle is Some(handle) {
+                  handle.active_leases = handle.active_leases + 1
+                  match self.bind_preheld_lease(handle, cs) {
+                    Ok(_) => ()
+                    Err(msg) => {
+                      if handle.active_leases > 0 {
+                        handle.active_leases = handle.active_leases - 1
+                      }
+                      if handle.active_leases <= 0 &&
+                        handle.release_requested &&
+                        !handle.closed {
+                        ignore(self.release_handle(handle))
+                      }
+                      return @Concurrent.Outcome::Defect({
+                        message: msg,
+                        location: "ScopedCache::get",
+                      })
+                    }
+                  }
+                }
+                ignore(self.drain_pending_closes())
+                return exit.to_outcome()
               }
-            }
-            ignore(self.drain_pending_closes())
-            return node.exit.to_outcome()
           }
         None => ()
       }
@@ -923,12 +1020,17 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
     wake: @cond_var.Cond(),
   }
   self.in_flight[key] = flight
-  self.evict_for_pending(key, 0)
+  let pending_evicted = self.put_pending_slot_collect_evicted(key, flight_id)
+  for old_handle in pending_evicted {
+    ignore(self.release_handle(old_handle))
+  }
+  ignore(self.drain_pending_closes())
   let mut settled = false
   let mut scope_owned = true
   defer (if !settled {
     settled = true
     self.remove_in_flight_if_match(key, flight_id)
+    self.remove_pending_slot_if_match(key, flight_id)
     if leader_preheld {
       leader_preheld = false
       if handle.active_leases > 0 {
@@ -963,6 +1065,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
       () => {
         flight.aborted = true
         self.remove_in_flight_if_match(key, flight_id)
+        self.remove_pending_slot_if_match(key, flight_id)
         ignore(
           flight.deferred.complete(
             ExitFailure(
@@ -989,7 +1092,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
       // when the slot is already filled (e.g. concurrent refresh wrote first).
       if !flight.invalidated &&
         !self.closed &&
-        self.index_by_key.get(key) is None {
+        self.has_pending_slot(key, flight_id) {
         // A leader cancelled after the shared lookup completed still publishes
         // the value for its followers and the cache, but takes no lease itself.
         let leader_cancelled = @async.is_being_cancelled()
@@ -1015,6 +1118,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
         }
         match self.compute_ttl_decision(exit, key) {
           DoNotCache => {
+            self.remove_pending_slot_if_match(key, flight_id)
             scope_owned = false
             let cfs = self.release_handle(handle)
             ignore(self.drain_pending_closes())
@@ -1076,6 +1180,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
           }
         }
       } else {
+        self.remove_pending_slot_if_match(key, flight_id)
         scope_owned = false
         if leader_preheld {
           leader_preheld = false
@@ -1131,11 +1236,11 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
       if self.time_to_live is Some(_) &&
         !flight.invalidated &&
         !self.closed &&
-        self.index_by_key.get(key) is None &&
+        self.has_pending_slot(key, flight_id) &&
         !@async.is_being_cancelled() &&
         !other.is_interrupted() {
         match self.compute_ttl_decision(exit, key) {
-          DoNotCache => ()
+          DoNotCache => self.remove_pending_slot_if_match(key, flight_id)
           CacheForever => {
             let evicted = self.put_lru_collect_evicted(key, exit, None, None)
             for old_handle in evicted {
@@ -1154,6 +1259,8 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::get(
             }
           }
         }
+      } else {
+        self.remove_pending_slot_if_match(key, flight_id)
       }
       settled = true
       ignore(flight.deferred.complete(exit))
@@ -1339,10 +1446,14 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate(
   }
   let removed = match self.index_by_key.get(key) {
     Some(idx) => {
+      let was_ready = match self.slots[idx] {
+        Some(node) => node.state is Ready(_)
+        None => false
+      }
       if self.remove_slot(idx) is Some(handle) {
         ignore(self.release_handle(handle))
       }
-      true
+      was_ready
     }
     None => false
   }
@@ -1363,13 +1474,13 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(
   if self.closed {
     return false
   }
-  if self.index_by_key.get(key) is None &&
-    self.in_flight.get(key) is Some(flight) {
+  if self.in_flight.get(key) is Some(flight) {
     ignore(flight.join())
   }
   guard self.index_by_key.get(key) is Some(idx) && self.slots[idx] is Some(node) else {
     return false
   }
+  guard node.state is Ready(exit) else { return false }
   if self.is_expired(node.expires_at, self.now_ms()) {
     if self.remove_slot(idx) is Some(handle) {
       handle.release_requested = true
@@ -1378,7 +1489,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_when(
     ignore(self.drain_pending_closes())
     return false
   }
-  guard node.exit is ExitSuccess(v) && predicate(v) else { return false }
+  guard exit is ExitSuccess(v) && predicate(v) else { return false }
   self.invalidate(key)
 }
 
@@ -1399,12 +1510,16 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_keys_when(
     }
   }
   let to_remove : Array[Int32] = []
+  let mut ready_removed = 0
   let mut cur = self.head
   while cur >= 0 {
     match self.slots[cur] {
       Some(node) => {
         let next = node.next
         if predicate(node.key) {
+          if node.state is Ready(_) {
+            ready_removed = ready_removed + 1
+          }
           to_remove.push(cur)
         }
         cur = next
@@ -1422,7 +1537,7 @@ pub async fn[K : Eq + Hash, V, E] ScopedCache::invalidate_keys_when(
     ignore(self.release_handle(handle))
   }
   ignore(self.drain_pending_closes())
-  to_remove.length()
+  ready_removed
 }
 
 ///|
@@ -1435,8 +1550,11 @@ pub async fn[K, V, E] ScopedCache::invalidate_all(
   self.invalidation_epoch = self.invalidation_epoch + 1UL
   self.in_flight.each((_k, flight) => flight.invalidated = true)
   self.in_flight.clear()
-  // Least recently used first, like Effect (its map keeps insertion order).
+  // Pending closes (earlier expirations) first, then least recently used first.
   let to_release : Array[ScopedEntryHandle] = []
+  for h in self.pending_close {
+    to_release.push(h)
+  }
   let mut cur = self.tail
   while cur >= 0 {
     match self.slots[cur] {
@@ -1448,9 +1566,6 @@ pub async fn[K, V, E] ScopedCache::invalidate_all(
       }
       None => break
     }
-  }
-  for h in self.pending_close {
-    to_release.push(h)
   }
   self.pending_close.clear()
   self.index_by_key.clear()

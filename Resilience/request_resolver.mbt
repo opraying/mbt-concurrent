@@ -188,11 +188,20 @@ pub fn[K] RequestEntry::tagged(tag : String) -> (K) -> TaggedRequest[K] {
 /// merged, neither within a pending batch nor against in-flight batches.
 /// Every pending `@Async.Deferred[V, E]` is guaranteed to settle via `defer`
 /// even if the batch handler fails, omits keys, raises a defect, or is cancelled.
+
+///|
+/// A resolver batch runner (Effect's runAll): completes the given entries.
+type ResolverRunAll[K, V, E] = async (ArrayView[RequestEntry[K, V, E]]) -> Unit
+
+///|
 pub struct RequestResolver[K, V, E] {
   priv batch_window_ms : Int32
   priv max_batch_size : Int32
   priv run_entries : async (ArrayView[RequestEntry[K, V, E]]) -> Unit
   priv custom_request : (async (K) -> @Concurrent.Exit[V, E] noraise)?
+  // Effect `runAll` semantics: the batch runner as seen by combinators that call
+  // `self.runAll` directly (`race`), i.e. without any `withCache` pre-check.
+  priv run_all_no_cache : async (ArrayView[RequestEntry[K, V, E]]) -> Unit
   priv batch_count_fn : (() -> Int32)?
   priv in_flight_count_fn : (() -> Int32)?
   priv state : ResolverState[K, V, E]
@@ -215,6 +224,7 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::from_entries(
     max_batch_size: max_sz,
     run_entries: handler,
     custom_request: None,
+    run_all_no_cache: handler,
     batch_count_fn: None,
     in_flight_count_fn: None,
     state: ResolverState::new(),
@@ -284,24 +294,31 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::new(
 }
 
 ///|
+/// Run `req_fn` once per entry concurrently, completing each entry with its exit.
+fn[K, V, E] resolver_per_key_run(
+  req_fn : async (K) -> @Concurrent.Exit[V, E] noraise,
+) -> async (ArrayView[RequestEntry[K, V, E]]) -> Unit {
+  async fn(entries) {
+    let _ = @async.handle_cancellation(() => {
+      @async.with_task_group(group => {
+        for entry in entries {
+          let e = entry
+          group.spawn_bg(() => ignore(e.complete(req_fn(e.key()))))
+        }
+      })
+    }) catch {
+      _ => None
+    }
+  }
+}
+
+///|
 fn[K, V, E] RequestResolver::effective_run_entries(
   self : RequestResolver[K, V, E],
 ) -> async (ArrayView[RequestEntry[K, V, E]]) -> Unit {
   match self.custom_request {
     None => self.run_entries
-    Some(req_fn) =>
-      async fn(entries) {
-        let _ = @async.handle_cancellation(() => {
-          @async.with_task_group(group => {
-            for entry in entries {
-              let e = entry
-              group.spawn_bg(() => ignore(e.complete(req_fn(e.key()))))
-            }
-          })
-        }) catch {
-          _ => None
-        }
-      }
+    Some(req_fn) => resolver_per_key_run(req_fn)
   }
 }
 
@@ -325,6 +342,7 @@ pub fn[K, V, E, D : @Concurrent.ToDuration] RequestResolver::set_delay(
     max_batch_size: self.max_batch_size,
     run_entries: self.run_entries,
     custom_request: self.custom_request,
+    run_all_no_cache: self.run_all_no_cache,
     batch_count_fn: self.batch_count_fn,
     in_flight_count_fn: self.in_flight_count_fn,
     state: self.state,
@@ -345,6 +363,7 @@ pub fn[K, V, E] RequestResolver::with_clock(
     max_batch_size: self.max_batch_size,
     run_entries: self.run_entries,
     custom_request: self.custom_request,
+    run_all_no_cache: self.run_all_no_cache,
     batch_count_fn: self.batch_count_fn,
     in_flight_count_fn: self.in_flight_count_fn,
     state: self.state,
@@ -359,98 +378,100 @@ pub fn[K : Eq + Hash, G : Eq + Hash, V, E] RequestResolver::grouped(
   self : RequestResolver[K, V, E],
   group_by : (K) -> G,
 ) -> RequestResolver[K, V, E] {
-  let base_run = self.effective_run_entries()
-  let grouped_handler : async (ArrayView[RequestEntry[K, V, E]]) -> Unit = async fn(
-    entries,
-  ) {
-    let group_order : Array[G] = []
-    let buckets : Map[G, Array[RequestEntry[K, V, E]]] = Map([])
-    for entry in entries {
-      let g = group_by(entry.key())
-      match buckets.get(g) {
-        Some(arr) => arr.push(entry)
-        None => {
-          group_order.push(g)
-          buckets[g] = [entry]
+  let mk_grouped : (ResolverRunAll[K, V, E]) -> ResolverRunAll[K, V, E] = base_run => {
+    async fn(entries) {
+      let group_order : Array[G] = []
+      let buckets : Map[G, Array[RequestEntry[K, V, E]]] = Map([])
+      for entry in entries {
+        let g = group_by(entry.key())
+        match buckets.get(g) {
+          Some(arr) => arr.push(entry)
+          None => {
+            group_order.push(g)
+            buckets[g] = [entry]
+          }
         }
       }
-    }
-    if group_order.length() == 1 {
-      match buckets.get(group_order[0]) {
-        Some(sub_entries) => base_run(sub_entries[:])
-        None => ()
+      if group_order.length() == 1 {
+        match buckets.get(group_order[0]) {
+          Some(sub_entries) => base_run(sub_entries[:])
+          None => ()
+        }
+        return
       }
-      return
-    }
-    @async.with_task_group(group => {
-      for g in group_order {
-        match buckets.get(g) {
-          Some(sub_entries) => {
-            let slice_entries = sub_entries
-            group.spawn_bg(() => {
-              let mut sub_raised : Error? = None
-              let mut sub_cancelled = false
-              defer (for entry in slice_entries {
-                if !entry.is_done() {
-                  if sub_cancelled {
-                    ignore(
-                      entry.complete(
-                        @Concurrent.Exit::ExitFailure(
-                          @Concurrent.Cause::interrupt(
-                            UserRequested(
-                              "grouped request resolver batch cancelled",
+      @async.with_task_group(group => {
+        for g in group_order {
+          match buckets.get(g) {
+            Some(sub_entries) => {
+              let slice_entries = sub_entries
+              group.spawn_bg(() => {
+                let mut sub_raised : Error? = None
+                let mut sub_cancelled = false
+                defer (for entry in slice_entries {
+                  if !entry.is_done() {
+                    if sub_cancelled {
+                      ignore(
+                        entry.complete(
+                          @Concurrent.Exit::ExitFailure(
+                            @Concurrent.Cause::interrupt(
+                              UserRequested(
+                                "grouped request resolver batch cancelled",
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    )
-                  } else {
-                    match sub_raised {
-                      Some(err) =>
-                        ignore(
-                          entry.fail_cause(
-                            @Concurrent.Cause::die({
-                              message: "grouped request resolver handler raised: \{@debug.to_string(err)}",
-                              location: "RequestResolver::grouped",
-                            }),
-                          ),
-                        )
-                      None =>
-                        ignore(
-                          entry.fail_cause(
-                            @Concurrent.Cause::die({
-                              message: "grouped request resolver handler left entry unsettled",
-                              location: "RequestResolver::grouped",
-                            }),
-                          ),
-                        )
+                      )
+                    } else {
+                      match sub_raised {
+                        Some(err) =>
+                          ignore(
+                            entry.fail_cause(
+                              @Concurrent.Cause::die({
+                                message: "grouped request resolver handler raised: \{@debug.to_string(err)}",
+                                location: "RequestResolver::grouped",
+                              }),
+                            ),
+                          )
+                        None =>
+                          ignore(
+                            entry.fail_cause(
+                              @Concurrent.Cause::die({
+                                message: "grouped request resolver handler left entry unsettled",
+                                location: "RequestResolver::grouped",
+                              }),
+                            ),
+                          )
+                      }
                     }
                   }
+                })
+                let ok = @async.handle_cancellation(() => {
+                  base_run(slice_entries[:])
+                }) catch {
+                  err => {
+                    sub_raised = Some(err)
+                    Some(())
+                  }
+                }
+                if ok is None {
+                  sub_cancelled = true
                 }
               })
-              let ok = @async.handle_cancellation(() => {
-                base_run(slice_entries[:])
-              }) catch {
-                err => {
-                  sub_raised = Some(err)
-                  Some(())
-                }
-              }
-              if ok is None {
-                sub_cancelled = true
-              }
-            })
+            }
+            None => ()
           }
-          None => ()
         }
-      }
-    })
+      })
+    }
   }
+  let grouped_handler = mk_grouped(self.effective_run_entries())
+  let grouped_no_cache = mk_grouped(self.run_all_no_cache)
   {
     batch_window_ms: self.batch_window_ms,
     max_batch_size: self.max_batch_size,
     run_entries: grouped_handler,
     custom_request: None,
+    run_all_no_cache: grouped_no_cache,
     batch_count_fn: None,
     in_flight_count_fn: None,
     state: ResolverState::new(),
@@ -466,27 +487,29 @@ pub fn[K : Eq + Hash, V, E, S] RequestResolver::around(
   before : async (ArrayView[K]) -> S,
   after : async (ArrayView[K], S) -> Unit,
 ) -> RequestResolver[K, V, E] {
-  let base_run = self.effective_run_entries()
-  let wrapped : async (ArrayView[RequestEntry[K, V, E]]) -> Unit = async fn(
-    entries,
-  ) {
-    let keys : Array[K] = []
-    for entry in entries {
-      keys.push(entry.key())
-    }
-    let state = before(keys[:])
-    defer @async.protect_from_cancel(() => {
-      after(keys[:], state) catch {
-        _ => ()
+  let mk_around : (ResolverRunAll[K, V, E]) -> ResolverRunAll[K, V, E] = base_run => {
+    async fn(entries) {
+      let keys : Array[K] = []
+      for entry in entries {
+        keys.push(entry.key())
       }
-    })
-    base_run(entries)
+      let state = before(keys[:])
+      defer @async.protect_from_cancel(() => {
+        after(keys[:], state) catch {
+          _ => ()
+        }
+      })
+      base_run(entries)
+    }
   }
+  let wrapped = mk_around(self.effective_run_entries())
+  let wrapped_no_cache = mk_around(self.run_all_no_cache)
   {
     batch_window_ms: self.batch_window_ms,
     max_batch_size: self.max_batch_size,
     run_entries: wrapped,
     custom_request: None,
+    run_all_no_cache: wrapped_no_cache,
     batch_count_fn: None,
     in_flight_count_fn: None,
     state: ResolverState::new(),
@@ -576,6 +599,7 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::with_cache(
     max_batch_size: self.max_batch_size,
     run_entries: self.run_entries,
     custom_request: Some(req),
+    run_all_no_cache: self.run_all_no_cache,
     batch_count_fn: Some(() => self.batch_count()),
     in_flight_count_fn: Some(() => self.in_flight_count()),
     state: ResolverState::new(),
@@ -640,7 +664,7 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::race(
       })
     }
     let mut left_raised = false
-    let left_run = left.effective_run_entries()
+    let left_run = left.run_all_no_cache
     let res = @async.handle_cancellation(() => left_run(shadows[:])) catch {
       _ => {
         left_raised = true
@@ -660,7 +684,7 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::race(
       shadow_failure.val is Some(_) ||
       (!any_left_settled && !shadows.is_empty())
     if left_failed {
-      let right_run = right.effective_run_entries()
+      let right_run = right.run_all_no_cache
       right_run(entries)
     } else {
       for i, e in entries {
@@ -1279,6 +1303,7 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::make_batched(
     max_batch_size: max_sz,
     run_entries: handler,
     custom_request: None,
+    run_all_no_cache: handler,
     batch_count_fn: None,
     in_flight_count_fn: None,
     state: ResolverState::new(),
@@ -1491,6 +1516,7 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::never() -> RequestResolver[K, V, E]
     max_batch_size: 1,
     run_entries: _ => (),
     custom_request: Some(req),
+    run_all_no_cache: resolver_per_key_run(req),
     batch_count_fn: None,
     in_flight_count_fn: None,
     state: ResolverState::new(),
@@ -1506,31 +1532,127 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::batch_n(
   max_batch_size : Int32,
 ) -> RequestResolver[K, V, E] {
   let cap = if max_batch_size < 1 { 1 } else { max_batch_size }
-  let base_run = self.effective_run_entries()
-  let chunked : async (ArrayView[RequestEntry[K, V, E]]) -> Unit = async fn(
-    entries,
-  ) {
-    let total = entries.length()
-    if total <= cap {
-      base_run(entries)
-      return
-    }
-    let mut offset = 0
-    while offset < total {
-      let end = if offset + cap < total { offset + cap } else { total }
-      base_run(entries[offset:end])
-      offset = end
+  let mk_chunked : (ResolverRunAll[K, V, E]) -> ResolverRunAll[K, V, E] = base_run => {
+    async fn(entries) {
+      let total = entries.length()
+      if total <= cap {
+        base_run(entries)
+        return
+      }
+      let mut offset = 0
+      while offset < total {
+        let end = if offset + cap < total { offset + cap } else { total }
+        base_run(entries[offset:end])
+        offset = end
+      }
     }
   }
+  let chunked = mk_chunked(self.effective_run_entries())
+  let chunked_no_cache = mk_chunked(self.run_all_no_cache)
   {
     batch_window_ms: self.batch_window_ms,
     max_batch_size: cap,
     run_entries: chunked,
     custom_request: None,
+    run_all_no_cache: chunked_no_cache,
     batch_count_fn: None,
     in_flight_count_fn: None,
     state: ResolverState::new(),
     clock: self.clock,
+  }
+}
+
+///|
+/// Effect persisted runAll: look up each entry in the store, complete hits
+/// with the stored exit, run the misses through the inner resolver's runAll
+/// (without any withCache pre-check), then write the misses' non-interrupted
+/// exits back to the store.
+fn[K, V, E] persisted_run_all_no_cache(
+  inner : RequestResolver[K, V, E],
+  store : @Persistence.ResultPersistenceStore[K, V, E],
+  on_store_error : (@Persistence.StoreError) -> E,
+) -> ResolverRunAll[K, V, E] {
+  async fn(entries) {
+    let misses : Array[RequestEntry[K, V, E]] = []
+    let shadows : Array[RequestEntry[K, V, E]] = []
+    let shadow_failure : Ref[@Concurrent.Cause[E]?] = Ref(None)
+    for entry in entries {
+      let got = store.get(entry.key())
+      match got {
+        Success(Some(hit)) => ignore(entry.complete(hit))
+        Success(None) => {
+          misses.push(entry)
+          shadows.push({
+            key_val: entry.key_val,
+            deferred: @Async.Deferred::new(),
+            batch_failure: shadow_failure,
+          })
+        }
+        Failure(e) => ignore(entry.fail(on_store_error(e)))
+        FailureWithCleanup(e, cfs) => {
+          let mut cause = @Concurrent.Cause::fail(on_store_error(e))
+          for cf in cfs {
+            cause = cause.append_reason(Cleanup(cf))
+          }
+          ignore(entry.fail_cause(cause))
+        }
+        Interrupted(r) => ignore(entry.complete(@Concurrent.Exit::interrupt(r)))
+        InterruptedWithCleanup(r, cfs) => {
+          let mut cause = @Concurrent.Cause::interrupt(r)
+          for cf in cfs {
+            cause = cause.append_reason(Cleanup(cf))
+          }
+          ignore(entry.fail_cause(cause))
+        }
+        Defect(d) => ignore(entry.complete(@Concurrent.Exit::die(d)))
+      }
+    }
+    if misses.is_empty() {
+      return
+    }
+    let mut raised = false
+    let run = inner.run_all_no_cache
+    let res = @async.handle_cancellation(() => run(shadows[:])) catch {
+      _ => {
+        raised = true
+        None
+      }
+    }
+    ignore(res)
+    for i, m in misses {
+      let sh = shadows[i]
+      let exit = match sh.deferred.poll() {
+        Some(exit) => Some(exit)
+        None =>
+          if raised {
+            Some(
+              @Concurrent.Exit::ExitFailure(
+                @Concurrent.Cause::interrupt(
+                  UserRequested("persisted request resolver batch cancelled"),
+                ),
+              ),
+            )
+          } else {
+            match shadow_failure.val {
+              Some(cause) => Some(@Concurrent.Exit::ExitFailure(cause))
+              None => None
+            }
+          }
+      }
+      match exit {
+        Some(exit) => {
+          ignore(m.complete(exit))
+          if !(exit is ExitFailure(cause) && cause.has_interrupt()) {
+            ignore(
+              @async.protect_from_cancel(() => store.set(m.key(), exit)) catch {
+                _ => @Concurrent.Outcome::Success(())
+              },
+            )
+          }
+        }
+        None => ()
+      }
+    }
   }
 }
 
@@ -1589,6 +1711,7 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::persisted(
     max_batch_size: self.max_batch_size,
     run_entries: self.run_entries,
     custom_request: Some(req),
+    run_all_no_cache: persisted_run_all_no_cache(self, store, on_store_error),
     batch_count_fn: Some(() => self.batch_count()),
     in_flight_count_fn: Some(() => self.in_flight_count()),
     state: ResolverState::new(),

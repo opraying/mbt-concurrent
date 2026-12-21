@@ -524,6 +524,470 @@ export const suite = {
 
     // TxRef multiple waiters
     await addB("ref-multi-waiters", { kind: "ref", init: 0, steps: [st(op("awaitAtLeast", 5)), st(op("awaitAtLeast", 2)), st(op("awaitAtLeast", 5)), st(op("update", 2)), st(op("update", 3)), st(op("get"))] })
+
+    // ---- Wave 26: deeper STM script parity cases (+55)
+    await add("w26/ref-chained-modify-update-rollback", {
+      kind: "ref", init: 10,
+      steps: [
+        tx(op("modify", 5), op("update", 3), op("get")),
+        abort(op("set", 999), op("modify", -100)),
+        tx(op("get"), op("update", -18), op("get"))
+      ]
+    })
+    await add("w26/ref-negative-and-zero-ops", {
+      kind: "ref", init: 0,
+      steps: [
+        tx(op("update", 0), op("modify", 0), op("get")),
+        tx(op("update", -5), op("modify", 5), op("get")),
+        abort(op("set", -42)),
+        tx(op("get"))
+      ]
+    })
+    await add("w26/queue-bounded-fill-clear-refill", {
+      kind: "queue", strategy: "bounded", cap: 4,
+      steps: [
+        tx(op("offerAll", [1, 2, 3, 4]), op("isFull"), op("size"), op("peek")),
+        abort(op("clear"), op("offer", 99)),
+        tx(op("size"), op("peek"), op("clear"), op("isEmpty"), op("poll")),
+        tx(op("offer", 7), op("offer", 8), op("takeAll"), op("isEmpty"))
+      ]
+    })
+    await add("w26/queue-dropping-overflow-and-rollback", {
+      kind: "queue", strategy: "dropping", cap: 2,
+      steps: [
+        tx(op("offer", 1), op("offer", 2), op("offer", 3), op("isFull"), op("peek")),
+        abort(op("poll"), op("offer", 4)),
+        tx(op("takeAll"), op("isEmpty"))
+      ]
+    })
+    await add("w26/queue-sliding-overflow-and-rollback", {
+      kind: "queue", strategy: "sliding", cap: 2,
+      steps: [
+        tx(op("offerAll", [1, 2, 3, 4]), op("size"), op("peek"), op("isFull")),
+        abort(op("offer", 5), op("offer", 6)),
+        tx(op("poll"), op("poll"), op("poll"), op("isEmpty"))
+      ]
+    })
+    await add("w26/queue-unbounded-empty-ops", {
+      kind: "queue", strategy: "unbounded",
+      steps: [
+        tx(op("isEmpty"), op("isNonEmpty"), op("isFull"), op("size"), op("poll")),
+        tx(op("offerAll", []), op("isEmpty"), op("offerAll", [10, 20, 30]), op("isNonEmpty"), op("size")),
+        tx(op("clear"), op("isEmpty"), op("size"))
+      ]
+    })
+    await add("w26/queue-bounded-cap-1", {
+      kind: "queue", strategy: "bounded", cap: 1,
+      steps: [
+        tx(op("offer", 1), op("isFull"), op("poll"), op("isEmpty"), op("offer", 2), op("peek"))
+      ]
+    })
+    await add("w26/queue-sliding-cap-1", {
+      kind: "queue", strategy: "sliding", cap: 1,
+      steps: [
+        tx(op("offer", 1), op("offer", 2), op("offer", 3), op("size"), op("peek"), op("takeAll"))
+      ]
+    })
+    await add("w26/map-setMany-removeMany-rollback", {
+      kind: "map", init: [],
+      steps: [
+        tx(op("setMany", [["a", 1], ["b", 2], ["c", 3], ["d", 4]]), op("size"), op("keys"), op("values")),
+        abort(op("removeMany", ["a", "c"]), op("set", "e", 5)),
+        tx(op("removeMany", ["b", "z", "d"]), op("entries"), op("isNonEmpty")),
+        tx(op("clear"), op("isEmpty"), op("isNonEmpty"), op("size"))
+      ]
+    })
+    await add("w26/map-predicates-and-transforms", {
+      kind: "map", init: [],
+      steps: [
+        tx(op("setMany", [["a", 2], ["b", 5], ["c", 8], ["d", 1]]), op("everyGt", 0), op("everyGt", 2), op("someGt", 7), op("someGt", 9)),
+        tx(op("reduceSum"), op("mapAdd", 10), op("entries"), op("reduceSum")),
+        tx(op("filterGt", 12), op("entries"), op("size"))
+      ]
+    })
+    await add("w26/map-empty-predicates-and-transforms", {
+      kind: "map", init: [],
+      steps: [
+        tx(op("isEmpty"), op("isNonEmpty"), op("everyGt", 100), op("someGt", -100), op("reduceSum"), op("filterGt", 0), op("mapAdd", 5), op("keys"), op("values"), op("entries"))
+      ]
+    })
+    await add("w26/map-modify-insert-update-delete", {
+      kind: "map", init: [],
+      steps: [
+        tx(op("modify", "a", 10), op("get", "a"), op("has", "a")),
+        tx(op("set", "a", 3), op("modify", "a", 7), op("get", "a")),
+        tx(op("modify", "a", -10), op("get", "a"), op("has", "a")),
+        abort(op("set", "a", 50), op("modify", "a", 5)),
+        tx(op("get", "a"), op("size"))
+      ]
+    })
+    await add("w26/map-overwrite-keys-order", {
+      kind: "map", init: [],
+      steps: [
+        tx(op("set", "k1", 1), op("set", "k2", 2), op("set", "k1", 10), op("remove", "k1"), op("remove", "k1"), op("set", "k1", 100), op("entries"))
+      ]
+    })
+    await add("w26/set-algebra-disjoint-and-identical", {
+      kind: "set", init: [],
+      steps: [
+        tx(op("add", 1), op("add", 2), op("add", 3), op("isSubset", [1, 2, 3]), op("isSubset", [1, 2]), op("isSubset", [1, 2, 3, 4])),
+        tx(op("intersection", [4, 5]), op("isEmpty"), op("isNonEmpty")),
+        tx(op("union", [2, 3, 4]), op("difference", [3, 9]), op("values"), op("size"))
+      ]
+    })
+    await add("w26/set-predicates-filter-map-reduce", {
+      kind: "set", init: [],
+      steps: [
+        tx(op("union", [1, 2, 3, 4, 5, 6]), op("everyGt", 0), op("everyGt", 1), op("someGt", 5), op("someGt", 6), op("reduceSum")),
+        tx(op("filterEven"), op("values"), op("mapDouble"), op("values"), op("reduceSum")),
+        abort(op("clear")),
+        tx(op("size"), op("has", 4), op("remove", 4), op("remove", 4), op("values"))
+      ]
+    })
+    await add("w26/set-empty-ops", {
+      kind: "set", init: [],
+      steps: [
+        tx(op("isEmpty"), op("isNonEmpty"), op("everyGt", 10), op("someGt", -10), op("reduceSum"), op("filterEven"), op("mapDouble"), op("isSubset", []), op("isSubset", [1]), op("difference", [1, 2]), op("intersection", [1, 2]), op("values"))
+      ]
+    })
+    await add("w26/chunk-prepend-append-slice-edges", {
+      kind: "chunk", init: [],
+      steps: [
+        tx(op("isEmpty"), op("isNonEmpty"), op("size"), op("get")),
+        tx(op("appendAll", [3, 4]), op("prependAll", [1, 2]), op("prepend", 0), op("append", 5), op("size"), op("get")),
+        tx(op("slice", 1, 5), op("size"), op("get"))
+      ]
+    })
+    await add("w26/chunk-take-drop-bounds-and-rollback", {
+      kind: "chunk", init: [10, 20, 30, 40, 50],
+      steps: [
+        abort(op("take", 2), op("drop", 1)),
+        tx(op("drop", 0), op("take", 100), op("size"), op("get")),
+        tx(op("drop", 2), op("take", 2), op("get"), op("size")),
+        tx(op("drop", 10), op("isEmpty"), op("take", 0), op("slice", 3, 1), op("size"))
+      ]
+    })
+    await add("w26/chunk-filter-map-chain", {
+      kind: "chunk", init: [1, 2, 3, 4, 5, 6],
+      steps: [
+        tx(op("filterEven"), op("mapDouble"), op("size"), op("get")),
+        abort(op("mapDouble")),
+        tx(op("get"))
+      ]
+    })
+    await add("w26/pq-ordering-duplicates-negatives", {
+      kind: "pq", init: [],
+      steps: [
+        tx(op("isEmpty"), op("isNonEmpty"), op("peekOption"), op("takeOption"), op("takeUpTo", 2), op("takeAll")),
+        tx(op("offerAll", [5, -2, 3, -2, 0, 5, 1]), op("size"), op("isNonEmpty"), op("peekOption"), op("toArray")),
+        tx(op("takeUpTo", 0), op("takeUpTo", 3), op("size"), op("toArray")),
+        tx(op("takeAll"), op("isEmpty"))
+      ]
+    })
+    await add("w26/pq-removeIfEven-retainIfLess-rollback", {
+      kind: "pq", init: [1, 2, 3, 4, 5, 6, 7, 8],
+      steps: [
+        tx(op("removeIfEven"), op("toArray")),
+        abort(op("retainIfLess", 4)),
+        tx(op("retainIfLess", 6), op("toArray"), op("takeUpTo", 10), op("isEmpty"))
+      ]
+    })
+    await add("w26/sem-tryAcquire-release-cap-and-rollback", {
+      kind: "sem", permits: 3,
+      steps: [
+        tx(op("capacity"), op("available"), op("tryAcquireN", 4), op("tryAcquire"), op("available")),
+        abort(op("tryAcquireN", 2), op("available")),
+        tx(op("available"), op("tryAcquireN", 2), op("tryAcquire"), op("available")),
+        tx(op("release"), op("releaseN", 2), op("available"), op("releaseN", 5), op("available"))
+      ]
+    })
+    await add("w26/deferred-succeed-fail-rollback", {
+      kind: "deferred",
+      steps: [
+        tx(op("poll")),
+        abort(op("succeed", 42), op("poll")),
+        tx(op("poll"), op("succeed", 7), op("succeed", 8), op("fail", "e"), op("poll"))
+      ]
+    })
+    await add("w26/deferred-fail-then-succeed", {
+      kind: "deferred",
+      steps: [
+        abort(op("fail", "tmp")),
+        tx(op("poll"), op("fail", "boom"), op("fail", "boom2"), op("succeed", 1), op("poll"))
+      ]
+    })
+    await add("w26/pair-swap-transferOrFail-rollback", {
+      kind: "pair", init: [100, 20],
+      steps: [
+        tx(op("swap"), op("get")),
+        tx(op("transferOrFail", 25), op("get")),
+        tx(op("transferOrFail", 20), op("get")),
+        abort(op("set", 1, 2), op("swap")),
+        tx(op("get"))
+      ]
+    })
+    await add("w26/pair-transferOrFail-zero-and-exact", {
+      kind: "pair", init: [15, 5],
+      steps: [
+        tx(op("transferOrFail", 0), op("get"), op("transferOrFail", 15), op("get")),
+        tx(op("transferOrFail", 1)),
+        tx(op("get"))
+      ]
+    })
+    await add("w26/queue-bounded-offerAll-rollback", {
+      kind: "queue", strategy: "bounded", cap: 5,
+      steps: [
+        tx(op("offer", 1)),
+        abort(op("offerAll", [2, 3, 4])),
+        tx(op("size"), op("takeAll"))
+      ]
+    })
+    await add("w26/queue-dropping-offerAll-cap-3", {
+      kind: "queue", strategy: "dropping", cap: 3,
+      steps: [
+        tx(op("offerAll", [1, 2, 3, 4, 5]), op("size"), op("takeAll")),
+        tx(op("offerAll", [10, 20]), op("offerAll", [30, 40, 50]), op("takeAll"))
+      ]
+    })
+    await add("w26/queue-sliding-offerAll-cap-3", {
+      kind: "queue", strategy: "sliding", cap: 3,
+      steps: [
+        tx(op("offerAll", [1, 2, 3, 4, 5]), op("size"), op("takeAll")),
+        tx(op("offerAll", [10, 20]), op("offerAll", [30, 40, 50]), op("takeAll"))
+      ]
+    })
+    await add("w26/map-filterGt-all-removed", {
+      kind: "map", init: [["a", 1], ["b", 2], ["c", 3]],
+      steps: [
+        tx(op("filterGt", 10), op("isEmpty"), op("size"), op("entries"))
+      ]
+    })
+    await add("w26/map-mapAdd-negative", {
+      kind: "map", init: [["a", 5], ["b", 10]],
+      steps: [
+        tx(op("mapAdd", -7), op("entries"), op("everyGt", -3), op("someGt", 2), op("reduceSum"))
+      ]
+    })
+    await add("w26/set-union-duplicates-and-difference-all", {
+      kind: "set", init: [],
+      steps: [
+        tx(op("union", [3, 1, 2, 1, 3]), op("size"), op("values")),
+        tx(op("difference", [1, 2, 3, 4]), op("isEmpty"), op("size"))
+      ]
+    })
+    await add("w26/set-rollback-union-and-filter", {
+      kind: "set", init: [1, 2, 3, 4],
+      steps: [
+        abort(op("union", [5, 6]), op("filterEven")),
+        tx(op("values"), op("reduceSum"))
+      ]
+    })
+    await add("w26/chunk-slice-negative-and-oob", {
+      kind: "chunk", init: [1, 2, 3, 4],
+      steps: [
+        tx(op("slice", 0, 10), op("size"), op("slice", 2, 2), op("isEmpty"))
+      ]
+    })
+    await add("w26/chunk-prependAll-empty-and-single", {
+      kind: "chunk", init: [],
+      steps: [
+        tx(op("prependAll", []), op("isEmpty"), op("prependAll", [9]), op("appendAll", []), op("size"), op("get"))
+      ]
+    })
+    await add("w26/pq-takeUpTo-negative-and-more-than-size", {
+      kind: "pq", init: [30, 10, 20],
+      steps: [
+        tx(op("takeUpTo", -1), op("takeUpTo", 2), op("takeUpTo", 5), op("isEmpty"))
+      ]
+    })
+    await add("w26/pq-removeIfEven-all-even", {
+      kind: "pq", init: [2, 4, 6, 8],
+      steps: [
+        tx(op("removeIfEven"), op("isEmpty"), op("peekOption"))
+      ]
+    })
+    await add("w26/pq-retainIfLess-none", {
+      kind: "pq", init: [10, 20, 30],
+      steps: [
+        tx(op("retainIfLess", 10), op("isEmpty"), op("size"))
+      ]
+    })
+    await add("w26/sem-cap-1-ping-pong", {
+      kind: "sem", permits: 1,
+      steps: [
+        tx(op("tryAcquire"), op("tryAcquire"), op("available"), op("release"), op("tryAcquire"), op("release"), op("available"))
+      ]
+    })
+    await add("w26/sem-releaseN-clamped", {
+      kind: "sem", permits: 2,
+      steps: [
+        tx(op("tryAcquire"), op("releaseN", 1), op("available"), op("releaseN", 10), op("available"))
+      ]
+    })
+    await add("w26/ref-multi-step-interleaved-aborts", {
+      kind: "ref", init: 1,
+      steps: [
+        tx(op("update", 2)),
+        abort(op("update", 100)),
+        tx(op("modify", 4)),
+        abort(op("set", -1)),
+        tx(op("get"))
+      ]
+    })
+    await add("w26/queue-unbounded-poll-and-peek-sequence", {
+      kind: "queue", strategy: "unbounded",
+      steps: [
+        tx(op("offer", 1), op("offer", 2), op("peek"), op("poll"), op("peek"), op("poll"), op("poll"))
+      ]
+    })
+    await add("w26/queue-bounded-clear-then-offerAll", {
+      kind: "queue", strategy: "bounded", cap: 3,
+      steps: [
+        tx(op("offer", 1), op("offer", 2), op("clear"), op("isEmpty"), op("offerAll", [3, 4, 5]), op("takeAll"))
+      ]
+    })
+    await add("w26/map-removeMany-empty-and-duplicates", {
+      kind: "map", init: [["a", 1], ["b", 2]],
+      steps: [
+        tx(op("removeMany", []), op("removeMany", ["a", "a", "missing"]), op("entries"))
+      ]
+    })
+    await add("w26/map-setMany-overwrite-same-key", {
+      kind: "map", init: [],
+      steps: [
+        tx(op("setMany", [["a", 1], ["a", 2], ["b", 3], ["a", 4]]), op("size"), op("entries"))
+      ]
+    })
+    await add("w26/set-intersection-subset-chain", {
+      kind: "set", init: [1, 2, 3, 4, 5],
+      steps: [
+        tx(op("intersection", [2, 3, 4, 6]), op("isSubset", [2, 3, 4]), op("isSubset", [2, 3]), op("values"))
+      ]
+    })
+    await add("w26/set-mapDouble-negative-and-zero", {
+      kind: "set", init: [-2, 0, 3],
+      steps: [
+        tx(op("mapDouble"), op("values"), op("reduceSum"))
+      ]
+    })
+    await add("w26/chunk-empty-filter-map", {
+      kind: "chunk", init: [],
+      steps: [
+        tx(op("filterEven"), op("mapDouble"), op("take", 5), op("drop", 5), op("isEmpty"))
+      ]
+    })
+    await add("w26/chunk-filterEven-none-match", {
+      kind: "chunk", init: [1, 3, 5, 7],
+      steps: [
+        tx(op("filterEven"), op("isEmpty"), op("size"))
+      ]
+    })
+    await add("w26/pq-single-element-ops", {
+      kind: "pq", init: [],
+      steps: [
+        tx(op("offer", 42), op("peekOption"), op("size"), op("takeOption"), op("peekOption"), op("isEmpty"))
+      ]
+    })
+    await add("w26/pq-rollback-takeAll", {
+      kind: "pq", init: [3, 1, 2],
+      steps: [
+        abort(op("takeAll")),
+        tx(op("size"), op("toArray"))
+      ]
+    })
+    await add("w26/pair-set-and-swap-twice", {
+      kind: "pair", init: [1, 2],
+      steps: [
+        tx(op("set", 10, 20), op("swap"), op("swap"), op("get"))
+      ]
+    })
+    await add("w26/deferred-poll-idempotent", {
+      kind: "deferred",
+      steps: [
+        tx(op("succeed", 99), op("poll"), op("poll"))
+      ]
+    })
+    await add("w26/queue-dropping-clear-and-reuse", {
+      kind: "queue", strategy: "dropping", cap: 2,
+      steps: [
+        tx(op("offerAll", [1, 2, 3]), op("clear"), op("isEmpty"), op("offer", 9), op("takeAll"))
+      ]
+    })
+    await add("w26/queue-sliding-clear-and-reuse", {
+      kind: "queue", strategy: "sliding", cap: 2,
+      steps: [
+        tx(op("offerAll", [1, 2, 3]), op("clear"), op("isEmpty"), op("offer", 9), op("takeAll"))
+      ]
+    })
+
+    // ---- Wave 26: deeper STM blocking parity cases (+50)
+    await addB("w26/takeBetween-zero-and-inverted", { kind: "queue", strategy: "bounded", cap: 4, steps: [st(op("offerAll", [1, 2, 3])), st(op("takeBetween", 0, 2)), st(op("takeBetween", 3, 1)), st(op("takeBetween", 2, 2)), st(op("takeAll"))] })
+    await addB("w26/takeBetween-blocks-then-wakes", { kind: "queue", strategy: "bounded", cap: 4, steps: [st(op("takeBetween", 2, 3)), st(op("offer", 1)), st(op("offerAll", [2, 3, 4])), st(op("takeAll"))] })
+    await addB("w26/end-drains-then-done", { kind: "queue", strategy: "bounded", cap: 3, steps: [st(op("offerAll", [1, 2])), st(op("end")), st(op("isOpen"), op("isClosing"), op("isDone")), st(op("offer", 3)), st(op("take")), st(op("take")), st(op("isDone")), st(op("take"))] })
+    await addB("w26/end-wakes-awaitCompletion", { kind: "queue", strategy: "unbounded", steps: [st(op("awaitCompletion")), st(op("offer", 1)), st(op("end")), st(op("take")), st(op("isDone"))] })
+    await addB("w26/fail-wakes-parked-taker", { kind: "queue", strategy: "bounded", cap: 2, steps: [st(op("take")), st(op("awaitCompletion")), st(op("fail", "boom")), st(op("isDone")), st(op("take"))] })
+    await addB("w26/interrupt-wakes-parked-taker", { kind: "queue", strategy: "bounded", cap: 2, steps: [st(op("take")), st(op("interrupt")), st(op("isDone")), st(op("isShutdown"))] })
+    await addB("w26/shutdown-wakes-offerer-and-taker", { kind: "queue", strategy: "bounded", cap: 1, steps: [st(op("offer", 1)), st(op("offer", 2)), st(op("shutdown")), st(op("isShutdown")), st(op("take"))] })
+    await addB("w26/bounded-cap1-offer-take-pingpong", { kind: "queue", strategy: "bounded", cap: 1, steps: [st(op("offer", 1)), st(op("offer", 2)), st(op("take")), st(op("offer", 3)), st(op("take")), st(op("take")), st(op("isEmpty"))] })
+    await addB("w26/aborted-offer-does-not-wake-taker", { kind: "queue", strategy: "unbounded", steps: [st(op("take")), ab(op("offer", 1)), st(op("isEmpty")), st(op("offer", 2))] })
+    await addB("w26/aborted-take-keeps-item", { kind: "queue", strategy: "bounded", cap: 2, steps: [st(op("offer", 10)), ab(op("take")), st(op("size"), op("take"))] })
+    await addB("w26/dropping-taker-blocks-until-offer", { kind: "queue", strategy: "dropping", cap: 2, steps: [st(op("take")), st(op("offerAll", [1, 2, 3])), st(op("takeAll"))] })
+    await addB("w26/sliding-taker-blocks-until-offer", { kind: "queue", strategy: "sliding", cap: 2, steps: [st(op("take")), st(op("offerAll", [1, 2, 3])), st(op("takeAll"))] })
+    await addB("w26/takeN-on-ending-queue", { kind: "queue", strategy: "bounded", cap: 4, steps: [st(op("offer", 1)), st(op("takeN", 3)), st(op("end")), st(op("isDone"))] })
+    await addB("w26/takeBetween-on-ending-queue", { kind: "queue", strategy: "bounded", cap: 4, steps: [st(op("offer", 1)), st(op("takeBetween", 2, 4)), st(op("end")), st(op("isDone"))] })
+    await addB("w26/end-wakes-blocked-offerer", { kind: "queue", strategy: "bounded", cap: 1, steps: [st(op("offer", 1)), st(op("offer", 2)), st(op("end")), st(op("take")), st(op("isDone"))] })
+
+    // TxSemaphore blocking
+    await addB("w26/sem-acquireN-exact-and-release", { kind: "sem", permits: 3, steps: [st(op("acquireN", 2)), st(op("acquireN", 2)), st(op("releaseN", 1)), st(op("available")), st(op("releaseN", 2)), st(op("available"))] })
+    await addB("w26/sem-small-waiter-behind-large", { kind: "sem", permits: 3, steps: [st(op("acquireN", 3)), st(op("acquireN", 3)), st(op("acquireN", 1)), st(op("releaseN", 1)), st(op("releaseN", 2)), st(op("available"))] })
+    await addB("w26/sem-aborted-release-does-not-wake", { kind: "sem", permits: 1, steps: [st(op("acquire")), st(op("acquire")), ab(op("release")), st(op("available")), st(op("release")), st(op("available"))] })
+    await addB("w26/sem-aborted-acquire-restores-permits", { kind: "sem", permits: 2, steps: [ab(op("acquireN", 2)), st(op("available")), st(op("acquireN", 2)), st(op("available"))] })
+    await addB("w26/sem-two-single-waiters-woken-together", { kind: "sem", permits: 2, steps: [st(op("acquireN", 2)), st(op("acquire")), st(op("acquire")), st(op("releaseN", 2)), st(op("available"))] })
+
+    // TxDeferred blocking
+    await addB("w26/deferred-three-awaiters-succeed", { kind: "deferred", steps: [st(op("await")), st(op("await")), st(op("await")), st(op("succeed", 77)), st(op("await"))] })
+    await addB("w26/deferred-two-awaiters-fail", { kind: "deferred", steps: [st(op("await")), st(op("await")), st(op("fail", "err1")), st(op("await"))] })
+    await addB("w26/deferred-aborted-succeed-does-not-wake", { kind: "deferred", steps: [st(op("await")), ab(op("succeed", 1)), st(op("poll")), st(op("succeed", 2))] })
+    await addB("w26/deferred-aborted-fail-does-not-wake", { kind: "deferred", steps: [st(op("await")), ab(op("fail", "x")), st(op("poll")), st(op("fail", "y"))] })
+
+    // TxPriorityQueue blocking
+    await addB("w26/pq-blocked-take-gets-min-from-offerAll", { kind: "pq", init: [], steps: [st(op("take")), st(op("offerAll", [50, 10, 30])), st(op("toArray"))] })
+    await addB("w26/pq-two-blocked-takers-get-sorted", { kind: "pq", init: [], steps: [st(op("take")), st(op("take")), st(op("offerAll", [4, 1, 3])), st(op("take"))] })
+    await addB("w26/pq-aborted-offer-does-not-wake", { kind: "pq", init: [], steps: [st(op("take")), ab(op("offer", 1)), st(op("isEmpty")), st(op("offer", 2))] })
+    await addB("w26/pq-aborted-take-preserves-min", { kind: "pq", init: [5, 2], steps: [ab(op("take")), st(op("take")), st(op("take"))] })
+
+    // Pair (multi-TxRef) blocking
+    await addB("w26/pair-transfer-blocks-until-funded", { kind: "pair", init: [5, 0], steps: [st(op("transfer", 10)), st(op("set", 12, 0)), st(op("get"))] })
+    await addB("w26/pair-awaitSumAtLeast-wakes", { kind: "pair", init: [1, 2], steps: [st(op("awaitSumAtLeast", 10)), st(op("set", 4, 5)), st(op("set", 5, 5)), st(op("get"))] })
+    await addB("w26/pair-aborted-set-does-not-wake-transfer", { kind: "pair", init: [0, 0], steps: [st(op("transfer", 5)), ab(op("set", 10, 0)), st(op("set", 6, 1)), st(op("get"))] })
+
+    // TxLock blocking
+    await addB("w26/lock-multi-readers-then-writer", { kind: "lock", steps: [as("A", op("acquireRead")), as("B", op("acquireRead")), st(op("readLocks"), op("readLocked"), op("writeLocked"), op("locked")), as("C", op("acquireWrite")), as("A", op("releaseRead")), st(op("readLocks"), op("writeLocks")), as("B", op("releaseRead")), st(op("readLocks"), op("writeLocks"), op("writeLocked")), as("C", op("releaseWrite")), st(op("locked"))] })
+    await addB("w26/lock-writer-blocks-two-readers", { kind: "lock", steps: [as("W", op("acquireWrite")), as("R1", op("acquireRead")), as("R2", op("acquireRead")), st(op("writeLocked"), op("readLocks")), as("W", op("releaseWrite")), st(op("readLocks"), op("writeLocked")), as("R1", op("releaseRead")), as("R2", op("releaseRead")), st(op("locked"))] })
+    await addB("w26/lock-rollback-acquireRead", { kind: "lock", steps: [{ ops: [op("acquireRead")], as: "A", abort: true }, st(op("readLocks"), op("locked")), as("B", op("acquireWrite")), st(op("writeLocks")), as("B", op("releaseWrite"))] })
+    await addB("w26/lock-rollback-releaseRead", { kind: "lock", steps: [as("A", op("acquireRead")), as("W", op("acquireWrite")), { ops: [op("releaseRead")], as: "A", abort: true }, st(op("readLocks"), op("writeLocks")), as("A", op("releaseRead")), st(op("writeLocks")), as("W", op("releaseWrite"))] })
+    await addB("w26/lock-two-writers-fifo", { kind: "lock", steps: [as("W1", op("acquireWrite")), as("W2", op("acquireWrite")), st(op("writeLocks")), as("W1", op("releaseWrite")), st(op("writeLocks")), as("W2", op("releaseWrite")), st(op("locked"))] })
+
+    // TxPubSub blocking
+    await addB("w26/pubsub-unbounded-two-subs-broadcast", { kind: "pubsub", strategy: "unbounded", steps: [st(op("subscribe")), st(op("subscribe")), st(op("publishAll", [1, 2, 3])), st(op("subSize", 0), op("subSize", 1)), st(op("take", 0), op("poll", 1)), st(op("takeAll", 0), op("takeAll", 1))] })
+    await addB("w26/pubsub-publish-no-subs-drops", { kind: "pubsub", strategy: "bounded", cap: 1, steps: [st(op("publish", 1), op("publish", 2), op("isEmpty"), op("size")), st(op("subscribe")), st(op("poll", 0))] })
+    await addB("w26/pubsub-sliding-overflow", { kind: "pubsub", strategy: "sliding", cap: 2, steps: [st(op("subscribe")), st(op("publishAll", [1, 2, 3, 4])), st(op("takeAll", 0))] })
+    await addB("w26/pubsub-bounded-publisher-blocks-then-wakes", { kind: "pubsub", strategy: "bounded", cap: 1, steps: [st(op("subscribe")), st(op("publish", 1)), st(op("publish", 2)), st(op("take", 0)), st(op("take", 0))] })
+    await addB("w26/pubsub-shutdown-wakes-blocked-sub", { kind: "pubsub", strategy: "unbounded", steps: [st(op("subscribe")), st(op("take", 0)), st(op("shutdown")), st(op("isShutdown"))] })
+    await addB("w26/pubsub-shutdown-wakes-blocked-pub", { kind: "pubsub", strategy: "bounded", cap: 1, steps: [st(op("subscribe")), st(op("publish", 1)), st(op("publish", 2)), st(op("shutdown")), st(op("isShutdown"))] })
+    await addB("w26/pubsub-aborted-publish-not-seen", { kind: "pubsub", strategy: "unbounded", steps: [st(op("subscribe")), ab(op("publish", 99)), st(op("poll", 0)), st(op("publish", 5)), st(op("take", 0))] })
+    await addB("w26/pubsub-late-sub-misses-old-messages", { kind: "pubsub", strategy: "unbounded", steps: [st(op("subscribe")), st(op("publish", 1)), st(op("subscribe")), st(op("publish", 2)), st(op("takeAll", 0), op("takeAll", 1))] })
+
+    // TxSubscriptionRef blocking
+    await addB("w26/subref-initial-value-and-poll", { kind: "subref", init: 42, steps: [st(op("subscribe")), st(op("poll", 0)), st(op("poll", 0)), st(op("set", 43)), st(op("take", 0))] })
+    await addB("w26/subref-blocked-take-wakes-on-update", { kind: "subref", init: 1, steps: [st(op("subscribe")), st(op("take", 0)), st(op("take", 0)), st(op("update", 9)), st(op("get"))] })
+    await addB("w26/subref-unsubscribe-stops-delivery", { kind: "subref", init: 0, steps: [st(op("subscribe")), st(op("subscribe")), st(op("set", 1)), st(op("unsubscribe", 0)), st(op("set", 2)), st(op("takeAll", 1))] })
+    await addB("w26/subref-aborted-set-does-not-wake-sub", { kind: "subref", init: 5, steps: [st(op("subscribe")), st(op("take", 0)), st(op("take", 0)), ab(op("set", 99)), st(op("set", 6))] })
+    await addB("w26/subref-subSize-tracking", { kind: "subref", init: 1, steps: [st(op("subscribe")), st(op("subSize", 0)), st(op("set", 2), op("set", 3)), st(op("subSize", 0)), st(op("takeAll", 0)), st(op("subSize", 0))] })
+
+    // TxRef blocking
+    await addB("w26/ref-aborted-update-does-not-wake-waiter", { kind: "ref", init: 0, steps: [st(op("awaitAtLeast", 5)), ab(op("update", 10)), st(op("get")), st(op("update", 5))] })
+
     return out
   }
 }

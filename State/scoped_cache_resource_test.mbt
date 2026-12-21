@@ -816,8 +816,11 @@ async test "ScopedCache::make_with dynamic TTL, zero-TTL immediate close, keys, 
     },
   )
 
-  // 1. Zero-TTL closes child scope IMMEDIATELY and does NOT cache!
+  // 1. Zero-TTL stores with expiresAt = now (Effect ScopedCache parity):
+  // expired immediately on next access and its scope closes once drained.
   assert_eq(sc.get("ephemeral"), @Concurrent.Outcome::Success("ephemeral#1"))
+  assert_eq(sc.size(), 1)
+  assert_eq(sc.get_option("ephemeral"), @Concurrent.Outcome::Success(None))
   assert_false(sc.contains("ephemeral"))
   assert_eq(sc.get_success("ephemeral"), None)
   assert_eq(finalized, ["ephemeral#1"])

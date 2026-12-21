@@ -286,22 +286,25 @@ async fn olm_runtime(input : Json) -> Json {
   // Effect's suite reuses one layer object for every "a" step, so runtimes that share
   // a memo map share its memoized build.
   let layer_a = mk("A", false)
+  let layer_a2 = mk("A", false)
+  let layer_bad = @Layer.Layer::sync_outcome(env.tag_a, _ => {
+    env.log.push(Json::string("build:bad"))
+    Failure("layer-bad")
+  })
+  let layer_die = @Layer.Layer::sync_outcome(env.tag_a, _ => {
+    env.log.push(Json::string("build:die"))
+    Defect({ message: "layer-kaput", location: "oracle", })
+  })
+  let layer_merged = mk("A", false).merge(b_layer)
+  let layer_finfail = mk("F", true)
   let layer_of = fn(name : String) -> @Layer.Layer[String] raise {
     match name {
       "a" => layer_a
-      "a2" => mk("A", false)
-      "bad" =>
-        @Layer.Layer::sync_outcome(env.tag_a, _ => {
-          env.log.push(Json::string("build:bad"))
-          Failure("layer-bad")
-        })
-      "die" =>
-        @Layer.Layer::sync_outcome(env.tag_a, _ => {
-          env.log.push(Json::string("build:die"))
-          Defect({ message: "layer-kaput", location: "oracle", })
-        })
-      "merged" => mk("A", false).merge(b_layer)
-      "finfail" => mk("F", true)
+      "a2" => layer_a2
+      "bad" => layer_bad
+      "die" => layer_die
+      "merged" => layer_merged
+      "finfail" => layer_finfail
       _ => fail("layer oracle: unknown layer \{name}")
     }
   }

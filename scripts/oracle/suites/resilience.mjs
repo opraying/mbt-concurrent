@@ -599,6 +599,151 @@ export const suite = {
       { id: "rr/mixed-seq-and-fork", steps: [["seq", 1], ["fork", "a", 2], ["fork", "b", 3], ["settle"], ["seq", 4]] },
       { id: "rr/batch-n-3-with-errors", batchN: 3, steps: [["fork", "a", 1], ["fork", "b", 9], ["fork", "c", 2], ["fork", "d", 8]] }
     ]
+    // ---- Wave 26 Track C: resilience deepening ----
+    {
+      const sl = (key, limit, window, extra = {}) => ({ t: 'sleep', key, limit, window, ...extra })
+      for (const alg of ['fixed-window', 'token-bucket']) {
+        const a = alg === 'fixed-window' ? 'fw' : 'tb'
+        await addRl('w26-sleep-drain-' + a, { ops: [...rep(5, () => sl('s', 2, 1000, { algorithm: alg })), sl('s', 2, 1000, { algorithm: alg, at: 1500 }), sl('s', 2, 1000, { algorithm: alg, at: 300 }), sl('s', 2, 1000, { algorithm: alg, at: 4000 })] })
+        await addRl('w26-sleep-multitoken-' + a, { ops: [sl('s', 5, 1000, { algorithm: alg, tokens: 3 }), sl('s', 5, 1000, { algorithm: alg, tokens: 3 }), sl('s', 5, 1000, { algorithm: alg, tokens: 2 }), sl('s', 5, 1000, { algorithm: alg, tokens: 4, at: 200 }), sl('s', 5, 1000, { algorithm: alg, tokens: 5, at: 50 })] })
+        await addRl('w26-sleep-oversized-' + a, { ops: [sl('s', 2, 1000, { algorithm: alg, tokens: 3 }), sl('s', 2, 1000, { algorithm: alg }), sl('s', 3, 600, { algorithm: alg, tokens: 7, at: 100 })] })
+        await addRl('w26-sleep-zero-tokens-' + a, { ops: [sl('s', 1, 500, { algorithm: alg }), sl('s', 1, 500, { algorithm: alg, tokens: 0 }), sl('s', 1, 500, { algorithm: alg }), sl('s', 1, 500, { algorithm: alg, tokens: 0, at: 500 })] })
+        await addRl('w26-sleep-after-consume-' + a, { ops: [c('s', 2, 800, { algorithm: alg, onExceeded: 'delay' }), sl('s', 2, 800, { algorithm: alg }), sl('s', 2, 800, { algorithm: alg }), c('s', 2, 800, { algorithm: alg }), sl('s', 2, 800, { algorithm: alg, at: 300 })] })
+        await addRl('w26-sleep-keys-' + a, { ops: [sl('a', 1, 400, { algorithm: alg }), sl('b', 1, 400, { algorithm: alg }), sl('a', 1, 400, { algorithm: alg }), sl('b', 1, 400, { algorithm: alg, at: 400 }), sl('a', 1, 400, { algorithm: alg })] })
+        await addRl('w26-sleep-tiny-window-' + a, { ops: [sl('s', 2, 2, { algorithm: alg }), sl('s', 2, 2, { algorithm: alg }), sl('s', 2, 2, { algorithm: alg }), sl('s', 2, 0, { algorithm: alg, at: 1 })] })
+        for (const mode of ['fail', 'delay']) {
+          await addRl('w26-fractional-window-' + a + '-' + mode, { ops: [...rep(4, () => c('a', 2, 333, { algorithm: alg, onExceeded: mode })), ...rep(4, () => c('a', 2, 333, { algorithm: alg, onExceeded: mode, at: 167 })), c('a', 2, 333, { algorithm: alg, onExceeded: mode, at: 333 })] })
+          await addRl('w26-window-shrink-grow-' + a + '-' + mode, { ops: [c('a', 3, 2000, { algorithm: alg, onExceeded: mode }), c('a', 3, 2000, { algorithm: alg, onExceeded: mode }), c('a', 3, 200, { algorithm: alg, onExceeded: mode, at: 100 }), c('a', 3, 200, { algorithm: alg, onExceeded: mode, at: 150 }), c('a', 6, 5000, { algorithm: alg, onExceeded: mode, at: 50 }), c('a', 6, 5000, { algorithm: alg, onExceeded: mode })] })
+          await addRl('w26-limit-shrink-below-used-' + a + '-' + mode, { ops: [c('a', 5, 1000, { algorithm: alg, onExceeded: mode, tokens: 4 }), c('a', 2, 1000, { algorithm: alg, onExceeded: mode }), c('a', 2, 1000, { algorithm: alg, onExceeded: mode, tokens: 0 }), c('a', 5, 1000, { algorithm: alg, onExceeded: mode, at: 500 })] })
+          await addRl('w26-negative-tokens-' + a + '-' + mode, { ops: [c('a', 3, 1000, { algorithm: alg, onExceeded: mode, tokens: -1 }), c('a', 3, 1000, { algorithm: alg, onExceeded: mode }), c('a', 3, 1000, { algorithm: alg, onExceeded: mode, tokens: -5 }), c('a', 3, 1000, { algorithm: alg, onExceeded: mode, at: 250 })] })
+          await addRl('w26-long-idle-then-burst-' + a + '-' + mode, { ops: [c('a', 2, 300, { algorithm: alg, onExceeded: mode }), c('a', 2, 300, { algorithm: alg, onExceeded: mode }), c('a', 2, 300, { algorithm: alg, onExceeded: mode, at: 100000 }), ...rep(3, () => c('a', 2, 300, { algorithm: alg, onExceeded: mode }))] })
+          await addRl('w26-three-keys-interleaved-' + a + '-' + mode, { ops: [c('a', 1, 600, { algorithm: alg, onExceeded: mode }), c('b', 2, 600, { algorithm: alg, onExceeded: mode }), c('c', 3, 600, { algorithm: alg, onExceeded: mode }), c('a', 1, 600, { algorithm: alg, onExceeded: mode }), c('b', 2, 600, { algorithm: alg, onExceeded: mode }), c('c', 3, 600, { algorithm: alg, onExceeded: mode, tokens: 2 }), c('a', 1, 600, { algorithm: alg, onExceeded: mode, at: 600 }), c('b', 2, 600, { algorithm: alg, onExceeded: mode }), c('c', 3, 600, { algorithm: alg, onExceeded: mode })] })
+          await addRl('w26-exact-token-exhaustion-' + a + '-' + mode, { ops: [c('a', 6, 1200, { algorithm: alg, onExceeded: mode, tokens: 6 }), c('a', 6, 1200, { algorithm: alg, onExceeded: mode, tokens: 1 }), c('a', 6, 1200, { algorithm: alg, onExceeded: mode, tokens: 1, at: 200 }), c('a', 6, 1200, { algorithm: alg, onExceeded: mode, tokens: 1, at: 200 }), c('a', 6, 1200, { algorithm: alg, onExceeded: mode, tokens: 2, at: 800 })] })
+        }
+      }
+      await addRl('w26-algo-switch-delay', { ops: [c('a', 2, 1000, { onExceeded: 'delay' }), c('a', 2, 1000, { onExceeded: 'delay', algorithm: 'token-bucket' }), c('a', 2, 1000, { onExceeded: 'delay' }), c('a', 2, 1000, { onExceeded: 'delay', algorithm: 'token-bucket', at: 500 }), c('a', 2, 1000, { algorithm: 'token-bucket', at: 500 }), c('a', 2, 1000, { at: 500 })] })
+      await addRl('w26-sleep-mixed-algorithms', { ops: [sl('s', 2, 1000), sl('s', 2, 1000, { algorithm: 'token-bucket' }), sl('s', 2, 1000), sl('s', 2, 1000, { algorithm: 'token-bucket', at: 700 })] })
+      await addRl('w26-adaptive-retry-after-absent', { ops: [af('k', 429, undefined, { epoch: 0 }), ac('k'), ac('k', 1, { at: 50 }), af('k', 200), ac('k')] })
+      await addRl('w26-adaptive-429-without-retry-after-twice', { ops: [af('k', 429, undefined, { epoch: 0 }), af('k', 429, 300), ac('k'), ac('k', 1, { at: 300 }), ac('k'), ac('k')] })
+      await addRl('w26-adaptive-500-then-429', { ops: [af('k', 500, 1000, { epoch: 0 }), ac('k'), af('k', 429, 200), ac('k'), ac('k', 1, { at: 200 })] })
+      await addRl('w26-adaptive-multitoken-learning', { ops: [af('k', 429, 400, { epoch: 0, tokens: 3 }), ac('k', 2, { at: 400 }), ac('k', 2), ac('k', 1), af('k', 429, 200, { tokens: 2 }), ac('k', 1), ac('k', 3, { at: 200 })] })
+      await addRl('w26-adaptive-success-feedback-sequence', { ops: [af('k', 429, 100, { epoch: 0 }), ac('k', 1, { at: 100 }), af('k', 200), af('k', 200), af('k', 200), ac('k'), ac('k'), ac('k'), ac('k'), af('k', 429, 100), ac('k'), ac('k', 1, { at: 100 })] })
+      await addRl('w26-adaptive-fallback-config', { ops: [ac('k', 1, { limit: 2, window: 500 }), ac('k', 1, { limit: 2, window: 500 }), ac('k', 1, { limit: 2, window: 500 }), ac('k', 1, { limit: 2, window: 500, at: 500 }), af('k', 429, 50), ac('k')] })
+      await addRl('w26-adaptive-zero-retry-after', { ops: [af('k', 429, 0, { epoch: 0 }), ac('k'), ac('k'), af('k', 429, 0), ac('k', 1, { at: 1 })] })
+      await addRl('w26-adaptive-two-keys-cooldown', { ops: [af('a', 429, 500, { epoch: 0 }), af('b', 429, 100, { epoch: 0 }), ac('a'), ac('b'), ac('a', 1, { at: 100 }), ac('b'), ac('a', 1, { at: 400 }), ac('b')] })
+      await addRl('w26-adaptive-long-cooldown-expiry', { ops: [af('k', 429, 30000, { epoch: 0 }), ac('k', 1, { at: 29999 }), ac('k', 1, { at: 1 }), ac('k'), ac('k', 1, { at: 40000 })] })
+      await addRl('w26-adaptive-stale-then-current', { ops: [af('k', 429, 100, { epoch: 0 }), ac('k', 1, { at: 100 }), af('k', 200, { epoch: 0 }), ac('k'), af('k', 429, 250), ac('k'), ac('k', 1, { at: 250 })] })
+    }
+    // CircuitBreaker wave 26
+    {
+      await addCb('w26-max-open-caps-exponential', { policy: cons(1), openDuration: { base: 1000, factor: 3 }, maxOpenDuration: 4000, ops: [call(F), call(F, { at: 1000 }), call(F, { at: 3000 }), call(F, { at: 4000 }), { t: 'state' }, call(S, { at: 4000 }), { t: 'state' }] })
+      await addCb('w26-max-open-below-base', { policy: cons(1), openDuration: 1000, maxOpenDuration: 200, ops: [call(F), { t: 'state' }, call(S, { at: 199 }), call(S, { at: 1 }), { t: 'state' }] })
+      await addCb('w26-max-open-hint-below-cap', { policy: cons(1), openDuration: 1000, maxOpenDuration: 3000, ops: [call(F, { classify: { failure: 1500 } }), { t: 'state' }, call(S, { at: 1500 }), { t: 'state' }] })
+      await addCb('w26-hint-zero', { policy: cons(1), openDuration: 1000, ops: [call(F, { classify: { failure: 0 } }), { t: 'state' }, call(S), { t: 'state' }] })
+      await addCb('w26-open-duration-zero', { policy: cons(1), openDuration: 0, ops: [call(F), { t: 'state' }, call(S), { t: 'state' }, call(F), call(S), { t: 'state' }] })
+      await addCb('w26-consecutive-failures-1-die', { policy: cons(1), openDuration: 300, ops: [call('die'), { t: 'state' }, call(S, { at: 300 }), { t: 'state' }] })
+      await addCb('w26-consecutive-5', { policy: cons(5), openDuration: 300, ops: [call(F), call(F), call('die'), call(F), { t: 'state' }, call(F), { t: 'state' }, call(S, { at: 300 }), { t: 'state' }] })
+      await addCb('w26-rate-threshold-exact', { policy: { t: 'rate', threshold: 0.5, size: 4, minimumCalls: 4 }, openDuration: 300, ops: [call(S), call(F), call(S), { t: 'state' }, call(F), { t: 'state' }, call(S, { at: 300 }), { t: 'state' }] })
+      await addCb('w26-rate-size-slides-out-failures', { policy: { t: 'rate', threshold: 0.5, size: 3, minimumCalls: 2 }, openDuration: 300, ops: [call(F), call(S), call(S), call(S), { t: 'state' }, call(F), call(F), { t: 'state' }] })
+      await addCb('w26-rate-die-counts', { policy: { t: 'rate', threshold: 0.5, size: 4, minimumCalls: 2 }, openDuration: 300, ops: [call('die'), call(S), { t: 'state' }, call('die'), { t: 'state' }] })
+      await addCb('w26-rate-probe-success-closes', { policy: { t: 'rate', threshold: 0.5, size: 2, minimumCalls: 2 }, openDuration: 300, ops: [call(F), call(F), call(S, { at: 300 }), { t: 'state' }, call(F), { t: 'state' }] })
+      await addCb('w26-rate-probe-failure-reopens', { policy: { t: 'rate', threshold: 0.5, size: 2, minimumCalls: 2 }, openDuration: 300, ops: [call(F), call(F), call(F, { at: 300 }), { t: 'state' }, call(S, { at: 299 }), call(S, { at: 1 }), { t: 'state' }] })
+      await addCb('w26-rate-probe-die-reopens', { policy: { t: 'rate', threshold: 0.5, size: 2, minimumCalls: 2 }, openDuration: 300, ops: [call(F), call(F), call('die', { at: 300 }), { t: 'state' }] })
+      await addCb('w26-rate-probe-interrupt', { policy: { t: 'rate', threshold: 0.5, size: 2, minimumCalls: 2 }, openDuration: 300, ops: [call(F), call(F), call('interrupt', { at: 300 }), { t: 'state' }, call(S), { t: 'state' }] })
+      await addCb('w26-half-open-probe-success-classify-failure', { policy: cons(1), openDuration: 500, ops: [call(F), call(S, { at: 500, classify: 'failure' }), { t: 'state' }] })
+      await addCb('w26-half-open-probe-failure-classify-success', { policy: cons(1), openDuration: 500, ops: [call(F), call(F, { at: 500, classify: 'success' }), { t: 'state' }, call(F), { t: 'state' }] })
+      await addCb('w26-half-open-probe-ignored-then-probe', { policy: cons(1), openDuration: 500, ops: [call(F), call(F, { at: 500, classify: 'ignored' }), { t: 'state' }, call(F), { t: 'state' }, call(S, { at: 500 }), { t: 'state' }] })
+      await addCb('w26-concurrent-probe-success-others-rejected', { policy: cons(1), openDuration: 500, ops: [call(F), { t: 'start', id: 1, result: S, at: 500 }, call(S), { t: 'state' }, { t: 'finish', id: 1 }, { t: 'state' }, call(F), { t: 'state' }] })
+      await addCb('w26-concurrent-probe-interrupt', { policy: cons(1), openDuration: 500, ops: [call(F), { t: 'start', id: 1, result: 'interrupt', at: 500 }, { t: 'finish', id: 1 }, { t: 'state' }, call(S), { t: 'state' }] })
+      await addCb('w26-concurrent-closed-failures-trip', { policy: cons(3), openDuration: 500, ops: [{ t: 'start', id: 1, result: F }, { t: 'start', id: 2, result: F }, { t: 'start', id: 3, result: F }, { t: 'start', id: 4, result: S }, { t: 'finish', id: 4 }, { t: 'finish', id: 3 }, { t: 'finish', id: 2 }, { t: 'finish', id: 1 }, { t: 'state' }, call(S)] })
+      await addCb('w26-concurrent-stale-completion-after-open', { policy: cons(1), openDuration: 500, ops: [{ t: 'start', id: 1, result: S }, call(F), { t: 'state' }, { t: 'finish', id: 1 }, { t: 'state' }, call(S, { at: 500 }), { t: 'state' }] })
+      await addCb('w26-idle-expiry-half-open', { policy: cons(1), openDuration: 500, ops: [call(F), call('interrupt', { at: 500 }), { t: 'state' }, { t: 'state', at: 3600000 }, call(F), { t: 'state' }] })
+      await addCb('w26-open-state-retry-after-decreases', { policy: cons(1), openDuration: 1000, ops: [call(F), { t: 'state', at: 250 }, { t: 'state', at: 250 }, call(S, { at: 250 }), { t: 'state', at: 250 }, call(S), { t: 'state' }] })
+      await addCb('w26-exp-factor-1', { policy: cons(1), openDuration: { base: 200, factor: 1 }, ops: [call(F), call(F, { at: 200 }), call(F, { at: 200 }), call(S, { at: 199 }), call(S, { at: 1 }), { t: 'state' }] })
+      await addCb('w26-exp-three-openings-success-reset', { policy: cons(1), openDuration: { base: 100, factor: 2 }, ops: [call(F), call(F, { at: 100 }), call(F, { at: 200 }), call(S, { at: 400 }), { t: 'state' }, call(F), call(S, { at: 99 }), call(S, { at: 1 }), { t: 'state' }] })
+      await addCb('w26-classify-die-as-success', { policy: cons(1), openDuration: 500, ops: [call('die', { classify: 'success' }), { t: 'state' }, call(F), { t: 'state' }] })
+      await addCb('w26-classify-success-as-ignored', { policy: cons(2), openDuration: 500, ops: [call(F), call(S, { classify: 'ignored' }), call(F), { t: 'state' }] })
+      await addCb('w26-classify-hint-on-die', { policy: cons(1), openDuration: 500, ops: [call('die', { classify: { failure: 150 } }), { t: 'state' }, call(S, { at: 150 }), { t: 'state' }] })
+      await addCb('w26-start-at-nonzero', { start: 50000, policy: cons(2), openDuration: 300, ops: [call(F), call(F), { t: 'state' }, call(S, { at: 300 }), { t: 'state' }] })
+    }
+    {
+      const rc2 = rng(0x26c26)
+      const pc2 = (xs) => xs[Math.floor(rc2() * xs.length)]
+      for (let n = 0; n < 14; n++) {
+        const policy = rc2() < 0.5 ? cons(pc2([1, 2, 4])) : { t: 'rate', threshold: pc2([0.25, 0.5, 0.6]), size: pc2([3, 4, 6]), minimumCalls: pc2([1, 2, 3]) }
+        const spec = { policy, openDuration: pc2([0, 250, 700, { base: 150, factor: 2 }, { base: 50, factor: 4 }]), ops: [] }
+        if (rc2() < 0.4) spec.maxOpenDuration = pc2([100, 900, 2500])
+        const len = 10 + Math.floor(rc2() * 8)
+        for (let i = 0; i < len; i++) {
+          const result = pc2([S, S, F, F, F, 'die', 'interrupt'])
+          const extra = { at: pc2([0, 0, 50, 250, 700, 1400]) }
+          const cls = pc2([undefined, undefined, undefined, 'ignored', 'success', 'failure', { failure: 300 }, { failure: 0 }])
+          if (cls !== undefined && result !== 'interrupt') extra.classify = cls
+          spec.ops.push(call(result, extra))
+          if (rc2() < 0.15) spec.ops.push({ t: 'state' })
+        }
+        await addCb('w26-sampled-' + n, spec)
+      }
+    }
+    // ExecutionPlan wave 26
+    {
+      await addEp('w26-schedule-while-first', { steps: [{ schedule: { t: 'spaced', ms: 100 }, attempts: 4, while: ['a'] }, {}], script: ['a', 'a', 'b', 'ok'] })
+      await addEp('w26-schedule-while-later-mismatch', { steps: [{}, { schedule: { t: 'spacedRecurs', ms: 50, n: 3 }, while: ['a'] }, {}], script: ['b', 'ok'] })
+      await addEp('w26-exponential-later-die', { steps: [{}, { schedule: { t: 'exponential', base: 10, factor: 2 }, attempts: 3 }, {}], script: ['a', 'b', 'die', 'ok'] })
+      await addEp('w26-recurs-later-exhausted', { steps: [{}, { schedule: { t: 'recurs', n: 1 } }, {}], script: ['a', 'b', 'c', 'd'] })
+      await addEp('w26-while-empty-list', { steps: [{ attempts: 3, while: [] }, {}], script: ['a', 'ok'] })
+      await addEp('w26-while-blocks-all-later', { steps: [{}, { while: ['z'] }, { while: ['z'] }], script: ['a', 'ok'] })
+      await addEp('w26-five-steps', { steps: [{}, {}, {}, {}, {}], script: ['a', 'b', 'c', 'd', 'e'] })
+      await addEp('w26-counted-while-skip', { steps: [{ counted: true }, { counted: true, while: ['z'] }, { counted: true }], script: ['a', 'ok'] })
+      await addEp('w26-counted-schedule', { steps: [{ counted: true, schedule: { t: 'exponential', base: 20, factor: 2 }, attempts: 3 }], script: ['a', 'a', 'a', 'a'] })
+      await addEp('w26-layer-fails-while-mismatch', { steps: [{}, { layerFail: 'L', while: ['a'] }, {}], script: ['a', 'ok'] })
+      await addEp('w26-layer-fails-while-match', { steps: [{}, { layerFail: 'L', while: ['a'] }, { while: ['L'] }], script: ['a', 'ok'] })
+      await addEp('w26-layer-fails-schedule', { steps: [{ layerFail: 'L', schedule: { t: 'spacedRecurs', ms: 30, n: 2 } }, {}], script: ['ok'] })
+      await addEp('w26-die-after-fallback', { steps: [{}, {}, {}], script: ['a', 'b', 'die'] })
+      await addEp('w26-spaced-zero', { steps: [{ schedule: { t: 'spaced', ms: 0 }, attempts: 3 }, {}], script: ['a', 'a', 'a', 'ok'] })
+      await addEp('w26-success-on-last-step-after-schedules', { steps: [{ schedule: { t: 'recurs', n: 1 } }, { schedule: { t: 'recurs', n: 1 } }, { attempts: 2 }], script: ['a', 'a', 'b', 'b', 'c', 'ok'] })
+      await addEp('w26-while-multi-error-later', { steps: [{}, { attempts: 3, while: ['a', 'c'] }, {}], script: ['a', 'c', 'a', 'b', 'ok'] })
+      const re2 = rng(0x26e26)
+      const pe2 = (xs) => xs[Math.floor(re2() * xs.length)]
+      for (let n = 0; n < 16; n++) {
+        const steps = []
+        const count = 1 + Math.floor(re2() * 4)
+        for (let k = 0; k < count; k++) {
+          const st = {}
+          const kind = pe2(['none', 'attempts', 'schedule', 'both', 'both'])
+          if (kind === 'attempts' || kind === 'both') st.attempts = pe2([1, 2, 3])
+          if (kind === 'schedule' || kind === 'both') st.schedule = pe2([{ t: 'spaced', ms: 40 }, { t: 'recurs', n: 1 }, { t: 'recurs', n: 3 }, { t: 'spacedRecurs', ms: 25, n: 1 }, { t: 'exponential', base: 5, factor: 3 }])
+          if (st.schedule && (st.schedule.t === 'spaced' || st.schedule.t === 'exponential') && st.attempts === undefined) st.attempts = 3
+          if (re2() < 0.35) st.while = pe2([['a'], ['b'], ['a', 'b'], ['die']])
+          if (re2() < 0.15) st.counted = true
+          if (re2() < 0.1) st.layerFail = 'L'
+          steps.push(st)
+        }
+        const script = []
+        const len = 1 + Math.floor(re2() * 9)
+        for (let k = 0; k < len; k++) script.push(pe2(['a', 'a', 'b', 'c', 'ok', 'ok', 'die']))
+        await addEp('w26-sampled-' + n, { steps, script })
+      }
+    }
+    rrScripts.push(
+      { id: 'rr/w26-batch-n-4-partial-tail', batchN: 4, steps: [['fork', 'a', 1], ['fork', 'b', 2], ['fork', 'c', 3], ['fork', 'd', 4], ['fork', 'e', 5], ['fork', 'f', 6]] },
+      { id: 'rr/w26-batch-n-5-with-duplicates', batchN: 5, mode: 'index', steps: [['fork', 'a', 1], ['fork', 'b', 1], ['fork', 'c', 1], ['fork', 'd', 2], ['fork', 'e', 3], ['fork', 'f', 4]] },
+      { id: 'rr/w26-cache-cap-1', cache: 1, steps: [['seq', 1], ['seq', 1], ['seq', 2], ['seq', 1], ['seq', 2]] },
+      { id: 'rr/w26-cache-errors-not-cached', cache: 4, steps: [['seq', 8], ['seq', 8], ['seq', 1], ['seq', 1]] },
+      { id: 'rr/w26-cache-with-forks', cache: 8, steps: [['fork', 'a', 1], ['fork', 'b', 2], ['settle'], ['seq', 1], ['fork', 'c', 1], ['settle'], ['seq', 2]] },
+      { id: 'rr/w26-cache-batch-n', cache: 8, batchN: 2, steps: [['fork', 'a', 1], ['fork', 'b', 2], ['fork', 'c', 3], ['settle'], ['seq', 1], ['seq', 3]] },
+      { id: 'rr/w26-race-right-succeeds-left-fails', mode: 'failAll', race: 'value', steps: [['fork', 'a', 1], ['fork', 'b', 9], ['seq', 2]] },
+      { id: 'rr/w26-race-both-die', mode: 'dieAll', race: 'dieAll', steps: [['seq', 1]] },
+      { id: 'rr/w26-race-cache', race: 'value', cache: 4, steps: [['seq', 1], ['seq', 1], ['seq', 2]] },
+      { id: 'rr/w26-gate-interrupt-before-open-then-new', mode: 'gate', steps: [['fork', 'a', 1], ['interrupt', 'a'], ['fork', 'b', 2], ['open']] },
+      { id: 'rr/w26-delay-late-arrival-new-window', delay: 100, clock: true, steps: [['fork', 'a', 1], ['adjust', 100], ['fork', 'b', 2], ['adjust', 50], ['fork', 'c', 3], ['adjust', 50]] },
+      { id: 'rr/w26-delay-batch-n', delay: 100, batchN: 2, clock: true, steps: [['fork', 'a', 1], ['fork', 'b', 2], ['fork', 'c', 3], ['adjust', 100]] },
+      { id: 'rr/w26-delay-interrupt-during-window', delay: 100, mode: 'value', clock: true, steps: [['fork', 'a', 1], ['fork', 'b', 2], ['adjust', 40], ['interrupt', 'a'], ['adjust', 60]] },
+      { id: 'rr/w26-die-entry-with-ok', steps: [['fork', 'a', 8], ['fork', 'b', 1], ['seq', 8], ['seq', 2]] },
+      { id: 'rr/w26-index-mode-batches', mode: 'index', steps: [['fork', 'a', 3], ['fork', 'b', 4], ['fork', 'c', 3], ['settle'], ['seq', 5]] },
+      { id: 'rr/w26-fail-all-sequential', mode: 'failAll', steps: [['seq', 1], ['seq', 2], ['fork', 'a', 3]] },
+      { id: 'rr/w26-never-forks-interrupt-late', mode: 'never', steps: [['fork', 'a', 1], ['fork', 'b', 2], ['fork', 'c', 1], ['interrupt', 'c'], ['interrupt', 'b']] }
+    )
     for (const spec of rrScripts) {
       out.push({ id: spec.id, op: "requestResolver", in: spec, out: await runRR(spec) })
     }
