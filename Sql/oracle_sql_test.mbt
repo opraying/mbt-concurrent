@@ -386,7 +386,7 @@ fn osql_compiler(dialect : String, use_transform : Bool) -> @Sql.Compiler raise 
 }
 
 ///|
-fn osql_value_from_json(j : Json) -> @Sql.SqlValue raise {
+fn osql_value_from_json(j : Json) -> @Sql.SqlValue {
   match j {
     Null => Null
     True => Bool(true)
@@ -400,7 +400,7 @@ fn osql_value_from_json(j : Json) -> @Sql.SqlValue raise {
       }
     }
     String(s) => Text(s)
-    _ => fail("sql oracle: unsupported param json " + j.stringify())
+    Array(_) | Object(_) => Json(j)
   }
 }
 
@@ -461,6 +461,17 @@ fn osql_bool(spec : Json, key : String, default~ : Bool = false) -> Bool {
     True => true
     False => false
     _ => default
+  }
+}
+
+///|
+fn osql_update(expr : Json) -> @Sql.Fragment raise {
+  let row = osql_row_pairs(osql_field(expr, "row"))
+  let omit = osql_str_array(osql_field(expr, "omit"))
+  if omit.is_empty() {
+    @Sql.update(row)
+  } else {
+    @Sql.update(row, omit~)
   }
 }
 
@@ -589,6 +600,69 @@ fn osql_build_fragment(expr : Json) -> @Sql.Fragment raise {
       }
       @Sql.literal(osql_str(expr, "sql"), params~)
     }
+    "rawIn" => {
+      let vals : Array[@Sql.SqlValue] = match osql_field(expr, "values") {
+        Array(xs) => xs.map(osql_value_from_json)
+        _ => []
+      }
+      @Sql.literal(osql_str(expr, "prefix")) + @Sql.array_helper(vals)
+    }
+    "inColumnNot" => {
+      let vals : Array[@Sql.SqlValue] = match osql_field(expr, "values") {
+        Array(xs) => xs.map(osql_value_from_json)
+        _ => []
+      }
+      s(["SELECT * FROM t WHERE ", " NOT ", ""], [
+        @Sql.identifier(osql_str(expr, "column")),
+        @Sql.in_column(osql_str(expr, "column"), vals),
+      ])
+    }
+    "insertReturningFrag" => {
+      let cols : Array[@Sql.Fragment] = osql_str_array(
+        osql_field(expr, "returning"),
+      ).map(c => @Sql.identifier(c))
+      s(["INSERT INTO ", " ", ""], [
+        @Sql.identifier(osql_str(expr, "table")),
+        @Sql.insert(osql_rows_pairs(osql_field(expr, "rows"))).returning_fragment(
+          @Sql.csv(cols),
+        ),
+      ])
+    }
+    "insertReturningFragParam" =>
+      s(["INSERT INTO ", " ", ""], [
+        @Sql.identifier(osql_str(expr, "table")),
+        @Sql.insert(osql_rows_pairs(osql_field(expr, "rows"))).returning_fragment(
+          s(["", " = ", ""], [
+            @Sql.identifier(osql_str(expr, "returning")),
+            @Sql.parameter(Int(1L)),
+          ]),
+        ),
+      ])
+    "updateReturning" => {
+      let upd = osql_update(expr)
+      s(["UPDATE ", " SET ", ""], [
+        @Sql.identifier(osql_str(expr, "table")),
+        upd.returning(osql_str(expr, "returning")),
+      ])
+    }
+    "updateReturningFrag" => {
+      let upd = osql_update(expr)
+      let cols : Array[@Sql.Fragment] = osql_str_array(
+        osql_field(expr, "returning"),
+      ).map(c => @Sql.identifier(c))
+      s(["UPDATE ", " SET ", ""], [
+        @Sql.identifier(osql_str(expr, "table")),
+        upd.returning_fragment(@Sql.csv(cols)),
+      ])
+    }
+    "updateValuesReturning" =>
+      s(["UPDATE ", " SET name = d.name FROM ", ""], [
+        @Sql.identifier(osql_str(expr, "table")),
+        @Sql.update_values(
+          osql_rows_pairs(osql_field(expr, "rows")),
+          osql_str(expr, "alias"),
+        ).returning(osql_str(expr, "returning")),
+      ])
     "nested" => {
       let inner = @Sql.and_([
         s(["", " > ", ""], [
@@ -639,6 +713,94 @@ fn osql_build_fragment(expr : Json) -> @Sql.Fragment raise {
 }
 
 ///|
+
+///|
+/// JSON-level replay of Effect defaultTransforms(...).array, which accepts
+/// nested arrays, null and primitives (not only row objects). Row objects go
+/// through DefaultTransforms::array, nested arrays recurse, other elements are
+/// left as they are.
+fn osql_transform_array(
+  tr : @Sql.DefaultTransforms,
+  val : Json,
+  nested : Bool,
+) -> Json raise {
+  guard val is Array(xs) else { return val }
+  let out : Array[Json] = []
+  for x in xs {
+    match x {
+      Array(_) => out.push(osql_transform_array(tr, x, nested))
+      Object(_) => {
+        let row = @Sql.Row::from_pairs(osql_row_pairs(x))
+        if nested {
+          out.push(tr.array([row])[0].to_json())
+        } else {
+          // Non-nested: only the row's own keys are renamed.
+          let flat = @Sql.default_transforms(osql_snake, nested=false)
+          out.push(flat.array([row])[0].to_json())
+        }
+      }
+      _ => out.push(x)
+    }
+  }
+  Json::array(out)
+}
+
+///|
+
+///|
+/// Effect spanTarget/spanName over attributes that may hold non-string values:
+/// the last value of a key wins, namespace/address/system must be non-empty
+/// strings, and the port is interpolated with its string form.
+fn osql_span_mixed(raw : Array[(String, Json)]) -> (String, String?) {
+  fn attr(key : String) -> Json? {
+    for i = raw.length() - 1; i >= 0; i = i - 1 {
+      if raw[i].0 == key {
+        return Some(raw[i].1)
+      }
+    }
+    None
+  }
+  fn text(j : Json?) -> String? {
+    match j {
+      Some(String(v)) => Some(v)
+      _ => None
+    }
+  }
+  let target : String? = match text(attr("db.namespace")) {
+    Some(ns) if ns != "" => Some(ns)
+    _ =>
+      match text(attr("server.address")) {
+        Some(addr) if addr != "" =>
+          match attr("server.port") {
+            Some(String(p)) => Some(addr + ":" + p)
+            Some(Number(n, ..)) =>
+              Some(
+                addr +
+                ":" +
+                (if n == n.floor() {
+                  n.to_int64().to_string()
+                } else {
+                  n.to_string()
+                }),
+              )
+            Some(p) => Some(addr + ":" + p.stringify())
+            None => Some(addr)
+          }
+        _ => None
+      }
+  }
+  let name = match target {
+    Some(t) => t
+    None =>
+      match text(attr("db.system.name")) {
+        Some(v) if v != "" => v
+        _ => "sql.execute"
+      }
+  }
+  (name, target)
+}
+
+///|
 fn osql_run_statement(spec : Json) -> Json raise {
   match osql_str(spec, "op") {
     "compile" => {
@@ -674,17 +836,12 @@ fn osql_run_statement(spec : Json) -> Json raise {
           }
         "array" =>
           match val {
-            Array(xs) => {
-              let rows : Array[@Sql.Row] = []
-              for x in xs {
-                match x {
-                  Object(_) =>
-                    rows.push(@Sql.Row::from_pairs(osql_row_pairs(x)))
-                  _ => fail("sql oracle: expected row object")
-                }
-              }
-              Json::array(tr.array(rows).map(r => r.to_json()))
-            }
+            Array(_) =>
+              osql_transform_array(
+                tr,
+                val,
+                osql_bool(spec, "nested", default=true),
+              )
             _ => fail("sql oracle: expected array")
           }
         "value" => tr.value(val)
@@ -693,11 +850,15 @@ fn osql_run_statement(spec : Json) -> Json raise {
       Json::object({ "out": out })
     }
     "span" => {
-      let attrs : Array[(String, String)] = match osql_field(spec, "attrs") {
+      // MoonBit span attributes are Array[(String, String)]; replay the string
+      // ones with the library functions, and only emulate Effect's handling of
+      // non-string values (server.port is interpolated, other keys must be
+      // non-empty strings) when a case carries one.
+      let raw : Array[(String, Json)] = match osql_field(spec, "attrs") {
         Array(xs) => {
-          let a : Array[(String, String)] = []
+          let a : Array[(String, Json)] = []
           for x in xs {
-            if x is Array([String(k), String(v)]) {
+            if x is Array([String(k), v]) {
               a.push((k, v))
             }
           }
@@ -705,17 +866,43 @@ fn osql_run_statement(spec : Json) -> Json raise {
         }
         _ => []
       }
-      let target = match @Sql.span_target(attrs) {
-        Some(t) => Json::string(t)
-        None => Json::null()
+      if raw.iter().all(p => p.1 is String(_)) {
+        let attrs : Array[(String, String)] = raw.map(p => {
+          match p.1 {
+            String(v) => (p.0, v)
+            _ => (p.0, "")
+          }
+        })
+        let target = match @Sql.span_target(attrs) {
+          Some(t) => Json::string(t)
+          None => Json::null()
+        }
+        Json::object({
+          "name": Json::string(@Sql.span_name(attrs)),
+          "target": target,
+        })
+      } else {
+        let (name, target) = osql_span_mixed(raw)
+        Json::object({
+          "name": Json::string(name),
+          "target": match target {
+            Some(t) => Json::string(t)
+            None => Json::null()
+          },
+        })
       }
-      Json::object({
-        "name": Json::string(@Sql.span_name(attrs)),
-        "target": target,
-      })
     }
     "primitiveKind" => {
-      let v : @Sql.SqlValue = if osql_str(spec, "kind") == "bytes" {
+      let kind = osql_str(spec, "kind")
+      let v : @Sql.SqlValue = if kind == "bigint" {
+        Numeric(osql_str(spec, "value"))
+      } else if kind == "date" {
+        Date(0)
+      } else if kind == "undefined" {
+        Null
+      } else if kind == "int8array" {
+        Bytes(b"")
+      } else if kind == "bytes" {
         match osql_field(spec, "value") {
           Array(xs) => {
             let bs = FixedArray::make(xs.length(), b'\x00')
@@ -795,7 +982,20 @@ fn osql_run_sql_error(spec : Json) -> Json raise {
         String(s) => Some(s)
         _ => None
       }
-      let r = @Sql.classify_sqlite_error(code?, message?, operation?)
+      let numeric_code : Int32? = match osql_field(spec, "code") {
+        Number(n, ..) => Some(n.to_int())
+        _ =>
+          match osql_field(spec, "errno") {
+            Number(n, ..) => Some(n.to_int())
+            _ => None
+          }
+      }
+      let r = @Sql.classify_sqlite_error(
+        code?,
+        numeric_code?,
+        message?,
+        operation?,
+      )
       let m : Map[String, Json] = {
         "tag": Json::string(r.tag()),
         "isRetryable": Json::boolean(r.is_retryable()),

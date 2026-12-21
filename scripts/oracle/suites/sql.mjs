@@ -180,6 +180,28 @@ export const suite = {
           return sql(tpl(["SELECT ", ""]), sql.literal(expr.sql))
         case "unsafe":
           return sql.unsafe(expr.sql, expr.params ?? [])
+        case "rawIn":
+          return Statement.fragment([Statement.literal(expr.prefix), Statement.arrayHelper(expr.values)])
+        case "inColumnNot":
+          return sql(tpl(["SELECT * FROM t WHERE ", " NOT ", ""]), sql(expr.column), sql.in(expr.column, expr.values))
+        case "insertReturningFrag": {
+          const ins = sql.insert(expr.rows)
+          return sql(tpl(["INSERT INTO ", " ", ""]), sql(expr.table), ins.returning(sql.csv(expr.returning.map((c) => sql(tpl(["", ""]), sql(c))))))
+        }
+        case "insertReturningFragParam": {
+          const ins = sql.insert(expr.rows)
+          return sql(tpl(["INSERT INTO ", " ", ""]), sql(expr.table), ins.returning(sql(tpl(["", " = ", ""]), sql(expr.returning), 1)))
+        }
+        case "updateReturning": {
+          const upd = expr.omit ? sql.update(expr.row, expr.omit) : sql.update(expr.row)
+          return sql(tpl(["UPDATE ", " SET ", ""]), sql(expr.table), upd.returning(expr.returning))
+        }
+        case "updateReturningFrag": {
+          const upd = expr.omit ? sql.update(expr.row, expr.omit) : sql.update(expr.row)
+          return sql(tpl(["UPDATE ", " SET ", ""]), sql(expr.table), upd.returning(sql.csv(expr.returning.map((c) => sql(tpl(["", ""]), sql(c))))))
+        }
+        case "updateValuesReturning":
+          return sql(tpl(["UPDATE ", " SET name = d.name FROM ", ""]), sql(expr.table), sql.updateValues(expr.rows, expr.alias).returning(expr.returning))
         case "nested": {
           const inner = sql.and([
             sql(tpl(["", " > ", ""]), sql("userAge"), expr.minAge),
@@ -229,7 +251,12 @@ export const suite = {
         }
       }
       if (spec.op === "primitiveKind") {
-        const v = spec.kind === "bytes" ? new Uint8Array(spec.value) : spec.value
+        const v = spec.kind === "bytes" ? new Uint8Array(spec.value)
+          : spec.kind === "bigint" ? BigInt(spec.value)
+          : spec.kind === "date" ? new Date(spec.value)
+          : spec.kind === "int8array" ? new Int8Array(spec.value)
+          : spec.kind === "undefined" ? undefined
+          : spec.value
         return { kind: Statement.primitiveKind(v) }
       }
       throw new Error("unknown statement op " + spec.op)
@@ -436,6 +463,209 @@ export const suite = {
     E("sqlite-msg-locked", { op: "classifySqlite", message: "database is locked" })
     E("sqlite-msg-syntax", { op: "classifySqlite", message: "no such table: missing" })
     E("sqlite-unknown", { op: "classifySqlite", code: "SQLITE_OTHER", message: "something weird" })
+
+
+    // === Wave 26: statement compilation edge cases, transforms, spans, primitive kinds,
+    // SQLite classification by numeric code / errno, SqlSchema / SqlResolver extras ===
+    {
+      const dialects = ["sqlite", "pg", "mysql", "mssql"]
+      const emptyIns = [
+        ["in-plain", "WHERE id IN "],
+        ["not-in-plain", "WHERE id NOT IN "],
+        ["in-lower", "WHERE id in "],
+        ["not-in-mixed-case", "WHERE id Not  In  "],
+        ["in-newline", "WHERE id IN\n"],
+        ["in-tab", "WHERE id IN\t"],
+        ["in-no-space", "WHERE id IN"],
+        ["not-no-space", "WHERE id NOT IN"],
+        ["word-join", "WHERE id JOIN "],
+        ["word-in-inside", "WHERE id IN x "],
+        ["bare-array", "VALUES "],
+        ["not-glued", "WHERE id NOTIN "],
+        ["comment-same-line", "WHERE 1=1 -- IN "],
+        ["comment-then-newline", "WHERE 1=1 -- c\n AND id IN "],
+        ["cr-then-in", "WHERE 1=1 -- c\rIN "],
+        ["start-in", "IN "],
+        ["in-after-paren", "WHERE (id IN "],
+        ["in-unicode-before", "WHERE é IN "],
+      ]
+      for (const dialect of dialects) {
+        for (const [name, prefix] of emptyIns) {
+          for (const values of [[], [7, 8]]) {
+            T("w26-emptyin-" + name + "-" + (values.length === 0 ? "empty" : "two") + "-" + dialect, {
+              op: "compile", dialect, expr: { kind: "rawIn", prefix, values },
+            })
+          }
+        }
+        T("w26-in-nulls-" + dialect, { op: "compile", dialect, expr: { kind: "inList", values: [null, "a", true, 1.5] } })
+        T("w26-not-in-two-" + dialect, { op: "compile", dialect, expr: { kind: "inList", not: true, values: ["x", "y"] } })
+        T("w26-in-column-strings-" + dialect, { op: "compile", dialect, expr: { kind: "inColumn", column: "userName", values: ["a", "b", "c"] } })
+        T("w26-in-column-strings-transform-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "inColumn", column: "userName", values: ["a"] } })
+        T("w26-in-column-empty-" + dialect, { op: "compile", dialect, expr: { kind: "inColumn", column: "userId", values: [] } })
+        T("w26-in-column-empty-not-" + dialect, { op: "compile", dialect, expr: { kind: "inColumnNot", column: "userId", values: [] } })
+        T("w26-in-column-not-" + dialect, { op: "compile", dialect, expr: { kind: "inColumnNot", column: "userId", values: [1, 2] } })
+        T("w26-insert-empty-row-" + dialect, { op: "compile", dialect, expr: { kind: "insert", table: "t", rows: [{}] } })
+        T("w26-insert-mixed-types-" + dialect, { op: "compile", dialect, expr: { kind: "insert", table: "t", rows: [{ a: null, b: true, c: 2.5, d: "s\"q", e: -0 }] } })
+        T("w26-insert-three-rows-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "insert", table: "orderItems", rows: [{ orderId: 1, itemName: "a" }, { orderId: 2 }, { itemName: "c", orderId: 3 }] } })
+        T("w26-insert-quoted-cols-" + dialect, { op: "compile", dialect, expr: { kind: "insert", table: "we\"ird.ta ble", rows: [{ "a\"b": 1, "c.d": 2 }] } })
+        T("w26-insert-returning-star-" + dialect, { op: "compile", dialect, expr: { kind: "insertReturning", table: "users", rows: [{ userId: 1 }], returning: "*" } })
+        T("w26-insert-returning-cols-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "insertReturning", table: "users", rows: [{ userId: 1 }, { userId: 2 }], returning: "userId, createdAt" } })
+        T("w26-insert-returning-frag-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "insertReturningFrag", table: "users", rows: [{ userId: 1 }], returning: ["userId", "createdAt"] } })
+        T("w26-insert-returning-frag-param-" + dialect, { op: "compile", dialect, expr: { kind: "insertReturningFragParam", table: "users", rows: [{ userId: 1 }], returning: "id" } })
+        T("w26-update-no-omit-" + dialect, { op: "compile", dialect, expr: { kind: "update", table: "users", row: { name: "ann", age: null, active: false }, id: 3 } })
+        T("w26-update-omit-all-" + dialect, { op: "compile", dialect, expr: { kind: "update", table: "users", row: { id: 1, name: "a" }, omit: ["id", "name"], id: 1 } })
+        T("w26-update-omit-missing-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "update", table: "users", row: { userId: 1, userName: "a", ageYears: 4 }, omit: ["userId", "nope"], id: 1 } })
+        T("w26-update-returning-" + dialect, { op: "compile", dialect, expr: { kind: "updateReturning", table: "users", row: { name: "b", age: 2 }, returning: "*" } })
+        T("w26-update-returning-omit-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "updateReturning", table: "users", row: { userId: 1, userName: "b" }, omit: ["userId"], returning: "userId" } })
+        T("w26-update-returning-frag-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "updateReturningFrag", table: "users", row: { userName: "b" }, returning: ["userId", "userName"] } })
+        T("w26-update-values-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "updateValues", table: "userAccounts", rows: [{ userId: 1, userName: "a" }, { userId: 2, userName: null }], alias: "d" } })
+        T("w26-update-values-returning-" + dialect, { op: "compile", dialect, expr: { kind: "updateValuesReturning", table: "users", rows: [{ id: 1, name: "a" }], alias: "v", returning: "*" } })
+        T("w26-and-nested-or-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "nested", minAge: 0, role: "guest" } })
+        T("w26-or-three-" + dialect, { op: "compile", dialect, expr: { kind: "or", conds: [{ col: "aB", val: 1 }, { col: "b", val: 2 }, { col: "c", val: 3 }] } })
+        T("w26-csv-dotted-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "csv", cols: ["t.userId", "u.createdAt"] } })
+        T("w26-csv-prefix-one-" + dialect, { op: "compile", dialect, expr: { kind: "csv", prefix: "DISTINCT", cols: ["a"] } })
+        T("w26-join-or-parens-" + dialect, { op: "compile", dialect, expr: { kind: "join", sep: " OR ", addParens: true, items: [{ col: "a", val: 1 }, { col: "b", val: 2 }, { col: "c", val: 3 }] } })
+        T("w26-join-single-" + dialect, { op: "compile", dialect, expr: { kind: "join", sep: " AND ", addParens: true, items: [{ col: "a", val: 1 }] } })
+        T("w26-join-empty-no-fallback-" + dialect, { op: "compile", dialect, expr: { kind: "join", sep: ",", addParens: false, items: [] } })
+        T("w26-unsafe-params-types-" + dialect, { op: "compile", dialect, expr: { kind: "unsafe", sql: "SELECT ?, ?, ?, ?", params: [null, false, 1.25, "x"] } })
+        T("w26-literal-with-quotes-" + dialect, { op: "compile", dialect, expr: { kind: "literal", sql: "'it''s' || \"q\"" } })
+        T("w26-select-weird-identifiers-" + dialect, { op: "compile", dialect, expr: { kind: "selectBasic", table: "a.b.c.\"d\"", id: -1, name: "" } })
+        T("w26-select-transform-leading-" + dialect, { op: "compile", dialect, transform: true, expr: { kind: "selectBasic", table: "_priv.HTTPCode", id: 1, name: "x" } })
+      }
+      const escapes = [
+        ['"', ""], ['"', "a.b.c"], ['"', 'x"y'], ['"', 'a"b.c"d'], ['"', "tab\tle"], ['"', "ünï"],
+        [String.fromCharCode(96), ""], [String.fromCharCode(96), "a" + String.fromCharCode(96) + "b"], [String.fromCharCode(96), "db.tbl"], [String.fromCharCode(96), 'a"b'], [String.fromCharCode(96), "x.y.z"],
+        ["'", "a'b"], ["'", "a.b"],
+      ]
+      escapes.forEach(([char, input], i) => T("w26-escape-" + i, { op: "defaultEscape", char, input }))
+
+      const transformValues = [
+        ["obj-acronyms", "object", { HTTPServer: 1, userID: 2, aBCd: 3, already_snake: 4, X: 5 }],
+        ["obj-nested-arrays", "object", { outerKey: [[{ innerKey: 1 }, { innerKey: 2 }], "s", 3], plain: null }],
+        ["obj-nested-null", "object", { parentKey: { childKey: null, listKey: [] }, arrKey: [{ aB: { cD: 1 } }] }],
+        ["obj-empty", "object", {}],
+        ["arr-nested-arrays", "array", [[{ userId: 1 }], [{ userId: 2, subList: [{ itemId: 3 }] }]]],
+        ["arr-primitives", "array", [1, "a", null]],
+        ["arr-empty", "array", []],
+        ["arr-mixed", "array", [{ userId: 1 }, null, "x", [{ bC: 2 }]]],
+        ["value-array-of-objects", "value", [{ userId: 1, nestedKey: { innerKey: 2 } }]],
+        ["value-array-of-primitives", "value", [1, 2]],
+        ["value-object", "value", { userId: 1, sub: [{ aB: 1 }] }],
+        ["value-primitive", "value", "plain"],
+        ["value-null", "value", null],
+        ["value-empty-array", "value", []],
+      ]
+      for (const nested of [true, false]) {
+        for (const [name, target, value] of transformValues) {
+          T("w26-transforms-" + name + "-" + (nested ? "nested" : "flat"), { op: "defaultTransforms", nested, target, value })
+        }
+      }
+
+      const spans = [
+        ["dup-namespace-last-wins", [["db.namespace", "first"], ["db.namespace", "second"]]],
+        ["dup-namespace-empty-last", [["db.namespace", "first"], ["db.namespace", ""]]],
+        ["empty-namespace-address", [["db.namespace", ""], ["server.address", "h"]]],
+        ["empty-port", [["server.address", "h"], ["server.port", ""]]],
+        ["numeric-port", [["server.address", "h"], ["server.port", 5432]]],
+        ["numeric-namespace", [["db.namespace", 5]]],
+        ["port-only", [["server.port", "1"]]],
+        ["system-and-address", [["db.system.name", "sqlite"], ["server.address", "file"]]],
+        ["empty-system", [["db.system.name", ""]]],
+        ["dup-port", [["server.address", "h"], ["server.port", "1"], ["server.port", "2"]]],
+        ["namespace-over-address-port", [["server.address", "h"], ["server.port", "9"], ["db.namespace", "ns"]]],
+        ["dup-address-last", [["server.address", "a"], ["server.address", "b"], ["server.port", "3"]]],
+      ]
+      for (const [name, attrs] of spans) T("w26-span-" + name, { op: "span", attrs })
+
+      const prims = [
+        ["bigint", "bigint", "42"],
+        ["bigint-neg", "bigint", "-9223372036854775808"],
+        ["date", "date", "2024-02-29T12:00:00.000Z"],
+        ["bigint-zero", "bigint", "0"],
+        ["date-epoch", "date", "1970-01-01T00:00:00.000Z"],
+        ["undefined", "undefined", null],
+        ["bytes-empty", "bytes", []],
+        ["empty-string", "string", ""],
+        ["neg-zero", "number", -0],
+        ["false", "bool", false],
+      ]
+      for (const [name, kind, value] of prims) T("w26-prim-" + name, { op: "primitiveKind", kind, value })
+    }
+    {
+      const sqliteCases = [
+        ["errno-busy", { errno: 5 }],
+        ["errno-locked", { errno: 6 }],
+        ["errno-perm", { errno: 3 }],
+        ["errno-cantopen", { errno: 14 }],
+        ["errno-constraint", { errno: 19 }],
+        ["errno-auth", { errno: 23 }],
+        ["errno-unique-extended", { errno: 2067, message: "UNIQUE constraint failed: t.a, t.b" }],
+        ["errno-unique-no-message", { errno: 2067 }],
+        ["errno-pk-extended", { errno: 1555, message: "UNIQUE constraint failed: t.id" }],
+        ["errno-fk-extended", { errno: 787 }],
+        ["errno-other", { errno: 1 }],
+        ["errno-ioerr-extended", { errno: 266 }],
+        ["errno-readonly", { errno: 8 }],
+        ["code-num-5", { code: 5 }],
+        ["code-num-2067", { code: 2067, message: "UNIQUE constraint failed: u.e" }],
+        ["code-num-19", { code: 19 }],
+        ["code-num-23", { code: 23 }],
+        ["code-busy-snapshot", { code: "SQLITE_BUSY_SNAPSHOT" }],
+        ["code-locked-sharedcache", { code: "SQLITE_LOCKED_SHAREDCACHE" }],
+        ["code-constraint-trigger", { code: "SQLITE_CONSTRAINT_TRIGGER" }],
+        ["code-constraint-unique-prefix-only", { code: "SQLITE_CONSTRAINT_UNIQUEX" }],
+        ["code-auth-extended", { code: "SQLITE_AUTH_USER" }],
+        ["code-lower", { code: "sqlite_busy" }],
+        ["code-busy-with-unique-message", { code: "SQLITE_BUSY", message: "UNIQUE constraint failed: x.y" }],
+        ["unique-constraint-field", { code: "SQLITE_CONSTRAINT_UNIQUE", constraint: "  my_key  ", message: "UNIQUE constraint failed: a.b" }],
+        ["unique-constraint-blank", { code: "SQLITE_CONSTRAINT_UNIQUE", constraint: "   " }],
+        ["unique-message-trailing-space", { code: "SQLITE_CONSTRAINT_UNIQUE", message: "UNIQUE constraint failed:   " }],
+        ["unique-message-no-prefix", { code: "SQLITE_CONSTRAINT_UNIQUE", message: "constraint failed" }],
+        ["unique-message-embedded", { code: "SQLITE_CONSTRAINT_UNIQUE", message: "error: UNIQUE constraint failed: t.c " }],
+        ["no-code-unique-message", { message: "UNIQUE constraint failed: t.c" }],
+        ["empty-cause", {}],
+        ["code-empty", { code: "" }],
+      ]
+      for (const [name, c] of sqliteCases) E("w26-sqlite-" + name, { op: "classifySqlite", ...c })
+      for (const op of ["execute", "stream", ""]) {
+        E("w26-reason-op-" + (op || "empty"), { op: "reason", tag: "DeadlockError", operation: op })
+      }
+      E("w26-reason-unique-no-constraint", { op: "reason", tag: "UniqueViolation", message: "dup" })
+      E("w26-reason-unicode-msg", { op: "reason", tag: "UnknownError", message: "错误 🚀" })
+    }
+    {
+      const ann = { id: 1, name: "ann" }
+      const bob = { id: 2, name: "bob" }
+      await S("w26-findAll-three", { fn: "findAll", req: 2, execute: { rows: [ann, bob, { id: 3, name: "carol" }] } })
+      await S("w26-findAll-missing-name", { fn: "findAll", req: 1, execute: { rows: [{ id: 1 }] } })
+      await S("w26-findAll-no-rows", { fn: "findAll", req: 1, execute: { rows: [] } })
+      await S("w26-findAll-extra-fields", { fn: "findAll", req: 1, execute: { rows: [{ id: 1, name: "ann", extra: true }] } })
+      await S("w26-findAll-string-id", { fn: "findAll", req: 1, execute: { rows: [{ id: "1", name: "ann" }] } })
+      await S("w26-findNonEmpty-three-bad-last", { fn: "findNonEmpty", req: 1, execute: { rows: [ann, bob, { id: 3, name: 5 }] } })
+      await S("w26-findOne-bad-second-ignored", { fn: "findOne", req: 1, execute: { rows: [ann, { id: "x" }] } })
+      await S("w26-findOne-name-boundary", { fn: "findOne", request: "name", req: "ab", execute: { rows: [bob] } })
+      await S("w26-findOne-name-empty-rows", { fn: "findOne", request: "name", req: "abc", execute: { rows: [] } })
+      await S("w26-findOneOption-bad-second-ignored", { fn: "findOneOption", req: 1, execute: { rows: [bob, { id: "x" }] } })
+      await S("w26-findOneOption-posUser-name-short", { fn: "findOneOption", request: "posUser", req: { id: 2, name: "ok" }, execute: { rows: [] } })
+      await S("w26-findOneOption-posUser-negative-id", { fn: "findOneOption", request: "posUser", req: { id: -2, name: "ok" }, execute: { rows: [ann] } })
+      await S("w26-void-large", { fn: "void", req: 1000000, execute: { rows: [] } })
+      await S("w26-findAll-encode-error-before-sql-error", { fn: "findAll", req: 0, execute: { fail: true } })
+      await S("w26-findOne-posUser-result-negative", { fn: "findOne", result: "posUser", req: 1, execute: { rows: [{ id: -1, name: "n" }] } })
+      await R("w26-ordered-single", { fn: "ordered", reqs: [5], execute: { rowsFrom: "ordered" } })
+      await R("w26-ordered-dups", { fn: "ordered", reqs: [1, 1, 2], execute: { rowsFrom: "ordered" } })
+      await R("w26-ordered-all-invalid", { fn: "ordered", reqs: [-1, 0], execute: { rowsFrom: "ordered" } })
+      await R("w26-ordered-empty-rows", { fn: "ordered", reqs: [1, 2], execute: { rows: [] } })
+      await R("w26-grouped-object-rows-other-keys", { fn: "grouped", reqs: [2, 3, 2], execute: { rows: [bob, { id: 2, name: "b2" }] } })
+      await R("w26-grouped-single", { fn: "grouped", reqs: [1], execute: { rows: [ann, { id: 1, name: "a2" }, { id: 1, name: "a3" }] } })
+      await R("w26-grouped-no-reqs", { fn: "grouped", reqs: [], execute: { rows: [ann] } })
+      await R("w26-findById-dup-missing", { fn: "findById", reqs: [2, 2, 1], execute: { rowsFrom: "users", missing: 2 } })
+      await R("w26-findById-single", { fn: "findById", reqs: [7], execute: { rowsFrom: "users" } })
+      await R("w26-findById-extra-rows", { fn: "findById", reqs: [1], execute: { rows: [ann, bob, { id: 9, name: "z" }] } })
+      await R("w26-void-single", { fn: "void", reqs: [1], execute: { rows: [ann] } })
+      await R("w26-void-no-reqs", { fn: "void", reqs: [], execute: { rows: [] } })
+      await R("w26-findById-decode-error-partial", { fn: "findById", reqs: [1, 2], execute: { rows: [ann, { id: 2, name: null }] } })
+    }
+
 
     return out
   },

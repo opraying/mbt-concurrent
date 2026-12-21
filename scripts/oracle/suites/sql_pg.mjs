@@ -730,6 +730,96 @@ export const suite = {
       add("compiler." + name, "compile", { name, mode, withoutTransform }, normCompiled(compiled))
     }
 
+    // === Wave 26: more decode_binary / decode_binary_array / sqlstate / array oid cases ===
+    {
+      const w26Binary = []
+      const ints2 = [-32767, -12345, -129, -128, -127, 127, 128, 255, 256, 12345, 32766]
+      ints2.forEach((v, i) => w26Binary.push(["w26.int2." + i, OID.int2, v]))
+      const ints4 = [-2147483647, -16777216, -65537, -32769, -256, 255, 32768, 65535, 16777215, 2147483646, 1000000007]
+      ints4.forEach((v, i) => w26Binary.push(["w26.int4." + i, OID.int4, v]))
+      const ints8 = [-9223372036854775807n, -9007199254740992n, -4294967296n, -65536n, 65535n, 4294967295n, 4294967296n, 9007199254740992n, 9007199254740993n, 4611686018427387904n, 9223372036854775806n]
+      ints8.forEach((v, i) => w26Binary.push(["w26.int8." + i, OID.int8, v]))
+      ;[1, 2, 26, 2200, 4294967295, 2147483647, 3735928559].forEach((v, i) => w26Binary.push(["w26.oid." + i, OID.oid, v]))
+      ;[1, -1, 0.5, -0, 3.4028235e38, 1.1754944e-38, 1e-45, 123456.789, -98765.4321].forEach((v, i) => w26Binary.push(["w26.float4." + i, OID.float4, v]))
+      ;[1, -1, -0, 2.2250738585072014e-308, 1.7976931348623157e308, 5e-324, 0.1 + 0.2, 123456789.123456789, -42.000001].forEach((v, i) => w26Binary.push(["w26.float8." + i, OID.float8, v]))
+      const nums = ["1", "-1", "100", "0.0001", "0.000000000001", "123456789012345678901234567890", "-0.5", "10.00", "0.123456789012345678901234567890", "99999999999999999999.9999999999", "-0", "10000000000000000", "0.00000000", "1234.5678", "-99999999.0001", "42.4200"]
+      nums.forEach((v, i) => w26Binary.push(["w26.numeric." + i, OID.numeric, v]))
+      const texts = ["a", " ", "  padded  ", "'quote'", "line\nbreak\ttab", "emoji 😀🎉", "Ω≈ç√∫", "\u0001ctrl", "x".repeat(300), "日本語テキスト", "mixed 123 !@#$%^&*()"]
+      texts.forEach((v, i) => {
+        w26Binary.push(["w26.text." + i, OID.text, v])
+        if (i % 3 === 0) w26Binary.push(["w26.varchar." + i, OID.varchar, v])
+        if (i % 4 === 0) w26Binary.push(["w26.bpchar." + i, OID.bpchar, v])
+        if (i % 5 === 0) w26Binary.push(["w26.name." + i, OID.name, v])
+      })
+      ;[[1], [1, 2, 3], Array.from({ length: 64 }, (_, i) => i * 4 % 256), [255, 255], [128, 0, 128], [10, 13, 0, 92]].forEach((v, i) => w26Binary.push(["w26.bytea." + i, OID.bytea, new Uint8Array(v)]))
+      ;["123e4567-e89b-12d3-a456-426614174000", "ABCDEF01-2345-6789-ABCD-EF0123456789", "00000000-0000-0000-0000-000000000001"].forEach((v, i) => w26Binary.push(["w26.uuid." + i, OID.uuid, v]))
+      ;[{ deep: { a: { b: { c: [1, 2, { d: null }] } } } }, "string", 3.25, [true, false], { "key with space": "v", "": 0 }, { u: "é🚀" }, -1].forEach((v, i) => {
+        w26Binary.push(["w26.json." + i, OID.json, v])
+        w26Binary.push(["w26.jsonb." + i, OID.jsonb, v])
+      })
+      ;["0001-01-01", "0100-03-01", "1800-06-15", "2026-02-28", "2026-03-01", "9999-12-31", "2000-12-31", "1970-01-02"].forEach((v, i) => w26Binary.push(["w26.date." + i, OID.date, v]))
+      ;[1n, 999999n, 1000000n, 43200000000n, 86399999998n, 12345678n].forEach((v, i) => w26Binary.push(["w26.time." + i, OID.time, v]))
+      ;["0001-01-01T00:00:00.000Z", "1900-01-01T00:00:00.000Z", "1969-12-31T23:59:59.999Z", "2000-01-01T00:00:00.001Z", "2026-12-31T23:59:59.999Z", "2100-03-01T06:07:08.009Z", "9999-12-31T00:00:00.000Z"].forEach((v, i) => {
+        w26Binary.push(["w26.timestamp." + i, OID.timestamp, new Date(v)])
+        w26Binary.push(["w26.timestamptz." + i, OID.timestamptz, new Date(v)])
+      })
+      for (const [name, oid, val] of w26Binary) {
+        const encoded = PgTypes.encode(val, oid)
+        if (!Result.isSuccess(encoded)) throw new Error("encode failed for " + name + ": " + encoded.failure.message)
+        const decoded = PgTypes.decode(encoded.success, oid, 1)
+        if (!Result.isSuccess(decoded)) throw new Error("decode failed for " + name + ": " + decoded.failure.message)
+        add("types.binary." + name, "decode_binary", { oid, hex: toHex(encoded.success) }, normDecodedValue(oid, decoded.success, OID))
+      }
+
+      const w26Arrays = [
+        ["w26.int4.all_null", OID.int4, [null, null]],
+        ["w26.int4.many", OID.int4, Array.from({ length: 20 }, (_, i) => i * 1000 - 9000)],
+        ["w26.int2.all_null", OID.int2, [null]],
+        ["w26.int8.all_null", OID.int8, [null, null, null]],
+        ["w26.int8.extremes", OID.int8, [-9223372036854775808n, 9223372036854775807n, null]],
+        ["w26.bool.all_null", OID.bool, [null, null]],
+        ["w26.text.unicode", OID.text, ["é", "🚀", null, "", "a,b", "{c}"]],
+        ["w26.text.all_null", OID.text, [null]],
+        ["w26.float8.special", OID.float8, [Infinity, -Infinity, NaN, null, -0]],
+        ["w26.float4.special", OID.float4, [Infinity, null, 0.5]],
+        ["w26.numeric.special", OID.numeric, ["NaN", null, "0.000", "-12.34"]],
+        ["w26.bytea.empty_elems", OID.bytea, [new Uint8Array(0), null]],
+        ["w26.jsonb.nested", OID.jsonb, [{ a: [1, { b: null }] }, null, "s"]],
+        ["w26.date.pre", OID.date, ["1900-01-01", null, "2000-02-29"]],
+        ["w26.timestamp.pre", OID.timestamp, [new Date("1950-05-05T05:05:05.005Z"), null]],
+        ["w26.timestamptz.many", OID.timestamptz, [new Date("1970-01-01T00:00:00.000Z"), new Date("2026-12-21T00:00:00.000Z"), null]],
+        ["w26.uuid.all_null", OID.uuid, [null]],
+        ["w26.varchar.empty", OID.varchar, []],
+        ["w26.oid.all_null", OID.oid, [null, 42]],
+        ["w26.bpchar.mixed", OID.bpchar, ["ab  ", null, ""]],
+      ]
+      for (const [name, elemOid, vals] of w26Arrays) {
+        const paramRes = PgTypes.array(vals, elemOid)
+        if (!Result.isSuccess(paramRes)) throw new Error("PgTypes.array failed for " + name)
+        const encRes = PgTypes.encodeParameter(paramRes.success)
+        if (!Result.isSuccess(encRes) || encRes.success === null) throw new Error("encodeParameter failed for " + name)
+        const arrOid = PgTypes.arrayOidFor(elemOid)
+        const decRes = PgTypes.decode(encRes.success, arrOid, 1)
+        if (!Result.isSuccess(decRes)) throw new Error("decode array failed for " + name)
+        add("types.binary_array." + name, "decode_binary_array", { arrayOid: arrOid, hex: toHex(encRes.success) }, normDecodedValue(arrOid, decRes.success, OID))
+      }
+
+      const w26States = ["40003", "42P02", "42804", "55006", "22001", "22003", "22012", "25006", "XX001", "XX002", "01000", "3D000", "3F000", "54000", "P0001", "", "99999", "08006", "23505", "23505"]
+      w26States.forEach((code, i) => {
+        const constraint = code === "23505" ? (i % 2 === 0 ? " w26_key " : "w26_other") : undefined
+        const reason = SqlErrorInternal.classifySqlState(code, constraint, { cause: null, message: "err", operation: "execute" })
+        const out = { tag: reason._tag }
+        if (reason._tag === "UniqueViolation") out.constraint = reason.constraint
+        add("sqlstate.w26." + i + "." + (code === "" ? "empty" : code), "classify_sqlstate", { code, constraint: constraint ?? null }, out)
+      })
+
+      for (const a of [0, 1, 23, 1000, 1007, 3807, 99999]) {
+        let elem = null
+        for (const [, e] of arrayElemOids) if (PgTypes.arrayOidFor(e) === a) elem = e
+        add("types.array_oid.w26." + a, "array_element_oid", { arrayOid: a }, { elementOid: elem })
+      }
+    }
+
     return cases
   },
 }

@@ -1281,6 +1281,128 @@ export const suite = {
       )
     }
 
+
+    // === Wave 26: more live SQLite query/params and error-classification cases ===
+    const w26Queries = [
+      { id: "w26_insert_returning_multi", setup: ["CREATE TABLE ir (id INTEGER PRIMARY KEY, v TEXT)"], query: "INSERT INTO ir (v) VALUES (?), (?), (?) RETURNING id, v", params: ["a", "b", "c"], mode: "rows" },
+      { id: "w26_update_returning_param", setup: ["CREATE TABLE ur (id INTEGER PRIMARY KEY, n INTEGER)", "INSERT INTO ur VALUES (1, 1),(2, 2),(3, 3)"], query: "UPDATE ur SET n = n * ? WHERE id <> ? RETURNING id, n", params: [10, 2], mode: "rows" },
+      { id: "w26_returning_no_match", setup: ["CREATE TABLE rn (id INTEGER PRIMARY KEY)"], query: "DELETE FROM rn WHERE id = ? RETURNING id", params: [5], mode: "rows" },
+      { id: "w26_raw_insert_changes", setup: ["CREATE TABLE rc (id INTEGER PRIMARY KEY, v TEXT)"], query: "INSERT INTO rc (v) VALUES (?), (?)", params: ["x", "y"], mode: "raw" },
+      { id: "w26_raw_delete_none", setup: ["CREATE TABLE rdn (id INTEGER PRIMARY KEY)"], query: "DELETE FROM rdn WHERE id = ?", params: [1], mode: "raw" },
+      { id: "w26_raw_update_all", setup: ["CREATE TABLE rua (v INTEGER)", "INSERT INTO rua VALUES (1),(2),(3),(4)"], query: "UPDATE rua SET v = v + ?", params: [1], mode: "raw" },
+      { id: "w26_values_empty", setup: ["CREATE TABLE ve (a INTEGER)"], query: "SELECT a FROM ve", params: [], mode: "values" },
+      { id: "w26_values_mixed_types", setup: [], query: "SELECT NULL, 1, 2.5, 'txt', x'00ff', ?", params: [{ bytes: [1, 2] }], mode: "values" },
+      { id: "w26_values_duplicate_columns", setup: [], query: "SELECT 1 AS a, 2 AS a, 3 AS b", params: [], mode: "values" },
+      { id: "w26_rows_duplicate_columns", setup: [], query: "SELECT 1 AS a, 2 AS a, 3 AS b", params: [], mode: "rows" },
+      { id: "w26_left_join_nulls", setup: ["CREATE TABLE lj (id INTEGER)", "CREATE TABLE ljc (lid INTEGER, v TEXT)", "INSERT INTO lj VALUES (1),(2)", "INSERT INTO ljc VALUES (1, 'c')"], query: "SELECT lj.id, ljc.v FROM lj LEFT JOIN ljc ON ljc.lid = lj.id ORDER BY lj.id", params: [], mode: "rows" },
+      { id: "w26_full_outer_join", setup: ["CREATE TABLE fa (id INTEGER)", "CREATE TABLE fb (id INTEGER)", "INSERT INTO fa VALUES (1),(2)", "INSERT INTO fb VALUES (2),(3)"], query: "SELECT fa.id AS a, fb.id AS b FROM fa FULL OUTER JOIN fb ON fa.id = fb.id ORDER BY COALESCE(fa.id, fb.id)", params: [], mode: "rows" },
+      { id: "w26_aggregates_null", setup: ["CREATE TABLE ag (v INTEGER)", "INSERT INTO ag VALUES (NULL),(NULL)"], query: "SELECT COUNT(*) AS c, COUNT(v) AS cv, SUM(v) AS s, AVG(v) AS a, MIN(v) AS mn, MAX(v) AS mx, TOTAL(v) AS t FROM ag", params: [], mode: "rows" },
+      { id: "w26_aggregates_empty_table", setup: ["CREATE TABLE ae (v INTEGER)"], query: "SELECT COUNT(*) AS c, SUM(v) AS s, GROUP_CONCAT(v) AS g FROM ae", params: [], mode: "rows" },
+      { id: "w26_window_rank_lag_lead", setup: ["CREATE TABLE wr (v INTEGER)", "INSERT INTO wr VALUES (3),(1),(3),(2)"], query: "SELECT v, RANK() OVER o AS r, DENSE_RANK() OVER o AS d, LAG(v) OVER o AS lg, LEAD(v) OVER o AS ld FROM wr WINDOW o AS (ORDER BY v) ORDER BY v", params: [], mode: "rows" },
+      { id: "w26_window_frame_rows", setup: ["CREATE TABLE wf (v INTEGER)", "INSERT INTO wf VALUES (1),(2),(3),(4)"], query: "SELECT v, SUM(v) OVER (ORDER BY v ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS s FROM wf ORDER BY v", params: [], mode: "rows" },
+      { id: "w26_cte_multi", setup: [], query: "WITH a(x) AS (SELECT 1), b(y) AS (SELECT x + 1 FROM a) SELECT a.x, b.y FROM a, b", params: [], mode: "rows" },
+      { id: "w26_recursive_fib", setup: [], query: "WITH RECURSIVE fib(n, a, b) AS (SELECT 0, 0, 1 UNION ALL SELECT n + 1, b, a + b FROM fib WHERE n < 10) SELECT n, a FROM fib ORDER BY n", params: [], mode: "rows" },
+      { id: "w26_json_each", setup: [], query: "SELECT key, value, type FROM json_each('[10, ' || char(34) || 'x' || char(34) || ', null, true]') ORDER BY key", params: [], mode: "rows" },
+      { id: "w26_json_agg", setup: ["CREATE TABLE ja (g TEXT, v INTEGER)", "INSERT INTO ja VALUES ('a', 1),('a', 2),('b', 3)"], query: "SELECT g, json_group_array(v) AS arr, json_group_object(v, g) AS obj FROM (SELECT g, v FROM ja ORDER BY g, v) GROUP BY g ORDER BY g", params: [], mode: "rows" },
+      { id: "w26_json_set_patch", setup: [], query: "SELECT json_set(json_object('a', 1), '$.b', 2) AS s, json_patch(json_object('a', 1, 'b', 2), json_object('b', null, 'c', 3)) AS p, json_remove('[1,2,3]', '$[1]') AS r, json_array_length('[1,2,3]') AS l", params: [], mode: "rows" },
+      { id: "w26_date_functions", setup: [], query: "SELECT date('2024-02-29') AS d, date('2024-02-29', '+1 day') AS d2, strftime('%Y-%m', '2023-07-15 12:00:00') AS ym, julianday('2000-01-01') AS j, unixepoch('1970-01-02') AS u, time('12:34:56.789') AS t", params: [], mode: "rows" },
+      { id: "w26_printf_format", setup: [], query: "SELECT printf('%05d|%s|%.2f|%x', 42, 'ab', 3.14159, 255) AS p, format('%.*f', 3, 2.5) AS f, quote('it''s') AS q, quote(x'01') AS qb, quote(NULL) AS qn", params: [], mode: "rows" },
+      { id: "w26_unicode_text", setup: ["CREATE TABLE ut (s TEXT)", "INSERT INTO ut VALUES ('你好'),('🚀'),('é'),('')"], query: "SELECT s, length(s) AS l, octet_length(?) AS o FROM ut ORDER BY rowid", params: ["é🚀"], mode: "rows" },
+      { id: "w26_blob_compare", setup: [], query: "SELECT x'00' < x'01' AS lt, length(zeroblob(5)) AS z, typeof(zeroblob(0)) AS tz, hex(zeroblob(2)) AS rb, length(randomblob(3)) AS rl", params: [], mode: "rows" },
+      { id: "w26_cast", setup: [], query: "SELECT CAST('123abc' AS INTEGER) AS i, CAST('1.5e2' AS REAL) AS r, CAST(1.9 AS INTEGER) AS t, CAST(255 AS TEXT) AS s, CAST('abc' AS BLOB) AS b, CAST(NULL AS INTEGER) AS n", params: [], mode: "rows" },
+      { id: "w26_division_modulo", setup: [], query: "SELECT 7 / 2 AS idiv, 7 / 2.0 AS fdiv, 7 % 3 AS m, -7 % 3 AS nm, 1 / 0 AS dz, 1.0 / 0 AS fdz", params: [], mode: "rows" },
+      { id: "w26_bitwise", setup: [], query: "SELECT 12 & 10 AS a, 12 | 10 AS o, (12 & ~10) | (~12 & 10) AS x, ~0 AS n, 1 << 40 AS l, -16 >> 2 AS r", params: [], mode: "rows" },
+      { id: "w26_null_comparisons", setup: [], query: "SELECT NULL = NULL AS eq, NULL IS NULL AS isn, NULL IS NOT NULL AS inn, NULL OR 1 AS o, NULL AND 0 AS a, 1 IN (NULL) AS i, 2 NOT IN (1, NULL) AS ni", params: [], mode: "rows" },
+      { id: "w26_between_in_params", setup: ["CREATE TABLE bp (v INTEGER)", "INSERT INTO bp VALUES (1),(2),(3),(4),(5)"], query: "SELECT v FROM bp WHERE v BETWEEN ? AND ? AND v NOT IN (?, ?) ORDER BY v", params: [2, 5, 3, 9], mode: "rows" },
+      { id: "w26_limit_param", setup: ["CREATE TABLE lp (v INTEGER)", "INSERT INTO lp VALUES (1),(2),(3),(4)"], query: "SELECT v FROM lp ORDER BY v DESC LIMIT ? OFFSET ?", params: [2, 1], mode: "rows" },
+      { id: "w26_numbered_params", setup: [], query: "SELECT ?1 AS a, ?2 AS b, ?1 AS c", params: ["x", "y"], mode: "rows" },
+      { id: "w26_named_params", setup: [], query: "SELECT :a AS a, :b AS b", params: [], mode: "rows" },
+      { id: "w26_upsert_do_nothing", setup: ["CREATE TABLE un (k TEXT PRIMARY KEY, v INTEGER)", "INSERT INTO un VALUES ('a', 1)"], query: "INSERT INTO un VALUES ('a', 2),('b', 3) ON CONFLICT DO NOTHING RETURNING k, v", params: [], mode: "rows" },
+      { id: "w26_insert_or_replace", setup: ["CREATE TABLE orr (k TEXT PRIMARY KEY, v INTEGER)", "INSERT INTO orr VALUES ('a', 1)"], query: "INSERT OR REPLACE INTO orr VALUES ('a', 2)", params: [], mode: "raw" },
+      { id: "w26_update_from", setup: ["CREATE TABLE uf (id INTEGER PRIMARY KEY, v INTEGER)", "CREATE TABLE ufs (id INTEGER, v INTEGER)", "INSERT INTO uf VALUES (1, 0),(2, 0)", "INSERT INTO ufs VALUES (2, 20),(3, 30)"], query: "UPDATE uf SET v = ufs.v FROM ufs WHERE ufs.id = uf.id RETURNING uf.id, uf.v", params: [], mode: "rows" },
+      { id: "w26_delete_limit_order", setup: ["CREATE TABLE dl (id INTEGER PRIMARY KEY, v INTEGER)", "INSERT INTO dl VALUES (1, 3),(2, 1),(3, 2)"], query: "DELETE FROM dl WHERE id IN (SELECT id FROM dl ORDER BY v LIMIT 2) RETURNING id", params: [], mode: "values" },
+      { id: "w26_autoincrement_rowid", setup: ["CREATE TABLE ai (id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)", "INSERT INTO ai (v) VALUES ('a')", "DELETE FROM ai", "INSERT INTO ai (v) VALUES ('b')"], query: "SELECT id, v, rowid FROM ai", params: [], mode: "rows" },
+      { id: "w26_without_rowid", setup: ["CREATE TABLE wr2 (k TEXT PRIMARY KEY, v INTEGER) WITHOUT ROWID", "INSERT INTO wr2 VALUES ('b', 2),('a', 1)"], query: "SELECT k, v FROM wr2 ORDER BY k", params: [], mode: "rows" },
+      { id: "w26_strict_types", setup: ["CREATE TABLE st2 (i INTEGER, r REAL, t TEXT, b BLOB, a ANY) STRICT", "INSERT INTO st2 VALUES (1, 2, '3', x'04', NULL)"], query: "SELECT i, r, t, b, a, typeof(r) AS tr FROM st2", params: [], mode: "rows" },
+      { id: "w26_view_query", setup: ["CREATE TABLE vt (a INTEGER, b INTEGER)", "INSERT INTO vt VALUES (1, 2),(3, 4)", "CREATE VIEW vv AS SELECT a + b AS s FROM vt"], query: "SELECT s FROM vv ORDER BY s", params: [], mode: "rows" },
+      { id: "w26_temp_table", setup: ["CREATE TEMP TABLE tt (v INTEGER)", "INSERT INTO tt VALUES (9)"], query: "SELECT v FROM tt", params: [], mode: "rows" },
+      // moonrun's wasm SQLite host denies PRAGMA / pragma_* table-valued functions (SQLITE_AUTH), so inspect the schema catalog instead.
+      { id: "w26_schema_catalog", setup: ["CREATE TABLE pi (id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT 'x')", "CREATE INDEX pi_name ON pi(name)", "CREATE VIEW pi_v AS SELECT name FROM pi"], query: "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE tbl_name = 'pi' ORDER BY type, name", params: [], mode: "rows" },
+      { id: 'w26_quoted_identifiers', setup: ['CREATE TABLE ' + String.fromCharCode(34) + 'we ird' + String.fromCharCode(34) + ' (c INTEGER, [br] TEXT)', 'INSERT INTO ' + String.fromCharCode(34) + 'we ird' + String.fromCharCode(34) + " VALUES (1, 'b')"], query: 'SELECT c, br FROM ' + String.fromCharCode(34) + 'we ird' + String.fromCharCode(34), params: [], mode: 'rows' },
+      { id: "w26_collation", setup: ["CREATE TABLE co (s TEXT)", "INSERT INTO co VALUES ('B'),('a'),('C'),('b')"], query: "SELECT s FROM co ORDER BY s COLLATE NOCASE, s", params: [], mode: "rows" },
+      { id: "w26_nulls_order_desc", setup: ["CREATE TABLE no2 (v INTEGER)", "INSERT INTO no2 VALUES (1),(NULL),(2)"], query: "SELECT v FROM no2 ORDER BY v DESC", params: [], mode: "rows" },
+      { id: "w26_distinct_order", setup: ["CREATE TABLE di (v TEXT)", "INSERT INTO di VALUES ('b'),('a'),('b'),(NULL)"], query: "SELECT DISTINCT v FROM di ORDER BY v", params: [], mode: "rows" },
+      { id: "w26_group_by_expr", setup: ["CREATE TABLE ge (v INTEGER)", "INSERT INTO ge VALUES (1),(2),(3),(4),(5)"], query: "SELECT v % 2 AS odd, COUNT(*) AS c, SUM(v) AS s FROM ge GROUP BY v % 2 ORDER BY odd", params: [], mode: "rows" },
+      { id: "w26_scalar_subquery_none", setup: [], query: "SELECT (SELECT 1 WHERE 0) AS s, EXISTS(SELECT 1 WHERE 0) AS e", params: [], mode: "rows" },
+      { id: "w26_correlated_update", setup: ["CREATE TABLE cu (id INTEGER, n INTEGER)", "INSERT INTO cu VALUES (1, 0),(2, 0)"], query: "UPDATE cu SET n = (SELECT id * 10 FROM (SELECT 1) WHERE 1) RETURNING id, n", params: [], mode: "rows" },
+      { id: "w26_int64_boundary", setup: [], query: "SELECT CAST(9223372036854775807 AS TEXT) AS mx, CAST(-9223372036854775808 AS TEXT) AS mn, CAST(9223372036854775807 - 1 AS TEXT) AS m1, typeof(9223372036854775807) AS t", params: [], mode: "rows" },
+      { id: "w26_real_precision", setup: [], query: "SELECT 0.1 + 0.2 AS s, 1.0 / 3 AS t, 1e308 AS big, -0.0 AS nz", params: [], mode: "rows" },
+      { id: "w26_bool_storage", setup: ["CREATE TABLE bs (v)", "INSERT INTO bs VALUES (TRUE),(FALSE)"], query: "SELECT v, typeof(v) AS t FROM bs ORDER BY v", params: [], mode: "rows" },
+      { id: "w26_param_null", setup: [], query: "SELECT ? AS a, ? IS NULL AS b, COALESCE(?, 'd') AS c", params: [null, null, null], mode: "rows" },
+      { id: "w26_param_blob_in_where", setup: ["CREATE TABLE pb (b BLOB)", "INSERT INTO pb VALUES (x'0102'),(x'03')"], query: "SELECT hex(b) AS h FROM pb WHERE b = ?", params: [{ bytes: [1, 2] }], mode: "rows" },
+      { id: "w26_like_escape_unicode", setup: ["CREATE TABLE lu (s TEXT)", "INSERT INTO lu VALUES ('你好a'),('你x好'),('abc')"], query: "SELECT s FROM lu WHERE s LIKE '你%' ORDER BY s", params: [], mode: "rows" },
+      { id: "w26_changes_total", setup: ["CREATE TABLE ct (v INTEGER)", "INSERT INTO ct VALUES (1),(2)"], query: "SELECT changes() AS c, total_changes() AS t", params: [], mode: "rows" },
+      { id: "w26_multi_statement_error_free", setup: [], query: "SELECT 'a;b' AS s, ';' AS semi", params: [], mode: "rows" },
+      { id: "w26_empty_result_values", setup: [], query: "SELECT 1 WHERE 0", params: [], mode: "rows" },
+      { id: "w26_select_star_join_dup", setup: ["CREATE TABLE sa (id INTEGER, x TEXT)", "CREATE TABLE sb (id INTEGER, y TEXT)", "INSERT INTO sa VALUES (1, 'a')", "INSERT INTO sb VALUES (1, 'b')"], query: "SELECT * FROM sa JOIN sb ON sa.id = sb.id", params: [], mode: "rows" },
+    ]
+    for (const q of w26Queries) {
+      add(
+        "query/" + q.id,
+        "w22_query",
+        q,
+        await run(Effect.gen(function*() {
+          const sql = yield* SqliteClient.make({ filename: ":memory:" })
+          for (const st of q.setup) yield* sql.unsafe(st)
+          const stmt = sql.unsafe(q.query, q.params.map(decodeParam))
+          if (q.mode === "values") return normVal(yield* stmt.values)
+          if (q.mode === "raw") {
+            const r = yield* stmt.raw
+            return { changes: Number(r.changes ?? 0) }
+          }
+          return normVal(yield* stmt)
+        })),
+      )
+    }
+
+    const w26Errors = [
+      { id: "w26_pk_duplicate", setup: ["CREATE TABLE pk2 (id INTEGER PRIMARY KEY)", "INSERT INTO pk2 VALUES (1)"], query: "INSERT INTO pk2 VALUES (1)" },
+      { id: "w26_not_null_insert", setup: ["CREATE TABLE nn2 (v TEXT NOT NULL)"], query: "INSERT INTO nn2 VALUES (NULL)" },
+      { id: "w26_check_insert", setup: ["CREATE TABLE ck2 (n INT CHECK(n < 10))"], query: "INSERT INTO ck2 VALUES (11)" },
+      { id: "w26_fk_insert", setup: ["PRAGMA foreign_keys = ON", "CREATE TABLE fp (id INT PRIMARY KEY)", "CREATE TABLE fc (pid INT REFERENCES fp(id))"], query: "INSERT INTO fc VALUES (42)" },
+      { id: "w26_fk_off_insert_ok", setup: ["CREATE TABLE fp2 (id INT PRIMARY KEY)", "CREATE TABLE fc2 (pid INT REFERENCES fp2(id))"], query: "SELECT 1" },
+      { id: "w26_syntax_error", setup: [], query: "SELEC 1" },
+      { id: "w26_missing_table", setup: [], query: "SELECT * FROM does_not_exist" },
+      { id: "w26_duplicate_column_create", setup: [], query: "CREATE TABLE dc (a INT, a INT)" },
+      { id: "w26_table_exists", setup: ["CREATE TABLE te (a INT)"], query: "CREATE TABLE te (a INT)" },
+      { id: "w26_drop_missing_table", setup: [], query: "DROP TABLE nope" },
+      { id: "w26_too_many_values", setup: ["CREATE TABLE tm (a INT)"], query: "INSERT INTO tm VALUES (1, 2)" },
+      { id: "w26_readonly_view_insert", setup: ["CREATE TABLE rv (a INT)", "CREATE VIEW rvv AS SELECT a FROM rv"], query: "INSERT INTO rvv VALUES (1)" },
+      { id: "w26_raise_fail_trigger", setup: ["CREATE TABLE rf (v INT)", "CREATE TRIGGER rf_t BEFORE INSERT ON rf BEGIN SELECT RAISE(FAIL, 'fail msg'); END"], query: "INSERT INTO rf VALUES (1)" },
+      { id: "w26_raise_rollback_trigger", setup: ["CREATE TABLE rr (v INT)", "CREATE TRIGGER rr_t BEFORE INSERT ON rr BEGIN SELECT RAISE(ROLLBACK, 'rb'); END"], query: "INSERT INTO rr VALUES (1)" },
+      { id: "w26_unique_expression_index", setup: ["CREATE TABLE ue (a INT, b INT)", "CREATE UNIQUE INDEX ue_i ON ue(a + b)", "INSERT INTO ue VALUES (1, 2)"], query: "INSERT INTO ue VALUES (2, 1)" },
+      { id: "w26_unique_partial_index", setup: ["CREATE TABLE up2 (a INT, active INT)", "CREATE UNIQUE INDEX up2_i ON up2(a) WHERE active = 1", "INSERT INTO up2 VALUES (1, 1)"], query: "INSERT INTO up2 VALUES (1, 1)" },
+      { id: "w26_datatype_mismatch_rowid", setup: ["CREATE TABLE dm (id INTEGER PRIMARY KEY)"], query: "INSERT INTO dm VALUES ('abc')" },
+      { id: "w26_generated_insert", setup: ["CREATE TABLE gi (a INT, b INT GENERATED ALWAYS AS (a + 1))"], query: "INSERT INTO gi VALUES (1, 2)" },
+      { id: "w26_division_by_zero_strict", setup: [], query: "SELECT json_extract('bad', '$')" },
+      { id: "w26_no_such_function", setup: [], query: "SELECT definitely_missing_fn()" },
+      { id: "w26_misuse_aggregate", setup: [], query: "SELECT * FROM (SELECT 1) WHERE COUNT(*) > 0" },
+      { id: "w26_conflict_abort", setup: ["CREATE TABLE ca (a INT UNIQUE ON CONFLICT ABORT)", "INSERT INTO ca VALUES (1)"], query: "INSERT OR ABORT INTO ca VALUES (1)" },
+    ]
+    for (const e of w26Errors) {
+      add(
+        "errors/" + e.id,
+        "w22_error",
+        e,
+        await run(Effect.gen(function*() {
+          const sql = yield* SqliteClient.make({ filename: ":memory:" })
+          for (const st of e.setup) yield* sql.unsafe(st)
+          const ex = yield* Effect.exit(sql.unsafe(e.query))
+          return normErr(Exit, Cause, ex)
+        })),
+      )
+    }
+
     return cases
   },
 }

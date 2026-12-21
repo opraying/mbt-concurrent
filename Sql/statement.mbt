@@ -942,12 +942,41 @@ pub fn DefaultTransforms::value(self : DefaultTransforms, json : Json) -> Json {
     Object(obj) => self.object(obj)
     Array(xs) =>
       if xs.length() > 0 && xs[0] is Object(_) {
-        Json::array(xs.map(x => self.value(x)))
+        self.transform_row_array(xs)
       } else {
         json
       }
     _ => json
   }
+}
+
+///|
+/// Effect `array` over JSON rows: nested arrays recurse, objects have their own
+/// keys renamed, and values inside those objects are renamed only when
+/// `nested` is set. Other elements are left as they are.
+fn DefaultTransforms::transform_row_array(
+  self : DefaultTransforms,
+  xs : Array[Json],
+) -> Json {
+  Json::array(
+    xs.map(x => {
+      match x {
+        Array(ys) => self.transform_row_array(ys)
+        Object(obj) => {
+          let out : Map[String, Json] = Map([])
+          for k, v in obj {
+            out[(self.transformer)(k)] = if self.nested {
+              self.value(v)
+            } else {
+              v
+            }
+          }
+          Json::object(out)
+        }
+        other => other
+      }
+    }),
+  )
 }
 
 ///|
