@@ -499,6 +499,10 @@ fn McpServer::http_router_checked(
           json_rpc_error_response(400, McpError::parse_error(), None),
         )
     }
+    let text = match text {
+      ['\u{FEFF}', .. rest] => rest.to_owned()
+      _ => text
+    }
     Success(
       self.http_post(
         tg,

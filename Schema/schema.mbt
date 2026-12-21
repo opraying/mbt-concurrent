@@ -825,7 +825,9 @@ pub fn Schema::json() -> Schema[Json] {
 pub fn[A] Schema::never() -> Schema[A] {
   {
     node: { ..Node::make(ALiteral([])), expected: Some("never"), },
-    dec0: (j, _) => type_error("never", j),
+    dec0: (_, _) => {
+      raise SchemaError(InvalidType(expected="never", actual=None))
+    },
     enc0: (_, _) => {
       raise SchemaError(InvalidType(expected="never", actual=None))
     },

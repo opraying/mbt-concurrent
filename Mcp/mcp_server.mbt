@@ -1093,7 +1093,7 @@ fn decode_params(params : Json?) -> Map[String, Json] raise McpError {
 ///|
 fn reject_cursor(p : Map[String, Json]) -> Unit raise McpError {
   match p.get("cursor") {
-    None | Some(Null) => ()
+    None => ()
     Some(String(_)) => raise McpError::invalid_params("Unknown cursor")
     Some(_) => raise invalid_method_params()
   }
@@ -1599,6 +1599,50 @@ fn Session::receive_text(
       })
     }
     _ => {
+      if json is Object(m) && m.get("method") is Some(method_val) {
+        match m.get("id") {
+          Some(String(_) | Number(_, ..) | Null) | None => ()
+          Some(bad_id) => {
+            write_json(
+              stdio_defect_json(
+                "Invalid request id: \{js_value_to_string(bad_id)}",
+              ),
+            )
+            return
+          }
+        }
+        if !(method_val is String(_)) {
+          match m.get("id") {
+            None => return
+            Some(Null) => {
+              out(
+                ErrorResponse(
+                  id=Some(Text("")),
+                  error=McpError::method_not_found(
+                    "Method not found: \{js_value_to_string(method_val)}",
+                  ),
+                ),
+              )
+              return
+            }
+            Some(_) => {
+              let req_id = raw_request_id(json)
+              let surrogate = fractional_surrogate_of(req_id)
+              with_fractional_response_id(surrogate, fn() {
+                out(
+                  ErrorResponse(
+                    id=req_id,
+                    error=McpError::method_not_found(
+                      "Method not found: \{js_value_to_string(method_val)}",
+                    ),
+                  ),
+                )
+              })
+              return
+            }
+          }
+        }
+      }
       let msg = JsonRpcMessage::from_json(with_fractional_id_surrogate(json)) catch {
         e => {
           // Effect's stdio transport answers undecodable messages with id null.
@@ -1612,16 +1656,52 @@ fn Session::receive_text(
 }
 
 ///|
+fn js_value_to_string(v : Json) -> String {
+  match v {
+    Null => "null"
+    True => "true"
+    False => "false"
+    String(s) => s
+    Number(n, ..) => Json::number(n).stringify()
+    Array(items) =>
+      items
+      .map(fn(item) {
+        match item {
+          Null => ""
+          _ => js_value_to_string(item)
+        }
+      })
+      .join(",")
+    Object(_) => "[object Object]"
+  }
+}
+
+///|
+fn stdio_defect_json(data : String) -> Json {
+  Json::object({
+    "jsonrpc": Json::string("2.0"),
+    "id": json_int(-32603),
+    "error": Json::object({
+      "_tag": Json::string("Defect"),
+      "code": json_int(1),
+      "message": Json::string("A defect occurred"),
+      "data": Json::string(data),
+    }),
+  })
+}
+
+///|
 fn raw_request_id(json : Json) -> @Rpc.RequestId? {
   match json {
     Object(m) =>
       match m.get("id") {
         Some(String(s)) => Some(Text(s))
-        Some(Number(n, ..)) if n == n.floor() => Some(Numeric(n.to_int64()))
-        // A non-integer numeric id is carried as a surrogate string id, which
-        // error responses encode back as the original number.
-        Some(Number(n, ..) as raw) if !(n.is_nan() || n.is_inf()) =>
-          Some(Text(fractional_id_surrogate(raw)))
+        Some(Number(n, ..)) if is_int64_request_id(n) =>
+          Some(Numeric(n.to_int64()))
+        // A non-integer or out-of-Int64 numeric id is carried as a surrogate
+        // string id, which error responses encode back as the IEEE-754 number.
+        Some(Number(n, ..)) if !(n.is_nan() || n.is_inf()) =>
+          Some(Text(fractional_id_surrogate(Json::number(n))))
         _ => None
       }
     _ => None

@@ -324,6 +324,8 @@ export const suite = {
     const HM = await load("http/HttpMiddleware")
     const HSR = await load("http/HttpServerRequest")
     const HSP = await load("http/HttpServerResponse")
+    const S = await load("Schema")
+    const Cause = await load("Cause")
     const Log = await load("Logger")
 
     const quietLayer = Log.layer([])
@@ -853,6 +855,160 @@ export const suite = {
         add("serverError", id, spec, { message: e.message })
       }
     }
-    return out
+    
+    // ---- Wave 26: Cookies.mergeIntoArray / toRequestCookieHeader (client jar, RFC 6265 scoping)
+    {
+      const NOW = 1700000000000
+      const opts = (o) => {
+        const options = { ...o }
+        if (o.maxAge !== undefined) options.maxAge = D.millis(o.maxAge)
+        if (o.expires !== undefined) options.expires = new Date(o.expires)
+        return options
+      }
+      const mk = ([name, value, o]) => C.makeCookieUnsafe(name, value, opts(o ?? {}))
+      const cookieJson = (c) => {
+        const o = c.options ?? {}
+        return {
+          name: c.name, value: c.value, encoded: c.valueEncoded,
+          domain: o.domain ?? null, path: o.path ?? null, hostOnly: o.hostOnly ?? false,
+          secure: o.secure ?? false, httpOnly: o.httpOnly ?? false,
+          expires: o.expires === undefined ? null : o.expires.getTime(),
+          maxAge: o.maxAge === undefined ? null : D.toMillis(o.maxAge),
+          sameSite: o.sameSite ?? null,
+        }
+      }
+      const jar = (defs) => defs.map(mk)
+      const mergeCases = [
+        [[], "https://example.com/", [["a", "1", {}]]],
+        [[], "https://example.com/a/b/c", [["a", "1", {}]]],
+        [[], "https://example.com/a/b/", [["a", "1", {}]]],
+        [[], "https://example.com", [["a", "1", {}]]],
+        [[], "https://example.com/a/b", [["a", "1", { path: "rel" }]]],
+        [[], "https://example.com/a/b", [["a", "1", { path: "/x" }]]],
+        [[], "https://example.com/", [["a", "1", { domain: "example.com" }]]],
+        [[], "https://www.example.com/", [["a", "1", { domain: ".example.com" }]]],
+        [[], "https://example.org/", [["a", "1", { domain: "example.com" }]]],
+        [[], "https://notexample.com/", [["a", "1", { domain: "example.com" }]]],
+        [[], "https://example.com/", [["a", "1", { domain: "com" }]]],
+        [[], "https://localhost/", [["a", "1", { domain: "localhost" }]]],
+        [[], "http://127.0.0.1/", [["a", "1", { domain: "127.0.0.1" }]]],
+        [[], "http://127.0.0.1/", [["a", "1", {}]]],
+        [[], "http://[::1]:8080/", [["a", "1", { domain: "[::1]" }]]],
+        [[], "https://EXAMPLE.com/", [["a", "1", { domain: "Example.COM" }]]],
+        [[], "https://example.com/", [["a", "1", { maxAge: 60000 }]]],
+        [[], "https://example.com/", [["a", "1", { maxAge: 0 }]]],
+        [[], "https://example.com/", [["a", "1", { maxAge: -1000 }]]],
+        [[], "https://example.com/", [["a", "1", { expires: NOW + 1000 }]]],
+        [[], "https://example.com/", [["a", "1", { expires: NOW }]]],
+        [[], "https://example.com/", [["a", "1", { expires: NOW - 1, maxAge: 5000 }]]],
+        [[["a", "1", { domain: "example.com", hostOnly: true, path: "/" }]], "https://example.com/", [["a", "1", { maxAge: -1 }]]],
+        [[["a", "1", { domain: "example.com", hostOnly: true, path: "/" }]], "https://example.com/", [["a", "2", {}]]],
+        [[["a", "1", { domain: "example.com", hostOnly: true, path: "/" }], ["b", "2", { domain: "example.com", path: "/" }]], "https://example.com/", [["b", "3", { path: "/other" }], ["c", "4", {}]]],
+        [[["a", "1", {}]], "not a url", [["b", "2", {}]]],
+        [[["a", "1", {}]], "/relative", [["b", "2", {}]]],
+        [[], "https://example.com/", [["a", "x y;z", { secure: true, httpOnly: true, sameSite: "lax" }], ["a", "second", { path: "/p" }]]],
+        [[], "https://sub.example.com/deep/path/file", [["s", "1", { domain: "example.com", path: "/deep" }]]],
+        [[], "https://example.com/dir/page", [["p", "1", {}], ["q", "2", { domain: ".Example.com", path: "/dir" }]]],
+        [[["a", "1", { domain: "example.com", path: "/x" }]], "https://example.com/y/z", [["a", "2", { expires: NOW - 5, path: "/x" }], ["b", "1", { maxAge: 0 }]]],
+        [[["k", "1", { domain: "a.example.com", hostOnly: true, path: "/" }]], "https://b.example.com/", [["k", "2", { domain: "example.com" }]]],
+      ]
+      mergeCases.forEach(([existing, url, incoming], i) => {
+        let out
+        try {
+          const ex = jar(existing)
+          const cs = C.fromIterable(incoming.map(mk))
+          out = C.mergeIntoArray(ex, url, cs, NOW).map(cookieJson)
+        } catch (e) {
+          out = { raised: true }
+        }
+        add("cookies.mergeIntoArray", String(i), [existing, url, incoming, NOW], out)
+      })
+      const stored = [
+        ["sid", "abc", { domain: "example.com", hostOnly: true, path: "/" }],
+        ["wide", "w", { domain: "example.com", path: "/" }],
+        ["deep", "d", { domain: "example.com", path: "/app/deep" }],
+        ["app", "a", { domain: "example.com", hostOnly: true, path: "/app" }],
+        ["sec", "s", { domain: "example.com", path: "/", secure: true }],
+        ["old", "o", { domain: "example.com", path: "/", expires: NOW - 1 }],
+        ["edge", "e", { domain: "example.com", path: "/", expires: NOW }],
+        ["later", "l", { domain: "example.com", path: "/", expires: NOW + 1 }],
+        ["dot", "x", { domain: ".example.com", path: "/app" }],
+        ["nod", "n", { path: "/" }],
+        ["enc", "v w;", { domain: "example.com", path: "/application" }],
+        ["rel", "r", { domain: "example.com", path: "noslash" }],
+      ]
+      const urls = [
+        "https://example.com/", "http://example.com/", "https://example.com/app", "https://example.com/app/",
+        "https://example.com/app/deep/x", "https://example.com/application", "https://www.example.com/app",
+        "https://example.org/", "https://notexample.com/", "https://EXAMPLE.com/app", "not a url", "/rel",
+        "https://example.com/app/deeper", "http://www.example.com/app/deep", "https://example.com/noslash",
+      ]
+      let k = 0
+      for (const defs of [stored, stored.slice(0, 3), []]) {
+        for (const url of urls) {
+          const arr = jar(defs)
+          const res = C.toRequestCookieHeader(arr, url, NOW)
+          add("cookies.toRequestCookieHeader", String(k++), [defs, url, NOW], res === undefined ? null : res)
+        }
+      }
+    }
+
+    // ---- Wave 26: Mime, HttpMethod, HttpStatus, ProblemDetails
+    {
+      const M = await load("http/Mime")
+      const HM = await load("http/HttpMethod")
+      const HS = await load("http/HttpStatus")
+      const PD = await load("http/ProblemDetails")
+      const HSP = await load("http/HttpServerResponse")
+      const opt = (o) => (o._tag === "Some" ? o.value : null)
+      const paths = [
+        "index.html", "a/b/style.CSS", "file.tar.gz", "archive.Gz", "noext", "dir.d/file", "dir.d/file.txt", ".htaccess",
+        "C:\\dir\\file.PNG", "image.jpeg", "image.jpg", "data.json", "feed.xml", "doc.pdf", "x.wasm", "x.mjs", "x.js",
+        "x.svg", "x.webp", "x.mp4", "x.woff2", "x.txt", "x.csv", "x.md", "x.", "x.unknownext", "", "a.b/c", "foo\\bar.HTML",
+        "x.html?query", "x.HTML#hash", "file.JpG", "html", "png", ".png", "css",
+      ]
+      for (const p of paths) add("mime.getType", JSON.stringify(p), p, opt(M.getType(p)))
+      const types = [
+        "text/html", "TEXT/HTML", "text/html; charset=utf-8", "application/json", "image/jpeg", "image/jpg", "application/octet-stream",
+        "unknown/type", "", "text/plain", "application/javascript", "text/javascript", "image/svg+xml", "font/woff2", " text/css ",
+      ]
+      for (const t of types) {
+        add("mime.getExtension", JSON.stringify(t), t, opt(M.getExtension(t)))
+        const all = M.getAllExtensions(t)
+        add("mime.getAllExtensions", JSON.stringify(t), t, all._tag === "Some" ? [...all.value] : null)
+      }
+      const methods = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "QUERY", "get", "CONNECT", "", "PROPFIND"]
+      for (const m of methods) {
+        add("method.isHttpMethod", JSON.stringify(m), m, HM.isHttpMethod(m))
+        add("method.hasBody", JSON.stringify(m), m, HM.hasBody(m))
+      }
+      add("method.all", "all", null, [...HM.all])
+      add("method.allShort", "allShort", null, HM.allShort.map(([a, b]) => [a, b]))
+      const literals = ["OK", "Ok", "Created", "NotFound", "ImATeapot", "TooManyRequests", "InternalServerError", "NetworkAuthenticationRequired",
+        "Continue", "EarlyHints", "MultiStatus", "ImUsed", "PermanentRedirect", "UnavailableForLegalReasons", "LoopDetected", "ok", "Nope", "", "AlreadyReported"]
+      for (const l of literals) add("status.fromLiteral", JSON.stringify(l), l, HS.fromLiteral(l) ?? null)
+      const problems = [
+        {}, { type: "https://example.com/probs/out-of-credit", title: "Out of credit", status: 403, detail: "balance 30", instance: "/acct/1" },
+        { type: 5 }, { type: null }, { status: "404" }, { status: 503, detail: "overloaded" }, { status: 404 }, { title: 1, detail: [], instance: {} },
+        { extra: 1, nested: { a: [1, 2] }, type: "about:blank" }, { status: null }, [], "str", null, 3,
+        { type: "t", status: 400, ext: "e" },
+      ]
+      problems.forEach((p, i) => {
+        const exit = S.decodeUnknownExit(PD.Schema)(p, { errors: "all" })
+        let decoded
+        if (exit._tag === "Success") decoded = { ok: S.encodeSync(PD.Schema)(exit.value) }
+        else decoded = { error: Cause.squash(exit.cause).message }
+        let response = null
+        if (exit._tag === "Success") {
+          const r = PD.toResponse(exit.value)
+          response = { status: r.status, headers: Object.entries(r.headers), contentType: r.body.contentType ?? null }
+        }
+        add("problemDetails", String(i), p, { decoded, response })
+      })
+      add("problemDetails.constants", "c", null, { contentType: PD.contentType, blankType: PD.blankType })
+      void HSP
+    }
+
+return out
   }
 }

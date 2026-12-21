@@ -178,7 +178,10 @@ async fn omcp_send(
   let h = @Http.Headers::from_input(headers)
   let verb : @Http.HttpMethod = match method_name {
     "GET" => Get
+    "HEAD" => Head
     "PUT" => Put
+    "PATCH" => Patch
+    "OPTIONS" => Options
     "DELETE" => Delete
     _ => Post
   }
@@ -1117,32 +1120,13 @@ async fn omcp_run_stdio(input : Json) -> Json {
 /// The `features` profile of the `http_raw` oracle: empty-parameter tools,
 /// a global visibility gate hiding `hidden`, a resource, a skill and a tool source.
 fn omcp_feature_tool(name : String, text : String) -> @Mcp.McpTool raise {
-  @Mcp.McpTool::make_raw(
-    {
-      name,
-      title: None,
-      description: None,
-      input_schema: Json::object({
-        "type": Json::string("object"),
-        "additionalProperties": Json::boolean(false),
-      }),
-      output_schema: None,
-      annotations: Some({
-        title: None,
-        read_only_hint: Some(false),
-        destructive_hint: Some(true),
-        idempotent_hint: Some(false),
-        open_world_hint: Some(true),
-      }),
-      icons: None,
-      meta: None,
-    },
-    handler=(_, _) => {
-      content: [@Mcp.ContentBlock::text(text)],
-      structured_content: None,
-      is_error: Some(false),
-      meta: None,
-    },
+  @Mcp.McpTool::make(
+    name,
+    parameters=@Schema.Schema::record(
+      (@Schema.Schema::never() : @Schema.Schema[Unit]),
+    ),
+    success=@Schema.Schema::string(),
+    handler=(_, _) => text,
   )
 }
 
@@ -1306,6 +1290,24 @@ async fn omcp_run_http_raw(input : Json) -> Json {
 }
 
 ///|
+/// JavaScript `String(id)` for a JSON-RPC id.
+fn omcp_js_string(id : Json) -> String {
+  match id {
+    String(s) => s
+    Number(n, ..) =>
+      if n == n.trunc() && n.abs() < 1000000000000000000000.0 {
+        n.to_int64().to_string()
+      } else {
+        n.to_string()
+      }
+    Null => "null"
+    True => "true"
+    False => "false"
+    other => other.stringify()
+  }
+}
+
+///|
 /// SSE body variants of the `client_sse` framing edge cases (Effect generator modes).
 fn omcp_sse_mode_body(mode : String, id : Json, result : Json) -> String raise {
   let msg : Map[String, Json] = Map([])
@@ -1392,6 +1394,94 @@ fn omcp_sse_mode_body(mode : String, id : Json, result : Json) -> String raise {
       resp
     "retry_non_numeric" => "retry: abc\n" + resp
     "event_message_explicit" => "event: message\n" + resp
+    "mixed_crlf_lf" => "event: message\r\ndata: " + r + "\n\n"
+    "tab_after_colon" => "data:\t" + r + "\n\n"
+    "uppercase_data_field" => "Data: " + r + "\n\n"
+    "empty_event_field" => "event:\ndata: " + r + "\n\n"
+    "id_field_only" => "id: abc\n" + resp
+    "retry_field_only" => "retry: 2500\n" + resp
+    "leading_space_before_field" => " data: " + r + "\n\n"
+    "trailing_spaces_after_data" => "data: " + r + "   \n\n"
+    "three_data_lines" => {
+      let a = r.length() / 3
+      let b = 2 * r.length() / 3
+      "data: " +
+      r[0:a].to_owned() +
+      "\ndata: " +
+      r[a:b].to_owned() +
+      "\ndata: " +
+      r[b:].to_owned() +
+      "\n\n"
+    }
+    "crlf_multiline_data" => {
+      let i = match r.find(",") {
+        Some(i) => i + 1
+        None => 1
+      }
+      "data: " +
+      r[0:i].to_owned() +
+      "\r\ndata: " +
+      r[i:].to_owned() +
+      "\r\n\r\n"
+    }
+    "lf_then_cr_blank" => "data: " + r + "\n\r\n"
+    "json_array_data" => "data: [1,2]\n\n"
+    "jsonrpc_1_0_response" => {
+      let jm : Map[String, Json] = Map([])
+      jm["jsonrpc"] = Json::string("1.0")
+      jm["id"] = id
+      jm["result"] = result
+      "data: " + Json::object(jm).stringify() + "\n\n"
+    }
+    "result_and_error" => {
+      let jm : Map[String, Json] = Map([])
+      jm["jsonrpc"] = Json::string("2.0")
+      jm["id"] = id
+      jm["result"] = result
+      jm["error"] = Json::object({
+        "code": Json::number(-32603.0),
+        "message": Json::string("both"),
+      })
+      "data: " + Json::object(jm).stringify() + "\n\n"
+    }
+    "comment_without_space" => ":keepalive\n" + resp
+    "whitespace_only_body" => "\n\n  \n"
+    "comment_only_body" => ": keepalive\n\n"
+    "data_null" => "data: null\n\n"
+    "data_scalar_string" => "data: \"hello\"\n\n"
+    "batch_array_response" =>
+      "data: " + Json::array([Json::object(msg)]).stringify() + "\n\n"
+    "crlf_no_trailing_blank" => "data: " + r + "\r\n"
+    "logging_notification_before" =>
+      "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":\"log\"}}\n\n" +
+      resp
+    "string_id_mismatch_before" => {
+      let om : Map[String, Json] = Map([])
+      om["jsonrpc"] = Json::string("2.0")
+      om["id"] = Json::string(omcp_js_string(id) + "-other")
+      om["result"] = Json::object({})
+      "data: " + Json::object(om).stringify() + "\n\n" + resp
+    }
+    "error_after_response" =>
+      resp +
+      "data: {\"jsonrpc\":\"2.0\",\"id\":" +
+      id.stringify() +
+      ",\"error\":{\"code\":-1,\"message\":\"late\"}}\n\n"
+    "data_with_json_whitespace" =>
+      "data:   " + r.replace_all(old=",", new=", ") + "\n\n"
+    "event_message_crlf" => "event: message\r\nid: 1\r\ndata: " + r + "\r\n\r\n"
+    "bom_then_comment" => "\u{feff}: bom comment\n\n" + resp
+    "empty_data_lines_between" => {
+      let i = match r.find(",") {
+        Some(i) => i + 1
+        None => 1
+      }
+      "data: " +
+      r[0:i].to_owned() +
+      "\ndata:\ndata: " +
+      r[i:].to_owned() +
+      "\n\n"
+    }
     _ => fail("mcp oracle: unknown client_sse mode \{mode}")
   }
 }

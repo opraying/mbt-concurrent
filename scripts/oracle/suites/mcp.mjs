@@ -1280,6 +1280,35 @@ export const suite = {
           "\n\ndata: " + R(id, result) + "\n\n",
         retry_non_numeric: (id, result) => "retry: abc\ndata: " + R(id, result) + "\n\n",
         event_message_explicit: (id, result) => "event: message\ndata: " + R(id, result) + "\n\n",
+
+      mixed_crlf_lf: (id, result) => "event: message\r\ndata: " + R(id, result) + "\n\n",
+      tab_after_colon: (id, result) => "data:\t" + R(id, result) + "\n\n",
+      uppercase_data_field: (id, result) => "Data: " + R(id, result) + "\n\n",
+      empty_event_field: (id, result) => "event:\ndata: " + R(id, result) + "\n\n",
+      id_field_only: (id, result) => "id: abc\ndata: " + R(id, result) + "\n\n",
+      retry_field_only: (id, result) => "retry: 2500\ndata: " + R(id, result) + "\n\n",
+      leading_space_before_field: (id, result) => " data: " + R(id, result) + "\n\n",
+      trailing_spaces_after_data: (id, result) => "data: " + R(id, result) + "   \n\n",
+      three_data_lines: (id, result) => { const s = R(id, result); const a = Math.floor(s.length / 3); const b = Math.floor((2 * s.length) / 3); return "data: " + s.slice(0, a) + "\ndata: " + s.slice(a, b) + "\ndata: " + s.slice(b) + "\n\n" },
+      crlf_multiline_data: (id, result) => { const s = R(id, result); const i = s.indexOf(",") + 1; return "data: " + s.slice(0, i) + "\r\ndata: " + s.slice(i) + "\r\n\r\n" },
+      lf_then_cr_blank: (id, result) => "data: " + R(id, result) + "\n\r\n",
+      json_array_data: () => "data: [1,2]\n\n",
+      jsonrpc_1_0_response: (id, result) => "data: " + JSON.stringify({ jsonrpc: "1.0", id, result }) + "\n\n",
+      result_and_error: (id, result) => "data: " + JSON.stringify({ jsonrpc: "2.0", id, result, error: { code: -32603, message: "both" } }) + "\n\n",
+      comment_without_space: (id, result) => ":keepalive\ndata: " + R(id, result) + "\n\n",
+      whitespace_only_body: () => "\n\n  \n",
+      comment_only_body: () => ": keepalive\n\n",
+      data_null: () => "data: null\n\n",
+      data_scalar_string: () => 'data: "hello"\n\n',
+      batch_array_response: (id, result) => "data: " + JSON.stringify([{ jsonrpc: "2.0", id, result }]) + "\n\n",
+      crlf_no_trailing_blank: (id, result) => "data: " + R(id, result) + "\r\n",
+      logging_notification_before: (id, result) => "data: " + JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "log" } }) + "\n\ndata: " + R(id, result) + "\n\n",
+      string_id_mismatch_before: (id, result) => "data: " + R(String(id) + "-other", {}) + "\n\ndata: " + R(id, result) + "\n\n",
+      error_after_response: (id, result) => "data: " + R(id, result) + "\n\ndata: " + JSON.stringify({ jsonrpc: "2.0", id, error: { code: -1, message: "late" } }) + "\n\n",
+      data_with_json_whitespace: (id, result) => "data:   " + JSON.stringify({ jsonrpc: "2.0", id, result }, null, 0).replace(/,/g, ", ") + "\n\n",
+      event_message_crlf: (id, result) => "event: message\r\nid: 1\r\ndata: " + R(id, result) + "\r\n\r\n",
+      bom_then_comment: (id, result) => "\ufeff: bom comment\n\ndata: " + R(id, result) + "\n\n",
+      empty_data_lines_between: (id, result) => { const s = R(id, result); const i = s.indexOf(",") + 1; return "data: " + s.slice(0, i) + "\ndata:\ndata: " + s.slice(i) + "\n\n" },
       }
       for (const [mode, make] of Object.entries(modes)) {
         const out = await Effect.runPromise(
@@ -1294,6 +1323,484 @@ export const suite = {
           )
         )
         add("client.sse." + mode, "client_sse", { mode }, out)
+      }
+    }
+
+
+    // ------------------------------------------------------------------
+    // 8. Wave 26 expansion: admission / session header edges, JSON-RPC
+    //    method edges, stdio sequences, raw HTTP bodies, SSE framing
+    // ------------------------------------------------------------------
+    {
+      const { handler, dispose } = HttpRouter.toWebHandler(buildServerLayer())
+      const send = async (method, headers, body) => {
+        const res = await handler(new Request("http://mcp.test/mcp", { method, headers, body: body ?? undefined }))
+        const text = await res.text()
+        return {
+          status: res.status,
+          contentType: res.headers.get("content-type"),
+          hasSessionId: res.headers.get("mcp-session-id") !== null,
+          sessionId: res.headers.get("mcp-session-id"),
+          allow: res.headers.get("allow"),
+          body: normalizeRpcBody(text),
+        }
+      }
+      const initBody = (version) => JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "initialize",
+        params: { protocolVersion: version, capabilities: {}, clientInfo: { name: "oracle-client", version: "1.0.0" } },
+      })
+      const ok = { "content-type": "application/json", "accept": "application/json, text/event-stream", "origin": "http://allowed.test" }
+      const ping = JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping", params: {} })
+      const steps = [
+        ["http.admission.method_patch", "PATCH", { "origin": "http://allowed.test" }, null, false],
+        ["http.admission.method_head", "HEAD", { "origin": "http://allowed.test" }, null, false],
+        ["http.admission.method_options", "OPTIONS", { "origin": "http://allowed.test" }, null, false],
+        ["http.admission.content_type_uppercase", "POST", { ...ok, "content-type": "Application/JSON" }, initBody("2025-11-25"), false],
+        ["http.admission.content_type_missing", "POST", { "accept": "application/json, text/event-stream", "origin": "http://allowed.test" }, initBody("2025-11-25"), false],
+        ["http.admission.accept_missing", "POST", { "content-type": "application/json", "origin": "http://allowed.test" }, initBody("2025-11-25"), false],
+        ["http.admission.accept_with_quality", "POST", { ...ok, "accept": "application/json;q=0.9, text/event-stream;q=0.8" }, initBody("2025-11-25"), false],
+        ["http.admission.accept_uppercase", "POST", { ...ok, "accept": "APPLICATION/JSON, TEXT/EVENT-STREAM" }, initBody("2025-11-25"), false],
+        ["http.admission.accept_json_wildcard_subtype", "POST", { ...ok, "accept": "application/*" }, initBody("2025-11-25"), false],
+        ["http.admission.origin_uppercase_host", "POST", { ...ok, "origin": "http://ALLOWED.test" }, initBody("2025-11-25"), false],
+        ["http.admission.origin_with_port", "POST", { ...ok, "origin": "http://allowed.test:80" }, initBody("2025-11-25"), false],
+        ["http.admission.origin_null", "POST", { ...ok, "origin": "null" }, initBody("2025-11-25"), false],
+        ["http.admission.origin_trailing_slash", "POST", { ...ok, "origin": "http://allowed.test/" }, initBody("2025-11-25"), false],
+        ["http.admission.empty_body", "POST", ok, "", false],
+        ["http.admission.whitespace_body", "POST", ok, "  \n ", false],
+        ["http.admission.batch_initialize", "POST", ok, JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "c", version: "1" } } }]), false],
+        ["http.admission.init_missing_params", "POST", ok, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }), false],
+        ["http.admission.initialized_notification_without_session", "POST", ok, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), false],
+        ["http.admission.get_with_session", "GET", { "accept": "text/event-stream", "origin": "http://allowed.test", "mcp-protocol-version": "2025-11-25" }, null, true],
+        ["http.admission.get_session_wrong_accept", "GET", { "accept": "application/json", "origin": "http://allowed.test" }, null, true],
+        ["http.admission.delete_with_session", "DELETE", { "origin": "http://allowed.test" }, null, true],
+        ["http.admission.post_session_evil_origin", "POST", { ...ok, "origin": "http://evil.test" }, ping, true],
+        ["http.admission.post_session_wrong_content_type", "POST", { ...ok, "content-type": "text/plain" }, ping, true],
+        ["http.admission.post_session_wrong_accept", "POST", { ...ok, "accept": "text/html" }, ping, true],
+        ["http.session.protocol_version_older_supported", "POST", { ...ok, "mcp-protocol-version": "2024-11-05" }, ping, true],
+        ["http.session.protocol_version_2025_06_18_mismatch", "POST", { ...ok, "mcp-protocol-version": "2025-06-18" }, ping, true],
+        ["http.session.protocol_version_empty", "POST", { ...ok, "mcp-protocol-version": "" }, ping, true],
+        ["http.session.empty_session_id", "POST", { ...ok, "mcp-session-id": "" }, ping, false],
+      ]
+      for (const [id, method, headers, body, useSession] of steps) {
+        const h = { ...headers }
+        if (useSession) {
+          const initRes = await send("POST", ok, initBody("2025-11-25"))
+          h["mcp-session-id"] = initRes.sessionId
+        }
+        const res = await send(method, h, body)
+        add(id, "http_step", {
+          allowSessionTermination: true,
+          method,
+          headers,
+          body,
+          useSession,
+        }, {
+          status: res.status,
+          contentType: res.contentType,
+          hasSessionId: res.hasSessionId,
+          allow: res.allow,
+          errorCode: res.body?.error?.code ?? null,
+        })
+      }
+      await dispose()
+    }
+
+    {
+      const { handler, dispose } = HttpRouter.toWebHandler(buildServerLayer())
+      const post = async (headers, payload) => {
+        const res = await handler(new Request("http://mcp.test/mcp", { method: "POST", headers, body: JSON.stringify(payload) }))
+        const text = await res.text()
+        return { status: res.status, sessionId: res.headers.get("mcp-session-id"), body: normalizeRpcBody(text) }
+      }
+      const initRes = await post({
+        "content-type": "application/json", "accept": "application/json, text/event-stream", "origin": "http://allowed.test",
+      }, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "oracle-client", version: "1.0.0" } } })
+      const sessHeaders = {
+        "content-type": "application/json", "accept": "application/json, text/event-stream", "origin": "http://allowed.test",
+        "mcp-session-id": initRes.sessionId, "mcp-protocol-version": "2025-11-25",
+      }
+      await post(sessHeaders, { jsonrpc: "2.0", method: "notifications/initialized" })
+      const notifs = [
+        ["rpc.notification.initialized_again", "notifications/initialized", {}],
+        ["rpc.notification.cancelled", "notifications/cancelled", { requestId: 1, reason: "stop" }],
+        ["rpc.notification.progress", "notifications/progress", { progressToken: "t", progress: 1 }],
+        ["rpc.notification.roots_list_changed", "notifications/roots/list_changed", {}],
+        ["rpc.notification.unknown", "notifications/oracle/unknown", {}],
+      ]
+      for (const [id, method, params] of notifs) {
+        const r = await post(sessHeaders, { jsonrpc: "2.0", method, params })
+        add(id, "http_rpc", { method, notification: true, params }, { status: r.status, body: r.body })
+      }
+      const rpcCases = [
+        { id: "rpc.logging.set_level_notice", method: "logging/setLevel", params: { level: "notice" } },
+        { id: "rpc.logging.set_level_alert", method: "logging/setLevel", params: { level: "alert" } },
+        { id: "rpc.logging.set_level_critical", method: "logging/setLevel", params: { level: "critical" } },
+        { id: "rpc.logging.set_level_info", method: "logging/setLevel", params: { level: "info" } },
+        { id: "rpc.logging.set_level_error", method: "logging/setLevel", params: { level: "error" } },
+        { id: "rpc.logging.set_level_uppercase", method: "logging/setLevel", params: { level: "DEBUG" } },
+        { id: "rpc.logging.set_level_number", method: "logging/setLevel", params: { level: 3 } },
+        { id: "rpc.logging.set_level_null", method: "logging/setLevel", params: { level: null } },
+        { id: "rpc.ping.with_meta", method: "ping", params: { _meta: { progressToken: 7 } } },
+        { id: "rpc.ping.extra_param", method: "ping", params: { extra: true } },
+        { id: "rpc.tools.list.empty_cursor", method: "tools/list", params: { cursor: "" }, summarize: "tools_list" },
+        { id: "rpc.tools.list.null_cursor", method: "tools/list", params: { cursor: null }, summarize: "tools_list" },
+        { id: "rpc.tools.list.numeric_cursor", method: "tools/list", params: { cursor: 5 }, summarize: "tools_list" },
+        { id: "rpc.resources.list.with_cursor", method: "resources/list", params: { cursor: "next" }, summarize: "resources_list" },
+        { id: "rpc.prompts.list.with_cursor", method: "prompts/list", params: { cursor: "next" }, summarize: "prompts_list" },
+        { id: "rpc.resources.templates.list.with_cursor", method: "resources/templates/list", params: { cursor: "c" }, summarize: "templates_list" },
+        { id: "rpc.tools.call.echo_missing_text", method: "tools/call", params: { name: "echo", arguments: {} }, summarize: "tool_error" },
+        { id: "rpc.tools.call.echo_number_text", method: "tools/call", params: { name: "echo", arguments: { text: 5 } }, summarize: "tool_error" },
+        { id: "rpc.tools.call.fail_empty_msg", method: "tools/call", params: { name: "fail_tool", arguments: { msg: "" } } },
+        { id: "rpc.tools.call.add_missing_b", method: "tools/call", params: { name: "add", arguments: { a: 1 } }, summarize: "tool_error" },
+        { id: "rpc.tools.call.name_empty", method: "tools/call", params: { name: "", arguments: {} } },
+        { id: "rpc.tools.call.with_meta", method: "tools/call", params: { name: "add", arguments: { a: 20, b: 22 }, _meta: { progressToken: "p1" } } },
+        { id: "rpc.resources.read.template_unicode", method: "resources/read", params: { uri: "memo://items/你好" } },
+        { id: "rpc.resources.read.template_prefix_only", method: "resources/read", params: { uri: "memo://items" } },
+        { id: "rpc.resources.subscribe.missing_uri", method: "resources/subscribe", params: {} },
+        { id: "rpc.resources.subscribe.unknown", method: "resources/subscribe", params: { uri: "memo://unknown" } },
+        { id: "rpc.prompts.get.unicode_arg", method: "prompts/get", params: { name: "greet", arguments: { name: "世界 🌍" } } },
+        { id: "rpc.prompts.get.arguments_null", method: "prompts/get", params: { name: "greet", arguments: null } },
+        { id: "rpc.prompts.get.name_number", method: "prompts/get", params: { name: 5 } },
+        { id: "rpc.completion.prompt_full_match", method: "completion/complete", params: { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: "Ada" } } },
+        { id: "rpc.completion.prompt_lowercase_prefix", method: "completion/complete", params: { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: "a" } } },
+        { id: "rpc.completion.resource_prefix_2", method: "completion/complete", params: { ref: { type: "ref/resource", uri: "memo://items/{id}" }, argument: { name: "id", value: "2" } } },
+        { id: "rpc.completion.missing_argument", method: "completion/complete", params: { ref: { type: "ref/prompt", name: "greet" } } },
+        { id: "rpc.completion.missing_ref", method: "completion/complete", params: { argument: { name: "name", value: "A" } } },
+        { id: "rpc.completion.argument_value_number", method: "completion/complete", params: { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: 1 } } },
+        { id: "rpc.method_case_sensitive", method: "Ping", params: {} },
+        { id: "rpc.method_tools_list_trailing_slash", method: "tools/list/", params: {} },
+      ]
+      let nextId = 200
+      for (const rc of rpcCases) {
+        const res = await post(sessHeaders, { jsonrpc: "2.0", id: nextId++, method: rc.method, params: rc.params })
+        let out
+        if (rc.summarize === "tools_list") {
+          out = { status: res.status, tools: (res.body?.result?.tools ?? []).map((t) => ({ name: t.name, description: t.description ?? null })) }
+        } else if (rc.summarize === "resources_list") {
+          out = { status: res.status, resources: (res.body?.result?.resources ?? []).map((r) => ({ uri: r.uri, name: r.name, mimeType: r.mimeType ?? null })) }
+        } else if (rc.summarize === "templates_list") {
+          out = { status: res.status, templates: (res.body?.result?.resourceTemplates ?? []).map((r) => ({ uriTemplate: r.uriTemplate, name: r.name, mimeType: r.mimeType ?? null })) }
+        } else if (rc.summarize === "prompts_list") {
+          out = { status: res.status, prompts: (res.body?.result?.prompts ?? []).map((p) => ({ name: p.name, description: p.description ?? null, arguments: (p.arguments ?? []).map((a) => ({ name: a.name, required: a.required ?? false })) })) }
+        } else if (rc.summarize === "tool_error") {
+          const r = res.body?.result
+          out = {
+            status: res.status,
+            isError: r?.isError ?? false,
+            toolErrorKind: r?._meta?.["website.effect/toolError"]?.kind ?? null,
+            hasText: Array.isArray(r?.content) && r.content.length > 0 && typeof r.content[0]?.text === "string" && r.content[0].text.length > 0,
+          }
+        } else if (res.body?.error) {
+          out = { status: res.status, errorCode: res.body.error.code }
+        } else {
+          out = { status: res.status, result: res.body?.result ?? null }
+        }
+        add(rc.id, "http_rpc", { method: rc.method, params: rc.params, summarize: rc.summarize ?? null }, out)
+      }
+      await dispose()
+    }
+
+    {
+      const Queue = await load("Queue")
+      const Fiber = await load("Fiber")
+      const Stream = await load("Stream")
+      const Sink = await load("Sink")
+      const Stdio = await load("Stdio")
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+      const J = JSON.stringify
+      const INIT = (v = "2025-11-25", id = 1) => J({
+        jsonrpc: "2.0", id, method: "initialize",
+        params: { protocolVersion: v, capabilities: {}, clientInfo: { name: "oracle-client", version: "1.0.0" } },
+      })
+      const INITED = J({ jsonrpc: "2.0", method: "notifications/initialized" })
+      const REQ = (id, method, params) => J(params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params })
+      const L = (line) => ({ line })
+      const A = (action) => ({ action })
+      const DynTool = Tool.make("dyn", { description: "dyn tool", success: Schema.String })
+      const DynToolkit = Toolkit.make(DynTool)
+      const RegTool = Tool.make("reg_tool", { success: Schema.String })
+      const RegResTool = Tool.make("reg_resource", { success: Schema.String })
+      const RegPromptTool = Tool.make("reg_prompt", { success: Schema.String })
+      const RegToolkit = Toolkit.make(RegTool, RegResTool, RegPromptTool)
+      async function runStdio(steps) {
+        const chunks = []
+        const queue = Effect.runSync(Queue.unbounded())
+        let srv = null
+        const regs = Layer.mergeAll(
+          McpServer.toolkit(MyToolkit).pipe(Layer.provide(MyToolkitHandlers)),
+          McpServer.resource({ uri: "memo://greeting", name: "greeting", description: "A greeting memo", mimeType: "text/plain", content: Effect.succeed("hello from resource") }),
+          McpServer.resource({ uri: "memo://blob", name: "blob", description: "A binary memo", mimeType: "application/octet-stream", content: Effect.succeed(new Uint8Array([1, 2, 3, 4])) }),
+          McpServer.resource(["memo://items/", ""], McpSchema.param("id", Schema.String))({
+            name: "item", description: "Item by id", mimeType: "text/plain",
+            completion: { id: (prefix) => Effect.succeed(["10", "11", "20"].filter((x) => x.startsWith(prefix))) },
+            content: (_uri, id) => Effect.succeed("item:" + id),
+          }),
+          McpServer.prompt({
+            name: "greet", description: "Greet someone", parameters: { name: Schema.String },
+            completion: { name: (prefix) => Effect.succeed(["Alice", "Ada", "Bob"].filter((x) => x.startsWith(prefix))) },
+            content: ({ name }) => Effect.succeed("Hello, " + name + "!"),
+          }),
+          McpServer.toolkit(RegToolkit).pipe(Layer.provide(RegToolkit.toLayer({
+            reg_tool: () => Effect.gen(function* () {
+              yield* McpServer.registerToolkit(DynToolkit).pipe(Effect.provide(DynToolkit.toLayer({ dyn: () => Effect.succeed("d") })))
+              yield* Effect.sleep("20 millis")
+              return "registered"
+            }),
+            reg_resource: () => Effect.gen(function* () {
+              yield* McpServer.registerResource({ uri: "memo://fromtool", name: "fromtool", content: Effect.succeed("from tool") })
+              yield* Effect.sleep("20 millis")
+              return "registered"
+            }),
+            reg_prompt: () => Effect.gen(function* () {
+              yield* McpServer.registerPrompt({ name: "fromtool", content: () => Effect.succeed("from tool prompt") })
+              yield* Effect.sleep("20 millis")
+              return "registered"
+            }),
+          }))),
+          Layer.effectDiscard(Effect.map(McpServer.McpServer, (s) => { srv = s })),
+        )
+        const stdio = Stdio.make({
+          args: Effect.succeed([]),
+          stdin: Stream.fromQueue(queue),
+          stdout: () => Sink.forEach((b) => Effect.sync(() => { chunks.push(typeof b === "string" ? b : new TextDecoder().decode(b)) })),
+          stderr: () => Sink.drain,
+        })
+        const layer = regs.pipe(
+          Layer.provideMerge(McpServer.layerStdio({ name: "oracle-mcp", version: "1.0.0", protocols: allProtocols })),
+          Layer.provide(Layer.succeed(Stdio.Stdio, stdio)),
+          Layer.provide(quietLogger),
+        )
+        const fiber = Effect.runFork(Layer.launch(layer).pipe(Effect.scoped))
+        await sleep(150)
+        const actions = {
+          register_tool: () => Effect.runPromise(McpServer.registerToolkit(DynToolkit).pipe(
+            Effect.provide(DynToolkit.toLayer({ dyn: () => Effect.succeed("d") })),
+            Effect.provideService(McpServer.McpServer, srv))),
+          register_resource: () => Effect.runPromise(McpServer.registerResource({ uri: "memo://dyn", name: "dynres", content: Effect.succeed("dyn content") }).pipe(
+            Effect.provideService(McpServer.McpServer, srv))),
+          register_prompt: () => Effect.runPromise(McpServer.registerPrompt({ name: "dynprompt", content: () => Effect.succeed("dyn prompt") }).pipe(
+            Effect.provideService(McpServer.McpServer, srv))),
+        }
+        for (const level of ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]) {
+          actions["log_" + level] = () => Effect.runPromise(srv.notifications["notifications/message"]({ level, data: level + " msg" }))
+        }
+        const lines = () => chunks.join("").split("\n").filter((l) => l.length > 0)
+        const settle = async () => {
+          const start = Date.now()
+          let last = lines().length
+          let changed = Date.now()
+          while (Date.now() - start < 2000) {
+            await sleep(15)
+            const n = lines().length
+            if (n !== last) { last = n; changed = Date.now() }
+            if (Date.now() - start >= 150 && Date.now() - changed >= 60) return
+          }
+        }
+        for (const s of steps) {
+          if (s.line !== undefined) {
+            await Effect.runPromise(Queue.offer(queue, new TextEncoder().encode(s.line + "\n")))
+          } else {
+            await actions[s.action]()
+          }
+          await settle()
+        }
+        await Effect.runPromise(Queue.end(queue))
+        await Effect.runPromise(Fiber.join(fiber).pipe(Effect.timeout("2 seconds"), Effect.catchCause(() => Effect.void)))
+        return lines().map((l) => {
+          let m
+          try { m = JSON.parse(l) } catch { return l }
+          if (m && typeof m === "object" && m.result && typeof m.result === "object") {
+            const r = m.result
+            if (Array.isArray(r.tools)) r.tools = r.tools.map((t) => t.name)
+            if (Array.isArray(r.resources)) r.resources = r.resources.map((t) => t.uri)
+            if (Array.isArray(r.prompts)) r.prompts = r.prompts.map((t) => t.name)
+            if (Array.isArray(r.resourceTemplates)) r.resourceTemplates = r.resourceTemplates.map((t) => t.uriTemplate)
+          }
+          return m
+        })
+      }
+      const init = [L(INIT()), L(INITED)]
+      const stdioCases = [
+        ["stdio.w26.leading_whitespace", [...init, L("   " + REQ(2, "ping"))]],
+        ["stdio.w26.trailing_whitespace", [...init, L(REQ(2, "ping") + "   \t")]],
+        ["stdio.w26.large_integer_id", [...init, L('{"jsonrpc":"2.0","id":9007199254740993,"method":"ping"}')]],
+        ["stdio.w26.exponent_id", [...init, L('{"jsonrpc":"2.0","id":1e3,"method":"ping"}')]],
+        ["stdio.w26.empty_string_id", [...init, L(REQ("", "ping"))]],
+        ["stdio.w26.unicode_string_id", [...init, L(REQ("标识-✓", "ping"))]],
+        ["stdio.w26.boolean_id", [...init, L('{"jsonrpc":"2.0","id":false,"method":"ping"}')]],
+        ["stdio.w26.array_id", [...init, L('{"jsonrpc":"2.0","id":[1],"method":"ping"}')]],
+        ["stdio.w26.object_id", [...init, L('{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}')]],
+        ["stdio.w26.method_null", [...init, L('{"jsonrpc":"2.0","id":2,"method":null}')]],
+        ["stdio.w26.method_number", [...init, L('{"jsonrpc":"2.0","id":2,"method":7}')]],
+        ["stdio.w26.params_string", [...init, L('{"jsonrpc":"2.0","id":2,"method":"ping","params":"x"}')]],
+        ["stdio.w26.extra_envelope_keys", [...init, L('{"jsonrpc":"2.0","id":2,"method":"ping","params":{},"extra":1}')]],
+        ["stdio.w26.batch_two_requests", [...init, L(J([{ jsonrpc: "2.0", id: 2, method: "ping" }, { jsonrpc: "2.0", id: 3, method: "tools/list" }])), L(REQ(4, "ping"))]],
+        ["stdio.w26.double_initialize_same_version", [L(INIT()), L(INITED), L(INIT("2025-11-25", 2)), L(REQ(3, "ping"))]],
+        ["stdio.w26.initialize_notification", [L(J({ jsonrpc: "2.0", method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "c", version: "1" } } })), L(REQ(2, "ping"))]],
+        ["stdio.w26.requests_before_initialized_notification", [L(INIT()), L(REQ(2, "tools/list")), L(INITED), L(REQ(3, "tools/list"))]],
+        ["stdio.w26.version_2025_06_18", [L(INIT("2025-06-18")), L(INITED), L(REQ(2, "ping"))]],
+        ["stdio.w26.version_2025_03_26_batch", [L(INIT("2025-03-26")), L(INITED), L(J([REQ(2, "ping")].map((s) => JSON.parse(s))))]],
+        ["stdio.w26.future_version", [L(INIT("2099-01-01")), L(INITED), L(REQ(2, "ping"))]],
+        ["stdio.w26.logging_notice_and_alert", [...init, L(REQ(2, "logging/setLevel", { level: "notice" })), A("log_debug"), A("log_notice"), A("log_warning"), L(REQ(3, "logging/setLevel", { level: "alert" })), A("log_error"), A("log_alert"), A("log_emergency"), L(REQ(4, "ping"))]],
+        ["stdio.w26.logging_emergency_filters_all_but_emergency", [...init, L(REQ(2, "logging/setLevel", { level: "emergency" })), A("log_critical"), A("log_alert"), A("log_emergency"), L(REQ(3, "ping"))]],
+        ["stdio.w26.logging_before_initialize", [A("log_error"), L(INIT()), L(INITED), L(REQ(2, "ping"))]],
+        ["stdio.w26.register_twice", [...init, A("register_tool"), A("register_tool"), L(REQ(2, "tools/list")), A("register_resource"), A("register_resource"), L(REQ(3, "resources/list"))]],
+        ["stdio.w26.register_prompt_twice", [...init, A("register_prompt"), A("register_prompt"), L(REQ(2, "prompts/list"))]],
+        ["stdio.w26.resources_read_blob_and_text", [...init, L(REQ(2, "resources/read", { uri: "memo://blob" })), L(REQ(3, "resources/read", { uri: "memo://greeting" }))]],
+        ["stdio.w26.tools_call_echo_unicode", [...init, L(REQ(2, "tools/call", { name: "echo", arguments: { text: "你好 🚀" } }))]],
+        ["stdio.w26.tools_call_add", [...init, L(REQ(2, "tools/call", { name: "add", arguments: { a: 40, b: 2 } }))]],
+        ["stdio.w26.prompts_list_and_resources_list", [...init, L(REQ(2, "prompts/list")), L(REQ(3, "resources/list")), L(REQ(4, "tools/list"))]],
+        ["stdio.w26.logging_set_level_then_invalid", [...init, L(REQ(2, "logging/setLevel", { level: "warning" })), L(REQ(3, "logging/setLevel", { level: "nope" })), A("log_info"), A("log_error"), L(REQ(4, "ping"))]],
+        ["stdio.w26.progress_notification", [...init, L(J({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: 1, progress: 0.5 } })), L(REQ(2, "ping"))]],
+        ["stdio.w26.roots_list_changed", [...init, L(J({ jsonrpc: "2.0", method: "notifications/roots/list_changed" })), L(REQ(2, "ping"))]],
+        ["stdio.w26.completion_missing_fields", [...init, L(REQ(2, "completion/complete", { ref: { type: "ref/prompt", name: "greet" } })), L(REQ(3, "completion/complete", {}))]],
+        ["stdio.w26.tools_call_missing_arguments_echo", [...init, L(REQ(2, "tools/call", { name: "echo" }))]],
+        ["stdio.w26.subscribe_unsubscribe", [...init, L(REQ(2, "resources/subscribe", { uri: "memo://greeting" })), L(REQ(3, "resources/unsubscribe", { uri: "memo://greeting" }))]],
+        ["stdio.w26.ping_with_string_id_unicode_params", [...init, L(REQ("p-✓", "tools/call", { name: "echo", arguments: { text: "é" } }))]],
+      ]
+      for (const [id, steps] of stdioCases) {
+        const messages = await runStdio(steps)
+        add(id, "stdio", { steps }, { messages })
+      }
+    }
+
+    {
+      const stripTags = (v) => {
+        if (Array.isArray(v)) return v.map(stripTags)
+        if (v && typeof v === "object") {
+          const o = {}
+          for (const [k, x] of Object.entries(v)) if (k !== "_tag") o[k] = stripTags(x)
+          return o
+        }
+        return v
+      }
+      const J = JSON.stringify
+      const baseHeaders = { "content-type": "application/json", "accept": "application/json, text/event-stream", "origin": "http://allowed.test" }
+      const Cause = await load("Cause")
+      const NoSuchElementError = Cause.NoSuchElementError
+      function buildProfileLayer(profile) {
+        if (profile === "features") {
+          const empty = Tool.EmptyParams
+          const mk = (name, extra = {}) => Tool.make(name, { parameters: empty, success: Schema.String, ...extra })
+          const tk = Toolkit.make(mk("plain"), mk("ro"), mk("hidden"), mk("secret"))
+          const handlers = tk.toLayer({
+            plain: () => Effect.succeed("p"),
+            ro: () => Effect.succeed("r"),
+            hidden: () => Effect.succeed("h"),
+            secret: () => Effect.succeed("s"),
+          })
+          const regs = Layer.mergeAll(
+            McpServer.toolkit(tk).pipe(Layer.provide(handlers)),
+            McpServer.visibility(({ target }) => Effect.succeed(target !== "hidden")).layerGlobal,
+            McpServer.resource({ uri: "memo://a", name: "a", content: Effect.succeed("A") }),
+            McpServer.skill({
+              uri: "skill://billing/refunds/SKILL.md",
+              files: {
+                "SKILL.md": "---\nname: refunds\ndescription: Process refunds\n---\n\nBody\n",
+                "references/policy.md": "Policy\n",
+                "img/logo.png": new Uint8Array([137, 80, 78, 71]),
+              },
+            }),
+            McpServer.toolSource({
+              list: Effect.succeed([
+                new McpSchema.Tool({ name: "dyn_src", inputSchema: { type: "object", properties: {} } }),
+                new McpSchema.Tool({ name: "plain", inputSchema: { type: "object" } }),
+              ]),
+              call: (name, payload) => name === "dyn_src"
+                ? Effect.succeed({ content: [{ type: "text", text: "src:" + JSON.stringify(payload) }] })
+                : Effect.fail(new NoSuchElementError()),
+              owns: (n) => n.startsWith("dyn_"),
+            }),
+          )
+          return regs.pipe(
+            Layer.provideMerge(McpServer.layerHttp({ name: "oracle-mcp", version: "1.0.0", path: "/mcp", protocols: allProtocols, allowedOrigins: ["http://allowed.test"] })),
+            Layer.provide(quietLogger),
+          )
+        }
+        return buildServerLayer()
+      }
+      async function runRaw(profile, version, session, body, initialized) {
+        const { handler, dispose } = HttpRouter.toWebHandler(buildProfileLayer(profile))
+        try {
+          const post = async (h, b) => {
+            const res = await handler(new Request("http://mcp.test/mcp", { method: "POST", headers: h, body: b }))
+            const text = await res.text()
+            return { status: res.status, contentType: res.headers.get("content-type"), sid: res.headers.get("mcp-session-id"), text }
+          }
+          const headers = { ...baseHeaders }
+          if (session === "active") {
+            const init = await post(headers, J({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: version, capabilities: {}, clientInfo: { name: "oracle-client", version: "1.0.0" } } }))
+            headers["mcp-session-id"] = init.sid
+            headers["mcp-protocol-version"] = version
+            if (initialized) await post(headers, J({ jsonrpc: "2.0", method: "notifications/initialized" }))
+          } else if (session === "unknown") {
+            headers["mcp-session-id"] = "no-such-session"
+          }
+          const res = await post(headers, typeof body === "string" ? body : J(body))
+          let parsed = null
+          if (res.text.trim().length > 0) {
+            try { parsed = stripTags(JSON.parse(res.text)) } catch { parsed = res.text }
+          }
+          return { status: res.status, contentType: res.contentType, body: parsed }
+        } finally {
+          await dispose()
+        }
+      }
+      const P = (id, method, params) => params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params }
+      const rawCases = [
+        ["http.raw.w26.trailing_garbage", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":2,"method":"ping"} x'],
+        ["http.raw.w26.truncated_json", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":2,'],
+        ["http.raw.w26.leading_whitespace", "default", "2025-11-25", "active", '  \n{"jsonrpc":"2.0","id":2,"method":"ping"}'],
+        ["http.raw.w26.bom_prefix", "default", "2025-11-25", "active", '\ufeff{"jsonrpc":"2.0","id":2,"method":"ping"}'],
+        ["http.raw.w26.single_quoted", "default", "2025-11-25", "active", "{'jsonrpc':'2.0','id':2,'method':'ping'}"],
+        ["http.raw.w26.trailing_comma", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":2,"method":"ping",}'],
+        ["http.raw.w26.large_integer_id", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":9007199254740993,"method":"ping"}'],
+        ["http.raw.w26.unicode_string_id", "default", "2025-11-25", "active", P("識別子-✓", "ping")],
+        ["http.raw.w26.escaped_string_id", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":"a\\"b","method":"ping"}'],
+        ["http.raw.w26.method_null", "default", "2025-11-25", "active", { jsonrpc: "2.0", id: 2, method: null }],
+        ["http.raw.w26.method_array", "default", "2025-11-25", "active", { jsonrpc: "2.0", id: 2, method: ["ping"] }],
+        ["http.raw.w26.params_string", "default", "2025-11-25", "active", { jsonrpc: "2.0", id: 2, method: "ping", params: "x" }],
+        ["http.raw.w26.params_bool", "default", "2025-11-25", "active", { jsonrpc: "2.0", id: 2, method: "tools/list", params: true }],
+        ["http.raw.w26.extra_keys", "default", "2025-11-25", "active", { jsonrpc: "2.0", id: 2, method: "ping", params: {}, extra: [1] }],
+        ["http.raw.w26.jsonrpc_null", "default", "2025-11-25", "active", { jsonrpc: null, id: 2, method: "ping" }],
+        ["http.raw.w26.jsonrpc_empty", "default", "2025-11-25", "active", { jsonrpc: "", id: 2, method: "ping" }],
+        ["http.raw.w26.duplicate_keys", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":2,"method":"ping","id":3}'],
+        ["http.raw.w26.notification_initialized_again", "default", "2025-11-25", "active", { jsonrpc: "2.0", method: "notifications/initialized" }],
+        ["http.raw.w26.notification_progress", "default", "2025-11-25", "active", { jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: 1, progress: 2 } }],
+        ["http.raw.w26.notification_before_initialized", "default", "2025-11-25", "active", { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } }, false],
+        ["http.raw.w26.ping_before_initialized", "default", "2025-11-25", "active", P(2, "ping"), false],
+        ["http.raw.w26.initialize_without_session_2024", "default", "2024-11-05", "none", P(1, "initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "c", version: "1" } })],
+        ["http.raw.w26.initialize_client_info_missing_version", "default", "2025-11-25", "none", P(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "c" } })],
+        ["http.raw.w26.initialize_capabilities_null", "default", "2025-11-25", "none", P(1, "initialize", { protocolVersion: "2025-11-25", capabilities: null, clientInfo: { name: "c", version: "1" } })],
+        ["http.raw.w26.initialize_client_info_string", "default", "2025-11-25", "none", P(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: "c" })],
+        ["http.raw.w26.batch_on_2025_03_26_with_notifications", "default", "2025-03-26", "active", [P(2, "ping"), { jsonrpc: "2.0", method: "notifications/initialized" }, P(3, "logging/setLevel", { level: "info" })]],
+        ["http.raw.w26.batch_string_ids_unicode", "default", "2025-03-26", "active", [P("✓", "ping"), P("二", "tools/list", {})]],
+        ["http.raw.w26.batch_invalid_jsonrpc_items", "default", "2025-03-26", "active", [{ jsonrpc: "1.0", id: 2, method: "ping" }, P(3, "ping")]],
+        ["http.raw.w26.batch_nested_arrays_only", "default", "2025-03-26", "active", [[[]]]],
+        ["http.raw.w26.batch_initialize_on_active", "default", "2025-03-26", "active", [P(2, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "c", version: "1" } }), P(3, "ping")]],
+        ["http.raw.w26.batch_tool_errors", "default", "2025-03-26", "active", [P(2, "tools/call", { name: "fail_tool", arguments: { msg: "m" } }), P(3, "tools/call", { name: "echo", arguments: {} }), P(4, "prompts/get", { name: "greet", arguments: { name: "Bo" } })]],
+        ["http.raw.w26.batch_before_initialized", "default", "2025-03-26", "active", [P(2, "ping"), P(3, "tools/list", {})], false],
+        ["http.raw.w26.batch_on_2025_11_25_notifications_only", "default", "2025-11-25", "active", [{ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } }]],
+        ["http.raw.w26.resources_read_blob", "default", "2025-11-25", "active", P(2, "resources/read", { uri: "memo://blob" })],
+        ["http.raw.w26.logging_set_level_notice", "default", "2025-11-25", "active", P(2, "logging/setLevel", { level: "notice" })],
+        ["http.raw.w26.completion_prompt", "default", "2025-11-25", "active", P(2, "completion/complete", { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: "B" } })],
+        ["http.features.w26.call_ro", "features", "2025-11-25", "active", P(3, "tools/call", { name: "ro", arguments: {} })],
+        ["http.features.w26.call_secret", "features", "2025-11-25", "active", P(3, "tools/call", { name: "secret", arguments: {} })],
+        ["http.features.w26.call_hidden_listed_source_plain", "features", "2025-11-25", "active", P(4, "tools/call", { name: "plain", arguments: { unexpected: 1 } })],
+        ["http.features.w26.skills_list_cursor", "features", "2025-11-25", "active", P(8, "skills/list", { cursor: "x" })],
+        ["http.features.w26.skills_get_uri_number", "features", "2025-11-25", "active", P(9, "skills/get", { uri: 5 })],
+        ["http.features.w26.skill_file_missing", "features", "2025-11-25", "active", P(12, "resources/read", { uri: "skill://billing/refunds/missing.md" })],
+        ["http.features.w26.directory_references", "features", "2025-11-25", "active", P(15, "resources/directory/read", { uri: "skill://billing/refunds/references/" })],
+        ["http.features.w26.directory_no_trailing_slash", "features", "2025-11-25", "active", P(15, "resources/directory/read", { uri: "skill://billing/refunds" })],
+        ["http.features.w26.directory_no_params", "features", "2025-11-25", "active", P(15, "resources/directory/read")],
+        ["http.features.w26.resources_read_a", "features", "2025-11-25", "active", P(7, "resources/read", { uri: "memo://a" })],
+        ["http.features.w26.tools_list_2024", "features", "2024-11-05", "active", P(2, "tools/list", {})],
+        ["http.features.w26.source_no_arguments", "features", "2025-11-25", "active", P(4, "tools/call", { name: "dyn_src" })],
+      ]
+      for (const [id, profile, version, session, body, initialized] of rawCases) {
+        const init = initialized ?? true
+        const out = await runRaw(profile, version, session, body, init)
+        add(id, "http_raw", { profile, version, session, body: typeof body === "string" ? body : J(body), initialized: init }, out)
       }
     }
 

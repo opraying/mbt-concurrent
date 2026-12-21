@@ -354,13 +354,327 @@ fn boolean_from_bit() -> Schema[Bool] {
 }
 
 ///|
+/// Reads 1 to ~max~ ASCII digits of ~cs~ starting at ~i~; returns the value and
+/// the position after the digits, or ~None~ when there is no digit.
+fn model_lenient_digits(
+  cs : Array[Char],
+  i : Int32,
+  max : Int32,
+) -> (Int32, Int32)? {
+  let mut j = i
+  let mut v = 0
+  while j < cs.length() && j - i < max && cs[j] >= '0' && cs[j] <= '9' {
+    v = v * 10 + cs[j].to_int() - '0'.to_int()
+    j = j + 1
+  }
+  if j == i {
+    None
+  } else {
+    Some((v, j))
+  }
+}
+
+///|
+fn model_lenient_pad(v : Int32, width : Int32) -> String {
+  let s = v.to_string()
+  if s.length() >= width {
+    s
+  } else {
+    "0" + s
+  }
+}
+
+///|
+fn model_lenient_month_name(word : String) -> Int32? {
+  let w = word.to_lower()
+  let names = [
+    "january", "february", "march", "april", "may", "june", "july", "august", "september",
+    "october", "november", "december",
+  ]
+  for i, name in names {
+    if w == name || w == name[:3].to_owned() || (w == "sept" && i == 8) {
+      return Some(i + 1)
+    }
+  }
+  None
+}
+
+///|
+fn model_lenient_alpha(cs : Array[Char], i : Int32) -> (String, Int32) {
+  let mut j = i
+  let buf = StringBuilder()
+  while j < cs.length() &&
+        ((cs[j] >= 'a' && cs[j] <= 'z') || (cs[j] >= 'A' && cs[j] <= 'Z')) {
+    buf.write_char(cs[j])
+    j = j + 1
+  }
+  (buf.to_string(), j)
+}
+
+///|
+fn model_lenient_skip_spaces(cs : Array[Char], i : Int32) -> Int32 {
+  let mut j = i
+  while j < cs.length() && (cs[j] == ' ' || cs[j] == '\t') {
+    j = j + 1
+  }
+  j
+}
+
+///|
+fn model_lenient_slice(cs : Array[Char], a : Int32, b : Int32) -> String {
+  let buf = StringBuilder()
+  for k = a; k < b; k = k + 1 {
+    buf.write_char(cs[k])
+  }
+  buf.to_string()
+}
+
+///|
+/// Normalizes the time and zone part that follows a lenient date (spaces, then
+/// ~H:M[:S[.fff]]~, then an optional zone) into an ISO ~THH:MM:SS...~ suffix.
+/// ~None~ when the remainder is not understood.
+fn model_lenient_rest(cs : Array[Char], start : Int32) -> String? {
+  let mut i = model_lenient_skip_spaces(cs, start)
+  if i == cs.length() {
+    return Some("")
+  }
+  if i == start {
+    // The legacy parser does not take a ~T~ separator after a non-ISO date.
+    return None
+  }
+  let mut prefix = ""
+  if cs[i] >= '0' && cs[i] <= '9' {
+    guard model_lenient_digits(cs, i, 2) is Some((h, j1)) else { return None }
+    guard j1 < cs.length() && cs[j1] == ':' else { return None }
+    guard model_lenient_digits(cs, j1 + 1, 2) is Some((mi, j2)) else {
+      return None
+    }
+    let mut j = j2
+    let mut s = 0
+    let mut frac = ""
+    if j < cs.length() && cs[j] == ':' {
+      guard model_lenient_digits(cs, j + 1, 2) is Some((sec, j3)) else {
+        return None
+      }
+      s = sec
+      j = j3
+      if j < cs.length() && cs[j] == '.' {
+        let k = j + 1
+        let mut e = k
+        while e < cs.length() && cs[e] >= '0' && cs[e] <= '9' {
+          e = e + 1
+        }
+        if e == k {
+          return None
+        }
+        frac = "." + model_lenient_slice(cs, k, e)
+        j = e
+      }
+    }
+    prefix = "T\{model_lenient_pad(h, 2)}:\{model_lenient_pad(mi, 2)}:\{model_lenient_pad(s, 2)}\{frac}"
+    i = model_lenient_skip_spaces(cs, j)
+  }
+  let mut zone = ""
+  if i < cs.length() {
+    let c = cs[i]
+    if c == '+' || c == '-' {
+      guard model_lenient_digits(cs, i + 1, 2) is Some((oh, j1)) && j1 == i + 3 else {
+        return None
+      }
+      let mut j = j1
+      if j < cs.length() && cs[j] == ':' {
+        j = j + 1
+      }
+      guard model_lenient_digits(cs, j, 2) is Some((om, j2)) && j2 == j + 2 else {
+        return None
+      }
+      zone = "\{c}\{model_lenient_pad(oh, 2)}:\{model_lenient_pad(om, 2)}"
+      i = j2
+    } else {
+      let (word, j) = model_lenient_alpha(cs, i)
+      let w = word.to_upper()
+      if w == "Z" || w == "GMT" || w == "UTC" || w == "UT" {
+        zone = "Z"
+        i = j
+        if i < cs.length() && (cs[i] == '+' || cs[i] == '-') && w != "Z" {
+          let sign = cs[i]
+          guard model_lenient_digits(cs, i + 1, 2) is Some((oh, j1)) &&
+            j1 == i + 3 else {
+            return None
+          }
+          let mut k = j1
+          if k < cs.length() && cs[k] == ':' {
+            k = k + 1
+          }
+          guard model_lenient_digits(cs, k, 2) is Some((om, j2)) && j2 == k + 2 else {
+            return None
+          }
+          zone = "\{sign}\{model_lenient_pad(oh, 2)}:\{model_lenient_pad(om, 2)}"
+          i = j2
+        }
+      } else {
+        return None
+      }
+    }
+  }
+  i = model_lenient_skip_spaces(cs, i)
+  if i != cs.length() {
+    return None
+  }
+  Some(prefix + zone)
+}
+
+///|
+fn model_lenient_year(cs : Array[Char]) -> Int32 {
+  (cs[0].to_int() - '0'.to_int()) * 1000 +
+  (cs[1].to_int() - '0'.to_int()) * 100 +
+  (cs[2].to_int() - '0'.to_int()) * 10 +
+  cs[3].to_int() -
+  '0'.to_int()
+}
+
+///|
+/// Rewrites a lenient, non-ISO date string of the kinds V8's legacy ~Date~
+/// parser accepts (unpadded ~YYYY-M-D~, ~YYYY/M/D~, US ~M/D/YYYY~, English month
+/// names, surrounding whitespace) into an ISO string that
+/// ~@Data.DateTime::make~ parses, or ~None~ when the input is not one of them.
+fn model_lenient_date_string(input : String) -> String? {
+  let cs = input.trim(chars=" \t\n\r\u{000b}\u{000c}\u{00a0}").to_array()
+  let n = cs.length()
+  if n == 0 {
+    return None
+  }
+  let iso = (y : Int32, m : Int32, d : Int32) => {
+    "\{model_lenient_pad(y, 4)}-\{model_lenient_pad(m, 2)}-\{model_lenient_pad(d, 2)}"
+  }
+  let digit = (k : Int32) => cs[k] >= '0' && cs[k] <= '9'
+  // Year-first: YYYY-M-D or YYYY/M/D (including padded slash forms).
+  if n >= 8 &&
+    digit(0) &&
+    digit(1) &&
+    digit(2) &&
+    digit(3) &&
+    (cs[4] == '-' || cs[4] == '/') {
+    let sep = cs[4]
+    guard model_lenient_digits(cs, 5, 2) is Some((m, j1)) else { return None }
+    guard j1 < n && cs[j1] == sep else { return None }
+    let m_len = j1 - 5
+    guard model_lenient_digits(cs, j1 + 1, 2) is Some((d, j2)) else {
+      return None
+    }
+    let d_len = j2 - j1 - 1
+    // A fully padded dash date is ISO and was already tried as is.
+    if sep == '-' && m_len == 2 && d_len == 2 {
+      // Only surrounding whitespace can have made it lenient; retry trimmed,
+      // and only for the date-only form or a space-separated time.
+      let trimmed = model_lenient_slice(cs, 0, n)
+      if trimmed == input {
+        return None
+      }
+      if j2 < n && cs[j2] == 'T' {
+        return None
+      }
+      guard model_lenient_rest(cs, j2) is Some(rest) else { return None }
+      return Some(iso(model_lenient_year(cs), m, d) + rest)
+    }
+    guard model_lenient_rest(cs, j2) is Some(rest) else { return None }
+    return Some(iso(model_lenient_year(cs), m, d) + rest)
+  }
+  // US month/day/year: M/D/YYYY
+  if digit(0) {
+    guard model_lenient_digits(cs, 0, 2) is Some((a, j1)) else { return None }
+    if j1 < n && cs[j1] == '/' {
+      guard model_lenient_digits(cs, j1 + 1, 2) is Some((d, j2)) else {
+        return None
+      }
+      guard j2 < n && cs[j2] == '/' else { return None }
+      guard model_lenient_digits(cs, j2 + 1, 4) is Some((y, j3)) && j3 == j2 + 5 else {
+        return None
+      }
+      guard model_lenient_rest(cs, j3) is Some(rest) else { return None }
+      return Some(iso(y, a, d) + rest)
+    }
+    // Day-first with English month: D Month YYYY
+    let j = model_lenient_skip_spaces(cs, j1)
+    if j == j1 {
+      return None
+    }
+    let (word, j2) = model_lenient_alpha(cs, j)
+    guard model_lenient_month_name(word) is Some(m) else { return None }
+    let j3 = model_lenient_skip_spaces(cs, j2)
+    if j3 == j2 {
+      return None
+    }
+    guard model_lenient_digits(cs, j3, 4) is Some((y, j4)) && j4 == j3 + 4 else {
+      return None
+    }
+    guard model_lenient_rest(cs, j4) is Some(rest) else { return None }
+    return Some(iso(y, m, a) + rest)
+  }
+  // English month first: Month D[,] YYYY, optionally after a weekday name.
+  let (first, f_end) = model_lenient_alpha(cs, 0)
+  let mut word = first
+  let mut w_end = f_end
+  if model_lenient_month_name(first) is None {
+    let mut j = f_end
+    if j < n && cs[j] == ',' {
+      j = j + 1
+    }
+    let k = model_lenient_skip_spaces(cs, j)
+    if k == j {
+      return None
+    }
+    let (second, s_end) = model_lenient_alpha(cs, k)
+    word = second
+    w_end = s_end
+  }
+  guard model_lenient_month_name(word) is Some(m) else { return None }
+  let mut j = w_end
+  if j < n && cs[j] == '.' {
+    j = j + 1
+  }
+  let k = model_lenient_skip_spaces(cs, j)
+  if k == j {
+    return None
+  }
+  guard model_lenient_digits(cs, k, 2) is Some((d, j1)) else { return None }
+  let mut j2 = j1
+  if j2 < n && cs[j2] == ',' {
+    j2 = j2 + 1
+  }
+  let j3 = model_lenient_skip_spaces(cs, j2)
+  if j3 == j2 {
+    return None
+  }
+  guard model_lenient_digits(cs, j3, 4) is Some((y, j4)) && j4 == j3 + 4 else {
+    return None
+  }
+  guard model_lenient_rest(cs, j4) is Some(rest) else { return None }
+  Some(iso(y, m, d) + rest)
+}
+
+///|
+/// Parses a date-time string the way Effect's ~DateTime.make~ does: the ISO-8601
+/// parser first, then the lenient legacy forms of the JS ~Date~ parser (with
+/// zone-less strings read as UTC, as Effect appends ~Z~ to them).
+fn model_date_time_make(s : String) -> @Data.DateTime raise {
+  @Data.DateTime::make(s) catch {
+    err =>
+      match model_lenient_date_string(s) {
+        Some(iso) => @Data.DateTime::make(iso) catch { _ => raise err }
+        None => raise err
+      }
+  }
+}
+
+///|
 /// A calendar date as an ISO `YYYY-MM-DD` string, decoded to a UTC `DateTime` at
 /// midnight (Effect `Model.Date`); any date-time input is accepted and its time
 /// dropped.
 pub fn Model::date() -> Schema[@Data.DateTime] {
   Schema::string().transform_or_fail(
     decode=s => {
-      let dt = @Data.DateTime::make(s) catch {
+      let dt = model_date_time_make(s) catch {
         _ =>
           raise SchemaError(
             InvalidValue(
@@ -396,9 +710,9 @@ fn date_time_utc_from_millis() -> Schema[@Data.DateTime] {
     decode=ms => {
       if ms < -MAX_EPOCH_MILLIS || ms > MAX_EPOCH_MILLIS {
         raise SchemaError(
-          InvalidType(
-            expected="a valid epoch timestamp in milliseconds",
+          InvalidValue(
             actual=Some(Json::number(ms)),
+            message="Invalid DateTime input",
           ),
         )
       }

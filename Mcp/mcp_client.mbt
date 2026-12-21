@@ -900,9 +900,8 @@ pub async fn[E, E2] McpClient::ndjson(
               )
             Err(_) => client_protocol_error("Invalid MCP JSON")
             Ok(text) => {
-              let msg = JsonRpcMessage::parse(text) catch {
-                e => {
-                  let err = client_parse_error(e)
+              let msg = client_parse_message(text) catch {
+                err => {
                   broken = Some(err)
                   fail(err)
                   return
@@ -1055,6 +1054,23 @@ fn client_parse_error(e : McpError) -> McpClientError {
 }
 
 ///|
+/// Effect `parseMessage`: decode JSON text against `McpSchema.JsonRpcMessage`
+/// (which requires `"jsonrpc": "2.0"`).
+fn client_parse_message(
+  text : StringView,
+) -> JsonRpcMessage raise McpClientError {
+  let json = @json.parse(text) catch {
+    _ => raise client_protocol_error("Invalid MCP JSON")
+  }
+  guard json is Object(m) && m.get("jsonrpc") is Some(String("2.0")) else {
+    raise client_protocol_error("Invalid JSON-RPC message")
+  }
+  JsonRpcMessage::from_json(json) catch {
+    e => raise client_parse_error(e)
+  }
+}
+
+///|
 fn response_media_type(resp : @Http.HttpClientResponse) -> String? {
   media_types(resp.headers.get("content-type")).get(0)
 }
@@ -1189,9 +1205,7 @@ pub async fn McpClient::http(
       ) -> Unit raise McpClientError {
         let found : Ref[Bool] = { val: false, }
         let handle = fn(text : String) raise McpClientError {
-          let msg = JsonRpcMessage::parse(text) catch {
-            e => raise client_parse_error(e)
-          }
+          let msg = client_parse_message(text)
           match msg {
             Response(id=rid, ..) | ErrorResponse(id=Some(rid), ..) =>
               if rid != id {

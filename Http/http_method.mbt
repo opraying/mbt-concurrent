@@ -55,9 +55,21 @@ pub fn HttpMethod::parse(name : String) -> HttpMethod? {
 }
 
 ///|
-/// Whether name is a known method name (ignoring ASCII case).
+/// Whether `name` is a known method name, compared case-sensitively against the
+/// upper-case wire names (Effect `HttpMethod.isHttpMethod`).
 pub fn HttpMethod::is_http_method(name : String) -> Bool {
-  HttpMethod::parse(name) is Some(_)
+  match name {
+    "GET"
+    | "POST"
+    | "PUT"
+    | "DELETE"
+    | "PATCH"
+    | "HEAD"
+    | "OPTIONS"
+    | "TRACE"
+    | "QUERY" => true
+    _ => false
+  }
 }
 
 ///|
@@ -78,7 +90,7 @@ pub fn HttpMethod::is_idempotent(self : HttpMethod) -> Bool {
 ///|
 /// Every method.
 pub fn HttpMethod::all() -> Array[HttpMethod] {
-  [Delete, Get, Head, Options, Patch, Post, Put, Trace, Query]
+  [Get, Post, Put, Delete, Patch, Head, Options, Trace, Query]
 }
 
 ///|
@@ -86,13 +98,13 @@ pub fn HttpMethod::all() -> Array[HttpMethod] {
 /// router helpers ("del" for DELETE).
 pub fn HttpMethod::all_short() -> Array[(HttpMethod, String)] {
   [
-    (Delete, "del"),
     (Get, "get"),
-    (Head, "head"),
-    (Options, "options"),
-    (Patch, "patch"),
     (Post, "post"),
     (Put, "put"),
+    (Delete, "del"),
+    (Patch, "patch"),
+    (Head, "head"),
+    (Options, "options"),
     (Trace, "trace"),
     (Query, "query"),
   ]

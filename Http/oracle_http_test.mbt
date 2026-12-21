@@ -101,6 +101,82 @@ fn oht_url(u : @Http.Url) -> Json {
 }
 
 ///|
+/// Cookie definitions `[name, value, options]` of a client-jar case.
+fn oht_jar_defs(defs : Array[Json]) -> Array[@Http.Cookie] raise {
+  defs.map(d => {
+    guard d is Array([String(name), String(value), Object(o)]) else {
+      fail("http oracle: jar def")
+    }
+    let opts = {
+      ..oht_cookie_options(o),
+      host_only: o.get("hostOnly") is Some(True),
+    }
+    @Http.Cookie::make_cookie_unsafe(name, value, options=opts)
+  })
+}
+
+///|
+fn oht_cookie_json(c : @Http.Cookie) -> Json {
+  let o = c.options
+  let dom : Json = match o {
+    Some({ domain: Some(d), .. }) => Json::string(d)
+    _ => Json::null()
+  }
+  let path : Json = match o {
+    Some({ path: Some(p), .. }) => Json::string(p)
+    _ => Json::null()
+  }
+  let expires : Json = match o {
+    Some({ expires: Some(e), .. }) => Json::number(e.to_double())
+    _ => Json::null()
+  }
+  let max_age : Json = match o {
+    Some({ max_age: Some(m), .. }) =>
+      match m.to_millis() {
+        Some(ms) => Json::number(ms.to_double())
+        None => Json::null()
+      }
+    _ => Json::null()
+  }
+  let host_only = match o {
+    Some(x) => x.host_only
+    None => false
+  }
+  let secure = match o {
+    Some(x) => x.secure
+    None => false
+  }
+  let http_only = match o {
+    Some(x) => x.http_only
+    None => false
+  }
+  let same_site : Json = match o {
+    Some({ same_site: Some(s), .. }) =>
+      Json::string(
+        match s {
+          Strict => "strict"
+          Lax => "lax"
+          NoRestriction => "none"
+        },
+      )
+    _ => Json::null()
+  }
+  {
+    "name": c.name,
+    "value": c.value,
+    "encoded": c.value_encoded,
+    "domain": dom,
+    "path": path,
+    "hostOnly": host_only,
+    "secure": secure,
+    "httpOnly": http_only,
+    "expires": expires,
+    "maxAge": max_age,
+    "sameSite": same_site,
+  }
+}
+
+///|
 fn oht_run(op : String, input : Json) -> Json raise {
   let raised : Json = { "raised": true }
   match (op, input) {
@@ -720,6 +796,89 @@ fn oht_run(op : String, input : Json) -> Json raise {
       }
       { "message": Json::string(e.message()) }
     }
+    (
+      "cookies.mergeIntoArray",
+      Array([Array(existing), String(url), Array(incoming), Number(now, ..)]),
+    ) => {
+      let ex = oht_jar_defs(existing)
+      let cs = @Http.Cookies::from_array(oht_jar_defs(incoming)[:])
+      Json::array(
+        @Http.Cookies::merge_into_array(ex[:], url, cs, now.to_int64()).map(
+          oht_cookie_json,
+        ),
+      )
+    }
+    (
+      "cookies.toRequestCookieHeader",
+      Array([Array(defs), String(url), Number(now, ..)]),
+    ) =>
+      oht_opt(
+        @Http.Cookies::to_request_cookie_header(
+          oht_jar_defs(defs)[:],
+          url,
+          now.to_int64(),
+        ),
+      )
+    ("mime.getType", String(p)) => oht_opt(@Http.Mime::get_type(p))
+    ("mime.getExtension", String(t)) => oht_opt(@Http.Mime::get_extension(t))
+    ("mime.getAllExtensions", String(t)) =>
+      match @Http.Mime::get_all_extensions(t) {
+        Some(xs) => Json::array(xs.map(Json::string))
+        None => Json::null()
+      }
+    ("method.isHttpMethod", String(m)) =>
+      Json::boolean(@Http.HttpMethod::is_http_method(m))
+    ("method.hasBody", String(m)) =>
+      // Effect `HttpMethod.hasBody` takes the raw method string: every method
+      // other than GET, HEAD, OPTIONS and TRACE carries a body.
+      match @Http.HttpMethod::parse(m) {
+        Some(x) if x.to_string() == m => Json::boolean(x.has_body())
+        _ => Json::boolean(true)
+      }
+    ("method.all", _) =>
+      Json::array(@Http.HttpMethod::all().map(m => Json::string(m.to_string())))
+    ("method.allShort", _) =>
+      Json::array(
+        @Http.HttpMethod::all_short().map(p => {
+          Json::array([Json::string(p.0.to_string()), Json::string(p.1)])
+        }),
+      )
+    ("status.fromLiteral", String(l)) =>
+      match @Http.HttpStatus::from_literal(l[:]) {
+        Some(n) => Json::number(n.to_double())
+        None => Json::null()
+      }
+    ("problemDetails", p) => {
+      let schema = @Http.ProblemDetails::schema()
+      match schema.decode_unknown_exit(p, errors=All) {
+        ExitSuccess(v) => {
+          let r = v.to_response()
+          {
+            "decoded": { "ok": schema.encode(v) },
+            "response": {
+              "status": r.status,
+              "headers": oht_pairs(r.wire_headers().iter().collect()),
+              "contentType": oht_opt(r.body.content_type()),
+            },
+          }
+        }
+        ExitFailure(cause) =>
+          {
+            "decoded": {
+              "error": match cause.squash_option() {
+                Some(issue) => Json::string(issue.format(report_input=false))
+                None => Json::string(cause.squash())
+              },
+            },
+            "response": Json::null(),
+          }
+      }
+    }
+    ("problemDetails.constants", _) =>
+      {
+        "contentType": @Http.ProblemDetails::content_type(),
+        "blankType": @Http.ProblemDetails::blank_type(),
+      }
     _ => fail("http oracle: unknown op \{op}")
   }
 }

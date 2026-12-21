@@ -142,6 +142,20 @@ fn oracle_model_generic() -> @Schema.VariantStruct {
 }
 
 ///|
+
+///|
+fn oracle_model_dates() -> @Schema.Model {
+  let clock = oracle_model_clock
+  @Schema.Model::class_("Dates")
+  .add(@Schema.VariantField::new("birthday", @Schema.Model::date()))
+  .add(@Schema.Model::date_with_now("seenDay", clock~))
+  .add(@Schema.Model::date_time_insert("createdAt", clock~))
+  .add(@Schema.Model::date_time_update("updatedAt", clock~))
+  .add(@Schema.Model::date_time_insert_from_number("seenAt", clock~))
+  .add(@Schema.Model::date_time_update_from_number("updatedNum", clock~))
+}
+
+///|
 fn oracle_model_schema(
   name : String,
 ) -> (@Schema.VariantStruct, String, @Schema.Schema[@Schema.Record]) raise {
@@ -159,6 +173,10 @@ fn oracle_model_schema(
     }
     "Order" => {
       let m = oracle_model_order()
+      (m.as_struct(), variant, m.variant(variant))
+    }
+    "Dates" => {
+      let m = oracle_model_dates()
       (m.as_struct(), variant, m.variant(variant))
     }
     "Generic" => {
@@ -183,7 +201,7 @@ fn oracle_model_run(op : String, input : Json) -> Json raise {
       }
       let (_, _, schema) = oracle_model_schema(name)
       let mode : @Schema.Errors = if errors == "all" { All } else { First }
-      match schema.decode_result(value, errors=mode) {
+      match schema.decode_type_result(value, errors=mode) {
         Ok(record) =>
           match schema.encode_result(record) {
             Ok(encoded) => { "ok": encoded }

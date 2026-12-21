@@ -131,7 +131,7 @@ async test "Effect parity: malformed envelopes and feature errors" {
       "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}",
       "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"prompts\":{\"listChanged\":true},\"resources\":{\"subscribe\":true,\"listChanged\":true},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"wire\",\"version\":\"1.0.0\"}}}",
       "{\"jsonrpc\":\"2.0\",\"id\":12,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}",
-      "{\"jsonrpc\":\"2.0\",\"id\":13,\"result\":{}}", "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}",
+      "{\"jsonrpc\":\"2.0\",\"id\":13,\"result\":{}}", "{\"jsonrpc\":\"2.0\",\"id\":-32603,\"error\":{\"_tag\":\"Defect\",\"code\":1,\"message\":\"A defect occurred\",\"data\":\"Invalid request id: [object Object]\"}}",
       "{\"jsonrpc\":\"2.0\",\"id\":15,\"error\":{\"code\":-32602,\"message\":\"Tool 'nope' not found\"}}",
       "{\"jsonrpc\":\"2.0\",\"id\":16,\"error\":{\"code\":-32002,\"message\":\"Resource 'x://y' not found\"}}",
       "{\"jsonrpc\":\"2.0\",\"id\":17,\"error\":{\"code\":-32602,\"message\":\"Prompt 'x' not found\"}}",

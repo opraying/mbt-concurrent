@@ -185,9 +185,9 @@ pub fn Cookies::set_all_cookie(Self, ArrayView[Cookie]) -> Self
 pub fn Cookies::set_cookie(Self, Cookie) -> Self
 pub fn Cookies::size(Self) -> Int32
 pub fn Cookies::to_array(Self) -> Array[Cookie]
-#alias(to_request_cookie_header)
 pub fn Cookies::to_cookie_header(Self) -> String
 pub fn Cookies::to_record(Self) -> Map[String, String]
+pub fn Cookies::to_request_cookie_header(ArrayView[Cookie], String, Int64) -> String?
 pub fn Cookies::to_set_cookie_headers(Self) -> Array[String] raise CookiesError
 
 #derive(Eq, @debug.Debug)

@@ -119,10 +119,7 @@ pub fn ProblemDetails::schema() -> @Schema.Schema[ProblemDetails] {
     decode=json => {
       guard json is Object(map) else {
         raise @Schema.SchemaError::SchemaError(
-          @Schema.Issue::InvalidType(
-            expected="ProblemDetails object",
-            actual=Some(json),
-          ),
+          @Schema.Issue::InvalidType(expected="object", actual=Some(json)),
         )
       }
       let problem_type = match map.get("type") {

@@ -429,10 +429,19 @@ fn request_id_to_json(id : @Rpc.RequestId) -> Json {
 
 ///|
 /// Decode a JSON-RPC request id (`string | integer`).
+fn is_int64_request_id(n : Double) -> Bool {
+  !n.is_nan() &&
+  !n.is_inf() &&
+  n == n.floor() &&
+  n >= -9223372036854775808.0 &&
+  n <= 9223372036854774784.0
+}
+
+///|
 fn request_id_from_json(json : Json) -> @Rpc.RequestId raise McpError {
   match json {
     String(s) => Text(s)
-    Number(_, ..) => Numeric(as_int64(json, "id", "request id"))
+    Number(n, ..) if is_int64_request_id(n) => Numeric(n.to_int64())
     _ => raise McpError::invalid_request("Invalid Request")
   }
 }

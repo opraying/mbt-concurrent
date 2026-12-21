@@ -686,7 +686,6 @@ pub fn Cookies::expire_cookie(
 /// Cookie request header value ("a=1; b=2"): one entry per name, in the order
 /// names first appear, with the value of the cookie set last (Effect
 /// `Cookies.toCookieHeader`).
-#alias(to_request_cookie_header)
 pub fn Cookies::to_cookie_header(self : Cookies) -> String {
   let latest : Map[String, String] = Map([])
   for c in self.cookies {
@@ -759,37 +758,6 @@ fn cookie_default_path(pathname : String) -> String {
 }
 
 ///|
-fn cookie_is_ip_host(host : String) -> Bool {
-  if host.contains(":") {
-    return true
-  }
-  let parts = split_str(host, ".")
-  if parts.length() != 4 {
-    return false
-  }
-  for p in parts {
-    match parse_digits(p) {
-      Some(n) if n >= 0L && n <= 255L => ()
-      _ => return false
-    }
-  }
-  true
-}
-
-///|
-fn cookie_domain_matches(host : String, domain : String) -> Bool {
-  let h = host.to_lower()
-  let d = domain.to_lower()
-  if h == d {
-    return true
-  }
-  if cookie_is_ip_host(h) || !d.contains(".") {
-    return false
-  }
-  h.has_suffix(".\{d}")
-}
-
-///|
 /// Merge cookies set by `url` into an array of client cookies, returning a new
 /// array (Effect Cookies.mergeIntoArray). Handles RFC 6265 host-only scoping,
 /// domain matching, default path derivation, Max-Age/Expires expiry resolution,
@@ -819,10 +787,24 @@ pub fn Cookies::merge_into_array(
           Some(rest) => rest.to_owned().to_lower()
           None => raw_domain.to_lower()
         }
-        if !cookie_domain_matches(host, d) {
-          continue
+        // Effect ~scopeCookie~: a ~Domain~ attribute is rejected for IP hosts
+        // and when it does not domain-match; a single-label attribute is only
+        // kept (host-only) when it equals the host.
+        if d == "" {
+          (Some(host), true)
+        } else {
+          if cookie_request_is_ip(host) ||
+            !cookie_request_domain_matches(host, d) {
+            continue
+          }
+          if d.contains(".") {
+            (Some(d), false)
+          } else if d == host {
+            (Some(host), true)
+          } else {
+            continue
+          }
         }
-        (Some(d), false)
       }
     }
     let path = match base_opts.path {
@@ -879,4 +861,139 @@ pub fn Cookies::merge_into_array(
     }
   }
   out
+}
+
+///|
+/// Effect ~cookieDomain~: the ~Domain~ attribute without a leading dot, lower
+/// cased, or ~None~ when absent or empty.
+fn cookie_domain_key(c : Cookie) -> String? {
+  match c.options {
+    Some({ domain: Some(d), .. }) => {
+      let stripped = match d.strip_prefix(".") {
+        Some(rest) => rest.to_owned()
+        None => d
+      }
+      let stripped = stripped.to_lower()
+      if stripped == "" {
+        None
+      } else {
+        Some(stripped)
+      }
+    }
+    _ => None
+  }
+}
+
+///|
+/// Effect ~cookiePath~: the ~Path~ attribute when it starts with ~"/"~, else ~"/"~.
+fn cookie_path_key(c : Cookie) -> String {
+  match c.options {
+    Some({ path: Some(p), .. }) if p.has_prefix("/") => p
+    _ => "/"
+  }
+}
+
+///|
+fn cookie_request_is_ip(host : String) -> Bool {
+  if host.has_prefix("[") {
+    return true
+  }
+  let parts = split_str(host, ".")
+  if parts.length() != 4 {
+    return false
+  }
+  for p in parts {
+    if p == "" || !p.iter().all(ch => ch >= '0' && ch <= '9') {
+      return false
+    }
+    match parse_digits(p) {
+      Some(n) if n >= 0L && n <= 255L => ()
+      _ => return false
+    }
+  }
+  true
+}
+
+///|
+fn cookie_request_domain_matches(host : String, domain : String) -> Bool {
+  host == domain ||
+  (host.has_suffix(".\{domain}") && !cookie_request_is_ip(host))
+}
+
+///|
+fn cookie_request_path_matches(request_path : String, path : String) -> Bool {
+  if request_path == path {
+    return true
+  }
+  if !request_path.has_prefix(path) {
+    return false
+  }
+  if path.has_suffix("/") {
+    return true
+  }
+  let rc = request_path.to_array()
+  let n = path.to_array().length()
+  n < rc.length() && rc[n] == '/'
+}
+
+///|
+/// Serializes the client cookies (as stored by ~Cookies::merge_into_array~) to
+/// send with a request to ~url~ into a ~Cookie~ header value, keeping only the
+/// cookies whose domain, path, expiry and ~Secure~ flag allow it, longest path
+/// first (Effect ~Cookies.toRequestCookieHeader~). ~None~ when ~url~ does not
+/// parse or no cookie matches.
+pub fn Cookies::to_request_cookie_header(
+  self : ArrayView[Cookie],
+  url : String,
+  now_ms : Int64,
+) -> String? {
+  let parsed = Url::from_string(url) catch { _ => return None }
+  let host = parsed.hostname
+  let secure = parsed.protocol == "https:"
+  let matching : Array[Cookie] = []
+  for cookie in self {
+    let domain = cookie_domain_key(cookie)
+    let o = cookie.options
+    let host_only = match o {
+      Some(x) => x.host_only
+      None => false
+    }
+    let domain_ok = match domain {
+      Some(d) =>
+        if host_only {
+          host == d
+        } else {
+          cookie_request_domain_matches(host, d)
+        }
+      None => false
+    }
+    if !domain_ok {
+      continue
+    }
+    if !cookie_request_path_matches(parsed.pathname, cookie_path_key(cookie)) {
+      continue
+    }
+    let expired = match o {
+      Some({ expires: Some(e), .. }) => !(e > now_ms)
+      _ => false
+    }
+    if expired {
+      continue
+    }
+    let is_secure = match o {
+      Some(x) => x.secure
+      None => false
+    }
+    if !secure && is_secure {
+      continue
+    }
+    matching.push(cookie)
+  }
+  if matching.is_empty() {
+    return None
+  }
+  matching.sort_by((a, b) => {
+    cookie_path_key(b).length().compare(cookie_path_key(a).length())
+  })
+  Some(matching.map(c => "\{c.name}=\{c.value_encoded}").join("; "))
 }

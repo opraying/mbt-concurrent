@@ -264,15 +264,15 @@ fn batch_response_to_json(msg : JsonRpcMessage) -> Json {
 fn with_fractional_id_surrogate(json : Json) -> Json {
   guard json is Object(m) else { return json }
   guard m.get("method") is Some(String(_)) else { return json }
-  guard m.get("id") is Some(Number(n, ..) as raw) else { return json }
-  if n.is_nan() || n.is_inf() || n == n.floor() {
+  guard m.get("id") is Some(Number(n, ..)) else { return json }
+  if n.is_nan() || n.is_inf() || is_int64_request_id(n) {
     return json
   }
   let out : Map[String, Json] = Map([])
   for k, v in m {
     out[k] = v
   }
-  out["id"] = Json::string(fractional_id_surrogate(raw))
+  out["id"] = Json::string(fractional_id_surrogate(Json::number(n)))
   Json::object(out)
 }
 
