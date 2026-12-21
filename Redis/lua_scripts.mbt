@@ -954,3 +954,27 @@ fn lua_pq_trim_failed() -> String {
     #|return removed
   s
 }
+
+///|
+/// Effect Persistence setManyRedis Lua script.
+fn lua_persistence_set_many() -> String {
+  let s =
+    #|local num_sets = tonumber(ARGV[1])
+    #|local num_expires = tonumber(ARGV[2])
+    #|local index = 3
+    #|
+    #|for i = 1, num_sets do
+    #|  local key = KEYS[i]
+    #|  local value = ARGV[index]
+    #|  redis.call("SET", key, value)
+    #|  index = index + 1
+    #|end
+    #|
+    #|for i = 1, num_expires do
+    #|  local key = KEYS[num_sets + i]
+    #|  local expire = tonumber(ARGV[index])
+    #|  redis.call("PEXPIRE", key, expire)
+    #|  index = index + 1
+    #|end
+  s
+}

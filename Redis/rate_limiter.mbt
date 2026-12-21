@@ -113,7 +113,7 @@ pub async fn RateLimiterRedisStore::fixed_window(
   limit? : Double,
 ) -> @Concurrent.Outcome[(Double, Int64), RedisError] noraise {
   let rkey = self.redis_key(key)
-  let refill = duration_to_ms_ceil(refill_rate).to_double()
+  let refill = duration_to_ms_ceil(refill_rate)
   let args : Array[String] = [tokens.to_string(), refill.to_string()]
   match limit {
     Some(n) => args.push(n.to_string())
@@ -142,8 +142,8 @@ pub async fn RateLimiterRedisStore::token_bucket(
   allow_overflow~ : Bool,
 ) -> @Concurrent.Outcome[(Double, Double), RedisError] noraise {
   let rkey = self.redis_key(key)
-  let refill = duration_to_ms_ceil(refill_rate).to_double()
-  let now = self.clock.now_ms().to_double()
+  let refill = duration_to_ms_ceil(refill_rate)
+  let now = self.clock.now_ms()
   let overflow = if allow_overflow { "1" } else { "0" }
   match
     self.redis.eval(rate_token_script, keys=[rkey, rkey + ":refill"], args=[
