@@ -86,3 +86,32 @@ test "from_url keeps a literal plus in the userinfo password" {
   let query = must_from_url("redis://127.0.0.1/0?password=p@ss+word")
   assert_eq(query.password, Some("p@ss word"))
 }
+
+///|
+test "RedisConfig Debug output redacts password" {
+  let cfg = @Redis.RedisConfig::make(password="super-secret-pw")
+  let dbg = @debug.to_string(cfg)
+  assert_true(dbg.contains("<redacted>"))
+  assert_false(dbg.contains("super-secret-pw"))
+  let no_pw = @Redis.RedisConfig::make()
+  let dbg_none = @debug.to_string(no_pw)
+  assert_true(dbg_none.contains("password: None"))
+}
+
+///|
+test "from_url rejects out-of-range db, min_connections, and connect_timeout overflow" {
+  for
+    bad_url in [
+      "redis://127.0.0.1/3000000000", "redis://127.0.0.1?db=3000000000", "redis://127.0.0.1?min_connections=3000000000",
+      "redis://127.0.0.1?connect_timeout=2147484",
+    ] {
+    try {
+      ignore(@Redis.RedisConfig::from_url(bad_url))
+      fail("expected invalid URL to fail: " + bad_url)
+    } catch {
+      _ => ()
+    }
+  }
+  let ok_cfg = must_from_url("redis://127.0.0.1?connect_timeout=2147483")
+  assert_eq(ok_cfg.connect_timeout_ms, 2147483000)
+}

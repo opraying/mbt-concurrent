@@ -148,8 +148,9 @@ fn migrations_table_ddl(sql : SqlClient, table : String) -> Fragment {
   let t = identifier(table)
   sql.on_dialect_or_else(
     mssql=() => {
+      let escaped_table = table.replace_all(old="'", new="''")
       literal("IF OBJECT_ID(N'") +
-      literal(table) +
+      literal(escaped_table) +
       literal("', N'U') IS NULL\n  CREATE TABLE ") +
       t +
       literal(

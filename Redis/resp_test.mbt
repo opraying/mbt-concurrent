@@ -126,3 +126,43 @@ test "RESP rejects a negative bulk or array length other than -1" {
     _ => ()
   }
 }
+
+///|
+test "RespReader rejects RESP lines exceeding max_size" {
+  let r1 = @Redis.RespReader::new(max_size=4)
+  r1.feed(utf("+abcd\r\n"))
+  assert_eq(must_next(r1), Some(@Redis.RedisValue::Simple("abcd")))
+
+  let r2 = @Redis.RespReader::new(max_size=4)
+  r2.feed(utf("+abcde\r\n"))
+  try {
+    ignore(r2.next())
+    fail("expected oversized RESP line to fail")
+  } catch {
+    _ => ()
+  }
+
+  let r3 = @Redis.RespReader::new(max_size=4)
+  r3.feed(utf("+abcde"))
+  try {
+    ignore(r3.next())
+    fail("expected oversized unterminated RESP line to fail")
+  } catch {
+    _ => ()
+  }
+}
+
+///|
+test "RESP rejects deeply nested arrays exceeding max depth" {
+  let buf = @buffer.Buffer()
+  for _ in 0..<140 {
+    buf.write_string_utf8("*1\r\n")
+  }
+  buf.write_string_utf8(":1\r\n")
+  try {
+    ignore(@Redis.decode_value(buf.to_bytes()))
+    fail("expected deeply nested RESP array to fail")
+  } catch {
+    _ => ()
+  }
+}

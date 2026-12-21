@@ -122,3 +122,23 @@ async test "PersistedQueueSql: make_storage_sql queues run the SQL store stateme
   )
   assert_eq(log.length(), 3)
 }
+
+///|
+async test "PersistedQueueSql on mssql escapes single quotes in index name literals" {
+  let mssql_drv = migrations_driver(Mssql, None)
+  let ran = ok(
+    @Sql.Migrator::make().run(
+      mssql_drv.client(),
+      loader=@Sql.PersistedQueueSql::migrations_sql(
+        mssql_drv.client(),
+        table_name="it's_q",
+      ),
+      table="it's_q_migrations",
+    ),
+  )
+  assert_eq(ran, [(1, "create_table"), (2, "upgrade_schema")])
+  let log = mssql_drv.sql_log()
+  assert_true(log.iter().any(s => s.contains("N'idx_it''s_q_id'")))
+  assert_true(log.iter().any(s => s.contains("N'idx_it''s_q_take'")))
+  assert_true(log.iter().any(s => s.contains("N'idx_it''s_q_update'")))
+}

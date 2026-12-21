@@ -149,7 +149,7 @@ pub fn Redis::stats(Self) -> @State.PoolStats
 pub async fn Redis::subscribe(Self, String, @Async.AsyncScope) -> @Concurrent.Outcome[RedisSubscription, RedisError] noraise
 pub fn Redis::tag() -> @Layer.ServiceTag[Self]
 
-#derive(Eq, @debug.Debug)
+#derive(Eq)
 pub(all) struct RedisConfig {
   host : String
   port : Int32
@@ -168,6 +168,7 @@ pub(all) struct RedisConfig {
 pub fn RedisConfig::config(base? : Self, url? : @Config.Config[String], host? : @Config.Config[String], port? : @Config.Config[Int32], username? : @Config.Config[String], password? : @Config.Config[String], database? : @Config.Config[Int32]) -> @Config.Config[Self]
 pub fn RedisConfig::from_url(String, base? : Self) -> Self raise RedisError
 pub fn RedisConfig::make(host? : String, port? : Int32, username? : String, password? : String, database? : Int32, tls? : Bool, tls_trust? : @Net.TlsTrust, connect_timeout_ms? : Int32, max_connections? : Int32, min_connections? : Int32, idle_timeout_ms? : Int64, acquire_timeout_ms? : Int32, pool? : PoolOptions) -> Self
+pub impl @debug.Debug for RedisConfig
 
 pub struct RedisConn {
   // private fields

@@ -178,9 +178,12 @@ fn RespReader::compact(self : RespReader) -> Unit {
 ///|
 /// The next complete value, or `None` if more bytes are needed. Protocol errors
 /// are raised as `RedisError::Protocol`.
+let max_resp_depth : Int32 = 128
+
+///|
 pub fn RespReader::next(self : RespReader) -> RedisValue? raise RedisError {
   let data = self.bytes()
-  match parse_value(data, self.start, self.max_size) {
+  match parse_value(data, self.start, self.max_size, 0) {
     None => None
     Some((value, next)) => {
       self.start = next
@@ -199,38 +202,65 @@ fn parse_value(
   data : Bytes,
   pos : Int32,
   max_size : Int32,
+  depth : Int32,
 ) -> (RedisValue, Int32)? raise RedisError {
+  if depth > max_resp_depth {
+    raise redis_protocol_error(
+      "RESP nesting exceeds max depth \{max_resp_depth}",
+    )
+  }
   if pos >= data.length() {
     return None
   }
   match data[pos] {
     b'+' => {
-      guard parse_line(data, pos + 1) is Some((text, next)) else { return None }
+      guard parse_line(data, pos + 1, max_size) is Some((text, next)) else {
+        return None
+      }
       Some((Simple(text), next))
     }
     b'-' => {
-      guard parse_line(data, pos + 1) is Some((text, next)) else { return None }
+      guard parse_line(data, pos + 1, max_size) is Some((text, next)) else {
+        return None
+      }
       Some((Error(text), next))
     }
     b':' => {
-      guard parse_line(data, pos + 1) is Some((text, next)) else { return None }
+      guard parse_line(data, pos + 1, max_size) is Some((text, next)) else {
+        return None
+      }
       Some((Integer(parse_resp_int(text)), next))
     }
     b'$' => parse_bulk(data, pos + 1, max_size)
-    b'*' => parse_array(data, pos + 1, max_size)
+    b'*' => parse_array(data, pos + 1, max_size, depth)
     other =>
       raise redis_protocol_error("unexpected RESP type byte \{other.to_int()}")
   }
 }
 
 ///|
-fn parse_line(data : Bytes, pos : Int32) -> (String, Int32)? raise RedisError {
+fn parse_line(
+  data : Bytes,
+  pos : Int32,
+  max_size : Int32,
+) -> (String, Int32)? raise RedisError {
   let mut i = pos
   while i + 1 < data.length() {
     if data[i] == b'\r' && data[i + 1] == b'\n' {
+      if i - pos > max_size {
+        raise redis_protocol_error("RESP line exceeds max size \{max_size}")
+      }
       return Some((bytes_to_ascii(data[pos:i].to_owned()), i + 2))
     }
+    if i - pos >= max_size {
+      raise redis_protocol_error("RESP line exceeds max size \{max_size}")
+    }
     i = i + 1
+  }
+  let avail = data.length() - pos
+  if avail > max_size + 1 ||
+    (avail == max_size + 1 && data[data.length() - 1] != b'\r') {
+    raise redis_protocol_error("RESP line exceeds max size \{max_size}")
   }
   None
 }
@@ -241,7 +271,9 @@ fn parse_bulk(
   pos : Int32,
   max_size : Int32,
 ) -> (RedisValue, Int32)? raise RedisError {
-  guard parse_line(data, pos) is Some((len_text, body)) else { return None }
+  guard parse_line(data, pos, max_size) is Some((len_text, body)) else {
+    return None
+  }
   let len = parse_resp_int(len_text)
   if len < 0L {
     if len == -1L {
@@ -267,8 +299,11 @@ fn parse_array(
   data : Bytes,
   pos : Int32,
   max_size : Int32,
+  depth : Int32,
 ) -> (RedisValue, Int32)? raise RedisError {
-  guard parse_line(data, pos) is Some((len_text, next)) else { return None }
+  guard parse_line(data, pos, max_size) is Some((len_text, next)) else {
+    return None
+  }
   let len = parse_resp_int(len_text)
   if len < 0L {
     if len == -1L {
@@ -284,7 +319,7 @@ fn parse_array(
   let mut cur = next
   let mut i = 0
   while i < n {
-    match parse_value(data, cur, max_size) {
+    match parse_value(data, cur, max_size, depth + 1) {
       None => return None
       Some((value, after)) => {
         items.push(value)
@@ -314,7 +349,7 @@ fn bytes_to_ascii(data : Bytes) -> String raise RedisError {
 /// Decode one complete RESP2 value from `data`. Fails if the buffer is
 /// incomplete or contains trailing bytes after the value.
 pub fn decode_value(data : Bytes) -> RedisValue raise RedisError {
-  match parse_value(data, 0, 33554432) {
+  match parse_value(data, 0, 33554432, 0) {
     None => raise redis_protocol_error("incomplete RESP value")
     Some((value, next)) => {
       if next != data.length() {

@@ -31,7 +31,7 @@ pub fn PoolOptions::default() -> PoolOptions {
 
 ///|
 /// Redis client configuration: address, credentials, database, TLS, and pools.
-#derive(Eq, @debug.Debug)
+#derive(Eq)
 pub(all) struct RedisConfig {
   host : String
   port : Int32
@@ -53,6 +53,29 @@ pub(all) struct RedisConfig {
   acquire_timeout_ms : Int32?
   /// Pool used by `Redis::reserve`.
   pool : PoolOptions
+}
+
+///|
+pub impl @debug.Debug for RedisConfig with fn to_repr(self) {
+  let redacted_password = match self.password {
+    Some(_) => @debug.Repr::literal("Some(\"<redacted>\")")
+    None => @debug.Repr::literal("None")
+  }
+  @debug.Repr::record({
+    "host": @debug.Repr(self.host),
+    "port": @debug.Repr(self.port),
+    "username": @debug.Repr(self.username),
+    "password": redacted_password,
+    "database": @debug.Repr(self.database),
+    "tls": @debug.Repr(self.tls),
+    "tls_trust": @debug.Repr(self.tls_trust),
+    "connect_timeout_ms": @debug.Repr(self.connect_timeout_ms),
+    "max_connections": @debug.Repr(self.max_connections),
+    "min_connections": @debug.Repr(self.min_connections),
+    "idle_timeout_ms": @debug.Repr(self.idle_timeout_ms),
+    "acquire_timeout_ms": @debug.Repr(self.acquire_timeout_ms),
+    "pool": @debug.Repr(self.pool),
+  })
 }
 
 ///|
@@ -163,6 +186,18 @@ fn parse_non_negative_i64(
 }
 
 ///|
+fn parse_non_negative_i32(
+  name : String,
+  text : String,
+) -> Int32 raise RedisError {
+  let n = parse_non_negative_i64(name, text)
+  if n > 2147483647L {
+    raise redis_config_error("invalid \{name}: \{text}")
+  }
+  n.to_int()
+}
+
+///|
 /// Parses `redis://[username:password@]host[:port][/db][?params]` (also
 /// `rediss://` for TLS). Supported query parameters: `db`, `username`,
 /// `password`, `connect_timeout` (seconds), `max_connections`,
@@ -253,7 +288,7 @@ pub fn RedisConfig::from_url(
   if path != "" {
     let db_text = percent_decode(path)
     if db_text != "" {
-      cfg = { ..cfg, database: parse_non_negative_i64("db", db_text).to_int(), }
+      cfg = { ..cfg, database: parse_non_negative_i32("db", db_text), }
     }
   }
   if query != "" {
@@ -271,19 +306,21 @@ pub fn RedisConfig::from_url(
       }
       match k {
         "db" | "database" =>
-          cfg = { ..cfg, database: parse_non_negative_i64("db", v).to_int(), }
+          cfg = { ..cfg, database: parse_non_negative_i32("db", v), }
         "username" =>
           cfg = { ..cfg, username: if v == "" { None } else { Some(v) }, }
         "password" => cfg = { ..cfg, password: Some(v), }
-        "connect_timeout" =>
-          cfg = { ..cfg, connect_timeout_ms: parse_positive(k, v) * 1000, }
+        "connect_timeout" => {
+          let secs = parse_positive(k, v)
+          if secs > 2147483 {
+            raise redis_config_error("invalid \{k}: \{v}")
+          }
+          cfg = { ..cfg, connect_timeout_ms: secs * 1000, }
+        }
         "max_connections" =>
           cfg = { ..cfg, max_connections: parse_positive(k, v), }
         "min_connections" =>
-          cfg = {
-            ..cfg,
-            min_connections: parse_non_negative_i64(k, v).to_int(),
-          }
+          cfg = { ..cfg, min_connections: parse_non_negative_i32(k, v), }
         "idle_timeout" =>
           cfg = { ..cfg, idle_timeout_ms: parse_non_negative_i64(k, v), }
         "acquire_timeout" =>

@@ -458,20 +458,31 @@ async fn PersistedQueueSqlStore::maintain(
   self : PersistedQueueSqlStore,
   name : String,
   max_attempts : Int32,
-) -> Unit noraise {
+) -> @Concurrent.Outcome[Unit, SqlError] noraise {
   let now = self.clock.now_ms()
   match self.fail_expired_due.get(name) {
     None => self.fail_expired_due[name] = now + self.lock_refresh_ms
     Some(due) =>
       if now >= due {
         self.fail_expired_due[name] = now + self.lock_refresh_ms
-        ignore(self.fail_expired(name, max_attempts~))
+        match self.fail_expired(name, max_attempts~) {
+          Interrupted(r) => return Interrupted(r)
+          InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
+          Defect(d) => return Defect(d)
+          Success(_) | Failure(_) | FailureWithCleanup(_, _) => ()
+        }
       }
   }
   if now >= self.refresh_due_ms {
     self.refresh_due_ms = now + self.lock_refresh_ms
-    ignore(self.refresh_locks())
+    match self.refresh_locks() {
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
+      Defect(d) => return Defect(d)
+      Success(_) | Failure(_) | FailureWithCleanup(_, _) => ()
+    }
   }
+  Success(())
 }
 
 ///|
@@ -487,7 +498,12 @@ pub async fn PersistedQueueSqlStore::poll(
   @Persistence.PersistedQueueClaim?,
   @Persistence.StoreError,
 ] noraise {
-  self.maintain(name, max_attempts)
+  match self.maintain(name, max_attempts) {
+    Interrupted(r) => return Interrupted(r)
+    InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
+    Defect(d) => return Defect(d)
+    Success(_) | Failure(_) | FailureWithCleanup(_, _) => ()
+  }
   let lock = (self.next_lock)()
   let lock_sql = pq_wrap_string(self.sql, lock)
   let frag = self.poll_statement(name, max_attempts, lock_sql)

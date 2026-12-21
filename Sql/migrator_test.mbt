@@ -187,3 +187,15 @@ async test "from_file_system loads NNNN_name.sql files and dump_schema runs afte
     is Failure(MigrationError(kind=Failed, ..)),
   )
 }
+
+///|
+async test "Migrator on mssql escapes single quotes in table name" {
+  let driver = migrations_driver(Mssql, None)
+  let loader = @Sql.from_record([("0001_init", step("CREATE a"))])
+  let ran = ok(
+    @Sql.Migrator::make().run(driver.client(), loader~, table="it's_mig"),
+  )
+  assert_eq(ran, [(1, "init")])
+  let ddl = driver.sql_log()[0]
+  assert_true(ddl.contains("IF OBJECT_ID(N'it''s_mig', N'U') IS NULL"))
+}

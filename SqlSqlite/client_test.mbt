@@ -307,3 +307,76 @@ async test "memory: engine stays in a transaction after ROLLBACK TO SAVEPOINT" {
   assert_false(sql.in_transaction())
   client.close()
 }
+
+///|
+async test "memory: with_transaction handles ON CONFLICT ROLLBACK cleanly without cleanup failure" {
+  let client = open_memory()
+  let sql = client.sql()
+  let _ = ok(
+    sql
+    .unsafe_("CREATE TABLE u (id INTEGER PRIMARY KEY ON CONFLICT ROLLBACK)")
+    .raw(),
+  )
+  let _ = ok(sql.unsafe_("INSERT INTO u (id) VALUES (1)").raw())
+
+  // SQLite auto-rolls back the transaction on conflict; sqlite_rollback must
+  // detect that no transaction is active and return a clean Failure (not
+  // FailureWithCleanup from a failing ROLLBACK).
+  let out : @Concurrent.Outcome[Unit, @Sql.SqlError] = sql.with_transaction(tx => {
+    match tx.unsafe_("INSERT INTO u (id) VALUES (1)").raw() {
+      Success(_) => Success(())
+      Failure(e) => Failure(e)
+      FailureWithCleanup(e, cs) => FailureWithCleanup(e, cs)
+      Interrupted(r) => Interrupted(r)
+      InterruptedWithCleanup(r, cs) => InterruptedWithCleanup(r, cs)
+      Defect(d) => Defect(d)
+    }
+  })
+  match out {
+    Failure(_) => ()
+    other =>
+      fail(
+        "expected clean Failure after ON CONFLICT ROLLBACK, got: " +
+        @debug.to_string(other),
+      )
+  }
+
+  // Connection remains usable for a subsequent transaction.
+  let _ = ok(
+    sql.with_transaction(tx => {
+      let _ = ok(tx.unsafe_("INSERT INTO u (id) VALUES (2)").raw())
+      Success(())
+    }),
+  )
+  let rows = ok(sql.unsafe_("SELECT id FROM u ORDER BY id").execute())
+  assert_eq(rows.length(), 2)
+  assert_false(sql.in_transaction())
+  client.close()
+}
+
+///|
+async test "memory: comment-prefixed SQL updates command tag" {
+  let client = open_memory()
+  let sql = client.sql()
+  let _ = ok(sql.unsafe_("CREATE TABLE c (id INTEGER PRIMARY KEY)").raw())
+  let sel = ok(sql.unsafe_("-- leading line comment\nSELECT 1 AS v").raw())
+  assert_eq(sel.command, "SELECT")
+  let ins = ok(
+    sql.unsafe_("/* block */ /* two */ INSERT INTO c (id) VALUES (1)").raw(),
+  )
+  assert_eq(ins.command, "INSERT")
+  client.close()
+}
+
+///|
+async test "memory: single-statement prepare rejects trailing statements on all targets" {
+  let client = open_memory()
+  let sql = client.sql()
+  match sql.unsafe_("SELECT 1; SELECT 2").raw() {
+    Failure(_) => ()
+    _ => fail("expected multi-statement SQL to be rejected")
+  }
+  let ok_comment = ok(sql.unsafe_("SELECT 1 AS v; -- trailing comment").raw())
+  assert_eq(ok_comment.rows.length(), 1)
+  client.close()
+}

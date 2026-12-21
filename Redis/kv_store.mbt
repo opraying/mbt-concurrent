@@ -192,7 +192,21 @@ async fn redis_cas(
     @utf8.encode(has_new),
     nv,
   ]
-  match redis.send_bytes(ev[:]) {
+  let mut reply = redis.send_bytes(ev[:])
+  // NOSCRIPT: the server dropped its script cache (SCRIPT FLUSH / restart)
+  // between SCRIPT LOAD and EVALSHA. Reload once and retry.
+  let missing = match reply {
+    Failure(e) | FailureWithCleanup(e, _) => e.is_noscript()
+    _ => false
+  }
+  if missing {
+    match redis.send("SCRIPT", args=["LOAD", cas_script.lua]) {
+      Success(_) => ()
+      other => return map_store(other).map(_ => false)
+    }
+    reply = redis.send_bytes(ev[:])
+  }
+  match reply {
     Success(v) =>
       Success(
         match redis_value_int(v) {

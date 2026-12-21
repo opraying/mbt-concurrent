@@ -276,14 +276,64 @@ fn engine_is_open(db : EngineDb) -> Bool {
 }
 
 ///|
+fn engine_probe_in_transaction(db : EngineDb) -> Bool {
+  let statement : Ref[UInt64] = { val: sqlite3_null_handle(), }
+  let tail : Ref[Int32] = { val: -1, }
+  let begin_sql = "BEGIN"
+  let prep_rc = sqlite3_prepare16_v2_import(
+    db.handle,
+    begin_sql,
+    0,
+    begin_sql.length(),
+    statement,
+    tail,
+  )
+  if prep_rc != SQLITE_OK || statement.val == sqlite3_null_handle() {
+    return db.in_tx.val
+  }
+  let step_rc = sqlite3_step_import(statement.val)
+  ignore(sqlite3_finalize_import(statement.val))
+  if step_rc == SQLITE_DONE {
+    let rb_stmt : Ref[UInt64] = { val: sqlite3_null_handle(), }
+    let rb_tail : Ref[Int32] = { val: -1, }
+    let rb_sql = "ROLLBACK"
+    let rb_prep = sqlite3_prepare16_v2_import(
+      db.handle,
+      rb_sql,
+      0,
+      rb_sql.length(),
+      rb_stmt,
+      rb_tail,
+    )
+    if rb_prep == SQLITE_OK && rb_stmt.val != sqlite3_null_handle() {
+      ignore(sqlite3_step_import(rb_stmt.val))
+      ignore(sqlite3_finalize_import(rb_stmt.val))
+    }
+    db.in_tx.val = false
+    false
+  } else {
+    let err = engine_error_of(db, step_rc)
+    if err.message.contains("within a transaction") {
+      db.in_tx.val = true
+      true
+    } else {
+      db.in_tx.val
+    }
+  }
+}
+
+///|
 fn engine_is_transaction(db : EngineDb) -> Bool {
-  db.open.val && db.in_tx.val
+  if !db.open.val {
+    return false
+  }
+  engine_probe_in_transaction(db)
 }
 
 ///|
 fn engine_note_sql(db : EngineDb, sql : String) -> Unit {
   let tag = command_tag(sql)
-  if tag == "BEGIN" {
+  if tag == "BEGIN" || tag == "SAVEPOINT" {
     db.in_tx.val = true
   } else if sql_closes_transaction(sql) {
     db.in_tx.val = false

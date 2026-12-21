@@ -86,6 +86,7 @@ fn pq_sql_migrations(
       Success(_) => ()
       other => return other
     }
+    let escaped_table_name = table_name.replace_all(old="'", new="''")
     let idx_id = identifier("idx_\{table_name}_id")
     let idx_take = identifier("idx_\{table_name}_take")
     let idx_update = identifier("idx_\{table_name}_update")
@@ -103,7 +104,7 @@ fn pq_sql_migrations(
       mssql=() => {
         (
           literal(
-            "IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'idx_\{table_name}_id') CREATE UNIQUE INDEX ",
+            "IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'idx_\{escaped_table_name}_id') CREATE UNIQUE INDEX ",
           ) +
           idx_id +
           literal(" ON ") +
@@ -141,7 +142,7 @@ fn pq_sql_migrations(
       mssql=() => {
         (
           literal(
-            "IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'idx_\{table_name}_take') CREATE INDEX ",
+            "IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'idx_\{escaped_table_name}_take') CREATE INDEX ",
           ) +
           idx_take +
           literal(" ON ") +
@@ -179,7 +180,7 @@ fn pq_sql_migrations(
       mssql=() => {
         (
           literal(
-            "IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'idx_\{table_name}_update') CREATE INDEX ",
+            "IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'idx_\{escaped_table_name}_update') CREATE INDEX ",
           ) +
           idx_update +
           literal(" ON ") +

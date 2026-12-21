@@ -108,6 +108,12 @@ fn queue_keys(prefix : String, name : String) -> QueueKeys {
 }
 
 ///|
+fn json_hex_digit(n : Int32) -> Char {
+  let digits = "0123456789abcdef"
+  digits[n].unsafe_to_char()
+}
+
+///|
 fn json_escape(s : String) -> String {
   let sb = StringBuilder()
   sb.write_char('"')
@@ -118,7 +124,16 @@ fn json_escape(s : String) -> String {
       '\n' => sb.write_string("\\n")
       '\r' => sb.write_string("\\r")
       '\t' => sb.write_string("\\t")
-      _ => sb.write_char(c)
+      _ =>
+        if c.to_int() < 0x20 {
+          // Other C0 control characters must be escaped in JSON strings.
+          let n = c.to_int()
+          sb.write_string("\\u00")
+          sb.write_char(json_hex_digit(n / 16))
+          sb.write_char(json_hex_digit(n % 16))
+        } else {
+          sb.write_char(c)
+        }
     }
   }
   sb.write_char('"')
@@ -234,7 +249,10 @@ async fn lock_refresh_loop(
     if slept is None || scope.is_closed() {
       break
     }
-    ignore(expire_active_locks(state))
+    match expire_active_locks(state) {
+      Interrupted(_) | InterruptedWithCleanup(_, _) | Defect(_) => break
+      Success(_) | Failure(_) | FailureWithCleanup(_, _) => ()
+    }
   }
 }
 
@@ -367,7 +385,12 @@ async fn queue_poll(
 ] noraise {
   let keys = queue_keys(state.val.prefix, name)
   ignore(state.val.poll_interval)
-  ignore(expire_active_locks(state))
+  match expire_active_locks(state) {
+    Interrupted(r) => return Interrupted(r)
+    InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
+    Defect(d) => return Defect(d)
+    Success(_) | Failure(_) | FailureWithCleanup(_, _) => ()
+  }
   let now = state.val.clock.now_ms()
   match
     map_pq(
@@ -464,7 +487,12 @@ async fn queue_settle(
   retry_delay : (Int32) -> @Concurrent.Duration,
   settlement : @Persistence.PersistedQueueSettlement,
 ) -> @Concurrent.Outcome[Unit, @Persistence.StoreError] noraise {
-  ignore(expire_active_locks(state))
+  match expire_active_locks(state) {
+    Interrupted(r) => return Interrupted(r)
+    InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
+    Defect(d) => return Defect(d)
+    Success(_) | Failure(_) | FailureWithCleanup(_, _) => ()
+  }
   let now = state.val.clock.now_ms()
   let sent = match settlement {
     Completed =>

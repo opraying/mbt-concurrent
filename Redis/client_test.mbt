@@ -375,3 +375,78 @@ test "lua_sha1 is stable for the CAS script" {
   assert_eq(sha.length(), 40)
   assert_eq(sha, @Redis.lua_sha1(@Redis.lua_cas()))
 }
+
+///|
+async test "NOSCRIPT reloads and retries without invalidating the connection" {
+  @async.with_task_group(tg => {
+    let store = FakeRedis::new()
+    let connects : Ref[Int32] = { val: 0, }
+    let transport : @Redis.RedisTransport = _config => {
+      connects.val = connects.val + 1
+      let (client, server) = @Net.Socket::pair()
+      tg.spawn_bg(() => fake_serve(server, store))
+      Success(client)
+    }
+    let redis = @Redis.Redis::make(
+      @Redis.RedisConfig::make(max_connections=1, min_connections=0),
+      transport~,
+    )
+    // First eval hits NOSCRIPT on FakeRedis, reloads via SCRIPT LOAD, and
+    // retries on the exact same connection.
+    assert_eq(
+      expect_val(
+        redis.eval(
+          @Redis.redis_script(@Redis.lua_cas(), number_of_keys=1),
+          keys=["k"],
+          args=["0", "", "1", "v1"],
+        ),
+      ),
+      @Redis.RedisValue::Integer(1L),
+    )
+    assert_eq(connects.val, 1)
+
+    // Simulate Redis SCRIPT FLUSH: redis_cas must also reload and retry once
+    // without closing/reopening the connection.
+    let kv = redis.key_value_store(prefix="")
+    assert_eq(
+      expect_store(
+        kv.compare_and_set("k", expected=Some("v1"), new_value=Some("v2")),
+      ),
+      true,
+    )
+    store.val.scripts.clear()
+    assert_eq(
+      expect_store(
+        kv.compare_and_set("k", expected=Some("v2"), new_value=Some("v3")),
+      ),
+      true,
+    )
+    assert_eq(expect_store(kv.get("k")), Some("v3"))
+    assert_eq(connects.val, 1)
+
+    // Also verify Connection::eval on a reserved connection survives SCRIPT FLUSH.
+    let scope = @Async.AsyncScope::new()
+    match redis.reserve(scope) {
+      Success(conn) => {
+        store.val.scripts.clear()
+        assert_eq(
+          expect_val(
+            conn.eval(
+              @Redis.redis_script(@Redis.lua_cas(), number_of_keys=1),
+              keys=["k"],
+              args=["1", "v3", "1", "v4"],
+            ),
+          ),
+          @Redis.RedisValue::Integer(1L),
+        )
+        assert_eq(
+          expect_val(conn.send("GET", args=["k"])),
+          @Redis.RedisValue::Bulk(@utf8.encode("v4")),
+        )
+      }
+      _ => fail("expected reserved connection")
+    }
+    ignore(scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 1000))
+    redis.close()
+  })
+}

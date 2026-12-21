@@ -103,62 +103,76 @@ fn EngineError::to_sql_error(
 }
 
 ///|
-fn extra_sql(sql : String, tail_offset : Int32) -> Bool {
-  if tail_offset < 0 || tail_offset >= sql.length() {
-    return false
-  }
-  let tail = sql.clamped_view(start=tail_offset)
-  for i in 0..<tail.length() {
-    let c = tail.code_unit_at(i).to_int()
-    // whitespace, ';'
-    if c == 32 || c == 9 || c == 10 || c == 13 || c == 59 {
-      continue
-    }
-    return true
-  }
-  false
-}
-
-///|
-fn command_tag(sql : String) -> String {
-  let mut i = 0
-  let n = sql.length()
-  while i < n {
-    let c = sql.code_unit_at(i).to_int()
-    if c == 32 || c == 9 || c == 10 || c == 13 || c == 40 {
-      i += 1
-    } else {
-      break
-    }
-  }
-  let start = i
-  while i < n {
-    let c = sql.code_unit_at(i).to_int()
-    if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
-      i += 1
-    } else {
-      break
-    }
-  }
-  if i <= start {
-    return "OK"
-  }
-  sql.clamped_view(start~, end=i).to_owned().to_upper()
-}
-
-///|
-fn skip_sql_space(sql : String, start : Int32) -> Int32 {
+fn skip_sql_trivia(
+  sql : String,
+  start : Int32,
+  skip_semi : Bool,
+  skip_lparen : Bool,
+) -> Int32 {
   let mut i = start
   let n = sql.length()
   while i < n {
     let c = sql.code_unit_at(i).to_int()
-    if c == 32 || c == 9 || c == 10 || c == 13 || c == 40 {
+    if c == 32 ||
+      c == 9 ||
+      c == 10 ||
+      c == 13 ||
+      (skip_semi && c == 59) ||
+      (skip_lparen && c == 40) {
       i += 1
+    } else if c == 45 && i + 1 < n && sql.code_unit_at(i + 1).to_int() == 45 {
+      // -- line comment
+      i += 2
+      while i < n && sql.code_unit_at(i).to_int() != 10 {
+        i += 1
+      }
+      if i < n {
+        i += 1
+      }
+    } else if c == 47 && i + 1 < n && sql.code_unit_at(i + 1).to_int() == 42 {
+      // /* ... */ block comment
+      i += 2
+      let mut closed = false
+      while i + 1 < n {
+        if sql.code_unit_at(i).to_int() == 42 &&
+          sql.code_unit_at(i + 1).to_int() == 47 {
+          i += 2
+          closed = true
+          break
+        }
+        i += 1
+      }
+      if !closed {
+        i = n
+      }
     } else {
       break
     }
   }
   i
+}
+
+///|
+fn extra_sql(sql : String, tail_offset : Int32) -> Bool {
+  if tail_offset < 0 || tail_offset >= sql.length() {
+    return false
+  }
+  skip_sql_trivia(sql, tail_offset, true, false) < sql.length()
+}
+
+///|
+fn command_tag(sql : String) -> String {
+  let (word, _) = sql_word_at(sql, 0)
+  if word == "" {
+    "OK"
+  } else {
+    word
+  }
+}
+
+///|
+fn skip_sql_space(sql : String, start : Int32) -> Int32 {
+  skip_sql_trivia(sql, start, false, true)
 }
 
 ///|

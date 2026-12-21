@@ -374,6 +374,10 @@ pub async fn Connection::send(
   }
   match self.conn.send(all[:]) {
     Success(v) => Success(v)
+    // A Redis error reply (for example `NOSCRIPT`, `WRONGTYPE`) is a
+    // protocol-level answer: the connection is still in sync and reusable.
+    Failure(Command(_)) as reply => reply
+    FailureWithCleanup(Command(_), _) as reply => reply
     other => {
       self.healthy = false
       ignore(self.pool.invalidate(self.conn))

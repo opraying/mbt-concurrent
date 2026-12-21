@@ -128,7 +128,8 @@ extern "js" fn js_prepare(handle : Int64, sql : String) -> Int64 =
   #|     try { stmt.setReadBigInts(true); } catch (_) {}
   #|     try { stmt.setReturnArrays(true); } catch (_) {}
   #|     const id = BigInt(S.next++);
-  #|     S.stmts.set(id, { db: handle, stmt, params: [], iter: null, row: null, names: null });
+  #|     const tail = typeof stmt.sourceSQL === "string" ? stmt.sourceSQL.length : sql.length;
+  #|     S.stmts.set(id, { db: handle, stmt, tail, params: [], iter: null, row: null, names: null });
   #|     S.lastMessage = "";
   #|     S.lastCode = 0;
   #|     S.lastExtended = 0;
@@ -136,6 +137,14 @@ extern "js" fn js_prepare(handle : Int64, sql : String) -> Int64 =
   #|   } catch (e) {
   #|     return fail(e);
   #|   }
+  #| }
+
+///|
+extern "js" fn js_stmt_tail(handle : Int64) -> Int32 =
+  #| (handle) => {
+  #|   const S = globalThis.__mbtSqlSqlite;
+  #|   const st = S && S.stmts.get(handle);
+  #|   return st ? st.tail : 0;
   #| }
 
 ///|
@@ -485,7 +494,7 @@ fn engine_prepare(
   if handle == 0L {
     return Err(js_error(1))
   }
-  Ok(({ db, handle, }, sql.length()))
+  Ok(({ db, handle, }, js_stmt_tail(handle)))
 }
 
 ///|
