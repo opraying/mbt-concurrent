@@ -8736,13 +8736,13 @@
     "effect": "make",
     "status": "same",
     "ours": "@Layer.LayerMap::make",
-    "sig": "fn[K : Eq + Hash, E] LayerMap::make((K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, E]"
+    "sig": "fn[K : Eq + Hash, E] LayerMap::make((K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32, group? : @async.TaskGroup) -> Self[K, E]"
    },
    {
     "effect": "fromRecord",
     "status": "same",
     "ours": "@Layer.LayerMap::from_record",
-    "sig": "fn[K : Eq + Hash, E] LayerMap::from_record(Map[K, Layer[E]], on_missing? : (K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, E]"
+    "sig": "fn[K : Eq + Hash, E] LayerMap::from_record(Map[K, Layer[E]], on_missing? : (K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32, group? : @async.TaskGroup) -> Self[K, E]"
    }
   ],
   "oursOnly": [
@@ -9034,10 +9034,11 @@
     "effect": "make",
     "status": "same",
     "ours": "@Layer.ManagedRuntime::make",
-    "sig": "async fn[E] ManagedRuntime::make(Layer[E], env? : @Async.Env, cleanup_timeout_ms? : Int32, memo? : MemoMap) -> @Concurrent.Exit[Self[E], E] noraise"
+    "sig": "fn[E] ManagedRuntime::make(Layer[E], env? : @Async.Env, cleanup_timeout_ms? : Int32, memo? : MemoMap) -> @Concurrent.Exit[Self[E], E]"
    }
   ],
   "oursOnly": [
+   "@Layer.ManagedRuntime::build",
    "@Layer.ManagedRuntime::context",
    "@Layer.ManagedRuntime::dispose",
    "@Layer.ManagedRuntime::env",
@@ -10069,19 +10070,19 @@
     "effect": "makeUnsafe",
     "status": "same",
     "ours": "@State.PartitionedSemaphore::new",
-    "sig": "fn[K : Eq + Hash] PartitionedSemaphore::new(Int32) -> Self[K]"
+    "sig": "fn[K] PartitionedSemaphore::new(Int32) -> Self[K]"
    },
    {
     "effect": "make",
     "status": "same",
     "ours": "@State.PartitionedSemaphore::new",
-    "sig": "fn[K : Eq + Hash] PartitionedSemaphore::new(Int32) -> Self[K]"
+    "sig": "fn[K] PartitionedSemaphore::new(Int32) -> Self[K]"
    },
    {
     "effect": "available",
     "status": "same",
     "ours": "@State.PartitionedSemaphore::available_permits",
-    "sig": "fn[K : Eq + Hash] PartitionedSemaphore::available_permits(Self[K], K) -> Int32"
+    "sig": "fn[K] PartitionedSemaphore::available_permits(Self[K], K) -> Int32"
    },
    {
     "effect": "capacity",
@@ -10093,35 +10094,36 @@
     "effect": "take",
     "status": "same",
     "ours": "@State.PartitionedSemaphore::acquire",
-    "sig": "async fn[K : Eq + Hash] PartitionedSemaphore::acquire(Self[K], K, Int32) -> Bool noraise"
+    "sig": "async fn[K : Eq] PartitionedSemaphore::acquire(Self[K], K, Int32) -> Bool noraise"
    },
    {
     "effect": "release",
     "status": "same",
     "ours": "@State.PartitionedSemaphore::release",
-    "sig": "fn[K : Eq + Hash] PartitionedSemaphore::release(Self[K], K, Int32) -> Unit"
+    "sig": "fn[K] PartitionedSemaphore::release(Self[K], K, Int32) -> Unit"
    },
    {
     "effect": "withPermits",
     "status": "same",
     "ours": "@State.PartitionedSemaphore::with_permits",
-    "sig": "async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise"
+    "sig": "async fn[K : Eq, A, E] PartitionedSemaphore::with_permits(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise"
    },
    {
     "effect": "withPermit",
     "status": "same",
     "ours": "@State.PartitionedSemaphore::with_permit",
-    "sig": "async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permit(Self[K], K, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise"
+    "sig": "async fn[K : Eq, A, E] PartitionedSemaphore::with_permit(Self[K], K, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise"
    },
    {
     "effect": "withPermitsIfAvailable",
     "status": "same",
     "ours": "@State.PartitionedSemaphore::with_permits_if_available",
-    "sig": "async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits_if_available(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise"
+    "sig": "async fn[K, A, E] PartitionedSemaphore::with_permits_if_available(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise"
    }
   ],
   "oursOnly": [
    "@State.PartitionedSemaphore::active_keys",
+   "@State.PartitionedSemaphore::release_permits",
    "@State.PartitionedSemaphore::try_acquire"
   ],
   "count": {
@@ -11838,6 +11840,8 @@
    }
   ],
   "oursOnly": [
+   "@Resilience.RequestEntry::die_batch",
+   "@Resilience.RequestEntry::fail_batch",
    "@Resilience.RequestEntry::is_done",
    "@Resilience.RequestEntry::key"
   ],
@@ -32523,7 +32527,7 @@
     "effect": "make",
     "status": "same",
     "ours": "@Ai.Transcription::make",
-    "sig": "fn Transcription::make(text~ : String, language? : String, usage? : TranscriptionUsage) -> Self"
+    "sig": "fn Transcription::make(text~ : String, language? : String, usage? : TranscriptionUsage, duration_seconds? : Double, segments? : ArrayView[TranscriptionSegment], metadata? : Map[String, @json.Json]) -> Self"
    },
    {
     "effect": "transcribe",

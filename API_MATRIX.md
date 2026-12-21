@@ -54,14 +54,14 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `LayerRef` | `Layer.LayerRef` | 1 | 1 | 0 | 0 | 0 | 0 | 9 | 100% |
 | `LogLevel` | `Observe.LogLevel` | 7 | 7 | 0 | 0 | 0 | 0 | 3 | 100% |
 | `Logger` | `Observe.Logger` `Layer.LoggerLayer` `Platform.*` | 21 | 19 | 0 | 0 | 2 | 0 | 20 | 100% |
-| `ManagedRuntime` | `Layer.ManagedRuntime` | 2 | 1 | 0 | 0 | 1 | 0 | 9 | 100% |
+| `ManagedRuntime` | `Layer.ManagedRuntime` | 2 | 1 | 0 | 0 | 1 | 0 | 10 | 100% |
 | `Match` | `Data.Match` `Data.Matcher` | 41 | 35 | 0 | 0 | 6 | 0 | 21 | 100% |
 | `Metric` | `Observe.MetricRegistry` `Observe.Counter` `Observe.Gauge` `Observe.Histogram` `Observe.Summary` `Observe.Frequency` `Layer.FiberRuntimeMetrics` | 27 | 25 | 1 | 0 | 1 | 0 | 81 | 100% |
 | `Newtype` | `Data.Newtype` | 6 | 6 | 0 | 0 | 0 | 0 | 1 | 100% |
 | `Optic` | `Data.Iso` `Data.Lens` `Data.Prism` `Data.Optional` `Data.Traversal` | 19 | 12 | 7 | 0 | 0 | 0 | 42 | 100% |
 | `Order` | `Data.Order` | 15 | 15 | 0 | 0 | 0 | 0 | 14 | 100% |
 | `Ordering` | `Data.Ordering` | 2 | 2 | 0 | 0 | 0 | 0 | 5 | 100% |
-| `PartitionedSemaphore` | `State.PartitionedSemaphore` | 10 | 9 | 0 | 0 | 1 | 0 | 2 | 100% |
+| `PartitionedSemaphore` | `State.PartitionedSemaphore` | 10 | 9 | 0 | 0 | 1 | 0 | 3 | 100% |
 | `Path` | `Platform.Path` | 2 | 1 | 1 | 0 | 0 | 0 | 17 | 100% |
 | `PathFilter` | `Data.PathFilter` | 11 | 7 | 3 | 0 | 1 | 0 | 10 | 100% |
 | `PlatformError` | `Platform.PlatformError` | 3 | 2 | 0 | 0 | 1 | 0 | 6 | 100% |
@@ -80,7 +80,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `Ref` | `State.Ref` | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 100% |
 | `References` | `Async.EnvRef` `Async.*` | 0 | 0 | 0 | 0 | 0 | 0 | 2 | - |
 | `RegExp` | `Data.RegExp` | 2 | 1 | 0 | 0 | 1 | 0 | 7 | 100% |
-| `Request` | `Resilience.RequestEntry` | 9 | 8 | 0 | 0 | 1 | 0 | 2 | 100% |
+| `Request` | `Resilience.RequestEntry` | 9 | 8 | 0 | 0 | 1 | 0 | 4 | 100% |
 | `RequestResolver` | `Resilience.RequestResolver` `Resilience.*` | 19 | 18 | 0 | 0 | 1 | 0 | 6 | 100% |
 | `Resource` | `Mcp.Resource` `State.Resource` | 5 | 4 | 0 | 0 | 1 | 0 | 5 | 100% |
 | `Runtime` | `Platform.Runtime` | 6 | 5 | 1 | 0 | 0 | 0 | 5 | 100% |
@@ -2018,8 +2018,8 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `make` | `fn[K : Eq + Hash, E] LayerMap::make((K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, E]` |
-| `fromRecord` | `fn[K : Eq + Hash, E] LayerMap::from_record(Map[K, Layer[E]], on_missing? : (K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, E]` |
+| `make` | `fn[K : Eq + Hash, E] LayerMap::make((K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32, group? : @async.TaskGroup) -> Self[K, E]` |
+| `fromRecord` | `fn[K : Eq + Hash, E] LayerMap::from_record(Map[K, Layer[E]], on_missing? : (K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32, group? : @async.TaskGroup) -> Self[K, E]` |
 
 </details>
 
@@ -2089,13 +2089,13 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (1):** `isManagedRuntime` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
-**Ours only (9):** `@Layer.ManagedRuntime::context`, `@Layer.ManagedRuntime::dispose`, `@Layer.ManagedRuntime::env`, `@Layer.ManagedRuntime::fork_task`, `@Layer.ManagedRuntime::is_disposed`, `@Layer.ManagedRuntime::require_service`, `@Layer.ManagedRuntime::run`, `@Layer.ManagedRuntime::run_task`, `@Layer.ManagedRuntime::service`
+**Ours only (10):** `@Layer.ManagedRuntime::build`, `@Layer.ManagedRuntime::context`, `@Layer.ManagedRuntime::dispose`, `@Layer.ManagedRuntime::env`, `@Layer.ManagedRuntime::fork_task`, `@Layer.ManagedRuntime::is_disposed`, `@Layer.ManagedRuntime::require_service`, `@Layer.ManagedRuntime::run`, `@Layer.ManagedRuntime::run_task`, `@Layer.ManagedRuntime::service`
 
 <details><summary>Matched (1) with MoonBit signatures</summary>
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `make` | `async fn[E] ManagedRuntime::make(Layer[E], env? : @Async.Env, cleanup_timeout_ms? : Int32, memo? : MemoMap) -> @Concurrent.Exit[Self[E], E] noraise` |
+| `make` | `fn[E] ManagedRuntime::make(Layer[E], env? : @Async.Env, cleanup_timeout_ms? : Int32, memo? : MemoMap) -> @Concurrent.Exit[Self[E], E]` |
 
 </details>
 
@@ -2276,21 +2276,21 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (1):** `isPartitionedSemaphore` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
-**Ours only (2):** `@State.PartitionedSemaphore::active_keys`, `@State.PartitionedSemaphore::try_acquire`
+**Ours only (3):** `@State.PartitionedSemaphore::active_keys`, `@State.PartitionedSemaphore::release_permits`, `@State.PartitionedSemaphore::try_acquire`
 
 <details><summary>Matched (9) with MoonBit signatures</summary>
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `makeUnsafe` | `fn[K : Eq + Hash] PartitionedSemaphore::new(Int32) -> Self[K]` |
-| `make` | `fn[K : Eq + Hash] PartitionedSemaphore::new(Int32) -> Self[K]` |
-| `available` | `fn[K : Eq + Hash] PartitionedSemaphore::available_permits(Self[K], K) -> Int32` |
+| `makeUnsafe` | `fn[K] PartitionedSemaphore::new(Int32) -> Self[K]` |
+| `make` | `fn[K] PartitionedSemaphore::new(Int32) -> Self[K]` |
+| `available` | `fn[K] PartitionedSemaphore::available_permits(Self[K], K) -> Int32` |
 | `capacity` | `fn[K] PartitionedSemaphore::capacity(Self[K]) -> Int32` |
-| `take` | `async fn[K : Eq + Hash] PartitionedSemaphore::acquire(Self[K], K, Int32) -> Bool noraise` |
-| `release` | `fn[K : Eq + Hash] PartitionedSemaphore::release(Self[K], K, Int32) -> Unit` |
-| `withPermits` | `async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise` |
-| `withPermit` | `async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permit(Self[K], K, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise` |
-| `withPermitsIfAvailable` | `async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits_if_available(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise` |
+| `take` | `async fn[K : Eq] PartitionedSemaphore::acquire(Self[K], K, Int32) -> Bool noraise` |
+| `release` | `fn[K] PartitionedSemaphore::release(Self[K], K, Int32) -> Unit` |
+| `withPermits` | `async fn[K : Eq, A, E] PartitionedSemaphore::with_permits(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise` |
+| `withPermit` | `async fn[K : Eq, A, E] PartitionedSemaphore::with_permit(Self[K], K, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise` |
+| `withPermitsIfAvailable` | `async fn[K, A, E] PartitionedSemaphore::with_permits_if_available(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise` |
 
 </details>
 
@@ -2679,7 +2679,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 **n/a (1):** `isRequest` (TypeScript runtime type guard; MoonBit uses a distinct static type matched by cases)
 
-**Ours only (2):** `@Resilience.RequestEntry::is_done`, `@Resilience.RequestEntry::key`
+**Ours only (4):** `@Resilience.RequestEntry::die_batch`, `@Resilience.RequestEntry::fail_batch`, `@Resilience.RequestEntry::is_done`, `@Resilience.RequestEntry::key`
 
 <details><summary>Matched (8) with MoonBit signatures</summary>
 
@@ -7270,7 +7270,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 | Effect | MoonBit signature |
 | --- | --- |
-| `make` | `fn Transcription::make(text~ : String, language? : String, usage? : TranscriptionUsage) -> Self` |
+| `make` | `fn Transcription::make(text~ : String, language? : String, usage? : TranscriptionUsage, duration_seconds? : Double, segments? : ArrayView[TranscriptionSegment], metadata? : Map[String, @json.Json]) -> Self` |
 | `transcribe` | `fn TranscriptionModel::transcribe(Self, Bytes, media_type? : String) -> Transcription raise AiError` |
 | `transcribeLive` | `fn TranscriptionModel::transcribe_live(Self, Bytes, media_type? : String) -> @Stream.Stream[String, AiError]` |
 | `transcribeLiveBuffered` | `fn TranscriptionModel::transcribe_live_buffered(Self, Bytes, media_type? : String) -> Transcription raise AiError` |
