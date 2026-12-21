@@ -2150,6 +2150,7 @@ pub fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(
   self : Stream[A, E],
   sink : Sink[B, A, E],
   window : D,
+  clock? : @Async.AsyncClock,
 ) -> Stream[B, E] {
   let win_ms = clamp_positive(duration_to_ms_i32(window)).to_int64()
   Stream::from_pull((scope, group) => {
@@ -2216,7 +2217,13 @@ pub fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(
           }
         }
       }
-      let deadline = @async.now() + win_ms
+      let now_ms = () => {
+        match clock {
+          Some(c) => c.now_ms()
+          None => @async.now()
+        }
+      }
+      let deadline = now_ms() + win_ms
       let consumed_any : Ref[Bool] = { val: false, }
       let window_ended : Ref[Bool] = { val: false, }
       let win_pull : Pull[A, E] = Pull::new(() => {
@@ -2232,7 +2239,7 @@ pub fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(
             window_ended.val = true
             return End
           }
-          let rem_i64 = deadline - @async.now()
+          let rem_i64 = deadline - now_ms()
           if rem_i64 <= 0L {
             window_ended.val = true
             return End
@@ -2241,15 +2248,46 @@ pub fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(
           let mut timed_out = false
           let mut step_opt : PullStep[A, E]? = None
           let mut closed = false
-          let st = @async.handle_cancellation(() => {
-            match @async.with_timeout_opt(rem, () => up_q.get()) {
-              Some(s) => step_opt = Some(s)
-              None => timed_out = true
-            }
-          }) catch {
-            _ => {
-              closed = true
-              Some(())
+          let st = match clock {
+            None =>
+              @async.handle_cancellation(() => {
+                match @async.with_timeout_opt(rem, () => up_q.get()) {
+                  Some(s) => step_opt = Some(s)
+                  None => timed_out = true
+                }
+              }) catch {
+                _ => {
+                  closed = true
+                  Some(())
+                }
+              }
+            Some(c) => {
+              let out : @Concurrent.Outcome[PullStep[A, E]?, Unit] = c.timeout_outcome(
+                @Concurrent.Duration::millis(rem_i64),
+                () => {
+                  pull_queue_outcome(up_q, "Stream::aggregate_within cancelled")
+                },
+              )
+              match out {
+                Success(Some(s)) => {
+                  step_opt = Some(s)
+                  Some(())
+                }
+                Success(None) | Failure(_) | FailureWithCleanup(_, _) => {
+                  closed = true
+                  Some(())
+                }
+                Interrupted(TimedOut(_))
+                | InterruptedWithCleanup(TimedOut(_), _) => {
+                  timed_out = true
+                  Some(())
+                }
+                Interrupted(_) | InterruptedWithCleanup(_, _) => None
+                Defect(d) => {
+                  window_ended.val = true
+                  return Halt(@Concurrent.Cause::die(d))
+                }
+              }
             }
           }
           if st is None {

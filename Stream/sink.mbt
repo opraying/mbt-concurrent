@@ -657,15 +657,38 @@ pub fn[Out, Out2, In, E] Sink::flat_map(
   f : (Out) -> Sink[Out2, In, E],
 ) -> Sink[Out2, In, E] {
   sink_with_leftover((pull, scope) => {
-    let feed = ElemFeed::new(pull)
-    let elem_pull = feed.pull()
-    match (self.consume_fn)(elem_pull, scope) {
+    match (self.consume_fn)(pull, scope) {
       Success((out, first_leftover)) => {
-        feed.prepend_leftover(first_leftover)
-        match (f(out).consume_fn)(elem_pull, scope) {
+        let emitted : Ref[Bool] = { val: first_leftover.is_empty(), }
+        let next_pull : Pull[In, E] = if emitted.val {
+          pull
+        } else {
+          Pull::new(() => {
+            if !emitted.val {
+              emitted.val = true
+              Emit(first_leftover)
+            } else {
+              pull.next()
+            }
+          })
+        }
+        match (f(out).consume_fn)(next_pull, scope) {
           Success((out2, second_leftover)) => {
-            feed.prepend_leftover(second_leftover)
-            @Concurrent.Outcome::Success((out2, feed.leftover()))
+            let combined = if emitted.val {
+              second_leftover
+            } else {
+              let out_left : Array[In] = Array(
+                capacity=first_leftover.length() + second_leftover.length(),
+              )
+              for x in first_leftover {
+                out_left.push(x)
+              }
+              for x in second_leftover {
+                out_left.push(x)
+              }
+              out_left
+            }
+            @Concurrent.Outcome::Success((out2, combined))
           }
           Failure(e) => @Concurrent.Outcome::Failure(e)
           FailureWithCleanup(e, cfs) =>

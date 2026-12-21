@@ -393,7 +393,7 @@ pub struct Stream[A, E] {
 }
 pub fn[A, E] Stream::accumulate(Self[A, E]) -> Self[Array[A], E]
 pub fn[A, B, E] Stream::aggregate(Self[A, E], Sink[B, A, E]) -> Self[B, E]
-pub fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(Self[A, E], Sink[B, A, E], D) -> Self[B, E]
+pub fn[A, B, E, D : @Concurrent.ToDuration] Stream::aggregate_within(Self[A, E], Sink[B, A, E], D, clock? : @Async.AsyncClock) -> Self[B, E]
 pub fn[A, E] Stream::append(Self[A, E], A) -> Self[A, E]
 #alias(as_)
 pub fn[A, B, E] Stream::as_value(Self[A, E], B) -> Self[B, E]

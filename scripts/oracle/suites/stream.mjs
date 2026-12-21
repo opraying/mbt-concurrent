@@ -361,6 +361,294 @@ export const suite = {
     await addEp("layer-fails-attempts", { steps: [{ layerFail: "L", attempts: 3 }, {}], script: [ok(1)] })
     await addEp("layer-fails-gate", { steps: [{}, { layerFail: "L" }, { while: ["L"] }], script: [bad("a"), ok(1)] })
     await addEp("all-fail", { steps: [{}, { attempts: 2 }, {}], script: [bad("a", 1), bad("b"), bad("c", 2), bad("d")] })
+
+    // ---- Extended non-clock Stream operators (op: "ext") --------------------
+    const runExt = async (spec) => {
+      const mkArr = (xs) => S.fromIterable(xs)
+      let stream
+      switch (spec.kind) {
+        case "splitLines":
+          stream = S.splitLines(S.fromIterable(spec.chunks))
+          break
+        case "buffer":
+          stream = S.buffer(
+            spec.fail ? S.concat(mkArr(spec.xs), S.fail(spec.fail)) : mkArr(spec.xs),
+            { capacity: spec.cap }
+          )
+          break
+        case "mergeAll": {
+          const streams = spec.streams.map((st) =>
+            st.fail ? S.concat(mkArr(st.xs), S.fail(st.fail)) : mkArr(st.xs)
+          )
+          stream = S.mergeAll(streams, { concurrency: "unbounded" })
+          break
+        }
+        case "groupByKey":
+          stream = S.groupByKey(mkArr(spec.xs), (x) => x % spec.mod).pipe(
+            S.flatMap(([k, g]) =>
+              spec.agg === "sum"
+                ? S.fromEffect(Effect.map(S.runSum(g), (sum) => [k, sum]))
+                : S.fromEffect(Effect.map(S.runCollect(g), (vs) => [k, vs]))
+            , { concurrency: "unbounded" })
+          )
+          break
+        case "aggregate": {
+          const sink = spec.sink === "take2" ? Sink.take(2)
+            : spec.sink === "collect" ? Sink.collect()
+            : Sink.fold(() => 0, (s) => s < 6, (s, x) => Effect.succeed(s + x))
+          stream = S.aggregate(mkArr(spec.xs), sink)
+          break
+        }
+        default:
+          throw new Error("unknown ext kind " + spec.kind)
+      }
+      const exit = await Effect.runPromise(Effect.exit(S.runCollect(stream)))
+      if (Exit.isSuccess(exit)) {
+        let vals = exit.value
+        if (spec.sorted) vals = [...vals].sort((a, b) => Array.isArray(a) ? a[0] - b[0] : a - b)
+        return { ok: vals }
+      }
+      const err = Cause.findErrorOption(exit.cause)
+      return err._tag === "Some" ? { err: err.value } : { die: true }
+    }
+    const addExt = async (id, spec) => {
+      out.push({ id: "ext/" + id, op: "ext", in: spec, out: await runExt(spec) })
+    }
+    await addExt("splitLines/mixed", { kind: "splitLines", chunks: ["a\nb", "\r\nc\n", "d"] })
+    await addExt("splitLines/trailing-nl", { kind: "splitLines", chunks: ["hello\nworld\n"] })
+    await addExt("splitLines/crlf-boundary", { kind: "splitLines", chunks: ["a\r", "\nb\r\n", "c"] })
+    await addExt("splitLines/empty-lines", { kind: "splitLines", chunks: ["", "\n", "\n\n"] })
+    await addExt("splitLines/empty", { kind: "splitLines", chunks: [] })
+    await addExt("splitLines/single", { kind: "splitLines", chunks: ["no-newline"] })
+    await addExt("buffer/bounded", { kind: "buffer", xs: [1, 2, 3, 4, 5, 6], cap: 2 })
+    await addExt("buffer/empty", { kind: "buffer", xs: [], cap: 2 })
+    await addExt("buffer/fail", { kind: "buffer", xs: [1, 2, 3], fail: "boom", cap: 2 })
+    await addExt("mergeAll/three", { kind: "mergeAll", streams: [{ xs: [1, 3, 5] }, { xs: [2, 4] }, { xs: [6, 7] }], sorted: true })
+    await addExt("mergeAll/with-empty", { kind: "mergeAll", streams: [{ xs: [] }, { xs: [1, 2] }, { xs: [] }], sorted: true })
+    await addExt("mergeAll/all-empty", { kind: "mergeAll", streams: [{ xs: [] }, { xs: [] }], sorted: true })
+    await addExt("mergeAll/fail", { kind: "mergeAll", streams: [{ xs: [1, 2] }, { xs: [3], fail: "boom" }], sorted: true })
+    await addExt("groupByKey/mod2-sum", { kind: "groupByKey", xs: [1, 2, 3, 4, 5, 6], mod: 2, agg: "sum", sorted: true })
+    await addExt("groupByKey/mod3-collect", { kind: "groupByKey", xs: [1, 2, 3, 4, 5, 6, 7], mod: 3, agg: "collect", sorted: true })
+    await addExt("groupByKey/empty", { kind: "groupByKey", xs: [], mod: 2, agg: "sum", sorted: true })
+    await addExt("aggregate/take2", { kind: "aggregate", xs: [1, 2, 3, 4, 5], sink: "take2" })
+    await addExt("aggregate/fold", { kind: "aggregate", xs: [1, 2, 3, 4, 5], sink: "fold" })
+    await addExt("aggregate/collect", { kind: "aggregate", xs: [1, 2, 3], sink: "collect" })
+    await addExt("aggregate/empty", { kind: "aggregate", xs: [], sink: "take2" })
+
+    // ---- Timed Stream operators on TestClock (op: "timed") ------------------
+    const Duration = await load("Duration")
+    const TestClock = await load("testing/TestClock")
+    const Deferred = await load("Deferred")
+    const Fiber = await load("Fiber")
+    const mkTimed = (events) => S.suspend(() => {
+      let prev = 0
+      return S.fromIterable(events).pipe(
+        S.mapEffect(([t, v]) => Effect.gen(function*() {
+          const dt = t - prev
+          prev = t
+          if (dt > 0) yield* Effect.sleep(Duration.millis(dt))
+          return v
+        }))
+      )
+    })
+    const runTimedSpec = (spec) => Effect.runPromise(Effect.gen(function*() {
+      let stream
+      switch (spec.kind) {
+        case "debounce":
+          stream = S.debounce(mkTimed(spec.events), Duration.millis(spec.ms))
+          break
+        case "throttle":
+          stream = S.throttle(mkTimed(spec.events), {
+            cost: () => 1,
+            units: spec.units,
+            duration: Duration.millis(spec.ms),
+            burst: spec.burst ?? 0,
+            strategy: spec.strategy
+          })
+          break
+        case "groupedWithin":
+          stream = S.groupedWithin(mkTimed(spec.events), spec.size, Duration.millis(spec.ms))
+          break
+        case "schedule":
+          stream = S.schedule(
+            S.fromIterable(spec.xs),
+            spec.sched === "recurs" ? Schedule.recurs(spec.n) : Schedule.spaced(Duration.millis(spec.ms))
+          )
+          break
+        case "timeout":
+          stream = S.timeout(mkTimed(spec.events), Duration.millis(spec.ms))
+          break
+        case "zipLatest":
+          stream = S.zipLatest(mkTimed(spec.left), mkTimed(spec.right))
+          break
+        case "zipLatestWith":
+          stream = S.zipLatestWith(mkTimed(spec.left), mkTimed(spec.right), (a, b) => a + b)
+          break
+        case "switchMap":
+          stream = S.switchMap(mkTimed(spec.outer), (x) =>
+            mkTimed(spec.inner.map(([t, mul, add]) => [t, x * mul + add]))
+          )
+          break
+        case "aggregateWithin": {
+          const sink = spec.sink === "sum" ? Sink.sum : Sink.collect()
+          stream = S.aggregateWithin(mkTimed(spec.events), sink, Schedule.spaced(Duration.millis(spec.ms)))
+          break
+        }
+        case "haltWhen":
+        case "interruptWhen": {
+          const d = yield* Deferred.make()
+          yield* Effect.forkChild(Effect.andThen(Effect.sleep(Duration.millis(spec.gateAt)), Deferred.succeed(d, undefined)))
+          stream = spec.kind === "haltWhen"
+            ? S.haltWhen(mkTimed(spec.events), Deferred.await(d))
+            : S.interruptWhen(mkTimed(spec.events), Deferred.await(d))
+          break
+        }
+        default:
+          throw new Error("unknown timed kind " + spec.kind)
+      }
+      const f = yield* Effect.forkChild(Effect.exit(S.runCollect(stream)))
+      const ticks = spec.ticks ?? 40
+      for (let i = 0; i < ticks; i++) yield* TestClock.adjust(Duration.millis(10))
+      const ex = yield* Fiber.join(f)
+      if (Exit.isSuccess(ex)) return { ok: ex.value }
+      const err = Cause.findErrorOption(ex.cause)
+      return err._tag === "Some" ? { err: err.value } : { die: true }
+    }).pipe(Effect.provide(TestClock.layer())))
+    const addTimed = async (id, spec) => {
+      out.push({ id: "timed/" + id, op: "timed", in: spec, out: await runTimedSpec(spec) })
+    }
+    await addTimed("debounce/bursts", { kind: "debounce", events: [[0, 1], [10, 2], [20, 3], [100, 4], [110, 5]], ms: 50 })
+    await addTimed("debounce/single", { kind: "debounce", events: [[10, 42]], ms: 50 })
+    await addTimed("debounce/spaced", { kind: "debounce", events: [[0, 1], [60, 2], [120, 3]], ms: 30 })
+    await addTimed("debounce/empty", { kind: "debounce", events: [], ms: 50 })
+    await addTimed("throttle/enforce", { kind: "throttle", events: [[0, 1], [10, 2], [20, 3], [100, 4], [110, 5]], units: 1, ms: 50, burst: 0, strategy: "enforce" })
+    await addTimed("throttle/enforce-burst", { kind: "throttle", events: [[0, 1], [5, 2], [10, 3], [15, 4], [100, 5]], units: 1, ms: 50, burst: 1, strategy: "enforce" })
+    await addTimed("throttle/shape", { kind: "throttle", events: [[0, 1], [10, 2], [20, 3]], units: 1, ms: 50, burst: 0, strategy: "shape" })
+    await addTimed("groupedWithin/mixed", { kind: "groupedWithin", events: [[0, 1], [10, 2], [100, 3], [110, 4], [120, 5]], size: 2, ms: 50 })
+    await addTimed("groupedWithin/window-first", { kind: "groupedWithin", events: [[0, 1], [10, 2], [100, 3], [110, 4]], size: 5, ms: 40 })
+    await addTimed("groupedWithin/empty", { kind: "groupedWithin", events: [], size: 2, ms: 50 })
+    await addTimed("schedule/spaced", { kind: "schedule", xs: [1, 2, 3], sched: "spaced", ms: 50 })
+    await addTimed("schedule/recurs", { kind: "schedule", xs: [1, 2, 3, 4, 5], sched: "recurs", n: 2 })
+    await addTimed("schedule/empty", { kind: "schedule", xs: [], sched: "spaced", ms: 50 })
+    await addTimed("timeout/ok", { kind: "timeout", events: [[0, 1], [20, 2], [40, 3]], ms: 50 })
+    await addTimed("timeout/mid-stream", { kind: "timeout", events: [[0, 1], [100, 2]], ms: 50 })
+    await addTimed("timeout/before-first", { kind: "timeout", events: [[100, 1]], ms: 50 })
+    await addTimed("zipLatest/staggered", { kind: "zipLatest", left: [[0, 1], [30, 2]], right: [[10, 10], [50, 20]] })
+    await addTimed("zipLatestWith/staggered", { kind: "zipLatestWith", left: [[0, 1], [40, 2], [80, 3]], right: [[20, 10], [60, 20]] })
+    await addTimed("zipLatest/empty-right", { kind: "zipLatest", left: [[0, 1], [20, 2]], right: [] })
+    await addTimed("switchMap/cancel-inner", { kind: "switchMap", outer: [[0, 1], [50, 2]], inner: [[0, 10, 0], [30, 10, 1], [60, 10, 2]] })
+    await addTimed("switchMap/fast-outer", { kind: "switchMap", outer: [[0, 1], [10, 2], [20, 3]], inner: [[30, 1, 0]] })
+    await addTimed("switchMap/empty", { kind: "switchMap", outer: [], inner: [[0, 1, 0]] })
+    await addTimed("aggregateWithin/collect", { kind: "aggregateWithin", events: [[0, 1], [10, 2], [100, 3], [110, 4]], sink: "collect", ms: 50 })
+    await addTimed("aggregateWithin/sum", { kind: "aggregateWithin", events: [[0, 1], [10, 2], [100, 3], [110, 4]], sink: "sum", ms: 50 })
+    await addTimed("aggregateWithin/empty", { kind: "aggregateWithin", events: [], sink: "collect", ms: 50 })
+    await addTimed("haltWhen/mid-pull", { kind: "haltWhen", events: [[0, 1], [30, 2], [60, 3], [90, 4]], gateAt: 45 })
+    await addTimed("haltWhen/after-end", { kind: "haltWhen", events: [[0, 1], [20, 2]], gateAt: 100 })
+    await addTimed("interruptWhen/mid-pull", { kind: "interruptWhen", events: [[0, 1], [30, 2], [60, 3], [90, 4]], gateAt: 45 })
+    await addTimed("interruptWhen/before-first", { kind: "interruptWhen", events: [[30, 1], [60, 2]], gateAt: 10 })
+
+    // ---- Sink combinators (op: "sinkComb") ----------------------------------
+    const runSinkComb = async (spec) => {
+      const log = []
+      const build = (k) => {
+        switch (k.t) {
+          case "sum": return Sink.sum
+          case "collect": return Sink.collect()
+          case "take": return Sink.take(k.n)
+          case "succeed": return Sink.succeed(k.v)
+          case "fail": return Sink.fail(k.e)
+          case "fold": return Sink.fold(() => k.init, (s) => s < k.lim, (s, x) => Effect.succeed(s + x))
+          case "foldUntil": return Sink.foldUntil(() => k.init, k.max, (s, x) => Effect.succeed(s + x))
+          case "map": return Sink.map(build(k.inner), (x) => x * k.mul + k.add)
+          case "as": return Sink.as(build(k.inner), k.v)
+          case "mapInput": return Sink.mapInput(build(k.inner), (x) => x * k.mul + k.add)
+          case "ignoreLeftover": return Sink.ignoreLeftover(build(k.inner))
+          case "flatMapPair": return Sink.flatMap(build(k.first), (a) => Sink.map(build(k.second), (b) => [a, b]))
+          case "orElse": return Sink.orElse(build(k.first), () => build(k.second))
+          case "mapError": return Sink.mapError(build(k.inner), (e) => "E:" + e)
+          case "ensuring": return Sink.ensuring(build(k.inner), Effect.sync(() => { log.push(k.tag) }))
+          default: throw new Error("unknown sinkComb " + k.t)
+        }
+      }
+      const exit = await Effect.runPromise(Effect.exit(S.run(S.fromIterable(spec.xs), build(spec.sink))))
+      if (Exit.isSuccess(exit)) return { ok: exit.value, log }
+      const err = Cause.findErrorOption(exit.cause)
+      return err._tag === "Some" ? { err: err.value, log } : { die: true, log }
+    }
+    const addSinkComb = async (id, spec) => {
+      out.push({ id: "sinkComb/" + id, op: "sinkComb", in: spec, out: await runSinkComb(spec) })
+    }
+    await addSinkComb("map", { xs: [1, 2, 3, 4], sink: { t: "map", inner: { t: "sum" }, mul: 2, add: 1 } })
+    await addSinkComb("as", { xs: [1, 2, 3], sink: { t: "as", inner: { t: "sum" }, v: "done" } })
+    await addSinkComb("mapInput", { xs: [1, 2, 3, 4], sink: { t: "mapInput", inner: { t: "sum" }, mul: 10, add: 1 } })
+    await addSinkComb("flatMap-leftovers", { xs: [1, 2, 3, 4, 5], sink: { t: "flatMapPair", first: { t: "take", n: 2 }, second: { t: "sum" } } })
+    await addSinkComb("ignoreLeftover-flatMap", { xs: [1, 2, 3, 4], sink: { t: "flatMapPair", first: { t: "ignoreLeftover", inner: { t: "take", n: 2 } }, second: { t: "collect" } } })
+    await addSinkComb("orElse-fallback", { xs: [1, 2, 3], sink: { t: "orElse", first: { t: "fail", e: "bad" }, second: { t: "sum" } } })
+    await addSinkComb("orElse-ok", { xs: [1, 2, 3], sink: { t: "orElse", first: { t: "sum" }, second: { t: "succeed", v: 99 } } })
+    await addSinkComb("mapError", { xs: [1, 2], sink: { t: "mapError", inner: { t: "fail", e: "boom" } } })
+    await addSinkComb("ensuring-ok", { xs: [1, 2, 3], sink: { t: "ensuring", inner: { t: "take", n: 2 }, tag: "fin" } })
+    await addSinkComb("ensuring-fail", { xs: [1, 2], sink: { t: "ensuring", inner: { t: "fail", e: "boom" }, tag: "fin" } })
+    await addSinkComb("succeed", { xs: [1, 2, 3], sink: { t: "succeed", v: 42 } })
+    await addSinkComb("fold", { xs: [1, 2, 3, 4, 5], sink: { t: "fold", init: 0, lim: 6 } })
+    await addSinkComb("foldUntil", { xs: [1, 2, 3, 4, 5], sink: { t: "foldUntil", init: 10, max: 3 } })
+    await addSinkComb("collect-empty", { xs: [], sink: { t: "collect" } })
+
+    // ---- Channel operations (op: "channel") ---------------------------------
+    const Channel = await load("Channel")
+    const runChannel = async (spec) => {
+      const log = []
+      const build = (c) => {
+        switch (c.t) {
+          case "fromIterable": return Channel.fromIterable(c.xs)
+          case "end": return Channel.end(c.v)
+          case "fail": return Channel.fail(c.e)
+          case "map": return Channel.map(build(c.inner), (x) => x * c.mul + c.add)
+          case "filter": return Channel.filter(build(c.inner), (x) => x % 2 === 0)
+          case "concat": return Channel.concat(build(c.left), build(c.right))
+          case "flatMap": return Channel.flatMap(build(c.inner), (x) => Channel.fromIterable([x, x * 10]))
+          case "pipeToMul": return Channel.pipeTo(build(c.inner), Channel.fromTransform((pull) => Effect.succeed(Effect.map(pull, (x) => x * c.mul))))
+          case "catch": return Channel.catch(build(c.inner), () => build(c.recover))
+          case "mapError": return Channel.mapError(build(c.inner), (e) => "E:" + e)
+          case "mapDone": return Channel.mapDone(build(c.inner), (d) => d + c.add)
+          case "ensuring": return Channel.ensuring(build(c.inner), Effect.sync(() => { log.push(c.tag) }))
+          default: throw new Error("unknown channel " + c.t)
+        }
+      }
+      const ch = build(spec.ch)
+      const eff = spec.run === "drain" ? Channel.runDrain(ch)
+        : spec.run === "fold" ? Channel.runFold(ch, () => 0, (a, b) => a + b)
+        : spec.run === "head" ? Effect.map(Channel.runHead(ch), (o) => Option.isSome(o) ? o.value : null)
+        : spec.run === "last" ? Effect.map(Channel.runLast(ch), (o) => Option.isSome(o) ? o.value : null)
+        : Channel.runCollect(ch)
+      const exit = await Effect.runPromise(Effect.exit(eff))
+      if (Exit.isSuccess(exit)) return { ok: exit.value, log }
+      const err = Cause.findErrorOption(exit.cause)
+      return err._tag === "Some" ? { err: err.value, log } : { die: true, log }
+    }
+    const addChan = async (id, spec) => {
+      out.push({ id: "channel/" + id, op: "channel", in: spec, out: await runChannel(spec) })
+    }
+    await addChan("collect/basic", { ch: { t: "fromIterable", xs: [1, 2, 3, 4] }, run: "collect" })
+    await addChan("collect/empty", { ch: { t: "fromIterable", xs: [] }, run: "collect" })
+    await addChan("map", { ch: { t: "map", inner: { t: "fromIterable", xs: [1, 2, 3] }, mul: 2, add: 1 }, run: "collect" })
+    await addChan("filter", { ch: { t: "filter", inner: { t: "fromIterable", xs: [1, 2, 3, 4, 5, 6] } }, run: "collect" })
+    await addChan("concat", { ch: { t: "concat", left: { t: "fromIterable", xs: [1, 2] }, right: { t: "fromIterable", xs: [3, 4] } }, run: "collect" })
+    await addChan("flatMap", { ch: { t: "flatMap", inner: { t: "fromIterable", xs: [1, 2, 3] } }, run: "collect" })
+    await addChan("pipeTo/ok", { ch: { t: "pipeToMul", inner: { t: "fromIterable", xs: [1, 2, 3, 4] }, mul: 10 }, run: "collect" })
+    await addChan("pipeTo/fail", { ch: { t: "pipeToMul", inner: { t: "concat", left: { t: "fromIterable", xs: [1, 2] }, right: { t: "fail", e: "up" } }, mul: 10 }, run: "collect" })
+    await addChan("catch/recover", { ch: { t: "catch", inner: { t: "concat", left: { t: "fromIterable", xs: [1, 2] }, right: { t: "fail", e: "e" } }, recover: { t: "fromIterable", xs: [9, 10] } }, run: "collect" })
+    await addChan("catch/no-err", { ch: { t: "catch", inner: { t: "fromIterable", xs: [1, 2] }, recover: { t: "fromIterable", xs: [9] } }, run: "collect" })
+    await addChan("mapError", { ch: { t: "mapError", inner: { t: "fail", e: "boom" } }, run: "collect" })
+    await addChan("ensuring/ok", { ch: { t: "ensuring", inner: { t: "fromIterable", xs: [1, 2] }, tag: "fin" }, run: "collect" })
+    await addChan("ensuring/fail", { ch: { t: "ensuring", inner: { t: "fail", e: "boom" }, tag: "fin" }, run: "collect" })
+    await addChan("runFold", { ch: { t: "fromIterable", xs: [1, 2, 3, 4] }, run: "fold" })
+    await addChan("runHead/some", { ch: { t: "fromIterable", xs: [10, 20, 30] }, run: "head" })
+    await addChan("runHead/none", { ch: { t: "fromIterable", xs: [] }, run: "head" })
+    await addChan("runLast/some", { ch: { t: "fromIterable", xs: [10, 20, 30] }, run: "last" })
+    await addChan("runLast/none", { ch: { t: "fromIterable", xs: [] }, run: "last" })
+    await addChan("end-mapDone-drain", { ch: { t: "mapDone", inner: { t: "end", v: 42 }, add: 8 }, run: "drain" })
+
+
     return out
   }
 }

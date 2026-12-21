@@ -235,6 +235,156 @@ export const suite = {
       await addConc("invalidate-during-refresh", { ...s, capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["calls"], ["invalidate", "a"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["has", "a"], ["get", "a"], ["calls"], ["size"]] })
       await addConc("invalidate-all-during-refresh", { ...s, capacity: 10, gated: ["a"], steps: [["set", "a", "old"], ["forkRefresh", "r1", "a"], ["settle"], ["invalidateAll"], ["has", "a"], ["size"], ["open", "a"], ["join", "r1"], ["has", "a"], ["get", "a"], ["calls"], ["size"]] })
     }
+
+    // ---- Queue --------------------------------------------------------------
+    const Queue = await load("Queue")
+    const Cause = await load("Cause")
+    const queueExit = (exit) => {
+      if (Exit.isSuccess(exit)) return { ok: exit.value }
+      const rs = exit.cause.reasons
+      const f = rs.find(Cause.isFailReason)
+      if (f) {
+        if (Cause.isDone(f.error)) return { done: true }
+        return { err: f.error }
+      }
+      if (rs.some(Cause.isInterruptReason)) return { interrupted: true }
+      return { die: true }
+    }
+    const runQueue = (spec) => Effect.runPromise(Effect.gen(function*() {
+      const q = spec.strategy === "unbounded" ? yield* Queue.unbounded()
+        : spec.strategy === "dropping" ? yield* Queue.dropping(spec.cap)
+        : spec.strategy === "sliding" ? yield* Queue.sliding(spec.cap)
+        : yield* Queue.bounded(spec.cap)
+      const fibers = new Map()
+      const results = []
+      const runQOp = (s) => {
+        switch (s[0]) {
+          case "offer": return Queue.offer(q, s[1])
+          case "offerAll": return Queue.offerAll(q, s[1])
+          case "take": return Effect.map(Effect.exit(Queue.take(q)), queueExit)
+          case "takeAll": return Effect.map(Effect.exit(Queue.takeAll(q)), queueExit)
+          case "takeBetween": return Effect.map(Effect.exit(Queue.takeBetween(q, s[1], s[2])), queueExit)
+          case "takeN": return Effect.map(Effect.exit(Queue.takeN(q, s[1])), queueExit)
+          case "await": return Effect.map(Effect.exit(Queue.await(q)), (e) => Exit.isSuccess(e) ? { ok: true } : queueExit(e))
+          default: throw new Error("unknown queue fork op " + s[0])
+        }
+      }
+      for (const s of spec.steps) {
+        let r = null
+        switch (s[0]) {
+          case "offer": r = yield* Queue.offer(q, s[1]); break
+          case "offerAll": r = yield* Queue.offerAll(q, s[1]); break
+          case "take": r = queueExit(yield* Effect.exit(Queue.take(q))); break
+          case "takeAll": r = queueExit(yield* Effect.exit(Queue.takeAll(q))); break
+          case "takeBetween": r = queueExit(yield* Effect.exit(Queue.takeBetween(q, s[1], s[2]))); break
+          case "takeN": r = queueExit(yield* Effect.exit(Queue.takeN(q, s[1]))); break
+          case "clear": r = yield* Queue.clear(q); break
+          case "size": r = yield* Queue.size(q); break
+          case "isFull": r = yield* Queue.isFull(q); break
+          case "end": r = yield* Queue.end(q); break
+          case "fail": r = yield* Queue.fail(q, s[1]); break
+          case "interrupt": r = yield* Queue.interrupt(q); break
+          case "shutdown": r = yield* Queue.shutdown(q); break
+          case "fork": fibers.set(s[1], yield* Effect.forkChild(runQOp(s.slice(2)))); break
+          case "settle": for (let i = 0; i < 30; i++) yield* Effect.yieldNow; break
+          case "join": r = yield* Fiber.join(fibers.get(s[1])); break
+          default: throw new Error("unknown queue step " + s[0])
+        }
+        results.push(r)
+      }
+      return { results }
+    }))
+    const addQ = async (id, spec) => {
+      out.push({ id: "queue/" + id, op: "queue", in: spec, out: await runQueue(spec) })
+    }
+    await addQ("bounded/basic", { strategy: "bounded", cap: 3, steps: [["size"], ["isFull"], ["offer", 1], ["offerAll", [2, 3]], ["size"], ["isFull"], ["take"], ["size"], ["isFull"], ["takeAll"], ["size"]] })
+    await addQ("bounded/backpressure", { strategy: "bounded", cap: 2, steps: [["offer", 1], ["offer", 2], ["fork", "f1", "offer", 3], ["fork", "f2", "offer", 4], ["settle"], ["size"], ["isFull"], ["take"], ["settle"], ["join", "f1"], ["take"], ["settle"], ["join", "f2"], ["takeAll"]] })
+    await addQ("bounded/take-waits", { strategy: "bounded", cap: 2, steps: [["fork", "t1", "take"], ["fork", "t2", "take"], ["settle"], ["offer", 10], ["settle"], ["join", "t1"], ["offer", 20], ["settle"], ["join", "t2"]] })
+    await addQ("unbounded/basic", { strategy: "unbounded", steps: [["offer", 1], ["offerAll", [2, 3, 4, 5]], ["size"], ["isFull"], ["take"], ["takeN", 2], ["takeBetween", 1, 3], ["size"]] })
+    await addQ("dropping/overflow", { strategy: "dropping", cap: 2, steps: [["offer", 1], ["offer", 2], ["offer", 3], ["offerAll", [4, 5]], ["size"], ["isFull"], ["takeAll"]] })
+    await addQ("sliding/overflow", { strategy: "sliding", cap: 2, steps: [["offer", 1], ["offer", 2], ["offer", 3], ["offerAll", [4, 5]], ["size"], ["isFull"], ["takeAll"]] })
+    await addQ("takeBetween/waits", { strategy: "bounded", cap: 4, steps: [["offer", 1], ["fork", "tb", "takeBetween", 2, 3], ["settle"], ["offer", 2], ["settle"], ["join", "tb"]] })
+    await addQ("takeBetween/drains-partial-on-end", { strategy: "bounded", cap: 4, steps: [["offer", 1], ["fork", "tb", "takeBetween", 3, 4], ["settle"], ["end"], ["settle"], ["join", "tb"], ["take"]] })
+    await addQ("takeN/basic-and-end", { strategy: "bounded", cap: 4, steps: [["offerAll", [1, 2, 3]], ["takeN", 2], ["offer", 4], ["end"], ["takeN", 5], ["take"]] })
+    await addQ("end/drains-then-done", { strategy: "bounded", cap: 4, steps: [["offerAll", [1, 2]], ["end"], ["end"], ["offer", 3], ["take"], ["take"], ["take"]] })
+    await addQ("end/unblocks-offerer", { strategy: "bounded", cap: 1, steps: [["offer", 1], ["fork", "fo", "offer", 2], ["settle"], ["end"], ["settle"], ["take"], ["settle"], ["join", "fo"], ["take"], ["take"]] })
+    await addQ("fail/drains-then-err", { strategy: "bounded", cap: 4, steps: [["offerAll", [1, 2]], ["fail", "boom"], ["offer", 3], ["take"], ["take"], ["take"]] })
+    await addQ("fail/unblocks-taker", { strategy: "bounded", cap: 4, steps: [["fork", "t1", "take"], ["settle"], ["fail", "boom"], ["settle"], ["join", "t1"]] })
+    await addQ("shutdown/clears-and-unblocks", { strategy: "bounded", cap: 2, steps: [["offerAll", [1, 2]], ["fork", "fo", "offer", 3], ["settle"], ["shutdown"], ["settle"], ["join", "fo"], ["size"], ["take"]] })
+    await addQ("clear/drains-and-unblocks", { strategy: "bounded", cap: 2, steps: [["offerAll", [1, 2]], ["fork", "fo", "offer", 3], ["settle"], ["clear"], ["settle"], ["join", "fo"], ["takeAll"]] })
+    await addQ("await/completion", { strategy: "bounded", cap: 2, steps: [["fork", "aw", "await"], ["settle"], ["offer", 1], ["end"], ["settle"], ["take"], ["settle"], ["join", "aw"]] })
+
+    // ---- PubSub -------------------------------------------------------------
+    const runPubSub = (spec) => Effect.runPromise(Effect.gen(function*() {
+      const p = spec.strategy === "unbounded" ? yield* PubSub.unbounded()
+        : spec.strategy === "dropping" ? yield* PubSub.dropping(spec.cap)
+        : spec.strategy === "sliding" ? yield* PubSub.sliding(spec.cap)
+        : yield* PubSub.bounded(spec.cap)
+      const subs = []
+      const scopes = []
+      const fibers = new Map()
+      const results = []
+      const runPOp = (s) => {
+        switch (s[0]) {
+          case "publish": return PubSub.publish(p, s[1])
+          case "publishAll": return PubSub.publishAll(p, s[1])
+          case "take": return PubSub.take(subs[s[1]])
+          case "takeAll": return PubSub.takeAll(subs[s[1]])
+          case "takeBetween": return PubSub.takeBetween(subs[s[1]], s[2], s[3])
+          case "awaitShutdown": return Effect.as(PubSub.awaitShutdown(p), true)
+          default: throw new Error("unknown pubsub fork op " + s[0])
+        }
+      }
+      for (const s of spec.steps) {
+        let r = null
+        switch (s[0]) {
+          case "subscribe": {
+            const sc = yield* Scope.make()
+            const sub = yield* Scope.provide(PubSub.subscribe(p), sc)
+            scopes.push(sc)
+            subs.push(sub)
+            r = subs.length - 1
+            break
+          }
+          case "unsubscribe": yield* Scope.close(scopes[s[1]], Exit.void); break
+          case "publish": r = yield* PubSub.publish(p, s[1]); break
+          case "publishAll": r = yield* PubSub.publishAll(p, s[1]); break
+          case "take": r = yield* PubSub.take(subs[s[1]]); break
+          case "takeAll": r = yield* PubSub.takeAll(subs[s[1]]); break
+          case "takeBetween": r = yield* PubSub.takeBetween(subs[s[1]], s[2], s[3]); break
+          case "takeUpTo": r = yield* PubSub.takeUpTo(subs[s[1]], s[2]); break
+          case "size": r = yield* PubSub.size(p); break
+          case "isEmpty": r = yield* PubSub.isEmpty(p); break
+          case "isFull": r = yield* PubSub.isFull(p); break
+          case "isShutdown": r = yield* PubSub.isShutdown(p); break
+          case "shutdown": yield* PubSub.shutdown(p); break
+          case "end": r = yield* PubSub.end(p, s[1]); break
+          case "fork": fibers.set(s[1], yield* Effect.forkChild(runPOp(s.slice(2)))); break
+          case "settle": for (let i = 0; i < 30; i++) yield* Effect.yieldNow; break
+          case "join": r = yield* Fiber.join(fibers.get(s[1])); break
+          default: throw new Error("unknown pubsub step " + s[0])
+        }
+        results.push(r)
+      }
+      for (const sc of scopes) yield* Scope.close(sc, Exit.void)
+      return { results }
+    }))
+    const addPS = async (id, spec) => {
+      out.push({ id: "pubsub/" + id, op: "pubsub", in: spec, out: await runPubSub(spec) })
+    }
+    await addPS("unbounded/multi-sub", { strategy: "unbounded", steps: [["subscribe"], ["subscribe"], ["publish", 1], ["publishAll", [2, 3]], ["size"], ["isEmpty"], ["isFull"], ["take", 0], ["takeAll", 1], ["publish", 4], ["takeAll", 0]] })
+    await addPS("bounded/backpressure", { strategy: "bounded", cap: 2, steps: [["subscribe"], ["subscribe"], ["publishAll", [1, 2]], ["isFull"], ["fork", "fp", "publish", 3], ["settle"], ["take", 0], ["settle"], ["take", 1], ["settle"], ["join", "fp"], ["takeAll", 0], ["takeAll", 1]] })
+    await addPS("bounded/unsubscribe-unblocks", { strategy: "bounded", cap: 2, steps: [["subscribe"], ["subscribe"], ["publishAll", [1, 2]], ["fork", "fp", "publish", 3], ["settle"], ["take", 0], ["unsubscribe", 1], ["settle"], ["join", "fp"], ["takeAll", 0]] })
+    await addPS("dropping/overflow", { strategy: "dropping", cap: 2, steps: [["subscribe"], ["subscribe"], ["publish", 1], ["publish", 2], ["publish", 3], ["publishAll", [4, 5]], ["size"], ["isFull"], ["takeAll", 0], ["takeAll", 1]] })
+    await addPS("dropping/diverging-subs", { strategy: "dropping", cap: 2, steps: [["subscribe"], ["subscribe"], ["publishAll", [1, 2]], ["take", 0], ["publish", 3], ["takeAll", 0], ["takeAll", 1]] })
+    await addPS("sliding/overflow", { strategy: "sliding", cap: 2, steps: [["subscribe"], ["subscribe"], ["publish", 1], ["publish", 2], ["publish", 3], ["publishAll", [4, 5]], ["size"], ["takeAll", 0], ["takeAll", 1]] })
+    await addPS("sliding/diverging-subs", { strategy: "sliding", cap: 2, steps: [["subscribe"], ["subscribe"], ["publishAll", [1, 2]], ["take", 0], ["publish", 3], ["takeAll", 0], ["takeAll", 1]] })
+    await addPS("late-subscriber", { strategy: "unbounded", steps: [["subscribe"], ["publishAll", [1, 2]], ["subscribe"], ["publish", 3], ["takeAll", 0], ["takeAll", 1]] })
+    await addPS("subscriber-waits", { strategy: "unbounded", steps: [["subscribe"], ["fork", "t0", "take", 0], ["settle"], ["publish", 7], ["settle"], ["join", "t0"]] })
+    await addPS("takeBetween-and-takeUpTo", { strategy: "unbounded", steps: [["subscribe"], ["publishAll", [1, 2, 3, 4, 5]], ["takeUpTo", 0, 2], ["takeBetween", 0, 1, 2], ["takeAll", 0]] })
+    await addPS("zero-subs", { strategy: "bounded", cap: 2, steps: [["publish", 1], ["publishAll", [2, 3]], ["size"], ["isEmpty"], ["isFull"]] })
+    await addPS("shutdown/basic", { strategy: "bounded", cap: 2, steps: [["subscribe"], ["fork", "aw", "awaitShutdown"], ["publish", 1], ["settle"], ["shutdown"], ["settle"], ["isShutdown"], ["join", "aw"], ["publish", 3], ["size"]] })
+    await addPS("end/drains-and-unblocks", { strategy: "bounded", cap: 1, steps: [["subscribe"], ["publish", 1], ["fork", "fp", "publish", 2], ["settle"], ["end", 99], ["settle"], ["join", "fp"], ["publish", 3], ["take", 0], ["take", 0], ["take", 0]] })
     return out
   }
 }

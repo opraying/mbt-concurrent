@@ -627,6 +627,260 @@ async fn ostate_cache_conc(input : Json) -> Json {
 }
 
 ///|
+fn ostate_ints(xs : Array[Int32]) -> Json {
+  Json::array(xs.map(x => ostate_num(x)))
+}
+
+///|
+fn ostate_int_list(j : Json) -> Array[Int32] raise {
+  guard j is Array(xs) else { fail("state oracle: expected int array") }
+  let out : Array[Int32] = []
+  for x in xs {
+    out.push(ostate_int(x))
+  }
+  out
+}
+
+///|
+fn ostate_qitem_int(item : @State.QueueItem[Int32, String]) -> Json {
+  match item {
+    Value(v) => { "ok": ostate_num(v) }
+    Done => { "done": Json::boolean(true) }
+    Failed(c) =>
+      match c.first_failure() {
+        Some(e) => { "err": Json::string(e) }
+        None => { "die": Json::boolean(true) }
+      }
+    Interrupted(_) => { "interrupted": Json::boolean(true) }
+  }
+}
+
+///|
+fn ostate_qitem_ints(item : @State.QueueItem[Array[Int32], String]) -> Json {
+  match item {
+    Value(vs) => { "ok": ostate_ints(vs) }
+    Done => { "done": Json::boolean(true) }
+    Failed(c) =>
+      match c.first_failure() {
+        Some(e) => { "err": Json::string(e) }
+        None => { "die": Json::boolean(true) }
+      }
+    Interrupted(_) => { "interrupted": Json::boolean(true) }
+  }
+}
+
+///|
+async fn ostate_queue(input : Json) -> Json {
+  guard input is Object(spec) &&
+    spec.get("strategy") is Some(String(strategy)) &&
+    spec.get("steps") is Some(Array(steps)) else {
+    fail("state oracle: bad queue spec")
+  }
+  let cap = match spec.get("cap") {
+    Some(c) => ostate_int(c)
+    None => 16
+  }
+  let q : @State.Queue[Int32, String] = match strategy {
+    "unbounded" => @State.Queue::unbounded()
+    "dropping" => @State.Queue::dropping(cap)
+    "sliding" => @State.Queue::sliding(cap)
+    _ => @State.Queue::bounded(cap)
+  }
+  let joined : Map[String, Json] = Map([])
+  let results : Array[Json] = []
+  let run_q_op = async fn(s : Array[Json]) -> Json {
+    guard s[0] is String(op) else { fail("state oracle: bad queue op") }
+    match op {
+      "offer" => Json::boolean(q.offer(ostate_int(s[1])))
+      "offerAll" => ostate_ints(q.offer_all(ostate_int_list(s[1])[:]))
+      "take" => ostate_qitem_int(q.take())
+      "takeAll" =>
+        if q.size() > 0 {
+          { "ok": ostate_ints(q.take_all()) }
+        } else {
+          match q.take() {
+            Value(first) => {
+              let rest = q.take_all()
+              let all : Array[Int32] = [first]
+              for x in rest {
+                all.push(x)
+              }
+              { "ok": ostate_ints(all) }
+            }
+            Done => { "done": Json::boolean(true) }
+            Failed(c) =>
+              match c.first_failure() {
+                Some(e) => { "err": Json::string(e) }
+                None => { "die": Json::boolean(true) }
+              }
+            Interrupted(_) => { "interrupted": Json::boolean(true) }
+          }
+        }
+      "takeBetween" =>
+        ostate_qitem_ints(q.take_between(ostate_int(s[1]), ostate_int(s[2])))
+      "takeN" => ostate_qitem_ints(q.take_n(ostate_int(s[1])))
+      "await" => {
+        let ok = q.await_completion()
+        { "ok": Json::boolean(ok) }
+      }
+      other => fail("state oracle: unknown queue fork op \{other}")
+    }
+  }
+  @async.with_task_group(tg => {
+    for step in steps {
+      guard step is Array(s) && s[0] is String(name) else {
+        fail("state oracle: queue step")
+      }
+      results.push(
+        match name {
+          "offer" | "offerAll" | "take" | "takeAll" | "takeBetween" | "takeN" =>
+            run_q_op(s)
+          "clear" => ostate_ints(q.clear())
+          "size" => ostate_num(q.size())
+          "isFull" => Json::boolean(q.is_full())
+          "end" => Json::boolean(q.end())
+          "fail" => {
+            guard s[1] is String(e) else {
+              fail("state oracle: queue fail err")
+            }
+            Json::boolean(q.fail(e))
+          }
+          "interrupt" => Json::boolean(q.interrupt())
+          "shutdown" => Json::boolean(q.shutdown())
+          "fork" => {
+            guard s[1] is String(id) else { fail("state oracle: fork id") }
+            let sub : Array[Json] = []
+            for i in 2..<s.length() {
+              sub.push(s[i])
+            }
+            tg.spawn_bg(allow_failure=true, () => joined[id] = run_q_op(sub))
+            Json::null()
+          }
+          "settle" => {
+            for _ in 0..<30 {
+              @async.pause()
+            }
+            Json::null()
+          }
+          "join" => {
+            guard s[1] is String(id) else { fail("state oracle: join id") }
+            while joined.get(id) is None {
+              @async.pause()
+            }
+            joined[id]
+          }
+          other => fail("state oracle: unknown queue step \{other}")
+        },
+      )
+    }
+  })
+  { "results": Json::array(results) }
+}
+
+///|
+async fn ostate_pubsub(input : Json) -> Json {
+  guard input is Object(spec) &&
+    spec.get("strategy") is Some(String(strategy)) &&
+    spec.get("steps") is Some(Array(steps)) else {
+    fail("state oracle: bad pubsub spec")
+  }
+  let cap = match spec.get("cap") {
+    Some(c) => ostate_int(c)
+    None => 16
+  }
+  let p : @State.BackpressurePubSub[Int32] = match strategy {
+    "unbounded" => @State.BackpressurePubSub::unbounded()
+    "dropping" => @State.BackpressurePubSub::dropping(cap)
+    "sliding" => @State.BackpressurePubSub::sliding(cap)
+    _ => @State.BackpressurePubSub::bounded(cap)
+  }
+  let subs : Array[@State.PubSubSubscription[Int32]] = []
+  let joined : Map[String, Json] = Map([])
+  let results : Array[Json] = []
+  let run_p_op = async fn(s : Array[Json]) -> Json {
+    guard s[0] is String(op) else { fail("state oracle: bad pubsub op") }
+    match op {
+      "publish" => Json::boolean(p.publish(ostate_int(s[1])))
+      "publishAll" => Json::boolean(p.publish_all(ostate_int_list(s[1])[:]))
+      "take" =>
+        match subs[ostate_int(s[1])].take() {
+          Some(v) => ostate_num(v)
+          None => Json::null()
+        }
+      "takeAll" => ostate_ints(subs[ostate_int(s[1])].take_all())
+      "takeBetween" =>
+        ostate_ints(
+          subs[ostate_int(s[1])].take_between(
+            ostate_int(s[2]),
+            ostate_int(s[3]),
+          ),
+        )
+      "awaitShutdown" => Json::boolean(p.await_shutdown())
+      other => fail("state oracle: unknown pubsub fork op \{other}")
+    }
+  }
+  @async.with_task_group(tg => {
+    for step in steps {
+      guard step is Array(s) && s[0] is String(name) else {
+        fail("state oracle: pubsub step")
+      }
+      results.push(
+        match name {
+          "subscribe" => {
+            subs.push(p.subscribe())
+            ostate_num(subs.length() - 1)
+          }
+          "unsubscribe" => {
+            subs[ostate_int(s[1])].unsubscribe()
+            Json::null()
+          }
+          "publish" | "publishAll" | "take" | "takeAll" | "takeBetween" =>
+            run_p_op(s)
+          "takeUpTo" =>
+            ostate_ints(subs[ostate_int(s[1])].take_up_to(ostate_int(s[2])))
+          "size" => ostate_num(p.size())
+          "isEmpty" => Json::boolean(p.is_empty())
+          "isFull" => Json::boolean(p.is_full())
+          "isShutdown" => Json::boolean(p.is_shutdown())
+          "shutdown" => {
+            ignore(p.shutdown())
+            Json::null()
+          }
+          "end" => Json::boolean(p.end(ostate_int(s[1])))
+          "fork" => {
+            guard s[1] is String(id) else { fail("state oracle: fork id") }
+            let sub : Array[Json] = []
+            for i in 2..<s.length() {
+              sub.push(s[i])
+            }
+            tg.spawn_bg(allow_failure=true, () => joined[id] = run_p_op(sub))
+            Json::null()
+          }
+          "settle" => {
+            for _ in 0..<30 {
+              @async.pause()
+            }
+            Json::null()
+          }
+          "join" => {
+            guard s[1] is String(id) else { fail("state oracle: join id") }
+            while joined.get(id) is None {
+              @async.pause()
+            }
+            joined[id]
+          }
+          other => fail("state oracle: unknown pubsub step \{other}")
+        },
+      )
+    }
+  })
+  for sub in subs {
+    sub.unsubscribe()
+  }
+  { "results": Json::array(results) }
+}
+
+///|
 async test "oracle: State refs and caches match Effect" {
   let fixture = @json.parse(oracle_state_fixture)
   guard fixture is Object(f) && f.get("cases") is Some(Array(cases)) else {
@@ -646,6 +900,8 @@ async test "oracle: State refs and caches match Effect" {
       match op {
         "ref" => ostate_ref(input)
         "cacheConc" => ostate_cache_conc(input)
+        "queue" => ostate_queue(input)
+        "pubsub" => ostate_pubsub(input)
         _ => ostate_cache(input)
       }
     } catch {

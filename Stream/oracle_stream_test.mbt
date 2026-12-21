@@ -559,6 +559,559 @@ async fn ost_execution_plan(input : Json) -> Json {
 }
 
 ///|
+fn ost_outcome_json(out : @Concurrent.Outcome[Json, String]) -> Json {
+  match out {
+    Success(v) => { "ok": v }
+    _ => {
+      let cause = out.to_cause()
+      if cause.all_failures().last() is Some(e) {
+        { "err": Json::string(e) }
+      } else {
+        { "die": Json::boolean(true) }
+      }
+    }
+  }
+}
+
+///|
+fn ost_json_int_array(xs : Array[Int32]) -> Json {
+  Json::array(xs.map(x => Json::number(x.to_double())))
+}
+
+///|
+fn ost_int_list(j : Json?) -> Array[Int32] raise {
+  let xs = ost_list(j)
+  let out : Array[Int32] = []
+  for x in xs {
+    out.push(ost_int(Some(x)))
+  }
+  out
+}
+
+///|
+async fn ost_ext(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("kind") is Some(String(kind)) else {
+    fail("stream oracle: bad ext spec")
+  }
+  let sorted = spec.get("sorted") is Some(True)
+  match kind {
+    "splitLines" => {
+      let chunks : Array[String] = []
+      for c in ost_list(spec.get("chunks")) {
+        guard c is String(s) else { fail("stream oracle: string chunk") }
+        chunks.push(s)
+      }
+      let out = @Stream.Stream::from_view(chunks[:]).split_lines().run_collect()
+      ost_outcome_json(out.map(xs => Json::array(xs.map(s => Json::string(s)))))
+    }
+    "buffer" => {
+      let xs = ost_int_list(spec.get("xs"))
+      let cap = ost_int(spec.get("cap"))
+      let mut s : @Stream.Stream[Int32, String] = @Stream.Stream::from_view(
+        xs[:],
+      )
+      if spec.get("fail") is Some(String(e)) {
+        s = s.concat(@Stream.Stream::fail(e))
+      }
+      let out = s.buffer(cap).run_collect()
+      ost_outcome_json(out.map(ost_json_int_array))
+    }
+    "mergeAll" => {
+      let streams : Array[@Stream.Stream[Int32, String]] = []
+      for st in ost_list(spec.get("streams")) {
+        guard st is Object(so) else { fail("stream oracle: mergeAll stream") }
+        let xs = ost_int_list(so.get("xs"))
+        let mut s : @Stream.Stream[Int32, String] = @Stream.Stream::from_view(
+          xs[:],
+        )
+        if so.get("fail") is Some(String(e)) {
+          s = s.concat(@Stream.Stream::fail(e))
+        }
+        streams.push(s)
+      }
+      let out = @Stream.Stream::merge_all(streams[:]).run_collect()
+      ost_outcome_json(
+        out.map(xs => {
+          if sorted {
+            xs.sort()
+          }
+          ost_json_int_array(xs)
+        }),
+      )
+    }
+    "groupByKey" => {
+      let xs = ost_int_list(spec.get("xs"))
+      let mod_n = ost_int(spec.get("mod"))
+      let agg = match spec.get("agg") {
+        Some(String(a)) => a
+        _ => "sum"
+      }
+      let stream : @Stream.Stream[(Int32, Json), String] = @Stream.Stream::from_view(
+        xs[:],
+      ).group_by_key(x => x % mod_n, (k, g) => {
+        if agg == "sum" {
+          @Stream.Stream::from_async(() => {
+            match g.run_collect() {
+              Success(vs) => {
+                let mut total = 0
+                for v in vs {
+                  total += v
+                }
+                Success((k, Json::number(total.to_double())))
+              }
+              other => other.map(_ => (k, Json::null()))
+            }
+          })
+        } else {
+          @Stream.Stream::from_async(() => {
+            match g.run_collect() {
+              Success(vs) => Success((k, ost_json_int_array(vs)))
+              other => other.map(_ => (k, Json::null()))
+            }
+          })
+        }
+      })
+      let out = stream.run_collect()
+      ost_outcome_json(
+        out.map(pairs => {
+          if sorted {
+            pairs.sort_by((a, b) => a.0.compare(b.0))
+          }
+          Json::array(
+            pairs.map(p => Json::array([Json::number(p.0.to_double()), p.1])),
+          )
+        }),
+      )
+    }
+    "aggregate" => {
+      let xs = ost_int_list(spec.get("xs"))
+      let sk = match spec.get("sink") {
+        Some(String(s)) => s
+        _ => "take2"
+      }
+      let sink : @Stream.Sink[Json, Int32, String] = match sk {
+        "take2" => @Stream.Sink::take(2).map(ost_json_int_array)
+        "collect" => @Stream.Sink::collect_all().map(ost_json_int_array)
+        _ =>
+          @Stream.Sink::fold(0, s => s < 6, (s, x) => s + x).map(s => {
+            Json::number(s.to_double())
+          })
+      }
+      let out = @Stream.Stream::from_view(xs[:]).aggregate(sink).run_collect()
+      ost_outcome_json(out.map(Json::array))
+    }
+    other => fail("stream oracle: unknown ext kind \{other}")
+  }
+}
+
+///|
+fn ost_timed_stream(
+  events : Array[Json],
+  clock : @Async.AsyncClock,
+) -> @Stream.Stream[Int32, String] raise {
+  let pairs : Array[(Int64, Int32)] = []
+  for ev in events {
+    guard ev is Array(p) && p.length() == 2 else {
+      fail("stream oracle: timed event")
+    }
+    pairs.push((ost_int(Some(p[0])).to_int64(), ost_int(Some(p[1]))))
+  }
+  @Stream.Stream::suspend(() => {
+    let prev : Ref[Int64] = { val: 0L, }
+    @Stream.Stream::from_view(pairs[:], chunk_size=1).map_async(pair => {
+      let dt = pair.0 - prev.val
+      prev.val = pair.0
+      if dt > 0L && !clock.sleep(@Concurrent.Duration::millis(dt)) {
+        return Interrupted(UserRequested("timed stream cancelled"))
+      }
+      Success(pair.1)
+    })
+  })
+}
+
+///|
+async fn ost_timed(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("kind") is Some(String(kind)) else {
+    fail("stream oracle: bad timed spec")
+  }
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = @Async.AsyncClock::from_test_clock(tc)
+  let ticks = match spec.get("ticks") {
+    Some(t) => ost_int(Some(t))
+    None => 40
+  }
+  let result : Ref[@Concurrent.Outcome[Json, String]?] = { val: None, }
+  @async.with_task_group(tg => {
+    let stream : @Stream.Stream[Json, String] = match kind {
+      "debounce" => {
+        let ms = ost_int(spec.get("ms")).to_int64()
+        ost_timed_stream(ost_list(spec.get("events")), clock)
+        .debounce(@Concurrent.Duration::millis(ms), clock~)
+        .map(x => Json::number(x.to_double()))
+      }
+      "throttle" => {
+        let units = ost_int(spec.get("units"))
+        let ms = ost_int(spec.get("ms")).to_int64()
+        let burst = match spec.get("burst") {
+          Some(b) => ost_int(Some(b))
+          None => 0
+        }
+        let shaping = spec.get("strategy") is Some(String("shape"))
+        ost_timed_stream(ost_list(spec.get("events")), clock)
+        .throttle(
+          units,
+          @Concurrent.Duration::millis(ms),
+          burst~,
+          shaping~,
+          cost=_ => 1,
+          clock~,
+        )
+        .map(x => Json::number(x.to_double()))
+      }
+      "groupedWithin" => {
+        let size = ost_int(spec.get("size"))
+        let ms = ost_int(spec.get("ms")).to_int64()
+        ost_timed_stream(ost_list(spec.get("events")), clock)
+        .grouped_within(size, @Concurrent.Duration::millis(ms), clock~)
+        .map(ost_json_int_array)
+      }
+      "schedule" => {
+        let xs = ost_int_list(spec.get("xs"))
+        let sched = match spec.get("sched") {
+          Some(String("recurs")) =>
+            @Schedule.StepSchedule::recurs(ost_int(spec.get("n")))
+          _ =>
+            @Schedule.StepSchedule::spaced(
+              @Concurrent.Duration::millis(ost_int(spec.get("ms")).to_int64()),
+            )
+        }
+        @Stream.Stream::from_view(xs[:], chunk_size=1)
+        .schedule(sched, clock~)
+        .map(x => Json::number(x.to_double()))
+      }
+      "timeout" => {
+        let ms = ost_int(spec.get("ms")).to_int64()
+        ost_timed_stream(ost_list(spec.get("events")), clock)
+        .timeout(@Concurrent.Duration::millis(ms), clock~)
+        .map(x => Json::number(x.to_double()))
+      }
+      "zipLatest" =>
+        ost_timed_stream(ost_list(spec.get("left")), clock)
+        .zip_latest(ost_timed_stream(ost_list(spec.get("right")), clock))
+        .map(p => {
+          Json::array([
+            Json::number(p.0.to_double()),
+            Json::number(p.1.to_double()),
+          ])
+        })
+      "zipLatestWith" =>
+        ost_timed_stream(ost_list(spec.get("left")), clock)
+        .zip_latest_with(ost_timed_stream(ost_list(spec.get("right")), clock), (
+          a,
+          b,
+        ) => a + b)
+        .map(x => Json::number(x.to_double()))
+      "switchMap" => {
+        let inner_spec : Array[(Int64, Int32, Int32)] = []
+        for item in ost_list(spec.get("inner")) {
+          guard item is Array(arr) && arr.length() == 3 else {
+            fail("stream oracle: switchMap inner")
+          }
+          inner_spec.push(
+            (
+              ost_int(Some(arr[0])).to_int64(),
+              ost_int(Some(arr[1])),
+              ost_int(Some(arr[2])),
+            ),
+          )
+        }
+        ost_timed_stream(ost_list(spec.get("outer")), clock)
+        .switch_map(x => {
+          let evs : Array[Json] = inner_spec.map(t => {
+            Json::array([
+              Json::number(t.0.to_double()),
+              Json::number((x * t.1 + t.2).to_double()),
+            ])
+          })
+          @Stream.Stream::suspend(() => {
+            let prev : Ref[Int64] = { val: 0L, }
+            let pairs : Array[(Int64, Int32)] = inner_spec.map(t => {
+              (t.0, x * t.1 + t.2)
+            })
+            ignore(evs)
+            @Stream.Stream::from_view(pairs[:], chunk_size=1).map_async(pair => {
+              let dt = pair.0 - prev.val
+              prev.val = pair.0
+              if dt > 0L && !clock.sleep(@Concurrent.Duration::millis(dt)) {
+                return Interrupted(UserRequested("switchMap inner cancelled"))
+              }
+              Success(pair.1)
+            })
+          })
+        })
+        .map(x => Json::number(x.to_double()))
+      }
+      "aggregateWithin" => {
+        let ms = ost_int(spec.get("ms")).to_int64()
+        let sink : @Stream.Sink[Json, Int32, String] = match spec.get("sink") {
+          Some(String("sum")) =>
+            @Stream.Sink::sum_int().map(s => Json::number(s.to_double()))
+          _ => @Stream.Sink::collect_all().map(ost_json_int_array)
+        }
+        ost_timed_stream(ost_list(spec.get("events")), clock).aggregate_within(
+          sink,
+          @Concurrent.Duration::millis(ms),
+          clock~,
+        )
+      }
+      "haltWhen" | "interruptWhen" => {
+        let gate_at = ost_int(spec.get("gateAt")).to_int64()
+        let d : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
+        tg.spawn_bg(() => {
+          ignore(clock.sleep(@Concurrent.Duration::millis(gate_at)))
+          ignore(d.succeed(()))
+        })
+        let base = ost_timed_stream(ost_list(spec.get("events")), clock)
+        let gated = if kind == "haltWhen" {
+          base.halt_when(d)
+        } else {
+          base.interrupt_when(d)
+        }
+        gated.map(x => Json::number(x.to_double()))
+      }
+      other => fail("stream oracle: unknown timed kind \{other}")
+    }
+    tg.spawn_bg(() => result.val = Some(stream.run_collect().map(Json::array)))
+    for _ in 0..<ticks {
+      for _ in 0..<10 {
+        @async.pause()
+      }
+      ignore(tc.adjust(10L))
+    }
+    for _ in 0..<50 {
+      if result.val is Some(_) {
+        break
+      }
+      @async.pause()
+    }
+  })
+  match result.val {
+    Some(out) => ost_outcome_json(out)
+    None => fail("stream oracle: timed case did not complete")
+  }
+}
+
+///|
+fn ost_build_sink_comb(
+  k : Json,
+  log : Array[Json],
+) -> @Stream.Sink[Json, Int32, String] raise {
+  guard k is Object(o) && o.get("t") is Some(String(t)) else {
+    fail("stream oracle: bad sinkComb")
+  }
+  match t {
+    "sum" => @Stream.Sink::sum_int().map(s => Json::number(s.to_double()))
+    "collect" => @Stream.Sink::collect_all().map(ost_json_int_array)
+    "take" => @Stream.Sink::take(ost_int(o.get("n"))).map(ost_json_int_array)
+    "succeed" => @Stream.Sink::succeed(o.get("v").unwrap_or(Json::null()))
+    "fail" => {
+      guard o.get("e") is Some(String(e)) else { fail("sinkComb fail e") }
+      @Stream.Sink::fail(e)
+    }
+    "fold" => {
+      let init = ost_int(o.get("init"))
+      let lim = ost_int(o.get("lim"))
+      @Stream.Sink::fold(init, s => s < lim, (s, x) => s + x).map(s => {
+        Json::number(s.to_double())
+      })
+    }
+    "foldUntil" => {
+      let init = ost_int(o.get("init"))
+      let max = ost_int(o.get("max"))
+      @Stream.Sink::fold_until(init, max, (s, x) => s + x).map(s => {
+        Json::number(s.to_double())
+      })
+    }
+    "map" => {
+      let mul = ost_int(o.get("mul")).to_double()
+      let add = ost_int(o.get("add")).to_double()
+      ost_build_sink_comb(o.get("inner").unwrap(), log).map(v => {
+        Json::number(ost_num(v) * mul + add)
+      })
+    }
+    "as" =>
+      ost_build_sink_comb(o.get("inner").unwrap(), log).as_value(
+        o.get("v").unwrap_or(Json::null()),
+      )
+    "mapInput" => {
+      let mul = ost_int(o.get("mul"))
+      let add = ost_int(o.get("add"))
+      ost_build_sink_comb(o.get("inner").unwrap(), log).contramap(x => {
+        x * mul + add
+      })
+    }
+    "ignoreLeftover" =>
+      ost_build_sink_comb(o.get("inner").unwrap(), log).ignore_leftover()
+    "flatMapPair" => {
+      let first = ost_build_sink_comb(o.get("first").unwrap(), log)
+      let second_spec = o.get("second").unwrap()
+      let second = ost_build_sink_comb(second_spec, log)
+      first.flat_map(a => second.map(b => Json::array([a, b])))
+    }
+    "orElse" => {
+      let first = ost_build_sink_comb(o.get("first").unwrap(), log)
+      let second = ost_build_sink_comb(o.get("second").unwrap(), log)
+      first.or_else(() => second)
+    }
+    "mapError" =>
+      ost_build_sink_comb(o.get("inner").unwrap(), log).map_error(e => "E:" + e)
+    "ensuring" => {
+      guard o.get("tag") is Some(String(tag)) else { fail("sinkComb tag") }
+      ost_build_sink_comb(o.get("inner").unwrap(), log).ensuring(() => {
+        log.push(Json::string(tag))
+      })
+    }
+    other => fail("stream oracle: unknown sinkComb \{other}")
+  }
+}
+
+///|
+async fn ost_sink_comb(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("sink") is Some(sink_spec) else {
+    fail("stream oracle: bad sinkComb spec")
+  }
+  let xs = ost_int_list(spec.get("xs"))
+  let log : Array[Json] = []
+  let sink = ost_build_sink_comb(sink_spec, log)
+  let out = @Stream.Stream::from_view(xs[:], chunk_size=64).run(sink)
+  match out {
+    Success(v) => { "ok": v, "log": Json::array(log) }
+    _ => {
+      let cause = out.to_cause()
+      if cause.all_failures().last() is Some(e) {
+        { "err": Json::string(e), "log": Json::array(log) }
+      } else {
+        { "die": Json::boolean(true), "log": Json::array(log) }
+      }
+    }
+  }
+}
+
+///|
+fn ost_build_channel(
+  c : Json,
+  log : Array[Json],
+) -> @Stream.Channel[Int32, Unit, String, Unit, Json, Unit] raise {
+  guard c is Object(o) && o.get("t") is Some(String(t)) else {
+    fail("stream oracle: bad channel")
+  }
+  match t {
+    "fromIterable" =>
+      @Stream.Channel::from_array(ost_int_list(o.get("xs"))[:]).map_done(_ => {
+        Json::null()
+      })
+    "end" => @Stream.Channel::succeed(o.get("v").unwrap_or(Json::null()))
+    "fail" => {
+      guard o.get("e") is Some(String(e)) else { fail("channel fail e") }
+      @Stream.Channel::fail(e)
+    }
+    "map" => {
+      let mul = ost_int(o.get("mul"))
+      let add = ost_int(o.get("add"))
+      ost_build_channel(o.get("inner").unwrap(), log).map_out(x => x * mul + add)
+    }
+    "filter" =>
+      ost_build_channel(o.get("inner").unwrap(), log).filter(x => x % 2 == 0)
+    "concat" =>
+      ost_build_channel(o.get("left").unwrap(), log).concat(
+        ost_build_channel(o.get("right").unwrap(), log),
+      )
+    "flatMap" =>
+      ost_build_channel(o.get("inner").unwrap(), log).concat_map(x => {
+        @Stream.Channel::from_array([x, x * 10][:])
+      })
+    "pipeToMul" => {
+      let mul = ost_int(o.get("mul"))
+      let up = ost_build_channel(o.get("inner").unwrap(), log)
+      let down : @Stream.Channel[Int32, Int32, String, String, Json, Json] = @Stream.Channel::identity().map_out(x => {
+          x * mul
+        },
+      )
+      up.pipe_to(down)
+    }
+    "catch" => {
+      let inner = ost_build_channel(o.get("inner").unwrap(), log)
+      let recover = ost_build_channel(o.get("recover").unwrap(), log)
+      inner.catch_all(_ => recover)
+    }
+    "mapError" =>
+      ost_build_channel(o.get("inner").unwrap(), log).map_error(e => "E:" + e)
+    "mapDone" => {
+      let add = ost_int(o.get("add")).to_double()
+      ost_build_channel(o.get("inner").unwrap(), log).map_done(d => {
+        Json::number(ost_num(d) + add)
+      })
+    }
+    "ensuring" => {
+      guard o.get("tag") is Some(String(tag)) else { fail("channel tag") }
+      ost_build_channel(o.get("inner").unwrap(), log).ensuring(_ => {
+        log.push(Json::string(tag))
+        Ok(())
+      })
+    }
+    other => fail("stream oracle: unknown channel \{other}")
+  }
+}
+
+///|
+async fn ost_channel(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("ch") is Some(ch_spec) else {
+    fail("stream oracle: bad channel spec")
+  }
+  let log : Array[Json] = []
+  let ch = ost_build_channel(ch_spec, log)
+  let run_mode = match spec.get("run") {
+    Some(String(r)) => r
+    _ => "collect"
+  }
+  let out : @Concurrent.Outcome[Json, String] = match run_mode {
+    "drain" => ch.run_drain()
+    "fold" =>
+      ch.run_fold(0, (a, b) => a + b).map(s => Json::number(s.to_double()))
+    "head" =>
+      ch
+      .run_head()
+      .map(opt => {
+        match opt {
+          Some(v) => Json::number(v.to_double())
+          None => Json::null()
+        }
+      })
+    "last" =>
+      ch
+      .run_last()
+      .map(opt => {
+        match opt {
+          Some(v) => Json::number(v.to_double())
+          None => Json::null()
+        }
+      })
+    _ => ch.run_collect().map(pair => ost_json_int_array(pair.0))
+  }
+  match out {
+    Success(v) => { "ok": v, "log": Json::array(log) }
+    _ => {
+      let cause = out.to_cause()
+      if cause.all_failures().last() is Some(e) {
+        { "err": Json::string(e), "log": Json::array(log) }
+      } else {
+        { "die": Json::boolean(true), "log": Json::array(log) }
+      }
+    }
+  }
+}
+
+///|
 async test "oracle: Stream pipelines match Effect" {
   // Run every pipeline up front (the comparison harness is synchronous),
   // keyed by its input.
@@ -574,10 +1127,13 @@ async test "oracle: Stream pipelines match Effect" {
     let key = input.stringify()
     if !results.contains(key) {
       results[key] = try {
-        if c.get("op") is Some(String("executionPlan")) {
-          ost_execution_plan(input)
-        } else {
-          ost_run(input)
+        match c.get("op") {
+          Some(String("executionPlan")) => ost_execution_plan(input)
+          Some(String("ext")) => ost_ext(input)
+          Some(String("timed")) => ost_timed(input)
+          Some(String("sinkComb")) => ost_sink_comb(input)
+          Some(String("channel")) => ost_channel(input)
+          _ => ost_run(input)
         }
       } catch {
         _ => { "raised": true }
