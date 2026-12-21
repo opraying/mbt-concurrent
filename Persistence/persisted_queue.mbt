@@ -935,6 +935,57 @@ pub async fn[A] PersistedQueue::ack(
 }
 
 ///|
+/// Release in-flight message `id` whose `take` handler was interrupted: put it back
+/// at the end of the pending queue immediately, without counting the interrupted
+/// delivery as an attempt (Effect `PersistedQueue` memory store: an exit whose
+/// cause is interrupts only does `entry.attempts -= 1` and re-adds the entry to
+/// `pending`). Returns `true` if `id` was in-flight.
+async fn[A] PersistedQueue::release_interrupted(
+  self : PersistedQueue[A],
+  id : String,
+) -> @Concurrent.Outcome[Bool, StoreError] noraise {
+  let entry = match self.inflight_entries.get(id) {
+    Some(e) => e
+    None => return @Concurrent.Outcome::Success(false)
+  }
+  ignore(self.inflight_entries.remove(id))
+  let updated_entry : StoredQueueEntry = {
+    attempts: if entry.attempts > 0 {
+      entry.attempts - 1
+    } else {
+      0
+    },
+    available_at_ms: 0L,
+    lease_until_ms: 0L,
+    completed_at_ms: 0L,
+    encoded: entry.encoded,
+  }
+  match self.store.set(PENDING_PREFIX + id, encode_queue_entry(updated_entry)) {
+    Success(_) => ()
+    other => {
+      self.inflight_entries[id] = entry
+      return match other {
+        Failure(e) => Failure(e)
+        FailureWithCleanup(e, cfs) => FailureWithCleanup(e, cfs)
+        Interrupted(r) => Interrupted(r)
+        InterruptedWithCleanup(r, cfs) => InterruptedWithCleanup(r, cfs)
+        Defect(d) => Defect(d)
+        Success(_) => Success(false)
+      }
+    }
+  }
+  ignore(
+    @async.protect_from_cancel(() => self.store.remove(INFLIGHT_PREFIX + id)) catch {
+      _ => @Concurrent.Outcome::Success(false)
+    },
+  )
+  self.pending_entries[id] = updated_entry
+  self.pending_ids.push_back(id)
+  self.wake_takers()
+  @Concurrent.Outcome::Success(true)
+}
+
+///|
 /// Negatively acknowledge in-flight message `id`. Requeues it back to pending when
 /// `requeue` is `true` and `attempts < max_attempts` (with optional retry `delay`);
 /// otherwise moves it to the durable dead-letter store. Returns `true` if `id` was in-flight.
@@ -1445,6 +1496,9 @@ pub async fn[A, B, E] PersistedQueue::take(
   }
   self.active_handlers[receipt.id] = true
   defer ignore(self.active_handlers.remove(receipt.id))
+  // Effect retries a failed handler after the queue's retry schedule delay
+  // (default `min(exponential(1 second), spaced(5 minutes))`).
+  let retry_delay = persisted_queue_default_retry_delay(receipt.attempts)
   let remote = self.remote
   let res : @Concurrent.Outcome[B, E] = match
     (@async.handle_cancellation(() => handler(receipt.payload, receipt)) catch {
@@ -1465,6 +1519,16 @@ pub async fn[A, B, E] PersistedQueue::take(
   if remote is Some(r) {
     return remote_finish_take(r, receipt, res, on_store_error)
   }
+  // An uninterruptible handler can finish after its `take` was interrupted. Effect
+  // closes the take scope with that interrupt, so a successful handler still
+  // releases the element (without counting the attempt) and the take is interrupted.
+  let res = match res {
+    Success(_) if @async.is_being_cancelled() =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("PersistedQueue::take interrupted"),
+      )
+    other => other
+  }
   match res {
     Success(v) => {
       let ack_out = @async.protect_from_cancel(() => self.ack(receipt.id)) catch {
@@ -1483,7 +1547,9 @@ pub async fn[A, B, E] PersistedQueue::take(
     }
     Failure(e) => {
       ignore(
-        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=true)) catch {
+        @async.protect_from_cancel(() => {
+          self.nack(receipt.id, requeue=true, delay=retry_delay)
+        }) catch {
           _ => @Concurrent.Outcome::Success(true)
         },
       )
@@ -1491,7 +1557,9 @@ pub async fn[A, B, E] PersistedQueue::take(
     }
     FailureWithCleanup(e, cfs) => {
       ignore(
-        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=true)) catch {
+        @async.protect_from_cancel(() => {
+          self.nack(receipt.id, requeue=true, delay=retry_delay)
+        }) catch {
           _ => @Concurrent.Outcome::Success(true)
         },
       )
@@ -1499,7 +1567,7 @@ pub async fn[A, B, E] PersistedQueue::take(
     }
     Interrupted(r) => {
       ignore(
-        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=true)) catch {
+        @async.protect_from_cancel(() => self.release_interrupted(receipt.id)) catch {
           _ => @Concurrent.Outcome::Success(true)
         },
       )
@@ -1507,7 +1575,7 @@ pub async fn[A, B, E] PersistedQueue::take(
     }
     InterruptedWithCleanup(r, cfs) => {
       ignore(
-        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=true)) catch {
+        @async.protect_from_cancel(() => self.release_interrupted(receipt.id)) catch {
           _ => @Concurrent.Outcome::Success(true)
         },
       )
@@ -1517,7 +1585,9 @@ pub async fn[A, B, E] PersistedQueue::take(
       let is_dl = d.location == "PersistedQueue::dead_letter" ||
         d.message.has_prefix("PersistedQueue::DeadLetter")
       ignore(
-        @async.protect_from_cancel(() => self.nack(receipt.id, requeue=!is_dl)) catch {
+        @async.protect_from_cancel(() => {
+          self.nack(receipt.id, requeue=!is_dl, delay=retry_delay)
+        }) catch {
           _ => @Concurrent.Outcome::Success(true)
         },
       )

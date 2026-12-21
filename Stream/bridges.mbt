@@ -105,8 +105,11 @@ pub async fn[A, E] Stream::to_queue(
           return @Concurrent.Outcome::Success(())
         }
         Halt(cause) => {
+          // Effect `Stream.runIntoQueue` forwards the failure to the queue and
+          // the run itself succeeds with void.
           if end_on_complete {
             ignore(enqueue.fail_cause(cause))
+            return @Concurrent.Outcome::Success(())
           }
           return @Concurrent.Outcome::from_cause(cause)
         }

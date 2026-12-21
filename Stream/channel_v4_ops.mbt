@@ -545,13 +545,18 @@ pub fn[A, B, E] Channel::merge_async(
 }
 
 ///|
-/// Split a `Channel` of `String` chunks on `\n` / `\r\n` line boundaries.
+/// Split a Channel of String chunks into lines on LF, CRLF, or bare CR
+/// boundaries, matching Effect Channel.splitLines. A CR at the end of a chunk
+/// ends the line and swallows an LF starting the next nonempty chunk; a
+/// trailing unterminated line is flushed when upstream completes.
 pub fn[InElem, OutErr, InErr, OutDone, InDone] Channel::split_lines(
   self : Channel[String, InElem, OutErr, InErr, OutDone, InDone],
 ) -> Channel[String, InElem, OutErr, InErr, OutDone, InDone] {
   Channel::from_pull((scope, group, input) => {
     let up = self.to_pull(scope, group, input)
-    let carry : Ref[String] = { val: "", }
+    let sb = StringBuilder()
+    let has_buf : Ref[Bool] = { val: false, }
+    let mid_crlf : Ref[Bool] = { val: false, }
     let done_val : Ref[OutDone?] = { val: None, }
     async fn() -> ChannelStep[String, OutErr, OutDone] noraise {
       match done_val.val {
@@ -562,29 +567,51 @@ pub fn[InElem, OutErr, InErr, OutDone, InDone] Channel::split_lines(
         match up() {
           Emit(chunk) => {
             let lines : Array[String] = []
-            for piece in chunk {
-              let combined = carry.val + piece
-              let buf = StringBuilder()
-              let mut i : Int32 = 0
-              let len = combined.length()
-              while i < len {
-                let code = combined[i]
-                if code == '\n'.to_int().to_uint16() {
-                  let raw = buf.to_string()
-                  let line = if raw.length() > 0 &&
-                    raw[raw.length() - 1] == '\r'.to_int().to_uint16() {
-                    raw[:raw.length() - 1].to_owned()
-                  } else {
-                    raw
-                  }
-                  lines.push(line)
-                  buf.reset()
-                } else {
-                  buf.write_char(code.to_int().unsafe_to_char())
-                }
-                i = i + 1
+            for s in chunk {
+              let len = s.length()
+              if len == 0 {
+                continue
               }
-              carry.val = buf.to_string()
+              let mut i = 0
+              if mid_crlf.val {
+                if s[0] == 10 {
+                  i = 1
+                }
+                mid_crlf.val = false
+              }
+              let mut seg_start = i
+              while i < len {
+                let cu = s[i]
+                if cu == 10 || cu == 13 {
+                  if i > seg_start {
+                    sb.write_view(s[seg_start:i])
+                  }
+                  lines.push(sb.to_string())
+                  sb.reset()
+                  has_buf.val = false
+                  if cu == 13 {
+                    if i + 1 < len {
+                      if s[i + 1] == 10 {
+                        i = i + 2
+                      } else {
+                        i = i + 1
+                      }
+                    } else {
+                      mid_crlf.val = true
+                      i = len
+                    }
+                  } else {
+                    i = i + 1
+                  }
+                  seg_start = i
+                } else {
+                  i = i + 1
+                }
+              }
+              if seg_start < len {
+                sb.write_view(s[seg_start:len])
+                has_buf.val = true
+              }
             }
             if !lines.is_empty() {
               return Emit(lines)
@@ -592,10 +619,11 @@ pub fn[InElem, OutErr, InErr, OutDone, InDone] Channel::split_lines(
           }
           Done(d) => {
             done_val.val = Some(d)
-            if !carry.val.is_empty() {
-              let rem = carry.val
-              carry.val = ""
-              return Emit([rem])
+            if has_buf.val {
+              let tail = sb.to_string()
+              sb.reset()
+              has_buf.val = false
+              return Emit([tail])
             }
             return Done(d)
           }
@@ -611,19 +639,23 @@ pub fn[InElem, OutErr, InErr, OutDone, InDone] Channel::split_lines(
 pub fn[InElem, OutErr, InErr, OutDone, InDone] Channel::encode_text(
   self : Channel[String, InElem, OutErr, InErr, OutDone, InDone],
 ) -> Channel[Bytes, InElem, OutErr, InErr, OutDone, InDone] {
-  self.map_out(s => @utf8.encode(s))
+  self.map_out(encode_utf8_text)
 }
 
 ///|
-/// Decode a `Channel` of `Bytes` chunks into UTF-8 `String` chunks, buffering
-/// incomplete trailing multi-byte sequences across chunk boundaries.
+/// Decode a Channel of Bytes chunks into UTF-8 String chunks, one output
+/// string per input chunk (Effect Channel.decodeText). Multi-byte sequences
+/// split across chunk boundaries are buffered, invalid or truncated UTF-8 is
+/// replaced with U+FFFD, and a leading UTF-8 BOM is stripped. on_invalid is
+/// kept for source compatibility and is never called.
 pub fn[InElem, OutErr, InErr, OutDone, InDone] Channel::decode_text(
   self : Channel[Bytes, InElem, OutErr, InErr, OutDone, InDone],
   on_invalid~ : (String) -> OutErr,
 ) -> Channel[String, InElem, OutErr, InErr, OutDone, InDone] {
+  ignore(on_invalid)
   Channel::from_pull((scope, group, input) => {
     let up = self.to_pull(scope, group, input)
-    let carry : Array[Byte] = []
+    let dec = Utf8StreamDecoder::new()
     let done_val : Ref[OutDone?] = { val: None, }
     async fn() -> ChannelStep[String, OutErr, OutDone] noraise {
       match done_val.val {
@@ -633,73 +665,20 @@ pub fn[InElem, OutErr, InErr, OutDone, InDone] Channel::decode_text(
       for ;; {
         match up() {
           Emit(chunk) => {
+            if chunk.is_empty() {
+              continue
+            }
             let out : Array[String] = []
             for bs in chunk {
-              let all = concat_bytes(carry, bs)
-              carry.clear()
-              let n = all.length()
-              if n == 0 {
-                continue
-              }
-              let mut lead_idx = n - 1
-              let min_scan = if n - 4 > 0 { n - 4 } else { 0 }
-              while lead_idx > min_scan && utf8_is_continuation(all[lead_idx]) {
-                lead_idx = lead_idx - 1
-              }
-              let mut split_at = n
-              if !utf8_is_continuation(all[lead_idx]) {
-                let expected = utf8_lead_expected_len(all[lead_idx])
-                let avail = n - lead_idx
-                if avail < expected {
-                  split_at = lead_idx
-                }
-              }
-              if split_at < n {
-                for i in split_at..<n {
-                  carry.push(all[i])
-                }
-              }
-              if split_at > 0 {
-                let prefix = if split_at == n {
-                  all
-                } else {
-                  bytes_slice(all, 0, split_at)
-                }
-                let decoded = @utf8.decode(prefix) catch {
-                  err =>
-                    return Halt(
-                      @Concurrent.Cause::fail(
-                        on_invalid("invalid UTF-8: \{@debug.to_string(err)}"),
-                      ),
-                    )
-                }
-                if !decoded.is_empty() {
-                  out.push(decoded)
-                }
-              }
+              out.push(dec.push(bs))
             }
-            if !out.is_empty() {
-              return Emit(out)
-            }
+            return Emit(out)
           }
           Done(d) => {
             done_val.val = Some(d)
-            if !carry.is_empty() {
-              let rem = Bytes::from_array(carry)
-              carry.clear()
-              let decoded = @utf8.decode(rem) catch {
-                err =>
-                  return Halt(
-                    @Concurrent.Cause::fail(
-                      on_invalid(
-                        "truncated trailing UTF-8 sequence: \{@debug.to_string(err)}",
-                      ),
-                    ),
-                  )
-              }
-              if !decoded.is_empty() {
-                return Emit([decoded])
-              }
+            let last = dec.finish()
+            if !last.is_empty() {
+              return Emit([last])
             }
             return Done(d)
           }

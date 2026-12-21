@@ -507,6 +507,154 @@ export const suite = {
     for (const spec of psScripts) {
       out.push({ id: spec.id, op: "psem", in: { permits: spec.permits, steps: spec.steps }, out: await runPS(spec) })
     }
+
+    // ---- Pool / Resource (Wave 21 Stage 2A) --------------------------------
+    // Scripted Pool scenarios. Items are "i<n>" in acquisition order; the acquire
+    // logs "acq<n>" and the release "rel:i<n>". failOn lists acquisition numbers
+    // that fail with "acqfail<n>". Every step records the exit (when it has one),
+    // Pool.stats and the log. MoonBit replays on AsyncPool (State/oracle_state_test.mbt).
+    const Pool = await load("Pool")
+    const Resource = await load("Resource")
+    const Schedule = await load("Schedule")
+    const showExit = (ex) => {
+      if (Exit.isSuccess(ex)) return { ok: ex.value ?? null }
+      const rs = ex.cause.reasons
+      if (rs.every(Cause.isInterruptReason)) return { interrupted: true }
+      return {
+        fail: rs.map((x) => [x._tag, x._tag === "Die" ? String(x.defect instanceof Error ? x.defect.message : x.defect) : typeof x.error === "string" ? x.error : (x.error?._tag ?? String(x.error))])
+      }
+    }
+    const runPool = (spec) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const log = []
+      let n = 0
+      const failOn = spec.failOn ?? []
+      const acquire = Effect.acquireRelease(Effect.suspend(() => {
+        n++
+        const id = n
+        log.push("acq" + id)
+        return failOn.includes(id) ? Effect.fail("acqfail" + id) : Effect.succeed("i" + id)
+      }), (v) => Effect.sync(() => log.push("rel:" + v)))
+      const ps = yield* Scope.make()
+      const pool = yield* Scope.provide(ps)(spec.ttl !== undefined
+        ? Pool.makeWithTTL({ acquire, min: spec.min, max: spec.max, timeToLive: spec.ttl, ...(spec.concurrency ? { concurrency: spec.concurrency } : {}) })
+        : Pool.make({ acquire, size: spec.size, ...(spec.concurrency ? { concurrency: spec.concurrency } : {}) }))
+      const settle = function*() { for (let i = 0; i < 20; i++) yield* Effect.yieldNow }
+      yield* settle()
+      const steps = [{ t: ["init"], log: log.slice(), stats: yield* Pool.stats(pool) }]
+      const scopes = {}
+      const fibers = {}
+      for (const s of spec.steps) {
+        const e = { t: s }
+        switch (s[0]) {
+          case "use": e.r = showExit(yield* Effect.exit(Pool.use(pool, (x) => Effect.succeed(x)))); break
+          case "useFail": e.r = showExit(yield* Effect.exit(Pool.use(pool, () => Effect.fail("body")))); break
+          case "get": scopes[s[1]] ??= yield* Scope.make(); e.r = showExit(yield* Effect.exit(Scope.provide(scopes[s[1]])(Pool.get(pool)))); break
+          case "close": if (scopes[s[1]]) { yield* Scope.close(scopes[s[1]], Exit.void); delete scopes[s[1]] } break
+          case "invalidate": yield* Pool.invalidate(pool, s[1]); break
+          case "adjust": yield* TestClock.adjust(s[1]); break
+          case "forkUse": fibers[s[1]] = yield* Effect.forkChild(Effect.exit(Pool.use(pool, (x) => Effect.succeed(x)))); break
+          case "forkGet": scopes[s[2]] ??= yield* Scope.make(); fibers[s[1]] = yield* Effect.forkChild(Effect.exit(Scope.provide(scopes[s[2]])(Pool.get(pool)))); break
+          case "interrupt": yield* Fiber.interrupt(fibers[s[1]]); break
+          case "join": { const j = yield* Effect.exit(Fiber.join(fibers[s[1]])); e.r = Exit.isSuccess(j) && j.value === undefined ? { ok: null } : showExit(Exit.isSuccess(j) ? j.value : j) } break
+          case "poll": { const p = fibers[s[1]].pollUnsafe(); e.r = p === undefined ? "pending" : showExit(Exit.isSuccess(p) && Exit.isExit(p.value) ? p.value : p) } break
+          case "shutdown": fibers.shutdown = yield* Effect.forkChild(Scope.close(ps, Exit.void)); break
+          case "settle": break
+          default: throw new Error("state oracle: unknown pool step " + s[0])
+        }
+        yield* settle()
+        e.stats = yield* Pool.stats(pool)
+        e.log = log.slice()
+        steps.push(e)
+      }
+      for (const k of Object.keys(scopes)) yield* Scope.close(scopes[k], Exit.void)
+      yield* Scope.close(ps, Exit.void)
+      yield* settle()
+      return { steps, end: log.slice() }
+    }).pipe(Effect.provide(TestClock.layer()))))
+    const addPool = async (id, spec) => out.push({ id: "pool/" + id, op: "pool", in: spec, out: await runPool(spec) })
+    await addPool("preallocate-min", { size: 3, steps: [["use"]] })
+    await addPool("preallocate-min-lt-max", { min: 2, max: 4, ttl: 100000, steps: [["get", "a"], ["get", "b"], ["get", "c"]] })
+    await addPool("get-release-reuse", { size: 1, steps: [["get", "a"], ["close", "a"], ["get", "b"], ["close", "b"], ["use"], ["use"]] })
+    await addPool("reuse-lifo-idle", { size: 2, steps: [["get", "a"], ["get", "b"], ["close", "a"], ["close", "b"], ["use"], ["use"], ["get", "c"], ["get", "d"]] })
+    await addPool("max-capacity-blocks", { min: 0, max: 2, ttl: 100000, steps: [["get", "a"], ["get", "b"], ["forkUse", "f"], ["poll", "f"], ["close", "a"], ["join", "f"], ["close", "b"]] })
+    await addPool("max-capacity-two-waiters-fifo", { size: 1, steps: [["get", "a"], ["forkUse", "f1"], ["forkUse", "f2"], ["poll", "f1"], ["poll", "f2"], ["close", "a"], ["join", "f1"], ["join", "f2"]] })
+    await addPool("invalidate-idle-rebuilds", { size: 2, steps: [["use"], ["invalidate", "i1"], ["use"], ["use"], ["get", "a"], ["get", "b"]] })
+    await addPool("invalidate-idle-min-lt-max", { min: 2, max: 3, ttl: 100000, steps: [["invalidate", "i2"], ["use"], ["use"], ["use"]] })
+    await addPool("invalidate-in-use", { size: 2, steps: [["get", "a"], ["invalidate", "i1"], ["use"], ["use"], ["close", "a"], ["use"], ["use"]] })
+    await addPool("invalidate-in-use-size1", { size: 1, steps: [["get", "a"], ["forkUse", "f"], ["invalidate", "i1"], ["poll", "f"], ["close", "a"], ["join", "f"]] })
+    await addPool("invalidate-unknown", { size: 2, steps: [["use"], ["invalidate", "i99"], ["invalidate", "i1"], ["invalidate", "i1"], ["use"]] })
+    await addPool("invalidate-then-release-order", { size: 2, steps: [["get", "a"], ["get", "b"], ["invalidate", "i1"], ["invalidate", "i2"], ["close", "b"], ["close", "a"], ["use"], ["use"]] })
+    await addPool("stats-used-counts-items", { size: 1, concurrency: 2, steps: [["get", "a"], ["get", "b"], ["forkGet", "f", "c"], ["poll", "f"], ["close", "a"], ["join", "f"], ["close", "b"], ["close", "c"]] })
+    await addPool("concurrency-shared-item", { size: 1, concurrency: 2, steps: [["get", "a"], ["get", "b"], ["forkGet", "f", "c"], ["poll", "f"], ["close", "a"], ["join", "f"], ["close", "b"], ["close", "c"]] })
+    await addPool("concurrent-gets", { size: 2, steps: [["forkGet", "f1", "a"], ["forkGet", "f2", "b"], ["forkGet", "f3", "c"], ["poll", "f3"], ["close", "a"], ["join", "f3"], ["close", "b"], ["close", "c"]] })
+    await addPool("failed-acquire", { min: 0, max: 1, ttl: 100000, failOn: [1, 2], steps: [["use"], ["use"], ["use"], ["use"]] })
+    await addPool("failed-preallocate", { size: 1, failOn: [1], steps: [["use"], ["use"]] })
+    await addPool("failed-acquire-with-waiter", { size: 1, failOn: [2], steps: [["get", "a"], ["invalidate", "i1"], ["close", "a"], ["use"], ["use"]] })
+    await addPool("body-failure-returns-item", { size: 1, steps: [["useFail"], ["use"], ["useFail"], ["use"]] })
+    await addPool("min-equals-max", { min: 2, max: 2, ttl: 1000, steps: [["get", "a"], ["get", "b"], ["close", "a"], ["close", "b"], ["adjust", 5000], ["use"], ["use"]] })
+    await addPool("ttl-reaps-excess", { min: 1, max: 3, ttl: 1000, steps: [["get", "a"], ["get", "b"], ["get", "c"], ["close", "a"], ["close", "b"], ["close", "c"], ["adjust", 999], ["adjust", 1], ["adjust", 5000], ["use"]] })
+    await addPool("ttl-min-zero", { min: 0, max: 2, ttl: 1000, steps: [["use"], ["get", "a"], ["close", "a"], ["adjust", 1000], ["use"]] })
+    await addPool("cancel-waiter", { size: 1, steps: [["get", "a"], ["forkUse", "f"], ["interrupt", "f"], ["poll", "f"], ["close", "a"], ["use"]] })
+    await addPool("shutdown-waits-for-in-use", { size: 2, steps: [["get", "a"], ["forkUse", "f"], ["shutdown"], ["poll", "shutdown"], ["use"], ["close", "a"], ["poll", "shutdown"], ["join", "shutdown"]] })
+    await addPool("shutdown-idle", { size: 2, steps: [["use"], ["shutdown"], ["poll", "shutdown"], ["use"]] })
+    await addPool("shutdown-interrupts-waiter", { size: 1, steps: [["get", "a"], ["forkUse", "f"], ["shutdown"], ["poll", "f"], ["poll", "shutdown"], ["close", "a"], ["poll", "shutdown"]] })
+
+    // Resource scenarios. acquire logs "acq<n>" / "rel:<v>"; mode switches between
+    // ok, fail and die through "mode" steps.
+    const runResource = (spec) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const log = []
+      let n = 0
+      let mode = spec.mode ?? "ok"
+      const acq = Effect.acquireRelease(Effect.suspend(() => {
+        n++
+        log.push("acq" + n)
+        const id = n
+        if (mode === "fail") return Effect.fail("bad" + id)
+        if (mode === "die") return Effect.die("die" + id)
+        return Effect.succeed("r" + id)
+      }), (v) => Effect.sync(() => log.push("rel:" + v)))
+      const outer = yield* Scope.make()
+      const madeRaw = yield* Effect.exit(Scope.provide(outer)(spec.auto !== undefined ? Resource.auto(acq, Schedule.spaced(spec.auto)) : Resource.manual(acq)))
+      const settle = function*() { for (let i = 0; i < 20; i++) yield* Effect.yieldNow }
+      yield* settle()
+      const made = Exit.isSuccess(madeRaw) ? Exit.succeed(null) : madeRaw
+      const steps = [{ t: ["init"], r: showExit(made), log: log.slice() }]
+      if (Exit.isSuccess(madeRaw)) {
+        const res = madeRaw.value
+        for (const s of spec.steps) {
+          const e = { t: s }
+          switch (s[0]) {
+            case "get": e.r = showExit(yield* Effect.exit(Resource.get(res))); break
+            case "refresh": e.r = showExit(yield* Effect.exit(Resource.refresh(res))); break
+            case "mode": mode = s[1]; break
+            case "adjust": yield* TestClock.adjust(s[1]); break
+            case "closeScope": yield* Scope.close(outer, Exit.void); break
+            case "settle": break
+            default: throw new Error("state oracle: unknown resource step " + s[0])
+          }
+          yield* settle()
+          e.log = log.slice()
+          steps.push(e)
+        }
+      }
+      yield* Scope.close(outer, Exit.void)
+      yield* settle()
+      return { steps, end: log.slice() }
+    }).pipe(Effect.provide(TestClock.layer()))))
+    const addRes = async (id, spec) => out.push({ id: "resource/" + id, op: "resource", in: spec, out: await runResource(spec) })
+    await addRes("manual-caches", { steps: [["get"], ["get"], ["get"]] })
+    await addRes("manual-refresh", { steps: [["get"], ["refresh"], ["get"], ["refresh"], ["get"]] })
+    await addRes("manual-refresh-failure-keeps-old", { steps: [["mode", "fail"], ["refresh"], ["get"], ["mode", "ok"], ["refresh"], ["get"]] })
+    await addRes("manual-refresh-defect-keeps-old", { steps: [["mode", "die"], ["refresh"], ["get"], ["mode", "ok"], ["get"]] })
+    // Replaces an initial-acquire-failure case: Effect's Resource.manual stores a failed
+    // initial acquisition and surfaces it from `get`, while Resource::manual returns the
+    // initial failure to its caller, so that scenario is not replayable on the public API.
+    await addRes("manual-refresh-failure-then-defect", { steps: [["mode", "fail"], ["refresh"], ["mode", "die"], ["refresh"], ["get"], ["mode", "ok"], ["refresh"], ["get"]] })
+    await addRes("manual-close-scope", { steps: [["refresh"], ["closeScope"], ["refresh"]] })
+    await addRes("auto-scheduled", { auto: 100, steps: [["get"], ["adjust", 99], ["get"], ["adjust", 1], ["get"], ["adjust", 100], ["get"], ["adjust", 250], ["get"]] })
+    await addRes("auto-failed-refresh-keeps-old", { auto: 100, steps: [["mode", "fail"], ["adjust", 100], ["get"], ["adjust", 100], ["get"], ["mode", "ok"], ["adjust", 100], ["get"]] })
+    await addRes("auto-close-stops-refresh", { auto: 100, steps: [["adjust", 100], ["get"], ["closeScope"], ["adjust", 500], ["get"]] })
+    await addRes("auto-manual-refresh-between", { auto: 100, steps: [["refresh"], ["get"], ["adjust", 100], ["get"], ["closeScope"]] })
     return out
   }
 }

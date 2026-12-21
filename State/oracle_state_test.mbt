@@ -1066,6 +1066,382 @@ async fn ostate_psem(input : Json) -> Json {
 }
 
 ///|
+
+///|
+// Wave 21 Stage 2A: Pool / Resource scripts.
+
+///|
+async fn ostate_settle() -> Unit {
+  for _ in 0..<40 {
+    @async.pause()
+  }
+}
+
+///|
+fn ostate_log(log : Array[String]) -> Json {
+  Json::array(log.map(Json::string))
+}
+
+///|
+fn ostate_pool_exit(o : @Concurrent.Outcome[String, String]) -> Json {
+  match o {
+    Success(v) => { "ok": Json::string(v) }
+    Failure(e) | FailureWithCleanup(e, _) =>
+      {
+        "fail": Json::array([
+          Json::array([Json::string("Fail"), Json::string(e)]),
+        ]),
+      }
+    Defect(d) =>
+      {
+        "fail": Json::array([
+          Json::array([Json::string("Die"), Json::string(d.message)]),
+        ]),
+      }
+    Interrupted(_) | InterruptedWithCleanup(_, _) => { "interrupted": true }
+  }
+}
+
+///|
+fn ostate_task_status(t : @async.Task[Json]) -> Json {
+  try {
+    match t.try_wait() {
+      None => Json::string("pending")
+      Some(v) => v
+    }
+  } catch {
+    _ => { "interrupted": true }
+  }
+}
+
+///|
+fn ostate_spec_int(spec : Map[String, Json], key : String) -> Int32? {
+  match spec.get(key) {
+    Some(Number(n, ..)) => Some(n.to_int())
+    _ => None
+  }
+}
+
+///|
+async fn ostate_pool(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("steps") is Some(Array(steps)) else {
+    fail("state oracle: bad pool spec")
+  }
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let clock = tc.as_clock()
+  let log : Array[String] = []
+  let n = Ref(0)
+  let fail_on : Array[Int32] = match spec.get("failOn") {
+    Some(Array(xs)) => xs.map(x => ostate_int(x))
+    _ => []
+  }
+  let acquire = async fn() -> @Concurrent.Outcome[String, String] {
+    @async.pause()
+    n.val += 1
+    let id = n.val
+    log.push("acq" + id.to_string())
+    if fail_on.contains(id) {
+      @Concurrent.Outcome::Failure("acqfail" + id.to_string())
+    } else {
+      @Concurrent.Outcome::Success("i" + id.to_string())
+    }
+  }
+  let destroy = async fn(v : String) -> Unit {
+    @async.pause()
+    log.push("rel:" + v)
+  }
+  let conc = ostate_spec_int(spec, "concurrency")
+  let mut out : Json = Json::null()
+  @async.with_task_group(tg => {
+    let pool : @State.AsyncPool[String, String] = match
+      ostate_spec_int(spec, "ttl") {
+      Some(ttl) =>
+        @State.AsyncPool::make_duration(
+          max_size=ostate_spec_int(spec, "max").unwrap(),
+          min_size=ostate_spec_int(spec, "min").unwrap(),
+          idle_ttl=@Concurrent.Duration::millis(ttl.to_int64()),
+          acquire~,
+          destroy~,
+          concurrency=conc.unwrap_or(1),
+          clock=Some(clock),
+        )
+      None => {
+        let size = ostate_spec_int(spec, "size").unwrap()
+        @State.AsyncPool::make(
+          max_size=size,
+          min_size=size,
+          acquire~,
+          destroy~,
+          concurrency=conc.unwrap_or(1),
+          clock=Some(clock),
+        )
+      }
+    }
+    // Blackbox test: the pool's internals are private, so "used" (items with at
+    // least one lease, Effect Pool.stats.used) is tracked from the replay's own
+    // get/close bookkeeping.
+    let held : Map[String, String] = Map([])
+    let record_held = fn(name : String, r : Json) -> Unit {
+      if r is Object(o) && o.get("ok") is Some(String(v)) {
+        held[name] = v
+      }
+    }
+    let stats = fn() -> Json {
+      let s = pool.stats()
+      let items : Array[String] = []
+      for _, v in held {
+        if !items.contains(v) {
+          items.push(v)
+        }
+      }
+      {
+        "idle": ostate_num(s.idle),
+        "used": ostate_num(items.length()),
+        "acquiring": ostate_num(s.creating),
+        "pending": ostate_num(s.pending_waiters),
+        "min": ostate_num(s.min_size),
+        "max": ostate_num(s.max_size),
+      }
+    }
+    ostate_settle()
+    let records : Array[Json] = [
+      {
+        "t": Json::array([Json::string("init")]),
+        "log": ostate_log(log),
+        "stats": stats(),
+      },
+    ]
+    let scopes : Map[String, @Async.AsyncScope] = Map([])
+    let fibers : Map[String, @async.Task[Json]] = Map([])
+    // forkGet results are recorded into `held` exactly once, when the fork first
+    // finishes, so a scope closed later is not re-marked as holding its item.
+    let recorded : Map[String, Bool] = Map([])
+    let scope_for = fn(name : String) -> @Async.AsyncScope {
+      match scopes.get(name) {
+        Some(s) => s
+        None => {
+          let s = @Async.AsyncScope::new()
+          scopes[name] = s
+          s
+        }
+      }
+    }
+    let use_once = async fn() -> Json {
+      ostate_pool_exit(pool.with_item(x => @Concurrent.Outcome::Success(x)))
+    }
+    for step in steps {
+      guard step is Array(st) else { fail("state oracle: pool step") }
+      let t = ostate_step_str(st, 0)
+      let e : Map[String, Json] = Map([])
+      e["t"] = step
+      match t {
+        "use" => e["r"] = use_once()
+        "useFail" =>
+          e["r"] = ostate_pool_exit(
+            pool.with_item(_ => @Concurrent.Outcome::Failure("body")),
+          )
+        "get" => {
+          let sc = scope_for(ostate_step_str(st, 1))
+          let r = ostate_pool_exit(pool.get_scoped(sc))
+          record_held(ostate_step_str(st, 1), r)
+          e["r"] = r
+        }
+        "close" => {
+          let name = ostate_step_str(st, 1)
+          if scopes.get(name) is Some(sc) {
+            ignore(sc.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
+            ignore(scopes.remove(name))
+            ignore(held.remove(name))
+          }
+        }
+        "invalidate" => ignore(pool.invalidate(ostate_step_str(st, 1)))
+        "adjust" => {
+          ignore(tc.adjust(ostate_step_int(st, 1).to_int64()))
+          ostate_settle()
+          ignore(pool.reap_idle_now())
+        }
+        "forkUse" => {
+          let id = ostate_step_str(st, 1)
+          fibers[id] = tg.spawn(allow_failure=true, () => use_once())
+        }
+        "forkGet" => {
+          let id = ostate_step_str(st, 1)
+          let sc = scope_for(ostate_step_str(st, 2))
+          fibers[id] = tg.spawn(allow_failure=true, () => {
+            ostate_pool_exit(pool.get_scoped(sc))
+          })
+        }
+        "interrupt" => fibers[ostate_step_str(st, 1)].cancel()
+        "join" => {
+          let id = ostate_step_str(st, 1)
+          let task = fibers[id]
+          e["r"] = task.wait() catch { _ => { "interrupted": true } }
+        }
+        "poll" => e["r"] = ostate_task_status(fibers[ostate_step_str(st, 1)])
+        "shutdown" =>
+          fibers["shutdown"] = tg.spawn(allow_failure=true, () => {
+            ignore(pool.shutdown())
+            while pool.stats().in_use > 0 || pool.stats().creating > 0 {
+              @async.pause()
+            }
+            { "ok": Json::null() }
+          })
+        "settle" => ()
+        other => fail("state oracle: unknown pool step \{other}")
+      }
+      ostate_settle()
+      for step2 in steps {
+        if step2 is Array(st2) &&
+          st2.length() == 3 &&
+          st2[0] is String("forkGet") &&
+          st2[1] is String(fid) &&
+          st2[2] is String(sname) &&
+          fibers.get(fid) is Some(task) &&
+          !recorded.get(fid).unwrap_or(false) {
+          let stt = ostate_task_status(task)
+          if stt != Json::string("pending") {
+            recorded[fid] = true
+            record_held(sname, stt)
+          }
+        }
+      }
+      e["stats"] = stats()
+      e["log"] = ostate_log(log)
+      records.push(Json::object(e))
+    }
+    for _, sc in scopes {
+      ignore(sc.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
+    }
+    if !pool.is_shutdown() {
+      ignore(pool.shutdown())
+    }
+    ostate_settle()
+    for _, task in fibers {
+      task.cancel()
+    }
+    out = { "steps": Json::array(records), "end": ostate_log(log) }
+  })
+  out
+}
+
+///|
+fn ostate_refresh_exit(o : @Concurrent.Outcome[String, String]) -> Json {
+  match o {
+    Success(_) => { "ok": Json::null() }
+    other => ostate_pool_exit(other)
+  }
+}
+
+///|
+async fn ostate_resource(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("steps") is Some(Array(steps)) else {
+    fail("state oracle: bad resource spec")
+  }
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let aclock = @Async.AsyncClock::from_test_clock(tc)
+  let log : Array[String] = []
+  let n = Ref(0)
+  let mode = Ref(
+    match spec.get("mode") {
+      Some(String(m)) => m
+      _ => "ok"
+    },
+  )
+  let acquire = async fn(
+    gen_scope : @Async.AsyncScope,
+  ) -> @Concurrent.Outcome[String, String] {
+    @async.pause()
+    n.val += 1
+    let id = n.val
+    log.push("acq" + id.to_string())
+    if mode.val == "fail" {
+      @Concurrent.Outcome::Failure("bad" + id.to_string())
+    } else if mode.val == "die" {
+      @Concurrent.Outcome::Defect({
+        message: "die" + id.to_string(),
+        location: "state oracle resource",
+      })
+    } else {
+      let v = "r" + id.to_string()
+      ignore(
+        gen_scope.add_finalizer(v, _exit => {
+          log.push("rel:" + v)
+          Ok(())
+        }),
+      )
+      @Concurrent.Outcome::Success(v)
+    }
+  }
+  let mut out : Json = Json::null()
+  @async.with_task_group(tg => {
+    let outer = @Async.AsyncScope::new()
+    let made : @Concurrent.Outcome[@State.Resource[String, String], String] = match
+      ostate_spec_int(spec, "auto") {
+      Some(period) =>
+        @State.Resource::auto_refresh(
+          tg,
+          outer,
+          acquire,
+          @Schedule.StepSchedule::spaced(
+            @Concurrent.Duration::millis(period.to_int64()),
+          ),
+          clock=aclock,
+        )
+      None => @State.Resource::manual(outer, acquire)
+    }
+    ostate_settle()
+    let records : Array[Json] = [
+      {
+        "t": Json::array([Json::string("init")]),
+        "r": ostate_refresh_exit(made.map(_ => "")),
+        "log": ostate_log(log),
+      },
+    ]
+    if made is Success(res) {
+      for step in steps {
+        guard step is Array(st) else { fail("state oracle: resource step") }
+        let t = ostate_step_str(st, 0)
+        let e : Map[String, Json] = Map([])
+        e["t"] = step
+        match t {
+          "get" => e["r"] = { "ok": Json::string(res.get()) }
+          "refresh" => e["r"] = ostate_refresh_exit(res.refresh())
+          "mode" => mode.val = ostate_step_str(st, 1)
+          "adjust" => {
+            // Effect's TestClock runs due timers in order and lets fibers settle
+            // between them, so a refresh scheduled by an earlier timer can fire
+            // within the same adjustment. Step millisecond by millisecond.
+            let delta = ostate_step_int(st, 1)
+            for _ in 0..<delta {
+              ignore(tc.adjust(1L))
+              ostate_settle()
+            }
+            if delta <= 0 {
+              ignore(tc.adjust(delta.to_int64()))
+            }
+          }
+          "closeScope" =>
+            ignore(
+              outer.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000),
+            )
+          "settle" => ()
+          other => fail("state oracle: unknown resource step \{other}")
+        }
+        ostate_settle()
+        e["log"] = ostate_log(log)
+        records.push(Json::object(e))
+      }
+    }
+    if !outer.is_closed() {
+      ignore(outer.close_sequential(@Concurrent.ExitStatus::Succeeded, 5000))
+    }
+    ostate_settle()
+    out = { "steps": Json::array(records), "end": ostate_log(log) }
+  })
+  out
+}
+
+///|
 async test "oracle: State refs and caches match Effect" {
   let fixture = @json.parse(oracle_state_fixture)
   guard fixture is Object(f) && f.get("cases") is Some(Array(cases)) else {
@@ -1088,6 +1464,8 @@ async test "oracle: State refs and caches match Effect" {
         "queue" => ostate_queue(input)
         "pubsub" => ostate_pubsub(input)
         "psem" => ostate_psem(input)
+        "pool" => ostate_pool(input)
+        "resource" => ostate_resource(input)
         _ => ostate_cache(input)
       }
     } catch {

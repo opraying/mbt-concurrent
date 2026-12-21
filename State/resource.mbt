@@ -208,10 +208,28 @@ pub async fn[A, E] Resource::refresh(
   self : Resource[A, E],
 ) -> @Concurrent.Outcome[A, E] noraise {
   if self.closed || self.resource_scope.is_closed() {
-    return @Concurrent.Outcome::Defect({
-      message: "cannot refresh Resource: scope already closed",
-      location: "Resource::refresh",
-    })
+    // Effect parity: refreshing a resource whose scope is closed still runs the
+    // acquisition, releases what it acquired right away, and is interrupted.
+    let orphan = @Async.AsyncScope::new()
+    let _acquired : @Concurrent.Outcome[A, E] = @async.protect_from_cancel(() => {
+      (self.acquire)(orphan)
+    }) catch {
+      err =>
+        @Concurrent.Outcome::Defect({
+          message: "resource refresh after close raised: \{@debug.to_string(err)}",
+          location: "Resource::refresh",
+        })
+    }
+    ignore(
+      close_resource_scope_protected(
+        orphan,
+        @Concurrent.ExitStatus::Succeeded,
+        self.cleanup_timeout_ms,
+      ),
+    )
+    return @Concurrent.Outcome::Interrupted(
+      UserRequested("cannot refresh Resource: scope already closed"),
+    )
   }
   let out = self.scoped_ref.set_async(self.acquire)
   if out is Success(_) {

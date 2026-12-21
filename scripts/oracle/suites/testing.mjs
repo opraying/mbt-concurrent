@@ -420,6 +420,356 @@ export const suite = {
       add(spec.id, "console", { steps: spec.steps }, await runConsole(spec.steps))
     }
 
+        // ---- Wave 21 Stage 2B additions -------------------------------------
+    const Schedule = await load("Schedule")
+    const Random = await load("Random")
+
+    const runClock2 = (steps) =>
+      Effect.gen(function*() {
+        const fibers = {}
+        const log = []
+        const snapshot = function*() {
+          const now = yield* Clock.currentTimeMillis
+          const status = {}
+          for (const id of Object.keys(fibers).sort()) status[id] = pollDone(fibers[id])
+          return { now, status }
+        }
+        const counter = (runs) =>
+          Clock.currentTimeMillis.pipe(Effect.map((t) => {
+            runs.push(t)
+            return runs.length
+          }))
+        for (const step of steps) {
+          switch (step.t) {
+            case "forkSleep":
+              fibers[step.id] = yield* Effect.forkChild(Effect.as(Effect.sleep(Duration.millis(step.ms)), step.id))
+              break
+            case "adjust":
+              yield* TestClock.adjust(Duration.millis(step.ms))
+              break
+            case "setTime":
+              yield* TestClock.setTime(step.ms)
+              break
+            case "interrupt":
+              yield* Fiber.interrupt(fibers[step.id])
+              break
+            case "forkSleepThenTime":
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.sleep(Duration.millis(step.ms)).pipe(
+                  Effect.flatMap(() => Clock.currentTimeMillis),
+                  Effect.map(String)
+                )
+              )
+              break
+            case "forkRepeatSpaced": {
+              const runs = []
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.repeat(counter(runs), { schedule: Schedule.spaced(Duration.millis(step.ms)), times: step.n }).pipe(
+                  Effect.map(() => runs.join(","))
+                )
+              )
+              break
+            }
+            case "forkRepeatRecurs": {
+              const runs = []
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.repeat(counter(runs), Schedule.recurs(step.n)).pipe(Effect.map(() => runs.join(",")))
+              )
+              break
+            }
+            default:
+              throw new Error("testing oracle: unknown clock step " + step.t)
+          }
+          log.push({ t: step.t, ...(step.id ? { id: step.id } : {}), ...(step.ms !== undefined ? { ms: step.ms } : {}), ...(yield* snapshot()) })
+        }
+        return { log }
+      }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise)
+
+    const clock2Scripts = [
+      {
+        id: "clock/interleaved-timers-fork-order",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 30 },
+          { t: "forkSleep", id: "b", ms: 10 },
+          { t: "forkSleep", id: "c", ms: 20 },
+          { t: "adjust", ms: 10 },
+          { t: "forkSleep", id: "d", ms: 15 },
+          { t: "adjust", ms: 10 },
+          { t: "adjust", ms: 10 },
+          { t: "adjust", ms: 5 }
+        ]
+      },
+      {
+        id: "clock/interleaved-same-deadline-fork-order",
+        steps: [
+          { t: "forkSleep", id: "c", ms: 40 },
+          { t: "forkSleep", id: "a", ms: 10 },
+          { t: "forkSleep", id: "b", ms: 40 },
+          { t: "adjust", ms: 10 },
+          { t: "setTime", ms: 40 },
+          { t: "forkSleep", id: "d", ms: 0 },
+          { t: "adjust", ms: 0 }
+        ]
+      },
+      {
+        id: "clock/interleaved-interrupt-middle",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 20 },
+          { t: "forkSleep", id: "b", ms: 40 },
+          { t: "forkSleep", id: "c", ms: 60 },
+          { t: "adjust", ms: 20 },
+          { t: "interrupt", id: "c" },
+          { t: "forkSleep", id: "d", ms: 10 },
+          { t: "adjust", ms: 10 },
+          { t: "adjust", ms: 10 }
+        ]
+      },
+      {
+        id: "clock/sleep-then-current-time",
+        steps: [
+          { t: "forkSleepThenTime", id: "a", ms: 50 },
+          { t: "adjust", ms: 50 },
+          { t: "forkSleepThenTime", id: "b", ms: 25 },
+          { t: "adjust", ms: 24 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/setTime-then-current-time",
+        steps: [
+          { t: "setTime", ms: 1000 },
+          { t: "forkSleepThenTime", id: "a", ms: 5 },
+          { t: "setTime", ms: 1005 },
+          { t: "forkSleepThenTime", id: "b", ms: 0 },
+          { t: "adjust", ms: 0 }
+        ]
+      },
+      {
+        id: "clock/negative-sleep",
+        steps: [
+          { t: "forkSleep", id: "a", ms: -5 },
+          { t: "forkSleep", id: "b", ms: 0 },
+          { t: "adjust", ms: 0 },
+          { t: "forkSleep", id: "c", ms: 10 },
+          { t: "adjust", ms: 10 }
+        ]
+      },
+      {
+        id: "clock/negative-sleep-set-time",
+        steps: [{ t: "forkSleep", id: "a", ms: -10 }, { t: "setTime", ms: 0 }]
+      },
+      {
+        id: "clock/zero-sleep-two-then-later",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 0 },
+          { t: "forkSleep", id: "b", ms: 0 },
+          { t: "adjust", ms: 0 },
+          { t: "forkSleep", id: "c", ms: 0 },
+          { t: "setTime", ms: 0 }
+        ]
+      },
+      {
+        id: "clock/repeat-spaced-times",
+        steps: [
+          { t: "forkRepeatSpaced", id: "a", ms: 100, n: 2 },
+          { t: "adjust", ms: 100 },
+          { t: "adjust", ms: 99 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/repeat-spaced-two-fibers",
+        steps: [
+          { t: "forkRepeatSpaced", id: "a", ms: 50, n: 3 },
+          { t: "forkRepeatSpaced", id: "b", ms: 80, n: 1 },
+          { t: "adjust", ms: 50 },
+          { t: "adjust", ms: 30 },
+          { t: "adjust", ms: 20 },
+          { t: "adjust", ms: 50 },
+          { t: "interrupt", id: "a" }
+        ]
+      },
+      {
+        id: "clock/repeat-recurs",
+        steps: [
+          { t: "forkRepeatRecurs", id: "a", n: 3 },
+          { t: "adjust", ms: 0 },
+          { t: "forkRepeatRecurs", id: "b", n: 0 },
+          { t: "adjust", ms: 0 }
+        ]
+      }
+    ]
+    for (const spec of clock2Scripts) {
+      add(spec.id, "clock", { steps: spec.steps }, await runClock2(spec.steps))
+    }
+
+    // TestConsole: steps may carry "read": true to snapshot every *Lines reader
+    // after that step (recorded under "reads"), and "clear" empties the capture.
+    const runConsole2 = (steps) =>
+      Effect.gen(function*() {
+        const reads = []
+        const norm = (xs) => xs.map((x) => x === null ? "null" : String(x))
+        const readAll = function*() {
+          return {
+            log: norm(yield* TestConsole.logLines),
+            error: norm(yield* TestConsole.errorLines),
+            warn: norm(yield* TestConsole.warnLines),
+            info: norm(yield* TestConsole.infoLines),
+            debug: norm(yield* TestConsole.debugLines),
+            trace: norm(yield* TestConsole.traceLines)
+          }
+        }
+        for (const step of steps) {
+          const args = step.args !== undefined ? step.args : [step.msg]
+          switch (step.t) {
+            case "log": yield* Console.log(...args); break
+            case "error": yield* Console.error(...args); break
+            case "warn": yield* Console.warn(...args); break
+            case "info": yield* Console.info(...args); break
+            case "debug": yield* Console.debug(...args); break
+            case "trace": yield* Console.trace(...args); break
+            case "read": reads.push(yield* readAll()); break
+            case "clear":
+              // Effect's TestConsole has no reset, so nothing to drain here; the
+              // recorded reads show whether captured lines survive a clear.
+              yield* Console.clear
+              break
+            default:
+              throw new Error("testing oracle: unknown console step " + step.t)
+          }
+        }
+        return { ...(yield* readAll()), reads }
+      }).pipe(Effect.provide(TestConsole.layer), Effect.runPromise)
+
+    const console2Scripts = [
+      {
+        id: "console/read-between-writes",
+        steps: [
+          { t: "read" },
+          { t: "log", msg: "a" },
+          { t: "read" },
+          { t: "error", msg: "b" },
+          { t: "warn", msg: "c" },
+          { t: "read" },
+          { t: "read" }
+        ]
+      },
+      {
+        id: "console/all-levels-read-each",
+        steps: [
+          { t: "debug", msg: "d1" }, { t: "read" },
+          { t: "info", msg: "i1" }, { t: "read" },
+          { t: "warn", msg: "w1" }, { t: "read" },
+          { t: "error", msg: "e1" }, { t: "read" },
+          { t: "log", msg: "l1" }, { t: "read" },
+          { t: "trace", msg: "t1" }, { t: "read" }
+        ]
+      },
+      {
+        id: "console/multi-arg-levels-mixed",
+        steps: [
+          { t: "debug", args: ["d", 1, true] },
+          { t: "info", args: [] },
+          { t: "warn", args: ["w", null] },
+          { t: "error", args: [false, 0] },
+          { t: "log", args: ["x", "y"] },
+          { t: "read" }
+        ]
+      },
+      {
+        id: "console/unicode-levels",
+        steps: [
+          { t: "debug", msg: "调试" },
+          { t: "error", msg: "エラー" },
+          { t: "trace", msg: "🚀🌙" },
+          { t: "info", msg: "ñ" },
+          { t: "read" }
+        ]
+      },
+      {
+        id: "console/long-and-special",
+        steps: [
+          { t: "log", msg: "x".repeat(200) },
+          { t: "warn", msg: "quote\"and'quote" },
+          { t: "error", msg: "back\\slash" },
+          { t: "read" }
+        ]
+      },
+      {
+        id: "console/interleaved-reads-levels",
+        steps: [
+          { t: "info", msg: "1" },
+          { t: "debug", msg: "2" },
+          { t: "read" },
+          { t: "info", msg: "3" },
+          { t: "trace", msg: "4" },
+          { t: "debug", msg: "5" },
+          { t: "read" }
+        ]
+      }
+    ]
+    for (const spec of console2Scripts) {
+      add(spec.id, "console2", { steps: spec.steps }, await runConsole2(spec.steps))
+    }
+
+    // Seeded Random: Effect uses ISAAC and MoonBit uses SplitMix64, so only
+    // shared deterministic properties are recorded, never raw sequences.
+    const runRandom = (spec) =>
+      Effect.gen(function*() {
+        const draws = (n) => Effect.all(Array.from({ length: n }, () => Random.next))
+        const seqA = yield* draws(spec.count).pipe(Random.withSeed(spec.seed))
+        const seqB = yield* draws(spec.count).pipe(Random.withSeed(spec.seed))
+        const seqC = yield* draws(spec.count).pipe(Random.withSeed(spec.otherSeed))
+        const unit = seqA.concat(seqC)
+        const ranges = []
+        for (const [lo, hi] of spec.ranges) {
+          const xs = yield* Effect.all(
+            Array.from({ length: spec.count }, () => Random.nextIntBetween(lo, hi, { halfOpen: true }))
+          ).pipe(Random.withSeed(spec.seed))
+          ranges.push({
+            lo,
+            hi,
+            allInRange: xs.every((x) => Number.isInteger(x) && x >= lo && x < hi)
+          })
+        }
+        const equal = []
+        for (const x of spec.equals) {
+          const xs = yield* Effect.all(
+            Array.from({ length: 4 }, () => Random.nextIntBetween(x, x))
+          ).pipe(Random.withSeed(spec.seed))
+          equal.push(xs.every((v) => v === x))
+        }
+        const shuffled = yield* Random.shuffle(spec.items).pipe(Random.withSeed(spec.seed))
+        const shuffledAgain = yield* Random.shuffle(spec.items).pipe(Random.withSeed(spec.seed))
+        const shuffledOther = yield* Random.shuffle(spec.items).pipe(Random.withSeed(spec.otherSeed))
+        const sorted = (xs) => [...xs].sort((a, b) => a - b)
+        return {
+          sameSeedIdentical: JSON.stringify(seqA) === JSON.stringify(seqB),
+          differentSeedDiffers: JSON.stringify(seqA) !== JSON.stringify(seqC),
+          nextInUnitInterval: unit.every((x) => x >= 0 && x < 1),
+          ranges,
+          equalBounds: equal,
+          shuffleSameSorted: JSON.stringify(sorted(shuffled)) === JSON.stringify(sorted(spec.items)),
+          shuffleLength: shuffled.length === spec.items.length,
+          shuffleSameSeedIdentical: JSON.stringify(shuffled) === JSON.stringify(shuffledAgain),
+          shuffleOtherSeedLength: shuffledOther.length === spec.items.length
+        }
+      }).pipe(Effect.runPromise)
+
+    const randomScripts = [
+      { id: "random/seed-1", seed: 1, otherSeed: 2, count: 16, ranges: [[0, 10], [5, 6], [-5, 5]], equals: [0, 7, -3], items: [1, 2, 3, 4, 5, 6, 7, 8] },
+      { id: "random/seed-42", seed: 42, otherSeed: 43, count: 32, ranges: [[1, 100], [-10, -1], [0, 2]], equals: [42, -1], items: [9, 8, 7, 6, 5] },
+      { id: "random/seed-0", seed: 0, otherSeed: 1, count: 8, ranges: [[0, 1], [3, 4]], equals: [0], items: [1, 1, 2, 2, 3] },
+      { id: "random/seed-large", seed: 123456789, otherSeed: 987654321, count: 64, ranges: [[-100, 100], [10, 20]], equals: [100, -100], items: [5, 4, 3, 2, 1, 0] },
+      { id: "random/seed-7-small-items", seed: 7, otherSeed: 8, count: 12, ranges: [[0, 3]], equals: [3], items: [1, 2] },
+      { id: "random/seed-99-single-item", seed: 99, otherSeed: 100, count: 10, ranges: [[-1, 1]], equals: [-7], items: [4] }
+    ]
+    for (const spec of randomScripts) {
+      const out = await runRandom(spec)
+      add(spec.id, "random", spec, out)
+    }
+
+
     return cases
   }
 }

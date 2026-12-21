@@ -1112,6 +1112,381 @@ async fn ost_channel(input : Json) -> Json {
 }
 
 ///|
+fn ost_w21_strings(j : Json?) -> Array[String] raise {
+  let out : Array[String] = []
+  for c in ost_list(j) {
+    match c {
+      String(s) => out.push(s)
+      // { "units": [...] }: UTF-16 code units, used for lone surrogates that
+      // cannot be written as JSON string escapes in the fixture.
+      Object(o) => {
+        let sb = StringBuilder()
+        for u in ost_list(o.get("units")) {
+          sb.write_char(ost_int(Some(u)).unsafe_to_char())
+        }
+        out.push(sb.to_string())
+      }
+      _ => fail("stream oracle: w21 string chunk")
+    }
+  }
+  out
+}
+
+///|
+fn ost_w21_bytes(j : Json?) -> Array[Bytes] raise {
+  let out : Array[Bytes] = []
+  for c in ost_list(j) {
+    let bs : Array[Byte] = []
+    for b in ost_list(Some(c)) {
+      bs.push(ost_int(Some(b)).to_byte())
+    }
+    out.push(Bytes::from_array(bs))
+  }
+  out
+}
+
+///|
+fn ost_w21_int_chunks(j : Json?) -> Array[Array[Int32]] raise {
+  let out : Array[Array[Int32]] = []
+  for c in ost_list(j) {
+    out.push(ost_int_list(Some(c)))
+  }
+  out
+}
+
+///|
+fn ost_w21_bytes_json(b : Bytes) -> Json {
+  let xs : Array[Json] = []
+  for i in 0..<b.length() {
+    xs.push(Json::number(b[i].to_int().to_double()))
+  }
+  Json::array(xs)
+}
+
+///|
+fn ost_w21_str_json(s : String) -> Json {
+  Json::string(s)
+}
+
+///|
+fn ost_w21_strings_json(xs : Array[String]) -> Json {
+  Json::array(xs.map(ost_w21_str_json))
+}
+
+///|
+fn ost_w21_str_stream(
+  chunks : Array[String],
+  spec : Map[String, Json],
+) -> @Stream.Stream[String, String] {
+  let mut s : @Stream.Stream[String, String] = @Stream.Stream::from_view(
+    chunks[:],
+    chunk_size=1,
+  )
+  if spec.get("fail") is Some(String(e)) {
+    s = s.concat(@Stream.Stream::fail(e))
+  }
+  s
+}
+
+///|
+fn ost_w21_bytes_stream(
+  chunks : Array[Bytes],
+  spec : Map[String, Json],
+) -> @Stream.Stream[Bytes, String] {
+  let mut s : @Stream.Stream[Bytes, String] = @Stream.Stream::from_view(
+    chunks[:],
+    chunk_size=1,
+  )
+  if spec.get("fail") is Some(String(e)) {
+    s = s.concat(@Stream.Stream::fail(e))
+  }
+  s
+}
+
+///|
+fn ost_w21_chunk_stream(
+  chunks : Array[Array[Int32]],
+  spec : Map[String, Json],
+) -> @Stream.Stream[Int32, String] {
+  let mut s : @Stream.Stream[Int32, String] = @Stream.Stream::from_arrays(
+    chunks[:],
+  )
+  if spec.get("fail") is Some(String(e)) {
+    s = s.concat(@Stream.Stream::fail(e))
+  }
+  s
+}
+
+///|
+async fn[A] ost_w21_chunks_of(
+  s : @Stream.Stream[A, String],
+  f : (A) -> Json,
+) -> Json {
+  let chunks = s.chunks().run_collect()
+  ost_outcome_json(
+    chunks.map(cs => Json::array(cs.map(c => Json::array(c.map(f))))),
+  )
+}
+
+///|
+fn ost_w21_channel_strings(
+  chunks : Array[String],
+  spec : Map[String, Json],
+) -> @Stream.Channel[String, Unit, String, Unit, Unit, Unit] {
+  let mut c : @Stream.Channel[String, Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_array(
+    chunks[:],
+    chunk_size=1,
+  )
+  if spec.get("fail") is Some(String(e)) {
+    c = c.concat(@Stream.Channel::fail(e))
+  }
+  c
+}
+
+///|
+fn ost_w21_channel_bytes(
+  chunks : Array[Bytes],
+  spec : Map[String, Json],
+) -> @Stream.Channel[Bytes, Unit, String, Unit, Unit, Unit] {
+  let mut c : @Stream.Channel[Bytes, Unit, String, Unit, Unit, Unit] = @Stream.Channel::from_array(
+    chunks[:],
+    chunk_size=1,
+  )
+  if spec.get("fail") is Some(String(e)) {
+    c = c.concat(@Stream.Channel::fail(e))
+  }
+  c
+}
+
+///|
+/// Collect chunk boundaries by pulling directly, so empty emitted chunks are
+/// kept (unlike Stream::chunks, which drops empty chunks).
+async fn[A] ost_w21_pulled_chunks_of(
+  s : @Stream.Stream[A, String],
+  f : (A) -> Json,
+) -> Json {
+  s.with_pull(pull => {
+    let chunks : Array[Json] = []
+    for ;; {
+      match pull.next() {
+        Emit(chunk) => chunks.push(Json::array(chunk.map(f)))
+        End => break @Concurrent.Outcome::Success(Json::array(chunks))
+        Halt(cause) => break @Concurrent.Outcome::from_cause(cause)
+      }
+    }
+  })
+  |> ost_outcome_json
+}
+
+///|
+fn[A] ost_w21_channel_result(
+  out : @Concurrent.Outcome[(Array[A], Unit), String],
+  f : (A) -> Json,
+) -> Json {
+  ost_outcome_json(out.map(pair => Json::array(pair.0.map(f))))
+}
+
+///|
+async fn ost_w21(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("kind") is Some(String(kind)) else {
+    fail("stream oracle: bad w21 spec")
+  }
+  match kind {
+    "encodeText" => {
+      let chunks = ost_w21_strings(spec.get("chunks"))
+      let out = ost_w21_str_stream(chunks, spec).encode_utf8().run_collect()
+      ost_outcome_json(out.map(bs => Json::array(bs.map(ost_w21_bytes_json))))
+    }
+    "decodeText" => {
+      let chunks = ost_w21_bytes(spec.get("chunks"))
+      let out = ost_w21_bytes_stream(chunks, spec)
+        .decode_utf8(on_invalid=e => e)
+        .run_collect()
+      ost_outcome_json(out.map(ost_w21_strings_json))
+    }
+    "decodeTextChunks" => {
+      let chunks = ost_w21_bytes(spec.get("chunks"))
+      ost_w21_chunks_of(
+        ost_w21_bytes_stream(chunks, spec).decode_utf8(on_invalid=e => e),
+        ost_w21_str_json,
+      )
+    }
+    "roundtripText" => {
+      let chunks = ost_w21_strings(spec.get("chunks"))
+      let out = ost_w21_str_stream(chunks, spec)
+        .encode_utf8()
+        .decode_utf8(on_invalid=e => e)
+        .run_collect()
+      ost_outcome_json(out.map(ost_w21_strings_json))
+    }
+    "channelEncodeText" => {
+      let chunks = ost_w21_strings(spec.get("chunks"))
+      let ch = ost_w21_channel_strings(chunks, spec).encode_text()
+      ost_w21_channel_result(ch.run_collect(), ost_w21_bytes_json)
+    }
+    "channelDecodeText" => {
+      let chunks = ost_w21_bytes(spec.get("chunks"))
+      let ch = ost_w21_channel_bytes(chunks, spec).decode_text(on_invalid=e => e)
+      ost_w21_channel_result(ch.run_collect(), ost_w21_str_json)
+    }
+    "channelSplitLines" => {
+      let chunks = ost_w21_strings(spec.get("chunks"))
+      let ch = ost_w21_channel_strings(chunks, spec).split_lines()
+      ost_w21_channel_result(ch.run_collect(), ost_w21_str_json)
+    }
+    "splitLines" => {
+      let chunks = ost_w21_strings(spec.get("chunks"))
+      let out = ost_w21_str_stream(chunks, spec).split_lines().run_collect()
+      ost_outcome_json(out.map(ost_w21_strings_json))
+    }
+    "rechunkChunks" => {
+      let chunks = ost_w21_int_chunks(spec.get("chunks"))
+      let n = ost_int(spec.get("n"))
+      ost_w21_chunks_of(ost_w21_chunk_stream(chunks, spec).rechunk(n), x => {
+        Json::number(x.to_double())
+      })
+    }
+    "grouped" => {
+      let chunks = ost_w21_int_chunks(spec.get("chunks"))
+      let n = ost_int(spec.get("n"))
+      let out = ost_w21_chunk_stream(chunks, spec).grouped(n).run_collect()
+      ost_outcome_json(out.map(gs => Json::array(gs.map(ost_json_int_array))))
+    }
+    "chunks" => {
+      let chunks = ost_w21_int_chunks(spec.get("chunks"))
+      ost_w21_chunks_of(ost_w21_chunk_stream(chunks, spec), x => {
+        Json::number(x.to_double())
+      })
+    }
+    "mapArray" => {
+      let chunks = ost_w21_int_chunks(spec.get("chunks"))
+      let f = match spec.get("f") {
+        Some(String(s)) => s
+        _ => "double"
+      }
+      let mapped = ost_w21_chunk_stream(chunks, spec).map_chunks(chunk => {
+        let xs = chunk.to_owned()
+        match f {
+          "double" => xs.map(x => x * 2)
+          "even" => xs.filter(x => x % 2 == 0)
+          "dropAll" => []
+          "len" => if xs.is_empty() { [] } else { [xs.length()] }
+          "reverse" => {
+            let r = xs.copy()
+            r.rev_in_place()
+            r
+          }
+          _ => {
+            let mut total = 0
+            for x in xs {
+              total += x
+            }
+            [total]
+          }
+        }
+      })
+      ost_w21_pulled_chunks_of(mapped, x => Json::number(x.to_double()))
+    }
+    "broadcast" => {
+      let xs = ost_int_list(spec.get("xs"))
+      let n = ost_int(spec.get("n"))
+      let cap = match spec.get("cap") {
+        Some(_) => ost_int(spec.get("cap"))
+        None => 16
+      }
+      let mut src : @Stream.Stream[Int32, String] = @Stream.Stream::from_view(
+        xs[:],
+      )
+      if spec.get("fail") is Some(String(e)) {
+        src = src.concat(@Stream.Stream::fail(e))
+      }
+      let results : Array[Json] = []
+      let scope = @Async.AsyncScope::new()
+      @async.with_task_group(group => {
+        let outs = src.broadcast(n, scope, group, buffer_size=cap)
+        let tasks = []
+        for o in outs {
+          tasks.push(group.spawn(() => o.run_collect()))
+        }
+        for t in tasks {
+          results.push(ost_outcome_json(t.wait().map(ost_json_int_array)))
+        }
+        ignore(scope.close_sequential(Succeeded, 1000))
+      })
+      Json::array(results)
+    }
+    "fromQueue" => {
+      let xs = ost_int_list(spec.get("xs"))
+      let open = spec.get("open") is Some(True)
+      let q : @State.Queue[Int32, String] = @State.Queue::bounded(64)
+      for x in xs {
+        ignore(q.offer(x))
+      }
+      if spec.get("fail") is Some(String(e)) {
+        ignore(q.fail(e))
+      } else if !open {
+        ignore(q.end())
+      }
+      let mut s = @Stream.Stream::from_queue(q.as_dequeue())
+      if open {
+        s = s.take(xs.length())
+      }
+      ost_outcome_json(s.run_collect().map(ost_json_int_array))
+    }
+    "toQueue" => {
+      let xs = ost_int_list(spec.get("xs"))
+      let mut src : @Stream.Stream[Int32, String] = @Stream.Stream::from_view(
+        xs[:],
+      )
+      if spec.get("fail") is Some(String(e)) {
+        src = src.concat(@Stream.Stream::fail(e))
+      }
+      let q : @State.Queue[Int32, String] = @State.Queue::unbounded()
+      let run = src.to_queue(q.as_enqueue())
+      let run_json = ost_outcome_json(run.map(_ => Json::null()))
+      let items : Array[Int32] = []
+      let mut end : Json = Json::null()
+      for ;; {
+        match q.take() {
+          Value(v) => items.push(v)
+          Done => {
+            end = Json::string("done")
+            break
+          }
+          Failed(cause) => {
+            end = if cause.all_failures().last() is Some(e) {
+              { "err": Json::string(e) }
+            } else {
+              { "die": Json::boolean(true) }
+            }
+            break
+          }
+          Interrupted(_) => {
+            end = { "die": Json::boolean(true) }
+            break
+          }
+        }
+      }
+      { "run": run_json, "items": ost_json_int_array(items), "end": end }
+    }
+    "fromPubSub" => {
+      let xs = ost_int_list(spec.get("xs"))
+      let ps : @State.BackpressurePubSub[Int32] = @State.BackpressurePubSub::unbounded().with_replay(
+        64,
+      )
+      for x in xs {
+        ignore(ps.publish(x))
+      }
+      let out = @Stream.Stream::from_backpressure_pubsub(ps)
+        .take(xs.length())
+        .run_collect()
+      ost_outcome_json(out.map(ost_json_int_array))
+    }
+    other => fail("stream oracle: unknown w21 kind \{other}")
+  }
+}
+
+///|
 async test "oracle: Stream pipelines match Effect" {
   // Run every pipeline up front (the comparison harness is synchronous),
   // keyed by its input.
@@ -1133,6 +1508,7 @@ async test "oracle: Stream pipelines match Effect" {
           Some(String("timed")) => ost_timed(input)
           Some(String("sinkComb")) => ost_sink_comb(input)
           Some(String("channel")) => ost_channel(input)
+          Some(String("w21")) => ost_w21(input)
           _ => ost_run(input)
         }
       } catch {

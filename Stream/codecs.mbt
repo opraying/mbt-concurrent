@@ -1,77 +1,237 @@
 /// - **Overlay**: raii-async — Streaming UTF-8 and NDJSON codecs with cross-chunk boundary buffering.
 
 ///|
-fn utf8_lead_expected_len(b : Byte) -> Int32 {
-  let v = b.to_int()
-  if v < 0x80 {
+/// Streaming UTF-8 decoder matching the WHATWG TextDecoder that Effect's
+/// decodeText uses: incomplete trailing sequences are buffered across chunks,
+/// invalid or truncated sequences are replaced with U+FFFD, and a leading
+/// UTF-8 BOM is stripped.
+priv struct Utf8StreamDecoder {
+  pending : Array[Byte]
+  bom_buf : Array[Byte]
+  bom_done : Ref[Bool]
+}
+
+///|
+fn Utf8StreamDecoder::new() -> Utf8StreamDecoder {
+  { pending: [], bom_buf: [], bom_done: { val: false, }, }
+}
+
+///|
+fn utf8_seq_len(b : Int32) -> Int32 {
+  if b < 0x80 {
     1
-  } else if v >= 0xC0 && v <= 0xDF {
+  } else if b >= 0xC2 && b <= 0xDF {
     2
-  } else if v >= 0xE0 && v <= 0xEF {
+  } else if b >= 0xE0 && b <= 0xEF {
     3
-  } else if v >= 0xF0 && v <= 0xF7 {
+  } else if b >= 0xF0 && b <= 0xF4 {
     4
   } else {
-    // Continuation or invalid lead byte — let @utf8.decode reject immediately.
-    1
+    0
   }
 }
 
 ///|
-fn utf8_is_continuation(b : Byte) -> Bool {
-  let v = b.to_int()
-  v >= 0x80 && v <= 0xBF
+fn utf8_push_code_point(sb : StringBuilder, cp : Int32) -> Unit {
+  if cp >= 0x10000 {
+    let v = cp - 0x10000
+    sb.write_char((0xD800 + (v >> 10)).unsafe_to_char())
+    sb.write_char((0xDC00 + (v & 0x3FF)).unsafe_to_char())
+  } else {
+    sb.write_char(cp.unsafe_to_char())
+  }
 }
 
 ///|
-fn concat_bytes(carry : Array[Byte], next : Bytes) -> Bytes {
-  if carry.is_empty() {
-    return next
+fn Utf8StreamDecoder::decode_bytes(
+  self : Utf8StreamDecoder,
+  bytes : Array[Byte],
+) -> String {
+  let sb = StringBuilder()
+  let n = bytes.length()
+  let mut i = 0
+  while i < n {
+    let b = bytes[i].to_int()
+    if self.pending.is_empty() {
+      if b < 0x80 {
+        sb.write_char(b.unsafe_to_char())
+        i = i + 1
+        continue
+      }
+      let len = utf8_seq_len(b)
+      if len == 0 {
+        sb.write_char((65533).unsafe_to_char())
+        i = i + 1
+        continue
+      }
+      self.pending.push(bytes[i])
+      i = i + 1
+      continue
+    }
+    let lead = self.pending[0].to_int()
+    let pos = self.pending.length()
+    let mut lo = 0x80
+    let mut hi = 0xBF
+    if pos == 1 {
+      if lead == 0xE0 {
+        lo = 0xA0
+      } else if lead == 0xED {
+        hi = 0x9F
+      } else if lead == 0xF0 {
+        lo = 0x90
+      } else if lead == 0xF4 {
+        hi = 0x8F
+      }
+    }
+    if b < lo || b > hi {
+      // Invalid continuation: emit one replacement and reprocess this byte.
+      sb.write_char((65533).unsafe_to_char())
+      self.pending.clear()
+      continue
+    }
+    self.pending.push(bytes[i])
+    i = i + 1
+    if self.pending.length() == utf8_seq_len(lead) {
+      let mut cp = 0
+      match utf8_seq_len(lead) {
+        2 => cp = lead & 0x1F
+        3 => cp = lead & 0x0F
+        _ => cp = lead & 0x07
+      }
+      for k in 1..<self.pending.length() {
+        cp = (cp << 6) | (self.pending[k].to_int() & 0x3F)
+      }
+      utf8_push_code_point(sb, cp)
+      self.pending.clear()
+    }
   }
-  let total = carry.length() + next.length()
-  let arr : FixedArray[Byte] = FixedArray::make(total, b'\x00')
-  for i in 0..<carry.length() {
-    arr[i] = carry[i]
-  }
-  let offset = carry.length()
-  for i in 0..<next.length() {
-    arr[offset + i] = next[i]
-  }
-  Bytes::from_array(arr)
+  sb.to_string()
 }
 
 ///|
-fn bytes_slice(b : Bytes, start : Int32, end : Int32) -> Bytes {
-  let len = end - start
-  if len <= 0 {
-    return b""
+/// Decode one input chunk, returning the decoded text (possibly empty).
+fn Utf8StreamDecoder::push(self : Utf8StreamDecoder, chunk : Bytes) -> String {
+  if self.bom_done.val {
+    let bytes : Array[Byte] = self.pending.copy()
+    self.pending.clear()
+    for b in chunk {
+      bytes.push(b)
+    }
+    return self.decode_bytes(bytes)
   }
-  let arr : FixedArray[Byte] = FixedArray::make(len, b'\x00')
-  for i in 0..<len {
-    arr[i] = b[start + i]
+  for b in chunk {
+    self.bom_buf.push(b)
   }
-  Bytes::from_array(arr)
+  let bom : Array[Int32] = [0xEF, 0xBB, 0xBF]
+  let mut is_prefix = true
+  let k = if self.bom_buf.length() < 3 { self.bom_buf.length() } else { 3 }
+  for i in 0..<k {
+    if self.bom_buf[i].to_int() != bom[i] {
+      is_prefix = false
+    }
+  }
+  if is_prefix && self.bom_buf.length() < 3 {
+    // Could still be a BOM: wait for more bytes.
+    return ""
+  }
+  self.bom_done.val = true
+  let bytes : Array[Byte] = []
+  if is_prefix {
+    for i in 3..<self.bom_buf.length() {
+      bytes.push(self.bom_buf[i])
+    }
+  } else {
+    bytes.append(self.bom_buf)
+  }
+  self.bom_buf.clear()
+  self.decode_bytes(bytes)
+}
+
+///|
+/// Flush at end of stream: incomplete sequences become U+FFFD.
+fn Utf8StreamDecoder::finish(self : Utf8StreamDecoder) -> String {
+  let mut out = ""
+  if !self.bom_done.val {
+    self.bom_done.val = true
+    let bytes = self.bom_buf.copy()
+    self.bom_buf.clear()
+    out = self.decode_bytes(bytes)
+  }
+  if !self.pending.is_empty() {
+    self.pending.clear()
+    out = out + (65533).unsafe_to_char().to_string()
+  }
+  out
+}
+
+///|
+/// Encode a String as UTF-8 like the WHATWG TextEncoder behind Effect's
+/// encodeText: a well-formed surrogate pair becomes one 4-byte sequence and a
+/// lone surrogate becomes U+FFFD (EF BF BD). The core utf8 encoder aborts on a
+/// lone surrogate on the native and wasm targets, so encoding is done here.
+fn encode_utf8_text(s : String) -> Bytes {
+  let out : Array[Byte] = []
+  let len = s.length()
+  let mut i = 0
+  while i < len {
+    let mut cp = s[i].to_int()
+    i = i + 1
+    if cp >= 0xD800 && cp <= 0xDBFF {
+      if i < len {
+        let lo = s[i].to_int()
+        if lo >= 0xDC00 && lo <= 0xDFFF {
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+          i = i + 1
+        } else {
+          cp = 0xFFFD
+        }
+      } else {
+        cp = 0xFFFD
+      }
+    } else if cp >= 0xDC00 && cp <= 0xDFFF {
+      cp = 0xFFFD
+    }
+    if cp < 0x80 {
+      out.push(cp.to_byte())
+    } else if cp < 0x800 {
+      out.push((0xC0 | (cp >> 6)).to_byte())
+      out.push((0x80 | (cp & 0x3F)).to_byte())
+    } else if cp < 0x10000 {
+      out.push((0xE0 | (cp >> 12)).to_byte())
+      out.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+      out.push((0x80 | (cp & 0x3F)).to_byte())
+    } else {
+      out.push((0xF0 | (cp >> 18)).to_byte())
+      out.push((0x80 | ((cp >> 12) & 0x3F)).to_byte())
+      out.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+      out.push((0x80 | (cp & 0x3F)).to_byte())
+    }
+  }
+  Bytes::from_array(out)
 }
 
 ///|
 /// Encode each `String` element in `self` to UTF-8 `Bytes`.
 #alias(encode_text)
 pub fn[E] Stream::encode_utf8(self : Stream[String, E]) -> Stream[Bytes, E] {
-  self.map(s => @utf8.encode(s))
+  self.map(encode_utf8_text)
 }
 
 ///|
-/// Decode a stream of arbitrary `Bytes` chunks into UTF-8 `String` chunks,
-/// buffering trailing incomplete multi-byte UTF-8 sequences across chunk boundaries
-/// so codepoints split between chunks decode losslessly.
+/// Decode a stream of arbitrary Bytes chunks into UTF-8 String chunks, one
+/// output string per input chunk (Effect Stream.decodeText). Multi-byte
+/// sequences split across chunk boundaries are buffered, invalid or truncated
+/// UTF-8 is replaced with U+FFFD, and a leading UTF-8 BOM is stripped.
+/// on_invalid is kept for source compatibility and is never called.
 #alias(decode_text)
 pub fn[E] Stream::decode_utf8(
   self : Stream[Bytes, E],
   on_invalid~ : (String) -> E,
 ) -> Stream[String, E] {
+  ignore(on_invalid)
   Stream::from_pull((scope, group) => {
     let up = self.to_pull(scope, group)
-    let carry : Array[Byte] = []
+    let dec = Utf8StreamDecoder::new()
     let done : Ref[Bool] = { val: false, }
     Pull::new(() => {
       if done.val {
@@ -80,76 +240,20 @@ pub fn[E] Stream::decode_utf8(
       for ;; {
         match up.next() {
           Emit(chunk) => {
+            if chunk.is_empty() {
+              continue
+            }
             let out : Array[String] = []
             for bs in chunk {
-              let all = concat_bytes(carry, bs)
-              carry.clear()
-              let n = all.length()
-              if n == 0 {
-                continue
-              }
-              // Scan back up to 3 bytes to check if the tail is an incomplete UTF-8 sequence.
-              let mut lead_idx = n - 1
-              let min_scan = if n - 4 > 0 { n - 4 } else { 0 }
-              while lead_idx > min_scan && utf8_is_continuation(all[lead_idx]) {
-                lead_idx = lead_idx - 1
-              }
-              let mut split_at = n
-              if !utf8_is_continuation(all[lead_idx]) {
-                let expected = utf8_lead_expected_len(all[lead_idx])
-                let avail = n - lead_idx
-                if avail < expected {
-                  split_at = lead_idx
-                }
-              }
-              if split_at < n {
-                for i in split_at..<n {
-                  carry.push(all[i])
-                }
-              }
-              if split_at > 0 {
-                let prefix = if split_at == n {
-                  all
-                } else {
-                  bytes_slice(all, 0, split_at)
-                }
-                let decoded = @utf8.decode(prefix) catch {
-                  err => {
-                    done.val = true
-                    return Halt(
-                      @Concurrent.Cause::fail(
-                        on_invalid("invalid UTF-8: \{@debug.to_string(err)}"),
-                      ),
-                    )
-                  }
-                }
-                if !decoded.is_empty() {
-                  out.push(decoded)
-                }
-              }
+              out.push(dec.push(bs))
             }
-            if !out.is_empty() {
-              return Emit(out)
-            }
+            return Emit(out)
           }
           End => {
             done.val = true
-            if !carry.is_empty() {
-              let rem = Bytes::from_array(carry)
-              carry.clear()
-              let decoded = @utf8.decode(rem) catch {
-                err =>
-                  return Halt(
-                    @Concurrent.Cause::fail(
-                      on_invalid(
-                        "truncated trailing UTF-8 sequence: \{@debug.to_string(err)}",
-                      ),
-                    ),
-                  )
-              }
-              if !decoded.is_empty() {
-                return Emit([decoded])
-              }
+            let last = dec.finish()
+            if !last.is_empty() {
+              return Emit([last])
             }
             return End
           }

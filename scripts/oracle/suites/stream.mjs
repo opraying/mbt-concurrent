@@ -592,6 +592,16 @@ export const suite = {
     await addSinkComb("fold", { xs: [1, 2, 3, 4, 5], sink: { t: "fold", init: 0, lim: 6 } })
     await addSinkComb("foldUntil", { xs: [1, 2, 3, 4, 5], sink: { t: "foldUntil", init: 10, max: 3 } })
     await addSinkComb("collect-empty", { xs: [], sink: { t: "collect" } })
+    await addSinkComb("collect", { xs: [3, 1, 2], sink: { t: "collect" } })
+    await addSinkComb("take-0", { xs: [1, 2, 3], sink: { t: "take", n: 0 } })
+    await addSinkComb("take-1", { xs: [1, 2, 3], sink: { t: "take", n: 1 } })
+    await addSinkComb("take-beyond-end", { xs: [1, 2], sink: { t: "take", n: 5 } })
+    await addSinkComb("take-empty", { xs: [], sink: { t: "take", n: 2 } })
+    await addSinkComb("mapInput-take", { xs: [1, 2, 3, 4], sink: { t: "mapInput", inner: { t: "take", n: 3 }, mul: 2, add: 0 } })
+    await addSinkComb("foldUntil-0", { xs: [1, 2, 3], sink: { t: "foldUntil", init: 5, max: 0 } })
+    await addSinkComb("foldUntil-1", { xs: [1, 2, 3], sink: { t: "foldUntil", init: 0, max: 1 } })
+    await addSinkComb("foldUntil-beyond", { xs: [1, 2], sink: { t: "foldUntil", init: 0, max: 7 } })
+    await addSinkComb("foldUntil-empty", { xs: [], sink: { t: "foldUntil", init: 9, max: 3 } })
 
     // ---- Channel operations (op: "channel") ---------------------------------
     const Channel = await load("Channel")
@@ -647,7 +657,257 @@ export const suite = {
     await addChan("runLast/some", { ch: { t: "fromIterable", xs: [10, 20, 30] }, run: "last" })
     await addChan("runLast/none", { ch: { t: "fromIterable", xs: [] }, run: "last" })
     await addChan("end-mapDone-drain", { ch: { t: "mapDone", inner: { t: "end", v: 42 }, add: 8 }, run: "drain" })
+    await addChan("pipeTo/downstream-after-fail", { ch: { t: "pipeToMul", inner: { t: "fail", e: "up" }, mul: 3 }, run: "collect" })
+    await addChan("concat/left-fail", { ch: { t: "concat", left: { t: "fail", e: "L" }, right: { t: "fromIterable", xs: [1] } }, run: "collect" })
+    await addChan("concat/right-fail-drain", { ch: { t: "concat", left: { t: "fromIterable", xs: [1, 2] }, right: { t: "fail", e: "R" } }, run: "drain" })
+    await addChan("ensuring/drain-ok", { ch: { t: "ensuring", inner: { t: "fromIterable", xs: [1, 2, 3] }, tag: "fin" }, run: "drain" })
+    await addChan("ensuring/head", { ch: { t: "ensuring", inner: { t: "fromIterable", xs: [5, 6] }, tag: "fin" }, run: "head" })
+    await addChan("flatMap/fail-after", { ch: { t: "flatMap", inner: { t: "concat", left: { t: "fromIterable", xs: [1, 2] }, right: { t: "fail", e: "fm" } } }, run: "collect" })
+    await addChan("catch/fail-recover-fail", { ch: { t: "catch", inner: { t: "fail", e: "a" }, recover: { t: "fail", e: "b" } }, run: "collect" })
+    await addChan("mapDone/collect", { ch: { t: "mapDone", inner: { t: "fromIterable", xs: [1, 2] }, add: 1 }, run: "collect" })
+    await addChan("runFold/empty", { ch: { t: "fromIterable", xs: [] }, run: "fold" })
+    await addChan("filter-map-concat", { ch: { t: "map", inner: { t: "filter", inner: { t: "concat", left: { t: "fromIterable", xs: [1, 2, 3] }, right: { t: "fromIterable", xs: [4, 5, 6] } } }, mul: 1, add: 100 }, run: "fold" })
 
+
+    // ---- Wave 21 runtime: text codecs, lines, chunking, bridges (op: "w21") --
+    const Queue = await load("Queue")
+    const PubSub = await load("PubSub")
+    const U8 = (xs) => Uint8Array.from(xs)
+    const bytesList = (chunks) => Array.from(chunks, (c) => Array.from(c))
+    const stringsOf = (chunks) => Array.from(chunks, (c) => typeof c === "string" ? c : String(c))
+    const exitJson = (exit, map = (v) => v) => {
+      if (Exit.isSuccess(exit)) return { ok: map(exit.value) }
+      const err = Cause.findErrorOption(exit.cause)
+      return err._tag === "Some" ? { err: err.value } : { die: true }
+    }
+    const bytesSource = (spec) => {
+      let s = S.fromIterable(spec.chunks.map(U8)).pipe(S.rechunk(1))
+      if (spec.fail) s = S.concat(s, S.fail(spec.fail))
+      return s
+    }
+    // A string chunk may be given as { units: [...] } (UTF-16 code units) so
+    // lone surrogates can be recorded: MoonBit's JSON parser rejects lone-surrogate escapes.
+    const strChunk = (c) => typeof c === "string" ? c : String.fromCharCode(...c.units)
+    const stringChunksSource = (spec) => {
+      let s = S.fromIterable(spec.chunks.map(strChunk)).pipe(S.rechunk(1))
+      if (spec.fail) s = S.concat(s, S.fail(spec.fail))
+      return s
+    }
+    const chunkListSource = (spec) => {
+      let s = S.fromArrays(...spec.chunks.map((c) => c.slice()))
+      if (spec.chunks.length === 0) s = S.empty
+      if (spec.fail) s = S.concat(s, S.fail(spec.fail))
+      return s
+    }
+    const collectChunks = async (stream) => {
+      const chunks = []
+      const exit = await Effect.runPromise(Effect.exit(S.runForEach(S.chunks(stream), (c) => Effect.sync(() => { chunks.push(Array.from(c)) }))))
+      return exitJson(exit, () => chunks)
+    }
+    const channelBytesSource = (spec) => {
+      let c = Channel.fromIterableArray(spec.chunks.map(U8))
+      if (spec.fail) c = Channel.concat(c, Channel.fail(spec.fail))
+      return c
+    }
+    const channelStringsSource = (spec) => {
+      let c = Channel.fromIterableArray(spec.chunks.map(strChunk))
+      if (spec.fail) c = Channel.concat(c, Channel.fail(spec.fail))
+      return c
+    }
+    const runW21 = async (spec) => {
+      switch (spec.kind) {
+        case "encodeText": {
+          const exit = await Effect.runPromise(Effect.exit(S.runCollect(S.encodeText(stringChunksSource(spec)))))
+          return exitJson(exit, bytesList)
+        }
+        case "decodeText": {
+          const exit = await Effect.runPromise(Effect.exit(S.runCollect(S.decodeText(bytesSource(spec)))))
+          return exitJson(exit, stringsOf)
+        }
+        case "decodeTextChunks": {
+          return await collectChunks(S.decodeText(bytesSource(spec)))
+        }
+        case "roundtripText": {
+          const exit = await Effect.runPromise(Effect.exit(S.runCollect(S.decodeText(S.encodeText(stringChunksSource(spec))))))
+          return exitJson(exit, stringsOf)
+        }
+        case "channelEncodeText": {
+          const ch = Channel.pipeTo(channelStringsSource(spec), Channel.encodeText())
+          const exit = await Effect.runPromise(Effect.exit(Channel.runCollect(ch)))
+          return exitJson(exit, (chunks) => bytesList(chunks.flat()))
+        }
+        case "channelDecodeText": {
+          const ch = Channel.pipeTo(channelBytesSource(spec), Channel.decodeText())
+          const exit = await Effect.runPromise(Effect.exit(Channel.runCollect(ch)))
+          return exitJson(exit, (chunks) => stringsOf(chunks.flat()))
+        }
+        case "channelSplitLines": {
+          const ch = Channel.pipeTo(channelStringsSource(spec), Channel.splitLines())
+          const exit = await Effect.runPromise(Effect.exit(Channel.runCollect(ch)))
+          return exitJson(exit, (chunks) => stringsOf(chunks.flat()))
+        }
+        case "splitLines": {
+          const exit = await Effect.runPromise(Effect.exit(S.runCollect(S.splitLines(stringChunksSource(spec)))))
+          return exitJson(exit, stringsOf)
+        }
+        case "rechunkChunks":
+          return await collectChunks(S.rechunk(chunkListSource(spec), spec.n))
+        case "grouped": {
+          const exit = await Effect.runPromise(Effect.exit(S.runCollect(S.grouped(chunkListSource(spec), spec.n))))
+          return exitJson(exit, (vs) => vs.map((g) => Array.from(g)))
+        }
+        case "chunks":
+          return await collectChunks(chunkListSource(spec))
+        case "mapArray": {
+          const f = (arr) => {
+            switch (spec.f) {
+              case "double": return arr.map((x) => x * 2)
+              case "even": return arr.filter((x) => x % 2 === 0)
+              case "dropAll": return []
+              case "len": return arr.length === 0 ? [] : [arr.length]
+              case "reverse": return [...arr].reverse()
+              case "sum": return [arr.reduce((a, b) => a + b, 0)]
+              default: throw new Error("unknown mapArray f " + spec.f)
+            }
+          }
+          return await collectChunks(S.mapArray(chunkListSource(spec), f))
+        }
+        case "broadcast": {
+          return await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+            let src = S.fromIterable(spec.xs)
+            if (spec.fail) src = S.concat(src, S.fail(spec.fail))
+            const b = yield* S.broadcast(src, { capacity: spec.cap ?? 16 })
+            const exits = yield* Effect.all(Array.from({ length: spec.n }, () => Effect.exit(S.runCollect(b))), { concurrency: "unbounded" })
+            return exits.map((ex) => exitJson(ex, (vs) => Array.from(vs)))
+          })))
+        }
+        case "fromQueue": {
+          const q = await Effect.runPromise(Queue.bounded(64))
+          for (const x of spec.xs) await Effect.runPromise(Queue.offer(q, x))
+          if (spec.fail) await Effect.runPromise(Queue.fail(q, spec.fail))
+          else if (!spec.open) await Effect.runPromise(Queue.end(q))
+          const s = spec.open ? S.take(S.fromQueue(q), spec.xs.length) : S.fromQueue(q)
+          const exit = await Effect.runPromise(Effect.exit(S.runCollect(s)))
+          return exitJson(exit, (vs) => Array.from(vs))
+        }
+        case "toQueue": {
+          const q = await Effect.runPromise(Queue.unbounded())
+          let src = S.fromIterable(spec.xs)
+          if (spec.fail) src = S.concat(src, S.fail(spec.fail))
+          const exit = await Effect.runPromise(Effect.scoped(Effect.exit(S.runIntoQueue(src, q))))
+          const items = []
+          let end = null
+          for (;;) {
+            const ex = await Effect.runPromise(Effect.exit(Queue.take(q)))
+            if (Exit.isSuccess(ex)) { items.push(ex.value); continue }
+            const done = ex.cause.reasons.find((r) => r._tag === "Fail" && Cause.isDone(r.error))
+            if (done) { end = "done"; break }
+            const err = Cause.findErrorOption(ex.cause)
+            end = err._tag === "Some" ? { err: err.value } : { die: true }
+            break
+          }
+          return { run: exitJson(exit, () => null), items, end }
+        }
+        case "fromPubSub": {
+          const ps = await Effect.runPromise(PubSub.unbounded({ replay: 64 }))
+          for (const x of spec.xs) await Effect.runPromise(PubSub.publish(ps, x))
+          const exit = await Effect.runPromise(Effect.scoped(Effect.exit(S.runCollect(S.take(S.fromPubSub(ps), spec.xs.length)))))
+          return exitJson(exit, (vs) => Array.from(vs))
+        }
+        default:
+          throw new Error("unknown w21 kind " + spec.kind)
+      }
+    }
+    const addW21 = async (id, spec) => {
+      out.push({ id: "w21/" + id, op: "w21", in: spec, out: await runW21(spec) })
+    }
+    const enc = (s) => Array.from(new TextEncoder().encode(s))
+    // encodeText / decodeText / Channel codecs
+    await addW21("encode/ascii", { kind: "encodeText", chunks: ["Hello", " ", "World"] })
+    await addW21("encode/multibyte", { kind: "encodeText", chunks: ["héllo", "世界", "🎉"] })
+    await addW21("encode/empty-strings", { kind: "encodeText", chunks: ["", "a", ""] })
+    await addW21("encode/empty", { kind: "encodeText", chunks: [] })
+    await addW21("encode/lone-surrogate", { kind: "encodeText", chunks: [{ units: [0xd800, 0x78] }] })
+    await addW21("decode/ascii", { kind: "decodeText", chunks: [enc("hello")] })
+    await addW21("decode/multibyte-split-2", { kind: "decodeText", chunks: [[0xc3], [0xa9, 0x21]] })
+    await addW21("decode/multibyte-split-3", { kind: "decodeText", chunks: [[0xe4, 0xb8], [0x96], [0xe7, 0x95, 0x8c]] })
+    await addW21("decode/multibyte-split-4", { kind: "decodeText", chunks: [[0xf0, 0x9f], [0x8e], [0x89, 0x21]] })
+    await addW21("decode/byte-by-byte", { kind: "decodeText", chunks: enc("aé世🎉b").map((b) => [b]) })
+    await addW21("decode/bom", { kind: "decodeText", chunks: [[0xef, 0xbb, 0xbf, 0x61]] })
+    await addW21("decode/bom-split", { kind: "decodeText", chunks: [[0xef], [0xbb], [0xbf, 0x61, 0x62]] })
+    await addW21("decode/bom-split-2-1", { kind: "decodeText", chunks: [[0xef, 0xbb], [0xbf], [0x63]] })
+    await addW21("decode/bom-only", { kind: "decodeText", chunks: [[0xef, 0xbb, 0xbf]] })
+    await addW21("decode/bom-mid", { kind: "decodeText", chunks: [[0x61], [0xef, 0xbb, 0xbf, 0x62]] })
+    await addW21("decode/truncated-bom-1", { kind: "decodeText", chunks: [[0xef]] })
+    await addW21("decode/truncated-bom-2", { kind: "decodeText", chunks: [[0xef], [0xbb]] })
+    await addW21("decode/partial-bom-then-ascii", { kind: "decodeText", chunks: [[0xef, 0xbb, 0x41]] })
+    await addW21("decode/invalid-byte", { kind: "decodeText", chunks: [[0x61, 0xff, 0x62]] })
+    await addW21("decode/invalid-continuation", { kind: "decodeText", chunks: [[0xc3, 0x28, 0x63]] })
+    await addW21("decode/overlong", { kind: "decodeText", chunks: [[0xc0, 0xaf, 0xe0, 0x80, 0xaf]] })
+    await addW21("decode/surrogate", { kind: "decodeText", chunks: [[0xed, 0xa0, 0x80]] })
+    await addW21("decode/truncated-seq-end", { kind: "decodeText", chunks: [[0x61, 0xe4, 0xb8]] })
+    await addW21("decode/truncated-seq-then-ascii", { kind: "decodeText", chunks: [[0xe4], [0x62]] })
+    await addW21("decode/empty-chunks", { kind: "decodeText", chunks: [[], enc("ab"), [], [0xc3], [], [0xa9]] })
+    await addW21("decode/empty", { kind: "decodeText", chunks: [] })
+    await addW21("decode/chunks-shape", { kind: "decodeTextChunks", chunks: [[0xef], [0xbb, 0xbf], [], [0x61, 0xc3], [0xa9]] })
+    await addW21("decode/fail-after", { kind: "decodeText", chunks: [[0x61, 0xc3], [0xa9]], fail: "boom" })
+    await addW21("roundtrip/multibyte", { kind: "roundtripText", chunks: ["aé", "世界", "🎉!"] })
+    await addW21("channel/encode", { kind: "channelEncodeText", chunks: ["héllo", "", "🎉"] })
+    await addW21("channel/decode-split", { kind: "channelDecodeText", chunks: [[0xf0, 0x9f], [0x8e, 0x89], [0xef], [0xbb]] })
+    await addW21("channel/decode-bom-invalid", { kind: "channelDecodeText", chunks: [[0xef, 0xbb, 0xbf], [0xff, 0x61], [0xe4, 0xb8]] })
+    await addW21("channel/decode-empty-chunks", { kind: "channelDecodeText", chunks: [[], [0x62], []] })
+    await addW21("channel/decode-fail-after", { kind: "channelDecodeText", chunks: [[0x61]], fail: "up" })
+    // splitLines
+    await addW21("lines/lf", { kind: "splitLines", chunks: ["a\nb\nc"] })
+    await addW21("lines/crlf", { kind: "splitLines", chunks: ["a\r\nb\r\nc"] })
+    await addW21("lines/bare-cr", { kind: "splitLines", chunks: ["a\rb\rc"] })
+    await addW21("lines/mixed", { kind: "splitLines", chunks: ["a\rb\nc\r\nd"] })
+    await addW21("lines/crlf-split", { kind: "splitLines", chunks: ["a\r", "\nb\r", "\nc"] })
+    await addW21("lines/cr-split-not-lf", { kind: "splitLines", chunks: ["a\r", "b\r", "\r\nc"] })
+    await addW21("lines/cr-then-empty-then-lf", { kind: "splitLines", chunks: ["a\r", "", "\nb"] })
+    await addW21("lines/trailing-cr", { kind: "splitLines", chunks: ["a\rb\r"] })
+    await addW21("lines/trailing-lf", { kind: "splitLines", chunks: ["a\nb\n"] })
+    await addW21("lines/trailing-crlf", { kind: "splitLines", chunks: ["a\r\n"] })
+    await addW21("lines/only-breaks", { kind: "splitLines", chunks: ["\r\n\r\n"] })
+    await addW21("lines/empty-chunks", { kind: "splitLines", chunks: ["", "a\n", "", "b", ""] })
+    await addW21("lines/empty", { kind: "splitLines", chunks: [] })
+    await addW21("lines/fail-after", { kind: "splitLines", chunks: ["a\nb"], fail: "boom" })
+    await addW21("channel/lines-crlf-split", { kind: "channelSplitLines", chunks: ["x\r", "\ny\r", "z"] })
+    await addW21("channel/lines-bare-cr-trailing", { kind: "channelSplitLines", chunks: ["p\rq\r"] })
+    await addW21("channel/lines-empty-chunks", { kind: "channelSplitLines", chunks: ["", "\n", "", "m"] })
+    await addW21("channel/lines-fail-after", { kind: "channelSplitLines", chunks: ["a\nb"], fail: "up" })
+    // chunking & grouping
+    await addW21("rechunk/3to2", { kind: "rechunkChunks", chunks: [[1, 2, 3], [4, 5, 6], [7]], n: 2 })
+    await addW21("rechunk/1to4", { kind: "rechunkChunks", chunks: [[1], [2], [3], [4], [5]], n: 4 })
+    await addW21("rechunk/big-to-small", { kind: "rechunkChunks", chunks: [[1, 2, 3, 4, 5, 6, 7]], n: 3 })
+    await addW21("rechunk/empty", { kind: "rechunkChunks", chunks: [], n: 3 })
+    await addW21("rechunk/fail", { kind: "rechunkChunks", chunks: [[1, 2, 3], [4]], n: 2, fail: "boom" })
+    await addW21("grouped/across", { kind: "grouped", chunks: [[1, 2, 3], [4, 5], [6, 7, 8]], n: 4 })
+    await addW21("grouped/1", { kind: "grouped", chunks: [[1, 2], [3]], n: 1 })
+    await addW21("grouped/exact", { kind: "grouped", chunks: [[1, 2], [3, 4]], n: 2 })
+    await addW21("grouped/empty", { kind: "grouped", chunks: [], n: 2 })
+    await addW21("chunks/preserve", { kind: "chunks", chunks: [[1, 2], [3], [4, 5, 6]] })
+    await addW21("chunks/empty", { kind: "chunks", chunks: [] })
+    await addW21("mapArray/double", { kind: "mapArray", chunks: [[1, 2], [3]], f: "double" })
+    await addW21("mapArray/even-empty-out", { kind: "mapArray", chunks: [[1, 3], [2, 4], [5]], f: "even" })
+    await addW21("mapArray/dropAll", { kind: "mapArray", chunks: [[1, 2], [3]], f: "dropAll" })
+    await addW21("mapArray/len", { kind: "mapArray", chunks: [[1, 2, 3], [4]], f: "len" })
+    await addW21("mapArray/reverse", { kind: "mapArray", chunks: [[1, 2, 3], [4, 5]], f: "reverse" })
+    await addW21("mapArray/sum-fail", { kind: "mapArray", chunks: [[1, 2], [3]], f: "sum", fail: "boom" })
+    // broadcast & bridges
+    await addW21("broadcast/two", { kind: "broadcast", xs: [1, 2, 3, 4, 5], n: 2 })
+    await addW21("broadcast/three-small-buffer", { kind: "broadcast", xs: [1, 2, 3, 4, 5, 6, 7], n: 3, cap: 2 })
+    await addW21("broadcast/empty", { kind: "broadcast", xs: [], n: 2 })
+    await addW21("broadcast/fail", { kind: "broadcast", xs: [1, 2], n: 2, fail: "boom" })
+    await addW21("fromQueue/ended", { kind: "fromQueue", xs: [1, 2, 3] })
+    await addW21("fromQueue/empty-ended", { kind: "fromQueue", xs: [] })
+    await addW21("fromQueue/failed", { kind: "fromQueue", xs: [4, 5], fail: "qfail" })
+    await addW21("fromQueue/open-take", { kind: "fromQueue", xs: [7, 8, 9], open: true })
+    await addW21("toQueue/ok", { kind: "toQueue", xs: [1, 2, 3] })
+    await addW21("toQueue/empty", { kind: "toQueue", xs: [] })
+    await addW21("toQueue/fail", { kind: "toQueue", xs: [1, 2], fail: "boom" })
+    await addW21("fromPubSub/take", { kind: "fromPubSub", xs: [1, 2, 3] })
+    await addW21("fromPubSub/empty-take0", { kind: "fromPubSub", xs: [] })
 
     return out
   }

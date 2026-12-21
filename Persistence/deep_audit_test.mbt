@@ -83,16 +83,19 @@ async test "deep audit PersistedQueue: crash between claim writes does not resur
 ///|
 async test "deep audit PersistedQueue: at-least-once redelivery after handler failure and cancellation, then dead-letter" {
   let kv = @Persistence.KeyValueStore::memory()
-  let q = pa_open(kv, max_attempts=3)
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let q = pa_open(kv, max_attempts=3, tc~)
   ignore(q.offer("m"))
-  // Attempt 1: handler fails -> requeued.
+  // Attempt 1: handler fails -> requeued after the default retry delay (1s).
   let o1 : @Concurrent.Outcome[Int32?, String] = q.take(
     (_, _) => Failure("boom"),
     on_store_error=e => e.to_string(),
   )
   assert_eq(o1, Failure("boom"))
   assert_eq(q.pending_count(), 1)
-  // Attempt 2: handler cancelled mid-flight -> requeued, never lost.
+  ignore(tc.adjust(1_000L))
+  // Attempt 2: handler cancelled mid-flight -> released without counting the
+  // attempt (Effect: interrupts only decrement `attempts`), never lost.
   let started : @Async.Deferred[Int32, Unit] = @Async.Deferred::make()
   @async.with_task_group(g => {
     let t = g.spawn(allow_failure=true, () => {
@@ -112,6 +115,17 @@ async test "deep audit PersistedQueue: at-least-once redelivery after handler fa
   })
   assert_eq(q.in_flight_count(), 0)
   assert_eq(q.pending_count(), 1)
+  // Attempt 2 again: failure requeues after the second retry delay (2s).
+  let o2 : @Concurrent.Outcome[Int32?, String] = q.take(
+    (_, r) => {
+      assert_eq(r.attempts, 2)
+      Failure("again")
+    },
+    on_store_error=e => e.to_string(),
+  )
+  assert_eq(o2, Failure("again"))
+  assert_eq(q.pending_count(), 1)
+  ignore(tc.adjust(2_000L))
   // Attempt 3 (== max_attempts): failure dead-letters instead of requeueing.
   let o3 : @Concurrent.Outcome[Int32?, String] = q.take(
     (_, r) => {

@@ -424,6 +424,7 @@ pub async fn[S, E] LayerRef::from_layer(
         idle_ttl_ms=ttl_ms,
         clock=clk,
         cleanup_timeout_ms=timeout_ms,
+        scope=owner_scope,
       )
       let lref : LayerRef[S, E] = {
         tag,
@@ -434,14 +435,18 @@ pub async fn[S, E] LayerRef::from_layer(
         owner_scope.add_finalizer_or_run(
           "LayerRef:\{tag.name()}",
           _exit => {
+            // The RcRef is bound to owner_scope too and, registered first, runs
+            // after this finalizer (LIFO): it closes the current generation right
+            // away even while borrowed, as Effect's RcRef does when its scope
+            // closes. Invalidating here would detach a borrowed generation first
+            // and leave it alive until its last borrower released it.
             lref.closed = true
-            rc_ref.invalidate()
             Ok(())
           },
           cleanup_timeout_ms=timeout_ms,
         ),
       )
-      if preload && ttl_ms > 0L {
+      if preload {
         lref.preload().map(_ => lref)
       } else {
         @Concurrent.Outcome::Success(lref)
@@ -515,10 +520,9 @@ pub async fn[S, E] LayerRef::preload(
     return self.closed_outcome().map(_ => ())
   }
   match self.mode {
-    Lazy(rc, ttl_ms) => {
-      if ttl_ms <= 0L {
-        return @Concurrent.Outcome::Success(())
-      }
+    Lazy(rc, _idle_ttl_ms) => {
+      // `idle_ttl` (the second field) is enforced by the RcRef itself; preload no
+      // longer depends on it, since a zero idle TTL still builds lazily on `get`.
       let tmp_scope = @Async.AsyncScope::new()
       let out = rc.get_scoped(tmp_scope)
       ignore(close_scope_protected(tmp_scope, Succeeded, 5000))

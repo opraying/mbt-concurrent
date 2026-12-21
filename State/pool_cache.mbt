@@ -567,7 +567,7 @@ fn[A, E] AsyncPool::release_lease_sync(
         ignore(self.remove_shared_entry(entry.id))
         if !self.closed && !entry.invalidated {
           entry.idle_since_ms = self.now_ms()
-          self.idle.push_back(entry)
+          self.idle.push_front(entry)
         } else {
           self.pending_destroy.push(entry.item)
         }
@@ -603,7 +603,7 @@ async fn[A, E] AsyncPool::release_lease(
         ignore(self.remove_shared_entry(entry.id))
         if !self.closed && !entry.invalidated {
           entry.idle_since_ms = self.now_ms()
-          self.idle.push_back(entry)
+          self.idle.push_front(entry)
           self.wake_waiters()
         } else {
           self.wake_waiters()
@@ -778,18 +778,37 @@ fn[A, B, E] recast_pool_failure(
 async fn[A, E] AsyncPool::pop_fresh_idle(
   self : AsyncPool[A, E],
 ) -> PoolItem[A]? noraise {
+  // Idle order follows Effect's available list: released items are pushed to the
+  // front, newly allocated (preallocated / replacement) items are appended to the
+  // back, and borrowing takes the front. So reuse is LIFO over releases and FIFO
+  // over never-borrowed items, and the back holds the oldest idle item.
   let now = self.now_ms()
-  while self.idle.pop_front() is Some(entry) {
-    let expired = self.idle_ttl_ms > 0L &&
-      now - entry.idle_since_ms >= self.idle_ttl_ms &&
-      self.total_live() >= self.min_size
-    if expired {
+  let expired = fn(entry : PoolItem[A]) -> Bool {
+    self.idle_ttl_ms > 0L &&
+    now - entry.idle_since_ms >= self.idle_ttl_ms &&
+    self.total_live() >= self.min_size
+  }
+  // Drop expired items from the oldest end (back) first.
+  // The candidate is popped before the expiry test so it is not counted in
+  // `total_live()`, keeping the last `min_size` items even when expired.
+  while self.idle.pop_back() is Some(entry) {
+    if expired(entry) {
       self.destroy_protected(entry.item)
     } else {
-      return Some(entry)
+      self.idle.push_back(entry)
+      break
     }
   }
-  None
+  match self.idle.pop_front() {
+    Some(entry) =>
+      if expired(entry) {
+        self.destroy_protected(entry.item)
+        self.pop_fresh_idle()
+      } else {
+        Some(entry)
+      }
+    None => None
+  }
 }
 
 ///|
@@ -819,7 +838,7 @@ async fn[A, E] AsyncPool::acquire_lease(
         }
         if @async.is_being_cancelled() {
           entry.idle_since_ms = self.now_ms()
-          self.idle.push_back(entry)
+          self.idle.push_front(entry)
           self.wake_waiters()
           return @Concurrent.Outcome::Interrupted(
             UserRequested("async pool acquire cancelled"),
@@ -892,7 +911,7 @@ async fn[A, E] AsyncPool::acquire_lease(
             }
             if @async.is_being_cancelled() {
               entry.idle_since_ms = self.now_ms()
-              self.idle.push_back(entry)
+              self.idle.push_front(entry)
               self.wake_waiters()
               break Some(
                 @Concurrent.Outcome::Interrupted(
@@ -1067,6 +1086,7 @@ pub async fn[A : Eq, E] AsyncPool::invalidate(
   for entry in self.shared {
     if entry.item == item && !entry.invalidated {
       entry.invalidated = true
+      self.refill_invalidated()
       return true
     }
   }
@@ -1081,9 +1101,72 @@ pub async fn[A : Eq, E] AsyncPool::invalidate(
     let removed = self.idle.remove(idle_idx)
     self.wake_waiters()
     self.destroy_protected(removed.item)
+    self.refill_invalidated()
     return true
   }
   false
+}
+
+///|
+/// Live items that still count towards the pool's active size: idle items, items
+/// being created, and checked-out items that have not been invalidated.
+fn[A, E] AsyncPool::active_live(self : AsyncPool[A, E]) -> Int32 {
+  let mut n = self.idle.length() + self.creating
+  for entry in self.shared {
+    if !entry.invalidated {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+/// Top the pool back up to min_size after invalidate removed or retired an item
+/// (Effect invalidatePoolItem forks resize, which refills to the target size).
+/// An invalidated item stops counting towards the active size, so the replacement is
+/// built right away instead of waiting for the invalidated item's last lease to be
+/// returned. A failed replacement stops the refill; the next borrower retries.
+async fn[A, E] AsyncPool::refill_invalidated(
+  self : AsyncPool[A, E],
+) -> Unit noraise {
+  while !self.closed &&
+        self.active_live() < self.min_size &&
+        self.active_live() < self.max_size {
+    self.creating = self.creating + 1
+    let acquired : @Concurrent.Outcome[A, E] = @async.protect_from_cancel(() => {
+      (self.acquire)()
+    }) catch {
+      err =>
+        @Concurrent.Outcome::Defect({
+          message: "async pool refill raised: \{@debug.to_string(err)}",
+          location: "AsyncPool::invalidate",
+        })
+    }
+    self.creating = self.creating - 1
+    match acquired {
+      Success(item) => {
+        self.total_created = self.total_created + 1
+        if self.closed {
+          self.wake_waiters()
+          self.destroy_protected(item)
+          return
+        }
+        self.idle.push_back({
+          id: next_pool_id(),
+          item,
+          active_leases: 0,
+          reservations: 0,
+          invalidated: false,
+          idle_since_ms: self.now_ms(),
+        })
+        self.wake_waiters()
+      }
+      _ => {
+        self.wake_waiters()
+        return
+      }
+    }
+  }
 }
 
 ///|
@@ -1126,7 +1209,7 @@ pub fn[A : Eq, E] AsyncPool::reserve_scoped(
             ignore(self.remove_shared_entry(entry.id))
             if !self.closed && !entry.invalidated {
               entry.idle_since_ms = self.now_ms()
-              self.idle.push_back(entry)
+              self.idle.push_front(entry)
               self.wake_waiters()
             } else {
               self.wake_waiters()
@@ -1189,7 +1272,7 @@ pub async fn[A, E] AsyncPool::reap_idle(
   }
   if self.idle_ttl_ms > 0L || custom_reap is Some(_) {
     let kept : Array[PoolItem[A]] = []
-    while self.idle.pop_front() is Some(entry) {
+    while self.idle.pop_back() is Some(entry) {
       let age = now_ms - entry.idle_since_ms
       let expired_by_ttl = self.idle_ttl_ms > 0L && age >= self.idle_ttl_ms
       let expired_by_strat = match custom_reap {
@@ -1207,8 +1290,11 @@ pub async fn[A, E] AsyncPool::reap_idle(
         kept.push(entry)
       }
     }
-    for entry in kept {
-      self.idle.push_back(entry)
+    // `kept` is back-to-front order; restore it so the idle order is unchanged.
+    let mut k = kept.length() - 1
+    while k >= 0 {
+      self.idle.push_back(kept[k])
+      k = k - 1
     }
   }
   for item in to_destroy {
@@ -1232,7 +1318,14 @@ pub async fn[A, E] AsyncPool::shutdown(self : AsyncPool[A, E]) -> Int32 noraise 
   self.closed = true
   self.wake_waiters()
   let to_destroy : Array[A] = []
+  // Effect closes idle items in allocation order (its item set is insertion
+  // ordered), independent of the idle borrow order.
+  let idle_entries : Array[PoolItem[A]] = []
   while self.idle.pop_front() is Some(entry) {
+    idle_entries.push(entry)
+  }
+  idle_entries.sort_by(fn(a, b) { a.id.compare(b.id) })
+  for entry in idle_entries {
     to_destroy.push(entry.item)
   }
   while self.pending_destroy.pop() is Some(item) {

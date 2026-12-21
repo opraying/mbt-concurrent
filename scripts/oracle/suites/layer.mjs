@@ -330,6 +330,113 @@ export const suite = {
     await addLM("shared-dep-memo", { dep: true, steps: [get("s1", "k1"), get("s2", "k2"), close("s1"), close("s2")] })
     await addLM("held-across-ttl", { ttl: 1000, steps: [get("s1", "a"), adjust(5000), get("s2", "a"), close("s1"), close("s2"), adjust(1000)] })
 
+    // ---- LayerRef (live Effect 4.2.0): one layer-built service shared through an
+    // RcRef, lazily built, kept while idle for idleTimeToLive, invalidated /
+    // refreshed on demand, released when its owner scope closes. Steps are
+    // recorded with the build/release log so far (builds are numbered per
+    // LayerRef so a rebuild is distinguishable from a reuse).
+    const LayerRef = await load("LayerRef")
+    const runLayerRef = async (spec) => {
+      const rlog = []
+      let builds = 0
+      const kind = spec.kind ?? "ok"
+      const layer = Layer.effect(tagA, Effect.suspend(() => {
+        builds += 1
+        const name = "A" + builds
+        if (kind === "fail" || (kind === "failOnce" && builds === 1)) {
+          return Effect.sync(() => rlog.push("build:" + name)).pipe(Effect.andThen(Effect.fail("boom")))
+        }
+        if (kind === "die") return Effect.sync(() => { rlog.push("build:" + name); throw new Error("kaput") })
+        return Effect.acquireRelease(Effect.sync(() => { rlog.push("build:" + name); return name }), () => Effect.sync(() => rlog.push("release:" + name)))
+      }))
+      const opts = {}
+      if (spec.ttl !== undefined && spec.ttl !== null) opts.idleTimeToLive = spec.ttl
+      if (spec.preload) opts.preload = true
+      const steps = []
+      const prog = Effect.gen(function*() {
+        const owner = yield* Scope.make()
+        const rec = (t, r) => steps.push({ t, ...(r !== undefined ? { r } : {}), log: [...rlog] })
+        const refEx = yield* Effect.exit(Effect.provideService(LayerRef.make(layer, opts), Scope.Scope, owner))
+        if (!Exit.isSuccess(refEx)) {
+          rec("make", { ok: false, cause: causeOf(refEx.cause) })
+          yield* Scope.close(owner, Exit.void)
+          rec("closeOwner")
+          return
+        }
+        const ref = refEx.value
+        rec("make", { ok: true })
+        const scopes = {}
+        let ownerClosed = false
+        for (const st of spec.steps) {
+          if (st.t === "get" || st.t === "context") {
+            scopes[st.s] ??= yield* Scope.make()
+            const eff = st.t === "get" ? Layer.build(ref.get) : ref.contextEffect
+            const ex = yield* Effect.exit(Effect.provideService(eff, Scope.Scope, scopes[st.s]))
+            rec(st.t + ":" + st.s, Exit.isSuccess(ex) ? { ok: true, v: Context.get(ex.value, tagA) } : { ok: false, cause: causeOf(ex.cause) })
+          } else if (st.t === "close") {
+            if (scopes[st.s]) { yield* Scope.close(scopes[st.s], Exit.void); delete scopes[st.s] }
+            rec("close:" + st.s)
+          } else if (st.t === "adjust") {
+            yield* TC.adjust(st.ms)
+            yield* Effect.yieldNow
+            yield* Effect.yieldNow
+            rec("adjust:" + st.ms)
+          } else if (st.t === "invalidate") {
+            yield* ref.invalidate
+            rec("invalidate")
+          } else if (st.t === "refresh") {
+            const ex = yield* Effect.exit(ref.refresh)
+            rec("refresh", Exit.isSuccess(ex) ? { ok: true } : { ok: false, cause: causeOf(ex.cause) })
+          } else if (st.t === "closeOwner") {
+            yield* Scope.close(owner, Exit.void)
+            ownerClosed = true
+            yield* Effect.yieldNow
+            rec("closeOwner")
+          }
+        }
+        for (const s of Object.values(scopes)) yield* Scope.close(s, Exit.void)
+        if (!ownerClosed) yield* Scope.close(owner, Exit.void)
+      })
+      const outer = await Effect.runPromise(Effect.exit(Effect.scoped(prog).pipe(Effect.provide(TC.layer()))))
+      return { steps, end: [...rlog], outer: Exit.isSuccess(outer) ? "ok" : causeOf(outer.cause) }
+    }
+    const addLR = async (id, spec) => out.push({ id: "layerref/" + id, op: "layerref", in: spec, out: await runLayerRef(spec) })
+    const rget = (s) => ({ t: "get", s })
+    const rctx = (s) => ({ t: "context", s })
+    const rclose = (s) => ({ t: "close", s })
+    const radj = (ms) => ({ t: "adjust", ms })
+    const rinval = { t: "invalidate" }
+    const rrefresh = { t: "refresh" }
+    const rcloseOwner = { t: "closeOwner" }
+    await addLR("lazy-until-first-get", { ttl: 1000, steps: [rget("s1"), rclose("s1")] })
+    await addLR("shared-sequential", { ttl: 1000, steps: [rget("s1"), rclose("s1"), rget("s2"), rclose("s2"), rget("s3"), rclose("s3")] })
+    await addLR("shared-concurrent-borrows", { ttl: 1000, steps: [rget("s1"), rget("s2"), rget("s3"), rclose("s1"), rclose("s2"), rclose("s3"), radj(1000)] })
+    await addLR("no-ttl-release-on-last-close", { steps: [rget("s1"), rget("s2"), rclose("s1"), rclose("s2"), rget("s3"), rclose("s3")] })
+    await addLR("zero-ttl", { ttl: 0, steps: [rget("s1"), rget("s2"), rclose("s1"), rclose("s2"), rget("s3"), rclose("s3")] })
+    await addLR("idle-retained-within-ttl", { ttl: 1000, steps: [rget("s1"), rclose("s1"), radj(999), rget("s2"), rclose("s2"), radj(1000)] })
+    await addLR("idle-expires", { ttl: 1000, steps: [rget("s1"), rclose("s1"), radj(1000), rget("s2"), rclose("s2"), radj(1000)] })
+    await addLR("idle-expires-stepped", { ttl: 1000, steps: [rget("s1"), rclose("s1"), radj(400), radj(400), radj(200), rget("s2"), rclose("s2")] })
+    await addLR("held-across-ttl", { ttl: 1000, steps: [rget("s1"), radj(5000), rget("s2"), rclose("s1"), rclose("s2"), radj(999), radj(1)] })
+    await addLR("reborrow-resets-idle", { ttl: 1000, steps: [rget("s1"), rclose("s1"), radj(600), rget("s2"), rclose("s2"), radj(600), rget("s3"), rclose("s3")] })
+    await addLR("invalidate-idle", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rinval, rget("s2"), rclose("s2")] })
+    await addLR("invalidate-held", { ttl: 5000, steps: [rget("s1"), rinval, rget("s2"), rclose("s1"), rctx("o1"), rclose("o1"), rclose("s2"), radj(5000)] })
+    await addLR("invalidate-before-build", { ttl: 5000, steps: [rinval, rget("s1"), rclose("s1")] })
+    await addLR("refresh-idle", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rrefresh, rget("s2"), rclose("s2"), radj(5000)] })
+    await addLR("refresh-held", { ttl: 5000, steps: [rget("s1"), rrefresh, rget("s2"), rclose("s1"), rclose("s2"), radj(5000)] })
+    await addLR("refresh-unbuilt", { ttl: 5000, steps: [rrefresh, rget("s2"), rclose("s2")] })
+    await addLR("refresh-no-ttl", { steps: [rget("s1"), rclose("s1"), rrefresh, rget("s2"), rclose("s2")] })
+    await addLR("preload", { ttl: 1000, preload: true, steps: [radj(999), rget("s1"), rclose("s1"), radj(1000)] })
+    await addLR("preload-expires", { ttl: 1000, preload: true, steps: [radj(1000), rget("s1"), rclose("s1")] })
+    await addLR("preload-no-ttl", { preload: true, steps: [rget("s1"), rclose("s1"), rget("s2"), rclose("s2")] })
+    await addLR("failure-not-cached", { kind: "fail", ttl: 1000, steps: [rget("s1"), rclose("s1"), rget("s2"), rclose("s2"), rrefresh] })
+    await addLR("failure-then-success", { kind: "failOnce", ttl: 1000, steps: [rget("s1"), rclose("s1"), rget("s2"), rclose("s2")] })
+    await addLR("defect-not-cached", { kind: "die", ttl: 1000, steps: [rget("s1"), rclose("s1"), rget("s2"), rclose("s2")] })
+    await addLR("failure-preload", { kind: "fail", ttl: 1000, preload: true, steps: [rget("s1")] })
+    await addLR("context-effect-borrows", { ttl: 1000, steps: [rctx("o1"), rget("s1"), rclose("s1"), rclose("o1"), radj(1000)] })
+    await addLR("owner-close-idle", { ttl: 5000, steps: [rget("s1"), rclose("s1"), rcloseOwner, rget("s2")] })
+    await addLR("owner-close-held", { ttl: 5000, steps: [rget("s1"), rcloseOwner, rget("s2"), rctx("o1"), rclose("s1")] })
+    await addLR("owner-close-unbuilt", { ttl: 5000, steps: [rcloseOwner, rget("s2")] })
+
     const runRuntime = async (spec) => {
       const log = []
       const mk = (name, releaseFail) => Layer.effect(tagA, Effect.acquireRelease(Effect.sync(() => { log.push("build:" + name); return name }), () => Effect.sync(() => { log.push("release:" + name) }).pipe(releaseFail ? Effect.andThen(Effect.die("fin-boom")) : (x) => x)))

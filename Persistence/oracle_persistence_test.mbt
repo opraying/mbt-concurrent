@@ -357,6 +357,235 @@ async fn opers_persisted_cache(input : Json) -> Json {
 }
 
 ///|
+fn opers_outcome_json(out : @Concurrent.Outcome[Json?, Json]) -> Json {
+  match out {
+    Success(Some(v)) => { "ok": v }
+    Success(None) => { "ok": null }
+    Failure(e) => { "err": e }
+    FailureWithCleanup(e, _) => { "err": e }
+    Defect(d) => { "die": Json::string(d.message) }
+    Interrupted(_) | InterruptedWithCleanup(_, _) => { "interrupted": true }
+  }
+}
+
+///|
+fn opers_step_str(step : Array[Json], i : Int32) -> String raise {
+  if i < step.length() {
+    opers_str(step[i])
+  } else {
+    fail("persistence oracle: missing step argument")
+  }
+}
+
+///|
+async fn opers_queue_settle() -> Unit {
+  for _ in 0..<40 {
+    @async.pause()
+  }
+}
+
+///|
+/// Replays a PersistedQueue script (see scripts/oracle/suites/persistence.mjs).
+async fn opers_persisted_queue(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("steps") is Some(Array(steps)) else {
+    fail("persistence oracle: bad queue case")
+  }
+  let max_attempts = match spec.get("maxAttempts") {
+    Some(Number(n, ..)) => n.to_int()
+    // Effect's default maxAttempts is 10 (ours is 3).
+    _ => 10
+  }
+  let tc = @Concurrent.TestClock::new(start_ms=0L)
+  let opened : @Concurrent.Outcome[@Persistence.PersistedQueue[String], _] = @Persistence.PersistedQueue::open(
+    store=@Persistence.KeyValueStore::memory(),
+    encode=s => s,
+    decode=s => Ok(s),
+    prefix="oracle:",
+    max_attempts~,
+    clock=Some(tc.as_clock()),
+    async_clock=@Async.AsyncClock::from_test_clock(tc),
+  )
+  guard opened is Success(q) else { fail("persistence oracle: queue open") }
+  let log : Array[Json] = []
+  let results : Array[Json] = []
+  @async.with_task_group(group => {
+    let tasks : Map[String, @async.Task[@Concurrent.Outcome[Json?, Json]]] = Map([],
+    )
+    let gates : Map[String, @Async.Deferred[Unit, String]] = Map([])
+    let gate_of = fn(fid : String) -> @Async.Deferred[Unit, String] {
+      match gates.get(fid) {
+        Some(g) => g
+        None => {
+          let g : @Async.Deferred[Unit, String] = @Async.Deferred::new()
+          gates[fid] = g
+          g
+        }
+      }
+    }
+    let run_take = async fn(
+      mode : String,
+      fid : String,
+    ) -> @Concurrent.Outcome[Json?, Json] {
+      let out : @Concurrent.Outcome[Json?, Json] = q.take(
+        async fn(value, receipt) -> @Concurrent.Outcome[Json, Json] {
+          log.push(
+            Json::array([
+              Json::string(value),
+              Json::string(receipt.id),
+              Json::number(receipt.attempts.to_double()),
+            ]),
+          )
+          match mode {
+            "ok" => Success(Json::string("ok:" + value))
+            "fail" => Failure(Json::string("E:" + value))
+            "die" =>
+              @Concurrent.Outcome::die({ message: "D:" + value, location: "", })
+            "hold" =>
+              // An interruptible wait that is cancelled interrupts the handler, as
+              // Effect's Deferred.await does.
+              match gate_of(fid).wait() {
+                @Concurrent.Exit::ExitSuccess(_) =>
+                  Success(Json::string("ok:" + value))
+                @Concurrent.Exit::ExitFailure(_) =>
+                  @Concurrent.Outcome::Interrupted(
+                    UserRequested("oracle hold gate cancelled"),
+                  )
+              }
+            "holdOk" => {
+              ignore(
+                @async.protect_from_cancel(() => gate_of(fid).wait()) catch {
+                  _ => @Concurrent.Exit::succeed(())
+                },
+              )
+              Success(Json::string("ok:" + value))
+            }
+            "holdFail" => {
+              ignore(
+                @async.protect_from_cancel(() => gate_of(fid).wait()) catch {
+                  _ => @Concurrent.Exit::succeed(())
+                },
+              )
+              Failure(Json::string("E:" + value))
+            }
+            _ => fail("persistence oracle: unknown handler \{mode}")
+          }
+        },
+        on_store_error=e => Json::string(e.to_string()),
+      )
+      out
+    }
+    for st in steps {
+      guard st is Array(step) && step.length() > 0 else {
+        fail("persistence oracle: bad queue step")
+      }
+      let name = opers_str(step[0])
+      results.push(
+        match name {
+          "offer" => {
+            let value = opers_step_str(step, 1)
+            let id = opers_step_str(step, 2)
+            let delay = if step.length() > 3 && step[3] is Number(n, ..) {
+              Some(@Concurrent.Duration::millis(n.to_int64()))
+            } else {
+              None
+            }
+            let deduplicate : @Persistence.PersistedQueueDeduplicate = if step.length() >
+              4 &&
+              step[4] == "untilExecuted" {
+              UntilExecuted
+            } else {
+              UntilRemoved
+            }
+            let offered : Json = match
+              q.offer(value, id~, delay?, deduplicate~) {
+              Success(i) => { "ok": Json::string(i) }
+              Failure(e) => { "err": Json::string(e.to_string()) }
+              _ => { "interrupted": true }
+            }
+            // Effect's offer runs as a synchronous mutation that wakes parked
+            // takers, which then run before the next scripted step.
+            opers_queue_settle()
+            offered
+          }
+          "take" =>
+            opers_outcome_json(run_take(opers_step_str(step, 1), "main"))
+          "forkTake" => {
+            let fid = opers_step_str(step, 1)
+            ignore(gates.remove(fid))
+            let mode = opers_step_str(step, 2)
+            tasks[fid] = group.spawn(allow_failure=true, () => {
+              run_take(mode, fid)
+            })
+            opers_queue_settle()
+            Json::null()
+          }
+          "settle" => {
+            opers_queue_settle()
+            Json::null()
+          }
+          "interrupt" => {
+            match tasks.get(opers_step_str(step, 1)) {
+              Some(t) => t.cancel()
+              None => ()
+            }
+            opers_queue_settle()
+            Json::null()
+          }
+          "join" =>
+            match tasks.get(opers_step_str(step, 1)) {
+              Some(t) =>
+                opers_outcome_json(
+                  t.wait() catch {
+                    _ =>
+                      @Concurrent.Outcome::Interrupted(
+                        UserRequested("oracle join cancelled"),
+                      )
+                  },
+                )
+              None => Json::null()
+            }
+          "done" =>
+            match tasks.get(opers_step_str(step, 1)) {
+              Some(t) => {
+                let finished = try (t.try_wait() is Some(_)) catch {
+                  _ => true
+                }
+                Json::boolean(finished)
+              }
+              None => Json::boolean(false)
+            }
+          "release" => {
+            ignore(gate_of(opers_step_str(step, 1)).succeed(()))
+            opers_queue_settle()
+            Json::null()
+          }
+          "sleep" => {
+            guard step[1] is Number(n, ..) else {
+              fail("persistence oracle: sleep")
+            }
+            ignore(tc.adjust(n.to_int64()))
+            opers_queue_settle()
+            Json::null()
+          }
+          _ => fail("persistence oracle: unknown queue step \{name}")
+        },
+      )
+    }
+    // Stop parked takes before the group waits for them.
+    for _, t in tasks {
+      t.cancel()
+    }
+    for _, g in gates {
+      ignore(g.succeed(()))
+    }
+  })
+  q.shutdown()
+  { "results": Json::array(results), "log": Json::array(log) }
+}
+
+///|
+
+///|
 async test "oracle: Persistence stores match Effect byte for byte" {
   let fixture = @json.parse(oracle_persistence_fixture)
   guard fixture is Object(f) && f.get("cases") is Some(Array(cases)) else {
@@ -371,6 +600,7 @@ async test "oracle: Persistence stores match Effect byte for byte" {
       match op {
         "kv" => opers_kv(input)
         "persistence" => opers_persistence(input)
+        "persistedQueue" => opers_persisted_queue(input)
         _ => opers_persisted_cache(input)
       }
     } catch {

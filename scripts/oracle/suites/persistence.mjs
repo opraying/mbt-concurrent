@@ -250,6 +250,144 @@ export const suite = {
     await addC("multiple-errors-isolated", { capacity: 10, ttl: 500, errTtl: 100, memTtl: 50, ops: [op("get", "e1"), op("get", "e2"), op("sleep", 60), op("get", "e1"), op("sleep", 50), op("get", "e2")] })
     await addC("recompute-refreshes-l2", { capacity: 10, ttl: 100, errTtl: 100, memTtl: 50, ops: [op("get", "a"), op("sleep", 110), op("get", "a"), op("sleep", 60), op("get", "a")] })
     await addC("capacity-3-evict", { capacity: 3, ttl: 1000, errTtl: 1000, memTtl: 1000, ops: [op("get", "a"), op("get", "b"), op("get", "c"), op("get", "d"), op("get", "a")] })
+
+    // ---- PersistedQueue (memory store) --------------------------------------
+    // Scripted offer / take sessions over Effect 4.2.0's in-memory
+    // PersistedQueueStore with TestClock. Every offer uses a custom id so ids are
+    // deterministic. Handlers: "ok" succeeds, "fail" fails, "die" dies, "hold"
+    // waits until released (interruptible), "holdOk" / "holdFail" wait
+    // uninterruptibly and then succeed / fail. Each result is the operation's
+    // exit ({ok} / {err} / {die} / {interrupted}); "done" reports whether a
+    // forked take has finished, and "log" lists handler calls [value, id, attempts].
+    const Fiber = await load("Fiber")
+    const Deferred = await load("Deferred")
+    const PersistedQueue = await load("persistence/PersistedQueue")
+    const pqExit = (exit) => {
+      if (exit === undefined) return null
+      if (Exit.isSuccess(exit)) return { ok: exit.value ?? null }
+      if (Cause.hasInterruptsOnly(exit.cause)) return { interrupted: true }
+      const r = exit.cause.reasons.find((x) => x._tag !== "Interrupt") ?? exit.cause.reasons[0]
+      return r._tag === "Fail" ? { err: r.error } : r._tag === "Die" ? { die: String(r.defect) } : { interrupted: true }
+    }
+    const runQueue = (spec) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const factory = yield* PersistedQueue.makeFactory
+      const options = { name: "oracle", schema: Schema.String }
+      if (spec.maxAttempts !== undefined) options.maxAttempts = spec.maxAttempts
+      const q = yield* factory.make(options)
+      const log = []
+      const fibers = new Map()
+      const gates = new Map()
+      const settle = Effect.forEach(Array.from({ length: 30 }), () => Effect.yieldNow, { discard: true })
+      const gateOf = (fid) => Effect.gen(function*() {
+        if (!gates.has(fid)) gates.set(fid, yield* Deferred.make())
+        return gates.get(fid)
+      })
+      const handler = (mode, fid) => (value, meta) => Effect.suspend(() => {
+        log.push([value, meta.id, meta.attempts])
+        switch (mode) {
+          case "ok": return Effect.succeed("ok:" + value)
+          case "fail": return Effect.fail("E:" + value)
+          case "die": return Effect.die("D:" + value)
+          case "hold": return Effect.flatMap(gateOf(fid), Deferred.await).pipe(Effect.as("ok:" + value))
+          case "holdOk": return Effect.flatMap(gateOf(fid), Deferred.await).pipe(Effect.as("ok:" + value), Effect.uninterruptible)
+          case "holdFail": return Effect.flatMap(gateOf(fid), Deferred.await).pipe(Effect.andThen(Effect.fail("E:" + value)), Effect.uninterruptible)
+        }
+        throw new Error("unknown handler " + mode)
+      })
+      const results = []
+      for (const s of spec.steps) {
+        const [o, ...a] = s
+        switch (o) {
+          case "offer": {
+            const opts = { id: a[1] }
+            if (a[2] !== undefined && a[2] !== null) opts.delay = Duration.millis(a[2])
+            if (a[3] !== undefined) opts.deduplicate = a[3]
+            results.push(pqExit(yield* Effect.exit(q.offer(a[0], opts))))
+            break
+          }
+          case "take": results.push(pqExit(yield* Effect.exit(q.take(handler(a[0], "main"))))); break
+          case "forkTake": {
+            gates.delete(a[0])
+            fibers.set(a[0], yield* Effect.forkChild(q.take(handler(a[1], a[0]))))
+            yield* settle
+            results.push(null)
+            break
+          }
+          case "settle": yield* settle; results.push(null); break
+          // interrupt without awaiting the target (an uninterruptible handler finishes later)
+          case "interrupt": yield* Effect.forkChild(Fiber.interrupt(fibers.get(a[0]))); yield* settle; results.push(null); break
+          case "join": results.push(pqExit(yield* Effect.exit(Fiber.join(fibers.get(a[0]))))); break
+          case "done": results.push(fibers.get(a[0]).pollUnsafe() !== undefined); break
+          case "release": {
+            const g = yield* gateOf(a[0])
+            yield* Deferred.succeed(g, undefined)
+            yield* settle
+            results.push(null)
+            break
+          }
+          case "sleep": yield* TestClock.adjust(Duration.millis(a[0])); yield* settle; results.push(null); break
+          default: throw new Error("unknown queue step " + o)
+        }
+      }
+      return { results, log }
+    }).pipe(
+      Effect.provide(Layer.provideMerge(PersistedQueue.layer, PersistedQueue.layerStoreMemory)),
+      Effect.provide(TestClock.layer())
+    )))
+    const addQ = async (id, spec) => {
+      let res
+      try { res = await runQueue(spec) } catch (e) { res = { raised: String(e) } }
+      out.push({ id: "persistedQueue/" + id, op: "persistedQueue", in: spec, out: res })
+    }
+    const off = (v, id, delay, dedup) => {
+      const s = ["offer", v, id]
+      if (delay !== undefined || dedup !== undefined) s.push(delay ?? null)
+      if (dedup !== undefined) s.push(dedup)
+      return s
+    }
+    const m3 = { maxAttempts: 3 }
+    // offer: FIFO order, id deduplication
+    await addQ("offer-fifo", { ...m3, steps: [off("a", "a"), off("b", "b"), off("c", "c"), ["take", "ok"], ["take", "ok"], ["take", "ok"]] })
+    await addQ("offer-duplicate-id-pending", { ...m3, steps: [off("a", "x"), off("a2", "x"), off("b", "y"), ["take", "ok"], ["take", "ok"]] })
+    await addQ("offer-duplicate-id-inflight", { ...m3, steps: [off("a", "x"), ["forkTake", "t1", "hold"], off("a2", "x"), ["release", "t1"], ["join", "t1"], ["forkTake", "t2", "ok"], ["settle"], ["done", "t2"], ["interrupt", "t2"]] })
+    await addQ("offer-duplicate-id-completed", { ...m3, steps: [off("a", "x"), ["take", "ok"], off("a2", "x"), ["forkTake", "t1", "ok"], ["settle"], ["done", "t1"], ["interrupt", "t1"]] })
+    await addQ("offer-until-executed-completed", { ...m3, steps: [off("a", "x"), ["take", "ok"], off("a2", "x", null, "untilExecuted"), ["take", "ok"], off("a3", "x", null, "untilRemoved"), ["forkTake", "t1", "ok"], ["settle"], ["done", "t1"], ["interrupt", "t1"]] })
+    await addQ("offer-until-executed-pending", { ...m3, steps: [off("a", "x"), off("b", "y"), off("a2", "x", null, "untilExecuted"), ["take", "ok"], ["take", "ok"]] })
+    await addQ("offer-until-executed-after-failure", { ...m3, steps: [off("a", "x"), ["take", "fail"], ["sleep", 1000], ["take", "fail"], ["sleep", 2000], ["take", "fail"], off("a2", "x"), off("a3", "x", null, "untilExecuted"), ["take", "ok"]] })
+    await addQ("offer-until-executed-reorders-behind", { ...m3, steps: [off("a", "x"), ["take", "ok"], off("b", "y"), off("a2", "x", null, "untilExecuted"), ["take", "ok"], ["take", "ok"]] })
+    // offer delay
+    await addQ("offer-delay-visibility", { ...m3, steps: [off("a", "a", 500), ["forkTake", "t1", "ok"], ["sleep", 499], ["done", "t1"], ["sleep", 1], ["done", "t1"], ["join", "t1"]] })
+    await addQ("offer-delay-skipped-by-ready", { ...m3, steps: [off("a", "a", 500), off("b", "b"), ["take", "ok"], ["sleep", 500], ["take", "ok"]] })
+    await addQ("offer-delay-order-among-delayed", { ...m3, steps: [off("a", "a", 300), off("b", "b", 100), off("c", "c", 200), ["sleep", 300], ["take", "ok"], ["take", "ok"], ["take", "ok"]] })
+    await addQ("offer-delay-zero-or-negative", { ...m3, steps: [off("a", "a", 0), off("b", "b", -5), ["take", "ok"], ["take", "ok"]] })
+    await addQ("offer-duplicate-ignores-delay", { ...m3, steps: [off("a", "a"), off("a2", "a", 5000), ["take", "ok"]] })
+    await addQ("offer-delay-duplicate-later-plain", { ...m3, steps: [off("a", "a", 500), off("a2", "a"), ["forkTake", "t1", "ok"], ["done", "t1"], ["sleep", 500], ["done", "t1"], ["join", "t1"]] })
+    // multiple producers / consumers
+    await addQ("multi-consumers-fifo", { ...m3, steps: [["forkTake", "t1", "hold"], ["forkTake", "t2", "hold"], ["forkTake", "t3", "hold"], off("a", "a"), off("b", "b"), off("c", "c"), ["settle"], ["release", "t2"], ["join", "t2"], ["release", "t1"], ["join", "t1"], ["release", "t3"], ["join", "t3"]] })
+    await addQ("multi-consumers-parked-then-offers", { ...m3, steps: [["forkTake", "t1", "ok"], ["forkTake", "t2", "ok"], ["done", "t1"], ["done", "t2"], off("a", "a"), ["done", "t1"], ["done", "t2"], off("b", "b"), ["join", "t1"], ["join", "t2"]] })
+    await addQ("multi-producers-interleaved", { ...m3, steps: [off("p1-a", "p1a"), ["forkTake", "t1", "hold"], off("p2-a", "p2a"), off("p1-b", "p1b"), ["release", "t1"], ["join", "t1"], ["take", "ok"], ["take", "ok"]] })
+    await addQ("concurrent-holds-distinct-items", { ...m3, steps: [off("a", "a"), off("b", "b"), ["forkTake", "t1", "hold"], ["forkTake", "t2", "hold"], ["forkTake", "t3", "ok"], ["done", "t3"], ["interrupt", "t3"], ["release", "t1"], ["release", "t2"], ["join", "t1"], ["join", "t2"]] })
+    // take(f) lifecycle: failure retries with delay up to maxAttempts
+    await addQ("fail-retry-delay", { ...m3, steps: [off("a", "a"), ["take", "fail"], ["forkTake", "t1", "ok"], ["sleep", 999], ["done", "t1"], ["sleep", 1], ["done", "t1"], ["join", "t1"]] })
+    await addQ("fail-retry-second-delay", { ...m3, steps: [off("a", "a"), ["take", "fail"], ["sleep", 1000], ["take", "fail"], ["forkTake", "t1", "ok"], ["sleep", 1999], ["done", "t1"], ["sleep", 1], ["done", "t1"], ["join", "t1"]] })
+    await addQ("fail-exhausts-max-attempts", { ...m3, steps: [off("a", "a"), ["take", "fail"], ["sleep", 1000], ["take", "fail"], ["sleep", 2000], ["take", "fail"], off("b", "b"), ["take", "ok"], ["forkTake", "t1", "ok"], ["settle"], ["done", "t1"], ["interrupt", "t1"]] })
+    await addQ("fail-max-attempts-1", { maxAttempts: 1, steps: [off("a", "a"), ["take", "fail"], off("b", "b"), ["take", "ok"], ["forkTake", "t1", "ok"], ["settle"], ["done", "t1"], ["interrupt", "t1"]] })
+    await addQ("fail-then-success-on-retry", { ...m3, steps: [off("a", "a"), ["take", "fail"], ["sleep", 1000], ["take", "ok"], off("a2", "a"), ["forkTake", "t1", "ok"], ["settle"], ["done", "t1"], ["interrupt", "t1"]] })
+    await addQ("die-retries-like-failure", { ...m3, steps: [off("a", "a"), ["take", "die"], ["forkTake", "t1", "ok"], ["done", "t1"], ["sleep", 1000], ["done", "t1"], ["join", "t1"]] })
+    await addQ("fail-retry-behind-other-items", { ...m3, steps: [off("a", "a"), off("b", "b"), ["take", "fail"], ["take", "ok"], ["sleep", 1000], ["take", "ok"]] })
+    // interruption releases without counting an attempt
+    await addQ("interrupt-handler-no-attempt", { ...m3, steps: [off("a", "a"), ["forkTake", "t1", "hold"], ["interrupt", "t1"], ["join", "t1"], ["take", "ok"]] })
+    await addQ("interrupt-repeated-never-exhausts", { maxAttempts: 1, steps: [off("a", "a"), ["forkTake", "t1", "hold"], ["interrupt", "t1"], ["forkTake", "t2", "hold"], ["interrupt", "t2"], ["forkTake", "t3", "hold"], ["interrupt", "t3"], ["take", "ok"]] })
+    await addQ("interrupt-after-failed-attempt", { maxAttempts: 2, steps: [off("a", "a"), ["take", "fail"], ["sleep", 1000], ["forkTake", "t1", "hold"], ["interrupt", "t1"], ["take", "fail"], off("b", "b"), ["take", "ok"]] })
+    await addQ("interrupt-parked-taker", { ...m3, steps: [["forkTake", "t1", "ok"], ["interrupt", "t1"], ["join", "t1"], off("a", "a"), ["take", "ok"]] })
+    await addQ("interrupt-wakes-other-parked-taker", { ...m3, steps: [off("a", "a"), ["forkTake", "t1", "hold"], ["forkTake", "t2", "ok"], ["done", "t2"], ["interrupt", "t1"], ["done", "t2"], ["join", "t2"]] })
+    await addQ("interrupt-uninterruptible-handler-succeeds", { ...m3, steps: [off("a", "a"), ["forkTake", "t1", "holdOk"], ["interrupt", "t1"], ["done", "t1"], ["release", "t1"], ["join", "t1"], off("a2", "a"), ["forkTake", "t2", "ok"], ["settle"], ["done", "t2"], ["interrupt", "t2"]] })
+    await addQ("interrupt-requeued-behind-pending", { ...m3, steps: [off("a", "a"), ["forkTake", "t1", "hold"], off("b", "b"), ["interrupt", "t1"], ["take", "ok"], ["take", "ok"]] })
+    // blocking takes and inspection
+    await addQ("take-blocks-until-offer", { ...m3, steps: [["forkTake", "t1", "ok"], ["done", "t1"], ["settle"], ["done", "t1"], off("a", "a"), ["done", "t1"], ["join", "t1"]] })
+    await addQ("take-blocks-until-retry-visible", { ...m3, steps: [off("a", "a"), ["take", "fail"], ["forkTake", "t1", "fail"], ["done", "t1"], ["sleep", 1000], ["done", "t1"], ["join", "t1"]] })
+    await addQ("completed-item-not-redelivered", { ...m3, steps: [off("a", "a"), ["take", "ok"], ["forkTake", "t1", "ok"], ["settle"], ["done", "t1"], off("b", "b"), ["done", "t1"], ["join", "t1"]] })
+
     return out
   }
 }

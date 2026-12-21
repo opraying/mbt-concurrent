@@ -297,6 +297,8 @@ async test "oracle: Layer and Context match Effect" {
         oly_graph(input)
       } else if op == "layermap" {
         olm_layermap(input)
+      } else if op == "layerref" {
+        olr_layerref(input)
       } else if op == "runtime" {
         olm_runtime(input)
       } else {

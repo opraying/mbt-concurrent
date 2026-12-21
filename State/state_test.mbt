@@ -420,7 +420,7 @@ async test "AsyncPool contention, invalidation, idle reaping, 1,000-cancel reten
     @Concurrent.Outcome::Success(())
   })
   assert_true(inv_out.is_success())
-  assert_eq(pool.stats().idle, 0)
+  assert_eq(pool.stats().idle, 1)
   assert_true(destroyed.contains(used_id.get()))
 
   // 4. get_scoped auto-returns item when AsyncScope closes.

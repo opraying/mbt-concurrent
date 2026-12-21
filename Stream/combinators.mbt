@@ -146,7 +146,8 @@ pub fn[A, B, E] Stream::map(self : Stream[A, E], f : (A) -> B) -> Stream[B, E] {
 
 ///|
 /// Transform each emitted chunk as an `ArrayView[A]` into a new chunk `Array[B]`,
-/// automatically skipping empty output chunks.
+/// matching Effect `Stream.mapArray`: empty input chunks are skipped, but an
+/// empty output chunk produced by `f` is emitted as-is.
 #alias(map_array)
 pub fn[A, B, E] Stream::map_chunks(
   self : Stream[A, E],
@@ -157,13 +158,7 @@ pub fn[A, B, E] Stream::map_chunks(
     Pull::new(() => {
       for ;; {
         match up.next() {
-          Emit(chunk) =>
-            if !chunk.is_empty() {
-              let out = f(chunk[:])
-              if !out.is_empty() {
-                return Emit(out)
-              }
-            }
+          Emit(chunk) => if !chunk.is_empty() { return Emit(f(chunk[:])) }
           End => return End
           Halt(c) => return Halt(c)
         }

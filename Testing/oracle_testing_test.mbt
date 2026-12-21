@@ -120,7 +120,43 @@ async fn otest_clock(input : Json) -> Json {
             clock~,
           ).as_(id)
           fibers[id] = @Async.Fiber::fork_task(group, task)
-          otest_settle(tc, otest_unfinished(fibers))
+          if ms > 0L {
+            otest_settle(tc, otest_unfinished(fibers))
+          }
+        }
+        "forkSleepThenTime" => {
+          let id = otest_str(step, "id")
+          let ms = otest_i64(o.get("ms"))
+          let task : @Async.Task[String, String] = @Async.Task::sleep(
+            @Concurrent.Duration::millis(ms),
+            clock~,
+          ).flat_map(_ => @Async.Task::sync(() => clock.now_ms().to_string()))
+          fibers[id] = @Async.Fiber::fork_task(group, task)
+          if ms > 0L {
+            otest_settle(tc, otest_unfinished(fibers))
+          }
+        }
+        "forkRepeatSpaced" | "forkRepeatRecurs" => {
+          let id = otest_str(step, "id")
+          let n = otest_i64(o.get("n")).to_int()
+          let runs : Array[Int64] = []
+          let schedule : @Schedule.StepSchedule[Int32, Int32] = if t ==
+            "forkRepeatSpaced" {
+            @Schedule.StepSchedule::spaced(
+              @Concurrent.Duration::millis(otest_i64(o.get("ms"))),
+            ).intersect_with(@Schedule.StepSchedule::recurs(n), (a, _) => a)
+          } else {
+            @Schedule.StepSchedule::recurs(n)
+          }
+          let task : @Async.Task[String, String] = @Schedule.repeat_task(
+            otest_record_time(clock, runs),
+            schedule,
+            clock~,
+          ).map(_ => otest_join_i64(runs))
+          fibers[id] = @Async.Fiber::fork_task(group, task)
+          if t == "forkRepeatSpaced" {
+            otest_settle(tc, otest_unfinished(fibers))
+          }
         }
         "adjust" => {
           ignore(h.adjust(@Concurrent.Duration::millis(otest_i64(o.get("ms")))))
@@ -280,6 +316,191 @@ fn otest_console(input : Json) -> Json raise {
 }
 
 ///|
+fn otest_join_i64(xs : Array[Int64]) -> String {
+  let parts : Array[String] = []
+  for x in xs {
+    parts.push(x.to_string())
+  }
+  parts.join(",")
+}
+
+///|
+fn otest_record_time(
+  clock : @Async.AsyncClock,
+  runs : Array[Int64],
+) -> @Async.Task[Int32, String] {
+  @Async.Task::sync(() => {
+    runs.push(clock.now_ms())
+    runs.length()
+  })
+}
+
+///|
+fn otest_console_read(tc : @Concurrent.TestConsole) -> Json {
+  {
+    "log": otest_lines_at(tc, Log),
+    "error": otest_json_strs(tc.error_lines()),
+    "warn": otest_json_strs(tc.warn_lines()),
+    "info": otest_json_strs(tc.info_lines()),
+    "debug": otest_json_strs(tc.debug_lines()),
+    "trace": otest_json_strs(tc.trace_lines()),
+  }
+}
+
+///|
+fn otest_console2(input : Json) -> Json raise {
+  guard input is Object(spec) && spec.get("steps") is Some(Array(steps)) else {
+    fail("testing oracle: bad console input")
+  }
+  let tc = @Concurrent.TestConsole::make()
+  let c = tc.as_console()
+  let reads : Array[Json] = []
+  for step in steps {
+    guard step is Object(o) && o.get("t") is Some(String(t)) else {
+      fail("testing oracle: bad console step")
+    }
+    if t == "read" {
+      reads.push(otest_console_read(tc))
+      continue
+    }
+    if t == "clear" {
+      c.clear()
+      continue
+    }
+    let args : Array[String] = match o.get("args") {
+      Some(Array(xs)) =>
+        xs.map(x => {
+          match x {
+            String(s) => s
+            Number(n, repr~) =>
+              match repr {
+                Some(r) => r
+                None => n.to_string()
+              }
+            True => "true"
+            False => "false"
+            Null => "null"
+            _ => x.stringify()
+          }
+        })
+      _ => [otest_str(step, "msg")]
+    }
+    let write = match t {
+      "log" => fn(msg) { c.log_line(msg) }
+      "error" => fn(msg) { c.error(msg) }
+      "warn" => fn(msg) { c.warn(msg) }
+      "info" => fn(msg) { c.info(msg) }
+      "debug" => fn(msg) { c.debug(msg) }
+      "trace" => fn(msg) { c.trace(msg) }
+      _ => fail("testing oracle: unknown console step \{t}")
+    }
+    for msg in args {
+      write(msg)
+    }
+  }
+  let out : Map[String, Json] = Map([])
+  if otest_console_read(tc) is Object(m) {
+    for k, v in m {
+      out[k] = v
+    }
+  }
+  out["reads"] = Json::array(reads)
+  Json::object(out)
+}
+
+///|
+fn otest_int(j : Json) -> Int32 raise {
+  guard j is Number(n, ..) else { fail("testing oracle: expected number") }
+  n.to_int()
+}
+
+///|
+fn otest_random(input : Json) -> Json raise {
+  guard input is Object(spec) &&
+    spec.get("seed") is Some(seed_j) &&
+    spec.get("otherSeed") is Some(other_j) &&
+    spec.get("count") is Some(count_j) &&
+    spec.get("ranges") is Some(Array(ranges)) &&
+    spec.get("equals") is Some(Array(equals)) &&
+    spec.get("items") is Some(Array(items_j)) else {
+    fail("testing oracle: bad random input")
+  }
+  let seed = otest_i64(Some(seed_j)).reinterpret_as_uint64()
+  let other = otest_i64(Some(other_j)).reinterpret_as_uint64()
+  let count = otest_int(count_j)
+  let draws = (s : UInt64) => {
+    let r = @Concurrent.Random::seeded(s)
+    let xs : Array[Double] = []
+    for _ in 0..<count {
+      xs.push(r.next_double())
+    }
+    xs
+  }
+  let seq_a = draws(seed)
+  let seq_b = draws(seed)
+  let seq_c = draws(other)
+  let mut unit = true
+  for x in seq_a {
+    if !(x >= 0.0 && x < 1.0) {
+      unit = false
+    }
+  }
+  for x in seq_c {
+    if !(x >= 0.0 && x < 1.0) {
+      unit = false
+    }
+  }
+  let range_out : Array[Json] = []
+  for rg in ranges {
+    guard rg is Array(pair) && pair.length() == 2 else {
+      fail("testing oracle: bad random range")
+    }
+    let lo = otest_int(pair[0])
+    let hi = otest_int(pair[1])
+    let r = @Concurrent.Random::seeded(seed)
+    let mut ok = true
+    for _ in 0..<count {
+      let x = r.next_int_between(lo, hi, half_open=true)
+      if !(x >= lo && x < hi) {
+        ok = false
+      }
+    }
+    range_out.push({ "lo": lo, "hi": hi, "allInRange": ok })
+  }
+  let equal_out : Array[Json] = []
+  for e in equals {
+    let x = otest_int(e)
+    let r = @Concurrent.Random::seeded(seed)
+    let mut ok = true
+    for _ in 0..<4 {
+      if r.next_int_between(x, x) != x {
+        ok = false
+      }
+    }
+    equal_out.push(Json::boolean(ok))
+  }
+  let items : Array[Int32] = items_j.map(x => otest_int(x))
+  let shuffled = @Concurrent.Random::seeded(seed).shuffle(items)
+  let shuffled_again = @Concurrent.Random::seeded(seed).shuffle(items)
+  let shuffled_other = @Concurrent.Random::seeded(other).shuffle(items)
+  let sorted_a = shuffled.copy()
+  sorted_a.sort()
+  let sorted_in = items.copy()
+  sorted_in.sort()
+  {
+    "sameSeedIdentical": seq_a == seq_b,
+    "differentSeedDiffers": seq_a != seq_c,
+    "nextInUnitInterval": unit,
+    "ranges": Json::array(range_out),
+    "equalBounds": Json::array(equal_out),
+    "shuffleSameSorted": sorted_a == sorted_in,
+    "shuffleLength": shuffled.length() == items.length(),
+    "shuffleSameSeedIdentical": shuffled == shuffled_again,
+    "shuffleOtherSeedLength": shuffled_other.length() == items.length(),
+  }
+}
+
+///|
 async test "oracle: Testing TestClock and TestConsole match Effect" {
   let results : Map[String, Json] = Map([])
   guard @json.parse(oracle_testing_fixture) is Object(top) &&
@@ -297,6 +518,8 @@ async test "oracle: Testing TestClock and TestConsole match Effect" {
       match op {
         "clock" => otest_clock(input)
         "console" => otest_console(input)
+        "console2" => otest_console2(input)
+        "random" => otest_random(input)
         _ => fail("testing oracle: unknown op \{op}")
       }
     } catch {
