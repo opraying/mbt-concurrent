@@ -883,6 +883,256 @@ export const suite = {
 
 
 
+    
+    // ------------------------------------------------------------------
+    // 6. Raw HTTP POST bodies: single-request ids (fractional, null,
+    //    invalid), JSON-RPC batches, and JSON-RPC envelope edges
+    // ------------------------------------------------------------------
+    {
+      const stripTags = (v) => {
+        if (Array.isArray(v)) return v.map(stripTags)
+        if (v && typeof v === "object") {
+          const o = {}
+          for (const [k, x] of Object.entries(v)) if (k !== "_tag") o[k] = stripTags(x)
+          return o
+        }
+        return v
+      }
+      const J = JSON.stringify
+      const baseHeaders = { "content-type": "application/json", "accept": "application/json, text/event-stream", "origin": "http://allowed.test" }
+
+      function buildProfileLayer(profile) {
+        if (profile === "features") {
+          const empty = Tool.EmptyParams
+          const mk = (name, extra = {}) => Tool.make(name, { parameters: empty, success: Schema.String, ...extra })
+          const tk = Toolkit.make(mk("plain"), mk("ro"), mk("hidden"), mk("secret"))
+          const handlers = tk.toLayer({
+            plain: () => Effect.succeed("p"),
+            ro: () => Effect.succeed("r"),
+            hidden: () => Effect.succeed("h"),
+            secret: () => Effect.succeed("s"),
+          })
+          const regs = Layer.mergeAll(
+            McpServer.toolkit(tk).pipe(Layer.provide(handlers)),
+            McpServer.visibility(({ target }) => Effect.succeed(target !== "hidden")).layerGlobal,
+            McpServer.resource({ uri: "memo://a", name: "a", content: Effect.succeed("A") }),
+            McpServer.skill({
+              uri: "skill://billing/refunds/SKILL.md",
+              files: {
+                "SKILL.md": "---\nname: refunds\ndescription: Process refunds\n---\n\nBody\n",
+                "references/policy.md": "Policy\n",
+                "img/logo.png": new Uint8Array([137, 80, 78, 71]),
+              },
+            }),
+            McpServer.toolSource({
+              list: Effect.succeed([
+                new McpSchema.Tool({ name: "dyn_src", inputSchema: { type: "object", properties: {} } }),
+                new McpSchema.Tool({ name: "plain", inputSchema: { type: "object" } }),
+              ]),
+              call: (name, payload) => name === "dyn_src"
+                ? Effect.succeed({ content: [{ type: "text", text: "src:" + JSON.stringify(payload) }] })
+                : Effect.fail(new NoSuchElementError()),
+              owns: (n) => n.startsWith("dyn_"),
+            }),
+          )
+          return regs.pipe(
+            Layer.provideMerge(McpServer.layerHttp({ name: "oracle-mcp", version: "1.0.0", path: "/mcp", protocols: allProtocols, allowedOrigins: ["http://allowed.test"] })),
+            Layer.provide(quietLogger),
+          )
+        }
+        return buildServerLayer()
+      }
+      const Cause = await load("Cause")
+      const NoSuchElementError = Cause.NoSuchElementError
+
+      async function runRaw(profile, version, session, body, initialized) {
+        const { handler, dispose } = HttpRouter.toWebHandler(buildProfileLayer(profile))
+        try {
+          const post = async (h, b) => {
+            const res = await handler(new Request("http://mcp.test/mcp", { method: "POST", headers: h, body: b }))
+            const text = await res.text()
+            return { status: res.status, contentType: res.headers.get("content-type"), sid: res.headers.get("mcp-session-id"), text }
+          }
+          const headers = { ...baseHeaders }
+          if (session === "active") {
+            const init = await post(headers, J({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: version, capabilities: {}, clientInfo: { name: "oracle-client", version: "1.0.0" } } }))
+            headers["mcp-session-id"] = init.sid
+            headers["mcp-protocol-version"] = version
+            if (initialized) await post(headers, J({ jsonrpc: "2.0", method: "notifications/initialized" }))
+          } else if (session === "unknown") {
+            headers["mcp-session-id"] = "no-such-session"
+          }
+          const res = await post(headers, typeof body === "string" ? body : J(body))
+          let parsed = null
+          if (res.text.trim().length > 0) {
+            try { parsed = stripTags(JSON.parse(res.text)) } catch { parsed = res.text }
+          }
+          return { status: res.status, contentType: res.contentType, body: parsed }
+        } finally {
+          await dispose()
+        }
+      }
+
+      const P = (id, method, params) => params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params }
+      const rawCases = [
+        // [id, profile, version, session, body, initialized]
+        ["http.raw.init_fractional_id", "default", "2025-11-25", "none", P(1.5, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "c", version: "1" } })],
+        ["http.raw.ping_fractional_id", "default", "2025-03-26", "active", P(1.5, "ping")],
+        ["http.raw.ping_negative_fractional_id", "default", "2025-03-26", "active", P(-2.25, "ping")],
+        ["http.raw.ping_small_exponent_id", "default", "2025-03-26", "active", '{"jsonrpc":"2.0","id":1e-7,"method":"ping"}'],
+        ["http.raw.ping_integral_float_id", "default", "2025-03-26", "active", '{"jsonrpc":"2.0","id":1.0,"method":"ping"}'],
+        ["http.raw.ping_exponent_integral_id", "default", "2025-03-26", "active", '{"jsonrpc":"2.0","id":1e2,"method":"ping"}'],
+        ["http.raw.tools_list_fractional_id", "default", "2025-11-25", "active", P(1.5, "tools/list", {})],
+        ["http.raw.tools_call_fractional_id", "default", "2025-11-25", "active", P(1.5, "tools/call", { name: "add", arguments: { a: 1, b: 2 } })],
+        ["http.raw.unknown_method_fractional_id", "default", "2025-11-25", "active", P(1.5, "no/such")],
+        ["http.raw.invalid_request_fractional_id", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":1.5}'],
+        ["http.raw.missing_session_fractional_id", "default", "2025-11-25", "none", P(1.5, "ping")],
+        ["http.raw.unknown_session_fractional_id", "default", "2025-11-25", "unknown", P(1.5, "ping")],
+        ["http.raw.bad_jsonrpc_fractional_id", "default", "2025-11-25", "none", { jsonrpc: "1.0", id: 1.5, method: "initialize" }],
+        ["http.raw.null_id", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":null,"method":"ping"}'],
+        ["http.raw.bool_id", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":true,"method":"ping"}'],
+        ["http.raw.object_id", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":{},"method":"ping"}'],
+        ["http.raw.array_id", "default", "2025-11-25", "active", '{"jsonrpc":"2.0","id":[1],"method":"ping"}'],
+        ["http.raw.string_id", "default", "2025-11-25", "active", P("s-1", "ping")],
+        ["http.raw.client_response", "default", "2025-11-25", "active", { jsonrpc: "2.0", id: 77, result: {} }],
+        ["http.raw.client_error_response", "default", "2025-11-25", "active", { jsonrpc: "2.0", id: 77, error: { code: -1, message: "x" } }],
+        ["http.raw.params_scalar", "default", "2025-11-25", "active", { jsonrpc: "2.0", id: 5, method: "ping", params: 5 }],
+        ["http.raw.method_not_string", "default", "2025-11-25", "active", { jsonrpc: "2.0", id: 5, method: 5 }],
+        ["http.raw.tools_list_before_initialized", "default", "2025-11-25", "active", P(4, "tools/list", {}), false],
+        ["http.raw.batch_mixed", "default", "2025-03-26", "active", [P(2, "ping"), { jsonrpc: "2.0", method: "notifications/unknown" }, 5, P(1.5, "ping"), { jsonrpc: "2.0", id: 3, result: {} }]],
+        ["http.raw.batch_all_notifications", "default", "2025-03-26", "active", [{ jsonrpc: "2.0", method: "notifications/unknown" }, { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } }]],
+        ["http.raw.batch_empty", "default", "2025-03-26", "active", []],
+        ["http.raw.batch_one", "default", "2025-03-26", "active", [P(2, "ping")]],
+        ["http.raw.batch_with_initialize", "default", "2025-03-26", "active", [P(2, "initialize")]],
+        ["http.raw.batch_invalid_items", "default", "2025-03-26", "active", [5, P(6, "ping"), { foo: 1 }, null]],
+        ["http.raw.batch_invalid_items_only", "default", "2025-03-26", "active", [5, null]],
+        ["http.raw.batch_invalid_object_fractional_id", "default", "2025-03-26", "active", [{ jsonrpc: "2.0", id: 1.5 }, P(6, "ping")]],
+        ["http.raw.batch_responses_only", "default", "2025-03-26", "active", [{ jsonrpc: "2.0", id: 3, result: {} }, { jsonrpc: "2.0", id: 4, error: { code: -1, message: "x" } }]],
+        ["http.raw.batch_tools", "default", "2025-03-26", "active", [P(7, "tools/list", {}), P(8, "nope"), P("s", "tools/call", { name: "add", arguments: { a: 2, b: 3 } }), P(1.5, "resources/read", { uri: "memo://greeting" })]],
+        ["http.raw.batch_duplicate_ids", "default", "2025-03-26", "active", [P(9, "ping"), P(9, "ping")]],
+        ["http.raw.batch_nested", "default", "2025-03-26", "active", [[P(9, "ping")]]],
+        ["http.raw.batch_bad_params", "default", "2025-03-26", "active", [{ jsonrpc: "2.0", id: 3, method: "ping", params: 5 }, P(4, "ping")]],
+        ["http.raw.batch_null_id", "default", "2025-03-26", "active", [P(null, "ping")]],
+        ["http.raw.batch_no_session", "default", "2025-03-26", "none", [P(2, "ping")]],
+        ["http.raw.batch_unknown_session", "default", "2025-03-26", "unknown", [P(2, "ping")]],
+        ["http.raw.batch_on_2025_11_25", "default", "2025-11-25", "active", [P(2, "ping")]],
+        ["http.raw.batch_on_2024_11_05", "default", "2024-11-05", "active", [P(2, "ping")]],
+        ["http.raw.batch_on_2025_06_18", "default", "2025-06-18", "active", [P(2, "ping")]],
+        ["http.raw.batch_initialize_request", "default", "2025-03-26", "none", [{ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "c", version: "1" } } }]],
+        // features profile: visibility, tool sources, skills
+        ["http.features.init", "features", "2025-11-25", "none", P(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "c", version: "1" } })],
+        ["http.features.tools_list", "features", "2025-11-25", "active", P(2, "tools/list", {})],
+        ["http.features.call_hidden", "features", "2025-11-25", "active", P(3, "tools/call", { name: "hidden", arguments: {} })],
+        ["http.features.call_plain", "features", "2025-11-25", "active", P(3, "tools/call", { name: "plain", arguments: {} })],
+        ["http.features.call_source", "features", "2025-11-25", "active", P(4, "tools/call", { name: "dyn_src", arguments: { x: 1 } })],
+        ["http.features.call_source_missing", "features", "2025-11-25", "active", P(5, "tools/call", { name: "dyn_none", arguments: {} })],
+        ["http.features.call_unknown", "features", "2025-11-25", "active", P(6, "tools/call", { name: "other", arguments: {} })],
+        ["http.features.resources_list", "features", "2025-11-25", "active", P(7, "resources/list", {})],
+        ["http.features.skills_list", "features", "2025-11-25", "active", P(8, "skills/list", {})],
+        ["http.features.skills_get", "features", "2025-11-25", "active", P(9, "skills/get", { uri: "skill://billing/refunds/SKILL.md" })],
+        ["http.features.skills_get_missing", "features", "2025-11-25", "active", P(10, "skills/get", { uri: "skill://nope/SKILL.md" })],
+        ["http.features.skills_get_no_params", "features", "2025-11-25", "active", P(11, "skills/get")],
+        ["http.features.skill_file_text", "features", "2025-11-25", "active", P(12, "resources/read", { uri: "skill://billing/refunds/references/policy.md" })],
+        ["http.features.skill_file_blob", "features", "2025-11-25", "active", P(13, "resources/read", { uri: "skill://billing/refunds/img/logo.png" })],
+        ["http.features.skill_md", "features", "2025-11-25", "active", P(14, "resources/read", { uri: "skill://billing/refunds/SKILL.md" })],
+        ["http.features.directory_root", "features", "2025-11-25", "active", P(15, "resources/directory/read", { uri: "skill://billing/refunds/" })],
+        ["http.features.directory_missing", "features", "2025-11-25", "active", P(16, "resources/directory/read", { uri: "skill://nope/" })],
+        ["http.features.skills_list_default_server", "default", "2025-11-25", "active", P(17, "skills/list", {})],
+        ["http.features.directory_default_server", "default", "2025-11-25", "active", P(18, "resources/directory/read", { uri: "skill://x/" })],
+      ]
+      for (const [id, profile, version, session, body, initialized] of rawCases) {
+        const init = initialized ?? true
+        const out = await runRaw(profile, version, session, body, init)
+        add(id, "http_raw", { profile, version, session, body: typeof body === "string" ? body : J(body), initialized: init }, out)
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // 7. McpClient SSE framing edge cases
+    // ------------------------------------------------------------------
+    {
+      const sseClientLayer = (makeSseBody) => {
+        const fakeHttp = Layer.succeed(HttpClient.HttpClient, HttpClient.make((req) =>
+          Effect.promise(async () => {
+            if (req.method === "DELETE") {
+              return HttpClientResponse.fromWeb(req, new Response(null, { status: 204 }))
+            }
+            const raw = req.body._tag === "Uint8Array" ? new TextDecoder().decode(req.body.body) : ""
+            const msg = raw ? JSON.parse(raw) : null
+            if (msg && msg.method === "notifications/initialized") {
+              return HttpClientResponse.fromWeb(req, new Response(null, { status: 202 }))
+            }
+            if (msg && msg.method === "initialize") {
+              const body = makeSseBody(msg.id, {
+                protocolVersion: "2025-11-25",
+                capabilities: { tools: {} },
+                serverInfo: { name: "sse-server", version: "1.0.0" },
+              }, "initialize")
+              return HttpClientResponse.fromWeb(req, new Response(body, {
+                status: 200,
+                headers: { "content-type": "text/event-stream", "mcp-session-id": "sse-sess-1" },
+              }))
+            }
+            if (msg && msg.method === "tools/list") {
+              const body = makeSseBody(msg.id, {
+                tools: [{ name: "ping_tool", inputSchema: { type: "object", properties: {} } }],
+              }, "tools/list")
+              return HttpClientResponse.fromWeb(req, new Response(body, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" },
+              }))
+            }
+            return HttpClientResponse.fromWeb(req, new Response("{}", { status: 200, headers: { "content-type": "application/json" } }))
+          })
+        ))
+        return McpClient.layerHttp({
+          name: "sse-client",
+          version: "1.0.0",
+          url: "http://sse.test/mcp",
+          protocol: McpProtocol.v2025_11_25,
+        }).pipe(Layer.provide(fakeHttp), Layer.provide(quietLogger))
+      }
+      const R = (id, result) => JSON.stringify({ jsonrpc: "2.0", id, result })
+      const modes = {
+        crlf: (id, result) => "event: message\r\ndata: " + R(id, result) + "\r\n\r\n",
+        cr_only: (id, result) => "data: " + R(id, result) + "\r\r",
+        multiline_data: (id, result) => { const s = R(id, result); const i = s.indexOf(",") + 1; return "data: " + s.slice(0, i) + "\ndata: " + s.slice(i) + "\n\n" },
+        no_space_after_colon: (id, result) => "data:" + R(id, result) + "\n\n",
+        no_trailing_blank_line: (id, result) => "data: " + R(id, result),
+        bom: (id, result) => "\ufeffdata: " + R(id, result) + "\n\n",
+        id_and_retry_fields: (id, result) => "id: 42\nretry: 5\ndata: " + R(id, result) + "\n\n",
+        other_event_type: (id, result) => "event: endpoint\ndata: " + R(id, result) + "\n\n",
+        empty_data_then_response: (id, result) => "data:\n\ndata: " + R(id, result) + "\n\n",
+        comments_only_then_response: (id, result) => ": a\n:\n\ndata: " + R(id, result) + "\n\n",
+        unknown_fields: (id, result) => "foo: bar\ndata: " + R(id, result) + "\n\n",
+        notification_before: (id, result) => "data: " + JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: 1, progress: 1 } }) + "\n\ndata: " + R(id, result) + "\n\n",
+        request_before: (id, result) => "data: " + JSON.stringify({ jsonrpc: "2.0", id: "srv-1", method: "ping" }) + "\n\ndata: " + R(id, result) + "\n\n",
+        other_id_before: (id, result) => "data: " + R(typeof id === "number" ? id + 1000 : id + "x", {}) + "\n\ndata: " + R(id, result) + "\n\n",
+        error_response: (id) => "data: " + JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "Internal error" } }) + "\n\n",
+        null_id_error_before: (id, result) => "data: " + JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }) + "\n\ndata: " + R(id, result) + "\n\n",
+        ends_without_response: () => ": keepalive\n\n",
+        empty_body: () => "",
+        malformed_json: () => "data: {not json\n\n",
+        malformed_then_response: (id, result) => "data: {not json\n\ndata: " + R(id, result) + "\n\n",
+        invalid_message: () => "data: " + JSON.stringify({ jsonrpc: "2.0", foo: 1 }) + "\n\n",
+        data_after_response: (id, result) => "data: " + R(id, result) + "\n\ndata: " + R(id, { tools: [] }) + "\n\n",
+      }
+      for (const [mode, make] of Object.entries(modes)) {
+        const out = await Effect.runPromise(
+          Effect.gen(function* () {
+            const client = yield* McpClient.McpClient
+            const tools = yield* client.listTools()
+            return { ok: true, serverName: client.serverInfo?.name ?? null, toolNames: tools.map((t) => t.name) }
+          }).pipe(
+            Effect.provide(sseClientLayer(make)),
+            Effect.catch((e) => Effect.succeed({ ok: false, reasonTag: e.reason?._tag ?? e._tag ?? null })),
+            Effect.catchCause((c) => Effect.succeed({ ok: false, reasonTag: "defect" })),
+          )
+        )
+        add("client.sse." + mode, "client_sse", { mode }, out)
+      }
+    }
+
     return cases
   },
 }

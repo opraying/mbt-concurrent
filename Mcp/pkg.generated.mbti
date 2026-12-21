@@ -652,9 +652,10 @@ pub(all) struct ServerCapabilities {
   tools : Bool
   tools_list_changed : Bool
   experimental : @json.Json?
+  extensions : @json.Json?
 }
 pub fn ServerCapabilities::from_json(@json.Json) -> Self raise McpError
-pub fn ServerCapabilities::make(logging? : Bool, completions? : Bool, prompts? : Bool, prompts_list_changed? : Bool, resources? : Bool, resources_subscribe? : Bool, resources_list_changed? : Bool, tools? : Bool, tools_list_changed? : Bool, experimental? : @json.Json) -> Self
+pub fn ServerCapabilities::make(logging? : Bool, completions? : Bool, prompts? : Bool, prompts_list_changed? : Bool, resources? : Bool, resources_subscribe? : Bool, resources_list_changed? : Bool, tools? : Bool, tools_list_changed? : Bool, experimental? : @json.Json, extensions? : @json.Json) -> Self
 pub fn ServerCapabilities::to_json(Self) -> @json.Json
 
 pub(all) struct Skill {

@@ -1275,7 +1275,9 @@ pub async fn McpClient::http(
                 Success(error.val is None && !found.val)
               })
             if error.val is None && !found.val {
-              ignore(parser.feed(lines.push(b"", true) + "\n\n"))
+              // Like Effect, an event that is not terminated by a blank line
+              // before the stream ends is not dispatched.
+              ignore(parser.feed(lines.push(b"", true)))
               drain()
             }
             if error.val is Some(e) {

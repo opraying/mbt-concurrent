@@ -41,8 +41,8 @@ fn omcp_make_server() -> @Mcp.McpServer raise {
     @Mcp.ProtocolVersion::v2024_11_05(),
   ])
   let add_params = @Schema.Schema::struct2(
-    @Schema.Field::required("a", @Schema.Schema::int()),
-    @Schema.Field::required("b", @Schema.Schema::int()),
+    @Schema.Field::required("a", @Schema.Schema::number()),
+    @Schema.Field::required("b", @Schema.Schema::number()),
     build=(a, b) => (a, b),
     deconstruct=pair => pair,
   )
@@ -52,7 +52,7 @@ fn omcp_make_server() -> @Mcp.McpServer raise {
       description="Add two numbers",
       parameters=add_params,
       success=@Schema.Schema::int(),
-      handler=(pair, _) => pair.0 + pair.1,
+      handler=(pair, _) => (pair.0 + pair.1).to_int(),
     ),
   )
   let echo_params = @Schema.Schema::struct1(
@@ -1112,6 +1112,413 @@ async fn omcp_run_stdio(input : Json) -> Json {
 }
 
 ///|
+/// The `features` profile of the `http_raw` oracle: empty-parameter tools,
+/// a global visibility gate hiding `hidden`, a resource, a skill and a tool source.
+fn omcp_feature_tool(name : String, text : String) -> @Mcp.McpTool raise {
+  @Mcp.McpTool::make_raw(
+    {
+      name,
+      title: None,
+      description: None,
+      input_schema: Json::object({
+        "type": Json::string("object"),
+        "additionalProperties": Json::boolean(false),
+      }),
+      output_schema: None,
+      annotations: Some({
+        title: None,
+        read_only_hint: Some(false),
+        destructive_hint: Some(true),
+        idempotent_hint: Some(false),
+        open_world_hint: Some(true),
+      }),
+      icons: None,
+      meta: None,
+    },
+    handler=(_, _) => {
+      content: [@Mcp.ContentBlock::text(text)],
+      structured_content: None,
+      is_error: Some(false),
+      meta: None,
+    },
+  )
+}
+
+///|
+fn omcp_make_features_server() -> @Mcp.McpServer raise {
+  let server = @Mcp.McpServer::make(name="oracle-mcp", version="1.0.0", protocols=[
+    @Mcp.ProtocolVersion::v2025_11_25(),
+    @Mcp.ProtocolVersion::v2025_06_18(),
+    @Mcp.ProtocolVersion::v2025_03_26(),
+    @Mcp.ProtocolVersion::v2024_11_05(),
+  ])
+  server.register_tool(omcp_feature_tool("plain", "p"))
+  server.register_tool(omcp_feature_tool("ro", "r"))
+  server.register_tool(omcp_feature_tool("hidden", "h"))
+  server.register_tool(omcp_feature_tool("secret", "s"))
+  server.register_middleware(
+    @Mcp.McpServer::visibility(options => options.target != "hidden"),
+  )
+  server.register_resource(
+    @Mcp.Resource::make("memo://a", "a", annotations=@Mcp.Annotations::make()),
+    content=_ => ResourceText("A"),
+  )
+  server.register_skill("skill://billing/refunds/SKILL.md", [
+    @Mcp.SkillFile::text(
+      "SKILL.md", "---\nname: refunds\ndescription: Process refunds\n---\n\nBody\n",
+    ),
+    @Mcp.SkillFile::text("references/policy.md", "Policy\n"),
+    @Mcp.SkillFile::bytes("img/logo.png", b"\x89PNG"),
+  ])
+  server.register_tool_source(
+    @Mcp.McpToolSource::make(
+      list=_ => {
+        [
+          @Mcp.Tool::from_json(
+            Json::object({
+              "name": Json::string("dyn_src"),
+              "inputSchema": Json::object({
+                "type": Json::string("object"),
+                "properties": Json::object({}),
+              }),
+            }),
+          ),
+          @Mcp.Tool::from_json(
+            Json::object({
+              "name": Json::string("plain"),
+              "inputSchema": Json::object({ "type": Json::string("object") }),
+            }),
+          ),
+        ]
+      },
+      call=(name, payload, _) => {
+        if name == "dyn_src" {
+          {
+            content: [@Mcp.ContentBlock::text("src:" + payload.stringify())],
+            structured_content: None,
+            is_error: None,
+            meta: None,
+          }
+        } else {
+          raise @Mcp.McpError::invalid_params("Tool '\{name}' not found")
+        }
+      },
+      owns=n => n.has_prefix("dyn_"),
+    ),
+  )
+  server
+}
+
+///|
+/// Drop `_tag` keys like the fixture generator's `stripTags`.
+fn omcp_strip_tags(v : Json) -> Json {
+  match v {
+    Array(xs) => Json::array(xs.map(omcp_strip_tags))
+    Object(m) => {
+      let out : Map[String, Json] = Map([])
+      for k, x in m {
+        if k != "_tag" {
+          out[k] = omcp_strip_tags(x)
+        }
+      }
+      Json::object(out)
+    }
+    _ => v
+  }
+}
+
+///|
+/// Raw HTTP POST bodies (single-request ids, batches, envelope edges) and the
+/// skills / visibility / tool-source `features` profile.
+async fn omcp_run_http_raw(input : Json) -> Json {
+  guard input is Object(o) else { fail("mcp oracle: http_raw expects object") }
+  let profile = omcp_str(o, "profile")
+  let version = omcp_str(o, "version")
+  let session = omcp_str(o, "session")
+  let body = omcp_str(o, "body")
+  let initialized = omcp_bool(o, "initialized", true)
+  let mut out = Json::null()
+  @async.with_task_group(tg => {
+    let server = if profile == "features" {
+      omcp_make_features_server()
+    } else {
+      omcp_make_server()
+    }
+    let client = server
+      .http_router(
+        tg,
+        allowed_origins=["http://allowed.test"],
+        allow_session_termination=true,
+        session_id_generator=() => "session-1",
+      )
+      .to_client()
+    let headers : Array[(String, String)] = [
+      ("content-type", "application/json"),
+      ("accept", "application/json, text/event-stream"),
+      ("origin", "http://allowed.test"),
+    ]
+    if session == "active" {
+      let init_res = omcp_send(
+        client,
+        "POST",
+        headers,
+        Some(
+          "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"\{version}\",\"capabilities\":{},\"clientInfo\":{\"name\":\"oracle-client\",\"version\":\"1.0.0\"}}}",
+        ),
+      )
+      let sid = init_res.headers.get("mcp-session-id").unwrap_or("")
+      ignore(omcp_resp_text(init_res))
+      headers.push(("mcp-session-id", sid))
+      headers.push(("mcp-protocol-version", version))
+      if initialized {
+        let n = omcp_send(
+          client,
+          "POST",
+          headers,
+          Some("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"),
+        )
+        ignore(omcp_resp_text(n))
+      }
+    } else if session == "unknown" {
+      headers.push(("mcp-session-id", "no-such-session"))
+    }
+    let res = omcp_send(client, "POST", headers, Some(body))
+    let text = omcp_resp_text(res)
+    let parsed = if text.trim().length() == 0 {
+      Json::null()
+    } else {
+      omcp_strip_tags(@json.parse(text)) catch {
+        _ => Json::string(text)
+      }
+    }
+    out = Json::object({
+      "status": Json::number(res.status.to_double()),
+      "contentType": match res.headers.get("content-type") {
+        Some(ct) => Json::string(ct)
+        None => Json::null()
+      },
+      "body": parsed,
+    })
+  })
+  out
+}
+
+///|
+/// SSE body variants of the `client_sse` framing edge cases (Effect generator modes).
+fn omcp_sse_mode_body(mode : String, id : Json, result : Json) -> String raise {
+  let msg : Map[String, Json] = Map([])
+  msg["jsonrpc"] = Json::string("2.0")
+  msg["id"] = id
+  msg["result"] = result
+  let r = Json::object(msg).stringify()
+  let resp = "data: " + r + "\n\n"
+  match mode {
+    "crlf" => "event: message\r\ndata: " + r + "\r\n\r\n"
+    "cr_only" => "data: " + r + "\r\r"
+    "multiline_data" => {
+      let i = match r.find(",") {
+        Some(i) => i + 1
+        None => 1
+      }
+      "data: " +
+      r.unsafe_substring(start=0, end=i) +
+      "\ndata: " +
+      r.unsafe_substring(start=i, end=r.length()) +
+      "\n\n"
+    }
+    "no_space_after_colon" => "data:" + r + "\n\n"
+    "no_trailing_blank_line" => "data: " + r
+    "bom" => "\u{feff}data: " + r + "\n\n"
+    "id_and_retry_fields" => "id: 42\nretry: 5\n" + resp
+    "other_event_type" => "event: endpoint\n" + resp
+    "empty_data_then_response" => "data:\n\n" + resp
+    "comments_only_then_response" => ": a\n:\n\n" + resp
+    "unknown_fields" => "foo: bar\n" + resp
+    "notification_before" =>
+      "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":1,\"progress\":1}}\n\n" +
+      resp
+    "request_before" =>
+      "data: {\"jsonrpc\":\"2.0\",\"id\":\"srv-1\",\"method\":\"ping\"}\n\n" +
+      resp
+    "other_id_before" => {
+      let other = match id {
+        Number(n, ..) => Json::number(n + 1000.0)
+        String(s) => Json::string(s + "x")
+        _ => id
+      }
+      let om : Map[String, Json] = Map([])
+      om["jsonrpc"] = Json::string("2.0")
+      om["id"] = other
+      om["result"] = Json::object({})
+      "data: " + Json::object(om).stringify() + "\n\n" + resp
+    }
+    "error_response" => {
+      let em : Map[String, Json] = Map([])
+      em["jsonrpc"] = Json::string("2.0")
+      em["id"] = id
+      em["error"] = Json::object({
+        "code": Json::number(-32603.0),
+        "message": Json::string("Internal error"),
+      })
+      "data: " + Json::object(em).stringify() + "\n\n"
+    }
+    "null_id_error_before" =>
+      "data: {\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}\n\n" +
+      resp
+    "ends_without_response" => ": keepalive\n\n"
+    "empty_body" => ""
+    "malformed_json" => "data: {not json\n\n"
+    "malformed_then_response" => "data: {not json\n\n" + resp
+    "invalid_message" => "data: {\"jsonrpc\":\"2.0\",\"foo\":1}\n\n"
+    "data_after_response" =>
+      resp +
+      "data: " +
+      Json::object({
+        "jsonrpc": Json::string("2.0"),
+        "id": id,
+        "result": Json::object({ "tools": Json::array([]) }),
+      }).stringify() +
+      "\n\n"
+    _ => fail("mcp oracle: unknown client_sse mode \{mode}")
+  }
+}
+
+///|
+fn omcp_sse_reason_tag(err : Error) -> String {
+  if err is @Mcp.McpClientError(reason~) {
+    match reason {
+      ProtocolError(..) => "ProtocolError"
+      TransportError(..) => "TransportError"
+      TimeoutError(..) => "TimeoutError"
+      _ => "Other"
+    }
+  } else {
+    "defect"
+  }
+}
+
+///|
+/// The new `client_sse` modes: construct the client (initialize over SSE), list tools,
+/// and report `ok` plus the failure reason tag like the Effect generator.
+async fn omcp_run_client_sse_mode(mode : String) -> Json {
+  let fake_http = @Http.HttpClient::make((req, _scope) => {
+    if req.http_method is Delete {
+      return Success(@Http.HttpClientResponse::make(req, 204))
+    }
+    let body_text = match req.body {
+      BytesBody(b, ..) => @utf8.decode_lossy(b[:])
+      _ => ""
+    }
+    let parsed = @json.parse(body_text) catch { _ => Json::null() }
+    let meth = if parsed is Object(m) {
+      match m.get("method") {
+        Some(String(s)) => s
+        _ => ""
+      }
+    } else {
+      ""
+    }
+    let id = if parsed is Object(m) {
+      m.get("id").unwrap_or(Json::null())
+    } else {
+      Json::null()
+    }
+    if meth == "notifications/initialized" {
+      return Success(@Http.HttpClientResponse::make(req, 202))
+    }
+    if meth == "initialize" {
+      let sse = omcp_sse_mode_body(
+        mode,
+        id,
+        Json::object({
+          "protocolVersion": Json::string("2025-11-25"),
+          "capabilities": Json::object({ "tools": Json::object({}) }),
+          "serverInfo": Json::object({
+            "name": Json::string("sse-server"),
+            "version": Json::string("1.0.0"),
+          }),
+        }),
+      )
+      return Success(
+        @Http.HttpClientResponse::make(
+          req,
+          200,
+          headers=@Http.Headers::from_input([
+            ("content-type", "text/event-stream"),
+            ("mcp-session-id", "sse-sess-1"),
+          ]),
+          body=@Http.HttpBody::text(sse, content_type="text/event-stream"),
+        ),
+      )
+    }
+    if meth == "tools/list" {
+      let sse = omcp_sse_mode_body(
+        mode,
+        id,
+        Json::object({
+          "tools": Json::array([
+            Json::object({
+              "name": Json::string("ping_tool"),
+              "inputSchema": Json::object({
+                "type": Json::string("object"),
+                "properties": Json::object({}),
+              }),
+            }),
+          ]),
+        }),
+      )
+      return Success(
+        @Http.HttpClientResponse::make(
+          req,
+          200,
+          headers=@Http.Headers::from_input([
+            ("content-type", "text/event-stream"),
+          ]),
+          body=@Http.HttpBody::text(sse, content_type="text/event-stream"),
+        ),
+      )
+    }
+    Success(
+      @Http.HttpClientResponse::make(
+        req,
+        200,
+        headers=@Http.Headers::from_input([("content-type", "application/json")]),
+        body=@Http.HttpBody::text("{}", content_type="application/json"),
+      ),
+    )
+  })
+  let mut out = Json::null()
+  @async.with_task_group(tg => {
+    out = try {
+      let client = @Mcp.McpClient::http(
+        tg,
+        "http://sse.test/mcp",
+        http_client=fake_http,
+        protocol_version=@Mcp.ProtocolVersion::v2025_11_25(),
+        client_info=@Mcp.Implementation::make("sse-client", "1.0.0"),
+      )
+      let tools = client.list_tools()
+      let m : Map[String, Json] = Map([])
+      m["ok"] = Json::boolean(true)
+      m["serverName"] = match client.server_info() {
+        Some(info) => Json::string(info.name)
+        None => Json::null()
+      }
+      m["toolNames"] = Json::array(tools.map(t => Json::string(t.name)))
+      client.close()
+      Json::object(m)
+    } catch {
+      err =>
+        Json::object({
+          "ok": Json::boolean(false),
+          "reasonTag": Json::string(omcp_sse_reason_tag(err)),
+        })
+    }
+  })
+  out
+}
+
+///|
 async test "oracle mcp: live Effect 4.2.0 McpServer and McpClient match Effect" {
   let doc = @json.parse(oracle_mcp_fixture)
   guard doc is Object(top) && top.get("cases") is Some(Array(cases)) else {
@@ -1145,7 +1552,20 @@ async test "oracle mcp: live Effect 4.2.0 McpServer and McpClient match Effect" 
           _ => Json::object({ "raised": Json::boolean(true) })
         }
       "client_sse" =>
-        omcp_run_client_sse(input) catch {
+        if input is Object(cm) &&
+          cm.get("mode") is Some(String(mode)) &&
+          mode != "basic" &&
+          mode != "comment_and_notification" {
+          omcp_run_client_sse_mode(mode) catch {
+            _ => Json::object({ "raised": Json::boolean(true) })
+          }
+        } else {
+          omcp_run_client_sse(input) catch {
+            _ => Json::object({ "raised": Json::boolean(true) })
+          }
+        }
+      "http_raw" =>
+        omcp_run_http_raw(input) catch {
           _ => Json::object({ "raised": Json::boolean(true) })
         }
       "stdio" =>

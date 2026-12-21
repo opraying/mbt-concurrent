@@ -30,7 +30,9 @@ export const suite = {
 
     const normError = (e) => {
       const tag = e && typeof e === "object" ? e._tag : undefined
-      if (tag === "SchemaError") return { error: "SchemaError" }
+      // Record the full default-formatted message (reportInput unset), as
+      // Sql/oracle_sql_test.mbt does with issue.format(report_input=false).
+      if (tag === "SchemaError") return { error: "SchemaError", message: e.message }
       if (tag === "NoSuchElementError") return { error: "NoSuchElement" }
       if (tag === "ResultLengthMismatch") return { error: "ResultLengthMismatch", expected: e.expected, actual: e.actual }
       if (tag === "SqlError") return { error: "SqlError", reason: e.reason?._tag, message: e.message }
@@ -150,6 +152,28 @@ export const suite = {
     await R("void-ok", { fn: "void", reqs: [5, 6, 5], execute: { rows: [] } })
     await R("void-encode-fail-keeps-schema-error", { fn: "void", reqs: [5, -1, 6], execute: { rows: [] } })
     await R("void-sql-error", { fn: "void", reqs: [5, -1], execute: { fail: true } })
+
+    // ---- wave 21: row-index [i] paths, multi-row failures, edge cases
+    const badName = { id: 7, name: 5 }
+    const missingName = { id: 8 }
+    await S("findAll-row-index-0", { fn: "findAll", req: 1, execute: { rows: [bad] } })
+    await S("findAll-row-index-2", { fn: "findAll", req: 1, execute: { rows: [ann, bob, badName] } })
+    await S("findAll-multi-row-errors-first-only", { fn: "findAll", req: 1, execute: { rows: [bad, ann, missingName] } })
+    await S("findAll-missing-key-row-index", { fn: "findAll", req: 1, execute: { rows: [ann, missingName] } })
+    await S("findAll-array-name-row-index", { fn: "findAll", req: 1, execute: { rows: [ann, { id: 4, name: ["x"] }] } })
+    await S("findAll-empty-object-row", { fn: "findAll", req: 1, execute: { rows: [ann, bob, {}] } })
+    await S("findAll-result-pos-user-check", { fn: "findAll", req: 1, result: "posUser", execute: { rows: [ann, { id: -1, name: "neg" }] } })
+    await S("findNonEmpty-row-index", { fn: "findNonEmpty", req: 2, execute: { rows: [bob, missingName] } })
+    await S("findNonEmpty-multi-row-errors-first-only", { fn: "findNonEmpty", req: 2, execute: { rows: [badName, bad] } })
+    await S("findNonEmpty-valid", { fn: "findNonEmpty", req: 2, execute: { rows: [bob] } })
+    await S("findNonEmpty-encode-error", { fn: "findNonEmpty", req: 0, execute: { rows: [bob] } })
+    await S("findOne-decode-error-missing-key", { fn: "findOne", req: 1, execute: { rows: [missingName, bad] } })
+    await S("findOneOption-decode-error-type", { fn: "findOneOption", req: 1, execute: { rows: [badName] } })
+    await S("findOne-encode-error-name", { fn: "findOne", request: "name", req: "a", execute: { rows: [bad] } })
+    await R("ordered-decode-error-row-index", { fn: "ordered", reqs: [1, 2, 3], execute: { rows: [ann, bob, badName] } })
+    await R("ordered-multi-row-errors-first-only", { fn: "ordered", reqs: [1, 2], execute: { rows: [bad, missingName] } })
+    await R("grouped-decode-error-row-index", { fn: "grouped", reqs: [1, 2], execute: { rows: [ann, badName] } })
+    await R("findById-decode-error-row-index", { fn: "findById", reqs: [1, 2], execute: { rows: [ann, missingName] } })
     return out
   }
 }

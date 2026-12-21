@@ -230,8 +230,14 @@ pub fn Schema::bool_from_string() -> Schema[Bool] {
 
 ///|
 /// Trim leading and trailing whitespace on decode (Effect `Schema.Trim` / `SchemaTransformation.trim`).
+/// The type side is `Schema::trimmed()`, so encoding a string with leading or
+/// trailing whitespace fails with "Expected a string with no leading or trailing
+/// whitespace", as Effect's `Schema.Trim` does.
 pub fn Schema::trim() -> Schema[String] {
-  Schema::string().transform(decode=trim_string, encode=s => s)
+  Schema::string().decode_to(
+    Schema::trimmed(),
+    transformation=Transformation::transform(decode=trim_string, encode=s => s),
+  )
 }
 
 ///|

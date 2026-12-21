@@ -38,7 +38,7 @@ fn osql_pos() -> @Schema.Schema[Int32] {
 
 ///|
 fn osql_name() -> @Schema.Schema[String] {
-  @Schema.Schema::string().check(@Schema.is_min_code_points(2))
+  @Schema.Schema::string().check(@Schema.is_min_length(2))
 }
 
 ///|
@@ -127,7 +127,11 @@ fn osql_error_json(e : @Sql.SqlSchemaError) -> Json {
         "reason": Json::string(err.reason().tag()),
         "message": Json::string(err.message()),
       })
-    Schema(_) => Json::object({ "error": Json::string("SchemaError") })
+    Schema(e) =>
+      Json::object({
+        "error": Json::string("SchemaError"),
+        "message": Json::string(e.issue().format(report_input=false)),
+      })
     NoSuchElement => Json::object({ "error": Json::string("NoSuchElement") })
     ResultLengthMismatch(expected~, actual~) =>
       Json::object({
@@ -187,7 +191,11 @@ async fn osql_run_schema(spec : Json) -> Json {
   let f = osql_str(spec, "fn")
   let req_schema = osql_str(spec, "request")
   let req = osql_field(spec, "req")
-  let user = osql_user_schema()
+  let user = if osql_str(spec, "result") == "posUser" {
+    osql_pos_user_schema()
+  } else {
+    osql_user_schema()
+  }
   let result : Json = match f {
     "findAll" | "findNonEmpty" => {
       let run = if f == "findAll" {

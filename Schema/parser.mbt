@@ -126,6 +126,42 @@ pub fn[A] Schema::encode_json_string(
 }
 
 ///|
+/// Decode an unknown `Json` value into `A` at the type level, raising
+/// `SchemaError` on failure (Effect `Schema.decodeUnknownSync` on a schema read
+/// as a type, not through its JSON codec). Unlike `decode_unknown`, which runs
+/// the JSON codec and lets `Schema::number()` accept the codec's non-finite
+/// strings `"Infinity"`, `"-Infinity"` and `"NaN"`, number schemas reject those
+/// strings here, as Effect's `Schema.Number` does.
+pub fn[A] Schema::decode_type(
+  self : Schema[A],
+  input : Json,
+  errors~ : Errors = All,
+  on_excess_property~ : OnExcessProperty = Ignore,
+  disable_checks~ : Bool = false,
+) -> A raise SchemaError {
+  let ctx = Ctx::make(errors, on_excess_property, disable_checks)
+  self.dec(input, { ..ctx, json_codec: false, })
+}
+
+///|
+/// Non-raising variant of `decode_type` returning `Result[A, Issue]`.
+pub fn[A] Schema::decode_type_result(
+  self : Schema[A],
+  input : Json,
+  errors~ : Errors = All,
+  on_excess_property~ : OnExcessProperty = Ignore,
+  disable_checks~ : Bool = false,
+) -> Result[A, Issue] {
+  try
+    self.decode_type(input, errors~, on_excess_property~, disable_checks~)
+  catch {
+    SchemaError(issue) => Err(issue)
+  } noraise {
+    v => Ok(v)
+  }
+}
+
+///|
 /// Non-raising variant of `decode_unknown` returning `Result[A, Issue]`
 /// (Effect `Schema.decodeUnknownResult`).
 pub fn[A] Schema::decode_unknown_result(

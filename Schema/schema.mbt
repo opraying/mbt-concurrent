@@ -24,6 +24,10 @@ priv struct Ctx {
   /// Nesting of `Schema::suspend` calls in this run (bounded by
   /// `SCHEMA_MAX_RECURSION`).
   depth : Ref[Int32]
+  /// `true` (default) decodes through the JSON codec, where `Schema::number()`
+  /// also accepts the strings `"Infinity"`, `"-Infinity"` and `"NaN"`; `false`
+  /// decodes at the type level (Effect `Schema.Number`), which rejects them.
+  json_codec : Bool
 }
 
 ///|
@@ -66,6 +70,7 @@ fn Ctx::make(
     reject_excess: on_excess_property == Reject,
     checks: !disable_checks,
     depth: Ref(0),
+    json_codec: true,
   }
 }
 
@@ -729,9 +734,11 @@ pub fn Schema::number() -> Schema[Double] {
   let non_finite : Array[Json] = ["Infinity", "-Infinity", "NaN"]
   let s = leaf(
     AUnion([Node::make(ANumber), Node::make(ALiteral(non_finite))], false),
-    (j, _) => {
+    (j, ctx) => {
       match j {
         Number(d, ..) => d
+        String("NaN" | "Infinity" | "-Infinity") if !ctx.json_codec =>
+          type_error("number", j)
         String("NaN") => @double.not_a_number
         String("Infinity") => @double.infinity
         String("-Infinity") => @double.neg_infinity

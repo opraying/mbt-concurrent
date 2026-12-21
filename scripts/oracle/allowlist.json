@@ -7,7 +7,6 @@
     "tag:js-date-lenient": "Forced by the JS engine: these are not ISO-8601 strings, so Effect falls back to V8's engine-specific Date parser (RFC 2822, \"March 7, 2024\", \"2024/01/01\", unpadded fields, leading spaces; zone-less forms read in host local time); DateTime::make parses ISO-8601 / RFC 3339 only"
   },
   "schema": {
-    "tag:non-finite-string": "Forced by JSON: our Schema decodes through Effect's toCodecJson, where non-finite numbers travel as the strings \"Infinity\"/\"-Infinity\"/\"NaN\" (the same wire form Effect uses); the suite calls Effect's type-level decodeUnknown, which rejects those strings"
   },
   "numeric": {},
   "collections": {},

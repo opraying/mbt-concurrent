@@ -55,7 +55,10 @@ fn json_rpc_error_response(
   error : McpError,
   id : @Rpc.RequestId?,
 ) -> @Http.HttpServerResponse {
-  @Http.HttpServerResponse::json(ErrorResponse(id~, error~).to_json(), status~)
+  @Http.HttpServerResponse::json(
+    batch_response_to_json(ErrorResponse(id~, error~)),
+    status~,
+  )
 }
 
 ///|
@@ -158,7 +161,7 @@ fn is_final_response(msg : JsonRpcMessage, id : @Rpc.RequestId) -> Bool {
 
 ///|
 fn sse_frame(msg : JsonRpcMessage) -> Bytes {
-  @utf8.encode("data: \{msg.to_text()}\n\n")
+  @utf8.encode("data: \{batch_response_to_json(msg).stringify()}\n\n")
 }
 
 ///|
@@ -225,7 +228,7 @@ async fn http_request(
     }
     Some(msg) if is_final_response(msg, id) => {
       handed_off = true
-      @Http.HttpServerResponse::json(msg.to_json(), headers~)
+      @Http.HttpServerResponse::json(batch_response_to_json(msg), headers~)
     }
     Some(msg) => {
       handed_off = true
@@ -574,19 +577,58 @@ async fn McpServer::http_post(
       )
     }
     let out = (_ : JsonRpcMessage) => ()
-    let responses = s.run_batch(items, out)
+    // Like Effect `decodeJsonRpcRaw`, batch items that are not JSON objects
+    // with their own `method`, `result` or `error` member are dropped.
+    let kept = items.filter(item => {
+      item is Object(m) &&
+      (m.contains("method") || m.contains("result") || m.contains("error"))
+    })
+    if kept.is_empty() {
+      return @Http.HttpServerResponse::json(
+        Json::null(),
+        headers=session_headers(s, false),
+      )
+    }
+    let responses = s.run_batch(kept, out)
     if responses.is_empty() {
       return @Http.HttpServerResponse::empty(
         status=202,
         headers=session_headers(s, false),
       )
     }
+    // Collect responses by id (a repeated id replaces the earlier response
+    // in place). Like Effect's batch map, a batch whose only distinct
+    // response id was repeated is written as the bare response object.
+    let order : Array[String] = []
+    let by_id : Map[String, Json] = Map([])
+    let mut duplicated = false
+    for r in responses {
+      let key = match r {
+        Response(id~, ..) => id_key(id)
+        ErrorResponse(id=Some(id), ..) => id_key(id)
+        _ => "null"
+      }
+      if by_id.contains(key) {
+        duplicated = true
+      } else {
+        order.push(key)
+      }
+      by_id[key] = batch_response_to_json(r)
+    }
+    let collected = order.map(k => by_id[k])
     return @Http.HttpServerResponse::json(
-      Json::array(responses.map(r => batch_response_to_json(r))),
+      if duplicated && collected.length() == 1 {
+        collected[0]
+      } else {
+        Json::array(collected)
+      },
       headers=session_headers(s, false),
     )
   }
   let raw_id = raw_request_id(input)
+  // raw_id may hold a surrogate for a non-integer numeric id; drop it once
+  // this request is answered (error responses restore and release it first).
+  defer release_fractional_id(raw_id)
   let is_initialize = input is Object(m) &&
     m.get("jsonrpc") is Some(String("2.0")) &&
     m.get("method") is Some(String("initialize")) &&
@@ -602,7 +644,18 @@ async fn McpServer::http_post(
       raw_id,
     )
   }
-  let msg = JsonRpcMessage::from_json(input) catch {
+  if input is Object(nm) &&
+    nm.get("id") is Some(Null) &&
+    nm.get("method") is Some(_) {
+    // Like Effect, a single HTTP request with `"id": null` is an invalid
+    // request (stdio and HTTP batches still read a null id as "").
+    return json_rpc_error_response(
+      200,
+      McpError::invalid_request("Invalid Request"),
+      None,
+    )
+  }
+  let msg = JsonRpcMessage::from_json(with_fractional_id_surrogate(input)) catch {
     _ =>
       return json_rpc_error_response(
         200,
@@ -638,10 +691,10 @@ async fn McpServer::http_post(
       let resp = s.process_request(id, method_name, params, _ => (), headers~)
       if resp is ErrorResponse(..) {
         self.close_session(s)
-        return @Http.HttpServerResponse::json(resp.to_json())
+        return @Http.HttpServerResponse::json(batch_response_to_json(resp))
       }
       @Http.HttpServerResponse::json(
-        resp.to_json(),
+        batch_response_to_json(resp),
         headers=session_headers(s, true),
       )
     }
@@ -705,7 +758,21 @@ async fn McpServer::http_post_request_scoped(
     )
   }
   let raw_id = raw_request_id(input)
-  let msg = JsonRpcMessage::from_json(input) catch {
+  // raw_id may hold a surrogate for a non-integer numeric id; drop it once
+  // this request is answered (error responses restore and release it first).
+  defer release_fractional_id(raw_id)
+  if input is Object(nm) &&
+    nm.get("id") is Some(Null) &&
+    nm.get("method") is Some(_) {
+    // Like Effect, a single HTTP request with `"id": null` is an invalid
+    // request (stdio and HTTP batches still read a null id as "").
+    return json_rpc_error_response(
+      200,
+      McpError::invalid_request("Invalid Request"),
+      None,
+    )
+  }
+  let msg = JsonRpcMessage::from_json(with_fractional_id_surrogate(input)) catch {
     _ =>
       return json_rpc_error_response(
         200,

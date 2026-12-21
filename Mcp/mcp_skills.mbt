@@ -1,7 +1,7 @@
 /// - **Overlay**: sum-view — MCP Skills extension SEP-2640 (Effect `McpServer.registerSkill` / `skill`).
 
 ///|
-/// Extension id declared in `capabilities.experimental` once any skill is
+/// Extension id declared in `capabilities.extensions` once any skill is
 /// registered (Effect `io.modelcontextprotocol/skills`).
 pub const SKILLS_EXTENSION_ID : String = "io.modelcontextprotocol/skills"
 
@@ -521,6 +521,7 @@ pub fn McpServer::register_skill(
       f.resource.name,
       description?=f.resource.description,
       mime_type=mime,
+      size?=f.resource.size.map(n => n.to_int64()),
     )
     self.resources[uri] = {
       descriptor: desc,

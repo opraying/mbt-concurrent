@@ -204,6 +204,16 @@ fn fractional_id_surrogate(raw : Json) -> String {
 }
 
 ///|
+/// Drop a surrogate id that no response will encode (for example the raw id
+/// kept for error responses of a request that was answered normally).
+fn release_fractional_id(id : @Rpc.RequestId?) -> Unit {
+  match id {
+    Some(Text(s)) => ignore(fractional_wire_ids.remove(s))
+    _ => ()
+  }
+}
+
+///|
 /// The surrogate carried by a decoded request, if its id is one.
 fn fractional_surrogate_of(id : @Rpc.RequestId?) -> String? {
   match id {
@@ -304,8 +314,9 @@ pub fn JsonRpcMessage::from_json(json : Json) -> JsonRpcMessage raise McpError {
   // Like Effect, the "jsonrpc" member is not validated on input.
   let params = match m.get("params") {
     None => None
-    Some(Object(_) | Array(_) as p) => Some(p)
-    Some(_) => raise invalid
+    // Scalar `params` are kept so the method handler can reject them with
+    // -32602 "Invalid method parameters" (unknown methods stay -32601).
+    Some(p) => Some(p)
   }
   match m.get("method") {
     Some(String(name)) =>

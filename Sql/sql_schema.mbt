@@ -17,7 +17,7 @@ pub(all) enum SqlSchemaError {
 pub fn SqlSchemaError::message(self : SqlSchemaError) -> String {
   match self {
     Sql(e) => e.message()
-    Schema(e) => e.issue().format()
+    Schema(e) => e.issue().format(report_input=false)
     NoSuchElement => "NoSuchElementError"
     ResultLengthMismatch(expected~, actual~) =>
       "Expected \{expected} results but got \{actual}"
@@ -61,14 +61,15 @@ fn[A] decode_rows(
   schema : @Schema.Schema[A],
   rows : ArrayView[Row],
 ) -> Result[Array[A], SqlSchemaError] {
-  let out : Array[A] = []
-  for row in rows {
-    match decode_row(schema, row) {
-      Ok(a) => out.push(a)
-      Err(e) => return Err(e)
-    }
+  // Decode the rows as one array (Effect `Schema.Array(Result)`), so row
+  // failures keep their `[i]` path; only the first failure is reported
+  // (Effect's `decodeUnknownEffect` default, `errors: "first"`).
+  let json = Json::array(rows.iter().map(row => row.to_json()).collect())
+  try @Schema.Schema::array(schema).decode(json, errors=First) catch {
+    e => Err(Schema(e))
+  } noraise {
+    xs => Ok(xs)
   }
-  Ok(out)
 }
 
 ///|

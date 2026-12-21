@@ -11,7 +11,7 @@ fn[A] osc_decode(
   input : Json,
 ) -> Json {
   let mode : @Schema.Errors = if errors == "all" { All } else { First }
-  match schema.decode_result(input, errors=mode) {
+  match schema.decode_type_result(input, errors=mode) {
     Ok(value) =>
       match schema.encode_result(value) {
         Ok(encoded) => { "ok": encoded }
@@ -35,13 +35,71 @@ fn[A] osc_doc(schema : @Schema.Schema[A]) -> Json {
 /// A schema with its value type erased.
 priv struct OscOps {
   decode : (String, Json) -> Json
+  decode_default : (String, Json) -> Json
+  encode : (Json) -> Json
   doc : () -> Json
+}
+
+///|
+/// Decode `input` at the type level with Effect's default formatting
+/// (`reportInput` unset): the offending input is left out of the message.
+fn[A] osc_decode_default(
+  schema : @Schema.Schema[A],
+  errors : String,
+  input : Json,
+) -> Json {
+  let mode : @Schema.Errors = if errors == "all" { All } else { First }
+  match schema.decode_type_result(input, errors=mode) {
+    Ok(value) =>
+      match schema.encode_result(value) {
+        Ok(encoded) => { "ok": encoded }
+        Err(issue) => { "encodeError": issue.format(report_input=false) }
+      }
+    Err(issue) => { "error": issue.format(report_input=false) }
+  }
+}
+
+///|
+/// Encode the type-side value `value`, read back by decoding with the checks
+/// disabled (only valid when the type side and encoded side coincide).
+fn[A] osc_encode_typed(schema : @Schema.Schema[A], value : Json) -> Json {
+  match schema.decode_type_result(value, disable_checks=true) {
+    Ok(v) => osc_encode_value(schema, Some(v), value)
+    Err(_) => osc_encode_value(schema, None, value)
+  }
+}
+
+///|
+/// Encode `typed` (None when `value` is not a value of the type side).
+fn[A] osc_encode_value(
+  schema : @Schema.Schema[A],
+  typed : A?,
+  value : Json,
+) -> Json {
+  match typed {
+    Some(v) =>
+      match schema.encode_result(v, errors=First) {
+        Ok(encoded) => { "ok": encoded }
+        Err(issue) => { "error": issue.format(report_input=false) }
+      }
+    None =>
+      match schema.decode_result(value, errors=First, disable_checks=true) {
+        Err(issue) => { "error": issue.format(report_input=false) }
+        Ok(v) =>
+          match schema.encode_result(v, errors=First) {
+            Ok(encoded) => { "ok": encoded }
+            Err(issue) => { "error": issue.format(report_input=false) }
+          }
+      }
+  }
 }
 
 ///|
 fn[A] osc_ops(schema : @Schema.Schema[A]) -> OscOps {
   {
     decode: (errors, input) => osc_decode(schema, errors, input),
+    decode_default: (errors, input) => osc_decode_default(schema, errors, input),
+    encode: value => osc_encode_typed(schema, value),
     doc: () => osc_doc(schema),
   }
 }
@@ -246,6 +304,34 @@ fn osc_run(op : String, input : Json) -> Json raise {
     ("jsonSchema", String(name)) => (osc_schema(name).doc)()
     ("decode", Array([String(name), String(errors), value])) =>
       (osc_schema(name).decode)(errors, value)
+    ("decodeDefault", Array([String(name), String(errors), value])) =>
+      (osc_schema(name).decode_default)(errors, value)
+    ("encode", Array([String(name), value])) =>
+      if name == "numberFromString" {
+        osc_encode_value(
+          @Schema.Schema::number_from_string(),
+          match value {
+            Number(n, ..) => Some(n)
+            _ => None
+          },
+          value,
+        )
+      } else if name == "trim" {
+        osc_encode_value(
+          @Schema.Schema::trim(),
+          match value {
+            String(t) => Some(t)
+            _ => None
+          },
+          value,
+        )
+      } else {
+        (osc_schema(name).encode)(value)
+      }
+    ("brandDecode", Array([String(name), value])) =>
+      (osc_brand_schema(name).decode)(value)
+    ("brandEncode", Array([String(name), value])) =>
+      (osc_brand_schema(name).encode)(value)
     _ => fail("schema oracle: unknown op \{op}")
   }
 }
@@ -255,4 +341,61 @@ test "oracle: Schema decoding and JSON Schema match Effect" {
   oracle_check(
     "schema", oracle_schema_fixture, oracle_schema_allowlist, osc_run,
   )
+}
+
+///|
+/// A branded schema with its payload type erased.
+priv struct OscBrand {
+  decode : (Json) -> Json
+  encode : (Json) -> Json
+}
+
+///|
+fn[A] osc_brand(schema : @Schema.Schema[@Schema.Brand[A]]) -> OscBrand {
+  {
+    decode: input => {
+      match schema.decode_type_result(input) {
+        Ok(b) =>
+          match schema.encode_result(b) {
+            Ok(encoded) => { "ok": encoded }
+            Err(issue) => { "encodeError": issue.format(report_input=false) }
+          }
+        Err(issue) => { "error": issue.format(report_input=false) }
+      }
+    },
+    encode: value => {
+      // Read the payload back without checks, then encode the branded value
+      // (encoding re-runs the brand checks, as Effect does).
+      match schema.decode_type_result(value, disable_checks=true) {
+        Ok(b) =>
+          match schema.encode_result(b) {
+            Ok(encoded) => { "ok": encoded }
+            Err(issue) => { "error": issue.format(report_input=false) }
+          }
+        Err(issue) => { "error": issue.format(report_input=false) }
+      }
+    },
+  }
+}
+
+///|
+fn osc_brand_schema(name : String) -> OscBrand raise {
+  match name {
+    "brandUserId" =>
+      osc_brand(
+        @Schema.Schema::string().check(@Schema.is_min_length(3)).brand("UserId"),
+      )
+    "brandNominal" => osc_brand(@Schema.Schema::string().brand("Nom"))
+    "brandPosInt" =>
+      osc_brand(
+        @Schema.Schema::int().check(@Schema.is_greater_than(0)).brand("PosInt"),
+      )
+    "brandRefinedNumber" =>
+      osc_brand(
+        @Schema.Schema::number()
+        .check(@Schema.is_between(minimum=1.0, maximum=10.0))
+        .brand("Score"),
+      )
+    _ => fail("schema oracle: unknown brand schema \{name}")
+  }
 }

@@ -123,6 +123,7 @@ pub(all) struct ServerCapabilities {
   tools : Bool
   tools_list_changed : Bool
   experimental : Json?
+  extensions : Json?
 }
 
 ///|
@@ -138,6 +139,7 @@ pub fn ServerCapabilities::make(
   tools~ : Bool = false,
   tools_list_changed~ : Bool = false,
   experimental? : Json,
+  extensions? : Json,
 ) -> ServerCapabilities {
   {
     logging,
@@ -150,6 +152,7 @@ pub fn ServerCapabilities::make(
     tools,
     tools_list_changed,
     experimental,
+    extensions,
   }
 }
 
@@ -157,6 +160,7 @@ pub fn ServerCapabilities::make(
 /// Encode as an MCP `ServerCapabilities` object.
 pub fn ServerCapabilities::to_json(self : ServerCapabilities) -> Json {
   let m : Map[String, Json] = Map([])
+  set_json(m, "extensions", self.extensions)
   set_json(m, "experimental", self.experimental)
   // Key order follows Effect's encoder.
   if self.logging {
@@ -212,6 +216,7 @@ pub fn ServerCapabilities::from_json(
     tools: tools is Some(_),
     tools_list_changed: flag(tools, "listChanged"),
     experimental: opt_object_json(m, "experimental", w),
+    extensions: opt_object_json(m, "extensions", w),
   }
 }
 

@@ -186,7 +186,8 @@ pub fn McpServer::capabilities(
     resources_list_changed: has_resources && list_changed,
     tools: has_tools,
     tools_list_changed: has_tools && list_changed,
-    experimental: if self.skills.is_empty() {
+    experimental: None,
+    extensions: if self.skills.is_empty() {
       None
     } else {
       Some(skills_experimental())
@@ -1049,6 +1050,11 @@ async fn Session::process_request(
     out,
     headers,
   }
+  // Like Effect, a known method rejects scalar/array `params` with -32602;
+  // unknown methods still answer "Method not found".
+  if params is Some(p) && !(p is Object(_)) && self.is_known_method(method_name) {
+    return ErrorResponse(id=Some(id), error=invalid_method_params())
+  }
   let result = self.dispatch(method_name, params, ctx) catch {
     e => {
       if @async.is_being_cancelled() {
@@ -1152,6 +1158,18 @@ fn is_feature_method(method_name : String) -> Bool {
     | "completion/complete"
     | "logging/setLevel" => true
     _ => false
+  }
+}
+
+///|
+/// Whether `method_name` is a method this session dispatches (as opposed to
+/// answering "Method not found").
+fn Session::is_known_method(self : Session, method_name : String) -> Bool {
+  match method_name {
+    "initialize" | "ping" => true
+    "skills/list" | "skills/get" | "resources/directory/read" =>
+      !self.server.skills.is_empty()
+    _ => is_feature_method(method_name)
   }
 }
 
@@ -1598,6 +1616,10 @@ fn raw_request_id(json : Json) -> @Rpc.RequestId? {
       match m.get("id") {
         Some(String(s)) => Some(Text(s))
         Some(Number(n, ..)) if n == n.floor() => Some(Numeric(n.to_int64()))
+        // A non-integer numeric id is carried as a surrogate string id, which
+        // error responses encode back as the original number.
+        Some(Number(n, ..) as raw) if !(n.is_nan() || n.is_inf()) =>
+          Some(Text(fractional_id_surrogate(raw)))
         _ => None
       }
     _ => None

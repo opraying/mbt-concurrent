@@ -362,7 +362,7 @@ pub fn Issue::default_check_hook(Self) -> String?
 pub fn Issue::default_formatter() -> (Self) -> String
 pub fn Issue::default_leaf_hook(Self) -> String
 pub fn Issue::flatten(Self) -> Array[FlatIssue]
-pub fn Issue::format(Self) -> String
+pub fn Issue::format(Self, report_input? : Bool) -> String
 pub fn Issue::format_flat(Self) -> String
 pub fn Issue::format_tree(Self) -> String
 pub fn Issue::format_with_hooks(Self, leaf_hook? : (Self) -> String, check_hook? : (Self) -> String?) -> String
@@ -540,6 +540,8 @@ pub fn[A] Schema::decode_option(Self[A], @json.Json, on_excess_property? : OnExc
 pub fn[A] Schema::decode_result(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> Result[A, Issue]
 pub fn[A, B] Schema::decode_to(Self[A], Self[B], transformation? : Transformation[B, A]) -> Self[B]
 pub fn[A, B] Schema::decode_to_with(Self[A], Self[B], Transformation[B, A]) -> Self[B]
+pub fn[A] Schema::decode_type(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> A raise SchemaError
+pub fn[A] Schema::decode_type_result(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> Result[A, Issue]
 #alias(decode_unknown_sync)
 pub fn[A] Schema::decode_unknown(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> A raise SchemaError
 pub fn[A] Schema::decode_unknown_exit(Self[A], @json.Json, errors? : Errors, on_excess_property? : OnExcessProperty, disable_checks? : Bool) -> @Concurrent.Exit[A, Issue]

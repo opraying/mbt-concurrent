@@ -94,8 +94,12 @@ fn show_actual(actual : Json?) -> String? {
 }
 
 ///|
-fn expected_message(expected : String, actual : Json?) -> String {
-  match show_actual(actual) {
+fn expected_message(
+  expected : String,
+  actual : Json?,
+  report_input~ : Bool = true,
+) -> String {
+  match show_actual(if report_input { actual } else { None }) {
     Some(a) => "Expected \{expected}, got \{a}"
     None => "Expected \{expected}"
   }
@@ -160,20 +164,26 @@ pub fn PathSegment::format_dotted(path : ArrayView[PathSegment]) -> String {
 }
 
 ///|
-fn leaf_message(issue : Issue) -> String {
+fn leaf_message(issue : Issue, report_input~ : Bool = true) -> String {
   match issue {
-    InvalidType(expected~, actual~) => expected_message(expected, actual)
+    InvalidType(expected~, actual~) =>
+      expected_message(expected, actual, report_input~)
     InvalidValue(actual~, message~) =>
       if message != "" {
         message
       } else {
-        match show_actual(actual) {
+        match show_actual(if report_input { actual } else { None }) {
           Some(a) => "Invalid data \{a}"
           None => "Expected a valid value"
         }
       }
     MissingKey => "Missing key"
-    UnexpectedKey(actual~) => "Unexpected key with value \{actual.stringify()}"
+    UnexpectedKey(actual~) =>
+      if report_input {
+        "Unexpected key with value \{actual.stringify()}"
+      } else {
+        "Expected no excess property"
+      }
     Forbidden(message~) =>
       if message != "" {
         message
@@ -181,22 +191,31 @@ fn leaf_message(issue : Issue) -> String {
         "Forbidden operation"
       }
     OneOf(actual~, ..) =>
-      match show_actual(actual) {
+      match show_actual(if report_input { actual } else { None }) {
         Some(a) => "Expected exactly one member to match the input \{a}"
         None => "Expected exactly one member to match"
       }
-    AnyOf(expected~, actual~, ..) => expected_message(expected, actual)
-    Composite(expected~, actual~, ..) => expected_message(expected, actual)
-    Filter(expected~, actual~, ..) => expected_message(expected, actual)
-    Encoding(issue~, ..) => leaf_message(issue)
-    Pointer(issue~, ..) => leaf_message(issue)
+    AnyOf(expected~, actual~, ..) =>
+      expected_message(expected, actual, report_input~)
+    Composite(expected~, actual~, ..) =>
+      expected_message(expected, actual, report_input~)
+    Filter(expected~, actual~, ..) =>
+      expected_message(expected, actual, report_input~)
+    Encoding(issue~, ..) => leaf_message(issue, report_input~)
+    Pointer(issue~, ..) => leaf_message(issue, report_input~)
   }
 }
 
 ///|
-fn filter_message(expected : String, actual : Json?, inner : Issue) -> String? {
+fn filter_message(
+  expected : String,
+  actual : Json?,
+  inner : Issue,
+  report_input~ : Bool = true,
+) -> String? {
   match inner {
-    InvalidValue(message="", ..) => Some(expected_message(expected, actual))
+    InvalidValue(message="", ..) =>
+      Some(expected_message(expected, actual, report_input~))
     InvalidValue(message~, ..) => Some(message)
     _ => None
   }
@@ -208,28 +227,30 @@ fn flatten_into(
   path : Array[PathSegment],
   message : String?,
   out : Array[FlatIssue],
+  report_input~ : Bool = true,
 ) -> Unit {
   match issue {
     Filter(actual~, expected~, issue=inner) => {
       let m = match message {
         Some(_) => message
-        None => filter_message(expected, actual, inner)
+        None => filter_message(expected, actual, inner, report_input~)
       }
-      flatten_into(inner, path, m, out)
+      flatten_into(inner, path, m, out, report_input~)
     }
-    Encoding(issue=inner, ..) => flatten_into(inner, path, message, out)
+    Encoding(issue=inner, ..) =>
+      flatten_into(inner, path, message, out, report_input~)
     Pointer(path=p, issue=inner) => {
       let next = path.copy()
       for seg in p {
         next.push(seg)
       }
-      flatten_into(inner, next, message, out)
+      flatten_into(inner, next, message, out, report_input~)
     }
     Composite(issues~, ..) | AnyOf(issues~, ..) if issues.length() > 0 => {
       // Do not let an outer `Filter` message clobber distinct multi-error leaves.
       let child_msg = if issues.length() > 1 { None } else { message }
       for child in issues {
-        flatten_into(child, path, child_msg, out)
+        flatten_into(child, path, child_msg, out, report_input~)
       }
     }
     _ =>
@@ -237,7 +258,7 @@ fn flatten_into(
         path,
         message: match message {
           Some(m) => m
-          None => leaf_message(issue)
+          None => leaf_message(issue, report_input~)
         },
       })
   }
@@ -255,9 +276,22 @@ pub fn Issue::flatten(self : Issue) -> Array[FlatIssue] {
 ///|
 /// Effect's default formatter: one `message` per leaf, followed by `  at ["path"][0]` when the
 /// leaf is not at the root; leaves are separated by newlines.
-pub fn Issue::format(self : Issue) -> String {
+///
+/// With `report_input=true` (the default) messages include the offending input our issues
+/// always record, as Effect does when decoding with `reportInput: true`
+/// (`Expected string, got null`). With `report_input=false` the input is left out, matching
+/// Effect's default (`reportInput` unset): `Expected string`, `Expected no excess property`
+/// for an unexpected key, and `Expected a valid value` for an `InvalidValue` without a message.
+pub fn Issue::format(self : Issue, report_input~ : Bool = true) -> String {
   let sb = StringBuilder()
-  for i, leaf in self.flatten() {
+  let leaves = if report_input {
+    self.flatten()
+  } else {
+    let out = []
+    flatten_into(self, [], None, out, report_input=false)
+    out
+  }
+  for i, leaf in leaves {
     if i > 0 {
       sb.write_string("\n")
     }

@@ -4,9 +4,13 @@
 // Decoding runs the schema itself (the JSON codec's messages expose its
 // internal string encodings of non-finite numbers); successes are re-encoded
 // with the JSON codec (`Schema.toCodecJson`), as our schemas encode to Json.
-// Our number schemas also accept the JSON codec's "Infinity"/"-Infinity"/"NaN"
-// strings (tag non-finite-string). Effect runs with `reportInput: true`: our issues always carry the input
+// Decoding runs at the type level (Schema::decode_type), so number schemas
+// reject the JSON codec's "Infinity"/"-Infinity"/"NaN" strings as Effect's
+// Schema.Number does. Effect runs with `reportInput: true`: our issues always carry the input
 // ("Expected string, got null"), which Effect only keeps when asked.
+// wave 21 adds: `decodeDefault` (Effect's default formatting, reportInput unset),
+// `encode` (encoding the type-side value, including encoding failures) and
+// `brand` (Brand / refined schemas: decode with Effect's default formatting and encode).
 
 export const suite = {
   name: "schema",
@@ -105,6 +109,55 @@ export const suite = {
           ]
           out.push({ id: `${errors}/${name}/${JSON.stringify(input)}`, op: "decode", tags, in: [name, errors, input], out: res })
         }
+      }
+    }
+
+    // ---- wave 21: default formatting (reportInput unset), encoding, brands
+    const fmt = (exit) => exit._tag === "Success" ? { ok: exit.value } : { error: Cause.squash(exit.cause).message }
+    const defaults = [
+      ["string", "all", null], ["number", "all", "x"], ["number", "first", "Infinity"],
+      ["arrayNumber", "all", [1, "a", null]], ["tuple", "all", ["a"]],
+      ["struct", "all", { a: 1, c: [1, 1.5, "q"] }], ["struct", "all", { c: [] }],
+      ["nested", "all", [{ id: 1, tags: [] }, { id: 1.5, tags: ["a", "b", "c"] }]],
+      ["union", "all", "abc"], ["minLength", "all", "a"], ["trimmed", "first", " a "],
+      ["numberFromString", "all", "abc"]
+    ]
+    for (const [name, errorsWanted, input] of defaults) {
+      for (const errors of [errorsWanted]) {
+        const exit = S.decodeUnknownExit(schemas[name])(input, { errors })
+        let res
+        if (exit._tag === "Success") res = { ok: S.encodeSync(S.toCodecJson(schemas[name]))(exit.value) }
+        else res = { error: Cause.squash(exit.cause).message }
+        out.push({ id: `default/${errors}/${name}/${JSON.stringify(input)}`, op: "decodeDefault", in: [name, errors, input], out: res })
+      }
+    }
+    const encodes = [
+      ["string", 1], ["minLength", "a"], ["trim", " a "], ["greaterThan", -1],
+      ["numberFromString", 2.5], ["arrayNumber", [1, "a"]], ["tuple", [1, "a"]],
+      ["struct", { a: "x", b: -1, c: [1] }], ["struct", { a: "x", c: [1, 2] }],
+      ["uniqueArray", [1, 1]], ["nested", [{ id: 1, tags: ["a", "b", "c"] }]]
+    ]
+    for (const [name, value] of encodes) {
+      const exit = S.encodeExit(schemas[name])(value)
+      out.push({ id: `encode/${name}/${JSON.stringify(value)}`, op: "encode", in: [name, value], out: fmt(exit) })
+    }
+    const brands = {
+      brandUserId: S.String.check(S.isMinLength(3)).pipe(S.brand("UserId")),
+      brandNominal: S.String.pipe(S.brand("Nom")),
+      brandPosInt: S.Int.check(S.isGreaterThan(0)).pipe(S.brand("PosInt")),
+      brandRefinedNumber: S.Number.check(S.isBetween({ minimum: 1, maximum: 10 })).pipe(S.brand("Score"))
+    }
+    const brandInputs = ["ab", "abcd", 1]
+    for (const [name, schema] of Object.entries(brands)) {
+      for (const input of brandInputs) {
+        const exit = S.decodeUnknownExit(schema)(input)
+        let res
+        if (exit._tag === "Success") res = { ok: S.encodeSync(S.toCodecJson(schema))(exit.value) }
+        else res = { error: Cause.squash(exit.cause).message }
+        out.push({ id: `brand/decode/${name}/${JSON.stringify(input)}`, op: "brandDecode", in: [name, input], out: res })
+      }
+      for (const value of brandInputs) {
+        out.push({ id: `brand/encode/${name}/${JSON.stringify(value)}`, op: "brandEncode", in: [name, value], out: fmt(S.encodeExit(schema)(value)) })
       }
     }
     return out
