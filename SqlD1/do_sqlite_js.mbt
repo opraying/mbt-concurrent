@@ -11,10 +11,10 @@ extern "js" fn ffi_take_do_bridge(id : Int32) -> RawDoSqlite =
   #|   b.delete(id);
   #|   if (!v) return null;
   #|   if (v.sql && typeof v.sql.exec === "function") {
-  #|     return { storage: v, sql: v.sql };
+  #|     return { storage: v, sql: v.sql, levels: [] };
   #|   }
   #|   if (typeof v.exec === "function") {
-  #|     return { storage: null, sql: v };
+  #|     return { storage: null, sql: v, levels: [] };
   #|   }
   #|   return null;
   #| }
@@ -22,6 +22,10 @@ extern "js" fn ffi_take_do_bridge(id : Int32) -> RawDoSqlite =
 ///|
 extern "js" fn ffi_do_is_valid(box : RawDoSqlite) -> Bool =
   #| (box) => Boolean(box && box.sql && typeof box.sql.exec === "function")
+
+///|
+extern "js" fn ffi_do_in_transaction(box : RawDoSqlite) -> Bool =
+  #| (box) => Boolean(box && Array.isArray(box.levels) && box.levels.length > 0)
 
 ///|
 extern "js" fn ffi_do_exec(
@@ -38,10 +42,14 @@ extern "js" fn ffi_do_exec(
   #|     const cursor = params && params.length > 0
   #|       ? storageSql.exec(query, ...params)
   #|       : storageSql.exec(query);
-  #|     const rows = typeof cursor.toArray === "function" ? cursor.toArray() : Array.from(cursor);
   #|     const cols = Array.isArray(cursor.columnNames) ? cursor.columnNames.map(String) : [];
   #|     const changes = typeof cursor.rowsWritten === "number" ? cursor.rowsWritten : 0;
-  #|     return { ok: true, results: rows, columnNames: cols, changes };
+  #|     if (typeof cursor.raw === "function") {
+  #|       const rawRows = Array.from(cursor.raw());
+  #|       return { ok: true, raw: true, results: rawRows, columnNames: cols, changes };
+  #|     }
+  #|     const rows = typeof cursor.toArray === "function" ? cursor.toArray() : Array.from(cursor);
+  #|     return { ok: true, raw: false, results: rows, columnNames: cols, changes };
   #|   } catch (err) {
   #|     const cause = err && err.cause ? err.cause : err;
   #|     return {
@@ -76,8 +84,146 @@ extern "js" fn ffi_do_tx_sync(box : RawDoSqlite, run_cb : () -> Bool) -> JsVal =
   #| }
 
 ///|
-extern "js" fn ffi_js_string_array(val : JsVal) -> FixedArray[String] =
-  #| (val) => Array.isArray(val) ? val.map((x) => String(x)) : []
+extern "js" fn ffi_do_tx_open_promise(
+  box : RawDoSqlite,
+  depth : Int32,
+) -> @js_async.Promise[JsVal] =
+  #| (box, depth) => new Promise((resolveOpen) => {
+  #|   if (!box || !box.storage || typeof box.storage.transaction !== "function") {
+  #|     resolveOpen({
+  #|       ok: false,
+  #|       error: "Transactions require Durable Object storage; pass ctx.storage instead of ctx.storage.sql",
+  #|     });
+  #|     return;
+  #|   }
+  #|   if (!Array.isArray(box.levels)) {
+  #|     box.levels = [];
+  #|   }
+  #|   const entry = { txn: null, resolve: null, done: null };
+  #|   let settled = false;
+  #|   let txPromise;
+  #|   try {
+  #|     txPromise = Promise.resolve(
+  #|       box.storage.transaction((txn) =>
+  #|         new Promise((resolveTxn) => {
+  #|           entry.txn = txn;
+  #|           entry.resolve = resolveTxn;
+  #|           box.levels[depth] = entry;
+  #|           settled = true;
+  #|           resolveOpen({ ok: true });
+  #|         })
+  #|       )
+  #|     );
+  #|   } catch (err) {
+  #|     const cause = err && err.cause ? err.cause : err;
+  #|     resolveOpen({
+  #|       ok: false,
+  #|       error: String((cause && cause.message) || err || "Failed transaction"),
+  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|     });
+  #|     return;
+  #|   }
+  #|   entry.done = txPromise.then(
+  #|     () => ({ ok: true }),
+  #|     (err) => {
+  #|       const cause = err && err.cause ? err.cause : err;
+  #|       const failure = {
+  #|         ok: false,
+  #|         error: String((cause && cause.message) || err || "Failed transaction"),
+  #|         code: cause && cause.code ? String(cause.code) : undefined,
+  #|       };
+  #|       if (!settled) {
+  #|         settled = true;
+  #|         resolveOpen(failure);
+  #|       }
+  #|       return failure;
+  #|     }
+  #|   );
+  #| })
+
+///|
+extern "js" fn ffi_do_tx_close_promise(
+  box : RawDoSqlite,
+  depth : Int32,
+) -> @js_async.Promise[JsVal] =
+  #| async (box, depth) => {
+  #|   if (!box || !Array.isArray(box.levels) || !box.levels[depth]) {
+  #|     return { ok: true };
+  #|   }
+  #|   const level = box.levels[depth];
+  #|   box.levels.length = depth;
+  #|   try {
+  #|     if (typeof level.resolve === "function") {
+  #|       level.resolve();
+  #|     }
+  #|     return level.done ? await level.done : { ok: true };
+  #|   } catch (err) {
+  #|     const cause = err && err.cause ? err.cause : err;
+  #|     return {
+  #|       ok: false,
+  #|       error: String((cause && cause.message) || err || "Failed transaction"),
+  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|     };
+  #|   }
+  #| }
+
+///|
+extern "js" fn ffi_do_tx_mark_rollback(
+  box : RawDoSqlite,
+  depth : Int32,
+) -> JsVal =
+  #| (box, depth) => {
+  #|   try {
+  #|     if (!box || !Array.isArray(box.levels) || !box.levels[depth]) {
+  #|       return { ok: true };
+  #|     }
+  #|     const level = box.levels[depth];
+  #|     if (level.txn && typeof level.txn.rollback === "function") {
+  #|       level.txn.rollback();
+  #|     }
+  #|     return { ok: true };
+  #|   } catch (err) {
+  #|     const cause = err && err.cause ? err.cause : err;
+  #|     return {
+  #|       ok: false,
+  #|       error: String((cause && cause.message) || err || "Failed transaction rollback"),
+  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|     };
+  #|   }
+  #| }
+
+///|
+extern "js" fn ffi_do_tx_rollback_and_close_promise(
+  box : RawDoSqlite,
+  depth : Int32,
+) -> @js_async.Promise[JsVal] =
+  #| async (box, depth) => {
+  #|   if (!box || !Array.isArray(box.levels) || !box.levels[depth]) {
+  #|     return { ok: true };
+  #|   }
+  #|   const level = box.levels[depth];
+  #|   try {
+  #|     if (level.txn && typeof level.txn.rollback === "function") {
+  #|       level.txn.rollback();
+  #|     }
+  #|   } catch (err) {
+  #|     box.levels.length = depth;
+  #|     if (typeof level.resolve === "function") {
+  #|       level.resolve();
+  #|     }
+  #|     const cause = err && err.cause ? err.cause : err;
+  #|     return {
+  #|       ok: false,
+  #|       error: String((cause && cause.message) || err || "Failed transaction rollback"),
+  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|     };
+  #|   }
+  #|   box.levels.length = depth;
+  #|   if (typeof level.resolve === "function") {
+  #|     level.resolve();
+  #|   }
+  #|   return level.done ? await level.done : { ok: true };
+  #| }
 
 ///|
 fn raw_do_sqlite_take_bridge(id : Int32) -> RawDoSqlite {
@@ -90,6 +236,9 @@ fn raw_do_sqlite_is_valid(sql : RawDoSqlite) -> Bool {
 }
 
 ///|
+fn raw_do_sqlite_in_transaction(sql : RawDoSqlite) -> Bool {
+  ffi_do_in_transaction(sql)
+}
 
 ///|
 fn raw_do_sqlite_exec_sync(
@@ -106,9 +255,13 @@ fn raw_do_sqlite_exec_sync(
   }
   let results = ffi_js_prop(raw_res, "results")
   let col_arr = ffi_js_string_array(ffi_js_prop(raw_res, "columnNames"))
-  let explicit_cols = if col_arr.length() > 0 { Some(col_arr) } else { None }
   let changes = ffi_val_to_double(ffi_js_prop(raw_res, "changes")).to_int64()
-  decode_rows_result(sql, results, changes, explicit_cols)
+  if ffi_js_bool(ffi_js_prop(raw_res, "raw")) {
+    decode_raw_rows_result(sql, results, col_arr, changes)
+  } else {
+    let explicit_cols = if col_arr.length() > 0 { Some(col_arr) } else { None }
+    decode_rows_result(sql, results, changes, explicit_cols)
+  }
 }
 
 ///|
@@ -163,4 +316,111 @@ async fn raw_do_sqlite_execute(
   } noraise {
     res => Success(res)
   }
+}
+
+///|
+async fn raw_do_sqlite_tx_open(
+  box : RawDoSqlite,
+  depth : Int32,
+) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise {
+  let raw_res = ffi_do_tx_open_promise(box, depth).wait() catch {
+    err => {
+      if @async.is_being_cancelled() {
+        let _ = @async.protect_from_cancel(() => {
+          let _ = ffi_do_tx_rollback_and_close_promise(box, depth).wait() catch {
+            _ => ffi_js_null()
+          }
+        }) catch {
+          _ => ()
+        }
+        return Interrupted(
+          UserRequested("DO SQLite transaction open cancelled"),
+        )
+      }
+      return Failure(classify_sql_error(err.to_string(), None, "transaction"))
+    }
+  }
+  if @async.is_being_cancelled() {
+    let _ = @async.protect_from_cancel(() => {
+      let _ = ffi_do_tx_rollback_and_close_promise(box, depth).wait() catch {
+        _ => ffi_js_null()
+      }
+    }) catch {
+      _ => ()
+    }
+    return Interrupted(UserRequested("DO SQLite transaction open cancelled"))
+  }
+  if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
+    let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "Failed transaction")
+    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
+    return Failure(classify_sql_error(msg, code, "transaction"))
+  }
+  Success(())
+}
+
+///|
+async fn raw_do_sqlite_tx_close(
+  box : RawDoSqlite,
+  depth : Int32,
+) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise {
+  let raw_res = ffi_do_tx_close_promise(box, depth).wait() catch {
+    err => {
+      if @async.is_being_cancelled() {
+        return Interrupted(
+          UserRequested("DO SQLite transaction close cancelled"),
+        )
+      }
+      return Failure(classify_sql_error(err.to_string(), None, "transaction"))
+    }
+  }
+  if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
+    let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "Failed transaction")
+    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
+    return Failure(classify_sql_error(msg, code, "transaction"))
+  }
+  Success(())
+}
+
+///|
+#warnings("-unused_async")
+async fn raw_do_sqlite_tx_mark_rollback(
+  box : RawDoSqlite,
+  depth : Int32,
+) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise {
+  let raw_res = ffi_do_tx_mark_rollback(box, depth)
+  if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
+    let msg = ffi_js_str(
+      ffi_js_prop(raw_res, "error"),
+      "Failed transaction rollback",
+    )
+    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
+    return Failure(classify_sql_error(msg, code, "transaction"))
+  }
+  Success(())
+}
+
+///|
+async fn raw_do_sqlite_tx_rollback_and_close(
+  box : RawDoSqlite,
+  depth : Int32,
+) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise {
+  let raw_res = ffi_do_tx_rollback_and_close_promise(box, depth).wait() catch {
+    err => {
+      if @async.is_being_cancelled() {
+        return Interrupted(
+          UserRequested("DO SQLite transaction rollback cancelled"),
+        )
+      }
+      return Failure(classify_sql_error(err.to_string(), None, "transaction"))
+    }
+  }
+  if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
+    let msg = ffi_js_str(
+      ffi_js_prop(raw_res, "error"),
+      "Failed transaction rollback",
+    )
+    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
+    return Failure(classify_sql_error(msg, code, "transaction"))
+  }
+  Success(())
 }

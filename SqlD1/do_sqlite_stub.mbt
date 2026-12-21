@@ -14,6 +14,9 @@ fn raw_do_sqlite_is_valid(_sql : RawDoSqlite) -> Bool {
 }
 
 ///|
+fn raw_do_sqlite_in_transaction(_sql : RawDoSqlite) -> Bool {
+  false
+}
 
 ///|
 fn raw_do_sqlite_exec_sync(
@@ -40,4 +43,40 @@ async fn raw_do_sqlite_execute(
   _params : Array[@Sql.SqlValue],
 ) -> @Concurrent.Outcome[@Sql.SqlResult, @Sql.SqlError] noraise {
   Failure(d1_unsupported_error("DoSqliteClient", "execute"))
+}
+
+///|
+#warnings("-unused_async")
+async fn raw_do_sqlite_tx_open(
+  _storage_sql : RawDoSqlite,
+  _depth : Int32,
+) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise {
+  Failure(d1_unsupported_error("DoSqliteClient", "transaction"))
+}
+
+///|
+#warnings("-unused_async")
+async fn raw_do_sqlite_tx_close(
+  _storage_sql : RawDoSqlite,
+  _depth : Int32,
+) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise {
+  Failure(d1_unsupported_error("DoSqliteClient", "transaction"))
+}
+
+///|
+#warnings("-unused_async")
+async fn raw_do_sqlite_tx_mark_rollback(
+  _storage_sql : RawDoSqlite,
+  _depth : Int32,
+) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise {
+  Failure(d1_unsupported_error("DoSqliteClient", "transaction"))
+}
+
+///|
+#warnings("-unused_async")
+async fn raw_do_sqlite_tx_rollback_and_close(
+  _storage_sql : RawDoSqlite,
+  _depth : Int32,
+) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise {
+  Failure(d1_unsupported_error("DoSqliteClient", "transaction"))
 }

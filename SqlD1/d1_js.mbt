@@ -69,6 +69,10 @@ extern "js" fn ffi_js_object_keys(obj : JsVal) -> FixedArray[String] =
   #| (obj) => (obj && typeof obj === "object") ? Object.keys(obj) : []
 
 ///|
+extern "js" fn ffi_js_string_array(val : JsVal) -> FixedArray[String] =
+  #| (val) => Array.isArray(val) ? val.map((x) => String(x)) : []
+
+///|
 extern "js" fn ffi_js_changes(meta : JsVal) -> Double =
   #| (meta) => {
   #|   if (!meta || typeof meta !== "object") return 0;
@@ -122,12 +126,33 @@ extern "js" fn ffi_d1_execute_promise(
   #|     if (params && params.length > 0) {
   #|       stmt = stmt.bind(...params);
   #|     }
+  #|     const stripped = String(sql)
+  #|       .replace(/^\s*(?:--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/\s*)*/g, "")
+  #|       .trimStart();
+  #|     const returnsRows =
+  #|       /^(?:SELECT|WITH|VALUES|PRAGMA|EXPLAIN)\b/i.test(stripped) ||
+  #|       /\bRETURNING\b/i.test(stripped);
+  #|     if (returnsRows && typeof stmt.raw === "function") {
+  #|       const rawRes = await stmt.raw({ columnNames: true });
+  #|       if (rawRes && !Array.isArray(rawRes) && (rawRes.success === false || rawRes.error)) {
+  #|         throw new Error(String(rawRes.error || "D1 query failed"));
+  #|       }
+  #|       const arr = Array.isArray(rawRes) ? rawRes : [];
+  #|       if (arr.length === 0) {
+  #|         return { ok: true, raw: true, columnNames: [], results: [], meta: { changes: 0 } };
+  #|       }
+  #|       const columnNames = Array.isArray(arr[0]) ? arr[0].map(String) : [];
+  #|       const rows = arr.slice(1);
+  #|       const changes = /\bRETURNING\b/i.test(stripped) ? rows.length : 0;
+  #|       return { ok: true, raw: true, columnNames, results: rows, meta: { changes } };
+  #|     }
   #|     const res = await stmt.all();
   #|     if (res && (res.success === false || res.error)) {
   #|       throw new Error(String(res.error || "D1 query failed"));
   #|     }
   #|     return {
   #|       ok: true,
+  #|       raw: false,
   #|       results: Array.isArray(res && res.results) ? res.results : [],
   #|       meta: (res && res.meta) || {},
   #|     };
@@ -224,8 +249,6 @@ fn js_to_sql_value(val : JsVal) -> @Sql.SqlValue {
 }
 
 ///|
-
-///|
 fn classify_sql_error(
   msg : String,
   code : String?,
@@ -267,6 +290,41 @@ fn extract_command_verb(sql : String) -> String {
     idx = idx + 1
   }
   trimmed[:idx].to_owned().to_upper()
+}
+
+///|
+fn decode_raw_rows_result(
+  sql : String,
+  raw_rows : JsVal,
+  explicit_cols : FixedArray[String],
+  changes : Int64,
+) -> @Sql.SqlResult {
+  let n = ffi_js_array_len(raw_rows)
+  let col_names = Array::from_iter(explicit_cols.iter())
+  let cols : Array[@Sql.Column] = Array(capacity=col_names.length())
+  for idx, name in col_names {
+    cols.push({ name, type_id: idx, })
+  }
+  let rows : Array[@Sql.Row] = Array(capacity=n)
+  for i = 0; i < n; i = i + 1 {
+    let row_arr = ffi_js_array_get(raw_rows, i)
+    let width = if col_names.length() > 0 {
+      col_names.length()
+    } else {
+      ffi_js_array_len(row_arr)
+    }
+    let vals : Array[@Sql.SqlValue] = Array(capacity=width)
+    for c = 0; c < width; c = c + 1 {
+      vals.push(js_to_sql_value(ffi_js_array_get(row_arr, c)))
+    }
+    rows.push(@Sql.Row::make(col_names[:], vals[:]))
+  }
+  {
+    command: extract_command_verb(sql),
+    rows_affected: changes,
+    columns: cols,
+    rows,
+  }
 }
 
 ///|
@@ -347,7 +405,12 @@ async fn raw_d1_execute(
   let results = ffi_js_prop(raw_res, "results")
   let meta = ffi_js_prop(raw_res, "meta")
   let changes = ffi_js_changes(meta).to_int64()
-  Success(decode_rows_result(sql, results, changes, None))
+  if ffi_js_bool(ffi_js_prop(raw_res, "raw")) {
+    let cols = ffi_js_string_array(ffi_js_prop(raw_res, "columnNames"))
+    Success(decode_raw_rows_result(sql, results, cols, changes))
+  } else {
+    Success(decode_rows_result(sql, results, changes, None))
+  }
 }
 
 ///|

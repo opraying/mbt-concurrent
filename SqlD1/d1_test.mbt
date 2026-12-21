@@ -16,6 +16,7 @@ test "SqlD1 config and compiler defaults" {
     config=do_cfg,
   )
   assert_eq(do_client.sql().driver(), "cloudflare-do-sqlite")
+  assert_eq(do_client.in_transaction(), false)
   assert_true(client.connection().is_open() == false)
   assert_true(do_client.connection().is_open() == false)
 }
@@ -33,7 +34,7 @@ async test "SqlD1 invalid handle returns explicit SqlError" {
 }
 
 ///|
-async test "SqlD1 with_transaction surfaces custom tx_disabled_msg" {
+async test "SqlD1 with_transaction surfaces D1 tx_disabled_msg and explicit DO error on invalid handle" {
   let d1_client = @SqlD1.D1Client::make(@SqlD1.D1Handle::from_handle_id(999996))
   let d1_out : @Concurrent.Outcome[Int32, @Sql.SqlError] = d1_client
     .sql()
@@ -48,16 +49,28 @@ async test "SqlD1 with_transaction surfaces custom tx_disabled_msg" {
   let do_client = @SqlD1.DoSqliteClient::make(
     @SqlD1.DoSqliteHandle::from_handle_id(999995),
   )
-  let do_out : @Concurrent.Outcome[Int32, @Sql.SqlError] = do_client
-    .sql()
-    .with_transaction(_ => Success(1))
+  let do_out : @Concurrent.Outcome[Int32, @Sql.SqlError] = do_client.with_transaction(_ => {
+      Success(1)
+    },
+  )
   match do_out {
     Failure(e) | FailureWithCleanup(e, _) =>
       assert_true(
-        e
-        .message()
-        .contains("Cloudflare Durable Object SQLite forbids SQL BEGIN/COMMIT"),
+        e.message().contains("requires target=js") ||
+        e.message().contains("Transactions require Durable Object storage"),
       )
-    _ => fail("expected Failure with DO SQLite tx_disabled_msg")
+    _ => fail("expected Failure on invalid DO SQLite handle")
+  }
+  let lifted_out : @Concurrent.Outcome[Int32, String] = do_client.with_transaction_lift(
+    _ => Success(1),
+    lift=e => e.message(),
+  )
+  match lifted_out {
+    Failure(msg) | FailureWithCleanup(msg, _) =>
+      assert_true(
+        msg.contains("requires target=js") ||
+        msg.contains("Transactions require Durable Object storage"),
+      )
+    _ => fail("expected lifted Failure on invalid DO SQLite handle")
   }
 }

@@ -57,6 +57,44 @@ fn d1_unsupported_error(driver : String, op : String) -> @Sql.SqlError {
 }
 
 ///|
+fn make_sqlite_compiler(
+  transform_query_names : ((String) -> String)?,
+) -> @Sql.Compiler {
+  match transform_query_names {
+    Some(tf) => @Sql.Compiler::sqlite(transform=tf)
+    None => @Sql.Compiler::sqlite()
+  }
+}
+
+///|
+fn make_sqlite_row_transform(
+  transform_result_names : ((String) -> String)?,
+) -> ((ArrayView[@Sql.Row]) -> Array[@Sql.Row])? {
+  match transform_result_names {
+    Some(tf) => {
+      let dt = @Sql.default_transforms(tf)
+      Some(rows => dt.array(rows))
+    }
+    None => None
+  }
+}
+
+///|
+fn make_sqlite_span_attrs(
+  database_name : String,
+  span_attributes : ArrayView[(String, String)],
+) -> Array[(String, String)] {
+  let attrs : Array[(String, String)] = [
+    ("db.system.name", "sqlite"),
+    ("db.namespace", database_name),
+  ]
+  for pair in span_attributes {
+    attrs.push(pair)
+  }
+  attrs
+}
+
+///|
 #warnings("-unused_async")
 fn build_sqlite_client(
   conn : @Sql.SqlConnection,
@@ -70,25 +108,9 @@ fn build_sqlite_client(
   let acq = @Sql.SqlClient::make_sqlite_acquirers(connection=conn, is_transaction=_ => {
     false
   })
-  let attrs : Array[(String, String)] = [
-    ("db.system.name", "sqlite"),
-    ("db.namespace", database_name),
-  ]
-  for pair in span_attributes {
-    attrs.push(pair)
-  }
-  let compiler = match transform_query_names {
-    Some(tf) => @Sql.Compiler::sqlite(transform=tf)
-    None => @Sql.Compiler::sqlite()
-  }
-  let transform_rows : ((ArrayView[@Sql.Row]) -> Array[@Sql.Row])? = match
-    transform_result_names {
-    Some(tf) => {
-      let dt = @Sql.default_transforms(tf)
-      Some(rows => dt.array(rows))
-    }
-    None => None
-  }
+  let attrs = make_sqlite_span_attrs(database_name, span_attributes)
+  let compiler = make_sqlite_compiler(transform_query_names)
+  let transform_rows = make_sqlite_row_transform(transform_result_names)
   @Sql.SqlClient::make(
     acquirer=acq.acquirer,
     transaction_acquirer=acq.transaction_acquirer,

@@ -1,5 +1,5 @@
 ///|
-/// Opaque handle to Cloudflare Durable Object SQLite (`ctx.storage.sql`).
+/// Opaque handle to Cloudflare Durable Object SQLite (`ctx.storage.sql` or `ctx.storage`).
 pub struct DoSqliteHandle {
   priv raw : RawDoSqlite
 }
@@ -25,13 +25,59 @@ let do_sqlite_client_tag : @Layer.ServiceTag[DoSqliteClient] = @Layer.ServiceTag
 )
 
 ///|
+let do_tx_begin_sentinel : String = "\u0000__mbt_do_tx_begin__"
+
+///|
+let do_tx_rollback_sentinel : String = "\u0000__mbt_do_tx_rollback__"
+
+///|
+let do_tx_savepoint_prefix : String = "\u0000__mbt_do_tx_savepoint:"
+
+///|
+let do_tx_release_prefix : String = "\u0000__mbt_do_tx_release:"
+
+///|
+let do_tx_rollback_sp_prefix : String = "\u0000__mbt_do_tx_rollback_sp:"
+
+///|
+fn empty_tx_control_result() -> @Sql.SqlResult {
+  { command: "", rows_affected: 0L, columns: [], rows: [], }
+}
+
+///|
+fn parse_savepoint_depth(name : String) -> Int32 {
+  let prefix = "effect_sql_"
+  let suffix = if name.has_prefix(prefix) {
+    name[prefix.length():].to_owned()
+  } else {
+    name
+  }
+  let mut acc = 0
+  let mut saw_digit = false
+  for ch in suffix {
+    if ch >= '0' && ch <= '9' {
+      saw_digit = true
+      acc = acc * 10 + (ch.to_int() - '0'.to_int())
+    } else {
+      break
+    }
+  }
+  if saw_digit && acc > 0 {
+    acc
+  } else {
+    1
+  }
+}
+
+///|
 /// Service tag for `DoSqliteClient`.
 pub fn DoSqliteClient::tag() -> @Layer.ServiceTag[DoSqliteClient] {
   do_sqlite_client_tag
 }
 
 ///|
-/// Builds an `@Sql.SqlConnection` over Cloudflare DO `ctx.storage.sql`.
+/// Builds an `@Sql.SqlConnection` over Cloudflare DO `ctx.storage.sql` with async
+/// `ctx.storage.transaction(...)` lifecycle control hooks.
 pub fn DoSqliteClient::make_connection(
   handle : DoSqliteHandle,
 ) -> @Sql.SqlConnection {
@@ -39,7 +85,33 @@ pub fn DoSqliteClient::make_connection(
     @Sql.SqlResult,
     @Sql.SqlError,
   ] noraise = async fn(sql, params, _prepared) noraise {
-    raw_do_sqlite_execute(handle.raw, sql, params)
+    if sql == do_tx_begin_sentinel {
+      raw_do_sqlite_tx_open(handle.raw, 0).map(_ => empty_tx_control_result())
+    } else if sql == do_tx_rollback_sentinel {
+      raw_do_sqlite_tx_rollback_and_close(handle.raw, 0).map(_ => {
+        empty_tx_control_result()
+      })
+    } else if sql.has_prefix(do_tx_savepoint_prefix) {
+      let name = sql[do_tx_savepoint_prefix.length():].to_owned()
+      let depth = parse_savepoint_depth(name)
+      raw_do_sqlite_tx_open(handle.raw, depth).map(_ => {
+        empty_tx_control_result()
+      })
+    } else if sql.has_prefix(do_tx_rollback_sp_prefix) {
+      let name = sql[do_tx_rollback_sp_prefix.length():].to_owned()
+      let depth = parse_savepoint_depth(name)
+      raw_do_sqlite_tx_mark_rollback(handle.raw, depth).map(_ => {
+        empty_tx_control_result()
+      })
+    } else if sql.has_prefix(do_tx_release_prefix) {
+      let name = sql[do_tx_release_prefix.length():].to_owned()
+      let depth = parse_savepoint_depth(name)
+      raw_do_sqlite_tx_close(handle.raw, depth).map(_ => {
+        empty_tx_control_result()
+      })
+    } else {
+      raw_do_sqlite_execute(handle.raw, sql, params)
+    }
   }
   @Sql.SqlConnection::make(execute~, is_open=() => {
     raw_do_sqlite_is_valid(handle.raw)
@@ -53,16 +125,56 @@ pub fn DoSqliteClient::make(
   config~ : DoSqliteConfig = DoSqliteConfig::make(),
 ) -> DoSqliteClient {
   let conn = DoSqliteClient::make_connection(handle)
-  let sql = build_sqlite_client(
-    conn,
-    "cloudflare-do-sqlite",
+  let in_tx = (_conn : @Sql.SqlConnection) => {
+    raw_do_sqlite_in_transaction(handle.raw)
+  }
+  let acq = @Sql.SqlClient::make_sqlite_acquirers(
+    connection=conn,
+    is_transaction=in_tx,
+  )
+  let attrs = make_sqlite_span_attrs(
     config.database_name,
-    config.transform_query_names,
-    config.transform_result_names,
     config.span_attributes,
-    "Cloudflare Durable Object SQLite forbids SQL BEGIN/COMMIT via exec(); use DoSqliteClient::transaction_sync(...) instead",
+  )
+  let compiler = make_sqlite_compiler(config.transform_query_names)
+  let transform_rows = make_sqlite_row_transform(config.transform_result_names)
+  let sql = @Sql.SqlClient::make(
+    acquirer=acq.acquirer,
+    transaction_acquirer=acq.transaction_acquirer,
+    compiler~,
+    driver="cloudflare-do-sqlite",
+    transform_rows?,
+    span_attributes=attrs,
+    begin=do_tx_begin_sentinel,
+    commit=async fn(_conn) noraise { raw_do_sqlite_tx_close(handle.raw, 0) },
+    rollback=do_tx_rollback_sentinel,
+    savepoint=name => do_tx_savepoint_prefix + name,
+    release_savepoint=name => do_tx_release_prefix + name,
+    rollback_savepoint=name => do_tx_rollback_sp_prefix + name,
+    is_transaction=in_tx,
   )
   { raw: handle.raw, sql, config, conn, }
+}
+
+///|
+/// Runs `f` inside an async Cloudflare Durable Object `ctx.storage.transaction(...)` scope,
+/// committing on `Success` and rolling back automatically on `Failure`, `Defect`, or `Interrupted`.
+/// Nested calls on the transaction-bound `@Sql.SqlClient` open nested `storage.transaction(...)` levels.
+pub async fn[A] DoSqliteClient::with_transaction(
+  self : DoSqliteClient,
+  f : async (@Sql.SqlClient) -> @Concurrent.Outcome[A, @Sql.SqlError],
+) -> @Concurrent.Outcome[A, @Sql.SqlError] noraise {
+  self.sql.with_transaction(f)
+}
+
+///|
+/// `with_transaction` for a callback with its own error type; `lift` embeds transaction `SqlError`s into `E`.
+pub async fn[A, E] DoSqliteClient::with_transaction_lift(
+  self : DoSqliteClient,
+  f : async (@Sql.SqlClient) -> @Concurrent.Outcome[A, E],
+  lift~ : (@Sql.SqlError) -> E,
+) -> @Concurrent.Outcome[A, E] noraise {
+  self.sql.with_transaction_lift(f, lift~)
 }
 
 ///|

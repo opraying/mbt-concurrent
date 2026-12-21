@@ -610,3 +610,101 @@ async test "PlatformCloudflare CfAccess JWKS refresh, poison defense, cookie/ser
     closed_ws.close() is Failure(@PlatformCloudflare.DurableObjectError(_)),
   )
 }
+
+///|
+extern "js" fn ffi_test_install_do_state_for_sql(id : Int32) -> Unit =
+  #| (id) => {
+  #|   let store = [];
+  #|   const state = {
+  #|     id: { toString: () => "deadbeef01", name: "room-sql" },
+  #|     storage: {
+  #|       sql: {
+  #|         exec(query, ...params) {
+  #|           if (query.includes("DUP_COLS")) {
+  #|             return {
+  #|               columnNames: ["id", "id"],
+  #|               rowsWritten: 0,
+  #|               raw() { return [[11, 22]][Symbol.iterator](); },
+  #|             };
+  #|           }
+  #|           if (query.trimStart().toUpperCase().startsWith("INSERT")) {
+  #|             store.push([params[0]]);
+  #|             return { columnNames: [], rowsWritten: 1, raw() { return [][Symbol.iterator](); } };
+  #|           }
+  #|           return {
+  #|             columnNames: ["v"],
+  #|             rowsWritten: 0,
+  #|             raw() { return store.slice()[Symbol.iterator](); },
+  #|           };
+  #|         },
+  #|       },
+  #|       async transaction(fn) {
+  #|         const snap = store.slice();
+  #|         let rolledBack = false;
+  #|         const txn = { rollback() { rolledBack = true; } };
+  #|         try {
+  #|           const out = await fn(txn);
+  #|           if (rolledBack) store = snap;
+  #|           return out;
+  #|         } catch (e) {
+  #|           store = snap;
+  #|           throw e;
+  #|         }
+  #|       },
+  #|     },
+  #|   };
+  #|   if (!(globalThis.__mbtCfBridge instanceof Map)) {
+  #|     globalThis.__mbtCfBridge = new Map();
+  #|   }
+  #|   globalThis.__mbtCfBridge.set(id, state);
+  #| }
+
+///|
+async test "PlatformCloudflare CfDurableObjectState::sql_client supports async with_transaction and duplicate columns" {
+  ffi_test_install_do_state_for_sql(610)
+  let do_state = @PlatformCloudflare.CfDurableObjectState::from_handle_id(610)
+  let sql_client = do_state.sql_client()
+  match
+    sql_client.with_transaction(async fn(tx) {
+      tx
+      .unsafe_("INSERT INTO events VALUES (?)", params=[
+        @Sql.SqlValue::Text("committed"),
+      ])
+      .execute()
+      .map(_ => ())
+    }) {
+    Success(_) => ()
+    _ => fail("expected DO state sql_client with_transaction commit")
+  }
+  let abort_out : @Concurrent.Outcome[Unit, @Sql.SqlError] = sql_client
+    .sql()
+    .with_transaction(async fn(tx) {
+      let _ = tx
+        .unsafe_("INSERT INTO events VALUES (?)", params=[
+          @Sql.SqlValue::Text("aborted"),
+        ])
+        .execute()
+      Failure(@Sql.SqlError::unknown("abort", operation="test"))
+    })
+  match abort_out {
+    Failure(_) => ()
+    _ => fail("expected DO state sql_client with_transaction rollback")
+  }
+  match sql_client.sql().unsafe_("SELECT v FROM events").raw() {
+    Success(res) => {
+      assert_eq(res.rows.length(), 1)
+      assert_eq(res.rows[0].at(0), Some(@Sql.SqlValue::Text("committed")))
+    }
+    _ => fail("expected 1 committed row")
+  }
+  match
+    sql_client.sql().unsafe_("SELECT 11 AS id, 22 AS id -- DUP_COLS").raw() {
+    Success(res) => {
+      assert_eq(res.rows.length(), 1)
+      assert_eq(res.rows[0].length(), 2)
+      assert_eq(res.rows[0].at(0), Some(@Sql.SqlValue::Int(11L)))
+      assert_eq(res.rows[0].at(1), Some(@Sql.SqlValue::Int(22L)))
+    }
+    _ => fail("expected duplicate columns preserved via DO state sql_client")
+  }
+}

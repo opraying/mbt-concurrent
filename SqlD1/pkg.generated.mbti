@@ -2,6 +2,7 @@
 package "opraying/concurrent/SqlD1"
 
 import {
+  "opraying/concurrent/Concurrent",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Sql",
 }
@@ -49,6 +50,8 @@ pub fn DoSqliteClient::make_connection(DoSqliteHandle) -> @Sql.SqlConnection
 pub fn DoSqliteClient::sql(Self) -> @Sql.SqlClient
 pub fn DoSqliteClient::tag() -> @Layer.ServiceTag[Self]
 pub fn[A] DoSqliteClient::transaction_sync(Self, () -> A raise @Sql.SqlError) -> A raise @Sql.SqlError
+pub async fn[A] DoSqliteClient::with_transaction(Self, async (@Sql.SqlClient) -> @Concurrent.Outcome[A, @Sql.SqlError]) -> @Concurrent.Outcome[A, @Sql.SqlError] noraise
+pub async fn[A, E] DoSqliteClient::with_transaction_lift(Self, async (@Sql.SqlClient) -> @Concurrent.Outcome[A, E], lift~ : (@Sql.SqlError) -> E) -> @Concurrent.Outcome[A, E] noraise
 
 pub struct DoSqliteConfig {
   database_name : String
