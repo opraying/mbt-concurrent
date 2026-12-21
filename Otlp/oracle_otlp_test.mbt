@@ -92,6 +92,21 @@ fn ootlp_run(op : String, input : Json) -> Json raise {
     "traces.protobuf" => ootlp_body_bytes(pb.traces(payload))
     "metrics.protobuf" => ootlp_body_bytes(pb.metrics(payload))
     "logs.protobuf" => ootlp_body_bytes(pb.logs(payload))
+    "resource.unknown_to_attr" =>
+      @Otlp.OtlpResource::unknown_to_attribute_value(payload).to_json()
+    "resource.entries_to_attrs" => {
+      guard payload is Array(rows) else { fail("expected array of entries") }
+      let pairs : Array[(String, Json)] = []
+      for row in rows {
+        guard row is Array(pair) && pair.length() == 2 && pair[0] is String(k) else {
+          fail("expected [key, val] pair")
+        }
+        pairs.push((k, pair[1]))
+      }
+      Json::array(
+        @Otlp.OtlpResource::entries_to_attributes(pairs).map(kv => kv.to_json()),
+      )
+    }
     _ => fail("otlp oracle: unknown op \{op}")
   }
 }

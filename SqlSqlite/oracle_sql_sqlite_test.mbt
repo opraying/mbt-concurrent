@@ -107,7 +107,9 @@ fn oss_snake_to_camel(s : String) -> String {
   let out = StringBuilder()
   let mut upper = false
   for c in s {
-    if c == '_' {
+    if c == '_' && out.is_empty() {
+      out.write_char(c)
+    } else if c == '_' {
       upper = true
     } else if upper && c >= 'a' && c <= 'z' {
       out.write_char((c.to_int() - 32).unsafe_to_char())
@@ -940,6 +942,34 @@ async test "oracle sql_sqlite: SqlSqlite matches live @effect/sql-sqlite-node 4.
   recorded["tx_begin_modes"] = oss_run_tx_begin_modes()
   recorded["errors_variants"] = oss_run_errors_variants()
   recorded["types_misc"] = oss_run_types_misc()
+  if @json.parse(oracle_sql_sqlite_fixture) is Object(root) &&
+    root.get("cases") is Some(Array(cs)) {
+    for c in cs {
+      if c is Object(co) &&
+        co.get("op") is Some(String(op)) &&
+        co.get("in") is Some(inp) {
+        match op {
+          "w22_query" =>
+            if inp is Object(io) && io.get("id") is Some(String(id)) {
+              recorded["w22_query/" + id] = oss_run_w22_query(inp)
+            }
+          "w22_error" =>
+            if inp is Object(io) && io.get("id") is Some(String(id)) {
+              recorded["w22_error/" + id] = oss_run_w22_error(inp)
+            }
+          "w22_transform" =>
+            if inp is Object(io) && io.get("kind") is Some(String(k)) {
+              recorded["w22_transform/" + k] = oss_run_w22_transform(k)
+            }
+          "w22_tx" =>
+            if inp is Object(io) && io.get("kind") is Some(String(k)) {
+              recorded["w22_tx/" + k] = oss_run_w22_tx(k)
+            }
+          _ => ()
+        }
+      }
+    }
+  }
   oracle_check(
     "sql_sqlite",
     oracle_sql_sqlite_fixture,
@@ -961,6 +991,24 @@ async test "oracle sql_sqlite: SqlSqlite matches live @effect/sql-sqlite-node 4.
             Object(o) =>
               match o.get("kind") {
                 Some(String(k)) => "error_mapping/" + k
+                _ => op
+              }
+            _ => op
+          }
+        "w22_query" | "w22_error" =>
+          match input {
+            Object(o) =>
+              match o.get("id") {
+                Some(String(id)) => op + "/" + id
+                _ => op
+              }
+            _ => op
+          }
+        "w22_transform" | "w22_tx" =>
+          match input {
+            Object(o) =>
+              match o.get("kind") {
+                Some(String(k)) => op + "/" + k
                 _ => op
               }
             _ => op

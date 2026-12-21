@@ -64,6 +64,11 @@ async fn osp_run_kv(
     "clear" => ignore(kv.clear())
     "clear_prefix" => ignore(kv.clear_prefix("app:"))
     "clear_prefix_special" => ignore(kv.clear_prefix("a%b_c!d[e]"))
+    "set_empty_str" => ignore(kv.set("k_empty", ""))
+    "set_empty_bytes" => ignore(kv.set_bytes("k_empty_b", b""))
+    "has" => ignore(kv.has("k1"))
+    "clear_prefix_unicode" => ignore(kv.clear_prefix("前缀:"))
+    "clear_prefix_backslash" => ignore(kv.clear_prefix("dir\\sub_100%"))
     _ => fail("sql_persistence oracle: unknown kv op \{op}")
   }
   osp_stmts_json(driver)
@@ -125,6 +130,37 @@ async fn osp_run_rp_single(
       )
     "remove" => ignore(store.remove("u1"))
     "clear" => ignore(store.clear())
+    "get_many_single" => ignore(store.get_many(["u1"]))
+    "set_many_single" => {
+      let s1 = rp.make_store(store_id~, persistable=osp_persistable(), time_to_live=(
+        _ex,
+        _k,
+      ) => @Concurrent.Duration::millis(1000L))
+      driver.clear()
+      ignore(s1.set_many([("u1", @Concurrent.Exit::succeed("solo"))]))
+    }
+    "set_many_all_inf" => {
+      let s2 = rp.make_store(store_id~, persistable=osp_persistable(), time_to_live=(
+        _ex,
+        _k,
+      ) => @Concurrent.Duration::Infinity)
+      driver.clear()
+      ignore(
+        s2.set_many([
+          ("u1", @Concurrent.Exit::succeed("a")),
+          ("u2", @Concurrent.Exit::succeed("b")),
+        ]),
+      )
+    }
+    "set_1ms_ttl" =>
+      ignore(
+        store.set(
+          "u3",
+          @Concurrent.Exit::succeed("carol"),
+          ttl=@Concurrent.Duration::millis(1L),
+        ),
+      )
+    "get_many_three" => ignore(store.get_many(["u1", "u2", "u3"]))
     _ => fail("sql_persistence oracle: unknown rp_single op \{op}")
   }
   osp_stmts_json(driver)
@@ -201,6 +237,39 @@ async fn osp_run_rp_multi(
       )
     "remove" => ignore(store.remove("o1"))
     "clear" => ignore(store.clear())
+    "get_many_single" => ignore(store.get_many(["o1"]))
+    "set_many_single" => {
+      let s1 = rp.make_store(store_id~, persistable=osp_persistable(), time_to_live=(
+        _ex,
+        _k,
+      ) => @Concurrent.Duration::millis(1000L))
+      ignore(s1.get("__init__"))
+      driver.clear()
+      ignore(s1.set_many([("o1", @Concurrent.Exit::succeed("solo"))]))
+    }
+    "set_many_all_inf" => {
+      let s2 = rp.make_store(store_id~, persistable=osp_persistable(), time_to_live=(
+        _ex,
+        _k,
+      ) => @Concurrent.Duration::Infinity)
+      ignore(s2.get("__init__"))
+      driver.clear()
+      ignore(
+        s2.set_many([
+          ("o1", @Concurrent.Exit::succeed("a")),
+          ("o2", @Concurrent.Exit::succeed("b")),
+        ]),
+      )
+    }
+    "set_1ms_ttl" =>
+      ignore(
+        store.set(
+          "o3",
+          @Concurrent.Exit::succeed("one"),
+          ttl=@Concurrent.Duration::millis(1L),
+        ),
+      )
+    "get_many_three" => ignore(store.get_many(["o1", "o2", "o3"]))
     _ => fail("sql_persistence oracle: unknown rp_multi op \{op}")
   }
   osp_stmts_json(driver)
@@ -210,10 +279,12 @@ async fn osp_run_rp_multi(
 async test "oracle sql_persistence: KeyValueStoreSql and ResultPersistenceSql match Effect per dialect" {
   let kv_ops = [
     "ddl", "set_str", "set_bytes", "get", "get_bytes", "remove", "keys", "clear",
-    "clear_prefix", "clear_prefix_special",
+    "clear_prefix", "clear_prefix_special", "set_empty_str", "set_empty_bytes", "has",
+    "clear_prefix_unicode", "clear_prefix_backslash",
   ]
   let rp_ops = [
     "init", "get", "get_many", "set_ttl", "set_inf", "set_many", "remove", "clear",
+    "get_many_single", "set_many_single", "set_many_all_inf", "set_1ms_ttl", "get_many_three",
   ]
   let recorded : Map[String, Json] = Map([])
   for dialect_name in ["pg", "mysql", "mssql", "sqlite"] {

@@ -162,8 +162,5 @@ test "OtlpResource.unknown_to_attribute_value mirrors Effect's conversion" {
     conv([1, "a", [true]]),
     ArrayValue([IntValue(1L), StringValue("a"), ArrayValue([BoolValue(true)])]),
   )
-  match conv({ "k": 1 }) {
-    KvListValue(kvs) => assert_eq(kvs.map(kv => kv.key), ["k"])
-    other => fail("expected kvlist, got \{other}")
-  }
+  assert_eq(conv({ "k": 1 }), StringValue("{\"k\":1}"))
 }

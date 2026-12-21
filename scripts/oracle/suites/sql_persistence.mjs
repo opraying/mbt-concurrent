@@ -84,7 +84,12 @@ export const suite = {
             keys: yield* runOp(kv.keys),
             clear: yield* runOp(kv.clear),
             clear_prefix: yield* runOp(kv.clearPrefix("app:")),
-            clear_prefix_special: yield* runOp(kv.clearPrefix("a%b_c!d[e]"))
+            clear_prefix_special: yield* runOp(kv.clearPrefix("a%b_c!d[e]")),
+            set_empty_str: yield* runOp(kv.set("k_empty", "")),
+            set_empty_bytes: yield* runOp(kv.set("k_empty_b", new Uint8Array([]))),
+            has: yield* runOp(kv.has("k1")),
+            clear_prefix_unicode: yield* runOp(kv.clearPrefix("前缀:")),
+            clear_prefix_backslash: yield* runOp(kv.clearPrefix("dir\\sub_100%"))
           }
         })).pipe(Effect.provide(Reactivity.layer))
 
@@ -131,7 +136,12 @@ export const suite = {
               ["u2", { _tag: "Success", value: "bob" }, undefined]
             ])),
             remove: yield* runOp(store.remove("u1")),
-            clear: yield* runOp(store.clear)
+            clear: yield* runOp(store.clear),
+            get_many_single: yield* runOp(store.getMany(["u1"])),
+            set_many_single: yield* runOp(store.setMany([["u1", { _tag: "Success", value: "solo" }, Duration.millis(1000)]])),
+            set_many_all_inf: yield* runOp(store.setMany([["u1", { _tag: "Success", value: "a" }, undefined], ["u2", { _tag: "Success", value: "b" }, undefined]])),
+            set_1ms_ttl: yield* runOp(store.set("u3", { _tag: "Success", value: "carol" }, Duration.millis(1))),
+            get_many_three: yield* runOp(store.getMany(["u1", "u2", "u3"]))
           }
         })).pipe(Effect.provide(Reactivity.layer), Effect.provide(TestClock.layer()))
 
@@ -179,7 +189,12 @@ export const suite = {
               ["o2", { _tag: "Success", value: "done" }, undefined]
             ])),
             remove: yield* runOp(store.remove("o1")),
-            clear: yield* runOp(store.clear)
+            clear: yield* runOp(store.clear),
+            get_many_single: yield* runOp(store.getMany(["o1"])),
+            set_many_single: yield* runOp(store.setMany([["o1", { _tag: "Success", value: "solo" }, Duration.millis(1000)]])),
+            set_many_all_inf: yield* runOp(store.setMany([["o1", { _tag: "Success", value: "a" }, undefined], ["o2", { _tag: "Success", value: "b" }, undefined]])),
+            set_1ms_ttl: yield* runOp(store.set("o3", { _tag: "Success", value: "one" }, Duration.millis(1))),
+            get_many_three: yield* runOp(store.getMany(["o1", "o2", "o3"]))
           }
         })).pipe(Effect.provide(Reactivity.layer), Effect.provide(TestClock.layer()))
 

@@ -118,15 +118,52 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
     UntilExecuted,
   )
   finished.val = false
+  offer(
+    "offer_zero_delay",
+    "job-zd",
+    "{\"n\":0}",
+    false,
+    Some(@Concurrent.Duration::zero()),
+    UntilRemoved,
+  )
+  offer(
+    "offer_unicode",
+    "job-u",
+    "{\"msg\":\"你好'world\\\\\"}",
+    true,
+    None,
+    UntilRemoved,
+  )
+  offer(
+    "offer_delayed_until_executed",
+    "job-du",
+    "true",
+    true,
+    Some(@Concurrent.Duration::millis(2500L)),
+    UntilExecuted,
+  )
+  finished.val = true
+  offer(
+    "offer_delayed_until_executed_finished",
+    "job-duf",
+    "null",
+    true,
+    Some(@Concurrent.Duration::millis(2500L)),
+    UntilExecuted,
+  )
+  finished.val = false
   let retry_delay = (_ : Int32) => @Concurrent.Duration::millis(1500L)
-  let take_with = async fn(
+  let take_with_opts = async fn(
     label : String,
     settlement : @Persistence.PersistedQueueSettlement,
     row : Array[@Sql.SqlValue],
+    queue_name : String,
+    max_attempts : Int32,
+    rd : (Int32) -> @Concurrent.Duration,
   ) {
     pending.push(row)
     driver.clear()
-    guard store.poll("emails", max_attempts=3, retry_delay~)
+    guard store.poll(queue_name, max_attempts~, retry_delay=rd)
       is Success(Some(claim)) else {
       fail("store oracle: no claim for \{label}")
     }
@@ -141,6 +178,9 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
       fail("store oracle: settle \{label} failed")
     }
     phases["settle_" + label] = opqs_statements(driver)
+  }
+  let take_with = async fn(label, settlement, row) {
+    take_with_opts(label, settlement, row, "emails", 3, retry_delay)
   }
   take_with("complete", Completed, [
     Int(7L),
@@ -166,6 +206,28 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
     Text("null"),
     Int(2L),
   ])
+  take_with_opts(
+    "retry_zero_delay",
+    Failed("Error: transient", delay=None),
+    [Int(11L), Text("job-5"), Text("5"), Int(1L)],
+    "emails",
+    3,
+    (_ : Int32) => @Concurrent.Duration::zero(),
+  )
+  take_with("die", Failed("Error: defect_boom", delay=None), [
+    Int(12L),
+    Text("job-6"),
+    Text("6"),
+    Int(1L),
+  ])
+  take_with_opts(
+    "max1",
+    Failed("Error: once", delay=None),
+    [Int(13L), Text("job-7"), Text("7"), Int(1L)],
+    "emails_max1",
+    1,
+    retry_delay,
+  )
   driver.clear()
   guard store.cleanup(
       time_to_live=@Concurrent.Duration::millis(60000L),
@@ -180,6 +242,24 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
     fail("store oracle: cleanup failed")
   }
   phases["cleanup_completed_only"] = opqs_statements(driver)
+  driver.clear()
+  guard store.cleanup(
+      time_to_live=@Concurrent.Duration::millis(5000L),
+      failed_time_to_live=@Concurrent.Duration::zero(),
+    )
+    is Success(_) else {
+    fail("store oracle: cleanup_failed_zero failed")
+  }
+  phases["cleanup_failed_zero"] = opqs_statements(driver)
+  driver.clear()
+  guard store.cleanup(
+      time_to_live=@Concurrent.Duration::zero(),
+      failed_time_to_live=@Concurrent.Duration::zero(),
+    )
+    is Success(_) else {
+    fail("store oracle: cleanup_both_zero failed")
+  }
+  phases["cleanup_both_zero"] = opqs_statements(driver)
   // lock refresh and expired-lock recovery (Effect runs them on background fibers)
   pending.push([Int(7L), Text("job-1"), Text("1"), Int(3L)])
   guard store.poll("emails", max_attempts=3, retry_delay~)

@@ -847,9 +847,6 @@ pub async fn ResultPersistenceSql::make_sql(
           }
         },
         get_many=async fn(keys, now_ms) noraise {
-          if keys.is_empty() {
-            return Success([])
-          }
           let stmt = sql.statement(
             literal("SELECT id, value FROM ") +
             table_id +
@@ -1018,9 +1015,6 @@ pub fn ResultPersistenceSql::make_sql_multi_table(
           }
         },
         get_many=async fn(keys, now_ms) noraise {
-          if keys.is_empty() {
-            return Success([])
-          }
           match ensure_table("ResultPersistenceSql::multi_table::get_many") {
             Success(_) => ()
             other => return other.map(_ => [])

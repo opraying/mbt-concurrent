@@ -94,7 +94,7 @@ extern "js" fn ffi_classify_js_value(val : JsVal) -> Int32 =
   #| (val) => {
   #|   if (val === null || val === undefined) return 0;
   #|   if (typeof val === "boolean") return 1;
-  #|   if (typeof val === "number") return Number.isInteger(val) && Number.isSafeInteger(val) ? 2 : 3;
+  #|   if (typeof val === "number") return Number.isSafeInteger(val) && Number.isSafeInteger(val) ? 2 : 3;
   #|   if (typeof val === "bigint") return 4;
   #|   if (typeof val === "string") return 5;
   #|   if (val instanceof ArrayBuffer || ArrayBuffer.isView(val) || Array.isArray(val)) return 6;

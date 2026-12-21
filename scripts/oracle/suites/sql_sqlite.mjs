@@ -1070,6 +1070,217 @@ export const suite = {
       })),
     )
 
+
+    // === Wave 22: 46 additional live SQLite cases (query/params, errors, transforms, transactions) ===
+    const w22Queries = [
+      { id: "cte_recursive", setup: [], query: "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 5) SELECT x FROM cnt ORDER BY x", params: [], mode: "rows" },
+      { id: "window_row_number", setup: ["CREATE TABLE s (dept TEXT, amt INTEGER)", "INSERT INTO s VALUES ('a',10),('a',30),('a',20),('b',5),('b',15)"], query: "SELECT dept, amt, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY amt DESC) AS rn, SUM(amt) OVER (PARTITION BY dept) AS tot FROM s ORDER BY dept, rn", params: [], mode: "rows" },
+      { id: "case_coalesce_nullif", setup: [], query: "SELECT COALESCE(NULL, NULL, 'ok') AS c, NULLIF(5, 5) AS n1, NULLIF(5, 6) AS n2, IFNULL(NULL, 42) AS i, IIF(1 < 2, 'yes', 'no') AS b, CASE 2 WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'other' END AS k", params: [], mode: "rows" },
+      { id: "json_functions", setup: [], query: "SELECT json_object('a', 1, 'b', 'hi') AS obj, json_array(1, 'x', NULL) AS arr, json_extract('{\"k\":[10,20]}', '$.k[1]') AS ex, json_type('{\"a\":true}', '$.a') AS jt", params: [], mode: "rows" },
+      { id: "string_functions", setup: [], query: "SELECT substr('abcdef', 2, 3) AS sub, instr('hello world', 'world') AS pos, replace('foo-bar-foo', 'foo', 'baz') AS rep, trim('  hi  ') AS tr, lower('AbC') AS lo, upper('AbC') AS up, length('hello') AS len, hex(x'0a1bff') AS hx, unicode('A') AS uni", params: [], mode: "rows" },
+      { id: "math_typeof", setup: [], query: "SELECT abs(-42) AS a, round(3.14159, 2) AS r, max(3, 9, 1) AS mx, min(3, 9, 1) AS mn, typeof(1) AS ti, typeof(1.5) AS tf, typeof('x') AS tt, typeof(x'00') AS tb, typeof(NULL) AS tn", params: [], mode: "rows" },
+      { id: "set_ops_union_intersect_except", setup: ["CREATE TABLE a (v INTEGER)", "CREATE TABLE b (v INTEGER)", "INSERT INTO a VALUES (1),(2),(3)", "INSERT INTO b VALUES (2),(3),(4)"], query: "SELECT v, 'u' AS k FROM (SELECT v FROM a UNION SELECT v FROM b) UNION ALL SELECT v, 'i' AS k FROM (SELECT v FROM a INTERSECT SELECT v FROM b) UNION ALL SELECT v, 'e' AS k FROM (SELECT v FROM a EXCEPT SELECT v FROM b) ORDER BY k, v", params: [], mode: "rows" },
+      { id: "like_glob_nocase", setup: ["CREATE TABLE w (s TEXT)", "INSERT INTO w VALUES ('Alpha'),('beta'),('100%'),('1000'),('a_b')"], query: "SELECT s FROM w WHERE s LIKE '100!%' ESCAPE '!' OR s COLLATE NOCASE = 'alpha' OR s GLOB 'a?b' ORDER BY s", params: [], mode: "rows" },
+      { id: "order_nulls_first_last", setup: ["CREATE TABLE n (id INTEGER, v INTEGER)", "INSERT INTO n VALUES (1, NULL),(2, 20),(3, 10),(4, NULL)"], query: "SELECT id, v FROM n ORDER BY v ASC NULLS LAST, id ASC LIMIT 3 OFFSET 1", params: [], mode: "rows" },
+      { id: "group_concat_having", setup: ["CREATE TABLE g (grp TEXT, tag TEXT)", "INSERT INTO g VALUES ('x','b'),('x','a'),('x','a'),('y','c')"], query: "SELECT grp, COUNT(DISTINCT tag) AS dc, GROUP_CONCAT(tag, ',') AS joined FROM (SELECT grp, tag FROM g ORDER BY grp, tag) GROUP BY grp HAVING COUNT(*) >= 2", params: [], mode: "rows" },
+      { id: "param_edge_ints", setup: [], query: "SELECT ? AS z, ? AS neg, ? AS i32max, ? AS i32min, ? AS i53max, ? AS i53min", params: [0, -1, 2147483647, -2147483648, 9007199254740991, -9007199254740991], mode: "rows" },
+      { id: "param_edge_floats", setup: [], query: "SELECT ? AS z, ? AS neg, ? AS pi, ? AS big, ? AS tiny", params: [0.0, -0.5, 3.141592653589793, 1e100, -1e-10], mode: "rows" },
+      { id: "param_edge_strings", setup: [], query: "SELECT ? AS emp, ? AS q, ? AS ws, ? AS uni", params: ["", "'\"\\", "a\nb\tc", "你好🚀世界"], mode: "rows" },
+      { id: "param_edge_blobs", setup: [], query: "SELECT ? AS emp, ? AS bin, length(?) AS blen", params: [{ bytes: [] }, { bytes: [0, 1, 127, 128, 254, 255] }, { bytes: [0, 1, 127, 128, 254, 255] }], mode: "rows" },
+      { id: "values_mode_multi", setup: ["CREATE TABLE vm (a INTEGER, b TEXT, c REAL)", "INSERT INTO vm VALUES (1, 'x', 1.5),(2, NULL, -2.5),(NULL, '', 0.0)"], query: "SELECT a, b, c FROM vm ORDER BY rowid", params: [], mode: "values" },
+      { id: "raw_dml_update_multi", setup: ["CREATE TABLE rd (id INTEGER PRIMARY KEY, v INTEGER)", "INSERT INTO rd VALUES (1, 10),(2, 20),(3, 30)"], query: "UPDATE rd SET v = v + 1 WHERE v >= ?", params: [20], mode: "raw" },
+      { id: "exists_and_scalar_subquery", setup: ["CREATE TABLE p (id INTEGER PRIMARY KEY, name TEXT)", "CREATE TABLE c (pid INTEGER, score INTEGER)", "INSERT INTO p VALUES (1,'a'),(2,'b')", "INSERT INTO c VALUES (1,10),(1,25)"], query: "SELECT p.name, EXISTS(SELECT 1 FROM c WHERE c.pid = p.id) AS has_c, (SELECT MAX(score) FROM c WHERE c.pid = p.id) AS max_s FROM p ORDER BY p.id", params: [], mode: "rows" },
+      { id: "generated_columns", setup: ["CREATE TABLE gc (a INTEGER, b INTEGER, s INTEGER GENERATED ALWAYS AS (a + b) STORED, v INTEGER GENERATED ALWAYS AS (a * b) VIRTUAL)", "INSERT INTO gc(a, b) VALUES (3, 4),(5, 6)"], query: "SELECT a, b, s, v FROM gc ORDER BY a", params: [], mode: "rows" },
+      { id: "returning_update_delete", setup: ["CREATE TABLE ret (id INTEGER PRIMARY KEY, name TEXT)", "INSERT INTO ret VALUES (1,'a'),(2,'b'),(3,'c')"], query: "DELETE FROM ret WHERE id >= ? RETURNING id, name", params: [2], mode: "rows" },
+      { id: "upsert_where_clause", setup: ["CREATE TABLE up (k TEXT PRIMARY KEY, v INTEGER)", "INSERT INTO up VALUES ('a', 10),('b', 20)"], query: "INSERT INTO up VALUES ('a', 5),('b', 25),('c', 1) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE excluded.v > up.v RETURNING k, v", params: [], mode: "rows" },
+    ]
+    const decodeParam = (p) => (p && typeof p === "object" && Array.isArray(p.bytes) ? new Uint8Array(p.bytes) : p)
+    for (const q of w22Queries) {
+      add(
+        "query/" + q.id,
+        "w22_query",
+        q,
+        await run(Effect.gen(function*() {
+          const sql = yield* SqliteClient.make({ filename: ":memory:" })
+          for (const st of q.setup) yield* sql.unsafe(st)
+          const stmt = sql.unsafe(q.query, q.params.map(decodeParam))
+          if (q.mode === "values") return normVal(yield* stmt.values)
+          if (q.mode === "raw") {
+            const r = yield* stmt.raw
+            return { changes: Number(r.changes ?? 0) }
+          }
+          return normVal(yield* stmt)
+        })),
+      )
+    }
+
+    const w22Errors = [
+      { id: "unique_composite", setup: ["CREATE TABLE uc (a INT, b INT, UNIQUE(a, b))", "INSERT INTO uc VALUES (1, 2)"], query: "INSERT INTO uc VALUES (1, 2)" },
+      { id: "unique_index", setup: ["CREATE TABLE ui (k TEXT)", "CREATE UNIQUE INDEX idx_ui_k ON ui(k)", "INSERT INTO ui VALUES ('dup')"], query: "INSERT INTO ui VALUES ('dup')" },
+      { id: "not_null_update", setup: ["CREATE TABLE nn (id INT PRIMARY KEY, v TEXT NOT NULL)", "INSERT INTO nn VALUES (1, 'ok')"], query: "UPDATE nn SET v = NULL WHERE id = 1" },
+      { id: "check_update", setup: ["CREATE TABLE ck (id INT PRIMARY KEY, n INT CHECK(n > 0))", "INSERT INTO ck VALUES (1, 5)"], query: "UPDATE ck SET n = -1 WHERE id = 1" },
+      { id: "fk_delete_restrict", setup: ["PRAGMA foreign_keys = ON", "CREATE TABLE par (id INT PRIMARY KEY)", "CREATE TABLE ch (pid INT REFERENCES par(id))", "INSERT INTO par VALUES (1)", "INSERT INTO ch VALUES (1)"], query: "DELETE FROM par WHERE id = 1" },
+      { id: "fk_update_restrict", setup: ["PRAGMA foreign_keys = ON", "CREATE TABLE par (id INT PRIMARY KEY)", "CREATE TABLE ch (pid INT REFERENCES par(id))", "INSERT INTO par VALUES (1)", "INSERT INTO ch VALUES (1)"], query: "UPDATE par SET id = 2 WHERE id = 1" },
+      { id: "missing_column", setup: ["CREATE TABLE mc (id INT)"], query: "SELECT nope FROM mc" },
+      { id: "ambiguous_column", setup: ["CREATE TABLE t1 (id INT)", "CREATE TABLE t2 (id INT)"], query: "SELECT id FROM t1 JOIN t2" },
+      { id: "strict_datatype", setup: ["CREATE TABLE st (id INT PRIMARY KEY, n INTEGER) STRICT"], query: "INSERT INTO st VALUES (1, 'not_an_int')" },
+      { id: "trigger_abort", setup: ["CREATE TABLE tr (v INT)", "CREATE TRIGGER tr_bi BEFORE INSERT ON tr BEGIN SELECT RAISE(ABORT, 'blocked'); END"], query: "INSERT INTO tr VALUES (1)" },
+    ]
+    for (const e of w22Errors) {
+      add(
+        "errors/w22_" + e.id,
+        "w22_error",
+        e,
+        await run(Effect.gen(function*() {
+          const sql = yield* SqliteClient.make({ filename: ":memory:" })
+          for (const st of e.setup) yield* sql.unsafe(st)
+          const ex = yield* Effect.exit(sql.unsafe(e.query))
+          return normErr(Exit, Cause, ex)
+        })),
+      )
+    }
+
+    const w22Transforms = [
+      "insert_camel_snake",
+      "update_camel_snake",
+      "nested_acronyms",
+      "empty_result",
+      "values_ignores_result_transform",
+      "raw_with_transforms",
+      "without_transforms_preserves_snake",
+      "query_only_transform",
+    ]
+    for (const kind of w22Transforms) {
+      add(
+        "transforms/w22_" + kind,
+        "w22_transform",
+        { kind },
+        await run(Effect.gen(function*() {
+          const opts = kind === "query_only_transform"
+            ? { filename: ":memory:", transformQueryNames: StringMod.camelToSnake }
+            : { filename: ":memory:", transformQueryNames: StringMod.camelToSnake, transformResultNames: StringMod.snakeToCamel }
+          const sql = yield* SqliteClient.make(opts)
+          yield* sql.unsafe("CREATE TABLE users (user_id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT, http_url TEXT)")
+          if (kind === "insert_camel_snake") {
+            yield* sql`INSERT INTO users ${sql.insert({ userId: 1, firstName: "Ada", lastName: "Lovelace", httpUrl: "https://ex" })}`
+            return normVal(yield* sql.unsafe("SELECT user_id, first_name, last_name, http_url FROM users"))
+          }
+          if (kind === "update_camel_snake") {
+            yield* sql.unsafe("INSERT INTO users VALUES (1, 'Ada', 'Lovelace', 'https://a')")
+            yield* sql`UPDATE users SET ${sql.update({ firstName: "Grace", httpUrl: "https://b" })} WHERE user_id = 1`
+            return normVal(yield* sql.unsafe("SELECT user_id, first_name, last_name, http_url FROM users"))
+          }
+          if (kind === "nested_acronyms") {
+            return normVal(yield* sql.unsafe("SELECT 1 AS user_id, 2 AS http_url, 3 AS created_at_ms, 4 AS _leading, 5 AS alreadyCamel"))
+          }
+          if (kind === "empty_result") {
+            return normVal(yield* sql.unsafe("SELECT user_id, first_name FROM users WHERE user_id = 999"))
+          }
+          if (kind === "values_ignores_result_transform") {
+            yield* sql.unsafe("INSERT INTO users VALUES (1, 'Ada', 'Lovelace', 'u')")
+            return normVal(yield* sql.unsafe("SELECT user_id, first_name FROM users").values)
+          }
+          if (kind === "raw_with_transforms") {
+            yield* sql.unsafe("INSERT INTO users VALUES (1, 'Ada', 'Lovelace', 'u')")
+            return normVal(yield* sql.unsafe("SELECT user_id, first_name FROM users").raw)
+          }
+          if (kind === "without_transforms_preserves_snake") {
+            yield* sql.unsafe("INSERT INTO users VALUES (1, 'Ada', 'Lovelace', 'u')")
+            const plain = sql.withoutTransforms()
+            return normVal(yield* plain.unsafe("SELECT user_id, first_name FROM users"))
+          }
+          yield* sql`INSERT INTO users ${sql.insert({ userId: 2, firstName: "Alan", lastName: "Turing", httpUrl: "https://t" })}`
+          return normVal(yield* sql.unsafe("SELECT user_id, first_name FROM users"))
+        })),
+      )
+    }
+
+    const w22Txs = [
+      "empty_commit",
+      "readonly_select",
+      "deep_savepoints_4",
+      "savepoint_sequential",
+      "outer_rollback_undoes_committed_inner",
+      "foreign_key_deferred",
+      "reuse_after_rollback",
+      "returning_inside_tx",
+    ]
+    for (const kind of w22Txs) {
+      add(
+        "tx/w22_" + kind,
+        "w22_tx",
+        { kind },
+        await run(Effect.gen(function*() {
+          const sql = yield* SqliteClient.make({ filename: ":memory:" })
+          yield* sql.unsafe("CREATE TABLE log (id INTEGER PRIMARY KEY, tag TEXT)")
+          if (kind === "empty_commit") {
+            const res = yield* sql.withTransaction(Effect.succeed("ok"))
+            return { res, rows: normVal(yield* sql.unsafe("SELECT * FROM log")) }
+          }
+          if (kind === "readonly_select") {
+            yield* sql.unsafe("INSERT INTO log VALUES (1, 'init')")
+            const rows = yield* sql.withTransaction(sql.unsafe("SELECT id, tag FROM log"))
+            return normVal(rows)
+          }
+          if (kind === "deep_savepoints_4") {
+            yield* sql.withTransaction(Effect.gen(function*() {
+              yield* sql.unsafe("INSERT INTO log VALUES (1, 'l1')")
+              yield* sql.withTransaction(Effect.gen(function*() {
+                yield* sql.unsafe("INSERT INTO log VALUES (2, 'l2')")
+                const ex3 = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+                  yield* sql.unsafe("INSERT INTO log VALUES (3, 'l3')")
+                  yield* sql.withTransaction(sql.unsafe("INSERT INTO log VALUES (4, 'l4')"))
+                  return yield* Effect.fail("rollback_l3")
+                })))
+                if (Exit.isSuccess(ex3)) throw new Error("expected fail")
+                yield* sql.unsafe("INSERT INTO log VALUES (5, 'after_l3')")
+              }))
+            }))
+            return normVal(yield* sql.unsafe("SELECT id, tag FROM log ORDER BY id"))
+          }
+          if (kind === "savepoint_sequential") {
+            yield* sql.withTransaction(Effect.gen(function*() {
+              yield* sql.unsafe("INSERT INTO log VALUES (1, 'outer')")
+              yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+                yield* sql.unsafe("INSERT INTO log VALUES (2, 'bad')")
+                return yield* Effect.fail("nope")
+              })))
+              yield* sql.withTransaction(sql.unsafe("INSERT INTO log VALUES (3, 'good')"))
+            }))
+            return normVal(yield* sql.unsafe("SELECT id, tag FROM log ORDER BY id"))
+          }
+          if (kind === "outer_rollback_undoes_committed_inner") {
+            const ex = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+              yield* sql.withTransaction(sql.unsafe("INSERT INTO log VALUES (1, 'inner_ok')"))
+              return yield* Effect.fail("outer_fail")
+            })))
+            return { ok: Exit.isSuccess(ex), rows: normVal(yield* sql.unsafe("SELECT id, tag FROM log")) }
+          }
+          if (kind === "foreign_key_deferred") {
+            yield* sql.unsafe("PRAGMA foreign_keys = ON")
+            yield* sql.unsafe("CREATE TABLE p (id INTEGER PRIMARY KEY)")
+            yield* sql.unsafe("CREATE TABLE c (pid INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)")
+            const exBad = yield* Effect.exit(sql.withTransaction(sql.unsafe("INSERT INTO c VALUES (99)")))
+            yield* sql.withTransaction(Effect.gen(function*() {
+              yield* sql.unsafe("INSERT INTO c VALUES (1)")
+              yield* sql.unsafe("INSERT INTO p VALUES (1)")
+            }))
+            return { bad: normErr(Exit, Cause, exBad), cRows: normVal(yield* sql.unsafe("SELECT pid FROM c")) }
+          }
+          if (kind === "reuse_after_rollback") {
+            yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+              yield* sql.unsafe("INSERT INTO log VALUES (1, 'rolled')")
+              return yield* Effect.fail("boom")
+            })))
+            yield* sql.withTransaction(sql.unsafe("INSERT INTO log VALUES (2, 'committed')"))
+            return normVal(yield* sql.unsafe("SELECT id, tag FROM log ORDER BY id"))
+          }
+          const ret = yield* sql.withTransaction(sql.unsafe("INSERT INTO log VALUES (10, 'ret') RETURNING id, tag"))
+          return { ret: normVal(ret), rows: normVal(yield* sql.unsafe("SELECT id, tag FROM log")) }
+        })),
+      )
+    }
+
     return cases
   },
 }

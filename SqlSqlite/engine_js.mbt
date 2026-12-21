@@ -363,7 +363,7 @@ extern "js" fn js_column_kind(handle : Int64, idx : Int32) -> Int32 =
   #|     ? (Array.isArray(st.row) ? st.row[idx] : st.row[Object.keys(st.row)[idx]])
   #|     : undefined;
   #|   if (v === null || v === undefined) return 5;
-  #|   if (typeof v === "bigint" || (typeof v === "number" && Number.isInteger(v))) return 1;
+  #|   if (typeof v === "bigint" || (typeof v === "number" && Number.isSafeInteger(v))) return 1;
   #|   if (typeof v === "number") return 2;
   #|   if (typeof v === "string") return 3;
   #|   if (v instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(v))) return 4;

@@ -155,11 +155,17 @@ async function recordStore({ load, compilers, dialect, background }) {
     finished = true
     yield* at("offer_until_executed_finished", store.offer({ name: "emails", id: "job-5", element: [1, "a"], isCustomId: true, deduplicate: "untilExecuted" }))
     finished = false
-    const takeWith = (label, exit, row) =>
+    yield* at("offer_zero_delay", store.offer({ name: "emails", id: "job-zd", element: { n: 0 }, isCustomId: false, delay: Duration.zero }))
+    yield* at("offer_unicode", store.offer({ name: "emails", id: "job-u", element: { msg: "你好'world\\" }, isCustomId: true }))
+    yield* at("offer_delayed_until_executed", store.offer({ name: "emails", id: "job-du", element: true, isCustomId: true, delay: Duration.millis(2500), deduplicate: "untilExecuted" }))
+    finished = true
+    yield* at("offer_delayed_until_executed_finished", store.offer({ name: "emails", id: "job-duf", element: null, isCustomId: true, delay: Duration.millis(2500), deduplicate: "untilExecuted" }))
+    finished = false
+    const takeWith = (label, exit, row, opts = takeOptions) =>
       Effect.gen(function*() {
         pending.push(row)
         const scope = yield* Scope.make()
-        const took = yield* at("take_" + label, Effect.provideService(store.take(takeOptions), Scope.Scope, scope))
+        const took = yield* at("take_" + label, Effect.provideService(store.take(opts), Scope.Scope, scope))
         phases["took_" + label] = took
         yield* at("settle_" + label, Scope.close(scope, exit))
       })
@@ -167,8 +173,13 @@ async function recordStore({ load, compilers, dialect, background }) {
     yield* takeWith("retry", Exit.fail("boom"), { sequence: 8, id: "job-2", element: "2", attempts: 1 })
     yield* takeWith("fail", Exit.fail("boom"), { sequence: 9, id: "job-3", element: "\"x\"", attempts: 3 })
     yield* takeWith("interrupt", Exit.interrupt(), { sequence: 10, id: "job-4", element: "null", attempts: 2 })
+    yield* takeWith("retry_zero_delay", Exit.fail("transient"), { sequence: 11, id: "job-5", element: "5", attempts: 1 }, { name: "emails", maxAttempts: 3, retryDelay: () => Effect.succeed(Duration.zero) })
+    yield* takeWith("die", Exit.die("defect_boom"), { sequence: 12, id: "job-6", element: "6", attempts: 1 })
+    yield* takeWith("max1", Exit.fail("once"), { sequence: 13, id: "job-7", element: "7", attempts: 1 }, { name: "emails_max1", maxAttempts: 1, retryDelay: () => Effect.succeed(Duration.millis(1500)) })
     yield* at("cleanup", store.cleanup({ timeToLive: Duration.millis(60000), failedTimeToLive: Duration.millis(120500) }))
     yield* at("cleanup_completed_only", store.cleanup({ timeToLive: Duration.seconds(0), failedTimeToLive: undefined }))
+    yield* at("cleanup_failed_zero", store.cleanup({ timeToLive: Duration.millis(5000), failedTimeToLive: Duration.zero }))
+    yield* at("cleanup_both_zero", store.cleanup({ timeToLive: Duration.zero, failedTimeToLive: Duration.zero }))
     return phases
   })
   return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(Reactivity.layer)))

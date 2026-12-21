@@ -1303,6 +1303,137 @@ export const suite = {
       add("logs.protobuf", id, payload, attempt(() => enc("logs", payload)))
     }
 
+
+    // -------------------------------------------------------------------------
+    // Wave 22: Deep OTLP protobuf boundary cases + OtlpResource parity (+68 cases)
+    // -------------------------------------------------------------------------
+    const OtlpResource = await load("observability/OtlpResource")
+
+    const w22Traces = [
+      ["w22-kind-unspecified", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ kind: 0, name: "k0" })] }] }] }],
+      ["w22-kind-internal", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ kind: 1, name: "k1" })] }] }] }],
+      ["w22-kind-server", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ kind: 2, name: "k2" })] }] }] }],
+      ["w22-kind-client", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ kind: 3, name: "k3" })] }] }] }],
+      ["w22-kind-producer", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ kind: 4, name: "k4" })] }] }] }],
+      ["w22-kind-consumer", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ kind: 5, name: "k5" })] }] }] }],
+      ["w22-status-ok-msg", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ status: { code: 1, message: "all good" } })] }] }] }],
+      ["w22-status-err-empty-msg", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ status: { code: 2, message: "" } })] }] }] }],
+      ["w22-status-unset-msg", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ status: { code: 0, message: "ignored?" } })] }] }] }],
+      ["w22-flags-u32max", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ flags: 4294967295 })] }] }] }],
+      ["w22-tracestate-multi", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ traceState: "rojo=00f067aa0ba902b7,congo=t61rcWkgMzE" })] }] }] }],
+      ["w22-dropped-counts", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ droppedAttributesCount: 7, droppedEventsCount: 11, droppedLinksCount: 13 })] }] }] }],
+      ["w22-schema-urls", { resourceSpans: [{ resource: serviceResource, schemaUrl: "https://opentelemetry.io/schemas/1.26.0", scopeSpans: [{ scope: { name: "t", version: "2.3.4", attributes: [attr("scope.k", { stringValue: "v" })], droppedAttributesCount: 2 }, schemaUrl: "https://opentelemetry.io/schemas/1.27.0", spans: [baseSpan({ name: "s" })] }] }] }],
+      ["w22-events-multi", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ events: [
+        { timeUnixNano: "100", name: "ev1", attributes: [attr("a", { intValue: "1" })], droppedAttributesCount: 1 },
+        { timeUnixNano: "9223372036854775807", name: "事件🎉", attributes: [], droppedAttributesCount: 0 }
+      ] })] }] }] }],
+      ["w22-links-multi", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ links: [
+        { traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", spanId: "bbbbbbbbbbbbbbbb", traceState: "k=v", attributes: [attr("l", { boolValue: true })], droppedAttributesCount: 2, flags: 1 },
+        { traceId: "00000000000000000000000000000001", spanId: "0000000000000002", traceState: "", attributes: [], droppedAttributesCount: 0, flags: 0 }
+      ] })] }] }] }],
+      ["w22-parent-upper-hex", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ parentSpanId: "0123456789ABCDEF" })] }] }] }],
+      ["w22-long-varint-200", { resourceSpans: [{ resource: { attributes: [attr("big", { stringValue: "a".repeat(200) })], droppedAttributesCount: 0 }, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ name: "n".repeat(160) })] }] }] }],
+      ["w22-deep-nested-kv", { resourceSpans: [{ resource: { attributes: [attr("root", { kvlistValue: { values: [attr("arr", { arrayValue: { values: [{ kvlistValue: { values: [attr("leaf", { intValue: "-999" })] } }] } })] } })], droppedAttributesCount: 0 }, scopeSpans: [] }] }],
+      ["w22-ts-zero-and-u64max", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ startTimeUnixNano: "0", endTimeUnixNano: "18446744073709551615" })] }] }] }],
+      ["w22-empty-scope-spans", { resourceSpans: [{ resource: emptyResource, scopeSpans: [{ scope: { name: "" }, spans: [] }] }] }],
+    ]
+    for (const [id, payload] of w22Traces) {
+      add("traces.protobuf", id, payload, attempt(() => enc("traces", payload)))
+    }
+
+    const w22Metrics = [
+      ["w22-gauge-multi-dp", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "g", description: "desc", unit: "ms", gauge: { dataPoints: [
+        { attributes: [attr("k", { stringValue: "a" })], startTimeUnixNano: "1", timeUnixNano: "2", asInt: "-9223372036854775808", flags: 0 },
+        { attributes: [], startTimeUnixNano: "2", timeUnixNano: "3", asDouble: "-0", flags: 1 },
+        { attributes: [], startTimeUnixNano: "3", timeUnixNano: "4", asDouble: NaN, flags: 0 }
+      ] } }] }] }] }],
+      ["w22-gauge-inf-ninf", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "gi", description: "", unit: "1", gauge: { dataPoints: [
+        { attributes: [], startTimeUnixNano: "0", timeUnixNano: "10", asDouble: Infinity, flags: 0 },
+        { attributes: [], startTimeUnixNano: "0", timeUnixNano: "11", asDouble: -Infinity, flags: 0 }
+      ] } }] }] }] }],
+      ["w22-sum-unspec-nonmono", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "s0", description: "d", unit: "By", sum: { dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "2", asInt: "0", flags: 0 }], aggregationTemporality: 0, isMonotonic: false } }] }] }] }],
+      ["w22-sum-delta-mono", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "s1", description: "", unit: "", sum: { dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "2", asInt: "42", flags: 0 }], aggregationTemporality: 1, isMonotonic: true } }] }] }] }],
+      ["w22-sum-cumul-nonmono", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "s2", description: "", unit: "", sum: { dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "2", asDouble: -3.25, flags: 0 }], aggregationTemporality: 2, isMonotonic: false } }] }] }] }],
+      ["w22-hist-empty-buckets", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "h0", description: "", unit: "ms", histogram: { dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "2", count: "0", bucketCounts: [], explicitBounds: [], flags: 0 }], aggregationTemporality: 2 } }] }] }] }],
+      ["w22-hist-10-buckets", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "h10", description: "lat", unit: "ms", histogram: { dataPoints: [{ attributes: [attr("route", { stringValue: "/api" })], startTimeUnixNano: "10", timeUnixNano: "20", count: "15", sum: 123.5, bucketCounts: ["1","2","3","4","2","1","1","0","1","0","0"], explicitBounds: [1,2,5,10,25,50,100,250,500,1000], min: 0.5, max: 420.0, flags: 0 }], aggregationTemporality: 2 } }] }] }] }],
+      ["w22-hist-delta-no-sum", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "hd", description: "", unit: "", histogram: { dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "2", count: "3", bucketCounts: ["1", "2"], explicitBounds: [10], flags: 1 }], aggregationTemporality: 1 } }] }] }] }],
+      ["w22-hist-neg0-sum", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "hz", description: "", unit: "", histogram: { dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "2", count: "1", sum: "-0", bucketCounts: ["1"], explicitBounds: [], min: "-0", max: "-0", flags: 0 }], aggregationTemporality: 2 } }] }] }] }],
+      ["w22-hist-exemplars", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "he", description: "", unit: "ms", histogram: { dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "2", count: "2", sum: 15, bucketCounts: ["1","1"], explicitBounds: [10], flags: 0, exemplars: [
+        { filteredAttributes: [attr("ex", { stringValue: "1" })], timeUnixNano: "2", asDouble: 12.5, spanId: "0123456789abcdef", traceId: "0123456789abcdef0123456789abcdef" },
+        { filteredAttributes: [], timeUnixNano: "3", asInt: "7", spanId: "fedcba9876543210", traceId: "fedcba9876543210fedcba9876543210" }
+      ] }], aggregationTemporality: 2 } }] }] }] }],
+      ["w22-summary-5-quantiles", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "sumq", description: "q", unit: "s", summary: { dataPoints: [{ attributes: [attr("env", { stringValue: "prod" })], startTimeUnixNano: "1", timeUnixNano: "100", count: "1000", sum: 456.78, quantileValues: [
+        { quantile: 0, value: 0.01 },
+        { quantile: 0.5, value: 0.25 },
+        { quantile: 0.95, value: 1.2 },
+        { quantile: 0.99, value: 3.4 },
+        { quantile: 1, value: 9.9 }
+      ], flags: 0 }] } }] }] }] }],
+      ["w22-metric-unicode-meta", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "指标", version: "1.0" }, metrics: [{ name: "延迟_ms", description: "请求延迟 🚀", unit: "毫秒", gauge: { dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "2", asInt: "10", flags: 0 }] } }] }] }] }],
+      ["w22-metric-schema-urls", { resourceMetrics: [{ resource: serviceResource, schemaUrl: "https://opentelemetry.io/schemas/1.26.0", scopeMetrics: [{ scope: { name: "m", version: "3.0", attributes: [attr("sk", { intValue: "7" })], droppedAttributesCount: 1 }, schemaUrl: "https://opentelemetry.io/schemas/1.27.0", metrics: [] }] }] }],
+      ["w22-gauge-i64max", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "gmax", description: "", unit: "", gauge: { dataPoints: [{ attributes: [], startTimeUnixNano: "0", timeUnixNano: "1", asInt: "9223372036854775807", flags: 0 }] } }] }] }] }],
+      ["w22-gauge-exemplar", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "gex", description: "", unit: "", gauge: { dataPoints: [{ attributes: [], startTimeUnixNano: "0", timeUnixNano: "1", asDouble: 3.14, flags: 0, exemplars: [{ filteredAttributes: [], timeUnixNano: "1", asDouble: 3.14, spanId: "", traceId: "" }] }] } }] }] }] }],
+      ["w22-sum-exemplar", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [{ name: "sex", description: "", unit: "", sum: { dataPoints: [{ attributes: [], startTimeUnixNano: "0", timeUnixNano: "1", asInt: "1", flags: 0, exemplars: [{ filteredAttributes: [attr("k", { boolValue: false })], timeUnixNano: "1", asInt: "1", spanId: "0123456789abcdef", traceId: "0123456789abcdef0123456789abcdef" }] }], aggregationTemporality: 2, isMonotonic: true } }] }] }] }],
+      ["w22-multi-metrics-in-scope", { resourceMetrics: [{ resource: serviceResource, scopeMetrics: [{ scope: { name: "m" }, metrics: [
+        { name: "m1", description: "", unit: "", gauge: { dataPoints: [{ attributes: [], startTimeUnixNano: "0", timeUnixNano: "1", asInt: "1", flags: 0 }] } },
+        { name: "m2", description: "", unit: "", sum: { dataPoints: [{ attributes: [], startTimeUnixNano: "0", timeUnixNano: "1", asInt: "2", flags: 0 }], aggregationTemporality: 2, isMonotonic: true } }
+      ] }] }] }],
+      ["w22-empty-resource-metrics", { resourceMetrics: [] }],
+    ]
+    for (const [id, payload] of w22Metrics) {
+      add("metrics.protobuf", id, payload, attempt(() => enc("metrics", payload)))
+    }
+
+    const w22Logs = [
+      ["w22-obs-zero", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "100", observedTimeUnixNano: "0", body: { stringValue: "z" } })] }] }] }],
+      ["w22-obs-later", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "100", observedTimeUnixNano: "250", body: { stringValue: "later" } })] }] }] }],
+      ["w22-sev-0", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", severityNumber: 0, severityText: "", body: { stringValue: "s0" } })] }] }] }],
+      ["w22-sev-24", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", severityNumber: 24, severityText: "FATAL4", body: { stringValue: "s24" } })] }] }] }],
+      ["w22-body-bool-true", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", body: { boolValue: true } })] }] }] }],
+      ["w22-body-bool-false", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", body: { boolValue: false } })] }] }] }],
+      ["w22-body-int-min", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", body: { intValue: "-9223372036854775808" } })] }] }] }],
+      ["w22-body-dbl-neg0", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", body: { doubleValue: "-0" } })] }] }] }],
+      ["w22-body-array-nested", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", body: { arrayValue: { values: [{ stringValue: "a" }, { arrayValue: { values: [{ intValue: "2" }] } }] } } })] }] }] }],
+      ["w22-dropped-attrs", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", droppedAttributesCount: 9, body: { stringValue: "d" } })] }] }] }],
+      ["w22-schema-urls", { resourceLogs: [{ resource: serviceResource, schemaUrl: "https://opentelemetry.io/schemas/1.26.0", scopeLogs: [{ scope: { name: "l", version: "0.9", attributes: [attr("k", { stringValue: "v" })], droppedAttributesCount: 3 }, schemaUrl: "https://opentelemetry.io/schemas/1.27.0", logRecords: [fillLog({ timeUnixNano: "1", body: { stringValue: "u" } })] }] }] }],
+      ["w22-long-body-200", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", body: { stringValue: "L".repeat(200) } })] }] }] }],
+    ]
+    for (const [id, payload] of w22Logs) {
+      add("logs.protobuf", id, payload, attempt(() => enc("logs", payload)))
+    }
+
+    // OtlpResource.unknownToAttributeValue (+12 cases)
+    const attrValCases = [
+      ["str", "hello"],
+      ["str-empty", ""],
+      ["str-unicode", "你好🚀"],
+      ["bool-true", true],
+      ["bool-false", false],
+      ["int-0", 0],
+      ["int-42", 42],
+      ["int-neg", -7],
+      ["float", 3.5],
+      ["null", null],
+      ["arr-mixed", ["a", 1, true, 2.5]],
+      ["obj-nested", { a: "x", b: 2, c: [true, "y"] }],
+    ]
+    for (const [id, val] of attrValCases) {
+      add("resource.unknown_to_attr", id, val, OtlpResource.unknownToAttributeValue(val))
+    }
+
+    // OtlpResource.entriesToAttributes (+6 cases)
+    const entriesCases = [
+      ["empty", []],
+      ["single", [["service.name", "api"]]],
+      ["mixed", [["a", "s"], ["b", 10], ["c", true], ["d", 1.5]]],
+      ["nested", [["meta", { k: "v", n: 3 }], ["tags", ["x", "y"]]]],
+      ["unicode-keys", [["键", "值"], ["emoji", "🎯"]]],
+      ["dup-keys", [["k", "first"], ["k", "second"]]],
+    ]
+    for (const [id, entries] of entriesCases) {
+      add("resource.entries_to_attrs", id, entries, OtlpResource.entriesToAttributes(entries))
+    }
+
     return out
   }
 }

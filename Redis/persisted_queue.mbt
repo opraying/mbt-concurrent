@@ -187,6 +187,16 @@ fn[A] map_pq(
 }
 
 ///|
+
+///|
+fn pq_duration_ms_nonneg(d : @Concurrent.Duration) -> Int64 {
+  match d.to_millis() {
+    None => 1L << 50
+    Some(ms) => if ms < 0L { 0L } else { ms }
+  }
+}
+
+///|
 fn new_lock_token(prefix : String) -> String {
   let id = match @Crypto.SecureRandom::system() {
     Success(r) => r.uuid_v4()
@@ -354,7 +364,7 @@ async fn queue_offer(
         until,
       ])
     (Some(d), false) => {
-      let visible = state.val.clock.now_ms() + duration_ms_positive(d)
+      let visible = state.val.clock.now_ms() + pq_duration_ms_nonneg(d)
       state.val.redis.send("ZADD", args=[
         keys.delayed,
         visible.to_string(),
@@ -362,7 +372,7 @@ async fn queue_offer(
       ])
     }
     (Some(d), true) => {
-      let visible = state.val.clock.now_ms() + duration_ms_positive(d)
+      let visible = state.val.clock.now_ms() + pq_duration_ms_nonneg(d)
       state.val.redis.eval(
         pq_offer_delayed_script,
         keys=[keys.delayed, keys.ids],
@@ -547,7 +557,7 @@ async fn queue_settle(
         )
       } else {
         let wait = delay.unwrap_or(retry_delay(attempts))
-        let visible = now + duration_ms_positive(wait)
+        let visible = now + pq_duration_ms_nonneg(wait)
         state.val.redis.eval(
           pq_retry_script,
           keys=[keys.pending, lock, keys.delayed, keys.owners],

@@ -842,6 +842,30 @@ async test "oracle sql_d1: SqlD1 matches live @effect/sql-d1 and @effect/sql-sql
       }
     }
   }
+  if @json.parse(oracle_sql_d1_fixture) is Object(root) &&
+    root.get("cases") is Some(Array(cs)) {
+    for c in cs {
+      if c is Object(co) &&
+        co.get("op") is Some(String(op)) &&
+        co.get("in") is Some(inp) {
+        match op {
+          "d1_w22_query" =>
+            if inp is Object(io) && io.get("id") is Some(String(id)) {
+              recorded["d1_w22_query/" + id] = osd_run_d1_w22_query(inp)
+            }
+          "d1_w22_error" =>
+            if inp is Object(io) && io.get("id") is Some(String(id)) {
+              recorded["d1_w22_error/" + id] = osd_run_d1_w22_error(inp)
+            }
+          "do_w22" =>
+            if inp is Object(io) && io.get("kind") is Some(String(k)) {
+              recorded["do_w22/" + k] = osd_run_do_w22(k)
+            }
+          _ => ()
+        }
+      }
+    }
+  }
   oracle_check("sql_d1", oracle_sql_d1_fixture, oracle_sql_d1_allowlist, (
     op,
     input,
@@ -870,6 +894,24 @@ async test "oracle sql_d1: SqlD1 matches live @effect/sql-d1 and @effect/sql-sql
           Object(o) =>
             match o.get("id") {
               Some(String(eid)) => "do_classify_error/" + eid
+              _ => op
+            }
+          _ => op
+        }
+      "d1_w22_query" | "d1_w22_error" =>
+        match input {
+          Object(o) =>
+            match o.get("id") {
+              Some(String(id)) => op + "/" + id
+              _ => op
+            }
+          _ => op
+        }
+      "do_w22" =>
+        match input {
+          Object(o) =>
+            match o.get("kind") {
+              Some(String(k)) => op + "/" + k
               _ => op
             }
           _ => op

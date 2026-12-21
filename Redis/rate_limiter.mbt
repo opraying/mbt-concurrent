@@ -117,7 +117,7 @@ pub async fn RateLimiterRedisStore::fixed_window(
   let args : Array[String] = [tokens.to_string(), refill.to_string()]
   match limit {
     Some(n) => args.push(n.to_string())
-    None => args.push("")
+    None => args.push("undefined")
   }
   match self.redis.eval(rate_fixed_script, keys=[rkey], args=args[:]) {
     Success(v) =>

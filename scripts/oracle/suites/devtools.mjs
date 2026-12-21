@@ -337,6 +337,116 @@ export const suite = {
     addRaw("invalid/span-missing-name", { _tag: "Span", spanId: "a", traceId: "b", sampled: true, attributes: {}, status: { _tag: "Started", startTime: "0" }, parent: { _tag: "None" } })
     addRaw("invalid/event-missing-spanId", { _tag: "SpanEvent", traceId: "b", name: "e", startTime: "0", attributes: {} })
     addRaw("invalid/unknown-request-tag", { _tag: "UnknownReq" })
+
+    // -------------------------------------------------------------------------
+    // Wave 22: Deep DevTools protocol boundaries (+62 cases)
+    // -------------------------------------------------------------------------
+    // 1. Response edge cases (+8)
+    addRes("w22/boolean-true", true)
+    addRes("w22/boolean-false", false)
+    addRes("w22/empty-string", "")
+    addRes("w22/empty-tag", { _tag: "" })
+    addRes("w22/pong-wrong-case", { _tag: "pong" })
+    addRes("w22/metrics-req-wrong-case", { _tag: "metricsRequest" })
+    addRes("w22/request-tag-ping", { _tag: "Ping" })
+    addRes("w22/pong-extra-nested", { _tag: "Pong", extra: { a: [1, 2] } })
+
+    // 2. Span, Cause, Parent & SpanEvent deep cases (+18)
+    addReq("w22/span/cause-empty", ended(Exit.failCause(Cause.empty)))
+    addReq("w22/span/cause-multi-mixed", ended(Exit.failCause(
+      Cause.combine(
+        Cause.combine(Cause.fail("e1"), Cause.fail({ k: 2 })),
+        Cause.combine(Cause.die("d1"), Cause.combine(Cause.interrupt(1), Cause.interrupt(2)))
+      )
+    )))
+    addReq("w22/span/fail-empty-str", ended(Exit.fail("")))
+    addReq("w22/span/fail-unicode", ended(Exit.fail("错误: 🚨\n第二行")))
+    addReq("w22/span/fail-array", ended(Exit.fail([1, "two", { three: true }])))
+    addReq("w22/span/fail-error-unicode-stack", ended(Exit.fail(err("自定义错误", "失败了", "自定义错误: 失败了\n    at 日本 (a.ts:1:1)"))))
+    addReq("w22/span/die-boolean", ended(Exit.die(true)))
+    addReq("w22/span/die-array", ended(Exit.die(["a", null, 3])))
+    addReq("w22/span/time-negative", span({ status: { _tag: "Started", startTime: -9223372036854775808n } }))
+    addReq("w22/span/time-i64-max", span({ status: { _tag: "Ended", startTime: 9223372036854775806n, endTime: 9223372036854775807n, exit: Exit.void } }))
+    addReq("w22/span/time-end-before-start", span({ status: { _tag: "Ended", startTime: 200n, endTime: 100n, exit: Exit.succeed(0) } }))
+    addReq("w22/span/empty-ids", span({ spanId: "", traceId: "", name: "" }))
+    addReq("w22/span/parent-4-levels", ended(Exit.succeed("done"), {
+      spanId: "0000000000000004",
+      name: "leaf",
+      parent: Option.some(ended(Exit.void, {
+        spanId: "0000000000000003",
+        name: "mid",
+        parent: Option.some(span({
+          spanId: "0000000000000002",
+          name: "top",
+          parent: Option.some(ext)
+        }))
+      }))
+    }))
+    addReq("w22/span/attrs-ctrl-chars", span({
+      attributes: new Map([
+        ["ctrl", "\u0001\u0002\u0008\u000c\u001f"],
+        ["quotes", "\"'\\/`"],
+        ["empty_arr", []],
+        ["empty_obj", {}]
+      ])
+    }))
+    addReq("w22/event/i64-max-time", { _tag: "SpanEvent", traceId: "t1", spanId: "s1", name: "big", startTime: 9223372036854775807n, attributes: undefined })
+    addReq("w22/event/neg-time", { _tag: "SpanEvent", traceId: "t1", spanId: "s1", name: "neg", startTime: -1n, attributes: { a: null, b: [1, { c: "d" }] } })
+    addReq("w22/event/empty-ids", { _tag: "SpanEvent", traceId: "", spanId: "", name: "", startTime: 0n, attributes: {} })
+    addReq("w22/event/ctrl-chars", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "a\nb\tc", startTime: 1n, attributes: { s: "x\"y\\z" } })
+
+    // 3. MetricsSnapshot deep & special-number cases (+14)
+    addReq("w22/metrics/counter-zero", { _tag: "MetricsSnapshot", metrics: [{ id: "c0", type: "Counter", description: "", attributes: {}, state: { count: 0, incremental: false } }] })
+    addReq("w22/metrics/counter-zero-bigint", { _tag: "MetricsSnapshot", metrics: [{ id: "c0b", type: "Counter", description: undefined, attributes: undefined, state: { count: 0n, incremental: true } }] })
+    addReq("w22/metrics/counter-neg-bigint", { _tag: "MetricsSnapshot", metrics: [{ id: "cnb", type: "Counter", description: undefined, attributes: undefined, state: { count: -999999999999999999999n, incremental: false } }] })
+    addReq("w22/metrics/counter-inf-nan", { _tag: "MetricsSnapshot", metrics: [
+      { id: "cinf", type: "Counter", description: undefined, attributes: undefined, state: { count: Infinity, incremental: false } },
+      { id: "cninf", type: "Counter", description: undefined, attributes: undefined, state: { count: -Infinity, incremental: false } },
+      { id: "cnan", type: "Counter", description: undefined, attributes: undefined, state: { count: NaN, incremental: false } }
+    ] })
+    addReq("w22/metrics/gauge-zero-empty-meta", { _tag: "MetricsSnapshot", metrics: [{ id: "g0", type: "Gauge", description: "", attributes: {}, state: { value: 0 } }] })
+    addReq("w22/metrics/gauge-inf-ninf", { _tag: "MetricsSnapshot", metrics: [
+      { id: "ginf", type: "Gauge", description: undefined, attributes: undefined, state: { value: Infinity } },
+      { id: "gninf", type: "Gauge", description: undefined, attributes: undefined, state: { value: -Infinity } }
+    ] })
+    addReq("w22/metrics/gauge-huge-bigint", { _tag: "MetricsSnapshot", metrics: [{ id: "gbig", type: "Gauge", description: undefined, attributes: undefined, state: { value: 999999999999999999999n } }] })
+    addReq("w22/metrics/frequency-empty", { _tag: "MetricsSnapshot", metrics: [{ id: "fe", type: "Frequency", description: undefined, attributes: undefined, state: { occurrences: new Map() } }] })
+    addReq("w22/metrics/frequency-unicode", { _tag: "MetricsSnapshot", metrics: [{ id: "fu", type: "Frequency", description: "计数", attributes: { "键": "值" }, state: { occurrences: new Map([["成功", 1000000], ["失败", 0], ["🚀", 7]]) } }] })
+    addReq("w22/metrics/histogram-empty", { _tag: "MetricsSnapshot", metrics: [{ id: "he", type: "Histogram", description: undefined, attributes: undefined, state: { buckets: [], count: 0, min: 0, max: 0, sum: 0 } }] })
+    addReq("w22/metrics/histogram-neg-bounds", { _tag: "MetricsSnapshot", metrics: [{ id: "hnb", type: "Histogram", description: undefined, attributes: undefined, state: { buckets: [[-10, 1], [0, 3], [Infinity, 5]], count: 5, min: -12.5, max: 42.0, sum: 19.5 } }] })
+    addReq("w22/metrics/histogram-nan-fields", { _tag: "MetricsSnapshot", metrics: [{ id: "hnan", type: "Histogram", description: undefined, attributes: undefined, state: { buckets: [[1, 0]], count: 0, min: NaN, max: NaN, sum: NaN } }] })
+    addReq("w22/metrics/summary-empty-quantiles", { _tag: "MetricsSnapshot", metrics: [{ id: "se", type: "Summary", description: undefined, attributes: undefined, state: { quantiles: [], count: 0, min: 0, max: 0, sum: 0 } }] })
+    addReq("w22/metrics/summary-special-floats", { _tag: "MetricsSnapshot", metrics: [{ id: "ssf", type: "Summary", description: undefined, attributes: undefined, state: { quantiles: [[0, -Infinity], [0.5, NaN], [1, Infinity]], count: 3, min: -Infinity, max: Infinity, sum: NaN } }] })
+
+    // 4. Lenient / non-canonical wire inputs (+6)
+    addRaw("w22/lenient/gauge-neg-inf-str", { _tag: "MetricsSnapshot", metrics: [{ id: "g", type: "Gauge", description: null, attributes: null, state: { value: "-Infinity" } }] })
+    addRaw("w22/lenient/gauge-nan-str", { _tag: "MetricsSnapshot", metrics: [{ id: "g", type: "Gauge", description: null, attributes: null, state: { value: "NaN" } }] })
+    addRaw("w22/lenient/counter-zero-str", { _tag: "MetricsSnapshot", metrics: [{ id: "c", type: "Counter", description: null, attributes: null, state: { count: "0", incremental: false } }] })
+    addRaw("w22/lenient/span-extra-keys", { ...base, extraField: "ignored" })
+    addRaw("w22/lenient/event-extra-keys", { ...ev, extraField: 123 })
+    addRaw("w22/lenient/external-parent-extra-keys", { ...base, parent: { _tag: "Some", value: { _tag: "ExternalSpan", spanId: "1", traceId: "2", sampled: true, extra: "ok" } } })
+
+    // 5. Invalid / rejected wire inputs (+16)
+    const w22Invalid = {
+      "span-missing-spanId": (({ spanId, ...rest }) => rest)(base),
+      "span-missing-traceId": (({ traceId, ...rest }) => rest)(base),
+      "span-missing-sampled": (({ sampled, ...rest }) => rest)(base),
+      "span-missing-status": (({ status, ...rest }) => rest)(base),
+      "span-missing-attributes": (({ attributes, ...rest }) => rest)(base),
+      "span-spanId-number": { ...base, spanId: 123 },
+      "span-status-sci-start": { ...base, status: { _tag: "Started", startTime: "1e5" } },
+      "span-ended-missing-endTime": { ...base, status: { _tag: "Ended", startTime: "1", exit: { _tag: "Success" } } },
+      "span-ended-missing-exit": { ...base, status: { _tag: "Ended", startTime: "1", endTime: "2" } },
+      "span-interrupt-bool-id": { ...base, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: true }] } } },
+      "event-missing-traceId": { _tag: "SpanEvent", spanId: "s", name: "e", startTime: "5", attributes: null },
+      "event-missing-name": { _tag: "SpanEvent", traceId: "t", spanId: "s", startTime: "5", attributes: null },
+      "event-attributes-number": { ...ev, attributes: 42 },
+      "metrics-hist-neg-count": hist({ count: -1 }),
+      "metrics-summary-neg-count": metric({ id: "s", type: "Summary", description: null, attributes: null, state: { quantiles: [], count: -1, min: 0, max: 0, sum: 0 } }),
+      "metrics-freq-obj-occurrences": metric({ id: "f", type: "Frequency", description: null, attributes: null, state: { occurrences: {} } }),
+    }
+    for (const [id, json] of Object.entries(w22Invalid)) addRaw("w22/invalid/" + id, json)
+
     return out
   }
 }

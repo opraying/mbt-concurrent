@@ -347,13 +347,7 @@ pub fn OtlpResource::unknown_to_attribute_value(
       }
       ArrayValue(out)
     }
-    Object(map) => {
-      let kvs : Array[OtlpKeyValue] = []
-      map.each((k, v) => {
-        kvs.push({ key: k, value: OtlpResource::unknown_to_attribute_value(v), })
-      })
-      KvListValue(kvs)
-    }
+    Object(_) => StringValue(value.stringify())
   }
 }
 

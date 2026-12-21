@@ -747,7 +747,12 @@ async fn redis_run_case(op : String, input : Json) -> Json {
         None => { "kind": "Missing" }
       }
     }
-    _ => redis_wave20_case(op, m)
+    _ =>
+      if op.has_prefix("w22_") {
+        redis_wave22_case(op, m)
+      } else {
+        redis_wave20_case(op, m)
+      }
   }
 }
 

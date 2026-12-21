@@ -35,5 +35,6 @@ options(
     "oracle_sql_d1_data_test.mbt": [ "js" ],
     "oracle_sql_d1_test.mbt": [ "js" ],
     "oracle_sql_d1_wave20_test.mbt": [ "js" ],
+    "oracle_sql_d1_wave22_test.mbt": [ "js" ],
   },
 )
