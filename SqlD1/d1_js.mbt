@@ -3,6 +3,14 @@
 priv type JsVal
 
 ///|
+extern "js" fn ffi_js_is_num(v : JsVal) -> Bool =
+  #| (v) => typeof v === "number" && Number.isFinite(v)
+
+///|
+extern "js" fn ffi_js_to_int32(v : JsVal) -> Int32 =
+  #| (v) => (v | 0)
+
+///|
 #external
 priv type RawD1
 
@@ -249,27 +257,30 @@ fn js_to_sql_value(val : JsVal) -> @Sql.SqlValue {
 }
 
 ///|
-fn classify_sql_error(
-  msg : String,
-  code : String?,
+fn classify_d1_error(msg : String, op : String) -> @Sql.SqlError {
+  @Sql.SqlError::unknown(msg, operation=op)
+}
+
+///|
+fn classify_do_sqlite_error(
+  raw_res : JsVal,
+  fallback : String,
   op : String,
 ) -> @Sql.SqlError {
-  let effective_code = if msg.contains("UNIQUE constraint failed:") {
-    Some("SQLITE_CONSTRAINT_UNIQUE")
-  } else if msg.contains("FOREIGN KEY constraint failed") {
-    Some("SQLITE_CONSTRAINT_FOREIGNKEY")
-  } else if msg.contains("NOT NULL constraint failed:") {
-    Some("SQLITE_CONSTRAINT_NOTNULL")
-  } else if msg.contains("SQLITE_CONSTRAINT") && code is None {
-    Some("SQLITE_CONSTRAINT")
-  } else if msg.contains("SQLITE_BUSY") && code is None {
-    Some("SQLITE_BUSY")
+  let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), fallback)
+  let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
+  let num_val = ffi_js_prop(raw_res, "numericCode")
+  let numeric_code : Int32? = if ffi_js_is_num(num_val) {
+    Some(ffi_js_to_int32(num_val))
   } else {
-    code
+    None
   }
+  let constraint = ffi_js_opt_str(ffi_js_prop(raw_res, "constraint"))
   @Sql.SqlError::make(
     @Sql.classify_sqlite_error(
-      code?=effective_code,
+      code?,
+      numeric_code?,
+      constraint?,
       message=msg,
       cause=msg,
       operation=op,
@@ -391,7 +402,7 @@ async fn raw_d1_execute(
       if @async.is_being_cancelled() {
         return Interrupted(UserRequested("D1 execute cancelled"))
       }
-      return Failure(classify_sql_error(err.to_string(), None, "execute"))
+      return Failure(classify_d1_error(err.to_string(), "execute"))
     }
   }
   if @async.is_being_cancelled() {
@@ -399,8 +410,7 @@ async fn raw_d1_execute(
   }
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
     let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "D1 execute failed")
-    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
-    return Failure(classify_sql_error(msg, code, "execute"))
+    return Failure(classify_d1_error(msg, "execute"))
   }
   let results = ffi_js_prop(raw_res, "results")
   let meta = ffi_js_prop(raw_res, "meta")
@@ -436,7 +446,7 @@ async fn raw_d1_execute_batch(
       if @async.is_being_cancelled() {
         return Interrupted(UserRequested("D1 execute_batch cancelled"))
       }
-      return Failure(classify_sql_error(err.to_string(), None, "execute_batch"))
+      return Failure(classify_d1_error(err.to_string(), "execute_batch"))
     }
   }
   if @async.is_being_cancelled() {
@@ -444,8 +454,7 @@ async fn raw_d1_execute_batch(
   }
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
     let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "D1 batch failed")
-    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
-    return Failure(classify_sql_error(msg, code, "execute_batch"))
+    return Failure(classify_d1_error(msg, "execute_batch"))
   }
   let items = ffi_js_prop(raw_res, "items")
   let count = ffi_js_array_len(items)

@@ -55,7 +55,9 @@ extern "js" fn ffi_do_exec(
   #|     return {
   #|       ok: false,
   #|       error: String((cause && cause.message) || err || "DO SQLite exec failed"),
-  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|       code: cause && typeof cause.code === "string" ? cause.code : undefined,
+  #|       numericCode: cause && typeof cause.code === "number" ? cause.code : (cause && typeof cause.errno === "number" ? cause.errno : undefined),
+  #|       constraint: cause && typeof cause.constraint === "string" ? cause.constraint : undefined,
   #|     };
   #|   }
   #| }
@@ -78,7 +80,9 @@ extern "js" fn ffi_do_tx_sync(box : RawDoSqlite, run_cb : () -> Bool) -> JsVal =
   #|     return {
   #|       ok: false,
   #|       error: String((cause && cause.message) || err || "DO transactionSync failed"),
-  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|       code: cause && typeof cause.code === "string" ? cause.code : undefined,
+  #|       numericCode: cause && typeof cause.code === "number" ? cause.code : (cause && typeof cause.errno === "number" ? cause.errno : undefined),
+  #|       constraint: cause && typeof cause.constraint === "string" ? cause.constraint : undefined,
   #|     };
   #|   }
   #| }
@@ -119,7 +123,9 @@ extern "js" fn ffi_do_tx_open_promise(
   #|     resolveOpen({
   #|       ok: false,
   #|       error: String((cause && cause.message) || err || "Failed transaction"),
-  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|       code: cause && typeof cause.code === "string" ? cause.code : undefined,
+  #|       numericCode: cause && typeof cause.code === "number" ? cause.code : (cause && typeof cause.errno === "number" ? cause.errno : undefined),
+  #|       constraint: cause && typeof cause.constraint === "string" ? cause.constraint : undefined,
   #|     });
   #|     return;
   #|   }
@@ -130,7 +136,9 @@ extern "js" fn ffi_do_tx_open_promise(
   #|       const failure = {
   #|         ok: false,
   #|         error: String((cause && cause.message) || err || "Failed transaction"),
-  #|         code: cause && cause.code ? String(cause.code) : undefined,
+  #|         code: cause && typeof cause.code === "string" ? cause.code : undefined,
+  #|       numericCode: cause && typeof cause.code === "number" ? cause.code : (cause && typeof cause.errno === "number" ? cause.errno : undefined),
+  #|       constraint: cause && typeof cause.constraint === "string" ? cause.constraint : undefined,
   #|       };
   #|       if (!settled) {
   #|         settled = true;
@@ -162,7 +170,9 @@ extern "js" fn ffi_do_tx_close_promise(
   #|     return {
   #|       ok: false,
   #|       error: String((cause && cause.message) || err || "Failed transaction"),
-  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|       code: cause && typeof cause.code === "string" ? cause.code : undefined,
+  #|       numericCode: cause && typeof cause.code === "number" ? cause.code : (cause && typeof cause.errno === "number" ? cause.errno : undefined),
+  #|       constraint: cause && typeof cause.constraint === "string" ? cause.constraint : undefined,
   #|     };
   #|   }
   #| }
@@ -187,7 +197,9 @@ extern "js" fn ffi_do_tx_mark_rollback(
   #|     return {
   #|       ok: false,
   #|       error: String((cause && cause.message) || err || "Failed transaction rollback"),
-  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|       code: cause && typeof cause.code === "string" ? cause.code : undefined,
+  #|       numericCode: cause && typeof cause.code === "number" ? cause.code : (cause && typeof cause.errno === "number" ? cause.errno : undefined),
+  #|       constraint: cause && typeof cause.constraint === "string" ? cause.constraint : undefined,
   #|     };
   #|   }
   #| }
@@ -215,7 +227,9 @@ extern "js" fn ffi_do_tx_rollback_and_close_promise(
   #|     return {
   #|       ok: false,
   #|       error: String((cause && cause.message) || err || "Failed transaction rollback"),
-  #|       code: cause && cause.code ? String(cause.code) : undefined,
+  #|       code: cause && typeof cause.code === "string" ? cause.code : undefined,
+  #|       numericCode: cause && typeof cause.code === "number" ? cause.code : (cause && typeof cause.errno === "number" ? cause.errno : undefined),
+  #|       constraint: cause && typeof cause.constraint === "string" ? cause.constraint : undefined,
   #|     };
   #|   }
   #|   box.levels.length = depth;
@@ -249,9 +263,7 @@ fn raw_do_sqlite_exec_sync(
   let js_params = FixedArray::from_array(params.map(js_sql_value_to_js))
   let raw_res = ffi_do_exec(box, sql, js_params)
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
-    let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "DO SQLite exec failed")
-    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
-    raise classify_sql_error(msg, code, "execute")
+    raise classify_do_sqlite_error(raw_res, "DO SQLite exec failed", "execute")
   }
   let results = ffi_js_prop(raw_res, "results")
   let col_arr = ffi_js_string_array(ffi_js_prop(raw_res, "columnNames"))
@@ -287,12 +299,9 @@ fn[A] raw_do_sqlite_transaction_sync(
     None => ()
   }
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
-    let msg = ffi_js_str(
-      ffi_js_prop(raw_res, "error"),
-      "DO transactionSync failed",
+    raise classify_do_sqlite_error(
+      raw_res, "DO transactionSync failed", "transaction_sync",
     )
-    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
-    raise classify_sql_error(msg, code, "transaction_sync")
   }
   match out {
     Some(v) => v
@@ -337,7 +346,9 @@ async fn raw_do_sqlite_tx_open(
           UserRequested("DO SQLite transaction open cancelled"),
         )
       }
-      return Failure(classify_sql_error(err.to_string(), None, "transaction"))
+      return Failure(
+        @Sql.SqlError::unknown(err.to_string(), operation="transaction"),
+      )
     }
   }
   if @async.is_being_cancelled() {
@@ -351,9 +362,9 @@ async fn raw_do_sqlite_tx_open(
     return Interrupted(UserRequested("DO SQLite transaction open cancelled"))
   }
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
-    let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "Failed transaction")
-    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
-    return Failure(classify_sql_error(msg, code, "transaction"))
+    return Failure(
+      classify_do_sqlite_error(raw_res, "Failed transaction", "transaction"),
+    )
   }
   Success(())
 }
@@ -370,13 +381,15 @@ async fn raw_do_sqlite_tx_close(
           UserRequested("DO SQLite transaction close cancelled"),
         )
       }
-      return Failure(classify_sql_error(err.to_string(), None, "transaction"))
+      return Failure(
+        @Sql.SqlError::unknown(err.to_string(), operation="transaction"),
+      )
     }
   }
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
-    let msg = ffi_js_str(ffi_js_prop(raw_res, "error"), "Failed transaction")
-    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
-    return Failure(classify_sql_error(msg, code, "transaction"))
+    return Failure(
+      classify_do_sqlite_error(raw_res, "Failed transaction", "transaction"),
+    )
   }
   Success(())
 }
@@ -389,12 +402,11 @@ async fn raw_do_sqlite_tx_mark_rollback(
 ) -> @Concurrent.Outcome[Unit, @Sql.SqlError] noraise {
   let raw_res = ffi_do_tx_mark_rollback(box, depth)
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
-    let msg = ffi_js_str(
-      ffi_js_prop(raw_res, "error"),
-      "Failed transaction rollback",
+    return Failure(
+      classify_do_sqlite_error(
+        raw_res, "Failed transaction rollback", "transaction",
+      ),
     )
-    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
-    return Failure(classify_sql_error(msg, code, "transaction"))
   }
   Success(())
 }
@@ -411,16 +423,17 @@ async fn raw_do_sqlite_tx_rollback_and_close(
           UserRequested("DO SQLite transaction rollback cancelled"),
         )
       }
-      return Failure(classify_sql_error(err.to_string(), None, "transaction"))
+      return Failure(
+        @Sql.SqlError::unknown(err.to_string(), operation="transaction"),
+      )
     }
   }
   if !ffi_js_bool(ffi_js_prop(raw_res, "ok")) {
-    let msg = ffi_js_str(
-      ffi_js_prop(raw_res, "error"),
-      "Failed transaction rollback",
+    return Failure(
+      classify_do_sqlite_error(
+        raw_res, "Failed transaction rollback", "transaction",
+      ),
     )
-    let code = ffi_js_opt_str(ffi_js_prop(raw_res, "code"))
-    return Failure(classify_sql_error(msg, code, "transaction"))
   }
   Success(())
 }

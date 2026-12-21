@@ -19,6 +19,7 @@ import {
 
 import {
   "moonbitlang/core/async",
+  "moonbitlang/core/json",
   "opraying/concurrent/Persistence",
 } for "test"
 

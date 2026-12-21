@@ -201,7 +201,7 @@ extern "js" fn js_bind_int64(
   #|   const S = globalThis.__mbtSqlSqlite;
   #|   const st = S && S.stmts.get(handle);
   #|   if (!st) return 21;
-  #|   st.params[idx - 1] = value;
+  #|   st.params[idx - 1] = typeof value === "bigint" ? BigInt.asIntN(64, value) : value;
   #|   return 0;
   #| }
 
