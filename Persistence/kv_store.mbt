@@ -178,8 +178,14 @@ pub fn KeyValueStore::memory() -> KeyValueStore {
         return @Concurrent.Outcome::Success(false)
       }
       match new_value {
-        Some(v) => data[key] = v
-        None => ignore(data.remove(key))
+        Some(v) => {
+          data[key] = v
+          ignore(binary.remove(key))
+        }
+        None => {
+          ignore(data.remove(key))
+          ignore(binary.remove(key))
+        }
       }
       @Concurrent.Outcome::Success(true)
     },

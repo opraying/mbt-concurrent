@@ -656,17 +656,42 @@ pub fn[E, E2] Layer::or_else(
           @Concurrent.ExitStatus::Failed("layer or_else primary failed"),
           0,
         )
+        let all_cfs : Array[@Concurrent.CleanupFailure] = []
+        for cf in cause.all_cleanup_failures() {
+          all_cfs.push(cf)
+        }
+        for cf in cfs {
+          all_cfs.push(cf)
+        }
         if cause.has_interrupt() {
           let mut int_cause : @Concurrent.Cause[E2] = @Concurrent.Cause::empty()
           for r in cause.all_interrupts() {
             int_cause = int_cause.append_reason(Interrupt(r))
           }
-          for cf in cfs {
+          for cf in all_cfs {
             int_cause = int_cause.append_reason(Cleanup(cf))
           }
           @Concurrent.Exit::ExitFailure(int_cause)
         } else {
-          memo.get_or_build(fallback(), input, scope)
+          match memo.get_or_build(fallback(), input, scope) {
+            ExitSuccess(ctx) =>
+              if all_cfs.is_empty() {
+                @Concurrent.Exit::ExitSuccess(ctx)
+              } else {
+                let mut cleanup_cause : @Concurrent.Cause[E2] = @Concurrent.Cause::empty()
+                for cf in all_cfs {
+                  cleanup_cause = cleanup_cause.append_reason(Cleanup(cf))
+                }
+                @Concurrent.Exit::ExitFailure(cleanup_cause)
+              }
+            ExitFailure(fb_cause) => {
+              let mut full_cause = fb_cause
+              for cf in all_cfs {
+                full_cause = full_cause.append_reason(Cleanup(cf))
+              }
+              @Concurrent.Exit::ExitFailure(full_cause)
+            }
+          }
         }
       }
     }
@@ -802,8 +827,18 @@ pub fn[E] Layer::tap_error(
     match memo.get_or_build(self, input, scope) {
       ExitSuccess(ctx) => @Concurrent.Exit::ExitSuccess(ctx)
       ExitFailure(cause) => {
-        let _ = @async.handle_cancellation(() => f(cause)) catch { _ => None }
-        @Concurrent.Exit::ExitFailure(cause)
+        let res = @async.handle_cancellation(() => f(cause)) catch {
+          _ => Some(())
+        }
+        if res is None || @async.is_being_cancelled() {
+          @Concurrent.Exit::ExitFailure(
+            cause.append_reason(
+              Interrupt(UserRequested("Layer::tap_error cancelled")),
+            ),
+          )
+        } else {
+          @Concurrent.Exit::ExitFailure(cause)
+        }
       }
     }
   })

@@ -834,62 +834,49 @@ pub async fn[A] PersistedQueue::take_receipt(
       return @Concurrent.Outcome::Success(None)
     }
     let delay_ms = self.next_ready_delay_ms()
-    // A store-backed queue polls, so it always needs a clock to sleep on.
     let sleeper = match self.async_clock {
-      Some(ac) => Some(ac)
-      None =>
-        if self.remote is Some(_) {
-          Some(@Async.AsyncClock::live())
-        } else {
-          None
-        }
+      Some(ac) => ac
+      None => @Async.AsyncClock::live()
     }
     let w : Unit? = match delay_ms {
-      Some(ms) =>
-        match sleeper {
-          Some(ac) => {
-            let outcome : Ref[Unit?] = { val: Some(()), }
-            let res = @async.handle_cancellation(() => {
-              @async.with_task_group(group => {
-                let wait_task = group.spawn(allow_failure=true, () => {
-                  waiter.cond.wait()
-                })
-                let sleep_task = group.spawn(allow_failure=true, () => {
-                  ignore(ac.sleep_ms(ms))
-                })
-                let done_cond = @async.Cond()
-                let finished : Ref[Bool] = { val: false, }
-                group.spawn_bg(() => {
-                  ignore(wait_task.wait() catch { _ => () })
-                  if !finished.val {
-                    finished.val = true
-                    sleep_task.cancel()
-                    done_cond.signal()
-                  }
-                })
-                group.spawn_bg(() => {
-                  ignore(sleep_task.wait() catch { _ => () })
-                  if !finished.val {
-                    finished.val = true
-                    wait_task.cancel()
-                    done_cond.signal()
-                  }
-                })
-                if !finished.val {
-                  done_cond.wait()
-                }
-              })
-            }) catch {
-              _ => None
+      Some(ms) => {
+        let outcome : Ref[Unit?] = { val: Some(()), }
+        let res = @async.handle_cancellation(() => {
+          @async.with_task_group(group => {
+            let wait_task = group.spawn(allow_failure=true, () => {
+              waiter.cond.wait()
+            })
+            let sleep_task = group.spawn(allow_failure=true, () => {
+              ignore(sleeper.sleep_ms(ms))
+            })
+            let done_cond = @async.Cond()
+            let finished : Ref[Bool] = { val: false, }
+            group.spawn_bg(() => {
+              ignore(wait_task.wait() catch { _ => () })
+              if !finished.val {
+                finished.val = true
+                sleep_task.cancel()
+                done_cond.signal()
+              }
+            })
+            group.spawn_bg(() => {
+              ignore(sleep_task.wait() catch { _ => () })
+              if !finished.val {
+                finished.val = true
+                wait_task.cancel()
+                done_cond.signal()
+              }
+            })
+            if !finished.val {
+              done_cond.wait()
             }
-            outcome.val = res
-            outcome.val
-          }
-          None =>
-            @async.handle_cancellation(() => waiter.cond.wait()) catch {
-              _ => None
-            }
+          })
+        }) catch {
+          _ => None
         }
+        outcome.val = res
+        outcome.val
+      }
       None =>
         @async.handle_cancellation(() => waiter.cond.wait()) catch {
           _ => None

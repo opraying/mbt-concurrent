@@ -19,6 +19,7 @@ priv struct PendingBatch[K, V, E] {
   cancel_cond : @cond_var.Cond
   mut active_callers : Int32
   mut driver_active : Bool
+  mut handoff_gen : UInt64
   mut flushed : Bool
   mut dispatched : Bool
   mut all_cancelled : Bool
@@ -790,6 +791,7 @@ async fn[K : Eq + Hash, V, E] RequestResolver::drive_batch(
       self.release_caller(batch, caller_key, caller_waiter)
     }
     batch.driver_active = false
+    batch.handoff_gen = batch.handoff_gen + 1UL
     batch.handoff_cond.broadcast()
     return
   }
@@ -804,6 +806,7 @@ async fn[K : Eq + Hash, V, E] RequestResolver::drive_batch(
   if batch.keys.is_empty() || batch.active_callers <= 0 {
     self.clear_batch_in_flight(batch)
     batch.driver_active = false
+    batch.handoff_gen = batch.handoff_gen + 1UL
     batch.handoff_cond.broadcast()
     return
   }
@@ -866,6 +869,7 @@ async fn[K : Eq + Hash, V, E] RequestResolver::drive_batch(
         ),
       ),
     )
+    batch.handoff_gen = batch.handoff_gen + 1UL
     batch.handoff_cond.broadcast()
   }
   let _ = @async.handle_cancellation(() => {
@@ -939,6 +943,7 @@ async fn[K : Eq + Hash, V, E] RequestResolver::await_or_takeover(
       self.drive_batch(batch, key, waiter, caller_released)
       continue
     }
+    let seen_gen = batch.handoff_gen
     let mut settled_exit : @Concurrent.Exit[V, E]? = None
     let ok = @async.handle_cancellation(() => {
       @async.with_task_group(group => {
@@ -953,7 +958,11 @@ async fn[K : Eq + Hash, V, E] RequestResolver::await_or_takeover(
           }
         })
         let t_handoff = group.spawn(allow_failure=true, () => {
-          batch.handoff_cond.wait()
+          while batch.handoff_gen == seen_gen &&
+                batch.driver_active &&
+                waiter.deferred.poll() is None {
+            batch.handoff_cond.wait()
+          }
           if !finished.val {
             finished.val = true
             done_cond.signal()
@@ -1058,6 +1067,7 @@ pub async fn[K : Eq + Hash, V, E] RequestResolver::request(
     cancel_cond: @cond_var.Cond(),
     active_callers: 1,
     driver_active: true,
+    handoff_gen: 0UL,
     flushed: self.max_batch_size <= 1,
     dispatched: false,
     all_cancelled: false,

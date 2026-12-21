@@ -2179,6 +2179,9 @@ pub fn MetricRegistry::to_otlp_json(
         let mut prev_cum = 0L
         for b in buckets {
           let (le, cum) = b
+          if le.is_pos_inf() {
+            continue
+          }
           explicit_bounds.push(@json.Json::number(le))
           let delta = if cum >= prev_cum { cum - prev_cum } else { 0L }
           bucket_counts.push(@json.Json::string(delta.to_string()))

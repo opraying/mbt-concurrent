@@ -537,13 +537,17 @@ pub async fn[A, E] PersistedRateLimiter::with_limit(
             UserRequested("PersistedRateLimiter::with_limit cancelled"),
           )
       }
-    Success(false) => {
-      let wait_ms = match self.retry_after_ms(cost~) {
-        Success(ms) => ms
-        _ => 0L
+    Success(false) =>
+      match self.retry_after_ms(cost~) {
+        Success(ms) => @Concurrent.Outcome::Failure(on_rejected(ms))
+        Failure(_) => @Concurrent.Outcome::Failure(on_rejected(0L))
+        FailureWithCleanup(_, cs) =>
+          @Concurrent.Outcome::FailureWithCleanup(on_rejected(0L), cs)
+        Interrupted(r) => @Concurrent.Outcome::Interrupted(r)
+        InterruptedWithCleanup(r, cs) =>
+          @Concurrent.Outcome::InterruptedWithCleanup(r, cs)
+        Defect(d) => @Concurrent.Outcome::Defect(d)
       }
-      @Concurrent.Outcome::Failure(on_rejected(wait_ms))
-    }
     Failure(se) => @Concurrent.Outcome::Failure(on_store_error(se))
     FailureWithCleanup(se, cs) =>
       @Concurrent.Outcome::FailureWithCleanup(on_store_error(se), cs)

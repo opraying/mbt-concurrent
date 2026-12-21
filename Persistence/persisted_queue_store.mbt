@@ -82,8 +82,11 @@ pub async fn PersistedQueueClaim::settle(
   if self.settled {
     return Success(())
   }
-  self.settled = true
-  (self.settle_fn)(settlement)
+  let out = (self.settle_fn)(settlement)
+  if out is Success(_) {
+    self.settled = true
+  }
+  out
 }
 
 ///|
@@ -380,11 +383,19 @@ async fn remote_settle(
   settlement : PersistedQueueSettlement,
 ) -> @Concurrent.Outcome[Bool, StoreError] noraise {
   guard remote.claims.get(id) is Some(claim) else { return Success(false) }
-  remote.claims.remove(id)
   let out = @async.protect_from_cancel(() => claim.settle(settlement)) catch {
-    _ => Success(())
+    _ =>
+      @Concurrent.Outcome::Interrupted(
+        UserRequested("PersistedQueue remote_settle cancelled"),
+      )
   }
-  pq_forward_failure(out).map(_ => true)
+  match out {
+    Success(_) => {
+      ignore(remote.claims.remove(id))
+      Success(true)
+    }
+    other => pq_forward_failure(other).map(_ => true)
+  }
 }
 
 ///|
@@ -398,7 +409,13 @@ async fn[A, B, E] remote_finish_take(
     Success(_) => Completed
     Failure(_) | FailureWithCleanup(_, _) =>
       Failed("Error: PersistedQueue::take handler failed", delay=None)
-    Defect(d) => Failed("Error: " + d.message, delay=None)
+    Defect(d) =>
+      if d.location == "PersistedQueue::dead_letter" ||
+        d.message.has_prefix("PersistedQueue::DeadLetter") {
+        DeadLettered("Error: " + d.message)
+      } else {
+        Failed("Error: " + d.message, delay=None)
+      }
     Interrupted(_) | InterruptedWithCleanup(_, _) => Released
   }
   let settled = remote_settle(remote, receipt.id, settlement)
