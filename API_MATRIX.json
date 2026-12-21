@@ -2843,9 +2843,11 @@
    }
   ],
   "oursOnly": [
+   "@Async.AsyncClock::adjust",
    "@Async.AsyncClock::as_clock",
    "@Async.AsyncClock::from_test_clock",
    "@Async.AsyncClock::live",
+   "@Async.AsyncClock::set_time",
    "@Async.AsyncClock::sleep",
    "@Async.AsyncClock::sleep_ms",
    "@Async.AsyncClock::timeout_exit",
@@ -20149,6 +20151,9 @@
    "@Concurrent.TestClock::now_ms",
    "@Concurrent.TestClock::pending_count",
    "@Concurrent.TestClock::schedule_after",
+   "@Concurrent.TestClock::set_time_only",
+   "@Concurrent.TestClock::step_next_due",
+   "@Testing.TestHarness::adjust_async",
    "@Testing.TestHarness::advance",
    "@Testing.TestHarness::advance_until_idle",
    "@Testing.TestHarness::clock",
@@ -20161,6 +20166,7 @@
    "@Testing.TestHarness::random",
    "@Testing.TestHarness::run",
    "@Testing.TestHarness::set_time",
+   "@Testing.TestHarness::set_time_async",
    "@Testing.TestHarness::test_clock",
    "@Testing.TestHarness::tracer"
   ],

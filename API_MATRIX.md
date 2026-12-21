@@ -19,7 +19,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `Channel` | `Stream.Channel` | 153 | 130 | 9 | 0 | 14 | 0 | 12 | 100% |
 | `ChannelSchema` | `Stream.ChannelSchema` | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 100% |
 | `Chunk` | `Data.Chunk` | 77 | 75 | 1 | 0 | 1 | 0 | 5 | 100% |
-| `Clock` | `Concurrent.Clock` `Async.AsyncClock` | 4 | 3 | 1 | 0 | 0 | 0 | 11 | 100% |
+| `Clock` | `Concurrent.Clock` `Async.AsyncClock` | 4 | 3 | 1 | 0 | 0 | 0 | 13 | 100% |
 | `Combiner` | `Data.Combiner` | 8 | 8 | 0 | 0 | 0 | 0 | 9 | 100% |
 | `Config` | `Config.Config` `Schema.*` | 13 | 12 | 0 | 0 | 1 | 0 | 26 | 100% |
 | `ConfigProvider` | `Config.ConfigProvider` `Layer.ConfigProviderLayer` | 16 | 14 | 2 | 0 | 0 | 0 | 9 | 100% |
@@ -120,7 +120,7 @@ Name matching is mechanical (camelCase -> snake_case). `missing` can mean a diff
 | `TxSemaphore` | `Stm.TxSemaphore` `Async.*` | 13 | 12 | 0 | 0 | 1 | 0 | 0 | 100% |
 | `TxSubscriptionRef` | `Stm.TxSubscriptionRef` `Stream.Stream` | 11 | 10 | 0 | 0 | 1 | 0 | 243 | 100% |
 | `Version` | `Concurrent.*` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 100% |
-| `testing/TestClock` | `Concurrent.TestClock` `Testing.TestHarness` | 6 | 6 | 0 | 0 | 0 | 0 | 21 | 100% |
+| `testing/TestClock` | `Concurrent.TestClock` `Testing.TestHarness` | 6 | 6 | 0 | 0 | 0 | 0 | 25 | 100% |
 | `testing/TestConsole` | `Concurrent.TestConsole` `Testing.TestConsoleLayer` | 9 | 9 | 0 | 0 | 0 | 0 | 4 | 100% |
 | `testing/TestSchema` | `Schema.TestSchema` | 0 | 0 | 0 | 0 | 0 | 0 | 10 | - |
 | `testing/TestTerminal` | `Platform.TestTerminal` | 6 | 6 | 0 | 0 | 0 | 0 | 2 | 100% |
@@ -926,7 +926,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `Clock` -> Concurrent.Clock, Async.AsyncClock  (100%)
 
-**Ours only (11):** `@Async.AsyncClock::as_clock`, `@Async.AsyncClock::from_test_clock`, `@Async.AsyncClock::live`, `@Async.AsyncClock::sleep`, `@Async.AsyncClock::sleep_ms`, `@Async.AsyncClock::timeout_exit`, `@Async.AsyncClock::timeout_outcome`, `@Concurrent.Clock::advance_ms`, `@Concurrent.Clock::current_time_nanos`, `@Concurrent.Clock::fake`, `@Concurrent.Clock::now_ms`
+**Ours only (13):** `@Async.AsyncClock::adjust`, `@Async.AsyncClock::as_clock`, `@Async.AsyncClock::from_test_clock`, `@Async.AsyncClock::live`, `@Async.AsyncClock::set_time`, `@Async.AsyncClock::sleep`, `@Async.AsyncClock::sleep_ms`, `@Async.AsyncClock::timeout_exit`, `@Async.AsyncClock::timeout_outcome`, `@Concurrent.Clock::advance_ms`, `@Concurrent.Clock::current_time_nanos`, `@Concurrent.Clock::fake`, `@Concurrent.Clock::now_ms`
 
 <details><summary>Matched (4) with MoonBit signatures</summary>
 
@@ -4172,7 +4172,7 @@ Every `effect/src` subdirectory is either scanned (`includeDirs`) or excluded he
 
 ## `testing/TestClock` -> Concurrent.TestClock, Testing.TestHarness  (100%)
 
-**Ours only (21):** `@Concurrent.TestClock::as_clock`, `@Concurrent.TestClock::cancel_waiter`, `@Concurrent.TestClock::monotonic_ms`, `@Concurrent.TestClock::monotonic_nanos`, `@Concurrent.TestClock::now_ms`, `@Concurrent.TestClock::pending_count`, `@Concurrent.TestClock::schedule_after`, `@Testing.TestHarness::advance`, `@Testing.TestHarness::advance_until_idle`, `@Testing.TestHarness::clock`, `@Testing.TestHarness::console`, `@Testing.TestHarness::env`, `@Testing.TestHarness::logs`, `@Testing.TestHarness::make`, `@Testing.TestHarness::metrics`, `@Testing.TestHarness::now_ms`, `@Testing.TestHarness::random`, `@Testing.TestHarness::run`, `@Testing.TestHarness::set_time`, `@Testing.TestHarness::test_clock`, `@Testing.TestHarness::tracer`
+**Ours only (25):** `@Concurrent.TestClock::as_clock`, `@Concurrent.TestClock::cancel_waiter`, `@Concurrent.TestClock::monotonic_ms`, `@Concurrent.TestClock::monotonic_nanos`, `@Concurrent.TestClock::now_ms`, `@Concurrent.TestClock::pending_count`, `@Concurrent.TestClock::schedule_after`, `@Concurrent.TestClock::set_time_only`, `@Concurrent.TestClock::step_next_due`, `@Testing.TestHarness::adjust_async`, `@Testing.TestHarness::advance`, `@Testing.TestHarness::advance_until_idle`, `@Testing.TestHarness::clock`, `@Testing.TestHarness::console`, `@Testing.TestHarness::env`, `@Testing.TestHarness::logs`, `@Testing.TestHarness::make`, `@Testing.TestHarness::metrics`, `@Testing.TestHarness::now_ms`, `@Testing.TestHarness::random`, `@Testing.TestHarness::run`, `@Testing.TestHarness::set_time`, `@Testing.TestHarness::set_time_async`, `@Testing.TestHarness::test_clock`, `@Testing.TestHarness::tracer`
 
 <details><summary>Matched (6) with MoonBit signatures</summary>
 
