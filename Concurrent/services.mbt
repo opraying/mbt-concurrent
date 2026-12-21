@@ -325,7 +325,7 @@ pub fn Console::silent() -> Console {
 pub fn Console::from_test(test_console : TestConsole) -> Console {
   {
     write: (level, msg) => test_console.record(level, msg),
-    on_clear: () => test_console.clear(),
+    on_clear: () => (),
     state: ConsoleState::new(),
   }
 }

@@ -492,17 +492,16 @@ pub fn Terminal::memory(
 // interrupt a cancelled `read_line` sees, which would end the input for good.
 // Splitting on the `\n` / `\r` bytes is UTF-8 safe, and each line is decoded
 // whole, so no multi-byte sequence is ever split.
-fn terminal_stdio_decode_line(bytes : Array[Byte]) -> String raise QuitError {
-  @utf8.decode(Bytes::from_array(bytes)) catch {
-    err => {
-      let error = PlatformError::system_error(
-        InvalidData,
-        module_name="Stdio",
-        method_name="stdin_string",
-        description="invalid UTF-8: \{@debug.to_string(err)}",
-      )
-      raise QuitError(error.message())
-    }
+fn terminal_stdio_decode_line(bytes : Array[Byte], strip_bom : Bool) -> String {
+  let raw = Bytes::from_array(bytes)
+  if strip_bom &&
+    raw.length() >= 3 &&
+    raw[0] == b'\xEF' &&
+    raw[1] == b'\xBB' &&
+    raw[2] == b'\xBF' {
+    @utf8.decode_lossy(raw[3:])
+  } else {
+    @utf8.decode_lossy(raw[:])
   }
 }
 
@@ -530,9 +529,8 @@ pub fn Terminal::from_stdio(
   let pending_idx = Ref(0)
   let line_buf : Array[Byte] = []
   let mid_cr = Ref(false)
+  let first_line = Ref(true)
   let eof = Ref(false)
-  // an input error found after complete lines: reported once they are read
-  let deferred_error : Ref[QuitError?] = { val: None, }
   let read_mu = @async.Mutex::Mutex()
   let close_pull = (status : @Concurrent.ExitStatus) => {
     pull_state.val = None
@@ -585,10 +583,6 @@ pub fn Terminal::from_stdio(
         return Ok(next_pending())
       }
       if eof.val {
-        if deferred_error.val is Some(e) {
-          deferred_error.val = None
-          return Err(e)
-        }
         return Err(QuitError("end of input"))
       }
       let pull = match pull_state.val {
@@ -621,7 +615,6 @@ pub fn Terminal::from_stdio(
       while true {
         match pull.next() {
           Emit(chunk) => {
-            let mut invalid : QuitError? = None
             for bytes in chunk {
               for b in bytes {
                 if mid_cr.val {
@@ -631,12 +624,11 @@ pub fn Terminal::from_stdio(
                   }
                 }
                 if b == b'\n' || b == b'\r' {
-                  let line = terminal_stdio_decode_line(line_buf) catch {
-                    e => {
-                      invalid = Some(e)
-                      break
-                    }
-                  }
+                  let line = terminal_stdio_decode_line(
+                    line_buf,
+                    first_line.val,
+                  )
+                  first_line.val = false
                   pending_lines.push(line)
                   line_buf.clear()
                   mid_cr.val = b == b'\r'
@@ -644,19 +636,6 @@ pub fn Terminal::from_stdio(
                   line_buf.push(b)
                 }
               }
-              if invalid is Some(_) {
-                break
-              }
-            }
-            if invalid is Some(e) {
-              eof.val = true
-              line_buf.clear()
-              close_pull(Failed("stdin is not valid UTF-8"))
-              if pending_idx.val < pending_lines.length() {
-                deferred_error.val = Some(e)
-                return Ok(next_pending())
-              }
-              return Err(e)
             }
             if pending_idx.val < pending_lines.length() {
               return Ok(next_pending())
@@ -666,11 +645,10 @@ pub fn Terminal::from_stdio(
             eof.val = true
             close_pull(Succeeded)
             if !line_buf.is_empty() {
-              let tail = Ok(terminal_stdio_decode_line(line_buf)) catch {
-                e => Err(e)
-              }
+              let tail = terminal_stdio_decode_line(line_buf, first_line.val)
+              first_line.val = false
               line_buf.clear()
-              return tail
+              return Ok(tail)
             }
             return Err(QuitError("end of input"))
           }

@@ -96,6 +96,7 @@ pub async fn[A] TestConsoleLayer::test_console_with(TestHarness, async (@Concurr
 pub struct TestHarness {
   // private fields
 }
+pub async fn[D : @Concurrent.ToDuration] TestHarness::adjust_async(Self, D) -> Int32 noraise
 #alias(adjust)
 pub fn[D : @Concurrent.ToDuration] TestHarness::advance(Self, D) -> Int32
 pub async fn[D : @Concurrent.ToDuration] TestHarness::advance_until_idle(Self, D, max_steps? : Int32) -> Int32 noraise
@@ -111,6 +112,7 @@ pub fn TestHarness::now_ms(Self) -> Int64
 pub fn TestHarness::random(Self) -> @Concurrent.Random
 pub async fn[A] TestHarness::run(async (Self) -> A, start_ms? : Int64, seed? : UInt64) -> A
 pub fn TestHarness::set_time(Self, Int64) -> Int32
+pub async fn TestHarness::set_time_async(Self, Int64) -> Int32 noraise
 pub fn TestHarness::test_clock(Self) -> @Concurrent.TestClock
 pub async fn[A] TestHarness::test_clock_with(Self, async (@Concurrent.TestClock) -> A) -> A
 pub fn TestHarness::tracer(Self) -> @Observe.Tracer

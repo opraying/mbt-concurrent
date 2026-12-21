@@ -209,12 +209,15 @@ test "Wave4 Console: console_with, clear, and table" {
   assert_eq(res, 123)
   assert_eq(tc.len(), 2)
 
+  // Effect TestConsole parity: Console::clear resets counters/timers without erasing captured lines
   con.clear()
+  assert_eq(tc.len(), 2)
+  tc.clear()
   assert_eq(tc.len(), 0)
   con.count(label="hits")
   assert_eq(tc.lines(), ["hits: 1"])
 
-  con.clear()
+  tc.clear()
   con.table(
     [
       [("name", "alice"), ("role", "admin")],
@@ -223,14 +226,14 @@ test "Wave4 Console: console_with, clear, and table" {
   )
   assert_eq(tc.lines(), ["name | role\nalice | admin\nbob | user"])
 
-  con.clear()
+  tc.clear()
   con.table(
     [[("name", "alice"), ("role", "admin"), ("age", "30")]][:],
     columns=["name", "age"][:],
   )
   assert_eq(tc.lines(), ["name | age\nalice | 30"])
 
-  con.clear()
+  tc.clear()
   con.table([][:])
   assert_eq(tc.lines(), ["(empty table)"])
 }

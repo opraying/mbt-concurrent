@@ -18,6 +18,7 @@ export const suite = {
     const Deferred = await load("Deferred")
     const Latch = await load("Latch")
     const Semaphore = await load("Semaphore")
+    const Clock = await load("Clock")
     const TestClock = await load("testing/TestClock")
 
     const encError = (e) => {
@@ -136,7 +137,21 @@ export const suite = {
       { id: "task/all-empty", base: { t: "succeed", v: 0 }, ops: [{ t: "all", items: [] }] },
       { id: "task/all-five", base: { t: "succeed", v: 0 }, ops: [{ t: "all", items: [{ t: "succeed", v: 1 }, { t: "succeed", v: 2 }, { t: "succeed", v: 3 }, { t: "succeed", v: 4 }, { t: "succeed", v: 5 }] }] },
       { id: "task/firstSuccessOf-last-wins", base: { t: "succeed", v: 0 }, ops: [{ t: "firstSuccessOf", items: [{ t: "fail", e: "a" }, { t: "fail", e: "b" }, { t: "succeed", v: 42 }] }] },
-      { id: "task/zip-left-die", base: { t: "die", e: "crash" }, ops: [{ t: "zip", other: { t: "succeed", v: 1 } }] }
+      { id: "task/zip-left-die", base: { t: "die", e: "crash" }, ops: [{ t: "zip", other: { t: "succeed", v: 1 } }] },
+      { id: "task/zip-right-die", base: { t: "succeed", v: 1 }, ops: [{ t: "zip", other: { t: "die", e: "rcrash" } }] },
+      { id: "task/flip-twice-succeed", base: { t: "succeed", v: 5 }, ops: [{ t: "flip" }, { t: "flip" }] },
+      { id: "task/flip-twice-fail", base: { t: "fail", e: "e" }, ops: [{ t: "flip" }, { t: "flip" }] },
+      { id: "task/flip-die", base: { t: "die", e: "boom" }, ops: [{ t: "flip" }] },
+      { id: "task/option-die", base: { t: "die", e: "boom" }, ops: [{ t: "option" }] },
+      { id: "task/isSuccess-die", base: { t: "die", e: "boom" }, ops: [{ t: "isSuccess" }] },
+      { id: "task/mapError-twice", base: { t: "fail", e: "x" }, ops: [{ t: "mapError" }, { t: "mapError" }] },
+      { id: "task/mapError-die", base: { t: "die", e: "boom" }, ops: [{ t: "mapError" }] },
+      { id: "task/catchAll-then-as", base: { t: "fail", e: "e" }, ops: [{ t: "catchAll" }, { t: "as", v: "recovered" }] },
+      { id: "task/orElse-chain-three", base: { t: "fail", e: "a" }, ops: [{ t: "orElse", alt: { t: "fail", e: "b" } }, { t: "orElse", alt: { t: "succeed", v: 77 } }] },
+      { id: "task/filterOrFail-boundary", base: { t: "succeed", v: 5 }, ops: [{ t: "filterOrFail", min: 5 }] },
+      { id: "task/filterOrFail-on-fail", base: { t: "fail", e: "orig" }, ops: [{ t: "filterOrFail", min: 5 }] },
+      { id: "task/all-single-die", base: { t: "succeed", v: 0 }, ops: [{ t: "all", items: [{ t: "succeed", v: 1 }, { t: "die", e: "d" }] }] },
+      { id: "task/firstSuccessOf-single-ok", base: { t: "succeed", v: 0 }, ops: [{ t: "firstSuccessOf", items: [{ t: "succeed", v: 33 }] }] }
     ]
 
     for (const spec of taskCases) {
@@ -203,6 +218,18 @@ export const suite = {
       { id: "deferred/triple-succeed", ops: [{ t: "succeed", v: 1 }, { t: "succeed", v: 2 }, { t: "succeed", v: 3 }, { t: "await" }] },
       { id: "deferred/await-twice", ops: [{ t: "succeed", v: 55 }, { t: "await" }, { t: "await" }] }
     ]
+    deferredScripts.push(
+      { id: "deferred/fail-twice", ops: [{ t: "fail", e: "first" }, { t: "fail", e: "second" }, { t: "await" }] },
+      { id: "deferred/fail-triple", ops: [{ t: "fail", e: "a" }, { t: "fail", e: "b" }, { t: "fail", e: "c" }, { t: "poll" }, { t: "await" }] },
+      { id: "deferred/succeed-zero", ops: [{ t: "succeed", v: 0 }, { t: "isDone" }, { t: "poll" }, { t: "await" }] },
+      { id: "deferred/succeed-string", ops: [{ t: "succeed", v: "ok" }, { t: "poll" }, { t: "await" }] },
+      { id: "deferred/succeed-bool-false", ops: [{ t: "succeed", v: false }, { t: "isDone" }, { t: "await" }] },
+      { id: "deferred/fail-number", ops: [{ t: "fail", e: 500 }, { t: "isDone" }, { t: "poll" }, { t: "await" }] },
+      { id: "deferred/await-twice-after-fail", ops: [{ t: "fail", e: "err" }, { t: "await" }, { t: "await" }] },
+      { id: "deferred/poll-twice-empty", ops: [{ t: "poll" }, { t: "poll" }, { t: "isDone" }] },
+      { id: "deferred/poll-twice-after-succeed", ops: [{ t: "succeed", v: 12 }, { t: "poll" }, { t: "poll" }] },
+      { id: "deferred/succeed-fail-succeed", ops: [{ t: "succeed", v: 1 }, { t: "fail", e: "x" }, { t: "succeed", v: 2 }, { t: "isDone" }, { t: "await" }] }
+    )
     for (const spec of deferredScripts) add(spec.id, "deferred", { ops: spec.ops }, await runDeferred(spec.ops))
 
     // ---- Latch scripts ---------------------------------------------------
@@ -254,6 +281,16 @@ export const suite = {
       { id: "latch/release-twice", open: false, ops: [{ t: "release" }, { t: "release" }, { t: "isOpen" }, { t: "awaitIfOpen" }] },
       { id: "latch/release-then-close", open: false, ops: [{ t: "release" }, { t: "close" }, { t: "isOpen" }] }
     ]
+    latchScripts.push(
+      { id: "latch/close-twice-closed", open: false, ops: [{ t: "close" }, { t: "close" }, { t: "isOpen" }] },
+      { id: "latch/close-open-init", open: true, ops: [{ t: "close" }, { t: "isOpen" }, { t: "awaitIfOpen" }] },
+      { id: "latch/release-when-open", open: true, ops: [{ t: "release" }, { t: "isOpen" }, { t: "awaitIfOpen" }] },
+      { id: "latch/cycle-three-times", open: false, ops: [{ t: "open" }, { t: "close" }, { t: "open" }, { t: "close" }, { t: "open" }, { t: "awaitIfOpen" }] },
+      { id: "latch/release-then-close-await", open: false, ops: [{ t: "release" }, { t: "close" }, { t: "isOpen" }, { t: "awaitIfOpen" }] },
+      { id: "latch/open-await-await", open: false, ops: [{ t: "open" }, { t: "awaitIfOpen" }, { t: "awaitIfOpen" }] },
+      { id: "latch/open-init-release-close-open", open: true, ops: [{ t: "release" }, { t: "close" }, { t: "open" }, { t: "isOpen" }] },
+      { id: "latch/closed-release-release", open: false, ops: [{ t: "release" }, { t: "release" }, { t: "isOpen" }] }
+    )
     for (const spec of latchScripts) add(spec.id, "latch", { open: spec.open, ops: spec.ops }, await runLatch(spec))
 
     // ---- Semaphore scripts (non-blocking) --------------------------------
@@ -315,6 +352,16 @@ export const suite = {
     ]
 
     // Probe Semaphore API if names differ - we'll catch at gen time.
+    semScripts.push(
+      { id: "sem/resize-up-from-one", permits: 1, ops: [{ t: "tryAcquire", n: 1 }, { t: "resize", n: 4 }, { t: "available" }, { t: "tryAcquire", n: 3 }, { t: "available" }] },
+      { id: "sem/resize-down-after-acquire", permits: 5, ops: [{ t: "tryAcquire", n: 2 }, { t: "resize", n: 2 }, { t: "available" }, { t: "tryAcquire", n: 1 }] },
+      { id: "sem/release-partial-after-drain", permits: 4, ops: [{ t: "tryAcquire", n: 4 }, { t: "release", n: 1 }, { t: "available" }, { t: "release", n: 2 }, { t: "available" }] },
+      { id: "sem/releaseAll-after-partial", permits: 4, ops: [{ t: "tryAcquire", n: 3 }, { t: "releaseAll" }, { t: "available" }] },
+      { id: "sem/exact-drain-one-by-one", permits: 3, ops: [{ t: "tryAcquire", n: 1 }, { t: "tryAcquire", n: 1 }, { t: "tryAcquire", n: 1 }, { t: "tryAcquire", n: 1 }, { t: "available" }] },
+      { id: "sem/resize-same-permits", permits: 3, ops: [{ t: "tryAcquire", n: 1 }, { t: "resize", n: 3 }, { t: "available" }] },
+      { id: "sem/zero-tryAcquire-zero", permits: 0, ops: [{ t: "tryAcquire", n: 0 }, { t: "available" }] },
+      { id: "sem/release-zero-permits", permits: 2, ops: [{ t: "tryAcquire", n: 1 }, { t: "release", n: 0 }, { t: "available" }] }
+    )
     for (const spec of semScripts) add(spec.id, "semaphore", { permits: spec.permits, ops: spec.ops }, await runSem(spec))
 
     // ---- Fiber: fork completed / fail, poll, join ------------------------
@@ -336,6 +383,16 @@ export const suite = {
       { id: "fiber/sync", task: { t: "sync", v: 88 } },
       { id: "fiber/fromOption-none", task: { t: "fromOption", v: null } }
     ]
+    fiberScripts.push(
+      { id: "fiber/fromOption-some", task: { t: "fromOption", v: 7 } },
+      { id: "fiber/fromResult-ok", task: { t: "fromResult", ok: 123 } },
+      { id: "fiber/fromResult-err", task: { t: "fromResult", err: "bad" } },
+      { id: "fiber/succeed-zero", task: { t: "succeed", v: 0 } },
+      { id: "fiber/succeed-string", task: { t: "succeed", v: "hello" } },
+      { id: "fiber/succeed-bool", task: { t: "succeed", v: true } },
+      { id: "fiber/fail-number", task: { t: "fail", e: 404 } },
+      { id: "fiber/sync-negative", task: { t: "sync", v: -9 } }
+    )
     for (const spec of fiberScripts) add(spec.id, "fiber", { task: spec.task }, await runFiber(spec))
 
     // ---- TestClock-driven sleep / timeoutOption / race -------------------
@@ -369,8 +426,35 @@ export const suite = {
                 )
               )
               break
+            case "forkSleepThenTime":
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.sleep(Duration.millis(step.ms)).pipe(Effect.flatMap(() => Clock.currentTimeMillis))
+              )
+              break
+            case "forkChained":
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.sleep(Duration.millis(step.ms1)).pipe(
+                  Effect.flatMap(() => Effect.sleep(Duration.millis(step.ms2))),
+                  Effect.as(step.id)
+                )
+              )
+              break
+            case "forkRaceSleeps":
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.race(
+                  Effect.as(Effect.sleep(Duration.millis(step.left)), "left"),
+                  Effect.as(Effect.sleep(Duration.millis(step.right)), "right")
+                )
+              )
+              break
             case "adjust":
               yield* TestClock.adjust(Duration.millis(step.ms))
+              break
+            case "setTime":
+              yield* TestClock.setTime(step.ms)
+              break
+            case "interrupt":
+              yield* Fiber.interrupt(fibers[step.id])
               break
             default:
               throw new Error("async oracle: unknown clock step " + step.t)
@@ -396,6 +480,28 @@ export const suite = {
       { id: "clock/sleep-staggered-3", steps: [{ t: "forkSleep", id: "a", ms: 25 }, { t: "forkSleep", id: "b", ms: 75 }, { t: "forkSleep", id: "c", ms: 125 }, { t: "adjust", ms: 30 }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 50 }] },
       { id: "clock/sleep-past-deadline", steps: [{ t: "forkSleep", id: "a", ms: 40 }, { t: "adjust", ms: 1000 }] }
     ]
+    clockScripts.push(
+      { id: "clock/wake-time-overshoot", steps: [{ t: "forkSleepThenTime", id: "a", ms: 100 }, { t: "adjust", ms: 500 }] },
+      { id: "clock/wake-time-two-fibers", steps: [{ t: "forkSleepThenTime", id: "a", ms: 40 }, { t: "forkSleepThenTime", id: "b", ms: 90 }, { t: "adjust", ms: 200 }] },
+      { id: "clock/wake-time-setTime", steps: [{ t: "forkSleepThenTime", id: "a", ms: 75 }, { t: "setTime", ms: 300 }] },
+      { id: "clock/zero-sleep", steps: [{ t: "forkSleep", id: "a", ms: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "clock/negative-sleep", steps: [{ t: "forkSleep", id: "a", ms: -25 }, { t: "adjust", ms: 0 }] },
+      { id: "clock/negative-sleep-setTime", steps: [{ t: "forkSleep", id: "a", ms: -10 }, { t: "setTime", ms: 0 }] },
+      { id: "clock/chained-single-adjust", steps: [{ t: "forkChained", id: "a", ms1: 50, ms2: 75 }, { t: "adjust", ms: 200 }] },
+      { id: "clock/chained-stepped", steps: [{ t: "forkChained", id: "a", ms1: 50, ms2: 75 }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 74 }, { t: "adjust", ms: 1 }] },
+      { id: "clock/chained-setTime", steps: [{ t: "forkChained", id: "a", ms1: 30, ms2: 40 }, { t: "setTime", ms: 100 }] },
+      { id: "clock/race-left-faster", steps: [{ t: "forkRaceSleeps", id: "a", left: 50, right: 200 }, { t: "adjust", ms: 50 }] },
+      { id: "clock/race-right-faster", steps: [{ t: "forkRaceSleeps", id: "a", left: 200, right: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "clock/race-overshoot-left", steps: [{ t: "forkRaceSleeps", id: "a", left: 40, right: 120 }, { t: "adjust", ms: 500 }] },
+      { id: "clock/race-overshoot-right", steps: [{ t: "forkRaceSleeps", id: "a", left: 120, right: 40 }, { t: "adjust", ms: 500 }] },
+      { id: "clock/race-not-yet-then-left", steps: [{ t: "forkRaceSleeps", id: "a", left: 80, right: 150 }, { t: "adjust", ms: 79 }, { t: "adjust", ms: 1 }] },
+      { id: "clock/race-zero-left", steps: [{ t: "forkRaceSleeps", id: "a", left: 0, right: 100 }, { t: "adjust", ms: 0 }] },
+      { id: "clock/race-zero-right", steps: [{ t: "forkRaceSleeps", id: "a", left: 100, right: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "clock/interrupt-sleeping", steps: [{ t: "forkSleep", id: "a", ms: 100 }, { t: "adjust", ms: 50 }, { t: "interrupt", id: "a" }, { t: "adjust", ms: 100 }] },
+      { id: "clock/interrupt-chained-mid", steps: [{ t: "forkChained", id: "a", ms1: 50, ms2: 100 }, { t: "adjust", ms: 50 }, { t: "interrupt", id: "a" }, { t: "adjust", ms: 200 }] },
+      { id: "clock/setTime-backward-then-forward", steps: [{ t: "setTime", ms: 500 }, { t: "forkSleep", id: "a", ms: 100 }, { t: "setTime", ms: 100 }, { t: "adjust", ms: 499 }, { t: "adjust", ms: 1 }] },
+      { id: "clock/timeout-overshoot-wins", steps: [{ t: "forkTimeoutOption", id: "a", sleep: 60, ms: 150 }, { t: "adjust", ms: 500 }] }
+    )
     for (const spec of clockScripts) add(spec.id, "clock", { steps: spec.steps }, await runClock(spec))
 
     // ---- Wave 20: FiberMap / FiberHandle / FiberSet scripts -----------------

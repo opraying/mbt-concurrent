@@ -141,6 +141,7 @@ pub async fn yield_now() -> Bool noraise
 pub struct AsyncClock {
   // private fields
 }
+pub async fn[D : @Concurrent.ToDuration] AsyncClock::adjust(Self, D) -> Int32 noraise
 pub fn AsyncClock::as_clock(Self) -> @Concurrent.Clock
 #alias(monotonic_time_nanos)
 pub fn AsyncClock::current_time_nanos(Self) -> Int64
@@ -148,6 +149,7 @@ pub fn AsyncClock::from_test_clock(@Concurrent.TestClock) -> Self
 pub fn AsyncClock::live() -> Self
 #alias(current_time_millis)
 pub fn AsyncClock::now_ms(Self) -> Int64
+pub async fn AsyncClock::set_time(Self, Int64) -> Int32 noraise
 pub async fn[D : @Concurrent.ToDuration] AsyncClock::sleep(Self, D) -> Bool noraise
 pub async fn AsyncClock::sleep_ms(Self, Int64) -> Bool noraise
 pub async fn[A, E, D : @Concurrent.ToDuration] AsyncClock::timeout_exit(Self, D, async () -> @Concurrent.Exit[A, E]) -> @Concurrent.Exit[A, E] noraise

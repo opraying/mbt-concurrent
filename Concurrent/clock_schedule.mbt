@@ -175,34 +175,54 @@ pub fn TestClock::set_time(self : TestClock, target_ms : Int64) -> Int32 {
 }
 
 ///|
-fn TestClock::drain_due_until(self : TestClock, target_ms : Int64) -> Int32 {
-  let mut fired = 0
-  for ;; {
-    let mut best_idx = -1
-    for i in 0..<self.waiters.length() {
-      let w = self.waiters[i]
-      if w.wake_at_ms <= target_ms {
-        if best_idx < 0 {
+/// Pop and fire the single earliest waiter whose `wake_at_ms <= target_ms`
+/// (ordered by `(wake_at_ms, waiter_id)`), advancing virtual wall and monotonic
+/// time to that waiter's exact `wake_at_ms` before invoking its callback.
+/// Returns `true` if a waiter fired, or `false` when no waiter is due.
+pub fn TestClock::step_next_due(self : TestClock, target_ms : Int64) -> Bool {
+  let mut best_idx = -1
+  for i in 0..<self.waiters.length() {
+    let w = self.waiters[i]
+    if w.wake_at_ms <= target_ms {
+      if best_idx < 0 {
+        best_idx = i
+      } else {
+        let best = self.waiters[best_idx]
+        if w.wake_at_ms < best.wake_at_ms ||
+          (w.wake_at_ms == best.wake_at_ms && w.waiter_id < best.waiter_id) {
           best_idx = i
-        } else {
-          let best = self.waiters[best_idx]
-          if w.wake_at_ms < best.wake_at_ms ||
-            (w.wake_at_ms == best.wake_at_ms && w.waiter_id < best.waiter_id) {
-            best_idx = i
-          }
         }
       }
     }
-    if best_idx < 0 {
-      break
-    }
-    let w = self.waiters.remove(best_idx)
-    if w.wake_at_ms > self.current_ms {
-      let step = clock_saturating_sub_nonneg_i64(w.wake_at_ms, self.current_ms)
-      self.monotonic_ms = clock_saturating_add_i64(self.monotonic_ms, step)
-      self.current_ms = w.wake_at_ms
-    }
-    (w.callback)()
+  }
+  if best_idx < 0 {
+    return false
+  }
+  let w = self.waiters.remove(best_idx)
+  if w.wake_at_ms > self.current_ms {
+    let step = clock_saturating_sub_nonneg_i64(w.wake_at_ms, self.current_ms)
+    self.monotonic_ms = clock_saturating_add_i64(self.monotonic_ms, step)
+    self.current_ms = w.wake_at_ms
+  }
+  (w.callback)()
+  true
+}
+
+///|
+/// Update virtual wall-clock time to `target_ms` without firing waiters.
+/// Moving forward advances monotonic time; moving backward leaves monotonic time unchanged.
+pub fn TestClock::set_time_only(self : TestClock, target_ms : Int64) -> Unit {
+  if target_ms > self.current_ms {
+    let step = clock_saturating_sub_nonneg_i64(target_ms, self.current_ms)
+    self.monotonic_ms = clock_saturating_add_i64(self.monotonic_ms, step)
+  }
+  self.current_ms = target_ms
+}
+
+///|
+fn TestClock::drain_due_until(self : TestClock, target_ms : Int64) -> Int32 {
+  let mut fired = 0
+  while self.step_next_due(target_ms) {
     fired = fired + 1
   }
   fired

@@ -62,48 +62,12 @@ fn otest_status(fibers : Map[String, @Async.Fiber[String, String]]) -> Json {
 }
 
 ///|
-async fn otest_settle(
-  tc : @Concurrent.TestClock,
-  unfinished : Int32,
-) -> Unit noraise {
-  let mut last = -1
-  let mut stable = 0
-  for _ in 0..<200 {
-    let cur = tc.pending_count()
-    if cur >= unfinished && cur == last {
-      stable = stable + 1
-      if stable >= 6 {
-        break
-      }
-    } else {
-      stable = 0
-      last = cur
-    }
-    @async.pause()
-  }
-}
-
-///|
-fn otest_unfinished(
-  fibers : Map[String, @Async.Fiber[String, String]],
-) -> Int32 {
-  let mut n = 0
-  for _, f in fibers {
-    if f.poll() is None {
-      n = n + 1
-    }
-  }
-  n
-}
-
-///|
 async fn otest_clock(input : Json) -> Json {
   guard input is Object(spec) && spec.get("steps") is Some(Array(steps)) else {
     fail("testing oracle: bad clock input")
   }
   let h = @Testing.TestHarness::make(start_ms=0L)
   let clock = h.clock()
-  let tc = h.test_clock()
   let fibers : Map[String, @Async.Fiber[String, String]] = Map([])
   let log : Array[Json] = []
   @async.with_task_group(group => {
@@ -120,9 +84,6 @@ async fn otest_clock(input : Json) -> Json {
             clock~,
           ).as_(id)
           fibers[id] = @Async.Fiber::fork_task(group, task)
-          if ms > 0L {
-            otest_settle(tc, otest_unfinished(fibers))
-          }
         }
         "forkSleepThenTime" => {
           let id = otest_str(step, "id")
@@ -132,9 +93,6 @@ async fn otest_clock(input : Json) -> Json {
             clock~,
           ).flat_map(_ => @Async.Task::sync(() => clock.now_ms().to_string()))
           fibers[id] = @Async.Fiber::fork_task(group, task)
-          if ms > 0L {
-            otest_settle(tc, otest_unfinished(fibers))
-          }
         }
         "forkRepeatSpaced" | "forkRepeatRecurs" => {
           let id = otest_str(step, "id")
@@ -154,22 +112,12 @@ async fn otest_clock(input : Json) -> Json {
             clock~,
           ).map(_ => otest_join_i64(runs))
           fibers[id] = @Async.Fiber::fork_task(group, task)
-          if t == "forkRepeatSpaced" {
-            otest_settle(tc, otest_unfinished(fibers))
-          }
         }
-        "adjust" => {
-          ignore(h.adjust(@Concurrent.Duration::millis(otest_i64(o.get("ms")))))
-          @async.pause()
-          @async.pause()
-          otest_settle(tc, otest_unfinished(fibers))
-        }
-        "setTime" => {
-          ignore(h.set_time(otest_i64(o.get("ms"))))
-          @async.pause()
-          @async.pause()
-          otest_settle(tc, otest_unfinished(fibers))
-        }
+        "adjust" =>
+          ignore(
+            h.adjust_async(@Concurrent.Duration::millis(otest_i64(o.get("ms")))),
+          )
+        "setTime" => ignore(h.set_time_async(otest_i64(o.get("ms"))))
         "forkTimeout" => {
           let id = otest_str(step, "id")
           let sleep_ms = otest_i64(o.get("sleepMs"))
@@ -187,7 +135,6 @@ async fn otest_clock(input : Json) -> Json {
               }
             })
           fibers[id] = @Async.Fiber::fork_task(group, task)
-          otest_settle(tc, otest_unfinished(fibers))
         }
         "forkChained" => {
           let id = otest_str(step, "id")
@@ -202,7 +149,6 @@ async fn otest_clock(input : Json) -> Json {
             })
             .as_(id)
           fibers[id] = @Async.Fiber::fork_task(group, task)
-          otest_settle(tc, otest_unfinished(fibers))
         }
         "interrupt" => {
           let id = otest_str(step, "id")

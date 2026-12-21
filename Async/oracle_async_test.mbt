@@ -358,28 +358,6 @@ async fn oasync_fiber(input : Json) -> Json {
 }
 
 ///|
-async fn oasync_settle(
-  tc : @Concurrent.TestClock,
-  unfinished : Int32,
-) -> Unit noraise {
-  let mut last = -1
-  let mut stable = 0
-  for _ in 0..<400 {
-    let p = tc.pending_count()
-    if p >= unfinished && p == last {
-      stable = stable + 1
-      if stable >= 3 {
-        break
-      }
-    } else {
-      stable = 0
-      last = p
-    }
-    @async.pause()
-  }
-}
-
-///|
 fn oasync_fiber_poll(fiber : @Async.Fiber[Json, Json]) -> Json {
   match fiber.poll() {
     None => { "done": false }
@@ -399,17 +377,6 @@ fn oasync_clock_status(fibers : Map[String, @Async.Fiber[Json, Json]]) -> Json {
     out[id] = oasync_fiber_poll(fibers[id])
   }
   Json::object(out)
-}
-
-///|
-fn oasync_unfinished(fibers : Map[String, @Async.Fiber[Json, Json]]) -> Int32 {
-  let mut n = 0
-  for _, f in fibers {
-    if f.poll() is None {
-      n = n + 1
-    }
-  }
-  n
 }
 
 ///|
@@ -436,7 +403,6 @@ async fn oasync_clock(input : Json) -> Json {
             clock~,
           ).as_(Json::string(id))
           fibers[id] = @Async.Fiber::fork_task(group, task)
-          oasync_settle(tc, oasync_unfinished(fibers))
         }
         "forkTimeoutOption" => {
           let id = oasync_str(step, "id")
@@ -454,7 +420,6 @@ async fn oasync_clock(input : Json) -> Json {
               }
             })
           fibers[id] = @Async.Fiber::fork_task(group, task)
-          oasync_settle(tc, 2)
         }
         "forkRace" => {
           let id = oasync_str(step, "id")
@@ -465,31 +430,58 @@ async fn oasync_clock(input : Json) -> Json {
           ).as_(Json::string("slept"))
           let ready = @Async.Task::succeed(Json::string("ready"))
           fibers[id] = @Async.Fiber::fork_task(group, slept.race(ready))
-          ignore(
-            @async.protect_from_cancel(() => @async.pause()) catch {
-              _ => ()
-            },
-          )
-          ignore(
-            @async.protect_from_cancel(() => @async.pause()) catch {
-              _ => ()
-            },
-          )
-          oasync_settle(tc, oasync_unfinished(fibers))
         }
-        "adjust" => {
-          ignore(tc.adjust(oasync_i64(o.get("ms"))))
+        "forkSleepThenTime" => {
+          let id = oasync_str(step, "id")
+          let ms = oasync_i64(o.get("ms"))
+          let task : @Async.Task[Json, Json] = @Async.Task::sleep(
+            @Concurrent.Duration::millis(ms),
+            clock~,
+          ).flat_map(_ => {
+            @Async.Task::sync(() => Json::number(clock.now_ms().to_double()))
+          })
+          fibers[id] = @Async.Fiber::fork_task(group, task)
+        }
+        "forkChained" => {
+          let id = oasync_str(step, "id")
+          let ms1 = oasync_i64(o.get("ms1"))
+          let ms2 = oasync_i64(o.get("ms2"))
+          let task : @Async.Task[Json, Json] = @Async.Task::sleep(
+              @Concurrent.Duration::millis(ms1),
+              clock~,
+            )
+            .flat_map(_ => {
+              @Async.Task::sleep(@Concurrent.Duration::millis(ms2), clock~)
+            })
+            .as_(Json::string(id))
+          fibers[id] = @Async.Fiber::fork_task(group, task)
+        }
+        "forkRaceSleeps" => {
+          let id = oasync_str(step, "id")
+          let left_ms = oasync_i64(o.get("left"))
+          let right_ms = oasync_i64(o.get("right"))
+          let left : @Async.Task[Json, Json] = @Async.Task::sleep(
+            @Concurrent.Duration::millis(left_ms),
+            clock~,
+          ).as_(Json::string("left"))
+          let right : @Async.Task[Json, Json] = @Async.Task::sleep(
+            @Concurrent.Duration::millis(right_ms),
+            clock~,
+          ).as_(Json::string("right"))
+          fibers[id] = @Async.Fiber::fork_task(group, left.race(right))
+        }
+        "adjust" =>
           ignore(
-            @async.protect_from_cancel(() => @async.pause()) catch {
-              _ => ()
-            },
+            clock.adjust(@Concurrent.Duration::millis(oasync_i64(o.get("ms")))),
           )
-          ignore(
-            @async.protect_from_cancel(() => @async.pause()) catch {
-              _ => ()
-            },
-          )
-          oasync_settle(tc, oasync_unfinished(fibers))
+        "setTime" => ignore(clock.set_time(oasync_i64(o.get("ms"))))
+        "interrupt" => {
+          let id = oasync_str(step, "id")
+          if fibers.get(id) is Some(f) {
+            ignore(f.interrupt())
+          }
+          @async.pause()
+          @async.pause()
         }
         _ => fail("async oracle: unknown clock step \{t}")
       }

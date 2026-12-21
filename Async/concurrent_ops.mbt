@@ -1075,6 +1075,93 @@ pub async fn AsyncClock::sleep_ms(
 }
 
 ///|
+async fn settle_test_clock(tc : @Concurrent.TestClock) -> Unit noraise {
+  let mut last = tc.pending_count()
+  let mut stable = 0
+  for i in 0..<32 {
+    @async.pause()
+    let cur = tc.pending_count()
+    if cur == last {
+      stable = stable + 1
+      if i >= 3 && stable >= 3 {
+        break
+      }
+    } else {
+      last = cur
+      stable = 0
+    }
+  }
+}
+
+///|
+/// Asynchronously advance virtual time by `duration` (Effect `TestClock.adjust` parity).
+/// Yields first so newly forked fibers register their sleeps (or complete if zero/negative),
+/// then wakes each due sleeper one by one at its exact deadline timestamp, yielding after
+/// each wake so woken fibers observe their deadline via `now_ms()` and can schedule
+/// follow-up sleeps (e.g. `repeat(spaced(...))`) within the same adjustment window.
+/// No-ops and returns `0` on a live wall-clock `AsyncClock`.
+pub async fn[D : @Concurrent.ToDuration] AsyncClock::adjust(
+  self : AsyncClock,
+  duration : D,
+) -> Int32 noraise {
+  match self.kind {
+    Live => 0
+    Virtual(tc) => {
+      settle_test_clock(tc)
+      let dur = duration.to_duration()
+      let i64_max = 9_223_372_036_854_775_807L
+      let i64_min = -9_223_372_036_854_775_808L
+      let end_ms = match dur {
+        Infinity => i64_max
+        Finite(_) => {
+          let delta = dur.to_millis().unwrap_or(0L)
+          let cur = tc.now_ms()
+          if delta > 0L && cur > i64_max - delta {
+            i64_max
+          } else if delta < 0L && cur < i64_min - delta {
+            i64_min
+          } else {
+            cur + delta
+          }
+        }
+      }
+      let mut fired = 0
+      while tc.step_next_due(end_ms) {
+        fired = fired + 1
+        settle_test_clock(tc)
+      }
+      tc.set_time_only(end_ms)
+      settle_test_clock(tc)
+      fired
+    }
+  }
+}
+
+///|
+/// Asynchronously set virtual wall-clock time to `target_ms` (Effect `TestClock.setTime` parity),
+/// waking each due sleeper step-by-step at its exact deadline timestamp and yielding between wakes.
+/// No-ops and returns `0` on a live wall-clock `AsyncClock`.
+pub async fn AsyncClock::set_time(
+  self : AsyncClock,
+  target_ms : Int64,
+) -> Int32 noraise {
+  match self.kind {
+    Live => 0
+    Virtual(tc) => {
+      settle_test_clock(tc)
+      let mut fired = 0
+      while tc.step_next_due(target_ms) {
+        fired = fired + 1
+        settle_test_clock(tc)
+      }
+      tc.set_time_only(target_ms)
+      settle_test_clock(tc)
+      fired
+    }
+  }
+}
+
+///|
 /// Execute `body` with a timeout governed by this `AsyncClock` (enabling 0ms
 /// deterministic timeout tests when backed by `TestClock`).
 /// Accepts any type implementing `@Concurrent.ToDuration`.

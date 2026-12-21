@@ -599,6 +599,8 @@ pub fn TestClock::now_ms(Self) -> Int64
 pub fn TestClock::pending_count(Self) -> Int32
 pub fn TestClock::schedule_after(Self, Int64, () -> Unit) -> UInt64
 pub fn TestClock::set_time(Self, Int64) -> Int32
+pub fn TestClock::set_time_only(Self, Int64) -> Unit
+pub fn TestClock::step_next_due(Self, Int64) -> Bool
 
 pub struct TestConsole {
   // private fields

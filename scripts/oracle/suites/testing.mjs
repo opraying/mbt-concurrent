@@ -450,6 +450,22 @@ export const suite = {
             case "setTime":
               yield* TestClock.setTime(step.ms)
               break
+            case "forkTimeout": {
+              const eff = Effect.as(Effect.sleep(Duration.millis(step.sleepMs)), step.id).pipe(
+                Effect.timeoutOption(Duration.millis(step.timeoutMs)),
+                Effect.map((opt) => Option.isSome(opt) ? "some:" + opt.value : "none")
+              )
+              fibers[step.id] = yield* Effect.forkChild(eff)
+              break
+            }
+            case "forkChained": {
+              const eff = Effect.sleep(Duration.millis(step.ms1)).pipe(
+                Effect.flatMap(() => Effect.sleep(Duration.millis(step.ms2))),
+                Effect.as(step.id)
+              )
+              fibers[step.id] = yield* Effect.forkChild(eff)
+              break
+            }
             case "interrupt":
               yield* Fiber.interrupt(fibers[step.id])
               break
@@ -597,6 +613,256 @@ export const suite = {
           { t: "forkRepeatRecurs", id: "b", n: 0 },
           { t: "adjust", ms: 0 }
         ]
+      },
+      // Wave 22: step-by-step wake-time observation, single-adjust repeat(spaced), negative sleep/adjust
+      {
+        id: "clock/wake-time-single-overshoot",
+        steps: [
+          { t: "forkSleepThenTime", id: "a", ms: 100 },
+          { t: "adjust", ms: 500 }
+        ]
+      },
+      {
+        id: "clock/wake-time-multiple-overshoot",
+        steps: [
+          { t: "forkSleepThenTime", id: "a", ms: 50 },
+          { t: "forkSleepThenTime", id: "b", ms: 120 },
+          { t: "forkSleepThenTime", id: "c", ms: 200 },
+          { t: "adjust", ms: 1000 }
+        ]
+      },
+      {
+        id: "clock/wake-time-same-deadline-overshoot",
+        steps: [
+          { t: "forkSleepThenTime", id: "a", ms: 150 },
+          { t: "forkSleepThenTime", id: "b", ms: 150 },
+          { t: "forkSleepThenTime", id: "c", ms: 150 },
+          { t: "adjust", ms: 400 }
+        ]
+      },
+      {
+        id: "clock/wake-time-after-setTime",
+        steps: [
+          { t: "setTime", ms: 1000 },
+          { t: "forkSleepThenTime", id: "a", ms: 250 },
+          { t: "adjust", ms: 600 }
+        ]
+      },
+      {
+        id: "clock/wake-time-setTime-overshoot",
+        steps: [
+          { t: "forkSleepThenTime", id: "a", ms: 80 },
+          { t: "setTime", ms: 500 }
+        ]
+      },
+      {
+        id: "clock/wake-time-zero-sleep-overshoot",
+        steps: [
+          { t: "forkSleepThenTime", id: "a", ms: 0 },
+          { t: "adjust", ms: 250 }
+        ]
+      },
+      {
+        id: "clock/wake-time-negative-sleep-overshoot",
+        steps: [
+          { t: "forkSleepThenTime", id: "a", ms: -50 },
+          { t: "adjust", ms: 250 }
+        ]
+      },
+      {
+        id: "clock/repeat-spaced-single-large-adjust",
+        steps: [
+          { t: "forkRepeatSpaced", id: "a", ms: 100, n: 4 },
+          { t: "adjust", ms: 500 }
+        ]
+      },
+      {
+        id: "clock/repeat-spaced-exact-single-adjust",
+        steps: [
+          { t: "forkRepeatSpaced", id: "a", ms: 100, n: 3 },
+          { t: "adjust", ms: 300 }
+        ]
+      },
+      {
+        id: "clock/repeat-spaced-partial-then-rest",
+        steps: [
+          { t: "forkRepeatSpaced", id: "a", ms: 100, n: 4 },
+          { t: "adjust", ms: 250 },
+          { t: "adjust", ms: 200 }
+        ]
+      },
+      {
+        id: "clock/repeat-spaced-setTime-drives-all",
+        steps: [
+          { t: "forkRepeatSpaced", id: "a", ms: 50, n: 4 },
+          { t: "setTime", ms: 250 }
+        ]
+      },
+      {
+        id: "clock/repeat-spaced-two-interleaved-single-adjust",
+        steps: [
+          { t: "forkRepeatSpaced", id: "a", ms: 50, n: 3 },
+          { t: "forkRepeatSpaced", id: "b", ms: 70, n: 2 },
+          { t: "adjust", ms: 300 }
+        ]
+      },
+      {
+        id: "clock/repeat-spaced-zero-interval",
+        steps: [
+          { t: "forkRepeatSpaced", id: "a", ms: 0, n: 3 },
+          { t: "adjust", ms: 0 }
+        ]
+      },
+      {
+        id: "clock/repeat-spaced-after-setTime",
+        steps: [
+          { t: "setTime", ms: 1000 },
+          { t: "forkRepeatSpaced", id: "a", ms: 100, n: 2 },
+          { t: "adjust", ms: 250 }
+        ]
+      },
+      {
+        id: "clock/chained-sleep-single-large-adjust",
+        steps: [
+          { t: "forkChained", id: "a", ms1: 100, ms2: 150 },
+          { t: "adjust", ms: 300 }
+        ]
+      },
+      {
+        id: "clock/chained-sleep-exact-single-adjust",
+        steps: [
+          { t: "forkChained", id: "a", ms1: 100, ms2: 150 },
+          { t: "adjust", ms: 250 }
+        ]
+      },
+      {
+        id: "clock/chained-sleep-partial-single-adjust",
+        steps: [
+          { t: "forkChained", id: "a", ms1: 100, ms2: 150 },
+          { t: "adjust", ms: 249 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/chained-sleep-setTime-overshoot",
+        steps: [
+          { t: "forkChained", id: "a", ms1: 60, ms2: 90 },
+          { t: "setTime", ms: 200 }
+        ]
+      },
+      {
+        id: "clock/chained-sleep-zero-then-positive",
+        steps: [
+          { t: "forkChained", id: "a", ms1: 0, ms2: 100 },
+          { t: "adjust", ms: 99 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/chained-sleep-positive-then-zero",
+        steps: [
+          { t: "forkChained", id: "a", ms1: 100, ms2: 0 },
+          { t: "adjust", ms: 100 }
+        ]
+      },
+      {
+        id: "clock/negative-sleep-adjust-zero",
+        steps: [
+          { t: "forkSleep", id: "a", ms: -100 },
+          { t: "adjust", ms: 0 }
+        ]
+      },
+      {
+        id: "clock/negative-sleep-two-fibers",
+        steps: [
+          { t: "forkSleep", id: "a", ms: -5 },
+          { t: "forkSleep", id: "b", ms: -50 },
+          { t: "adjust", ms: 0 }
+        ]
+      },
+      {
+        id: "clock/negative-and-positive-sleep",
+        steps: [
+          { t: "forkSleep", id: "a", ms: -10 },
+          { t: "forkSleep", id: "b", ms: 50 },
+          { t: "adjust", ms: 25 },
+          { t: "adjust", ms: 25 }
+        ]
+      },
+      {
+        id: "clock/negative-adjust-moves-back",
+        steps: [
+          { t: "setTime", ms: 500 },
+          { t: "adjust", ms: -100 },
+          { t: "adjust", ms: 50 }
+        ]
+      },
+      {
+        id: "clock/negative-adjust-keeps-future-sleep",
+        steps: [
+          { t: "setTime", ms: 500 },
+          { t: "forkSleep", id: "a", ms: 100 },
+          { t: "adjust", ms: -200 },
+          { t: "adjust", ms: 299 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/timeout-overshoot-wins",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 100, timeoutMs: 200 },
+          { t: "adjust", ms: 500 }
+        ]
+      },
+      {
+        id: "clock/timeout-overshoot-expires",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 300, timeoutMs: 100 },
+          { t: "adjust", ms: 500 }
+        ]
+      },
+      {
+        id: "clock/timeout-zero-sleep",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 0, timeoutMs: 100 },
+          { t: "adjust", ms: 0 }
+        ]
+      },
+      {
+        id: "clock/timeout-interleaved-three",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 50, timeoutMs: 100 },
+          { t: "forkTimeout", id: "b", sleepMs: 200, timeoutMs: 100 },
+          { t: "forkTimeout", id: "c", sleepMs: 150, timeoutMs: 150 },
+          { t: "adjust", ms: 75 },
+          { t: "adjust", ms: 50 },
+          { t: "adjust", ms: 50 }
+        ]
+      },
+      {
+        id: "clock/interrupt-before-adjust",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 100 },
+          { t: "interrupt", id: "a" },
+          { t: "adjust", ms: 100 }
+        ]
+      },
+      {
+        id: "clock/interrupt-zero-sleep-before-adjust",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 0 },
+          { t: "interrupt", id: "a" },
+          { t: "adjust", ms: 0 }
+        ]
+      },
+      {
+        id: "clock/setTime-same-timestamp",
+        steps: [
+          { t: "setTime", ms: 200 },
+          { t: "forkSleep", id: "a", ms: 50 },
+          { t: "setTime", ms: 200 },
+          { t: "setTime", ms: 250 }
+        ]
       }
     ]
     for (const spec of clock2Scripts) {
@@ -706,7 +972,17 @@ export const suite = {
           { t: "debug", msg: "5" },
           { t: "read" }
         ]
-      }
+      },
+      { id: "console/clear-retains-history", steps: [{ t: "log", msg: "before" }, { t: "clear" }, { t: "log", msg: "after" }, { t: "read" }] },
+      { id: "console/empty-strings-all-levels", steps: [{ t: "log", msg: "" }, { t: "error", msg: "" }, { t: "warn", msg: "" }, { t: "info", msg: "" }, { t: "debug", msg: "" }, { t: "trace", msg: "" }, { t: "read" }] },
+      { id: "console/newlines-and-tabs", steps: [{ t: "log", msg: "a\nb\tc" }, { t: "warn", msg: "line1\r\nline2" }, { t: "read" }] },
+      { id: "console/numbers-and-booleans", steps: [{ t: "log", args: [0, -1, 3.5, true, false] }, { t: "info", args: [42] }, { t: "read" }] },
+      { id: "console/repeated-same-message", steps: [{ t: "warn", msg: "dup" }, { t: "warn", msg: "dup" }, { t: "warn", msg: "dup" }, { t: "read" }] },
+      { id: "console/only-errors", steps: [{ t: "error", msg: "e1" }, { t: "error", msg: "e2" }, { t: "read" }] },
+      { id: "console/only-trace", steps: [{ t: "trace", msg: "t1" }, { t: "trace", msg: "t2" }, { t: "read" }] },
+      { id: "console/read-empty-twice", steps: [{ t: "read" }, { t: "read" }] },
+      { id: "console/null-and-empty-args", steps: [{ t: "log", args: [null, "", null] }, { t: "error", args: [] }, { t: "read" }] },
+      { id: "console/alternating-log-error", steps: [{ t: "log", msg: "l1" }, { t: "error", msg: "e1" }, { t: "read" }, { t: "log", msg: "l2" }, { t: "error", msg: "e2" }, { t: "read" }] }
     ]
     for (const spec of console2Scripts) {
       add(spec.id, "console2", { steps: spec.steps }, await runConsole2(spec.steps))
@@ -762,7 +1038,15 @@ export const suite = {
       { id: "random/seed-0", seed: 0, otherSeed: 1, count: 8, ranges: [[0, 1], [3, 4]], equals: [0], items: [1, 1, 2, 2, 3] },
       { id: "random/seed-large", seed: 123456789, otherSeed: 987654321, count: 64, ranges: [[-100, 100], [10, 20]], equals: [100, -100], items: [5, 4, 3, 2, 1, 0] },
       { id: "random/seed-7-small-items", seed: 7, otherSeed: 8, count: 12, ranges: [[0, 3]], equals: [3], items: [1, 2] },
-      { id: "random/seed-99-single-item", seed: 99, otherSeed: 100, count: 10, ranges: [[-1, 1]], equals: [-7], items: [4] }
+      { id: "random/seed-99-single-item", seed: 99, otherSeed: 100, count: 10, ranges: [[-1, 1]], equals: [-7], items: [4] },
+      { id: "random/seed-empty-items", seed: 11, otherSeed: 12, count: 8, ranges: [[0, 5]], equals: [0], items: [] },
+      { id: "random/seed-neg-range", seed: 23, otherSeed: 24, count: 20, ranges: [[-50, -10], [-2, 0]], equals: [-50, -1], items: [-3, -2, -1, 0, 1] },
+      { id: "random/seed-wide-range", seed: 777, otherSeed: 778, count: 24, ranges: [[-1000, 1000], [0, 10000]], equals: [999], items: [10, 20, 30, 40, 50, 60] },
+      { id: "random/seed-duplicates-shuffle", seed: 314, otherSeed: 315, count: 12, ranges: [[0, 4]], equals: [2], items: [7, 7, 7, 7] },
+      { id: "random/seed-2026", seed: 2026, otherSeed: 2027, count: 16, ranges: [[1, 7], [0, 2]], equals: [1, 6], items: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
+      { id: "random/seed-max-small", seed: 65535, otherSeed: 65536, count: 16, ranges: [[0, 256]], equals: [128], items: [3, 1, 4, 1, 5, 9, 2, 6] },
+      { id: "random/seed-consecutive", seed: 1000, otherSeed: 1001, count: 10, ranges: [[-10, 10]], equals: [-10, 10], items: [0, 1, 2] },
+      { id: "random/seed-single-step-ranges", seed: 55, otherSeed: 56, count: 15, ranges: [[0, 1], [-1, 0], [99, 100]], equals: [0, -1, 99], items: [8, 6, 7, 5] }
     ]
     for (const spec of randomScripts) {
       const out = await runRandom(spec)

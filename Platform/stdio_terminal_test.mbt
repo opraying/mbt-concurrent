@@ -238,13 +238,26 @@ async test "Terminal::from_stdio: CR line breaks, trailing line, multi-byte text
   }
   assert_eq(got, ["a", "b", "c\u{20AC}", "", "tail"])
   assert_eq(lines, got)
-  let (bad, _) = @Platform.Stdio::memory(stdin_chunks=[b"ok\n\xff\n"][:])
+  let (bad, _) = @Platform.Stdio::memory(
+    stdin_chunks=[b"\xef\xbb\xbfok\n\xff\n\xe2\x82tail"][:],
+  )
   let bad_term = @Platform.Terminal::from_stdio(bad)
-  assert_eq(bad_term.read_line(), Success("ok"))
-  match bad_term.read_line() {
-    Failure(q) => assert_true(q.message().contains("invalid UTF-8"))
-    other => fail("expected QuitError for invalid UTF-8, got \{other}")
+  let bad_got : Array[String] = []
+  for _ in 0..<3 {
+    match bad_term.read_line() {
+      Success(line) => bad_got.push(line)
+      other => fail("expected lossy UTF-8 line, got \{other}")
+    }
   }
+  let (bad2, _) = @Platform.Stdio::memory(
+    stdin_chunks=[b"\xef\xbb\xbfok\n\xff\n\xe2\x82tail"][:],
+  )
+  let bad_lines = match bad2.stdin_lines().run_collect() {
+    Success(ls) => ls
+    other => fail("stdin_lines: \{other.map(_ => ())}")
+  }
+  assert_eq(bad_got, ["ok", "\u{FFFD}", "\u{FFFD}tail"])
+  assert_eq(bad_lines, bad_got)
 }
 
 ///|
@@ -279,4 +292,65 @@ async test "Terminal::read_line: cancellation propagates even when the backend t
   // a real end of input is still a QuitError
   let (eof, _) = @Platform.Terminal::memory()
   assert_true(eof.read_line() is Failure(_))
+}
+
+///|
+async test "Terminal::from_stdio: BOM only stripped on first line, empty chunks, truncated UTF-8 at EOF" {
+  let chunks : Array[Bytes] = [
+    b"\xef\xbb", b"\xbfline1\r", b"", b"\n\xef\xbb\xbfline2\n", b"\xf0\x9f\x98",
+  ]
+  let (stdio1, _) = @Platform.Stdio::memory(stdin_chunks=chunks[:])
+  let term = @Platform.Terminal::from_stdio(stdio1)
+  let got : Array[String] = []
+  for _ in 0..<3 {
+    match term.read_line() {
+      Success(line) => got.push(line)
+      other => fail("expected line, got \{other}")
+    }
+  }
+  assert_true(term.read_line() is Failure(_))
+  let (stdio2, _) = @Platform.Stdio::memory(stdin_chunks=chunks[:])
+  let lines = match stdio2.stdin_lines().run_collect() {
+    Success(ls) => ls
+    other => fail("stdin_lines: \{other.map(_ => ())}")
+  }
+  assert_eq(got, ["line1", "\u{FEFF}line2", "\u{FFFD}"])
+  assert_eq(lines, got)
+}
+
+///|
+test "Platform Path edge cases: normalize, join, relative, extname, dirname, basename" {
+  let path = @Platform.Path::posix()
+  assert_eq(path.normalize("/a/b/../c//./d/"), "/a/c/d/")
+  assert_eq(path.normalize(""), ".")
+  assert_eq(path.join(["/a", "b", "..", "c.tar.gz"][:]), "/a/c.tar.gz")
+  assert_eq(path.dirname("/a/b/c.txt"), "/a/b")
+  assert_eq(path.basename("/a/b/c.txt"), "c.txt")
+  assert_eq(path.basename("/a/b/c.txt", suffix=".txt"), "c")
+  assert_eq(path.extname("archive.tar.gz"), ".gz")
+  assert_eq(path.extname(".hidden"), "")
+  assert_eq(path.relative("/a/b/c", "/a/d/e"), "../../d/e")
+  assert_eq(path.relative("/a/b", "/a/b"), "")
+}
+
+///|
+async test "Platform FileSystem::memory edge cases: nested dirs, rename, copy, remove, errors" {
+  let fs = @Platform.FileSystem::memory()
+  assert_eq(fs.make_directory("/work/sub/deep", recursive=true), Success(()))
+  assert_eq(fs.write_file_string("/work/sub/deep/a.txt", "hello"), Success(()))
+  assert_eq(fs.read_file_string("/work/sub/deep/a.txt"), Success("hello"))
+  assert_eq(
+    fs.copy("/work/sub/deep/a.txt", "/work/sub/deep/b.txt"),
+    Success(()),
+  )
+  assert_eq(fs.read_file_string("/work/sub/deep/b.txt"), Success("hello"))
+  assert_eq(fs.rename("/work/sub/deep/b.txt", "/work/sub/c.txt"), Success(()))
+  assert_eq(fs.exists("/work/sub/deep/b.txt"), Success(false))
+  assert_eq(fs.read_file_string("/work/sub/c.txt"), Success("hello"))
+  match fs.read_file_string("/work/missing.txt") {
+    Failure(e) => assert_true(e.is_not_found())
+    other => fail("expected NotFound, got \{other}")
+  }
+  assert_eq(fs.remove("/work", recursive=true), Success(()))
+  assert_eq(fs.exists("/work"), Success(false))
 }

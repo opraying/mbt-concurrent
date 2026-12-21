@@ -128,6 +128,26 @@ pub fn TestHarness::set_time(self : TestHarness, target_ms : Int64) -> Int32 {
 }
 
 ///|
+/// Asynchronously advance virtual time by `duration`, waking due sleepers step-by-step
+/// at their exact deadlines and yielding between wakes (Effect `TestClock.adjust` parity).
+pub async fn[D : @Concurrent.ToDuration] TestHarness::adjust_async(
+  self : TestHarness,
+  duration : D,
+) -> Int32 noraise {
+  self.clock().adjust(duration)
+}
+
+///|
+/// Asynchronously set virtual wall-clock time to `target_ms`, waking due sleepers
+/// step-by-step at their exact deadlines (Effect `TestClock.setTime` parity).
+pub async fn TestHarness::set_time_async(
+  self : TestHarness,
+  target_ms : Int64,
+) -> Int32 noraise {
+  self.clock().set_time(target_ms)
+}
+
+///|
 /// Deterministically drive virtual time forward in increments of `step` while background tasks
 /// have pending clock waiters, yielding cleanly via `@async.pause()` between steps so tasks
 /// settle without wall-clock sleeps or race conditions.
