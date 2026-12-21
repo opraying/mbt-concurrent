@@ -158,18 +158,19 @@ pub struct PartitionedSemaphore[K] {
   // private fields
 }
 #alias(take)
-pub async fn[K : Eq + Hash] PartitionedSemaphore::acquire(Self[K], K, Int32) -> Bool noraise
+pub async fn[K : Eq] PartitionedSemaphore::acquire(Self[K], K, Int32) -> Bool noraise
 pub fn[K] PartitionedSemaphore::active_keys(Self[K]) -> Int32
 #alias(available)
-pub fn[K : Eq + Hash] PartitionedSemaphore::available_permits(Self[K], K) -> Int32
+pub fn[K] PartitionedSemaphore::available_permits(Self[K], K) -> Int32
 pub fn[K] PartitionedSemaphore::capacity(Self[K]) -> Int32
 #alias(make)
-pub fn[K : Eq + Hash] PartitionedSemaphore::new(Int32) -> Self[K]
-pub fn[K : Eq + Hash] PartitionedSemaphore::release(Self[K], K, Int32) -> Unit
-pub fn[K : Eq + Hash] PartitionedSemaphore::try_acquire(Self[K], K, Int32) -> Bool
-pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permit(Self[K], K, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
-pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
-pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits_if_available(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise
+pub fn[K] PartitionedSemaphore::new(Int32) -> Self[K]
+pub fn[K] PartitionedSemaphore::release(Self[K], K, Int32) -> Unit
+pub fn[K] PartitionedSemaphore::release_permits(Self[K], Int32) -> Int32
+pub fn[K] PartitionedSemaphore::try_acquire(Self[K], K, Int32) -> Bool
+pub async fn[K : Eq, A, E] PartitionedSemaphore::with_permit(Self[K], K, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[K : Eq, A, E] PartitionedSemaphore::with_permits(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[K, A, E] PartitionedSemaphore::with_permits_if_available(Self[K], K, Int32, async () -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A?, E] noraise
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PoolStats {

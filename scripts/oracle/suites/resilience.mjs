@@ -397,6 +397,135 @@ export const suite = {
       for (let k = 0; k < len; k++) script.push(pe(["a", "a", "b", "c", "ok"]))
       await addEp(`sampled-${n}`, { steps, script })
     }
+
+    // ---- RequestResolver (wave 20) ---------------------------------------
+    // Scripts fork requests (recorded in order), settle, interrupt callers,
+    // and run sequential requests; batches seen by the resolver are logged.
+    // Every request entry is batched separately by Effect, duplicate keys
+    // included.
+    const RR = await load("RequestResolver")
+    const Req = await load("Request")
+    const FiberR = await load("Fiber")
+    const DeferredR = await load("Deferred")
+    const DurationR = await load("Duration")
+    const TestClockR = await load("testing/TestClock")
+    const Get = Req.tagged("Get")
+    const encReq = (exit) => {
+      if (Exit.isSuccess(exit)) return { ok: exit.value }
+      const rs = exit.cause.reasons
+      if (rs.length > 0 && rs.every((x) => x._tag === "Interrupt")) return { interrupted: true }
+      const f = rs.find((x) => x._tag === "Fail")
+      if (f) return { err: typeof f.error === "string" ? f.error : String(f.error) }
+      const d = rs.find((x) => x._tag === "Die")
+      if (d) {
+        const m = d.defect && typeof d.defect.message === "string" ? d.defect.message : String(d.defect)
+        return { die: m.startsWith("Effect.request: RequestResolver did not complete request") ? "uncompleted" : m }
+      }
+      return { interrupted: true }
+    }
+    const completeEntry = (e, i, mode) => {
+      const id = e.request.id
+      if (mode === "index") e.completeUnsafe(Exit.succeed(id * 100 + i))
+      else if (id === 9) e.completeUnsafe(Exit.fail("nine"))
+      else if (id === 8) e.completeUnsafe(Exit.die(new Error("boom")))
+      else if (id === 7) { /* left unsettled */ }
+      else e.completeUnsafe(Exit.succeed(id * 10))
+    }
+    const runRR = (spec) =>
+      Effect.gen(function*() {
+        const batches = []
+        const gates = []
+        const mk = (label, mode) =>
+          RR.make((entries) =>
+            Effect.suspend(() => {
+              batches.push(label + ":" + entries.map((e) => e.request.id).join(","))
+              if (mode === "never") return Effect.never
+              if (mode === "gate") {
+                const g = DeferredR.makeUnsafe()
+                gates.push(g)
+                return Effect.andThen(DeferredR.await(g), Effect.sync(() => entries.forEach((e, i) => completeEntry(e, i, "value"))))
+              }
+              if (mode === "failAll") return Effect.fail("batch-failed")
+              if (mode === "dieAll") return Effect.die(new Error("batch-died"))
+              return Effect.sync(() => entries.forEach((e, i) => completeEntry(e, i, mode)))
+            })
+          )
+        let resolver = mk("", spec.mode ?? "value")
+        if (spec.delay !== undefined) resolver = RR.setDelay(resolver, DurationR.millis(spec.delay))
+        if (spec.batchN !== undefined) resolver = RR.batchN(resolver, spec.batchN)
+        if (spec.cache) resolver = yield* RR.withCache(resolver, { capacity: spec.cache })
+        if (spec.race) {
+          const other = mk("B", spec.race)
+          resolver = RR.race(resolver, other)
+        }
+        const fibers = {}
+        const order = []
+        const results = []
+        const settle = function*() {
+          for (let i = 0; i < 6; i++) yield* Effect.yieldNow
+        }
+        for (const st of spec.steps) {
+          switch (st[0]) {
+            case "fork": {
+              const id = st[1]
+              fibers[id] = yield* Effect.forkChild(Effect.request(Get({ id: st[2] }), resolver))
+              order.push(id)
+              break
+            }
+            case "seq": {
+              const ex = yield* Effect.exit(Effect.request(Get({ id: st[1] }), resolver))
+              results.push(["seq", st[1], encReq(ex)])
+              break
+            }
+            case "interrupt":
+              yield* FiberR.interrupt(fibers[st[1]])
+              yield* settle()
+              break
+            case "adjust":
+              yield* TestClockR.adjust(DurationR.millis(st[1]))
+              yield* settle()
+              break
+            case "open":
+              for (const g of gates.splice(0)) yield* DeferredR.succeed(g, true)
+              yield* settle()
+              break
+            case "settle":
+              yield* settle()
+              break
+            default:
+              throw new Error("resilience oracle: unknown resolver step " + st[0])
+          }
+        }
+        yield* settle()
+        const fin = {}
+        for (const id of order) {
+          const o = fibers[id].pollUnsafe()
+          fin[id] = o === undefined ? "pending" : encReq(o)
+        }
+        return { batches, results, final: fin }
+      }).pipe(spec.clock ? Effect.provide(TestClockR.layer()) : (x) => x, Effect.runPromise)
+
+    const rrScripts = [
+      { id: "rr/concurrent-batch", steps: [["fork", "a", 1], ["fork", "b", 2], ["fork", "c", 3]] },
+      { id: "rr/duplicate-keys", mode: "index", steps: [["fork", "a", 1], ["fork", "b", 2], ["fork", "c", 1], ["fork", "d", 1]] },
+      { id: "rr/sequential", steps: [["seq", 1], ["seq", 1], ["seq", 2]] },
+      { id: "rr/errors", steps: [["fork", "a", 1], ["fork", "b", 9], ["fork", "c", 8], ["fork", "d", 7], ["seq", 9]] },
+      { id: "rr/batch-fails", mode: "failAll", steps: [["fork", "a", 1], ["fork", "b", 2], ["seq", 3]] },
+      { id: "rr/batch-dies", mode: "dieAll", steps: [["fork", "a", 1], ["fork", "b", 1]] },
+      { id: "rr/interrupt-one", mode: "never", steps: [["fork", "a", 1], ["fork", "b", 2], ["interrupt", "a"], ["fork", "c", 3]] },
+      { id: "rr/interrupt-all", mode: "never", steps: [["fork", "a", 1], ["fork", "b", 2], ["interrupt", "a"], ["interrupt", "b"], ["fork", "c", 3]] },
+      { id: "rr/interrupt-pending-duplicate", mode: "gate", steps: [["fork", "a", 1], ["fork", "b", 1], ["interrupt", "a"], ["open"]] },
+      { id: "rr/gated-then-next", mode: "gate", steps: [["fork", "a", 1], ["fork", "b", 2], ["fork", "c", 1], ["open"], ["fork", "d", 3], ["open"]] },
+      { id: "rr/batch-n", batchN: 2, steps: [["fork", "a", 1], ["fork", "b", 2], ["fork", "c", 3], ["fork", "d", 4], ["fork", "e", 5]] },
+      { id: "rr/delay", delay: 100, clock: true, steps: [["fork", "a", 1], ["fork", "b", 2], ["adjust", 50], ["fork", "c", 3], ["adjust", 50], ["fork", "d", 4], ["adjust", 100]] },
+      { id: "rr/cache", cache: 8, steps: [["seq", 1], ["seq", 1], ["seq", 9], ["seq", 9], ["fork", "a", 2], ["fork", "b", 2], ["seq", 2], ["seq", 8], ["seq", 8]] },
+      { id: "rr/race-left-wins", race: "value", steps: [["seq", 1], ["seq", 2], ["fork", "a", 3], ["fork", "b", 9]] },
+      { id: "rr/race-right-wins", mode: "failAll", race: "value", steps: [["seq", 1], ["seq", 9]] },
+      { id: "rr/race-both-fail", mode: "failAll", race: "failAll", steps: [["seq", 1]] }
+    ]
+    for (const spec of rrScripts) {
+      out.push({ id: spec.id, op: "requestResolver", in: spec, out: await runRR(spec) })
+    }
     return out
   }
 }

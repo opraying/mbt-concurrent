@@ -892,6 +892,12 @@ pub fn Persisted::get_files(Self, String) -> Array[PersistedFile]
 pub fn Persisted::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
+pub(all) enum PersistedEntry {
+  EntryText(String)
+  EntryFile(PersistedFile)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct PersistedFile {
   key : String
   name : String
@@ -904,6 +910,7 @@ pub(all) enum PersistedValue {
   Text(String)
   Texts(Array[String])
   Files(Array[PersistedFile])
+  Mixed(Array[PersistedEntry])
 }
 
 #derive(Eq)

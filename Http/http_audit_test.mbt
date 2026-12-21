@@ -477,10 +477,14 @@ test "Http/MultipartParser error paths: no boundary, missing name, truncated inp
     "multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data\r\n\r\nv\r\n--b--",
   )
   assert_eq(e3, [InvalidDisposition])
-  let (_, e4, _) = audit_multipart(
+  // a part with headers but no Content-Disposition is a field with an empty
+  // key and no error (Effect 4.2.0 MultipartParser)
+  let (f4, e4, d4) = audit_multipart(
     "multipart/form-data; boundary=b", "--b\r\nX-No-Disposition: 1\r\n\r\nv\r\n--b--",
   )
-  assert_eq(e4, [InvalidDisposition])
+  assert_eq(e4, [])
+  assert_true(d4)
+  assert_eq(f4, [("", None, "v")])
   let (_, e5, d5) = audit_multipart(
     "multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data; name=\"k\"\r\n\r\nunterminated",
   )

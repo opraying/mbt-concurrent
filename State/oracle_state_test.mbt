@@ -881,6 +881,191 @@ async fn ostate_pubsub(input : Json) -> Json {
 }
 
 ///|
+// Wave 20: PartitionedSemaphore scripts (shared permit pool, partitions served
+// round-robin, partial grants, cancellation, withPermits, withPermitsIfAvailable).
+
+///|
+async fn ostate_psem_settle() -> Unit {
+  for _ in 0..<30 {
+    @async.pause()
+  }
+}
+
+///|
+fn ostate_psem_status(t : @async.Task[Json]) -> Json {
+  try {
+    match t.try_wait() {
+      None => Json::string("pending")
+      Some(v) => v
+    }
+  } catch {
+    _ => { "interrupted": true }
+  }
+}
+
+///|
+fn ostate_step_str(s : Array[Json], i : Int32) -> String raise {
+  guard i < s.length() && s[i] is String(v) else {
+    fail("state oracle: psem step string")
+  }
+  v
+}
+
+///|
+fn ostate_step_int(s : Array[Json], i : Int32) -> Int32 raise {
+  guard i < s.length() && s[i] is Number(v, ..) else {
+    fail("state oracle: psem step int")
+  }
+  v.to_int()
+}
+
+///|
+async fn ostate_psem(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("steps") is Some(Array(steps)) else {
+    fail("state oracle: bad psem spec")
+  }
+  let permits = ostate_int(spec.get("permits").unwrap())
+  let s : @State.PartitionedSemaphore[String] = @State.PartitionedSemaphore::new(
+    permits,
+  )
+  let log : Array[Json] = []
+  let mut out : Json = Json::null()
+  @async.with_task_group(tg => {
+    let tasks : Map[String, @async.Task[Json]] = Map([])
+    let gates : Map[String, @Async.Deferred[Unit, String]] = Map([])
+    let order : Array[String] = []
+    let snapshot = fn() -> Json {
+      let ids = order.copy()
+      ids.sort()
+      let m : Map[String, Json] = Map([])
+      for id in ids {
+        m[id] = ostate_psem_status(tasks[id])
+      }
+      Json::object(m)
+    }
+    for step in steps {
+      guard step is Array(st) else { fail("state oracle: psem step") }
+      let t = ostate_step_str(st, 0)
+      match t {
+        "take" => {
+          let id = ostate_step_str(st, 1)
+          let key = ostate_step_str(st, 2)
+          let n = ostate_step_int(st, 3)
+          let label = id
+          tasks[id] = tg.spawn(allow_failure=true, () => {
+            if s.acquire(key, n) {
+              { "ok": Json::string(label) }
+            } else {
+              { "interrupted": true }
+            }
+          })
+          order.push(id)
+          ostate_psem_settle()
+        }
+        "with" => {
+          let id = ostate_step_str(st, 1)
+          let key = ostate_step_str(st, 2)
+          let n = ostate_step_int(st, 3)
+          let now = ostate_step_str(st, 4) == "now"
+          let label = id
+          let gate : @Async.Deferred[Unit, String] = @Async.Deferred::new()
+          gates[id] = gate
+          tasks[id] = tg.spawn(allow_failure=true, () => {
+            let o : @Concurrent.Outcome[String, String] = s.with_permits(
+              key,
+              n,
+              () => {
+                log.push(Json::string("start:" + label))
+                if !now {
+                  ignore(gate.wait())
+                  if @async.is_being_cancelled() {
+                    return @Concurrent.Outcome::Interrupted(
+                      UserRequested("gate cancelled"),
+                    )
+                  }
+                }
+                @Concurrent.Outcome::Success(label)
+              },
+            )
+            match o {
+              Success(v) => { "ok": Json::string(v) }
+              Failure(e) => { "err": Json::string(e) }
+              Interrupted(_) | InterruptedWithCleanup(_, _) =>
+                { "interrupted": true }
+              _ => { "die": true }
+            }
+          })
+          order.push(id)
+          ostate_psem_settle()
+        }
+        "open" => {
+          ignore(gates[ostate_step_str(st, 1)].succeed(()))
+          ostate_psem_settle()
+        }
+        "release" => {
+          let n = ostate_step_int(st, 1)
+          let after = s.release_permits(n)
+          log.push(
+            Json::array([
+              Json::string("release"),
+              ostate_num(n),
+              ostate_num(after),
+            ]),
+          )
+          ostate_psem_settle()
+        }
+        "available" =>
+          log.push(
+            Json::array([
+              Json::string("available"),
+              ostate_num(s.available_permits("")),
+            ]),
+          )
+        "ifAvail" => {
+          let n = ostate_step_int(st, 1)
+          let label = ostate_step_str(st, 2)
+          let o : @Concurrent.Outcome[String?, String] = s.with_permits_if_available(
+            "",
+            n,
+            () => {
+              log.push(Json::string("ran:" + label))
+              @Concurrent.Outcome::Success(label)
+            },
+          )
+          let v = match o {
+            Success(Some(x)) => Json::string(x)
+            _ => Json::null()
+          }
+          log.push(Json::array([Json::string("ifAvail"), ostate_num(n), v]))
+        }
+        "interrupt" => {
+          tasks[ostate_step_str(st, 1)].cancel()
+          ostate_psem_settle()
+        }
+        "settle" => ostate_psem_settle()
+        "status" => {
+          ostate_psem_settle()
+          log.push(Json::array([Json::string("status"), snapshot()]))
+        }
+        other => fail("state oracle: unknown psem step \{other}")
+      }
+    }
+    ostate_psem_settle()
+    out = {
+      "log": Json::array(log),
+      "final": snapshot(),
+      "available": ostate_num(s.available_permits("")),
+      "capacity": ostate_num(s.capacity()),
+    }
+    // Stop leftover waiters so the task group can finish.
+    for id in order {
+      tasks[id].cancel()
+    }
+  })
+  out
+}
+
+///|
 async test "oracle: State refs and caches match Effect" {
   let fixture = @json.parse(oracle_state_fixture)
   guard fixture is Object(f) && f.get("cases") is Some(Array(cases)) else {
@@ -902,6 +1087,7 @@ async test "oracle: State refs and caches match Effect" {
         "cacheConc" => ostate_cache_conc(input)
         "queue" => ostate_queue(input)
         "pubsub" => ostate_pubsub(input)
+        "psem" => ostate_psem(input)
         _ => ostate_cache(input)
       }
     } catch {

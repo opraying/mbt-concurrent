@@ -53,7 +53,74 @@ fn key_set_from_json(json : Json) -> KeySet raise JoseError {
   guard json is Object(document) && document.get("keys") is Some(Array(items)) else {
     invalid_key("A key set must be an object with a keys array")
   }
-  key_set_of(items.map(item => jwk_from_json(item)))
+  key_set_of(items.map(item => key_set_jwk_from_json(item)))
+}
+
+///|
+/// Reads one member of a key set the way Effect's KeySet schema does.
+/// RSA keys and EC / OKP keys on a registered curve follow the public JWK
+/// rules, except that key_ops may repeat an operation and a key member may be
+/// the empty string. Keys of other families or curves only need a string kty
+/// and, when present, a string crv; they are kept but never selected. Private
+/// or symmetric members are rejected everywhere.
+fn key_set_jwk_from_json(json : Json) -> Jwk raise JoseError {
+  guard json is Object(members) && members.get("kty") is Some(String(kty)) else {
+    invalid_key("Expected a JWK with a string kty member")
+  }
+  if members.get("crv") is Some(crv) && !(crv is String(_)) {
+    invalid_key("The JWK crv member must be a string")
+  }
+  let supported = match (kty, members.get("crv")) {
+    ("RSA", _) => true
+    ("EC", Some(String("P-256" | "P-384" | "P-521"))) => true
+    ("OKP", Some(String("Ed25519"))) => true
+    _ => false
+  }
+  if !supported {
+    if kty == "oct" ||
+      kty == "RSA" ||
+      ((kty == "EC" || kty == "OKP") && !(members.get("crv") is Some(_))) {
+      invalid_key("Expected a public JWK")
+    }
+    for name in private_member_names {
+      if members.contains(name) {
+        invalid_key("A key set cannot contain private or symmetric keys")
+      }
+    }
+    return { members: members.copy(), }
+  }
+  for name in ["kid", "alg", "use"] {
+    if optional_string(members, name) is Err(_) {
+      invalid_key("The JWK \{name} member must be a string")
+    }
+  }
+  match members.get("key_ops") {
+    None => ()
+    Some(Array(ops)) =>
+      for op in ops {
+        guard op is String(_) else {
+          invalid_key("The JWK key_ops member must list strings")
+        }
+      }
+    Some(_) => invalid_key("The JWK key_ops member must be an array")
+  }
+  for name in private_member_names {
+    if members.contains(name) {
+      invalid_key("A key set cannot contain private or symmetric keys")
+    }
+  }
+  let required : Array[String] = match kty {
+    "RSA" => ["n", "e"]
+    "EC" => ["x", "y"]
+    _ => ["x"]
+  }
+  for name in required {
+    match members.get(name) {
+      Some(String(v)) if is_canonical_segment(v) => ()
+      _ => invalid_key("The JWK \{name} member must be canonical base64url")
+    }
+  }
+  { members: members.copy(), }
 }
 
 ///|

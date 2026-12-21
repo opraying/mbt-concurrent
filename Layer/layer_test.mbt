@@ -787,6 +787,9 @@ async test "ManagedRuntime full lifecycle, env/service/run/run_task, and idempot
     ExitSuccess(r) => r
     ExitFailure(_) => fail("expected ManagedRuntime::make to succeed")
   }
+  // The layer is built lazily on the first build / run (Effect ManagedRuntime.make).
+  assert_eq(events, [])
+  assert_true(rt.build() is ExitSuccess(_))
 
   assert_eq(rt.is_disposed(), false)
   assert_eq(rt.context().size(), 2)
@@ -831,18 +834,31 @@ async test "ManagedRuntime full lifecycle, env/service/run/run_task, and idempot
     ran_after_dispose.val = true
     @Concurrent.Outcome::Success(())
   })
-  assert_true(post_run.is_interrupted())
+  // Effect: a run on a disposed runtime dies with "ManagedRuntime disposed".
+  assert_eq(
+    post_run,
+    Defect({ message: "ManagedRuntime disposed", location: "ManagedRuntime", }),
+  )
   let post_task : @Concurrent.Exit[Unit, String] = rt.run_task((_c, _e) => {
     ran_after_dispose.val = true
     @Async.Task::succeed(())
   })
   match post_task {
-    ExitFailure(cause) => assert_true(cause.has_interrupt())
+    ExitFailure(cause) =>
+      assert_eq(
+        cause.reasons.map(r => {
+          match r {
+            Die(d) => d.message
+            _ => "other"
+          }
+        }),
+        ["ManagedRuntime disposed"],
+      )
     _ => fail("expected run_task after dispose to interrupt")
   }
   assert_eq(ran_after_dispose.val, false)
 
-  // ManagedRuntime::make cleans up partially acquired deps on build failure
+  // The lazy first build cleans up partially acquired deps on build failure
   let partial_released : Ref[Bool] = { val: false, }
   let partial_dep : @Layer.Layer[String] = @Layer.Layer::scoped(
     db_tag,
@@ -855,13 +871,20 @@ async test "ManagedRuntime full lifecycle, env/service/run/run_task, and idempot
   let broken : @Layer.Layer[String] = @Layer.Layer::fail("init-error").provide(
     partial_dep,
   )
-  match @Layer.ManagedRuntime::new(broken) {
+  let broken_rt = match @Layer.ManagedRuntime::new(broken) {
+    ExitSuccess(r) => r
+    ExitFailure(_) =>
+      fail("expected ManagedRuntime::new to succeed (lazy build)")
+  }
+  assert_false(partial_released.val)
+  match broken_rt.build() {
     ExitFailure(cause) => {
       assert_eq(cause.first_failure(), Some("init-error"))
       assert_true(partial_released.val)
     }
-    ExitSuccess(_) => fail("expected ManagedRuntime::new to fail")
+    ExitSuccess(_) => fail("expected the first build to fail")
   }
+  ignore(broken_rt.dispose())
 }
 
 ///|
@@ -883,6 +906,7 @@ async test "Context::update, Layer::from_config, and ManagedRuntime::fork_task" 
     ExitFailure(_) =>
       fail("expected ManagedRuntime::make from_config to succeed")
   }
+  assert_true(rt.build() is ExitSuccess(_))
   assert_eq(rt.service(port_tag), Some(9090))
 
   // fork_task runs bound to the runtime's root scope and gets interrupted on dispose

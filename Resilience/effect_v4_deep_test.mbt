@@ -168,7 +168,7 @@ async test "Effect v4 RequestResolver: set_delay and with_clock share batch and 
   // Requests sent through `delayed` and `with_clk` share the SAME active batch & dedupe map!
   @async.with_task_group(group => {
     let f1 = group.spawn(() => delayed.request(1))
-    let f2 = group.spawn(() => with_clk.request(1)) // deduplicated against f1!
+    let f2 = group.spawn(() => with_clk.request(1)) // a separate entry with the same key
     let f3 = group.spawn(() => with_clk.request(2)) // joins the same active batch!
     for _ in 0..<8 {
       if tc.pending_count() > 0 {
@@ -176,15 +176,15 @@ async test "Effect v4 RequestResolver: set_delay and with_clock share batch and 
       }
       @async.pause()
     }
-    assert_eq(delayed.in_flight_count(), 2)
-    assert_eq(with_clk.in_flight_count(), 2)
+    assert_eq(delayed.in_flight_count(), 3)
+    assert_eq(with_clk.in_flight_count(), 3)
     ignore(tc.adjust(200L))
     assert_eq(f1.wait(), @Concurrent.Exit::succeed(10))
     assert_eq(f2.wait(), @Concurrent.Exit::succeed(10))
     assert_eq(f3.wait(), @Concurrent.Exit::succeed(20))
   })
   assert_eq(batches.length(), 1)
-  assert_eq(batches[0].length(), 2)
+  assert_eq(batches[0].length(), 3)
   assert_eq(base.batch_count(), 1)
   assert_eq(delayed.batch_count(), 1)
 }

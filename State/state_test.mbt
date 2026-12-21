@@ -59,14 +59,14 @@ async test "SubscriptionRef emits initial value, serializes async updates, and u
 }
 
 ///|
-async test "PartitionedSemaphore per-key concurrency and zero-leak high-cardinality eviction" {
+async test "PartitionedSemaphore shared-pool concurrency cap and zero-leak high-cardinality partitions" {
   let psem : @State.PartitionedSemaphore[String] = @State.PartitionedSemaphore::new(
     2,
   )
   assert_eq(psem.active_keys(), 0)
   assert_eq(psem.available_permits("tenant-a"), 2)
 
-  // Key isolation & concurrency cap per key.
+  // Concurrency cap over the shared pool.
   let max_a = @State.Ref::new(0)
   let cur_a = @State.Ref::new(0)
   @async.with_task_group(group => {
@@ -88,7 +88,8 @@ async test "PartitionedSemaphore per-key concurrency and zero-leak high-cardinal
         assert_true(out.is_success())
       })
     }
-    // Independent key tenant-b can acquire all 2 permits without waiting on tenant-a.
+    // Another partition draws from the same shared pool: it completes once the
+    // tenant-a holders release (Effect shares permits across keys).
     let out_b : @Concurrent.Outcome[Int32, String] = psem.with_permits(
       "tenant-b",
       2,

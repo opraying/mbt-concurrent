@@ -311,7 +311,8 @@ async test "deep audit partitioned semaphore" {
   )
   assert_true(sem.try_acquire("a", 2))
   assert_true(!sem.try_acquire("a", 1))
-  assert_true(sem.try_acquire("b", 1))
+  // Effect's PartitionedSemaphore shares one permit pool across keys.
+  assert_true(!sem.try_acquire("b", 1))
   sem.release("a", 2)
   assert_eq(sem.available_permits("a"), 2)
   // requesting more permits than capacity never deadlocks

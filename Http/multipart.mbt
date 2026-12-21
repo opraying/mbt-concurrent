@@ -132,6 +132,17 @@ pub(all) enum PersistedValue {
   Text(String)
   Texts(Array[String])
   Files(Array[PersistedFile])
+  /// Files followed by text fields under the same key, in arrival order
+  /// (Effect keeps them in one array).
+  Mixed(Array[PersistedEntry])
+}
+
+///|
+/// One element of a mixed persisted array: a text field or a persisted file.
+#derive(Eq, @debug.Debug)
+pub(all) enum PersistedEntry {
+  EntryText(String)
+  EntryFile(PersistedFile)
 }
 
 ///|
@@ -148,6 +159,13 @@ pub fn Persisted::get_field(self : Persisted, key : String) -> String? {
   match self.entries.get(key) {
     Some(Text(v)) => Some(v)
     Some(Texts(vs)) if !vs.is_empty() => Some(vs[0])
+    Some(Mixed(xs)) =>
+      xs.fold(init=None, fn(acc, x) {
+        match (acc, x) {
+          (None, EntryText(v)) => Some(v)
+          _ => acc
+        }
+      })
     _ => None
   }
 }
@@ -158,6 +176,13 @@ pub fn Persisted::get_fields(self : Persisted, key : String) -> Array[String] {
   match self.entries.get(key) {
     Some(Text(v)) => [v]
     Some(Texts(vs)) => vs.copy()
+    Some(Mixed(xs)) =>
+      xs.filter_map(x => {
+        match x {
+          EntryText(v) => Some(v)
+          EntryFile(_) => None
+        }
+      })
     _ => []
   }
 }
@@ -170,6 +195,13 @@ pub fn Persisted::get_files(
 ) -> Array[PersistedFile] {
   match self.entries.get(key) {
     Some(Files(fs)) => fs.copy()
+    Some(Mixed(xs)) =>
+      xs.filter_map(x => {
+        match x {
+          EntryFile(f) => Some(f)
+          EntryText(_) => None
+        }
+      })
     _ => []
   }
 }
@@ -194,6 +226,15 @@ pub fn Persisted::to_json(self : Persisted) -> Json {
       Text(s) => obj[k] = Json::string(s)
       Texts(xs) => obj[k] = Json::array(xs.map(s => Json::string(s)))
       Files(fs) => obj[k] = Json::array(fs.map(persisted_file_to_json))
+      Mixed(xs) =>
+        obj[k] = Json::array(
+          xs.map(x => {
+            match x {
+              EntryText(v) => Json::string(v)
+              EntryFile(f) => persisted_file_to_json(f)
+            }
+          }),
+        )
     }
   }
   Json::object(obj)
@@ -226,7 +267,8 @@ pub fn MultipartLimits::new(
     max_total_size,
     field_mime_types: match field_mime_types {
       Some(xs) => xs.to_owned()
-      None => []
+      // Effect's default treats `application/json` parts as fields.
+      None => ["application/json"]
     },
   }
 }
@@ -371,15 +413,7 @@ pub fn Multipart::make_config(
   limits? : MultipartLimits,
 ) -> MultipartParserConfig {
   match limits {
-    None =>
-      {
-        headers,
-        is_file: None,
-        max_parts: None,
-        max_total_size: None,
-        max_part_size: None,
-        max_field_size: None,
-      }
+    None => Multipart::make_config(headers, limits=MultipartLimits::new())
     Some(l) => {
       let field_mimes = l.field_mime_types.copy()
       let is_file : ((PartInfo) -> Bool)? = if field_mimes.is_empty() {
@@ -462,7 +496,7 @@ pub fn Multipart::make_channel(
       max_parts?=config.max_parts,
       max_total_size?=config.max_total_size,
       max_part_size?=config.max_part_size,
-      max_field_size=config.max_field_size.unwrap_or(1048576L),
+      max_field_size=config.max_field_size.unwrap_or(10485760L),
       on_field=(info, bytes) => {
         let value = MultipartParser::decode_field(info, bytes[:])
         parts_buf.push(
@@ -586,20 +620,41 @@ pub async fn Multipart::collect_uint8_array(
 }
 
 ///|
-fn sanitize_filename(name : String, index : Int32) -> String {
-  let sb = StringBuilder()
-  for c in name {
-    if is_alnum(c) || c == '.' || c == '-' || c == '_' {
-      sb.write_char(c)
-    } else {
-      sb.write_char('_')
-    }
-  }
-  let cleaned = sb.to_string()
-  if cleaned == "" || cleaned == "." || cleaned == ".." {
-    "file-\{index}"
+fn utf8_char_len(c : Char) -> Int32 {
+  let n = c.to_int()
+  if n < 0x80 {
+    1
+  } else if n < 0x800 {
+    2
+  } else if n < 0x10000 {
+    3
   } else {
-    "\{index}-\{cleaned}"
+    4
+  }
+}
+
+///|
+/// The name a persisted file is stored under: the basename of the uploaded
+/// filename, keeping its trailing 128 UTF-8 bytes without splitting code
+/// points, falling back to "file" for empty and dot names (Effect
+/// Multipart.toPersisted).
+fn persisted_file_name(base : String) -> String {
+  let chars = base.to_array()
+  let mut bytes = 0
+  let mut start = chars.length()
+  while start > 0 {
+    let n = utf8_char_len(chars[start - 1])
+    if bytes + n > 128 {
+      break
+    }
+    bytes = bytes + n
+    start = start - 1
+  }
+  let name = String::from_array(chars[start:])
+  if name == "" || name == "." || name == ".." {
+    "file"
+  } else {
+    name
   }
 }
 
@@ -617,6 +672,7 @@ pub async fn Multipart::to_persisted(
   let path_svc = path_service.unwrap_or(@Platform.Path::posix())
   let temp_dir : Ref[String?] = { val: None, }
   let file_index : Ref[Int32] = { val: 0, }
+  let used_paths : Array[String] = []
   let entries : Map[String, PersistedValue] = Map([])
   let res = parts.run_for_each(async fn(part) {
     match part {
@@ -625,10 +681,20 @@ pub async fn Multipart::to_persisted(
           None => entries[field.key] = Text(field.value)
           Some(Text(prev)) => entries[field.key] = Texts([prev, field.value])
           Some(Texts(arr)) => arr.push(field.value)
-          Some(Files(_)) => entries[field.key] = Text(field.value)
+          Some(Files(fs)) =>
+            entries[field.key] = Mixed(
+              {
+                let xs : Array[PersistedEntry] = fs.map(f => EntryFile(f))
+                xs.push(EntryText(field.value))
+                xs
+              },
+            )
+          Some(Mixed(xs)) => xs.push(EntryText(field.value))
         }
         Success(())
       }
+      // File parts with an empty filename are skipped, as Effect does.
+      File(file) if file.name == "" => Success(())
       File(file) => {
         let dir = match temp_dir.val {
           Some(d) => d
@@ -658,9 +724,15 @@ pub async fn Multipart::to_persisted(
               Defect(d) => return Defect(d)
             }
         }
-        let idx = file_index.val
-        file_index.val = idx + 1
-        let target = path_svc.join([dir, sanitize_filename(file.name, idx)])
+        // Store under the basename; only a collision adds an index prefix.
+        let file_name = persisted_file_name(path_svc.basename(file.name))
+        let mut target = path_svc.join([dir, file_name])
+        while used_paths.contains(target) {
+          let idx = file_index.val
+          file_index.val = idx + 1
+          target = path_svc.join([dir, "\{idx}-\{file_name}"])
+        }
+        used_paths.push(target)
         let bytes = match Multipart::collect_uint8_array(file.content) {
           Success(b) => b
           Failure(err) => return Failure(err)
@@ -677,8 +749,19 @@ pub async fn Multipart::to_persisted(
               content_type: file.content_type,
               path: target,
             }
+            // Effect pushes onto an existing array; a lone earlier text
+            // field (or nothing) is replaced by the file array.
             match entries.get(file.key) {
               Some(Files(arr)) => arr.push(pf)
+              Some(Texts(ts)) =>
+                entries[file.key] = Mixed(
+                  {
+                    let xs : Array[PersistedEntry] = ts.map(t => EntryText(t))
+                    xs.push(EntryFile(pf))
+                    xs
+                  },
+                )
+              Some(Mixed(xs)) => xs.push(EntryFile(pf))
               _ => entries[file.key] = Files([pf])
             }
             Success(())

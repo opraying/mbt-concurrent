@@ -398,6 +398,178 @@ export const suite = {
     ]
     for (const spec of clockScripts) add(spec.id, "clock", { steps: spec.steps }, await runClock(spec))
 
+    // ---- Wave 20: FiberMap / FiberHandle / FiberSet scripts -----------------
+    // Each script drives one container bound to a scope. Bodies are
+    // ["never"] | ["ok", v] | ["fail", e] | ["gate", g] | ["fin", label]
+    // (never + finalizer logging "label:start" / "label:end"). Steps settle
+    // the scheduler afterwards so the recorded log is deterministic.
+    const FiberMap = await load("FiberMap")
+    const FiberHandle = await load("FiberHandle")
+    const FiberSet = await load("FiberSet")
+    const Scope = await load("Scope")
+    const runSup = async (spec) => {
+      const events = []
+      const gates = new Map()
+      const fibers = new Map()
+      const pending = new Map()
+      const log = []
+      const gate = (g) => {
+        if (!gates.has(g)) gates.set(g, Deferred.makeUnsafe())
+        return gates.get(g)
+      }
+      const body = (b, id) => {
+        const started = Effect.sync(() => { events.push(id + ":start") })
+        switch (b[0]) {
+          case "never": return Effect.andThen(started, Effect.never)
+          case "ok": return Effect.andThen(started, Effect.succeed(b[1]))
+          case "fail": return Effect.andThen(started, Effect.fail(b[1]))
+          case "gate": return Effect.andThen(started, Effect.andThen(Deferred.await(gate(b[1])), Effect.succeed(b[1])))
+          case "fin": return Effect.andThen(started, Effect.ensuring(Effect.never, Effect.andThen(Effect.sync(() => { events.push(b[1] + ":fin-start") }), Effect.andThen(Effect.yieldNow, Effect.andThen(Effect.yieldNow, Effect.sync(() => { events.push(b[1] + ":fin-end") }))))))
+          default: throw new Error("async oracle: unknown body " + b[0])
+        }
+      }
+      const settle = () => Effect.forEach([1, 2, 3, 4, 5, 6, 7, 8], () => Effect.yieldNow, { discard: true })
+      const encVoid = (exit) => {
+        const e = encExit(exit)
+        return e && typeof e === "object" && "ok" in e ? { ok: null } : e
+      }
+      const pollF = (id) => {
+        const f = fibers.get(id)
+        if (!f) return "missing"
+        const o = f.pollUnsafe()
+        return o === undefined ? "pending" : encExit(o)
+      }
+      const snap = (c, extra) => {
+        const e = { ...extra }
+        return e
+      }
+      return await Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        const kind = spec.kind
+        const c = kind === "map" ? yield* FiberMap.make().pipe(Scope.provide(scope))
+          : kind === "handle" ? yield* FiberHandle.make().pipe(Scope.provide(scope))
+          : yield* FiberSet.make().pipe(Scope.provide(scope))
+        const Mod = kind === "map" ? FiberMap : kind === "handle" ? FiberHandle : FiberSet
+        const size = () => kind === "handle" ? Effect.map(FiberHandle.get(c), Option.isSome).pipe(Effect.map((b) => b ? 1 : 0)) : Mod.size(c)
+        let closed = false
+        for (const st of spec.steps) {
+          const t = st[0]
+          const evBefore = events.length
+          let entry = { t }
+          if (t === "run" || t === "runMissing") {
+            const id = st[1]
+            const opts = t === "runMissing" ? { onlyIfMissing: true } : undefined
+            let eff
+            if (kind === "map") eff = FiberMap.run(c, st[2], body(st[3], id), opts)
+            else if (kind === "handle") eff = FiberHandle.run(c, body(st[2], id), opts)
+            else eff = FiberSet.run(c, body(st[2], id))
+            const ex = yield* Effect.exit(eff)
+            entry.id = id
+            if (Exit.isSuccess(ex)) {
+              fibers.set(id, ex.value)
+              entry.returned = "fiber"
+            } else {
+              entry.returned = encVoid(ex)
+            }
+          } else if (t === "remove") {
+            entry.key = st[1]
+            entry.exit = encVoid(yield* Effect.exit(FiberMap.remove(c, st[1])))
+          } else if (t === "clear") {
+            entry.exit = encVoid(yield* Effect.exit(kind === "handle" ? FiberHandle.clear(c) : Mod.clear(c)))
+          } else if (t === "size") {
+            entry.size = yield* size()
+          } else if (t === "awaitEmpty") {
+            entry.exit = encVoid(yield* Effect.exit(Mod.awaitEmpty(c)))
+          } else if (t === "forkAwaitEmpty") {
+            pending.set(st[1], yield* Effect.forkChild(Effect.exit(Mod.awaitEmpty(c))))
+            entry.id = st[1]
+          } else if (t === "pollAwaitEmpty") {
+            const f = pending.get(st[1])
+            const o = f.pollUnsafe()
+            entry.id = st[1]
+            entry.state = o === undefined ? "pending" : encVoid(o)
+          } else if (t === "open") {
+            yield* Deferred.succeed(gate(st[1]), true)
+            entry.gate = st[1]
+          } else if (t === "poll") {
+            entry.id = st[1]
+            entry.state = pollF(st[1])
+          } else if (t === "close") {
+            yield* Scope.close(scope, Exit.void)
+            closed = true
+            entry.exit = "closed"
+          } else if (t === "settle") {
+            // nothing
+          } else {
+            throw new Error("async oracle: unknown supervision step " + t)
+          }
+          yield* settle()
+          entry.events = events.slice(evBefore)
+          if (st.length && spec.snap !== false && t !== "size") entry.size = yield* size()
+          log.push(entry)
+        }
+        if (!closed) yield* Scope.close(scope, Exit.void)
+        yield* settle()
+        const fin = {}
+        for (const id of fibers.keys()) fin[id] = pollF(id)
+        const aw = {}
+        for (const [id, f] of pending) {
+          const o = f.pollUnsafe()
+          aw[id] = o === undefined ? "pending" : encVoid(o)
+        }
+        return { log, final: fin, awaited: aw, events }
+      }).pipe(Effect.runPromise)
+    }
+
+    const supScripts = [
+      // FiberMap
+      { id: "fmap/run-complete", kind: "map", steps: [["run", "a", "k1", ["ok", 1]], ["size"], ["poll", "a"]] },
+      { id: "fmap/run-two-keys", kind: "map", steps: [["run", "a", "k1", ["never"]], ["run", "b", "k2", ["never"]], ["size"]] },
+      { id: "fmap/replace", kind: "map", steps: [["run", "a", "k1", ["never"]], ["run", "b", "k1", ["never"]], ["poll", "a"], ["poll", "b"], ["size"]] },
+      { id: "fmap/replace-fin", kind: "map", steps: [["run", "a", "k1", ["fin", "A"]], ["run", "b", "k1", ["never"]], ["poll", "a"], ["settle"], ["poll", "a"], ["size"]] },
+      { id: "fmap/only-if-missing", kind: "map", steps: [["run", "a", "k1", ["never"]], ["runMissing", "b", "k1", ["ok", 2]], ["poll", "a"], ["poll", "b"], ["size"]] },
+      { id: "fmap/only-if-missing-empty", kind: "map", steps: [["runMissing", "b", "k1", ["ok", 2]], ["poll", "b"], ["size"]] },
+      { id: "fmap/only-if-missing-after-done", kind: "map", steps: [["run", "a", "k1", ["ok", 1]], ["runMissing", "b", "k1", ["ok", 2]], ["poll", "b"], ["size"]] },
+      { id: "fmap/remove", kind: "map", steps: [["run", "a", "k1", ["never"]], ["run", "b", "k2", ["never"]], ["remove", "k1"], ["poll", "a"], ["poll", "b"], ["size"], ["remove", "zz"]] },
+      { id: "fmap/remove-fin", kind: "map", steps: [["run", "a", "k1", ["fin", "A"]], ["remove", "k1"], ["poll", "a"], ["size"]] },
+      { id: "fmap/clear", kind: "map", steps: [["run", "a", "k1", ["never"]], ["run", "b", "k2", ["never"]], ["clear"], ["poll", "a"], ["poll", "b"], ["size"], ["clear"]] },
+      { id: "fmap/clear-fin", kind: "map", steps: [["run", "a", "k1", ["fin", "A"]], ["run", "b", "k2", ["fin", "B"]], ["clear"], ["poll", "a"], ["size"]] },
+      { id: "fmap/await-empty-now", kind: "map", steps: [["awaitEmpty"], ["run", "a", "k1", ["ok", 1]], ["awaitEmpty"]] },
+      { id: "fmap/await-empty-gated", kind: "map", steps: [["run", "a", "k1", ["gate", "g"]], ["forkAwaitEmpty", "w"], ["pollAwaitEmpty", "w"], ["open", "g"], ["pollAwaitEmpty", "w"], ["poll", "a"]] },
+      { id: "fmap/await-empty-remove-fin", kind: "map", steps: [["run", "a", "k1", ["fin", "A"]], ["forkAwaitEmpty", "w"], ["remove", "k1"], ["pollAwaitEmpty", "w"]] },
+      { id: "fmap/fail-removes", kind: "map", steps: [["run", "a", "k1", ["fail", "boom"]], ["poll", "a"], ["size"], ["run", "b", "k1", ["never"]], ["size"]] },
+      { id: "fmap/gate-then-reuse", kind: "map", steps: [["run", "a", "k1", ["gate", "g"]], ["size"], ["open", "g"], ["poll", "a"], ["size"], ["run", "b", "k1", ["never"]], ["poll", "a"], ["size"]] },
+      { id: "fmap/scope-close", kind: "map", steps: [["run", "a", "k1", ["never"]], ["run", "b", "k2", ["never"]], ["close"], ["poll", "a"], ["poll", "b"], ["size"]] },
+      { id: "fmap/scope-close-fin", kind: "map", steps: [["run", "a", "k1", ["fin", "A"]], ["close"], ["poll", "a"], ["size"]] },
+      { id: "fmap/after-close", kind: "map", steps: [["close"], ["run", "a", "k1", ["ok", 1]], ["remove", "k1"], ["clear"], ["awaitEmpty"], ["size"]] },
+      // FiberHandle
+      { id: "fhandle/run-complete", kind: "handle", steps: [["run", "a", ["ok", 1]], ["size"], ["poll", "a"]] },
+      { id: "fhandle/replace", kind: "handle", steps: [["run", "a", ["never"]], ["run", "b", ["never"]], ["poll", "a"], ["poll", "b"], ["size"]] },
+      { id: "fhandle/replace-fin", kind: "handle", steps: [["run", "a", ["fin", "A"]], ["run", "b", ["never"]], ["poll", "a"], ["settle"], ["poll", "a"]] },
+      { id: "fhandle/only-if-missing", kind: "handle", steps: [["run", "a", ["never"]], ["runMissing", "b", ["ok", 2]], ["poll", "a"], ["poll", "b"], ["size"]] },
+      { id: "fhandle/only-if-missing-empty", kind: "handle", steps: [["runMissing", "b", ["ok", 2]], ["poll", "b"], ["size"]] },
+      { id: "fhandle/clear", kind: "handle", steps: [["run", "a", ["never"]], ["clear"], ["poll", "a"], ["size"], ["clear"]] },
+      { id: "fhandle/clear-fin", kind: "handle", steps: [["run", "a", ["fin", "A"]], ["clear"], ["poll", "a"], ["size"]] },
+      { id: "fhandle/await-empty-gated", kind: "handle", steps: [["run", "a", ["gate", "g"]], ["forkAwaitEmpty", "w"], ["pollAwaitEmpty", "w"], ["open", "g"], ["pollAwaitEmpty", "w"]] },
+      { id: "fhandle/gate-then-reuse", kind: "handle", steps: [["run", "a", ["gate", "g"]], ["size"], ["open", "g"], ["poll", "a"], ["size"], ["run", "b", ["never"]], ["size"]] },
+      { id: "fhandle/scope-close", kind: "handle", steps: [["run", "a", ["never"]], ["close"], ["poll", "a"], ["size"]] },
+      { id: "fhandle/scope-close-fin", kind: "handle", steps: [["run", "a", ["fin", "A"]], ["close"], ["poll", "a"]] },
+      { id: "fhandle/after-close", kind: "handle", steps: [["close"], ["run", "a", ["ok", 1]], ["clear"], ["awaitEmpty"], ["size"]] },
+      // FiberSet
+      { id: "fset/run-complete", kind: "set", steps: [["run", "a", ["ok", 1]], ["size"], ["poll", "a"]] },
+      { id: "fset/run-many", kind: "set", steps: [["run", "a", ["never"]], ["run", "b", ["never"]], ["run", "c", ["ok", 3]], ["size"], ["poll", "c"]] },
+      { id: "fset/clear", kind: "set", steps: [["run", "a", ["never"]], ["run", "b", ["never"]], ["clear"], ["poll", "a"], ["poll", "b"], ["size"], ["clear"]] },
+      { id: "fset/clear-fin", kind: "set", steps: [["run", "a", ["fin", "A"]], ["run", "b", ["fin", "B"]], ["clear"], ["poll", "a"], ["size"]] },
+      { id: "fset/await-empty-now", kind: "set", steps: [["awaitEmpty"], ["run", "a", ["ok", 1]], ["awaitEmpty"]] },
+      { id: "fset/await-empty-gated", kind: "set", steps: [["run", "a", ["gate", "g"]], ["run", "b", ["never"]], ["forkAwaitEmpty", "w"], ["open", "g"], ["pollAwaitEmpty", "w"], ["clear"], ["pollAwaitEmpty", "w"]] },
+      { id: "fset/fail", kind: "set", steps: [["run", "a", ["fail", "boom"]], ["poll", "a"], ["size"]] },
+      { id: "fset/scope-close", kind: "set", steps: [["run", "a", ["never"]], ["run", "b", ["never"]], ["close"], ["poll", "a"], ["poll", "b"], ["size"]] },
+      { id: "fset/scope-close-fin", kind: "set", steps: [["run", "a", ["fin", "A"]], ["close"], ["poll", "a"]] },
+      { id: "fset/after-close", kind: "set", steps: [["close"], ["run", "a", ["ok", 1]], ["poll", "a"], ["clear"], ["awaitEmpty"], ["size"]] }
+    ]
+    for (const spec of supScripts) add(spec.id, "supervision", { kind: spec.kind, steps: spec.steps }, await runSup(spec))
+
+    return cases
     return cases
   }
 }

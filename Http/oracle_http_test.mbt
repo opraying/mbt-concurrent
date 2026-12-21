@@ -661,6 +661,286 @@ async fn oht_router_middleware(input : Json) -> Json {
 }
 
 ///|
+/// Multipart body of a "multipart.*" case (see suites/http.mjs).
+fn oht_mp_data(d : Json) -> String raise {
+  match d {
+    String(s) => s
+    Object(o) => {
+      guard o.get("repeat") is Some(String(r)) &&
+        o.get("n") is Some(Number(n, ..)) else {
+        fail("http oracle: multipart data")
+      }
+      let sb = StringBuilder()
+      for _i = 0; _i < n.to_int(); _i = _i + 1 {
+        sb.write_string(r)
+      }
+      sb.to_string()
+    }
+    _ => fail("http oracle: multipart data")
+  }
+}
+
+///|
+fn oht_mp_str(o : Map[String, Json], key : String) -> String? {
+  match o.get(key) {
+    Some(String(s)) => Some(s)
+    _ => None
+  }
+}
+
+///|
+fn oht_mp_body(o : Map[String, Json]) -> String raise {
+  if oht_mp_str(o, "body") is Some(b) {
+    return b
+  }
+  let boundary = "----X"
+  let sb = StringBuilder()
+  if oht_mp_str(o, "prefix") is Some(p) {
+    sb.write_string(p)
+  }
+  if o.get("parts") is Some(Array(parts)) {
+    for p in parts {
+      guard p is Array([String(h), d]) else {
+        fail("http oracle: multipart part")
+      }
+      sb.write_string("--" + boundary + "\r\n")
+      sb.write_string(h)
+      sb.write_string("\r\n\r\n")
+      sb.write_string(oht_mp_data(d))
+      sb.write_string("\r\n")
+    }
+  }
+  if !(o.get("end") is Some(False)) {
+    sb.write_string("--" + boundary + "--\r\n")
+  }
+  if oht_mp_str(o, "suffix") is Some(s) {
+    sb.write_string(s)
+  }
+  sb.to_string()
+}
+
+///|
+fn oht_mp_limits(o : Map[String, Json]) -> @Http.MultipartLimits? {
+  match o.get("limits") {
+    Some(Object(l)) => {
+      let int = fn(key) -> Int64? {
+        match l.get(key) {
+          Some(Number(n, ..)) => Some(n.to_int64())
+          _ => None
+        }
+      }
+      let mimes : Array[String]? = match l.get("fieldMimeTypes") {
+        Some(Array(xs)) =>
+          Some(xs.filter_map(x => if x is String(s) { Some(s) } else { None }))
+        _ => None
+      }
+      Some(
+        @Http.MultipartLimits::new(
+          max_parts?=int("maxParts").map(n => n.to_int()),
+          max_field_size?=int("maxFieldSize"),
+          max_file_size?=int("maxFileSize"),
+          max_total_size?=int("maxTotalSize"),
+          field_mime_types?=mimes.map(xs => xs[:]),
+        ),
+      )
+    }
+    _ => None
+  }
+}
+
+///|
+fn oht_mp_parts_stream(
+  o : Map[String, Json],
+) -> @Stream.Stream[@Http.Part, @Http.MultipartError] raise {
+  let bytes = @utf8.encode(oht_mp_body(o))
+  let chunk = match o.get("chunk") {
+    Some(Number(n, ..)) => n.to_int()
+    _ => 0
+  }
+  let chunks : Array[Bytes] = []
+  if chunk > 0 {
+    let mut i = 0
+    while i < bytes.length() {
+      let e = if i + chunk < bytes.length() {
+        i + chunk
+      } else {
+        bytes.length()
+      }
+      chunks.push(bytes[i:e].to_owned())
+      i = e
+    }
+  } else {
+    chunks.push(bytes)
+  }
+  let ct = oht_mp_str(o, "ct").unwrap_or("multipart/form-data; boundary=----X")
+  let headers = @Http.Headers::from_input([("content-type", ct)])
+  let body : @Stream.Stream[Bytes, @Http.HttpBodyError] = @Stream.Stream::from_iter(
+    chunks.iter(),
+    chunk_size=1,
+  )
+  @Http.Multipart::stream(headers, body, limits?=oht_mp_limits(o))
+}
+
+///|
+fn oht_mp_reason(e : @Http.MultipartError) -> Json {
+  let name = match e {
+    MultipartError(reason~, ..) =>
+      match reason {
+        FileTooLarge => "FileTooLarge"
+        FieldTooLarge => "FieldTooLarge"
+        BodyTooLarge => "BodyTooLarge"
+        TooManyParts => "TooManyParts"
+        InternalError => "InternalError"
+        Parse => "Parse"
+      }
+  }
+  { "fail": name }
+}
+
+///|
+fn oht_mp_failure(o : @Concurrent.Outcome[Json, @Http.MultipartError]) -> Json {
+  match o {
+    Failure(e) | FailureWithCleanup(e, _) => oht_mp_reason(e)
+    Success(v) => v
+    _ => { "fail": "Unknown" }
+  }
+}
+
+///|
+async fn oht_mp_stream(input : Json) -> Json {
+  guard input is Object(o) else { return { "raised": true } }
+  let parts = oht_mp_parts_stream(o) catch { _ => return { "raised": true } }
+  let out : Array[Json] = []
+  let res = parts.run_for_each(async fn(part) {
+    match part {
+      Field(f) => {
+        let v : Json = if f.value.length() > 64 {
+          { "len": f.value.length().to_double() }
+        } else {
+          Json::string(f.value)
+        }
+        out.push({ "t": "field", "key": f.key, "ct": f.content_type, "v": v })
+        Success(())
+      }
+      File(f) =>
+        match @Http.Multipart::collect_uint8_array(f.content) {
+          Success(b) => {
+            out.push({
+              "t": "file",
+              "key": f.key,
+              "name": f.name,
+              "ct": f.content_type,
+              "data": @utf8.decode_lossy(b[:]),
+            })
+            Success(())
+          }
+          Failure(e) => Failure(e)
+          FailureWithCleanup(e, c) => FailureWithCleanup(e, c)
+          Interrupted(r) => Interrupted(r)
+          InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
+          Defect(d) => Defect(d)
+        }
+    }
+  })
+  match res {
+    Success(_) => Json::array(out)
+    other => oht_mp_failure(other.map(_ => Json::null()))
+  }
+}
+
+///|
+fn oht_mp_basename(path : String) -> String {
+  match path.rev_find("/") {
+    Some(i) => path[i + 1:].to_owned()
+    None => path
+  }
+}
+
+///|
+async fn oht_mp_persisted_file(
+  fs : @Platform.FileSystem,
+  f : @Http.PersistedFile,
+) -> @Concurrent.Outcome[Json, @Http.MultipartError] {
+  match fs.read_file(f.path) {
+    Success(b) =>
+      Success({
+        "file": f.name,
+        "stored": oht_mp_basename(f.path),
+        "ct": f.content_type,
+        "content": @utf8.decode_lossy(b[:]),
+      })
+    _ =>
+      Failure(
+        @Http.MultipartError::MultipartError(
+          reason=InternalError,
+          message="read",
+        ),
+      )
+  }
+}
+
+///|
+async fn oht_mp_persisted(input : Json) -> Json {
+  guard input is Object(o) else { return { "raised": true } }
+  let parts = oht_mp_parts_stream(o) catch { _ => return { "raised": true } }
+  let fs = @Platform.FileSystem::memory()
+  let scope = @Async.AsyncScope::new()
+  let res = match @Http.Multipart::to_persisted(parts, fs, scope) {
+    Success(p) => {
+      let keys = p.entries.keys().collect()
+      keys.sort()
+      let out : Array[Json] = []
+      let mut err : @Concurrent.Outcome[Json, @Http.MultipartError]? = None
+      for k in keys {
+        let items : Array[Json] = []
+        let v : Json = match p.entries.get(k) {
+          Some(Text(s)) => Json::string(s)
+          Some(Texts(ts)) => Json::array(ts.map(Json::string))
+          Some(Files(files)) => {
+            for f in files {
+              match oht_mp_persisted_file(fs, f) {
+                Success(j) => items.push(j)
+                other => err = Some(other.map(_ => Json::null()))
+              }
+            }
+            Json::array(items)
+          }
+          Some(Mixed(xs)) => {
+            for x in xs {
+              match x {
+                EntryText(t) => items.push(Json::string(t))
+                EntryFile(f) =>
+                  match oht_mp_persisted_file(fs, f) {
+                    Success(j) => items.push(j)
+                    other => err = Some(other.map(_ => Json::null()))
+                  }
+              }
+            }
+            Json::array(items)
+          }
+          None => Json::null()
+        }
+        out.push(Json::array([Json::string(k), v]))
+      }
+      match err {
+        Some(e) => e
+        None => Success(Json::array(out))
+      }
+    }
+    Failure(e) => Failure(e)
+    FailureWithCleanup(e, c) => FailureWithCleanup(e, c)
+    Interrupted(r) => Interrupted(r)
+    InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
+    Defect(d) => Defect(d)
+  }
+  ignore(scope.close_sequential(Succeeded, 5000))
+  match res {
+    Success(v) => v
+    other => oht_mp_failure(other)
+  }
+}
+
+///|
 async test "oracle: Http headers, params, cookies and URLs match Effect" {
   // The harness runner is synchronous, so the async Template cases are
   // evaluated here first.
@@ -691,6 +971,9 @@ async test "oracle: Http headers, params, cookies and URLs match Effect" {
       "router.cors" => outs[op + input.stringify()] = oht_router_cors(input)
       "router.middleware" =>
         outs[op + input.stringify()] = oht_router_middleware(input)
+      "multipart.stream" => outs[op + input.stringify()] = oht_mp_stream(input)
+      "multipart.persisted" =>
+        outs[op + input.stringify()] = oht_mp_persisted(input)
       _ => ()
     }
   }

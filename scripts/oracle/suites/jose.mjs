@@ -250,6 +250,88 @@ export const suite = {
       }
     }
 
+    // ---- JWKS key sets and local key selection (live Effect 4.2.0)
+    {
+      const Jwks = await load("jose/Jwks")
+      const ec = {
+        kty: "EC",
+        crv: "P-256",
+        x: "MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4",
+        y: "4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM",
+        kid: "ec-1"
+      }
+      const rsa = {
+        kty: "RSA",
+        n: "0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw",
+        e: "AQAB",
+        kid: "rsa-1"
+      }
+      const ed = { kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", kid: "ed-1" }
+      const summary = (k) => ({ kty: k.kty, kid: k.kid ?? null, crv: k.crv ?? null, alg: k.alg ?? null, use: k.use ?? null })
+      const decodeSet = async (doc) => {
+        const exit = await Effect.runPromiseExit(Schema.decodeUnknownEffect(Jwks.KeySet)(doc))
+        return exit._tag === "Success" ? exit.value : undefined
+      }
+      const parseCases = [
+        ["mixed", { keys: [ec, rsa, ed] }],
+        ["empty", { keys: [] }],
+        ["oct_rejected", { keys: [{ kty: "oct", k: "AAAA" }] }],
+        ["private_ec_rejected", { keys: [{ ...ec, d: "870MB6gfuTJ4HtUnUvYMyJpr5eUZNP4Bk43bVdj3eAE" }] }],
+        ["keys_not_array", { keys: {} }],
+        ["missing_keys", {}],
+        ["unsupported_ed448_missing_x", { keys: [{ kty: "OKP", crv: "Ed448" }] }],
+        ["unsupported_secp256k1_bad_x", { keys: [{ kty: "EC", crv: "secp256k1", x: "!!", y: ec.y }] }],
+        ["unknown_kty", { keys: [{ kty: "foo", kid: "f" }] }],
+        ["ec_missing_crv", { keys: [{ kty: "EC", x: ec.x, y: ec.y }] }],
+        ["ec_missing_y", { keys: [{ kty: "EC", crv: "P-256", x: ec.x }] }],
+        ["key_ops_duplicates", { keys: [{ ...ec, key_ops: ["verify", "verify"] }] }],
+        ["ec_empty_x", { keys: [{ ...ec, x: "" }] }]
+      ]
+      for (const [id, doc] of parseCases) {
+        const ks = await decodeSet(doc)
+        add("jwks.parse", id, doc, ks === undefined ? { raised: true } : { keys: ks.keys.map(summary) })
+      }
+      const resolveCases = [
+        ["ec", [ec], "ES256"],
+        ["ec_by_kid", [ec, rsa], "ES256", "ec-1"],
+        ["kid_not_found", [ec], "ES256", "nope"],
+        ["ambiguous", [ec, { ...ec, kid: "ec-2" }], "ES256"],
+        ["ambiguous_resolved_by_kid", [ec, { ...ec, kid: "ec-2" }], "ES256", "ec-2"],
+        ["use_enc", [{ ...ec, use: "enc" }], "ES256"],
+        ["alg_mismatch", [{ ...ec, alg: "ES384" }], "ES256"],
+        ["key_ops_sign_only", [{ ...ec, key_ops: ["sign"] }], "ES256"],
+        ["key_ops_verify", [{ ...ec, key_ops: ["verify"] }], "ES256"],
+        ["rsa_ps256", [rsa], "PS256"],
+        ["eddsa", [ed, ec], "EdDSA"],
+        ["curve_mismatch", [ec], "ES384"],
+        ["symmetric_hs256", [ec], "HS256"],
+        ["empty_set", [], "ES256"],
+        ["unsupported_curve_kept", [{ kty: "OKP", crv: "Ed448", x: "abc" }, ec], "ES256"],
+        ["ec_empty_x", [{ ...ec, x: "" }], "ES256"],
+        ["key_ops_duplicates", [{ ...ec, key_ops: ["verify", "verify"] }], "ES256"],
+      ]
+      for (const [id, keys, algorithm, kid] of resolveCases) {
+        const input = kid === undefined ? { keys, algorithm } : { keys, algorithm, kid }
+        const ks = await decodeSet({ keys })
+        let value
+        if (ks === undefined) value = { raised: true }
+        else {
+          try {
+            const jwks = await Effect.runPromise(Jwks.makeLocal(ks))
+            const exit = await Effect.runPromiseExit(
+              jwks.resolve(kid === undefined ? { algorithm } : { algorithm, kid }).pipe(Effect.provide(cryptoLayer))
+            )
+            value = exit._tag === "Success"
+              ? { kid: exit.value.kid ?? null, alg: exit.value.algorithm }
+              : { raised: true }
+          } catch {
+            value = { raised: true }
+          }
+        }
+        add("jwks.resolve", id, input, value)
+      }
+    }
+
     return out
   }
 }

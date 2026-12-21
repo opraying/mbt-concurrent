@@ -385,6 +385,128 @@ export const suite = {
     await addPS("zero-subs", { strategy: "bounded", cap: 2, steps: [["publish", 1], ["publishAll", [2, 3]], ["size"], ["isEmpty"], ["isFull"]] })
     await addPS("shutdown/basic", { strategy: "bounded", cap: 2, steps: [["subscribe"], ["fork", "aw", "awaitShutdown"], ["publish", 1], ["settle"], ["shutdown"], ["settle"], ["isShutdown"], ["join", "aw"], ["publish", 3], ["size"]] })
     await addPS("end/drains-and-unblocks", { strategy: "bounded", cap: 1, steps: [["subscribe"], ["publish", 1], ["fork", "fp", "publish", 2], ["settle"], ["end", 99], ["settle"], ["join", "fp"], ["publish", 3], ["take", 0], ["take", 0], ["take", 0]] })
+    const O = Option
+    const encExit = (exit) => {
+      if (Exit.isSuccess(exit)) return { ok: exit.value === undefined ? null : exit.value }
+      if (Exit.hasInterruptsOnly ? Exit.hasInterruptsOnly(exit) : false) return { interrupted: true }
+      const reasons = exit.cause.reasons
+      if (reasons.some((x) => x._tag === "Interrupt")) return { interrupted: true }
+      const f = reasons.find((x) => x._tag === "Fail")
+      if (f) return { err: typeof f.error === "string" ? f.error : String(f.error) }
+      return { die: true }
+    }
+
+    // ---- PartitionedSemaphore (wave 20) -----------------------------------
+    // Effect's PartitionedSemaphore shares one permit pool across keys and
+    // groups waiters by partition key, serving released permits round-robin
+    // across partitions. Scripts fork takes / withPermits bodies, release,
+    // interrupt waiters, and snapshot which fibers have settled.
+    const PS = await load("PartitionedSemaphore")
+    const FiberS = await load("Fiber")
+    const runPS = (spec) =>
+      Effect.gen(function*() {
+        const s = yield* PS.make({ permits: spec.permits })
+        const fibers = {}
+        const gates = {}
+        const log = []
+        const settle = function*() {
+          for (let i = 0; i < 4; i++) yield* Effect.yieldNow
+        }
+        const status = (id) => {
+          const o = fibers[id].pollUnsafe()
+          return o === undefined ? "pending" : encExit(o)
+        }
+        for (const st of spec.steps) {
+          const [t] = st
+          switch (t) {
+            case "take": {
+              const [, id, key, n] = st
+              fibers[id] = yield* Effect.forkChild(Effect.as(PS.take(s, key, n), id))
+              yield* settle()
+              break
+            }
+            case "with": {
+              // withPermits whose body logs "start:id" and then waits on a gate
+              // unless st[4] === "now" (body completes immediately).
+              const [, id, key, n, mode] = st
+              gates[id] = yield* Deferred.make()
+              const body = Effect.suspend(() => {
+                log.push("start:" + id)
+                return mode === "now" ? Effect.succeed(id) : Effect.as(Deferred.await(gates[id]), id)
+              })
+              fibers[id] = yield* Effect.forkChild(PS.withPermits(s, key, n)(body))
+              yield* settle()
+              break
+            }
+            case "open":
+              yield* Deferred.succeed(gates[st[1]], true)
+              yield* settle()
+              break
+            case "release":
+              log.push(["release", st[1], yield* PS.release(s, st[1])])
+              yield* settle()
+              break
+            case "available":
+              log.push(["available", yield* PS.available(s)])
+              break
+            case "ifAvail": {
+              const [, n, label] = st
+              const r = yield* PS.withPermitsIfAvailable(s, n)(Effect.sync(() => {
+                log.push("ran:" + label)
+                return label
+              }))
+              log.push(["ifAvail", n, O.isSome(r) ? r.value : null])
+              break
+            }
+            case "interrupt":
+              yield* FiberS.interrupt(fibers[st[1]])
+              yield* settle()
+              break
+            case "settle":
+              yield* settle()
+              break
+            case "status": {
+              yield* settle()
+              const snap = {}
+              for (const id of Object.keys(fibers).sort()) snap[id] = status(id)
+              log.push(["status", snap])
+              break
+            }
+            default:
+              throw new Error("state oracle: unknown partitioned semaphore step " + t)
+          }
+        }
+        yield* settle()
+        const fin = {}
+        for (const id of Object.keys(fibers).sort()) fin[id] = status(id)
+        return { log, final: fin, available: yield* PS.available(s), capacity: s.capacity }
+      }).pipe(Effect.runPromise)
+
+    const psScripts = [
+      { id: "psem/fresh", permits: 2, steps: [["available"]] },
+      { id: "psem/shared-pool", permits: 2, steps: [["take", "a", "k1", 2], ["available"], ["take", "b", "k2", 1], ["status"], ["release", 1], ["status"], ["available"]] },
+      { id: "psem/release-saturates", permits: 2, steps: [["take", "a", "k", 1], ["release", 5], ["available"], ["release", 2147483647], ["available"]] },
+      { id: "psem/zero-permits-take", permits: 1, steps: [["take", "a", "k", 1], ["take", "z", "k", 0], ["status"], ["release", 1]] },
+      { id: "psem/oversized-waits", permits: 2, steps: [["take", "big", "k", 3], ["status"], ["ifAvail", 1, "x"], ["release", 2], ["status"], ["interrupt", "big"], ["status"], ["available"]] },
+      { id: "psem/fifo-same-key", permits: 1, steps: [["take", "h", "k", 1], ["take", "w1", "k", 1], ["take", "w2", "k", 1], ["settle"], ["release", 1], ["status"], ["release", 1], ["status"]] },
+      { id: "psem/round-robin", permits: 1, steps: [["take", "h", "a", 1], ["take", "a1", "a", 1], ["take", "a2", "a", 1], ["take", "b1", "b", 1], ["settle"], ["release", 1], ["status"], ["release", 1], ["status"], ["release", 1], ["status"]] },
+      { id: "psem/round-robin-3keys", permits: 1, steps: [["take", "h", "a", 1], ["take", "a1", "a", 1], ["take", "b1", "b", 1], ["take", "c1", "c", 1], ["take", "a2", "a", 1], ["take", "b2", "b", 1], ["settle"], ["release", 1], ["status"], ["release", 1], ["status"], ["release", 1], ["status"], ["release", 1], ["status"], ["release", 1], ["status"]] },
+      { id: "psem/partial-grant", permits: 3, steps: [["take", "h", "a", 3], ["take", "w", "b", 3], ["settle"], ["release", 1], ["status"], ["available"], ["release", 1], ["status"], ["release", 1], ["status"], ["available"]] },
+      { id: "psem/partial-then-other", permits: 2, steps: [["take", "h", "a", 2], ["take", "w", "a", 2], ["take", "x", "b", 1], ["settle"], ["release", 1], ["status"], ["release", 1], ["status"], ["release", 1], ["status"]] },
+      { id: "psem/cancel-waiter", permits: 1, steps: [["take", "h", "k", 1], ["take", "w", "k", 1], ["settle"], ["interrupt", "w"], ["status"], ["release", 1], ["status"], ["available"], ["take", "n", "k", 1], ["status"]] },
+      { id: "psem/cancel-partial", permits: 3, steps: [["take", "h", "a", 3], ["take", "w", "b", 3], ["settle"], ["release", 2], ["status"], ["interrupt", "w"], ["status"], ["available"]] },
+      { id: "psem/cancel-middle", permits: 1, steps: [["take", "h", "a", 1], ["take", "a1", "a", 1], ["take", "b1", "b", 1], ["take", "a2", "a", 1], ["settle"], ["interrupt", "a1"], ["release", 1], ["status"], ["release", 1], ["status"]] },
+      { id: "psem/with-permits", permits: 2, steps: [["with", "a", "k", 2, "gate"], ["status"], ["available"], ["with", "b", "j", 1, "now"], ["status"], ["open", "a"], ["status"], ["available"]] },
+      { id: "psem/with-permits-queued", permits: 1, steps: [["with", "a", "k", 1, "gate"], ["with", "b", "k", 1, "now"], ["with", "c", "j", 1, "now"], ["status"], ["open", "a"], ["status"], ["available"]] },
+      { id: "psem/with-permits-interrupt-body", permits: 1, steps: [["with", "a", "k", 1, "gate"], ["settle"], ["interrupt", "a"], ["status"], ["available"], ["with", "b", "k", 1, "now"], ["status"]] },
+      { id: "psem/with-permits-interrupt-waiter", permits: 1, steps: [["with", "a", "k", 1, "gate"], ["with", "b", "j", 1, "now"], ["status"], ["interrupt", "b"], ["status"], ["open", "a"], ["status"], ["available"]] },
+      { id: "psem/if-available", permits: 2, steps: [["ifAvail", 1, "p"], ["available"], ["take", "h", "k", 1], ["ifAvail", 2, "q"], ["ifAvail", 1, "r"], ["available"], ["ifAvail", 0, "z"], ["ifAvail", 3, "big"]] },
+      { id: "psem/zero-capacity", permits: 0, steps: [["available"], ["take", "w", "k", 1], ["status"], ["ifAvail", 1, "x"], ["take", "z", "k", 0], ["status"], ["interrupt", "w"], ["status"]] },
+      { id: "psem/release-zero", permits: 2, steps: [["take", "h", "k", 2], ["release", 0], ["available"], ["release", -1], ["available"]] }
+    ]
+    for (const spec of psScripts) {
+      out.push({ id: spec.id, op: "psem", in: { permits: spec.permits, steps: spec.steps }, out: await runPS(spec) })
+    }
     return out
   }
 }

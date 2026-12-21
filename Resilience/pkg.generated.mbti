@@ -345,7 +345,9 @@ pub struct RequestEntry[K, V, E] {
 }
 #alias(complete_effect)
 pub fn[K, V, E] RequestEntry::complete(Self[K, V, E], @Concurrent.Exit[V, E]) -> Bool
+pub fn[K, V, E] RequestEntry::die_batch(Self[K, V, E], String) -> Unit
 pub fn[K, V, E] RequestEntry::fail(Self[K, V, E], E) -> Bool
+pub fn[K, V, E] RequestEntry::fail_batch(Self[K, V, E], E) -> Unit
 pub fn[K, V, E] RequestEntry::fail_cause(Self[K, V, E], @Concurrent.Cause[E]) -> Bool
 pub fn[K, V, E] RequestEntry::is_done(Self[K, V, E]) -> Bool
 pub fn[K, V, E] RequestEntry::key(Self[K, V, E]) -> K

@@ -167,7 +167,7 @@ async fn MemoEntry::attach_to_scope(
         } else {
           let msgs : Array[String] = []
           for cf in cfs {
-            msgs.push("\{cf.resource}: \{cf.message}")
+            msgs.push(cf.message)
           }
           Err(msgs.join("; "))
         }

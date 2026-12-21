@@ -465,14 +465,30 @@ async fn oasync_clock(input : Json) -> Json {
           ).as_(Json::string("slept"))
           let ready = @Async.Task::succeed(Json::string("ready"))
           fibers[id] = @Async.Fiber::fork_task(group, slept.race(ready))
-          @async.pause()
-          @async.pause()
+          ignore(
+            @async.protect_from_cancel(() => @async.pause()) catch {
+              _ => ()
+            },
+          )
+          ignore(
+            @async.protect_from_cancel(() => @async.pause()) catch {
+              _ => ()
+            },
+          )
           oasync_settle(tc, oasync_unfinished(fibers))
         }
         "adjust" => {
           ignore(tc.adjust(oasync_i64(o.get("ms"))))
-          @async.pause()
-          @async.pause()
+          ignore(
+            @async.protect_from_cancel(() => @async.pause()) catch {
+              _ => ()
+            },
+          )
+          ignore(
+            @async.protect_from_cancel(() => @async.pause()) catch {
+              _ => ()
+            },
+          )
           oasync_settle(tc, oasync_unfinished(fibers))
         }
         _ => fail("async oracle: unknown clock step \{t}")
@@ -486,6 +502,299 @@ async fn oasync_clock(input : Json) -> Json {
     }
   })
   { "log": Json::array(log) }
+}
+
+//|
+// Wave 20: FiberMap / FiberHandle / FiberSet supervision scripts.
+
+///|
+fn osup_enc_outcome(out : @Concurrent.Outcome[Json, Json]) -> Json {
+  oasync_enc_exit(@Concurrent.Exit::from_outcome(out))
+}
+
+///|
+fn osup_poll(task : @async.Task[@Concurrent.Outcome[Json, Json]]) -> Json {
+  let r = Ok(task.try_wait()) catch { e => Err(e) }
+  match r {
+    Ok(None) => Json::string("pending")
+    Ok(Some(out)) => osup_enc_outcome(out)
+    Err(_) => { "interrupted": true }
+  }
+}
+
+///|
+fn osup_events_since(events : Array[Json], from : Int32) -> Json {
+  let out : Array[Json] = []
+  for i in from..<events.length() {
+    out.push(events[i])
+  }
+  Json::array(out)
+}
+
+///|
+async fn osup_settle() -> Unit noraise {
+  for _ in 0..<30 {
+    @async.pause()
+  }
+}
+
+///|
+async fn osup_body(
+  b : Json,
+  id : String,
+  events : Array[Json],
+  gates : Map[String, @Async.Deferred[Unit, String]],
+) -> @Concurrent.Outcome[Json, Json] noraise {
+  guard b is Array(items) && items.length() > 0 && items[0] is String(kind) else {
+    return @Concurrent.Outcome::Defect({
+      message: "bad body",
+      location: "osup_body",
+    })
+  }
+  events.push(Json::string(id + ":start"))
+  match kind {
+    "never" => {
+      let never : @cond_var.Cond = @cond_var.Cond()
+      ignore(@async.handle_cancellation(() => never.wait()) catch { _ => None })
+      @Concurrent.Outcome::Interrupted(UserRequested("never"))
+    }
+    "ok" => @Concurrent.Outcome::Success(items[1])
+    "fail" => @Concurrent.Outcome::Failure(items[1])
+    "gate" => {
+      let g = items[1].stringify()
+      let name = match items[1] {
+        String(s) => s
+        _ => g
+      }
+      let d = match gates.get(name) {
+        Some(d) => d
+        None => {
+          let d : @Async.Deferred[Unit, String] = @Async.Deferred::new()
+          gates[name] = d
+          d
+        }
+      }
+      match d.wait() {
+        ExitSuccess(_) => @Concurrent.Outcome::Success(items[1])
+        ExitFailure(c) =>
+          @Concurrent.Outcome::Interrupted(UserRequested("gate \{c.size()}"))
+      }
+    }
+    "fin" => {
+      let label = match items[1] {
+        String(s) => s
+        v => v.stringify()
+      }
+      defer {
+        events.push(Json::string(label + ":fin-start"))
+        ignore(
+          @async.protect_from_cancel(() => @async.pause()) catch {
+            _ => ()
+          },
+        )
+        ignore(
+          @async.protect_from_cancel(() => @async.pause()) catch {
+            _ => ()
+          },
+        )
+        events.push(Json::string(label + ":fin-end"))
+      }
+      let never : @cond_var.Cond = @cond_var.Cond()
+      ignore(@async.handle_cancellation(() => never.wait()) catch { _ => None })
+      @Concurrent.Outcome::Interrupted(UserRequested("fin"))
+    }
+    _ =>
+      @Concurrent.Outcome::Defect({
+        message: "unknown body",
+        location: "osup_body",
+      })
+  }
+}
+
+///|
+async fn oasync_supervision(input : Json) -> Json {
+  guard input is Object(spec) &&
+    spec.get("kind") is Some(String(kind)) &&
+    spec.get("steps") is Some(Array(steps)) else {
+    fail("async oracle: bad supervision input")
+  }
+  let events : Array[Json] = []
+  let gates : Map[String, @Async.Deferred[Unit, String]] = Map([])
+  let fibers : Map[String, @async.Task[@Concurrent.Outcome[Json, Json]]] = Map([])
+  let order : Array[String] = []
+  let awaited : Map[String, Ref[Json?]] = Map([])
+  let log : Array[Json] = []
+  let out : Ref[Json] = { val: Json::null(), }
+  let scope = @Async.AsyncScope::new()
+  let map : @Async.FiberMap[String, Json, Json] = @Async.FiberMap::new(scope~)
+  let handle : @Async.FiberHandle[Json, Json] = @Async.FiberHandle::new(scope~)
+  let set : @Async.FiberSet[Json, Json] = @Async.FiberSet::new(scope~)
+  fn size() -> Int32 {
+    match kind {
+      "map" => map.size()
+      "handle" => if handle.get() is Some(_) { 1 } else { 0 }
+      _ => set.size()
+    }
+  }
+
+  let mut closed = false
+  @async.with_task_group(group => {
+    for step in steps {
+      guard step is Array(st) && st[0] is String(t) else {
+        fail("async oracle: bad supervision step")
+      }
+      let ev_before = events.length()
+      let entry : Map[String, Json] = Map([])
+      entry["t"] = Json::string(t)
+      fn str_at(i : Int32) -> String {
+        match st[i] {
+          String(s) => s
+          v => v.stringify()
+        }
+      }
+
+      if t == "run" || t == "runMissing" {
+        let id = str_at(1)
+        let missing = t == "runMissing"
+        entry["id"] = Json::string(id)
+        let is_closed = scope.is_closed()
+        if is_closed && kind != "set" {
+          // Effect: FiberMap.run / FiberHandle.run on a closed container
+          // interrupt the calling fiber.
+          entry["returned"] = { "interrupted": true }
+        } else {
+          let task = if kind == "map" {
+            let key = str_at(2)
+            let b = st[3]
+            map.run(
+              group,
+              key,
+              () => osup_body(b, id, events, gates),
+              only_if_missing=missing,
+            )
+          } else if kind == "handle" {
+            let b = st[2]
+            handle.run(
+              group,
+              () => osup_body(b, id, events, gates),
+              only_if_missing=missing,
+            )
+          } else {
+            let b = st[2]
+            set.run(group, () => osup_body(b, id, events, gates))
+          }
+          fibers[id] = task
+          order.push(id)
+          entry["returned"] = Json::string("fiber")
+        }
+      } else if t == "remove" {
+        let key = str_at(1)
+        entry["key"] = Json::string(key)
+        ignore(map.remove_and_wait(key))
+        entry["exit"] = { "ok": Json::null() }
+      } else if t == "clear" {
+        if kind == "map" {
+          ignore(map.clear())
+          ignore(map.await_empty())
+        } else if kind == "handle" {
+          ignore(handle.cancel_and_wait())
+        } else {
+          ignore(set.clear())
+          ignore(set.await_empty())
+        }
+        entry["exit"] = { "ok": Json::null() }
+      } else if t == "size" {
+        entry["size"] = Json::number(size().to_double())
+      } else if t == "awaitEmpty" {
+        if kind == "map" {
+          ignore(map.await_empty())
+        } else if kind == "handle" {
+          ignore(handle.await_idle())
+        } else {
+          ignore(set.await_empty())
+        }
+        entry["exit"] = { "ok": Json::null() }
+      } else if t == "forkAwaitEmpty" {
+        let id = str_at(1)
+        let slot : Ref[Json?] = { val: None, }
+        awaited[id] = slot
+        group.spawn_bg(no_wait=true, () => {
+          if kind == "map" {
+            ignore(map.await_empty())
+          } else if kind == "handle" {
+            ignore(handle.await_idle())
+          } else {
+            ignore(set.await_empty())
+          }
+          slot.val = Some({ "ok": Json::null() })
+        })
+        entry["id"] = Json::string(id)
+      } else if t == "pollAwaitEmpty" {
+        let id = str_at(1)
+        entry["id"] = Json::string(id)
+        entry["state"] = match awaited.get(id) {
+          Some(slot) =>
+            match slot.val {
+              Some(v) => v
+              None => Json::string("pending")
+            }
+          None => Json::string("missing")
+        }
+      } else if t == "open" {
+        let g = str_at(1)
+        entry["gate"] = Json::string(g)
+        match gates.get(g) {
+          Some(d) => ignore(d.succeed(()))
+          None => {
+            let d : @Async.Deferred[Unit, String] = @Async.Deferred::new()
+            ignore(d.succeed(()))
+            gates[g] = d
+          }
+        }
+      } else if t == "poll" {
+        let id = str_at(1)
+        entry["id"] = Json::string(id)
+        entry["state"] = match fibers.get(id) {
+          Some(f) => osup_poll(f)
+          None => Json::string("missing")
+        }
+      } else if t == "close" {
+        ignore(scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 1000))
+        closed = true
+        entry["exit"] = Json::string("closed")
+      }
+      osup_settle()
+      entry["events"] = osup_events_since(events, ev_before)
+      if t != "size" {
+        entry["size"] = Json::number(size().to_double())
+      }
+      log.push(Json::object(entry))
+    }
+    if !closed {
+      ignore(scope.close_sequential(@Concurrent.ExitStatus::Succeeded, 1000))
+    }
+    osup_settle()
+  })
+  let fin : Map[String, Json] = Map([])
+  for id in order {
+    if fibers.get(id) is Some(f) {
+      fin[id] = osup_poll(f)
+    }
+  }
+  let aw : Map[String, Json] = Map([])
+  awaited.each((id, slot) => {
+    aw[id] = match slot.val {
+      Some(v) => v
+      None => Json::string("pending")
+    }
+  })
+  out.val = {
+    "log": Json::array(log),
+    "final": fin,
+    "awaited": aw,
+    "events": events,
+  }
+  out.val
 }
 
 ///|
@@ -510,6 +819,7 @@ async test "oracle: Async Task, primitives and TestClock match Effect" {
         "semaphore" => oasync_sem(input)
         "fiber" => oasync_fiber(input)
         "clock" => oasync_clock(input)
+        "supervision" => oasync_supervision(input)
         _ => fail("async oracle: unknown op \{op}")
       }
     } catch {

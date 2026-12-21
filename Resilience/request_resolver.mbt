@@ -1,4 +1,4 @@
-/// - **Overlay**: raii-async — Effect-style DataLoader micro-batching & in-flight deduplication `RequestResolver[K, V, E]`.
+/// - **Overlay**: raii-async — Effect-style DataLoader micro-batching `RequestResolver[K, V, E]`.
 
 ///|
 let next_resolver_batch_id : Ref[UInt64] = { val: 1UL, }
@@ -13,7 +13,7 @@ priv struct PendingKeyWaiter[V, E] {
 priv struct PendingBatch[K, V, E] {
   id : UInt64
   keys : Array[K]
-  waiters : Map[K, PendingKeyWaiter[V, E]]
+  waiters : Array[(K, PendingKeyWaiter[V, E])]
   flush_cond : @cond_var.Cond
   handoff_cond : @cond_var.Cond
   cancel_cond : @cond_var.Cond
@@ -35,7 +35,7 @@ priv struct InFlightEntry[K, V, E] {
 ///|
 priv struct ResolverState[K, V, E] {
   mut active_batch : PendingBatch[K, V, E]?
-  in_flight : Map[K, InFlightEntry[K, V, E]]
+  in_flight : Map[K, Array[InFlightEntry[K, V, E]]]
   mut batch_count_val : Int32
 }
 
@@ -50,6 +50,38 @@ fn[K : Eq + Hash, V, E] ResolverState::new() -> ResolverState[K, V, E] {
 pub struct RequestEntry[K, V, E] {
   priv key_val : K
   priv deferred : @Async.Deferred[V, E]
+  /// Set when the batch handler itself failed or died (Effect's runAll exit
+  /// failing); unsettled entries then receive that cause instead of the
+  /// "did not complete" defect, and RequestResolver::race falls back.
+  priv batch_failure : Ref[@Concurrent.Cause[E]?]
+}
+
+///|
+/// Report that the batch handler failed with typed error err (Effect's
+/// resolver runAll failing with a Fail cause). Entries the handler already
+/// completed keep their results; the others fail with err.
+pub fn[K, V, E] RequestEntry::fail_batch(
+  self : RequestEntry[K, V, E],
+  err : E,
+) -> Unit {
+  if self.batch_failure.val is None {
+    self.batch_failure.val = Some(@Concurrent.Cause::fail(err))
+  }
+}
+
+///|
+/// Report that the batch handler died with the given defect message (Effect's
+/// resolver runAll dying). Entries the handler already completed keep their
+/// results; the others die with that defect.
+pub fn[K, V, E] RequestEntry::die_batch(
+  self : RequestEntry[K, V, E],
+  message : String,
+) -> Unit {
+  if self.batch_failure.val is None {
+    self.batch_failure.val = Some(
+      @Concurrent.Cause::die({ message, location: "", }),
+    )
+  }
 }
 
 ///|
@@ -107,7 +139,7 @@ pub fn[K, V, E] RequestEntry::make_entry(
   key : K,
   deferred : @Async.Deferred[V, E],
 ) -> RequestEntry[K, V, E] {
-  { key_val: key, deferred, }
+  { key_val: key, deferred, batch_failure: Ref(None), }
 }
 
 ///|
@@ -148,12 +180,13 @@ pub fn[K] RequestEntry::tagged(tag : String) -> (K) -> TaggedRequest[K] {
 }
 
 ///|
-/// Effect-style DataLoader micro-batching and in-flight deduplication resolver.
+/// Effect-style DataLoader micro-batching resolver.
 ///
 /// Concurrent `request(key)` calls within `batch_window_ms` are coalesced into a single
-/// batch invocation (flushing early when `max_batch_size` distinct keys arrive).
-/// Identical keys — both within the pending batch and currently in-flight — share one
-/// `@Async.Deferred[V, E]`. Every pending `Deferred` is guaranteed to settle via `defer`
+/// batch invocation (flushing early when `max_batch_size` entries arrive).
+/// Like Effect, every request entry is batched separately: identical keys are not
+/// merged, neither within a pending batch nor against in-flight batches.
+/// Every pending `@Async.Deferred[V, E]` is guaranteed to settle via `defer`
 /// even if the batch handler fails, omits keys, raises a defect, or is cancelled.
 pub struct RequestResolver[K, V, E] {
   priv batch_window_ms : Int32
@@ -274,7 +307,7 @@ fn[K, V, E] RequestResolver::effective_run_entries(
 
 ///|
 /// Return a configured `RequestResolver[K, V, E]` with its batch coalescing window
-/// updated to `delay`, sharing active batch and in-flight deduplication state with `self`.
+/// updated to `delay`, sharing active batch and in-flight state with `self`.
 pub fn[K, V, E, D : @Concurrent.ToDuration] RequestResolver::set_delay(
   self : RequestResolver[K, V, E],
   delay : D,
@@ -302,7 +335,7 @@ pub fn[K, V, E, D : @Concurrent.ToDuration] RequestResolver::set_delay(
 ///|
 /// Return a `RequestResolver[K, V, E]` whose batch coalescing window uses `clock`
 /// (enabling deterministic `@Concurrent.TestClock` testing without real wall-clock sleeps),
-/// sharing active batch and in-flight deduplication state with `self`.
+/// sharing active batch and in-flight state with `self`.
 pub fn[K, V, E] RequestResolver::with_clock(
   self : RequestResolver[K, V, E],
   clock : @Async.AsyncClock,
@@ -321,7 +354,7 @@ pub fn[K, V, E] RequestResolver::with_clock(
 
 ///|
 /// Partition every flushed batch by group key `G` (computed via `group_by`) and dispatch
-/// each sub-batch independently while maintaining unified in-flight deduplication.
+/// each sub-batch independently while sharing the same in-flight tracking.
 pub fn[K : Eq + Hash, G : Eq + Hash, V, E] RequestResolver::grouped(
   self : RequestResolver[K, V, E],
   group_by : (K) -> G,
@@ -495,6 +528,9 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::with_cache(
   self : RequestResolver[K, V, E],
   cache : @State.Cache[K, V, E],
 ) -> RequestResolver[K, V, E] {
+  // Concurrent misses for the same request share one lookup (Effect's
+  // withCache attaches later entries to the pending cached entry).
+  let pending : Map[K, @Async.Deferred[@Concurrent.Exit[V, E], String]] = Map([])
   let req : async (K) -> @Concurrent.Exit[V, E] noraise = async fn(
     key,
   ) -> @Concurrent.Exit[V, E] noraise {
@@ -507,13 +543,32 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::with_cache(
     }
     match cache.get_exit_option(key) {
       Some(cached_exit) => cached_exit
-      None => {
-        let ex = self.request(key)
-        if !ex.has_interrupts() {
-          cache.set_exit(key, ex, cache_failures=true)
+      None =>
+        match pending.get(key) {
+          Some(shared) =>
+            match shared.wait() {
+              ExitSuccess(ex) => ex
+              ExitFailure(_) =>
+                @Concurrent.Exit::ExitFailure(
+                  @Concurrent.Cause::interrupt(
+                    UserRequested(
+                      "cached request resolver shared lookup cancelled",
+                    ),
+                  ),
+                )
+            }
+          None => {
+            let shared : @Async.Deferred[@Concurrent.Exit[V, E], String] = @Async.Deferred::new()
+            pending[key] = shared
+            let ex = self.request(key)
+            ignore(pending.remove(key))
+            if !ex.has_interrupts() {
+              cache.set_exit(key, ex, cache_failures=true)
+            }
+            ignore(shared.succeed(ex))
+            ex
+          }
         }
-        ex
-      }
     }
   }
   {
@@ -561,31 +616,67 @@ pub fn[K : Eq + Hash, V, E] RequestResolver::as_cache(
 }
 
 ///|
-/// Race this `RequestResolver[K, V, E]` against `other` per request, returning the first
-/// `ExitSuccess` and cancelling the losing request. If both fail, returns their combined
-/// lossless `@Concurrent.Cause[E]`.
+/// Race this `RequestResolver[K, V, E]` against `other`, mirroring Effect's
+/// `RequestResolver.race`: both resolvers batch the same entries, and the race
+/// runs the left batch `runAll`. If the left `runAll` succeeds (even when it
+/// completes entries with failures), its results are used and the right side
+/// never runs. Only when the left `runAll` itself fails or dies does the right
+/// resolver's `runAll` run for that batch. A left batch that raises or is
+/// cancelled, or that leaves every entry unsettled, also counts as failed.
 pub fn[K : Eq + Hash, V, E] RequestResolver::race(
   self : RequestResolver[K, V, E],
   other : RequestResolver[K, V, E],
 ) -> RequestResolver[K, V, E] {
-  let req : async (K) -> @Concurrent.Exit[V, E] noraise = async fn(
-    key,
-  ) -> @Concurrent.Exit[V, E] noraise {
-    let left = @Async.Task::make(() => self.request(key))
-    let right = @Async.Task::make(() => other.request(key))
-    left.race(right).run()
-  }
+  let left = self
+  let right = other
+  let raced = RequestResolver::make_batched(async fn(entries) {
+    let shadows : Array[RequestEntry[K, V, E]] = []
+    let shadow_failure : Ref[@Concurrent.Cause[E]?] = Ref(None)
+    for e in entries {
+      shadows.push({
+        key_val: e.key_val,
+        deferred: @Async.Deferred::new(),
+        batch_failure: shadow_failure,
+      })
+    }
+    let mut left_raised = false
+    let left_run = left.effective_run_entries()
+    let res = @async.handle_cancellation(() => left_run(shadows[:])) catch {
+      _ => {
+        left_raised = true
+        None
+      }
+    }
+    if res is None {
+      left_raised = true
+    }
+    let mut any_left_settled = false
+    for sh in shadows {
+      if sh.deferred.poll() is Some(_) {
+        any_left_settled = true
+      }
+    }
+    let left_failed = left_raised ||
+      shadow_failure.val is Some(_) ||
+      (!any_left_settled && !shadows.is_empty())
+    if left_failed {
+      let right_run = right.effective_run_entries()
+      right_run(entries)
+    } else {
+      for i, e in entries {
+        match shadows[i].deferred.poll() {
+          Some(exit) => ignore(e.complete(exit))
+          None => ()
+        }
+      }
+    }
+  })
   {
-    batch_window_ms: self.batch_window_ms,
-    max_batch_size: self.max_batch_size,
-    run_entries: _ => (),
-    custom_request: Some(req),
-    batch_count_fn: Some(() => self.batch_count() + other.batch_count()),
+    ..raced,
+    batch_count_fn: Some(() => left.batch_count() + right.batch_count()),
     in_flight_count_fn: Some(() => {
-      self.in_flight_count() + other.in_flight_count()
+      left.in_flight_count() + right.in_flight_count()
     }),
-    state: ResolverState::new(),
-    clock: self.clock,
   }
 }
 
@@ -596,7 +687,11 @@ pub fn[K, V, E] RequestResolver::in_flight_count(
 ) -> Int32 {
   match self.in_flight_count_fn {
     Some(f) => f()
-    None => self.state.in_flight.length()
+    None => {
+      let mut n = 0
+      self.state.in_flight.each((_, entries) => n = n + entries.length())
+      n
+    }
   }
 }
 
@@ -626,14 +721,52 @@ fn[K : Eq + Hash, V, E] RequestResolver::clear_batch_in_flight(
 ) -> Unit {
   for k in batch.keys {
     match self.state.in_flight.get(k) {
-      Some(entry) =>
-        if entry.batch.id == batch.id {
-          self.state.in_flight.remove(k)
+      Some(entries) => {
+        let kept = entries.filter(entry => entry.batch.id != batch.id)
+        if kept.is_empty() {
+          ignore(self.state.in_flight.remove(k))
+        } else {
+          self.state.in_flight[k] = kept
         }
+      }
       None => ()
     }
   }
 }
+
+///|
+fn[K : Eq + Hash, V, E] RequestResolver::track_in_flight(
+  self : RequestResolver[K, V, E],
+  key : K,
+  batch : PendingBatch[K, V, E],
+  waiter : PendingKeyWaiter[V, E],
+) -> Unit {
+  match self.state.in_flight.get(key) {
+    Some(entries) => entries.push({ batch, waiter, })
+    None => self.state.in_flight[key] = [{ batch, waiter, }]
+  }
+}
+
+///|
+fn[K : Eq + Hash, V, E] RequestResolver::untrack_in_flight(
+  self : RequestResolver[K, V, E],
+  key : K,
+  waiter : PendingKeyWaiter[V, E],
+) -> Unit {
+  match self.state.in_flight.get(key) {
+    Some(entries) => {
+      let kept = entries.filter(entry => !physical_equal(entry.waiter, waiter))
+      if kept.is_empty() {
+        ignore(self.state.in_flight.remove(key))
+      } else {
+        self.state.in_flight[key] = kept
+      }
+    }
+    None => ()
+  }
+}
+
+///|
 
 ///|
 fn[K : Eq + Hash, V, E] RequestResolver::release_caller(
@@ -651,20 +784,19 @@ fn[K : Eq + Hash, V, E] RequestResolver::release_caller(
   // If this was the last active waiter for `key` and the batch hasn't been dispatched yet,
   // prune `key` from the pending batch and in_flight table so it is never unnecessarily fetched!
   if waiter.waiter_count <= 0 && !batch.dispatched {
-    ignore(batch.waiters.remove(key))
+    for i in 0..<batch.waiters.length() {
+      if physical_equal(batch.waiters[i].1, waiter) {
+        ignore(batch.waiters.remove(i))
+        break
+      }
+    }
     for i in 0..<batch.keys.length() {
       if batch.keys[i] == key {
         ignore(batch.keys.remove(i))
         break
       }
     }
-    match self.state.in_flight.get(key) {
-      Some(entry) =>
-        if entry.batch.id == batch.id {
-          self.state.in_flight.remove(key)
-        }
-      None => ()
-    }
+    self.untrack_in_flight(key, waiter)
   }
   if batch.active_callers <= 0 {
     batch.all_cancelled = true
@@ -686,7 +818,8 @@ fn[K, V, E] settle_unsettled_waiters(
   batch : PendingBatch[K, V, E],
   fallback : @Concurrent.Exit[V, E],
 ) -> Unit {
-  batch.waiters.each((_k, w) => {
+  batch.waiters.each(pair => {
+    let w = pair.1
     if !w.deferred.is_done() {
       ignore(w.deferred.complete(fallback))
     }
@@ -811,13 +944,14 @@ async fn[K : Eq + Hash, V, E] RequestResolver::drive_batch(
     return
   }
   self.state.batch_count_val = self.state.batch_count_val + 1
-  let keys_snapshot = batch.keys.copy()
   let entries : Array[RequestEntry[K, V, E]] = []
-  for k in keys_snapshot {
-    match batch.waiters.get(k) {
-      Some(w) => entries.push({ key_val: k, deferred: w.deferred, })
-      None => ()
-    }
+  let shared_batch_failure : Ref[@Concurrent.Cause[E]?] = Ref(None)
+  for pair in batch.waiters {
+    entries.push({
+      key_val: pair.0,
+      deferred: pair.1.deferred,
+      batch_failure: shared_batch_failure,
+    })
   }
   let mut handler_cancelled = false
   let mut raised_err : Error? = None
@@ -849,14 +983,18 @@ async fn[K : Eq + Hash, V, E] RequestResolver::drive_batch(
                 ),
               )
             None =>
-              ignore(
-                entry.fail_cause(
-                  @Concurrent.Cause::die({
-                    message: "request resolver batch handler left entry unsettled",
-                    location: "RequestResolver::drive_batch",
-                  }),
-                ),
-              )
+              match entry.batch_failure.val {
+                Some(cause) => ignore(entry.fail_cause(cause))
+                None =>
+                  ignore(
+                    entry.fail_cause(
+                      @Concurrent.Cause::die({
+                        message: "request resolver batch handler left entry unsettled",
+                        location: "RequestResolver::drive_batch",
+                      }),
+                    ),
+                  )
+              }
           }
         }
       }
@@ -993,8 +1131,8 @@ async fn[K : Eq + Hash, V, E] RequestResolver::await_or_takeover(
 }
 
 ///|
-/// Request the value for `key`, coalescing with concurrent callers and deduplicating
-/// against identical pending or in-flight keys.
+/// Request the value for `key`, coalescing concurrent callers into one batch.
+/// Identical keys are not deduplicated, matching Effect.
 pub async fn[K : Eq + Hash, V, E] RequestResolver::request(
   self : RequestResolver[K, V, E],
   key : K,
@@ -1010,22 +1148,8 @@ pub async fn[K : Eq + Hash, V, E] RequestResolver::request(
       ),
     )
   }
-  // 1. Deduplicate against any identical key already pending or in-flight.
-  match self.state.in_flight.get(key) {
-    Some(entry) => {
-      let batch = entry.batch
-      let waiter = entry.waiter
-      waiter.waiter_count = waiter.waiter_count + 1
-      batch.active_callers = batch.active_callers + 1
-      let caller_released : Ref[Bool] = { val: false, }
-      defer (if !caller_released.val {
-        caller_released.val = true
-        self.release_caller(batch, key, waiter)
-      })
-      return self.await_or_takeover(batch, key, waiter, caller_released)
-    }
-    None => ()
-  }
+  // Effect batches every request entry separately: identical keys are not
+  // merged, neither within a pending batch nor against in-flight batches.
   // 2. Join the active unflushed batch if one exists.
   match self.state.active_batch {
     Some(batch) if !batch.flushed => {
@@ -1033,10 +1157,10 @@ pub async fn[K : Eq + Hash, V, E] RequestResolver::request(
         deferred: @Async.Deferred::new(),
         waiter_count: 1,
       }
-      batch.waiters[key] = waiter
+      batch.waiters.push((key, waiter))
       batch.keys.push(key)
       batch.active_callers = batch.active_callers + 1
-      self.state.in_flight[key] = { batch, waiter, }
+      self.track_in_flight(key, batch, waiter)
       if batch.keys.length() >= self.max_batch_size {
         batch.flushed = true
         self.state.active_batch = None
@@ -1061,7 +1185,7 @@ pub async fn[K : Eq + Hash, V, E] RequestResolver::request(
   let batch : PendingBatch[K, V, E] = {
     id: bid,
     keys: [key],
-    waiters: Map([(key, waiter)]),
+    waiters: [(key, waiter)],
     flush_cond: @cond_var.Cond(),
     handoff_cond: @cond_var.Cond(),
     cancel_cond: @cond_var.Cond(),
@@ -1073,7 +1197,7 @@ pub async fn[K : Eq + Hash, V, E] RequestResolver::request(
     all_cancelled: false,
     deadline_ms: None,
   }
-  self.state.in_flight[key] = { batch, waiter, }
+  self.track_in_flight(key, batch, waiter)
   if !batch.flushed {
     self.state.active_batch = Some(batch)
   }

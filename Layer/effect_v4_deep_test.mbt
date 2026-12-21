@@ -293,6 +293,8 @@ async test "Effect v4 ManagedRuntime: dispose is reentrant-safe when a layer fin
     ExitFailure(_) => fail("expected ManagedRuntime::make to succeed")
   }
   rt_ref.val = Some(rt)
+  // Lazy build: acquire the layer before disposing it.
+  assert_true(rt.build() is ExitSuccess(_))
 
   // Calling dispose() must NOT deadlock when the finalizer reentrantly calls rt.dispose()!
   let cfs = rt.dispose()

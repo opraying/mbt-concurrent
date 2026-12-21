@@ -398,5 +398,5 @@ pub fn[K, V, E] ScopedCache::values(self : ScopedCache[K, V, E]) -> Array[V] {
 pub fn[K] PartitionedSemaphore::capacity(
   self : PartitionedSemaphore[K],
 ) -> Int32 {
-  self.permits_per_key
+  self.capacity_
 }

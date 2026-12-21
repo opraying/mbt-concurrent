@@ -91,6 +91,8 @@ async test "SupervisorLayer::layer combines with an existing supervisor and obse
     ExitSuccess(r) => r
     ExitFailure(_) => fail("expected ManagedRuntime::make to succeed")
   }
+  // Lazy build: the supervisor is installed by the first build.
+  assert_true(rt.build() is ExitSuccess(_))
   let sup = rt.service(@Layer.supervisor_tag).unwrap()
   let out : @Concurrent.Outcome[Int32, String] = rt.run((_ctx, _env) => {
     Success(1)

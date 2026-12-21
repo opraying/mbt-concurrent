@@ -173,14 +173,14 @@ pub struct LayerMap[K, E] {
 }
 pub fn[K : Eq + Hash, E] LayerMap::contains(Self[K, E], K) -> Bool
 pub async fn[K : Eq + Hash, E] LayerMap::evict_expired(Self[K, E]) -> Int32 noraise
-pub fn[K : Eq + Hash, E] LayerMap::from_record(Map[K, Layer[E]], on_missing? : (K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, E]
+pub fn[K : Eq + Hash, E] LayerMap::from_record(Map[K, Layer[E]], on_missing? : (K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32, group? : @async.TaskGroup) -> Self[K, E]
 pub async fn[K : Eq + Hash, E] LayerMap::get_option(Self[K, E], @Async.AsyncScope, K) -> @Concurrent.Outcome[Context?, E] noraise
 pub async fn[K : Eq + Hash, E] LayerMap::get_scoped(Self[K, E], @Async.AsyncScope, K) -> @Concurrent.Outcome[Context, E] noraise
 pub async fn[K : Eq + Hash, E] LayerMap::invalidate(Self[K, E], K) -> Bool noraise
 pub async fn[K, E] LayerMap::invalidate_all(Self[K, E]) -> Int32 noraise
 pub fn[K, E] LayerMap::keys(Self[K, E]) -> Array[K]
 #alias(new)
-pub fn[K : Eq + Hash, E] LayerMap::make((K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32) -> Self[K, E]
+pub fn[K : Eq + Hash, E] LayerMap::make((K) -> Layer[E], idle_ttl? : @Concurrent.Duration, idle_ttl_fn? : (K) -> @Concurrent.Duration, capacity? : Int32, clock? : @Async.AsyncClock, cleanup_timeout_ms? : Int32, group? : @async.TaskGroup) -> Self[K, E]
 pub async fn[K : Eq + Hash, E] LayerMap::preload(Self[K, E], ArrayView[K]) -> @Concurrent.Outcome[Unit, E] noraise
 pub fn[K : Eq + Hash, E] LayerMap::ref_count(Self[K, E], K) -> Int32
 pub fn[K, E] LayerMap::size(Self[K, E]) -> Int32
@@ -207,16 +207,17 @@ pub fn[E] LoggerLayer::layer(@Observe.Logger, merge_existing? : Bool) -> Layer[E
 pub struct ManagedRuntime[E] {
   // private fields
 }
+pub async fn[E] ManagedRuntime::build(Self[E]) -> @Concurrent.Exit[Context, E] noraise
 pub fn[E] ManagedRuntime::context(Self[E]) -> Context
 pub async fn[E] ManagedRuntime::dispose(Self[E]) -> Array[@Concurrent.CleanupFailure] noraise
 pub fn[E] ManagedRuntime::env(Self[E]) -> @Async.Env
-pub fn[E, A, E2] ManagedRuntime::fork_task(Self[E], @async.TaskGroup, (Context, @Async.Env) -> @Async.Task[A, E2]) -> Result[@Async.Fiber[A, E2], String]
+pub fn[E, A] ManagedRuntime::fork_task(Self[E], @async.TaskGroup, (Context, @Async.Env) -> @Async.Task[A, E]) -> Result[@Async.Fiber[A, E], String]
 pub fn[E] ManagedRuntime::is_disposed(Self[E]) -> Bool
 #alias(new)
-pub async fn[E] ManagedRuntime::make(Layer[E], env? : @Async.Env, cleanup_timeout_ms? : Int32, memo? : MemoMap) -> @Concurrent.Exit[Self[E], E] noraise
+pub fn[E] ManagedRuntime::make(Layer[E], env? : @Async.Env, cleanup_timeout_ms? : Int32, memo? : MemoMap) -> @Concurrent.Exit[Self[E], E]
 pub fn[E, S] ManagedRuntime::require_service(Self[E], ServiceTag[S]) -> Result[S, String]
-pub async fn[E, A, E2] ManagedRuntime::run(Self[E], async (Context, @Async.Env) -> @Concurrent.Outcome[A, E2]) -> @Concurrent.Outcome[A, E2] noraise
-pub async fn[E, A, E2] ManagedRuntime::run_task(Self[E], (Context, @Async.Env) -> @Async.Task[A, E2]) -> @Concurrent.Exit[A, E2] noraise
+pub async fn[E, A] ManagedRuntime::run(Self[E], async (Context, @Async.Env) -> @Concurrent.Outcome[A, E]) -> @Concurrent.Outcome[A, E] noraise
+pub async fn[E, A] ManagedRuntime::run_task(Self[E], (Context, @Async.Env) -> @Async.Task[A, E]) -> @Concurrent.Exit[A, E] noraise
 pub fn[E, S] ManagedRuntime::service(Self[E], ServiceTag[S]) -> S?
 
 pub struct MemoMap {

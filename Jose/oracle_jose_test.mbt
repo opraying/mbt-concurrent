@@ -96,6 +96,49 @@ fn ojose_import_dir(key : Bytes, kid : String) -> @Jose.JweKey raise {
 }
 
 ///|
+fn ojose_jws_alg(name : String) -> @Jose.JwsAlgorithm raise {
+  match name {
+    "HS256" => HS256
+    "HS384" => HS384
+    "HS512" => HS512
+    "RS256" => RS256
+    "RS384" => RS384
+    "RS512" => RS512
+    "PS256" => PS256
+    "PS384" => PS384
+    "PS512" => PS512
+    "ES256" => ES256
+    "ES384" => ES384
+    "ES512" => ES512
+    "EdDSA" => EdDSA
+    "none" => Unsecured
+    _ => fail("jose oracle: unknown jws alg \{name}")
+  }
+}
+
+///|
+fn ojose_member(jwk : @Jose.Jwk, name : String) -> Json {
+  match jwk.get(name) {
+    Some(v) => v
+    None => Json::null()
+  }
+}
+
+///|
+/// Summary of a key-set member: the members that drive key selection.
+fn ojose_key_summary(jwk : @Jose.Jwk) -> Json {
+  {
+    "kty": ojose_member(jwk, "kty"),
+    "kid": ojose_member(jwk, "kid"),
+    "crv": ojose_member(jwk, "crv"),
+    "alg": ojose_member(jwk, "alg"),
+    "use": ojose_member(jwk, "use"),
+  }
+}
+
+///|
+
+///|
 fn ojose_run(op : String, input : Json) -> Json raise {
   let raised : Json = { "raised": true }
   match (op, input) {
@@ -240,11 +283,54 @@ fn ojose_run(op : String, input : Json) -> Json raise {
         _ => raised
       }
     }
+    ("jwks.parse", doc) =>
+      match @Jose.KeySet::from_json(doc) {
+        Success(set) => { "keys": set.keys().map(ojose_key_summary) }
+        Failure(_) => raised
+        _ => raised
+      }
+    ("jwks.resolve", Object(o)) => {
+      guard o.get("keys") is Some(keys_j) &&
+        o.get("algorithm") is Some(String(alg)) else {
+        fail("jose oracle: bad jwks.resolve")
+      }
+      let kid : String? = match o.get("kid") {
+        Some(String(k)) => Some(k)
+        _ => None
+      }
+      match @Jose.KeySet::from_json({ "keys": keys_j }) {
+        Success(set) => {
+          let algorithm = ojose_jws_alg(alg)
+          let selection = @Jose.JwkSelection::make(algorithm, kid?)
+          // Jwks::make_local resolves by selecting from the set and importing
+          // the key; both steps are synchronous, so replay them directly.
+          match set.select(selection) {
+            Success(jwk) =>
+              match jwk.import_public(algorithm) {
+                Success(key) =>
+                  {
+                    "kid": match key.kid() {
+                      Some(k) => Json::string(k)
+                      None => Json::null()
+                    },
+                    "alg": key.algorithm().name(),
+                  }
+                Failure(_) => raised
+                _ => raised
+              }
+            Failure(_) => raised
+            _ => raised
+          }
+        }
+        Failure(_) => raised
+        _ => raised
+      }
+    }
     _ => fail("jose oracle: unknown op \{op}")
   }
 }
 
 ///|
-test "oracle: Jose JWK thumbprints, JWS, JWT HMAC and JWE dir match Effect" {
+test "oracle: Jose JWK thumbprints, JWS, JWT HMAC, JWE dir and JWKS key selection match Effect" {
   oracle_check("jose", oracle_jose_fixture, oracle_jose_allowlist, ojose_run)
 }

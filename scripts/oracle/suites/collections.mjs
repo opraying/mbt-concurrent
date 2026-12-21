@@ -150,6 +150,119 @@ export const suite = {
       // Effect rejects minimum spanning forests of directed graphs.
       out.push({ id: `graph.mst/${id}`, op: "graph.mst", tags: [directed && "mst-directed"], in: { directed, n, edges }, out: mst })
     }
+    // ---- Match (wave 20): value-bound matchers over Json inputs ----------
+    const M = await load("Match")
+    const preds = {
+      isString: (u) => typeof u === "string",
+      isNumber: (u) => typeof u === "number",
+      isNull: (u) => u === null,
+      isArray: (u) => Array.isArray(u),
+      truthy: (u) => Boolean(u),
+      even: (u) => typeof u === "number" && u % 2 === 0,
+      gt3: (u) => typeof u === "number" && u > 3,
+      short: (u) => typeof u === "string" && u.length < 3,
+      hasA: (u) => u !== null && typeof u === "object" && "a" in u,
+      nonEmptyString: M.nonEmptyString,
+      defined: M.defined,
+      record: M.record,
+      any: M.any
+    }
+    const echo = (label) => (u) => [label, u === undefined ? null : u]
+    const runMatch = (spec) => {
+      let m = spec.mode === "type" ? M.type() : M.value(spec.input)
+      for (const c of spec.clauses) {
+        const h = echo(c.out)
+        switch (c.t) {
+          case "when": m = M.when(preds[c.p], h)(m); break
+          case "whenLit": m = M.when(c.v, h)(m); break
+          case "not": m = M.not(preds[c.p], h)(m); break
+          case "whenOr": m = M.whenOr(...c.ps.map((p) => preds[p]), h)(m); break
+          case "whenAnd": m = M.whenAnd(...c.ps.map((p) => preds[p]), h)(m); break
+          case "tag": m = M.tag(...c.tags, h)(m); break
+          case "tagStartsWith": m = M.tagStartsWith(c.prefix, h)(m); break
+          case "discriminator": m = M.discriminator(c.field)(...c.values, h)(m); break
+          case "tags": m = M.tags(Object.fromEntries(c.tags.map((t) => [t, echo(c.out + ":" + t)])))(m); break
+          case "literals": m = M.literals(Object.fromEntries(c.lits.map((t) => [t, echo(c.out + ":" + t)])))(m); break
+          default: throw new Error("match clause " + c.t)
+        }
+      }
+      return attempt(() => {
+        const fin = (f) => (spec.mode === "type" ? f(m)(spec.input) : f(m))
+        switch (spec.end) {
+          case "orElse": return fin(M.orElse(echo("else")))
+          case "exhaustive": return fin(M.exhaustive)
+          case "option": return O.getOrNull(fin(M.option))
+          case "result": { const r = fin(M.result); return R.isSuccess(r) ? { ok: r.success } : { err: r.failure } }
+          default: throw new Error("match end")
+        }
+      })
+    }
+    const matchInputs = [0, 2, 4, 5, "a", "abc", "", null, true, [1], { _tag: "A", a: 1 }, { _tag: "Alpha" }, { _tag: "B" }, { kind: "x" }, { a: 2 }]
+    const clauseSets = [
+      [{ t: "when", p: "isNumber", out: "num" }, { t: "when", p: "isString", out: "str" }],
+      [{ t: "when", p: "even", out: "even" }, { t: "not", p: "isNumber", out: "notnum" }],
+      [{ t: "not", p: "truthy", out: "falsy" }, { t: "when", p: "gt3", out: "gt3" }],
+      [{ t: "whenOr", ps: ["isNull", "isArray"], out: "nullOrArr" }, { t: "whenAnd", ps: ["isNumber", "gt3"], out: "numGt3" }],
+      [{ t: "tag", tags: ["A"], out: "A" }, { t: "tag", tags: ["B", "C"], out: "BC" }],
+      [{ t: "tagStartsWith", prefix: "Al", out: "Al" }, { t: "tags", tags: ["A", "B"], out: "tags" }],
+      [{ t: "discriminator", field: "kind", values: ["x"], out: "kindx" }, { t: "when", p: "hasA", out: "hasA" }],
+      [{ t: "literals", lits: ["a", 2, 4], out: "lit" }, { t: "when", p: "nonEmptyString", out: "nes" }],
+      [{ t: "whenLit", v: 4, out: "four" }, { t: "whenLit", v: "abc", out: "abc" }, { t: "when", p: "defined", out: "defined" }],
+      [{ t: "when", p: "record", out: "record" }, { t: "whenAnd", ps: ["isString", "short"], out: "shortStr" }]
+    ]
+    let mi = 0
+    for (const mode of ["value", "type"]) {
+      for (let ci = 0; ci < clauseSets.length; ci++) {
+        for (const input of matchInputs) {
+          for (const end of ["orElse", "exhaustive", "option", "result"]) {
+            const spec = { mode, input, clauses: clauseSets[ci], end }
+            out.push({ id: "match/" + (mi++), op: "match", in: spec, out: runMatch(spec) })
+          }
+        }
+      }
+    }
+
+    // ---- Trie (wave 20): scripted insert/remove with queries afterwards ---
+    const T = await load("Trie")
+    const r3 = rng(23)
+    const pick = (xs) => xs[Math.floor(r3() * xs.length)]
+    const words = ["", "a", "ap", "app", "apple", "apples", "application", "apply", "b", "ba", "ban", "banana", "band", "c", "car", "card", "care", "cat", "to", "tea", "ted", "ten", "in", "inn", "A", "App", "a b", "\u00e9", "\u65e5\u672c", "\u65e5\u672c\u8a9e"]
+    const prefixes = ["", "a", "ap", "app", "b", "ba", "c", "ca", "t", "te", "i", "z", "A", "\u00e9", "\u65e5"]
+    const runTrie = (ops) => {
+      let t = T.empty()
+      for (const [o, k, v] of ops) {
+        if (o === "i") t = T.insert(t, k, v)
+        else if (o === "r") t = T.remove(t, k)
+        else if (o === "m") t = T.insertMany(t, k.map((kk, i) => [kk, v + i]))
+        else if (o === "rm") t = T.removeMany(t, k)
+      }
+      const opt = (o) => (O.isSome(o) ? o.value : null)
+      return {
+        size: T.size(t),
+        isEmpty: T.isEmpty(t),
+        entries: Array.from(t),
+        keys: Array.from(T.keys(t)),
+        values: Array.from(T.values(t)),
+        get: words.map((w) => opt(T.get(t, w))),
+        has: words.map((w) => T.has(t, w)),
+        longestPrefixOf: words.map((w) => opt(T.longestPrefixOf(t, w))),
+        keysWithPrefix: prefixes.map((p) => Array.from(T.keysWithPrefix(t, p))),
+        valuesWithPrefix: prefixes.map((p) => Array.from(T.valuesWithPrefix(t, p))),
+        entriesWithPrefix: prefixes.map((p) => T.toEntriesWithPrefix(t, p)),
+        reduce: T.reduce(t, "", (acc, v, k) => acc + k + "=" + v + ";")
+      }
+    }
+    for (let i = 0; i < 90; i++) {
+      const ops = []
+      for (let j = int(1, 14); j > 0; j--) {
+        const x = r3()
+        if (x < 0.6) ops.push(["i", pick(words), int(0, 99)])
+        else if (x < 0.85) ops.push(["r", pick(words)])
+        else if (x < 0.93) ops.push(["m", Array.from({ length: int(0, 4) }, () => pick(words)), int(0, 50)])
+        else ops.push(["rm", Array.from({ length: int(0, 4) }, () => pick(words))])
+      }
+      out.push({ id: "trie/" + i, op: "trie", in: ops, out: runTrie(ops) })
+    }
     return out
   }
 }

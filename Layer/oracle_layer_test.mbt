@@ -295,6 +295,10 @@ async test "oracle: Layer and Context match Effect" {
     results[id] = try {
       if op == "graph" {
         oly_graph(input)
+      } else if op == "layermap" {
+        olm_layermap(input)
+      } else if op == "runtime" {
+        olm_runtime(input)
       } else {
         oly_context(input)
       }

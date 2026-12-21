@@ -7,6 +7,20 @@
 pub struct LayerMap[K, E] {
   priv rc_map : @Async.AsyncRcMap[K, Context, E]
   priv ttl_for_key : (K) -> Int64
+  priv clock : @Async.AsyncClock
+  // One `MemoMap` shared by every key, so dependencies common to several keys
+  // (Effect `LayerMap` forks one memo map for the whole map) build once.
+  // Failed lookups are cached like successful ones while the key has a positive idle
+  // TTL (Effect `RcMap` keeps a failed entry until its idle TTL expires or it is
+  // invalidated); without a TTL the failure is dropped as soon as its borrowers release.
+  priv failures : Map[K, LayerMapFailure[E]]
+}
+
+///|
+priv struct LayerMapFailure[E] {
+  cause : @Concurrent.Cause[E]
+  mut refs : Int32
+  mut idle_since_ms : Int64?
 }
 
 ///|
@@ -21,12 +35,14 @@ pub fn[K : Eq + Hash, E] LayerMap::make(
   capacity? : Int32,
   clock? : @Async.AsyncClock,
   cleanup_timeout_ms? : Int32,
+  group? : @async.TaskGroup,
 ) -> LayerMap[K, E] {
   let clk = match clock {
     Some(c) => c
     None => @Async.AsyncClock::live()
   }
   let timeout_ms = cleanup_timeout_ms.unwrap_or(5000)
+  let shared_memo = MemoMap::new()
   let ttl_fn : ((K) -> @Concurrent.Duration)? = match idle_ttl_fn {
     Some(f) => Some(f)
     None =>
@@ -48,14 +64,15 @@ pub fn[K : Eq + Hash, E] LayerMap::make(
   let rc_map = @Async.AsyncRcMap::from_scoped(
     (key, scope) => {
       let layer = lookup(key)
-      layer.build_scoped(scope).to_outcome()
+      layer.build_scoped(scope, memo=shared_memo).to_outcome()
     },
     idle_ttl_fn?=ttl_fn,
     capacity?,
     clock=clk,
     cleanup_timeout_ms=timeout_ms,
+    group?,
   )
-  { rc_map, ttl_for_key, }
+  { rc_map, ttl_for_key, clock: clk, failures: Map([]), }
 }
 
 ///|
@@ -69,6 +86,7 @@ pub fn[K : Eq + Hash, E] LayerMap::from_record(
   capacity? : Int32,
   clock? : @Async.AsyncClock,
   cleanup_timeout_ms? : Int32,
+  group? : @async.TaskGroup,
 ) -> LayerMap[K, E] {
   let snapshot = layers.copy()
   LayerMap::make(
@@ -81,7 +99,7 @@ pub fn[K : Eq + Hash, E] LayerMap::from_record(
             None =>
               Layer::fail_cause(
                 @Concurrent.Cause::die({
-                  message: "LayerMap::from_record missing key",
+                  message: "Cannot read properties of undefined (reading 'build')",
                   location: "LayerMap::from_record",
                 }),
               )
@@ -93,8 +111,95 @@ pub fn[K : Eq + Hash, E] LayerMap::from_record(
     capacity?,
     clock?,
     cleanup_timeout_ms?,
+    group?,
   )
 }
+
+///|
+/// Return the cached failure for `key` if it is still live (borrowed, or idle within
+/// its TTL); drop it when it has been idle for at least its TTL.
+fn[K : Eq + Hash, E] LayerMap::live_failure(
+  self : LayerMap[K, E],
+  key : K,
+) -> LayerMapFailure[E]? {
+  match self.failures.get(key) {
+    Some(f) => {
+      if f.refs == 0 {
+        match f.idle_since_ms {
+          Some(since) =>
+            if self.clock.now_ms() - since >= (self.ttl_for_key)(key) {
+              ignore(self.failures.remove(key))
+              return None
+            }
+          None => ()
+        }
+      }
+      Some(f)
+    }
+    None => None
+  }
+}
+
+///|
+/// Borrow a cached failed lookup: the borrower holds it until `scope` closes.
+async fn[K : Eq + Hash, E] LayerMap::borrow_failure(
+  self : LayerMap[K, E],
+  scope : @Async.AsyncScope,
+  key : K,
+  f : LayerMapFailure[E],
+) -> @Concurrent.Outcome[Context, E] noraise {
+  f.refs = f.refs + 1
+  f.idle_since_ms = None
+  ignore(
+    scope.add_finalizer_or_run("LayerMap::failed_lookup", _exit => {
+      self.release_failure(key, f)
+      Ok(())
+    }),
+  )
+  @Concurrent.Outcome::from_cause(f.cause, location="LayerMap::get")
+}
+
+///|
+fn[K : Eq + Hash, E] LayerMap::release_failure(
+  self : LayerMap[K, E],
+  key : K,
+  f : LayerMapFailure[E],
+) -> Unit {
+  if f.refs > 0 {
+    f.refs = f.refs - 1
+  }
+  if f.refs == 0 {
+    match self.failures.get(key) {
+      Some(cur) if physical_equal(cur, f) =>
+        if (self.ttl_for_key)(key) <= 0L {
+          ignore(self.failures.remove(key))
+        } else {
+          f.idle_since_ms = Some(self.clock.now_ms())
+        }
+      _ => ()
+    }
+  }
+}
+
+///|
+/// Record a failed lookup and bind its lifetime to the borrower's `scope`.
+async fn[K : Eq + Hash, E] LayerMap::record_failure(
+  self : LayerMap[K, E],
+  scope : @Async.AsyncScope,
+  key : K,
+  cause : @Concurrent.Cause[E],
+) -> Unit noraise {
+  let f : LayerMapFailure[E] = { cause, refs: 1, idle_since_ms: None, }
+  self.failures[key] = f
+  ignore(
+    scope.add_finalizer_or_run("LayerMap::failed_lookup", _exit => {
+      self.release_failure(key, f)
+      Ok(())
+    }),
+  )
+}
+
+///|
 
 ///|
 /// Borrow the built `Context` for `key` within `scope`, triggering singleflight build on miss
@@ -104,7 +209,19 @@ pub async fn[K : Eq + Hash, E] LayerMap::get_scoped(
   scope : @Async.AsyncScope,
   key : K,
 ) -> @Concurrent.Outcome[Context, E] noraise {
-  self.rc_map.get_scoped(scope, key)
+  match self.live_failure(key) {
+    Some(f) => return self.borrow_failure(scope, key, f)
+    None => ()
+  }
+  let out = self.rc_map.get_scoped(scope, key)
+  match @Concurrent.Exit::from_outcome(out) {
+    ExitFailure(cause) =>
+      if !cause.has_interrupt() {
+        self.record_failure(scope, key, cause)
+      }
+    ExitSuccess(_) => ()
+  }
+  out
 }
 
 ///|
@@ -116,6 +233,13 @@ pub async fn[K : Eq + Hash, E] LayerMap::get_option(
   key : K,
 ) -> @Concurrent.Outcome[Context?, E] noraise {
   ignore(self.rc_map.evict_expired())
+  match self.live_failure(key) {
+    Some(f) => {
+      let borrowed = self.borrow_failure(scope, key, f)
+      return borrowed.map(ctx => Some(ctx))
+    }
+    None => ()
+  }
   if !self.rc_map.contains(key) {
     return @Concurrent.Outcome::Success(None)
   }
@@ -158,7 +282,9 @@ pub async fn[K : Eq + Hash, E] LayerMap::invalidate(
   self : LayerMap[K, E],
   key : K,
 ) -> Bool noraise {
-  self.rc_map.invalidate(key)
+  let had_failure = self.failures.contains(key)
+  self.failures.remove(key)
+  self.rc_map.invalidate(key) || had_failure
 }
 
 ///|
@@ -167,6 +293,7 @@ pub async fn[K : Eq + Hash, E] LayerMap::invalidate(
 pub async fn[K, E] LayerMap::invalidate_all(
   self : LayerMap[K, E],
 ) -> Int32 noraise {
+  self.failures.clear()
   self.rc_map.invalidate_all()
 }
 
@@ -500,7 +627,13 @@ pub struct ManagedRuntime[E] {
   priv root_scope : @Async.AsyncScope
   priv fiber_scope : @Async.AsyncScope
   priv _memo : MemoMap
-  priv ctx : Context
+  priv layer : Layer[E]
+  // The layer is built lazily on the first run (Effect ManagedRuntime.make).
+  priv mut built : Bool
+  priv mut building : Bool
+  priv mut build_failure : @Concurrent.Cause[E]?
+  priv build_gate : @Async.Deferred[Unit, Unit]
+  priv mut ctx : Context
   priv runtime_env : @Async.Env
   priv cleanup_timeout_ms : Int32
   priv mut disposed : Bool
@@ -514,24 +647,21 @@ pub struct ManagedRuntime[E] {
 }
 
 ///|
-/// Build `layer` into a new root `@Async.AsyncScope` and return a long-lived
-/// `ManagedRuntime[E]` owning the scope, `MemoMap`, constructed `Context`, and `@Async.Env`.
-/// On build failure, closes any partially acquired resources via protected LIFO teardown.
+/// Create a long-lived `ManagedRuntime[E]` for `layer`. Like Effect
+/// `ManagedRuntime.make`, the layer is **not** built here: it is built lazily on the
+/// first `run` / `run_task` / `fork_task` (or `build`) and its `Context` is cached for
+/// later runs. A failed build is cached too: later runs return the same build failure
+/// without rebuilding. Resources acquired by the layer are released by `dispose`.
+/// Always returns `ExitSuccess` (kept for source compatibility with the former eager
+/// constructor); the `Exit` never carries a build failure.
 #alias(new)
-pub async fn[E] ManagedRuntime::make(
+pub fn[E] ManagedRuntime::make(
   layer : Layer[E],
   env? : @Async.Env,
   cleanup_timeout_ms? : Int32,
   memo? : MemoMap,
 ) -> @Concurrent.Exit[ManagedRuntime[E], E] noraise {
   let timeout_ms = cleanup_timeout_ms.unwrap_or(5000)
-  if @async.is_being_cancelled() {
-    return @Concurrent.Exit::ExitFailure(
-      @Concurrent.Cause::interrupt(
-        UserRequested("ManagedRuntime::make cancelled before start"),
-      ),
-    )
-  }
   let root_scope = @Async.AsyncScope::new()
   let active_memo = match memo {
     Some(m) => m
@@ -541,34 +671,93 @@ pub async fn[E] ManagedRuntime::make(
     Some(e) => e
     None => @Async.Env::live()
   }
-  match layer.build_scoped(root_scope, memo=active_memo) {
-    ExitSuccess(ctx) =>
-      @Concurrent.Exit::ExitSuccess({
-        root_scope,
-        fiber_scope: @Async.AsyncScope::new(),
-        _memo: active_memo,
-        ctx,
-        runtime_env,
-        cleanup_timeout_ms: timeout_ms,
-        disposed: false,
-        disposing: false,
-        _err_marker: None,
-        draining_fibers: false,
-        teardown_done: @Async.Deferred::new(),
-      })
+  @Concurrent.Exit::ExitSuccess({
+    root_scope,
+    fiber_scope: @Async.AsyncScope::new(),
+    _memo: active_memo,
+    layer,
+    built: false,
+    building: false,
+    build_failure: None,
+    build_gate: @Async.Deferred::new(),
+    ctx: Context::empty(),
+    runtime_env,
+    cleanup_timeout_ms: timeout_ms,
+    disposed: false,
+    disposing: false,
+    _err_marker: None,
+    draining_fibers: false,
+    teardown_done: @Async.Deferred::new(),
+  })
+}
+
+///|
+fn[E] disposed_defect(location : String) -> @Concurrent.Cause[E] {
+  @Concurrent.Cause::die({ message: "ManagedRuntime disposed", location, })
+}
+
+///|
+/// Build the runtime's layer now if it has not been built yet (the first run does this
+/// implicitly) and return the constructed `Context`, or the build failure cause. On a
+/// disposed runtime it dies with `"ManagedRuntime disposed"`. Concurrent callers share
+/// one build.
+pub async fn[E] ManagedRuntime::build(
+  self : ManagedRuntime[E],
+) -> @Concurrent.Exit[Context, E] noraise {
+  if self.disposed {
+    return @Concurrent.Exit::ExitFailure(
+      disposed_defect("ManagedRuntime::build"),
+    )
+  }
+  if self.built {
+    return @Concurrent.Exit::ExitSuccess(self.ctx)
+  }
+  match self.build_failure {
+    Some(cause) => return @Concurrent.Exit::ExitFailure(cause)
+    None => ()
+  }
+  if self.building {
+    ignore(self.build_gate.wait())
+    if self.built {
+      return @Concurrent.Exit::ExitSuccess(self.ctx)
+    }
+    if self.disposed {
+      return @Concurrent.Exit::ExitFailure(
+        disposed_defect("ManagedRuntime::build"),
+      )
+    }
+    match self.build_failure {
+      Some(cause) => return @Concurrent.Exit::ExitFailure(cause)
+      None =>
+        return @Concurrent.Exit::ExitFailure(
+          disposed_defect("ManagedRuntime::build"),
+        )
+    }
+  }
+  self.building = true
+  let result = match self.layer.build_scoped(self.root_scope, memo=self._memo) {
+    ExitSuccess(ctx) => {
+      self.ctx = ctx
+      self.built = true
+      @Concurrent.Exit::ExitSuccess(ctx)
+    }
     ExitFailure(cause) => {
       let cfs = close_scope_protected(
-        root_scope,
+        self.root_scope,
         cause_exit_status(cause),
-        timeout_ms,
+        self.cleanup_timeout_ms,
       )
       let mut full = cause
       for cf in cfs {
         full = full.append_reason(Cleanup(cf))
       }
+      self.build_failure = Some(full)
       @Concurrent.Exit::ExitFailure(full)
     }
   }
+  self.building = false
+  ignore(self.build_gate.succeed(()))
+  result
 }
 
 ///|
@@ -603,25 +792,74 @@ pub fn[E, S] ManagedRuntime::require_service(
 }
 
 ///|
+fn[A, E] disposed_outcome() -> @Concurrent.Outcome[A, E] {
+  @Concurrent.Outcome::die({
+    message: "ManagedRuntime disposed",
+    location: "ManagedRuntime",
+  })
+}
+
+///|
+/// Convert a layer build failure ~Cause[E]~ into the run's ~Outcome[A, E]~. Typed
+/// failures are preserved when the layer error type is the run error type (the common
+/// case, e.g. both ~String~); otherwise they surface as defects carrying the error text.
+fn[A, E] build_failure_outcome(
+  cause : @Concurrent.Cause[E],
+) -> @Concurrent.Outcome[A, E] {
+  let cleanups = cause.all_cleanup_failures()
+  match cause.first_failure() {
+    Some(e) =>
+      if cleanups.is_empty() {
+        @Concurrent.Outcome::Failure(e)
+      } else {
+        @Concurrent.Outcome::FailureWithCleanup(e, cleanups)
+      }
+    None => {
+      let defects = cause.all_defects()
+      if !defects.is_empty() {
+        @Concurrent.Outcome::Defect(defects[0])
+      } else {
+        let interrupts = cause.all_interrupts()
+        if !interrupts.is_empty() {
+          @Concurrent.Outcome::Interrupted(interrupts[0])
+        } else {
+          @Concurrent.Outcome::Defect({
+            message: "ManagedRuntime layer build failed",
+            location: "ManagedRuntime build",
+          })
+        }
+      }
+    }
+  }
+}
+
+///|
 /// Execute an async computation `f(ctx, env)` against this runtime's `Context` and `@Async.Env`.
 /// Interrupts cleanly if the runtime has already been disposed or the coroutine is cancelled.
 /// When the context holds a `supervisor_tag` supervisor (see `SupervisorLayer::layer`),
 /// the run is reported to it as `"ManagedRuntime::run"`.
-pub async fn[E, A, E2] ManagedRuntime::run(
+pub async fn[E, A] ManagedRuntime::run(
   self : ManagedRuntime[E],
-  f : async (Context, @Async.Env) -> @Concurrent.Outcome[A, E2],
-) -> @Concurrent.Outcome[A, E2] noraise {
-  if self.disposed || self.root_scope.is_closed() {
-    return @Concurrent.Outcome::Interrupted(
-      UserRequested("ManagedRuntime has been disposed"),
-    )
+  f : async (Context, @Async.Env) -> @Concurrent.Outcome[A, E],
+) -> @Concurrent.Outcome[A, E] noraise {
+  if self.disposed {
+    return disposed_outcome()
   }
   if @async.is_being_cancelled() {
     return @Concurrent.Outcome::Interrupted(
       UserRequested("ManagedRuntime::run cancelled before start"),
     )
   }
-  let body = async fn() -> @Concurrent.Outcome[A, E2] noraise {
+  match self.build() {
+    ExitSuccess(_) => ()
+    ExitFailure(cause) =>
+      return if self.disposed {
+        disposed_outcome()
+      } else {
+        build_failure_outcome(cause)
+      }
+  }
+  let body = async fn() -> @Concurrent.Outcome[A, E] noraise {
     match
       (@async.handle_cancellation(() => f(self.ctx, self.runtime_env)) catch {
         err =>
@@ -646,22 +884,31 @@ pub async fn[E, A, E2] ManagedRuntime::run(
 }
 
 ///|
-/// Construct and execute a lazy `@Async.Task[A, E2]` using this runtime's `Context` and `@Async.Env`.
+/// Construct and execute a lazy `@Async.Task[A, E]` using this runtime's `Context` and `@Async.Env`.
 /// Interrupts cleanly if the runtime has already been disposed or the coroutine is cancelled.
 /// Reported to the context's `supervisor_tag` supervisor, if any, as `"ManagedRuntime::run_task"`.
-pub async fn[E, A, E2] ManagedRuntime::run_task(
+pub async fn[E, A] ManagedRuntime::run_task(
   self : ManagedRuntime[E],
-  make_task : (Context, @Async.Env) -> @Async.Task[A, E2],
-) -> @Concurrent.Exit[A, E2] noraise {
-  if self.disposed || self.root_scope.is_closed() {
-    return @Concurrent.Exit::interrupt(
-      UserRequested("ManagedRuntime has been disposed"),
-    )
+  make_task : (Context, @Async.Env) -> @Async.Task[A, E],
+) -> @Concurrent.Exit[A, E] noraise {
+  if self.disposed {
+    return @Concurrent.Exit::from_outcome(disposed_outcome())
   }
   if @async.is_being_cancelled() {
     return @Concurrent.Exit::interrupt(
       UserRequested("ManagedRuntime::run_task cancelled before start"),
     )
+  }
+  match self.build() {
+    ExitSuccess(_) => ()
+    ExitFailure(cause) =>
+      return @Concurrent.Exit::from_outcome(
+        if self.disposed {
+          disposed_outcome()
+        } else {
+          build_failure_outcome(cause)
+        },
+      )
   }
   let task = supervised_runtime_task(
     self.ctx,
@@ -685,27 +932,36 @@ fn[A, E] supervised_runtime_task(
 }
 
 ///|
-/// Fork a lazy `@Async.Task[A, E2]` into `group`, bound to this runtime's dedicated fiber scope
+/// Fork a lazy `@Async.Task[A, E]` into `group`, bound to this runtime's dedicated fiber scope
 /// so disposing the runtime interrupts and awaits all in-flight fibers before closing layers.
 /// Reported to the context's `supervisor_tag` supervisor, if any, as `"ManagedRuntime::fork_task"`.
-pub fn[E, A, E2] ManagedRuntime::fork_task(
+pub fn[E, A] ManagedRuntime::fork_task(
   self : ManagedRuntime[E],
   group : @async.TaskGroup,
-  make_task : (Context, @Async.Env) -> @Async.Task[A, E2],
-) -> Result[@Async.Fiber[A, E2], String] {
-  if self.disposed ||
-    self.root_scope.is_closed() ||
-    self.fiber_scope.is_closed() {
+  make_task : (Context, @Async.Env) -> @Async.Task[A, E],
+) -> Result[@Async.Fiber[A, E], String] {
+  if self.disposed || self.fiber_scope.is_closed() {
     return Err("ManagedRuntime has been disposed")
   }
-  let ctx = self.ctx
   let env = self.runtime_env
   @Async.Fiber::fork_in(group, self.fiber_scope, () => {
-    supervised_runtime_task(
-      ctx,
-      make_task(ctx, env),
-      "ManagedRuntime::fork_task",
-    ).run()
+    // The layer is built lazily: the first fork builds it inside the forked fiber.
+    match self.build() {
+      ExitSuccess(ctx) =>
+        supervised_runtime_task(
+          ctx,
+          make_task(ctx, env),
+          "ManagedRuntime::fork_task",
+        ).run()
+      ExitFailure(cause) =>
+        @Concurrent.Exit::from_outcome(
+          if self.disposed {
+            disposed_outcome()
+          } else {
+            build_failure_outcome(cause)
+          },
+        )
+    }
   })
 }
 

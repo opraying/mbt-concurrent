@@ -547,6 +547,108 @@ export const suite = {
         headers: Object.entries(xf2.headers),
       })
     }
+    // ---- Multipart streaming parser and persistence (live Effect 4.2.0)
+    {
+      const MP = await load("http/Multipart")
+      const Str = await load("Stream")
+      const Eff = await load("Effect")
+      const Lay = await load("Layer")
+      const FSy = await load("FileSystem")
+      const NFS = await import(new URL("../../../../mbt-effect/node_modules/@effect/platform-node/dist/NodeFileSystem.js", import.meta.url).href)
+      const NP = await import(new URL("../../../../mbt-effect/node_modules/@effect/platform-node/dist/NodePath.js", import.meta.url).href)
+      const plat = Lay.mergeAll(NFS.layer, NP.layer)
+      const B = "----X"
+      const CT = "multipart/form-data; boundary=" + B
+      const enc = new TextEncoder()
+      // A part spec: [headerLines, data] where data is a string or { repeat, n }.
+      const dataOf = (d) => (typeof d === "string" ? d : d.repeat.repeat(d.n))
+      const build = (spec) => {
+        if (typeof spec.body === "string") return spec.body
+        const parts = spec.parts.map((p) => "--" + B + "\r\n" + p[0] + "\r\n\r\n" + dataOf(p[1]) + "\r\n").join("")
+        return (spec.prefix ?? "") + parts + (spec.end === false ? "" : "--" + B + "--\r\n") + (spec.suffix ?? "")
+      }
+      const reasonOf = (exit) => {
+        const f = exit.cause?.reasons?.find((r) => r._tag === "Fail")
+        return f?.error?.reason?._tag ?? "Unknown"
+      }
+      const limitsOf = (l) => MP.limitsServices(l ?? {})
+      const runStream = async (spec) => {
+        const bytes = enc.encode(build(spec))
+        const chunks = []
+        if (spec.chunk > 0) {
+          for (let i = 0; i < bytes.length; i += spec.chunk) chunks.push(bytes.subarray(i, i + spec.chunk))
+        } else chunks.push(bytes)
+        const parts = Str.fromIterable(chunks).pipe(Str.pipeThroughChannel(MP.makeChannel({ "content-type": spec.ct ?? CT })))
+        const exit = await Eff.runPromiseExit(
+          Str.runCollect(parts.pipe(Str.mapEffect((p) => p._tag === "Field"
+            ? Eff.succeed({ t: "field", key: p.key, ct: p.contentType, v: p.value.length > 64 ? { len: p.value.length } : p.value })
+            : Eff.map(Str.runCollect(p.content), (cs) => ({ t: "file", key: p.key, name: p.name, ct: p.contentType, data: cs.map((c) => new TextDecoder().decode(c)).join("") })))))
+            .pipe(Eff.provide(limitsOf(spec.limits)))
+        )
+        return exit._tag === "Success" ? exit.value : { fail: reasonOf(exit) }
+      }
+      const runPersisted = async (spec) => {
+        const bytes = enc.encode(build(spec))
+        const parts = Str.make(bytes).pipe(Str.pipeThroughChannel(MP.makeChannel({ "content-type": spec.ct ?? CT })))
+        const exit = await Eff.runPromiseExit(Eff.scoped(Eff.gen(function* () {
+          const p = yield* MP.toPersisted(parts)
+          const fs = yield* FSy.FileSystem
+          const out = []
+          for (const k of Object.keys(p).sort()) {
+            const v = p[k]
+            const norm = Array.isArray(v)
+              ? yield* Eff.forEach(v, (x) => typeof x === "string" ? Eff.succeed(x) : Eff.map(fs.readFileString(x.path), (c) => ({ file: x.name, stored: x.path.split("/").pop(), ct: x.contentType, content: c })))
+              : v
+            out.push([k, norm])
+          }
+          return out
+        })).pipe(Eff.provide(limitsOf(spec.limits)), Eff.provide(plat)))
+        return exit._tag === "Success" ? exit.value : { fail: reasonOf(exit) }
+      }
+      const FD = (name, extra = "") => 'Content-Disposition: form-data; name="' + name + '"' + extra
+      const FF = (name, filename, ct) => FD(name, '; filename="' + filename + '"') + (ct ? "\r\nContent-Type: " + ct : "")
+      const streamCases = [
+        ["field", { parts: [[FD("a"), "hello"]] }],
+        ["file_no_ct_octet_stream", { parts: [[FF("f", "q.bin"), "zz"]] }],
+        ["missing_disposition", { parts: [["Content-Type: text/plain", "hello"]] }],
+        ["attachment_no_name", { parts: [["Content-Disposition: attachment", "zz"]] }],
+        ["form_data_no_name", { parts: [["Content-Disposition: form-data", "hello"]] }],
+        ["json_file_default_field", { parts: [[FF("j", "j.json", "application/json"), '{"k":1}']] }],
+        ["json_file_explicit_empty_mimes", { parts: [[FF("j", "j.json", "application/json"), '{"k":1}']], limits: { fieldMimeTypes: [] } }],
+        ["multi_parts", { parts: [[FD("a"), "1"], [FD("a"), "2"], [FF("f", "x", "image/png"), "PNG"]] }],
+        ["chunked_1", { parts: [[FD("a"), "hello"], [FF("f", "x.txt", "text/plain"), "DATA"], [FD("b"), "héllo€"]], chunk: 1 }],
+        ["chunked_3", { parts: [[FD("a"), "hello"], [FF("f", "x.txt"), "DATA"], [FD("b"), "x\r\n--notboundary\r\ny"]], chunk: 3 }],
+        ["default_field_limit_2mib", { parts: [[FD("a"), { repeat: "x", n: 2 * 1024 * 1024 }]] }],
+        ["default_field_limit_11mib", { parts: [[FD("a"), { repeat: "x", n: 11 * 1024 * 1024 }]] }],
+        ["max_field_size", { parts: [[FD("a"), "hello"]], limits: { maxFieldSize: 3 } }],
+        ["max_file_size", { parts: [[FF("f", "x", "application/octet-stream"), "zz"]], limits: { maxFileSize: 1 } }],
+        ["max_parts", { parts: [[FD("a"), "1"], [FD("b"), "2"]], limits: { maxParts: 1 } }],
+        ["max_total_size", { parts: [[FD("a"), "hello"]], limits: { maxTotalSize: 5 } }],
+        ["missing_final_boundary", { parts: [[FD("a"), "hello"]], end: false }],
+        ["bad_content_type", { parts: [[FD("a"), "hello"]], ct: "text/plain" }],
+        ["bad_header_line", { parts: [["Content-Disposition form-data; name=\"a\"", "hello"]] }],
+        ["lf_only", { body: ("--" + B + "\r\n" + FD("a") + "\r\n\r\nhello\r\n--" + B + "--\r\n").replaceAll("\r\n", "\n") }],
+      ]
+      for (const [id, spec] of streamCases) add("multipart.stream", id, spec, await runStream(spec))
+      const persistedCases = [
+        ["duplicate_files", { parts: [[FF("f", "x.txt"), "XX"], [FF("f", "x.txt"), "YY"], [FF("f", "../evil"), "ZZ"], [FF("f", ""), "EE"], [FF("f", "a b.txt"), "SS"]] }],
+        ["field_then_file_same_key", { parts: [[FD("f"), "field"], [FF("f", "x.txt"), "XX"]] }],
+        ["file_then_field_same_key", { parts: [[FF("f", "x.txt"), "XX"], [FD("f"), "field"]] }],
+        ["file_field_file", { parts: [[FF("f", "x.txt"), "XX"], [FD("f"), "t1"], [FF("f", "y.txt"), "YY"]] }],
+        ["texts_then_file", { parts: [[FD("f"), "t1"], [FD("f"), "t2"], [FF("f", "a"), "1"]] }],
+        ["files_then_texts", { parts: [[FF("f", "a"), "1"], [FF("f", "b"), "2"], [FD("f"), "t1"], [FD("f"), "t2"]] }],
+        ["three_same_name", { parts: [[FF("f", "a"), "1"], [FF("f", "a"), "2"], [FF("f", "a"), "3"]] }],
+        ["dot_names", { parts: [[FF("f", ".."), "1"], [FF("f", "."), "2"], [FF("g", "/"), "3"]] }],
+        ["index_prefix_collision", { parts: [[FF("f", "0-a"), "1"], [FF("f", "a"), "2"], [FF("f", "a"), "3"]] }],
+        ["long_name_truncated", { parts: [[FF("f", "n".repeat(200) + ".txt"), "1"]] }],
+        ["long_multibyte_truncated", { parts: [[FF("f", "€".repeat(60)), "1"]] }],
+        ["trailing_slash", { parts: [[FF("f", "dir/"), "1"]] }],
+        ["empty_filename_skipped", { parts: [[FF("f", ""), "E"], [FF("f", "x"), "1"]] }],
+        ["json_file_is_field", { parts: [[FF("f", "j.json", "application/json"), "{}"]] }],
+        ["file_limit", { parts: [[FF("f", "x.txt"), "XX"]], limits: { maxFileSize: 1 } }],
+      ]
+      for (const [id, spec] of persistedCases) add("multipart.persisted", id, spec, await runPersisted(spec))
+    }
     return out
   }
 }

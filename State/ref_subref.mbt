@@ -261,225 +261,225 @@ pub fn[A] SubscriptionRef::subscriber_count(self : SubscriptionRef[A]) -> Int32 
 }
 
 ///|
+/// A waiter parked in one partition of a PartitionedSemaphore.
 priv struct PartSemWaiter {
-  id : UInt64
-  permits : Int32
+  /// Permits still missing before this waiter can be resumed (Effect's partial grants).
+  mut missing : Int32
+  /// Permits originally requested, returned on cancellation together with the
+  /// portion already granted (requested - missing).
   cond : @cond_var.Cond
-  mut cancelled : Bool
+  mut granted : Bool
 }
 
 ///|
-priv struct PartSemEntry {
-  mut available : Int32
+/// One partition: the waiters queued under a single key, in arrival order.
+priv struct PartSemPartition[K] {
+  key : K
   waiters : @deque.Deque[PartSemWaiter]
 }
 
 ///|
-let next_part_sem_waiter_id : Ref[UInt64] = Ref::new(1UL)
-
-///|
-/// Per-key multi-permit async semaphore that automatically evicts idle keys once
-/// all permits are restored and zero waiters remain, guaranteeing zero memory leaks
-/// under unbounded high-cardinality key workloads.
+/// Effect v4 PartitionedSemaphore: a semaphore over one shared permit pool whose
+/// waiters are grouped by partition key. Released permits are handed out by
+/// rotating across partitions (one waiter per partition per step), so a busy key
+/// cannot monopolize the pool; a waiter may be granted its permits partially and
+/// resumes once its full request has been collected.
 pub struct PartitionedSemaphore[K] {
-  priv permits_per_key : Int32
-  priv entries : Map[K, PartSemEntry]
+  priv capacity_ : Int32
+  priv mut total : Int32
+  priv mut waiting : Int32
+  priv partitions : Array[PartSemPartition[K]]
+  /// Round-robin cursor: index of the partition to serve next.
+  priv mut cursor : Int32
+  /// Waiter that received a partial grant and is served first on the next release.
+  priv mut partial : PartSemWaiter?
+  priv mut releasing : Bool
+  priv mut pending : Int32
 }
 
 ///|
-/// Create a new `PartitionedSemaphore[K]` granting `permits_per_key` permits independently
-/// to each distinct key (clamped to `>= 0`).
+/// Create a new PartitionedSemaphore[K] with a shared pool of permits permits
+/// (clamped to >= 0).
 #alias(make)
-pub fn[K : Eq + Hash] PartitionedSemaphore::new(
-  permits_per_key : Int32,
-) -> PartitionedSemaphore[K] {
-  let p = if permits_per_key < 0 { 0 } else { permits_per_key }
-  { permits_per_key: p, entries: Map([]), }
-}
-
-///|
-/// Return the number of permits currently available for `key`.
-/// Idle or unseen keys report the full `permits_per_key` without allocating an entry.
-#alias(available)
-pub fn[K : Eq + Hash] PartitionedSemaphore::available_permits(
-  self : PartitionedSemaphore[K],
-  key : K,
-) -> Int32 {
-  match self.entries.get(key) {
-    Some(entry) => entry.available
-    None => self.permits_per_key
+pub fn[K] PartitionedSemaphore::new(permits : Int32) -> PartitionedSemaphore[K] {
+  let p = if permits < 0 { 0 } else { permits }
+  {
+    capacity_: p,
+    total: p,
+    waiting: 0,
+    partitions: [],
+    cursor: 0,
+    partial: None,
+    releasing: false,
+    pending: 0,
   }
 }
 
 ///|
-/// Return the number of keys currently tracked in memory (keys with outstanding permits
-/// or parked waiters). Returns `0` once all keys become idle.
+/// Return the number of permits currently available in the shared pool. The
+/// key is accepted for source compatibility and ignored, as Effect's
+/// available reports the shared pool.
+#alias(available)
+pub fn[K] PartitionedSemaphore::available_permits(
+  self : PartitionedSemaphore[K],
+  _key : K,
+) -> Int32 {
+  self.total
+}
+
+///|
+/// Return the number of partitions (keys) that currently have parked waiters.
 pub fn[K] PartitionedSemaphore::active_keys(
   self : PartitionedSemaphore[K],
 ) -> Int32 {
-  self.entries.length()
+  self.partitions.length()
 }
 
 ///|
-fn remove_part_waiter(
-  waiters : @deque.Deque[PartSemWaiter],
-  id : UInt64,
+fn[K] PartitionedSemaphore::release_unsafe(
+  self : PartitionedSemaphore[K],
+  permits : Int32,
+) -> Int32 {
+  if permits > 0 {
+    self.pending = self.pending + permits
+  }
+  // Synchronous waiter wake-ups may release again; the active loop allocates.
+  if !self.releasing {
+    self.releasing = true
+    while self.pending > 0 && self.waiting > 0 {
+      let waiter = match self.partial {
+        Some(w) => w
+        None => {
+          if self.partitions.is_empty() {
+            break
+          }
+          if self.cursor >= self.partitions.length() {
+            self.cursor = 0
+          }
+          let part = self.partitions[self.cursor]
+          self.cursor = self.cursor + 1
+          match part.waiters.front() {
+            Some(w) => w
+            None => continue
+          }
+        }
+      }
+      let granted = if waiter.missing < self.pending {
+        waiter.missing
+      } else {
+        self.pending
+      }
+      waiter.missing = waiter.missing - granted
+      self.waiting = self.waiting - granted
+      self.pending = self.pending - granted
+      if waiter.missing == 0 {
+        self.partial = None
+        waiter.granted = true
+        self.remove_waiter(waiter)
+        waiter.cond.signal()
+      } else {
+        self.partial = Some(waiter)
+      }
+    }
+    self.releasing = false
+  }
+  if self.waiting == 0 {
+    // Saturating: a huge release must not overflow the pool count.
+    self.total = if self.pending >= self.capacity_ - self.total {
+      self.capacity_
+    } else {
+      self.total + self.pending
+    }
+    self.pending = 0
+  }
+  self.total
+}
+
+///|
+fn[K : Eq] PartitionedSemaphore::partition_index(
+  self : PartitionedSemaphore[K],
+  key : K,
+) -> Int32 {
+  for i, part in self.partitions {
+    if part.key == key {
+      return i
+    }
+  }
+  -1
+}
+
+///|
+/// Remove waiter from its partition, dropping the partition when it empties.
+fn[K] PartitionedSemaphore::remove_waiter(
+  self : PartitionedSemaphore[K],
+  waiter : PartSemWaiter,
 ) -> Unit {
-  let len = waiters.length()
-  if len == 0 {
-    return
+  if self.partial is Some(p) && physical_equal(p, waiter) {
+    self.partial = None
   }
-  if waiters[0].id == id {
-    ignore(waiters.pop_front())
-    return
-  }
-  if waiters[len - 1].id == id {
-    ignore(waiters.pop_back())
-    return
-  }
-  for i in 1..<(len - 1) {
-    if waiters[i].id == id {
-      ignore(waiters.remove(i))
-      return
-    }
-  }
-}
-
-///|
-fn wake_eligible_part_waiters(entry : PartSemEntry) -> Unit {
-  let mut budget = entry.available
-  if budget <= 0 {
-    return
-  }
-  for i in 0..<entry.waiters.length() {
-    let w = entry.waiters[i]
-    if w.cancelled {
-      continue
-    }
-    if w.permits <= budget {
-      budget = budget - w.permits
-      w.cond.signal()
-      if budget <= 0 {
-        break
+  for i, part in self.partitions {
+    for j in 0..<part.waiters.length() {
+      if physical_equal(part.waiters[j], waiter) {
+        ignore(part.waiters.remove(j))
+        if part.waiters.is_empty() {
+          ignore(self.partitions.remove(i))
+          if self.cursor > i {
+            self.cursor = self.cursor - 1
+          }
+        }
+        return
       }
     }
   }
 }
 
 ///|
-/// `true` when `entry` has a parked waiter that could ever be granted (a request for
-/// more than `capacity` permits waits forever and must not block other requests).
-fn part_entry_has_live_waiters(entry : PartSemEntry, capacity : Int32) -> Bool {
-  for i in 0..<entry.waiters.length() {
-    let w = entry.waiters[i]
-    if !w.cancelled && w.permits <= capacity {
-      return true
-    }
-  }
-  false
-}
-
-///|
-fn[K : Eq + Hash] PartitionedSemaphore::maybe_evict(
+/// Try acquiring permits from the shared pool immediately without suspending
+/// (ours-only helper; Effect exposes no non-blocking take). The key is ignored.
+pub fn[K] PartitionedSemaphore::try_acquire(
   self : PartitionedSemaphore[K],
-  key : K,
-) -> Unit {
-  match self.entries.get(key) {
-    Some(entry) =>
-      if entry.available >= self.permits_per_key && entry.waiters.is_empty() {
-        ignore(self.entries.remove(key))
-      }
-    None => ()
-  }
-}
-
-///|
-fn[K : Eq + Hash] PartitionedSemaphore::get_or_create_entry(
-  self : PartitionedSemaphore[K],
-  key : K,
-) -> PartSemEntry {
-  match self.entries.get(key) {
-    Some(entry) => entry
-    None => {
-      let entry : PartSemEntry = {
-        available: self.permits_per_key,
-        waiters: @deque.Deque([]),
-      }
-      self.entries[key] = entry
-      entry
-    }
-  }
-}
-
-///|
-/// Try acquiring `permits` for `key` immediately without suspending.
-/// Returns `true` if acquired, or `false` without retaining an idle key entry.
-/// Refuses to barge ahead of parked waiters that can be granted; a parked request for
-/// more than `permits_per_key` (which can never be granted) does not block it.
-pub fn[K : Eq + Hash] PartitionedSemaphore::try_acquire(
-  self : PartitionedSemaphore[K],
-  key : K,
+  _key : K,
   permits : Int32,
 ) -> Bool {
   if permits <= 0 {
     return true
   }
-  match self.entries.get(key) {
-    Some(entry) =>
-      if !part_entry_has_live_waiters(entry, self.permits_per_key) &&
-        entry.available >= permits {
-        entry.available = entry.available - permits
-        true
-      } else {
-        false
-      }
-    None =>
-      if self.permits_per_key >= permits {
-        let entry : PartSemEntry = {
-          available: self.permits_per_key - permits,
-          waiters: @deque.Deque([]),
-        }
-        self.entries[key] = entry
-        true
-      } else {
-        false
-      }
+  if self.capacity_ < permits || self.total < permits {
+    return false
   }
+  self.total = self.total - permits
+  true
 }
 
 ///|
-/// Release `permits` for `key`, waking eligible waiters and evicting `key` from memory
-/// if it returns to full capacity with zero waiters.
-pub fn[K : Eq + Hash] PartitionedSemaphore::release(
+/// Release permits back to the shared pool, waking eligible waiters in
+/// round-robin partition order. The key is accepted for source compatibility and
+/// ignored, as Effect's release takes only the permit count.
+pub fn[K] PartitionedSemaphore::release(
   self : PartitionedSemaphore[K],
-  key : K,
+  _key : K,
   permits : Int32,
 ) -> Unit {
-  if permits <= 0 {
-    return
-  }
-  match self.entries.get(key) {
-    Some(entry) => {
-      // Saturating via the verified kernel: must not wrap for huge `permits`.
-      entry.available = @ConcurrentKernel.sem_release(
-        entry.available,
-        self.permits_per_key,
-        permits,
-      )
-      wake_eligible_part_waiters(entry)
-      self.maybe_evict(key)
-    }
-    None => ()
-  }
+  ignore(self.release_unsafe(permits))
 }
 
 ///|
-/// Acquire `permits` for `key` (cancellably while waiting).
-/// Physically removes cancelled waiters and auto-evicts idle keys in `defer`.
-/// A request for more than `permits_per_key` can never be granted and waits until
-/// cancelled (Effect `take` returns `never` in that case) without blocking other requests.
+/// Release permits back to the shared pool (Effect PartitionedSemaphore.release)
+/// and return the number of permits available afterwards.
+pub fn[K] PartitionedSemaphore::release_permits(
+  self : PartitionedSemaphore[K],
+  permits : Int32,
+) -> Int32 {
+  self.release_unsafe(permits)
+}
+
+///|
+/// Acquire permits for partition key (cancellably while waiting).
+/// Returns true once granted. A cancelled waiter leaves the queue and returns the
+/// permits it had already collected. A request for more than the capacity can
+/// never be granted and waits until cancelled (Effect take is never).
 #alias(take)
-pub async fn[K : Eq + Hash] PartitionedSemaphore::acquire(
+pub async fn[K : Eq] PartitionedSemaphore::acquire(
   self : PartitionedSemaphore[K],
   key : K,
   permits : Int32,
@@ -487,42 +487,57 @@ pub async fn[K : Eq + Hash] PartitionedSemaphore::acquire(
   if permits <= 0 {
     return true
   }
-  if self.try_acquire(key, permits) {
+  if self.capacity_ < permits {
+    let never : @cond_var.Cond = @cond_var.Cond()
+    ignore(@async.handle_cancellation(() => never.wait()) catch { _ => None })
+    return false
+  }
+  if self.total >= permits {
+    self.total = self.total - permits
     return true
   }
-  let entry = self.get_or_create_entry(key)
-  let wid = next_part_sem_waiter_id.modify(id => (id, id + 1UL))
+  let needed = permits - self.total
+  if self.total > 0 {
+    self.total = 0
+  }
+  self.waiting = self.waiting + needed
   let waiter : PartSemWaiter = {
-    id: wid,
-    permits,
+    missing: needed,
     cond: @cond_var.Cond(),
-    cancelled: false,
+    granted: false,
   }
-  entry.waiters.push_back(waiter)
-  defer {
-    waiter.cancelled = true
-    remove_part_waiter(entry.waiters, wid)
-    wake_eligible_part_waiters(entry)
-    self.maybe_evict(key)
+  let idx = self.partition_index(key)
+  if idx < 0 {
+    self.partitions.push({ key, waiters: @deque.Deque([waiter]), })
+  } else {
+    self.partitions[idx].waiters.push_back(waiter)
   }
-  for ;; {
-    if entry.available >= permits {
-      entry.available = entry.available - permits
-      return true
-    }
+  while !waiter.granted {
     let w = @async.handle_cancellation(() => waiter.cond.wait()) catch {
       _ => None
     }
     if w is None {
-      return false
+      break
     }
   }
+  if waiter.granted {
+    return true
+  }
+  if waiter.granted {
+    // Granted concurrently with the cancellation: give the permits back.
+    ignore(self.release_unsafe(permits))
+    return false
+  }
+  self.remove_waiter(waiter)
+  self.waiting = self.waiting - waiter.missing
+  ignore(self.release_unsafe(permits - waiter.missing))
+  false
 }
 
 ///|
-/// Execute `body` while holding `permits` for `key`, guaranteeing permit release and
-/// idle key eviction via `defer` on success, failure, defect, or cancellation.
-pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits(
+/// Execute body while holding permits for partition key, releasing them
+/// on success, failure, defect, or cancellation.
+pub async fn[K : Eq, A, E] PartitionedSemaphore::with_permits(
   self : PartitionedSemaphore[K],
   key : K,
   permits : Int32,
@@ -534,7 +549,7 @@ pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits(
       UserRequested("partitioned semaphore acquire cancelled"),
     )
   }
-  defer self.release(key, permits)
+  defer ignore(self.release_unsafe(permits))
   match
     (@async.handle_cancellation(() => body()) catch {
       err =>
@@ -554,8 +569,8 @@ pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits(
 }
 
 ///|
-/// Execute `body` while holding 1 permit for `key`.
-pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permit(
+/// Execute body while holding 1 permit for partition key.
+pub async fn[K : Eq, A, E] PartitionedSemaphore::with_permit(
   self : PartitionedSemaphore[K],
   key : K,
   body : async () -> @Concurrent.Outcome[A, E],
@@ -564,9 +579,10 @@ pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permit(
 }
 
 ///|
-/// Execute `body` if `permits` are immediately available for `key`; otherwise return
-/// `Success(None)` without waiting or retaining an idle key entry.
-pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits_if_available(
+/// Execute body if permits are immediately available in the shared pool;
+/// otherwise return Success(None) without waiting. The key is ignored, as
+/// Effect's withPermitsIfAvailable takes only the permit count.
+pub async fn[K, A, E] PartitionedSemaphore::with_permits_if_available(
   self : PartitionedSemaphore[K],
   key : K,
   permits : Int32,
@@ -575,7 +591,7 @@ pub async fn[K : Eq + Hash, A, E] PartitionedSemaphore::with_permits_if_availabl
   if !self.try_acquire(key, permits) {
     return @Concurrent.Outcome::Success(None)
   }
-  defer self.release(key, permits)
+  defer ignore(self.release_unsafe(permits))
   let out : @Concurrent.Outcome[A, E] = match
     (@async.handle_cancellation(() => body()) catch {
       err =>

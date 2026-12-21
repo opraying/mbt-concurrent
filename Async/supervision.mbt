@@ -133,6 +133,7 @@ pub async fn[A, E] FiberHandle::run(
   // concurrent `run` may install its own task meanwhile. Re-check the slot after every
   // wait so that task is replaced too instead of being orphaned (still running and
   // counted in `in_flight_count`, but unreachable from `cancel`).
+  let mut replaced : @async.Task[@Concurrent.Outcome[A, E]]? = None
   while self.current_task is Some(prev) {
     if only_if_missing {
       return group.spawn(allow_failure=true, () => {
@@ -141,10 +142,13 @@ pub async fn[A, E] FiberHandle::run(
         )
       })
     }
-    prev.cancel()
     if !wait_previous {
+      // Effect installs the replacement before interrupting the previous
+      // fiber, so the new fiber starts before the old one's finalizers run.
+      replaced = Some(prev)
       break
     }
+    prev.cancel()
     @async.protect_from_cancel(() => ignore(prev.wait())) catch {
       _ => ()
     }
@@ -199,6 +203,9 @@ pub async fn[A, E] FiberHandle::run(
     res
   })
   self.current_task = Some(task)
+  if replaced is Some(prev) {
+    prev.cancel()
+  }
   task
 }
 
@@ -488,6 +495,7 @@ pub async fn[K : Eq + Hash, A, E] FiberMap::run(
   }
   // See `FiberHandle::run`: re-check the key after waiting so a task installed by a
   // concurrent `run` on the same key during the wait is replaced, not orphaned.
+  let mut replaced : @async.Task[@Concurrent.Outcome[A, E]]? = None
   while self.tasks.get(key) is Some((prev, _)) {
     if only_if_missing {
       return group.spawn(allow_failure=true, () => {
@@ -496,10 +504,13 @@ pub async fn[K : Eq + Hash, A, E] FiberMap::run(
         )
       })
     }
-    prev.cancel()
     if !wait_previous {
+      // Effect installs the replacement before interrupting the previous
+      // fiber, so the new fiber starts before the old one's finalizers run.
+      replaced = Some(prev)
       break
     }
+    prev.cancel()
     @async.protect_from_cancel(() => ignore(prev.wait())) catch {
       _ => ()
     }
@@ -557,6 +568,9 @@ pub async fn[K : Eq + Hash, A, E] FiberMap::run(
     res
   })
   self.tasks[key] = (task, my_gen)
+  if replaced is Some(prev) {
+    prev.cancel()
+  }
   task
 }
 

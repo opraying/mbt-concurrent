@@ -247,8 +247,360 @@ fn ocol_run(op : String, input : Json) -> Json raise {
         ),
       )
     ("graph", _) => ocol_graph(input)
+    ("match", _) => ocol_match(input)
+    ("trie", _) => ocol_trie(input)
     ("graph.mst", _) => ocol_graph_mst(input)
     _ => fail("collections oracle: unknown op \{op}")
+  }
+}
+
+///|
+// Wave 20: Match (value-bound and type-level matchers over Json) replay.
+
+///|
+fn ocol_strs(j : Json?) -> Array[String] raise {
+  guard j is Some(Array(xs)) else { fail("collections oracle: expected array") }
+  xs.map(x => {
+    guard x is String(s) else { fail("collections oracle: expected string") }
+    s
+  })
+}
+
+///|
+fn ocol_str(j : Json?) -> String raise {
+  guard j is Some(String(s)) else {
+    fail("collections oracle: expected string")
+  }
+  s
+}
+
+///|
+fn ocol_pred(name : String) -> (Json) -> Bool {
+  match name {
+    "isString" => fn(u) { u is String(_) }
+    "isNumber" => fn(u) { u is Number(_) }
+    "isNull" => fn(u) { u is Null }
+    "isArray" => fn(u) { u is Array(_) }
+    "truthy" =>
+      fn(u) {
+        match u {
+          Null => false
+          True => true
+          False => false
+          Number(n, ..) => n != 0.0 && n == n
+          String(s) => s.length() > 0
+          _ => true
+        }
+      }
+    "even" =>
+      fn(u) {
+        match u {
+          Number(n, ..) => n % 2.0 == 0.0
+          _ => false
+        }
+      }
+    "gt3" =>
+      fn(u) {
+        match u {
+          Number(n, ..) => n > 3.0
+          _ => false
+        }
+      }
+    "short" =>
+      fn(u) {
+        match u {
+          String(s) => s.length() < 3
+          _ => false
+        }
+      }
+    "hasA" =>
+      fn(u) {
+        match u {
+          Object(m) => m.contains("a")
+          _ => false
+        }
+      }
+    "nonEmptyString" => fn(u) { @Data.Match::non_empty_string(u) }
+    "defined" => fn(u) { @Data.Match::defined(u) }
+    "record" => fn(u) { @Data.Match::record(u) }
+    "any" => fn(u) { @Data.Match::any(u) }
+    _ => abort("collections oracle: unknown predicate \{name}")
+  }
+}
+
+///|
+fn ocol_echo(label : String) -> (Json) -> Json {
+  fn(u) { Json::array([Json::string(label), u]) }
+}
+
+///|
+/// Literal key of a string or number, as Effect's literals accepts only those.
+fn ocol_lit_key(u : Json) -> String? {
+  match u {
+    String(s) => Some("s:" + s)
+    Number(n, ..) => Some("n:" + n.to_string())
+    _ => None
+  }
+}
+
+///|
+fn ocol_items(j : Json?) -> Array[Json] raise {
+  guard j is Some(Array(xs)) else { fail("collections oracle: expected array") }
+  xs
+}
+
+///|
+fn ocol_lit_label(l : Json) -> String {
+  match l {
+    String(s) => s
+    Number(n, ..) => n.to_string()
+    v => v.stringify()
+  }
+}
+
+///|
+fn ocol_match_value(spec : Map[String, Json]) -> Json raise {
+  let input = spec.get("input").unwrap_or(Json::null())
+  guard spec.get("clauses") is Some(Array(clauses)) else {
+    fail("collections oracle: clauses")
+  }
+  let mut m : @Data.Match[Json, Json] = @Data.Match::value(input)
+  for c in clauses {
+    guard c is Object(cm) else { fail("collections oracle: clause") }
+    let t = ocol_str(cm.get("t"))
+    let label = ocol_str(cm.get("out"))
+    let h = ocol_echo(label)
+    m = match t {
+      "when" => m.when(ocol_pred(ocol_str(cm.get("p"))), h)
+      "whenLit" => {
+        let v = cm.get("v").unwrap_or(Json::null())
+        m.when(u => u == v, h)
+      }
+      "not" => m.not(ocol_pred(ocol_str(cm.get("p"))), h)
+      "whenOr" => m.when_or(ocol_strs(cm.get("ps")).map(ocol_pred)[:], h)
+      "whenAnd" => m.when_and(ocol_strs(cm.get("ps")).map(ocol_pred)[:], h)
+      "tag" => m.tag(ocol_strs(cm.get("tags"))[:], h)
+      "tagStartsWith" => m.tag_starts_with(ocol_str(cm.get("prefix")), h)
+      "discriminator" =>
+        m.discriminator(
+          ocol_str(cm.get("field")),
+          ocol_strs(cm.get("values"))[:],
+          h,
+        )
+      "tags" => {
+        let hs : Map[String, (Json) -> Json] = Map([])
+        for tag in ocol_strs(cm.get("tags")) {
+          hs[tag] = ocol_echo(label + ":" + tag)
+        }
+        m.tags(hs)
+      }
+      "literals" => {
+        let hs : Map[String, (Json) -> Json] = Map([])
+        for l in ocol_items(cm.get("lits")) {
+          if ocol_lit_key(l) is Some(k) {
+            hs[k] = ocol_echo(label + ":" + ocol_lit_label(l))
+          }
+        }
+        m.when(u => ocol_lit_key(u) is Some(k) && hs.contains(k), fn(u) {
+          hs[ocol_lit_key(u).unwrap()](u)
+        })
+      }
+      _ => fail("collections oracle: unknown clause \{t}")
+    }
+  }
+  let end = ocol_str(spec.get("end"))
+  match end {
+    "orElse" => m.or_else(ocol_echo("else"))
+    "exhaustive" =>
+      // Effect throws on an unmatched value; ours aborts, which the harness
+      // cannot catch, so report the same {raised: true} marker.
+      if m.option() is None {
+        { "raised": true }
+      } else {
+        m.exhaustive()
+      }
+    "option" =>
+      match m.option() {
+        Some(v) => v
+        None => Json::null()
+      }
+    "result" =>
+      match m.result() {
+        Ok(v) => { "ok": v }
+        Err(u) => { "err": u }
+      }
+    _ => fail("collections oracle: unknown end \{end}")
+  }
+}
+
+///|
+fn ocol_match_type(spec : Map[String, Json]) -> Json raise {
+  let input = spec.get("input").unwrap_or(Json::null())
+  guard spec.get("clauses") is Some(Array(clauses)) else {
+    fail("collections oracle: clauses")
+  }
+  let mut m : @Data.Matcher[Json, Json] = @Data.Match::type_()
+  for c in clauses {
+    guard c is Object(cm) else { fail("collections oracle: clause") }
+    let t = ocol_str(cm.get("t"))
+    let label = ocol_str(cm.get("out"))
+    let h = ocol_echo(label)
+    m = match t {
+      "when" => m.when(ocol_pred(ocol_str(cm.get("p"))), h)
+      "whenLit" => {
+        let v = cm.get("v").unwrap_or(Json::null())
+        m.when(u => u == v, h)
+      }
+      "not" => m.not(ocol_pred(ocol_str(cm.get("p"))), h)
+      "whenOr" => m.when_or(ocol_strs(cm.get("ps")).map(ocol_pred)[:], h)
+      "whenAnd" => m.when_and(ocol_strs(cm.get("ps")).map(ocol_pred)[:], h)
+      "tag" => m.tag(ocol_strs(cm.get("tags"))[:], h)
+      "tagStartsWith" => m.tag_starts_with(ocol_str(cm.get("prefix")), h)
+      "discriminator" =>
+        m.discriminator(
+          ocol_str(cm.get("field")),
+          ocol_strs(cm.get("values"))[:],
+          h,
+        )
+      "tags" => {
+        let hs : Map[String, (Json) -> Json] = Map([])
+        for tag in ocol_strs(cm.get("tags")) {
+          hs[tag] = ocol_echo(label + ":" + tag)
+        }
+        m.tags(hs)
+      }
+      "literals" => {
+        let hs : Map[String, (Json) -> Json] = Map([])
+        for l in ocol_items(cm.get("lits")) {
+          if ocol_lit_key(l) is Some(k) {
+            hs[k] = ocol_echo(label + ":" + ocol_lit_label(l))
+          }
+        }
+        m.when(u => ocol_lit_key(u) is Some(k) && hs.contains(k), fn(u) {
+          hs[ocol_lit_key(u).unwrap()](u)
+        })
+      }
+      _ => fail("collections oracle: unknown clause \{t}")
+    }
+  }
+  let end = ocol_str(spec.get("end"))
+  match end {
+    "orElse" => m.or_else(ocol_echo("else"))(input)
+    "exhaustive" =>
+      if m.option()(input) is None {
+        { "raised": true }
+      } else {
+        m.exhaustive()(input)
+      }
+    "option" =>
+      match m.option()(input) {
+        Some(v) => v
+        None => Json::null()
+      }
+    "result" =>
+      match m.result()(input) {
+        Ok(v) => { "ok": v }
+        Err(u) => { "err": u }
+      }
+    _ => fail("collections oracle: unknown end \{end}")
+  }
+}
+
+///|
+fn ocol_match(input : Json) -> Json raise {
+  guard input is Object(spec) else { fail("collections oracle: match spec") }
+  if spec.get("mode") is Some(String("type")) {
+    ocol_match_type(spec)
+  } else {
+    ocol_match_value(spec)
+  }
+}
+
+///|
+// Wave 20: Trie replay.
+
+///|
+let ocol_trie_words : Array[String] = [
+  "", "a", "ap", "app", "apple", "apples", "application", "apply", "b", "ba", "ban",
+  "banana", "band", "c", "car", "card", "care", "cat", "to", "tea", "ted", "ten",
+  "in", "inn", "A", "App", "a b", "\u{e9}", "\u{65e5}\u{672c}", "\u{65e5}\u{672c}\u{8a9e}",
+]
+
+///|
+let ocol_trie_prefixes : Array[String] = [
+  "", "a", "ap", "app", "b", "ba", "c", "ca", "t", "te", "i", "z", "A", "\u{e9}",
+  "\u{65e5}",
+]
+
+///|
+fn ocol_trie_entries(es : Array[(String, Int32)]) -> Json {
+  Json::array(
+    es.map(e => Json::array([Json::string(e.0), Json::number(e.1.to_double())])),
+  )
+}
+
+///|
+fn ocol_trie(input : Json) -> Json raise {
+  guard input is Array(ops) else { fail("collections oracle: trie ops") }
+  let mut t : @Data.Trie[Int32] = @Data.Trie::empty()
+  for op in ops {
+    guard op is Array([String(o), k, .. rest]) else {
+      fail("collections oracle: trie op")
+    }
+    match o {
+      "i" => t = t.insert(ocol_str(Some(k)), ocol_int(rest[0]))
+      "r" => t = t.remove(ocol_str(Some(k)))
+      "m" => {
+        let ks = ocol_strs(Some(k))
+        let base = ocol_int(rest[0])
+        let es : Array[(String, Int32)] = []
+        for i, kk in ks {
+          es.push((kk, base + i))
+        }
+        t = t.insert_many(es[:])
+      }
+      "rm" => t = t.remove_many(ocol_strs(Some(k))[:])
+      _ => fail("collections oracle: unknown trie op \{o}")
+    }
+  }
+  let opt_int = fn(x : Int32?) -> Json {
+    match x {
+      Some(v) => Json::number(v.to_double())
+      None => Json::null()
+    }
+  }
+  let entries = t.to_array()
+  {
+    "size": Json::number(t.size().to_double()),
+    "isEmpty": Json::boolean(t.is_empty()),
+    "entries": ocol_trie_entries(entries),
+    "keys": Json::array(t.keys().map(Json::string)),
+    "values": ocol_ints(t.values()),
+    "get": Json::array(ocol_trie_words.map(w => opt_int(t.get(w)))),
+    "has": Json::array(ocol_trie_words.map(w => Json::boolean(t.contains(w)))),
+    "longestPrefixOf": Json::array(
+      ocol_trie_words.map(w => {
+        match t.longest_prefix(w) {
+          Some((k, v)) =>
+            Json::array([Json::string(k), Json::number(v.to_double())])
+          None => Json::null()
+        }
+      }),
+    ),
+    "keysWithPrefix": Json::array(
+      ocol_trie_prefixes.map(p => {
+        Json::array(t.keys_with_prefix(p).map(Json::string))
+      }),
+    ),
+    "valuesWithPrefix": Json::array(
+      ocol_trie_prefixes.map(p => ocol_ints(t.values_with_prefix(p))),
+    ),
+    "entriesWithPrefix": Json::array(
+      ocol_trie_prefixes.map(p => ocol_trie_entries(t.entries_with_prefix(p))),
+    ),
+    "reduce": Json::string(
+      t.reduce("", (acc, k, v) => acc + k + "=" + v.to_string() + ";"),
+    ),
   }
 }
 

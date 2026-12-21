@@ -223,7 +223,7 @@ async test "RateLimiter TokenBucket, SlidingWindow, async wait, cancellation, an
 }
 
 ///|
-async test "RequestResolver micro-batches, deduplicates in-flight keys, and settles on failure/defect/cancel" {
+async test "RequestResolver micro-batches every request entry and settles on failure/defect/cancel" {
   let batches : Array[Array[String]] = []
   let resolver : @Resilience.RequestResolver[String, Int32, String] = @Resilience.RequestResolver::new(
     batch_window_ms=15,
@@ -247,7 +247,8 @@ async test "RequestResolver micro-batches, deduplicates in-flight keys, and sett
   let exits = resolver.request_all(req_keys[:])
   assert_eq(resolver.batch_count(), 1)
   assert_eq(batches.length(), 1)
-  assert_eq(batches[0].length(), 3)
+  // Duplicate keys are separate entries in Effect's batches.
+  assert_eq(batches[0].length(), 6)
   assert_eq(exits[0], @Concurrent.Exit::ExitSuccess(10))
   assert_eq(exits[1], @Concurrent.Exit::ExitSuccess(20))
   assert_eq(exits[2], @Concurrent.Exit::ExitSuccess(10))
@@ -612,9 +613,10 @@ async test "RequestResolver from_entries, set_delay, grouped, around, as_cache, 
   assert_eq(g_out[3], @Concurrent.Exit::succeed("val:us:1"))
   assert_eq(g_out[4], @Concurrent.Exit::succeed("val:eu:2"))
   assert_eq(grouped_batches.length(), 2)
-  for sub in grouped_batches {
-    assert_eq(sub.length(), 2)
-  }
+  // us group keeps both "us:1" entries (Effect does not merge duplicate keys).
+  let sizes = grouped_batches.map(sub => sub.length())
+  sizes.sort()
+  assert_eq(sizes, [2, 3])
 
   // 3. around: before/after middleware executes after via defer even on handler raise
   let around_events : Array[String] = []
@@ -684,14 +686,15 @@ async test "RequestResolver from_entries, set_delay, grouped, around, as_cache, 
   assert_eq(cached_res.request("xyz"), @Concurrent.Exit::succeed(303))
   assert_eq(backend_batches.val, 3)
 
-  // 5. race: fast resolver wins and slow loser is cancelled cleanly
-  let loser_cancelled : Ref[Bool] = { val: false, }
+  // 5. race: Effect 4.2.0 RequestResolver.race runs the left batch runAll first.
+  // When the left runAll succeeds, its result is used and the right side never
+  // runs, even if the right side would be faster.
+  let right_calls : Ref[Int32] = { val: 0, }
   let slow_res : @Resilience.RequestResolver[String, String, String] = @Resilience.RequestResolver::make(
     batch_window_ms=5,
     max_batch_size=4,
     keys => {
-      defer (if @async.is_being_cancelled() { loser_cancelled.val = true })
-      @async.sleep(60_000)
+      @async.sleep(20)
       let m : Map[String, String] = Map([])
       for k in keys {
         m[k] = "slow:\{k}"
@@ -703,6 +706,7 @@ async test "RequestResolver from_entries, set_delay, grouped, around, as_cache, 
     batch_window_ms=5,
     max_batch_size=4,
     keys => {
+      right_calls.val = right_calls.val + 1
       @async.sleep(10)
       let m : Map[String, String] = Map([])
       for k in keys {
@@ -712,10 +716,21 @@ async test "RequestResolver from_entries, set_delay, grouped, around, as_cache, 
     },
   )
   let raced = slow_res.race(fast_res)
-  assert_eq(raced.request("hello"), @Concurrent.Exit::succeed("fast:hello"))
-  assert_true(loser_cancelled.val)
+  assert_eq(raced.request("hello"), @Concurrent.Exit::succeed("slow:hello"))
+  assert_eq(right_calls.val, 0)
   assert_eq(slow_res.in_flight_count(), 0)
   assert_eq(fast_res.in_flight_count(), 0)
+
+  // When the left batch fails as a whole, the race falls back to the right.
+  let failing_left : @Resilience.RequestResolver[String, String, String] = @Resilience.RequestResolver::make_batched(entries => {
+      for e in entries {
+        e.fail_batch("left-batch-failed")
+      }
+    },
+  )
+  let fallback = failing_left.race(fast_res)
+  assert_eq(fallback.request("hello"), @Concurrent.Exit::succeed("fast:hello"))
+  assert_eq(right_calls.val, 1)
 }
 
 ///|

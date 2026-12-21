@@ -582,8 +582,241 @@ async fn ores_run(op : String, input : Json) -> Json {
     "rateLimiter" => ores_rate_limiter(input)
     "circuitBreaker" => ores_circuit_breaker(input)
     "executionPlan" => ores_execution_plan(input)
+    "requestResolver" => ores_request_resolver(input)
     _ => fail("resilience oracle: unknown case op \{op}")
   }
+}
+
+///|
+// Wave 20: RequestResolver scripts (batching, duplicate keys, error
+// propagation, interruption, batchN, delay, caching, race).
+
+///|
+async fn ores_rr_settle() -> Unit {
+  for _ in 0..<30 {
+    @async.pause()
+  }
+}
+
+///|
+fn ores_rr_exit(exit : @Concurrent.Exit[Json, String]) -> Json {
+  match exit {
+    ExitSuccess(v) => { "ok": v }
+    ExitFailure(cause) => {
+      let rs = cause.iter().collect()
+      if rs.length() > 0 &&
+        rs.iter().all(r => r is @Concurrent.Reason::Interrupt(_)) {
+        { "interrupted": true }
+      } else {
+        match cause.find_fail() {
+          Some(e) => { "err": Json::string(e) }
+          None =>
+            match cause.find_die() {
+              Some(d) => {
+                let m = d.message
+                {
+                  "die": Json::string(
+                    if m.has_prefix(
+                        "request resolver batch response omitted requested key",
+                      ) ||
+                      m.has_prefix(
+                        "request resolver batch handler left entry unsettled",
+                      ) {
+                      "uncompleted"
+                    } else {
+                      m
+                    },
+                  ),
+                }
+              }
+              None => { "interrupted": true }
+            }
+        }
+      }
+    }
+  }
+}
+
+///|
+fn ores_rr_status(t : @async.Task[@Concurrent.Exit[Json, String]]) -> Json {
+  try {
+    match t.try_wait() {
+      None => Json::string("pending")
+      Some(v) => ores_rr_exit(v)
+    }
+  } catch {
+    _ => { "interrupted": true }
+  }
+}
+
+///|
+fn ores_rr_complete(
+  e : @Resilience.RequestEntry[Int32, Json, String],
+  i : Int32,
+  mode : String,
+) -> Unit {
+  let id = e.key()
+  if mode == "index" {
+    ignore(e.succeed(Json::number((id * 100 + i).to_double())))
+  } else if id == 9 {
+    ignore(e.fail("nine"))
+  } else if id == 8 {
+    ignore(
+      e.fail_cause(@Concurrent.Cause::die({ message: "boom", location: "", })),
+    )
+  } else if id == 7 {
+    // left unsettled
+  } else {
+    ignore(e.succeed(Json::number((id * 10).to_double())))
+  }
+}
+
+///|
+async fn ores_request_resolver(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("steps") is Some(Array(steps)) else {
+    fail("resilience oracle: bad resolver spec")
+  }
+  let mode = match spec.get("mode") {
+    Some(String(m)) => m
+    _ => "value"
+  }
+  let batches : Array[Json] = []
+  let gates : Array[@Async.Deferred[Unit, String]] = []
+  let tc = @Concurrent.TestClock::new()
+  let clocked = spec.get("clock") is Some(True)
+  let mk = fn(
+    label : String,
+    m : String,
+  ) -> @Resilience.RequestResolver[Int32, Json, String] {
+    @Resilience.RequestResolver::make_batched(entries => {
+      let ids = StringBuilder()
+      ids.write_string(label + ":")
+      for i, e in entries {
+        if i > 0 {
+          ids.write_string(",")
+        }
+        ids.write_string(e.key().to_string())
+      }
+      batches.push(Json::string(ids.to_string()))
+      if m == "never" {
+        let never : @cond_var.Cond = @cond_var.Cond()
+        ignore(
+          @async.handle_cancellation(() => never.wait()) catch {
+            _ => None
+          },
+        )
+      } else if m == "gate" {
+        let g : @Async.Deferred[Unit, String] = @Async.Deferred::new()
+        gates.push(g)
+        ignore(g.wait())
+        for i, e in entries {
+          ores_rr_complete(e, i, "value")
+        }
+      } else if m == "failAll" {
+        // Effect: Effect.fail("batch-failed") fails the batch runAll itself.
+        if !entries.is_empty() {
+          entries[0].fail_batch("batch-failed")
+        }
+      } else if m == "dieAll" {
+        // Effect: Effect.die(...) makes the batch runAll die.
+        if !entries.is_empty() {
+          entries[0].die_batch("batch-died")
+        }
+      } else {
+        for i, e in entries {
+          ores_rr_complete(e, i, m)
+        }
+      }
+    })
+  }
+  let mut resolver = mk("", mode)
+  if spec.get("delay") is Some(Number(d, ..)) {
+    resolver = resolver.set_delay(@Concurrent.Duration::millis(d.to_int64()))
+  }
+  if clocked {
+    resolver = resolver.with_clock(@Async.AsyncClock::from_test_clock(tc))
+  }
+  if spec.get("batchN") is Some(Number(n, ..)) {
+    resolver = resolver.batch_n(n.to_int())
+  }
+  if spec.get("cache") is Some(Number(c, ..)) {
+    let cache : @State.Cache[Int32, Json, String] = @State.Cache::new(
+      capacity=c.to_int(),
+      lookup=_ => @Concurrent.Outcome::Failure("unused"),
+    )
+    resolver = resolver.with_cache(cache)
+  }
+  if spec.get("race") is Some(String(rm)) {
+    resolver = resolver.race(mk("B", rm))
+  }
+  let results : Array[Json] = []
+  let mut out : Json = Json::null()
+  @async.with_task_group(tg => {
+    let tasks : Map[String, @async.Task[@Concurrent.Exit[Json, String]]] = Map([])
+    let order : Array[String] = []
+    for step in steps {
+      guard step is Array([String(t), .. rest]) else {
+        fail("resilience oracle: resolver step")
+      }
+      match t {
+        "fork" => {
+          guard rest is [String(id), Number(k, ..)] else {
+            fail("resilience oracle: fork")
+          }
+          let key = k.to_int()
+          let r = resolver
+          tasks[id] = tg.spawn(allow_failure=true, () => r.request(key))
+          order.push(id)
+          if clocked {
+            ores_rr_settle()
+          }
+        }
+        "seq" => {
+          guard rest is [Number(k, ..)] else { fail("resilience oracle: seq") }
+          let ex = resolver.request(k.to_int())
+          results.push(Json::array([Json::string("seq"), k, ores_rr_exit(ex)]))
+        }
+        "interrupt" => {
+          guard rest is [String(id)] else {
+            fail("resilience oracle: interrupt")
+          }
+          tasks[id].cancel()
+          ores_rr_settle()
+        }
+        "adjust" => {
+          guard rest is [Number(ms, ..)] else {
+            fail("resilience oracle: adjust")
+          }
+          ignore(tc.adjust(ms.to_int64()))
+          ores_rr_settle()
+        }
+        "open" => {
+          let gs = gates.copy()
+          gates.clear()
+          for g in gs {
+            ignore(g.succeed(()))
+          }
+          ores_rr_settle()
+        }
+        "settle" => ores_rr_settle()
+        other => fail("resilience oracle: unknown resolver step \{other}")
+      }
+    }
+    ores_rr_settle()
+    let fin : Map[String, Json] = Map([])
+    for id in order {
+      fin[id] = ores_rr_status(tasks[id])
+    }
+    out = {
+      "batches": Json::array(batches),
+      "results": Json::array(results),
+      "final": Json::object(fin),
+    }
+    for id in order {
+      tasks[id].cancel()
+    }
+  })
+  out
 }
 
 ///|

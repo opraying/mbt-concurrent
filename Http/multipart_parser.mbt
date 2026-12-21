@@ -271,17 +271,25 @@ fn parse_part_headers(
       None => headers[name] = [val]
     }
   }
-  let raw_disp = match headers.get("content-disposition") {
-    Some(vals) if !vals.is_empty() => vals[0]
-    _ => return Err(InvalidDisposition)
+  // A missing Content-Disposition parses as the empty disposition, and a
+  // non-`form-data` disposition may omit `name`; both become a field with an
+  // empty key (Effect MultipartParser).
+  let (disp, disp_params) = match headers.get("content-disposition") {
+    Some(vals) if !vals.is_empty() => parse_header_params(vals[0])
+    _ => ("", Map([]))
   }
-  let (disp, disp_params) = parse_header_params(raw_disp)
-  if disp == "" {
+  let has_disp = headers.get("content-disposition") is Some([_, ..])
+  if has_disp && disp == "" {
     return Err(InvalidDisposition)
   }
   let field_name = match disp_params.get("name") {
     Some(n) => n
-    None => return Err(InvalidDisposition)
+    None =>
+      if disp == "form-data" {
+        return Err(InvalidDisposition)
+      } else {
+        ""
+      }
   }
   let filename : String? = match disp_params.get("filename*") {
     Some(ext_name) => Some(decode_rfc5987(ext_name))
@@ -289,13 +297,18 @@ fn parse_part_headers(
   }
   let (content_type, ct_params) = match headers.get("content-type") {
     Some(vals) if !vals.is_empty() => parse_header_params(vals[0])
-    _ => ("text/plain", Map([]))
+    _ => ("", Map([]))
   }
   Ok({
     name: field_name,
     filename,
+    // Without a Content-Type, a part with a filename is a binary file.
     content_type: if content_type == "" {
-      "text/plain"
+      if filename is Some(_) {
+        "application/octet-stream"
+      } else {
+        "text/plain"
+      }
     } else {
       content_type
     },

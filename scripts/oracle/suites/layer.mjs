@@ -246,6 +246,140 @@ export const suite = {
     addCtx("pick-then-merge", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "pick", keys: ["A", "C"] }, { t: "merge", with: [["B", 20], ["C", 30]] }], get: ["A", "B", "C"] })
     addCtx("omit-then-pick", { base: [["A", 1], ["B", 2], ["C", 3]], ops: [{ t: "omit", keys: ["B"] }, { t: "pick", keys: ["B", "C"] }], get: ["A", "B", "C"] })
     addCtx("mergeLeft-override", { base: [["A", 1], ["B", 2]], ops: [{ t: "mergeLeft", with: [["A", 99], ["C", 3]] }], get: ["A", "B", "C"] })
+    // ---- LayerMap / ManagedRuntime (live Effect 4.2.0)
+    const TC = await load("testing/TestClock")
+    const LayerMap = await load("LayerMap")
+    const ManagedRuntime = await load("ManagedRuntime")
+    const tagA = Context.Service("A")
+    const tagD = Context.Service("D")
+    const causeOf = (cause) => cause.reasons.map((r) => {
+      if (r._tag === "Fail") return ["Fail", typeof r.error === "string" ? r.error : (r.error?._tag ?? String(r.error))]
+      if (r._tag === "Die") return ["Die", String(r.defect instanceof Error ? r.defect.message : r.defect)]
+      return [r._tag, ""]
+    })
+    const runLayerMap = async (spec) => {
+      const log = []
+      const lookup = (k) => {
+        if (k.startsWith("fail")) return Layer.effect(tagA, Effect.sync(() => log.push("build:" + k)).pipe(Effect.andThen(Effect.fail("boom:" + k))))
+        if (k.startsWith("die")) return Layer.effect(tagA, Effect.sync(() => { log.push("build:" + k); throw new Error("kaput:" + k) }))
+        const base = Layer.effect(tagA, Effect.acquireRelease(Effect.sync(() => { log.push("build:" + k); return "v:" + k }), () => Effect.sync(() => log.push("release:" + k))))
+        if (!spec.dep) return base
+        return base.pipe(Layer.provide(depLayer))
+      }
+      const depLayer = Layer.effect(tagD, Effect.acquireRelease(Effect.sync(() => { log.push("build:D"); return "d" }), () => Effect.sync(() => log.push("release:D"))))
+      const opts = {}
+      if (spec.ttl !== undefined && spec.ttl !== null) opts.idleTimeToLive = spec.ttl
+      if (spec.ttlFn) opts.idleTimeToLive = (k) => spec.ttlFn[k] ?? spec.ttlFn["*"]
+      const scopes = {}
+      const steps = []
+      const prog = Effect.gen(function*() {
+        let m
+        if (spec.record) {
+          const rec = {}
+          for (const k of spec.record) rec[k] = lookup(k)
+          m = yield* LayerMap.fromRecord(rec, opts)
+        } else {
+          m = yield* LayerMap.make(lookup, opts)
+        }
+        for (const st of spec.steps) {
+          const entry = { t: st.t }
+          if (st.t === "get") {
+            scopes[st.s] ??= yield* Scope.make()
+            const ex = yield* Effect.exit(Layer.buildWithScope(m.get(st.k), scopes[st.s]))
+            entry.r = Exit.isSuccess(ex) ? { ok: true, v: Context.get(ex.value, tagA) } : { ok: false, cause: causeOf(ex.cause) }
+          } else if (st.t === "getOption") {
+            scopes[st.s] ??= yield* Scope.make()
+            const ex = yield* Effect.exit(Scope.provide(m.contextEffectOption(st.k), scopes[st.s]))
+            entry.r = Exit.isSuccess(ex) ? { ok: true, v: ex.value._tag === "Some" ? Context.get(ex.value.value, tagA) : null } : { ok: false, cause: causeOf(ex.cause) }
+          } else if (st.t === "close") {
+            if (scopes[st.s]) { yield* Scope.close(scopes[st.s], Exit.void); delete scopes[st.s] }
+          } else if (st.t === "invalidate") {
+            yield* m.invalidate(st.k)
+          } else if (st.t === "adjust") {
+            yield* TC.adjust(st.ms)
+          }
+          entry.log = [...log]
+          steps.push(entry)
+        }
+      })
+      const outer = await Effect.runPromise(Effect.exit(Effect.scoped(prog).pipe(Effect.provide(TC.layer()))))
+      return { steps, end: [...log], outer: Exit.isSuccess(outer) ? "ok" : causeOf(outer.cause) }
+    }
+    const addLM = async (id, spec) => out.push({ id: "layermap/" + id, op: "layermap", in: spec, out: await runLayerMap(spec) })
+    const get = (s, k) => ({ t: "get", s, k })
+    const getOption = (s, k) => ({ t: "getOption", s, k })
+    const close = (s) => ({ t: "close", s })
+    const invalidate = (k) => ({ t: "invalidate", k })
+    const adjust = (ms) => ({ t: "adjust", ms })
+    await addLM("cache-shared", { ttl: 1000, steps: [get("s1", "a"), get("s2", "a"), get("s3", "b"), close("s1"), close("s2"), close("s3")] })
+    await addLM("idle-retained-within-ttl", { ttl: 1000, steps: [get("s1", "a"), close("s1"), adjust(500), get("s2", "a"), close("s2")] })
+    await addLM("idle-expires", { ttl: 1000, steps: [get("s1", "a"), close("s1"), adjust(1000), get("s2", "a"), close("s2"), adjust(1000)] })
+    await addLM("no-ttl-release-on-last-close", { steps: [get("s1", "a"), get("s2", "a"), close("s1"), close("s2"), get("s3", "a"), close("s3")] })
+    await addLM("zero-ttl", { ttl: 0, steps: [get("s1", "a"), close("s1"), get("s2", "a"), close("s2")] })
+    await addLM("per-key-ttl", { ttlFn: { short: 100, "*": 5000 }, steps: [get("s1", "short"), get("s2", "long"), close("s1"), close("s2"), adjust(100), adjust(4900)] })
+    await addLM("invalidate-idle", { ttl: 5000, steps: [get("s1", "a"), close("s1"), invalidate("a"), get("s2", "a"), close("s2")] })
+    await addLM("invalidate-held", { ttl: 5000, steps: [get("s1", "a"), invalidate("a"), get("s2", "a"), close("s1"), close("s2")] })
+    await addLM("invalidate-missing", { ttl: 5000, steps: [invalidate("nope"), get("s1", "a"), invalidate("a"), close("s1")] })
+    await addLM("failure-cached", { ttl: 1000, steps: [get("s1", "fail1"), close("s1"), get("s2", "fail1"), close("s2"), adjust(1000), get("s3", "fail1"), close("s3")] })
+    await addLM("failure-invalidated", { ttl: 5000, steps: [get("s1", "fail1"), close("s1"), invalidate("fail1"), get("s2", "fail1"), close("s2"), get("s3", "ok")] })
+    await addLM("failure-no-ttl", { steps: [get("s1", "fail1"), close("s1"), get("s2", "fail1"), close("s2")] })
+    await addLM("defect-lookup", { ttl: 1000, steps: [get("s1", "die1"), close("s1"), get("s2", "die1"), close("s2"), get("s3", "a")] })
+    await addLM("get-option", { ttl: 1000, steps: [getOption("o1", "a"), get("s1", "a"), getOption("o2", "a"), close("o2"), close("s1"), getOption("o3", "a"), close("o3"), adjust(1000), getOption("o4", "a"), close("o4")] })
+    await addLM("get-option-failed", { ttl: 1000, steps: [get("s1", "fail1"), close("s1"), getOption("o1", "fail1"), close("o1")] })
+    await addLM("from-record", { record: ["x", "y"], ttl: 1000, steps: [get("s1", "x"), get("s2", "y"), get("s3", "x"), close("s1"), close("s2"), close("s3"), get("s4", "zz")] })
+    await addLM("shared-dep-memo", { dep: true, steps: [get("s1", "k1"), get("s2", "k2"), close("s1"), close("s2")] })
+    await addLM("held-across-ttl", { ttl: 1000, steps: [get("s1", "a"), adjust(5000), get("s2", "a"), close("s1"), close("s2"), adjust(1000)] })
+
+    const runRuntime = async (spec) => {
+      const log = []
+      const mk = (name, releaseFail) => Layer.effect(tagA, Effect.acquireRelease(Effect.sync(() => { log.push("build:" + name); return name }), () => Effect.sync(() => { log.push("release:" + name) }).pipe(releaseFail ? Effect.andThen(Effect.die("fin-boom")) : (x) => x)))
+      const tagB = Context.Service("B")
+      const layers = {
+        a: mk("A"),
+        a2: mk("A"),
+        bad: Layer.effect(tagA, Effect.sync(() => log.push("build:bad")).pipe(Effect.andThen(Effect.fail("layer-bad")))),
+        die: Layer.effect(tagA, Effect.sync(() => { log.push("build:die"); throw new Error("layer-kaput") })),
+        merged: Layer.merge(mk("A"), Layer.effect(tagB, Effect.acquireRelease(Effect.succeed("B"), () => Effect.sync(() => log.push("release:B"))))),
+        finfail: mk("F", true)
+      }
+      const memo = Layer.makeMemoMapUnsafe()
+      const rts = {}
+      const steps = []
+      const exitOf = (ex) => Exit.isSuccess(ex) ? { ok: true, v: ex.value === undefined ? null : ex.value } : { ok: false, cause: causeOf(ex.cause) }
+      for (const st of spec.steps) {
+        const entry = { t: st.t }
+        if (st.t === "make") {
+          rts[st.rt] = ManagedRuntime.make(layers[st.layer], st.memo ? { memoMap: memo } : undefined)
+          entry.log = [...log]
+        } else if (st.t === "run") {
+          const eff = st.effect === "fail" ? Effect.fail("app-fail") : st.effect === "die" ? Effect.die("app-die") : st.effect === "b" ? tagB : Effect.map(tagA, (x) => typeof x === "string" ? x + "!" : x)
+          entry.r = exitOf(await rts[st.rt].runPromiseExit(eff))
+        } else if (st.t === "runSync") {
+          entry.r = exitOf(rts[st.rt].runSyncExit(st.effect === "fail" ? Effect.fail("app-fail") : tagA))
+        } else if (st.t === "dispose") {
+          try { await rts[st.rt].dispose(); entry.r = { ok: true } } catch (e) { entry.r = { ok: false, thrown: String(e instanceof Error ? e.message : e) } }
+        }
+        entry.log = [...log]
+        steps.push(entry)
+      }
+      return { steps }
+    }
+    const addMR = async (id, spec) => out.push({ id: "runtime/" + id, op: "runtime", in: spec, out: await runRuntime(spec) })
+    const make = (rt, layer, memo) => ({ t: "make", rt, layer, ...(memo ? { memo: true } : {}) })
+    const run = (rt, effect) => ({ t: "run", rt, ...(effect ? { effect } : {}) })
+    const runSync = (rt, effect) => ({ t: "runSync", rt, ...(effect ? { effect } : {}) })
+    const dispose = (rt) => ({ t: "dispose", rt })
+    await addMR("lazy-and-shared-build", { steps: [make("r1", "a"), run("r1"), run("r1"), dispose("r1")] })
+    await addMR("run-sync", { steps: [make("r1", "a"), runSync("r1"), runSync("r1", "fail"), run("r1"), dispose("r1")] })
+    await addMR("effect-errors", { steps: [make("r1", "a"), run("r1", "fail"), run("r1", "die"), run("r1"), dispose("r1")] })
+    await addMR("dispose-idempotent", { steps: [make("r1", "a"), run("r1"), dispose("r1"), dispose("r1"), run("r1"), runSync("r1")] })
+    await addMR("dispose-unbuilt", { steps: [make("r1", "a"), dispose("r1"), run("r1")] })
+    await addMR("layer-failure", { steps: [make("r1", "bad"), run("r1"), run("r1"), dispose("r1"), run("r1")] })
+    await addMR("layer-defect", { steps: [make("r1", "die"), run("r1"), run("r1"), dispose("r1")] })
+    await addMR("memo-shared", { steps: [make("r1", "a", true), make("r2", "a", true), run("r1"), run("r2"), dispose("r1"), run("r2"), dispose("r2")] })
+    await addMR("memo-not-shared", { steps: [make("r1", "a"), make("r2", "a2"), run("r1"), run("r2"), dispose("r1"), dispose("r2")] })
+    await addMR("finalizer-order", { steps: [make("r1", "merged"), run("r1", "b"), dispose("r1")] })
+    await addMR("finalizer-failure", { steps: [make("r1", "finfail"), run("r1"), dispose("r1"), dispose("r1")] })
     return out
   }
 }

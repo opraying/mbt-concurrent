@@ -628,6 +628,8 @@ async test "v0.3.0 12-package E2E: Task pipeline, Fiber::fork_in, Channel, Scope
     @Concurrent.Exit::ExitFailure(cause) =>
       abort("ManagedRuntime::make failed: \{cause}")
   }
+  // Lazy build (Effect ManagedRuntime.make): build before reading services.
+  assert_true(rt.build() is @Concurrent.Exit::ExitSuccess(_))
   let reg = rt.service(metric_tag).unwrap()
   let summary = reg.summary("v030_latency_ms", labels=[("service", "e2e")][:])
   for v in [10.0, 20.0, 30.0, 40.0, 50.0] {

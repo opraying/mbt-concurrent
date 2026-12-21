@@ -176,7 +176,7 @@ async test "RequestResolver::from_effect_tagged settles missing tag and short re
 }
 
 ///|
-async test "RequestResolver::from_effect_tagged deduplicates identical tagged keys in a batch" {
+async test "RequestResolver::from_effect_tagged batches identical tagged keys as separate entries" {
   let get_item : (Int32) -> @Resilience.TaggedRequest[Int32] = @Resilience.RequestEntry::tagged(
     "GetItem",
   )
@@ -216,5 +216,6 @@ async test "RequestResolver::from_effect_tagged deduplicates identical tagged ke
     @Concurrent.Exit::succeed(200),
     @Concurrent.Exit::succeed(100),
   ])
-  assert_eq(dispatched_ids, [1, 2])
+  // Effect passes every request entry to the resolver, duplicates included.
+  assert_eq(dispatched_ids, [1, 1, 2, 1])
 }
