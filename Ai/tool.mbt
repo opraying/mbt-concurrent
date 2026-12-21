@@ -410,8 +410,12 @@ pub fn unsafe_secure_json_parse(text : String) -> Result[Json, String] {
         if has_own_key(obj, "__proto__") {
           return Err("Object contains forbidden prototype property")
         }
-        if has_own_key(obj, "constructor") {
-          return Err("Object contains forbidden prototype property")
+        match obj.get("constructor") {
+          Some(Object(ctor)) =>
+            if has_own_key(ctor, "prototype") {
+              return Err("Object contains forbidden prototype property")
+            }
+          _ => ()
         }
       }
       Ok(parsed)

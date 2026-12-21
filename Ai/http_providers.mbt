@@ -416,7 +416,7 @@ fn map_http_status_error(
         metadata=Map([]),
         http=Some(http_ctx),
       )
-    400 | 422 =>
+    400 | 404 | 422 =>
       InvalidRequestError(
         parameter=None,
         constraint=None,
@@ -542,6 +542,9 @@ fn openai_chat_messages_json(prompt : Prompt) -> Array[Json] {
           }
         }
         if !tool_calls.is_empty() {
+          if !m.contains("content") {
+            m["content"] = Json::null()
+          }
           m["tool_calls"] = Json::array(tool_calls)
         } else if !m.contains("content") {
           m["content"] = Json::string("")

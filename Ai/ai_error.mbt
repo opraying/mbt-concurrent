@@ -233,6 +233,138 @@ pub fn AiErrorReason::description(self : AiErrorReason) -> String? {
 }
 
 ///|
+/// Whether retrying an operation that failed with this reason may succeed
+/// (Effect `AiErrorReason.isRetryable`).
+pub fn AiErrorReason::is_retryable(self : AiErrorReason) -> Bool {
+  match self {
+    NetworkError(reason~, ..) => reason == TransportError
+    RateLimitError(..)
+    | InternalProviderError(..)
+    | InvalidOutputError(..)
+    | StructuredOutputError(..)
+    | ToolNotFoundError(..)
+    | ToolParameterValidationError(..) => true
+    QuotaExhaustedError(..)
+    | AuthenticationError(..)
+    | ContentPolicyError(..)
+    | InvalidRequestError(..)
+    | InvalidResponseError(..)
+    | UnsupportedSchemaError(..)
+    | UnknownError(..)
+    | InvalidToolResultError(..)
+    | ToolResultEncodingError(..)
+    | ToolConfigurationError(..)
+    | ToolkitRequiredError(..)
+    | InvalidUserInputError(..) => false
+  }
+}
+
+///|
+/// Human-readable error message matching Effect `AiErrorReason.message`.
+pub fn AiErrorReason::message(self : AiErrorReason) -> String {
+  match self {
+    NetworkError(reason~, operation~, url~, description~, ..) => {
+      let tag = reason.tag()
+      let base = match description {
+        Some(d) if d.length() > 0 => "\{tag}: \{d}"
+        _ => "\{tag}: A network error occurred."
+      }
+      let suggestion = match reason {
+        EncodeError =>
+          "Check that the request body data is properly formatted and matches the expected content type."
+        InvalidUrlError =>
+          "Verify that the URL format is correct and that all required parameters have been provided. Check for any special characters that may need encoding."
+        TransportError =>
+          "Check your network connection and verify that the requested URL is accessible."
+      }
+      "\{base} (\{operation} \{url})\n\n\{suggestion}"
+    }
+    RateLimitError(retry_after~, ..) =>
+      match retry_after {
+        Some(d) => "Rate limit exceeded. Retry after \{d.format()}"
+        None => "Rate limit exceeded"
+      }
+    QuotaExhaustedError(reset_at~, ..) => {
+      let base = match reset_at {
+        Some(ts) if ts.length() > 0 => {
+          let formatted = if ts.has_prefix("DateTime.") {
+            ts
+          } else {
+            "DateTime.Utc(\{ts})"
+          }
+          "Quota exhausted. Resets at \{formatted}"
+        }
+        _ => "Quota exhausted"
+      }
+      "\{base}. Check your account billing and usage limits."
+    }
+    AuthenticationError(kind~, description~, ..) => {
+      let suggestion = match kind {
+        InvalidKey => "Verify your API key is correct"
+        ExpiredKey => "Your API key has expired. Generate a new one"
+        MissingKey =>
+          "No API key provided. Set the appropriate environment variable"
+        InsufficientPermissions => "Your API key lacks required permissions"
+        Unknown => "Authentication failed. Check your credentials"
+      }
+      let base = "\{kind.tag()}: \{suggestion}"
+      match description {
+        Some(d) if d.length() > 0 => "\{base}. \{d}"
+        _ => base
+      }
+    }
+    ContentPolicyError(description~, ..) =>
+      "Content policy violation: \{description}"
+    InvalidRequestError(parameter~, constraint~, description~, ..) => {
+      let mut msg = "Invalid request"
+      match parameter {
+        Some(p) if p.length() > 0 => msg = "\{msg}: parameter '\{p}'"
+        _ => ()
+      }
+      match constraint {
+        Some(c) if c.length() > 0 => msg = "\{msg} \{c}"
+        _ => ()
+      }
+      match description {
+        Some(d) if d.length() > 0 => msg = "\{msg}. \{d}"
+        _ => ()
+      }
+      msg
+    }
+    InternalProviderError(description~, ..) =>
+      "Internal provider error: \{description}"
+    InvalidResponseError(description~, ..) => "Invalid response: \{description}"
+    InvalidOutputError(description~, ..) => "Invalid output: \{description}"
+    StructuredOutputError(description~, ..) =>
+      "Structured output validation failed: \{description}"
+    UnsupportedSchemaError(description~, ..) =>
+      "Unsupported schema: \{description}"
+    UnknownError(description~, ..) => description.unwrap_or("Unknown error")
+    ToolNotFoundError(tool_name~, available_tools~) => {
+      let available = if available_tools.is_empty() {
+        "none"
+      } else {
+        available_tools.join(", ")
+      }
+      "Tool '\{tool_name}' not found. Available tools: \{available}"
+    }
+    ToolParameterValidationError(tool_name~, description~) =>
+      "Invalid parameters for tool '\{tool_name}': \{description}"
+    InvalidToolResultError(tool_name~, description~) =>
+      "Tool '\{tool_name}' returned invalid result: \{description}"
+    ToolResultEncodingError(tool_name~, description~, ..) =>
+      "Failed to encode result for tool '\{tool_name}': \{description}"
+    ToolConfigurationError(tool_name~, description~) =>
+      "Invalid configuration for tool '\{tool_name}': \{description}"
+    ToolkitRequiredError(pending_approvals~, ..) => {
+      let tools = pending_approvals.join(", ")
+      "Toolkit required to resolve pending tool approvals: \{tools}"
+    }
+    InvalidUserInputError(description~) => "Invalid user input: \{description}"
+  }
+}
+
+///|
 /// Map an HTTP status code to an `AiErrorReason` (Effect
 /// `AiError.reasonFromHttpStatus`).
 pub fn reason_from_http_status(
@@ -243,6 +375,10 @@ pub fn reason_from_http_status(
   description? : String,
 ) -> AiErrorReason {
   ignore(body)
+  let description = match description {
+    Some("") => None
+    other => other
+  }
   match status {
     400 =>
       InvalidRequestError(
@@ -356,6 +492,27 @@ pub fn AiError::reason(self : AiError) -> AiErrorReason {
   match self {
     Failed(reason~, ..) => reason
   }
+}
+
+///|
+/// Delegates to `self.reason().is_retryable()` (Effect `AiError.isRetryable`).
+pub fn AiError::is_retryable(self : AiError) -> Bool {
+  self.reason().is_retryable()
+}
+
+///|
+/// Delegates to `RateLimitError.retry_after` if present (Effect `AiError.retryAfter`).
+pub fn AiError::retry_after(self : AiError) -> @Concurrent.Duration? {
+  match self.reason() {
+    RateLimitError(retry_after~, ..) => retry_after
+    _ => None
+  }
+}
+
+///|
+/// Formatted error message matching Effect `AiError.message`.
+pub fn AiError::message(self : AiError) -> String {
+  "\{self.source()}.\{self.operation()}: \{self.reason().message()}"
 }
 
 ///|

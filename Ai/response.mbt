@@ -321,11 +321,7 @@ pub fn ResponsePart::part_type(self : ResponsePart) -> String {
     ToolResult(..) => "tool-result"
     ToolApprovalRequest(..) => "tool-approval-request"
     File(..) => "file"
-    Source(source~) =>
-      match source {
-        Document(..) => "document-source"
-        Url(..) => "url-source"
-      }
+    Source(..) => "source"
     ResponseMetadata(..) => "response-metadata"
     Finish(..) => "finish"
     Error(..) => "error"
@@ -845,6 +841,33 @@ pub fn ResponsePart::from_json(j : Json) -> ResponsePart? {
             ),
           )
         }
+        "source" =>
+          match json_string_field(m, "sourceType") {
+            Some("url") =>
+              Some(
+                Source(
+                  source=Url(
+                    id=json_string_field(m, "id").unwrap_or(""),
+                    url=json_string_field(m, "url").unwrap_or(""),
+                    title=json_string_field(m, "title").unwrap_or(""),
+                    metadata~,
+                  ),
+                ),
+              )
+            Some("document") =>
+              Some(
+                Source(
+                  source=Document(
+                    id=json_string_field(m, "id").unwrap_or(""),
+                    media_type=json_string_field(m, "mediaType").unwrap_or(""),
+                    title=json_string_field(m, "title").unwrap_or(""),
+                    file_name=json_string_field(m, "fileName"),
+                    metadata~,
+                  ),
+                ),
+              )
+            _ => None
+          }
         "document-source" =>
           Some(
             Source(

@@ -197,10 +197,13 @@ pub fn with_run_lifecycle_parts(ArrayView[AgUiEvent], thread_id~ : String, run_i
 pub(all) suberror AiError {
   Failed(source~ : String, operation~ : String, reason~ : AiErrorReason)
 }
+pub fn AiError::is_retryable(Self) -> Bool
 pub fn AiError::make(source~ : String, operation~ : String, reason~ : AiErrorReason) -> Self
+pub fn AiError::message(Self) -> String
 pub fn AiError::operation(Self) -> String
 pub fn AiError::output(Self, &Logger) -> Unit
 pub fn AiError::reason(Self) -> AiErrorReason
+pub fn AiError::retry_after(Self) -> @Concurrent.Duration?
 pub fn AiError::source(Self) -> String
 pub fn AiError::to_string(Self) -> String
 pub impl Show for AiError
@@ -376,6 +379,8 @@ pub(all) enum AiErrorReason {
   InvalidUserInputError(description~ : String)
 }
 pub fn AiErrorReason::description(Self) -> String?
+pub fn AiErrorReason::is_retryable(Self) -> Bool
+pub fn AiErrorReason::message(Self) -> String
 pub fn AiErrorReason::tag(Self) -> String
 
 pub(all) struct AnthropicConfig {

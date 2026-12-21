@@ -1954,6 +1954,778 @@ async fn oai_run_transcription(input : Json) -> Json {
 }
 
 ///|
+
+///|
+fn oai_strip_prompt_full(p : @Ai.Prompt) -> Json {
+  let out : Array[Json] = []
+  for m in p.content {
+    match m {
+      System(content~, ..) =>
+        out.push(
+          Json::object({
+            "role": Json::string("system"),
+            "content": Json::string(content),
+          }),
+        )
+      User(content~, ..) | Assistant(content~, ..) | Tool(content~, ..) => {
+        let parts : Array[Json] = []
+        for pt in content {
+          match pt {
+            Text(text~, ..) =>
+              parts.push(
+                Json::object({
+                  "type": Json::string("text"),
+                  "text": Json::string(text),
+                }),
+              )
+            Reasoning(text~, ..) =>
+              parts.push(
+                Json::object({
+                  "type": Json::string("reasoning"),
+                  "text": Json::string(text),
+                }),
+              )
+            File(media_type~, file_name~, data~, ..) => {
+              let data_str = match data {
+                Base64(s) | Url(s) => s
+                Bytes(b) => @base64.encode(b[:])
+              }
+              let fm : Map[String, Json] = {
+                "type": Json::string("file"),
+                "mediaType": Json::string(media_type),
+                "data": Json::string(data_str),
+              }
+              if file_name is Some(n) {
+                fm["fileName"] = Json::string(n)
+              }
+              parts.push(Json::object(fm))
+            }
+            ToolCall(id~, name~, params~, provider_executed~, ..) =>
+              parts.push(
+                Json::object({
+                  "type": Json::string("tool-call"),
+                  "id": Json::string(id),
+                  "name": Json::string(name),
+                  "params": params,
+                  "providerExecuted": Json::boolean(provider_executed),
+                }),
+              )
+            ToolResult(id~, name~, is_failure~, result~, provider_executed~, ..) =>
+              parts.push(
+                Json::object({
+                  "type": Json::string("tool-result"),
+                  "id": Json::string(id),
+                  "name": Json::string(name),
+                  "isFailure": Json::boolean(is_failure),
+                  "result": result,
+                  "providerExecuted": Json::boolean(provider_executed),
+                }),
+              )
+            ToolApprovalRequest(approval_id~, tool_call_id~, ..) =>
+              parts.push(
+                Json::object({
+                  "type": Json::string("tool-approval-request"),
+                  "approvalId": Json::string(approval_id),
+                  "toolCallId": Json::string(tool_call_id),
+                }),
+              )
+            ToolApprovalResponse(approval_id~, approved~, reason~, ..) => {
+              let rm : Map[String, Json] = {
+                "type": Json::string("tool-approval-response"),
+                "approvalId": Json::string(approval_id),
+                "approved": Json::boolean(approved),
+              }
+              if reason is Some(r) {
+                rm["reason"] = Json::string(r)
+              }
+              parts.push(Json::object(rm))
+            }
+          }
+        }
+        out.push(
+          Json::object({
+            "role": Json::string(m.role()),
+            "content": Json::array(parts),
+          }),
+        )
+      }
+    }
+  }
+  Json::array(out)
+}
+
+///|
+fn oai_run_prompt_json_roundtrip(input : Json) -> Json raise {
+  guard input is Object(o) && o.get("messages") is Some(msgs) else {
+    fail("ai oracle prompt_json_roundtrip: expected messages")
+  }
+  let p = oai_prompt_from_input(msgs)
+  let encoded = p.to_json()
+  let decoded = match @Ai.Prompt::from_json(encoded) {
+    Some(v) => v
+    None => fail("ai oracle prompt_json_roundtrip: from_json failed")
+  }
+  oai_strip_prompt_full(decoded)
+}
+
+///|
+fn oai_run_prompt_op_v2(input : Json) -> Json raise {
+  guard input is Object(o) && o.get("messages") is Some(msgs) else {
+    fail("ai oracle prompt_op_v2: expected messages")
+  }
+  let op = oai_str(o, "op")
+  let p = oai_prompt_from_input(msgs)
+  let res = match op {
+    "setSystem" => p.set_system(oai_str(o, "arg"))
+    "prependSystem" => p.prepend_system(oai_str(o, "arg"))
+    "appendSystem" => p.append_system(oai_str(o, "arg"))
+    "concat" => {
+      let other = oai_prompt_from_input(o.get("arg").unwrap_or(Json::array([])))
+      p.concat(other)
+    }
+    _ => fail("ai oracle prompt_op_v2: unknown op \{op}")
+  }
+  oai_strip_prompt_full(res)
+}
+
+///|
+fn oai_run_tool_model_output_to_text(input : Json) -> Json raise {
+  guard input is Object(o) && o.get("parts") is Some(Array(arr)) else {
+    fail("ai oracle tool_model_output_to_text: expected parts")
+  }
+  let parts : Array[@Ai.PromptPart] = []
+  for item in arr {
+    match @Ai.PromptPart::from_json(item) {
+      Some(p) => parts.push(p)
+      None => fail("ai oracle tool_model_output_to_text: bad part")
+    }
+  }
+  Json::string(@Ai.tool_model_output_to_text(parts[:]))
+}
+
+///|
+fn oai_parse_resp_part(item : Json) -> @Ai.ResponsePart raise {
+  guard item is Object(o) else { fail("ai oracle resp_part: expected object") }
+  let typ = oai_str(o, "type")
+  match typ {
+    "text" => @Ai.text_response(text=oai_str(o, "text"))
+    "text-start" => @Ai.text_start_response(id=oai_str(o, "id"))
+    "text-delta" =>
+      @Ai.text_delta_response(id=oai_str(o, "id"), delta=oai_str(o, "delta"))
+    "text-end" => @Ai.text_end_response(id=oai_str(o, "id"))
+    "reasoning" => @Ai.reasoning_response(text=oai_str(o, "text"))
+    "reasoning-start" => @Ai.reasoning_start_response(id=oai_str(o, "id"))
+    "reasoning-delta" =>
+      @Ai.reasoning_delta_response(
+        id=oai_str(o, "id"),
+        delta=oai_str(o, "delta"),
+      )
+    "reasoning-end" => @Ai.reasoning_end_response(id=oai_str(o, "id"))
+    "tool-params-start" =>
+      ToolParamsStart(
+        id=oai_str(o, "id"),
+        name=oai_str(o, "name"),
+        provider_executed=o.get("providerExecuted") is Some(True),
+        metadata=@Ai.ProviderOptions::empty(),
+      )
+    "tool-params-delta" =>
+      ToolParamsDelta(
+        id=oai_str(o, "id"),
+        delta=oai_str(o, "delta"),
+        metadata=@Ai.ProviderOptions::empty(),
+      )
+    "tool-params-end" =>
+      ToolParamsEnd(id=oai_str(o, "id"), metadata=@Ai.ProviderOptions::empty())
+    "tool-call" =>
+      @Ai.tool_call_response(
+        id=oai_str(o, "id"),
+        name=oai_str(o, "name"),
+        params=o.get("params").unwrap_or(Json::object({})),
+        provider_executed=o.get("providerExecuted") is Some(True),
+      )
+    "tool-result" =>
+      @Ai.tool_result_response(
+        id=oai_str(o, "id"),
+        name=oai_str(o, "name"),
+        is_failure=o.get("isFailure") is Some(True),
+        result=o.get("result").unwrap_or(Json::null()),
+        encoded_result=o.get("encodedResult").unwrap_or(Json::null()),
+        provider_executed=o.get("providerExecuted") is Some(True),
+        preliminary=o.get("preliminary") is Some(True),
+      )
+    "tool-approval-request" =>
+      @Ai.tool_approval_request_response(
+        approval_id=oai_str(o, "approvalId"),
+        tool_call_id=oai_str(o, "toolCallId"),
+      )
+    "file" => {
+      let bytes : Array[Byte] = []
+      if o.get("data") is Some(Array(arr)) {
+        for v in arr {
+          if v is Number(n, ..) {
+            bytes.push(n.to_int().to_byte())
+          }
+        }
+      }
+      File(
+        media_type=oai_str(o, "mediaType"),
+        data=Bytes::from_array(bytes[:]),
+        metadata=@Ai.ProviderOptions::empty(),
+      )
+    }
+    "source" =>
+      if oai_str(o, "sourceType") == "url" {
+        Source(
+          source=Url(
+            id=oai_str(o, "id"),
+            url=oai_str(o, "url"),
+            title=oai_str(o, "title"),
+            metadata=@Ai.ProviderOptions::empty(),
+          ),
+        )
+      } else {
+        Source(
+          source=Document(
+            id=oai_str(o, "id"),
+            media_type=oai_str(o, "mediaType"),
+            title=oai_str(o, "title"),
+            file_name=match o.get("fileName") {
+              Some(String(s)) => Some(s)
+              _ => None
+            },
+            metadata=@Ai.ProviderOptions::empty(),
+          ),
+        )
+      }
+    "response-metadata" =>
+      ResponseMetadata(
+        id=match o.get("id") {
+          Some(String(s)) => Some(s)
+          _ => None
+        },
+        model_id=match o.get("modelId") {
+          Some(String(s)) => Some(s)
+          _ => None
+        },
+        timestamp=None,
+        metadata=@Ai.ProviderOptions::empty(),
+      )
+    "finish" =>
+      @Ai.finish_response(
+        reason=@Ai.FinishReason::from_string(oai_str(o, "reason")),
+        usage=@Ai.Usage::empty(),
+      )
+    "error" =>
+      Error(
+        error=Json::string(oai_str(o, "error")),
+        metadata=@Ai.ProviderOptions::empty(),
+      )
+    _ => fail("ai oracle resp_part: unknown type \{typ}")
+  }
+}
+
+///|
+fn oai_run_prompt_from_response_parts_v2(input : Json) -> Json raise {
+  guard input is Object(o) && o.get("parts") is Some(Array(arr)) else {
+    fail("ai oracle prompt_from_response_parts_v2: expected parts")
+  }
+  let parts : Array[@Ai.ResponsePart] = []
+  for item in arr {
+    parts.push(oai_parse_resp_part(item))
+  }
+  oai_strip_prompt_full(@Ai.Prompt::from_response_parts(parts[:]))
+}
+
+///|
+fn oai_run_response_finish_reason(input : Json) -> Json raise {
+  guard input is Object(o) else {
+    fail("ai oracle finish_reason: expected obj")
+  }
+  let fr = @Ai.FinishReason::from_string(oai_str(o, "reason"))
+  let part = @Ai.finish_response(reason=fr, usage=@Ai.Usage::empty())
+  Json::object({
+    "type": Json::string(part.part_type()),
+    "reason": Json::string(fr.to_string()),
+  })
+}
+
+///|
+fn oai_run_response_usage(input : Json) -> Json {
+  let u = @Ai.Usage::from_json(input)
+  let rt = @Ai.Usage::from_json(u.to_json())
+  let opt_num = fn(v : Int32?) -> Json {
+    match v {
+      Some(n) => Json::number(n.to_double())
+      None => Json::null()
+    }
+  }
+  Json::object({
+    "inputUncached": opt_num(rt.input_tokens.uncached),
+    "inputTotal": opt_num(rt.input_tokens.total),
+    "inputCacheRead": opt_num(rt.input_tokens.cache_read),
+    "inputCacheWrite": opt_num(rt.input_tokens.cache_write),
+    "outputTotal": opt_num(rt.output_tokens.total),
+    "outputText": opt_num(rt.output_tokens.text),
+    "outputReasoning": opt_num(rt.output_tokens.reasoning),
+  })
+}
+
+///|
+fn oai_run_response_part_roundtrip(input : Json) -> Json raise {
+  let part = oai_parse_resp_part(input)
+  let encoded = part.to_json()
+  let decoded = @Ai.ResponsePart::from_json(encoded)
+  let ok = decoded is Some(_)
+  let typ = match decoded {
+    Some(p) => p.part_type()
+    None => part.part_type()
+  }
+  Json::object({ "type": Json::string(typ), "isPart": Json::boolean(ok) })
+}
+
+///|
+fn oai_run_response_helpers(input : Json) -> Json raise {
+  guard input is Object(o) && o.get("parts") is Some(Array(arr)) else {
+    fail("ai oracle response_helpers: expected parts")
+  }
+  let parts : Array[@Ai.ResponsePart] = []
+  for item in arr {
+    parts.push(oai_parse_resp_part(item))
+  }
+  let tcs = @Ai.response_tool_calls(parts[:]).map(fn(tc) {
+    match tc {
+      ToolCall(id~, name~, ..) =>
+        Json::object({ "id": Json::string(id), "name": Json::string(name) })
+      _ => Json::null()
+    }
+  })
+  let trs = @Ai.response_tool_results(parts[:]).map(fn(tr) {
+    match tr {
+      ToolResult(id~, name~, is_failure~, ..) =>
+        Json::object({
+          "id": Json::string(id),
+          "name": Json::string(name),
+          "isFailure": Json::boolean(is_failure),
+        })
+      _ => Json::null()
+    }
+  })
+  Json::object({
+    "text": Json::string(@Ai.response_text(parts[:])),
+    "reasoningText": match @Ai.response_reasoning_text(parts[:]) {
+      Some(s) => Json::string(s)
+      None => Json::null()
+    },
+    "finishReason": Json::string(
+      @Ai.response_finish_reason(parts[:]).to_string(),
+    ),
+    "toolCalls": Json::array(tcs),
+    "toolResults": Json::array(trs),
+  })
+}
+
+///|
+fn oai_run_tool_meta(input : Json) -> Json raise {
+  guard input is Object(o) else { fail("ai oracle tool_meta: expected obj") }
+  let kind = oai_str(o, "kind")
+  let desc = match o.get("description") {
+    Some(String(s)) => Some(s)
+    _ => None
+  }
+  let strict = match o.get("strict") {
+    Some(True) => Some(true)
+    Some(False) => Some(false)
+    _ => None
+  }
+  let title = match o.get("title") {
+    Some(String(s)) => Some(s)
+    _ => None
+  }
+  let tool = match kind {
+    "user" => {
+      let fm : @Ai.FailureMode = match o.get("failureMode") {
+        Some(String("return")) => Result
+        _ => Error
+      }
+      @Ai.Tool::make(
+        oai_str(o, "name"),
+        description?=desc,
+        failure_mode=fm,
+        annotations=@Ai.ToolAnnotations::make(title?, strict?),
+      )
+    }
+    "dynamic" => @Ai.Tool::dynamic(oai_str(o, "name"), description?=desc)
+    "provider" =>
+      @Ai.Tool::provider_defined(
+        id=oai_str(o, "id"),
+        name=oai_str(o, "customName"),
+        provider_name=oai_str(o, "providerName"),
+      )
+    _ => fail("ai oracle tool_meta: unknown kind \{kind}")
+  }
+  Json::object({
+    "name": Json::string(tool.name),
+    "isUserDefined": Json::boolean(tool.is_user_defined()),
+    "isProviderDefined": Json::boolean(tool.is_provider_defined()),
+    "isDynamic": Json::boolean(tool.is_dynamic()),
+    "isClientExecuted": Json::boolean(tool.is_client_executed()),
+    "description": match tool.get_description() {
+      Some(s) => Json::string(s)
+      None => Json::null()
+    },
+    "strict": match tool.get_strict_mode() {
+      Some(b) => Json::boolean(b)
+      None => Json::null()
+    },
+  })
+}
+
+///|
+fn oai_run_tool_name_mapper(input : Json) -> Json raise {
+  guard input is Object(o) else { fail("ai oracle mapper: expected obj") }
+  let p1 = @Ai.Tool::provider_defined(
+    id="openai.web_search",
+    name="my_web",
+    provider_name="web_search_preview",
+  )
+  let p2 = @Ai.Tool::provider_defined(
+    id="anthropic.bash",
+    name="shell",
+    provider_name="bash_20250124",
+  )
+  let u1 = @Ai.Tool::make("add")
+  let mapper = @Ai.NameMapper::new([p1, p2, u1][:])
+  let key = oai_str(o, "key")
+  if oai_str(o, "dir") == "toProvider" {
+    Json::string(mapper.get_provider_name(key))
+  } else {
+    Json::string(mapper.get_custom_name(key))
+  }
+}
+
+///|
+fn oai_run_secure_json_parse(input : Json) -> Json raise {
+  guard input is Object(o) else { fail("ai oracle secure_json: expected obj") }
+  match @Ai.unsafe_secure_json_parse(oai_str(o, "text")) {
+    Ok(v) => Json::object({ "ok": Json::boolean(true), "value": v })
+    Err(msg) =>
+      Json::object({
+        "ok": Json::boolean(false),
+        "forbidden": Json::boolean(msg.contains("forbidden prototype property")),
+      })
+  }
+}
+
+///|
+fn oai_run_toolkit_op(input : Json) -> Json raise {
+  guard input is Object(o) else { fail("ai oracle toolkit_op: expected obj") }
+  let t_add = @Ai.Tool::make("add")
+  let t_echo = @Ai.Tool::make("echo")
+  let t_fail_err = @Ai.Tool::make("fail_err", failure_mode=Error)
+  let t_fail_ret = @Ai.Tool::make("fail_ret", failure_mode=Result)
+  let empty_tk = @Ai.Toolkit::empty()
+  let tk1 = @Ai.Toolkit::make([t_add, t_echo][:])
+  let tk2 = @Ai.Toolkit::make([t_echo, t_fail_err, t_fail_ret][:])
+  let merged = tk1.merge(tk2)
+  let tk = match oai_str(o, "op") {
+    "empty_names" => empty_tk
+    "make_names" => tk1
+    "merge_names" => merged
+    other => fail("ai oracle toolkit_op: unknown \{other}")
+  }
+  let names = tk.tool_list().map(fn(t) { t.name })
+  names.sort()
+  Json::array(names.map(fn(n) { Json::string(n) }))
+}
+
+///|
+fn oai_run_toolkit_handle(input : Json) -> Json raise {
+  guard input is Object(o) else {
+    fail("ai oracle toolkit_handle: expected obj")
+  }
+  let t_add = @Ai.Tool::make("add")
+  let t_echo = @Ai.Tool::make("echo")
+  let t_fail_err = @Ai.Tool::make("fail_err", failure_mode=Error)
+  let t_fail_ret = @Ai.Tool::make("fail_ret", failure_mode=Result)
+  let tk = @Ai.Toolkit::make([t_add, t_echo, t_fail_err, t_fail_ret][:])
+    .with_handler("add", fn(params) {
+      match params {
+        Object(m) => {
+          let a = match m.get("a") {
+            Some(Number(n, ..)) => n
+            _ => 0.0
+          }
+          let b = match m.get("b") {
+            Some(Number(n, ..)) => n
+            _ => 0.0
+          }
+          Json::number(a + b)
+        }
+        _ => Json::number(0.0)
+      }
+    })
+    .with_handler("echo", fn(params) {
+      match params {
+        Object(m) =>
+          match m.get("s") {
+            Some(String(s)) => Json::string("echo:" + s)
+            _ => Json::string("echo:")
+          }
+        _ => Json::string("echo:")
+      }
+    })
+    .with_handler("fail_err", fn(_params) raise @Ai.AiError {
+      raise @Ai.AiError::make(
+        source="Toolkit",
+        operation="fail_err",
+        reason=UnknownError(
+          description=Some("kaboom"),
+          metadata=Map([]),
+          http=None,
+        ),
+      )
+    })
+    .with_handler_context("fail_ret", fn(_params, _ctx) {
+      {
+        result: Json::string("soft_fail"),
+        is_failure: true,
+        failure_origin: Some(Handler),
+        preliminary: false,
+        encoded_result: Json::string("soft_fail"),
+      }
+    })
+  let name = oai_str(o, "name")
+  let params = o.get("params").unwrap_or(Json::object({}))
+  let res : Result[@Ai.HandlerResult, @Ai.AiError] = try
+    Ok(tk.handle(name, params))
+  catch {
+    e => Err(e)
+  } noraise {
+    v => v
+  }
+  match res {
+    Ok(hr) =>
+      Json::object({
+        "ok": Json::boolean(true),
+        "isFailure": Json::boolean(hr.is_failure),
+        "result": hr.result,
+        "encodedResult": hr.encoded_result,
+      })
+    Err(e) => {
+      let tag = e.reason().tag()
+      let raw = if tag == "UnknownError" {
+        match e.reason().description() {
+          Some(d) => Json::string(d)
+          None => Json::null()
+        }
+      } else {
+        Json::null()
+      }
+      Json::object({
+        "ok": Json::boolean(false),
+        "tag": Json::string(if tag == "UnknownError" { "error" } else { tag }),
+        "raw": raw,
+      })
+    }
+  }
+}
+
+///|
+fn oai_run_ai_error_reason(input : Json) -> Json raise {
+  guard input is Object(o) else {
+    fail("ai oracle ai_error_reason: expected obj")
+  }
+  let tag = oai_str(o, "tag")
+  let opt_s = fn(k : String) -> String? {
+    match o.get(k) {
+      Some(String(s)) => Some(s)
+      _ => None
+    }
+  }
+  let reason : @Ai.AiErrorReason = match tag {
+    "NetworkError" => {
+      let kind : @Ai.NetworkErrorKind = match oai_str(o, "reason") {
+        "TransportError" => TransportError
+        "EncodeError" => EncodeError
+        _ => InvalidUrlError
+      }
+      NetworkError(
+        reason=kind,
+        operation=oai_str(o, "method"),
+        url=oai_str(o, "url"),
+        description=opt_s("description"),
+        cause=None,
+      )
+    }
+    "RateLimitError" => {
+      let ra = match o.get("retryAfterMs") {
+        Some(Number(ms, ..)) =>
+          Some(@Concurrent.Duration::millis(ms.to_int64()))
+        _ => None
+      }
+      RateLimitError(retry_after=ra, metadata=Map([]), http=None)
+    }
+    "QuotaExhaustedError" =>
+      QuotaExhaustedError(
+        reset_at=opt_s("resetAt"),
+        metadata=Map([]),
+        http=None,
+      )
+    "AuthenticationError" => {
+      let kind : @Ai.AuthenticationKind = match oai_str(o, "kind") {
+        "InvalidKey" => InvalidKey
+        "ExpiredKey" => ExpiredKey
+        "MissingKey" => MissingKey
+        "InsufficientPermissions" => InsufficientPermissions
+        _ => Unknown
+      }
+      AuthenticationError(
+        kind~,
+        description=opt_s("description"),
+        metadata=Map([]),
+        http=None,
+      )
+    }
+    "ContentPolicyError" =>
+      ContentPolicyError(
+        description=oai_str(o, "description"),
+        metadata=Map([]),
+        http=None,
+      )
+    "InvalidRequestError" =>
+      InvalidRequestError(
+        parameter=opt_s("parameter"),
+        constraint=opt_s("constraint"),
+        description=opt_s("description"),
+        metadata=Map([]),
+        http=None,
+      )
+    "InternalProviderError" =>
+      InternalProviderError(
+        description=oai_str(o, "description"),
+        metadata=Map([]),
+        http=None,
+      )
+    "InvalidResponseError" =>
+      InvalidResponseError(
+        description=oai_str(o, "description"),
+        metadata=Map([]),
+        http=None,
+      )
+    "InvalidOutputError" =>
+      InvalidOutputError(
+        description=oai_str(o, "description"),
+        metadata=Map([]),
+        usage=None,
+      )
+    "StructuredOutputError" =>
+      StructuredOutputError(
+        description=oai_str(o, "description"),
+        response_text=oai_str(o, "responseText"),
+        metadata=Map([]),
+        usage=None,
+      )
+    "UnsupportedSchemaError" =>
+      UnsupportedSchemaError(
+        description=oai_str(o, "description"),
+        metadata=Map([]),
+      )
+    "UnknownError" =>
+      UnknownError(
+        description=opt_s("description"),
+        metadata=Map([]),
+        http=None,
+      )
+    "ToolNotFoundError" => {
+      let avail : Array[String] = match o.get("availableTools") {
+        Some(Array(arr)) =>
+          arr.map(fn(x) {
+            match x {
+              String(s) => s
+              _ => ""
+            }
+          })
+        _ => []
+      }
+      ToolNotFoundError(tool_name=oai_str(o, "toolName"), available_tools=avail)
+    }
+    "ToolParameterValidationError" =>
+      ToolParameterValidationError(
+        tool_name=oai_str(o, "toolName"),
+        description=oai_str(o, "description"),
+      )
+    "InvalidToolResultError" =>
+      InvalidToolResultError(
+        tool_name=oai_str(o, "toolName"),
+        description=oai_str(o, "description"),
+      )
+    "ToolResultEncodingError" =>
+      ToolResultEncodingError(
+        tool_name=oai_str(o, "toolName"),
+        tool_result=Json::object({}),
+        description=oai_str(o, "description"),
+      )
+    "ToolConfigurationError" =>
+      ToolConfigurationError(
+        tool_name=oai_str(o, "toolName"),
+        description=oai_str(o, "description"),
+      )
+    "ToolkitRequiredError" => {
+      let pending : Array[String] = match o.get("pendingApprovals") {
+        Some(Array(arr)) =>
+          arr.map(fn(x) {
+            match x {
+              String(s) => s
+              _ => ""
+            }
+          })
+        _ => []
+      }
+      ToolkitRequiredError(pending_approvals=pending, description=None)
+    }
+    "InvalidUserInputError" =>
+      InvalidUserInputError(description=oai_str(o, "description"))
+    _ => fail("ai oracle ai_error_reason: unknown tag \{tag}")
+  }
+  let err = @Ai.AiError::make(
+    source="OpenAi",
+    operation="generateText",
+    reason~,
+  )
+  Json::object({
+    "tag": Json::string(reason.tag()),
+    "isRetryable": Json::boolean(reason.is_retryable()),
+    "reasonMessage": Json::string(reason.message()),
+    "errorIsRetryable": Json::boolean(err.is_retryable()),
+    "errorMessage": Json::string(err.message()),
+    "hasRetryAfter": Json::boolean(err.retry_after() is Some(_)),
+  })
+}
+
+///|
+fn oai_run_reason_from_http_status_v2(input : Json) -> Json raise {
+  guard input is Object(o) else {
+    fail("ai oracle reason_from_http_status_v2: expected obj")
+  }
+  let status = oai_opt_int32(o, "status").unwrap_or(500)
+  let description = match o.get("description") {
+    Some(String(s)) => Some(s)
+    _ => None
+  }
+  let r = @Ai.reason_from_http_status(status, description?)
+  let kind : Json = match r {
+    AuthenticationError(kind~, ..) => Json::string(kind.tag())
+    _ => Json::null()
+  }
+  Json::object({
+    "tag": Json::string(r.tag()),
+    "kind": kind,
+    "isRetryable": Json::boolean(r.is_retryable()),
+    "message": Json::string(r.message()),
+  })
+}
+
+///|
 async test "oracle ai: live Effect 4.2.0 AI SDK and HTTP providers match Effect" {
   let doc = @json.parse(oracle_ai_fixture)
   guard doc is Object(top) && top.get("cases") is Some(Array(cases)) else {
@@ -2047,6 +2819,31 @@ async test "oracle ai: live Effect 4.2.0 AI SDK and HTTP providers match Effect"
       "decision_image" => oai_run_decision_image(input)
       "decision_model" => oai_run_decision_model(input)
       "decision_request" => oai_run_decision_request(input)
+      "prompt_json_roundtrip" => oai_run_prompt_json_roundtrip(input)
+      "prompt_op_v2" => oai_run_prompt_op_v2(input)
+      "tool_model_output_to_text" => oai_run_tool_model_output_to_text(input)
+      "prompt_from_response_parts_v2" =>
+        oai_run_prompt_from_response_parts_v2(input)
+      "response_finish_reason" => oai_run_response_finish_reason(input)
+      "response_usage" => oai_run_response_usage(input)
+      "response_part_roundtrip" => oai_run_response_part_roundtrip(input)
+      "response_helpers" => oai_run_response_helpers(input)
+      "tool_meta" => oai_run_tool_meta(input)
+      "tool_name_mapper" => oai_run_tool_name_mapper(input)
+      "secure_json_parse" => oai_run_secure_json_parse(input)
+      "toolkit_op" => oai_run_toolkit_op(input)
+      "stringify_tool_arguments" =>
+        Json::string(
+          @Ai.stringify_tool_arguments(
+            match input {
+              Object(o) => o.get("params").unwrap_or(Json::null())
+              _ => Json::null()
+            },
+          ),
+        )
+      "toolkit_handle" => oai_run_toolkit_handle(input)
+      "ai_error_reason" => oai_run_ai_error_reason(input)
+      "reason_from_http_status_v2" => oai_run_reason_from_http_status_v2(input)
       _ => fail("ai oracle: unknown op \{op}")
     }
   })

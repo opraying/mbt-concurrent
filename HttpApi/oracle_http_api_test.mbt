@@ -664,7 +664,12 @@ fn ohttp_path_case(input : Json) -> Json raise {
   })
   // A closed params schema lacking a segment-leading ":name" aborts when the
   // endpoint is declared (Effect throws); an abort cannot be observed here.
+  // Without a `params` key no schema is declared, so ":name" stays literal.
+  let declared = ohttp_field(input, "params") is Some(_)
   for segment in path.split("/") {
+    if !declared {
+      break
+    }
     if segment.has_prefix(":") && !segment.has_prefix("::") {
       let name = segment[1:]
         .iter()
@@ -714,6 +719,20 @@ fn ohttp_path_case(input : Json) -> Json raise {
 
 ///|
 fn ohttp_prefix_case(input : Json) -> Json raise {
+  // Wave 24 shape: api/group/endpoint prefixes, no params schema; the result
+  // is the single OpenAPI path key.
+  if ohttp_field(input, "endpoint") is Some(_) {
+    let ep = ohttp_str(input, "endpoint").unwrap_or("")
+    let group = @HttpApi.HttpApiGroup::make("g")
+      .add(@HttpApi.HttpApiEndpoint::get("e", ep))
+      .prefix(ohttp_str(input, "group").unwrap_or(""))
+    let doc = @HttpApi.OpenApi::from_api_json(
+      @HttpApi.HttpApi::make("p")
+      .add(group)
+      .prefix(ohttp_str(input, "api").unwrap_or("")),
+    )
+    return Json::string(ohttp_single_path(doc))
+  }
   let path = ohttp_str(input, "path").unwrap_or("")
   let prefix = ohttp_str(input, "prefix").unwrap_or("")
   let e : Map[String, Json] = Map([
@@ -822,6 +841,58 @@ fn ohttp_status_case(input : Json) -> Json raise {
 }
 
 ///|
+/// Wave 24 `http_api_error`: status of a built-in `HttpApiError` class (and of
+/// its `*NoContent` variant) plus the encoded `{"_tag": ...}` body. Effect's
+/// `HttpApiSchema.isNoContent` is recorded on the schema object itself, which
+/// is never a no-content AST, so the recorded value is `false`.
+fn ohttp_error_case(input : Json) -> Json raise {
+  let name = ohttp_str(input, "name").unwrap_or("")
+  let (_schema, status) = ohttp_builtin(name)
+  if ohttp_bool(input, "noContent") {
+    { "status": status.to_double(), "isNoContent": false }
+  } else {
+    match @HttpApi.HttpApiError::from_status(status) {
+      err => { "status": status.to_double(), "body": err.to_json() }
+    }
+  }
+}
+
+///|
+/// Wave 24 `security.scheme`: OpenAPI security scheme object produced for a
+/// security middleware whose single scheme is named after the case label.
+fn ohttp_security_scheme_case(input : Json) -> Json raise {
+  let ann = ohttp_field(input, "ann").unwrap_or(Json::object(Map([])))
+  let d : Map[String, Json] = Map([])
+  if input is Object(o) {
+    for k, v in o {
+      d[k] = v
+    }
+  }
+  if ann is Object(a) {
+    for k, v in a {
+      d[k] = v
+    }
+  }
+  let label = "scheme"
+  let scheme = ohttp_security(label, Json::object(d))
+  let mw = @HttpApi.HttpApiMiddleware::security("TmpMw", [scheme], async fn(
+    _cred,
+    _req,
+  ) {
+    @async.pause()
+    Success(@Layer.Context::empty())
+  })
+  let api = @HttpApi.HttpApi::make("sec").add(
+    @HttpApi.HttpApiGroup::make("g").add(
+      @HttpApi.HttpApiEndpoint::get("e", "/e").middleware(mw),
+    ),
+  )
+  ohttp_lookup(@HttpApi.OpenApi::from_api_json(api), [
+    "components", "securitySchemes", label,
+  ])
+}
+
+///|
 fn ohttp_runner() -> (String, Json) -> Json raise {
   let docs : Map[String, Json] = Map([])
   let doc_of = fn(input : Json) raise {
@@ -865,6 +936,8 @@ fn ohttp_runner() -> (String, Json) -> Json raise {
       "url" => ohttp_url_case(input)
       "status" => ohttp_status_case(input)
       "group" | "middleware.securityScheme" => ohttp_group_case(op, input)
+      "http_api_error" => ohttp_error_case(input)
+      "security.scheme" => ohttp_security_scheme_case(input)
       other => fail("http_api oracle: unknown op \{other}")
     }
   }

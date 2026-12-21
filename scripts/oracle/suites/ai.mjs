@@ -2017,6 +2017,661 @@ export const suite = {
       }
     }
 
+
+    // =========================================================================
+    // 17. Wave 24 — Deep Prompt, Response, Tool/Toolkit, AiError & Wire Edges
+    // =========================================================================
+    {
+      const Duration = await load("Duration")
+      const DateTime = await load("DateTime")
+
+      // 17a. Prompt JSON roundtrips & multi-system/edge operations (~38 cases)
+      const promptRoundtrips = [
+        ["empty", []],
+        ["system_only", [{ role: "system", content: "You are helpful." }]],
+        ["user_text", [{ role: "user", content: [{ type: "text", text: "Hello world" }] }]],
+        ["user_multipart", [{ role: "user", content: [{ type: "text", text: "Look:" }, { type: "file", mediaType: "image/png", data: "aGVsbG8=" }] }]],
+        ["user_file_url", [{ role: "user", content: [{ type: "file", mediaType: "application/pdf", data: "https://example.com/doc.pdf", fileName: "doc.pdf" }] }]],
+        ["assistant_text_reasoning", [{ role: "assistant", content: [{ type: "reasoning", text: "step 1" }, { type: "text", text: "done" }] }]],
+        ["assistant_file", [{ role: "assistant", content: [{ type: "file", mediaType: "image/jpeg", data: "AQID" }] }]],
+        ["assistant_tool_call", [{ role: "assistant", content: [{ type: "tool-call", id: "tc_1", name: "search", params: { q: "moonbit", limit: 5 }, providerExecuted: false }] }]],
+        ["assistant_provider_tool_call_and_result", [{ role: "assistant", content: [
+          { type: "tool-call", id: "tc_p", name: "web_search", params: { q: "x" }, providerExecuted: true },
+          { type: "tool-result", id: "tc_p", name: "web_search", isFailure: false, result: { hits: 2 }, providerExecuted: true },
+        ] }]],
+        ["assistant_tool_approval_request", [{ role: "assistant", content: [{ type: "tool-approval-request", approvalId: "ap_1", toolCallId: "tc_1" }] }]],
+        ["tool_result_ok", [{ role: "tool", content: [{ type: "tool-result", id: "tc_1", name: "add", isFailure: false, result: 42, providerExecuted: false }] }]],
+        ["tool_result_failure", [{ role: "tool", content: [{ type: "tool-result", id: "tc_2", name: "div", isFailure: true, result: { error: "div0" }, providerExecuted: false }] }]],
+        ["tool_result_with_model_output", [{ role: "tool", content: [{ type: "tool-result", id: "tc_3", name: "read", isFailure: false, result: "raw", modelOutput: [{ type: "text", text: "summary" }, { type: "file", mediaType: "image/png", data: "AA==", fileName: "a.png" }], providerExecuted: false }] }]],
+        ["tool_approval_response_approved", [{ role: "tool", content: [{ type: "tool-approval-response", approvalId: "ap_1", approved: true }] }]],
+        ["tool_approval_response_denied_reason", [{ role: "tool", content: [{ type: "tool-approval-response", approvalId: "ap_2", approved: false, reason: "unsafe" }] }]],
+        ["multi_turn_full", [
+          { role: "system", content: "sys" },
+          { role: "user", content: [{ type: "text", text: "hi" }] },
+          { role: "assistant", content: [{ type: "reasoning", text: "hmm" }, { type: "tool-call", id: "c1", name: "f", params: { a: 1 }, providerExecuted: false }] },
+          { role: "tool", content: [{ type: "tool-result", id: "c1", name: "f", isFailure: false, result: "ok", providerExecuted: false }] },
+          { role: "assistant", content: [{ type: "text", text: "final" }] },
+        ]],
+      ]
+      const stripPromptFull = (p) =>
+        p.content.map((m) => {
+          if (m.role === "system") return { role: "system", content: m.content }
+          return {
+            role: m.role,
+            content: m.content.map((pt) => {
+              if (pt.type === "text") return { type: "text", text: pt.text }
+              if (pt.type === "reasoning") return { type: "reasoning", text: pt.text }
+              if (pt.type === "file") return { type: "file", mediaType: pt.mediaType, data: pt.data, ...(pt.fileName !== undefined ? { fileName: pt.fileName } : {}) }
+              if (pt.type === "tool-call") return { type: "tool-call", id: pt.id, name: pt.name, params: pt.params, providerExecuted: pt.providerExecuted ?? false }
+              if (pt.type === "tool-result") return { type: "tool-result", id: pt.id, name: pt.name, isFailure: pt.isFailure, result: pt.result, providerExecuted: pt.providerExecuted ?? false }
+              if (pt.type === "tool-approval-request") return { type: "tool-approval-request", approvalId: pt.approvalId, toolCallId: pt.toolCallId }
+              if (pt.type === "tool-approval-response") return { type: "tool-approval-response", approvalId: pt.approvalId, approved: pt.approved, ...(pt.reason !== undefined ? { reason: pt.reason } : {}) }
+              return { type: pt.type }
+            }),
+          }
+        })
+      for (const [label, msgs] of promptRoundtrips) {
+        const p = Prompt.make(msgs)
+        const encoded = Schema.encodeSync(Prompt.Prompt)(p)
+        const decoded = Schema.decodeUnknownSync(Prompt.Prompt)(encoded)
+        add("prompt_v2/roundtrip_" + label, "prompt_json_roundtrip", { messages: msgs }, stripPromptFull(decoded))
+      }
+
+      // 17b. Prompt operations on empty / multi-system / non-leading system (~16 cases)
+      const emptyP = Prompt.empty
+      const multiSysP = Prompt.make([
+        { role: "system", content: "s1" },
+        { role: "user", content: [{ type: "text", text: "u1" }] },
+        { role: "system", content: "s2" },
+      ])
+      const trailingSysP = Prompt.make([
+        { role: "user", content: [{ type: "text", text: "u1" }] },
+        { role: "system", content: "s_late" },
+      ])
+      const promptOpMatrix = [
+        ["set_empty", "setSystem", [], "hello"],
+        ["prepend_empty", "prependSystem", [], "pre"],
+        ["append_empty", "appendSystem", [], "post"],
+        ["set_multi_sys", "setSystem", [{ role: "system", content: "s1" }, { role: "user", content: [{ type: "text", text: "u1" }] }, { role: "system", content: "s2" }], "NEW"],
+        ["prepend_multi_sys", "prependSystem", [{ role: "system", content: "s1" }, { role: "user", content: [{ type: "text", text: "u1" }] }, { role: "system", content: "s2" }], "PRE:"],
+        ["append_multi_sys", "appendSystem", [{ role: "system", content: "s1" }, { role: "user", content: [{ type: "text", text: "u1" }] }, { role: "system", content: "s2" }], ":POST"],
+        ["set_trailing_sys", "setSystem", [{ role: "user", content: [{ type: "text", text: "u1" }] }, { role: "system", content: "s_late" }], "TOP"],
+        ["prepend_trailing_sys", "prependSystem", [{ role: "user", content: [{ type: "text", text: "u1" }] }, { role: "system", content: "s_late" }], "P:"],
+        ["append_trailing_sys", "appendSystem", [{ role: "user", content: [{ type: "text", text: "u1" }] }, { role: "system", content: "s_late" }], ":A"],
+        ["set_empty_str", "setSystem", [{ role: "system", content: "old" }], ""],
+        ["concat_two_nonempty", "concat", [{ role: "system", content: "s" }], [{ role: "user", content: [{ type: "text", text: "u" }] }]],
+        ["concat_both_empty", "concat", [], []],
+      ]
+      for (const [label, op, msgs, arg] of promptOpMatrix) {
+        const p = Prompt.make(msgs)
+        const outP =
+          op === "setSystem" ? Prompt.setSystem(p, arg)
+          : op === "prependSystem" ? Prompt.prependSystem(p, arg)
+          : op === "appendSystem" ? Prompt.appendSystem(p, arg)
+          : Prompt.concat(p, Prompt.make(arg))
+        add("prompt_v2/op_" + label, "prompt_op_v2", { op, messages: msgs, arg }, stripPromptFull(outP))
+      }
+      void emptyP; void multiSysP; void trailingSysP
+
+      // 17c. Prompt.toolModelOutputToText (~6 cases)
+      const modelOutputs = [
+        ["empty", []],
+        ["single_text", [{ type: "text", text: "hello" }]],
+        ["multi_text", [{ type: "text", text: "line1" }, { type: "text", text: "line2" }]],
+        ["file_no_name", [{ type: "file", mediaType: "image/png", data: "AA==" }]],
+        ["file_with_name", [{ type: "file", mediaType: "application/pdf", data: "AA==", fileName: "spec.pdf" }]],
+        ["mixed", [{ type: "text", text: "before" }, { type: "file", mediaType: "image/jpeg", data: "AA==", fileName: "pic.jpg" }, { type: "text", text: "after" }]],
+      ]
+      for (const [label, parts] of modelOutputs) {
+        add("prompt_v2/model_output_" + label, "tool_model_output_to_text", { parts }, Prompt.toolModelOutputToText(parts))
+      }
+
+      // 17d. Prompt.fromResponseParts (~12 cases)
+      const fromRespCases = [
+        ["empty", []],
+        ["text_only", [Response.makePart("text", { text: "hello" })]],
+        ["streaming_text_complete", [
+          Response.makePart("text-start", { id: "t1" }),
+          Response.makePart("text-delta", { id: "t1", delta: "hel" }),
+          Response.makePart("text-delta", { id: "t1", delta: "lo" }),
+          Response.makePart("text-end", { id: "t1" }),
+        ]],
+        ["streaming_text_unended_kept", [
+          Response.makePart("text-start", { id: "t1" }),
+          Response.makePart("text-delta", { id: "t1", delta: "partial" }),
+        ]],
+        ["streaming_reasoning_complete", [
+          Response.makePart("reasoning-start", { id: "r1" }),
+          Response.makePart("reasoning-delta", { id: "r1", delta: "think" }),
+          Response.makePart("reasoning-end", { id: "r1" }),
+          Response.makePart("text", { text: "ans" }),
+        ]],
+        ["streaming_reasoning_unended_dropped", [
+          Response.makePart("reasoning-start", { id: "r1" }),
+          Response.makePart("reasoning-delta", { id: "r1", delta: "dropped" }),
+          Response.makePart("text", { text: "ans" }),
+        ]],
+        ["file_part", [
+          Response.makePart("file", { mediaType: "image/png", data: new Uint8Array([1, 2, 3]) }),
+        ]],
+        ["provider_executed_tool", [
+          Response.makePart("tool-call", { id: "c1", name: "web", params: { q: "hi" }, providerExecuted: true }),
+          Response.makePart("tool-result", { id: "c1", name: "web", isFailure: false, encodedResult: "found", result: "found", providerExecuted: true }),
+        ]],
+        ["prior_tool_result_before_assistant", [
+          Response.makePart("tool-result", { id: "prior_1", name: "old", isFailure: false, encodedResult: 99, result: 99, providerExecuted: false }),
+          Response.makePart("text", { text: "after prior" }),
+        ]],
+        ["preliminary_tool_result_skipped", [
+          Response.makePart("tool-call", { id: "c1", name: "run", params: {}, providerExecuted: false }),
+          Response.makePart("tool-result", { id: "c1", name: "run", isFailure: false, encodedResult: "progress", result: "progress", providerExecuted: false, preliminary: true }),
+          Response.makePart("tool-result", { id: "c1", name: "run", isFailure: false, encodedResult: "done", result: "done", providerExecuted: false, preliminary: false }),
+        ]],
+        ["tool_approval_request", [
+          Response.makePart("tool-call", { id: "c1", name: "rm", params: { path: "/" }, providerExecuted: false }),
+          Response.makePart("tool-approval-request", { approvalId: "ap_1", toolCallId: "c1" }),
+        ]],
+        ["meta_finish_error_ignored", [
+          Response.makePart("response-metadata", { id: "resp_1", modelId: "gpt-4" }),
+          Response.makePart("finish", { reason: "stop", usage: new Response.Usage({ inputTokens: { uncached: 1, total: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 1, text: 1, reasoning: undefined } }) }),
+          Response.makePart("error", { error: "oops" }),
+        ]],
+      ]
+      for (const [label, parts] of fromRespCases) {
+        const serializedParts = parts.map((p) => {
+          if (p.type === "file") return { type: "file", mediaType: p.mediaType, data: Array.from(p.data) }
+          if (p.type === "finish") return { type: "finish", reason: p.reason }
+          return { ...p }
+        })
+        add("prompt_v2/from_resp_" + label, "prompt_from_response_parts_v2", { parts: serializedParts }, stripPromptFull(Prompt.fromResponseParts(parts)))
+      }
+
+      // 17e. Response parts, FinishReason, Usage, helpers (~44 cases)
+      const finishReasons = ["stop", "length", "content-filter", "tool-calls", "error", "pause", "other", "unknown"]
+      for (const fr of finishReasons) {
+        const part = Response.makePart("finish", {
+          reason: fr,
+          usage: new Response.Usage({
+            inputTokens: { uncached: 10, total: 12, cacheRead: 2, cacheWrite: undefined },
+            outputTokens: { total: 5, text: 5, reasoning: undefined },
+          }),
+        })
+        add("response/finish_reason_" + fr, "response_finish_reason", { reason: fr }, { type: part.type, reason: part.reason })
+      }
+
+      const usageCases = [
+        ["empty", { inputTokens: { uncached: undefined, total: undefined, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: undefined, text: undefined, reasoning: undefined } }],
+        ["basic", { inputTokens: { uncached: 10, total: 10, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 20, text: 20, reasoning: undefined } }],
+        ["cached_reasoning", { inputTokens: { uncached: 5, total: 15, cacheRead: 8, cacheWrite: 2 }, outputTokens: { total: 30, text: 12, reasoning: 18 } }],
+        ["zeros", { inputTokens: { uncached: 0, total: 0, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 0, text: 0, reasoning: 0 } }],
+      ]
+      for (const [label, u] of usageCases) {
+        const usage = new Response.Usage(u)
+        add("response/usage_" + label, "response_usage", u, {
+          inputUncached: usage.inputTokens.uncached ?? null,
+          inputTotal: usage.inputTokens.total ?? null,
+          inputCacheRead: usage.inputTokens.cacheRead ?? null,
+          inputCacheWrite: usage.inputTokens.cacheWrite ?? null,
+          outputTotal: usage.outputTokens.total ?? null,
+          outputText: usage.outputTokens.text ?? null,
+          outputReasoning: usage.outputTokens.reasoning ?? null,
+        })
+      }
+
+      const respPartSpecs = [
+        ["text", { type: "text", text: "hello" }],
+        ["text_start", { type: "text-start", id: "t1" }],
+        ["text_delta", { type: "text-delta", id: "t1", delta: "ab" }],
+        ["text_end", { type: "text-end", id: "t1" }],
+        ["reasoning", { type: "reasoning", text: "thinking" }],
+        ["reasoning_start", { type: "reasoning-start", id: "r1" }],
+        ["reasoning_delta", { type: "reasoning-delta", id: "r1", delta: "step" }],
+        ["reasoning_end", { type: "reasoning-end", id: "r1" }],
+        ["tool_params_start", { type: "tool-params-start", id: "tp1", name: "add", providerExecuted: false }],
+        ["tool_params_delta", { type: "tool-params-delta", id: "tp1", delta: "{\"a\":1}" }],
+        ["tool_params_end", { type: "tool-params-end", id: "tp1" }],
+        ["tool_call", { type: "tool-call", id: "c1", name: "add", params: { a: 1, b: 2 }, providerExecuted: false }],
+        ["tool_call_provider", { type: "tool-call", id: "c2", name: "web", params: { q: "x" }, providerExecuted: true }],
+        ["tool_result_ok", { type: "tool-result", id: "c1", name: "add", isFailure: false, result: 3, encodedResult: 3, providerExecuted: false, preliminary: false }],
+        ["tool_result_fail", { type: "tool-result", id: "c1", name: "add", isFailure: true, result: "err", encodedResult: "err", providerExecuted: false, preliminary: false }],
+        ["tool_result_prelim", { type: "tool-result", id: "c1", name: "add", isFailure: false, result: 1, encodedResult: 1, providerExecuted: false, preliminary: true }],
+        ["tool_approval_req", { type: "tool-approval-request", approvalId: "ap1", toolCallId: "c1" }],
+        ["file", { type: "file", mediaType: "image/png", data: [1, 2, 3, 4] }],
+        ["source_url", { type: "source", sourceType: "url", id: "s1", url: "https://example.com", title: "Example" }],
+        ["source_doc", { type: "source", sourceType: "document", id: "s2", mediaType: "text/plain", title: "Doc", fileName: "doc.txt" }],
+        ["response_metadata", { type: "response-metadata", id: "rm1", modelId: "claude-4" }],
+        ["finish", { type: "finish", reason: "stop" }],
+        ["error", { type: "error", error: "boom" }],
+      ]
+      for (const [label, spec] of respPartSpecs) {
+        let part
+        if (spec.type === "file") {
+          part = Response.makePart("file", { mediaType: spec.mediaType, data: new Uint8Array(spec.data) })
+        } else if (spec.type === "finish") {
+          part = Response.makePart("finish", { reason: spec.reason, usage: new Response.Usage({ inputTokens: { uncached: undefined, total: undefined, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: undefined, text: undefined, reasoning: undefined } }) })
+        } else {
+          const { type, ...rest } = spec
+          part = Response.makePart(type, rest)
+        }
+        add("response/part_" + label, "response_part_roundtrip", spec, { type: part.type, isPart: Response.isPart(part) })
+      }
+
+      // 17f. Tool & Toolkit (~38 cases)
+      const toolMetaCases = [
+        ["user_basic", { kind: "user", name: "add", description: "Add two numbers" }],
+        ["user_no_desc", { kind: "user", name: "ping" }],
+        ["user_strict_title", { kind: "user", name: "search", description: "Search", strict: true, title: "Web Search" }],
+        ["user_failure_return", { kind: "user", name: "safe", failureMode: "return" }],
+        ["dynamic_basic", { kind: "dynamic", name: "dyn_fn", description: "Dynamic tool" }],
+        ["provider_defined", { kind: "provider", id: "openai.web_search", customName: "web", providerName: "web_search_preview" }],
+      ]
+      for (const [label, spec] of toolMetaCases) {
+        let t
+        if (spec.kind === "user") {
+          t = Tool.make(spec.name, {
+            ...(spec.description ? { description: spec.description } : {}),
+            parameters: Schema.Struct({ x: Schema.String }),
+            success: Schema.String,
+            ...(spec.failureMode ? { failureMode: spec.failureMode } : {}),
+          })
+          if (spec.strict !== undefined) t = t.annotate(Tool.Strict, spec.strict)
+          if (spec.title !== undefined) t = t.annotate(Tool.Title, spec.title)
+        } else if (spec.kind === "dynamic") {
+          t = Tool.dynamic(spec.name, {
+            ...(spec.description ? { description: spec.description } : {}),
+            parameters: Schema.Struct({ x: Schema.String }),
+          })
+        } else {
+          t = Tool.providerDefined({ id: spec.id, customName: spec.customName, providerName: spec.providerName })()
+        }
+        add("tool/meta_" + label, "tool_meta", spec, {
+          name: t.name,
+          isUserDefined: Tool.isUserDefined(t),
+          isProviderDefined: Tool.isProviderDefined(t),
+          isDynamic: Tool.isDynamic(t),
+          isClientExecuted: Tool.isClientExecuted(t),
+          description: Tool.getDescription(t) ?? null,
+          strict: Tool.getStrictMode(t) ?? null,
+        })
+      }
+
+      // NameMapper cases (~6 cases)
+      {
+        const p1 = Tool.providerDefined({ id: "openai.web_search", customName: "my_web", providerName: "web_search_preview" })()
+        const p2 = Tool.providerDefined({ id: "anthropic.bash", customName: "shell", providerName: "bash_20250124" })()
+        const u1 = Tool.make("add", { parameters: Schema.Struct({ a: Schema.Number }) })
+        const mapper = new Tool.NameMapper([p1, p2, u1])
+        for (const [label, dir, key] of [
+          ["custom_to_provider_1", "toProvider", "my_web"],
+          ["custom_to_provider_2", "toProvider", "shell"],
+          ["custom_to_provider_user", "toProvider", "add"],
+          ["custom_to_provider_unknown", "toProvider", "missing"],
+          ["provider_to_custom_1", "toCustom", "web_search_preview"],
+          ["provider_to_custom_unknown", "toCustom", "other"],
+        ]) {
+          const out = dir === "toProvider" ? mapper.getProviderName(key) : mapper.getCustomName(key)
+          add("tool/mapper_" + label, "tool_name_mapper", { dir, key }, out)
+        }
+      }
+
+      // unsafeSecureJsonParse cases (~14 cases)
+      const secureJsonCases = [
+        ["object", '{"a":1,"b":"ok"}'],
+        ["array", '[1,2,{"c":true}]'],
+        ["number", "42"],
+        ["string", '"hello"'],
+        ["null", "null"],
+        ["bool", "false"],
+        ["proto_top", '{"__proto__":{"polluted":true}}'],
+        ["proto_nested", '{"a":{"b":{"__proto__":{}}}}'],
+        ["proto_unicode", '{"\\u005f\\u005fproto\\u005f\\u005f":{}}'],
+        ["constructor_primitive_ok", '{"constructor":123}'],
+        ["constructor_obj_no_proto_ok", '{"constructor":{"name":"Foo"}}'],
+        ["constructor_in_array_ok", '[{"constructor":"safe"}]'],
+        ["constructor_prototype_top", '{"constructor":{"prototype":{"x":1}}}'],
+        ["constructor_prototype_array", '[{"a":{"constructor":{"prototype":{}}}}]'],
+        ["invalid_json", "{not json"],
+      ]
+      for (const [label, text] of secureJsonCases) {
+        let out
+        try {
+          out = { ok: true, value: Tool.unsafeSecureJsonParse(text) }
+        } catch (e) {
+          out = { ok: false, forbidden: String(e?.message ?? e).includes("forbidden prototype property") }
+        }
+        add("tool/secure_json_" + label, "secure_json_parse", { text }, out)
+      }
+
+      // Toolkit operations (~12 cases)
+      {
+        const tAdd = Tool.make("add", { parameters: Schema.Struct({ a: Schema.Number, b: Schema.Number }), success: Schema.Number })
+        const tEcho = Tool.make("echo", { parameters: Schema.Struct({ s: Schema.String }), success: Schema.String })
+        const tFailErr = Tool.make("fail_err", { parameters: Schema.Struct({}), success: Schema.String, failure: Schema.String, failureMode: "error" })
+        const tFailRet = Tool.make("fail_ret", { parameters: Schema.Struct({}), success: Schema.String, failure: Schema.String, failureMode: "return" })
+
+        const emptyTk = Toolkit.empty
+        const tk1 = Toolkit.make(tAdd, tEcho)
+        const tk2 = Toolkit.make(tEcho, tFailErr, tFailRet)
+        const merged = Toolkit.merge(tk1, tk2)
+
+        add("toolkit/empty_names", "toolkit_op", { op: "empty_names" }, Object.keys(emptyTk.tools).sort())
+        add("toolkit/make_names", "toolkit_op", { op: "make_names" }, Object.keys(tk1.tools).sort())
+        add("toolkit/merge_names", "toolkit_op", { op: "merge_names" }, Object.keys(merged.tools).sort())
+
+        for (const [label, val] of [
+          ["obj", { a: 1, b: "x" }],
+          ["empty_obj", {}],
+          ["arr", [1, 2, 3]],
+          ["str", "hi"],
+          ["num", 42],
+        ]) {
+          add("toolkit/stringify_" + label, "stringify_tool_arguments", { params: val }, Toolkit.stringifyToolArguments(val))
+        }
+
+        const handlersLayer = merged.toLayer({
+          add: ({ a, b }) => Effect.succeed(a + b),
+          echo: ({ s }) => Effect.succeed("echo:" + s),
+          fail_err: () => Effect.fail("kaboom"),
+          fail_ret: () => Effect.fail("soft_fail"),
+        })
+        const runHandle = async (name, params) => {
+          const ex = await Effect.runPromiseExit(
+            Effect.gen(function*() {
+              const tk = yield* merged
+              const stream = yield* tk.handle(name, params)
+              const chunk = yield* Stream.runCollect(stream)
+              return Array.from(chunk).at(-1)
+            }).pipe(Effect.provide(handlersLayer))
+          )
+          if (!Exit.isFailure(ex)) {
+            return { ok: true, isFailure: ex.value.isFailure, result: ex.value.result, encodedResult: ex.value.encodedResult }
+          }
+          const e = Cause.squash(ex.cause)
+          return { ok: false, tag: e?.reason?._tag ?? e?._tag ?? "error", raw: typeof e === "string" ? e : null }
+        }
+        add("toolkit/handle_add", "toolkit_handle", { name: "add", params: { a: 3, b: 4 } }, await runHandle("add", { a: 3, b: 4 }))
+        add("toolkit/handle_echo", "toolkit_handle", { name: "echo", params: { s: "hi" } }, await runHandle("echo", { s: "hi" }))
+        add("toolkit/handle_fail_err", "toolkit_handle", { name: "fail_err", params: {} }, await runHandle("fail_err", {}))
+        add("toolkit/handle_fail_ret", "toolkit_handle", { name: "fail_ret", params: {} }, await runHandle("fail_ret", {}))
+        add("toolkit/handle_missing", "toolkit_handle", { name: "nope", params: {} }, await runHandle("nope", {}))
+      }
+
+      // 17g. AiErrorReason isRetryable & message & AiError.message for ALL 19 variants (~36 cases)
+      const aiReasonSpecs = [
+        ["network_transport_desc", { tag: "NetworkError", reason: "TransportError", method: "POST", url: "https://api.example.com/v1", description: "timeout" }],
+        ["network_transport_nodesc", { tag: "NetworkError", reason: "TransportError", method: "GET", url: "https://api.example.com/v1" }],
+        ["network_encode", { tag: "NetworkError", reason: "EncodeError", method: "POST", url: "https://api.example.com/v1", description: "bad utf8" }],
+        ["network_invalid_url", { tag: "NetworkError", reason: "InvalidUrlError", method: "GET", url: "not-a-url" }],
+        ["rate_limit_plain", { tag: "RateLimitError" }],
+        ["rate_limit_retry_after", { tag: "RateLimitError", retryAfterMs: 5000 }],
+        ["quota_plain", { tag: "QuotaExhaustedError" }],
+        ["quota_reset_at", { tag: "QuotaExhaustedError", resetAt: "2026-12-22T00:00:00.000Z" }],
+        ["auth_invalid_key", { tag: "AuthenticationError", kind: "InvalidKey" }],
+        ["auth_expired_key_desc", { tag: "AuthenticationError", kind: "ExpiredKey", description: "rotated" }],
+        ["auth_missing_key", { tag: "AuthenticationError", kind: "MissingKey" }],
+        ["auth_insufficient", { tag: "AuthenticationError", kind: "InsufficientPermissions", description: "need admin" }],
+        ["auth_unknown", { tag: "AuthenticationError", kind: "Unknown" }],
+        ["content_policy", { tag: "ContentPolicyError", description: "flagged" }],
+        ["invalid_req_plain", { tag: "InvalidRequestError" }],
+        ["invalid_req_param", { tag: "InvalidRequestError", parameter: "temperature" }],
+        ["invalid_req_full", { tag: "InvalidRequestError", parameter: "max_tokens", constraint: "must be > 0", description: "got -1" }],
+        ["internal_provider", { tag: "InternalProviderError", description: "503 upstream" }],
+        ["invalid_response", { tag: "InvalidResponseError", description: "bad json" }],
+        ["invalid_output", { tag: "InvalidOutputError", description: "empty choices" }],
+        ["structured_output", { tag: "StructuredOutputError", description: "missing field", responseText: "{}" }],
+        ["unsupported_schema", { tag: "UnsupportedSchemaError", description: "recursive ref" }],
+        ["unknown_desc", { tag: "UnknownError", description: "mystery" }],
+        ["unknown_nodesc", { tag: "UnknownError" }],
+        ["tool_not_found_empty", { tag: "ToolNotFoundError", toolName: "foo", availableTools: [] }],
+        ["tool_not_found_list", { tag: "ToolNotFoundError", toolName: "foo", availableTools: ["add", "echo"] }],
+        ["tool_param_val", { tag: "ToolParameterValidationError", toolName: "add", description: "expected number" }],
+        ["invalid_tool_result", { tag: "InvalidToolResultError", toolName: "add", description: "null result" }],
+        ["tool_result_enc", { tag: "ToolResultEncodingError", toolName: "add", description: "circular" }],
+        ["tool_config", { tag: "ToolConfigurationError", toolName: "add", description: "no handler" }],
+        ["toolkit_required", { tag: "ToolkitRequiredError", pendingApprovals: ["rm", "mv"] }],
+        ["invalid_user_input", { tag: "InvalidUserInputError", description: "empty prompt" }],
+      ]
+      const buildEffectReason = (s) => {
+        switch (s.tag) {
+          case "NetworkError": return new AiError.NetworkError({ reason: s.reason, method: s.method, url: s.url, ...(s.description ? { description: s.description } : {}) })
+          case "RateLimitError": return new AiError.RateLimitError({ ...(s.retryAfterMs !== undefined ? { retryAfter: Duration.millis(s.retryAfterMs) } : {}) })
+          case "QuotaExhaustedError": return new AiError.QuotaExhaustedError({ ...(s.resetAt ? { resetAt: DateTime.makeUnsafe(s.resetAt) } : {}) })
+          case "AuthenticationError": return new AiError.AuthenticationError({ kind: s.kind, ...(s.description ? { description: s.description } : {}) })
+          case "ContentPolicyError": return new AiError.ContentPolicyError({ description: s.description })
+          case "InvalidRequestError": return new AiError.InvalidRequestError({ ...(s.parameter ? { parameter: s.parameter } : {}), ...(s.constraint ? { constraint: s.constraint } : {}), ...(s.description ? { description: s.description } : {}) })
+          case "InternalProviderError": return new AiError.InternalProviderError({ description: s.description })
+          case "InvalidResponseError": return new AiError.InvalidResponseError({ description: s.description })
+          case "InvalidOutputError": return new AiError.InvalidOutputError({ description: s.description })
+          case "StructuredOutputError": return new AiError.StructuredOutputError({ description: s.description, responseText: s.responseText })
+          case "UnsupportedSchemaError": return new AiError.UnsupportedSchemaError({ description: s.description })
+          case "UnknownError": return new AiError.UnknownError({ ...(s.description ? { description: s.description } : {}) })
+          case "ToolNotFoundError": return new AiError.ToolNotFoundError({ toolName: s.toolName, availableTools: s.availableTools })
+          case "ToolParameterValidationError": return new AiError.ToolParameterValidationError({ toolName: s.toolName, description: s.description })
+          case "InvalidToolResultError": return new AiError.InvalidToolResultError({ toolName: s.toolName, description: s.description })
+          case "ToolResultEncodingError": return new AiError.ToolResultEncodingError({ toolName: s.toolName, toolResult: {}, description: s.description })
+          case "ToolConfigurationError": return new AiError.ToolConfigurationError({ toolName: s.toolName, description: s.description })
+          case "ToolkitRequiredError": return new AiError.ToolkitRequiredError({ pendingApprovals: s.pendingApprovals })
+          case "InvalidUserInputError": return new AiError.InvalidUserInputError({ description: s.description })
+        }
+      }
+      for (const [label, spec] of aiReasonSpecs) {
+        const reason = buildEffectReason(spec)
+        const err = AiError.make({ module: "OpenAi", method: "generateText", reason })
+        add("ai_error_v2/reason_" + label, "ai_error_reason", spec, {
+          tag: reason._tag,
+          isRetryable: reason.isRetryable,
+          reasonMessage: reason.message,
+          errorIsRetryable: err.isRetryable,
+          errorMessage: err.message,
+          hasRetryAfter: err.retryAfter !== undefined,
+        })
+      }
+
+      // Extra reasonFromHttpStatus + buildErrorDescription edges (~13 cases)
+      for (const [label, args] of [
+        ["status_200", { status: 200 }],
+        ["status_302", { status: 302 }],
+        ["status_408", { status: 408 }],
+        ["status_422", { status: 422, description: "unprocessable" }],
+        ["status_504_custom", { status: 504, description: "gateway timeout" }],
+        ["status_500_empty_desc", { status: 500, description: "" }],
+        ["status_401_desc", { status: 401, description: "bad bearer" }],
+        ["status_403_desc", { status: 403, description: "forbidden" }],
+      ]) {
+        const reason = AiError.reasonFromHttpStatus(args)
+        add("ai_error_v2/http_" + label, "reason_from_http_status_v2", args, {
+          tag: reason._tag,
+          kind: reason.kind ?? null,
+          isRetryable: reason.isRetryable,
+          message: reason.message,
+        })
+      }
+      for (const [label, args] of [
+        ["code_beats_type", { status: 400, message: "bad", method: "POST", url: "https://x.test/v1", errorCode: "E1", errorType: "T1", requestId: "r9" }],
+        ["no_body_no_msg", { status: 503, method: "GET", url: "https://x.test/v1" }],
+        ["exact_200_body", { status: 500, method: "POST", url: "https://x.test/v1", body: "a".repeat(200) }],
+        ["body_201_truncated", { status: 500, method: "POST", url: "https://x.test/v1", body: "b".repeat(201) }],
+        ["msg_ignores_body", { status: 400, message: "explicit", method: "POST", url: "https://x.test/v1", body: "ignored body" }],
+      ]) {
+        add("ai_error_v2/desc_" + label, "build_error_description", args, AiError.buildErrorDescription(args))
+      }
+
+      // 17h. Extra OpenAI / Anthropic wire codec edge cases (~8 cases)
+      const wireEdgeCases = [
+        ["openai_compat", "system_and_multi_user", [
+          { role: "system", content: "Be brief." },
+          { role: "user", content: [{ type: "text", text: "first" }] },
+          { role: "assistant", content: [{ type: "text", text: "mid" }] },
+          { role: "user", content: [{ type: "text", text: "second" }] },
+        ]],
+        ["openai_compat", "tool_failure_roundtrip", [
+          { role: "user", content: [{ type: "text", text: "run tool" }] },
+          { role: "assistant", content: [{ type: "tool-call", id: "call_f1", name: "add", params: { a: 1, b: 2 }, providerExecuted: false }] },
+          { role: "tool", content: [{ type: "tool-result", id: "call_f1", name: "add", isFailure: true, result: { error: "overflow" }, providerExecuted: false }] },
+        ]],
+        ["openai_compat", "multi_tool_calls_results", [
+          { role: "user", content: [{ type: "text", text: "both" }] },
+          { role: "assistant", content: [
+            { type: "tool-call", id: "c1", name: "add", params: { a: 1, b: 2 }, providerExecuted: false },
+            { type: "tool-call", id: "c2", name: "add", params: { a: 3, b: 4 }, providerExecuted: false },
+          ] },
+          { role: "tool", content: [
+            { type: "tool-result", id: "c1", name: "add", isFailure: false, result: 3, providerExecuted: false },
+            { type: "tool-result", id: "c2", name: "add", isFailure: false, result: 7, providerExecuted: false },
+          ] },
+        ]],
+        ["openai_responses", "system_and_multi_user", [
+          { role: "system", content: "Be brief." },
+          { role: "user", content: [{ type: "text", text: "first" }] },
+          { role: "assistant", content: [{ type: "text", text: "mid" }] },
+          { role: "user", content: [{ type: "text", text: "second" }] },
+        ]],
+        ["openai_responses", "tool_failure_roundtrip", [
+          { role: "user", content: [{ type: "text", text: "run tool" }] },
+          { role: "assistant", content: [{ type: "tool-call", id: "call_f1", name: "add", params: { a: 1, b: 2 }, providerExecuted: false }] },
+          { role: "tool", content: [{ type: "tool-result", id: "call_f1", name: "add", isFailure: true, result: { error: "overflow" }, providerExecuted: false }] },
+        ]],
+        ["anthropic", "system_and_multi_user", [
+          { role: "system", content: "Be brief." },
+          { role: "user", content: [{ type: "text", text: "first" }] },
+          { role: "assistant", content: [{ type: "text", text: "mid" }] },
+          { role: "user", content: [{ type: "text", text: "second" }] },
+        ]],
+        ["anthropic", "tool_failure_roundtrip", [
+          { role: "user", content: [{ type: "text", text: "run tool" }] },
+          { role: "assistant", content: [{ type: "tool-call", id: "call_f1", name: "add", params: { a: 1, b: 2 }, providerExecuted: false }] },
+          { role: "tool", content: [{ type: "tool-result", id: "call_f1", name: "add", isFailure: true, result: { error: "overflow" }, providerExecuted: false }] },
+        ]],
+        ["anthropic", "multi_tool_calls_results", [
+          { role: "user", content: [{ type: "text", text: "both" }] },
+          { role: "assistant", content: [
+            { type: "tool-call", id: "c1", name: "add", params: { a: 1, b: 2 }, providerExecuted: false },
+            { type: "tool-call", id: "c2", name: "add", params: { a: 3, b: 4 }, providerExecuted: false },
+          ] },
+          { role: "tool", content: [
+            { type: "tool-result", id: "c1", name: "add", isFailure: false, result: 3, providerExecuted: false },
+            { type: "tool-result", id: "c2", name: "add", isFailure: false, result: 7, providerExecuted: false },
+          ] },
+        ]],
+      ]
+      for (const [provider, label, promptDesc] of wireEdgeCases) {
+        const model = provider === "anthropic" ? "claude-sonnet-4-5" : "gpt-4o"
+        const { client, captured } = makeFakeHttp(() => cannedOk(provider))
+        const layer = makeProviderLayer(provider, client, { model })
+        await Effect.runPromise(LanguageModel.generateText({ prompt: Prompt.make(promptDesc) }).pipe(Effect.provide(layer)))
+        add("req_v2/" + provider + "/" + label, "provider_req", { provider, model, kind: "generate_text", prompt: promptDesc }, {
+          method: captured[0].method,
+          path: new URL(captured[0].url).pathname,
+          body: normalizeReqBody(provider, captured[0].body),
+        })
+      }
+
+      // 17i. Response helpers & extra provider response/SSE/error edges (~22 cases)
+      {
+        const helperCases = [
+          ["text_only", [
+            Response.makePart("text", { text: "hello " }),
+            Response.makePart("text", { text: "world" }),
+            Response.makePart("finish", { reason: "stop", usage: new Response.Usage({ inputTokens: { uncached: 3, total: 3, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 4, text: 4, reasoning: undefined } }) }),
+          ]],
+          ["reasoning_and_text", [
+            Response.makePart("reasoning", { text: "step 1. " }),
+            Response.makePart("reasoning", { text: "step 2." }),
+            Response.makePart("text", { text: "answer" }),
+            Response.makePart("finish", { reason: "length", usage: new Response.Usage({ inputTokens: { uncached: 5, total: 5, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 10, text: 4, reasoning: 6 } }) }),
+          ]],
+          ["tool_calls_and_results", [
+            Response.makePart("tool-call", { id: "c1", name: "add", params: { a: 1, b: 2 }, providerExecuted: false }),
+            Response.makePart("tool-call", { id: "c2", name: "mul", params: { a: 3, b: 4 }, providerExecuted: true }),
+            Response.makePart("tool-result", { id: "c1", name: "add", isFailure: false, result: 3, encodedResult: 3, providerExecuted: false }),
+            Response.makePart("tool-result", { id: "c2", name: "mul", isFailure: true, result: "err", encodedResult: "err", providerExecuted: true }),
+            Response.makePart("finish", { reason: "tool-calls", usage: new Response.Usage({ inputTokens: { uncached: 1, total: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 2, text: 2, reasoning: undefined } }) }),
+          ]],
+          ["empty_parts", []],
+          ["no_finish_part", [Response.makePart("text", { text: "orphan" })]],
+        ]
+        for (const [label, parts] of helperCases) {
+          const text = parts.filter(p => p.type === "text").map(p => p.text).join("")
+          const rParts = parts.filter(p => p.type === "reasoning").map(p => p.text)
+          const reasoningText = rParts.length === 0 ? null : rParts.join("")
+          const fin = parts.find(p => p.type === "finish")
+          const finishReason = fin ? fin.reason : "unknown"
+          const toolCalls = parts.filter(p => p.type === "tool-call").map(p => ({ id: p.id, name: p.name }))
+          const toolResults = parts.filter(p => p.type === "tool-result").map(p => ({ id: p.id, name: p.name, isFailure: p.isFailure }))
+          const serializedParts = parts.map((p) => {
+            if (p.type === "finish") return { type: "finish", reason: p.reason, inputTotal: p.usage.inputTokens.total ?? null, outputTotal: p.usage.outputTokens.total ?? null }
+            return { ...p }
+          })
+          add("response/helpers_" + label, "response_helpers", { parts: serializedParts }, {
+            text,
+            reasoningText,
+            finishReason,
+            toolCalls,
+            toolResults,
+          })
+        }
+      }
+
+      // Extra OpenAI Responses multi_tool_calls_results + Anthropic reasoning/file + provider error status edges
+      {
+        const extraReqCases = [
+          ["openai_responses", "multi_tool_calls_results", [
+            { role: "user", content: [{ type: "text", text: "both" }] },
+            { role: "assistant", content: [
+              { type: "tool-call", id: "c1", name: "add", params: { a: 1, b: 2 }, providerExecuted: false },
+              { type: "tool-call", id: "c2", name: "add", params: { a: 3, b: 4 }, providerExecuted: false },
+            ] },
+            { role: "tool", content: [
+              { type: "tool-result", id: "c1", name: "add", isFailure: false, result: 3, providerExecuted: false },
+              { type: "tool-result", id: "c2", name: "add", isFailure: false, result: 7, providerExecuted: false },
+            ] },
+          ]],
+          ["openai_compat", "empty_assistant_text", [
+            { role: "user", content: [{ type: "text", text: "hi" }] },
+            { role: "assistant", content: [{ type: "text", text: "" }] },
+            { role: "user", content: [{ type: "text", text: "again" }] },
+          ]],
+          ["anthropic", "multiple_system_messages", [
+            { role: "system", content: "rule 1" },
+            { role: "system", content: "rule 2" },
+            { role: "user", content: [{ type: "text", text: "go" }] },
+          ]],
+        ]
+        for (const [provider, label, promptDesc] of extraReqCases) {
+          const model = provider === "anthropic" ? "claude-sonnet-4-5" : "gpt-4o"
+          const { client, captured } = makeFakeHttp(() => cannedOk(provider))
+          const layer = makeProviderLayer(provider, client, { model })
+          await Effect.runPromise(LanguageModel.generateText({ prompt: Prompt.make(promptDesc) }).pipe(Effect.provide(layer)))
+          add("req_v2/" + provider + "/" + label, "provider_req", { provider, model, kind: "generate_text", prompt: promptDesc }, {
+            method: captured[0].method,
+            path: new URL(captured[0].url).pathname,
+            body: normalizeReqBody(provider, captured[0].body),
+          })
+        }
+      }
+
+      // Extra provider error mappings across all 3 providers (502, 504, 403, 404)
+      for (const provider of ["openai_compat", "openai_responses", "anthropic"]) {
+        const model = provider === "anthropic" ? "claude-sonnet-4-5" : "gpt-4o"
+        for (const [label, status, body] of [
+          ["status_403", 403, JSON.stringify({ error: { message: "forbidden key", type: "permission_error" } })],
+          ["status_404", 404, JSON.stringify({ error: { message: "model not found", type: "not_found_error" } })],
+          ["status_502", 502, "Bad Gateway"],
+          ["status_504", 504, "Gateway Timeout"],
+        ]) {
+          const { client } = makeFakeHttp(() => ({ status, body }))
+          const layer = makeProviderLayer(provider, client, { model })
+          const ex = await Effect.runPromiseExit(LanguageModel.generateText({ prompt: "hi" }).pipe(Effect.provide(layer)))
+          const err = Exit.isFailure(ex) ? Cause.squash(ex.cause) : null
+          add("err_v2/" + provider + "/" + label, "provider_err", { provider, model, status, body }, {
+            reasonTag: err?.reason?._tag ?? "none",
+            authKind: err?.reason?.kind ?? null,
+          })
+        }
+      }
+
+    }
+
     return cases
 
   },

@@ -937,6 +937,385 @@ export const suite = {
       }
     }
 
+
+    // ---- Wave 24: Deep OpenAPI 3.1, HttpApiError, HttpApiSecurity, URL/Path/Status, Builder & Client edges
+    {
+      // 1. Rich OpenAPI 3.1 document with tags, descriptions, deprecated, security schemes, all HTTP methods, schemas
+      const CatalogItem = {
+        ann: { identifier: "CatalogItem", description: "A catalog item" },
+        of: {
+          struct: [
+            ["sku", "String"],
+            ["title", "String"],
+            ["price", "Finite"],
+            ["inStock", "Boolean"],
+            ["tags", { array: "String" }],
+            ["note", { nullable: "String" }],
+          ],
+        },
+      }
+      const CreateCatalogItem = {
+        ann: { identifier: "CreateCatalogItem", description: "Payload to create an item" },
+        of: {
+          struct: [
+            ["sku", "String"],
+            ["title", "String"],
+            ["price", "Finite"],
+            ["category", { lit: ["books", "electronics", "clothing"] }],
+          ],
+        },
+      }
+      const PatchCatalogItem = {
+        ann: { identifier: "PatchCatalogItem" },
+        of: {
+          struct: [
+            ["title", "String", true],
+            ["price", "Finite", true],
+            ["inStock", "Boolean", true],
+          ],
+        },
+      }
+      const RateLimitBody = {
+        ann: { identifier: "RateLimitBody", description: "Too many requests" },
+        of: { struct: [["retryAfterSeconds", "Finite"], ["message", "String"]] },
+      }
+      const ConflictBody = {
+        ann: { identifier: "ConflictBody" },
+        of: { struct: [["sku", "String"], ["reason", "String"]] },
+      }
+      const WebhookEvent = {
+        ann: { identifier: "WebhookEvent" },
+        of: {
+          struct: [
+            ["event", { union: [{ lit: ["created"] }, { lit: ["updated"] }, { lit: ["deleted"] }] }],
+            ["sku", "String"],
+            ["meta", { record: "String" }],
+          ],
+        },
+      }
+
+      addDoc("wave24_catalog", {
+        id: "catalog",
+        prefix: "/v2",
+        ann: {
+          title: "Catalog API",
+          version: "2.1.0",
+          description: "Product catalog and admin endpoints",
+          summary: "Catalog v2",
+          license: { name: "Apache-2.0", url: "https://www.apache.org/licenses/LICENSE-2.0" },
+          servers: [{ url: "https://catalog.example.com/v2", description: "prod" }],
+        },
+        middlewares: {
+          JwtAuth: { security: [["jwt", { t: "bearer", format: "JWT", description: "JWT bearer token" }]] },
+          AdminBasic: { security: [["adminBasic", { t: "basic", description: "Admin basic credentials" }]] },
+          ApiKeyHdr: { security: [["apiKeyHdr", { t: "apiKey", key: "x-catalog-key", in: "header" }]] },
+          HookQueryKey: { security: [["hookKey", { t: "apiKey", key: "hook_token", in: "query" }]] },
+          SessionCookie: { security: [["sessCookie", { t: "apiKey", key: "catalog_sid", in: "cookie" }]] },
+        },
+        groups: [
+          {
+            id: "items",
+            prefix: "/items",
+            mw: ["JwtAuth"],
+            ann: {
+              title: "Items",
+              description: "Catalog item operations",
+              externalDocs: { url: "https://docs.example.com/catalog/items", description: "Item docs" },
+            },
+            endpoints: [
+              {
+                name: "list",
+                method: "GET",
+                path: "/",
+                query: [["q", "String", true], ["category", { lit: ["books", "electronics", "clothing"] }, true], ["inStock", "Boolean", true]],
+                headers: [["x-trace-id", "String", true]],
+                success: { s: { array: CatalogItem } },
+                error: [{ s: RateLimitBody, status: 429 }],
+                ann: { summary: "List catalog items", description: "Search and filter items" },
+              },
+              {
+                name: "get",
+                method: "GET",
+                path: "/:sku",
+                params: [["sku", "String"]],
+                success: { s: CatalogItem },
+                error: [{ empty: 404 }],
+                ann: { summary: "Get item by SKU" },
+              },
+              {
+                name: "create",
+                method: "POST",
+                path: "/",
+                payload: { s: CreateCatalogItem },
+                success: { s: CatalogItem, status: 201 },
+                error: [{ s: ConflictBody, status: 409 }, { s: RateLimitBody, status: 429 }],
+              },
+              {
+                name: "patch",
+                method: "PATCH",
+                path: "/:sku",
+                params: [["sku", "String"]],
+                payload: { s: PatchCatalogItem },
+                success: { s: CatalogItem },
+                error: [{ empty: 404 }],
+              },
+              {
+                name: "remove",
+                method: "DELETE",
+                path: "/:sku",
+                params: [["sku", "String"]],
+                success: { empty: 204 },
+                ann: { deprecated: true, summary: "Delete item (deprecated)" },
+              },
+              {
+                name: "exists",
+                method: "HEAD",
+                path: "/:sku",
+                params: [["sku", "String"]],
+                success: { empty: 200 },
+              },
+              {
+                name: "options",
+                method: "OPTIONS",
+                path: "/:sku",
+                params: [["sku", "String"]],
+                success: { empty: 204 },
+              },
+            ],
+          },
+          {
+            id: "admin",
+            prefix: "/admin",
+            mw: ["AdminBasic", "ApiKeyHdr"],
+            ann: { title: "Admin", description: "Administrative operations" },
+            endpoints: [
+              {
+                name: "reindex",
+                method: "POST",
+                path: "/reindex",
+                payload: { form: true, s: { struct: [["scope", "String"], ["force", "String", true]] } },
+                success: { empty: 202 },
+                ann: { summary: "Trigger reindex" },
+              },
+              {
+                name: "statusText",
+                method: "GET",
+                path: "/status",
+                success: { text: true },
+              },
+            ],
+          },
+          {
+            id: "hooks",
+            topLevel: true,
+            mw: ["HookQueryKey"],
+            endpoints: [
+              {
+                name: "ingestHook",
+                method: "POST",
+                path: "/hooks/:hookId",
+                params: [["hookId", "String"]],
+                payload: { s: WebhookEvent },
+                mw: ["SessionCookie"],
+                success: { s: { struct: [["accepted", "Boolean"]] }, status: 202 },
+              },
+            ],
+          },
+        ],
+      })
+
+      // 2. Extra Path Templates & Prefixes (~14 cases)
+      const extraPaths = [
+        "/orgs/:orgId/repos/:repoId/issues/:num",
+        "/files/:dir/:name",
+        "/v1/items/:id/tags/:tag",
+        "/api/v1.0/health-check",
+        "/a/:x/b/:y/c/:z",
+        "/:single",
+      ]
+      for (const path of extraPaths) {
+        const api = HA.make("p").add(HG.make("g").add(HE.get("e", path)))
+        const doc = OA.fromApi(api)
+        const key = Object.keys(doc.paths)[0]
+        const params = (doc.paths[key].get.parameters ?? []).map((p) => ({ name: p.name, in: p.in, required: p.required }))
+        add("path", "w24:" + path, { path }, { key, params }, normalizeTags(path))
+      }
+      const extraPrefixes = [
+        ["/api/v2", "/items", "/:id"],
+        ["/api", "/v1", "/users/:id/profile"],
+        ["/", "/items", "/:id"],
+        ["/root", "/", "/ping"],
+      ]
+      for (const [ap, gp, ep] of extraPrefixes) {
+        const api = HA.make("p").add(HG.make("g").add(HE.get("e", ep)).prefix(gp)).prefix(ap)
+        const key = Object.keys(OA.fromApi(api).paths)[0]
+        add("prefix", "w24:" + [ap, gp, ep].join("|"), { api: ap, group: gp, endpoint: ep }, key, normalizeTags(ep, gp) ?? normalizeTags(ep, ap))
+      }
+
+      // 3. Extra URL Builder cases with special chars & base URLs (~22 cases)
+      const w24UrlParams = [
+        ["/items/:id", [["id", "String"]], { id: "a/b" }],
+        ["/items/:id", [["id", "String"]], { id: "hello world" }],
+        ["/items/:id", [["id", "String"]], { id: "a?b#c&d=e" }],
+        ["/items/:id", [["id", "String"]], { id: "a+b%20c" }],
+        ["/items/:id", [["id", "String"]], { id: "你好" }],
+        ["/orgs/:org/repos/:repo", [["org", "String"], ["repo", "String"]], { org: "my-org", repo: "my.repo" }],
+      ]
+      for (const [path, ps, val] of w24UrlParams) {
+        urlCase(path, { schema: ps, value: val }, null, null)
+        urlCase(path, { schema: ps, value: val }, null, "https://api.example.com/v2/")
+      }
+      const w24UrlQueries = [
+        [[["q", "String"], ["active", "Boolean"]], { q: "a&b=c", active: true }],
+        [[["q", "String"], ["page", "Finite"]], { q: "hello world", page: 3 }],
+        [[["a", "String", true], ["b", "String", true]], { b: "only" }],
+        [[["tag", "String"], ["empty", "String"]], { tag: "x+y", empty: "" }],
+      ]
+      for (const [qs, val] of w24UrlQueries) {
+        urlCase("/items", null, { schema: qs, value: val }, null)
+        urlCase("/items", null, { schema: qs, value: val }, "https://api.example.com/v2")
+      }
+
+      // 4. Extra Status Mapping cases (~14 cases)
+      for (const method of ["HEAD", "OPTIONS"]) {
+        add("status", "w24_default:" + method, { kind: "none", r: null, method }, (() => {
+          const api = HA.make("st").add(HG.make("g").add(HE.make(method)("e", "/e", {})))
+          const op = OA.fromApi(api).paths["/e"][method.toLowerCase()]
+          return Object.entries(op.responses).map(([k, v]) => [k, v.description, Object.keys(v.content ?? {})])
+        })())
+      }
+      for (const st of [200, 201, 202, 204]) statusOf("success", { text: true, status: st })
+      for (const st of [400, 401, 403, 409, 422, 429, 503]) statusOf("error", { empty: st })
+
+      // 5. HttpApiError status codes & JSON bodies for all 13 built-in error classes + NoContent (~26 cases)
+      const builtinErrorNames = [
+        "BadRequest",
+        "Unauthorized",
+        "Forbidden",
+        "NotFound",
+        "MethodNotAllowed",
+        "NotAcceptable",
+        "RequestTimeout",
+        "Conflict",
+        "Gone",
+        "UnprocessableEntity",
+        "InternalServerError",
+        "NotImplemented",
+        "ServiceUnavailable",
+      ]
+      for (const name of builtinErrorNames) {
+        const cls = HErr[name]
+        const status = HS.getStatusErrorSchema(cls)
+        const encoded = S.encodeSync(cls)(new cls({}))
+        add("http_api_error", name, { name, noContent: false }, { status, body: encoded })
+        const nc = HErr[name + "NoContent"]
+        if (nc) {
+          const ncStatus = HS.getStatusErrorSchema(nc)
+          add("http_api_error", name + "NoContent", { name, noContent: true }, { status: ncStatus, isNoContent: HS.isNoContent(nc) })
+        }
+      }
+
+      // 6. HttpApiSecurity OpenAPI scheme & encoding/decoding edges (~16 cases)
+      const secSchemeSpecs = [
+        ["bearer_plain", { t: "bearer" }],
+        ["bearer_jwt", { t: "bearer", ann: { format: "JWT", description: "Bearer JWT" } }],
+        ["basic_plain", { t: "basic" }],
+        ["basic_desc", { t: "basic", ann: { description: "HTTP Basic" } }],
+        ["apiKey_header", { t: "apiKey", key: "x-api-key", in: "header" }],
+        ["apiKey_query", { t: "apiKey", key: "api_key", in: "query" }],
+        ["apiKey_cookie", { t: "apiKey", key: "sid", in: "cookie" }],
+        ["apiKey_header_desc", { t: "apiKey", key: "x-token", in: "header", ann: { description: "Custom token" } }],
+        ["http_digest", { t: "http", scheme: "digest" }],
+        ["http_custom_fmt", { t: "http", scheme: "bearer", ann: { format: "Opaque", description: "Opaque token" } }],
+      ]
+      for (const [label, spec] of secSchemeSpecs) {
+        let s =
+          spec.t === "bearer" ? HSec.bearer
+          : spec.t === "basic" ? HSec.basic
+          : spec.t === "apiKey" ? HSec.apiKey({ key: spec.key, in: spec.in })
+          : HSec.http({ scheme: spec.scheme })
+        if (spec.ann) s = HSec.annotateMerge(s, OA.annotations(spec.ann))
+        class TmpMw extends HM.Service()("TmpMw_" + label, { security: { [label]: s } }) {}
+        const api = HA.make("sec").add(HG.make("g").add(HE.get("e", "/e").middleware(TmpMw)))
+        const doc = OA.fromApi(api)
+        add("security.scheme", label, spec, doc.components.securitySchemes[label])
+      }
+
+      // 7. Extra Builder Round-Trip cases (~14 cases)
+      const { handler: rtHandler2, dispose: rtDispose2 } = HR.toWebHandler(rtLayer)
+      try {
+        const w24RtCases = [
+          ["secret_basic_colon_pw", "GET", "/secret", [["authorization", "Basic " + Buffer.from("alice:secret:extra").toString("base64")]], null],
+          ["secret_basic_empty_pw", "GET", "/secret", [["authorization", "Basic " + Buffer.from("alice:").toString("base64")]], null],
+          ["secret_basic_invalid_b64", "GET", "/secret", [["authorization", "Basic !!!not-base64!!!"]], null],
+          ["secret_wrong_scheme", "GET", "/secret", [["authorization", "Digest abc"]], null],
+          ["secret_empty_bearer", "GET", "/secret", [["authorization", "Bearer "]], null],
+          ["secret_apikey_hdr_upper", "GET", "/secret", [["X-API-KEY", "k-123"]], null],
+          ["secret_apikey_query_extra", "GET", "/secret?foo=bar&api_key=q-999", [], null],
+          ["get_user_with_query_and_hdr", "GET", "/users/7?limit=5", [["x-req-id", "req-7"]], null],
+          ["get_user_invalid_query_type", "GET", "/users/7?limit=nan", [], null],
+          ["get_user_not_found_404", "GET", "/users/404?limit=1", [], null],
+          ["create_item_missing_field", "POST", "/items", [["content-type", "application/json"]], JSON.stringify({ name: "only" })],
+          ["create_item_wrong_field_type", "POST", "/items", [["content-type", "application/json"]], JSON.stringify({ name: "x", count: "not-int" })],
+          ["create_item_malformed_json", "POST", "/items", [["content-type", "application/json"]], "{bad"],
+          ["delete_item_ok", "DELETE", "/items/abc-123", [], null],
+        ]
+        for (const [id, method, path, headers, body] of w24RtCases) {
+          const resp = await rtHandler2(new Request("http://localhost" + path, {
+            method,
+            headers: Object.fromEntries(headers),
+            body: body === null ? undefined : body,
+          }))
+          const text = await resp.text()
+          const ct = resp.headers.get("content-type")
+          let parsed = text
+          if (ct && ct.includes("json") && text.length > 0) {
+            try { parsed = JSON.parse(text) } catch {}
+          }
+          add("builder.roundtrip", "w24:" + id, { method, path, headers, body }, {
+            status: resp.status,
+            contentType: ct ? ct.split(";")[0].trim() : null,
+            body: parsed,
+          })
+        }
+      } finally {
+        await rtDispose2()
+      }
+
+      // 8. Extra Client Request & Response cases (~14 cases)
+      const w24ClientCases = [
+        ["req", "w24_get_special_id", "users", "get", { params: { id: "a/b c" }, query: { tag: "x&y" }, headers: { "x-req": "r1" } }, "https://api.example.com/v1"],
+        ["req", "w24_search_payload", "users", "search", { payload: { q: "moonbit", page: 2 } }, "https://api.example.com"],
+        ["req", "w24_form_special", "users", "form", { payload: { a: "x&y=z", b: "1 2" } }, "https://api.example.com"],
+        ["req", "w24_remove_encoded", "users", "remove", { params: { id: "id?1#2" } }, "https://api.example.com"],
+        ["req", "w24_text_payload", "users", "text", { payload: "line1\nline2" }, "https://api.example.com"],
+        ["resp", "w24_get_400_undeclared", "users", "get", { params: { id: "1" } }, { status: 400, headers: jsonH, body: JSON.stringify({ msg: "bad" }) }],
+        ["resp", "w24_get_403_undeclared", "users", "get", { params: { id: "1" } }, { status: 403, headers: jsonH, body: JSON.stringify({ msg: "no" }) }],
+        ["resp", "w24_get_429_undeclared", "users", "get", { params: { id: "1" } }, { status: 429, headers: jsonH, body: JSON.stringify({ msg: "slow" }) }],
+        ["resp", "w24_get_503_undeclared", "users", "get", { params: { id: "1" } }, { status: 503, headers: {}, body: "unavailable" }],
+        ["resp", "w24_create_409_undeclared", "users", "create", { payload: { name: "ann" } }, { status: 409, headers: jsonH, body: "{}" }],
+        ["resp", "w24_create_201_wrong_shape", "users", "create", { payload: { name: "ann" } }, { status: 201, headers: jsonH, body: JSON.stringify({ wrong: true }) }],
+        ["resp", "w24_search_200_empty_arr", "users", "search", { payload: { q: "none" } }, { status: 200, headers: jsonH, body: "[]" }],
+        ["resp", "w24_plain_200_empty_text", "users", "plain", {}, { status: 200, headers: { "content-type": "text/plain" }, body: "" }],
+        ["resp", "w24_health_500_undeclared", "health", "health", {}, { status: 500, headers: {}, body: "down" }],
+      ]
+      for (const [kind, id, group, endpoint, request, arg] of w24ClientCases) {
+        let captured = null
+        const baseUrl = kind === "req" ? arg : "https://api.example.com"
+        const response = kind === "resp" ? arg : undefined
+        const client = await clientFor(build(clientApi), baseUrl, (req) => {
+          captured = describeRequest(req)
+          return respond(req, kind === "req" ? { status: 200, headers: jsonH, body: endpoint === "get" || endpoint === "create" ? userJson : endpoint === "search" ? "[]" : endpoint === "sub" ? "1" : endpoint === "form" ? "true" : "x" } : response)
+        })
+        const fn = group === "health" ? client.health : client[group][endpoint]
+        const reqObj = endpoint === "get" ? { query: {}, headers: {}, ...request } : request
+        const exit = await Eff.runPromiseExit(fn(reqObj))
+        const input = { api: clientApi, group, endpoint, request, baseUrl, response }
+        if (kind === "req") add("client.request", id, input, captured)
+        else add("client.response", id, input, describeExit(exit))
+      }
+    }
+
     return out
   }
 }
