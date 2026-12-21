@@ -769,17 +769,12 @@ fn sv_is_bare_op(tok : String) -> Bool {
 }
 
 ///|
-/// Parse an npm partial version (`1`, `1.2`, `1.x`, `1.2.*`, `*`, optional leading
-/// `v`) into the numeric components given before the first wildcard. Returns `None` for
+/// Parse an npm partial version (`1`, `1.2`, `1.x`, `1.2.*`, `*`) into the numeric components given before the first wildcard. Returns `None` for
 /// malformed input, a component after a wildcard, or three numeric components (a full
 /// version, handled by `SemVer::parse`). Pre-release and build suffixes are not allowed.
 fn sv_parse_partial(input : String) -> Array[Int32]? {
   let chars : Array[Char] = input.iter().collect()
-  let start = if chars.length() > 0 && (chars[0] == 'v' || chars[0] == 'V') {
-    1
-  } else {
-    0
-  }
+  let start = 0
   if start >= chars.length() {
     return None
   }
@@ -824,8 +819,17 @@ fn sv_parse_partial(input : String) -> Array[Int32]? {
 }
 
 ///|
+/// Versions inside a range follow the strict SemVer grammar: no `v` prefix and no
+/// surrounding whitespace (Effect `SemVerRange.parse`).
+fn sv_parse_range_version(tok : String) -> SemVer? {
+  Some(semver_parse_strict(tok)) catch {
+    _ => None
+  }
+}
+
+///|
 fn sv_parse_range_end(tok : String) -> SemVerRangeEnd? {
-  match SemVer::parse(tok) {
+  match sv_parse_range_version(tok) {
     Some(v) => Some(Full(v))
     None =>
       match sv_parse_partial(tok) {
@@ -860,7 +864,7 @@ fn sv_parse_comparator_token(tok : String) -> SemVerComparator? {
     }
   }
   let rest = sv_slice_string(chars, skip, len)
-  match SemVer::parse(rest) {
+  match sv_parse_range_version(rest) {
     Some(v) =>
       Some(
         match op {

@@ -38,6 +38,7 @@ pub impl Show for RpcSerializationError with fn output(self, logger) {
 /// Stateful wire-format parser/encoder created by an `RpcSerialization`.
 pub struct RpcParser {
   priv utf8_tail : Ref[Array[Byte]]
+  priv utf8_started : Ref[Bool]
   priv decode_fn : (String) -> Array[Json] raise RpcSerializationError
   priv encode_fn : (Json) -> String?
   priv encode_batch_fn : (ArrayView[Json]) -> String?
@@ -59,25 +60,70 @@ pub struct RpcParser {
 }
 
 ///|
-fn utf8_sequence_len(lead : Int32) -> Int32 {
-  if lead < 0x80 {
-    1
-  } else if (lead & 0xE0) == 0xC0 {
+/// Start index of an incomplete, still-valid trailing multibyte UTF-8 sequence
+/// in BYTES, or the length of BYTES when the input ends on a complete (valid or
+/// invalid) sequence. Mirrors the WHATWG UTF-8 decoder used by TextDecoder
+/// with stream=true, which keeps such a prefix buffered until the next
+/// chunk instead of replacing it.
+fn utf8_incomplete_tail_start(bytes : Array[Byte]) -> Int32 {
+  let n = bytes.length()
+  let is_cont = fn(b : Int32) -> Bool { (b & 0xC0) == 0x80 }
+  // Walk back over at most three continuation bytes to find the lead byte.
+  let mut lead_idx = -1
+  let mut back = 1
+  while back <= 4 && back <= n {
+    let b = bytes[n - back].to_int()
+    if !is_cont(b) {
+      lead_idx = n - back
+      break
+    }
+    back += 1
+  }
+  if lead_idx < 0 {
+    return n
+  }
+  let lead = bytes[lead_idx].to_int()
+  let avail = n - lead_idx
+  let need = if lead >= 0xC2 && lead <= 0xDF {
     2
-  } else if (lead & 0xF0) == 0xE0 {
+  } else if lead >= 0xE0 && lead <= 0xEF {
     3
-  } else if (lead & 0xF8) == 0xF0 {
+  } else if lead >= 0xF0 && lead <= 0xF4 {
     4
   } else {
     1
   }
+  if need == 1 || avail >= need {
+    return n
+  }
+  if avail >= 2 {
+    let c1 = bytes[lead_idx + 1].to_int()
+    let (lo, hi) = if lead == 0xE0 {
+      (0xA0, 0xBF)
+    } else if lead == 0xED {
+      (0x80, 0x9F)
+    } else if lead == 0xF0 {
+      (0x90, 0xBF)
+    } else if lead == 0xF4 {
+      (0x80, 0x8F)
+    } else {
+      (0x80, 0xBF)
+    }
+    if c1 < lo || c1 > hi {
+      return n
+    }
+  }
+  if avail >= 3 && !is_cont(bytes[lead_idx + 2].to_int()) {
+    return n
+  }
+  lead_idx
 }
 
 ///|
 fn RpcParser::decode_utf8_incremental(
   self : RpcParser,
   bytes : Bytes,
-) -> String raise RpcSerializationError {
+) -> String {
   let combined : Array[Byte] = self.utf8_tail.val.copy()
   self.utf8_tail.val.clear()
   for b in bytes {
@@ -87,23 +133,7 @@ fn RpcParser::decode_utf8_incremental(
   if n == 0 {
     return ""
   }
-  // Check if trailing 1..3 bytes form an incomplete multibyte UTF-8 sequence.
-  let mut complete_len = n
-  let max_back = if n < 4 { n } else { 4 }
-  let mut back = 1
-  while back <= max_back {
-    let idx = n - back
-    let b = combined[idx].to_int()
-    if (b & 0xC0) != 0x80 {
-      // Found a lead byte at `idx`; check if all `seq_len` bytes are present.
-      let seq_len = utf8_sequence_len(b)
-      if idx + seq_len > n {
-        complete_len = idx
-      }
-      break
-    }
-    back += 1
-  }
+  let complete_len = utf8_incomplete_tail_start(combined)
   if complete_len < n {
     let mut i = complete_len
     while i < n {
@@ -120,9 +150,19 @@ fn RpcParser::decode_utf8_incremental(
     chunk_arr.push(combined[i])
     i += 1
   }
-  let chunk_bytes = Bytes::from_array(chunk_arr)
-  @utf8.decode(chunk_bytes) catch {
-    err => raise JsonDecodeError(message=@debug.to_string(err))
+  // Like TextDecoder, decode lossily: invalid byte sequences become U+FFFD
+  // (a leading BOM is kept here and handled below).
+  let text = @utf8.decode_lossy(
+    Bytes::from_array(chunk_arr)[:],
+    ignore_bom=true,
+  )
+  // TextDecoder strips a single leading BOM at the start of the stream.
+  let first = !self.utf8_started.val
+  self.utf8_started.val = true
+  if first && text.length() > 0 && text.code_unit_at(0) == 0xFEFF {
+    text[1:].to_owned()
+  } else {
+    text
   }
 }
 
@@ -514,6 +554,7 @@ pub fn RpcSerialization::json() -> RpcSerialization {
       }
       {
         utf8_tail: { val: [], },
+        utf8_started: { val: false, },
         decode_fn,
         encode_fn: v => Some(v.stringify()),
         // A batch is always a JSON array (even of zero or one message), as in
@@ -592,6 +633,7 @@ pub fn RpcSerialization::make_ndjson(
       }
       {
         utf8_tail: { val: [], },
+        utf8_started: { val: false, },
         decode_fn,
         encode_fn: v => Some(v.stringify() + "\n"),
         encode_batch_fn: vs => {
@@ -1361,6 +1403,7 @@ fn make_json_rpc_parser(
   }
   {
     utf8_tail: { val: [], },
+    utf8_started: { val: false, },
     decode_fn: data => inner.decode(data),
     encode_fn: v => inner.encode(v),
     encode_batch_fn: vs => inner.encode_batch(vs),
@@ -1750,6 +1793,7 @@ pub fn RpcSerialization::schema_binary(
       }
       {
         utf8_tail: { val: [], },
+        utf8_started: { val: false, },
         decode_fn: decode_str_fn,
         encode_fn: v => b64(encode_one_bytes(v)),
         encode_batch_fn: vs => b64(encode_many_bytes(vs)),

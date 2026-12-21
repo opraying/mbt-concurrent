@@ -864,6 +864,266 @@ export const suite = {
       openRpc("middleware/stream", { info, rpcs: [{ tag: "AuthS", payload: { struct: [] }, success: "number", stream: true, middlewares: [{ name: "AuthMw3", failure: "string" }] }] })
     }
 
+
+    // ---- Wave 25: deeper wire coverage ---------------------------------------
+    {
+      // json decode of raw documents.
+      const w25jsonRaw = [
+        ["null", "null"], ["true", "true"], ["false", "false"], ["string", '"s"'], ["number", "-1.5e3"],
+        ["object", '{"a":{"b":[1,{"c":null}]}}'], ["unicodeEscape", '{"s":"\\u00e9\\ud83d\\ude00"}'],
+        ["escapedQuote", '{"s":"a\\"b\\\\c"}'], ["trailingComma", '{"a":1,}'], ["singleQuotes", "{'a':1}"],
+        ["empty", ""], ["wsOnly", "   \n\t"], ["nestedArrays", "[[],[[]],{}]"], ["bom", '\uFEFF{"a":1}'],
+        ["unterminatedString", '{"a":"x'], ["request", '{"_tag":"Request","id":"1","tag":"Add","payload":{"a":1},"headers":[]}'],
+        ["exit", '{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success","value":{"x":[1,2]}}}'],
+        ["mixedBatch", '[{"_tag":"Request","id":"1","tag":"A","payload":null,"headers":[]},{"_tag":"Ack","requestId":"1"},{"_tag":"Ping"}]'],
+        ["batchWithScalar", '[1,{"_tag":"Ping"}]'], ["crlfWrapped", '\r\n{"_tag":"Eof"}\r\n'],
+        ["dupKeys", '{"a":1,"a":2}'], ["negZero", '{"n":-0}'],
+        ["tabSeparated", '{"a":\t1}'], ["comment", '// c\n{"a":1}'], ["nan", "NaN"], ["trailing", '{"a":1} {"b":2}']
+      ]
+      for (const [n, s] of w25jsonRaw) add("json/decode/raw/w25/" + n, { fmt: "json", steps: [{ dec: s, side: "raw" }] })
+      for (const fmt of ["json", "ndjson"]) {
+        for (const [n, s, side] of [
+          ["ack", '{"_tag":"Ack","requestId":"7"}', "client"],
+          ["interrupt", '{"_tag":"Interrupt","requestId":7}', "client"],
+          ["eof", '{"_tag":"Eof"}', "client"],
+          ["ping", '{"_tag":"Ping"}', "client"],
+          ["request/headersObj", '{"_tag":"Request","id":"1","tag":"A","payload":1,"headers":{"a":"b"}}', "raw"],
+          ["request/noHeaders", '{"_tag":"Request","id":"1","tag":"A","payload":1}', "raw"],
+          ["request/noPayload", '{"_tag":"Request","id":"1","tag":"A","headers":[]}', "raw"],
+          ["request/numericStringId", '{"_tag":"Request","id":"007","tag":"A","payload":1,"headers":[]}', "client"],
+          ["request/extra", '{"_tag":"Request","id":"1","tag":"A","payload":1,"headers":[],"zzz":true}', "raw"],
+          ["request/discardFalse", '{"_tag":"Request","id":"1","tag":"A","payload":1,"headers":[],"discard":false}', "raw"],
+          ["request/tracePartial", '{"_tag":"Request","id":"1","tag":"A","payload":1,"headers":[],"traceId":"t"}', "client"],
+          ["unknownTag", '{"_tag":"Nope"}', "raw"],
+          ["arrayOfClient", '[{"_tag":"Ping"},{"_tag":"Eof"}]', "raw"],
+          ["pong", '{"_tag":"Pong"}', "server"],
+          ["chunk/empty", '{"_tag":"Chunk","requestId":"1","values":[]}', "server"],
+          ["chunk/nested", '{"_tag":"Chunk","requestId":1,"values":[[1,[2]],{"a":null}]}', "server"],
+          ["exit/failureEmpty", '{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[]}}', "server"],
+          ["exit/interruptNull", '{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Interrupt","fiberId":null}]}}', "server"],
+          ["exit/dieNull", '{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":null}]}}', "server"],
+          ["exit/missing", '{"_tag":"Exit","requestId":"1"}', "raw"],
+          ["defect/null", '{"_tag":"Defect","defect":null}', "server"],
+          ["defect/array", '{"_tag":"Defect","defect":[1,"x"]}', "server"],
+          ["unknownTagServer", '{"_tag":"Nope"}', "raw"],
+          ["arrayOfServer", '[{"_tag":"Pong"},{"_tag":"Defect","defect":"d"}]', "raw"]
+        ]) {
+          const text = fmt === "ndjson" ? s + "\n" : s
+          add(fmt + "/decode/" + side + "/w25/" + n, { fmt, steps: [{ dec: text, side }] })
+        }
+      }
+      // Client/server messages with more payloads and header shapes.
+      const w25Payloads = [
+        ["negZero", -0], ["maxSafe", 9007199254740991], ["minSafe", -9007199254740991], ["tiny", 5e-324],
+        ["surrogatePair", "\ud83d\ude00\ud83d\udca9"], ["lone?", "tab\there"], ["slash", "a/b<\/script>"],
+        ["lineSeps", "a\u2028b\u2029c"], ["deep", { a: { b: { c: { d: { e: [[[[[1]]]]] } } } } }],
+        ["keysOrder", { z: 1, a: 2, "10": 3, "2": 4, "": 5 }], ["bools", [true, false, null]],
+        ["unicodeKeys", { "ключ": "значение", "🔑": 1 }]
+      ]
+      for (const fmt of ["json", "ndjson", "jsonRpc", "ndJsonRpc"]) {
+        for (const [n, p] of w25Payloads) {
+          const m = req(11, "Echo", p)
+          add(fmt + "/client/w25/payload/" + n, { fmt, steps: [{ enc: m, side: "client" }] })
+          const text = service(fmt).makeUnsafe().encode(m)
+          add(fmt + "/decode/client/w25/rt/payload/" + n, { fmt, steps: [{ dec: text, side: "client" }] })
+        }
+        for (const [n, m] of [
+          ["headers/empty", req(12, "H", null, { headers: [] })],
+          ["headers/unicode", req(13, "H", null, { headers: [["x-name", "héllo ☃"], ["x-empty", ""]] })],
+          ["headers/dup", req(14, "H", null, { headers: [["a", "1"], ["a", "2"]] })],
+          ["headers/many", req(15, "H", { q: [1] }, { headers: [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"]] })],
+          ["trace/emptyIds", req(16, "T", null, { trace: ["", "", false] })],
+          ["discard/headers", req(17, "D", "x", { discard: true, headers: [["k", "v"]] })],
+          ["tag/unicode", req(18, "用户.获取 😀", { id: "ü" })],
+          ["tag/empty", req(19, "", null)]
+        ]) add(fmt + "/client/w25/" + n, { fmt, steps: [{ enc: m, side: "client" }] })
+        for (const [n, m] of [
+          ["exit/success/array", { _tag: "Exit", requestId: 21, exit: exitCodec(Exit.succeed([1, "two", null, { a: true }])) }],
+          ["exit/success/bool", { _tag: "Exit", requestId: 22, exit: exitCodec(Exit.succeed(false)) }],
+          ["exit/fail/array", { _tag: "Exit", requestId: 23, exit: exitCodec(Exit.fail([{ _tag: "E", code: 1 }, "x"])) }],
+          ["exit/fail/null", { _tag: "Exit", requestId: 24, exit: exitCodec(Exit.fail(null)) }],
+          ["exit/die/number", { _tag: "Exit", requestId: 25, exit: exitCodec(Exit.die(42)) }],
+          ["exit/die/null", { _tag: "Exit", requestId: 26, exit: exitCodec(Exit.die(null)) }],
+          ["exit/interrupt/zero", { _tag: "Exit", requestId: 27, exit: exitCodec(Exit.interrupt(0)) }],
+          ["exit/fail+fail", { _tag: "Exit", requestId: 28, exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: "a" }, { _tag: "Fail", error: "b" }] } }],
+          ["exit/interrupt+die+fail", { _tag: "Exit", requestId: "s29", exit: { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: null }, { _tag: "Die", defect: "d" }, { _tag: "Fail", error: { code: 1 } }] } }],
+          ["chunk/empty", { _tag: "Chunk", requestId: 30, values: [] }],
+          ["chunk/nested", { _tag: "Chunk", requestId: "c31", values: [[], {}, "", 0, false] }],
+          ["defect/null", { _tag: "Defect", defect: null }],
+          ["defect/number", { _tag: "Defect", defect: 404 }],
+          ["defect/array", { _tag: "Defect", defect: ["a", { b: 1 }] }]
+        ]) {
+          add(fmt + "/server/w25/" + n, { fmt, steps: [{ enc: m, side: "server" }] })
+          const text = service(fmt).makeUnsafe().encode(m)
+          add(fmt + "/decode/server/w25/rt/" + n, { fmt, steps: [{ dec: text, side: "server" }] })
+        }
+        const srvBatch = [
+          { _tag: "Chunk", requestId: 1, values: [1, 2] },
+          { _tag: "Exit", requestId: 1, exit: exitCodec(Exit.succeed("done")) },
+          { _tag: "Exit", requestId: 2, exit: exitCodec(Exit.interrupt()) },
+          { _tag: "Defect", defect: "d" }, { _tag: "Pong" }
+        ]
+        add(fmt + "/batch/server/w25/five", { fmt, steps: [{ encMany: srvBatch, side: "server" }] })
+        add(fmt + "/batch/client/w25/five", { fmt, steps: [{ encMany: [req(1, "A", 1), req(2, "B", 2, { discard: true }), { _tag: "Ack", requestId: 1 }, { _tag: "Interrupt", requestId: 2 }, { _tag: "Ping" }], side: "client" }] })
+      }
+      // NDJSON framing edge cases.
+      const w25nd = [
+        ["cr-only", [raw('{"a":1}\r{"b":2}\r')]],
+        ["cr-at-split", [raw('{"a":1}\r'), raw('\n{"b":2}\n')]],
+        ["crlf-split", [raw('{"a":1}\r'), raw('\n')]],
+        ["unicode-split-char", [raw('{"s":"é'), raw('☃"}\n')]],
+        ["bom-line", [raw('\uFEFF{"a":1}\n')]],
+        ["tabs-and-spaces", [raw('\t{"a":1}\t\n \n')]],
+        ["many-lines", [raw(Array.from({ length: 12 }, (_, i) => JSON.stringify({ i })).join("\n") + "\n")]],
+        ["invalid-middle-recover", [raw('{"a":1}\n{\n{"b":2}\n'), raw("x\n")]],
+        ["invalid-on-error-twice", [raw("bad\n"), raw("worse\n"), raw('{"ok":1}\n')], { onDecodeError: true }],
+        ["truncated-then-invalid", [raw('{"a":'), raw("\n"), raw('{"b":2}\n')]],
+        ["nested-json-line", [raw('{"a":{"b":{"c":[1,2,{"d":"\\n"}]}}}\n')]],
+        ["escaped-newline-in-string", [raw('{"s":"a\\nb"}\n{"t":2}\n')]],
+        ["array-lines", [raw('[1,2]\n[[3]]\n')]],
+        ["number-lines-split", [raw("12"), raw("3\n45"), raw("6\n")]],
+        ["empty-string-steps", [raw(""), raw('{"a":1}\n'), raw("")]],
+        ["trailing-partial-after-lines", [raw('{"a":1}\n{"b":'), raw('"x"}')]],
+        ["server-partial-exit", [{ dec: '{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success"', side: "server" }, { dec: ',"value":1}}\n', side: "server" }]],
+        ["client-crlf-messages", [{ dec: '{"_tag":"Ping"}\r\n{"_tag":"Ack","requestId":"1"}\r\n', side: "client" }]],
+        ["bytes-invalid-utf8", [{ decBytes: [0x7b, 0x22, 0x73, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d, 0x0a], side: "raw" }]],
+        ["bytes-crlf-split", [{ decBytes: enc('{"a":1}\r'), side: "raw" }, { decBytes: enc('\n{"b":2}\r\n'), side: "raw" }]],
+        ["bytes-multibyte-split-emoji", [{ decBytes: enc('{"s":"😀"}').slice(0, 7).concat([0x0a]), side: "raw" }]]
+      ]
+      for (const [n, steps, opts] of w25nd) nd("w25/" + n, steps, opts)
+      for (const limit of [1, 4, 16, 64]) {
+        for (const [n, steps] of [
+          ["exact", [raw("1".repeat(limit) + "\n")]],
+          ["over", [raw("1".repeat(limit + 1) + "\n")]],
+          ["tail-exact", [raw("1".repeat(limit))]],
+          ["tail-over", [raw("1".repeat(limit + 1))]],
+          ["chunks", [raw("1".repeat(Math.ceil(limit / 2))), raw("1".repeat(limit))]],
+          ["lines-then-over", [raw("1\n2\n" + "3".repeat(limit + 1) + "\n4\n")]]
+        ]) nd("w25/limit" + limit + "-" + n, steps, { maxBufferSize: limit })
+      }
+      nd("w25/limit-onError", [raw('{"a":123456}\n')], { maxBufferSize: 8, onDecodeError: true })
+      // JSON-RPC variants (jsonRpc and ndJsonRpc).
+      const w25jr = [
+        ["req/negativeId", [C('{"jsonrpc":"2.0","id":-5,"method":"m"}'), exitOf(-5, ok("neg"))]],
+        ["req/emptyStringId", [C('{"jsonrpc":"2.0","id":"","method":"m"}'), exitOf("", ok(null))]],
+        ["req/noMethod", [C('{"jsonrpc":"2.0","id":1}')]],
+        ["req/noVersion", [C('{"id":1,"method":"m"}')]],
+        ["req/wrongVersion", [C('{"jsonrpc":"1.0","id":1,"method":"m"}')]],
+        ["req/paramsScalar", [C('{"jsonrpc":"2.0","id":1,"method":"m","params":5}')]],
+        ["req/paramsString", [C('{"jsonrpc":"2.0","id":1,"method":"m","params":"s"}')]],
+        ["req/paramsNested", [C('{"jsonrpc":"2.0","id":1,"method":"m","params":{"a":[1,{"b":null}]}}')]],
+        ["req/traceHeaders", [C('{"jsonrpc":"2.0","id":4,"method":"m","params":{},"headers":[["a","1"]],"traceId":"t1","spanId":"s1","sampled":true}')]],
+        ["req/discardFalse", [C('{"jsonrpc":"2.0","id":5,"method":"m","discard":false}')]],
+        ["req/unicodeMethod", [C('{"jsonrpc":"2.0","id":6,"method":"用户.获取","params":["☃"]}')]],
+        ["req/notificationNullParams", [C('{"jsonrpc":"2.0","method":"n","params":null}')]],
+        ["req/reservedMethod", [C('{"jsonrpc":"2.0","id":1,"method":"rpc.internal"}')]],
+        ["req/effectPrefixUnknown", [C('{"jsonrpc":"2.0","id":1,"method":"@effect/rpc/"}')]],
+        ["control/Ping/params", [C('{"jsonrpc":"2.0","method":"@effect/rpc/Ping","params":{}}')]],
+        ["control/Pong/client", [C('{"jsonrpc":"2.0","method":"@effect/rpc/Pong"}')]],
+        ["resp/resultObject", [S('{"jsonrpc":"2.0","id":1,"result":{"nested":{"x":[1,2]}}}')]],
+        ["resp/resultFalse", [S('{"jsonrpc":"2.0","id":1,"result":false}')]],
+        ["resp/resultZero", [S('{"jsonrpc":"2.0","id":1,"result":0}')]],
+        ["resp/errorNoMessage", [S('{"jsonrpc":"2.0","id":2,"error":{"code":-32600}}')]],
+        ["resp/errorNoCode", [S('{"jsonrpc":"2.0","id":2,"error":{"message":"m"}}')]],
+        ["resp/errorString", [S('{"jsonrpc":"2.0","id":2,"error":"boom"}')]],
+        ["resp/errorDataNull", [S('{"jsonrpc":"2.0","id":2,"error":{"code":1,"message":"m","data":null}}')]],
+        ["resp/causeDieOnly", [S('{"jsonrpc":"2.0","id":3,"error":{"_tag":"Cause","code":0,"message":"x","data":[{"_tag":"Die","defect":{"name":"Error","message":"d"}}]}}')]],
+        ["resp/causeEmpty", [S('{"jsonrpc":"2.0","id":3,"error":{"_tag":"Cause","code":0,"message":"x","data":[]}}')]],
+        ["resp/defectObject", [S('{"jsonrpc":"2.0","id":1,"error":{"_tag":"Defect","code":1,"message":"A defect occurred","data":{"k":1}}}')]],
+        ["resp/chunkEmpty", [S('{"jsonrpc":"2.0","chunk":true,"id":4,"result":[]}')]],
+        ["resp/nullIdResult", [S('{"jsonrpc":"2.0","id":null,"result":1}')]],
+        ["resp/batchEmpty", [S('[]')]],
+        ["resp/batchMixed", [S('[{"jsonrpc":"2.0","chunk":true,"id":1,"result":[1]},{"jsonrpc":"2.0","id":1,"result":2},{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}]')]],
+        ["batch/three", [C('[{"jsonrpc":"2.0","id":1,"method":"a"},{"jsonrpc":"2.0","id":2,"method":"b"},{"jsonrpc":"2.0","id":3,"method":"c"}]'), exitOf(3, ok(3)), exitOf(1, ok(1)), exitOf(2, ok(2))]],
+        ["batch/withFailure", [C('[{"jsonrpc":"2.0","id":1,"method":"a"},{"jsonrpc":"2.0","id":2,"method":"b"}]'), exitOf(1, { _tag: "Failure", cause: [{ _tag: "Fail", error: { code: 1, message: "one" } }] }), exitOf(2, { _tag: "Failure", cause: [{ _tag: "Die", defect: "d" }] })]],
+        ["batch/withInterrupt", [C('[{"jsonrpc":"2.0","id":1,"method":"a"},{"jsonrpc":"2.0","id":2,"method":"b"}]'), exitOf(2, { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: null }] }), exitOf(1, ok(1))]],
+        ["batch/junkOnly", [C('[1,2]')]],
+        ["batch/nested", [C('[[{"jsonrpc":"2.0","id":1,"method":"a"}]]')]],
+        ["batch/notificationsAndControl", [C('[{"jsonrpc":"2.0","method":"n"},{"jsonrpc":"2.0","method":"@effect/rpc/Ping"},{"jsonrpc":"2.0","id":1,"method":"a"}]'), exitOf(1, ok(1))]],
+        ["batch/duplicateIds", [C('[{"jsonrpc":"2.0","id":1,"method":"a"},{"jsonrpc":"2.0","id":1,"method":"b"}]'), exitOf(1, ok(1))]],
+        ["batch/thenSingle", [C('[{"jsonrpc":"2.0","id":1,"method":"a"},{"jsonrpc":"2.0","id":2,"method":"b"}]'), C('{"jsonrpc":"2.0","id":3,"method":"c"}'), exitOf(3, ok(3)), exitOf(2, ok(2)), exitOf(1, ok(1))]],
+        ["encMany/client", [{ encMany: [req(1, "a", null), { _tag: "Ping" }], side: "client" }]],
+        ["exit/afterNothing", [exitOf(1, ok(1)), { enc: { _tag: "Chunk", requestId: 1, values: [1] }, side: "server" }, { enc: { _tag: "Pong" }, side: "server" }]],
+        ["exit/defectEncode", [exitOf(1, exitCodec(Exit.die(new Error("boom"))))]],
+        ["exit/interruptEncode", [exitOf("i", exitCodec(Exit.interrupt(4)))]]
+      ]
+      for (const [n, steps] of w25jr) jr("w25/" + n, steps)
+      for (const onDecodeError of [false, true]) {
+        const o = onDecodeError ? { onDecodeError: true } : undefined
+        const sfx = onDecodeError ? "/onError" : ""
+        jr("w25/bad/null" + sfx, [C("null")], o)
+        jr("w25/bad/string" + sfx, [C('"str"')], o)
+        jr("w25/bad/nestedArray" + sfx, [C("[[]]")], o)
+        jr("w25/bad/trailing" + sfx, [C('{"jsonrpc":"2.0","id":1,"method":"a"} x')], o)
+        jr("w25/bad/thenGood" + sfx, [C("{}"), C('{"jsonrpc":"2.0","id":1,"method":"a"}')], o)
+      }
+      ndr("w25/crlf", [C('{"jsonrpc":"2.0","id":1,"method":"a"}\r\n{"jsonrpc":"2.0","method":"@effect/rpc/Ping"}\r\n')])
+      ndr("w25/blankLines", [C('\n\n{"jsonrpc":"2.0","id":1,"method":"a"}\n')])
+      ndr("w25/byteSplit", [{ decBytes: enc('{"jsonrpc":"2.0","id":1,"meth'), side: "client" }, { decBytes: enc('od":"a"}\n'), side: "client" }])
+      ndr("w25/limitOk", [C('{"jsonrpc":"2.0"}\n')], { maxBufferSize: 64 })
+      ndr("w25/limitOver", [C('{"jsonrpc":"2.0","id":1,"method":"' + "a".repeat(40) + '"}\n')], { maxBufferSize: 32 })
+      ndr("w25/invalidRecover", [C('nope\n{"jsonrpc":"2.0","id":2,"method":"b"}\n')], { onDecodeError: true })
+      // SchemaBinary variants.
+      const w25binClient = [
+        ["request/negativeId", req(-1, "Neg", hole(1))],
+        ["request/emptyStringId", req("", "E", hole(""))],
+        ["request/unicodeId", req("идентификатор", "U", hole(null))],
+        ["request/largePayload", req(2, "Big", hole({ s: "x".repeat(300), xs: Array.from({ length: 50 }, (_, i) => i) }))],
+        ["request/nestedPayload", req(3, "Nest", hole({ a: { b: { c: [1, [2, [3]]] } } }))],
+        ["request/headersMany", req(4, "H", hole(null), { headers: [["a", "1"], ["b", "2"], ["c", "3"]] })],
+        ["request/headersUnicode", req(5, "H", hole(null), { headers: [["x-u", "☃ 😀"]] })],
+        ["request/traceDiscard", req(6, "T", hole(true), { trace: ["aa", "bb", false], discard: true })],
+        ["request/boolPayload", req(7, "B", hole(false))],
+        ["ack/bigId", { _tag: "Ack", requestId: 9007199254740991 }],
+        ["interrupt/string", { _tag: "Interrupt", requestId: "int" }],
+        ["interrupt/negative", { _tag: "Interrupt", requestId: -7 }]
+      ]
+      const w25binServer = [
+        ["exit/failure", { _tag: "Exit", requestId: 3, exit: hole({ _tag: "Failure", cause: [{ _tag: "Fail", error: { code: 1, message: "m" } }] }) }],
+        ["exit/interrupt", { _tag: "Exit", requestId: "i", exit: hole({ _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: null }] }) }],
+        ["exit/negativeId", { _tag: "Exit", requestId: -2, exit: hole({ _tag: "Success", value: null }) }],
+        ["chunk/empty", { _tag: "Chunk", requestId: 4, values: [hole([])] }],
+        ["chunk/stringId", { _tag: "Chunk", requestId: "c", values: [hole([{ a: "☃" }])] }],
+        ["defect/null", { _tag: "Defect", defect: null }],
+        ["defect/number", { _tag: "Defect", defect: 7 }],
+        ["defect/array", { _tag: "Defect", defect: [1, "two"] }]
+      ]
+      for (const [n, m] of w25binClient) {
+        bin("w25/encode/client/" + n, { steps: [{ enc: m, side: "client" }] })
+        const h = effectBytes([m])
+        bin("w25/decode/client/" + n, { steps: [{ decHex: h, side: "client" }] })
+      }
+      for (const [n, m] of w25binServer) {
+        bin("w25/encode/server/" + n, { steps: [{ enc: m, side: "server" }] })
+        const h = effectBytes([m])
+        bin("w25/decode/server/" + n, { steps: [{ decHex: h, side: "server" }] })
+      }
+      bin("w25/encode/batch/mixed", { steps: [{ encMany: [...w25binServer.map((x) => x[1])], side: "server" }] })
+      bin("w25/encode/batch/serverOne", { steps: [{ encMany: [w25binServer[0][1]], side: "server" }] })
+      bin("w25/encode/empty/server", { steps: [{ encMany: [], side: "server" }] })
+      // Single-side streams: client messages decoded by the client side (a
+      // server), server messages decoded by the server side (a client).
+      const w25clientHex = effectBytes(w25binClient.map((x) => x[1]))
+      const w25serverHex = effectBytes(w25binServer.map((x) => x[1]))
+      bin("w25/decode/clientStream", { steps: [{ decHex: w25clientHex, side: "client" }] })
+      bin("w25/decode/serverStream", { steps: [{ decHex: w25serverHex, side: "server" }] })
+      for (const cut of [2, 3, 7, 13, 25, 41, 64]) {
+        bin("w25/decode/split" + cut, { steps: [{ decHex: w25clientHex.slice(0, cut * 2), side: "client" }, { decHex: w25clientHex.slice(cut * 2), side: "client" }] })
+      }
+      bin("w25/decode/threeWay", { steps: [10, 30, w25serverHex.length / 2].map((c, i, a) => ({ decHex: w25serverHex.slice((i ? a[i - 1] : 0) * 2, c * 2), side: "server" })) })
+      bin("w25/decode/bytewiseClient", { steps: effectBytes([w25binClient[3][1]]).match(/../g).map((h) => ({ decHex: h, side: "client" })) })
+      bin("w25/decode/truncatedTail", { steps: [{ decHex: w25clientHex + "0501", side: "client" }] })
+      bin("w25/decode/truncatedTailThenRest", { steps: [{ decHex: w25clientHex.slice(0, 4), side: "client" }, { decHex: w25clientHex.slice(4), side: "client" }] })
+      bin("w25/decode/empty", { steps: [{ decHex: "", side: "client" }] })
+      bin("w25/decode/ff", { steps: [{ decHex: "ff", side: "server" }] })
+      bin("w25/decode/lengthOverflow", { steps: [{ decHex: "ffff7f", side: "client" }] })
+      for (const limit of [1, 8, 32, 128, 512]) {
+        bin("w25/decode/maxFrameSize" + limit, { opts: { maxFrameSize: limit }, steps: [{ decHex: w25clientHex, side: "client" }] })
+      }
+      bin("w25/encode/fingerprint/batch", { opts: { fingerprintPayloads: true }, steps: [{ encMany: w25binClient.map((x) => x[1]), side: "client" }] })
+    }
+
+
     return out
   }
 }

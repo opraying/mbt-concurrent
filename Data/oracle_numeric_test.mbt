@@ -212,6 +212,8 @@ fn onum_run(op : String, input : Json) -> Json raise {
       let v = match d {
         Number(n, ..) => n
         String("NaN") => 0.0 / 0.0
+        String("Infinity") => 1.0 / 0.0
+        String("-Infinity") => -1.0 / 0.0
         _ => fail("numeric oracle: bad number")
       }
       onum_opt(@Data.Rational::from_double(v).map(q => q.format()))
@@ -291,6 +293,280 @@ fn onum_run(op : String, input : Json) -> Json raise {
         ),
         "toUnit": Json::array(
           onum_units.map(u => Json::number(b.to_unit(onum_unit(u)))),
+        ),
+      }
+    }
+    _ => onum_run_ext(op, input)
+  }
+}
+
+///|
+let onum_w25_versions : Array[String] = [
+  "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+  "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.0+build", "1.0.1", "0.0.1", "0.0.0-0",
+  "1.2.3-0.3.7", "1.2.3-1.0.0", "1.2.3-x-y-z.--", "1.2.3-a.b.c.d", "1.2.3-rc.1+build.1",
+  "2.0.0-rc.1", "1.10.0", "1.9.0",
+]
+
+///|
+fn onum_strs(xs : Array[String]) -> Json {
+  Json::array(xs.map(s => Json::string(s)))
+}
+
+///|
+/// Effect keeps numeric pre-release identifiers as JSON numbers.
+fn onum_pre_ids(xs : Array[String]) -> Json {
+  Json::array(
+    xs.map(s => {
+      let numeric = s.length() > 0 &&
+        s.iter().all(c => c >= '0' && c <= '9') &&
+        (s.length() == 1 || !s.has_prefix("0"))
+      if numeric && s.length() <= 15 {
+        Json::number((@string.parse_int64(s) catch { _ => 0L }).to_double())
+      } else {
+        Json::string(s)
+      }
+    }),
+  )
+}
+
+///|
+fn onum_raised() -> Json {
+  { "raised": true }
+}
+
+///|
+fn onum_with_pre(v : @Data.SemVer, parts : Array[String]) -> Json {
+  Json::string(v.with_prerelease(parts).format()) catch {
+    _ => onum_raised()
+  }
+}
+
+///|
+fn onum_with_build(v : @Data.SemVer, parts : Array[String]) -> Json {
+  Json::string(v.with_build(parts).format()) catch {
+    _ => onum_raised()
+  }
+}
+
+///|
+fn onum_bi(x : @Data.ByteSize) -> Json {
+  Json::string(x.to_big_int().to_string())
+}
+
+///|
+fn onum_run_ext(op : String, input : Json) -> Json raise {
+  match (op, input) {
+    ("bd.clamp", Array([String(s), String(lo), String(hi)])) => {
+      let x = onum_dec(s)
+      let l = onum_dec(lo)
+      let h = onum_dec(hi)
+      {
+        "clamp": x.clamp(minimum=l, maximum=h).format(),
+        "between": x.between(minimum=l, maximum=h),
+        "lt": x.is_less_than(l),
+        "lte": x.is_less_than_or_equal_to(l),
+        "gt": x.is_greater_than(h),
+        "gte": x.is_greater_than_or_equal_to(h),
+      }
+    }
+    ("bd.make", Array([String(v), scale_j])) => {
+      let x = @Data.BigDecimal::make(onum_big(v), onum_int(scale_j))
+      let scale_up = Json::string(x.scale(onum_int(scale_j) + 3).format()) catch {
+        _ => onum_raised()
+      }
+      {
+        "format": x.format(),
+        "exp": x.to_exponential(),
+        "normalized": x.normalize().format(),
+        "digits": Json::array(
+          [-2, -1, 0, 1, 2, 3, 5, 20, -20].map(k => {
+            Json::string(x.digit_at(k).to_string())
+          }),
+        ),
+        "scaleUp": scale_up,
+        "isInteger": x.is_integer(),
+        "number": x.to_double(),
+      }
+    }
+    ("bd.all", Array(xs)) => {
+      let ds = xs.map(j => onum_dec(onum_str(j)))
+      {
+        "sumAll": @Data.BigDecimal::sum_all(ds).format(),
+        "multiplyAll": @Data.BigDecimal::multiply_all(ds).format(),
+      }
+    }
+    ("q.fromString", String(s)) =>
+      onum_opt(@Data.Rational::from_string(s).map(q => q.format()))
+    ("q.ext", Array([n, d])) => {
+      let x = onum_q(n, d)
+      let half = onum_q(Json::string("1"), Json::string("2"))
+      let to_dec : Array[Json] = []
+      for scale in [-2, -1, 1, 3, 7] {
+        for mode in onum_modes {
+          to_dec.push(Json::string(x.to_big_decimal(scale~, mode~).format()))
+        }
+      }
+      {
+        "pow": Json::array(
+          [-3, -1, 0, 2, 5, 10].map(e => {
+            onum_opt(x.pow_option(e).map(q => q.format()))
+          }),
+        ),
+        "nthRoot": Json::array(
+          [-1, 0, 1, 2, 3, 4, 5].map(e => {
+            onum_opt(x.nth_root_option(e).map(q => q.format()))
+          }),
+        ),
+        "toBigDecimal": Json::array(to_dec),
+        "isZero": x.is_zero(),
+        "isNegative": x.is_negative(),
+        "isPositive": x.is_positive(),
+        "min": x.min(half).format(),
+        "max": x.max(half).format(),
+      }
+    }
+    ("q.clamp", Array([n, d, ln, ld, hn, hd])) => {
+      let x = onum_q(n, d)
+      let l = onum_q(ln, ld)
+      let h = onum_q(hn, hd)
+      {
+        "clamp": x.clamp(minimum=l, maximum=h).format(),
+        "between": x.between(minimum=l, maximum=h),
+        "lt": x.is_less_than(l),
+        "lte": x.is_less_than_or_equal_to(l),
+        "gt": x.is_greater_than(h),
+        "gte": x.is_greater_than_or_equal_to(h),
+      }
+    }
+    ("sv.ext", String(s)) => {
+      let v = onum_semver(s)
+      let lo1 = onum_semver("1.0.0")
+      let hi1 = onum_semver("2.0.0")
+      let lo2 = onum_semver("1.0.0-alpha")
+      let hi2 = onum_semver("1.0.0-rc.1")
+      let pre_parts : Array[Array[String]] = [
+        ["rc"],
+        ["1"],
+        [],
+        ["01"],
+        ["a-b"],
+        ["x.y"],
+      ]
+      let build_parts : Array[Array[String]] = [
+        ["b1"],
+        [],
+        ["01"],
+        ["a.b"],
+        ["-"],
+      ]
+      {
+        "prerelease": onum_pre_ids(v.prerelease()),
+        "build": onum_strs(v.build_meta()),
+        "parts": Json::array(
+          [v.major(), v.minor(), v.patch()].map(i => Json::number(i.to_double())),
+        ),
+        "sameCore": Json::array(
+          onum_w25_versions.map(b => Json::boolean(v.same_core(onum_semver(b)))),
+        ),
+        "withPrerelease": Json::array(pre_parts.map(p => onum_with_pre(v, p))),
+        "withBuild": Json::array(build_parts.map(p => onum_with_build(v, p))),
+        "clamp": onum_strs([
+          v.clamp(minimum=lo1, maximum=hi1).format(),
+          v.clamp(minimum=lo2, maximum=hi2).format(),
+        ]),
+        "between": Json::array([
+          Json::boolean(v.between(minimum=lo1, maximum=hi1)),
+          Json::boolean(v.between(minimum=lo2, maximum=hi2)),
+        ]),
+      }
+    }
+    ("sr.ext", String(s)) => {
+      guard @Data.SemVerRange::parse(s) is Some(r) else { return onum_raised() }
+      let vs = onum_w25_versions.map(onum_semver)
+      {
+        "format": r.format(),
+        "matches": Json::array(vs.map(v => Json::boolean(r.matches(v)))),
+        "matchesPre": Json::array(
+          vs.map(v => Json::boolean(r.matches(v, include_prerelease=true))),
+        ),
+        "max": onum_opt(r.max_satisfying(vs).map(v => v.format())),
+        "maxPre": onum_opt(
+          r.max_satisfying(vs, include_prerelease=true).map(v => v.format()),
+        ),
+        "min": onum_opt(r.min_satisfying(vs).map(v => v.format())),
+        "minPre": onum_opt(
+          r.min_satisfying(vs, include_prerelease=true).map(v => v.format()),
+        ),
+      }
+    }
+    ("bs.ext", String(n)) => {
+      let nv = @string.parse_int64(n)
+      let b = @Data.ByteSize::bytes(nv)
+      {
+        "binary": Json::array(
+          [0, 1, 2, 4].map(p => {
+            Json::string(b.format_with(system=Binary, precision=p))
+          }),
+        ),
+        "binaryTrailing": b.format_with(
+          system=Binary,
+          precision=2,
+          trailing_zeros=true,
+        ),
+        "decimalTrailing": Json::array(
+          [0, 2, 5].map(p => {
+            Json::string(b.format_with(precision=p, trailing_zeros=true))
+          }),
+        ),
+        "unitsBinaryDecimal": Json::array(
+          onum_units.map(u => {
+            Json::string(b.format_with(unit=onum_unit(u), system=Decimal))
+          }),
+        ),
+        "unitsDecimalBinary": Json::array(
+          onum_units.map(u => {
+            Json::string(b.format_with(unit=onum_unit(u), system=Binary))
+          }),
+        ),
+        "times": Json::array(
+          [0L, 1L, 3L, -1L, 1000000L].map(k => {
+            match b.times(k) {
+              Some(x) => onum_bi(x)
+              None => Json::null()
+            }
+          }),
+        ),
+        "divide": Json::array(
+          [0L, 1L, 3L, -2L, 1024L].map(k => {
+            match b.divide(k) {
+              Some(x) => onum_bi(x)
+              None => Json::null()
+            }
+          }),
+        ),
+        "subtract": Json::array(
+          [0L, 1L, nv, nv + 1L].map(k => {
+            match b.subtract(@Data.ByteSize::bytes(k)) {
+              Some(x) => onum_bi(x)
+              None => Json::null()
+            }
+          }),
+        ),
+        "add": Json::array(
+          [0L, 1L, 9223372036854775807L].map(k => {
+            onum_bi(b.add(@Data.ByteSize::bytes(k)))
+          }),
+        ),
+        "between": b.between(
+          minimum=@Data.ByteSize::bytes(1L),
+          maximum=@Data.ByteSize::bytes(1000000L),
+        ),
+        "clamp": onum_bi(
+          b.clamp(
+            minimum=@Data.ByteSize::bytes(10L),
+            maximum=@Data.ByteSize::bytes(1000000L),
+          ),
         ),
       }
     }

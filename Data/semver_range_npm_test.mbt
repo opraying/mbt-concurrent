@@ -35,7 +35,6 @@ test "SemVerRange partial versions and X-ranges follow node-semver desugaring" {
     ("^0", ["0.0.0", "0.9.9"], ["1.0.0"]),
     ("~1", ["1.0.0", "1.9.9"], ["2.0.0"]),
     ("~1.2", ["1.2.0", "1.2.9"], ["1.3.0"]),
-    ("v1.2", ["1.2.0"], ["1.3.0"]),
     (">=1.2 <2", ["1.2.0", "1.99.0"], ["2.0.0", "1.1.0"]),
     ("1 || 3.x", ["1.4.0", "3.0.1"], ["2.0.0", "4.0.0"]),
     // a pre-release only matches when a bound has a pre-release on the same core
