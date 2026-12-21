@@ -381,6 +381,138 @@ export const suite = {
     await kvfs("clear", [{ o: "set", args: ["a", "1"] }, { o: "set", args: ["b", "2"] }, { o: "clear" }, { o: "size" }, { o: "keys" }, { o: "set", args: ["c", "3"] }, { o: "keys" }])
     await kvfs("emptyValue", [{ o: "set", args: ["e", ""] }, { o: "get", args: ["e"] }, { o: "has", args: ["e"] }])
 
+
+    // === Wave 24: Deepen Path, PlatformError, CommandLine, ChildProcess, TestTerminal, kvfs ===
+    process.cwd = () => "/work/dir"
+    try {
+      const pathCase2 = (fn, args) => {
+        let res
+        switch (fn) {
+          case "fromFileUrl": {
+            let url
+            try { url = new URL(args[0]) } catch { return }
+            res = exitJson(Effect.runSyncExit(path.fromFileUrl(url)))
+            break
+          }
+          case "toFileUrl":
+            res = exitJson(Effect.runSyncExit(Effect.map(path.toFileUrl(args[0]), (u) => u.href)))
+            break
+          case "resolveWithin":
+            res = Option.getOrNull(path.resolveWithin(args[0], args[1]))
+            break
+          default:
+            res = path[fn](...args)
+        }
+        add("path/w24/" + fn + "/" + JSON.stringify(args), "path", { fn, args }, res)
+      }
+      const w24Samples = ["...", "/.hidden", "/a/.b.c", "/a/b.c/", "//a//b//", "/a/././b/.", "a/b/../../..", "foo..bar", ".a.b"]
+      for (const s of w24Samples) {
+        for (const fn of ["basename", "dirname", "extname", "isAbsolute", "normalize", "parse"]) pathCase2(fn, [s])
+      }
+      for (const args of [
+        ["/a/b.txt", ""], ["/a/b.txt", ".longer.txt"], [".bashrc", ".bashrc"],
+        ["/a/b.txt/", ".txt"], ["/a/file.tar.gz", ".gz"], ["/a/file.tar.gz", ".tar.gz"],
+        ["/", "/"], ["a/b.txt", ".TXT"],
+      ]) pathCase2("basename", args)
+      for (const args of [
+        ["/", "..", "a"], ["/a/b", "../../.."], ["a", ".", "b", "..", "c"],
+        ["//a", "b//"], ["", "a", "", "b", ""], ["/a/", "/b/", "/c/"],
+      ]) pathCase2("join", args)
+      for (const args of [
+        ["/a", "/b", "/c"], ["a", "b", "..", "c"], ["", "", ""], ["/"], ["..", "..", ".."], ["/a/", "b/"],
+      ]) pathCase2("resolve", args)
+      for (const args of [
+        ["a/b", "a/b"], ["/a/bc", "/a/b"], ["/a/b", "/a/bc"], ["/a/b/", "/a/b/c/"],
+        ["/", "/"], ["a", "/b"], ["/a", "b"], ["/a/b/c", "/a/b/c/d/e"],
+      ]) pathCase2("relative", args)
+      for (const o of [
+        { root: "/", dir: "/", base: "a.txt", ext: "", name: "" },
+        { root: "/", dir: "/x", base: "b.txt", ext: ".ignored", name: "ignored" },
+        { root: "", dir: "", base: "", ext: "", name: "" },
+        { root: "/", dir: "", base: "", ext: ".txt", name: "f" },
+        { root: "", dir: "/a/b", base: "", ext: "md", name: "readme" },
+      ]) pathCase2("format", [o])
+      for (const s of [
+        "file://localhost/a/b", "file:///a%2520b", "file:///a+b",
+        "file:///a/b?q=1#h", "https://example.com/a", "ftp://a/b", "file:///caf%C3%A9",
+      ]) pathCase2("fromFileUrl", [s])
+      for (const s of [
+        "/", "", ".", "..", "/a/b+c", "/a%20b", "/café/🚀", "/a/b[0]", "/a/b|c^d{e}", "/a/b@c:d",
+      ]) pathCase2("toFileUrl", [s])
+      for (const args of [
+        ["/root", "./a/b"], ["/root", "/root/a"], ["/root", "/root2/a"],
+        ["/root/", "a/b"], ["/", "a/b"], ["/", "../a"], ["/root", "a/b/../../c"],
+      ]) pathCase2("resolveWithin", args)
+    } finally {
+      process.cwd = realCwd
+    }
+
+    // PlatformError (+10)
+    perr("w24/badUnicode", { kind: "bad", module: "Path", method: "toFileUrl", description: "bad path: café 🚀" })
+    perr("w24/badColon", { kind: "bad", module: "FileSystem", method: "open", description: "flag: invalid" })
+    perr("w24/sysEmptyDesc", { kind: "sys", tag: "NotFound", module: "FileSystem", method: "stat", pathOrDescriptor: "/a/b", description: "" })
+    perr("w24/sysPerm", { kind: "sys", tag: "PermissionDenied", module: "FileSystem", method: "writeFile", pathOrDescriptor: "/etc/shadow" })
+    perr("w24/sysTimeout", { kind: "sys", tag: "TimedOut", module: "Command", method: "spawn", description: "deadline exceeded" })
+    perr("w24/sysDirNotEmpty", { kind: "sys", tag: "DirectoryNotEmpty", module: "FileSystem", method: "remove", pathOrDescriptor: "/tmp/dir", description: "rmdir failed" })
+    perr("w24/sysExists", { kind: "sys", tag: "AlreadyExists", module: "FileSystem", method: "makeDirectory", pathOrDescriptor: "/tmp/d" })
+    perr("w24/sysInvalid", { kind: "sys", tag: "InvalidData", module: "Terminal", method: "readLine", description: "invalid utf-8" })
+    perr("w24/sysEof", { kind: "sys", tag: "UnexpectedEof", module: "FileSystem", method: "readFile", pathOrDescriptor: "/dev/null" })
+    perr("w24/sysWriteZero", { kind: "sys", tag: "WriteZero", module: "FileSystem", method: "writeFile", pathOrDescriptor: "/dev/full", description: "no space" })
+
+    // CommandLine (+36)
+    const w24Words = ["'", "''", "%PATH%", "^", "&", "|", "<", ">", ";", "(a)", "hello\r\nworld", "--flag=val ue"]
+    for (const fmt of formats) {
+      for (const w of w24Words) add("quote/w24/" + fmt + "/" + JSON.stringify(w), "quote", { w, fmt }, res(CommandLine.quote(w, { format: fmt })))
+    }
+    tpl("w24/multiInOne", ["pre", "mid", "post"], ["A", "B"])
+    tpl("w24/adjacent", ["", "", ""], ["a", "b"])
+    tpl("w24/wsOnly", ["   \t\n  "])
+    tpl("w24/leadTrailWs", ["  echo   hi  "])
+    tpl("w24/crlf", ["echo a\r\nb"])
+    tpl("w24/andAnd", ["a && b"])
+    tpl("w24/orOr", ["a || b"])
+    tpl("w24/cmdSub", ["echo $(pwd)"])
+    tpl("w24/doubleEmptyVal", ["echo \"", "\""], [""])
+    tpl("w24/secretInDouble", ["echo \"pw=", "\""], [{ secret: "s3cr3t" }])
+    tpl("w24/singleWithSpecial", ["echo '$HOME | > ; * ? ~'"])
+    tpl("w24/escapedQuote", ["echo \"a\\\"b\""])
+
+    // ChildProcess (+18)
+    cmd("w24/emptyArgs", [["make", "true", []]])
+    cmd("w24/extendEnvTrue", [["make", "env", [], { extendEnv: true, env: { K: "V" } }]])
+    cmd("w24/setEnvEmpty", [["make", "env", [], { env: { A: "1" } }], ["setEnv", {}]])
+    cmd("w24/prefixAfterCwd", [["make", "ls"], ["setCwd", "/tmp"], ["prefix", "env", ["FOO=1"]]])
+    cmd("w24/pipeStdoutExplicit", [["make", "a"], ["pipeTo", [["make", "b"]], "stdout"]])
+    cmd("w24/pipe3CwdEnv", [["make", "a"], ["pipeTo", [["make", "b"]]], ["pipeTo", [["make", "c"]], "all"], ["setCwd", "/work"], ["setEnv", { P: "1" }]])
+    cmd("w24/pipePrefixLeft", [["make", "a", ["1"]], ["prefix", "sudo"], ["pipeTo", [["make", "b", ["2"]]]]])
+    for (const s of ["fd1", "fd4", "fd100", "fd 3", "fd+3", "", "3"]) add("fdParse/w24/" + JSON.stringify(s), "fdParse", { s }, ChildProcess.parseFdName(s) ?? null)
+    for (const n of [1, 2, 10, 255]) add("fdName/w24/" + n, "fdName", { n }, ChildProcess.fdName(n))
+
+    // TestTerminal (+8)
+    await term("w24/crlf", {}, [["text", "a\r\nb\r\n"], ["readLine"], ["readLine"], ["readLine"]])
+    await term("w24/openEmptyEnd", { open: true }, [["end"], ["readLine"]])
+    await term("w24/openCtrlC", { open: true }, [["text", "abc"], ["key", "c", { ctrl: true }], ["readLine"]])
+    await term("w24/interleavedDisplay", {}, [["display", "prompt> "], ["text", "ok\n"], ["readLine"], ["display", "done\n"]])
+    await term("w24/readAllModifiers", {}, [["key", "a", { ctrl: true, shift: true, meta: true }], ["key", "backspace"], ["key", "enter"], ["readAll"]])
+    await term("w24/readAllEscape", {}, [["text", "hi"], ["key", "escape"], ["text", "after"], ["readAll"]])
+    await term("w24/emptyLines", {}, [["text", "\n\n"], ["readLine"], ["readLine"], ["readLine"]])
+    await term("w24/customSize", { columns: 200, rows: 60 }, [["columns"], ["rows"], ["display", "wide"]])
+
+    // KeyValueStore.layerFileSystem (+6)
+    await kvfs("w24/removeMissing", [{ o: "remove", args: ["nope"] }, { o: "size" }, { o: "keys" }])
+    await kvfs("w24/clearEmpty", [{ o: "clear" }, { o: "size" }, { o: "keys" }])
+    await kvfs("w24/getBytesMissing", [{ o: "getBytes", args: ["missing"] }])
+    await kvfs("w24/emptyBytes", [{ o: "setBytes", args: ["empty", []] }, { o: "getBytes", args: ["empty"] }, { o: "has", args: ["empty"] }, { o: "size" }])
+    await kvfs("w24/roundtripSpecial", [
+      { o: "set", args: ["dir/sub key", "val1"] }, { o: "get", args: ["dir/sub key"] },
+      { o: "has", args: ["dir/sub key"] }, { o: "remove", args: ["dir/sub key"] },
+      { o: "has", args: ["dir/sub key"] }, { o: "get", args: ["dir/sub key"] }
+    ])
+    await kvfs("w24/reinsert", [
+      { o: "set", args: ["k", "v1"] }, { o: "remove", args: ["k"] },
+      { o: "set", args: ["k", "v2"] }, { o: "get", args: ["k"] }, { o: "size" }
+    ])
+
     return out
   }
 }

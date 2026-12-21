@@ -584,7 +584,7 @@ pub fn Path::to_file_url(self : Path, path : String) -> String {
     let safe = (c >= 'a' && c <= 'z') ||
       (c >= 'A' && c <= 'Z') ||
       (c >= '0' && c <= '9') ||
-      "-._~/!$&'()*+,;=:@".contains_char(c)
+      "-._~/!$&'()*+,;=:@[]|".contains_char(c)
     if safe {
       sb.write_char(c)
     } else {
