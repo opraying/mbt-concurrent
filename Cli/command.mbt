@@ -909,6 +909,29 @@ pub async fn[A] Command::run_with_args(
     )
   }
 
+  if !resolved.global_errors.is_empty() {
+    let all_errs : Array[CliError] = resolved.global_errors.copy()
+    for e in resolved.errors {
+      all_errs.push(e)
+    }
+    let help_doc = cli_build_help_for_path(
+      erased,
+      resolved.command_path[:],
+      cli_cfg.built_ins[:],
+    )
+    (presenter.present)(
+      InvalidInvocation(
+        command_path=resolved.command_path,
+        help_doc~,
+        errors=all_errs,
+      ),
+      ctx0,
+    )
+    return Failure(
+      CliError::show_help(resolved.command_path[:], errors=all_errs[:]),
+    )
+  }
+
   let global_parsed_args : ParsedArgs = {
     flags: resolved.global_flag_values,
     arguments: [],

@@ -638,6 +638,18 @@ export const suite = {
           { _tag: "Request", id: "11", tag: "Add", payload: { a: 4, b: 5 }, headers: [] },
           { _tag: "Request", id: "12", tag: "Divide", payload: { a: 8, b: 0 }, headers: [] },
         ], []],
+        // HTTP protocol / middleware edge cases (Wave 21 Stage 1B)
+        ["unknown_tag", [{ _tag: "Request", id: "18", tag: "Nope", payload: null, headers: [] }], []],
+        ["bad_payload", [{ _tag: "Request", id: "19", tag: "Add", payload: { a: "x", b: 1 }, headers: [] }], []],
+        ["missing_key", [{ _tag: "Request", id: "20", tag: "Add", payload: { a: 1 }, headers: [] }], []],
+        ["discard", [{ _tag: "Request", id: "21", tag: "Add", payload: { a: 1, b: 2 }, headers: [], discard: true }], []],
+        ["ping", [{ _tag: "Ping" }], []],
+        ["secret_upper_hdr", [{ _tag: "Request", id: "22", tag: "Secret", payload: {}, headers: [] }], [["X-Api-Key", "s3cr3t"]]],
+        ["secret_wrong_bearer", [{ _tag: "Request", id: "23", tag: "Secret", payload: {}, headers: [] }], [["authorization", "Bearer nope"]]],
+        ["secret_http_wrong_env_key", [{ _tag: "Request", id: "24", tag: "Secret", payload: {}, headers: [["x-api-key", "s3cr3t"]] }], [["x-api-key", "wrong"]]],
+        ["dup_ids", [{ _tag: "Request", id: "25", tag: "Add", payload: { a: 1, b: 1 }, headers: [] }, { _tag: "Request", id: "25", tag: "Add", payload: { a: 2, b: 2 }, headers: [] }], []],
+        ["batch_mixed", [{ _tag: "Request", id: "26", tag: "Add", payload: { a: 1, b: 1 }, headers: [] }, { _tag: "Request", id: "27", tag: "Nope", payload: {}, headers: [] }, { _tag: "Request", id: "28", tag: "Secret", payload: {}, headers: [] }], [["x-api-key", "s3cr3t"]]],
+        ["empty_batch", [], []],
       ]
 
       for (const [fmt, serLayer, ct] of [
@@ -702,6 +714,154 @@ export const suite = {
           })
         }
       }
+    }
+
+
+    // ---- OpenRpc.fromRpcGroup: OpenRPC 1.3.2 documents (live Effect 4.2.0)
+    // Each case describes a group declaratively (schemas, annotations, info,
+    // servers); the MoonBit replay builds the same group with @Schema and
+    // compares OpenRpc::from_group(...).to_json(). A thrown generation error is
+    // recorded as {raised: true}.
+    {
+      const OpenRpc = await load("rpc/OpenRpc")
+      const RpcMw = await load("rpc/RpcMiddleware")
+      const RpcGroup = await load("rpc/RpcGroup")
+      const refs = new Map()
+      const sch = (d) => {
+        if (typeof d === "string") {
+          switch (d) {
+            case "string": return Schema.String
+            case "number": return Schema.Number
+            case "int": return Schema.Int
+            case "boolean": return Schema.Boolean
+            case "null": return Schema.Null
+            case "void": return Schema.Void
+            case "never": return Schema.Never
+            case "json": return Schema.Json
+            default: throw new Error("bad schema " + d)
+          }
+        }
+        if ("struct" in d) {
+          const fields = {}
+          for (const [name, s, opt] of d.struct) {
+            fields[name] = opt === "optional" ? Schema.optionalKey(sch(s)) : opt === "optionalOrNull" ? Schema.optional(sch(s)) : sch(s)
+          }
+          return Schema.Struct(fields)
+        }
+        if ("tuple" in d) return Schema.Tuple(d.tuple.map(sch))
+        if ("array" in d) return Schema.Array(sch(d.array))
+        if ("literal" in d) return Schema.Literal(d.literal)
+        if ("literals" in d) return Schema.Literals(d.literals)
+        if ("nullable" in d) return Schema.NullOr(sch(d.nullable))
+        if ("union" in d) return Schema.Union(d.union.map(sch))
+        if ("record" in d) return Schema.Record(Schema.String, sch(d.record))
+        if ("tagged" in d) {
+          const fields = { _tag: Schema.tag(d.tagged) }
+          for (const [name, s, opt] of d.fields ?? []) {
+            fields[name] = opt === "optional" ? Schema.optionalKey(sch(s)) : sch(s)
+          }
+          return Schema.Struct(fields)
+        }
+        if ("annotate" in d) {
+          const a = {}
+          if (d.title !== undefined) a.title = d.title
+          if (d.description !== undefined) a.description = d.description
+          return sch(d.annotate).annotate(a)
+        }
+        if ("minLength" in d) return sch(d.minLength).check(Schema.isMinLength(d.n))
+        if ("greaterThan" in d) return sch(d.greaterThan).check(Schema.isGreaterThan(d.n))
+        if ("identifier" in d) return sch(d.identifier).annotate({ identifier: d.id })
+        if ("ref" in d) return refs.get(d.ref)
+        if ("suspend" in d) {
+          return Schema.suspend(() => refs.get(d.suspend))
+        }
+        if ("define" in d) {
+          const s = sch(d.define).annotate({ identifier: d.name })
+          refs.set(d.name, s)
+          return s
+        }
+        throw new Error("bad schema " + JSON.stringify(d))
+      }
+      const ann = (a) => {
+        const o = {}
+        for (const k of ["summary", "description", "tags", "examples", "deprecated", "externalDocs", "errors"]) {
+          if (a[k] !== undefined) o[k] = a[k]
+        }
+        return OpenRpc.annotations(o)
+      }
+      const buildGroup = (input) => {
+        refs.clear()
+        const rpcs = []
+        for (const r of input.rpcs) {
+          const opts = { payload: sch(r.payload ?? "void"), success: sch(r.success ?? "void") }
+          if (r.error !== undefined) opts.error = sch(r.error)
+          if (r.stream) opts.stream = true
+          let rpc = Rpc.make(r.tag, opts)
+          if (r.prefix !== undefined) rpc = rpc.prefix(r.prefix)
+          if (r.annot !== undefined) rpc = rpc.annotateMerge(ann(r.annot))
+          for (const mw of r.middlewares ?? []) {
+            class Mw extends RpcMw.Service()(mw.name, { failure: sch(mw.failure) }) {}
+            rpc = rpc.middleware(Mw)
+          }
+          rpcs.push(rpc)
+        }
+        let g = RpcGroup.make(...rpcs)
+        if (input.groupPrefix !== undefined) g = g.prefix(input.groupPrefix)
+        if (input.groupAnnot !== undefined) g = g.annotateMerge(ann(input.groupAnnot))
+        if (input.groupAnnotRpcs !== undefined) g = g.annotateRpcsMerge(ann(input.groupAnnotRpcs))
+        return g
+      }
+      const openRpc = (id, input) => {
+        let o
+        try {
+          o = clean(OpenRpc.fromRpcGroup(buildGroup(input), { info: input.info, ...(input.servers === undefined ? {} : { servers: input.servers }) }))
+        } catch (e) {
+          o = { raised: true }
+        }
+        out.push({ id: "openRpc/" + id, op: "openRpc", tags: [], in: input, out: o })
+      }
+      const info = { title: "Oracle RPC", version: "1.0.0" }
+      openRpc("empty", { info, rpcs: [] })
+      openRpc("info/full", { info: { title: "Full", version: "2.1", description: "desc", termsOfService: "https://example.com/tos", contact: { name: "Team", url: "https://example.com", email: "team@example.com" }, license: { name: "MIT", url: "https://opensource.org/licenses/MIT" } }, rpcs: [] })
+      openRpc("servers", { info, servers: [{ name: "prod", url: "https://api.example.com/rpc", summary: "Production" }, { name: "dev", url: "http://localhost:3000/rpc", description: "Local" }], rpcs: [{ tag: "Ping", payload: { struct: [] }, success: "string" }] })
+      openRpc("servers/empty", { info, servers: [], rpcs: [] })
+      openRpc("voidPayload", { info, rpcs: [{ tag: "NoArgs" }, { tag: "VoidSuccess", payload: { struct: [["a", "number"]] } }] })
+      openRpc("struct/optionalFirst", { info, rpcs: [{ tag: "S", payload: { struct: [["opt", "string", "optional"], ["req", "number"], ["opt2", "boolean", "optional"], ["req2", "string"]] }, success: "boolean" }] })
+      openRpc("struct/optionalOrNull", { info, rpcs: [{ tag: "S", payload: { struct: [["a", "string", "optionalOrNull"], ["b", "number"]] }, success: "null" }] })
+      openRpc("struct/empty", { info, rpcs: [{ tag: "Empty", payload: { struct: [] }, success: "string" }] })
+      openRpc("struct/nested", { info, rpcs: [{ tag: "N", payload: { struct: [["inner", { struct: [["x", "number"], ["y", { array: "string" }]] }], ["list", { array: { struct: [["k", "string"]] } }]] }, success: { record: "number" } }] })
+      openRpc("tuple/two", { info, rpcs: [{ tag: "T", payload: { tuple: ["string", "number"] }, success: "number" }] })
+      openRpc("tuple/one", { info, rpcs: [{ tag: "T1", payload: { tuple: ["boolean"] }, success: "string" }] })
+      openRpc("tuple/three", { info, rpcs: [{ tag: "T3", payload: { tuple: ["string", { array: "number" }, "null"] }, success: { tuple: ["number", "number"] } }] })
+      openRpc("scalarPayload", { info, rpcs: [{ tag: "Scalar", payload: "string", success: "string" }] })
+      openRpc("arrayPayload", { info, rpcs: [{ tag: "Arr", payload: { array: "string" }, success: "string" }] })
+      openRpc("union/structs", { info, rpcs: [{ tag: "U", payload: { union: [{ struct: [["a", "string"]] }, { struct: [["b", "number"]] }] }, success: "string" }] })
+      openRpc("union/structAndTuple", { info, rpcs: [{ tag: "U2", payload: { union: [{ struct: [["a", "string"]] }, { tuple: ["number"] }] }, success: "string" }] })
+      openRpc("record/payload", { info, rpcs: [{ tag: "Rec", payload: { record: "number" }, success: "string" }] })
+      openRpc("annotated/fields", { info, rpcs: [{ tag: "Ann", payload: { struct: [["id", { annotate: "string", title: "User ID", description: "The id" }], ["n", { annotate: "boolean", description: "count" }]] }, success: { annotate: "string", title: "Greeting" } }] })
+      openRpc("checks", { info, rpcs: [{ tag: "Chk", payload: { struct: [["s", { minLength: "string", n: 2 }], ["n", { greaterThan: "number", n: 0 }]] }, success: { literals: ["a", "b"] } }] })
+      openRpc("literals/nullable", { info, rpcs: [{ tag: "L", payload: { struct: [["k", { literal: "x" }], ["m", { nullable: "number" }], ["u", { union: ["string", "number"] }]] }, success: { nullable: "string" } }] })
+      openRpc("recursive", { info, rpcs: [{ tag: "Tree", payload: { tuple: ["string", "number"] }, success: { struct: [["root", { define: { struct: [["label", "string"], ["children", { array: { suspend: "TreeNode" } }]] }, name: "TreeNode" }]] } }] })
+      openRpc("identifier/shared", { info, rpcs: [{ tag: "A", payload: { struct: [["p", { define: { struct: [["x", "number"]] }, name: "Point" }]] }, success: { struct: [["out", { ref: "Point" }]] } }, { tag: "B", payload: { struct: [["q", { ref: "Point" }]] }, success: "void" }] })
+      openRpc("stream/basic", { info, rpcs: [{ tag: "St", payload: { struct: [["n", "number"]] }, success: "number", stream: true }] })
+      openRpc("stream/error", { info, rpcs: [{ tag: "StE", payload: { struct: [] }, success: "string", error: "string", stream: true }] })
+      openRpc("stream/voidPayload", { info, rpcs: [{ tag: "StV", success: { struct: [["v", "number"]] }, stream: true }] })
+      openRpc("errors/literalCodeMessage", { info, rpcs: [{ tag: "E1", payload: { struct: [] }, success: "string", error: { tagged: "NotFound", fields: [["code", { literal: 404 }], ["message", { literal: "not found" }]] } }] })
+      openRpc("errors/noCode", { info, rpcs: [{ tag: "E2", payload: { struct: [] }, success: "string", error: { tagged: "Bad", fields: [["message", { literal: "bad input" }]] } }] })
+      openRpc("errors/optionalCode", { info, rpcs: [{ tag: "E3", payload: { struct: [] }, success: "string", error: { tagged: "Maybe", fields: [["code", { literal: 7 }, "optional"], ["message", { literal: "maybe" }]] } }] })
+      openRpc("errors/union", { info, rpcs: [{ tag: "E4", payload: { struct: [] }, success: "string", error: { union: [{ tagged: "A", fields: [["code", { literal: 1 }], ["message", { literal: "a" }]] }, { tagged: "B", fields: [["code", { literals: [2, 3] }], ["message", { literal: "b" }]] }, { tagged: "C", fields: [["message", "string"]] }] } }] })
+      openRpc("errors/stringCode", { info, rpcs: [{ tag: "E5", payload: { struct: [] }, success: "string", error: { struct: [["code", { literal: "17" }], ["message", { literal: "seventeen" }]] } }] })
+      openRpc("errors/nonLiteralMessage", { info, rpcs: [{ tag: "E6", payload: { struct: [] }, success: "string", error: { struct: [["code", "number"], ["message", "string"]] } }] })
+      openRpc("errors/annotationOverride", { info, rpcs: [{ tag: "E7", payload: { struct: [] }, success: "string", error: { tagged: "X", fields: [["code", { literal: 5 }], ["message", { literal: "x" }]] }, annot: { errors: [{ code: -32001, message: "custom", data: { hint: 1 } }] } }] })
+      openRpc("annot/method", { info, rpcs: [{ tag: "M", payload: { struct: [["a", "number"]] }, success: "string", annot: { summary: "Sum", description: "Adds", tags: [{ name: "math", summary: "Math ops" }], examples: [{ name: "ex", params: [{ name: "a", value: 1 }], result: { name: "r", value: "1" } }], deprecated: true, externalDocs: { url: "https://example.com/docs", description: "Docs" } } }] })
+      openRpc("annot/groupDefaults", { info, groupAnnot: { summary: "Group summary", deprecated: true, tags: [{ name: "legacy" }], description: "Group desc" }, rpcs: [{ tag: "G1", payload: { struct: [] }, success: "string" }, { tag: "G2", payload: { struct: [] }, success: "string", annot: { deprecated: false, tags: [], summary: "Own" } }, { tag: "G3", payload: { struct: [] }, success: "string", annot: { description: "Own desc" } }] })
+      openRpc("annot/groupAnnotRpcs", { info, groupAnnotRpcs: { summary: "Per rpc", tags: [{ name: "all", description: "every" }] }, rpcs: [{ tag: "R1", payload: { struct: [] }, success: "string" }, { tag: "R2", payload: { struct: [] }, success: "string", annot: { summary: "Override" } }] })
+      openRpc("annot/emptyErrors", { info, groupAnnot: { errors: [{ code: 1, message: "g" }] }, rpcs: [{ tag: "EE", payload: { struct: [] }, success: "string", error: { tagged: "X", fields: [["code", { literal: 5 }], ["message", { literal: "x" }]] }, annot: { errors: [] } }] })
+      openRpc("prefix/rpc", { info, rpcs: [{ tag: "Get", prefix: "users.", payload: { struct: [["id", "string"]] }, success: "string" }, { tag: "Plain", payload: { struct: [] }, success: "void" }] })
+      openRpc("prefix/group", { info, groupPrefix: "v1/", rpcs: [{ tag: "Get", prefix: "users.", payload: { struct: [["id", "string"]] }, success: "string" }, { tag: "Plain", payload: { struct: [] }, success: "void" }] })
+      openRpc("middleware/error", { info, rpcs: [{ tag: "Auth", payload: { struct: [] }, success: "string", middlewares: [{ name: "AuthMw", failure: { tagged: "Unauthorized", fields: [["code", { literal: 401 }], ["message", { literal: "unauthorized" }]] } }] }] })
+      openRpc("middleware/errorUnion", { info, rpcs: [{ tag: "Auth2", payload: { struct: [] }, success: "string", error: { tagged: "NF", fields: [["code", { literal: 404 }], ["message", { literal: "nf" }]] }, middlewares: [{ name: "AuthMw2", failure: { tagged: "Forbidden", fields: [["code", { literal: 403 }], ["message", { literal: "forbidden" }]] } }] }] })
+      openRpc("middleware/stream", { info, rpcs: [{ tag: "AuthS", payload: { struct: [] }, success: "number", stream: true, middlewares: [{ name: "AuthMw3", failure: "string" }] }] })
     }
 
     return out

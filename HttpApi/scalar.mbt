@@ -57,6 +57,9 @@ pub(all) struct ScalarConfig {
   default_open_all_tags : Bool?
   show_operation_id : Bool?
   custom_css : String?
+  // Keys in the order they were supplied (Effect spreads the caller's object,
+  // so its key order is preserved). Empty means the declaration order.
+  key_order : Array[String]
 }
 
 ///|
@@ -71,7 +74,9 @@ pub fn ScalarConfig::new(
   default_open_all_tags? : Bool,
   show_operation_id? : Bool,
   custom_css? : String,
+  key_order~ : ArrayView[String] = [],
 ) -> ScalarConfig {
+  let key_order = key_order.iter().collect()
   {
     theme,
     layout,
@@ -82,6 +87,7 @@ pub fn ScalarConfig::new(
     default_open_all_tags,
     show_operation_id,
     custom_css,
+    key_order,
   }
 }
 
@@ -89,35 +95,46 @@ pub fn ScalarConfig::new(
 /// Serialize a `ScalarConfig` into the JSON configuration object consumed by
 /// `window.Scalar.createApiReference`.
 pub fn ScalarConfig::to_json(self : ScalarConfig) -> @json.Json {
+  let entries : Map[String, @json.Json] = Map([])
+  if self.theme is Some(t) {
+    entries["theme"] = @json.Json::string(t.to_string())
+  }
+  if self.layout is Some(l) {
+    entries["layout"] = @json.Json::string(l)
+  }
+  if self.dark_mode is Some(b) {
+    entries["darkMode"] = @json.Json::boolean(b)
+  }
+  if self.show_sidebar is Some(b) {
+    entries["showSidebar"] = @json.Json::boolean(b)
+  }
+  if self.hide_models is Some(b) {
+    entries["hideModels"] = @json.Json::boolean(b)
+  }
+  if self.hide_search is Some(b) {
+    entries["hideSearch"] = @json.Json::boolean(b)
+  }
+  if self.default_open_all_tags is Some(b) {
+    entries["defaultOpenAllTags"] = @json.Json::boolean(b)
+  }
+  if self.show_operation_id is Some(b) {
+    entries["showOperationId"] = @json.Json::boolean(b)
+  }
+  if self.custom_css is Some(css) {
+    entries["customCss"] = @json.Json::string(css)
+  }
   let obj : Map[String, @json.Json] = Map([
     ("_integration", @json.Json::string("html")),
   ])
-  if self.theme is Some(t) {
-    obj["theme"] = @json.Json::string(t.to_string())
+  for k in self.key_order {
+    if entries.get(k) is Some(v) && !obj.contains(k) {
+      obj[k] = v
+    }
   }
-  if self.layout is Some(l) {
-    obj["layout"] = @json.Json::string(l)
-  }
-  if self.dark_mode is Some(b) {
-    obj["darkMode"] = @json.Json::boolean(b)
-  }
-  if self.show_sidebar is Some(b) {
-    obj["showSidebar"] = @json.Json::boolean(b)
-  }
-  if self.hide_models is Some(b) {
-    obj["hideModels"] = @json.Json::boolean(b)
-  }
-  if self.hide_search is Some(b) {
-    obj["hideSearch"] = @json.Json::boolean(b)
-  }
-  if self.default_open_all_tags is Some(b) {
-    obj["defaultOpenAllTags"] = @json.Json::boolean(b)
-  }
-  if self.show_operation_id is Some(b) {
-    obj["showOperationId"] = @json.Json::boolean(b)
-  }
-  if self.custom_css is Some(css) {
-    obj["customCss"] = @json.Json::string(css)
+  for k, v in entries {
+    if !obj.contains(k) {
+      obj[k] = v
+    }
   }
   @json.Json::object(obj)
 }
@@ -137,38 +154,66 @@ pub fn HttpApiScalar::html(
   openapi_path~ : String = "/openapi.json",
 ) -> String {
   let spec = OpenApi::from_api(api)
-  let ann = api.annotations()
-  let title = escape_html(ann.title.unwrap_or(api.identifier()))
-  let desc_meta = match ann.description {
-    Some(d) => {
-      let ed = escape_html(d)
-      "    <meta name=\"description\" content=\"\{ed}\" />\n"
-    }
+  let info = spec.to_json()
+  let title = match ohttp_info_string(info, "title") {
+    Some(t) => escape_html(t)
     None => ""
+  }
+  let desc_meta = match ohttp_info_string(info, "description") {
+    Some(d) if d != "" => {
+      let ed = escape_html_attribute(d)
+      "    <meta name=\"description\" content=\"\{ed}\"/>\n" +
+      "    <meta name=\"og:description\" content=\"\{ed}\"/>\n"
+    }
+    _ => "    \n    \n"
   }
   let escaped_config = escape_html_json(config.to_json())
   let escaped_spec = escape_html_json(spec.to_json())
   let escaped_version = encode_uri_segment(cdn_version)
-  let escaped_openapi_path = escape_html(openapi_path)
+  // The CDN page embeds the specification, so `openapi_path` (served by
+  // `make_router`) does not appear in the HTML, as in Effect `layerCdn`.
+  ignore(openapi_path)
+  let script_src = escape_html_attribute(
+    "https://cdn.jsdelivr.net/npm/@scalar/api-reference@\{escaped_version}/dist/browser/standalone.min.js",
+  )
   "<!doctype html>\n" +
   "<html>\n" +
   "  <head>\n" +
   "    <meta charset=\"utf-8\" />\n" +
   "    <title>\{title}</title>\n" +
   desc_meta +
-  "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n" +
+  "    <meta\n" +
+  "      name=\"viewport\"\n" +
+  "      content=\"width=device-width, initial-scale=1\" />\n" +
   "  </head>\n" +
   "  <body>\n" +
-  "    <div id=\"api-reference-container\" data-openapi=\"\{escaped_openapi_path}\"></div>\n" +
-  "    <script src=\"https://cdn.jsdelivr.net/npm/@scalar/api-reference@\{escaped_version}/dist/browser/standalone.min.js\" crossorigin></script>\n" +
+  "    <div id=\"api-reference-container\"></div>\n" +
+  "    <script src=\"\{script_src}\" crossorigin><\/script>\n" +
   "    <script>\n" +
   "      window.Scalar.createApiReference(document.getElementById('api-reference-container'), {\n" +
   "        ...\{escaped_config},\n" +
   "        content: \{escaped_spec}\n" +
   "      })\n" +
-  "    </script>\n" +
+  "    <\/script>\n" +
   "  </body>\n" +
   "</html>"
+}
+
+///|
+/// Read a string field of the generated document's `info` object.
+fn ohttp_info_string(doc : @json.Json, key : String) -> String? {
+  match doc {
+    Object(m) =>
+      match m.get("info") {
+        Some(Object(info)) =>
+          match info.get(key) {
+            Some(String(v)) => Some(v)
+            _ => None
+          }
+        _ => None
+      }
+    _ => None
+  }
 }
 
 ///|

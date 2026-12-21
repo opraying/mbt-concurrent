@@ -183,7 +183,7 @@ pub fn RpcGroup::annotate_rpcs_merge(
   let requests : Map[String, RpcDef] = Map([])
   for k in self.order {
     if self.requests.get(k) is Some(def) {
-      requests[k] = def.annotate_merge(extra)
+      requests[k] = { ..def, annotations: extra.merge(def.annotations), }
     }
   }
   { ..self, requests, }

@@ -639,8 +639,9 @@ pub(all) struct ScalarConfig {
   default_open_all_tags : Bool?
   show_operation_id : Bool?
   custom_css : String?
+  key_order : Array[String]
 }
-pub fn ScalarConfig::new(theme? : ScalarTheme, layout? : String, dark_mode? : Bool, show_sidebar? : Bool, hide_models? : Bool, hide_search? : Bool, default_open_all_tags? : Bool, show_operation_id? : Bool, custom_css? : String) -> Self
+pub fn ScalarConfig::new(theme? : ScalarTheme, layout? : String, dark_mode? : Bool, show_sidebar? : Bool, hide_models? : Bool, hide_search? : Bool, default_open_all_tags? : Bool, show_operation_id? : Bool, custom_css? : String, key_order? : ArrayView[String]) -> Self
 pub fn ScalarConfig::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)

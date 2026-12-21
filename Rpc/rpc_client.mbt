@@ -456,6 +456,14 @@ async fn execute_http_frames(
       )
     }
   }
+  // Headers travel on the HTTP request, so the wire frames carry none.
+  let frames = frames.map(frame => {
+    match frame {
+      Request(env) if env.headers.length() > 0 =>
+        Request({ ..env, headers: [], })
+      other => other
+    }
+  })
   let body = if serialization.is_binary() {
     match parser.encode_from_client_batch_bytes(frames) {
       Some(bytes) =>

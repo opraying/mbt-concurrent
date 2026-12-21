@@ -211,9 +211,15 @@ pub fn[Req, Res, Err] Rpc::to_def(self : Rpc[Req, Res, Err]) -> RpcDef {
   {
     tag: self.tag,
     is_stream: self.is_stream,
-    payload_json_schema: () => payload_s.to_json_schema_document(),
-    success_json_schema: () => success_s.to_json_schema_document(),
-    error_json_schema: () => error_s.to_json_schema_document(),
+    payload_json_schema: () => {
+      payload_s.to_json_schema_document(on_excess_property=Reject)
+    },
+    success_json_schema: () => {
+      success_s.to_json_schema_document(on_excess_property=Reject)
+    },
+    error_json_schema: () => {
+      error_s.to_json_schema_document(on_excess_property=Reject)
+    },
     middlewares: self.middlewares.copy(),
     annotations: self.annotations,
     payload_layout: () => @Encoding.BinaryLayout::from_schema(payload_s),

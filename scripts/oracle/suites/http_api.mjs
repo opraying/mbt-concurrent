@@ -674,6 +674,269 @@ export const suite = {
       await rtDispose()
     }
 
+
+    // ---- Wave 21: Scalar CDN page (Effect HttpApiScalar.layerCdn)
+    const Scalar = await load("http-api/HttpApiScalar")
+    const scalarCase = async (id, spec, options, docsPath) => {
+      const api = build(spec)
+      const layer = Scalar.layerCdn(api, options)
+      const { handler, dispose } = HR.toWebHandler(layer)
+      try {
+        const resp = await handler(new Request("http://localhost" + docsPath))
+        add("scalar.cdn", id, { api: spec, options: scalarOptionsJson(options), path: docsPath }, {
+          status: resp.status,
+          contentType: resp.headers.get("content-type"),
+          html: await resp.text(),
+        })
+      } finally {
+        await dispose()
+      }
+    }
+    const scalarOptionsJson = (o) => o === undefined ? null : JSON.parse(JSON.stringify(o))
+    const plainApi = (id, ann) => ({ id, ann, groups: [{ id: "g", endpoints: [{ name: "ping", method: "GET", path: "/ping", success: { s: "String" } }] }] })
+    const scalarCases = [
+      ["default", plainApi("plain"), undefined, "/docs"],
+      ["title_desc", plainApi("t", { title: "My API", description: "Does things", version: "2.0" }), undefined, "/docs"],
+      ["title_special", plainApi("t", { title: "A <b> & \"q\" 's' </title>", description: "d <i> & \"dq\" 'sq'" }), undefined, "/docs"],
+      ["title_unicode", plainApi("t", { title: "日本 😀 café", description: "描述 & more" }), undefined, "/docs"],
+      ["separators", plainApi("t", { title: "line\u2028sep\u2029para", description: "a\u2028b" }), undefined, "/docs"],
+      ["spec_lt", plainApi("t", { title: "T", description: "<\/script><script>alert(1)<\/script>" }), undefined, "/docs"],
+      ["empty_desc", plainApi("t", { title: "T", description: "" }), undefined, "/docs"],
+      ["config_theme", plainApi("cfg"), { scalar: { theme: "moon", darkMode: false, layout: "classic" } }, "/docs"],
+      ["config_spread", plainApi("cfg", { title: "Cfg" }), { scalar: { hideModels: true, customCss: ".x{content:'<'}/* </style> */ & >", showSidebar: false } }, "/docs"],
+      ["config_separators", plainApi("cfg"), { scalar: { customCss: "a\u2028b\u2029c<d" } }, "/docs"],
+      ["version_pinned", plainApi("v"), { version: "1.25.0" }, "/docs"],
+      ["version_special", plainApi("v"), { version: "1.0.0 beta&x" }, "/docs"],
+      ["custom_path", plainApi("p"), { path: "/reference" }, "/reference"],
+      ["servers", { id: "s", ann: { title: "S", servers: [{ url: "https://api.example.com" }] }, groups: [{ id: "g", endpoints: [{ name: "ping", method: "GET", path: "/ping" }] }] }, undefined, "/docs"],
+    ]
+    for (const [id, spec, options, p] of scalarCases) await scalarCase(id, spec, options, p)
+
+    // ---- Wave 21: typed client requests and responses (Effect HttpApiClient.makeWith)
+    const HCli = await load("http/HttpClient")
+    const HResp = await load("http/HttpClientResponse")
+    const Exit = await load("Exit")
+    const Cause = await load("Cause")
+    const RedactedMod = Redacted
+    const clientApi = {
+      id: "client",
+      prefix: "/api",
+      groups: [
+        {
+          id: "users", prefix: "/users",
+          endpoints: [
+            { name: "get", method: "GET", path: "/:id", params: [["id", "String"]], query: [["verbose", "Boolean", true], ["limit", "NumberFromString", true]], headers: [["x-trace", "String", true]], success: { s: { struct: [["id", "String"], ["name", "String"]] } }, error: [{ s: { struct: [["reason", "String"]] }, status: 404 }, { builtin: "Unauthorized" }] },
+            { name: "create", method: "POST", path: "/", payload: { s: { struct: [["name", "String"], ["age", "Int", true]] } }, success: { s: { struct: [["id", "String"], ["name", "String"]] }, status: 201 }, error: [{ s: { struct: [["field", "String"]] }, status: 422 }] },
+            { name: "form", method: "POST", path: "/form", payload: { s: { struct: [["user", "String"], ["pass", "String"]] }, form: true }, success: { s: "Boolean" } },
+            { name: "text", method: "PUT", path: "/text", payload: { text: true }, success: { text: true } },
+            { name: "search", method: "GET", path: "/search", payload: { s: { struct: [["q", "String"], ["page", "NumberFromString", true]] } }, success: { s: { array: "String" } } },
+            { name: "remove", method: "DELETE", path: "/:id", params: [["id", "String"]] },
+            { name: "plain", method: "GET", path: "/plain", success: { text: true } },
+            { name: "none", method: "POST", path: "/none" },
+            { name: "sub", method: "GET", path: "/me", prefix: "/v2", success: { s: "Int" } },
+          ],
+        },
+        {
+          id: "health", topLevel: true,
+          endpoints: [{ name: "health", method: "GET", path: "/health", success: { text: true } }],
+        },
+      ],
+    }
+    const textOfBody = (b) => {
+      if (b === undefined || b === null || b._tag === "Empty") return null
+      const raw = b.body
+      if (typeof raw === "string") return raw
+      if (raw instanceof Uint8Array) return Buffer.from(raw).toString("utf8")
+      if (b._tag === "UrlParams") return String(b.urlParams)
+      return "<" + b._tag + ">"
+    }
+    const describeRequest = (req) => {
+      const u = HCliReqToWebUrl(req)
+      return {
+        method: req.method,
+        url: u,
+        headers: Object.entries(req.headers).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        bodyTag: req.body?._tag ?? null,
+        body: textOfBody(req.body),
+        contentType: req.body?.contentType ?? null,
+      }
+    }
+    const UrlParamsMod = await load("http/UrlParams")
+    const HCliReqToWebUrl = (req) => {
+      const qs = UrlParamsMod.toString(req.urlParams)
+      return req.url + (qs === "" ? "" : "?" + qs)
+    }
+    const jsonSafe = (v) => {
+      if (v === undefined) return null
+      try { return JSON.parse(JSON.stringify(v)) } catch { return String(v) }
+    }
+    const describeError = (e) => {
+      if (e === null || typeof e !== "object") return { value: jsonSafe(e) }
+      if (e._tag === "HttpClientError") {
+        const r = e.reason
+        return { kind: "HttpClientError", reason: r?._tag ?? null, status: r?.response?.status ?? null, description: r?.description ?? null }
+      }
+      if (e._tag === "SchemaError") return { kind: "SchemaError", message: e.message }
+      return { kind: e._tag ?? "error", value: jsonSafe(e) }
+    }
+    const describeExit = (exit) => {
+      if (Exit.isSuccess(exit)) return { ok: true, value: jsonSafe(exit.value) }
+      return { ok: false, reasons: exit.cause.reasons.map((r) => r._tag === "Fail" ? { kind: "Fail", error: describeError(r.error) } : r._tag === "Die" ? { kind: "Die", defect: describeError(r.defect) } : { kind: r._tag }) }
+    }
+    const respond = (req, r) => {
+      const init = { status: r.status, headers: r.headers ?? {} }
+      const body = r.status === 204 || r.status === 205 || r.status === 304 ? null : (r.body ?? null)
+      return HResp.fromWeb(req, new Response(body, init))
+    }
+    const clientFor = async (api, baseUrl, responder, layers) => {
+      const http = HCli.makeWith(Eff.fnUntraced(function* (reqEffect) {
+        const req = yield* reqEffect
+        return responder(req)
+      }), Eff.succeed)
+      let program = HC.makeWith(api, baseUrl === null ? { httpClient: http } : { httpClient: http, baseUrl })
+      if (layers) program = program.pipe(Eff.provide(layers))
+      return await Eff.runPromise(program)
+    }
+    const clientCases = []
+    const creq = (id, group, endpoint, request, baseUrl = null, api = clientApi) =>
+      clientCases.push({ id, kind: "request", group, endpoint, request, baseUrl, api, response: { status: 204 } })
+    const cresp = (id, group, endpoint, request, response, api = clientApi) =>
+      clientCases.push({ id, kind: "response", group, endpoint, request, baseUrl: null, api, response })
+    // requests
+    creq("path_simple", "users", "get", { params: { id: "42" } })
+    creq("path_encoded", "users", "get", { params: { id: "a b/c?" } })
+    creq("query_params", "users", "get", { params: { id: "7" }, query: { verbose: true, limit: 5 } })
+    creq("query_partial", "users", "get", { params: { id: "7" }, query: { limit: 0.5 } })
+    creq("header", "users", "get", { params: { id: "7" }, headers: { "x-trace": "t-1" } })
+    creq("all_inputs", "users", "get", { params: { id: "x y" }, query: { verbose: false }, headers: { "x-trace": "zz" } })
+    creq("base_url", "users", "get", { params: { id: "1" } }, "https://api.example.com")
+    creq("base_url_path", "users", "get", { params: { id: "1" }, query: { verbose: true } }, "https://api.example.com/root/")
+    creq("json_payload", "users", "create", { payload: { name: "ann", age: 3 } })
+    creq("json_payload_optional_missing", "users", "create", { payload: { name: "bob" } })
+    creq("form_payload", "users", "form", { payload: { user: "a b", pass: "p&q" } })
+    creq("text_payload", "users", "text", { payload: "hello <world>" })
+    creq("get_payload", "users", "search", { payload: { q: "a b", page: 2 } })
+    creq("delete_no_body", "users", "remove", { params: { id: "9" } })
+    creq("endpoint_prefix", "users", "sub", {})
+    creq("top_level_group", "health", "health", {})
+    creq("bad_payload_encode", "users", "create", { payload: { name: "x", age: "old" } })
+    creq("bad_query_encode", "users", "get", { params: { id: "1" }, query: { limit: "NaNish" } })
+    // responses
+    const userJson = JSON.stringify({ id: "1", name: "ann" })
+    const jsonH = { "content-type": "application/json" }
+    cresp("get_200_json", "users", "get", { params: { id: "1" } }, { status: 200, headers: jsonH, body: userJson })
+    cresp("get_200_json_charset", "users", "get", { params: { id: "1" } }, { status: 200, headers: { "content-type": "application/json; charset=utf-8" }, body: userJson })
+    cresp("get_200_bad_json", "users", "get", { params: { id: "1" } }, { status: 200, headers: jsonH, body: "{bad" })
+    cresp("get_200_wrong_shape", "users", "get", { params: { id: "1" } }, { status: 200, headers: jsonH, body: JSON.stringify({ id: 1 }) })
+    cresp("get_200_empty_body", "users", "get", { params: { id: "1" } }, { status: 200, headers: jsonH, body: "" })
+    cresp("get_201_undeclared", "users", "get", { params: { id: "1" } }, { status: 201, headers: jsonH, body: userJson })
+    cresp("get_204_undeclared", "users", "get", { params: { id: "1" } }, { status: 204 })
+    cresp("get_404_decoded", "users", "get", { params: { id: "1" } }, { status: 404, headers: jsonH, body: JSON.stringify({ reason: "missing" }) })
+    cresp("get_404_decode_failure", "users", "get", { params: { id: "1" } }, { status: 404, headers: jsonH, body: JSON.stringify({ nope: 1 }) })
+    cresp("get_401_builtin", "users", "get", { params: { id: "1" } }, { status: 401, headers: jsonH, body: JSON.stringify({ _tag: "Unauthorized" }) })
+    cresp("get_500_undeclared", "users", "get", { params: { id: "1" } }, { status: 500, headers: jsonH, body: "boom" })
+    cresp("get_302_undeclared", "users", "get", { params: { id: "1" } }, { status: 302, headers: {}, body: "" })
+    cresp("create_201_json", "users", "create", { payload: { name: "ann" } }, { status: 201, headers: jsonH, body: userJson })
+    cresp("create_200_undeclared", "users", "create", { payload: { name: "ann" } }, { status: 200, headers: jsonH, body: userJson })
+    cresp("create_422_decoded", "users", "create", { payload: { name: "ann" } }, { status: 422, headers: jsonH, body: JSON.stringify({ field: "name" }) })
+    cresp("plain_200_text", "users", "plain", {}, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" }, body: "hello" })
+    cresp("text_200_text", "users", "text", { payload: "x" }, { status: 200, headers: { "content-type": "text/plain" }, body: "echo" })
+    cresp("remove_204", "users", "remove", { params: { id: "1" } }, { status: 204 })
+    cresp("remove_200_no_success_schema", "users", "remove", { params: { id: "1" } }, { status: 200, headers: {}, body: "" })
+    cresp("none_204", "users", "none", {}, { status: 204 })
+    cresp("none_200_no_success_schema", "users", "none", {}, { status: 200, headers: jsonH, body: "{}" })
+    cresp("none_404_undeclared", "users", "none", {}, { status: 404, headers: jsonH, body: "{}" })
+    cresp("search_200_array", "users", "search", { payload: { q: "a" } }, { status: 200, headers: jsonH, body: JSON.stringify(["a", "b"]) })
+    cresp("health_200_text", "health", "health", {}, { status: 200, headers: { "content-type": "text/plain" }, body: "ok" })
+    for (const c of clientCases) {
+      let captured = null
+      const client = await clientFor(build(c.api), c.baseUrl, (req) => {
+        captured = describeRequest(req)
+        return respond(req, c.kind === "request" ? { status: 200, headers: jsonH, body: c.endpoint === "get" || c.endpoint === "create" ? userJson : c.endpoint === "search" ? "[]" : c.endpoint === "sub" ? "1" : c.endpoint === "form" ? "true" : "x" } : c.response)
+      })
+      const fn = c.group === "health" ? client.health : client[c.group][c.endpoint]
+      // \`get\` declares optional \`query\` and \`headers\` structs; Effect requires
+      // them to be objects, so supply \`{}\` where a case omits them.
+      const request = c.endpoint === "get" ? { query: {}, headers: {}, ...c.request } : c.request
+      const exit = await Eff.runPromiseExit(fn(request))
+      const input = { api: c.api, group: c.group, endpoint: c.endpoint, request: c.request, baseUrl: c.baseUrl, response: c.response }
+      if (c.kind === "request") add("client.request", c.id, input, captured)
+      else add("client.response", c.id, input, describeExit(exit))
+    }
+
+    // ---- Wave 21: client security middleware headers, OpenAPI security schemes, prefixes, groups
+    const mwApi = {
+      id: "mw",
+      prefix: "/root",
+      middlewares: {
+        Bearer: { security: [["bearer", { t: "bearer" }]] },
+        KeyHdr: { security: [["key", { t: "apiKey", key: "x-api-key", in: "header" }]] },
+        KeyQry: { security: [["keyQuery", { t: "apiKey", key: "api_key", in: "query" }]] },
+        Sess: { security: [["session", { t: "apiKey", key: "sid", in: "cookie" }]] },
+        BasicMw: { security: [["basic", { t: "basic" }]] },
+      },
+      groups: [
+        { id: "a", prefix: "/a", mw: ["Bearer"], endpoints: [
+          { name: "one", method: "GET", path: "/one", success: { s: "String" } },
+          { name: "two", method: "GET", path: "/two", mw: ["KeyHdr"], success: { s: "String" } },
+          { name: "three", method: "GET", path: "/three", prefix: "/deep", mw: ["Sess"], success: { s: "String" } },
+        ] },
+        { id: "b", mw: ["KeyQry"], endpoints: [{ name: "four", method: "GET", path: "/b/four", success: { s: "String" } }] },
+        { id: "top", topLevel: true, endpoints: [{ name: "five", method: "GET", path: "/five", mw: ["BasicMw"], success: { s: "String" } }] },
+      ],
+    }
+    class BearerMw extends HM.Service()("Bearer", { security: { bearer: Sec.bearer } }) {}
+    class KeyHdrMw extends HM.Service()("KeyHdr", { security: { key: Sec.apiKey({ key: "x-api-key", in: "header" }) } }) {}
+    class KeyQryMw extends HM.Service()("KeyQry", { security: { keyQuery: Sec.apiKey({ key: "api_key", in: "query" }) } }) {}
+    class SessMw extends HM.Service()("Sess", { security: { session: Sec.apiKey({ key: "sid", in: "cookie" }) } }) {}
+    class BasicMwCls extends HM.Service()("BasicMw", { security: { basic: Sec.basic } }) {}
+    const mwBuild = () => {
+      const a = HG.make("a").add(
+        HE.get("one", "/one", { success: S.String }),
+        HE.get("two", "/two", { success: S.String }).middleware(KeyHdrMw),
+        HE.get("three", "/three", { success: S.String }).middleware(SessMw).prefix("/deep"),
+      ).middleware(BearerMw).prefix("/a")
+      const b = HG.make("b").add(HE.get("four", "/b/four", { success: S.String })).middleware(KeyQryMw)
+      const top = HG.make("top", { topLevel: true }).add(HE.get("five", "/five", { success: S.String }).middleware(BasicMwCls))
+      return HA.make("mw").add(a, b, top).prefix("/root")
+    }
+    const mwLayers = Lay.mergeAll(
+      HM.layerClientSecurity(BearerMw, "bearer", Eff.succeed(Redacted.make("tok en"))),
+      HM.layerClientSecurity(KeyHdrMw, "key", Eff.succeed(Redacted.make("hk"))),
+      HM.layerClientSecurity(KeyQryMw, "keyQuery", Eff.succeed(Redacted.make("q k&"))),
+      HM.layerClientSecurity(SessMw, "session", Eff.succeed(Redacted.make("s/1"))),
+      HM.layerClientSecurity(BasicMwCls, "basic", Eff.succeed({ username: "alice", password: Redacted.make("secret") })),
+    )
+    const mwReqCases = [
+      ["bearer_group", "a", "one", true],
+      ["bearer_group_apikey_header", "a", "two", true],
+      ["bearer_group_cookie", "a", "three", true],
+      ["apikey_query_group", "b", "four", true],
+      ["basic_top_level", "top", "five", true],
+      ["no_middleware_provided", "a", "two", false],
+    ]
+    for (const [id, group, endpoint, withMw] of mwReqCases) {
+      let captured = null
+      const client = await clientFor(mwBuild(), "https://h.example", (req) => {
+        captured = describeRequest(req)
+        return respond(req, { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify("ok") })
+      }, withMw ? mwLayers : undefined)
+      const fn = group === "top" ? client[endpoint] : client[group][endpoint]
+      await Eff.runPromiseExit(fn({}))
+      add("middleware", id, { api: mwApi, group, endpoint, withMiddleware: withMw }, captured)
+    }
+    {
+      const doc = OA.fromApi(mwBuild())
+      for (const k of Object.keys(doc.components.securitySchemes).sort()) {
+        add("middleware.securityScheme", k, { api: mwApi, name: k }, doc.components.securitySchemes[k])
+      }
+      for (const p of Object.keys(doc.paths).sort()) {
+        for (const m of Object.keys(doc.paths[p]).sort()) {
+          add("group", m + " " + p, { api: mwApi, path: p, method: m }, { security: doc.paths[p][m].security ?? null, operationId: doc.paths[p][m].operationId })
+        }
+      }
+    }
+
     return out
   }
 }

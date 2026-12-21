@@ -323,16 +323,105 @@ fn rewrite_defs_refs(json : Json) -> Json {
 }
 
 ///|
+fn strip_schema_meta(json : Json) -> Json {
+  match json {
+    Object(obj) => {
+      let out : Map[String, Json] = Map([])
+      for k, v in obj {
+        if k == "$schema" || k == "$defs" || k == "definitions" {
+          ()
+        } else {
+          out[k] = strip_schema_meta(v)
+        }
+      }
+      Json::object(out)
+    }
+    Array(items) => {
+      let out : Array[Json] = []
+      for item in items {
+        out.push(strip_schema_meta(item))
+      }
+      Json::array(out)
+    }
+    other => other
+  }
+}
+
+///|
 fn merge_schema_doc(
   doc : @Schema.JsonSchemaDocument,
   components : Map[String, Json],
 ) -> Json {
-  for name, def_schema in doc.definitions {
+  let d07 = doc.to_document_draft07(definitions_path=["components", "schemas"])
+  for name, def_schema in d07.definitions {
     if !components.contains(name) {
-      components[name] = rewrite_defs_refs(def_schema)
+      components[name] = strip_schema_meta(rewrite_defs_refs(def_schema))
     }
   }
-  rewrite_defs_refs(doc.schema)
+  strip_schema_meta(rewrite_defs_refs(d07.schema))
+}
+
+///|
+fn resolve_component_ref(schema : Json, components : Map[String, Json]) -> Json {
+  match schema {
+    { "$ref": String(r), .. } if r.has_prefix("#/components/schemas/") => {
+      let name = slice_str(r, 21, r.length())
+      match components.get(name) {
+        Some(target) => target
+        None => schema
+      }
+    }
+    _ => schema
+  }
+}
+
+///|
+fn is_not_null_schema(schema : Json) -> Bool {
+  match schema {
+    Object(obj) if obj.length() == 1 =>
+      match obj.get("not") {
+        Some(Object(inner)) if inner.length() == 1 =>
+          inner.get("type") is Some(String("null"))
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
+fn is_empty_struct_schema(schema : Json) -> Bool {
+  match schema {
+    Object(obj) =>
+      match (obj.get("type"), obj.get("properties")) {
+        (Some(String("object")), Some(Object(props))) if props.length() == 0 =>
+          match obj.get("additionalProperties") {
+            Some(Object(_)) => false
+            _ => true
+          }
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
+fn not_null_schema() -> Json {
+  Json::object(
+    Map([("not", Json::object(Map([("type", Json::string("null"))])))]),
+  )
+}
+
+///|
+fn is_never_schema(schema : Json) -> Bool {
+  match schema {
+    Object(obj) if obj.length() == 1 =>
+      match obj.get("not") {
+        Some(Object(inner)) => inner.length() == 0
+        _ => false
+      }
+    False => true
+    _ => false
+  }
 }
 
 ///|
@@ -361,10 +450,66 @@ fn extract_descriptor(
 }
 
 ///|
+priv enum PayloadKind {
+  Obj
+  Arr
+  Bad
+}
+
+///|
+fn classify_branch(
+  branch : Json,
+  components : Map[String, Json],
+) -> PayloadKind {
+  let resolved = resolve_component_ref(branch, components)
+  if is_not_null_schema(resolved) {
+    return Obj
+  }
+  match resolved {
+    Object(obj) =>
+      match obj.get("type") {
+        Some(String("object")) => Obj
+        Some(String("array")) => Arr
+        _ =>
+          match obj.get("anyOf") {
+            Some(Array(subs)) => {
+              let mut has_obj = false
+              let mut has_arr = false
+              for s in subs {
+                match classify_branch(s, components) {
+                  Obj => has_obj = true
+                  Arr => has_arr = true
+                  Bad => return Bad
+                }
+              }
+              if has_obj && !has_arr {
+                Obj
+              } else if has_arr && !has_obj {
+                Arr
+              } else {
+                Bad
+              }
+            }
+            _ => Bad
+          }
+      }
+    _ => Bad
+  }
+}
+
+///|
 fn extract_params_from_schema(
   payload_schema : Json,
-) -> (String, Array[OpenRpcContentDescriptor], Json?) {
-  match payload_schema {
+  components : Map[String, Json],
+) -> (String, Array[OpenRpcContentDescriptor], Json?) raise {
+  let resolved = resolve_component_ref(payload_schema, components)
+  if is_not_null_schema(resolved) {
+    return ("by-name", [], Some(payload_schema))
+  }
+  if is_empty_struct_schema(resolved) {
+    return ("by-name", [], Some(not_null_schema()))
+  }
+  match resolved {
     Object(obj) =>
       match obj.get("type") {
         Some(String("object")) => {
@@ -376,54 +521,244 @@ fn extract_params_from_schema(
               }
             }
           }
-          let params : Array[OpenRpcContentDescriptor] = []
+          let req_params : Array[OpenRpcContentDescriptor] = []
+          let opt_params : Array[OpenRpcContentDescriptor] = []
           if obj.get("properties") is Some(Object(props)) {
             for k, prop_schema in props {
-              let req : Bool? = if req_set.contains(k) {
-                Some(true)
+              if req_set.contains(k) {
+                req_params.push(extract_descriptor(k, prop_schema, Some(true)))
               } else {
-                Some(false)
+                opt_params.push(extract_descriptor(k, prop_schema, Some(false)))
               }
-              params.push(extract_descriptor(k, prop_schema, req))
             }
+          }
+          let params : Array[OpenRpcContentDescriptor] = []
+          for p in req_params {
+            params.push(p)
+          }
+          for p in opt_params {
+            params.push(p)
           }
           ("by-name", params, Some(payload_schema))
         }
         Some(String("array")) => {
           let params : Array[OpenRpcContentDescriptor] = []
-          if obj.get("prefixItems") is Some(Array(prefix)) {
-            for i = 0; i < prefix.length(); i = i + 1 {
+          let tuple_items : Array[Json]? = match obj.get("items") {
+            Some(Array(elems)) => Some(elems)
+            _ =>
+              match obj.get("prefixItems") {
+                Some(Array(elems)) => Some(elems)
+                _ => None
+              }
+          }
+          if tuple_items is Some(elems) {
+            let min_items = match obj.get("minItems") {
+              Some(Number(n, ..)) => n.to_int()
+              _ => elems.length()
+            }
+            for i = 0; i < elems.length(); i = i + 1 {
               params.push(
-                extract_descriptor(i.to_string(), prefix[i], Some(true)),
+                extract_descriptor(i.to_string(), elems[i], Some(i < min_items)),
               )
             }
-          } else if obj.get("items") is Some(item_schema) {
-            params.push(extract_descriptor("0", item_schema, Some(true)))
           }
           ("by-position", params, Some(payload_schema))
         }
-        Some(String("null")) => ("either", [], None)
-        _ =>
-          (
-            "either",
-            [extract_descriptor("payload", payload_schema, Some(true))],
-            Some(payload_schema),
-          )
+        Some(String("null")) => ("by-name", [], None)
+        None =>
+          match obj.get("anyOf") {
+            Some(Array(branches)) if branches.length() > 0 => {
+              let mut has_obj = false
+              let mut has_arr = false
+              for b in branches {
+                match classify_branch(b, components) {
+                  Obj => has_obj = true
+                  Arr => has_arr = true
+                  Bad =>
+                    fail("payload must be an object or array of parameters")
+                }
+              }
+              let structure = if has_obj && has_arr {
+                "either"
+              } else if has_obj {
+                "by-name"
+              } else {
+                "by-position"
+              }
+              (structure, [], Some(payload_schema))
+            }
+            _ => fail("payload must be an object or array of parameters")
+          }
+        _ => fail("payload must be an object or array of parameters")
       }
-    _ =>
-      (
-        "either",
-        [extract_descriptor("payload", payload_schema, Some(true))],
-        Some(payload_schema),
-      )
+    _ => fail("payload must be an object or array of parameters")
   }
 }
 
 ///|
-fn make_cause_schema(error_schema : Json) -> Json {
+fn parse_code_string(s : String) -> Int32? {
+  if s.length() == 0 {
+    return None
+  }
+  let mut neg = false
+  let mut start = 0
+  if s.code_unit_at(0) == '-' {
+    neg = true
+    start = 1
+  }
+  if start >= s.length() {
+    return None
+  }
+  let mut acc : Int64 = 0L
+  for i = start; i < s.length(); i = i + 1 {
+    let c = s.code_unit_at(i).to_int()
+    if c < '0'.to_int() || c > '9'.to_int() {
+      return None
+    }
+    acc = acc * 10L + (c - '0'.to_int()).to_int64()
+  }
+  let signed = if neg { -acc } else { acc }
+  Some(signed.to_int())
+}
+
+///|
+fn extract_literal_codes(
+  schema : Json,
+  components : Map[String, Json],
+) -> Array[Int32] {
+  let resolved = resolve_component_ref(schema, components)
+  let out : Array[Int32] = []
+  match resolved {
+    Object(obj) =>
+      if obj.get("const") is Some(v) {
+        match v {
+          Number(n, ..) => out.push(n.to_int())
+          String(s) => if parse_code_string(s) is Some(c) { out.push(c) }
+          _ => ()
+        }
+      } else if obj.get("enum") is Some(Array(vs)) {
+        for v in vs {
+          match v {
+            Number(n, ..) => out.push(n.to_int())
+            String(s) => if parse_code_string(s) is Some(c) { out.push(c) }
+            _ => ()
+          }
+        }
+      } else if obj.get("anyOf") is Some(Array(bs)) {
+        for b in bs {
+          for c in extract_literal_codes(b, components) {
+            out.push(c)
+          }
+        }
+      } else if obj.get("oneOf") is Some(Array(bs)) {
+        for b in bs {
+          for c in extract_literal_codes(b, components) {
+            out.push(c)
+          }
+        }
+      }
+    _ => ()
+  }
+  out
+}
+
+///|
+fn extract_literal_message(
+  schema : Json,
+  components : Map[String, Json],
+) -> String? {
+  let resolved = resolve_component_ref(schema, components)
+  match resolved {
+    Object(obj) =>
+      match obj.get("const") {
+        Some(String(s)) => Some(s)
+        _ =>
+          match obj.get("enum") {
+            Some(Array([String(s)])) => Some(s)
+            _ => None
+          }
+      }
+    _ => None
+  }
+}
+
+///|
+fn derive_errors_from_schema(
+  schema : Json,
+  components : Map[String, Json],
+  out : Array[OpenRpcError],
+) -> Unit {
+  let resolved = resolve_component_ref(schema, components)
+  match resolved {
+    Object(obj) => {
+      if obj.get("anyOf") is Some(Array(branches)) {
+        for b in branches {
+          derive_errors_from_schema(b, components, out)
+        }
+        return
+      }
+      if obj.get("oneOf") is Some(Array(branches)) {
+        for b in branches {
+          derive_errors_from_schema(b, components, out)
+        }
+        return
+      }
+      if obj.get("type") is Some(String("object")) &&
+        obj.get("properties") is Some(Object(props)) {
+        guard props.get("message") is Some(msg_s) else { return }
+        guard extract_literal_message(msg_s, components) is Some(message) else {
+          return
+        }
+        let req_set : Map[String, Bool] = Map([])
+        if obj.get("required") is Some(Array(reqs)) {
+          for r in reqs {
+            if r is String(k) {
+              req_set[k] = true
+            }
+          }
+        }
+        match props.get("code") {
+          None => out.push({ code: 0, message, data: None, })
+          Some(code_s) => {
+            let codes = extract_literal_codes(code_s, components)
+            let code_optional = !req_set.contains("code")
+            if code_optional {
+              codes.push(0)
+            }
+            for c in codes {
+              out.push({ code: c, message, data: None, })
+            }
+          }
+        }
+      }
+    }
+    _ => ()
+  }
+}
+
+///|
+fn make_stream_error_schema(error_schema : Json) -> Json {
+  let never_s = Json::object(Map([("not", Json::object(Map([])))]))
+  if is_never_schema(error_schema) {
+    Json::object(Map([("anyOf", Json::array([never_s]))]))
+  } else {
+    Json::object(Map([("anyOf", Json::array([never_s, error_schema]))]))
+  }
+}
+
+///|
+fn make_cause_schema(stream_error_schema : Json) -> Json {
+  let tag_enum = (t : String) => {
+    Json::object(
+      Map([
+        ("type", Json::string("string")),
+        ("enum", Json::array([Json::string(t)])),
+      ]),
+    )
+  }
   let fail_props : Map[String, Json] = Map([])
-  fail_props["_tag"] = Json::object(Map([("const", Json::string("Fail"))]))
-  fail_props["error"] = error_schema
+  fail_props["_tag"] = tag_enum("Fail")
+  fail_props["error"] = stream_error_schema
   let fail_branch : Map[String, Json] = Map([])
   fail_branch["type"] = Json::string("object")
   fail_branch["properties"] = Json::object(fail_props)
@@ -431,8 +766,10 @@ fn make_cause_schema(error_schema : Json) -> Json {
     Json::string("_tag"),
     Json::string("error"),
   ])
+  fail_branch["additionalProperties"] = Json::boolean(false)
+
   let die_props : Map[String, Json] = Map([])
-  die_props["_tag"] = Json::object(Map([("const", Json::string("Die"))]))
+  die_props["_tag"] = tag_enum("Die")
   die_props["defect"] = Json::object(Map([]))
   let die_branch : Map[String, Json] = Map([])
   die_branch["type"] = Json::string("object")
@@ -441,12 +778,30 @@ fn make_cause_schema(error_schema : Json) -> Json {
     Json::string("_tag"),
     Json::string("defect"),
   ])
+  die_branch["additionalProperties"] = Json::boolean(false)
+
   let int_props : Map[String, Json] = Map([])
-  int_props["_tag"] = Json::object(Map([("const", Json::string("Interrupt"))]))
+  int_props["_tag"] = tag_enum("Interrupt")
+  int_props["fiberId"] = Json::object(
+    Map([
+      (
+        "anyOf",
+        Json::array([
+          Json::object(Map([("type", Json::string("number"))])),
+          Json::object(Map([("type", Json::string("null"))])),
+        ]),
+      ),
+    ]),
+  )
   let int_branch : Map[String, Json] = Map([])
   int_branch["type"] = Json::string("object")
   int_branch["properties"] = Json::object(int_props)
-  int_branch["required"] = Json::array([Json::string("_tag")])
+  int_branch["required"] = Json::array([
+    Json::string("_tag"),
+    Json::string("fiberId"),
+  ])
+  int_branch["additionalProperties"] = Json::boolean(false)
+
   let item_union : Map[String, Json] = Map([])
   item_union["anyOf"] = Json::array([
     Json::object(fail_branch),
@@ -460,14 +815,14 @@ fn make_cause_schema(error_schema : Json) -> Json {
 }
 
 ///|
-/// Generate an OpenRPC 1.3.2 specification document from `group`, exporting
-/// `@Schema` definitions into `components.schemas` (Effect `OpenRpc.fromRpcGroup`).
+/// Generate an OpenRPC 1.3.2 specification document from group, exporting
+/// @Schema definitions into components.schemas (Effect OpenRpc.fromRpcGroup).
 #alias(from_rpc_group)
 pub fn OpenRpc::from_group(
   group : RpcGroup,
   info~ : OpenRpcInfo,
   servers? : ArrayView[OpenRpcServer],
-) -> OpenRpcSpec {
+) -> OpenRpcSpec raise {
   let components : Map[String, Json] = Map([])
   let methods : Array[OpenRpcMethod] = []
   let group_summary = group.annotations.get(openrpc_summary_tag)
@@ -487,13 +842,8 @@ pub fn OpenRpc::from_group(
       components,
     )
     let error_schema = merge_schema_doc((def.error_json_schema)(), components)
-    for mw in def.middlewares {
-      if mw.error_json_schema is Some(err_doc_fn) {
-        ignore(merge_schema_doc(err_doc_fn(), components))
-      }
-    }
     let (param_structure, params, x_effect_params_schema) = extract_params_from_schema(
-      payload_schema,
+      payload_schema, components,
     )
     let (result_desc, x_effect_stream) : (
       OpenRpcContentDescriptor,
@@ -503,16 +853,18 @@ pub fn OpenRpc::from_group(
       let chunk_schema = Json::object(
         Map([
           ("type", Json::string("array")),
-          ("items", success_schema),
           ("minItems", Json::number(1.0)),
+          ("items", Json::array([success_schema])),
+          ("additionalItems", success_schema),
         ]),
       )
+      let stream_err_schema = make_stream_error_schema(error_schema)
       let stream_ext : OpenRpcEffectStream = {
         encoding: "effect-jsonrpc",
         item_schema: success_schema,
         chunk_schema,
-        error_schema,
-        cause_schema: make_cause_schema(error_schema),
+        error_schema: stream_err_schema,
+        cause_schema: make_cause_schema(stream_err_schema),
         ack_method: "@effect/rpc/Ack",
         interrupt_method: "@effect/rpc/Interrupt",
       }
@@ -544,9 +896,22 @@ pub fn OpenRpc::from_group(
       Some(v) => Some(v)
       None => group_external_docs
     }
-    let errors = match def.annotations.get(openrpc_errors_tag) {
+    let errors : Array[OpenRpcError]? = match
+      def.annotations.get(openrpc_errors_tag) {
       Some(v) => Some(v)
-      None => group_errors
+      None =>
+        match group_errors {
+          Some(v) => Some(v)
+          None => {
+            let derived : Array[OpenRpcError] = []
+            derive_errors_from_schema(error_schema, components, derived)
+            if derived.length() > 0 {
+              Some(derived)
+            } else {
+              None
+            }
+          }
+        }
     }
     methods.push({
       name: def.tag,

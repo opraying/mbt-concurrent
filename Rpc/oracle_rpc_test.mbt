@@ -566,6 +566,7 @@ fn orpc_run(op : String, input : Json) -> Json raise {
         Some(out) => out
         None => fail("rpc oracle: protocol case not run")
       }
+    "openRpc" => orpc_open_rpc(input)
     "isTerminal" => Json::boolean(orpc_server(input).is_terminal_response())
     "info" => {
       let s = orpc_serialization(orpc_str(input, "fmt"), Json::null())
@@ -923,6 +924,547 @@ async fn orpc_protocol_client(input : Json) -> Json {
     out_ref.val = res
   })
   out_ref.val
+}
+
+///|
+fn orpc_opt_str(j : Json, k : String) -> String? {
+  match j {
+    Object(o) =>
+      match o.get(k) {
+        Some(String(s)) => Some(s)
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
+fn orpc_opt_bool(j : Json, k : String) -> Bool? {
+  match j {
+    Object(o) =>
+      match o.get(k) {
+        Some(True) => Some(true)
+        Some(False) => Some(false)
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
+fn orpc_json_string(s : @Schema.Schema[String]) -> @Schema.Schema[Json] {
+  s.transform_or_fail(decode=fn(v) { Json::string(v) }, encode=j => {
+    match j {
+      String(v) => v
+      _ => fail("rpc oracle: expected string")
+    }
+  })
+}
+
+///|
+fn orpc_json_double(s : @Schema.Schema[Double]) -> @Schema.Schema[Json] {
+  s.transform_or_fail(decode=fn(v) { Json::number(v) }, encode=j => {
+    match j {
+      Number(v, ..) => v
+      _ => fail("rpc oracle: expected number")
+    }
+  })
+}
+
+///|
+fn orpc_struct(
+  fields : Array[Json],
+  refs : Map[String, @Schema.Schema[Json]],
+) -> @Schema.Schema[Json] raise {
+  if fields.length() == 0 {
+    return @Schema.Schema::declare_constructor(
+      decode=j => j,
+      encode=j => j,
+      validate=_ => (),
+      json_schema={
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+      },
+    )
+  }
+  let mut acc : @Schema.Fields[Map[String, Json]]? = None
+  for f in fields {
+    guard f is Array(parts) && parts.length() >= 2 && parts[0] is String(name) else {
+      fail("rpc oracle: bad struct field")
+    }
+    let sch = orpc_schema(parts[1], refs)
+    let opt = if parts.length() > 2 && parts[2] is String(o) { o } else { "" }
+    let next : @Schema.Fields[Map[String, Json]] = match (acc, opt) {
+      (None, "optional") =>
+        @Schema.Fields::one(@Schema.Field::optional(name, sch)).map(
+          build=v => {
+            let m : Map[String, Json] = Map([])
+            if v is Some(x) {
+              m[name] = x
+            }
+            m
+          },
+          deconstruct=m => m.get(name),
+        )
+      (None, "optionalOrNull") =>
+        @Schema.Fields::one(@Schema.Field::optional_or_null(name, sch)).map(
+          build=v => {
+            let m : Map[String, Json] = Map([])
+            if v is Some(x) {
+              m[name] = x
+            }
+            m
+          },
+          deconstruct=m => m.get(name),
+        )
+      (None, _) =>
+        @Schema.Fields::one(@Schema.Field::required(name, sch)).map(
+          build=v => Map([(name, v)]),
+          deconstruct=m => m.get(name).unwrap_or(Json::null()),
+        )
+      (Some(a), "optional") =>
+        a
+        .and_field(@Schema.Field::optional(name, sch))
+        .map(
+          build=pair => {
+            let (m, v) = pair
+            let out = m.copy()
+            if v is Some(x) {
+              out[name] = x
+            }
+            out
+          },
+          deconstruct=m => (m, m.get(name)),
+        )
+      (Some(a), "optionalOrNull") =>
+        a
+        .and_field(@Schema.Field::optional_or_null(name, sch))
+        .map(
+          build=pair => {
+            let (m, v) = pair
+            let out = m.copy()
+            if v is Some(x) {
+              out[name] = x
+            }
+            out
+          },
+          deconstruct=m => (m, m.get(name)),
+        )
+      (Some(a), _) =>
+        a
+        .and_field(@Schema.Field::required(name, sch))
+        .map(
+          build=pair => {
+            let (m, v) = pair
+            let out = m.copy()
+            out[name] = v
+            out
+          },
+          deconstruct=m => (m, m.get(name).unwrap_or(Json::null())),
+        )
+    }
+    acc = Some(next)
+  }
+  guard acc is Some(all) else { fail("rpc oracle: empty struct") }
+  @Schema.Schema::object(all).transform(decode=Json::object, encode=j => {
+    if j is Object(o) {
+      o
+    } else {
+      Map([])
+    }
+  })
+}
+
+///|
+fn orpc_schema(
+  spec : Json,
+  refs : Map[String, @Schema.Schema[Json]],
+) -> @Schema.Schema[Json] raise {
+  match spec {
+    String("string") => orpc_json_string(@Schema.Schema::string())
+    String("number") => orpc_json_double(@Schema.Schema::number())
+    String("int") =>
+      @Schema.Schema::int().transform_or_fail(
+        decode=n => Json::number(n.to_double()),
+        encode=j => {
+          match j {
+            Number(n, ..) => n.to_int()
+            _ => fail("rpc oracle: expected int")
+          }
+        },
+      )
+    String("boolean") =>
+      @Schema.Schema::bool().transform_or_fail(
+        decode=fn(b) { Json::boolean(b) },
+        encode=j => {
+          match j {
+            True => true
+            False => false
+            _ => fail("rpc oracle: expected bool")
+          }
+        },
+      )
+    String("null") =>
+      @Schema.Schema::null().transform(decode=_ => Json::null(), encode=_ => ())
+    String("void") =>
+      @Schema.Schema::void_().transform(decode=_ => Json::null(), encode=_ => ())
+    String("never") => @Schema.Schema::never()
+    String("json") => @Schema.Schema::json()
+    String(other) => fail("rpc oracle: unknown schema " + other)
+    Object(m) =>
+      if m.get("struct") is Some(Array(fields)) {
+        orpc_struct(fields, refs)
+      } else if m.get("tuple") is Some(Array(elems)) {
+        match elems.length() {
+          1 => {
+            let s0 = orpc_schema(elems[0], refs)
+            let d0 = s0.to_codec_json().to_json_schema()
+            @Schema.Schema::declare_constructor(
+              decode=j => j,
+              encode=j => j,
+              validate=_ => (),
+              json_schema={
+                "type": "array",
+                "prefixItems": Json::array([d0]),
+                "minItems": 1,
+                "maxItems": 1,
+              },
+            )
+          }
+          2 =>
+            @Schema.Schema::tuple2(
+              orpc_schema(elems[0], refs),
+              orpc_schema(elems[1], refs),
+            ).transform(decode=p => Json::array([p.0, p.1]), encode=j => {
+              match j {
+                Array([a, b, ..]) => (a, b)
+                _ => (Json::null(), Json::null())
+              }
+            })
+          3 =>
+            @Schema.Schema::tuple3(
+              orpc_schema(elems[0], refs),
+              orpc_schema(elems[1], refs),
+              orpc_schema(elems[2], refs),
+            ).transform(decode=p => Json::array([p.0, p.1, p.2]), encode=j => {
+              match j {
+                Array([a, b, c, ..]) => (a, b, c)
+                _ => (Json::null(), Json::null(), Json::null())
+              }
+            })
+          _ => fail("rpc oracle: unsupported tuple arity")
+        }
+      } else if m.get("array") is Some(inner) {
+        @Schema.Schema::array(orpc_schema(inner, refs)).transform(
+          decode=Json::array,
+          encode=j => if j is Array(xs) { xs } else { [] },
+        )
+      } else if m.get("literal") is Some(v) {
+        @Schema.Schema::literal(v)
+      } else if m.get("literals") is Some(Array(vs)) {
+        @Schema.Schema::literals(vs[:])
+      } else if m.get("nullable") is Some(inner) {
+        @Schema.Schema::nullable(orpc_schema(inner, refs)).transform(
+          decode=o => o.unwrap_or(Json::null()),
+          encode=j => if j is Null { None } else { Some(j) },
+        )
+      } else if m.get("union") is Some(Array(members)) {
+        let built : Array[@Schema.Schema[Json]] = []
+        for mem in members {
+          built.push(orpc_schema(mem, refs))
+        }
+        @Schema.Schema::union(built[:])
+      } else if m.get("record") is Some(inner) {
+        @Schema.Schema::record(orpc_schema(inner, refs)).transform(
+          decode=Json::object,
+          encode=j => if j is Object(o) { o } else { Map([]) },
+        )
+      } else if m.get("tagged") is Some(String(tag_name)) {
+        let fields : Array[Json] = [
+          Json::array([
+            Json::string("_tag"),
+            { "literal": Json::string(tag_name) },
+          ]),
+        ]
+        if m.get("fields") is Some(Array(fs)) {
+          for f in fs {
+            fields.push(f)
+          }
+        }
+        orpc_struct(fields, refs)
+      } else if m.get("annotate") is Some(inner) {
+        orpc_schema(inner, refs).annotate(
+          title?=orpc_opt_str(spec, "title"),
+          description?=orpc_opt_str(spec, "description"),
+        )
+      } else if m.get("minLength") is Some(String("string")) &&
+        m.get("n") is Some(Number(n, ..)) {
+        orpc_json_string(
+          @Schema.Schema::string().check(@Schema.is_min_length(n.to_int())),
+        )
+      } else if m.get("greaterThan") is Some(String("number")) &&
+        m.get("n") is Some(Number(n, ..)) {
+        orpc_json_double(
+          @Schema.Schema::number().check(@Schema.is_greater_than(n)),
+        )
+      } else if m.get("identifier") is Some(inner) &&
+        m.get("id") is Some(String(id)) {
+        orpc_schema(inner, refs).annotate(identifier=id)
+      } else if m.get("ref") is Some(String(name)) {
+        match refs.get("__knot:" + name) {
+          Some(k) => k
+          None => refs.get(name).unwrap_or(@Schema.Schema::json())
+        }
+      } else if m.get("suspend") is Some(String(name)) {
+        match refs.get("__knot:" + name) {
+          Some(k) => k
+          None =>
+            @Schema.Schema::suspend(
+              () => refs.get(name).unwrap_or(@Schema.Schema::json()),
+              identifier=name,
+            )
+        }
+      } else if m.get("define") is Some(inner) &&
+        m.get("name") is Some(String(name)) {
+        let knot = @Schema.Schema::suspend(
+          () => refs.get(name).unwrap_or(@Schema.Schema::json()),
+          identifier=name,
+        )
+        refs["__knot:" + name] = knot
+        let built = orpc_schema(inner, refs)
+        refs[name] = built
+        knot
+      } else {
+        fail("rpc oracle: bad schema " + spec.stringify())
+      }
+    _ => fail("rpc oracle: bad schema " + spec.stringify())
+  }
+}
+
+///|
+fn orpc_open_rpc_ext_docs(j : Json) -> @Rpc.OpenRpcExternalDocs? {
+  match j {
+    { "url": String(url), .. } =>
+      Some({ url, description: orpc_opt_str(j, "description"), })
+    _ => None
+  }
+}
+
+///|
+fn orpc_open_rpc_example(j : Json) -> @Rpc.OpenRpcExample raise {
+  guard j is { "name": String(name), "value": value, .. } else {
+    fail("rpc oracle: bad example")
+  }
+  {
+    name,
+    value,
+    summary: orpc_opt_str(j, "summary"),
+    description: orpc_opt_str(j, "description"),
+  }
+}
+
+///|
+fn orpc_open_rpc_annot(j : Json) -> @Layer.Context raise {
+  let summary = orpc_opt_str(j, "summary")
+  let description = orpc_opt_str(j, "description")
+  let deprecated = orpc_opt_bool(j, "deprecated")
+  let external_docs : @Rpc.OpenRpcExternalDocs? = match j {
+    { "externalDocs": ed, .. } => orpc_open_rpc_ext_docs(ed)
+    _ => None
+  }
+  let tags : Array[@Rpc.OpenRpcTag]? = match j {
+    { "tags": Array(ts), .. } => {
+      let out : Array[@Rpc.OpenRpcTag] = []
+      for t in ts {
+        guard t is { "name": String(name), .. } else {
+          fail("rpc oracle: bad tag")
+        }
+        let ed = match t {
+          { "externalDocs": e, .. } => orpc_open_rpc_ext_docs(e)
+          _ => None
+        }
+        out.push({
+          name,
+          summary: orpc_opt_str(t, "summary"),
+          description: orpc_opt_str(t, "description"),
+          external_docs: ed,
+        })
+      }
+      Some(out)
+    }
+    _ => None
+  }
+  let examples : Array[@Rpc.OpenRpcExamplePairing]? = match j {
+    { "examples": Array(exs), .. } => {
+      let out : Array[@Rpc.OpenRpcExamplePairing] = []
+      for ex in exs {
+        guard ex
+          is { "name": String(name), "params": Array(ps), "result": res, .. } else {
+          fail("rpc oracle: bad example pairing")
+        }
+        let params : Array[@Rpc.OpenRpcExample] = []
+        for p in ps {
+          params.push(orpc_open_rpc_example(p))
+        }
+        out.push({
+          name,
+          params,
+          result: orpc_open_rpc_example(res),
+          summary: orpc_opt_str(ex, "summary"),
+          description: orpc_opt_str(ex, "description"),
+        })
+      }
+      Some(out)
+    }
+    _ => None
+  }
+  let errors : Array[@Rpc.OpenRpcError]? = match j {
+    { "errors": Array(es), .. } => {
+      let out : Array[@Rpc.OpenRpcError] = []
+      for e in es {
+        guard e is { "code": Number(code, ..), "message": String(message), .. } else {
+          fail("rpc oracle: bad error")
+        }
+        let data = match e {
+          { "data": d, .. } => Some(d)
+          _ => None
+        }
+        out.push({ code: code.to_int(), message, data, })
+      }
+      Some(out)
+    }
+    _ => None
+  }
+  @Rpc.OpenRpc::annotations(
+    summary?,
+    description?,
+    tags?=tags.map(a => a[:]),
+    examples?=examples.map(a => a[:]),
+    deprecated?,
+    external_docs?,
+    errors?=errors.map(a => a[:]),
+  )
+}
+
+///|
+fn orpc_open_rpc(input : Json) -> Json raise {
+  guard input is { "info": info_j, "rpcs": Array(rpcs_j), .. } else {
+    fail("rpc oracle: bad openRpc input")
+  }
+  guard info_j is { "title": String(title), "version": String(version), .. } else {
+    fail("rpc oracle: bad openRpc info")
+  }
+  let contact : @Rpc.OpenRpcContact? = match info_j {
+    { "contact": c, .. } =>
+      Some({
+        name: orpc_opt_str(c, "name"),
+        url: orpc_opt_str(c, "url"),
+        email: orpc_opt_str(c, "email"),
+      })
+    _ => None
+  }
+  let license : @Rpc.OpenRpcLicense? = match info_j {
+    { "license": { "name": String(lname), .. } as l, .. } =>
+      Some({ name: lname, url: orpc_opt_str(l, "url"), })
+    _ => None
+  }
+  let info = @Rpc.OpenRpcInfo::make(
+    title~,
+    version~,
+    description?=orpc_opt_str(info_j, "description"),
+    terms_of_service?=orpc_opt_str(info_j, "termsOfService"),
+    contact?,
+    license?,
+  )
+  let servers : Array[@Rpc.OpenRpcServer]? = match input {
+    { "servers": Array(srvs), .. } => {
+      let out : Array[@Rpc.OpenRpcServer] = []
+      for s in srvs {
+        guard s is { "name": String(name), "url": String(url), .. } else {
+          fail("rpc oracle: bad server")
+        }
+        out.push(
+          @Rpc.OpenRpcServer::make(
+            name~,
+            url~,
+            summary?=orpc_opt_str(s, "summary"),
+            description?=orpc_opt_str(s, "description"),
+          ),
+        )
+      }
+      Some(out)
+    }
+    _ => None
+  }
+  let refs : Map[String, @Schema.Schema[Json]] = Map([])
+  let defs : Array[@Rpc.RpcDef] = []
+  for r in rpcs_j {
+    guard r is { "tag": String(tag), .. } else {
+      fail("rpc oracle: bad rpc def")
+    }
+    let payload_s = match r {
+      { "payload": ps, .. } => orpc_schema(ps, refs)
+      _ => orpc_schema(Json::string("void"), refs)
+    }
+    let success_s = match r {
+      { "success": ss, .. } => orpc_schema(ss, refs)
+      _ => orpc_schema(Json::string("void"), refs)
+    }
+    let error_s = match r {
+      { "error": es, .. } => orpc_schema(es, refs)
+      _ => @Schema.Schema::never()
+    }
+    let is_stream = r is { "stream": True, .. }
+    let mut rpc = if is_stream {
+      @Rpc.Rpc::make_stream(
+        tag,
+        payload=payload_s,
+        success=success_s,
+        error=error_s,
+      )
+    } else {
+      @Rpc.Rpc::make(tag, payload=payload_s, success=success_s, error=error_s)
+    }
+    if orpc_opt_str(r, "prefix") is Some(pfx) {
+      rpc = rpc.prefix(pfx)
+    }
+    if r is { "annot": annot_j, .. } {
+      rpc = rpc.annotate_merge(orpc_open_rpc_annot(annot_j))
+    }
+    if r is { "middlewares": Array(mws), .. } {
+      for mw in mws {
+        guard mw is { "name": String(mw_name), "failure": fail_j, .. } else {
+          fail("rpc oracle: bad middleware")
+        }
+        let fail_s = orpc_schema(fail_j, refs)
+        rpc = rpc.middleware(
+          @Rpc.RpcMiddleware::make(
+            name=mw_name,
+            wrap=(ctx, next) => next(ctx),
+            error_json_schema=() => fail_s.to_json_schema_document(),
+          ),
+        )
+      }
+    }
+    defs.push(rpc.to_def())
+  }
+  let mut group = @Rpc.RpcGroup::make(defs[:])
+  if orpc_opt_str(input, "groupPrefix") is Some(gp) {
+    group = group.prefix(gp)
+  }
+  if input is { "groupAnnot": ga, .. } {
+    group = group.annotate_merge(orpc_open_rpc_annot(ga))
+  }
+  if input is { "groupAnnotRpcs": gar, .. } {
+    group = group.annotate_rpcs_merge(orpc_open_rpc_annot(gar))
+  }
+  let spec = @Rpc.OpenRpc::from_group(
+    group,
+    info~,
+    servers?=servers.map(a => a[:]),
+  )
+  spec.to_json()
 }
 
 ///|

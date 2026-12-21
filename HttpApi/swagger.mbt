@@ -20,7 +20,7 @@ pub fn HttpApiSwagger::html(
   }
   let escaped_title = escape_html(page_title)
   let escaped_spec = escape_html_json(spec.to_json())
-  let escaped_url = escape_html(openapi_path)
+  let escaped_url = escape_html_attribute(openapi_path)
   "<!DOCTYPE html>\n" +
   "<html lang=\"en\">\n" +
   "<head>\n" +

@@ -814,7 +814,14 @@ pub fn OpenApi::from_api(
         let sname = register_security_scheme(s, None)
         apply_alternatives([Some(sname)])
       }
-      op_obj["security"] = @json.Json::array(req_maps.map(@json.Json::object))
+      // Effect emits `security` before `responses`.
+      let security_json = @json.Json::array(req_maps.map(@json.Json::object))
+      let responses_json = op_obj.get("responses")
+      op_obj.remove("responses")
+      op_obj["security"] = security_json
+      if responses_json is Some(rj) {
+        op_obj["responses"] = rj
+      }
 
       let tpl = path_to_openapi_template(ep.path, ep.path_schema)
       let path_item = match paths.get(tpl) {

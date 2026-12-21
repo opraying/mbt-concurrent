@@ -162,6 +162,24 @@ fn ocli_param(spec : Json) -> @Cli.Param[Json] raise {
       "metavar" => p = p.with_metavar(ocli_as_str(parts[1]))
       "hidden" => p = p.with_hidden()
       "optionalValue" => p = p.with_optional_value(ocli_as_str(parts[1]))
+      "repeated" => p = p.at_least(0).map(Json::array)
+      "fallbackConfig" => {
+        let key = ocli_as_str(parts[2])
+        p = match ocli_as_str(parts[1]) {
+          "int" =>
+            p.with_fallback_config(
+              @Config.Config::int(key).map(n => ocli_int(n)),
+            )
+          "boolean" =>
+            p.with_fallback_config(@Config.Config::bool(key).map(Json::boolean))
+          "float" =>
+            p.with_fallback_config(@Config.Config::double(key).map(ocli_num))
+          _ =>
+            p.with_fallback_config(
+              @Config.Config::string(key).map(Json::string),
+            )
+        }
+      }
       "negation" | "withoutNegation" => ()
       other => fail("cli oracle: mod \{other}")
     }
@@ -208,6 +226,110 @@ fn ocli_merge(a : Json, b : Json?) -> Json {
 }
 
 ///|
+/// A Flag[Json] from a flag param spec {k: "flag", t, name, values?, m}.
+fn ocli_flag(spec : Json) -> @Cli.Flag[Json] raise {
+  let name = ocli_str(spec, "name")
+  let mods = ocli_arr(spec, "m")
+  let base : @Cli.Flag[Json] = match ocli_str(spec, "t") {
+    "string" => @Cli.Flag::string(name).map(Json::string)
+    "boolean" => {
+      let mut b = @Cli.Flag::boolean(name)
+      for m in mods {
+        guard m is Array(parts) && parts.length() > 0 else { continue }
+        match ocli_as_str(parts[0]) {
+          "negation" => b = b.with_negation(ocli_as_str(parts[1]))
+          "withoutNegation" => b = b.without_negation()
+          _ => ()
+        }
+      }
+      b.map(Json::boolean)
+    }
+    "int" => @Cli.Flag::integer(name).map(ocli_int)
+    "float" => @Cli.Flag::float(name).map(ocli_num)
+    "choice" => {
+      let values = ocli_arr(spec, "values").map(ocli_as_str)
+      @Cli.Flag::choice(name, values[:]).map(Json::string)
+    }
+    "keyValue" => @Cli.Flag::key_value_pair(name).map(ocli_string_map)
+    "redacted" => @Cli.Flag::redacted(name).map(r => Json::string(r.value()))
+    t => fail("cli oracle: flag type \{t}")
+  }
+  let mut p = base
+  for m in mods {
+    guard m is Array(parts) && parts.length() > 0 else { continue }
+    match ocli_as_str(parts[0]) {
+      "alias" => p = p.with_alias(ocli_as_str(parts[1]))
+      "desc" => p = p.with_description(ocli_as_str(parts[1]))
+      "optional" => p = p.optional().map(ocli_option)
+      "default" => p = p.with_default(parts[1])
+      "atLeast" => p = p.at_least(ocli_as_int(parts[1])).map(Json::array)
+      "atMost" => p = p.at_most(ocli_as_int(parts[1])).map(Json::array)
+      "between" =>
+        p = p
+          .between(ocli_as_int(parts[1]), ocli_as_int(parts[2]))
+          .map(Json::array)
+      "metavar" => p = p.with_metavar(ocli_as_str(parts[1]))
+      "hidden" => p = p.with_hidden()
+      "optionalValue" => p = p.with_optional_value(ocli_as_str(parts[1]))
+      "repeated" => p = p.at_least(0).map(Json::array)
+      "fallbackConfig" => {
+        let key = ocli_as_str(parts[2])
+        p = match ocli_as_str(parts[1]) {
+          "int" =>
+            p.with_fallback_config(
+              @Config.Config::int(key).map(n => ocli_int(n)),
+            )
+          "boolean" =>
+            p.with_fallback_config(@Config.Config::bool(key).map(Json::boolean))
+          "float" =>
+            p.with_fallback_config(@Config.Config::double(key).map(ocli_num))
+          _ =>
+            p.with_fallback_config(
+              @Config.Config::string(key).map(Json::string),
+            )
+        }
+      }
+      "negation" | "withoutNegation" => ()
+      other => fail("cli oracle: flag mod \{other}")
+    }
+  }
+  p
+}
+
+///|
+let ocli_setting_plain : Map[String, @Layer.ServiceTag[Json]] = Map([])
+
+///|
+/// A global flag from {kind, id, flag}: actions print "ACTION <id>".
+fn ocli_global(g : Json) -> @Cli.GlobalFlag raise {
+  let id = ocli_str(g, "id")
+  let flag = ocli_flag(ocli_get(g, "flag").unwrap_or(Json::null()))
+  if ocli_str(g, "kind") == "action" {
+    @Cli.GlobalFlag::action(
+      flag,
+      _ => true,
+      (_, hctx) => cli_oracle_write_action(hctx, "ACTION " + id),
+      id~,
+    )
+  } else {
+    let t = @Cli.GlobalFlag::setting(id, flag)
+    ocli_setting_plain[id] = t.tag()
+    t.as_global_flag()
+  }
+}
+
+///|
+async fn cli_oracle_write_action(
+  hctx : @Cli.GlobalFlagHandlerContext,
+  text : String,
+) -> Unit {
+  match hctx.context.get(@Platform.Stdio::tag()) {
+    Some(stdio) => ignore(stdio.write_stdout("\{text}\n"[:]))
+    None => ()
+  }
+}
+
+///|
 /// Build a command from its spec; handlers record {cmd, value, shared?}.
 fn ocli_command(
   spec : Json,
@@ -222,17 +344,40 @@ fn ocli_command(
   } else {
     @Cli.Command::make(name, params, handler=(value, ctx) => {
       let shared = ctx.get(ocli_shared_tag)
+      let settings : Json? = match ocli_get(spec, "settings") {
+        Some(Array(ids)) => {
+          let got : Map[String, Json] = Map([])
+          for id in ids {
+            let id = ocli_as_str(id)
+            if ocli_setting_plain.get(id) is Some(t) {
+              got[id] = ctx.get(t).unwrap_or(Json::null())
+            } else {
+              got[id] = Json::null()
+            }
+          }
+          Some(Json::object(got))
+        }
+        _ => None
+      }
       if is_root {
         let value = if has_shared { ocli_merge(value, shared) } else { value }
-        calls.push({ "cmd": Json::string(name), "value": value })
+        let call : Map[String, Json] = {
+          "cmd": Json::string(name),
+          "value": value,
+        }
+        if settings is Some(sv) {
+          call["settings"] = sv
+        }
+        calls.push(Json::object(call))
       } else {
         let call : Map[String, Json] = {
           "cmd": Json::string(name),
           "value": value,
         }
-        if shared is Some(s) {
-          call["shared"] = s
+        if settings is Some(sv) {
+          call["settings"] = sv
         }
+        call["shared"] = shared.unwrap_or(Json::object(Map([])))
         calls.push(Json::object(call))
       }
       Success(())
@@ -265,6 +410,10 @@ fn ocli_command(
       )
     }
     c = c.with_examples(docs[:])
+  }
+  let globals = ocli_arr(spec, "globals")
+  if globals.length() > 0 {
+    c = c.with_global_flags(globals.map(ocli_global)[:])
   }
   if has_shared {
     c = c.with_shared_flags(
@@ -318,6 +467,7 @@ fn ocli_formatter(input : Json) -> @Cli.Formatter {
 
 ///|
 async fn ocli_run(input : Json) -> Json {
+  ocli_setting_plain.clear()
   let calls : Array[Json] = []
   let cmd = ocli_command(
     ocli_get(input, "cmd").unwrap_or(Json::null()),
@@ -326,7 +476,7 @@ async fn ocli_run(input : Json) -> Json {
   )
   let args = ocli_arr(input, "args").map(ocli_as_str)
   let (stdio, handle) = @Platform.Stdio::memory()
-  let ctx = @Layer.Context::make(@Platform.Stdio::tag(), stdio)
+  let mut ctx = @Layer.Context::make(@Platform.Stdio::tag(), stdio)
     .add(
       @Cli.TerminalCapabilities::tag(),
       @Cli.TerminalCapabilities::make(
@@ -336,11 +486,35 @@ async fn ocli_run(input : Json) -> Json {
       ),
     )
     .add(@Cli.CliOutput::formatter_tag(), ocli_formatter(input))
+  if ocli_get(input, "builtIns") is Some(Array(bs)) {
+    let built_ins : Array[@Cli.GlobalFlag] = []
+    for b in bs {
+      built_ins.push(
+        match ocli_as_str(b) {
+          "help" => @Cli.GlobalFlag::help()
+          "version" => @Cli.GlobalFlag::version()
+          "wizard" => @Cli.GlobalFlag::wizard()
+          "completions" => @Cli.GlobalFlag::completions()
+          _ => @Cli.GlobalFlag::log_level().as_global_flag()
+        },
+      )
+    }
+    ctx = ctx.add(
+      @Cli.CliConfig::tag(),
+      @Cli.CliConfig::make(built_ins=built_ins[:]),
+    )
+  }
+  let provider_map : Map[String, String] = Map([])
+  if ocli_get(input, "env") is Some(Object(env)) {
+    for k, v in env {
+      provider_map[k] = ocli_as_str(v)
+    }
+  }
   let outcome = cmd.run_with_args(
     args[:],
     version="1.2.3",
     context=ctx,
-    config_provider=@Config.ConfigProvider::from_map(Map([])),
+    config_provider=@Config.ConfigProvider::from_map(provider_map),
   )
   let out : Map[String, Json] = {
     "calls": Json::array(calls),

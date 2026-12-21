@@ -44,20 +44,20 @@ fn ohttp_arr(j : Json, key : String) -> Array[Json] {
 
 ///|
 fn ohttp_json_string(s : @Schema.Schema[String]) -> @Schema.Schema[Json] {
-  s.transform(decode=Json::string, encode=j => {
+  s.transform_or_fail(decode=fn(v) { Json::string(v) }, encode=j => {
     match j {
       String(v) => v
-      _ => ""
+      _ => fail("http_api oracle: expected a string")
     }
   })
 }
 
 ///|
 fn ohttp_json_double(s : @Schema.Schema[Double]) -> @Schema.Schema[Json] {
-  s.transform(decode=n => Json::number(n), encode=j => {
+  s.transform_or_fail(decode=fn(n) { Json::number(n) }, encode=j => {
     match j {
       Number(n, ..) => n
-      _ => 0.0
+      _ => fail("http_api oracle: expected a number")
     }
   })
 }
@@ -68,18 +68,28 @@ fn ohttp_schema(spec : Json) -> @Schema.Schema[Json] raise {
   match spec {
     String("String") => ohttp_json_string(@Schema.Schema::string())
     String("Int") =>
-      @Schema.Schema::int().transform(decode=n => Json::number(n.to_double()), encode=j => {
-        match j {
-          Number(n, ..) => n.to_int()
-          _ => 0
-        }
-      })
+      @Schema.Schema::int().transform_or_fail(
+        decode=fn(n) { Json::number(n.to_double()) },
+        encode=j => {
+          match j {
+            Number(n, ..) => n.to_int()
+            _ => fail("http_api oracle: expected an int")
+          }
+        },
+      )
     String("Number") => ohttp_json_double(@Schema.Schema::number())
     String("Finite") => ohttp_json_double(@Schema.Schema::double())
     String("Boolean") =>
-      @Schema.Schema::bool().transform(decode=Json::boolean, encode=j => {
-        j is True
-      })
+      @Schema.Schema::bool().transform_or_fail(
+        decode=fn(b) { Json::boolean(b) },
+        encode=j => {
+          match j {
+            True => true
+            False => false
+            _ => fail("http_api oracle: expected a boolean")
+          }
+        },
+      )
     String("NumberFromString") =>
       ohttp_json_double(@Schema.Schema::finite_from_string())
     String(other) => fail("http_api oracle: unknown schema \{other}")
@@ -854,6 +864,7 @@ fn ohttp_runner() -> (String, Json) -> Json raise {
       "prefix" => ohttp_prefix_case(input)
       "url" => ohttp_url_case(input)
       "status" => ohttp_status_case(input)
+      "group" | "middleware.securityScheme" => ohttp_group_case(op, input)
       other => fail("http_api oracle: unknown op \{other}")
     }
   }
@@ -1104,6 +1115,832 @@ async fn ohttp_builder_case(
 }
 
 ///|
+fn ohttp_obj(key : String, value : Json) -> Json {
+  Json::object(Map([(key, value)]))
+}
+
+///|
+/// Endpoint `get` of the Wave 21 typed-client API.
+fn ohttp_client_get() -> @HttpApi.HttpApiEndpoint[
+  Json,
+  Json,
+  Json,
+  Unit,
+  Json,
+  Json,
+] raise {
+  @HttpApi.HttpApiEndpoint::get("get", "/:id")
+  .set_path(ohttp_struct([["id", "String"]]))
+  .set_url_params(
+    ohttp_struct([
+      ["verbose", "Boolean", true],
+      ["limit", "NumberFromString", true],
+    ]),
+  )
+  .set_headers(ohttp_struct([["x-trace", "String", true]]))
+  .add_success(
+    ohttp_schema({ "struct": [["id", "String"], ["name", "String"]] }),
+  )
+  .add_error(ohttp_schema({ "struct": [["reason", "String"]] }), status=404)
+  .add_error_schema_for_status(ohttp_response({ "builtin": "Unauthorized" }))
+}
+
+///|
+fn ohttp_client_create() -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  Json,
+  Json,
+  Json,
+] raise {
+  @HttpApi.HttpApiEndpoint::post("create", "/")
+  .set_payload(
+    ohttp_schema({ "struct": [["name", "String"], ["age", "Int", true]] }),
+  )
+  .add_success(
+    ohttp_schema({ "struct": [["id", "String"], ["name", "String"]] }),
+    status=201,
+  )
+  .add_error(ohttp_schema({ "struct": [["field", "String"]] }), status=422)
+}
+
+///|
+fn ohttp_client_form() -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  Json,
+  Json,
+  @HttpApi.HttpApiError,
+] raise {
+  @HttpApi.HttpApiEndpoint::post("form", "/form")
+  .set_payload_schema(
+    @HttpApi.HttpApiSchema::as_form_url_encoded(
+      ohttp_schema({ "struct": [["user", "String"], ["pass", "String"]] }),
+    ),
+  )
+  .add_success(ohttp_schema("Boolean"))
+}
+
+///|
+fn ohttp_client_text() -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  Json,
+  Json,
+  @HttpApi.HttpApiError,
+] {
+  @HttpApi.HttpApiEndpoint::put("text", "/text")
+  .set_payload_schema(ohttp_text_schema())
+  .add_success_schema(ohttp_text_schema())
+}
+
+///|
+fn ohttp_client_search() -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  Json,
+  Json,
+  @HttpApi.HttpApiError,
+] raise {
+  @HttpApi.HttpApiEndpoint::get("search", "/search")
+  .set_payload(
+    ohttp_schema({
+      "struct": [["q", "String"], ["page", "NumberFromString", true]],
+    }),
+  )
+  .add_success(ohttp_schema({ "array": "String" }))
+}
+
+///|
+fn ohttp_client_remove() -> @HttpApi.HttpApiEndpoint[
+  Json,
+  Unit,
+  Unit,
+  Unit,
+  Unit,
+  @HttpApi.HttpApiError,
+] raise {
+  @HttpApi.HttpApiEndpoint::delete("remove", "/:id").set_path(
+    ohttp_struct([["id", "String"]]),
+  )
+}
+
+///|
+fn ohttp_client_plain() -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  Unit,
+  Json,
+  @HttpApi.HttpApiError,
+] {
+  @HttpApi.HttpApiEndpoint::get("plain", "/plain").add_success_schema(
+    ohttp_text_schema(),
+  )
+}
+
+///|
+fn ohttp_client_none() -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  Unit,
+  Unit,
+  @HttpApi.HttpApiError,
+] {
+  @HttpApi.HttpApiEndpoint::post("none", "/none")
+}
+
+///|
+fn ohttp_client_sub() -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  Unit,
+  Json,
+  @HttpApi.HttpApiError,
+] raise {
+  @HttpApi.HttpApiEndpoint::get("sub", "/me")
+  .add_success(ohttp_schema("Int"))
+  .prefix("/v2")
+}
+
+///|
+fn ohttp_client_health() -> @HttpApi.HttpApiEndpoint[
+  Unit,
+  Unit,
+  Unit,
+  Unit,
+  Json,
+  @HttpApi.HttpApiError,
+] {
+  @HttpApi.HttpApiEndpoint::get("health", "/health").add_success_schema(
+    ohttp_text_schema(),
+  )
+}
+
+///|
+/// Describe an outgoing request like the suite's `describeRequest`.
+fn ohttp_describe_request(req : @Http.HttpClientRequest) -> Json {
+  let headers = req.headers
+    .to_array()
+    .map(h => Json::array([Json::string(h.0), Json::string(h.1)]))
+  headers.sort_by((a, b) => {
+    let ka = if a is Array([String(k), ..]) { k } else { "" }
+    let kb = if b is Array([String(k), ..]) { k } else { "" }
+    // UTF-16 code-unit lexicographic order, as JavaScript sorts.
+    let n = if ka.length() < kb.length() { ka.length() } else { kb.length() }
+    let mut c = ka.length().compare(kb.length())
+    for i in 0..<n {
+      if ka[i] != kb[i] {
+        c = ka[i].compare(kb[i])
+        break
+      }
+    }
+    c
+  })
+  let (tag, body, ct) : (Json, Json, Json) = match req.body {
+    Empty => (Json::string("Empty"), Json::null(), Json::null())
+    BytesBody(bytes, content_type~) =>
+      (
+        Json::string("Uint8Array"),
+        Json::string(@utf8.decode(bytes) catch { _ => "" }),
+        Json::string(content_type),
+      )
+    StreamBody(_, content_type~, ..) =>
+      (Json::string("Stream"), Json::null(), Json::string(content_type))
+  }
+  {
+    "method": Json::string(req.http_method.to_string()),
+    "url": Json::string(req.url_string()),
+    "headers": Json::array(headers),
+    "bodyTag": tag,
+    "body": body,
+    "contentType": ct,
+  }
+}
+
+///|
+/// The fake transport: records the request and answers with `response`.
+fn ohttp_fake_client(
+  captured : Ref[@Http.HttpClientRequest?],
+  response : Json,
+) -> @Http.HttpClient {
+  @Http.HttpClient::make(fn(req, _scope) {
+    captured.val = Some(req)
+    let status = ohttp_num(response, "status").unwrap_or(200)
+    let mut headers = @Http.Headers::empty()
+    if ohttp_field(response, "headers") is Some(Object(hs)) {
+      for k, v in hs {
+        if v is String(s) {
+          headers = headers.set(k, s)
+        }
+      }
+    }
+    let body = match ohttp_field(response, "body") {
+      Some(String(b)) if status != 204 && status != 205 && status != 304 =>
+        @Http.HttpBody::uint8_array(@utf8.encode(b))
+      _ => @Http.HttpBody::empty()
+    }
+    Success(@Http.HttpClientResponse::make(req, status, headers~, body~))
+  })
+}
+
+///|
+fn ohttp_client_api(spec : Json) -> @HttpApi.HttpApi raise {
+  ohttp_build(spec)
+}
+
+///|
+/// Describe a client outcome like the suite's `describeExit`.
+fn[S, E] ohttp_describe_outcome(
+  outcome : @Concurrent.Outcome[S, @HttpApi.HttpApiClientError[E]],
+  unit_success : Bool,
+  success_json : (S) -> Json,
+  error_json : (E) -> Json,
+) -> Json {
+  match outcome {
+    Success(_) if unit_success => { "ok": true, "value": Json::null() }
+    Success(v) => { "ok": true, "value": success_json(v) }
+    Failure(err) =>
+      {
+        "ok": false,
+        "reasons": Json::array(
+          ohttp_client_error_reasons(err, error_json).map(e => {
+            "kind": "Fail",
+            "error": e,
+          }),
+        ),
+      }
+    Defect(d) =>
+      {
+        "ok": false,
+        "reasons": [
+          { "kind": "Die", "defect": { "value": Json::string(d.to_string()) } },
+        ],
+      }
+    _ => { "ok": false, "reasons": [{ "kind": Json::string("other") }] }
+  }
+}
+
+///|
+fn[E] ohttp_client_error_reasons(
+  err : @HttpApi.HttpApiClientError[E],
+  error_json : (E) -> Json,
+) -> Array[Json] {
+  match err {
+    ApiError(error~, ..) => {
+      let v0 = error_json(error)
+      // Built-in HttpApiErrors carry Effect's ErrorReporter.ignore flag.
+      let v = match v0 {
+        Object(o) if ohttp_str(v0, "_tag") is Some(tag) &&
+          ohttp_builtin_tags.contains(tag) &&
+          !o.contains("~effect/ErrorReporter/ignore") => {
+          let m = o.copy()
+          m["~effect/ErrorReporter/ignore"] = Json::boolean(true)
+          Json::object(m)
+        }
+        _ => v0
+      }
+      if ohttp_str(v, "_tag") is Some(tag) &&
+        ohttp_field(v, "~effect/ErrorReporter/ignore") is Some(_) {
+        [{ "kind": Json::string(tag), "value": v }]
+      } else {
+        [{ "kind": "error", "value": v }]
+      }
+    }
+    DecodeError(status~, error~) =>
+      if status < 200 || status >= 300 {
+        [
+          {
+            "kind": "HttpClientError",
+            "reason": "StatusCodeError",
+            "status": Json::number(status.to_double()),
+            "description": Json::null(),
+          },
+          { "kind": "SchemaError", "message": Json::string(error.message) },
+        ]
+      } else {
+        [{ "kind": "SchemaError", "message": Json::string(error.message) }]
+      }
+    EncodeError(_) => [{ "kind": "EncodeError" }]
+    TransportError(e) =>
+      [
+        {
+          "kind": "HttpClientError",
+          "reason": Json::string(@debug.to_string(e)),
+        },
+      ]
+    UnexpectedStatus(status~, ..) =>
+      [
+        {
+          "kind": "HttpClientError",
+          "reason": "DecodeError",
+          "status": Json::number(status.to_double()),
+          "description": "undeclared status code",
+        },
+      ]
+  }
+}
+
+///|
+let ohttp_builtin_tags : Array[String] = [
+  "BadRequest", "Unauthorized", "Forbidden", "NotFound", "MethodNotAllowed", "NotAcceptable",
+  "RequestTimeout", "Conflict", "Gone", "UnprocessableEntity", "InternalServerError",
+  "NotImplemented", "ServiceUnavailable",
+]
+
+///|
+fn ohttp_json_identity(v : Json) -> Json {
+  v
+}
+
+///|
+fn ohttp_api_error_json(e : @HttpApi.HttpApiError) -> Json {
+  e.to_json()
+}
+
+///|
+async fn[P, Q, H, B, S, E] ohttp_client_call(
+  spec : Json,
+  base_url : String,
+  response : Json,
+  endpoint : @HttpApi.HttpApiEndpoint[P, Q, H, B, S, E],
+  path : P,
+  query : Q,
+  headers : H,
+  payload : B,
+  group_id : String,
+  captured : Ref[@Http.HttpClientRequest?],
+) -> @Concurrent.Outcome[S, @HttpApi.HttpApiClientError[E]] {
+  let client = @HttpApi.HttpApiClient::make(
+    ohttp_client_api(spec),
+    ohttp_fake_client(captured, response),
+    base_url~,
+  )
+  client.call(endpoint, path~, url_params=query, headers~, payload~, group_id~)
+}
+
+///|
+/// Replay ~client.request~ / ~client.response~.
+async fn ohttp_client_case(op : String, input : Json) -> Json {
+  let spec = ohttp_get(input, "api")
+  let endpoint = ohttp_str(input, "endpoint").unwrap_or("")
+  let group = ohttp_str(input, "group").unwrap_or("")
+  let request = ohttp_get(input, "request")
+  let base_url = ohttp_str(input, "baseUrl").unwrap_or("")
+  let response = if op == "client.request" {
+    let body = match endpoint {
+      "get" | "create" => Json::string("{\"id\":\"1\",\"name\":\"ann\"}")
+      "search" => Json::string("[]")
+      "sub" => Json::string("1")
+      "form" => Json::string("true")
+      _ => Json::string("x")
+    }
+    Json::object(
+      Map([
+        ("status", Json::number(200.0)),
+        (
+          "headers",
+          Json::object(
+            Map([("content-type", Json::string("application/json"))]),
+          ),
+        ),
+        ("body", body),
+      ]),
+    )
+  } else {
+    ohttp_get(input, "response")
+  }
+  let captured : Ref[@Http.HttpClientRequest?] = Ref(None)
+  let field = fn(key : String) {
+    ohttp_field(request, key).unwrap_or(Json::null())
+  }
+  let outcome : Json = match endpoint {
+    "get" =>
+      ohttp_describe_outcome(
+        ohttp_client_call(
+          spec,
+          base_url,
+          response,
+          ohttp_client_get(),
+          ohttp_obj("id", ohttp_get(field("params"), "id")),
+          ohttp_field(request, "query").unwrap_or(Json::object(Map([]))),
+          ohttp_field(request, "headers").unwrap_or(Json::object(Map([]))),
+          (),
+          group,
+          captured,
+        ),
+        false,
+        ohttp_json_identity,
+        ohttp_json_identity,
+      )
+    "remove" =>
+      ohttp_describe_outcome(
+        ohttp_client_call(
+          spec,
+          base_url,
+          response,
+          ohttp_client_remove(),
+          ohttp_obj("id", ohttp_get(field("params"), "id")),
+          (),
+          (),
+          (),
+          group,
+          captured,
+        ),
+        true,
+        fn(_) { Json::null() },
+        ohttp_api_error_json,
+      )
+    "create" | "form" | "text" | "search" => {
+      let ep_outcome = match endpoint {
+        "create" =>
+          ohttp_describe_outcome(
+            ohttp_client_call(
+              spec,
+              base_url,
+              response,
+              ohttp_client_create(),
+              (),
+              (),
+              (),
+              field("payload"),
+              group,
+              captured,
+            ),
+            false,
+            ohttp_json_identity,
+            ohttp_json_identity,
+          )
+        "form" =>
+          ohttp_describe_outcome(
+            ohttp_client_call(
+              spec,
+              base_url,
+              response,
+              ohttp_client_form(),
+              (),
+              (),
+              (),
+              field("payload"),
+              group,
+              captured,
+            ),
+            false,
+            ohttp_json_identity,
+            ohttp_api_error_json,
+          )
+        "text" =>
+          ohttp_describe_outcome(
+            ohttp_client_call(
+              spec,
+              base_url,
+              response,
+              ohttp_client_text(),
+              (),
+              (),
+              (),
+              field("payload"),
+              group,
+              captured,
+            ),
+            false,
+            ohttp_json_identity,
+            ohttp_api_error_json,
+          )
+        _ =>
+          ohttp_describe_outcome(
+            ohttp_client_call(
+              spec,
+              base_url,
+              response,
+              ohttp_client_search(),
+              (),
+              (),
+              (),
+              field("payload"),
+              group,
+              captured,
+            ),
+            false,
+            ohttp_json_identity,
+            ohttp_api_error_json,
+          )
+      }
+      ep_outcome
+    }
+    "plain" =>
+      ohttp_describe_outcome(
+        ohttp_client_call(
+          spec,
+          base_url,
+          response,
+          ohttp_client_plain(),
+          (),
+          (),
+          (),
+          (),
+          group,
+          captured,
+        ),
+        false,
+        ohttp_json_identity,
+        ohttp_api_error_json,
+      )
+    "sub" =>
+      ohttp_describe_outcome(
+        ohttp_client_call(
+          spec,
+          base_url,
+          response,
+          ohttp_client_sub(),
+          (),
+          (),
+          (),
+          (),
+          group,
+          captured,
+        ),
+        false,
+        ohttp_json_identity,
+        ohttp_api_error_json,
+      )
+    "health" =>
+      ohttp_describe_outcome(
+        ohttp_client_call(
+          spec,
+          base_url,
+          response,
+          ohttp_client_health(),
+          (),
+          (),
+          (),
+          (),
+          group,
+          captured,
+        ),
+        false,
+        ohttp_json_identity,
+        ohttp_api_error_json,
+      )
+    "none" =>
+      ohttp_describe_outcome(
+        ohttp_client_call(
+          spec,
+          base_url,
+          response,
+          ohttp_client_none(),
+          (),
+          (),
+          (),
+          (),
+          group,
+          captured,
+        ),
+        true,
+        fn(_) { Json::null() },
+        ohttp_api_error_json,
+      )
+    other => fail("http_api oracle: unknown client endpoint \{other}")
+  }
+  if op == "client.request" {
+    match captured.val {
+      Some(req) => ohttp_describe_request(req)
+      None => Json::null()
+    }
+  } else {
+    outcome
+  }
+}
+
+///|
+fn ohttp_scalar_config(o : Json) -> @HttpApi.ScalarConfig {
+  let theme : @HttpApi.ScalarTheme? = match ohttp_str(o, "theme") {
+    Some("moon") => Some(Moon)
+    Some("purple") => Some(Purple)
+    Some("solarized") => Some(Solarized)
+    Some("bluePlanet") => Some(BluePlanet)
+    Some("deepSpace") => Some(DeepSpace)
+    Some("saturn") => Some(Saturn)
+    Some("kepler") => Some(Kepler)
+    Some("mars") => Some(Mars)
+    Some("none") => Some(None_)
+    Some("default") => Some(Default)
+    _ => None
+  }
+  @HttpApi.ScalarConfig::new(
+    theme?,
+    layout?=ohttp_str(o, "layout"),
+    dark_mode?=if ohttp_field(o, "darkMode") is Some(b) {
+      Some(b is True)
+    } else {
+      None
+    },
+    show_sidebar?=if ohttp_field(o, "showSidebar") is Some(b) {
+      Some(b is True)
+    } else {
+      None
+    },
+    hide_models?=if ohttp_field(o, "hideModels") is Some(b) {
+      Some(b is True)
+    } else {
+      None
+    },
+    custom_css?=ohttp_str(o, "customCss"),
+    key_order=match o {
+      Object(m) => m.keys().collect()
+      _ => []
+    },
+  )
+}
+
+///|
+/// Replay ~scalar.cdn~: the Scalar CDN page served by `layerCdn`.
+async fn ohttp_scalar_cdn_case(input : Json) -> Json {
+  let api = ohttp_build(ohttp_get(input, "api"))
+  let options = ohttp_field(input, "options")
+  let path = options.bind(o => ohttp_str(o, "path")).unwrap_or("/docs")
+  let version = options.bind(o => ohttp_str(o, "version")).unwrap_or("latest")
+  let config = options
+    .bind(o => ohttp_field(o, "scalar"))
+    .map(ohttp_scalar_config)
+  let router = @HttpApi.HttpApiScalar::make_router(
+    api,
+    path~,
+    config?,
+    cdn_version=version,
+  )
+  let docs_path = ohttp_str(input, "path").unwrap_or("/docs")
+  match
+    router
+    .to_client()
+    .execute(@Http.HttpClientRequest::get("http://localhost" + docs_path)) {
+    Success(resp) => {
+      let html = match resp.text() {
+        Success(s) => s
+        _ => ""
+      }
+      let ct : Json = match resp.headers.get("content-type") {
+        Some(v) => Json::string(v)
+        None => Json::null()
+      }
+      {
+        "status": Json::number(resp.status.to_double()),
+        "contentType": ct,
+        "html": Json::string(html),
+      }
+    }
+    _ => fail("http_api oracle: scalar request failed")
+  }
+}
+
+///|
+fn ohttp_mw(
+  name : String,
+  scheme : @HttpApi.HttpApiSecurity,
+  credential : @HttpApi.SecurityCredential,
+  with_mw : Bool,
+) -> @HttpApi.HttpApiMiddleware {
+  let mw = @HttpApi.HttpApiMiddleware::security(name, [scheme], async fn(
+    _cred,
+    _req,
+  ) {
+    @async.pause()
+    Success(@Layer.Context::empty())
+  })
+  if with_mw {
+    mw.with_client(req => scheme.encode_security(req, credential))
+  } else {
+    mw
+  }
+}
+
+///|
+/// The Wave 21 middleware API, with client security credentials attached to
+/// the declared middlewares when ~with_mw~ (Effect `layerClientSecurity`).
+fn ohttp_mw_api(with_mw : Bool) -> @HttpApi.HttpApi raise {
+  let bearer = ohttp_mw(
+    "Bearer",
+    @HttpApi.HttpApiSecurity::bearer(name="bearer"),
+    @HttpApi.SecurityCredential::token("tok en"),
+    with_mw,
+  )
+  let key_hdr = ohttp_mw(
+    "KeyHdr",
+    @HttpApi.HttpApiSecurity::api_key(
+      key="x-api-key",
+      location=Header,
+      name="key",
+    ),
+    @HttpApi.SecurityCredential::token("hk"),
+    with_mw,
+  )
+  let key_qry = ohttp_mw(
+    "KeyQry",
+    @HttpApi.HttpApiSecurity::api_key(
+      key="api_key",
+      location=Query,
+      name="keyQuery",
+    ),
+    @HttpApi.SecurityCredential::token("q k&"),
+    with_mw,
+  )
+  let sess = ohttp_mw(
+    "Sess",
+    @HttpApi.HttpApiSecurity::api_key(
+      key="sid",
+      location=Cookie,
+      name="session",
+    ),
+    @HttpApi.SecurityCredential::token("s/1"),
+    with_mw,
+  )
+  let basic = ohttp_mw(
+    "BasicMw",
+    @HttpApi.HttpApiSecurity::basic(name="basic"),
+    @HttpApi.SecurityCredential::basic("alice", "secret"),
+    with_mw,
+  )
+  let str = ohttp_schema("String")
+  let a = @HttpApi.HttpApiGroup::make("a")
+    .add(@HttpApi.HttpApiEndpoint::get("one", "/one").add_success(str))
+    .add(
+      @HttpApi.HttpApiEndpoint::get("two", "/two")
+      .add_success(str)
+      .middleware(key_hdr),
+    )
+    .add(
+      @HttpApi.HttpApiEndpoint::get("three", "/three")
+      .add_success(str)
+      .middleware(sess)
+      .prefix("/deep"),
+    )
+    .middleware(bearer)
+    .prefix("/a")
+  let b = @HttpApi.HttpApiGroup::make("b")
+    .add(@HttpApi.HttpApiEndpoint::get("four", "/b/four").add_success(str))
+    .middleware(key_qry)
+  let top = @HttpApi.HttpApiGroup::make("top", top_level=true).add(
+    @HttpApi.HttpApiEndpoint::get("five", "/five")
+    .add_success(str)
+    .middleware(basic),
+  )
+  @HttpApi.HttpApi::make("mw").add(a).add(b).add(top).prefix("/root")
+}
+
+///|
+async fn ohttp_middleware_case(input : Json) -> Json {
+  let with_mw = ohttp_field(input, "withMiddleware") is Some(True)
+  let endpoint = ohttp_str(input, "endpoint").unwrap_or("")
+  let group = ohttp_str(input, "group").unwrap_or("")
+  let captured : Ref[@Http.HttpClientRequest?] = Ref(None)
+  let response : Json = {
+    "status": 200,
+    "headers": { "content-type": "application/json" },
+    "body": "\"ok\"",
+  }
+  let client = @HttpApi.HttpApiClient::make(
+    ohttp_mw_api(with_mw),
+    ohttp_fake_client(captured, response),
+    base_url="https://h.example",
+  )
+  let ep = @HttpApi.HttpApiEndpoint::get(endpoint, "/").add_success(
+    ohttp_schema("String"),
+  )
+  ignore(client.call_empty(ep, group_id=group))
+  match captured.val {
+    Some(req) => ohttp_describe_request(req)
+    None => Json::null()
+  }
+}
+
+///|
+fn ohttp_group_case(op : String, input : Json) -> Json raise {
+  let doc = @HttpApi.OpenApi::from_api_json(ohttp_mw_api(false))
+  if op == "middleware.securityScheme" {
+    return ohttp_lookup(doc, [
+      "components",
+      "securitySchemes",
+      ohttp_str(input, "name").unwrap_or(""),
+    ])
+  }
+  let operation = ohttp_lookup(doc, [
+    "paths",
+    ohttp_str(input, "path").unwrap_or(""),
+    ohttp_str(input, "method").unwrap_or(""),
+  ])
+  {
+    "security": ohttp_field(operation, "security").unwrap_or(Json::null()),
+    "operationId": ohttp_get(operation, "operationId"),
+  }
+}
+
+///|
 async test "oracle: http_api" {
   let fixture = @json.parse(oracle_http_api_fixture)
   guard fixture is Object(f) && f.get("cases") is Some(Array(cases)) else {
@@ -1119,6 +1956,12 @@ async test "oracle: http_api" {
     }
     if op == "builder.roundtrip" || op == "builder.sseKeepAlive" {
       outs[op + input.stringify()] = ohttp_builder_case(client, op, input)
+    } else if op == "client.request" || op == "client.response" {
+      outs[op + input.stringify()] = ohttp_client_case(op, input)
+    } else if op == "scalar.cdn" {
+      outs[op + input.stringify()] = ohttp_scalar_cdn_case(input)
+    } else if op == "middleware" {
+      outs[op + input.stringify()] = ohttp_middleware_case(input)
     }
   }
   let sync_runner = ohttp_runner()

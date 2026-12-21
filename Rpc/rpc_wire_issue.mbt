@@ -25,14 +25,132 @@ let wire_failure_path : Array[@Schema.PathSegment] = [
 /// The issue as Effect's RpcServer sees it: decoded with the JSON codec
 /// (`Schema.toCodecJson`) and without `reportInput`, so no leaf carries the
 /// input, and a number leaf names the JSON codec's non-finite strings.
-fn wire_issue(issue : @Schema.Issue) -> @Schema.Issue {
+fn resolve_schema_ref(root : Json, node : Json) -> Json {
+  match node {
+    { "$ref": String(ref_str), .. } =>
+      if ref_str.strip_prefix("#/$defs/") is Some(name_view) {
+        let name = name_view.to_owned()
+        match root {
+          { "$defs": Object(defs), .. } =>
+            match defs.get(name) {
+              Some(target) => target
+              None => node
+            }
+          _ => node
+        }
+      } else {
+        node
+      }
+    _ => node
+  }
+}
+
+///|
+fn schema_step(root : Json, node : Json, seg : @Schema.PathSegment) -> Json? {
+  let cur = resolve_schema_ref(root, node)
+  match seg {
+    Key(k) =>
+      match cur {
+        { "properties": Object(props), .. } =>
+          match props.get(k) {
+            Some(v) => Some(v)
+            None =>
+              match cur {
+                { "additionalProperties": Object(_) as ap, .. } => Some(ap)
+                _ => None
+              }
+          }
+        { "additionalProperties": Object(_) as ap, .. } => Some(ap)
+        { "anyOf": Array(branches), .. } | { "oneOf": Array(branches), .. } => {
+          for b in branches {
+            if schema_step(root, b, seg) is Some(found) {
+              return Some(found)
+            }
+          }
+          None
+        }
+        _ => None
+      }
+    Index(i) =>
+      match cur {
+        { "prefixItems": Array(items), .. } =>
+          if i >= 0 && i < items.length() {
+            Some(items[i])
+          } else {
+            match cur {
+              { "items": Object(_) as rest, .. } => Some(rest)
+              _ => None
+            }
+          }
+        { "items": Array(items), .. } =>
+          if i >= 0 && i < items.length() {
+            Some(items[i])
+          } else {
+            None
+          }
+        { "items": Object(_) as item_s, .. } => Some(item_s)
+        { "anyOf": Array(branches), .. } | { "oneOf": Array(branches), .. } => {
+          for b in branches {
+            if schema_step(root, b, seg) is Some(found) {
+              return Some(found)
+            }
+          }
+          None
+        }
+        _ => None
+      }
+  }
+}
+
+///|
+fn leaf_accepts_non_finite(root : Json, node : Json) -> Bool {
+  let cur = resolve_schema_ref(root, node)
+  match cur {
+    { "type": String("integer"), .. } => false
+    { "type": String("number"), .. } => true
+    { "anyOf": Array(branches), .. } | { "oneOf": Array(branches), .. } => {
+      let mut saw_int = false
+      for b in branches {
+        let rb = resolve_schema_ref(root, b)
+        match rb {
+          { "type": String("number"), .. } => return true
+          { "type": String("integer"), .. } => saw_int = true
+          _ => ()
+        }
+      }
+      !saw_int
+    }
+    _ => true
+  }
+}
+
+///|
+fn schema_accepts_non_finite(
+  root : Json,
+  path : Array[@Schema.PathSegment],
+) -> Bool {
+  let mut cur = root
+  for seg in path {
+    match schema_step(root, cur, seg) {
+      Some(next) => cur = next
+      None => return true
+    }
+  }
+  leaf_accepts_non_finite(root, cur)
+}
+
+///|
+fn wire_issue(
+  issue : @Schema.Issue,
+  rewrite_number~ : Bool = true,
+) -> @Schema.Issue {
   match issue {
-    InvalidType(expected="number", actual=Some(String(_))) =>
+    InvalidType(expected="number", actual=Some(String(_))) if rewrite_number =>
       InvalidType(
         expected="\"Infinity\" | \"-Infinity\" | \"NaN\"",
         actual=None,
       )
-    InvalidType(expected="number", actual=Some(_)) =>
+    InvalidType(expected="number", actual=Some(_)) if rewrite_number =>
       InvalidType(
         expected="number | \"Infinity\" | \"-Infinity\" | \"NaN\"",
         actual=None,
@@ -44,27 +162,46 @@ fn wire_issue(issue : @Schema.Issue) -> @Schema.Issue {
     MissingKey => MissingKey
     Forbidden(message~) => Forbidden(message~)
     Filter(expected~, issue~, ..) =>
-      Filter(actual=None, expected~, issue=wire_issue(issue))
-    Encoding(issue~, ..) => Encoding(actual=None, issue=wire_issue(issue))
-    Pointer(path~, issue~) => Pointer(path~, issue=wire_issue(issue))
+      Filter(actual=None, expected~, issue=wire_issue(issue, rewrite_number~))
+    Encoding(issue~, ..) =>
+      Encoding(actual=None, issue=wire_issue(issue, rewrite_number~))
+    Pointer(path~, issue~) =>
+      Pointer(path~, issue=wire_issue(issue, rewrite_number~))
     Composite(expected~, issues~, ..) =>
-      Composite(expected~, actual=None, issues=issues.map(wire_issue))
+      Composite(
+        expected~,
+        actual=None,
+        issues=issues.map(i => wire_issue(i, rewrite_number~)),
+      )
     AnyOf(expected~, issues~, ..) =>
-      AnyOf(expected~, actual=None, issues=issues.map(wire_issue))
+      AnyOf(
+        expected~,
+        actual=None,
+        issues=issues.map(i => wire_issue(i, rewrite_number~)),
+      )
     OneOf(expected~, successes~, ..) =>
       OneOf(expected~, actual=None, successes~)
   }
 }
 
 ///|
-/// Effect's `SchemaIssue.defaultFormatter` text of the first issue (Effect
-/// parses with `errors: "first"`), reported below `prefix`.
 fn wire_issue_message(
   issue : @Schema.Issue,
   prefix : Array[@Schema.PathSegment],
+  schema? : Json,
 ) -> String {
-  let leaves = wire_issue(issue).at(prefix).flatten()
-  guard leaves.get(0) is Some(first) else { return wire_issue(issue).format() }
+  let rewrite_number = match schema {
+    Some(root) =>
+      match issue.flatten().get(0) {
+        Some(first) => schema_accepts_non_finite(root, first.path)
+        None => true
+      }
+    None => true
+  }
+  let leaves = wire_issue(issue, rewrite_number~).at(prefix).flatten()
+  guard leaves.get(0) is Some(first) else {
+    return wire_issue(issue, rewrite_number~).format()
+  }
   let leaf : @Schema.Issue = InvalidValue(actual=None, message=first.message)
   leaf.at(first.path).format()
 }

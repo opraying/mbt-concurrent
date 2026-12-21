@@ -108,7 +108,7 @@ pub fn OpenRpc::errors_tag() -> @Layer.ServiceTag[Array[OpenRpcError]]
 pub fn OpenRpc::examples_tag() -> @Layer.ServiceTag[Array[OpenRpcExamplePairing]]
 pub fn OpenRpc::external_docs_tag() -> @Layer.ServiceTag[OpenRpcExternalDocs]
 #alias(from_rpc_group)
-pub fn OpenRpc::from_group(RpcGroup, info~ : OpenRpcInfo, servers? : ArrayView[OpenRpcServer]) -> OpenRpcSpec
+pub fn OpenRpc::from_group(RpcGroup, info~ : OpenRpcInfo, servers? : ArrayView[OpenRpcServer]) -> OpenRpcSpec raise
 pub fn OpenRpc::summary_tag() -> @Layer.ServiceTag[String]
 pub fn OpenRpc::tags_tag() -> @Layer.ServiceTag[Array[OpenRpcTag]]
 

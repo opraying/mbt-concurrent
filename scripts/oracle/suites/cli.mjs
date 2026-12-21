@@ -200,6 +200,12 @@ export const suite = {
     const Completions = await load("cli/Completions")
     const TC = await load("cli/TerminalCapabilities")
     const CPS = await load("process/ChildProcessSpawner")
+    const Param = await load("cli/Param")
+    const Config = await load("Config")
+    const ConfigProvider = await load("ConfigProvider")
+    const GlobalFlag = await load("cli/GlobalFlag")
+    const CliConfig = await load("cli/CliConfig")
+    const cfgOf = (t, name) => t === "int" ? Config.Int(name) : t === "boolean" ? Config.Boolean(name) : t === "float" ? Config.Finite(name) : Config.String(name)
 
     const toJson = (v) => {
       if (Option.isOption(v)) return Option.isSome(v) ? { some: toJson(v.value) } : "none"
@@ -243,6 +249,8 @@ export const suite = {
           case "metavar": x = M.withMetavar(x, a); break
           case "hidden": x = Flag.withHidden(x); break
           case "optionalValue": x = Flag.withOptionalValue(x, a); break
+          case "fallbackConfig": x = Param.withFallbackConfig(x, cfgOf(a, b)); break
+          case "repeated": x = M.atLeast(x, 0); break
           default: throw new Error("mod " + mod)
         }
       }
@@ -250,6 +258,17 @@ export const suite = {
     }
 
     let calls = []
+    // Global flag spec: {kind: "action" | "setting", id, t?, flag, alias?}
+    const settings = {}
+    const globalFlag = (g) => {
+      const flag = param(g.flag)
+      if (g.kind === "action") {
+        return GlobalFlag.Action({ flag, run: () => Console.log("ACTION " + g.id) })
+      }
+      const s = GlobalFlag.Setting(g.id)({ flag })
+      settings[g.id] = s
+      return s
+    }
     const build = (spec, root) => {
       const config = {}
       for (const [k, p] of spec.params) config[k] = param(p)
@@ -257,6 +276,11 @@ export const suite = {
       const handler = spec.noHandler ? undefined : (value) =>
         Effect.gen(function*() {
           const call = { cmd: spec.name, value: toJson(value) }
+          if (spec.settings) {
+            const got = {}
+            for (const id of spec.settings) got[id] = toJson(yield* settings[id])
+            call.settings = got
+          }
           if (root && root.cmd !== self.cmd) {
             const parent = yield* root.cmd
             call.shared = toJson(parent)
@@ -275,6 +299,9 @@ export const suite = {
         const sh = {}
         for (const [k, p] of spec.shared) sh[k] = param(p)
         c = Command.withSharedFlags(c, sh)
+      }
+      if (spec.globals) {
+        c = Command.withGlobalFlags(c, spec.globals.map(globalFlag))
       }
       self.cmd = c
       const r = root ?? self
@@ -299,8 +326,9 @@ export const suite = {
       CliOutput.layer(CliOutput.defaultFormatter({ colors: false }))
     )
 
-    const runCmd = async (spec, args, formatter) => {
+    const runCmd = async (spec, args, formatter, extra = {}) => {
       calls = []
+      for (const k of Object.keys(settings)) delete settings[k]
       const out = []
       const err = []
       const consoleImpl = {
@@ -314,7 +342,13 @@ export const suite = {
         Effect.provideService(Console.Console, consoleImpl),
         Effect.provideService(TC.TerminalCapabilities, { canColor: false, canAnimate: false, canPrompt: false })
       )
-      const exit = await Effect.runPromiseExit(prog)
+      let prog2 = prog
+      if (extra.env) prog2 = prog2.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(extra.env)))
+      if (extra.builtIns) {
+        const all = { help: GlobalFlag.Help, version: GlobalFlag.Version, wizard: GlobalFlag.Wizard, completions: GlobalFlag.Completions, "log-level": GlobalFlag.LogLevel }
+        prog2 = prog2.pipe(Effect.provideService(CliConfig.CliConfig, CliConfig.make({ builtIns: extra.builtIns.map((b) => all[b]) })))
+      }
+      const exit = await Effect.runPromiseExit(prog2)
       const res = { calls, out: out.join(""), err: err.join("") }
       if (Exit.isSuccess(exit)) {
         res.exit = "ok"
@@ -413,6 +447,129 @@ export const suite = {
     for (const s of ["", "file", "ファイル", "é", "é", "1️⃣", "\u001b[1mbold\u001b[0m", "😀", "a\tb", "한국어", "Ｆｕｌｌ", "​"]) {
       out.push({ id: "displayWidth/" + JSON.stringify(s), op: "displayWidth", in: s, out: CliOutput.displayWidth(s) })
     }
+        // ------------------------------------------------------------------
+    // Wave 21: global flags, CliConfig built-ins, environment fallbacks
+    // and further parsing edge cases.
+    // ------------------------------------------------------------------
+    const serve = {
+      name: "serve",
+      desc: "Start the server",
+      params: [["port", F("int", "port", ["default", 80])]]
+    }
+    const buildCmd = {
+      name: "build",
+      desc: "Build the project",
+      params: [["out", F("string", "out", ["optional"])]]
+    }
+    tree.app = {
+      name: "app",
+      desc: "Global flag demo",
+      params: [["name", F("string", "name", ["default", "n"])]],
+      settings: ["mode", "level"],
+      globals: [
+        { kind: "action", id: "custom", flag: F("boolean", "custom", ["default", false], ["desc", "Run the custom action"]) },
+        { kind: "action", id: "dump", flag: F("boolean", "dump", ["alias", "d"], ["default", false]) },
+        { kind: "setting", id: "mode", flag: F("string", "mode", ["default", "prod"]) },
+        { kind: "setting", id: "level", flag: { ...F("choice", "level", ["optional"]), values: ["low", "high"] } }
+      ],
+      subs: [
+        { ...serve, globals: [{ kind: "action", id: "serve-only", flag: F("boolean", "serve-only", ["default", false]) }] },
+        buildCmd
+      ]
+    }
+    const appRuns = [
+      [], ["--custom"], ["--dump"], ["-d"], ["--custom=false"], ["--no-custom"], ["--custom", "--dump"], ["--dump", "--custom"],
+      ["--mode", "dev"], ["--mode"], ["--mode", "dev", "--name", "q"], ["--level", "high"], ["--level", "mid"], ["--level"],
+      ["serve", "--custom"], ["--custom", "serve"], ["serve", "--serve-only"], ["--serve-only"], ["--serve-only", "serve"],
+      ["build", "--serve-only"], ["serve", "--port", "1", "--mode", "x"],
+      ["--custom", "--help"], ["--help", "--custom"], ["--version", "--help"], ["--help", "--version"],
+      ["--", "--help"], ["--help", "--"], ["--custom", "--"], ["--", "--custom"], ["serve", "--", "--custom"],
+      ["--completions"], ["--completions", "sh"], ["--completions", "pwsh"], ["--log-level"], ["--log-level=warn"],
+      ["--log-level", "warning", "serve"], ["--LOG-LEVEL", "debug"], ["--Help"], ["--custom", "--bogus"], ["--bogus", "--custom"],
+      ["--help"], ["serve", "--help"], ["--wizard", "--help"], ["--CUSTOM"], ["--custom", "--version"]
+    ]
+    for (const args of appRuns) {
+      out.push({ id: "global/app/" + JSON.stringify(args), op: "run", in: { cmd: tree.app, args }, out: await runCmd(tree.app, args) })
+    }
+    // CliConfig: restrict or drop the built-in global flags.
+    for (const [builtIns, argsList] of [
+      [[], [["--help"], ["--version"], ["--custom"], ["-h"], ["--log-level", "debug"], ["--completions", "bash"], []]],
+      [["version"], [["--help"], ["--version"], ["-v"], ["serve", "--help"]]],
+      [["help", "log-level"], [["--version"], ["--log-level", "all"], ["--wizard"], ["--help"]]]
+    ]) {
+      for (const args of argsList) {
+        out.push({
+          id: "cliconfig/" + JSON.stringify(builtIns) + "/" + JSON.stringify(args),
+          op: "run",
+          in: { cmd: tree.app, args, builtIns },
+          out: await runCmd(tree.app, args, undefined, { builtIns })
+        })
+      }
+    }
+
+    // Environment fallbacks (withFallbackConfig) on flags and arguments.
+    tree.env = {
+      name: "deploy",
+      desc: "Deploy",
+      params: [
+        ["token", F("string", "token", ["fallbackConfig", "string", "DEPLOY_TOKEN"])],
+        ["retries", F("int", "retries", ["fallbackConfig", "int", "DEPLOY_RETRIES"], ["default", 2])],
+        ["target", A("string", "target", ["fallbackConfig", "string", "DEPLOY_TARGET"])],
+        ["verbose", F("boolean", "verbose", ["default", false])]
+      ]
+    }
+    for (const [args, env] of [
+      [[], {}],
+      [[], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod" }],
+      [["--token", "cli"], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod" }],
+      [[], { DEPLOY_TOKEN: "t1" }],
+      [["staging"], { DEPLOY_TOKEN: "t1" }],
+      [[], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod", DEPLOY_RETRIES: "5" }],
+      [[], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod", DEPLOY_RETRIES: "many" }],
+      [["--retries", "3"], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod", DEPLOY_RETRIES: "many" }],
+      [["--token", ""], { DEPLOY_TARGET: "prod" }],
+      [["--verbose"], { DEPLOY_TOKEN: "env", DEPLOY_TARGET: "x" }]
+    ]) {
+      out.push({ id: "env/" + JSON.stringify(args) + "/" + JSON.stringify(env), op: "run", in: { cmd: tree.env, args, env }, out: await runCmd(tree.env, args, undefined, { env }) })
+    }
+
+    // More parsing edges: repeated single flags, aliases of subcommands,
+    // key/value maps, optional values, negations, suggestions.
+    const edgeRuns = [
+      ["misc", ["--env", "A=1", "--env", "A=2"]],
+      ["misc", ["--env", "A=1", "-e", "A=3", "--env", "B=2"]],
+      ["misc", ["--watch", "first"]],
+      ["misc", ["--watch", "--strict"]],
+      ["misc", ["--no-validate", "--validate"]],
+      ["misc", ["--validate=true", "--no-validate"]],
+      ["misc", ["--secret", ""]],
+      ["misc", ["--", "4"]],
+      ["git", ["cl", "u", "--depth", "2"]],
+      ["git", ["remote", "rm"]],
+      ["git", ["remote", "remove"]],
+      ["git", ["remote", "remov"]],
+      ["git", ["commit", "--message", "a", "--message", "b"]],
+      ["git", ["commit", "-ma", "-m", "b"]],
+      ["git", ["--verbose", "--verbose", "commit", "-m", "x"]],
+      ["git", ["commit", "--all=false", "-a"]],
+      ["git", ["commit", "-a", "--no-all"]],
+      ["git", ["commit", "-m", "x", "--help", "--amend"]],
+      ["git", ["remote", "add", "--help", "x"]],
+      ["greet", ["--name", "Ann", "--loud", "--tag", "a", "--tag"]],
+      ["greet", ["--name=Ann", "-lt", "x"]],
+      ["greet", ["-ltx", "Ann"]],
+      ["greet", ["--name", "Ann", "-lc", "2"]],
+      ["greet", ["--name", "Ann", "--count", "2", "--count", "3"]],
+      ["files", ["a", "b", "--force=false"]],
+      ["files", ["a", "b", "--no-force"]],
+      ["files", ["a", "b", "--depth", "-1"]],
+      ["args", ["all", "1", "--", "--limit"]],
+      ["args", ["all", "--limit", "1", "--limit", "2", "--limit", "3", "--limit", "4"]]
+    ]
+    for (const [t, args] of edgeRuns) {
+      out.push({ id: "edge/" + t + "/" + JSON.stringify(args), op: "run", in: { cmd: tree[t], args }, out: await runCmd(tree[t], args) })
+    }
+
     return out
   }
 }

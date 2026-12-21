@@ -701,6 +701,36 @@ pub fn[A] Param::with_default(self : Param[A], value : A) -> Param[A] {
 }
 
 ///|
+fn cli_format_config_path(path : ArrayView[String]) -> String {
+  let parts : Array[String] = []
+  for seg in path {
+    parts.push(cli_quote_json_string(seg))
+  }
+  "[\{cli_join_words(parts[:], ", ")}]"
+}
+
+///|
+fn cli_format_config_error(err : @Config.ConfigError) -> String {
+  match err {
+    @Config.ConfigError::InvalidData(path, msg) => {
+      let detail = if msg.has_prefix("invalid Int32 value ") ||
+        msg.has_prefix("invalid Int64 value ") ||
+        msg.has_prefix("invalid Double value ") {
+        "Expected a string representing a finite number"
+      } else {
+        msg
+      }
+      if path.is_empty() {
+        "SchemaError(\{detail})"
+      } else {
+        "SchemaError(\{detail}\n  at \{cli_format_config_path(path[:])})"
+      }
+    }
+    _ => err.pretty()
+  }
+}
+
+///|
 /// Fall back to loading `@Config.Config[A]` from `CliEnv.config_provider` when this `Param` is absent (Effect `Param.withFallbackConfig`).
 pub fn[A] Param::with_fallback_config(
   self : Param[A],
@@ -737,8 +767,8 @@ pub fn[A] Param::with_fallback_config(
               Failure(
                 CliError::invalid_value(
                   option=primary_name,
-                  value="",
-                  expected=cfg_err.pretty(),
+                  value="config",
+                  expected=cli_format_config_error(cfg_err),
                   kind=primary_kind,
                 ),
               )

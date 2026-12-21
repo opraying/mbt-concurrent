@@ -460,10 +460,11 @@ fn[Path, Query, Headers, Payload, Success, Err] decode_error_response_internal(
     let (code, codec) = endpoint.typed_error_codecs[i]
     if code == st {
       match
-        codec.decode_response_parts(
+        decode_client_response_schema(
+          codec,
           raw_bytes,
           response.headers,
-          options=parse_options,
+          parse_options,
         ) {
         Ok(err_val) => return ApiError(status=st, error=err_val)
         Err(derr) =>
@@ -476,10 +477,11 @@ fn[Path, Query, Headers, Payload, Success, Err] decode_error_response_internal(
   }
   // 2. For endpoints with a custom multi-status error schema (status_of), try error_schema
   if matched_typed_err is None && endpoint.has_custom_error {
-    if endpoint.error_schema.decode_response_parts(
+    if decode_client_response_schema(
+        endpoint.error_schema,
         raw_bytes,
         response.headers,
-        options=parse_options,
+        parse_options,
       )
       is Ok(err_val) {
       return ApiError(status=st, error=err_val)
@@ -538,10 +540,11 @@ fn[Path, Query, Headers, Payload, Success, Err] decode_error_response_internal(
   }
   // 4. Default error_schema fallback (e.g. HttpApiError)
   if !endpoint.has_custom_error {
-    if endpoint.error_schema.decode_response_parts(
+    if decode_client_response_schema(
+        endpoint.error_schema,
         raw_bytes,
         response.headers,
-        options=parse_options,
+        parse_options,
       )
       is Ok(err_val) {
       return ApiError(status=st, error=err_val)
@@ -567,6 +570,115 @@ fn[Path, Query, Headers, Payload, Success, Err] decode_error_response_internal(
 }
 
 ///|
+/// Client-side response decoding for one `HttpApiSchema` (Effect `HttpApiClient`
+/// response decoding): JSON bodies decode with `errors=First`, an empty body is
+/// decoded as `null` unless the schema is void, invalid JSON reports
+/// "Expected a valid JSON string", and schema issues use Effect's multi-line
+/// default formatter. Custom `decode_response_raw` schemas and non-JSON
+/// encodings keep their existing decoding.
+fn[A] decode_client_response_schema(
+  schema : HttpApiSchema[A],
+  bytes : Bytes,
+  headers : @Http.Headers,
+  options : SlotParseOptions,
+) -> Result[A, HttpApiDecodeError] {
+  if schema.decode_response_raw is Some(_) {
+    return schema.decode_response_parts(bytes, headers, options~)
+  }
+  match schema.encoding {
+    Json(_) => {
+      let body = match decode_client_json_body(schema.schema, bytes, options) {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      if schema.headers_schema is Some(hs) {
+        match
+          hs.decode_result(
+            headers_to_json(headers),
+            errors=options.errors,
+            on_excess_property=options.on_excess_property,
+          ) {
+          Ok(_) => ()
+          Err(issue) =>
+            return Err(HttpApiDecodeError::from_issue(ResponseHeaders, issue))
+        }
+      }
+      Ok(body)
+    }
+    _ => schema.decode_response_parts(bytes, headers, options~)
+  }
+}
+
+///|
+/// Copy of an `Issue` tree with every recorded input removed, so Effect's default
+/// formatter renders it as with `reportInput: false` ("Expected string" instead
+/// of "Expected string, got 1").
+fn strip_issue_input(node : @Schema.Issue) -> @Schema.Issue {
+  match node {
+    InvalidType(expected~, ..) => InvalidType(expected~, actual=None)
+    InvalidValue(message~, ..) => InvalidValue(actual=None, message~)
+    MissingKey => MissingKey
+    UnexpectedKey(actual~) => UnexpectedKey(actual~)
+    Forbidden(message~) => Forbidden(message~)
+    Filter(expected~, issue=inner, ..) =>
+      Filter(actual=None, expected~, issue=strip_issue_input(inner))
+    Encoding(issue=inner, ..) =>
+      Encoding(actual=None, issue=strip_issue_input(inner))
+    Pointer(path~, issue=inner) =>
+      Pointer(path~, issue=strip_issue_input(inner))
+    Composite(expected~, issues=items, ..) => {
+      let mapped : Array[@Schema.Issue] = []
+      for item in items {
+        mapped.push(strip_issue_input(item))
+      }
+      Composite(expected~, actual=None, issues=mapped)
+    }
+    AnyOf(expected~, issues=items, ..) => {
+      let mapped : Array[@Schema.Issue] = []
+      for item in items {
+        mapped.push(strip_issue_input(item))
+      }
+      AnyOf(expected~, actual=None, issues=mapped)
+    }
+    OneOf(expected~, successes~, ..) =>
+      OneOf(expected~, actual=None, successes~)
+  }
+}
+
+///|
+fn[A] decode_client_json_body(
+  schema : @Schema.Schema[A],
+  bytes : Bytes,
+  options : SlotParseOptions,
+) -> Result[A, HttpApiDecodeError] {
+  let text = @utf8.decode(bytes) catch {
+    _ => return Err(HttpApiDecodeError::new(Body, "invalid UTF-8 in JSON body"))
+  }
+  let input : @json.Json = if text.is_empty() {
+    @json.Json::null()
+  } else {
+    let parsed : @json.Json? = Some(@json.parse(text)) catch { _ => None }
+    match parsed {
+      Some(j) => j
+      None =>
+        return Err(
+          HttpApiDecodeError::new(Body, "Expected a valid JSON string"),
+        )
+    }
+  }
+  match
+    schema.decode_result(
+      input,
+      errors=First,
+      on_excess_property=options.on_excess_property,
+    ) {
+    Ok(v) => Ok(v)
+    Err(issue) =>
+      Err(HttpApiDecodeError::new(Body, strip_issue_input(issue).format()))
+  }
+}
+
+///|
 async fn[Path, Query, Headers, Payload, Success, Err] decode_response_internal(
   endpoint : HttpApiEndpoint[Path, Query, Headers, Payload, Success, Err],
   response : @Http.HttpClientResponse,
@@ -583,11 +695,22 @@ async fn[Path, Query, Headers, Payload, Success, Err] decode_response_internal(
   }
   let st = response.status
   if st >= 200 && st < 300 {
+    let mut declared = false
+    for spec in endpoint.success_specs {
+      if spec.status == st {
+        declared = true
+      }
+    }
+    if !declared {
+      let text = @utf8.decode(raw_bytes) catch { _ => "" }
+      return Failure(UnexpectedStatus(status=st, body=text))
+    }
     match
-      endpoint.success_schema.decode_response_parts(
+      decode_client_response_schema(
+        endpoint.success_schema,
         raw_bytes,
         response.headers,
-        options=parse_options,
+        parse_options,
       ) {
       Ok(val) => Success(val)
       Err(derr) => Failure(DecodeError(status=st, error=derr))

@@ -644,19 +644,12 @@ fn cli_consume_global_flags_level(
   tokens : ArrayView[LexToken],
   cmd : AnyCommand,
   ignored_lookups : ArrayView[FlagLookup],
-  active_globals : ArrayView[GlobalFlag],
+  global_lookup : FlagLookup,
   global_values : Map[String, Array[String]],
   global_errors : Array[CliError],
 ) -> Array[LexToken] {
-  let level_globals = active_globals.to_owned()
-  for gf in cmd.global_flags {
-    level_globals.push(gf)
-  }
   let local_lookup = cli_build_flag_lookup(cmd.local_flags[:])
   let inherited_lookup = cli_build_flag_lookup(cmd.shared_flags[:])
-  let global_lookup = cli_build_flag_lookup(
-    cli_extract_global_metas(level_globals[:])[:],
-  )
   let check_lookups : Array[FlagLookup] = [
     local_lookup, inherited_lookup, global_lookup,
   ]
@@ -728,7 +721,7 @@ fn cli_consume_global_flags_level(
                 tokens[pos.val:],
                 sub,
                 next_ignored[:],
-                level_globals[:],
+                global_lookup,
                 global_values,
                 global_errors,
               )
@@ -791,7 +784,44 @@ priv struct ResolvedInvocation {
   global_flag_values : Map[String, Array[String]]
   arguments : Array[String]
   duplicate_errors : Array[CliError]
+  global_errors : Array[CliError]
   errors : Array[CliError]
+}
+
+///|
+fn cli_collect_tree_global_flags_rec(
+  cmd : AnyCommand,
+  seen_ids : Map[String, Bool],
+  out : Array[GlobalFlag],
+) -> Unit {
+  for gf in cmd.global_flags {
+    if !seen_ids.contains(gf.id()) {
+      seen_ids.set(gf.id(), true)
+      out.push(gf)
+    }
+  }
+  for grp in cmd.subcommands {
+    for sub in grp.commands {
+      cli_collect_tree_global_flags_rec(sub, seen_ids, out)
+    }
+  }
+}
+
+///|
+fn cli_collect_tree_global_flags(
+  root : AnyCommand,
+  built_ins : ArrayView[GlobalFlag],
+) -> Array[GlobalFlag] {
+  let out : Array[GlobalFlag] = []
+  let seen_ids : Map[String, Bool] = Map([])
+  for gf in built_ins {
+    if !seen_ids.contains(gf.id()) {
+      seen_ids.set(gf.id(), true)
+      out.push(gf)
+    }
+  }
+  cli_collect_tree_global_flags_rec(root, seen_ids, out)
+  out
 }
 
 ///|
@@ -957,20 +987,25 @@ fn cli_resolve_invocation(
   let duplicate_errors : Array[CliError] = []
   cli_check_duplicate_shared_flags(root, [], duplicate_errors)
   let lexed = cli_lex(argv)
+  let tree_globals = cli_collect_tree_global_flags(root, built_ins)
+  let tree_global_lookup = cli_build_flag_lookup(
+    cli_extract_global_metas(tree_globals[:])[:],
+  )
   let global_flag_values : Map[String, Array[String]] = Map([])
-  let errors : Array[CliError] = []
+  let global_errors : Array[CliError] = []
   let remainder = cli_consume_global_flags_level(
     lexed.tokens[:],
     root,
     [],
-    built_ins,
+    tree_global_lookup,
     global_flag_values,
-    errors,
+    global_errors,
   )
   let chain : Array[AnyCommand] = []
   let chain_flags : Array[Map[String, Array[String]]] = []
   let command_path : Array[String] = [root.name]
   let arguments : Array[String] = []
+  let errors : Array[CliError] = []
   cli_scan_command_level(
     remainder[:],
     root,
@@ -986,6 +1021,30 @@ fn cli_resolve_invocation(
     arguments.push(operand)
   }
   let all_globals = cli_collect_all_global_flags(chain[:], built_ins)
+  let active_ids : Map[String, Bool] = Map([])
+  for gf in all_globals {
+    active_ids.set(gf.id(), true)
+  }
+  let seen_oos : Map[String, Bool] = Map([])
+  for gf in tree_globals {
+    if active_ids.contains(gf.id()) {
+      continue
+    }
+    for meta in gf.extract_single_params() {
+      match global_flag_values.get(meta.name) {
+        Some(vs) if !vs.is_empty() => {
+          let opt = "--\{meta.name}"
+          if !seen_oos.contains(opt) {
+            seen_oos.set(opt, true)
+            global_errors.push(
+              CliError::unrecognized_option(opt, command=command_path[:]),
+            )
+          }
+        }
+        _ => ()
+      }
+    }
+  }
   {
     chain,
     chain_flags,
@@ -994,6 +1053,7 @@ fn cli_resolve_invocation(
     global_flag_values,
     arguments,
     duplicate_errors,
+    global_errors,
     errors,
   }
 }

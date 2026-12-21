@@ -74,7 +74,10 @@ pub fn[Req, Res, Err] RpcHandlers::handle(
   let erased = (raw_payload : Json) => {
     let decoded = match payload_s.decode_result(raw_payload) {
       Ok(v) => v
-      Err(issue) => return Err(wire_issue_message(issue, []))
+      Err(issue) =>
+        return Err(
+          wire_issue_message(issue, [], schema=payload_s.to_json_schema()),
+        )
     }
     Ok(async fn(
       ctx : RpcServerContext,
@@ -136,7 +139,10 @@ pub fn[Req, Res, Err] RpcHandlers::handle_wrapped(
   let erased = (raw_payload : Json) => {
     let decoded = match payload_s.decode_result(raw_payload) {
       Ok(v) => v
-      Err(issue) => return Err(wire_issue_message(issue, []))
+      Err(issue) =>
+        return Err(
+          wire_issue_message(issue, [], schema=payload_s.to_json_schema()),
+        )
     }
     Ok(async fn(
       ctx : RpcServerContext,
@@ -205,7 +211,10 @@ pub fn[Req, Res, Err] RpcHandlers::handle_stream(
   let erased = (raw_payload : Json) => {
     let decoded = match payload_s.decode_result(raw_payload) {
       Ok(v) => v
-      Err(issue) => return Err(wire_issue_message(issue, []))
+      Err(issue) =>
+        return Err(
+          wire_issue_message(issue, [], schema=payload_s.to_json_schema()),
+        )
     }
     Ok(async fn(ctx : RpcServerContext) -> @Stream.Stream[Json, Json] {
       let raw_stream = handler(decoded, ctx)
@@ -1530,11 +1539,7 @@ pub fn RpcServer::to_http_app(
       )
     }
     if incoming.length() == 0 {
-      let body = if error_frames.length() > 0 {
-        parser.encode_from_server_batch(error_frames).unwrap_or("")
-      } else {
-        ""
-      }
+      let body = parser.encode_from_server_batch(error_frames).unwrap_or("")
       return Success(
         @Http.HttpServerResponse::text(
           body,
@@ -1547,10 +1552,12 @@ pub fn RpcServer::to_http_app(
     for msg in incoming {
       match msg {
         Request(env) => {
-          // Merge HTTP headers beneath envelope headers so explicit envelope headers win.
-          let merged = request.headers.merge(
-            @Http.Headers::from_input(env.headers),
-          )
+          // Combine HTTP headers and envelope headers with Headers::from_input so duplicate names join with ", ".
+          let combined = request.headers.to_array()
+          for pair in env.headers {
+            combined.push(pair)
+          }
+          let merged = @Http.Headers::from_input(combined)
           enriched.push(Request({ ..env, headers: merged.to_array(), }))
         }
         other => enriched.push(other)
@@ -1579,6 +1586,7 @@ pub fn RpcServer::to_http_app(
           })
           for msg in enriched {
             server.write(tg, client_id, msg)
+            @async.pause()
           }
           server.write(tg, client_id, Eof)
         })
@@ -1641,6 +1649,7 @@ pub fn RpcServer::to_http_app(
             })
             for msg in enriched {
               server.write(tg, client_id, msg)
+              @async.pause()
             }
             server.write(tg, client_id, Eof)
           })

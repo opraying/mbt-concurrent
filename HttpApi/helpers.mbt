@@ -557,7 +557,25 @@ fn headers_to_json(headers : @Http.Headers) -> @json.Json {
 }
 
 ///|
+/// Escape text for HTML content (Effect `HttpApi` internal `Html.escape`):
+/// `&`, `<` and `>` become entities; quotes are left as they are.
 fn escape_html(s : String) -> String {
+  let sb = StringBuilder()
+  for c in s {
+    match c {
+      '&' => sb.write_string("&amp;")
+      '<' => sb.write_string("&lt;")
+      '>' => sb.write_string("&gt;")
+      _ => sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Escape text for an HTML attribute value (Effect `Html.escapeAttribute`):
+/// like `escape_html`, and also `"` -> `&quot;` and `'` -> `&#39;`.
+fn escape_html_attribute(s : String) -> String {
   let sb = StringBuilder()
   for c in s {
     match c {
@@ -573,14 +591,16 @@ fn escape_html(s : String) -> String {
 }
 
 ///|
+/// Escape JSON embedded in an inline `<script>` (Effect `Html.escapeJson`):
+/// only `<` (-> `\u003c`), U+2028 (-> `\u2028`) and U+2029 (-> `\u2029`).
 fn escape_html_json(value : @json.Json) -> String {
   let raw = value.stringify()
   let sb = StringBuilder()
   for c in raw {
     match c {
       '<' => sb.write_string("\\u003c")
-      '>' => sb.write_string("\\u003e")
-      '&' => sb.write_string("\\u0026")
+      '\u{2028}' => sb.write_string("\\u2028")
+      '\u{2029}' => sb.write_string("\\u2029")
       _ => sb.write_char(c)
     }
   }
