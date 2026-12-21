@@ -24,6 +24,14 @@ fn ocfg_num(n : Double) -> Json {
 }
 
 ///|
+fn ocfg_flag(j : Json, key : String) -> Bool {
+  match j {
+    Object(m) => m.get(key) is Some(True)
+    _ => false
+  }
+}
+
+///|
 fn ocfg_map(m : Map[String, String]) -> Json {
   let out : Map[String, Json] = Map([])
   for k, v in m {
@@ -102,6 +110,44 @@ fn ocfg_config(spec : Json) -> @Config.Config[Json] raise {
           })
         "redacted" =>
           @Config.Config::redacted(name).map(r => Json::string(r.value()))
+        // URLs are compared by acceptance only (see the suite).
+        "url" => @Config.Config::url(name).map(_ => Json::string("url"))
+        "date" => @Config.Config::date(name).map(ms => ocfg_num(ms.to_double()))
+        // Effect's Config.Int is any safe integer; this port reads it as Int64
+        // and rejects integers outside the safe range like Effect does.
+        "int64" =>
+          @Config.Config::int64(name)
+          .validate("not a safe integer", n => {
+            n >= -9007199254740991L && n <= 9007199254740991L
+          })
+          .map(n => ocfg_num(n.to_double()))
+        "mapOf" =>
+          @Config.Config::record_of(name, @Config.Config::string("")).map(
+            ocfg_map,
+          )
+        "intRecord" =>
+          @Config.Config::record_of(name, @Config.Config::int64("")).map(m => {
+            let out : Map[String, Json] = Map([])
+            for k, v in m {
+              out[k] = ocfg_num(v.to_double())
+            }
+            Json::object(out)
+          })
+        "boolArray" =>
+          @Config.Config::array_of(name, ocfg_schema_bool()).map(xs => {
+            Json::array(xs.map(Json::boolean))
+          })
+        "hashSet" =>
+          @Config.Config::string_array(name).map(xs => {
+            let seen : Array[String] = []
+            for x in xs {
+              if !seen.contains(x) {
+                seen.push(x)
+              }
+            }
+            seen.sort_by((a, b) => a.lexical_compare(b))
+            Json::array(seen.map(Json::string))
+          })
         "stringArray" => {
           let delim = match spec {
             Object(m) =>
@@ -130,9 +176,43 @@ fn ocfg_config(spec : Json) -> @Config.Config[Json] raise {
 }
 
 ///|
+/// Effect's Schema.Boolean used by Config.Array(Schema.Boolean): only the
+/// strings "true" and "false" (unlike Config.Boolean).
+fn ocfg_schema_bool() -> @Config.Config[Bool] {
+  @Config.Config::string("").map_or_fail(s => {
+    match s {
+      "true" => Ok(true)
+      "false" => Ok(false)
+      _ => Err("invalid boolean '\{s}'")
+    }
+  })
+}
+
+///|
 fn ocfg_provider(spec : Json) -> @Config.ConfigProvider raise {
   match ocfg_str(spec, "t") {
-    "unknown" => @Config.ConfigProvider::from_unknown(ocfg_field(spec, "root"))
+    "unknown" =>
+      @Config.ConfigProvider::from_unknown(
+        ocfg_field(spec, "root"),
+        preserve_empty_strings=ocfg_flag(spec, "preserve"),
+      )
+    "dotenv" =>
+      @Config.ConfigProvider::from_dot_env_contents(
+        ocfg_str(spec, "text"),
+        expand_variables=ocfg_flag(spec, "expand"),
+        preserve_empty_strings=ocfg_flag(spec, "preserve"),
+      )
+    "nested" =>
+      ocfg_provider(ocfg_field(spec, "inner")).nested(ocfg_str(spec, "name"))
+    "constantCase" => ocfg_provider(ocfg_field(spec, "inner")).constant_case()
+    "orElse" =>
+      ocfg_provider(ocfg_field(spec, "first")).or_else(
+        ocfg_provider(ocfg_field(spec, "second")),
+      )
+    "mapUpper" =>
+      ocfg_provider(ocfg_field(spec, "inner")).map_input(path => {
+        path.map(k => k.to_upper())
+      })
     "env" => {
       guard ocfg_field(spec, "env") is Object(m) else {
         fail("config oracle: env")
@@ -142,7 +222,10 @@ fn ocfg_provider(spec : Json) -> @Config.ConfigProvider raise {
         guard v is String(s) else { fail("config oracle: env value") }
         env[k] = s
       }
-      @Config.ConfigProvider::from_env(env~)
+      @Config.ConfigProvider::from_env(
+        env~,
+        preserve_empty_strings=ocfg_flag(spec, "preserve"),
+      )
     }
     other => fail("config oracle: unknown provider \{other}")
   }
@@ -150,10 +233,19 @@ fn ocfg_provider(spec : Json) -> @Config.ConfigProvider raise {
 
 ///|
 fn ocfg_run(op : String, input : Json) -> Json raise {
-  guard op == "load" else { fail("config oracle: unknown op \{op}") }
+  guard op == "load" || op == "message" else {
+    fail("config oracle: unknown op \{op}")
+  }
   let config = ocfg_config(ocfg_field(input, "config"))
   let provider = ocfg_provider(ocfg_field(input, "provider"))
-  match config.load(provider) {
+  let loaded = config.load(provider)
+  if op == "message" {
+    return match loaded {
+      Ok(_) => Json::null()
+      Err(e) => Json::string(ocfg_message(e))
+    }
+  }
+  match loaded {
     Ok(v) => { "ok": v }
     Err(_) => {
       let sentinel = Json::string("__oracle_absent__")
@@ -162,6 +254,34 @@ fn ocfg_run(op : String, input : Json) -> Json raise {
         _ => { "err": "invalid" }
       }
     }
+  }
+}
+
+///|
+/// Render a ConfigError the way Effect 4.2.0 renders ConfigError.message
+/// (a SchemaError): leaves become "Missing key\n  at [..]" or their own
+/// message, And concatenates lines, and Or keeps the fallback's message.
+fn ocfg_message(e : @Config.ConfigError) -> String {
+  "SchemaError(" + ocfg_issue(e) + ")"
+}
+
+///|
+fn ocfg_at(path : Array[String]) -> String {
+  let sb = StringBuilder()
+  for p in path {
+    sb.write_string("[" + @json.Json::string(p).stringify() + "]")
+  }
+  sb.to_string()
+}
+
+///|
+fn ocfg_issue(e : @Config.ConfigError) -> String {
+  match e {
+    @Config.Missing(path, _) => "Missing key\n  at " + ocfg_at(path)
+    @Config.InvalidData(_, msg) => msg
+    @Config.SourceUnavailable(msg) => msg
+    @Config.And(l, r) => ocfg_issue(l) + "\n" + ocfg_issue(r)
+    @Config.Or(_, r) => ocfg_issue(r)
   }
 }
 

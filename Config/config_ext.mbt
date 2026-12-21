@@ -198,7 +198,13 @@ pub fn Config::log_level(name : String) -> Config[String] {
 }
 
 ///|
-fn cfg_is_url(raw : String) -> Bool {
+fn cfg_is_url(raw0 : String) -> Bool {
+  // WHATWG URL parsing strips leading and trailing C0 controls and spaces.
+  let raw = raw0
+    .trim(
+      chars=" \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000A\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F",
+    )
+    .to_owned()
   let chars = cfg_chars(raw)
   let n = chars.length()
   if n == 0 {
@@ -219,8 +225,20 @@ fn cfg_is_url(raw : String) -> Bool {
         ) {
     i += 1
   }
-  if i >= n || chars[i] != ':' || i + 1 >= n {
+  // An empty remainder ("a:") is a valid URL, except for the special schemes
+  // that need a host ("http:", "https:", "ws:", "wss:", "ftp:").
+  if i >= n || chars[i] != ':' {
     return false
+  }
+  if i + 1 == n {
+    let scheme = cfg_to_lower(cfg_chars_to_string(chars[0:i]))
+    if scheme == "http" ||
+      scheme == "https" ||
+      scheme == "ws" ||
+      scheme == "wss" ||
+      scheme == "ftp" {
+      return false
+    }
   }
   for j in (i + 1)..<n {
     if cfg_is_space(chars[j]) {
@@ -284,26 +302,9 @@ fn cfg_parse_iso_date(raw : String) -> Int64? {
   guard cfg_digits(chars, 5, 2) is Some(month) else { return None }
   guard cfg_digits(chars, 8, 2) is Some(day) else { return None }
   guard month >= 1 && month <= 12 && day >= 1 else { return None }
-  let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-  let month_days = [
-    31,
-    if leap {
-      29
-    } else {
-      28
-    },
-    31,
-    30,
-    31,
-    30,
-    31,
-    31,
-    30,
-    31,
-    30,
-    31,
-  ]
-  guard day <= month_days[month - 1] else { return None }
+  // JavaScript's Date rolls an out-of-range day into the next month
+  // ("2023-02-29" is March 1), but rejects days above 31.
+  guard day <= 31 else { return None }
   let mut ms = cfg_days_from_civil(year, month, day) * 86_400_000L
   if n == 10 {
     return Some(ms)
@@ -349,8 +350,9 @@ fn cfg_parse_iso_date(raw : String) -> Int64? {
   if j < n && chars[j] == ':' {
     j += 1
   }
+  // JavaScript requires the offset minutes ("+08" is invalid, "+0800" is not).
   let off_m = if j == n {
-    0
+    return None
   } else {
     guard cfg_digits(chars, j, 2) is Some(m) && j + 2 == n else { return None }
     m

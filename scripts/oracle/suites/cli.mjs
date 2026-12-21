@@ -570,6 +570,192 @@ export const suite = {
       out.push({ id: "edge/" + t + "/" + JSON.stringify(args), op: "run", in: { cmd: tree[t], args }, out: await runCmd(tree[t], args) })
     }
 
+    // ------------------------------------------------------------------
+    // Wave 25: further flags, options, aliases, subcommands, choices,
+    // defaults, repeated flags, negation, arguments, help/usage/error
+    // formatting, environment fallbacks, global flags and completions.
+    // ------------------------------------------------------------------
+    const seenIds = new Set(out.map((c) => c.id))
+    const w25run = async (id, spec, args, formatter, extra = {}) => {
+      if (seenIds.has(id)) return
+      seenIds.add(id)
+      const c = { id, op: "run", in: { cmd: spec, args }, out: undefined }
+      if (formatter) c.in.formatter = formatter
+      if (extra.env) c.in.env = extra.env
+      if (extra.builtIns) c.in.builtIns = extra.builtIns
+      if (args.some((a) => /^[-+]?\d{10,}$/.test(a) && Number.isSafeInteger(Number(a)) && Math.abs(Number(a)) > 2147483647)) c.tags = ["int32"]
+      c.out = await runCmd(spec, args, formatter, extra)
+      out.push(c)
+    }
+    const w25 = {
+      greet: [
+        ["--name", "Ann", "--count", "+3"], ["--name", "Ann", "--count", "00"], ["--name", "Ann", "--count", "-0"],
+        ["--name", "Ann", "--count", "2.0"], ["--name", "Ann", "--count=2"], ["--name", "Ann", "--count=-2"],
+        ["--name", "Ann", "--loud=true"], ["--name", "Ann", "--loud=0"], ["--name", "Ann", "--loud=1"],
+        ["--name", "Ann", "--loud", "TRUE"], ["--name", "Ann", "--loud", "NO"], ["--name", "Ann", "--loud", "on"],
+        ["--name", "Ann", "-l=false"], ["--name", "Ann", "--color", "BLUE"], ["--name", "Ann", "--color=Blue"],
+        ["--name", "Ann", "--color", ""], ["--name", "Ann", "--color", "red", "--color", "blue"],
+        ["--name", "Ann", "--tag"], ["--name", "Ann", "-t"], ["--name", "Ann", "-ta"], ["--name", "Ann", "-t", "a", "-tb"],
+        ["--name=Ann", "--loud", "--tag=x"], ["--name", "Ann", "--", "--", "x"], ["--name", "Ann", "-", "-"],
+        ["--name", "Ann", "--loud", "--help=1"], ["--name", "Ann", "-h"], ["--name", "Ann", "--version"],
+        ["--name", "Ann", "-v"], ["--name", "日本", "世界"], ["--name", "Ann", "--loud", "  spaced arg "],
+        ["--name", "Ann Bob"], ["--name", "Ann", "--count", "3", "--count", "4", "--count", "5"],
+        ["--completions", "bash"], ["--completions", "zsh"],
+        ["--completions", "fish"], ["--completions", "powershell"], ["--completions"], ["--completions=zsh"],
+        ["--log-level", "trace"], ["--log-level", "info"], ["--log-level", "warn"], ["--log-level", "error"],
+        ["--log-level", "fatal"], ["--log-level", "none"], ["--log-level", "all"], ["--log-level=DEBUG"],
+        ["--na", "Ann"], ["--co", "2", "--name", "Ann"], ["--name", "Ann", "--l"], ["--name", "Ann", "-x"],
+        ["--name", "Ann", "--loud", "--unknown", "value"], ["--name", "Ann", "--no-count"], ["--name", "Ann", "--no-name"],
+        ["--name"], ["-n"], ["--name="], ["--name", "Ann", "--count="]
+      ],
+      files: [
+        ["a", "b", "--mode", "COPY"], ["a", "b", "--mode=Link"], ["a", "b", "--mode"], ["a", "b", "--mode="],
+        ["a", "b", "--mode", "copy", "--mode", "move"], ["a", "b", "c", "d", "e"], ["a", "b", "--force=true"],
+        ["a", "b", "--force", "true"], ["a", "b", "--force", "no"], ["--force=1", "a", "b"], ["a", "--depth", "0", "b"],
+        ["a", "--depth", "3", "--depth", "4", "b"], ["a", "--depth=-3", "b"], ["--depth", "a", "b"], ["-fa", "b"],
+        ["a", "b", "-fh"], ["--help", "a"], ["a", "b", "--version"], ["a", "-b"], ["a", "b", "--"], ["-", "b"],
+        ["a", "b", "--for"], ["a", "b", "--mod"], ["a", "b", "--dep", "2"], ["a", "b", "--mo"], ["a b", "c d"]
+      ],
+      nums: [
+        ["--a", "1", "--c", "0"], ["--a", "1", "--c", "4"], ["--a", "1", "--c", "2"], ["--a", "1", "--c", "3"],
+        ["--a", "1", "--c", "1", "--b", "1e-3"], ["--a", "1", "--c", "1", "--b", "+1.5"], ["--a", "1", "--c", "1", "--b", "1."],
+        ["--a", "1", "--c", "1", "--b", "."], ["--a", "1", "--c", "1", "--b", "-Infinity"], ["--a", "1", "--c", "1", "--b", " 2 "],
+        ["--a", "1", "--c", "1", "--b=2.5"], ["--a", "1.0", "--c", "1"], ["--a", "1", "--c", "1.0"], ["--a", "--1", "--c", "1"],
+        ["--a", "1", "--c", "1", "5."], ["--a", "1", "--c", "1", "-.5"], ["--a", "1", "--c", "1", "+.5"],
+        ["--a", "1", "--c", "1", "1e-400"], ["--a", "1", "--c", "1", "1e999"], ["--a", "-2147483648", "--c", "1"],
+        ["--a", "2147483647", "--c", "1"], ["--a", "-2147483649", "--c", "1"], ["--a", "1", "--c", "1", "--a", "2"],
+        ["--a", "1", "--c", "1", "--b", "0x10"], ["--a", "", "--c", "1"], ["--a", "1", "--c", ""], ["--a=1", "--c=2", "2"]
+      ],
+      misc: [
+        ["--env", "A=1", "--env", "B=2", "--env", "A=3"], ["--env", "A = 1"], ["--env", "A=b=c"], ["--env", "=  "],
+        ["-e", "A=1=2", "-e", "B="], ["--secret", "a b"], ["--secret"], ["--secret="], ["--watch=first"], ["--watch="],
+        ["--watch", "bogus"], ["--watch", "--watch"], ["--watch=all", "--watch"], ["--no-validate=false"], ["--no-validate", "true"],
+        ["--skip-validate", "--no-validate"], ["--validate=no"], ["--validate=yes"], ["--cache=0"], ["--cache=1"],
+        ["--cache", "--no-cache"], ["--no-cache", "--cache"], ["--strict=true"], ["--strict", "false"], ["--debug=true"],
+        ["--debug", "false"], ["-0"], ["+1"], ["3.0"], ["2147483648"], ["--level", "5"], ["0", "--env", "K=V"],
+        ["--de", "--strict"], ["--str"], ["--val"], ["--cach=false"], ["--watc"]
+      ],
+      args: [
+        ["first", "1", "a"], ["last"], ["all"], ["FIRST"], ["first", "2", "a", "b", "c", "d"], ["first", "-2"],
+        ["first", "2.5"], ["first", "--limit", "0"], ["first", "--limit", "3"], ["first", "--limit"], ["first", "--limit="],
+        ["first", "--ratio"], ["first", "--ratio="], ["first", "--ratio", "x"], ["--sep", ";", "first"], ["-s", "", "first"],
+        ["first", "1", "a", "b", "c", "--sep", "|"], ["first", "--", "--sep"], ["first", "--", "-s", ";"], ["all", "--", "-1"],
+        ["first", "--help"], ["-h"], ["first", "--version"], ["--ratio", "2", "last", "3"], ["first", "1", "--lim", "1"]
+      ],
+      git: [
+        ["commit", "-am", "x"], ["commit", "-ma"], ["commit", "-a", "-m"], ["commit", "-m", ""], ["commit", "-m=", "-a"],
+        ["commit", "--all", "--amend", "-m", "x"], ["commit", "--no-all", "-m", "x"], ["commit", "--all=true", "-m", "x"],
+        ["commit", "-m", "x", "extra"], ["commit", "--amend", "--no-amend"], ["cl"], ["cl", "u", "d", "x"], ["clone", "u", "--depth", "x"],
+        ["clone", "--depth=3", "u", "d"], ["clone", "u", "d", "--depth"], ["clone", "u", "--help"], ["clo", "u"], ["com", "-m", "x"],
+        ["co", "-m", "x"], ["r", "add", "a", "b"], ["re", "rm", "a"], ["remote", "add"], ["remote", "add", "a"], ["remote", "remove"],
+        ["remote", "r", "a"], ["remote", "add", "a", "b", "c"], ["remote", "xyz"], ["remote", "--version"], ["gc", "--help"],
+        ["gc", "x"], ["--verbose", "gc"], ["--verbose", "remote", "rm", "x"], ["--verbose", "--help"], ["help", "commit"],
+        ["--help", "commit"], ["commit", "--help", "--help"], ["remote", "add", "-h"], 
+        ["--completions", "bash"], ["--completions", "zsh"], ["commit", "--completions", "fish"], ["--log-level", "debug", "commit", "-m", "x"],
+        ["--version", "commit"], ["-v", "clone", "u"], ["--", "--verbose"], ["commit", "--", "-m"], ["--verbose=false", "commit", "-m", "x"],
+        ["--no-verbose", "commit", "-m", "x"], ["GIT"], ["Commit", "-m", "x"], ["remote", "Add", "a", "b"]
+      ]
+    }
+    for (const [t, list] of Object.entries(w25)) {
+      for (const args of list) await w25run("run/" + t + "/" + JSON.stringify(args), tree[t], args)
+    }
+
+    // Help formatting modes on other trees and on error paths.
+    for (const inheritedFlags of ["full", "summary", "none"]) {
+      for (const globalFlags of ["full", "summary", "none"]) {
+        const formatter = { inheritedFlags, globalFlags }
+        for (const [t, args] of [["greet", ["--help"]], ["greet", ["--wizard", "--help"]], ["misc", ["--help"]], ["files", ["--help"]], ["git", ["clone", "--help"]], ["git", ["remote", "--help"]], ["git", ["gc", "--help"]]]) {
+          await w25run("help/" + inheritedFlags + "/" + globalFlags + "/" + t + "/" + JSON.stringify(args), tree[t], args, formatter)
+        }
+      }
+    }
+
+    // Global flags: custom actions and settings, built-in restrictions.
+    const appRuns25 = [
+      ["--dump=true"], ["--no-dump"], ["--dump", "false"], ["-d", "serve"], ["serve", "-d"], ["--mode", "dev", "--mode", "qa"],
+      ["--mode=dev"], ["--level=low"], ["--level=high", "--mode", "x"], ["--level="], ["build"], ["build", "--out", "o"],
+      ["build", "--custom"], ["serve", "--port", "x"], ["serve", "--port"], ["--name", "z", "serve", "--port", "2"],
+      ["--custom", "--custom"], ["--dump", "--dump"], ["serve", "--serve-only", "--serve-only"], ["serve", "--no-serve-only"],
+      ["--completions", "bash"], ["--completions", "zsh"], ["--completions", "fish"],
+      ["--completions", "powershell"], ["build", "--completions", "zsh"], ["--log-level", "trace"], ["--log-level", "none"],
+      ["--log-level", "all", "--custom"], ["--version"], ["-v"], ["-h"], ["serv"], ["bui"], ["se"], ["serve", "--help", "--custom"],
+      ["--custom", "--dump", "--mode", "m", "--level", "low", "build"], ["--", "--dump"], ["--name"]
+    ]
+    for (const args of appRuns25) await w25run("global/app/" + JSON.stringify(args), tree.app, args)
+    for (const [builtIns, argsList] of [
+      [[], [["-v"], ["--wizard"], ["--completions"], ["serve", "--version"], ["--custom", "-h"]]],
+      [["version"], [["-h"], ["--completions", "bash"], ["--log-level", "debug"], ["--wizard"], ["serve", "-v"]]],
+      [["help", "log-level"], [["-h"], ["-v"], ["--log-level"], ["serve", "--version"], ["--help", "--version"]]],
+      [["help", "version", "completions"], [["--completions", "fish"], ["--log-level", "info"], ["--wizard"], ["-v"], ["--help"]]]
+    ]) {
+      for (const args of argsList) {
+        await w25run("cliconfig/" + JSON.stringify(builtIns) + "/" + JSON.stringify(args), tree.app, args, undefined, { builtIns })
+      }
+    }
+
+    // Environment fallbacks.
+    for (const [args, env] of [
+      [["--token", "cli"], {}],
+      [[], { DEPLOY_TARGET: "prod" }],
+      [[], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod", DEPLOY_RETRIES: "0" }],
+      [[], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod", DEPLOY_RETRIES: "-3" }],
+      [[], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod", DEPLOY_RETRIES: "" }],
+      [[], { DEPLOY_TOKEN: "", DEPLOY_TARGET: "prod" }],
+      [["--retries", "x"], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod" }],
+      [["staging", "extra"], { DEPLOY_TOKEN: "t1" }],
+      [["--help"], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod" }],
+      [["--verbose=false"], { DEPLOY_TOKEN: "env", DEPLOY_TARGET: "x" }],
+      [["--no-verbose"], { DEPLOY_TOKEN: "env", DEPLOY_TARGET: "x" }],
+      [["--token"], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod" }],
+      [["--token=", "t"], { DEPLOY_TARGET: "prod" }],
+      [["--retries", "2147483648"], { DEPLOY_TOKEN: "t1", DEPLOY_TARGET: "prod" }]
+    ]) {
+      await w25run("env/" + JSON.stringify(args) + "/" + JSON.stringify(env), tree.env, args, undefined, { env })
+    }
+
+    // Descriptors and completion scripts for the global-flag and env trees.
+    for (const t of ["app", "env"]) {
+      const spec = tree[t]
+      const did = "descriptor/" + t
+      if (!seenIds.has(did)) { seenIds.add(did); out.push({ id: did, op: "descriptor", in: { cmd: spec }, out: descJson(Completions.fromCommand(build(spec, undefined))) }) }
+      for (const shell of ["bash", "zsh", "fish", "powershell"]) {
+        const cid = "completions/" + t + "/" + shell
+        if (seenIds.has(cid)) continue
+        seenIds.add(cid)
+        out.push({ id: cid, op: "completions", in: { cmd: spec, shell }, out: Completions.generate(spec.name, shell, Completions.fromCommand(build(spec, undefined))) })
+      }
+    }
+
+    // Primitive parsing: more spellings, whitespace, signs and Unicode.
+    const inputs25 = [
+      "True", "FALSE", "Yes", "No", "Y", "N", "ON", "Off", "t", "f", " true", "true ", "2", "-0.0", "+0", "0.5",
+      "1e+3", "1E3", "0001", "-00", "1_0", "0o17", "0X1F", "2147483646", "-2147483647", "2147483649", "-2147483649",
+      "1e21", "abc", "k = v", " k=v", "k=v ", "k==v", "==", "=", "K=V", "k=日本", "a=b=c=d", "bb ", " bb", "ccc", "CC",
+      "\t1", "1\n", "1.5e", "1.5e-", "--", "+-1", "-+1", "1,5", "٠", "½", "1e309", "-1e309", "4e-324",
+      "9007199254740991.0", "-9007199254740993", "1.7976931348623157e308"
+    ]
+    for (const [pn, prim] of Object.entries(prims)) {
+      for (const s of inputs25) {
+        const id = "primitive/" + pn + "/" + JSON.stringify(s)
+        if (seenIds.has(id)) continue
+        seenIds.add(id)
+        const exit = await Effect.runPromiseExit(prim.parse(s).pipe(Effect.provide(layer)))
+        const res = Exit.isSuccess(exit)
+          ? { ok: toJson(exit.value) }
+          : { err: String(exit.cause.reasons.find(Cause.isFailReason)?.error ?? "defect") }
+        const int32 = pn === "int" && typeof res.ok === "number" && Math.abs(res.ok) > 2147483647
+        out.push({ id, op: "primitive", tags: int32 ? ["int32"] : [], in: { prim: pn, value: s }, out: res })
+      }
+    }
+
+    // Terminal display width: more scripts, emoji and control sequences.
+    for (const s of ["\u001b[31mred\u001b[0m", "👍🏽", "👨‍👩‍👧", "🏳️‍🌈", "Ａ", "ｶﾀｶﾅ", "ﾊﾝｶｸ", "Ω", "→", "★", "中文abc", "abc\ndef", "\u0000", "  ", "́", "ﬁ"]) {
+      const id = "displayWidth/" + JSON.stringify(s)
+      if (seenIds.has(id)) continue
+      seenIds.add(id)
+      out.push({ id, op: "displayWidth", in: s, out: CliOutput.displayWidth(s) })
+    }
+
     return out
   }
 }

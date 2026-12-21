@@ -317,7 +317,8 @@ test "schema-free primitives validate their domain" {
   assert_eq(@Config.Config::date("D3").load(p), Ok(1705307400250L))
   assert_eq(@Config.Config::date("D4").load(p), Ok(0L))
   assert_eq(@Config.Config::date("D7").load(p), Ok(-1000L))
-  assert_true(@Config.Config::date("D5").load(p) is Err(InvalidData(_, _)))
+  // JavaScript rolls 2023-02-29 over to 2023-03-01, as Effect Config.Date does.
+  assert_eq(@Config.Config::date("D5").load(p), Ok(1677628800000L))
   assert_true(@Config.Config::date("D6").load(p) is Err(InvalidData(_, _)))
   assert_true(@Config.Config::date("MISSING").load(p) is Err(Missing(_, _)))
 }

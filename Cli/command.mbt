@@ -27,10 +27,16 @@ pub struct AnyCommand {
     @Layer.Context,
     CliError,
   ] noraise
-  priv execute_fn : async (ParsedArgs, @Layer.Context, CliEnv) -> @Concurrent.Outcome[
-    Unit,
-    CliError,
-  ] noraise
+  // Parses local params and runs validators, then calls before_handler (which
+  // applies setting global flags) and, when run_handler is true, applies
+  // providers and runs the handler.
+  priv execute_fn : async (
+    ParsedArgs,
+    @Layer.Context,
+    CliEnv,
+    async (@Layer.Context) -> @Concurrent.Outcome[@Layer.Context, CliError],
+    Bool,
+  ) -> @Concurrent.Outcome[Unit, CliError] noraise
 }
 
 ///|
@@ -492,9 +498,10 @@ pub fn[A] Command::erase(self : Command[A]) -> AnyCommand {
       }
       Success(acc)
     },
-    execute_fn: (parsed, ctx, env) => {
+    execute_fn: (parsed, ctx, env, before_handler, run_handler) => {
       let outcome = cli_execute_body(
-        params, validators, providers, handler, parsed, ctx, env,
+        params, validators, providers, handler, parsed, ctx, env, before_handler,
+        run_handler,
       )
       // Release resources acquired by `Command::provide` only after the
       // handler (or a failing/cancelled provider) finished, LIFO.
@@ -515,6 +522,11 @@ async fn[A] cli_execute_body(
   parsed : ParsedArgs,
   ctx : @Layer.Context,
   env : CliEnv,
+  before_handler : async (@Layer.Context) -> @Concurrent.Outcome[
+    @Layer.Context,
+    CliError,
+  ],
+  run_handler : Bool,
 ) -> (@Concurrent.Outcome[Unit, CliError], @Layer.Context) noraise {
   let cursor = Ref(0)
   let parsed_res : @Concurrent.Outcome[A, CliError] = match
@@ -566,7 +578,33 @@ async fn[A] cli_execute_body(
       Defect(d) => return (Defect(d), ctx)
     }
   }
-  let mut run_ctx = ctx
+  // Setting global flags (e.g. --log-level) are applied only after the
+  // command's own params, shared flags and validators have been parsed, and
+  // before providers and the handler run (Effect Command.runWith step 7).
+  let hook_res : @Concurrent.Outcome[@Layer.Context, CliError] = match
+    (@async.handle_cancellation(() => before_handler(ctx)) catch {
+      err =>
+        Some(
+          Defect({
+            message: @debug.to_string(err),
+            location: "Command.globalSetting",
+          }),
+        )
+    }) {
+    Some(outcome) => outcome
+    None => Interrupted(UserRequested("Command.globalSetting cancelled"))
+  }
+  let mut run_ctx = match hook_res {
+    Success(next_ctx) => next_ctx
+    Failure(e) => return (Failure(e), ctx)
+    FailureWithCleanup(e, cs) => return (FailureWithCleanup(e, cs), ctx)
+    Interrupted(r) => return (Interrupted(r), ctx)
+    InterruptedWithCleanup(r, cs) => return (InterruptedWithCleanup(r, cs), ctx)
+    Defect(d) => return (Defect(d), ctx)
+  }
+  if !run_handler {
+    return (Success(()), run_ctx)
+  }
   for p in providers {
     let p_res : @Concurrent.Outcome[@Layer.Context, CliError] = match
       (@async.handle_cancellation(() => (p.apply)(value, run_ctx)) catch {
@@ -1078,56 +1116,11 @@ pub async fn[A] Command::run_with_args(
     )
   }
 
-  // 3. Apply Setting global flags (e.g. --log-level) into context.
   let mut run_ctx = ctx0
-  for gf in resolved.global_flags {
-    if gf.kind() == Setting {
-      match (gf.apply_setting)(global_parsed_args, env, run_ctx) {
-        Success(next_ctx) => run_ctx = next_ctx
-        Failure(err) => {
-          let errs = [err]
-          let help_doc = cli_build_help_for_path(
-            erased,
-            resolved.command_path[:],
-            cli_cfg.built_ins[:],
-          )
-          (presenter.present)(
-            InvalidInvocation(
-              command_path=resolved.command_path,
-              help_doc~,
-              errors=errs,
-            ),
-            run_ctx,
-          )
-          return Failure(
-            CliError::show_help(resolved.command_path[:], errors=errs[:]),
-          )
-        }
-        FailureWithCleanup(e, cs) => return FailureWithCleanup(e, cs)
-        Interrupted(r) => return Interrupted(r)
-        InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
-        Defect(d) => return Defect(d)
-      }
-    }
-  }
-
-  // 4. Check whether the selected leaf command has a handler; if not, present implicit help.
   let last_idx = resolved.chain.length() - 1
   let target = resolved.chain[last_idx]
-  if !target.has_handler {
-    let help_doc = cli_build_help_for_path(
-      erased,
-      resolved.command_path[:],
-      cli_cfg.built_ins[:],
-    )
-    (presenter.present)(
-      Help(reason=Implicit, command_path=resolved.command_path, help_doc~),
-      run_ctx,
-    )
-    return Failure(CliError::show_help(resolved.command_path[:]))
-  }
 
-  // 5. Parse shared flags from root down to target using each level's flag map.
+  // 3. Parse shared flags from root down to target using each level's flag map.
   for idx in 0..<resolved.chain.length() {
     let level_parsed : ParsedArgs = {
       flags: resolved.chain_flags[idx],
@@ -1161,13 +1154,64 @@ pub async fn[A] Command::run_with_args(
     }
   }
 
-  // 6. Parse local params, run validators, apply providers, and execute handler.
+  // 4. Apply Setting global flags (e.g. --log-level) into context. Effect does
+  // this only after the command's own params, shared flags and validators
+  // (Command.runWith steps 6-7), so it runs from inside execute_fn once those
+  // have succeeded.
+  let settings_flags = resolved.global_flags
+  let settings_args = global_parsed_args
+  let settings_env = env
+  let apply_settings : async (@Layer.Context) -> @Concurrent.Outcome[
+    @Layer.Context,
+    CliError,
+  ] = ctx => {
+    let mut acc = ctx
+    for gf in settings_flags {
+      if gf.kind() == Setting {
+        match (gf.apply_setting)(settings_args, settings_env, acc) {
+          Success(next_ctx) => acc = next_ctx
+          Failure(err) => return Failure(err)
+          FailureWithCleanup(e, cs) => return FailureWithCleanup(e, cs)
+          Interrupted(r) => return Interrupted(r)
+          InterruptedWithCleanup(r, cs) => return InterruptedWithCleanup(r, cs)
+          Defect(d) => return Defect(d)
+        }
+      }
+    }
+    Success(acc)
+  }
+
+  // 5. Parse local params, run validators, apply setting global flags, apply
+  // providers, and execute handler (or stop after settings when the selected
+  // leaf command has no handler).
   let leaf_parsed : ParsedArgs = {
     flags: resolved.chain_flags[last_idx],
     arguments: resolved.arguments,
   }
-  match (target.execute_fn)(leaf_parsed, run_ctx, env) {
-    Success(_) => Success(())
+  match
+    (target.execute_fn)(
+      leaf_parsed,
+      run_ctx,
+      env,
+      apply_settings,
+      target.has_handler,
+    ) {
+    Success(_) =>
+      if !target.has_handler {
+        // 6. The selected leaf command has no handler: present implicit help.
+        let help_doc = cli_build_help_for_path(
+          erased,
+          resolved.command_path[:],
+          cli_cfg.built_ins[:],
+        )
+        (presenter.present)(
+          Help(reason=Implicit, command_path=resolved.command_path, help_doc~),
+          run_ctx,
+        )
+        Failure(CliError::show_help(resolved.command_path[:]))
+      } else {
+        Success(())
+      }
     Failure(UserError(..) as uerr) => {
       let formatter = cli_resolve_formatter(run_ctx)
       cli_write_err(run_ctx, (formatter.format_error)(uerr))

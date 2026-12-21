@@ -504,17 +504,21 @@ async fn ocli_run(input : Json) -> Json {
       @Cli.CliConfig::make(built_ins=built_ins[:]),
     )
   }
-  let provider_map : Map[String, String] = Map([])
+  // The suite provides ConfigProvider.fromUnknown(env), where empty-string
+  // values count as missing.
+  let provider_env : Map[String, Json] = Map([])
   if ocli_get(input, "env") is Some(Object(env)) {
     for k, v in env {
-      provider_map[k] = ocli_as_str(v)
+      provider_env[k] = Json::string(ocli_as_str(v))
     }
   }
   let outcome = cmd.run_with_args(
     args[:],
     version="1.2.3",
     context=ctx,
-    config_provider=@Config.ConfigProvider::from_map(provider_map),
+    config_provider=@Config.ConfigProvider::from_unknown(
+      Json::object(provider_env),
+    ),
   )
   let out : Map[String, Json] = {
     "calls": Json::array(calls),

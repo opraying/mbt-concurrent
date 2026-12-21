@@ -21,6 +21,10 @@ export const suite = {
     const toJson = (v) => {
       if (typeof v === "bigint") return Number(v)
       if (D.isDuration(v)) return D.toMillis(v)
+      if (v instanceof Date) return v.getTime()
+      // URLs are compared by acceptance only: Effect returns a normalised URL
+      // object while this port returns the validated text unchanged.
+      if (v instanceof URL) return "url"
       if (Redacted.isRedacted(v)) return Redacted.value(v)
       if (Option.isOption(v)) return Option.isSome(v) ? { some: toJson(v.value) } : { none: true }
       if (v && typeof v === "object" && typeof v.bytes === "bigint") return Number(v.bytes)
@@ -45,6 +49,13 @@ export const suite = {
         case "duration": return C.Duration(s.name)
         case "byteSize": return C.ByteSize(s.name)
         case "redacted": return C.Redacted(s.name)
+        case "url": return C.map(C.URL(s.name), () => "url")
+        case "date": return C.Date(s.name)
+        case "int64": return C.Int(s.name)
+        case "mapOf": return C.Record(Schema.String, Schema.String, s.name)
+        case "intRecord": return C.Record(Schema.String, Schema.Int, s.name)
+        case "boolArray": return C.Array(Schema.Boolean, s.name)
+        case "hashSet": return C.map(C.Array(Schema.String, s.name), (xs) => [...new Set(xs)].sort())
         case "literals": return C.Literals(s.values, s.name)
         case "stringArray": return C.Array(Schema.String, s.name, s.sep === undefined ? undefined : { separator: s.sep })
         case "intArray": return C.Array(Schema.Int, s.name)
@@ -60,8 +71,13 @@ export const suite = {
     }
     const provider = (p) => {
       switch (p.t) {
-        case "unknown": return CP.fromUnknown(p.root)
-        case "env": return CP.fromEnv({ env: p.env })
+        case "unknown": return CP.fromUnknown(p.root, p.preserve ? { preserveEmptyStrings: true } : undefined)
+        case "env": return CP.fromEnv({ env: p.env, ...(p.preserve ? { preserveEmptyStrings: true } : {}) })
+        case "dotenv": return CP.fromDotEnvContents(p.text, { ...(p.expand ? { expandVariables: true } : {}), ...(p.preserve ? { preserveEmptyStrings: true } : {}) })
+        case "nested": return CP.nested(provider(p.inner), p.name)
+        case "constantCase": return CP.constantCase(provider(p.inner))
+        case "orElse": return CP.orElse(provider(p.first), provider(p.second))
+        case "mapUpper": return CP.mapInput(provider(p.inner), (path) => path.map((k) => typeof k === "string" ? k.toUpperCase() : k))
         default: throw new Error("unknown provider " + p.t)
       }
     }
@@ -145,6 +161,8 @@ export const suite = {
     // Combinators.
     const S = (name) => ({ t: "string", name })
     const I = (name) => ({ t: "int", name })
+    const S0 = S
+    const I0 = I
     const combos = [
       ["withDefault", { t: "withDefault", inner: I("K"), v: 7 }],
       ["option", { t: "option", inner: I("K") }],
@@ -174,6 +192,175 @@ export const suite = {
         add(`${name}/env/${JSON.stringify(env)}`, { config: c, provider: { t: "env", env } })
       }
     }
+
+    // ------------------------------------------------------------------
+    // Wave 25: URL and Date configs, 64-bit ints, records of non-string
+    // values, boolean arrays, set-like arrays, provider combinators
+    // (preserveEmptyStrings, nested, constantCase, orElse, mapInput),
+    // .env contents, deeper nesting and fallbacks.
+    // ------------------------------------------------------------------
+    const urlValues = [
+      "https://example.com", "http://a b", "example.com", "//example.com", "urn:x", "mailto:a@b", "http://[::1]:80/x",
+      "HTTP://EXAMPLE.COM", " https://x.com", "https://x.com ", "", "ftp://", "http:", "a:", "1http://x", "file:///tmp/x",
+      "https://xn.example", "ws://localhost:8080/socket", "data:text/plain,hi", "custom+scheme://x"
+    ]
+    for (const v of urlValues) {
+      add("url/unknown/" + JSON.stringify(v), { config: { t: "url", name: "K" }, provider: { t: "unknown", root: { K: v } } })
+    }
+    for (const root of [{}, { K: 1 }, { K: null }, { K: ["https://x"] }, { K: true }]) {
+      add("url/unknownJson/" + JSON.stringify(root), { config: { t: "url", name: "K" }, provider: { t: "unknown", root } })
+    }
+    for (const v of ["https://example.com", "nope", ""]) {
+      add("url/env/" + JSON.stringify(v), { config: { t: "url", name: "K" }, provider: { t: "env", env: { K: v } } })
+    }
+
+    // Dates: only zone-independent spellings (date-only, or with Z / an
+    // offset) are recorded, because a zone-less date-time is read in the host
+    // local zone by JavaScript.
+    const dateValues = [
+      "2024-01-02", "2024-01-02T10:00:00Z", "2024-01-02T10:00:00.5Z", "2024-01-02T10:00:00+08:00", "2024-01-02T10:00:00-0530",
+      "2023-02-29", "2024-02-29", "2024-04-31", "2024-13-01", "2024-00-10", "2024-01-00", "2024-01-32", "2024-01-02T25:00:00Z",
+      "0001-01-01", "2024-01-02t10:00:00z", "2024-01-02T10:00Z", "2024-01-02T10:00:00.123Z",
+      "2000-02-29", "1900-02-29", "2024-01-02T10:00:60Z", "2024-01-02T10:60:00Z", "1970-01-01", "1969-12-31T23:59:59Z",
+      "2024-01-02T10:00:00.123456Z", "not a date", "2024-01-02T10:00:00+08", ""
+    ]
+    for (const v of dateValues) {
+      add("date/unknown/" + JSON.stringify(v), { config: { t: "date", name: "K" }, provider: { t: "unknown", root: { K: v } } })
+    }
+    for (const root of [{}, { K: null }, { K: true }]) {
+      add("date/unknownJson/" + JSON.stringify(root), { config: { t: "date", name: "K" }, provider: { t: "unknown", root } })
+    }
+    for (const v of ["2024-01-02", "2024-01-02T10:00:00Z", "x"]) {
+      add("date/env/" + JSON.stringify(v), { config: { t: "date", name: "K" }, provider: { t: "env", env: { K: v } } })
+    }
+
+    // Integers beyond Int32 through Config.Int read as 64-bit.
+    for (const v of ["2147483648", "-2147483649", "9007199254740991", "-9007199254740991", "9007199254740993", "1e21", "3.5", "9223372036854775807"]) {
+      add("int64/unknown/" + JSON.stringify(v), { config: { t: "int64", name: "K" }, provider: { t: "unknown", root: { K: v } } })
+    }
+
+    // Records with non-string values, boolean arrays, set-like arrays.
+    const recRoots = [
+      {}, { K: {} }, { K: { a: "1", b: "2" } }, { K: { a: "1", b: "x" } }, { K: "a=1,b=2" }, { K: "a=1,b=x" }, { K: { a: 3 } },
+      { K: { a: "1.0", b: "1e2" } }, { K: [] }, { K: "a" }, { K: { a: "2147483648" } }
+    ]
+    for (const root of recRoots) {
+      add("intRecord/unknown/" + JSON.stringify(root), { config: { t: "intRecord", name: "K" }, provider: { t: "unknown", root } })
+      add("mapOf/unknown/" + JSON.stringify(root), { config: { t: "mapOf", name: "K" }, provider: { t: "unknown", root } })
+    }
+    for (const env of [{}, { K_a: "1", K_b: "2" }, { K_a: "1", K_b: "x" }, { K: "a=1,b=2" }, { K_a_b: "3" }]) {
+      add("intRecord/env/" + JSON.stringify(env), { config: { t: "intRecord", name: "K" }, provider: { t: "env", env } })
+      add("mapOf/env/" + JSON.stringify(env), { config: { t: "mapOf", name: "K" }, provider: { t: "env", env } })
+    }
+    const boolRoots = [
+      {}, { K: "" }, { K: "true" }, { K: "true,false" }, { K: "yes, no" }, { K: "true,maybe" }, { K: [true, false] }, { K: ["true", "0"] },
+      { K: [1] }, { K: "TRUE" }, { K: "1,0,y,n" }
+    ]
+    for (const root of boolRoots) {
+      add("boolArray/unknown/" + JSON.stringify(root), { config: { t: "boolArray", name: "K" }, provider: { t: "unknown", root } })
+    }
+    for (const env of [{}, { K: "true,false" }, { K_0: "yes", K_1: "off" }, { K_0: "yes", K_1: "?" }]) {
+      add("boolArray/env/" + JSON.stringify(env), { config: { t: "boolArray", name: "K" }, provider: { t: "env", env } })
+    }
+    for (const root of [{}, { K: "" }, { K: "b,a,b" }, { K: "a,a,a" }, { K: ["c", "a", "c"] }, { K: "a, b" }]) {
+      add("hashSet/unknown/" + JSON.stringify(root), { config: { t: "hashSet", name: "K" }, provider: { t: "unknown", root } })
+    }
+
+    // preserveEmptyStrings on unknown and env providers.
+    for (const preserve of [false, true]) {
+      for (const root of [{ K: "" }, { K: "", L: "1" }, { K: " " }]) {
+        for (const c of [S0("K"), { t: "option", inner: S0("K") }, { t: "withDefault", inner: S0("K"), v: "d" }, { t: "nonEmptyString", name: "K" }]) {
+          add("preserve/" + preserve + "/" + JSON.stringify(c) + "/unknown/" + JSON.stringify(root), { config: c, provider: { t: "unknown", root, preserve } })
+        }
+      }
+      for (const env of [{ K: "" }, { K: "", L: "1" }]) {
+        for (const c of [S0("K"), { t: "option", inner: S0("K") }, { t: "withDefault", inner: I0("K"), v: 3 }]) {
+          add("preserve/" + preserve + "/" + JSON.stringify(c) + "/env/" + JSON.stringify(env), { config: c, provider: { t: "env", env, preserve } })
+        }
+      }
+    }
+
+    // Provider combinators.
+    const provCombos = [
+      ["nested", { t: "nested", inner: { t: "unknown", root: { APP: { K: "1", L: "x" } } }, name: "APP" }],
+      ["nestedEnv", { t: "nested", inner: { t: "env", env: { APP_K: "1", APP_N_K: "2", K: "9" } }, name: "APP" }],
+      ["nestedNested", { t: "nested", inner: { t: "nested", inner: { t: "unknown", root: { A: { B: { K: "deep" } } } }, name: "B" }, name: "A" }],
+      ["constantCase", { t: "constantCase", inner: { t: "unknown", root: { DB: { MAX_POOL: "5", HOST: "h" }, maxPool: "7" } } }],
+      ["constantCaseEnv", { t: "constantCase", inner: { t: "env", env: { DB_MAX_POOL: "5", DB_HOST: "h", MAX_POOL: "7" } } }],
+      ["orElse", { t: "orElse", first: { t: "unknown", root: { K: "first" } }, second: { t: "unknown", root: { K: "second", L: "2" } } }],
+      ["orElseMiss", { t: "orElse", first: { t: "unknown", root: { L: "1" } }, second: { t: "env", env: { K: "env", L: "x" } } }],
+      ["mapUpper", { t: "mapUpper", inner: { t: "unknown", root: { K: "upper", N: { K: "nk" } } } }]
+    ]
+    const provConfigs = [
+      ["str", S0("K")], ["int", I0("K")], ["nestedN", { t: "nested", inner: S0("K"), name: "N" }],
+      ["nestedDb", { t: "nested", inner: S0("maxPool"), name: "db" }], ["nestedDbHost", { t: "nested", inner: S0("host"), name: "db" }],
+      ["opt", { t: "option", inner: I0("L") }], ["all", { t: "all", items: [S0("K"), I0("L")] }]
+    ]
+    for (const [pn, p] of provCombos) {
+      for (const [cn, c] of provConfigs) {
+        add("provider/" + pn + "/" + cn, { config: c, provider: p })
+      }
+    }
+
+    // .env contents.
+    const dotenvs = [
+      ["plain", "K=1\nL=two\n"],
+      ["export", "export K=3\n"],
+      ["quotes", "K=\"quoted value\"\nL='single'\n"],
+      ["comments", "# comment\nK=4 # inline\n\nL=5\n"],
+      ["nested", "N_K=deep\nN_M_K=deeper\n"],
+      ["arrays", "K_0=a\nK_1=b\n"],
+      ["empty", "K=\nL=1\n"],
+      ["expand", "L=world\nK=hello DOLLAR{L}\n"],
+      ["expandMissing", "K=DOLLAR{NOPE}!\n"],
+      ["escapes", "K=\"a\\nb\"\n"],
+      ["crlf", "K=1\r\nL=2\r\n"],
+      ["spaces", "  K = 6  \n"]
+    ]
+    for (const [dn, text0] of dotenvs) {
+      const text = text0.replaceAll("DOLLAR", "$")
+      for (const expand of [false, true]) {
+        for (const [cn, c] of [["str", S0("K")], ["int", I0("K")], ["nestedN", { t: "nested", inner: S0("K"), name: "N" }], ["arr", { t: "stringArray", name: "K" }], ["optL", { t: "option", inner: S0("L") }]]) {
+          add("dotenv/" + dn + "/expand=" + expand + "/" + cn, { config: c, provider: { t: "dotenv", text, expand } })
+        }
+      }
+    }
+    add("dotenv/empty/preserve", { config: S0("K"), provider: { t: "dotenv", text: "K=\n", preserve: true } })
+
+    // Deeper nesting, fallbacks and combinations.
+    const deepConfigs = [
+      ["optDefault", { t: "option", inner: { t: "withDefault", inner: I0("K"), v: 4 } }],
+      ["defaultOpt", { t: "withDefault", inner: { t: "option", inner: I0("K") }, v: { some: 9 } }],
+      ["orElseNested", { t: "orElse", inner: { t: "nested", inner: I0("K"), name: "N" }, other: I0("L") }],
+      ["nestedOrElse", { t: "nested", inner: { t: "orElse", inner: I0("K"), other: I0("L") }, name: "N" }],
+      ["allNested", { t: "all", items: [{ t: "nested", inner: S0("K"), name: "N" }, { t: "withDefault", inner: I0("L"), v: 0 }] }],
+      ["nestedAll", { t: "nested", inner: { t: "all", items: [S0("K"), I0("L")] }, name: "N" }],
+      ["redactedNested", { t: "nested", inner: { t: "redacted", name: "K" }, name: "N" }],
+      ["durationDefault", { t: "withDefault", inner: { t: "duration", name: "K" }, v: 5 }],
+      ["portOption", { t: "option", inner: { t: "port", name: "K" } }],
+      ["logLevelOrElse", { t: "orElse", inner: { t: "logLevel", name: "K" }, other: { t: "succeed", v: "Info" } }],
+      ["allThree", { t: "all", items: [S0("K"), I0("L"), { t: "boolean", name: "B" }] }],
+      ["nestedRecord", { t: "nested", inner: { t: "record", name: "K" }, name: "N" }],
+      ["arrayOption", { t: "option", inner: { t: "intArray", name: "K" } }],
+      ["arrayDefault", { t: "withDefault", inner: { t: "stringArray", name: "K" }, v: ["d"] }],
+      ["tripleNested", { t: "nested", inner: { t: "nested", inner: { t: "nested", inner: I0("K"), name: "P" }, name: "M" }, name: "N" }]
+    ]
+    const deepRoots = [
+      {}, { K: "1" }, { K: "x" }, { L: "2" }, { B: "true" }, { N: { K: "5", L: "6" } }, { N: { K: "z" } }, { N: { L: "8" } },
+      { N: { M: { P: { K: "3" } } } }, { N: { K: { a: "1" } } }, { K: "1,2" }, { K: "10 seconds" }, { K: "70000" }, { K: "secret" }
+    ]
+    for (const [cn, c] of deepConfigs) {
+      for (const root of deepRoots) {
+        add("deep/" + cn + "/unknown/" + JSON.stringify(root), { config: c, provider: { t: "unknown", root } })
+      }
+    }
+    const deepEnvs = [{}, { K: "1" }, { N_K: "5", N_L: "6" }, { N_M_P_K: "3" }, { L: "2", B: "no" }, { N_K_0: "1", N_K_1: "2" }, { N_K_a: "1" }]
+    for (const [cn, c] of deepConfigs) {
+      for (const env of deepEnvs) {
+        add("deep/" + cn + "/env/" + JSON.stringify(env), { config: c, provider: { t: "env", env } })
+      }
+    }
+
     return out
   }
 }

@@ -190,7 +190,17 @@ fn cli_is_full_width(cp : Int32) -> Bool {
 }
 
 ///|
-/// Measure the number of terminal cells `text` occupies after stripping ANSI SGR codes (Effect `CliOutput.displayWidth`).
+/// Whether cp is an emoji skin-tone modifier (U+1F3FB..U+1F3FF).
+fn cli_is_emoji_modifier(cp : Int32) -> Bool {
+  cp >= 0x1F3FB && cp <= 0x1F3FF
+}
+
+///|
+/// Measure the number of terminal cells text occupies after stripping ANSI SGR codes (Effect CliOutput.displayWidth).
+///
+/// Like Effect, the text is split into grapheme clusters (skin-tone modifiers,
+/// variation selectors, combining marks and ZWJ-joined emoji stay with their
+/// base), and each cluster counts as 0, 1 or 2 cells.
 pub fn CliOutput::display_width(text : StringView) -> Int32 {
   let plain = cli_strip_ansi(text)
   let chars : Array[Char] = []
@@ -202,25 +212,30 @@ pub fn CliOutput::display_width(text : StringView) -> Int32 {
   let n = chars.length()
   while i < n {
     let cp = chars[i].to_int()
-    if cli_is_zero_width(cp) {
-      i += 1
-      continue
-    }
-    // Check if followed by variation selector U+FE0F (emoji presentation)
-    let mut is_emoji_seq = false
+    // Collect one grapheme cluster [i, j).
     let mut j = i + 1
+    let mut joined = false
+    let mut emoji_seq = false
     while j < n {
       let next_cp = chars[j].to_int()
       if next_cp == 0xFE0F || next_cp == 0x20E3 {
-        is_emoji_seq = true
+        emoji_seq = true
         j += 1
-      } else if cli_is_zero_width(next_cp) {
+      } else if next_cp == 0x200D {
+        joined = true
+        j += 1
+      } else if cli_is_zero_width(next_cp) || cli_is_emoji_modifier(next_cp) {
+        j += 1
+      } else if joined {
+        joined = false
         j += 1
       } else {
         break
       }
     }
-    if is_emoji_seq || cli_is_full_width(cp) {
+    if cli_is_zero_width(cp) {
+      // A cluster made only of zero-width code points.
+    } else if emoji_seq || cli_is_full_width(cp) {
       width += 2
     } else {
       width += 1
