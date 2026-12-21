@@ -33,21 +33,33 @@ fn ws_prefixed_socket(inner : Socket, prefix : Bytes) -> Socket {
 async fn[T] ws_read_head(
   socket : Socket,
   parse : (BytesView) -> T? raise SocketError,
-) -> (T, Bytes) raise SocketError {
+) -> @Concurrent.Outcome[(T, Bytes), SocketError] noraise {
   let buf = Buffer(capacity=512)
   for ;; {
     match socket.read() {
       Success(Some(chunk)) => buf.write_bytesview(chunk)
       Success(None) =>
-        raise UpgradeError("connection closed during the WebSocket handshake")
-      Failure(e) | FailureWithCleanup(e, _) => raise e
-      Interrupted(_) | InterruptedWithCleanup(_, _) =>
-        raise UpgradeError("WebSocket handshake cancelled")
-      Defect(d) => raise ReadError(d.message)
+        if @async.is_being_cancelled() {
+          return Interrupted(UserRequested("WebSocket handshake cancelled"))
+        } else {
+          return Failure(
+            UpgradeError("connection closed during the WebSocket handshake"),
+          )
+        }
+      Failure(e) | FailureWithCleanup(e, _) =>
+        if @async.is_being_cancelled() {
+          return Interrupted(UserRequested("WebSocket handshake cancelled"))
+        } else {
+          return Failure(e)
+        }
+      Interrupted(r) => return Interrupted(r)
+      InterruptedWithCleanup(r, c) => return InterruptedWithCleanup(r, c)
+      Defect(d) => return Failure(ReadError(d.message))
     }
     let bytes = buf.to_bytes()
-    if parse(bytes[:]) is Some(v) {
-      return (v, bytes)
+    let parsed = parse(bytes[:]) catch { e => return Failure(e) }
+    if parsed is Some(v) {
+      return Success((v, bytes))
     }
   }
 }
@@ -120,16 +132,27 @@ async fn ws_client_handshake(
       return Defect(d)
     }
   }
-  let (head, bytes) = ws_read_head(
-    socket,
-    WebSocketClientHandshake::parse_response_head,
-  ) catch {
-    e => {
+  let (head, bytes) = match
+    ws_read_head(socket, WebSocketClientHandshake::parse_response_head) {
+    Success(pair) => pair
+    Failure(e) | FailureWithCleanup(e, _) => {
       if @async.is_being_cancelled() {
         socket.close()
         return Interrupted(UserRequested("WebSocketConn::connect cancelled"))
       }
       return fail(e)
+    }
+    Interrupted(r) => {
+      socket.close()
+      return Interrupted(r)
+    }
+    InterruptedWithCleanup(r, c) => {
+      socket.close()
+      return InterruptedWithCleanup(r, c)
+    }
+    Defect(d) => {
+      socket.close()
+      return Defect(d)
     }
   }
   let (status, response_headers, consumed) = head

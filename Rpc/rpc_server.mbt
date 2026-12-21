@@ -873,7 +873,10 @@ fn RpcServer::unregister_flight(
   if self.in_flight.get(key) is Some(entry) && entry.seq == seq {
     self.in_flight.remove(key)
     self.ack_waiters.remove(key)
-    self.client_streams.remove(key)
+    if self.client_streams.get(key) is Some(q) {
+      self.client_streams.remove(key)
+      q.close()
+    }
   }
   if self.client_flights.get(client_id) is Some(arr) {
     let kept : Array[String] = []
@@ -1002,14 +1005,18 @@ pub async fn RpcServer::write(
     ClientChunk(request_id~, values~) => {
       let key = flight_key(client_id, request_id)
       if self.client_streams.get(key) is Some(q) {
-        ignore(q.try_put(ClientFrameChunks(values)) catch { _ => false })
+        q.put(ClientFrameChunks(values)) catch {
+          _ => ()
+        }
       }
     }
     ClientEnd(request_id~) => {
       let key = flight_key(client_id, request_id)
       if self.client_streams.get(key) is Some(q) {
         self.client_streams.remove(key)
-        ignore(q.try_put(ClientFrameEnd) catch { _ => false })
+        q.put(ClientFrameEnd) catch {
+          _ => ()
+        }
       }
     }
     Interrupt(request_id~) => {
@@ -1313,13 +1320,20 @@ pub async fn RpcServer::write(
             )
           }
           let input_q : @async.Queue[ClientStreamFrame] = @async.Queue(
-            kind=Unbounded,
+            kind=Blocking(CLIENT_STREAM_INPUT_QUEUE_FRAMES),
           )
           self.client_streams[key] = input_q
           let input_stream : @Stream.Stream[Json, RpcClientError] = @Stream.Stream::from_pull(fn(
-              _scope,
+              scope,
               _tg,
             ) {
+              ignore(
+                scope.add_finalizer("RpcServer::client_stream_input", _ => {
+                  self.client_streams.remove(key)
+                  input_q.close()
+                  Ok(())
+                }),
+              )
               let ended : Ref[Bool] = { val: false, }
               @Stream.Pull::new(async fn() {
                 if ended.val {
@@ -1929,6 +1943,9 @@ fn make_client_frame_decoder(
 const SOCKET_WRITE_QUEUE_FRAMES : Int32 = 64
 
 ///|
+const CLIENT_STREAM_INPUT_QUEUE_FRAMES : Int32 = 256
+
+///|
 priv struct SocketClientConn {
   socket : @Net.Socket
   parser : RpcParser
@@ -2522,7 +2539,9 @@ pub fn RpcServer::make_protocol_stdio(
     async (Int32, FromClient) -> Unit noraise,
     Unit,
   ] = @Async.Deferred::new()
-  let out_q : @async.Queue[Bytes?] = @async.Queue(kind=Unbounded)
+  let out_q : @async.Queue[Bytes?] = @async.Queue(
+    kind=Blocking(SOCKET_WRITE_QUEUE_FRAMES),
+  )
   let stdout_done : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
   let stdout_ended : Ref[Bool] = { val: false, }
   let decode_errors : Array[RpcSerializationError] = []
@@ -2534,7 +2553,7 @@ pub fn RpcServer::make_protocol_stdio(
     parser,
     message_framed=false,
   )
-  let write_msg = fn(resp : FromServer) {
+  let write_msg = async fn(resp : FromServer) noraise {
     if stdout_ended.val {
       return
     }
@@ -2545,13 +2564,17 @@ pub fn RpcServer::make_protocol_stdio(
         message_framed=false,
       )
       is Some(bytes) {
-      ignore(out_q.try_put(Some(bytes)) catch { _ => false })
+      out_q.put(Some(bytes)) catch {
+        _ => ()
+      }
     }
   }
-  let end_stdout = fn() {
+  let end_stdout = async fn() noraise {
     if !stdout_ended.val {
       stdout_ended.val = true
-      ignore(out_q.try_put(None) catch { _ => false })
+      out_q.put(None) catch {
+        _ => ()
+      }
     }
   }
   let out_stream : @Stream.Stream[Bytes, @Platform.PlatformError] = @Stream.Stream::from_pull(fn(
@@ -2580,7 +2603,11 @@ pub fn RpcServer::make_protocol_stdio(
     },
   )
   let writer_task = tg.spawn(allow_failure=true, async fn() {
-    defer ignore(stdout_done.succeed(()))
+    defer {
+      stdout_ended.val = true
+      out_q.close()
+      ignore(stdout_done.succeed(()))
+    }
     ignore(out_stream.run(stdio.stdout()))
   })
   let reader_task = tg.spawn(allow_failure=true, async fn() {
@@ -2627,7 +2654,8 @@ pub fn RpcServer::make_protocol_stdio(
         ignore(
           handler_ready.interrupt(UserRequested("RpcServer stdio scope closed")),
         )
-        end_stdout()
+        stdout_ended.val = true
+        out_q.close()
         reader_task.cancel()
         writer_task.cancel()
         Ok(())

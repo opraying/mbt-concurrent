@@ -60,10 +60,26 @@ async fn ws_accept_handshake(
       return Failure(OpenError("invalid response header \{repr(pair.0)}"))
     }
   }
-  let (head, bytes) = ws_read_head(socket, ws_parse_request_head) catch {
-    e => {
+  let (head, bytes) = match ws_read_head(socket, ws_parse_request_head) {
+    Success(pair) => pair
+    Failure(e) | FailureWithCleanup(e, _) => {
       socket.close()
+      if @async.is_being_cancelled() {
+        return Interrupted(UserRequested("WebSocketConn::accept cancelled"))
+      }
       return Failure(e)
+    }
+    Interrupted(r) => {
+      socket.close()
+      return Interrupted(r)
+    }
+    InterruptedWithCleanup(r, c) => {
+      socket.close()
+      return InterruptedWithCleanup(r, c)
+    }
+    Defect(d) => {
+      socket.close()
+      return Defect(d)
     }
   }
   let (http_method, _target, request_headers, consumed) = head

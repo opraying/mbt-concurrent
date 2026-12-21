@@ -168,9 +168,14 @@ fn ws_millis(d : @Concurrent.Duration) -> Int64 {
 
 ///|
 fn ws_message_size(m : WebSocketMessage) -> Int32 {
-  match m {
+  let len = match m {
     Text(s) => s.length()
     Binary(b) => b.length()
+  }
+  if len <= 0 {
+    1
+  } else {
+    len
   }
 }
 
@@ -472,7 +477,9 @@ async fn WsEngine::on_violation(
 /// over budget. Returns false when the reader must stop.
 async fn WsEngine::deliver(self : WsEngine, m : WebSocketMessage) -> Bool {
   let size = ws_message_size(m)
-  while !self.closed && self.buffered > 0 && self.buffered + size > self.budget {
+  while !self.closed &&
+        self.buffered > 0 &&
+        self.buffered.to_int64() + size.to_int64() > self.budget.to_int64() {
     let waiter : @Async.Deferred[Unit, Unit] = @Async.Deferred::new()
     self.space_waiter = Some(waiter)
     guard waiter.wait() is ExitSuccess(_) else { return false }

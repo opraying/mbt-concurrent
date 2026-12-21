@@ -1,16 +1,36 @@
 /// - **Overlay**: raii-async — Typed RPC client with unary/streaming calls, automatic request batching, W3C traceparent propagation, and HTTP/duplex protocols.
 
 ///|
+const CLIENT_STREAM_RECV_QUEUE_FRAMES : Int32 = 256
+
+///|
 priv enum StreamFrame {
   FrameChunks(Array[Json])
   FrameExit(ExitEncoded)
   FrameError(RpcClientError)
+  FrameInterrupt(@Concurrent.CancelReason)
+}
+
+///|
+priv struct PendingStreamEntry {
+  queue : @async.Queue[StreamFrame]
+  mut overflowed : RpcClientError?
+  mut interrupted : @Concurrent.CancelReason?
+}
+
+///|
+fn PendingStreamEntry::new() -> PendingStreamEntry {
+  {
+    queue: @async.Queue(kind=Blocking(CLIENT_STREAM_RECV_QUEUE_FRAMES)),
+    overflowed: None,
+    interrupted: None,
+  }
 }
 
 ///|
 priv enum PendingCall {
   PendingUnary(@Async.Deferred[ExitEncoded, RpcClientError])
-  PendingStream(@async.Queue[StreamFrame])
+  PendingStream(PendingStreamEntry)
 }
 
 ///|
@@ -88,6 +108,26 @@ fn ClientRouterState::resolve(
 }
 
 ///|
+fn PendingStreamEntry::try_push_or_overflow(
+  self : PendingStreamEntry,
+  frame : StreamFrame,
+  fallback_err? : RpcClientError,
+) -> Bool {
+  let ok = self.queue.try_put(frame) catch { _ => false }
+  if !ok {
+    if self.overflowed is None {
+      self.overflowed = Some(
+        fallback_err.unwrap_or(
+          RpcClientError::protocol("RPC stream receive buffer overflow"),
+        ),
+      )
+    }
+    self.queue.close()
+  }
+  ok
+}
+
+///|
 fn ClientRouterState::deliver(
   self : ClientRouterState,
   wire_msg : FromServer,
@@ -111,16 +151,63 @@ fn ClientRouterState::deliver(
         self.pending.remove(request_id)
         match entry {
           PendingUnary(d) => ignore(d.succeed(exit))
-          PendingStream(q) =>
-            ignore(q.try_put(FrameExit(exit)) catch { _ => false })
+          PendingStream(s) => ignore(s.try_push_or_overflow(FrameExit(exit)))
         }
       }
     Chunk(request_id~, values~) =>
-      if self.pending.get(request_id) is Some(PendingStream(q)) {
-        ignore(q.try_put(FrameChunks(values)) catch { _ => false })
+      if self.pending.get(request_id) is Some(PendingStream(s)) {
+        if !s.try_push_or_overflow(FrameChunks(values)) {
+          self.pending.remove(request_id)
+          self.routes.remove(request_id)
+        }
       }
     // A server `Defect` ends every pending call with that defect (Effect
     // `clearEntries(Exit.die(defect))`): calls see a `Defect` outcome.
+    Defect(defect_json) => self.exit_all(Failure([Die(defect_json)]))
+    ClientProtocolError(error~, request_ids~) =>
+      match request_ids {
+        Some(ids) =>
+          for id in ids {
+            self.fail_one(id, error)
+          }
+        None => self.fail_all(error)
+      }
+  }
+}
+
+///|
+async fn ClientRouterState::deliver_async(
+  self : ClientRouterState,
+  wire_msg : FromServer,
+) -> Unit noraise {
+  let msg = self.resolve(wire_msg) catch {
+    err => {
+      if wire_msg is (Exit(request_id~, ..) | Chunk(request_id~, ..)) {
+        self.routes.remove(request_id)
+        self.fail_one(
+          request_id,
+          RpcClientError::decode("RPC response decode failed: \{err.message()}"),
+        )
+      }
+      return
+    }
+  }
+  match msg {
+    Pong => ()
+    Exit(request_id~, exit~) =>
+      if self.pending.get(request_id) is Some(entry) {
+        self.pending.remove(request_id)
+        match entry {
+          PendingUnary(d) => ignore(d.succeed(exit))
+          PendingStream(s) => s.queue.put(FrameExit(exit)) catch { _ => () }
+        }
+      }
+    Chunk(request_id~, values~) =>
+      if self.pending.get(request_id) is Some(PendingStream(s)) {
+        s.queue.put(FrameChunks(values)) catch {
+          _ => ()
+        }
+      }
     Defect(defect_json) => self.exit_all(Failure([Die(defect_json)]))
     ClientProtocolError(error~, request_ids~) =>
       match request_ids {
@@ -144,8 +231,30 @@ fn ClientRouterState::fail_one(
     self.pending.remove(request_id)
     match entry {
       PendingUnary(d) => ignore(d.fail(err))
-      PendingStream(q) =>
-        ignore(q.try_put(FrameError(err)) catch { _ => false })
+      PendingStream(s) =>
+        ignore(s.try_push_or_overflow(FrameError(err), fallback_err=err))
+    }
+  }
+}
+
+///|
+fn ClientRouterState::interrupt_one(
+  self : ClientRouterState,
+  request_id : RequestId,
+  reason : @Concurrent.CancelReason,
+) -> Unit {
+  self.routes.remove(request_id)
+  if self.pending.get(request_id) is Some(entry) {
+    self.pending.remove(request_id)
+    match entry {
+      PendingUnary(d) => ignore(d.interrupt(reason))
+      PendingStream(s) => {
+        let ok = s.queue.try_put(FrameInterrupt(reason)) catch { _ => false }
+        if !ok {
+          s.interrupted = Some(reason)
+          s.queue.close()
+        }
+      }
     }
   }
 }
@@ -164,8 +273,7 @@ fn ClientRouterState::exit_all(
   for entry in entries {
     match entry {
       PendingUnary(d) => ignore(d.succeed(exit))
-      PendingStream(q) =>
-        ignore(q.try_put(FrameExit(exit)) catch { _ => false })
+      PendingStream(s) => ignore(s.try_push_or_overflow(FrameExit(exit)))
     }
   }
 }
@@ -184,8 +292,8 @@ fn ClientRouterState::fail_all(
   for pair in entries {
     match pair.1 {
       PendingUnary(d) => ignore(d.fail(err))
-      PendingStream(q) =>
-        ignore(q.try_put(FrameError(err)) catch { _ => false })
+      PendingStream(s) =>
+        ignore(s.try_push_or_overflow(FrameError(err), fallback_err=err))
     }
   }
 }
@@ -331,9 +439,9 @@ async fn execute_http_frames(
   state : ClientRouterState,
   requests : Array[RpcRequestEnvelope],
   frames : Array[FromClient],
-) -> Unit noraise {
+) -> @Concurrent.Outcome[Unit, RpcClientError] noraise {
   if requests.length() == 0 {
-    return
+    return Success(())
   }
   let parser = serialization.make_parser()
   let mut req_headers = @Http.Headers::empty()
@@ -362,7 +470,7 @@ async fn execute_http_frames(
         for env in requests {
           state.fail_one(env.id, err)
         }
-        return
+        return Success(())
       }
     }
   } else {
@@ -375,7 +483,7 @@ async fn execute_http_frames(
         for env in requests {
           state.fail_one(env.id, err)
         }
-        return
+        return Success(())
       }
     }
     @Http.HttpBody::text(encoded, content_type=serialization.content_type)
@@ -388,21 +496,26 @@ async fn execute_http_frames(
       for env in requests {
         state.fail_one(env.id, rpc_err)
       }
-      return
+      return Success(())
     }
     Defect(d) => {
       let rpc_err = RpcClientError::defect(d.message, cause=d.location)
       for env in requests {
         state.fail_one(env.id, rpc_err)
       }
-      return
+      return Success(())
     }
-    Interrupted(_) | InterruptedWithCleanup(_, _) => {
-      let rpc_err = RpcClientError::disconnected("HTTP RPC request cancelled")
+    Interrupted(r) => {
       for env in requests {
-        state.fail_one(env.id, rpc_err)
+        state.interrupt_one(env.id, r)
       }
-      return
+      return Interrupted(r)
+    }
+    InterruptedWithCleanup(r, c) => {
+      for env in requests {
+        state.interrupt_one(env.id, r)
+      }
+      return InterruptedWithCleanup(r, c)
     }
   }
   if response.status < 200 || response.status >= 300 {
@@ -413,6 +526,18 @@ async fn execute_http_frames(
         } else {
           "HTTP status \{response.status}"
         }
+      Interrupted(r) => {
+        for env in requests {
+          state.interrupt_one(env.id, r)
+        }
+        return Interrupted(r)
+      }
+      InterruptedWithCleanup(r, c) => {
+        for env in requests {
+          state.interrupt_one(env.id, r)
+        }
+        return InterruptedWithCleanup(r, c)
+      }
       _ => "HTTP status \{response.status}"
     }
     let rpc_err = RpcClientError::http(
@@ -427,19 +552,19 @@ async fn execute_http_frames(
     for env in requests {
       state.fail_one(env.id, rpc_err)
     }
-    return
+    return Success(())
   }
   let pending_ids : Map[RequestId, Bool] = Map([])
   for env in requests {
     pending_ids[env.id] = true
   }
-  let deliver_one = fn(msg : FromServer) {
+  let deliver_one = async fn(msg : FromServer) noraise {
     match msg {
       Exit(request_id~, ..) => pending_ids.remove(request_id)
       Defect(_) | ClientProtocolError(..) => pending_ids.clear()
       _ => ()
     }
-    state.deliver(msg)
+    state.deliver_async(msg)
   }
   if !serialization.includes_framing {
     match response.text() {
@@ -455,7 +580,7 @@ async fn execute_http_frames(
               )
             }
           }
-          return
+          return Success(())
         }
         let msgs = parser.decode_from_server(text) catch {
           err => {
@@ -463,7 +588,7 @@ async fn execute_http_frames(
             for env in requests {
               state.fail_one(env.id, rpc_err)
             }
-            return
+            return Success(())
           }
         }
         for msg in msgs {
@@ -475,27 +600,32 @@ async fn execute_http_frames(
         for env in requests {
           state.fail_one(env.id, rpc_err)
         }
-        return
+        return Success(())
       }
       Defect(d) => {
         let rpc_err = RpcClientError::defect(d.message, cause=d.location)
         for env in requests {
           state.fail_one(env.id, rpc_err)
         }
-        return
+        return Success(())
       }
-      Interrupted(_) | InterruptedWithCleanup(_, _) => {
-        let rpc_err = RpcClientError::disconnected("HTTP response cancelled")
+      Interrupted(r) => {
         for env in requests {
-          state.fail_one(env.id, rpc_err)
+          state.interrupt_one(env.id, r)
         }
-        return
+        return Interrupted(r)
+      }
+      InterruptedWithCleanup(r, c) => {
+        for env in requests {
+          state.interrupt_one(env.id, r)
+        }
+        return InterruptedWithCleanup(r, c)
       }
     }
   } else {
     let stream_out = response
       .stream()
-      .run_for_each(chunk => {
+      .run_for_each(async fn(chunk) {
         let msgs = parser.decode_from_server_bytes(chunk) catch {
           err =>
             return Failure(
@@ -521,7 +651,7 @@ async fn execute_http_frames(
             state.fail_one(env.id, rpc_err)
           }
         }
-        return
+        return Success(())
       }
       Defect(d) => {
         let rpc_err = RpcClientError::defect(d.message, cause=d.location)
@@ -530,16 +660,23 @@ async fn execute_http_frames(
             state.fail_one(env.id, rpc_err)
           }
         }
-        return
+        return Success(())
       }
-      Interrupted(_) | InterruptedWithCleanup(_, _) => {
-        let rpc_err = RpcClientError::disconnected("HTTP stream cancelled")
+      Interrupted(r) => {
         for env in requests {
           if pending_ids.contains(env.id) {
-            state.fail_one(env.id, rpc_err)
+            state.interrupt_one(env.id, r)
           }
         }
-        return
+        return Interrupted(r)
+      }
+      InterruptedWithCleanup(r, c) => {
+        for env in requests {
+          if pending_ids.contains(env.id) {
+            state.interrupt_one(env.id, r)
+          }
+        }
+        return InterruptedWithCleanup(r, c)
       }
     }
   }
@@ -553,6 +690,7 @@ async fn execute_http_frames(
       )
     }
   }
+  Success(())
 }
 
 ///|
@@ -562,7 +700,7 @@ async fn execute_http_exchange(
   serialization : RpcSerialization,
   state : ClientRouterState,
   requests : Array[RpcRequestEnvelope],
-) -> Unit noraise {
+) -> @Concurrent.Outcome[Unit, RpcClientError] noraise {
   let frames : Array[FromClient] = []
   for env in requests {
     frames.push(Request(env))
@@ -589,20 +727,37 @@ pub fn RpcClient::make_protocol_http(
     RpcClientError,
   ] noraise = env => {
     if batch_max_size <= 1 {
-      execute_http_exchange(http_client, url, serialization, state, [env])
-      return Success(())
+      return execute_http_exchange(http_client, url, serialization, state, [env])
     }
     batch.queued.push(env)
     if batch.flush_scheduled {
       return Success(())
     }
     batch.flush_scheduled = true
-    if batch_window_ms > 0 {
-      ignore(
-        @Async.sleep(@Concurrent.Duration::millis(batch_window_ms.to_int64())),
-      )
+    let mut owns_flush = true
+    defer (if owns_flush { batch.flush_scheduled = false })
+    let wait_out = if batch_window_ms > 0 {
+      @Async.sleep(@Concurrent.Duration::millis(batch_window_ms.to_int64()))
     } else {
-      ignore(@Async.yield_now())
+      @Async.yield_now()
+    }
+    let cancelled_wait : @Concurrent.Outcome[Unit, RpcClientError]? = if !wait_out ||
+      @async.is_being_cancelled() {
+      Some(Interrupted(UserRequested("HTTP RPC batch flush cancelled")))
+    } else {
+      None
+    }
+    if cancelled_wait is Some(_) {
+      let kept : Array[RpcRequestEnvelope] = []
+      for item in batch.queued {
+        if item.id != env.id {
+          kept.push(item)
+        }
+      }
+      batch.queued.clear()
+      for item in kept {
+        batch.queued.push(item)
+      }
     }
     while batch.queued.length() > 0 {
       let take_n = if batch.queued.length() > batch_max_size {
@@ -625,22 +780,30 @@ pub fn RpcClient::make_protocol_http(
       }
       if batch.queued.length() == 0 {
         batch.flush_scheduled = false
+        owns_flush = false
       }
       @async.protect_from_cancel(() => {
-        execute_http_exchange(http_client, url, serialization, state, chunk)
+        ignore(
+          execute_http_exchange(http_client, url, serialization, state, chunk),
+        )
       }) catch {
         _ => ()
       }
     }
-    batch.flush_scheduled = false
-    Success(())
+    if owns_flush {
+      batch.flush_scheduled = false
+      owns_flush = false
+    }
+    match cancelled_wait {
+      Some(interrupted) => interrupted
+      None => Success(())
+    }
   }
   let send_stream : async (RpcRequestEnvelope) -> @Concurrent.Outcome[
     Unit,
     RpcClientError,
   ] noraise = env => {
     execute_http_exchange(http_client, url, serialization, state, [env])
-    Success(())
   }
   let send_client_stream : async (
     RpcRequestEnvelope,
@@ -664,7 +827,6 @@ pub fn RpcClient::make_protocol_http(
           [env],
           frames,
         )
-        Success(())
       }
       Failure(err) | FailureWithCleanup(err, _) => Failure(err)
       Defect(d) => Defect(d)
@@ -850,7 +1012,7 @@ fn make_socket_client_protocol(
             }
           }
           for msg in msgs {
-            state.deliver(msg)
+            state.deliver_async(msg)
           }
         }
         Failure(err) | FailureWithCleanup(err, _) => {
@@ -1607,8 +1769,9 @@ pub fn[Req, Res, Err] RpcClient::call_stream(
         return @Stream.Pull::halt(@Concurrent.Cause::interrupt(r))
       }
     }
-    let queue : @async.Queue[StreamFrame] = @async.Queue(kind=Unbounded)
-    self.protocol.state.pending[id] = PendingStream(queue)
+    let stream_entry = PendingStreamEntry::new()
+    let queue = stream_entry.queue
+    self.protocol.state.pending[id] = PendingStream(stream_entry)
     let finished : Ref[Bool] = { val: false, }
     let send_task = tg.spawn(allow_failure=true, async fn() {
       match (self.protocol.send_stream)(env) {
@@ -1620,7 +1783,8 @@ pub fn[Req, Res, Err] RpcClient::call_stream(
             id,
             RpcClientError::defect(d.message, cause=d.location),
           )
-        Interrupted(_) | InterruptedWithCleanup(_, _) => ()
+        Interrupted(r) | InterruptedWithCleanup(r, _) =>
+          self.protocol.state.interrupt_one(id, r)
       }
     })
     ignore(
@@ -1628,6 +1792,7 @@ pub fn[Req, Res, Err] RpcClient::call_stream(
         exit_status,
       ) {
         self.protocol.state.forget(id)
+        queue.close()
         if !finished.val {
           finished.val = true
           send_task.cancel()
@@ -1650,6 +1815,13 @@ pub fn[Req, Res, Err] RpcClient::call_stream(
       let frame_opt = @async.handle_cancellation(() => queue.get()) catch {
         err => {
           finished.val = true
+          self.protocol.state.forget(id)
+          if stream_entry.overflowed is Some(ov_err) {
+            return Halt(@Concurrent.Cause::fail(ClientError(ov_err)))
+          }
+          if stream_entry.interrupted is Some(reason) {
+            return Halt(@Concurrent.Cause::interrupt(reason))
+          }
           return Halt(
             @Concurrent.Cause::die({
               message: "RpcClient stream queue raised: \{@debug.to_string(err)}",
@@ -1711,6 +1883,11 @@ pub fn[Req, Res, Err] RpcClient::call_stream(
           finished.val = true
           self.protocol.state.forget(id)
           Halt(@Concurrent.Cause::fail(ClientError(err)))
+        }
+        Some(FrameInterrupt(reason)) => {
+          finished.val = true
+          self.protocol.state.forget(id)
+          Halt(@Concurrent.Cause::interrupt(reason))
         }
       }
     })

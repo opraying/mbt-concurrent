@@ -193,8 +193,9 @@ fn live_write_sink(
 }
 
 ///|
-fn live_resolve_shell(
+fn live_resolve_shell_for(
   spec : StandardCommand,
+  windows~ : Bool,
 ) -> (String, Array[String]) raise PlatformError {
   if !spec.shell {
     return (spec.program, spec.arguments)
@@ -203,9 +204,10 @@ fn live_resolve_shell(
   for a in spec.arguments {
     all_words.push(a)
   }
-  match @async.platform {
-    Windows => {
-      let joined = CommandLine::join(all_words[:], format=Windows) catch {
+  if windows {
+    let quoted : Array[String] = []
+    for w in all_words {
+      let q = CommandLine::quote_cmd(w[:]) catch {
         CommandLineError(message~, ..) =>
           raise PlatformError::bad_argument(
             module_name="ChildProcess",
@@ -213,20 +215,27 @@ fn live_resolve_shell(
             description=message,
           )
       }
-      ("cmd.exe", ["/C", joined])
+      quoted.push(q)
     }
-    _ => {
-      let joined = CommandLine::join(all_words[:], format=Posix) catch {
-        CommandLineError(message~, ..) =>
-          raise PlatformError::bad_argument(
-            module_name="ChildProcess",
-            method_name="spawn",
-            description=message,
-          )
-      }
-      ("/bin/sh", ["-c", joined])
+    ("cmd.exe", ["/C", quoted.join(" ")])
+  } else {
+    let joined = CommandLine::join(all_words[:], format=Posix) catch {
+      CommandLineError(message~, ..) =>
+        raise PlatformError::bad_argument(
+          module_name="ChildProcess",
+          method_name="spawn",
+          description=message,
+        )
     }
+    ("/bin/sh", ["-c", joined])
   }
+}
+
+///|
+fn live_resolve_shell(
+  spec : StandardCommand,
+) -> (String, Array[String]) raise PlatformError {
+  live_resolve_shell_for(spec, windows=@async.platform is Windows)
 }
 
 ///|

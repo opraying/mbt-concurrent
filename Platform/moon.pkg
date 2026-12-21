@@ -52,6 +52,7 @@ options(
     "stdio_live.mbt": [ "native", "wasm" ],
     "stdio_js.mbt": [ "js" ],
     "child_process_live.mbt": [ "native", "wasm" ],
+    "wave16_shell_wbtest.mbt": [ "native", "wasm" ],
     "child_process_js.mbt": [ "js" ],
     "runtime_live.mbt": [ "native", "wasm" ],
     "runtime_js.mbt": [ "js" ],
