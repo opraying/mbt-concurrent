@@ -240,6 +240,33 @@ async fn opers_persistence(input : Json) -> Json {
           ignore(store.clear())
           Json::null()
         }
+        "getMany" => {
+          guard args[0] is Array(ks) else {
+            fail("persistence oracle: getMany expects array")
+          }
+          let keys : Array[String] = []
+          for k in ks {
+            keys.push(opers_str(k))
+          }
+          match store.get_many(keys[:]) {
+            Success(exits) => Json::array(exits.map(opers_exit_json))
+            _ => { "storeError": true }
+          }
+        }
+        "setMany" => {
+          guard args[0] is Array(pairs) else {
+            fail("persistence oracle: setMany expects array")
+          }
+          let entries : Array[(String, @Concurrent.Exit[Json, Json])] = []
+          for pair in pairs {
+            guard pair is Array(p) && p.length() == 2 else {
+              fail("persistence oracle: setMany pair")
+            }
+            entries.push((opers_str(p[0]), opers_exit_of(p[1])))
+          }
+          ignore(store.set_many(entries[:]))
+          Json::null()
+        }
         "sleep" => {
           ignore(tc.adjust(opers_int64(args[0])))
           Json::null()

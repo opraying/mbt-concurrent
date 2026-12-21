@@ -122,7 +122,21 @@ export const suite = {
       { id: "task/all-fail", base: { t: "succeed", v: 0 }, ops: [{ t: "all", items: [{ t: "succeed", v: 1 }, { t: "fail", e: "mid" }, { t: "succeed", v: 3 }] }] },
       { id: "task/firstSuccessOf-second", base: { t: "succeed", v: 0 }, ops: [{ t: "firstSuccessOf", items: [{ t: "fail", e: "a" }, { t: "succeed", v: 12 }] }] },
       { id: "task/firstSuccessOf-first", base: { t: "succeed", v: 0 }, ops: [{ t: "firstSuccessOf", items: [{ t: "succeed", v: 5 }, { t: "succeed", v: 9 }] }] },
-      { id: "task/firstSuccessOf-all-fail", base: { t: "succeed", v: 0 }, ops: [{ t: "firstSuccessOf", items: [{ t: "fail", e: "a" }, { t: "fail", e: "b" }] }] }
+      { id: "task/firstSuccessOf-all-fail", base: { t: "succeed", v: 0 }, ops: [{ t: "firstSuccessOf", items: [{ t: "fail", e: "a" }, { t: "fail", e: "b" }] }] },
+      { id: "task/fromResult-ok", base: { t: "fromResult", ok: 99 }, ops: [] },
+      { id: "task/fromResult-err", base: { t: "fromResult", err: "bad" }, ops: [] },
+      { id: "task/die-raw", base: { t: "die", e: "fatal" }, ops: [] },
+      { id: "task/die-survives-map", base: { t: "die", e: "fatal" }, ops: [{ t: "map", n: 1 }] },
+      { id: "task/die-survives-catchAll", base: { t: "die", e: "fatal" }, ops: [{ t: "catchAll" }] },
+      { id: "task/die-survives-orElse", base: { t: "die", e: "fatal" }, ops: [{ t: "orElse", alt: { t: "succeed", v: 1 } }] },
+      { id: "task/die-isFailure", base: { t: "die", e: "fatal" }, ops: [{ t: "isFailure" }] },
+      { id: "task/chain-map-flatMap-filter-ok", base: { t: "succeed", v: 3 }, ops: [{ t: "map", n: 2 }, { t: "flatMap", n: 5 }, { t: "filterOrFail", min: 10 }] },
+      { id: "task/chain-map-flatMap-filter-fail", base: { t: "succeed", v: 3 }, ops: [{ t: "map", n: 2 }, { t: "flatMap", n: 4 }, { t: "filterOrFail", min: 10 }, { t: "mapError" }] },
+      { id: "task/orElse-both-fail", base: { t: "fail", e: "e1" }, ops: [{ t: "orElse", alt: { t: "fail", e: "e2" } }] },
+      { id: "task/all-empty", base: { t: "succeed", v: 0 }, ops: [{ t: "all", items: [] }] },
+      { id: "task/all-five", base: { t: "succeed", v: 0 }, ops: [{ t: "all", items: [{ t: "succeed", v: 1 }, { t: "succeed", v: 2 }, { t: "succeed", v: 3 }, { t: "succeed", v: 4 }, { t: "succeed", v: 5 }] }] },
+      { id: "task/firstSuccessOf-last-wins", base: { t: "succeed", v: 0 }, ops: [{ t: "firstSuccessOf", items: [{ t: "fail", e: "a" }, { t: "fail", e: "b" }, { t: "succeed", v: 42 }] }] },
+      { id: "task/zip-left-die", base: { t: "die", e: "crash" }, ops: [{ t: "zip", other: { t: "succeed", v: 1 } }] }
     ]
 
     for (const spec of taskCases) {
@@ -181,7 +195,13 @@ export const suite = {
       { id: "deferred/fail", ops: [{ t: "fail", e: "nope" }, { t: "isDone" }, { t: "poll" }, { t: "await" }] },
       { id: "deferred/succeed-twice", ops: [{ t: "succeed", v: 1 }, { t: "succeed", v: 2 }, { t: "poll" }] },
       { id: "deferred/fail-then-succeed", ops: [{ t: "fail", e: "x" }, { t: "succeed", v: 1 }, { t: "poll" }] },
-      { id: "deferred/succeed-then-fail", ops: [{ t: "succeed", v: 1 }, { t: "fail", e: "x" }, { t: "poll" }] }
+      { id: "deferred/succeed-then-fail", ops: [{ t: "succeed", v: 1 }, { t: "fail", e: "x" }, { t: "poll" }] },
+      { id: "deferred/fail-then-succeed-2", ops: [{ t: "fail", e: "e1" }, { t: "succeed", v: 7 }, { t: "isDone" }, { t: "await" }] },
+      { id: "deferred/succeed-then-fail-2", ops: [{ t: "succeed", v: 7 }, { t: "fail", e: "e1" }, { t: "isDone" }, { t: "await" }] },
+      { id: "deferred/poll-empty-then-succeed", ops: [{ t: "isDone" }, { t: "poll" }, { t: "succeed", v: 99 }, { t: "isDone" }, { t: "poll" }] },
+      { id: "deferred/poll-empty-then-fail", ops: [{ t: "poll" }, { t: "fail", e: "err" }, { t: "poll" }, { t: "await" }] },
+      { id: "deferred/triple-succeed", ops: [{ t: "succeed", v: 1 }, { t: "succeed", v: 2 }, { t: "succeed", v: 3 }, { t: "await" }] },
+      { id: "deferred/await-twice", ops: [{ t: "succeed", v: 55 }, { t: "await" }, { t: "await" }] }
     ]
     for (const spec of deferredScripts) add(spec.id, "deferred", { ops: spec.ops }, await runDeferred(spec.ops))
 
@@ -227,7 +247,12 @@ export const suite = {
       { id: "latch/open-init", open: true, ops: [{ t: "isOpen" }, { t: "awaitIfOpen" }] },
       { id: "latch/open-close", open: false, ops: [{ t: "open" }, { t: "awaitIfOpen" }, { t: "close" }, { t: "awaitIfOpen" }] },
       { id: "latch/open-twice", open: false, ops: [{ t: "open" }, { t: "open" }, { t: "isOpen" }] },
-      { id: "latch/release-opens", open: false, ops: [{ t: "release" }, { t: "isOpen" }] }
+      { id: "latch/release-opens", open: false, ops: [{ t: "release" }, { t: "isOpen" }] },
+      { id: "latch/open-close-open", open: false, ops: [{ t: "open" }, { t: "isOpen" }, { t: "close" }, { t: "isOpen" }, { t: "open" }, { t: "awaitIfOpen" }] },
+      { id: "latch/close-already-closed", open: false, ops: [{ t: "close" }, { t: "isOpen" }, { t: "awaitIfOpen" }] },
+      { id: "latch/close-from-open-init", open: true, ops: [{ t: "close" }, { t: "isOpen" }, { t: "awaitIfOpen" }] },
+      { id: "latch/release-twice", open: false, ops: [{ t: "release" }, { t: "release" }, { t: "isOpen" }, { t: "awaitIfOpen" }] },
+      { id: "latch/release-then-close", open: false, ops: [{ t: "release" }, { t: "close" }, { t: "isOpen" }] }
     ]
     for (const spec of latchScripts) add(spec.id, "latch", { open: spec.open, ops: spec.ops }, await runLatch(spec))
 
@@ -280,7 +305,13 @@ export const suite = {
       { id: "sem/release", permits: 1, ops: [{ t: "tryAcquire", n: 1 }, { t: "release", n: 1 }, { t: "tryAcquire", n: 1 }] },
       { id: "sem/releaseAll", permits: 3, ops: [{ t: "tryAcquire", n: 2 }, { t: "releaseAll" }] },
       { id: "sem/resize-down", permits: 5, ops: [{ t: "resize", n: 2 }] },
-      { id: "sem/zero", permits: 0, ops: [{ t: "tryAcquire", n: 1 }, { t: "release", n: 1 }, { t: "tryAcquire", n: 1 }] }
+      { id: "sem/zero", permits: 0, ops: [{ t: "tryAcquire", n: 1 }, { t: "release", n: 1 }, { t: "tryAcquire", n: 1 }] },
+      { id: "sem/resize-up", permits: 1, ops: [{ t: "resize", n: 4 }, { t: "tryAcquire", n: 3 }, { t: "available" }] },
+      { id: "sem/resize-to-zero", permits: 3, ops: [{ t: "resize", n: 0 }, { t: "tryAcquire", n: 1 }, { t: "available" }] },
+      { id: "sem/try-more-than-avail", permits: 2, ops: [{ t: "tryAcquire", n: 3 }, { t: "available" }, { t: "tryAcquire", n: 2 }] },
+      { id: "sem/try-zero-permits", permits: 2, ops: [{ t: "tryAcquire", n: 0 }, { t: "available" }] },
+      { id: "sem/acquire-release-cycle", permits: 3, ops: [{ t: "tryAcquire", n: 1 }, { t: "tryAcquire", n: 2 }, { t: "tryAcquire", n: 1 }, { t: "release", n: 2 }, { t: "tryAcquire", n: 2 }] },
+      { id: "sem/releaseAll-when-full", permits: 2, ops: [{ t: "releaseAll" }, { t: "available" }] }
     ]
 
     // Probe Semaphore API if names differ - we'll catch at gen time.
@@ -300,7 +331,10 @@ export const suite = {
 
     const fiberScripts = [
       { id: "fiber/succeed", task: { t: "succeed", v: 21 } },
-      { id: "fiber/fail", task: { t: "fail", e: "f" } }
+      { id: "fiber/fail", task: { t: "fail", e: "f" } },
+      { id: "fiber/die", task: { t: "die", e: "boom" } },
+      { id: "fiber/sync", task: { t: "sync", v: 88 } },
+      { id: "fiber/fromOption-none", task: { t: "fromOption", v: null } }
     ]
     for (const spec of fiberScripts) add(spec.id, "fiber", { task: spec.task }, await runFiber(spec))
 
@@ -354,7 +388,13 @@ export const suite = {
       { id: "clock/timeout-fires", steps: [{ t: "forkTimeoutOption", id: "a", sleep: 1000, ms: 100 }, { t: "adjust", ms: 100 }] },
       { id: "clock/timeout-makes-it", steps: [{ t: "forkTimeoutOption", id: "a", sleep: 50, ms: 100 }, { t: "adjust", ms: 50 }] },
       { id: "clock/race-ready-wins", steps: [{ t: "forkRace", id: "a", sleep: 1000 }, { t: "adjust", ms: 0 }] },
-      { id: "clock/two-sleeps", steps: [{ t: "forkSleep", id: "a", ms: 30 }, { t: "forkSleep", id: "b", ms: 80 }, { t: "adjust", ms: 30 }, { t: "adjust", ms: 50 }] }
+      { id: "clock/two-sleeps", steps: [{ t: "forkSleep", id: "a", ms: 30 }, { t: "forkSleep", id: "b", ms: 80 }, { t: "adjust", ms: 30 }, { t: "adjust", ms: 50 }] },
+      { id: "clock/timeout-short-then-fires", steps: [{ t: "forkTimeoutOption", id: "a", sleep: 500, ms: 100 }, { t: "adjust", ms: 99 }, { t: "adjust", ms: 1 }] },
+      { id: "clock/timeout-makes-it-exact", steps: [{ t: "forkTimeoutOption", id: "a", sleep: 100, ms: 200 }, { t: "adjust", ms: 99 }, { t: "adjust", ms: 1 }] },
+      { id: "clock/two-timeouts-different", steps: [{ t: "forkTimeoutOption", id: "a", sleep: 50, ms: 100 }, { t: "forkTimeoutOption", id: "b", sleep: 200, ms: 100 }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "clock/three-sleeps-ordered", steps: [{ t: "forkSleep", id: "a", ms: 10 }, { t: "forkSleep", id: "b", ms: 20 }, { t: "forkSleep", id: "c", ms: 30 }, { t: "adjust", ms: 15 }, { t: "adjust", ms: 15 }] },
+      { id: "clock/sleep-staggered-3", steps: [{ t: "forkSleep", id: "a", ms: 25 }, { t: "forkSleep", id: "b", ms: 75 }, { t: "forkSleep", id: "c", ms: 125 }, { t: "adjust", ms: 30 }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "clock/sleep-past-deadline", steps: [{ t: "forkSleep", id: "a", ms: 40 }, { t: "adjust", ms: 1000 }] }
     ]
     for (const spec of clockScripts) add(spec.id, "clock", { steps: spec.steps }, await runClock(spec))
 

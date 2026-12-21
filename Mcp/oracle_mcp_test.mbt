@@ -1,0 +1,928 @@
+///|
+// Differential oracle test for Mcp against live Effect 4.2.0:
+//   - McpServer.layerHttp admission, protocol negotiation, sessions, DELETE
+//   - JSON-RPC methods over Streamable HTTP (tools, resources, templates,
+//     prompts, completions, logging, ping, errors)
+//   - End-to-end McpClient <-> McpServer over HTTP
+//   - McpClient SSE (text/event-stream) response decoding
+// Fixture: scripts/oracle/suites/mcp.mjs (49 cases).
+
+///|
+fn omcp_str(o : Map[String, Json], key : String) -> String raise {
+  guard o.get(key) is Some(String(s)) else {
+    fail("mcp oracle: missing string \{key}")
+  }
+  s
+}
+
+///|
+fn omcp_opt_str(o : Map[String, Json], key : String) -> String? {
+  match o.get(key) {
+    Some(String(s)) => Some(s)
+    _ => None
+  }
+}
+
+///|
+fn omcp_bool(o : Map[String, Json], key : String, default : Bool) -> Bool {
+  match o.get(key) {
+    Some(True) => true
+    Some(False) => false
+    _ => default
+  }
+}
+
+///|
+fn omcp_make_server() -> @Mcp.McpServer raise {
+  let server = @Mcp.McpServer::make(name="oracle-mcp", version="1.0.0", protocols=[
+    @Mcp.ProtocolVersion::v2025_11_25(),
+    @Mcp.ProtocolVersion::v2025_06_18(),
+    @Mcp.ProtocolVersion::v2025_03_26(),
+    @Mcp.ProtocolVersion::v2024_11_05(),
+  ])
+  let add_params = @Schema.Schema::struct2(
+    @Schema.Field::required("a", @Schema.Schema::int()),
+    @Schema.Field::required("b", @Schema.Schema::int()),
+    build=(a, b) => (a, b),
+    deconstruct=pair => pair,
+  )
+  server.register_tool(
+    @Mcp.McpTool::make(
+      "add",
+      description="Add two numbers",
+      parameters=add_params,
+      success=@Schema.Schema::int(),
+      handler=(pair, _) => pair.0 + pair.1,
+    ),
+  )
+  let echo_params = @Schema.Schema::struct1(
+    @Schema.Field::required("text", @Schema.Schema::string()),
+    build=text => text,
+    deconstruct=text => text,
+  )
+  server.register_tool(
+    @Mcp.McpTool::make(
+      "echo",
+      description="Echo text",
+      parameters=echo_params,
+      success=@Schema.Schema::string(),
+      handler=(text, _) => text,
+    ),
+  )
+  let fail_params = @Schema.Schema::struct1(
+    @Schema.Field::required("msg", @Schema.Schema::string()),
+    build=msg => msg,
+    deconstruct=msg => msg,
+  )
+  server.register_tool(
+    @Mcp.McpTool::make(
+      "fail_tool",
+      description="Always fails",
+      parameters=fail_params,
+      success=@Schema.Schema::string(),
+      handler=(msg, _) => {
+        raise @Mcp.McpToolFailure(
+          message="boom:\{msg}",
+          payload=Some(Json::string("boom:\{msg}")),
+        )
+      },
+    ),
+  )
+  server.register_resource(
+    @Mcp.Resource::make(
+      "memo://greeting",
+      "greeting",
+      description="A greeting memo",
+      mime_type="text/plain",
+    ),
+    content=_ => ResourceText("hello from resource"),
+  )
+  server.register_resource(
+    @Mcp.Resource::make(
+      "memo://blob",
+      "blob",
+      description="A binary memo",
+      mime_type="application/octet-stream",
+    ),
+    content=_ => ResourceBytes(b"\x01\x02\x03\x04"),
+  )
+  server.register_resource_template(
+    @Mcp.ResourceTemplate::make(
+      "memo://items/{id}",
+      "item",
+      description="Item by id",
+      mime_type="text/plain",
+    ),
+    content=(_, params, _) => {
+      let id = params.get("id").unwrap_or("")
+      ResourceText("item:\{id}")
+    },
+    completions=[
+      (
+        "id",
+        (prefix, _) => ["10", "11", "20"].filter(x => x.has_prefix(prefix)),
+      ),
+    ],
+  )
+  server.register_prompt(
+    {
+      name: "greet",
+      title: None,
+      description: Some("Greet someone"),
+      arguments: Some([@Mcp.PromptArgument::make("name", required=true)]),
+      icons: None,
+      meta: None,
+    },
+    content=(args, _) => {
+      let name = args.get("name").unwrap_or("")
+      PromptText("Hello, \{name}!")
+    },
+    completions=[
+      (
+        "name",
+        (prefix, _) => ["Alice", "Ada", "Bob"].filter(x => x.has_prefix(prefix)),
+      ),
+    ],
+  )
+  server
+}
+
+///|
+fn omcp_parse_headers(
+  input : Map[String, Json],
+  session : String?,
+) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  if input.get("headers") is Some(Object(hm)) {
+    for k, v in hm {
+      if v is String(s) {
+        out.push((k, s))
+      }
+    }
+  }
+  if session is Some(sid) {
+    out.push(("mcp-session-id", sid))
+  }
+  out
+}
+
+///|
+async fn omcp_send(
+  client : @Http.HttpClient,
+  method_name : String,
+  headers : ArrayView[(String, String)],
+  body : String?,
+) -> @Http.HttpClientResponse {
+  let h = @Http.Headers::from_input(headers)
+  let verb : @Http.HttpMethod = match method_name {
+    "GET" => Get
+    "PUT" => Put
+    "DELETE" => Delete
+    _ => Post
+  }
+  let req = @Http.HttpClientRequest::make(
+    verb,
+    "http://mcp.test/mcp",
+    headers=h,
+  )
+  let req = match body {
+    Some(text) =>
+      req.body_text(
+        text,
+        content_type=h.get("content-type").unwrap_or("text/plain"),
+      )
+    None => req
+  }
+  match client.execute(req) {
+    Success(r) => r
+    _ => fail("mcp oracle: http execute failed")
+  }
+}
+
+///|
+async fn omcp_resp_text(resp : @Http.HttpClientResponse) -> String {
+  match resp.text() {
+    Success(t) => t
+    _ => fail("mcp oracle: http resp text failed")
+  }
+}
+
+///|
+fn omcp_extract_error_code(text : String) -> Json {
+  if text.length() == 0 {
+    return Json::null()
+  }
+  let parsed = @json.parse(text) catch { _ => return Json::null() }
+  if parsed is Object(m) &&
+    m.get("error") is Some(Object(e)) &&
+    e.get("code") is Some(code) {
+    code
+  } else {
+    Json::null()
+  }
+}
+
+///|
+async fn omcp_run_http_step(input : Json) -> Json {
+  guard input is Object(o) else { fail("mcp oracle: http_step expects object") }
+  let allow_term = omcp_bool(o, "allowSessionTermination", true)
+  let method_name = omcp_str(o, "method")
+  let body = omcp_opt_str(o, "body")
+  let use_session = omcp_bool(o, "useSession", false)
+  let mut out = Json::null()
+  @async.with_task_group(tg => {
+    let server = omcp_make_server()
+    let client = server
+      .http_router(
+        tg,
+        allowed_origins=["http://allowed.test"],
+        allow_session_termination=allow_term,
+        session_id_generator=() => "session-1",
+      )
+      .to_client()
+    let sid : String? = if use_session {
+      let init_res = omcp_send(
+        client,
+        "POST",
+        [
+          ("content-type", "application/json"),
+          ("accept", "application/json, text/event-stream"),
+          ("origin", "http://allowed.test"),
+        ],
+        Some(
+          "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"oracle-client\",\"version\":\"1.0.0\"}}}",
+        ),
+      )
+      init_res.headers.get("mcp-session-id")
+    } else {
+      None
+    }
+    let headers = omcp_parse_headers(o, sid)
+    let res = omcp_send(client, method_name, headers, body)
+    let text = omcp_resp_text(res)
+    let m : Map[String, Json] = Map([])
+    m["status"] = Json::number(res.status.to_double())
+    m["contentType"] = match res.headers.get("content-type") {
+      Some(ct) => Json::string(ct)
+      None => Json::null()
+    }
+    m["hasSessionId"] = Json::boolean(
+      res.headers.get("mcp-session-id") is Some(_),
+    )
+    m["allow"] = match res.headers.get("allow") {
+      Some(a) => Json::string(a)
+      None => Json::null()
+    }
+    m["errorCode"] = omcp_extract_error_code(text)
+    out = Json::object(m)
+  })
+  out
+}
+
+///|
+async fn omcp_run_http_init(input : Json) -> Json {
+  guard input is Object(o) else { fail("mcp oracle: http_init expects object") }
+  let ver = omcp_str(o, "protocolVersion")
+  let mut out = Json::null()
+  @async.with_task_group(tg => {
+    let server = omcp_make_server()
+    let client = server
+      .http_router(
+        tg,
+        allowed_origins=["http://allowed.test"],
+        allow_session_termination=true,
+        session_id_generator=() => "session-1",
+      )
+      .to_client()
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"\{ver}\",\"capabilities\":{},\"clientInfo\":{\"name\":\"oracle-client\",\"version\":\"1.0.0\"}}}"
+    let res = omcp_send(
+      client,
+      "POST",
+      [
+        ("content-type", "application/json"),
+        ("accept", "application/json, text/event-stream"),
+        ("origin", "http://allowed.test"),
+      ],
+      Some(body),
+    )
+    let text = omcp_resp_text(res)
+    let parsed = @json.parse(text) catch { _ => Json::null() }
+    let m : Map[String, Json] = Map([])
+    m["status"] = Json::number(res.status.to_double())
+    m["hasSessionId"] = Json::boolean(
+      res.headers.get("mcp-session-id") is Some(_),
+    )
+    if parsed is Object(pm) && pm.get("result") is Some(Object(rm)) {
+      m["negotiatedVersion"] = rm.get("protocolVersion").unwrap_or(Json::null())
+      m["serverInfo"] = rm.get("serverInfo").unwrap_or(Json::null())
+      m["errorCode"] = Json::null()
+    } else {
+      m["negotiatedVersion"] = Json::null()
+      m["serverInfo"] = Json::null()
+      m["errorCode"] = omcp_extract_error_code(text)
+    }
+    out = Json::object(m)
+  })
+  out
+}
+
+///|
+async fn omcp_run_http_session_delete(input : Json) -> Json {
+  guard input is Object(o) else {
+    fail("mcp oracle: http_session_delete expects object")
+  }
+  let allow_term = omcp_bool(o, "allowSessionTermination", true)
+  let mut out = Json::null()
+  @async.with_task_group(tg => {
+    let server = omcp_make_server()
+    let client = server
+      .http_router(
+        tg,
+        allowed_origins=["http://allowed.test"],
+        allow_session_termination=allow_term,
+        session_id_generator=() => "session-1",
+      )
+      .to_client()
+    let init_res = omcp_send(
+      client,
+      "POST",
+      [
+        ("content-type", "application/json"),
+        ("accept", "application/json, text/event-stream"),
+        ("origin", "http://allowed.test"),
+      ],
+      Some(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"oracle-client\",\"version\":\"1.0.0\"}}}",
+      ),
+    )
+    let sid = init_res.headers.get("mcp-session-id").unwrap_or("")
+    let del_res = omcp_send(
+      client,
+      "DELETE",
+      [
+        ("origin", "http://allowed.test"),
+        ("mcp-session-id", sid),
+        ("mcp-protocol-version", "2025-11-25"),
+      ],
+      None,
+    )
+    let m : Map[String, Json] = Map([])
+    m["deleteStatus"] = Json::number(del_res.status.to_double())
+    if allow_term {
+      let after_res = omcp_send(
+        client,
+        "POST",
+        [
+          ("content-type", "application/json"),
+          ("accept", "application/json, text/event-stream"),
+          ("origin", "http://allowed.test"),
+          ("mcp-session-id", sid),
+          ("mcp-protocol-version", "2025-11-25"),
+        ],
+        Some(
+          "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\",\"params\":{}}",
+        ),
+      )
+      m["afterStatus"] = Json::number(after_res.status.to_double())
+    } else {
+      m["allow"] = match del_res.headers.get("allow") {
+        Some(a) => Json::string(a)
+        None => Json::null()
+      }
+    }
+    out = Json::object(m)
+  })
+  out
+}
+
+///|
+async fn omcp_run_http_rpc(input : Json) -> Json {
+  guard input is Object(o) else { fail("mcp oracle: http_rpc expects object") }
+  let method_name = omcp_str(o, "method")
+  let is_notif = omcp_bool(o, "notification", false)
+  let params = o.get("params")
+  let summarize = omcp_opt_str(o, "summarize")
+  let mut out = Json::null()
+  @async.with_task_group(tg => {
+    let server = omcp_make_server()
+    let client = server
+      .http_router(
+        tg,
+        allowed_origins=["http://allowed.test"],
+        allow_session_termination=true,
+        session_id_generator=() => "session-1",
+      )
+      .to_client()
+    let init_res = omcp_send(
+      client,
+      "POST",
+      [
+        ("content-type", "application/json"),
+        ("accept", "application/json, text/event-stream"),
+        ("origin", "http://allowed.test"),
+      ],
+      Some(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"oracle-client\",\"version\":\"1.0.0\"}}}",
+      ),
+    )
+    let sid = init_res.headers.get("mcp-session-id").unwrap_or("")
+    let sess_headers : Array[(String, String)] = [
+      ("content-type", "application/json"),
+      ("accept", "application/json, text/event-stream"),
+      ("origin", "http://allowed.test"),
+      ("mcp-session-id", sid),
+      ("mcp-protocol-version", "2025-11-25"),
+    ]
+    if !is_notif {
+      let _ = omcp_send(
+        client,
+        "POST",
+        sess_headers,
+        Some("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"),
+      )
+    }
+    let req_obj : Map[String, Json] = Map([])
+    req_obj["jsonrpc"] = Json::string("2.0")
+    if !is_notif {
+      req_obj["id"] = Json::number(100.0)
+    }
+    req_obj["method"] = Json::string(method_name)
+    if params is Some(p) {
+      req_obj["params"] = p
+    }
+    let res = omcp_send(
+      client,
+      "POST",
+      sess_headers,
+      Some(Json::object(req_obj).stringify()),
+    )
+    let text = omcp_resp_text(res)
+    let m : Map[String, Json] = Map([])
+    m["status"] = Json::number(res.status.to_double())
+    if is_notif {
+      m["body"] = if text.length() == 0 {
+        Json::null()
+      } else {
+        @json.parse(text) catch {
+          _ => Json::string(text)
+        }
+      }
+      out = Json::object(m)
+      return
+    }
+    let parsed = @json.parse(text) catch { _ => Json::null() }
+    guard parsed is Object(pm) else {
+      m["result"] = Json::null()
+      out = Json::object(m)
+      return
+    }
+    match summarize {
+      Some("tools_list") => {
+        let arr : Array[Json] = []
+        if pm.get("result") is Some(Object(rm)) &&
+          rm.get("tools") is Some(Array(ts)) {
+          for t in ts {
+            if t is Object(tm) {
+              let item : Map[String, Json] = Map([])
+              item["name"] = tm.get("name").unwrap_or(Json::null())
+              item["description"] = tm
+                .get("description")
+                .unwrap_or(Json::null())
+              arr.push(Json::object(item))
+            }
+          }
+        }
+        m["tools"] = Json::array(arr)
+      }
+      Some("resources_list") => {
+        let arr : Array[Json] = []
+        if pm.get("result") is Some(Object(rm)) &&
+          rm.get("resources") is Some(Array(rs)) {
+          for r in rs {
+            if r is Object(rm2) {
+              let item : Map[String, Json] = Map([])
+              item["uri"] = rm2.get("uri").unwrap_or(Json::null())
+              item["name"] = rm2.get("name").unwrap_or(Json::null())
+              item["mimeType"] = rm2.get("mimeType").unwrap_or(Json::null())
+              arr.push(Json::object(item))
+            }
+          }
+        }
+        m["resources"] = Json::array(arr)
+      }
+      Some("templates_list") => {
+        let arr : Array[Json] = []
+        if pm.get("result") is Some(Object(rm)) &&
+          rm.get("resourceTemplates") is Some(Array(rs)) {
+          for r in rs {
+            if r is Object(rm2) {
+              let item : Map[String, Json] = Map([])
+              item["uriTemplate"] = rm2
+                .get("uriTemplate")
+                .unwrap_or(Json::null())
+              item["name"] = rm2.get("name").unwrap_or(Json::null())
+              item["mimeType"] = rm2.get("mimeType").unwrap_or(Json::null())
+              arr.push(Json::object(item))
+            }
+          }
+        }
+        m["templates"] = Json::array(arr)
+      }
+      Some("prompts_list") => {
+        let arr : Array[Json] = []
+        if pm.get("result") is Some(Object(rm)) &&
+          rm.get("prompts") is Some(Array(ps)) {
+          for p in ps {
+            if p is Object(pm2) {
+              let item : Map[String, Json] = Map([])
+              item["name"] = pm2.get("name").unwrap_or(Json::null())
+              item["description"] = pm2
+                .get("description")
+                .unwrap_or(Json::null())
+              let args_arr : Array[Json] = []
+              if pm2.get("arguments") is Some(Array(as_)) {
+                for a in as_ {
+                  if a is Object(am) {
+                    let ai : Map[String, Json] = Map([])
+                    ai["name"] = am.get("name").unwrap_or(Json::null())
+                    ai["required"] = am
+                      .get("required")
+                      .unwrap_or(Json::boolean(false))
+                    args_arr.push(Json::object(ai))
+                  }
+                }
+              }
+              item["arguments"] = Json::array(args_arr)
+              arr.push(Json::object(item))
+            }
+          }
+        }
+        m["prompts"] = Json::array(arr)
+      }
+      Some("tool_error") =>
+        if pm.get("result") is Some(Object(rm)) {
+          m["isError"] = rm.get("isError").unwrap_or(Json::boolean(false))
+          let kind = if rm.get("_meta") is Some(Object(meta)) &&
+            meta.get("website.effect/toolError") is Some(Object(te)) {
+            te.get("kind").unwrap_or(Json::null())
+          } else {
+            Json::null()
+          }
+          m["toolErrorKind"] = kind
+          let has_text = if rm.get("content") is Some(Array(cs)) &&
+            cs.length() > 0 &&
+            cs[0] is Object(c0) &&
+            c0.get("text") is Some(String(s)) {
+            s.length() > 0
+          } else {
+            false
+          }
+          m["hasText"] = Json::boolean(has_text)
+        } else {
+          m["isError"] = Json::boolean(false)
+          m["toolErrorKind"] = Json::null()
+          m["hasText"] = Json::boolean(false)
+        }
+      _ =>
+        if pm.get("error") is Some(Object(em)) {
+          m["errorCode"] = em.get("code").unwrap_or(Json::null())
+        } else {
+          m["result"] = pm.get("result").unwrap_or(Json::null())
+        }
+    }
+    out = Json::object(m)
+  })
+  out
+}
+
+///|
+fn omcp_client_error_json(err : @Mcp.McpClientError) -> Json {
+  let m : Map[String, Json] = Map([])
+  m["ok"] = Json::boolean(false)
+  match err.reason() {
+    ProtocolError(code~, ..) => {
+      m["reasonTag"] = Json::string("ProtocolError")
+      m["code"] = match code {
+        Some(c) => Json::number(c.to_double())
+        None => Json::null()
+      }
+    }
+    TransportError(..) => {
+      m["reasonTag"] = Json::string("TransportError")
+      m["code"] = Json::null()
+    }
+    TimeoutError(..) => {
+      m["reasonTag"] = Json::string("TimeoutError")
+      m["code"] = Json::null()
+    }
+    _ => {
+      m["reasonTag"] = Json::string("Other")
+      m["code"] = Json::null()
+    }
+  }
+  Json::object(m)
+}
+
+///|
+async fn omcp_run_client_op(input : Json) -> Json {
+  guard input is Object(o) else { fail("mcp oracle: client_op expects object") }
+  let op = omcp_str(o, "op")
+  let mut out = Json::null()
+  @async.with_task_group(tg => {
+    let server = omcp_make_server()
+    let http_client = server
+      .http_router(
+        tg,
+        allowed_origins=["http://allowed.test"],
+        allow_session_termination=true,
+        session_id_generator=() => "session-1",
+      )
+      .to_client()
+    let client = @Mcp.McpClient::http(
+      tg,
+      "http://mcp.test/mcp",
+      http_client~,
+      headers=[("origin", "http://allowed.test")],
+      protocol_version=@Mcp.ProtocolVersion::v2025_11_25(),
+      client_info=@Mcp.Implementation::make("oracle-client", "1.0.0"),
+    )
+    match op {
+      "handshake" => {
+        let m : Map[String, Json] = Map([])
+        m["protocolVersion"] = Json::string(
+          client.protocol_version().to_string(),
+        )
+        m["serverInfo"] = match client.server_info() {
+          Some(info) => info.to_json()
+          None => Json::null()
+        }
+        let caps = client.capabilities()
+        m["hasTools"] = Json::boolean(caps.tools)
+        m["hasResources"] = Json::boolean(caps.resources)
+        m["hasPrompts"] = Json::boolean(caps.prompts)
+        out = Json::object(m)
+      }
+      "tools" => {
+        let tools = client.list_tools()
+        let ok_res = client.call_tool(
+          "add",
+          arguments=Json::object({
+            "a": Json::number(10.0),
+            "b": Json::number(25.0),
+          }),
+        )
+        let err_res = client.call_tool(
+          "fail_tool",
+          arguments=Json::object({ "msg": Json::string("bad") }),
+        )
+        let m : Map[String, Json] = Map([])
+        m["toolNames"] = Json::array(tools.map(t => Json::string(t.name)))
+        m["okContent"] = Json::array(ok_res.content.map(c => c.to_json()))
+        m["okIsError"] = Json::boolean(ok_res.is_error.unwrap_or(false))
+        m["errContent"] = Json::array(err_res.content.map(c => c.to_json()))
+        m["errIsError"] = Json::boolean(err_res.is_error.unwrap_or(false))
+        out = Json::object(m)
+      }
+      "resources" => {
+        let resources = client.list_resources()
+        let text_res = client.read_resource("memo://greeting")
+        let blob_res = client.read_resource("memo://blob")
+        let tmpl_res = client.read_resource("memo://items/99")
+        let m : Map[String, Json] = Map([])
+        m["uris"] = Json::array(resources.map(r => Json::string(r.uri)))
+        m["text"] = Json::array(text_res.contents.map(c => c.to_json()))
+        let blob_arr : Array[Json] = []
+        for c in blob_res.contents {
+          match c {
+            BlobResourceContents(uri~, mime_type~, blob~, ..) => {
+              let bm : Map[String, Json] = Map([])
+              bm["uri"] = Json::string(uri)
+              bm["mimeType"] = match mime_type {
+                Some(mt) => Json::string(mt)
+                None => Json::null()
+              }
+              bm["blob"] = Json::string(blob)
+              blob_arr.push(Json::object(bm))
+            }
+            _ => blob_arr.push(c.to_json())
+          }
+        }
+        m["blob"] = Json::array(blob_arr)
+        m["tmpl"] = Json::array(tmpl_res.contents.map(c => c.to_json()))
+        out = Json::object(m)
+      }
+      "prompts_and_complete" => {
+        let prompts = client.list_prompts()
+        let got = client.get_prompt("greet", arguments=[("name", "Effect")])
+        let m : Map[String, Json] = Map([])
+        m["promptNames"] = Json::array(prompts.map(p => Json::string(p.name)))
+        m["messages"] = Json::array(got.messages.map(msg => msg.to_json()))
+        out = Json::object(m)
+      }
+      "error_missing_prompt" =>
+        out = try {
+          let _ = client.get_prompt("no_such_prompt")
+          Json::object({ "ok": Json::boolean(true) })
+        } catch {
+          err => omcp_client_error_json(err)
+        }
+      "error_missing_resource" =>
+        out = try {
+          let _ = client.read_resource("memo://missing")
+          Json::object({ "ok": Json::boolean(true) })
+        } catch {
+          err => omcp_client_error_json(err)
+        }
+      _ => fail("mcp oracle: unknown client op \{op}")
+    }
+    client.close()
+  })
+  out
+}
+
+///|
+async fn omcp_run_client_sse(input : Json) -> Json {
+  guard input is Object(o) else {
+    fail("mcp oracle: client_sse expects object")
+  }
+  let mode = omcp_str(o, "mode")
+  let make_sse : (Json, Json) -> String = (id, result) => {
+    let msg : Map[String, Json] = Map([])
+    msg["jsonrpc"] = Json::string("2.0")
+    msg["id"] = id
+    msg["result"] = result
+    let line = "event: message\ndata: " + Json::object(msg).stringify() + "\n\n"
+    if mode == "comment_and_notification" {
+      ": keepalive\nretry: 1000\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":\"hi\"}}\n\n" +
+      line
+    } else {
+      line
+    }
+  }
+  let fake_http = @Http.HttpClient::make((req, _scope) => {
+    if req.http_method is Delete {
+      return Success(@Http.HttpClientResponse::make(req, 204))
+    }
+    let body_text = match req.body {
+      BytesBody(b, ..) => @utf8.decode_lossy(b[:])
+      _ => ""
+    }
+    let parsed = @json.parse(body_text) catch { _ => Json::null() }
+    guard parsed is Object(m) else {
+      return Success(@Http.HttpClientResponse::make(req, 200))
+    }
+    let meth = match m.get("method") {
+      Some(String(s)) => s
+      _ => ""
+    }
+    let id = m.get("id").unwrap_or(Json::null())
+    if meth == "notifications/initialized" {
+      return Success(@Http.HttpClientResponse::make(req, 202))
+    }
+    if meth == "initialize" {
+      let sse = make_sse(
+        id,
+        Json::object({
+          "protocolVersion": Json::string("2025-11-25"),
+          "capabilities": Json::object({ "tools": Json::object({}) }),
+          "serverInfo": Json::object({
+            "name": Json::string("sse-server"),
+            "version": Json::string("1.0.0"),
+          }),
+        }),
+      )
+      return Success(
+        @Http.HttpClientResponse::make(
+          req,
+          200,
+          headers=@Http.Headers::from_input([
+            ("content-type", "text/event-stream"),
+            ("mcp-session-id", "sse-sess-1"),
+          ]),
+          body=@Http.HttpBody::text(sse, content_type="text/event-stream"),
+        ),
+      )
+    }
+    if meth == "tools/list" {
+      let sse = make_sse(
+        id,
+        Json::object({
+          "tools": Json::array([
+            Json::object({
+              "name": Json::string("ping_tool"),
+              "inputSchema": Json::object({
+                "type": Json::string("object"),
+                "properties": Json::object({}),
+              }),
+            }),
+          ]),
+        }),
+      )
+      return Success(
+        @Http.HttpClientResponse::make(
+          req,
+          200,
+          headers=@Http.Headers::from_input([
+            ("content-type", "text/event-stream"),
+          ]),
+          body=@Http.HttpBody::text(sse, content_type="text/event-stream"),
+        ),
+      )
+    }
+    if meth == "tools/call" {
+      let sse = make_sse(
+        id,
+        Json::object({
+          "content": Json::array([
+            Json::object({
+              "type": Json::string("text"),
+              "text": Json::string("sse-pong"),
+            }),
+          ]),
+          "isError": Json::boolean(false),
+        }),
+      )
+      return Success(
+        @Http.HttpClientResponse::make(
+          req,
+          200,
+          headers=@Http.Headers::from_input([
+            ("content-type", "text/event-stream"),
+          ]),
+          body=@Http.HttpBody::text(sse, content_type="text/event-stream"),
+        ),
+      )
+    }
+    Success(@Http.HttpClientResponse::make(req, 200))
+  })
+  let mut out = Json::null()
+  @async.with_task_group(tg => {
+    let client = @Mcp.McpClient::http(
+      tg,
+      "http://sse.test/mcp",
+      http_client=fake_http,
+      protocol_version=@Mcp.ProtocolVersion::v2025_11_25(),
+      client_info=@Mcp.Implementation::make("sse-client", "1.0.0"),
+    )
+    let tools = client.list_tools()
+    let res = client.call_tool("ping_tool", arguments=Json::object({}))
+    let m : Map[String, Json] = Map([])
+    m["serverName"] = match client.server_info() {
+      Some(info) => Json::string(info.name)
+      None => Json::null()
+    }
+    m["toolNames"] = Json::array(tools.map(t => Json::string(t.name)))
+    m["content"] = Json::array(res.content.map(c => c.to_json()))
+    out = Json::object(m)
+    client.close()
+  })
+  out
+}
+
+///|
+async test "oracle mcp: live Effect 4.2.0 McpServer and McpClient match Effect" {
+  let doc = @json.parse(oracle_mcp_fixture)
+  guard doc is Object(top) && top.get("cases") is Some(Array(cases)) else {
+    fail("mcp oracle: malformed fixture")
+  }
+  let async_by_key : Map[String, Json] = Map([])
+  for c in cases {
+    guard c is Object(obj) && obj.get("op") is Some(String(op)) else {
+      continue
+    }
+    let input = obj.get("in").unwrap_or(Json::null())
+    let res = match op {
+      "http_step" =>
+        omcp_run_http_step(input) catch {
+          _ => Json::object({ "raised": Json::boolean(true) })
+        }
+      "http_init" =>
+        omcp_run_http_init(input) catch {
+          _ => Json::object({ "raised": Json::boolean(true) })
+        }
+      "http_session_delete" =>
+        omcp_run_http_session_delete(input) catch {
+          _ => Json::object({ "raised": Json::boolean(true) })
+        }
+      "http_rpc" =>
+        omcp_run_http_rpc(input) catch {
+          _ => Json::object({ "raised": Json::boolean(true) })
+        }
+      "client_op" =>
+        omcp_run_client_op(input) catch {
+          _ => Json::object({ "raised": Json::boolean(true) })
+        }
+      "client_sse" =>
+        omcp_run_client_sse(input) catch {
+          _ => Json::object({ "raised": Json::boolean(true) })
+        }
+      _ => Json::string("unknown op")
+    }
+    async_by_key["\{op}:\{input.stringify()}"] = res
+  }
+  oracle_check("mcp", oracle_mcp_fixture, oracle_mcp_allowlist, (op, input) => {
+    async_by_key
+    .get("\{op}:\{input.stringify()}")
+    .unwrap_or(Json::string("missing async result"))
+  })
+}

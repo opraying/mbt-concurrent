@@ -16,6 +16,7 @@ export const suite = {
     const Exit = await load("Exit")
     const Cause = await load("Cause")
     const Scope = await load("Scope")
+    const Schedule = await load("Schedule")
     const tags = {}
     const tag = (name) => (tags[name] ??= Context.Service(name))
     // The CurrentMemoMap service Effect adds to every built context is internal.
@@ -26,17 +27,21 @@ export const suite = {
     const runGraph = async (spec) => {
       const log = []
       const shared = {}
-      const leaf = (l) => Layer.effect(tag(l.name), Effect.gen(function*() {
-        const deps = []
-        for (const n of l.needs ?? []) deps.push(yield* tag(n))
-        if (l.fail) {
-          log.push("fail:" + l.name)
-          return yield* Effect.fail("err:" + l.name)
-        }
-        log.push("build:" + l.name)
-        yield* Effect.addFinalizer(() => Effect.sync(() => log.push("release:" + l.name)))
-        return l.name + "(" + deps.join(",") + ")"
-      }))
+      const leaf = (l) => {
+        let attempts = 0
+        return Layer.effect(tag(l.name), Effect.gen(function*() {
+          const deps = []
+          for (const n of l.needs ?? []) deps.push(yield* tag(n))
+          attempts += 1
+          if (l.fail || (l.failTimes !== undefined && attempts <= l.failTimes)) {
+            log.push("fail:" + l.name)
+            return yield* Effect.fail("err:" + l.name)
+          }
+          log.push("build:" + l.name)
+          yield* Effect.addFinalizer(() => Effect.sync(() => log.push("release:" + l.name)))
+          return l.name + "(" + deps.join(",") + ")"
+        }))
+      }
       const toLayer = (n) => {
         switch (n.t) {
           case "leaf": return leaf(n)
@@ -46,6 +51,10 @@ export const suite = {
           case "provide": return Layer.provide(toLayer(n.self), toLayer(n.that))
           case "provideMerge": return Layer.provideMerge(toLayer(n.self), toLayer(n.that))
           case "fresh": return Layer.fresh(toLayer(n.l))
+          case "orElse": return Layer.catch(toLayer(n.self), () => toLayer(n.fallback))
+          case "catchAll": return Layer.catch(toLayer(n.self), (e) => { log.push("caught:" + e); return toLayer(n.fallback) })
+          case "retry": { const inner = toLayer(n.l); return Layer.fromBuild((memoMap, scope) => Effect.retry(Layer.buildWithMemoMap(inner, memoMap, scope), Schedule.recurs(n.times))) }
+          case "updateService": return Layer.updateService(toLayer(n.l), tag(n.name), (v) => v + n.suffix)
         }
         throw new Error("unknown node " + n.t)
       }
@@ -86,7 +95,7 @@ export const suite = {
     await add("nested-merge", { layer: { t: "merge", a: { t: "merge", a: L("A"), b: L("B") }, b: { t: "merge", a: L("C"), b: L("D") } } })
     await add("provide-merge-overrides", { layer: { t: "provideMerge", self: L("A", ["B"]), that: { t: "merge", a: L("A"), b: L("B") } } })
     await add("mergeAll-empty", { layer: { t: "mergeAll", xs: [] } })
-    await add("mergeAll-single", { layer: { t: "mergeAll", xs: [L("A")] } })
+    await add("mergeAll-single-leaf", { layer: { t: "mergeAll", xs: [L("A")] } })
     await add("mergeAll-four", { layer: { t: "mergeAll", xs: [L("A"), L("B"), L("C"), L("D")] } })
     await add("provide-chain-4", { layer: { t: "provide", self: L("D", ["C"]), that: { t: "provide", self: L("C", ["B"]), that: { t: "provide", self: L("B", ["A"]), that: L("A") } } } })
     await add("provideMerge-chain-4", { layer: { t: "provideMerge", self: L("D", ["C", "B", "A"]), that: { t: "provideMerge", self: L("C", ["B", "A"]), that: { t: "provideMerge", self: L("B", ["A"]), that: L("A") } } } })
@@ -102,6 +111,102 @@ export const suite = {
     await add("fail-shared-once", { shared: { a: L("A", [], { fail: true }) }, layer: { t: "merge", a: ref("a"), b: ref("a") } })
     await add("fail-fresh-twice", { shared: { a: L("A", [], { fail: true }) }, layer: { t: "merge", a: { t: "fresh", l: ref("a") }, b: { t: "fresh", l: ref("a") } } })
     await add("merge-override-provide", { layer: { t: "provide", self: L("C", ["A"]), that: { t: "merge", a: L("A"), b: L("A") } } })
+
+    // Wave 19: orElse, catchAll, retry, updateService, memoMap/fresh, scoped finalizer ordering
+    await add("orElse-succeeds-no-fallback", { layer: { t: "orElse", self: L("A"), fallback: L("B") } })
+    await add("orElse-fails-uses-fallback", { layer: { t: "orElse", self: L("A", [], { fail: true }), fallback: L("B") } })
+    await add("orElse-both-fail", { layer: { t: "orElse", self: L("A", [], { fail: true }), fallback: L("B", [], { fail: true }) } })
+    await add("orElse-chained-3", { layer: { t: "orElse", self: { t: "orElse", self: L("A", [], { fail: true }), fallback: L("B", [], { fail: true }) }, fallback: L("C") } })
+    await add("orElse-releases-partial-dep", { layer: { t: "orElse", self: { t: "provide", self: L("B", ["A"], { fail: true }), that: L("A") }, fallback: L("C") } })
+    await add("orElse-with-shared-dep", {
+      shared: { a: L("A") },
+      layer: { t: "provide", self: { t: "orElse", self: L("B", ["A"], { fail: true }), fallback: L("C", ["A"]) }, that: ref("a") }
+    })
+    await add("orElse-inside-merge", { layer: { t: "merge", a: { t: "orElse", self: L("A", [], { fail: true }), fallback: L("A2") }, b: L("B") } })
+    await add("orElse-inside-provide", { layer: { t: "provide", self: L("C", ["B"]), that: { t: "orElse", self: L("B", [], { fail: true }), fallback: L("B") } } })
+    await add("catchAll-succeeds", { layer: { t: "catchAll", self: L("A"), fallback: L("B") } })
+    await add("catchAll-recovers", { layer: { t: "catchAll", self: L("A", [], { fail: true }), fallback: L("B") } })
+    await add("catchAll-fallback-fails", { layer: { t: "catchAll", self: L("A", [], { fail: true }), fallback: L("B", [], { fail: true }) } })
+    await add("catchAll-nested", { layer: { t: "catchAll", self: { t: "catchAll", self: L("A", [], { fail: true }), fallback: L("B", [], { fail: true }) }, fallback: L("C") } })
+    await add("catchAll-with-dep", { layer: { t: "provide", self: { t: "catchAll", self: L("B", ["A"], { fail: true }), fallback: L("C", ["A"]) }, that: L("A") } })
+    await add("retry-0-succeeds", { layer: { t: "retry", l: L("A"), times: 2 } })
+    await add("retry-1-then-succeeds", { layer: { t: "retry", l: L("A", [], { failTimes: 1 }), times: 2 } })
+    await add("retry-2-then-succeeds", { layer: { t: "retry", l: L("A", [], { failTimes: 2 }), times: 2 } })
+    await add("retry-exhausted", { layer: { t: "retry", l: L("A", [], { failTimes: 3 }), times: 2 } })
+    await add("retry-zero-times-fails", { layer: { t: "retry", l: L("A", [], { failTimes: 1 }), times: 0 } })
+    await add("retry-with-dep-provides-once", {
+      shared: { a: L("A") },
+      layer: { t: "provide", self: { t: "retry", l: L("B", ["A"], { failTimes: 1 }), times: 2 }, that: ref("a") }
+    })
+    await add("retry-then-orElse", { layer: { t: "orElse", self: { t: "retry", l: L("A", [], { failTimes: 3 }), times: 1 }, fallback: L("B") } })
+    await add("updateService-basic", { layer: { t: "provide", self: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: ":updated" }, that: L("A") } })
+    await add("updateService-chained", { layer: { t: "provide", self: { t: "updateService", l: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: ":1" }, name: "A", suffix: ":2" }, that: L("A") } })
+    await add("updateService-in-provideMerge", { layer: { t: "provideMerge", self: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: "!" }, that: L("A") } })
+    await add("updateService-two-consumers", {
+      shared: { a: L("A") },
+      layer: {
+        t: "merge",
+        a: { t: "provide", self: { t: "updateService", l: L("B", ["A"]), name: "A", suffix: ":b" }, that: ref("a") },
+        b: { t: "provide", self: L("C", ["A"]), that: ref("a") }
+      }
+    })
+    await add("fresh-breaks-memo-in-merge", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: ref("a"), b: { t: "fresh", l: ref("a") } }
+    })
+    await add("fresh-both-sides", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: { t: "fresh", l: ref("a") }, b: { t: "fresh", l: ref("a") } }
+    })
+    await add("fresh-diamond-shared-vs-fresh", {
+      shared: { a: L("A") },
+      layer: {
+        t: "merge",
+        a: { t: "provide", self: L("B", ["A"]), that: ref("a") },
+        b: { t: "provide", self: L("C", ["A"]), that: { t: "fresh", l: ref("a") } }
+      }
+    })
+    await add("memo-shared-3-way", {
+      shared: { a: L("A") },
+      layer: {
+        t: "mergeAll",
+        xs: [
+          { t: "provide", self: L("B", ["A"]), that: ref("a") },
+          { t: "provide", self: L("C", ["A"]), that: ref("a") },
+          { t: "provide", self: L("D", ["A"]), that: ref("a") }
+        ]
+      }
+    })
+    await add("provideMerge-chain-3", {
+      layer: { t: "provideMerge", self: { t: "provideMerge", self: L("C", ["B"]), that: L("B", ["A"]) }, that: L("A") }
+    })
+    await add("provideMerge-shared-base", {
+      shared: { a: L("A") },
+      layer: {
+        t: "merge",
+        a: { t: "provideMerge", self: L("B", ["A"]), that: ref("a") },
+        b: { t: "provideMerge", self: L("C", ["A"]), that: ref("a") }
+      }
+    })
+    await add("mergeAll-4-layers", { layer: { t: "mergeAll", xs: [L("A"), L("B"), L("C"), L("D")] } })
+    await add("mergeAll-fail-3rd-releases-1st-2nd", { layer: { t: "mergeAll", xs: [L("A"), L("B"), L("C", [], { fail: true }), L("D")] } })
+    await add("provide-fail-in-middle-chain", {
+      layer: { t: "provide", self: { t: "provide", self: L("C", ["B"]), that: L("B", ["A"], { fail: true }) }, that: L("A") }
+    })
+    await add("provide-fail-at-top-releases-chain", {
+      layer: { t: "provide", self: { t: "provide", self: L("C", ["B"], { fail: true }), that: L("B", ["A"]) }, that: L("A") }
+    })
+    await add("provideMerge-fail-at-self-releases-that", {
+      layer: { t: "provideMerge", self: L("B", ["A"], { fail: true }), that: L("A") }
+    })
+    await add("provideMerge-fail-at-that", {
+      layer: { t: "provideMerge", self: L("B", ["A"]), that: L("A", [], { fail: true }) }
+    })
+    await add("fresh-nested-twice", {
+      shared: { a: L("A") },
+      layer: { t: "merge", a: ref("a"), b: { t: "fresh", l: { t: "fresh", l: ref("a") } } }
+    })
+    await add("mergeAll-single", { layer: { t: "mergeAll", xs: [L("A")] } })
 
     // ---- Context operations
     const runCtx = (spec) => {

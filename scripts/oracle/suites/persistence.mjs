@@ -80,6 +80,20 @@ export const suite = {
     }
     for (const [id, ops] of Object.entries(kvCases)) out.push({ id: "kv/" + id, op: "kv", in: { ops }, out: await runKv(ops) })
 
+    const addKv = async (id, ops) => out.push({ id: "kv/" + id, op: "kv", in: { ops }, out: await runKv(ops) })
+    await addKv("bytes-empty-and-binary", [op("setBytes", "e", []), op("getBytes", "e"), op("setBytes", "b", [0, 1, 127, 128, 255]), op("getBytes", "b"), op("size")])
+    await addKv("bytes-overwrite-string", [op("set", "k", "hello"), op("setBytes", "k", [65, 66]), op("getBytes", "k"), op("set", "k", "world"), op("get", "k")])
+    await addKv("clearPrefix-selective", [op("set", "a/1", "1"), op("set", "a/2", "2"), op("set", "b/1", "3"), op("clearPrefix", "a/"), op("keys"), op("size")])
+    await addKv("clearPrefix-empty-match", [op("set", "x", "1"), op("clearPrefix", "y/"), op("keys"), op("size")])
+    await addKv("clearPrefix-all", [op("set", "p:1", "1"), op("set", "p:2", "2"), op("clearPrefix", ""), op("isEmpty"), op("size")])
+    await addKv("prefix-remove-and-has", [pre("p/", "set", "a", "1"), pre("p/", "set", "b", "2"), pre("p/", "has", "a"), pre("p/", "remove", "a"), pre("p/", "has", "a"), pre("p/", "keys"), pre("p/", "size")])
+    await addKv("prefix-clear-isolates", [op("set", "k", "root"), pre("s/", "set", "k", "sub"), pre("s/", "clear"), op("get", "k"), pre("s/", "get", "k"), pre("s/", "isEmpty")])
+    await addKv("unicode-keys-values", [op("set", "键/1", "值一"), op("set", "café", "☕"), op("get", "键/1"), op("get", "café"), op("has", "键/1"), op("keys")])
+    await addKv("remove-missing-keeps-state", [op("set", "a", "1"), op("remove", "missing"), op("size"), op("isEmpty"), op("get", "a")])
+    await addKv("empty-key-and-value", [op("set", "", ""), op("has", ""), op("get", ""), op("size"), op("remove", ""), op("isEmpty")])
+    await addKv("overwrite-many-times", [op("set", "k", "v1"), op("set", "k", "v2"), op("set", "k", "v3"), op("get", "k"), op("size"), op("keys")])
+    await addKv("prefix-bytes-roundtrip", [pre("ns/", "setBytes", "bin", [10, 20, 30]), pre("ns/", "getBytes", "bin"), pre("ns/", "has", "bin"), op("keys")])
+
     // ---- Persistence store bytes ------------------------------------------
     const schemas = {
       string: Schema.String,
@@ -117,6 +131,18 @@ export const suite = {
           case "get": results.push(exitJson(yield* store.get(new Req({ id: a[0] })))); break
           case "remove": yield* store.remove(new Req({ id: a[0] })); results.push(null); break
           case "clear": yield* store.clear; results.push(null); break
+          case "getMany": {
+            const ks = a[0].map((k) => new Req({ id: k }))
+            const xs = yield* store.getMany(ks)
+            results.push(xs.map(exitJson))
+            break
+          }
+          case "setMany": {
+            const pairs = a[0].map(([k, ex]) => [new Req({ id: k }), exitOf(ex)])
+            yield* store.setMany(pairs)
+            results.push(null)
+            break
+          }
           case "sleep": yield* TestClock.adjust(Duration.millis(a[0])); results.push(null); break
           case "raw": yield* kv.set(a[0], a[1]); results.push(null); break
           default: throw new Error("unknown persistence op " + o.o)
@@ -152,6 +178,23 @@ export const suite = {
     await addP("die-and-remove", { storeId: "dr", success: "string", error: "errString", ops: [op("set", "k", { die: "crash" }), op("get", "k"), op("remove", "k"), op("get", "k")] })
     await addP("remove-missing-idempotent", { storeId: "rm", success: "string", error: "errString", ops: [op("remove", "nope"), op("set", "a", { ok: "1" }), op("remove", "a"), op("remove", "a"), op("get", "a")] })
     await addP("clear-empty-and-reuse", { storeId: "ce", success: "string", error: "errString", ops: [op("clear"), op("set", "a", { ok: "1" }), op("clear"), op("set", "a", { ok: "2" }), op("get", "a")] })
+
+    await addP("getMany-all-hit", { storeId: "gm1", success: "string", error: "errString", ops: [op("set", "a", { ok: "1" }), op("set", "b", { ok: "2" }), op("getMany", ["a", "b"])] })
+    await addP("getMany-partial-hit", { storeId: "gm2", success: "string", error: "errString", ops: [op("set", "a", { ok: "1" }), op("getMany", ["a", "missing", "b"])] })
+    await addP("getMany-empty", { storeId: "gm3", success: "string", error: "errString", ops: [op("set", "a", { ok: "1" }), op("getMany", [])] })
+    await addP("getMany-duplicates", { storeId: "gm4", success: "string", error: "errString", ops: [op("set", "a", { ok: "1" }), op("getMany", ["a", "a", "z", "a"])] })
+    await addP("getMany-mixed-exits", { storeId: "gm5", success: "string", error: "errString", ops: [op("set", "ok", { ok: "v" }), op("set", "er", { err: "e" }), op("set", "di", { die: "d" }), op("getMany", ["ok", "er", "di", "none"])] })
+    await addP("getMany-with-ttl-expiry", { storeId: "gm6", success: "string", error: "errString", ttl: { ok: 100, err: 50 }, ops: [op("set", "a", { ok: "1" }), op("set", "e", { err: "x" }), op("sleep", 60), op("getMany", ["a", "e"]), op("sleep", 50), op("getMany", ["a", "e"])] })
+    await addP("setMany-basic", { storeId: "sm1", success: "string", error: "errString", ops: [op("setMany", [["a", { ok: "1" }], ["b", { ok: "2" }]]), op("getMany", ["a", "b"])] })
+    await addP("setMany-empty", { storeId: "sm2", success: "string", error: "errString", ops: [op("setMany", []), op("get", "a")] })
+    await addP("setMany-overwrite", { storeId: "sm3", success: "string", error: "errString", ops: [op("set", "a", { ok: "old" }), op("setMany", [["a", { ok: "new" }], ["b", { err: "e" }]]), op("getMany", ["a", "b"])] })
+    await addP("setMany-then-clear", { storeId: "sm4", success: "string", error: "errString", ops: [op("setMany", [["a", { ok: "1" }], ["b", { ok: "2" }]]), op("clear"), op("getMany", ["a", "b"])] })
+    await addP("setMany-with-ttl", { storeId: "sm5", success: "string", error: "errString", ttl: { ok: 100, err: 40 }, ops: [op("setMany", [["a", { ok: "1" }], ["b", { err: "e" }]]), op("sleep", 50), op("getMany", ["a", "b"])] })
+    await addP("ttl-boundary-minus-1", { storeId: "tb1", success: "string", error: "errString", ttl: { ok: 100, err: 100 }, ops: [op("set", "a", { ok: "1" }), op("sleep", 99), op("get", "a"), op("sleep", 1), op("get", "a")] })
+    await addP("ttl-overwrite-extends-2", { storeId: "tb2", success: "string", error: "errString", ttl: { ok: 100, err: 100 }, ops: [op("set", "a", { ok: "1" }), op("sleep", 80), op("set", "a", { ok: "2" }), op("sleep", 80), op("get", "a"), op("sleep", 30), op("get", "a")] })
+    await addP("ttl-remove-after-expiry", { storeId: "tb3", success: "string", error: "errString", ttl: { ok: 50, err: 50 }, ops: [op("set", "a", { ok: "1" }), op("sleep", 60), op("remove", "a"), op("get", "a")] })
+    await addP("ttl-zero-ok", { storeId: "tb4", success: "string", error: "errString", ttl: { ok: 0, err: 100 }, ops: [op("set", "a", { ok: "1" }), op("get", "a"), op("set", "e", { err: "x" }), op("get", "e")] })
+    await addP("int-and-bool-batch", { storeId: "ib1", success: "number", error: "errString", ops: [op("setMany", [["a", { ok: 0 }], ["b", { ok: -42 }], ["c", { ok: 999 }]]), op("getMany", ["a", "b", "c"])] })
 
     // ---- PersistedCache -------------------------------------------------------
     const runCache = (spec) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
@@ -195,6 +238,18 @@ export const suite = {
     await addC("invalidate-then-l2-miss", { capacity: 10, ttl: 1000, errTtl: 1000, memTtl: 100, ops: [op("get", "a"), op("sleep", 150), op("invalidate", "a"), op("get", "a")] })
     await addC("capacity-2-evict-hits-l2", { capacity: 2, ttl: 1000, errTtl: 1000, memTtl: 1000, ops: [op("get", "a"), op("get", "b"), op("get", "c"), op("get", "a"), op("get", "b")] })
     await addC("error-invalidate-recompute", { capacity: 10, ttl: 1000, errTtl: 1000, memTtl: 1000, ops: [op("get", "e1"), op("get", "e1"), op("invalidate", "e1"), op("get", "e1")] })
+    await addC("lru-refresh-order", { capacity: 2, ttl: 1000, errTtl: 1000, memTtl: 1000, ops: [op("get", "a"), op("get", "b"), op("get", "a"), op("get", "c"), op("get", "a"), op("get", "b")] })
+    await addC("mem-ttl-exact-boundary", { capacity: 10, ttl: 500, errTtl: 500, memTtl: 100, ops: [op("get", "a"), op("sleep", 99), op("get", "a"), op("sleep", 1), op("get", "a")] })
+    await addC("l2-ttl-exact-boundary", { capacity: 10, ttl: 200, errTtl: 200, memTtl: 50, ops: [op("get", "a"), op("sleep", 199), op("get", "a"), op("sleep", 1), op("get", "a")] })
+    await addC("err-ttl-shorter-than-mem", { capacity: 10, ttl: 500, errTtl: 50, memTtl: 200, ops: [op("get", "e1"), op("sleep", 60), op("get", "e1"), op("sleep", 150), op("get", "e1")] })
+    await addC("err-ttl-longer-than-mem", { capacity: 10, ttl: 500, errTtl: 300, memTtl: 50, ops: [op("get", "e1"), op("sleep", 100), op("get", "e1"), op("sleep", 250), op("get", "e1")] })
+    await addC("zero-l2-ttl", { capacity: 10, ttl: 0, errTtl: 0, memTtl: 100, ops: [op("get", "a"), op("get", "a"), op("sleep", 120), op("get", "a")] })
+    await addC("zero-mem-ttl", { capacity: 10, ttl: 500, errTtl: 500, memTtl: 0, ops: [op("get", "a"), op("get", "a"), op("sleep", 10), op("get", "a")] })
+    await addC("multi-keys-interleaved-invalidate", { capacity: 5, ttl: 1000, errTtl: 1000, memTtl: 1000, ops: [op("get", "a"), op("get", "b"), op("get", "c"), op("invalidate", "b"), op("get", "a"), op("get", "b"), op("get", "c")] })
+    await addC("invalidate-twice-idempotent", { capacity: 5, ttl: 1000, errTtl: 1000, memTtl: 1000, ops: [op("get", "a"), op("invalidate", "a"), op("invalidate", "a"), op("get", "a")] })
+    await addC("multiple-errors-isolated", { capacity: 10, ttl: 500, errTtl: 100, memTtl: 50, ops: [op("get", "e1"), op("get", "e2"), op("sleep", 60), op("get", "e1"), op("sleep", 50), op("get", "e2")] })
+    await addC("recompute-refreshes-l2", { capacity: 10, ttl: 100, errTtl: 100, memTtl: 50, ops: [op("get", "a"), op("sleep", 110), op("get", "a"), op("sleep", 60), op("get", "a")] })
+    await addC("capacity-3-evict", { capacity: 3, ttl: 1000, errTtl: 1000, memTtl: 1000, ops: [op("get", "a"), op("get", "b"), op("get", "c"), op("get", "d"), op("get", "a")] })
     return out
   }
 }

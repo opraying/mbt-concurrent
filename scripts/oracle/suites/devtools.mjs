@@ -233,6 +233,110 @@ export const suite = {
       "metrics/gauge-bad-string": metric({ id: "g", type: "Gauge", description: null, attributes: null, state: { value: "abc" } })
     }
     for (const [id, json] of Object.entries(invalid)) addRaw("invalid/" + id, json)
+
+    // Wave 19: additional DevTools protocol frames (Span, SpanEvent, MetricsSnapshot, Response)
+    addRes("null", null)
+    addRes("number", 42)
+    addRes("array", [])
+    addRes("empty-object", {})
+    addRes("metrics-request-extra", { _tag: "MetricsRequest", extra: true })
+    addRes("pong-missing-tag", { tag: "Pong" })
+
+    addReq("span/ended-boolean-true", ended(Exit.succeed(true)))
+    addReq("span/ended-boolean-false", ended(Exit.succeed(false)))
+    addReq("span/ended-string", ended(Exit.succeed("hello devtools")))
+    addReq("span/ended-array", ended(Exit.succeed([1, "two", true, null])))
+    addReq("span/ended-nested-object", ended(Exit.succeed({ a: { b: [1, 2] }, c: "ok" })))
+    addReq("span/fail-boolean", ended(Exit.fail(false)))
+    addReq("span/fail-null", ended(Exit.fail(null)))
+    addReq("span/die-number", ended(Exit.die(999)))
+    addReq("span/die-object", ended(Exit.die({ reason: "oom", code: 137 })))
+    addReq("span/interrupt-zero", ended(Exit.interrupt(0)))
+    addReq("span/unicode-name", span({ name: "span/日本語/🚀" }))
+    addReq("span/large-timestamps", span({ status: { _tag: "Started", startTime: 9007199254740991000n } }))
+    addReq("span/with-external-parent", span({
+      parent: Option.some({
+        _tag: "ExternalSpan",
+        spanId: "1111222233334444",
+        traceId: "aaaabbbbccccddddeeeeffff00001111",
+        sampled: true,
+        context: { mapUnsafe: new Map() }
+      })
+    }))
+    addReq("span/with-nested-span-parent", span({
+      name: "child",
+      parent: Option.some(span({ name: "parent", spanId: "9999888877776666" }))
+    }))
+
+    addReq("event/basic", {
+      _tag: "SpanEvent",
+      traceId: "0123456789abcdef0123456789abcdef",
+      spanId: "a1b2c3d4e5f60718",
+      name: "cache.hit",
+      startTime: 1700000000000000100n,
+      attributes: { key: "user:1", hit: true }
+    })
+    addReq("event/empty-attrs", {
+      _tag: "SpanEvent",
+      traceId: "0123456789abcdef0123456789abcdef",
+      spanId: "a1b2c3d4e5f60718",
+      name: "tick",
+      startTime: 0n,
+      attributes: {}
+    })
+    addReq("event/unicode", {
+      _tag: "SpanEvent",
+      traceId: "0123456789abcdef0123456789abcdef",
+      spanId: "a1b2c3d4e5f60718",
+      name: "事件:café",
+      startTime: 123456789n,
+      attributes: { msg: "你好", count: 3 }
+    })
+
+    addReq("metrics/empty-snapshot", { _tag: "MetricsSnapshot", metrics: [] })
+    addReq("metrics/counter-incremental-true", {
+      _tag: "MetricsSnapshot",
+      metrics: [{ id: "req_inc", type: "Counter", description: "inc", attributes: { env: "prod" }, state: { count: 100, incremental: true } }]
+    })
+    addReq("metrics/counter-bigint", {
+      _tag: "MetricsSnapshot",
+      metrics: [{ id: "big_c", type: "Counter", description: undefined, attributes: undefined, state: { count: 9007199254740993n, incremental: false } }]
+    })
+    addReq("metrics/gauge-negative-float", {
+      _tag: "MetricsSnapshot",
+      metrics: [{ id: "temp", type: "Gauge", description: "Celsius", attributes: { loc: "hk" }, state: { value: -4.25 } }]
+    })
+    addReq("metrics/gauge-bigint", {
+      _tag: "MetricsSnapshot",
+      metrics: [{ id: "mem", type: "Gauge", description: undefined, attributes: undefined, state: { value: 1099511627776n } }]
+    })
+    addReq("metrics/frequency-multi", {
+      _tag: "MetricsSnapshot",
+      metrics: [{ id: "codes", type: "Frequency", description: "HTTP", attributes: { svc: "api" }, state: { occurrences: new Map([["200", 50], ["404", 3], ["500", 1]]) } }]
+    })
+    addReq("metrics/histogram-multi-bucket", {
+      _tag: "MetricsSnapshot",
+      metrics: [{ id: "lat", type: "Histogram", description: "ms", attributes: undefined, state: { buckets: [[10, 2], [50, 5], [100, 8]], count: 8, min: 1.5, max: 95.0, sum: 312.5 } }]
+    })
+    addReq("metrics/summary-multi-quantile", {
+      _tag: "MetricsSnapshot",
+      metrics: [{ id: "dur", type: "Summary", description: "s", attributes: { op: "query" }, state: { quantiles: [[0.5, 1.2], [0.9, 3.4], [0.99, undefined]], count: 20, min: 0.1, max: 4.5, sum: 28.0 } }]
+    })
+    addReq("metrics/all-five-types", {
+      _tag: "MetricsSnapshot",
+      metrics: [
+        { id: "c1", type: "Counter", description: undefined, attributes: undefined, state: { count: 1, incremental: false } },
+        { id: "g1", type: "Gauge", description: undefined, attributes: undefined, state: { value: 2.5 } },
+        { id: "f1", type: "Frequency", description: undefined, attributes: undefined, state: { occurrences: new Map([["ok", 4]]) } },
+        { id: "h1", type: "Histogram", description: undefined, attributes: undefined, state: { buckets: [[1, 1]], count: 1, min: 0.5, max: 0.5, sum: 0.5 } },
+        { id: "s1", type: "Summary", description: undefined, attributes: undefined, state: { quantiles: [[0.5, 1]], count: 1, min: 1, max: 1, sum: 1 } }
+      ]
+    })
+
+    addRaw("invalid/ping-not-object", "Ping")
+    addRaw("invalid/span-missing-name", { _tag: "Span", spanId: "a", traceId: "b", sampled: true, attributes: {}, status: { _tag: "Started", startTime: "0" }, parent: { _tag: "None" } })
+    addRaw("invalid/event-missing-spanId", { _tag: "SpanEvent", traceId: "b", name: "e", startTime: "0", attributes: {} })
+    addRaw("invalid/unknown-request-tag", { _tag: "UnknownReq" })
     return out
   }
 }

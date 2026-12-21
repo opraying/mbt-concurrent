@@ -594,6 +594,14 @@ async fn McpServer::http_post(
   let session = self.select_http_session(headers, is_initialize) catch {
     HttpReject(status, error) => return reject_response(status, error, raw_id)
   }
+  let is_jsonrpc = input is Object(m) && m.get("jsonrpc") is Some(String("2.0"))
+  if !is_jsonrpc {
+    return json_rpc_error_response(
+      200,
+      McpError::invalid_request("Invalid Request"),
+      raw_id,
+    )
+  }
   let msg = JsonRpcMessage::from_json(input) catch {
     _ =>
       return json_rpc_error_response(

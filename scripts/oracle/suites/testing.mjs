@@ -50,6 +50,25 @@ export const suite = {
             case "setTime":
               yield* TestClock.setTime(step.ms)
               break
+            case "forkTimeout": {
+              const eff = Effect.as(Effect.sleep(Duration.millis(step.sleepMs)), step.id).pipe(
+                Effect.timeoutOption(Duration.millis(step.timeoutMs)),
+                Effect.map((opt) => Option.isSome(opt) ? "some:" + opt.value : "none")
+              )
+              fibers[step.id] = yield* Effect.forkChild(eff)
+              break
+            }
+            case "forkChained": {
+              const eff = Effect.sleep(Duration.millis(step.ms1)).pipe(
+                Effect.flatMap(() => Effect.sleep(Duration.millis(step.ms2))),
+                Effect.as(step.id)
+              )
+              fibers[step.id] = yield* Effect.forkChild(eff)
+              break
+            }
+            case "interrupt":
+              yield* Fiber.interrupt(fibers[step.id])
+              break
             default:
               throw new Error("testing oracle: unknown clock step " + step.t)
           }
@@ -128,6 +147,178 @@ export const suite = {
       {
         id: "clock/zero-sleep",
         steps: [{ t: "forkSleep", id: "a", ms: 0 }, { t: "adjust", ms: 0 }]
+      },
+      {
+        id: "clock/timeout-expires-exact",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 200, timeoutMs: 100 },
+          { t: "adjust", ms: 100 }
+        ]
+      },
+      {
+        id: "clock/timeout-short-of-expiry",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 200, timeoutMs: 100 },
+          { t: "adjust", ms: 99 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/timeout-sleep-wins",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 50, timeoutMs: 200 },
+          { t: "adjust", ms: 50 },
+          { t: "adjust", ms: 200 }
+        ]
+      },
+      {
+        id: "clock/timeout-past-both",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 500, timeoutMs: 100 },
+          { t: "adjust", ms: 600 }
+        ]
+      },
+      {
+        id: "clock/timeout-setTime-expires",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 300, timeoutMs: 150 },
+          { t: "setTime", ms: 150 }
+        ]
+      },
+      {
+        id: "clock/timeout-setTime-sleep-wins",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 100, timeoutMs: 300 },
+          { t: "setTime", ms: 100 }
+        ]
+      },
+      {
+        id: "clock/timeout-two-racing",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 50, timeoutMs: 100 },
+          { t: "forkTimeout", id: "b", sleepMs: 200, timeoutMs: 100 },
+          { t: "adjust", ms: 50 },
+          { t: "adjust", ms: 50 }
+        ]
+      },
+      {
+        id: "clock/timeout-1ms-sleep",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 1, timeoutMs: 100 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/interrupt-before-sleep",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 100 },
+          { t: "adjust", ms: 50 },
+          { t: "interrupt", id: "a" },
+          { t: "adjust", ms: 100 }
+        ]
+      },
+      {
+        id: "clock/interrupt-one-of-two",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 100 },
+          { t: "forkSleep", id: "b", ms: 100 },
+          { t: "interrupt", id: "a" },
+          { t: "adjust", ms: 100 }
+        ]
+      },
+      {
+        id: "clock/interrupt-after-done",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 50 },
+          { t: "adjust", ms: 50 },
+          { t: "interrupt", id: "a" }
+        ]
+      },
+      {
+        id: "clock/interrupt-twice",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 100 },
+          { t: "interrupt", id: "a" },
+          { t: "interrupt", id: "a" },
+          { t: "adjust", ms: 100 }
+        ]
+      },
+      {
+        id: "clock/interrupt-timeout-fiber",
+        steps: [
+          { t: "forkTimeout", id: "a", sleepMs: 200, timeoutMs: 100 },
+          { t: "adjust", ms: 40 },
+          { t: "interrupt", id: "a" },
+          { t: "adjust", ms: 200 }
+        ]
+      },
+      {
+        id: "clock/chained-sleep-stepped",
+        steps: [
+          { t: "forkChained", id: "a", ms1: 100, ms2: 150 },
+          { t: "adjust", ms: 100 },
+          { t: "adjust", ms: 100 },
+          { t: "adjust", ms: 50 }
+        ]
+      },
+      {
+        id: "clock/chained-sleep-two-fibers",
+        steps: [
+          { t: "forkChained", id: "a", ms1: 50, ms2: 100 },
+          { t: "forkChained", id: "b", ms1: 100, ms2: 50 },
+          { t: "adjust", ms: 50 },
+          { t: "adjust", ms: 50 },
+          { t: "adjust", ms: 50 }
+        ]
+      },
+      {
+        id: "clock/chained-sleep-interrupt-mid",
+        steps: [
+          { t: "forkChained", id: "a", ms1: 100, ms2: 150 },
+          { t: "adjust", ms: 100 },
+          { t: "interrupt", id: "a" },
+          { t: "adjust", ms: 200 }
+        ]
+      },
+      {
+        id: "clock/setTime-backward-then-forward",
+        steps: [
+          { t: "setTime", ms: 500 },
+          { t: "forkSleep", id: "a", ms: 100 },
+          { t: "setTime", ms: 100 },
+          { t: "adjust", ms: 499 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/sleep-after-setTime",
+        steps: [
+          { t: "setTime", ms: 1000 },
+          { t: "forkSleep", id: "a", ms: 250 },
+          { t: "adjust", ms: 249 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/three-same-deadline",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 150 },
+          { t: "forkSleep", id: "b", ms: 150 },
+          { t: "forkSleep", id: "c", ms: 150 },
+          { t: "adjust", ms: 149 },
+          { t: "adjust", ms: 1 }
+        ]
+      },
+      {
+        id: "clock/staggered-with-interrupt",
+        steps: [
+          { t: "forkSleep", id: "a", ms: 50 },
+          { t: "forkSleep", id: "b", ms: 100 },
+          { t: "forkSleep", id: "c", ms: 150 },
+          { t: "adjust", ms: 50 },
+          { t: "interrupt", id: "b" },
+          { t: "adjust", ms: 100 }
+        ]
       }
     ]
 
@@ -143,37 +334,38 @@ export const suite = {
     const runConsole = (steps) =>
       Effect.gen(function*() {
         for (const step of steps) {
-          const msg = step.msg
+          const args = step.args !== undefined ? step.args : [step.msg]
           switch (step.t) {
             case "log":
-              yield* Console.log(msg)
+              yield* Console.log(...args)
               break
             case "error":
-              yield* Console.error(msg)
+              yield* Console.error(...args)
               break
             case "warn":
-              yield* Console.warn(msg)
+              yield* Console.warn(...args)
               break
             case "info":
-              yield* Console.info(msg)
+              yield* Console.info(...args)
               break
             case "debug":
-              yield* Console.debug(msg)
+              yield* Console.debug(...args)
               break
             case "trace":
-              yield* Console.trace(msg)
+              yield* Console.trace(...args)
               break
             default:
               throw new Error("testing oracle: unknown console step " + step.t)
           }
         }
+        const norm = (xs) => xs.map((x) => x === null ? "null" : String(x))
         return {
-          log: yield* TestConsole.logLines,
-          error: yield* TestConsole.errorLines,
-          warn: yield* TestConsole.warnLines,
-          info: yield* TestConsole.infoLines,
-          debug: yield* TestConsole.debugLines,
-          trace: yield* TestConsole.traceLines
+          log: norm(yield* TestConsole.logLines),
+          error: norm(yield* TestConsole.errorLines),
+          warn: norm(yield* TestConsole.warnLines),
+          info: norm(yield* TestConsole.infoLines),
+          debug: norm(yield* TestConsole.debugLines),
+          trace: norm(yield* TestConsole.traceLines)
         }
       }).pipe(Effect.provide(TestConsole.layer), Effect.runPromise)
 
@@ -209,7 +401,19 @@ export const suite = {
       },
       { id: "console/empty-string", steps: [{ t: "log", msg: "" }, { t: "error", msg: "" }] },
       { id: "console/unicode", steps: [{ t: "log", msg: "你好" }, { t: "info", msg: "café" }, { t: "warn", msg: "🙂" }] },
-      { id: "console/spaces", steps: [{ t: "log", msg: "  leading" }, { t: "log", msg: "trailing  " }, { t: "log", msg: "a b c" }] }
+      { id: "console/spaces", steps: [{ t: "log", msg: "  leading" }, { t: "log", msg: "trailing  " }, { t: "log", msg: "a b c" }] },
+      { id: "console/multi-arg-log", steps: [{ t: "log", args: ["a", "b", "c"] }] },
+      { id: "console/multi-arg-mixed", steps: [{ t: "log", args: ["count", 42, true, false, null] }] },
+      { id: "console/non-string-numbers", steps: [{ t: "info", args: [0, -1, 3.5] }] },
+      { id: "console/non-string-error", steps: [{ t: "error", args: ["code", 500, false] }] },
+      { id: "console/non-string-warn", steps: [{ t: "warn", args: [true, null, "warn"] }] },
+      { id: "console/non-string-debug-trace", steps: [{ t: "debug", args: [1, 2] }, { t: "trace", args: [3, 4] }] },
+      { id: "console/empty-args", steps: [{ t: "log", args: [] }, { t: "error", args: [] }] },
+      { id: "console/newlines-tabs", steps: [{ t: "log", msg: "line1\nline2" }, { t: "warn", msg: "a\tb" }] },
+      { id: "console/multi-arg-interleaved", steps: [{ t: "log", args: ["x", 1] }, { t: "error", args: ["y", 2] }, { t: "log", args: ["z", 3] }] },
+      { id: "console/repeated-messages", steps: [{ t: "info", msg: "dup" }, { t: "info", msg: "dup" }, { t: "info", msg: "dup" }] },
+      { id: "console/json-like-strings", steps: [{ t: "log", msg: "{\"a\":1}" }, { t: "debug", msg: "[1,2,3]" }] },
+      { id: "console/all-levels-multi", steps: [{ t: "log", args: ["L", 1] }, { t: "error", args: ["E", 2] }, { t: "warn", args: ["W", 3] }, { t: "info", args: ["I", 4] }, { t: "debug", args: ["D", 5] }, { t: "trace", args: ["T", 6] }] }
     ]
 
     for (const spec of consoleScripts) {

@@ -66,10 +66,18 @@ async fn otest_settle(
   tc : @Concurrent.TestClock,
   unfinished : Int32,
 ) -> Unit noraise {
+  let mut last = -1
+  let mut stable = 0
   for _ in 0..<200 {
-    if tc.pending_count() >= unfinished {
-      @async.pause()
-      break
+    let cur = tc.pending_count()
+    if cur >= unfinished && cur == last {
+      stable = stable + 1
+      if stable >= 6 {
+        break
+      }
+    } else {
+      stable = 0
+      last = cur
     }
     @async.pause()
   }
@@ -126,6 +134,48 @@ async fn otest_clock(input : Json) -> Json {
           @async.pause()
           otest_settle(tc, otest_unfinished(fibers))
         }
+        "forkTimeout" => {
+          let id = otest_str(step, "id")
+          let sleep_ms = otest_i64(o.get("sleepMs"))
+          let timeout_ms = otest_i64(o.get("timeoutMs"))
+          let task : @Async.Task[String, String] = @Async.Task::sleep(
+              @Concurrent.Duration::millis(sleep_ms),
+              clock~,
+            )
+            .as_(id)
+            .timeout_option(@Concurrent.Duration::millis(timeout_ms), clock~)
+            .map(opt => {
+              match opt {
+                Some(v) => "some:\{v}"
+                None => "none"
+              }
+            })
+          fibers[id] = @Async.Fiber::fork_task(group, task)
+          otest_settle(tc, otest_unfinished(fibers))
+        }
+        "forkChained" => {
+          let id = otest_str(step, "id")
+          let ms1 = otest_i64(o.get("ms1"))
+          let ms2 = otest_i64(o.get("ms2"))
+          let task : @Async.Task[String, String] = @Async.Task::sleep(
+              @Concurrent.Duration::millis(ms1),
+              clock~,
+            )
+            .flat_map(_ => {
+              @Async.Task::sleep(@Concurrent.Duration::millis(ms2), clock~)
+            })
+            .as_(id)
+          fibers[id] = @Async.Fiber::fork_task(group, task)
+          otest_settle(tc, otest_unfinished(fibers))
+        }
+        "interrupt" => {
+          let id = otest_str(step, "id")
+          if fibers.get(id) is Some(f) {
+            ignore(f.interrupt())
+          }
+          @async.pause()
+          @async.pause()
+        }
         _ => fail("testing oracle: unknown clock step \{t}")
       }
       let entry : Map[String, Json] = Map([("t", Json::string(t))])
@@ -173,14 +223,49 @@ fn otest_console(input : Json) -> Json raise {
     guard step is Object(o) && o.get("t") is Some(String(t)) else {
       fail("testing oracle: bad console step")
     }
-    let msg = otest_str(step, "msg")
+    let args : Array[String] = match o.get("args") {
+      Some(Array(xs)) =>
+        xs.map(x => {
+          match x {
+            String(s) => s
+            Number(n, repr~) =>
+              match repr {
+                Some(r) => r
+                None => n.to_string()
+              }
+            True => "true"
+            False => "false"
+            Null => "null"
+            _ => x.stringify()
+          }
+        })
+      _ => [otest_str(step, "msg")]
+    }
     match t {
-      "log" => c.log_line(msg)
-      "error" => c.error(msg)
-      "warn" => c.warn(msg)
-      "info" => c.info(msg)
-      "debug" => c.debug(msg)
-      "trace" => c.trace(msg)
+      "log" =>
+        for msg in args {
+          c.log_line(msg)
+        }
+      "error" =>
+        for msg in args {
+          c.error(msg)
+        }
+      "warn" =>
+        for msg in args {
+          c.warn(msg)
+        }
+      "info" =>
+        for msg in args {
+          c.info(msg)
+        }
+      "debug" =>
+        for msg in args {
+          c.debug(msg)
+        }
+      "trace" =>
+        for msg in args {
+          c.trace(msg)
+        }
       _ => fail("testing oracle: unknown console step \{t}")
     }
   }

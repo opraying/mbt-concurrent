@@ -918,6 +918,387 @@ export const suite = {
       }
     ])
 
+    // Wave 19: additional OTLP traces, metrics, and logs cases
+    const fillSpan = (sp) => ({
+      attributes: [],
+      droppedAttributesCount: 0,
+      events: [],
+      droppedEventsCount: 0,
+      links: [],
+      droppedLinksCount: 0,
+      status: { code: 0 },
+      ...sp
+    })
+    const extraTraces = [
+      ["span-all-kinds-batch", {
+        resourceSpans: [{
+          resource: serviceResource,
+          scopeSpans: [{
+            scope: { name: "wave19", version: "1.0" },
+            spans: [1, 2, 3, 4, 5].map((k) => fillSpan({
+              traceId: "0102030405060708090a0b0c0d0e0f10",
+              spanId: "000000000000000" + k,
+              name: "kind-" + k,
+              kind: k,
+              startTimeUnixNano: String(k * 100),
+              endTimeUnixNano: String(k * 100 + 50),
+              attributes: [attr("k", { intValue: String(k) })],
+              status: { code: k === 3 ? 2 : 1, message: k === 3 ? "err" : "" }
+            }))
+          }]
+        }]
+      }],
+      ["span-parent-and-tracestate", {
+        resourceSpans: [{
+          resource: serviceResource,
+          scopeSpans: [{
+            scope: { name: "ts" },
+            spans: [fillSpan({
+              traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              spanId: "bbbbbbbbbbbbbbbb",
+              parentSpanId: "cccccccccccccccc",
+              traceState: "rojo=00f067aa0ba902b7,congo=t61rcWkgMzE",
+              name: "child-span",
+              kind: 2,
+              startTimeUnixNano: "1000",
+              endTimeUnixNano: "2000",
+              attributes: [attr("http.method", { stringValue: "POST" }), attr("http.status_code", { intValue: "201" })],
+              droppedAttributesCount: 2,
+              flags: 257
+            })]
+          }]
+        }]
+      }],
+      ["span-rich-events-and-links", {
+        resourceSpans: [{
+          resource: serviceResource,
+          scopeSpans: [{
+            scope: { name: "ev" },
+            spans: [fillSpan({
+              traceId: "11111111111111111111111111111111",
+              spanId: "2222222222222222",
+              name: "with-events-links",
+              kind: 1,
+              startTimeUnixNano: "10",
+              endTimeUnixNano: "90",
+              events: [
+                { timeUnixNano: "20", name: "ev1", attributes: [attr("a", { stringValue: "x" })], droppedAttributesCount: 1 },
+                { timeUnixNano: "50", name: "ev2", attributes: [attr("b", { boolValue: true }), attr("c", { doubleValue: 3.14 })], droppedAttributesCount: 0 }
+              ],
+              droppedEventsCount: 3,
+              links: [
+                { traceId: "33333333333333333333333333333333", spanId: "4444444444444444", traceState: "k=v", attributes: [attr("rel", { stringValue: "parent" })], droppedAttributesCount: 0, flags: 1 },
+                { traceId: "55555555555555555555555555555555", spanId: "6666666666666666", attributes: [], droppedAttributesCount: 2 }
+              ],
+              droppedLinksCount: 1,
+              status: { code: 2, message: "boom" }
+            })]
+          }]
+        }]
+      }],
+      ["span-multi-resource-batch", {
+        resourceSpans: [
+          { resource: { attributes: [attr("service.name", { stringValue: "svc-a" })], droppedAttributesCount: 0 }, scopeSpans: [{ scope: { name: "s1" }, spans: [fillSpan({ traceId: "01010101010101010101010101010101", spanId: "0202020202020202", name: "a", kind: 1, startTimeUnixNano: "1", endTimeUnixNano: "2" })] }] },
+          { resource: { attributes: [attr("service.name", { stringValue: "svc-b" })], droppedAttributesCount: 1 }, scopeSpans: [{ scope: { name: "s2" }, spans: [fillSpan({ traceId: "03030303030303030303030303030303", spanId: "0404040404040404", name: "b", kind: 1, startTimeUnixNano: "3", endTimeUnixNano: "4" })] }] }
+        ]
+      }],
+      ["span-kvlist-and-nested-array-attrs", {
+        resourceSpans: [{
+          resource: serviceResource,
+          scopeSpans: [{
+            scope: { name: "kv" },
+            spans: [fillSpan({
+              traceId: "abcdef0123456789abcdef0123456789",
+              spanId: "0123456789abcdef",
+              name: "nested-attrs",
+              kind: 1,
+              startTimeUnixNano: "100",
+              endTimeUnixNano: "200",
+              attributes: [
+                attr("meta", { kvlistValue: { values: [attr("k1", { stringValue: "v1" }), attr("k2", { intValue: "42" })] } }),
+                attr("matrix", { arrayValue: { values: [{ arrayValue: { values: [{ intValue: "1" }, { intValue: "2" }] } }] } })
+              ]
+            })]
+          }]
+        }]
+      }],
+      ["span-status-unset-and-ok", {
+        resourceSpans: [{
+          resource: serviceResource,
+          scopeSpans: [{
+            scope: { name: "st" },
+            spans: [
+              fillSpan({ traceId: "1234567890abcdef1234567890abcdef", spanId: "1234567890abcdef", name: "unset", kind: 1, startTimeUnixNano: "1", endTimeUnixNano: "2", status: { code: 0 } }),
+              fillSpan({ traceId: "1234567890abcdef1234567890abcdef", spanId: "fedcba0987654321", name: "ok", kind: 1, startTimeUnixNano: "2", endTimeUnixNano: "3", status: { code: 1, message: "fine" } })
+            ]
+          }]
+        }]
+      }],
+      ["span-unicode-name-and-attrs", {
+        resourceSpans: [{
+          resource: serviceResource,
+          scopeSpans: [{
+            scope: { name: "uni" },
+            spans: [fillSpan({
+              traceId: "00112233445566778899aabbccddeeff",
+              spanId: "ffeeddccbbaa9988",
+              name: "处理请求/🚀",
+              kind: 1,
+              startTimeUnixNano: "50",
+              endTimeUnixNano: "60",
+              attributes: [attr("user.name", { stringValue: "café" })]
+            })]
+          }]
+        }]
+      }],
+      ["span-empty-scope-spans", {
+        resourceSpans: [{ resource: serviceResource, scopeSpans: [] }]
+      }]
+    ]
+    for (const [id, payload] of extraTraces) {
+      add("traces.protobuf", id, payload, attempt(() => enc("traces", payload)))
+    }
+
+    const extraMetrics = [
+      ["sum-monotonic-cumulative-int", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "m" },
+            metrics: [{
+              name: "requests_total",
+              description: "Total requests",
+              unit: "1",
+              sum: {
+                aggregationTemporality: 2,
+                isMonotonic: true,
+                dataPoints: [
+                  { attributes: [attr("method", { stringValue: "GET" })], startTimeUnixNano: "100", timeUnixNano: "200", asInt: "42" },
+                  { attributes: [attr("method", { stringValue: "POST" })], startTimeUnixNano: "100", timeUnixNano: "200", asInt: "7" }
+                ]
+              }
+            }]
+          }]
+        }]
+      }],
+      ["sum-non-monotonic-delta-double", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "m" },
+            metrics: [{
+              name: "balance_delta",
+              unit: "USD",
+              sum: {
+                aggregationTemporality: 1,
+                isMonotonic: false,
+                dataPoints: [{ attributes: [], startTimeUnixNano: "10", timeUnixNano: "20", asDouble: -12.5 }]
+              }
+            }]
+          }]
+        }]
+      }],
+      ["gauge-int-and-double", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "g" },
+            metrics: [{
+              name: "cpu_usage",
+              description: "CPU",
+              unit: "%",
+              gauge: {
+                dataPoints: [
+                  { attributes: [attr("core", { intValue: "0" })], timeUnixNano: "100", asDouble: 0.75 },
+                  { attributes: [attr("core", { intValue: "1" })], timeUnixNano: "100", asInt: "1" }
+                ]
+              }
+            }]
+          }]
+        }]
+      }],
+      ["gauge-with-flags-and-start-time", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "g" },
+            metrics: [{
+              name: "mem_bytes",
+              gauge: {
+                dataPoints: [{ attributes: [attr("host", { stringValue: "h1" })], startTimeUnixNano: "1", timeUnixNano: "2", asInt: "1048576", flags: 1 }]
+              }
+            }]
+          }]
+        }]
+      }],
+      ["histogram-full-bounds", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "h" },
+            metrics: [{
+              name: "http_latency",
+              unit: "ms",
+              histogram: {
+                aggregationTemporality: 2,
+                dataPoints: [{
+                  attributes: [attr("route", { stringValue: "/api" })],
+                  startTimeUnixNano: "1000",
+                  timeUnixNano: "2000",
+                  count: 5,
+                  sum: 125.5,
+                  bucketCounts: [1, 2, 1, 1],
+                  explicitBounds: [10.0, 50.0, 100.0],
+                  min: 5.0,
+                  max: 110.5
+                }]
+              }
+            }]
+          }]
+        }]
+      }],
+      ["histogram-delta-no-minmax", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "h" },
+            metrics: [{
+              name: "queue_wait",
+              histogram: {
+                aggregationTemporality: 1,
+                dataPoints: [{
+                  attributes: [],
+                  startTimeUnixNano: "1",
+                  timeUnixNano: "2",
+                  count: 0,
+                  bucketCounts: [0, 0],
+                  explicitBounds: [1.0]
+                }]
+              }
+            }]
+          }]
+        }]
+      }],
+      ["summary-multiple-quantiles", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "s" },
+            metrics: [{
+              name: "rpc_duration",
+              unit: "s",
+              summary: {
+                dataPoints: [{
+                  attributes: [attr("svc", { stringValue: "auth" })],
+                  startTimeUnixNano: "10",
+                  timeUnixNano: "20",
+                  count: 100,
+                  sum: 45.2,
+                  quantileValues: [
+                    { quantile: 0.0, value: 0.01 },
+                    { quantile: 0.5, value: 0.35 },
+                    { quantile: 0.95, value: 0.9 },
+                    { quantile: 1.0, value: 2.1 }
+                  ]
+                }]
+              }
+            }]
+          }]
+        }]
+      }],
+      ["metrics-multi-resource-batch", {
+        resourceMetrics: [
+          { resource: { attributes: [attr("service.name", { stringValue: "r1" })], droppedAttributesCount: 0 }, scopeMetrics: [{ scope: { name: "s1" }, metrics: [{ name: "m1", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "1", asInt: "1" }] } }] }] },
+          { resource: { attributes: [attr("service.name", { stringValue: "r2" })], droppedAttributesCount: 0 }, scopeMetrics: [{ scope: { name: "s2" }, metrics: [{ name: "m2", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "2", asDouble: 2.5 }] } }] }] }
+        ]
+      }],
+      ["metrics-empty-resource-metrics", { resourceMetrics: [] }],
+      ["metrics-mixed-types-same-scope", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "mixed", version: "2.0" },
+            metrics: [
+              { name: "c", sum: { aggregationTemporality: 2, isMonotonic: true, dataPoints: [{ attributes: [], timeUnixNano: "1", asInt: "10" }] } },
+              { name: "g", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "1", asDouble: 3.5 }] } },
+              { name: "h", histogram: { aggregationTemporality: 2, dataPoints: [{ attributes: [], timeUnixNano: "1", count: 1, sum: 2.0, bucketCounts: [1, 0], explicitBounds: [5.0] }] } }
+            ]
+          }]
+        }]
+      }],
+      ["metrics-negative-int-gauge", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "g" },
+            metrics: [{ name: "temp", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "1", asInt: "-273" }] } }]
+          }]
+        }]
+      }],
+      ["metrics-large-int-counter", {
+        resourceMetrics: [{
+          resource: serviceResource,
+          scopeMetrics: [{
+            scope: { name: "c" },
+            metrics: [{ name: "bytes", sum: { aggregationTemporality: 2, isMonotonic: true, dataPoints: [{ attributes: [], timeUnixNano: "1", asInt: "9007199254740991" }] } }]
+          }]
+        }]
+      }]
+    ]
+    for (const [id, payload] of extraMetrics) {
+      add("metrics.protobuf", id, payload, attempt(() => enc("metrics", payload)))
+    }
+
+    const fillLog = (lr) => ({ attributes: [], droppedAttributesCount: 0, ...lr })
+    const extraLogs = [
+      ["severity-trace", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "1", severityNumber: 1, severityText: "TRACE", body: { stringValue: "t" } })] }] }] }],
+      ["severity-debug", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "2", severityNumber: 5, severityText: "DEBUG", body: { stringValue: "d" } })] }] }] }],
+      ["severity-info", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "3", severityNumber: 9, severityText: "INFO", body: { stringValue: "i" } })] }] }] }],
+      ["severity-warn", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "4", severityNumber: 13, severityText: "WARN", body: { stringValue: "w" } })] }] }] }],
+      ["severity-fatal", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "5", severityNumber: 21, severityText: "FATAL", body: { stringValue: "f" } })] }] }] }],
+      ["wave19-body-kvlist", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "6", severityNumber: 9, body: { kvlistValue: { values: [attr("msg", { stringValue: "hi" }), attr("n", { intValue: "3" })] } } })] }] }] }],
+      ["wave19-body-bytes", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog({ timeUnixNano: "7", severityNumber: 9, body: { bytesValue: b64([1, 2, 3, 4]) } })] }] }] }],
+      ["multi-resource-logs", {
+        resourceLogs: [
+          { resource: { attributes: [attr("service.name", { stringValue: "a" })], droppedAttributesCount: 0 }, scopeLogs: [{ scope: { name: "s1" }, logRecords: [fillLog({ timeUnixNano: "1", body: { stringValue: "a" } })] }] },
+          { resource: { attributes: [attr("service.name", { stringValue: "b" })], droppedAttributesCount: 0 }, scopeLogs: [{ scope: { name: "s2" }, logRecords: [fillLog({ timeUnixNano: "2", body: { stringValue: "b" } })] }] }
+        ]
+      }],
+      ["empty-resource-logs", { resourceLogs: [] }],
+      ["trace-correlation-with-flags", {
+        resourceLogs: [{
+          resource: serviceResource,
+          scopeLogs: [{
+            scope: { name: "corr", version: "1.0" },
+            logRecords: [fillLog({
+              timeUnixNano: "100",
+              observedTimeUnixNano: "105",
+              severityNumber: 17,
+              severityText: "ERROR",
+              body: { stringValue: "failed" },
+              attributes: [attr("err.type", { stringValue: "Timeout" })],
+              flags: 1,
+              traceId: "0123456789abcdef0123456789abcdef",
+              spanId: "0123456789abcdef"
+            })]
+          }]
+        }]
+      }],
+      ["unicode-log-body", { resourceLogs: [{ resource: serviceResource, scopeLogs: [{ scope: { name: "u" }, logRecords: [fillLog({ timeUnixNano: "9", body: { stringValue: "日志: 日本語 & émoji 🎉" } })] }] }] }],
+      ["multi-scope-logs", {
+        resourceLogs: [{
+          resource: serviceResource,
+          scopeLogs: [
+            { scope: { name: "s1" }, logRecords: [fillLog({ timeUnixNano: "1", body: { stringValue: "one" } })] },
+            { scope: { name: "s2" }, logRecords: [fillLog({ timeUnixNano: "2", body: { stringValue: "two" } })] }
+          ]
+        }]
+      }]
+    ]
+    for (const [id, payload] of extraLogs) {
+      logPayloads.push([id, payload])
+    }
+
     for (const [id, payload] of logPayloads) {
       add("logs.protobuf", id, payload, attempt(() => enc("logs", payload)))
     }

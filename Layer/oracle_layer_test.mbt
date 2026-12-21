@@ -50,6 +50,11 @@ fn oly_layer(
       let name = oly_str(node, "name")
       let needs = oly_strs(o.get("needs"))
       let fails = o.get("fail") is Some(True)
+      let fail_times : Int32 = match o.get("failTimes") {
+        Some(Number(n, ..)) => n.to_int()
+        _ => 0
+      }
+      let attempts : Ref[Int32] = { val: 0, }
       let tag = oly_tag(env, name)
       let need_tags = needs.map(n => oly_tag(env, n))
       @Layer.Layer::scoped(
@@ -61,7 +66,8 @@ fn oly_layer(
               _ => "?"
             }
           })
-          if fails {
+          attempts.val = attempts.val + 1
+          if fails || (fail_times > 0 && attempts.val <= fail_times) {
             env.log.push(Json::string("fail:\{name}"))
             return Failure("err:\{name}")
           }
@@ -119,6 +125,63 @@ fn oly_layer(
     "fresh" => {
       guard o.get("l") is Some(l) else { fail("layer oracle: bad fresh") }
       oly_layer(env, shared_specs, l).fresh()
+    }
+    "orElse" => {
+      let self_l = oly_layer(
+        env,
+        shared_specs,
+        o.get("self").unwrap_or(Json::null()),
+      )
+      let fb_l = oly_layer(
+        env,
+        shared_specs,
+        o.get("fallback").unwrap_or(Json::null()),
+      )
+      self_l.or_else(() => fb_l)
+    }
+    "catchAll" => {
+      let self_l = oly_layer(
+        env,
+        shared_specs,
+        o.get("self").unwrap_or(Json::null()),
+      )
+      let fb_l = oly_layer(
+        env,
+        shared_specs,
+        o.get("fallback").unwrap_or(Json::null()),
+      )
+      self_l.catch_all(e => {
+        env.log.push(Json::string("caught:\{e}"))
+        fb_l
+      })
+    }
+    "retry" => {
+      let inner = oly_layer(
+        env,
+        shared_specs,
+        o.get("l").unwrap_or(Json::null()),
+      )
+      let times = match o.get("times") {
+        Some(Number(n, ..)) => n.to_int()
+        _ => 0
+      }
+      inner.retry(@Schedule.StepSchedule::recurs(times))
+    }
+    "updateService" => {
+      let inner = oly_layer(
+        env,
+        shared_specs,
+        o.get("l").unwrap_or(Json::null()),
+      )
+      let name = oly_str(node, "name")
+      let suffix = oly_str(node, "suffix")
+      let tag = oly_tag(env, name)
+      inner.update_service(tag, v => {
+        match v {
+          String(s) => Json::string(s + suffix)
+          _ => v
+        }
+      })
     }
     t => fail("layer oracle: unknown node \{t}")
   }
