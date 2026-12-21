@@ -332,6 +332,370 @@ export const suite = {
       }
     }
 
+    // ---- Extended RFC 7638 JWK thumbprint edge cases (private fields ignored, extra members ignored, P-384/P-521/Ed25519 priv)
+    {
+      const extraJwks = [
+        [
+          "ec_p256_extra_members",
+          {
+            kty: "EC",
+            crv: "P-256",
+            x: "MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4",
+            y: "4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM",
+            kid: "ignored-kid",
+            alg: "ES256",
+            use: "sig",
+            key_ops: ["verify"]
+          }
+        ],
+        [
+          "ec_p384",
+          {
+            kty: "EC",
+            crv: "P-384",
+            x: "lInTxl8fjLKp_UCrxI0WDklahi-7-_6JbtiHjiUWRvOYBIa0wQ1Y6_T3t5m7b2u_",
+            y: "y6N1IC-2mXxHreETBW7K3mBJTbvlbhjp5kgapXBOWmIWkhjHZhKCuvHBgs4_H234"
+          }
+        ],
+        [
+          "okp_ed25519_priv",
+          {
+            kty: "OKP",
+            crv: "Ed25519",
+            x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+            d: "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
+            kid: "ed-priv"
+          }
+        ],
+        ["rsa_missing_e", { kty: "RSA", n: "AQAB" }],
+        ["okp_missing_x", { kty: "OKP", crv: "Ed25519" }],
+        ["unknown_kty", { kty: "unknown", k: "AAAA" }]
+      ]
+      for (const [id, parsed] of extraJwks) {
+        const tp = await runExit(Jwk.thumbprint(parsed))
+        add("jwk.thumbprint", `ext:${id}`, parsed, tp.raised ? { raised: true } : tp.value)
+        if (!tp.raised) {
+          const uri = await runExit(Jwk.thumbprintUri(parsed))
+          add("jwk.thumbprintUri", `ext:${id}`, parsed, uri.raised ? { raised: true } : uri.value)
+        }
+      }
+    }
+
+    // ---- JWS security & wire edge cases (alg:none, alg mismatch, crit, b64, strict base64url padding, segments)
+    {
+      const crypto = await import("node:crypto")
+      const hs256Bytes = new Uint8Array(32).fill(11)
+      const hs384Bytes = new Uint8Array(48).fill(11)
+      const hs256Key = await Effect.runPromise(
+        Jwk.importSecret(
+          Redacted.make({ kty: "oct", k: b64url(hs256Bytes), kid: "sec-256", alg: "HS256", use: "sig" }),
+          "HS256"
+        ).pipe(Effect.provide(cryptoLayer))
+      )
+      const hs384Key = await Effect.runPromise(
+        Jwk.importSecret(
+          Redacted.make({ kty: "oct", k: b64url(hs384Bytes), kid: "sec-384", alg: "HS384", use: "sig" }),
+          "HS384"
+        ).pipe(Effect.provide(cryptoLayer))
+      )
+      const signRawHs256 = (hdrObj, payloadStr) => {
+        const h = b64url(enc.encode(JSON.stringify(hdrObj)))
+        const p = b64url(enc.encode(payloadStr))
+        const sig = crypto.createHmac("sha256", hs256Bytes).update(`${h}.${p}`).digest()
+        return `${h}.${p}.${b64url(sig)}`
+      }
+      const validHs256 = signRawHs256({ alg: "HS256", kid: "sec-256" }, "hello")
+      const validHs384 = Redacted.value(
+        await Effect.runPromise(Jws.sign(enc.encode("hello"), hs384Key).pipe(Effect.provide(cryptoLayer)))
+      )
+      const [vh, vp, vs] = validHs256.split(".")
+      const secTokens = [
+        ["alg_none_empty_sig", `${b64url(enc.encode('{"alg":"none"}'))}.${vp}.`],
+        ["alg_none_with_sig", signRawHs256({ alg: "none" }, "hello")],
+        ["alg_mismatch_hs384_token", validHs384],
+        ["alg_mismatch_header_hs384", signRawHs256({ alg: "HS384" }, "hello")],
+        ["crit_nonempty", signRawHs256({ alg: "HS256", crit: ["x-ext"], "x-ext": true }, "hello")],
+        ["crit_empty_array", signRawHs256({ alg: "HS256", crit: [] }, "hello")],
+        ["b64_false", signRawHs256({ alg: "HS256", b64: false }, "hello")],
+        ["b64_true", signRawHs256({ alg: "HS256", b64: true }, "hello")],
+        ["pad_header", `${vh}=.${vp}.${vs}`],
+        ["pad_payload", `${vh}.${vp}=.${vs}`],
+        ["pad_sig", `${vh}.${vp}.${vs}=`],
+        ["non_b64url_plus", `${vh}.${vp}+${vs.slice(1)}`],
+        ["whitespace_in_token", ` ${validHs256}`],
+        ["newline_in_token", `${validHs256}\n`],
+        ["two_segments", `${vh}.${vp}`],
+        ["four_segments", `${vh}.${vp}.${vs}.extra`],
+        ["empty_sig", `${vh}.${vp}.`],
+        ["empty_payload_valid_sig", signRawHs256({ alg: "HS256", kid: "sec-256" }, "")],
+        ["non_object_header", `${b64url(enc.encode("[]"))}.${vp}.${vs}`]
+      ]
+      for (const [id, tok] of secTokens) {
+        const v = await runExit(Jws.verify(tok, hs256Key))
+        add(
+          "jws.verify",
+          `sec:${id}`,
+          { token: tok, alg: "HS256", key: Array.from(hs256Bytes), kid: "sec-256" },
+          v.raised
+            ? { raised: true }
+            : {
+                payload: new TextDecoder().decode(v.value.payload),
+                alg: v.value.protectedHeader.alg,
+                kid: v.value.protectedHeader.kid ?? null
+              }
+        )
+      }
+    }
+
+    // ---- JWT verify (pinned Clock: exp/nbf/iat boundaries, clockTolerance, maxTokenAge, iss/aud/sub/typ/requiredClaims)
+    {
+      const Clock = await load("Clock")
+      const nowSec = 1700000000
+      const nowMs = nowSec * 1000
+      const fixedClock = {
+        currentTimeMillis: Effect.succeed(nowMs),
+        currentTimeNanos: Effect.succeed(BigInt(nowMs) * 1000000n),
+        currentTimeMillisUnsafe: () => nowMs,
+        currentTimeNanosUnsafe: () => BigInt(nowMs) * 1000000n,
+        monotonicTimeNanos: Effect.succeed(0n),
+        monotonicTimeNanosUnsafe: () => 0n,
+        sleep: () => Effect.void
+      }
+      const jwtLayer = Layer.mergeAll(cryptoLayer, Layer.succeed(Clock.Clock, fixedClock))
+      const runJwt = async (eff) => {
+        try {
+          return { ok: true, value: await Effect.runPromise(eff.pipe(Effect.provide(jwtLayer))) }
+        } catch {
+          return { raised: true }
+        }
+      }
+      const keyBytes = new Uint8Array(32).fill(13)
+      const key = await Effect.runPromise(
+        Jwk.importSecret(
+          Redacted.make({ kty: "oct", k: b64url(keyBytes), kid: "jwt-v", alg: "HS256", use: "sig" }),
+          "HS256"
+        ).pipe(Effect.provide(jwtLayer))
+      )
+      const signJwt = async (claims, header = { typ: "JWT" }) =>
+        Redacted.value(
+          await Effect.runPromise(Jwt.sign(Schema.Unknown, claims, key, header).pipe(Effect.provide(jwtLayer)))
+        )
+
+      const jwtCases = [
+        // exp boundaries
+        ["exp_future", { sub: "u1", exp: nowSec + 1 }, { typ: "JWT" }, {}],
+        ["exp_exact_now", { sub: "u1", exp: nowSec }, { typ: "JWT" }, {}],
+        ["exp_past_1s", { sub: "u1", exp: nowSec - 1 }, { typ: "JWT" }, {}],
+        ["exp_past_5s_tol_5s", { sub: "u1", exp: nowSec - 5 }, { typ: "JWT" }, { clockTolerance: 5000 }],
+        ["exp_past_5s_tol_6s", { sub: "u1", exp: nowSec - 5 }, { typ: "JWT" }, { clockTolerance: 6000 }],
+        ["exp_past_5s_tol_4s", { sub: "u1", exp: nowSec - 5 }, { typ: "JWT" }, { clockTolerance: 4000 }],
+        // nbf boundaries
+        ["nbf_past", { sub: "u1", nbf: nowSec - 1 }, { typ: "JWT" }, {}],
+        ["nbf_exact_now", { sub: "u1", nbf: nowSec }, { typ: "JWT" }, {}],
+        ["nbf_future_1s", { sub: "u1", nbf: nowSec + 1 }, { typ: "JWT" }, {}],
+        ["nbf_future_5s_tol_5s", { sub: "u1", nbf: nowSec + 5 }, { typ: "JWT" }, { clockTolerance: 5000 }],
+        ["nbf_future_5s_tol_4s", { sub: "u1", nbf: nowSec + 5 }, { typ: "JWT" }, { clockTolerance: 4000 }],
+        // iat + maxTokenAge
+        ["iat_now_max_60s", { sub: "u1", iat: nowSec }, { typ: "JWT" }, { maxTokenAge: 60000 }],
+        ["iat_60s_ago_max_60s", { sub: "u1", iat: nowSec - 60 }, { typ: "JWT" }, { maxTokenAge: 60000 }],
+        ["iat_61s_ago_max_60s", { sub: "u1", iat: nowSec - 61 }, { typ: "JWT" }, { maxTokenAge: 60000 }],
+        ["iat_65s_ago_max_60s_tol_5s", { sub: "u1", iat: nowSec - 65 }, { typ: "JWT" }, { maxTokenAge: 60000, clockTolerance: 5000 }],
+        ["iat_65s_ago_max_60s_tol_6s", { sub: "u1", iat: nowSec - 65 }, { typ: "JWT" }, { maxTokenAge: 60000, clockTolerance: 6000 }],
+        ["iat_missing_max_age", { sub: "u1" }, { typ: "JWT" }, { maxTokenAge: 60000 }],
+        ["iat_future_no_max_age", { sub: "u1", iat: nowSec + 10 }, { typ: "JWT" }, {}],
+        ["iat_future_with_max_age", { sub: "u1", iat: nowSec + 10 }, { typ: "JWT" }, { maxTokenAge: 60000 }],
+        ["iat_future_5s_with_max_age_tol_5s", { sub: "u1", iat: nowSec + 5 }, { typ: "JWT" }, { maxTokenAge: 60000, clockTolerance: 5000 }],
+        // iss
+        ["iss_match_single", { iss: "https://a.example" }, { typ: "JWT" }, { issuer: "https://a.example" }],
+        ["iss_mismatch_single", { iss: "https://b.example" }, { typ: "JWT" }, { issuer: "https://a.example" }],
+        ["iss_missing", { sub: "u1" }, { typ: "JWT" }, { issuer: "https://a.example" }],
+        ["iss_match_array", { iss: "https://b.example" }, { typ: "JWT" }, { issuer: ["https://a.example", "https://b.example"] }],
+        ["iss_mismatch_array", { iss: "https://c.example" }, { typ: "JWT" }, { issuer: ["https://a.example", "https://b.example"] }],
+        // aud
+        ["aud_str_match_str", { aud: "api" }, { typ: "JWT" }, { audience: "api" }],
+        ["aud_str_mismatch_str", { aud: "web" }, { typ: "JWT" }, { audience: "api" }],
+        ["aud_str_match_arr", { aud: "api" }, { typ: "JWT" }, { audience: ["web", "api"] }],
+        ["aud_arr_match_str", { aud: ["web", "api"] }, { typ: "JWT" }, { audience: "api" }],
+        ["aud_arr_match_arr", { aud: ["web", "api"] }, { typ: "JWT" }, { audience: ["mobile", "api"] }],
+        ["aud_arr_mismatch_arr", { aud: ["web", "admin"] }, { typ: "JWT" }, { audience: ["mobile", "api"] }],
+        ["aud_missing", { sub: "u1" }, { typ: "JWT" }, { audience: "api" }],
+        // sub
+        ["sub_match", { sub: "alice" }, { typ: "JWT" }, { subject: "alice" }],
+        ["sub_mismatch", { sub: "bob" }, { typ: "JWT" }, { subject: "alice" }],
+        ["sub_missing", { iss: "x" }, { typ: "JWT" }, { subject: "alice" }],
+        // typ (media-type normalization)
+        ["typ_exact", { sub: "u1" }, { typ: "JWT" }, { typ: "JWT" }],
+        ["typ_case_insensitive", { sub: "u1" }, { typ: "jwt" }, { typ: "JWT" }],
+        ["typ_application_prefix_token", { sub: "u1" }, { typ: "application/JWT" }, { typ: "JWT" }],
+        ["typ_application_prefix_opt", { sub: "u1" }, { typ: "JWT" }, { typ: "application/jwt" }],
+        ["typ_mismatch", { sub: "u1" }, { typ: "at+jwt" }, { typ: "JWT" }],
+        ["typ_missing", { sub: "u1" }, {}, { typ: "JWT" }],
+        // requiredClaims
+        ["req_claims_ok", { iss: "i", sub: "s", jti: "j1" }, { typ: "JWT" }, { requiredClaims: ["iss", "sub", "jti"] }],
+        ["req_claims_missing_jti", { iss: "i", sub: "s" }, { typ: "JWT" }, { requiredClaims: ["iss", "sub", "jti"] }],
+        ["req_claims_exp_present", { exp: nowSec + 60 }, { typ: "JWT" }, { requiredClaims: ["exp"] }],
+        ["req_claims_exp_missing", { sub: "s" }, { typ: "JWT" }, { requiredClaims: ["exp"] }]
+      ]
+
+      for (const [id, claims, header, opts] of jwtCases) {
+        const token = await signJwt(claims, header)
+        const v = await runJwt(Jwt.verify(Schema.Unknown, token, key, opts))
+        add(
+          "jwt.verify",
+          id,
+          { token, alg: "HS256", key: Array.from(keyBytes), kid: "jwt-v", nowMs, opts },
+          v.raised
+            ? { raised: true }
+            : {
+                claims: v.value.claims,
+                alg: v.value.protectedHeader.alg,
+                typ: v.value.protectedHeader.typ ?? null
+              }
+        )
+      }
+
+      // non-object JSON payload signed with JWS and verified as JWT
+      const nonObjPayloads = [
+        ["array_payload", "[1,2,3]"],
+        ["string_payload", '"hello"'],
+        ["invalid_json_payload", "{bad"]
+      ]
+      for (const [id, raw] of nonObjPayloads) {
+        const token = Redacted.value(
+          await Effect.runPromise(Jws.sign(enc.encode(raw), key).pipe(Effect.provide(jwtLayer)))
+        )
+        const v = await runJwt(Jwt.verify(Schema.Unknown, token, key))
+        add(
+          "jwt.verify",
+          id,
+          { token, alg: "HS256", key: Array.from(keyBytes), kid: "jwt-v", nowMs, opts: {} },
+          v.raised ? { raised: true } : { ok: true }
+        )
+      }
+
+      // jwt.decodeUnverified
+      const validJwt = await signJwt({ sub: "alice", iss: "https://ex", exp: nowSec + 10 }, { typ: "JWT" })
+      const decodeCases = [
+        ["valid", validJwt],
+        ["malformed", "not.a.jwt"],
+        ["bad_json", Redacted.value(await Effect.runPromise(Jws.sign(enc.encode("{bad"), key).pipe(Effect.provide(jwtLayer))))],
+        ["non_object", Redacted.value(await Effect.runPromise(Jws.sign(enc.encode("[1]"), key).pipe(Effect.provide(jwtLayer))))]
+      ]
+      for (const [id, token] of decodeCases) {
+        const v = await runJwt(Jwt.decodeUnverified(token))
+        add(
+          "jwt.decodeUnverified",
+          id,
+          { token },
+          v.raised
+            ? { raised: true }
+            : {
+                alg: v.value.protectedHeader.alg,
+                typ: v.value.protectedHeader.typ ?? null,
+                claims: v.value.claims
+              }
+        )
+      }
+    }
+
+    // ---- JWE dir/A256GCM header, padding, IV/tag length, non-empty CEK, and JWT malformed/fractional claims
+    {
+      const keyBytes = new Uint8Array(32).fill(7)
+      const key = await Effect.runPromise(
+        Jwk.importSecret(
+          Redacted.make({ kty: "oct", k: b64url(keyBytes), kid: "jwe-edge", alg: "dir" }),
+          "dir"
+        ).pipe(Effect.provide(jweLayer(makeSeeded(0))))
+      )
+      const good = Redacted.value(
+        await Effect.runPromise(Jwe.encrypt(enc.encode("secret"), key, { kid: "jwe-edge" }).pipe(Effect.provide(jweLayer(makeSeeded(5)))))
+      )
+      const [jh, jk, jiv, jct, jtag] = good.split(".")
+      const jweEdgeTokens = [
+        ["nonempty_cek", `${jh}.AA.${jiv}.${jct}.${jtag}`],
+        ["pad_hdr", `${jh}=.${jk}.${jiv}.${jct}.${jtag}`],
+        ["pad_iv", `${jh}.${jk}.${jiv}=.${jct}.${jtag}`],
+        ["pad_ct", `${jh}.${jk}.${jiv}.${jct}=.${jtag}`],
+        ["pad_tag", `${jh}.${jk}.${jiv}.${jct}.${jtag}=`],
+        ["short_iv", `${jh}.${jk}.${b64url(new Uint8Array(11))}.${jct}.${jtag}`],
+        ["long_iv", `${jh}.${jk}.${b64url(new Uint8Array(13))}.${jct}.${jtag}`],
+        ["short_tag", `${jh}.${jk}.${jiv}.${jct}.${b64url(new Uint8Array(15))}`],
+        ["crit_hdr", `${b64url(enc.encode('{"alg":"dir","enc":"A256GCM","crit":["x"],"x":1}'))}.${jk}.${jiv}.${jct}.${jtag}`],
+        ["wrong_enc", `${b64url(enc.encode('{"alg":"dir","enc":"A128GCM"}'))}.${jk}.${jiv}.${jct}.${jtag}`],
+        ["wrong_alg", `${b64url(enc.encode('{"alg":"A256KW","enc":"A256GCM"}'))}.${jk}.${jiv}.${jct}.${jtag}`],
+        ["four_segments", `${jh}.${jk}.${jiv}.${jct}`],
+        ["six_segments", `${jh}.${jk}.${jiv}.${jct}.${jtag}.x`]
+      ]
+      for (const [id, tok] of jweEdgeTokens) {
+        const v = await jweRun(Jwe.decrypt(tok, key), jweLayer(makeSeeded(0)))
+        add(
+          "jwe.decrypt",
+          `edge:${id}`,
+          { token: tok, key: Array.from(keyBytes), kid: "jwe-edge" },
+          v.raised ? { raised: true } : { ok: true }
+        )
+      }
+
+      // JWT fractional / malformed registered claims
+      const Clock = await load("Clock")
+      const nowSec = 1700000000
+      const nowMs = nowSec * 1000
+      const fixedClock = {
+        currentTimeMillis: Effect.succeed(nowMs),
+        currentTimeNanos: Effect.succeed(BigInt(nowMs) * 1000000n),
+        currentTimeMillisUnsafe: () => nowMs,
+        currentTimeNanosUnsafe: () => BigInt(nowMs) * 1000000n,
+        monotonicTimeNanos: Effect.succeed(0n),
+        monotonicTimeNanosUnsafe: () => 0n,
+        sleep: () => Effect.void
+      }
+      const jwtLayer = Layer.mergeAll(cryptoLayer, Layer.succeed(Clock.Clock, fixedClock))
+      const runJwt = async (eff) => {
+        try {
+          return { ok: true, value: await Effect.runPromise(eff.pipe(Effect.provide(jwtLayer))) }
+        } catch {
+          return { raised: true }
+        }
+      }
+      const hsKeyBytes = new Uint8Array(32).fill(13)
+      const hsKey = await Effect.runPromise(
+        Jwk.importSecret(
+          Redacted.make({ kty: "oct", k: b64url(hsKeyBytes), kid: "jwt-v", alg: "HS256", use: "sig" }),
+          "HS256"
+        ).pipe(Effect.provide(jwtLayer))
+      )
+      const malformedClaimPayloads = [
+        ["exp_fractional_future", JSON.stringify({ sub: "u1", exp: nowSec + 0.5 }), {}],
+        ["exp_fractional_past", JSON.stringify({ sub: "u1", exp: nowSec - 0.5 }), {}],
+        ["exp_string", JSON.stringify({ sub: "u1", exp: String(nowSec + 60) }), {}],
+        ["nbf_string", JSON.stringify({ sub: "u1", nbf: String(nowSec - 60) }), {}],
+        ["iat_string", JSON.stringify({ sub: "u1", iat: String(nowSec) }), {}],
+        ["iss_number", JSON.stringify({ iss: 123 }), {}],
+        ["sub_number", JSON.stringify({ sub: 123 }), {}],
+        ["aud_empty_array", JSON.stringify({ aud: [] }), { audience: "api" }],
+        ["aud_number_element", JSON.stringify({ aud: [123] }), {}],
+        ["jti_number", JSON.stringify({ jti: 42 }), {}]
+      ]
+      for (const [id, raw, opts] of malformedClaimPayloads) {
+        const token = Redacted.value(
+          await Effect.runPromise(Jws.sign(enc.encode(raw), hsKey, { typ: "JWT" }).pipe(Effect.provide(jwtLayer)))
+        )
+        const v = await runJwt(Jwt.verify(Schema.Unknown, token, hsKey, opts))
+        add(
+          "jwt.verify",
+          `edge:${id}`,
+          { token, alg: "HS256", key: Array.from(hsKeyBytes), kid: "jwt-v", nowMs, opts },
+          v.raised
+            ? { raised: true }
+            : {
+                claims: v.value.claims,
+                alg: v.value.protectedHeader.alg,
+                typ: v.value.protectedHeader.typ ?? null
+              }
+        )
+      }
+    }
+
     return out
   }
 }

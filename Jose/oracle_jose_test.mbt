@@ -139,6 +139,95 @@ fn ojose_key_summary(jwk : @Jose.Jwk) -> Json {
 ///|
 
 ///|
+fn ojose_str_list(j : Json?) -> Array[String]? {
+  match j {
+    Some(String(s)) => Some([s])
+    Some(Array(xs)) => {
+      let out : Array[String] = []
+      for x in xs {
+        if x is String(s) {
+          out.push(s)
+        }
+      }
+      Some(out)
+    }
+    _ => None
+  }
+}
+
+///|
+fn ojose_claim_list(j : Json?) -> Array[@Jose.JwtClaim]? {
+  match j {
+    Some(Array(xs)) => {
+      let out : Array[@Jose.JwtClaim] = []
+      for x in xs {
+        match x {
+          String("iss") => out.push(Iss)
+          String("sub") => out.push(Sub)
+          String("aud") => out.push(Aud)
+          String("exp") => out.push(Exp)
+          String("nbf") => out.push(Nbf)
+          String("iat") => out.push(Iat)
+          String("jti") => out.push(Jti)
+          String("typ") => out.push(Typ)
+          _ => ()
+        }
+      }
+      Some(out)
+    }
+    _ => None
+  }
+}
+
+///|
+fn ojose_jwt_options(
+  opts : Map[String, Json],
+  now_ms : Int64,
+) -> @Jose.JwtVerifyOptions {
+  let issuer : ArrayView[String]? = match ojose_str_list(opts.get("issuer")) {
+    Some(xs) => Some(xs[:])
+    None => None
+  }
+  let audience : ArrayView[String]? = match
+    ojose_str_list(opts.get("audience")) {
+    Some(xs) => Some(xs[:])
+    None => None
+  }
+  let subject : String? = match opts.get("subject") {
+    Some(String(s)) => Some(s)
+    _ => None
+  }
+  let typ : String? = match opts.get("typ") {
+    Some(String(s)) => Some(s)
+    _ => None
+  }
+  let clock_tolerance : @Concurrent.Duration? = match
+    opts.get("clockTolerance") {
+    Some(Number(n, ..)) => Some(@Concurrent.Duration::millis(n.to_int64()))
+    _ => None
+  }
+  let max_token_age : @Concurrent.Duration? = match opts.get("maxTokenAge") {
+    Some(Number(n, ..)) => Some(@Concurrent.Duration::millis(n.to_int64()))
+    _ => None
+  }
+  let required_claims : ArrayView[@Jose.JwtClaim]? = match
+    ojose_claim_list(opts.get("requiredClaims")) {
+    Some(xs) => Some(xs[:])
+    None => None
+  }
+  @Jose.JwtVerifyOptions::make(
+    issuer?,
+    audience?,
+    subject?,
+    typ?,
+    clock_tolerance?,
+    max_token_age?,
+    required_claims?,
+    clock=@Concurrent.Clock::fake(start_ms=now_ms),
+  )
+}
+
+///|
 fn ojose_run(op : String, input : Json) -> Json raise {
   let raised : Json = { "raised": true }
   match (op, input) {
@@ -228,6 +317,49 @@ fn ojose_run(op : String, input : Json) -> Json raise {
           header=@Jose.JoseHeader::make(typ="JWT"),
         ) {
         Success(tok) => Json::string(tok.value())
+        Failure(_) => raised
+        _ => raised
+      }
+    }
+    ("jwt.verify", Object(o)) => {
+      guard o.get("alg") is Some(String(alg)) &&
+        o.get("key") is Some(key_j) &&
+        o.get("kid") is Some(String(kid)) &&
+        o.get("token") is Some(String(token)) &&
+        o.get("nowMs") is Some(Number(now_ms, ..)) &&
+        o.get("opts") is Some(Object(opts)) else {
+        fail("jose oracle: bad jwt.verify")
+      }
+      let key = ojose_import_hmac(alg, ojose_to_bytes(key_j), kid)
+      let options = ojose_jwt_options(opts, now_ms.to_int64())
+      match @Jose.Jwt::verify(@Schema.Schema::json(), token, key, options~) {
+        Success(v) =>
+          {
+            "claims": v.claims,
+            "alg": v.protected_header.alg.name(),
+            "typ": match v.protected_header.typ {
+              Some(t) => Json::string(t)
+              None => Json::null()
+            },
+          }
+        Failure(_) => raised
+        _ => raised
+      }
+    }
+    ("jwt.decodeUnverified", Object(o)) => {
+      guard o.get("token") is Some(String(token)) else {
+        fail("jose oracle: bad jwt.decodeUnverified")
+      }
+      match @Jose.Jwt::decode_unverified(token) {
+        Success(v) =>
+          {
+            "alg": v.protected_header.alg.name(),
+            "typ": match v.protected_header.typ {
+              Some(t) => Json::string(t)
+              None => Json::null()
+            },
+            "claims": Json::object(v.claims),
+          }
         Failure(_) => raised
         _ => raised
       }

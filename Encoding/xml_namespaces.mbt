@@ -112,7 +112,12 @@ fn declare_xml_namespaces(
     let prefix : String? = if name == "xmlns" {
       Some("")
     } else if name.has_prefix("xmlns:") {
-      Some(name.clamped_view(start=6).to_owned())
+      let p = name.clamped_view(start=6).to_owned()
+      if p.is_empty() {
+        None
+      } else {
+        Some(p)
+      }
     } else {
       None
     }
@@ -284,6 +289,11 @@ fn xml_namespace_violation(
     let (attr, value) = pair
     if attr.has_prefix("xmlns:") {
       let prefix = attr.clamped_view(start=6).to_owned()
+      if prefix.is_empty() ||
+        !xml_is_valid_name(prefix) ||
+        xml_qname_colon(prefix) != -1 {
+        return Some("'\{attr}' is not a valid qualified name")
+      }
       if prefix == "xmlns" {
         return Some("the xmlns prefix must not be declared")
       }
@@ -500,7 +510,7 @@ pub fn Xml::elements_ns(
                           local_name,
                         )
                       ) {
-                      scopes.push(parent)
+                      scopes.push(next_scope)
                       continue
                     }
                     scopes.push(next_scope)
