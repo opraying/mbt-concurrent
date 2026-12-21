@@ -13,12 +13,10 @@ async test "Stdio memory: chunk-split UTF-8, CRLF lines, invalid UTF-8, sinks, a
     stdio.stdin_string().run_collect().map(parts => parts.join("")),
     Success("café\r\nline two\r\nlast"),
   )
-  // Invalid UTF-8 fails with InvalidData instead of producing garbage
+  // Invalid UTF-8 is replaced with U+FFFD, like Effect Stream.decodeText
+  // (Stream::decode_utf8 no longer fails through on_invalid)
   let (bad, _) = @Platform.Stdio::memory(stdin_chunks=[b"ok\xff\n"][:])
-  match bad.stdin_lines().run_collect() {
-    Failure(err) => assert_eq(err.kind(), Some(InvalidData))
-    other => fail("expected InvalidData, got \{other}")
-  }
+  assert_eq(bad.stdin_lines().run_collect(), Success(["ok\u{FFFD}"]))
   // String sinks encode UTF-8; byte sinks pass raw bytes through
   let words : Array[String] = ["héllo ", "wörld"]
   assert_eq(
