@@ -204,7 +204,7 @@ pub fn UrlParams::is_redacted_name(
 }
 
 ///|
-/// Copy where the value of every parameter listed in names is replaced by "REDACTED".
+/// Copy where the value of every parameter listed in names is replaced by "<redacted>".
 pub fn UrlParams::redact(
   self : UrlParams,
   names : ArrayView[String],
@@ -212,7 +212,7 @@ pub fn UrlParams::redact(
   {
     params: self.params.map(p => {
       if Headers::is_redacted_name(p.0, names) {
-        (p.0, "REDACTED")
+        (p.0, "<redacted>")
       } else {
         p
       }

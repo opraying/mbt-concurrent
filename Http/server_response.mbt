@@ -17,13 +17,18 @@ fn HttpServerResponse::build(
   headers : Headers?,
   body : HttpBody,
 ) -> HttpServerResponse {
-  {
-    status,
-    status_text: None,
-    headers: headers.unwrap_or(Headers::empty()),
-    cookies: Cookies::empty(),
-    body,
+  let mut headers = headers.unwrap_or(Headers::empty())
+  if !(body is Empty) {
+    match body.content_type() {
+      Some(ct) => headers = headers.set("content-type", ct)
+      None => ()
+    }
+    match body.content_length() {
+      Some(len) => headers = headers.set("content-length", len.to_string())
+      None => ()
+    }
   }
+  { status, status_text: None, headers, cookies: Cookies::empty(), body, }
 }
 
 ///|
@@ -339,11 +344,18 @@ pub fn HttpServerResponse::set_body(
   self : HttpServerResponse,
   body : HttpBody,
 ) -> HttpServerResponse {
-  {
-    ..self,
-    headers: self.headers.remove("content-type").remove("content-length"),
-    body,
+  let mut headers = self.headers.remove("content-type").remove("content-length")
+  if !(body is Empty) {
+    match body.content_type() {
+      Some(ct) => headers = headers.set("content-type", ct)
+      None => ()
+    }
+    match body.content_length() {
+      Some(len) => headers = headers.set("content-length", len.to_string())
+      None => ()
+    }
   }
+  { ..self, headers, body, }
 }
 
 ///|

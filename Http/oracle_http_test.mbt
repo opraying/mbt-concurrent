@@ -363,6 +363,363 @@ fn oht_run(op : String, input : Json) -> Json raise {
       }
       { "tag": kind, "value": value, "header": tag.to_string() }
     }
+    ("headers.ops", Object(spec)) => {
+      guard spec.get("init") is Some(init_j) &&
+        spec.get("steps") is Some(Array(steps)) else {
+        fail("http oracle: headers.ops")
+      }
+      let mut h = @Http.Headers::from_input(oht_str_pairs(init_j)[:])
+      for step in steps {
+        guard step is Array(parts) &&
+          parts.length() >= 2 &&
+          parts[0] is String(op_name) else {
+          fail("http oracle: headers.ops step")
+        }
+        match op_name {
+          "set" =>
+            if parts[1] is String(k) && parts[2] is String(v) {
+              h = h.set(k, v)
+            }
+          "append" =>
+            if parts[1] is String(k) && parts[2] is String(v) {
+              h = h.append(k, v)
+            }
+          "remove" => if parts[1] is String(k) { h = h.remove(k) }
+          "removeMany" =>
+            if parts[1] is Array(ks) {
+              let names = ks.filter_map(x => {
+                if x is String(s) {
+                  Some(s)
+                } else {
+                  None
+                }
+              })
+              h = h.remove_many(names[:])
+            }
+          "merge" =>
+            h = h.merge(@Http.Headers::from_input(oht_str_pairs(parts[1])[:]))
+          "redact" =>
+            match parts[1] {
+              Array(ks) => {
+                let names = ks.filter_map(x => {
+                  if x is String(s) {
+                    Some(s)
+                  } else {
+                    None
+                  }
+                })
+                h = h.redact(names=names[:])
+              }
+              _ => h = h.redact()
+            }
+          _ => fail("http oracle: headers.ops unknown " + op_name)
+        }
+      }
+      oht_pairs(h.iter().collect())
+    }
+    ("urlParams.ops", Object(spec)) => {
+      guard spec.get("init") is Some(init_j) &&
+        spec.get("steps") is Some(Array(steps)) else {
+        fail("http oracle: urlParams.ops")
+      }
+      let mut p = @Http.UrlParams::make(oht_str_pairs(init_j)[:])
+      for step in steps {
+        guard step is Array(parts) &&
+          parts.length() >= 2 &&
+          parts[0] is String(op_name) else {
+          fail("http oracle: urlParams.ops step")
+        }
+        match op_name {
+          "set" =>
+            if parts[1] is String(k) && parts[2] is String(v) {
+              p = p.set(k, v)
+            }
+          "append" =>
+            if parts[1] is String(k) && parts[2] is String(v) {
+              p = p.append(k, v)
+            }
+          "remove" => if parts[1] is String(k) { p = p.remove(k) }
+          "appendAll" => p = p.append_all(oht_str_pairs(parts[1])[:])
+          "setAll" => p = p.set_all(oht_str_pairs(parts[1])[:])
+          _ => fail("http oracle: urlParams.ops unknown " + op_name)
+        }
+      }
+      {
+        "params": oht_pairs(p.to_array()),
+        "string": Json::string(p.to_string()),
+        "firstA": oht_opt(p.get_first("a")),
+        "lastA": oht_opt(p.get_last("a")),
+      }
+    }
+    ("urlParams.redact", Object(spec)) => {
+      guard spec.get("init") is Some(init_j) &&
+        spec.get("names") is Some(Array(ks)) else {
+        fail("http oracle: urlParams.redact")
+      }
+      let p = @Http.UrlParams::make(oht_str_pairs(init_j)[:])
+      let names = ks.filter_map(x => if x is String(s) { Some(s) } else { None })
+      oht_pairs(p.redact(names[:]).to_array())
+    }
+    ("urlParams.redactUrl", Object(spec)) => {
+      guard spec.get("url") is Some(String(url)) else {
+        fail("http oracle: urlParams.redactUrl")
+      }
+      let out = match spec.get("names") {
+        Some(Array(ks)) => {
+          let names = ks.filter_map(x => {
+            if x is String(s) {
+              Some(s)
+            } else {
+              None
+            }
+          })
+          @Http.UrlParams::redact_url(url, names=names[:])
+        }
+        _ => @Http.UrlParams::redact_url(url)
+      }
+      Json::string(out)
+    }
+    ("httpBody", Object(spec)) => {
+      guard spec.get("kind") is Some(String(kind)) else {
+        fail("http oracle: httpBody")
+      }
+      let b : @Http.HttpBody = match kind {
+        "empty" => @Http.HttpBody::empty()
+        "text" => {
+          guard spec.get("s") is Some(String(s)) else {
+            fail("http oracle: text")
+          }
+          match spec.get("ct") {
+            Some(String(ct)) => @Http.HttpBody::text(s, content_type=ct)
+            _ => @Http.HttpBody::text(s)
+          }
+        }
+        "bytes" => {
+          guard spec.get("bytes") is Some(Array(xs)) else {
+            fail("http oracle: bytes")
+          }
+          let bs = Bytes::from_array(
+            xs.map(x => {
+              if x is Number(n, ..) {
+                n.to_int().to_byte()
+              } else {
+                b'\x00'
+              }
+            }),
+          )
+          match spec.get("ct") {
+            Some(String(ct)) => @Http.HttpBody::uint8_array(bs, content_type=ct)
+            _ => @Http.HttpBody::uint8_array(bs)
+          }
+        }
+        "json" => @Http.HttpBody::json(spec.get("v").unwrap_or(Json::null()))
+        "urlParams" =>
+          @Http.HttpBody::url_params(
+            @Http.UrlParams::make(oht_str_pairs(spec.get("pairs").unwrap())[:]),
+          )
+        _ => fail("http oracle: unknown body kind " + kind)
+      }
+      let tag = if b.is_empty() { "Empty" } else { "Uint8Array" }
+      {
+        "tag": Json::string(tag),
+        "contentType": oht_opt(b.content_type()),
+        "contentLength": match b.content_length() {
+          Some(n) => Json::number(n.to_double())
+          None => Json::null()
+        },
+      }
+    }
+    ("clientRequest", Object(spec)) => {
+      guard spec.get("method") is Some(String(ms)) &&
+        spec.get("url") is Some(String(url)) &&
+        spec.get("ops") is Some(Array(ops)) else {
+        fail("http oracle: clientRequest")
+      }
+      let mut r = @Http.HttpClientRequest::make(oht_method(ms), url)
+      for op_j in ops {
+        guard op_j is Array(parts) &&
+          parts.length() >= 1 &&
+          parts[0] is String(op_name) else {
+          fail("http oracle: clientRequest op")
+        }
+        match op_name {
+          "prependUrl" => if parts[1] is String(u) { r = r.prepend_url(u) }
+          "appendUrl" => if parts[1] is String(u) { r = r.append_url(u) }
+          "setUrlParam" =>
+            if parts[1] is String(k) && parts[2] is String(v) {
+              r = r.set_url_param(k, v)
+            }
+          "appendUrlParam" =>
+            if parts[1] is String(k) && parts[2] is String(v) {
+              r = r.append_url_param(k, v)
+            }
+          "setUrlParams" => r = r.set_url_params(oht_str_pairs(parts[1])[:])
+          "setHash" => if parts[1] is String(h) { r = r.set_hash(h) }
+          "removeHash" => r = r.remove_hash()
+          "setHeader" =>
+            if parts[1] is String(k) && parts[2] is String(v) {
+              r = r.set_header(k, v)
+            }
+          "appendHeader" =>
+            if parts[1] is String(k) && parts[2] is String(v) {
+              r = r.append_header(k, v)
+            }
+          "removeHeader" => if parts[1] is String(k) { r = r.remove_header(k) }
+          "basicAuth" =>
+            if parts[1] is String(u) && parts[2] is String(p) {
+              r = r.basic_auth(u, p)
+            }
+          "bearerToken" => if parts[1] is String(t) { r = r.bearer_token(t) }
+          "accept" => if parts[1] is String(a) { r = r.accept(a) }
+          "acceptJson" => r = r.accept_json()
+          "bodyText" => if parts[1] is String(t) { r = r.body_text(t) }
+          "bodyJson" => r = r.body_json(parts[1])
+          "bodyUrlParams" =>
+            r = r.body_url_params(
+              @Http.UrlParams::make(oht_str_pairs(parts[1])[:]),
+            )
+          _ => fail("http oracle: clientRequest unknown " + op_name)
+        }
+      }
+      let to_url : Json = Json::string(r.to_url().to_string()) catch {
+        _ => Json::null()
+      }
+      {
+        "method": Json::string(r.http_method.to_string()),
+        "url": Json::string(r.url),
+        "urlParams": oht_pairs(r.url_params.to_array()),
+        "hash": oht_opt(r.hash),
+        "headers": oht_pairs(r.headers.iter().collect()),
+        "bodyContentType": oht_opt(r.body.content_type()),
+        "bodyContentLength": match r.body.content_length() {
+          Some(n) => Json::number(n.to_double())
+          None => Json::null()
+        },
+        "toUrl": to_url,
+      }
+    }
+    ("serverResponse", Object(spec)) => {
+      guard spec.get("kind") is Some(String(kind)) else {
+        fail("http oracle: serverResponse")
+      }
+      let r : @Http.HttpServerResponse = match kind {
+        "empty" =>
+          match spec.get("status") {
+            Some(Number(n, ..)) =>
+              @Http.HttpServerResponse::empty(status=n.to_int())
+            _ => @Http.HttpServerResponse::empty()
+          }
+        "text" => {
+          guard spec.get("s") is Some(String(s)) else {
+            fail("http oracle: text")
+          }
+          match (spec.get("status"), spec.get("ct")) {
+            (Some(Number(st, ..)), Some(String(ct))) =>
+              @Http.HttpServerResponse::text(
+                s,
+                status=st.to_int(),
+                content_type=ct,
+              )
+            _ => @Http.HttpServerResponse::text(s)
+          }
+        }
+        "html" => {
+          guard spec.get("s") is Some(String(s)) else {
+            fail("http oracle: html")
+          }
+          @Http.HttpServerResponse::html(s)
+        }
+        "json" =>
+          @Http.HttpServerResponse::json(spec.get("v").unwrap_or(Json::null()))
+        "urlParams" =>
+          @Http.HttpServerResponse::url_params(
+            @Http.UrlParams::make(oht_str_pairs(spec.get("pairs").unwrap())[:]),
+          )
+        "redirect" => {
+          guard spec.get("loc") is Some(String(loc)) else {
+            fail("http oracle: redirect")
+          }
+          match spec.get("status") {
+            Some(Number(st, ..)) =>
+              @Http.HttpServerResponse::redirect(loc, status=st.to_int())
+            _ => @Http.HttpServerResponse::redirect(loc)
+          }
+        }
+        "ops" =>
+          @Http.HttpServerResponse::text("ok")
+          .set_status(201)
+          .set_header("X-A", "1")
+          .set_cookie(
+            "s1",
+            "v1",
+            options=oht_cookie_options({
+              "path": Json::string("/"),
+              "httpOnly": Json::boolean(true),
+            }),
+          )
+          .set_cookie("s2", "v2")
+          .remove_cookie("s2")
+        "expire" =>
+          @Http.HttpServerResponse::empty().expire_cookie(
+            "sid",
+            options=oht_cookie_options({ "path": Json::string("/") }),
+          )
+        _ => fail("http oracle: serverResponse unknown " + kind)
+      }
+      {
+        "status": Json::number(r.status.to_double()),
+        "headers": oht_pairs(r.headers.iter().collect()),
+        "cookies": Json::array(
+          r.cookies.to_set_cookie_headers().map(Json::string),
+        ),
+        "bodyContentType": oht_opt(r.body.content_type()),
+        "bodyContentLength": match r.body.content_length() {
+          Some(n) => Json::number(n.to_double())
+          None => Json::null()
+        },
+        "omitsGet": Json::boolean(r.omits_body(Get)),
+        "omitsHead": Json::boolean(r.omits_body(Head)),
+      }
+    }
+    ("clientError", Object(spec)) => {
+      guard spec.get("kind") is Some(String(kind)) &&
+        spec.get("method") is Some(String(ms)) &&
+        spec.get("url") is Some(String(url)) &&
+        spec.get("desc") is Some(String(desc)) else {
+        fail("http oracle: clientError")
+      }
+      let m = oht_method(ms)
+      let e : @Http.HttpClientError = match kind {
+        "transport" => TransportError(method_=m, url~, description=desc)
+        "invalidUrl" => InvalidUrlError(method_=m, url~, description=desc)
+        _ => EncodeError(method_=m, url~, description=desc)
+      }
+      { "message": Json::string(e.message()) }
+    }
+    ("serverError", Object(spec)) => {
+      guard spec.get("kind") is Some(String(kind)) &&
+        spec.get("method") is Some(String(ms)) &&
+        spec.get("url") is Some(String(url)) else {
+        fail("http oracle: serverError")
+      }
+      let m = oht_method(ms)
+      let desc = match spec.get("desc") {
+        Some(String(d)) => d
+        _ => ""
+      }
+      let e : @Http.HttpServerError = match kind {
+        "routeNotFound" => RouteNotFound(method_=m, url~)
+        "internalError" => InternalError(method_=m, url~, description=desc)
+        _ =>
+          RequestParseError(
+            method_=m,
+            url~,
+            description=desc,
+            body_too_large=false,
+          )
+      }
+      { "message": Json::string(e.message()) }
+    }
     _ => fail("http oracle: unknown op \{op}")
   }
 }

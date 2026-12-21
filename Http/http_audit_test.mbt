@@ -511,7 +511,7 @@ test "Http/HttpClientError accessors, request/response classification and redact
   assert_true(t.is_request_error())
   assert_eq(t.http_method(), Get)
   assert_false(t.message().contains("secret"))
-  assert_true(t.message().has_prefix("TransportError (GET "))
+  assert_true(t.message().has_prefix("Transport: boom (GET "))
   let s : @Http.HttpClientError = StatusCodeError(
     method_=Post,
     url="http://h/y",

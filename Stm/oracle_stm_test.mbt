@@ -15,6 +15,7 @@ priv enum OstmBox {
   BLock(@Stm.TxReentrantLock)
   BPubSub(@Stm.TxPubSub[Int32])
   BSubRef(@Stm.TxSubscriptionRef[Int32])
+  BPair(@Stm.TxRef[Int32], @Stm.TxRef[Int32])
 }
 
 ///|
@@ -102,6 +103,10 @@ fn ostm_make(spec : Map[String, Json]) -> OstmBox raise {
         },
       )
     "subref" => BSubRef(@Stm.TxSubscriptionRef::new(ostm_int(init)))
+    "pair" => {
+      let xs = ostm_int_list(init)
+      BPair(@Stm.TxRef::new(xs[0]), @Stm.TxRef::new(xs[1]))
+    }
     _ => BDeferred(@Stm.TxDeferred::new())
   }
 }
@@ -162,6 +167,7 @@ fn ostm_op(
     (BQueue(q), "size") => num(q.len(j))
     (BQueue(q), "isFull") => Json::boolean(q.is_full(j))
     (BQueue(q), "isEmpty") => Json::boolean(q.is_empty(j))
+    (BQueue(q), "isNonEmpty") => Json::boolean(q.is_non_empty(j))
     (BQueue(q), "clear") => ostm_ints(q.clear(j))
     (BHashMap(m), "set") => {
       m.set(j, key(0), arg(1))
@@ -197,6 +203,30 @@ fn ostm_op(
       m.set_many(j, entries[:])
       null
     }
+    (BHashMap(m), "isNonEmpty") => Json::boolean(m.is_non_empty(j))
+    (BHashMap(m), "keys") => {
+      let ks = m.keys(j)
+      ks.sort()
+      Json::array(ks.map(k => Json::string(k)))
+    }
+    (BHashMap(m), "values") => ostm_sorted_ints(m.values(j))
+    (BHashMap(m), "everyGt") => {
+      let t = arg(0)
+      Json::boolean(m.every(j, (v, _k) => v > t))
+    }
+    (BHashMap(m), "someGt") => {
+      let t = arg(0)
+      Json::boolean(m.some(j, (v, _k) => v > t))
+    }
+    (BHashMap(m), "filterGt") => {
+      let t = arg(0)
+      ostm_map_entries(m.filter(j, (v, _k) => v > t), j)
+    }
+    (BHashMap(m), "mapAdd") => {
+      let d = arg(0)
+      ostm_map_entries(m.map(j, (v, _k) => v + d), j)
+    }
+    (BHashMap(m), "reduceSum") => num(m.reduce(j, 0, (acc, v, _k) => acc + v))
     (BHashSet(s), "add") => {
       ignore(s.add(j, arg(0)))
       null
@@ -225,6 +255,21 @@ fn ostm_op(
       let other = @Stm.TxHashSet::from_view(ostm_int_list(args[0])[:])
       Json::boolean(s.is_subset(j, other))
     }
+    (BHashSet(s), "isEmpty") => Json::boolean(s.is_empty(j))
+    (BHashSet(s), "isNonEmpty") => Json::boolean(s.is_non_empty(j))
+    (BHashSet(s), "everyGt") => {
+      let t = arg(0)
+      Json::boolean(s.every(j, v => v > t))
+    }
+    (BHashSet(s), "someGt") => {
+      let t = arg(0)
+      Json::boolean(s.some(j, v => v > t))
+    }
+    (BHashSet(s), "filterEven") =>
+      ostm_sorted_ints(s.filter(j, v => v % 2 == 0).to_array(j))
+    (BHashSet(s), "mapDouble") =>
+      ostm_sorted_ints(s.map(j, v => v * 2).to_array(j))
+    (BHashSet(s), "reduceSum") => num(s.reduce(j, 0, (acc, v) => acc + v))
     (BChunk(c), "get") => ostm_ints(c.to_array(j))
     (BChunk(c), "append") => {
       c.append(j, arg(0))
@@ -256,6 +301,7 @@ fn ostm_op(
     }
     (BChunk(c), "size") => num(c.len(j))
     (BChunk(c), "isEmpty") => Json::boolean(c.is_empty(j))
+    (BChunk(c), "isNonEmpty") => Json::boolean(c.is_non_empty(j))
     (BChunk(c), "filterEven") => {
       c.filter(j, x => x % 2 == 0)
       null
@@ -287,6 +333,8 @@ fn ostm_op(
     }
     (BPq(p), "size") => num(p.len(j))
     (BPq(p), "toArray") => ostm_ints(p.to_array(j))
+    (BPq(p), "isEmpty") => Json::boolean(p.is_empty(j))
+    (BPq(p), "isNonEmpty") => Json::boolean(p.is_non_empty(j))
     (BSem(s), "available") => num(s.available(j))
     (BSem(s), "capacity") => num(s.capacity())
     (BSem(s), "tryAcquire") => Json::boolean(s.try_acquire(j, 1))
@@ -307,6 +355,29 @@ fn ostm_op(
         Some(Err(e)) => { "err": Json::string(e) }
         None => null
       }
+    (BPair(a, b), "get") => ostm_ints([a.get(j), b.get(j)])
+    (BPair(a, b), "set") => {
+      a.set(j, arg(0))
+      b.set(j, arg(1))
+      null
+    }
+    (BPair(a, b), "swap") => {
+      let x = a.get(j)
+      let y = b.get(j)
+      a.set(j, y)
+      b.set(j, x)
+      ostm_ints([y, x])
+    }
+    (BPair(a, b), "transferOrFail") => {
+      let amt = arg(0)
+      let x = a.get(j)
+      if x < amt {
+        raise OstmFailure({ "aborted": true })
+      }
+      a.set(j, x - amt)
+      b.update(j, y => y + amt)
+      ostm_ints([x - amt, b.get(j)])
+    }
     _ => fail("stm oracle: unknown op \{name}")
   }
 }
@@ -328,7 +399,12 @@ fn ostm_script(input : Json) -> Json raise {
       let rs : Array[Json] = []
       for op in ops {
         guard op is Object(o) else { return Err("bad op") }
-        rs.push(ostm_op(box, j, o) catch { e => return Err(e.to_string()) })
+        rs.push(
+          ostm_op(box, j, o) catch {
+            OstmFailure(_) => return Err("abort")
+            e => return Err(e.to_string())
+          },
+        )
       }
       if abort {
         Err("abort")
@@ -420,6 +496,32 @@ fn ostm_bop(
   let num = fn(n : Int32) { Json::number(n.to_double()) }
   let sub = fn() -> @Stm.TxSubscription[Int32] raise { subs[arg(0)] }
   match (box, name) {
+    (BPq(p), "take") =>
+      match p.take(j) {
+        Some(v) => num(v)
+        None => null
+      }
+    (BPair(a, b), "transfer") => {
+      let amt = arg(0)
+      let x = a.get(j)
+      if x < amt {
+        j.retry_tx()
+        null
+      } else {
+        a.set(j, x - amt)
+        b.update(j, y => y + amt)
+        ostm_ints([x - amt, b.get(j)])
+      }
+    }
+    (BPair(a, b), "awaitSumAtLeast") => {
+      let sum = a.get(j) + b.get(j)
+      if sum < arg(0) {
+        j.retry_tx()
+        null
+      } else {
+        num(sum)
+      }
+    }
     (BRef(r), "awaitAtLeast") => {
       let v = r.get(j)
       if v >= arg(0) {

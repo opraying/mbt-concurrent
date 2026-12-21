@@ -86,22 +86,44 @@ pub fn HttpClientError::is_request_error(self : HttpClientError) -> Bool {
 }
 
 ///|
-/// Human readable message, e.g. "StatusCodeError (404 GET /users): not ok".
+fn format_client_error_message(
+  reason : String,
+  description : String,
+  info : String,
+) -> String {
+  if description != "" {
+    "\{reason}: \{description} (\{info})"
+  } else {
+    "\{reason} error (\{info})"
+  }
+}
+
+///|
+/// Human readable message, e.g. "StatusCode: not ok (404 GET /users)".
 /// Query parameters with sensitive default names are redacted from the URL.
 pub fn HttpClientError::message(self : HttpClientError) -> String {
   let url = UrlParams::redact_url(self.url())
   let m = self.http_method()
   match self {
     TransportError(description~, ..) =>
-      "TransportError (\{m} \{url}): \{description}"
-    EncodeError(description~, ..) => "EncodeError (\{m} \{url}): \{description}"
+      format_client_error_message("Transport", description, "\{m} \{url}")
+    EncodeError(description~, ..) =>
+      format_client_error_message("Encode", description, "\{m} \{url}")
     InvalidUrlError(description~, ..) =>
-      "InvalidUrlError (\{m} \{url}): \{description}"
+      format_client_error_message("InvalidUrl", description, "\{m} \{url}")
     StatusCodeError(status~, description~, ..) =>
-      "StatusCodeError (\{status} \{m} \{url}): \{description}"
+      format_client_error_message(
+        "StatusCode",
+        description,
+        "\{status} \{m} \{url}",
+      )
     DecodeError(status~, description~, ..) =>
-      "DecodeError (\{status} \{m} \{url}): \{description}"
-    EmptyBodyError(status~, ..) => "EmptyBodyError (\{status} \{m} \{url})"
+      format_client_error_message(
+        "Decode",
+        description,
+        "\{status} \{m} \{url}",
+      )
+    EmptyBodyError(status~, ..) => "EmptyBody error (\{status} \{m} \{url})"
     RateLimiterError(error~, ..) =>
       "RateLimiterError (\{m} \{url}): rate limit exceeded (retry after \{error.retry_after})"
   }

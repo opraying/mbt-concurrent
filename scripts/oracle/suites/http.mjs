@@ -554,8 +554,11 @@ export const suite = {
       const Eff = await load("Effect")
       const Lay = await load("Layer")
       const FSy = await load("FileSystem")
-      const NFS = await import(new URL("../../../../mbt-effect/node_modules/@effect/platform-node/dist/NodeFileSystem.js", import.meta.url).href)
-      const NP = await import(new URL("../../../../mbt-effect/node_modules/@effect/platform-node/dist/NodePath.js", import.meta.url).href)
+      const { pathToFileURL } = await import("node:url")
+      const pathMod = await import("node:path")
+      const pnodeDist = process.env.EFFECT_DIR ? pathMod.resolve(process.env.EFFECT_DIR, "../@effect/platform-node/dist") : null
+      const NFS = await import(pnodeDist ? pathToFileURL(pathMod.join(pnodeDist, "NodeFileSystem.js")).href : new URL("../../../../mbt-effect/node_modules/@effect/platform-node/dist/NodeFileSystem.js", import.meta.url).href)
+      const NP = await import(pnodeDist ? pathToFileURL(pathMod.join(pnodeDist, "NodePath.js")).href : new URL("../../../../mbt-effect/node_modules/@effect/platform-node/dist/NodePath.js", import.meta.url).href)
       const plat = Lay.mergeAll(NFS.layer, NP.layer)
       const B = "----X"
       const CT = "multipart/form-data; boundary=" + B
@@ -648,6 +651,207 @@ export const suite = {
         ["file_limit", { parts: [[FF("f", "x.txt"), "XX"]], limits: { maxFileSize: 1 } }],
       ]
       for (const [id, spec] of persistedCases) add("multipart.persisted", id, spec, await runPersisted(spec))
+    }
+
+    // ---- Wave 22: Headers ops (set, append, remove, removeMany, merge, redact)
+    {
+      const hOps = [
+        ["set_append_remove", [["X-A", "1"], ["X-B", "2"]], [["set", "x-a", "9"], ["append", "X-A", "10"], ["append", "X-C", "3"], ["remove", "x-b"]]],
+        ["remove_many", [["A", "1"], ["B", "2"], ["C", "3"], ["D", "4"]], [["removeMany", ["b", "D", "missing"]]]],
+        ["merge_override", [["A", "1"], ["B", "2"]], [["merge", [["b", "20"], ["C", "30"]]]]],
+        ["redact_default", [["Authorization", "Bearer secret"], ["Cookie", "sid=1"], ["Set-Cookie", "a=1"], ["X-Api-Key", "k"], ["Content-Type", "text/plain"]], [["redact", null]]],
+        ["redact_custom", [["X-Secret", "top"], ["X-Public", "ok"], ["Authorization", "Bearer x"]], [["redact", ["x-secret"]]]],
+        ["set_cookie_append", [["Set-Cookie", "a=1"]], [["append", "set-cookie", "b=2"]]],
+      ]
+      for (const [id, init, steps] of hOps) {
+        let h = H.fromInput(init)
+        for (const [op, a, b] of steps) {
+          if (op === "set") h = H.set(h, a, b)
+          else if (op === "append") h = H.append(h, a, b)
+          else if (op === "remove") h = H.remove(h, a)
+          else if (op === "removeMany") h = H.removeMany(h, a)
+          else if (op === "merge") h = H.merge(h, H.fromInput(a))
+          else if (op === "redact") h = H.redact(h, a ?? H.CurrentRedactedNames.defaultValue())
+        }
+        add("headers.ops", id, { init, steps }, Object.entries(h).map(([k, v]) => [k, String(v)]))
+      }
+    }
+
+    // ---- Wave 22: UrlParams ops (set, append, remove, getFirst/Last/All, redact, redactUrl)
+    {
+      const uOps = [
+        ["set_append_remove", [["a", "1"], ["b", "2"], ["a", "3"]], [["set", "a", "9"], ["append", "a", "10"], ["remove", "b"]]],
+        ["append_all_and_set_all", [["x", "1"]], [["appendAll", [["x", "2"], ["y", "3"]]], ["setAll", [["x", "99"], ["z", "0"]]]]],
+        ["remove_missing_and_empty", [["a", "1"], ["a", "2"]], [["remove", "missing"], ["append", "a", "3"]]],
+      ]
+      for (const [id, init, steps] of uOps) {
+        let p = U.fromInput(init)
+        for (const [op, a, b] of steps) {
+          if (op === "set") p = U.set(p, a, b)
+          else if (op === "append") p = U.append(p, a, b)
+          else if (op === "remove") p = U.remove(p, a)
+          else if (op === "appendAll") p = U.appendAll(p, a)
+          else if (op === "setAll") p = U.setAll(p, a)
+        }
+        add("urlParams.ops", id, { init, steps }, {
+          params: p.params.map(([k, v]) => [k, v]),
+          string: U.toString(p),
+          firstA: U.getFirst(p, "a")._tag === "Some" ? U.getFirst(p, "a").value : null,
+          lastA: U.getLast(p, "a")._tag === "Some" ? U.getLast(p, "a").value : null,
+        })
+      }
+      const redactCases = [
+        ["custom_keys", [["token", "abc"], ["page", "2"], ["API_KEY", "xyz"]], ["token", "api_key"]],
+        ["no_match", [["a", "1"], ["b", "2"]], ["secret"]],
+      ]
+      for (const [id, init, names] of redactCases) {
+        const p = U.fromInput(init)
+        add("urlParams.redact", id, { init, names }, U.redact(p, names).map(([k, v]) => [k, String(v)]))
+      }
+      const redactUrls = [
+        ["default_auth", "https://example.com/api?token=secret&page=1&api_key=k#sec", null],
+        ["custom_keys", "https://example.com/p?foo=1&bar=2&baz=3", ["bar"]],
+        ["no_query", "https://example.com/p", null],
+        ["relative_path", "/items?access_token=xyz&ok=1", null],
+      ]
+      for (const [id, url, names] of redactUrls) {
+        add("urlParams.redactUrl", id, { url, names }, names ? U.redactUrl(url, names) : U.redactUrl(url))
+      }
+    }
+
+    // ---- Wave 22: HttpBody
+    {
+      const HB = await load("http/HttpBody")
+      const bodyView = (b) => ({
+        tag: b._tag,
+        contentType: b.contentType ?? null,
+        contentLength: b.contentLength ?? null,
+      })
+      const bodies = [
+        ["empty", { kind: "empty" }, HB.empty],
+        ["text_default", { kind: "text", s: "hello" }, HB.text("hello")],
+        ["text_utf8", { kind: "text", s: "café 😀" }, HB.text("café 😀")],
+        ["text_custom_ct", { kind: "text", s: "a=1", ct: "text/csv" }, HB.text("a=1", "text/csv")],
+        ["uint8_default", { kind: "bytes", bytes: [1, 2, 3, 4] }, HB.uint8Array(new Uint8Array([1, 2, 3, 4]))],
+        ["uint8_custom_ct", { kind: "bytes", bytes: [], ct: "application/pdf" }, HB.uint8Array(new Uint8Array([]), "application/pdf")],
+        ["json_obj", { kind: "json", v: { a: 1, b: "café" } }, HB.jsonUnsafe({ a: 1, b: "café" })],
+        ["json_arr", { kind: "json", v: [true, null, 42] }, HB.jsonUnsafe([true, null, 42])],
+        ["url_params", { kind: "urlParams", pairs: [["a", "1"], ["b", "c d"]] }, HB.urlParams(U.fromInput([["a", "1"], ["b", "c d"]]))],
+      ]
+      for (const [id, spec, b] of bodies) {
+        add("httpBody", id, spec, bodyView(b))
+      }
+    }
+
+    // ---- Wave 22: HttpClientRequest
+    {
+      const HCR = await load("http/HttpClientRequest")
+      const reqView = (r) => {
+        const u = HCR.toUrl(r)
+        return {
+          method: r.method,
+          url: r.url,
+          urlParams: r.urlParams.params.map(([k, v]) => [k, v]),
+          hash: r.hash._tag === "Some" ? r.hash.value : null,
+          headers: Object.entries(r.headers),
+          bodyContentType: r.body.contentType ?? null,
+          bodyContentLength: r.body.contentLength ?? null,
+          toUrl: u._tag === "Some" ? u.value.toString() : null,
+        }
+      }
+      const reqCases = [
+        ["get_basic", { method: "GET", url: "https://example.com/items", ops: [] }],
+        ["get_with_query_and_hash", { method: "GET", url: "https://example.com/items?a=1#top", ops: [["appendUrlParam", "b", "2"], ["setUrlParam", "a", "9"]] }],
+        ["prepend_append_url", { method: "GET", url: "/users", ops: [["prependUrl", "https://api.example.com/v1"], ["appendUrl", "/42"]] }],
+        ["hash_set_remove", { method: "GET", url: "https://example.com/p#old", ops: [["setHash", "new"], ["removeHash"]] }],
+        ["hash_set_keep", { method: "GET", url: "https://example.com/p", ops: [["setHash", "sec"]] }],
+        ["headers_auth_accept", { method: "POST", url: "https://example.com/login", ops: [["basicAuth", "alice", "s3cr3t"], ["acceptJson"], ["appendHeader", "X-Tag", "v1"], ["appendHeader", "X-Tag", "v2"]] }],
+        ["bearer_and_remove", { method: "DELETE", url: "https://example.com/r/1", ops: [["bearerToken", "tok123"], ["setHeader", "X-Tmp", "1"], ["removeHeader", "x-tmp"], ["accept", "text/plain"]] }],
+        ["body_text", { method: "PUT", url: "https://example.com/doc", ops: [["bodyText", "hello world"]] }],
+        ["body_json", { method: "PATCH", url: "https://example.com/doc", ops: [["bodyJson", { ok: true, n: 7 }]] }],
+        ["body_url_params", { method: "POST", url: "https://example.com/form", ops: [["bodyUrlParams", [["k", "v 1"], ["x", "2"]]]] }],
+        ["relative_url_toUrl_none", { method: "HEAD", url: "/relative/path", ops: [["setUrlParam", "q", "1"]] }],
+        ["options_empty_params", { method: "OPTIONS", url: "https://example.com/cors", ops: [["setUrlParams", [["k", "1"], ["k", "2"]]]] }],
+      ]
+      for (const [id, spec] of reqCases) {
+        let r = HCR.make(spec.method)(spec.url)
+        for (const [op, a, b] of spec.ops) {
+          if (op === "prependUrl") r = HCR.prependUrl(r, a)
+          else if (op === "appendUrl") r = HCR.appendUrl(r, a)
+          else if (op === "setUrlParam") r = HCR.setUrlParam(r, a, b)
+          else if (op === "appendUrlParam") r = HCR.appendUrlParam(r, a, b)
+          else if (op === "setUrlParams") r = HCR.setUrlParams(r, a)
+          else if (op === "setHash") r = HCR.setHash(r, a)
+          else if (op === "removeHash") r = HCR.removeHash(r)
+          else if (op === "setHeader") r = HCR.setHeader(r, a, b)
+          else if (op === "appendHeader") r = HCR.appendHeader(r, a, b)
+          else if (op === "removeHeader") r = HCR.removeHeader(r, a)
+          else if (op === "basicAuth") r = HCR.basicAuth(r, a, b)
+          else if (op === "bearerToken") r = HCR.bearerToken(r, a)
+          else if (op === "accept") r = HCR.accept(r, a)
+          else if (op === "acceptJson") r = HCR.acceptJson(r)
+          else if (op === "bodyText") r = HCR.bodyText(r, a)
+          else if (op === "bodyJson") r = HCR.bodyJsonUnsafe(r, a)
+          else if (op === "bodyUrlParams") r = HCR.bodyUrlParams(r, U.fromInput(a))
+        }
+        add("clientRequest", id, spec, reqView(r))
+      }
+    }
+
+    // ---- Wave 22: HttpServerResponse
+    {
+      const respView = (r) => ({
+        status: r.status,
+        headers: Object.entries(r.headers),
+        cookies: C.toSetCookieHeaders(r.cookies),
+        bodyContentType: r.body.contentType ?? null,
+        bodyContentLength: r.body.contentLength ?? null,
+        omitsGet: HSP.omitsBody(r, false),
+        omitsHead: HSP.omitsBody(r, true),
+      })
+      const respCases = [
+        ["empty_default", { kind: "empty" }, HSP.empty()],
+        ["empty_201", { kind: "empty", status: 201 }, HSP.empty({ status: 201 })],
+        ["empty_205", { kind: "empty", status: 205 }, HSP.empty({ status: 205 })],
+        ["empty_304", { kind: "empty", status: 304 }, HSP.empty({ status: 304 })],
+        ["text_default", { kind: "text", s: "hi" }, HSP.text("hi")],
+        ["text_custom", { kind: "text", s: "ok", status: 202, ct: "text/csv" }, HSP.text("ok", { status: 202, contentType: "text/csv" })],
+        ["html_basic", { kind: "html", s: "<h1>hi</h1>" }, HSP.html("<h1>hi</h1>")],
+        ["json_basic", { kind: "json", v: { x: 1 } }, HSP.jsonUnsafe({ x: 1 })],
+        ["url_params", { kind: "urlParams", pairs: [["a", "1"], ["b", "2"]] }, HSP.urlParams(U.fromInput([["a", "1"], ["b", "2"]]))],
+        ["redirect_default", { kind: "redirect", loc: "/next" }, HSP.redirect("/next")],
+        ["redirect_301", { kind: "redirect", loc: "https://example.com", status: 301 }, HSP.redirect("https://example.com", { status: 301 })],
+        ["headers_and_cookies", { kind: "ops" }, HSP.removeCookie(HSP.setCookieUnsafe(HSP.setCookieUnsafe(HSP.setHeader(HSP.setStatus(HSP.text("ok"), 201), "X-A", "1"), "s1", "v1", { path: "/", httpOnly: true }), "s2", "v2"), "s2")],
+        ["expire_cookie", { kind: "expire" }, HSP.expireCookieUnsafe(HSP.empty(), "sid", { path: "/" })],
+      ]
+      for (const [id, spec, r] of respCases) {
+        add("serverResponse", id, spec, respView(r))
+      }
+    }
+
+    // ---- Wave 22: HttpClientError & HttpServerError messages
+    {
+      const HCE = await load("http/HttpClientError")
+      const HSE = await load("http/HttpServerError")
+      const HCR = await load("http/HttpClientRequest")
+      const req = HCR.get("https://example.com/x")
+      const postReq = HCR.post("https://example.com/y")
+      const ceCases = [
+        ["transport", { kind: "transport", method: "GET", url: "https://example.com/x", desc: "conn refused" }, new HCE.HttpClientError({ reason: new HCE.TransportError({ request: req, description: "conn refused" }) })],
+        ["invalidUrl", { kind: "invalidUrl", method: "GET", url: "https://example.com/x", desc: "bad url" }, new HCE.HttpClientError({ reason: new HCE.InvalidUrlError({ request: req, description: "bad url" }) })],
+        ["encode", { kind: "encode", method: "POST", url: "https://example.com/y", desc: "bad body" }, new HCE.HttpClientError({ reason: new HCE.EncodeError({ request: postReq, description: "bad body" }) })],
+      ]
+      for (const [id, spec, e] of ceCases) {
+        add("clientError", id, spec, { message: e.message })
+      }
+      const seCases = [
+        ["routeNotFound", { kind: "routeNotFound", method: "GET", url: "/missing" }, new HSE.HttpServerError({ reason: new HSE.RouteNotFound({ request: { method: "GET", url: "/missing" } }) })],
+        ["internalError", { kind: "internalError", method: "POST", url: "/boom", desc: "oops" }, new HSE.HttpServerError({ reason: new HSE.InternalError({ request: { method: "POST", url: "/boom" }, description: "oops" }) })],
+        ["requestParseError", { kind: "requestParseError", method: "POST", url: "/parse", desc: "bad json" }, new HSE.HttpServerError({ reason: new HSE.RequestParseError({ request: { method: "POST", url: "/parse" }, description: "bad json" }) })],
+      ]
+      for (const [id, spec, e] of seCases) {
+        add("serverError", id, spec, { message: e.message })
+      }
     }
     return out
   }

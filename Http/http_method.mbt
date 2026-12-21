@@ -227,7 +227,7 @@ pub fn HttpStatus::is_redirect(code : Int32) -> Bool {
 }
 
 ///|
-/// Whether a response with this status never has a body (1xx, 204, 304).
+/// Whether a response with this status never has a body (1xx, 204, 205, 304).
 pub fn HttpStatus::omits_body(code : Int32) -> Bool {
-  (code >= 100 && code < 200) || code == 204 || code == 304
+  (code >= 100 && code < 200) || code == 204 || code == 205 || code == 304
 }

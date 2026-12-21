@@ -40,7 +40,8 @@ export const suite = {
       chunk: (spec) => TxChunk.fromIterable(spec.init),
       pq: (spec) => TxPriorityQueue.fromIterable(Order.Number, spec.init),
       sem: (spec) => TxSemaphore.make(spec.permits),
-      deferred: () => TxDeferred.make()
+      deferred: () => TxDeferred.make(),
+      pair: (spec) => Effect.all([TxRef.make(spec.init[0]), TxRef.make(spec.init[1])])
     }
     const run = (kind, s, o) => {
       const a = o.args ?? []
@@ -57,6 +58,7 @@ export const suite = {
         case "queue.size": return TxQueue.size(s)
         case "queue.isFull": return TxQueue.isFull(s)
         case "queue.isEmpty": return TxQueue.isEmpty(s)
+        case "queue.isNonEmpty": return TxQueue.isNonEmpty(s)
         case "queue.clear": return Effect.map(TxQueue.clear(s), arr)
         case "map.set": return Effect.as(TxHashMap.set(s, a[0], a[1]), null)
         case "map.get": return Effect.map(TxHashMap.get(s, a[0]), opt)
@@ -69,6 +71,14 @@ export const suite = {
         case "map.entries": return Effect.map(TxHashMap.entries(s), (e) => sorted(arr(e)))
         case "map.removeMany": return Effect.as(TxHashMap.removeMany(s, a[0]), null)
         case "map.setMany": return Effect.as(TxHashMap.setMany(s, a[0]), null)
+        case "map.isNonEmpty": return TxHashMap.isNonEmpty(s)
+        case "map.keys": return Effect.map(TxHashMap.keys(s), (ks) => sorted(arr(ks)))
+        case "map.values": return Effect.map(TxHashMap.values(s), (vs) => arr(vs).sort((a, b) => a - b))
+        case "map.everyGt": return TxHashMap.every(s, (v) => v > a[0])
+        case "map.someGt": return TxHashMap.some(s, (v) => v > a[0])
+        case "map.filterGt": return Effect.flatMap(TxHashMap.filter(s, (v) => v > a[0]), (m) => Effect.map(TxHashMap.entries(m), (e) => sorted(arr(e))))
+        case "map.mapAdd": return Effect.flatMap(TxHashMap.map(s, (v) => v + a[0]), (m) => Effect.map(TxHashMap.entries(m), (e) => sorted(arr(e))))
+        case "map.reduceSum": return TxHashMap.reduce(s, 0, (acc, v) => acc + v)
         case "set.add": return Effect.as(TxHashSet.add(s, a[0]), null)
         case "set.remove": return TxHashSet.remove(s, a[0])
         case "set.has": return TxHashSet.has(s, a[0])
@@ -79,6 +89,13 @@ export const suite = {
         case "set.intersection": return Effect.flatMap(Effect.flatMap(TxHashSet.make(...a[0]), (o) => TxHashSet.intersection(s, o)), setOf)
         case "set.difference": return Effect.flatMap(Effect.flatMap(TxHashSet.make(...a[0]), (o) => TxHashSet.difference(s, o)), setOf)
         case "set.isSubset": return Effect.flatMap(TxHashSet.make(...a[0]), (o) => TxHashSet.isSubset(s, o))
+        case "set.isEmpty": return TxHashSet.isEmpty(s)
+        case "set.isNonEmpty": return TxHashSet.isNonEmpty(s)
+        case "set.everyGt": return TxHashSet.every(s, (v) => v > a[0])
+        case "set.someGt": return TxHashSet.some(s, (v) => v > a[0])
+        case "set.filterEven": return Effect.flatMap(TxHashSet.filter(s, (v) => v % 2 === 0), setOf)
+        case "set.mapDouble": return Effect.flatMap(TxHashSet.map(s, (v) => v * 2), setOf)
+        case "set.reduceSum": return TxHashSet.reduce(s, 0, (acc, v) => acc + v)
         case "chunk.get": return Effect.map(TxChunk.get(s), arr)
         case "chunk.append": return Effect.as(TxChunk.append(s, a[0]), null)
         case "chunk.prepend": return Effect.as(TxChunk.prepend(s, a[0]), null)
@@ -89,6 +106,7 @@ export const suite = {
         case "chunk.slice": return Effect.as(TxChunk.slice(s, a[0], a[1]), null)
         case "chunk.size": return TxChunk.size(s)
         case "chunk.isEmpty": return TxChunk.isEmpty(s)
+        case "chunk.isNonEmpty": return TxChunk.isNonEmpty(s)
         case "chunk.filterEven": return Effect.as(TxChunk.filter(s, (x) => x % 2 === 0), null)
         case "chunk.mapDouble": return Effect.as(TxChunk.map(s, (x) => x * 2), null)
         case "pq.offer": return Effect.as(TxPriorityQueue.offer(s, a[0]), null)
@@ -101,6 +119,8 @@ export const suite = {
         case "pq.retainIfLess": return Effect.as(TxPriorityQueue.retainIf(s, (x) => x < a[0]), null)
         case "pq.size": return TxPriorityQueue.size(s)
         case "pq.toArray": return Effect.map(TxPriorityQueue.toArray(s), arr)
+        case "pq.isEmpty": return TxPriorityQueue.isEmpty(s)
+        case "pq.isNonEmpty": return TxPriorityQueue.isNonEmpty(s)
         case "sem.available": return TxSemaphore.available(s)
         case "sem.capacity": return TxSemaphore.capacity(s)
         case "sem.tryAcquire": return TxSemaphore.tryAcquire(s)
@@ -110,6 +130,10 @@ export const suite = {
         case "deferred.succeed": return TxDeferred.succeed(s, a[0])
         case "deferred.fail": return TxDeferred.fail(s, a[0])
         case "deferred.poll": return Effect.map(TxDeferred.poll(s), (o) => Option.isSome(o) ? (Result.isSuccess(o.value) ? { ok: o.value.success } : { err: o.value.failure }) : null)
+        case "pair.get": return Effect.all([TxRef.get(s[0]), TxRef.get(s[1])])
+        case "pair.set": return Effect.as(Effect.all([TxRef.set(s[0], a[0]), TxRef.set(s[1], a[1])]), null)
+        case "pair.swap": return Effect.gen(function*() { const x = yield* TxRef.get(s[0]); const y = yield* TxRef.get(s[1]); yield* TxRef.set(s[0], y); yield* TxRef.set(s[1], x); return [y, x] })
+        case "pair.transferOrFail": return Effect.gen(function*() { const x = yield* TxRef.get(s[0]); if (x < a[0]) return yield* Effect.fail("insufficient"); yield* TxRef.set(s[0], x - a[0]); yield* TxRef.update(s[1], (y) => y + a[0]); return [x - a[0], yield* TxRef.get(s[1])] })
       }
       throw new Error("unknown op " + kind + "." + o.o)
     }
@@ -181,7 +205,7 @@ export const suite = {
       chunk: () => pick([() => op("append", int(0, 9)), () => op("prepend", int(0, 9)), () => op("take", int(0, 5)), () => op("drop", int(0, 3)), () => op("slice", int(0, 3), int(0, 5)), () => op("get"), () => op("size")])(),
       pq: () => pick([() => op("offer", int(0, 9)), () => op("takeOption"), () => op("peekOption"), () => op("takeUpTo", int(0, 3)), () => op("size"), () => op("toArray")])()
     }
-    for (let n = 0; n < 40; n++) {
+    for (let n = 0; n < 80; n++) {
       const kind = pick(["queue", "map", "chunk", "pq"])
       const steps = Array.from({ length: int(2, 6) }, () => ({ ops: Array.from({ length: int(1, 4) }, gen[kind]), ...(r() < 0.25 ? { abort: true } : {}) }))
       const spec = { kind, steps }
@@ -248,6 +272,9 @@ export const suite = {
         case "sem.acquire": return nul(TxSemaphore.acquire(s))
         case "sem.acquireN": return nul(TxSemaphore.acquireN(s, a[0]))
         case "deferred.await": return TxDeferred.await(s)
+        case "pq.take": return TxPriorityQueue.take(s)
+        case "pair.transfer": return Effect.gen(function*() { const x = yield* TxRef.get(s[0]); if (x < a[0]) return yield* Effect.txRetry; yield* TxRef.set(s[0], x - a[0]); yield* TxRef.update(s[1], (y) => y + a[0]); return [x - a[0], yield* TxRef.get(s[1])] })
+        case "pair.awaitSumAtLeast": return Effect.gen(function*() { const sum = (yield* TxRef.get(s[0])) + (yield* TxRef.get(s[1])); if (sum < a[0]) return yield* Effect.txRetry; return sum })
         case "lock.acquireRead": return TxReentrantLock.acquireRead(s)
         case "lock.acquireWrite": return TxReentrantLock.acquireWrite(s)
         case "lock.releaseRead": return TxReentrantLock.releaseRead(s)
@@ -409,6 +436,94 @@ export const suite = {
     await addB("updates", { kind: "subref", init: 0, steps: [st(op("subscribe")), st(op("take", 0)), st(op("set", 5), op("update", 1), op("modify", 2), op("getAndSet", 10), op("getAndUpdate", 1), op("updateAndGet", 1), op("get")), st(op("takeAll", 0)), st(op("subscribe")), st(op("take", 1)), st(op("take", 1)), st(op("set", 20)), st(op("unsubscribe", 0)), st(op("set", 21), op("subSize", 0), op("subSize", 1)), st(op("take", 0))] })
     await addB("rollback", { kind: "subref", init: 1, steps: [st(op("subscribe")), ab(op("set", 3)), st(op("get"), op("subSize", 0)), st(op("takeAll", 0)), st(op("takeAll", 0)), st(op("set", 4))] })
 
+
+    // ---- Wave 22 expanded Stm cases -----------------------------------------
+    // Multi-ref atomic pair transactions
+    await add("basic-swap", { kind: "pair", init: [10, 20], steps: [tx(op("get")), tx(op("swap")), tx(op("get")), abort(op("set", 99, 88), op("swap")), tx(op("get"))] })
+    await add("transfer-ok-and-fail-rollback", { kind: "pair", init: [10, 5], steps: [tx(op("transferOrFail", 4)), tx(op("set", 3, 100), op("transferOrFail", 5)), tx(op("get")), tx(op("transferOrFail", 6)), tx(op("get"))] })
+    await add("transfer-zero", { kind: "pair", init: [0, 0], steps: [tx(op("transferOrFail", 0)), tx(op("transferOrFail", 1)), tx(op("get"))] })
+
+    // TxHashMap extended ops & edge cases
+    await add("queries-and-transforms", { kind: "map", init: [["a", 1], ["b", 5], ["c", 10]], steps: [tx(op("isNonEmpty"), op("keys"), op("values"), op("reduceSum")), tx(op("everyGt", 0), op("everyGt", 5), op("someGt", 9), op("someGt", 10)), tx(op("filterGt", 3), op("mapAdd", 100)), tx(op("clear"), op("isEmpty"), op("isNonEmpty"), op("keys"), op("values"), op("reduceSum"), op("everyGt", 100), op("someGt", 0))] })
+    await add("overwrite-and-rollback", { kind: "map", init: [["k", 1]], steps: [tx(op("setMany", [["k", 2], ["k", 3], ["m", 4]]), op("entries")), abort(op("removeMany", ["k", "m", "missing"]), op("set", "z", 9)), tx(op("entries")), abort(op("clear")), tx(op("size"), op("entries"))] })
+    await add("empty-ops", { kind: "map", init: [], steps: [tx(op("isEmpty"), op("isNonEmpty"), op("get", "x"), op("remove", "x"), op("modify", "x", 5), op("filterGt", 0), op("mapAdd", 1))] })
+
+    // TxHashSet extended ops & edge cases
+    await add("predicates-and-transforms", { kind: "set", init: [1, 2, 3, 4], steps: [tx(op("isEmpty"), op("isNonEmpty"), op("everyGt", 0), op("everyGt", 2), op("someGt", 3), op("someGt", 4)), tx(op("filterEven"), op("mapDouble"), op("reduceSum")), tx(op("clear"), op("isEmpty"), op("isNonEmpty"), op("everyGt", 99), op("someGt", -99), op("reduceSum"))] })
+    await add("set-algebra-edges", { kind: "set", init: [1, 2, 3], steps: [tx(op("union", []), op("intersection", []), op("difference", []), op("isSubset", [])), tx(op("union", [1, 2, 3]), op("intersection", [1, 2, 3]), op("difference", [1, 2, 3]), op("isSubset", [1, 2, 3])), tx(op("union", [4, 5]), op("intersection", [4, 5]), op("difference", [4, 5]), op("isSubset", [1, 2, 3, 4]))] })
+    await add("empty-set-algebra", { kind: "set", init: [], steps: [tx(op("isEmpty"), op("union", [1, 2]), op("intersection", [1, 2]), op("difference", [1, 2]), op("isSubset", []), op("isSubset", [1]))] })
+    await add("rollback-set", { kind: "set", init: [10, 20], steps: [abort(op("add", 30), op("remove", 10)), tx(op("values")), abort(op("clear")), tx(op("size"), op("values"))] })
+
+    // TxChunk extended ops & edge cases
+    await add("non-empty-and-transforms", { kind: "chunk", init: [], steps: [tx(op("isEmpty"), op("isNonEmpty"), op("mapDouble"), op("filterEven"), op("get")), tx(op("append", 3), op("isNonEmpty"), op("filterEven"), op("isEmpty"), op("get"))] })
+    await add("slice-and-drop-edges", { kind: "chunk", init: [10, 20, 30, 40, 50], steps: [tx(op("slice", 1, 4), op("get")), tx(op("slice", 0, 0), op("get")), tx(op("appendAll", [1, 2, 3]), op("drop", 0), op("take", 0), op("get")), tx(op("prependAll", [7, 8, 9]), op("drop", 100), op("get"))] })
+    await add("rollback-transforms", { kind: "chunk", init: [1, 2, 3, 4], steps: [abort(op("mapDouble"), op("filterEven")), tx(op("get")), abort(op("slice", 1, 2)), tx(op("get"))] })
+
+    // TxPriorityQueue extended ops & edge cases
+    await add("dupes-and-negatives", { kind: "pq", init: [-5, 0, -5, 3, 0, -10], steps: [tx(op("isEmpty"), op("isNonEmpty"), op("size"), op("toArray")), tx(op("takeUpTo", 0), op("takeUpTo", -1), op("takeUpTo", 3)), tx(op("takeUpTo", 100), op("isEmpty"), op("isNonEmpty"))] })
+    await add("filter-all-and-none", { kind: "pq", init: [2, 4, 6], steps: [tx(op("removeIfEven"), op("isEmpty"), op("toArray")), tx(op("offerAll", []), op("offerAll", [1, 3, 5]), op("removeIfEven"), op("toArray")), tx(op("retainIfLess", 0), op("isEmpty")), tx(op("offerAll", [1, 2, 3]), op("retainIfLess", 100), op("toArray"))] })
+
+    // TxQueue extended script edge cases
+    await add("cap1-dropping", { kind: "queue", strategy: "dropping", cap: 1, steps: [tx(op("isEmpty"), op("isNonEmpty"), op("offer", 1), op("isFull"), op("isNonEmpty"), op("offer", 2), op("offerAll", [3, 4]), op("takeAll"), op("isEmpty"))] })
+    await add("cap1-sliding", { kind: "queue", strategy: "sliding", cap: 1, steps: [tx(op("offer", 1), op("offer", 2), op("offer", 3), op("peek"), op("offerAll", [4, 5]), op("takeAll"))] })
+    await add("unbounded-bulk", { kind: "queue", strategy: "unbounded", cap: 0, steps: [tx(op("offerAll", [1, 2, 3, 4, 5]), op("size"), op("isFull"), op("isNonEmpty")), tx(op("clear"), op("isEmpty"), op("isNonEmpty"))] })
+
+    // TxSemaphore extended script edge cases
+    await add("exact-boundary", { kind: "sem", permits: 4, steps: [tx(op("tryAcquireN", 4), op("available"), op("tryAcquire")), tx(op("releaseN", 2), op("tryAcquireN", 3), op("tryAcquireN", 2), op("available")), tx(op("releaseN", 10), op("available"))] })
+
+    // TxDeferred extended script edge cases
+    await add("idempotent-after-fail", { kind: "deferred", steps: [tx(op("fail", "e1"), op("fail", "e2"), op("succeed", 1), op("poll"))] })
+    await add("rollback-fail", { kind: "deferred", steps: [abort(op("fail", "nope")), tx(op("poll")), tx(op("succeed", 42)), tx(op("poll"))] })
+
+    // ---- Wave 22 expanded blocking Stm cases --------------------------------
+    // Pair blocking transfer & sum wait
+    await addB("transfer-wakes", { kind: "pair", init: [5, 0], steps: [st(op("transfer", 10)), st(op("get")), st(op("set", 12, 0)), st(op("get"))] })
+    await addB("transfer-two-waiters", { kind: "pair", init: [0, 0], steps: [st(op("transfer", 5)), st(op("transfer", 3)), st(op("set", 4, 0)), st(op("set", 10, 0)), st(op("get"))] })
+    await addB("await-sum-wakes", { kind: "pair", init: [1, 2], steps: [st(op("awaitSumAtLeast", 10)), st(op("set", 5, 2)), st(op("set", 5, 6)), st(op("get"))] })
+    await addB("transfer-rollback-keeps-blocked", { kind: "pair", init: [2, 0], steps: [st(op("transfer", 5)), ab(op("set", 10, 0)), st(op("get")), st(op("set", 6, 0)), st(op("get"))] })
+
+    // TxPriorityQueue blocking take
+    await addB("take-wakes", { kind: "pq", init: [], steps: [st(op("take")), st(op("offer", 5)), st(op("size"))] })
+    await addB("take-picks-min-after-offerAll", { kind: "pq", init: [], steps: [st(op("take")), st(op("take")), st(op("offerAll", [9, 2, 7])), st(op("toArray"))] })
+    await addB("take-rollback-stays-blocked", { kind: "pq", init: [], steps: [st(op("take")), ab(op("offer", 1)), st(op("isEmpty")), st(op("offer", 3)), st(op("isEmpty"))] })
+
+    // TxQueue blocking edge cases
+    await addB("bounded-cap1-ping-pong", { kind: "queue", strategy: "bounded", cap: 1, steps: [st(op("offer", 1)), st(op("offer", 2)), st(op("take")), st(op("take")), st(op("size"))] })
+    await addB("bounded-offerAll-blocks-until-space", { kind: "queue", strategy: "bounded", cap: 2, steps: [st(op("offer", 1)), st(op("offerAll", [2, 3])), st(op("take")), st(op("takeAll"))] })
+    await addB("interrupt-wakes-takers", { kind: "queue", strategy: "unbounded", steps: [st(op("take")), st(op("peek")), st(op("interrupt")), st(op("isDone"), op("isShutdown"))] })
+    await addB("end-empty-queue", { kind: "queue", strategy: "unbounded", steps: [st(op("end")), st(op("isDone"), op("isClosing"), op("isOpen")), st(op("take")), st(op("offer", 1))] })
+    await addB("await-completion-on-fail", { kind: "queue", strategy: "unbounded", steps: [st(op("awaitCompletion")), st(op("awaitCompletion")), st(op("fail", "err")), st(op("awaitCompletion"))] })
+    await addB("await-completion-on-shutdown", { kind: "queue", strategy: "bounded", cap: 2, steps: [st(op("awaitCompletion")), st(op("shutdown")), st(op("awaitCompletion"))] })
+    await addB("take-between-exact-min", { kind: "queue", strategy: "unbounded", steps: [st(op("takeBetween", 3, 3)), st(op("offerAll", [1, 2])), st(op("offer", 3)), st(op("size"))] })
+    await addB("closing-take-between-wide", { kind: "queue", strategy: "unbounded", steps: [st(op("offerAll", [1, 2])), st(op("end")), st(op("takeBetween", 1, 5)), st(op("isDone"))] })
+
+    // TxSemaphore blocking edge cases
+    await addB("incremental-releases-wake-acquireN", { kind: "sem", permits: 3, steps: [st(op("acquireN", 3)), st(op("acquireN", 3)), st(op("release")), st(op("release")), st(op("available")), st(op("release")), st(op("available"))] })
+    await addB("rollback-acquire-keeps-available", { kind: "sem", permits: 1, steps: [ab(op("acquire")), st(op("available")), st(op("acquire")), st(op("available"))] })
+    await addB("two-waiters-one-permit", { kind: "sem", permits: 1, steps: [st(op("acquire")), st(op("acquire")), st(op("acquire")), st(op("release")), st(op("release")), st(op("release")), st(op("available"))] })
+
+    // TxDeferred blocking edge cases
+    await addB("two-waiters-fail", { kind: "deferred", steps: [st(op("await")), st(op("await")), st(op("fail", "boom")), st(op("await"))] })
+    await addB("rollback-succeed-keeps-waiter-blocked", { kind: "deferred", steps: [st(op("await")), ab(op("succeed", 1)), st(op("poll")), st(op("succeed", 2)), st(op("poll"))] })
+    await addB("rollback-fail-keeps-waiter-blocked", { kind: "deferred", steps: [st(op("await")), ab(op("fail", "no")), st(op("poll")), st(op("fail", "yes")), st(op("poll"))] })
+
+    // TxReentrantLock blocking edge cases
+    await addB("reentrant-write-3x", { kind: "lock", steps: [as("A", op("acquireWrite")), as("A", op("acquireWrite")), as("A", op("acquireWrite")), st(op("writeLocks"), op("writeLocked")), as("B", op("acquireWrite")), as("A", op("releaseWrite")), as("A", op("releaseWrite")), st(op("writeLocks")), as("A", op("releaseWrite")), st(op("writeLocks"))] })
+    await addB("write-owner-reads", { kind: "lock", steps: [as("A", op("acquireWrite")), as("A", op("acquireRead")), st(op("writeLocks"), op("readLocks"), op("locked")), as("B", op("acquireRead")), as("A", op("releaseRead")), as("A", op("releaseWrite")), st(op("writeLocks"), op("readLocks"))] })
+    await addB("writer-blocks-readers-and-writers", { kind: "lock", steps: [as("A", op("acquireWrite")), as("B", op("acquireRead")), as("C", op("acquireWrite")), as("A", op("releaseWrite")), st(op("readLocks"), op("writeLocks"))] })
+    await addB("rollback-write-lock", { kind: "lock", steps: [as("A", op("acquireWrite")), as("B", op("acquireWrite")), { ops: [op("releaseWrite")], as: "A", abort: true }, st(op("writeLocks")), as("A", op("releaseWrite")), st(op("writeLocks"))] })
+
+    // TxPubSub blocking edge cases
+    await addB("unsubscribe-wakes-bounded-publisher", { kind: "pubsub", strategy: "bounded", cap: 1, steps: [st(op("subscribe")), st(op("subscribe")), st(op("publish", 1)), st(op("publish", 2)), st(op("unsubscribe", 0)), st(op("take", 1)), st(op("takeAll", 1))] })
+    await addB("dropping-multi-sub-asymmetric", { kind: "pubsub", strategy: "dropping", cap: 2, steps: [st(op("subscribe")), st(op("subscribe")), st(op("publishAll", [1, 2])), st(op("take", 0)), st(op("publish", 3), op("publish", 4)), st(op("takeAll", 0), op("takeAll", 1))] })
+    await addB("await-shutdown-two-waiters", { kind: "pubsub", strategy: "unbounded", steps: [st(op("awaitShutdown")), st(op("awaitShutdown")), st(op("shutdown")), st(op("publish", 1)), st(op("isShutdown"))] })
+
+    // TxSubscriptionRef blocking edge cases
+    await addB("multi-sub-updates-and-rollback", { kind: "subref", init: 10, steps: [st(op("subscribe")), st(op("subscribe")), st(op("getAndSet", 20), op("getAndUpdate", 5), op("updateAndGet", 3)), ab(op("set", 999), op("update", 1)), st(op("modify", 2)), st(op("takeAll", 0), op("takeAll", 1))] })
+    await addB("late-sub-gets-latest", { kind: "subref", init: 1, steps: [st(op("set", 2)), st(op("set", 3)), st(op("subscribe")), st(op("set", 4)), st(op("takeAll", 0))] })
+
+    // TxRef multiple waiters
+    await addB("ref-multi-waiters", { kind: "ref", init: 0, steps: [st(op("awaitAtLeast", 5)), st(op("awaitAtLeast", 2)), st(op("awaitAtLeast", 5)), st(op("update", 2)), st(op("update", 3)), st(op("get"))] })
     return out
   }
 }
