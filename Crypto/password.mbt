@@ -432,7 +432,12 @@ pub fn Password::needs_rehash(
   stored : String,
 ) -> @Concurrent.Outcome[Bool, CryptoError] {
   if is_bcrypt_string(stored) {
-    guard bcrypt_cost(stored) is Some(cost) && stored.length() == 60 else {
+    guard stored.length() == 60 &&
+      bcrypt_cost(stored) is Some(cost) &&
+      cost >= 4 &&
+      cost <= 31 &&
+      bcrypt_b64_decode(stored.clamped_view(start=7, end=29), 16) is Some(_) &&
+      bcrypt_b64_decode(stored.clamped_view(start=29, end=60), 23) is Some(_) else {
       return invalid_argument("Password", "decode", "invalid bcrypt hash")
     }
     return Success(

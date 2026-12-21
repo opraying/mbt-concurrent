@@ -7,6 +7,7 @@ import {
   "opraying/concurrent/Concurrent",
   "opraying/concurrent/Config",
   "opraying/concurrent/Http",
+  "opraying/concurrent/Jose",
   "opraying/concurrent/Layer",
   "opraying/concurrent/Persistence",
   "opraying/concurrent/SqlD1",
@@ -36,7 +37,7 @@ pub impl Show for CfError
 // Types and methods
 pub(all) struct CfAccess {
 }
-pub async fn CfAccess::verify_jwt(String, String, expected_issuer~ : String, expected_audience~ : String, clock? : @Concurrent.Clock) -> @Concurrent.Outcome[CfAccessPrincipal, CfError] noraise
+pub async fn CfAccess::verify_jwt(String, String, expected_issuer~ : String, expected_audience~ : String, clock? : @Concurrent.Clock, clock_tolerance? : @Concurrent.Duration, max_token_age? : @Concurrent.Duration, required_claims? : ArrayView[@Jose.JwtClaim]) -> @Concurrent.Outcome[CfAccessPrincipal, CfError] noraise
 pub async fn CfAccess::verify_request(@Http.Headers, CfAccessConfig, http_client? : @Http.HttpClient, clock? : @Concurrent.Clock) -> @Concurrent.Outcome[CfAccessPrincipal, CfError] noraise
 
 pub struct CfAccessConfig {
@@ -47,9 +48,17 @@ pub struct CfAccessConfig {
   cache_kv : KvNamespace?
   cache_key : String
   cache_ttl_sec : Int32
+  clock_tolerance : @Concurrent.Duration
+  max_token_age : @Concurrent.Duration?
+  required_claims : Array[@Jose.JwtClaim]
+  cooldown : @Concurrent.Duration
+  timeout : @Concurrent.Duration
+  max_response_bytes : Int32
+  max_keys : Int32
+  // private fields
 }
-pub fn CfAccessConfig::from_env(CfEnv, cache_kv? : KvNamespace, cache_key? : String, cache_ttl_sec? : Int32) -> Self
-pub fn CfAccessConfig::make(expected_issuer~ : String, expected_audience~ : String, jwks_json? : String, jwks_url? : String, cache_kv? : KvNamespace, cache_key? : String, cache_ttl_sec? : Int32) -> Self
+pub fn CfAccessConfig::from_env(CfEnv, cache_kv? : KvNamespace, cache_key? : String, cache_ttl_sec? : Int32, clock_tolerance? : @Concurrent.Duration, max_token_age? : @Concurrent.Duration, required_claims? : ArrayView[@Jose.JwtClaim], cooldown? : @Concurrent.Duration, timeout? : @Concurrent.Duration, max_response_bytes? : Int32, max_keys? : Int32) -> Self
+pub fn CfAccessConfig::make(expected_issuer~ : String, expected_audience~ : String, jwks_json? : String, jwks_url? : String, cache_kv? : KvNamespace, cache_key? : String, cache_ttl_sec? : Int32, clock_tolerance? : @Concurrent.Duration, max_token_age? : @Concurrent.Duration, required_claims? : ArrayView[@Jose.JwtClaim], cooldown? : @Concurrent.Duration, timeout? : @Concurrent.Duration, max_response_bytes? : Int32, max_keys? : Int32) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct CfAccessPrincipal {

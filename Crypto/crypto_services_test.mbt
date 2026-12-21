@@ -663,6 +663,30 @@ test "Password with bcrypt" {
     )
     is Some(InvalidArgument(..)),
   )
+  // needs_rehash rejects malformed 60-char bcrypt strings (cost out of range or invalid base64)
+  for
+    bad in [
+      "$2b$03$EORvbWA.xFnnQ2PwtMazH.D4oGNpf.yLuzVrxhFVcg/Be3E5bSPwe", "$2b$32$EORvbWA.xFnnQ2PwtMazH.D4oGNpf.yLuzVrxhFVcg/Be3E5bSPwe",
+      "$2b$04$!!!!!!!!!!!!!!!!!!!!!!D4oGNpf.yLuzVrxhFVcg/Be3E5bSPwe", "$2b$04$EORvbWA.xFnnQ2PwtMazH.!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+      "$2a$00$EORvbWA.xFnnQ2PwtMazH.D4oGNpf.yLuzVrxhFVcg/Be3E5bSPwe",
+    ] {
+    assert_true(
+      sv_reason(password.needs_rehash(bad)) is Some(InvalidArgument(..)),
+    )
+  }
+  // Valid $2a$ / $2y$ hashes with valid cost & base64 still signal needs_rehash = true
+  assert_eq(
+    password.needs_rehash(
+      "$2a$04$EORvbWA.xFnnQ2PwtMazH.D4oGNpf.yLuzVrxhFVcg/Be3E5bSPwe",
+    ),
+    Success(true),
+  )
+  assert_eq(
+    password.needs_rehash(
+      "$2y$04$EORvbWA.xFnnQ2PwtMazH.D4oGNpf.yLuzVrxhFVcg/Be3E5bSPwe",
+    ),
+    Success(true),
+  )
 }
 
 ///|

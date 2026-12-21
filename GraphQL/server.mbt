@@ -10,6 +10,11 @@ pub const GRAPHQL_RESPONSE_MEDIA_TYPE : String = "application/graphql-response+j
 
 ///|
 /// A GraphQL endpoint: schema, request options and per-request context.
+
+///|
+let graphql_default_max_body_size : Int64 = 1_048_576L
+
+///|
 pub struct GraphQLServer {
   schema : GraphQLSchema
   options : RequestOptions
@@ -18,6 +23,8 @@ pub struct GraphQLServer {
   priv on_connect : async (Json, @Http.HttpServerRequest) -> Bool
   /// How long a WebSocket client may take to send `connection_init`.
   connection_init_timeout_ms : Int32
+  /// Maximum HTTP POST request body size in bytes (default 1 MiB).
+  max_body_size : Int64
 }
 
 ///|
@@ -35,6 +42,7 @@ pub fn GraphQLServer::make(
   },
   on_connect~ : async (Json, @Http.HttpServerRequest) -> Bool = (_, _) => true,
   connection_init_timeout_ms~ : Int32 = 3000,
+  max_body_size~ : Int64 = graphql_default_max_body_size,
 ) -> GraphQLServer {
   {
     schema,
@@ -43,6 +51,7 @@ pub fn GraphQLServer::make(
     context,
     on_connect,
     connection_init_timeout_ms,
+    max_body_size,
   }
 }
 
@@ -198,14 +207,46 @@ fn sse_event(event : String, data : String) -> Bytes {
 /// Read a GraphQL request from an HTTP request (body for POST, query
 /// parameters for GET). `Err` carries the status and message of a
 /// malformed request.
+fn gql_parse_content_length(content_length : String?) -> Int64? {
+  match content_length {
+    None => None
+    Some(raw) => {
+      let s = raw.trim().to_owned()
+      if s.is_empty() {
+        return None
+      }
+      let mut acc : Int64 = 0L
+      let max_div_10 : Int64 = 922337203685477580L
+      for ch in s {
+        let code = ch.to_int()
+        if code < '0'.to_int() || code > '9'.to_int() {
+          return None
+        }
+        let digit = (code - '0'.to_int()).to_int64()
+        if acc > max_div_10 || (acc == max_div_10 && digit > 7L) {
+          acc = 9223372036854775807L
+        } else {
+          acc = acc * 10L + digit
+        }
+      }
+      Some(acc)
+    }
+  }
+}
+
+///|
 async fn read_http_request(
   req : @Http.HttpServerRequest,
-) -> Result[GraphQLRequestBody, (Int32, String)] {
+  max_body_size : Int64,
+) -> @Concurrent.Outcome[
+  Result[GraphQLRequestBody, (Int32, String)],
+  @Http.HttpServerError,
+] noraise {
   match req.http_method {
     Get => {
       let params = req.url_params()
       guard params.get_first("query") is Some(query) else {
-        return Err((400, "Missing query parameter."))
+        return Success(Err((400, "Missing query parameter.")))
       }
       let parse_param = (name : String) => {
         match params.get_first(name) {
@@ -221,41 +262,85 @@ async fn read_http_request(
       }
       let variables = match parse_param("variables") {
         Ok(v) => v
-        Err(e) => return Err(e)
+        Err(e) => return Success(Err(e))
       }
       let extensions = match parse_param("extensions") {
         Ok(v) => v
-        Err(e) => return Err(e)
+        Err(e) => return Success(Err(e))
       }
-      Ok({
-        query,
-        operation_name: params.get_first("operationName").filter(s => s != ""),
-        variables,
-        extensions,
-      })
+      Success(
+        Ok({
+          query,
+          operation_name: params.get_first("operationName").filter(s => s != ""),
+          variables,
+          extensions,
+        }),
+      )
     }
     Post => {
       let media = media_type_of(req.headers.get("content-type"))
       if media != "application/json" &&
         media != "application/graphql-response+json" {
-        return Err(
-          (415, "Unsupported Content-Type \"\{media}\"; send application/json."),
+        return Success(
+          Err(
+            (
+              415,
+              "Unsupported Content-Type \"\{media}\"; send application/json.",
+            ),
+          ),
         )
       }
-      let text = match req.text() {
-        Success(t) => t
-        _ => return Err((400, "The request body could not be read."))
+      match gql_parse_content_length(req.headers.get("content-length")) {
+        Some(declared) if declared > max_body_size =>
+          return Success(
+            Err((413, "The request body exceeds the maximum allowed size.")),
+          )
+        _ => ()
+      }
+      let buf = Buffer()
+      let mut total : Int64 = 0L
+      let mut too_large = false
+      let read_out = req
+        .stream()
+        .run_for_each_while(chunk => {
+          let len = chunk.length().to_int64()
+          if max_body_size < 0L || len > max_body_size - total {
+            too_large = true
+            return Success(false)
+          }
+          buf.write_bytes(chunk)
+          total += len
+          Success(true)
+        })
+      if too_large {
+        return Success(
+          Err((413, "The request body exceeds the maximum allowed size.")),
+        )
+      }
+      match read_out {
+        Success(_) => ()
+        Failure(_) | FailureWithCleanup(_, _) =>
+          return Success(Err((400, "The request body could not be read.")))
+        Interrupted(reason) => return Interrupted(reason)
+        InterruptedWithCleanup(reason, cleanup) =>
+          return InterruptedWithCleanup(reason, cleanup)
+        Defect(d) => return Defect(d)
+      }
+      let text = @utf8.decode(buf.to_bytes()) catch {
+        _ => return Success(Err((400, "The request body is not valid UTF-8.")))
       }
       let json = @json.parse(text) catch {
-        _ => return Err((400, "The request body is not valid JSON."))
+        _ => return Success(Err((400, "The request body is not valid JSON.")))
       }
-      try GraphQLRequestBody::from_json(json) catch {
-        GraphQLException(e) => Err((400, e.message))
-      } noraise {
-        body => Ok(body)
-      }
+      Success(
+        try GraphQLRequestBody::from_json(json) catch {
+          GraphQLException(e) => Err((400, e.message))
+        } noraise {
+          body => Ok(body)
+        },
+      )
     }
-    _ => Err((405, "GraphQL accepts only GET and POST requests."))
+    _ => Success(Err((405, "GraphQL accepts only GET and POST requests.")))
   }
 }
 
@@ -269,15 +354,65 @@ pub async fn GraphQLServer::handle(
   self : GraphQLServer,
   req : @Http.HttpServerRequest,
 ) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] noraise {
-  Success(self.respond(req)) catch {
-    _ =>
-      Success(
+  if req.http_method != Get && req.http_method != Post {
+    return Success(
+      json_response(
+        GraphQLResponse,
+        error_body("GraphQL accepts only GET and POST requests."),
+        405,
+        headers=[("allow", "GET, POST")],
+      ),
+    )
+  }
+  guard negotiate(req.headers.get("accept")) is Some(kind) else {
+    return Success(
+      json_response(
+        GraphQLResponse,
+        error_body(
+          "None of the accepted media types is supported; accept application/graphql-response+json, application/json or text/event-stream.",
+        ),
+        406,
+      ),
+    )
+  }
+  let body = match read_http_request(req, self.max_body_size) {
+    Success(Ok(b)) => b
+    Success(Err((status, message))) => {
+      let headers = if status == 405 { [("allow", "GET, POST")] } else { [] }
+      return Success(
         json_response(
-          GraphQLResponse,
-          error_body("Internal server error."),
-          500,
+          if kind is EventStream {
+            GraphQLResponse
+          } else {
+            kind
+          },
+          error_body(message),
+          status,
+          headers~,
         ),
       )
+    }
+    Interrupted(reason) => return Interrupted(reason)
+    InterruptedWithCleanup(reason, cleanup) =>
+      return InterruptedWithCleanup(reason, cleanup)
+    Failure(e) => return Failure(e)
+    FailureWithCleanup(e, c) => return FailureWithCleanup(e, c)
+    Defect(d) => return Defect(d)
+  }
+  Success(self.respond(req, kind, body)) catch {
+    err =>
+      if @async.is_being_cancelled() {
+        Interrupted(@Concurrent.CancelReason::UserRequested("cancelled"))
+      } else {
+        ignore(err)
+        Success(
+          json_response(
+            GraphQLResponse,
+            error_body("Internal server error."),
+            500,
+          ),
+        )
+      }
   }
 }
 
@@ -285,40 +420,9 @@ pub async fn GraphQLServer::handle(
 async fn GraphQLServer::respond(
   self : GraphQLServer,
   req : @Http.HttpServerRequest,
+  kind : ResponseKind,
+  body : GraphQLRequestBody,
 ) -> @Http.HttpServerResponse {
-  if req.http_method != Get && req.http_method != Post {
-    return json_response(
-      GraphQLResponse,
-      error_body("GraphQL accepts only GET and POST requests."),
-      405,
-      headers=[("allow", "GET, POST")],
-    )
-  }
-  guard negotiate(req.headers.get("accept")) is Some(kind) else {
-    return json_response(
-      GraphQLResponse,
-      error_body(
-        "None of the accepted media types is supported; accept application/graphql-response+json, application/json or text/event-stream.",
-      ),
-      406,
-    )
-  }
-  let body = match read_http_request(req) {
-    Ok(b) => b
-    Err((status, message)) => {
-      let headers = if status == 405 { [("allow", "GET, POST")] } else { [] }
-      return json_response(
-        if kind is EventStream {
-          GraphQLResponse
-        } else {
-          kind
-        },
-        error_body(message),
-        status,
-        headers~,
-      )
-    }
-  }
   let request_error_status = if kind is PlainJson { 200 } else { 400 }
   let document = match
     self.schema.prepare(
