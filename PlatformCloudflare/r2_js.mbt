@@ -450,10 +450,16 @@ async fn raw_r2_get(
         c.uploaded_after_ms.map(x => x.to_double()).unwrap_or(0.0),
       )
   }
-  let res = ffi_r2_get(
-    bucket, key, hr, ho, o, hl, l, hs, s, em, enm, hb, bm, ha, am,
-  ).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_r2_get(bucket, key, hr, ho, o, hl, l, hs, s, em, enm, hb, bm, ha, am),
+      "CfR2::get cancelled",
+      err => R2Error(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -490,10 +496,18 @@ async fn raw_r2_get_stream(
         c.uploaded_after_ms.map(x => x.to_double()).unwrap_or(0.0),
       )
   }
-  let res = ffi_r2_get_stream(
-    bucket, key, hr, ho, o, hl, l, hs, s, em, enm, hb, bm, ha, am,
-  ).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_r2_get_stream(
+        bucket, key, hr, ho, o, hl, l, hs, s, em, enm, hb, bm, ha, am,
+      ),
+      "CfR2::get_stream cancelled",
+      err => R2Error(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -515,7 +529,11 @@ async fn raw_r2_get_stream(
     if !closed.val {
       closed.val = true
       if !ffi_js_is_nullish(reader) {
-        ffi_stream_reader_close(reader).wait() catch {
+        @async.protect_from_cancel(() => {
+          ffi_stream_reader_close(reader).wait() catch {
+            _ => ()
+          }
+        }) catch {
           _ => ()
         }
       }
@@ -527,8 +545,16 @@ async fn raw_r2_get_stream(
       if finished || ffi_js_is_nullish(reader) {
         return Success(None)
       }
-      let chunk_res = ffi_stream_reader_read(reader).wait() catch {
-        err => return Failure(R2Error(message=err.to_string()))
+      let chunk_res = match
+        await_js_outcome(
+          ffi_stream_reader_read(reader),
+          "CfR2::get_stream read cancelled",
+          err => R2Error(message=err.to_string()),
+        ) {
+        Success(v) => v
+        Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+        Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+        Defect(d) => return Defect(d)
       }
       if !ffi_js_bool(ffi_js_prop(chunk_res, "ok")) {
         return Failure(
@@ -556,8 +582,14 @@ async fn raw_r2_head(
   bucket : RawR2Bucket,
   key : String,
 ) -> @Concurrent.Outcome[R2ObjectMeta?, CfError] noraise {
-  let res = ffi_r2_head(bucket, key).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let res = match
+    await_js_outcome(ffi_r2_head(bucket, key), "CfR2::head cancelled", err => {
+      R2Error(message=err.to_string())
+    }) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -591,19 +623,27 @@ async fn raw_r2_put(
   options : R2PutOptions,
 ) -> @Concurrent.Outcome[R2ObjectMeta, CfError] noraise {
   let (mk, mv) = split_meta_pairs(options.custom_metadata)
-  let res = ffi_r2_put(
-    bucket,
-    key,
-    data,
-    options.content_type,
-    options.cache_control,
-    options.content_disposition,
-    options.content_encoding,
-    options.content_language,
-    mk,
-    mv,
-  ).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_r2_put(
+        bucket,
+        key,
+        data,
+        options.content_type,
+        options.cache_control,
+        options.content_disposition,
+        options.content_encoding,
+        options.content_language,
+        mk,
+        mv,
+      ),
+      "CfR2::put cancelled",
+      err => R2Error(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -626,8 +666,16 @@ async fn raw_r2_delete_many(
   while offset < total {
     let end = if offset + 1000 < total { offset + 1000 } else { total }
     let chunk = FixedArray::makei(end - offset, j => keys[offset + j])
-    let res = ffi_r2_delete(bucket, chunk).wait() catch {
-      err => return Failure(R2Error(message=err.to_string()))
+    let res = match
+      await_js_outcome(
+        ffi_r2_delete(bucket, chunk),
+        "CfR2::delete_many cancelled",
+        err => R2Error(message=err.to_string()),
+      ) {
+      Success(v) => v
+      Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+      Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+      Defect(d) => return Defect(d)
     }
     if !ffi_js_bool(ffi_js_prop(res, "ok")) {
       return Failure(
@@ -646,15 +694,23 @@ async fn raw_r2_list(
   bucket : RawR2Bucket,
   options : R2ListOptions,
 ) -> @Concurrent.Outcome[R2ListResult, CfError] noraise {
-  let res = ffi_r2_list(
-    bucket,
-    options.prefix,
-    options.delimiter,
-    options.cursor,
-    options.limit is Some(_),
-    options.limit.unwrap_or(100),
-  ).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_r2_list(
+        bucket,
+        options.prefix,
+        options.delimiter,
+        options.cursor,
+        options.limit is Some(_),
+        options.limit.unwrap_or(100),
+      ),
+      "CfR2::list cancelled",
+      err => R2Error(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -684,18 +740,26 @@ async fn raw_r2_create_multipart(
   options : R2PutOptions,
 ) -> @Concurrent.Outcome[R2MultipartUpload, CfError] noraise {
   let (mk, mv) = split_meta_pairs(options.custom_metadata)
-  let res = ffi_r2_create_multipart(
-    bucket,
-    key,
-    options.content_type,
-    options.cache_control,
-    options.content_disposition,
-    options.content_encoding,
-    options.content_language,
-    mk,
-    mv,
-  ).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_r2_create_multipart(
+        bucket,
+        key,
+        options.content_type,
+        options.cache_control,
+        options.content_disposition,
+        options.content_encoding,
+        options.content_language,
+        mk,
+        mv,
+      ),
+      "CfR2::create_multipart cancelled",
+      err => R2Error(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -732,8 +796,16 @@ async fn raw_r2_upload_part(
   part_number : Int32,
   data : Bytes,
 ) -> @Concurrent.Outcome[R2UploadedPart, CfError] noraise {
-  let res = ffi_r2_upload_part(upload, part_number, data).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_r2_upload_part(upload, part_number, data),
+      "CfR2::upload_part cancelled",
+      err => R2Error(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -755,8 +827,16 @@ async fn raw_r2_complete_multipart(
 ) -> @Concurrent.Outcome[R2ObjectMeta, CfError] noraise {
   let nums = FixedArray::makei(parts.length(), i => parts[i].part_number)
   let etags = FixedArray::makei(parts.length(), i => parts[i].etag)
-  let res = ffi_r2_complete_multipart(upload, nums, etags).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_r2_complete_multipart(upload, nums, etags),
+      "CfR2::complete_multipart cancelled",
+      err => R2Error(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -775,8 +855,16 @@ async fn raw_r2_complete_multipart(
 async fn raw_r2_abort_multipart(
   upload : RawR2Upload,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  let res = ffi_r2_abort_multipart(upload).wait() catch {
-    err => return Failure(R2Error(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_r2_abort_multipart(upload),
+      "CfR2::abort_multipart cancelled",
+      err => R2Error(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(

@@ -1797,12 +1797,7 @@ fn[A, E] grouped_within_impl(
           Some(c) => {
             let out : @Concurrent.Outcome[PullStep[A, E]?, Unit] = c.timeout_outcome(
               @Concurrent.Duration::millis(rem_i64),
-              () => {
-                let s_opt : PullStep[A, E]? = Some(up_q.get()) catch {
-                  _ => None
-                }
-                @Concurrent.Outcome::Success(s_opt)
-              },
+              () => pull_queue_outcome(up_q, "Stream::grouped_within cancelled"),
             )
             match out {
               Success(Some(step)) => {
@@ -1926,10 +1921,7 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::debounce(
       for ;; {
         let step_out : @Concurrent.Outcome[PullStep[A, E]?, Unit] = clock.timeout_outcome(
           quiet_dur,
-          () => {
-            let s_opt : PullStep[A, E]? = Some(up_q.get()) catch { _ => None }
-            @Concurrent.Outcome::Success(s_opt)
-          },
+          () => pull_queue_outcome(up_q, "Stream::debounce cancelled"),
         )
         match step_out {
           Success(Some(Emit(chunk))) =>
@@ -2430,4 +2422,21 @@ pub fn[E] Stream::split_lines(self : Stream[String, E]) -> Stream[String, E] {
       }
     })
   })
+}
+
+///|
+/// Pull one step from an upstream pump queue while preserving external fiber
+/// cancellation as `Interrupted` (instead of turning `@async.Cancelled` into a
+/// normal `Success(None)` queue-closed result).
+async fn[A, E] pull_queue_outcome(
+  up_q : @aqueue.Queue[PullStep[A, E]],
+  cancel_label : String,
+) -> @Concurrent.Outcome[PullStep[A, E]?, Unit] noraise {
+  let res : PullStep[A, E]?? = @async.handle_cancellation(() => Some(up_q.get())) catch {
+    _ => Some(None)
+  }
+  match res {
+    Some(s_opt) => @Concurrent.Outcome::Success(s_opt)
+    None => @Concurrent.Outcome::Interrupted(UserRequested(cancel_label))
+  }
 }

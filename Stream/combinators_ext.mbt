@@ -1257,10 +1257,7 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::timeout(
       }
       let step_out : @Concurrent.Outcome[PullStep[A, E]?, Unit] = clock.timeout_outcome(
         dur,
-        () => {
-          let s_opt : PullStep[A, E]? = Some(up_q.get()) catch { _ => None }
-          @Concurrent.Outcome::Success(s_opt)
-        },
+        () => pull_queue_outcome(up_q, "Stream::timeout cancelled"),
       )
       match step_out {
         Success(Some(Emit(c))) => Emit(c)
@@ -1327,10 +1324,7 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::timeout_fail(
       }
       let step_out : @Concurrent.Outcome[PullStep[A, E]?, Unit] = clock.timeout_outcome(
         dur,
-        () => {
-          let s_opt : PullStep[A, E]? = Some(up_q.get()) catch { _ => None }
-          @Concurrent.Outcome::Success(s_opt)
-        },
+        () => pull_queue_outcome(up_q, "Stream::timeout_fail cancelled"),
       )
       match step_out {
         Success(Some(Emit(c))) => Emit(c)
@@ -1419,12 +1413,7 @@ pub fn[A, E, D : @Concurrent.ToDuration] Stream::timeout_to(
           None => {
             let step_out : @Concurrent.Outcome[PullStep[A, E]?, Unit] = clock.timeout_outcome(
               dur,
-              () => {
-                let s_opt : PullStep[A, E]? = Some(up_q.get()) catch {
-                  _ => None
-                }
-                @Concurrent.Outcome::Success(s_opt)
-              },
+              () => pull_queue_outcome(up_q, "Stream::timeout_to cancelled"),
             )
             match step_out {
               Success(Some(Emit(c))) => return Emit(c)
@@ -1517,17 +1506,26 @@ pub fn[A, E, DVal, DErr] Stream::interrupt_when(
         (
           "signal",
           () => {
-            ignore(signal.wait())
-            @Concurrent.Outcome::Success(None)
+            match signal.wait() {
+              ExitFailure(_) if !signal.is_done() =>
+                @Concurrent.Outcome::Interrupted(
+                  UserRequested("Stream::interrupt_when cancelled"),
+                )
+              _ => @Concurrent.Outcome::Success(None)
+            }
           },
         ),
         (
           "upstream",
           () => {
-            let s_opt : PullStep[A, E]? = Some(up_q.get()) catch { _ => None }
-            match s_opt {
-              Some(s) => @Concurrent.Outcome::Success(Some(s))
-              None => @Concurrent.Outcome::Success(Some(End))
+            match pull_queue_outcome(up_q, "Stream::interrupt_when cancelled") {
+              Success(Some(s)) => @Concurrent.Outcome::Success(Some(s))
+              Success(None) => @Concurrent.Outcome::Success(Some(End))
+              Interrupted(reason) | InterruptedWithCleanup(reason, _) =>
+                @Concurrent.Outcome::Interrupted(reason)
+              Failure(u) | FailureWithCleanup(u, _) =>
+                @Concurrent.Outcome::Failure(u)
+              Defect(d) => @Concurrent.Outcome::Defect(d)
             }
           },
         ),

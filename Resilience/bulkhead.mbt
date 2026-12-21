@@ -112,6 +112,31 @@ pub fn Bulkhead::stats(self : Bulkhead) -> BulkheadStats {
 }
 
 ///|
+fn remove_bulkhead_waiter(
+  waiters : @deque.Deque[BulkheadWaiter],
+  target : BulkheadWaiter,
+) -> Unit {
+  let len = waiters.length()
+  if len == 0 {
+    return
+  }
+  if physical_equal(waiters[0], target) {
+    ignore(waiters.pop_front())
+    return
+  }
+  if physical_equal(waiters[len - 1], target) {
+    ignore(waiters.pop_back())
+    return
+  }
+  for i in 1..<(len - 1) {
+    if physical_equal(waiters[i], target) {
+      ignore(waiters.remove(i))
+      return
+    }
+  }
+}
+
+///|
 fn Bulkhead::release_slot(self : Bulkhead) -> Unit {
   while !self.waiters.is_empty() {
     match self.waiters.pop_front() {
@@ -170,6 +195,7 @@ pub async fn[A, E] Bulkhead::with_bulkhead(
         } else {
           waiter.cancelled = true
           self.queued_ = self.queued_ - 1
+          remove_bulkhead_waiter(self.waiters, waiter)
         }
         return @Concurrent.Outcome::Interrupted(
           UserRequested("Bulkhead::with_bulkhead cancelled while queued"),

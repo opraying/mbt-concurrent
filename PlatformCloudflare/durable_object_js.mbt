@@ -346,8 +346,16 @@ fn raw_do_state_sql(state : RawDoState) -> @SqlD1.DoSqliteHandle raise CfError {
 async fn raw_do_get_alarm(
   state : RawDoState,
 ) -> @Concurrent.Outcome[Int64?, CfError] noraise {
-  let res = ffi_do_get_alarm(state).wait() catch {
-    err => return Failure(DurableObjectError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_do_get_alarm(state),
+      "CfDoState::get_alarm cancelled",
+      err => DurableObjectError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -368,8 +376,16 @@ async fn raw_do_set_alarm(
   state : RawDoState,
   ms : Int64,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  let res = ffi_do_set_alarm(state, ms.to_double()).wait() catch {
-    err => return Failure(DurableObjectError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_do_set_alarm(state, ms.to_double()),
+      "CfDoState::set_alarm cancelled",
+      err => DurableObjectError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -385,8 +401,16 @@ async fn raw_do_set_alarm(
 async fn raw_do_delete_alarm(
   state : RawDoState,
 ) -> @Concurrent.Outcome[Unit, CfError] noraise {
-  let res = ffi_do_delete_alarm(state).wait() catch {
-    err => return Failure(DurableObjectError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_do_delete_alarm(state),
+      "CfDoState::delete_alarm cancelled",
+      err => DurableObjectError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(

@@ -73,11 +73,17 @@ extern "js" fn ffi_build_bytes_response(
   #|   let ws = undefined;
   #|   for (let i = 0; i < hKeys.length; i++) {
   #|     const k = hKeys[i];
-  #|     if (status === 101 && String(k).toLowerCase() === "x-mbt-cf-ws-bridge-id") {
-  #|       const id = Number(hVals[i]) | 0;
-  #|       if (globalThis.__mbtCfBridge instanceof Map && globalThis.__mbtCfBridge.has(id)) {
-  #|         ws = globalThis.__mbtCfBridge.get(id);
-  #|         globalThis.__mbtCfBridge.delete(id);
+  #|     if (String(k).toLowerCase() === "x-mbt-cf-ws-bridge-id") {
+  #|       if (status === 101) {
+  #|         const token = String(hVals[i]);
+  #|         const bridge = globalThis.__mbtCfWs101Bridge;
+  #|         if (bridge instanceof Map && bridge.has(token)) {
+  #|           const entry = bridge.get(token);
+  #|           bridge.delete(token);
+  #|           if (entry && entry.ws !== undefined) {
+  #|             ws = entry.ws;
+  #|           }
+  #|         }
   #|       }
   #|       continue;
   #|     }
@@ -99,14 +105,23 @@ extern "js" fn ffi_build_stream_response(
     (Bytes) -> Bool,
     () -> Unit,
     (String) -> Unit,
+    (() -> Unit) -> Unit,
   ) -> Unit,
 ) -> JsVal =
   #| (status, hKeys, hVals, startPump) => {
   #|   const headers = new Headers();
   #|   for (let i = 0; i < hKeys.length; i++) {
+  #|     if (String(hKeys[i]).toLowerCase() === "x-mbt-cf-ws-bridge-id") continue;
   #|     headers.append(hKeys[i], hVals[i]);
   #|   }
-  #|   const state = { cancelled: false, closed: false, controller: null, pullResolve: null };
+  #|   const state = { cancelled: false, closed: false, controller: null, pullResolve: null, onCancel: null };
+  #|   const registerCancel = (fn) => {
+  #|     if (state.cancelled) {
+  #|       try { fn(); } catch (_) {}
+  #|     } else {
+  #|       state.onCancel = fn;
+  #|     }
+  #|   };
   #|   const waitPull = () => new Promise((resolve) => {
   #|     if (state.cancelled || state.closed) { resolve(false); return; }
   #|     if (state.controller && (state.controller.desiredSize ?? 0) > 0) { resolve(true); return; }
@@ -139,7 +154,7 @@ extern "js" fn ffi_build_stream_response(
   #|   const stream = new ReadableStream({
   #|     start(controller) {
   #|       state.controller = controller;
-  #|       startPump(waitPull, enqueue, close, fail);
+  #|       startPump(waitPull, enqueue, close, fail, registerCancel);
   #|     },
   #|     pull() {
   #|       if (state.pullResolve) {
@@ -155,6 +170,11 @@ extern "js" fn ffi_build_stream_response(
   #|         const r = state.pullResolve;
   #|         state.pullResolve = null;
   #|         r(false);
+  #|       }
+  #|       if (state.onCancel) {
+  #|         const fn = state.onCancel;
+  #|         state.onCancel = null;
+  #|         try { fn(); } catch (_) {}
   #|       }
   #|     },
   #|   });
@@ -284,26 +304,54 @@ fn response_to_web_js(resp : @Http.HttpServerResponse) -> JsVal {
         on_chunk,
         on_close,
         on_error,
+        register_cancel,
       ) {
-        ignore(
-          @js_async.Promise::from_async(async fn() {
-            match
-              stream.run_for_each_while(async fn(chunk) noraise {
-                let can_push = wait_pull().wait() catch { _ => false }
-                if !can_push {
-                  return Success(false)
-                }
-                Success(on_chunk(chunk))
-              }) {
-              Success(_) => on_close()
-              Failure(err) | FailureWithCleanup(err, _) =>
-                on_error(http_body_error_msg(err))
-              Interrupted(_) | InterruptedWithCleanup(_, _) =>
-                on_error("response stream interrupted")
-              Defect(d) => on_error(d.to_string())
+        let cancel_ref : Ref[(() -> Unit)?] = { val: None, }
+        let cancelled_early : Ref[Bool] = { val: false, }
+        register_cancel(fn() {
+          cancelled_early.val = true
+          match cancel_ref.val {
+            Some(do_cancel) => do_cancel()
+            None => ()
+          }
+        })
+        let p = @js_async.Promise::from_async(async fn() {
+          if cancelled_early.val {
+            return
+          }
+          @async.with_task_group(group => {
+            let pump = group.spawn(no_wait=true, allow_failure=true, () => {
+              match
+                stream.run_for_each_while(async fn(chunk) noraise {
+                  let can_push = wait_pull().wait() catch { _ => false }
+                  if !can_push {
+                    return Success(false)
+                  }
+                  Success(on_chunk(chunk))
+                }) {
+                Success(_) => on_close()
+                Failure(err) | FailureWithCleanup(err, _) =>
+                  on_error(http_body_error_msg(err))
+                Interrupted(_) | InterruptedWithCleanup(_, _) =>
+                  if !cancelled_early.val {
+                    on_error("response stream interrupted")
+                  }
+                Defect(d) => on_error(d.to_string())
+              }
+            })
+            cancel_ref.val = Some(fn() { pump.cancel() })
+            if cancelled_early.val {
+              pump.cancel()
             }
-          }),
-        )
+            ignore(pump.wait()) catch {
+              _ => ()
+            }
+            cancel_ref.val = None
+          }) catch {
+            _ => ()
+          }
+        })
+        ffi_silence_promise(p)
       })
   }
 }

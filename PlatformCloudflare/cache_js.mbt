@@ -86,8 +86,14 @@ fn raw_cache_default() -> RawCache raise CfError {
 async fn raw_cache_open(
   name : String,
 ) -> @Concurrent.Outcome[RawCache, CfError] noraise {
-  let res = ffi_cache_open(name).wait() catch {
-    err => return Failure(CacheError(message=err.to_string()))
+  let res = match
+    await_js_outcome(ffi_cache_open(name), "CfCache::open cancelled", err => {
+      CacheError(message=err.to_string())
+    }) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -118,8 +124,16 @@ async fn raw_cache_match(
     Some(e) => return Failure(e)
     None => ()
   }
-  let res = ffi_cache_match(cache, url, ignore_method).wait() catch {
-    err => return Failure(CacheError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_cache_match(cache, url, ignore_method),
+      "CfCache::match_ cancelled",
+      err => CacheError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -157,8 +171,16 @@ async fn raw_cache_put(
     None => ()
   }
   let web_resp = response_to_web_js(response)
-  let res = ffi_cache_put(cache, url, web_resp).wait() catch {
-    err => return Failure(CacheError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_cache_put(cache, url, web_resp),
+      "CfCache::put cancelled",
+      err => CacheError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(
@@ -179,8 +201,16 @@ async fn raw_cache_delete(
     Some(e) => return Failure(e)
     None => ()
   }
-  let res = ffi_cache_delete(cache, url).wait() catch {
-    err => return Failure(CacheError(message=err.to_string()))
+  let res = match
+    await_js_outcome(
+      ffi_cache_delete(cache, url),
+      "CfCache::delete cancelled",
+      err => CacheError(message=err.to_string()),
+    ) {
+    Success(v) => v
+    Failure(e) | FailureWithCleanup(e, _) => return Failure(e)
+    Interrupted(r) | InterruptedWithCleanup(r, _) => return Interrupted(r)
+    Defect(d) => return Defect(d)
   }
   if !ffi_js_bool(ffi_js_prop(res, "ok")) {
     return Failure(

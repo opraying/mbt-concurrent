@@ -362,6 +362,7 @@ async fn[C] ConnPool::acquire(
         None => {
           w.cancelled = true
           h.waiting -= 1
+          remove_pool_waiter(h.waiters, w)
           self.forget_if_unused(key)
         }
         Some(Reused(e)) => self.release(e, false)
@@ -371,11 +372,44 @@ async fn[C] ConnPool::acquire(
       return None
     }
   }
+  if @async.is_being_cancelled() {
+    match w.grant {
+      Some(Reused(e)) => self.release(e, false)
+      Some(Slot) => self.free_slot(key)
+      Some(Closed) | None => ()
+    }
+    return None
+  }
   w.grant
 }
 
 ///|
 /// Record a connection opened on a slot granted by `acquire`.
+fn[C] remove_pool_waiter(
+  waiters : @deque.Deque[PoolWaiter[C]],
+  target : PoolWaiter[C],
+) -> Unit {
+  let len = waiters.length()
+  if len == 0 {
+    return
+  }
+  if physical_equal(waiters[0], target) {
+    ignore(waiters.pop_front())
+    return
+  }
+  if physical_equal(waiters[len - 1], target) {
+    ignore(waiters.pop_back())
+    return
+  }
+  for i in 1..<(len - 1) {
+    if physical_equal(waiters[i], target) {
+      ignore(waiters.remove(i))
+      return
+    }
+  }
+}
+
+///|
 fn[C] ConnPool::register(
   self : ConnPool[C],
   key : String,

@@ -114,7 +114,7 @@ extern "js" fn ffi_env_get_binding_with_method(
   method_name : String,
 ) -> JsVal =
   #| (env, name, methodName) => {
-  #|   if (!env || typeof env !== "object") return null;
+  #|   if (!env || typeof env !== "object" || !Object.prototype.hasOwnProperty.call(env, name)) return null;
   #|   const b = env[name];
   #|   return (b && typeof b[methodName] === "function") ? b : null;
   #| }
@@ -194,3 +194,30 @@ fn raw_ctx_wait_until(ctx : RawCtx, task : async () -> Unit noraise) -> Unit {
 fn raw_ctx_pass_through(ctx : RawCtx) -> Unit {
   ffi_ctx_pass_through(ctx)
 }
+
+///|
+/// Await a JS `Promise`, preserving MoonBit fiber cancellation as
+/// `@Concurrent.Outcome::Interrupted` instead of turning `@async.Cancelled`
+/// into a domain failure.
+async fn[A, E] await_js_outcome(
+  p : @js_async.Promise[A],
+  cancel_msg : String,
+  on_err : (Error) -> E,
+) -> @Concurrent.Outcome[A, E] noraise {
+  let res : Result[A, E]? = @async.handle_cancellation(() => Ok(p.wait())) catch {
+    err => Some(Err(on_err(err)))
+  }
+  match res {
+    Some(Ok(v)) => Success(v)
+    Some(Err(e)) => Failure(e)
+    None => Interrupted(UserRequested(cancel_msg))
+  }
+}
+
+///|
+extern "js" fn ffi_silence_promise(p : @js_async.Promise[Unit]) -> Unit =
+  #| (p) => {
+  #|   if (p && typeof p.catch === "function") {
+  #|     p.catch(() => {});
+  #|   }
+  #| }
