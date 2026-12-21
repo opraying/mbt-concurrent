@@ -404,10 +404,11 @@ pub struct GraphQLServer {
   options : RequestOptions
   root_value : @json.Json
   connection_init_timeout_ms : Int32
+  max_body_size : Int64
   // private fields
 }
 pub async fn GraphQLServer::handle(Self, @Http.HttpServerRequest) -> @Concurrent.Outcome[@Http.HttpServerResponse, @Http.HttpServerError] noraise
-pub fn GraphQLServer::make(GraphQLSchema, options? : RequestOptions, root_value? : @json.Json, context? : async (@Http.HttpServerRequest) -> @Layer.Context, on_connect? : async (@json.Json, @Http.HttpServerRequest) -> Bool, connection_init_timeout_ms? : Int32) -> Self
+pub fn GraphQLServer::make(GraphQLSchema, options? : RequestOptions, root_value? : @json.Json, context? : async (@Http.HttpServerRequest) -> @Layer.Context, on_connect? : async (@json.Json, @Http.HttpServerRequest) -> Bool, connection_init_timeout_ms? : Int32, max_body_size? : Int64) -> Self
 pub fn GraphQLServer::mount(Self, @Http.HttpRouter, path? : String, check_origin? : (String?) -> Bool) -> @Http.HttpRouter
 pub async fn GraphQLServer::serve_websocket(Self, @Net.WebSocketConn, @Http.HttpServerRequest, require_protocol? : Bool) -> Unit
 

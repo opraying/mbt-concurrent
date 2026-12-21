@@ -128,11 +128,15 @@ fn otlp_proxy_to_server_response(
 }
 
 ///|
+let otlp_proxy_default_max_response_body_size : Int64 = 10L * 1024L * 1024L
+
+///|
 fn make_otlp_proxy_handler(
   client : @Http.HttpClient,
   target_url : String,
   configured_headers : @Http.Headers,
   max_body_size : Int64,
+  max_response_body_size : Int64,
   timeout : @Concurrent.Duration,
   clock : @Async.AsyncClock,
 ) -> @Http.HttpApp {
@@ -147,17 +151,32 @@ fn make_otlp_proxy_handler(
         return Success(@Http.HttpServerResponse::empty(status=413))
       _ => ()
     }
-    let body_bytes = match request.bytes() {
-      Success(bytes) => bytes
+    let req_buf = Buffer()
+    let mut req_total : Int64 = 0L
+    let mut req_too_large = false
+    let req_read = request
+      .stream()
+      .run_for_each_while(chunk => {
+        let len = chunk.length().to_int64()
+        if max_body_size < 0L || len > max_body_size - req_total {
+          req_too_large = true
+          return Success(false)
+        }
+        req_buf.write_bytes(chunk)
+        req_total += len
+        Success(true)
+      })
+    if req_too_large {
+      return Success(@Http.HttpServerResponse::empty(status=413))
+    }
+    let body_bytes = match req_read {
+      Success(_) => req_buf.to_bytes()
       Failure(err) | FailureWithCleanup(err, _) =>
         return Success(err.to_response())
       Interrupted(reason) => return Interrupted(reason)
       InterruptedWithCleanup(reason, cleanup) =>
         return InterruptedWithCleanup(reason, cleanup)
       Defect(d) => return Defect(d)
-    }
-    if body_bytes.length().to_int64() > max_body_size {
-      return Success(@Http.HttpServerResponse::empty(status=413))
     }
     let mut outbound = @Http.HttpClientRequest::post(target_url).body_uint8_array(
       body_bytes,
@@ -176,16 +195,58 @@ fn make_otlp_proxy_handler(
       @Http.HttpClientError,
     ] = clock.timeout_outcome(timeout, () => {
       match client.execute(outbound) {
-        Success(response) =>
-          match response.bytes() {
-            Success(resp_bytes) =>
-              Success(otlp_proxy_to_server_response(response, resp_bytes))
+        Success(response) => {
+          match
+            otlp_proxy_parse_content_length(
+              response.headers.get("content-length"),
+            ) {
+            Some(declared) if declared > max_response_body_size =>
+              return Failure(
+                @Http.HttpClientError::TransportError(
+                  method_=Post,
+                  url=target_url,
+                  description="OTLP upstream response exceeds max_response_body_size",
+                ),
+              )
+            _ => ()
+          }
+          let resp_buf = Buffer()
+          let mut resp_total : Int64 = 0L
+          let mut resp_too_large = false
+          let resp_read = response
+            .stream()
+            .run_for_each_while(chunk => {
+              let len = chunk.length().to_int64()
+              if max_response_body_size < 0L ||
+                len > max_response_body_size - resp_total {
+                resp_too_large = true
+                return Success(false)
+              }
+              resp_buf.write_bytes(chunk)
+              resp_total += len
+              Success(true)
+            })
+          if resp_too_large {
+            return Failure(
+              @Http.HttpClientError::TransportError(
+                method_=Post,
+                url=target_url,
+                description="OTLP upstream response exceeds max_response_body_size",
+              ),
+            )
+          }
+          match resp_read {
+            Success(_) =>
+              Success(
+                otlp_proxy_to_server_response(response, resp_buf.to_bytes()),
+              )
             Failure(err) => Failure(err)
             FailureWithCleanup(err, c) => FailureWithCleanup(err, c)
             Interrupted(r) => Interrupted(r)
             InterruptedWithCleanup(r, c) => InterruptedWithCleanup(r, c)
             Defect(d) => Defect(d)
           }
+        }
         Failure(err) => Failure(err)
         FailureWithCleanup(err, c) => FailureWithCleanup(err, c)
         Interrupted(r) => Interrupted(r)
@@ -257,6 +318,7 @@ pub fn OtlpProxy::make(
   prefix? : String,
   headers? : ArrayView[(String, String)],
   max_body_size? : Int64,
+  max_response_body_size? : Int64,
   timeout? : @Concurrent.Duration,
   clock? : @Async.AsyncClock,
 ) -> @Http.HttpRouter {
@@ -265,6 +327,9 @@ pub fn OtlpProxy::make(
     None => @Http.Headers::empty()
   }
   let limit = max_body_size.unwrap_or(otlp_proxy_default_max_body_size)
+  let resp_limit = max_response_body_size.unwrap_or(
+    otlp_proxy_default_max_response_body_size,
+  )
   let effective_timeout = timeout.unwrap_or(@Concurrent.Duration::seconds(10L))
   let effective_clock = clock.unwrap_or(@Async.AsyncClock::live())
   let mut router = @Http.HttpRouter::empty()
@@ -280,7 +345,8 @@ pub fn OtlpProxy::make(
       Some(target_url) => {
         let route_path = otlp_proxy_route_path(prefix, signal)
         let handler = make_otlp_proxy_handler(
-          client, target_url, configured_headers, limit, effective_timeout, effective_clock,
+          client, target_url, configured_headers, limit, resp_limit, effective_timeout,
+          effective_clock,
         )
         router = router.post(route_path, handler)
       }
@@ -304,6 +370,7 @@ pub fn OtlpProxy::layer(
   prefix? : String,
   headers? : ArrayView[(String, String)],
   max_body_size? : Int64,
+  max_response_body_size? : Int64,
   timeout? : @Concurrent.Duration,
   clock? : @Async.AsyncClock,
 ) -> @Layer.Layer[@Http.HttpClientError] {
@@ -340,6 +407,7 @@ pub fn OtlpProxy::layer(
           prefix?,
           headers=hdrs[:],
           max_body_size?,
+          max_response_body_size?,
           timeout?,
           clock?,
         )
@@ -352,6 +420,7 @@ pub fn OtlpProxy::layer(
           metrics_url?,
           prefix?,
           max_body_size?,
+          max_response_body_size?,
           timeout?,
           clock?,
         )
@@ -403,6 +472,7 @@ pub fn OtlpProxy::layer_from_config(
   client_tag~ : @Layer.ServiceTag[@Http.HttpClient],
   prefix? : String,
   max_body_size? : Int64,
+  max_response_body_size? : Int64,
   clock? : @Async.AsyncClock,
 ) -> @Layer.Layer[@Config.ConfigError] {
   @Layer.Layer::from_context((input, _scope) => {
@@ -420,6 +490,9 @@ pub fn OtlpProxy::layer_from_config(
       Err(err) => return @Concurrent.Outcome::Failure(err)
     }
     let limit = max_body_size.unwrap_or(otlp_proxy_default_max_body_size)
+    let resp_limit = max_response_body_size.unwrap_or(
+      otlp_proxy_default_max_response_body_size,
+    )
     let effective_clock = clock.unwrap_or(@Async.AsyncClock::live())
     let mut proxy_router = @Http.HttpRouter::empty()
     let signals : Array[OtlpSignal] = [Traces, Logs, Metrics]
@@ -449,7 +522,8 @@ pub fn OtlpProxy::layer_from_config(
           }
           let route_path = otlp_proxy_route_path(prefix, signal)
           let handler = make_otlp_proxy_handler(
-            client, target_url, signal_headers, limit, signal_timeout, effective_clock,
+            client, target_url, signal_headers, limit, resp_limit, signal_timeout,
+            effective_clock,
           )
           proxy_router = proxy_router.post(route_path, handler)
         }

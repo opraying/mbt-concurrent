@@ -20,6 +20,7 @@ import {
 import {
   "moonbitlang/core/double",
   "opraying/concurrent/Platform",
+  "opraying/concurrent/Stream",
 } for "test"
 
 supported_targets = "native+wasm+js"

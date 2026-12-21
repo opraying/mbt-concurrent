@@ -576,3 +576,90 @@ async test "OtlpProxy::layer_from_config reads endpoints, headers, and timeout f
   })
   assert_true(bad_out is Failure(_))
 }
+
+///|
+async test "OtlpProxy: streaming request cap rejects chunked/spoofed oversized body without buffering full stream" {
+  let upstream_called : Ref[Bool] = { val: false, }
+  let client = @Http.HttpClient::make((req, _scope) => {
+    upstream_called.val = true
+    Success(@Http.HttpClientResponse::make(req, 200))
+  })
+  let router = @Otlp.OtlpProxy::make(
+    client,
+    url="https://collector.example",
+    max_body_size=100L,
+  )
+  // No content-length header (chunked-style) with many 64-byte chunks
+  let pulled : Ref[Int32] = { val: 0, }
+  let stream_body : @Stream.Stream[Bytes, @Http.HttpBodyError] = @Stream.Stream::unfold_async(
+    0,
+    i => {
+      pulled.val += 1
+      if i >= 100 {
+        @Concurrent.Outcome::Success(None)
+      } else {
+        @Concurrent.Outcome::Success(Some((Bytes::make(64, b'x'), i + 1)))
+      }
+    },
+  )
+  let resp = expect_success(
+    router.handle(
+      @Http.HttpServerRequest::make(
+        Post,
+        "/v1/traces",
+        headers=@Http.Headers::from_input([
+          ("content-type", "application/json"),
+          ("content-length", "10"), // spoofed small content-length
+        ]),
+        body=@Http.HttpBody::stream(
+          stream_body,
+          content_type="application/json",
+        ),
+      ),
+    ),
+  )
+  assert_eq(resp.status, 413)
+  assert_false(upstream_called.val)
+  assert_true(pulled.val < 10)
+}
+
+///|
+async test "OtlpProxy: streaming upstream response cap returns 502 without buffering full stream" {
+  let resp_pulled : Ref[Int32] = { val: 0, }
+  let client = @Http.HttpClient::make((req, _scope) => {
+    let s : @Stream.Stream[Bytes, @Http.HttpBodyError] = @Stream.Stream::unfold_async(
+      0,
+      (i : Int32) => {
+        resp_pulled.val += 1
+        if i >= 100 {
+          @Concurrent.Outcome::Success(None)
+        } else {
+          @Concurrent.Outcome::Success(Some((Bytes::make(64, b'y'), i + 1)))
+        }
+      },
+    )
+    Success(
+      @Http.HttpClientResponse::make(
+        req,
+        200,
+        body=@Http.HttpBody::stream(s, content_type="application/json"),
+      ),
+    )
+  })
+  let router = @Otlp.OtlpProxy::make(
+    client,
+    url="https://collector.example",
+    max_response_body_size=100L,
+  )
+  let resp = expect_success(
+    router.handle(
+      @Http.HttpServerRequest::make(
+        Post,
+        "/v1/traces",
+        body=@Http.HttpBody::text("{}", content_type="application/json"),
+      ),
+    ),
+  )
+  assert_eq(resp.status, 502)
+  assert_true(resp_pulled.val < 10)
+}

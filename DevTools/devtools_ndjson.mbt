@@ -35,11 +35,12 @@ fn LineSplitter::feed(
         start = i + 1
         continue
       }
-      self.pending.write_view(chunk[start:i])
-      self.pending_len = self.pending_len + (i - start)
-      if self.pending_len > self.max_line_size {
+      let seg_len = i - start
+      if seg_len > self.max_line_size - self.pending_len {
         return None
       }
+      self.pending.write_view(chunk[start:i])
+      self.pending_len = self.pending_len + seg_len
       out.push(self.pending.to_string())
       self.pending.reset()
       self.pending_len = 0
@@ -50,11 +51,12 @@ fn LineSplitter::feed(
     }
   }
   if start < n {
-    self.pending.write_view(chunk[start:n])
-    self.pending_len = self.pending_len + (n - start)
-    if self.pending_len > self.max_line_size {
+    let seg_len = n - start
+    if seg_len > self.max_line_size - self.pending_len {
       return None
     }
+    self.pending.write_view(chunk[start:n])
+    self.pending_len = self.pending_len + seg_len
   }
   Some(out)
 }

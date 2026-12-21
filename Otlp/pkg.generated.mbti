@@ -114,9 +114,9 @@ pub fn OtlpMetrics::temporality(Self) -> AggregationTemporality
 
 pub(all) struct OtlpProxy {
 }
-pub fn OtlpProxy::layer(router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Layer.Layer[@Http.HttpClientError]
-pub fn OtlpProxy::layer_from_config(@Config.ConfigProvider, router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], prefix? : String, max_body_size? : Int64, clock? : @Async.AsyncClock) -> @Layer.Layer[@Config.ConfigError]
-pub fn OtlpProxy::make(@Http.HttpClient, url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Http.HttpRouter
+pub fn OtlpProxy::layer(router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, max_response_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Layer.Layer[@Http.HttpClientError]
+pub fn OtlpProxy::layer_from_config(@Config.ConfigProvider, router_tag~ : @Layer.ServiceTag[@Http.HttpRouter], client_tag~ : @Layer.ServiceTag[@Http.HttpClient], prefix? : String, max_body_size? : Int64, max_response_body_size? : Int64, clock? : @Async.AsyncClock) -> @Layer.Layer[@Config.ConfigError]
+pub fn OtlpProxy::make(@Http.HttpClient, url? : String, traces_url? : String, logs_url? : String, metrics_url? : String, prefix? : String, headers? : ArrayView[(String, String)], max_body_size? : Int64, max_response_body_size? : Int64, timeout? : @Concurrent.Duration, clock? : @Async.AsyncClock) -> @Http.HttpRouter
 
 #derive(Eq, @debug.Debug)
 pub(all) struct OtlpResource {

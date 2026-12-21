@@ -220,3 +220,75 @@ async test "GraphQL over HTTP: subscriptions stream graphql-sse events" {
   let ex = post(r, "{\"query\":\"subscription { counter(to: 1) }\"}")
   assert_eq(ex.status, 400)
 }
+
+///|
+async test "GraphQL over HTTP: bounded POST body rejects oversized payloads with 413 without reading full stream" {
+  let f = fixture()
+  let srv = @GraphQL.GraphQLServer::make(f.schema, max_body_size=100L)
+  // Declared content-length over limit
+  let req_cl = @Http.HttpServerRequest::make(
+    Post,
+    "/graphql",
+    headers=@Http.Headers::from_input([
+      ("content-type", "application/json"),
+      ("content-length", "200"),
+    ]),
+    body=@Http.HttpBody::text(
+      "{\"query\":\"{ hello }\"}",
+      content_type="application/json",
+    ),
+  )
+  match srv.handle(req_cl) {
+    Success(resp) => assert_eq(resp.status, 413)
+    _ => fail("expected 413 response")
+  }
+  // Streaming body without content-length over limit
+  let pulled : Ref[Int32] = { val: 0, }
+  let stream_body : @Stream.Stream[Bytes, @Http.HttpBodyError] = @Stream.Stream::unfold_async(
+    0,
+    (i : Int32) => {
+      pulled.val += 1
+      if i >= 100 {
+        @Concurrent.Outcome::Success(None)
+      } else {
+        @Concurrent.Outcome::Success(Some((Bytes::make(64, b' '), i + 1)))
+      }
+    },
+  )
+  let req_stream = @Http.HttpServerRequest::make(
+    Post,
+    "/graphql",
+    headers=@Http.Headers::from_input([("content-type", "application/json")]),
+    body=@Http.HttpBody::stream(stream_body, content_type="application/json"),
+  )
+  match srv.handle(req_stream) {
+    Success(resp) => assert_eq(resp.status, 413)
+    _ => fail("expected 413 response for stream")
+  }
+  assert_true(pulled.val < 10)
+}
+
+///|
+async test "GraphQL over HTTP: Interrupted body read propagates instead of HTTP 400" {
+  let f = fixture()
+  let srv = @GraphQL.GraphQLServer::make(f.schema)
+  let int_stream : @Stream.Stream[Bytes, @Http.HttpBodyError] = @Stream.Stream::unfold_async(
+    0,
+    (_ : Int32) => {
+      let out : @Concurrent.Outcome[(Bytes, Int32)?, @Http.HttpBodyError] = @Concurrent.Outcome::Interrupted(
+        @Concurrent.CancelReason::UserRequested("cancelled"),
+      )
+      out
+    },
+  )
+  let req = @Http.HttpServerRequest::make(
+    Post,
+    "/graphql",
+    headers=@Http.Headers::from_input([("content-type", "application/json")]),
+    body=@Http.HttpBody::stream(int_stream, content_type="application/json"),
+  )
+  match srv.handle(req) {
+    Interrupted(_) => ()
+    _ => fail("expected Interrupted propagation")
+  }
+}

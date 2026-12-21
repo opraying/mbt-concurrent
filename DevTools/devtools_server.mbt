@@ -284,7 +284,7 @@ pub async fn DevToolsServer::handle_socket(
               for r in client.responses.take_up_to(255) {
                 batch.push(r.encode())
               }
-              if conn.send_text(ndjson_chunk(batch[:])) is Failure(_) {
+              if !(conn.send_text(ndjson_chunk(batch[:])) is Success(_)) {
                 return
               }
             }

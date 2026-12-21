@@ -21,3 +21,16 @@ test "LineSplitter: an over-long pending line is rejected" {
   let t = LineSplitter::new(4)
   assert_eq(t.feed("abcde\n"), None)
 }
+
+///|
+test "LineSplitter: rejects oversized chunk before writing to pending buffer" {
+  let s = LineSplitter::new(4)
+  assert_eq(s.feed("ab"), Some([]))
+  assert_eq(s.pending_len, 2)
+  // Chunk of 3 bytes would exceed limit 4; must fail without mutating pending_len
+  assert_eq(s.feed("cde"), None)
+  assert_eq(s.pending_len, 2)
+  let t = LineSplitter::new(4)
+  assert_eq(t.feed("abcdef\n"), None)
+  assert_eq(t.pending_len, 0)
+}

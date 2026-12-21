@@ -8,6 +8,9 @@
 #   - Otlp: our OTLP/JSON trace, metric and log export bodies against Effect's
 #     OtlpTracer/OtlpMetrics/OtlpLogger for the same fixed inputs
 #     (Otlp/otlp_interop_live_test.mbt).
+#   - DevTools: our DevToolsClient <-> Effect DevToolsServer and Effect
+#     DevTools.layer <-> our DevToolsServer over WebSocket NDJSON
+#     (DevTools/devtools_live_test.mbt).
 #   - HttpApi: our HttpApiClient against an Effect HttpApi server, and Effect's
 #     OpenAPI document against ours (scripts/interop/http_api.sh).
 # Runs only when node and an Effect checkout are available (EFFECT_DIR pointing
@@ -38,9 +41,9 @@ export EFFECT_DIR="${effect_root}/node_modules/effect"
 echo "interop: effect $(node -p "require('${EFFECT_DIR}/package.json').version") at ${effect_root}, node $(node --version)"
 
 status=0
-for pkg in Rpc Otlp; do
+for pkg in Rpc Otlp DevTools; do
   echo "==> interop: ${pkg}"
-  if ! out="$(moon test --target native -p "${pkg}" -f 'interop*' 2>&1)"; then
+  if ! out="$(moon test --target native -p "${pkg}" -f '*interop*' 2>&1)"; then
     status=1
   fi
   printf '%s\n' "${out}" | grep -v '^Warning\|^ *[│╭╰─]' || true
