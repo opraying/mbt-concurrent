@@ -162,7 +162,7 @@ fn make_otlp_proxy_handler(
           req_too_large = true
           return Success(false)
         }
-        req_buf.write_bytes(chunk)
+        req_buf.write_bytesview(chunk)
         req_total += len
         Success(true)
       })
@@ -222,7 +222,7 @@ fn make_otlp_proxy_handler(
                 resp_too_large = true
                 return Success(false)
               }
-              resp_buf.write_bytes(chunk)
+              resp_buf.write_bytesview(chunk)
               resp_total += len
               Success(true)
             })

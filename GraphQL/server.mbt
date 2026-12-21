@@ -308,7 +308,7 @@ async fn read_http_request(
             too_large = true
             return Success(false)
           }
-          buf.write_bytes(chunk)
+          buf.write_bytesview(chunk)
           total += len
           Success(true)
         })

@@ -383,7 +383,7 @@ async fn fetch_jwks_once(
         too_large = true
         return Success(false)
       }
-      body.write_bytes(chunk)
+      body.write_bytesview(chunk)
       Success(true)
     })
   if too_large {
