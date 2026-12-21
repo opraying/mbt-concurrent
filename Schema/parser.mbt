@@ -70,6 +70,9 @@ pub fn[A] Schema::asserts(
 /// syntax error instead of exhausting the (wasm) stack in the recursive parser.
 
 ///|
+const SCHEMA_JSON_MAX_DEPTH : Int32 = 256
+
+///|
 /// Parse a JSON text string and decode it with this schema, raising `SchemaError` on either
 /// syntax or schema failure. JSON nested more than 256 levels deep is
 /// rejected as a syntax error.
@@ -80,6 +83,17 @@ pub fn[A] Schema::decode_json_string(
   on_excess_property~ : OnExcessProperty = Ignore,
   disable_checks~ : Bool = false,
 ) -> A raise SchemaError {
+  if json_nesting_exceeds(text, SCHEMA_JSON_MAX_DEPTH) {
+    raise SchemaError(
+      Encoding(
+        actual=Some(Json::string(text)),
+        issue=InvalidValue(
+          actual=Some(Json::string(text)),
+          message="JSON nested deeper than the maximum depth",
+        ),
+      ),
+    )
+  }
   let parsed = @json.parse(text) catch {
     e =>
       raise SchemaError(

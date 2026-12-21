@@ -222,9 +222,47 @@ fn utf8_text(bytes : BytesView) -> String? {
 }
 
 ///|
+///|
+/// Nesting bound for JOSE headers/claims/key documents.
+let max_json_depth : Int32 = 32
+
+///|
+/// Whether `text` contains JSON nesting deeper than `max_depth`
+/// (brackets outside strings only; malformed input still fails in
+/// `@json.parse`). RC `@json.parse` no longer accepts a depth limit.
+fn json_nesting_exceeds(text : String, max_depth : Int32) -> Bool {
+  let mut depth = 0
+  let mut in_string = false
+  let mut escaped = false
+  for ch in text {
+    if in_string {
+      if escaped {
+        escaped = false
+      } else if ch == '\\' {
+        escaped = true
+      } else if ch == '"' {
+        in_string = false
+      }
+    } else if ch == '"' {
+      in_string = true
+    } else if ch == '[' || ch == '{' {
+      depth += 1
+      if depth > max_depth {
+        return true
+      }
+    } else if ch == ']' || ch == '}' {
+      depth -= 1
+    }
+  }
+  false
+}
+
 /// Parses a JSON object, rejecting duplicate member names (RFC 7515 section 4,
-/// RFC 7519 section 4).
+/// RFC 7519 section 4) and nesting deeper than `max_json_depth`.
 fn parse_json_object_text(text : StringView) -> Map[String, Json]? {
+  if json_nesting_exceeds(text.to_owned(), max_json_depth) {
+    return None
+  }
   let json = @json.parse(text, reject_duplicate_keys=true) catch {
     _ => return None
   }

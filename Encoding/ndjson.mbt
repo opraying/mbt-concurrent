@@ -113,6 +113,14 @@ fn ndjson_parse_line(
   } else {
     line
   }
+  if json_nesting_exceeds(trimmed, ENCODING_DEFAULT_MAX_DEPTH) {
+    raise NdjsonError(
+      kind=Unpack,
+      reason=Some(InvalidJson),
+      unterminated~,
+      message="JSON line exceeds the maximum nesting depth",
+    )
+  }
   @json.parse(trimmed) catch {
     err =>
       raise NdjsonError(

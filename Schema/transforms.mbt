@@ -618,6 +618,17 @@ pub fn[A] Schema::from_json_string(inner : Schema[A]) -> Schema[A] {
     dec0: (j, ctx) => {
       match j {
         String(text) => {
+          if json_nesting_exceeds(text, SCHEMA_JSON_MAX_DEPTH) {
+            raise SchemaError(
+              Encoding(
+                actual=Some(j),
+                issue=InvalidValue(
+                  actual=Some(j),
+                  message="JSON string exceeds the maximum nesting depth",
+                ),
+              ),
+            )
+          }
           let parsed = @json.parse(text) catch {
             _ =>
               raise SchemaError(

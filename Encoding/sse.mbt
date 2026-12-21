@@ -640,6 +640,16 @@ pub fn[A] Sse::decode_data_schema(
           Emit(events) => {
             let out : Array[A] = []
             for ev in events {
+              if json_nesting_exceeds(ev.data, ENCODING_DEFAULT_MAX_DEPTH) {
+                return Halt(
+                  @Concurrent.Cause::fail(
+                    SseError(
+                      reason=InvalidJson("maximum nesting depth exceeded"),
+                      message="Invalid JSON in SSE data: maximum nesting depth exceeded",
+                    ),
+                  ),
+                )
+              }
               let parsed = @json.parse(ev.data) catch {
                 err =>
                   return Halt(

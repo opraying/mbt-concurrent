@@ -1626,6 +1626,14 @@ pub fn Getter::decode_uri_component() -> Getter[String, String] {
 /// (Effect `SchemaGetter.parseJson`).
 pub fn Getter::parse_json() -> Getter[@json.Json, String] {
   Getter::transform_or_fail(text => {
+    if json_nesting_exceeds(text, SCHEMA_JSON_MAX_DEPTH) {
+      raise SchemaError(
+        InvalidValue(
+          actual=Some(Json::string(text)),
+          message="JSON nested deeper than the maximum depth",
+        ),
+      )
+    }
     @json.parse(text) catch {
       e =>
         raise SchemaError(
