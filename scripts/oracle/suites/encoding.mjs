@@ -18,6 +18,7 @@ export const suite = {
     const Csv = await load("encoding/Csv")
     const Nd = await load("encoding/Ndjson")
     const Sse = await load("encoding/Sse")
+    const Xml = await load("encoding/Xml")
     const R = await load("Result")
     const S = await load("Stream")
     const Effect = await load("Effect")
@@ -26,6 +27,9 @@ export const suite = {
     const out = []
     const add = (op, id, input, value, tags) => out.push({ id: `${op}/${id}`, op, tags, in: input, out: value })
     const res = (r, f = (x) => x) => (R.isSuccess(r) ? f(r.success) : { raised: true })
+    const errRes = (r, f = (x) => x) => (R.isSuccess(r)
+      ? { ok: f(r.success) }
+      : { module: r.failure.module, kind: r.failure.kind, message: r.failure.message })
     // Effect decodes invalid UTF-8 with replacement characters; ours raises.
     const utf8Tag = (v) => [typeof v === "string" && v.includes("\uFFFD") && "utf8-replacement"]
     const tryIt = (fn) => {
@@ -67,6 +71,53 @@ export const suite = {
       add("hex.decode", JSON.stringify(s), s, res(Hex.decode(s), bytes))
       const text = res(Hex.decodeString(s))
       add("hex.decodeString", JSON.stringify(s), s, text, utf8Tag(text))
+    }
+
+    // ---- Base64 / Base64Url / Hex exact EncodingError & boundary parity
+    const errorInputs = [
+      "", "a", "ab", "abc", "a=", "ab=", "a===", "====", "!===", "a!==", "==", "=", "===",
+      "YQ=a", "YQ==a", "aGVs=", "aGVs==",
+      "QR==", "ab==", "abc=", "QR", "/+==", "_-8", "__8",
+      "\r\n", "YQ==\r\n", "\r\nYQ==", "YW\r\nJj\nZGVm", "aG\rk=", "a\r\n",
+      " YQ==", "YQ== ", "\tYQ==", "Y Q==", " 00", "00 ", "00\n",
+      "AQL+", "AQL/", "AQL-", "AQL_", "+/-_", "-_/", "AQL+AQL-",
+      "é", "éé", "éé==", "日本語", "日本語!",
+      "AAAA".repeat(40), "AAAA".repeat(40) + "!", "AAAA".repeat(40) + "==",
+      "00ff".repeat(40), "00ff".repeat(40) + "z", "00ff".repeat(40) + "zz"
+    ]
+    for (const s of errorInputs) {
+      add("base64.decodeError", JSON.stringify(s), s, errRes(B64.decode(s), bytes))
+      add("base64.decodeLenientError", JSON.stringify(s), s, errRes(B64.decodeLenient(s), bytes))
+      add("base64url.decodeError", JSON.stringify(s), s, errRes(B64U.decode(s), bytes))
+      add("hex.decodeError", JSON.stringify(s), s, errRes(Hex.decode(s), bytes))
+    }
+    const b64UrlStrings = [
+      "", "aGk", "aGk=", "w6k", "w6k=", "8J-YgA", "8J-YgA==", "77u_aGk", "77u_aGk=",
+      "__8", "QR", "QR==", "AQL-", "AQL_", "aGk+", "a", "ab="
+    ]
+    for (const s of b64UrlStrings) {
+      add("base64url.decodeString", JSON.stringify(s), s, errRes(B64U.decodeString(s)))
+    }
+    const utf8B64Strings = [
+      "77u/aGk=", "w6k=", "8J+YgA==", "//8=", "QR==", "YWJj\r\nZGVm", "w6k", "!!!"
+    ]
+    for (const s of utf8B64Strings) {
+      add("base64.decodeStringError", JSON.stringify(s), s, errRes(B64.decodeString(s)))
+    }
+    const utf8HexStrings = [
+      "efbbbf6869", "c3a9", "f09f9880", "ffff", "c328", "e282", "f09f98", "c0af", "6869", "abc", "zz"
+    ]
+    for (const s of utf8HexStrings) {
+      add("hex.decodeStringError", JSON.stringify(s), s, errRes(Hex.decodeString(s)))
+    }
+    for (const s of ["", "hi", "hé", "😀", "a\u0000b", "\uFEFFhi", "hello?world+foo/bar=baz", "日本語テスト"]) {
+      add("string.encodeAll", JSON.stringify(s), s, {
+        base64: B64.encode(s),
+        unpadded: B64.encodeUnpadded(s),
+        url: B64U.encode(s),
+        urlPadded: B64U.encodePadded(s),
+        hex: Hex.encode(s)
+      })
     }
 
     // ---- YAML
@@ -174,6 +225,75 @@ export const suite = {
     for (const ms of [0, 50, 1500]) {
       add("sse.encodeRetry", String(ms), ms, Sse.encoder.write(new Sse.Retry({ duration: D.millis(ms) })))
     }
+
+    // ---- XML
+    const xmlEventJson = (e) => {
+      switch (e._tag) {
+        case "Declaration":
+          return { _tag: "Declaration", version: e.version, encoding: e.encoding ?? null, standalone: e.standalone ?? null }
+        case "Doctype":
+          return { _tag: "Doctype", name: e.name, publicId: e.publicId ?? null, systemId: e.systemId ?? null }
+        case "StartElement":
+          return { _tag: "StartElement", name: e.name, attributes: e.attributes }
+        case "EndElement":
+          return { _tag: "EndElement", name: e.name }
+        case "Text":
+          return { _tag: "Text", text: e.text }
+        case "Comment":
+          return { _tag: "Comment", text: e.text }
+        case "ProcessingInstruction":
+          return { _tag: "ProcessingInstruction", target: e.target, data: e.data }
+        default:
+          return e
+      }
+    }
+    const xmlDocs = [
+      "<a/>",
+      "<a></a>",
+      "<root a=\"1\" b='two'>hello</root>",
+      "<r>&amp;&lt;&gt;&quot;&apos;&#65;&#x42;&#x1F600;</r>",
+      "<r>a<![CDATA[<b>&c</b>]]>d</r>",
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?><root><!-- hi --><?pi val?><x/></root>",
+      "<?xml version=\"1.0\" standalone=\"yes\"?><r/>",
+      "<r><a/><b x=\"1\">t</b><c/></r>",
+      "<日本語 属性=\"値\">テキスト😀</日本語>",
+      "<r a=\"x&amp;y\" b=\"1&lt;2\"/>",
+      "<r>  spaces  \n  lines  </r>",
+      "<!-- leading --><r/><!-- trailing -->",
+      "<unclosed>",
+      "<a></b>",
+      "<a x=\"1\" x=\"2\"/>",
+      "<a x=\"a<b\"/>",
+      "<r>&unknown;</r>",
+      "<r>a&b</r>",
+      "<r><!-- bad -- comment --></r>",
+      "<r>]]>bad</r>",
+      ""
+    ]
+    for (const doc of xmlDocs) {
+      const evs = await runChannel([doc], Xml.decodeString())
+      add("xml.decode", JSON.stringify(doc), doc, Array.isArray(evs) ? evs.map(xmlEventJson) : evs)
+    }
+    const xmlEncodeCases = [
+      [{ _tag: "StartElement", name: "a", attributes: {} }, { _tag: "EndElement", name: "a" }],
+      [{ _tag: "StartElement", name: "root", attributes: { x: "1", y: "a&b<c>\"d" } }, { _tag: "Text", text: "hi <there> & all" }, { _tag: "EndElement", name: "root" }],
+      [{ _tag: "Declaration", version: "1.0", encoding: "UTF-8", standalone: null }, { _tag: "StartElement", name: "doc", attributes: {} }, { _tag: "Comment", text: " note " }, { _tag: "ProcessingInstruction", target: "pi", data: "k=v" }, { _tag: "EndElement", name: "doc" }],
+      [{ _tag: "StartElement", name: "p", attributes: {} }, { _tag: "StartElement", name: "b", attributes: {} }, { _tag: "Text", text: "bold" }, { _tag: "EndElement", name: "b" }, { _tag: "EndElement", name: "p" }]
+    ]
+    for (const evs of xmlEncodeCases) {
+      const effEvs = evs.map((e) => {
+        if (e._tag === "Declaration") {
+          const d = { _tag: "Declaration", version: e.version }
+          if (e.encoding !== null) d.encoding = e.encoding
+          if (e.standalone !== null) d.standalone = e.standalone
+          return d
+        }
+        return e
+      })
+      const encoded = await runChannel(effEvs, Xml.encodeString())
+      add("xml.encode", JSON.stringify(evs), evs, Array.isArray(encoded) ? encoded.join("") : encoded)
+    }
+
     return out
   }
 }

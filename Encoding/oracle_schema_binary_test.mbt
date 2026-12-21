@@ -464,6 +464,164 @@ fn osb_run(op : String, input : Json) -> Json raise {
         "roundtrip": Json::boolean(codec.decode(bytes) == value),
       }
     }
+    "bt.decode" => {
+      guard osb_field(input, "schema") is String(sname) else {
+        fail("schema_binary oracle: bad bt.decode schema")
+      }
+      let raw = osb_field(input, "input")
+      match sname {
+        "Uint8ArrayFromBase64" =>
+          {
+            "ok": Json::string(
+              osb_hex(@Schema.Schema::bytes_from_base64().decode(raw)),
+            ),
+          } catch {
+            e => { "error": Json::string(e.issue().format(report_input=false)) }
+          }
+        "Uint8ArrayFromBase64Url" =>
+          {
+            "ok": Json::string(
+              osb_hex(@Schema.Schema::bytes_from_base64_url().decode(raw)),
+            ),
+          } catch {
+            e => { "error": Json::string(e.issue().format(report_input=false)) }
+          }
+        "Uint8ArrayFromHex" =>
+          {
+            "ok": Json::string(
+              osb_hex(@Schema.Schema::bytes_from_hex().decode(raw)),
+            ),
+          } catch {
+            e => { "error": Json::string(e.issue().format(report_input=false)) }
+          }
+        "StringFromBase64" =>
+          {
+            "ok": Json::string(@Schema.Schema::string_from_base64().decode(raw)),
+          } catch {
+            e => { "error": Json::string(e.issue().format(report_input=false)) }
+          }
+        "StringFromBase64Url" =>
+          {
+            "ok": Json::string(
+              @Schema.Schema::string_from_base64_url().decode(raw),
+            ),
+          } catch {
+            e => { "error": Json::string(e.issue().format(report_input=false)) }
+          }
+        "StringFromHex" =>
+          { "ok": Json::string(@Schema.Schema::string_from_hex().decode(raw)) } catch {
+            e => { "error": Json::string(e.issue().format(report_input=false)) }
+          }
+        "StringFromUriComponent" =>
+          {
+            "ok": Json::string(
+              @Schema.Schema::string_from_uri_component().decode(raw),
+            ),
+          } catch {
+            e => { "error": Json::string(e.issue().format(report_input=false)) }
+          }
+        "isBase64" =>
+          {
+            "ok": Json::string(
+              @Schema.Schema::string().check(@Schema.is_base64()).decode(raw),
+            ),
+          } catch {
+            e => { "error": Json::string(e.issue().format(report_input=false)) }
+          }
+        "isBase64Url" =>
+          {
+            "ok": Json::string(
+              @Schema.Schema::string()
+              .check(@Schema.is_base64_url())
+              .decode(raw),
+            ),
+          } catch {
+            e => { "error": Json::string(e.issue().format(report_input=false)) }
+          }
+        _ => fail("schema_binary oracle: unknown bt.decode schema \{sname}")
+      }
+    }
+    "bt.encode" => {
+      guard osb_field(input, "schema") is String(sname) &&
+        osb_field(input, "input") is String(raw) else {
+        fail("schema_binary oracle: bad bt.encode input")
+      }
+      match sname {
+        "Uint8ArrayFromBase64" =>
+          { "ok": @Schema.Schema::bytes_from_base64().encode(osb_unhex(raw)) } catch {
+            @Schema.SchemaError(issue) =>
+              { "error": Json::string(issue.format(report_input=false)) }
+            _ => { "raised": true }
+          }
+        "Uint8ArrayFromBase64Url" =>
+          {
+            "ok": @Schema.Schema::bytes_from_base64_url().encode(osb_unhex(raw)),
+          } catch {
+            @Schema.SchemaError(issue) =>
+              { "error": Json::string(issue.format(report_input=false)) }
+            _ => { "raised": true }
+          }
+        "Uint8ArrayFromHex" =>
+          { "ok": @Schema.Schema::bytes_from_hex().encode(osb_unhex(raw)) } catch {
+            @Schema.SchemaError(issue) =>
+              { "error": Json::string(issue.format(report_input=false)) }
+            _ => { "raised": true }
+          }
+        "StringFromBase64" =>
+          { "ok": @Schema.Schema::string_from_base64().encode(raw) } catch {
+            @Schema.SchemaError(issue) =>
+              { "error": Json::string(issue.format(report_input=false)) }
+          }
+        "StringFromBase64Url" =>
+          { "ok": @Schema.Schema::string_from_base64_url().encode(raw) } catch {
+            @Schema.SchemaError(issue) =>
+              { "error": Json::string(issue.format(report_input=false)) }
+          }
+        "StringFromHex" =>
+          { "ok": @Schema.Schema::string_from_hex().encode(raw) } catch {
+            @Schema.SchemaError(issue) =>
+              { "error": Json::string(issue.format(report_input=false)) }
+          }
+        "StringFromUriComponent" =>
+          { "ok": @Schema.Schema::string_from_uri_component().encode(raw) } catch {
+            @Schema.SchemaError(issue) =>
+              { "error": Json::string(issue.format(report_input=false)) }
+          }
+        _ => fail("schema_binary oracle: unknown bt.encode schema \{sname}")
+      }
+    }
+    "bt.struct" => {
+      let s = @Schema.Schema::struct5(
+        @Schema.Field::required("payload", @Schema.Schema::bytes_from_base64()),
+        @Schema.Field::required(
+          "token",
+          @Schema.Schema::bytes_from_base64_url(),
+        ),
+        @Schema.Field::required("digest", @Schema.Schema::bytes_from_hex()),
+        @Schema.Field::required("note", @Schema.Schema::string_from_base64()),
+        @Schema.Field::required(
+          "items",
+          @Schema.Schema::array(@Schema.Schema::string_from_hex()),
+        ),
+        build=(a, b, c, d, e) => (a, b, c, d, e),
+        deconstruct=t => t,
+      )
+      try {
+        let (payload, token, digest, note, items) = s.decode(input)
+        {
+          "ok": {
+            "payload": Json::string(osb_hex(payload)),
+            "token": Json::string(osb_hex(token)),
+            "digest": Json::string(osb_hex(digest)),
+            "note": Json::string(note),
+            "items": Json::array(items.map(Json::string)),
+          },
+        }
+      } catch {
+        @Schema.SchemaError(issue) =>
+          { "error": Json::string(issue.format(report_input=false)) }
+      }
+    }
     other => fail("schema_binary oracle: unknown op \{other}")
   }
 }

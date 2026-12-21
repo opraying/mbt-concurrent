@@ -1434,20 +1434,13 @@ pub fn Getter::encode_base64() -> Getter[String, Bytes] {
 /// (Effect `SchemaGetter.decodeBase64`).
 pub fn Getter::decode_base64() -> Getter[Bytes, String] {
   Getter::transform_or_fail(text => {
-    if !check_base64(text, false) {
-      raise SchemaError(
-        InvalidValue(
-          actual=Some(Json::string(text)),
-          message="Invalid base64 string",
-        ),
-      )
-    }
-    @base64.decode(text) catch {
-      _ =>
+    match schema_decode_base64(text) {
+      Some(bytes) => bytes
+      None =>
         raise SchemaError(
-          InvalidValue(
+          InvalidType(
+            expected="a valid Base64 string",
             actual=Some(Json::string(text)),
-            message="Invalid base64 string",
           ),
         )
     }
@@ -1458,19 +1451,7 @@ pub fn Getter::decode_base64() -> Getter[Bytes, String] {
 /// Getter decoding standard padded Base64 text into a UTF-8 `String`
 /// (Effect `SchemaGetter.decodeBase64String`).
 pub fn Getter::decode_base64_string() -> Getter[String, String] {
-  Getter::decode_base64().compose(
-    Getter::transform_or_fail(bytes => {
-      @utf8.decode(bytes) catch {
-        _ =>
-          raise SchemaError(
-            InvalidValue(
-              actual=None,
-              message="Invalid UTF-8 sequence in base64 payload",
-            ),
-          )
-      }
-    }),
-  )
+  Getter::decode_base64().compose(Getter::transform(utf8_decode_replacing))
 }
 
 ///|
@@ -1496,20 +1477,13 @@ pub fn Getter::encode_base64_url(
 /// (Effect `SchemaGetter.decodeBase64Url`).
 pub fn Getter::decode_base64_url() -> Getter[Bytes, String] {
   Getter::transform_or_fail(text => {
-    if !check_base64(text, true) {
-      raise SchemaError(
-        InvalidValue(
-          actual=Some(Json::string(text)),
-          message="Invalid base64url string",
-        ),
-      )
-    }
-    @base64.decode(base64url_to_std(text)) catch {
-      _ =>
+    match schema_decode_base64_url(text) {
+      Some(bytes) => bytes
+      None =>
         raise SchemaError(
-          InvalidValue(
+          InvalidType(
+            expected="a valid Base64Url string",
             actual=Some(Json::string(text)),
-            message="Invalid base64url string",
           ),
         )
     }
@@ -1520,19 +1494,7 @@ pub fn Getter::decode_base64_url() -> Getter[Bytes, String] {
 /// Getter decoding URL-safe Base64 text into a UTF-8 `String`
 /// (Effect `SchemaGetter.decodeBase64UrlString`).
 pub fn Getter::decode_base64_url_string() -> Getter[String, String] {
-  Getter::decode_base64_url().compose(
-    Getter::transform_or_fail(bytes => {
-      @utf8.decode(bytes) catch {
-        _ =>
-          raise SchemaError(
-            InvalidValue(
-              actual=None,
-              message="Invalid UTF-8 sequence in base64url payload",
-            ),
-          )
-      }
-    }),
-  )
+  Getter::decode_base64_url().compose(Getter::transform(utf8_decode_replacing))
 }
 
 ///|
@@ -1547,31 +1509,13 @@ pub fn Getter::encode_hex() -> Getter[String, Bytes] {
 /// (Effect `SchemaGetter.decodeHex`).
 pub fn Getter::decode_hex() -> Getter[Bytes, String] {
   Getter::transform_or_fail(text => {
-    let chars = text.to_array()
-    if chars.length() % 2 != 0 {
-      raise SchemaError(
-        InvalidValue(
-          actual=Some(Json::string(text)),
-          message="Invalid hexadecimal string",
-        ),
-      )
-    }
-    for c in chars {
-      if !is_hex_char(c) {
+    match schema_decode_hex(text) {
+      Some(bytes) => bytes
+      None =>
         raise SchemaError(
-          InvalidValue(
+          InvalidType(
+            expected="a valid hexadecimal string",
             actual=Some(Json::string(text)),
-            message="Invalid hexadecimal string",
-          ),
-        )
-      }
-    }
-    @hex.decode(text) catch {
-      _ =>
-        raise SchemaError(
-          InvalidValue(
-            actual=Some(Json::string(text)),
-            message="Invalid hexadecimal string",
           ),
         )
     }
@@ -1582,19 +1526,7 @@ pub fn Getter::decode_hex() -> Getter[Bytes, String] {
 /// Getter decoding hexadecimal text into a UTF-8 `String`
 /// (Effect `SchemaGetter.decodeHexString`).
 pub fn Getter::decode_hex_string() -> Getter[String, String] {
-  Getter::decode_hex().compose(
-    Getter::transform_or_fail(bytes => {
-      @utf8.decode(bytes) catch {
-        _ =>
-          raise SchemaError(
-            InvalidValue(
-              actual=None,
-              message="Invalid UTF-8 sequence in hex payload",
-            ),
-          )
-      }
-    }),
-  )
+  Getter::decode_hex().compose(Getter::transform(utf8_decode_replacing))
 }
 
 ///|
@@ -1612,9 +1544,9 @@ pub fn Getter::decode_uri_component() -> Getter[String, String] {
     @percent.decode(text) catch {
       _ =>
         raise SchemaError(
-          InvalidValue(
+          InvalidType(
+            expected="a valid URI component",
             actual=Some(Json::string(text)),
-            message="Invalid percent-encoded URI component",
           ),
         )
     }

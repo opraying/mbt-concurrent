@@ -579,6 +579,218 @@ export const suite = {
       runParser("dict-good-then-zero", [d0 + "00"], { fingerprint, spec: dspec, dictionary: true })
       runParser("dict-good-then-bad", [d0 + "0120"], { fingerprint, spec: dspec, dictionary: true })
     }
+
+    // ---- deeper SchemaBinary codec, evolution, malformed & parser edge cases ----
+    codec("fixed/int32-bounds", { struct: [["a", "int32"], ["b", "int32"], ["c", "uint32"]] }, { a: -2147483648, b: 2147483647, c: 4294967295 })
+    codec("fixed/int64-bounds", { struct: [["a", "int64"], ["b", "int64"], ["c", "uint64"]] }, { a: "-9223372036854775808", b: "9223372036854775807", c: "18446744073709551615" })
+    codec("nested/record-of-arrays", { record: { array: "int" } }, { a: [1, -2, 300], b: [], "日本語": [0] })
+    codec("nested/array-of-tuples", { array: { tuple: ["string", "int", "boolean"] } }, [["a", 1, true], ["b", -5, false], ["", 0, true]])
+    codec("nested/tuple-of-structs", { tuple: [{ struct: [["k", "string"]] }, { struct: [["v", "number", true]] }] }, [{ k: "x" }, { v: 2.5 }])
+    codec("nested/nullable-array", { nullable: { array: "string" } }, ["p", "q"])
+    codec("nested/nullable-array-null", { nullable: { array: "string" } }, null)
+    codec("nested/nullable-union", { nullable: { union: ["string", "int"] } }, 42)
+    codec("struct/empty-collections", { struct: [["a", { array: "int" }], ["r", { record: "string" }], ["b", "bytes"]] }, { a: [], r: {}, b: "" })
+    codec("struct/sparse-field-ids", { struct: [["x", "int", false, 1], ["y", "string", true, 500], ["z", "bytes", false, 99999]] }, { x: -7, z: "AQID" })
+    codec("union/bytes-or-string", { union: ["bytes", "string"] }, "AQID")
+    codec("union/exit-or-null", { nullable: { exit: ["int", "string", "json"] } }, { _tag: "Success", value: 9 })
+
+    // More cross-schema evolution
+    const v1Opt = { struct: [["a", "string"], ["b", "int", true]] }
+    const v2Opt = { struct: [["a", "string"], ["b", "int", true], ["c", "string", true]] }
+    cross("optional-added", v1Opt, v2Opt, { a: "hi", b: 3 })
+    cross("optional-removed", v2Opt, v1Opt, { a: "hi", b: 3, c: "extra" })
+    const reordA = { struct: [["a", "string", false, 10], ["b", "int", false, 20]] }
+    const reordB = { struct: [["b", "int", false, 20], ["a", "string", false, 10]] }
+    cross("field-id-reordered", reordA, reordB, { a: "hello", b: 42 })
+    cross("record-int-to-number", { record: "int" }, { record: "number" }, { x: 1, y: -9 })
+    cross("union-widened", { union: [tagged.union[0], tagged.union[2]] }, tagged, { _tag: "A", a: "ok" })
+
+    // More malformed binary decode cases
+    decode("empty-buffer", "int", "")
+    decode("truncated-varint", "int", "80")
+    decode("bad-utf8-key", { record: "int" }, "06200102ff8001")
+    decode("bytes-length-bomb", "bytes", "0620ffffffff0f")
+    decode("record-count-bomb", { record: "int" }, "0620ffffffff0f")
+    decode("trailing-on-int", "int", hex(SB.encodeUnknownSync(build("int"))(1)) + "00")
+    decode("bad-tuple-len", { tuple: ["string", "int"] }, "03200161")
+    decode("bad-union-tag", { union: ["string", "int"] }, "03200900")
+    decode("bad-int32-short", "int32", "03200102")
+    decode("bad-int64-short", "int64", "052001020304")
+
+    // More parser edge cases (empty chunks, maxFrameSize exact vs +1, truncated on end)
+    {
+      const frame = hex(SB.encodeUnknownSync(build(pspec))({ n: 7, s: "hello" }))
+      runParser("w24-empty-chunks", ["", frame.slice(0, 4), "", frame.slice(4), ""], { spec: pspec })
+      runParser("w24-truncated-on-end", [frame.slice(0, -2)], { spec: pspec })
+      const byteLen = frame.length / 2
+      runParser("w24-maxFrameSize-exact", [frame], { spec: pspec, maxFrameSize: byteLen })
+      runParser("w24-maxFrameSize-over-by-1", [frame], { spec: pspec, maxFrameSize: byteLen - 1 })
+    }
+
+    // ---- Schema binary transforms & codecs (Uint8ArrayFrom*/StringFrom*/isBase64*) ----
+    const btDecode = (id, schemaName, schema, input) => {
+      const r = attempt(() => {
+        const v = S.decodeUnknownSync(schema)(input)
+        return v instanceof Uint8Array ? { ok: hex(v) } : { ok: v }
+      })
+      out.push({ id: "bt/decode/" + schemaName + "/" + id, op: "bt.decode", tags: [], in: { schema: schemaName, input }, out: r })
+    }
+    const btEncode = (id, schemaName, schema, input, isBytes) => {
+      const r = attempt(() => {
+        const v = isBytes ? unhex(input) : input
+        return { ok: S.encodeUnknownSync(schema)(v) }
+      })
+      out.push({ id: "bt/encode/" + schemaName + "/" + id, op: "bt.encode", tags: [], in: { schema: schemaName, input }, out: r })
+    }
+
+    const bytesSchemas = [
+      ["Uint8ArrayFromBase64", S.Uint8ArrayFromBase64],
+      ["Uint8ArrayFromBase64Url", S.Uint8ArrayFromBase64Url],
+      ["Uint8ArrayFromHex", S.Uint8ArrayFromHex]
+    ]
+    const bytesDecodeInputs = [
+      ["empty", ""],
+      ["hi-b64", "aGk="],
+      ["hi-b64-unpadded", "aGk"],
+      ["trailing-bits-padded", "QR=="],
+      ["trailing-bits-unpadded", "QR"],
+      ["crlf-lf", "YQ==\n"],
+      ["crlf-mid", "YWJj\r\nZGVm"],
+      ["std-plus", "AQL+"],
+      ["std-slash", "AQL/"],
+      ["url-dash", "AQL-"],
+      ["url-under", "AQL_"],
+      ["bom-b64", "77u/aGk="],
+      ["bom-hex", "efbbbf6869"],
+      ["hex-lower", "00ff6869"],
+      ["hex-upper", "00FF6869"],
+      ["hex-odd", "abc"],
+      ["hex-bad", "zz"],
+      ["bad-pad", "===="],
+      ["bad-chars", "!!!"],
+      ["leading-space", " YQ=="],
+      ["num", 123],
+      ["null", null],
+      ["bool", true],
+      ["arr", []],
+      ["obj", {}]
+    ]
+    for (const [sname, schema] of bytesSchemas) {
+      for (const [id, inp] of bytesDecodeInputs) {
+        btDecode(id, sname, schema, inp)
+      }
+      for (const [id, h] of [
+        ["empty", ""],
+        ["zero", "00"],
+        ["ff", "ff"],
+        ["123", "010203"],
+        ["url-chars", "fbffbf"],
+        ["bom-hi", "efbbbf6869"],
+        ["all-16", "000102030405060708090a0b0c0d0e0f"]
+      ]) {
+        btEncode(id, sname, schema, h, true)
+      }
+    }
+
+    const stringSchemas = [
+      ["StringFromBase64", S.StringFromBase64],
+      ["StringFromBase64Url", S.StringFromBase64Url],
+      ["StringFromHex", S.StringFromHex],
+      ["StringFromUriComponent", S.StringFromUriComponent]
+    ]
+    const stringDecodeInputs = [
+      ["empty", ""],
+      ["hi-b64", "aGk="],
+      ["hi-b64-unpadded", "aGk"],
+      ["utf8-b64", "w6k="],
+      ["utf8-b64-unpadded", "w6k"],
+      ["emoji-b64", "8J+YgA=="],
+      ["emoji-b64url", "8J-YgA"],
+      ["bom-b64", "77u/aGk="],
+      ["bom-b64url", "77u_aGk"],
+      ["bom-hex", "efbbbf6869"],
+      ["invalid-utf8-b64", "//8="],
+      ["invalid-utf8-b64url", "__8"],
+      ["invalid-utf8-hex", "fffe"],
+      ["trailing-bits", "QR=="],
+      ["crlf-b64", "YWJj\r\nZGVm"],
+      ["hex-hi", "6869"],
+      ["hex-euro", "e282ac"],
+      ["hex-odd", "abc"],
+      ["uri-space", "hello%20world"],
+      ["uri-utf8", "%E2%9C%93"],
+      ["uri-plus", "a+b"],
+      ["uri-bad-hex", "%ZZ"],
+      ["uri-dangling", "%"],
+      ["uri-bad-utf8", "%E0%A4%A"],
+      ["num", 42],
+      ["null", null]
+    ]
+    for (const [sname, schema] of stringSchemas) {
+      for (const [id, inp] of stringDecodeInputs) {
+        btDecode(id, sname, schema, inp)
+      }
+      for (const [id, s] of [
+        ["empty", ""],
+        ["hi", "hi"],
+        ["latin", "hé"],
+        ["emoji", "😀"],
+        ["nul", "a\u0000b"],
+        ["bom", "\uFEFFhi"],
+        ["uri-chars", "hello world?a=1&b=2/c"],
+        ["cjk", "日本語"]
+      ]) {
+        btEncode(id, sname, schema, s, false)
+      }
+    }
+
+    // Nested struct with binary transforms (tests issue paths!)
+    const btStruct = S.Struct({
+      payload: S.Uint8ArrayFromBase64,
+      token: S.Uint8ArrayFromBase64Url,
+      digest: S.Uint8ArrayFromHex,
+      note: S.StringFromBase64,
+      items: S.Array(S.StringFromHex)
+    })
+    const btStructInputs = [
+      ["valid", { payload: "aGk=", token: "AQL-", digest: "00ff", note: "w6k=", items: ["6869", "e282ac"] }],
+      ["valid-crlf-bits", { payload: "QR==\n", token: "QR", digest: "AABB", note: "77u/aGk=", items: [] }],
+      ["bad-payload", { payload: "!!!", token: "AQL-", digest: "00ff", note: "aGk=", items: [] }],
+      ["bad-token", { payload: "aGk=", token: "AQL+", digest: "00ff", note: "aGk=", items: [] }],
+      ["bad-digest", { payload: "aGk=", token: "AQL-", digest: "abc", note: "aGk=", items: [] }],
+      ["bad-note", { payload: "aGk=", token: "AQL-", digest: "00ff", note: "aGk", items: [] }],
+      ["bad-item-1", { payload: "aGk=", token: "AQL-", digest: "00ff", note: "aGk=", items: ["6869", "zz"] }],
+      ["bad-item-type", { payload: "aGk=", token: "AQL-", digest: "00ff", note: "aGk=", items: [123] }],
+      ["missing-digest", { payload: "aGk=", token: "AQL-", note: "aGk=", items: [] }]
+    ]
+    for (const [id, inp] of btStructInputs) {
+      const r = attempt(() => {
+        const v = S.decodeUnknownSync(btStruct)(inp)
+        return {
+          ok: {
+            payload: hex(v.payload),
+            token: hex(v.token),
+            digest: hex(v.digest),
+            note: v.note,
+            items: v.items
+          }
+        }
+      })
+      out.push({ id: "bt/struct/" + id, op: "bt.struct", tags: [], in: inp, out: r })
+    }
+
+    // Schema.isBase64 / Schema.isBase64Url checks
+    for (const [cname, check] of [["isBase64", S.isBase64], ["isBase64Url", S.isBase64Url]]) {
+      const sch = S.String.check(check())
+      for (const [id, inp] of [
+        ["empty", ""], ["valid-pad", "YQ=="], ["valid-unpad", "YQ"], ["crlf", "YQ==\n"],
+        ["trailing-bits", "QR=="], ["url-dash", "AQL-"], ["std-plus", "AQL+"],
+        ["bad-pad", "===="], ["bad-chars", "!!!"], ["num", 123]
+      ]) {
+        btDecode(id, cname, sch, inp)
+      }
+    }
+
     return out
   }
 }

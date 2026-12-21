@@ -214,9 +214,7 @@ fn xml_escape_attr(value : String) -> String {
     match ch {
       '&' => buf.write_string("&amp;")
       '<' => buf.write_string("&lt;")
-      '>' => buf.write_string("&gt;")
       '"' => buf.write_string("&quot;")
-      '\'' => buf.write_string("&apos;")
       '\t' => buf.write_string("&#9;")
       '\n' => buf.write_string("&#10;")
       '\r' => buf.write_string("&#13;")
@@ -578,11 +576,16 @@ fn XmlParser::parse_all(self : XmlParser) -> Array[XmlEvent] raise XmlError {
         let ch = self.advance()
         raw_buf.write_char(ch)
       }
-      let decoded = xml_unescape_entities(
-        raw_buf.to_string(),
-        start_line,
-        start_col,
-      )
+      let raw_text = raw_buf.to_string()
+      if raw_text.contains("]]>") {
+        raise XmlError(
+          kind=Syntax,
+          message="\"]]>\" is not allowed in text",
+          line=Some(start_line),
+          column=Some(start_col),
+        )
+      }
+      let decoded = xml_unescape_entities(raw_text, start_line, start_col)
       text_buf.write_string(decoded)
       continue
     }

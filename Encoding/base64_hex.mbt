@@ -24,24 +24,6 @@ fn strip_crlf(input : StringView) -> String {
 }
 
 ///|
-fn is_std_base64_char(ch : Char) -> Bool {
-  (ch >= 'A' && ch <= 'Z') ||
-  (ch >= 'a' && ch <= 'z') ||
-  (ch >= '0' && ch <= '9') ||
-  ch == '+' ||
-  ch == '/'
-}
-
-///|
-fn is_url_base64_char(ch : Char) -> Bool {
-  (ch >= 'A' && ch <= 'Z') ||
-  (ch >= 'a' && ch <= 'z') ||
-  (ch >= '0' && ch <= '9') ||
-  ch == '-' ||
-  ch == '_'
-}
-
-///|
 fn std_base64_value(ch : Char) -> Int32 {
   if ch >= 'A' && ch <= 'Z' {
     ch.to_int() - 'A'.to_int()
@@ -247,10 +229,9 @@ pub fn Base64::decode(input : StringView) -> Bytes raise EncodingError {
   if base64_fast_decode(input, false, true) is Some(bytes) {
     return bytes
   }
-  // Invalid input: the slow path reports the precise error.
+  // Invalid input: the slow path reports the exact Effect 4.2.0 error.
   let stripped = strip_crlf(input)
-  let chars = stripped.to_array()
-  let len = chars.length()
+  let len = stripped.length()
   if len % 4 != 0 {
     raise EncodingError::decode(
       module_name="Base64",
@@ -258,30 +239,40 @@ pub fn Base64::decode(input : StringView) -> Bytes raise EncodingError {
       offset=len,
     )
   }
-  let mut pad_started = false
-  for i in 0..<chars.length() {
-    let ch = chars[i]
-    if ch == '=' {
-      if i < chars.length() - 2 ||
-        (i == chars.length() - 2 && chars[chars.length() - 1] != '=') {
-        raise EncodingError::decode(
-          module_name="Base64",
-          "Found a '=' character, but it is not at the end",
-          offset=i,
-        )
-      }
-      pad_started = true
-    } else if pad_started || !is_std_base64_char(ch) {
+  let mut first_eq = -1
+  for i in 0..<len {
+    if stripped.unsafe_get(i).to_int() == 61 {
+      first_eq = i
+      break
+    }
+  }
+  if first_eq != -1 &&
+    (
+      first_eq < len - 2 ||
+      (first_eq == len - 2 && stripped.unsafe_get(len - 1).to_int() != 61)
+    ) {
+    raise EncodingError::decode(
+      module_name="Base64",
+      "Found a '=' character, but it is not at the end",
+      offset=first_eq,
+    )
+  }
+  for i in 0..<len {
+    let cu = stripped.unsafe_get(i).to_int()
+    if cu != 61 && (cu >= 128 || base64_std_table[cu] < 0) {
+      let bad = Bytes::from_array([
+        (cu & 0xFF).to_byte(),
+        ((cu >> 8) & 0xFF).to_byte(),
+      ]).to_unchecked_string()
       raise EncodingError::decode(
         module_name="Base64",
-        "Invalid character '\{ch}'",
+        "Invalid character \{bad}",
         offset=i,
       )
     }
   }
   @base64.decode(base64_clear_trailing_bits(stripped)) catch {
-    _ =>
-      raise EncodingError::decode(module_name="Base64", "Invalid Base64 input")
+    _ => raise EncodingError::decode(module_name="Base64", "Invalid input")
   }
 }
 
@@ -369,11 +360,10 @@ pub fn Base64Url::decode(input : StringView) -> Bytes raise EncodingError {
   if base64_fast_decode(input, true, false) is Some(bytes) {
     return bytes
   }
-  // Invalid input: the slow path reports the precise error.
+  // Invalid input: the slow path reports the exact Effect 4.2.0 error.
   let stripped = strip_crlf(input)
-  let chars = stripped.to_array()
-  let len = chars.length()
-  let padded = len > 0 && chars[len - 1] == '='
+  let len = stripped.length()
+  let padded = len > 0 && stripped.unsafe_get(len - 1).to_int() == 61
   if padded {
     if len % 4 != 0 {
       raise EncodingError::decode(
@@ -389,78 +379,7 @@ pub fn Base64Url::decode(input : StringView) -> Bytes raise EncodingError {
       offset=len,
     )
   }
-  let buf = StringBuilder()
-  let mut pad_count = 0
-  let mut data_count = 0
-  for i in 0..<len {
-    let ch = chars[i]
-    if ch == '=' {
-      pad_count += 1
-      if pad_count > 2 || i < len - 2 {
-        raise EncodingError::decode(
-          module_name="Base64Url",
-          "Invalid '=' padding position",
-          offset=i,
-        )
-      }
-    } else {
-      if pad_count > 0 {
-        raise EncodingError::decode(
-          module_name="Base64Url",
-          "Unexpected character after '=' padding",
-          offset=i,
-        )
-      }
-      if !is_url_base64_char(ch) {
-        raise EncodingError::decode(
-          module_name="Base64Url",
-          "Invalid Base64Url character '\{ch}'",
-          offset=i,
-        )
-      }
-      if ch == '-' {
-        buf.write_char('+')
-      } else if ch == '_' {
-        buf.write_char('/')
-      } else {
-        buf.write_char(ch)
-      }
-      data_count += 1
-    }
-  }
-  let rem = data_count % 4
-  if rem == 1 {
-    raise EncodingError::decode(
-      module_name="Base64Url",
-      "Invalid Base64Url length",
-      offset=len,
-    )
-  }
-  if pad_count > 0 &&
-    (
-      (data_count + pad_count) % 4 != 0 ||
-      rem == 0 ||
-      (rem == 2 && pad_count != 2) ||
-      (rem == 3 && pad_count != 1)
-    ) {
-    raise EncodingError::decode(
-      module_name="Base64Url",
-      "Malformed Base64Url padding",
-      offset=len,
-    )
-  }
-  if rem == 2 {
-    buf.write_string("==")
-  } else if rem == 3 {
-    buf.write_char('=')
-  }
-  @base64.decode(base64_clear_trailing_bits(buf.to_string())) catch {
-    _ =>
-      raise EncodingError::decode(
-        module_name="Base64Url",
-        "Invalid Base64Url input",
-      )
-  }
+  raise EncodingError::decode(module_name="Base64Url", "Invalid input")
 }
 
 ///|
@@ -490,32 +409,16 @@ pub fn Hex::decode(input : StringView) -> Bytes raise EncodingError {
   if hex_fast_decode(input) is Some(bytes) {
     return bytes
   }
-  // Invalid input: the slow path reports the precise error.
-  let chars = input.to_array()
-  let len = chars.length()
-  if len % 2 != 0 {
+  // Invalid input: Effect reports odd UTF-8 byte length or "Invalid input".
+  let byte_len = @utf8.encode(input).length()
+  if byte_len % 2 != 0 {
     raise EncodingError::decode(
       module_name="Hex",
-      "Length must be a multiple of 2, but is \{len}",
-      offset=len,
+      "Length must be a multiple of 2, but is \{byte_len}",
+      offset=byte_len,
     )
   }
-  for i in 0..<len {
-    let ch = chars[i]
-    let valid = (ch >= '0' && ch <= '9') ||
-      (ch >= 'a' && ch <= 'f') ||
-      (ch >= 'A' && ch <= 'F')
-    if !valid {
-      raise EncodingError::decode(
-        module_name="Hex",
-        "Invalid hex character '\{ch}'",
-        offset=i,
-      )
-    }
-  }
-  @hex.decode(input) catch {
-    _ => raise EncodingError::decode(module_name="Hex", "Invalid hex input")
-  }
+  raise EncodingError::decode(module_name="Hex", "Invalid input")
 }
 
 ///|

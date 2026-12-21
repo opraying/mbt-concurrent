@@ -51,6 +51,127 @@ fn oenc_sse_json(e : @Encoding.SseAnyEvent) -> Json {
 }
 
 ///|
+
+///|
+fn oenc_err_json(e : @Encoding.EncodingError) -> Json {
+  {
+    "module": e.module_name(),
+    "kind": Show::to_string(e.kind()),
+    "message": e.message(),
+  }
+}
+
+///|
+fn oenc_xml_event_json(e : @Encoding.XmlEvent) -> Json {
+  match e {
+    Declaration(version~, encoding~, standalone~) =>
+      {
+        "_tag": "Declaration",
+        "version": version,
+        "encoding": match encoding {
+          Some(s) => Json::string(s)
+          None => Json::null()
+        },
+        "standalone": match standalone {
+          Some(b) => Json::boolean(b)
+          None => Json::null()
+        },
+      }
+    Doctype(name~, public_id~, system_id~) =>
+      {
+        "_tag": "Doctype",
+        "name": name,
+        "publicId": match public_id {
+          Some(s) => Json::string(s)
+          None => Json::null()
+        },
+        "systemId": match system_id {
+          Some(s) => Json::string(s)
+          None => Json::null()
+        },
+      }
+    StartElement(name~, attributes~) => {
+      let attrs : Map[String, Json] = Map([])
+      for pair in attributes {
+        attrs[pair.0] = Json::string(pair.1)
+      }
+      {
+        "_tag": "StartElement",
+        "name": name,
+        "attributes": Json::object(attrs),
+      }
+    }
+    EndElement(name~) => { "_tag": "EndElement", "name": name }
+    Text(text) => { "_tag": "Text", "text": text }
+    Comment(text) => { "_tag": "Comment", "text": text }
+    ProcessingInstruction(target~, data~) =>
+      { "_tag": "ProcessingInstruction", "target": target, "data": data }
+  }
+}
+
+///|
+fn oenc_xml_event_from_json(j : Json) -> @Encoding.XmlEvent raise {
+  guard j is Object(o) && o.get("_tag") is Some(String(tag)) else {
+    fail("encoding oracle: bad xml event")
+  }
+  match tag {
+    "Declaration" => {
+      guard o.get("version") is Some(String(version)) else {
+        fail("encoding oracle: bad Declaration")
+      }
+      let encoding = match o.get("encoding") {
+        Some(String(s)) => Some(s)
+        _ => None
+      }
+      let standalone = match o.get("standalone") {
+        Some(True) => Some(true)
+        Some(False) => Some(false)
+        _ => None
+      }
+      Declaration(version~, encoding~, standalone~)
+    }
+    "StartElement" => {
+      guard o.get("name") is Some(String(name)) &&
+        o.get("attributes") is Some(Object(attrs)) else {
+        fail("encoding oracle: bad StartElement")
+      }
+      let pairs : Array[(String, String)] = []
+      for k, v in attrs {
+        guard v is String(s) else { fail("encoding oracle: bad attr") }
+        pairs.push((k, s))
+      }
+      StartElement(name~, attributes=pairs)
+    }
+    "EndElement" => {
+      guard o.get("name") is Some(String(name)) else {
+        fail("encoding oracle: bad EndElement")
+      }
+      EndElement(name~)
+    }
+    "Text" => {
+      guard o.get("text") is Some(String(text)) else {
+        fail("encoding oracle: bad Text")
+      }
+      Text(text)
+    }
+    "Comment" => {
+      guard o.get("text") is Some(String(text)) else {
+        fail("encoding oracle: bad Comment")
+      }
+      Comment(text)
+    }
+    "ProcessingInstruction" => {
+      guard o.get("target") is Some(String(target)) &&
+        o.get("data") is Some(String(data)) else {
+        fail("encoding oracle: bad PI")
+      }
+      ProcessingInstruction(target~, data~)
+    }
+    _ => fail("encoding oracle: unknown xml event \{tag}")
+  }
+}
+
+///|
 fn oenc_run(op : String, input : Json) -> Json raise {
   let raised : Json = { "raised": true }
   match (op, input) {
@@ -165,6 +286,52 @@ fn oenc_run(op : String, input : Json) -> Json raise {
           }),
         ),
       )
+    ("base64.decodeError", String(s)) =>
+      { "ok": oenc_bytes(@Encoding.Base64::decode(s)) } catch {
+        e => oenc_err_json(e)
+      }
+    ("base64.decodeLenientError", String(s)) =>
+      { "ok": oenc_bytes(@Encoding.Base64::decode_lenient(s)) } catch {
+        e => oenc_err_json(e)
+      }
+    ("base64.decodeStringError", String(s)) =>
+      { "ok": Json::string(@Encoding.Base64::decode_string(s)) } catch {
+        e => oenc_err_json(e)
+      }
+    ("base64url.decodeError", String(s)) =>
+      { "ok": oenc_bytes(@Encoding.Base64Url::decode(s)) } catch {
+        e => oenc_err_json(e)
+      }
+    ("base64url.decodeString", String(s)) =>
+      { "ok": Json::string(@Encoding.Base64Url::decode_string(s)) } catch {
+        e => oenc_err_json(e)
+      }
+    ("hex.decodeError", String(s)) =>
+      { "ok": oenc_bytes(@Encoding.Hex::decode(s)) } catch {
+        e => oenc_err_json(e)
+      }
+    ("hex.decodeStringError", String(s)) =>
+      { "ok": Json::string(@Encoding.Hex::decode_string(s)) } catch {
+        e => oenc_err_json(e)
+      }
+    ("string.encodeAll", String(s)) =>
+      {
+        "base64": @Encoding.Base64::encode_string(s),
+        "unpadded": @Encoding.Base64::encode_unpadded_string(s),
+        "url": @Encoding.Base64Url::encode_string(s),
+        "urlPadded": @Encoding.Base64Url::encode_padded_string(s),
+        "hex": @Encoding.Hex::encode_string(s),
+      }
+    ("xml.decode", String(s)) =>
+      Json::array(@Encoding.Xml::parse_events(s).map(oenc_xml_event_json)) catch {
+        _ => raised
+      }
+    ("xml.encode", Array(evs)) =>
+      Json::string(
+        @Encoding.Xml::stringify_events(evs.map(oenc_xml_event_from_json)[:]),
+      ) catch {
+        _ => raised
+      }
     _ => fail("encoding oracle: unknown op \{op}")
   }
 }

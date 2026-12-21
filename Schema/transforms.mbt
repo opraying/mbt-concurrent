@@ -484,36 +484,121 @@ pub fn[A] Schema::redacted_from_value(
 // ---------------------------------------------------------------- binary & text encodings
 
 ///|
+fn schema_base64_sextet(cu : Int32, url : Bool) -> Int32 {
+  if cu >= 65 && cu <= 90 {
+    cu - 65
+  } else if cu >= 97 && cu <= 122 {
+    cu - 71
+  } else if cu >= 48 && cu <= 57 {
+    cu + 4
+  } else if cu == (if url { 45 } else { 43 }) {
+    62
+  } else if cu == (if url { 95 } else { 47 }) {
+    63
+  } else {
+    -1
+  }
+}
+
+///|
+fn schema_decode_base64_impl(text : String, url : Bool) -> Bytes? {
+  let n = text.length()
+  let out = FixedArray::make(n / 4 * 3 + 3, b'\x00')
+  let mut k = 0
+  let mut acc = 0
+  let mut bits = 0
+  let mut data = 0
+  let mut pad = 0
+  for i in 0..<n {
+    let cu = text.unsafe_get(i).to_int()
+    if cu == 13 || cu == 10 {
+      continue
+    }
+    if cu == 61 {
+      pad += 1
+      continue
+    }
+    if pad > 0 {
+      return None
+    }
+    let v = schema_base64_sextet(cu, url)
+    if v < 0 {
+      return None
+    }
+    acc = ((acc << 6) | v) & 0xFFFFFF
+    bits += 6
+    data += 1
+    if bits == 24 {
+      out[k] = (acc >> 16).to_byte()
+      out[k + 1] = ((acc >> 8) & 0xFF).to_byte()
+      out[k + 2] = (acc & 0xFF).to_byte()
+      k += 3
+      acc = 0
+      bits = 0
+    }
+  }
+  let rem = data % 4
+  if rem == 1 || pad > 2 {
+    return None
+  }
+  if !url {
+    let need = if rem == 0 { 0 } else { 4 - rem }
+    if pad != need {
+      return None
+    }
+  } else if pad > 0 {
+    if rem == 0 || pad != 4 - rem {
+      return None
+    }
+  }
+  if rem == 2 {
+    out[k] = (acc >> 4).to_byte()
+    k += 1
+  } else if rem == 3 {
+    out[k] = (acc >> 10).to_byte()
+    out[k + 1] = ((acc >> 2) & 0xFF).to_byte()
+    k += 2
+  }
+  Some(Bytes::from_array(out[:k]))
+}
+
+///|
+fn schema_decode_base64(text : String) -> Bytes? {
+  schema_decode_base64_impl(text, false)
+}
+
+///|
+fn schema_decode_base64_url(text : String) -> Bytes? {
+  schema_decode_base64_impl(text, true)
+}
+
+///|
+fn schema_decode_hex(text : String) -> Bytes? {
+  if !is_hex_text(text) {
+    return None
+  }
+  let bytes : Bytes? = Some(@hex.decode(text)) catch { _ => None }
+  bytes
+}
+
+///|
 /// Schema for `Bytes` encoded as standard Base64 text (Effect `Schema.Uint8ArrayFromBase64`).
 #alias(uint8_array_from_base64)
 pub fn Schema::bytes_from_base64() -> Schema[Bytes] {
   let expected = "a valid Base64 string"
-  let s = Schema::string()
-    .check(meta_check(s => check_base64(s, false), expected, []))
-    .transform_or_fail(
-      decode=text => {
-        @base64.decode(text) catch {
-          _ =>
-            raise SchemaError(
-              InvalidType(expected~, actual=Some(Json::string(text))),
-            )
-        }
-      },
-      encode=bytes => @base64.encode(bytes),
-    )
+  let s = Schema::string().transform_or_fail(
+    decode=text => {
+      match schema_decode_base64(text) {
+        Some(bytes) => bytes
+        None =>
+          raise SchemaError(
+            InvalidType(expected~, actual=Some(Json::string(text))),
+          )
+      }
+    },
+    encode=bytes => @base64.encode(bytes),
+  )
   s.with_arbitrary((rng, size) => gen_bytes({ rng, size, hints: [], }))
-}
-
-///|
-fn base64url_to_std(text : String) -> String {
-  let replaced = text
-    .replace_all(old="-", new="+")
-    .replace_all(old="_", new="/")
-  match replaced.length() % 4 {
-    2 => replaced + "=="
-    3 => replaced + "="
-    _ => replaced
-  }
 }
 
 ///|
@@ -521,24 +606,23 @@ fn base64url_to_std(text : String) -> String {
 #alias(uint8_array_from_base64_url)
 pub fn Schema::bytes_from_base64_url() -> Schema[Bytes] {
   let expected = "a valid Base64Url string"
-  let s = Schema::string()
-    .check(meta_check(s => check_base64(s, true), expected, []))
-    .transform_or_fail(
-      decode=text => {
-        @base64.decode(base64url_to_std(text)) catch {
-          _ =>
-            raise SchemaError(
-              InvalidType(expected~, actual=Some(Json::string(text))),
-            )
-        }
-      },
-      encode=bytes => {
-        @base64.encode(bytes)
-        .replace_all(old="+", new="-")
-        .replace_all(old="/", new="_")
-        .replace_all(old="=", new="")
-      },
-    )
+  let s = Schema::string().transform_or_fail(
+    decode=text => {
+      match schema_decode_base64_url(text) {
+        Some(bytes) => bytes
+        None =>
+          raise SchemaError(
+            InvalidType(expected~, actual=Some(Json::string(text))),
+          )
+      }
+    },
+    encode=bytes => {
+      @base64.encode(bytes)
+      .replace_all(old="+", new="-")
+      .replace_all(old="/", new="_")
+      .replace_all(old="=", new="")
+    },
+  )
   s.with_arbitrary((rng, size) => gen_bytes({ rng, size, hints: [], }))
 }
 
@@ -547,19 +631,18 @@ pub fn Schema::bytes_from_base64_url() -> Schema[Bytes] {
 #alias(uint8_array_from_hex)
 pub fn Schema::bytes_from_hex() -> Schema[Bytes] {
   let expected = "a valid hexadecimal string"
-  let s = Schema::string()
-    .check(meta_check(is_hex_text, expected, []))
-    .transform_or_fail(
-      decode=text => {
-        @hex.decode(text) catch {
-          _ =>
-            raise SchemaError(
-              InvalidType(expected~, actual=Some(Json::string(text))),
-            )
-        }
-      },
-      encode=bytes => @hex.encode(bytes),
-    )
+  let s = Schema::string().transform_or_fail(
+    decode=text => {
+      match schema_decode_hex(text) {
+        Some(bytes) => bytes
+        None =>
+          raise SchemaError(
+            InvalidType(expected~, actual=Some(Json::string(text))),
+          )
+      }
+    },
+    encode=bytes => @hex.encode(bytes),
+  )
   s.with_arbitrary((rng, size) => gen_bytes({ rng, size, hints: [], }))
 }
 
@@ -597,9 +680,9 @@ pub fn Schema::string_from_uri_component() -> Schema[String] {
       @percent.decode(text) catch {
         _ =>
           raise SchemaError(
-            InvalidValue(
+            InvalidType(
+              expected="a valid URI component",
               actual=Some(Json::string(text)),
-              message="Invalid percent-encoded URI component",
             ),
           )
       }
