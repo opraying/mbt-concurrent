@@ -910,12 +910,52 @@ async test "oracle sql_sqlite: SqlSqlite matches live @effect/sql-sqlite-node 4.
   recorded["types_roundtrip"] = oss_run_types()
   recorded["migrator_run_and_idempotent"] = oss_run_migrator_ok()
   recorded["migrator_failure_rolls_back"] = oss_run_migrator_fail()
+  for size in [0, 1, 2, 200] {
+    recorded["prepared_reuse/" + size.to_string()] = oss_run_prepared_reuse(
+      size,
+    )
+  }
+  recorded["prepared_schema_change"] = oss_run_prepared_schema_change()
+  recorded["prepared_error_reuse"] = oss_run_prepared_error_reuse()
+  recorded["helpers_in_empty_null"] = oss_run_helpers_in_empty_null()
+  recorded["helpers_multirow_insert_returning"] = oss_run_helpers_multirow_returning()
+  recorded["helpers_update_values"] = oss_run_helpers_update_values()
+  recorded["transforms_without"] = oss_run_transforms_without()
+  recorded["transforms_result_only"] = oss_run_transforms_result_only()
+  recorded["tx_sql_error_inside"] = oss_run_tx_sql_error_inside()
+  recorded["tx_defect_inside"] = oss_run_tx_defect_inside()
+  recorded["tx_nested_propagate"] = oss_run_tx_nested_propagate()
+  recorded["tx_interrupt_inside"] = oss_run_tx_interrupt_inside()
+  recorded["schema_introspection"] = oss_run_schema_introspection()
+  recorded["types_params"] = oss_run_types_params()
+  recorded["raw_metadata"] = oss_run_raw_metadata()
+  recorded["migrator_ordering"] = oss_run_migrator_ordering()
+  recorded["migrator_duplicates"] = oss_run_migrator_duplicates()
+  recorded["migrator_incremental"] = oss_run_migrator_incremental()
+  recorded["crud_upsert"] = oss_run_crud_upsert()
+  recorded["query_aggregates"] = oss_run_query_aggregates()
+  recorded["query_joins"] = oss_run_query_joins()
+  recorded["schema_objects"] = oss_run_schema_objects()
+  recorded["tx_manual_savepoint"] = oss_run_tx_manual_savepoint()
+  recorded["tx_begin_modes"] = oss_run_tx_begin_modes()
+  recorded["errors_variants"] = oss_run_errors_variants()
+  recorded["types_misc"] = oss_run_types_misc()
   oracle_check(
     "sql_sqlite",
     oracle_sql_sqlite_fixture,
     oracle_sql_sqlite_allowlist,
     (op, input) => {
       let key = match op {
+        "prepared_reuse" =>
+          match input {
+            Object(o) =>
+              match o.get("cacheSize") {
+                Some(Number(n, ..)) =>
+                  "prepared_reuse/" + n.to_int().to_string()
+                _ => op
+              }
+            _ => op
+          }
         "error_mapping" =>
           match input {
             Object(o) =>

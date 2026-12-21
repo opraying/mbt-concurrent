@@ -1,6 +1,6 @@
 // Mcp: Streamable HTTP server admission, session lifecycle, JSON-RPC methods
 // (initialize, tools, resources, resource templates, prompts, completions,
-// logging, ping, errors), end-to-end McpClient <-> McpServer over HTTP, and
+// logging, ping, errors), stdio NDJSON transport, end-to-end McpClient <-> McpServer over HTTP, and
 // McpClient SSE response decoding against live Effect 4.2.0.
 
 export const suite = {
@@ -664,6 +664,224 @@ export const suite = {
       )
       add("client.sse.comment_and_notification", "client_sse", { mode: "comment_and_notification" }, sseWithCommentAndNotif)
     }
+
+
+    // ------------------------------------------------------------------
+    // 5. McpServer.layerStdio: NDJSON framing, lifecycle, dynamic
+    //    registration, logging and feature methods over stdio
+    // ------------------------------------------------------------------
+    {
+      const Queue = await load("Queue")
+      const Fiber = await load("Fiber")
+      const Stream = await load("Stream")
+      const Sink = await load("Sink")
+      const Stdio = await load("Stdio")
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+      const J = JSON.stringify
+      const INIT = (v = "2025-11-25", id = 1) => J({
+        jsonrpc: "2.0", id, method: "initialize",
+        params: { protocolVersion: v, capabilities: {}, clientInfo: { name: "oracle-client", version: "1.0.0" } },
+      })
+      const INITED = J({ jsonrpc: "2.0", method: "notifications/initialized" })
+      const REQ = (id, method, params) => J(params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params })
+      const L = (line) => ({ line })
+      const A = (action) => ({ action })
+
+      const DynTool = Tool.make("dyn", { description: "dyn tool", success: Schema.String })
+      const DynToolkit = Toolkit.make(DynTool)
+      const RegTool = Tool.make("reg_tool", { success: Schema.String })
+      const RegResTool = Tool.make("reg_resource", { success: Schema.String })
+      const RegPromptTool = Tool.make("reg_prompt", { success: Schema.String })
+      const RegToolkit = Toolkit.make(RegTool, RegResTool, RegPromptTool)
+
+      async function runStdio(steps) {
+        const chunks = []
+        const queue = Effect.runSync(Queue.unbounded())
+        let srv = null
+        const regs = Layer.mergeAll(
+          McpServer.toolkit(MyToolkit).pipe(Layer.provide(MyToolkitHandlers)),
+          McpServer.resource({
+            uri: "memo://greeting", name: "greeting", description: "A greeting memo",
+            mimeType: "text/plain", content: Effect.succeed("hello from resource"),
+          }),
+          McpServer.resource({
+            uri: "memo://blob", name: "blob", description: "A binary memo",
+            mimeType: "application/octet-stream", content: Effect.succeed(new Uint8Array([1, 2, 3, 4])),
+          }),
+          McpServer.resource(["memo://items/", ""], McpSchema.param("id", Schema.String))({
+            name: "item", description: "Item by id", mimeType: "text/plain",
+            completion: { id: (prefix) => Effect.succeed(["10", "11", "20"].filter((x) => x.startsWith(prefix))) },
+            content: (_uri, id) => Effect.succeed("item:" + id),
+          }),
+          McpServer.prompt({
+            name: "greet", description: "Greet someone", parameters: { name: Schema.String },
+            completion: { name: (prefix) => Effect.succeed(["Alice", "Ada", "Bob"].filter((x) => x.startsWith(prefix))) },
+            content: ({ name }) => Effect.succeed("Hello, " + name + "!"),
+          }),
+          McpServer.toolkit(RegToolkit).pipe(Layer.provide(RegToolkit.toLayer({
+            reg_tool: () => Effect.gen(function* () {
+              yield* McpServer.registerToolkit(DynToolkit).pipe(Effect.provide(DynToolkit.toLayer({ dyn: () => Effect.succeed("d") })))
+              yield* Effect.sleep("20 millis")
+              return "registered"
+            }),
+            reg_resource: () => Effect.gen(function* () {
+              yield* McpServer.registerResource({ uri: "memo://fromtool", name: "fromtool", content: Effect.succeed("from tool") })
+              yield* Effect.sleep("20 millis")
+              return "registered"
+            }),
+            reg_prompt: () => Effect.gen(function* () {
+              yield* McpServer.registerPrompt({ name: "fromtool", content: () => Effect.succeed("from tool prompt") })
+              yield* Effect.sleep("20 millis")
+              return "registered"
+            }),
+          }))),
+          Layer.effectDiscard(Effect.map(McpServer.McpServer, (s) => { srv = s })),
+        )
+        const stdio = Stdio.make({
+          args: Effect.succeed([]),
+          stdin: Stream.fromQueue(queue),
+          stdout: () => Sink.forEach((b) => Effect.sync(() => { chunks.push(typeof b === "string" ? b : new TextDecoder().decode(b)) })),
+          stderr: () => Sink.drain,
+        })
+        const layer = regs.pipe(
+          Layer.provideMerge(McpServer.layerStdio({ name: "oracle-mcp", version: "1.0.0", protocols: allProtocols })),
+          Layer.provide(Layer.succeed(Stdio.Stdio, stdio)),
+          Layer.provide(quietLogger),
+        )
+        const fiber = Effect.runFork(Layer.launch(layer).pipe(Effect.scoped))
+        await sleep(150)
+        const actions = {
+          register_tool: () => Effect.runPromise(McpServer.registerToolkit(DynToolkit).pipe(
+            Effect.provide(DynToolkit.toLayer({ dyn: () => Effect.succeed("d") })),
+            Effect.provideService(McpServer.McpServer, srv))),
+          register_resource: () => Effect.runPromise(McpServer.registerResource({ uri: "memo://dyn", name: "dynres", content: Effect.succeed("dyn content") }).pipe(
+            Effect.provideService(McpServer.McpServer, srv))),
+          register_prompt: () => Effect.runPromise(McpServer.registerPrompt({ name: "dynprompt", content: () => Effect.succeed("dyn prompt") }).pipe(
+            Effect.provideService(McpServer.McpServer, srv))),
+        }
+        for (const level of ["debug", "info", "warning", "error", "critical"]) {
+          actions["log_" + level] = () => Effect.runPromise(srv.notifications["notifications/message"]({ level, data: level + " msg" }))
+        }
+        const lines = () => chunks.join("").split("\n").filter((l) => l.length > 0)
+        const settle = async () => {
+          const start = Date.now()
+          let last = lines().length
+          let changed = Date.now()
+          while (Date.now() - start < 2000) {
+            await sleep(15)
+            const n = lines().length
+            if (n !== last) { last = n; changed = Date.now() }
+            if (Date.now() - start >= 150 && Date.now() - changed >= 60) return
+          }
+        }
+        for (const s of steps) {
+          if (s.line !== undefined) {
+            await Effect.runPromise(Queue.offer(queue, new TextEncoder().encode(s.line + "\n")))
+          } else {
+            await actions[s.action]()
+          }
+          await settle()
+        }
+        await Effect.runPromise(Queue.end(queue))
+        await Effect.runPromise(Fiber.join(fiber).pipe(Effect.timeout("2 seconds"), Effect.catchCause(() => Effect.void)))
+        return lines().map((l) => {
+          let m
+          try { m = JSON.parse(l) } catch { return l }
+          if (m && typeof m === "object" && m.result && typeof m.result === "object") {
+            const r = m.result
+            if (Array.isArray(r.tools)) r.tools = r.tools.map((t) => t.name)
+            if (Array.isArray(r.resources)) r.resources = r.resources.map((t) => t.uri)
+            if (Array.isArray(r.prompts)) r.prompts = r.prompts.map((t) => t.name)
+            if (Array.isArray(r.resourceTemplates)) r.resourceTemplates = r.resourceTemplates.map((t) => t.uriTemplate)
+          }
+          return m
+        })
+      }
+
+      const init = [L(INIT()), L(INITED)]
+      const stdioCases = [
+        // framing & JSON-RPC edges
+        ["stdio.framing.malformed_json", [...init, L("{bad"), L(REQ(2, "ping"))]],
+        ["stdio.framing.trailing_junk", [...init, L(REQ(2, "ping") + " extra"), L(REQ(3, "ping"))]],
+        ["stdio.framing.batch_empty", [...init, L("[]"), L(REQ(2, "ping"))]],
+        ["stdio.framing.batch_one", [...init, L(J([{ jsonrpc: "2.0", id: 2, method: "ping" }])), L(REQ(3, "ping"))]],
+        ["stdio.framing.non_object_number", [...init, L("5")]],
+        ["stdio.framing.non_object_null", [...init, L("null")]],
+        ["stdio.framing.non_object_true", [...init, L("true")]],
+        ["stdio.framing.non_object_string", [...init, L("\"str\"")]],
+        ["stdio.framing.blank_lines", [...init, L(""), L("   "), L("\t"), L(REQ(2, "ping"))]],
+        ["stdio.framing.unknown_notification", [...init, L(J({ jsonrpc: "2.0", method: "notifications/unknown" })), L(REQ(2, "ping"))]],
+        ["stdio.framing.client_responses", [...init, L(J({ jsonrpc: "2.0", id: 99, result: {} })), L(J({ jsonrpc: "2.0", id: 98, error: { code: -1, message: "x" } })), L(REQ(2, "ping"))]],
+        ["stdio.framing.cancelled_notification", [...init, L(J({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 5 } })), L(REQ(2, "ping"))]],
+        ["stdio.framing.crlf", [L(INIT() + "\r"), L(INITED + "\r"), L(REQ(2, "ping") + "\r")]],
+        ["stdio.framing.bom", [L("\ufeff" + INIT()), L(INITED), L(REQ(2, "ping"))]],
+        ["stdio.framing.missing_jsonrpc", [...init, L(J({ id: 2, method: "ping" }))]],
+        ["stdio.framing.jsonrpc_1_0", [...init, L(J({ jsonrpc: "1.0", id: 2, method: "ping" }))]],
+        ["stdio.framing.jsonrpc_number", [...init, L(J({ jsonrpc: 2.0, id: 2, method: "ping" }))]],
+        ["stdio.framing.jsonrpc_null", [...init, L(J({ jsonrpc: null, id: 2, method: "ping" }))]],
+        ["stdio.framing.null_id", [...init, L(J({ jsonrpc: "2.0", id: null, method: "ping" })), L(REQ(3, "ping"))]],
+        ["stdio.framing.fractional_id", [...init, L(J({ jsonrpc: "2.0", id: 1.5, method: "ping" }))]],
+        ["stdio.framing.string_id", [...init, L(J({ jsonrpc: "2.0", id: "s7", method: "ping" }))]],
+        // lifecycle & negotiation
+        ["stdio.lifecycle.ping_before_initialize", [L(REQ(1, "ping")), L(INIT()), L(INITED), L(REQ(2, "ping"))]],
+        ["stdio.lifecycle.tools_list_before_initialize", [L(REQ(1, "tools/list")), L(INIT()), L(INITED), L(REQ(2, "tools/list"))]],
+        ["stdio.lifecycle.resources_list_before_initialize", [L(REQ(1, "resources/list"))]],
+        ["stdio.lifecycle.reinitialize_keeps_version", [L(INIT("2024-11-05")), L(INITED), L(REQ(2, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "c", version: "1" } }))]],
+        ["stdio.lifecycle.old_version", [L(INIT("1999-01-01")), L(INITED), L(REQ(2, "ping"))]],
+        ["stdio.lifecycle.version_2024_11_05", [L(INIT("2024-11-05"))]],
+        ["stdio.lifecycle.init_bad_params", [L(REQ(1, "initialize", {})), L(REQ(2, "initialize", { protocolVersion: 5, capabilities: {}, clientInfo: { name: "c", version: "1" } })), L(INIT())]],
+        ["stdio.lifecycle.init_no_params", [L(J({ jsonrpc: "2.0", id: 1, method: "initialize" }))]],
+        ["stdio.lifecycle.initialized_notification", [L(INIT()), L(INITED), L(REQ(2, "ping"))]],
+        // dynamic registration
+        ["stdio.dynamic.tool_from_tool_handler", [...init, L(REQ(2, "tools/list")), L(REQ(3, "tools/call", { name: "reg_tool", arguments: {} })), L(REQ(4, "tools/list")), L(REQ(5, "tools/call", { name: "dyn", arguments: {} }))]],
+        ["stdio.dynamic.resource_from_tool_handler", [...init, L(REQ(2, "resources/list")), L(REQ(3, "tools/call", { name: "reg_resource", arguments: {} })), L(REQ(4, "resources/list")), L(REQ(5, "resources/read", { uri: "memo://fromtool" }))]],
+        ["stdio.dynamic.prompt_from_tool_handler", [...init, L(REQ(2, "prompts/list")), L(REQ(3, "tools/call", { name: "reg_prompt", arguments: {} })), L(REQ(4, "prompts/list")), L(REQ(5, "prompts/get", { name: "fromtool" }))]],
+        ["stdio.dynamic.register_tool_action", [...init, L(REQ(2, "tools/list")), A("register_tool"), L(REQ(3, "tools/list"))]],
+        ["stdio.dynamic.register_resource_action", [...init, A("register_resource"), L(REQ(2, "resources/list")), L(REQ(3, "resources/read", { uri: "memo://dyn" }))]],
+        ["stdio.dynamic.register_prompt_action", [...init, A("register_prompt"), L(REQ(2, "prompts/list")), L(REQ(3, "prompts/get", { name: "dynprompt" }))]],
+        ["stdio.dynamic.register_before_initialize", [A("register_tool"), A("register_resource"), L(INIT()), L(INITED), L(REQ(2, "tools/list")), L(REQ(3, "resources/list"))]],
+        // logging
+        ["stdio.logging.default_level", [...init, A("log_debug"), A("log_info"), A("log_warning"), L(REQ(2, "ping"))]],
+        ["stdio.logging.set_level_error", [...init, L(REQ(2, "logging/setLevel", { level: "error" })), A("log_info"), A("log_warning"), A("log_error"), A("log_critical"), L(REQ(3, "ping"))]],
+        ["stdio.logging.set_level_debug", [...init, L(REQ(2, "logging/setLevel", { level: "debug" })), A("log_debug"), A("log_info"), A("log_warning"), A("log_error"), A("log_critical"), L(REQ(3, "ping"))]],
+        ["stdio.logging.set_level_invalid", [...init, L(REQ(2, "logging/setLevel", { level: "verbose" })), L(REQ(3, "logging/setLevel", { level: "ERROR" })), L(REQ(4, "logging/setLevel", {}))]],
+        // feature methods over stdio
+        ["stdio.tools.call_fail", [...init, L(REQ(2, "tools/call", { name: "fail_tool", arguments: { msg: "oops" } }))]],
+        // Summarized like `rpc.tools.call.bad_params`: the MoonBit oracle tool
+        // declares `a`/`b` as `Int` while Effect uses `Schema.Number`, so the
+        // schema error text differs although both answer `isError: true` with
+        // tool error kind `invalidInput`.
+        ["stdio.tools.call_bad_params", [...init, L(REQ(2, "tools/call", { name: "add", arguments: { a: "x", b: 2 } }))], "tool_error"],
+        ["stdio.tools.call_unknown", [...init, L(REQ(2, "tools/call", { name: "no_such_tool", arguments: {} }))]],
+        ["stdio.resources.read_missing", [...init, L(REQ(2, "resources/read", { uri: "memo://missing" }))]],
+        ["stdio.resources.read_template", [...init, L(REQ(2, "resources/read", { uri: "memo://items/42" })), L(REQ(3, "resources/templates/list"))]],
+        ["stdio.prompts.get", [...init, L(REQ(2, "prompts/get", { name: "greet", arguments: { name: "Ray" } })), L(REQ(3, "prompts/get", { name: "no_such_prompt", arguments: {} }))]],
+        ["stdio.completion.prompt_and_resource", [...init, L(REQ(2, "completion/complete", { ref: { type: "ref/prompt", name: "greet" }, argument: { name: "name", value: "A" } })), L(REQ(3, "completion/complete", { ref: { type: "ref/resource", uri: "memo://items/{id}" }, argument: { name: "id", value: "1" } }))]],
+        ["stdio.method_not_found", [...init, L(REQ(2, "no/suchMethod", { params: {} }))]],
+      ]
+      for (const [id, steps, summarize] of stdioCases) {
+        let messages = await runStdio(steps)
+        if (summarize === "tool_error") {
+          messages = messages.map((m) => {
+            const r = m && typeof m === "object" ? m.result : undefined
+            if (!r || typeof r !== "object" || r.isError !== true) return m
+            const text = Array.isArray(r.content) && r.content.length > 0 ? r.content[0]?.text : undefined
+            return {
+              jsonrpc: m.jsonrpc,
+              id: m.id,
+              result: {
+                isError: true,
+                toolErrorKind: r._meta?.["website.effect/toolError"]?.kind ?? null,
+                hasText: typeof text === "string" && text.length > 0,
+              },
+            }
+          })
+        }
+        add(id, "stdio", summarize === undefined ? { steps } : { steps, summarize }, { messages })
+      }
+    }
+
+
 
     return cases
   },

@@ -242,6 +242,7 @@ export const suite = {
 
     const Effect = await load("Effect")
     const Exit = await load("Exit")
+    const Fiber = await load("Fiber")
     const Cause = await load("Cause")
     const Reactivity = await load("reactivity/Reactivity")
     const StringMod = await load("String")
@@ -553,6 +554,570 @@ export const suite = {
         })),
       )
     }
+
+    
+    // -----------------------------------------------------------------------
+    // Wave 20: D1 batch ordering / partial failure, values & raw edges
+    // -----------------------------------------------------------------------
+    const summarize = (ex) => Exit.isSuccess(ex) ? { ok: true, value: normVal(ex.value) } : normErr(Exit, Cause, ex)
+
+    add(
+      "d1/batch_ordering_mixed",
+      "d1_batch_ordering",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const { binding } = makeNodeSqliteD1(db)
+        const sql = yield* D1Client.make({ db: binding })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`
+        const res = yield* sql.batch([
+          sql`INSERT INTO t VALUES (1, 'a')`,
+          sql`SELECT id, v FROM t ORDER BY id`,
+          sql`INSERT INTO t VALUES (2, 'b'), (3, 'c')`,
+          sql`UPDATE t SET v = 'B' WHERE id = 2 RETURNING id, v`,
+          sql`SELECT id, v FROM t ORDER BY id`,
+          sql`DELETE FROM t WHERE id = 1 RETURNING id`,
+          sql`SELECT COUNT(*) AS n FROM t`,
+          sql`SELECT id FROM t WHERE id = 99`,
+        ])
+        const single = yield* sql.batch([sql`SELECT v FROM t WHERE id = 3`])
+        db.close()
+        return { res: normVal(res), single: normVal(single) }
+      })),
+    )
+
+    add(
+      "d1/batch_failure_positions",
+      "d1_batch_failure_positions",
+      {},
+      await run(Effect.gen(function*() {
+        const out = {}
+        for (const pos of [0, 1, 2]) {
+          const db = new DatabaseSync(":memory:")
+          const { binding } = makeNodeSqliteD1(db)
+          const sql = yield* D1Client.make({ db: binding })
+          yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT NOT NULL UNIQUE)`
+          yield* sql`INSERT INTO t VALUES (1, 'a')`
+          const stmts = [
+            sql`INSERT INTO t VALUES (2, 'b')`,
+            sql`INSERT INTO t VALUES (3, 'c')`,
+            sql`INSERT INTO t VALUES (4, 'd')`,
+          ]
+          stmts[pos] = pos === 1 ? sql`INSERT INTO t VALUES (9, NULL)` : sql`INSERT INTO t VALUES (1, 'dup')`
+          const ex = yield* Effect.exit(sql.batch(stmts))
+          const rows = yield* sql`SELECT id, v FROM t ORDER BY id`
+          const after = yield* sql`INSERT INTO t VALUES (5, 'e') RETURNING id`
+          out["pos" + pos] = { err: normErr(Exit, Cause, ex), rows: normVal(rows), after: normVal(after) }
+          db.close()
+        }
+        const db = new DatabaseSync(":memory:")
+        const { binding } = makeNodeSqliteD1(db)
+        const sql = yield* D1Client.make({ db: binding })
+        const ex = yield* Effect.exit(sql.batch([sql`SELECT 1 AS n`, sql`SELEC bad`]))
+        out.syntax = normErr(Exit, Cause, ex)
+        const missing = yield* Effect.exit(sql.batch([sql`SELECT * FROM nope`]))
+        out.missing = normErr(Exit, Cause, missing)
+        db.close()
+        return out
+      })),
+    )
+
+    add(
+      "d1/batch_transforms",
+      "d1_batch_transforms",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const { binding } = makeNodeSqliteD1(db)
+        const sql = yield* D1Client.make({
+          db: binding,
+          transformQueryNames: StringMod.camelToSnake,
+          transformResultNames: StringMod.snakeToCamel,
+        })
+        yield* sql`CREATE TABLE user_records (user_id INTEGER PRIMARY KEY, display_name TEXT)`
+        const res = yield* sql.batch([
+          sql`INSERT INTO user_records ${sql.insert({ userId: 1, displayName: "Ada" })}`,
+          sql`SELECT user_id, display_name FROM user_records`,
+          sql.withoutTransforms()`SELECT user_id, display_name FROM user_records`,
+        ])
+        db.close()
+        return { res: normVal(res) }
+      })),
+    )
+
+    add(
+      "d1/values_raw_edges",
+      "d1_values_raw_edges",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const { binding } = makeNodeSqliteD1(db)
+        const sql = yield* D1Client.make({ db: binding })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY, txt TEXT, b BLOB, f REAL)`
+        const emptyValues = yield* sql`SELECT id, txt FROM t WHERE id = 5`.values
+        const emptyRaw = yield* sql`SELECT id, txt FROM t WHERE id = 5`.raw
+        const emptyRows = yield* sql`SELECT id, txt FROM t WHERE id = 5`
+        yield* sql`INSERT INTO t VALUES (1, NULL, NULL, NULL)`
+        yield* sql`INSERT INTO t VALUES (2, '你好🚀 "q"', x'00ff10', 2.5)`
+        yield* sql`INSERT INTO t VALUES (3, '', x'', -0.25)`
+        const vals = yield* sql`SELECT id, txt, b, f FROM t ORDER BY id`.values
+        const raw = yield* sql`SELECT id, txt, b, f FROM t ORDER BY id`.raw
+        const rows = yield* sql`SELECT id, txt, b, f FROM t ORDER BY id`
+        const dupRaw = yield* sql`SELECT id AS x, txt AS x FROM t ORDER BY id`.raw
+        const dupVals = yield* sql`SELECT id AS x, txt AS x FROM t ORDER BY id`.values
+        const dmlRaw = yield* sql`UPDATE t SET f = 1 WHERE id = 1`.raw
+        const dmlRows = yield* sql`DELETE FROM t WHERE id = 3`.raw
+        const valuesUnprepared = yield* sql`SELECT id, txt FROM t ORDER BY id`.valuesUnprepared
+        db.close()
+        return {
+          emptyValues: normVal(emptyValues),
+          emptyRaw: normVal(emptyRaw.results ?? emptyRaw),
+          emptyRows: normVal(emptyRows),
+          vals: normVal(vals),
+          raw: normVal(raw.results ?? raw),
+          rows: normVal(rows),
+          dupRaw: normVal(dupRaw.results ?? dupRaw),
+          dupVals: normVal(dupVals),
+          dmlRawChanges: Number(dmlRaw.meta.changes),
+          dmlDeleteChanges: Number(dmlRows.meta.changes),
+          valuesUnprepared: normVal(valuesUnprepared),
+        }
+      })),
+    )
+
+    add(
+      "d1/helpers_and_params",
+      "d1_helpers_params",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const { binding } = makeNodeSqliteD1(db)
+        const sql = yield* D1Client.make({ db: binding })
+        yield* sql`CREATE TABLE p (id INTEGER PRIMARY KEY, title TEXT, tag TEXT)`
+        yield* sql`INSERT INTO p ${sql.insert([{ id: 1, title: "pen", tag: "a" }, { id: 2, title: "book", tag: null }, { id: 3, title: "lamp", tag: "b" }])}`
+        yield* sql`UPDATE p SET ${sql.update({ id: 0, title: "PEN", tag: "a" }, ["id"])} WHERE id = 1`
+        const inIds = yield* sql`SELECT id, title FROM p WHERE ${sql.in("id", [1, 3])} ORDER BY id`
+        const inEmpty = yield* Effect.exit(sql`SELECT id FROM p WHERE ${sql.in("id", [])}`)
+        const inTags = yield* sql`SELECT id FROM p WHERE tag IN ${sql.in(["b"])}`
+        const params = yield* sql`SELECT ${true} AS b, ${null} AS n, ${-7} AS i, ${1.5} AS f, ${"txt"} AS t, ${new Uint8Array([1, 2])} AS blob`
+        const safeBig = yield* sql`SELECT ${9007199254740991n} AS big, ${-42n} AS neg`
+        const rows = yield* sql`SELECT id, title, tag FROM p ORDER BY id`
+        db.close()
+        return {
+          inIds: normVal(inIds),
+          inEmpty: summarize(inEmpty),
+          inTags: normVal(inTags),
+          params: normVal(params),
+          safeBig: normVal(safeBig),
+          rows: normVal(rows),
+        }
+      })),
+    )
+
+    for (const kind of ["check", "foreign_key", "missing_table", "missing_column", "too_many_values", "unknown_function"]) {
+      add(
+        "d1/error/" + kind,
+        "d1_error_more",
+        { kind },
+        await run(Effect.gen(function*() {
+          const db = new DatabaseSync(":memory:")
+          const { binding } = makeNodeSqliteD1(db)
+          const sql = yield* D1Client.make({ db: binding })
+          yield* sql`PRAGMA foreign_keys = ON`
+          yield* sql`CREATE TABLE p (id INTEGER PRIMARY KEY)`
+          yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id), age INTEGER CHECK (age >= 0))`
+          let ex
+          if (kind === "check") ex = yield* Effect.exit(sql`INSERT INTO t VALUES (1, NULL, -1)`)
+          else if (kind === "foreign_key") ex = yield* Effect.exit(sql`INSERT INTO t VALUES (1, 42, 1)`)
+          else if (kind === "missing_table") ex = yield* Effect.exit(sql`SELECT * FROM missing`)
+          else if (kind === "missing_column") ex = yield* Effect.exit(sql`SELECT nope FROM t`)
+          else if (kind === "too_many_values") ex = yield* Effect.exit(sql`INSERT INTO t VALUES (1, 2, 3, 4)`)
+          else ex = yield* Effect.exit(sql`SELECT no_such_fn(1)`)
+          db.close()
+          return normErr(Exit, Cause, ex)
+        })),
+      )
+    }
+
+    add(
+      "d1/returning_and_upsert",
+      "d1_returning_upsert",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const { binding } = makeNodeSqliteD1(db)
+        const sql = yield* D1Client.make({ db: binding })
+        yield* sql`CREATE TABLE kv (k TEXT PRIMARY KEY, v INTEGER NOT NULL)`
+        const a = yield* sql`INSERT INTO kv VALUES ('a', 1) ON CONFLICT (k) DO UPDATE SET v = v + excluded.v RETURNING k, v`
+        const b = yield* sql`INSERT INTO kv VALUES ('a', 4) ON CONFLICT (k) DO UPDATE SET v = v + excluded.v RETURNING k, v`
+        const c = yield* sql`INSERT INTO kv VALUES ('a', 4) ON CONFLICT (k) DO NOTHING RETURNING k, v`
+        const d = yield* sql`UPDATE kv SET v = 0 WHERE k = 'zz' RETURNING k`
+        const e = yield* sql`DELETE FROM kv WHERE k = 'a' RETURNING k, v`
+        const rows = yield* sql`SELECT k, v FROM kv`
+        db.close()
+        return { a: normVal(a), b: normVal(b), c: normVal(c), d: normVal(d), e: normVal(e), rows: normVal(rows) }
+      })),
+    )
+
+    // -----------------------------------------------------------------------
+    // Wave 20: Durable Object SQLite deeper transaction & data edges
+    // -----------------------------------------------------------------------
+    add(
+      "do/values_raw_edges",
+      "do_values_raw_edges",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({ storage })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY, txt TEXT, b BLOB, f REAL)`
+        const emptyValues = yield* sql`SELECT id, txt FROM t WHERE id = 5`.values
+        const emptyRaw = yield* sql`SELECT id, txt FROM t WHERE id = 5`.raw
+        yield* sql`INSERT INTO t VALUES (1, NULL, NULL, NULL)`
+        yield* sql`INSERT INTO t VALUES (2, '你好🚀', ${new Uint8Array([0, 255, 16])}, 2.5)`
+        yield* sql`INSERT INTO t VALUES (3, '', ${new Uint8Array([])}, -0.25)`
+        const vals = yield* sql`SELECT id, txt, b, f FROM t ORDER BY id`.values
+        const raw = yield* sql`SELECT id, txt, b, f FROM t ORDER BY id`.raw
+        const rows = yield* sql`SELECT id, txt, b, f FROM t ORDER BY id`
+        const dupVals = yield* sql`SELECT id AS x, txt AS x, b AS x FROM t ORDER BY id`.values
+        db.close()
+        return {
+          emptyValues: normVal(emptyValues),
+          emptyRaw: normVal(emptyRaw.results ?? emptyRaw),
+          vals: normVal(vals),
+          raw: normVal(raw),
+          rows: normVal(rows),
+          dupVals: normVal(dupVals),
+        }
+      })),
+    )
+
+    add(
+      "do/tx_non_sql_errors",
+      "do_tx_non_sql_errors",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({ storage })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY)`
+        const die = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO t VALUES (1)`
+          yield* Effect.die("boom")
+        })))
+        const afterDie = yield* sql`SELECT id FROM t ORDER BY id`
+        const sqlErr = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO t VALUES (2)`
+          yield* sql`INSERT INTO t VALUES (2)`
+        })))
+        const afterSqlErr = yield* sql`SELECT id FROM t ORDER BY id`
+        const strFail = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO t VALUES (3)`
+          return yield* Effect.fail("plain-string")
+        })))
+        const afterStr = yield* sql`SELECT id FROM t ORDER BY id`
+        const ok = yield* sql.withTransaction(sql`INSERT INTO t VALUES (4) RETURNING id`)
+        db.close()
+        return {
+          die: Exit.isFailure(die),
+          afterDie: normVal(afterDie),
+          sqlErr: normErr(Exit, Cause, sqlErr),
+          afterSqlErr: normVal(afterSqlErr),
+          strFail: Exit.isFailure(strFail),
+          afterStr: normVal(afterStr),
+          ok: normVal(ok),
+        }
+      })),
+    )
+
+    add(
+      "do/tx_nested_three_levels",
+      "do_tx_nested_three",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({ storage })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY)`
+        yield* sql.withTransaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO t VALUES (1)`
+          yield* sql.withTransaction(Effect.gen(function*() {
+            yield* sql`INSERT INTO t VALUES (2)`
+            yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+              yield* sql`INSERT INTO t VALUES (3)`
+              yield* sql.withTransaction(sql`INSERT INTO t VALUES (4)`)
+              return yield* Effect.fail("l3")
+            })))
+            yield* sql.withTransaction(Effect.gen(function*() {
+              yield* sql`INSERT INTO t VALUES (5)`
+              yield* Effect.exit(sql.withTransaction(Effect.die("l4")))
+            }))
+          }))
+          yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+            yield* sql`INSERT INTO t VALUES (6)`
+            yield* sql.withTransaction(sql`INSERT INTO t VALUES (7)`)
+            return yield* Effect.fail("l2")
+          })))
+          yield* sql`INSERT INTO t VALUES (8)`
+        }))
+        const rows = yield* sql`SELECT id FROM t ORDER BY id`
+        const prop = yield* Effect.exit(sql.withTransaction(sql.withTransaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO t VALUES (20)`
+          yield* sql`INSERT INTO t VALUES (1)`
+        }))))
+        const afterProp = yield* sql`SELECT id FROM t ORDER BY id`
+        db.close()
+        return { rows: normVal(rows), prop: normErr(Exit, Cause, prop), afterProp: normVal(afterProp) }
+      })),
+    )
+
+    add(
+      "do/tx_result_and_reuse",
+      "do_tx_result_reuse",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({ storage })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`
+        const r1 = yield* sql.withTransaction(sql`INSERT INTO t VALUES (1, 'a') RETURNING id, v`)
+        const r2 = yield* sql.withTransaction(Effect.succeed(42))
+        const r3 = yield* Effect.exit(sql.withTransaction(Effect.fail("x")))
+        const r4 = yield* sql.withTransaction(sql`SELECT id, v FROM t`)
+        const seq = []
+        for (let i = 10; i < 13; i++) {
+          const ex = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+            yield* sql`INSERT INTO t VALUES (${i}, 'loop')`
+            if (i === 11) return yield* Effect.fail("skip")
+            return i
+          })))
+          seq.push(Exit.isSuccess(ex) ? ex.value : "failed")
+        }
+        const rows = yield* sql`SELECT id, v FROM t ORDER BY id`
+        db.close()
+        return { r1: normVal(r1), r2, r3: Exit.isFailure(r3), r4: normVal(r4), seq, rows: normVal(rows) }
+      })),
+    )
+
+    add(
+      "do/tx_interrupt",
+      "do_tx_interrupt",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({ storage })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY)`
+        const fiber = yield* Effect.forkChild(sql.withTransaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO t VALUES (1)`
+          yield* Effect.sleep("10 seconds")
+          yield* sql`INSERT INTO t VALUES (2)`
+        })))
+        yield* Effect.sleep("20 millis")
+        yield* Fiber.interrupt(fiber)
+        const ex = yield* Fiber.join(fiber).pipe(Effect.exit)
+        const after = yield* sql`SELECT id FROM t ORDER BY id`
+        const next = yield* sql.withTransaction(sql`INSERT INTO t VALUES (3) RETURNING id`)
+        db.close()
+        return { interrupted: Exit.isFailure(ex), after: normVal(after), next: normVal(next) }
+      })),
+    )
+
+    add(
+      "do/manual_savepoint",
+      "do_manual_savepoint",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({ storage })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY)`
+        yield* sql.withTransaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO t VALUES (1)`
+          yield* sql`SAVEPOINT manual`
+          yield* sql`INSERT INTO t VALUES (2)`
+          yield* sql`ROLLBACK TO SAVEPOINT manual`
+          yield* sql`RELEASE SAVEPOINT manual`
+          yield* sql`INSERT INTO t VALUES (3)`
+        }))
+        const rows = yield* sql`SELECT id FROM t ORDER BY id`
+        const outside = yield* Effect.exit(sql`RELEASE SAVEPOINT nope`)
+        db.close()
+        return { rows: normVal(rows), outside: normErr(Exit, Cause, outside) }
+      })),
+    )
+
+    add(
+      "do/errors_real",
+      "do_errors_real",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({ storage })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY, e TEXT NOT NULL UNIQUE, age INTEGER CHECK (age > 0))`
+        yield* sql`INSERT INTO t VALUES (1, 'a', 1)`
+        const uniq = yield* Effect.exit(sql`INSERT INTO t VALUES (2, 'a', 1)`)
+        const pk = yield* Effect.exit(sql`INSERT INTO t VALUES (1, 'b', 1)`)
+        const nn = yield* Effect.exit(sql`INSERT INTO t VALUES (3, NULL, 1)`)
+        const ck = yield* Effect.exit(sql`INSERT INTO t VALUES (3, 'c', -1)`)
+        const syn = yield* Effect.exit(sql`SELEC 1`)
+        const missing = yield* Effect.exit(sql`SELECT * FROM nope`)
+        const rows = yield* sql`SELECT id, e, age FROM t`
+        db.close()
+        return {
+          uniq: normErr(Exit, Cause, uniq),
+          pk: normErr(Exit, Cause, pk),
+          nn: normErr(Exit, Cause, nn),
+          ck: normErr(Exit, Cause, ck),
+          syn: normErr(Exit, Cause, syn),
+          missing: normErr(Exit, Cause, missing),
+          rows: normVal(rows),
+        }
+      })),
+    )
+
+    add(
+      "do/without_transforms_and_unprepared",
+      "do_without_transforms",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({
+          storage,
+          transformQueryNames: StringMod.camelToSnake,
+          transformResultNames: StringMod.snakeToCamel,
+        })
+        yield* sql`CREATE TABLE user_records (user_id INTEGER PRIMARY KEY, display_name TEXT)`
+        yield* sql`INSERT INTO user_records ${sql.insert([{ userId: 1, displayName: "Ada" }, { userId: 2, displayName: "Bob" }])}`
+        const transformed = yield* sql`SELECT user_id, display_name FROM user_records ORDER BY user_id`
+        const plain = yield* sql.withoutTransforms()`SELECT user_id, display_name FROM user_records ORDER BY user_id`
+        const stmtPlain = yield* sql`SELECT user_id, display_name FROM user_records ORDER BY user_id`.withoutTransform
+        const unprepared = yield* sql`SELECT user_id, display_name FROM user_records WHERE user_id = ${2}`.unprepared
+        const inIds = yield* sql`SELECT user_id FROM user_records WHERE ${sql.in("userId", [2, 1])} ORDER BY user_id`
+        db.close()
+        return {
+          transformed: normVal(transformed),
+          plain: normVal(plain),
+          stmtPlain: normVal(stmtPlain),
+          unprepared: normVal(unprepared),
+          inIds: normVal(inIds),
+        }
+      })),
+    )
+
+    
+    add(
+      "d1/aggregates_joins",
+      "d1_aggregates_joins",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const { binding } = makeNodeSqliteD1(db)
+        const sql = yield* D1Client.make({ db: binding })
+        yield* sql`CREATE TABLE u (id INTEGER PRIMARY KEY, name TEXT)`
+        yield* sql`CREATE TABLE o (id INTEGER PRIMARY KEY, uid INTEGER, amount REAL)`
+        yield* sql`INSERT INTO u VALUES (1, 'ann'), (2, 'bob'), (3, 'cy')`
+        yield* sql`INSERT INTO o VALUES (1, 1, 10.5), (2, 1, 2.25), (3, 2, 7)`
+        const left = yield* sql`SELECT u.name, COUNT(o.id) AS n, SUM(o.amount) AS total FROM u LEFT JOIN o ON o.uid = u.id GROUP BY u.id ORDER BY u.id`
+        const empty = yield* sql`SELECT COUNT(*) AS n, SUM(amount) AS total, AVG(amount) AS avg FROM o WHERE uid = 99`
+        const sub = yield* sql`SELECT name FROM u WHERE id IN (SELECT uid FROM o WHERE amount > ${5}) ORDER BY id`
+        const win = yield* sql`SELECT uid, amount, ROW_NUMBER() OVER (ORDER BY id) AS rn FROM o ORDER BY rn`
+        db.close()
+        return { left: normVal(left), empty: normVal(empty), sub: normVal(sub), win: normVal(win) }
+      })),
+    )
+
+    add(
+      "d1/batch_params_and_values",
+      "d1_batch_params",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const { binding } = makeNodeSqliteD1(db)
+        const sql = yield* D1Client.make({ db: binding })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT, b BLOB)`
+        const res = yield* sql.batch([
+          sql`INSERT INTO t VALUES (${1}, ${"你好"}, ${new Uint8Array([0, 128, 255])})`,
+          sql`INSERT INTO t VALUES (${2}, ${null}, ${null})`,
+          sql`SELECT id, v, b FROM t ORDER BY id`,
+          sql`SELECT id, v FROM t WHERE v = ${"missing"}`,
+        ])
+        const again = yield* sql.batch([sql`SELECT COUNT(*) AS n FROM t`, sql`SELECT COUNT(*) AS n FROM t`])
+        db.close()
+        return { res: normVal(res), again: normVal(again) }
+      })),
+    )
+
+    add(
+      "do/helpers_multi_insert",
+      "do_helpers",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({ storage })
+        yield* sql`CREATE TABLE p (id INTEGER PRIMARY KEY, title TEXT, tag TEXT)`
+        const ret = yield* sql`INSERT INTO p ${sql.insert([{ id: 1, title: "pen", tag: "a" }, { id: 2, title: "book", tag: null }])} RETURNING id, title, tag`
+        yield* sql`UPDATE p SET ${sql.update({ id: 0, title: "BOOK", tag: "b" }, ["id"])} WHERE id = 2`
+        const inEmpty = yield* Effect.exit(sql`SELECT id FROM p WHERE ${sql.in("id", [])}`)
+        const rows = yield* sql`SELECT id, title, tag FROM p ORDER BY id`
+        const params = yield* sql`SELECT ${true} AS b, ${-7} AS i, ${1.5} AS f, ${"txt"} AS t`
+        db.close()
+        return { ret: normVal(ret), inEmpty: Exit.isSuccess(inEmpty) ? { ok: true, value: normVal(inEmpty.value) } : normErr(Exit, Cause, inEmpty), rows: normVal(rows), params: normVal(params) }
+      })),
+    )
+
+    add(
+      "do/tx_client_with_transaction",
+      "do_tx_sql_client",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const client = yield* DoSqlite.make({ storage })
+        const sql = client
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY)`
+        yield* sql.withTransaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO t VALUES (1)`
+          const inner = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+            yield* sql`INSERT INTO t VALUES (2)`
+            return yield* Effect.fail("inner")
+          })))
+          if (Exit.isSuccess(inner)) yield* sql`INSERT INTO t VALUES (99)`
+        }))
+        const rows = yield* sql`SELECT id FROM t ORDER BY id`
+        const ex = yield* Effect.exit(client.withTransaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO t VALUES (3)`
+          return yield* Effect.fail("client-level")
+        })))
+        const after = yield* sql`SELECT id FROM t ORDER BY id`
+        db.close()
+        return { rows: normVal(rows), clientFailed: Exit.isFailure(ex), after: normVal(after) }
+      })),
+    )
+
+    add(
+      "do/schema_objects",
+      "do_schema_objects",
+      {},
+      await run(Effect.gen(function*() {
+        const db = new DatabaseSync(":memory:")
+        const storage = makeNodeSqliteDoStorage(db)
+        const sql = yield* DoSqlite.make({ storage })
+        yield* sql`CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`
+        yield* sql`CREATE TABLE audit (msg TEXT)`
+        yield* sql`CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN INSERT INTO audit VALUES ('ins:' || NEW.v); END`
+        yield* sql`CREATE VIEW tv AS SELECT upper(v) AS uv FROM t`
+        yield* sql`INSERT INTO t VALUES (1, 'a'), (2, 'b')`
+        const view = yield* sql`SELECT uv FROM tv ORDER BY uv`
+        const audit = yield* sql`SELECT msg FROM audit ORDER BY rowid`
+        const objs = yield* sql`SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`
+        db.close()
+        return { view: normVal(view), audit: normVal(audit), objs: normVal(objs) }
+      })),
+    )
 
     return cases
   },

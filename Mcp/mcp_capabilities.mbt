@@ -330,11 +330,10 @@ pub fn McpNotification::method_name(self : McpNotification) -> String {
 /// The JSON-RPC `params` (absent for parameterless notifications).
 pub fn McpNotification::params(self : McpNotification) -> Json? {
   match self {
-    Initialized
-    | ResourceListChanged
-    | ToolListChanged
-    | PromptListChanged
-    | RootsListChanged => None
+    ResourceListChanged | ToolListChanged | PromptListChanged =>
+      // Effect sends these with an empty `params` object.
+      Some(Json::object({}))
+    Initialized | RootsListChanged => None
     Cancelled(request_id~, reason~) => {
       let m : Map[String, Json] = {
         "requestId": request_id_to_json(request_id),

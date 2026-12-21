@@ -322,6 +322,264 @@ export const suite = {
       add("resp.decode." + name, "resp_decode", { chunks }, expected)
     }
 
+    
+    // -------------------------------------------------------------------------
+    // Wave 20: Persistence setMany/getMany/remove/clear edges
+    // -------------------------------------------------------------------------
+    const exitObj = (v) => ({ _tag: "Success", value: JSON.stringify(v) })
+    const normExit = (x) => x === undefined ? null : x
+    {
+      const backing = (fake) => Layer.provide(Persistence.layerBackingRedis, Layer.succeed(Redis.Redis, fake.redis))
+      // empty getMany / setMany, remove missing, clear empty
+      {
+        const fake = await makeFakeRedis((cmd) => {
+          if (cmd === "mget") return []
+          if (cmd === "DEL") return 0
+          if (cmd === "KEYS") return []
+          if (cmd === "GET") return null
+          return "OK"
+        })
+        const out = await Effect.runPromise(Effect.gen(function* () {
+          const bp = yield* Persistence.BackingPersistence
+          const store = yield* bp.make("edge")
+                    yield* store.remove("missing")
+          yield* store.clear
+          const g = yield* store.get("missing")
+          return { getMissing: normExit(g) }
+        }).pipe(Effect.provide(backing(fake))))
+        add("persistence.edges.empty_and_missing", "persistence_edges", { variant: "empty_and_missing", storeId: "edge" }, { result: out, calls: normCalls(fake.calls) })
+      }
+      // duplicates, ttl mix, unicode/glob keys, failure exits
+      {
+        const fake = await makeFakeRedis((cmd, args) => {
+          if (cmd === "GET") return JSON.stringify(exitObj({ v: "got" }))
+          if (cmd === "mget") return args.map((_, i) => i % 2 === 0 ? JSON.stringify(exitObj(i)) : null)
+          if (cmd === "DEL") return 1
+          if (cmd === "KEYS") return ["g%2A:%3F:a", "g%2A:%3F:b", "g%2A:%3F:c"]
+          return "OK"
+        })
+        const out = await Effect.runPromise(Effect.gen(function* () {
+          const bp = yield* Persistence.BackingPersistence
+          const store = yield* bp.make("g*:?")
+          yield* store.setMany([
+            ["dup", exitObj(1), undefined],
+            ["dup", exitObj(2), Duration.millis(250)],
+            ["unicode-你好", { _tag: "Failure", cause: [{ _tag: "Fail", error: "boom" }] }, Duration.seconds(2)],
+          ])
+          const gm = yield* store.getMany(["dup", "unicode-你好", "zero", "missing"])
+          yield* store.set("frac", exitObj(5.5), Duration.millis(1500))
+          const g = yield* store.get("dup")
+          yield* store.remove("dup")
+          yield* store.remove("dup")
+          yield* store.clear
+          return { getMany: gm.map(normExit), get: normExit(g) }
+        }).pipe(Effect.provide(backing(fake))))
+        add("persistence.edges.duplicates_ttl_unicode", "persistence_edges", { variant: "duplicates_ttl_unicode", storeId: "g*:?" }, { result: out, calls: normCalls(fake.calls) })
+      }
+      // backend errors
+      {
+        const fake = await makeFakeRedis((cmd) => ({ __fail: "ERR backend down on " + cmd }))
+        const out = await Effect.runPromise(Effect.gen(function* () {
+          const bp = yield* Persistence.BackingPersistence
+          const store = yield* bp.make("errs")
+          const r = {}
+          for (const [name, eff] of [["get", store.get("k")], ["set", store.set("k", exitObj(1), undefined)], ["remove", store.remove("k")], ["clear", store.clear], ["getMany", store.getMany(["k"])], ["setMany", store.setMany([["k", exitObj(1), undefined]])]]) {
+            const ex = yield* Effect.exit(eff)
+            r[name] = Exit.isSuccess(ex) ? { ok: true } : { ok: false, tag: ex.cause.reasons[0]?.error?._tag ?? "err" }
+          }
+          return r
+        }).pipe(Effect.provide(backing(fake))))
+        add("persistence.edges.backend_errors", "persistence_edges", { variant: "backend_errors", storeId: "errs" }, { result: out, calls: normCalls(fake.calls) })
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Wave 20: RateLimiter boundaries
+    // -------------------------------------------------------------------------
+    {
+      const rlCases = [
+        ["cost_zero", { key: "u:0", tokens: 0, refillMs: 1000, limit: 5 }, [5, 1000]],
+        ["cost_over_limit", { key: "u:big", tokens: 50, refillMs: 1000, limit: 5 }, [50, 60000]],
+        ["fractional", { key: "u:frac", tokens: 0.5, refillMs: 250, limit: 1.5 }, [1.5, 0]],
+        ["glob_key", { key: "u:*?[x]\\", tokens: 1, refillMs: 60000, limit: 100 }, [0, -1]],
+      ]
+      for (const [name, inp, reply] of rlCases) {
+        const fake = await makeFakeRedis(() => reply)
+        const res = await Effect.runPromise(Effect.gen(function* () {
+          const store = yield* RateLimiter.makeStoreRedis({ prefix: "rl%:" })
+          return yield* store.fixedWindow({ key: inp.key, tokens: inp.tokens, refillRate: Duration.millis(inp.refillMs), limit: inp.limit })
+        }).pipe(Effect.provide(Layer.succeed(Redis.Redis, fake.redis))))
+        add("ratelimiter.fixed_window." + name, "rl_fixed_window_reply", { prefix: "rl%:", ...inp, reply }, { count: res[0], ttlMs: res[1], calls: normCalls(fake.calls) })
+      }
+      const tbCases = [
+        ["cost_over_limit", { key: "api:big", tokens: 20, refillMs: 1000, limit: 10, allowOverflow: false }, [0, 5000]],
+        ["overflow_cost_over_limit", { key: "api:big", tokens: 20, refillMs: 1000, limit: 10, allowOverflow: true }, [-10, 5000]],
+        ["fractional", { key: "api:frac", tokens: 0.25, refillMs: 100, limit: 2.5, allowOverflow: false }, [2.25, 10]],
+        ["zero_cost", { key: "api:zero", tokens: 0, refillMs: 100, limit: 2.5, allowOverflow: false }, [2.5, 0]],
+      ]
+      for (const [name, inp, reply] of tbCases) {
+        const fake = await makeFakeRedis(() => reply)
+        const res = await Effect.runPromise(Effect.gen(function* () {
+          yield* TestClock.setTime(1700000000123)
+          const store = yield* RateLimiter.makeStoreRedis({ prefix: "tb:" })
+          return yield* store.tokenBucket({ key: inp.key, tokens: inp.tokens, refillRate: Duration.millis(inp.refillMs), limit: inp.limit, allowOverflow: inp.allowOverflow })
+        }).pipe(Effect.provide(Layer.merge(Layer.succeed(Redis.Redis, fake.redis), TestClock.layer()))))
+        add("ratelimiter.token_bucket." + name, "rl_token_bucket_reply", { prefix: "tb:", ...inp, nowMs: 1700000000123, reply }, { remaining: res[0], elapsed: res[1], calls: normCalls(fake.calls) })
+      }
+      // adaptive phases
+      for (const phase of ["cooldown", "learned", "inactive"]) {
+        const fake = await makeFakeRedis(() => [0, 9, phase])
+        const res = await Effect.runPromise(Effect.gen(function* () {
+          const store = yield* RateLimiter.makeStoreRedis({ prefix: "ad:" })
+          return yield* store.adaptiveConsume({ key: "svc:b", tokens: 2, fallbackWindow: Duration.millis(1500) })
+        }).pipe(Effect.provide(Layer.succeed(Redis.Redis, fake.redis))))
+        add("ratelimiter.adaptive_consume." + phase, "rl_adaptive_consume_reply", { prefix: "ad:", key: "svc:b", tokens: 2, fallbackMs: 1500, reply: [0, 9, phase] }, { delayMs: Duration.toMillis(res.delay), epoch: res.epoch, phase: res.phase, calls: normCalls(fake.calls) })
+      }
+      {
+        const fake = await makeFakeRedis(() => "OK")
+        await Effect.runPromise(Effect.gen(function* () {
+          const store = yield* RateLimiter.makeStoreRedis({ prefix: "ad:" })
+          yield* store.adaptiveFeedback({ key: "svc:b", epoch: 9, tokens: 2, status: 503, retryAfter: undefined })
+          yield* store.adaptiveFeedback({ key: "svc:b", epoch: 9, tokens: 2, status: 500, retryAfter: Duration.millis(250) })
+        }).pipe(Effect.provide(Layer.succeed(Redis.Redis, fake.redis))))
+        add("ratelimiter.adaptive_feedback.no_retry_after", "rl_adaptive_feedback_more", { prefix: "ad:", key: "svc:b", epoch: 9, tokens: 2 }, { calls: normCalls(fake.calls) })
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Wave 20: CircuitBreaker transitions & renewal
+    // -------------------------------------------------------------------------
+    {
+      const recs = [
+        ["ignored_none", "Ignored", { _tag: "Consecutive", failures: 3 }, ["none", 0]],
+        ["ignored_halfopen_closed", "Ignored", { _tag: "Consecutive", failures: 3 }, ["halfopen-closed", 0]],
+        ["rate_success_none", "Success", { _tag: "Rate", threshold: 0.5, minimumCalls: 10, size: 20 }, ["none", 0]],
+        ["consecutive_open_open", "Failure", { _tag: "Consecutive", failures: 3 }, ["open-open", 3]],
+        ["rate_closed_open", "Failure", { _tag: "Rate", threshold: 0.25, minimumCalls: 4, size: 8 }, ["closed-open", 1]],
+        ["unknown_transition", "Success", { _tag: "Consecutive", failures: 1 }, ["weird", 0]],
+      ]
+      for (const [name, outcome, tripPolicy, reply] of recs) {
+        const fake = await makeFakeRedis(() => reply)
+        const ex = await Effect.runPromiseExit(Effect.gen(function* () {
+          const store = yield* CircuitBreaker.CircuitBreakerStore
+          return yield* store.record({ key: "svc:cb", generation: "11", outcome, tripPolicy, openFor: Duration.millis(2500) })
+        }).pipe(Effect.provide(Layer.provide(CircuitBreaker.layerStoreRedis({ prefix: "cb:" }), Layer.succeed(Redis.Redis, fake.redis)))))
+        const tr = Exit.isSuccess(ex) ? ex.value : undefined
+        const normTr = !Exit.isSuccess(ex) ? "Error"
+          : tr === undefined ? "None"
+          : tr.from === "Closed" && tr.to === "Open" ? "ClosedToOpen:" + tr.consecutiveOpenings
+          : tr.from === "HalfOpen" && tr.to === "Open" ? "HalfOpenToOpen:" + tr.consecutiveOpenings
+          : tr.from === "HalfOpen" && tr.to === "Closed" ? "HalfOpenToClosed"
+          : "Other:" + tr.from + "->" + tr.to
+        add("cb.record." + name, "cb_record", { prefix: "cb:", key: "svc:cb", generation: "11", outcome, tripPolicy, openForMs: 2500, reply }, { transition: normTr, calls: normCalls(fake.calls) })
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Wave 20: PersistedQueue take / settle / cleanup
+    // -------------------------------------------------------------------------
+    {
+      const expireAllSha = "6c0f9adf910a1fff951b4b2c08b7e292f574794e"
+      const normLock = (calls) => normCalls(calls).map((c) => ({
+        cmd: c.cmd,
+        args: c.args.map((a) => typeof a === "string" ? a.replace(/lock:[0-9a-f-]{36}:/g, "lock:<uuid>:") : a),
+      })).filter((c) => !((c.cmd === "EVALSHA" && c.args[0] === expireAllSha) || (c.cmd === "SCRIPT" && c.args[1] === expireAllSha)))
+      const pqCases = [
+        ["complete", "success"],
+        ["retry", "fail"],
+        ["dead_letter_max_attempts", "fail_last"],
+        ["dead_letter_cause", "die"],
+        ["release_interrupt", "interrupt"],
+      ]
+      for (const [name, mode] of pqCases) {
+        const calls = []
+        let takes = 0
+        const redis = await Effect.runPromise(Effect.scoped(Redis.make({
+          send: (command, ...args) => Effect.suspend(() => {
+            calls.push({ command, args })
+            if (command === "SCRIPT" && args[0] === "LOAD") return Effect.succeed(sha1(args[1]))
+            if (command === "EVALSHA" && args.some((a) => typeof a === "string" && a.includes("lock:"))) {
+              takes++
+              if (takes === 1) return Effect.succeed([JSON.stringify({ id: "job-1", element: "{\"n\":1}" }), mode === "fail_last" ? "3" : "1", "lk1"])
+              return Effect.succeed([])
+            }
+            return Effect.succeed(1)
+          }),
+        })))
+        const out = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+          const store = yield* PersistedQueue.makeStoreRedis({ prefix: "q:" })
+          const exit = yield* Effect.exit(Effect.scoped(Effect.gen(function* () {
+            const item = yield* store.take({ name: "jobs", maxAttempts: 3, retryDelay: (n) => Effect.succeed(Duration.seconds(n * 2)) })
+            if (mode === "fail" || mode === "fail_last") return yield* Effect.fail("handler failed")
+            if (mode === "die") return yield* Effect.die(new Error("cannot decode"))
+            if (mode === "interrupt") return yield* Effect.interrupt
+            return { id: item.id, attempts: item.attempts, element: item.element }
+          })))
+          yield* TestClock.adjust(Duration.millis(10))
+          return Exit.isSuccess(exit) ? { ok: true, item: exit.value } : { ok: false }
+        })).pipe(Effect.provide(Layer.merge(Layer.succeed(Redis.Redis, redis), TestClock.layer())), Effect.timeout("3 seconds")))
+        add("pq.take." + name, "pq_take_settle", { prefix: "q:", name: "jobs", mode, maxAttempts: 3 }, { result: out, calls: normLock(calls) })
+      }
+      {
+        const calls = []
+        const redis = await Effect.runPromise(Effect.scoped(Redis.make({
+          send: (command, ...args) => Effect.suspend(() => {
+            calls.push({ command, args })
+            if (command === "SCRIPT" && args[0] === "LOAD") return Effect.succeed(sha1(args[1]))
+            if (command === "SCAN") return Effect.succeed(["0", args[2] === "q:*:ids" ? ["q:jobs:ids"] : ["q:jobs:failed"]])
+            return Effect.succeed(2)
+          }),
+        })))
+        const out = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+          yield* TestClock.setTime(1000000)
+          const store = yield* PersistedQueue.makeStoreRedis({ prefix: "q:" })
+          yield* store.cleanup({ timeToLive: Duration.seconds(60), failedTimeToLive: Duration.seconds(120) })
+          yield* store.cleanup({ timeToLive: Duration.seconds(60), failedTimeToLive: undefined })
+          yield* store.offer({ name: "jobs", id: "auto", element: "x", isCustomId: false })
+          yield* store.offer({ name: "jobs", id: "auto2", element: "y", isCustomId: false, delay: Duration.seconds(5) })
+        })).pipe(Effect.provide(Layer.merge(Layer.succeed(Redis.Redis, redis), TestClock.layer())), Effect.timeout("3 seconds")))
+        add("pq.cleanup_and_auto_ids", "pq_cleanup", { prefix: "q:", name: "jobs", nowMs: 1000000 }, { calls: normLock(calls) })
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Wave 20: RESP2 more frames & Pub/Sub frames
+    // -------------------------------------------------------------------------
+    {
+      const enc = [
+        ["pubsub", ["SUBSCRIBE", "news", "sports"]],
+        ["binary_safe", ["SET", "k", "a\r\nb\u0000c"]],
+        ["quotes", ["SET", "k", "\"quoted\" \\ back"]],
+        ["many", ["MSET", "a", "1", "b", "2", "c", "3"]],
+      ]
+      for (const [name, args] of enc) {
+        const wire = "*" + args.length + "\r\n" + args.map((a) => "$" + Buffer.byteLength(a, "utf8") + "\r\n" + a + "\r\n").join("")
+        add("resp.encode." + name, "resp_encode", { args }, { wire })
+      }
+      const dec = [
+        ["int_big", [":9223372036854775807\r\n"], { kind: "Integer", v: "9223372036854775807" }],
+        ["int_min", [":-9223372036854775808\r\n"], { kind: "Integer", v: "-9223372036854775808" }],
+        ["int_zero", [":0\r\n"], { kind: "Integer", v: "0" }],
+        ["error_wrongtype", ["-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"], { kind: "Error", v: "WRONGTYPE Operation against a key holding the wrong kind of value" }],
+        ["error_noauth", ["-NOAUTH Authentication required.\r\n"], { kind: "Error", v: "NOAUTH Authentication required." }],
+        ["array_empty", ["*0\r\n"], { kind: "Array", v: [] }],
+        ["array_with_errors", ["*3\r\n-ERR a\r\n$-1\r\n+OK\r\n"], { kind: "Array", v: [{ kind: "Error", v: "ERR a" }, { kind: "Null" }, { kind: "Simple", v: "OK" }] }],
+        ["array_deep", ["*1\r\n*1\r\n*2\r\n*0\r\n$-1\r\n"], { kind: "Array", v: [{ kind: "Array", v: [{ kind: "Array", v: [{ kind: "Array", v: [] }, { kind: "Null" }] }] }] }],
+        ["bulk_utf8", ["$12\r\nhello 世界\r\n"], { kind: "Bulk", v: "hello 世界" }],
+        ["bulk_crlf_inside", ["$4\r\na\r\nb\r\n"], { kind: "Bulk", v: "a\r\nb" }],
+        ["split_header", ["$5\r", "\nhel", "lo\r\n"], { kind: "Bulk", v: "hello" }],
+        ["split_array", ["*2\r\n$3\r", "\nfoo\r\n", ":1", "\r\n"], { kind: "Array", v: [{ kind: "Bulk", v: "foo" }, { kind: "Integer", v: "1" }] }],
+        ["pubsub_subscribe_ack", ["*3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n"], { kind: "Array", v: [{ kind: "Bulk", v: "subscribe" }, { kind: "Bulk", v: "news" }, { kind: "Integer", v: "1" }] }],
+        ["pubsub_unsubscribe_ack", ["*3\r\n$11\r\nunsubscribe\r\n$4\r\nnews\r\n:0\r\n"], { kind: "Array", v: [{ kind: "Bulk", v: "unsubscribe" }, { kind: "Bulk", v: "news" }, { kind: "Integer", v: "0" }] }],
+        ["pubsub_psubscribe_ack", ["*3\r\n$10\r\npsubscribe\r\n$6\r\nnews.*\r\n:1\r\n"], { kind: "Array", v: [{ kind: "Bulk", v: "psubscribe" }, { kind: "Bulk", v: "news.*" }, { kind: "Integer", v: "1" }] }],
+        ["pubsub_message_unicode", ["*3\r\n$7\r\nmessage\r\n$6\r\n频道\r\n$10\r\n你好🚀\r\n"], { kind: "Array", v: [{ kind: "Bulk", v: "message" }, { kind: "Bulk", v: "频道" }, { kind: "Bulk", v: "你好🚀" }] }],
+        ["pubsub_pmessage_empty", ["*4\r\n$8\r\npmessage\r\n$1\r\n*\r\n$3\r\nabc\r\n$0\r\n\r\n"], { kind: "Array", v: [{ kind: "Bulk", v: "pmessage" }, { kind: "Bulk", v: "*" }, { kind: "Bulk", v: "abc" }, { kind: "Bulk", v: "" }] }],
+      ]
+      for (const [name, chunks, expected] of dec) {
+        add("resp.decode." + name, "resp_decode", { chunks }, expected)
+      }
+    }
+
     return cases
   },
 }

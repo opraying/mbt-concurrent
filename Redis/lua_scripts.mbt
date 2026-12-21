@@ -715,7 +715,6 @@ fn lua_pq_requeue() -> String {
     #|local id = ARGV[1]
     #|local payload = ARGV[2]
     #|
-    #|
     #|if redis.call("HGET", key_owners, id) ~= key_lock then
     #|  return 0
     #|end
@@ -744,7 +743,6 @@ fn lua_pq_complete() -> String {
     #|local id = ARGV[1]
     #|local now = ARGV[2]
     #|
-    #|
     #|if redis.call("HGET", key_owners, id) ~= key_lock then
     #|  return 0
     #|end
@@ -769,7 +767,6 @@ fn lua_pq_retry() -> String {
     #|local id = ARGV[1]
     #|local payload = ARGV[2]
     #|local visible_at = ARGV[3]
-    #|
     #|
     #|if redis.call("HGET", key_owners, id) ~= key_lock then
     #|  return 0
@@ -800,7 +797,6 @@ fn lua_pq_failed() -> String {
     #|local function failed_score(failed_at)
     #|  return string.format("%.0f", 2000000000000000 + tonumber(failed_at))
     #|end
-    #|
     #|
     #|if redis.call("HGET", key_owners, id) ~= key_lock then
     #|  return 0

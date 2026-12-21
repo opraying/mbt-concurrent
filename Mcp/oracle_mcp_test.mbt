@@ -880,6 +880,238 @@ async fn omcp_run_client_sse(input : Json) -> Json {
 }
 
 ///|
+/// The stdio oracle server: the HTTP oracle server plus the registration and
+/// logging tools used by the stdio dynamic-registration cases.
+fn omcp_make_stdio_server() -> @Mcp.McpServer raise {
+  let server = omcp_make_server()
+  let no_params = @Schema.Schema::struct1(
+    @Schema.Field::optional("unused", @Schema.Schema::string()),
+    build=x => x,
+    deconstruct=x => x,
+  )
+  let dyn_toolkit = @Mcp.McpToolkit::make([
+    @Mcp.McpTool::make(
+      "dyn",
+      description="dyn tool",
+      parameters=no_params,
+      success=@Schema.Schema::string(),
+      handler=(_, _) => "d",
+    ),
+  ])
+  server.register_tool(
+    @Mcp.McpTool::make(
+      "reg_tool",
+      parameters=no_params,
+      success=@Schema.Schema::string(),
+      handler=(_, _) => {
+        server.register_toolkit(dyn_toolkit)
+        @async.sleep(20)
+        "registered"
+      },
+    ),
+  )
+  server.register_tool(
+    @Mcp.McpTool::make(
+      "reg_resource",
+      parameters=no_params,
+      success=@Schema.Schema::string(),
+      handler=(_, _) => {
+        server.register_resource(
+          @Mcp.Resource::make("memo://fromtool", "fromtool"),
+          content=_ => ResourceText("from tool"),
+        )
+        @async.sleep(20)
+        "registered"
+      },
+    ),
+  )
+  server.register_tool(
+    @Mcp.McpTool::make(
+      "reg_prompt",
+      parameters=no_params,
+      success=@Schema.Schema::string(),
+      handler=(_, _) => {
+        server.register_prompt(
+          {
+            name: "fromtool",
+            title: None,
+            description: None,
+            arguments: None,
+            icons: None,
+            meta: None,
+          },
+          content=(_, _) => PromptText("from tool prompt"),
+        )
+        @async.sleep(20)
+        "registered"
+      },
+    ),
+  )
+  server
+}
+
+///|
+fn omcp_dyn_toolkit() -> @Mcp.McpToolkit raise {
+  let no_params = @Schema.Schema::struct1(
+    @Schema.Field::optional("unused", @Schema.Schema::string()),
+    build=x => x,
+    deconstruct=x => x,
+  )
+  @Mcp.McpToolkit::make([
+    @Mcp.McpTool::make(
+      "dyn",
+      description="dyn tool",
+      parameters=no_params,
+      success=@Schema.Schema::string(),
+      handler=(_, _) => "d",
+    ),
+  ])
+}
+
+///|
+fn omcp_stdio_action(server : @Mcp.McpServer, action : String) -> Unit raise {
+  match action {
+    "register_tool" => server.register_toolkit(omcp_dyn_toolkit())
+    "register_resource" =>
+      server.register_resource(@Mcp.Resource::make("memo://dyn", "dynres"), content=_ => {
+        ResourceText("dyn content")
+      })
+    "register_prompt" =>
+      server.register_prompt(
+        {
+          name: "dynprompt",
+          title: None,
+          description: None,
+          arguments: None,
+          icons: None,
+          meta: None,
+        },
+        content=(_, _) => PromptText("dyn prompt"),
+      )
+    _ => {
+      guard action.has_prefix("log_") else {
+        fail("mcp oracle: unknown stdio action \{action}")
+      }
+      let level = action[4:].to_owned()
+      guard @Mcp.LoggingLevel::parse(level) is Some(l) else {
+        fail("mcp oracle: unknown log level \{level}")
+      }
+      server.log(l, Json::string("\{level} msg"))
+    }
+  }
+}
+
+///|
+/// Summarize stdio output lines like the fixture generator: list results keep
+/// only item names.
+fn omcp_stdio_message(line : String) -> Json {
+  let parsed = @json.parse(line) catch { _ => return Json::string(line) }
+  guard parsed is Object(m) else { return parsed }
+  guard m.get("result") is Some(Object(r)) else { return parsed }
+  let result : Map[String, Json] = Map([])
+  for k, v in r {
+    result[k] = v
+  }
+  let summaries : Array[(String, String)] = [
+    ("tools", "name"),
+    ("resources", "uri"),
+    ("prompts", "name"),
+    ("resourceTemplates", "uriTemplate"),
+  ]
+  for s in summaries {
+    if r.get(s.0) is Some(Array(items)) {
+      result[s.0] = Json::array(
+        items.map(i => {
+          if i is Object(im) {
+            im.get(s.1).unwrap_or(Json::null())
+          } else {
+            i
+          }
+        }),
+      )
+    }
+  }
+  let out : Map[String, Json] = Map([])
+  for k, v in m {
+    out[k] = v
+  }
+  out["result"] = Json::object(result)
+  Json::object(out)
+}
+
+///|
+
+///|
+/// Summarize a tool error result like the `tool_error` summarizer of
+/// `http_rpc`: `isError`, the Effect tool error kind and whether text exists.
+fn omcp_stdio_tool_error(msg : Json) -> Json {
+  guard msg is Object(m) && m.get("result") is Some(Object(r)) else {
+    return msg
+  }
+  guard r.get("isError") is Some(True) else { return msg }
+  let kind = if r.get("_meta") is Some(Object(meta)) &&
+    meta.get("website.effect/toolError") is Some(Object(te)) {
+    te.get("kind").unwrap_or(Json::null())
+  } else {
+    Json::null()
+  }
+  let has_text = if r.get("content") is Some(Array(cs)) &&
+    cs.length() > 0 &&
+    cs[0] is Object(c0) &&
+    c0.get("text") is Some(String(s)) {
+    s.length() > 0
+  } else {
+    false
+  }
+  Json::object({
+    "jsonrpc": m.get("jsonrpc").unwrap_or(Json::null()),
+    "id": m.get("id").unwrap_or(Json::null()),
+    "result": Json::object({
+      "isError": Json::boolean(true),
+      "toolErrorKind": kind,
+      "hasText": Json::boolean(has_text),
+    }),
+  })
+}
+
+///|
+async fn omcp_run_stdio(input : Json) -> Json {
+  guard input is Object(o) && o.get("steps") is Some(Array(steps)) else {
+    fail("mcp oracle: stdio expects steps")
+  }
+  let tool_error = o.get("summarize") is Some(String("tool_error"))
+  let messages : Array[Json] = []
+  @async.with_task_group(tg => {
+    let server = omcp_make_stdio_server()
+    let inq : @async.Queue[Bytes?] = @async.Queue(kind=Unbounded)
+    let outq : @async.Queue[String] = @async.Queue(kind=Unbounded)
+    let task = tg.spawn(allow_failure=true, async fn() {
+      server.serve_ndjson(queue_stream(inq), line_sink(outq))
+    })
+    @async.sleep(50)
+    for s in steps {
+      if s is Object(sm) {
+        if sm.get("line") is Some(String(line)) {
+          ignore(inq.try_put(Some(@utf8.encode(line + "\n"))))
+        } else if sm.get("action") is Some(String(action)) {
+          omcp_stdio_action(server, action)
+        }
+      }
+      @async.sleep(200)
+    }
+    ignore(inq.try_put(None))
+    task.wait() catch {
+      _ => ()
+    }
+    while outq.try_get() is Some(line) {
+      let msg = omcp_stdio_message(line)
+      messages.push(if tool_error { omcp_stdio_tool_error(msg) } else { msg })
+    }
+  })
+  Json::object({ "messages": Json::array(messages) })
+}
+
+///|
 async test "oracle mcp: live Effect 4.2.0 McpServer and McpClient match Effect" {
   let doc = @json.parse(oracle_mcp_fixture)
   guard doc is Object(top) && top.get("cases") is Some(Array(cases)) else {
@@ -914,6 +1146,10 @@ async test "oracle mcp: live Effect 4.2.0 McpServer and McpClient match Effect" 
         }
       "client_sse" =>
         omcp_run_client_sse(input) catch {
+          _ => Json::object({ "raised": Json::boolean(true) })
+        }
+      "stdio" =>
+        omcp_run_stdio(input) catch {
           _ => Json::object({ "raised": Json::boolean(true) })
         }
       _ => Json::string("unknown op")

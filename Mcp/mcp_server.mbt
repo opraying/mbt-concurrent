@@ -875,6 +875,18 @@ fn Session::fail_pending(self : Session, reason : String) -> Unit {
 }
 
 ///|
+fn is_idempotent_notification(n : McpNotification) -> Bool {
+  match n {
+    Initialized
+    | ResourceListChanged
+    | ToolListChanged
+    | PromptListChanged
+    | RootsListChanged => true
+    _ => false
+  }
+}
+
+///|
 fn Session::deliver(self : Session, n : McpNotification) -> Unit {
   guard !self.closed && self.ready else { return }
   match n {
@@ -889,7 +901,8 @@ fn Session::deliver(self : Session, n : McpNotification) -> Unit {
   )
   if self.is_http {
     // list_changed notifications are idempotent: keep one pending copy.
-    if p.params() is None && self.backlog.search_by(m => m == msg) is Some(_) {
+    if is_idempotent_notification(p) &&
+      self.backlog.search_by(m => m == msg) is Some(_) {
       return
     }
     if self.backlog.length() >= backlog_limit {
@@ -1093,16 +1106,22 @@ fn Session::initialize(self : Session, params : Json?) -> Json raise McpError {
   let req = InitializeRequest::from_json(params.unwrap_or(empty_object())) catch {
     _ => raise invalid_method_params()
   }
-  guard ProtocolVersion::negotiate_stateful(
-      req.protocol_version,
-      server.protocols,
-    )
-    is Some(version) else {
-    raise McpError::invalid_request(
-      "initialize is not supported by the configured MCP protocols (requested '\{req.protocol_version}')",
-    )
+  if self.client_info is Some(_) {
+    // Like Effect, a repeated `initialize` keeps the revision negotiated by
+    // the first one.
+    ()
+  } else {
+    guard ProtocolVersion::negotiate_stateful(
+        req.protocol_version,
+        server.protocols,
+      )
+      is Some(version) else {
+      raise McpError::invalid_request(
+        "initialize is not supported by the configured MCP protocols (requested '\{req.protocol_version}')",
+      )
+    }
+    self.version = version
   }
-  self.version = version
   self.client_capabilities = req.capabilities
   self.client_info = Some(req.client_info)
   let v = self.version
@@ -1455,8 +1474,30 @@ fn Session::receive(
   self : Session,
   msg : JsonRpcMessage,
   tg : @async.TaskGroup,
-  out : (JsonRpcMessage) -> Unit,
+  out_ : (JsonRpcMessage) -> Unit,
 ) -> Unit {
+  // A request with a non-integer numeric id carries a surrogate id; encode its
+  // responses with the original raw id.
+  let surrogate = match msg {
+    Request(id~, ..) => fractional_surrogate_of(Some(id))
+    _ => None
+  }
+  let out = if surrogate is Some(_) {
+    fn(m : JsonRpcMessage) {
+      let answered = match m {
+        Response(id~, ..) => fractional_surrogate_of(Some(id)) == surrogate
+        ErrorResponse(id~, ..) => fractional_surrogate_of(id) == surrogate
+        Notification(..) | Request(..) => false
+      }
+      if answered {
+        with_fractional_response_id(surrogate, () => out_(m))
+      } else {
+        out_(m)
+      }
+    }
+  } else {
+    out_
+  }
   match msg {
     Request(id~, method_name="initialize", params~) => {
       let result = self.initialize(params) catch {
@@ -1533,12 +1574,12 @@ fn Session::receive_text(
       tg.spawn_bg(allow_failure=true, async fn() {
         let responses = self.run_batch(items, out)
         if responses.length() > 0 {
-          write_json(Json::array(responses.map(r => r.to_json())))
+          write_json(Json::array(responses.map(r => batch_response_to_json(r))))
         }
       })
     }
     _ => {
-      let msg = JsonRpcMessage::from_json(json) catch {
+      let msg = JsonRpcMessage::from_json(with_fractional_id_surrogate(json)) catch {
         e => {
           // Effect's stdio transport answers undecodable messages with id null.
           out(ErrorResponse(id=None, error=e))
@@ -1572,7 +1613,7 @@ async fn Session::run_batch(
   let slots : Array[JsonRpcMessage?] = Array::make(items.length(), None)
   @async.with_task_group(btg => {
     for i, item in items {
-      let msg = JsonRpcMessage::from_json(item) catch {
+      let msg = JsonRpcMessage::from_json(with_fractional_id_surrogate(item)) catch {
         e => {
           slots[i] = Some(ErrorResponse(id=raw_request_id(item), error=e))
           continue
@@ -1659,8 +1700,14 @@ fn LineSplitter::take(self : LineSplitter) -> Result[String, McpError]? {
   } else {
     bytes.length()
   }
-  let text = @utf8.decode(bytes[:len]) catch {
+  let decoded = @utf8.decode(bytes[:len]) catch {
     _ => return Some(Err(McpError::parse_error()))
+  }
+  // `TextDecoder` drops a leading UTF-8 BOM, so strip one per decoded line.
+  let text = if decoded.has_prefix("\u{FEFF}") {
+    decoded[1:].to_owned()
+  } else {
+    decoded
   }
   if text.trim().is_empty() {
     None

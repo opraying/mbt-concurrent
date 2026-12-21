@@ -177,6 +177,96 @@ pub(all) enum JsonRpcMessage {
 }
 
 ///|
+/// Surrogate string ids standing in for non-integer numeric request ids (for
+/// example `1.5`), mapped to the raw JSON id. An entry lives from decoding the
+/// request until its response is encoded.
+let fractional_wire_ids : Map[String, Json] = Map([])
+
+///|
+let fractional_wire_seq : Ref[Int64] = Ref(0)
+
+///|
+/// The raw id to write instead of a surrogate while encoding the response of
+/// the fractional request it stands for. It is only set by
+/// `with_fractional_response_id` around the synchronous encoding of that one
+/// response, so a client string id that happens to equal a surrogate is never
+/// rewritten.
+let fractional_encoding_raw : Ref[Json?] = Ref(None)
+
+///|
+/// A surrogate string id for a non-integer numeric id: U+0000, a marker and a
+/// counter that differs for every request.
+fn fractional_id_surrogate(raw : Json) -> String {
+  fractional_wire_seq.val = fractional_wire_seq.val + 1L
+  let s = "\u{0}mcp-fractional-id:\{fractional_wire_seq.val}"
+  fractional_wire_ids[s] = raw
+  s
+}
+
+///|
+/// The surrogate carried by a decoded request, if its id is one.
+fn fractional_surrogate_of(id : @Rpc.RequestId?) -> String? {
+  match id {
+    Some(Text(s)) if fractional_wire_ids.contains(s) => Some(s)
+    _ => None
+  }
+}
+
+///|
+/// Run `f` (which encodes and writes one outgoing message) with the raw id of
+/// `surrogate` restored in responses. Does nothing when `surrogate` is `None`.
+fn[A] with_fractional_response_id(surrogate : String?, f : () -> A) -> A {
+  guard surrogate is Some(s) && fractional_wire_ids.get(s) is Some(raw) else {
+    return f()
+  }
+  let previous = fractional_encoding_raw.val
+  fractional_encoding_raw.val = Some(raw)
+  let result = f()
+  fractional_encoding_raw.val = previous
+  ignore(fractional_wire_ids.remove(s))
+  result
+}
+
+///|
+/// Encode a response id, restoring a non-integer numeric id when encoding the
+/// response of the fractional request that owns the surrogate.
+fn response_id_to_json(id : @Rpc.RequestId) -> Json {
+  match (id, fractional_encoding_raw.val) {
+    (Text(s), Some(raw)) if fractional_wire_ids.contains(s) => raw
+    _ => request_id_to_json(id)
+  }
+}
+
+///|
+/// Encode one batch response, restoring a non-integer numeric request id.
+fn batch_response_to_json(msg : JsonRpcMessage) -> Json {
+  let surrogate = match msg {
+    Response(id~, ..) => fractional_surrogate_of(Some(id))
+    ErrorResponse(id~, ..) => fractional_surrogate_of(id)
+    Notification(..) | Request(..) => None
+  }
+  with_fractional_response_id(surrogate, () => msg.to_json())
+}
+
+///|
+/// If `json` is a request whose id is a non-integer number, return a copy with
+/// that id replaced by a surrogate string id.
+fn with_fractional_id_surrogate(json : Json) -> Json {
+  guard json is Object(m) else { return json }
+  guard m.get("method") is Some(String(_)) else { return json }
+  guard m.get("id") is Some(Number(n, ..) as raw) else { return json }
+  if n.is_nan() || n.is_inf() || n == n.floor() {
+    return json
+  }
+  let out : Map[String, Json] = Map([])
+  for k, v in m {
+    out[k] = v
+  }
+  out["id"] = Json::string(fractional_id_surrogate(raw))
+  Json::object(out)
+}
+
+///|
 /// Encode as a JSON-RPC 2.0 object (`"jsonrpc": "2.0"`).
 pub fn JsonRpcMessage::to_json(self : JsonRpcMessage) -> Json {
   let m : Map[String, Json] = { "jsonrpc": Json::string("2.0") }
@@ -191,12 +281,12 @@ pub fn JsonRpcMessage::to_json(self : JsonRpcMessage) -> Json {
       set_json(m, "params", params)
     }
     Response(id~, result~) => {
-      m["id"] = request_id_to_json(id)
+      m["id"] = response_id_to_json(id)
       m["result"] = result
     }
     ErrorResponse(id~, error~) => {
       m["id"] = match id {
-        Some(i) => request_id_to_json(i)
+        Some(i) => response_id_to_json(i)
         None => Json::null()
       }
       m["error"] = error.to_json()
@@ -227,6 +317,8 @@ pub fn JsonRpcMessage::from_json(json : Json) -> JsonRpcMessage raise McpError {
             method_name=name,
             params~,
           )
+        // Like Effect (`request.id ?? ""`), a `null` request id reads as "".
+        Some(Null) => Request(id=Text(""), method_name=name, params~)
         Some(_) => raise invalid
       }
     Some(_) => raise invalid

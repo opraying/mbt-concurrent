@@ -582,7 +582,7 @@ async fn McpServer::http_post(
       )
     }
     return @Http.HttpServerResponse::json(
-      Json::array(responses.map(r => r.to_json())),
+      Json::array(responses.map(r => batch_response_to_json(r))),
       headers=session_headers(s, false),
     )
   }

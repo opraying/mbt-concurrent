@@ -801,6 +801,32 @@ async test "oracle sql_d1: SqlD1 matches live @effect/sql-d1 and @effect/sql-sql
   recorded["do_tx_commit_and_rollback"] = osd_run_do_tx_basic()
   recorded["do_tx_nested_savepoints"] = osd_run_do_tx_nested()
   recorded["do_tx_no_storage"] = osd_run_do_tx_no_storage()
+  recorded["d1_batch_ordering"] = osd_run_d1_batch_ordering()
+  recorded["d1_batch_failure_positions"] = osd_run_d1_batch_failure_positions()
+  recorded["d1_batch_transforms"] = osd_run_d1_batch_transforms()
+  recorded["d1_values_raw_edges"] = osd_run_d1_values_raw_edges()
+  recorded["d1_helpers_params"] = osd_run_d1_helpers_params()
+  for
+    kind in [
+      "check", "foreign_key", "missing_table", "missing_column", "too_many_values",
+      "unknown_function",
+    ] {
+    recorded["d1_error_more/" + kind] = osd_run_d1_error_more(kind)
+  }
+  recorded["d1_returning_upsert"] = osd_run_d1_returning_upsert()
+  recorded["d1_aggregates_joins"] = osd_run_d1_aggregates_joins()
+  recorded["d1_batch_params"] = osd_run_d1_batch_params()
+  recorded["do_values_raw_edges"] = osd_run_do_values_raw_edges()
+  recorded["do_tx_non_sql_errors"] = osd_run_do_tx_non_sql_errors()
+  recorded["do_tx_nested_three"] = osd_run_do_tx_nested_three()
+  recorded["do_tx_result_reuse"] = osd_run_do_tx_result_reuse()
+  recorded["do_tx_interrupt"] = osd_run_do_tx_interrupt()
+  recorded["do_manual_savepoint"] = osd_run_do_manual_savepoint()
+  recorded["do_errors_real"] = osd_run_do_errors_real()
+  recorded["do_without_transforms"] = osd_run_do_without_transforms()
+  recorded["do_helpers"] = osd_run_do_helpers()
+  recorded["do_tx_sql_client"] = osd_run_do_tx_sql_client()
+  recorded["do_schema_objects"] = osd_run_do_schema_objects()
   // Run all do_classify_error cases dynamically from the fixture
   if @json.parse(oracle_sql_d1_fixture) is Object(top) &&
     top.get("cases") is Some(Array(cases)) {
@@ -821,6 +847,15 @@ async test "oracle sql_d1: SqlD1 matches live @effect/sql-d1 and @effect/sql-sql
     input,
   ) => {
     let key = match op {
+      "d1_error_more" =>
+        match input {
+          Object(o) =>
+            match o.get("kind") {
+              Some(String(k)) => "d1_error_more/" + k
+              _ => op
+            }
+          _ => op
+        }
       "d1_error" =>
         match input {
           Object(o) =>

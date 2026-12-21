@@ -129,7 +129,9 @@ extern "js" fn js_prepare(handle : Int64, sql : String) -> Int64 =
   #|     try { stmt.setReturnArrays(true); } catch (_) {}
   #|     const id = BigInt(S.next++);
   #|     const tail = typeof stmt.sourceSQL === "string" ? stmt.sourceSQL.length : sql.length;
-  #|     S.stmts.set(id, { db: handle, stmt, tail, params: [], iter: null, row: null, names: null });
+  #|     let schema = null;
+  #|     try { schema = db.prepare("PRAGMA schema_version").get().schema_version; } catch (_) { schema = null; }
+  #|     S.stmts.set(id, { db: handle, stmt, tail, params: [], iter: null, row: null, names: null, schema });
   #|     S.lastMessage = "";
   #|     S.lastCode = 0;
   #|     S.lastExtended = 0;
@@ -165,6 +167,16 @@ extern "js" fn js_reset(handle : Int64) -> Int32 =
   #|   const S = globalThis.__mbtSqlSqlite;
   #|   const st = S && S.stmts.get(handle);
   #|   if (!st) return 21;
+  #|   // node:sqlite keeps stale column metadata on a cached statement after the
+  #|   // schema changes (ALTER TABLE, DROP/CREATE); report SQLITE_SCHEMA so the
+  #|   // statement cache re-prepares it, matching sqlite3_step's auto-reprepare.
+  #|   if (st.schema != null) {
+  #|     try {
+  #|       const entry = S.dbs.get(st.db);
+  #|       const now = entry && entry.db ? entry.db.prepare("PRAGMA schema_version").get().schema_version : null;
+  #|       if (now != null && now !== st.schema) return 17;
+  #|     } catch (_) {}
+  #|   }
   #|   try {
   #|     st.iter = null;
   #|     st.row = null;

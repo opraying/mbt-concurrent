@@ -747,7 +747,7 @@ async fn redis_run_case(op : String, input : Json) -> Json {
         None => { "kind": "Missing" }
       }
     }
-    _ => fail("unknown redis oracle op: " + op)
+    _ => redis_wave20_case(op, m)
   }
 }
 
