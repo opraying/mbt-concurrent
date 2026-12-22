@@ -8,7 +8,9 @@
 
 ///|
 fn opqs_scrub(s : String) -> String {
-  s.replace_all(old="00000000-0000-4000-8000-000000000000", new="<lock>")
+  s
+  .replace_all(old="00000000-0000-4000-8000-000000000000", new="<lock>")
+  .replace_all(old="00000000-0000-4000-8000-000000000001", new="<lock>")
 }
 
 ///|
@@ -69,6 +71,7 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
       @Sql.SqlResult::empty()
     }
   })
+  let lock_seq : Ref[Int32] = { val: 0, }
   let store = @Sql.PersistedQueueSqlStore::new(
     driver.client(),
     table_name="jobs_q",
@@ -76,8 +79,9 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
     lock_generator=() => "00000000-0000-4000-8000-000000000000",
   )
   let phases : Map[String, Json] = Map([])
-  let offer = async fn(
+  let offer_on = async fn(
     phase : String,
+    queue_name : String,
     id : String,
     element : String,
     custom : Bool,
@@ -86,7 +90,7 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
   ) {
     driver.clear()
     guard store.offer({
-        name: "emails",
+        name: queue_name,
         id,
         element,
         is_custom_id: custom,
@@ -97,6 +101,16 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
       fail("store oracle: offer \{phase} failed")
     }
     phases[phase] = opqs_statements(driver)
+  }
+  let offer = async fn(
+    phase : String,
+    id : String,
+    element : String,
+    custom : Bool,
+    delay : @Concurrent.Duration?,
+    deduplicate : @Persistence.PersistedQueueDeduplicate,
+  ) {
+    offer_on(phase, "emails", id, element, custom, delay, deduplicate)
   }
   offer("offer", "job-1", "{\"n\":1}", true, None, UntilRemoved)
   offer(
@@ -152,6 +166,77 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
     UntilExecuted,
   )
   finished.val = false
+  // Wave 27 offer additions
+  offer(
+    "offer_generated_until_executed",
+    "gen-1",
+    "\"g\"",
+    false,
+    None,
+    UntilExecuted,
+  )
+  finished.val = true
+  offer(
+    "offer_until_executed_non_custom_finished",
+    "gen-2",
+    "\"g2\"",
+    false,
+    None,
+    UntilExecuted,
+  )
+  finished.val = false
+  offer(
+    "offer_subsecond_delay",
+    "job-sub",
+    "1",
+    false,
+    Some(@Concurrent.Duration::millis(1L)),
+    UntilRemoved,
+  )
+  offer(
+    "offer_exact_second_delay",
+    "job-2s",
+    "2",
+    false,
+    Some(@Concurrent.Duration::seconds(2L)),
+    UntilRemoved,
+  )
+  offer(
+    "offer_fractional_delay",
+    "job-frac",
+    "3",
+    false,
+    Some(@Concurrent.Duration::millis(2001L)),
+    UntilRemoved,
+  )
+  offer(
+    "offer_large_delay",
+    "job-hr",
+    "4",
+    false,
+    Some(@Concurrent.Duration::hours(1L)),
+    UntilRemoved,
+  )
+  offer(
+    "offer_nested_json",
+    "job-nest",
+    "{\"a\":[1,true,null,\"x\"],\"b\":{\"k\":\"v\"}}",
+    true,
+    None,
+    UntilRemoved,
+  )
+  offer("offer_empty_string", "job-empty", "\"\"", true, None, UntilRemoved)
+  offer_on(
+    "offer_special_queue",
+    "tenant:emails/v2",
+    "job-sq",
+    "\"ok\"",
+    true,
+    None,
+    UntilRemoved,
+  )
+  offer("offer_special_id", "job'1\"2;3", "\"sp\"", true, None, UntilRemoved)
+
   let retry_delay = (_ : Int32) => @Concurrent.Duration::millis(1500L)
   let take_with_opts = async fn(
     label : String,
@@ -228,6 +313,65 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
     1,
     retry_delay,
   )
+  // Wave 27 take/settle additions
+  take_with_opts(
+    "retry_attempt2",
+    Failed("Error: retry2", delay=None),
+    [Int(14L), Text("job-8"), Text("8"), Int(2L)],
+    "emails",
+    3,
+    (a : Int32) => @Concurrent.Duration::seconds((a * 5).to_int64()),
+  )
+  take_with_opts(
+    "retry_subsecond",
+    Failed("Error: fast", delay=None),
+    [Int(15L), Text("job-9"), Text("9"), Int(1L)],
+    "emails",
+    3,
+    (_ : Int32) => @Concurrent.Duration::millis(50L),
+  )
+  take_with_opts(
+    "retry_large_delay",
+    Failed("Error: slow", delay=None),
+    [Int(16L), Text("job-10"), Text("10"), Int(1L)],
+    "emails_slow",
+    5,
+    (_ : Int32) => @Concurrent.Duration::minutes(5L),
+  )
+  take_with_opts(
+    "fail_exceeds_max",
+    Failed("Error: over", delay=None),
+    [Int(17L), Text("job-11"), Text("11"), Int(5L)],
+    "emails",
+    3,
+    (_ : Int32) => @Concurrent.Duration::seconds(1L),
+  )
+  take_with("complete_nested_json", Completed, [
+    Int(18L),
+    Text("job-12"),
+    Text("{\"nested\":[1,\"你好\",false,null]}"),
+    Int(1L),
+  ])
+  take_with("interrupt_attempt1", Released, [
+    Int(19L),
+    Text("job-13"),
+    Text("\"a\""),
+    Int(1L),
+  ])
+  take_with(
+    "fail_quotes_err",
+    Failed("Error: err 'quote' \"dbl\" \\slash", delay=None),
+    [Int(20L), Text("job-14"), Text("14"), Int(3L)],
+  )
+  take_with_opts(
+    "dead_letter",
+    DeadLettered("Error: poison_msg"),
+    [Int(21L), Text("job-15"), Text("15"), Int(1L)],
+    "emails_dl",
+    5,
+    (_ : Int32) => @Concurrent.Duration::seconds(10L),
+  )
+
   driver.clear()
   guard store.cleanup(
       time_to_live=@Concurrent.Duration::millis(60000L),
@@ -260,6 +404,35 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
     fail("store oracle: cleanup_both_zero failed")
   }
   phases["cleanup_both_zero"] = opqs_statements(driver)
+  // Wave 27 cleanup additions
+  driver.clear()
+  guard store.cleanup(
+      time_to_live=@Concurrent.Duration::millis(1L),
+      failed_time_to_live=@Concurrent.Duration::millis(1001L),
+    )
+    is Success(_) else {
+    fail("store oracle: cleanup_subsecond failed")
+  }
+  phases["cleanup_subsecond"] = opqs_statements(driver)
+  driver.clear()
+  guard store.cleanup(
+      time_to_live=@Concurrent.Duration::days(7L),
+      failed_time_to_live=@Concurrent.Duration::days(30L),
+    )
+    is Success(_) else {
+    fail("store oracle: cleanup_large_ttl failed")
+  }
+  phases["cleanup_large_ttl"] = opqs_statements(driver)
+  driver.clear()
+  guard store.cleanup(
+      time_to_live=@Concurrent.Duration::seconds(30L),
+      failed_time_to_live=@Concurrent.Duration::seconds(90L),
+    )
+    is Success(_) else {
+    fail("store oracle: cleanup_custom_ttls failed")
+  }
+  phases["cleanup_custom_ttls"] = opqs_statements(driver)
+
   // lock refresh and expired-lock recovery (Effect runs them on background fibers)
   pending.push([Int(7L), Text("job-1"), Text("1"), Int(3L)])
   guard store.poll("emails", max_attempts=3, retry_delay~)
@@ -277,5 +450,61 @@ async fn opqs_record(dialect : @Sql.Dialect) -> Map[String, Json] {
   }
   phases["fail_expired"] = opqs_statements(driver)
   ignore(held.settle(Completed))
+
+  // Multi-lock refresh with 2 distinct locks held simultaneously
+  let store_multi = @Sql.PersistedQueueSqlStore::new(
+    driver.client(),
+    table_name="jobs_q",
+    clock=@Concurrent.Clock::fake(start_ms=0L),
+    lock_generator=() => {
+      let n = lock_seq.val
+      lock_seq.val = n + 1
+      if n == 0 {
+        "00000000-0000-4000-8000-000000000000"
+      } else {
+        "00000000-0000-4000-8000-000000000001"
+      }
+    },
+  )
+  pending.push([Int(7L), Text("job-1"), Text("1"), Int(1L)])
+  pending.push([Int(8L), Text("job-2"), Text("2"), Int(1L)])
+  guard store_multi.poll("emails", max_attempts=3, retry_delay~)
+    is Success(Some(held1)) else {
+    fail("store oracle: no held1")
+  }
+  guard store_multi.poll("emails", max_attempts=3, retry_delay~)
+    is Success(Some(held2)) else {
+    fail("store oracle: no held2")
+  }
+  driver.clear()
+  guard store_multi.refresh_locks() is Success(_) else {
+    fail("store oracle: refresh_multi failed")
+  }
+  phases["refresh_locks_multi"] = opqs_statements(driver)
+  ignore(held1.settle(Completed))
+  ignore(held2.settle(Completed))
+
+  // Custom lockExpiration (45s)
+  let store_exp = @Sql.PersistedQueueSqlStore::new(
+    driver.client(),
+    table_name="jobs_q",
+    lock_expiration=@Concurrent.Duration::seconds(45L),
+    clock=@Concurrent.Clock::fake(start_ms=0L),
+    lock_generator=() => "00000000-0000-4000-8000-000000000000",
+  )
+  pending.push([Int(21L), Text("job-exp"), Text("1"), Int(3L)])
+  driver.clear()
+  guard store_exp.poll("emails", max_attempts=3, retry_delay~)
+    is Success(Some(held_exp)) else {
+    fail("store oracle: no held_exp")
+  }
+  phases["custom_lock_exp_take"] = opqs_statements(driver)
+  driver.clear()
+  guard store_exp.fail_expired("emails", max_attempts=3) is Success(_) else {
+    fail("store oracle: custom_lock_exp_fail_expired failed")
+  }
+  phases["custom_lock_exp_fail_expired"] = opqs_statements(driver)
+  ignore(held_exp.settle(Completed))
+
   phases
 }

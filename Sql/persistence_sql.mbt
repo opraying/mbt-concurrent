@@ -428,6 +428,18 @@ pub async fn KeyValueStoreSql::make_sql(
       sql_kv_delete_prefix_stmt(sql, table, prefix).execute(),
     ).map(_ => ())
   }
+  let size = async fn() -> @Concurrent.Outcome[Int32, @Persistence.StoreError] {
+    let stmt = sql.statement(
+      literal("SELECT COUNT(*) as count FROM ") + table_id,
+    )
+    sql_outcome_to_store("KeyValueStoreSql::size", stmt.execute()).map(rows => {
+      if rows.is_empty() {
+        0
+      } else {
+        sql_row_int64(rows[0], "count", 0).unwrap_or(0L).to_int()
+      }
+    })
+  }
   Success(
     @Persistence.KeyValueStore::custom(
       get=get_bytes,
@@ -438,6 +450,7 @@ pub async fn KeyValueStoreSql::make_sql(
       get_string~,
       set_string~,
       clear_prefix~,
+      size~,
     ),
   )
 }

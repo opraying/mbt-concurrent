@@ -613,7 +613,7 @@ async fn queue_cleanup(
   let now = state.val.clock.now_ms()
   let mut removed = 0L
   if time_to_live is Some(ttl) {
-    let cutoff = now - duration_ms_positive(ttl)
+    let cutoff = now - pq_duration_ms_nonneg(ttl)
     match redis_scan(state.val.redis, state.val.prefix + "*:ids") {
       Success(ids_keys) =>
         for key in ids_keys {
@@ -639,7 +639,7 @@ async fn queue_cleanup(
     }
   }
   if failed_time_to_live is Some(ttl) {
-    let cutoff = now - duration_ms_positive(ttl)
+    let cutoff = now - pq_duration_ms_nonneg(ttl)
     match redis_scan(state.val.redis, state.val.prefix + "*:failed") {
       Success(failed_keys) =>
         for key in failed_keys {

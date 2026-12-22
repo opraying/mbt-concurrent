@@ -56,6 +56,9 @@ fn mock_kv_driver(
         }
         None => @Sql.SqlResult::empty()
       }
+    } else if s.has_prefix("SELECT COUNT(*)") {
+      let r = @Sql.Row::from_pairs([("count", Int(rows.length().to_int64()))])
+      { command: "SELECT", rows_affected: 1L, columns: [], rows: [r], }
     } else if s.has_prefix("SELECT id FROM") {
       let out : Array[@Sql.Row] = []
       rows.each((k, _v) => out.push(@Sql.Row::from_pairs([("id", Text(k))])))

@@ -70,6 +70,7 @@ pub struct KeyValueStore {
     Unit,
     StoreError,
   ])?
+  priv size_fn : (async () -> @Concurrent.Outcome[Int32, StoreError])?
 }
 
 ///|
@@ -196,6 +197,7 @@ pub fn KeyValueStore::memory() -> KeyValueStore {
     atomic_cas: true,
     modify_fn: None,
     clear_prefix_fn: None,
+    size_fn: None,
   }
 }
 
@@ -235,6 +237,7 @@ pub fn KeyValueStore::custom(
   get_string? : async (String) -> @Concurrent.Outcome[String?, StoreError],
   set_string? : async (String, String) -> @Concurrent.Outcome[Unit, StoreError],
   clear_prefix? : async (String) -> @Concurrent.Outcome[Unit, StoreError],
+  size? : async () -> @Concurrent.Outcome[Int32, StoreError],
 ) -> KeyValueStore {
   let (cas_fn, atomic_cas) = match compare_and_set {
     Some(f) => (f, true)
@@ -252,6 +255,7 @@ pub fn KeyValueStore::custom(
     get_string_fn: get_string,
     set_string_fn: set_string,
     clear_prefix_fn: clear_prefix,
+    size_fn: size,
   }
 }
 
@@ -522,7 +526,11 @@ pub async fn KeyValueStore::keys(
 pub async fn KeyValueStore::size(
   self : KeyValueStore,
 ) -> @Concurrent.Outcome[Int32, StoreError] noraise {
-  self.keys().map(ks => ks.length())
+  if self.size_fn is Some(f) {
+    run_store_op("KeyValueStore::size", f)
+  } else {
+    self.keys().map(ks => ks.length())
+  }
 }
 
 ///|
@@ -728,6 +736,7 @@ pub fn KeyValueStore::prefix_view(
       Some(f) => Some(async fn(sub) { f(prefix + sub) })
       None => None
     },
+    size_fn: None,
   }
 }
 

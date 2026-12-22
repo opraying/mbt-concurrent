@@ -35,7 +35,7 @@ fn opq_dialect(name : String) -> @Sql.Dialect raise {
 }
 
 ///|
-/// Run every migration of \`PersistedQueueSql::migrations_sql\` for one dialect
+/// Run every migration of `PersistedQueueSql::migrations_sql` for one dialect
 /// and table on a recording driver; returns the migration ids and names and,
 /// per id, the statements it ran.
 async fn opq_record(
@@ -93,7 +93,7 @@ async test "oracle persisted_queue_sql: migrations and the SQL store match Effec
   let recorded : Map[String, (Json, Map[Int32, Json])] = Map([])
   let store_phases : Map[String, Map[String, Json]] = Map([])
   for dialect in ["pg", "mysql", "mssql", "sqlite"] {
-    for table in ["effect_queue", "jobs_q"] {
+    for table in ["effect_queue", "jobs_q", "tenant_q_1", "app_queue_v2"] {
       recorded["\{dialect}/\{table}"] = opq_record(opq_dialect(dialect), table)
     }
     store_phases[dialect] = opqs_record(opq_dialect(dialect))

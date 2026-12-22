@@ -748,7 +748,9 @@ async fn redis_run_case(op : String, input : Json) -> Json {
       }
     }
     _ =>
-      if op.has_prefix("w22_") {
+      if op.has_prefix("w27_") {
+        redis_wave27_case(op, m)
+      } else if op.has_prefix("w22_") {
         redis_wave22_case(op, m)
       } else {
         redis_wave20_case(op, m)

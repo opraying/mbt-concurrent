@@ -105,7 +105,7 @@ async fn redis_wave22_case(op : String, m : Map[String, Json]) -> Json {
           let reply = w22_decode_typed_reply(
             m.get("reply").unwrap_or(Json::null()),
           )
-          let script = @Redis.redis_script(lua, number_of_keys=3)
+          let script = @Redis.redis_script(lua, number_of_keys=keys.length())
           redis_oracle_with_fake((_cmd, _args) => reply, (redis, calls) => {
             let (ok, value) = match
               redis.eval(script, keys=keys[:], args=args[:]) {

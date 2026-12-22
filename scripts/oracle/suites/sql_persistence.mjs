@@ -53,6 +53,9 @@ export const suite = {
       }
     }
 
+    const longKey = "k_" + "x".repeat(120)
+    const specialKey = "a'b\"c;d--e\nf"
+
     const cases = []
     for (const dialect of ["pg", "mysql", "mssql", "sqlite"]) {
       // 1. KeyValueStore.layerSql
@@ -74,6 +77,15 @@ export const suite = {
             return rec.log.slice()
           })
 
+          // Default table DDL
+          const ddl_default_table = yield* runOp(
+            Layer.build(
+              KeyValueStore.layerSql().pipe(
+                Layer.provide(Layer.succeed(SqlClient.SqlClient, client))
+              )
+            )
+          )
+
           return {
             ddl,
             set_str: yield* runOp(kv.set("k1", "hello")),
@@ -89,7 +101,23 @@ export const suite = {
             set_empty_bytes: yield* runOp(kv.set("k_empty_b", new Uint8Array([]))),
             has: yield* runOp(kv.has("k1")),
             clear_prefix_unicode: yield* runOp(kv.clearPrefix("前缀:")),
-            clear_prefix_backslash: yield* runOp(kv.clearPrefix("dir\\sub_100%"))
+            clear_prefix_backslash: yield* runOp(kv.clearPrefix("dir\\sub_100%")),
+            // Wave 27 additions
+            size: yield* runOp(kv.size),
+            is_empty: yield* runOp(kv.isEmpty),
+            ddl_default_table,
+            clear_prefix_empty: yield* runOp(kv.clearPrefix("")),
+            clear_prefix_all_meta: yield* runOp(kv.clearPrefix("!%_[]")),
+            clear_prefix_quotes: yield* runOp(kv.clearPrefix("o'brien\"x")),
+            set_unicode_str: yield* runOp(kv.set("k_uni", "你好🚀世界")),
+            set_binary_edges: yield* runOp(kv.set("k_bin", new Uint8Array([0, 1, 127, 128, 254, 255]))),
+            set_special_key: yield* runOp(kv.set(specialKey, "val")),
+            get_special_key: yield* runOp(kv.get(specialKey)),
+            get_bytes_special_key: yield* runOp(kv.getUint8Array(specialKey)),
+            remove_special_key: yield* runOp(kv.remove(specialKey)),
+            has_special_key: yield* runOp(kv.has(specialKey)),
+            set_long_key: yield* runOp(kv.set(longKey, "long_val")),
+            modify_missing: yield* runOp(kv.modify("missing", (v) => v + "!"))
           }
         })).pipe(Effect.provide(Reactivity.layer))
 
@@ -125,7 +153,9 @@ export const suite = {
             return rec.log.slice()
           })
 
-          return {
+          const failExit = { _tag: "Failure", cause: [{ _tag: "Fail", error: "not_found" }] }
+
+          const base = {
             init,
             get: yield* runOp(store.get("u1")),
             get_many: yield* runOp(store.getMany(["u1", "u2"])),
@@ -141,8 +171,41 @@ export const suite = {
             set_many_single: yield* runOp(store.setMany([["u1", { _tag: "Success", value: "solo" }, Duration.millis(1000)]])),
             set_many_all_inf: yield* runOp(store.setMany([["u1", { _tag: "Success", value: "a" }, undefined], ["u2", { _tag: "Success", value: "b" }, undefined]])),
             set_1ms_ttl: yield* runOp(store.set("u3", { _tag: "Success", value: "carol" }, Duration.millis(1))),
-            get_many_three: yield* runOp(store.getMany(["u1", "u2", "u3"]))
+            get_many_three: yield* runOp(store.getMany(["u1", "u2", "u3"])),
+            // Wave 27 additions
+            set_10s_ttl: yield* runOp(store.set("u_10s", { _tag: "Success", value: "z" }, Duration.seconds(10))),
+            set_large_ttl: yield* runOp(store.set("u_day", { _tag: "Success", value: "d" }, Duration.days(30))),
+            set_failure_exit: yield* runOp(store.set("u_err", failExit, Duration.millis(5000))),
+            set_unicode_val: yield* runOp(store.set("u_uni", { _tag: "Success", value: "你好\"\\world\n" }, Duration.millis(2000))),
+            set_special_key: yield* runOp(store.set("u'1\"2;3", { _tag: "Success", value: "sp" }, Duration.millis(1000))),
+            get_special_key: yield* runOp(store.get("u'1\"2;3")),
+            remove_special_key: yield* runOp(store.remove("u'1\"2;3")),
+            get_many_duplicates: yield* runOp(store.getMany(["u1", "u1", "u2"])),
+            get_many_four: yield* runOp(store.getMany(["u1", "u2", "u3", "u4"])),
+            set_many_three_mixed: yield* runOp(store.setMany([
+              ["u1", { _tag: "Success", value: "one" }, Duration.millis(1000)],
+              ["u2", failExit, undefined],
+              ["u3", { _tag: "Success", value: "three" }, Duration.millis(500)]
+            ])),
+            set_many_four_all_ttl: yield* runOp(store.setMany([
+              ["u1", { _tag: "Success", value: "1" }, Duration.millis(100)],
+              ["u2", { _tag: "Success", value: "2" }, Duration.millis(200)],
+              ["u3", { _tag: "Success", value: "3" }, Duration.millis(300)],
+              ["u4", { _tag: "Success", value: "4" }, Duration.millis(400)]
+            ])),
+            set_many_special_keys: yield* runOp(store.setMany([
+              ["k'a", { _tag: "Success", value: "va" }, Duration.millis(500)],
+              ["键:b", { _tag: "Success", value: "vb" }, undefined]
+            ]))
           }
+
+          // Advance clock by +7500ms (now = 17500)
+          yield* TestClock.setTime(17500)
+          base.get_after_clock = yield* runOp(store.get("u1"))
+          base.set_after_clock = yield* runOp(store.set("u1", { _tag: "Success", value: "later" }, Duration.millis(5000)))
+          base.get_many_after_clock = yield* runOp(store.getMany(["u1", "u2"]))
+
+          return base
         })).pipe(Effect.provide(Reactivity.layer), Effect.provide(TestClock.layer()))
 
         const out = await Effect.runPromise(program)
@@ -178,7 +241,11 @@ export const suite = {
             return rec.log.slice()
           })
 
-          return {
+          const failExit = { _tag: "Failure", cause: [{ _tag: "Fail", error: "declined" }] }
+
+          const init_alt_store = yield* runOp(backing.make("billing_v2"))
+
+          const base = {
             init,
             get: yield* runOp(store.get("o1")),
             get_many: yield* runOp(store.getMany(["o1", "o2"])),
@@ -194,8 +261,42 @@ export const suite = {
             set_many_single: yield* runOp(store.setMany([["o1", { _tag: "Success", value: "solo" }, Duration.millis(1000)]])),
             set_many_all_inf: yield* runOp(store.setMany([["o1", { _tag: "Success", value: "a" }, undefined], ["o2", { _tag: "Success", value: "b" }, undefined]])),
             set_1ms_ttl: yield* runOp(store.set("o3", { _tag: "Success", value: "one" }, Duration.millis(1))),
-            get_many_three: yield* runOp(store.getMany(["o1", "o2", "o3"]))
+            get_many_three: yield* runOp(store.getMany(["o1", "o2", "o3"])),
+            // Wave 27 additions
+            init_alt_store,
+            set_10s_ttl: yield* runOp(store.set("o_10s", { _tag: "Success", value: "z" }, Duration.seconds(10))),
+            set_large_ttl: yield* runOp(store.set("o_day", { _tag: "Success", value: "d" }, Duration.days(30))),
+            set_failure_exit: yield* runOp(store.set("o_err", failExit, Duration.millis(3000))),
+            set_unicode_val: yield* runOp(store.set("o_uni", { _tag: "Success", value: "你好\"\\world\n" }, Duration.millis(2000))),
+            set_special_key: yield* runOp(store.set("o'1\"2;3", { _tag: "Success", value: "sp" }, Duration.millis(1000))),
+            get_special_key: yield* runOp(store.get("o'1\"2;3")),
+            remove_special_key: yield* runOp(store.remove("o'1\"2;3")),
+            get_many_duplicates: yield* runOp(store.getMany(["o1", "o1", "o2"])),
+            get_many_four: yield* runOp(store.getMany(["o1", "o2", "o3", "o4"])),
+            set_many_three_mixed: yield* runOp(store.setMany([
+              ["o1", { _tag: "Success", value: "one" }, Duration.millis(1000)],
+              ["o2", failExit, undefined],
+              ["o3", { _tag: "Success", value: "three" }, Duration.millis(500)]
+            ])),
+            set_many_four_all_ttl: yield* runOp(store.setMany([
+              ["o1", { _tag: "Success", value: "1" }, Duration.millis(100)],
+              ["o2", { _tag: "Success", value: "2" }, Duration.millis(200)],
+              ["o3", { _tag: "Success", value: "3" }, Duration.millis(300)],
+              ["o4", { _tag: "Success", value: "4" }, Duration.millis(400)]
+            ])),
+            set_many_special_keys: yield* runOp(store.setMany([
+              ["k'a", { _tag: "Success", value: "va" }, Duration.millis(500)],
+              ["键:b", { _tag: "Success", value: "vb" }, undefined]
+            ]))
           }
+
+          // Advance clock by +7500ms (now = 27500)
+          yield* TestClock.setTime(27500)
+          base.get_after_clock = yield* runOp(store.get("o1"))
+          base.set_after_clock = yield* runOp(store.set("o1", { _tag: "Success", value: "later" }, Duration.millis(3000)))
+          base.get_many_after_clock = yield* runOp(store.getMany(["o1", "o2"]))
+
+          return base
         })).pipe(Effect.provide(Reactivity.layer), Effect.provide(TestClock.layer()))
 
         const out = await Effect.runPromise(program)
@@ -212,3 +313,4 @@ export const suite = {
     return cases
   }
 }
+
