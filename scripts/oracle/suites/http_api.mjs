@@ -1316,6 +1316,318 @@ export const suite = {
       }
     }
 
+
+    // -------------------------------------------------------------------------
+    // Wave 27: deep HttpApi OpenAPI, path/prefix, url, status, builder & client
+    // -------------------------------------------------------------------------
+    {
+      // 1. Rich OpenAPI spec with nested structs, unions, records, nullable, security & custom content types
+      const TagMap = { ann: { identifier: "TagMap" }, of: { record: "String" } }
+      const AuditMeta = {
+        ann: { identifier: "AuditMeta", description: "Audit metadata" },
+        of: { struct: [["actor", "String"], ["ts", "Int"], ["note", { nullable: "String" }, true]] },
+      }
+      const OrderItem = {
+        ann: { identifier: "OrderItem" },
+        of: { struct: [["sku", "String"], ["qty", "Int"], ["price", "Finite"], ["meta", TagMap, true]] },
+      }
+      const OrderState = {
+        ann: { identifier: "OrderState" },
+        of: { union: [{ lit: ["pending", "paid", "shipped", "cancelled"] }] },
+      }
+      const OrderRecord = {
+        ann: { identifier: "OrderRecord" },
+        of: {
+          struct: [
+            ["id", "String"],
+            ["state", OrderState],
+            ["items", { array: OrderItem }],
+            ["audit", { nullable: AuditMeta }],
+            ["tags", { array: "String" }, true],
+          ],
+        },
+      }
+      const ProblemBody = {
+        ann: { identifier: "ProblemBody" },
+        of: { struct: [["type", "String"], ["title", "String"], ["status", "Int"], ["detail", "String", true]] },
+      }
+      addDoc("w27_orders", {
+        id: "orders",
+        prefix: "/v3",
+        ann: {
+          title: "Orders API",
+          description: "Wave 27 OpenAPI parity suite",
+          version: "3.1.0",
+          servers: [{ url: "https://orders.example.com/v3", description: "Production" }],
+        },
+        middlewares: {
+          OAuthBearer: { security: [["oauth", { t: "bearer", format: "JWT", description: "OAuth2 JWT" }]] },
+          TenantKey: { security: [["tenant", { t: "apiKey", key: "x-tenant-id", in: "header", description: "Tenant header" }]] },
+          ExportCookie: { security: [["sess", { t: "apiKey", key: "export_sess", in: "cookie" }]] },
+        },
+        mw: ["OAuthBearer"],
+        groups: [
+          {
+            id: "orders",
+            prefix: "/orders",
+            mw: ["TenantKey"],
+            ann: { title: "Orders", description: "Order lifecycle" },
+            endpoints: [
+              {
+                name: "list",
+                method: "GET",
+                path: "/",
+                query: [
+                  ["state", OrderState, true],
+                  ["limit", "NumberFromString", true],
+                  ["cursor", "String", true],
+                ],
+                headers: [["x-correlation-id", "String", true]],
+                success: { s: { struct: [["orders", { array: OrderRecord }], ["next", { nullable: "String" }]] } },
+                error: [{ builtin: "BadRequest" }, { builtin: "Unauthorized" }],
+                ann: { summary: "List orders" },
+              },
+              {
+                name: "create",
+                method: "POST",
+                path: "/",
+                payload: { s: { struct: [["items", { array: OrderItem }], ["note", { nullable: "String" }, true]] } },
+                success: { s: OrderRecord, status: 201 },
+                error: [
+                  { s: ProblemBody, status: 422, ct: "application/problem+json" },
+                  { builtin: "Conflict" },
+                ],
+              },
+              {
+                name: "get",
+                method: "GET",
+                path: "/:orderId",
+                params: [["orderId", "String"]],
+                success: { s: OrderRecord },
+                error: [{ builtin: "NotFound" }],
+              },
+              {
+                name: "replace",
+                method: "PUT",
+                path: "/:orderId",
+                params: [["orderId", "String"]],
+                payload: { s: OrderRecord },
+                success: { s: OrderRecord },
+                error: [{ builtin: "NotFound" }, { builtin: "PreconditionFailed" in HErr ? "PreconditionFailed" : "Conflict" }],
+              },
+              {
+                name: "exportCsv",
+                method: "GET",
+                path: "/:orderId/export",
+                params: [["orderId", "String"]],
+                mw: ["ExportCookie"],
+                success: { text: true, ct: "text/csv" },
+                error: [{ empty: 404 }],
+              },
+              {
+                name: "cancel",
+                method: "DELETE",
+                path: "/:orderId",
+                params: [["orderId", "String"]],
+                success: { empty: 204 },
+                error: [{ builtin: "NotFound" }, { builtin: "Gone" }],
+                ann: { deprecated: true },
+              },
+            ],
+          },
+          {
+            id: "metrics",
+            topLevel: true,
+            endpoints: [
+              { name: "healthz", method: "GET", path: "/healthz", success: { text: true } },
+              { name: "readyz", method: "HEAD", path: "/readyz", success: { empty: 200 } },
+            ],
+          },
+        ],
+      })
+
+      // 2. Extra Path Templates & Prefix Stacking (+20 cases)
+      const w27Paths = [
+        "/a/:b/:c/:d",
+        "/v1/users/:user_id/settings/profile",
+        "/files/:name.tar.gz",
+        "/my-api/v1.2/:item-id",
+        "/opt/:a/:b?",
+        "/re/:id([0-9]+)/sub",
+        "/range/:start..:end",
+        "/static/only/path/here",
+        "/trailing/slash/",
+        "/:x/:y/end",
+      ]
+      for (const p of w27Paths) {
+        const api = HA.make("p").add(HG.make("g").add(HE.get("e", p)))
+        const doc = OA.fromApi(api)
+        const key = Object.keys(doc.paths)[0]
+        const params = (doc.paths[key].get.parameters ?? []).map((pr) => ({ name: pr.name, in: pr.in, required: pr.required }))
+        add("path", "w27:" + p, { path: p }, { key, params }, normalizeTags(p))
+      }
+      const w27Prefixes = [
+        ["/", "/", "/"],
+        ["/api", "/", "/:id"],
+        ["/", "/v1", "/"],
+        ["/a/b", "/c/d", "/e/:f"],
+        ["/v1", "/users", "/:id/posts/:postId"],
+        ["/api/v1", "/admin", "/health"],
+        ["/x", "/y", "/z/"],
+        ["/svc", "/v2", "/items/:id/meta"],
+      ]
+      for (const [ap, gp, ep] of w27Prefixes) {
+        const api = HA.make("p").add(HG.make("g").add(HE.get("e", ep)).prefix(gp)).prefix(ap)
+        const key = Object.keys(OA.fromApi(api).paths)[0]
+        add("prefix", "w27:" + [ap, gp, ep].join("|"), { api: ap, group: gp, endpoint: ep }, key, normalizeTags(ep, gp) ?? normalizeTags(ep, ap))
+      }
+
+      // 3. Extra URL Builder cases: combined params + query + RFC3986 chars + baseUrls (+36 cases)
+      const w27UrlCombined = [
+        ["/users/:id/posts", [["id", "String"]], { id: "u-1" }, [["limit", "Finite"], ["q", "String", true]], { limit: 10, q: "hello world" }],
+        ["/users/:id/posts", [["id", "String"]], { id: "a/b" }, [["tag", "String"], ["active", "Boolean"]], { tag: "c+d&e=f", active: false }],
+        ["/users/:id/posts", [["id", "String"]], { id: "用户" }, [["q", "String"]], { q: "搜索🚀" }],
+        ["/orgs/:org/repos/:repo", [["org", "String"], ["repo", "String"]], { org: "o:1", repo: "r@2" }, [["page", "Finite", true]], {}],
+        ["/items/:id", [["id", "String"]], { id: "100%25" }, [["k", "String"]], { k: "a#b?c" }],
+        ["/items/:id", [["id", "String"]], { id: "a!b'c(d)e*f" }, [["v", "String"]], { v: "" }],
+        ["/v1/:a/:b", [["a", "String"], ["b", "String"]], { a: "x y", b: "z/w" }, [["f", "Boolean", true], ["n", "Finite", true]], { f: true, n: 0 }],
+        ["/plain", null, null, [["a", "String"], ["b", "String"], ["c", "Boolean"]], { a: "1", b: "2", c: true }],
+        ["/plain", null, null, [["opt1", "String", true], ["opt2", "Finite", true]], { opt1: "x" }],
+      ]
+      for (const [p, ps, pv, qs, qv] of w27UrlCombined) {
+        const pObj = ps ? { schema: ps, value: pv } : null
+        const qObj = qs ? { schema: qs, value: qv } : null
+        urlCase(p, pObj, qObj, null)
+        urlCase(p, pObj, qObj, "http://localhost:8080/api")
+        urlCase(p, pObj, qObj, "https://api.example.com/v1/")
+      }
+
+      // 4. Extra Status Mapping cases (+24 cases)
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+        add("status", "w27_default:" + method, { kind: "none", r: null, method }, (() => {
+          const api = HA.make("st").add(HG.make("g").add(HE.make(method)("e", "/e", {})))
+          const op = OA.fromApi(api).paths["/e"][method.toLowerCase()]
+          return Object.entries(op.responses).map(([k, v]) => [k, v.description, Object.keys(v.content ?? {})])
+        })())
+      }
+      for (const st of [200, 201, 202, 203, 206]) statusOf("success", { s: "String", status: st })
+      for (const ct of ["text/csv", "application/xml", "text/markdown"]) statusOf("success", { text: true, ct })
+      for (const st of [405, 406, 408, 410, 415, 501, 504]) statusOf("error", { s: "String", status: st })
+      for (const st of [405, 408, 410, 500]) statusOf("error", { empty: st })
+
+      // 5. Extra HttpApiBuilder round-trip cases against rtApi (+25 cases)
+      const { handler: rtHandler2, dispose: rtDispose2 } = HR.toWebHandler(rtLayer)
+      try {
+        const w27RtCases = [
+          ["w27_getUser_zero", "GET", "/users/0", [], null],
+          ["w27_getUser_neg", "GET", "/users/-42", [], null],
+          ["w27_getUser_float", "GET", "/users/3.5?limit=2.5", [], null],
+          ["w27_getUser_limit_zero", "GET", "/users/1?limit=0", [], null],
+          ["w27_getUser_limit_nan", "GET", "/users/1?limit=NaN", [], null],
+          ["w27_getUser_limit_inf", "GET", "/users/1?limit=Infinity", [], null],
+          ["w27_getUser_extra_query", "GET", "/users/7?limit=3&extra=ignored", [], null],
+          ["w27_getUser_header_case", "GET", "/users/7", [["X-Req-Id", "UPPER-1"]], null],
+          ["w27_getUser_header_empty", "GET", "/users/7", [["x-req-id", ""]], null],
+          ["w27_createItem_float_count", "POST", "/items", [["content-type", "application/json"]], JSON.stringify({ name: "pen", count: 1.5 })],
+          ["w27_createItem_missing_field", "POST", "/items", [["content-type", "application/json"]], JSON.stringify({ name: "pen" })],
+          ["w27_createItem_extra_field", "POST", "/items", [["content-type", "application/json"]], JSON.stringify({ name: "pen", count: 2, extra: true })],
+          ["w27_createItem_neg_count", "POST", "/items", [["content-type", "application/json"]], JSON.stringify({ name: "", count: -5 })],
+          ["w27_createItem_empty_body", "POST", "/items", [["content-type", "application/json"]], ""],
+          ["w27_deleteItem_encoded", "DELETE", "/items/hello%20world", [], null],
+          ["w27_deleteItem_punct", "DELETE", "/items/a-b_c.1", [], null],
+          ["w27_wrong_method_users", "POST", "/users/42", [], null],
+          ["w27_wrong_method_items_get", "GET", "/items", [], null],
+          ["w27_wrong_method_secret_post", "POST", "/secret", [], null],
+          ["w27_secret_bearer_empty", "GET", "/secret", [["authorization", "Bearer "]], null],
+          ["w27_secret_bearer_nospace", "GET", "/secret", [["authorization", "Bearer"]], null],
+          ["w27_secret_basic_malformed", "GET", "/secret", [["authorization", "Basic !!!"]], null],
+          ["w27_secret_basic_empty", "GET", "/secret", [["authorization", "Basic "]], null],
+          ["w27_secret_apikey_qry_empty", "GET", "/secret?api_key=", [], null],
+          ["w27_secret_multi_valid_bearer", "GET", "/secret", [["authorization", "Bearer good-token"], ["x-api-key", "nope"]], null],
+        ]
+        for (const [id, method, p, headers, body] of w27RtCases) {
+          const resp = await rtHandler2(new Request("http://localhost" + p, {
+            method,
+            headers: Object.fromEntries(headers),
+            body: body === null ? undefined : body,
+          }))
+          const text = await resp.text()
+          const ct = resp.headers.get("content-type")
+          const isJson = ct !== null && ct.startsWith("application/json")
+          add("builder.roundtrip", id, { method, path: p, headers, body }, {
+            status: resp.status,
+            contentType: ct,
+            body: isJson && text !== "" ? JSON.parse(text) : text,
+          })
+        }
+      } finally {
+        await rtDispose2()
+      }
+
+      // 6. Extra Client Request & Response cases (+44 cases)
+      const jsonH = { "content-type": "application/json" }
+      const userJson = JSON.stringify({ id: "1", name: "Ada" })
+      const w27ClientCases = [
+        // Request encoding
+        ["req", "w27_get_id_slash", "users", "get", { params: { id: "a/b" } }, "https://api.example.com"],
+        ["req", "w27_get_id_space", "users", "get", { params: { id: "hello world" } }, "https://api.example.com"],
+        ["req", "w27_get_id_unicode", "users", "get", { params: { id: "用户" } }, "https://api.example.com"],
+        ["req", "w27_get_verbose_false", "users", "get", { params: { id: "1" }, query: { verbose: false, limit: 25 }, headers: { "x-trace": "tr-9" } }, "https://api.example.com"],
+        ["req", "w27_get_base_port", "users", "get", { params: { id: "9" } }, "http://localhost:8080"],
+        ["req", "w27_get_base_slash", "users", "get", { params: { id: "9" } }, "https://api.example.com/"],
+        ["req", "w27_create_with_age", "users", "create", { payload: { name: "Ada", age: 36 } }, "https://api.example.com"],
+        ["req", "w27_create_no_age", "users", "create", { payload: { name: "Grace" } }, "https://api.example.com"],
+        ["req", "w27_form_special", "users", "form", { payload: { user: "a&b=c", pass: "p+q r" } }, "https://api.example.com"],
+        ["req", "w27_form_unicode", "users", "form", { payload: { user: "用户", pass: "密码🔑" } }, "https://api.example.com"],
+        ["req", "w27_text_empty", "users", "text", { payload: "" }, "https://api.example.com"],
+        ["req", "w27_text_multiline", "users", "text", { payload: "line1\nline2\n🚀" }, "https://api.example.com"],
+        ["req", "w27_search_with_page", "users", "search", { payload: { q: "a b&c", page: 2 } }, "https://api.example.com"],
+        ["req", "w27_search_no_page", "users", "search", { payload: { q: "only" } }, "https://api.example.com"],
+        ["req", "w27_remove_special", "users", "remove", { params: { id: "a?b#c" } }, "https://api.example.com"],
+        ["req", "w27_sub_prefix", "users", "sub", {}, "https://api.example.com"],
+        ["req", "w27_none_post", "users", "none", {}, "https://api.example.com"],
+        ["req", "w27_health_top", "health", "health", {}, "https://api.example.com"],
+        ["req", "w27_plain_get", "users", "plain", {}, "https://api.example.com"],
+        // Response decoding
+        ["resp", "w27_get_200_ok", "users", "get", { params: { id: "1" } }, { status: 200, headers: jsonH, body: userJson }],
+        ["resp", "w27_get_200_bad_json", "users", "get", { params: { id: "1" } }, { status: 200, headers: jsonH, body: "{broken" }],
+        ["resp", "w27_get_200_missing_name", "users", "get", { params: { id: "1" } }, { status: 200, headers: jsonH, body: JSON.stringify({ id: "1" }) }],
+        ["resp", "w27_get_404_declared", "users", "get", { params: { id: "1" } }, { status: 404, headers: jsonH, body: JSON.stringify({ reason: "gone" }) }],
+        ["resp", "w27_get_404_bad_shape", "users", "get", { params: { id: "1" } }, { status: 404, headers: jsonH, body: JSON.stringify({ wrong: 1 }) }],
+        ["resp", "w27_get_401_unauth", "users", "get", { params: { id: "1" } }, { status: 401, headers: jsonH, body: "{}" }],
+        ["resp", "w27_get_418_undeclared", "users", "get", { params: { id: "1" } }, { status: 418, headers: {}, body: "teapot" }],
+        ["resp", "w27_create_201_ok", "users", "create", { payload: { name: "Ada" } }, { status: 201, headers: jsonH, body: userJson }],
+        ["resp", "w27_create_422_declared", "users", "create", { payload: { name: "Ada" } }, { status: 422, headers: jsonH, body: JSON.stringify({ field: "name" }) }],
+        ["resp", "w27_create_422_bad_json", "users", "create", { payload: { name: "Ada" } }, { status: 422, headers: jsonH, body: "nope" }],
+        ["resp", "w27_form_200_true", "users", "form", { payload: { user: "u", pass: "p" } }, { status: 200, headers: jsonH, body: "true" }],
+        ["resp", "w27_form_200_false", "users", "form", { payload: { user: "u", pass: "p" } }, { status: 200, headers: jsonH, body: "false" }],
+        ["resp", "w27_form_200_bad", "users", "form", { payload: { user: "u", pass: "p" } }, { status: 200, headers: jsonH, body: "\"yes\"" }],
+        ["resp", "w27_text_200_unicode", "users", "text", { payload: "hi" }, { status: 200, headers: { "content-type": "text/plain" }, body: "你好🎉" }],
+        ["resp", "w27_search_200_items", "users", "search", { payload: { q: "x" } }, { status: 200, headers: jsonH, body: JSON.stringify(["a", "b", "c"]) }],
+        ["resp", "w27_search_200_bad_elem", "users", "search", { payload: { q: "x" } }, { status: 200, headers: jsonH, body: JSON.stringify(["a", 123]) }],
+        ["resp", "w27_remove_204_ok", "users", "remove", { params: { id: "1" } }, { status: 204, headers: {}, body: "" }],
+        ["resp", "w27_sub_200_int", "users", "sub", {}, { status: 200, headers: jsonH, body: "42" }],
+        ["resp", "w27_sub_200_float_bad", "users", "sub", {}, { status: 200, headers: jsonH, body: "4.5" }],
+        ["resp", "w27_none_204_ok", "users", "none", {}, { status: 204, headers: {}, body: "" }],
+        ["resp", "w27_health_200_ok", "health", "health", {}, { status: 200, headers: { "content-type": "text/plain" }, body: "ok" }],
+      ]
+      for (const [kind, id, group, endpoint, request, arg] of w27ClientCases) {
+        let captured = null
+        const baseUrl = kind === "req" ? arg : "https://api.example.com"
+        const response = kind === "resp" ? arg : undefined
+        const client = await clientFor(build(clientApi), baseUrl, (req) => {
+          captured = describeRequest(req)
+          return respond(req, kind === "req" ? { status: 200, headers: jsonH, body: endpoint === "get" || endpoint === "create" ? userJson : endpoint === "search" ? "[]" : endpoint === "sub" ? "1" : endpoint === "form" ? "true" : "x" } : response)
+        })
+        const fn = group === "health" ? client.health : client[group][endpoint]
+        const reqObj = endpoint === "get" ? { query: {}, headers: {}, ...request } : request
+        const exit = await Eff.runPromiseExit(fn(reqObj))
+        const input = { api: clientApi, group, endpoint, request, baseUrl, response }
+        if (kind === "req") add("client.request", id, input, captured)
+        else add("client.response", id, input, describeExit(exit))
+      }
+    }
+
     return out
   }
 }

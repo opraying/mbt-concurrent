@@ -427,7 +427,7 @@ fn pb_write_span(w : PbWriter, j : @json.Json) -> Unit {
   if obj.get("traceState") is Some(String(ts)) && !ts.is_empty() {
     w.write_string_field(3, ts)
   }
-  if obj.get("parentSpanId") is Some(String(pid)) && !pid.is_empty() {
+  if obj.get("parentSpanId") is Some(String(pid)) {
     w.write_bytes_field(4, pb_hex_bytes(pid))
   }
   w.write_string_field(

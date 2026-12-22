@@ -1434,6 +1434,268 @@ export const suite = {
       add("resource.entries_to_attrs", id, entries, OtlpResource.entriesToAttributes(entries))
     }
 
+
+    // -------------------------------------------------------------------------
+    // Wave 27: deep OTLP traces, metrics, logs & resource attribute parity
+    // -------------------------------------------------------------------------
+    const w27Traces = [
+      // SpanKind 0..5
+      ...([0, 1, 2, 3, 4, 5].map((kind) => [
+        "w27-kind-" + kind,
+        { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ kind })] }] }] }
+      ])),
+      // Status codes & messages
+      ["w27-status-ok-msg", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ status: { code: 1, message: "ok-msg" } })] }] }] }],
+      ["w27-status-ok-empty", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ status: { code: 1, message: "" } })] }] }] }],
+      ["w27-status-err-unicode", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ status: { code: 2, message: "失败💥" } })] }] }] }],
+      ["w27-status-unset-only", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ status: { code: 0 } })] }] }] }],
+      // Hex ID edge cases (uppercase, mixed, odd length, empty)
+      ["w27-hex-upper", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ traceId: "ABCDEF0123456789ABCDEF0123456789", spanId: "FEDCBA9876543210", parentSpanId: "0123456789ABCDEF" })] }] }] }],
+      ["w27-hex-mixed", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ traceId: "aBcDeF0123456789AbCdEf0123456789", spanId: "0a1B2c3D4e5F6a7B" })] }] }] }],
+      ["w27-hex-odd-len", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ traceId: "abc", spanId: "def01" })] }] }] }],
+      ["w27-hex-empty", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ traceId: "", spanId: "", parentSpanId: "" })] }] }] }],
+      // Timestamps & counters
+      ["w27-u64-max-times", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ startTimeUnixNano: "0", endTimeUnixNano: "18446744073709551615" })] }] }] }],
+      ["w27-dropped-counts", { resourceSpans: [{ resource: { attributes: [], droppedAttributesCount: 7 }, scopeSpans: [{ scope: { name: "t", version: "2.0", droppedAttributesCount: 4 }, spans: [baseSpan({ droppedAttributesCount: 11, droppedEventsCount: 12, droppedLinksCount: 13 })] }] }] }],
+      // Events & links rich matrices
+      ["w27-events-multi", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({
+        events: [
+          { timeUnixNano: "100", name: "ev1", attributes: [attr("a", { stringValue: "x" }), attr("b", { intValue: 9 })], droppedAttributesCount: 0 },
+          { timeUnixNano: "200", name: "事件🎉", attributes: [], droppedAttributesCount: 3 }
+        ]
+      })] }] }] }],
+      ["w27-links-multi", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({
+        links: [
+          { traceId: "0102030405060708090a0b0c0d0e0f10", spanId: "1112131415161718", traceState: "k=v", attributes: [attr("l", { boolValue: true })], droppedAttributesCount: 1, flags: 257 },
+          { traceId: "AABBCCDDEEFF00112233445566778899", spanId: "9988776655443322", attributes: [], droppedAttributesCount: 0 }
+        ]
+      })] }] }] }],
+      // AnyValue deep & boundary values on span attributes
+      ["w27-attr-empty-any", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("empty", {})] })] }] }] }],
+      ["w27-attr-int64-min", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("i", { intValue: "-9223372036854775808" })] })] }] }] }],
+      ["w27-attr-int64-max", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("i", { intValue: "9223372036854775807" })] })] }] }] }],
+      ["w27-attr-int-neg1", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("i", { intValue: -1 })] })] }] }] }],
+      ["w27-attr-int-zero", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("i", { intValue: 0 })] })] }] }] }],
+      ["w27-attr-int-safe-max", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("i", { intValue: 9007199254740991 })] })] }] }] }],
+      ["w27-attr-int-safe-min", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("i", { intValue: -9007199254740991 })] })] }] }] }],
+      ["w27-attr-dbl-neg0", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("d", { doubleValue: "-0" })] })] }] }] }],
+      ["w27-attr-dbl-nan", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("d", { doubleValue: "NaN" })] })] }] }] }],
+      ["w27-attr-dbl-inf", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("d", { doubleValue: "Infinity" })] })] }] }] }],
+      ["w27-attr-dbl-neginf", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("d", { doubleValue: "-Infinity" })] })] }] }] }],
+      ["w27-attr-dbl-subnormal", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("d", { doubleValue: 5e-324 })] })] }] }] }],
+      ["w27-attr-dbl-max", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("d", { doubleValue: Number.MAX_VALUE })] })] }] }] }],
+      ["w27-attr-bytes-empty", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("b", { bytesValue: b64(new Uint8Array([])) })] })] }] }] }],
+      ["w27-attr-bytes-128", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("b", { bytesValue: b64(Uint8Array.from({ length: 128 }, (_, i) => i)) })] })] }] }] }],
+      ["w27-attr-bytes-256", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("b", { bytesValue: b64(Uint8Array.from({ length: 256 }, (_, i) => i)) })] })] }] }] }],
+      ["w27-attr-nested-arr-kv", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [
+        attr("deep", { arrayValue: { values: [
+          { kvlistValue: { values: [attr("inner", { arrayValue: { values: [{ stringValue: "ok" }, { boolValue: false }, { intValue: 7 }] } })] } },
+          { arrayValue: { values: [] } },
+          { kvlistValue: { values: [] } }
+        ] } })
+      ] })] }] }] }],
+      ["w27-attr-long-str-300", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("s", { stringValue: "x".repeat(300) })] })] }] }] }],
+      ["w27-attr-bool-false", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ attributes: [attr("f", { boolValue: false })] })] }] }] }],
+      // Multi-resource, multi-scope, multi-span, schemaUrls
+      ["w27-multi-resource-scope", { resourceSpans: [
+        { resource: serviceResource, schemaUrl: "https://opentelemetry.io/schemas/1.24.0", scopeSpans: [
+          { scope: { name: "s1", version: "1.0", attributes: [attr("env", { stringValue: "prod" })] }, schemaUrl: "https://opentelemetry.io/schemas/1.25.0", spans: [baseSpan({ name: "op1" }), baseSpan({ name: "op2", kind: 3 })] },
+          { scope: { name: "s2" }, spans: [baseSpan({ name: "op3", kind: 2 })] }
+        ] },
+        { resource: emptyResource, scopeSpans: [{ scope: { name: "" }, spans: [baseSpan({ name: "" })] }] }
+      ] }],
+      ["w27-flags-zero", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ flags: 0 })] }] }] }],
+      ["w27-flags-1", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ flags: 1 })] }] }] }],
+      ["w27-flags-256", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ flags: 256 })] }] }] }],
+      ["w27-empty-resource-spans", { resourceSpans: [] }],
+      ["w27-scope-no-spans", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "empty-scope", version: "0.1" }, spans: [] }] }] }],
+      ["w27-parent-span-set", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "t" }, spans: [baseSpan({ parentSpanId: "deadbeefcafebabe" })] }] }] }],
+      ["w27-unicode-span-name", { resourceSpans: [{ resource: serviceResource, scopeSpans: [{ scope: { name: "作用域", version: "v1.0-α" }, spans: [baseSpan({ name: "GET /用户/🚀" })] }] }] }],
+    ]
+    for (const [id, payload] of w27Traces) {
+      add("traces.protobuf", id, payload, attempt(() => enc("traces", payload)))
+    }
+
+    const mkMetric = (metric, extra = {}) => ({
+      resourceMetrics: [{
+        resource: serviceResource,
+        ...extra,
+        scopeMetrics: [{ scope: { name: "m", version: "1.0" }, metrics: [metric] }]
+      }]
+    })
+    const w27Metrics = [
+      // Gauge variations
+      ["w27-gauge-dbl-0", mkMetric({ name: "g0", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asDouble: 0 }] } })],
+      ["w27-gauge-dbl-neg0", mkMetric({ name: "gn0", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asDouble: "-0" }] } })],
+      ["w27-gauge-dbl-nan", mkMetric({ name: "gnan", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asDouble: "NaN" }] } })],
+      ["w27-gauge-dbl-inf", mkMetric({ name: "ginf", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asDouble: "Infinity" }] } })],
+      ["w27-gauge-dbl-neginf", mkMetric({ name: "gninf", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asDouble: "-Infinity" }] } })],
+      ["w27-gauge-int-0", mkMetric({ name: "gi0", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asInt: 0 }] } })],
+      ["w27-gauge-int-neg", mkMetric({ name: "gin", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asInt: -42 }] } })],
+      ["w27-gauge-int-max", mkMetric({ name: "gimax", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asInt: "9223372036854775807" }] } })],
+      ["w27-gauge-int-min", mkMetric({ name: "gimin", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asInt: "-9223372036854775808" }] } })],
+      ["w27-gauge-start-flags", mkMetric({ name: "gsf", description: "desc", unit: "ms", gauge: { dataPoints: [{ attributes: [attr("host", { stringValue: "h1" })], startTimeUnixNano: "5", timeUnixNano: "10", asDouble: 12.5, flags: 1 }] } })],
+      ["w27-gauge-exemplar-dbl", mkMetric({ name: "ged", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asDouble: 1.5, exemplars: [{ filteredAttributes: [attr("k", { stringValue: "v" })], timeUnixNano: "9", asDouble: 1.5, spanId: "0102030405060708", traceId: "0102030405060708090a0b0c0d0e0f10" }] }] } })],
+      ["w27-gauge-exemplar-int", mkMetric({ name: "gei", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "10", asInt: 5, exemplars: [{ filteredAttributes: [], timeUnixNano: "9", asInt: -99, spanId: "AABBCCDDEEFF0011", traceId: "00112233445566778899AABBCCDDEEFF" }] }] } })],
+      ["w27-gauge-empty-dps", mkMetric({ name: "gempty", gauge: { dataPoints: [] } })],
+      ["w27-gauge-multi-dps", mkMetric({ name: "gmulti", gauge: { dataPoints: [
+        { attributes: [attr("i", { intValue: 1 })], timeUnixNano: "10", asDouble: 1.1 },
+        { attributes: [attr("i", { intValue: 2 })], timeUnixNano: "20", asInt: 2 }
+      ] } })],
+      // Sum variations
+      ["w27-sum-temp0-nonmono", mkMetric({ name: "s0", sum: { aggregationTemporality: 0, isMonotonic: false, dataPoints: [{ attributes: [], timeUnixNano: "10", asInt: 1 }] } })],
+      ["w27-sum-temp1-mono", mkMetric({ name: "s1", sum: { aggregationTemporality: 1, isMonotonic: true, dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "10", asInt: 100 }] } })],
+      ["w27-sum-temp2-dbl", mkMetric({ name: "s2", description: "total", unit: "By", sum: { aggregationTemporality: 2, isMonotonic: true, dataPoints: [{ attributes: [attr("r", { stringValue: "us" })], startTimeUnixNano: "1", timeUnixNano: "10", asDouble: 42.25, flags: 0 }] } })],
+      ["w27-sum-temp2-nonmono-neg", mkMetric({ name: "s3", sum: { aggregationTemporality: 2, isMonotonic: false, dataPoints: [{ attributes: [], timeUnixNano: "10", asInt: -500 }] } })],
+      ["w27-sum-exemplars", mkMetric({ name: "se", sum: { aggregationTemporality: 2, isMonotonic: true, dataPoints: [{ attributes: [], timeUnixNano: "10", asInt: 7, exemplars: [
+        { filteredAttributes: [attr("e", { boolValue: true })], timeUnixNano: "8", asInt: 3 },
+        { filteredAttributes: [], timeUnixNano: "9", asDouble: 4.5, traceId: "0102030405060708090a0b0c0d0e0f10", spanId: "0102030405060708" }
+      ] }] } })],
+      // Histogram variations
+      ["w27-hist-empty-buckets", mkMetric({ name: "h0", histogram: { aggregationTemporality: 2, dataPoints: [{ attributes: [], timeUnixNano: "10", count: 0, bucketCounts: [], explicitBounds: [] }] } })],
+      ["w27-hist-no-sum-minmax", mkMetric({ name: "h1", histogram: { aggregationTemporality: 1, dataPoints: [{ attributes: [], startTimeUnixNano: "1", timeUnixNano: "10", count: 3, bucketCounts: [1, 2], explicitBounds: [10.0] }] } })],
+      ["w27-hist-with-sum-minmax", mkMetric({ name: "h2", description: "lat", unit: "s", histogram: { aggregationTemporality: 2, dataPoints: [{ attributes: [attr("m", { stringValue: "GET" })], startTimeUnixNano: "1", timeUnixNano: "10", count: 5, sum: 12.5, min: 0.5, max: 5.0, bucketCounts: [1, 2, 1, 1], explicitBounds: [1.0, 2.5, 4.0], flags: 1 }] } })],
+      ["w27-hist-neg-bounds", mkMetric({ name: "h3", histogram: { aggregationTemporality: 2, dataPoints: [{ attributes: [], timeUnixNano: "10", count: 4, sum: -3.5, min: -10.0, max: 2.0, bucketCounts: [1, 1, 1, 1], explicitBounds: [-5.0, 0.0, 5.0] }] } })],
+      ["w27-hist-zero-sum-minmax", mkMetric({ name: "h4", histogram: { aggregationTemporality: 2, dataPoints: [{ attributes: [], timeUnixNano: "10", count: 2, sum: 0, min: 0, max: 0, bucketCounts: [2, 0], explicitBounds: [0.0] }] } })],
+      ["w27-hist-neg0-nan-sum", mkMetric({ name: "h5", histogram: { aggregationTemporality: 2, dataPoints: [{ attributes: [], timeUnixNano: "10", count: 1, sum: "NaN", min: "-0", max: "Infinity", bucketCounts: [0, 1], explicitBounds: [1.0] }] } })],
+      ["w27-hist-u64-counts", mkMetric({ name: "h6", histogram: { aggregationTemporality: 2, dataPoints: [{ attributes: [], timeUnixNano: "10", count: "18446744073709551615", bucketCounts: ["0", "9007199254740993", "18446744073709551615"], explicitBounds: [1.0, 10.0] }] } })],
+      ["w27-hist-exemplars", mkMetric({ name: "h7", histogram: { aggregationTemporality: 2, dataPoints: [{ attributes: [], timeUnixNano: "10", count: 2, sum: 3.0, bucketCounts: [1, 1], explicitBounds: [1.5], exemplars: [{ filteredAttributes: [attr("x", { intValue: 1 })], timeUnixNano: "9", asDouble: 2.0, spanId: "0102030405060708", traceId: "0102030405060708090a0b0c0d0e0f10" }] }] } })],
+      // Summary variations
+      ["w27-summary-empty-q", mkMetric({ name: "q0", summary: { dataPoints: [{ attributes: [], timeUnixNano: "10", count: 0, sum: 0, quantileValues: [] }] } })],
+      ["w27-summary-quantiles", mkMetric({ name: "q1", description: "rpc", unit: "ms", summary: { dataPoints: [{ attributes: [attr("svc", { stringValue: "auth" })], startTimeUnixNano: "1", timeUnixNano: "10", count: 100, sum: 512.75, quantileValues: [
+        { quantile: 0.0, value: 0.1 },
+        { quantile: 0.5, value: 4.2 },
+        { quantile: 0.9, value: 9.8 },
+        { quantile: 0.99, value: 25.0 },
+        { quantile: 1.0, value: 40.5 }
+      ], flags: 1 }] } })],
+      ["w27-summary-special-dbl", mkMetric({ name: "q2", summary: { dataPoints: [{ attributes: [], timeUnixNano: "10", count: 1, sum: "-0", quantileValues: [{ quantile: 0.5, value: "NaN" }, { quantile: 0.99, value: "Infinity" }] }] } })],
+      ["w27-summary-u64-count", mkMetric({ name: "q3", summary: { dataPoints: [{ attributes: [], timeUnixNano: "10", count: "18446744073709551615", sum: 1.0, quantileValues: [] }] } })],
+      // Structural / metadata / empty / mixed
+      ["w27-empty-resource-metrics", { resourceMetrics: [] }],
+      ["w27-metric-empty-desc-unit", mkMetric({ name: "m0", description: "", unit: "", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "1", asInt: 1 }] } })],
+      ["w27-metric-no-data", mkMetric({ name: "nodata" })],
+      ["w27-mixed-all-four", { resourceMetrics: [
+        { resource: serviceResource, schemaUrl: "https://opentelemetry.io/schemas/1.26.0", scopeMetrics: [
+          { scope: { name: "mix", version: "3.0", attributes: [attr("k", { stringValue: "v" })], droppedAttributesCount: 2 }, schemaUrl: "https://opentelemetry.io/schemas/1.27.0", metrics: [
+            { name: "m_g", gauge: { dataPoints: [{ attributes: [], timeUnixNano: "1", asDouble: 1.0 }] } },
+            { name: "m_s", sum: { aggregationTemporality: 2, isMonotonic: true, dataPoints: [{ attributes: [], timeUnixNano: "1", asInt: 2 }] } },
+            { name: "m_h", histogram: { aggregationTemporality: 2, dataPoints: [{ attributes: [], timeUnixNano: "1", count: 1, sum: 3.0, bucketCounts: [1], explicitBounds: [] }] } },
+            { name: "m_q", summary: { dataPoints: [{ attributes: [], timeUnixNano: "1", count: 1, sum: 4.0, quantileValues: [{ quantile: 0.5, value: 4.0 }] }] } }
+          ] }
+        ] },
+        { resource: emptyResource, scopeMetrics: [] }
+      ] }],
+    ]
+    for (const [id, payload] of w27Metrics) {
+      add("metrics.protobuf", id, payload, attempt(() => enc("metrics", payload)))
+    }
+
+    const mkLog = (lr, extra = {}) => ({
+      resourceLogs: [{
+        resource: serviceResource,
+        ...extra,
+        scopeLogs: [{ scope: { name: "l" }, logRecords: [fillLog(lr)] }]
+      }]
+    })
+    const w27Logs = [
+      // Severity numbers across OTLP scale 0..24
+      ...([0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24].map((sev) => [
+        "w27-sev-" + sev,
+        mkLog({ timeUnixNano: "100", severityNumber: sev, severityText: "SEV_" + sev, body: { stringValue: "msg" } })
+      ])),
+      ["w27-sev-text-empty", mkLog({ timeUnixNano: "100", severityNumber: 9, severityText: "", body: { stringValue: "m" } })],
+      ["w27-sev-omitted", mkLog({ timeUnixNano: "100", body: { stringValue: "m" } })],
+      // Timestamps
+      ["w27-times-both", mkLog({ timeUnixNano: "1000", observedTimeUnixNano: "2000", body: { stringValue: "t" } })],
+      ["w27-times-u64max", mkLog({ timeUnixNano: "18446744073709551615", observedTimeUnixNano: "18446744073709551615", body: { stringValue: "max" } })],
+      ["w27-times-zero", mkLog({ timeUnixNano: "0", observedTimeUnixNano: "0", body: { stringValue: "z" } })],
+      // Every body AnyValue variant + omitted
+      ["w27-body-omitted", mkLog({ timeUnixNano: "1" })],
+      ["w27-body-empty-any", mkLog({ timeUnixNano: "1", body: {} })],
+      ["w27-body-bool-true", mkLog({ timeUnixNano: "1", body: { boolValue: true } })],
+      ["w27-body-bool-false", mkLog({ timeUnixNano: "1", body: { boolValue: false } })],
+      ["w27-body-int-min", mkLog({ timeUnixNano: "1", body: { intValue: "-9223372036854775808" } })],
+      ["w27-body-int-max", mkLog({ timeUnixNano: "1", body: { intValue: "9223372036854775807" } })],
+      ["w27-body-dbl-nan", mkLog({ timeUnixNano: "1", body: { doubleValue: "NaN" } })],
+      ["w27-body-dbl-neg0", mkLog({ timeUnixNano: "1", body: { doubleValue: "-0" } })],
+      ["w27-body-dbl-inf", mkLog({ timeUnixNano: "1", body: { doubleValue: "Infinity" } })],
+      ["w27-body-bytes-bin", mkLog({ timeUnixNano: "1", body: { bytesValue: b64(new Uint8Array([0, 1, 127, 128, 255])) } })],
+      ["w27-body-bytes-empty", mkLog({ timeUnixNano: "1", body: { bytesValue: b64(new Uint8Array([])) } })],
+      ["w27-body-nested-kv", mkLog({ timeUnixNano: "1", body: { kvlistValue: { values: [
+        attr("err", { stringValue: "boom" }),
+        attr("stack", { arrayValue: { values: [{ stringValue: "f1" }, { stringValue: "f2" }] } }),
+        attr("code", { intValue: 500 })
+      ] } } })],
+      // Trace/Span correlation & flags
+      ["w27-trace-upper", mkLog({ timeUnixNano: "1", traceId: "0123456789ABCDEF0123456789ABCDEF", spanId: "FEDCBA9876543210", flags: 1, body: { stringValue: "corr" } })],
+      ["w27-trace-odd", mkLog({ timeUnixNano: "1", traceId: "abc", spanId: "123", flags: 0, body: { stringValue: "odd" } })],
+      ["w27-trace-empty", mkLog({ timeUnixNano: "1", traceId: "", spanId: "", flags: 255, body: { stringValue: "emp" } })],
+      ["w27-flags-u32max", mkLog({ timeUnixNano: "1", flags: 4294967295, body: { stringValue: "f" } })],
+      ["w27-dropped-attrs", mkLog({ timeUnixNano: "1", attributes: [attr("k", { stringValue: "v" })], droppedAttributesCount: 99, body: { stringValue: "d" } })],
+      // Multi-resource, multi-scope, multi-record
+      ["w27-empty-resource-logs", { resourceLogs: [] }],
+      ["w27-multi-resource-logs", { resourceLogs: [
+        { resource: serviceResource, schemaUrl: "https://opentelemetry.io/schemas/1.26.0", scopeLogs: [
+          { scope: { name: "l1", version: "1.0", attributes: [attr("a", { intValue: 1 })], droppedAttributesCount: 1 }, schemaUrl: "https://opentelemetry.io/schemas/1.27.0", logRecords: [
+            fillLog({ timeUnixNano: "1", severityNumber: 9, body: { stringValue: "one" } }),
+            fillLog({ timeUnixNano: "2", severityNumber: 17, body: { stringValue: "two" } })
+          ] },
+          { scope: { name: "l2" }, logRecords: [] }
+        ] },
+        { resource: emptyResource, scopeLogs: [{ scope: { name: "" }, logRecords: [fillLog({ timeUnixNano: "3", body: { stringValue: "three" } })] }] }
+      ] }],
+    ]
+    for (const [id, payload] of w27Logs) {
+      add("logs.protobuf", id, payload, attempt(() => enc("logs", payload)))
+    }
+
+    // Wave 27 OtlpResource.unknownToAttributeValue (+22 cases)
+    const w27AttrValCases = [
+      ["w27-int-1", 1],
+      ["w27-int-neg1", -1],
+      ["w27-int-i32max", 2147483647],
+      ["w27-int-i32min", -2147483648],
+      ["w27-int-u32max", 4294967295],
+      ["w27-int-safe-max", 9007199254740991],
+      ["w27-int-safe-min", -9007199254740991],
+      ["w27-int-unsafe-pos", 9007199254740992],
+      ["w27-int-unsafe-neg", -9007199254740992],
+      ["w27-int-2pow62", 4611686018427387904],
+      ["w27-int-neg2pow63", -9223372036854775808],
+      ["w27-dbl-2pow63", 9223372036854775808],
+      ["w27-dbl-1e20", 1e20],
+      ["w27-dbl-neg-1e20", -1e20],
+      ["w27-dbl-small", 1e-10],
+      ["w27-dbl-neg-frac", -0.5],
+      ["w27-str-numeric", "12345"],
+      ["w27-str-bool", "true"],
+      ["w27-str-escapes", "a\nb\tc\"d"],
+      ["w27-arr-empty", []],
+      ["w27-arr-nested", [[], [1, [2, ["three", null, false]]]]],
+      ["w27-obj-empty", {}],
+    ]
+    for (const [id, val] of w27AttrValCases) {
+      add("resource.unknown_to_attr", id, val, OtlpResource.unknownToAttributeValue(val))
+    }
+
+    // Wave 27 OtlpResource.entriesToAttributes (+10 cases)
+    const w27EntriesCases = [
+      ["w27-empty-key", [["", "val"]]],
+      ["w27-safe-unsafe-ints", [["safe", 9007199254740991], ["unsafe", 9007199254740992], ["dbl", 9223372036854775808]]],
+      ["w27-all-primitives", [["s", "hi"], ["b1", true], ["b0", false], ["i", -99], ["f", 3.14], ["n", null]]],
+      ["w27-nested-arr", [["matrix", [[1, 2], [3, 4]]]]],
+      ["w27-nested-obj", [["cfg", { host: "localhost", port: 4318, tls: false }]]],
+      ["w27-dup-diff-types", [["k", 1], ["k", "one"], ["k", true]]],
+      ["w27-many-attrs", Array.from({ length: 12 }, (_, i) => ["attr." + i, i % 3 === 0 ? i : i % 3 === 1 ? "v" + i : i % 2 === 0])],
+      ["w27-empty-arr-obj", [["a", []], ["o", {}]]],
+      ["w27-unicode-all", [["服务.名称", "核心🚀"], ["标签", ["α", "β"]]]],
+      ["w27-special-chars", [["a=b,c", "x%20y&z"]]],
+    ]
+    for (const [id, entries] of w27EntriesCases) {
+      add("resource.entries_to_attrs", id, entries, OtlpResource.entriesToAttributes(entries))
+    }
+
     return out
   }
 }

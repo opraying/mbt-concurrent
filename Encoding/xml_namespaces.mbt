@@ -375,9 +375,12 @@ priv enum PathSegment {
 }
 
 ///|
-fn parse_xml_path_segment(seg : String) -> PathSegment {
+fn parse_xml_path_segment(seg : String) -> PathSegment? {
   if seg == "*" {
-    return Wildcard
+    return Some(Wildcard)
+  }
+  if xml_is_valid_name(seg) {
+    return Some(Literal(seg))
   }
   if seg.has_prefix("{") {
     let mut close = -1
@@ -388,13 +391,15 @@ fn parse_xml_path_segment(seg : String) -> PathSegment {
       }
     }
     if close > 0 && close + 1 < seg.length() {
-      let ns_part = seg.clamped_view(start=1, end=close).to_owned()
       let local_part = seg.clamped_view(start=close + 1).to_owned()
-      let ns_opt : String? = if ns_part == "*" { None } else { Some(ns_part) }
-      return Clark(ns_opt, local_part)
+      if xml_is_valid_name(local_part) && !local_part.contains(":") {
+        let ns_part = seg.clamped_view(start=1, end=close).to_owned()
+        let ns_opt : String? = if ns_part == "*" { None } else { Some(ns_part) }
+        return Some(Clark(ns_opt, local_part))
+      }
     }
   }
-  Literal(seg)
+  None
 }
 
 ///|
@@ -440,7 +445,14 @@ pub fn Xml::elements_ns(
   path~ : ArrayView[String] = [],
   depth~ : Int32 = 1,
 ) -> @Stream.Channel[XmlElement, XmlEvent, XmlError, XmlError, Unit, Unit] {
-  let segments : Array[PathSegment] = path.map(parse_xml_path_segment)
+  let segments : Array[PathSegment] = []
+  let mut invalid_segment : String? = None
+  for seg in path {
+    match parse_xml_path_segment(seg) {
+      Some(parsed) => segments.push(parsed)
+      None => if invalid_segment is None { invalid_segment = Some(seg) }
+    }
+  }
   let use_path = !segments.is_empty()
   let target_depth = if depth < 1 { 1 } else { depth }
   @Stream.Channel::from_pull(fn(_scope, _group, upstream) {
@@ -460,6 +472,19 @@ pub fn Xml::elements_ns(
     async fn() -> @Stream.ChannelStep[XmlElement, XmlError, Unit] noraise {
       if done {
         return Done(())
+      }
+      if invalid_segment is Some(seg) {
+        done = true
+        return Halt(
+          @Concurrent.Cause::fail(
+            XmlError(
+              kind=InvalidEvent,
+              message="Xml: invalid element name in path: \"\{seg}\"",
+              line=None,
+              column=None,
+            ),
+          ),
+        )
       }
       while true {
         match upstream.next() {

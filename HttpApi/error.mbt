@@ -833,7 +833,21 @@ pub fn HttpApiError::status_schema(
   name? : String,
 ) -> @Schema.Schema[HttpApiError] {
   let title = name.unwrap_or(@Http.HttpStatus::reason_phrase(status))
-  let schema = @Schema.Schema::declare_(
+  // Effect's built-in errors are tagged structs {"_tag": "<Tag>"}, documented
+  // as the component effect_HttpApiError_<Tag>Encoded.
+  if builtin_error_of_tag(title) is Some(err_val) {
+    return @Schema.Schema::object(
+        @Schema.Fields::one(
+          @Schema.Field::required("_tag", @Schema.Schema::literal(title)),
+        ),
+      )
+      .transform(decode=_ => err_val, encode=_ => title)
+      .annotate(
+        identifier="effect_HttpApiError_\{title}Encoded",
+        description=title,
+      )
+  }
+  @Schema.Schema::declare_(
     decode=j => {
       match HttpApiError::from_json(j) {
         Some(err) => err
@@ -842,23 +856,8 @@ pub fn HttpApiError::status_schema(
     },
     encode=err => err.to_json(),
     expected=title,
-    json_schema=error_json_schema(
-      if builtin_error_of_tag(title) is Some(_) {
-        [title]
-      } else {
-        []
-      },
-    ),
-  )
-  // Effect's built-in errors are components named after their encoded side.
-  if builtin_error_of_tag(title) is Some(_) {
-    schema.annotate(
-      identifier="effect_HttpApiError_\{title}Encoded",
-      description=title,
-    )
-  } else {
-    schema.annotate(description=title)
-  }
+    json_schema=error_json_schema([]),
+  ).annotate(description=title)
 }
 
 ///|
