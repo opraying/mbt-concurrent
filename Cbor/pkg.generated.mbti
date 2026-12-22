@@ -1,0 +1,123 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Cbor"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn bytes_equal(Bytes, Bytes) -> Bool
+
+pub fn cbor_equals(CborValue, CborValue) -> Bool
+
+pub fn days_in_month(Int32, Int32) -> Int32
+
+pub fn decode(Bytes, DecodeOptions) -> CborValue raise CborError
+
+pub fn decode_default(Bytes) -> CborValue raise CborError
+
+pub fn decode_first(Bytes, DecodeOptions) -> (CborValue, Int32) raise CborError
+
+pub fn decode_prefix(Bytes, DecodeOptions) -> (CborValue, Int32) raise CborError
+
+pub fn decode_prefix_at(Bytes, Int32, DecodeOptions) -> (CborValue, Int32) raise CborError
+
+pub fn decode_strict(Bytes, SortMode) -> CborValue raise CborError
+
+pub fn double_bits_to_float16_exact(Int64) -> Int32?
+
+pub fn double_bits_to_float32_exact(Int64) -> Int64?
+
+pub fn double_to_float16_exact(Double) -> Int32?
+
+pub fn double_to_float32_exact(Double) -> Int64?
+
+pub fn encode(CborValue, EncodeOptions) -> Bytes raise CborError
+
+pub fn encode_default(CborValue) -> Bytes raise CborError
+
+pub fn float16_to_double(Int32) -> Double
+
+pub fn float16_to_double_bits(Int32) -> Int64
+
+pub fn float32_to_double(Int64) -> Double
+
+pub fn float32_to_double_bits(Int64) -> Int64
+
+pub fn head_size_int(Int32) -> Int32
+
+pub fn head_size_u64(UInt64) -> Int32
+
+pub fn is_canonical_arg(Int32, UInt64) -> Bool
+
+pub fn to_diagnostic(CborValue) -> String
+
+pub fn validate(Bytes, DecodeOptions) -> Unit raise CborError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CborError {
+  CborError(kind~ : CborErrorKind, offset~ : Int32, value~ : Int64, message~ : String)
+}
+pub fn CborError::message(Self) -> String
+pub impl Show for CborError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum CborErrorKind {
+  UnexpectedEof
+  TrailingBytes
+  InvalidAdditionalInfo
+  UnexpectedBreak
+  InvalidIndefiniteChunk
+  InvalidUtf8
+  InvalidSimpleValue
+  MaxDepthExceeded
+  MaxElementsExceeded
+  DuplicateMapKey
+  NonCanonicalEncoding
+  UnsupportedValue
+}
+
+pub(all) enum CborValue {
+  Unsigned(UInt64)
+  Negative(UInt64)
+  Bytes(Bytes)
+  Text(String)
+  Array(Array[CborValue])
+  Map(Array[(CborValue, CborValue)])
+  Tag(UInt64, CborValue)
+  Bool(Bool)
+  Null
+  Undefined
+  Simple(Int32)
+  Float(Double)
+}
+
+pub(all) struct DecodeOptions {
+  max_depth : Int32
+  max_elements : Int32
+  reject_duplicate_keys : Bool
+  require_canonical : Bool
+  allow_trailing_bytes : Bool
+}
+pub fn DecodeOptions::default() -> Self
+pub fn DecodeOptions::strict() -> Self
+
+pub(all) struct EncodeOptions {
+  sort_mode : SortMode
+  shortest_float : Bool
+}
+pub fn EncodeOptions::ctap2() -> Self
+pub fn EncodeOptions::default() -> Self
+pub fn EncodeOptions::deterministic() -> Self
+
+pub(all) enum SortMode {
+  None
+  CoreDeterministic
+  Ctap2
+}
+
+// Type aliases
+
+// Traits

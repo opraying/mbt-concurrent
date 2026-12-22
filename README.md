@@ -6,7 +6,7 @@ Structured concurrency, typed outcomes, STM, streams, schema validation, network
 
 | Group | Packages |
 | --- | --- |
-| Pure Sync Core (zero `core/async`, zero FFI) | `Concurrent`, `ConcurrentKernel`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto` |
+| Pure Sync Core (zero `core/async`, zero FFI) | `Concurrent`, `ConcurrentKernel`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`, `Cbor` |
 | Structured Concurrency & Streams | `Async`, `Schedule`, `Layer`, `State`, `Persistence`, `Resilience`, `Stream` |
 | Platform, Net, HTTP & RPC | `Platform`, `PlatformCloudflare`, `Net`, `Http`, `HttpApi`, `Rpc`, `Cli`, `Encoding`, `GraphQL`, `Jose`, `Mcp` |
 | Observability & Testing | `Observe`, `Otlp`, `DevTools`, `Testing` |
@@ -38,7 +38,7 @@ async fn main {
 
 ## Design & Runtime Notes
 
-- **Sync vs Async split**: `Concurrent`, `ConcurrentKernel`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, and `Crypto` never import `moonbitlang/core/async`, keeping pure domain and validation packages lightweight and target-independent.
+- **Sync vs Async split**: `Concurrent`, `ConcurrentKernel`, `Data`, `Config`, `Stm`, `Schema`, `Protobuf`, `Crypto`, and `Cbor` never import `moonbitlang/core/async`, keeping pure domain and validation packages lightweight and target-independent.
 - **Structured supervision**: `Async` combinators (`all2`, `all_concurrent`, `race`, `timeout`) and `Stream` / `Channel` guarantee child fibers complete or are interrupted before returning, surfacing results as typed `@Concurrent.Outcome[A, E]` and `@Concurrent.Cause[E]` values.
 - **Host-engine FFI isolation**: All packages except `SqlSqlite`, `SqlD1`, and `PlatformCloudflare` contain zero raw FFI. `SqlSqlite` adapts to each target (`native` C amalgamation, `wasm` `moonbitlang/sqlite` host imports, and `js` `node:sqlite` on Node 22.5+). `SqlD1` and `PlatformCloudflare` isolate Cloudflare Workers / D1 / R2 / KV / Service Binding / Cache / Durable Object / Queue JS FFI inside `*_js.mbt` while providing tri-target types, `@Config.ConfigProvider`, `@Persistence.KeyValueStore`, `@Sql.SqlClient`, and `CfMemory*` test doubles on `native+wasm+js`.
 - **Experimental `core/async` opt-in**: Consumer packages that directly invoke `moonbitlang/core/async` APIs must declare `"allow-experimental-packages": [ "moonbitlang/core/async" ]` in `moon.pkg`.

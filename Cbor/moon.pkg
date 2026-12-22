@@ -1,0 +1,15 @@
+// Pure-MoonBit CBOR (RFC 8949 + CTAP2 canonical): CborValue data model,
+// strict/lenient decoding with depth/element limits and duplicate-key
+// detection, deterministic and CTAP2-canonical encoding, diagnostic
+// notation (zero FFI, zero core/async, native+wasm+js).
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "native+wasm+js"
+
+import {
+  "moonbitlang/core/encoding/utf8",
+} for "test"
