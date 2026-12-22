@@ -708,3 +708,52 @@ async test "PlatformCloudflare CfDurableObjectState::sql_client supports async w
     _ => fail("expected duplicate columns preserved via DO state sql_client")
   }
 }
+
+///|
+extern "js" fn ffi_test_invoke_cookie_worker(
+  global_name : String,
+) -> @js_async.Promise[String] =
+  #| async (globalName) => {
+  #|   const handler = globalThis[globalName];
+  #|   const req = new Request("https://worker.local/login", { method: "POST" });
+  #|   const resp = await handler(req, {}, {});
+  #|   const list = typeof resp.headers.getSetCookie === "function"
+  #|     ? resp.headers.getSetCookie()
+  #|     : [resp.headers.get("set-cookie") || ""];
+  #|   return list.join("|");
+  #| }
+
+///|
+async test "PlatformCloudflare CfWorker::serve_fetch emits multiple Set-Cookie headers from resp.cookies" {
+  @PlatformCloudflare.CfWorker::serve_fetch(
+    global_name="__test_cf_cookie_worker",
+    async fn(_req, _env, _ctx, _meta) noraise {
+      @async.sleep(0)
+      let base = @Http.HttpServerResponse::text("ok")
+      let with_sid = base.set_cookie(
+        "sid",
+        "tok123",
+        options=@Http.CookieOptions::new(
+          path="/",
+          http_only=true,
+          secure=true,
+          same_site=@Http.SameSite::Lax,
+        ),
+      ) catch {
+        _ => return @Http.HttpServerResponse::text("err", status=500)
+      }
+      with_sid.set_cookie(
+        "csrf",
+        "c456",
+        options=@Http.CookieOptions::new(path="/", http_only=false),
+      ) catch {
+        _ => @Http.HttpServerResponse::text("err", status=500)
+      }
+    },
+  )
+  let cookies = ffi_test_invoke_cookie_worker("__test_cf_cookie_worker").wait() catch {
+    err => fail(err.to_string())
+  }
+  assert_true(cookies.contains("sid=tok123"))
+  assert_true(cookies.contains("csrf=c456"))
+}

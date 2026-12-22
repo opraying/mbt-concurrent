@@ -249,13 +249,20 @@ fn build_headers_from_kv_arrays(
 
 ///|
 fn split_wire_headers(
-  headers : @Http.Headers,
+  resp : @Http.HttpServerResponse,
 ) -> (FixedArray[String], FixedArray[String]) {
   let keys : Array[String] = []
   let vals : Array[String] = []
-  for pair in headers.iter() {
+  for pair in resp.wire_headers().iter() {
     keys.push(pair.0)
     vals.push(pair.1)
+  }
+  if !resp.cookies.is_empty() {
+    let set_cookies = resp.cookies.to_set_cookie_headers() catch { _ => [] }
+    for sc in set_cookies {
+      keys.push("set-cookie")
+      vals.push(sc)
+    }
   }
   (FixedArray::from_array(keys), FixedArray::from_array(vals))
 }
@@ -284,7 +291,7 @@ fn is_null_body_status(status : Int32) -> Bool {
 ///|
 #warnings("-unused_async")
 fn response_to_web_js(resp : @Http.HttpServerResponse) -> JsVal {
-  let (h_keys, h_vals) = split_wire_headers(resp.wire_headers())
+  let (h_keys, h_vals) = split_wire_headers(resp)
   if is_null_body_status(resp.status) {
     return ffi_build_bytes_response(resp.status, h_keys, h_vals, false, b"")
   }
