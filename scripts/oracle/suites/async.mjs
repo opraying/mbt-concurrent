@@ -84,6 +84,29 @@ export const suite = {
         case "all": return Effect.all((op.items ?? []).map(taskOf))
         case "allResult": return Effect.all((op.items ?? []).map(taskOf), { mode: "result" })
         case "firstSuccessOf": return Effect.firstSuccessOf((op.items ?? []).map(taskOf))
+        case "mapBoth": return Effect.mapBoth(base, { onFailure: (e) => "e:" + e, onSuccess: (v) => "v:" + v })
+        case "orElseSucceed": return Effect.orElseSucceed(base, () => op.v)
+        case "ignore": return Effect.as(Effect.ignore(base), null)
+        case "catchSome": return Effect.catchIf(base, (e) => e === op.match, () => Effect.succeed(op.v))
+        case "when": return Effect.map(Effect.when(base, Effect.succeed(op.cond)), (o) => o && o._tag === "None" ? null : (o.value ?? o))
+        case "zipLeft": return Effect.flatMap(base, (a) => Effect.as(taskOf(op.other), a))
+        case "zipRight": return Effect.flatMap(base, () => taskOf(op.other))
+        case "result": return Effect.map(Effect.result(base), (r) => r._tag === "Success" ? { ok: r.success } : { err: r.failure })
+        case "forEach": {
+          const items = op.items ?? []
+          const failAt = op.failAt ?? -1
+          return Effect.forEach(items, (x, i) => i === failAt ? Effect.fail("fail@" + i) : Effect.succeed(x * 10 + i))
+        }
+        case "partition": {
+          const items = op.items ?? []
+          const mod = op.mod ?? 2
+          return Effect.partition(items, (x, i) => x % mod === 0 ? Effect.succeed(x + i) : Effect.fail("odd:" + x))
+        }
+        case "reduce": {
+          const items = op.items ?? []
+          const failOn = op.failOn ?? null
+          return Effect.reduce(items, () => op.init ?? 0, (acc, x, i) => x === failOn ? Effect.fail("stop:" + x) : Effect.succeed(acc + x + i))
+        }
         default: throw new Error("async oracle: unknown combinator " + op.t)
       }
     }
@@ -197,6 +220,11 @@ export const suite = {
             case "await":
               log.push({ t: "await", exit: encExit(yield* Effect.exit(Deferred.await(d))) })
               break
+            case "die": {
+              const ok = yield* Deferred.die(d, op.e)
+              log.push({ t: "die", ok })
+              break
+            }
             default:
               throw new Error("async oracle: unknown deferred op " + op.t)
           }
@@ -328,6 +356,22 @@ export const suite = {
               available = (yield* Semaphore.release(s, 0))
               log.push({ t: "resize", n: op.n, available })
               break
+            case "withPermits": {
+              const n = op.n ?? 1
+              const ex = yield* Effect.exit(s.withPermits(n)(taskOf(op.body)))
+              available = yield* Semaphore.release(s, 0)
+              log.push({ t: "withPermits", n, exit: encExit(ex), available })
+              break
+            }
+            case "withPermitsIfAvailable": {
+              const n = op.n ?? 1
+              const ex = yield* Effect.exit(
+                Effect.map(s.withPermitsIfAvailable(n)(taskOf(op.body)), (o) => o && o._tag === "None" ? null : (o.value ?? o))
+              )
+              available = yield* Semaphore.release(s, 0)
+              log.push({ t: "withPermitsIfAvailable", n, exit: encExit(ex), available })
+              break
+            }
             default:
               throw new Error("async oracle: unknown semaphore op " + op.t)
           }
@@ -675,7 +719,367 @@ export const suite = {
     ]
     for (const spec of supScripts) add(spec.id, "supervision", { kind: spec.kind, steps: spec.steps }, await runSup(spec))
 
-    return cases
+
+    // ---- Wave 27 additions: deep Task, Deferred, Latch, Semaphore, Finalizers, Supervision ----
+    const w27TaskCases = [
+      // mapBoth
+      { id: "w27/task/mapBoth-ok", base: { t: "succeed", v: 7 }, ops: [{ t: "mapBoth" }] },
+      { id: "w27/task/mapBoth-fail", base: { t: "fail", e: "bad" }, ops: [{ t: "mapBoth" }] },
+      { id: "w27/task/mapBoth-die", base: { t: "die", e: "boom" }, ops: [{ t: "mapBoth" }] },
+      { id: "w27/task/mapBoth-chain-flip", base: { t: "fail", e: "x" }, ops: [{ t: "mapBoth" }, { t: "flip" }] },
+      // orElseSucceed
+      { id: "w27/task/orElseSucceed-ok", base: { t: "succeed", v: 10 }, ops: [{ t: "orElseSucceed", v: 99 }] },
+      { id: "w27/task/orElseSucceed-fail", base: { t: "fail", e: "err" }, ops: [{ t: "orElseSucceed", v: 99 }] },
+      { id: "w27/task/orElseSucceed-die", base: { t: "die", e: "fatal" }, ops: [{ t: "orElseSucceed", v: 99 }] },
+      { id: "w27/task/orElseSucceed-null", base: { t: "fail", e: "e" }, ops: [{ t: "orElseSucceed", v: null }] },
+      // ignore
+      { id: "w27/task/ignore-ok", base: { t: "succeed", v: 42 }, ops: [{ t: "ignore" }] },
+      { id: "w27/task/ignore-fail", base: { t: "fail", e: "err" }, ops: [{ t: "ignore" }] },
+      { id: "w27/task/ignore-die", base: { t: "die", e: "fatal" }, ops: [{ t: "ignore" }] },
+      // catchSome
+      { id: "w27/task/catchSome-match", base: { t: "fail", e: "retry" }, ops: [{ t: "catchSome", match: "retry", v: "ok" }] },
+      { id: "w27/task/catchSome-nomatch", base: { t: "fail", e: "other" }, ops: [{ t: "catchSome", match: "retry", v: "ok" }] },
+      { id: "w27/task/catchSome-ok", base: { t: "succeed", v: 5 }, ops: [{ t: "catchSome", match: "retry", v: "ok" }] },
+      { id: "w27/task/catchSome-die", base: { t: "die", e: "retry" }, ops: [{ t: "catchSome", match: "retry", v: "ok" }] },
+      { id: "w27/task/catchSome-chain", base: { t: "fail", e: "b" }, ops: [{ t: "catchSome", match: "a", v: 1 }, { t: "catchSome", match: "b", v: 2 }] },
+      // when
+      { id: "w27/task/when-true-ok", base: { t: "succeed", v: 7 }, ops: [{ t: "when", cond: true }] },
+      { id: "w27/task/when-false-ok", base: { t: "succeed", v: 7 }, ops: [{ t: "when", cond: false }] },
+      { id: "w27/task/when-true-fail", base: { t: "fail", e: "e" }, ops: [{ t: "when", cond: true }] },
+      { id: "w27/task/when-false-fail", base: { t: "fail", e: "e" }, ops: [{ t: "when", cond: false }] },
+      { id: "w27/task/when-false-die", base: { t: "die", e: "d" }, ops: [{ t: "when", cond: false }] },
+      { id: "w27/task/when-true-die", base: { t: "die", e: "d" }, ops: [{ t: "when", cond: true }] },
+      // zipLeft / zipRight
+      { id: "w27/task/zipLeft-ok", base: { t: "succeed", v: 1 }, ops: [{ t: "zipLeft", other: { t: "succeed", v: 2 } }] },
+      { id: "w27/task/zipLeft-left-fail", base: { t: "fail", e: "L" }, ops: [{ t: "zipLeft", other: { t: "succeed", v: 2 } }] },
+      { id: "w27/task/zipLeft-right-fail", base: { t: "succeed", v: 1 }, ops: [{ t: "zipLeft", other: { t: "fail", e: "R" } }] },
+      { id: "w27/task/zipLeft-right-die", base: { t: "succeed", v: 1 }, ops: [{ t: "zipLeft", other: { t: "die", e: "D" } }] },
+      { id: "w27/task/zipRight-ok", base: { t: "succeed", v: 1 }, ops: [{ t: "zipRight", other: { t: "succeed", v: 2 } }] },
+      { id: "w27/task/zipRight-left-fail", base: { t: "fail", e: "L" }, ops: [{ t: "zipRight", other: { t: "succeed", v: 2 } }] },
+      { id: "w27/task/zipRight-right-fail", base: { t: "succeed", v: 1 }, ops: [{ t: "zipRight", other: { t: "fail", e: "R" } }] },
+      { id: "w27/task/zipRight-left-die", base: { t: "die", e: "D" }, ops: [{ t: "zipRight", other: { t: "succeed", v: 2 } }] },
+      // result
+      { id: "w27/task/result-ok", base: { t: "succeed", v: 12 }, ops: [{ t: "result" }] },
+      { id: "w27/task/result-fail", base: { t: "fail", e: "bad" }, ops: [{ t: "result" }] },
+      { id: "w27/task/result-die", base: { t: "die", e: "fatal" }, ops: [{ t: "result" }] },
+      // forEach
+      { id: "w27/task/forEach-empty", base: { t: "succeed", v: 0 }, ops: [{ t: "forEach", items: [] }] },
+      { id: "w27/task/forEach-single", base: { t: "succeed", v: 0 }, ops: [{ t: "forEach", items: [5] }] },
+      { id: "w27/task/forEach-three", base: { t: "succeed", v: 0 }, ops: [{ t: "forEach", items: [1, 2, 3] }] },
+      { id: "w27/task/forEach-fail-first", base: { t: "succeed", v: 0 }, ops: [{ t: "forEach", items: [1, 2, 3], failAt: 0 }] },
+      { id: "w27/task/forEach-fail-mid", base: { t: "succeed", v: 0 }, ops: [{ t: "forEach", items: [1, 2, 3], failAt: 1 }] },
+      { id: "w27/task/forEach-fail-last", base: { t: "succeed", v: 0 }, ops: [{ t: "forEach", items: [1, 2, 3], failAt: 2 }] },
+      // partition
+      { id: "w27/task/partition-empty", base: { t: "succeed", v: 0 }, ops: [{ t: "partition", items: [] }] },
+      { id: "w27/task/partition-all-pass", base: { t: "succeed", v: 0 }, ops: [{ t: "partition", items: [2, 4, 6], mod: 2 }] },
+      { id: "w27/task/partition-all-fail", base: { t: "succeed", v: 0 }, ops: [{ t: "partition", items: [1, 3, 5], mod: 2 }] },
+      { id: "w27/task/partition-mixed", base: { t: "succeed", v: 0 }, ops: [{ t: "partition", items: [0, 1, 2, 3, 4, 5], mod: 2 }] },
+      { id: "w27/task/partition-mod3", base: { t: "succeed", v: 0 }, ops: [{ t: "partition", items: [1, 2, 3, 4, 5, 6], mod: 3 }] },
+      // reduce
+      { id: "w27/task/reduce-empty", base: { t: "succeed", v: 0 }, ops: [{ t: "reduce", items: [], init: 10 }] },
+      { id: "w27/task/reduce-sum", base: { t: "succeed", v: 0 }, ops: [{ t: "reduce", items: [1, 2, 3, 4], init: 0 }] },
+      { id: "w27/task/reduce-nonzero-init", base: { t: "succeed", v: 0 }, ops: [{ t: "reduce", items: [10, 20], init: 5 }] },
+      { id: "w27/task/reduce-fail-mid", base: { t: "succeed", v: 0 }, ops: [{ t: "reduce", items: [1, 2, 3, 4], init: 0, failOn: 3 }] },
+      { id: "w27/task/reduce-fail-first", base: { t: "succeed", v: 0 }, ops: [{ t: "reduce", items: [9, 2], init: 0, failOn: 9 }] },
+      // deep combinator chains & defect preservation
+      { id: "w27/task/die-survives-option", base: { t: "die", e: "d" }, ops: [{ t: "option" }] },
+      { id: "w27/task/die-survives-isSuccess", base: { t: "die", e: "d" }, ops: [{ t: "isSuccess" }] },
+      { id: "w27/task/die-survives-isFailure", base: { t: "die", e: "d" }, ops: [{ t: "isFailure" }] },
+      { id: "w27/task/die-survives-flip", base: { t: "die", e: "d" }, ops: [{ t: "flip" }] },
+      { id: "w27/task/die-survives-catchAll", base: { t: "die", e: "d" }, ops: [{ t: "catchAll" }] },
+      { id: "w27/task/die-survives-orElse", base: { t: "die", e: "d" }, ops: [{ t: "orElse", alt: { t: "succeed", v: 1 } }] },
+      { id: "w27/task/die-survives-flatMap", base: { t: "die", e: "d" }, ops: [{ t: "flatMap", n: 1 }] },
+      { id: "w27/task/die-survives-filterOrFail", base: { t: "die", e: "d" }, ops: [{ t: "filterOrFail", min: 0 }] },
+      { id: "w27/task/chain-flip-map-flip", base: { t: "fail", e: 10 }, ops: [{ t: "flip" }, { t: "map", n: 5 }, { t: "flip" }] },
+      { id: "w27/task/chain-filter-catchSome-map", base: { t: "succeed", v: 2 }, ops: [{ t: "filterOrFail", min: 5 }, { t: "catchSome", match: "small:2", v: 100 }, { t: "map", n: 1 }] },
+      { id: "w27/task/chain-all-empty", base: { t: "succeed", v: 0 }, ops: [{ t: "all", items: [] }] },
+      { id: "w27/task/chain-all-die", base: { t: "succeed", v: 0 }, ops: [{ t: "all", items: [{ t: "succeed", v: 1 }, { t: "die", e: "d" }] }] },
+      { id: "w27/task/chain-firstSuccess-die-stops", base: { t: "succeed", v: 0 }, ops: [{ t: "firstSuccessOf", items: [{ t: "die", e: "d" }, { t: "succeed", v: 1 }] }] },
+      { id: "w27/task/chain-fail-mapError-catchAll", base: { t: "fail", e: "x" }, ops: [{ t: "mapError" }, { t: "catchAll" }] },
+      { id: "w27/task/chain-succeed-as-zip", base: { t: "succeed", v: 1 }, ops: [{ t: "as", v: "hi" }, { t: "zip", other: { t: "succeed", v: true } }] }
+    ]
+    for (const spec of w27TaskCases) {
+      let eff = taskOf(spec.base)
+      for (const op of spec.ops) eff = applyTask(eff, op)
+      add(spec.id, "task", { base: spec.base, ops: spec.ops }, await runExit(eff))
+    }
+
+    // ---- Wave 27: Deferred with die + concurrent waiters ----
+    const w27DeferredScripts = [
+      { id: "w27/deferred/die", ops: [{ t: "die", e: "boom" }, { t: "isDone" }, { t: "poll" }, { t: "await" }] },
+      { id: "w27/deferred/die-then-succeed", ops: [{ t: "die", e: "boom" }, { t: "succeed", v: 1 }, { t: "await" }] },
+      { id: "w27/deferred/succeed-then-die", ops: [{ t: "succeed", v: 1 }, { t: "die", e: "boom" }, { t: "await" }] },
+      { id: "w27/deferred/fail-then-die", ops: [{ t: "fail", e: "err" }, { t: "die", e: "boom" }, { t: "await" }] },
+      { id: "w27/deferred/die-twice", ops: [{ t: "die", e: "d1" }, { t: "die", e: "d2" }, { t: "isDone" }, { t: "await" }] },
+      { id: "w27/deferred/die-then-fail", ops: [{ t: "die", e: "d1" }, { t: "fail", e: "e1" }, { t: "poll" }] }
+    ]
+    for (const spec of w27DeferredScripts) add(spec.id, "deferred", { ops: spec.ops }, await runDeferred(spec.ops))
+
+    // Concurrent Deferred waiters
+    const runDeferredAsync = (steps) =>
+      Effect.gen(function*() {
+        const d = yield* Deferred.make()
+        const waiters = {}
+        const log = []
+        const pollAll = () => {
+          const out = {}
+          for (const k of Object.keys(waiters).sort()) {
+            const p = waiters[k].pollUnsafe()
+            out[k] = p === undefined ? { done: false } : { done: true, exit: encExit(p) }
+          }
+          return out
+        }
+        for (const step of steps) {
+          switch (step.t) {
+            case "forkAwait":
+              waiters[step.id] = yield* Effect.forkChild(Deferred.await(d))
+              yield* Effect.yieldNow
+              yield* Effect.yieldNow
+              break
+            case "succeed": {
+              const ok = yield* Deferred.succeed(d, step.v)
+              yield* Effect.yieldNow
+              yield* Effect.yieldNow
+              log.push({ t: "succeed", ok, waiters: pollAll() })
+              continue
+            }
+            case "fail": {
+              const ok = yield* Deferred.fail(d, step.e)
+              yield* Effect.yieldNow
+              yield* Effect.yieldNow
+              log.push({ t: "fail", ok, waiters: pollAll() })
+              continue
+            }
+            case "die": {
+              const ok = yield* Deferred.die(d, step.e)
+              yield* Effect.yieldNow
+              yield* Effect.yieldNow
+              log.push({ t: "die", ok, waiters: pollAll() })
+              continue
+            }
+            case "interrupt":
+              yield* Fiber.interrupt(waiters[step.id])
+              yield* Effect.yieldNow
+              break
+            default:
+              throw new Error("async oracle: unknown deferredAsync step " + step.t)
+          }
+          log.push({ t: step.t, ...(step.id ? { id: step.id } : {}), waiters: pollAll() })
+        }
+        for (const k of Object.keys(waiters)) {
+          if (waiters[k].pollUnsafe() === undefined) yield* Fiber.interrupt(waiters[k])
+        }
+        return { log }
+      }).pipe(Effect.runPromise)
+
+    const deferredAsyncScripts = [
+      { id: "w27/deferredAsync/one-waiter-succeed", steps: [{ t: "forkAwait", id: "w1" }, { t: "succeed", v: 42 }] },
+      { id: "w27/deferredAsync/three-waiters-succeed", steps: [{ t: "forkAwait", id: "w1" }, { t: "forkAwait", id: "w2" }, { t: "forkAwait", id: "w3" }, { t: "succeed", v: "hi" }] },
+      { id: "w27/deferredAsync/two-waiters-fail", steps: [{ t: "forkAwait", id: "w1" }, { t: "forkAwait", id: "w2" }, { t: "fail", e: "err" }] },
+      { id: "w27/deferredAsync/two-waiters-die", steps: [{ t: "forkAwait", id: "w1" }, { t: "forkAwait", id: "w2" }, { t: "die", e: "boom" }] },
+      { id: "w27/deferredAsync/interrupt-one-of-two", steps: [{ t: "forkAwait", id: "w1" }, { t: "forkAwait", id: "w2" }, { t: "interrupt", id: "w1" }, { t: "succeed", v: 7 }] },
+      { id: "w27/deferredAsync/late-waiter-after-succeed", steps: [{ t: "succeed", v: 99 }, { t: "forkAwait", id: "w1" }] },
+      { id: "w27/deferredAsync/late-waiter-after-fail", steps: [{ t: "fail", e: "nope" }, { t: "forkAwait", id: "w1" }] },
+      { id: "w27/deferredAsync/second-complete-ignored", steps: [{ t: "forkAwait", id: "w1" }, { t: "succeed", v: 1 }, { t: "fail", e: "ignored" }, { t: "forkAwait", id: "w2" }] },
+      { id: "w27/deferredAsync/interrupt-all-then-succeed", steps: [{ t: "forkAwait", id: "w1" }, { t: "interrupt", id: "w1" }, { t: "succeed", v: 5 }] },
+      { id: "w27/deferredAsync/four-waiters-mixed-interrupt", steps: [{ t: "forkAwait", id: "w1" }, { t: "forkAwait", id: "w2" }, { t: "forkAwait", id: "w3" }, { t: "forkAwait", id: "w4" }, { t: "interrupt", id: "w2" }, { t: "interrupt", id: "w4" }, { t: "fail", e: "done" }] }
+    ]
+    for (const spec of deferredAsyncScripts) add(spec.id, "deferredAsync", { steps: spec.steps }, await runDeferredAsync(spec.steps))
+
+    // ---- Wave 27: Concurrent Latch scripts ----
+    const runLatchAsync = (spec) =>
+      Effect.gen(function*() {
+        const l = yield* Latch.make(spec.open)
+        const waiters = {}
+        const log = []
+        const pollAll = () => {
+          const out = {}
+          for (const k of Object.keys(waiters).sort()) {
+            const p = waiters[k].pollUnsafe()
+            out[k] = p === undefined ? { done: false } : { done: true, ok: Exit.isSuccess(p) }
+          }
+          return out
+        }
+        for (const step of spec.steps) {
+          switch (step.t) {
+            case "forkAwait":
+              waiters[step.id] = yield* Effect.forkChild(l.await)
+              yield* Effect.yieldNow
+              yield* Effect.yieldNow
+              break
+            case "open": {
+              const changed = yield* l.open
+              yield* Effect.yieldNow
+              yield* Effect.yieldNow
+              log.push({ t: "open", changed, waiters: pollAll() })
+              continue
+            }
+            case "close": {
+              const changed = yield* l.close
+              yield* Effect.yieldNow
+              log.push({ t: "close", changed, waiters: pollAll() })
+              continue
+            }
+            case "release": {
+              yield* l.release
+              yield* Effect.yieldNow
+              yield* Effect.yieldNow
+              log.push({ t: "release", waiters: pollAll() })
+              continue
+            }
+            case "interrupt":
+              yield* Fiber.interrupt(waiters[step.id])
+              yield* Effect.yieldNow
+              break
+            default:
+              throw new Error("async oracle: unknown latchAsync step " + step.t)
+          }
+          log.push({ t: step.t, ...(step.id ? { id: step.id } : {}), waiters: pollAll() })
+        }
+        for (const k of Object.keys(waiters)) {
+          if (waiters[k].pollUnsafe() === undefined) yield* Fiber.interrupt(waiters[k])
+        }
+        return { log }
+      }).pipe(Effect.runPromise)
+
+    const latchAsyncScripts = [
+      { id: "w27/latchAsync/closed-one-waiter-open", open: false, steps: [{ t: "forkAwait", id: "w1" }, { t: "open" }] },
+      { id: "w27/latchAsync/closed-three-waiters-open", open: false, steps: [{ t: "forkAwait", id: "w1" }, { t: "forkAwait", id: "w2" }, { t: "forkAwait", id: "w3" }, { t: "open" }] },
+      { id: "w27/latchAsync/open-stays-open-for-late-waiter", open: false, steps: [{ t: "forkAwait", id: "w1" }, { t: "open" }, { t: "forkAwait", id: "w2" }] },
+      { id: "w27/latchAsync/release-wakes-current-but-stays-closed", open: false, steps: [{ t: "forkAwait", id: "w1" }, { t: "forkAwait", id: "w2" }, { t: "release" }, { t: "forkAwait", id: "w3" }] },
+      { id: "w27/latchAsync/release-twice-batches", open: false, steps: [{ t: "forkAwait", id: "w1" }, { t: "release" }, { t: "forkAwait", id: "w2" }, { t: "release" }] },
+      { id: "w27/latchAsync/open-close-blocks-new", open: true, steps: [{ t: "forkAwait", id: "w1" }, { t: "close" }, { t: "forkAwait", id: "w2" }, { t: "open" }] },
+      { id: "w27/latchAsync/interrupt-waiter-then-open", open: false, steps: [{ t: "forkAwait", id: "w1" }, { t: "forkAwait", id: "w2" }, { t: "interrupt", id: "w1" }, { t: "open" }] },
+      { id: "w27/latchAsync/release-no-waiters-stays-closed", open: false, steps: [{ t: "release" }, { t: "forkAwait", id: "w1" }] },
+      { id: "w27/latchAsync/open-close-release-cycle", open: false, steps: [{ t: "forkAwait", id: "w1" }, { t: "open" }, { t: "close" }, { t: "forkAwait", id: "w2" }, { t: "release" }, { t: "forkAwait", id: "w3" }] },
+      { id: "w27/latchAsync/initially-open-waiters-immediate", open: true, steps: [{ t: "forkAwait", id: "w1" }, { t: "forkAwait", id: "w2" }] }
+    ]
+    for (const spec of latchAsyncScripts) add(spec.id, "latchAsync", { open: spec.open, steps: spec.steps }, await runLatchAsync(spec))
+
+    // ---- Wave 27: Semaphore withPermits / withPermitsIfAvailable / resize edges ----
+    const w27SemScripts = [
+      { id: "w27/sem/withPermits-ok", permits: 2, ops: [{ t: "withPermits", n: 1, body: { t: "succeed", v: 10 } }, { t: "available" }] },
+      { id: "w27/sem/withPermits-all-ok", permits: 3, ops: [{ t: "withPermits", n: 3, body: { t: "succeed", v: "ok" } }, { t: "available" }] },
+      { id: "w27/sem/withPermits-fail-releases", permits: 2, ops: [{ t: "withPermits", n: 2, body: { t: "fail", e: "boom" } }, { t: "available" }] },
+      { id: "w27/sem/withPermits-die-releases", permits: 2, ops: [{ t: "withPermits", n: 2, body: { t: "die", e: "fatal" } }, { t: "available" }] },
+      { id: "w27/sem/withPermits-zero-permits", permits: 1, ops: [{ t: "withPermits", n: 0, body: { t: "succeed", v: 5 } }, { t: "available" }] },
+      { id: "w27/sem/withPermits-after-partial-take", permits: 3, ops: [{ t: "tryAcquire", n: 1 }, { t: "withPermits", n: 2, body: { t: "succeed", v: 7 } }, { t: "available" }] },
+      { id: "w27/sem/withPermits-fail-after-partial-take", permits: 3, ops: [{ t: "tryAcquire", n: 1 }, { t: "withPermits", n: 2, body: { t: "fail", e: "e" } }, { t: "available" }] },
+      { id: "w27/sem/withPermitsIfAvailable-some", permits: 2, ops: [{ t: "withPermitsIfAvailable", n: 2, body: { t: "succeed", v: 42 } }, { t: "available" }] },
+      { id: "w27/sem/withPermitsIfAvailable-none", permits: 2, ops: [{ t: "tryAcquire", n: 1 }, { t: "withPermitsIfAvailable", n: 2, body: { t: "succeed", v: 42 } }, { t: "available" }] },
+      { id: "w27/sem/withPermitsIfAvailable-fail-releases", permits: 2, ops: [{ t: "withPermitsIfAvailable", n: 1, body: { t: "fail", e: "e" } }, { t: "available" }] },
+      { id: "w27/sem/withPermitsIfAvailable-die-releases", permits: 2, ops: [{ t: "withPermitsIfAvailable", n: 1, body: { t: "die", e: "d" } }, { t: "available" }] },
+      { id: "w27/sem/withPermitsIfAvailable-zero-cap", permits: 0, ops: [{ t: "withPermitsIfAvailable", n: 1, body: { t: "succeed", v: 1 } }, { t: "available" }] },
+      { id: "w27/sem/withPermitsIfAvailable-zero-req", permits: 0, ops: [{ t: "withPermitsIfAvailable", n: 0, body: { t: "succeed", v: 1 } }, { t: "available" }] },
+      { id: "w27/sem/resize-down-to-taken-exact", permits: 5, ops: [{ t: "tryAcquire", n: 3 }, { t: "resize", n: 3 }, { t: "available" }, { t: "release", n: 2 }, { t: "available" }, { t: "release", n: 1 }, { t: "available" }] },
+      { id: "w27/sem/resize-up-then-withPermits", permits: 1, ops: [{ t: "resize", n: 4 }, { t: "withPermits", n: 4, body: { t: "succeed", v: 99 } }, { t: "available" }] },
+      { id: "w27/sem/resize-up-while-full-taken", permits: 2, ops: [{ t: "tryAcquire", n: 2 }, { t: "resize", n: 5 }, { t: "available" }, { t: "withPermits", n: 3, body: { t: "succeed", v: 7 } }, { t: "available" }] },
+      { id: "w27/sem/tryAcquire-then-withPermitsIfAvailable-exact", permits: 4, ops: [{ t: "tryAcquire", n: 1 }, { t: "withPermitsIfAvailable", n: 3, body: { t: "succeed", v: 12 } }, { t: "available" }] },
+      { id: "w27/sem/releaseAll-then-withPermits", permits: 3, ops: [{ t: "tryAcquire", n: 3 }, { t: "releaseAll" }, { t: "withPermits", n: 2, body: { t: "succeed", v: 8 } }, { t: "available" }] },
+      { id: "w27/sem/releaseAll-after-resize-up", permits: 2, ops: [{ t: "tryAcquire", n: 2 }, { t: "resize", n: 5 }, { t: "releaseAll" }, { t: "available" }] },
+      { id: "w27/sem/multiple-withPermits-sequence", permits: 2, ops: [{ t: "withPermits", n: 1, body: { t: "succeed", v: 1 } }, { t: "withPermits", n: 2, body: { t: "fail", e: "e" } }, { t: "withPermitsIfAvailable", n: 2, body: { t: "succeed", v: 3 } }, { t: "available" }] }
+    ]
+    for (const spec of w27SemScripts) add(spec.id, "semaphore", { permits: spec.permits, ops: spec.ops }, await runSem(spec))
+
+    // ---- Wave 27: Finalizers (ensuring / onInterrupt / onExit) ----
+    const runFinalizer = (spec) =>
+      Effect.gen(function*() {
+        const events = []
+        let body
+        switch (spec.kind) {
+          case "succeed": body = Effect.sync(() => { events.push("body"); return spec.v }); break
+          case "fail": body = Effect.suspend(() => { events.push("body"); return Effect.fail(spec.e) }); break
+          case "die": body = Effect.suspend(() => { events.push("body"); return Effect.die(spec.e) }); break
+          case "never": body = Effect.suspend(() => { events.push("body"); return Effect.never }); break
+          default: throw new Error("unknown finalizer kind " + spec.kind)
+        }
+        for (const h of spec.hooks) {
+          if (h.t === "ensuring") {
+            body = Effect.ensuring(body, Effect.sync(() => { events.push("ensuring:" + h.label) }))
+          } else if (h.t === "onInterrupt") {
+            body = Effect.onInterrupt(body, () => Effect.sync(() => { events.push("onInterrupt:" + h.label) }))
+          } else if (h.t === "onExit") {
+            body = Effect.onExit(body, (ex) => Effect.sync(() => { events.push("onExit:" + h.label + ":" + (Exit.isSuccess(ex) ? "ok" : (Cause.hasInterruptsOnly(ex.cause) ? "int" : (Cause.hasFails(ex.cause) ? "fail" : "die")))) }))
+          }
+        }
+        if (spec.interrupt) {
+          const f = yield* Effect.forkChild(body)
+          yield* Effect.yieldNow
+          yield* Effect.yieldNow
+          yield* Fiber.interrupt(f)
+          const ex = yield* Fiber.await(f)
+          return { exit: encExit(ex), events }
+        } else {
+          const ex = yield* Effect.exit(body)
+          return { exit: encExit(ex), events }
+        }
+      }).pipe(Effect.runPromise)
+
+    const finalizerScripts = [
+      { id: "w27/fin/ensuring-succeed", kind: "succeed", v: 1, hooks: [{ t: "ensuring", label: "a" }], interrupt: false },
+      { id: "w27/fin/ensuring-fail", kind: "fail", e: "err", hooks: [{ t: "ensuring", label: "a" }], interrupt: false },
+      { id: "w27/fin/ensuring-die", kind: "die", e: "boom", hooks: [{ t: "ensuring", label: "a" }], interrupt: false },
+      { id: "w27/fin/ensuring-interrupt", kind: "never", hooks: [{ t: "ensuring", label: "a" }], interrupt: true },
+      { id: "w27/fin/ensuring-nested-order-ok", kind: "succeed", v: 2, hooks: [{ t: "ensuring", label: "inner" }, { t: "ensuring", label: "outer" }], interrupt: false },
+      { id: "w27/fin/ensuring-nested-order-fail", kind: "fail", e: "e", hooks: [{ t: "ensuring", label: "inner" }, { t: "ensuring", label: "outer" }], interrupt: false },
+      { id: "w27/fin/ensuring-nested-order-int", kind: "never", hooks: [{ t: "ensuring", label: "inner" }, { t: "ensuring", label: "outer" }], interrupt: true },
+      { id: "w27/fin/onInterrupt-succeed-skipped", kind: "succeed", v: 1, hooks: [{ t: "onInterrupt", label: "a" }], interrupt: false },
+      { id: "w27/fin/onInterrupt-fail-skipped", kind: "fail", e: "e", hooks: [{ t: "onInterrupt", label: "a" }], interrupt: false },
+      { id: "w27/fin/onInterrupt-die-skipped", kind: "die", e: "d", hooks: [{ t: "onInterrupt", label: "a" }], interrupt: false },
+      { id: "w27/fin/onInterrupt-fires", kind: "never", hooks: [{ t: "onInterrupt", label: "a" }], interrupt: true },
+      { id: "w27/fin/onInterrupt-nested", kind: "never", hooks: [{ t: "onInterrupt", label: "inner" }, { t: "onInterrupt", label: "outer" }], interrupt: true },
+      { id: "w27/fin/onExit-succeed", kind: "succeed", v: 9, hooks: [{ t: "onExit", label: "x" }], interrupt: false },
+      { id: "w27/fin/onExit-fail", kind: "fail", e: "e", hooks: [{ t: "onExit", label: "x" }], interrupt: false },
+      { id: "w27/fin/onExit-die", kind: "die", e: "d", hooks: [{ t: "onExit", label: "x" }], interrupt: false },
+      { id: "w27/fin/onExit-interrupt", kind: "never", hooks: [{ t: "onExit", label: "x" }], interrupt: true },
+      { id: "w27/fin/mixed-hooks-succeed", kind: "succeed", v: 3, hooks: [{ t: "onInterrupt", label: "i" }, { t: "ensuring", label: "e" }, { t: "onExit", label: "x" }], interrupt: false },
+      { id: "w27/fin/mixed-hooks-interrupt", kind: "never", hooks: [{ t: "onInterrupt", label: "i" }, { t: "ensuring", label: "e" }, { t: "onExit", label: "x" }], interrupt: true }
+    ]
+    for (const spec of finalizerScripts) add(spec.id, "finalizer", spec, await runFinalizer(spec))
+
+    // ---- Wave 27: Deeper Supervision (FiberMap / FiberHandle / FiberSet) ----
+    const w27SupScripts = [
+      // FiberMap
+      { id: "w27/sup/map-overwrite-3-times", kind: "map", steps: [["run", "a", "k1", ["fin", "A"]], ["run", "b", "k1", ["fin", "B"]], ["run", "c", "k1", ["fin", "C"]], ["size"], ["close"]] },
+      { id: "w27/sup/map-onlyIfMissing-fin", kind: "map", steps: [["run", "a", "k1", ["fin", "A"]], ["runMissing", "b", "k1", ["fin", "B"]], ["poll", "a"], ["poll", "b"], ["size"], ["close"]] },
+      { id: "w27/sup/map-remove-missing-twice", kind: "map", steps: [["remove", "x"], ["remove", "y"], ["size"]] },
+      { id: "w27/sup/map-three-keys-remove-mid", kind: "map", steps: [["run", "a", "k1", ["fin", "A"]], ["run", "b", "k2", ["fin", "B"]], ["run", "c", "k3", ["fin", "C"]], ["remove", "k2"], ["poll", "b"], ["size"], ["close"]] },
+      { id: "w27/sup/map-clear-then-reinsert", kind: "map", steps: [["run", "a", "k1", ["fin", "A"]], ["clear"], ["size"], ["run", "b", "k1", ["ok", 9]], ["poll", "b"], ["size"]] },
+      { id: "w27/sup/map-two-gates-staggered", kind: "map", steps: [["run", "a", "k1", ["gate", "g1"]], ["run", "b", "k2", ["gate", "g2"]], ["size"], ["open", "g1"], ["size"], ["open", "g2"], ["size"]] },
+      { id: "w27/sup/map-fail-then-onlyIfMissing", kind: "map", steps: [["run", "a", "k1", ["fail", "e"]], ["poll", "a"], ["runMissing", "b", "k1", ["ok", 7]], ["poll", "b"], ["size"]] },
+      { id: "w27/sup/map-awaitEmpty-after-clear", kind: "map", steps: [["run", "a", "k1", ["never"]], ["forkAwaitEmpty", "w"], ["clear"], ["pollAwaitEmpty", "w"], ["size"]] },
+      // FiberHandle
+      { id: "w27/sup/handle-overwrite-3-times", kind: "handle", steps: [["run", "a", ["fin", "A"]], ["run", "b", ["fin", "B"]], ["run", "c", ["fin", "C"]], ["size"], ["close"]] },
+      { id: "w27/sup/handle-onlyIfMissing-after-fail", kind: "handle", steps: [["run", "a", ["fail", "e"]], ["poll", "a"], ["runMissing", "b", ["ok", 5]], ["poll", "b"], ["size"]] },
+      { id: "w27/sup/handle-clear-then-run", kind: "handle", steps: [["run", "a", ["fin", "A"]], ["clear"], ["size"], ["run", "b", ["fin", "B"]], ["size"], ["close"]] },
+      { id: "w27/sup/handle-clear-empty-twice", kind: "handle", steps: [["clear"], ["clear"], ["size"]] },
+      { id: "w27/sup/handle-awaitEmpty-after-clear", kind: "handle", steps: [["run", "a", ["never"]], ["forkAwaitEmpty", "w"], ["clear"], ["pollAwaitEmpty", "w"]] },
+      { id: "w27/sup/handle-awaitEmpty-after-close", kind: "handle", steps: [["run", "a", ["never"]], ["forkAwaitEmpty", "w"], ["close"], ["pollAwaitEmpty", "w"]] },
+      // FiberSet
+      { id: "w27/sup/set-three-clear-fin", kind: "set", steps: [["run", "a", ["fin", "A"]], ["run", "b", ["fin", "B"]], ["run", "c", ["fin", "C"]], ["size"], ["clear"], ["size"]] },
+      { id: "w27/sup/set-two-gates-staggered", kind: "set", steps: [["run", "a", ["gate", "g1"]], ["run", "b", ["gate", "g2"]], ["size"], ["open", "g1"], ["size"], ["open", "g2"], ["size"]] },
+      { id: "w27/sup/set-ok-and-fail-mixed", kind: "set", steps: [["run", "a", ["ok", 1]], ["run", "b", ["fail", "e"]], ["poll", "a"], ["poll", "b"], ["size"]] },
+      { id: "w27/sup/set-close-mixed-done-and-running", kind: "set", steps: [["run", "a", ["fin", "A"]], ["run", "b", ["ok", 2]], ["run", "c", ["fin", "C"]], ["size"], ["close"], ["size"]] }
+    ]
+    for (const spec of w27SupScripts) add(spec.id, "supervision", { kind: spec.kind, steps: spec.steps }, await runSup(spec))
+
+    // ---- Wave 27: Deeper Clock scripts ----
+    const w27ClockScripts = [
+      { id: "w27/clock/sleep-zero-ms", steps: [{ t: "forkSleep", id: "a", ms: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/sleep-negative-ms", steps: [{ t: "forkSleep", id: "a", ms: -50 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/timeout-exact-boundary", steps: [{ t: "forkTimeoutOption", id: "a", sleep: 100, ms: 100 }, { t: "adjust", ms: 99 }, { t: "adjust", ms: 1 }] },
+      { id: "w27/clock/timeout-zero-sleep", steps: [{ t: "forkTimeoutOption", id: "a", sleep: 0, ms: 50 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/timeout-zero-timeout", steps: [{ t: "forkTimeoutOption", id: "a", sleep: 50, ms: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/race-sleeps-left-fast", steps: [{ t: "forkRaceSleeps", id: "r", left: 20, right: 100 }, { t: "adjust", ms: 20 }] },
+      { id: "w27/clock/race-sleeps-right-fast", steps: [{ t: "forkRaceSleeps", id: "r", left: 100, right: 20 }, { t: "adjust", ms: 20 }] },
+      { id: "w27/clock/race-sleeps-interrupt", steps: [{ t: "forkRaceSleeps", id: "r", left: 100, right: 200 }, { t: "adjust", ms: 50 }, { t: "interrupt", id: "r" }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/chained-interrupt-mid", steps: [{ t: "forkChained", id: "c", ms1: 50, ms2: 100 }, { t: "adjust", ms: 60 }, { t: "interrupt", id: "c" }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/setTime-backward-then-forward", steps: [{ t: "setTime", ms: 500 }, { t: "forkSleepThenTime", id: "a", ms: 100 }, { t: "setTime", ms: 200 }, { t: "setTime", ms: 600 }] },
+      { id: "w27/clock/four-staggered", steps: [{ t: "forkSleepThenTime", id: "a", ms: 10 }, { t: "forkSleepThenTime", id: "b", ms: 20 }, { t: "forkSleepThenTime", id: "c", ms: 30 }, { t: "forkSleepThenTime", id: "d", ms: 40 }, { t: "adjust", ms: 25 }, { t: "adjust", ms: 15 }] },
+      { id: "w27/clock/interrupt-already-done", steps: [{ t: "forkSleep", id: "a", ms: 10 }, { t: "adjust", ms: 10 }, { t: "interrupt", id: "a" }] }
+    ]
+    for (const spec of w27ClockScripts) add(spec.id, "clock", { steps: spec.steps }, await runClock(spec))
+
     return cases
   }
 }

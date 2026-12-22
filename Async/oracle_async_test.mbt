@@ -184,6 +184,127 @@ fn oasync_apply(
       })
       @Async.Task::first_success_of(tasks[:])
     }
+    "mapBoth" =>
+      base.map_both(on_failure=e => Json::string("e:" + oasync_as_str(e)), on_success=v => {
+        Json::string("v:" + oasync_as_str(v))
+      })
+    "orElseSucceed" => {
+      let v = oasync_json_val(m.get("v"))
+      base.or_else_succeed(() => v)
+    }
+    "ignore" => base.ignore().as_(Json::null())
+    "catchSome" => {
+      let match_val = oasync_json_val(m.get("match"))
+      let v = oasync_json_val(m.get("v"))
+      base.catch_some(e => {
+        if e == match_val {
+          Some(@Async.Task::succeed(v))
+        } else {
+          None
+        }
+      })
+    }
+    "when" => {
+      let cond = match m.get("cond") {
+        Some(True) => true
+        _ => false
+      }
+      base
+      .when(() => cond)
+      .map(opt => {
+        match opt {
+          Some(v) => v
+          None => Json::null()
+        }
+      })
+    }
+    "zipLeft" => {
+      let other = oasync_task_of(oasync_json_val(m.get("other")))
+      base.flat_map(a => other.as_(a))
+    }
+    "zipRight" => {
+      let other = oasync_task_of(oasync_json_val(m.get("other")))
+      base.flat_map(_ => other)
+    }
+    "result" =>
+      base
+      .result()
+      .map(r => {
+        let j : Json = match r {
+          Ok(v) => { "ok": v }
+          Err(e) => { "err": e }
+        }
+        j
+      })
+      .map_error(_ => Json::null())
+    "forEach" => {
+      let items = match m.get("items") {
+        Some(Array(xs)) => xs
+        _ => []
+      }
+      let fail_at = match m.get("failAt") {
+        Some(Number(n, ..)) => n.to_int()
+        _ => -1
+      }
+      @Async.Task::for_each(items, (x, i) => {
+        if i == fail_at {
+          @Async.Task::fail(Json::string("fail@\{i}"))
+        } else {
+          let n = match x {
+            Number(d, ..) => d
+            _ => 0.0
+          }
+          @Async.Task::succeed(Json::number(n * 10.0 + i.to_double()))
+        }
+      }).map(xs => Json::array(xs))
+    }
+    "partition" => {
+      let items = match m.get("items") {
+        Some(Array(xs)) => xs
+        _ => []
+      }
+      let mod_n = match m.get("mod") {
+        Some(Number(n, ..)) => n.to_int()
+        _ => 2
+      }
+      @Async.Task::partition(items, (x, i) => {
+        let n = match x {
+          Number(d, ..) => d.to_int()
+          _ => 0
+        }
+        if n % mod_n == 0 {
+          @Async.Task::succeed(Json::number((n + i).to_double()))
+        } else {
+          @Async.Task::fail(Json::string("odd:\{n}"))
+        }
+      }).map(pair => Json::array([Json::array(pair.0), Json::array(pair.1)]))
+    }
+    "reduce" => {
+      let items = match m.get("items") {
+        Some(Array(xs)) => xs
+        _ => []
+      }
+      let init = match m.get("init") {
+        Some(Number(n, ..)) => n
+        _ => 0.0
+      }
+      let fail_on = m.get("failOn")
+      @Async.Task::reduce(items, Json::number(init), (acc, x, i) => {
+        if fail_on is Some(f) && f == x {
+          @Async.Task::fail(Json::string("stop:" + oasync_as_str(x)))
+        } else {
+          let a = match acc {
+            Number(d, ..) => d
+            _ => 0.0
+          }
+          let n = match x {
+            Number(d, ..) => d
+            _ => 0.0
+          }
+          @Async.Task::succeed(Json::number(a + n + i.to_double()))
+        }
+      })
+    }
     _ => fail("async oracle: unknown combinator \{t}")
   }
 }
@@ -230,6 +351,13 @@ async fn oasync_deferred(input : Json) -> Json {
         log.push({ "t": "poll", "exit": exit })
       }
       "await" => log.push({ "t": "await", "exit": oasync_enc_exit(d.wait()) })
+      "die" => {
+        let ok = d.die({
+          message: oasync_as_str(oasync_json_val(o.get("e"))),
+          location: "",
+        })
+        log.push({ "t": "die", "ok": Json::boolean(ok) })
+      }
       _ => fail("async oracle: unknown deferred op \{t}")
     }
   }
@@ -277,7 +405,7 @@ async fn oasync_latch(input : Json) -> Json {
 }
 
 ///|
-fn oasync_sem(input : Json) -> Json raise {
+async fn oasync_sem(input : Json) -> Json {
   guard input is Object(spec) && spec.get("ops") is Some(Array(ops)) else {
     fail("async oracle: bad semaphore input")
   }
@@ -325,6 +453,36 @@ fn oasync_sem(input : Json) -> Json raise {
         log.push({
           "t": "resize",
           "n": Json::number(n.to_double()),
+          "available": Json::number(s.available_permits().to_double()),
+        })
+      }
+      "withPermits" => {
+        let n = oasync_i32(o.get("n"))
+        let body = oasync_task_of(oasync_json_val(o.get("body")))
+        let out = s.with_permits(n, () => body.run_exit().to_outcome())
+        log.push({
+          "t": "withPermits",
+          "n": Json::number(n.to_double()),
+          "exit": oasync_enc_exit(@Concurrent.Exit::from_outcome(out)),
+          "available": Json::number(s.available_permits().to_double()),
+        })
+      }
+      "withPermitsIfAvailable" => {
+        let n = oasync_i32(o.get("n"))
+        let body = oasync_task_of(oasync_json_val(o.get("body")))
+        let out = s.with_permits_if_available(n, () => {
+          body.run_exit().to_outcome()
+        })
+        let mapped_exit : @Concurrent.Exit[Json, Json] = match
+          @Concurrent.Exit::from_outcome(out) {
+          ExitSuccess(Some(v)) => ExitSuccess(v)
+          ExitSuccess(None) => ExitSuccess(Json::null())
+          ExitFailure(c) => ExitFailure(c)
+        }
+        log.push({
+          "t": "withPermitsIfAvailable",
+          "n": Json::number(n.to_double()),
+          "exit": oasync_enc_exit(mapped_exit),
           "available": Json::number(s.available_permits().to_double()),
         })
       }
@@ -790,6 +948,302 @@ async fn oasync_supervision(input : Json) -> Json {
 }
 
 ///|
+async fn oasync_deferred_async(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("steps") is Some(Array(steps)) else {
+    fail("async oracle: bad deferredAsync input")
+  }
+  let d : @Async.Deferred[Json, Json] = @Async.Deferred::new()
+  let waiters : Map[String, @Async.Fiber[Json, Json]] = Map([])
+  let log : Array[Json] = []
+  fn poll_all() -> Json {
+    let out : Map[String, Json] = Map([])
+    let keys : Array[String] = []
+    for k, _ in waiters {
+      keys.push(k)
+    }
+    keys.sort()
+    for k in keys {
+      out[k] = match waiters[k].poll() {
+        None => { "done": false }
+        Some(ex) => { "done": true, "exit": oasync_enc_exit(ex) }
+      }
+    }
+    Json::object(out)
+  }
+  @async.with_task_group(group => {
+    for step in steps {
+      guard step is Object(o) && o.get("t") is Some(String(t)) else {
+        fail("async oracle: bad deferredAsync step")
+      }
+      match t {
+        "forkAwait" => {
+          let id = oasync_str(step, "id")
+          waiters[id] = @Async.Fiber::fork_task(
+            group,
+            @Async.Task::make(() => d.wait()),
+          )
+          @async.pause()
+          @async.pause()
+          log.push({
+            "t": "forkAwait",
+            "id": Json::string(id),
+            "waiters": poll_all(),
+          })
+        }
+        "succeed" => {
+          let ok = d.succeed(oasync_json_val(o.get("v")))
+          @async.pause()
+          @async.pause()
+          log.push({
+            "t": "succeed",
+            "ok": Json::boolean(ok),
+            "waiters": poll_all(),
+          })
+        }
+        "fail" => {
+          let ok = d.fail(oasync_json_val(o.get("e")))
+          @async.pause()
+          @async.pause()
+          log.push({
+            "t": "fail",
+            "ok": Json::boolean(ok),
+            "waiters": poll_all(),
+          })
+        }
+        "die" => {
+          let ok = d.die({
+            message: oasync_as_str(oasync_json_val(o.get("e"))),
+            location: "",
+          })
+          @async.pause()
+          @async.pause()
+          log.push({
+            "t": "die",
+            "ok": Json::boolean(ok),
+            "waiters": poll_all(),
+          })
+        }
+        "interrupt" => {
+          let id = oasync_str(step, "id")
+          if waiters.get(id) is Some(f) {
+            ignore(f.interrupt())
+          }
+          @async.pause()
+          @async.pause()
+          log.push({
+            "t": "interrupt",
+            "id": Json::string(id),
+            "waiters": poll_all(),
+          })
+        }
+        _ => fail("async oracle: unknown deferredAsync step \{t}")
+      }
+    }
+    for _, f in waiters {
+      if f.poll() is None {
+        ignore(f.interrupt())
+      }
+    }
+  })
+  { "log": Json::array(log) }
+}
+
+///|
+async fn oasync_latch_async(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("steps") is Some(Array(steps)) else {
+    fail("async oracle: bad latchAsync input")
+  }
+  let initial_open = match spec.get("open") {
+    Some(True) => true
+    _ => false
+  }
+  let l = @Async.Latch::new(initial_open~)
+  let waiters : Map[String, @Async.Fiber[Unit, Unit]] = Map([])
+  let log : Array[Json] = []
+  fn poll_all() -> Json {
+    let out : Map[String, Json] = Map([])
+    let keys : Array[String] = []
+    for k, _ in waiters {
+      keys.push(k)
+    }
+    keys.sort()
+    for k in keys {
+      out[k] = match waiters[k].poll() {
+        None => { "done": false }
+        Some(ex) => { "done": true, "ok": Json::boolean(ex.is_success()) }
+      }
+    }
+    Json::object(out)
+  }
+  @async.with_task_group(group => {
+    for step in steps {
+      guard step is Object(o) && o.get("t") is Some(String(t)) else {
+        fail("async oracle: bad latchAsync step")
+      }
+      match t {
+        "forkAwait" => {
+          let id = oasync_str(step, "id")
+          let t_wait : @Async.Task[Unit, Unit] = @Async.Task::make(() => {
+            if l.wait() {
+              @Concurrent.Exit::ExitSuccess(())
+            } else {
+              @Concurrent.Exit::ExitFailure(
+                @Concurrent.Cause::interrupt(
+                  @Concurrent.CancelReason::UserRequested("oracle"),
+                ),
+              )
+            }
+          })
+          waiters[id] = @Async.Fiber::fork_task(group, t_wait)
+          @async.pause()
+          @async.pause()
+          log.push({
+            "t": "forkAwait",
+            "id": Json::string(id),
+            "waiters": poll_all(),
+          })
+        }
+        "open" => {
+          let changed = l.open()
+          @async.pause()
+          @async.pause()
+          log.push({
+            "t": "open",
+            "changed": Json::boolean(changed),
+            "waiters": poll_all(),
+          })
+        }
+        "close" => {
+          let changed = l.close()
+          @async.pause()
+          log.push({
+            "t": "close",
+            "changed": Json::boolean(changed),
+            "waiters": poll_all(),
+          })
+        }
+        "release" => {
+          l.release()
+          @async.pause()
+          @async.pause()
+          log.push({ "t": "release", "waiters": poll_all() })
+        }
+        "interrupt" => {
+          let id = oasync_str(step, "id")
+          if waiters.get(id) is Some(f) {
+            ignore(f.interrupt())
+          }
+          @async.pause()
+          @async.pause()
+          log.push({
+            "t": "interrupt",
+            "id": Json::string(id),
+            "waiters": poll_all(),
+          })
+        }
+        _ => fail("async oracle: unknown latchAsync step \{t}")
+      }
+    }
+    for _, f in waiters {
+      if f.poll() is None {
+        ignore(f.interrupt())
+      }
+    }
+  })
+  { "log": Json::array(log) }
+}
+
+///|
+async fn oasync_finalizer(input : Json) -> Json {
+  guard input is Object(spec) && spec.get("hooks") is Some(Array(hooks)) else {
+    fail("async oracle: bad finalizer input")
+  }
+  let kind = oasync_str(input, "kind")
+  let do_int = match spec.get("interrupt") {
+    Some(True) => true
+    _ => false
+  }
+  let events : Array[Json] = []
+  let mut body : @Async.Task[Json, Json] = match kind {
+    "succeed" => {
+      let v = oasync_json_val(spec.get("v"))
+      @Async.Task::sync(() => {
+        events.push(Json::string("body"))
+        v
+      })
+    }
+    "fail" => {
+      let e = oasync_json_val(spec.get("e"))
+      @Async.Task::suspend(() => {
+        events.push(Json::string("body"))
+        @Async.Task::fail(e)
+      })
+    }
+    "die" => {
+      let e = oasync_as_str(oasync_json_val(spec.get("e")))
+      @Async.Task::suspend(() => {
+        events.push(Json::string("body"))
+        @Async.Task::die({ message: e, location: "", })
+      })
+    }
+    "never" =>
+      @Async.Task::suspend(() => {
+        events.push(Json::string("body"))
+        @Async.Task::never()
+      })
+    _ => fail("async oracle: unknown finalizer kind \{kind}")
+  }
+  for h in hooks {
+    guard h is Object(ho) && ho.get("t") is Some(String(ht)) else {
+      fail("async oracle: bad hook")
+    }
+    let label = oasync_str(h, "label")
+    match ht {
+      "ensuring" =>
+        body = body.ensuring(_ => events.push(Json::string("ensuring:" + label)))
+      "onInterrupt" =>
+        body = body.on_interrupt(_ => {
+          events.push(Json::string("onInterrupt:" + label))
+        })
+      "onExit" =>
+        body = body.ensuring(ex => {
+          let tag = match ex {
+            ExitSuccess(_) => "ok"
+            ExitFailure(c) =>
+              if c.is_interrupted_only() {
+                "int"
+              } else if c.find_fail() is Some(_) {
+                "fail"
+              } else {
+                "die"
+              }
+          }
+          events.push(Json::string("onExit:" + label + ":" + tag))
+        })
+      _ => fail("async oracle: unknown hook \{ht}")
+    }
+  }
+  let exit : @Concurrent.Exit[Json, Json] = if do_int {
+    let mut out : @Concurrent.Exit[Json, Json] = ExitFailure(
+      @Concurrent.Cause::interrupt(
+        @Concurrent.CancelReason::UserRequested("oracle"),
+      ),
+    )
+    @async.with_task_group(group => {
+      let f = @Async.Fiber::fork_task(group, body)
+      @async.pause()
+      @async.pause()
+      ignore(f.interrupt())
+      out = f.await_exit()
+    })
+    out
+  } else {
+    body.run_exit()
+  }
+  { "exit": oasync_enc_exit(exit), "events": Json::array(events) }
+}
+
+///|
 async test "oracle: Async Task, primitives and TestClock match Effect" {
   let results : Map[String, Json] = Map([])
   guard @json.parse(oracle_async_fixture) is Object(top) &&
@@ -812,6 +1266,9 @@ async test "oracle: Async Task, primitives and TestClock match Effect" {
         "fiber" => oasync_fiber(input)
         "clock" => oasync_clock(input)
         "supervision" => oasync_supervision(input)
+        "deferredAsync" => oasync_deferred_async(input)
+        "latchAsync" => oasync_latch_async(input)
+        "finalizer" => oasync_finalizer(input)
         _ => fail("async oracle: unknown op \{op}")
       }
     } catch {
@@ -822,13 +1279,17 @@ async test "oracle: Async Task, primitives and TestClock match Effect" {
   for case in cases {
     if case is Object(c) &&
       c.get("id") is Some(String(id)) &&
+      c.get("op") is Some(String(op)) &&
       c.get("in") is Some(input) {
-      ids[input.stringify()] = id
+      ids["\{op}:\{input.stringify()}"] = id
     }
   }
-  oracle_check("async", oracle_async_fixture, oracle_async_allowlist, (_, input) => {
+  oracle_check("async", oracle_async_fixture, oracle_async_allowlist, (
+    op,
+    input,
+  ) => {
     results
-    .get(ids.get(input.stringify()).unwrap_or(""))
+    .get(ids.get("\{op}:\{input.stringify()}").unwrap_or(""))
     .unwrap_or(Json::null())
   })
 }

@@ -803,6 +803,23 @@ fn decode_external(
 }
 
 ///|
+/// Insert `(key, value)` into a JS `Map`-style entry list: a repeated key keeps
+/// its first-insertion position and takes the last value (last write wins).
+fn[V] map_entries_set(
+  entries : Array[(String, V)],
+  key : String,
+  value : V,
+) -> Unit {
+  for i, pair in entries {
+    if pair.0 == key {
+      entries[i] = (key, value)
+      return
+    }
+  }
+  entries.push((key, value))
+}
+
+///|
 fn decode_span(
   m : Map[String, Json],
   path : String,
@@ -812,7 +829,7 @@ fn decode_span(
   for i, entry in as_array(field(m, "attributes", path), attrs_path) {
     let p = "\{attrs_path}[\{i}]"
     match entry {
-      Array([String(k), v]) => attributes.push((k, v))
+      Array([String(k), v]) => map_entries_set(attributes, k, v)
       _ => raise schema_fail(p, "expected a [string, value] pair")
     }
   }
@@ -926,7 +943,7 @@ fn decode_metric(
         let p = "\{op}[\{i}]"
         match entry {
           Array([String(k), n]) =>
-            occurrences.push((k, decode_natural(n, p + "[1]")))
+            map_entries_set(occurrences, k, decode_natural(n, p + "[1]"))
           _ => raise schema_fail(p, "expected a [string, count] pair")
         }
       }

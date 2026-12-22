@@ -1054,6 +1054,444 @@ export const suite = {
     }
 
 
+
+    // ---- Wave 27 additions: deep TestClock, clockState, TestConsole, Random2 ----
+    const runClock3 = (steps) =>
+      Effect.gen(function*() {
+        const fibers = {}
+        const log = []
+        const snapshot = function*() {
+          const now = yield* Clock.currentTimeMillis
+          const status = {}
+          for (const id of Object.keys(fibers).sort()) status[id] = pollDone(fibers[id])
+          return { now, status }
+        }
+        const counter = (runs) =>
+          Clock.currentTimeMillis.pipe(Effect.map((t) => {
+            runs.push(t)
+            return runs.length
+          }))
+        for (const step of steps) {
+          switch (step.t) {
+            case "forkSleep":
+              fibers[step.id] = yield* Effect.forkChild(Effect.as(Effect.sleep(Duration.millis(step.ms)), step.id))
+              break
+            case "adjust":
+              yield* TestClock.adjust(Duration.millis(step.ms))
+              break
+            case "setTime":
+              yield* TestClock.setTime(step.ms)
+              break
+            case "interrupt":
+              yield* Fiber.interrupt(fibers[step.id])
+              break
+            case "forkSleepThenTime":
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.sleep(Duration.millis(step.ms)).pipe(
+                  Effect.flatMap(() => Clock.currentTimeMillis),
+                  Effect.map(String)
+                )
+              )
+              break
+            case "forkDelay":
+              fibers[step.id] = yield* Effect.forkChild(
+                Clock.currentTimeMillis.pipe(
+                  Effect.map((t) => step.id + "@" + t),
+                  Effect.delay(Duration.millis(step.ms))
+                )
+              )
+              break
+            case "forkChained3": {
+              const eff = Effect.gen(function*() {
+                yield* Effect.sleep(Duration.millis(step.ms1))
+                const t1 = yield* Clock.currentTimeMillis
+                yield* Effect.sleep(Duration.millis(step.ms2))
+                const t2 = yield* Clock.currentTimeMillis
+                yield* Effect.sleep(Duration.millis(step.ms3))
+                const t3 = yield* Clock.currentTimeMillis
+                return t1 + "," + t2 + "," + t3
+              })
+              fibers[step.id] = yield* Effect.forkChild(eff)
+              break
+            }
+            case "forkRaceSleeps": {
+              const eff = Effect.race(
+                Effect.as(Effect.sleep(Duration.millis(step.ms1)), "left"),
+                Effect.as(Effect.sleep(Duration.millis(step.ms2)), "right")
+              )
+              fibers[step.id] = yield* Effect.forkChild(eff)
+              break
+            }
+            case "forkAllSleeps": {
+              const eff = Effect.all(
+                step.msList.map((ms) =>
+                  Effect.sleep(Duration.millis(ms)).pipe(Effect.flatMap(() => Clock.currentTimeMillis))
+                ),
+                { concurrency: "unbounded" }
+              ).pipe(Effect.map((ts) => ts.join(",")))
+              fibers[step.id] = yield* Effect.forkChild(eff)
+              break
+            }
+            case "forkRetrySpaced": {
+              const runs = []
+              let failsLeft = step.failCount
+              const attempt = Clock.currentTimeMillis.pipe(
+                Effect.flatMap((t) => {
+                  runs.push(t)
+                  if (failsLeft > 0) {
+                    failsLeft -= 1
+                    return Effect.fail("err")
+                  }
+                  return Effect.succeed(runs.join(",") + ":ok")
+                })
+              )
+              const eff = Effect.retry(attempt, {
+                schedule: Schedule.spaced(Duration.millis(step.ms)),
+                times: step.n
+              }).pipe(Effect.catch(() => Effect.succeed(runs.join(",") + ":fail")))
+              fibers[step.id] = yield* Effect.forkChild(eff)
+              break
+            }
+            case "forkRepeatExp": {
+              const runs = []
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.repeat(counter(runs), {
+                  schedule: Schedule.exponential(Duration.millis(step.ms), step.factor),
+                  times: step.n
+                }).pipe(Effect.map(() => runs.join(",")))
+              )
+              break
+            }
+            case "forkRepeatFixed": {
+              const runs = []
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.repeat(counter(runs), {
+                  schedule: Schedule.fixed(Duration.millis(step.ms)),
+                  times: step.n
+                }).pipe(Effect.map(() => runs.join(",")))
+              )
+              break
+            }
+            case "forkRepeatFib": {
+              const runs = []
+              fibers[step.id] = yield* Effect.forkChild(
+                Effect.repeat(counter(runs), {
+                  schedule: Schedule.fibonacci(Duration.millis(step.ms)),
+                  times: step.n
+                }).pipe(Effect.map(() => runs.join(",")))
+              )
+              break
+            }
+            case "forkTimeoutOrElse": {
+              const eff = Effect.sleep(Duration.millis(step.sleepMs)).pipe(
+                Effect.as("ok:" + step.id),
+                Effect.timeoutOrElse({
+                  duration: Duration.millis(step.timeoutMs),
+                  orElse: () => Effect.succeed("fallback:" + step.id)
+                })
+              )
+              fibers[step.id] = yield* Effect.forkChild(eff)
+              break
+            }
+            default:
+              throw new Error("testing oracle: unknown clock3 step " + step.t)
+          }
+          log.push({
+            t: step.t,
+            ...(step.id ? { id: step.id } : {}),
+            ...(step.ms !== undefined ? { ms: step.ms } : {}),
+            ...(yield* snapshot())
+          })
+        }
+        return { log }
+      }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise)
+
+    const clock3Scripts = [
+      // forkDelay
+      { id: "w27/clock/delay-zero", steps: [{ t: "forkDelay", id: "a", ms: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/delay-exact", steps: [{ t: "forkDelay", id: "a", ms: 100 }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/delay-short-then-finish", steps: [{ t: "forkDelay", id: "a", ms: 100 }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/delay-overshoot", steps: [{ t: "forkDelay", id: "a", ms: 75 }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/delay-interrupted", steps: [{ t: "forkDelay", id: "a", ms: 100 }, { t: "adjust", ms: 40 }, { t: "interrupt", id: "a" }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/delay-two-staggered", steps: [{ t: "forkDelay", id: "a", ms: 60 }, { t: "forkDelay", id: "b", ms: 140 }, { t: "adjust", ms: 60 }, { t: "adjust", ms: 80 }] },
+      { id: "w27/clock/delay-setTime", steps: [{ t: "forkDelay", id: "a", ms: 250 }, { t: "setTime", ms: 250 }] },
+      { id: "w27/clock/delay-after-setTime", steps: [{ t: "setTime", ms: 1000 }, { t: "forkDelay", id: "a", ms: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/delay-negative", steps: [{ t: "forkDelay", id: "a", ms: -10 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/delay-large", steps: [{ t: "forkDelay", id: "a", ms: 86400000 }, { t: "adjust", ms: 86400000 }] },
+
+      // forkChained3
+      { id: "w27/clock/chain3-single-adjust", steps: [{ t: "forkChained3", id: "c", ms1: 10, ms2: 20, ms3: 30 }, { t: "adjust", ms: 60 }] },
+      { id: "w27/clock/chain3-overshoot", steps: [{ t: "forkChained3", id: "c", ms1: 10, ms2: 20, ms3: 30 }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/chain3-step-by-step", steps: [{ t: "forkChained3", id: "c", ms1: 10, ms2: 20, ms3: 30 }, { t: "adjust", ms: 10 }, { t: "adjust", ms: 20 }, { t: "adjust", ms: 30 }] },
+      { id: "w27/clock/chain3-partial-stop", steps: [{ t: "forkChained3", id: "c", ms1: 10, ms2: 20, ms3: 30 }, { t: "adjust", ms: 29 }] },
+      { id: "w27/clock/chain3-interrupt-stage1", steps: [{ t: "forkChained3", id: "c", ms1: 50, ms2: 50, ms3: 50 }, { t: "adjust", ms: 25 }, { t: "interrupt", id: "c" }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/chain3-interrupt-stage2", steps: [{ t: "forkChained3", id: "c", ms1: 50, ms2: 50, ms3: 50 }, { t: "adjust", ms: 75 }, { t: "interrupt", id: "c" }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/chain3-interrupt-stage3", steps: [{ t: "forkChained3", id: "c", ms1: 50, ms2: 50, ms3: 50 }, { t: "adjust", ms: 125 }, { t: "interrupt", id: "c" }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/chain3-zeros", steps: [{ t: "forkChained3", id: "c", ms1: 0, ms2: 0, ms3: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/chain3-setTime-jump", steps: [{ t: "forkChained3", id: "c", ms1: 100, ms2: 200, ms3: 300 }, { t: "setTime", ms: 600 }] },
+      { id: "w27/clock/chain3-two-concurrent", steps: [{ t: "forkChained3", id: "a", ms1: 10, ms2: 20, ms3: 30 }, { t: "forkChained3", id: "b", ms1: 15, ms2: 15, ms3: 15 }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 20 }] },
+
+      // forkRaceSleeps
+      { id: "w27/clock/race-left-wins", steps: [{ t: "forkRaceSleeps", id: "r", ms1: 50, ms2: 150 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/race-right-wins", steps: [{ t: "forkRaceSleeps", id: "r", ms1: 200, ms2: 80 }, { t: "adjust", ms: 80 }] },
+      { id: "w27/clock/race-neither-ready", steps: [{ t: "forkRaceSleeps", id: "r", ms1: 100, ms2: 200 }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/race-overshoot", steps: [{ t: "forkRaceSleeps", id: "r", ms1: 30, ms2: 300 }, { t: "adjust", ms: 500 }] },
+      { id: "w27/clock/race-interrupt", steps: [{ t: "forkRaceSleeps", id: "r", ms1: 100, ms2: 200 }, { t: "adjust", ms: 40 }, { t: "interrupt", id: "r" }, { t: "adjust", ms: 300 }] },
+      { id: "w27/clock/race-zero-vs-100", steps: [{ t: "forkRaceSleeps", id: "r", ms1: 0, ms2: 100 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/race-100-vs-zero", steps: [{ t: "forkRaceSleeps", id: "r", ms1: 100, ms2: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/race-setTime", steps: [{ t: "forkRaceSleeps", id: "r", ms1: 120, ms2: 60 }, { t: "setTime", ms: 60 }] },
+
+      // forkAllSleeps
+      { id: "w27/clock/all-empty", steps: [{ t: "forkAllSleeps", id: "a", msList: [] }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/all-single", steps: [{ t: "forkAllSleeps", id: "a", msList: [50] }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/all-two-staggered", steps: [{ t: "forkAllSleeps", id: "a", msList: [30, 80] }, { t: "adjust", ms: 30 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/all-three-single-adjust", steps: [{ t: "forkAllSleeps", id: "a", msList: [20, 50, 100] }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/all-three-reverse-order", steps: [{ t: "forkAllSleeps", id: "a", msList: [100, 50, 20] }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/all-overshoot", steps: [{ t: "forkAllSleeps", id: "a", msList: [10, 40, 70] }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/all-interrupt-mid", steps: [{ t: "forkAllSleeps", id: "a", msList: [20, 100] }, { t: "adjust", ms: 50 }, { t: "interrupt", id: "a" }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/all-same-deadline", steps: [{ t: "forkAllSleeps", id: "a", msList: [60, 60, 60] }, { t: "adjust", ms: 60 }] },
+
+      // forkRetrySpaced
+      { id: "w27/clock/retry-0-fails", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 0, ms: 50, n: 3 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/retry-1-fail-ok", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 1, ms: 50, n: 3 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/retry-2-fails-ok", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 2, ms: 40, n: 3 }, { t: "adjust", ms: 80 }] },
+      { id: "w27/clock/retry-3-fails-exact-ok", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 3, ms: 25, n: 3 }, { t: "adjust", ms: 75 }] },
+      { id: "w27/clock/retry-exhausted", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 5, ms: 30, n: 2 }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/retry-recurs-0-fail", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 1, ms: 50, n: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/retry-incremental", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 2, ms: 100, n: 3 }, { t: "adjust", ms: 100 }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/retry-interrupted", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 5, ms: 100, n: 5 }, { t: "adjust", ms: 150 }, { t: "interrupt", id: "r" }, { t: "adjust", ms: 500 }] },
+      { id: "w27/clock/retry-setTime", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 2, ms: 50, n: 3 }, { t: "setTime", ms: 200 }] },
+      { id: "w27/clock/retry-after-offset", steps: [{ t: "setTime", ms: 500 }, { t: "forkRetrySpaced", id: "r", failCount: 2, ms: 20, n: 3 }, { t: "adjust", ms: 40 }] },
+
+      // forkRepeatExp / Linear / Fib
+      { id: "w27/clock/repeat-exp-2x-3", steps: [{ t: "forkRepeatExp", id: "e", ms: 10, factor: 2, n: 3 }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/repeat-exp-2x-3-step", steps: [{ t: "forkRepeatExp", id: "e", ms: 10, factor: 2, n: 3 }, { t: "adjust", ms: 10 }, { t: "adjust", ms: 20 }, { t: "adjust", ms: 40 }] },
+      { id: "w27/clock/repeat-exp-3x-2", steps: [{ t: "forkRepeatExp", id: "e", ms: 10, factor: 3, n: 2 }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/repeat-exp-0", steps: [{ t: "forkRepeatExp", id: "e", ms: 10, factor: 2, n: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/repeat-exp-1", steps: [{ t: "forkRepeatExp", id: "e", ms: 25, factor: 2, n: 1 }, { t: "adjust", ms: 25 }] },
+      { id: "w27/clock/repeat-exp-interrupt", steps: [{ t: "forkRepeatExp", id: "e", ms: 50, factor: 2, n: 4 }, { t: "adjust", ms: 60 }, { t: "interrupt", id: "e" }, { t: "adjust", ms: 1000 }] },
+      { id: "w27/clock/repeat-fixed-3", steps: [{ t: "forkRepeatFixed", id: "l", ms: 10, n: 3 }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/repeat-fixed-step", steps: [{ t: "forkRepeatFixed", id: "l", ms: 10, n: 3 }, { t: "adjust", ms: 10 }, { t: "adjust", ms: 20 }, { t: "adjust", ms: 30 }] },
+      { id: "w27/clock/repeat-fixed-0", steps: [{ t: "forkRepeatFixed", id: "l", ms: 10, n: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/repeat-fib-4", steps: [{ t: "forkRepeatFib", id: "f", ms: 10, n: 4 }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/repeat-fib-step", steps: [{ t: "forkRepeatFib", id: "f", ms: 10, n: 3 }, { t: "adjust", ms: 10 }, { t: "adjust", ms: 10 }, { t: "adjust", ms: 20 }] },
+      { id: "w27/clock/repeat-fib-0", steps: [{ t: "forkRepeatFib", id: "f", ms: 10, n: 0 }, { t: "adjust", ms: 0 }] },
+
+      // forkTimeoutOrElse
+      { id: "w27/clock/timeoutOrElse-ok", steps: [{ t: "forkTimeoutOrElse", id: "t", sleepMs: 40, timeoutMs: 100 }, { t: "adjust", ms: 40 }] },
+      { id: "w27/clock/timeoutOrElse-fallback", steps: [{ t: "forkTimeoutOrElse", id: "t", sleepMs: 200, timeoutMs: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/timeoutOrElse-short-of-both", steps: [{ t: "forkTimeoutOrElse", id: "t", sleepMs: 200, timeoutMs: 100 }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/timeoutOrElse-interrupt", steps: [{ t: "forkTimeoutOrElse", id: "t", sleepMs: 200, timeoutMs: 100 }, { t: "adjust", ms: 30 }, { t: "interrupt", id: "t" }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/timeoutOrElse-zero-sleep", steps: [{ t: "forkTimeoutOrElse", id: "t", sleepMs: 0, timeoutMs: 50 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/timeoutOrElse-zero-timeout", steps: [{ t: "forkTimeoutOrElse", id: "t", sleepMs: 100, timeoutMs: 0 }, { t: "adjust", ms: 0 }] },
+
+      // setTime backward / edge-case combinations
+      { id: "w27/clock/setTime-back-then-sleep-adjust", steps: [{ t: "setTime", ms: 1000 }, { t: "setTime", ms: 200 }, { t: "forkSleepThenTime", id: "a", ms: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clock/setTime-back-keeps-pending", steps: [{ t: "setTime", ms: 500 }, { t: "forkSleep", id: "a", ms: 100 }, { t: "setTime", ms: 100 }, { t: "adjust", ms: 400 }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/setTime-equal-now", steps: [{ t: "setTime", ms: 300 }, { t: "forkSleep", id: "a", ms: 100 }, { t: "setTime", ms: 300 }, { t: "setTime", ms: 400 }] },
+      { id: "w27/clock/setTime-negative", steps: [{ t: "setTime", ms: -500 }, { t: "forkSleepThenTime", id: "a", ms: 100 }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/five-staggered-sleeps", steps: [{ t: "forkSleepThenTime", id: "s1", ms: 10 }, { t: "forkSleepThenTime", id: "s2", ms: 20 }, { t: "forkSleepThenTime", id: "s3", ms: 30 }, { t: "forkSleepThenTime", id: "s4", ms: 40 }, { t: "forkSleepThenTime", id: "s5", ms: 50 }, { t: "adjust", ms: 25 }, { t: "adjust", ms: 25 }] },
+      { id: "w27/clock/interrupt-completed-noop", steps: [{ t: "forkSleep", id: "a", ms: 10 }, { t: "adjust", ms: 10 }, { t: "interrupt", id: "a" }] },
+      { id: "w27/clock/double-interrupt", steps: [{ t: "forkSleep", id: "a", ms: 100 }, { t: "interrupt", id: "a" }, { t: "interrupt", id: "a" }, { t: "adjust", ms: 100 }] },
+      { id: "w27/clock/zero-sleep-after-offset", steps: [{ t: "setTime", ms: 999 }, { t: "forkSleepThenTime", id: "a", ms: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/mixed-delay-race-retry", steps: [{ t: "forkDelay", id: "d", ms: 60 }, { t: "forkRaceSleeps", id: "r", ms1: 30, ms2: 90 }, { t: "forkRetrySpaced", id: "t", failCount: 1, ms: 40, n: 2 }, { t: "adjust", ms: 35 }, { t: "adjust", ms: 30 }] },
+      { id: "w27/clock/repeat-fixed-overshoot", steps: [{ t: "forkRepeatFixed", id: "l", ms: 25, n: 4 }, { t: "adjust", ms: 200 }] },
+      { id: "w27/clock/repeat-fixed-interrupt", steps: [{ t: "forkRepeatFixed", id: "l", ms: 50, n: 5 }, { t: "adjust", ms: 75 }, { t: "interrupt", id: "l" }, { t: "adjust", ms: 500 }] },
+      { id: "w27/clock/repeat-fib-interrupt", steps: [{ t: "forkRepeatFib", id: "f", ms: 20, n: 5 }, { t: "adjust", ms: 45 }, { t: "interrupt", id: "f" }, { t: "adjust", ms: 500 }] },
+      { id: "w27/clock/retry-spaced-zero-ms", steps: [{ t: "forkRetrySpaced", id: "r", failCount: 2, ms: 0, n: 3 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clock/race-three-way-nested", steps: [{ t: "forkRaceSleeps", id: "r1", ms1: 100, ms2: 40 }, { t: "forkRaceSleeps", id: "r2", ms1: 30, ms2: 90 }, { t: "adjust", ms: 35 }, { t: "adjust", ms: 10 }] },
+      { id: "w27/clock/all-four-sleeps", steps: [{ t: "forkAllSleeps", id: "a", msList: [5, 15, 25, 35] }, { t: "adjust", ms: 20 }, { t: "adjust", ms: 15 }] },
+      { id: "w27/clock/timeoutOrElse-equal-deadlines", steps: [{ t: "forkTimeoutOrElse", id: "t", sleepMs: 100, timeoutMs: 100 }, { t: "adjust", ms: 99 }, { t: "adjust", ms: 1 }] },
+      { id: "w27/clock/delay-chain-interleaved", steps: [{ t: "forkDelay", id: "d1", ms: 20 }, { t: "forkDelay", id: "d2", ms: 40 }, { t: "forkDelay", id: "d3", ms: 60 }, { t: "adjust", ms: 20 }, { t: "adjust", ms: 20 }, { t: "adjust", ms: 20 }] },
+      { id: "w27/clock/setTime-multiple-jumps", steps: [{ t: "forkSleepThenTime", id: "a", ms: 100 }, { t: "forkSleepThenTime", id: "b", ms: 500 }, { t: "setTime", ms: 50 }, { t: "setTime", ms: 100 }, { t: "setTime", ms: 499 }, { t: "setTime", ms: 500 }] },
+      { id: "w27/clock/large-jump-multiple-chains", steps: [{ t: "forkChained3", id: "c1", ms1: 1000, ms2: 2000, ms3: 3000 }, { t: "forkChained3", id: "c2", ms1: 500, ms2: 1500, ms3: 2500 }, { t: "adjust", ms: 10000 }] }
+    ]
+    for (const spec of clock3Scripts) {
+      add(spec.id, "clock", { steps: spec.steps }, await runClock3(spec.steps))
+    }
+
+    // ---- Wave 27: TestClock.stateUnsafe() / pending_count parity ------------
+    const runClockState = (steps) =>
+      Effect.gen(function*() {
+        const fibers = {}
+        const log = []
+        for (const step of steps) {
+          switch (step.t) {
+            case "forkSleep":
+              fibers[step.id] = yield* Effect.forkChild(Effect.as(Effect.sleep(Duration.millis(step.ms)), step.id))
+              yield* Effect.yieldNow
+              yield* Effect.yieldNow
+              break
+            case "adjust":
+              yield* TestClock.adjust(Duration.millis(step.ms))
+              break
+            case "setTime":
+              yield* TestClock.setTime(step.ms)
+              break
+            case "interrupt":
+              yield* Fiber.interrupt(fibers[step.id])
+              break
+            default:
+              throw new Error("testing oracle: unknown clockState step " + step.t)
+          }
+          const st = yield* TestClock.testClockWith((tc) =>
+            Effect.sync(() => {
+              const s = tc.stateUnsafe()
+              return { now: s.timestamp, pending: s.sleeps.length }
+            })
+          )
+          log.push({ t: step.t, ...st })
+        }
+        return { log }
+      }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise)
+
+    const clockStateScripts = [
+      { id: "w27/clockState/empty", steps: [] },
+      { id: "w27/clockState/one-sleep-and-wake", steps: [{ t: "forkSleep", id: "a", ms: 100 }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 50 }] },
+      { id: "w27/clockState/three-sleeps-staggered", steps: [{ t: "forkSleep", id: "a", ms: 10 }, { t: "forkSleep", id: "b", ms: 20 }, { t: "forkSleep", id: "c", ms: 30 }, { t: "adjust", ms: 15 }, { t: "adjust", ms: 15 }] },
+      { id: "w27/clockState/same-deadline-drain", steps: [{ t: "forkSleep", id: "a", ms: 50 }, { t: "forkSleep", id: "b", ms: 50 }, { t: "adjust", ms: 49 }, { t: "adjust", ms: 1 }] },
+      { id: "w27/clockState/interrupt-clears-pending", steps: [{ t: "forkSleep", id: "a", ms: 100 }, { t: "forkSleep", id: "b", ms: 200 }, { t: "interrupt", id: "a" }, { t: "interrupt", id: "b" }] },
+      { id: "w27/clockState/setTime-drains", steps: [{ t: "forkSleep", id: "a", ms: 100 }, { t: "forkSleep", id: "b", ms: 200 }, { t: "setTime", ms: 150 }, { t: "setTime", ms: 250 }] },
+      { id: "w27/clockState/setTime-backward-retains", steps: [{ t: "setTime", ms: 500 }, { t: "forkSleep", id: "a", ms: 100 }, { t: "setTime", ms: 100 }, { t: "setTime", ms: 600 }] },
+      { id: "w27/clockState/adjust-overshoot", steps: [{ t: "forkSleep", id: "a", ms: 10 }, { t: "forkSleep", id: "b", ms: 20 }, { t: "adjust", ms: 1000 }] },
+      { id: "w27/clockState/refork-after-drain", steps: [{ t: "forkSleep", id: "a", ms: 10 }, { t: "adjust", ms: 10 }, { t: "forkSleep", id: "b", ms: 20 }, { t: "adjust", ms: 20 }] },
+      { id: "w27/clockState/five-sleeps-incremental", steps: [{ t: "forkSleep", id: "a", ms: 10 }, { t: "forkSleep", id: "b", ms: 20 }, { t: "forkSleep", id: "c", ms: 30 }, { t: "forkSleep", id: "d", ms: 40 }, { t: "forkSleep", id: "e", ms: 50 }, { t: "adjust", ms: 10 }, { t: "adjust", ms: 20 }, { t: "adjust", ms: 20 }] },
+      { id: "w27/clockState/zero-ms-sleep-pending", steps: [{ t: "forkSleep", id: "a", ms: 0 }, { t: "adjust", ms: 0 }] },
+      { id: "w27/clockState/setTime-equal-noop", steps: [{ t: "forkSleep", id: "a", ms: 50 }, { t: "setTime", ms: 0 }, { t: "setTime", ms: 50 }] },
+      { id: "w27/clockState/double-interrupt-pending", steps: [{ t: "forkSleep", id: "a", ms: 50 }, { t: "interrupt", id: "a" }, { t: "interrupt", id: "a" }] },
+      { id: "w27/clockState/partial-interrupt-then-adjust", steps: [{ t: "forkSleep", id: "a", ms: 50 }, { t: "forkSleep", id: "b", ms: 100 }, { t: "forkSleep", id: "c", ms: 150 }, { t: "interrupt", id: "b" }, { t: "adjust", ms: 50 }, { t: "adjust", ms: 100 }] }
+    ]
+    for (const spec of clockStateScripts) {
+      add(spec.id, "clockState", { steps: spec.steps }, await runClockState(spec.steps))
+    }
+
+    // ---- Wave 27: deep TestConsole edge cases -------------------------------
+    const console3Scripts = [
+      { id: "w27/console/empty-strings-all-levels", steps: [{ t: "log", msg: "" }, { t: "error", msg: "" }, { t: "warn", msg: "" }, { t: "info", msg: "" }, { t: "debug", msg: "" }, { t: "trace", msg: "" }, { t: "read" }] },
+      { id: "w27/console/whitespace-strings", steps: [{ t: "log", msg: " " }, { t: "log", msg: "   " }, { t: "info", msg: "\t\t" }, { t: "warn", msg: " \t " }, { t: "read" }] },
+      { id: "w27/console/multiline-strings", steps: [{ t: "log", msg: "a\nb\nc" }, { t: "error", msg: "line1\r\nline2" }, { t: "debug", msg: "\nleading" }, { t: "trace", msg: "trailing\n" }, { t: "read" }] },
+      { id: "w27/console/unicode-cjk-emoji", steps: [{ t: "log", msg: "你好世界" }, { t: "info", msg: "🚀✨🔥" }, { t: "warn", msg: "café naïve" }, { t: "error", msg: "日本語テスト" }, { t: "read" }] },
+      { id: "w27/console/quotes-and-escapes", steps: [{ t: "log", msg: '"quoted"' }, { t: "error", msg: "back\\slash" }, { t: "warn", msg: '{"k":"v","n":1}' }, { t: "info", msg: "single'quote" }, { t: "read" }] },
+      { id: "w27/console/long-line", steps: [{ t: "log", msg: "x".repeat(256) }, { t: "error", msg: "y".repeat(128) }, { t: "read" }] },
+      { id: "w27/console/duplicate-lines-preserved", steps: [{ t: "log", msg: "dup" }, { t: "log", msg: "dup" }, { t: "log", msg: "dup" }, { t: "warn", msg: "dup" }, { t: "read" }] },
+      { id: "w27/console/only-error-isolated", steps: [{ t: "error", msg: "e1" }, { t: "error", msg: "e2" }, { t: "read" }] },
+      { id: "w27/console/only-warn-isolated", steps: [{ t: "warn", msg: "w1" }, { t: "warn", msg: "w2" }, { t: "read" }] },
+      { id: "w27/console/only-info-isolated", steps: [{ t: "info", msg: "i1" }, { t: "info", msg: "i2" }, { t: "read" }] },
+      { id: "w27/console/only-debug-isolated", steps: [{ t: "debug", msg: "d1" }, { t: "debug", msg: "d2" }, { t: "read" }] },
+      { id: "w27/console/only-trace-isolated", steps: [{ t: "trace", msg: "t1" }, { t: "trace", msg: "t2" }, { t: "read" }] },
+      { id: "w27/console/read-before-any-write", steps: [{ t: "read" }, { t: "log", msg: "first" }, { t: "read" }] },
+      { id: "w27/console/consecutive-reads", steps: [{ t: "log", msg: "a" }, { t: "read" }, { t: "read" }, { t: "error", msg: "b" }, { t: "read" }] },
+      { id: "w27/console/interleaved-six-levels-reads", steps: [{ t: "log", msg: "1" }, { t: "read" }, { t: "error", msg: "2" }, { t: "read" }, { t: "warn", msg: "3" }, { t: "read" }, { t: "info", msg: "4" }, { t: "read" }, { t: "debug", msg: "5" }, { t: "read" }, { t: "trace", msg: "6" }, { t: "read" }] },
+      { id: "w27/console/burst-20-logs", steps: [...Array.from({ length: 20 }, (_, i) => ({ t: "log", msg: "msg-" + i })), { t: "read" }] },
+      { id: "w27/console/burst-mixed-18", steps: [...Array.from({ length: 18 }, (_, i) => ({ t: ["log", "error", "warn", "info", "debug", "trace"][i % 6], msg: "m" + i })), { t: "read" }] },
+      { id: "w27/console/reverse-level-order", steps: [{ t: "trace", msg: "t" }, { t: "debug", msg: "d" }, { t: "info", msg: "i" }, { t: "warn", msg: "w" }, { t: "error", msg: "e" }, { t: "log", msg: "l" }, { t: "read" }] },
+      { id: "w27/console/numbers-as-strings", steps: [{ t: "log", msg: "0" }, { t: "log", msg: "-1" }, { t: "log", msg: "3.14159" }, { t: "log", msg: "NaN" }, { t: "log", msg: "null" }, { t: "log", msg: "undefined" }, { t: "read" }] },
+      { id: "w27/console/empty-no-reads", steps: [] },
+      { id: "w27/console/multi-phase-reads", steps: [{ t: "info", msg: "start" }, { t: "debug", msg: "step1" }, { t: "read" }, { t: "warn", msg: "slow" }, { t: "error", msg: "retry" }, { t: "read" }, { t: "info", msg: "done" }, { t: "read" }] },
+      { id: "w27/console/special-ascii", steps: [{ t: "log", msg: "!@#$%^&*()_+-=[]{}|;:',.<>/?" }, { t: "trace", msg: "a\tb\nc" }, { t: "read" }] },
+      { id: "w27/console/alternating-log-error", steps: [{ t: "log", msg: "l1" }, { t: "error", msg: "e1" }, { t: "log", msg: "l2" }, { t: "error", msg: "e2" }, { t: "log", msg: "l3" }, { t: "error", msg: "e3" }, { t: "read" }] },
+      { id: "w27/console/alternating-debug-trace", steps: [{ t: "debug", msg: "d1" }, { t: "trace", msg: "t1" }, { t: "debug", msg: "d2" }, { t: "trace", msg: "t2" }, { t: "read" }] },
+      { id: "w27/console/alternating-warn-info", steps: [{ t: "warn", msg: "w1" }, { t: "info", msg: "i1" }, { t: "warn", msg: "w2" }, { t: "info", msg: "i2" }, { t: "read" }] }
+    ]
+    for (const spec of console3Scripts) {
+      add(spec.id, "console2", { steps: spec.steps }, await runConsole2(spec.steps))
+    }
+
+    // ---- Wave 27: Random2 (nextBoolean, nextBetween, halfOpen, choice) ------
+    const runRandom2 = (spec) => {
+      const sample = (seed) =>
+        Effect.gen(function*() {
+          const bools = []
+          for (let i = 0; i < spec.boolCount; i++) bools.push(yield* Random.nextBoolean)
+          const doubles = []
+          for (const [lo, hi] of spec.doubleRanges) {
+            const xs = []
+            for (let i = 0; i < 16; i++) xs.push(yield* Random.nextBetween(lo, hi))
+            doubles.push({
+              lo,
+              hi,
+              inRange: xs.every((x) => (lo === hi ? x === lo : x >= lo && x < hi))
+            })
+          }
+          const halfOpen = []
+          for (const [lo, hi] of spec.halfOpenRanges) {
+            const xs = []
+            for (let i = 0; i < 24; i++) xs.push(yield* Random.nextIntBetween(lo, hi, { halfOpen: true }))
+            halfOpen.push({
+              lo,
+              hi,
+              inRange: xs.every((x) => Number.isInteger(x) && x >= lo && x < hi)
+            })
+          }
+          const inclusive = []
+          for (const [lo, hi] of spec.inclusiveRanges) {
+            const xs = []
+            for (let i = 0; i < 24; i++) xs.push(yield* Random.nextIntBetween(lo, hi))
+            inclusive.push({
+              lo,
+              hi,
+              inRange: xs.every((x) => Number.isInteger(x) && x >= lo && x <= hi)
+            })
+          }
+          const choices = []
+          for (const arr of spec.choiceSets) {
+            if (arr.length === 0) {
+              const ex = yield* Effect.exit(Random.choice(arr))
+              choices.push({ emptyFailed: Exit.isFailure(ex) })
+            } else {
+              const picked = []
+              for (let i = 0; i < 12; i++) picked.push(yield* Random.choice(arr))
+              const set = new Set(arr)
+              choices.push({
+                allInSet: picked.every((v) => set.has(v)),
+                picked
+              })
+            }
+          }
+          return { bools, doubles, halfOpen, inclusive, choices }
+        }).pipe(Random.withSeed(seed), Effect.runPromise)
+
+      return Promise.all([sample(spec.seed), sample(spec.seed), sample(spec.otherSeed)]).then(([a, b, c]) => ({
+        boolsSameSeedIdentical: JSON.stringify(a.bools) === JSON.stringify(b.bools),
+        boolsDifferentSeedDiffers: JSON.stringify(a.bools) !== JSON.stringify(c.bools),
+        boolsHasBoth: a.bools.includes(true) && a.bools.includes(false),
+        doubles: a.doubles,
+        halfOpen: a.halfOpen,
+        inclusive: a.inclusive,
+        choices: a.choices.map((ch, idx) =>
+          "emptyFailed" in ch
+            ? { emptyFailed: ch.emptyFailed }
+            : {
+                allInSet: ch.allInSet,
+                sameSeedIdentical: JSON.stringify(ch.picked) === JSON.stringify(b.choices[idx].picked)
+              }
+        )
+      }))
+    }
+
+    const random2Scripts = [
+      { id: "w27/random2/seed-1-basic", seed: 1, otherSeed: 2, boolCount: 64, doubleRanges: [[0, 1], [-5, 5], [10, 10]], halfOpenRanges: [[0, 2], [1, 6], [-10, 10]], inclusiveRanges: [[0, 1], [1, 6], [5, 5]], choiceSets: [[], [42], [1, 2, 3, 4]] },
+      { id: "w27/random2/seed-42-negatives", seed: 42, otherSeed: 43, boolCount: 64, doubleRanges: [[-100, -50], [-0.5, 0.5]], halfOpenRanges: [[-50, -40], [-1, 0]], inclusiveRanges: [[-50, -40], [-1, 0], [-7, -7]], choiceSets: [[], [-1], [-3, -2, -1]] },
+      { id: "w27/random2/seed-1337-fractional", seed: 1337, otherSeed: 1338, boolCount: 64, doubleRanges: [[0.25, 0.75], [1.5, 2.5], [100.1, 100.2]], halfOpenRanges: [[0, 1], [0, 100]], inclusiveRanges: [[0, 0], [0, 100]], choiceSets: [[10, 20, 30, 40, 50]] },
+      { id: "w27/random2/seed-0-edges", seed: 0, otherSeed: 999, boolCount: 64, doubleRanges: [[0, 0.001], [0, 0]], halfOpenRanges: [[0, 1], [99, 100]], inclusiveRanges: [[0, 0], [99, 100]], choiceSets: [[], [0], [0, 1]] },
+      { id: "w27/random2/seed-98765-wide", seed: 98765, otherSeed: 98766, boolCount: 64, doubleRanges: [[-1e6, 1e6], [0, 1e3]], halfOpenRanges: [[-1000, 1000], [0, 10000]], inclusiveRanges: [[-1000, 1000], [0, 10000]], choiceSets: [[1, 1, 2, 3, 5, 8, 13]] },
+      { id: "w27/random2/seed-2026-small-sets", seed: 2026, otherSeed: 2027, boolCount: 64, doubleRanges: [[1, 2]], halfOpenRanges: [[1, 3], [5, 7]], inclusiveRanges: [[1, 2], [5, 6]], choiceSets: [[7], [7, 8], [7, 8, 9]] },
+      { id: "w27/random2/seed-77-duplicates", seed: 77, otherSeed: 78, boolCount: 64, doubleRanges: [[-2, 2]], halfOpenRanges: [[-5, 5]], inclusiveRanges: [[-5, 5]], choiceSets: [[9, 9, 9], [1, 2, 1, 2]] },
+      { id: "w27/random2/seed-555-unit", seed: 555, otherSeed: 556, boolCount: 64, doubleRanges: [[0, 1], [0, 10], [-10, 0]], halfOpenRanges: [[0, 10], [-10, 0]], inclusiveRanges: [[0, 10], [-10, 0]], choiceSets: [[], [100], [100, 200, 300]] },
+      { id: "w27/random2/seed-12345-singleton-ranges", seed: 12345, otherSeed: 12346, boolCount: 64, doubleRanges: [[3.5, 3.5], [-1.25, -1.25]], halfOpenRanges: [[0, 1], [-1, 0], [42, 43]], inclusiveRanges: [[0, 0], [-1, -1], [42, 42]], choiceSets: [[42]] },
+      { id: "w27/random2/seed-65536-dice", seed: 65536, otherSeed: 65537, boolCount: 64, doubleRanges: [[0, 6]], halfOpenRanges: [[1, 7]], inclusiveRanges: [[1, 6]], choiceSets: [[1, 2, 3, 4, 5, 6]] },
+      { id: "w27/random2/seed-31415-large-choice", seed: 31415, otherSeed: 31416, boolCount: 64, doubleRanges: [[0, 100]], halfOpenRanges: [[0, 50]], inclusiveRanges: [[0, 49]], choiceSets: [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]] },
+      { id: "w27/random2/seed-101-small", seed: 101, otherSeed: 102, boolCount: 64, doubleRanges: [[0, 2], [-1, 1]], halfOpenRanges: [[0, 5], [-5, 0]], inclusiveRanges: [[0, 4], [-5, -1]], choiceSets: [[1, 2], [3, 4, 5]] },
+      { id: "w27/random2/seed-202-medium", seed: 202, otherSeed: 203, boolCount: 64, doubleRanges: [[10, 20], [-20, -10]], halfOpenRanges: [[10, 20], [-20, -10]], inclusiveRanges: [[10, 19], [-20, -11]], choiceSets: [[], [10], [10, 20]] },
+      { id: "w27/random2/seed-303-neg", seed: 303, otherSeed: 304, boolCount: 64, doubleRanges: [[-1000, 0]], halfOpenRanges: [[-100, 0]], inclusiveRanges: [[-100, 0]], choiceSets: [[-10, -20, -30]] },
+      { id: "w27/random2/seed-404-zero-bounds", seed: 404, otherSeed: 405, boolCount: 64, doubleRanges: [[0, 0], [1, 1], [-1, -1]], halfOpenRanges: [[0, 1], [1, 2]], inclusiveRanges: [[0, 0], [1, 1]], choiceSets: [[0]] },
+      { id: "w27/random2/seed-505-wide-int", seed: 505, otherSeed: 506, boolCount: 64, doubleRanges: [[0, 1e5]], halfOpenRanges: [[-50000, 50000]], inclusiveRanges: [[-50000, 50000]], choiceSets: [[100, 200, 300, 400, 500]] },
+      { id: "w27/random2/seed-88888-mixed", seed: 88888, otherSeed: 88889, boolCount: 64, doubleRanges: [[-0.01, 0.01], [999, 1000]], halfOpenRanges: [[10, 12], [-20, -18]], inclusiveRanges: [[10, 11], [-20, -19]], choiceSets: [[], [-5, 0, 5]] }
+    ]
+    for (const spec of random2Scripts) {
+      add(spec.id, "random2", spec, await runRandom2(spec))
+    }
+
     return cases
   }
 }

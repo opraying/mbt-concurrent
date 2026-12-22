@@ -447,6 +447,197 @@ export const suite = {
     }
     for (const [id, json] of Object.entries(w22Invalid)) addRaw("w22/invalid/" + id, json)
 
+
+    // ---- Wave 27 additions: deep DevToolsSchema wire parity (+155 cases) ----
+    const w27Base = encode(Req, span())
+    const w27Ended = encode(Req, ended(Exit.void))
+    const w27Ev = encode(Req, { _tag: "SpanEvent", traceId: "t1", spanId: "s1", name: "ev", startTime: 42n, attributes: undefined })
+    const w27Metric = (m) => ({ _tag: "MetricsSnapshot", metrics: [m] })
+
+    // 1. Response edge cases (+14)
+    const w27Responses = {
+      "null": null,
+      "bool-true": true,
+      "bool-false": false,
+      "number-0": 0,
+      "array-empty": [],
+      "obj-empty": {},
+      "tag-null": { _tag: null },
+      "tag-number": { _tag: 1 },
+      "tag-ping-wrong-dir": { _tag: "Ping" },
+      "tag-span-wrong-dir": { _tag: "Span" },
+      "tag-lowercase-pong": { _tag: "pong" },
+      "tag-trailing-space": { _tag: "MetricsRequest " },
+      "metrics-req-extra-keys": { _tag: "MetricsRequest", extra: "ignored", n: 2 },
+      "pong-multiple-extra-keys": { _tag: "Pong", a: 1, b: [true, null] },
+    }
+    for (const [id, json] of Object.entries(w27Responses)) addRes("w27/" + id, json)
+
+    // 2. BigInt / startTime / endTime edge cases (+18)
+    const w27BigIntStarts = {
+      "zero": "0",
+      "neg-zero": "-0",
+      "leading-zeros": "000042",
+      "plus-prefix": "+42",
+      "whitespace-padded": " 42 ",
+      "hex-prefix": "0x10",
+      "bin-prefix": "0b101",
+      "oct-prefix": "0o17",
+      "underscore-sep": "1_000",
+      "empty-str": "",
+      "nan-str": "NaN",
+      "inf-str": "Infinity",
+      "decimal-str": "12.34",
+      "int64-max": "9223372036854775807",
+      "int64-min": "-9223372036854775808",
+      "number-not-str": 100,
+      "bool-not-str": false,
+      "null-not-str": null,
+    }
+    for (const [id, st] of Object.entries(w27BigIntStarts)) {
+      addRaw("w27/bigint/span-start-" + id, { ...w27Base, status: { _tag: "Started", startTime: st } })
+    }
+
+    // 3. Span deep parents, attributes, statuses, exits & causes (+36)
+    const extA = { _tag: "ExternalSpan", spanId: "1111111111111111", traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", sampled: true }
+    const p3 = span({ spanId: "0000000000000010", name: "p3", sampled: false, parent: Option.some(extA) })
+    const p2 = ended(Exit.succeed("done"), { spanId: "0000000000000011", name: "p2", parent: Option.some(p3), attributes: new Map([["lvl", 2]]) })
+    const p1 = ended(Exit.fail("p1err"), { spanId: "0000000000000012", name: "p1", parent: Option.some(p2), attributes: new Map([["lvl", 1]]) })
+    addReq("w27/span/parent-4-deep", ended(Exit.interrupt(99), { spanId: "0000000000000013", name: "leaf", parent: Option.some(p1) }))
+    addReq("w27/span/parent-local-none", span({ spanId: "0000000000000020", name: "c", parent: Option.some(span({ spanId: "0000000000000021", name: "p", parent: Option.none() })) }))
+    addReq("w27/span/fail-null", ended(Exit.fail(null)))
+    addReq("w27/span/fail-bool-true", ended(Exit.fail(true)))
+    addReq("w27/span/fail-bool-false", ended(Exit.fail(false)))
+    addReq("w27/span/fail-empty-str", ended(Exit.fail("")))
+    addReq("w27/span/fail-zero", ended(Exit.fail(0)))
+    addReq("w27/span/fail-neg-float", ended(Exit.fail(-3.5)))
+    addReq("w27/span/fail-empty-array", ended(Exit.fail([])))
+    addReq("w27/span/fail-empty-obj", ended(Exit.fail({})))
+    addReq("w27/span/fail-unicode", ended(Exit.fail("错误🚀")))
+    addReq("w27/span/die-bool", ended(Exit.die(false)))
+    addReq("w27/span/die-number", ended(Exit.die(0)))
+    addReq("w27/span/die-array", ended(Exit.die([1, "a", null])))
+    addReq("w27/span/die-obj", ended(Exit.die({ k: "v", nested: { x: 1 } })))
+    addReq("w27/span/interrupt-zero", ended(Exit.interrupt(0)))
+    addReq("w27/span/interrupt-large", ended(Exit.interrupt(999999)))
+    addReq("w27/span/cause-two-fails", ended(Exit.failCause(Cause.combine(Cause.fail("e1"), Cause.fail("e2")))))
+    addReq("w27/span/cause-two-interrupts", ended(Exit.failCause(Cause.combine(Cause.interrupt(1), Cause.interrupt(2)))))
+    addReq("w27/span/cause-empty", ended(Exit.failCause(Cause.empty)))
+    addRaw("w27/span/attrs-duplicate-keys", { ...w27Base, attributes: [["k", 1], ["k", 2], ["a", 3]] })
+    addRaw("w27/span/attrs-not-array", { ...w27Base, attributes: { k: 1 } })
+    addRaw("w27/span/attrs-tuple-too-short", { ...w27Base, attributes: [["k"]] })
+    addRaw("w27/span/attrs-tuple-too-long", { ...w27Base, attributes: [["k", 1, 2]] })
+    addRaw("w27/span/attrs-non-string-key", { ...w27Base, attributes: [[123, "v"]] })
+    addRaw("w27/span/parent-none-extra-key", { ...w27Base, parent: { _tag: "None", extra: 1 } })
+    addRaw("w27/span/parent-some-missing-value", { ...w27Base, parent: { _tag: "Some" } })
+    addRaw("w27/span/parent-some-null", { ...w27Base, parent: { _tag: "Some", value: null } })
+    addRaw("w27/span/parent-bad-tag", { ...w27Base, parent: { _tag: "Maybe" } })
+    addRaw("w27/span/parent-unknown-inner-tag", { ...w27Base, parent: { _tag: "Some", value: { _tag: "OtherSpan", spanId: "1", traceId: "2", sampled: true } } })
+    addRaw("w27/span/exit-unknown-tag", { ...w27Ended, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Pending" } } })
+    addRaw("w27/span/exit-cause-not-array", { ...w27Ended, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Failure", cause: "bad" } } })
+    addRaw("w27/span/exit-cause-unknown-reason", { ...w27Ended, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Failure", cause: [{ _tag: "Unknown" }] } } })
+    addRaw("w27/span/exit-interrupt-null-id", { ...w27Ended, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: null }] } } })
+    addRaw("w27/span/exit-interrupt-omitted-id", { ...w27Ended, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Failure", cause: [{ _tag: "Interrupt" }] } } })
+    addRaw("w27/span/exit-interrupt-str-id", { ...w27Ended, status: { _tag: "Ended", startTime: "1", endTime: "2", exit: { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: "7" }] } } })
+
+    // 4. SpanEvent edge cases (+16)
+    addRaw("w27/event/attrs-omitted", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "e", startTime: "1" })
+    addRaw("w27/event/attrs-null", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "e", startTime: "1", attributes: null })
+    addRaw("w27/event/attrs-empty-obj", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "e", startTime: "1", attributes: {} })
+    addRaw("w27/event/attrs-unicode-and-nested", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "事件🎉", startTime: "99", attributes: { "键": [1, true, null, { "内": "值" }], "": 0 } })
+    addRaw("w27/event/attrs-array-invalid", { ...w27Ev, attributes: [1, 2] })
+    addRaw("w27/event/attrs-string-invalid", { ...w27Ev, attributes: "bad" })
+    addRaw("w27/event/attrs-bool-invalid", { ...w27Ev, attributes: true })
+    addRaw("w27/event/missing-spanId", { _tag: "SpanEvent", traceId: "t", name: "e", startTime: "1", attributes: null })
+    addRaw("w27/event/missing-startTime", { _tag: "SpanEvent", traceId: "t", spanId: "s", name: "e", attributes: null })
+    addRaw("w27/event/traceId-number", { ...w27Ev, traceId: 1 })
+    addRaw("w27/event/spanId-number", { ...w27Ev, spanId: 2 })
+    addRaw("w27/event/name-number", { ...w27Ev, name: 3 })
+    addRaw("w27/event/startTime-zero", { ...w27Ev, startTime: "0" })
+    addRaw("w27/event/startTime-neg-large", { ...w27Ev, startTime: "-9223372036854775808" })
+    addRaw("w27/event/startTime-bad-str", { ...w27Ev, startTime: "abc" })
+    addRaw("w27/event/startTime-num-invalid", { ...w27Ev, startTime: 42 })
+
+    // 5. MetricsSnapshot edge cases across all 5 metric kinds (+55)
+    // Counter
+    addReq("w27/metric/counter-zero-num", w27Metric({ id: "c0", type: "Counter", description: undefined, attributes: undefined, state: { count: 0, incremental: false } }))
+    addReq("w27/metric/counter-zero-bigint", w27Metric({ id: "c0b", type: "Counter", description: undefined, attributes: undefined, state: { count: 0n, incremental: true } }))
+    addReq("w27/metric/counter-neg-bigint", w27Metric({ id: "cnb", type: "Counter", description: "desc", attributes: { env: "prod" }, state: { count: -999999999999999999999n, incremental: false } }))
+    addReq("w27/metric/counter-huge-bigint", w27Metric({ id: "chb", type: "Counter", description: "", attributes: {}, state: { count: 999999999999999999999999999999n, incremental: true } }))
+    addReq("w27/metric/counter-nan", w27Metric({ id: "cnan", type: "Counter", description: undefined, attributes: undefined, state: { count: NaN, incremental: false } }))
+    addReq("w27/metric/counter-inf", w27Metric({ id: "cinf", type: "Counter", description: undefined, attributes: undefined, state: { count: Infinity, incremental: false } }))
+    addReq("w27/metric/counter-neginf", w27Metric({ id: "cninf", type: "Counter", description: undefined, attributes: undefined, state: { count: -Infinity, incremental: true } }))
+    addRaw("w27/metric/counter-missing-incremental", w27Metric({ id: "c", type: "Counter", description: null, attributes: null, state: { count: 1 } }))
+    addRaw("w27/metric/counter-bad-incremental", w27Metric({ id: "c", type: "Counter", description: null, attributes: null, state: { count: 1, incremental: "yes" } }))
+    addRaw("w27/metric/counter-missing-count", w27Metric({ id: "c", type: "Counter", description: null, attributes: null, state: { incremental: false } }))
+    addRaw("w27/metric/counter-bad-count-str", w27Metric({ id: "c", type: "Counter", description: null, attributes: null, state: { count: "not-a-num", incremental: false } }))
+    addRaw("w27/metric/counter-bad-count-obj", w27Metric({ id: "c", type: "Counter", description: null, attributes: null, state: { count: {}, incremental: false } }))
+    addRaw("w27/metric/counter-desc-omitted", w27Metric({ id: "c", type: "Counter", attributes: null, state: { count: 5, incremental: false } }))
+    addRaw("w27/metric/counter-attrs-omitted", w27Metric({ id: "c", type: "Counter", description: null, state: { count: 5, incremental: false } }))
+    addRaw("w27/metric/counter-desc-number-invalid", w27Metric({ id: "c", type: "Counter", description: 123, attributes: null, state: { count: 5, incremental: false } }))
+    addRaw("w27/metric/counter-attrs-non-string-val", w27Metric({ id: "c", type: "Counter", description: null, attributes: { k: 123 }, state: { count: 5, incremental: false } }))
+    addRaw("w27/metric/counter-attrs-array-invalid", w27Metric({ id: "c", type: "Counter", description: null, attributes: ["a"], state: { count: 5, incremental: false } }))
+    // Gauge
+    addReq("w27/metric/gauge-zero", w27Metric({ id: "g0", type: "Gauge", description: undefined, attributes: undefined, state: { value: 0 } }))
+    addReq("w27/metric/gauge-neg-zero", w27Metric({ id: "gn0", type: "Gauge", description: undefined, attributes: undefined, state: { value: -0 } }))
+    addReq("w27/metric/gauge-inf", w27Metric({ id: "gi", type: "Gauge", description: undefined, attributes: undefined, state: { value: Infinity } }))
+    addReq("w27/metric/gauge-neginf", w27Metric({ id: "gni", type: "Gauge", description: undefined, attributes: undefined, state: { value: -Infinity } }))
+    addReq("w27/metric/gauge-big-pos", w27Metric({ id: "gbp", type: "Gauge", description: "mem", attributes: { unit: "bytes" }, state: { value: 123456789012345678901234567890n } }))
+    addRaw("w27/metric/gauge-missing-value", w27Metric({ id: "g", type: "Gauge", description: null, attributes: null, state: {} }))
+    addRaw("w27/metric/gauge-null-value", w27Metric({ id: "g", type: "Gauge", description: null, attributes: null, state: { value: null } }))
+    addRaw("w27/metric/gauge-bool-value", w27Metric({ id: "g", type: "Gauge", description: null, attributes: null, state: { value: true } }))
+    // Frequency
+    addReq("w27/metric/freq-empty", w27Metric({ id: "f0", type: "Frequency", description: undefined, attributes: undefined, state: { occurrences: new Map() } }))
+    addReq("w27/metric/freq-unicode", w27Metric({ id: "fu", type: "Frequency", description: "tags", attributes: { "k": "v" }, state: { occurrences: new Map([["", 0], ["你好", 5], ["🚀", 1]]) } }))
+    addRaw("w27/metric/freq-dup-keys", w27Metric({ id: "fd", type: "Frequency", description: null, attributes: null, state: { occurrences: [["a", 1], ["a", 2], ["b", 3]] } }))
+    addRaw("w27/metric/freq-missing-occ", w27Metric({ id: "fm", type: "Frequency", description: null, attributes: null, state: {} }))
+    addRaw("w27/metric/freq-bad-tuple-len", w27Metric({ id: "ft", type: "Frequency", description: null, attributes: null, state: { occurrences: [["a"]] } }))
+    addRaw("w27/metric/freq-non-str-key", w27Metric({ id: "fk", type: "Frequency", description: null, attributes: null, state: { occurrences: [[1, 2]] } }))
+    addRaw("w27/metric/freq-non-num-val", w27Metric({ id: "fv", type: "Frequency", description: null, attributes: null, state: { occurrences: [["a", "2"]] } }))
+    // Histogram
+    addReq("w27/metric/hist-empty-buckets", w27Metric({ id: "h0", type: "Histogram", description: undefined, attributes: undefined, state: { buckets: [], count: 0, min: Infinity, max: -Infinity, sum: 0 } }))
+    addReq("w27/metric/hist-special-floats", w27Metric({ id: "hs", type: "Histogram", description: "lat", attributes: { op: "read" }, state: { buckets: [[-Infinity, 0], [0, 1], [Infinity, 2]], count: 2, min: NaN, max: NaN, sum: NaN } }))
+    addRaw("w27/metric/hist-missing-buckets", w27Metric({ id: "h", type: "Histogram", description: null, attributes: null, state: { count: 0, min: 0, max: 0, sum: 0 } }))
+    addRaw("w27/metric/hist-missing-sum", w27Metric({ id: "h", type: "Histogram", description: null, attributes: null, state: { buckets: [], count: 0, min: 0, max: 0 } }))
+    addRaw("w27/metric/hist-bad-bucket-len", w27Metric({ id: "h", type: "Histogram", description: null, attributes: null, state: { buckets: [[1]], count: 0, min: 0, max: 0, sum: 0 } }))
+    addRaw("w27/metric/hist-bad-bucket-key", w27Metric({ id: "h", type: "Histogram", description: null, attributes: null, state: { buckets: [["bad", 1]], count: 1, min: 0, max: 0, sum: 0 } }))
+    addRaw("w27/metric/hist-bad-bucket-val", w27Metric({ id: "h", type: "Histogram", description: null, attributes: null, state: { buckets: [[1, "2"]], count: 1, min: 0, max: 0, sum: 0 } }))
+    addRaw("w27/metric/hist-float-count", w27Metric({ id: "h", type: "Histogram", description: null, attributes: null, state: { buckets: [], count: 1.5, min: 0, max: 0, sum: 0 } }))
+    addRaw("w27/metric/hist-str-count", w27Metric({ id: "h", type: "Histogram", description: null, attributes: null, state: { buckets: [], count: "1", min: 0, max: 0, sum: 0 } }))
+    // Summary
+    addReq("w27/metric/summary-empty", w27Metric({ id: "s0", type: "Summary", description: undefined, attributes: undefined, state: { quantiles: [], count: 0, min: 0, max: 0, sum: 0 } }))
+    addReq("w27/metric/summary-all-none", w27Metric({ id: "sn", type: "Summary", description: "q", attributes: { svc: "api" }, state: { quantiles: [[0.5, undefined], [0.99, undefined]], count: 0, min: 0, max: 0, sum: 0 } }))
+    addReq("w27/metric/summary-special-vals", w27Metric({ id: "ss", type: "Summary", description: undefined, attributes: undefined, state: { quantiles: [[0, -Infinity], [0.5, NaN], [1, Infinity]], count: 3, min: -Infinity, max: Infinity, sum: NaN } }))
+    addRaw("w27/metric/summary-missing-quantiles", w27Metric({ id: "s", type: "Summary", description: null, attributes: null, state: { count: 0, min: 0, max: 0, sum: 0 } }))
+    addRaw("w27/metric/summary-bad-quantile-len", w27Metric({ id: "s", type: "Summary", description: null, attributes: null, state: { quantiles: [[0.5]], count: 0, min: 0, max: 0, sum: 0 } }))
+    addRaw("w27/metric/summary-bad-quantile-val", w27Metric({ id: "s", type: "Summary", description: null, attributes: null, state: { quantiles: [[0.5, "bad"]], count: 0, min: 0, max: 0, sum: 0 } }))
+    addRaw("w27/metric/summary-float-count", w27Metric({ id: "s", type: "Summary", description: null, attributes: null, state: { quantiles: [], count: 2.5, min: 0, max: 0, sum: 0 } }))
+    // Envelope / generic metric errors
+    addRaw("w27/metric/unknown-type", w27Metric({ id: "x", type: "Timer", description: null, attributes: null, state: {} }))
+    addRaw("w27/metric/missing-id", w27Metric({ type: "Gauge", description: null, attributes: null, state: { value: 1 } }))
+    addRaw("w27/metric/non-str-id", w27Metric({ id: 42, type: "Gauge", description: null, attributes: null, state: { value: 1 } }))
+    addRaw("w27/metric/missing-state", w27Metric({ id: "x", type: "Gauge", description: null, attributes: null }))
+    addRaw("w27/metric/metrics-not-array", { _tag: "MetricsSnapshot", metrics: {} })
+    addRaw("w27/metric/missing-metrics-field", { _tag: "MetricsSnapshot" })
+    addRaw("w27/metric/extra-keys-on-snapshot", { _tag: "MetricsSnapshot", metrics: [], extra: 1 })
+
+    // 6. Top-level Request invalid inputs (+12)
+    const w27BadReq = {
+      "null": null,
+      "bool": true,
+      "number": 42,
+      "string": "Ping",
+      "array": [],
+      "empty-obj": {},
+      "unknown-tag": { _tag: "Unknown" },
+      "pong-in-request": { _tag: "Pong" },
+      "metrics-req-in-request": { _tag: "MetricsRequest" },
+      "tag-null": { _tag: null },
+      "tag-number": { _tag: 0 },
+      "lowercase-ping": { _tag: "ping" },
+    }
+    for (const [id, json] of Object.entries(w27BadReq)) addRaw("w27/bad-req/" + id, json)
+
     return out
   }
 }
