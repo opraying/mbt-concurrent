@@ -1,0 +1,386 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/concurrent/Asn1"
+
+import {
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn days_in_month(Int32, Int32) -> Int32
+
+pub fn decode_oid_bytes(Bytes) -> Oid raise Asn1Error
+
+pub fn decode_oid_slice(Bytes, Int32, Int32) -> Oid raise Asn1Error
+
+pub fn decode_oid_str_slice(Bytes, Int32, Int32) -> String raise Asn1Error
+
+pub fn decode_tag_class_byte(Int32) -> TagClass
+
+pub fn decode_tag_constructed_byte(Int32) -> Bool
+
+pub fn der_length_encoded_size(Int32) -> Int32
+
+pub fn encode_oid_bytes(Oid) -> Bytes raise Asn1Error
+
+pub fn encode_pem(String, Bytes) -> String raise Asn1Error
+
+pub fn encode_spki_der(SubjectPublicKeyInfo) -> Bytes raise Asn1Error
+
+pub fn encode_tag_first_byte(TagClass, Bool, Int32) -> Int32
+
+pub fn fast_oid_str_from_slice(Bytes, Int32, Int32) -> String?
+
+pub fn format_generalized_time(Int64) -> String
+
+pub fn format_utc_time(Int64) -> String
+
+pub fn is_canonical_der_bool_byte(Int32) -> Bool
+
+pub fn is_canonical_der_int_pair(Int32, Int32) -> Bool
+
+pub fn is_leap_year(Int32) -> Bool
+
+pub fn is_pem_label_char(Int32) -> Bool
+
+pub fn is_printable_byte(Int32) -> Bool
+
+pub fn is_valid_bit_string_padding(Int32, Int32, Int32) -> Bool
+
+pub fn is_valid_hms(Int32, Int32, Int32) -> Bool
+
+pub let max_safe_depth : Int32
+
+pub let oid_c : String
+
+pub let oid_cn : String
+
+pub let oid_ec_public_key : String
+
+pub let oid_ecdsa_with_sha256 : String
+
+pub let oid_ecdsa_with_sha384 : String
+
+pub let oid_ed25519 : String
+
+pub let oid_ext_aki : String
+
+pub let oid_ext_basic_constraints : String
+
+pub let oid_ext_ext_key_usage : String
+
+pub let oid_ext_key_usage : String
+
+pub let oid_ext_san : String
+
+pub let oid_ext_ski : String
+
+pub let oid_l : String
+
+pub let oid_o : String
+
+pub let oid_ou : String
+
+pub let oid_rsa_encryption : String
+
+pub let oid_secp256r1 : String
+
+pub let oid_secp384r1 : String
+
+pub let oid_sha256_with_rsa : String
+
+pub let oid_sha384_with_rsa : String
+
+pub let oid_sha512_with_rsa : String
+
+pub let oid_st : String
+
+pub let oid_x25519 : String
+
+pub fn parse_generalized_time_slice(Bytes, Int32, Int32) -> Int64 raise Asn1Error
+
+pub fn parse_oid_str(String) -> Oid raise Asn1Error
+
+pub fn parse_pem(String) -> PemBlock raise Asn1Error
+
+pub fn parse_pem_all(String) -> Array[PemBlock] raise Asn1Error
+
+pub fn parse_spki_der(Bytes) -> SubjectPublicKeyInfo raise Asn1Error
+
+pub fn parse_utc_time_slice(Bytes, Int32, Int32) -> Int64 raise Asn1Error
+
+pub fn parse_x509_der(Bytes) -> X509Certificate raise Asn1Error
+
+pub fn parse_x509_der_with_limits(Bytes, DecodeLimits) -> X509Certificate raise Asn1Error
+
+pub fn parse_x509_pem(String) -> X509Certificate raise Asn1Error
+
+pub fn parse_x509_pem_chain(String) -> Array[X509Certificate] raise Asn1Error
+
+pub let tag_bit_string : Tag
+
+pub let tag_boolean : Tag
+
+pub fn tag_class_from_code(Int32) -> TagClass
+
+pub let tag_generalized_time : Tag
+
+pub let tag_ia5_string : Tag
+
+pub let tag_integer : Tag
+
+pub let tag_null : Tag
+
+pub let tag_num_bit_string : Int32
+
+pub let tag_num_boolean : Int32
+
+pub let tag_num_generalized_time : Int32
+
+pub let tag_num_ia5_string : Int32
+
+pub let tag_num_integer : Int32
+
+pub let tag_num_null : Int32
+
+pub let tag_num_octet_string : Int32
+
+pub let tag_num_oid : Int32
+
+pub let tag_num_printable_string : Int32
+
+pub let tag_num_sequence : Int32
+
+pub let tag_num_set : Int32
+
+pub let tag_num_utc_time : Int32
+
+pub let tag_num_utf8_string : Int32
+
+pub let tag_octet_string : Tag
+
+pub let tag_oid : Tag
+
+pub let tag_printable_string : Tag
+
+pub let tag_sequence : Tag
+
+pub let tag_set : Tag
+
+pub let tag_utc_time : Tag
+
+pub let tag_utf8_string : Tag
+
+pub fn utc_time_expand_year(Int32) -> Int32
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror Asn1Error {
+  Asn1Error(kind~ : Asn1ErrorKind, offset~ : Int32, message~ : String)
+}
+pub fn Asn1Error::message(Self) -> String
+pub impl Show for Asn1Error
+
+// Types and methods
+pub(all) struct AlgorithmIdentifier {
+  oid : String
+  params_der : Bytes?
+  curve_oid : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Asn1ErrorKind {
+  UnexpectedEof
+  InvalidTag
+  InvalidLength
+  IndefiniteLength
+  NonCanonical
+  UnexpectedTag
+  TrailingBytes
+  IntegerOverflow
+  InvalidUtf8
+  InvalidString
+  InvalidOid
+  InvalidTime
+  DepthLimitExceeded
+  ElementLimitExceeded
+  SizeLimitExceeded
+  InvalidPem
+  DuplicateExtension
+  InvalidX509
+  InvalidKey
+}
+
+pub(all) struct AuthorityKeyIdentifier {
+  key_id : Bytes?
+  serial_number : Bytes?
+}
+
+pub(all) struct BasicConstraints {
+  is_ca : Bool
+  path_len_constraint : Int32?
+}
+
+pub(all) struct BitString {
+  unused_bits : Int32
+  bytes : Bytes
+}
+
+pub(all) struct DecodeLimits {
+  max_depth : Int32
+  max_elements : Int32
+  max_bytes : Int32
+}
+pub fn DecodeLimits::default() -> Self
+
+pub(all) struct DerHeader {
+  tag : Tag
+  tlv_start : Int32
+  content_start : Int32
+  content_len : Int32
+  tlv_end : Int32
+}
+
+pub struct DerReader {
+  data : Bytes
+  mut pos : Int32
+  end : Int32
+}
+pub fn DerReader::data(Self) -> Bytes
+pub fn DerReader::end(Self) -> Int32
+pub fn DerReader::is_eof(Self) -> Bool
+pub fn DerReader::make(Bytes) -> Self
+pub fn DerReader::peek_tag(Self) -> Tag raise Asn1Error
+pub fn DerReader::pos(Self) -> Int32
+pub fn DerReader::read_bit_string(Self) -> BitString raise Asn1Error
+pub fn DerReader::read_bool(Self) -> Bool raise Asn1Error
+pub fn DerReader::read_explicit_context(Self, Int32) -> Self raise Asn1Error
+pub fn DerReader::read_generalized_time(Self) -> Int64 raise Asn1Error
+pub fn DerReader::read_header(Self) -> DerHeader raise Asn1Error
+pub fn DerReader::read_ia5_string(Self) -> String raise Asn1Error
+pub fn DerReader::read_int64(Self) -> Int64 raise Asn1Error
+pub fn DerReader::read_integer_bytes(Self) -> Bytes raise Asn1Error
+pub fn DerReader::read_null(Self) -> Unit raise Asn1Error
+pub fn DerReader::read_octet_string(Self) -> Bytes raise Asn1Error
+pub fn DerReader::read_oid(Self) -> Oid raise Asn1Error
+pub fn DerReader::read_oid_str(Self) -> String raise Asn1Error
+pub fn DerReader::read_printable_string(Self) -> String raise Asn1Error
+pub fn DerReader::read_sequence(Self) -> Self raise Asn1Error
+pub fn DerReader::read_set(Self) -> Self raise Asn1Error
+pub fn DerReader::read_time(Self) -> Int64 raise Asn1Error
+pub fn DerReader::read_tlv_bytes(Self) -> Bytes raise Asn1Error
+pub fn DerReader::read_uint64(Self) -> UInt64 raise Asn1Error
+pub fn DerReader::read_utc_time(Self) -> Int64 raise Asn1Error
+pub fn DerReader::read_utf8_string(Self) -> String raise Asn1Error
+pub fn DerReader::remaining(Self) -> Int32
+pub fn DerReader::skip_element(Self) -> Unit raise Asn1Error
+pub fn DerReader::slice(Bytes, Int32, Int32) -> Self
+
+pub struct DerWriter {
+  buf : @buffer.Buffer
+}
+pub fn DerWriter::new() -> Self
+pub fn DerWriter::push_byte(Self, Byte) -> Unit
+pub fn DerWriter::push_bytes(Self, Bytes) -> Unit
+pub fn DerWriter::to_bytes(Self) -> Bytes
+pub fn DerWriter::with_capacity(Int32) -> Self
+pub fn DerWriter::write_bit_string(Self, Int32, Bytes) -> Unit raise Asn1Error
+pub fn DerWriter::write_bool(Self, Bool) -> Unit
+pub fn DerWriter::write_explicit_context(Self, Int32, Bytes) -> Unit
+pub fn DerWriter::write_generalized_time(Self, Int64) -> Unit
+pub fn DerWriter::write_ia5_string(Self, String) -> Unit raise Asn1Error
+pub fn DerWriter::write_implicit_context(Self, Int32, Bytes) -> Unit
+pub fn DerWriter::write_int64(Self, Int64) -> Unit
+pub fn DerWriter::write_integer_bytes(Self, Bytes) -> Unit
+pub fn DerWriter::write_null(Self) -> Unit
+pub fn DerWriter::write_octet_string(Self, Bytes) -> Unit
+pub fn DerWriter::write_oid_str(Self, String) -> Unit raise Asn1Error
+pub fn DerWriter::write_printable_string(Self, String) -> Unit raise Asn1Error
+pub fn DerWriter::write_sequence(Self, Bytes) -> Unit
+pub fn DerWriter::write_set(Self, Bytes) -> Unit
+pub fn DerWriter::write_set_of_sorted(Self, ArrayView[Bytes]) -> Unit
+pub fn DerWriter::write_tlv(Self, Tag, Bytes) -> Unit
+pub fn DerWriter::write_uint64(Self, UInt64) -> Unit
+pub fn DerWriter::write_utc_time(Self, Int64) -> Unit
+pub fn DerWriter::write_utf8_string(Self, String) -> Unit
+
+pub(all) struct KeyUsage {
+  bits : Int32
+}
+pub fn KeyUsage::content_commitment(Self) -> Bool
+pub fn KeyUsage::crl_sign(Self) -> Bool
+pub fn KeyUsage::data_encipherment(Self) -> Bool
+pub fn KeyUsage::decipher_only(Self) -> Bool
+pub fn KeyUsage::digital_signature(Self) -> Bool
+pub fn KeyUsage::encipher_only(Self) -> Bool
+pub fn KeyUsage::key_agreement(Self) -> Bool
+pub fn KeyUsage::key_cert_sign(Self) -> Bool
+pub fn KeyUsage::key_encipherment(Self) -> Bool
+
+pub(all) struct Oid {
+  arcs : Array[UInt64]
+  text : String
+}
+pub fn Oid::to_string(Self) -> String
+
+pub(all) struct PemBlock {
+  label : String
+  data : Bytes
+}
+
+pub(all) struct SubjectPublicKeyInfo {
+  algorithm : AlgorithmIdentifier
+  public_key : Bytes
+  unused_bits : Int32
+  raw : Bytes
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Tag {
+  tag_class : TagClass
+  constructed : Bool
+  number : Int32
+}
+pub fn Tag::context(Int32, Bool) -> Self
+pub fn Tag::equals(Self, Self) -> Bool
+pub fn Tag::new(TagClass, Bool, Int32) -> Self
+pub fn Tag::universal_constructed(Int32) -> Self
+pub fn Tag::universal_primitive(Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TagClass {
+  Universal
+  Application
+  ContextSpecific
+  Private
+}
+pub fn TagClass::code(Self) -> Int32
+
+pub(all) struct X509Certificate {
+  version : Int32
+  serial_number : Bytes
+  signature_algorithm : AlgorithmIdentifier
+  issuer_der : Bytes
+  not_before : Int64
+  not_after : Int64
+  subject_der : Bytes
+  subject_public_key_info : SubjectPublicKeyInfo
+  tbs_bytes : Bytes
+  signature_bytes : Bytes
+  extensions : Array[X509Extension]
+  basic_constraints : BasicConstraints?
+  key_usage : KeyUsage?
+  subject_key_identifier : Bytes?
+  authority_key_identifier : AuthorityKeyIdentifier?
+  raw : Bytes
+}
+
+pub(all) struct X509Extension {
+  oid : String
+  critical : Bool
+  value : Bytes
+}
+
+// Type aliases
+
+// Traits

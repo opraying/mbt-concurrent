@@ -1,0 +1,18 @@
+// Pure-MoonBit strict ASN.1 DER (ITU-T X.690), PEM (RFC 7468) and X.509
+// (RFC 5280) subset: cursor reader/writer, OID codec, certificate parsing
+// with BasicConstraints/KeyUsage/SKI/AKI extensions, SPKI envelopes
+// (zero FFI, zero core/async, native+wasm+js). Ported from
+// AFK-surf/pion-packages `asn1` (MIT); see NOTICE. DNs are kept as raw
+// DER; hostname verification and PKCS#8 are intentionally out of scope.
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "native+wasm+js"
+
+import {
+  "opraying/concurrent/Crypto",
+  "opraying/concurrent/Jose",
+} for "test"

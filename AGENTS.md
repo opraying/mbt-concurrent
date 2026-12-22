@@ -1,12 +1,12 @@
 # concurrent (`mbt-concurrent`)
 
-Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): 37 packages total — 9 pure-sync zero-FFI packages (`Concurrent`, `ConcurrentKernel`, `Config`, `Crypto`, `Data`, `Protobuf`, `Schema`, `Stm`, `Cbor`) plus 28 `moonbitlang/core/async` and host-platform packages (FFI isolated in `SqlSqlite`, `SqlD1`, and `PlatformCloudflare` only).
+Pure-MoonBit structured concurrency, protocol & platform SDK (`opraying/concurrent`, `native+wasm+js`, `preferred_target = "native"`): 38 packages total — 10 pure-sync zero-FFI packages (`Concurrent`, `ConcurrentKernel`, `Config`, `Crypto`, `Data`, `Protobuf`, `Schema`, `Stm`, `Cbor`, `Asn1`) plus 28 `moonbitlang/core/async` and host-platform packages (FFI isolated in `SqlSqlite`, `SqlD1`, and `PlatformCloudflare` only).
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/`, `Protobuf/`, `Crypto/`, `Cbor/` | Pure synchronous zero-FFI foundation (`native+wasm+js`, zero `core/async`) |
+| `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/`, `Protobuf/`, `Crypto/`, `Cbor/`, `Asn1/` | Pure synchronous zero-FFI foundation (`native+wasm+js`, zero `core/async`) |
 | `Async/`, `Schedule/`, `Layer/`, `State/`, `Persistence/`, `Resilience/`, `Stream/` | Structured concurrency (`Task`, `Fiber`, `Scheduler`, `Layer`, `Channel`, `Stream`, `Sink`, `CircuitBreaker`, `RateLimiter`) |
 | `Observe/`, `Otlp/`, `Testing/`, `Encoding/` | Observability (`Logger`, `Tracer`, `MetricRegistry`, OTLP/Prometheus), shrinking property tests, wire/text encodings |
 | `Platform/`, `PlatformCloudflare/`, `Net/`, `Http/`, `Cli/`, `HttpApi/`, `Rpc/` | Tri-target platform services, Cloudflare Workers runtime/bindings (`fetch`, `R2`, `KV`, `ServiceBinding`, `Cache`, `Access`, `DO`, `Queues`, `CfMemory`), TCP/TLS/WebSocket/DNS, HTTP client/server, CLI, typed HttpApi & RPC |
@@ -32,7 +32,7 @@ Out of scope: these directories are not scanned. `API_MATRIX.md` lists each one 
 
 ## Invariants
 
-- **Strict `core/async` isolation**: `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/`, `Protobuf/`, `Crypto/`, and `Cbor/` MUST NOT import `moonbitlang/core/async` (`scripts/check-tree.sh` enforces it).
+- **Strict `core/async` isolation**: `Concurrent/`, `Data/`, `Config/`, `Stm/`, `Schema/`, `Protobuf/`, `Crypto/`, `Cbor/`, and `Asn1/` MUST NOT import `moonbitlang/core/async` (`scripts/check-tree.sh` enforces it).
 - **Zero raw FFI / zero `%identity`**: All packages declare `supported_targets = "native+wasm+js"`. The SDK has zero `extern` declarations and zero unsafe type-punning, except the documented `SqlSqlite`, `SqlD1`, and `PlatformCloudflare` host-engine drivers, which isolate FFI (`extern "c"`, `extern "js"`, and moonrun `moonbitlang/sqlite` imports) in those packages only (`scripts/check-tree.sh` enforces the exception).
 - **Cancellation hygiene**: Async callbacks catching `Defect` must distinguish `Cancelled` via `@async.handle_cancellation`; teardown under cancellation uses `@async.protect_from_cancel`; waiter registrations clean up in `defer`.
 - **Idiom & tree hygiene**: Zero tracked `.ts`/`.js`/`.mts`/`.cjs` (`check-tree.sh`); every `pub fn` has `///` docs, `snake_case`, `ArrayView[T]` inputs, and 0 regressions in `node scripts/check-mbt-idioms.mjs`.

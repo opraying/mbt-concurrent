@@ -3,7 +3,7 @@
 #   (a) Every @Pkg. reference in non-test *.mbt has a matching moon.pkg import.
 #   (b) Zero raw `extern` declarations in zero-FFI native+wasm+js packages
 #       (SqlSqlite is the documented host-engine FFI exception).
-#   (c) Strict `moonbitlang/core/async` isolation: Concurrent/, Data/, Config/, Stm/, Schema/, Protobuf/, Crypto/, Cbor/ MUST NOT import it.
+#   (c) Strict `moonbitlang/core/async` isolation: Concurrent/, Data/, Config/, Stm/, Schema/, Protobuf/, Crypto/, Cbor/, Asn1/ MUST NOT import it.
 #   (d) Zero stray .ts/.js/.mts/.cjs sources tracked/unignored in the repo.
 #   (e) moon.mod depends on nothing but moonbitlang/x (the only allowed external module).
 set -euo pipefail
@@ -47,7 +47,7 @@ pkg_files = sorted(
     if not any(seg in p.split(os.sep) for seg in ("_build", "_cache", "_release", ".mooncakes", "node_modules", "upstream-repros"))
 )
 
-pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema", "Protobuf", "Crypto", "Cbor"}
+pure_sync_pkgs = {"Concurrent", "Stm", "Data", "Config", "Schema", "Protobuf", "Crypto", "Cbor", "Asn1"}
 # SqlSqlite, SqlD1, and PlatformCloudflare are the only packages allowed to use host-engine FFI (extern "c" / "js" / wasm imports).
 ffi_allowed_pkgs = {"SqlSqlite", "SqlD1", "PlatformCloudflare"}
 # Platform/child_process_live.mbt uses #cfg(target="native") libc kill(2) after MoonBit 1.0 RC made CancellationHandler opaque.
